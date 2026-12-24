@@ -552,12 +552,12 @@ void FbGlPresenter::stop()
 bool GpuDevice::gpu_win_open(uint32_t id)
 {
     for (GpuBuf& b : lay_) {
-        if (!alloc_.make(b, kPortraitW, kPortraitH, GpuUse::Layer))
+        if (!alloc_.pool().make(b, kPortraitW, kPortraitH, GpuUse::Layer))
             return false;
         b.id = id++;
     }
     for (GpuBuf& b : dump_) {
-        if (!alloc_.make(b, kPortraitW, kPortraitH, GpuUse::Dump))
+        if (!alloc_.pool().make(b, kPortraitW, kPortraitH, GpuUse::Dump))
             return false;
         b.id = id++;
     }
@@ -569,9 +569,9 @@ uint64_t GpuDevice::gpu_win_size() const { return lay_[0].size + lay_[1].size + 
 void GpuDevice::gpu_win_close()
 {
     for (GpuBuf& b : lay_)
-        alloc_.free(b);
+        alloc_.pool().free(b);
     for (GpuBuf& b : dump_)
-        alloc_.free(b);
+        alloc_.pool().free(b);
 }
 
 bool GpuDevice::gpu_win_import(GlClient& g)

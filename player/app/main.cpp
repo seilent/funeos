@@ -16729,7 +16729,9 @@ int run_pool()
                (unsigned long long)gpu_dumb_bytes(w, h));
     }
     printf("targets 3 %dx%d buffer %llu\n", kPortraitW, kPortraitH,
-           (unsigned long long)gpu_dumb_bytes(kPortraitW, kPortraitH));
+           (unsigned long long)gpu_target_bytes());
+    if constexpr (kGpuTargetCopies > 1)
+        printf("each target counts %d times, the scanout buffer, its texture and its pixel buffer\n", kGpuTargetCopies);
     printf("%s\n", App::home_canvas_line().c_str());
     if constexpr (kGpuWinLayers > 0)
         printf("screen layers %d %dx%d buffer %llu\n", kGpuWinLayers, kPortraitW, kPortraitH,

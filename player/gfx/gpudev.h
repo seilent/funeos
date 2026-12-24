@@ -18,6 +18,24 @@ namespace fd {
 struct PanDone;
 
 using GpuAlloc = std::conditional_t<(board::kGlUpSpans > 0), ShmFile, DrmDumb>;
+using GpuTargetAlloc = std::conditional_t<board::kGlReadOut, DrmDumb, GpuAlloc>;
+
+template <class Pool, class Target> struct GpuAllocs {
+    Pool pool_alloc;
+    Target target_alloc;
+    Pool& pool() { return pool_alloc; }
+    Target& target() { return target_alloc; }
+};
+
+template <class One> struct GpuAllocs<One, One> {
+    One alloc;
+    One& pool() { return alloc; }
+    One& target() { return alloc; }
+};
+
+inline bool gpu_pool_attach(DrmDumb&) { return true; }
+
+inline bool gpu_pool_attach(ShmFile& a) { return a.attach(board::kGlBufDir); }
 
 constexpr uint64_t kGpuPage = 4096;
 
@@ -26,11 +44,20 @@ constexpr int gpu_alloc_w(const GpuSlotSize& s)
     return (s.w + GpuAlloc::kWidthAlign - 1) & ~(GpuAlloc::kWidthAlign - 1);
 }
 
-constexpr uint64_t gpu_dumb_bytes(int w, int h)
+constexpr uint64_t gpu_buf_bytes(int w, int h, uint64_t align)
 {
-    uint64_t pitch = ((uint64_t)w * 4 + GpuAlloc::kPitchAlign - 1) / GpuAlloc::kPitchAlign * GpuAlloc::kPitchAlign;
+    uint64_t pitch = ((uint64_t)w * 4 + align - 1) / align * align;
     return (pitch * (uint64_t)h + kGpuPage - 1) / kGpuPage * kGpuPage;
 }
+
+constexpr uint64_t gpu_dumb_bytes(int w, int h)
+{
+    return gpu_buf_bytes(w, h, GpuAlloc::kPitchAlign);
+}
+
+constexpr int kGpuTargetCopies = board::kGlReadOut ? 3 : 1;
+
+constexpr uint64_t gpu_target_bytes() { return gpu_buf_bytes(kPortraitW, kPortraitH, GpuTargetAlloc::kPitchAlign); }
 
 constexpr int kGpuWinLayers = board::kDisplay == board::Display::Fbdev ? 2 : 0;
 constexpr int kGpuWinDumps = board::kDisplay == board::Display::Fbdev ? 2 : 0;
@@ -38,7 +65,7 @@ constexpr uint32_t kGpuPartMark = 0xFFFFFFFFu;
 
 inline uint64_t gpu_pool_bytes(const std::vector<GpuSlotSize>& classes, int targets)
 {
-    uint64_t n = (uint64_t)targets * gpu_dumb_bytes(kPortraitW, kPortraitH);
+    uint64_t n = (uint64_t)(targets * kGpuTargetCopies) * gpu_target_bytes();
     n += (uint64_t)(kGpuWinLayers * GpuAlloc::kCpuCopies + kGpuWinDumps) * gpu_dumb_bytes(kPortraitW, kPortraitH);
     for (const GpuSlotSize& k : classes)
         n += (uint64_t)std::max(0, k.bufs) * (k.group ? 1 : GpuAlloc::kCpuCopies) *
@@ -112,7 +139,8 @@ public:
 
 protected:
     GpuDevice() = default;
-    GpuAlloc& gpu_alloc() { return alloc_; }
+    GpuAlloc& gpu_alloc() { return alloc_.pool(); }
+    GpuTargetAlloc& gpu_target_alloc() { return alloc_.target(); }
     inline bool gpu_poll(std::vector<pollfd>& f, int64_t& d);
     inline int64_t gpu_deadline(int64_t d) const;
     void gpu_service();
@@ -196,7 +224,7 @@ private:
     void gpu_part_srcs(GlFrameCmd* c);
     void gpu_part_tail(int t, uint32_t seq);
 
-    GpuAlloc alloc_;
+    GpuAllocs<GpuAlloc, GpuTargetAlloc> alloc_;
     GpuBuf gbuf_[3];
     int ngb_ = 0;
     GState gst_[3] = {GState::Free, GState::Free, GState::Free};

@@ -57,7 +57,7 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
     bool ok = true;
     int ng = depth2 || Presenter::kScanCopy ? 3 : 2;
     for (int i = 0; i < ng; i++)
-        ok = ok && alloc_.make(gbuf_[i], kPortraitW, kPortraitH, GpuUse::Target);
+        ok = ok && alloc_.target().make(gbuf_[i], kPortraitW, kPortraitH, GpuUse::Target);
     size_t total = 0;
     for (const GpuSlotSize& k : classes)
         total += (size_t)std::max(0, k.bufs);
@@ -69,7 +69,7 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
             b.cls = (int)i;
             int w = gpu_alloc_w(classes[i]);
             ok = ok && classes[i].w > 0 && classes[i].h > 0 &&
-                 alloc_.make(b, w, gpu_alloc_h(classes[i]), classes[i].group ? GpuUse::Group : GpuUse::Layer);
+                 alloc_.pool().make(b, w, gpu_alloc_h(classes[i]), classes[i].group ? GpuUse::Group : GpuUse::Layer);
             if (ok && b.pitch % GpuAlloc::kPitchAlign) {
                 fprintf(stderr, "funeos: gl class %zu pitch %u is not a multiple of 64\n", i, b.pitch);
                 ok = false;
@@ -83,7 +83,7 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
     for (int i = 0; i < ng; i++) {
         GpuBuf& b = gbuf_[i];
         b.id = id++;
-        if constexpr (GpuAlloc::kTargetPx)
+        if constexpr (GpuTargetAlloc::kTargetPx)
             for (int y = 0; ok && y < kPortraitH; y++)
                 fill_px(b.px + (size_t)y * (b.pitch / 4), 0, kPortraitW);
     }
@@ -127,9 +127,9 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
         if (!g || !gpu_mark(*g, g->mark()))
             gpu_off_say("start", gpu_off_);
         for (GpuBuf& b : gbuf_)
-            alloc_.free(b);
+            alloc_.target().free(b);
         for (PoolBuf& b : pool_)
-            alloc_.free(b);
+            alloc_.pool().free(b);
         pool_.clear();
         if constexpr (Presenter::kScanCopy)
             gpu_win_close();
@@ -955,11 +955,11 @@ void GpuDevice::gpu_close()
         return;
     Presenter& s = static_cast<Presenter&>(*this);
     for (GpuBuf& b : gbuf_)
-        alloc_.free(b);
+        alloc_.target().free(b);
     for (int i = 0; i < ntgt(); i++)
         s.scan_untarget(i);
     for (PoolBuf& b : pool_)
-        alloc_.free(b);
+        alloc_.pool().free(b);
     if constexpr (Presenter::kScanCopy)
         gpu_win_close();
 }

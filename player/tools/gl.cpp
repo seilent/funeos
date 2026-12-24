@@ -48,8 +48,11 @@ constexpr bool kBgal = fd::board::kGlLoader == fd::board::GlLoader::Bgal;
 constexpr bool kNative = fd::board::kGlNeed & gp::kCapFence;
 constexpr bool kWin = !(fd::board::kGlNeed & gp::kCapSurfaceless);
 constexpr bool kUp = fd::board::kGlUpSpans > 0;
+constexpr bool kBack = fd::board::kGlReadOut;
 constexpr uint64_t kSpanCap = 2 * (uint64_t)fd::board::kGpuUpTick;
 static_assert(!kUp || !kNative, "an upload span board acks its span messages through the frame queue");
+static_assert(kUp == (kWin || kBack) && !(kWin && kBack),
+              "an upload span board shows its frames in a window or reads them back into the scanout buffers");
 static_assert(fd::board::kGlOwnAhead == 0 || (fd::board::kGlOwnCopy && !kUp && kNative),
               "ahead copies go into owned textures, on a native board with no upload spans");
 constexpr EGLint kWindowBit = 0x0004;
@@ -57,6 +60,11 @@ constexpr unsigned kSyncFence = 0x30F9;
 constexpr EGLint kSyncFlush = 0x0001;
 constexpr EGLint kSatisfied = 0x30F6;
 constexpr uint64_t kForever = ~0ull;
+constexpr GLenum kCommandsDone = 0x9117, kSignaled = 0x911A, kWaitExpired = 0x911B, kConditionDone = 0x911C,
+                 kWaitFailed = 0x911D;
+constexpr GLenum kPackBuffer = 0x88EB, kStreamRead = 0x88E1;
+constexpr GLbitfield kMapRead = 1;
+constexpr uint64_t kSyncMaxNs = 10000000000ull;
 constexpr GLenum kBgra = 0x80E1;
 constexpr size_t kPackMax = (size_t)(fd::board::kScreenW + 2) / 2 * (fd::board::kScreenH + 2);
 
@@ -529,6 +537,116 @@ Win& win()
 {
     static Win w;
     return w;
+}
+
+struct Out {
+    GLuint pbo = 0;
+    uint32_t pitch = 0;
+    size_t size = 0;
+};
+
+struct Back {
+    void* (*FenceSync)(GLenum, GLbitfield) = nullptr;
+    GLenum (*ClientWaitSync)(void*, GLbitfield, uint64_t) = nullptr;
+    void (*DeleteSync)(void*) = nullptr;
+    void (*GenBuffers)(GLsizei, GLuint*) = nullptr;
+    void (*DeleteBuffers)(GLsizei, const GLuint*) = nullptr;
+    void (*BindBuffer)(GLenum, GLuint) = nullptr;
+    void (*BufferData)(GLenum, intptr_t, const void*, GLenum) = nullptr;
+    void* (*MapBufferRange)(GLenum, intptr_t, intptr_t, GLbitfield) = nullptr;
+    GLboolean (*UnmapBuffer)(GLenum) = nullptr;
+    std::map<const void*, Out> outs;
+};
+
+Back& back()
+{
+    static Back b;
+    return b;
+}
+
+void* sync_make(Gpu& g)
+{
+    if constexpr (kBack)
+        return back().FenceSync(kCommandsDone, 0);
+    else
+        return g.egl.CreateSyncKHR(g.dpy, kSyncFence, nullptr);
+}
+
+EGLint sync_wait(Gpu& g, void* sync, EGLint flags, uint64_t ns)
+{
+    if constexpr (kBack) {
+        GLenum r;
+        do
+            r = back().ClientWaitSync(sync, (GLbitfield)flags, std::min(ns, kSyncMaxNs));
+        while (r == kWaitExpired && ns == kForever);
+        return r == kSignaled || r == kConditionDone ? kSatisfied : (EGLint)r;
+    } else {
+        return win().ClientWaitSyncKHR(g.dpy, sync, flags, ns);
+    }
+}
+
+void sync_free(Gpu& g, void* sync)
+{
+    if constexpr (kBack)
+        back().DeleteSync(sync);
+    else
+        g.egl.DestroySyncKHR(g.dpy, sync);
+}
+
+void* back_open(const gp::Import& m, int fd)
+{
+    size_t size = (size_t)m.h * m.pitch;
+    void* p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) {
+        say("import %u scanout map: %s", m.id, strerror(errno));
+        return nullptr;
+    }
+    Back& b = back();
+    Out o;
+    o.pitch = m.pitch;
+    o.size = size;
+    b.GenBuffers(1, &o.pbo);
+    b.BindBuffer(kPackBuffer, o.pbo);
+    b.BufferData(kPackBuffer, (intptr_t)((size_t)m.w * m.h * 4), nullptr, kStreamRead);
+    b.BindBuffer(kPackBuffer, 0);
+    b.outs[p] = o;
+    return p;
+}
+
+bool back_close(void* p)
+{
+    Back& b = back();
+    auto it = b.outs.find(p);
+    if (it == b.outs.end())
+        return false;
+    b.DeleteBuffers(1, &it->second.pbo);
+    munmap(p, it->second.size);
+    b.outs.erase(it);
+    return true;
+}
+
+void back_read(Gpu& g, const Buf& t, const fd::GlRect& r)
+{
+    Back& b = back();
+    g.gl.BindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+    b.BindBuffer(kPackBuffer, b.outs[t.img].pbo);
+    g.gl.ReadPixels(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, kBgra, GL_UNSIGNED_BYTE, nullptr);
+    b.BindBuffer(kPackBuffer, 0);
+}
+
+bool back_copy(const Buf& t, const fd::GlRect& r)
+{
+    Back& b = back();
+    const Out& o = b.outs[t.img];
+    size_t row = (size_t)(r.x1 - r.x0) * 4, rows = (size_t)(r.y1 - r.y0);
+    b.BindBuffer(kPackBuffer, o.pbo);
+    const uint8_t* src = (const uint8_t*)b.MapBufferRange(kPackBuffer, 0, (intptr_t)(row * rows), kMapRead);
+    uint8_t* dst = (uint8_t*)t.img + (size_t)r.y0 * o.pitch + (size_t)r.x0 * 4;
+    for (size_t y = 0; src && y < rows; y++)
+        memcpy(dst + y * o.pitch, src + y * row, row);
+    bool ok = src && b.UnmapBuffer(kPackBuffer);
+    b.BindBuffer(kPackBuffer, 0);
+    return ok;
 }
 
 const char* medium(const char* src)
@@ -1247,11 +1365,11 @@ void warm(Gpu& g)
         if (r != 1)
             init_fail(gp::kErrWarm, "warm up fence not signaled in %d ms", kWarmFenceMs);
     } else {
-        void* sync = g.egl.CreateSyncKHR(g.dpy, kSyncFence, nullptr);
+        void* sync = sync_make(g);
         if (!sync)
             init_fail(gp::kErrWarm, "warm up fence failed");
-        EGLint r = win().ClientWaitSyncKHR(g.dpy, sync, kSyncFlush, (uint64_t)kWarmFenceMs * 1000000);
-        g.egl.DestroySyncKHR(g.dpy, sync);
+        EGLint r = sync_wait(g, sync, kSyncFlush, (uint64_t)kWarmFenceMs * 1000000);
+        sync_free(g, sync);
         if (r != kSatisfied)
             init_fail(gp::kErrWarm, "warm up fence not signaled in %d ms", kWarmFenceMs);
     }
@@ -1278,6 +1396,25 @@ bool has(const char* list, const char* name)
         if ((p == list || p[-1] == ' ') && (p[n] == ' ' || p[n] == 0))
             return true;
     return false;
+}
+
+void back_load(Gpu& g)
+{
+    Back& b = back();
+    b.FenceSync = (decltype(b.FenceSync))gl_sym("glFenceSync");
+    b.ClientWaitSync = (decltype(b.ClientWaitSync))gl_sym("glClientWaitSync");
+    b.DeleteSync = (decltype(b.DeleteSync))gl_sym("glDeleteSync");
+    b.GenBuffers = (decltype(b.GenBuffers))gl_sym("glGenBuffers");
+    b.DeleteBuffers = (decltype(b.DeleteBuffers))gl_sym("glDeleteBuffers");
+    b.BindBuffer = (decltype(b.BindBuffer))gl_sym("glBindBuffer");
+    b.BufferData = (decltype(b.BufferData))gl_sym("glBufferData");
+    b.MapBufferRange = (decltype(b.MapBufferRange))gl_sym("glMapBufferRange");
+    b.UnmapBuffer = (decltype(b.UnmapBuffer))gl_sym("glUnmapBuffer");
+    if (!b.FenceSync || !b.ClientWaitSync || !b.DeleteSync || !b.GenBuffers || !b.DeleteBuffers || !b.BindBuffer ||
+        !b.BufferData || !b.MapBufferRange || !b.UnmapBuffer)
+        init_fail(gp::kErrLibs, "missing read back entry points");
+    if (!has((const char*)g.gl.GetString(GL_EXTENSIONS), "GL_EXT_read_format_bgra"))
+        init_fail(gp::kErrEgl, "no GL_EXT_read_format_bgra");
 }
 
 void gl_surface(Gpu& g)
@@ -1318,6 +1455,8 @@ void gl_surface(Gpu& g)
         g.ctx = g.egl.CreateContext(g.dpy, cfg, nullptr, ctx_attr);
         if (!g.ctx || !g.egl.MakeCurrent(g.dpy, nullptr, nullptr, g.ctx))
             init_fail(gp::kErrEgl, "surfaceless context 0x%x", g.egl.GetError());
+        if constexpr (kBack)
+            back_load(g);
     }
 }
 
@@ -1327,7 +1466,8 @@ void up(Gpu& g)
     if (!gl_load(g.egl, g.gl, why))
         init_fail(gp::kErrLibs, "%s", why.c_str());
     if (!g.gl.BlendFuncSeparate || !g.gl.Uniform1f || !g.gl.Uniform4f || !g.gl.Flush || !g.gl.DeleteTextures ||
-        !g.gl.Scissor || !g.egl.CreateSyncKHR || !g.egl.DestroySyncKHR || (kNative && !g.egl.DupNativeFenceFDANDROID))
+        !g.gl.Scissor || (!kBack && (!g.egl.CreateSyncKHR || !g.egl.DestroySyncKHR)) ||
+        (kNative && !g.egl.DupNativeFenceFDANDROID))
         init_fail(gp::kErrLibs, "missing entry points");
     g.dpy = g.egl.GetDisplay(nullptr);
     EGLint major = 0, minor = 0;
@@ -1346,7 +1486,8 @@ void up(Gpu& g)
         const char* ver = (const char*)g.gl.GetString(GL_VERSION);
         if (!ver || !strstr(ver, fd::board::kGlVersion))
             init_fail(gp::kErrEgl, "GL_VERSION %s", ver ? ver : "(null)");
-    } else {
+    }
+    if constexpr (kUp) {
         if (!has((const char*)g.gl.GetString(GL_EXTENSIONS), "GL_EXT_texture_format_BGRA8888"))
             init_fail(gp::kErrEgl, "no GL_EXT_texture_format_BGRA8888");
     }
@@ -1361,10 +1502,10 @@ void up(Gpu& g)
     g.scrim = make_prog(g, fd::board::kGlFragHigh ? kFsScrim : kFsScrimX);
     g.mix = make_prog(g, fd::board::kGlFragHigh ? kFsStripMix : kFsStripMixX);
     g.over = make_prog(g, fd::board::kGlFragHigh ? kFsScrimOver : kFsScrimOverX);
-    if constexpr (kWin) {
+    if constexpr (kWin)
         win().copy = make_prog(g, kFsCopy);
+    if constexpr (kUp)
         win().pack.reserve(kPackMax);
-    }
     for (int n = 0; n < 3; n++) {
         std::string fs = kFsMixHead;
         for (int k = 0; k <= n; k++)
@@ -1431,6 +1572,9 @@ void gl_drop(Gpu& g, Buf& b)
 {
     for (Buf& t : b.pics)
         gl_drop(g, t);
+    if constexpr (kBack)
+        if (back_close(b.img))
+            b.img = nullptr;
     if constexpr (kUp)
         if (b.img) {
             munmap(b.img, (size_t)b.w * b.h * 4);
@@ -1616,6 +1760,13 @@ bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
             }
             g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
         }
+        if constexpr (kBack)
+            if (m.role == gp::Role::Target) {
+                if (ok && fd_covers(fd, m))
+                    b.img = back_open(m, fd);
+                close(fd);
+                ok = b.img && g.gl.GetError() == 0;
+            }
         return ok;
     }
     const EGLint attr[] = {EGL_WIDTH, (EGLint)m.w, EGL_HEIGHT, (EGLint)m.h, EGL_LINUX_DRM_FOURCC_EXT,
@@ -1654,10 +1805,12 @@ void on_import(Gpu& g, const gp::Import& m, int fd)
     if constexpr (kBgal)
         bgal::set_at("import", m.id);
     bool dump = gp::kReadback && m.role == gp::Role::Dump;
-    if ((kUp ? (fd >= 0) != (m.role == gp::Role::Layer || dump) : fd < 0) || m.id == 0 || g.bufs.count(m.id) ||
+    bool mapped = m.role == gp::Role::Layer || dump || (kBack && m.role == gp::Role::Target);
+    if ((kUp ? (fd >= 0) != mapped : fd < 0) || m.id == 0 || g.bufs.count(m.id) ||
         (m.role != gp::Role::Target && m.role != gp::Role::Layer && m.role != gp::Role::Group && !dump) || !m.w ||
         !m.h || !m.pitch || (dump && (m.w != (uint32_t)kW || m.h != (uint32_t)kH || m.pitch != m.w * 4)) ||
-        (gp::kReadback && m.role == gp::Role::Target && (m.w != (uint32_t)kW || m.h != (uint32_t)kH)))
+        ((gp::kReadback || kBack) && m.role == gp::Role::Target && (m.w != (uint32_t)kW || m.h != (uint32_t)kH)) ||
+        (kBack && m.role == gp::Role::Target && m.pitch < m.w * 4))
         bad("import", m.type, sizeof m);
     Buf b;
     b.role = m.role;
@@ -1782,23 +1935,27 @@ void show(Gpu& g, const Pend& p)
     bool swapped = true;
     if (it != g.bufs.end() && p.show) {
         Buf& t = it->second;
-        g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
-        g.gl.Viewport(0, 0, kW, kH);
-        g.vw = (float)kW;
-        g.vh = (float)kH;
-        scissor(g, fd::GlRect{0, 0, kW, kH});
-        use(g, w.copy);
-        bind_unit(g, 0, t, GL_NEAREST, false);
-        float m[16];
-        fd::gl_rect(m, 0, (float)kH, (float)kW, -(float)kH, (float)kW, (float)kH);
-        g.gl.UniformMatrix4fv(w.copy.m, 1, 0, m);
-        g.gl.Uniform1f(w.copy.k, 1);
-        sub_rect(g, w.copy.st0, t, fd::GlRect{0, 0, (int32_t)t.w, (int32_t)t.h});
-        blend(g, false);
-        g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        swapped = w.SwapBuffers(g.dpy, w.surf);
+        if constexpr (kBack) {
+            swapped = p.rect.x1 <= (int32_t)t.w && p.rect.y1 <= (int32_t)t.h && back_copy(t, p.rect);
+        } else {
+            g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+            g.gl.Viewport(0, 0, kW, kH);
+            g.vw = (float)kW;
+            g.vh = (float)kH;
+            scissor(g, fd::GlRect{0, 0, kW, kH});
+            use(g, w.copy);
+            bind_unit(g, 0, t, GL_NEAREST, false);
+            float m[16];
+            fd::gl_rect(m, 0, (float)kH, (float)kW, -(float)kH, (float)kW, (float)kH);
+            g.gl.UniformMatrix4fv(w.copy.m, 1, 0, m);
+            g.gl.Uniform1f(w.copy.k, 1);
+            sub_rect(g, w.copy.st0, t, fd::GlRect{0, 0, (int32_t)t.w, (int32_t)t.h});
+            blend(g, false);
+            g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            swapped = w.SwapBuffers(g.dpy, w.surf);
+        }
     }
-    g.egl.DestroySyncKHR(g.dpy, p.sync);
+    sync_free(g, p.sync);
     gp::Done d;
     d.seq = p.seq;
     d.err = g.gl.GetError();
@@ -1814,8 +1971,8 @@ void finish(Gpu& g, size_t wait, size_t keep)
     Win& w = win();
     while (w.pend.size() > keep) {
         Pend& p = w.pend.front();
-        EGLint r = w.ClientWaitSyncKHR(g.dpy, p.sync, 0, wait ? kForever : 0);
-        if (r != kSatisfied && wait) {
+        EGLint r = sync_wait(g, p.sync, 0, wait ? kForever : 0);
+        if (r != kSatisfied && (wait || (kBack && r == (EGLint)kWaitFailed))) {
             say("frame %u fence wait 0x%x egl 0x%x", p.seq, r, g.egl.GetError());
             _exit(5);
         }
@@ -1845,10 +2002,15 @@ void settle(Gpu& g, const Span* s, int n, size_t keep)
 
 void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c, double recv, double issued)
 {
+    if constexpr (kBack) {
+        auto t = g.bufs.find(c.target);
+        if (t != g.bufs.end() && t->second.role == gp::Role::Target)
+            back_read(g, t->second, c.damage);
+    }
     gp::Done d;
     d.seq = seq;
     d.err = g.gl.GetError();
-    void* sync = d.err ? nullptr : g.egl.CreateSyncKHR(g.dpy, kSyncFence, nullptr);
+    void* sync = d.err ? nullptr : sync_make(g);
     g.gl.Flush();
     if (!sync) {
         d.err = d.err ? d.err : gp::kErrFence;
@@ -2243,7 +2405,7 @@ int main()
         _exit(4);
     alignas(8) static unsigned char buf[gp::kMsgMax];
     for (;;) {
-        if constexpr (kWin)
+        if constexpr (kWin || kBack)
             await_msg(g);
         int fd = -1;
         ssize_t n = recv_msg(buf, sizeof buf, &fd);

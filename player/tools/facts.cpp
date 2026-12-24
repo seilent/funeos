@@ -32,9 +32,8 @@ constexpr None kFbPeriodNs{}, kFbLatchNs{};
 constexpr None kDataUuid{}, kLoaderLine{};
 constexpr None kReadHelperKb{}, kReadIdsFree{}, kReadOpenId{};
 #ifdef FD_FACTS_VALUES
-constexpr None kGlBufDir{}, kSignFile{};
+constexpr None kSignFile{};
 #else
-constexpr const char* kGlBufDir = nullptr;
 constexpr const char* kSignFile = "";
 #endif
 }
@@ -592,6 +591,7 @@ int values()
     FD_TRAIT(kGlLoss)
     FD_TRAIT(kGlNeed) FD_TRAIT(kGlExts) FD_TRAIT(kGlFragHigh) FD_TRAIT(kGlOwnCopy) FD_TRAIT(kGlOwnCopyPermille)
     FD_TRAIT(kGlBoard) FD_TRAIT(kGlLoader) FD_TRAIT(kGlBufDir) FD_TRAIT(kGlBufKb) FD_TRAIT(kGlUpSpans)
+    FD_TRAIT(kGlReadOut)
     FD_TRAIT(kGlOwnAhead) FD_TRAIT(kGlPageOver)
     FD_TRAIT(kFrameOps)
     FD_TRAIT(kGlProcAddr)
@@ -747,7 +747,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kGlLoader", name(board::kGlLoader));
 #endif
 #ifndef FD_FACTS_VALUES
-    if (board::kGlBufDir) {
+    if (*board::kGlBufDir) {
         text("kGlBufDir", board::kGlBufDir);
         num("kGlBufKb", board::kGlBufKb);
     }

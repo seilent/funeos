@@ -335,8 +335,10 @@ trait kPlayerFile "ap80-player.fnpl"
 trait kPlayerKeepData 0
 trait kUsbMaker "fune"
 trait kSetupForm None
+trait kGlBufDir ""
 trait kGlBufKb 0
 trait kGlUpSpans 0
+trait kGlReadOut 0
 trait kGlOwnAhead 0
 trait kGlPageOver 0
 trait kFrameOps 96

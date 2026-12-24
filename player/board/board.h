@@ -60,6 +60,8 @@ constexpr bool kRoomByFree = kMemFloorKb > 0 && kMem.gate_total_kb >= 131072;
 namespace dflt {
 constexpr bool kMemfd = true;
 constexpr int kGlUpSpans = 0;
+constexpr bool kGlReadOut = false;
+constexpr const char* kGlBufDir = "";
 constexpr int kGlOwnAhead = 0;
 constexpr bool kGlPageOver = false;
 constexpr size_t kTilesLow = 0;

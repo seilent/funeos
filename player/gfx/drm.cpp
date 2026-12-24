@@ -109,7 +109,11 @@ bool DrmPresenter::drm_attach(const std::string& spec, int fd, DrmIoctl io, DrmM
     own_drm_ = own;
     dumb_.attach(fd, io, map, own);
 #ifdef FD_GL
-    gpu_alloc().attach(fd, io, map, own);
+    gpu_target_alloc().attach(fd, io, map, own);
+    if (!gpu_pool_attach(gpu_alloc())) {
+        drm_close();
+        return false;
+    }
 #endif
     PresentMode mode;
     if (!present_mode(spec, mode, kick_)) {

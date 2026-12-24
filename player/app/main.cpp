@@ -5173,6 +5173,7 @@ std::string fonts_dir();
     if (f.size() > 2 && std::find(f.begin() + 2, f.end(), "play") != f.end())
         app.shot_play_stays(true);
     std::vector<ShotAct> acts;
+    bool covers_held = false;
     std::function<void(int)> frame_hook;
     ShotGlyphFree glyph_free;
     if (board::kHasWifi && std::find(f.begin(), f.end(), "wifion") != f.end()) {
@@ -6607,11 +6608,33 @@ std::string fonts_dir();
                                 app.hub().invalidate();
                                 app.shot_page_thumb(t);
                             }});
+        auto asked = [&f](const char* w) {
+            return std::find(f.begin() + std::min<size_t>(2, f.size()), f.end(), w) != f.end();
+        };
+        bool late = asked("late");
         if (snap && snap->albums())
-            acts.push_back({500, [&player, snap](int) {
-                                player.play({snap->album_track(snap->album(0).first)}, 0, PlayIntent::InOrder);
+            acts.push_back({500, [&player, snap, late](int) {
+                                std::vector<uint32_t> list{snap->album_track(snap->album(0).first)};
+                                if (late && snap->albums() > 1)
+                                    list.push_back(snap->album_track(snap->album(1).first));
+                                player.play(list, 0, PlayIntent::InOrder);
                                 player.pause();
                             }});
+        if (late) {
+            acts.push_back({450, [&covers_held](int) { covers_held = true; }});
+            acts.push_back({at + 400, [&covers_held](int) { covers_held = false; }});
+            if (asked("turn")) {
+                back_tap(at + 430);
+                std_ev(at + 455, Ev::TouchMove, tok::backRingX + tok::backRing / 2 + fx_int(1),
+                       (tok::backRingY + tok::backRing) / 2);
+            }
+            if (asked("swap"))
+                acts.push_back({at + 430, [&player](int) { player.next(); }});
+            if (asked("vol")) {
+                key(at + 430, Ev::VolUp);
+                key(at + 480, Ev::VolUpRelease);
+            }
+        }
         if (from == "knob") {
             int back = 1500, up = at;
             up += (kStep - (up + back) % kStep) % kStep;
@@ -15176,7 +15199,7 @@ std::string fonts_dir();
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubalbumslong|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings|playlists[:in]], t4n:MS, t4nback:MS[:artist|album][:key|in][:qpoff], t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], albcol:MS:@ALBUM, t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
-                        "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
+                        "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo][:late[:turn|:swap|:vol]], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], saverbd:MS[:blur|:zune], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
@@ -15658,7 +15681,7 @@ std::string fonts_dir();
             next++;
         }
         link_t = t;
-        if (tiles.pump())
+        if (!covers_held && tiles.pump())
             app.art_ready();
         app.tick(t);
         if (app.animating() && !app.frame_held(t)) {

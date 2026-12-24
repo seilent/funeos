@@ -756,7 +756,7 @@ void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const Surf
 template <class F, class L>
 void rect_run(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, const int* sx, const int* sy,
               int xa, int xb, int ya, int yb, uint32_t ground, int a, bool motion, bool keyed = true,
-              const MapsForms* fm = nullptr, uint32_t under = 0, int mix = 256)
+              const MapsForms* fm = nullptr)
 {
     using T = typename F::T;
     T key = F::pack(ground);
@@ -787,19 +787,7 @@ void rect_run(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F
                     d[x] = px(d[x], l, sx[x]);
         }
     };
-    if (mix < 256) {
-        T u = F::pack(under);
-        if (keyed)
-            run([&](T d, const T* l, int i) {
-                T v = F::blend(u, l[i], mix);
-                return v == key ? d : a >= 256 ? v : F::blend(d, v, a);
-            });
-        else
-            run([&](T d, const T* l, int i) {
-                T v = F::blend(u, l[i], mix);
-                return a >= 256 ? v : F::blend(d, v, a);
-            });
-    } else if (!keyed) {
+    if (!keyed) {
         run([&](T d, const T* l, int i) {
             T v = l[i];
             return a >= 256 ? v : F::blend(d, v, a);
@@ -814,8 +802,7 @@ void rect_run(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F
 
 template <class F, class L>
 void rect_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale,
-               fx tx, fx ty, uint32_t ground, int a, bool motion, bool keyed, const MapsForms* fm, uint32_t under,
-               int mix)
+               fx tx, fx ty, uint32_t ground, int a, bool motion, bool keyed, const MapsForms* fm)
 {
     s = s.intersect(layer.rect());
     c = c.intersect(dst.rect());
@@ -827,8 +814,7 @@ void rect_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const S
     int yb = rect_taps(sy, c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
     if (xa >= xb || ya >= yb)
         return;
-    rect_run(layer, mask, dst, sx.p, sy.p, xa, xb, ya, yb, ground, std::min(a, 256), motion, keyed, fm, under,
-             std::clamp(mix, 0, 256));
+    rect_run(layer, mask, dst, sx.p, sy.p, xa, xb, ya, yb, ground, std::min(a, 256), motion, keyed, fm);
 }
 
 template <class F, class L>
@@ -5651,11 +5637,10 @@ void blend_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const Surfac
 
 template <class F, class L>
 void blend_scaled_rect(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
-                       fx scale, fx tx, fx ty, uint32_t ground, int a, bool motion, bool keyed, const MapsForms* forms,
-                       uint32_t under, int mix)
+                       fx scale, fx tx, fx ty, uint32_t ground, int a, bool motion, bool keyed, const MapsForms* forms)
 {
     prof::Scope ps(prof::BlendScaledRect);
-    rect_impl(layer, mask, src, dst, clip, scale, tx, ty, ground, a, motion, keyed, forms, under, mix);
+    rect_impl(layer, mask, src, dst, clip, scale, tx, ty, ground, a, motion, keyed, forms);
 }
 
 template <class F, class L>
@@ -5951,7 +5936,7 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
     template void blend_scaled<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, fx, int, int,      \
                                      uint32_t, int, bool);                                                            \
     template void blend_scaled_rect<F, L>(const SurfaceT<F, L>&, const uint8_t*, Rect, const SurfaceT<F, L>&, Rect,   \
-                                          fx, fx, fx, uint32_t, int, bool, bool, const MapsForms*, uint32_t, int);    \
+                                          fx, fx, fx, uint32_t, int, bool, bool, const MapsForms*);                   \
     template void scrim_scaled<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const uint8_t*,                    \
                                      const SurfaceT<F, L>&, uint32_t, int, fx, int, int, uint32_t, int, bool);        \
     template void blend_scaled_premul<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, fx, int,    \

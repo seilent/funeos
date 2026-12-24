@@ -189,8 +189,6 @@ struct LayerRef {
     uint32_t gen = 0;
     bool keyed = true;
     const PaneExtent* ext = nullptr;
-    uint32_t under = 0;
-    int16_t mix = 256;
     const CoverRuns* runs = nullptr;
     bool dither = false, second = false, blurred = false, flat = false, five = false, painted = false, secret = false;
     LayerBind bind = LayerBind::None;

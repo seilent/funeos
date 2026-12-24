@@ -692,19 +692,9 @@ void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, u
         each(ls, n, px, from, std::false_type{}, zero);
     };
     auto copy = [](T& d, const Row& r, int c) { d = r.p[c]; };
-    T kp = F::pack(key), up = F::pack(runs ? runs->under : 0);
-    int mix = runs ? std::clamp(runs->mix, 0, 256) : 256;
+    T kp = F::pack(key);
     auto with_opaque = [&](auto use) {
-        if (mix < 256) {
-            if (a >= 256) {
-                use([up, mix](T& d, const Row& r, int c) { d = F::blend(up, r.p[c], mix); });
-            } else if constexpr (std::is_same_v<F, R565>) {
-                int k5 = alpha5(a);
-                use([up, mix, k5](T& d, const Row& r, int c) { d = lerp565(d, F::blend(up, r.p[c], mix), k5); });
-            } else {
-                use([up, mix, a](T& d, const Row& r, int c) { d = F::blend(d, F::blend(up, r.p[c], mix), a); });
-            }
-        } else if (a >= 256) {
+        if (a >= 256) {
             use(copy);
         } else if constexpr (std::is_same_v<F, R565>) {
             int k5 = alpha5(a);
@@ -741,9 +731,7 @@ void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, u
                 }
                 return x;
             };
-            if (mix < 256)
-                with_opaque([&](auto px) { go(ls, n, px, std::false_type{}); });
-            else if (a >= 256)
+            if (a >= 256)
                 each(ls, n, copy, lead, std::false_type{}, std::false_type{});
             else
                 each(ls, n, [a](T& d, const Row& r, int c) { d = F::blend(d, r.p[c], a); }, lead, std::false_type{},
@@ -1344,8 +1332,7 @@ void swivel(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const uint8
 
 template <class F, class L>
 void swivel_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, uint32_t key, Rect part,
-                 const SurfaceT<F, L>& dst, Rect clip, fx angle, int hinge, int d, int cam, int tx, int ty, int a,
-                 uint32_t under, int mix)
+                 const SurfaceT<F, L>& dst, Rect clip, fx angle, int hinge, int d, int cam, int tx, int ty, int a)
 {
     static_assert(!std::is_same_v<L, Rot>);
     prof::Scope ps(prof::Swivel);
@@ -1355,13 +1342,11 @@ void swivel_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask,
     if (part.empty() || clip.empty() || a <= 0 || d <= 0)
         return;
     a = std::min(a, 256);
-    mix = std::clamp(mix, 0, 256);
     fx c = cos_deg(angle), sn = -sin_deg(angle);
     int k5 = alpha5(a);
-    T kp = F::pack(key), up = F::pack(under);
-    auto mixed = [&](T v) { return mix < 256 ? F::blend(up, v, mix) : v; };
+    T kp = F::pack(key);
     auto opaque = [&](T o, const T* s, const uint8_t*, int sx) -> T {
-        T v = mixed(s[sx]);
+        T v = s[sx];
         if (a >= 256)
             return v;
         if constexpr (std::is_same_v<F, R565>)
@@ -1373,7 +1358,7 @@ void swivel_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask,
         int k = m[sx];
         if (!k)
             return o;
-        T v = mixed(s[sx]);
+        T v = s[sx];
         if (k >= 255 && a >= 256)
             return v;
         if constexpr (std::is_same_v<F, R565>)
@@ -1438,8 +1423,8 @@ template void draw_sprite<R565, Rows>(CanvasT<R565, Rows>&, const SpriteT<R565, 
 template void swivel<R565, Rows>(const S16&, const S16&, const uint8_t*, const S16&, const SwivelCol*, uint32_t, int,
                                  int, bool);
 template void swivel_part<R565, Rows>(const S16&, int, int, const uint8_t*, uint32_t, Rect, const S16&, Rect, fx, int,
-                                      int, int, int, int, int, uint32_t, int);
+                                      int, int, int, int, int);
 template void swivel_part<X888, Rows>(const SR&, int, int, const uint8_t*, uint32_t, Rect, const SR&, Rect, fx, int,
-                                      int, int, int, int, int, uint32_t, int);
+                                      int, int, int, int, int);
 
 }

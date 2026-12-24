@@ -79,8 +79,6 @@ struct PartRuns {
     TurnCol* base = nullptr;
     PartRows* tab = nullptr;
     WarpTally* tally = nullptr;
-    uint32_t under = 0;
-    int mix = 256;
     bool zeros = false, prefetch = true, zero_pairs = true;
 };
 
@@ -136,6 +134,6 @@ void swivel(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const uint8
 template <class F = LiveF, class L = LiveL>
 void swivel_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, uint32_t key, Rect part,
                  const SurfaceT<F, L>& dst, Rect clip, fx angle_deg, int hinge_px, int d_px, int cam_px, int tx,
-                 int ty, int a256, uint32_t under, int mix);
+                 int ty, int a256);
 
 }

@@ -195,7 +195,7 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip, const Tone* tone
     if (b.empty())
         return;
     prof::Scope ps(prof::FrameQuad);
-    Pix key = LiveF::pack(l.key), tint = LiveF::pack(o.rgb), under = LiveF::pack(l.under);
+    Pix key = LiveF::pack(l.key), tint = LiveF::pack(o.rgb);
     uint32_t kc = LiveF::unpack(key);
     bool masked = l.fmt == LayerFmt::Masked && l.mask, tinted = l.fmt == LayerFmt::Cover, bare = tinted && l.mask,
          edges = l.fmt == LayerFmt::Edges && l.mask;
@@ -210,8 +210,7 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip, const Tone* tone
         return masked ? (int)l.mask[l.s.index(i - l.ox, j - l.oy)] : 255;
     };
     auto read = [&](int i, int j) {
-        Pix p = l.s.at(i - l.ox, j - l.oy);
-        return l.mix < 256 ? LiveF::blend(under, p, l.mix) : p;
+        return l.s.at(i - l.ox, j - l.oy);
     };
     auto texel = [&](int i, int j, uint32_t& c) -> int {
         if (i < src.x0 || i >= src.x1 || j < src.y0 || j >= src.y1) {
@@ -488,7 +487,7 @@ void maps_of(FrameScratch& sc, fx scale, fx tx, fx ty, int w, int h, bool second
 bool hom_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c)
 {
     bool tinted = l.fmt == LayerFmt::Cover, opaque = opaque_fmt(l.fmt);
-    if ((!tinted && !(opaque && q.a >= 256)) || l.mix < 256)
+    if (!tinted && !(opaque && q.a >= 256))
         return false;
     double fw[9], h[9];
     q.xf.forward(fw);
@@ -517,7 +516,7 @@ bool affine_h(const Op& q, const LayerRef& l, double* h)
 
 bool affine_ground(const Op& q, const LayerRef& l)
 {
-    return q.kind == OpKind::Quad && q.xf.hom && q.blend == Blend::Copy && opaque_fmt(l.fmt) && l.mix >= 256;
+    return q.kind == OpKind::Quad && q.xf.hom && q.blend == Blend::Copy && opaque_fmt(l.fmt);
 }
 
 bool ground_h(const Op& q, const LayerRef& l, double* h)
@@ -538,7 +537,7 @@ CoverRows& off_rows(FrameScratch& sc, bool keep)
 
 bool mix_hom(const Op& q, const LayerRef& l)
 {
-    return q.kind == OpKind::Quad && q.xf.hom && l.fmt == LayerFmt::Opaque && l.second && !l.mask && l.mix >= 256 &&
+    return q.kind == OpKind::Quad && q.xf.hom && l.fmt == LayerFmt::Opaque && l.second && !l.mask &&
            !q.part && q.blend != Blend::Copy;
 }
 
@@ -608,7 +607,7 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
         return false;
     Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
     if (q.sample != Sample::Nearest) {
-        if (xf.angle != 0 || xf.scale <= 0 || solid || l.mix < 256)
+        if (xf.angle != 0 || xf.scale <= 0 || solid)
             return false;
         if (q.blend == Blend::Copy) {
             if (masked || copy || band || skip)
@@ -649,8 +648,6 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
         runs.zeros = sc.zeros;
         runs.prefetch = sc.prefetch;
         runs.zero_pairs = sc.zero_pairs;
-        runs.under = l.under;
-        runs.mix = l.mix;
         const InkCols* ink = masked ? ink_cols_of(sc, l, s.y0 - l.oy, s.y1 - l.oy)
                              : bare ? ink_cols_of(sc, l)
                                     : nullptr;
@@ -710,7 +707,7 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
         return false;
     Rect p{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
     fx tx = xf.x + xf.scale * l.ox, ty = xf.y + xf.scale * l.oy;
-    if (!masked && q.blend == Blend::Copy && l.mix >= 256) {
+    if (!masked && q.blend == Blend::Copy) {
         copy_scaled_toward(l.s, p, t.s, c, xf.scale, tx, ty, q.rgb, q.a, tone_of(q, sc));
         return true;
     }
@@ -736,7 +733,7 @@ bool pane_op(const Op& o, const LayerRef& l) { return pane_still(o, l) && o.xf.y
 bool pane_rows(const Op& q, const LayerRef& l, Tgt& t, Rect c, Rect s, FrameScratch& sc)
 {
     bool shifted = !pane_op(q, l);
-    if (l.mix < 256 || (shifted && (l.oy == 0 || !pane_still(q, l) || q.a < 256 || (q.xf.y & (kOne - 1)) != 0)))
+    if (shifted && (l.oy == 0 || !pane_still(q, l) || q.a < 256 || (q.xf.y & (kOne - 1)) != 0))
         return false;
     int x = q.xf.x >> kFxBits, dy = q.xf.y >> kFxBits;
     Surface ls = l.s;
@@ -815,7 +812,7 @@ bool swivel_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c)
         (!masked && l.fmt != LayerFmt::Opaque))
         return false;
     swivel_part(l.s, l.ox, l.oy, masked ? l.mask : nullptr, l.key, q.src, t.s, c, xf.angle, xf.hinge, xf.d,
-                xf.camera(), xf.x >> kFxBits, (xf.y >> kFxBits) + xf.rows_y(), q.a, l.under, l.mix);
+                xf.camera(), xf.x >> kFxBits, (xf.y >> kFxBits) + xf.rows_y(), q.a);
     return true;
 }
 
@@ -971,7 +968,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
                           xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, l.key, q.a, true, true, &fm);
         return true;
     }
-    if (l.fmt == LayerFmt::Masked && l.mask && flat_xf(xf) && xf.scale > 0 && l.mix >= 256
+    if (l.fmt == LayerFmt::Masked && l.mask && flat_xf(xf) && xf.scale > 0
 #ifdef FD_RESCUE
         && cut_path(q)
 #endif
@@ -988,7 +985,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     if (opaque_fmt(l.fmt) && xf.angle == 0 && !xf.swivel && xf.scale == kOne && px_whole &&
         q.sample == Sample::Nearest) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
-        if (l.five && !l.keyed && l.fmt == LayerFmt::Opaque && l.mix >= 256 && q.a < 256 &&
+        if (l.five && !l.keyed && l.fmt == LayerFmt::Opaque && q.a < 256 &&
             xf.x + fx_int(l.ox) == 0 && !t.s.x0 && !t.s.y0) {
             int dy = (xf.y >> kFxBits) + l.oy;
             Rect p{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
@@ -999,13 +996,13 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
             return true;
         blend_scaled_rect(l.s, nullptr, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, kOne,
                           xf.x + fx_int(l.ox), xf.y + fx_int(l.oy), l.key, q.a, true,
-                          l.fmt == LayerFmt::Opaque && l.keyed, nullptr, l.under, l.mix);
+                          l.fmt == LayerFmt::Opaque && l.keyed);
         return true;
     }
     Rect full = t.s.rect(), have{0, 0, l.s.w, l.s.h};
     bool whole = l.ox == 0 && l.oy == 0 && l.s.w == t.s.w && l.s.h == t.s.h && t.s.w == kPortraitW &&
                  same_rect(q.src.intersect(have), have) && same_rect(c, full);
-    bool turn = first && whole && l.fmt == LayerFmt::Opaque && l.mix >= 256 && q.sample == Sample::Nearest &&
+    bool turn = first && whole && l.fmt == LayerFmt::Opaque && q.sample == Sample::Nearest &&
                 xf.angle != 0 && !xf.swivel && xf.d > 0 && xf.front() && xf.scale == kOne && px_whole;
     if (turn && (!l.keyed || LiveF::pack(l.key) == LiveF::pack(f.ground))
 #ifdef FD_RESCUE
@@ -1092,7 +1089,7 @@ const ColSpan* cover_of(const Frame& f, int i, const Op& q, const LayerRef& l, c
 bool bare_under(const Frame& f, int first, int i, const LayerRef& l)
 {
     const Op& q = f.ops[i];
-    if (!q.part || l.fmt != LayerFmt::Opaque || l.mask || l.secret || l.mix < 256 ||
+    if (!q.part || l.fmt != LayerFmt::Opaque || l.mask || l.secret ||
         LiveF::pack(l.key) != LiveF::pack(f.ground))
         return false;
     Rect have{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h}, s = q.src.intersect(have);
@@ -1994,7 +1991,7 @@ void plan_mv(const Frame& f, const FrameSources& src, const bool* top, int first
     bool key_ground = ground == LiveF::pack(tok::key_layer);
     if (!top[first] || !src.layer(g.layer, gl) ||
         (gl.keyed ? !key_ground && LiveF::pack(gl.key) != ground : key_ground) || g.a <= 0 ||
-        gl.mix < 256 || !(copy_covers(g, gl, clip) || (g.part && affine_ground(g, gl) && ground_h(g, gl, h))))
+        !(copy_covers(g, gl, clip) || (g.part && affine_ground(g, gl) && ground_h(g, gl, h))))
         return;
     auto in_run = [&](const Op& o) {
         if (o.kind == OpKind::Fill)
@@ -2024,7 +2021,7 @@ void plan_mv(const Frame& f, const FrameSources& src, const bool* top, int first
 
 void solid_rows(const Op& o, const LayerRef& l, Rect clip, int h, FrameScratch& sc, Plan& pl)
 {
-    bool whole = o.covers && pane_op(o, l) && l.mix >= 256;
+    bool whole = o.covers && pane_op(o, l);
     if (!whole && (l.fmt != LayerFmt::Masked || !l.mask))
         return;
     int x = fx_floor(o.xf.x), y = fx_floor(o.xf.y);
@@ -2158,7 +2155,7 @@ void pan_draw(const Frame& f, const PanPair& p, Tgt& t, FrameScratch& sc)
 void cover_rows(const Op& o, const LayerRef& l, Rect clip, int h, FrameScratch& sc, Plan& pl)
 {
     if (!o.covers || o.kind != OpKind::Quad || o.a < 256 || toned(o) || o.sample != Sample::Nearest ||
-        !px_translate(o.xf) || l.fmt != LayerFmt::Opaque || l.keyed || l.mix < 256 ||
+        !px_translate(o.xf) || l.fmt != LayerFmt::Opaque || l.keyed ||
         o.blend != (o.part ? Blend::Copy : Blend::Over))
         return;
     int x = fx_floor(o.xf.x), y = fx_floor(o.xf.y);

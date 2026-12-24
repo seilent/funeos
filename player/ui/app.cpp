@@ -35603,7 +35603,7 @@ bool App::AppSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 
 bool App::AppSrc::rects(uint16_t id, const Rect*& out, int& n) const
 {
-    const FrameSources* s = of(id);
+    const FrameSources* s = id == kPageList ? &ops : of(id);
     return s && s->rects(id, out, n);
 }
 
@@ -49921,11 +49921,78 @@ bool App::OverSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 
 bool App::OverSrc::rects(uint16_t id, const Rect*& out, int& n) const
 {
-    if ((id != kOvGridA && id != kOvGridB) || !app->jink_n_)
+    bool list = id == kPageList && app->list_inked_;
+    if (!list && ((id != kOvGridA && id != kOvGridB) || !app->jink_n_))
         return false;
-    out = app->jink_op_;
-    n = app->jink_n_;
+    out = list ? app->list_ink_.r : app->jink_op_;
+    n = list ? app->list_ink_.n : app->jink_n_;
     return true;
+}
+
+void App::list_ink(const ListGeom& g)
+{
+    PageId id = top();
+    Scope scope(page_fit(id), "list");
+    EqPane* q = eq_pane();
+    list_inked_ = false;
+    if ((id != PageId::Settings && id != PageId::Led && !q) || (q && q->changing()))
+        return;
+    ListInk& k = list_ink_;
+    uint64_t key = stamp_mix({list_ver_, rest_gen_, (uint64_t)id});
+    if (k.key != key) {
+        k = ListInk{};
+        k.key = key;
+    }
+    auto take = [&](auto& s) {
+        int count = s.row_count(), a = 0;
+        if (count <= 0)
+            return;
+        while (a + 1 < count && s.row_px(a + 1) <= g.r.y0)
+            a++;
+        int b = a;
+        while (b + 1 < count && s.row_px(b + 1) < g.r.y1)
+            b++;
+        if (k.hi < k.lo || b + 1 < k.lo || a > k.hi + 1) {
+            k.n = 0;
+            k.lo = a;
+            k.hi = a - 1;
+        }
+        bool fits = true;
+        auto add = [&](int row) {
+            SettingsParts p;
+            s.row_parts(row, s.row_px(row), p);
+            for (Rect t : {p.title.unite(p.value).unite(p.swatch), p.sub}) {
+                if (t.empty())
+                    continue;
+                if (k.n == (int)std::size(k.r)) {
+                    fits = false;
+                    return;
+                }
+                k.r[k.n++] = Rect{0, t.y0 - g.view - 2, kPortraitW, t.y1 - g.view + 2};
+            }
+        };
+        while (k.hi < b)
+            add(++k.hi);
+        while (k.lo > a)
+            add(--k.lo);
+        std::sort(k.r, k.r + k.n, [](const Rect& x, const Rect& y) { return x.y0 < y.y0; });
+        int m = 0;
+        for (int i = 0; i < k.n; i++)
+            if (m && k.r[i].y0 <= k.r[m - 1].y1)
+                k.r[m - 1].y1 = std::max(k.r[m - 1].y1, k.r[i].y1);
+            else
+                k.r[m++] = k.r[i];
+        k.n = m;
+        list_inked_ = fits && m > 0;
+        if (!fits)
+            k = ListInk{};
+    };
+    if (id == PageId::Settings)
+        take(settings_);
+    else if (id == PageId::Led)
+        take(led_page_);
+    else
+        take(*q);
 }
 
 int App::over_ms(Over k, bool closing) const
@@ -50028,7 +50095,11 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     bool turns = over_ == Over::Picker && over_moving_ && !picker_hold_;
     f.reset(under, over_ == Over::Jump ? "jump" : over_ == Over::Keyboard ? "kbd" : turns ? "turn" : "overlay",
             phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);
-    jump_cut_ = false;
+    jump_cut_ = list_inked_ = false;
+#ifndef FD_ALSA
+    if (over_ == Over::Sheet && (!over_moving_ || !e))
+        list_ink_whole();
+#endif
     uint32_t pv = page_quad_ver();
     bool by_id = panel_draws();
     uint16_t sheet = by_id ? kOvLayerId : kOvLayer, card = by_id ? kOvCoverId : kOvCover;
@@ -50127,6 +50198,8 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         ListGeom g;
         bool fade = row_fade_.n > 0 && over_card(over_);
         if (lift_ops_ && list_geom(top(), g)) {
+            if (backend_.gpu_on())
+                list_ink(g);
             list_page(g, &g.r, 1, fade ? 0 : scrim);
             if (!fade)
                 return;
@@ -51910,7 +51983,7 @@ Painted App::jump_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, in
         jump_ink_whole();
 #elif FD_DEVCTL
     if (c.keyed() && log_info_on())
-        jump_ink_check(c, band, ox, oy - at);
+        ink_check("jump", c, band, ox, oy - at, jink_, jink_n_);
 #endif
     return Painted::Done;
 }
@@ -51925,12 +51998,54 @@ void App::jump_ink_whole()
     fonts_.begin_frame(-1);
     jcontent_.render_content(c, fonts_, now_, all, 0, 0);
     fonts_.begin_frame(kGlyphCap);
-    jump_ink_check(c, all, 0, 0);
+    ink_check("jump", c, all, 0, 0, jink_, jink_n_);
+}
+
+void App::list_ink_whole()
+{
+    ListGeom g;
+    if (phase_ != Phase::Page || stack_.empty() || !list_geom(top(), g))
+        return;
+    if (over_moving_) {
+        ListGeom low = g;
+        low.r.y0 += (g.r.y1 - g.r.y0) / 2;
+        list_ink_ = {};
+        list_ink(low);
+    }
+    list_ink(g);
+    const Rect* rects = nullptr;
+    int n = 0;
+    AppSrc(*this, over_src_).rects(kPageList, rects, n);
+    uint64_t at = stamp_mix({list_ink_.key, over_seq_, (uint64_t)(int64_t)g.view, (uint64_t)over_closing_});
+    if (!std::exchange(list_inked_, false) || std::exchange(list_checked_, at) == at)
+        return;
+    Layer l(kPortraitW, kPortraitH);
+    Canvas c(l);
+    c.set_keyed(true);
+    c.set_bound(g.r);
+    c.set_bare(true);
+    {
+        Scope scope(page_fit(top()), "list");
+        DrawMarks keep(*this, true, top(), true);
+        int budget = fonts_.budget(), press = fonts_.press_budget();
+        fonts_.begin_frame(-1);
+        with_rest_page(top(), [](auto& q) {
+            q.set_twin(true);
+            q.set_rest(true);
+        });
+        with_list_page(top(), [&](auto& q) { q.list_paint(c, now_); });
+        with_rest_page(top(), [](auto& q) {
+            q.set_rest(false);
+            q.set_twin(false);
+        });
+        fonts_.set_budget(budget, press);
+    }
+    ink_check("list", c, Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view}, 0, g.view, rects, n);
 }
 #endif
 
 #if FD_DEVCTL || !defined(FD_ALSA)
-void App::jump_ink_check(const Canvas& c, Rect band, int ox, int oy) const
+void App::ink_check(const char* of, const Canvas& c, Rect band, int ox, int oy, const Rect* rects, int n) const
 {
     Surface s = c.surface();
     const uint8_t* m = c.mask();
@@ -51941,9 +52056,9 @@ void App::jump_ink_check(const Canvas& c, Rect band, int ox, int oy) const
     std::vector<uint8_t> in((size_t)(r.x1 - r.x0));
     for (int y = r.y0; y < r.y1; y++) {
         std::fill(in.begin(), in.end(), (uint8_t)0);
-        for (int i = 0; i < jink_n_; i++)
-            if (y - oy >= jink_[i].y0 && y - oy < jink_[i].y1)
-                for (int x = std::max(r.x0, jink_[i].x0 + ox); x < std::min(r.x1, jink_[i].x1 + ox); x++) {
+        for (int i = 0; i < n; i++)
+            if (y - oy >= rects[i].y0 && y - oy < rects[i].y1)
+                for (int x = std::max(r.x0, rects[i].x0 + ox); x < std::min(r.x1, rects[i].x1 + ox); x++) {
                     twice += in[(size_t)(x - r.x0)];
                     in[(size_t)(x - r.x0)] = 1;
                     area++;
@@ -51961,8 +52076,8 @@ void App::jump_ink_check(const Canvas& c, Rect band, int ox, int oy) const
         }
     }
     fprintf(stderr,
-            "funeos: jump ink %s: rows %d-%d, %d rects %lld px, ink %lld px, outside %lld first %d,%d, twice %lld\n",
-            out || twice ? "WRONG" : "ok", r.y0 - oy, r.y1 - oy, jink_n_, (long long)area, (long long)ink,
+            "funeos: %s ink %s: rows %d-%d, %d rects %lld px, ink %lld px, outside %lld first %d,%d, twice %lld\n", of,
+            out || twice ? "WRONG" : "ok", r.y0 - oy, r.y1 - oy, n, (long long)area, (long long)ink,
             (long long)out, bx, by, (long long)twice);
 }
 #endif

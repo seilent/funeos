@@ -4034,11 +4034,13 @@ private:
     bool jump_extent(uint16_t id, PaintedExt& e) const;
     Painted jump_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
 #if FD_DEVCTL || !defined(FD_ALSA)
-    void jump_ink_check(const Canvas& c, Rect band, int ox, int oy) const;
+    void ink_check(const char* of, const Canvas& c, Rect band, int ox, int oy, const Rect* rects, int n) const;
 #endif
 #ifndef FD_ALSA
     void jump_ink_whole();
+    void list_ink_whole();
     uint32_t jink_checked_ = 0;
+    uint64_t list_checked_ = 0;
 #endif
     bool grid_whole(uint32_t v) const;
     bool jump_trails() const;
@@ -5260,6 +5262,13 @@ private:
     Rect jink_[JumpGrid::kInk], jink_op_[JumpGrid::kInk];
     int jink_n_ = 0;
     fx jink_ppu_ = 0;
+    struct ListInk {
+        uint64_t key = 0;
+        int lo = 0, hi = -1, n = 0;
+        Rect r[48];
+    };
+    ListInk list_ink_;
+    bool list_inked_ = false;
     bool jcontent_owed_ = false;
     int64_t jcontent_owed_at_ = -1;
     std::unique_ptr<LayerBuf> jparts_, jcell_;
@@ -6830,6 +6839,7 @@ private:
     Thumb rest_frame_ops(Frame& f, PageId id, int64_t now, uint32_t qv);
     bool rest_frame(int64_t now, Presenter& p, Rect& d);
     bool list_geom(PageId id, ListGeom& g);
+    void list_ink(const ListGeom& g);
     bool row_geom(PageId id, ListGeom& g);
     pos64 list_offset(PageId id);
     bool list_moving(PageId id);

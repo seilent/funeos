@@ -2033,6 +2033,10 @@ Lyrics shot_lyric(const std::string& how)
         lrc = "[00:02.00]夜明けの空\n[00:04.00]はじまりの歌を「灯り」と呼ぶ\n[00:09.00]静かな木立\n";
     else if (how == "cjkspace")
         lrc = "[00:02.00]夜明けの空\n[00:04.00]\u3000灯りを待つ\n[00:09.00]\u3000\n[00:12.00]静かな木立\n";
+    else if (how == "cjkwave")
+        lrc = "[00:02.00]夜明けの空\n[00:04.00]夏の終わりの散歩〜海まで\n[00:09.00]静かな木立\n";
+    else if (how == "cjktilde")
+        lrc = "[00:02.00]夜明けの空\n[00:04.00]夏の終わりの散歩\uFF5E海まで\n[00:09.00]静かな木立\n";
     else if (how == "accent")
         lrc = "[00:00.00]Été à Zürich\n[00:02.00]Quelque part, jusqu'à Genève\n"
               "[00:04.00]Jamais déjà vu, quelque part. Éve, Ångström, Ça y est\n"

@@ -120,6 +120,7 @@ bool closes(uint32_t c)
     case 0x201D:
     case 0x2025:
     case 0x2026:
+    case 0x22EF:
     case 0x3001:
     case 0x3002:
     case 0x3009:
@@ -195,7 +196,9 @@ bool opens(uint32_t c)
 bool sticks(uint32_t c)
 {
     return closes(c) || small_kana(c) || c == 0x30FB || c == 0x30FC || c == 0x3005 || c == 0x303B || c == 0x309D ||
-           c == 0x309E || c == 0x30FD || c == 0x30FE || (c >= 0x3099 && c <= 0x309C) || c == 0xFF65 || c == 0xFF70;
+           c == 0x309E || c == 0x30FD || c == 0x30FE || (c >= 0x3099 && c <= 0x309C) || c == 0xFF65 || c == 0xFF70 ||
+           c == 0x301C || c == 0xFF5E || c == 0x303C || c == 0x30A0 || c == 0xFF9E || c == 0xFF9F || c == 0x203C ||
+           c == 0x203D || (c >= 0x2047 && c <= 0x2049);
 }
 
 bool particle_cp(uint32_t c)

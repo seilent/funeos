@@ -562,6 +562,13 @@ public:
         return over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard ? menu_.bounds() : Rect{};
     }
     bool animating(bool pan = true) const;
+    bool style_on() const
+    {
+        if constexpr (board::kStyleUi)
+            return style_.on();
+        else
+            return false;
+    }
     bool style_idle() const
     {
         if constexpr (board::kStyleUi)
@@ -2853,13 +2860,6 @@ private:
     void sys_step(int64_t now);
     void sys_ops(Frame& f, int64_t now);
     fd::Shown sys_show(int64_t now, Presenter& p, Rect& d);
-    bool style_on() const
-    {
-        if constexpr (board::kStyleUi)
-            return style_.on();
-        else
-            return false;
-    }
     bool style_owed() const
     {
         if constexpr (board::kStyleUi)

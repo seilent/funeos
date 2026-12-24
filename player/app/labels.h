@@ -38,6 +38,8 @@ inline const char* stats_word(App& app, int64_t now)
             return "saver-interlude";
         return "saver-scene";
     }
+    if (app.phase() == Phase::Home && app.style_on())
+        return "style";
     bool home = app.phase() == Phase::Home || app.phase() == Phase::HomeEnter || app.phase() == Phase::HomeExit;
     if (home && app.pan_ending(now))
         return "qp-pan-end";

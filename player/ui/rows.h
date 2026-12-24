@@ -239,6 +239,7 @@ public:
     Rect in_band(Rect area, int64_t now, uint64_t stamp);
     void band_done(Rect band, Rect area, bool ok);
     bool in_ready() const { return in_ready_; }
+    int64_t out_frames(int64_t now) const;
     void restage()
     {
         in_done_ = 0;

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "canvas.h"
@@ -85,7 +86,7 @@ template <> struct SlotTail<0> {
 enum class GpuDefer : uint8_t { None, Run, Named };
 
 constexpr uint8_t kSlotRest = 1, kSlotAhead = 2, kSlotOpen = 4, kSlotWatch = 8;
-constexpr int kGpuCopyRows = 320;
+constexpr int kGpuCopyRows = 320, kGpuParts = 8;
 constexpr int kOwedEvery = 4;
 
 class SlotTable : SlotTail<board::kGlUpSpans> {
@@ -98,6 +99,7 @@ public:
     void clear()
     {
         slots_.clear();
+        stale_.clear();
         owed_.clear();
         owed_go_ = false;
         owed_rest_ = owed_forced_ = owed_skips_ = 0;
@@ -126,7 +128,7 @@ public:
     int target(int slot, uint32_t layer, uint32_t version, bool band, uint32_t done) const;
     void skip(int slot) { skips_ += writable(slot); }
     void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, GpuDefer defer, int gx = 0,
-               uint32_t gnd = 0, const Rect* owe = nullptr);
+               uint32_t gnd = 0, const Rect* owe = nullptr, const Rect* put = nullptr);
     void ground_of(int slot, uint32_t src, int& gx, uint32_t& gnd) const;
     void land();
     bool writes(int slot, uint32_t& layer, uint32_t& version) const;
@@ -147,10 +149,12 @@ public:
     bool owed_rect(int slot, uint32_t layer, uint32_t version, Rect& out) const;
     uint32_t buf_id(int slot, int j) const;
     bool buf_sampled(int slot, int j, uint32_t done) const;
+    void flattened(int slot, int j, const GlRect& d);
     void flat(int slot, int j, uint32_t seq);
     void flat(int slot, int j, uint32_t seq, uint32_t layer, uint32_t version);
     void drop(int slot, int j);
-    void ring(int slot, int j, int w, int h);
+    void ring(int slot, int j, int w, int h, bool edge = false);
+    void spoil(int slot);
     bool whole(int slot, uint32_t layer) const;
     int rows(int slot, uint32_t layer, uint32_t version, int* first = nullptr) const;
     void carry(int slot, uint32_t layer, uint32_t version, bool whole, int first, int rows);
@@ -161,7 +165,11 @@ public:
     bool copy_owed(int slot, uint32_t layer, uint32_t version) const { return copy_at(slot, layer, version) >= 0; }
     bool edge_owed(const GlFrameCmd& c, uint32_t since, int& slot, uint32_t& layer, uint32_t& version) const;
     void ahead_open(int slot, bool on);
-    void ahead_once(int slot) { once_ = slot; }
+    void ahead_once(int slot, bool pane)
+    {
+        once_ = slot;
+        once_pane_ = pane;
+    }
     void open_rows(int rows) { open_rows_ = rows; }
     uint32_t commits() const { return commits_; }
     void redirty(const uint32_t* ids, size_t n);
@@ -189,8 +197,8 @@ private:
         int rows = 0, first = 0, gx = 0;
         uint32_t gnd = 0;
         Rect owed, wait;
-        int ahead = 0, cols = 0, slot = 0;
-        bool prefix = false;
+        int ahead = 0, cols = 0, slot = 0, stale0 = 0, stale1 = 0;
+        bool prefix = false, rung = false, by_row = true;
         uint8_t kind = 0;
     };
     struct Slot {
@@ -221,10 +229,15 @@ private:
     int copy_at(int slot, uint32_t layer, uint32_t version) const;
     int owed_pick() const;
     static void kind_set(Slot& sl, uint8_t bits, bool on);
+    static void stale_add(Rec& b, int y0, int y1);
+    static void stale_cut(Rec& b, int y0, int y1);
+    void stale_keep(const Rec& b);
+    void stale_take(Rec& b) const;
 
     std::vector<Slot> slots_;
     std::vector<uint32_t> last_, owed_;
-    bool owed_go_ = false;
+    std::vector<std::pair<int, int>> stale_;
+    bool owed_go_ = false, once_pane_ = false;
     int owed_rest_ = 0, owed_forced_ = 0, owed_skips_ = 0;
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
     uint32_t skips_ = 0, guard_ = 0, commits_ = 0;

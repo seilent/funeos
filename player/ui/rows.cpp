@@ -659,14 +659,16 @@ Rect PivotMotion::in_band(Rect area, int64_t now, uint64_t stamp)
     }
     if (!split())
         return {};
-    int64_t out = tok::motion_pivotOut >> kFxBits;
-    int64_t left_ns = (out - 1 - std::clamp<int64_t>(now - at_, 0, out)) * 1000000;
-    int64_t frames = 1;
-    if (g_pane_period > 0)
-        frames = std::max<int64_t>(1, (left_ns + g_pane_period - 1) / g_pane_period);
-    int64_t rows = std::max(0, area.y1 - y0);
+    int64_t frames = out_frames(now), rows = std::max(0, area.y1 - y0);
     int step = (int)((rows + frames - 1) / frames);
     return Rect{area.x0, y0, area.x1, std::min(area.y1, y0 + step)};
+}
+
+int64_t PivotMotion::out_frames(int64_t now) const
+{
+    int64_t out = tok::motion_pivotOut >> kFxBits;
+    int64_t left_ns = (out - 1 - std::clamp<int64_t>(now - at_, 0, out)) * 1000000;
+    return g_pane_period > 0 ? std::max<int64_t>(1, (left_ns + g_pane_period - 1) / g_pane_period) : 1;
 }
 
 void PivotMotion::band_done(Rect band, Rect area, bool ok)

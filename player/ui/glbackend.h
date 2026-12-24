@@ -698,7 +698,7 @@ public:
     bool write(int key, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band = false,
                const SlotDamage* d = nullptr, bool cells = false, bool copy = false, int64_t room = 0);
     void wrote(int key, Rect dirty, bool whole, int64_t bytes = 0, const Rect* paid = nullptr, int gx = 0,
-               uint32_t gnd = 0, const Rect* owe = nullptr);
+               uint32_t gnd = 0, const Rect* owe = nullptr, const Rect* put = nullptr);
     int ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed, uint32_t layer,
                  uint32_t version);
     int ink_owed(int key, uint32_t layer, uint32_t version) const;
@@ -742,10 +742,10 @@ public:
     }
     void masters_ahead(const FrameSources& src, int64_t& budget);
     void ahead_open(const uint16_t* layers, int n, bool on);
-    void ahead_once(int key)
+    void ahead_once(int key, bool band = false)
     {
-        if (kCopyClasses > 0 && table_.dirty(key))
-            table_.ahead_once(key);
+        if (kCopyClasses > 0 && (band || table_.dirty(key)))
+            table_.ahead_once(key, band);
     }
     void master_ink(int key);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both = false);

@@ -744,6 +744,7 @@ void GlBackend::evict(int key, int by)
         for (int j = 0; j < r.n; j++)
             if (const SlotBuf& b = pool_[(size_t)r.buf[j]]; b.px)
                 explicit_bzero(b.px, (size_t)b.bytes);
+        table_.spoil(key);
         if constexpr (board::kGlUpSpans > 0)
             table_.wipe(key);
     }
@@ -850,7 +851,7 @@ bool GlBackend::snapshot(const Frame& f, const FrameSources& src, int key, uint3
     if (snap_.lw != GlLowered::Ok || stale.any() || pool_fail_)
         return false;
     if (ring)
-        table_.ring(key, j, slot.w, slot.h);
+        table_.ring(key, j, slot.w, slot.h, key == kGpuPageSnapKey);
     uint32_t seq = 0;
     snap_.step = 4;
     snap_.post = p_->gpu_flatten(cmd, key, j, seq);
@@ -1868,6 +1869,7 @@ void GlBackend::refill()
     d.sub[0] = GlRect{0, 0, 1, 1};
     d.clip = c.damage;
     gl_rect(d.m, gl::kScreenSlotW - 1, gl::kScreenSlotH - 1, 1, 1, gl::kScreenSlotW, gl::kScreenSlotH);
+    table_.ring(kGpuPageSnapKey, 0, gl::kScreenSlotW, gl::kScreenSlotH, true);
     if (p_->gpu_flatten(c, kGpuPageSnapKey, 0, seq) == GpuPost::Posted)
         table_.flat(kGpuPageSnapKey, 0, seq);
 }
@@ -1935,7 +1937,7 @@ bool GlBackend::takes(int key, uint32_t layer, uint32_t version, bool band)
 }
 
 void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect* paid, int gx, uint32_t gnd,
-                      const Rect* owe)
+                      const Rect* owe, const Rect* put)
 {
     if (!open_)
         return;
@@ -1951,7 +1953,7 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
         if (!in_run_ || op == id_ops_.end() || op->second != wv)
             defer = GpuDefer::Named;
     }
-    table_.wrote(key, dirty, whole, bytes, paid, defer, gx, gnd, owe);
+    table_.wrote(key, dirty, whole, bytes, paid, defer, gx, gnd, owe, put);
     ink_owe(key, dirty);
 }
 
@@ -2481,8 +2483,8 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
             Rect rows{x0, l.v.r.y0 - 1 + sr.y0[i], x1, l.v.r.y0 - 1 + sr.y0[i] + sr.rows[i]};
             up += gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold, palette(ui_scheme()).bg);
         }
-        Rect none;
-        wrote(key, sr.dirty(l.t.w), sr.done, up, &sr.paid, 0, 0, cur ? &none : nullptr);
+        Rect none, put = sr.dirty(l.t.w);
+        wrote(key, put, sr.done, up, &sr.paid, 0, 0, cur ? &none : nullptr, &put);
         budget -= std::max<int64_t>(up, row);
         return sr.done;
     }
@@ -3753,7 +3755,8 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
         copy_ns_ = prof::mono_ns() - c0;
         copy_b_ = std::max(up, urow);
     }
-    wrote(key, sr.dirty(r.t.w), sr.done, up, &sr.paid);
+    Rect put = sr.dirty(r.t.w);
+    wrote(key, put, sr.done, up, &sr.paid, 0, 0, nullptr, &put);
     if (sr.done && !table_.pinned(key) && (wr.n > 1 || fresh))
         r.both = false;
     if ((sr.done || warm_end_ < 0) &&

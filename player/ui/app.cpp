@@ -52248,17 +52248,18 @@ void App::pane_bind(int k)
     l.painted = true;
 }
 
-void App::pane_put(int k, int64_t& budget)
+bool App::pane_put(int k, int64_t& budget)
 {
     int role = pivot_role(k ? kPivPaneC : kPivPaneL);
     GpuLayer& l = *pivot_gpu(role);
     if (!l.painted || l.over)
-        return;
+        return false;
     GpuSpan sp{&piv_log_[k], kScreen, Rect{0, 0, l.t.w, l.t.h}};
     SlotDamage d = sp.damage();
-    backend_.upload(role, l, budget, false, &d);
+    bool done = backend_.upload(role, l, budget, false, &d);
     if (backend_.held(role, gpu_key((uint16_t)role, l), l.ver))
         l.rows = l.t.h;
+    return done;
 }
 
 bool App::pane_arrive_key()
@@ -52568,8 +52569,14 @@ void App::PivHooks::after(Presenter&, int64_t& budget)
         }
     }
     int first = !album && a.piv_took_ && leave == kPivPaneC ? 1 : 0;
-    for (int i = 0; i < (album ? 1 : 2) && budget > 0; i++)
-        a.pane_put(first ^ i, budget);
+    bool fed = enter;
+    for (int i = 0; i < (album ? 1 : 2) && budget > 0; i++) {
+        int k = first ^ i;
+        if (a.pane_put(k, budget) && in == (k ? kPivPaneC : kPivPaneL))
+            fed = true;
+    }
+    if (ahead && fed)
+        a.backend_.ahead_once(pivot_role(in), true);
     a.pivot_ahead(budget);
 }
 
@@ -52910,6 +52917,13 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
         in = pane_layer(m.in().px);
         shown = pane_layer(m.shown(now).px);
         hooks.leave = pane_layer(m.out().px);
+        hooks.in = in;
+        bool enter = m.entering(now);
+        hooks.enter = enter && piv_enter_run_ != m.run();
+        hooks.ahead = in != hooks.leave && m.switching(now) &&
+                      (enter ? hooks.enter : m.in_ready() || m.out_frames(now) > 1);
+        if (enter)
+            piv_enter_run_ = m.run();
     });
     pivot_bind(f, in);
     const GpuLayer* sl = pivot_gpu(pivot_role(shown));

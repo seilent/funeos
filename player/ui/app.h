@@ -6154,9 +6154,12 @@ private:
 #ifdef FD_GL
     GpuLayer gpu_pane_a_;
     uint64_t over_land_seq_ = 0;
+    uint32_t piv_enter_run_ = 0;
     struct PivHooks : FrameHooks {
         App& a;
         uint16_t leave = 0;
+        uint16_t in = 0;
+        bool enter = false, ahead = false;
         bool album = false;
         int64_t over = 0;
         explicit PivHooks(App& app) : a(app) {}
@@ -6169,7 +6172,7 @@ private:
     const GpuLayer* pivot_gpu(int role) const;
     void pivot_bind(const Frame& f, uint16_t in);
     void pane_bind(int k);
-    void pane_put(int k, int64_t& budget);
+    bool pane_put(int k, int64_t& budget);
     int pivot_hold_pane() const;
     bool pivot_hold_lag() const;
     void pivot_hold_put(int64_t& budget);

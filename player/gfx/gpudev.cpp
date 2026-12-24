@@ -326,6 +326,8 @@ void GpuDevice::gpu_service()
             if (at != flat_.end()) {
                 flat_.erase(at);
                 screen = screen || c.target;
+                if constexpr (board::kGlOwnAhead > 0)
+                    dropped_.push_back(c.target);
             }
             gstats_.drops++;
         }
@@ -686,6 +688,7 @@ GpuPost GpuDevice::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_
     flat_seq_ = seq;
     table_->open_rows(gpu_open_rows());
     table_->commit(seq, c);
+    table_->flattened(slot, buf, c.damage);
     flat_.push_back(seq);
     gpu_done_store();
     mail_.push_back({seq, c});

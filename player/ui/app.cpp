@@ -39420,12 +39420,21 @@ bool App::np_ops_gate() const
 
 bool App::np_touch_due() const
 {
-    return !np_touched_ && pane_diffs() && !animating(false) && fonts_.faces_ready();
+    return (!np_touched_ || (kOpenAfterPost && !page_touched_)) && pane_diffs() && !animating(false) &&
+           fonts_.faces_ready();
 }
 
 void App::np_touch()
 {
-    np_touched_ = true;
+    if (std::exchange(np_touched_, true)) {
+        page_touched_ = true;
+        PaintedExt e;
+        e.r = kScreen;
+        e.bind = PaintedBind::Twin;
+        e.keyed = true;
+        backend_.touch_vacant(rest_src_, kRestPage, e);
+        return;
+    }
     for (uint16_t id : kNpRestLayers) {
         PaintedExt e;
         bool text = id == kNpText0 || id == kNpText0 + 1;

@@ -937,6 +937,23 @@ void GlBackend::touch(const FrameSources& src, uint16_t layer, const PaintedExt&
     }
 }
 
+void GlBackend::touch_vacant(const FrameSources& src, uint16_t layer, const PaintedExt& e)
+{
+    int w = e.r.x1 - e.r.x0 + 2, h = e.r.y1 - e.r.y0 + 2;
+    bool vacant = false;
+    for (int k = kGpuIdKey0; k <= kGpuKeys && open_ && !painted_key(layer) && !vacant; k++) {
+        GpuKeyDef d = gpu_key_def(k);
+        GpuSlotSize s = shape(k);
+        vacant = d.kind == GpuKind::Painted && !d.piece && d.bufs == 2 && !s.fold && s.w >= w && s.h >= h &&
+                 !id_layers_[(size_t)(k - kGpuIdKey0)] && !table_.bound(k);
+    }
+    vacant = vacant && id_make(layer, GpuKind::Painted, w, h, 2, false, false, false);
+    if (vacant)
+        touch(src, layer, e);
+    log_info("funeos: gl layer %u %s at rest, key %d\n", (unsigned)layer, vacant ? "made" : "not made",
+             painted_key(layer));
+}
+
 void GlBackend::pin(const uint16_t* keys, int n)
 {
     if (pins_.size() == (size_t)n && std::equal(pins_.begin(), pins_.end(), keys))

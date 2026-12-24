@@ -7579,7 +7579,7 @@ private:
     int held_key_ = 0, held_ticks_ = 0;
     GlHeld held_last_;
     const char* held_label_ = "";
-    bool held_owed_ = false, np_touched_ = false;
+    bool held_owed_ = false, np_touched_ = false, page_touched_ = false;
     int64_t ahead_cap_ = -1, ahead_painted_ = 0, hold_take_ = 0;
     uint64_t ahead_sent_ = 0;
     bool ahead_in_ = false;

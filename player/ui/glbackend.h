@@ -790,6 +790,7 @@ public:
     void master_ink(int key);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both = false);
     void touch(const FrameSources& src, uint16_t layer, const PaintedExt& e);
+    void touch_vacant(const FrameSources& src, uint16_t layer, const PaintedExt& e);
     void pin(const uint16_t* keys, int n);
     void span_keys(const uint16_t* keys, int n, bool input);
     bool span_post();

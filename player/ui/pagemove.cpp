@@ -164,9 +164,13 @@ constexpr Key kT3zX[] = {{100, F(0.69)}, {417, F(0.55)}};
 constexpr fx kT3zY = F(0.84);
 constexpr int kT3zCut = 17, kT3zLand = 417;
 constexpr Key kT4zA[] = {{0, F(1.0)}, {17, F(0.45)}, {33, F(0.26)}, {50, F(0.11)}, {67, F(0.06)}, {83, 0}};
-constexpr fx kT4zDrop = F(13.2), kT4zHeader0 = F(0.37);
-constexpr int kT4zDropLen = 67, kT4zHeader = 133, kT4zHeaderLand = 300;
-constexpr Key kT4zCut[] = {{283, 0}, {300, F(0.5)}, {317, F(1.0)}};
+constexpr fx kT4zDrop = F(13.2);
+constexpr int kT4zDropLen = 67, kT4zHeader = 283;
+constexpr Key kT4zZoom[] = {{133, F(1.3525)}, {149, F(1.2875)}, {166, F(1.22)},   {183, F(1.16)},  {199, F(1.11)},
+                            {216, F(1.07)},   {233, F(1.0375)}, {249, F(1.015)}, {266, F(1.0025)}, {283, F(1.0)}};
+constexpr Key kT4zZoomA[] = {{133, F(0.24)}, {149, F(0.61)}, {166, F(0.78)}, {183, F(0.86)}, {199, F(0.89)},
+                             {216, F(0.94)}, {233, F(0.97)}, {249, F(0.99)}, {283, F(1.0)}};
+constexpr Key kT4zCut[] = {{283, 0}, {300, F(0.61)}, {317, F(0.94)}, {333, F(1.0)}};
 
 constexpr Key kT7PaneR[] = {{0, F(-2.96)}, {250, F(-68.29)}, {335, F(-85.93)}};
 constexpr Key kT7PaneX[] = {{0, 0}, {250, F(68.51)}, {326, F(84.7)}};
@@ -1135,14 +1139,14 @@ void PageMove::art_legs(const MoveEnds& e, const MoveForms& f)
     tie(Part::Header);
 }
 
-void PageMove::zoom_legs(const MoveEnds& e, const Key* s, int ns, const Key* a, int na, fx px, int header)
+void PageMove::zoom_legs(const Key* s, int ns, const Key* a, int na, fx px, fx py, int header)
 {
     keys(Part::Zoom, Prop::S, s, ns);
     step(Part::Zoom, Prop::A, 0, a[0].v, a[0].t);
     for (int i = 0; i + 1 < na; i++)
         append(Leg{Part::Zoom, Prop::A, a[i].v, a[i + 1].v, a[i].t, a[i + 1].t - a[i].t, Curve::Linear});
-    set(Part::Zoom, Prop::PX, fx_mul(px, e.sw));
-    set(Part::Zoom, Prop::PY, e.zoom_base);
+    set(Part::Zoom, Prop::PX, px);
+    set(Part::Zoom, Prop::PY, py);
     step(Part::Header, Prop::A, 0, kOne, header);
 }
 
@@ -1196,17 +1200,19 @@ void PageMove::page_zoom(const MoveEnds& e)
         ramp(Part::Ground, Prop::A, 0, kOne, ms(tok::motion_groundDelay), ms(tok::motion_ground), Curve::Linear);
 }
 
-void PageMove::page_fade(const MoveEnds& e)
+void PageMove::page_fade(const MoveEnds& e, const MoveForms& f)
 {
     swap_ = ms(tok::motion_swap);
     for (Part p : {Part::Leave, Part::LeaveHeader, Part::LeavePivots})
         keys(p, Prop::A, kT4zA, nkeys(kT4zA));
     ramp(Part::Leave, Prop::Y, 0, fx_mul(kT4zDrop, e.px_u), 0, kT4zDropLen, Curve::Linear);
     set(Part::LeaveGround, Prop::A, kOne);
-    for (Part p : {Part::Header, Part::Pivots}) {
-        step(p, Prop::A, 0, kT4zHeader0, kT4zHeader);
-        append(Leg{p, Prop::A, kT4zHeader0, kOne, kT4zHeader, kT4zHeaderLand - kT4zHeader, Curve::Linear});
-    }
+    if (e.zoom && f.header_zoom)
+        zoom_legs(kT4zZoom, nkeys(kT4zZoom), kT4zZoomA, nkeys(kT4zZoomA), e.zoom_x, e.zoom_y, kT4zHeader);
+    else
+        step(Part::Header, Prop::A, 0, kOne, kT4zHeader);
+    keys(Part::Pivots, Prop::A, kT4zCut, nkeys(kT4zCut));
+    hold(Part::Pivots);
     keys(Part::Content, Prop::A, kT4zCut, nkeys(kT4zCut));
     set(Part::Content, Prop::S, kOne);
     if (e.grounds)
@@ -1381,7 +1387,8 @@ void PageMove::row_pop(const MoveEnds& e, const MoveForms& f)
     }
     word_end_ = word_legs(WordLeg::Pop, e);
     if (e.zoom && f.header_zoom)
-        zoom_legs(e, kT4RowZoom, nkeys(kT4RowZoom), kT4RowZoomA, nkeys(kT4RowZoomA), kT4RowZoomX, kT4RowHeader);
+        zoom_legs(kT4RowZoom, nkeys(kT4RowZoom), kT4RowZoomA, nkeys(kT4RowZoomA), fx_mul(kT4RowZoomX, e.sw),
+                  e.zoom_base, kT4RowHeader);
     else
         step(Part::Header, Prop::A, 0, kOne, kT4RowHeader);
     if (e.pivots)
@@ -1410,7 +1417,7 @@ void PageMove::pivot_pop(const MoveEnds& e, const MoveForms& f)
     }
     word_end_ = word_legs(WordLeg::Pop, e);
     if (e.zoom && f.header_zoom) {
-        zoom_legs(e, nullptr, 0, kT4PivZoomA, nkeys(kT4PivZoomA), kT4PivZoomX, kT4PivHeader);
+        zoom_legs(nullptr, 0, kT4PivZoomA, nkeys(kT4PivZoomA), fx_mul(kT4PivZoomX, e.sw), e.zoom_base, kT4PivHeader);
         ramp(Part::Zoom, Prop::S, tok::motion_headerZoom, kOne, kT4PivZoomIn, kT4PivHeader - kT4PivZoomIn,
              Curve::EaseOut);
     } else {
@@ -1517,7 +1524,7 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
         page_zoom(e);
         break;
     case MoveKind::T4z:
-        page_fade(e);
+        page_fade(e, f);
         break;
     case MoveKind::T3m: {
         swap_ = ms(tok::motion_swap);

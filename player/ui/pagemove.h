@@ -246,9 +246,9 @@ private:
     void row_pop(const MoveEnds& e, const MoveForms& f);
     void pivot_pop(const MoveEnds& e, const MoveForms& f);
     void rows_out(const MoveEnds& e, bool home);
-    void zoom_legs(const MoveEnds& e, const Key* s, int ns, const Key* a, int na, fx px, int header);
+    void zoom_legs(const Key* s, int ns, const Key* a, int na, fx px, fx py, int header);
     void page_zoom(const MoveEnds& e);
-    void page_fade(const MoveEnds& e);
+    void page_fade(const MoveEnds& e, const MoveForms& f);
 
     MoveKind kind_ = MoveKind::T3;
     int64_t t0_ = 0;

@@ -179,6 +179,10 @@ uint16_t DevTree::cls_setting(int key)
         return kClsChg;
     case K::ScreenLock:
     case K::Hold:
+    case K::HoldScreen:
+    case K::HoldVolume:
+    case K::HoldMedia:
+    case K::HoldPower:
     case K::LockKnob:
     case K::OffKeys:
     case K::SwapKeys:

@@ -40,6 +40,8 @@ int pivot_at(int shown) { return kDropped >= 0 && shown >= kDropped ? shown + 1 
 const char* kUsbNames[] = {"storage", "charge", "audio", "mtp", "ask", "web ui"};
 static_assert(std::size(kUsbNames) == (size_t)UsbMode::Web + 1);
 
+uint8_t hold_bits(SettingsPage::Key k) { return kHoldClasses[(int)k - (int)SettingsPage::Key::HoldScreen].bits; }
+
 const char* key_sub(SettingsPage::Key k)
 {
     using K = SettingsPage::Key;
@@ -109,7 +111,6 @@ std::string scrob_word(const ScrobRowView& v)
 }
 const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kBootLogoNames[] = {"fune", "picture"};
-const char* kHoldNames[] = {"screen only", "keys only", "both"};
 const char* kFourthKeyNames[] = {"play/pause", "previous"};
 const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kBackgroundNames[] = {"gray", "black"};
@@ -348,7 +349,6 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::PowerMenu:
     case Key::OffKeys:
     case Key::BootLogo:
-    case Key::Hold:
     case Key::SwapKeys:
     case Key::FourthKey:
     case Key::Remote:
@@ -603,7 +603,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     if (!host && !board::kHasHold)
         row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
     if (board::kHasHold)
-        row(Key::Hold, "hold", kHoldNames[(int)prefs_.hold], false);
+        row(Key::Hold, "hold", hold_set_shown(prefs_.hold_set), true);
     if (!host)
         row(Key::PowerMenu, "power menu", prefs_.power_menu ? "on" : "off", false);
     if (!host && !(editing_ && edit_key_ == Key::PowerMenu ? original_.power_menu : prefs_.power_menu)) {
@@ -1171,7 +1171,6 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::ScreenOff:
     case Key::Idle:
     case Key::OffKeys:
-    case Key::Hold:
     case Key::StatusVolume:
     case Key::Accent:
     case Key::ScreenLock:
@@ -1254,6 +1253,10 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::SwapKeys:
     case Key::FourthKey:
     case Key::UsbDebug:
+    case Key::HoldScreen:
+    case Key::HoldVolume:
+    case Key::HoldMedia:
+    case Key::HoldPower:
     case Key::MinorUpdates:
         return RowKind::Draft;
     case Key::Balance:
@@ -1296,7 +1299,6 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Saver:
     case Key::ClockFormat:
     case Key::OffKeys:
-    case Key::Hold:
         n = 3;
         break;
     case Key::PlayThrough:
@@ -1352,6 +1354,10 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::BootLogo:
     case Key::ColorScheme:
     case Key::Background:
+    case Key::HoldScreen:
+    case Key::HoldVolume:
+    case Key::HoldMedia:
+    case Key::HoldPower:
     case Key::MinorUpdates:
         n = 2;
         break;
@@ -1454,12 +1460,15 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.color_scheme;
     case Key::Background:
         return (int)p.background;
-    case Key::Hold:
-        return (int)p.hold;
     case Key::UsbMode:
         return (int)p.usb_mode;
     case Key::UsbDebug:
         return info_.usb_debug_held || p.usb_debug;
+    case Key::HoldScreen:
+    case Key::HoldVolume:
+    case Key::HoldMedia:
+    case Key::HoldPower:
+        return (p.hold_set & hold_bits(k)) != 0;
     case Key::MinorUpdates:
         return p.minor_updates;
     case Key::BtCodec:
@@ -1639,9 +1648,6 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
     case Key::Background:
         p.background = v ? Background::Black : Background::Gray;
         break;
-    case Key::Hold:
-        p.hold = (HoldLock)v;
-        break;
     case Key::Companion:
         p.companion = v != 0;
         break;
@@ -1753,6 +1759,12 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::UsbDebug:
         p.usb_debug = v != 0;
+        break;
+    case Key::HoldScreen:
+    case Key::HoldVolume:
+    case Key::HoldMedia:
+    case Key::HoldPower:
+        p.hold_set = uint8_t(v ? p.hold_set | hold_bits(k) : p.hold_set & ~hold_bits(k));
         break;
     case Key::MinorUpdates:
         p.minor_updates = v != 0;
@@ -2043,6 +2055,12 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
         }
         break;
     }
+    case Key::Hold:
+        out.push_back({Key::None, sub_of(opener), "", true, true});
+        for (size_t i = 0; i < std::size(kHoldClasses); i++)
+            out.push_back({(Key)((int)Key::HoldScreen + (int)i), kHoldClasses[i].title,
+                           prefs_.hold_set & kHoldClasses[i].bits ? "on" : "off"});
+        break;
     default:
         if (led_state_key(opener)) {
             LedSlot s = led_slot_of(opener);
@@ -2189,7 +2207,7 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         begin_edit(now);
         return Act::None;
     }
-    if (r.key == Key::Folders || r.key == Key::About || r.key == Key::DateTime)
+    if (r.key == Key::Folders || r.key == Key::About || r.key == Key::DateTime || r.key == Key::Hold)
         return Act::RowSheet;
     if (r.key == Key::Eq)
         return Act::Eq;

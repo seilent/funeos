@@ -11,15 +11,8 @@ struct input_absinfo;
 
 namespace fd {
 
-enum class HoldLock : uint8_t { Screen, Keys, Both };
-
 constexpr uint8_t kLockTouch = 1, kLockVolume = 2, kLockMedia = 4, kLockPower = 8, kLockOther = 16;
 constexpr uint8_t kLockKeys = kLockVolume | kLockMedia | kLockPower | kLockOther;
-
-constexpr uint8_t lock_of(HoldLock h)
-{
-    return h == HoldLock::Screen ? kLockTouch : h == HoldLock::Keys ? kLockKeys : uint8_t(kLockTouch | kLockKeys);
-}
 
 struct WlTouch;
 

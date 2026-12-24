@@ -58,6 +58,15 @@ constexpr OutputPriority priority_used(OutputPriority v, bool detect)
     return !detect && v == OutputPriority::Newest ? OutputPriority::Bluetooth : v;
 }
 enum class Scrobble : uint8_t { Off, On };
+struct HoldClass {
+    uint8_t bits;
+    const char* word;
+    const char* title;
+};
+constexpr HoldClass kHoldClasses[] = {{kLockTouch, "screen", "screen"},
+                                      {kLockVolume, "volume", "volume keys"},
+                                      {kLockMedia | kLockOther, "media", "media keys"},
+                                      {kLockPower, "power", "power key"}};
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 constexpr int kWbSteps = 10;
 constexpr int kWbFloor = 600;
@@ -99,7 +108,7 @@ struct Prefs {
     bool power_menu = true;
     OffKeys off_keys = OffKeys::All;
     int boot_logo = kBootFune;
-    HoldLock hold = HoldLock::Screen;
+    uint8_t hold_set = kLockTouch;
     bool swap_keys = false;
     FourthKey fourth_key = FourthKey::Play;
     bool remote = true;
@@ -172,7 +181,7 @@ struct Prefs {
     {
         return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && background == o.background && ui_style == o.ui_style && color_scheme == o.color_scheme && brightness == o.brightness && wb == o.wb &&
                saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
-               lock_knob == o.lock_knob && power_menu == o.power_menu && off_keys == o.off_keys && hold == o.hold && swap_keys == o.swap_keys && fourth_key == o.fourth_key && boot_logo == o.boot_logo && remote == o.remote && artists == o.artists && play_through == o.play_through &&
+               lock_knob == o.lock_knob && power_menu == o.power_menu && off_keys == o.off_keys && hold_set == o.hold_set && swap_keys == o.swap_keys && fourth_key == o.fourth_key && boot_logo == o.boot_logo && remote == o.remote && artists == o.artists && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && saver_blur == o.saver_blur && np_when_idle == o.np_when_idle && quickplay == o.quickplay &&
                jack_detect == o.jack_detect && artist_photo == o.artist_photo && lyrics_style == o.lyrics_style && no_synced == o.no_synced && mv_style == o.mv_style && mv_random == o.mv_random && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && gestures == o.gestures && kana_keys == o.kana_keys && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_debug == o.usb_debug && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&
@@ -227,6 +236,11 @@ int balance_limit();
 std::string prefs_text(const Prefs& p);
 std::string prefs_backup_text(const Prefs& p);
 std::map<std::string, std::string> ini_map(const std::string& text);
+std::vector<std::string> ini_words(const std::string& value);
+bool hold_set_of(const std::string& value, uint8_t& out);
+std::string hold_set_shown(uint8_t set);
+int hold_near(uint8_t set);
+uint8_t hold_near_set(int near);
 const char* codec_word(BtCodec c);
 const char* play_through_word(PlayThrough m);
 const char* resume_word(Resume m);

@@ -61,6 +61,7 @@ const std::vector<DataKey>& data_keys()
         {"screenOffKeys", D},
         {"bootLogo", D},
         {"hold", D},
+        {"holdSet", D},
         {"swapTrackKeys", D, true},
         {"fourthKey", D, true},
         {"inlineRemote", D},

@@ -280,6 +280,10 @@ public:
         EjectCard,
         LastFm,
         ListenBrainz,
+        HoldScreen,
+        HoldVolume,
+        HoldMedia,
+        HoldPower,
         Count
     };
     enum class Pivot : uint8_t { General, Output, Effects, Library, Display, Screens, Power, Connect, System, Count };
@@ -479,6 +483,7 @@ public:
     static Key led_key_of(LedSlot s) { return (Key)((int)Key::LedIdle + (int)s); }
     static bool led_state_key(Key k) { return k >= Key::LedIdle && k <= Key::LedCharging; }
     static bool led_level_key(Key k) { return k >= Key::LedIdleLevel && k <= Key::LedChargingLevel; }
+    static bool hold_key(Key k) { return k >= Key::HoldScreen && k <= Key::HoldPower; }
     static LedSlot led_level_slot_of(Key k) { return (LedSlot)((int)k - (int)Key::LedIdleLevel); }
     static Key led_level_key_of(LedSlot s) { return (Key)((int)Key::LedIdleLevel + (int)s); }
     fx sub_alpha(int row, int64_t now) const;

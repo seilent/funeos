@@ -41,6 +41,11 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             d.values = {"charge"};
             d.words = {"CHARGE"};
         }
+        if (s.key == K::Hold) {
+            for (size_t i = 0; i < d.words.size(); i++)
+                d.words[i] = row_upper(hold_set_shown(hold_near_set((int)i)));
+            d.words[(size_t)hold_near(p.hold_set)] = row_upper(hold_set_shown(p.hold_set));
+        }
         if (s.key == K::OutputPriority && !info.jack_detect) {
             d.values.erase(d.values.begin());
             d.words.erase(d.words.begin());
@@ -319,6 +324,9 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
             ok = v == "off" || v == "on" || v == "charge";
         } else if (ok && k == "saverSeconds") {
             ok = whole(trim(std::string_view(line).substr(eq + 1)));
+        } else if (ok && k == "holdSet") {
+            uint8_t set = 0;
+            ok = hold_set_of(trim(std::string_view(line).substr(eq + 1)), set);
         } else if (ok) {
             std::string v = trim(std::string_view(line).substr(eq + 1));
             int8_t pick = 0;
@@ -391,7 +399,7 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         auto o = b.find(kv.first);
         bool differs = o == b.end() ? !kv.second.empty() : o->second != kv.second;
         if (differs && !in_kept(kv.first.c_str()) && !(power_row && kv.first == "powerOnVolume") &&
-            !(saver_row && kv.first == "saverSeconds"))
+            !(saver_row && kv.first == "saverSeconds") && !(in_kept("hold") && kv.first == "holdSet"))
             smuggled.push_back(kv.first);
     }
     if (!smuggled.empty()) {

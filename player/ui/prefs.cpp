@@ -101,6 +101,68 @@ bool address(const std::string& v)
     return true;
 }
 
+std::string hold_set_text(uint8_t set)
+{
+    std::string out;
+    for (const HoldClass& c : kHoldClasses)
+        if (set & c.bits)
+            out += (out.empty() ? "" : ",") + std::string(c.word);
+    return out.empty() ? "none" : out;
+}
+
+}
+
+int hold_near(uint8_t set)
+{
+    bool touch = set & kLockTouch, keys = set & kLockKeys;
+    return !keys ? 0 : touch ? 2 : 1;
+}
+
+uint8_t hold_near_set(int near)
+{
+    constexpr uint8_t keys = kLockKeys & ~kLockPower;
+    return near == 0 ? kLockTouch : near == 1 ? keys : uint8_t(kLockTouch | keys);
+}
+
+std::vector<std::string> ini_words(const std::string& value)
+{
+    std::vector<std::string> out;
+    size_t at = 0;
+    while (at <= value.size()) {
+        size_t c = value.find(',', at);
+        std::string w = trim(std::string_view(value).substr(at, c == std::string::npos ? std::string::npos : c - at));
+        if (!w.empty())
+            out.push_back(w);
+        if (c == std::string::npos)
+            break;
+        at = c + 1;
+    }
+    return out;
+}
+
+bool hold_set_of(const std::string& value, uint8_t& out)
+{
+    uint8_t set = 0;
+    for (const std::string& w : ini_words(value))
+        for (const HoldClass& c : kHoldClasses)
+            if (w == c.word)
+                set |= c.bits;
+    if (!set && value != "none")
+        return false;
+    out = set;
+    return true;
+}
+
+std::string hold_set_shown(uint8_t set)
+{
+    std::string out;
+    size_t n = 0;
+    for (const HoldClass& c : kHoldClasses)
+        if (set & c.bits) {
+            out += (out.empty() ? "" : ", ") + std::string(c.word);
+            n++;
+        }
+    return n == std::size(kHoldClasses) ? "all" : n ? out : "none";
 }
 
 const char* led_pick_key(LedSlot s, int8_t pick)
@@ -399,8 +461,10 @@ std::string prefs_text(const Prefs& p)
     kv("screenOffKeys", kOffKeys[(int)p.off_keys]);
     if (board::kBootLogo)
         kv("bootLogo", kBootLogos[p.boot_logo]);
-    if (board::kHasHold)
-        kv("hold", kHolds[(int)p.hold]);
+    if (board::kHasHold) {
+        kv("hold", kHolds[hold_near(p.hold_set)]);
+        kv("holdSet", hold_set_text(p.hold_set));
+    }
     if (board::kSwapKeys)
         kv("swapTrackKeys", p.swap_keys ? "on" : "off");
     if (board::kFourthKey)
@@ -642,7 +706,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     PrefsRead r;
     bool steps = false, has_max = false, has_power = false, has_scale = false, scale_last = false;
     bool prompt_default = false, has_seconds = false, has_minor = false;
-    int max_in = 0, power_in = 0, scale_in = 0, seconds_in = 0;
+    int max_in = 0, power_in = 0, scale_in = 0, seconds_in = 0, hold_in = -1;
     size_t at = 0;
     while (at < text.size()) {
         size_t nl = text.find('\n', at);
@@ -865,8 +929,14 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                     p.off_keys = (OffKeys)i;
         } else if (k == "hold") {
             for (int i = 0; i < 3 && board::kHasHold; i++)
-                if (v == kHolds[i])
-                    p.hold = (HoldLock)i;
+                if (v == kHolds[i]) {
+                    hold_in = i;
+                    p.hold_set = hold_near_set(i);
+                }
+        } else if (k == "holdSet") {
+            uint8_t set = 0;
+            if (board::kHasHold && hold_set_of(v, set) && (hold_in < 0 || hold_near(set) == hold_in))
+                p.hold_set = set;
         } else if (k == "swapTrackKeys") {
             if (board::kSwapKeys && (v == "on" || v == "off"))
                 p.swap_keys = v == "on";

@@ -16613,7 +16613,7 @@ uint8_t App::hold_lock(bool held) const
     const SwitchCfg& c = switch_cfg();
     if (!board::kHasHold || !((held ? c.held : c.free).acts & kSwLock))
         return 0;
-    return c.lock ? c.lock : lock_of(prefs().hold);
+    return prefs().hold_set;
 }
 
 bool App::menu_locked() const
@@ -17248,9 +17248,9 @@ void App::open_led_form(SettingsPage::Key k, int64_t now)
     if (!settings_.begin_key_pick(k, now))
         return;
     sheet_.led = true;
-    sheet_.title = k == SettingsPage::Key::MinorUpdates ? "auto update"
-                   : SettingsPage::led_level_key(k)    ? "brightness"
-                                                       : "color";
+    for (const RowItem& r : row_items_)
+        if (r.key == k)
+            sheet_.title = r.title;
     value_menu(-1, now);
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
@@ -19851,7 +19851,7 @@ void App::row_accept(int64_t now)
         row_tick(now);
         return;
     }
-    if (sheet_.row && SettingsPage::led_state_key(sheet_.row_key)) {
+    if (sheet_.row && (SettingsPage::led_state_key(sheet_.row_key) || SettingsPage::hold_key(it.key))) {
         open_led_form(it.key, now);
         return;
     }

@@ -402,8 +402,10 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
     settings:500:editkey:dsdoutput
     settings:500:focus:chargespeed:speed300 settings:500:editkey:chargespeed
     settings:500:focus:fourthkey settings:500:editkey:fourthkey "${wifi_list[@]}" "${keys_list[@]}")
-[[ $board == a105 ]] && shot_list+=(settings:500:focus:hold
-    settings:500:editkey:hold settings:500:focus:swapkeys settings:500:editkey:swapkeys settings:500:about:gpuoff
+[[ $board == a105 || $board == a30 || $board == a40 || $board == a50 || $board == m500 ]] && shot_list+=(settings:500:focus:hold
+    settings:500:focus:hold:holdnone settings:500:focus:hold:holdpower settings:500:focus:hold:holdall
+    settings:500:hold settings:500:hold:pick settings:500:hold:set settings:500:hold:row)
+[[ $board == a105 ]] && shot_list+=(settings:500:focus:swapkeys settings:500:editkey:swapkeys settings:500:about:gpuoff
     "${wifi_list[@]}" "${keys_list[@]}" holdlock:1000 holdlock:1000:menu)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(webui:500:row webui:500:erase webui:500:rise
     webui:500:forgetall webui:500:dropaccount webui:500:emptytrash webui:500:trashchanged webui:500:leave

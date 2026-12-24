@@ -16,17 +16,6 @@ struct ActName {
 
 const ActName kActs[] = {{kSwLock, "lock"}, {kSwWireless, "wireless"}, {kSwLowPower, "lowpower"}};
 
-struct LockName {
-    uint8_t bit;
-    const char* name;
-};
-
-const LockName kLocks[] = {{kLockTouch, "touch"},
-                           {kLockVolume, "volume"},
-                           {kLockMedia, "media"},
-                           {kLockPower, "power"},
-                           {kLockOther, "other"}};
-
 struct SavedKey {
     PKey key;
     const char* name;
@@ -79,39 +68,13 @@ int low_screen(int s)
     return step_nearest(steps, s);
 }
 
-std::vector<std::string> words(const std::string& s)
-{
-    std::vector<std::string> out;
-    size_t at = 0;
-    while (at <= s.size()) {
-        size_t c = s.find(',', at);
-        std::string w = trim(std::string_view(s).substr(at, c == std::string::npos ? std::string::npos : c - at));
-        if (!w.empty())
-            out.push_back(w);
-        if (c == std::string::npos)
-            break;
-        at = c + 1;
-    }
-    return out;
-}
-
 uint8_t acts_of(const std::string& s)
 {
     uint8_t m = 0;
-    for (const std::string& w : words(s))
+    for (const std::string& w : ini_words(s))
         for (const ActName& a : kActs)
             if (w == a.name)
                 m |= a.bit;
-    return m;
-}
-
-uint8_t lock_of_text(const std::string& s)
-{
-    uint8_t m = 0;
-    for (const std::string& w : words(s))
-        for (const LockName& l : kLocks)
-            if (w == l.name)
-                m |= l.bit;
     return m;
 }
 
@@ -169,7 +132,6 @@ SwitchCfg parse_switch(const std::string& text)
     c.held.saved = text_of(m, "switchHeldSaved");
     c.free.acts = acts_of(text_of(m, "switchFree"));
     c.free.saved = text_of(m, "switchFreeSaved");
-    c.lock = lock_of_text(text_of(m, "lockSet"));
     c.low.screen_off_s = low_screen(number(m, "lowScreenOff", c.low.screen_off_s, 1, 3600));
     c.low.brightness =
         step_nearest(token_steps(tok::settings_brightnessSteps), number(m, "lowBrightness", c.low.brightness, 1, 100));

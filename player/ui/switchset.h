@@ -33,7 +33,6 @@ struct SwSaved {
 struct SwitchCfg {
     SwPos held = {kSwLock, std::string()};
     SwPos free;
-    uint8_t lock = 0;
     SwLow low;
     std::vector<SwSaved> saved;
 };

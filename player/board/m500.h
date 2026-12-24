@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <linux/input-event-codes.h>
 
+#include "glkinds.h"
 #include "kinds.h"
 
 namespace fd::board {
@@ -103,11 +104,62 @@ constexpr int kMvGroundMax = kScreenH;
 constexpr int kNpStartMs = 120;
 constexpr int kFlingTailPx = 0;
 constexpr int kTouchReportMs = 0;
+#ifdef FD_RESCUE
 constexpr BackendKind kBackend = BackendKind::Cpu;
-constexpr const char* kGlLibDir = "/vendor/lib64";
+#else
+constexpr BackendKind kBackend = BackendKind::Gl;
+#endif
+constexpr int kGlId = 1030;
+constexpr const char* kGlLibDir = "/dev/funeos-gllib";
 constexpr const char* kGlLibs[] = {"libc++.so", "libgsl.so", "libadreno_utils.so", "libllvm-glnext.so",
                                    "libllvm-qgl.so", "egl/libGLESv2_adreno.so", "egl/libEGL_adreno.so"};
 constexpr bool kGlProcAddr = false;
+constexpr const char* kGlVersion = "V@0615.93";
+constexpr GlLoader kGlLoader = GlLoader::Bgal;
+constexpr uint32_t kGlNeed = 2;
+constexpr const char* kGlExts[] = {"EGL_KHR_surfaceless_context"};
+constexpr bool kGlFragHigh = true;
+constexpr bool kGlOwnCopy = false;
+constexpr uint64_t kGlOwnCopyPermille = 0;
+constexpr uint32_t kGlBoard = kGlBoardM500;
+constexpr const char* kGlHelperNodes[] = {"/dev/kgsl-3d0"};
+constexpr const char* kGlPlayerRefuse[] = {"/dev/kgsl-3d0"};
+constexpr const char* kGlBufDir = "/dev/funeos-gl";
+constexpr int kGlOom = 0;
+constexpr uint64_t kGlAsBaseKb = 131072;
+constexpr uint64_t kGlAsFloorKb = 393216;
+constexpr uint64_t kGlNofile = 64;
+constexpr int64_t kGlLateNs = 12000000;
+constexpr int64_t kGlHungNs = 60000000000;
+constexpr int64_t kGlReapNs = 61000000000;
+constexpr int64_t kGpuUpRate = 1215 * 1024;
+constexpr int64_t kGpuFrameUs = 15150;
+constexpr int64_t kGpuDelta0KiB = 1215;
+constexpr int64_t kGpuRestMs = 15;
+constexpr int64_t kGpuUpTick = kGpuUpRate;
+constexpr int64_t kGpuPaintRate = 0;
+constexpr int64_t kGpuPaintTick = 552960;
+constexpr int64_t kGpuBeginMs = 50;
+constexpr int kGpuHolds = 3;
+constexpr int kGpuEdgeHolds = kGpuHolds;
+constexpr int64_t kGlOpenSpanNs = 0;
+constexpr int64_t kGlOpenRowNs = 0;
+constexpr int64_t kGlOpenCopyNs = 0;
+constexpr int kGpuCounts[] = {17, 2, 3, 2, 2, 3, 4, 0, 4, 2, 6, 2, 6, 1, 2, 2, 4, 4, 2, 2, 2, 2, 2, 2, 0, 1, 1, 1, 1,
+                               3, 2, 1, 2, 2, 2, 1, 2, 2};
+constexpr int kGpuCountsTileGlow = 4;
+constexpr int kGpuCountsHomeGlow = 4;
+constexpr int kGpuCountsHomeItem = 16;
+constexpr int kGpuCountsHomeSub = 16;
+constexpr int kGpuCountsPress[] = {2, 2, 2};
+constexpr int kGpuCountsStyle[] = {2, 1, 2};
+constexpr long kGpuPoolKb = 444416;
+constexpr long kGlBufKb = kGpuPoolKb + 1024;
+constexpr GlLoss kGlLoss = GlLoss::End;
+constexpr GlRoute kGlRoutes[] = {GlRoute::Held, GlRoute::End, GlRoute::Held, GlRoute::Held,
+                                 GlRoute::Held, GlRoute::End, GlRoute::CpuFrame, GlRoute::LastWhole};
+constexpr int kGlUpSpans = 384;
+constexpr bool kGlReadOut = true;
 constexpr bool kRowsOut = false;
 constexpr bool kGlyphsAhead = false;
 constexpr bool kFontCopyLock = false;
@@ -252,8 +304,13 @@ constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";
 constexpr bool kUsbMaxPowerByMode = false;
 constexpr bool kSdManaged = true;
+#ifdef FD_RESCUE
 constexpr MemBudget kMem{GateMode::Total, 406528, 169336, true, 134217728, 21233664, 5308416, 32, 4194304, 1048576,
                          262144, 0, 67108864, 791700, 3745080};
+#else
+constexpr MemBudget kMem{GateMode::Total, 406528, 144760, true, 134217728, 21233664, 5308416, 32, 4194304, 1048576,
+                         262144, 0, 67108864, 791700, 3745080, 25165824};
+#endif
 constexpr long kMemFloorKb = 65536;
 constexpr MemPlay kMemPlay{0, 0};
 constexpr ArtPin kArtPin{};

@@ -48,7 +48,7 @@ rules=(
 backend=(ui/backend.h ui/cpubackend.cpp ui/glbackend.h ui/glbackend.cpp ui/gllower.h ui/gllower.cpp ui/glroles.h)
 twins=(source twin key refused mix_recipe page_twin op_key evicted)
 forms=(App::over_land_post App::np_pose_show)
-glboards=(board/a105.h board/dx160.h board/a30.h)
+glboards=(board/a105.h board/dx160.h board/a30.h board/m500.h)
 allowset=(
     'target ui/setuppage.cpp SetupPage::frame 1'
     'target ui/recoverypage.cpp RecoveryPage::frame 3'
@@ -82,6 +82,7 @@ allowset=(
     'route board/a105.h Lost 1'
     'route board/a105.h NotUp 1'
     'route board/dx160.h Part 1'
+    'route board/m500.h Part 1'
 )
 
 declare -A iscat=() isclosed=() ceil=()

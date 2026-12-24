@@ -111,7 +111,14 @@ EOF
             add 644 "$ar/licenses/tinyalsa.txt" usr/share/doc/funeos/licenses/audioreach-tinyalsa.txt audioreach
             add 644 "$ar/licenses/expat.txt" usr/share/doc/funeos/licenses/audioreach-expat.txt audioreach
             ;;
-        inputs | dirs) ;;
+        inputs)
+            local kb
+            kb=$(sed -n 's/^kGlBufKb=//p' "$o/board.facts")
+            [[ $kb =~ ^[0-9]+$ ]] || die "$o/board.facts has no kGlBufKb"
+            grep -qF "size=${kb}k,mode=0700 funeos-gl /dev/funeos-gl" "$repo/build/m500/rootfs/start" ||
+                die "build/m500/rootfs/start does not mount /dev/funeos-gl at kGlBufKb ${kb}k"
+            ;;
+        dirs) ;;
         *)
             die "hook_kernel: no step $op"
             ;;
@@ -205,7 +212,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local w o n=0
+    local w o g v n=0
     if [[ ${FUNEOS_SIG_TESTKEY:-} == 1 ]]; then
         [[ $(cat "$t/rn/etc/funeos/board") == m500 && $(cat "$t/rn/etc/funeos/trust") == testkey &&
             $(cat "$t/rn/etc/funeos/testkey") == 1 && $(cat "$t/rn/etc/funeos/seq") == 0 ]] ||
@@ -223,6 +230,15 @@ hook_verify_extra() {
         grep -qx "$o=y" "$kconfig" || die "$w needs $o=y, which the kernel config $kconfig lacks"
         n=$((n + 1))
     done
+    g=$("$repo/build/lib/trait.sh" "$b" kGlId)
+    [[ -n $g ]] && grep -qx "gl:x:$g:$g:gl:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "gl:x:$g:" "$t/rn/etc/group" ||
+        die "etc/passwd and etc/group hold no gl at kGlId ${g:-unread}"
+    grep -qxF "  \$B chown 0:$g /dev/kgsl-3d0" "$repo/build/m500/init/rel.sh" ||
+        die "build/m500/init/rel.sh does not give /dev/kgsl-3d0 to group $g"
+    [[ $(stat -c %a "$t/rn/usr/bin/funeos-gl") == 755 ]] || die "usr/bin/funeos-gl is not 755"
+    v=$("$repo/build/lib/trait.sh" "$b" kGlVersion)
+    [[ -n $v ]] && grep -qF -- "$v" < <(strings -a "$t/rn/usr/bin/funeos-gl") ||
+        die "usr/bin/funeos-gl does not carry kGlVersion ${v:-unread}"
     echo "fw-m500: board m500, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey")," \
-        "$n codepage and iocharset words built into the kernel"
+        "$n codepage and iocharset words built into the kernel, gl at $g, usr/bin/funeos-gl 755 for driver $v"
 }

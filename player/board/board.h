@@ -32,6 +32,9 @@
 #elif defined(FD_BOARD_M500)
 #include "m500.h"
 #define FD_DRM 1
+#ifndef FD_RESCUE
+#define FD_GL 1
+#endif
 #elif defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 #include "a30.h"
 #ifndef FD_RESCUE
@@ -150,7 +153,8 @@ static_assert(fd::board::kScreenOffIdle, "FD_SCREEN_OFF_IDLE goes with kScreenOf
 #else
 static_assert(!fd::board::kScreenOffIdle, "kScreenOffIdle goes with FD_SCREEN_OFF_IDLE");
 #endif
-#if defined(FD_GL) && !defined(FD_BOARD_A30) && !defined(FD_BOARD_A40) && !defined(FD_BOARD_A50)
+#if defined(FD_GL) && !defined(FD_BOARD_A30) && !defined(FD_BOARD_A40) && !defined(FD_BOARD_A50) && \
+    !defined(FD_BOARD_M500)
 static_assert(!fd::board::kPlayerPkg || fd::board::kGlLoss == fd::board::GlLoss::Cpu,
               "a GL board takes player packages only with the CPU GL loss");
 #endif

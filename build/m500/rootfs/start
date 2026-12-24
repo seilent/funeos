@@ -3,4 +3,6 @@ PATH=/bin:/usr/bin:/sbin:/usr/sbin
 FUNEOS_DATA_DIR=/data/funeos
 export PATH FUNEOS_DATA_DIR
 mkdir -p /tmp/funeos /data/funeos
+mkdir -m 700 /dev/funeos-gl && mount -t tmpfs -o nosuid,nodev,noexec,size=445440k,mode=0700 funeos-gl /dev/funeos-gl ||
+    echo "m500 no gl buffer tmpfs on /dev/funeos-gl" > /dev/kmsg
 exec /usr/bin/funeos.sh > /data/funeos/run.log 2>&1

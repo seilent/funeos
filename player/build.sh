@@ -881,6 +881,7 @@ rescue_own=(ui/frame.cpp)
 rescue_bin=0
 case $board in v1 | r1 | m500 | ap80 | a30 | a40 | a50) rescue_bin=1 ;; esac
 case $board in a30 | a40 | a50) rescue_own=("${rescue_src[@]}" "${rescue_lib[@]}") ;; esac
+case $board in m500) rescue_own=("${rescue_src[@]}" "${rescue_lib[@]}" gfx/drm.cpp) ;; esac
 rescue_only=()
 for rs in "${rescue_src[@]}"; do
     [[ " ${lib[*]} " == *" $rs "* ]] || rescue_only+=("$rs")
@@ -1198,7 +1199,7 @@ compile() {
         [[ ($s == ui/app.cpp || $s == app/main.cpp) &&
             ($dir == "$host" || $hooks == 1) ]] && extra+=(-DFD_WEB_HOOKS)
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
-        [[ " ${rescue_own[*]} " == *" $s "* && $rescue_bin == 1 && $board != m500 ]] &&
+        [[ " ${rescue_own[*]} " == *" $s "* && $rescue_bin == 1 ]] &&
             pool object "$dir/obj/rescue_${s//\//_}.o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -DFD_RESCUE -c "$here/$s"
         if [[ $s == ui/overlay.cpp ]]; then
             o=$dir/obj/ui1_overlay.cpp.o
@@ -1236,7 +1237,7 @@ compile() {
     pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]}" "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
     local robj=() rlib=() rhost=() rmap=() rmain=$ob/app_rescue_main.cpp.o
     for s in "${rescue_src[@]}"; do
-        if [[ " ${rescue_own[*]} " == *" $s "* && $board != m500 ]]; then
+        if [[ " ${rescue_own[*]} " == *" $s "* ]]; then
             o=$ob/rescue_${s//\//_}.o
         else
             o=$ob/${s//\//_}.o
@@ -1249,10 +1250,10 @@ compile() {
     done
     if ((rescue_bin)); then
         for s in "${rescue_lib[@]}"; do
-            [[ " ${rescue_own[*]} " == *" $s "* && $board != m500 ]] && rlib+=("$ob/rescue_${s//\//_}.o") ||
+            [[ " ${rescue_own[*]} " == *" $s "* ]] && rlib+=("$ob/rescue_${s//\//_}.o") ||
                 rlib+=("$ob/${s//\//_}.o")
         done
-        [[ $board == m500 ]] && rlib+=("$ob/gfx_drm.cpp.o" "${sobj0[@]}" "${mobj0[@]}")
+        [[ $board == m500 ]] && rlib+=("$ob/rescue_gfx_drm.cpp.o" "${sobj0[@]}" "${mobj0[@]}")
         [[ $dir == "$host" ]] && rhost=("$ob/gfx_png.cpp.o" "$ob/spng.o" "$ob"/zlib_*.o)
         [[ $dir == "$host" ]] || rmap=(-Wl,-Map,"$dir/funeos-rescue.map")
         pool binary "$dir/funeos-rescue" "$cxx" "$@" "${robj[@]}" "$rmain" "${rlib[@]}" "${xobj[@]}" \
@@ -1342,6 +1343,9 @@ compile() {
         "$ob"/{gfx_bgal,gfx_bgalsyms-dx160,gfx_bgalsyms-bionic,tools_glload_bgal,tools_glload,tools_gl,tools_glcommon}.cpp.o \
         "$ob/uncompr.o" "$ob"/zlib_*.o \
         -lpthread -lm
+    [[ $board == m500 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" \
+        "$ob"/{gfx_bgal,gfx_bgalsyms-m500,gfx_bgalsyms-bionic,tools_glload_bgal,tools_glload,tools_gl,tools_glcommon}.cpp.o \
+        "$ob/uncompr.o" "$ob"/zlib_*.o -lpthread -lm
     [[ $board == m500 && $dir != "$host" ]] && pool binary "$dir/funeos-glesprobe" "$cxx" "$@" \
         "$ob"/{gfx_bgal,gfx_bgalsyms-m500,gfx_bgalsyms-bionic,tools_glload_bgal,tools_glload,tools_glesprobe}.cpp.o \
         "$ob/tools_glcommon.cpp.o" "$ob/uncompr.o" "$ob"/zlib_*.o -lpthread -lm
@@ -1781,13 +1785,13 @@ rescue_guards() {
     local bin=$1 d=$2 f=$2/funeos-rescue ob=$2/obj o n s text size t x fs loaded=0 loads=0 bad=() cap=
     declare -A allow=()
     for s in "${rescue_src[@]}" "${rescue_lib[@]}"; do
-        if [[ " ${rescue_own[*]} " == *" $s "* && $board != m500 ]]; then
+        if [[ " ${rescue_own[*]} " == *" $s "* ]]; then
             allow[$ob/rescue_${s//\//_}.o]=1
         else
             allow[$ob/${s//\//_}.o]=1
         fi
     done
-    [[ $board == m500 ]] && allow[$ob/gfx_drm.cpp.o]=1 allow[$ob/sig0_sig.cpp.o]=1 \
+    [[ $board == m500 ]] && allow[$ob/rescue_gfx_drm.cpp.o]=1 allow[$ob/sig0_sig.cpp.o]=1 \
         allow[$ob/net_randfill.cpp.o]=1
     [[ $board == v1 || $board == r1 ]] && cap=$rescue_cap
     while read -r o; do
@@ -1870,7 +1874,7 @@ build_dev() {
         [[ $board == m500 ]] && "$bin/$tc_host-strip" "$d/funeos-rescue"
         [[ ${pred[bcb]} == 1 && ${pred[ab]} == 0 ]] && "$bin/$tc_host-strip" "$d/funeos-writer"
         [[ ${pred[initupt]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-m500-flash"
-        [[ ${pred[m500]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-m500slot" "$d/funeos-m500bt" "$d/funeos-m500vendor"
+        [[ ${pred[m500]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-m500slot" "$d/funeos-m500bt" "$d/funeos-m500vendor" "$d/funeos-gl"
         [[ $board == pb ]] && "$bin/$tc_host-strip" "$d/funeos-ctl"
         [[ $devctl == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-devctl"
         [[ $board == dx160 ]] && "$bin/$tc_host-strip" "$d/funeos-early" "$d/funeos-gl"

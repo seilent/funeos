@@ -88,6 +88,8 @@ public:
     void release(int64_t now, const Velocity& v);
     void animate(int64_t now, pos64 to, int ms, Curve c);
     bool hold(int64_t now);
+    void later(int64_t ms);
+    int anim_ms() const { return anim_ms_; }
     uint32_t anims() const { return anims_; }
     void lift(int64_t now, pos64 by, int ms, Curve c);
     void drop(int64_t now, int ms, Curve c);

@@ -36774,6 +36774,7 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     shows_++;
     o.seq = frame_seq_;
     o.tick = tick_ns_;
+    o.stop = finger_ ? nullptr : &input_waiting_;
     show_cpu_ = o.cpu;
 #ifndef FD_ALSA
     if (shot_show_)
@@ -36799,13 +36800,14 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
         const GlUps& u = hd.up;
         log_info("funeos: gl held %s, hold %u: why %u try %u, stale op %d layer %u, miss op %d why %u, budget %lld "
                  "hook %lld paint %lld twins %lld room %lld room used %lld, short key %d rows %d of %d at %lld, skips "
-                 "%u warmmiss %u bindhold %u, ahead %lld tick ahead %lld prep %lld, tick lag %d warm owed %d rest pass "
-                 "%d\n",
+                 "%u warmmiss %u bindhold %u, ahead %lld tick ahead %lld prep %lld, left %lld us, refresh %d, tick lag "
+                 "%d warm owed %d rest pass %d\n",
                  label, hd.n, (unsigned)hd.why, (unsigned)hd.t, hd.stale_op, (unsigned)hd.stale_layer, hd.miss.op,
                  (unsigned)hd.miss.why, (long long)u.budget, (long long)u.hook, (long long)u.paint, (long long)u.twins,
                  (long long)u.room, (long long)u.room_used, u.miss_key, u.miss_rows, u.miss_h,
                  (long long)u.miss_budget, u.skips, u.warmmiss, u.bindhold, (long long)u.ahead, (long long)u.tick_ahead,
-                 (long long)u.tick_prep, ticks & 1, ticks >> 1 & 1, ticks >> 2 & 1);
+                 (long long)u.tick_prep, (long long)(u.left_ns < 0 ? -1 : u.left_ns / 1000), hd.refresh, ticks & 1,
+                 ticks >> 1 & 1, ticks >> 2 & 1);
     };
     if (s == fd::Shown::Held && log_info_on()) {
         GlHeld hd = backend_.held();
@@ -38366,7 +38368,7 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     }
     if (np_move(a.move_.kind()))
         return;
-    int64_t slack = a.backend_.start_held() ? std::max<int64_t>(0, budget) : slack_of();
+    int64_t slack = a.backend_.tick_over() ? std::max<int64_t>(0, budget) : slack_of();
     int roles[2] = {a.move_role(kMvArrive), a.move_role(kMvLeave)};
     bool unseen = a.mv_.to_home;
     bool pane = !unseen && roles[0] == gl::MvB1, later = pane && a.arrive_later();
@@ -47928,6 +47930,8 @@ void App::draw_move(int64_t at, Presenter& p)
     MoveHooks h(*this);
     ShowOpts o;
     o.land = !np_wait_ && wall >= move_.end_at() && !np_land_held(wall);
+    o.timed = !mv_.np;
+    o.spare = mv_.np;
     if (o.land && phase_ == Phase::PageEnter && !mv_.np)
         move_fr_.flags |= kFrameEnd;
 #if defined(FD_GL) && !defined(FD_ALSA)
@@ -47946,6 +47950,9 @@ void App::draw_move(int64_t at, Presenter& p)
     }
     bool cpu = shown == fd::Shown::Cpu, held = shown == fd::Shown::Held;
     move_held_ = held;
+    move_hold_ = held && !mv_.np && move_.clocked()
+                     ? HoldNote{wall, move_hold_.stood, frame_seq_, move_serial(), PageId::Hub, move_.reversed()}
+                     : HoldNote{};
     if (cpu)
         move_ok_ = cpu_ok_;
     np_ahead();
@@ -48025,6 +48032,7 @@ Rect App::draw_page(int64_t now, Presenter& p)
 {
     if (gpu_land_skip(p))
         return {};
+    pivot_later(now);
     if (Rect cd; rows_frame(now, p, cd))
         return cd;
     if (Rect rd; rest_frame(now, p, rd))
@@ -50585,7 +50593,7 @@ bool App::panel_bind(Rect at)
     return !l.over;
 }
 
-bool App::over_pass(bool both, int64_t& cap)
+bool App::over_pass(bool both, int64_t& cap, bool named)
 {
     GpuLayer& l = gpu_panel_;
     if (!l.painted || l.over || over_ == Over::None || !over_lowers() || over_panel_.empty() ||
@@ -50594,7 +50602,7 @@ bool App::over_pass(bool both, int64_t& cap)
         return false;
     GpuSpan sp{&over_log_, l.at, Rect{0, 0, l.t.w, l.t.h}};
     SlotDamage d = sp.damage();
-    return backend_.upload(gl::OvPanel, l, cap, both, &d);
+    return named ? backend_.upload_named(gl::OvPanel, l, &d) : backend_.upload(gl::OvPanel, l, cap, both, &d);
 }
 
 void App::over_put(int64_t& budget, const OverHooks& h)
@@ -50623,6 +50631,19 @@ void App::OverHooks::first(Presenter&, int64_t& budget)
     up = a.over_pass(false, cap);
     paid = cap != was;
     budget -= was - cap;
+}
+
+bool App::OverHooks::owed(Presenter&, int64_t& budget)
+{
+    if (up || a.backend_.held_key() != over_role(kOvLayer))
+        return true;
+    uint64_t sent = a.backend_.stats().upload;
+    led = true;
+    up = a.over_pass(false, budget, true);
+    sent = a.backend_.stats().upload - sent;
+    paid = paid || sent;
+    budget -= (int64_t)sent;
+    return up;
 }
 
 bool App::kbd_hold()
@@ -52720,6 +52741,7 @@ void App::frame_at(int64_t now, Presenter& p)
     int64_t at = now;
     if (move_.live() && !storage_) {
         at = p.show_at(now);
+        move_later(at);
         if ((phase_ == Phase::HomeExit || phase_ == Phase::PageExit) && at >= phase_end_) {
             if (move_held(at)) {
                 mv_.held = true;
@@ -54440,7 +54462,7 @@ void App::pane_bind(int k)
     l.painted = true;
 }
 
-bool App::pane_put(int k, int64_t& budget)
+bool App::pane_put(int k, int64_t& budget, bool named)
 {
     int role = pivot_role(k ? kPivPaneC : kPivPaneL);
     GpuLayer& l = *pivot_gpu(role);
@@ -54448,7 +54470,7 @@ bool App::pane_put(int k, int64_t& budget)
         return false;
     GpuSpan sp{&piv_log_[k], kScreen, Rect{0, 0, l.t.w, l.t.h}};
     SlotDamage d = sp.damage();
-    bool done = backend_.upload(role, l, budget, false, &d);
+    bool done = named ? backend_.upload_named(role, l, &d) : backend_.upload(role, l, budget, false, &d);
     if (backend_.held(role, gpu_key((uint16_t)role, l), l.ver))
         l.rows = l.t.h;
     return done;
@@ -54743,6 +54765,18 @@ int App::chrome_layers(PageId id, uint16_t* ls, int cap)
     for (int r = 0; r < rows && n < cap; r++)
         ls[n++] = kPivStrips[strip_slot(id, *ch, act, travel, r)];
     return n;
+}
+
+bool App::PivHooks::owed(Presenter&, int64_t& budget)
+{
+    int key = a.backend_.held_key();
+    int k = key <= 0 ? -1 : key == pivot_role(kPivPaneL) ? 0 : !album && key == pivot_role(kPivPaneC) ? 1 : -1;
+    if (k < 0)
+        return true;
+    uint64_t sent = a.backend_.stats().upload;
+    bool done = a.pane_put(k, budget, true);
+    budget -= (int64_t)(a.backend_.stats().upload - sent);
+    return done;
 }
 
 void App::PivHooks::after(Presenter&, int64_t& budget)
@@ -55113,11 +55147,10 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
     }
 #ifdef FD_GL
     PivHooks hooks(*this);
-    uint16_t in = 0, shown = 0;
+    uint16_t in = 0;
     with_pivot_page(id, [&](auto& pg) {
         const PivotMotion& m = pg.pivot_motion();
         in = pane_layer(m.in().px);
-        shown = pane_layer(m.shown(now).px);
         hooks.leave = pane_layer(m.out().px);
         hooks.in = in;
         bool enter = m.entering(now);
@@ -55128,8 +55161,6 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
             piv_enter_run_ = m.run();
     });
     pivot_bind(f, in);
-    const GpuLayer* sl = pivot_gpu(pivot_role(shown));
-    o.cold = !sl || !sl->painted || !backend_.layer_whole(shown, sl->ver);
 #else
     FrameHooks hooks;
 #endif
@@ -55137,6 +55168,12 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
     fd::Shown s = show(f, pivot_src_, p, now, hooks, o);
     if (nv && (s == fd::Shown::Cpu || s == fd::Shown::Gpu))
         nav_post(nv);
+    int64_t stood = piv_hold_.stood;
+    piv_hold_ = HoldNote{};
+    if (s == fd::Shown::Held && o.lead < 0)
+        with_pivot_page(id, [&](auto& pg) {
+            piv_hold_ = HoldNote{now, stood, frame_seq_, pg.pivot_motion().run(), id};
+        });
     pivot_seen(id, now, s);
     if (t5_probe_.commit >= 0 && t5_probe_.shown < 2 && (s == fd::Shown::Cpu || s == fd::Shown::Gpu))
         t5_probe_.shown++;
@@ -58927,8 +58964,15 @@ void App::list_await(PageId id, int64_t now)
     ListView* v = id == PageId::Settings ? nullptr : rest_list(id);
     Scroll& s = v ? v->scroll() : settings_.scroll();
     ListTimed& w = list_timed_;
+    int64_t from = std::exchange(w.held, -1);
+    if (from >= 0 && w.of == &s && w.seq == s.anims() && w.held_seq + 1 == frame_seq_ && w.lead < 0 && s.moving()) {
+        s.later(now - from);
+        w.stood += now - from;
+    }
     w.way = 0;
     if (!s.animating() || (!v && id != PageId::Settings)) {
+        w.of = &s;
+        w.seq = s.anims();
         w.lead = -1;
         return;
     }
@@ -58944,6 +58988,61 @@ void App::list_await(PageId id, int64_t now)
         w.lead = -1;
     if (w.lead < 0)
         w.way = s.target() < s.pos() ? -1 : 1;
+}
+
+void App::list_stand(PageId id, int64_t now)
+{
+    ListView* v = id == PageId::Settings ? nullptr : rest_list(id);
+    const Scroll& s = v ? v->scroll() : settings_.scroll();
+    ListTimed& w = list_timed_;
+    w.held = s.moving() ? now : -1;
+    w.held_seq = frame_seq_;
+    w.holds += w.lead < 0;
+    if (s.animating() && w.stood >= s.anim_ms() && !std::exchange(w.said, true))
+        fprintf(stderr, "funeos: list timed scroll held %d frames in %lld ms, %d rows owed\n", w.holds,
+                (long long)w.stood, backend_.rows_owed(kPageList, list_run_ver_));
+}
+
+int64_t App::hold_later(const HoldNote& n, int64_t at, int64_t start) const
+{
+    if (n.at < 0 || n.seq + 1 != frame_seq_)
+        return 0;
+    return std::max<int64_t>(std::min({at - n.at, at - start, kStandMs - n.stood}), 0);
+}
+
+void App::move_later(int64_t at)
+{
+    HoldNote n = std::exchange(move_hold_, HoldNote{});
+    if (n.at < 0 || mv_.np || !move_.clocked() || n.run != move_serial() || n.back != move_.reversed())
+        return;
+    int64_t d = hold_later(n, at, move_.t0());
+    move_.later(d);
+    mv_.morph_end += d;
+    mv_.fade_at += d;
+    phase_start_ += d;
+    phase_end_ += d;
+    move_hold_.stood = n.stood + d;
+}
+
+void App::pivot_later(int64_t now)
+{
+    HoldNote n = std::exchange(piv_hold_, HoldNote{});
+    if (n.at < 0 || stack_.empty() || top() != n.page)
+        return;
+    with_pivot_page(n.page, [&](auto& pg) {
+        PivotMotion& m = pg.pivot_motion();
+        if (m.run() != n.run || !m.switching(n.at))
+            return;
+        int64_t d = hold_later(n, now, m.started());
+        if (m.started() == piv_lead_at_)
+            piv_lead_at_ += d;
+        if (m.started() == t5_probe_.at)
+            t5_probe_.at += d;
+        if (Chrome* ch = chrome_of(n.page); ch && ch->moving(n.at))
+            ch->shift(d);
+        m.shift(d);
+        piv_hold_.stood = n.stood + d;
+    });
 }
 
 bool App::list_frame(int64_t now, Presenter& p, Rect& d)
@@ -59065,6 +59164,8 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     list_due_ = s == fd::Shown::Cpu && backend_.due();
     if (press && (s == fd::Shown::Cpu || s == fd::Shown::Gpu))
         press_chrome_drew();
+    if (s == fd::Shown::Held)
+        list_stand(id, now);
     if (s != fd::Shown::Cpu && s != fd::Shown::Gpu)
         return true;
     if (int64_t from = std::exchange(list_timed_.lead, -1); from >= 0 && log_info_on())

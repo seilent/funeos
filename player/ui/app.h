@@ -2639,6 +2639,8 @@ private:
                      int peek_a = -1, bool ground = true, int ring_a = -1, Rect walk = {}, int64_t ring_at = -1);
     Rect draw_home(int64_t now, Presenter& p);
     Rect draw_page(int64_t now, Presenter& p);
+    void pivot_later(int64_t now);
+    void move_later(int64_t at);
     Rect np_show(int64_t now, Presenter& p);
     Rect np_fade_show(int64_t now, Presenter& p);
     const HeldRows* page_rows(PageId id) const;
@@ -4354,6 +4356,7 @@ private:
         explicit OverHooks(App& app) : a(app) {}
         void bind(const Frame& f, Presenter&) override { a.over_bind(f); }
         void first(Presenter&, int64_t& budget) override;
+        bool owed(Presenter&, int64_t& budget) override;
         void after(Presenter&, int64_t& budget) override { a.over_put(budget, *this); }
     };
     static int over_role(uint16_t layer);
@@ -4383,7 +4386,7 @@ private:
     bool pane_diffs() const;
     bool panel_diffs() const;
     void panel_take(int64_t now);
-    bool over_pass(bool both, int64_t& cap);
+    bool over_pass(bool both, int64_t& cap, bool named = false);
     void over_put(int64_t& budget, const OverHooks& h);
     bool kbd_hold();
     bool picker_hold();
@@ -6099,6 +6102,15 @@ private:
     Frame move_fr_;
     bool move_ok_ = true, move_held_ = false, retargeting_ = false, retarget_still_ = false, prewarmed_ = false;
     int64_t move_held_at_ = -1;
+    struct HoldNote {
+        int64_t at = -1, stood = 0;
+        uint64_t seq = 0;
+        uint32_t run = 0;
+        PageId page = PageId::Hub;
+        bool back = false;
+    };
+    HoldNote move_hold_, piv_hold_;
+    int64_t hold_later(const HoldNote& n, int64_t at, int64_t start) const;
     int64_t focus_at_ = 0;
     LayerBuf content_;
     InkRecs content_recs_;
@@ -6424,6 +6436,7 @@ private:
         int64_t over = 0;
         explicit PivHooks(App& app) : a(app) {}
         int land(uint16_t* keys, int cap) override;
+        bool owed(Presenter& p, int64_t& budget) override;
         void after(Presenter& p, int64_t& budget) override;
     };
     bool pivot_source(const Op& o, GlSrc& s) const;
@@ -6432,7 +6445,7 @@ private:
     const GpuLayer* pivot_gpu(int role) const;
     void pivot_bind(const Frame& f, uint16_t in);
     void pane_bind(int k);
-    bool pane_put(int k, int64_t& budget);
+    bool pane_put(int k, int64_t& budget, bool named = false);
     int pivot_hold_pane() const;
     bool pivot_hold_lag() const;
     void pivot_hold_put(int64_t& budget);
@@ -6831,11 +6844,15 @@ private:
         const Scroll* of = nullptr;
         uint32_t seq = 0;
         int64_t lead = -1;
-        int way = 0;
+        int way = 0, holds = 0;
+        int64_t held = -1, stood = 0;
+        uint64_t held_seq = 0;
+        bool said = false;
     };
     ListTimed list_timed_;
     uint32_t list_page_ver() const;
     void list_await(PageId id, int64_t now);
+    void list_stand(PageId id, int64_t now);
     Scroll* page_bound_ = nullptr;
     pos64 page_pos_ = 0;
     int page_lo_ = 0, page_hi_ = 0, page_heading_ = 1;

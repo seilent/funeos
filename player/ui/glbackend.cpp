@@ -1651,13 +1651,58 @@ bool GlBackend::warm_late(int64_t& budget, int64_t paint, int64_t copy) const
         return false;
     int64_t now = prof::mono_ns();
     budget = std::min(budget, kGpuUpRate * std::max<int64_t>(warm_end_ - now, 0) / 1000000);
-    if (budget <= 0)
+    if (budget <= 0 || (warm_end_ == named_end_ && touched()))
         return true;
     if (((paint && !band_b_) || (copy && !copy_b_)) &&
         paint + copy > 2 * (int64_t)gl::kScreenSlotW * kGpuPageBand * (int64_t)sizeof(uint32_t))
         return true;
     int64_t ns = (band_b_ ? band_ns_ * paint / band_b_ : 0) + (copy_b_ ? copy_ns_ * copy / copy_b_ : 0);
     return now + ns > warm_end_;
+}
+
+int64_t GlBackend::named_bytes() const
+{
+    if (named_end_ < 0 || touched())
+        return 0;
+    return kGpuUpRate * std::max<int64_t>(named_end_ - prof::mono_ns(), 0) / 1000000;
+}
+
+template <class Fn> bool GlBackend::by_clock(int64_t row, Fn&& send)
+{
+    if (named_end_ < 0 || row <= 0)
+        return false;
+    int64_t end = std::exchange(warm_end_, named_end_);
+    bool done = false;
+    while (!done) {
+        int64_t part = row * kGpuPageBand;
+        if (warm_late(part, 0, part))
+            break;
+        int64_t t0 = prof::mono_ns();
+        uint64_t at = table_.upload();
+        done = send(part);
+        int64_t sent = (int64_t)(table_.upload() - at);
+        if (sent <= 0)
+            break;
+        copy_ns_ = prof::mono_ns() - t0;
+        copy_b_ = sent;
+    }
+    warm_end_ = end;
+    return done;
+}
+
+bool GlBackend::upload_named(int key, GpuLayer& l, const SlotDamage* d)
+{
+    int64_t own = tick_left();
+    if (own > 0 && upload(key, l, own, false, d))
+        return true;
+    return by_clock((int64_t)l.t.w * (int64_t)sizeof(uint32_t),
+                    [&](int64_t& part) { return upload(key, l, part, false, d); });
+}
+
+namespace {
+
+bool op_shown(const Op& o) { return o.a > 0 && !op_bounds(o).intersect(o.clip).intersect(kScreen).empty(); }
+
 }
 
 int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t end, uint16_t only)
@@ -2094,6 +2139,17 @@ bool GlBackend::layer_whole(uint16_t layer, uint32_t version, Rect rows) const
     int key = twins_ ? twins_->key(layer) : 0;
     const GpuLayer* l = key > 0 ? twins_->twin(layer) : nullptr;
     return l && l->painted && held(key, gpu_key((uint16_t)key, *l), version);
+}
+
+int GlBackend::rows_owed(uint16_t layer, uint32_t version) const
+{
+    int keys[kGlPieces], n = piece_keys(layer, keys);
+    int64_t rows = 0;
+    for (int i = 0; i < n; i++) {
+        const Rect& reach = paint_[(size_t)keys[i]].reach;
+        rows += piece_owed(keys[i], version) / ((reach.x1 - reach.x0 + 2) * (int64_t)sizeof(uint32_t));
+    }
+    return (int)rows;
 }
 
 uint32_t GlBackend::layer_held(uint16_t layer) const
@@ -3144,16 +3200,24 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
                     pack_hint_ = done[j];
                     break;
                 }
-        if ((key == gl::NpMix && m.l.rows < m.l.t.h && mix_flatten(key, m, o.version)) || budget <= 0)
+        if ((key == gl::NpMix && m.l.rows < m.l.t.h && mix_flatten(key, m, o.version)) ||
+            (budget <= 0 && named_end_ < 0))
             continue;
-        if (gpu_half(key)) {
-            upload_half(key, m, budget);
-        } else {
+        bool half = gpu_half(key);
+        auto send = [&](int64_t& part) {
+            if (half)
+                return upload_half(key, m, part);
             MasterSpan ms = master_span(src, o.layer, m.l);
             SlotDamage d = ms.damage();
-            upload(key, m.l, budget, false, &d);
+            return upload(key, m.l, part, false, &d);
+        };
+        auto holds = [&](const Op& q) { return q.layer == o.layer && q.version == m.l.ver && op_shown(q); };
+        bool done = budget > 0 && send(budget);
+        if (!done && named_end_ >= 0 && std::any_of(f.ops + i, f.ops + f.n, holds) &&
+            (strict_ || !m.stale_ok || !whole(key, gpu_key((uint16_t)key, m.l))))
+            by_clock((int64_t)(half ? kGpuPackW : m.l.t.w) * (int64_t)sizeof(uint32_t), send);
+        if (!half)
             master_ink(key);
-        }
     }
     if (level1) {
         uint64_t at = table_.upload();
@@ -3872,9 +3936,14 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         Rect view;
         uint32_t stand = 0;
         int64_t cost = 0, up = 0, rem = 0;
+        bool drawn = false;
+        uint32_t op_ver = 0, op_stand = 0;
+        Rect rows;
+        int named = 0;
     };
     Pick picks[kGpuKeys];
     int n = 0;
+    const bool clock = named_end_ >= 0 && !ahead;
     bool none = paint_.empty() || !open_, cpu_only = none || (f.n > 0 && run_.path == GpuPath::Cpu);
     for (int i = 0; i < f.n && !cpu_only; i++)
         cpu_only = f.ops[i].kind == OpKind::Paint;
@@ -3903,6 +3972,20 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         if (f.ops[i].kind == OpKind::Quad && (!cpu_only || gpu_key_def(k).nostale || (lead && k == lead)))
             add(f.ops[i].layer, false, f.ops[i].version, f.ops[i].src, f.ops[i].stand);
     }
+    for (int i = 0; i < f.n && clock; i++) {
+        const Op& o = f.ops[i];
+        if (o.kind != OpKind::Quad || !op_shown(o))
+            continue;
+        for (int j = 0; j < n; j++) {
+            Pick& q = picks[j];
+            if (layer_of(q.key) != o.layer)
+                continue;
+            q.rows = q.drawn ? q.rows.unite(o.src) : o.src;
+            q.op_ver = q.drawn ? q.op_ver : o.version;
+            q.op_stand = q.drawn ? q.op_stand : o.stand;
+            q.drawn = true;
+        }
+    }
     for (int k = 0; k < nw && !paint_.empty() && open_; k++)
         add(warm[k], true, 0, Rect{}, 0);
     int64_t rise_paint = 0, rise_up = 0;
@@ -3924,6 +4007,11 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         if (page && ((dr == Draw::Cur && picks[j].ver != e.version) || dr == Draw::Stand)) {
             picks[j].key = 0;
             continue;
+        }
+        if (picks[j].drawn && picks[j].op_ver == r.e.version) {
+            Draw d = piece ? Draw::Hold : draw_of(picks[j].key, picks[j].op_ver, picks[j].op_stand);
+            if (d == Draw::Hold || (strict_ && d == Draw::Stale))
+                picks[j].named = picks[j].key;
         }
         uint32_t id = gpu_painted_id(picks[j].key, r.e.gen);
         bool owed_before = gpu_key_def(picks[j].key).kind == GpuKind::Painted && r.dw() > 0 &&
@@ -3991,24 +4079,44 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
                q.ver == paint_[(size_t)q.key].e.version &&
                !held(q.key, gpu_painted_id(q.key, paint_[(size_t)q.key].e.gen), q.ver);
     };
-    auto room_draw = [&](int key) {
-        int64_t own = std::max(budget, room - (start - budget) - took), was = own, before = budget;
-        paint_band(key, paint_[(size_t)key], src, own, left, true);
+    auto band_view = [&](const Pick& q, bool shown) {
+        PaintRec& r = paint_[(size_t)q.key];
+        Rect was = r.view, rows = shown && q.drawn ? q.rows.intersect(was) : was;
+        r.view = rows.empty() ? was : rows;
+        return was;
+    };
+    auto room_draw = [&](const Pick& q, bool shown) {
+        Rect view = band_view(q, shown);
+        int64_t own = clock ? budget : std::max(budget, room - (start - budget) - took), was = own, before = budget;
+        paint_band(q.key, paint_[(size_t)q.key], src, own, left, true);
+        paint_[(size_t)q.key].view = view;
         took += was - own;
         budget = std::min(budget, own);
         ups_.room_used += (was - own) - (before - budget);
-        if (timed_end_ < 0)
+    };
+    auto clock_draw = [&](const Pick& q, bool shown, int64_t end) {
+        PaintRec& r = paint_[(size_t)q.key];
+        if (r.waits_at(r.e.version, landed_))
             return;
-        GpuSlotSize sh = shape(key);
-        int64_t most = (int64_t)sh.w * sh.h * (int64_t)sizeof(uint32_t), all = most,
-                end = std::exchange(warm_end_, timed_end_);
+        bool piece = gpu_key_def(q.key).piece;
+        GpuKind kind = gpu_key_def(q.key).kind;
+        GpuSlotSize sh = shape(q.key);
+        int64_t most = 2 * (int64_t)sh.w * sh.h * (int64_t)sizeof(uint32_t), all = most;
         uint64_t at = table_.upload();
-        paint_band(key, paint_[(size_t)key], src, most, all, true);
+        Rect view = band_view(q, shown);
+        end = std::exchange(warm_end_, end);
+        if (kind == GpuKind::Band)
+            paint_band(q.key, r, src, most, all, piece);
+        else if (kind == GpuKind::Scratch)
+            paint_scratch(q.key, r, src, most, all, true);
+        else
+            paint_twin(q.key, r, src, most, all);
         warm_end_ = end;
-        int64_t sent = (int64_t)(table_.upload() - at);
-        took += sent;
-        budget = std::min(budget, most);
-        ups_.room_used += sent;
+        r.view = view;
+        int64_t sent = (int64_t)(table_.upload() - at), in = std::min(std::max<int64_t>(budget, 0), sent);
+        budget -= in;
+        took += sent - in;
+        ups_.room_used += sent - in;
     };
     auto draw = [&](int key, bool view, int64_t rise_cost, int64_t rise_bytes) {
         PaintRec& r = paint_[(size_t)key];
@@ -4030,7 +4138,7 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
     auto take = [&](int j) {
         bool piece = gpu_key_def(picks[j].key).piece;
         if (in_room(picks[j]))
-            room_draw(picks[j].key);
+            room_draw(picks[j], clock);
         else
             draw(picks[j].key, piece, picks[j].cost, picks[j].up);
         picks[j].key = piece ? picks[j].key : 0;
@@ -4059,13 +4167,28 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
     for (int j = 0; j < n; j++)
         if (picks[j].key && gpu_key_def(picks[j].key).piece) {
             if (in_room(picks[j]))
-                room_draw(picks[j].key);
+                room_draw(picks[j], clock);
             else
                 draw(picks[j].key, true, picks[j].cost, picks[j].up);
         }
     for (int j = 0; j < n; j++)
-        if (picks[j].key)
+        if (picks[j].key && !(clock && in_room(picks[j])))
             draw(picks[j].key, false, picks[j].cost, picks[j].up);
+    if (!clock)
+        return left;
+    for (int j = 0; j < n; j++)
+        if (picks[j].named) {
+            Pick q = picks[j];
+            q.key = q.named;
+            clock_draw(q, true, named_end_);
+        }
+    for (int j = 0; j < n; j++)
+        if (picks[j].key && in_room(picks[j])) {
+            room_draw(picks[j], false);
+            if (ahead_end_ >= 0)
+                clock_draw(picks[j], false, ahead_end_);
+            draw(picks[j].key, false, picks[j].cost, picks[j].up);
+        }
     return left;
 }
 
@@ -4178,12 +4301,18 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
 {
     uint64_t at = table_.upload();
     int64_t p0 = painted_;
-    uint16_t ids[RetainedOps::kMax * Frame::kOps];
+    constexpr int kIds = RetainedOps::kMax * Frame::kOps;
+    uint16_t ids[kIds];
+    bool on[kIds] = {};
     int n = 0;
-    auto want = [&](uint16_t id) {
+    auto want = [&](uint16_t id, bool shown) {
         const GpuLayer* l = twins_->twin(id);
-        if (l && l->painted && !l->over && l->rows < l->t.h && std::find(ids, ids + n, id) == ids + n)
+        if (!l || !l->painted || l->over || l->rows >= l->t.h)
+            return;
+        int k = (int)(std::find(ids, ids + n, id) - ids);
+        if (k == n)
             ids[n++] = id;
+        on[k] = on[k] || shown;
     };
     h.bind(f, p);
     RetainedOps ro;
@@ -4191,16 +4320,16 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
         ro.n = 0;
         if (src.retained(f.ops[i], ro)) {
             for (int k = 0; k < ro.n; k++)
-                want(ro.ops[k].layer);
+                want(ro.ops[k].layer, f.ops[i].a > 0 && ro.ops[k].a > 0);
         } else if (f.ops[i].kind == OpKind::Quad) {
-            want(f.ops[i].layer);
+            want(f.ops[i].layer, op_shown(f.ops[i]));
         }
     }
     uint16_t warm[4], keys[kLandKeys];
     int nk = 0;
     int nw = h.warm(warm, 4);
     for (int k = 0; k < nw; k++) {
-        want(warm[k]);
+        want(warm[k], false);
         int key = painted_key(warm[k]);
         key = key ? key : twins_->key(warm[k]);
         if (key > 0 && nk < 4)
@@ -4214,22 +4343,27 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     int64_t was = own;
     h.first(p, own);
     budget -= was - own;
-    const bool start = start_held();
-    const int64_t tick = budget;
-    const uint64_t from = table_.upload();
-    auto tick_left = [&] { return std::max<int64_t>(tick - (int64_t)(table_.upload() - from), 0); };
-    if (start)
-        budget = std::max(budget, ups_.room);
+    const bool clock = named_end_ >= 0;
+    tick_own_ = budget;
+    tick_from_ = table_.upload();
     ups_.budget = budget;
     uint64_t pu = table_.upload();
     int64_t left = paint(f, src, warm, nw, budget, unshown_ ? (int64_t)board::kGpuPoolKb * 1024 : -1, false, ups_.room,
                          h.live_later());
     ups_.paint = (int64_t)(table_.upload() - pu);
-    if (start)
-        budget = std::min(budget, std::max(on_time_room(p), tick_left()));
+    auto owed = [&] {
+        int64_t own = clock ? tick_left() : budget;
+        bool done = h.owed(p, own);
+        budget = clock ? tick_left() : own;
+        return done;
+    };
+    if (clock)
+        budget = tick_left();
     masters(f, src, budget);
     strips(f, src, budget);
-    bool paid = h.owed(p, budget);
+    if (clock)
+        budget = tick_left();
+    bool paid = owed();
     uint64_t sent = table_.upload();
     uint32_t misses = paths_.warmmiss, skips = table_.skips();
     for (int pass = 0; pass < 3 && budget > 0; pass++)
@@ -4250,6 +4384,16 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
                 ups_.miss_budget = was;
             }
         }
+    for (int k = 0; k < n && clock; k++) {
+        GpuLayer* l = twins_->twin(ids[k]);
+        if (!on[k] || l->rows >= l->t.h)
+            continue;
+        by_clock((int64_t)l->t.w * (int64_t)sizeof(uint32_t),
+                 [&](int64_t& part) { return upload(twins_->key(ids[k]), *l, part); });
+        ups_.miss_key = 0;
+    }
+    if (clock)
+        budget = tick_left();
     for (int k = 0; k < n && !ups_.miss_key; k++)
         if (const GpuLayer* l = twins_->twin(ids[k]); l->rows < l->t.h) {
             ups_.miss_key = twins_->key(ids[k]);
@@ -4265,13 +4409,17 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     ups_.warmmiss = paths_.warmmiss - misses;
     ups_.skips = table_.skips() - skips;
     if (!paid)
-        h.owed(p, budget);
-    if (start) {
+        owed();
+    if (clock && run_.in_hold) {
         uint16_t due[4];
-        for (int i = 0, k = h.due(due, (int)std::size(due)); i < k && budget > 0; i++)
-            warm_now(due[i], budget);
-        budget = std::min(budget, tick_left());
+        for (int i = 0, k = h.due(due, (int)std::size(due)); i < k; i++) {
+            int64_t own = std::max(named_bytes(), tick_left());
+            warm_now(due[i], own);
+        }
+        budget = tick_left();
     }
+    tick_over_ = clock && (int64_t)(table_.upload() - tick_from_) > std::max<int64_t>(tick_own_, 0);
+    named_end_ = -1;
     h.after(p, budget);
     if constexpr (kCopyClasses > 0) {
         uint16_t due[4], due_keys[4];
@@ -4332,13 +4480,16 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
         return Try::Slot;
     int64_t budget = std::max(tick_, hold_tick_) - ahead_used_, cap = tick_ - ahead_used_ - ups_.hook;
     ups_.room = on_time_room(p);
-    timed_end_ = -1;
-    if (o.timed) {
-        int64_t at = prof::mono_ns(), end = o.lead >= 0 ? post_end(at) : -1;
-        if (end < 0)
-            end = at + ups_.room * 1000000 / kGpuUpRate - kGpuPostSlackNs;
-        timed_end_ = end > at ? end : -1;
-    }
+    const int64_t at = prof::mono_ns(), end = post_end(at);
+    const bool held = run_.in_hold && (!o.spare || start_held()),
+               own = o.timed && run_.path != GpuPath::Cpu && (o.lead >= 0 || (run_.path == GpuPath::Gpu && run_.first));
+    ups_.left_ns = end < 0 ? -1 : std::max<int64_t>(end - at, 0);
+    named_end_ = (held || own) && end > at ? end : -1;
+    ahead_end_ = o.timed && o.lead < 0 ? at + ups_.room * 1000000 / kGpuUpRate - kGpuPostSlackNs : -1;
+    if (ahead_end_ <= at)
+        ahead_end_ = -1;
+    strict_ = run_.path == GpuPath::None || o.lead >= 0;
+    stop_ = o.stop;
     run_.uploads = true;
     if (o.cpu_run_uploads || run_.path != GpuPath::Cpu)
         uploads(f, src, p, budget, cap, h);
@@ -4788,7 +4939,14 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     snapped_ = 0;
     busy_now_ = false;
     run.uploads = false;
+    tick_vbl_ = up ? p.gpu_vblank(prof::mono_ns()) : -1;
     Try t = !up ? Try::Gone : o.cpu ? Try::Direct : attempt(f, src, p, h, o, stale);
+    if ((t == Try::Hold || t == Try::Cap || t == Try::Stale) &&
+        (o.spare || tick_vbl_ < 0 || run.hold_vbl < 0 || tick_vbl_ - run.hold_vbl > kFrameNs / 2)) {
+        run.hold_vbl = tick_vbl_;
+        run.holds++;
+        run.spent += run.path == GpuPath::Gpu && o.lead < 0 && !scheme_hold_ && t != Try::Stale;
+    }
     if (busy_now_)
         run.waited = true;
     else if (std::exchange(run.waited, false))
@@ -4810,6 +4968,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 stall_clock() = StallClock{own_up(), now, own_up(), now};
         held_ = GlHeld{why_, (uint8_t)t, miss_, -1, 0, ups_};
         held_.n = std::exchange(run.in_hold, true) ? holds_ : ++holds_;
+        held_.refresh = run.holds;
         for (int i = 0; i < f.n && held_.stale_op < 0; i++)
             if (stale[(size_t)i]) {
                 held_.stale_op = i;
@@ -4907,9 +5066,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                         gl_route(board::GlKey::Part) == board::GlRoute::Layer) &&
                        gl_route(board::GlKey::Lost) == board::GlRoute::End),
                   "an end board holds the begin, lead and hold moves and ends on a cap or a loss");
-    int64_t begin_owed = !run.rest && !o.cold && run.path == GpuPath::None ? id_owed() : 0;
-    bool owed_cold = !run.rest && (o.cold || (run.path == GpuPath::None && begin_owed > kGpuBeginBytes));
-    bool cold = run.path == GpuPath::None && owed_cold && now - run.at < kGpuBeginMs;
+    int64_t begin_owed = !run.rest && run.path == GpuPath::None ? id_owed() : 0;
+    bool cold = begin_owed > kGpuBeginBytes;
     if constexpr (board::kGlLoss == board::GlLoss::End) {
         if (run.path != GpuPath::Cpu &&
             (t == Try::Hold || (t == Try::Stale && (run.path == GpuPath::None || o.lead >= 0))))
@@ -4956,21 +5114,21 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         }
         if (wait && o.timed && o.lead >= 0 && now - o.lead < kGpuBeginMs)
             return held();
-        if (wait && now - run.at < kGpuBeginMs && !owed_cold) {
+        if (wait && now - run.at < kGpuBeginMs) {
             if (!run.in_hold && log_info_on())
                 log_info("funeos: gl begin wait %s: %lld B owed, %lld parts of %lld B\n", run.label,
                          (long long)begin_owed, (long long)((begin_owed + kGpuUpTick - 1) / kGpuUpTick),
                          (long long)kGpuUpTick);
             return held();
         }
-        paths_.begin50 += wait && !owed_cold;
+        paths_.begin50 += wait;
     } else if (run.path == GpuPath::Gpu) {
         bool lead = o.lead >= 0 && (t == Try::Hold || t == Try::Stale);
         post = lowered && !lead;
         if (lead && now - o.lead < kGpuBeginMs)
             return held();
         paths_.begin50 += lead;
-        if (!post && !lead && (t == Try::Hold || t == Try::Cap) && ++run.holds < kGpuHolds)
+        if (!post && !lead && (t == Try::Hold || t == Try::Cap) && run.spent < kGpuHolds)
             return held();
         if (!post) {
             run.path = GpuPath::Cpu;
@@ -5123,7 +5281,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 paths_.path++;
             }
             run.path = GpuPath::Gpu;
-            run.holds = 0;
+            run.holds = run.spent = 0;
+            run.hold_vbl = -1;
             run.lower = lower_ns;
             if (seq && !run.first)
                 run.first = seq;
@@ -5141,7 +5300,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 table_.own_go();
             }
             h.posted(seq);
-            if (bool fills = h.fills(); fills || warm_owed()) {
+            bool ahead_rows = o.timed && o.lead < 0;
+            if (bool fills = h.fills(); fills || ahead_rows || warm_owed()) {
                 int64_t t0 = prof::mono_ns(), until = post_end(t0);
                 uint64_t from = table_.upload();
                 auto room = [&]() -> int64_t {
@@ -5153,6 +5313,18 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                         b = std::min(b, kGpuUpTick - table_.ahead_bytes());
                     return std::max<int64_t>(b, 0);
                 };
+                for (size_t i = 0; i < id_ops_.size() && ahead_rows && until >= 0; i++) {
+                    int k = id_ops_[i].first;
+                    const GpuKeyDef& def = gpu_key_def(k);
+                    PaintRec& r = paint_[(size_t)k];
+                    int64_t b = room(), all = INT64_MAX;
+                    if (!def.piece || def.kind != GpuKind::Band || !r.known || r.e.version != id_ops_[i].second ||
+                        r.waits_at(r.e.version, landed_) || b <= 0)
+                        continue;
+                    warm_end_ = until;
+                    paint_band(k, r, src, b, all, true);
+                    warm_end_ = -1;
+                }
                 if (fills && until >= 0) {
                     uint16_t due[4];
                     for (int i = 0, n = h.due(due, (int)std::size(due)); i < n; i++)

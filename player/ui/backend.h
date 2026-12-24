@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <type_traits>
 #include <utility>
 
@@ -87,10 +88,11 @@ struct ShowOpts {
     bool commit = false;
     Rect extra;
     bool cpu_run_uploads = true;
-    bool cpu = false, land = false, cold = false, sole = false, snap_only = false, timed = false;
+    bool cpu = false, land = false, sole = false, snap_only = false, timed = false, spare = false;
     uint32_t probe = 0;
     uint64_t seq = 0;
     int64_t lead = -1, tick = -1;
+    const std::function<bool()>* stop = nullptr;
 };
 
 template <class P, class = void> inline constexpr bool kRowsOut = false;
@@ -135,6 +137,7 @@ public:
     bool warm_owed(WarmBy by) const;
     static constexpr int64_t rest_spent() { return 0; }
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
+    int rows_owed(uint16_t, uint32_t) const { return 0; }
     static constexpr uint32_t layer_held(uint16_t) { return 0; }
     static constexpr bool stand_stalled() { return false; }
     static constexpr bool piece_bound(uint16_t) { return false; }

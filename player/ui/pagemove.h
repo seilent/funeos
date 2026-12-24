@@ -182,6 +182,7 @@ public:
     uint32_t serial() const { return serial_; }
     int64_t frame_time(int64_t at);
     int64_t shown(int64_t at);
+    void later(int64_t d) { t0_ += d; }
     bool clocked() const { return clock_; }
     fx at(Part p, Prop q, int64_t t) const;
     bool has(Part p, Prop q) const { return leg(p, q) != nullptr; }

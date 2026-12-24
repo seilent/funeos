@@ -602,7 +602,7 @@ struct GlNoTwins final : GlTwins {
 
 struct GlUps {
     int64_t ahead = 0, tick_ahead = 0, tick_prep = 0, hook = 0, budget = 0, paint = 0, twins = 0, miss_budget = 0;
-    int64_t warm = 0, room = 0, room_used = 0;
+    int64_t warm = 0, room = 0, room_used = 0, left_ns = -1;
     uint32_t warmmiss = 0, skips = 0, bindhold = 0;
     int miss_key = 0, miss_rows = -1, miss_h = 0;
     uint64_t from = 0;
@@ -615,6 +615,7 @@ struct GlHeld {
     uint16_t stale_layer = 0;
     GlUps up;
     uint32_t n = 0;
+    int refresh = 0;
     int key = 0;
 };
 
@@ -724,6 +725,7 @@ public:
     bool held(int key, uint32_t layer, uint32_t version) const;
     bool whole(int key, uint32_t layer) const;
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
+    int rows_owed(uint16_t layer, uint32_t version) const;
     bool rest_keep(uint16_t layer, uint32_t version) const { return gpu_ready() && layer_whole(layer, version); }
     uint32_t layer_held(uint16_t layer) const;
     bool piece_bound(uint16_t layer) const;
@@ -967,6 +969,8 @@ public:
     uint64_t run_seq() const { return run_.seq; }
     bool motion_shown() const { return run_.seq != 0 && !run_.rest; }
     bool start_held() const { return run_.path == GpuPath::None && run_.in_hold; }
+    bool tick_over() const { return run_.in_hold || tick_over_; }
+    bool upload_named(int key, GpuLayer& l, const SlotDamage* d = nullptr);
     bool run_uploads() const { return run_.uploads; }
     int64_t tick_budget() const { return tick_; }
     int64_t begin_budget() const;
@@ -997,7 +1001,8 @@ private:
         uint64_t seq = 0;
         int64_t at = 0;
         GpuPath path = GpuPath::None;
-        int holds = 0;
+        int holds = 0, spent = 0;
+        int64_t hold_vbl = -1;
         bool lost = false, moved = false, uploads = false;
         uint32_t run = 0, post = 0, first = 0;
         bool post_stale = false, land = false, nostale_said = false, in_hold = false, rest = false, waited = false,
@@ -1133,6 +1138,10 @@ private:
     void union_keys(std::vector<uint16_t>& out) const;
     int64_t warm_up(int64_t& budget, int64_t left, bool frame, int64_t end = -1, uint16_t only = 0);
     bool warm_late(int64_t& budget, int64_t paint, int64_t copy) const;
+    bool touched() const { return run_.in_hold && stop_ && *stop_ && (*stop_)(); }
+    int64_t tick_left() const { return std::max<int64_t>(tick_own_ - (int64_t)(table_.upload() - tick_from_), 0); }
+    int64_t named_bytes() const;
+    template <class Fn> bool by_clock(int64_t row, Fn&& send);
     void warm_rest(const RestTick& tick);
     bool refill_owed() const;
     void refill();
@@ -1277,7 +1286,11 @@ private:
     std::vector<uint32_t> flats_, strip_col_;
     int64_t part_put_ = 0, put_owed_ = 0;
     int64_t scratch_paint_ns_ = 0, scratch_copy_ns_ = 0, band_ns_ = 0, band_b_ = 0, copy_ns_ = 0, copy_b_ = 0;
-    int64_t warm_end_ = -1, timed_end_ = -1, show_tick_ = -1, owed_from_ = -1;
+    int64_t warm_end_ = -1, named_end_ = -1, ahead_end_ = -1, show_tick_ = -1, tick_vbl_ = -1, owed_from_ = -1;
+    int64_t tick_own_ = 0;
+    uint64_t tick_from_ = 0;
+    const std::function<bool()>* stop_ = nullptr;
+    bool strict_ = false, tick_over_ = false;
     bool owed_armed_ = false;
     Src src_;
     Run run_;

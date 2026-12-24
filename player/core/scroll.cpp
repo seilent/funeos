@@ -750,6 +750,17 @@ bool Scroll::step_tail(int64_t now, int64_t span, bool pay)
     return true;
 }
 
+void Scroll::later(int64_t ms)
+{
+    anim_start_ += ms;
+    if (last_ != kNoTime)
+        last_ += ms;
+    if (back_at_ != kNoTime)
+        back_at_ += ms * kOne;
+    if (tail_left_)
+        tail_mark_ += ms * kTailHz;
+}
+
 bool Scroll::step(int64_t now)
 {
     if (line_) {

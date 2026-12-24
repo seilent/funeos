@@ -589,7 +589,10 @@ shot_list+=("${press_list[@]}")
 pd_items=(bt sleep dim bright brightness prev play next track)
 [[ $board == v1 ]] && pd_items+=(wifi gain)
 [[ $board == r1 || $board == a105 ]] && pd_items+=(wifi)
-pd_list=(pulldown:100 pulldown:500 pulldown:500:wrap pulldown:500:wrappast pulldown:500:home pulldown:500:sleep
+pd_list=(pulldown:40:full pulldown:100 pulldown:100:full pulldown:100:white pulldown:500:full pulldown:500:white
+    pulldown:500:close:white
+    pulldown:500:home:full pulldown:500:home:vol pulldown:500:home:low pulldown:500:home:clockoff
+    pulldown:500 pulldown:500:wrap pulldown:500:wrappast pulldown:500:home pulldown:500:sleep
     pulldown:500:sleep999 pulldown:500:btoff pulldown:500:tap:bt
     pulldown:500:hometap:bt pulldown:500:hometap:bt:btoff pulldown:500:hometap:bt:1000 pulldown:500:hold:bt
     pulldown:500:hold:bt:btoff pulldown:500:guard:bt)

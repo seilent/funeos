@@ -783,6 +783,7 @@ public:
         percent_ = percent;
         volume_ = volume;
     }
+    StatusLook status_look() const;
     void set_art(const PhoneArt* a) { art_ = a; }
     void art_moved() { art_gen_++; }
     void set_hearts(const Hearts* h) { hearts_ = h; }
@@ -1435,16 +1436,12 @@ private:
     std::string clock_drawn_;
     bool percent_drawn_ = false;
     PlayState play_drawn_ = PlayState::None;
-    struct StatusSeen {
-        int battery = -2, wifi = -2, volume = -2, heart = -2, accent = -2;
-        bool bt = false, link = false, percent = false, accent_off = false, dark = false;
-        std::string clock;
-        PlayState play = PlayState::None;
+    struct StatusSeen : StatusLook {
+        int heart = -2;
+        bool dark = false;
         bool operator==(const StatusSeen& o) const
         {
-            return battery == o.battery && wifi == o.wifi && volume == o.volume && heart == o.heart && bt == o.bt &&
-                   link == o.link && percent == o.percent && clock == o.clock && play == o.play && accent == o.accent &&
-                   accent_off == o.accent_off && dark == o.dark;
+            return StatusLook::operator==(o) && heart == o.heart && dark == o.dark;
         }
     } status_seen_;
     StatusSeen status_live(int64_t now) const;

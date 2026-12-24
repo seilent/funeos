@@ -7,6 +7,7 @@
 #include "../gfx/glyph.h"
 #include "../gfx/wrap.h"
 #include "list.h"
+#include "rows.h"
 
 namespace fd {
 
@@ -35,12 +36,13 @@ public:
         bool playing = false, np = false;
         bool has_bt = true, has_light = true;
         std::string artist, title;
+        StatusLook status;
         bool operator==(const Info& o) const
         {
             return bt_on == o.bt_on && wifi_on == o.wifi_on && wifi == o.wifi && gain == o.gain && sleep == o.sleep &&
                    brightness == o.brightness && dimmer == o.dimmer && brighter == o.brighter && playing == o.playing &&
                    np == o.np && has_bt == o.has_bt && has_light == o.has_light && artist == o.artist &&
-                   title == o.title;
+                   title == o.title && status == o.status;
         }
     };
 
@@ -85,6 +87,7 @@ public:
     bool lit_lasts(int64_t now) const;
     static Rect lit_reach(LitFit fit);
     int item_rects(Fonts& f, GlyphCache& g, Rect* out) const;
+    Rect status_box() const;
     Rect lit_dirty(int64_t now) const;
     void lit_mark(int64_t now);
     int64_t next_change(int64_t now) const;

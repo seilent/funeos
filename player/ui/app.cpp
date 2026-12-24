@@ -31182,6 +31182,7 @@ void App::tick_at(int64_t now)
         marks_->poll();
     if (!style_on()) {
         if (over_ == Over::PullDown) {
+            status_refresh(now);
             PullDown::Info i = pulldown_info(now);
             const PullDown::Info& o = pull_.info();
             if (holds() && (i.artist != o.artist || i.title != o.title)) {
@@ -32076,7 +32077,10 @@ int64_t App::wake_step() const
         take(now_ + (60 - wall_() % 60) * 1000);
     if (shown(PageId::Settings) && sleep_at_ > now_)
         take(sleep_at_ - (sleep_at_ - now_ - 1) / 60000 * 60000);
-    if (status_shown())
+    if ((over_ == Over::PullDown || (pull_rests() && over_ == Over::None && !off_ && !style_on() && page_settled())) &&
+        wall_)
+        take(now_ + (60 - wall_() % 60) * 1000);
+    if (status_shown() || over_ == Over::PullDown)
         take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
     if constexpr (board::kStyleUi)
         if (style_on() && style_.page() == style::Screen::Np)
@@ -34065,6 +34069,7 @@ PullDown::Info App::pulldown_info(int64_t now) const
     i.np = np_target();
     i.has_bt = board::kBtCleared;
     i.has_light = !board::kHosted;
+    i.status = np_.status_look();
     return i;
 }
 
@@ -34085,14 +34090,17 @@ void App::pd_reference(const Surface& dst, int64_t now, int inset)
     src.panel = panel.get();
     Frame f;
     pull_ops(f, ref, now);
+    Rect strip = ref.status_box();
     uint16_t layer = 0;
     int n = 0;
     for (int i = 0; i < f.n; i++) {
         Op& o = f.ops[i];
         if (o.id == kOverPanel) {
             layer = o.layer;
-            o.src = kScreen;
-        } else if (layer && o.layer == layer) {
+            o.src = {0, strip.y1, kPortraitW, kPortraitH};
+        } else if (o.id == kOverDeco) {
+            o.src = {0, 0, strip.x0, strip.y1};
+        } else if (layer && o.layer == layer && o.id != kOverStatus) {
             continue;
         }
         f.ops[n++] = o;
@@ -34220,6 +34228,8 @@ void App::open_pulldown(int64_t now)
         leave_.pd = true;
         leave_.shown_at = now;
     }
+    if (!pull_rests())
+        status_refresh(now);
     pull_.set(pulldown_info(now), fonts_);
     pull_.open(now);
     pull_drawn_ = {-kOne, -kOne};
@@ -50528,14 +50538,26 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
     int m = pd.item_rects(fonts_, glyphs_, items), n = pull_same_shape(by_id, v) ? 0 : -1;
     for (int i = 0; i < m && n >= 0; i++)
         n = cut_onto(parts, n, kPullParts, items[i], lit);
-    for (int i = 0; i < (n < 0 ? 1 : n); i++)
-        if (Op* o = f.add(OpKind::Quad, i ? (uint16_t)(kOverDeco + i - 1) : kOverPanel)) {
-            o->layer = by_id ? kOvLayerId : kOvLayer;
-            o->version = v;
-            o->src = n < 0 ? kScreen : parts[i];
+    Rect strip = pd.status_box();
+    int np = n;
+    if (n < 0) {
+        parts[0] = {0, strip.y1, kPortraitW, kPortraitH};
+        parts[1] = {0, 0, strip.x0, strip.y1};
+        np = 2;
+    }
+    auto panel = [&](uint16_t id, Rect src) {
+        Op* o = f.add(OpKind::Quad, id);
+        if (!o)
+            return o;
+        o->layer = by_id ? kOvLayerId : kOvLayer;
+        o->version = v;
+        o->src = src;
+        o->a = a;
+        return o;
+    };
+    for (int i = 0; i < np; i++)
+        if (Op* o = panel(i ? (uint16_t)(kOverDeco + i - 1) : kOverPanel, parts[i]))
             o->xf = xf;
-            o->a = a;
-        }
     Rect hole = n < 0 ? Rect{lit.x0, lit.y0 - dy, lit.x1, lit.y1 - dy}.intersect(kScreen) : Rect{};
     if (Op* o = hole.empty() ? nullptr : f.add(OpKind::Quad, kOverBandPage)) {
         o->layer = kOvPage;
@@ -50554,6 +50576,7 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
         o->xf = xf;
         o->a = a;
     }
+    panel(kOverStatus, strip);
 }
 
 Canvas App::pull_lit_canvas(Rect at)
@@ -51025,6 +51048,8 @@ void App::pull_warm(int64_t now)
 {
     bool on = !style_on() && panel_id() == kOvLayerId && pull_owns() &&
               (over_ == Over::PullDown || (!storage_ && page_settled()));
+    if (on && over_ == Over::None)
+        status_refresh(now);
     if (on)
         pull_rest_take(over_ == Over::PullDown ? pull_.info() : pulldown_info(now), now);
     const uint16_t ids[] = {kOvLayerId};
@@ -51770,6 +51795,7 @@ void App::pull_layer_prep(int64_t now)
     if (over_ != Over::None || storage_ || phase_ != Phase::Page || stack_.empty())
         return;
     PullDown pd = pull_;
+    status_refresh(now);
     pd.set(pulldown_info(now), fonts_);
     pd.open(now);
     uint32_t epoch = fonts_.owed_epoch();

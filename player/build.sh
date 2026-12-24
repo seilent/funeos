@@ -2273,9 +2273,9 @@ shot() {
     local bin=$1 file=$2 screen=$3
     local bat=$out/demo/battery d=$out/demo
     [[ $screen == *:low ]] && bat=$out/demo/battery-low
-    [[ $screen == lyind:*:fullstatus* ]] && bat=$out/demo/battery-full
+    [[ $screen == lyind:*:fullstatus* || $screen == pulldown:*:full ]] && bat=$out/demo/battery-full
     local bdimg=a
-    [[ $screen == lyind:*:white ]] && bdimg=white
+    [[ $screen == lyind:*:white || $screen == pulldown:*:white ]] && bdimg=white
     [[ $screen == lydim:*:white || $screen == lydim:*:hi ]] && bdimg=${screen##*:}
     [[ $screen == saver:*:dark* ]] && bdimg=dark
     [[ $screen == saver:*:light* ]] && bdimg=hi
@@ -2292,7 +2292,7 @@ shot() {
     [[ $screen == stylebig:* ]] && d=$out/demo-stylebig screen=${screen#stylebig:}
     local art=art
     [[ $screen == bd* || $screen == abl* || $screen == lydim* || $screen == lyfade* ]] && art=art-bd
-    [[ $screen == lyind:*:white ]] && art=art-white
+    [[ $screen == lyind:*:white || $screen == pulldown:*:white ]] && art=art-white
     [[ $screen == lydim:*:none ]] && art=art-none
     [[ $screen == lybg:* && $screen != lybg:*:tidal ]] && art=art-bd
     [[ $screen == lybg:*:none ]] && art=art-none

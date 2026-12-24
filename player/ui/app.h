@@ -1224,9 +1224,13 @@ public:
     static constexpr uint16_t kOverKeysBand = kOverFan;
     static_assert(kOverKeysBand + 13 <= kOverFan + Keyboard::kFanOps,
                   "a keyboard frame's fade bands take the fan's op ids and run only with no fan");
-    static constexpr int kPullParts = 1 + kOverPress - kOverDeco;
-    static_assert(kOverPanel < kOverDeco && kOverScrim < kOverDeco && kOverBandPage < kOverDeco,
-                  "the pull down's panel parts take kOverPanel and the ids from kOverDeco below kOverPress");
+    static constexpr uint16_t kOverStatus = kOverLiftThumb;
+    static constexpr int kPullParts = 1 + kOverStatus - kOverDeco;
+    static_assert(kOverPanel < kOverDeco && kOverScrim < kOverDeco && kOverBandPage < kOverDeco &&
+                      kOverDeco + kPullParts - 1 <= kOverStatus && kOverStatus < kOverPress &&
+                      op_ids(OpFamily::Overlay).has(kOverStatus),
+                  "the pull down's panel parts take kOverPanel and the ids from kOverDeco below its status strip's, which has "
+                  "the lifted row's thumb id: no row lifts under it");
     static_assert(op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Np)) &&
                       op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Move)) &&
                       op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::MoveBands)) &&
@@ -4406,6 +4410,7 @@ private:
     const DamageLog& panel_log(uint16_t id) const;
     bool pull_owns() const;
     void pull_warm(int64_t now);
+    bool pull_rests() const { return pull_rest_.visible(now_); }
     void pull_rest_take(const PullDown::Info& i, int64_t now);
     Painted pull_paint(Canvas& o, Rect r);
     uint32_t pull_version() const;
@@ -4601,6 +4606,7 @@ private:
     const DamageLog& panel_log(uint16_t) const { return over_log_; }
     uint32_t pull_panel_ver(bool) const { return over_ver_; }
     static constexpr bool pull_same_shape(bool, uint32_t) { return true; }
+    static constexpr bool pull_rests() { return false; }
     static constexpr void pull_rest_take(const PullDown::Info&, int64_t) {}
     static constexpr const char* pull_snap_open(const char* owed, bool) { return owed; }
     static constexpr void pull_snap_take(const char*) {}

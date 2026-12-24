@@ -3629,14 +3629,12 @@ void NowPlaying::render_status(Canvas& c, int64_t now)
     draw_status_bar(c, now);
 }
 
-NowPlaying::StatusSeen NowPlaying::status_live(int64_t now) const
+StatusLook NowPlaying::status_look() const
 {
-    StatusSeen l;
-    l.dark = strip_dark(now);
+    StatusLook l;
     l.battery = battery_ ? *battery_ : -1;
     l.wifi = wifi_glyph_ ? *wifi_glyph_ : -1;
     l.volume = volume_ ? *volume_ : -1;
-    l.heart = svc_heart_ ? svc_heart() : -1;
     l.bt = bt_glyph_ && *bt_glyph_;
     l.link = link_glyph_ && *link_glyph_;
     l.percent = percent_ && *percent_;
@@ -3644,6 +3642,15 @@ NowPlaying::StatusSeen NowPlaying::status_live(int64_t now) const
     l.play = status_play();
     l.accent = accent_hue();
     l.accent_off = accent_off();
+    return l;
+}
+
+NowPlaying::StatusSeen NowPlaying::status_live(int64_t now) const
+{
+    StatusSeen l;
+    static_cast<StatusLook&>(l) = status_look();
+    l.heart = svc_heart_ ? svc_heart() : -1;
+    l.dark = strip_dark(now);
     return l;
 }
 

@@ -460,6 +460,17 @@ void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int 
 void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, uint32_t ground, const Zoom& z);
 
 enum class PlayState { None, Playing, Paused, SeekForward, SeekBack };
+struct StatusLook {
+    int battery = -2, wifi = -2, volume = -2, accent = -2;
+    bool bt = false, link = false, percent = false, accent_off = false;
+    std::string clock;
+    PlayState play = PlayState::None;
+    bool operator==(const StatusLook& o) const
+    {
+        return battery == o.battery && wifi == o.wifi && volume == o.volume && accent == o.accent && bt == o.bt &&
+               link == o.link && percent == o.percent && accent_off == o.accent_off && clock == o.clock && play == o.play;
+    }
+};
 struct StatusBox {
     fx top, height, right, gap, left, battery_w, battery_h, text, battery_nub = 0, battery_nub_h = 0;
 };

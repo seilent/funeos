@@ -135,7 +135,7 @@ Rect PullDown::dirty(int64_t now) const
     if (!drawn_ok_ || drawn_.gain.empty() != info_.gain.empty() || drawn_.np != info_.np ||
         drawn_.artist != info_.artist || drawn_.title != info_.title)
         return kScreen;
-    Rect d;
+    Rect d = drawn_.status == info_.status ? Rect{} : status_box();
     for (int i = 0; i < kItems; i++)
         if (has(i) && value_changed(i))
             d = d.unite(box_of(i));
@@ -228,6 +228,11 @@ Rect PullDown::lit_reach(LitFit fit)
     if (fit == LitAll)
         put(p.box_of(Track));
     return {0, 0, w, h};
+}
+
+Rect PullDown::status_box() const
+{
+    return {std_px(kNpStatus.left) + px(kNpStatus.gap), 0, kPortraitW, px(2 * kNpStatus.top + kNpStatus.height)};
 }
 
 int PullDown::item_rects(Fonts& f, GlyphCache& g, Rect* out) const
@@ -607,6 +612,7 @@ void PullDown::icons(std::vector<Icon>& out)
 {
     Scope scope(Fit::Kept, "pull");
     int gpx = px(tok::overlayGlyph), ring = px(tok::overlayRing);
+    status_icons(out, kNpStatus);
     for (const char* n : {"bluetooth", "minus", "plus", "previous", "next"})
         out.push_back({n, gpx});
     wifi_icons(out, gpx);
@@ -645,6 +651,10 @@ void PullDown::render(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d, b
     int ex = 0, eb = 0;
     if (clip(c, exit_box(f, ex, eb), d))
         f.draw(c, ls, "exit", ex, eb, kWhite, alpha256(tok::overlayDim));
+    const StatusLook& s = info_.status;
+    if (clip(c, status_box(), d))
+        draw_status(c, f, g, s.battery, s.play, 256, s.bt, s.clock, s.percent, s.wifi,
+                    s.volume, kNpStatus, s.link, kWhite);
     for (int i = Bluetooth; i <= Brighter; i++)
         if (has(i) && clip(c, box_of(i), d))
             draw_tile(c, f, g, i, now, press);

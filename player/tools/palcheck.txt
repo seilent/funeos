@@ -178,6 +178,7 @@ ui/pulldown.cpp|draw_centered(c, g.glyph(info_.playing ? "pause" : "play", ring 
 ui/pulldown.cpp|draw_block(c, f, ts, info_.title, track_b_[0], to64(tok::edge), tfirst, track_box_[0], text, false, kWhite,|1
 ui/pulldown.cpp|draw_block(c, f, as, info_.artist, track_b_[1], to64(tok::edge), afirst, track_box_[1], text, false, kWhite,|1
 ui/pulldown.cpp|f.draw(c, ls, "exit", ex, eb, kWhite, alpha256(tok::overlayDim));|1
+ui/pulldown.cpp|s.volume, kNpStatus, s.link, kWhite);|1
 ui/pulldown.cpp|c.fill_aa(Rect64::of(v, Zoom{}), tok::color_tile, 256);|1
 ui/quickplay.cpp|px64((pos64)section_top(kPlayingSection)) + view, kWhite, ha);|1
 ui/quickplay.cpp|fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s)) + view, kWhite, ha);|1

@@ -2653,7 +2653,7 @@ private:
     ThumbFade* page_fade(PageId id) { return const_cast<ThumbFade*>(static_cast<const App*>(this)->page_fade(id)); }
     ThumbFade* top_fade() { return stack_.empty() ? nullptr : page_fade(top()); }
     void push_page(PageId id, int64_t now);
-    void pop_page(int64_t now, bool morph = true);
+    void pop_page(int64_t now);
     void settle_phase();
     void hub_select(int64_t now, bool knob);
     void hub_ring(int64_t now, bool knob);

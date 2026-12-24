@@ -8321,7 +8321,7 @@ MoveKind App::pop_kind(PageId from, PageId to, const StackEntry& e)
     return MoveKind::T4;
 }
 
-void App::pop_page(int64_t now, bool morph)
+void App::pop_page(int64_t now)
 {
     if constexpr (board::kStyleUi)
         if (style_on()) {
@@ -8373,7 +8373,7 @@ void App::pop_page(int64_t now, bool morph)
         stack_erase(stack_.size() - 2, stack_.size() - 1);
     if (stack_.size() == 1) {
         mv_.to_home = true;
-        int item = morph ? home_word(header_word(top())) : -1;
+        int item = home_word(header_word(top()));
         if (item >= 0)
             home_show(item);
         mv_.item = item;
@@ -9425,7 +9425,7 @@ void App::card_gone(int64_t now)
         return;
     }
     stack_erase(0, stack_.size() - 1);
-    pop_page(now, false);
+    pop_page(now);
 }
 
 void App::artist_gone(int64_t now)
@@ -61718,7 +61718,7 @@ void App::go_home(int64_t now)
         return;
     }
     stack_root(top());
-    pop_page(now, false);
+    pop_page(now);
     hub_.folder_root(now);
 }
 

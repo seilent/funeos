@@ -97,11 +97,7 @@ public:
     void invalidate() { dirty_ = true; }
     Key focus_key() const;
     bool focus_on(Key k, int64_t now);
-    void set_edit(Key k)
-    {
-        dirty_ = dirty_ || k != edit_;
-        edit_ = k;
-    }
+    void set_edit(Key k) { edit_ = k; }
     Key edit() const { return edit_; }
     const std::vector<LRow>& rows() const { return rows_.v; }
     ListView& list() { return list_; }

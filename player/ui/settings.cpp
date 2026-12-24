@@ -2330,7 +2330,7 @@ void SettingsPage::row_parts(int i, int top, SettingsParts& p, const LineBox& bo
         std::vector<GlowText> vt;
         const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
         clip_x = settings_value_text(fonts_, role::pageRowTitle, wide, r.value, y, vt, true, h,
-                                     editing_ && r.key == edit_key_, editable(r), settings_title_form(r.lines), false,
+                                     edited(r), editable(r), settings_title_form(r.lines), false,
                                      (size_t)(tok::textLines >> kFxBits), &r.value_lines, r.cut);
         p.value = settings_value_box(fonts_, vt, p.band, box);
     }
@@ -2384,12 +2384,12 @@ uint64_t SettingsPage::row_stamp(int i) const
     const SRow& r = rows_[(size_t)i];
     return stamp_mix({hash64(r.title), hash64(r.value), r.sub ? hash64(r.sub) : 0, (uint64_t)r.sub_lines.size(),
                       (uint64_t)r.swatch,
-                      (uint64_t)(editing_ && r.key == edit_key_), (uint64_t)layouts_});
+                      (uint64_t)edited(r), (uint64_t)layouts_});
 }
 
 uint64_t SettingsPage::lift_stamp(int i) const
 {
-    return stamp_mix({stamps_[(size_t)i], (uint64_t)(editing_ && rows_[(size_t)i].key == edit_key_)});
+    return stamp_mix({stamps_[(size_t)i], (uint64_t)edited(rows_[(size_t)i])});
 }
 
 bool SettingsPage::press_served(int64_t now) const
@@ -2451,7 +2451,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     } else {
         const std::string& v = r.value;
         if (!v.empty()) {
-            bool edit = editing_ && r.key == edit_key_;
+            bool edit = edited(r);
             fx a = edit ? kOne : va;
             const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
             ok = draw_settings_value(c, fonts_, role::pageRowTitle, wide, v, y, edit ? accent(ui_scheme()) : kWhite,

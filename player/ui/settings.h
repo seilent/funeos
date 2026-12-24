@@ -562,6 +562,7 @@ private:
     int get(Key k, const Prefs& p) const;
     void put(Key k, Prefs& p, int v) const;
     bool editable(const SRow& r) const;
+    bool edited(const SRow& r) const { return editing_ && r.key == edit_key_ && row_kind(r.key) == RowKind::Step; }
     std::string usb_live() const;
     bool focusable(int i) const { return i >= 0 && i < (int)rows_.size(); }
     int nearest(int from, int dir) const;

@@ -33,8 +33,8 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     toast:1200:wrap toast:1200:wrap3 toast:1200:line toast:1500:shrink toast:50:wrap3 toast:3900:wrap3
     toast:1200:press3 toast:1200:intl toast:1200:long
     settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
-    settings:500:editkey:usbmode settings:500:editkey:saver settings:500:editkey:saver:close
-    settings:500:editkey:screenoff settings:500:editkey:normalization:quiet
+    settings:500:editkey:usbmode settings:500:editkey:saver settings:100:editkey:saver:close
+    settings:500:editkey:saver:close settings:500:editkey:screenoff settings:500:editkey:normalization:quiet
     settings:500:editkey:idle settings:500:editkey:lockknob settings:500:editkey:offkeys
     settings:500:editkey:remote settings:500:editkey:playthrough settings:500:editkey:playthrough:1
     settings:500:editkey:playthrough:2 settings:500:editkey:playthrough:3 settings:500:editkey:playthrough:4
@@ -403,7 +403,7 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
     mini:500:np:toast:@テスト盤 t9:1000:3 t9:1000:3:lynext mini:3290:np:toast:late mini:1084:np:hometap)
 [[ $board == pb ]] && shot_list+=(keep:500 keep:500:paused keep:500:long mini:500 mini:500:np mini:500:toast mini:500:np:toast
     bt:500:headphones:headphones:idle:unpowered)
-[[ $board == v1 ]] && shot_list+=(settings:500:led settings:500:led:11 settings:500:led:7 settings:500:led:11:sheet settings:500:led:7:sheet settings:500:led:0:sheet settings:500:led:3:sheet settings:500:led:3:bright settings:500:led:5:sheet settings:500:led:7:color settings:500:led:11:color settings:500:led:9:sheet
+[[ $board == v1 ]] && shot_list+=(settings:500:led settings:100:led:0:sheet:close settings:500:led:0:sheet:close settings:500:led:11 settings:500:led:7 settings:500:led:11:sheet settings:500:led:7:sheet settings:500:led:0:sheet settings:500:led:3:sheet settings:500:led:3:bright settings:500:led:5:sheet settings:500:led:7:color settings:500:led:11:color settings:500:led:9:sheet
     settings:500:editkey:dsdoutput settings:500:editkey:gain
     settings:500:editkey:gain:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
     nav:500:settings nav:500:settingsedit nav:500:sheet nav:500:dialog nav:500:eqedit nav:500:power nav:500:storage
@@ -414,7 +414,7 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
     nav:500:power:sleepflag settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp
     settings:500:focus:chargespeed settings:500:focus:whenidle:sleepflag
     note:500:13 "${wifi_list[@]}" "${keys_list[@]}")
-[[ $board == r1 ]] && shot_list+=(settings:500:led settings:500:led:11 settings:500:led:7 settings:500:led:11:sheet settings:500:led:7:sheet settings:500:led:0:sheet settings:500:led:3:sheet settings:500:led:3:bright settings:500:led:5:sheet settings:500:led:7:color settings:500:led:11:color settings:500:led:9:sheet settings:500:led:11:accentoff
+[[ $board == r1 ]] && shot_list+=(settings:500:led settings:100:led:0:sheet:close settings:500:led:0:sheet:close settings:500:led:11 settings:500:led:7 settings:500:led:11:sheet settings:500:led:7:sheet settings:500:led:0:sheet settings:500:led:3:sheet settings:500:led:3:bright settings:500:led:5:sheet settings:500:led:7:color settings:500:led:11:color settings:500:led:9:sheet settings:500:led:11:accentoff
     settings:500:editkey:dsdoutput
     settings:500:focus:chargespeed:speed300 settings:500:editkey:chargespeed
     settings:500:focus:fourthkey settings:500:editkey:fourthkey "${wifi_list[@]}" "${keys_list[@]}")

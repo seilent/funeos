@@ -127,7 +127,7 @@ bool LedPage::draw_content(Canvas& c, int64_t now)
             back_glow_.clear();
         PressGlow* g = bare ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
         ok = draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, list_.row_alpha(i, now, kOne, 0),
-                               r.words, lit, g, now, r.key == edit_, r.mixed, heights_[(size_t)i],
+                               r.words, lit, g, now, false, r.mixed, heights_[(size_t)i],
                                (size_t)(tok::textLines >> kFxBits)) &&
              ok;
     }
@@ -204,7 +204,7 @@ uint64_t LedPage::row_stamp(int i) const
 
 uint64_t LedPage::lift_stamp(int i) const
 {
-    return stamp_mix({stamps_[(size_t)i], (uint64_t)(rows_.v[(size_t)i].key == edit_)});
+    return stamps_[(size_t)i];
 }
 
 bool LedPage::lifts(int i) const

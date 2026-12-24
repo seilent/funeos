@@ -3661,6 +3661,7 @@ private:
     void prep_drop();
     bool press_held();
     int slices_of(PageId to) const;
+    void pivrow_tick(int64_t at, bool held);
     void pivrow_render(PageId id, int left, int right);
     void headrow_render(PageId id);
     bool headrow_due(const Frame& f, int n);
@@ -5909,7 +5910,7 @@ private:
         bool prepared = false, page_image = false, thumb = false, leave_drawn = false;
         int leave_anchor = 0;
         Layer pivrow{0, 0};
-        Rect pivrow_ink;
+        Rect pivrow_ink, pivrow_due;
         uint32_t pivrow_ground = tok::key_layer;
         int pivrow_y = 0, pivrow_left = 0;
         bool pivrow_on = false;

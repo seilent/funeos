@@ -42925,6 +42925,24 @@ void App::band_leave(MoveCtx& m)
         m.leave_bar_x = std::clamp(px(canvas_w() - tok::scrollbar_width), 0, kPortraitW);
 }
 
+void App::pivrow_tick(int64_t at, bool held)
+{
+    MoveCtx& m = mv_;
+    if (m.pivrow_due.empty())
+        return;
+    bool quiet = move_.clocked() && backend_.gpu_on() && !backend_.cpu_run() && m.arrive_ok && at > m.done_at && !held &&
+                 !move_.reversed();
+    if (!quiet && move_.at(Part::Pivots, Prop::A, at) <= 0 &&
+        move_.at(Part::Pivots, Prop::A, at + 2 * period_ns_ / 1000000) <= 0)
+        return;
+    int64_t t0 = prof::mono_ns();
+    Rect due = std::exchange(m.pivrow_due, Rect{});
+    pivrow_render(m.to, due.x0, due.x1);
+    if (log_info_on())
+        log_info("funeos: move %u pivot row at +%lld ms, %.2f ms, quiet %d\n", m.seq, (long long)(at - move_.t0()),
+                 (prof::mono_ns() - t0) / 1e6, quiet);
+}
+
 void App::pivrow_render(PageId id, int left, int right)
 {
     MoveCtx& m = mv_;
@@ -43893,7 +43911,10 @@ void App::move_start(MoveKind k, int64_t now)
     if ((k == MoveKind::T2 || k == MoveKind::T3) && e.pivots && move_.has(Part::Pivots, Prop::S)) {
         int left = 0, right = 0;
         PageMove::pivrow_span(e, kPortraitW, left, right);
-        pivrow_render(to, left, right);
+        if (backend_.gpu_on() && !backend_.cpu_run())
+            m.pivrow_due = Rect{left, 0, right, 1};
+        else
+            pivrow_render(to, left, right);
     }
     if constexpr (board::kMoveHeadRow)
         if (!to_home && !np_move(k) && (m.rows || !m.arrive_line.empty() || (from_home && grid_page(to))))
@@ -47731,7 +47752,9 @@ void App::draw_move(int64_t at, Presenter& p)
     np_marked_ = Rect{};
     {
         prof::Scope ps(prof::MoveSlice);
+        bool held = move_.held(Part::Content);
         move_slice(at, false);
+        pivrow_tick(at, held);
     }
     if (mv_.np && mv_.np_whole && mv_.np_whole_at < 0)
         mv_.np_whole_at = at;

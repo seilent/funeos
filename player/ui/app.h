@@ -4384,6 +4384,7 @@ private:
     void sheet_warm();
     bool over_land_post(int64_t now, Presenter& p, Rect& d);
     bool hud_land(int64_t now);
+    void land_page();
     GpuLayer* gpu_twin_key(int key);
     bool hud_part(bool adjust, int i, Surface& s, const uint8_t*& mask, Rect& r) const;
     uint32_t hud_part_ver(bool adjust, int i) const;
@@ -6434,7 +6435,7 @@ private:
     bool rest_sync_on() const;
     bool rest_sync_lag() const;
     void rest_sync(Presenter& p);
-    bool over_landing_ = false;
+    bool over_landing_ = false, over_kept_ = false;
 #endif
     bool over_land_ = false;
     struct WbRest {

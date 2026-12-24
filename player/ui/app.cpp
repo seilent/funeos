@@ -24337,12 +24337,8 @@ bool App::overlay_settle(int64_t now)
             hub_at(top()).jump(pick, now);
         full_ = page_full_ = front_dirty_ = true;
 #ifdef FD_GL
-        if (land) {
-            page_form(false, false, true, false, {});
-            over_land_ = true;
-            over_land_seq_ = frame_seq_;
-            page_full_ = false;
-        }
+        if (land)
+            land_page();
 #endif
         motion_end(now);
         if (picked)
@@ -50809,7 +50805,7 @@ bool App::over_land_post(int64_t now, Presenter& p, Rect& d)
     bool ok = over_page_ok() && over_ == Over::None && !move_.live() && pane_diffs() && !toast_.visible(now);
     bool piv = ok && with_pivot_page(top(), [&](auto& pg) { tr = pg.draw_mark().thumb.r; });
     int ta = ok ? thumb_key(top()) : 0;
-    if (!ok || (!piv && ta > 0)) {
+    if (!ok || (!piv && ta > 0 && !over_kept_)) {
         page_full_ = true;
         return false;
     }
@@ -50820,7 +50816,7 @@ bool App::over_land_post(int64_t now, Presenter& p, Rect& d)
         o->src = kScreen;
         o->rest = true;
     }
-    if (!tr.empty() && ta > 0)
+    if (!over_kept_ && !tr.empty() && ta > 0)
         if (Op* o = over_fr_.add(OpKind::Fill, kOverThumb)) {
             o->src = tr;
             o->rgb = kWhite;
@@ -50841,6 +50837,7 @@ bool App::over_land_post(int64_t now, Presenter& p, Rect& d)
         nav_post(nv);
     d = s == fd::Shown::Cpu ? kScreen : Rect{};
     over_land_ = s == fd::Shown::Held;
+    page_full_ = page_full_ || (over_kept_ && !over_land_);
     return true;
 }
 
@@ -50849,12 +50846,19 @@ bool App::hud_land(int64_t now)
     if (po_ || lock_shown_ || saver_.shown() || storage_ || boot_logo_shown() || !over_page_ok() || !backend_.after() ||
         !pane_diffs() || frames_hidden() || toast_.visible(now))
         return false;
-    page_form(false, false, true, false, {});
     full_ = front_dirty_ = true;
+    land_page();
+    return true;
+}
+
+void App::land_page()
+{
+    over_kept_ = rest_admits(top()) && page_whole(page_ver_);
+    if (!over_kept_)
+        page_form(false, false, true, false, {});
     page_full_ = false;
     over_land_ = true;
     over_land_seq_ = frame_seq_;
-    return true;
 }
 #endif
 

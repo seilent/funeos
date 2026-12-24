@@ -38700,7 +38700,7 @@ bool App::MoveHooks::fills() const
 {
     if (kOpenAfterPost && a.move_.kind() == MoveKind::T7)
         return a.mv_.np_later || (!a.np_pend_ && a.np_.by_ops());
-    return a.opens_late() || a.hub_copy_late();
+    return a.mv_.np_later || a.opens_late() || a.hub_copy_late();
 }
 
 bool App::MoveHooks::holds_arrive() const
@@ -38711,8 +38711,10 @@ bool App::MoveHooks::holds_arrive() const
 void App::MoveHooks::fill(int64_t& budget)
 {
     int64_t was = budget;
+    a.np_slice_after();
+    if (a.move_.kind() == MoveKind::T8)
+        return;
     if (a.move_.kind() == MoveKind::T7) {
-        a.np_slice_after();
         if (a.np_pend_ || !a.np_.by_ops())
             return;
         GpuLayer& pane = a.gpu_mv_[gl::Np - gl::MvB0];
@@ -38750,10 +38752,60 @@ void App::np_slice_after()
     if (!mv_.np_later)
         return;
     prof::Scope pn(prof::NpSlice);
+    bool t8 = move_.kind() == MoveKind::T8;
     int64_t end = backend_.window_end();
-    while (!mv_.np_whole && prof::mono_ns() + (np_slice_ns_ ? np_slice_ns_ : period_ns_ / 2) <= end) {
-        np_paint_slices(1);
+    for (;;) {
+        int64_t ns = t8 ? mv_.slice_top : np_slice_ns_;
+        if (mv_.np_whole || prof::mono_ns() + (ns ? ns : period_ns_ / 2) > end)
+            return;
+        if (t8)
+            np_t8_slices(1);
+        else
+            np_paint_slices(1);
         mv_.np_later = false;
+    }
+}
+
+void App::np_t8_slices(int n)
+{
+    MoveCtx& m = mv_;
+    bool home = m.to_home;
+    int64_t t0 = prof::mono_ns();
+    if (home)
+        layer0_gen_++;
+    fonts_.begin_frame(-1);
+    for (int i = 0; i < n; i++, m.np_slice++) {
+        Rect band{0, kPortraitH * m.np_slice / m.np_slices, kPortraitW, kPortraitH * (m.np_slice + 1) / m.np_slices};
+        if (home) {
+            band_begin(BandHome);
+            if (qp_front_) {
+                buf_ground(layer_[0]) = palette(ui_scheme()).bg;
+                render_snapshot(layer_[0].surface(), move_.t0(), false, false, false, false, band);
+            } else {
+                np_home_render(band);
+            }
+            if (band_end()) {
+                m.np_glyph_r = m.np_glyph_r.unite(band);
+                m.np_glyph_home = true;
+            }
+        } else {
+            np_band(band.y0, band.y1);
+        }
+        move_slices_++;
+        int64_t t1 = prof::mono_ns();
+        m.slice_top = std::max(m.slice_top, t1 - std::exchange(t0, t1));
+    }
+    fonts_.begin_frame(kGlyphCap);
+    if (m.np_slice < m.np_slices)
+        return;
+    m.np_whole = true;
+    move_renders_++;
+    if (home)
+        return;
+    under_base_ = under_ver();
+    if (const StackEntry* served = np_served(); served && served->id == m.to) {
+        np_page_hold(m.to, served->serial);
+        np_page_held_.n = -1;
     }
 }
 
@@ -47479,44 +47531,11 @@ bool App::np_slice(int64_t at, bool all)
             np_t8_gen_++;
         }
         np_t8_key_ = key;
-        if (home)
-            layer0_gen_++;
-        fonts_.begin_frame(-1);
         int left = m.np_slices - m.np_slice;
         int64_t room = std::max<int64_t>(1, (due - e) / std::max<int64_t>(1, period_ns_ / 1000000));
-        int n = all || e >= due ? left : std::min(restart ? 1 : (int)((left + room - 1) / room), left);
-        for (int i = 0; i < n; i++, m.np_slice++) {
-            Rect band{0, kPortraitH * m.np_slice / m.np_slices, kPortraitW,
-                      kPortraitH * (m.np_slice + 1) / m.np_slices};
-            if (home) {
-                band_begin(BandHome);
-                if (qp_front_) {
-                    buf_ground(layer_[0]) = palette(ui_scheme()).bg;
-                    render_snapshot(layer_[0].surface(), move_.t0(), false, false, false, false, band);
-                } else {
-                    np_home_render(band);
-                }
-                if (band_end()) {
-                    m.np_glyph_r = m.np_glyph_r.unite(band);
-                    m.np_glyph_home = true;
-                }
-            } else {
-                np_band(band.y0, band.y1);
-            }
-            move_slices_++;
-        }
-        fonts_.begin_frame(kGlyphCap);
-        if (m.np_slice >= m.np_slices) {
-            m.np_whole = true;
-            move_renders_++;
-            if (!home) {
-                under_base_ = under_ver();
-                if (const StackEntry* served = np_served(); served && served->id == m.to) {
-                    np_page_hold(m.to, served->serial);
-                    np_page_held_.n = -1;
-                }
-            }
-        }
+        m.np_later = !all && room > left + (home ? 1 : 5) && window_open();
+        if (!m.np_later)
+            np_t8_slices(all || e >= due ? left : std::min(restart ? 1 : (int)((left + room - 1) / room), left));
         return true;
     }
 #endif

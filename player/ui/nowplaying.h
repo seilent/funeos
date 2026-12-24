@@ -233,6 +233,7 @@ public:
         kSiteLandKept,
         kSiteDropView,
         kSiteRestWhole,
+        kSiteLyricsSheet,
         kSites
     };
     static constexpr const char* kSiteName[] = {"invalidate", "full_redraw", "next_changed", "sync", "track_changed",
@@ -255,7 +256,7 @@ public:
                                                 "step_end_backdrop", "step_end_press", "step_end_glow",
                                                 "step_end_slide", "content_glow", "shot_album",
                                                 "pad_plain", "pad_title", "pad_ring", "land_kept", "drop_view",
-                                                "rest_whole"};
+                                                "rest_whole", "lyrics_sheet"};
     static_assert(std::size(kSiteName) == kSites);
     void invalidate(const char* site, bool full = false)
     {
@@ -282,7 +283,18 @@ public:
     int art_slots(uint16_t* layer, uint32_t* ver, int cap) const;
     static constexpr int kStages = 3;
     static constexpr int64_t kSheetHoldMs = 500;
-    bool sheets_want(bool big, int lo, int hi, bool ahead, int64_t now);
+    enum class LyrGate : uint8_t { Ask, Pose, Wait, Force };
+    static constexpr int kSheets = 3, kLyrSheets = 2 * kSheets, kLyrLines = 26, kLyrOps = 8 + kLyrLines + 1 + 4;
+    void lyric_tick(LyrGate gate, uint32_t whole, bool warm, int64_t now);
+    int lyric_sheets(uint16_t* id, int cap) const;
+    int lyric_owed(uint16_t* id, int cap) const;
+    int lyric_keys(uint16_t* id, uint32_t* ver, int cap) const;
+    bool lyric_short() const { return lyr_short_; }
+    bool lyric_whole() const;
+    void lyric_cut() { lyr_raster_ = true; }
+    void lyric_leave(int64_t now);
+    void lyric_trim(uint32_t whole);
+    bool rest_key(uint16_t& layer, uint32_t& ver) const;
     bool sheet_rects(uint16_t id, const Rect*& out, int& n) const;
     void stage(int i, std::shared_ptr<const Image> g) { stage_[i] = std::move(g); }
     bool stage_layer(int i, uint16_t& layer, uint32_t& ver) const;
@@ -291,7 +303,8 @@ public:
     int status_alpha() const { return status_a_; }
     void set_scrimmed(bool on) { scrimmed_ = on; }
     bool interacting(int64_t now) const;
-    bool by_ops() const { return !lyrics_shown(); }
+    bool plain_text() const { return lyrics_shown() && has_lyrics() && lyrics_->lines.empty(); }
+    bool by_ops() const { return kQuadDim ? !plain_text() : !lyrics_shown(); }
     int text_ahead() const { return kept_.text >= 0 ? text_slot_ : ahead_ ? text_slot_ ^ 1 : -1; }
     int text_slot() const { return text_slot_; }
     void set_keep(bool on);
@@ -624,6 +637,7 @@ public:
     PlayState shot_status_play() const { return status_play(); }
 #ifndef FD_ALSA
     void shot_land_next() { land_next_ = true; }
+    int shot_sheets();
 #endif
     bool has_backdrop() const { return bd_ || mix_ || bd_prev_; }
     const BdImage* backdrop_image() const { return band_.f ? band_.img.get() : bd_.get(); }
@@ -1191,6 +1205,10 @@ private:
     int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;
     int64_t slide_len(int line) const;
     void step_lyrics(int64_t now);
+    bool line_moved() const
+    {
+        return lyrics_shown() && shown_.track == line_track_ && lyr_wait_at_ < 0 && lyric_index() != line_shown_;
+    }
     void draw_mark(Canvas& c, int ax, int ay, int side, fx press);
     bool has_lyrics() const;
     bool plain_shown() const { return lyrics_shown() && line_shown_ == kNoLyrics && has_lyrics(); }
@@ -1198,6 +1216,12 @@ private:
     enum class LyrView : uint8_t { None, Column, Plain };
     void draw_lyrics(Canvas& c, int64_t now);
     LyrView lyric_layout(int64_t now);
+    LyrView lyric_view(int64_t now);
+    void lyric_step(int64_t now);
+    void lyric_lay(int64_t now);
+    void lyric_draws(int64_t now);
+    bool lyric_ready(int from, int to, int64_t now);
+    bool lyric_stale() const;
     const std::vector<GlyphRun>& wrapped(int i, bool big);
     struct LyricBlock {
         int line;
@@ -1216,7 +1240,14 @@ private:
         int side = 0;
         bool cut = false;
     };
-    static constexpr int kSheets = 3, kSheetWraps = 4, kSheetCutRows = 4;
+    static constexpr int kSheetWraps = 4, kSheetCutRows = 4, kSheetLines = 3;
+    struct LyrDraw {
+        uint16_t layer = 0;
+        uint32_t ver = 0;
+        int line = 0, x = 0, y = 0, a = 0;
+        bool big = false;
+        Rect src, clip;
+    };
     struct SheetRow {
         GlyphRun run;
         int x64 = 0, base = 0, x1 = 0;
@@ -1248,13 +1279,16 @@ private:
     };
     const Sheet* sheet_at(uint16_t id) const;
     int sheet_of(int line, bool big, int* entry = nullptr) const;
+    int sheet_on(int line, bool big, int* entry = nullptr) const;
+    void sheet_marks();
+    bool sheets_want(bool big, int lo, int hi, bool ahead, bool force, int64_t now);
     bool timed() const;
     void sheet_text();
     bool sheet_add(Sheet& s, int line, uint8_t kind, const std::vector<GlyphRun>& runs, size_t n, fx pitch, fx mid,
                    bool rtl);
     bool sheet_ready(int line, bool big, int64_t now);
     int sheet_slot(bool big, int lo, int hi) const;
-    bool sheet_build(bool big, int from, int lo, int hi, bool cut, int64_t now);
+    bool sheet_build(bool big, int from, int lo, int hi, bool cut, bool force, int64_t now);
     bool sheet_extent(uint16_t id, PaintedExt& e) const;
     Painted sheet_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
     bool row_ink(Canvas& c, const GlyphRun& r, int x64, int base, int a, Rect clip);
@@ -1436,6 +1470,14 @@ private:
     uint32_t sheet_ver_ = 0, sheet_gen_ = 1, lyrics_rev_ = 0;
     uint8_t sheet_used_[2] = {};
     int64_t sheet_ask_at_[2] = {-1, -1};
+    bool sheet_full_ = false;
+    int sheet_lo_[2] = {}, sheet_hi_[2] = {kNoLyrics, kNoLyrics};
+    std::vector<LyrDraw> lyr_draws_;
+    LyrGate lyr_gate_ = LyrGate::Ask;
+    uint32_t lyr_whole_[kLyrSheets] = {}, lyr_text_ = 0;
+    int lyr_line_ = kNoLyrics;
+    bool lyr_short_ = false, lyr_wait_old_ = false, lyr_raster_ = false;
+    int64_t lyr_wait_at_ = -1;
     fx col_bottom_ = 0;
     BtSend* send_ = nullptr;
     bool phone_track_ = false, switching_ = false, web_track_ = false, web_src_ = false;

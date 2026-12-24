@@ -439,6 +439,7 @@ static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVa
                   layer_in(LayerBlock::Tail, kTailNpShade),
               "the Now Playing layers sit in the Np block, its time and status layers in the Tail block");
 static_assert(NowPlaying::kSheetHoldMs == kHoldCapMs, "a lyric line waits for its glyphs as long as any hold");
+static_assert(NowPlaying::kLyrOps <= op_ids(OpFamily::Np).count, "an op id for every lyric line of a slide");
 static_assert(layer_ids(LayerBlock::QpPage).first == kQpPage0 &&
                   layer_ids(LayerBlock::QpPage).count == kQpPageIds,
               "the Quickplay page layers sit in the QpPage block");
@@ -1659,6 +1660,7 @@ public:
     void shot_lyrics_load(Lyrics l);
     void shot_plain_middle();
     void shot_plain_end();
+    int shot_np_sheets();
     void shot_np_text(const std::string& title, const std::string& next, bool set_next)
     {
         np_.shot_text(title, next, set_next);
@@ -4444,7 +4446,7 @@ private:
     bool np_snap_now(bool bare = false);
     bool np_snap_step(bool leaving = false, bool bare = false);
     struct NpOwed {
-        uint16_t ids[8] = {};
+        uint16_t ids[16] = {};
         int n = 0;
         uint32_t want = 0, held = 0;
         bool bound = false, art = false;
@@ -4479,6 +4481,12 @@ private:
     bool np_ops_owed() const;
     bool np_keys_owed() const;
     bool np_key_owed(uint16_t id) const;
+    bool np_lyric_view() const { return np_.lyrics_shown() && np_.by_ops(); }
+    bool np_lyric_owed() const;
+    uint32_t np_sheets_whole() const;
+    void np_lyric_tick(int64_t now);
+    uint16_t lyr_warm_[NowPlaying::kLyrSheets] = {};
+    int lyr_warm_n_ = 0;
     bool np_exit_pend() const;
     bool np_exit_wait() const;
     bool np_exit_held(bool pend, int64_t& asked, int64_t now, const char* what);

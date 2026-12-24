@@ -1,6 +1,7 @@
 #include "nowplaying.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -936,6 +937,13 @@ void NowPlaying::set_lyrics_mode(bool on)
     line_track_ = kNone;
     slide_at_ = -1;
     title_focus_ = false;
+    if (kQuadDim) {
+        land_kept(true, false);
+        lyr_draws_.clear();
+        sheet_marks();
+        lyr_short_ = false;
+        lyr_wait_at_ = -1;
+    }
     mark(kSiteLyricsMode);
 }
 
@@ -954,6 +962,7 @@ fx NowPlaying::lyrics_bottom(fx pitch) const
 void NowPlaying::draw_lyrics(Canvas& c, int64_t now)
 {
     LyrView v = lyric_layout(now);
+    lyr_raster_ = lyr_raster_ || !twin_;
     if (v == LyrView::Column)
         paint_column(c);
     else if (v == LyrView::Plain)
@@ -963,8 +972,13 @@ void NowPlaying::draw_lyrics(Canvas& c, int64_t now)
 NowPlaying::LyrView NowPlaying::lyric_layout(int64_t now)
 {
     step_lyrics(now);
-    slide_track_ = kNone;
     row_draws_.clear();
+    return lyric_view(now);
+}
+
+NowPlaying::LyrView NowPlaying::lyric_view(int64_t now)
+{
+    slide_track_ = kNone;
     forms_.clear();
     plain_rows_.clear();
     if (lyrics_ && lyrics_->track == shown_.track && lyrics_->pending)
@@ -1386,6 +1400,36 @@ bool NowPlaying::sheet_ready(int line, bool big, int64_t now)
     return now - sheet_ask_at_[big] >= kSheetHoldMs;
 }
 
+void NowPlaying::sheet_marks()
+{
+    sheet_used_[0] = sheet_used_[1] = 0;
+    for (const LyrDraw& d : lyr_draws_)
+        sheet_used_[d.big] |= (uint8_t)(1u << (d.layer - kNpLyr0) % kSheets);
+    if (int i = line_shown_ >= 0 ? sheet_on(line_shown_, true) : -1; i >= 0)
+        sheet_used_[1] |= (uint8_t)(1u << i);
+}
+
+int NowPlaying::sheet_on(int line, bool big, int* entry) const
+{
+    int at = -1, best = -1;
+    for (int i = 0; i < kSheets; i++) {
+        const Sheet& s = sheets_[big][i];
+        if (!s.ver || s.text != sheet_gen_)
+            continue;
+        for (size_t k = 0; k < s.entries.size(); k++) {
+            const SheetEntry& e = s.entries[k];
+            int rank = 2 * (lyr_whole_[(big ? kSheets : 0) + i] == s.ver) + e.whole;
+            if (e.line != line || e.kind || rank <= best)
+                continue;
+            best = rank;
+            at = i;
+            if (entry)
+                *entry = (int)k;
+        }
+    }
+    return at;
+}
+
 int NowPlaying::sheet_slot(bool big, int lo, int hi) const
 {
     int slot = -1;
@@ -1411,9 +1455,10 @@ int NowPlaying::sheet_slot(bool big, int lo, int hi) const
     return slot;
 }
 
-bool NowPlaying::sheet_build(bool big, int from, int lo, int hi, bool cut, int64_t now)
+bool NowPlaying::sheet_build(bool big, int from, int lo, int hi, bool cut, bool force, int64_t now)
 {
     int slot = sheet_slot(big, lo, hi);
+    sheet_full_ = sheet_full_ || (slot < 0 && from <= sheet_hi_[big]);
     if (slot < 0)
         return false;
     const SizeTable& z = sz();
@@ -1421,6 +1466,7 @@ bool NowPlaying::sheet_build(bool big, int from, int lo, int hi, bool cut, int64
     int count = lines ? (int)lyrics_->lines.size() : 0, rows = 0, shaped = 0, i = from;
     fx pitch = big ? z.npLyricPitch : z.npNextPitch;
     size_t most = (size_t)((kLay.lyric_bottom - kLay.lyric_top) / pitch);
+    bool late = sheet_ask_at_[big] >= 0 && now - sheet_ask_at_[big] >= kSheetHoldMs;
     Sheet t;
     for (;; i++) {
         if (i >= count) {
@@ -1434,13 +1480,13 @@ bool NowPlaying::sheet_build(bool big, int from, int lo, int hi, bool cut, int64
         int k = 0, at = t.entries.empty() ? -1 : sheet_of(i, big, &k);
         if (at >= 0 && sheets_[big][at].entries[(size_t)k].whole)
             break;
-        bool past = i > hi && from <= hi && !t.entries.empty();
-        if (!cut && !wrap_done_[big][(size_t)(i + 1)] && ++shaped > kSheetWraps) {
+        bool past = i > hi && from <= hi && !t.entries.empty(), need = force && i <= hi;
+        if (!cut && !need && !late && !wrap_done_[big][(size_t)(i + 1)] && ++shaped > kSheetWraps) {
             if (!past)
                 return false;
             break;
         }
-        if (!sheet_ready(i, big, now)) {
+        if (!sheet_ready(i, big, now) && !need) {
             if (!past)
                 return false;
             break;
@@ -1467,12 +1513,10 @@ bool NowPlaying::sheet_build(bool big, int from, int lo, int hi, bool cut, int64
     return true;
 }
 
-bool NowPlaying::sheets_want(bool big, int lo, int hi, bool ahead, int64_t now)
+bool NowPlaying::sheets_want(bool big, int lo, int hi, bool ahead, bool force, int64_t now)
 {
     if (lyrics_ && lyrics_->track == shown_.track && lyrics_->pending)
         return false;
-    Scope scope(Fit::Kept, "np");
-    sheet_text();
     bool lines = timed();
     int count = lines ? (int)lyrics_->lines.size() : 0;
     lo = lines ? std::max(lo, 0) : -1;
@@ -1492,13 +1536,13 @@ bool NowPlaying::sheets_want(bool big, int lo, int hi, bool ahead, int64_t now)
             miss = i;
     }
     if (miss != kNoLyrics)
-        return sheet_build(big, miss, lo, hi, tail < 0, now);
+        return sheet_build(big, miss, lo, hi, tail < 0, force, now);
     if (!ahead || tail < 0 || sheets_[big][tail].last)
         return false;
     int next = sheets_[big][tail].next;
     while (next < count && blank(next))
         next++;
-    return next < count && sheet_of(next, big) < 0 && sheet_build(big, next, lo, hi, false, now);
+    return next < count && sheet_of(next, big) < 0 && sheet_build(big, next, lo, hi, false, false, now);
 }
 
 bool NowPlaying::sheet_rects(uint16_t id, const Rect*& out, int& n) const
@@ -1548,6 +1592,305 @@ Painted NowPlaying::sheet_content(uint16_t id, uint32_t v, Canvas& c, int ox, in
                ? Painted::Done
                : Painted::Owed;
 }
+
+bool NowPlaying::lyric_ready(int from, int to, int64_t now)
+{
+    lyric_blocks(to, col_b_);
+    col_a_.clear();
+    if (from != to) {
+        lyric_blocks(from, col_a_);
+        pair_blocks(col_a_, col_b_);
+        pair_blocks(col_b_, col_a_);
+    }
+    auto each = [&](auto&& fn) {
+        for (const std::vector<LyricBlock>* v : {&col_a_, &col_b_})
+            for (const LyricBlock& x : *v)
+                if (!x.blank && !wrapped(x.line, x.big).empty())
+                    fn(x);
+    };
+    for (int b = 0; b < 2; b++) {
+        sheet_lo_[b] = INT_MAX;
+        sheet_hi_[b] = kNoLyrics;
+    }
+    each([&](const LyricBlock& x) {
+        sheet_lo_[x.big] = std::min(sheet_lo_[x.big], x.line);
+        sheet_hi_[x.big] = std::max(sheet_hi_[x.big], x.line);
+    });
+    if (to != kNoLyrics && sheet_hi_[1] == kNoLyrics) {
+        sheet_lo_[1] = to + 1;
+        sheet_hi_[1] = to;
+    }
+    sheet_full_ = false;
+    for (int b = 0; b < 2; b++)
+        for (int k = 0; k < kSheets && sheet_hi_[b] != kNoLyrics; k++)
+            if (!sheets_want(b, sheet_lo_[b], sheet_hi_[b] + kSheetLines, false, false, now))
+                break;
+    bool ok = true;
+    each([&](const LyricBlock& x) {
+        int i = sheet_on(x.line, x.big);
+        ok = ok && i >= 0 && lyr_whole_[(x.big ? kSheets : 0) + i] == sheets_[x.big][i].ver;
+    });
+    return ok || sheet_full_;
+}
+
+void NowPlaying::lyric_draws(int64_t now)
+{
+    ops_gen_++;
+    lyr_draws_.clear();
+    sheet_marks();
+    lyr_short_ = false;
+    int lo[2] = {INT_MAX, INT_MAX}, hi[2] = {kNoLyrics, kNoLyrics};
+    for (const Form& f : forms_)
+        if (f.rows > 0) {
+            lo[f.big] = std::min(lo[f.big], f.line);
+            hi[f.big] = std::max(hi[f.big], f.line);
+        }
+    bool force = lyr_gate_ == LyrGate::Wait || lyr_gate_ == LyrGate::Force;
+    for (int b = 0; b < 2; b++)
+        for (int k = 0; k < kSheets && hi[b] != kNoLyrics; k++)
+            if (!sheets_want(b, lo[b], hi[b], false, force, now))
+                break;
+    int x = px(tok::edge);
+    for (const Form& f : forms_) {
+        int k = 0, i = f.rows > 0 ? sheet_on(f.line, f.big, &k) : -1;
+        lyr_short_ = lyr_short_ || (f.rows > 0 && i < 0);
+        if (i < 0 || (int)lyr_draws_.size() >= kLyrLines)
+            continue;
+        const Sheet& s = sheets_[f.big][i];
+        const SheetEntry& e = s.entries[(size_t)k];
+        LyrDraw d;
+        d.layer = (uint16_t)(kNpLyr0 + (f.big ? kSheets : 0) + i);
+        d.ver = s.ver;
+        d.line = f.line;
+        d.big = f.big;
+        d.x = x;
+        d.y = form_pen(f.rest, f.top, form_mid(f.pitch, f.big)) - e.base;
+        d.a = alpha256(f.alpha);
+        d.src = Rect{0, e.y0, s.w, e.y1};
+        d.clip = f.clip;
+        for (int r = e.row; r < e.row + e.rows; r++)
+            d.clip.x1 = std::max(d.clip.x1, x + s.rows[(size_t)r].x1);
+        if (d.clip.intersect(Rect{x, d.y + e.y0, x + s.w, d.y + e.y1}).empty())
+            continue;
+        lyr_draws_.push_back(d);
+    }
+    sheet_marks();
+}
+
+void NowPlaying::lyric_lay(int64_t now)
+{
+    lyr_text_ = sheet_gen_;
+    lyr_line_ = line_shown_;
+    if (line_shown_ == kNoLyrics && has_lyrics()) {
+        slide_track_ = kNone;
+        forms_.clear();
+    } else {
+        lyric_view(now);
+    }
+    lyric_draws(now);
+}
+
+void NowPlaying::lyric_step(int64_t now)
+{
+    sheet_text();
+    bool pending = lyrics_ && lyrics_->track == shown_.track && lyrics_->pending;
+    bool fresh = shown_.track != line_track_, old = lyr_text_ != sheet_gen_;
+    int line = lyric_index();
+    bool waits = (lyr_gate_ == LyrGate::Wait || lyr_gate_ == LyrGate::Pose) && !lines_held_ && !pending;
+    if (std::exchange(lyr_raster_, false) && waits) {
+        lyr_wait_at_ = -1;
+        if (fresh)
+            step_lyrics(now);
+        lyric_lay(now);
+        return;
+    }
+    waits = waits && (fresh || old || line != line_shown_) && !(line == kNoLyrics && has_lyrics());
+    bool slides = !fresh && !old && line > 0 && line == line_shown_ + 1;
+    if (waits && !lyric_ready(slides ? line_shown_ : line, line, now)) {
+        if (lyr_wait_at_ < 0) {
+            lyr_wait_at_ = now;
+            lyr_wait_old_ = old;
+        }
+        if (fresh || old) {
+            slide_at_ = -1;
+            if (old && now - lyr_wait_at_ >= kSheetHoldMs) {
+                ops_gen_++;
+                lyr_draws_.clear();
+                sheet_marks();
+            }
+            return;
+        }
+        if (slide_at_ >= 0 && now - slide_at_ >= slide_d_)
+            slide_at_ = -1;
+        lyric_lay(now);
+        return;
+    }
+    if (lyr_wait_at_ >= 0 && now > lyr_wait_at_)
+        log_info("funeos: lyrics wait %s %lld ms, line %d\n", lyr_wait_old_ ? "cut" : "line",
+                 (long long)(now - lyr_wait_at_), line);
+    lyr_wait_at_ = -1;
+    step_lyrics(now);
+    lyric_lay(now);
+}
+
+bool NowPlaying::lyric_stale() const
+{
+    if (lyr_text_ != sheet_gen_)
+        return false;
+    return std::any_of(lyr_draws_.begin(), lyr_draws_.end(), [&](const LyrDraw& d) {
+        int i = sheet_on(d.line, d.big);
+        return i >= 0 && (d.layer != kNpLyr0 + (d.big ? kSheets : 0) + i || d.ver != sheets_[d.big][i].ver);
+    });
+}
+
+void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, int64_t now)
+{
+    lyr_gate_ = gate;
+    for (int i = 0; i < kLyrSheets; i++)
+        lyr_whole_[i] = whole >> i & 1 ? sheets_[i / kSheets][i % kSheets].ver : 0;
+    bool shown = lyrics_shown() && by_ops();
+    if (!warm || !shown)
+        lyr_wait_at_ = -1;
+    if (!warm || (lyrics_ && lyrics_->track == shown_.track && lyrics_->pending))
+        return;
+    Scope scope(Fit::Kept, "np");
+    sheet_text();
+    bool same = shown && shown_.track == line_track_, asks = gate == LyrGate::Ask || lines_held_;
+    int line = lyric_index(), from = line;
+    if (same && (asks || line == line_shown_)) {
+        line = line_shown_;
+        from = slide_at_ >= 0 && line > 0 && lyr_text_ == sheet_gen_ ? slide_from_ : line;
+    } else if (same && lyr_text_ == sheet_gen_ && line > 0 && line == line_shown_ + 1) {
+        from = line_shown_;
+    }
+    bool none = line == kNoLyrics;
+    if (none ? !shown || has_lyrics() : !timed() || line >= (int)lyrics_->lines.size())
+        return;
+    bool ready = lyric_ready(from, line, now);
+    if (ready && slide_at_ < 0)
+        for (int b = 0; b < 2; b++)
+            if (sheet_hi_[b] != kNoLyrics)
+                sheets_want(b, sheet_lo_[b], sheet_hi_[b] + kSheetLines, true, false, now);
+    if (!shown)
+        return;
+    if (asks) {
+        if (same && (lyr_short_ || lyr_line_ != line_shown_ || lyr_text_ != sheet_gen_ || lyric_stale()))
+            lyric_lay(now);
+        return;
+    }
+    bool late = lyr_wait_at_ >= 0 && lyr_wait_old_ && !lyr_draws_.empty() && now - lyr_wait_at_ >= kSheetHoldMs;
+    if (late || (ready && (lyr_wait_at_ >= 0 || lyr_short_)) || lyric_stale())
+        mark(kSiteLyricsSheet);
+}
+
+int NowPlaying::lyric_sheets(uint16_t* id, int cap) const
+{
+    int n = 0;
+    auto add = [&](uint16_t i) {
+        if (n < cap && std::find(id, id + n, i) == id + n)
+            id[n++] = i;
+    };
+    for (const LyrDraw& d : lyr_draws_)
+        add(d.layer);
+    for (uint32_t from = 0;;) {
+        int at = -1;
+        for (int i = 0; i < kLyrSheets; i++) {
+            const Sheet& s = sheets_[i / kSheets][i % kSheets];
+            if (s.ver > from && s.text == sheet_gen_ && (at < 0 || s.ver < sheets_[at / kSheets][at % kSheets].ver))
+                at = i;
+        }
+        if (at < 0)
+            return n;
+        const Sheet& s = sheets_[at / kSheets][at % kSheets];
+        from = s.ver;
+        int lo = std::min(sheet_lo_[0], sheet_lo_[1]);
+        if (lo == INT_MAX || s.entries.back().line >= lo)
+            add((uint16_t)(kNpLyr0 + at));
+    }
+}
+
+int NowPlaying::lyric_owed(uint16_t* id, int cap) const
+{
+    uint16_t all[kLyrSheets];
+    int n = 0;
+    for (int i = 0, k = lyrics_shown() ? lyric_sheets(all, kLyrSheets) : 0; i < k && n < cap; i++)
+        if (const Sheet* s = sheet_at(all[i]); s && lyr_whole_[all[i] - kNpLyr0] != s->ver)
+            id[n++] = all[i];
+    return n;
+}
+
+int NowPlaying::lyric_keys(uint16_t* id, uint32_t* ver, int cap) const
+{
+    int n = 0;
+    if (!lyrics_shown() || !by_ops())
+        return 0;
+    for (const LyrDraw& d : lyr_draws_)
+        if (n < cap && std::find(id, id + n, d.layer) == id + n) {
+            id[n] = d.layer;
+            ver[n++] = d.ver;
+        }
+    return n;
+}
+
+bool NowPlaying::lyric_whole() const
+{
+    return std::all_of(lyr_draws_.begin(), lyr_draws_.end(),
+                       [&](const LyrDraw& d) { return lyr_whole_[d.layer - kNpLyr0] == d.ver; });
+}
+
+void NowPlaying::lyric_leave(int64_t now)
+{
+    if (!kQuadDim || !lyrics_shown() || !by_ops())
+        return;
+    Scope scope(Fit::Kept, "np");
+    sheet_text();
+    lyr_gate_ = LyrGate::Force;
+    lyr_wait_at_ = -1;
+    if (shown_.track != line_track_ || lyr_text_ != sheet_gen_)
+        step_lyrics(now);
+    lines_held_ = true;
+    lyric_lay(now);
+}
+
+void NowPlaying::lyric_trim(uint32_t whole)
+{
+    size_t was = lyr_draws_.size();
+    lyr_draws_.erase(std::remove_if(lyr_draws_.begin(), lyr_draws_.end(),
+                                    [&](const LyrDraw& d) { return !(whole >> (d.layer - kNpLyr0) & 1); }),
+                     lyr_draws_.end());
+    if (lyr_draws_.size() == was)
+        return;
+    sheet_marks();
+    ops_gen_++;
+    log_info("funeos: lyrics close, %zu of %zu lines left out\n", was - lyr_draws_.size(), was);
+}
+
+#ifndef FD_ALSA
+int NowPlaying::shot_sheets()
+{
+    int bad = 0;
+    for (int i = 0; i < kLyrSheets; i++) {
+        uint16_t id = (uint16_t)(kNpLyr0 + i);
+        const Sheet* s = sheet_at(id);
+        if (!s)
+            continue;
+        Layer l(s->w, s->h);
+        Canvas c(l);
+        c.ground(c.surface().rect(), tok::key_layer);
+        bad += np_content(id, s->ver, c, 0, 0, 256) != Painted::Done;
+        for (size_t a = 0; a < s->rects.size(); a++)
+            for (size_t b = a + 1; b < s->rects.size(); b++)
+                bad += !s->rects[a].intersect(s->rects[b]).empty();
+        for (int y = 0; y < s->h; y++)
+            for (int x = 0; x < s->w; x++)
+                bad += l.mask[l.surface().index(x, y)] &&
+                       std::none_of(s->rects.begin(), s->rects.end(), [&](const Rect& r) {
+                           return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1;
+                       });
+    }
+    return bad;
+}
+#endif
 
 void NowPlaying::paint_column(Canvas& c)
 {
@@ -2646,7 +2989,7 @@ const NowPlaying::Drop& NowPlaying::drop_ref(const Shown& t) const
     };
     if (drop_held_ && same(drop_hold_))
         return drop_hold_;
-    int flags = (int)variant_ | (int)lyrics_shown() << 1 | (int)cover_shown() << 2 | (int)nav_ << 3;
+    int flags = (int)variant_ | (int)(!kQuadDim && lyrics_shown()) << 1 | (int)cover_shown() << 2 | (int)nav_ << 3;
     int k = &t == &held_;
     Drop& m = drops_[k];
     if (m.flags == flags && same(m) && (m.drop >= 0 || m.laid == fonts_.frame()))
@@ -2678,7 +3021,7 @@ int NowPlaying::drop_of(const Shown& t, Drop& d) const
 {
     Rect clip{px(kLay.text_x), 0, px(kLay.text_right), kPortraitH};
     int x64 = to64(tok::npTextX), fx64 = to64(kLay.text_x), clear = fx_round(tok::markClearPx), drop = 0, got = 0;
-    bool lyr = lyrics_shown();
+    bool lyr = !kQuadDim && lyrics_shown();
     size_t most = 1;
     TextStyle fs = from_role().style(), as = artist_role().style(), ls = album_role().style(),
               ts = title_role().style(), ns = next_role(variant_).style();
@@ -3033,7 +3376,7 @@ bool NowPlaying::stale(int64_t now)
     }
     if (status_stale(now) || backdrop_stale(now))
         mark(kSiteStaleStatus);
-    if (!dirty_ && lyrics_shown() && shown_.track == line_track_ && lyric_index() != line_shown_)
+    if (!dirty_ && line_moved())
         mark(kSiteStaleLyric);
     return dirty_ || pressing(now) || slide_busy();
 }
@@ -3350,8 +3693,7 @@ int64_t NowPlaying::motion_end(int64_t now) const
 bool NowPlaying::moving(int64_t now) const
 {
     Scope scope(Fit::Kept, "np");
-    return dirty_ || seek_dirty_ || (!lyrics_shown() && nout_at(now) != nout_drawn_) ||
-           (lyrics_shown() && shown_.track == line_track_ && lyric_index() != line_shown_) ||
+    return dirty_ || seek_dirty_ || (!lyrics_shown() && nout_at(now) != nout_drawn_) || line_moved() ||
            (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale(now) || backdrop_stale(now) ||
            backdrop_fading(now) || (plain_shown() && plain_scroll_.moving()) || pressing(now) || slide_busy();
 }
@@ -3440,6 +3782,12 @@ int64_t NowPlaying::wake_at(int64_t pos, int64_t seen_at, int64_t now) const
     int64_t due = line_due(pos, seen_at, now);
     if (due >= 0)
         tick = tick < 0 ? due : std::min(tick, due);
+    if (lyrics_shown())
+        for (int64_t from : {lyr_wait_at_, sheet_ask_at_[0], sheet_ask_at_[1]})
+            if (int64_t at = from + kSheetHoldMs; from >= 0 && at > now)
+                tick = tick < 0 ? at : std::min(tick, at);
+    if (lyrics_shown() && lyr_wait_at_ >= 0)
+        tick = tick < 0 ? now + 16 : std::min(tick, now + 16);
     return tick < 0 ? idle : idle < 0 ? tick : std::min(tick, idle);
 }
 
@@ -4057,6 +4405,15 @@ std::shared_ptr<const Image> NowPlaying::rest_bd() const
     return bd_->folded && !lyrics_mode_ ? bd_->folded : bd_->plain;
 }
 
+bool NowPlaying::rest_key(uint16_t& layer, uint32_t& ver) const
+{
+    std::shared_ptr<const Image> g = rest_bd();
+    int r = g && !rest_ok() ? ring_of(g) : -1;
+    layer = r >= 0 ? (uint16_t)(kNpBd0 + r) : kTailNpBdRest;
+    ver = r >= 0 ? bd_ring_ver_[r] : rest_bd_ver_;
+    return g != nullptr;
+}
+
 std::shared_ptr<const Image> NowPlaying::bd_ptr(int i) const
 {
     switch (i) {
@@ -4407,9 +4764,15 @@ void NowPlaying::step(int64_t now)
         shade_ok_ = rest_ok();
         shade_ver_++;
     }
+    if (plain_text() && !lyr_draws_.empty()) {
+        lyr_draws_.clear();
+        sheet_marks();
+    }
     if (!by_ops() && !(kQuadDim && full && !looked_))
         return;
-    if (full || seek_dirty_ || nout_at(now) != nout_drawn_ || (ticking() && now >= next_tick_)) {
+    seek_dirty_ = seek_dirty_ && !lyrics_shown();
+    if (!lyrics_shown() &&
+        (full || seek_dirty_ || nout_at(now) != nout_drawn_ || (ticking() && now >= next_tick_))) {
         Ticks k = ticks_at(now);
         nout_drawn_ = nout_at(now);
         next_tick_ = now + kTickMs;
@@ -4434,6 +4797,8 @@ void NowPlaying::step(int64_t now)
     take_sites();
     if (!plain_shown())
         plain_fade_.track(false, false, now);
+    if (lyrics_shown() && by_ops())
+        lyric_step(now);
     covers(now);
     bool first = !looked_;
     looked_ = true;
@@ -4442,7 +4807,7 @@ void NowPlaying::step(int64_t now)
     std::string k = text_key();
     if (k != text_key_) {
         text_key_ = k;
-        if (keep_ && !first && kept_.text < 0 && !held_view_.on) {
+        if (keep_ && !first && kept_.text < 0 && !held_view_.on && !lyrics_shown()) {
             kept_.text = text_slot_;
             kept_.shown = slot_text_;
             kept_.drop = slot_drop_;
@@ -4500,6 +4865,8 @@ void NowPlaying::step(int64_t now)
         mark(kSiteStepEndGlow);
     if (slide_busy())
         mark(kSiteStepEndSlide);
+    if (lyrics_shown() && slide_at_ >= 0)
+        mark(kSiteLyricsSlide);
 }
 
 NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
@@ -4896,10 +5263,18 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow) 
         id++;
         return nullptr;
     };
-    Rect cols{px(tok::npTextX), 0, px(tok::npTextRight), kPortraitH};
-    Rect tb = (kept_.text >= 0 ? kept_.box : text_box(text_held_ ? held_ : shown_)).intersect(cols);
-    Rect text_up = Rect{0, 0, kPortraitW, ar.y1}.intersect(tb),
-         text_down = Rect{0, ar.y1, kPortraitW, kPortraitH}.intersect(tb);
+    auto low = [&] {
+        int x0 = 0;
+        for (int i = 0; i < 3; i++) {
+            int x1 = i < 2 ? px((kRingX[i] + kRingX[i + 1]) / 2) : kPortraitW;
+            if (Op* o = put(rest, rest_ver_, cover(Rect{x0, rt, x1, kPortraitH})))
+                o->a = quad_dim_ ? rest_look_.ring[i].qa : 256;
+            x0 = x1;
+        }
+        if (Op* o = quad(kTailNpStatus, status_ver(), status_box()))
+            o->a = status_a_;
+        leg();
+    };
     Rect top{0, 0, kPortraitW, ar.y0}, st = status_box().intersect(top), back = cover(top);
     if (status_a_ < 256 && !st.empty()) {
         const Rect parts[4] = {Rect{0, 0, kPortraitW, st.y0}, Rect{0, st.y0, st.x0, st.y1},
@@ -4910,6 +5285,22 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow) 
         put(rest, rest_ver_, back);
         id += 3;
     }
+    if (lyrics_shown()) {
+        uint16_t end = (uint16_t)(id + kLyrLines + 1);
+        for (const LyrDraw& d : lyr_draws_)
+            if (Op* o = quad(d.layer, d.ver, d.src)) {
+                o->xf = Xform::at(fx_int(d.x), fx_int(d.y));
+                o->clip = d.clip;
+                o->a = d.a;
+            }
+        id = end;
+        low();
+        return;
+    }
+    Rect cols{px(tok::npTextX), 0, px(tok::npTextRight), kPortraitH};
+    Rect tb = (kept_.text >= 0 ? kept_.box : text_box(text_held_ ? held_ : shown_)).intersect(cols);
+    Rect text_up = Rect{0, 0, kPortraitW, ar.y1}.intersect(tb),
+         text_down = Rect{0, ar.y1, kPortraitW, kPortraitH}.intersect(tb);
     if (text_up.empty())
         id++;
     else
@@ -4952,16 +5343,7 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow) 
         id++;
     else
         quad(text, text_ver_[slot], text_down);
-    int x0 = 0;
-    for (int i = 0; i < 3; i++) {
-        int x1 = i < 2 ? px((kRingX[i] + kRingX[i + 1]) / 2) : kPortraitW;
-        if (Op* o = put(rest, rest_ver_, cover(Rect{x0, rt, x1, kPortraitH})))
-            o->a = quad_dim_ ? rest_look_.ring[i].qa : 256;
-        x0 = x1;
-    }
-    if (Op* o = quad(kTailNpStatus, status_ver(), status_box()))
-        o->a = status_a_;
-    leg();
+    low();
 }
 
 bool NowPlaying::np_layer(uint16_t id, LayerRef& r) const

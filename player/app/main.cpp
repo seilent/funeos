@@ -15656,6 +15656,10 @@ std::string fonts_dir();
         return 1;
     }
 #ifndef FD_ALSA
+    if (int n = app.shot_np_sheets()) {
+        fprintf(stderr, "funeos: %s: rects, %d px or pairs of a lyric sheet off\n", path.c_str(), n);
+        return 1;
+    }
     if (kind == "pulldown" && app.overlay() == Over::PullDown) {
         Buffer exact, loose, tight;
         app.pd_reference(exact.surface(), end, 0);

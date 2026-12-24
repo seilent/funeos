@@ -41,12 +41,13 @@ class 39 482x86 alloc 482x24 bufs 16 buffer 49152
 class 40 142x142 alloc 142x142 bufs 0 buffer 81920
 class 41 208x103 alloc 208x103 bufs 0 buffer 86016
 class 42 434x356 alloc 434x356 bufs 2 buffer 618496
-class 43 482x802 alloc 482x802 bufs 2 buffer 1548288
-class 44 240x400 alloc 240x400 bufs 2 buffer 385024
+class 43 186x94 alloc 186x94 bufs 2 buffer 73728
+class 44 482x802 alloc 482x802 bufs 2 buffer 1548288
+class 45 240x400 alloc 240x400 bufs 2 buffer 385024
 targets 3 480x800 buffer 1536000
 home item canvases 8 of 388x182 and 8 of 366x84 at 1 byte a pixel, 792 KiB
 screen layers 2 480x800 buffer 1536000
 readback buffers 2 480x800 buffer 1536000
 cpu written buffers count 2 copies, the file and its texture
-buffer files 90460 KiB, two sets 180920 KiB, tmpfs 193540 KiB
-pool 186196 KiB bound 192516 KiB
+buffer files 90604 KiB, two sets 181208 KiB, tmpfs 193540 KiB
+pool 186484 KiB bound 192516 KiB

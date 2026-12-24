@@ -128,6 +128,7 @@ enum MoveKey : int {
     OvPage,
     NpRest1,
     MvSubs,
+    NavGlyphs,
     Word0,
     Word19 = Word0 + 19,
     Keys = Word19

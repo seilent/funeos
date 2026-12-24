@@ -39,7 +39,7 @@ ratchet|direct|ui/app.cpp|App::rest_sync|1
 ratchet|gl|ui/app.cpp|*|499
 ratchet|gl|ui/app.h|*|42
 ratchet|gl|ui/devclass.cpp|*|1
-ratchet|gl|ui/glroles.h|*|49
+ratchet|gl|ui/glroles.h|*|50
 ratchet|gl|ui/nowplaying.h|*|3
 ratchet|gl|ui/settings.cpp|*|2
 ratchet|gl|ui/settings.h|*|3
@@ -97,7 +97,7 @@ ratchet|route|board/a105.h|Part|1
 ratchet|route|board/a105.h|Post|1
 ratchet|target|ui/app.cpp|App::adjust_ops|1
 ratchet|target|ui/app.cpp|App::boot_logo_frame|1
-ratchet|target|ui/app.cpp|App::draw_move|2
+ratchet|target|ui/app.cpp|App::draw_move|1
 ratchet|target|ui/app.cpp|App::draw_np_variant|3
 ratchet|target|ui/app.cpp|App::draw_page|3
 ratchet|target|ui/app.cpp|App::draw_saver|4

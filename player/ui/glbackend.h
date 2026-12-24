@@ -83,6 +83,7 @@ enum GpuClass : int {
     kClsLitOne,
     kClsLitTwo,
     kClsPress,
+    kClsNav,
     kGpuClasses
 };
 
@@ -303,6 +304,8 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsNpStatus, 2, true, GpuKind::Painted, kTailNpStatus};
     case gl::MvSubs:
         return {kClsMvSubs, 1, true, GpuKind::Master, kMvSubs};
+    case gl::NavGlyphs:
+        return {kClsNav, 2, true, GpuKind::Painted, kNavGlyphs};
     }
     return {-1, 0, false};
 }
@@ -380,6 +383,7 @@ constexpr std::array<int, kGpuClassesAll> gpu_class_counts()
     std::array<int, kGpuClassesAll> n{};
     for (int c = 0, i = 0; c < kGpuClassesAll; c++)
         n[(size_t)c] = c == kClsCopy                       ? 1
+                       : c == kClsNav                      ? 2
                        : c >= kClsStyArt                   ? board::kGpuCountsStyle[c - kClsStyArt]
                        : c == kClsTileGlow                 ? board::kGpuCountsTileGlow
                        : c == kClsHomeGlow                 ? board::kGpuCountsHomeGlow
@@ -415,12 +419,12 @@ constexpr int kGlFdBase = 5, kGlFdPerImage = 0;
 constexpr int kGpuPressClasses = kClsPress - kClsLitOne + 1;
 static_assert(sizeof board::kGpuCountsPress / sizeof board::kGpuCountsPress[0] == kGpuPressClasses,
               "a count per press box class, one box, two side by side and every box");
-static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 4 + kGpuPressClasses + kStyleClasses +
+static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 5 + kGpuPressClasses + kStyleClasses +
                       kCopyClasses ==
                   kGpuClassesAll,
               "a count per pool class, the tile glow's in kGpuCountsTileGlow, the home glow's in kGpuCountsHomeGlow, "
               "the home items' in kGpuCountsHomeItem and kGpuCountsHomeSub, the press boxes' in kGpuCountsPress, "
-              "the style tail's in kGpuCountsStyle and the rest copy target's one");
+              "the style tail's in kGpuCountsStyle, the nav glyphs' two and the rest copy target's one");
 static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
 
 constexpr int gpu_piece_rows(int cls)
@@ -488,7 +492,7 @@ static_assert(gpu_painted_key(kTailToast) == gl::Toast && gpu_painted_key(kTailT
                   gpu_painted_key(kTailNpRest1) == gl::NpRest1 &&
                   gpu_painted_key(kNpText0 + 1) == gl::NpText1 && gpu_painted_key(kTailNpTicks) == gl::NpTime &&
                   gpu_painted_key(kTailNpStatus) == gl::NpBar && gpu_painted_key(kNpBd0) == 0 &&
-                  gpu_painted_key(1) == 0,
+                  gpu_painted_key(kNavGlyphs) == gl::NavGlyphs && gpu_painted_key(1) == 0,
               "the painted keys name their layers");
 static_assert(gpu_master_key(kNpBd0 + kNpBds - 1) == gl::NpBd5 && gpu_master_key(kNpArt0 + kNpArts - 1) == gl::NpArt2 &&
                   gpu_master_key(kNpRest) == 0 && gl::NpBd5 - gl::NpBd0 + 1 == kNpBds &&

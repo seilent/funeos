@@ -25,6 +25,7 @@ public:
 
     static fx top() { return canvas_h() - tok::navH; }
     static Rect band() { return {0, px(top()), kPortraitW, kPortraitH}; }
+    static int cell() { return px(tok::navGlyph) + 2 * (px(tok::pressGlowDilate) + px(tok::pressGlow)); }
     static const char* glyph_of(NavButton b, bool playing);
     static void icons(std::vector<Icon>& out);
     static void press_icons(std::vector<Icon>& out, NavButton custom);

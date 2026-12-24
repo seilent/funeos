@@ -256,14 +256,14 @@ inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 
                                                        {252 + Frame::kOps, 1}, {253 + Frame::kOps, 5},
                                                        {258 + Frame::kOps, 2 * (Chrome::kMaxLabels + 2)},
                                                        {294 + Frame::kOps, 21}, {315 + Frame::kOps, Frame::kOps},
-                                                       {315 + 2 * Frame::kOps, 2}, {317 + 2 * Frame::kOps, 16}};
+                                                       {315 + 2 * Frame::kOps, 9}, {324 + 2 * Frame::kOps, 16}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
                                         OpFamily::Np,       OpFamily::Overlay,   OpFamily::Hud,
                                         OpFamily::MoveRows, OpFamily::Adjust,    OpFamily::NpParts,
                                         OpFamily::MoveHead, OpFamily::MoveChrome, OpFamily::MoveHome,
-                                        OpFamily::MoveSubs};
+                                        OpFamily::MoveSubs, OpFamily::Nav};
 inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
 inline constexpr OpFamily kVolMvOps[] = {OpFamily::Np, OpFamily::Mv, OpFamily::Hud};
 inline constexpr OpFamily kStyleOps[] = {OpFamily::Style};
@@ -321,7 +321,7 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
                                                             {382, 42}, {180, 8},  {188, 3},  {347, 2},
                                                             {274, 11}, {285, 8},  {293, 4},  {349, 12},
-                                                            {kReadPage0, kReadPages}, {364, 1}, {424, 6},
+                                                            {kReadPage0, kReadPages}, {364, 2}, {424, 6},
                                                             {313, 20}, {333, 6}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
@@ -408,8 +408,13 @@ template <class P, class = void> inline constexpr bool kRestFramed = false;
 template <class P> inline constexpr bool kRestFramed<P, std::void_t<decltype(P::kRestFrame)>> = P::kRestFrame;
 template <class P, class = void> inline constexpr bool kRestSynced = false;
 template <class P> inline constexpr bool kRestSynced<P, std::void_t<decltype(P::kRestSync)>> = P::kRestSync;
-static_assert(layer_ids(LayerBlock::Nav).first == kNavBand && layer_ids(LayerBlock::Nav).count == 1,
-              "the nav band layer is the Nav block");
+static_assert(layer_ids(LayerBlock::Nav).first == kNavBand && layer_ids(LayerBlock::Nav).count == 2 &&
+                  kNavGlyphs == kNavBand + 1,
+              "the nav band and the nav glyphs are the Nav block");
+static_assert(NavBar::Custom + 1 == NavBar::kSlots,
+              "the custom glyph is the nav glyphs' last slot, so its columns are the last two");
+static_assert(op_ids(OpFamily::Nav).count == 1 + 2 * (NavBar::kSlots + 1),
+              "the nav ops are the band, a glyph and a glow per slot, and a second pair for the search glyph's handle");
 static_assert(layer_ids(LayerBlock::Word).first == kWord0 && layer_ids(LayerBlock::Word).count == kWordIds,
               "the move word layers are the Word block");
 static_assert(layer_in(LayerBlock::Sys, kSysHead) && layer_in(LayerBlock::Sys, kSysLogo + 1) &&
@@ -4000,6 +4005,9 @@ private:
     void nav_paint(Canvas& c, PageId id, const NavBar::Look& l, int oy);
     void nav_note(uint16_t layer, int64_t at, bool land = false);
     void nav_ops(Frame& f, uint16_t layer, int64_t at);
+    void nav_atlas(const char* custom);
+    void nav_glyph_ops(Frame& f, const NavBar::Look& l, int a256, bool rings);
+    void nav_cells(Canvas& c, int ox, int oy, int a);
     void nav_warm(int64_t now);
     int nav_parts(uint32_t v, Rect* out, int cap) const;
     void nav_damage(Frame& f, uint32_t nv) const;
@@ -5340,6 +5348,13 @@ private:
         uint64_t flat = 0, shared = 0;
         NavBar::Look look;
     };
+    struct NavAtlas {
+        uint32_t ver = 0;
+        int glyph = 0, dilate = 0, grow = 0, cell = 0;
+        const char* custom = "play";
+    };
+    NavAtlas nav_atlas_;
+    DamageLog nav_atlas_log_;
     NavRec nav_cur_[1], nav_prev_[1];
     DamageLog nav_log_[1];
     Tween nav_fade_[NavBar::kSlots];

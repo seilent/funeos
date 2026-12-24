@@ -4368,6 +4368,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsLitOne] = lit(PullDown::LitOne);
     s[kClsLitTwo] = lit(PullDown::LitTwo);
     s[kClsPress] = lit(PullDown::LitAll);
+    s[kClsNav] = {(NavBar::kSlots + 1) * NavBar::cell() + 2, 2 * NavBar::cell() + 2};
     for (int k = 0; k < 4; k++)
         s[(size_t)kClsHudStatic + k] = {hud_layout(k >= 2).atlas[k & 1].w, hud_layout(k >= 2).atlas[k & 1].h};
     int art = std_px(tok::npArt) + 2;
@@ -46875,6 +46876,12 @@ void App::draw_move(int64_t at, Presenter& p)
         toast_step(wall);
         toast_ops(move_fr_, kOverToast, kOverToastQuad, kOverToastGlow);
     }
+    bool nav = nav_on() && !mv_.np;
+    NavBar::Look bar;
+    if (nav) {
+        bar = nav_glyphs(at, 0);
+        nav_glyph_ops(move_fr_, bar, 256, false);
+    }
     WarpTally wt = fs.warps;
     fs.tally = mv_.np && log_info_on();
     fs.zeros = fs.tally && warptally_;
@@ -46918,14 +46925,12 @@ void App::draw_move(int64_t at, Presenter& p)
             phase_end_ += d;
         }
     int keep = cpu && fs.ink_held_now && !nav_on() ? mv_.head_keep : 0;
+    if (nav && (cpu || shown == fd::Shown::Gpu)) {
+        nav_drawn_ = bar;
+        nav_band_shown_ = 0;
+    }
     if (cpu) {
         prof::Scope pp(prof::MovePresent);
-        if (nav_on() && !mv_.np) {
-            Canvas c(p.draw_target());
-            nav_drawn_ = nav_glyphs(at, 0);
-            nav_band_shown_ = 0;
-            nav_.draw(c, glyphs_, nav_drawn_, 256);
-        }
         bool kept = keep > 0 && mv_.head_seq == frame_seq_;
         p.present(kept ? Rect{0, keep, kPortraitW, kPortraitH} : kScreen);
         mv_.head_kept += kept;
@@ -59130,9 +59135,7 @@ bool App::nav_up(int64_t now) const
 
 bool App::nav_painted() const
 {
-    if (move_.live())
-        return nav_on() && !stack_.empty() && !mv_.np;
-    return phase_ == Phase::Np && nav_up(now_);
+    return !move_.live() && phase_ == Phase::Np && nav_up(now_);
 }
 
 bool App::np_strip_due(int64_t now) const
@@ -59299,16 +59302,89 @@ void App::nav_note(uint16_t layer, int64_t at, bool land)
     c = n;
 }
 
+namespace {
+
+void nav_names(int slot, const char* custom, const char* (&names)[2])
+{
+    names[0] = slot == NavBar::Back ? "back" : slot == NavBar::Home ? "home" : custom;
+    names[1] = nullptr;
+    if (slot == NavBar::Custom && strcmp(names[0], "search") == 0) {
+        names[0] = "searchRing";
+        names[1] = "searchHandle";
+    }
+}
+
+}
+
+void App::nav_atlas(const char* custom)
+{
+    NavAtlas n;
+    n.glyph = px(tok::navGlyph);
+    n.dilate = px(tok::pressGlowDilate);
+    n.grow = px(tok::pressGlow);
+    n.custom = custom;
+    n.cell = NavBar::cell();
+    const NavAtlas& w = nav_atlas_;
+    bool sized = w.ver && w.glyph == n.glyph && w.dilate == n.dilate && w.grow == n.grow;
+    if (sized && strcmp(w.custom, custom) == 0)
+        return;
+    uint64_t h = stamp_mix({hash64(custom), (uint64_t)n.glyph, (uint64_t)n.dilate, (uint64_t)n.grow});
+    n.ver = std::max<uint32_t>(1, (uint32_t)(h ^ h >> 32));
+    Rect r{NavBar::Custom * n.cell, 0, (NavBar::kSlots + 1) * n.cell, 2 * n.cell};
+    if (sized)
+        nav_atlas_log_.add(w.ver, n.ver, &r, 1);
+    else
+        nav_atlas_log_.clear();
+    nav_atlas_ = n;
+}
+
+void App::nav_glyph_ops(Frame& f, const NavBar::Look& l, int a256, bool rings)
+{
+    nav_atlas(l.custom);
+    const NavAtlas& n = nav_atlas_;
+    int cy = px(NavBar::top() + tok::navH / 2) + l.y, half = n.cell / 2;
+    nav_.set_rings(rings);
+    for (int s = 0; s < NavBar::kSlots; s++) {
+        int ga = alpha256(l.alpha[s]) * a256 / 256;
+        int as[2] = {alpha256(fx_mul(tok::alpha_mid, l.alpha[s])) * a256 / 256,
+                     l.lit[s] > 0 ? alpha256(fx_mul(l.lit[s], tok::pressGlowAlpha)) * ga >> 8 : 0};
+        int cx = px(nav_.center(s));
+        const char* names[2];
+        nav_names(s, l.custom, names);
+        for (int row = 1; row >= 0 && as[0] > 0; row--)
+            for (int k = s; k < s + 2 && names[k - s] && as[row] > 0; k++)
+                if (Op* o = f.add(OpKind::Quad, (uint16_t)(op_ids(OpFamily::Nav).first + 1 + 2 * k + row))) {
+                    o->layer = kNavGlyphs;
+                    o->src = Rect{k * n.cell, row * n.cell, (k + 1) * n.cell, (row + 1) * n.cell};
+                    o->xf = Xform::at(fx_int(cx - half - k * n.cell), fx_int(cy - half - row * n.cell));
+                    o->a = as[row];
+                    o->version = n.ver;
+                }
+    }
+    nav_.set_rings(false);
+}
+
+void App::nav_cells(Canvas& c, int ox, int oy, int a)
+{
+    const NavAtlas& n = nav_atlas_;
+    for (int s = 0; s < NavBar::kSlots; s++) {
+        const char* names[2];
+        nav_names(s, n.custom, names);
+        for (int k = s; k < s + 2 && names[k - s]; k++) {
+            int cx = k * n.cell + n.cell / 2 + ox, cy = n.cell / 2 + oy;
+            draw_centered(c, glyphs_.glyph(names[k - s], n.glyph), cx, cy, kWhite, a);
+            draw_centered(c, glyphs_.glow(names[k - s], n.glyph, n.dilate, n.grow), cx, cy + n.cell, kWhite, a);
+        }
+    }
+}
+
 Rect App::nav_slot_box(int slot, const NavBar::Look& l)
 {
     int gs = px(tok::navGlyph), cy = px(NavBar::top() + tok::navH / 2);
     nav_.set_rings(false);
     int cx = px(nav_.center(slot));
-    const char* names[2] = {slot == NavBar::Back ? "back" : slot == NavBar::Home ? "home" : l.custom, nullptr};
-    if (slot == NavBar::Custom && strcmp(names[0], "search") == 0) {
-        names[0] = "searchRing";
-        names[1] = "searchHandle";
-    }
+    const char* names[2];
+    nav_names(slot, l.custom, names);
     Rect box;
     for (const char* name : names) {
         if (!name)
@@ -59337,11 +59413,18 @@ void App::nav_warm(int64_t now)
     bool scr = rest_screen() && !saver_.shown(), on = nav_on() && scr;
     bool land = on && move_.live() && !mv_.to_home && mv_.to != PageId::Np;
     bool page = !move_.live() && (over_ != Over::None ? scr && bar_over() : on && phase_ != Phase::Np && nav_here());
-    const uint16_t ids[] = {kNavBand};
-    int n = land || page ? 1 : 0;
-    for (int i = 0; i < n; i++)
-        nav_note(ids[i], now, land);
-    uint16_t set = n ? ids[0] : 0;
+    uint16_t ids[2], set = 0;
+    int n = 0;
+    if (on) {
+        nav_atlas(nav_custom());
+        ids[n++] = kNavGlyphs;
+        set |= 1;
+    }
+    if (land || page) {
+        nav_note(kNavBand, now, land);
+        ids[n++] = kNavBand;
+        set |= 2;
+    }
     if (set == nav_warm_)
         return;
     nav_warm_ = set;
@@ -59396,34 +59479,42 @@ bool App::NavSrc::extent(uint16_t id, PaintedExt& e) const
 {
     if (!layer_in(LayerBlock::Nav, id))
         return false;
-    const NavRec& r = app->nav_cur_[id - kNavBand];
-    if (!r.ver)
+    const NavAtlas& n = app->nav_atlas_;
+    bool band = id == kNavBand;
+    e.version = band ? app->nav_cur_[0].ver : n.ver;
+    if (!e.version)
         return false;
-    e.r = NavBar::band();
-    e.version = r.ver;
+    e.r = band ? NavBar::band() : Rect{0, 0, (NavBar::kSlots + 1) * n.cell, 2 * n.cell};
     e.gen = 1;
-    e.keyed = id != kNavBand;
+    e.keyed = !band;
     e.bind = PaintedBind::Twin;
     return true;
 }
 
 bool App::NavSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
-    return layer_in(LayerBlock::Nav, id) && app->nav_log_[id - kNavBand].span(v0, v1, r);
+    return id == kNavGlyphs ? app->nav_atlas_log_.span(v0, v1, r) : id == kNavBand && app->nav_log_[0].span(v0, v1, r);
 }
 
 int App::NavSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
 {
-    return layer_in(LayerBlock::Nav, id) ? app->nav_log_[id - kNavBand].bands(v0, v1, out, cap) : -1;
+    return id == kNavGlyphs ? app->nav_atlas_log_.bands(v0, v1, out, cap)
+           : id == kNavBand ? app->nav_log_[0].bands(v0, v1, out, cap)
+                            : -1;
 }
 
 Painted App::NavSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
 {
-    if (!layer_in(LayerBlock::Nav, id))
+    if (id == kNavGlyphs) {
+        if (!v || v != app->nav_atlas_.ver)
+            return Painted::Gone;
+        app->nav_cells(c, ox, oy, a);
+        return Painted::Done;
+    }
+    if (id != kNavBand)
         return Painted::Gone;
-    size_t i = (size_t)(id - kNavBand);
-    const NavRec& r = app->nav_cur_[i].ver == v ? app->nav_cur_[i] : app->nav_prev_[i];
-    if (ox || a < 256 || !r.ver || r.ver != v || r.shared != app->nav_cur_[i].shared)
+    const NavRec& r = app->nav_cur_[0].ver == v ? app->nav_cur_[0] : app->nav_prev_[0];
+    if (ox || a < 256 || !r.ver || r.ver != v || r.shared != app->nav_cur_[0].shared)
         return Painted::Gone;
     app->nav_.set_rings(false);
     app->nav_paint(c, r.page, r.look, oy);

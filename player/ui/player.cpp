@@ -5006,14 +5006,14 @@ bool pass_file(LoudPass& p, uint32_t gen, const Snapshot& snap, const std::strin
     PathRec rec;
     std::string path = snap.path(t[0], rec) ? media_path(root, board::kUserArea, rec.path) : std::string();
     bool live = true, failed = path.empty();
+    std::string why = "no path";
     if (!failed) {
         fa::FileSource src(path);
         std::string err;
         std::unique_ptr<fa::Decoder> d = src.ok() ? fa::make_decoder(&src, err, false, nullptr, false, false, false)
                                                   : nullptr;
         failed = !d || d->dsd();
-        if (failed && log_info_on())
-            log_info("funeos: loudness %s: %s\n", bt_masked(path).c_str(), err.empty() ? "not opened" : err.c_str());
+        why = d ? "dsd" : err.empty() ? "not opened" : err;
         uint64_t pos = 0;
         for (size_t k = 0; k < n && !failed && live; k++) {
             const fa::PcmFormat& f = d->format();
@@ -5022,8 +5022,11 @@ bool pass_file(LoudPass& p, uint32_t gen, const Snapshot& snap, const std::strin
             bool last = t[k] + 1 >= snap.tracks() || snap.track(t[k] + 1).path != tr.path;
             uint64_t from = sub ? uint64_t(tr.begin_ms) * f.rate / 1000 : 0;
             uint64_t to = sub && !last ? (uint64_t(tr.begin_ms) + tr.dur_ms) * f.rate / 1000 : 0;
-            if ((from != pos && !d->seek(from)) || (to && to <= from) ||
-                !m.start(f.rate, f.channels, to ? to - from : 0)) {
+            why = from != pos && !d->seek(from)                    ? "seek failed"
+                : to && to <= from                                 ? "empty"
+                : !m.start(f.rate, f.channels, to ? to - from : 0) ? "rate not measured"
+                                                                   : "";
+            if (!why.empty()) {
                 failed = true;
                 break;
             }
@@ -5043,6 +5046,7 @@ bool pass_file(LoudPass& p, uint32_t gen, const Snapshot& snap, const std::strin
                 uint64_t len = d->length();
                 if (r < 0 || (!r && (to || (len && pos < len && len - pos > d->end_slack())))) {
                     failed = true;
+                    why = (d->error().empty() ? "read failed" : d->error()) + " at frame " + std::to_string(pos);
                     break;
                 }
                 if (!r)
@@ -5054,6 +5058,7 @@ bool pass_file(LoudPass& p, uint32_t gen, const Snapshot& snap, const std::strin
                 break;
             if (!m.counted()) {
                 failed = true;
+                why = "too short";
                 break;
             }
             LoudRec lr{tr.id, tr.dur_ms, 0, 0};
@@ -5064,6 +5069,9 @@ bool pass_file(LoudPass& p, uint32_t gen, const Snapshot& snap, const std::strin
         }
     }
     p.busy = false;
+    if (failed && live)
+        fprintf(stderr, "funeos: loudness %s: %s\n",
+                path.empty() ? std::to_string(t[0]).c_str() : bt_masked(path).c_str(), why.c_str());
     {
         std::lock_guard<std::mutex> l(p.mu);
         p.done.insert(p.done.end(), got.begin(), got.end());

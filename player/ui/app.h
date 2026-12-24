@@ -3718,6 +3718,7 @@ private:
     void move_touch_down(const Event& e);
     static bool np_move(MoveKind k) { return k == MoveKind::T7 || k == MoveKind::T8; }
     bool np_slice(int64_t at, bool all);
+    void np_paint_slices(int n);
     void np_band(int y0, int y1);
     bool np_art_step(Rect a, const std::function<void()>& band);
     void band_begin(int kind);
@@ -6070,7 +6071,7 @@ private:
         Image tile_img;
         std::vector<uint8_t> tile_keep;
         bool np = false, leave_opaque = false, arrive_opaque = false, np_whole = false, np_late = false;
-        bool np_nav = false;
+        bool np_nav = false, np_later = false, np_missed = false, np_bound = false;
         NavBar::Look np_nav_look;
         NpForm np_form = NpForm::Page;
         NpLeave np_leave = NpLeave::Pane;
@@ -6201,6 +6202,7 @@ private:
     const MipLayer* word_layer(int set, fx s, fx x, int& raster);
     const MipLayer* word_view(WordSet::Raster& r);
     uint32_t move_renders_ = 0, move_reglyphs_ = 0, move_slices_ = 0, word_builds_ = 0, move_seq_ = 0;
+    int64_t np_slice_ns_ = 0;
     std::vector<Icon> icons_;
     size_t icon_at_ = 0, icon_press_at_ = 0;
     std::deque<Warm> warm_now_, warm_idle_;
@@ -6280,6 +6282,7 @@ private:
     uint32_t up_ver_ = 0;
     int64_t up_arrive_ns_ = 0;
     void up_probe(LayerBuf& b, int64_t render_ns, bool arrive);
+    void np_slice_after();
     Twins twins_;
     GpuLayer gpu_panel_;
     Rect panel_id_r_;

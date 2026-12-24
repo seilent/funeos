@@ -38430,8 +38430,10 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
         l.at = l.v.r;
         l.stamp = stamp;
         backend_.fit(l, role);
-        if (role == gl::Np)
+        if (role == gl::Np) {
             np_band_owed_.clear();
+            mv_.np_bound = true;
+        }
     };
     for (int i = 0; i < f.n; i++)
         bind(f.ops[i].layer, f.ops[i].kind);
@@ -38472,7 +38474,7 @@ int App::MoveHooks::land(uint16_t* keys, int cap)
 
 bool App::np_pane_early()
 {
-    return mv_.np_whole && np_band_owed_.empty() &&
+    return mv_.np_whole && (np_band_owed_.empty() || !mv_.np_bound) &&
            (pane_id(true) != kMvUnder || backend_.layer_whole(kMvUnder, under_ver()));
 }
 
@@ -38588,7 +38590,7 @@ int App::MoveHooks::due(uint16_t* ids, int cap) const
 bool App::MoveHooks::fills() const
 {
     if (kOpenAfterPost && a.move_.kind() == MoveKind::T7)
-        return !a.np_pend_ && a.np_.by_ops();
+        return a.mv_.np_later || (!a.np_pend_ && a.np_.by_ops());
     return !np_move(a.move_.kind()) && !a.mv_.to_home && !a.move_.reversed() && a.arrive_later();
 }
 
@@ -38596,6 +38598,9 @@ void App::MoveHooks::fill(int64_t& budget)
 {
     int64_t was = budget;
     if (a.move_.kind() == MoveKind::T7) {
+        a.np_slice_after();
+        if (a.np_pend_ || !a.np_.by_ops())
+            return;
         uint64_t sent = a.backend_.stats().upload;
         a.np_fill(budget, was);
         if (a.backend_.stats().upload > sent)
@@ -38604,6 +38609,18 @@ void App::MoveHooks::fill(int64_t& budget)
     }
     a.arrive_send(budget);
     a.mv_.sent_late = budget < was;
+}
+
+void App::np_slice_after()
+{
+    if (!mv_.np_later)
+        return;
+    prof::Scope pn(prof::NpSlice);
+    int64_t end = backend_.window_end();
+    while (!mv_.np_whole && prof::mono_ns() + (np_slice_ns_ ? np_slice_ns_ : period_ns_ / 2) <= end) {
+        np_paint_slices(1);
+        mv_.np_later = false;
+    }
 }
 
 bool App::arrive_later() const { return mv_.arrive && move_.at(Part::Content, Prop::A, mv_.shown) <= 0; }
@@ -40299,6 +40316,7 @@ void App::np_band_drop()
     GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
     l.stamp = 0;
     l.rows = 0;
+    mv_.np_bound = false;
 }
 
 bool App::gpu_put_rects(int role, GpuLayer& l, std::vector<Rect>& owed, int64_t& budget, bool both)
@@ -47108,6 +47126,7 @@ bool App::np_slice(int64_t at, bool all)
     if (!m.np)
         return false;
     prof::Scope pn(prof::NpSlice);
+    m.np_missed |= std::exchange(m.np_later, false);
     bool t8 = move_.kind() == MoveKind::T8;
     if (np_pend_ && !t8)
         return true;
@@ -47277,69 +47296,88 @@ bool App::np_slice(int64_t at, bool all)
     bool rest = all || (e >= due && !wait), home = t8 && m.to_home;
     if ((gated && e < due) || (home && e < ms(tok::motion_t8OutEnd) && !all))
         return true;
-    if (t8 && !home && !rest && m.np_slice == 0 && np_out_area(at) * 2 > (int64_t)kPortraitW * kPortraitH)
+    if (!t8) {
+#ifdef FD_GL
+        m.np_later = kOpenAfterPost && room && !rest && !m.np_missed && !backend_.cpu_run();
+        if (m.np_later)
+            return true;
+#endif
+        np_paint_slices(rest ? m.np_slices : m.np_per);
+        if (m.np_whole && rest)
+            setup(true);
+        return true;
+    }
+#ifndef FD_GL
+    if (!home && !rest && m.np_slice == 0 && np_out_area(at) * 2 > (int64_t)kPortraitW * kPortraitH)
         return true;
     if (home)
         peek_live(move_.t0());
     bool front = home && stack_.empty() && qp_front_;
     const char* snap = front ? front_snap_term(move_.t0()) : "home";
-    if (t8 && snap)
+    if (snap)
         layer0_gen_++;
+    if (!home) {
+        int left = m.np_slices - m.np_slice;
+        int64_t frames = std::max<int64_t>(1, (due - e) / std::max<int64_t>(1, period_ns_ / 1000000));
+        np_paint_slices(rest ? left : std::max(m.np_per, (int)((left + frames - 1) / frames)));
+        return true;
+    }
     fonts_.begin_frame(-1);
-#ifdef FD_GL
-    if (m.np_slice == 0)
-        up_arrive_ns_ = 0;
-    int64_t r0 = prof::mono_ns();
-#endif
-    if (home) {
-        bool owed = false, deferred = false;
-        if (snap) {
-            Owed o(fonts_, owed);
-            band_begin(BandHome);
-            if (front) {
-                buf_ground(layer_[0]) = palette(ui_scheme()).bg;
-                render_snapshot(layer_[0].surface(), move_.t0(), false, false, false);
-            } else {
-                np_home_render(kScreen);
-            }
-            deferred = band_end();
+    bool owed = false, deferred = false;
+    if (snap) {
+        Owed o(fonts_, owed);
+        band_begin(BandHome);
+        if (front) {
+            buf_ground(layer_[0]) = palette(ui_scheme()).bg;
+            render_snapshot(layer_[0].surface(), move_.t0(), false, false, false);
         } else {
-            front_marks(move_.t0());
+            np_home_render(kScreen);
         }
-        if (deferred) {
-            m.np_glyph_r = kScreen;
-            m.np_glyph_home = true;
-        }
-        if (front)
-            front_snapped(move_.t0(), snap, !owed && !deferred);
-        m.np_slice = m.np_slices;
+        deferred = band_end();
     } else {
-        int left = m.np_slices - m.np_slice, n = rest ? left : std::min(m.np_per, left);
-        if (t8 && !rest) {
-            int64_t room = std::max<int64_t>(1, (due - e) / std::max<int64_t>(1, period_ns_ / 1000000));
-            n = std::min(left, std::max(n, (int)((left + room - 1) / room)));
-        }
-        for (int i = 0; i < n; i++, m.np_slice++) {
-            np_band(kPortraitH * m.np_slice / m.np_slices, kPortraitH * (m.np_slice + 1) / m.np_slices);
-            move_slices_++;
-        }
+        front_marks(move_.t0());
+    }
+    if (deferred) {
+        m.np_glyph_r = kScreen;
+        m.np_glyph_home = true;
+    }
+    if (front)
+        front_snapped(move_.t0(), snap, !owed && !deferred);
+    fonts_.begin_frame(kGlyphCap);
+    m.np_slice = m.np_slices;
+    m.np_whole = true;
+    move_renders_++;
+#endif
+    return true;
+}
+
+void App::np_paint_slices(int n)
+{
+    MoveCtx& m = mv_;
+    n = std::min(n, m.np_slices - m.np_slice);
+    if (n <= 0)
+        return;
+    int64_t r0 = prof::mono_ns();
+    fonts_.begin_frame(-1);
+    for (int i = 0; i < n; i++, m.np_slice++) {
+        np_band(kPortraitH * m.np_slice / m.np_slices, kPortraitH * (m.np_slice + 1) / m.np_slices);
+        move_slices_++;
     }
     fonts_.begin_frame(kGlyphCap);
-#ifdef FD_GL
-    up_arrive_ns_ += prof::mono_ns() - r0;
-#endif
     if (m.np_slice >= m.np_slices) {
         m.np_whole = true;
         move_renders_++;
-        if (!t8)
-            extents(0, 0, kPortraitH);
-#ifdef FD_GL
-        up_probe(t8 && m.to_home ? layer_[0] : move_buf(m.arrive), up_arrive_ns_, true);
-#endif
+        if (move_.kind() != MoveKind::T8) {
+            np_part_srcs(false, {0, 0, kPortraitW, kPortraitH});
+            np_land_cols(false, 0, 0, kPortraitH);
+        }
     }
-    if (m.np_whole && !t8 && rest)
-        setup(true);
-    return true;
+    np_slice_ns_ = (prof::mono_ns() - r0) / n;
+#ifdef FD_GL
+    up_arrive_ns_ = np_slice_ns_ * n + (m.np_slice > n ? up_arrive_ns_ : 0);
+    if (m.np_whole)
+        up_probe(move_buf(m.arrive), up_arrive_ns_, true);
+#endif
 }
 
 LayerRef App::np_buf_ref(int i)

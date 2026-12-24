@@ -688,6 +688,7 @@ public:
     void scheme_end() { scheme_hold_ = scheme_held_ = false; }
     bool after() const { return p_ && p_->gpu_after(); }
     int64_t post_end(int64_t t0) const;
+    int64_t window_end() const { return warm_end_; }
     bool gpu_off() const { return p_ && p_->gpu_off(); }
     bool gpu_ready() const { return p_ && p_->gpu_up(); }
     bool holds_down() const { return board::kGlLoss == board::GlLoss::End && !(p_ && p_->gpu_up()); }

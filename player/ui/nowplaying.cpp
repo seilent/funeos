@@ -1057,8 +1057,9 @@ fx NowPlaying::lyric_blocks(int line, std::vector<LyricBlock>& out)
 void NowPlaying::pair_blocks(std::vector<LyricBlock>& a, const std::vector<LyricBlock>& b)
 {
     const SizeTable& s = sz();
+    int most = (int)((kLay.lyric_bottom - kLay.lyric_top) / s.npNextPitch);
     auto off = [&](int line) {
-        return LyricBlock{line, false, 0, (int)wrapped(line, false).size(), s.npNextPitch, 0};
+        return LyricBlock{line, false, 0, std::min((int)wrapped(line, false).size(), most), s.npNextPitch, 0};
     };
     auto in = [](const std::vector<LyricBlock>& v, int line) {
         for (const LyricBlock& x : v)

@@ -31,6 +31,7 @@ constexpr MvLayout stage_base(MvForm f, MvPart at, fx size)
     k.in_ms = fx_int(33);
     k.move_ms = fx_int(33);
     k.out_ms = fx_int(83);
+    k.apart = true;
     return k;
 }
 

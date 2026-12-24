@@ -26886,6 +26886,8 @@ void App::adjust_check(int64_t now)
 void App::open_adjust(Adj k, int64_t now)
 {
     land_np_fade();
+    uint32_t was = 0;
+    const char* miss = under_make(was, now);
     strip_.drop();
     cancel_touch();
     list_home(now);
@@ -26903,6 +26905,7 @@ void App::open_adjust(Adj k, int64_t now)
     motion_begin(now);
     fbands_.band = 0;
     page_state(now, false, false);
+    under_take(miss, was, now);
     std::string l1, l2;
     std::vector<AdjustHud::Col> c = adjust_cols(l1, l2);
     adj_hud_.open(now, std::move(c), l1, l2);
@@ -33847,6 +33850,8 @@ void App::open_volume(int64_t now)
     track_text(artist, title);
     if (over_ == Over::None) {
         land_np_fade();
+        uint32_t was = 0;
+        const char* miss = under_make(was, now);
         strip_.drop();
         cancel_touch();
         list_home(now);
@@ -33858,10 +33863,12 @@ void App::open_volume(int64_t now)
         over_closing_ = false;
         over_start_ = now;
         fbands_.band = 0;
-        if (!saver_behind() || wake_.t0 >= 0)
+        if (!saver_behind() || wake_.t0 >= 0) {
             page_state(now, false, false);
-        else if (!saver_.moving(now))
+            under_take(miss, was, now);
+        } else if (!saver_.moving(now)) {
             saver_.invalidate();
+        }
         vol_mv_end();
         vol_mv_drops_ = saver_.mv_drops();
         vol_cap_said_ = false;
@@ -49256,7 +49263,7 @@ const char* App::under_make(uint32_t& was, int64_t now)
         return "move";
     if (toast_.visible(now) || toast_drawn_)
         return "toast";
-    if (lock_shown_ || saver_.shown() || saver_.visible(now) || kbd_.active() || storage_)
+    if (front_screen() || saver_.visible(now))
         return "screen";
     if (!over_src_.extent(kOvPage, e) || e.secret || e.nowindow || e.wiped)
         return "secret";
@@ -49315,13 +49322,15 @@ void App::under_take(const char* miss, uint32_t was, int64_t now)
 
 bool App::under_stands() const
 {
-    return over_card(over_) && pull_snap_.named && pull_snap_.card == over_seq_;
+    return over_stands(over_) && pull_snap_.named && pull_snap_.card == over_seq_;
 }
 
 bool App::under_due() const
 {
+    bool moves = over_moving_ || (over_ == Over::Volume && vol_.moving(now_)) ||
+                 (over_ == Over::Adjust && adj_hud_.moving(now_));
     return under_stands() && backend_.layer_whole(kOvPage, page_ver_) &&
-           (!over_moving_ || !backend_.copy_owed(kOvPage, page_ver_));
+           (!moves || !backend_.copy_owed(kOvPage, page_ver_));
 }
 
 bool App::under_drop(const char* why)
@@ -51587,6 +51596,8 @@ void App::HudHooks::after(Presenter&, int64_t& budget)
     a.hud_used_[1] = a.hud_used_[3] = 0;
     for (int k = adjust ? 2 : 0; k < (adjust ? 4 : 2); k++)
         a.hud_atlas_put(k, budget);
+    if (a.under_stands())
+        a.backend_.copy_ahead(kOvPage);
 }
 
 void App::HudHooks::posted(uint32_t seq) { a.hud_stamp(seq); }
@@ -51601,11 +51612,13 @@ void App::adjust_ops(int64_t now, Presenter& p)
     if (!adj_hud_.visible(now)) {
         adj_ = Adj::None;
         adj_hud_.drop();
-        over_ = Over::None;
 #ifdef FD_GL
-        if (!hud_land(now))
+        bool stood = under_drop("the close ended");
+        over_ = Over::None;
+        if (stood || !hud_land(now))
             full_redraw("adjust_ops");
 #else
+        over_ = Over::None;
         full_redraw("adjust_ops");
 #endif
         frame_at(now, p);
@@ -51638,11 +51651,13 @@ void App::vol_ops(int64_t now, Presenter& p)
         mini_hide_ = mini_hide_ || mini_;
         vol_.release();
         behind_log_.clear();
-        over_ = Over::None;
 #ifdef FD_GL
-        if (!hud_land(now))
+        bool stood = under_drop("the close ended");
+        over_ = Over::None;
+        if (stood || !hud_land(now))
             full_redraw("vol_ops");
 #else
+        over_ = Over::None;
         full_redraw("vol_ops");
 #endif
         if (!mini_)

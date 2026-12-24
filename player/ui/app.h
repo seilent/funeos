@@ -3880,6 +3880,7 @@ private:
     void render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered, bool chrome, bool under, bool pure);
     void render_ended(PageId id, Canvas& c, int64_t now, bool hide_focus, bool covered);
     static constexpr bool over_card(Over k) { return k == Over::Sheet || k == Over::Dialog || k == Over::Guard; }
+    static constexpr bool over_stands(Over k) { return over_card(k) || k == Over::Volume || k == Over::Adjust; }
     void page_state(int64_t now, bool hide_focus, bool covered, bool chrome = true)
     {
         page_site(now, hide_focus, covered, chrome, false, kScreen);

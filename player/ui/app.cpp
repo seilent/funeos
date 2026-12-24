@@ -37606,33 +37606,74 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     }
     int64_t slack = slack_of();
     int roles[2] = {a.move_role(kMvArrive), a.move_role(kMvLeave)};
-    bool pane = roles[0] == gl::MvB1, later = pane && a.move_.at(Part::Content, Prop::A, a.now_) <= 0;
+    bool pane = roles[0] == gl::MvB1, later = pane && a.arrive_later();
     bool hub = pane && !later && a.hub_page(a.mv_.to) && !a.move_.reversed();
     bool shown = pane && a.mv_.swapped && !a.move_.reversed();
-    auto put = [&](int role, GpuLayer& m, bool both) {
-        if (!m.painted || m.over)
-            return;
-        GpuSpan sp{nullptr, kScreen, Rect{0, 0, m.t.w, m.t.h}};
-        SlotDamage d = sp.damage();
-        bool fill = m.rows < std::min(m.t.h, m.avail);
-        int64_t was = slack;
-        bool done = !(fill || both) || a.backend_.upload(role, m, slack, both, both ? &d : nullptr);
-        if (shown && role == roles[0] && done && m.rows >= m.t.h && slack == was)
-            a.backend_.ahead_once(role);
+    auto ahead = [&](int64_t was) {
+        const GpuLayer& m = *a.twins_.twin(kMvArrive);
+        if (shown && m.painted && !m.over && m.rows >= m.t.h && slack == was)
+            a.backend_.ahead_once(roles[0]);
     };
     for (int i = 0; i < 2; i++) {
         int role = roles[i];
         if (!role || (i == 1 && role == roles[0]) || (i == 0 && later))
             continue;
         GpuLayer& m = a.gpu_mv_[role - gl::MvB0];
-        put(role, m, i == 0 && hub && m.rows >= m.t.h);
+        int64_t was = slack;
+        bool done = a.pane_send(role, m, slack, i == 0 && hub && m.rows >= m.t.h);
+        if (i == 0 && done)
+            ahead(was);
     }
     a.move_chrome_ahead(slack);
-    GpuLayer& m = a.gpu_mv_[gl::MvB1 - gl::MvB0];
-    if (!later || !m.painted)
+    if (!later)
         return;
-    a.gpu_bind_arrive(m, a.mv_.arrive_opaque);
-    put(gl::MvB1, m, m.rows >= m.t.h && shown && a.hub_page(a.mv_.to));
+    int64_t was = slack;
+    if (!std::exchange(a.mv_.sent_late, false))
+        a.arrive_send(slack);
+    ahead(was);
+}
+
+int64_t App::MoveHooks::tick_cap() const { return np_move(a.move_.kind()) ? INT64_MAX : kMoveTickBytes; }
+
+int App::MoveHooks::due(uint16_t* ids, int cap) const
+{
+    int n = np_move(a.move_.kind()) ? 0 : std::min(cap, a.word_dues_);
+    std::copy_n(a.word_due_, n, ids);
+    return n;
+}
+
+bool App::MoveHooks::fills() const
+{
+    return !np_move(a.move_.kind()) && (!a.mv_.to_home || a.mv_.turn) && !a.move_.reversed() && a.arrive_later();
+}
+
+void App::MoveHooks::fill(int64_t& budget)
+{
+    int64_t was = budget;
+    a.arrive_send(budget);
+    a.mv_.sent_late = budget < was;
+}
+
+bool App::arrive_later() const { return mv_.arrive && move_.at(Part::Content, Prop::A, mv_.shown) <= 0; }
+
+bool App::pane_send(int role, GpuLayer& m, int64_t& budget, bool both)
+{
+    if (!m.painted || m.over)
+        return false;
+    GpuSpan sp{nullptr, kScreen, Rect{0, 0, m.t.w, m.t.h}};
+    SlotDamage d = sp.damage();
+    return !(m.rows < std::min(m.t.h, m.avail) || both) ||
+           backend_.upload(role, m, budget, both, both ? &d : nullptr);
+}
+
+void App::arrive_send(int64_t& budget)
+{
+    GpuLayer& m = *twins_.twin(kMvArrive);
+    if (!m.painted && !mv_.arrive_ok && mv_.slice <= 0)
+        return;
+    gpu_bind_arrive(m, mv_.arrive_opaque);
+    pane_send(move_role(kMvArrive), m, budget,
+              m.rows >= m.t.h && mv_.swapped && !move_.reversed() && hub_page(mv_.to));
 }
 
 namespace {
@@ -38889,6 +38930,26 @@ void App::move_words_warm(const Frame& f)
         if (id && n < (int)std::size(ids) && std::find(ids, ids + n, id) == ids + n)
             ids[n++] = id;
     };
+    word_dues_ = 0;
+    int64_t near = mv_.shown + 3 * period_ns_ / 1000000;
+    auto soon = [&](uint16_t id) {
+        uint16_t* end = word_due_ + word_dues_;
+        if (id && word_dues_ < (int)std::size(word_due_) && std::find(word_due_, end, id) == end)
+            word_due_[word_dues_++] = id;
+    };
+    auto next = [&](int g, int set, int k, int level) {
+        int64_t t = mv_.shown;
+        for (int i = 0; i < 3; i++) {
+            t = word_next(g, words_[(size_t)set], k, level, t);
+            if (t < 0 || (i > 0 && t > near))
+                return;
+            uint16_t id = word_fits(set, k, level);
+            add(id);
+            if (t <= near)
+                soon(id);
+        }
+    };
+    bool flies = false;
     for (int i = 0; i < f.n; i++)
         if (f.ops[i].kind == OpKind::Quad && layer_in(LayerBlock::Word, f.ops[i].layer))
             add(f.ops[i].layer);
@@ -38897,21 +38958,27 @@ void App::move_words_warm(const Frame& f)
         const Op& o = f.ops[i];
         int g = o.id == kMoveWord ? 0 : o.id == kMoveZoom ? 1 : o.id == kMoveLeaveWord ? 2 : -1;
         int set = -1, k = 0, level = 0;
-        if (g >= 0 && o.kind == OpKind::Quad && word_of(o.layer, set, k, level) &&
-            word_next(g, words_[(size_t)set], k, level))
-            add(word_fits(set, k, level));
+        if (g >= 0 && o.kind == OpKind::Quad && word_of(o.layer, set, k, level)) {
+            flies = flies || g == 0;
+            next(g, set, k, level);
+        }
     }
+    if (int set = flies ? -1 : word_set(0); set >= 0)
+        next(0, set, -1, -1);
     int row = mv_.row_text.empty() ? -1 : word_find(mv_.row_text, mv_.row_st, WordPath{});
     if (row >= 0 && words_[(size_t)row].ready &&
         (mv_.shown < mv_.morph_end || mv_.arrive_kind == MorphSide::Kind::Row))
         add(word_fits(row, 0, 0));
     if (int set = word_set(0); set >= 0)
-        for (int level = 0; level < 2; level++)
-            add(word_fits(set, 0, level));
+        for (int level = 0; level < 2; level++) {
+            uint16_t id = word_fits(set, 0, level);
+            add(id);
+            if (move_.held(Part::Word) || move_.held(Part::LeaveWord))
+                soon(id);
+        }
     bool zoomed = std::any_of(f.ops, f.ops + f.n, [](const Op& o) { return o.id == kMoveZoom; });
-    if (int set = zoomed ? -1 : word_set(1), k = -1, level = -1;
-        set >= 0 && word_next(1, words_[(size_t)set], k, level))
-        add(word_fits(set, k, level));
+    if (int set = zoomed ? -1 : word_set(1); set >= 0)
+        next(1, set, -1, -1);
     word_warm(WarmBy::MoveWords, fd::Warm::Move, move_words_, ids + drawn, n - drawn);
     if (!log_info_on())
         return;
@@ -40501,12 +40568,12 @@ int App::word_poses(int g, int64_t t, fx (&x)[2], fx (&s)[2]) const
     return n;
 }
 
-bool App::word_next(int g, const WordSet& w, int& k, int& level) const
+int64_t App::word_next(int g, const WordSet& w, int& k, int& level, int64_t from) const
 {
     if (g < 0 || g > 2)
-        return false;
+        return -1;
     int64_t end = word_end(g);
-    for (int64_t t = mv_.shown + 2; t <= end; t += 2) {
+    for (int64_t t = from + 2; t <= end; t += 2) {
         fx x[2], s[2];
         for (int i = 0, n = word_poses(g, t, x, s); i < n; i++) {
             int nk = word_raster(w, s[i], x[i]);
@@ -40515,11 +40582,11 @@ bool App::word_next(int g, const WordSet& w, int& k, int& level) const
             if (nk != k || nl != level) {
                 k = nk;
                 level = nl;
-                return true;
+                return t;
             }
         }
     }
-    return false;
+    return -1;
 }
 
 Rect App::word_cut(int g, const WordSet& w, int k, int level) const

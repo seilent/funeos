@@ -604,6 +604,7 @@ struct GlUps {
     int64_t warm = 0, room = 0, room_used = 0;
     uint32_t warmmiss = 0, skips = 0, bindhold = 0;
     int miss_key = 0, miss_rows = -1, miss_h = 0;
+    uint64_t from = 0;
 };
 
 struct GlHeld {
@@ -1100,7 +1101,7 @@ private:
     bool in_sets(uint16_t layer) const;
     const WarmSet* first_set(uint16_t layer, const WarmSet* but) const;
     void union_keys(std::vector<uint16_t>& out) const;
-    int64_t warm_up(int64_t& budget, int64_t left, bool frame, int64_t end = -1);
+    int64_t warm_up(int64_t& budget, int64_t left, bool frame, int64_t end = -1, uint16_t only = 0);
     bool warm_late(int64_t& budget, int64_t paint, int64_t copy) const;
     void warm_rest(const RestTick& tick);
     bool refill_owed() const;

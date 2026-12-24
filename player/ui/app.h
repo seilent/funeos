@@ -4268,6 +4268,10 @@ private:
         int warm(uint16_t* ids, int cap) override;
         int land(uint16_t* keys, int cap) override;
         void after(Presenter& p, int64_t& budget) override;
+        int64_t tick_cap() const override;
+        int due(uint16_t* ids, int cap) const override;
+        bool fills() const override;
+        void fill(int64_t& budget) override;
     };
     struct OverHooks : FrameHooks {
         App& a;
@@ -4401,6 +4405,9 @@ private:
     void move_words_warm(const Frame& f);
     void gpu_bind_twin(GpuLayer& l);
     void gpu_bind_arrive(GpuLayer& l, bool opaque);
+    bool arrive_later() const;
+    bool pane_send(int role, GpuLayer& m, int64_t& budget, bool both);
+    void arrive_send(int64_t& budget);
     void twin_before(PageId id, Rect band, bool whole);
     void twin_after(Rect band);
     void twin_owe(Rect r);
@@ -5727,7 +5734,7 @@ private:
     Rect word_cut(int g, const WordSet& w, int k, int level) const;
     static Rect word_rest_cut(const WordSet& w, int k, int level);
     void word_left(int set, PageId to);
-    bool word_next(int g, const WordSet& w, int& k, int& level) const;
+    int64_t word_next(int g, const WordSet& w, int& k, int& level, int64_t from) const;
     int64_t word_end(int g) const;
     int word_poses(int g, int64_t t, fx (&x)[2], fx (&s)[2]) const;
     static Rect word_slot(int level = 0);
@@ -5748,7 +5755,7 @@ private:
         uint32_t seq = 0;
         bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false, taken = false;
         uint32_t landed = 0;
-        bool swapped = false, held = false, leave_held = false, whole = false, glyphs = false, reglyphed = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
+        bool sent_late = true, swapped = false, held = false, leave_held = false, whole = false, glyphs = false, reglyphed = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
         int64_t swapped_at = -1, shown = -1, t0 = 0, np_land_at = -1;
         bool np_wait_said = false, np_land_said = false, cap_said = false, strips_said = false;
         std::string word, zoom, leave_word;
@@ -6029,6 +6036,8 @@ private:
     HudPut hud_put_[4];
     mutable uint32_t hud_used_[4] = {};
     uint64_t shot_hud_seq_ = 0;
+    uint16_t word_due_[4] = {};
+    int word_dues_ = 0;
     LayerBuf leave_twin_;
     int np_page_focus_ = -1, np_page_thumb_ = -1;
     uint32_t tile_gen_ = 0;

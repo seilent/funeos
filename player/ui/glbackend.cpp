@@ -1651,7 +1651,7 @@ bool GlBackend::warm_late(int64_t& budget, int64_t paint, int64_t copy) const
     return now + ns > warm_end_;
 }
 
-int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t end)
+int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t end, uint16_t only)
 {
     uint64_t sent = table_.upload();
     bool mapped = false;
@@ -1661,6 +1661,8 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
             for (size_t i = 0; w.owner == owner && (!drag_pass_ || w.by == WarmBy::PageDrag) && i < w.ids.size() &&
                                budget > 0 && !warm_late(budget, 0, 0);
                  i++) {
+                if (only && w.ids[i] != only)
+                    continue;
                 if (w.miss[i] == pool_gen_ + 1)
                     continue;
                 int k = set_key(w.ids[i]);
@@ -4203,7 +4205,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     miss_ = GlMiss{};
     ups_ = GlUps{ahead_used_, spent_[(int)Spend::Ahead], spent_[(int)Spend::Prep] + spent_[(int)Spend::Press]};
     collect(f, src);
-    uint64_t sent = table_.upload();
+    uint64_t sent = ups_.from = table_.upload();
     int g = h.gpu(p);
     ups_.hook = (int64_t)(table_.upload() - sent);
     why_ = g == 0 ? 1 : 2;
@@ -5010,18 +5012,33 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 table_.own_go();
             }
             h.posted(seq);
-            if (warm_owed()) {
+            if (bool fills = h.fills(); fills || warm_owed()) {
                 int64_t t0 = prof::mono_ns(), until = post_end(t0);
-                int64_t budget = until < 0 ? 0 : kGpuUpRate * std::max<int64_t>(until - t0, 0) / 1000000;
-                if constexpr (board::kGlUpSpans > 0)
-                    budget = std::min(budget, kGpuUpTick - table_.ahead_bytes());
-                if (budget > 0) {
-                    int64_t up = warm_up(budget, budget, true, until);
-                    GpuUps& u = ups_ring_[(ups_at_ - 1) % std::size(ups_ring_)];
-                    if (seq && log_info_on() && u.seq == seq) {
-                        u.post = up;
-                        u.post_ns = prof::mono_ns() - t0;
-                    }
+                uint64_t from = table_.upload();
+                auto room = [&]() -> int64_t {
+                    if (until < 0)
+                        return 0;
+                    int64_t b = std::min(kGpuUpRate * std::max<int64_t>(until - prof::mono_ns(), 0) / 1000000,
+                                         h.tick_cap() - ups_.ahead - (int64_t)(table_.upload() - ups_.from));
+                    if constexpr (board::kGlUpSpans > 0)
+                        b = std::min(b, kGpuUpTick - table_.ahead_bytes());
+                    return std::max<int64_t>(b, 0);
+                };
+                if (fills && until >= 0) {
+                    uint16_t due[4];
+                    for (int i = 0, n = h.due(due, (int)std::size(due)); i < n; i++)
+                        if (int64_t b = room(); b > 0)
+                            warm_up(b, b, true, until, due[i]);
+                    if (int64_t b = room(); b > 0)
+                        h.fill(b);
+                }
+                if (int64_t b = room(); b > 0 && warm_owed())
+                    warm_up(b, b, true, until);
+                int64_t up = (int64_t)(table_.upload() - from);
+                GpuUps& u = ups_ring_[(ups_at_ - 1) % std::size(ups_ring_)];
+                if (up > 0 && seq && log_info_on() && u.seq == seq) {
+                    u.post = up;
+                    u.post_ns = prof::mono_ns() - t0;
                 }
             }
             run.post_stale = stale.any();

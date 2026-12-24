@@ -63,6 +63,10 @@ struct FrameHooks {
     virtual void first(Presenter&, int64_t&) {}
     virtual void after(Presenter&, int64_t&) {}
     virtual void posted(uint32_t) {}
+    virtual int64_t tick_cap() const { return INT64_MAX; }
+    virtual int due(uint16_t*, int) const { return 0; }
+    virtual bool fills() const { return false; }
+    virtual void fill(int64_t&) {}
 };
 
 struct RestTick {

@@ -1098,9 +1098,10 @@ LineEdge line_edge(Fonts& f, const TextStyle& st, const char* s)
 
 const LineEdge& LineEdges::at(Fonts& f, const TextStyle& st, const char* s) const
 {
-    if (!e_.whole || px_ != st.px || landed_ != f.landed() || s_ != s) {
+    if (!e_.whole || px_ != st.px || weight_ != st.weight || landed_ != f.landed() || s_ != s) {
         s_ = s;
         px_ = st.px;
+        weight_ = st.weight;
         landed_ = f.landed();
         e_ = line_edge(f, st, s);
     }

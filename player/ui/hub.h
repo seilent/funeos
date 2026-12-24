@@ -467,6 +467,7 @@ private:
     fx touch_x_ = INT32_MIN / 2, touch_y_ = INT32_MIN / 2;
     std::vector<GlyphRun> lift_runs_;
     std::vector<int> lift_ys_;
+    LineEdges title_edge_[2];
     mutable std::string line_;
     std::string card_step_;
     std::string hint_s_[2];

@@ -328,6 +328,7 @@ public:
 private:
     mutable std::string s_;
     mutable int px_ = 0;
+    mutable Weight weight_ = Weight::Regular;
     mutable uint32_t landed_ = 0;
     mutable LineEdge e_;
 };

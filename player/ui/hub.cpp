@@ -1429,8 +1429,12 @@ bool Hub::cell_rects(int row, int col, Rect& tile, Rect& title)
     int top = pane.row_px(row), x = px(pane.cell_x[(size_t)col]);
     Scope scope(Fit::Std, "hub.grid");
     int side = std_px(kGrid.tile), base = top + side + px(tok::tileCaptionDrop);
+    TextStyle ts = caption_role().style();
+    if (r.cells[col].accent)
+        accent_bold(ts);
+    int down = title_edge_[(row + col) & 1].at(fonts_, ts, r.cells[col].title.c_str()).down;
     tile = Rect{x, top, x + side, top + side};
-    title = Rect{0, top + side, kPortraitW, base + fonts_.descent(caption_role().style().px)};
+    title = Rect{0, top + side, kPortraitW, std::min(base + down, top + side + px(tok::tileCaptionBand))};
     return true;
 }
 

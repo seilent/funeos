@@ -42363,6 +42363,8 @@ void App::move_table(LayerBuf& b, uint32_t was, Rect band)
 
 void App::move_tables()
 {
+    if (backend_.gpu_on() && !backend_.cpu_run())
+        return;
     const MoveCtx& m = mv_;
     bool live = move_.live();
     auto bands = [&](PageId id) {

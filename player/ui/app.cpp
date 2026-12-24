@@ -26105,7 +26105,7 @@ ListEdit App::list_check(const std::string& src)
                 f->retry();
             return dislikes ? ListEdit::DislikesUnreadable : ListEdit::FavsUnreadable;
         }
-        if (!f->ready())
+        if (!f->editable())
             return ListEdit::Card;
     } else if (!src.empty() && !pled_.open(src)) {
         return ListEdit::Unreadable;

@@ -13,6 +13,12 @@
 
 namespace fd {
 
+namespace {
+
+constexpr size_t kOwedMax = 256;
+
+}
+
 void Favorites::attach(Persist* p, const std::string& root, const std::string& data_dir, const std::string& source,
                        const std::string& name)
 {
@@ -29,7 +35,7 @@ void Favorites::reload() { waiting_++; }
 void Favorites::reread(ArtService* art)
 {
     art_ = art;
-    replayed_ = stuck_ = false;
+    replayed_ = stuck_ = parked_ = false;
     retry();
 }
 
@@ -67,7 +73,9 @@ void Favorites::loaded(int status, const std::vector<uint8_t>& raw, unsigned lef
     adopted_ = status == 2;
     uint32_t crc = status > 0 ? crc32(raw.data(), raw.size()) : 0;
     std::vector<Owed> owed = std::exchange(owed_, {});
-    auto held = std::find_if(owed.rbegin(), owed.rend(), [crc](const Owed& o) { return o.crc && o.crc == crc; });
+    auto held = std::find_if(owed.rbegin(), owed.rend(), [&](const Owed& o) {
+        return status > 0 && std::find(o.crcs.begin(), o.crcs.end(), crc) != o.crcs.end();
+    });
     LogBy by = LogBy::Unit;
     for (auto o = held.base(); o != owed.end(); ++o)
         if (link(o->moved, o->fold) > 0) {
@@ -77,11 +85,11 @@ void Favorites::loaded(int status, const std::vector<uint8_t>& raw, unsigned lef
     bool due = status == 2 || !owed_.empty();
     if (!due)
         replayed_ = stuck_ = false;
-    if (persist_ && due && !stuck_) {
+    if (persist_ && due && !stuck_ && !parked_) {
         replayed_ = true;
         save(by);
     }
-    if (persist_ && status > 0) {
+    if (persist_ && status > 0 && !parked_) {
         if (left & 1)
             persist_->remove(file() + ".tmp", file());
         if (left & 2)
@@ -102,7 +110,7 @@ uint64_t Favorites::save(LogBy by)
     std::move(owed_.begin(), owed_.end(), std::back_inserter(sent_));
     owed_.clear();
     if (!sent_.empty())
-        sent_.back().crc = crc;
+        sent_.back().crcs.push_back(crc);
     std::vector<std::string> rows = m3u_rows(d_.doc);
     log_list(persist_, log_, file(), d_.list.source, logged_, std::move(rows), false, by, "", crc, size);
     return seq;
@@ -154,7 +162,7 @@ bool Favorites::has(uint32_t track) const { return std::binary_search(sorted_.be
 long Favorites::set(uint32_t track, bool on, LogBy by)
 {
     PathRec rec;
-    if (!ready() || !snap_ || track >= snap_->tracks() || !snap_->path(track, rec))
+    if (!editable() || !snap_ || track >= snap_->tracks() || !snap_->path(track, rec))
         return -1;
     if (on == has(track))
         return 0;
@@ -171,7 +179,7 @@ long Favorites::set(uint32_t track, bool on, LogBy by)
 
 bool Favorites::drop(const std::vector<uint32_t>& tracks, LogBy by)
 {
-    if (!ready())
+    if (!editable())
         return false;
     for (size_t i = d_.doc.items.size(); i-- > 0;)
         if (d_.doc.items[i].entry &&
@@ -188,7 +196,7 @@ bool Favorites::drop(const std::vector<uint32_t>& tracks, LogBy by)
 
 bool Favorites::add(const std::vector<uint32_t>& tracks, int& added, LogBy by)
 {
-    if (!ready() || !snap_)
+    if (!editable() || !snap_)
         return false;
     added = d_.add(*snap_, tracks, true, true);
     if (added) {
@@ -200,7 +208,7 @@ bool Favorites::add(const std::vector<uint32_t>& tracks, int& added, LogBy by)
 
 long Favorites::remove_row(size_t row, uint32_t track, LogBy by)
 {
-    long r = ready() ? d_.remove_row(row, track) : -1;
+    long r = editable() ? d_.remove_row(row, track) : -1;
     if (r < 0)
         return r;
     save(by);
@@ -210,7 +218,7 @@ long Favorites::remove_row(size_t row, uint32_t track, LogBy by)
 
 long Favorites::move_row(size_t row, uint32_t track, int d, LogBy by)
 {
-    long to = ready() ? d_.move_row(row, track, d) : -1;
+    long to = editable() ? d_.move_row(row, track, d) : -1;
     if (to < 0)
         return to;
     save(by);
@@ -220,7 +228,7 @@ long Favorites::move_row(size_t row, uint32_t track, int d, LogBy by)
 
 long Favorites::move_to(size_t row, uint32_t track, size_t to, LogBy by)
 {
-    long at = ready() ? d_.move_to(row, track, to) : -1;
+    long at = editable() ? d_.move_to(row, track, to) : -1;
     if (at < 0)
         return at;
     save(by);
@@ -248,17 +256,27 @@ int Favorites::link(const std::vector<M3uMove>& moved, bool fold)
 
 uint32_t Favorites::relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused)
 {
-    if (!ready()) {
-        owed_.push_back({moved, fold, by});
+    if (!editable()) {
+        refused += !owe(moved, fold, by);
         return 0;
     }
     int n = link(moved, fold);
     refused += n < 0;
     if (n <= 0)
         return 0;
-    owed_.push_back({moved, fold, by});
+    owed_.push_back({moved, fold, by, {}});
     save(by);
     return 1;
+}
+
+bool Favorites::owe(const std::vector<M3uMove>& moved, bool fold, LogBy by)
+{
+    if (owed_.size() >= kOwedMax) {
+        fprintf(stderr, "funeos: %s not relinked: %zu moves wait for the list\n", d_.list.name.c_str(), owed_.size());
+        return false;
+    }
+    owed_.push_back({moved, fold, by, {}});
+    return true;
 }
 
 void Favorites::again()

@@ -44,6 +44,9 @@ void Readers::hold(HoldKind k)
     holding = true;
     late_ = 0;
     library->hold(true);
+    for (Favorites* f : {favs, dislikes})
+        if (f)
+            f->park();
     art->hold(true, k);
     if (eq)
         eq->hold(true);
@@ -149,11 +152,8 @@ void Readers::release(int r)
     case kArt:
         art->hold(false, HoldKind::Release, left_, left_ && same_);
         for (Favorites* f : {favs, dislikes})
-            if (f) {
-                if (left_ && !same_)
-                    f->forget();
+            if (f)
                 f->reread(art);
-            }
         left_ = false;
         return;
     case kLibrary:
@@ -184,6 +184,9 @@ void Readers::resume(bool left)
         return;
     holding = false;
     left_ = left_ || left;
+    for (Favorites* f : {favs, dislikes})
+        if (f && left_ && !same_)
+            f->forget();
     if (edits && left_ && !same_)
         edits->leave();
     else if (edits)

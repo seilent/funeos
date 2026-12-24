@@ -30,6 +30,7 @@ public:
         owed_.clear();
         sent_.clear();
     }
+    void park() { parked_ = true; }
     std::string file() const { return root_ + "/" + d_.list.source; }
     void reread(ArtService* art);
     void retry();
@@ -38,6 +39,7 @@ public:
     void loaded(int status, const std::vector<uint8_t>& raw, unsigned left);
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     bool ready() const { return ready_ && waiting_ == 0; }
+    bool editable() const { return ready() && !parked_; }
     bool failed() const { return failed_ && waiting_ == 0; }
     bool unreadable() const { return failed_; }
     bool has(uint32_t track) const;
@@ -63,7 +65,7 @@ private:
         std::vector<M3uMove> moved;
         bool fold = false;
         LogBy by = LogBy::Unit;
-        uint32_t crc = 0;
+        std::vector<uint32_t> crcs;
     };
 
     void resolve();
@@ -71,6 +73,7 @@ private:
     uint64_t save(LogBy by);
     int link(const std::vector<M3uMove>& moved, bool fold);
     void again();
+    bool owe(const std::vector<M3uMove>& moved, bool fold, LogBy by);
 
     Persist* persist_ = nullptr;
     ChgLog* log_ = nullptr;
@@ -83,7 +86,7 @@ private:
     std::shared_ptr<ListLog> logged_ = std::make_shared<ListLog>();
     ListWaits waits_;
     std::vector<Owed> owed_, sent_;
-    bool ready_ = false, failed_ = false, adopted_ = false, replayed_ = false, stuck_ = false;
+    bool ready_ = false, failed_ = false, adopted_ = false, replayed_ = false, stuck_ = false, parked_ = false;
     int waiting_ = 0;
     uint32_t rev_ = 1;
 };
@@ -113,7 +116,11 @@ public:
     void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
     bool pending() const { return favs_ && (favs_->pending() || dislikes_->pending()); }
     bool wake(bool drain) const { return favs_ && (favs_->wake(drain) || dislikes_->wake(drain)); }
-    bool due() const { return ready() && snap_ && !pending() && (!moving_.empty() || seen_ != rev()); }
+    bool due() const
+    {
+        return favs_ && favs_->editable() && dislikes_->editable() && snap_ && !pending() &&
+               (!moving_.empty() || seen_ != rev());
+    }
     void settle(bool can_write, LogBy by);
 
 private:

@@ -1457,6 +1457,7 @@ struct OpRun {
     bool vfat;
     std::string text;
     bool wrote = false;
+    std::vector<std::string> folders = {};
 
     uint8_t refuse(uint8_t code, const std::string& t)
     {
@@ -1474,8 +1475,10 @@ struct OpRun {
             job.failed_why.push_back(why);
         }
     }
-    void moved(const std::string& from, const std::string& to)
+    void moved(const std::string& from, const std::string& to, bool dir)
     {
+        if (dir)
+            folders.push_back(from);
         job.moved.push_back({from, to});
         job.changed.push_back(abs_of(c, from));
         job.changed.push_back(abs_of(c, to));
@@ -1493,9 +1496,18 @@ struct OpRun {
     uint8_t trash(Trash& t);
     uint8_t restore(Trash& t);
     int dirs(const std::vector<std::string>& parts, size_t n, int& err);
+    void follow();
     void lists(int root);
     void drops();
 };
+
+bool trash_locked(const WebTrashEntry& e, const std::vector<std::string>& parts, const std::string& rel)
+{
+    if (e.origin != WebOrigin::List)
+        return web_locked(parts);
+    return parts.size() < 2 || fold_lower(parts[0]) != "playlists" || !writable_list(rel) ||
+           std::any_of(parts.begin(), parts.end(), [](const std::string& p) { return p[0] == '.'; });
+}
 
 uint8_t OpRun::mkdir()
 {
@@ -1585,7 +1597,7 @@ uint8_t OpRun::rename()
                 std::string up = web_join(parts, parts.size() - 1);
                 w.removed(parent, name);
                 w.added(parent, {tmp, dir});
-                moved(rel, up.empty() ? tmp : up + "/" + tmp);
+                moved(rel, up.empty() ? tmp : up + "/" + tmp, dir);
             }
             return refuse(io_code(r), io_text(r));
         }
@@ -1602,7 +1614,7 @@ uint8_t OpRun::rename()
     }
     w.removed(parent, name);
     w.added(parent, {q.to, dir});
-    moved(rel, to);
+    moved(rel, to, dir);
     return 0;
 }
 
@@ -1661,7 +1673,7 @@ uint8_t OpRun::move()
         sync_note(r, "move", rel);
         w.removed(parent, name);
         w.added(to, {name, dir});
-        moved(rel, top.empty() ? name : top + "/" + name);
+        moved(rel, top.empty() ? name : top + "/" + name, dir);
     }
     return 0;
 }
@@ -1975,12 +1987,6 @@ uint8_t OpRun::restore(Trash& t)
     if (q.keyed && q.key != c.key)
         return refuse(proto::err::noCard, "card changed");
     namespace f = proto::val::CARD_OP_FAIL;
-    auto locked = [](const WebTrashEntry& e, const std::vector<std::string>& parts, const std::string& rel) {
-        if (e.origin != WebOrigin::List)
-            return web_locked(parts);
-        return parts.size() < 2 || fold_lower(parts[0]) != "playlists" || !writable_list(rel) ||
-               std::any_of(parts.begin(), parts.end(), [](const std::string& p) { return p[0] == '.'; });
-    };
     std::vector<uint32_t> gone_ids;
     for (uint32_t id : q.ids) {
         if (w.held() + (size_t)kWebDepthMax > kWebWalkDirs)
@@ -2009,7 +2015,7 @@ uint8_t OpRun::restore(Trash& t)
             std::vector<std::string> parts;
             int e2 = 0;
             bool shaped = web_split(e.paths[k], parts) && !parts.empty();
-            if (shaped && locked(e, parts, e.paths[k])) {
+            if (shaped && trash_locked(e, parts, e.paths[k])) {
                 if (free)
                     why = f::locked;
                 free = false;
@@ -2040,6 +2046,10 @@ uint8_t OpRun::restore(Trash& t)
             int parent = dirs(parts, parts.size() - 1, err);
             if (parent < 0)
                 break;
+            if (!absent(o, parent, parts.back())) {
+                err = EEXIST;
+                break;
+            }
             bool got = false;
             int r = sync_rename(o, sd, multi ? std::to_string(k) : seq, parent, parts.back(), &got);
             if (!got) {
@@ -2101,6 +2111,74 @@ uint8_t OpRun::restore(Trash& t)
         fprintf(stderr, "funeos: web restore index not written: %s\n", strerror(e));
     st.publish(c.key);
     return 0;
+}
+
+bool paths_apart(const std::vector<std::string>& paths)
+{
+    std::set<std::string> all;
+    for (const std::string& p : paths)
+        if (!all.insert(card_fold(p)).second)
+            return false;
+    return std::none_of(all.begin(), all.end(), [&](const std::string& p) {
+        for (size_t at = p.rfind('/'); at != std::string::npos && at; at = p.rfind('/', at - 1))
+            if (all.count(p.substr(0, at)))
+                return true;
+        return false;
+    });
+}
+
+void OpRun::follow()
+{
+    if (folders.empty())
+        return;
+    Trash t;
+    if (int e = open_trash(st, o, c, t, false)) {
+        if (e != ENOENT)
+            fprintf(stderr, "funeos: web trash not read, its paths not moved: %s\n", strerror(e));
+        return;
+    }
+    auto folded = [this](const std::string& s) { return job.fold ? m3u_fold(s) : s; };
+    std::vector<WebMove> tops;
+    for (const WebMove& m : job.moved)
+        if (std::find(folders.begin(), folders.end(), m.from) != folders.end())
+            tops.push_back({folded(m.from), m.to});
+    std::vector<WebTrashEntry> next = st.trash;
+    bool any = false;
+    for (WebTrashEntry& e : next) {
+        if (e.card != c.key)
+            continue;
+        std::vector<std::string> paths = e.paths;
+        bool hit = false, ok = true;
+        for (std::string& p : paths) {
+            std::string was = folded(p);
+            auto m = std::find_if(tops.begin(), tops.end(),
+                                  [&](const WebMove& x) { return was.size() > x.from.size() && under(was, x.from); });
+            if (m == tops.end())
+                continue;
+            p = m->to + p.substr(m->from.size());
+            hit = true;
+            std::vector<std::string> parts;
+            ok = ok && web_split(p, parts) && !trash_locked(e, parts, p);
+        }
+        if (!hit)
+            continue;
+        if (!ok || !paths_apart(paths)) {
+            fprintf(stderr, "funeos: web trash %u keeps its place %s\n", e.seq, e.paths[0].c_str());
+            continue;
+        }
+        e.paths = std::move(paths);
+        any = true;
+    }
+    if (!any)
+        return;
+    size_t size = web_slot_bytes(0, 0, next, st.seen).size();
+    if (size > kWebTrashBytes && size > web_slot_bytes(0, 0, st.trash, st.seen).size()) {
+        fprintf(stderr, "funeos: web trash paths not moved: %s\n", strerror(EFBIG));
+        return;
+    }
+    st.trash = std::move(next);
+    if (int e = write_index(st, o, t.web, t.gone))
+        fprintf(stderr, "funeos: web trash index not written: %s\n", strerror(e));
 }
 
 void OpRun::lists(int root)
@@ -2249,6 +2327,7 @@ void run_op(WebCards::State& st, const WebCard& c, const WebOpReq& q, WebCardJob
                                     : r.refuse(proto::err::badValue, "refused");
         if (r.wrote)
             st.wrote(q.peer);
+        r.follow();
         r.lists(root);
         r.drops();
         why = r.text;

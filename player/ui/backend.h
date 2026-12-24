@@ -19,7 +19,8 @@ constexpr uint16_t kTailToast = 80, kTailToastGlow = 81, kTailNpTicks = 82, kTai
                    kTailNpBdRest = 85, kTailNpRest1 = 86,
                    kTailGroupProbe = 94, kTailProbe = 95;
 constexpr uint16_t kNpBd0 = 112, kNpBds = 6, kNpMix = 118, kNpArt0 = 119, kNpArts = 3, kNpRest = 122, kNpText0 = 123,
-                   kNpGlow = 125, kNpLyr = 126, kNpVar = 127;
+                   kNpGlow = 125, kNpVar = 127;
+constexpr uint16_t kNpLyr0 = 430, kNpLyrs = 7;
 constexpr uint16_t kPivHead = 96, kPivStripA = 97, kPivStripB = 98, kPivPaneC = 99, kPivPaneL = 100, kPivTwin = 101,
                    kPivStripC = 102, kPivStripD = 103, kPivHeadArrive = 104, kPivGround = 105, kPivArt = 106,
                    kPivStripE = 107, kPivStripF = 108;
@@ -49,7 +50,7 @@ constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest,
 enum class WarmBy : uint8_t {
     HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag,
     OvPage, StyleRest, StyleMove, Read, JumpAhead, Nav, Lift, HomeSubs, MovePrep, WordRest, MoveWords, AlbumArt, Pull,
-    PanPress, KbAhead, Picker, OvRows
+    PanPress, KbAhead, Picker, OvRows, NpLyr
 };
 
 struct FrameHooks {

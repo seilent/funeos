@@ -4303,6 +4303,7 @@ std::string App::gpu_misfit(Fonts& fonts)
     Rect nav = NavBar::band();
     bad = bad.empty() ? held("nav band", nav.x1 - nav.x0 + 2, nav.y1 - nav.y0 + 2, GpuKind::Painted, 2, false) : bad;
     bad = bad.empty() ? held("quickplay page", px(tok::qpW) + 2, kPortraitH + 2, GpuKind::Band, 0, false) : bad;
+    bad = bad.empty() ? held("lyric sheet", kPortraitW + 2, kPortraitH + 2, GpuKind::Band, 0, false) : bad;
     int gw = kPortraitW - (to64(kHome.text_x) >> 6) + item_pad() + 2;
     bad = bad.empty() ? held("home glow", gw, item_layer_h(role::homeItem) + 2, GpuKind::Painted, 2, true) : bad;
     bad = bad.empty() ? held("home item", gw, item_layer_h(role::homeItem) + 2, GpuKind::Painted, 2, true) : bad;
@@ -35431,8 +35432,8 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
         return &app.move_src_;
     if (layer_in(LayerBlock::Overlay, id) || id == kOvRows)
         return &app.over_src_;
-    if (layer_in(LayerBlock::Np, id) || id == kTailNpTicks || id == kTailNpStatus || id == kTailNpShade ||
-        id == kTailNpBdRest || id == kTailNpRest1)
+    if (layer_in(LayerBlock::Np, id) || layer_in(LayerBlock::NpLyr, id) || id == kTailNpTicks || id == kTailNpStatus ||
+        id == kTailNpShade || id == kTailNpBdRest || id == kTailNpRest1)
         return &app.np_rest_src_;
     if (layer_in(LayerBlock::Tail, id))
         return &app.toast_src_;

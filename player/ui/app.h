@@ -315,6 +315,7 @@ enum class LayerBlock : uint8_t {
     Word,
     ListStep,
     SheetRows,
+    NpLyr,
     Count
 };
 
@@ -324,7 +325,7 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {382, 42}, {180, 8},  {188, 3},  {347, 2},
                                                             {274, 11}, {285, 8},  {293, 4},  {349, 12},
                                                             {kReadPage0, kReadPages}, {364, 2}, {424, 6},
-                                                            {313, 20}, {333, 6},   {339, 1}};
+                                                            {313, 20}, {333, 6},   {339, 1},  {kNpLyr0, kNpLyrs}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -437,6 +438,7 @@ static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVa
                   layer_in(LayerBlock::Tail, kTailNpTicks) && layer_in(LayerBlock::Tail, kTailNpStatus) &&
                   layer_in(LayerBlock::Tail, kTailNpShade),
               "the Now Playing layers sit in the Np block, its time and status layers in the Tail block");
+static_assert(NowPlaying::kSheetHoldMs == kHoldCapMs, "a lyric line waits for its glyphs as long as any hold");
 static_assert(layer_ids(LayerBlock::QpPage).first == kQpPage0 &&
                   layer_ids(LayerBlock::QpPage).count == kQpPageIds,
               "the Quickplay page layers sit in the QpPage block");

@@ -281,6 +281,9 @@ public:
     void cover_ready(const std::string& id, const std::string& ref);
     int art_slots(uint16_t* layer, uint32_t* ver, int cap) const;
     static constexpr int kStages = 3;
+    static constexpr int64_t kSheetHoldMs = 500;
+    bool sheets_want(bool big, int lo, int hi, bool ahead, int64_t now);
+    bool sheet_rects(uint16_t id, const Rect*& out, int& n) const;
     void stage(int i, std::shared_ptr<const Image> g) { stage_[i] = std::move(g); }
     bool stage_layer(int i, uint16_t& layer, uint32_t& ver) const;
     void status_step(int64_t now, bool first = false);
@@ -1213,6 +1216,48 @@ private:
         int side = 0;
         bool cut = false;
     };
+    static constexpr int kSheets = 3, kSheetWraps = 4, kSheetCutRows = 4;
+    struct SheetRow {
+        GlyphRun run;
+        int x64 = 0, base = 0, x1 = 0;
+    };
+    struct SheetEntry {
+        int line = 0;
+        uint8_t kind = 0;
+        bool whole = true;
+        int row = 0, rows = 0, base = 0, y0 = 0, y1 = 0;
+    };
+    struct Sheet {
+        std::vector<SheetRow> rows;
+        std::vector<SheetEntry> entries;
+        std::vector<Rect> rects;
+        uint32_t ver = 0, text = 0;
+        int w = 0, h = 0, next = 0;
+        bool last = false;
+    };
+    struct SheetText {
+        uint32_t track = kNone, lyrics = kNone, rev = 0;
+        Dir dir = Dir::Ltr;
+        const SizeTable* size = nullptr;
+        std::string title, next;
+        bool operator==(const SheetText& o) const
+        {
+            return track == o.track && lyrics == o.lyrics && rev == o.rev && dir == o.dir && size == o.size &&
+                   title == o.title && next == o.next;
+        }
+    };
+    const Sheet* sheet_at(uint16_t id) const;
+    int sheet_of(int line, bool big, int* entry = nullptr) const;
+    bool timed() const;
+    void sheet_text();
+    bool sheet_add(Sheet& s, int line, uint8_t kind, const std::vector<GlyphRun>& runs, size_t n, fx pitch, fx mid,
+                   bool rtl);
+    bool sheet_ready(int line, bool big, int64_t now);
+    int sheet_slot(bool big, int lo, int hi) const;
+    bool sheet_build(bool big, int from, int lo, int hi, bool cut, int64_t now);
+    bool sheet_extent(uint16_t id, PaintedExt& e) const;
+    Painted sheet_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
+    bool row_ink(Canvas& c, const GlyphRun& r, int x64, int base, int a, Rect clip);
     void column_layout(int from, int to, fx p);
     static int form_pen(fx rest, fx top, fx y);
     static fx form_mid(fx pitch, bool big);
@@ -1375,7 +1420,7 @@ private:
     uint32_t wrap_track_ = kNone, wrap_shown_ = kNone;
     const SizeTable* wrap_size_ = nullptr;
     int wraps_ = 0;
-    std::string wrap_next_;
+    std::string wrap_next_, wrap_title_;
     uint32_t line_track_ = kNone;
     bool mark_ = false, mark_live_ = true;
     int64_t slide_at_ = -1;
@@ -1386,6 +1431,11 @@ private:
     std::vector<RowDraw> row_draws_;
     std::vector<Form> forms_;
     std::vector<PlainRow> plain_rows_;
+    Sheet sheets_[2][kSheets];
+    SheetText sheet_text_;
+    uint32_t sheet_ver_ = 0, sheet_gen_ = 1, lyrics_rev_ = 0;
+    uint8_t sheet_used_[2] = {};
+    int64_t sheet_ask_at_[2] = {-1, -1};
     fx col_bottom_ = 0;
     BtSend* send_ = nullptr;
     bool phone_track_ = false, switching_ = false, web_track_ = false, web_src_ = false;
@@ -1458,7 +1508,7 @@ private:
         int64_t tick = -1, plain_ns = 0, slide_at = -1, art_from = -1;
         int battery = -2, wifi = -1, volume = -1, heart = -1, line_shown = kNoLyrics, slide_from = kNoLyrics;
         int slide_d = 0, wraps = 0, art_a = 256;
-        std::string clock, wrap_next;
+        std::string clock, wrap_next, wrap_title;
         PlayState play = PlayState::None;
         const Image* art = nullptr;
         ThumbFade plain_fade;
@@ -1651,6 +1701,7 @@ struct NpSrc : FrameSources {
     NowPlaying* np = nullptr;
     bool layer(uint16_t id, LayerRef& r) const override { return np && np->np_layer(id, r); }
     bool retained(const Op& o, RetainedOps& out) const override { return np && np->np_retained(o, out); }
+    bool rects(uint16_t id, const Rect*& out, int& n) const override { return np && np->sheet_rects(id, out, n); }
     bool extent(uint16_t id, PaintedExt& e) const override { return np && np->np_extent(id, e); }
     bool extent_at(uint16_t id, uint32_t v, PaintedExt& e) const override { return np && np->np_extent_at(id, v, e); }
     bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override

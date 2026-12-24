@@ -1244,6 +1244,11 @@ bool EqPane::rest_busy(int64_t now, int64_t drawn_at) const
            (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)) || (press && !press_served(now));
 }
 
+bool EqPane::stage_fading(int64_t now) const
+{
+    return stage_at_ >= 0 && now - stage_at_ < ms_of(tok::motion_focusAlpha);
+}
+
 bool EqPane::press_served(int64_t now) const
 {
     if (editing_ || enter_held_)

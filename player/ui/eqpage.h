@@ -89,7 +89,6 @@ public:
         (void)now;
         return dirty_ || retry_ || eq_pane().content_dirty();
     }
-    bool list_lit(int64_t now) const { return eq_pane().press_live(now); }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;

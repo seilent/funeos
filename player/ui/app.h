@@ -430,9 +430,9 @@ inline constexpr bool kListPaged<P, std::void_t<decltype(std::declval<const P&>(
 template <class P, class = void> inline constexpr bool kListLive = false;
 template <class P>
 inline constexpr bool kListLive<P, std::void_t<decltype(std::declval<P&>().list_live(int64_t{}))>> = true;
-template <class P, class = void> inline constexpr bool kListLit = false;
+template <class P, class = void> inline constexpr bool kListLift = false;
 template <class P>
-inline constexpr bool kListLit<P, std::void_t<decltype(std::declval<const P&>().list_lit(int64_t{}))>> = true;
+inline constexpr bool kListLift<P, std::void_t<decltype(std::declval<P&>().set_lift(bool{}))>> = true;
 static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVar) &&
                   layer_in(LayerBlock::Tail, kTailNpTicks) && layer_in(LayerBlock::Tail, kTailNpStatus) &&
                   layer_in(LayerBlock::Tail, kTailNpShade),
@@ -6645,10 +6645,10 @@ private:
     };
     struct PressRow {
         Rect box, test, title, strip[3];
-        fx live = 0, at = 0, hi = 0, lo = 0, slive[3] = {}, sat[3] = {};
+        fx live = 0, at = 0, hi = 0, lo = 0, tl = 0, slive[3] = {}, sat[3] = {};
         int strips = 0, ta = 0;
         uint64_t what = 0;
-        bool up = false, hide = false, lit = false, tq = false;
+        bool up = false, hide = false, lit = false, tq = false, titled = false;
     };
     std::vector<Rect> press_holes_;
     PressPart press_part_[kPartsAll];
@@ -6773,7 +6773,7 @@ private:
     bool list_geom(PageId id, ListGeom& g);
     pos64 list_offset(PageId id);
     bool list_moving(PageId id);
-    bool list_busy(PageId id, int64_t now, bool lift = false);
+    bool list_busy(PageId id, int64_t now);
     bool list_draws(int64_t now);
     bool lift_kept() const { return lift_ops_ && lift_band_.empty() && page_version() != page_ver_; }
     bool lift_may(int64_t now, ListGeom& g);
@@ -6792,11 +6792,22 @@ private:
         Rect clip;
     };
     std::vector<ListStep> list_steps_;
-    int list_sfocus_ = -1;
+    struct RowHop {
+        int row = -1;
+        uint64_t seq = 0;
+    } row_hop_;
+    struct RowLate {
+        int row = -1, id = 0, n = 0;
+    } row_late_;
     uint64_t list_step_stamp_ = 0;
     Rect list_step_rect_;
     bool list_steps(PageId id, int64_t now, const ListGeom& g, bool build);
     bool list_scan(PageId id, int64_t now, const ListGeom& g, bool build);
+    template <class V>
+    bool row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestLook& look, bool build, bool* used);
+    void row_late(int row, int id);
+    bool list_steps_end(PageId id, int64_t now, const ListGeom& g, const bool* used);
+    int live_view(PageId id);
     bool lift_scan(PageId id, int64_t now, const ListGeom& g, bool frame);
     void list_step_ops(Frame& f, const ListGeom& g, uint16_t first, int cap, bool flat);
     int list_pure(PageId id, ListView& v, int row, Rect box, const RestLook& look, bool test);
@@ -6836,7 +6847,8 @@ private:
     int64_t list_check_at_ = -1;
     PageId list_check_id_ = PageId::Np;
     bool list_check_ = false;
-    bool list_run_ = false, list_wait_ = false, list_cpu_ = false, list_drag_on_ = false, list_owe_ = false;
+    bool list_run_ = false, list_ran_ = false, list_wait_ = false, list_cpu_ = false, list_drag_on_ = false,
+         list_owe_ = false;
     bool list_due_ = false, list_look_due_ = false, list_look_owe_ = false, list_still_ = false, rest_cuts_ = false;
     Rect rest_clip_, list_rows_;
     struct RestRowsAt {

@@ -147,6 +147,7 @@ public:
     }
     Rect row_rect(int i, int pad) const;
     int row_px(int i) const;
+    int lit_row(int64_t) const { return -1; }
     int row_count() const { return settings_rows(); }
     uint32_t gen() const { return 0; }
     uint64_t row_stamp(int i) const;
@@ -157,10 +158,6 @@ public:
         step_row_ = row;
         step_up_ = up;
         hide_whole_ = hide;
-    }
-    bool list_lit(int64_t now) const
-    {
-        return glow_.live(now) || back_glow_.live(now) || phone_glow_.live(now) || eq_.press_live(now);
     }
     bool content_due(int64_t now) const
     {

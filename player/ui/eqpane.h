@@ -129,15 +129,16 @@ public:
     {
         return press_dirty_ || glow_.moving(now) || back_glow_.moving(now) || lit_.on(lit_.row, now) != lit_drawn_;
     }
-    bool press_live(int64_t now) const { return glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now); }
     bool rest_busy(int64_t now, int64_t drawn_at) const;
     bool press_served(int64_t now) const;
+    bool stage_fading(int64_t now) const;
     void mark(int64_t now);
     int focus_row() const { return list_.focus_row(); }
     bool focus_moving(int64_t now) const { return list_.focus_moving(now); }
     int prev_row() const { return list_.prev_row(); }
     PressGlow& glow_at(int k) { return k ? back_glow_ : glow_; }
     bool lit_on(int row, int64_t now) const { return lit_.on(row, now); }
+    int lit_row(int64_t now) const { return lit_.on(lit_.row, now) ? lit_.row : -1; }
     fx row_alpha(int row, int64_t now, fx focused, fx other) const { return list_.row_alpha(row, now, focused, other); }
     Rect row_rect(int i, int pad) const { return list_.row_rect(i, pad); }
     int row_px(int i) const { return list_.row_px(i); }

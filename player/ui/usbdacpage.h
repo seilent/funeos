@@ -103,6 +103,7 @@ public:
     void set_rest_row(int row) { rest_row_ = row; }
     PressGlow& glow_at(int k) { return k ? back_glow_ : glow_; }
     bool lit_on(int row, int64_t now) const { return lit_.on(row, now); }
+    int lit_row(int64_t now) const { return lit_.on(lit_.row, now) ? lit_.row : -1; }
     fx row_alpha(int row, int64_t now, fx focused, fx other) const
     {
         return fx_lerp(other, focused, focus_mix(row, now));
@@ -124,10 +125,6 @@ public:
         step_up_ = up;
         step_lit_ = lit;
         hide_whole_ = hide;
-    }
-    bool list_lit(int64_t now) const
-    {
-        return glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now) || eq_.press_live(now);
     }
     bool content_due(int64_t now) const
     {

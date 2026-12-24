@@ -47,6 +47,7 @@ public:
     int prev_row() const { return list_.prev_row(); }
     PressGlow& glow_at(int k) { return k ? back_glow_ : glow_; }
     bool lit_on(int row, int64_t now) const { return lit_.on(row, now); }
+    int lit_row(int64_t now) const { return lit_.on(lit_.row, now) ? lit_.row : -1; }
     fx row_alpha(int row, int64_t now, fx focused, fx other) const { return list_.row_alpha(row, now, focused, other); }
     Rect row_rect(int i, int pad) const { return list_.row_rect(i, pad); }
     int row_px(int i) const { return list_.row_px(i); }
@@ -68,7 +69,6 @@ public:
         step_lit_ = lit;
         hide_whole_ = hide;
     }
-    bool list_lit(int64_t now) const { return glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now); }
     bool content_due(int64_t now) const
     {
         (void)now;

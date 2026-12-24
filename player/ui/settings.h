@@ -411,7 +411,6 @@ public:
                      back_glow_.live(now) || lit_.on(lit_.row, now);
         return scroll_.moving() || drag_ || motion_.active(now) || chrome_.moving(now) || (press && !press_served(now));
     }
-    bool list_lit(int64_t now) const { return glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now); }
     bool content_due(int64_t now) const
     {
         (void)now;

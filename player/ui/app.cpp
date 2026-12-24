@@ -25977,7 +25977,7 @@ void App::delete_tick(int64_t now)
         }
         for (size_t i = 0; i < it->ids.size(); i++)
             if (it->at[i] < b.errs.size() && b.errs[it->at[i]] == 0 && (it->is_album || !k))
-                del_fresh_.push_back(it->ids[i]);
+                del_fresh_.push_back({it->ids[i], it->paths[it->at[i]]});
             else
                 del_guard_.erase(it->ids[i]);
         it = del_batches_.erase(it);
@@ -31277,8 +31277,6 @@ void App::tick_at(int64_t now)
         if (rescan_paths_)
             rescan_paths_(deleted_);
         deleted_.clear();
-        if (!del_fresh_.empty())
-            del_ask_ = scan_req_ + 1;
         del_armed_.insert(del_armed_.end(), del_fresh_.begin(), del_fresh_.end());
         del_fresh_.clear();
         delete_exits_.insert(delete_exits_.end(), delete_owed_.begin(), delete_owed_.end());
@@ -52956,16 +52954,19 @@ void App::apply_library(int64_t now)
     rt_give();
     std::shared_ptr<const Snapshot> was = hub_.library();
     if (!del_armed_.empty()) {
-        std::unordered_set<uint64_t> held;
-        if (scan_done_ < del_ask_ && pending_)
-            for (uint32_t i = 0; i < pending_->tracks(); i++)
+        std::unordered_set<uint64_t> armed, held;
+        for (const auto& d : del_armed_)
+            armed.insert(d.first);
+        for (uint32_t i = 0; pending_ && i < pending_->tracks(); i++)
+            if (armed.count(pending_->track(i).id))
                 held.insert(pending_->track(i).id);
-        std::vector<uint64_t> keep;
-        for (uint64_t id : del_armed_)
-            if (held.count(id))
-                keep.push_back(id);
+        std::vector<std::pair<uint64_t, std::string>> keep;
+        struct stat st;
+        for (auto& d : del_armed_)
+            if (held.count(d.first) && lstat(d.second.c_str(), &st) != 0 && errno == ENOENT)
+                keep.push_back(std::move(d));
             else
-                del_guard_.erase(id);
+                del_guard_.erase(d.first);
         del_armed_ = std::move(keep);
     }
     albcol_remap();

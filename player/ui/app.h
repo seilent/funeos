@@ -7354,8 +7354,7 @@ private:
     };
     std::vector<DelBatch> del_batches_;
     std::set<uint64_t> del_guard_;
-    std::vector<uint64_t> del_fresh_, del_armed_;
-    uint32_t del_ask_ = 0;
+    std::vector<std::pair<uint64_t, std::string>> del_fresh_, del_armed_;
     M3uMoves web_gap_;
     std::vector<LinkDel> link_dels_;
     std::vector<LinkPlay> link_plays_;

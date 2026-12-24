@@ -55,6 +55,7 @@ constexpr size_t kEbrMax = 64;
 constexpr int kTries = 2;
 const char* const kWriteOrder[] = {"tee1", "tee2", "bootimg", "android"};
 const char* const kTwice[] = {"bootimg", "tee1", "tee2"};
+const char* const kRecovery[] = {"recovery"};
 const char* const kA30Capacity = "/sys/class/power_supply/battery/capacity";
 const char* const kA30EmmcCid = "/sys/block/mmcblk0/device/cid";
 const char* const kSetFiles[] = {"android.windows", "backup.sha256", "before.sha256"};
@@ -710,14 +711,18 @@ bool file_part(const std::string& path, uint64_t at, uint64_t n, const std::stri
     return ok && hex(h, sizeof h) == sha;
 }
 
-std::string set_check(const std::string& dir, const std::string& list, const ModelSet& s, A30Stage& st, Log& log)
+std::string set_check(const std::string& dir, const std::string& list, const ModelSet& s, A30Stage& st, Log& log,
+                      bool recovery = false)
 {
     std::string text, sha, rows;
     uint64_t n = 0;
     st.saved.clear();
     if (is_link(dir) || !read_file(path_join(dir, list), text))
         return "the " + list + " in that folder did not read";
-    for (const std::string& p : s.stock) {
+    std::vector<std::string> parts = s.stock;
+    if (recovery)
+        parts.push_back(kRecovery[0]);
+    for (const std::string& p : parts) {
         if (!list_row(text, p + ".img", sha, n) || n != s.row(p)->size)
             return "the " + list + " in that folder has no complete entry for " + p + ".img";
         if (sha256_file(path_join(dir, p + ".img")) != sha)
@@ -882,7 +887,7 @@ std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, c
                 held.push_back(&set.heads[i]);
     row = nullptr;
     older = false;
-    std::string bad = set_check(st.dir, "backup.sha256", set, st, log);
+    std::string bad = set_check(st.dir, "backup.sha256", set, st, log, true);
     if (!bad.empty())
         return bad;
     Sums seen;
@@ -2450,6 +2455,9 @@ std::string Flow::a30_kept(const std::vector<std::pair<std::string, std::string>
         }
         for (const std::string& p : set.stock)
             same = same && sha256_file(path_join(path_join(folder_, sub), p + ".img")) == sum_of(sums, p);
+        uint64_t n = 0;
+        const std::string rec = std::string(kRecovery[0]) + ".img";
+        same = same && list_row(list, rec, word, n) && sha256_file(path_join(path_join(folder_, sub), rec)) == word;
         if (same)
             return sub;
     }
@@ -3313,6 +3321,9 @@ Flow::Step Flow::a30_restore(Mtk& m)
         return told(Outcome::Stopped, "newer", fill(kA30RestoreChanged, {st.dir}), state_name());
     }
     std::vector<std::string> todo = pick.todo;
+    Sums third;
+    if (!pass(kRecovery, std::size(kRecovery), third))
+        return w;
     if (io_.ui.cancelled())
         return cancelled();
     if (older && !j_.has("older_note")) {
@@ -3323,11 +3334,16 @@ Flow::Step Flow::a30_restore(Mtk& m)
     bool fresh = true;
     for (const auto& l : j_.lines())
         fresh = fresh && !((l.first == "write" || l.first == "rollback") && l.second.size() > 3 &&
-                           l.second.compare(l.second.size() - 3, 3, " ok") == 0);
+                           l.second.compare(l.second.size() - 3, 3, " ok") == 0 && head_word(l.second) != kRecovery[0]);
     if (!keep)
         todo.insert(fresh ? todo.begin() : todo.end(), kContents);
     if (!keep && fresh)
         io_.log.line("a30 no write of this player is confirmed on record, so contents goes first");
+    const std::string rec = kRecovery[0];
+    if (sum_of(third, rec + " " + std::to_string(set.row(rec)->size)) != sum_of(st.saved, rec)) {
+        io_.log.line("a30 restore: recovery differs from the set and goes first");
+        todo.insert(todo.begin(), rec);
+    }
     if (!a30_misc_clear(m, w))
         return w;
     st.words = row ? kA30Restoring : kA30WritingBack;

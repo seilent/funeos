@@ -37,7 +37,7 @@ constexpr uint8_t kCmdTargetConfig = 0xd8, kCmdFinish = 0xd9, kCmdSwitchPart = 0
 constexpr uint8_t kCmdUsbCheck = 0x72, kCmdHwSwVer = 0xfc, kCmdHwCode = 0xfd, kCmdBlVer = 0xfe, kCmdVersion = 0xff;
 constexpr uint8_t kCmdMeId = 0xe1;
 constexpr uint8_t kRspAck = 0x5a, kRspSync = 0xc0, kRspCont = 0x69;
-const char* const kWriteNames[] = {"android", "bootimg", "tee1", "tee2", "contents", "misc"};
+const char* const kWriteNames[] = {"android", "bootimg", "tee1", "tee2", "recovery", "contents", "misc"};
 
 void put_be16(uint8_t* p, uint16_t v)
 {

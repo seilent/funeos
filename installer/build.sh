@@ -480,9 +480,9 @@ linux_build() {
     needed=$(readelf -d "$bin" 2> /dev/null | grep -c NEEDED || true)
     echo "installer: linux $bin $size bytes, $needed NEEDED, $(file -b "$bin")"
     ((needed == 0)) || { echo "installer: $bin has NEEDED entries" >&2; return 1; }
-    ((size < 4296 * 1024)) || {
-        echo "installer: $bin is $size bytes, want under 4296 KiB (4377528 bytes with the dx160 recovery writer," \
-            "21576 of margin)" >&2
+    ((size < 4304 * 1024)) || {
+        echo "installer: $bin is $size bytes, want under 4304 KiB (4402104 bytes with the a345 recovery restore," \
+            "5192 of margin)" >&2
         return 1
     }
     trust_check "$bin"

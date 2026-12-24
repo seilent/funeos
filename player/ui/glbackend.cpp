@@ -1144,7 +1144,7 @@ bool GlBackend::id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, 
     return true;
 }
 
-int GlBackend::id_ask(uint16_t layer, const FrameSources& src)
+int GlBackend::id_ask(uint16_t layer, const FrameSources& src, bool frame)
 {
     PaintedExt e;
     LayerRef r;
@@ -1156,12 +1156,12 @@ int GlBackend::id_ask(uint16_t layer, const FrameSources& src)
         const MipView* mv = mip_level(r);
         GlPanTex t = gl_pan_geom(mv ? *mv : mip_view(r.s, r.mask, r.s.rect(), tok::key_layer));
         k = id_make(layer, kind, t.w, t.h, r.bind == LayerBind::Live ? 2 : 1, mv && layer == kLayerPanRing,
-                    r.pieces);
+                    r.pieces, false, frame);
     } else {
         const PaintRec& was = paint_[(size_t)id_key(layer)];
         bool fresh = !was.known || was.e.version != e.version;
         k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2, e.r.y1 - e.r.y0 + 2, e.bind == PaintedBind::Twin ? 2 : 0,
-                    e.fmt == PaintedFmt::Cover, e.pieces, e.tight && fresh);
+                    e.fmt == PaintedFmt::Cover, e.pieces, e.tight && fresh, frame);
         int keys[kGlPieces], n = e.pieces ? piece_keys(layer, keys) : 0;
         for (int i = 0; i < n; i++)
             table_.part_copy(keys[i], e.part_copy);
@@ -1169,7 +1169,22 @@ int GlBackend::id_ask(uint16_t layer, const FrameSources& src)
     return k ? k : -1;
 }
 
-int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces, bool tight)
+template <class Fn> bool GlBackend::rows_free(Fn&& of)
+{
+    auto ours = [&](int k) { return std::find(cur_.begin(), cur_.end(), k) != cur_.end(); };
+    auto drop = [&](uint16_t k) { return k >= kGpuIdKey0 && of(k) && !ours(k); };
+    for (int k = kGpuIdKey0; k <= kGpuKeys; k++)
+        row_wait_ = row_wait_ || drop((uint16_t)k);
+    if (!row_wait_ || !p_->ready())
+        return false;
+    size_t n = posted_.size() + pins_.size();
+    posted_.erase(std::remove_if(posted_.begin(), posted_.end(), drop), posted_.end());
+    pins_.erase(std::remove_if(pins_.begin(), pins_.end(), drop), pins_.end());
+    return posted_.size() + pins_.size() < n;
+}
+
+int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces, bool tight,
+                       bool frame)
 {
     auto fits = [&](int k) {
         GpuSlotSize s = shape(k);
@@ -1208,7 +1223,7 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
         for (int k = kGpuIdKey0; k <= kGpuKeys && !pieces && !one; k++)
             one = fits(k);
         if (!one) {
-            int pk = piece_make(layer, kind, w);
+            int pk = piece_make(layer, kind, w, frame);
             bool wide = false;
             for (int k = kGpuIdKey0; k <= kGpuKeys && !wide; k++)
                 wide = gpu_key_def(k).kind == kind && gpu_key_def(k).piece && shape(k).w >= w;
@@ -1230,24 +1245,38 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
     int best = 0;
     int64_t best_area = 0;
     bool best_vacant = false;
-    for (int k = kGpuIdKey0; k <= kGpuKeys; k++) {
-        uint16_t was = id_layers_[(size_t)(k - kGpuIdKey0)];
-        bool vacant = !was;
-        if (k == have || !fits(k) || (!vacant && in_sets(was)) || ((!vacant || table_.bound(k)) && !spare(k)))
-            continue;
-        int64_t area = (int64_t)shape(k).w * shape(k).h;
-        bool older = best && (int32_t)(recs_[(size_t)k].used - recs_[(size_t)best].used) < 0;
-        bool first = vacant != best_vacant ? vacant : older;
-        if (!best || area < best_area || (area == best_area && first)) {
-            best = k;
-            best_area = area;
-            best_vacant = vacant;
+    auto pick = [&](bool take) {
+        for (int k = kGpuIdKey0; k <= kGpuKeys; k++) {
+            uint16_t was = id_layers_[(size_t)(k - kGpuIdKey0)];
+            bool vacant = !was;
+            if (k == have || !fits(k) || (!vacant && !take && in_sets(was)) ||
+                ((!vacant || table_.bound(k)) && !spare(k)))
+                continue;
+            int64_t area = (int64_t)shape(k).w * shape(k).h;
+            bool older = best && (int32_t)(recs_[(size_t)k].used - recs_[(size_t)best].used) < 0;
+            bool first = vacant != best_vacant ? vacant : older;
+            if (!best || area < best_area || (area == best_area && first)) {
+                best = k;
+                best_area = area;
+                best_vacant = vacant;
+            }
         }
+    };
+    pick(false);
+    if (!best && frame && !kept) {
+        pick(true);
+        if (best)
+            log_info("funeos: gl rows short: layer %u takes key %d of warm layer %u\n", (unsigned)layer, best,
+                     (unsigned)id_layers_[(size_t)(best - kGpuIdKey0)]);
     }
     if (kept && (!best || best_area >= (int64_t)shape(have).w * shape(have).h))
         return have;
     if (kept)
         id_layers_[(size_t)(have - kGpuIdKey0)] = 0;
+    if (!best && frame && rows_free([&](int k) { return k != have && fits(k); })) {
+        log_info("funeos: gl rows short: layer %u lets the rows of the frame before go\n", (unsigned)layer);
+        return id_make(layer, kind, w, h, bufs, cover, pieces, tight, true);
+    }
     if (!best) {
         bool any = false;
         for (int k = kGpuIdKey0; k <= kGpuKeys && !any; k++)
@@ -1340,7 +1369,7 @@ void GlBackend::copy_stale(uint16_t layer, Rect drawn, int least)
     }
 }
 
-int GlBackend::piece_make(uint16_t layer, GpuKind kind, int w)
+int GlBackend::piece_make(uint16_t layer, GpuKind kind, int w, bool frame)
 {
     uint32_t done = p_ ? p_->gpu_done_seq() : 0;
     int keys[kGlPieces], n = 0, cls = -1, need = 0, got = 0;
@@ -1365,13 +1394,31 @@ int GlBackend::piece_make(uint16_t layer, GpuKind kind, int w)
     n = got = piece_keys(layer, keys);
     if (n == need)
         return keys[0];
+    bool take = false;
     auto spare = [&](int k) {
         uint16_t was = id_layers_[(size_t)(k - kGpuIdKey0)];
-        return gpu_key_def(k).piece && gpu_key_def(k).cls == cls && was != layer && !(was && in_sets(was)) &&
+        return gpu_key_def(k).piece && gpu_key_def(k).cls == cls && was != layer &&
+               !(was && !take && in_sets(was)) &&
                !keep(k) && !(table_.bound(k) && table_.sampled(k, done));
     };
-    for (int k = kGpuIdKey0; k <= kGpuKeys && got < need; k++)
-        got += spare(k);
+    auto count = [&] {
+        got = n;
+        for (int k = kGpuIdKey0; k <= kGpuKeys && got < need; k++)
+            got += spare(k);
+        return got >= need;
+    };
+    auto theirs = [&](int k) {
+        return gpu_key_def(k).piece && gpu_key_def(k).cls == cls && id_layers_[(size_t)(k - kGpuIdKey0)] != layer;
+    };
+    if (!count() && frame) {
+        take = true;
+        bool warm = count();
+        if (!warm && rows_free(theirs))
+            count();
+        if (got >= need)
+            log_info("funeos: gl rows short: layer %u takes the pieces of %s\n", (unsigned)layer,
+                     warm ? "a warm layer" : "the frame before");
+    }
     if (got < need)
         return 0;
     for (int k = kGpuIdKey0; k <= kGpuKeys && n < need; k++) {
@@ -4391,18 +4438,22 @@ int GlBackend::chain_key(const Op& o) const
 void GlBackend::collect(const Frame& f, const FrameSources& src)
 {
     cur_.clear();
-    no_key_ = false;
+    no_key_ = rows_wait_ = false;
     if (!open_)
         return;
     shrink();
     if (evict_)
         frame_++;
     auto add = [&](const Op& o) {
+        row_wait_ = false;
         int k = chain_key(o), keys[kGlPieces], n = 0;
         bool by_id = (o.kind == OpKind::Quad || o.kind == OpKind::Strip) && (!k || k >= kGpuIdKey0);
         if (by_id) {
-            int a = id_ask(o.layer, src);
-            no_key_ = no_key_ || a < 0;
+            int a = id_ask(o.layer, src, true);
+            no_key_ = no_key_ || (a < 0 && !row_wait_);
+            if (a < 0 && row_wait_ && !rows_wait_)
+                log_info("funeos: gl rows short: layer %u waits for the frame before\n", (unsigned)o.layer);
+            rows_wait_ = rows_wait_ || (a < 0 && row_wait_);
             if (a)
                 k = std::max(a, 0);
             const GpuKeyDef& def = gpu_key_def(k);
@@ -4707,6 +4758,10 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     }
     if (pool_fail_ || no_key_)
         return Try::Pool;
+    if (rows_wait_) {
+        busy_now_ = true;
+        return Try::Hold;
+    }
     switch (lw) {
     case GlLowered::Ok:
         return stale.any() ? Try::Stale : Try::Ok;

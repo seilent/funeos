@@ -1141,10 +1141,12 @@ private:
     void collect(const Frame& f, const FrameSources& src);
     int id_key(uint16_t layer) const;
     bool id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, LayerRef& r, GpuKind& kind) const;
-    int id_ask(uint16_t layer, const FrameSources& src);
-    int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces, bool tight = false);
+    int id_ask(uint16_t layer, const FrameSources& src, bool frame = false);
+    template <class Fn> bool rows_free(Fn&& of);
+    int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces, bool tight = false,
+                bool frame = false);
     int piece_keys(uint16_t layer, int* keys) const;
-    int piece_make(uint16_t layer, GpuKind kind, int w);
+    int piece_make(uint16_t layer, GpuKind kind, int w, bool frame);
     bool piece_ext(int key, const PaintedExt& e, Rect view, const LayerRef* bands = nullptr);
     bool band_whole(int key, int b, Rect reach, int hp, uint32_t version) const;
     bool pieces_whole(const int* keys, int n, uint32_t version, Rect rows = {}, const LayerRef* bands = nullptr) const;
@@ -1293,6 +1295,7 @@ private:
     uint32_t edge_since_ = 0, run_from_ = 0;
     uint64_t warm_aside_ = 0;
     bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false, busy_now_ = false;
+    bool rows_wait_ = false, row_wait_ = false;
     bool snap_only_ = false, snap_missed_ = false, snap_bar_ = false;
     bool parts_said_ = false;
     mutable bool fmt_said_ = false, stand_used_ = false, stand_on_ = false, stand_said_ = false;

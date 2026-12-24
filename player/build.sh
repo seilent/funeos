@@ -959,7 +959,7 @@ audio() {
     [[ $board == pb ]] && aobjs+=("$a/fa/namedsink.o" "$a/fa/hostvolume.o")
     [[ $board == dx160 ]] && aobjs+=("$a/fa/sysmixer.o")
     [[ $board == pb && $target == "$arch" ]] && aobjs+=("$a/fa/alsalib.o")
-    [[ $target == "$arch" && $board != pb ]] && aobjs+=("$a/fa/alsa.o" "$a/fa/alsamixer.o")
+    [[ $target == "$arch" && $board != pb ]] && aobjs+=("$a/fa/alsa.o" "$a/fa/alsamixer.o" "$a/fa/uaccap.o")
     [[ $target == "$arch" && $board == m500 ]] && aobjs+=("$a/fa/agmsink.o" "${ar_link[@]}")
     local more=("$a/@find:fdk,mad,alac,ogg,tremor,opus,opusfile,demac,wavpack")
     ((lsmode)) || mapfile -t more < <(find "$a/fdk" "$a/mad" "$a/alac" "$a/ogg" "$a/tremor" "$a/opus" "$a/opusfile" "$a/demac" \
@@ -967,7 +967,7 @@ audio() {
     aobjs+=("${more[@]}")
     if [[ $board == pb ]]; then
         for s in "${aobjs[@]}"; do
-            [[ $s != */tinyalsa/* && $s != */fa/alsa.o && $s != */fa/alsamixer.o ]] ||
+            [[ $s != */tinyalsa/* && $s != */fa/alsa.o && $s != */fa/alsamixer.o && $s != */fa/uaccap.o ]] ||
                 { echo "build.sh: $s in a pb link" >&2; exit 1; }
         done
     fi

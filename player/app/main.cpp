@@ -159,6 +159,7 @@
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
 #include "../audio/src/agmsink.h"
 #include "../audio/src/alsa.h"
+#include "../audio/src/uaccap.h"
 #endif
 #if defined(FD_ALSA) && defined(FD_BOARD_PB)
 #include "../audio/src/alsalib.h"
@@ -17425,7 +17426,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         watch(art.event_fd());
     }
 
+    std::string uac_root = FD_DEV_ENV("FUNEOS_SYS_ROOT", "");
+    std::unique_ptr<UacDev> uac_dev;
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
+    if constexpr (board::kUacKind == board::UacKind::Uac2)
+        uac_dev = std::make_unique<fa::GadgetUacDev>(uac_root);
     std::unique_ptr<fa::Sink> sink;
     std::unique_ptr<fa::AlsaSink> coax;
     std::unique_ptr<fa::RouteSink> wired;
@@ -17823,9 +17828,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     bool bt_up = false, bt_off = false, bt_scan = false, wifi_join = false;
     const char* wifi_end = "wifi down";
     BtLink bt_link(bt.get(), engine.get(), &player, route.get(), &bt_pipe, &in);
-    std::string uac_path = FD_DEV_ENV("FUNEOS_SYS_ROOT", "") + "/dev/uac_sa";
-    RealUacDev uac_dev(uac_path);
-    UacRelay relay(uac_dev);
+    if (!uac_dev)
+        uac_dev = std::make_unique<RealUacDev>(uac_root + "/dev/uac_sa");
+    UacRelay relay(*uac_dev);
     UacLink uac(relay, engine.get(), &player);
     bool relay_watched = false;
     int64_t relay_log = 0;
@@ -20168,7 +20173,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             prof::src_end(ps);
         }
         if (sys && engine) {
-            uac.tick(sys->usb_audio() && access(uac_path.c_str(), F_OK) == 0, sys->usb_configured(), nms);
+            uac.tick(sys->usb_audio() && uac_dev->exists(), sys->usb_configured(), nms);
             if (!relay_watched && relay.event_fd() >= 0) {
                 watch(relay.event_fd());
                 relay_watched = true;

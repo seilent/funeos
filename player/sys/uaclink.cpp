@@ -10,6 +10,12 @@
 
 namespace fd {
 
+namespace {
+
+constexpr int kPrebufferMs = 100, kBandMs = 30;
+
+}
+
 void UacLink::clamp(int64_t now)
 {
     if (player_ && player_->volume() > kUsbFirstVolume)
@@ -28,6 +34,7 @@ void UacLink::tick(bool audio, bool configured, int64_t now)
     was_conf_ = configured;
     relay_.set_host(configured);
     if (audio && eng_ && !relay_.running()) {
+        relay_.set_ring([e = eng_] { return e->live_queued(); }, kPrebufferMs + kBandMs);
         if (relay_.start())
             log_event("funeos: usb audio relay on\n");
     } else if (!audio && relay_.running()) {
@@ -71,7 +78,7 @@ void UacLink::on_event(int64_t now)
             player_->yield_to_live();
             player_->line_live();
         }
-        token_ = eng_->live(u.fd, fa::PcmFormat{u.rate, 2, 4, 32, 0}, fa::LiveParams{100, 30, true, 60});
+        token_ = eng_->live(u.fd, fa::PcmFormat{u.rate, 2, 4, 32, 0}, fa::LiveParams{kPrebufferMs, kBandMs, true, 60});
         live_ = true;
         rate_ = u.rate;
         log_event("funeos: usb audio live %u Hz\n", u.rate);

@@ -414,6 +414,7 @@ build() {
         local tinc="-I$gen/inc -I$tinyalsa/include -I$tinyalsa/src"
         list+=("$cc|$gen/pcm.c|$obj/tinyalsa/pcm.o|-std=gnu23 -w $tinc")
         list+=("$cxx|$here/src/alsamixer.cpp|$obj/fa/alsamixer.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
+        list+=("$cxx|$here/src/uaccap.cpp|$obj/fa/uaccap.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
 
         if ((dev)); then
             for s in pcm_hw mixer mixer_hw limits snd_card_plugin; do

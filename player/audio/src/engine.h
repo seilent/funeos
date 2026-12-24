@@ -638,6 +638,11 @@ public:
     int32_t live_drift() const { return live_drift_.load(); }
     uint32_t live_fill() const { return live_fill_.load(); }
     uint32_t live_target() const { return live_target_.load(); }
+    uint32_t live_queued() const
+    {
+        uint32_t n = live_frames();
+        return int32_t(n) < 0 ? 0 : n;
+    }
     uint32_t live_cap_frames() const { return live_cap_frames_.load(); }
     uint32_t live_delay() const { return live_delay_.load(); }
     uint32_t live_delay(uint32_t token) const

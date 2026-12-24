@@ -12,6 +12,7 @@
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "../core/log.h"
@@ -35,7 +36,108 @@ int64_t mono_ms()
 
 size_t chunk_bytes(int rate) { return (size_t(rate) * 8 / 100 + 7) & ~size_t(7); }
 
+class HostSteer {
+public:
+    HostSteer(UacDev& dev, const std::function<uint32_t()>& ring, int target_ms, int pipe_fd, int rate)
+        : dev_(dev), ring_(ring), fd_(pipe_fd), rate_(rate), over0_(dev.overruns())
+    {
+        int lo = 0, hi = 0, pipe = fcntl(pipe_fd, F_GETPIPE_SZ);
+        on_ = ring_ && pipe > 0 && dev.pitch_range(lo, hi);
+        if (!on_)
+            return;
+        lo_ = std::max(lo, kPitchUnity - kPitchSpan);
+        hi_ = std::min(hi, kPitchUnity + kPitchSpan);
+        set_us_ = int64_t(target_ms) * 1000 + us(pipe / kFrame / 2);
+        edge_us_ = int64_t(target_ms) * 1000 + us(pipe / kFrame + dev.capacity());
+    }
+
+    uint32_t overruns() const { return dev_.overruns() - over0_; }
+
+    void check_overrun()
+    {
+        if (over_said_ || !overruns())
+            return;
+        over_said_ = true;
+        log_event("funeos: usb audio capture overrun, queue %.1f ms, set %.1f ms, pitch %d\n", ms(last_us_), ms(set_us_),
+                  pitch_);
+    }
+
+    void sample(uint64_t passed)
+    {
+        if (!on_)
+            return;
+        int held = dev_.queued(), bytes = 0;
+        if (held < 0 || ioctl(fd_, FIONREAD, &bytes) != 0)
+            return;
+        int64_t ahead = bytes / kFrame + int64_t(ring_()), q = held + ahead, now = mono_ms();
+        last_us_ = us(q);
+        if (!playing_) {
+            if (int64_t(passed) - ahead <= rate_ / 5)
+                return;
+            playing_ = true;
+            next_ = now + 1000;
+        }
+        sum_ += q;
+        n_++;
+        if (now < next_)
+            return;
+        next_ = now + 1000;
+        int64_t mean = us(sum_ / n_);
+        sum_ = 0;
+        n_ = 0;
+        update(mean);
+        if (++ticks_ % 10 == 0)
+            log_info("funeos: usb audio queue %.1f ms, set %.1f ms, off %.1f ms, room %.1f ms, pitch %d, %llu frames, "
+                     "%d Hz, %u overruns\n",
+                     ms(mean), ms(set_us_), ms(mean - set_us_), ms(edge_us_ - mean), pitch_,
+                     static_cast<unsigned long long>(passed), rate_, overruns());
+    }
+
+private:
+    static constexpr int kFrame = 8, kPitchUnity = 1000000, kPitchSpan = 1000, kPitchPerMs = 50, kStuckSecs = 10;
+
+    int64_t us(int64_t frames) const { return frames * 1000000 / rate_; }
+    static double ms(int64_t v) { return double(v) / 1000; }
+
+    void update(int64_t mean)
+    {
+        int want = int(std::clamp<int64_t>(kPitchUnity - kPitchPerMs * (mean - set_us_) / 1000, lo_, hi_));
+        if (dev_.steer(want)) {
+            pitch_ = want;
+        } else if (!steer_said_) {
+            steer_said_ = true;
+            log_event("funeos: usb audio pitch %d not taken: %s\n", want, strerror(errno));
+        }
+        int side = pitch_ == lo_ ? -1 : pitch_ == hi_ ? 1 : 0;
+        if (!side || side != side_) {
+            side_ = side;
+            stuck_ = 0;
+            stuck_us_ = mean;
+            return;
+        }
+        if (++stuck_ < kStuckSecs)
+            return;
+        if (!stuck_said_ && (side < 0 ? mean >= stuck_us_ : mean <= stuck_us_)) {
+            stuck_said_ = true;
+            log_event("funeos: usb audio queue moves against the pitch at its bound, pitch %d, queue %.1f ms, "
+                      "set %.1f ms\n",
+                      pitch_, ms(mean), ms(set_us_));
+        }
+        stuck_ = 0;
+        stuck_us_ = mean;
+    }
+
+    UacDev& dev_;
+    const std::function<uint32_t()>& ring_;
+    int fd_, rate_, lo_ = kPitchUnity, hi_ = kPitchUnity, pitch_ = kPitchUnity, side_ = 0, stuck_ = 0;
+    uint32_t over0_, ticks_ = 0;
+    int64_t set_us_ = 0, edge_us_ = 0, last_us_ = 0, next_ = 0, sum_ = 0, n_ = 0, stuck_us_ = 0;
+    bool on_ = false, playing_ = false, over_said_ = false, steer_said_ = false, stuck_said_ = false;
+};
+
 }
+
+bool RealUacDev::exists() const { return access(path_.c_str(), F_OK) == 0; }
 
 bool RealUacDev::open()
 {
@@ -129,10 +231,18 @@ void UacRelay::stop()
     ev_.clear();
 }
 
-bool UacRelay::nap(int ms)
+void UacRelay::set_ring(std::function<uint32_t()> ring, int target_ms)
 {
-    pollfd p{wake_, POLLIN, 0};
-    poll(&p, 1, ms);
+    if (th_.joinable())
+        return;
+    ring_ = std::move(ring);
+    target_ms_ = target_ms;
+}
+
+bool UacRelay::nap(int ms, int fd)
+{
+    pollfd p[2] = {{wake_, POLLIN, 0}, {fd, POLLIN, 0}};
+    poll(p, 2, ms);
     return !quit_;
 }
 
@@ -222,7 +332,7 @@ void UacRelay::run()
             int64_t now = mono_ms();
             if (idle_since < 0)
                 idle_since = now;
-            nap(!host_.load() ? 200 : now - idle_since >= 1000 ? 100 : 10);
+            nap(!host_.load() ? 200 : now - idle_since >= 1000 ? 100 : 10, dev_.wait_fd());
             continue;
         }
         idle_since = -1;
@@ -244,8 +354,11 @@ void UacRelay::run()
         post({UacEvent::Start, p[0], uint32_t(in.rate), in.bits});
         bool dop_rate = in.rate == 176400 || in.rate == 352800, gone = false;
         int64_t zero_since = -1;
+        uint64_t heard = 0;
+        HostSteer steer(dev_, ring_, target_ms_, p[1], in.rate);
         while (!quit_) {
             ssize_t n = dev_.read(buf.data(), chunk);
+            steer.check_overrun();
             if (n == 0) {
                 int64_t now = mono_ms();
                 if (zero_since < 0)
@@ -261,6 +374,7 @@ void UacRelay::run()
                 break;
             zero_since = -1;
             size_t frames = size_t(n) / 8;
+            heard += frames;
             bool dop = dop_rate && (frames < 32 ? dop_now_.load() : uac_dop(buf.data(), frames));
             dop_now_ = dop;
             if (dop) {
@@ -274,12 +388,16 @@ void UacRelay::run()
                 break;
             }
             frames_ += uint32_t(frames);
+            steer.sample(heard);
         }
         ::close(p[1]);
         dop_now_ = false;
         post({UacEvent::End, -1, uint32_t(in.rate), in.bits});
-        log_event("funeos: usb audio stream end%s\n",
-                 gone ? ", taken over, waiting for the host to restart" : "");
+        char lost[32] = "";
+        if (uint32_t o = steer.overruns())
+            snprintf(lost, sizeof lost, ", %u overruns", o);
+        log_event("funeos: usb audio stream end, %llu frames%s%s\n", static_cast<unsigned long long>(heard), lost,
+                  gone ? ", taken over, waiting for the host to restart" : "");
         if (gone)
             discard(buf, chunk);
     }

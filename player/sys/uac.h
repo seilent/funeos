@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <sys/types.h>
@@ -18,17 +19,25 @@ struct UacInfo {
 class UacDev {
 public:
     virtual ~UacDev() {}
+    virtual bool exists() const = 0;
     virtual bool open() = 0;
     virtual void close() = 0;
     virtual int prepare(int& ready) = 0;
     virtual int info(UacInfo& out) = 0;
     virtual ssize_t read(void* buf, size_t n) = 0;
+    virtual int queued() { return 0; }
+    virtual int capacity() const { return 0; }
+    virtual uint32_t overruns() const { return 0; }
+    virtual bool pitch_range(int&, int&) const { return false; }
+    virtual bool steer(int) { return false; }
+    virtual int wait_fd() const { return -1; }
 };
 
 class RealUacDev : public UacDev {
 public:
     explicit RealUacDev(const std::string& path) : path_(path) {}
     ~RealUacDev() override { close(); }
+    bool exists() const override;
     bool open() override;
     void close() override;
     int prepare(int& ready) override;
@@ -54,6 +63,7 @@ class UacRelay {
 public:
     explicit UacRelay(UacDev& dev) : dev_(dev) {}
     ~UacRelay();
+    void set_ring(std::function<uint32_t()> ring, int target_ms);
     bool start();
     void stop();
     bool running() const { return th_.joinable(); }
@@ -69,10 +79,12 @@ private:
     void run();
     void post(const UacEvent& e);
     int pass(int fd, const uint8_t* buf, size_t n);
-    bool nap(int ms);
+    bool nap(int ms, int fd = -1);
     void discard(std::vector<int32_t>& buf, size_t chunk);
 
     UacDev& dev_;
+    std::function<uint32_t()> ring_;
+    int target_ms_ = 0;
     std::thread th_;
     std::atomic<bool> quit_{false}, host_{true}, dop_now_{false};
     std::mutex mu_;

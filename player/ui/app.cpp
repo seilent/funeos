@@ -4612,7 +4612,8 @@ void App::gpu_ahead(Presenter& p)
     if (phase_ == Phase::Np) {
         uint64_t sent = backend_.stats().upload;
         int64_t rest = ahead_left(sent);
-        if (rest > 0 && (over_ == Over::None || np_pose_) && (np_.by_ops() || np_exit_pend())) {
+        if (rest > 0 && (over_ == Over::None || (np_pose_ && page_whole(page_ver_))) &&
+            (np_.by_ops() || np_exit_pend())) {
             int64_t painted = backend_.painted(), pn = 0, cn = 0;
             backend_.take_scratch_ns(pn, cn);
             ahead_np_++;
@@ -9663,6 +9664,8 @@ void App::page_np(int64_t now)
         page_np_at_ = -1;
         return;
     }
+    if (backend_.gpu_on())
+        np_.hold_backdrop(now);
     np_.slide_step(now);
     NowPlaying::PageKey k = np_.page_key(now);
     if (!(k == page_np_)) {
@@ -38370,7 +38373,8 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
     if (np_leave_serial_ != move_serial()) {
         np_leave_serial_ = move_serial();
         np_leave_twin_ =
-            !np && mv_.from == PageId::Np && mv_.leave_drawn && !mv_.leave && !mv_.leave_owed && np_snap_now();
+            !np && mv_.from == PageId::Np && mv_.leave_drawn && !mv_.leave && !mv_.leave_owed &&
+            !np_.backdrop_fading(now_) && np_snap_now();
     }
     if (!np)
         move_words_warm(f);
@@ -39005,7 +39009,9 @@ void App::np_seen_keep(const Frame& f)
 
 bool App::np_snap_now(bool bare)
 {
-    if (shot_np_nosnap_ || (!bare && (np_pose_ || np_.backdrop_fading(now_))))
+    if (!bare)
+        np_.hold_backdrop(now_);
+    if (shot_np_nosnap_ || (!bare && np_pose_))
         return false;
     return np_snap_current(bare) || (np_snap_step(true, bare) && np_snap_current(bare));
 }
@@ -53009,7 +53015,7 @@ App::Motion App::motion(MotionId id) const
     case MotionId::NpExit:
         return {"t8", "", move_.t0(), move_.live() && phase_ == Phase::NpExit, mv};
     case MotionId::Backdrop:
-        return {"t10", "", np_.backdrop_at(), np && np_.backdrop_fading(now_), ms(tok::motion_backdropFade)};
+        return {"t10", "", np_.backdrop_at(), np && np_.backdrop_runs(now_), ms(tok::motion_backdropFade)};
     case MotionId::Saver:
         return {"t16", "", saver_.shown_at(), saver_.shown() && saver_.moving(now_), ms(tok::motion_saverFade)};
     case MotionId::Lyric:
@@ -53560,6 +53566,7 @@ void App::frame_at(int64_t now, Presenter& p)
         draw_overlay(now, p);
         return;
     }
+    np_.free_backdrop(now);
     if (boot_logo_frame(now, p))
         return;
     if (draw_wake(now, p))

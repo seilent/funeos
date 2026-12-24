@@ -745,7 +745,7 @@ NowPlaying::PageMoving NowPlaying::page_moving(int64_t t) const
             m.ring[i] = press_[i].moving(t);
     m.idle = idle_moving(t);
     m.look = press_[kMarkPress].moving(t) || press_[kBackPress].moving(t) || title_glow_.moving(t) ||
-             (backdrop_fading(t) && bd_now(t) >= bd_fade_at_) || dim_moving(t);
+             (backdrop_runs(t) && bd_now(t) >= bd_fade_at_) || dim_moving(t);
     m.line = lines && lyr_moving(t);
     m.art = !lines && art_ramping(t);
     return m;
@@ -2777,7 +2777,7 @@ void NowPlaying::mix_take(int64_t now)
     bd_prev_.reset();
     bd_prev_fold_ = std::move(b.g);
     handed_.reset();
-    int64_t pause = now - b.t1;
+    int64_t pause = bd_hold_ >= 0 ? 0 : now - b.t1;
     bd_ = std::move(b.img);
     bd_gen_++;
     bd_fade_at_ = bd_ || mix_ || bd_prev_ ? (b.at >= 0 ? b.at + pause : now) : -1;
@@ -3225,7 +3225,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             mark(kSiteLyricsIdle);
         if (slide_at_ >= 0)
             mark(kSiteLyricsSlide);
-        if (backdrop_fading(now))
+        if (backdrop_runs(now))
             mark(kSiteLyricsBackdrop);
         if (pressing(now))
             mark(kSiteLyricsPress);
@@ -3316,7 +3316,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     draw_status_bar(c, now, hv ? &hv->status : nullptr);
     if (!idle_fade_.done(now))
         mark(kSiteEndIdle);
-    if (backdrop_fading(now))
+    if (backdrop_runs(now))
         mark(kSiteEndBackdrop);
     if (pressing(now))
         mark(kSiteEndPress);
@@ -4066,7 +4066,7 @@ bool NowPlaying::animating(int64_t now) const { return (ticking() && now >= next
 bool NowPlaying::in_motion(int64_t now) const
 {
     Scope scope(Fit::Kept, "np");
-    return !idle_fade_.done(now) || backdrop_fading(now) || press_running(now) || title_glow_.moving(now) ||
+    return !idle_fade_.done(now) || backdrop_runs(now) || press_running(now) || title_glow_.moving(now) ||
            (slide_at_ >= 0 && now - slide_at_ < slide_d_);
 }
 
@@ -4080,7 +4080,7 @@ int64_t NowPlaying::motion_end(int64_t now) const
         e = std::max(e, idle_fade_.start + idle_fade_.delay + idle_fade_.dur);
     if (title_glow_.moving(now))
         e = std::max(e, title_glow_.at() + ms(tok::motion_pressGlow));
-    if (backdrop_fading(now))
+    if (backdrop_runs(now))
         e = std::max(e, bd_fade_at_ + ms(tok::motion_backdropFade));
     if (slide_at_ >= 0)
         e = std::max(e, slide_at_ + slide_d_);
@@ -4092,7 +4092,7 @@ bool NowPlaying::moving(int64_t now) const
     Scope scope(Fit::Kept, "np");
     return dirty_ || seek_dirty_ || (!lyrics_shown() && nout_at(now) != nout_drawn_) || line_moved() ||
            (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale(now) || backdrop_stale(now) ||
-           backdrop_fading(now) || (plain_shown() && plain_scroll_.moving()) || edge_owed(now) || pressing(now) ||
+           backdrop_runs(now) || (plain_shown() && plain_scroll_.moving()) || edge_owed(now) || pressing(now) ||
            slide_busy();
 }
 
@@ -5259,7 +5259,7 @@ void NowPlaying::step(int64_t now)
     seek_dirty_ = rest_owed_ = false;
     if (!idle_fade_.done(now))
         mark(kSiteStepEndIdle);
-    if (backdrop_fading(now))
+    if (backdrop_runs(now))
         mark(kSiteStepEndBackdrop);
     if (pressing(now))
         mark(kSiteStepEndPress);

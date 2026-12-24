@@ -602,6 +602,8 @@ public:
     }
     void trim_backdrop(int64_t now)
     {
+        if (bd_hold_ >= 0)
+            return;
         if (band_.f && trim_due(now))
             mix_flush(now);
         if (next_ && handed_ && !bd_ && !next_out_ && now - next_at_ >= (tok::motion_backdropFade >> kFxBits)) {
@@ -694,6 +696,21 @@ public:
     void draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip = {});
     bool backdrop_dimmed(int64_t now) const { return backdrop(now).dim > 0; }
     int64_t backdrop_at() const { return bd_fade_at_; }
+    bool backdrop_runs(int64_t now) const { return bd_hold_ < 0 && backdrop_fading(now); }
+    void hold_backdrop(int64_t now)
+    {
+        if (bd_hold_ < 0 && backdrop_fading(now))
+            bd_hold_ = bd_now(now);
+    }
+    void free_backdrop(int64_t now)
+    {
+        int64_t at = std::exchange(bd_hold_, -1);
+        if (at < 0)
+            return;
+        for (int64_t* t : {&bd_fade_at_, &handed_from_, &handed_out_, &next_at_})
+            if (*t >= 0)
+                *t = *t >= at ? std::max(*t, now) : *t + now - at;
+    }
     bool backdrop_deferred() const { return bd_deferred_; }
     bool backdrop_stale(int64_t now) const;
     bool backdrop_fading(int64_t now) const
@@ -1597,11 +1614,11 @@ private:
         int row = 0, dim = 0;
     } band_;
     bool mix_bands_ = false;
-    int64_t bd_now(int64_t now) const { return band_.f ? band_.t1 : now; }
+    int64_t bd_now(int64_t now) const { return bd_hold_ >= 0 ? bd_hold_ : band_.f ? band_.t1 : now; }
     void mix_take(int64_t now);
     void paint_band(int y1);
     const char* bd_form_ = nullptr;
-    int64_t bd_fade_at_ = -1;
+    int64_t bd_fade_at_ = -1, bd_hold_ = -1;
     bool bd_deferred_ = false, land_next_ = false, bd_seen_ = true;
     Tween dim_;
     int64_t dim_back_ = -1;

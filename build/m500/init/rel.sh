@@ -11,8 +11,8 @@ $B mount -t proc proc /proc
 $B mount -t sysfs sys /sys
 $B mknod /dev/null c 1 3
 $B mknod /dev/zero c 1 5
-$B mknod /dev/kmsg c 1 11
-$B mknod /dev/console c 5 1
+$B mknod -m 600 /dev/kmsg c 1 11
+$B mknod -m 600 /dev/console c 5 1
 $B mknod /dev/tty c 5 0
 $B mknod /dev/ptmx c 5 2
 $B mknod /dev/urandom c 1 9
@@ -72,7 +72,7 @@ nodes() {
     [ -e /dev/$N ] && continue
     [ -e $D/dev ] || continue
     read MM < $D/dev
-    $B mknod /dev/$N b ${MM%:*} ${MM#*:}
+    $B mknod -m 600 /dev/$N b ${MM%:*} ${MM#*:}
     $B ln -s /dev/$N /dev/block/$N
     PN=$($B sed -n 's/^PARTNAME=//p' $D/uevent)
     case $(cd -P $D 2> /dev/null && pwd) in
@@ -95,7 +95,7 @@ nodes() {
     esac
     [ -e $T ] && continue
     read MM < $D/dev
-    $B mknod $T c ${MM%:*} ${MM#*:}
+    $B mknod -m 600 $T c ${MM%:*} ${MM#*:}
   done
   cnodes
 }

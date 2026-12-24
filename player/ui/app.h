@@ -4461,6 +4461,7 @@ private:
     void np_page_step(Presenter& p);
     void move_chrome_ahead(int64_t& budget);
     int move_chrome_layers(bool leave, uint16_t* ls, int cap);
+    void prep_words_up(int64_t& budget, bool page);
     int word_prep_sets(int (&want)[2]) const;
     void move_words_warm(const Frame& f);
     void gpu_bind_twin(GpuLayer& l);
@@ -5823,7 +5824,7 @@ private:
         };
         std::string text;
         TextStyle st;
-        uint32_t move = 0;
+        uint32_t move = 0, press = 0;
         bool resident = false, rest = false, ready = false, hold = false, trim = false;
         int reach = 0;
         fx left = 0;

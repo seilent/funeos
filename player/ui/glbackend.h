@@ -696,6 +696,7 @@ public:
     void uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget, int64_t cap, FrameHooks& h);
     GlLowered lower(const Frame& f, const FrameSources& src, GlFrameCmd& c);
     bool upload(int key, GpuLayer& l, int64_t& budget, bool both = false, const SlotDamage* d = nullptr);
+    bool page_left(const GpuLayer& l) const;
     int painted_key(uint16_t layer) const;
     void fit(GpuLayer& l, int key);
     GpuSlotSize shape(int key) const;
@@ -805,6 +806,7 @@ public:
     void warm(Warm owner, const uint16_t* keys, int n);
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
     void drop_layers(const uint16_t* ids, int n);
+    void warm_now(uint16_t layer, int64_t& budget);
     void rest_step(const RestTick& tick);
     bool warm_owed() const;
     bool warm_owed(WarmBy by) const;

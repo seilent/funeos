@@ -39389,9 +39389,11 @@ int App::move_chrome_layers(bool leave, uint16_t* ls, int cap)
 
 int App::word_prep_sets(int (&want)[2]) const
 {
+    bool home = press_from_ == PressFrom::Home;
     int n = 0;
     for (size_t i = 0; i < words_.size() && n < 2; i++)
-        if (words_[i].ready && row_warm_seq_ && words_[i].move == row_warm_seq_ && press_from_ != PressFrom::None)
+        if (words_[i].ready && row_warm_seq_ && (home ? words_[i].press : words_[i].move) == row_warm_seq_ &&
+            press_from_ != PressFrom::None)
             want[n++] = (int)i;
     return n;
 }
@@ -40295,6 +40297,30 @@ bool App::gpu_press_owed() const
     return glow_key_[0] != item || !backend_.layer_whole(kLayerGlow, glow_ver_[0]);
 }
 
+void App::prep_words_up(int64_t& budget, bool page)
+{
+    bool home = press_from_ == PressFrom::Home;
+    int want[2] = {-1, -1}, sets = word_prep_sets(want), m = 0;
+    if (home && sets == 2 && words_[(size_t)want[0]].st.px > words_[(size_t)want[1]].st.px)
+        std::swap(want[0], want[1]);
+    uint16_t ids[4];
+    for (int i = 0; i < sets; i++) {
+        bool small = home && words_[(size_t)want[i]].st.px <= home_zoom_style().px, large = home && !small;
+        for (int k = 0; k < 2; k++) {
+            int level = large ? 1 - k : k;
+            if ((small && level == 1) || (large && level == 0 && page))
+                continue;
+            if (uint16_t wid = word_fits(want[i], 0, level))
+                ids[m++] = wid;
+        }
+    }
+    word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, ids, m);
+    if (sets == 2)
+        word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, nullptr, 0);
+    for (int i = 0; home && i < m && budget > 0; i++)
+        backend_.warm_now(ids[i], budget);
+}
+
 void App::gpu_prep_up(Presenter& p, int64_t budget)
 {
     if (!gprep_on_ || !p.gpu_up() || move_.live() || budget <= 0)
@@ -40304,12 +40330,17 @@ void App::gpu_prep_up(Presenter& p, int64_t budget)
         return;
     }
     uint64_t sent = backend_.stats().upload;
+    GpuLayer* page = nullptr;
     if (press_.on && press_.to == gprep_to_) {
-        GpuLayer& l = gpu_mv_[gl::MvB1 - gl::MvB0];
-        gpu_bind_arrive(l, !press_.bare);
-        if (l.rows < l.t.h)
-            backend_.upload(gl::MvB1, l, budget);
+        page = &gpu_mv_[gl::MvB1 - gl::MvB0];
+        gpu_bind_arrive(*page, !press_.bare);
     }
+    auto unsent = [&] { return page && page->rows < page->t.h; };
+    auto owed = [&] { return page && backend_.page_left(*page); };
+    if (press_from_ == PressFrom::Home && owed())
+        prep_words_up(budget, true);
+    if (unsent() && budget > 0)
+        backend_.upload(gl::MvB1, *page, budget);
     if ((press_from_ == PressFrom::Page || press_from_ == PressFrom::Edge) && twin_on_ && twin_page_ == prep_page_ &&
         budget > 0) {
         GpuLayer& l = gpu_mv_[0];
@@ -40327,15 +40358,8 @@ void App::gpu_prep_up(Presenter& p, int64_t budget)
         n += chrome_layers(gprep_to_, ls + n, 4);
     if (n && budget > 0)
         backend_.paint_ahead(pivot_src_, ls, n, budget);
-    int want[2] = {-1, -1}, sets = word_prep_sets(want), m = 0;
-    uint16_t ids[4];
-    for (int i = 0; i < sets; i++)
-        for (int level = 0; level < 2; level++)
-            if (uint16_t wid = word_fits(want[i], 0, level))
-                ids[m++] = wid;
-    word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, ids, m);
-    if (sets == 2)
-        word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, nullptr, 0);
+    if (press_from_ != PressFrom::Home || !owed())
+        prep_words_up(budget, false);
     backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Press);
 }
 #endif
@@ -40524,6 +40548,7 @@ int App::word_want(const std::string& text, const TextStyle& in, uint32_t move, 
             w.resident = true;
         } else {
             w.hold = true;
+            w.press = move;
             if (!w.resident)
                 w.move = move;
         }
@@ -40561,6 +40586,7 @@ int App::word_want(const std::string& text, const TextStyle& in, uint32_t move, 
     w.st = st;
     w.move = resident ? 0 : move;
     w.resident = resident;
+    w.press = w.move;
     std::vector<bool> keep;
     for (int k = 0; k < 2; k++) {
         WordSet::Raster& r = w.r[k];
@@ -40862,6 +40888,9 @@ void App::words_free(uint32_t move)
         return true;
     };
     words_.erase(std::remove_if(words_.begin(), words_.end(), gone), words_.end());
+    for (WordSet& w : words_)
+        if (w.press == move)
+            w.press = 0;
     for (WordSet& w : words_)
         if (w.move == move)
             w.move = 0;
@@ -41955,6 +41984,8 @@ void App::home_press_words(int item, PageId to, int64_t now)
         press_zoom_ = -1;
     }
     press_zoom_at_ = now;
+    if constexpr (board::kWordResident)
+        press_zoom_tick(-1);
 }
 
 void App::move_prepare(int item, int row, int64_t now)
@@ -41980,7 +42011,7 @@ void App::move_prepare(int item, int row, int64_t now)
         if (!item_page(item, to))
             return;
         press_from_ = PressFrom::Home;
-        if constexpr (!board::kWordResident) {
+        if (!board::kWordResident || (backend_.gpu_on() && !backend_.cpu_run())) {
             if (forms_.word_morph)
                 home_press_words(item, to, now);
         }

@@ -1764,6 +1764,13 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
     return (int64_t)(table_.upload() - sent);
 }
 
+void GlBackend::warm_now(uint16_t layer, int64_t& budget)
+{
+    if (!open_ || budget <= 0)
+        return;
+    warm_up(budget, budget, true, prof::mono_ns() + budget * 1000000 / kGpuUpRate, layer);
+}
+
 void GlBackend::rest_step(const RestTick& tick)
 {
     landed_ = tick.landed;
@@ -2476,6 +2483,12 @@ void GlBackend::fit(GpuLayer& l, int key)
     l.ver++;
     l.rows = 0;
     l.painted = true;
+}
+
+bool GlBackend::page_left(const GpuLayer& l) const
+{
+    bool near = true;
+    return l.rows < l.t.h || (spans() && copy_left(gl::MvB1, near) > 0);
 }
 
 bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const SlotDamage* d)

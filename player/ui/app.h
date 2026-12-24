@@ -4460,6 +4460,10 @@ private:
     bool np_page_focus_due() const;
     bool np_page_due() const;
     void np_page_step(Presenter& p);
+    void np_page_lit(PageId id, int64_t at);
+    void np_page_thumb(PageId id, int64_t at);
+    void np_page_said(const StackEntry& e, bool press);
+    void np_page_late(PageId id);
     void move_chrome_ahead(int64_t& budget);
     int move_chrome_layers(bool leave, uint16_t* ls, int cap);
     void prep_words_up(int64_t& budget, bool page);
@@ -6156,6 +6160,7 @@ private:
     int word_dues_ = 0;
     LayerBuf leave_twin_;
     int np_page_focus_ = -1, np_page_thumb_ = -1;
+    Rect np_page_lit_;
     uint32_t tile_gen_ = 0;
     uint32_t leave_twin_ground_ = tok::key_layer;
     Buffer* shot_land_ = nullptr;

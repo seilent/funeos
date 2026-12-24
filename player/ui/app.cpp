@@ -32819,8 +32819,11 @@ void App::open_now_playing(int64_t now, bool knob)
             np_page_ = LayerBuf{};
             np_page_on_ = false;
         }
-        warm = np_page_holds(stack_.back(), false) && (rest || lone) && thumb_key(top()) == np_page_thumb_;
+        warm = np_page_holds(stack_.back(), false) && (rest || lone);
         if (warm) {
+            np_page_late(top());
+            if (np_page_thumb_ != thumb_key(top()) || !same_rect(np_page_lit_, rest_thumb(top(), shown).r))
+                np_page_thumb(top(), shown);
             if (page_focus(top()) != np_page_focus_)
                 np_page_focus(top(), shown);
             if (!rest) {
@@ -32834,13 +32837,14 @@ void App::open_now_playing(int64_t now, bool knob)
                 np_page_paint(top(), pband, shown);
             }
         } else {
+            np_page_said(stack_.back(), !rest && !lone);
             np_page_on_ = true;
             np_page_glyph_ = {};
             np_page_band_ = {};
             np_page_paint(top(), kScreen, shown);
             np_page_hold(top(), stack_.back().serial);
             np_page_focus_ = page_focus(top());
-            np_page_thumb_ = thumb_key(top());
+            np_page_lit(top(), shown);
         }
         leave_ns = prof::mono_ns() - r0;
         p1 = p2 = prof::mono_ns();
@@ -37771,7 +37775,7 @@ bool App::MoveSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 
 int App::MoveSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
 {
-    return id == kMvUnder ? app->under_log_.bands(v0, v1, out, cap) : -1;
+    return id == kMvUnder ? app->under_log_.bands(v0, v1, out, cap, true) : -1;
 }
 
 uint16_t App::pane_id(bool arrive) const
@@ -38653,6 +38657,48 @@ void App::np_page_focus(PageId id, int64_t at)
     np_page_focus_ = to;
 }
 
+void App::np_page_thumb(PageId id, int64_t at)
+{
+    Rect was = np_page_lit_;
+    np_page_lit(id, at);
+    Rect t = np_page_lit_;
+    np_page_paint(id, t.empty() ? kScreen : t, at);
+    if (!t.empty() && !was.empty() && !same_rect(was, t))
+        np_page_paint(id, was, at);
+}
+
+void App::np_page_lit(PageId id, int64_t at)
+{
+    np_page_lit_ = rest_thumb(id, at).r;
+    np_page_thumb_ = thumb_key(id);
+}
+
+void App::np_page_late(PageId id)
+{
+    if (log_info_on() && !backend_.layer_whole(kMvUnder, under_ver()))
+        log_info("funeos: np page copy not up yet, page %d\n", (int)id);
+}
+
+void App::np_page_said(const StackEntry& e, bool press)
+{
+    if (!log_info_on())
+        return;
+    bool other = np_page_held_.serial != e.serial;
+    if (!np_page_on_ || other) {
+        log_info("funeos: np page copy dropped, page %d: %s\n", (int)e.id, other ? "another page's" : "none");
+        return;
+    }
+    const PrepStamp &h = np_page_held_.stamp, s = np_page_key(e.id);
+    log_info("funeos: np page copy dropped, page %d: press %d, lib %d gen %d art %d queue %d track %d slot %d favs %d "
+             "playing %d, scroll %d rev %d rows %d role %d eq %d pivot %d\n",
+             (int)e.id, (int)press, (int)(h.warm.lib != s.warm.lib || h.lib != s.lib), (int)(h.warm.gen != s.warm.gen),
+             (int)(h.warm.art != s.warm.art), (int)(h.warm.queue != s.warm.queue), (int)(h.warm.track != s.warm.track),
+             (int)(h.warm.slot != s.warm.slot), (int)(h.warm.favs != s.warm.favs),
+             (int)(!np_page_mute(e.id) && h.warm.playing != s.warm.playing), (int)(h.scroll != s.scroll),
+             (int)(h.rev != s.rev), (int)(h.gen != s.gen), (int)(h.role != s.role), (int)(h.eq != s.eq),
+             (int)(h.pivot != s.pivot));
+}
+
 void App::np_page_step(Presenter&)
 {
     if (!np_page_ready())
@@ -38677,15 +38723,12 @@ void App::np_page_step(Presenter&)
         under_base_ = under_ver();
         if (!np) {
             np_page_focus_ = page_focus(id);
-            np_page_thumb_ = thumb_key(id);
+            np_page_lit(id, now_);
         }
         return;
     }
-    if (!np && np_page_thumb_due()) {
-        Rect t = rest_thumb(id, now_).r;
-        np_page_paint(id, t.empty() ? kScreen : Rect{t.x0, 0, t.x1, kPortraitH}, now_);
-        np_page_thumb_ = thumb_key(id);
-    }
+    if (!np && np_page_thumb_due())
+        np_page_thumb(id, now_);
     if (!np && np_page_focus_due())
         np_page_focus(id, now_);
     if (np && !np_page_band_.empty())

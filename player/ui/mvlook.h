@@ -71,6 +71,12 @@ struct MvKey {
     fx dx = 0, dy = 0;
 };
 
+struct MvPop {
+    int32_t ms = 0;
+    fx z = kOne;
+    uint8_t curve = 0;
+};
+
 struct MvCount {
     uint8_t from = 0, squares = 0;
     fx tick_ms = 0, gap_ms = 0, size = 0, pitch = 0, drop = 0;
@@ -123,6 +129,8 @@ struct MvLayout {
     bool flow = false, balance = false, rim = false;
     const MvKey* keys = nullptr;
     uint8_t n_keys = 0, blink = 0, key_up = 0;
+    const MvPop* pops = nullptr;
+    uint8_t n_pops = 0;
     bool kept = false;
     fx part_dx = 0, wrap = 0, piece_pitch = 0;
     uint8_t cols = 0;
@@ -523,6 +531,13 @@ constexpr bool mv_valid(const MvLook& k)
                 return false;
         if (l.key_up && !l.n_keys)
             return false;
+        if (l.n_pops && (!l.pops || l.box.kind != MvBoxKind::Disc || l.pops[0].ms || l.pops[0].z ||
+                         l.pops[l.n_pops - 1].z != kOne || l.pops[l.n_pops - 1].ms != (l.pop_ms >> kFxBits) ||
+                         (l.out_ms >> kFxBits) <= 0))
+            return false;
+        for (uint8_t j = 0; j < l.n_pops; j++)
+            if (l.pops[j].z < 0 || (j && l.pops[j].ms <= l.pops[j - 1].ms))
+                return false;
     }
     for (uint8_t d = 0; d < k.n_decks; d++) {
         const MvDeckSet& s = k.decks[d];

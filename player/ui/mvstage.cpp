@@ -5,6 +5,7 @@
 #include <initializer_list>
 #include <iterator>
 
+#include "../core/curves.h"
 #include "tokens.h"
 
 namespace fd {
@@ -17,6 +18,12 @@ constexpr uint8_t kStageCols = 0, kStageBars = 1, kStageQuiet = 2, kStageMidBar 
                   kStageBeads = 6, kStageRing = 7, kStageTail = 8, kStageFlank = 9, kStageRows = 10, kStageBand = 11,
                   kStageDiscRow = 12, kStageQuietRow = 13;
 constexpr fx kStageDiscSize = std::max(tok::mvSub, fx_mul(mv_fr(0.037), tok::canvasH));
+constexpr MvPop kStageRingPops[] = {{0, 0, (uint8_t)Curve::Linear},
+                                    {185, mv_fr(1.26), (uint8_t)Curve::Linear},
+                                    {335, mv_fr(0.88), (uint8_t)Curve::SmoothStep},
+                                    {470, mv_fr(1.06), (uint8_t)Curve::SmoothStep},
+                                    {605, mv_fr(0.98), (uint8_t)Curve::SmoothStep},
+                                    {700, kOne, (uint8_t)Curve::SmoothStep}};
 
 constexpr MvLayout stage_base(MvForm f, MvPart at, fx size)
 {
@@ -106,8 +113,10 @@ constexpr std::array<MvLayout, 14> stage_layouts()
     discs.reveal = 3;
     discs.stagger_ms = fx_int(66);
     discs.move_ms = fx_int(167);
-    discs.out_ms = fx_int(167);
-    discs.pop_ms = fx_int(200);
+    discs.out_ms = fx_int(532);
+    discs.pops = kStageRingPops;
+    discs.n_pops = (uint8_t)std::size(kStageRingPops);
+    discs.pop_ms = fx_int(kStageRingPops[std::size(kStageRingPops) - 1].ms);
     discs.rgb = kStageInk;
     discs.box = {MvBoxKind::Disc, kStageRed, fx_int(10), mv_fr(0.6)};
     discs.fallback = kStageDiscRow;

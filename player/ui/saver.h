@@ -1228,7 +1228,8 @@ private:
         fx prof = kOne, mate_g = kOne;
         bool block = false;
         int bdx = 0, bdy = 0;
-        int64_t cover_off = -1;
+        int64_t cover_off = -1, leave_ms = -1;
+        bool fall = false;
         uint32_t drawn = 0, covers = 0, cover_by = 0;
         MvReach reach;
     };
@@ -1358,7 +1359,7 @@ private:
         double peak = 0;
         Rect g[8] = {}, room;
         int n = 0;
-        bool on = false;
+        bool on = false, cols = false;
     };
     static void mv_even(MvDisc& o, int d, fx z);
     static double mv_pair(const MvLayout& lay, const MvDisc& d1, const MvDisc& d2, int& x, int& y, int sw, int sh);
@@ -1451,6 +1452,7 @@ private:
     int mv_card_of(const std::shared_ptr<const MvPlan>& p, int64_t pos, bool job) const;
     int64_t mv_off(int phrase) const;
     static int64_t mv_off_at(const MvPlan& p, int phrase);
+    std::pair<int64_t, int64_t> mv_end_in(const std::shared_ptr<const MvPlan>& p, int phrase, int64_t lag) const;
     int64_t mv_off_in(const std::shared_ptr<const MvPlan>& p, int phrase, int64_t lag = 0) const;
     int64_t mv_out_in(const std::shared_ptr<const MvPlan>& p, int phrase, int64_t lag = 0) const;
     int64_t mv_cut_in(const std::shared_ptr<const MvPlan>& p, int phrase) const;

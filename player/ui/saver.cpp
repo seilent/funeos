@@ -583,15 +583,13 @@ int mv_disc(double rx, double ry, int em, const MvBox& b)
 
 bool mv_duo(const MvLayout& ly) { return ly.box.kind == MvBoxKind::Disc && ly.parts == 2 && !ly.stack; }
 
-fx mv_pop_peak(const MvLayout& ly) { return std::max(ly.pop, mv_fr(1.1) - ly.pop / 10); }
-
-const fx kMvPopPeak = [] {
-    constexpr fx s = 111515;
-    fx at = kOne - fx_div(2 * s, 3 * (s + kOne)), z = kOne;
-    for (fx t = at - 2; t <= at + 2; t++)
-        z = std::max(z, curve(Curve::BezierPop, t));
+fx mv_pop_peak(const MvLayout& ly)
+{
+    fx z = ly.n_pops ? kOne : std::max(ly.pop, mv_fr(1.1) - ly.pop / 10);
+    for (uint8_t k = 0; k < ly.n_pops; k++)
+        z = std::max(z, ly.pops[k].z);
     return z;
-}();
+}
 
 void mv_badge_band(double& top, double& high, fx g, int sh, int sm)
 {
@@ -707,6 +705,20 @@ std::vector<RubySyl> ruby_syls(const Saver::MvText& m, const Saver::MvText& r)
 }
 
 fx ratio(int64_t t, int64_t d) { return d > 0 ? (fx)(std::clamp<int64_t>(t, 0, d) * kOne / d) : kOne; }
+
+fx mv_ring(const MvLayout& ly, int64_t t)
+{
+    int i = 0;
+    while (i + 1 < ly.n_pops && ly.pops[i + 1].ms <= t)
+        i++;
+    const MvPop &k0 = ly.pops[i], &k1 = ly.pops[std::min(i + 1, ly.n_pops - 1)];
+    return k0.z + fx_mul(k1.z - k0.z, curve((Curve)k1.curve, ratio(t - k0.ms, k1.ms - k0.ms)));
+}
+
+int64_t mv_fall_ms(const MvLayout& ly)
+{
+    return (int64_t)ms(ly.out_ms) * ly.pops[1].ms / ly.pops[ly.n_pops - 1].ms;
+}
 
 double mv_pull_level(const MvEvent& e, int64_t from, int64_t to, int64_t pos)
 {
@@ -12234,6 +12246,10 @@ void Saver::mv_leave(int64_t now)
             shown = s.job->done.load(std::memory_order_acquire) && pos >= t.show + s.lag && pos < t.off + t.out;
             s.cut_e = pos - t.show - s.lag;
             s.leave = now;
+            if (const MvLayout& ly = mv_layout(*s.plan->look, t.layout); ly.n_pops) {
+                s.fall = pos < t.off;
+                s.leave_ms = s.fall ? mv_fall_ms(ly) : t.off + t.out - pos;
+            }
         }
         if (!shown)
             s = MvSlot{};
@@ -12586,9 +12602,11 @@ bool Saver::mv_moving(int64_t now) const
 {
     bool leaving = false, entering = false;
     for (const MvSlot& s : mv_slot_) {
+        int pop = s.plan && s.phrase >= 0 ? ms(mv_layout(*s.plan->look, s.layout).pop_ms) : 0;
         leaving = leaving || s.leave >= 0;
-        entering = entering || (s.in_at >= 0 && s.in_pos >= 0 &&
-                                now - s.in_at < std::max<int64_t>({s.reveal, s.settle, ms(tok::motion_mvSmallIn)}));
+        entering = entering ||
+                   (s.in_at >= 0 && s.in_pos >= 0 &&
+                    now - s.in_at < std::max<int64_t>({s.reveal, s.settle, ms(tok::motion_mvSmallIn), pop}));
     }
     for (const MvSlot& s : mv_page_)
         if (s.page >= 0) {
@@ -13035,8 +13053,9 @@ void Saver::mv_step(int64_t now)
     for (MvSlot& o : mv_slot_) {
         if (o.phrase < 0 || (o.plan == mv_plan_ && o.leave < 0))
             continue;
-        int64_t gone = o.plan ? mv_off_in(o.plan, o.phrase, o.lag) + mv_out_in(o.plan, o.phrase, o.lag) : 0;
-        if (!o.plan || (o.leave >= 0 ? now >= o.leave + mv_out(*o.plan, o.phrase) : pos < 0 || pos >= gone)) {
+        int64_t gone = o.plan ? mv_off_in(o.plan, o.phrase, o.lag) + mv_out_in(o.plan, o.phrase, o.lag) : 0,
+                last = o.leave_ms >= 0 ? o.leave_ms : o.plan ? mv_out(*o.plan, o.phrase) : 0;
+        if (!o.plan || (o.leave >= 0 ? now >= o.leave + last : pos < 0 || pos >= gone)) {
             o = MvSlot{};
             full_ = true;
         }
@@ -13089,6 +13108,10 @@ Saver::MvTime Saver::mv_time(const MvSlot& s) const
         t.off = s.cover_off;
         t.out = mv_out(*s.plan, s.phrase);
     }
+    if (s.leave_ms >= 0) {
+        t.off = t.show + s.lag + s.cut_e;
+        t.out = s.leave_ms;
+    }
     return t;
 }
 
@@ -13100,16 +13123,39 @@ int64_t Saver::mv_age(const MvSlot& s, const MvTime& tm, int64_t pos, int64_t no
     return s.in_at < 0 ? e : s.in_pos >= 0 ? std::max(e, now - s.in_at) : e + s.lift;
 }
 
+std::pair<int64_t, int64_t> Saver::mv_end_in(const std::shared_ptr<const MvPlan>& p, int i, int64_t lag) const
+{
+    const std::vector<MvLine>& ls = p->lines;
+    const MvLine& l = ls[(size_t)i];
+    const MvLayout& ly = mv_layout(*p->look, l.layout);
+    int64_t off = mv_off_at(*p, i) + lag, out = mv_out(*p, i);
+    if (ly.n_pops && !((size_t)i + 1 < ls.size() && ls[(size_t)i + 1].piece)) {
+        int last = std::max(i, l.pair) + (ly.fill || ly.kept ? l.part_last - i : 0);
+        size_t n = (size_t)last + 1;
+        while (n < ls.size() && ls[n].blank)
+            n++;
+        if (n < ls.size()) {
+            const std::vector<MvTake>& t = mv_takes(p);
+            int64_t cut = ls[n].ms, from = ls[(size_t)last].ms;
+            if (int k = mv_take_of(p, cut); k >= 0 && t[(size_t)k].at > from &&
+                                            cut - t[(size_t)k].at <= mv_cut_lead(*p->look, false))
+                cut = t[(size_t)k].at;
+            off = std::min(off, std::max(l.ms + lag, cut - out));
+            return {off, std::clamp<int64_t>(cut - off, 0, out)};
+        }
+    }
+    int64_t cut = mv_cut_in(p, i);
+    return cut >= 0 && off + out > cut ? std::pair<int64_t, int64_t>{cut, 0} : std::pair<int64_t, int64_t>{off, out};
+}
+
 int64_t Saver::mv_off_in(const std::shared_ptr<const MvPlan>& p, int i, int64_t lag) const
 {
-    int64_t off = mv_off_at(*p, i) + lag, cut = mv_cut_in(p, i);
-    return cut >= 0 && off + mv_out(*p, i) > cut ? cut : off;
+    return mv_end_in(p, i, lag).first;
 }
 
 int64_t Saver::mv_out_in(const std::shared_ptr<const MvPlan>& p, int i, int64_t lag) const
 {
-    int64_t cut = mv_cut_in(p, i);
-    return cut >= 0 && mv_off_at(*p, i) + lag + mv_out(*p, i) > cut ? 0 : mv_out(*p, i);
+    return mv_end_in(p, i, lag).second;
 }
 
 int64_t Saver::mv_cut_in(const std::shared_ptr<const MvPlan>& p, int i) const
@@ -13952,8 +13998,8 @@ void Saver::mv_even(MvDisc& o, int d, fx z)
 double Saver::mv_pair(const MvLayout& lay, const MvDisc& d1, const MvDisc& d2, int& x, int& y, int sw, int sh)
 {
     auto fit = [](int v, int lo, int hi) { return lo > hi ? (lo + hi) / 2 : std::clamp(v, lo, hi); };
-    double z = kMvPopPeak / 65536.0, gap = fx_round(fx_mul(kMvApart, fx_int(std::max(d1.px, d2.px)))),
-           in = d2.peak + gap, out = z * d2.d / 2 + gap,
+    double z = mv_pop_peak(lay) / 65536.0, gap = fx_round(fx_mul(kMvApart, fx_int(std::max(d1.px, d2.px)))),
+           in = d2.peak + gap, out = z * d2.d / 2 + gap, up = (z - 1) * d1.px / 2,
            dist = (d1.d + d2.d) / 2.0 - kMvLap / 65536.0 * std::min(d1.d, d2.d);
     auto far = [](double qx, double qy, double x0, double y0, double x1, double y1) {
         return std::hypot(std::max(0.0, std::max(x0 - qx, qx - x1)), std::max(0.0, std::max(y0 - qy, qy - y1)));
@@ -13963,8 +14009,8 @@ double Saver::mv_pair(const MvLayout& lay, const MvDisc& d1, const MvDisc& d2, i
         for (int k = 0; k < d1.n; k++) {
             const Rect& g = d1.g[k];
             v = std::max({v, in - far(cx, cy, g.x0, g.y0, g.x1, g.y1),
-                          out - far(cx, cy, d1.x + z * (g.x0 - d1.x), d1.y + z * (g.y0 - d1.y),
-                                    d1.x + z * (g.x1 - d1.x), d1.y + z * (g.y1 - d1.y))});
+                          out - far(cx, cy, d1.x + z * (g.x0 - d1.x), d1.cols ? g.y0 - up : d1.y + z * (g.y0 - d1.y),
+                                    d1.x + z * (g.x1 - d1.x), d1.cols ? g.y1 + up : d1.y + z * (g.y1 - d1.y))});
         }
         return v;
     };
@@ -14133,6 +14179,7 @@ void Saver::mv_blocks(const MvLook& look, std::vector<MvLine>& lines, const Word
                     d1.d = std::max(h.d, h1.d);
                     d1.px = h.em;
                     d1.g[d1.n++] = {x0, y0, x0 + h.w, y0 + h.h};
+                    d1.cols = mv_kind(lay.form) == MvKind::Vert;
                     mv_spot(look, o, h1, side == 1, 0, 1, at, lo, hi);
                     d2.d = h1.d;
                     d2.px = h1.em;
@@ -14756,6 +14803,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             ink_on(disc1, {q.box.x0 + o->x, q.box.y0 + o->y, q.box.x1 + o->x, q.box.y1 + o->y}, q.run == run);
             run = q.run;
         }
+        disc1.cols = o->vert;
         disc1.on = true;
         disc1f = disc1;
         if constexpr (kMvCapped) {
@@ -14800,6 +14848,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         for (int k = 0; k < o.n; k++)
             e.g[k] = {o.g[k].x0 + e.x, o.g[k].y0 + e.y, o.g[k].x1 + e.x, o.g[k].y1 + e.y};
         e.n = o.n;
+        e.cols = kind == MvKind::Vert;
         MvDisc next = *a.next;
         mv_even(next, e.d, mv_pop_peak(*lay));
         return mv_pair(*lay, e, next, x, y, kMvFitW, kMvFitH);
@@ -19819,6 +19868,7 @@ struct MvQuads {
     int cuts = 0;
     uint32_t ink = 0, on = 0, shade = 0;
     bool split = false, smooth = false;
+    fx dx = 0, dy = 0;
 
     int room() const { return std::min<int>(end - op, Frame::kOps - f.n - tail); }
     void add(Rect src, int x, int y, fx scale, uint32_t rgb, int a)
@@ -19861,7 +19911,7 @@ struct MvQuads {
         }
         o->layer = layer;
         o->src = src;
-        o->xf = Xform::at(fx_int(zx) + fx_mul(z, fx_int(x - zx)), fx_int(zy) + fx_mul(z, fx_int(y - zy)));
+        o->xf = Xform::at(fx_int(zx) + fx_mul(z, fx_int(x - zx)) + dx, fx_int(zy) + fx_mul(z, fx_int(y - zy)) + dy);
         o->xf.scale = fx_mul(scale, z);
         if (smooth)
             o->sample = Sample::Linear;
@@ -20004,10 +20054,26 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
     ty += dfy;
     if (lay.pop_ms) {
         bool disc = !j->deco_at.empty();
-        qd.z = going ? curve(Curve::BezierPop, kOne - q)
-                     : lay.pop + fx_mul(kOne - lay.pop, curve(Curve::BezierPop, ratio(e, ms(lay.pop_ms))));
+        if (lay.n_pops) {
+            int64_t rest = off + out - pos;
+            qd.z = mv_ring(lay, e);
+            if (s.fall)
+                qd.z = fx_mul(qd.z, ratio(rest, out));
+            else if (pos >= off)
+                qd.z = std::min(mv_pop_peak(lay), fx_mul(qd.z, mv_ring(lay, rest * ms(lay.pop_ms) / ms(lay.out_ms))));
+            qd.smooth = qd.z != kOne;
+        } else {
+            qd.z = going ? curve(Curve::BezierPop, kOne - q)
+                         : lay.pop + fx_mul(kOne - lay.pop, curve(Curve::BezierPop, ratio(e, ms(lay.pop_ms))));
+        }
         qd.zx = (disc ? 2 * s.x + j->deco.x0 + j->deco.x1 : s.ink.x0 + s.ink.x1) / 2 + dft;
         qd.zy = (disc ? 2 * s.y + j->deco.y0 + j->deco.y1 : s.ink.y0 + s.ink.y1) / 2 + dfy;
+        if (lay.n_pops && disc && qd.z > kOne) {
+            fx peak = mv_pop_peak(lay), most = fx_div(fx_int(2 * std::min(qd.zx, kPortraitW - qd.zx)),
+                                                      fx_int(std::max(1, j->deco.x1 - j->deco.x0)));
+            if (most < peak)
+                qd.z = kOne + fx_mul(qd.z - kOne, fx_div(std::max(most, kOne) - kOne, peak - kOne));
+        }
         if (going)
             la = a;
     }
@@ -20278,6 +20344,40 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
             qd.add(strip(box, 0), tx, ty + oy, kOne, ink_of(s.g[k].run), ga);
             if (Rect rb = ruby_of(u); !rb.empty())
                 qd.add(strip(rb, 0), tx, ty + oy, kOne, ink_of(s.g[k].run), ga);
+        }
+        return;
+    }
+    if (lay.n_pops && (going || (s.vert && (qd.z != kOne || e < s.reveal)))) {
+        if (!s.vert && e >= s.reveal) {
+            qd.add({0, 0, j->lw, j->lh}, tx, ty, kOne, ink, la);
+            return;
+        }
+        MvQuads tq{f, op, end, qd.layer, mv_drop_, tail};
+        tq.smooth = qd.smooth;
+        auto about = [&](const Rect& b) {
+            tq.zx = tx + (b.x0 + b.x1) / 2;
+            tq.zy = ty + (b.y0 + b.y1) / 2;
+            tq.dx = fx_mul(qd.z - kOne, fx_int(tq.zx - qd.zx));
+            tq.dy = s.vert ? 0 : fx_mul(qd.z - kOne, fx_int(tq.zy - qd.zy));
+        };
+        for (size_t k = 0; k < s.g.size() && k < j->unit.size(); k++) {
+            const MvGlyph& g = s.g[k];
+            size_t u = (size_t)j->unit[k];
+            bool first = k == 0 || j->unit[k] != j->unit[k - 1];
+            if (g.part == 2 || e < g.at || u >= j->ubox.size() || (!s.vert && !first))
+                continue;
+            Rect sb = strip(s.vert ? g.box : j->ubox[u], 0), rb = ruby_of(u);
+            tq.z = std::min(mv_pop_peak(lay), fx_mul(qd.z, curve(Curve::BezierPop, ratio(e - g.at, move))));
+            about(sb);
+            double z = qd.z / 65536.0;
+            if (going && s.vert && qd.z < kHalf && !j->deco_at.empty() &&
+                std::hypot((tq.zx - qd.zx) * z, tq.zy - qd.zy) > (j->deco.x1 - j->deco.x0) * z / 2)
+                continue;
+            tq.add(sb, tx, ty, kOne, ink, la);
+            if (first && !rb.empty()) {
+                about(strip(j->ubox[u], 0));
+                tq.add(strip(rb, 0), tx, ty, kOne, ink, la);
+            }
         }
         return;
     }

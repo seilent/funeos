@@ -3814,6 +3814,7 @@ private:
     Canvas np_canvas();
     void move_table(LayerBuf& b, uint32_t was, Rect band);
     void move_tables();
+    void move_map_ahead(int64_t at);
     void table_room();
     void movecheck_lines();
     void chrome_warm(PageId id);

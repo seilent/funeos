@@ -891,6 +891,8 @@ constexpr uint32_t kWarmQuiet = 1, kWarmDue = 2, kWarmMotion = 4, kWarmLyrics = 
 constexpr int kWarmGlyphs = 4;
 constexpr int kArriveStepMs = 17;
 constexpr int kArriveSlices = 4;
+constexpr int kMapRows = kPortraitH / 5;
+constexpr int64_t kMapRoomNs = 9000000;
 constexpr bool kLayerPrep = !Backend::kWarm;
 constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
 constexpr int kPrebuildMs = kQuietMs;
@@ -42606,6 +42608,28 @@ void App::move_tables()
     }
 }
 
+void App::move_map_ahead(int64_t at)
+{
+    const MoveCtx& m = mv_;
+    if (!move_.live() || move_.reversed() || m.np || !m.arrive_ok || (m.arrive_owed && !m.whole) ||
+        m.done_at < 0 || at <= m.done_at || (m.swapped && m.swapped_at == at) || at >= move_.end_at() ||
+        move_.at(Part::Content, Prop::A, at) > 0)
+        return;
+    LayerRef r;
+    if (!move_src_.layer(pane_id(true), r))
+        return;
+    prof::Scope pt(prof::MoveTable);
+    InkGroups* g = groups_of(backend_.scratch(), r);
+    int left = g ? kMapRows : 0;
+    for (int y = 0; left > 0 && y < g->h; y++)
+        if (!g->built[(size_t)y]) {
+            ink_groups_row(*g, y);
+            left--;
+        }
+    if (g && left < kMapRows && log_frames_on())
+        log_info("funeos: move %u map ahead, %d rows\n", m.seq, kMapRows - left);
+}
+
 long App::gate_room() const
 {
     if (!mem_probe_)
@@ -48420,6 +48444,7 @@ void App::draw_move(int64_t at, Presenter& p)
     if (cpu)
         move_ok_ = cpu_ok_;
     np_ahead();
+    bool room = cpu && prof::mono_ns() - frame_begin_ns_ < kMapRoomNs;
     uint32_t g3 = fonts_.rasters();
     if (log_frames_on() && g3 != g0)
         log_info("funeos: move glyphs, move %u at +%lld ms: words %u (%u sets), slice %u, ops and draw %u\n", mv_.seq,
@@ -48445,6 +48470,8 @@ void App::draw_move(int64_t at, Presenter& p)
         p.present(kept ? Rect{0, keep, kPortraitW, kPortraitH} : kScreen);
         mv_.head_kept += kept;
         mv_.head_full += mv_.headrow_drawn && !kept;
+        if (room)
+            move_map_ahead(at);
     }
     mv_.head_seq = keep > 0 ? frame_seq_ + 1 : 0;
     if (fs.tally && log_frames_on()) {

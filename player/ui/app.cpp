@@ -38373,8 +38373,7 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
         uint32_t stamp = tile_gen_;
         l.avail = 1 << 30;
         if (role == gl::Tile) {
-            Image& t = mv_.tile;
-            l.v = mip_view(Surface{t.mem.data(), t.w, t.w, t.h}, mv_.tile_mask.data(), 0, 0, tok::key_layer);
+            l.v = tile_view();
         } else if (role == gl::PivRow) {
             if (!mv_.pivrow_on || mv_.pivrow.buf.pix.empty()) {
                 l.painted = false;
@@ -38455,13 +38454,8 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
                 log_info("funeos: gl np stamp, frame %llu, content gen %u, rows %d\n",
                          (unsigned long long)frame_seq_, content_gen_, l.rows);
         }
-        if (l.painted && l.stamp == stamp)
+        if (!mv_bind(l, role, stamp))
             return;
-        l.sprite = nullptr;
-        l.t = gl_pan_geom(l.v);
-        l.at = l.v.r;
-        l.stamp = stamp;
-        backend_.fit(l, role);
         if (t8)
             backend_.close_copy(role);
         if (role == gl::Np) {
@@ -38601,7 +38595,8 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         if (i == 0 && done)
             ahead(was);
     }
-    for (int i = 0; i < a.word_dues_ && slack > 0; i++)
+    bool window = a.mv_.sent_late && a.window_next();
+    for (int i = 0; i < a.word_dues_ && slack > 0 && !window; i++)
         a.backend_.warm_now(a.word_due_[i], slack);
     a.move_chrome_ahead(slack);
     if (!later)
@@ -38625,7 +38620,7 @@ bool App::MoveHooks::fills() const
 {
     if (kOpenAfterPost && a.move_.kind() == MoveKind::T7)
         return a.mv_.np_later || (!a.np_pend_ && a.np_.by_ops());
-    return !np_move(a.move_.kind()) && !a.mv_.to_home && !a.move_.reversed() && a.arrive_later();
+    return a.opens_late();
 }
 
 bool App::MoveHooks::holds_arrive() const
@@ -38646,8 +38641,9 @@ void App::MoveHooks::fill(int64_t& budget)
             a.mv_.np_fill_seq = a.frame_seq_;
         return;
     }
+    a.tile_send(budget);
     a.arrive_send(budget);
-    a.mv_.sent_late = budget < was;
+    a.mv_.sent_late = budget < was || a.window_open();
 }
 
 void App::np_slice_after()
@@ -38663,6 +38659,58 @@ void App::np_slice_after()
 }
 
 bool App::arrive_later() const { return mv_.arrive && move_.at(Part::Content, Prop::A, mv_.shown) <= 0; }
+
+bool App::opens_late() const
+{
+    return !np_move(move_.kind()) && !mv_.to_home && !move_.reversed() && arrive_later();
+}
+
+bool App::window_open() const
+{
+    return kOpenAfterPost && backend_.gpu_on() && !backend_.cpu_run() && !backend_.holding();
+}
+
+bool App::window_next() const
+{
+    return window_open() && opens_late();
+}
+
+bool App::tile_waits()
+{
+    const GpuLayer& l = *twins_.twin(kMvTile);
+    return window_next() && !mv_.tile_rest && l.painted && l.stamp == tile_gen_ && l.rows >= l.t.h;
+}
+
+MipView App::tile_view()
+{
+    Image& t = mv_.tile;
+    return mip_view(Surface{t.mem.data(), t.w, t.w, t.h}, mv_.tile_mask.data(), 0, 0, tok::key_layer);
+}
+
+bool App::mv_bind(GpuLayer& l, int role, uint32_t stamp)
+{
+    if (l.painted && l.stamp == stamp)
+        return false;
+    l.sprite = nullptr;
+    l.t = gl_pan_geom(l.v);
+    l.at = l.v.r;
+    l.stamp = stamp;
+    backend_.fit(l, role);
+    return true;
+}
+
+void App::tile_send(int64_t& budget)
+{
+    int role = move_role(kMvTile);
+    GpuSlotSize s = backend_.shape(role);
+    if (!mv_.tile_owed || budget < (int64_t)s.w * s.h * (int64_t)sizeof(uint32_t))
+        return;
+    tile_now();
+    GpuLayer& l = *twins_.twin(kMvTile);
+    l.v = tile_view();
+    mv_bind(l, role, tile_gen_);
+    pane_send(role, l, budget, false);
+}
 
 bool App::pane_send(int role, GpuLayer& m, int64_t& budget, bool both)
 {
@@ -45096,7 +45144,7 @@ void App::move_stop()
         o = TableOwed{};
     mv_.hide_row = -1;
     albcol_hide_clear();
-    mv_.tile_on = mv_.thumb = mv_.pivrow_on = mv_.tail_on = false;
+    mv_.tile_on = mv_.tile_owed = mv_.thumb = mv_.pivrow_on = mv_.tail_on = false;
     mv_.headrow_on = mv_.headrow_drawn = false;
     mv_.pivrow = Layer(0, 0);
     mv_.headrow = Buffer(0, 0);
@@ -45733,6 +45781,8 @@ bool App::move_retargetable() const
 void App::move_retarget(int64_t now)
 {
     prof::Scope pr(prof::MoveRetarget);
+    if (mv_.tile_owed)
+        tile_now();
     int64_t at = mv_.shown >= 0 ? std::max(mv_.shown, now) : now;
     const PageMove& v = move_;
     auto cur = [&](Part p, Prop q) { return v.at(p, q, at); };
@@ -46138,6 +46188,21 @@ void App::albcol_remap()
         if (e.album == kNone)
             e.tile = false;
     }
+}
+
+void App::tile_now()
+{
+    mv_.tile_owed = false;
+    move_tile_art(mv_);
+}
+
+void App::tile_landed()
+{
+    if (tile_waits()) {
+        mv_.tile_owed = true;
+        return;
+    }
+    tile_now();
 }
 
 void App::move_tile_art(MoveCtx& m)
@@ -48214,6 +48279,8 @@ void App::draw_move(int64_t at, Presenter& p)
     int64_t wall = at;
     at = move_.frame_time(at);
     mv_.shown = at;
+    if (mv_.tile_owed && !window_next())
+        tile_now();
     if (leave_read_at_ >= 0 && at >= leave_read_at_)
         leave_read("frame", at);
     if (mv_.fade_live && at >= mv_.fade_at + ms(tok::motion_leave)) {

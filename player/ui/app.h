@@ -1176,7 +1176,7 @@ public:
         if (tiles_.take_first())
             first_art();
         if (move_.live() && mv_.tile_on)
-            move_tile_art(mv_);
+            tile_landed();
         if constexpr (board::kStyleUi)
             style_.art_ready();
     }
@@ -4552,6 +4552,13 @@ private:
     void gpu_bind_twin(GpuLayer& l);
     void gpu_bind_arrive(GpuLayer& l, bool opaque);
     bool arrive_later() const;
+    bool opens_late() const;
+    bool window_open() const;
+    bool window_next() const;
+    bool tile_waits();
+    MipView tile_view();
+    bool mv_bind(GpuLayer& l, int role, uint32_t stamp);
+    void tile_send(int64_t& budget);
     bool pane_send(int role, GpuLayer& m, int64_t& budget, bool both);
     void arrive_send(int64_t& budget);
     ArriveUp arrive_up();
@@ -4646,6 +4653,8 @@ private:
     static ArriveUp arrive_up() { return {}; }
     static constexpr bool press_up_owed() { return false; }
     static constexpr void rows_first(int64_t) {}
+    static constexpr bool window_next() { return false; }
+    static constexpr bool tile_waits() { return false; }
     struct MoveHooks : FrameHooks {
         explicit MoveHooks(App&) {}
     };
@@ -6052,7 +6061,7 @@ private:
         Rect tile_rect;
         Image tile;
         std::vector<uint8_t> tile_mask;
-        bool tile_on = false, tile_rest = false;
+        bool tile_on = false, tile_rest = false, tile_owed = false;
         int tile_px = 0;
         uint32_t tile_album = kNone;
         WarmStamp stamp, leave_stamp;
@@ -6164,6 +6173,8 @@ private:
     MoveForms forms_ = MoveForms::board();
     MoveCtx mv_;
     void move_tile_art(MoveCtx& m);
+    void tile_now();
+    void tile_landed();
     int page_bands(PageId id, int* y, int& lead);
     void band_leave(MoveCtx& m);
     void part_leave(MoveCtx& m);

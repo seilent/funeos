@@ -55810,6 +55810,7 @@ void App::page_rest(int64_t now)
     const uint16_t ids[] = {kRestPage, kPageList};
     bool settled = page && screen && over_ == Over::None && !move_.live() && !touch_down_ && !kbd_.active() &&
                    !saver_.shown() && (!moving || early);
+    rest_pair_ = settled && !moving && !list_run_ && !list_wait_ && !rows_run();
     bool covered = page && screen && rest_owns(id) && !move_.live() && !saver_.shown() && !moving &&
                    (over_ != Over::None || kbd_.active());
     if constexpr (Backend::moves_tiles()) {
@@ -56050,6 +56051,8 @@ bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
     e.gen = a.rest_gen_;
     e.bind = PaintedBind::Twin;
     e.keyed = true;
+    ListGeom g;
+    e.pair = a.rest_pair_ && (!app->list_geom(a.rest_id_, g) || a.backend_.layer_whole(kPageList, a.list_ver_));
     return true;
 }
 

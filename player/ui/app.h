@@ -6529,6 +6529,7 @@ private:
     } rest_art_;
     bool rest_flat_ = false, rest_due_ = false, rest_wait_ = false, rest_warm_on_ = false, rest_switch_ = false;
     bool rest_switch_on_ = false, rest_arrive_ = false, rest_warm_under_ = false, rest_warm_ring_ = false;
+    bool rest_pair_ = false;
     uint32_t rest_prev_ = 0, rest_said_ver_ = 0;
     Painted rest_said_ = Painted::Done;
     struct RestLook {

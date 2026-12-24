@@ -41370,6 +41370,8 @@ int App::word_want(const std::string& text, const TextStyle& in, uint32_t move, 
         }
         if ((size_t)r.w * r.h > kWordArea)
             return -1;
+        if (k == 0 && backend_.gpu_on() && r.h + 2 > word_slot().y1)
+            return -1;
     }
     if (log_info_on()) {
         int n = 0;
@@ -45374,6 +45376,8 @@ void App::move_ops(Frame& f, int64_t at)
         pr.y = y - fx_mul(fx_int(r.base), pr.scale);
         Rect src{0, 0, r.w, r.h};
         int level = mip_pick(src, pr, kMipSwitch);
+        if (backend_.gpu_on() && !word_fits(set, k, level))
+            return false;
         Op* o = f.add(OpKind::Quad, kSiteOps[(int)site]);
         if (!o)
             return false;

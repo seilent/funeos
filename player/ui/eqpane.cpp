@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "../lib/util.h"
 #include "accent.h"
@@ -823,14 +824,14 @@ void EqPane::row_shots(std::vector<RowShot>& out, Rect area, int64_t now) const
             return;
         Geo g;
         geo(r, 0, 0, edit, g);
-        fx dim = dim_of(r, now), pic = s.bright ? kOne : 0;
+        fx dim = dim_of(r, now), held = dim_end(r), pic = s.bright ? kOne : 0;
         auto part = [&](fx to, fx from) {
             return from <= 0 ? 0 : alpha256(std::min(kOne, fx_mul(fx_div(to, from), look.in)));
         };
         s.dx = fx_round(to_px(look.x));
         s.split = r.value.empty() ? kPortraitW : g.slot_x;
-        s.ta = part(lit ? tok::alpha_full : title_alpha(title, dim), title_alpha(pic, dim));
-        s.va = edit ? part(kOne, kOne) : part(value_alpha(mix, dim), value_alpha(pic, dim));
+        s.ta = part(lit ? tok::alpha_full : title_alpha(title, dim), title_alpha(pic, held));
+        s.va = edit ? part(kOne, kOne) : part(value_alpha(mix, dim), value_alpha(pic, held));
         out.push_back(s);
     };
     for (const Drawn& d : leave_) {
@@ -923,7 +924,7 @@ bool EqPane::draw_start(Canvas& c, int64_t now) const
             return;
         Geo g;
         geo(r, top, 0, edit, g);
-        fx dim = dim_of(r, now), mix = bright ? kOne : 0;
+        fx dim = dim_end(r), mix = bright ? kOne : 0;
         ok = draw_text(c, r, g, top, title_alpha(mix, dim), edit ? kOne : value_alpha(mix, dim), edit) && ok;
     };
     int view = list_.view_px();
@@ -969,6 +970,7 @@ EqPane::Act EqPane::activate(int64_t now)
         uint64_t key = row_key(r);
         output_ = r.kind == ERow::EarStage ? eq_correction_slot(output_ % kEqOutputs) : output_ % kEqOutputs;
         stage_at_ = now;
+        stage_stood_ = -1;
         build(now, key);
         return Act::None;
     }
@@ -1019,6 +1021,25 @@ fx EqPane::dim_of(const ERow& r, int64_t now) const
 
 fx EqPane::row_dim(int i, int64_t now) const { return dim_of(rows_.v[(size_t)i], now); }
 
+fx EqPane::dim_end(const ERow& r) const { return other_stage(r) ? kOne : 0; }
+
+fx EqPane::row_dim_end(int i) const { return dim_end(rows_.v[(size_t)i]); }
+
+bool EqPane::stage_row(int i) const
+{
+    ERow::Kind k = rows_.v[(size_t)i].kind;
+    return k == ERow::EarStage || k == ERow::UserStage;
+}
+
+void EqPane::stage_stood(int64_t now) { stage_stood_ = now; }
+
+void EqPane::stage_go(int64_t now)
+{
+    int64_t from = std::exchange(stage_stood_, -1);
+    if (from >= 0 && stage_at_ >= 0)
+        stage_at_ += now - from;
+}
+
 void EqPane::geo(const ERow& r, int top, int shift, bool edit, Geo& g) const
 {
     const std::string& v = r.value;
@@ -1065,7 +1086,8 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     const ERow& r = rows_.v[(size_t)i];
     bool end = pose_ == Pose::End;
     Look look = end ? Look{} : look_of(i, now);
-    fx mix = end ? list_.row_alpha(i, now, kOne, 0) : mix_of(i, now), dim = dim_of(r, now);
+    fx mix = end ? list_.row_alpha(i, now, kOne, 0) : mix_of(i, now),
+       dim = !rest_ ? dim_of(r, now) : i == step_row_ && step_full_ ? 0 : dim_end(r);
     bool lit = rest_ ? i == step_row_ && step_lit_ : lift_ ? lit_.up_on(i, now) : lit_.on(i, now);
     fx ta = lit ? tok::alpha_full : title_alpha(mix, dim);
     bool edit = editing_ && focused;

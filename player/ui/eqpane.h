@@ -132,6 +132,11 @@ public:
     bool rest_busy(int64_t now, int64_t drawn_at) const;
     bool press_served(int64_t now) const;
     bool stage_fading(int64_t now) const;
+    bool stage_row(int i) const;
+    void stage_stood(int64_t now);
+    void stage_go(int64_t now);
+    bool stage_seen(int64_t drawn_at) const { return drawn_at > stage_at_; }
+    void stage_taken() { stage_drawn_ = false; }
     void mark(int64_t now);
     int focus_row() const { return list_.focus_row(); }
     bool focus_moving(int64_t now) const { return list_.focus_moving(now); }
@@ -146,6 +151,7 @@ public:
     uint32_t gen() const { return list_.gen(); }
     Rect body() const;
     fx row_dim(int i, int64_t now) const;
+    fx row_dim_end(int i) const;
     uint64_t row_stamp(int i) const;
     uint64_t shape() const { return stamp_mix({shape_, (uint64_t)(uint32_t)list_.pitch()}); }
     uint64_t lift_stamp(int i) const;
@@ -161,6 +167,7 @@ public:
         step_lit_ = lit;
         hide_whole_ = hide;
     }
+    void set_step_full(bool on) { step_full_ = on; }
     void set_rest(bool on)
     {
         rest_ = on;
@@ -268,6 +275,7 @@ private:
     bool draw_text(Canvas& c, const ERow& r, const Geo& g, int top, fx ta, fx va, bool edit) const;
     bool draw_leave(Canvas& c, const Drawn& d, int64_t now) const;
     fx dim_of(const ERow& r, int64_t now) const;
+    fx dim_end(const ERow& r) const;
     void touch_rows(HeldRows& out, int64_t now) const;
 
     Fonts& fonts_;
@@ -280,7 +288,7 @@ private:
     uint64_t shape_ = 0;
     std::vector<uint64_t> stamps_;
     std::string peak_line_;
-    int64_t enter_at_ = -1, stage_at_ = -1;
+    int64_t enter_at_ = -1, stage_at_ = -1, stage_stood_ = -1;
     bool enter_held_ = false, enter_ready_ = false;
     int out_ = 0, end_ = 0;
     std::vector<Step> enter_;
@@ -304,7 +312,7 @@ private:
     LitRow lit_;
     PressGlow glow_, back_glow_;
     bool key_glow_ = false, rest_ = false, lift_ = false, press_dirty_ = false, step_lit_ = false, lit_drawn_ = false;
-    bool stage_drawn_ = false;
+    bool stage_drawn_ = false, step_full_ = false;
     int step_row_ = -1, hide_whole_ = -1;
     HeldRows rows_drawn_;
     fx touch_x_ = 0, touch_y_ = 0;

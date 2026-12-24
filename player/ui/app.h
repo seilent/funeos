@@ -6781,7 +6781,8 @@ private:
     bool press_glow_row(PageId id, SettingsPage& s, int g, int64_t now, std::vector<GlowText>& t, size_t& n, Rect& clip,
                         int& a);
     template <class V>
-    bool press_step_row(PageId id, V& e, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr);
+    bool press_step_row(PageId id, V& e, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr,
+                        bool list = false);
     template <class V>
     bool press_glow_row(PageId id, V& e, int g, int64_t now, std::vector<GlowText>& t, size_t& n, Rect& clip, int& a);
     template <class V> const SettingsParts& press_set_parts(V& s, int r);
@@ -6928,6 +6929,7 @@ private:
     const ListView* list_table_of_ = nullptr;
     RestLook list_look_;
     uint32_t list_seq_ = 0;
+    uint64_t list_show_seq_ = 0, list_open_seq_ = 0;
     int64_t list_check_at_ = -1;
     PageId list_check_id_ = PageId::Np;
     bool list_check_ = false;
@@ -6959,6 +6961,8 @@ private:
     };
     ListTimed list_timed_;
     uint32_t list_page_ver() const;
+    bool list_lacks(PageId id, bool steps);
+    bool stage_runs(bool unseen = false);
     void list_await(PageId id, int64_t now);
     void list_stand(PageId id, int64_t now);
     Scroll* page_bound_ = nullptr;

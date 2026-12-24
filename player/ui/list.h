@@ -182,6 +182,7 @@ public:
     bool prepare(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z = {});
     bool paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z, int a);
     Rect rect(Rect clip) const;
+    uint64_t name(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, Rect& r) const;
     uint64_t sig() const { return sig_; }
 
 private:

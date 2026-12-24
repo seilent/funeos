@@ -1232,9 +1232,8 @@ PressGlow* ListView::glow(int row, int64_t now)
     return nullptr;
 }
 
-bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z)
+static Rect glow_text_box(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z)
 {
-    int d = px(dilate_), g = px(blur_);
     Rect box{};
     for (size_t i = 0; i < n; i++) {
         const GlowText& l = t[i];
@@ -1243,8 +1242,30 @@ bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect c
         box = box.empty() ? r : Rect{std::min(box.x0, r.x0), std::min(box.y0, r.y0), std::max(box.x1, r.x1),
                                      std::max(box.y1, r.y1)};
     }
-    Rect zc = z.rect(clip);
-    box = z.rect(box).grow(1).intersect(zc);
+    return z.rect(box).grow(1).intersect(z.rect(clip));
+}
+
+static uint64_t glow_text_sig(const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z)
+{
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    for (size_t i = 0; i < n; i++) {
+        const GlowText& l = t[i];
+        for (uint64_t v : {hash64(l.s), (uint64_t)(l.x64 - clip.x0 * 64), (uint64_t)(l.base - clip.y0),
+                           (uint64_t)l.st.px, (uint64_t)l.st.weight, (uint64_t)l.st.track64, (uint64_t)l.st.tcase})
+            mix(v);
+    }
+    int zx = z.on() ? z.x64 - clip.x0 * 64 : 0, zy = z.on() ? z.y64 - clip.y0 * 64 : 0;
+    for (int v : {clip.x1 - clip.x0, clip.y1 - clip.y0, z.s, zx, zy})
+        mix((uint64_t)(uint32_t)v);
+    return h | 1;
+}
+
+bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z)
+{
+    prof::Scope scope(prof::PressGlow);
+    int d = px(dilate_), g = px(blur_);
+    Rect zc = z.rect(clip), box = glow_text_box(f, t, n, clip, z);
     mask_.w = mask_.h = 0;
     mask_.rot.clear();
     if (box.empty())
@@ -1320,20 +1341,22 @@ Rect PressGlow::rect(Rect clip) const
     return Rect{x, y, x + mask_.w, y + mask_.h}.intersect(Rect{clip.x0 - pad, clip.y0, clip.x1, clip.y1});
 }
 
+uint64_t PressGlow::name(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, Rect& r) const
+{
+    uint64_t h = glow_text_sig(t, n, clip, {});
+    if (h == sig_) {
+        r = rect(clip);
+        return h;
+    }
+    int pad = reach();
+    Rect box = glow_text_box(f, t, n, clip, {});
+    r = box.empty() ? Rect{} : box.grow(pad).intersect(Rect{clip.x0 - pad, clip.y0, clip.x1, clip.y1});
+    return h;
+}
+
 bool PressGlow::prepare(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z)
 {
-    uint64_t h = 1469598103934665603ull;
-    auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
-    for (size_t i = 0; i < n; i++) {
-        const GlowText& l = t[i];
-        for (uint64_t v : {hash64(l.s), (uint64_t)(l.x64 - clip.x0 * 64), (uint64_t)(l.base - clip.y0),
-                           (uint64_t)l.st.px, (uint64_t)l.st.weight, (uint64_t)l.st.track64, (uint64_t)l.st.tcase})
-            mix(v);
-    }
-    int zx = z.on() ? z.x64 - clip.x0 * 64 : 0, zy = z.on() ? z.y64 - clip.y0 * 64 : 0;
-    for (int v : {clip.x1 - clip.x0, clip.y1 - clip.y0, z.s, zx, zy})
-        mix((uint64_t)(uint32_t)v);
-    h |= 1;
+    uint64_t h = glow_text_sig(t, n, clip, z);
     if (h == sig_)
         return true;
     uint32_t owed = f.owed_epoch();

@@ -58779,6 +58779,39 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
             pp[k].part_a[j] = on ? std::clamp(weight(pr.slive[j + 1], pr.sat[j + 1]), 0, 256) : 0;
         }
     }
+    auto halo = [&](PressGlow& gl, int g, const std::vector<GlowText>& t, size_t tn, Rect clip, Rect in, int a) {
+        Rect hr;
+        uint64_t name = gl.name(fonts_, t, tn, clip, hr);
+        hr = hr.intersect(in);
+        if (hr.empty())
+            return -1;
+        int r = gl.key(), k = -1;
+        auto key_of = [&](uint64_t s) {
+            return stamp_mix({look, s, (uint64_t)r, (uint64_t)clip.x0, (uint64_t)clip.y0, (uint64_t)hr.x0,
+                              (uint64_t)hr.y0, (uint64_t)hr.x1, (uint64_t)hr.y1});
+        };
+        uint64_t key = key_of(name);
+        auto same = [&](int j) { return !pp[j].list && pp[j].key == key; };
+        for (int j = 0; j < 2 && k < 0; j++)
+            if (!used[j] && same(j))
+                k = j;
+        k = k < 0 ? take(0, 2, r) : k;
+        if (k < 0)
+            return -2;
+        bool held = same(k) && backend_.layer_whole(press_id(k), pp[k].ver);
+        if (!held) {
+            gl.prepare(fonts_, t, tn, clip);
+            key = gl.sig() ? key : key_of(0);
+        }
+        set(k, r, key, hr, a);
+        pp[k].glow = g;
+        copy_glow_text(t, tn, pp[k].t);
+        pp[k].n = tn;
+        pp[k].clip = clip;
+        pp[k].layer = true;
+        pp[k].ready = held || gl.sig() != 0;
+        return k;
+    };
     for (int g = 0; g < 2 && v && id != PageId::AlbumCol; g++) {
         PressGlow& gl = v->glow_at(g);
         int r = gl.key(), a = 0;
@@ -58792,22 +58825,13 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
                 t[i].base -= dy;
             clip = to_list(clip);
         }
-        gl.prepare(fonts_, t, tn, clip);
-        Rect hr = rows_on ? gl.rect(clip) : gl.rect(clip).intersect(body);
-        int k = take(0, 2, r);
-        if (hr.empty() || k < 0)
+        int k = halo(gl, g, t, tn, clip, rows_on ? clip.grow(gl.reach()) : body, a);
+        if (k < 0)
             continue;
-        set(k, r, stamp_mix({look, gl.sig(), (uint64_t)r, (uint64_t)clip.x0, (uint64_t)clip.y0}), hr, a);
-        pp[k].glow = g;
-        copy_glow_text(t, tn, pp[k].t);
-        pp[k].n = tn;
-        pp[k].clip = clip;
-        pp[k].layer = true;
-        pp[k].ready = gl.sig() != 0;
         pp[k].rows = rows_on;
         pp[k].cut = body;
         Rect tr = !hub ? Rect{} : rows_on ? to_list(hub->thumbs_rect(r, false)) : hub->thumbs_rect(r).intersect(body);
-        if (!tr.intersect(hr).empty()) {
+        if (!tr.intersect(pp[k].r).empty()) {
             int o = kPressOver - kPressHalo + k;
             set(o, r, stamp_mix({look, (uint64_t)r, (uint64_t)tr.x0, (uint64_t)tr.y0, (uint64_t)tr.x1,
                                  (uint64_t)tr.y1, hub->row_thumb_stamp(r)}),
@@ -58821,23 +58845,9 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
         size_t pn = 0;
         Rect pc;
         int pa = 0;
-        if (PressGlow* gl = id == PageId::Bt && !list ? bt_page_.phone_glow(now, pn, pc, pa) : nullptr) {
-            const std::vector<GlowText>& pt = bt_page_.phone_text();
-            gl->prepare(fonts_, pt, pn, pc);
-            Rect hr = gl->rect(pc).intersect(body);
-            int k = hr.empty() ? -1 : take(0, 2, gl->key());
-            if (!hr.empty() && k < 0)
-                return end(false);
-            if (k >= 0) {
-                uint64_t key = stamp_mix({look, gl->sig(), (uint64_t)gl->key(), (uint64_t)pc.x0, (uint64_t)pc.y0});
-                set(k, gl->key(), key, hr, pa);
-                pp[k].glow = 2;
-                copy_glow_text(pt, pn, pp[k].t);
-                pp[k].n = pn;
-                pp[k].clip = pc;
-                pp[k].layer = true;
-            }
-        }
+        PressGlow* gl = id == PageId::Bt && !list ? bt_page_.phone_glow(now, pn, pc, pa) : nullptr;
+        if (gl && halo(*gl, 2, bt_page_.phone_text(), pn, pc, body, pa) == -2)
+            return end(false);
         auto ring_layers = [&](int k0, const RingAt* a, const fx* l, int c, int row, bool rows, Rect cut) {
             for (int j = 0; j < 2; j++) {
                 int k = k0 + j, m = 0;

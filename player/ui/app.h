@@ -5399,6 +5399,12 @@ private:
     int64_t pan_from_ = -1, pan_until_ = -1;
     int64_t pan_begun_ = -1;
     bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
+    struct PanQp0 {
+        uint32_t ver = 0;
+        int top = 0;
+        uint64_t base = 0, seq = 0;
+    };
+    PanQp0 pan_qp0_;
     bool pan_moved_ = false, front_said_ = false;
     std::vector<Rect> pan_tiles_, cut_rects_;
     const char* pan_why_ = nullptr;

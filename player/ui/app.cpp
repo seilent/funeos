@@ -1946,6 +1946,7 @@ bool App::pan_layers(bool front, int64_t now)
     if constexpr (board::kMipPan) {
         pan_front_ = front;
         pan_moved_ = false;
+        pan_qp0_ = {};
         pan_tiles_.clear();
         for (const QpRec& q : miss ? qp_.recs() : qpb_recs_)
             if (q.shown)
@@ -34720,7 +34721,10 @@ uint32_t App::qp_page_ver(int p) const
 
 uint32_t App::qp0_ver() const
 {
-    int p = fdiv(qp_view_top(), kPortraitH);
+    int top = qp_view_top(), p = fdiv(top, kPortraitH);
+    if ((pan_moving_ || pan_drag_) && pan_qp0_.ver && pan_qp0_.top == top && pan_qp0_.base == qp_base() &&
+        (pan_qp0_.seq == frame_seq_ || (backend_.gpu_on() && backend_.layer_whole(kLayerQp0, pan_qp0_.ver))))
+        return pan_qp0_.ver;
     uint64_t h = 1469598103934665603ull;
     for (uint64_t v : {(uint64_t)qp_page_ver(p), (uint64_t)qp_page_ver(p + 1)})
         h = (h ^ v) * 1099511628211ull;
@@ -36688,6 +36692,7 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
     Rect qsrc{panel.x0, panel.y0 + top, panel.x1, panel.y1 + top};
     Xform qx = layer_up(Xform::of(pq), top);
     uint32_t v0 = qp0_ver();
+    pan_qp0_ = {v0, top, qp_base(), frame_seq_};
     if (!over) {
         ring();
         Rect rb = projected_bounds(rr, pm).intersect(kScreen);

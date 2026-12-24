@@ -9931,15 +9931,20 @@ void App::mv_follow(int64_t now)
             saver_go(now);
         }
     } else if (!up && mv_session_) {
-        if (lyrics_target() && !np_.lyrics_mode()) {
-            if (var_at_ >= 0 && !lyr_fade_)
-                land_np_fade();
-            np_.set_lyrics_mode(true);
-            np_.set_dim(np_.lyrics_shown(), 0);
-        }
-        mv_session_ = false;
-        hide_saver(now, Hide::Fade);
+        mv_yield(now);
     }
+}
+
+void App::mv_yield(int64_t now)
+{
+    if (lyrics_target() && !np_.lyrics_mode()) {
+        if (var_at_ >= 0 && !lyr_fade_)
+            land_np_fade();
+        np_.set_lyrics_mode(true);
+        np_.set_dim(np_.lyrics_shown(), 0);
+    }
+    mv_session_ = false;
+    hide_saver(now, Hide::Fade);
 }
 
 void App::mv_end(int64_t now)
@@ -11915,6 +11920,8 @@ int App::lift_page_dy() const
 
 void App::begin_overlay(Over k, int64_t now)
 {
+    if (saver_.shown())
+        leave_saver(now);
     const char* owed = k == Over::Jump ? animating_term(false) : nullptr;
     land_np_fade();
     uint32_t was = 0;
@@ -12032,7 +12039,7 @@ void App::lift_opener(int64_t now)
 void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now, int lead,
                       std::vector<std::string> subs, bool mixed_title, bool mixed_subs)
 {
-    land_saver();
+    leave_saver(now);
     saver_touch_ = false;
     dialog_ = k;
     dialog_items_ = std::move(items);
@@ -15363,6 +15370,16 @@ void App::land_saver(int64_t keep)
         saver_cover_drop();
     if (keep < 0)
         saver_restore();
+}
+
+void App::leave_saver(int64_t now)
+{
+    if (!saver_.shown())
+        land_saver();
+    else if (mv_session_)
+        mv_yield(now);
+    else
+        hide_saver(now, Hide::Land);
 }
 
 void App::saver_start(int64_t now, bool local)
@@ -24623,7 +24640,7 @@ void App::open_keyboard(KbRequest r, int64_t now, const std::string& word)
             wipe_text(r.initial);
         return;
     }
-    land_saver();
+    leave_saver(now);
     saver_touch_ = false;
     begin_overlay(Over::Keyboard, now);
     kbd_.set_kana(prefs().kana_keys);
@@ -27595,7 +27612,7 @@ void App::open_guard(PageId mode, GuardGo go, int64_t now)
     guard_go_ = go;
     exit_hold_ = false;
     hide_toast();
-    land_saver();
+    leave_saver(now);
     saver_touch_ = false;
     nav_rep_ = nav_rep_bit_ = 0;
     menu_.open(Menu::Dialog, guard_title(mode), {guard_line(prefs())}, now, true, 0);
@@ -37052,7 +37069,8 @@ void App::lend_planes(const void* to)
     if (move_.live())
         frames_page_ = -1;
     menu_lent_ = menu_lent_ && page && menu_lend_ == layer1_gen_;
-    const bool on[3] = {over && !saver_behind() && page_gen_ != kPageSaver && !page_snapped() && !snap_secret_,
+    const bool on[3] = {over && !saver_behind() && !saver_.visible(now_) && page_gen_ != kPageSaver &&
+                            !page_snapped() && !snap_secret_,
                         over || rest, menu_lent_ || (over && over_ == Over::Keyboard)};
     FramePlane pl[3];
     for (int i = 0; i < 3; i++) {
@@ -48948,12 +48966,12 @@ namespace {
 constexpr int kCopyNear = 128, kSheetCopy = 200;
 constexpr uint16_t kOvPage = 64, kOvLayer = 65, kOvCover = 66, kOvGround = 67, kOvParts = 68, kOvLayerId = 69,
                    kOvCoverId = 70, kOvPress = 71, kOvPick = 72, kOvGridA = 73, kOvGridB = 74, kOvFan = 75, kOvRing = 76,
-                   kOvKeys = 77, kOvSaver = 78, kOvPickText = 79;
+                   kOvKeys = 77, kOvSnap = 78, kOvPickText = 79;
 
 static_assert(layer_in(LayerBlock::Overlay, kOvPage) && layer_in(LayerBlock::Overlay, kOvPickText) &&
                   kOvParts < kOvLayerId && kOvCoverId < kOvPress && kOvPress < kOvPick && kOvPick < kOvGridA &&
-                  kOvGridB < kOvFan && kOvFan + 1 == kOvRing && kOvRing + 1 == kOvKeys && kOvKeys < kOvSaver &&
-                  kOvSaver < kOvPickText,
+                  kOvGridB < kOvFan && kOvFan + 1 == kOvRing && kOvRing + 1 == kOvKeys && kOvKeys < kOvSnap &&
+                  kOvSnap < kOvPickText,
               "the overlay layer ids sit in the Overlay block");
 
 int pick_sheet(uint16_t id)
@@ -49919,7 +49937,7 @@ void App::kbd_snap(Canvas& c, int64_t now)
 
 bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
 {
-    if (id == kOvSaver) {
+    if (id == kOvSnap) {
         r.s = app->layer_[0].surface();
         r.key = tok::key_layer;
         r.fmt = LayerFmt::Opaque;
@@ -49928,7 +49946,7 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
         r.flat = true;
         r.bind = LayerBind::Live;
         r.secret = app->snap_secret_;
-        return app->page_gen_ == kPageSaver || app->page_snapped();
+        return app->page_snapped();
     }
     if (id == kOvParts) {
         if (!app->jparts_)
@@ -50185,11 +50203,11 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     uint32_t pv = page_quad_ver();
     bool by_id = panel_draws();
     uint16_t sheet = by_id ? kOvLayerId : kOvLayer, card = by_id ? kOvCoverId : kOvCover;
-    bool saver = page_gen_ == kPageSaver || page_snapped();
+    bool snapped = page_snapped();
     auto quad = [&](uint16_t id, uint16_t layer, Rect src, Xform xf, int a) {
         Op* o = f.add(OpKind::Quad, id);
         if (o) {
-            o->layer = layer == kOvPage && saver ? kOvSaver : layer;
+            o->layer = layer == kOvPage && snapped ? kOvSnap : layer;
             o->src = src;
             o->xf = xf;
             o->a = a;
@@ -50197,7 +50215,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             o->version = ov_panel(layer)                          ? over_ver_
                          : layer == kOvGridA || layer == kOvGridB ? jcontent_shown_
                          : layer == kOvParts                      ? jparts_shown_
-                         : layer == kOvPage && !saver             ? pv
+                         : layer == kOvPage && !snapped           ? pv
                                                                   : 0;
         }
         return o;

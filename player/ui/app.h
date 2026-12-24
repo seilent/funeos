@@ -3210,6 +3210,7 @@ private:
     bool ground_current() const;
     bool saver_blur_t16(NpParts& parts) const;
     void land_saver(int64_t keep = -1);
+    void leave_saver(int64_t now);
     void saver_text();
     void saver_strings(std::string& title, std::string& artist, std::string& album) const;
     bool saver_lyr_held() const;
@@ -3574,6 +3575,7 @@ private:
     bool mv_up() const;
     bool mv_ahead() const;
     void mv_follow(int64_t now);
+    void mv_yield(int64_t now);
     void mv_end(int64_t now);
     void lyrics_open(bool other, int64_t now);
     void set_lyrics_want(bool on, int64_t now);

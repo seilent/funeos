@@ -1559,7 +1559,6 @@ public:
             f->show(now);
     }
     void shot_play_stays(bool on) { play_stays_ = on; }
-    void shot_show_saver(int64_t now) { show_saver(now, (uint32_t)now, now); }
     void shot_saver_pin(int scene) { saver_.pin_next(scene); }
     uint32_t shot_over_ver() const { return over_ver_; }
     uint32_t shot_layer1_gen() const { return layer1_gen_; }
@@ -2346,6 +2345,7 @@ public:
     int64_t idle_start() const { return std::max(idle_from_, last_input_); }
     int64_t screen_off_from() const { return std::max(last_input_, unplug_at_); }
     int64_t saver_from() const { return std::max(last_input_, np_return_at_); }
+    int64_t saver_due() const { return std::max(saver_from() + saver_after_ms_, np_still_at_ + kT16PrepMs); }
     int64_t sleep_at() const { return sleep_at_; }
     void idle_warning(int64_t now);
     void start_sleep(int minutes, int64_t now);
@@ -3150,7 +3150,9 @@ private:
     bool rx_leave_due() const;
     void rx_leave(int64_t now);
     void show_saver(int64_t now, uint32_t seed, int64_t at);
+    bool np_still(int64_t now) const;
     bool t16_staged(int64_t now) const;
+    void t16_prep_drop();
     void layer0_drop();
     void layer0_back(const char* who);
     void home_drop(int64_t now);
@@ -3218,7 +3220,7 @@ private:
     bool saver_skip(const Event& e, int64_t now);
     void saver_frame(Canvas& c, int64_t now, Rect r);
     void saver_fade_layer(int64_t now);
-    void saver_fade_ops(Frame& f, int64_t now, int64_t at);
+    void saver_fade_ops(Frame& f, int64_t now);
     void draw_saver(int64_t now, Presenter& p);
     bool np_zooming(int64_t now) const;
     bool np_whole() const;
@@ -5358,7 +5360,8 @@ private:
     const char* ground_word_ = "bg";
     SaverSrc saver_src_;
     Frame saver_fr_;
-    int64_t np_out_at_ = -1, t16_prep_at_ = -1, saver_run_at_ = -1;
+    int64_t np_out_at_ = -1, t16_prep_at_ = -1, saver_run_at_ = -1, np_still_at_ = -1;
+    bool np_was_still_ = true;
     uint64_t t16_prep_key_ = 0;
     uint32_t t16_layers_ = 0, saver_us0_ = 0, saver_sync0_ = 0, saver_tsync0_ = 0, saver_late0_ = 0;
     uint32_t saver_held0_ = 0, saver_thumb0_ = 0, saver_swap0_ = 0, t16_bd_gen_ = 0, layer1_gen_ = 0;

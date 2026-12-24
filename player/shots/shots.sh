@@ -611,7 +611,7 @@ usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:acti
 [[ $board == a105 ]] || shot_list+=("${usbdac_list[@]}")
 stream_list=(stream:1000:rest stream:600:end stream:1500:page stream:150:press stream:0:fling stream:16:fling
     stream:33:fling stream:50:fling stream:66:fling stream:100:fling stream:200:fling stream:600:fling stream:0:flingback
-    stream:33:flingback stream:100:flingback stream:600:flingback stream:33:toastfling stream:500:saver
+    stream:33:flingback stream:100:flingback stream:600:flingback stream:33:toastfling
     stream:150:rowkey)
 [[ $board == v1 ]] && shot_list+=("${stream_list[@]}")
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(stream:150:rowheld)

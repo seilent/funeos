@@ -162,7 +162,6 @@ h1 v1,r1,a105,pb rsv4-stills saver:e:41485:accentoff saver:f:33035:accentoff sav
 h1 v1,r1,a105,pb rsv4-stills saver:s1:32400:accentoff saver:k:41700:accentoff saver:p:33050:accentoff
 h1 v1,r1,a105,pb rsv4-stills saver:r:24600:accentoff saver:j:33150:accentoff saver:l:26620:accentoff
 h1 v1,r1,a105,pb rsv4-stills saver:m:37185:accentoff saver:n:30655:accentoff saver:q:41225:accentoff
-h1 v1,r1,a105,pb 44-t16-page t16page:{0+25}:accentoff
 h1 v1,r1,a105,dx160,a30 45-saver-bd saverbd:{-17+100}:accentoff
 h1 v1,r1,a105,dx160,a30 45-saver-bd-blur saverbd:{-17+100}:blur:accentoff
 h1 v1,r1,a105,dx160,a30 45-saver-bd-zune saverbd:{-17+100}:zune:accentoff
@@ -283,7 +282,6 @@ h2 v1,r1,a105,pb rsv4-stills saver:e:41485:accentoff saver:f:33035:accentoff sav
 h2 v1,r1,a105,pb rsv4-stills saver:s1:32400:accentoff saver:k:41700:accentoff saver:p:33050:accentoff
 h2 v1,r1,a105,pb rsv4-stills saver:r:24600:accentoff saver:j:33150:accentoff saver:l:26620:accentoff
 h2 v1,r1,a105,pb rsv4-stills saver:m:37185:accentoff saver:n:30655:accentoff saver:q:41225:accentoff
-h2 v1,r1,a105,pb 44-t16-page t16page:{0+25}:accentoff
 h2 v1,r1,a105,pb 09-jump-open t14:{0+25}:songs:accentoff
 h2 v1,r1,a105,pb 10-jump-pick t14p:{0+55}:songs:accentoff
 h2 v1,r1,a105,pb 11-jump-close t14x:{0+19}:accentoff

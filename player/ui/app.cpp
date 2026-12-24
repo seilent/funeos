@@ -9886,7 +9886,7 @@ bool App::mv_ahead() const
     return prefs().lyrics_style == LyricsStyle::MV && (phase_ == Phase::Np || phase_ == Phase::NpEnter) &&
            !phone_track_ && lyrics_timed() && !lyrics_.lines.empty() && !np_.lyrics_mode() &&
            (!saver_.shown() || mv_session_) &&
-           !(saver_armed() && now_ >= saver_from() + saver_after_ms_ - Saver::kLeadMs);
+           !(saver_armed() && now_ >= saver_due() - Saver::kLeadMs);
 }
 
 void App::mv_follow(int64_t now)
@@ -9901,9 +9901,13 @@ void App::mv_follow(int64_t now)
     if (up && saver_.shown()) {
         mv_session_ = true;
     } else if (up && !off_ && !po_ && !saver_.visible(now)) {
-        mv_session_ = true;
-        show_saver(now, (uint32_t)now, now);
-        saver_go(now);
+        if (lyrics_form() == LyricsForm::Zune && !np_still(now)) {
+            lyr_hand_track_ = kNone;
+        } else {
+            mv_session_ = true;
+            show_saver(now, (uint32_t)now, now);
+            saver_go(now);
+        }
     } else if (!up && mv_session_) {
         if (lyrics_target() && !np_.lyrics_mode()) {
             if (var_at_ >= 0 && !lyr_fade_)
@@ -13243,7 +13247,7 @@ const char* App::saver_block() const
         return "not powered";
     if (charge && usb_wait)
         return "usb prompt";
-    if (off_after_s() != 0 && last_input_ + (int64_t)off_after_s() * 1000 <= saver_from() + saver_after_ms_)
+    if (off_after_s() != 0 && last_input_ + (int64_t)off_after_s() * 1000 <= saver_due())
         return "screen off first";
     if (off_)
         return "screen off";
@@ -13624,7 +13628,7 @@ uint32_t App::saver_art_gen() const
 uint64_t App::saver_slot_key(int64_t now)
 {
     int64_t lead = board::kSaverGroundCut ? kSaverGroundLeadMs : Saver::kLeadMs;
-    bool due = saver_armed() && now >= saver_from() + saver_after_ms_ - lead;
+    bool due = saver_armed() && now >= saver_due() - lead;
     if (!player_ || (saver_.shown() ? saver_.mv() : !due || saver_mv_due()))
         return 0;
     if (board::kSaverSlotLeadMs && saver_.shown() && !saver_.slot_wanted(now))
@@ -13872,7 +13876,7 @@ bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first)
     } else if (saver_behind() && saver_.moving(now)) {
         f.reset(bg, "vol-fade", (int)phase_, (int)over_, kFrameFull);
         f.damage = kScreen;
-        saver_fade_ops(f, now, at);
+        saver_fade_ops(f, now);
     } else if (saver_behind() && saver_np_ops(f, now)) {
         return true;
     } else {
@@ -14825,6 +14829,11 @@ void App::show_saver(int64_t now, uint32_t seed, int64_t at)
     turn_.strip = strip_;
     strip_.drop();
     bool staged = t16_staged(now), drop = board::kSaverDropBehind && staged;
+    if (phase_ == Phase::Np && !np_still(now) && !saver_mv_due())
+        fprintf(stderr, "funeos: saver start not staged: %s\n",
+                var_at_ >= 0                ? "now playing fade"
+                : np_.backdrop_fading(now) ? "backdrop fade"
+                                           : "backdrop dim");
     turn_.dropped = drop && !layer0_out_;
     {
         prof::Scope ps(prof::SaverSnap);
@@ -14927,10 +14936,22 @@ void App::saver_go(int64_t now)
     saver_run_mark(now);
 }
 
+bool App::np_still(int64_t now) const
+{
+    return var_at_ < 0 && !np_.backdrop_fading(now) && !np_.backdrop_dimmed(now);
+}
+
 bool App::t16_staged(int64_t now) const
 {
-    return phase_ == Phase::Np && var_at_ < 0 && !np_.backdrop_fading(now) && !np_.backdrop_dimmed(now) &&
-           std::strcmp(tok::motion_saverFadeForm, "staged") == 0 && !saver_mv_due();
+    return phase_ == Phase::Np && np_still(now) && std::strcmp(tok::motion_saverFadeForm, "staged") == 0 &&
+           !saver_mv_due();
+}
+
+void App::t16_prep_drop()
+{
+    t16_prep_at_ = -1;
+    t16_bd_ = false;
+    np_mask(false);
 }
 
 void App::layer0_drop()
@@ -15649,7 +15670,7 @@ bool App::ground_soon(int64_t now) const
     bool charge = prefs().saver_mode == SaverMode::Charge;
     return saver_playing() && prefs().saver_mode != SaverMode::Off && (!charge || (sys_ && sys_->powered())) && !off_ &&
            !po_ && !storage_ && !lock_shown_ && phase_ == Phase::Np &&
-           now >= saver_from() + saver_after_ms_ - kSaverGroundLeadMs;
+           now >= saver_due() - kSaverGroundLeadMs;
 }
 
 void App::ground_tick(int64_t now, bool show)
@@ -15989,13 +16010,11 @@ void App::saver_fade_layer(int64_t now)
     fonts_.begin_frame(kGlyphCap);
 }
 
-void App::saver_fade_ops(Frame& f, int64_t now, int64_t at)
+void App::saver_fade_ops(Frame& f, int64_t now)
 {
     if (Op* o = f.add(OpKind::Quad, kSaverOpPage)) {
         o->layer = kSvPage;
         o->src = kScreen;
-        if (saver_.shown())
-            o->xf = zoom_xf(Saver::t16_scale(at - saver_.shown_at()), fx_int(kPortraitW / 2), fx_int(kPortraitH / 2));
         o->blend = Blend::Copy;
         o->rgb = palette(dark_scheme()).bg;
         o->part = true;
@@ -16025,9 +16044,9 @@ void App::draw_saver(int64_t now, Presenter& p)
         }
         saver_fade_layer(now);
         Frame& f = saver_fr_;
-        f.reset(palette(dark_scheme()).bg, "t16page", (int)phase_, (int)over_, kFrameFull);
+        f.reset(palette(dark_scheme()).bg, "saverfade", (int)phase_, (int)over_, kFrameFull);
         f.damage = kScreen;
-        saver_fade_ops(f, now, p.show_at(now));
+        saver_fade_ops(f, now);
         saver_tail(f, now);
         saver_show(f, p, now);
         return;
@@ -31179,19 +31198,23 @@ void App::tick_at(int64_t now)
     }
     powered_was_ = powered;
     if (!style_on()) {
+        bool still = np_still(now);
+        if (still && !np_was_still_) {
+            np_still_at_ = now;
+            if (t16_prep_at_ >= 0 && !saver_.shown())
+                t16_prep_drop();
+        }
+        np_was_still_ = still;
+        int64_t due = saver_due();
         ground_tick(now);
         saver_slot_tick(now);
         mv_tick(now);
-        if (saver_armed() && now - saver_from() >= saver_after_ms_ - kT16PrepMs && now - saver_from() < saver_after_ms_ &&
-            t16_prep_at_ < 0 && t16_staged(now)) {
+        if (saver_armed() && now >= due - kT16PrepMs && now < due && t16_prep_at_ < 0 && t16_staged(now)) {
             t16_layer(now);
             t16_prep_at_ = now;
             t16_prep_key_ = t16_key();
-        } else if (t16_prep_at_ >= 0 && !saver_.shown() &&
-                   (!saver_armed() || now - saver_from() < saver_after_ms_ - kT16PrepMs)) {
-            t16_prep_at_ = -1;
-            t16_bd_ = false;
-            np_mask(false);
+        } else if (t16_prep_at_ >= 0 && !saver_.shown() && (!saver_armed() || now < due - kT16PrepMs)) {
+            t16_prep_drop();
         }
         if (log_info_on()) {
             const char* why = phase_ == Phase::Np ? saver_block() : nullptr;
@@ -31205,7 +31228,6 @@ void App::tick_at(int64_t now)
                 saver_from_seen_ = from;
             }
         }
-        int64_t due = saver_from() + saver_after_ms_;
         if (due - now < saver_after_ms_ / 2 && saver_armed()) {
             uint32_t track = seen_track();
             if (saver_asked_ != due || saver_asked_track_ != track) {
@@ -31614,7 +31636,7 @@ int64_t App::saver_boost_at() const
 {
     if (boost_lead_ <= 0 || !saver_armed() || saver_.shown())
         return -1;
-    int64_t due = saver_from() + saver_after_ms_;
+    int64_t due = saver_due();
     return (saver_warm_ == due ? due : due - Saver::kLeadMs) - boost_lead_;
 }
 
@@ -31714,10 +31736,10 @@ int64_t App::wake_step() const
         take(code_end(now_));
     if (saver_armed()) {
         if (t16_prep_at_ < 0 && t16_staged(now_))
-            take(saver_from() + saver_after_ms_ - kT16PrepMs);
-        if (saver_warm_ != saver_from() + saver_after_ms_ && !rest_animating())
-            take(std::max(now_ + 1, saver_from() + saver_after_ms_ - Saver::kLeadMs));
-        take(rest_animating() ? saver_from() + saver_after_ms_ : std::max(now_ + 1, saver_from() + saver_after_ms_));
+            take(saver_due() - kT16PrepMs);
+        if (saver_warm_ != saver_due() && !rest_animating())
+            take(std::max(now_ + 1, saver_due() - Saver::kLeadMs));
+        take(rest_animating() ? saver_due() : std::max(now_ + 1, saver_due()));
     }
     if (turn_.at >= 0)
         take(now_ + 1);
@@ -31733,7 +31755,7 @@ int64_t App::wake_step() const
         take(var_ask_at_ < 0 ? now_ + 1 : var_ask_at_ + kNpVarWaitMs);
     if (!style_on() && saver_blur_ground() && prefs().saver_mode != SaverMode::Off && !ground_asked_ &&
         ground_fail_ != ground_photo() && (ground_id_ != ground_photo() || ground_ref_.expired()))
-        take(saver_from() + saver_after_ms_ - kSaverGroundLeadMs);
+        take(saver_due() - kSaverGroundLeadMs);
     if (usb_settle_at_ > now_ && prefs().saver_mode == SaverMode::Charge)
         take(usb_settle_at_);
     if (saver_.shown() && !off_) {

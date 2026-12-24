@@ -858,7 +858,11 @@ public:
     enum class Spend { Other, Ahead, Prep, Press };
     void set_tick_budget(int64_t bytes) { tick_ = bytes; }
     void hold_tick(int64_t bytes) { hold_tick_ = bytes; }
-    void lyric_window(int64_t bytes) { lyr_room_ = bytes; }
+    void lyric_window(int64_t bytes, bool out = false)
+    {
+        lyr_after_ = out && board::kGlUpSpans > 0;
+        lyr_room_ = !out ? bytes : lyr_after_ ? tick_ : 0;
+    }
     int64_t twins_owed() const { return twins_owed_; }
     void set_paint_budget(int64_t bytes) { paint_tick_ = bytes; }
     void joint(bool on) { joint_ = on; }
@@ -1324,7 +1328,7 @@ private:
     uint32_t ups_at_ = 0;
     int64_t lower_at_ = 0;
     bool due_ = false, framed_ = false, rest_ = false, joint_ = false, rest_paint_ = false, scheme_hold_ = false;
-    bool scheme_held_ = false, drag_pass_ = false;
+    bool scheme_held_ = false, drag_pass_ = false, lyr_after_ = false;
     int scheme_ticks_ = 0;
     Rect owed_;
     uint32_t probe_ = 0;

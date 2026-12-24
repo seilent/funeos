@@ -1888,6 +1888,15 @@ void NowPlaying::lyric_step(int64_t now)
     lyric_lay(now);
 }
 
+void NowPlaying::lyric_behind(int64_t now)
+{
+    if (!lyrics_shown() || !by_ops())
+        return;
+    ops_gen_++;
+    Scope scope(Fit::Kept, "np");
+    lyric_step(now);
+}
+
 bool NowPlaying::lyric_stale() const
 {
     if (lyr_text_ != sheet_gen_)
@@ -1922,7 +1931,7 @@ void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead,
         from = line_shown_;
     }
     if (shown && plain_text()) {
-        if (asks && same && plain_shown() && !(plain_.live && plain_.full)) {
+        if (asks && same && plain_shown() && !(plain_.live && plain_.full) && !lyric_late()) {
             plain_step(false, now);
             ops_gen_++;
         } else if (!asks && !plain_.live && lyr_wait_at_ >= 0 &&
@@ -2043,6 +2052,7 @@ void NowPlaying::lyric_leave(int64_t now)
     sheet_text();
     lyr_gate_ = LyrGate::Force;
     lyr_wait_at_ = -1;
+    lyr_late_ = false;
     if (shown_.track != line_track_ || lyr_text_ != sheet_gen_)
         step_lyrics(now);
     lines_held_ = true;
@@ -2628,6 +2638,11 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
     Scope scope(Fit::Kept, "np");
     if (band_.f && img == band_.img)
         return;
+    if (band_.f && !cut && !land_next_) {
+        band_.img = std::move(img);
+        band_.at = at >= 0 ? at - (now - band_.t1) : -1;
+        return;
+    }
     mix_flush(now);
     if (img == bd_)
         return;
@@ -2666,7 +2681,8 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
         bd_prev_ = bd_->plain;
         handed_.reset();
     } else if (cur.a > 0 || cur.old_a > 0) {
-        std::unique_ptr<Image> f = !mix_ || !(cur.a > 0 && bd_) ? screen_frame() : nullptr;
+        bool own = !mix_ || !(cur.a > 0 && bd_) || (kQuadDim && mix_bands_);
+        std::unique_ptr<Image> f = own ? screen_frame() : nullptr;
         std::unique_ptr<Image> g =
             kPix16 && dim > 0 && dim == rest_dim() && fold_room_ && fold_room_() ? screen_frame() : nullptr;
         if (f && mix_bands_) {
@@ -2753,6 +2769,7 @@ void NowPlaying::mix_take(int64_t now)
 {
     ops_gen_++;
     mix_strip_ = strip_ground(now);
+    mix_record(band_.cur);
     MixBand b = std::move(band_);
     band_ = MixBand{};
     mix_ = std::move(b.f);
@@ -4667,7 +4684,7 @@ void NowPlaying::mix_record(const Backdrop& cur)
         if (i < 0 || r.n >= 3)
             return false;
         int ring = i == kBdFrames - 1 ? -1 : ring_of(bd_ptr(i));
-        if (i != kBdFrames - 1 && ring < 0)
+        if (i == kBdFrames - 1 ? mix_gen_ != mix_seen_ : ring < 0)
             return false;
         r.layer[r.n] = (uint16_t)(ring < 0 ? kNpMix : kNpBd0 + ring);
         r.ver[r.n] = ring < 0 ? bd_ver_[i] : bd_ring_ver_[ring];
@@ -4829,7 +4846,7 @@ int NowPlaying::ring_of(const std::shared_ptr<const Image>& g) const
         for (const std::shared_ptr<const Image>& s : stage_)
             if (s && same(bd_ring_[r], s))
                 return true;
-        return false;
+        return band_.img && band_.img->plain && same(bd_ring_[r], band_.img->plain);
     };
     int free = -1;
     for (int r = 0; r < kNpBds; r++) {
@@ -5132,6 +5149,8 @@ void NowPlaying::step(int64_t now)
         ring_of(bd_ptr(i));
     for (const std::shared_ptr<const Image>& s : stage_)
         ring_of(s);
+    if (band_.img)
+        ring_of(band_.img->plain);
     if (const Image* g = rest_bd().get(); g != rest_bd_px_) {
         rest_bd_px_ = g;
         rest_bd_ver_++;
@@ -5145,7 +5164,8 @@ void NowPlaying::step(int64_t now)
         shade_ok_ = rest_ok();
         shade_ver_++;
     }
-    if (Rect r; by_ops() && lyrics_shown()) {
+    bool late = lyric_late();
+    if (Rect r; by_ops() && lyrics_shown() && !late) {
         thumb_step(now, r);
         if (plain_shown() && !plain_rows_.empty() && edge_step(now) && plain_.live)
             lyric_draws(now);
@@ -5179,7 +5199,7 @@ void NowPlaying::step(int64_t now)
     take_sites();
     if (!plain_shown())
         plain_fade_.track(false, false, now);
-    if (lyrics_shown() && by_ops())
+    if (lyrics_shown() && by_ops() && !late)
         lyric_step(now);
     covers(now);
     bool first = !looked_;
@@ -5948,7 +5968,7 @@ void NowPlaying::drop_view()
     if (held_view_.on)
         mark(kSiteDropView);
     held_view_ = HeldView{};
-    plain_held_ = false;
+    plain_held_ = lyr_late_ = false;
     sheet_marks();
     tiles_.keep_tile(nullptr);
 }

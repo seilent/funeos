@@ -10013,11 +10013,12 @@ void App::lyrics_fade(int64_t now, bool key)
         }
         np_.set_lyrics_mode(!np_.lyrics_mode());
         np_.set_dim(np_.lyrics_shown(), now, ms(tok::motion_variantFade), Curve::Decel);
+        lyr_fade_ = true;
+        np_.set_lyric_late(np_lyrics_behind());
         np_.step(now);
         var_in_ = var_lyr_ = var_in_wait_ = var_drawn_ = var_second_ = false;
         var_at_ = var_go_at_ = now;
         var_in_at_ = lyr_back_at_ = lyr_turn_at_ = -1;
-        lyr_fade_ = true;
         bd_yield_ = key;
         return;
     }
@@ -10094,6 +10095,7 @@ void App::reverse_lyrics(int64_t now)
         lyr_back_at_ = -1;
     }
     if constexpr (kQuadDim) {
+        np_.set_lyric_late(np_lyrics_behind());
         np_.step(now);
         bd_yield_ = true;
     }
@@ -10123,8 +10125,11 @@ App::FadeLeg App::lyrics_leg(int64_t now)
     int d = ms(tok::motion_variantFade);
     bool second = lyrics_second(now);
     if (np_.view_held() && second != var_second_) {
+        bool late = np_.lyric_late();
         fonts_.begin_frame(-1);
         np_drop_view();
+        if (late)
+            np_.step(now);
     }
     l.held = np_.view_held();
     if (!l.held && var_in_at_ < 0) {
@@ -15889,7 +15894,7 @@ void App::ground_tick(int64_t now, bool show)
             ground_room_ = RoomWait{};
             GroundAsk a;
             a.id = id;
-            std::shared_ptr<const BdImage> b = np_.backdrop_ref();
+            std::shared_ptr<const BdImage> b = np_.backdrop_shared();
             a.src = board::kBackdropRows || !b ? nullptr : b->x888;
             a.shade = NowPlaying::backdrop_shade();
             a.bg = palette(dark_scheme()).bg;
@@ -39403,9 +39408,19 @@ uint32_t App::np_sheets_whole() const
     return m;
 }
 
-void App::np_lyric_tick(int64_t now)
+bool App::np_lyrics_behind() const
+{
+    return lyr_fade_ && np_.view_held() && phase_ == Phase::Np && over_ == Over::None && !off_ && !lock_shown_ &&
+           !saver_.visible(now_) && backend_.gpu_on();
+}
+
+void App::np_lyric_tick(int64_t now, bool behind)
 {
     using Gate = NowPlaying::LyrGate;
+    bool late = np_lyrics_behind();
+    np_.set_lyric_late(late);
+    if (late && !behind)
+        return;
     bool np = phase_ == Phase::Np, open = phase_ == Phase::NpEnter && mv_.to == PageId::Np;
     bool clear = !off_ && !lock_shown_ && !saver_.visible(now), over = over_ != Over::None;
     bool ahead = !np_.lyrics_mode() && !np_.variant() && lyrics_timed() && lyrics_target();
@@ -48644,7 +48659,7 @@ Rect App::np_fade_show(int64_t now, Presenter& p)
     const FadeLeg leg = lyr_fade_ ? lyrics_leg(now) : variant_leg(now);
     bool waiting = leg.ask, held = leg.held, in_wait = leg.wait, stepped = false;
     bool out_leg = held && leg.a > 0;
-    backend_.lyric_window(out_leg ? 0 : held || in_wait ? INT64_MAX : backend_.tick_budget());
+    backend_.lyric_window(held || in_wait ? INT64_MAX : backend_.tick_budget(), out_leg);
     if ((waiting || in_wait) && var_drawn_ && !page_full_ && !backend_.due() && !toast_.visible(now)) {
         {
             prof::Scope ps(prof::NpStep);
@@ -48771,6 +48786,10 @@ Rect App::np_fade_show(int64_t now, Presenter& p)
     if (leg.done) {
         end_np_fade();
         full_redraw("np_fade_show");
+    }
+    if (np_lyrics_behind()) {
+        np_lyric_tick(now, true);
+        np_.lyric_behind(now);
     }
     if (sh == fd::Shown::None || sh == fd::Shown::Held)
         return {};

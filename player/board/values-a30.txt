@@ -259,7 +259,7 @@ trait kArtAskedFirst 0
 trait kArtPreload 0
 trait kSaverGroundCut 0
 trait kBackdropRows 0
-trait kMixBands 0
+trait kMixBands 1
 trait kGround5 0
 trait kFlatRuns 0
 trait kMoveGroundCut 0

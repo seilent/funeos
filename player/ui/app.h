@@ -4507,7 +4507,8 @@ private:
     bool np_key_owed(uint16_t id) const;
     bool np_lyric_owed() const;
     uint32_t np_sheets_whole() const;
-    void np_lyric_tick(int64_t now);
+    bool np_lyrics_behind() const;
+    void np_lyric_tick(int64_t now, bool behind = false);
     uint16_t lyr_warm_[NowPlaying::kLyrSheets] = {};
     int lyr_warm_n_ = 0;
     bool np_exit_pend() const;
@@ -4613,6 +4614,8 @@ private:
     static constexpr bool np_exit_held(bool, int64_t&, int64_t, const char*) { return false; }
     static constexpr bool np_land_held(int64_t) { return false; }
     static constexpr bool np_ops_gate() { return false; }
+    static constexpr bool np_lyrics_behind() { return false; }
+    static constexpr void np_lyric_tick(int64_t, bool = false) {}
     static constexpr void np_pose_take() {}
     static constexpr void np_pose_end() {}
     static constexpr void np_first_step(int64_t) {}

@@ -1813,7 +1813,8 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                 if (only && w.ids[i] != only)
                     continue;
                 bool lyr = end >= 0 && w.by == WarmBy::NpLyr;
-                if (w.miss[i] == pool_gen_ + 1 || (lyr && lyr_room_ <= 0))
+                if (w.miss[i] == pool_gen_ + 1 || (lyr && lyr_room_ <= 0) ||
+                    (frame && end < 0 && lyr_after_ && w.by == WarmBy::NpLyr))
                     continue;
                 int k = set_key(w.ids[i]);
                 if (!k || k >= kGpuIdKey0) {

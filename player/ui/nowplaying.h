@@ -287,6 +287,9 @@ public:
     static constexpr int kSheets = 3, kLyrSheets = 2 * kSheets, kLyrLines = 26, kLyrOps = 8 + kLyrLines + 1 + 4;
     void lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead, int64_t now);
     void lyric_still() { sheet_more_ = false; }
+    void set_lyric_late(bool on) { lyr_late_ = on; }
+    bool lyric_late() const { return lyr_late_ && held_view_.on; }
+    void lyric_behind(int64_t now);
     int lyric_sheets(uint16_t* id, int cap) const;
     int lyric_owed(uint16_t* id, int cap) const;
     int lyric_keys(uint16_t* id, uint32_t* ver, int cap) const;
@@ -554,6 +557,8 @@ public:
     }
     void drop_handed()
     {
+        if (!handed_ && !next_)
+            return;
         mix_flush(band_.now);
         if (handed_ || next_) {
             mark(kSiteDropHanded);
@@ -1543,7 +1548,7 @@ private:
     LyrGate lyr_gate_ = LyrGate::Ask;
     uint32_t lyr_whole_[kLyrSheets] = {}, lyr_text_ = 0;
     int lyr_line_ = kNoLyrics;
-    bool lyr_short_ = false, lyr_wait_old_ = false, lyr_raster_ = false;
+    bool lyr_short_ = false, lyr_wait_old_ = false, lyr_raster_ = false, lyr_late_ = false;
     int64_t lyr_wait_at_ = -1;
     fx col_bottom_ = 0;
     BtSend* send_ = nullptr;

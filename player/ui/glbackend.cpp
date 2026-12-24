@@ -522,6 +522,22 @@ void GlBackend::named_high(const char* label)
              kGpuClassCounts[(size_t)kClsScreen], all, label);
 }
 
+void GlBackend::say_sent(const char* label)
+{
+    constexpr int64_t kSayBytes = 256 * 1024;
+    int64_t all = 0;
+    std::string keys;
+    for (const auto& [key, bytes] : sent_keys_) {
+        all += bytes;
+        if (keys.size() < 200)
+            keys += ", key " + std::to_string(key) + " layer " + std::to_string(layer_of(key)) + " " +
+                    std::to_string(bytes);
+    }
+    sent_keys_.clear();
+    if (all >= kSayBytes)
+        log_info("funeos: gl before post %s: %lld B%s\n", label, (long long)all, keys.c_str());
+}
+
 void GlBackend::say_short(int key)
 {
     if (!std::exchange(recs_[(size_t)key].said, true))
@@ -2222,6 +2238,14 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
         (keep(key) || held(key, wl, wv)))
         defer = GpuDefer::Named;
     table_.wrote(key, dirty, whole, bytes, paid, defer, gx, gnd, owe, put);
+    if (bytes > 0 && log_info_on()) {
+        auto of = std::find_if(sent_keys_.begin(), sent_keys_.end(),
+                               [&](const std::pair<uint16_t, int64_t>& s) { return s.first == key; });
+        if (of == sent_keys_.end())
+            sent_keys_.emplace_back((uint16_t)key, bytes);
+        else
+            of->second += bytes;
+    }
     ink_owe(key, dirty);
 }
 
@@ -5053,6 +5077,7 @@ void GlBackend::tick(bool animating)
         spent_[(int)Spend::Ahead] = 0;
     }
     rest_up_ = 0;
+    sent_keys_.clear();
     rest_due_ = !animating;
 }
 
@@ -5551,6 +5576,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                     owed_from_ = prof::mono_ns();
                 table_.own_go();
             }
+            say_sent(run.label);
             h.posted(seq);
             bool ahead_rows = o.timed && o.lead < 0;
             if (bool fills = h.fills(); fills || ahead_rows || warm_owed()) {
@@ -5598,6 +5624,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                     u.post_ns = prof::mono_ns() - t0;
                 }
             }
+            sent_keys_.clear();
             run.post_stale = stale.any();
             run.land = o.land;
             run.end_posted = (f.flags & kFrameEnd) != 0;

@@ -1145,6 +1145,7 @@ private:
     bool keep(int key) const;
     void demand(int cls, int key);
     void named_high(const char* label);
+    void say_sent(const char* label);
     void collect(const Frame& f, const FrameSources& src);
     int id_key(uint16_t layer) const;
     bool id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, LayerRef& r, GpuKind& kind) const;
@@ -1274,6 +1275,7 @@ private:
     std::vector<PaintRec> paint_;
     std::vector<MasterRec> master_;
     std::vector<uint16_t> pins_;
+    std::vector<std::pair<uint16_t, int64_t>> sent_keys_;
     std::vector<HoldRec> held_pins_;
     std::vector<GroupRec> groups_;
     std::vector<std::vector<uint32_t>> ink_;

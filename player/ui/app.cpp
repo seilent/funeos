@@ -15730,6 +15730,7 @@ void App::draw_saver(int64_t now, Presenter& p)
     }
     p.present(r);
     backend_.direct(r);
+    glass_gpu_ = false;
 }
 
 void App::draw_mv(int64_t now, Presenter& p)
@@ -21848,12 +21849,17 @@ bool App::read_frame(int64_t now, Presenter& p, Rect& d)
             band_ops(f, read_band_, now, -1, read_dots_top());
         toast_step(now);
         toast_ops(f, 5, 6, 7);
+        bool bar = nav_up(now);
+        if (bar)
+            nav_ops(f, kNavBand, now);
         FrameHooks hooks;
         ShowOpts o;
         o.commit = true;
         fd::Shown shown = show(f, read_src_, p, now, hooks, o);
         if (shown == fd::Shown::Held)
             return true;
+        if (bar)
+            nav_post(nav_cur_[0].ver);
         if (s == w)
             read_.apply(s);
         read_post_slot_ = s;
@@ -35976,7 +35982,7 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     shows_++;
     o.seq = frame_seq_;
     o.tick = tick_ns_;
-    o.cpu = o.cpu || (nav_on() && !stack_.empty() && o.nav);
+    o.cpu = o.cpu || (o.nav && nav_painted());
     show_cpu_ = o.cpu;
 #ifndef FD_ALSA
     if (shot_show_)
@@ -36040,6 +36046,8 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
         np_band_drop();
 #endif
     shown_gpu_ = s == fd::Shown::Gpu;
+    if (s == fd::Shown::Gpu || s == fd::Shown::Cpu)
+        glass_gpu_ = shown_gpu_;
     return s;
 }
 
@@ -38073,7 +38081,7 @@ bool App::np_exit_pend() const { return lyr_exit_; }
 
 bool App::np_exit_wait() const
 {
-    return !(gpu_p_ && gpu_p_->gpu_up() && !(nav_on() && !stack_.empty())) || !np_keys_owed();
+    return !(gpu_p_ && gpu_p_->gpu_up() && !nav_painted()) || !np_keys_owed();
 }
 
 bool App::np_exit_held(bool pend, int64_t& asked, int64_t now, const char* what)
@@ -38121,7 +38129,7 @@ bool App::np_land_held(int64_t at)
 
 bool App::np_ops_gate() const
 {
-    return gpu_p_ && gpu_p_->gpu_up() && np_.by_ops() && !(nav_on() && !stack_.empty());
+    return gpu_p_ && gpu_p_->gpu_up() && np_.by_ops() && !nav_painted();
 }
 
 bool App::np_touch_due() const
@@ -48662,8 +48670,7 @@ uint16_t App::panel_id() const
 {
     bool pull = pull_owns();
     if ((!pull && (menu_master_ || layer1_gen_ != over_gen_)) || (pair_code_open() && pair_code_) ||
-        (over_ == Over::Dialog && dialog_ == DialogKind::WebPair) || (nav_on() && !stack_.empty()) || move_.live() ||
-        page_gen_ == kPageSaver)
+        (over_ == Over::Dialog && dialog_ == DialogKind::WebPair) || move_.live() || page_gen_ == kPageSaver)
         return 0;
     if (over_ == Over::Sheet || pull)
         return kOvLayerId;
@@ -49287,7 +49294,7 @@ void App::jump_rest(int64_t now)
         jump_release();
     bool up = over_ == Over::Jump && !over_moving_ && !jump_.moving() && !jump_.dragging();
     bool closed = over_ == Over::None && jump_opens();
-    if ((!up && !closed) || kbd_.active() || nav_on() || !still(now))
+    if ((!up && !closed) || kbd_.active() || (nav_on() && !backend_.gpu_on()) || !still(now))
         return;
     if (closed)
         jump_coming(now);
@@ -58917,6 +58924,13 @@ bool App::nav_up(int64_t now) const
     return phase_ != Phase::Np || strip_.visible(now);
 }
 
+bool App::nav_painted() const
+{
+    if (move_.live())
+        return nav_on() && !stack_.empty() && !mv_.np;
+    return phase_ == Phase::Np && nav_up(now_);
+}
+
 bool App::np_strip_due(int64_t now) const
 {
     return nav_on() && phase_ == Phase::Np && (strip_.moving(now) || strip_drawn_ != strip_.visible(now));
@@ -59006,8 +59020,14 @@ Rect App::nav_tail(Presenter& p, Rect d, int64_t now, bool was)
         nav_drawn_ = NavBar::Look{};
         return d;
     }
+    glass_gpu_ = glass_gpu_ && d.empty();
     if (nav_posted_)
         return d;
+    if (glass_gpu_) {
+        bool framed = rest_admits(top()) || top() == PageId::Read;
+        page_full_ = page_full_ || (!framed && nav_due(now));
+        return d;
+    }
     NavBar::Look l = nav_glyphs(now, 0);
     Rect band = NavBar::band();
     nav_shown_ = true;
@@ -59117,12 +59137,11 @@ void App::nav_warm(int64_t now)
     int n = land || page ? 1 : 0;
     for (int i = 0; i < n; i++)
         nav_note(ids[i], now, land);
-    int w = nav_on() && !stack_.empty() ? 0 : n;
-    uint16_t set = w ? ids[0] : 0;
+    uint16_t set = n ? ids[0] : 0;
     if (set == nav_warm_)
         return;
     nav_warm_ = set;
-    backend_.warm_layers(WarmBy::Nav, fd::Warm::Rest, &nav_src_, ids, w);
+    backend_.warm_layers(WarmBy::Nav, fd::Warm::Rest, &nav_src_, ids, n);
 }
 
 int App::nav_parts(uint32_t v, Rect* out, int cap) const

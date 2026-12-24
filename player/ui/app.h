@@ -3978,6 +3978,7 @@ private:
     bool nav_due(int64_t now) const;
     bool np_strip_due(int64_t now) const;
     bool nav_up(int64_t now) const;
+    bool nav_painted() const;
     bool look_due(int64_t now) const;
     bool nav_moving(int64_t now) const;
     bool np_in_motion(int64_t now) const;
@@ -5016,7 +5017,7 @@ private:
     std::function<bool()> input_waiting_;
     std::function<void(bool)> key_down_;
     std::function<bool(const std::string&)> bt_held_;
-    bool shown_gpu_ = false;
+    bool shown_gpu_ = false, glass_gpu_ = false;
     Rect shown_home_;
     int64_t lat_at_ = -1;
     uint64_t lat_seq_ = 0;

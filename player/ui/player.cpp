@@ -2235,7 +2235,7 @@ void Player::run_held(std::vector<Held> list, bool swap)
             next();
             break;
         case Held::Prev:
-            prev();
+            prev(h.prev);
             break;
         case Held::Add:
             insert(h);
@@ -2515,15 +2515,17 @@ void Player::count_fail(uint32_t row)
     fails_.run_n++;
 }
 
-void Player::prev()
+void Player::prev(PrevTo to)
 {
-    if (hold({Held::Prev}) || q_.empty() || !card_ready())
+    Held h{Held::Prev};
+    h.prev = to;
+    if (hold(std::move(h)) || q_.empty() || !card_ready())
         return;
     if (eng_) {
         press_word_ = eng_->loss_word();
         fail_reset();
         edge(PlayEdge::Seek, current_key(), position_ms());
-        if (session_.status() != fa::Session::Status::Stopped && position_ms() >= kRestartMs) {
+        if (to == PrevTo::ByTime ? prev_restarts() : to == PrevTo::Restart) {
             session_.seek(0);
             return;
         }
@@ -4771,10 +4773,15 @@ uint32_t Player::prev_track() const
     return s < 0 ? kNone : track_of_row(q_.row_at((uint32_t)s));
 }
 
+bool Player::prev_restarts() const
+{
+    return eng_ && session_.status() != fa::Session::Status::Stopped && position_ms() >= kRestartMs;
+}
+
 uint32_t Player::prev_target() const
 {
     uint32_t cur = track(), pv = prev_track();
-    if (eng_ && session_.status() != fa::Session::Status::Stopped && position_ms() >= kRestartMs)
+    if (prev_restarts())
         return cur;
     return pv == kNone ? cur : pv;
 }

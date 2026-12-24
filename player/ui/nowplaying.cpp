@@ -381,11 +381,17 @@ void NowPlaying::from_changed()
     mark(kSiteRowsChanged);
 }
 
+void NowPlaying::slide_aim()
+{
+    drag_.next = player_->next_track();
+    drag_.prev = player_->prev_target();
+    drag_.prev_to = player_->prev_restarts() ? PrevTo::Restart : PrevTo::Song;
+}
+
 void NowPlaying::slide_lock()
 {
     drag_.live = drag_.locked = true;
-    drag_.next = player_->next_track();
-    drag_.prev = player_->prev_target();
+    slide_aim();
     int side = std_px(kLay.art);
     if (drag_.next != kNone)
         tiles_.track(drag_.next, side, SvcArtPrio::Queue);
@@ -399,10 +405,8 @@ bool NowPlaying::slide_commit(int dir, int64_t cap)
     Scope scope(Fit::Kept, "np");
     if (!drag_.up || drag_.target != kNone || drag_.land_at >= 0 || !player_)
         return false;
-    if (!drag_.locked) {
-        drag_.next = player_->next_track();
-        drag_.prev = player_->prev_target();
-    }
+    if (!drag_.locked)
+        slide_aim();
     uint32_t to = dir > 0 ? drag_.next : drag_.prev;
     if (to == kNone)
         return false;
@@ -3458,10 +3462,8 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
                                     (!bottom_band_ || e.y < canvas_h() - std_u(tok::gesture_bottom));
         if (!pending)
             drag_.start = drag_.armed ? shown_.track : kNone;
-        if (drag_.armed) {
-            drag_.next = player_->next_track();
-            drag_.prev = player_->prev_target();
-        }
+        if (drag_.armed)
+            slide_aim();
         press_down(e.x, e.y, now);
         if (title_pressed()) {
             title_glow_.down(0, now);

@@ -3432,8 +3432,8 @@ private:
     void svc_favorite(int64_t now);
     void svc_fav_show(bool on);
     void svc_fav_tick();
-    void transport(const Event& e, int64_t now);
-    bool transport_core(const Event& e, int64_t now);
+    void transport(const Event& e, int64_t now, PrevTo to = PrevTo::ByTime);
+    bool transport_core(const Event& e, int64_t now, PrevTo to = PrevTo::ByTime);
     void hub_play(int64_t now, bool knob);
     bool hub_req(PlayReq& r);
     PlayReq detail_req(const DetailPage& pg, std::vector<uint32_t> tracks, uint32_t start) const;
@@ -4817,7 +4817,7 @@ private:
     int strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row);
     void home_pan(int d, int64_t now);
     void key_pan(bool front, int64_t now);
-    void np_skip(const Event& e, int64_t now);
+    void np_skip(const Event& e, int64_t now, PrevTo to = PrevTo::ByTime);
     bool swipe_ok();
     bool edge_terms();
     bool edge_ok();

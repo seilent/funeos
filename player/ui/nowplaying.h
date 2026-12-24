@@ -729,6 +729,7 @@ public:
     fx slide_offset(int64_t now) const;
     bool slide_commit(int dir, int64_t cap);
     uint32_t slide_target() const { return drag_.target; }
+    PrevTo slide_prev_to() const { return drag_.prev_to; }
     bool slide_busy() const { return drag_.up || drag_.land_at >= 0 || drag_.target != kNone; }
     bool slide_held(int64_t now) const;
     void slide_step(int64_t now);
@@ -1079,6 +1080,7 @@ private:
         bool touch = false, armed = false, locked = false, live = false, up = false, cut = false;
         fx d = 0, from = 0;
         uint32_t start = kNone, next = kNone, prev = kNone, target = kNone;
+        PrevTo prev_to = PrevTo::ByTime;
         int dir = 0;
         int64_t up_at = -1, land_at = -1, landed_at = -1, shown_at = -1, cap = 0;
     };
@@ -1117,6 +1119,7 @@ private:
     fx title_bottom() const { return next_base(std::max(next_lines() - 1, 0)); }
     void note_next();
     void slide_lock();
+    void slide_aim();
     void covers(int64_t now);
     void draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown);
     int art_in(int64_t now);

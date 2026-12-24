@@ -123,6 +123,7 @@ void keep_rows(PlayReq& r, const std::vector<uint8_t>& keep);
 
 enum class Commit : uint8_t { Done, Wanted, Card, None, Dropped };
 enum class Skip : uint8_t { Moved, Deferred, Refused };
+enum class PrevTo : uint8_t { ByTime, Restart, Song };
 
 struct ThroughList {
     enum State : uint8_t { None, Wait, Gone, Unreadable, Ready } state = None;
@@ -229,7 +230,7 @@ public:
     void resume();
     void yield_to_live();
     Skip next();
-    void prev();
+    void prev(PrevTo to = PrevTo::ByTime);
     void toggle_shuffle();
     void set_shuffle(bool on);
     void cycle_repeat();
@@ -441,6 +442,7 @@ public:
     uint32_t track() const;
     uint32_t next_track() const;
     uint32_t prev_track() const;
+    bool prev_restarts() const;
     uint32_t prev_target() const;
     uint32_t upcoming_track(uint32_t n) const;
     int64_t position_ms() const;
@@ -499,6 +501,7 @@ private:
             Pause, Resume, Yield, Next, Prev, Add, Shuffle, ShuffleTo, Cycle, RepeatTo, Drop, Unorigin, Reorigin
         } kind;
         bool on = false, hit = false;
+        PrevTo prev = PrevTo::ByTime;
         fa::Repeat repeat = fa::Repeat::Off;
         std::vector<std::string> paths;
         std::vector<fa::Span> spans;

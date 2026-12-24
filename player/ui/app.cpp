@@ -25891,7 +25891,7 @@ void App::vol_seek()
         player_->seek_ms(vol_.seek_to());
 }
 
-bool App::transport_core(const Event& e, int64_t now)
+bool App::transport_core(const Event& e, int64_t now, PrevTo to)
 {
     if (!player_)
         return false;
@@ -25908,7 +25908,7 @@ bool App::transport_core(const Event& e, int64_t now)
             play_owed_ = 0;
             player_->toggle();
         } else if (e.kind == Ev::Prev) {
-            player_->prev();
+            player_->prev(to);
         } else {
             player_->next();
         }
@@ -25917,9 +25917,9 @@ bool App::transport_core(const Event& e, int64_t now)
     return true;
 }
 
-void App::transport(const Event& e, int64_t now)
+void App::transport(const Event& e, int64_t now, PrevTo to)
 {
-    if (!transport_core(e, now))
+    if (!transport_core(e, now, to))
         return;
     np_.invalidate("transport");
     if (over_ == Over::Volume) {
@@ -56838,10 +56838,10 @@ bool App::pivot_key(const Event& e, int64_t now, bool loop)
 
 bool App::dac_held() const { return held(PageId::UsbDac) || usb_dac_scope(); }
 
-void App::np_skip(const Event& e, int64_t now)
+void App::np_skip(const Event& e, int64_t now, PrevTo to)
 {
     if (!phone_key(e) && !dac_held())
-        transport(e, now);
+        transport(e, now, to);
 }
 
 bool App::swipe_ok()
@@ -57124,9 +57124,10 @@ void App::swipe_act(Swipe s, int64_t now)
         else if (!np_.lyrics_shown())
             open_queue(now);
     } else if (phase_ == Phase::Np) {
-        if (!np_.slide_touch() || (player_ && player_->track() == np_.slide_start() && card_queue_ok() &&
-                                   np_.slide_commit(d, kHoldCapMs)))
-            np_skip({d > 0 ? Ev::Next : Ev::Prev, now}, now);
+        bool slid = np_.slide_touch();
+        if (!slid || (player_ && player_->track() == np_.slide_start() && card_queue_ok() &&
+                      np_.slide_commit(d, kHoldCapMs)))
+            np_skip({d > 0 ? Ev::Next : Ev::Prev, now}, now, slid ? np_.slide_prev_to() : PrevTo::ByTime);
     } else if (phase_ == Phase::Page && pivot_page(top()))
         switch_pivot_of(top(), d, now);
     else if (phase_ == Phase::Home)

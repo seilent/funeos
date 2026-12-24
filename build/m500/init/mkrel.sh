@@ -5,7 +5,7 @@ set -eu
 : "${RB:?RB is the reboot helper}"
 : "${FLASH:?FLASH is the funeos-m500-flash binary}"
 : "${SLOT:?SLOT is the funeos-m500slot binary}"
-: "${MODDIR:?MODDIR holds the .ko files named in modules.list and audio.list}"
+: "${MODDIR:?MODDIR holds the .ko files named in modules.list, audio.list and gpu.list}"
 : "${OUT:?OUT is the image output dir}"
 : "${EXTRA:?EXTRA is the recovery list build/m500/recovery/extra.sh writes}"
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -20,7 +20,7 @@ MARK=$(sed -n 's/^MARK=//p' $HERE/rel.sh)
 PINS=$HERE/mods.sha256
 N=0
 set --
-for L in modules.list audio.list; do
+for L in modules.list audio.list gpu.list; do
     while read -r M A; do
         [ -n "$M" ] || continue
         [ "$(cut -c67- $PINS | grep -c -x -F "$M")" = 1 ] || { echo "$M has no single pin in mods.sha256" >&2; exit 1; }
@@ -40,7 +40,7 @@ python3 -I $HERE/mkcpio6.py $T/stock.cpio $T/rel.cpio $HERE/rel.sh \
     755:m500w/busybox=$BUSYBOX 755:m500w/adbd=$ADBD 755:m500w/rb=$RB \
     755:usr/libexec/funeos-m500-flash=$FLASH 755:usr/libexec/funeos-m500slot=$SLOT \
     644:m500w/modules.list=$HERE/modules.list 644:m500w/audio.list=$HERE/audio.list \
-    644:m500w/mounts.list=$HERE/mounts.list "$@" | tail -n 40
+    644:m500w/gpu.list=$HERE/gpu.list 644:m500w/mounts.list=$HERE/mounts.list "$@" | tail -n 40
 lz4 -l -9 -c $T/rel.cpio > $T/rel.cpio.lz4
 mkbootimg --header_version 4 --ramdisk $T/rel.cpio.lz4 --os_version 13.0.0 --os_patch_level 2024-12 -o $OUT/init_boot_m500rel.img
 ls -la $OUT/init_boot_m500rel.img

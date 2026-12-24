@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <iterator>
 #include <linux/dm-ioctl.h>
 #include <string>
 #include <string_view>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "../board/board.h"
+#include "../gfx/m500libs.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
 
@@ -22,9 +24,22 @@ namespace {
 
 static_assert(std::string_view(fd::board::kName) == "m500", "funeos-m500vendor reads the M500's super partition only");
 
+constexpr bool libs_match()
+{
+    if (std::size(fd::kM500Libs) != std::size(fd::board::kGlLibs))
+        return false;
+    for (size_t i = 0; i < std::size(fd::kM500Libs); i++)
+        if (std::string_view(fd::kM500Libs[i].name) != fd::board::kGlLibs[i])
+            return false;
+    return true;
+}
+
+static_assert(libs_match(), "every GPU library the helper loads is on the checked list, in its order");
+
 constexpr char kSuper[] = "/dev/block/by-name/super";
 constexpr char kControl[] = "/dev/mapper/control";
-constexpr char kDmName[] = "funeos-m500vendor";
+constexpr char kPlayerVendor[] = "/vendor";
+constexpr int kUnknown = 3;
 constexpr char kAcdb[] = "etc/acdbdata/bengal_idp";
 constexpr const char* kAcdbFiles[] = {"IDP_acdb_cal.acdb", "IDP_workspaceFileXml.qwsp"};
 constexpr off_t kFileCap = 64 << 20;
@@ -242,40 +257,40 @@ bool extents_of(const Metadata& m, const std::string& name, uint64_t super_secto
     return false;
 }
 
-std::vector<uint64_t> dm_buf(size_t extra)
+std::vector<uint64_t> dm_buf(const char* name, size_t extra)
 {
     std::vector<uint64_t> b((sizeof(dm_ioctl) + extra + 7) / 8, 0);
     auto* io = (dm_ioctl*)b.data();
     io->version[0] = DM_VERSION_MAJOR;
     io->data_size = (uint32_t)(b.size() * 8);
     io->data_start = sizeof(dm_ioctl);
-    snprintf(io->name, sizeof io->name, "%s", kDmName);
+    snprintf(io->name, sizeof io->name, "%s", name);
     return b;
 }
 
 bool dm_call(int ctl, unsigned long req, std::vector<uint64_t>& b) { return ioctl(ctl, req, b.data()) == 0; }
 
-bool dm_remove(int ctl)
+bool dm_remove(int ctl, const char* name)
 {
-    auto b = dm_buf(0);
+    auto b = dm_buf(name, 0);
     return dm_call(ctl, DM_DEV_REMOVE, b);
 }
 
-bool dm_create(int ctl, dev_t& dev, std::string& why)
+bool dm_create(int ctl, const char* name, dev_t& dev, std::string& why)
 {
-    auto b = dm_buf(0);
+    auto b = dm_buf(name, 0);
     if (!dm_call(ctl, DM_DEV_CREATE, b)) {
         if (errno != EBUSY) {
-            why = err(std::string("create ") + kDmName);
+            why = err(std::string("create ") + name);
             return false;
         }
-        if (!dm_remove(ctl)) {
-            why = err(std::string("remove the ") + kDmName + " device an earlier run left");
+        if (!dm_remove(ctl, name)) {
+            why = err(std::string("remove the ") + name + " device an earlier run left");
             return false;
         }
-        b = dm_buf(0);
+        b = dm_buf(name, 0);
         if (!dm_call(ctl, DM_DEV_CREATE, b)) {
-            why = err(std::string("create ") + kDmName);
+            why = err(std::string("create ") + name);
             return false;
         }
     }
@@ -285,7 +300,7 @@ bool dm_create(int ctl, dev_t& dev, std::string& why)
 
 size_t spec_len(const std::string& params) { return sizeof(dm_target_spec) + ((params.size() + 1 + 7) & ~(size_t)7); }
 
-bool dm_load(int ctl, const std::vector<Extent>& ex, dev_t super, std::string& why)
+bool dm_load(int ctl, const char* name, const std::vector<Extent>& ex, dev_t super, std::string& why)
 {
     std::vector<std::string> params;
     size_t extra = 0;
@@ -293,7 +308,7 @@ bool dm_load(int ctl, const std::vector<Extent>& ex, dev_t super, std::string& w
         params.push_back(std::to_string(major(super)) + ":" + std::to_string(minor(super)) + " " + std::to_string(e.start));
         extra += spec_len(params.back());
     }
-    auto b = dm_buf(extra);
+    auto b = dm_buf(name, extra);
     auto* io = (dm_ioctl*)b.data();
     io->target_count = (uint32_t)ex.size();
     io->flags = DM_READONLY_FLAG;
@@ -311,18 +326,19 @@ bool dm_load(int ctl, const std::vector<Extent>& ex, dev_t super, std::string& w
         sector += ex[i].sectors;
     }
     if (!dm_call(ctl, DM_TABLE_LOAD, b)) {
-        why = err(std::string("load the ") + kDmName + " table");
+        why = err(std::string("load the ") + name + " table");
         return false;
     }
-    auto r = dm_buf(0);
+    auto r = dm_buf(name, 0);
     if (!dm_call(ctl, DM_DEV_SUSPEND, r)) {
-        why = err(std::string("resume ") + kDmName);
+        why = err(std::string("resume ") + name);
         return false;
     }
     return true;
 }
 
 struct Stage {
+    const char* name = "";
     int ctl = -1;
     bool dm = false;
     std::string dir;
@@ -333,27 +349,107 @@ struct Stage {
     bool mounted = false;
 };
 
-bool undo(Stage& s)
+bool leave(Stage& s)
 {
     bool ok = true;
-    if (s.mounted && umount(s.mnt.c_str()) != 0) {
-        fail(err("unmount " + s.mnt) + ", so the work dir and the device stay");
-        return false;
-    }
     if (s.made_mnt && rmdir(s.mnt.c_str()) != 0)
         ok = !fail(err("remove " + s.mnt));
     if (s.made_node && unlink(s.node.c_str()) != 0)
         ok = !fail(err("remove " + s.node));
     if (!s.dir.empty() && rmdir(s.dir.c_str()) != 0)
         ok = !fail(err("remove " + s.dir));
-    if (s.dm && !dm_remove(s.ctl))
-        ok = !fail(err(std::string("remove ") + kDmName));
+    if (s.dm && !dm_remove(s.ctl, s.name))
+        ok = !fail(err(std::string("remove ") + s.name));
     if (s.ctl >= 0)
         close(s.ctl);
+    s.ctl = -1;
     return ok;
 }
 
-bool copy_one(const std::string& from, const std::string& to, const char*& said, off_t& size, std::string& why)
+bool undo(Stage& s)
+{
+    if (s.mounted && umount(s.mnt.c_str()) != 0) {
+        fail(err("unmount " + s.mnt) + ", so the work dir and the device stay");
+        return false;
+    }
+    s.mounted = false;
+    return leave(s);
+}
+
+bool keep(Stage& s)
+{
+    s.dm = false;
+    return leave(s);
+}
+
+bool stage_up(Stage& s, const char* name, const std::string& part, char slot, const std::string& at, unsigned long flags,
+           std::string& why)
+{
+    s.name = name;
+    int sfd = open(kSuper, O_RDONLY | O_CLOEXEC);
+    if (sfd < 0) {
+        why = err(kSuper);
+        return false;
+    }
+    struct stat st;
+    off_t end = lseek(sfd, 0, SEEK_END);
+    if (fstat(sfd, &st) != 0 || !S_ISBLK(st.st_mode) || end <= 0) {
+        close(sfd);
+        why = std::string(kSuper) + " is not a readable block device";
+        return false;
+    }
+    Metadata m;
+    std::vector<Extent> ex;
+    bool got = load(sfd, slot == 'a' ? 0 : 1, m, why) && extents_of(m, part, (uint64_t)end / kSector, ex, why);
+    close(sfd);
+    if (!got)
+        return false;
+    uint64_t total = 0;
+    for (const auto& e : ex)
+        total += e.sectors;
+    printf("%s %llu sectors in %zu extents\n", part.c_str(), (unsigned long long)total, ex.size());
+    s.ctl = open(kControl, O_RDWR | O_CLOEXEC);
+    if (s.ctl < 0) {
+        why = err(kControl);
+        return false;
+    }
+    dev_t dev = 0;
+    if (!dm_create(s.ctl, name, dev, why))
+        return false;
+    s.dm = true;
+    if (!dm_load(s.ctl, name, ex, st.st_rdev, why))
+        return false;
+    char tmpl[] = "/tmp/funeos-m500vendor.XXXXXX";
+    if (!mkdtemp(tmpl)) {
+        why = err("make a work dir under /tmp");
+        return false;
+    }
+    s.dir = tmpl;
+    s.node = s.dir + "/dev";
+    if (mknod(s.node.c_str(), S_IFBLK | 0600, dev) != 0) {
+        why = err("make " + s.node);
+        return false;
+    }
+    s.made_node = true;
+    s.mnt = at;
+    if (at.empty()) {
+        s.mnt = s.dir + "/m";
+        if (mkdir(s.mnt.c_str(), 0700) != 0) {
+            why = err("make " + s.mnt);
+            return false;
+        }
+        s.made_mnt = true;
+    }
+    if (mount(s.node.c_str(), s.mnt.c_str(), "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | flags, "noload") != 0) {
+        why = err("mount " + part + " ext4 read only");
+        return false;
+    }
+    s.mounted = true;
+    return true;
+}
+
+bool copy_one(const std::string& from, const std::string& to, mode_t mode, const char*& said, off_t& size,
+              std::string& why)
 {
     struct stat st;
     if (stat(from.c_str(), &st) != 0) {
@@ -374,7 +470,7 @@ bool copy_one(const std::string& from, const std::string& to, const char*& said,
         said = "same";
         return true;
     }
-    if (!fd::write_atomic(to, src.data(), src.size(), "", 0600, fd::WriteForm::Synced)) {
+    if (!fd::write_atomic(to, src.data(), src.size(), "", mode, fd::WriteForm::Synced)) {
         why = err("write " + to);
         return false;
     }
@@ -382,77 +478,21 @@ bool copy_one(const std::string& from, const std::string& to, const char*& said,
     return true;
 }
 
-int acdb(const char* slot, const std::string& dest)
+int acdb(char slot, const std::string& dest)
 {
-    std::string name = std::string("vendor_") + slot;
-    int sfd = open(kSuper, O_RDONLY | O_CLOEXEC);
-    if (sfd < 0)
-        return fail(err(kSuper));
-    struct stat st;
-    off_t end = lseek(sfd, 0, SEEK_END);
-    if (fstat(sfd, &st) != 0 || !S_ISBLK(st.st_mode) || end <= 0) {
-        close(sfd);
-        return fail(std::string(kSuper) + " is not a readable block device");
-    }
-    Metadata m;
-    std::vector<Extent> ex;
-    std::string why;
-    bool got = load(sfd, slot[0] == 'a' ? 0 : 1, m, why) && extents_of(m, name, (uint64_t)end / kSector, ex, why);
-    close(sfd);
-    if (!got)
-        return fail(why);
-    uint64_t total = 0;
-    for (const auto& e : ex)
-        total += e.sectors;
-    printf("%s %llu sectors in %zu extents\n", name.c_str(), (unsigned long long)total, ex.size());
     if (!fd::mkdirs(dest, 0700))
         return fail(err("make " + dest));
     Stage s;
-    s.ctl = open(kControl, O_RDWR | O_CLOEXEC);
-    if (s.ctl < 0)
-        return fail(err(kControl));
-    dev_t dev = 0;
-    if (!dm_create(s.ctl, dev, why)) {
+    std::string why;
+    if (!stage_up(s, "funeos-m500vendor", std::string("vendor_") + slot, slot, "", MS_NOEXEC, why)) {
         undo(s);
         return fail(why);
     }
-    s.dm = true;
-    if (!dm_load(s.ctl, ex, st.st_rdev, why)) {
-        undo(s);
-        return fail(why);
-    }
-    char tmpl[] = "/tmp/funeos-m500vendor.XXXXXX";
-    if (!mkdtemp(tmpl)) {
-        why = err("make a work dir under /tmp");
-        undo(s);
-        return fail(why);
-    }
-    s.dir = tmpl;
-    s.node = s.dir + "/dev";
-    s.mnt = s.dir + "/m";
-    if (mknod(s.node.c_str(), S_IFBLK | 0600, dev) != 0) {
-        why = err("make " + s.node);
-        undo(s);
-        return fail(why);
-    }
-    s.made_node = true;
-    if (mkdir(s.mnt.c_str(), 0700) != 0) {
-        why = err("make " + s.mnt);
-        undo(s);
-        return fail(why);
-    }
-    s.made_mnt = true;
-    if (mount(s.node.c_str(), s.mnt.c_str(), "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, "noload") != 0) {
-        why = err("mount " + name + " ext4 read only");
-        undo(s);
-        return fail(why);
-    }
-    s.mounted = true;
     bool ok = true;
     for (const char* f : kAcdbFiles) {
         const char* said = nullptr;
         off_t size = 0;
-        if (!copy_one(s.mnt + "/" + kAcdb + "/" + f, dest + "/" + f, said, size, why)) {
+        if (!copy_one(s.mnt + "/" + kAcdb + "/" + f, dest + "/" + f, 0600, said, size, why)) {
             ok = !fail(why);
             break;
         }
@@ -463,12 +503,142 @@ int acdb(const char* slot, const std::string& dest)
     return ok ? 0 : 1;
 }
 
+std::string hex_sum(const std::string& path)
+{
+    std::vector<uint8_t> b;
+    struct stat st;
+    if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > kFileCap ||
+        !fd::read_file(path, b, (size_t)kFileCap))
+        return "";
+    uint8_t sum[32];
+    fd::sig::sha256(b.data(), b.size(), sum);
+    std::string out;
+    char two[3];
+    for (uint8_t v : sum) {
+        snprintf(two, sizeof two, "%02x", v);
+        out += two;
+    }
+    return out;
+}
+
+std::string hiby_version(const std::string& vendor)
+{
+    constexpr std::string_view key = "\nro.vendor.build.version.incremental=";
+    std::vector<uint8_t> b;
+    if (!fd::read_file(vendor + "/build.prop", b, (size_t)1 << 20))
+        return "";
+    std::string t = "\n" + std::string(b.begin(), b.end());
+    size_t at = t.find(key);
+    if (at == std::string::npos)
+        return "";
+    at += key.size();
+    return t.substr(at, t.find_first_of("\r\n", at) - at);
+}
+
+struct Gpu {
+    Stage vendor;
+    Stage system;
+};
+
+std::string lib_path(const Gpu& g, const fd::M500Lib& l)
+{
+    return (l.system ? g.system.mnt + "/system/lib64/" : g.vendor.mnt + "/lib64/") + l.name;
+}
+
+bool drop(Gpu& g)
+{
+    bool a = undo(g.system), b = undo(g.vendor);
+    return a && b;
+}
+
+int gpu_open(Gpu& g, char slot, const char* vname, const char* sname, const std::string& at)
+{
+    std::string why;
+    if (!stage_up(g.vendor, vname, std::string("vendor_") + slot, slot, at, at.empty() ? (unsigned long)MS_NOEXEC : 0ul, why) ||
+        !stage_up(g.system, sname, std::string("system_") + slot, slot, "", MS_NOEXEC, why)) {
+        drop(g);
+        return fail(why);
+    }
+    std::string version = hiby_version(g.vendor.mnt);
+    if (version.empty())
+        version = "with no version in its vendor build.prop";
+    auto known = [&](const std::string& path, const char* name, const char* want) {
+        std::string sum = hex_sum(path);
+        if (sum == want)
+            return true;
+        fail("HiBy firmware " + version + " is not supported: its " + name + " is " +
+             (sum.empty() ? "missing or unreadable" : "another file, sha256 " + sum));
+        return false;
+    };
+    bool ok = true;
+    for (const auto& l : fd::kM500Libs)
+        ok = ok && known(lib_path(g, l), l.name, l.sha256);
+    for (const auto& f : fd::kM500Firmware)
+        ok = ok && known(g.vendor.mnt + "/firmware/" + f.name, f.name, f.sha256);
+    if (!ok) {
+        drop(g);
+        return kUnknown;
+    }
+    printf("HiBy firmware %s: its %zu GPU libraries and %zu GPU firmware files are known\n", version.c_str(),
+           std::size(fd::kM500Libs), std::size(fd::kM500Firmware));
+    return 0;
+}
+
+int check(char slot)
+{
+    Gpu g;
+    int rc = gpu_open(g, slot, "funeos-m500check", "funeos-m500checksys", "");
+    if (rc)
+        return rc;
+    return drop(g) ? 0 : 1;
+}
+
+int gl(char slot, const std::string& vendor, const std::string& libs)
+{
+    Gpu g;
+    int rc = gpu_open(g, slot, "funeos-m500gl", "funeos-m500glsys", vendor);
+    if (rc)
+        return rc;
+    std::string why;
+    bool ok = fd::mkdirs(libs + "/egl", 0755);
+    if (!ok)
+        why = err("make " + libs + "/egl");
+    for (const auto& l : fd::kM500Libs) {
+        if (!ok)
+            break;
+        std::string to = libs + "/" + l.name;
+        if (l.system) {
+            const char* said = nullptr;
+            off_t size = 0;
+            ok = copy_one(lib_path(g, l), to, 0644, said, size, why);
+            continue;
+        }
+        unlink(to.c_str());
+        ok = symlink((std::string(kPlayerVendor) + "/lib64/" + l.name).c_str(), to.c_str()) == 0;
+        if (!ok)
+            why = err("link " + to);
+    }
+    if (!ok) {
+        drop(g);
+        return fail(why);
+    }
+    undo(g.system);
+    keep(g.vendor);
+    return 0;
+}
+
 int usage()
 {
     fprintf(stderr, "usage: funeos-m500vendor acdb a|b DIR\n"
-                    "acdb: the slot's vendor partition from super, mapped read only for the copy, gives\n"
-                    "      %s/%s and %s into DIR, each rewritten only when its bytes differ\n",
-            kAcdb, kAcdbFiles[0], kAcdbFiles[1]);
+                    "       funeos-m500vendor gl a|b VENDOR LIBS\n"
+                    "       funeos-m500vendor check a|b\n"
+                    "acdb:  the slot's vendor partition from super, mapped read only for the copy, gives\n"
+                    "       %s/%s and %s into DIR, each rewritten only when its bytes differ\n"
+                    "gl:    mounts the slot's vendor partition read only at VENDOR, where the player sees it as %s,\n"
+                    "       and fills LIBS with the GPU libraries, once each one is a known file\n"
+                    "check: reads the same libraries and leaves nothing behind\n"
+                    "gl and check end 3 on a HiBy firmware whose libraries are not known\n",
+            kAcdb, kAcdbFiles[0], kAcdbFiles[1], kPlayerVendor);
     return 2;
 }
 
@@ -477,7 +647,14 @@ int usage()
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IOLBF, 0);
-    if (argc == 4 && !strcmp(argv[1], "acdb") && (!strcmp(argv[2], "a") || !strcmp(argv[2], "b")) && argv[3][0] == '/')
-        return acdb(argv[2], argv[3]);
+    std::string_view verb = argc > 1 ? argv[1] : "", slot = argc > 2 ? argv[2] : "";
+    if (slot != "a" && slot != "b")
+        return usage();
+    if (verb == "acdb" && argc == 4 && argv[3][0] == '/')
+        return acdb(slot[0], argv[3]);
+    if (verb == "gl" && argc == 5 && argv[3][0] == '/' && argv[4][0] == '/')
+        return gl(slot[0], argv[3], argv[4]);
+    if (verb == "check" && argc == 3)
+        return check(slot[0]);
     return usage();
 }

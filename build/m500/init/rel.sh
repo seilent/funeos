@@ -102,7 +102,8 @@ nodes() {
 cnodes() {
   for D in /sys/class/tty/ttyHS0 /sys/class/bt-dev/btpower /sys/class/dma_heap/qcom,system-uncached \
     /sys/class/dma_heap/system /sys/class/misc/ashmem /sys/class/audio-pkt/aud_pasthru_adsp \
-    /sys/class/msm_audio_ion/msm_audio_ion /sys/class/msm_audio_ion_cma/msm_audio_ion_cma /sys/class/misc/device-mapper; do
+    /sys/class/msm_audio_ion/msm_audio_ion /sys/class/msm_audio_ion_cma/msm_audio_ion_cma /sys/class/misc/device-mapper \
+    /sys/class/kgsl/kgsl-3d0; do
     [ -e $D/dev ] || continue
     case "$D" in
       */dma_heap/*) T=/dev/dma_heap/${D##*/} ;;
@@ -150,6 +151,36 @@ acdb() {
   fi
   bounded_run 30 alog /tmp/funeos/acdb.log true $V acdb $SUF /tmp/funeos/acdb/bengal_idp
   alog "acdb copy rc $?: $($B tr '\n' ' ' < /tmp/funeos/acdb.log)"
+}
+gpu() {
+  V=$UD/rootfs/usr/bin/funeos-m500vendor
+  if [ -z "$SUF" ]; then
+    log "gpu not started: no slot suffix in bootconfig"
+    return
+  fi
+  if [ ! -x $V ]; then
+    log "gpu not started: no $V"
+    return
+  fi
+  $B mkdir -p $UD/rootfs/vendor
+  bounded_run 30 log /tmp/funeos/gpu.log true $V gl $SUF $UD/rootfs/vendor /dev/funeos-gllib
+  RC=$?
+  log "gpu libraries rc $RC: $($B tail -n 1 /tmp/funeos/gpu.log)"
+  [ $RC = 0 ] || return
+  for F in a610_zap.mdt a610_zap.b00 a610_zap.b01 a610_zap.b02 a610_zap.elf a630_sqe.fw; do
+    if ! $B ln -sf $UD/rootfs/vendor/firmware/$F /lib/firmware/$F; then
+      log "gpu not started: firmware link $F not made"
+      return
+    fi
+  done
+  mods /m500w/gpu.list
+  cnodes
+  if [ ! -e /dev/kgsl-3d0 ]; then
+    log "gpu node missing after msm_kgsl"
+    return
+  fi
+  $B chown 0:1030 /dev/kgsl-3d0
+  $B chmod 660 /dev/kgsl-3d0
 }
 trusted() {
   [ ! -L $1 ] && [ -O $1 ] || return 1
@@ -437,6 +468,7 @@ fi
 if [ $RS = 1 ]; then
   pdstart
   acdb
+  gpu
   pdcheck
   $B mkdir -p $UD/rootfs/dev $UD/rootfs/proc $UD/rootfs/sys $UD/rootfs/tmp $UD/rootfs/data/funeos
   $B mount --bind /dev $UD/rootfs/dev

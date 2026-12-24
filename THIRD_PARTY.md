@@ -355,6 +355,7 @@ These parts of the images are not built here.
   the funeOS init loads, each pinned by sha256 in `build/m500/init/mods.sha256`, with no source offer:
   - the touch driver `gt9xx.ko`, `cnss_utils.ko`, the Bluetooth power driver `btpower.ko` and the Bluetooth SLIMbus
     driver `bt_fm_slim.ko` (each modinfo `license=GPL v2`)
+  - the GPU driver `msm_kgsl.ko` (modinfo `license=GPL v2`)
   - the audio drivers `q6_pdr_dlkm.ko`, `q6_notifier_dlkm.ko`, `snd_event_dlkm.ko`, `gpr_dlkm.ko`, `spf_core_dlkm.ko`,
     `audpkt_ion_dlkm.ko`, `audio_pkt_dlkm.ko`, `q6_dlkm.ko`, `adsp_loader_dlkm.ko`, `audio_prm_dlkm.ko`,
     `pinctrl_lpi_dlkm.ko`, `swr_dlkm.ko`, `swr_ctrl_dlkm.ko`, `wcd_core_dlkm.ko`, `mbhc_dlkm.ko`, `wcd9xxx_dlkm.ko`,
@@ -363,6 +364,9 @@ These parts of the images are not built here.
     `rx_macro_dlkm.ko`, `wsa881x_analog_dlkm.ko` and `wcd937x_slave_dlkm.ko` (each modinfo `license=GPL v2`)
   - the audio drivers `sa_sound_settings_dlkm.ko`, `cs43198_dlkm.ko` and `hiby_m500_plat_dlkm.ko` (each modinfo
     `license=GPL`)
+- HiBy M500: the Adreno 610 firmware (`a610_zap.*`, `a630_sqe.fw`), Qualcomm's Adreno libraries and Android's
+  `libc++.so` are not in the image. They stay on the unit's own `vendor` and `system` partitions, and the funeOS init
+  mounts `vendor` read only and copies `libc++.so` to RAM at each start
 - HiBy M500: the WCN3950 Bluetooth firmware (`cmbtfw13.tlv`, `cmnv13s.bin`) is not in the image. The firmware stays on
   the unit's own `bluetooth` partition, and funeos-bt copies it to RAM at each start, with the unit's Bluetooth
   address written into the RAM copy of `cmnv13s.bin`

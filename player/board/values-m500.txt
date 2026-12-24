@@ -245,6 +245,8 @@ trait kCardNodesMdev 0
 trait kKeyOffBoundMs 10000
 trait kKernels {{gadget=Configfs,gadget_path="/sys/kernel/config/usb_gadget/m500",gadget_lun="/sys/kernel/config/usb_gadget/m500/functions/mass_storage.0/lun.0/file",gadget_inquiry="/sys/kernel/config/usb_gadget/m500/functions/mass_storage.0/lun.0/inquiry_string",card_present="",backlight="/sys/class/backlight/panel0-backlight",fb_sleep=0,fb_wait=0,flip_marker="",panel_irq=""}}
 trait kUacFeedback 0
+trait kUacKind None
+trait kUacFunction ""
 trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite ""

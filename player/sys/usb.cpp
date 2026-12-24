@@ -30,15 +30,24 @@ bool root_file(const std::string& p)
     return lstat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0;
 }
 
+const char* uac_fn() { return board::kUacKind == board::UacKind::None ? nullptr : board::kUacFunction; }
+
+const char* uac_word(bool adb)
+{
+    static const std::string bare(board::kUacFunction, strcspn(board::kUacFunction, "."));
+    static const std::string both = bare + ",adb";
+    return (adb ? both : bare).c_str();
+}
+
 const char* functions_of(UsbMode m, bool adb = true)
 {
     bool droid = board::kernel().gadget == board::Gadget::AndroidUsb;
     if (!adb)
-        return m == UsbMode::Audio ? "uac_sa"
+        return m == UsbMode::Audio ? uac_word(false)
                : m == UsbMode::Mtp ? (droid ? "mtp" : "ffs.mtp")
                : m == UsbMode::Web ? "ncm"
                                    : "mass_storage";
-    return m == UsbMode::Audio ? "uac_sa,adb"
+    return m == UsbMode::Audio ? uac_word(true)
            : m == UsbMode::Charge ? "adb"
            : m == UsbMode::Mtp    ? (droid ? "mtp,adb" : "ffs.mtp,adb")
            : m == UsbMode::Web    ? "ncm,adb"
@@ -46,8 +55,12 @@ const char* functions_of(UsbMode m, bool adb = true)
 }
 
 const std::vector<std::pair<const char*, const char*>> kStorageAttrs = {{"lun.0/removable", "1"}, {"lun.0/ro", "0"}};
-const std::vector<std::pair<const char*, const char*>> kUacAttrs = {
+const std::vector<std::pair<const char*, const char*>> kVendorAttrs = {
     {"c_chmask", "0x03"}, {"c_ssize", "2"}, {"c_srate", "48000"}};
+const std::vector<std::pair<const char*, const char*>> kUac2Attrs = {
+    {"p_chmask", "0"}, {"c_chmask", "0x03"}, {"c_ssize", "4"}, {"c_srate", "44100,48000,88200,96000,176400,192000"},
+    {"c_sync", "async"}, {"c_hs_bint", "3"}, {"req_number", "8"}, {"fb_max", "1"}, {"c_mute_present", "0"},
+    {"c_volume_present", "0"}};
 const std::vector<std::pair<const char*, const char*>> kBaseIds = {
     {"idVendor", "0x18d1"}, {"idProduct", "0xd002"}, {"bDeviceClass", "0"}, {"bDeviceSubClass", "0"},
     {"bDeviceProtocol", "0"}, {"strings/0x409/manufacturer", board::kUsbMaker},
@@ -70,6 +83,13 @@ const std::vector<std::pair<const char*, const char*>>& ids_of(UsbMode m)
     return m == UsbMode::Audio ? kAudioIds : m == UsbMode::Mtp ? kMtpIds : m == UsbMode::Web ? kWebIds : kBaseIds;
 }
 
+const std::vector<std::pair<const char*, const char*>>& attrs_of(UsbMode m)
+{
+    return m != UsbMode::Audio                       ? kStorageAttrs
+           : board::kUacKind == board::UacKind::Uac2 ? kUac2Attrs
+                                                     : kVendorAttrs;
+}
+
 const char* id_of(UsbMode m, const char* key)
 {
     for (const auto& a : ids_of(m))
@@ -83,7 +103,7 @@ const char* fn_of(UsbMode m, bool adb)
     if (m == UsbMode::Mtp)
         return "ffs.mtp";
     if (m == UsbMode::Audio)
-        return "uac_sa.a";
+        return uac_fn();
     if (m == UsbMode::Web)
         return "ncm.usb0";
     return m == UsbMode::Charge && adb ? nullptr : "mass_storage.0";
@@ -111,6 +131,9 @@ constexpr bool any_configfs()
 
 static_assert(!any_configfs() || board::kUsbOnline[0],
               "a configfs board needs kUsbOnline: an unbound UDC's state is no cable signal");
+static_assert(!board::kUsbDac || board::kUacKind != board::UacKind::None, "kUsbDac needs an audio gadget function");
+static_assert((board::kUacKind == board::UacKind::None) == (*board::kUacFunction == '\0'),
+              "kUacFunction names the function of kUacKind");
 
 bool usb_web_listed() { return board::kUsbWeb && g_ntb_bounds.load(); }
 
@@ -473,17 +496,18 @@ UsbMode Usb::current() const
 {
     if (board::kernel().gadget == board::Gadget::Configfs) {
         std::string c = p_.gadget + "/configs/c.1/";
+        const char* uac = uac_fn();
         return exists(c + "ffs.mtp")          ? UsbMode::Mtp
                : exists(c + "ncm.usb0")       ? UsbMode::Web
-               : exists(c + "uac_sa.a")       ? UsbMode::Audio
+               : uac && exists(c + uac)       ? UsbMode::Audio
                : exists(c + "mass_storage.0") ? UsbMode::Storage
                                               : UsbMode::Charge;
     }
     std::string f = trim(read_small(p_.gadget + "/functions"));
-    return f.find("mtp") != std::string::npos            ? UsbMode::Mtp
-           : f.find("uac_sa") != std::string::npos       ? UsbMode::Audio
-           : f.find("mass_storage") != std::string::npos ? UsbMode::Storage
-                                                         : UsbMode::Charge;
+    return f.find("mtp") != std::string::npos                         ? UsbMode::Mtp
+           : uac_fn() && f.find(uac_word(false)) != std::string::npos ? UsbMode::Audio
+           : f.find("mass_storage") != std::string::npos              ? UsbMode::Storage
+                                                                      : UsbMode::Charge;
 }
 
 void Usb::poll()
@@ -1150,8 +1174,8 @@ int Usb::cut(UsbMode to, bool up)
     std::string c = p_.gadget + "/configs/c.1/";
     const char* fn = fn_of(to, debug_);
     bool any = false;
-    for (const char* f : {"mass_storage.0", "uac_sa.a", "ncm.usb0", "ffs.adb", "ffs.mtp"})
-        if ((!fn || strcmp(f, fn) != 0) && (strcmp(f, "ffs.adb") != 0 || !debug_) && exists(c + f)) {
+    for (const char* f : {"mass_storage.0", uac_fn(), "ncm.usb0", "ffs.adb", "ffs.mtp"})
+        if (f && (!fn || strcmp(f, fn) != 0) && (strcmp(f, "ffs.adb") != 0 || !debug_) && exists(c + f)) {
             any = true;
             if (int e = ops_.unlink(c + f))
                 return e;
@@ -1183,7 +1207,7 @@ int Usb::own_bind(const std::string& udc, bool kick, const char*& by)
 int Usb::logged(UsbMode to, int e, int b, const char* by)
 {
     if (e || b)
-        fprintf(stderr, "funeos: usb functions %s, write failed\n", functions_of(to, debug_));
+        fprintf(stderr, "funeos: usb functions %s, write failed: %s\n", functions_of(to, debug_), strerror(e ? e : b));
     else if (by)
         log_event("funeos: usb functions %s, %s\n", functions_of(to, debug_), by);
     else
@@ -1216,7 +1240,7 @@ int Usb::bind_set(UsbMode to, Owner own)
         for (const char* a : {"dev_addr", "host_addr"})
             e = e ? e : ops_.put(g + "/functions/" + fn + "/" + a, usb_mac(unit_id_, a));
     } else if (fn && !exists(c + fn)) {
-        for (const auto& a : audio ? kUacAttrs : kStorageAttrs)
+        for (const auto& a : attrs_of(to))
             e = e ? e : ops_.put(g + "/functions/" + fn + "/" + a.first, a.second);
     }
     if (!e && store)

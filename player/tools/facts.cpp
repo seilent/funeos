@@ -74,6 +74,19 @@ const char* name(board::Gadget v)
     return nullptr;
 }
 
+[[maybe_unused]] const char* name(board::UacKind v)
+{
+    switch (v) {
+    case board::UacKind::None:
+        return "None";
+    case board::UacKind::Vendor:
+        return "Vendor";
+    case board::UacKind::Uac2:
+        return "Uac2";
+    }
+    return nullptr;
+}
+
 const char* name(board::UpdateKind v)
 {
     switch (v) {
@@ -552,7 +565,7 @@ int values()
     FD_TRAIT(kCellVoltage) FD_TRAIT(kChargeCurrent) FD_TRAIT(kCardHost)
     FD_TRAIT(kBlockDir) FD_TRAIT(kCardNodesMdev)
     FD_TRAIT(kKeyOffBoundMs)
-    FD_TRAIT(kKernels) FD_TRAIT(kUacFeedback) FD_TRAIT(kSdManaged)
+    FD_TRAIT(kKernels) FD_TRAIT(kUacFeedback) FD_TRAIT(kUacKind) FD_TRAIT(kUacFunction) FD_TRAIT(kSdManaged)
     FD_TRAIT(kUsbRole) FD_TRAIT(kUsbComposite) FD_TRAIT(kUsbMaxPowerByMode)
     FD_TRAIT(kMem) FD_TRAIT(kMemFloorKb) FD_TRAIT(kTilesLow) FD_TRAIT(kTilesFreeKb)
     FD_TRAIT(kMemPlay) FD_TRAIT(kArtAhead) FD_TRAIT(kAheadFloorKb) FD_TRAIT(kAheadSwitchKb)

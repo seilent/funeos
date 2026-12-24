@@ -36,13 +36,14 @@ blv=35
 bcd=
 kick=1
 lun=
+uacfn=
 as=$r/etc/init.d/adb/S440adb
 inq=$k/functions/mass_storage.0/inquiry_string
 case $board in
-    v1) fam=x1600 kick=0 lun=$k/functions/mass_storage.0/lun.0/file ;;
-    r1) fam=x1600 kick=0 lun=$k/functions/mass_storage.0/lun.0/file ;;
+    v1) fam=x1600 kick=0 uacfn=uac_sa.a lun=$k/functions/mass_storage.0/lun.0/file ;;
+    r1) fam=x1600 kick=0 uacfn=uac_sa.a lun=$k/functions/mass_storage.0/lun.0/file ;;
     a105)
-        fam=a105 kick=0 k=$r/sys/kernel/config/usb_gadget/funeos
+        fam=a105 kick=0 uacfn=uac2.a k=$r/sys/kernel/config/usb_gadget/funeos
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         lun=$k/functions/mass_storage.0/lun.0/file
         bl=$r/sys/class/backlight/backlight/brightness blv=89
@@ -2969,6 +2970,8 @@ ncm_down() {
     fi
 }
 
+uac_in() { [ -n "$uacfn" ] && [ -e "$k/configs/c.1/$uacfn" ]; }
+
 base_gadget() {
     local u x a=${1:-} f=${2:-} w=${3:-} up=0 how=ep1 m=$k/functions/mass_storage.0 c=$k/configs/c.1
     read -r u x 2>/dev/null < "$k/UDC"
@@ -2981,7 +2984,7 @@ base_gadget() {
         echo 0 2> /dev/null > "$m/lun.0/ro"
     fi
     [ ! -e "$inq" ] || printf 'fune    %-16s    ' "$dname" 2> /dev/null > "$inq"
-    if [ $up = 1 ] && [ -e "$c/mass_storage.0" ] && [ ! -e "$c/uac_sa.a" ] && [ ! -e "$c/ffs.mtp" ] &&
+    if [ $up = 1 ] && [ -e "$c/mass_storage.0" ] && ! uac_in && [ ! -e "$c/ffs.mtp" ] &&
         [ ! -e "$c/ncm.usb0" ] &&
         { { [ "$a" = adb ] && [ -L "$c/ffs.adb" ]; } || { [ "$a" != adb ] && [ ! -L "$c/ffs.adb" ]; }; }; then
         [ -z "$f" ] || echo "$f" 2> /dev/null > "$m/lun.0/file"
@@ -2990,7 +2993,7 @@ base_gadget() {
     [ -e "$c/mass_storage.0" ] || ln -s "$m" "$c/mass_storage.0" 2> /dev/null
     ids_v1 2> /dev/null
     set --
-    [ -e "$c/uac_sa.a" ] && set -- "$c/uac_sa.a"
+    uac_in && set -- "$c/$uacfn"
     [ -e "$c/ncm.usb0" ] && set -- "$@" "$c/ncm.usb0"
     [ "$a" = adb ] || { [ -L "$c/ffs.adb" ] && set -- "$@" "$c/ffs.adb"; }
     [ -e "$c/ffs.mtp" ] && set -- "$@" "$c/ffs.mtp"
@@ -3020,7 +3023,7 @@ gadget_off() {
         return 0
     fi
     read -r u x 2>/dev/null < "$k/UDC"
-    if [ -n "$u" ] && [ -e "$k/configs/c.1/mass_storage.0" ] && [ ! -e "$k/configs/c.1/uac_sa.a" ] &&
+    if [ -n "$u" ] && [ -e "$k/configs/c.1/mass_storage.0" ] && ! uac_in &&
         [ ! -e "$k/configs/c.1/ffs.mtp" ] && [ ! -e "$k/configs/c.1/ncm.usb0" ] &&
         [ ! -L "$k/configs/c.1/ffs.adb" ]; then
         return 0
@@ -3062,7 +3065,7 @@ gadget_v1() {
         read -r u x 2>/dev/null < "$k/UDC"
     done
     [ $i = 0 ] || how=now
-    [ -n "$u" ] && [ ! -e "$c/uac_sa.a" ] && [ ! -e "$c/ncm.usb0" ] && [ $mtp = 0 ] &&
+    [ -n "$u" ] && ! uac_in && [ ! -e "$c/ncm.usb0" ] && [ $mtp = 0 ] &&
         { [ -e "$c/ffs.adb" ] || lun_set; } && return 0
     [ -n "$u" ] && up=1
     [ $kick = 1 ] && [ $up = 1 ] && [ -L "$c/ffs.adb" ] && hostcfg "$u" && how=hook
@@ -3074,7 +3077,7 @@ gadget_v1() {
     ids_v1
     [ $mtp = 1 ] && mtp_down
     set --
-    [ -e "$c/uac_sa.a" ] && set -- "$c/uac_sa.a"
+    uac_in && set -- "$c/$uacfn"
     [ -e "$c/ncm.usb0" ] && set -- "$@" "$c/ncm.usb0"
     lun_set || { [ -e "$c/mass_storage.0" ] && set -- "$@" "$c/mass_storage.0"; }
     [ -e "$c/ffs.mtp" ] && set -- "$@" "$c/ffs.mtp"

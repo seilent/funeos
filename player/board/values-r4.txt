@@ -244,6 +244,8 @@ trait kCardNodesMdev 1
 trait kKeyOffBoundMs 10000
 trait kKernels {{gadget=Configfs,gadget_path="",gadget_lun="",gadget_inquiry="",card_present="",backlight="/sys/class/backlight/panel0-backlight",fb_sleep=0,fb_wait=0,flip_marker="",panel_irq=""}}
 trait kUacFeedback 0
+trait kUacKind None
+trait kUacFunction ""
 trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite ""

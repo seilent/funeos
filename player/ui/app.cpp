@@ -42431,7 +42431,8 @@ void App::prep_tick(int64_t budget, bool after, bool force)
             int y0 = press_.band, y1 = y0 + n;
             int64_t r0 = clock ? prof::mono_ns() : 0;
             uint32_t gen0 = buf_gen(content_);
-            move_render(press_.to, content_, Rect{0, y0, kPortraitW, y1}, press_.owed, false, press_.bare);
+            move_render(press_.to, content_, Rect{0, y0, kPortraitW, y1}, press_.owed, false, press_.bare,
+                        backend_.gpu_on() && !backend_.cpu_run());
             if (log_info_on())
                 log_info("funeos: prep gen content %u to %u, rows %d to %d at %lld\n", gen0, buf_gen(content_), y0,
                          y1, (long long)now_);

@@ -1191,7 +1191,9 @@ private:
     bool has_lyrics() const;
     bool plain_shown() const { return lyrics_shown() && line_shown_ == kNoLyrics && has_lyrics(); }
     fx lyrics_bottom(fx pitch) const;
+    enum class LyrView : uint8_t { None, Column, Plain };
     void draw_lyrics(Canvas& c, int64_t now);
+    LyrView lyric_layout(int64_t now);
     const std::vector<GlyphRun>& wrapped(int i, bool big);
     struct LyricBlock {
         int line;
@@ -1210,9 +1212,17 @@ private:
         int side = 0;
         bool cut = false;
     };
-    void draw_column(Canvas& c, int from, int to, fx p);
+    void column_layout(int from, int to, fx p);
+    static int form_pen(fx rest, fx top, fx y);
+    static fx form_mid(fx pitch, bool big);
+    void paint_column(Canvas& c);
     void wrap_plain();
-    void draw_plain(Canvas& c, int64_t now);
+    struct PlainRow {
+        int line, base, y0, y1;
+        Rect clip;
+    };
+    void plain_layout(int64_t now);
+    void paint_plain(Canvas& c);
     Backdrop backdrop(int64_t now) const;
     void paint_backdrop(Canvas& c, const Backdrop& b, Rect r);
     void log_form(const char* form);
@@ -1374,6 +1384,7 @@ private:
     std::vector<ColumnRow> col_rows_;
     std::vector<RowDraw> row_draws_;
     std::vector<Form> forms_;
+    std::vector<PlainRow> plain_rows_;
     fx col_bottom_ = 0;
     BtSend* send_ = nullptr;
     bool phone_track_ = false, switching_ = false, web_track_ = false, web_src_ = false;
@@ -1457,6 +1468,8 @@ private:
         std::vector<LyricBlock> col_a, col_b;
         std::vector<ColumnDraw> col_draws;
         std::vector<ColumnRow> col_rows;
+        std::vector<Form> forms;
+        std::vector<PlainRow> plain_rows;
         fx col_bottom = 0;
         std::vector<std::vector<GlyphRun>> wrap[2];
         std::vector<uint8_t> wrap_done[2];

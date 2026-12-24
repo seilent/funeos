@@ -216,17 +216,18 @@ int HubPage::row_hit(fx x, fx y) const
     if (form_ != Form::Hub || x >= lay().right || y < top || y >= lay().bottom)
         return -1;
     std::vector<int> l = shown_items(active_);
-    pos64 in = active_ == scroll_pivot_ ? scroll_.pos_in() : 0;
-    int k = (int)(((pos64)y - top + in) / lay().pitch);
-    return k < (int)l.size() ? l[(size_t)k] : -1;
+    pos64 at = (pos64)y - top + (active_ == scroll_pivot_ ? scroll_.pos() : 0);
+    int k = (int)(at / lay().pitch);
+    return at >= 0 && k < (int)l.size() ? l[(size_t)k] : -1;
 }
 
 int HubPage::sub_hit(fx x, fx y) const
 {
     if (form_ != Form::Page || x >= lay().right || y < lay().sub_top || y >= lay().bottom)
         return -1;
-    int k = (int)(((pos64)y - lay().sub_top + sub_scroll_.pos_in()) / lay().pitch);
-    return k < (int)sub_.rows.size() ? k : -1;
+    pos64 at = (pos64)y - lay().sub_top + sub_scroll_.pos();
+    int k = (int)(at / lay().pitch);
+    return at >= 0 && k < (int)sub_.rows.size() ? k : -1;
 }
 
 bool HubPage::head_hit(fx x, fx y) const

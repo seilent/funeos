@@ -1896,7 +1896,7 @@ void Style::scroll_to_front(bool keep)
         scroll_.stop();
     scroll_.set_limit(lim);
     keep = keep && (scroll_.pos() == live || scroll_.flinging());
-    pos64 at = std::clamp<pos64>(sd.scroll, 0, lim);
+    pos64 at = keep && scroll_.returning() ? scroll_.pos() : std::clamp<pos64>(sd.scroll, 0, lim);
     if (at != sd.scroll) {
         sd.scroll = at;
         bump(pl_[pl_of((uint16_t)(kStyL0 + front_))], kScreen);

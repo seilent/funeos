@@ -70,6 +70,8 @@ public:
     void stop();
     bool grab(int64_t at);
     bool land();
+    void park();
+    void unpark(bool shown);
 
     bool flinging() const { return fling_; }
     bool animating() const { return anim_; }
@@ -85,15 +87,24 @@ private:
     bool settle();
     void unlift();
     bool ends() const;
-    pos64 end() const { return pos_ < 0 ? 0 : limit_; }
+    pos64 end() const { return (back_ && kind_ == ScrollKind::List ? sink_ : pos_) < 0 ? 0 : limit_; }
+    pos64 outside() const;
+    pos64 room_past() const;
     pos64 glide_end() const;
+    void halt();
+    void let_go();
+    void start_back(pos64 depth, int64_t at, int64_t in);
+    bool step_back(int64_t now);
+    bool cross(int64_t now, int64_t v, pos64 p, int64_t since);
 
     ScrollKind kind_;
     ScrollEdge edge_;
     bool back_ = false, held_ = false, past_ = false, short_ = false;
     pos64 lo_ = INT64_MIN, hi_ = INT64_MAX;
     pos64 pos_ = 0, limit_ = 0, base_ = 0, reach_ = 0, rest_ = 0, fit_at_ = -1;
-    bool dropping_ = false, drop_end_ = false;
+    bool dropping_ = false, drop_end_ = false, outside_ = false;
+    pos64 sink_ = 0, rem_ = 0, pull_ = -1, room_ = 0;
+    int64_t back_at_ = 0, sink_in_ = 0;
     pos64 start_pos_ = 0;
     fx start_finger_ = 0;
     bool fling_ = false, anim_ = false, from_move_ = false, wait_ = false;

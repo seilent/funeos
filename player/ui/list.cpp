@@ -825,9 +825,9 @@ int ListView::hit(fx x, fx y, int& col, bool& ring)
     int n = m_ ? m_->count() : 0;
     if ((pos64)y < (pos64)top_ - lift() || y >= bottom_ || n == 0)
         return -1;
-    pos64 c = (pos64)(y - top_) + scroll_.pos_in();
+    pos64 c = (pos64)(y - top_) + scroll_.pos();
     int r = row_of(c);
-    if (r >= n)
+    if (c < 0 || r >= n)
         return -1;
     bool box, line;
     fx h = hit_h(r, box, line);

@@ -1229,7 +1229,11 @@ motion.overscrollLead 7 ms
 motion.overscrollCap 7.1 u
 motion.overscrollBackQp 100 ms
 motion.overscrollReleaseQp 380 ms
-motion.overscrollBackList 95 ms
+motion.overscrollLeadList 12.4 ms
+motion.overscrollCapList 17.0 u
+motion.overscrollBackShort 450 ms
+motion.overscrollBackLong 700 ms
+motion.overscrollBackDepth 4.5 u
 motion.overscrollLand 0.1 u
 motion.toggle 400 ms
 motion.toggleScale 0.7 ratio

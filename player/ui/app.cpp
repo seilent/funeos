@@ -26019,6 +26019,7 @@ void App::overlay_event(const Event& e, int64_t now)
         sheet_grip_ = over_ == Over::Sheet && menu_.scrolls() && !row_field();
         over_slid_ = over_slid_ || (sheet_grip_ && menu_.gliding());
         caught = sheet_grip_ && menu_.grab(e.y, e.ms);
+        touch_row_ = sheet_grip_ && !caught ? menu_.hit(e.y) : -1;
         if (over_ == Over::Sheet && !caught && row_typed(menu_.hit(e.y))) {
             lp_armed_ = true;
             lp_at_ = e.ms;
@@ -26081,7 +26082,8 @@ void App::overlay_event(const Event& e, int64_t now)
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
         bool down = drag_top_ && !drag_scrolled_ && touch_y_ - drag_y_min_ <= std_u(tok::touchSlop) &&
                     swipe_down_of(dx, dy) == Swipe::Down;
-        if (std::exchange(sheet_grip_, false)) {
+        bool grip = std::exchange(sheet_grip_, false);
+        if (grip) {
             bool slid = menu_.release(e.y, e.ms, now, down);
             over_slid_ = true;
             if (slid && !down)
@@ -26111,7 +26113,7 @@ void App::overlay_event(const Event& e, int64_t now)
         int64_t slop = std_u(tok::touchSlop);
         if (dx * dx + dy * dy > slop * slop)
             break;
-        int i = menu_.hit(touch_y_);
+        int i = grip ? touch_row_ : menu_.hit(touch_y_);
         bool scrim = menu_.form() == Menu::Dialog ? !menu_.title_hit(touch_x_, touch_y_) && !menu_.lead_hit(touch_y_) &&
                                                         !menu_.notes_hit(touch_y_)
                                                   : touch_y_ < fx_div(fx_int(menu_.bottom_px() - menu_.panel_h()), ppu());
@@ -43652,33 +43654,37 @@ void App::leave_head(PageId from, const char* word, MoveCtx& m, MoveEnds& e)
     word_want(m.leave_word, m.leave_word_st, m.seq, false, m.leave_path);
 }
 
-void App::scroll_land_move(MoveCtx& m)
+template <class F> void App::page_scrolls(PageId id, F&& f)
 {
-    home_scroll_.land();
-    if (m.from_home)
-        return;
-    if (ListView* v = list_view(m.from))
-        v->scroll().land();
-    switch (m.from) {
+    if (ListView* v = list_view(id))
+        f(v->scroll());
+    switch (id) {
     case PageId::Settings:
-        settings_.scroll().land();
+        f(settings_.scroll());
         break;
     case PageId::Np:
-        np_.plain_scroll().land();
+        f(np_.plain_scroll());
         break;
     case PageId::SvcLogin:
-        svc_login_.pane().scroll().land();
+        f(svc_login_.pane().scroll());
         break;
     case PageId::Bt:
-        bt_page_.phones_list().scroll().land();
-        bt_page_.eq_pane().list().scroll().land();
+        f(bt_page_.phones_list().scroll());
+        f(bt_page_.eq_pane().list().scroll());
         break;
     case PageId::UsbDac:
-        usb_dac_page_.eq_pane().list().scroll().land();
+        f(usb_dac_page_.eq_pane().list().scroll());
         break;
     default:
         break;
     }
+}
+
+void App::scroll_land_move(MoveCtx& m)
+{
+    home_scroll_.land();
+    if (!m.from_home)
+        page_scrolls(m.from, [](Scroll& s) { s.park(); });
 }
 
 void App::move_start(MoveKind k, int64_t now)
@@ -44639,6 +44645,10 @@ void App::move_stop()
         leave_read("stop", now_);
     words_free(mv_.seq);
     move_.stop();
+    if (!mv_.from_home) {
+        bool shown = !stack_.empty() && top() == mv_.from;
+        page_scrolls(mv_.from, [shown](Scroll& s) { s.unpark(shown); });
+    }
     backend_.warm_layers(WarmBy::PageArrive, fd::Warm::Ahead, &rest_src_, nullptr, 0);
     word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, nullptr, 0);
     word_warm(WarmBy::MoveWords, fd::Warm::Move, move_words_, nullptr, 0);
@@ -55234,7 +55244,7 @@ void App::page_bound()
     if (page_bound_ != &s)
         off();
     page_bound_ = &s;
-    pos64 past = std_u(tok::motion_overscrollCap);
+    pos64 past = std_u(tok::motion_overscrollCapList);
     s.bound(lo <= -past ? INT64_MIN : std::max(lo, std::min<pos64>(at, 0)),
             hi >= s.limit() + past ? INT64_MAX : std::min(hi, std::max(at, s.limit())));
 }

@@ -2201,7 +2201,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         vel_.add(e.ms, e.y);
         touch_header_ = chrome_.header_hit(e.x, e.y);
         down_row_ = e.y >= tok::page_contentTop && !caught
-                        ? row_at((pos64)(e.y - tok::page_contentTop) + scroll_.pos_in())
+                        ? row_at((pos64)(e.y - tok::page_contentTop) + scroll_.pos())
                         : -1;
         lit_.up();
         press_dirty_ = glow_.off() || press_dirty_;

@@ -5258,7 +5258,7 @@ private:
     std::shared_ptr<const PlaylistSet> shown_lists_;
     uint32_t pled_rev_ = 0, list_favs_rev_ = 0, album_save_ = 0;
     std::vector<std::string> pick_sources_;
-    int touch_first_ = 0;
+    int touch_first_ = 0, touch_row_ = -1;
     HistoryPage history_;
     EqPage eq_;
     EqStore eqs_;
@@ -6069,6 +6069,7 @@ private:
     bool np_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
     NpCuts np_cuts(bool t8, MoveCtx& m);
     void tile_retarget(PageMove& n);
+    template <class F> void page_scrolls(PageId id, F&& f);
     void scroll_land_move(MoveCtx& m);
     MoveSrc move_src_;
     Frame move_fr_;

@@ -492,13 +492,13 @@ public:
 #if FD_DEVCTL
     int hit_row(fx y) const
     {
-        return y >= tok::page_contentTop ? row_at((pos64)(y - tok::page_contentTop) + scroll_.pos_in()) : -1;
+        return y >= tok::page_contentTop ? row_at((pos64)(y - tok::page_contentTop) + scroll_.pos()) : -1;
     }
     bool rect_of(int i, pos64& y0, pos64& y1) const
     {
         if (i < 0 || i >= (int)rows_.size())
             return false;
-        pos64 at = (pos64)tok::page_contentTop - scroll_.pos_in();
+        pos64 at = (pos64)tok::page_contentTop - scroll_.pos();
         y0 = at + tops_[(size_t)i];
         y1 = at + ((size_t)i + 1 < tops_.size() ? tops_[(size_t)i + 1] : content_h_);
         return true;

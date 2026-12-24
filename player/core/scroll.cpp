@@ -33,7 +33,8 @@ constexpr double cexp(double x)
     return sum;
 }
 
-constexpr int kLead = (int)(tok::motion_overscrollLead >> kFxBits);
+constexpr int kBackShort = (int)(tok::motion_overscrollBackShort >> kFxBits);
+constexpr int kBackLong = (int)(tok::motion_overscrollBackLong >> kFxBits);
 constexpr int kReleaseQp = (int)(tok::motion_overscrollReleaseQp >> kFxBits);
 constexpr pos64 kLand = tok::motion_overscrollLand;
 constexpr int64_t kNoTime = INT64_MIN;
@@ -59,7 +60,7 @@ constexpr Tables make(fx retention, int back_ms)
 }
 
 constexpr Tables kTab[] = {
-    make(tok::motion_listFlingRetention, (int)(tok::motion_overscrollBackList >> kFxBits)),
+    make(tok::motion_listFlingRetention, 0),
     make(tok::motion_qpFlingRetention, (int)(tok::motion_overscrollBackQp >> kFxBits)),
     make(tok::motion_flingRetention, 0),
 };
@@ -132,6 +133,15 @@ int glide(const Tables& t, int64_t& v, int& coast, int& ease, int64_t span, pos6
     return dt;
 }
 
+pos64 lead_of(int64_t v, fx ms, fx cap) { return std::min<pos64>(abs64(v) * ms / (1000 * (int64_t)kOne), std_u(cap)); }
+
+int back_ms(pos64 depth)
+{
+    pos64 from = std_u(tok::motion_overscrollBackDepth), full = std_u(tok::motion_overscrollCapList);
+    return kBackShort +
+           (int)((kBackLong - kBackShort) * std::clamp<pos64>(abs64(depth) - from, 0, full - from) / (full - from));
+}
+
 }
 
 void Velocity::add(int64_t ms, fx y)
@@ -200,19 +210,43 @@ void Scroll::set_limit(pos64 limit)
 {
     base_ = std::max<pos64>(0, limit);
     limit_ = std::max(base_, reach_);
-    pos64 room = (held_ || back_) && ends() ? std_u(tok::motion_overscrollCap) : 0;
-    if (back_)
-        room = std::max({room, -pos_, pos_ - limit_});
+    pos64 room = room_past();
     pos_ = std::clamp<pos64>(pos_, -room, limit_ + room);
-    if (back_ && pos_ >= 0 && pos_ <= limit_)
+    if (!back_ || (kind_ == ScrollKind::List && pos_ - end() == rem_))
+        return;
+    if (pos_ >= 0 && pos_ <= limit_)
         back_ = false;
+    else if (kind_ == ScrollKind::List)
+        start_back(pos_ < 0 ? pos_ : pos_ - limit_, kNoTime, 0);
+}
+
+pos64 Scroll::room_past() const
+{
+    pos64 cap = std_u(tok::motion_overscrollCap), deep = std_u(tok::motion_overscrollCapList);
+    if (anim_)
+        return outside_ ? std::max(deep, abs64(outside())) : 0;
+    if (back_)
+        return std::max(!ends() ? 0 : kind_ == ScrollKind::List ? deep : cap, abs64(outside()));
+    return held_ && ends() ? std::max(cap, room_) : 0;
+}
+
+void Scroll::start_back(pos64 depth, int64_t at, int64_t in)
+{
+    back_ = true;
+    sink_ = rem_ = depth;
+    back_at_ = at;
+    sink_in_ = in;
 }
 
 void Scroll::lift(int64_t now, pos64 by, int ms, Curve c)
 {
+    pos64 at = pos_;
+    bool out = back_;
     dropping_ = false;
     reach_ = target() + by;
     set_limit(base_);
+    if (out)
+        pos_ = at;
     animate(now, reach_, ms, c);
 }
 
@@ -307,11 +341,17 @@ void Scroll::stop()
 {
     if (back_)
         pos_ = end();
+    halt();
+}
+
+void Scroll::halt()
+{
     back_ = held_ = past_ = short_ = false;
     fling_ = from_move_ = false;
     anim_ = wait_ = false;
     v_ = 0;
     coast_ms_ = ease_ms_ = 0;
+    pull_ = -1;
 }
 
 bool Scroll::grab(int64_t at)
@@ -322,6 +362,9 @@ bool Scroll::grab(int64_t at)
         held_ = true;
         return false;
     }
+    if (back_ && kind_ == ScrollKind::List)
+        return abs64(rem_) > std_u(tok::motion_overscrollCap) ||
+               (back_at_ != kNoTime && at * kOne < back_at_ + sink_in_);
     const int64_t* keep = tab(kind_).keep;
     int64_t v = abs64(v_), min = std_u(tok::flingMin);
     bool fast = fling_ && (at < last_ ? v >= decay(keep, min, last_ - at) : decay(keep, v, at - last_) >= min);
@@ -347,70 +390,107 @@ bool Scroll::land()
     return pos_ != was;
 }
 
+void Scroll::park()
+{
+    if (back_ && kind_ == ScrollKind::List)
+        halt();
+    else
+        land();
+}
+
+void Scroll::unpark(bool shown)
+{
+    if (!outside() || anim_ || back_ || held_)
+        return;
+    if (shown)
+        start_back(outside(), kNoTime, 0);
+    else
+        write(pos_);
+}
+
+pos64 Scroll::outside() const { return pos_ < 0 ? pos_ : pos_ > limit_ ? pos_ - limit_ : 0; }
+
 void Scroll::begin(fx finger)
 {
-    stop();
-    settle();
+    bool lead = back_ && edge_ == ScrollEdge::Lead;
+    if (!lead) {
+        halt();
+        settle();
+    }
     fit_at_ = -1;
     start_pos_ = pos_;
     start_finger_ = finger;
     held_ = true;
+    past_ = lead;
+    pull_ = lead ? abs64(rem_) : -1;
+    room_ = abs64(outside());
 }
 
 void Scroll::drag(fx finger, int64_t v_finger)
 {
-    pos64 room = ends() ? std_u(tok::motion_overscrollCap) : 0;
+    pos64 room = ends() ? std::max<pos64>(std_u(tok::motion_overscrollCap), room_) : 0;
     pos64 want = start_pos_ - ((pos64)finger - start_finger_), p = std::clamp(want, lo_, hi_);
     short_ = p != want;
     start_pos_ += p - want;
     held_ = true;
     if (edge_ == ScrollEdge::Follow || !room) {
         pos_ = std::clamp<pos64>(p, -room, limit_ + room);
+        room_ = abs64(outside());
         return;
     }
     if (p >= 0 && p <= limit_) {
         pos_ = p;
         back_ = past_ = false;
+        pull_ = -1;
         return;
     }
-    if (past_)
+    if (past_) {
+        if (pull_ >= 0)
+            pull_ = p < 0 ? -p : p - limit_;
         return;
+    }
     past_ = true;
-    pos64 lead = std::min<pos64>(abs64(v_finger) * kLead / 1000, room);
+    pos64 lead = lead_of(v_finger, tok::motion_overscrollLead, tok::motion_overscrollCap);
     pos_ = p < 0 ? -lead : limit_ + lead;
-    back_ = lead > 0;
-    last_ = kNoTime;
+    if (lead > 0)
+        start_back(p < 0 ? -lead : lead, kNoTime, 0);
 }
 
 void Scroll::end_drag()
 {
     if (!held_)
         return;
-    held_ = past_ = false;
+    let_go();
     unlift();
-    if (!back_ && (pos_ < 0 || pos_ > limit_)) {
-        back_ = true;
+    if (!back_ && outside()) {
+        start_back(outside(), kNoTime, 0);
         last_ = kNoTime;
     }
+}
+
+void Scroll::let_go()
+{
+    if (back_ && pull_ >= 0 && pull_ <= abs64(rem_))
+        start_back(rem_, kNoTime, 0);
+    held_ = past_ = false;
+    pull_ = -1;
 }
 
 void Scroll::release(int64_t now, int64_t v_finger)
 {
     if (past_) {
-        held_ = past_ = false;
+        let_go();
         fit_at_ = -1;
         return;
     }
     stop();
     unlift();
     fit_at_ = -1;
-    if (pos_ < 0 || pos_ > limit_) {
-        if (kind_ == ScrollKind::Quickplay) {
+    if (pos64 out = outside()) {
+        if (kind_ == ScrollKind::Quickplay)
             animate(now, end(), kReleaseQp, Curve::Sine);
-            return;
-        }
-        back_ = true;
-        last_ = now;
+        else
+            start_back(out, now * kOne, 0);
         return;
     }
     if (kind_ == ScrollKind::Quickplay)
@@ -459,13 +539,14 @@ void Scroll::animate(int64_t now, pos64 to, int ms, Curve c)
 {
     if (held_)
         unlift();
-    stop();
+    halt();
     fit_at_ = -1;
     to = std::clamp<pos64>(to, 0, limit_);
     if (to == pos_ || ms <= 0) {
         pos_ = to;
         return;
     }
+    outside_ = outside() != 0;
     from_ = pos_;
     to_ = to;
     anim_start_ = now;
@@ -485,6 +566,35 @@ bool Scroll::hold(int64_t now)
     return true;
 }
 
+bool Scroll::cross(int64_t now, int64_t v, pos64 p, int64_t since)
+{
+    pos64 depth = lead_of(v, tok::motion_overscrollLeadList, tok::motion_overscrollCapList);
+    start_back(p < 0 ? -depth : depth, now * kOne - since, 2 * depth * 1000 * kOne / abs64(v));
+    return step_back(now);
+}
+
+bool Scroll::step_back(int64_t now)
+{
+    int64_t at = now * kOne;
+    if (back_at_ == kNoTime)
+        back_at_ = at;
+    int64_t r = std::max<int64_t>(0, at - back_at_), ms = back_ms(sink_);
+    pos64 e = end(), d = 0;
+    bool in = r < sink_in_;
+    if (in)
+        d = (sink_ * curve(Curve::EaseOut, (fx)(r * kOne / sink_in_))) >> kFxBits;
+    else if (r - sink_in_ < ms * kOne)
+        d = sink_ - ((sink_ * curve(Curve::CubicOut, (fx)((r - sink_in_) / ms))) >> kFxBits);
+    if (pull_ >= 0)
+        d = std::clamp<pos64>(d, -pull_, pull_);
+    if (!in && abs64(d) < kLand)
+        d = 0;
+    rem_ = d;
+    pos_ = e + d;
+    back_ = in || d;
+    return true;
+}
+
 bool Scroll::step(int64_t now)
 {
     if (anim_) {
@@ -501,6 +611,8 @@ bool Scroll::step(int64_t now)
         }
         return true;
     }
+    if (back_ && kind_ == ScrollKind::List)
+        return step_back(now);
     const Tables& t = tab(kind_);
     if (back_) {
         int64_t dt = last_ == kNoTime ? 0 : std::max<int64_t>(0, now - last_);
@@ -520,18 +632,19 @@ bool Scroll::step(int64_t now)
     while (span > 0) {
         int64_t was = v_;
         pos64 d;
-        span -= glide(t, v_, coast_ms_, ease_ms_, span, d);
+        int dt = glide(t, v_, coast_ms_, ease_ms_, span, d);
+        span -= dt;
         pos64 want = pos_ + d, p = std::clamp(want, lo_, hi_);
         short_ = short_ || p != want;
         glide_to_ += p - want;
         if ((p < 0 || p > limit_) && ends()) {
-            pos64 lead = std::min<pos64>(abs64(was) * kLead / 1000, std_u(tok::motion_overscrollCap));
-            pos_ = p < 0 ? -lead : limit_ + lead;
-            fling_ = false;
-            v_ = 0;
-            coast_ms_ = ease_ms_ = 0;
-            back_ = pos_ < 0 || pos_ > limit_;
+            halt();
             tl_glide_at = kNoTime;
+            if (kind_ == ScrollKind::List)
+                return cross(now, was, p, span * kOne + dt * (int64_t)kOne * (p < 0 ? p : p - limit_) / d);
+            pos64 lead = lead_of(was, tok::motion_overscrollLead, tok::motion_overscrollCap);
+            pos_ = p < 0 ? -lead : limit_ + lead;
+            back_ = lead > 0;
             return true;
         }
         bool inside = write(p);

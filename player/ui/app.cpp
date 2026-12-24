@@ -2471,6 +2471,8 @@ void App::pan_begin(fx x, int64_t now)
     if (pan_wait(!qp_front_, true, x, now) || !pan_layers(!qp_front_, now))
         return;
     pan_x0_ = to_std(x);
+    pan_finger_.start(now, pan_x0_);
+    pan_line_ = false;
     pan_drag_ = true;
     pan_drawn_ = -1;
     pan_.set(qp_front_ ? kOne : 0);
@@ -2647,9 +2649,19 @@ void App::pan_wait_drop(const char* why)
     held_due_ = held_due_ || !held_.empty();
 }
 
-void App::pan_drag(fx x)
+void App::pan_drag(fx x, int64_t at)
 {
-    int64_t dx = (int64_t)to_std(x) - pan_x0_;
+    if constexpr (Follow::kPeriod > 0) {
+        pan_finger_.add(at, to_std(x));
+        pan_line_ = true;
+    } else {
+        pan_follow(to_std(x));
+    }
+}
+
+void App::pan_follow(fx x)
+{
+    int64_t dx = (int64_t)x - pan_x0_;
     fx base = qp_front_ ? kOne : 0;
     pan_.set(std::clamp(base + (fx)(dx * kOne / tok::motion_quickplayMenuX), (fx)0, kOne));
 }
@@ -3906,6 +3918,10 @@ void App::pan_finish(int64_t now)
 void App::draw_pan(int64_t now, Presenter& p)
 {
     Scope scope(Fit::Std, "home");
+    if (pan_drag_ && pan_line_) {
+        pan_follow(pan_finger_.at(now));
+        pan_line_ = now < pan_finger_.end();
+    }
     int64_t pt = pan_now(now);
     fx t = pan_.at(pt);
     if constexpr (board::kMipPan) {
@@ -34785,8 +34801,8 @@ const char* App::animating_term(bool pan) const
         return "watermark_owed_";
     if (pan_moving_)
         return "pan_moving_";
-    if (pan_drag_ && pan_.at(now_) != pan_drawn_)
-        return "pan_drag_ && pan_.at(now_) != pan_drawn_";
+    if (pan_drag_ && (pan_line_ || pan_.at(now_) != pan_drawn_))
+        return "pan_drag_ && (pan_line_ || pan_.at(now_) != pan_drawn_)";
     if (home_scroll_.moving() || home_drag_)
         return "home_scroll_.moving() || home_drag_";
     bool land = landscape();
@@ -34867,7 +34883,7 @@ const char* App::motion_term() const
         return np_in_motion(now_) ? "now playing" : nullptr;
     if (phase_ == Phase::Page)
         return page_in_motion(top(), now_) ? "page" : nullptr;
-    if (pan_moving_ || (pan_drag_ && pan_.at(now_) != pan_drawn_))
+    if (pan_moving_ || (pan_drag_ && (pan_line_ || pan_.at(now_) != pan_drawn_)))
         return "quickplay pan";
     if (home_scroll_.moving() || home_drag_ || qp_.scrolling())
         return "home scroll";
@@ -59576,7 +59592,7 @@ void App::swipe_watch(const Event& in, int64_t now)
             pivot_follow(e, now);
         edge_arm(now);
         if (pan_drag_)
-            pan_drag(e.x);
+            pan_drag(e.x, e.ms);
         return;
     }
     HeldRows up;
@@ -59595,7 +59611,7 @@ void App::swipe_watch(const Event& in, int64_t now)
         return;
     }
     if (pan_drag_) {
-        pan_drag(swipe_.lift_x());
+        pan_drag(swipe_.lift_x(), e.ms);
         pan_end(ok && (s == Swipe::Right) != qp_front_, now);
         return;
     }

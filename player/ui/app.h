@@ -4668,7 +4668,8 @@ private:
     bool home_entering(int64_t now) const;
     bool pan_layers(bool front, int64_t now);
     void pan_begin(fx x, int64_t now);
-    void pan_drag(fx x);
+    void pan_drag(fx x, int64_t at);
+    void pan_follow(fx x);
     void pan_run(bool front, int64_t now);
     void pan_retarget(bool front, int64_t now);
     void pan_land(int64_t now);
@@ -6893,6 +6894,8 @@ private:
     uint32_t shows_ = 0, none_ticks_ = 0, tick_nones_ = 0, tick_shown_ = 0;
     bool show_cpu_ = false;
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
+    Follow pan_finger_;
+    bool pan_line_ = false;
     bool swipe_home_ = false;
     Tween pan_, peek_enter_;
     int64_t knob_at_ = -1;

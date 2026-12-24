@@ -53675,14 +53675,16 @@ Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
             p.albcol_hide(pg);
         return r;
     };
+    int64_t t0 = prof::mono_ns();
     Painted r = page();
+    int64_t took = prof::mono_ns() - t0;
     if (id == kRestPage && log_info_on() && (v != p.rest_said_ver_ || r != p.rest_said_)) {
         static const char* const kAnswers[] = {"done", "owed", "gone"};
         const char* busy = p.press_busy(p.now_);
         p.rest_said_ver_ = v;
         p.rest_said_ = r;
-        log_info("funeos: rest page paint ver %u %s, move %d, press %s\n", v, kAnswers[(int)r], (int)p.move_.live(),
-                 busy ? busy : "rest");
+        log_info("funeos: rest page paint ver %u %s, move %d, press %s, %.1f ms\n", v, kAnswers[(int)r],
+                 (int)p.move_.live(), busy ? busy : "rest", (double)took / 1e6);
     }
     return r;
 }

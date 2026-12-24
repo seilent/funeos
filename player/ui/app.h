@@ -4499,6 +4499,7 @@ private:
     void np_band_drop();
     void gpu_prep_up(Presenter& p, int64_t budget, int64_t end = -1);
     bool press_up_owed() const;
+    void arrive_resume();
     void rows_first(int64_t now);
     bool gpu_press_owed() const;
     uint32_t twin_stamp() const { return leave_ver_ << 4 | 6u << 1; }
@@ -5925,6 +5926,8 @@ private:
         int tile_px = 0;
         uint32_t tile_album = kNone;
         WarmStamp stamp, leave_stamp;
+        PrepStamp resume_at;
+        int resume = 0;
         int touch_part = -1;
         fx touch_s = kOne, touch_ox = 0, touch_oy = 0, touch_dx = 0, touch_dy = 0;
         static constexpr int kBands = 12;

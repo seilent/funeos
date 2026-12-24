@@ -40390,6 +40390,21 @@ void App::rows_first(int64_t now)
     }
 }
 
+void App::arrive_resume()
+{
+    MoveCtx& m = mv_;
+    int band = std::exchange(m.resume, 0), rows = std::min(band, content_rows_);
+    if (band <= 0)
+        return;
+    PrepStamp s = prep_stamp(m.to);
+    s.gen = 0;
+    bool same = s == m.resume_at;
+    if (same)
+        m.slice = rows * m.slices / kPortraitH;
+    log_info("funeos: move %u goes on from %d of %d press rows, slice %d of %d, %s\n", m.seq, rows, band, m.slice,
+             m.slices, same ? "same" : "changed");
+}
+
 bool App::press_up_owed() const
 {
     const GpuLayer& l = gpu_mv_[gl::MvB1 - gl::MvB0];
@@ -42548,8 +42563,14 @@ void App::prep_tick(int64_t budget, bool after, bool force)
             int y0 = press_.band, y1 = y0 + n;
             int64_t r0 = clock ? prof::mono_ns() : 0;
             uint32_t gen0 = buf_gen(content_);
+            ThumbFade* fade = page_fade(press_.to);
+            ThumbFade kept = fade ? *fade : ThumbFade{};
+            if (fade)
+                fade->show(now_);
             move_render(press_.to, content_, Rect{0, y0, kPortraitW, y1}, press_.owed, false, press_.bare,
                         backend_.gpu_on() && !backend_.cpu_run());
+            if (fade)
+                fade->restore(kept);
             if (log_info_on())
                 log_info("funeos: prep gen content %u to %u, rows %d to %d at %lld\n", gen0, buf_gen(content_), y0,
                          y1, (long long)now_);
@@ -43769,8 +43790,9 @@ void App::move_start(MoveKind k, int64_t now)
             else if (!(ps == press_.stamp))
                 pterm = "stamp";
         }
-        if (press_.taken && press_.painted && press_.to == to && !to_home && !retargeting_ && !np_move(k) &&
-            press_.bare == !m.page_image && press_.hide_art == art && thumb && ps == press_.stamp) {
+        bool fits = press_.taken && press_.to == to && !to_home && !retargeting_ && !np_move(k) &&
+                    press_.bare == !m.page_image && press_.hide_art == art && thumb && ps == press_.stamp;
+        if (fits && press_.painted) {
             ptaken = true;
             press_takes_++;
             m.arrive_on = true;
@@ -43787,6 +43809,10 @@ void App::move_start(MoveKind k, int64_t now)
             band_rows();
         } else if (press_.taken) {
             arrive_misses_++;
+            if (!kLayerPrep && fits && press_.band > 0 && !press_.owed) {
+                m.resume = press_.band;
+                m.resume_at = ps;
+            }
         }
     }
     if (press_from_ != PressFrom::None)
@@ -43991,8 +44017,10 @@ void App::move_slice(int64_t at, bool all)
     LayerBuf& b = move_buf(m.arrive);
     int n = m.slices;
 #ifdef FD_GL
-    if (m.slice == 0)
+    if (m.slice == 0) {
         up_arrive_ns_ = 0;
+        arrive_resume();
+    }
     int64_t r0 = prof::mono_ns();
 #endif
     int64_t sa = prof::mono_ns();

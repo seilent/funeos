@@ -3996,7 +3996,6 @@ private:
     bool nav_due(int64_t now) const;
     bool np_strip_due(int64_t now) const;
     bool nav_up(int64_t now) const;
-    bool nav_painted() const;
     bool look_due(int64_t now) const;
     bool nav_moving(int64_t now) const;
     bool np_in_motion(int64_t now) const;
@@ -4025,6 +4024,9 @@ private:
     void draw_nav(Canvas& c, int64_t now);
     Rect nav_tail(Presenter& p, Rect d, int64_t now, bool was);
     void draw_strip(Canvas& c, int64_t now);
+    bool strip_ops(Frame& f, int64_t now);
+    bool np_tail(Frame& f, int64_t now, bool toast);
+    void strip_shown(int64_t now);
     bool strip_hit(const Event& e, int64_t now) const;
     NavBar::Look strip_look(int64_t now);
     bool bar_event(const Event& e, int64_t now);
@@ -5361,7 +5363,8 @@ private:
     unsigned nav_leave_ = 0, nav_set_drawn_ = 0;
     uint32_t nav_turns_ = UINT32_MAX, nav_band_shown_ = 0;
     uint16_t nav_warm_ = 0;
-    bool nav_shown_ = false, strip_drawn_ = false, bar_touch_ = false, swipe_strip_ = false;
+    bool nav_shown_ = false, strip_drawn_ = false, strip_tailed_ = false, bar_touch_ = false, swipe_strip_ = false;
+    NavBar::Look strip_look_;
     bool nav_posted_ = false, nav_only_post_ = false;
     int bar_slot_ = -1;
     uint32_t bar_turns_ = 0;

@@ -16383,7 +16383,6 @@ bool App::lock_post(Presenter& p, int64_t now)
     lock_warm_set();
     LockHooks h(*this);
     ShowOpts o;
-    o.nav = false;
     fd::Shown shown = show(f, lock_src_, p, now, h, o);
     fonts_.begin_frame(kGlyphCap);
     if (shown == fd::Shown::Cpu)
@@ -20730,7 +20729,6 @@ fd::Shown App::sys_show(int64_t now, Presenter& p, Rect& d)
     FrameHooks hooks;
     ShowOpts o;
     o.commit = true;
-    o.nav = false;
     o.extra = page_full_ ? kScreen : Rect{};
     page_full_ = false;
     fd::Shown s = show(f, sys_src_, p, now, hooks, o);
@@ -20757,7 +20755,6 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
         FrameHooks hooks;
         ShowOpts o;
         o.commit = true;
-        o.nav = false;
         o.extra = page_full_ ? kScreen : Rect{};
         page_full_ = false;
         fd::Shown s = show(f, style_.src(), p, now, hooks, o);
@@ -36141,7 +36138,6 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     shows_++;
     o.seq = frame_seq_;
     o.tick = tick_ns_;
-    o.cpu = o.cpu || (o.nav && nav_painted());
     show_cpu_ = o.cpu;
 #ifndef FD_ALSA
     if (shot_show_)
@@ -38240,7 +38236,7 @@ bool App::np_exit_pend() const { return lyr_exit_; }
 
 bool App::np_exit_wait() const
 {
-    return !(gpu_p_ && gpu_p_->gpu_up() && !nav_painted()) || !np_keys_owed();
+    return !(gpu_p_ && gpu_p_->gpu_up()) || !np_keys_owed();
 }
 
 bool App::np_exit_held(bool pend, int64_t& asked, int64_t now, const char* what)
@@ -38288,7 +38284,7 @@ bool App::np_land_held(int64_t at)
 
 bool App::np_ops_gate() const
 {
-    return gpu_p_ && gpu_p_->gpu_up() && np_.by_ops() && !nav_painted();
+    return gpu_p_ && gpu_p_->gpu_up() && np_.by_ops();
 }
 
 bool App::np_touch_due() const
@@ -38419,6 +38415,7 @@ Rect App::np_pose_show(int64_t now, Presenter& p)
         o->layer = kMvNpArrive;
         o->src = kScreen;
     }
+    np_tail(f, now, false);
     struct PoseHooks : FrameHooks {
         App& a;
         explicit PoseHooks(App& app) : a(app) {}
@@ -38448,6 +38445,7 @@ Rect App::np_pose_show(int64_t now, Presenter& p)
     tick_shown_ += sh == fd::Shown::None;
     if (sh == fd::Shown::None || sh == fd::Shown::Held)
         return {};
+    strip_shown(now);
     return sh == fd::Shown::Cpu ? f.damage : Rect{};
 }
 
@@ -47125,8 +47123,7 @@ Rect App::np_show(int64_t now, Presenter& p)
             np_.ops(f, NowPlaying::OpsMode::Shown, first);
         }
     }
-    toast_step(now);
-    toast_ops(f, kOverToast, kOverToastQuad, kOverToastGlow);
+    [[maybe_unused]] bool strip = np_tail(f, now, true);
     backend_.direct(toast_owed_);
     struct NpHooks : FrameHooks {
         const NowPlaying* np = nullptr;
@@ -47151,8 +47148,9 @@ Rect App::np_show(int64_t now, Presenter& p)
     if (sh == fd::Shown::None || sh == fd::Shown::Held)
         return {};
     toast_tailed_ = true;
+    strip_shown(now);
 #ifdef FD_GL
-    if (sh == fd::Shown::Gpu)
+    if (sh == fd::Shown::Gpu && !strip)
         np_seen_keep(f);
 #endif
     return sh == fd::Shown::Cpu ? f.damage : Rect{};
@@ -47252,8 +47250,7 @@ Rect App::np_fade_show(int64_t now, Presenter& p)
         else if (!in_wait)
             np_.ops(f, NowPlaying::OpsMode::Bare, first, a, glow_whole);
     }
-    toast_step(now);
-    toast_ops(f, kOverToast, kOverToastQuad, kOverToastGlow);
+    np_tail(f, now, true);
     struct FadeHooks : FrameHooks {
         const NowPlaying* np = nullptr;
         bool wait = false;
@@ -47309,6 +47306,7 @@ Rect App::np_fade_show(int64_t now, Presenter& p)
     if (sh == fd::Shown::None || sh == fd::Shown::Held)
         return {};
     toast_tailed_ = true;
+    strip_shown(now);
     return sh == fd::Shown::Cpu ? f.damage : Rect{};
 }
 
@@ -50661,7 +50659,7 @@ void App::frame_at(int64_t now, Presenter& p)
         over_drawn_ = over_;
     }
     bool nav_was = nav_shown_;
-    nav_posted_ = nav_only_post_ = false;
+    nav_posted_ = nav_only_post_ = strip_tailed_ = false;
     struct NavEnd {
         App& a;
         uint64_t seq;
@@ -59133,11 +59131,6 @@ bool App::nav_up(int64_t now) const
     return phase_ != Phase::Np || strip_.visible(now);
 }
 
-bool App::nav_painted() const
-{
-    return !move_.live() && phase_ == Phase::Np && nav_up(now_);
-}
-
 bool App::np_strip_due(int64_t now) const
 {
     return nav_on() && phase_ == Phase::Np && (strip_.moving(now) || strip_drawn_ != strip_.visible(now));
@@ -59212,6 +59205,8 @@ void App::draw_nav(Canvas& c, int64_t now)
 Rect App::nav_tail(Presenter& p, Rect d, int64_t now, bool was)
 {
     if (phase_ == Phase::Np) {
+        if (strip_tailed_)
+            return d;
         bool shown = strip_.visible(now);
         if (shown) {
             Canvas c(p.draw_target());
@@ -59544,6 +59539,45 @@ void App::draw_strip(Canvas& c, int64_t now)
     nav_.set_rings(true);
     nav_.draw(c, glyphs_, l, alpha256(a));
     nav_.set_rings(false);
+}
+
+bool App::strip_ops(Frame& f, int64_t now)
+{
+    strip_tailed_ = true;
+    if (!nav_on() || !strip_.visible(now))
+        return false;
+    Scope scope(Fit::Std, "np.strip");
+    fx e = strip_.eased(now), a = strip_.fade(now);
+    strip_look_ = strip_look(now);
+    if (e <= 0 || a <= 0)
+        return true;
+    Rect r{0, px(NavBar::top()) + strip_look_.y, kPortraitW, kPortraitH + strip_look_.y};
+    if (Op* o = f.add(OpKind::Fill, op_ids(OpFamily::Nav).first)) {
+        o->src = r.intersect(kScreen);
+        o->rgb = tok::color_black;
+        o->a = alpha256(fx_mul(a, tok::scrim_overlay_alpha));
+    }
+    nav_glyph_ops(f, strip_look_, alpha256(a), true);
+    return true;
+}
+
+bool App::np_tail(Frame& f, int64_t now, bool toast)
+{
+    if (toast) {
+        toast_step(now);
+        toast_ops(f, kOverToast, kOverToastQuad, kOverToastGlow);
+    }
+    return strip_ops(f, now);
+}
+
+void App::strip_shown(int64_t now)
+{
+    strip_drawn_ = nav_on() && strip_.visible(now);
+    if (!strip_drawn_)
+        return;
+    strip_.drawn(now);
+    nav_drawn_ = strip_look_;
+    nav_band_shown_ = 0;
 }
 
 bool App::strip_hit(const Event& in, int64_t now) const

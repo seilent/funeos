@@ -66,7 +66,7 @@ ui/app.cpp|c.coverage(m, s.w, s.h, ox, oy, kWhite, a);|1
 ui/app.cpp|fill(kOverThumb, Rect{th.r.x0, th.r.y0 + l.dy, th.r.x1, th.r.y1 + l.dy}, kWhite,|1
 ui/app.cpp|fill(kOverLiftThumb, t.r, kWhite, alpha256(t.a));|1
 ui/app.cpp|fill(kOverThumb, Rect{at(th.r.x0, xf.x), at(th.r.y0, xf.y), at(th.r.x1, xf.x), at(th.r.y1, xf.y)}, kWhite,|1
-ui/app.cpp|o->rgb = tok::color_black;|4
+ui/app.cpp|o->rgb = tok::color_black;|5
 ui/app.cpp|fill(kOverThumb, hole, kWhite, alpha256(fx_mul(th.a, l.alpha)));|1
 ui/app.cpp|fill(kOverThumb, hole, kWhite, alpha256(fx_div(ta, kOne - l.alpha + ta)));|1
 ui/app.cpp|f.reset(tok::color_black, "vol-mini", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);|1

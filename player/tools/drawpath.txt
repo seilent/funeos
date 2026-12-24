@@ -48,7 +48,6 @@ ratchet|hooks|ui/app.cpp|App::np_pose_show|2
 ratchet|hooks|ui/app.cpp|App::np_show|1
 ratchet|hooks|ui/app.cpp|App::pivot_frame|1
 ratchet|hooks|ui/app.cpp|App::saver_show|2
-ratchet|hooks|ui/app.cpp|App::show|1
 ratchet|hooks|ui/app.h|App|6
 ratchet|owner|ui/app.cpp|App::Twins::evicted|3
 ratchet|owner|ui/app.cpp|App::Twins::key|7

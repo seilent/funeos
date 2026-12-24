@@ -306,10 +306,10 @@ constexpr bool kUsbMaxPowerByMode = false;
 constexpr bool kSdManaged = true;
 #ifdef FD_RESCUE
 constexpr MemBudget kMem{GateMode::Total, 406528, 169336, true, 134217728, 21233664, 5308416, 32, 4194304, 1048576,
-                         262144, 0, 67108864, 791700, 3745080};
+                         262144, 0, 67108864, 791700, 3746548};
 #else
 constexpr MemBudget kMem{GateMode::Total, 406528, 144760, true, 134217728, 21233664, 5308416, 32, 4194304, 1048576,
-                         262144, 0, 67108864, 791700, 3745080, 25165824};
+                         262144, 0, 67108864, 791700, 3746548, 25165824};
 #endif
 constexpr long kMemFloorKb = 65536;
 constexpr MemPlay kMemPlay{0, 0};
@@ -319,7 +319,7 @@ constexpr bool kArtAhead = false;
 constexpr long kAheadFloorKb = 67584;
 constexpr long kAheadSwitchKb = 5888;
 constexpr long kAheadMarginKb = 1024;
-constexpr long kCmaKb = 0;
+constexpr long kCmaKb = 335872;
 constexpr bool kArtAskedFirst = true;
 constexpr bool kArtPreload = true;
 constexpr bool kSaverGroundCut = false;

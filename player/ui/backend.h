@@ -155,10 +155,14 @@ public:
     static constexpr int painted_key(uint16_t) { return 0; }
     static constexpr void master_warm(const FrameSources&, uint16_t, uint32_t, int64_t&, bool = false) {}
     static constexpr void span_keys(const uint16_t*, int, bool) {}
-    static constexpr int64_t paint_unspent(const FrameSources&, const uint16_t*, int) { return 0; }
+    static constexpr int64_t paint_unspent(const FrameSources&, const uint16_t*, int, bool) { return 0; }
     static constexpr AheadMark ahead_mark() { return {}; }
-    static constexpr void paint_since(const FrameSources&, const uint16_t*, int, const AheadMark&) {}
+    static constexpr void paint_since(const FrameSources&, const uint16_t*, int, const AheadMark&,
+                                      const uint16_t* = nullptr, const uint32_t* = nullptr, int = 0)
+    {
+    }
     static constexpr int64_t tick_budget() { return 0; }
+    static constexpr void lyric_window(int64_t) {}
     bool paint_whole(const FrameSources&, uint16_t layer, uint32_t version, Rect rows = {}) const
     {
         return layer_whole(layer, version, rows);

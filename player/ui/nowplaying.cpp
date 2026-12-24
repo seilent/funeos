@@ -940,14 +940,25 @@ void NowPlaying::set_lyrics_mode(bool on)
     line_track_ = kNone;
     slide_at_ = -1;
     title_focus_ = false;
-    if (kQuadDim) {
+    if (kQuadDim)
         land_kept(true, false);
-        lyr_draws_.clear();
-        sheet_marks();
-        plain_.live = lyr_short_ = false;
-        lyr_wait_at_ = -1;
-    }
+    lyric_reset();
     mark(kSiteLyricsMode);
+}
+
+void NowPlaying::lyric_reset()
+{
+    if (!kQuadDim)
+        return;
+    lyr_draws_.clear();
+    sheet_marks();
+    plain_.live = lyr_short_ = false;
+    plain_.cold = true;
+    plain_scroll_.stop();
+    plain_.edge.fade.set(0);
+    plain_.edge.cut = false;
+    lyr_gate_ = LyrGate::Ask;
+    lyr_wait_at_ = -1;
 }
 
 bool NowPlaying::has_lyrics() const
@@ -1417,10 +1428,14 @@ bool NowPlaying::sheet_ready(int line, bool big, int64_t now)
 void NowPlaying::sheet_marks()
 {
     sheet_used_[0] = sheet_used_[1] = 0;
+    auto use = [&](int k) { sheet_used_[k / kSheets] |= (uint8_t)(1u << k % kSheets); };
     for (const LyrDraw& d : lyr_draws_)
-        sheet_used_[d.big] |= (uint8_t)(1u << (d.layer - kNpLyr0) % kSheets);
+        use(d.layer - kNpLyr0);
+    for (const Op& o : held_view_.ops)
+        if (o.kind == OpKind::Quad && o.layer >= kNpLyr0 && o.layer < kPlainLayer)
+            use(o.layer - kNpLyr0);
     if (int i = line_shown_ >= 0 ? sheet_on(line_shown_, true) : -1; i >= 0)
-        sheet_used_[1] |= (uint8_t)(1u << i);
+        use(kSheets + i);
 }
 
 int NowPlaying::sheet_on(int line, bool big, int* entry) const
@@ -1494,8 +1509,9 @@ bool NowPlaying::sheet_build(bool big, int from, int lo, int hi, bool cut, bool 
         int k = 0, at = t.entries.empty() ? -1 : sheet_of(i, big, &k);
         if (at >= 0 && sheets_[big][at].entries[(size_t)k].whole)
             break;
-        bool past = i > hi && from <= hi && !t.entries.empty(), need = force && i <= hi;
+        bool past = i > hi && from <= std::min(hi, sheet_hi_[big]) && !t.entries.empty(), need = force && i <= hi;
         if (!cut && !need && !late && !wrap_done_[big][(size_t)(i + 1)] && ++shaped > kSheetWraps) {
+            sheet_more_ = true;
             if (!past)
                 return false;
             break;
@@ -1623,7 +1639,7 @@ bool NowPlaying::plain_extent(PaintedExt& e) const
     int end = px64((pos64)plain_lines_.size() * sz().npAlbumPitch), h = kPortraitH;
     end = std::max(end, plain_.src.y1);
     e.r = Rect{px(tok::edge), 0, std::max(px(tok::canvasW - tok::edge), px(tok::scrollbar_x)), end};
-    if (plain_.cold || !plain_.live) {
+    if ((plain_.cold || !plain_.live) && !plain_held_) {
         e.r.y0 = plain_.src.y0;
         e.r.y1 = plain_.src.y1;
         if (e.r.empty())
@@ -1703,7 +1719,7 @@ bool NowPlaying::lyric_ready(int from, int to, int64_t now)
     sheet_full_ = false;
     for (int b = 0; b < 2; b++)
         for (int k = 0; k < kSheets && sheet_hi_[b] != kNoLyrics; k++)
-            if (!sheets_want(b, sheet_lo_[b], sheet_hi_[b] + kSheetLines, false, false, now))
+            if (!sheets_want(b, sheet_lo_[b], sheet_hi_[b], false, false, now))
                 break;
     bool ok = true;
     each([&](const LyricBlock& x) {
@@ -1852,9 +1868,10 @@ bool NowPlaying::lyric_stale() const
     });
 }
 
-void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, int64_t now)
+void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead, int64_t now)
 {
     lyr_gate_ = gate;
+    sheet_more_ = false;
     for (int i = 0; i < kLyrSheets; i++)
         lyr_whole_[i] = whole >> i & 1 ? sheets_[i / kSheets][i % kSheets].ver : 0;
     plain_whole_ = whole >> kLyrSheets & 1 ? plain_.gen : 0;
@@ -1889,10 +1906,13 @@ void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, int64_t now
     if (none ? !shown || has_lyrics() : !timed() || line >= (int)lyrics_->lines.size())
         return;
     bool ready = lyric_ready(from, line, now);
-    if (ready && slide_at_ < 0)
+    if (ready && ahead && slide_at_ < 0)
         for (int b = 0; b < 2; b++)
-            if (sheet_hi_[b] != kNoLyrics)
-                sheets_want(b, sheet_lo_[b], sheet_hi_[b] + kSheetLines, true, false, now);
+            if (sheet_hi_[b] != kNoLyrics &&
+                sheets_want(b, sheet_lo_[b], sheet_hi_[b] + kSheetLines, true, false, now)) {
+                sheet_more_ = true;
+                break;
+            }
     if (!shown)
         return;
     if (asks) {
@@ -1902,7 +1922,8 @@ void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, int64_t now
     }
     bool late = lyr_wait_at_ >= 0 && lyr_wait_old_ && (plain_.live || !lyr_draws_.empty()) &&
                 now - lyr_wait_at_ >= kSheetHoldMs;
-    if (late || (ready && (lyr_wait_at_ >= 0 || lyr_short_)) || lyric_stale())
+    if (late || (lyr_short_ && gate == LyrGate::Force) || (ready && (lyr_wait_at_ >= 0 || lyr_short_)) ||
+        lyric_stale())
         mark(kSiteLyricsSheet);
 }
 
@@ -1919,6 +1940,14 @@ int NowPlaying::lyric_sheets(uint16_t* id, int cap) const
         add(kPlainLayer);
     if (plain_on() && plain_.edge.on() && edge_held())
         add((uint16_t)(kNpLyr0 + plain_.edge.slot));
+    for (int i = 0; i < kLyrSheets; i++) {
+        const Sheet& s = sheets_[i / kSheets][i % kSheets];
+        int lo = sheet_lo_[i / kSheets], hi = sheet_hi_[i / kSheets];
+        if (s.ver && s.text == sheet_gen_ &&
+            std::any_of(s.entries.begin(), s.entries.end(),
+                        [&](const SheetEntry& e) { return !e.kind && e.line >= lo && e.line <= hi; }))
+            add((uint16_t)(kNpLyr0 + i));
+    }
     for (uint32_t from = 0;;) {
         int at = -1;
         for (int i = 0; i < kLyrSheets; i++) {
@@ -2074,6 +2103,10 @@ void NowPlaying::wrap_plain()
         plain_ns_ = 0;
         plain_track_ = lyrics_->track;
         plain_size_ = &s;
+        if (std::exchange(plain_held_, false))
+            held_view_.ops.erase(std::remove_if(held_view_.ops.begin(), held_view_.ops.end(),
+                                                [](const Op& o) { return o.layer == kPlainLayer; }),
+                                 held_view_.ops.end());
         plain_.gen++;
         plain_.x1 = px(tok::canvasW - tok::edge);
         plain_.live = plain_.full = false;
@@ -2712,10 +2745,13 @@ void NowPlaying::set_variant(bool v, int64_t now)
     if (v == variant_ && (!v || web_src_ == web_track_))
         return;
     variant_ = v;
+    plain_down_ = plain_drag_ = plain_caught_ = false;
+    plain_scroll_.end_drag();
     if (v) {
         lyrics_mode_ = false;
         web_src_ = web_track_;
     }
+    lyric_reset();
     settle_presses();
     sync(now);
 }
@@ -4094,7 +4130,7 @@ int64_t NowPlaying::wake_at(int64_t pos, int64_t seen_at, int64_t now) const
         for (int64_t from : {lyr_wait_at_, sheet_ask_at_[0], sheet_ask_at_[1]})
             if (int64_t at = from + kSheetHoldMs; from >= 0 && at > now)
                 tick = tick < 0 ? at : std::min(tick, at);
-    if (lyrics_shown() && lyr_wait_at_ >= 0)
+    if (lyrics_shown() && (lyr_wait_at_ >= 0 || (sheet_more_ && by_ops())))
         tick = tick < 0 ? now + 16 : std::min(tick, now + 16);
     return tick < 0 ? idle : idle < 0 ? tick : std::min(tick, idle);
 }
@@ -4197,7 +4233,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         press_down(e.x, e.y, now);
-        plain_down_ = plain && e.y >= kLay.lyric_top && e.y < lyrics_bottom(sz().npAlbumPitch);
+        plain_down_ = plain && !plain_held_ && e.y >= kLay.lyric_top && e.y < lyrics_bottom(sz().npAlbumPitch);
         plain_drag_ = false;
         plain_caught_ = plain_down_ && plain_scroll_.grab(e.ms);
         if (plain_down_) {
@@ -5553,6 +5589,7 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow) 
             if (Op* o = f.add(h.kind, (uint16_t)(first + h.id))) {
                 *o = h;
                 o->id = (uint16_t)(first + h.id);
+                o->version = h.layer == kPlainLayer ? plain_ver() : h.version;
             }
         }
         leg();
@@ -5798,6 +5835,12 @@ int NowPlaying::fade_keys(uint16_t* id, uint32_t* ver, int cap) const
             ver[n++] = v;
         }
     };
+    if (lyrics_shown() && by_ops()) {
+        n = lyric_keys(id, ver, cap);
+        add(rest_layer(), rest_ver_);
+        add(kTailNpStatus, status_ver_);
+        return n;
+    }
     add(rest_layer(), rest_ver_);
     add((uint16_t)(kNpText0 + text_slot_), text_ver_[text_slot_]);
     add(kTailNpTicks, ticks_ver_);
@@ -5824,8 +5867,9 @@ void NowPlaying::fill_view(HeldView& h, bool glow) const
     h.ticks = ticks_;
     h.status = kept_.status ? kept_.seen : status_seen_;
     h.rest = rest_look_;
+    bool lyr = lyrics_shown();
     for (int j = 0; j < kCovers; j++)
-        if (cover_[j].drawn && cover_[j].shown)
+        if (cover_[j].drawn && cover_[j].shown && !lyr)
             h.cover = j;
     const Cover* k = h.cover >= 0 ? &cover_[h.cover] : nullptr;
     h.cover_x = k ? k->x : 0;
@@ -5833,7 +5877,8 @@ void NowPlaying::fill_view(HeldView& h, bool glow) const
     h.cover_track = k ? k->track : kNone;
     h.blank = art_blank();
     for (uint16_t id : {rest_layer(), (uint16_t)(kNpText0 + slot), kTailNpTicks, kTailNpStatus, kNpGlow})
-        if (PaintedExt e; h.n < kHeldLayers && (id != kNpGlow || glow) && np_extent(id, e)) {
+        if (PaintedExt e; h.n < kHeldLayers && (id != kNpGlow || glow) &&
+                          (!lyr || id == rest_layer() || id == kTailNpStatus) && np_extent(id, e)) {
             e.version = id == kTailNpStatus ? status_ver() : e.version;
             h.id[h.n] = id;
             h.ext[h.n++] = e;
@@ -5855,6 +5900,9 @@ void NowPlaying::hold_view(bool glow, bool land)
     seen_view_ = HeldView{};
     tiles_.keep_tile(tile ? k->tile : nullptr);
     held_view_ = std::move(h);
+    plain_held_ = std::any_of(held_view_.ops.begin(), held_view_.ops.end(),
+                              [](const Op& o) { return o.kind == OpKind::Quad && o.layer == kPlainLayer; });
+    sheet_marks();
     land_kept(true, true);
 }
 
@@ -5863,6 +5911,8 @@ void NowPlaying::drop_view()
     if (held_view_.on)
         mark(kSiteDropView);
     held_view_ = HeldView{};
+    plain_held_ = false;
+    sheet_marks();
     tiles_.keep_tile(nullptr);
 }
 

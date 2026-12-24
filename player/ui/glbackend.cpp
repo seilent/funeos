@@ -1788,7 +1788,8 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                  i++) {
                 if (only && w.ids[i] != only)
                     continue;
-                if (w.miss[i] == pool_gen_ + 1)
+                bool lyr = end >= 0 && w.by == WarmBy::NpLyr;
+                if (w.miss[i] == pool_gen_ + 1 || (lyr && lyr_room_ <= 0))
                     continue;
                 int k = set_key(w.ids[i]);
                 if (!k || k >= kGpuIdKey0) {
@@ -1835,7 +1836,8 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                     }
                     GpuKind kind = gpu_key_def(k).kind;
                     uint64_t was = table_.upload();
-                    int64_t own = frame ? budget : std::min(budget, cap[pi % np]), had = own;
+                    int64_t own = std::min(frame ? budget : std::min(budget, cap[pi % np]), lyr ? lyr_room_ : budget),
+                            had = own;
                     LayerRef l;
                     if (kind == GpuKind::Master) {
                         int64_t unlimited = INT64_MAX;
@@ -1869,6 +1871,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                             paint_twin(k, r, *w.src, own, allow);
                     }
                     budget -= had - own;
+                    lyr_room_ -= lyr ? had - own : 0;
                     cap[pi % np] -= had - own;
                     if (std::find(cur_.begin(), cur_.end(), k) == cur_.end())
                         warm_aside_ += table_.upload() - was;
@@ -2313,19 +2316,23 @@ void GlBackend::paint_ahead(const FrameSources& src, const uint16_t* layers, int
     paint(none, src, layers, n, budget, allowance, true);
 }
 
-int64_t GlBackend::paint_unspent(const FrameSources& src, const uint16_t* layers, int n)
+int64_t GlBackend::paint_unspent(const FrameSources& src, const uint16_t* layers, int n, bool still)
 {
-    int64_t budget = tick_ - ahead_used_;
-    paint_ahead(src, layers, budget > 0 ? n : 0, budget);
+    still = still && board::kGlUpSpans == 0;
+    int64_t budget = (still ? std::max(tick_, kGpuRestTick / 2) : tick_) - ahead_used_;
+    paint_ahead(src, layers, budget > 0 ? n : 0, budget, still ? budget : -1);
     return budget;
 }
 
-void GlBackend::paint_since(const FrameSources& src, const uint16_t* layers, int n, const AheadMark& m)
+void GlBackend::paint_since(const FrameSources& src, const uint16_t* layers, int n, const AheadMark& m,
+                            const uint16_t* masters, const uint32_t* versions, int nm)
 {
     uint64_t at = stats().upload;
     int64_t budget = tick_ - m.used - (int64_t)(at - m.sent);
     if (budget > 0)
         paint_ahead(src, layers, n, budget);
+    for (int i = 0; i < nm; i++)
+        master_warm(src, masters[i], versions[i], budget);
     spend((int64_t)(stats().upload - at), Spend::Ahead);
 }
 

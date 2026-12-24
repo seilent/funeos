@@ -285,7 +285,8 @@ public:
     static constexpr int64_t kSheetHoldMs = 500;
     enum class LyrGate : uint8_t { Ask, Pose, Wait, Force };
     static constexpr int kSheets = 3, kLyrSheets = 2 * kSheets, kLyrLines = 26, kLyrOps = 8 + kLyrLines + 1 + 4;
-    void lyric_tick(LyrGate gate, uint32_t whole, bool warm, int64_t now);
+    void lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead, int64_t now);
+    void lyric_still() { sheet_more_ = false; }
     int lyric_sheets(uint16_t* id, int cap) const;
     int lyric_owed(uint16_t* id, int cap) const;
     int lyric_keys(uint16_t* id, uint32_t* ver, int cap) const;
@@ -351,7 +352,8 @@ public:
     bool np_layer(uint16_t id, LayerRef& r) const;
     bool np_extent(uint16_t id, PaintedExt& e) const;
     bool np_extent_at(uint16_t id, uint32_t v, PaintedExt& e) const;
-    static constexpr int kHeldLayers = 5, kFadeKeys = 5;
+    static constexpr int kHeldLayers = 5, kFadeKeys = 6;
+    static_assert(kFadeKeys >= 4 + 2, "a key for two sheets of each size, the rest layer and the status");
     int fade_keys(uint16_t* id, uint32_t* ver, int cap) const;
     void hold_view(bool glow, bool land);
     void drop_view();
@@ -709,8 +711,8 @@ public:
     }
     bool lyr_moving(int64_t now) const
     {
-        return (slide_at_ >= 0 && now - slide_at_ < slide_d_) || (plain_shown() && plain_scroll_.moving()) ||
-               edge_owed(now);
+        return (slide_at_ >= 0 && now - slide_at_ < slide_d_) ||
+               (plain_shown() && (plain_scroll_.moving() || (plain_drag_ && touch_down_))) || edge_owed(now);
     }
     bool dim_moving(int64_t now) const
     {
@@ -807,6 +809,7 @@ public:
             dim_.set(on ? kOne : 0);
         dim_back_ = -1;
     }
+    void shift_dim(int64_t by) { dim_.start += by; }
     void mirror_dim(int64_t now)
     {
         if (dim_back_ >= 0)
@@ -1221,8 +1224,9 @@ private:
     bool plain_text() const { return has_lyrics() && lyrics_->lines.empty(); }
     bool plain_on() const
     {
-        return lyrics_shown() && !plain_lines_.empty() &&
-               (plain_.live || (plain_text() && plain_track_ == lyrics_->track));
+        return !plain_lines_.empty() &&
+               (plain_held_ ||
+                (lyrics_shown() && (plain_.live || (plain_text() && plain_track_ == lyrics_->track))));
     }
     uint32_t plain_ver() const { return 1 + (uint32_t)plain_lines_.size(); }
     static int plain_right(const GlyphRun& r)
@@ -1240,6 +1244,7 @@ private:
     void draw_lyrics(Canvas& c, int64_t now);
     LyrView lyric_layout(int64_t now);
     LyrView lyric_view(int64_t now);
+    void lyric_reset();
     void lyric_step(int64_t now);
     void lyric_lay(int64_t now);
     void lyric_draws(int64_t now);
@@ -1523,13 +1528,14 @@ private:
     std::vector<Form> forms_;
     std::vector<PlainRow> plain_rows_;
     PlainView plain_;
+    bool plain_held_ = false;
     uint32_t plain_whole_ = 0;
     Sheet sheets_[2][kSheets];
     SheetText sheet_text_;
     uint32_t sheet_ver_ = 0, sheet_gen_ = 1, lyrics_rev_ = 0;
     uint8_t sheet_used_[2] = {};
     int64_t sheet_ask_at_[2] = {-1, -1};
-    bool sheet_full_ = false;
+    bool sheet_full_ = false, sheet_more_ = false;
     int sheet_lo_[2] = {}, sheet_hi_[2] = {kNoLyrics, kNoLyrics};
     std::vector<LyrDraw> lyr_draws_;
     LyrGate lyr_gate_ = LyrGate::Ask;

@@ -740,9 +740,10 @@ public:
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
     static constexpr bool rest_warm() { return true; }
     void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget, int64_t allowance = -1);
-    int64_t paint_unspent(const FrameSources& src, const uint16_t* layers, int n);
+    int64_t paint_unspent(const FrameSources& src, const uint16_t* layers, int n, bool still);
     AheadMark ahead_mark() const { return {ahead_used_, stats().upload}; }
-    void paint_since(const FrameSources& src, const uint16_t* layers, int n, const AheadMark& m);
+    void paint_since(const FrameSources& src, const uint16_t* layers, int n, const AheadMark& m,
+                     const uint16_t* masters = nullptr, const uint32_t* versions = nullptr, int nm = 0);
     bool paint_whole(const FrameSources& src, uint16_t layer, uint32_t version, Rect rows = {})
     {
         paint_since(src, &layer, 1, ahead_mark());
@@ -854,6 +855,7 @@ public:
     enum class Spend { Other, Ahead, Prep, Press };
     void set_tick_budget(int64_t bytes) { tick_ = bytes; }
     void hold_tick(int64_t bytes) { hold_tick_ = bytes; }
+    void lyric_window(int64_t bytes) { lyr_room_ = bytes; }
     int64_t twins_owed() const { return twins_owed_; }
     void set_paint_budget(int64_t bytes) { paint_tick_ = bytes; }
     void joint(bool on) { joint_ = on; }
@@ -1302,7 +1304,7 @@ private:
     GlFrameCmd cmd_;
     int64_t cmd_at_ = -1;
     fx cmd_t_ = 0;
-    int64_t tick_ = kGpuUpTick, ahead_used_ = 0, spent_[4] = {}, hold_tick_ = 0, twins_owed_ = 0;
+    int64_t tick_ = kGpuUpTick, ahead_used_ = 0, spent_[4] = {}, hold_tick_ = 0, twins_owed_ = 0, lyr_room_ = 0;
     GlUps ups_;
     GpuUps ups_ring_[8];
     uint32_t ups_at_ = 0;

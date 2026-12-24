@@ -2629,6 +2629,7 @@ private:
     bool svc_take_due() const;
     void svc_phone_take(int64_t now);
     void take_overlays(int64_t now);
+    bool over_shut(int64_t now) const;
     void keys_tick(int64_t now);
     void keys_answer(bool yes);
     bool keys_guard(const Event& e, int64_t now);
@@ -3576,6 +3577,15 @@ private:
     bool lyrics_follow_due() const;
     void lyrics_follow(int64_t now);
     void reverse_lyrics(int64_t now);
+    struct FadeLeg {
+        bool ask = false, held = false, wait = false, done = false;
+        int a = 256;
+    };
+    int64_t lyrics_pos(int64_t now) const;
+    bool lyrics_second(int64_t now) const;
+    void lyrics_at_turn(int64_t now);
+    FadeLeg lyrics_leg(int64_t now);
+    FadeLeg variant_leg(int64_t now);
     void land_np_fade();
     bool lyrics_toggle_key(int64_t now, bool hold);
     void undo_lyrics();
@@ -4481,8 +4491,6 @@ private:
     bool np_ops_owed() const;
     bool np_keys_owed() const;
     bool np_key_owed(uint16_t id) const;
-    bool np_lyric_view() const { return np_.lyrics_shown() && np_.by_ops(); }
-    bool np_layer_whole(uint16_t id, uint32_t ver) const;
     bool np_lyric_owed() const;
     uint32_t np_sheets_whole() const;
     void np_lyric_tick(int64_t now);
@@ -5070,6 +5078,8 @@ private:
     void take_bt(const BtModel& m, int64_t now, bool pos_only = false);
     bool np_fade_drawn() const;
     bool np_variant_due() const;
+    bool np_lyric_view() const { return np_.lyrics_shown() && np_.by_ops(); }
+    bool np_layer_whole(uint16_t id, uint32_t ver) const;
     bool np_view_owed(std::string* ids = nullptr) const;
     void np_variant_switch(int64_t now);
     void np_fade_start(int64_t now);
@@ -7475,7 +7485,7 @@ private:
     int bd_ahead_side_ = -1;
     int64_t bd_stage_at_ = -1;
     const char* bd_stage_how_ = "";
-    bool bd_stage_said_ = false;
+    bool bd_stage_said_ = false, bd_yield_ = false;
     const Snapshot* bd_near_lib_ = nullptr;
     uint32_t bd_near_[2] = {kNone, kNone}, bd_near_crc_[2] = {};
     uint64_t bd_near_want_[2] = {};
@@ -7536,7 +7546,7 @@ private:
     const Snapshot* bd_lib_ = nullptr;
     NpForm np_req_ = NpForm::Page;
     int np_gate_ = 0;
-    bool np_owed_ = false, np_pose_ = false, lyr_exit_ = false, lyr_exit_key_ = false, nav_held_ = false;
+    bool np_owed_ = false, np_pose_ = false, lyr_exit_ = false, nav_held_ = false;
 #ifdef FD_GL
     bool down_tick_ = false, tick_lag_ = false, tick_stale_ = false, tick_ahead_ = false, frame_direct_ = false;
     uint32_t ahead_tskips_ = 0, held_said_ = 0;
@@ -7629,8 +7639,10 @@ private:
     std::function<void(bool, int64_t)> play_then_, play_ask_then_;
     int64_t svc_verb_at_ = -1;
     std::string bt_sub_;
-    int64_t var_at_ = -1, var_go_at_ = -1, var_in_at_ = -1, lyr_back_at_ = -1, keep_view_at_ = -1;
-    bool var_in_ = false, var_lyr_ = false, var_drawn_ = false, var_in_wait_ = false, lyr_fade_ = false;
+    int64_t var_at_ = -1, var_go_at_ = -1, var_in_at_ = -1, lyr_back_at_ = -1, lyr_turn_at_ = -1,
+            keep_view_at_ = -1;
+    bool var_in_ = false, var_lyr_ = false, var_drawn_ = false, var_in_wait_ = false, lyr_fade_ = false,
+         var_second_ = false;
     std::string sheet_bt_path_;
     bool vol_tab_[2] = {}, vol_held_[2] = {}, vol_guard_[2] = {};
     int nav_rep_ = 0, nav_rep_bit_ = 0;

@@ -23701,6 +23701,8 @@ void App::touch_cut(int64_t now)
 {
     cancel_touch();
     drop_unpress();
+    adj_down_ = false;
+    adj_hit_ = adj_num_ = -1;
     if (over_ == Over::Volume && vol_.owns()) {
         vol_.cancel(now);
         over_dirty_ = true;
@@ -27075,7 +27077,6 @@ void App::open_adjust(Adj k, int64_t now)
     adj_ = k;
     adj_side_ = 0;
     adj_hit_ = adj_num_ = -1;
-    adj_lp_at_ = -1;
     adj_down_ = false;
     over_ = Over::Adjust;
     over_closing_ = over_moving_ = false;
@@ -27268,7 +27269,6 @@ void App::adjust_close(bool revert, int64_t now)
     Adj k = adj_;
     adj_ = Adj::None;
     adj_hud_.drop();
-    adj_lp_at_ = -1;
     if (k == Adj::Field) {
         over_ = Over::Sheet;
         over_moving_ = over_closing_ = false;
@@ -27319,14 +27319,6 @@ void App::adjust_tick(int64_t now)
     }
     if (gone)
         adjust_close(true, now);
-    if (adj_lp_at_ >= 0 && now - adj_lp_at_ >= ms(tok::input_keyHoldMs)) {
-        adj_lp_at_ = -1;
-        adj_down_ = false;
-        adj_hit_ = -1;
-        input_depth_++;
-        adjust_typed(adj_num_, now);
-        input_depth_--;
-    }
 }
 
 bool App::adjust_coarse() const
@@ -27352,27 +27344,26 @@ void App::adjust_event(const Event& e, int64_t now)
         adj_x_ = e.x;
         adj_y_ = e.y;
         adj_hit_ = adj_hud_.hit(e.x, e.y);
-        adj_num_ = adj_hit_ == AdjustHud::None ? adj_hud_.number_at(e.x, e.y) : -1;
-        adj_lp_at_ = adj_num_ >= 0 ? now : -1;
+        adj_num_ = adj_hit_ == AdjustHud::None && !adj_hud_.opening(now) ? adj_hud_.number_at(e.x, e.y) : -1;
         return;
     case Ev::TouchMove:
         if (adj_down_ && !touch_tap(adj_x_, adj_y_, e.x, e.y)) {
-            adj_hit_ = -1;
-            adj_lp_at_ = -1;
+            adj_hit_ = adj_num_ = -1;
         }
         return;
     case Ev::TouchUp: {
         bool down = adj_down_;
-        int h = adj_hit_;
+        int h = adj_hit_, num = adj_num_;
         adj_down_ = false;
         adj_hit_ = -1;
-        adj_lp_at_ = -1;
         if (!down || !touch_tap(adj_x_, adj_y_, e.x, e.y))
             return;
         if (h == AdjustHud::Exit)
             adjust_accept(now);
         else if (h >= AdjustHud::Up0)
             adjust_step((h - AdjustHud::Up0) / 2, (h - AdjustHud::Up0) % 2 ? -1 : 1, false, now);
+        else if (num >= 0)
+            adjust_typed(num, now);
         return;
     }
     default:
@@ -32093,8 +32084,6 @@ int64_t App::wake_step() const
         take(hdr_hold_at_ + ms(tok::input_modeExitHoldMs));
     if (guard_down_at_ >= 0)
         take(guard_down_at_ + ms(tok::input_modeExitHoldMs));
-    if (adj_lp_at_ >= 0)
-        take(adj_lp_at_ + ms(tok::input_keyHoldMs));
     if (phase_ == Phase::Page && (top() == PageId::Hub || top() == PageId::Books))
         take(hub_at(top()).scan_wake());
     if (shown(PageId::Settings) && wall_)
@@ -51756,18 +51745,19 @@ void App::kbd_touch(int64_t now)
 
 void App::kbd_long(int64_t now)
 {
-    bool row = over_ == Over::Sheet && lp_armed_ && row_lp_ >= 0, adj = over_ == Over::Adjust && adj_lp_at_ >= 0;
-    int64_t at = row ? lp_at_ : adj ? adj_lp_at_ : -1;
+    int64_t at = over_ == Over::Sheet && lp_armed_ && row_lp_ >= 0 ? lp_at_ : -1;
     if (at < 0 || now - at < ms(tok::input_keyHoldMs) / 2 || prep1_.kind == Over::Keyboard || storage_ ||
         kbd_.active())
         return;
     KbRequest r;
-    if ((row ? typed_request(row_lp_, r) : adjust_request(adj_num_, r)) && !Keyboard::secret_request(r))
+    if (typed_request(row_lp_, r) && !Keyboard::secret_request(r))
         kbd_prepare(std::move(r), std::string(), now);
 }
 
 bool App::touch_keyboard(KbRequest& r, std::string& word)
 {
+    if (over_ == Over::Adjust)
+        return adj_down_ && adj_num_ >= 0 && adjust_request(adj_num_, r);
     if (over_ == Over::Sheet) {
         int i = menu_.pressed();
         if (rows_open() || i < 0 || i >= (int)sheet_verbs_.size())

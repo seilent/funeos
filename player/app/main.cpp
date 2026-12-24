@@ -5781,6 +5781,10 @@ std::string fonts_dir();
         if (sub) {
             acts.push_back({at, [&app](int t) { app.shot_row_keyboard(t); }});
             at += 800;
+        } else if (how == "numtap" || how == "numearly") {
+            key(at, Ev::KnobSelect);
+            std_tap(at + (how == "numtap" ? 900 : 120), tok::edge + fx_int(24), tok::overlayRingY);
+            at += 1700;
         } else {
             acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
             at += 600;

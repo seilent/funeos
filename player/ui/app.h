@@ -5238,7 +5238,6 @@ private:
     AdjustHud adj_hud_;
     int adj_side_ = 0, adj_hit_ = -1, adj_num_ = -1;
     fx adj_x_ = 0, adj_y_ = 0;
-    int64_t adj_lp_at_ = -1;
     bool adj_down_ = false;
     ClockPicker picker_;
     fx picker_a0_ = 0;

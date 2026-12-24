@@ -2539,7 +2539,6 @@ void DevTree::touch_cut(App& app, int64_t since)
     App& a = app;
     a.adj_down_ = false;
     a.adj_hit_ = -1;
-    a.adj_lp_at_ = -1;
     a.picker_.cut(a.time_now());
     int seg = a.held_seg_, before = 0;
     size_t wait = 0, k = 0;

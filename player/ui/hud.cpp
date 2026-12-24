@@ -1955,13 +1955,15 @@ fx AdjustHud::pop(int i, int64_t now) const
                    curve(Curve::BezierPop, progress(now - pop_at_[i], ms(tok::motion_toggle))));
 }
 
+bool AdjustHud::opening(int64_t now) const { return shown_ && now < in_at_ + ms(tok::motion_volumeOpenEnd); }
+
 bool AdjustHud::moving(int64_t now) const
 {
     if (!shown_)
         return false;
     if (hide_at_ >= 0)
         return now < hide_at_ + fade_ms();
-    if (now < in_at_ + ms(tok::motion_volumeOpenEnd))
+    if (opening(now))
         return true;
     for (int i = 0; i < 2; i++)
         if (pop(i, now) != drawn_pop_[i])

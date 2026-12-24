@@ -107,7 +107,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eq:500:import eq:500:importfound eq:500:importing eq:500:imported
     eq:500:gimport eq:500:export eq:500:update eq:500:updatelong eq:500:updateconfirm eq:500:gupdate eq:500:reset eq:500:resetconfirm
     eqkbd:500:sheet eqkbd:500:preamp eqkbd:500:freq
-    eqkbd:500:freqtyped eqkbd:500:gain eqkbd:500:q eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide
+    eqkbd:500:numtap eqkbd:500:numearly eqkbd:500:freqtyped eqkbd:500:gain eqkbd:500:q eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide
     saver:200 saver:500 saver:4000 saver:9000 saver:4000:photo saver:4000:cjk saver:4000:accent
     saver:4000:kana saver:4000:kananfc saver:4000:qj saver:a:5000 saver:b:5000 saver:d:5000 saver:e:5000 saver:f:5000 saver:h:5000 saver:s1:5000
     saver:k:5000 saver:p:5000 saver:r:5000 saver:j:5000 saver:l:5000 saver:m:5000 saver:n:5000 saver:q:5000

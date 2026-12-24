@@ -434,6 +434,7 @@ public:
     bool shown() const { return shown_; }
     bool closing() const { return hide_at_ >= 0; }
     bool visible(int64_t now) const { return shown_ && (hide_at_ < 0 || now < hide_at_ + fade_ms()); }
+    bool opening(int64_t now) const;
     bool moving(int64_t now) const;
     int hit(fx x, fx y) const;
 #if FD_DEVCTL

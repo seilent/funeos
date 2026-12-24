@@ -2581,6 +2581,7 @@ bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, T
                 w->opaque ? LayerFmt::Opaque : LayerFmt::Masked, w->r.x0, w->y0};
     lr.keyed = false;
     lr.five = e.five;
+    lr.key = e.ground;
     lr.painted = true;
     Op p = q;
     p.src = s;
@@ -2668,6 +2669,7 @@ Painted painted_rows(const Op& q, const PaintedExt& e, Rect a, Tgt& t, Rect oc, 
         LayerRef lr{s, sc.quad.m.data(), 0, LayerFmt::Masked, e.r.x0, y0 + ry};
         lr.keyed = false;
         lr.five = e.five;
+        lr.key = e.ground;
         lr.painted = true;
         p.src = Rect{a.x0, y0 + ry, a.x1, y0 + h + ry};
         quad_px(p, lr, t, oc, tone_of(p, sc));
@@ -2756,6 +2758,7 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
                     opaque ? LayerFmt::Opaque : LayerFmt::Masked, pr.x0, pr.y0 + ry};
         lr.keyed = false;
         lr.five = e.five;
+        lr.key = e.ground;
         lr.painted = true;
         Op p = q;
         p.src = Rect{a.x0, a.y0 + ry, a.x1, a.y1 + ry};

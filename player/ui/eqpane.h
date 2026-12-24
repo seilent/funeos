@@ -72,7 +72,6 @@ public:
     void land_rows();
     void ready_rows() { enter_ready_ = enter_held_; }
     void run_rows(int64_t now);
-    void settle_rows(int64_t now);
     enum class Pose : uint8_t { Live, Start, End };
     struct RowShot {
         enum class From : uint8_t { Old, New, Own } from = From::Old;

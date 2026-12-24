@@ -694,7 +694,7 @@ fx EqPane::mix_of(int row, int64_t now) const
     for (const Fade& f : fade_) {
         if (f.key != k)
             continue;
-        fx by = (fx)(std::clamp<int64_t>(now - f.since, 0, d) * kOne / d);
+        fx by = rest_ && enter_held_ ? kOne : (fx)(std::clamp<int64_t>(now - f.since, 0, d) * kOne / d);
         fx up = std::min(kOne, f.from + by), down = (fx)((int64_t)std::clamp(e - f.at, 0, d) * kOne / d);
         mix = f.how == Fade::Rise   ? up
               : f.how == Fade::Drop ? std::min(mix, std::max(0, f.from - by))
@@ -1304,17 +1304,6 @@ void EqPane::run_rows(int64_t now)
         return;
     enter_at_ = now;
     dirty_ = true;
-}
-
-void EqPane::settle_rows(int64_t now)
-{
-    auto over = [now](const Fade& f) {
-        return f.how == Fade::Fall && now - f.since >= ms_of(tok::motion_focusAlpha);
-    };
-    if (!enter_held_ || std::none_of(fade_.begin(), fade_.end(), over))
-        return;
-    fade_.erase(std::remove_if(fade_.begin(), fade_.end(), over), fade_.end());
-    list_.invalidate();
 }
 
 EqPane::Act EqPane::event(const Event& e, int64_t now)

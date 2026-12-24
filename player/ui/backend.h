@@ -193,6 +193,7 @@ public:
     bool ok() const { return ok_; }
     bool due() const { return due_; }
     static constexpr void drop_held() {}
+    static void take_screen(Presenter& p, Rect r, const Surface& to, int x0, int y0);
     static constexpr void scheme_hold() {}
     static constexpr bool scheme_holding() { return false; }
     static constexpr void scheme_end() {}

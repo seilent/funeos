@@ -120,6 +120,13 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, Fram
     return drawn;
 }
 
+void CpuBackend::take_screen(Presenter& p, Rect r, const Surface& to, int x0, int y0)
+{
+    auto s = p.screen();
+    for (int y = r.y0; y < r.y1; y++)
+        std::copy_n(s.row(y) + r.x0, r.x1 - r.x0, to.row(y - y0) + (r.x0 - x0));
+}
+
 void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
 {
     if (commit)

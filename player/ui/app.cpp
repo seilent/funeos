@@ -11783,6 +11783,11 @@ void App::begin_overlay(Over k, int64_t now)
     land_np_fade();
     uint32_t was = 0;
     const char* miss = over_card(k) ? under_make(was, now) : nullptr;
+    fx fading = over_card(k) && row_fades() ? row_fade_level(now) : 0;
+    if (over_ == Over::None)
+        row_fade_rows(now);
+    else if (!over_card(over_))
+        row_fade_.n = 0;
     over_seq_++;
     albcol_drop();
     strip_.drop();
@@ -11831,6 +11836,8 @@ void App::begin_overlay(Over k, int64_t now)
     lifting_ = lift_owed_ = lift_home_ = jump_held_ = jump_moved_ = false;
     lift_band_ = {};
     fbands_.band = 0;
+    if (fading > 0)
+        row_fade_begin(fading, now);
     if (EqPane* q = eq_pane())
         q->land_rows();
     if (!lift_open_)
@@ -24343,6 +24350,8 @@ void App::close_overlay(int64_t now)
     over_closing_ = true;
     over_moving_ = true;
     over_start_ = now;
+    if (row_fades())
+        row_fade_begin(row_fade_level(now), now);
     motion_begin(now);
     const ListView* l;
     lift_home_ = (over_ == Over::Sheet || over_ == Over::Keyboard) && backend_.gpu_on() && !backend_.cpu_run() &&
@@ -24368,6 +24377,7 @@ bool App::overlay_settle(int64_t now)
              land = !stood && !lift_home_ && !lift_away() && over_card(over_) && over_page_ok() && backend_.after() &&
                     pane_diffs() && !frames_hidden() && !toast_.visible(now);
 #endif
+        row_fade_end();
         if (lift_)
             lift_leave(now);
         if (EqPane* q = eq_pane())
@@ -30547,8 +30557,6 @@ void App::tick_at(int64_t now)
         if (phase_ != Phase::NpEnter && np_.drop_held() && np_.unhold_drop())
             np_.invalidate("drop_owed", true);
     }
-    if (EqPane* q = over_ == Over::Sheet && (!over_moving_ || over_closing_) ? eq_pane() : nullptr)
-        q->settle_rows(now);
     tick_ns_ = prof::mono_ns();
     tick_from_ = wake_ns_ > 0 && wake_ns_ <= tick_ns_ ? wake_ns_ : tick_ns_;
     wake_ns_ = 0;
@@ -34056,6 +34064,7 @@ void App::open_pulldown(int64_t now)
     cancel_touch();
     list_home(now);
     reset_presses();
+    row_fade_end();
     owed = pull_snap_open(owed, false);
     toast_drawn_ = false;
     over_ = Over::PullDown;
@@ -34728,6 +34737,8 @@ const char* App::animating_term(bool pan) const
         return "page_model_due_";
     if (under_due())
         return "under_due()";
+    if (row_fades())
+        return "row_fades()";
     if (page_handover())
         return "page_handover()";
     if (over_ == Over::Volume)
@@ -49151,7 +49162,9 @@ uint32_t App::Twins::page_snap(const Op& o, int& key, uint32_t& label) const
     bool band = app->jump_cut_ && o.id >= kOverLiftBand && o.id < kOverLiftBand + 3;
     bool full = (app->over_ == Over::PullDown || app->over_ == Over::Jump) &&
                 (o.id == kOverPage || o.id == kOverBandPage || band);
-    if (o.kind != OpKind::Quad || o.layer != kOvPage || (!full && !app->under_stands()) || o.version != s.under)
+    bool fade = app->row_fades() && (o.id == row_fade_op(0) || (o.id >= row_fade_op(1) && o.id <= row_fade_op(3)));
+    if (o.kind != OpKind::Quad || o.layer != kOvPage || (!full && !fade && !app->under_stands()) ||
+        o.version != s.under)
         return 0;
     key = s.key;
     label = s.label;
@@ -49326,7 +49339,8 @@ void App::under_take(const char* miss, uint32_t was, int64_t now)
         return;
     }
     Rect d;
-    s.named = 0;
+    if (!row_fades())
+        s.named = 0;
     if (was && was != page_ver_ &&
         (was == s.page || (page_log_.span(was, page_ver_, d) && !same_rect(d, kScreen))) &&
         backend_.layer_whole(kOvPage, was))
@@ -49350,13 +49364,18 @@ bool App::under_due() const
            (!moves || !backend_.copy_owed(kOvPage, page_ver_));
 }
 
-bool App::under_drop(const char* why)
+bool App::under_drop(const char* why, bool fades)
 {
     if (!under_stands())
         return false;
-    pull_snap_.named = pull_snap_.card = 0;
-    log_info("funeos: sheet page: the last frame goes, %s, %lld ms after the open, frame %u, moving %d\n", why,
-             (long long)(now_ - pull_snap_.born), (unsigned)frame_seq_, (int)over_moving_);
+    fades = fades && row_fade_.n > 0 && over_card(over_) && !lift_;
+    pull_snap_.card = 0;
+    if (fades)
+        row_fade_begin(kOne, now_);
+    else
+        pull_snap_.named = 0;
+    log_info("funeos: sheet page: the last frame goes, %s, %lld ms after the open, frame %u, moving %d, rows %d\n", why,
+             (long long)(now_ - pull_snap_.born), (unsigned)frame_seq_, (int)over_moving_, fades ? row_fade_.n : 0);
     return true;
 }
 
@@ -49382,6 +49401,8 @@ void App::over_stand(int64_t now)
         swap_at_ += d;
     if (over_risen_ == over_start_)
         over_risen_ += d;
+    if (row_fades())
+        row_fade_.at += d;
     over_start_ += d;
     over_hold_key_ = over_start_;
     if (over_ == Over::PullDown)
@@ -49399,6 +49420,18 @@ void App::over_note(int64_t now, bool held)
     int64_t stood = over_hold_.at >= 0 && over_hold_key_ == over_start_ ? over_hold_.stood : 0;
     over_hold_ = held ? HoldNote{now, stood, frame_seq_} : HoldNote{};
     over_hold_key_ = over_start_;
+}
+
+bool App::row_fade_held() const
+{
+    const PullSnap& s = pull_snap_;
+    return backend_.held(s.key, s.named, s.label);
+}
+
+void App::row_fade_free()
+{
+    if (!under_stands())
+        pull_snap_.named = 0;
 }
 
 void App::pull_snap_take(const char* owed)
@@ -49885,12 +49918,17 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     };
     auto page = [&](int scrim) {
         ListGeom g;
+        bool fade = row_fade_.n > 0 && over_card(over_);
         if (lift_ops_ && list_geom(top(), g)) {
-            list_page(g, &g.r, 1, scrim);
-            return;
+            list_page(g, &g.r, 1, fade ? 0 : scrim);
+            if (!fade)
+                return;
+        } else {
+            quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
+            lifted();
         }
-        quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
-        lifted();
+        if (fade)
+            row_fade_draw(f, now);
         fill(kOverScrim, kScreen, under, scrim);
     };
     int b = menu_.bottom_px();
@@ -49901,7 +49939,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - l.rise, fx_int(h))), a = alpha256(l.alpha);
         int scrim = alpha256(fx_mul(l.scrim, tok::motion_sheetScrim));
         Rect pr{0, b - h, kPortraitW, b}, vis{pr.x0, pr.y0, pr.x1, std::min(pr.y1, kPortraitH - dy)};
-        if (Backend::moves_tiles() && !over_moving_ && a >= 256 && !lift_ops_ && lift_page_dy() <= 0)
+        if (Backend::moves_tiles() && !over_moving_ && a >= 256 && !lift_ops_ && lift_page_dy() <= 0 && !row_fades())
             banded(kOverBandPage, &pr, 1, scrim);
         else
             page(scrim);
@@ -50041,6 +50079,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         Xform xf = Xform::at(cx - fx_mul(s, cx), cy - fx_mul(s, cy));
         xf.scale = s;
         quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
+        row_fade_draw(f, now);
         fill(kOverScrim, kScreen, palette(dark_scheme()).bg, alpha256(fx_mul(o, tok::motion_dialogScrim)));
         over_panel_ = layer_bounds_;
         over_need_ = layer_bounds_.y1;
@@ -50277,8 +50316,122 @@ Painted App::pull_lit_content(uint32_t v, Canvas& c, int ox, int oy, int a)
     return Painted::Done;
 }
 
+uint64_t App::row_fade_place()
+{
+    PageId id = top();
+    bool set = id == PageId::Settings;
+    ListView* v = set ? nullptr : list_view(id);
+    if (!set && (!v || !v->model()))
+        return stamp_mix({(uint64_t)id, (uint64_t)stack_.size()});
+    int n = set ? settings_.row_count() : v->model()->count();
+    int end = n <= 0 ? 0 : set ? settings_.row_px(n - 1) : v->row_px(n - 1);
+    return stamp_mix({(uint64_t)id, (uint64_t)stack_.size(), (uint64_t)n, (uint64_t)(set ? 0 : v->gen()),
+                      (uint64_t)(set ? settings_.offset() : v->offset()), (uint64_t)(int64_t)end});
+}
+
+void App::row_fade_rows(int64_t now)
+{
+    RowFade& w = row_fade_;
+    row_fade_end();
+    w.n = 0;
+    if (phase_ != Phase::Page || stack_.empty() || top() == PageId::Np || !page_settled() || toast_drawn_ ||
+        lock_shown_ || saver_.shown() || saver_.visible(now) || kbd_.active() || storage_)
+        return;
+    PageId id = top();
+    Rect at[DamageLog::kParts];
+    ListGeom g;
+    EqPane* q = eq_pane();
+    int n = 0;
+    page_ended_ = false;
+    if (q && q->changing() && list_geom(id, g))
+        at[n++] = g.r;
+    else if (!list_moving(id))
+        n = page_timed(id, at, rows_clip(id));
+    for (int i = 0; i < n; i++)
+        w.n = hole_put(w.r, w.n, at[i].intersect(kScreen));
+    w.place = row_fade_place();
+}
+
+void App::row_fade_begin(fx from, int64_t now)
+{
+    RowFade& w = row_fade_;
+    int64_t run = (int64_t)ms(tok::motion_focusAlpha) * from / kOne;
+    if (over_closing_)
+        run = std::min(run, over_start_ + overlay_dur() - now);
+    w.seq = over_seq_;
+    w.at = now;
+    w.run = (int)std::max<int64_t>(run, 0);
+    w.from = from;
+}
+
+fx App::row_fade_level(int64_t now) const
+{
+    const RowFade& w = row_fade_;
+    return fx_mul(w.from, kOne - progress(now - w.at, w.run));
+}
+
+void App::row_fade_hold(int64_t now)
+{
+    RowFade& w = row_fade_;
+    if (w.n <= 0 || row_fades())
+        return;
+    Rect at;
+    for (int i = 0; i < w.n; i++)
+        at = at.unite(w.r[i]);
+    pull_lit_canvas(at);
+    pull_lit_r_ = at;
+    pull_lit_ver_++;
+    w.grab = true;
+    row_fade_begin(kOne, now);
+}
+
+void App::row_fade_grab(Presenter& p)
+{
+    RowFade& w = row_fade_;
+    if (!std::exchange(w.grab, false))
+        return;
+    Surface s = pull_lit_.surface();
+    uint8_t* m = mask_of(pull_lit_);
+    Rect at = pull_lit_r_;
+    for (int i = 0; i < w.n; i++) {
+        const Rect& r = w.r[i];
+        backend_.take_screen(p, r, s, at.x0, at.y0);
+        for (int y = r.y0; m && y < r.y1; y++)
+            std::fill_n(m + s.index(r.x0 - at.x0, y - at.y0), r.x1 - r.x0, (uint8_t)255);
+    }
+}
+
+void App::row_fade_end()
+{
+    row_fade_.grab = false;
+    if (std::exchange(row_fade_.seq, 0u))
+        row_fade_free();
+}
+
+void App::row_fade_draw(Frame& f, int64_t now)
+{
+    RowFade& w = row_fade_;
+    if (!row_fades())
+        return;
+    int a = alpha256(row_fade_level(now));
+    if (a <= 0 || lift_ || !row_fade_held() || row_fade_place() != w.place) {
+        row_fade_end();
+        w.n = 0;
+        return;
+    }
+    uint32_t v = row_fade_ver();
+    for (int i = 0; i < w.n; i++)
+        if (Op* o = f.add(OpKind::Quad, row_fade_op(i))) {
+            o->layer = v ? kOvPage : kOvPress;
+            o->version = v ? v : pull_lit_ver_;
+            o->src = o->clip = w.r[i];
+            o->a = a;
+        }
+}
+
 bool App::over_show(Presenter& p, int64_t now, Rect clip)
 {
+    row_fade_grab(p);
     over_fr_.damage = clip;
     over_show_ = over_owed_ = false;
     uint32_t nv = nav_band_ver(over_fr_);
@@ -52819,7 +52972,8 @@ void App::frame_at(int64_t now, Presenter& p)
         page_np(now);
         page_home();
         page_model();
-        if ((under_due() && under_drop("the new copy is whole")) || page_handover()) {
+        over_show_ = over_show_ || row_fades();
+        if ((under_due() && under_drop("the new copy is whole", true)) || page_handover()) {
             page_late_ = false;
             if (over_card(over_))
                 over_show_ = true;

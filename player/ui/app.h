@@ -3880,6 +3880,16 @@ private:
     void render_ended(PageId id, Canvas& c, int64_t now, bool hide_focus, bool covered);
     static constexpr bool over_card(Over k) { return k == Over::Sheet || k == Over::Dialog || k == Over::Guard; }
     static constexpr bool over_stands(Over k) { return over_card(k) || k == Over::Volume || k == Over::Adjust; }
+    static constexpr uint16_t row_fade_op(int i) { return i ? (uint16_t)(kOverLiftBand + i - 1) : kOverBandPage; }
+    bool row_fades() const { return row_fade_.seq && row_fade_.seq == over_seq_ && over_card(over_); }
+    uint64_t row_fade_place();
+    void row_fade_rows(int64_t now);
+    void row_fade_begin(fx from, int64_t now);
+    fx row_fade_level(int64_t now) const;
+    void row_fade_hold(int64_t now);
+    void row_fade_grab(Presenter& p);
+    void row_fade_end();
+    void row_fade_draw(Frame& f, int64_t now);
     void page_state(int64_t now, bool hide_focus, bool covered, bool chrome = true)
     {
         page_site(now, hide_focus, covered, chrome, false, kScreen);
@@ -4452,11 +4462,14 @@ private:
     void under_take(const char* miss, uint32_t was, int64_t now);
     bool under_stands() const;
     bool under_due() const;
-    bool under_drop(const char* why);
+    bool under_drop(const char* why, bool fades = false);
     int64_t over_late(int64_t now) const;
     void over_stand(int64_t now);
     void over_note(int64_t now, bool held);
     bool over_waits() const { return over_hold_.at >= 0 && over_hold_.stood < kStandMs; }
+    uint32_t row_fade_ver() const { return pull_snap_.under; }
+    bool row_fade_held() const;
+    void row_fade_free();
     int snap_holes(Rect r, int view, uint32_t pv, Rect* h, int n) const;
     bool np_rest_lag() const;
     bool home_check_live() const;
@@ -4570,13 +4583,20 @@ private:
     static constexpr void pull_snap_take(const char*) {}
     static constexpr void pull_snap_drop() {}
     static constexpr const char* under_make(uint32_t&, int64_t) { return nullptr; }
-    static constexpr void under_take(const char*, uint32_t, int64_t) {}
+    void under_take(const char*, uint32_t, int64_t now) { row_fade_hold(now); }
     static constexpr bool under_due() { return false; }
-    static constexpr bool under_drop(const char*) { return false; }
+    static constexpr bool under_drop(const char*, bool = false) { return false; }
     static constexpr int64_t over_late(int64_t) { return 0; }
     static constexpr void over_stand(int64_t) {}
     static constexpr void over_note(int64_t, bool) {}
     static constexpr bool over_waits() { return false; }
+    static constexpr uint32_t row_fade_ver() { return 0; }
+    bool row_fade_held() const { return !pull_lit_r_.empty(); }
+    void row_fade_free()
+    {
+        pull_lit_ = LayerBuf(0, 0);
+        pull_lit_r_ = {};
+    }
     static int snap_holes(Rect r, int, uint32_t, Rect* h, int)
     {
         h[0] = r;
@@ -5237,6 +5257,15 @@ private:
     LayerBuf pull_lit_{0, 0}, pull_ahead_{0, 0};
     Rect pull_lit_r_, pull_ahead_r_;
     int64_t pull_ahead_t_ = -1;
+    struct RowFade {
+        Rect r[4];
+        int n = 0, run = 0;
+        uint32_t seq = 0;
+        int64_t at = 0;
+        fx from = 0;
+        uint64_t place = 0;
+        bool grab = false;
+    } row_fade_;
     SheetLook sheet_from_;
     bool lift_open_ = false, lifting_ = false, lift_owed_ = false, lift_ops_ = false, jump_list_ = false;
     bool lift_home_ = false;

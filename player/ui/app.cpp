@@ -4358,9 +4358,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
         e.sh = fx_int(kPortraitH);
         int left = 0, right = 0;
         PageMove::pivrow_span(e, kPortraitW, left, right);
-        Scope pg(page_fit(PageId::Artist), "move");
-        int grow = ((tok::nameLines >> kFxBits) - 1) * hud_text_h(role::detailName);
-        s[kClsPivRow] = {right - left + 2, std::max(unit(124), std_px(fx_div(fx_int(124), fx_int(3))) + grow)};
+        s[kClsPivRow] = {right - left + 2, pivrow_rows()};
     }
     s[kClsStrip0] = {3, gl::kScreenSlotH};
     s[kClsStrip1] = {3, gl::kScreenSlotH};
@@ -34730,12 +34728,12 @@ int App::item_sub_drop(const Item& it) const
 Rect App::item_rect(const Item& it, int x64, int base) const
 {
     Scope scope(Fit::Std, "home");
-    int ip = text_px(role::homeItem.size), sp = text_px(role::homeSubtitle.size);
+    int ip = text_px(role::homeItem.size), low = it.edge.at(fonts_, role::homeSubtitle.style(), it.sub).down - 1;
     int sub_base = base + item_sub_drop(it) + it.sub_more;
     int x = x64 >> 6;
     int reach = home_glow_reach();
     int w = std::max(it.name_w64 + 64 * reach, to64(tok::homeSubtitleX) + it.sub_w64) >> 6;
-    return Rect{x, base - fonts_.ascent(ip) - reach, x + w, sub_base + fonts_.descent(sp)}.grow(3);
+    return Rect{x, base - fonts_.ascent(ip) - reach, x + w, sub_base + low}.grow(3);
 }
 
 [[gnu::section(".saverstart.home_recs")]]
@@ -41104,6 +41102,13 @@ bool App::move_word_up()
 
 int App::slot_unit(int l) { return std::max(l, std_px(fx_div(fx_int(l), fx_int(3)))); }
 
+int App::pivrow_rows()
+{
+    Scope scope(page_fit(PageId::Artist), "move");
+    int grow = ((tok::nameLines >> kFxBits) - 1) * hud_text_h(role::detailName);
+    return std::max(slot_unit(124), std_px(fx_div(fx_int(124), fx_int(3))) + grow);
+}
+
 int App::word_set(int g) const
 {
     const MoveCtx& m = mv_;
@@ -42713,8 +42718,10 @@ Rect App::line_band(PageId id)
     Scope scope(page_fit(id), "move");
     int drop = std::max(0, id == PageId::Artist ? artist_.name_dy() : svc_artist_.name_dy());
     int grow = id == PageId::Artist ? artist_.name_grow() : 0;
-    int bottom = px(tok::detailNameBaseline) + drop + grow + std::max(1, fonts_.descent(role::detailName.style().px));
-    return Rect{0, px(tok::pivotTop), kPortraitW, bottom};
+    int least = px(tok::detailNameBaseline) + drop + grow + fonts_.descent(role::detailName.style().px) + 1;
+    int top = px(tok::pivotTop), most = std::max(least, top + pivrow_rows() - 2);
+    Rect name = id == PageId::Artist ? artist_.name_band() : svc_artist_.name_band();
+    return Rect{0, top, kPortraitW, std::min(name.y1, most)};
 }
 
 bool App::row_case(PageId id, Case& c, Weight& w) const
@@ -43477,7 +43484,7 @@ void App::move_start(MoveKind k, int64_t now)
                 m.hide_page = rp;
                 m.hide_row = r.row;
                 Scope scope(page_fit(push ? to : from), "move");
-                m.row_bottom = fx_round(m.row_y) + std::max(1, fonts_.descent(m.row_st.px));
+                m.row_bottom = fx_round(m.row_y) + line_edge(fonts_, m.row_st, m.row_text.c_str()).down;
                 if (int i = word_want(m.row_text, m.row_st, id, false); i >= 0)
                     word_build(words_[(size_t)i], true);
             }
@@ -44010,8 +44017,13 @@ bool App::home_sub_strip(int64_t at)
         for (size_t k = 0; k < items_[i].sub_b.lines.size(); k++)
             rows.push_back({i, k});
     TextStyle ss = role::homeSubtitle.style();
-    int x64 = to64(tok::homeTextX) + to64(tok::homeSubtitleX), asc = fonts_.ascent(ss.px);
-    int row = asc + fonts_.descent(ss.px);
+    int x64 = to64(tok::homeTextX) + to64(tok::homeSubtitleX), asc = 0, low = 0;
+    for (size_t i : lines) {
+        const LineEdge& e = items_[i].edge.at(fonts_, ss, items_[i].sub);
+        asc = std::max(asc, e.up);
+        low = std::max(low, e.down);
+    }
+    int row = std::min(asc + low, item_layer_h(role::homeSubtitle));
     int w = kPortraitW;
     for (auto [i, k] : rows)
         w = std::max(w, (x64 + items_[i].sub_b.width64[k] + 63) / 64 + 2);
@@ -44025,7 +44037,7 @@ bool App::home_sub_strip(int64_t at)
     }
     uint64_t key = 1469598103934665603ull;
     auto mix = [&](uint64_t v) { key = (key ^ v) * 1099511628211ull; };
-    for (int v : {(int)ss.weight, ss.px, ss.track64, (int)ss.tcase, w, row, x64})
+    for (int v : {(int)ss.weight, ss.px, ss.track64, (int)ss.tcase, w, asc, row, x64})
         mix((uint64_t)(int64_t)v);
     std::vector<std::string> text(rows.size());
     for (size_t r = 0; r < rows.size(); r++) {
@@ -47061,9 +47073,9 @@ int64_t App::np_out_area(int64_t at) const
 Rect App::home_sub_row(const Rec& r, const Item& it)
 {
     Scope scope(Fit::Std, "home");
-    TextStyle ss = role::homeSubtitle.style();
-    int base = r.base + item_sub_drop(it), end = base + it.sub_more + fonts_.descent(ss.px);
-    return Rect{0, base - fonts_.ascent(ss.px), kPortraitW, end}.intersect(kScreen);
+    const LineEdge& e = it.edge.at(fonts_, role::homeSubtitle.style(), it.sub);
+    int base = r.base + item_sub_drop(it);
+    return Rect{0, base - e.up, kPortraitW, base + it.sub_more + e.down}.intersect(kScreen);
 }
 
 [[gnu::section(".saverstart.np_home_render")]]

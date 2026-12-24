@@ -1021,8 +1021,9 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool
 
 Rect ArtistPage::name_band() const
 {
-    int np = role::detailName.style().px, nb = px(tok::detailNameBaseline) + std::max(0, name_dy());
-    return Rect{0, nb - fonts_.ascent(np) - 1, kPortraitW, nb + name_.grow + fonts_.descent(np) + 1}.intersect(kScreen);
+    const LineEdge& e = name_edge_.at(fonts_, role::detailName.style(), name_.text.c_str());
+    int nb = px(tok::detailNameBaseline) + std::max(0, name_dy());
+    return Rect{0, nb - e.up - 1, kPortraitW, nb + name_.grow + e.down}.intersect(kScreen);
 }
 
 bool ArtistPage::draw_name(Canvas& c, int dy, int dx)

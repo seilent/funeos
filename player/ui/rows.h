@@ -316,6 +316,21 @@ Rect list_primary_lines(Fonts& f, const Row& r, int top, bool ring, int left, st
 bool list_glow_text(Fonts& f, const Row& r, int top, bool ring, int left, GlowText& t, Rect& clip);
 size_t list_glow_lines(Fonts& f, const Row& r, int top, bool ring, int left, std::vector<GlowText>& t, Rect& clip);
 Rect line_ink_box(Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, bool* whole = nullptr);
+struct LineEdge {
+    int up = 0, down = 0;
+    bool whole = false;
+};
+LineEdge line_edge(Fonts& f, const TextStyle& st, const char* s);
+class LineEdges {
+public:
+    const LineEdge& at(Fonts& f, const TextStyle& st, const char* s) const;
+
+private:
+    mutable std::string s_;
+    mutable int px_ = 0;
+    mutable uint32_t landed_ = 0;
+    mutable LineEdge e_;
+};
 void search_glow_text(Fonts& f, const std::string& q, int top, fx l, fx r, GlowText& t, Rect& clip);
 bool focus_binary(const Row& r);
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false,

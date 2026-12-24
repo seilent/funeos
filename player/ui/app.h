@@ -2522,6 +2522,7 @@ private:
         TextBlock sub_b;
         int sub_gap = 0, sub_more = 0;
         fx extra = 0, above = 0;
+        LineEdges edge;
     };
     struct Rec {
         Rect r;
@@ -5835,6 +5836,7 @@ private:
     uint16_t word_fits(int set, int k, int level);
     bool move_word_up();
     static int slot_unit(int l);
+    static int pivrow_rows();
     int word_set(int g) const;
     void word_cuts(int set, int k);
     uint16_t word_id(int set, int k, int level, bool draw = false);

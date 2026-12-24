@@ -198,10 +198,8 @@ void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots
         band_[k][0] = f.ascent(s.px) + 1;
         band_[k][1] = f.descent(s.px) + 1;
         int room = strip_h_max() - band_[k][0];
-        Rect ink;
         for (const char* n : names_)
-            if (f.line_box(s, n, 0, 0, ink))
-                band_[k][1] = std::max(band_[k][1], std::min(ink.y1, room));
+            band_[k][1] = std::max(band_[k][1], std::min(line_edge(f, s, n).down, room));
     }
     active_ = 0;
 }
@@ -1084,6 +1082,29 @@ Rect line_ink_box(Fonts& f, const TextStyle& st, const std::string& s, int x64, 
     if (whole)
         *whole = inked;
     return box;
+}
+
+LineEdge line_edge(Fonts& f, const TextStyle& st, const char* s)
+{
+    LineEdge e{f.ascent(st.px), f.descent(st.px) + 1};
+    Rect ink;
+    e.whole = f.line_box(st, s, 0, 0, ink);
+    if (e.whole) {
+        e.up = std::max(e.up, -ink.y0);
+        e.down = std::max(e.down, ink.y1);
+    }
+    return e;
+}
+
+const LineEdge& LineEdges::at(Fonts& f, const TextStyle& st, const char* s) const
+{
+    if (!e_.whole || px_ != st.px || landed_ != f.landed() || s_ != s) {
+        s_ = s;
+        px_ = st.px;
+        landed_ = f.landed();
+        e_ = line_edge(f, st, s);
+    }
+    return e_;
 }
 
 bool focus_binary(const Row& r) { return r.kind == Row::Divider; }

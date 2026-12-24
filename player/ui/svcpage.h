@@ -306,6 +306,7 @@ private:
     Surface scratch_;
     std::vector<std::vector<Level>> levels_;
     SvcRows rows_[kPivotsMax];
+    LineEdges name_edge_;
     ListView panes_[kPivotsMax];
     int pivot_ = 0, search_pivot_ = -1;
     RingRow rings_{kArtistRingGlyphs, kArtistRingX, 3, true, false};

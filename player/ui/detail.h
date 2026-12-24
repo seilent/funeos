@@ -655,6 +655,7 @@ private:
     int ring_top() const { return px(tok::detailRingTop) + name_.grow; }
 
     HeadLines name_;
+    LineEdges name_edge_;
     Chrome chrome_;
     PivotMotion motion_;
     Surface scratch_;

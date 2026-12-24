@@ -1467,8 +1467,9 @@ uint64_t SvcPage::block_version() const
 
 Rect SvcPage::name_band() const
 {
-    int np = role::detailName.style().px, nb = px(tok::detailNameBaseline) + std::max(0, name_dy());
-    return Rect{0, nb - fonts_.ascent(np) - 1, kPortraitW, nb + fonts_.descent(np) + 1}.intersect(kScreen);
+    const LineEdge& e = name_edge_.at(fonts_, role::detailName.style(), title_.c_str());
+    int nb = px(tok::detailNameBaseline) + std::max(0, name_dy());
+    return Rect{0, nb - e.up - 1, kPortraitW, nb + e.down}.intersect(kScreen);
 }
 
 bool SvcPage::draw_name(Canvas& c, int dy, int dx)

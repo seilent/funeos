@@ -496,6 +496,32 @@ void GlBackend::demand(int cls, int key)
              classes_[(size_t)cls].bufs);
 }
 
+void GlBackend::named_high(const char* label)
+{
+    if (!log_info_on())
+        return;
+    auto bufs = [&](bool before) {
+        auto in = [&](int k) {
+            auto has = [&](const std::vector<uint16_t>& v) { return std::find(v.begin(), v.end(), k) != v.end(); };
+            return has(cur_) || (before && (has(posted_) || has(pins_)));
+        };
+        int n = 0;
+        for (int k = 1; k <= kGpuKeys; k++)
+            n += gpu_key_def(k).cls == kClsScreen && !gpu_key_def(k).packed && in(k) ? table_.bufs(k) : 0;
+        for (const PackRec& pk : packs_)
+            n += pool_cls_[(size_t)pk.buf] == kClsScreen &&
+                 std::any_of(std::begin(pk.key), std::end(pk.key), [&](uint16_t k) { return k && in(k); });
+        return n;
+    };
+    int own = bufs(false), all = bufs(true);
+    if (own <= named_ && all <= named_all_)
+        return;
+    named_ = std::max(named_, own);
+    named_all_ = std::max(named_all_, all);
+    log_info("funeos: gl class %d named %d of %d, %d with the frame before, in %s\n", kClsScreen, own,
+             kGpuClassCounts[(size_t)kClsScreen], all, label);
+}
+
 void GlBackend::say_short(int key)
 {
     if (!std::exchange(recs_[(size_t)key].said, true))
@@ -717,7 +743,7 @@ bool GlBackend::make_room(int cls, int need, int tiers, int key, bool dry)
 
 GlBackend::Busy GlBackend::busy_bind(int key)
 {
-    if (key < kGpuIdKey0)
+    if (resident(key))
         return Busy::Pool;
     int cls = gpu_key_def(key).cls;
     std::vector<uint16_t> posted = posted_, pins = pins_;
@@ -4665,6 +4691,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
 #endif
     why_ = 4;
     pool_fail_ = nostale_held_ = stand_used_ = false;
+    named_high(f.label);
     lower_at_ = prof::mono_ns();
     GlLowered lw = gl_lower(f, src, src_, cmd_, &stale, &miss_, &flat_);
     if (nostale_held_) {

@@ -1137,6 +1137,7 @@ private:
     void pend_free();
     bool keep(int key) const;
     void demand(int cls, int key);
+    void named_high(const char* label);
     void collect(const Frame& f, const FrameSources& src);
     int id_key(uint16_t layer) const;
     bool id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, LayerRef& r, GpuKind& kind) const;
@@ -1272,7 +1273,7 @@ private:
     std::vector<Layer> scratch_;
     Layer band_{0, 0};
     MipLevelT<X888> half_;
-    int demand_high_ = 0;
+    int demand_high_ = 0, named_ = 0, named_all_ = 0;
     int64_t paint_tick_ = kGpuPaintTick, painted_ = 0;
     void painted_add(int64_t bytes, int shift = 2)
     {

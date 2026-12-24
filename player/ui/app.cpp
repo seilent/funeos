@@ -55424,6 +55424,11 @@ bool App::sheet_page_ready()
     return rest_rows_up(RestRows::SheetDrag, v, view) == RestRowsUp::Newest;
 }
 
+int App::rows_top(const ListGeom& g, int at, int view) const
+{
+    return hub_page(top()) && at > view ? Hub::content_area().y0 : g.r.y0;
+}
+
 App::ListFrom App::list_from(const ListGeom& g, uint32_t qv)
 {
     Rect vis{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view};
@@ -55437,7 +55442,7 @@ App::ListFrom App::list_from(const ListGeom& g, uint32_t qv)
     auto up = [&](int a, int b) {
         return a >= b || backend_.layer_whole(kPageList, list_ver_, Rect{g.r.x0, a, g.r.x1, b});
     };
-    int y0 = std::max(vis.y0, g.r.y0 - view), y1 = std::min(vis.y1, g.r.y1 - view);
+    int y0 = std::max(vis.y0, rows_top(g, g.view, view) - view), y1 = std::min(vis.y1, g.r.y1 - view);
     if (y0 >= y1 || !up(vis.y0, y0) || !up(y1, vis.y1))
         return {};
     return {ListBy::Rect, y0, y1, view};
@@ -55480,9 +55485,10 @@ void App::page_bound()
     Scope scope(page_fit(top()), "list");
     ListView* l = top() == PageId::Settings ? nullptr : rest_list(top());
     Scroll& s = l ? l->scroll() : settings_.scroll();
-    page_lo_ = y0;
     page_hi_ = y1;
-    rows_reach(page_lo_, page_hi_, e0, e1, g.r.y0 - view, g.r.y1 - view, have);
+    int p0 = rows_top(g, g.view + 1, view) - view;
+    page_lo_ = p0 > y0 && p0 <= y1 ? p0 : y0;
+    rows_reach(page_lo_, page_hi_, e0, e1, p0, g.r.y1 - view, have);
     pos64 at = s.pos(), lo = at - px_pos(std::max(0, y0 - page_lo_ - 1)), hi = at + px_pos(std::max(0, page_hi_ - y1 - 1));
     page_heading_ = at > page_pos_ ? 1 : at < page_pos_ ? -1 : page_heading_;
     page_pos_ = at;
@@ -55988,7 +55994,8 @@ void App::list_give(Frame& f, uint16_t id)
     if (phase_ != Phase::Page || stack_.empty() || !rest_owns(top()) || !list_geom(top(), g))
         return;
     int back = lift_ ? px64(lift_->pos()) - px64(lift_->target()) : 0;
-    int y0 = g.r.y0 - g.view - back, y1 = g.r.y1 - g.view - back, r0 = g.r.y0 - rest_rows_.view,
+    int y0 = g.r.y0 - g.view - back, y1 = g.r.y1 - g.view - back,
+        r0 = rows_top(g, g.view + back, rest_rows_.view) - rest_rows_.view,
         r1 = g.r.y1 - rest_rows_.view;
     if (rest_rows_.who == RestRows::SheetDrag && rest_rows_.list == list_ver_) {
         if (r0 > y0 && r0 < y1)

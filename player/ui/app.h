@@ -6894,6 +6894,7 @@ private:
     void rest_rows_moved(Rect clip);
     void rest_rows_follow(const Rect* at, int n);
     bool sheet_page_ready();
+    int rows_top(const ListGeom& g, int at, int view) const;
     ListFrom list_from(const ListGeom& g, uint32_t qv);
     void page_bound();
     void list_steer(Frame& f, uint16_t id, const ListGeom& g, int y0, int y1) const;

@@ -1392,6 +1392,8 @@ int64_t GlBackend::id_owed() const
 {
     int64_t owed = 0;
     for (const auto& [k, version] : id_ops_) {
+        if (k == snapped_)
+            continue;
         GpuSlotSize s = shape(k);
         int64_t w = s.w, h = s.h, done = 0;
         if (gpu_key_def(k).piece) {
@@ -3320,6 +3322,13 @@ void GlBackend::pieces_copy(uint16_t layer)
     }
 }
 
+bool GlBackend::copy_owed(uint16_t layer, uint32_t version) const
+{
+    int key = kCopyClasses > 0 && open_ ? painted_key(layer) : 0;
+    return key > 0 && key < (int)paint_.size() && paint_[(size_t)key].known &&
+           table_.copy_owed(key, gpu_painted_id(key, paint_[(size_t)key].e.gen), version);
+}
+
 bool GlBackend::pan_copy_owed(int s) const
 {
     return open_ && p_ && p_->gpu_up() && !p_->gpu_off() && table_.copy_owed(s + 1, (uint32_t)s + 1, pan_ver_[s]);
@@ -4044,6 +4053,16 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
         }
         if (k >= kGpuIdKey0 && gpu_key_def(k).piece)
             n = piece_keys(o.layer, keys);
+        if (by_id && k >= kGpuIdKey0) {
+            int snap = 0;
+            uint32_t label = 0, sid = twins_->page_snap(o, snap, label);
+            bool first = std::none_of(id_ops_.begin(), id_ops_.end(),
+                                      [&](const std::pair<uint16_t, uint32_t>& p) { return p.first == k; });
+            if (sid && held(snap, sid, label))
+                snapped_ = first ? k : snapped_;
+            else if (snapped_ == k)
+                snapped_ = 0;
+        }
         if (!n)
             keys[n++] = k;
         for (int i = 0; i < n; i++) {
@@ -4693,6 +4712,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     static_assert(gl_route(board::GlKey::Part) != board::GlRoute::Layer || Presenter::kScanCopy,
                   "a part routed to the screen layer takes the window presenter, which draws its cpu frame there");
     id_ops_.clear();
+    snapped_ = 0;
     busy_now_ = false;
     run.uploads = false;
     Try t = !up ? Try::Gone : o.cpu ? Try::Direct : attempt(f, src, p, h, o, stale);

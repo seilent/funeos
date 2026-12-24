@@ -3866,6 +3866,8 @@ private:
     void render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool covered, bool chrome,
                          bool under = false, Rect band = kScreen);
     void render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered, bool chrome, bool under, bool pure);
+    void render_ended(PageId id, Canvas& c, int64_t now, bool hide_focus, bool covered);
+    static constexpr bool over_card(Over k) { return k == Over::Sheet || k == Over::Dialog || k == Over::Guard; }
     void page_state(int64_t now, bool hide_focus, bool covered, bool chrome = true)
     {
         page_site(now, hide_focus, covered, chrome, false, kScreen);
@@ -4410,9 +4412,16 @@ private:
     bool pull_snap_gate() const;
     void pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, bool gpu);
     void pull_snap_post();
+    bool pull_snap_draw();
+    bool pull_snap_name();
     void pull_snap_take(const char* owed);
     const char* pull_snap_open(const char* owed, bool always);
     void pull_snap_drop();
+    const char* under_make(uint32_t& was, int64_t now);
+    void under_take(const char* miss, uint32_t was, int64_t now);
+    bool under_stands() const;
+    bool under_due() const;
+    bool under_drop(const char* why);
     int snap_holes(Rect r, int view, uint32_t pv, Rect* h, int n) const;
     bool np_rest_lag() const;
     bool home_check_live() const;
@@ -4517,6 +4526,10 @@ private:
     static constexpr const char* pull_snap_open(const char* owed, bool) { return owed; }
     static constexpr void pull_snap_take(const char*) {}
     static constexpr void pull_snap_drop() {}
+    static constexpr const char* under_make(uint32_t&, int64_t) { return nullptr; }
+    static constexpr void under_take(const char*, uint32_t, int64_t) {}
+    static constexpr bool under_due() { return false; }
+    static constexpr bool under_drop(const char*) { return false; }
     static int snap_holes(Rect r, int, uint32_t, Rect* h, int)
     {
         h[0] = r;
@@ -5184,7 +5197,7 @@ private:
     uint32_t keys_named_ = 0, page_ver_ = 1, page_named_ = 0, page_gen_ = 0, page_snap_ = 0, page_stale_ = 0;
     uint32_t page_left_ver_ = 0;
     bool page_hide_ = false, page_covered_ = false, page_chrome_ = true, page_pure_ = false, page_late_ = false;
-    bool page_form_only_ = false;
+    bool page_form_only_ = false, page_ended_ = false;
     DamageLog page_log_;
     NowPlaying::PageKey page_np_;
     int64_t page_t_ = -1, page_np_at_ = -1;
@@ -6153,10 +6166,11 @@ private:
         const FrameSources* fsrc = nullptr;
         int64_t t = -1, at = -1;
         uint32_t id = 0, ver = 0, seq = 0, lost = 0, named = 0, label = 0, under = 0, directs = 0, at_directs = 0;
-        uint32_t shown = 0, kept = 0;
+        uint32_t shown = 0, kept = 0, scr = 0, card = 0, page = 0, next_directs = 0;
+        int64_t born = 0;
         Rect live;
         int key = 0;
-        bool ok = false, due = false, drawn = false;
+        bool ok = false, due = false, drawn = false, last = false, np = false;
     } pull_snap_;
     uint64_t warmed_key_ = 0, np_t8_key_ = 0;
     uint32_t np_leave_serial_ = 0;
@@ -6675,6 +6689,7 @@ private:
     bool list_moving(PageId id);
     bool list_busy(PageId id, int64_t now, bool lift = false);
     bool list_draws(int64_t now);
+    bool lift_kept() const { return lift_ops_ && lift_band_.empty() && page_version() != page_ver_; }
     bool lift_list(int64_t now);
     bool jump_list(int64_t now);
     void jump_slide(int64_t now);

@@ -768,6 +768,12 @@ public:
         }
         return n;
     }
+    bool copy_owed(uint16_t layer, uint32_t version) const;
+    void copy_ahead(uint16_t layer)
+    {
+        if (int key = painted_key(layer); key && table_.bound(key))
+            ahead_once(key, true);
+    }
     void master_ink(int key);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both = false);
     void touch(const FrameSources& src, uint16_t layer, const PaintedExt& e);
@@ -1253,6 +1259,7 @@ private:
     uint32_t stand_idle_ = 0, landed_ = 0;
     static constexpr uint32_t kStandTicks = 2;
     std::vector<std::pair<uint16_t, uint32_t>> id_ops_;
+    int snapped_ = 0;
     uint16_t hold_ids_[16] = {};
     uint32_t hold_vers_[16] = {};
     int hold_rows_[16] = {}, hold_n_ = 0;

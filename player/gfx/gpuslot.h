@@ -188,6 +188,7 @@ public:
     int64_t owed_px(int slot, uint32_t layer, uint32_t version, int rows) const;
     bool owed_rect(int slot, uint32_t layer, uint32_t version, Rect& out) const;
     uint32_t buf_id(int slot, int j) const;
+    uint32_t buf_last(int slot, int j) const;
     bool buf_sampled(int slot, int j, uint32_t done) const;
     void flattened(int slot, int j, const GlRect& d);
     void flat(int slot, int j, uint32_t seq);

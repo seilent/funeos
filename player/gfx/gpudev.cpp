@@ -716,6 +716,7 @@ bool GpuDevice::gpu_rest_copy(uint32_t target, int slot, uint32_t layer, uint32_
     if (!table_->rest_copy(seq, c.draws[0], slot, layer, version))
         return false;
     s.scan_next_seq();
+    flat_seq_ = seq;
     c.count = 1;
     flat_.push_back(seq);
     gpu_done_store();

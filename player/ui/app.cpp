@@ -39205,9 +39205,12 @@ bool App::np_snap_step(bool leaving, bool bare)
     } else {
         l.ver++;
     }
+    pull_snap_.base = base ? "stood" : np_snap_ok_ && np_snap_fr_ ? "not held" : "none";
+    pull_snap_.d = d;
     np_snap_ok_ = false;
     l.stamp = 0;
     if (!backend_.snapshot(f, src, gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver, d, !base)) {
+        pull_snap_.failed = true;
         l.rows = 0;
         l.painted = false;
         np_snap_failed_ = backend_.snap_step() >= 3;
@@ -49767,6 +49770,16 @@ void App::pull_snap_post()
         return;
     int step = pull_snap_draw() ? 0 : backend_.snap_step();
     s.due = step == 2 || step == 4;
+    if (step && std::exchange(s.said, s.at) != s.at)
+        pull_snap_say("after a frame", s.seq);
+}
+
+void App::pull_snap_say(const char* at, uint32_t seq) const
+{
+    const PullSnap& s = pull_snap_;
+    if (log_info_on())
+        log_info("funeos: page snap %s: base %s, damage %d,%d,%d,%d, own flatten seq %u, %s\n", at, s.base, s.d.x0,
+                 s.d.y0, s.d.x1, s.d.y1, seq, backend_.snap_holder().c_str());
 }
 
 bool App::pull_snap_draw()
@@ -49776,11 +49789,14 @@ bool App::pull_snap_draw()
     uint32_t scr = page_screen(), id = gpu_painted_id(kGpuPageSnapKey, scr);
     bool base = s.ok && s.fr && s.id == id && backend_.snap_held(kGpuPageSnapKey, s.id, s.ver);
     Rect d = base ? frame_damage(*s.fr, *s.next, src) : Rect{};
+    s.base = base ? "stood" : !s.ok || !s.fr ? "none" : s.id != id ? "of another screen" : "not held";
+    s.d = d;
     s.scr = scr;
     if (base && d.empty())
         return true;
     uint32_t lost = gpu_p_ ? gpu_p_->gpu_lost_gen() : 0;
     if (!backend_.snapshot(*s.next, src, kGpuPageSnapKey, id, page_ver_, d, !base)) {
+        s.failed = true;
         if (backend_.snap_step() == 4 && backend_.snap_post() == GpuPost::Gone)
             backend_.snap_gone();
         return false;
@@ -49820,6 +49836,7 @@ const char* App::under_make(uint32_t& was, int64_t now)
     PullSnap& s = pull_snap_;
     PaintedExt e;
     np_apart(true);
+    s.failed = false;
     s.page = s.next && s.next_directs == backend_.drawn_directs() ? page_drawn(*s.next) : 0;
     was = s.page && backend_.layer_whole(kOvPage, s.page) ? s.page : page_ver_;
     if (!backend_.layer_whole(kOvPage, was))
@@ -49842,8 +49859,11 @@ const char* App::under_make(uint32_t& was, int64_t now)
         return "secret";
     if (!glass_gpu_)
         return "cpu";
-    if (phase_ == Phase::Np)
-        return np_snap_now(false) && backend_.drawn_directs() == np_snap_directs_ ? nullptr : "np";
+    if (phase_ == Phase::Np) {
+        if (np_snap_now(false))
+            return backend_.drawn_directs() == np_snap_directs_ ? nullptr : "np direct";
+        return np_pose_ ? "np pose" : np_.backdrop_fading(now_) ? "np fade" : "np";
+    }
     if (!s.last || !s.next || !s.src)
         return "snap";
     if (backend_.drawn_directs() != s.at_directs)
@@ -49892,6 +49912,8 @@ void App::under_take(const char* miss, uint32_t was, int64_t now)
              backend_.layer_whole(kOvPage, page_ver_) ? "the new copy is whole"
              : page_named_                            ? "the rest copy stands"
                                                       : "no copy stands");
+    if (s.failed)
+        pull_snap_say("at the open", seq);
 }
 
 bool App::under_stands() const

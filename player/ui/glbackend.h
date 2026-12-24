@@ -908,6 +908,7 @@ public:
                       (unsigned)snap_.miss.why, snap_.stale_op, (int)snap_.pool, (int)snap_.post);
         return b;
     }
+    std::string snap_holder() const;
 #ifndef FD_ALSA
     void (*shot_snap_fn)(void* ctx, const GlFrameCmd& c, int key) = nullptr;
     int shot_pack(int key) const { return pack_of(key) >= 0 ? packs_[(size_t)pack_of(key)].buf : -1; }
@@ -1361,8 +1362,20 @@ private:
         GlMiss miss;
         bool pool = false;
         GpuPost post = GpuPost::Posted;
-        uint32_t seq = 0;
+        uint32_t seq = 0, last = 0, done = 0;
     } snap_;
+    static constexpr uint32_t kPasses = 8;
+    struct Pass {
+        uint32_t seq = 0;
+        const char* kind = "";
+        const char* name = "";
+        int key = 0;
+    } passes_[kPasses];
+    uint32_t passes_at_ = 0;
+    void pass_note(uint32_t seq, const char* kind, int key, const char* name = "")
+    {
+        passes_[passes_at_++ % kPasses] = {seq, kind, name, key};
+    }
     uint32_t serial_misses_ = 0, evictions_ = 0, resampled_ = 0;
 #ifndef FD_ALSA
     int force_ = 0, force_kind_ = 0, wedge_ = 0;

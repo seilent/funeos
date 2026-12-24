@@ -890,6 +890,8 @@ bool GlBackend::snapshot(const Frame& f, const FrameSources& src, int key, uint3
     for (int k = 0; k < table_.bufs(key) && j < 0; k++)
         if (!table_.buf_sampled(key, k, done))
             j = k;
+    snap_.done = done;
+    snap_.last = table_.buf_last(key, std::max(j, 0));
     snap_.step = 2;
     if (j < 0)
         return false;
@@ -914,12 +916,32 @@ bool GlBackend::snapshot(const Frame& f, const FrameSources& src, int key, uint3
         return false;
     snap_.step = 5;
     snap_.seq = seq;
+    pass_note(seq, "flatten", key);
     table_.flat(key, j, seq, layer, version);
 #ifndef FD_ALSA
     if (shot_snap_fn)
         shot_snap_fn(shot_snap_ctx, cmd, key);
 #endif
     return true;
+}
+
+std::string GlBackend::snap_holder() const
+{
+    char b[128];
+    std::snprintf(b, sizeof b, "step %d post %d, buffer in seq %u, done %u, last frame seq %u, in flight", snap_.step,
+                  (int)snap_.post, snap_.last, snap_.done, posted_seq_);
+    std::string out = b;
+    bool any = false;
+    for (uint32_t i = std::min(passes_at_, kPasses); i > 0; i--) {
+        const Pass& q = passes_[(passes_at_ - i) % kPasses];
+        if ((int32_t)(q.seq - snap_.done) <= 0)
+            continue;
+        std::snprintf(b, sizeof b, "%s %s%s%s key %d seq %u%s", any ? "," : "", q.kind, *q.name ? " " : "", q.name,
+                      q.key, q.seq, q.seq == snap_.last ? " holds" : "");
+        out += b;
+        any = true;
+    }
+    return any ? out : out + " none";
 }
 
 bool GlBackend::snap_held(int key, uint32_t layer, uint32_t version)
@@ -1042,6 +1064,7 @@ bool GlBackend::span_post()
         uint32_t seq = 0;
         if (!up() || p_->gpu_spans_only(seq) != GpuPost::Posted || !seq)
             return false;
+        pass_note(seq, "spans", 0);
         if (log_frames_on()) {
             const glproto::Spans& t = table_.tail();
             int64_t bytes = 0;
@@ -2164,8 +2187,10 @@ void GlBackend::refill()
     d.clip = c.damage;
     gl_rect(d.m, gl::kScreenSlotW - 1, gl::kScreenSlotH - 1, 1, 1, gl::kScreenSlotW, gl::kScreenSlotH);
     table_.ring(kGpuPageSnapKey, 0, gl::kScreenSlotW, gl::kScreenSlotH, true);
-    if (p_->gpu_flatten(c, kGpuPageSnapKey, 0, seq) == GpuPost::Posted)
+    if (p_->gpu_flatten(c, kGpuPageSnapKey, 0, seq) == GpuPost::Posted) {
+        pass_note(seq, "refill", kGpuPageSnapKey);
         table_.flat(kGpuPageSnapKey, 0, seq);
+    }
 }
 
 void GlBackend::warm_said()
@@ -3254,6 +3279,7 @@ bool GlBackend::mix_flatten(int key, MasterRec& m, uint32_t version)
             j = b;
     if (j < 0)
         return false;
+    pass_note(seq, "mix", fk);
     if constexpr (board::kGlUpSpans > 0) {
         mix_flat_mark(m, version, j, seq);
         return true;
@@ -3627,8 +3653,12 @@ bool GlBackend::rest_post(int slot, uint32_t layer, uint32_t version)
             !p_->gpu_flats_idle())
             return false;
         for (size_t i = 0; i < pool_.size(); i++)
-            if (pool_cls_[i] == kClsCopy)
-                return p_->gpu_rest_copy(pool_[i].id, slot, layer, version);
+            if (pool_cls_[i] == kClsCopy) {
+                if (!p_->gpu_rest_copy(pool_[i].id, slot, layer, version))
+                    return false;
+                pass_note(p_->last_flat_seq(), "rest copy", slot);
+                return true;
+            }
     } else {
         (void)slot;
         (void)layer;
@@ -5485,6 +5515,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         uint32_t fseq = 0;
         if (GpuPost fr = p.gpu_flatten(flat_.cmd, flat_.key, flat_.buf, fseq); fr != GpuPost::Posted)
             return flat_fail(fr);
+        pass_note(fseq, "group", flat_.key);
         group_posted(fseq);
     }
     if (post) {
@@ -5592,6 +5623,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             run.post = p.gpu_posted_seq();
             if (seq) {
                 posted_seq_ = seq;
+                pass_note(seq, "frame", 0, run.label);
                 posted_ = cur_;
                 if (!std::exchange(owed_armed_, true))
                     owed_from_ = prof::mono_ns();

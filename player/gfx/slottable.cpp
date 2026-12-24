@@ -525,6 +525,13 @@ uint32_t SlotTable::buf_id(int slot, int j) const
     return slots_[slot - 1].b[j].id;
 }
 
+uint32_t SlotTable::buf_last(int slot, int j) const
+{
+    if (!bound(slot) || j < 0 || j >= slots_[slot - 1].n)
+        return 0;
+    return slots_[slot - 1].b[j].last;
+}
+
 bool SlotTable::buf_sampled(int slot, int j, uint32_t done) const
 {
     if (!bound(slot) || j < 0 || j >= slots_[slot - 1].n)

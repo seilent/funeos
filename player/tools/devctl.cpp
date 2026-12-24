@@ -1195,6 +1195,23 @@ int then(const Opts& o, const std::string& mark)
                      "--then record", o.then_ms);
 }
 
+bool allowed(const std::string& cls, const std::string& flags)
+{
+    if (cls == "ui")
+        return true;
+    Words f = words(flags);
+    for (size_t i = 0; i <= cls.size();) {
+        size_t j = std::min(cls.find(',', i), cls.size());
+        bool in = false;
+        for (size_t k = 0; k + 1 < f.size(); k++)
+            in = in || (f[k] == "--allow" && f[k + 1] == cls.substr(i, j - i));
+        if (!in)
+            return false;
+        i = j + 1;
+    }
+    return true;
+}
+
 int reveal(const std::string& id, const Opts& o, std::string& mark)
 {
     std::string content = scope_of(id) + ".content";
@@ -1227,7 +1244,7 @@ int reveal(const std::string& id, const Opts& o, std::string& mark)
         for (int y : {750, 650, 550}) {
             if (int k = spot(content, 500, down ? y : 1000 - y, a))
                 return k;
-            start = a.under == "-" || a.cls == "ui";
+            start = a.under == "-" || allowed(a.cls, o.flags);
             if (start)
                 break;
         }

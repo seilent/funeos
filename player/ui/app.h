@@ -3704,8 +3704,11 @@ private:
     TextStyle header_style(PageId id) const;
     fx header_alpha(PageId id) const;
     void header_rest(PageId id, fx& x, fx& y);
-    void move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare = true, bool glyphs = false);
+    void move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare = true, bool glyphs = false,
+                     bool tail = false);
     uint32_t& buf_gen(LayerBuf& b);
+    enum class Wrote : uint8_t { Page, Pane, Np, Same };
+    void content_wrote(Wrote how, Rect band = {}, bool whole = false);
     uint32_t& buf_ground(LayerBuf& b);
     LayerBuf& under_buf() { return np_page_on_ ? np_page_ : layer_[0]; }
     uint32_t ver_of(const LayerBuf& b) const

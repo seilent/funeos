@@ -13566,12 +13566,8 @@ void App::np_source(int64_t now, bool all, uint32_t ground, bool status)
     fonts_.begin_frame(-1);
     uint32_t was = content_gen_;
     int y0 = kPortraitH * np_src_ / n;
-    if (np_src_ < k) {
-        content_gen_++;
-#ifdef FD_GL
-        content_ver_++;
-#endif
-    }
+    if (np_src_ < k)
+        content_wrote(Wrote::Np);
     if (np_src_ < k) {
         prof::Scope ps(prof::NpSource);
         for (; np_src_ < k; np_src_++, np_src_slices_++) {
@@ -13991,7 +13987,7 @@ void App::np_mask(bool on)
                 mask_alloc(content_);
             }
             np_pre_drop();
-            content_gen_++;
+            content_wrote(Wrote::Same);
         } else if (!on && !move_.live() && !press_mask_ && mask_size(content_) != 0) {
             content_mask_drop();
         }
@@ -14033,7 +14029,7 @@ bool App::mask_lend()
     if (!board::kSaverGroundCut || lent_mask_ || !live || !qp_cold() || pan_moving_ || pan_drag_ ||
         !mask_take(content_, false))
         return false;
-    content_gen_++;
+    content_wrote(Wrote::Same);
     lent_mask_ = mask_of(content_);
     np_src_ = 0;
     qpb_.ok = false;
@@ -14046,7 +14042,7 @@ void App::mask_home()
     if (!lent_mask_)
         return;
     if (mask_of(content_) == lent_mask_) {
-        content_gen_++;
+        content_wrote(Wrote::Same);
         mask_back(content_);
     }
     lent_mask_ = nullptr;
@@ -14055,7 +14051,7 @@ void App::mask_home()
 
 void App::content_mask_drop()
 {
-    content_gen_++;
+    content_wrote(Wrote::Same);
     if (lent_mask_)
         mask_home();
     else
@@ -14120,10 +14116,7 @@ void App::t16_times(int64_t now)
     NpParts q;
     q.back = 0;
     fonts_.begin_frame(-1);
-    content_gen_++;
-#ifdef FD_GL
-    content_ver_++;
-#endif
+    content_wrote(Wrote::Np);
     Canvas c = np_canvas();
     np_.render(c, now, false, false, buf_ground(content_), q, band);
     fonts_.begin_frame(kGlyphCap);
@@ -14136,10 +14129,7 @@ void App::t16_layer(int64_t now)
     NpParts q;
     q.back = 0;
     fonts_.begin_frame(-1);
-    content_gen_++;
-#ifdef FD_GL
-    content_ver_++;
-#endif
+    content_wrote(Wrote::Np);
     Canvas c = np_canvas();
     buf_ground(content_) = tok::key_layer;
     np_.render(c, now, false, false, tok::key_layer, q);
@@ -33123,10 +33113,7 @@ void App::close_now_playing(int64_t now)
     }
 #endif
     if (!np_stage_take(leave_owed)) {
-        content_gen_++;
-#ifdef FD_GL
-        content_ver_++;
-#endif
+        content_wrote(Wrote::Np);
         Canvas c = np_canvas();
         buf_ground(content_) = palette(dark_scheme()).bg;
         band_begin(BandLeave);
@@ -40755,6 +40742,28 @@ uint32_t& App::buf_gen(LayerBuf& b)
     return &b == &content_ ? content_gen_ : layer0_gen_;
 }
 
+void App::content_wrote(Wrote how, Rect band, bool whole)
+{
+    content_gen_++;
+#ifdef FD_GL
+    Rect r = band.intersect(kScreen);
+    bool page = how == Wrote::Page, first = page && (whole || r.y0 <= 0),
+         next = page && !first && r.y0 <= content_rows_;
+    if (how != Wrote::Same && !next)
+        content_ver_++;
+    if (first)
+        content_rows_ = whole ? kPortraitH : r.y1;
+    else if (next)
+        content_rows_ = std::max(content_rows_, r.y1);
+    else if (page || how == Wrote::Pane)
+        content_rows_ = 0;
+#else
+    (void)how;
+    (void)band;
+    (void)whole;
+#endif
+}
+
 void App::under_wrote(LayerBuf& b, Rect r)
 {
     uint32_t from = ver_of(b);
@@ -41122,28 +41131,17 @@ void App::movecheck_lines()
     sc.stale.clear();
 }
 
-void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare, bool glyphs)
+void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare, bool glyphs, bool tail)
 {
     uint32_t was = buf_gen(b);
 #ifdef FD_GL
     if (&b == &leave_twin_) {
         leave_gen_++;
         twin_before(id, band, whole);
-    } else if (&b == &content_) {
-        Rect r = band.intersect(kScreen);
-        if (whole || r.y0 <= 0) {
-            content_ver_++;
-            content_rows_ = whole ? kPortraitH : r.y1;
-        } else if (r.y0 <= content_rows_) {
-            content_rows_ = std::max(content_rows_, r.y1);
-        } else {
-            content_ver_++;
-            content_rows_ = 0;
-        }
     }
 #endif
     if (&b == &content_)
-        content_gen_++;
+        content_wrote(tail ? Wrote::Same : Wrote::Page, band, whole);
     prof::Scope pp(prof::Page);
     if (&b == &layer_[0])
         layer0_gen_++;
@@ -42031,7 +42029,7 @@ void App::press_home_tick(bool clock, int64_t t0, int64_t budget)
                 return;
             int64_t at = prof::mono_ns();
             mask_alloc(content_);
-            content_gen_++;
+            content_wrote(Wrote::Same);
             table_room();
             mask_ns_ = prof::mono_ns() - at;
             press_mask_ = true;
@@ -42881,7 +42879,7 @@ void App::move_start(MoveKind k, int64_t now)
             !(press_.taken && mask_size(content_) != 0)) {
             prof::Scope pm(prof::MoveMask);
             int64_t at = prof::mono_ns();
-            content_gen_++;
+            content_wrote(Wrote::Same);
             mask_alloc(content_);
             mask_ns_ = prof::mono_ns() - at;
         }
@@ -43376,22 +43374,8 @@ void App::turn_slice(int64_t at, bool all)
 void App::turn_home(int64_t at, Rect band)
 {
     LayerBuf& b = move_buf(mv_.arrive);
-#ifdef FD_GL
-    if (&b == &content_) {
-        Rect r = band.intersect(kScreen);
-        if (r.y0 <= 0) {
-            content_ver_++;
-            content_rows_ = r.y1;
-        } else if (r.y0 <= content_rows_) {
-            content_rows_ = std::max(content_rows_, r.y1);
-        } else {
-            content_ver_++;
-            content_rows_ = 0;
-        }
-    }
-#endif
     if (&b == &content_)
-        content_gen_++;
+        content_wrote(Wrote::Page, band);
     move_slices_++;
     Scope scope(Fit::Std, "home");
     fonts_.begin_frame(-1);
@@ -43450,7 +43434,7 @@ void App::turn_sub_bands(int64_t at)
     if (&b == &layer_[0])
         layer0_gen_++;
     if (&b == &content_)
-        content_gen_++;
+        content_wrote(Wrote::Same);
 #ifdef FD_GL
     if (&b == &leave_twin_) {
         leave_gen_++;
@@ -43692,7 +43676,7 @@ bool App::row_tail(PageId id, LayerBuf& b, int top, int hb, int need)
     if (shifted) {
         bool owed = false;
         tiles_.mute(true);
-        move_render(id, b, Rect{0, top, kPortraitW, hb}, owed, true, !m.page_image);
+        move_render(id, b, Rect{0, top, kPortraitW, hb}, owed, true, !m.page_image, false, true);
         tiles_.mute(false);
         shifted = s->pos() == was.pos() + d;
     }
@@ -44906,7 +44890,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
             mask_alloc(content_);
         }
         np_pre_drop();
-        content_gen_++;
+        content_wrote(Wrote::Same);
     }
     m.leave = t8 ? 1 : 0;
     m.arrive = t8 ? 0 : 1;
@@ -45576,9 +45560,8 @@ template <class S> void App::cuts_back(S& cs)
 
 void App::NpCuts::restore() const
 {
-    a.content_gen_++;
+    a.content_wrote(Wrote::Np);
 #ifdef FD_GL
-    a.content_ver_++;
     if (!a.np_pose_)
         owed.clear();
 #endif
@@ -45702,8 +45685,7 @@ void App::np_stage_tick()
     if (s.step == 0) {
         np_mask(true);
         fonts_.begin_frame(-1);
-        content_gen_++;
-        content_ver_++;
+        content_wrote(Wrote::Np);
         {
             Canvas c = np_canvas();
             buf_ground(content_) = palette(dark_scheme()).bg;
@@ -46229,12 +46211,8 @@ void App::np_band(int y0, int y1)
     LayerBuf& dst = page ? under_buf() : move_buf(m.arrive);
     if (&dst == &layer_[0])
         layer0_back("the T8 band");
-    if (&dst == &content_) {
-        content_gen_++;
-#ifdef FD_GL
-        content_ver_++;
-#endif
-    }
+    if (&dst == &content_)
+        content_wrote(Wrote::Np);
     Canvas c = &dst == &content_ ? np_canvas() : layer_canvas(dst);
     c.set_bound(band);
     c.set_clip(band);
@@ -46398,10 +46376,7 @@ void App::np_glyph_tick()
             Rect b = m.np_leave_q.front();
             m.np_leave_q.erase(m.np_leave_q.begin());
             lv = lv.unite(b);
-            content_gen_++;
-#ifdef FD_GL
-            content_ver_++;
-#endif
+            content_wrote(Wrote::Np);
             Canvas c = np_canvas();
             c.set_bound(b);
             c.set_clip(b);
@@ -51882,13 +51857,10 @@ App::LayerBuf* App::pane_buf(const void* px)
 
 void App::pane_bump(LayerBuf& b)
 {
-    buf_gen(b)++;
-#ifdef FD_GL
-    if (&b == &content_) {
-        content_ver_++;
-        content_rows_ = 0;
-    }
-#endif
+    if (&b == &content_)
+        content_wrote(Wrote::Pane);
+    else
+        buf_gen(b)++;
 }
 
 App::PaneMark App::pane_mark(PageId id)

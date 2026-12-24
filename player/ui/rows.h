@@ -354,6 +354,8 @@ std::vector<std::string> settings_title_split(Fonts& f, const Role& role, const 
 std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const std::string& title,
                                               const std::vector<std::string>& values, bool editable = true,
                                               bool mixed = false);
+bool settings_under(const std::vector<std::string>& lines);
+int settings_title_form(const std::vector<std::string>& lines);
 const std::string& settings_wide_line(Fonts& f, const Role& role, const std::vector<std::string>& lines);
 struct SettingsParts {
     Rect band, title, value, sub, swatch, glow_clip;

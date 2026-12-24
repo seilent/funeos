@@ -786,14 +786,14 @@ void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
     int two_value = 2 * value;
     const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
     size_t most = (size_t)(tok::textLines >> kFxBits), n = 1;
-    bool split = r.lines.size() > 1;
+    bool under = settings_under(r.lines), split = r.lines.size() > 1 && !under;
     for (const std::string& v : cands)
         n = std::max(n, settings_value_shown(fonts_, role::pageRowTitle, wide, v, editable(r), false, most, split)
                             .size());
     r.value_lines = settings_value_shown(fonts_, role::pageRowTitle, wide, r.value, editable(r), false, most, split);
     int drawn = settings_drawn_h(fonts_, role::pageRowTitle, r.lines.size(), n);
     if (!r.sub) {
-        int h = settings_rows_h(fonts_, n);
+        int h = settings_rows_h(fonts_, under ? n + 1 : n);
         if (h > pitch) {
             r.band = h;
             r.height = fx_div(fx_int(h), ppu());
@@ -2291,7 +2291,7 @@ void SettingsPage::row_parts(int i, int top, SettingsParts& p, const LineBox& bo
         std::vector<GlowText> vt;
         const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
         clip_x = settings_value_text(fonts_, role::pageRowTitle, wide, r.value, y, vt, true, h,
-                                     editing_ && r.key == edit_key_, editable(r), (int)r.lines.size(), false,
+                                     editing_ && r.key == edit_key_, editable(r), settings_title_form(r.lines), false,
                                      (size_t)(tok::textLines >> kFxBits), &r.value_lines, r.cut);
         p.value = settings_value_box(fonts_, vt, p.band, box);
     }
@@ -2416,7 +2416,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
             fx a = edit ? kOne : va;
             const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
             ok = draw_settings_value(c, fonts_, role::pageRowTitle, wide, v, y, edit ? accent(ui_scheme()) : kWhite,
-                                     alpha256(a), clip_x, true, h, edit, editable(r), (int)r.lines.size(), false,
+                                     alpha256(a), clip_x, true, h, edit, editable(r), settings_title_form(r.lines), false,
                                      (size_t)(tok::textLines >> kFxBits), &r.value_lines, r.cut) &&
                  ok;
         }
@@ -2442,13 +2442,14 @@ bool SettingsPage::row_word(int i, std::string& text, TextStyle& st, fx& x, fx& 
         return false;
     const SRow& r = rows_[(size_t)i];
     pos64 y = (pos64)tops_[(size_t)i] - scroll_.pos();
-    if (r.lines.size() != 1 || r.swatch || y < 0 || y + heights_[(size_t)i] > view())
+    bool under = settings_under(r.lines);
+    if ((r.lines.size() != 1 && !under) || r.swatch || y < 0 || y + heights_[(size_t)i] > view())
         return false;
     st = role::pageRowTitle.style();
     int top = row_px(i) + r.pad, h = r.band < 0 ? px(sz().settingsPitch) : r.band;
-    int asc = fonts_.ascent(st.px), desc = fonts_.descent(st.px), x64 = to64(tok::hubEdge);
+    int x64 = to64(tok::hubEdge), at = 0, pitch = 0;
     int right64 = to64(canvas_w() - tok::hubEdge), clip_x = right64 >> 6;
-    if (!r.value.empty()) {
+    if (!r.value.empty() && !under) {
         TextStyle vs = sz().settingsValue.style();
         int left64 = right64;
         for (const std::string& l : r.value_lines)
@@ -2459,7 +2460,8 @@ bool SettingsPage::row_word(int i, std::string& text, TextStyle& st, fx& x, fx& 
         return false;
     text = r.lines[0];
     x = (fx)((int64_t)x64 * 1024);
-    base = fx_int(top + (h - asc - desc) / 2 + asc);
+    settings_title_at(fonts_, role::pageRowTitle, r.lines.size(), top, clip_x, h, at, pitch);
+    base = fx_int(at);
     look = tok::type_settingsItem_alpha;
     return true;
 }

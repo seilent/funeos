@@ -1019,6 +1019,8 @@ void EqPane::geo(const ERow& r, int top, int shift, bool edit, Geo& g) const
         ((g.x64 + fonts_.width64(g.ts, r.title.c_str())) >> 6) + px(tok::eqValueGap) >
             (g.right64 - fonts_.width64(g.vs, v.c_str())) >> 6) {
         g.tl = settings_title_lines(fonts_, role::pageRowTitle, r.title, {v});
+        if (settings_under(g.tl))
+            g.tl = {r.title};
         int wide64 = fonts_.width64(g.ts, settings_wide_line(fonts_, role::pageRowTitle, g.tl).c_str());
         if (((g.x64 + wide64) >> 6) + px(tok::eqValueGap) > (g.right64 - fonts_.width64(g.vs, v.c_str())) >> 6)
             g.tl = {r.title};

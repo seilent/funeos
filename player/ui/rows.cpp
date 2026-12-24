@@ -1424,14 +1424,35 @@ std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const 
     int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
     auto fits = [&](int t64, const std::string& v) { return t64 + f.width64(vs, v.c_str()) <= room64; };
     int whole = f.width64(ts, title.c_str());
-    bool need = false;
+    bool need = false, over = false;
+    size_t most = (size_t)(tok::textLines >> kFxBits), n = 1;
     for (const std::string& v : values)
-        need = need || (!fits(whole, v) && settings_value_lines(f, role, title, v, editable, mixed).size() < 2);
-    return need ? settings_title_split(f, role, title) : std::vector<std::string>{title};
+        if (!fits(whole, v) && settings_value_lines(f, role, title, v, editable, mixed).size() < 2) {
+            need = true;
+            over = over || !v.empty();
+        }
+    if (!need)
+        return {title};
+    std::vector<std::string> out = settings_title_split(f, role, title);
+    if (!over || out.size() > 1)
+        return out;
+    for (const std::string& v : values)
+        n = std::max(n, settings_value_shown(f, role, "", v, editable, mixed, most).size());
+    out.resize(n + 1);
+    return out;
+}
+
+bool settings_under(const std::vector<std::string>& lines) { return lines.size() > 1 && lines[1].empty(); }
+
+int settings_title_form(const std::vector<std::string>& lines)
+{
+    return settings_under(lines) ? 1 - (int)lines.size() : (int)lines.size();
 }
 
 const std::string& settings_wide_line(Fonts& f, const Role& role, const std::vector<std::string>& lines)
 {
+    if (settings_under(lines))
+        return lines[1];
     TextStyle ts = role.style();
     return lines.size() > 1 && f.width64(ts, lines[1].c_str()) > f.width64(ts, lines[0].c_str()) ? lines[1] : lines[0];
 }
@@ -1441,7 +1462,7 @@ int settings_row_h(Fonts& f, const Role& role, const std::string& title, const s
 {
     std::vector<std::string> lines = settings_row_lines(f, role, title, value, words, mixed);
     const std::string& wide = settings_wide_line(f, role, lines);
-    bool split = lines.size() > 1;
+    bool under = settings_under(lines), split = lines.size() > 1 && !under;
     std::vector<std::string> shown = settings_value_shown(f, role, wide, value, true, mixed, most, split);
     size_t n = shown.size();
     for (const std::string& w : words)
@@ -1450,7 +1471,7 @@ int settings_row_h(Fonts& f, const Role& role, const std::string& title, const s
         laid->title = std::move(lines);
         laid->value = std::move(shown);
     }
-    return settings_rows_h(f, n);
+    return settings_rows_h(f, under ? n + 1 : n);
 }
 
 int settings_rows_h(Fonts& f, size_t lines)
@@ -1491,6 +1512,11 @@ static int settings_value_run(Fonts& f, const Role& role, const std::string& tit
     int asc = lines.size() < 2 ? f.ascent(ts.px) : vasc, desc = lines.size() < 2 ? f.descent(ts.px) : vdesc;
     int lead = lines.size() < 2 && title_lines > 1 ? px(sz().settingsTitlePitch) : 0;
     int base = top + (h - asc - span - lead - desc) / 2 + asc;
+    if (title_lines < 0) {
+        int down = 0;
+        settings_title_at(f, role, (size_t)(1 - title_lines), top, 0, h, base, down);
+        base += down;
+    }
     int left64 = right64, edge64 = to64(tok::hubEdge);
     int from64 = cut ? ((edge64 + f.width64(ts, title.c_str()) + 63) & ~63) + (px(tok::gutter) << 6) : edge64;
     for (size_t l = 0; l < lines.size(); l++) {
@@ -1498,7 +1524,7 @@ static int settings_value_run(Fonts& f, const Role& role, const std::string& tit
         left64 = std::min(left64, vx64);
         line(vs, lines[l], vx64, base + (int)l * pitch);
     }
-    return (left64 >> 6) - px(tok::gutter);
+    return title_lines < 0 ? right64 >> 6 : (left64 >> 6) - px(tok::gutter);
 }
 
 int settings_value_text(Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
@@ -1536,8 +1562,9 @@ Rect settings_title_at(Fonts& f, const Role& role, size_t lines, int top, int cl
         h = px(sz().settingsPitch);
     TextStyle ts = role.style();
     int asc = f.ascent(ts.px), desc = f.descent(ts.px);
+    int vpx = sz().settingsValue.style().px, more = lines > 2 ? (int)(lines - 2) * (f.ascent(vpx) + f.descent(vpx)) : 0;
     pitch = lines < 2 ? 0 : px(sz().settingsTitlePitch);
-    base = top + (h - asc - pitch - desc) / 2 + asc;
+    base = top + (h - asc - pitch - more - desc) / 2 + asc;
     return Rect{0, top, clip_x, top + h};
 }
 
@@ -1548,7 +1575,7 @@ void settings_glow_text(Fonts& f, const Role& role, const std::vector<std::strin
     clip = settings_title_at(f, role, lines.size(), top, clip_x, h, base, pitch);
     TextStyle ts = role.style();
     t.clear();
-    for (size_t l = 0; l < lines.size(); l++)
+    for (size_t l = 0; l < lines.size() && !lines[l].empty(); l++)
         t.push_back({ts, lines[l], x64, base + (int)l * pitch});
 }
 
@@ -1565,7 +1592,7 @@ bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vecto
         settings_glow_text(f, role, lines, top, clip_x, h, to64(tok::hubEdge), gt, gc);
         ok = glow->draw(c, f, gt, gt.size(), gc, {}, now);
     }
-    for (size_t l = 0; l < lines.size(); l++)
+    for (size_t l = 0; l < lines.size() && !lines[l].empty(); l++)
         ok = draw_clipped(c, f, ts, lines[l], to64(tok::hubEdge), base + (int)l * pitch, a256, clip, {}, kWhite) && ok;
     return ok;
 }
@@ -1598,7 +1625,7 @@ SettingsParts settings_row_parts(Fonts& f, const Role& role, const std::string& 
     std::vector<GlowText> vt;
     SettingsParts p;
     int clip_x = settings_value_text(f, role, settings_wide_line(f, role, lines), value, top, vt, true, h, edit, true,
-                                     (int)lines.size(), mixed, most, laid ? &laid->value : nullptr);
+                                     settings_title_form(lines), mixed, most, laid ? &laid->value : nullptr);
     p.band = Rect{0, top, kPortraitW, bottom};
     p.value = settings_value_box(f, vt, p.band, box);
     settings_glow_text(f, role, lines, top, clip_x, h, to64(tok::hubEdge), p.glow, p.glow_clip);
@@ -1619,7 +1646,7 @@ bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string&
     int clip_x = 0;
     bool ok = draw_settings_value(c, f, role, settings_wide_line(f, role, lines), value, top,
                                   edit ? accent(ui_scheme()) : kWhite, alpha256(edit ? kOne : va), clip_x, true, h, edit,
-                                  true, (int)lines.size(), mixed, most, laid ? &laid->value : nullptr);
+                                  true, settings_title_form(lines), mixed, most, laid ? &laid->value : nullptr);
     return draw_settings_title(c, f, role, lines, top, alpha256(ta), clip_x, h, glow, now) && ok;
 }
 
@@ -1627,7 +1654,7 @@ int settings_drawn_h(Fonts& f, const Role& role, size_t title_lines, size_t valu
 {
     TextStyle ts = role.style(), vs = sz().settingsValue.style();
     int title = f.ascent(ts.px) + f.descent(ts.px), value = f.ascent(vs.px) + f.descent(vs.px);
-    int drawn = title_lines > 1 ? title + px(sz().settingsTitlePitch) : title;
+    int drawn = title_lines > 1 ? title + px(sz().settingsTitlePitch) + (int)(title_lines - 2) * value : title;
     return value_lines > 1 ? std::max(drawn, (int)value_lines * value) : drawn;
 }
 

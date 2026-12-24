@@ -373,7 +373,7 @@ sub_list=(settings:500:focus:priority settings:500:focus:gain settings:500:focus
     settings:500:focus:quickplay settings:500:focus:artistphoto settings:500:focus:npwhenidle settings:500:focus:kanakeys settings:500:focus:samplerate:nooutput
     settings:500:focus:lockknob settings:500:focus:offkeys settings:500:focus:usbmode settings:500:focus:phoneapp
     settings:500:focus:scrobble settings:500:focus:format settings:500:focus:eareq:earlong
-    settings:500:focus:eareq:earsplit settings:500:focus:eareq:earthree)
+    settings:500:focus:eareq:earsplit settings:500:focus:eareq:earthree settings:500:focus:eq:eqone)
 shot_list+=("${sub_list[@]}")
 lock_list=(lock:500 lock:500:drag:120 lock:500:commit:250 lock:500:spring:250 lock:500:wrap lock:500:wrappast)
 shot_list+=("${lock_list[@]}")

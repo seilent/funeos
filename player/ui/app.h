@@ -6349,7 +6349,7 @@ private:
         int64_t born = 0;
         Rect live;
         int key = 0;
-        bool ok = false, due = false, drawn = false, last = false, np = false;
+        bool ok = false, due = false, drawn = false, last = false, np = false, moved = false;
     } pull_snap_;
     uint64_t warmed_key_ = 0, np_t8_key_ = 0;
     uint32_t np_leave_serial_ = 0;

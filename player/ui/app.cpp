@@ -49914,7 +49914,9 @@ void App::pull_snap_take(const char* owed)
     if (np) {
         log_info("funeos: pull snap used np seq %u v %u at %u\n", np_snap_seq_, np_snap_ver_, page_ver_);
         page_t_ = now_;
-        page_np_ = np_.page_key(now_);
+        page_np_ = s.moved ? NowPlaying::PageKey{} : np_.page_key(now_);
+        if (s.moved)
+            page_named_ = s.under;
         return;
     }
     log_info("funeos: pull snap used seq %u v %u to %u\n", s.seq, from, page_ver_);
@@ -49927,9 +49929,12 @@ void App::pull_snap_take(const char* owed)
 const char* App::pull_snap_open(const char* owed, bool always)
 {
     PullSnap& s = pull_snap_;
-    s.drawn = false;
-    if (phase_ == Phase::Np && !owed && !np_snap_current(false))
-        np_snap_now(false);
+    s.drawn = s.moved = false;
+    bool moves = owed == kTermPageMoving && backend_.gpu_on();
+    if (phase_ == Phase::Np && (!owed || moves) && np_snap_now(false)) {
+        s.moved = moves;
+        owed = nullptr;
+    }
     bool tried = owed == kTermPress || (always && (!owed || owed == kTermPageMoving));
     if (!tried || phase_ != Phase::Page || !s.ok || !s.fr || !s.next || !s.fsrc)
         return owed;
@@ -51383,6 +51388,8 @@ void App::over_put(int64_t& budget, const OverHooks& h)
                  (first && sheet_apart() && sheet_up_.ver != over_ver_);
     budget -= was - cap;
     if (over_moving_ && under_stands())
+        backend_.copy_ahead(kOvPage);
+    else if (over_ == Over::PullDown && page_late_)
         backend_.copy_ahead(kOvPage);
     else if (over_ == Over::Picker && !over_closing_ && backend_.copy_rows(kOvPick) > kCopyNear)
         backend_.copy_stale(kOvPick);

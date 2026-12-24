@@ -5965,6 +5965,7 @@ private:
         uint32_t landed = 0;
         bool sent_late = true, swapped = false, held = false, leave_held = false, whole = false, glyphs = false, reglyphed = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
         int64_t swapped_at = -1, shown = -1, t0 = 0, np_land_at = -1;
+        uint64_t np_fill_seq = UINT64_MAX;
         bool np_wait_said = false, np_land_said = false, cap_said = false, strips_said = false;
         std::string word, zoom, leave_word;
         TextStyle word_st, zoom_st, leave_word_st;

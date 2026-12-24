@@ -95,6 +95,7 @@ constexpr int kStyleClasses = board::kStyleTail ? 3 : 0;
 static_assert(!board::kStyleListed || board::kStyleTail, "a board that lists the style has its tail classes");
 constexpr int kClsCopy = kGpuClasses + kNpFlatClasses + kStyleClasses;
 constexpr int kCopyClasses = board::kGlOwnAhead > 0 ? 1 : 0;
+constexpr bool kOpenAfterPost = kCopyClasses > 0;
 constexpr int kGpuCopySide = 64;
 constexpr int kGpuClassesAll = kGpuClasses + kNpFlatClasses + kStyleClasses + kCopyClasses;
 
@@ -854,8 +855,6 @@ public:
     void hold_tick(int64_t bytes) { hold_tick_ = bytes; }
     int64_t twins_owed() const { return twins_owed_; }
     void set_paint_budget(int64_t bytes) { paint_tick_ = bytes; }
-    int64_t paint_budget() const { return paint_tick_; }
-    static constexpr int64_t open_more() { return std::max<int64_t>(0, board::kGlOpenUpTick - kGpuUpTick); }
     void joint(bool on) { joint_ = on; }
     void rest_paint(bool on) { rest_paint_ = on; }
     bool holding() const { return run_.in_hold; }

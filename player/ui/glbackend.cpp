@@ -3335,6 +3335,8 @@ void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t ve
         return;
     MasterRec& m = master_[(size_t)key];
     master_sync(key, r, version);
+    if (warm_late(budget, 0, 0))
+        return;
     int64_t chunk = (int64_t)shape(key).w * (gpu_half(key) ? kGpuHalfBand : kGpuPageBand) * (int64_t)sizeof(uint32_t);
     MasterSpan ms = master_span(src, layer, m.l);
     SlotDamage d = ms.damage();
@@ -3389,6 +3391,10 @@ void GlBackend::masters_ahead(const FrameSources& src, int64_t& budget)
         LayerRef r;
         if (!master_owes(key, src, false) || !src.layer(layer_of(key), r))
             continue;
+        if (warm_end_ >= 0) {
+            master_warm(src, layer_of(key), r.gen, budget);
+            continue;
+        }
         master_sync(key, r, r.gen);
         if (gpu_half(key)) {
             upload_half(key, r, m, budget);
@@ -5389,8 +5395,11 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                     for (int i = 0, n = h.due(due, (int)std::size(due)); i < n; i++)
                         if (int64_t b = room(); b > 0)
                             warm_up(b, b, true, until, due[i]);
-                    if (int64_t b = room(); b > 0)
+                    if (int64_t b = room(); b > 0) {
+                        warm_end_ = until;
                         h.fill(b);
+                        warm_end_ = -1;
+                    }
                 }
                 if (int64_t b = room(); b > 0 && warm_owed())
                     warm_up(b, b, true, until);

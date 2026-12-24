@@ -359,7 +359,6 @@ constexpr int kGpuEdgeHolds = kGpuHolds;
 constexpr int64_t kGlOpenSpanNs = 0;
 constexpr int64_t kGlOpenRowNs = 0;
 constexpr int64_t kGlOpenCopyNs = 0;
-constexpr int64_t kGlOpenUpTick = 0;
 constexpr long kGpuPoolKb = 391168;
 constexpr GlLoss kGlLoss = GlLoss::End;
 constexpr GlRoute kGlRoutes[] = {GlRoute::Held, GlRoute::End, GlRoute::Held, GlRoute::Held,

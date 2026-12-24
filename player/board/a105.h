@@ -374,7 +374,6 @@ constexpr int kGpuEdgeHolds = 2;
 constexpr int64_t kGlOpenSpanNs = 13400000;
 constexpr int64_t kGlOpenRowNs = 15000;
 constexpr int64_t kGlOpenCopyNs = 1300000;
-constexpr int64_t kGlOpenUpTick = 1386240;
 constexpr long kGpuPoolKb = 262144;
 constexpr GlLoss kGlLoss = GlLoss::Cpu;
 constexpr GlRoute kGlRoutes[] = {GlRoute::CpuSession, GlRoute::CpuSession, GlRoute::CpuRun, GlRoute::CpuRun,

@@ -365,7 +365,6 @@ trait kGpuEdgeHolds 3
 trait kGlOpenSpanNs 0
 trait kGlOpenRowNs 0
 trait kGlOpenCopyNs 0
-trait kGlOpenUpTick 0
 trait kGpuPoolKb 391168
 trait kGlRoutes {Held,End,Held,Held,Held,End,CpuFrame,LastWhole}
 trait kGlLoss End

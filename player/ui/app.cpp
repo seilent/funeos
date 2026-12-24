@@ -38381,11 +38381,12 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         if (n.band && n.painted && n.rows < std::min(n.t.h, n.avail))
             a.backend_.upload(gl::Np, n, budget);
         a.np_band_put(n, budget, slack);
-        int64_t more = a.backend_.open_more();
+        if (kOpenAfterPost && !a.backend_.cpu_run())
+            return;
         int64_t rest = std::min<int64_t>({slack - (int64_t)(a.backend_.stats().upload - sent),
-                                          a.gpu_rest_tick_ - a.backend_.ahead_used(), budget + more});
+                                          a.gpu_rest_tick_ - a.backend_.ahead_used(), budget});
         if (rest > 0 && !a.np_pend_ && a.np_.by_ops())
-            a.np_fill(rest, more > 0 ? a.backend_.paint_budget() + more : -1);
+            a.np_fill(rest, -1);
         return;
     }
     if (a.move_.kind() == MoveKind::T8) {
@@ -38445,12 +38446,21 @@ int App::MoveHooks::due(uint16_t* ids, int cap) const
 
 bool App::MoveHooks::fills() const
 {
+    if (kOpenAfterPost && a.move_.kind() == MoveKind::T7)
+        return !a.np_pend_ && a.np_.by_ops();
     return !np_move(a.move_.kind()) && !a.mv_.to_home && !a.move_.reversed() && a.arrive_later();
 }
 
 void App::MoveHooks::fill(int64_t& budget)
 {
     int64_t was = budget;
+    if (a.move_.kind() == MoveKind::T7) {
+        uint64_t sent = a.backend_.stats().upload;
+        a.np_fill(budget, was);
+        if (a.backend_.stats().upload > sent)
+            a.mv_.np_fill_seq = a.frame_seq_;
+        return;
+    }
     a.arrive_send(budget);
     a.mv_.sent_late = budget < was;
 }
@@ -39144,7 +39154,8 @@ bool App::np_exit_held(bool pend, int64_t& asked, int64_t now, const char* what)
 
 bool App::np_land_held(int64_t at)
 {
-    if (mv_.np_land_said || (np_pose_ ? !np_ops_gate() || !np_ops_owed() : np_rest_ready()))
+    bool ready = np_pose_ ? !np_ops_gate() || !np_ops_owed() : np_rest_ready() && mv_.np_fill_seq != frame_seq_;
+    if (mv_.np_land_said || ready)
         return false;
     int64_t& asked = mv_.np_land_at;
     if (asked < 0)

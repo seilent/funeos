@@ -1328,7 +1328,7 @@ uint64_t App::menu_sig(int64_t now, bool glows)
                 mix((unsigned char)*c);
             mix(0x100);
         }
-    for (uint64_t v : {(uint64_t)pan_form_.menu, (uint64_t)(int64_t)pan_form_.sw})
+    for (uint64_t v : {(uint64_t)pan_form_.menu, (uint64_t)(int64_t)pan_form_.sw, (uint64_t)scheme_gen()})
         mix(v);
     return h ? h : 1;
 }
@@ -2691,6 +2691,8 @@ void App::pan_drop()
     pan_.set(qp_front_ ? kOne : 0);
     front_dirty_ = full_ = true;
     peek_drawn_ = -1;
+    if (qp_front_ && !pan_built_)
+        menu_sig_ = 0;
     if (qp_front_)
         menu_stale_ = staled("pan_drop");
     else

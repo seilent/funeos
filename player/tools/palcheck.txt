@@ -27,7 +27,7 @@ ui/app.cpp|np_source(now, false, tok::color_black);|2
 ui/app.cpp|f.reset(tok::color_black, label, phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);|1
 ui/app.cpp|r.key = tok::color_black;|1
 ui/app.cpp|buf_ground(b) = tok::color_black;|1
-ui/app.cpp|o->rgb = kWhite;|18
+ui/app.cpp|o->rgb = kWhite;|19
 ui/app.cpp|o->rgb = press_cover(id) && !q.arc ? kWhite : 0;|1
 ui/app.cpp|o->rgb = press_cover(id) ? kWhite : 0;|1
 ui/app.cpp|o->rgb = s.kind == 1 ? kWhite : bg;|1

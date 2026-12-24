@@ -27,7 +27,7 @@ public:
     void set_stages(bool on) { stages_ = on; }
     int stage() const { return output_ >= kEqOutputs; }
     void sync(int64_t now);
-    bool enter_build(int64_t now, bool held = false);
+    bool enter_build(int64_t now, bool held = false, bool land = false);
     void close(int64_t now);
     void land() { stage_at_ = -1; }
     void reset(int64_t now);
@@ -73,6 +73,36 @@ public:
     void ready_rows() { enter_ready_ = enter_held_; }
     void run_rows(int64_t now);
     void settle_rows(int64_t now);
+    enum class Pose : uint8_t { Live, Start, End };
+    struct RowShot {
+        enum class From : uint8_t { Old, New, Own } from = From::Old;
+        int row = -1, y0 = 0, y = 0, h = 0, dx = 0, split = 0, ta = 0, va = 0;
+        bool bright = false;
+    };
+    void set_pose(Pose p) { pose_ = p; }
+    bool changing() const { return enter_at_ >= 0; }
+    bool rows_held() const { return enter_held_; }
+    uint32_t change_seq() const { return change_seq_; }
+    int start_view() const { return start_view_; }
+    void serve_rows(bool on) { served_ = on; }
+    void start_rows(int64_t now);
+    void late_rows(int64_t ms);
+    void rows_seen() { dirty_ = false; }
+    void rows_drop();
+    bool rows_fit() const { return old_.size() == rows_.v.size(); }
+    uint64_t rows_sig() const;
+    bool glow_live(int64_t now) const { return glow_.live(now) || back_glow_.live(now); }
+    bool row_glows(int row, int64_t now, int& dy) const;
+    bool rows_over(int64_t now) const
+    {
+        return enter_at_ >= 0 && !enter_held_ && change_ms(now) >= end_ && !(landed_ && list_.focus_moving(now));
+    }
+    void end_rows() { end_change(); }
+    RowShot::From row_from(int row, Rect area, int64_t now, bool& bright) const;
+    void row_shots(std::vector<RowShot>& out, Rect area, int64_t now) const;
+    void row_olds(std::vector<Rect>& out, Rect area, int64_t now) const;
+    void row_news(std::vector<Rect>& out, Rect area, int64_t now) const;
+    void start_bright(std::vector<Rect>& out) const;
     bool touch_held() const { return touch_down_ && !touch_list_; }
     bool settled() const { return !list_.moving() && !list_.pressed() && !touch_down_; }
     bool still(int64_t now) const
@@ -190,12 +220,21 @@ private:
         fx mix = 0, title = 0;
         Look look;
         Step step;
+        uint64_t stamp = 0;
+        bool rest = false;
+        bool lit() const { return mix > 0 || title > 0; }
     };
     struct Was {
         std::vector<uint64_t> keys;
         uint64_t focus = 0;
         std::vector<Drawn> rows;
         Thumb thumb;
+        int view = 0;
+    };
+    struct Old {
+        bool had = false, rest = false, lit = false;
+        uint64_t stamp = 0;
+        bool bright() const { return rest || lit; }
     };
 
     void begin_edit();
@@ -211,6 +250,9 @@ private:
     fx mix_of(int row, int64_t now) const;
     int drawn_row(fx y, int64_t now) const;
     void end_change();
+    void land_change(int64_t now);
+    int old_y(int row) const;
+    bool draw_start(Canvas& c, int64_t now) const;
     bool draw_row(Canvas& c, int i, int top, int64_t now, bool focused);
     struct Geo {
         static constexpr int kLines = (int)(tok::textLines >> kFxBits);
@@ -244,6 +286,11 @@ private:
     std::vector<Drawn> leave_;
     std::vector<Fade> fade_;
     std::vector<int> move_;
+    std::vector<Old> old_;
+    int start_dv_ = 0, start_view_ = 0;
+    uint32_t change_seq_ = 0;
+    Pose pose_ = Pose::Live;
+    bool served_ = false, landed_ = false;
     Thumb was_thumb_;
     bool editing_ = false;
     uint64_t edit_key_ = 0;

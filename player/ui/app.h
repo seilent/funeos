@@ -6746,6 +6746,42 @@ private:
     void page_bound();
     void list_steer(Frame& f, uint16_t id, const ListGeom& g, int y0, int y1) const;
     void list_give(Frame& f, uint16_t id);
+    enum class RowRun : uint8_t { None, Wait, Run };
+    struct RowChange {
+        EqPane* q = nullptr;
+        RowRun at = RowRun::None;
+        bool held = false, taken = false, all = false, page = false, late = false;
+        uint32_t seq = 0, gen = 0, need = 0, full = 0;
+        uint64_t sig = 0;
+        int64_t last = 0, since = 0;
+        RestLook look;
+        Rect news[DamageLog::kParts];
+        int newn = 0, owns = 0;
+        struct Own {
+            int row = -1, part = -1;
+        } own[kListSteps];
+    };
+    RowChange row_change_;
+    uint32_t row_skip_ = 0;
+    const EqPane* row_skip_of_ = nullptr;
+    std::vector<EqPane::RowShot> row_shots_;
+    std::vector<Rect> row_rects_;
+    bool rows_shown(const EqPane* q);
+    EqPane* rows_kept();
+    bool rows_run() const { return row_change_.at != RowRun::None; }
+    void rows_tick(int64_t now);
+    void rows_start(EqPane& q, bool held, int64_t now);
+    void rows_stop(bool skip);
+    void rows_new_list();
+    void rows_look(EqPane& q);
+    void rows_paint(EqPane& q, const ListGeom& g, int64_t now);
+    bool rows_own(EqPane& q, const ListGeom& g, int64_t now);
+    bool rows_whole(EqPane& q, const ListGeom& g, uint32_t v, int64_t now);
+    uint16_t list_drag_ids_[kListSteps + 2] = {};
+    int list_drag_n_ = 0;
+    void rows_tail(PageId id, EqPane& q, int64_t now);
+    void rows_ops(Frame& f, EqPane& q, const ListGeom& g, uint32_t qv, int64_t now);
+    bool rows_frame(int64_t now, Presenter& p, Rect& d);
     bool gpu_land_skip(Presenter& p);
     int64_t piv_lead_at_ = -1, piv_lead_from_ = -1;
     uint32_t piv_lead_run_ = 0;

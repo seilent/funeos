@@ -29443,7 +29443,7 @@ void App::list_table_seen()
         return;
     list_table_of_ = v;
     list_table_ver_ = ver;
-    if (!same)
+    if (!same || rows_kept())
         return;
     list_log_.clear();
     list_owe_ = false;
@@ -47443,6 +47443,8 @@ Rect App::draw_page(int64_t now, Presenter& p)
 {
     if (gpu_land_skip(p))
         return {};
+    if (Rect cd; rows_frame(now, p, cd))
+        return cd;
     if (Rect rd; rest_frame(now, p, rd))
         return rd;
     if (Rect sd; list_frame(now, p, sd))
@@ -54623,6 +54625,12 @@ void App::page_bound()
     ListGeom g;
     uint32_t v = 0;
     int view = 0;
+    if (rows_run() && !row_change_.held) {
+        off();
+        page_bound_ = &row_change_.q->list().scroll();
+        page_bound_->bound(page_bound_->pos(), page_bound_->pos());
+        return;
+    }
     if (rest_rows_.who != RestRows::SheetDrag)
         return off();
     if (phase_ != Phase::Page || stack_.empty() || !rest_owns(top()) || !list_geom(top(), g)) {
@@ -54656,6 +54664,456 @@ void App::page_bound()
     pos64 past = std_u(tok::motion_overscrollCap);
     s.bound(lo <= -past ? INT64_MIN : std::max(lo, std::min<pos64>(at, 0)),
             hi >= s.limit() + past ? INT64_MAX : std::min(hi, std::max(at, s.limit())));
+}
+
+namespace {
+
+constexpr uint16_t kOpRows = 60, kOpListSteer = 120, kOpListRect = 121, kOpListTail = 122;
+constexpr int kRowsSeen = (tok::canvasH - tok::page_contentTop) / tok::settingsPitch + 2;
+static_assert(!Backend::rest_warm() || 2 * kRowsSeen + 3 <= kListStepOps,
+              "a row change draws the rows of two views and splits three that fade");
+
+int rows_merge(const std::vector<Rect>& in, Rect* out, int cap)
+{
+    int n = 0;
+    for (const Rect& r : in) {
+        if (n < cap)
+            out[n++] = r;
+        else
+            out[n - 1] = out[n - 1].unite(r);
+    }
+    return n;
+}
+
+}
+
+bool App::rows_shown(const EqPane* q)
+{
+    return q && !off_ && phase_ == Phase::Page && !move_.live() && rest_bound() && q == eq_pane() &&
+           rest_list(rest_id_) == &q->list();
+}
+
+EqPane* App::rows_kept()
+{
+    if (!backend_.gpu_on())
+        return nullptr;
+    EqPane* q = eq_pane();
+    if (!rows_shown(q) || !q->changing() || !q->rows_fit() || (q == row_skip_of_ && q->change_seq() == row_skip_))
+        return nullptr;
+    return q;
+}
+
+void App::rows_new_list()
+{
+    list_log_.clear();
+    list_owe_ = false;
+    list_owed_n_ = 0;
+    list_ver_++;
+}
+
+void App::rows_look(EqPane& q)
+{
+    ListView& l = q.list();
+    rest_look_ = {l.focus_row(), l.focus_row(), l.focus_col()};
+    rest_look_.ring = rest_ring(rest_id_);
+    l.set_rest_row(rest_look_.rest);
+}
+
+void App::rows_stop(bool skip)
+{
+    RowChange r = std::exchange(row_change_, RowChange{});
+    if (!r.q)
+        return;
+    if (skip) {
+        row_skip_of_ = r.q;
+        row_skip_ = r.q->change_seq();
+        if (log_info_on())
+            log_info("funeos: rows run %u: not served\n", row_skip_);
+    }
+    r.q->rows_drop();
+    if (rest_rows_.who == RestRows::RowChange)
+        rest_rows_ = {};
+    rows_new_list();
+    for (int k = kStepPart; k < kPartsAll; k++)
+        press_part_[k].row = -1;
+    press_warm(nullptr, 0);
+}
+
+void App::rows_start(EqPane& q, bool held, int64_t now)
+{
+    RowChange& r = row_change_;
+    bool chain = r.at == RowRun::Wait && r.held;
+    bool fresh = (rows_run() && !chain) || list_run_ || list_wait_ || list_look_due_;
+    list_run_ = list_wait_ = list_look_due_ = list_look_owe_ = false;
+    q.start_bright(row_rects_);
+    if (fresh) {
+        rows_new_list();
+    } else if (!row_rects_.empty()) {
+        Rect at[DamageLog::kParts];
+        int n = rows_merge(row_rects_, at, DamageLog::kParts);
+        list_log_.add(list_ver_, list_ver_ + 1, at, n);
+        list_ver_++;
+    }
+    r = RowChange{};
+    r.q = &q;
+    r.at = RowRun::Wait;
+    r.held = held;
+    r.seq = q.change_seq();
+    r.gen = rest_gen_;
+    r.last = r.since = now;
+    r.look = rest_look_;
+}
+
+void App::rows_paint(EqPane& q, const ListGeom& g, int64_t now)
+{
+    RowChange& r = row_change_;
+    if (r.taken && rest_rows_.who != RestRows::RowChange)
+        r.taken = r.all = false;
+    uint32_t v = 0;
+    int view = 0;
+    if (r.taken && (r.all || rest_rows_up(RestRows::RowChange, v, view) == RestRowsUp::None || v < r.need))
+        return;
+    if (!r.taken && rest_rows_.who == RestRows::SheetDrag) {
+        if (r.held)
+            return;
+        rest_rows_drop(RestRows::SheetDrag);
+    }
+    if (!r.taken) {
+        q.row_news(row_rects_, g.r, now);
+        r.newn = rows_merge(row_rects_, r.news, DamageLog::kParts);
+    }
+    if (r.taken || row_rects_.empty()) {
+        std::vector<Rect> rest;
+        int y = g.r.y0;
+        for (int i = 0; i < r.newn; i++) {
+            const Rect& n = r.news[i];
+            if (n.y0 > y)
+                rest.push_back(Rect{g.r.x0, y, g.r.x1, n.y0});
+            y = std::max(y, n.y1);
+        }
+        if (y < g.r.y1)
+            rest.push_back(Rect{g.r.x0, y, g.r.x1, g.r.y1});
+        row_rects_.swap(rest);
+        r.all = true;
+    }
+    if (!r.taken)
+        rest_rows_drop(RestRows::RowChange);
+    uint32_t from = rest_ver_;
+    if (!row_rects_.empty() && !rest_rows_take(RestRows::RowChange, row_rects_.data(), (int)row_rects_.size())) {
+        r.taken = r.all = false;
+        rest_bump(kScreen, {}, false);
+        return;
+    }
+    if (!r.taken) {
+        r.need = r.all ? 0 : rest_ver_;
+        if (rest_prev_ == from)
+            rest_prev_look_ = r.look;
+        r.taken = true;
+    }
+    if (r.all)
+        r.full = rest_ver_;
+}
+
+bool App::rows_own(EqPane& q, const ListGeom& g, int64_t now)
+{
+    RowChange& r = row_change_;
+    bool used[kPartsAll] = {};
+    uint16_t ids[kListSteps];
+    r.owns = 0;
+    uint64_t base = stamp_mix({(uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
+                               (uint64_t)accent_off(), (uint64_t)rest_gen_, q.shape(), (uint64_t)kOpRows});
+    for (int i = 0; i < q.row_count(); i++) {
+        bool bright = false;
+        if (q.row_from(i, g.r, now, bright) != EqPane::RowShot::From::Own)
+            continue;
+        int dy = 0;
+        q.row_glows(i, now, dy);
+        Rect band{0, q.row_px(i), kPortraitW, q.row_px(i + 1)};
+        if (band.unite(Rect{0, band.y0 + dy, kPortraitW, band.y1 + dy}).intersect(g.r).empty())
+            continue;
+        uint64_t key = stamp_mix({base, (uint64_t)i, (uint64_t)(int64_t)(band.y1 - band.y0),
+                                  (uint64_t)(int64_t)(band.y0 - g.view), q.lift_stamp(i), (uint64_t)bright});
+        int k = list_layer(i, band, {}, g.view, RestLook{bright ? i : -1, -1, 0}, -1, 0, key, base, used, -1);
+        if (k < 0)
+            return false;
+        r.own[r.owns] = {i, k};
+        ids[r.owns++] = press_id(k);
+    }
+    for (int k = kStepPart; k < kPartsAll; k++)
+        if (!used[k])
+            press_part_[k].row = -1;
+    press_warm(ids, r.owns);
+    return true;
+}
+
+bool App::rows_whole(EqPane& q, const ListGeom& g, uint32_t v, int64_t now)
+{
+    const RowChange& r = row_change_;
+    for (int i = 0; i < r.owns; i++)
+        if (!backend_.layer_whole(press_id(r.own[i].part), press_part_[r.own[i].part].ver))
+            return false;
+    if (!r.all || v < r.full) {
+        q.row_news(row_rects_, g.r, now);
+        for (const Rect& n : row_rects_)
+            if (std::none_of(r.news, r.news + r.newn, [&](const Rect& w) { return n.y0 >= w.y0 && n.y1 <= w.y1; }))
+                return false;
+    }
+    q.row_olds(row_rects_, g.r, now);
+    return std::all_of(row_rects_.begin(), row_rects_.end(),
+                       [&](const Rect& o) { return backend_.layer_whole(kPageList, list_ver_, o); });
+}
+
+void App::rows_tick(int64_t now)
+{
+    EqPane* q = rows_kept();
+    RowChange& r = row_change_;
+    PageId id = top();
+    bool turn = pdrag_;
+    if (r.q)
+        with_pivot_page(id, [&](auto& pg) { turn = turn || pg.pivot_motion().active(now); });
+    if (r.q && (turn || q != r.q || r.gen != rest_gen_)) {
+        EqPane* was = r.q;
+        bool over = !was->rows_held() && (backend_.gpu_on() || off_) && (turn || !rows_shown(was));
+        rows_stop(false);
+        if (over)
+            was->end_rows();
+        q = rows_kept();
+    }
+    if (!q)
+        return;
+    ListGeom g;
+    bool held = q->rows_held(), gate = page_gate();
+    if ((!held && !gate) || (!rows_run() && q->list().moving())) {
+        r.q = q;
+        rows_stop(true);
+        return;
+    }
+    if (!rows_run() || r.seq != q->change_seq())
+        rows_start(*q, held, now);
+    r.held = held;
+    q->serve_rows(!held);
+    if (gate && rest_change(id, now)) {
+        q->rows_seen();
+        if (rest_change(id, now)) {
+            DrawMark was, m;
+            page_mark(id, was, false);
+            rest_take(id, now);
+            page_mark(id, m, false);
+            m.thumb = was.thumb;
+            m.fade = was.fade;
+            m.at = was.at;
+            m.off = was.off;
+            page_mark(id, m, true);
+            r.page = true;
+        }
+    }
+    if (uint64_t sig = q->rows_sig(); sig != r.sig) {
+        r.sig = sig;
+        r.late = true;
+        r.taken = r.all = false;
+        r.need = r.full = 0;
+        rows_look(*q);
+    }
+    if (!list_geom(id, g)) {
+        rows_stop(true);
+        return;
+    }
+    rows_paint(*q, g, now);
+    if (!rows_own(*q, g, now)) {
+        rows_stop(true);
+        return;
+    }
+    rest_wait_ = gate && r.late;
+}
+
+void App::rows_tail(PageId id, EqPane& q, int64_t now)
+{
+    bool page = row_change_.page;
+    if (log_info_on())
+        log_info("funeos: rows run %u end at %lld ms\n", row_change_.seq, (long long)now);
+    row_change_ = RowChange{};
+    q.end_rows();
+    q.serve_rows(false);
+    rows_new_list();
+    for (int k = kStepPart; k < kPartsAll; k++)
+        press_part_[k].row = -1;
+    press_warm(nullptr, 0);
+    DrawMark m;
+    page_mark(id, m, false);
+    m.off = list_offset(id);
+    page_mark(id, m, true);
+    with_row_page(id, [&](auto& v) { v.rows_rest(now); });
+    ListGeom g;
+    if (!list_geom(id, g))
+        return;
+    rest_rows_.who = RestRows::SheetDrag;
+    rest_rows_.list = list_ver_;
+    rest_rows_.view = g.view;
+    if (page) {
+        rest_bump(Rect{0, 0, kPortraitW, g.r.y0}, {}, false);
+        rest_bump(Rect{0, g.r.y1, kPortraitW, kPortraitH}, {}, false);
+    }
+}
+
+void App::rows_ops(Frame& f, EqPane& q, const ListGeom& g, uint32_t qv, int64_t now)
+{
+    using From = EqPane::RowShot::From;
+    const RowChange& r = row_change_;
+    list_steer(f, kOpListSteer, g, g.r.y0 - g.view, g.r.y1 - g.view);
+    uint16_t oid = kOpRows;
+    for (const EqPane::RowShot& s : row_shots_) {
+        uint16_t layer = kPageList;
+        uint32_t ver = list_ver_;
+        if (s.from == From::New) {
+            layer = kRestPage;
+            ver = qv;
+        } else if (s.from == From::Own) {
+            const RowChange::Own* o =
+                std::find_if(r.own, r.own + r.owns, [&](const RowChange::Own& w) { return w.row == s.row; });
+            if (o == r.own + r.owns)
+                continue;
+            layer = press_id(o->part);
+            ver = press_part_[o->part].ver;
+        }
+        bool split = s.ta != s.va && s.split < kPortraitW;
+        Rect cut[] = {{0, s.y0, split ? s.split : kPortraitW, s.y0 + s.h}, {s.split, s.y0, kPortraitW, s.y0 + s.h}};
+        int a[] = {s.ta, s.va};
+        for (int i = 0; i < (split ? 2 : 1); i++)
+            if (Op* o = a[i] > 0 && oid < kOpRows + kListStepOps ? f.add(OpKind::Quad, oid++) : nullptr) {
+                o->layer = layer;
+                o->version = ver;
+                o->src = s.from == From::New ? cut[i].intersect(g.r) : cut[i];
+                o->xf = Xform::at(fx_int(s.dx), fx_int(s.y - s.y0));
+                o->clip = g.r;
+                o->a = a[i];
+            }
+    }
+    if (!q.glow_live(now) || !press_parts(top(), now, qv))
+        return;
+    for (int k = 0; k < kPressStepPart; k++) {
+        const PressPart& p = press_part_[k];
+        uint32_t ver = press_shown_ver(k);
+        int dy = 0;
+        if (p.row < 0 || p.rows || !p.layer || !ver || p.a <= 0 || !q.row_glows(p.row, now, dy))
+            continue;
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(20 + k))) {
+            o->layer = press_id(k);
+            o->version = ver;
+            o->src = p.r;
+            o->xf = Xform::at(0, fx_int(dy));
+            o->clip = g.r;
+            o->a = p.a;
+            o->rgb = kWhite;
+        }
+    }
+}
+
+bool App::rows_frame(int64_t now, Presenter& p, Rect& d)
+{
+    rows_tick(now);
+    RowChange& r = row_change_;
+    PageId id = stack_.empty() ? PageId::Np : top();
+    ListGeom g;
+    if (!rows_run() || !page_gate() || !list_geom(id, g))
+        return false;
+    EqPane& q = *r.q;
+    uint32_t v = 0;
+    int view = 0;
+    if (rest_rows_up(RestRows::RowChange, v, view) == RestRowsUp::None)
+        v = 0;
+    if (r.all && v >= r.full && q.rows_over(now)) {
+        rows_tail(id, q, now);
+        return false;
+    }
+    d = {};
+    bool owned = rest_prev_ && rest_shown_ <= rest_prev_ && rest_logged(rest_prev_, rest_ver_);
+    if (!v && !r.need && owned && backend_.layer_whole(kRestPage, rest_prev_))
+        v = rest_prev_;
+    if (!r.taken || !v || v < r.need || !rows_whole(q, g, v, now)) {
+        if (r.at == RowRun::Run)
+            q.late_rows(now - r.last);
+        else
+            q.start_rows(now);
+        r.last = now;
+        r.late = rest_wait_ = true;
+        return true;
+    }
+    bool first = r.at == RowRun::Wait && !r.held;
+    if (first)
+        q.start_rows(now);
+    r.last = now;
+    r.late = rest_wait_ = false;
+    q.row_shots(row_shots_, g.r, now);
+    DrawMark m;
+    page_mark(id, m, false);
+    bool full = page_full_, toast = rest_toast(now), press = press_stale();
+    page_owe_.clear();
+    list_steps_.clear();
+    Frame& f = backend_.next();
+    Thumb t;
+    {
+        Scope scope(page_fit(id), "rest_ops");
+        t = rest_ops(f, id, now, v, &g, false);
+    }
+    uint32_t nv = nav_band_ver(f);
+    if (full)
+        f.flags |= kFrameFull;
+    DamageList& l = f.parts;
+    Rect owed[DamageList::kMax];
+    int n = rest_shown_ == v ? 0 : rest_log_.bands(rest_shown_, v, owed, DamageList::kMax);
+    if (rest_due_ || full || n < 0)
+        l.add(kScreen);
+    for (int i = 0; i < n; i++)
+        l.add(owed[i]);
+    l.add(g.r);
+    if (t != m.thumb)
+        l.add(thumb_column(t, m.thumb));
+    if (toast)
+        l.add((toast_.visible(now) ? toast_.rect() : Rect{}).unite(toast_drawn_ ? toast_drawn_rect_ : Rect{}));
+    if (press) {
+        if (press_drawn_c_)
+            l.add(press_drawn_c_->press_rect(press_drawn_));
+        if (press_chrome_)
+            l.add(press_chrome_->press_rect(press_chrome_->pressed()));
+    }
+    nav_damage(f, nv);
+    FrameHooks hooks;
+    fd::Shown s = show(f, rest_src_, p, now, hooks);
+    rest_due_ = s != fd::Shown::Cpu && backend_.due();
+    if (s == fd::Shown::Cpu) {
+        rows_stop(true);
+        page_full_ = true;
+        d = f.damage;
+        return true;
+    }
+    if (s != fd::Shown::Gpu)
+        return true;
+    if (first) {
+        r.at = RowRun::Run;
+        if (log_info_on())
+            log_info("funeos: rows run %u start at %lld ms: waited %lld ms, own %d\n", r.seq, (long long)now,
+                     (long long)(now - r.since), r.owns);
+    }
+    if (press)
+        press_chrome_drew();
+    if (full)
+        page_full_ = false;
+    rest_say_shown(v, now, "rows", false);
+    rest_shown_ = v;
+    list_shown_ = list_ver_;
+    list_step_stamp_ = 0;
+    list_step_rect_ = {};
+    toast_tailed_ = true;
+    if (toast_on_)
+        toast_drawn_rect_ = toast_.rect();
+    post_owe(l, nv, now);
+    leave_.shown_at = now;
+    page_mark(id, m, false);
+    m.thumb = t;
+    m.at = now;
+    m.off = list_offset(id);
+    page_mark(id, m, true);
+    return true;
 }
 
 void App::list_steer(Frame& f, uint16_t id, const ListGeom& g, int y0, int y1) const
@@ -54745,6 +55203,8 @@ void App::list_bump(const Rect* parts, int n, bool exact)
 
 void App::list_log_at(const Rect* at, int n, bool exact)
 {
+    if (rows_run())
+        return;
     if (list_run_) {
         if (!exact)
             list_owe_ = true;
@@ -55017,6 +55477,7 @@ void App::page_rest(int64_t now)
     if (page && (id != rest_id_ || stack_.size() != rest_depth_ || page_key(id) != rest_key_))
         rest_bind(id, stack_.size(), page_key(id));
     list_table_seen();
+    rows_tick(now);
     if (list_wait_ && (!page || backend_.layer_whole(kRestPage, rest_ver_)))
         list_wait_ = false;
     if (list_look_due_ && !list_wait_ && !list_run_) {
@@ -55030,7 +55491,7 @@ void App::page_rest(int64_t now)
     }
     bool lifts = page && ((over_ == Over::Sheet && (lift_ || lift_open_) && over_moving_ && !over_closing_) ||
                           (over_ == Over::Jump && jump_held_));
-    if (page && !list_run_) {
+    if (page && !list_run_ && !rows_kept()) {
         auto move = [&](auto* v) {
             using V = std::remove_pointer_t<decltype(v)>;
             bool hold = v->focus_moving(now);
@@ -55079,7 +55540,8 @@ void App::page_rest(int64_t now)
     bool screen = rest_screen();
     if (!page || !screen || saver_.shown() || over_ != Over::None || move_.live() || kbd_.active()) {
         rest_wait_ = false;
-        press_warm(nullptr, 0);
+        if (!row_change_.held || !row_change_.owns)
+            press_warm(nullptr, 0);
     }
     ListView* lv = page ? rest_list(id) : nullptr;
     EqPane* eq = eq_pane();
@@ -55127,11 +55589,20 @@ void App::page_rest(int64_t now)
     if (early || piv_early_on_)
         backend_.ahead_open(ids, 2, early, false);
     piv_early_on_ = early;
-    bool drag = page && screen && finger_ && over_ == Over::None && !move_.live() && !kbd_.active() &&
+    bool drag = page && screen && (finger_ || rows_run()) && over_ == Over::None && !move_.live() && !kbd_.active() &&
                 !saver_.shown() && !moving;
-    if (drag != list_drag_on_) {
+    uint16_t dids[kListSteps + 2] = {};
+    int dn = 0;
+    for (int i = 0; drag && i < row_change_.owns; i++)
+        dids[dn++] = press_id(row_change_.own[i].part);
+    for (uint16_t l : ids)
+        if (drag)
+            dids[dn++] = l;
+    if (drag != list_drag_on_ || dn != list_drag_n_ || !std::equal(dids, dids + dn, list_drag_ids_)) {
         list_drag_on_ = drag;
-        backend_.warm_layers(WarmBy::PageDrag, fd::Warm::Press, &rest_src_, ids, drag ? 2 : 0);
+        list_drag_n_ = dn;
+        std::copy(dids, dids + dn, list_drag_ids_);
+        backend_.warm_layers(WarmBy::PageDrag, fd::Warm::Press, &rest_src_, dids, dn);
     }
     if (!page || backend_.layer_whole(kRestPage, rest_ver_))
         rest_switch_ = false;
@@ -55365,6 +55836,9 @@ Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
         if (prev && (!p.rest_prev_ || v != p.rest_prev_ || !p.rest_logged(v, e.version)))
             return Painted::Gone;
         p.rest_rows_moved(Rect{c.clip().x0, c.clip().y0 - oy, c.clip().x1, c.clip().y1 - oy});
+        EqPane* rows = p.rows_kept();
+        if (rows)
+            rows->set_pose(EqPane::Pose::End);
         PageId pg = p.rest_id_;
         ListView* hv = pg == PageId::Settings ? nullptr : p.list_view(pg);
         int hid = pg == PageId::Settings ? p.settings_.hide_row : hv ? hv->hide_title : -1;
@@ -55373,6 +55847,8 @@ Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
         const RestLook& look = prev ? p.rest_prev_look_ : p.rest_look_;
         Canvas o = oy ? origin_canvas(c, 0, oy) : c;
         Painted r = p.rest_render(o, pg, look, -1, false, -1, false, p.rest_at_);
+        if (rows)
+            rows->set_pose(EqPane::Pose::Live);
         p.hide_row_word(pg, hid);
         if (p.move_.live())
             p.albcol_hide(pg);
@@ -55583,7 +56059,7 @@ bool App::page_gate() const
             (press_from_ == PressFrom::Edge && prep_page_ == top()));
 }
 
-bool App::rest_draws(int64_t now) { return page_gate() && !list_wait_ && !rest_moving(top(), now); }
+bool App::rest_draws(int64_t now) { return !rows_run() && page_gate() && !list_wait_ && !rest_moving(top(), now); }
 
 bool App::rest_stale() const
 {
@@ -55606,12 +56082,6 @@ Thumb App::rest_frame_ops(Frame& f, PageId id, int64_t now, uint32_t qv)
     bool list = list_geom(id, g);
     Scope scope(page_fit(id), "rest_ops");
     return rest_ops(f, id, now, qv, list ? &g : nullptr, true, false);
-}
-
-namespace {
-
-constexpr uint16_t kOpListSteer = 120, kOpListRect = 121, kOpListTail = 122;
-
 }
 
 Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list, bool still, bool steps)
@@ -55645,7 +56115,8 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
                     o->src = parts[i];
                     o->a = 256;
                 }
-        ListFrom from = list_from(*list, qv);
+        bool rowed = steps && rows_run();
+        ListFrom from = rowed ? ListFrom{} : list_from(*list, qv);
         int y0 = l.y0 - list->view, y1 = l.y1 - list->view;
         bool rect = from.by == ListBy::Rect;
         auto rows = [&](uint16_t oid, int a, int b) {
@@ -55657,7 +56128,9 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
                 o->a = 256;
             }
         };
-        if (rect) {
+        if (rowed) {
+            rows_ops(f, *row_change_.q, *list, qv, now);
+        } else if (rect) {
             bool ahead = page_bound_ && list_moving(id), down = page_heading_ > 0;
             int s0 = ahead && down ? page_hi_ : ahead ? page_lo_ - backend_.up_rows() : from.y1 < y1 ? from.y1 : y0,
                 s1 = ahead && down ? page_hi_ + 2 * backend_.up_rows() : ahead ? page_lo_ : from.y0 > y0 ? from.y0 : y1;
@@ -56890,7 +57363,13 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
         if (l && !q.clip.empty())
             list_pure(pg, *l, q.row, q.clip, q.look, true);
         Canvas o = ox ? origin_canvas(c, ox, 0) : c;
-        return list_render(o, oy, q.look, q.step, q.mix, -1, q.at);
+        EqPane* e = rows_kept();
+        if (e)
+            e->set_pose(EqPane::Pose::End);
+        Painted r = list_render(o, oy, q.look, q.step, q.mix, -1, q.at);
+        if (e)
+            e->set_pose(EqPane::Pose::Live);
+        return r;
     }
     Scope scope(page_fit(pg), "press");
     if (id < kPressStep) {
@@ -56942,7 +57421,8 @@ bool App::list_geom(PageId id, ListGeom& g)
     if (!with_list_page(id, [&](auto& pg) { g.r = pg.list_clip(); }) || g.r.empty())
         return false;
     g.top = v ? std::max(g.r.y0, px(v->top() - v->above())) : g.r.y0;
-    g.view = v ? v->view_px() : settings_.view_px();
+    EqPane* q = v ? rows_kept() : nullptr;
+    g.view = q && v == &q->list() ? q->start_view() : v ? v->view_px() : settings_.view_px();
     g.lead = px(tok::flingCap / 30);
     return true;
 }
@@ -57053,7 +57533,7 @@ int App::jump_holes(const ListGeom& g, uint32_t pv, int64_t now, Rect* h, bool& 
 
 bool App::list_draws(int64_t now)
 {
-    if (!page_gate())
+    if (rows_run() || !page_gate())
         return false;
     PageId id = top();
     ListGeom g;
@@ -57070,7 +57550,15 @@ pos64 pos_of_px(int y) { return (pos64)y * ((pos64)1 << 32) / ppu(); }
 
 Painted App::list_content(uint32_t v, Canvas& c, int oy)
 {
-    return v == list_ver_ ? list_render(c, oy, list_look_due_ ? list_look_ : rest_look_, -1, 0, -1) : Painted::Gone;
+    if (v != list_ver_)
+        return Painted::Gone;
+    EqPane* q = rows_kept();
+    if (q)
+        q->set_pose(EqPane::Pose::Start);
+    Painted r = list_render(c, oy, list_look_due_ ? list_look_ : rest_look_, -1, 0, -1);
+    if (q)
+        q->set_pose(EqPane::Pose::Live);
+    return r;
 }
 
 Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide, int64_t at)

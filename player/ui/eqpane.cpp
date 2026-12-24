@@ -104,14 +104,18 @@ void EqPane::open(EqStore* store, int output, int64_t now)
 
 void EqPane::sync(int64_t now)
 {
-    if (stale())
+    if (stale() && !(served_ && enter_at_ >= 0))
         build(now);
 }
 
-bool EqPane::enter_build(int64_t now, bool held)
+bool EqPane::enter_build(int64_t now, bool held, bool land)
 {
     Was was = was_rows(now);
     build(now);
+    if (land) {
+        list_.ensure_visible(now);
+        list_.scroll().land();
+    }
     bool in = enter_new(was, now);
     enter_ready_ = enter_ready_ && !(held && in);
     enter_held_ = (held && in) || enter_held_;
@@ -514,10 +518,9 @@ bool EqPane::resize(bool add, int64_t now)
     Was was = was_rows(now);
     ERow to{add ? ERow::Band : n - 1 > 1 ? ERow::RemoveBand : ERow::AddBand, add ? n : -1, EqField::Type, "", ""};
     build(now, row_key(to));
-    if (add) {
+    if (add)
         list_.ensure_visible(now);
-        list_.scroll().land();
-    }
+    list_.scroll().land();
     if (enter_new(was, now) && add) {
         enter_held_ = true;
         enter_ready_ = false;
@@ -534,6 +537,8 @@ EqPane::Was EqPane::was_rows(int64_t now) const
     Was w;
     w.focus = list_.focus_key();
     w.thumb = thumb(now);
+    w.view = enter_held_ ? start_view_ : list_.view_px();
+    bool chain = enter_held_ && rows_fit();
     int e = change_ms(now);
     for (int i = 0; i < (int)rows_.v.size(); i++) {
         uint64_t k = row_key(rows_.v[(size_t)i]);
@@ -545,12 +550,15 @@ EqPane::Was EqPane::was_rows(int64_t now) const
         int top = list_.row_px(i);
         fx mix = mix_of(i, now);
         w.rows.push_back({rows_.v[(size_t)i], top + drift(i, now), list_.row_px(i + 1) - top, mix,
-                          lit_.on(i, now) ? kOne : mix, look, s ? Step{k, s->at - e, s->from} : Step{}});
+                          lit_.on(i, now) ? kOne : mix, look, s ? Step{k, s->at - e, s->from} : Step{},
+                          chain && old_[(size_t)i].had ? old_[(size_t)i].stamp : lift_stamp(i),
+                          chain ? old_[(size_t)i].rest : i == list_.rest_row()});
     }
     for (const Drawn& d : leave_) {
         Look look = left_of(d, now);
         if (look.in > 0)
-            w.rows.push_back({d.row, d.top + list_.view_px(), d.h, d.mix, d.title, look, {row_key(d.row), 0, look}});
+            w.rows.push_back({d.row, d.top + list_.view_px(), d.h, d.mix, d.title, look, {row_key(d.row), 0, look},
+                              d.stamp, d.rest});
     }
     return w;
 }
@@ -565,6 +573,7 @@ bool EqPane::enter_new(const Was& was, int64_t now)
         return false;
     std::vector<Step> enter;
     std::vector<int> fresh, off((size_t)n, 0);
+    std::vector<Old> old((size_t)n);
     for (int i = 0; i < n; i++) {
         uint64_t k = row_key(rows_.v[(size_t)i]);
         auto w = std::find_if(was.rows.begin(), was.rows.end(), [k](const Drawn& d) { return row_key(d.row) == k; });
@@ -574,6 +583,7 @@ bool EqPane::enter_new(const Was& was, int64_t now)
         }
         if (w->look.in < kOne)
             enter.push_back(w->step);
+        old[(size_t)i] = {true, w->rest, w->lit(), w->stamp};
         off[(size_t)i] = w->top - list_.row_px(i);
         moves = moves || off[(size_t)i] != 0;
     }
@@ -622,6 +632,11 @@ bool EqPane::enter_new(const Was& was, int64_t now)
     leave_ = std::move(leave);
     fade_ = std::move(fade);
     move_ = moves ? std::move(off) : std::vector<int>();
+    old_ = std::move(old);
+    start_view_ = was.view;
+    start_dv_ = list_.view_px() - was.view;
+    change_seq_++;
+    landed_ = false;
     was_thumb_ = was.thumb;
     out_ = out;
     end_ = end;
@@ -717,6 +732,190 @@ void EqPane::end_change()
     leave_.clear();
     fade_.clear();
     move_.clear();
+    old_.clear();
+    start_dv_ = 0;
+    landed_ = false;
+}
+
+void EqPane::land_change(int64_t now)
+{
+    if (!served_) {
+        end_change();
+        return;
+    }
+    fade_.clear();
+    enter_at_ = now - end_;
+    landed_ = true;
+}
+
+void EqPane::start_rows(int64_t now)
+{
+    if (enter_at_ < 0 || enter_held_ || landed_)
+        return;
+    late_rows(now - enter_at_);
+}
+
+void EqPane::late_rows(int64_t ms)
+{
+    if (enter_at_ < 0 || enter_held_ || landed_)
+        return;
+    enter_at_ += ms;
+    for (Fade& f : fade_)
+        f.since += ms;
+}
+
+void EqPane::rows_drop()
+{
+    served_ = false;
+    dirty_ = true;
+}
+
+uint64_t EqPane::rows_sig() const
+{
+    uint64_t h = stamp_mix({(uint64_t)(int64_t)list_.focus_row(), (uint64_t)(int64_t)list_.view_px()});
+    for (int i = 0; i < (int)rows_.v.size(); i++)
+        h = stamp_mix({h, lift_stamp(i)});
+    return h;
+}
+
+bool EqPane::row_glows(int row, int64_t now, int& dy) const
+{
+    if (row < 0 || row >= (int)rows_.v.size() || look_of(row, now).in < kOne)
+        return false;
+    dy = drift(row, now);
+    return true;
+}
+
+int EqPane::old_y(int i) const
+{
+    return list_.row_px(i) - list_.view_px() + (move_.empty() ? 0 : move_[(size_t)i]) + start_dv_;
+}
+
+EqPane::RowShot::From EqPane::row_from(int i, Rect area, int64_t now, bool& bright) const
+{
+    const Old& o = old_[(size_t)i];
+    int at = old_y(i) + start_view_, h = list_.row_px(i + 1) - list_.row_px(i);
+    bool seen = o.had && at < area.y1 && at + h > area.y0;
+    bool focus = i == list_.focus_row(), glows = !focus && (mix_of(i, now) > 0 || lit_.on(i, now));
+    if (seen && o.stamp == lift_stamp(i) && (!(focus || glows) || o.bright())) {
+        bright = o.bright();
+        return RowShot::From::Old;
+    }
+    bool in = list_.row_px(i) >= area.y0 && list_.row_px(i + 1) <= area.y1;
+    bright = focus;
+    if (!glows && (!o.had || (in && (focus || !o.lit))))
+        return RowShot::From::New;
+    bright = focus || glows || o.lit;
+    return RowShot::From::Own;
+}
+
+void EqPane::row_shots(std::vector<RowShot>& out, Rect area, int64_t now) const
+{
+    out.clear();
+    if (enter_at_ < 0 || old_.size() != rows_.v.size())
+        return;
+    int view = list_.view_px();
+    auto put = [&](const ERow& r, RowShot s, fx mix, fx title, bool lit, Look look, bool edit) {
+        if (look.in <= 0 || s.y >= area.y1 || s.y + s.h <= area.y0)
+            return;
+        Geo g;
+        geo(r, 0, 0, edit, g);
+        fx dim = dim_of(r, now), pic = s.bright ? kOne : 0;
+        auto part = [&](fx to, fx from) {
+            return from <= 0 ? 0 : alpha256(std::min(kOne, fx_mul(fx_div(to, from), look.in)));
+        };
+        s.dx = fx_round(to_px(look.x));
+        s.split = r.value.empty() ? kPortraitW : g.slot_x;
+        s.ta = part(lit ? tok::alpha_full : title_alpha(title, dim), title_alpha(pic, dim));
+        s.va = edit ? part(kOne, kOne) : part(value_alpha(mix, dim), value_alpha(pic, dim));
+        out.push_back(s);
+    };
+    for (const Drawn& d : leave_) {
+        RowShot s;
+        s.y0 = d.top + start_dv_;
+        s.y = d.top + view;
+        s.h = d.h;
+        s.bright = d.rest || d.lit();
+        put(d.row, s, d.mix, d.title, false, left_of(d, now), false);
+    }
+    for (int i = 0; i < (int)rows_.v.size(); i++) {
+        RowShot s;
+        int top = list_.row_px(i);
+        s.row = i;
+        s.from = row_from(i, area, now, s.bright);
+        s.h = list_.row_px(i + 1) - top;
+        s.y = top + drift(i, now);
+        s.y0 = s.from == RowShot::From::Old ? old_y(i) : s.from == RowShot::From::New ? top : top - start_view_;
+        fx mix = mix_of(i, now);
+        put(rows_.v[(size_t)i], s, mix, mix, lit_.on(i, now), look_of(i, now),
+            editing_ && i == list_.focus_row());
+    }
+}
+
+void EqPane::row_olds(std::vector<Rect>& out, Rect area, int64_t now) const
+{
+    out.clear();
+    if (enter_at_ < 0 || !rows_fit())
+        return;
+    auto put = [&](int y, int h) {
+        if (y + start_view_ < area.y1 && y + start_view_ + h > area.y0)
+            out.push_back(Rect{0, y, kPortraitW, y + h});
+    };
+    for (const Drawn& d : leave_)
+        put(d.top + start_dv_, d.h);
+    bool bright;
+    for (int i = 0; i < (int)rows_.v.size(); i++)
+        if (row_from(i, area, now, bright) == RowShot::From::Old)
+            put(old_y(i), list_.row_px(i + 1) - list_.row_px(i));
+}
+
+void EqPane::row_news(std::vector<Rect>& out, Rect area, int64_t now) const
+{
+    out.clear();
+    if (enter_at_ < 0 || !rows_fit())
+        return;
+    bool bright;
+    for (int i = 0; i < (int)rows_.v.size(); i++)
+        if (row_from(i, area, now, bright) == RowShot::From::New)
+            if (Rect r = Rect{0, list_.row_px(i), kPortraitW, list_.row_px(i + 1)}.intersect(area); !r.empty())
+                out.push_back(r);
+}
+
+void EqPane::start_bright(std::vector<Rect>& out) const
+{
+    out.clear();
+    if (enter_at_ < 0 || !rows_fit())
+        return;
+    for (const Drawn& d : leave_)
+        if (!d.rest && d.lit())
+            out.push_back(Rect{0, d.top + start_dv_, kPortraitW, d.top + start_dv_ + d.h});
+    for (int i = 0; i < (int)old_.size(); i++)
+        if (const Old& o = old_[(size_t)i]; o.had && !o.rest && o.lit) {
+            int y = old_y(i);
+            out.push_back(Rect{0, y, kPortraitW, y + list_.row_px(i + 1) - list_.row_px(i)});
+        }
+}
+
+bool EqPane::draw_start(Canvas& c, int64_t now) const
+{
+    Rect clip = c.clip();
+    bool ok = true;
+    auto put = [&](const ERow& r, int top, int h, bool bright, bool edit) {
+        if (top >= clip.y1 || top + h <= clip.y0)
+            return;
+        Geo g;
+        geo(r, top, 0, edit, g);
+        fx dim = dim_of(r, now), mix = bright ? kOne : 0;
+        ok = draw_text(c, r, g, top, title_alpha(mix, dim), edit ? kOne : value_alpha(mix, dim), edit) && ok;
+    };
+    int view = list_.view_px();
+    for (const Drawn& d : leave_)
+        put(d.row, d.top + start_dv_ + view, d.h, d.rest || d.lit(), false);
+    for (int i = 0; i < (int)old_.size() && i < (int)rows_.v.size(); i++)
+        if (const Old& o = old_[(size_t)i]; o.had)
+            put(rows_.v[(size_t)i], old_y(i) + view, list_.row_px(i + 1) - list_.row_px(i), o.bright(),
+                editing_ && i == list_.focus_row());
+    return ok;
 }
 
 EqPane::Act EqPane::activate(int64_t now)
@@ -741,7 +940,7 @@ EqPane::Act EqPane::activate(int64_t now)
     if (r.kind == ERow::SavePreset) {
         if (!store_ || !store_->save_preset(output_, now))
             return Act::None;
-        enter_build(now);
+        enter_build(now, false, true);
         return Act::Changed;
     }
     if (r.kind == ERow::Import)
@@ -844,8 +1043,9 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     if (rest_ && i == hide_whole_)
         return true;
     const ERow& r = rows_.v[(size_t)i];
-    Look look = look_of(i, now);
-    fx mix = mix_of(i, now), dim = dim_of(r, now);
+    bool end = pose_ == Pose::End;
+    Look look = end ? Look{} : look_of(i, now);
+    fx mix = end ? list_.row_alpha(i, now, kOne, 0) : mix_of(i, now), dim = dim_of(r, now);
     bool lit = rest_ ? i == step_row_ && step_lit_ : lift_ ? lit_.up_on(i, now) : lit_.on(i, now);
     fx ta = lit ? tok::alpha_full : title_alpha(mix, dim);
     bool edit = editing_ && focused;
@@ -985,21 +1185,24 @@ void EqPane::timed_rows(HeldRows& out, int64_t now) const
 bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     (void)hide_focus;
-    if (!rest_ && enter_at_ >= 0 && !enter_held_ && change_ms(now) >= end_)
+    if (!rest_ && !served_ && enter_at_ >= 0 && !enter_held_ && change_ms(now) >= end_)
         end_change();
     int n = list_.model()->count();
     if (n == 0)
         return true;
     bool ok = true;
     list_.settle_view();
+    if (pose_ == Pose::Start && enter_at_ >= 0)
+        return draw_start(c, now);
+    bool end = pose_ == Pose::End;
     for (const Drawn& d : leave_)
-        ok = draw_leave(c, d, now) && ok;
-    bool moving = enter_at_ >= 0 && !move_.empty();
+        ok = (end || draw_leave(c, d, now)) && ok;
+    bool moving = enter_at_ >= 0 && !move_.empty() && !end;
     Rect clip = c.clip();
     for (int r = moving ? 0 : list_.first_visible(); r <= (moving ? n - 1 : list_.last_visible()); r++) {
         if (r >= list_.first_visible() && r <= list_.last_visible())
             list_.slot(r);
-        int off = drift(r, now), top = list_.row_px(r) + off;
+        int off = end ? 0 : drift(r, now), top = list_.row_px(r) + off;
         if (moving && (top >= clip.y1 || list_.row_px(r + 1) + off <= clip.y0))
             continue;
         if (!draw_row(c, r, top, now, r == list_.focus_row()))
@@ -1017,7 +1220,7 @@ bool EqPane::rest_busy(int64_t now, int64_t drawn_at) const
 {
     bool press = press_stale(now) || list_.focus_moving(now) || list_.focus_moving(drawn_at) || glow_.live(now) ||
                  back_glow_.live(now) || lit_.on(lit_.row, now);
-    return list_.moving() || (enter_at_ >= 0 && !enter_held_) ||
+    return list_.moving() || (enter_at_ >= 0 && !enter_held_ && !served_) ||
            (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)) || (press && !press_served(now));
 }
 
@@ -1120,7 +1323,7 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
         if (mid) {
             row = drawn_row(e.y, now);
             enter_held_ = enter_ready_ = false;
-            end_change();
+            land_change(now);
             dirty_ = true;
         }
         touch_down_ = true;

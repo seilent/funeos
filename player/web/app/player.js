@@ -4,6 +4,7 @@ import { hex } from './bytes.js';
 import { Pages } from './lib.js';
 import { biquad } from './eq.js';
 import { INNER_MAX, BUSY } from './card.js';
+import { Feed } from './alac/alacfeed.js';
 
 const SAMPLE_MS = L.C.webSampleMs;
 export const MAX = L.C.playMaxTracks;
@@ -115,6 +116,7 @@ export class Player {
     this.thruKey = null;
     this.thruStale = null;
     this.waitThru = false;
+    this.feeds = new Map();
     this.audio = this.make();
     this.spare = this.make();
     app.on('STATE', (s) => this.state(s));
@@ -209,27 +211,66 @@ export class Player {
     }));
     a.addEventListener('ended', mine(() => this.ended()));
     a.addEventListener('timeupdate', mine(() => this.time()));
-    const led = () => {
-      if (this.waitLead && this.lead()) {
-        this.waitLead = false;
-        this.prefetch();
-      }
-    };
     a.addEventListener('progress', mine(() => {
       this.idle = false;
     }));
     a.addEventListener('suspend', mine(() => {
       this.idle = true;
-      led();
+      this.led();
     }));
-    a.addEventListener('canplaythrough', mine(led));
-    a.addEventListener('error', () => {
-      if (a === this.audio)
-        this.broke();
-      else if (a === this.spare && this.pre)
-        this.pre.dead = true;
-    });
+    a.addEventListener('canplaythrough', mine(() => this.led()));
+    a.addEventListener('error', () => this.failed(a));
     return a;
+  }
+
+  led() {
+    if (this.waitLead && this.lead()) {
+      this.waitLead = false;
+      this.prefetch();
+    }
+  }
+
+  failed(a) {
+    if (a === this.audio)
+      this.broke();
+    else if (this.pre)
+      this.pre.dead = true;
+  }
+
+  source(a, rep, at) {
+    if (!codec.fed(rep.mime, a)) {
+      a.src = this.url(rep, at);
+      return;
+    }
+    this.feeds.set(a, new Feed(a, '/s/' + hex(rep.stream), {
+      from: ((rep.beginMs || 0) + (at || 0)) / 1000,
+      until: (rep.endMs || 0) / 1000,
+      led: () => {
+        if (a === this.audio)
+          this.led();
+      },
+      lost: () => this.failed(a),
+      none: () => this.silent(a),
+      ahead: () => a !== this.audio,
+    }));
+  }
+
+  refuse(r) {
+    r.off = true;
+    r.why = 'not playable here';
+    this.unplayable.add(r.first);
+  }
+
+  silent(a) {
+    if (a === this.audio) {
+      this.refuse(this.row());
+      this.advance();
+    } else if (this.pre) {
+      this.refuse(this.pre.row);
+      this.dropPre();
+      this.prefetch();
+      this.changed();
+    }
   }
 
   on(fn) {
@@ -409,6 +450,10 @@ export class Player {
   }
 
   blank(a) {
+    const f = this.feeds.get(a);
+    if (f)
+      f.close();
+    this.feeds.delete(a);
     a.pause();
     a.removeAttribute('src');
     a.load();
@@ -463,6 +508,9 @@ export class Player {
     const a = this.audio;
     if (!this.play)
       return false;
+    const f = this.feeds.get(a);
+    if (f)
+      return f.done;
     if (this.idle && a.readyState === a.HAVE_ENOUGH_DATA)
       return true;
     const b = a.buffered;
@@ -498,7 +546,7 @@ export class Player {
       return;
     }
     this.pre = { row, rep, dead: level !== this.level };
-    this.spare.src = this.url(rep);
+    this.source(this.spare, rep);
   }
 
   move(i, j) {
@@ -618,10 +666,8 @@ export class Player {
     this.asking = null;
     const back = this.kept && this.kept.row === r ? this.kept.ms : 0;
     this.kept = null;
-    if (this.audio.canPlayType(rep.mime || '') === '') {
-      r.off = true;
-      r.why = 'not playable here';
-      this.unplayable.add(r.first);
+    if (this.audio.canPlayType(rep.mime || '') === '' && !codec.fed(rep.mime, this.audio)) {
+      this.refuse(r);
       this.app.push('WEB_PLAY_END', { playId: rep.playId });
       if (pre)
         this.blank(this.spare);
@@ -644,7 +690,7 @@ export class Player {
       this.audio = this.spare;
       this.spare = old;
     } else {
-      this.audio.src = this.url(rep, at);
+      this.source(this.audio, rep, at);
     }
     if (at)
       this.audio.currentTime = (begin + at) / 1000;
@@ -736,6 +782,9 @@ export class Player {
     if (!this.play)
       return;
     this.sample(false);
+    const f = this.feeds.get(this.audio);
+    if (f && f.why)
+      this.refuse(this.row());
     if (this.sleep === 'track') {
       this.stop('sleep');
       this.setSleep(null);

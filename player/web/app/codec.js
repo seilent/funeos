@@ -1,3 +1,5 @@
+import { can, warm } from './alac/alacfeed.js';
+
 const CODECS = [
   ['', ''],
   ['FLAC', 'audio/flac'],
@@ -23,9 +25,18 @@ export function mime(codec) {
   return (CODECS[codec] || CODECS[0])[1];
 }
 
+export function fed(m, probe) {
+  return m === mime(2) && probe.canPlayType(m) === '' && can();
+}
+
 export function blocked(codec, probe) {
   if (!codec)
     return false;
   const m = mime(codec);
-  return !m || !probe || probe.canPlayType(m) === '';
+  if (!m || !probe)
+    return true;
+  if (!fed(m, probe))
+    return probe.canPlayType(m) === '';
+  warm();
+  return false;
 }

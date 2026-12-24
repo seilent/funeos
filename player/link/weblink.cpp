@@ -314,6 +314,7 @@ void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
     pl.track = tr.id;
     pl.dur_ms = tr.dur_ms;
     pl.file_ms = tr.dur_ms;
+    pl.cover = (Codec)tr.codec == Codec::Alac ? tr.art_len : 0;
     pl.gain_track = replay_gain(tr, ReplayGain::Track);
     pl.gain_album = replay_gain(tr, ReplayGain::Album);
     pl.untagged = tr.track_gain == kNoGain && tr.album_gain == kNoGain;
@@ -401,7 +402,7 @@ void LinkServer::web_waits(int64_t now)
         }
         cards_->close_fd(job.fd);
         job.fd = -1;
-        d.play.size = job.size;
+        d.play.size = job.size > d.play.cover ? job.size - d.play.cover : job.size;
         LinkWriter r;
         r.bytes(t::stream, d.play.stream.data(), d.play.stream.size())
             .str(t::mime, d.play.mime)

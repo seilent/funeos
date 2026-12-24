@@ -25,7 +25,7 @@ namespace {
 constexpr uint64_t kAliasTag = ~0ull;
 
 constexpr const char kSafe[] =
-    "Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self'; "
+    "Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; "
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
     "Referrer-Policy: no-referrer\r\n"
     "X-Content-Type-Options: nosniff\r\n";

@@ -59004,7 +59004,8 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
             continue;
         Row& row = v->slot(r);
         bool flat = focus_binary(row) ||
-                    (hub && backend_.gpu_on() && (row.kind == Row::Grid || row.kind == Row::Label));
+                    (backend_.gpu_on() &&
+                     (id == PageId::AlbumCol || row.kind == Row::Grid || row.kind == Row::Label));
         bool lf = r == look.row, nf = r == live.row, fade = fading && !flat && (nf || r == v->prev_row());
         if (lf == nf && !(nf && look.col != live.col) && step_covers(r))
             continue;

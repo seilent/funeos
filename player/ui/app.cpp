@@ -37830,14 +37830,15 @@ template <class V>
 void App::look_rects(PageId id, V& v, const RestLook& at, const RestLook& to, Rect* parts, int& n, Rect* spans, int& ns)
 {
     n = ns = 0;
-    auto add = [&](Rect r, int row, bool full = true) {
+    const Rect clip = rows_clip(id);
+    auto add = [&](Rect r, int row, bool full = true, bool ring = false) {
         Rect span = r;
         if constexpr (std::is_same_v<V, ListView>)
             if (full && row >= 0 && row < (v.model() ? v.model()->count() : 0))
                 span = span.unite(Rect{0, v.row_px(row), kPortraitW, v.row_px(row + 1)});
         if (!span.empty())
             spans[ns++] = span;
-        if (!(r = r.intersect(kScreen)).empty())
+        if (!(r = r.intersect(ring ? kScreen : clip)).empty())
             parts[n++] = r;
     };
     auto alpha_row = [&](int r) {
@@ -37857,7 +37858,7 @@ void App::look_rects(PageId id, V& v, const RestLook& at, const RestLook& to, Re
         auto box = [&](const RestLook& lk) {
             Rect ring;
             if (rest_focus_ring(id, v, lk.row, ring))
-                add(ring, lk.row, false);
+                add(ring, lk.row, false, true);
             else
                 add(rest_focus_box(id, v, lk.row, lk.col), lk.row, !hub_page(id));
         };

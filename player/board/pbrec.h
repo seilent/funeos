@@ -214,7 +214,6 @@ constexpr int kKeyOffBoundMs = 10000;
 constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
-constexpr int kChargeNormal = 0;
 constexpr Kernel kKernels[] = {
     {Gadget::Configfs, "", "", "", "", "/sys/class/leds/lcd-backlight/brightness", 0, 0, "", ""}};
 constexpr const char* kCardHost = "";

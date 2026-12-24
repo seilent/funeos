@@ -233,7 +233,6 @@ trait kAxpVoltage "/sys/module/axp2101/parameters/charge_voltage_limit"
 trait kExtNeedsCharging 0
 trait kCellVoltage "/sys/class/power_supply/battery/voltage_now"
 trait kChargeCurrent "/sys/class/power_supply/usb/constant_charge_current_max"
-trait kChargeNormal 780
 trait kCardHost ""
 trait kBlockDir "/dev"
 trait kCardNodesMdev 0

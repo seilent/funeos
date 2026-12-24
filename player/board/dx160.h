@@ -226,7 +226,6 @@ constexpr int kKeyOffBoundMs = 10000;
 constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
-constexpr int kChargeNormal = 0;
 constexpr Kernel kKernels[] = {{Gadget::Configfs, "/sys/kernel/config/usb_gadget/funeos",
                                 "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file",
                                 "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/inquiry_string",

@@ -235,7 +235,6 @@ trait kAxpVoltage ""
 trait kExtNeedsCharging 1
 trait kCellVoltage ""
 trait kChargeCurrent ""
-trait kChargeNormal 0
 trait kCardHost "mtk-msdc.1"
 trait kBlockDir "/dev/block"
 trait kCardNodesMdev 1

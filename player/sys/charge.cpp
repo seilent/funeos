@@ -20,7 +20,7 @@ namespace {
 
 const char* const kStrings[] = {"00\n", "01\n", "64\n", "6401\n", "6402\n", "6403\n", "6404\n", "6405\n",
                                 "18\n", "1808\n", "180a\n"};
-const char* const kSpeeds[] = {"780\n", "500\n", "300\n"};
+const char* const kSpeeds[] = {"500\n", "300\n"};
 const char* const kSides[] = {"none", "held", "restart"};
 constexpr int kMarginMv = 4180, kReleaseMv = 4100, kLoweredMv = 4230, kCellMinMv = 2500, kCellMaxMv = 4600;
 constexpr int kRestPolls = 3, kUnread = -9, kBlindReads = 3;
@@ -736,18 +736,18 @@ void ChargeSpeed::start()
         return;
     }
     avail_ = true;
-    if (pref_ ? r != pref_ : r == 500 || r == 300)
-        write(pref_ ? pref_ : normal_);
+    if (r != pref_)
+        write(pref_);
 }
 
 void ChargeSpeed::set(int ma)
 {
-    int v = ma == 500 || ma == 300 ? ma : 0;
+    int v = ma == 300 ? 300 : 500;
     if (v == pref_)
         return;
     pref_ = v;
     if (started_ && avail_)
-        write(pref_ ? pref_ : normal_);
+        write(pref_);
 }
 
 void ChargeSpeed::write(int ma)

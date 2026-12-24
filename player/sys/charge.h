@@ -124,7 +124,7 @@ int speed_parse(const std::string& s);
 
 class ChargeSpeed {
 public:
-    ChargeSpeed(SpeedOps& ops, int normal) : ops_(ops), normal_(normal) {}
+    explicit ChargeSpeed(SpeedOps& ops) : ops_(ops) {}
     void start();
     void set(int ma);
     bool available() const { return avail_; }
@@ -133,7 +133,7 @@ private:
     void write(int ma);
 
     SpeedOps& ops_;
-    int normal_, pref_ = 0;
+    int pref_ = 500;
     bool started_ = false, avail_ = false;
 };
 

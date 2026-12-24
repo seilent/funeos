@@ -219,7 +219,6 @@ constexpr int kKeyOffBoundMs = 10000;
 constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
-constexpr int kChargeNormal = 0;
 constexpr Kernel kKernels[] = {{Gadget::AndroidUsb, "/sys/class/android_usb/android0",
                                 "/sys/class/android_usb/android0/f_mass_storage/lun/file",
                                 "/sys/class/android_usb/android0/f_mass_storage/inquiry_string",

@@ -456,7 +456,7 @@ std::string prefs_text(const Prefs& p)
     if (*board::kAxpReg)
         kv("chargeLimit", p.charge_limit ? "4200" : "off");
     if (*board::kChargeCurrent)
-        kv("chargeSpeed", p.charge_speed ? std::to_string(p.charge_speed) : "normal");
+        kv("chargeSpeed", std::to_string(p.charge_speed));
     kv("lockKnob", p.lock_knob ? "on" : "off");
     kv("powerMenu", p.power_menu ? "on" : "off");
     kv("screenOffKeys", kOffKeys[(int)p.off_keys]);
@@ -915,7 +915,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "chargeLimit") {
             p.charge_limit = *board::kAxpReg && v == "4200";
         } else if (k == "chargeSpeed") {
-            p.charge_speed = *board::kChargeCurrent && (v == "500" || v == "300") ? atoi(v.c_str()) : 0;
+            p.charge_speed = *board::kChargeCurrent && v == "300" ? 300 : 500;
         } else if (k == "clock") {
             for (int i = 0; i < 3; i++)
                 if (v == kClocks[i])

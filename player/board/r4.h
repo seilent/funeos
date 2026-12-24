@@ -216,7 +216,6 @@ constexpr int kKeyOffBoundMs = 10000;
 constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
-constexpr int kChargeNormal = 0;
 constexpr Kernel kKernels[] = {
     {Gadget::Configfs, "", "", "", "", "/sys/class/backlight/panel0-backlight", 0, 0, "", ""}};
 constexpr const char* kCardHost = "4784000.sdhci";

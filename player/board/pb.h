@@ -215,7 +215,6 @@ constexpr int kKeyOffBoundMs = 10000;
 constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
-constexpr int kChargeNormal = 0;
 constexpr Kernel kKernels[] = {{Gadget::Configfs, "", "", "", "", "", 0, 0, "", ""}};
 constexpr const char* kCardHost = "";
 constexpr bool kAdbToggle = false;

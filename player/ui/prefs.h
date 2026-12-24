@@ -105,7 +105,7 @@ struct Prefs {
     int idle_min = (int)(tok::settings_idleDefault >> kFxBits);
     WhenIdle when_idle = WhenIdle::PowerOff;
     bool charge_limit = false;
-    int charge_speed = 0;
+    int charge_speed = 500;
     bool lock_knob = false;
     bool power_menu = true;
     OffKeys off_keys = OffKeys::All;

@@ -229,7 +229,6 @@ trait kAxpVoltage ""
 trait kExtNeedsCharging 0
 trait kCellVoltage ""
 trait kChargeCurrent ""
-trait kChargeNormal 0
 trait kCardHost ""
 trait kBlockDir "/dev"
 trait kCardNodesMdev 0

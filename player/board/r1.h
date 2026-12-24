@@ -234,7 +234,6 @@ constexpr int kKeyOffBoundMs = 18000;
 constexpr const char* kAxpVoltage = "/sys/module/axp2101/parameters/charge_voltage_limit";
 constexpr const char* kCellVoltage = "/sys/class/power_supply/battery/voltage_now";
 constexpr const char* kChargeCurrent = "/sys/class/power_supply/usb/constant_charge_current_max";
-constexpr int kChargeNormal = 780;
 constexpr Kernel kKernels[] = {{Gadget::Configfs, "/sys/kernel/config/usb_gadget/adb_demo",
                                 "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file",
                                 "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/inquiry_string",

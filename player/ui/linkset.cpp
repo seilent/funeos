@@ -307,6 +307,10 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         bool ok = eq != std::string::npos && (more || (r && r->d.settable() && (!web || r->d.web)));
         if (ok && !more) {
             std::string v = trim(std::string_view(line).substr(eq + 1));
+            if (k == "chargeSpeed" && v == "normal") {
+                v = "500";
+                line = k + "=" + v;
+            }
             if (import && k == "scrobble" && v != "off") {
                 v = "on";
                 line = k + "=" + v;

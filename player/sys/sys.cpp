@@ -94,9 +94,6 @@ constexpr uint32_t kCardImageSeq = 6001000;
 
 }
 
-static_assert(!board::kChargeCurrent[0] || board::kChargeNormal == 780,
-              "kChargeNormal must be in the charge speed table");
-
 Sys::Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, const std::string& data_dir,
          SysOps& ops, SysReaders& r, ChargeOps* charge, SpeedOps* speed)
     : r_(r), ops_(ops), sd_(SdPaths::at(root, run_dir, data_dir), ops, *this), mtp_(MtpPaths::at(root, run_dir), ops),
@@ -104,7 +101,7 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
       batt_(BatteryPaths::at(root, dev_dir)),
       axp_(root + board::kAxpReg, root + board::kAxpVoltage, data_dir + "/charge.mark", root + board::kCellVoltage),
       charge_(charge ? *charge : axp_), speed_ops_(root + board::kChargeCurrent),
-      speed_(speed ? *speed : speed_ops_, board::kChargeNormal), upt_root_(root + board::kMount),
+      speed_(speed ? *speed : speed_ops_), upt_root_(root + board::kMount),
       hold_path_(*board::kHoldSwitch ? root + board::kHoldSwitch : "")
 {
     usb_.set_hold([this] {

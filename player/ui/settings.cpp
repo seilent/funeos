@@ -559,8 +559,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     if (!host && *board::kAxpReg && info_.charge)
         row(Key::ChargeLimit, "charge limit", prefs_.charge_limit ? "4.20 v" : "off", false);
     if (!host && *board::kChargeCurrent && info_.speed)
-        row(Key::ChargeSpeed, "charge speed",
-            prefs_.charge_speed ? std::to_string(prefs_.charge_speed) + " ma" : std::string("normal"), false);
+        row(Key::ChargeSpeed, "charge speed", std::to_string(prefs_.charge_speed) + " ma", false);
     if (!host)
         row(Key::LockKnob, "lock volume", prefs_.lock_knob ? "on" : "off", false);
     if (!host && !board::kHasHold)
@@ -1396,7 +1395,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Gain:
         return {(int)OutputGain::High, (int)OutputGain::Mid, (int)OutputGain::Low};
     case Key::ChargeSpeed:
-        return {0, 500, 300};
+        return {500, 300};
     case Key::Width:
         return std::vector<int>(std::begin(kWidths), std::end(kWidths));
     case Key::Led:
@@ -1786,7 +1785,7 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         p.charge_limit = v != 0;
         break;
     case Key::ChargeSpeed:
-        p.charge_speed = v == 500 || v == 300 ? v : 0;
+        p.charge_speed = v == 300 ? 300 : 500;
         break;
     case Key::SwapKeys:
         p.swap_keys = v != 0;

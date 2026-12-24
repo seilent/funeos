@@ -95,8 +95,6 @@ bool louder_balance(const std::string& was, const std::string& to)
     return a != 0 && (b == 0 || (a < 0) != (b < 0) || std::abs(b) < std::abs(a));
 }
 
-int speed_rank(const std::string& v) { return v == "300" ? 2 : v == "500" ? 1 : 0; }
-
 fa::EqProfile combined(const EqProfileI* corr, const EqProfileI* user)
 {
     fa::EqProfile c, u, out;
@@ -316,6 +314,8 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             stayed = true;
             continue;
         }
+        if (k == "chargeSpeed" && kv.second == "normal")
+            kv.second = "500";
         if (k == "bootLogo" && kv.second == "stock")
             kv.second = "fune";
         bool differs = known[k] != kv.second;
@@ -323,7 +323,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         keep = keep || (loud_key(k) && differs);
         keep = keep || (k == "stereoWidth" && differs && known[k] != "off");
         keep = keep || (k == "chargeLimit" && differs && kv.second != "4200");
-        keep = keep || (k == "chargeSpeed" && differs && speed_rank(kv.second) < speed_rank(known[k]));
+        keep = keep || (k == "chargeSpeed" && differs && kv.second != "300");
         keep = keep || (k == "balance" && differs && louder_balance(known[k], kv.second));
         if (keep) {
             stayed = stayed || differs;

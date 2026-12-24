@@ -7,6 +7,8 @@
 namespace fd {
 
 constexpr int kGlInkRows = 16, kGlCutMix = 1, kGlCutBands = 2, kGlCutAll = 3, kGlPieces = 4;
+constexpr int kGlInkCols = 31, kGlInkW = (kPortraitW + 1 + kGlInkCols) / kGlInkCols;
+constexpr uint32_t kGlInkOwed = 1u << kGlInkCols, kGlInkAll = kGlInkOwed - 1;
 
 struct GlSrc {
     uint32_t slot = 0;
@@ -15,8 +17,8 @@ struct GlSrc {
     GlFmt fmt = GlFmt::Premul;
     int rows = -1, first = 0, fold = 0, flat = -1, bins = 0, gx = 0;
     uint32_t gnd = 0;
-    const uint8_t* ink = nullptr;
-    bool stale = false, hold = false, move = false, snap = false;
+    const uint32_t* ink = nullptr;
+    bool stale = false, hold = false, move = false, snap = false, inked = false;
 };
 
 struct GlGroup {

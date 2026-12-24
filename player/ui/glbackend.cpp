@@ -773,7 +773,7 @@ void GlBackend::evict(int key, int by)
     pool_gen_++;
     table_.release(key);
     if (key < (int)ink_.size())
-        std::fill(ink_[(size_t)key].begin(), ink_[(size_t)key].end(), (uint8_t)2);
+        std::fill(ink_[(size_t)key].begin(), ink_[(size_t)key].end(), kGlInkOwed);
     if (key < (int)groups_.size()) {
         GroupRec& g = groups_[(size_t)key];
         g.cur = -1;
@@ -2123,23 +2123,23 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
 }
 
 int GlBackend::ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed,
-                        uint32_t layer, uint32_t version)
+                        uint32_t layer, uint32_t version, bool cols)
 {
     if (key <= 0 || !open_ || !v.v)
         return 0;
     if ((int)ink_.size() <= key)
         ink_.resize((size_t)key + 1);
-    std::vector<uint8_t>& in = ink_[(size_t)key];
+    std::vector<uint32_t>& in = ink_[(size_t)key];
     size_t bins = (size_t)(shape(key).h + kGlInkRows - 1) / kGlInkRows;
     if (in.size() != bins)
-        in.assign(bins, 2);
+        in.assign(bins, kGlInkOwed);
     if (!held(key, layer, version))
         return 0;
     prof::Scope pc(prof::Copy);
     int top = v.r.y0 - 1, w = v.r.x1 - v.r.x0, done = 0;
     uint32_t k = v.k & 0xFFFFFF;
     for (size_t b = 0; b < bins; b++) {
-        if (in[b] != 2)
+        if (in[b] != kGlInkOwed)
             continue;
         int r0 = top + (int)b * kGlInkRows, r1 = r0 + kGlInkRows;
         bool owe = false;
@@ -2148,11 +2148,24 @@ int GlBackend::ink_scan(int key, const MipView& v, std::initializer_list<const s
                 owe = (*list)[i].y0 - 1 < r1 && (*list)[i].y1 + 1 > r0;
         if (owe)
             continue;
-        bool ink = false;
-        for (int y = std::max(r0, v.r.y0); y < std::min(r1, v.r.y1) && !ink; y++) {
+        uint32_t ink = 0;
+        for (int y = std::max(r0, v.r.y0); y < std::min(r1, v.r.y1) && ink != kGlInkAll; y++) {
             size_t a = (size_t)(y - v.oy) * v.stride + (size_t)(v.r.x0 - v.ox);
-            ink = v.m ? std::any_of(v.m + a, v.m + a + w, [](uint8_t m) { return m != 0; })
-                      : std::any_of(v.v + a, v.v + a + w, [&](uint32_t p) { return (p & 0xFFFFFF) != k; });
+            for (int x = 0, e = 0; x < w; x = e) {
+                int c = std::min((x + 1) / kGlInkW, kGlInkCols - 1);
+                e = c + 1 < kGlInkCols ? std::min(w, (c + 1) * kGlInkW - 1) : w;
+                if (ink >> c & 1)
+                    continue;
+                uint32_t any = 0;
+                if (v.m)
+                    for (int i = x; i < e; i++)
+                        any |= v.m[a + (size_t)i];
+                else
+                    for (int i = x; i < e; i++)
+                        any |= (v.v[a + (size_t)i] ^ k) & 0xFFFFFF;
+                if (any)
+                    ink = cols ? ink | 1u << c : kGlInkAll;
+            }
         }
         in[b] = ink;
         done++;
@@ -2167,10 +2180,10 @@ int GlBackend::ink_owed(int key, uint32_t layer, uint32_t version) const
     size_t bins = (size_t)(shape(key).h + kGlInkRows - 1) / kGlInkRows;
     if (key >= (int)ink_.size() || ink_[(size_t)key].size() != bins)
         return (int)bins;
-    return (int)std::count(ink_[(size_t)key].begin(), ink_[(size_t)key].end(), (uint8_t)2);
+    return (int)std::count(ink_[(size_t)key].begin(), ink_[(size_t)key].end(), kGlInkOwed);
 }
 
-const uint8_t* GlBackend::ink(int key, int& bins) const
+const uint32_t* GlBackend::ink(int key, int& bins) const
 {
     bins = 0;
     if (key <= 0 || key >= (int)ink_.size() || ink_[(size_t)key].empty())
@@ -2290,8 +2303,8 @@ bool GlBackend::pin_view(uint16_t layer, uint32_t version, const PaintedExt* at)
         return false;
     e.version = version;
     int bins = 0;
-    const uint8_t* in = table_.held_src(key, id, version) ? nullptr : ink(key, bins);
-    held_pins_.push_back({key, e, std::vector<uint8_t>(in, in + bins)});
+    const uint32_t* in = table_.held_src(key, id, version) ? nullptr : ink(key, bins);
+    held_pins_.push_back({key, e, std::vector<uint32_t>(in, in + bins)});
     return true;
 }
 
@@ -2950,6 +2963,7 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
     if (s.stale || s.hold ||
         !(layer == kNpRest || layer == kTailNpRest1 || layer == kNpText0 || layer == kNpText0 + 1 || layer == kNpGlow))
         return true;
+    s.inked = layer != kNpGlow;
     if (via_pin) {
         s.bins = (int)h->ink.size();
         s.ink = s.bins ? h->ink.data() : nullptr;
@@ -4015,7 +4029,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
         r.both = false;
     if ((sr.done || warm_end_ < 0) &&
         (layer == kNpText0 || layer == kNpText0 + 1 || layer == kNpRest || layer == kTailNpRest1))
-        ink_scan(key, r.v, {}, id, r.ram);
+        ink_scan(key, r.v, {}, id, r.ram, true);
     budget -= std::max(up, urow);
     if ((sr.done && writing && !r.left.empty()) || (!sr.done && warm_end_ >= 0))
         paint_twin(key, r, src, budget, left);

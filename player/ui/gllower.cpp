@@ -565,17 +565,60 @@ struct Lower {
         }
     }
 
+    static constexpr int kInkCells = 64, kInkRuns = 3;
+
+    static int ink_cells(const GlSrc& src, const GlRect& sub, Rect* out)
+    {
+        int n = 0, at = 0;
+        uint32_t last = 0;
+        for (int b = sub.y0 / kGlInkRows; b * kGlInkRows < sub.y1; b++) {
+            uint32_t m = b < src.bins && src.ink[b] != kGlInkOwed ? src.ink[b] : kGlInkAll;
+            m |= m << 1 & m >> 1;
+            if (__builtin_popcount(m & ~(m << 1)) > kInkRuns)
+                m = (2u << (31 - __builtin_clz(m))) - (1u << __builtin_ctz(m));
+            if (m && m == last) {
+                for (int i = at; i < n; i++)
+                    out[i].y1 += kGlInkRows;
+                continue;
+            }
+            last = m;
+            at = n;
+            for (int x = 0; x < kGlInkCols; x++) {
+                if (!(m >> x & 1))
+                    continue;
+                if (n == kInkCells)
+                    return -1;
+                int x0 = x;
+                while (x + 1 < kGlInkCols && m >> (x + 1) & 1)
+                    x++;
+                out[n++] = Rect{x0 * kGlInkW, b * kGlInkRows, x + 1 < kGlInkCols ? (x + 1) * kGlInkW : sub.x1,
+                                (b + 1) * kGlInkRows};
+            }
+        }
+        return n;
+    }
+
     bool cells(const Op& o, const GlSrc& src, const GlRect& sub, const double* fw)
     {
         GlDraw& g = c.draws[c.count - 1];
         const Rect* rs = nullptr;
+        Rect ink[kInkCells];
         int n = 0, dx = (int)std::lround(fw[2]), dy = (int)std::lround(fw[5]);
         const double at1[9] = {1, 0, (double)dx, 0, 1, (double)dy, 0, 0, 1};
         if (into || src.step != 1 || g.fmt != GlFmt::Premul || g.blend != GlBlend::Over ||
-            g.filter != GlFilter::Nearest || !std::equal(fw, fw + 9, at1) || !fs.rects(o.layer, rs, n))
+            g.filter != GlFilter::Nearest || !std::equal(fw, fw + 9, at1))
             return false;
         int tx = src.tx - (int)src.x0, ty = src.ty - (int)src.y0;
         Rect in = shifted(rect_of(g.clip), fx_int(tx - dx), fx_int(ty - dy)).intersect(rect_of(sub));
+        bool own = !fs.rects(o.layer, rs, n);
+        if (own) {
+            n = src.inked && src.ink && (cuts & kGlCutBands) ? ink_cells(src, sub, ink) : -1;
+            if (n < 0)
+                return false;
+            rs = ink;
+            tx = ty = 0;
+            cut_used = true;
+        }
         uint32_t from = gl_cells_end(c), k = from;
         for (int i = 0; i < n; i++) {
             Rect t = Rect{rs[i].x0 + tx, rs[i].y0 + ty, rs[i].x1 + tx, rs[i].y1 + ty}.intersect(in);
@@ -583,7 +626,7 @@ struct Lower {
                 continue;
             if (k == kGlCells) {
                 static bool said = false;
-                if (!std::exchange(said, true))
+                if (!own && !std::exchange(said, true))
                     log_info("funeos: gl cells: layer %u needs more than %u, drawn whole\n", (unsigned)o.layer,
                              kGlCells);
                 return false;

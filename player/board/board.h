@@ -58,6 +58,7 @@ namespace dflt {
 constexpr bool kMemfd = true;
 constexpr int kGlUpSpans = 0;
 constexpr int kGlOwnAhead = 0;
+constexpr bool kGlPageOver = false;
 constexpr int kFrameOps = 96;
 constexpr long kGlBufKb = 0;
 constexpr SetupForm kSetupForm = SetupForm::None;

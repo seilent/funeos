@@ -384,6 +384,7 @@ constexpr bool kGlFragHigh = true;
 constexpr bool kGlOwnCopy = true;
 constexpr uint64_t kGlOwnCopyPermille = 1000;
 constexpr int kGlOwnAhead = 380;
+constexpr bool kGlPageOver = true;
 constexpr uint32_t kGlBoard = kGlBoardA105;
 constexpr bool kGlProcAddr = false;
 

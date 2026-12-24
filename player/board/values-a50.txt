@@ -377,6 +377,7 @@ trait kGlBufDir "/dev/funeos-gl"
 trait kGlBufKb 193540
 trait kGlUpSpans 384
 trait kGlOwnAhead 0
+trait kGlPageOver 0
 trait kFrameOps 96
 trait kGlProcAddr 0
 trait kWebId 1061

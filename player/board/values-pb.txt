@@ -330,6 +330,7 @@ trait kSetupForm None
 trait kGlBufKb 0
 trait kGlUpSpans 0
 trait kGlOwnAhead 0
+trait kGlPageOver 0
 trait kFrameOps 96
 trait kWebId 0
 trait kWebRoot "/usr/share/funeos"

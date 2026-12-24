@@ -377,6 +377,7 @@ trait kGlLoader Bgal
 trait kGlBufKb 0
 trait kGlUpSpans 0
 trait kGlOwnAhead 0
+trait kGlPageOver 0
 trait kFrameOps 96
 trait kGlProcAddr 1
 trait kWebId 0

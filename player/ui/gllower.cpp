@@ -126,6 +126,47 @@ bool solid(const GlDraw& g)
             (g.op == GlOp::Fill && (g.color >> 24) == 255));
 }
 
+uint32_t dim_color(const GlDraw& dim) { return (dim.alpha * 255 + 128) / 256 << 24 | (dim.color & 0xFFFFFF); }
+
+bool page_dim(GlFrameCmd& c, float tw, float th)
+{
+    if (c.count < 2)
+        return false;
+    const Rect all{0, 0, (int)tw, (int)th};
+    auto quad = [](const GlDraw& g) {
+        return g.op == GlOp::Quad && g.src[0] && g.blend == GlBlend::Over && g.gain == kGlAlphaOne && !g.lift &&
+               !gl_cells(g) && (g.fmt == GlFmt::Opaque || g.fmt == GlFmt::Premul);
+    };
+    auto whole = [&](const GlDraw& g) {
+        Rect r;
+        return screen_rect(g.m, tw, th, r) && same(r.intersect(rect_of(g.clip)), all);
+    };
+    GlDraw& page = c.draws[0];
+    const GlDraw& dim = c.draws[c.count - 1];
+    if (dim.op != GlOp::Fill || dim.alpha == 0 || dim.alpha >= kGlAlphaOne || dim.color != (0xFF000000u | c.ground) ||
+        !quad(page) || page.fmt != GlFmt::Opaque || page.alpha != kGlAlphaOne || !whole(page) || !whole(dim))
+        return false;
+    float over = 0;
+    for (uint32_t i = 1; i + 1 < c.count; i++) {
+        const GlDraw& g = c.draws[i];
+        Rect r;
+        if (!quad(g) || !screen_rect(g.m, tw, th, r))
+            return false;
+        r = r.intersect(rect_of(g.clip));
+        over += r.empty() ? 0 : (float)(r.x1 - r.x0) * (float)(r.y1 - r.y0);
+    }
+    if (over * 2 > tw * th)
+        return false;
+    for (uint32_t i = 1; i + 1 < c.count; i++) {
+        c.draws[i].op = GlOp::ScrimMix;
+        c.draws[i].color = dim_color(dim);
+    }
+    page.alpha = kGlAlphaOne - dim.alpha;
+    page.clip = gl_of(all);
+    c.count--;
+    return true;
+}
+
 void fuse(GlFrameCmd& c, float tw, float th, int skip)
 {
     if (c.count < 2 || (int)c.count - 2 == skip)
@@ -148,7 +189,7 @@ void fuse(GlFrameCmd& c, float tw, float th, int skip)
     a.clip = gl_of(ca);
     if (b.op == GlOp::Fill) {
         a.op = GlOp::ScrimMix;
-        a.color = (b.alpha * 255 + 128) / 256 << 24 | (b.color & 0xFFFFFF);
+        a.color = dim_color(b);
     } else {
         a.op = GlOp::StripMix;
         a.src[1] = b.src[0];
@@ -177,8 +218,9 @@ void fuse_over(GlFrameCmd& c, float tw, float th, int skip)
     if (sa.x1 - sa.x0 != ra.x1 - ra.x0 || sa.y1 - sa.y0 != ra.y1 - ra.y0 || sb.x1 - sb.x0 != rb.x1 - rb.x0 ||
         sb.y1 - sb.y0 != rb.y1 - rb.y0)
         return;
-    Rect ov = ra.intersect(rb), ca = rect_of(a.clip);
-    if (ov.empty() || !same(ca.intersect(ov), rect_of(b.clip).intersect(ov)) || (rb.y0 > ra.y0 && rb.y1 < ra.y1))
+    Rect ov = ra.intersect(rb), ca = rect_of(a.clip), cb = rect_of(b.clip).intersect(rb);
+    if (ov.empty() || !same(ca.intersect(ov), rect_of(b.clip).intersect(ov)) || (rb.y0 > ra.y0 && rb.y1 < ra.y1) ||
+        !same(cb.intersect(ra), cb))
         return;
     GlDraw page = a;
     float h = (float)(ra.y1 - ra.y0), sy = (float)(ov.y1 - ov.y0) / h, oy = (float)(ov.y0 - ra.y0) / h;
@@ -953,7 +995,8 @@ struct Lower {
             g->alpha = (uint32_t)times(ga, o.a);
             g->clip = gl_of(dc);
             rect_matrix(gm, rr, g->m, tw, th);
-            fuse(c, tw, th, composed_at);
+            if (!board::kGlPageOver || into || !page_dim(c, tw, th))
+                fuse(c, tw, th, composed_at);
             return;
         }
         Xform q = o.xf;

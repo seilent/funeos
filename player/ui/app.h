@@ -874,7 +874,10 @@ public:
     std::vector<uint32_t> web_queue() const;
     uint32_t web_relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused)
     {
-        return pled_.relink(moved, fold, by, refused);
+        uint32_t n = pled_.relink(moved, fold, by, refused);
+        for (Favorites* f : {favs_, dislikes_})
+            n += f ? f->relink(moved, fold, by, refused) : 0;
+        return n;
     }
     std::vector<std::string> web_lists_held() const { return pled_.held(); }
     uint32_t web_drop(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths);

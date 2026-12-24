@@ -1,8 +1,11 @@
 #include "favorites.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
+#include <utility>
 
 #include "../lib/art.h"
 #include "../lib/persist.h"
@@ -26,9 +29,16 @@ void Favorites::reload() { waiting_++; }
 void Favorites::reread(ArtService* art)
 {
     art_ = art;
+    replayed_ = stuck_ = false;
+    retry();
+}
+
+void Favorites::retry()
+{
+    again();
     reload();
-    if (art && art->running()) {
-        art->fetch(file());
+    if (art_ && art_->running()) {
+        art_->fetch(file());
         return;
     }
     std::vector<uint8_t> raw;
@@ -55,8 +65,22 @@ void Favorites::loaded(int status, const std::vector<uint8_t>& raw, unsigned lef
     list_logged(*logged_, m3u_rows(d_.doc));
     ready_ = true;
     adopted_ = status == 2;
-    if (persist_ && status == 2)
-        save(LogBy::Unit);
+    uint32_t crc = status > 0 ? crc32(raw.data(), raw.size()) : 0;
+    std::vector<Owed> owed = std::exchange(owed_, {});
+    auto held = std::find_if(owed.rbegin(), owed.rend(), [crc](const Owed& o) { return o.crc && o.crc == crc; });
+    LogBy by = LogBy::Unit;
+    for (auto o = held.base(); o != owed.end(); ++o)
+        if (link(o->moved, o->fold) > 0) {
+            by = o->by;
+            owed_.push_back(std::move(*o));
+        }
+    bool due = status == 2 || !owed_.empty();
+    if (!due)
+        replayed_ = stuck_ = false;
+    if (persist_ && due && !stuck_) {
+        replayed_ = true;
+        save(by);
+    }
     if (persist_ && status > 0) {
         if (left & 1)
             persist_->remove(file() + ".tmp", file());
@@ -75,6 +99,10 @@ uint64_t Favorites::save(LogBy by)
     uint64_t size = bytes.size();
     uint64_t seq = persist_->write(file(), std::move(bytes), adopted_ ? file() + ".new" : "", 0644, WriteForm::Synced);
     waits_.add(seq, d_.list.source);
+    std::move(owed_.begin(), owed_.end(), std::back_inserter(sent_));
+    owed_.clear();
+    if (!sent_.empty())
+        sent_.back().crc = crc;
     std::vector<std::string> rows = m3u_rows(d_.doc);
     log_list(persist_, log_, file(), d_.list.source, logged_, std::move(rows), false, by, "", crc, size);
     return seq;
@@ -87,9 +115,16 @@ size_t Favorites::add_bytes(const std::vector<uint32_t>& tracks) const
 
 bool Favorites::poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok)
 {
-    if (waits_.poll(persist_, card_id, card_gen, holding, card_ok && !holding && at_rest).empty())
+    bool wrote = waits_.pending();
+    if (waits_.poll(persist_, card_id, card_gen, holding, card_ok && !holding && at_rest).empty()) {
+        if (wrote && !waits_.pending()) {
+            sent_.clear();
+            replayed_ = stuck_ = false;
+        }
         return false;
+    }
     fprintf(stderr, "funeos: %s write failed, reread from the card\n", d_.list.name.c_str());
+    stuck_ = replayed_;
     retry();
     return true;
 }
@@ -191,6 +226,45 @@ long Favorites::move_to(size_t row, uint32_t track, size_t to, LogBy by)
     save(by);
     index();
     return at;
+}
+
+int Favorites::link(const std::vector<M3uMove>& moved, bool fold)
+{
+    M3u doc = d_.doc;
+    if (!m3u_relink(doc, d_.dir, moved, fold))
+        return 0;
+    bool any = false;
+    for (size_t i = 0; i < doc.items.size(); i++)
+        any = any || doc.items[i].rel != d_.doc.items[i].rel;
+    if (!any)
+        return 0;
+    if (m3u_size(doc) > kListReadMax) {
+        fprintf(stderr, "funeos: %s not relinked: %s\n", d_.list.name.c_str(), strerror(EFBIG));
+        return -1;
+    }
+    d_.doc = std::move(doc);
+    return 1;
+}
+
+uint32_t Favorites::relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused)
+{
+    if (!ready()) {
+        owed_.push_back({moved, fold, by});
+        return 0;
+    }
+    int n = link(moved, fold);
+    refused += n < 0;
+    if (n <= 0)
+        return 0;
+    owed_.push_back({moved, fold, by});
+    save(by);
+    return 1;
+}
+
+void Favorites::again()
+{
+    owed_.insert(owed_.begin(), std::make_move_iterator(sent_.begin()), std::make_move_iterator(sent_.end()));
+    sent_.clear();
 }
 
 bool Hearts::moving(uint32_t track) const

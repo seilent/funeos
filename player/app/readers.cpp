@@ -148,11 +148,13 @@ void Readers::release(int r)
         return;
     case kArt:
         art->hold(false, HoldKind::Release, left_, left_ && same_);
+        for (Favorites* f : {favs, dislikes})
+            if (f) {
+                if (left_ && !same_)
+                    f->forget();
+                f->reread(art);
+            }
         left_ = false;
-        if (favs)
-            favs->reread(art);
-        if (dislikes)
-            dislikes->reread(art);
         if (edits)
             edits->reread();
         return;

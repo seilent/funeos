@@ -23,10 +23,16 @@ public:
     {
         data_ = dir;
         waits_.clear();
+        again();
+    }
+    void forget()
+    {
+        owed_.clear();
+        sent_.clear();
     }
     std::string file() const { return root_ + "/" + d_.list.source; }
     void reread(ArtService* art);
-    void retry() { reread(art_); }
+    void retry();
     uint32_t fold_passes() const { return d_.fold_passes(); }
     void reload();
     void loaded(int status, const std::vector<uint8_t>& raw, unsigned left);
@@ -41,6 +47,7 @@ public:
     long remove_row(size_t row, uint32_t track, LogBy by);
     long move_row(size_t row, uint32_t track, int d, LogBy by);
     long move_to(size_t row, uint32_t track, size_t to, LogBy by);
+    uint32_t relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused);
     const Playlist& list() const { return d_.list; }
     uint32_t rev() const { return rev_; }
     size_t bytes() const { return m3u_size(d_.doc); }
@@ -52,9 +59,18 @@ public:
     ListWaits& waits() { return waits_; }
 
 private:
+    struct Owed {
+        std::vector<M3uMove> moved;
+        bool fold = false;
+        LogBy by = LogBy::Unit;
+        uint32_t crc = 0;
+    };
+
     void resolve();
     void index();
     uint64_t save(LogBy by);
+    int link(const std::vector<M3uMove>& moved, bool fold);
+    void again();
 
     Persist* persist_ = nullptr;
     ChgLog* log_ = nullptr;
@@ -66,7 +82,8 @@ private:
     std::vector<uint32_t> sorted_;
     std::shared_ptr<ListLog> logged_ = std::make_shared<ListLog>();
     ListWaits waits_;
-    bool ready_ = false, failed_ = false, adopted_ = false;
+    std::vector<Owed> owed_, sent_;
+    bool ready_ = false, failed_ = false, adopted_ = false, replayed_ = false, stuck_ = false;
     int waiting_ = 0;
     uint32_t rev_ = 1;
 };

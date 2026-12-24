@@ -2002,7 +2002,7 @@ AlbumQuads AlbumPage::quads(int64_t now, bool hide_focus, bool covered)
     AlbumQuads q;
     int bottom = px(content_bottom()), top = ring_top_px(), tx = px64(text_x());
     q.pane_y = list_.view_px();
-    q.rows_clip = {0, px64(rows_top()), kPortraitW, bottom};
+    q.rows_clip = rows_clip();
     q.press_clip = {0, px64(rows_top() - kept_u(tok::albumRowsGap)), kPortraitW, bottom};
     q.ring_a = ring_alpha();
     q.focused = rings_.on && !hide_focus ? rings_.ring : -1;
@@ -2031,9 +2031,9 @@ AlbumQuads AlbumPage::quads(int64_t now, bool hide_focus, bool covered)
     return q;
 }
 
-bool AlbumPage::paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown, bool rings_off)
+bool AlbumPage::paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown)
 {
-    bool rings = rings_.on && !rings_off;
+    bool rings = rings_.on;
     Row& row = list_.slot(r);
     fx a = rings ? tok::type_listPrimary_alphaDim
                  : list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
@@ -2042,11 +2042,16 @@ bool AlbumPage::paint_row(Canvas& c, int r, int top, int64_t now, bool focus_sho
     return draw_list_row(c, fonts_, &glyphs_, row, top, a, false, list_.glow(r, now), now, focus_shown && !rings);
 }
 
-bool AlbumPage::paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, bool focus_shown, bool rings_off)
+bool AlbumPage::paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, const Look& look, bool focus_shown)
 {
     int n = rows_.count();
     if (n == 0)
         return true;
+    int rest = list_.rest_row();
+    bool on = std::exchange(rings_.on, look.rings);
+    list_.set_rest(true);
+    list_.set_rest_row(look.rest);
+    list_.set_rest_mix(look.step, look.mix);
     Rect keep = c.clip();
     c.set_clip(Rect{0, at, kPortraitW, at + y1 - y0}.intersect(keep));
     bool ok = true;
@@ -2056,43 +2061,23 @@ bool AlbumPage::paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, bool 
             break;
         if (px64(list_.row_top(r + 1)) <= y0)
             continue;
-        ok = paint_row(c, r, at + top - y0, now, focus_shown, rings_off) && ok;
+        ok = paint_row(c, r, at + top - y0, now, focus_shown) && ok;
     }
     c.set_clip(keep);
+    list_.set_rest(false);
+    list_.set_rest_row(rest);
+    list_.set_rest_step(-1, false);
+    rings_.on = on;
     return ok;
 }
 
-int AlbumPage::fade_rows(int64_t now, int* rows, int cap)
+int AlbumPage::playing_row() const
 {
-    int k = 0;
-    auto put = [&](int r) {
-        for (int i = 0; i < k; i++)
-            if (rows[i] == r)
-                return;
-        if (k < cap)
-            rows[k++] = r;
-    };
     int n = rows_.count();
-    if (!rings_.on && list_.focus_moving(now))
-        for (int r = 0; r < n; r++) {
-            fx rest = r == list_.focus_row() ? tok::type_listPrimary_alpha : tok::type_listPrimary_alphaDim;
-            if (list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim) != rest)
-                put(r);
-        }
-    if (list_.press_stale(now))
-        for (int r = list_.first_drawn(); r <= list_.last_visible() && r < n; r++) {
-            if (!list_.press_stale_row(r, now))
-                continue;
-            if (list_.press_drawn(r))
-                put(r);
-            else
-                list_.press_draw(r, 0, now);
-        }
-    if (list_.glow_live(now))
-        for (int r = list_.first_visible(); r <= list_.last_visible() && r < n; r++)
-            if (list_.glow(r, now))
-                put(r);
-    return k;
+    for (int r = 0; rows_.player && r < n; r++)
+        if (rows_.player->track() == rows_.tracks[(size_t)r])
+            return r;
+    return -1;
 }
 
 int AlbumPage::rows_reach() const { return px64(list_.row_top(rows_.count())); }

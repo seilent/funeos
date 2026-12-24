@@ -1623,8 +1623,6 @@ public:
     bool shot_album_cpu(Canvas& c, int64_t now);
     int shot_album_marks();
     Rect shot_album_at(AlbumRaster r) const { return alb_at_[(int)r]; }
-    Rect shot_album_ahead() const { return alb_ahead_at_; }
-    bool shot_album_ahead_live() const { return alb_ahead_live_; }
     int shot_album_h() const { return alb_h_; }
     bool shot_album_window(int& base, int& top, int& bottom) const
     {
@@ -4901,7 +4899,7 @@ private:
         PageId page = PageId::Np;
         uint32_t album = 0;
         uint64_t rows_version = 0;
-        int base = 0, top = 0, bottom = 0, h = 0, focus = -1;
+        int base = 0, top = 0, bottom = 0, h = 0, rest = -1;
         uint32_t gen = 0;
         bool rings = false, shown = true, on = false;
         int spot = -1;
@@ -4940,9 +4938,10 @@ private:
     bool album_layout(AlbumPage& ap, int h);
     bool album_paint(AlbumPage& ap, int y0, int y1, int64_t now, bool shown);
     bool album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool frame);
-    uint64_t album_ahead_version(const AlbumPage& ap, const AlbumQuads& q) const;
-    bool album_ahead_ok(const AlbumPage& ap, const AlbumQuads& q) const;
-    bool album_ahead(AlbumPage& ap, const AlbumQuads& q, int64_t now);
+    bool album_looks(const AlbumPage& ap) const;
+    void album_steps(AlbumPage& ap, int64_t now, bool fresh);
+    void album_drew(AlbumPage& ap, int64_t now, bool cpu);
+    Painted album_step(Canvas& c, int oy, int row, fx mix);
     bool album_w7(AlbumPage& ap);
     bool album_press(AlbumPage& ap, const AlbumQuads& q);
     int album_marks(const AlbumPage& ap, const AlbumQuads& q) const;
@@ -6396,11 +6395,12 @@ private:
     PaneSeen piv_seen_;
     PaneMark pane_mark_[2];
     AlbumMark alb_mark_;
-    AlbumBand alb_w7_, alb_press_, alb_ahead_;
-    Rect alb_at_[(int)AlbumRaster::Count], alb_ahead_at_;
-    int alb_ahead_row_ = -1, alb_ahead_d0_ = 0;
-    bool alb_ahead_live_ = false;
-    int alb_h_ = 0, alb_fade_[8] = {}, alb_nfade_ = 0, alb_v0_ = 0;
+    AlbumBand alb_w7_, alb_press_;
+    Rect alb_at_[(int)AlbumRaster::Count];
+    bool alb_shown_ = false, alb_bare_ = false;
+    pos64 alb_shown_off_ = 0;
+    int64_t alb_halo_at_ = -1, alb_said_at_ = -1;
+    int alb_h_ = 0, alb_v0_ = 0;
     uint32_t alb_art_album_ = kNone;
     int alb_art_px_ = 0;
     bool alb_art_shown_ = false, alb_live_ = false, alb_gpu_ = false, alb_start_ = false, alb_said_ = false;
@@ -6629,7 +6629,7 @@ private:
     RestLook rest_look_, rest_prev_look_;
     struct PressPart {
         int row = -1, glow = 0, a = 0;
-        bool up = false, layer = false, lit = false, arc = false;
+        bool up = false, layer = false, lit = false, arc = false, ready = false;
         uint64_t key = 0, geo = 0, whole_geo = 0;
         uint32_t ver = 0, whole_ver = 0;
         Rect r, clip, title, part[2], cut;
@@ -6682,7 +6682,7 @@ private:
     uint16_t lift_warm_ids_[kLiftRows] = {};
     int lift_warm_n_ = 0;
     fd::Warm lift_warm_by_ = fd::Warm::Press;
-    bool press_short_ = false;
+    bool press_short_ = false, press_hand_ = false;
     Rect press_ring_was_, press_ring_;
     Coverage press_arc_;
     int press_arc_d_ = 0, press_arc_stroke_ = 0, press_arc_sweep_ = 0;
@@ -6698,7 +6698,8 @@ private:
     Rect press_ink_box(const GlowText& t);
     bool press_parts(PageId id, int64_t now, uint32_t qv, bool list = false);
     template <class V> bool press_parts_on(PageId id, V* v, int64_t now, uint32_t qv, bool list);
-    bool press_step_row(PageId id, ListView& v, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr);
+    bool press_step_row(PageId id, ListView& v, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr,
+                        bool drawn = true);
     Rect tile_title_rows(DetailPage& d, ListView& v, int r, int64_t now);
     bool press_tile_row(DetailPage& d, ListView& v, int r, int64_t now, const RestLook& named, Rect band,
                         PressRow& pr);
@@ -6776,6 +6777,7 @@ private:
     Thumb rest_frame_ops(Frame& f, PageId id, int64_t now, uint32_t qv);
     bool rest_frame(int64_t now, Presenter& p, Rect& d);
     bool list_geom(PageId id, ListGeom& g);
+    bool row_geom(PageId id, ListGeom& g);
     pos64 list_offset(PageId id);
     bool list_moving(PageId id);
     bool list_busy(PageId id, int64_t now);
@@ -6801,6 +6803,9 @@ private:
         int row = -1;
         uint64_t seq = 0;
     } row_hop_;
+    struct StepRun {
+        bool first = false, still = false, fresh = false;
+    };
     struct RowLate {
         int row = -1, id = 0, n = 0;
     } row_late_;
@@ -6809,12 +6814,13 @@ private:
     bool list_steps(PageId id, int64_t now, const ListGeom& g, bool build);
     bool list_scan(PageId id, int64_t now, const ListGeom& g, bool build);
     template <class V>
-    bool row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestLook& look, bool build, bool* used);
+    bool row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestLook& look, bool build, bool* used,
+                   const StepRun& run);
     void row_late(int row, int id);
-    bool list_steps_end(PageId id, int64_t now, const ListGeom& g, const bool* used);
+    bool list_steps_end(PageId id, int64_t now, const ListGeom& g, const bool* used, bool halo = false);
     int live_view(PageId id);
     bool lift_scan(PageId id, int64_t now, const ListGeom& g, bool frame);
-    void list_step_ops(Frame& f, const ListGeom& g, uint16_t first, int cap, bool flat);
+    void list_step_ops(Frame& f, const ListGeom& g, uint16_t first, int cap, bool flat, uint16_t over = kPageList);
     int list_pure(PageId id, ListView& v, int row, Rect box, const RestLook& look, bool test);
     int list_layer(int row, Rect rows, Rect box, int view, const RestLook& look, int step, fx mix, uint64_t key,
                    uint64_t base, bool* used, int fade, bool lift = false);

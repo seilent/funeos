@@ -789,8 +789,14 @@ public:
     void raster_size(AlbumRaster r, int& w, int& h);
     bool paint_raster(AlbumRaster r, Canvas& c, Rect at, int ring = -1, bool focused = false);
     AlbumQuads quads(int64_t now, bool hide_focus = false, bool covered = false);
-    bool paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, bool focus_shown = true, bool rings_off = false);
-    int fade_rows(int64_t now, int* rows, int cap);
+    struct Look {
+        int rest = -1, step = -1;
+        fx mix = 0;
+        bool rings = false;
+    };
+    bool paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, const Look& look, bool focus_shown = true);
+    int playing_row() const;
+    Rect rows_clip() const { return {0, px64(rows_top()), kPortraitW, px(content_bottom())}; }
     Thumb album_thumb(int64_t now) { return thumb_step(now); }
     int rows_reach() const;
     const Image* art_tile(bool& shown);
@@ -816,6 +822,7 @@ public:
     bool pressing(int64_t now) const override { return ring_alpha() == 256 && rings_.pressing(now); }
     int ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap) override;
     bool ring_presses_rest(int64_t now) const override { return rings_.rest(now); }
+    bool row_steps() const override { return !rings_.on; }
     int ring_focus() const override { return rings_.on ? rings_.ring : -1; }
     void rings_shown(int64_t now) override
     {
@@ -869,7 +876,7 @@ private:
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     int lines_top() const;
     int lines_bottom() const;
-    bool paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown, bool rings_off = false);
+    bool paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown);
     void fade_focus();
     Act ring_act();
     void draw_art(Canvas& c);

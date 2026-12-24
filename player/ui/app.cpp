@@ -8874,6 +8874,8 @@ void App::np_end()
     np_cuts_restore();
     std::vector<uint8_t>().swap(np_alpha_);
     np_.hold_lines(false, now_);
+    if (phase_ == Phase::NpExit)
+        np_.drop_fade();
     np_ring_ = Layer(0, 0);
     np_ticks_ = Layer(0, 0);
     np_status_ = Layer(0, 0);
@@ -38417,7 +38419,7 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
                 gen = content_gen_;
                 tag = 1;
                 if (role == gl::Np && kind == MoveKind::T7) {
-                    gen = (uint32_t)move_serial() * 2654435761u ^ (np_.art_fading() ? content_gen_ : 0u);
+                    gen = (uint32_t)move_serial() * 2654435761u;
                     l.avail = mv_.np_whole ? 1 << 30 : kPortraitH * mv_.np_slice / std::max(1, mv_.np_slices) + 1;
                     l.band = true;
                 }
@@ -46485,6 +46487,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     }
     if (!t8) {
         np_.hold_lines(true, now_);
+        np_.hold_fade();
         m.np_ring_owed = m.np_strips_owed = true;
         m.np_clock = status_clock_;
         m.np_pct = status_percent_;
@@ -47286,6 +47289,8 @@ bool App::np_slice(int64_t at, bool all)
     bool gated = e < np_gate_;
     int64_t lead = (m.np_slices + m.np_per - 1) / m.np_per + 1 + m.np_ring_owed + m.np_strips_owed;
     bool room = e < due - lead * (period_ns_ / 1000000);
+    if (!t8 && !art_ask_ns_ && m.np_slice == 0)
+        np_.skip_fade();
     if (!t8 && !all && art_ask_ns_ && m.np_slice == 0) {
         if (room)
             gated = true;
@@ -48374,6 +48379,7 @@ Rect App::draw_page(int64_t now, Presenter& p)
             return np_pose_show(now, p);
         np_pose_end();
 #endif
+        np_.land_fade(finger_);
         if (np_.by_ops())
             return np_show(now, p);
         backend_.drop_held();
@@ -53384,6 +53390,8 @@ void App::frame_at(int64_t now, Presenter& p)
         if (over_ == Over::None && !storage_)
             open_volume(now);
     }
+    if (phase_ == Phase::Np && (over_ != Over::None || lock_shown_ || saver_.visible(now)))
+        np_.land_fade(false);
     if (over_ != Over::None) {
         page_np(now);
         page_home();

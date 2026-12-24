@@ -393,6 +393,7 @@ void NowPlaying::slide_aim()
 
 void NowPlaying::slide_lock()
 {
+    drop_fade();
     drag_.live = drag_.locked = true;
     slide_aim();
     int side = std_px(kLay.art);
@@ -413,6 +414,7 @@ bool NowPlaying::slide_commit(int dir, int64_t cap)
     uint32_t to = dir > 0 ? drag_.next : drag_.prev;
     if (to == kNone)
         return false;
+    drop_fade();
     drag_.target = to;
     drag_.dir = dir > 0 ? 1 : -1;
     drag_.from = drag_.d + (dir > 0 ? tok::canvasW : -tok::canvasW);
@@ -489,6 +491,8 @@ int NowPlaying::art_in(int64_t now)
         art_track_ = kNone;
     if (art_track_ == kNone)
         return 256;
+    if (art_wait_)
+        return 0;
     if (art_from_ < 0)
         art_from_ = now;
     int d = ms(tok::motion_t7Fade);
@@ -500,11 +504,37 @@ int NowPlaying::art_in(int64_t now)
     return alpha256(curve(Curve::EaseOut, progress(now - art_from_, d)));
 }
 
+void NowPlaying::hold_fade()
+{
+    art_from_ = -1;
+    art_wait_ = true;
+}
+
+void NowPlaying::land_fade(bool touched)
+{
+    if (art_wait_ && art_track_ != kNone && !(touched && lyrics_shown()))
+        mark(kSiteArtIn);
+    art_wait_ = art_wait_ && touched;
+}
+
+void NowPlaying::drop_fade()
+{
+    art_track_ = kNone;
+    art_wait_ = false;
+}
+
+void NowPlaying::skip_fade()
+{
+    Scope scope(Fit::Kept, "np");
+    if (art_track_ != kNone && tiles_.track(shown_.track, std_px(tok::npArt)))
+        art_track_ = kNone;
+}
+
 bool NowPlaying::art_fading()
 {
     if (art_track_ != shown_.track || variant_)
         art_track_ = kNone;
-    if (art_track_ == kNone)
+    if (art_track_ == kNone || art_wait_)
         return false;
     Scope scope(Fit::Kept, "np");
     int side = std_px(tok::npArt);
@@ -4989,8 +5019,8 @@ void NowPlaying::covers(int64_t now)
             cover_ver_[j]++;
             ops_gen_ += c.drawn;
         }
-        if (!sliding && c.drawn && c.shown && c.img) {
-            art_drawn_ = c.img;
+        if (c.drawn && c.shown && c.img) {
+            art_drawn_ = sliding ? art_drawn_ : c.img;
             art_a_ = art_in(now);
         }
     }

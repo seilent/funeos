@@ -403,6 +403,10 @@ public:
         art_track_ = shown_.track;
         art_from_ = -1;
     }
+    void hold_fade();
+    void land_fade(bool touched);
+    void skip_fade();
+    void drop_fade();
     bool art_fading();
     uint64_t content_key(bool lines = true) const;
     bool render_awake(Canvas& c, int64_t now, Rect band);
@@ -1564,7 +1568,7 @@ private:
     std::vector<GlowText> title_text_;
     const Image* art_drawn_ = nullptr;
     int art_a_ = 256;
-    bool art_skip_ = false, art_hole_ = false;
+    bool art_skip_ = false, art_hole_ = false, art_wait_ = false;
     uint32_t art_track_ = kNone;
     int64_t art_from_ = -1;
     bool seeking_ = false, seek_dirty_ = false;

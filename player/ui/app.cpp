@@ -46838,11 +46838,12 @@ Rect App::draw_page(int64_t now, Presenter& p)
     if constexpr (board::kReader)
         if (Rect rd; read_frame(now, p, rd))
             return rd;
-    gpu_cpu_tick();
+    page_full_ = page_full_ || backend_.after();
     if (Rect pd; pivot_frame(now, p, pd))
         return pd;
     if (Rect ad; album_frame(now, p, ad))
         return ad;
+    gpu_cpu_tick();
     if (phase_ == Phase::Np && !stack_.empty() && top() == PageId::Np) {
         {
             prof::Scope ps(prof::NpStep);

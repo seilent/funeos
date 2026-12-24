@@ -727,6 +727,11 @@ public:
         for (int64_t* t : {&bd_fade_at_, &handed_from_, &handed_out_, &next_at_})
             if (*t >= 0)
                 *t = *t >= at ? std::max(*t, now) : *t + now - at;
+        if (band_.f) {
+            if (band_.at >= 0)
+                band_.at += now - band_.t1;
+            band_.t1 = now;
+        }
     }
     bool backdrop_deferred() const { return bd_deferred_; }
     bool backdrop_stale(int64_t now) const;

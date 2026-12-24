@@ -56116,7 +56116,7 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
                     o->a = 256;
                 }
         bool rowed = steps && rows_run();
-        ListFrom from = rowed ? ListFrom{} : list_from(*list, qv);
+        ListFrom from = rowed || (steps && list_timed_.lead >= 0) ? ListFrom{} : list_from(*list, qv);
         int y0 = l.y0 - list->view, y1 = l.y1 - list->view;
         bool rect = from.by == ListBy::Rect;
         auto rows = [&](uint16_t oid, int a, int b) {
@@ -56146,6 +56146,9 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
             rows(20, y0, from.y0);
             rows(kOpListTail, from.y1, y1);
         } else {
+            if (steps && list_timed_.way)
+                list_steer(f, kOpListSteer, *list, y0 - (list_timed_.way < 0 ? list->lead : 0),
+                           y1 + (list_timed_.way > 0 ? list->lead : 0));
             rows(20, y0, y1);
         }
         if (steps)
@@ -58080,6 +58083,38 @@ void App::list_step_ops(Frame& f, const ListGeom& g, uint16_t first, int cap, bo
     }
 }
 
+uint32_t App::list_page_ver() const
+{
+    bool owned = rest_prev_ && rest_shown_ <= rest_prev_ && rest_logged(rest_prev_, rest_ver_);
+    return !backend_.layer_whole(kRestPage, rest_ver_) && owned && backend_.layer_whole(kRestPage, rest_prev_)
+               ? rest_prev_
+               : rest_ver_;
+}
+
+void App::list_await(PageId id, int64_t now)
+{
+    ListView* v = id == PageId::Settings ? nullptr : rest_list(id);
+    Scroll& s = v ? v->scroll() : settings_.scroll();
+    ListTimed& w = list_timed_;
+    w.way = 0;
+    if (!s.animating() || (!v && id != PageId::Settings)) {
+        w.lead = -1;
+        return;
+    }
+    if (w.of != &s || w.seq != s.anims()) {
+        w = ListTimed{&s, s.anims()};
+        ListGeom g;
+        if (backend_.gpu_on() && list_geom(id, g) &&
+            (!backend_.layer_whole(kPageList, list_ver_, Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view}) ||
+             !backend_.layer_whole(kRestPage, list_page_ver())))
+            w.lead = now;
+    }
+    if (w.lead >= 0 && !s.hold(now))
+        w.lead = -1;
+    if (w.lead < 0)
+        w.way = s.target() < s.pos() ? -1 : 1;
+}
+
 bool App::list_frame(int64_t now, Presenter& p, Rect& d)
 {
     if (list_wait_ && !list_run_ && (list_cpu_ || list_due_)) {
@@ -58097,14 +58132,17 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     {
         Scope scope(page_fit(id), "list");
         pivot_book(id, now);
+        list_await(id, now);
         with_list_page(id, [&](auto& pg) { pg.step(now); });
         if (ListView* v = id == PageId::Settings ? nullptr : rest_list(id))
             v->settle_view(false);
         run = list_moving(id);
         off = list_offset(id);
     }
-    if (!list_geom(id, g) || !list_steps(id, now, g, true))
+    if (!list_geom(id, g) || !list_steps(id, now, g, true)) {
+        list_timed_.lead = -1;
         return false;
+    }
     d = {};
     DrawMark m;
     page_mark(id, m, false);
@@ -58121,10 +58159,9 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     if (run) {
         bool start = !list_run_;
         list_run_ = true;
-        bool owned = rest_prev_ && rest_shown_ <= rest_prev_ && rest_logged(rest_prev_, rest_ver_);
         bool vw = backend_.layer_whole(kRestPage, rest_ver_);
         bool pw = rest_prev_ && backend_.layer_whole(kRestPage, rest_prev_);
-        list_rest_ver_ = vw ? rest_ver_ : owned && pw ? rest_prev_ : rest_ver_;
+        list_rest_ver_ = list_page_ver();
         const uint32_t said[] = {rest_ver_, rest_prev_, rest_shown_, vw, pw};
         if (log_info_on() && (start || !std::equal(std::begin(said), std::end(said), list_said_))) {
             std::copy(std::begin(said), std::end(said), list_said_);
@@ -58139,7 +58176,8 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
             list_look_ = rest_look_;
     }
     rest_wait_ = list_wait_ && !list_run_;
-    bool moved = m.off != off || list_due_, full = page_full_, toast = rest_toast(now), press = press_stale();
+    bool moved = m.off != off || list_due_ || list_timed_.lead >= 0, full = page_full_, toast = rest_toast(now),
+         press = press_stale();
     if (!moved && !stepped && !rest_due_ && !full && t == m.thumb && !toast && !press &&
         list_rest_ver_ == rest_shown_ && !nav_due(now)) {
         tick_nones_ += !backend_.due() && !list_wait_;
@@ -58188,13 +58226,19 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         return true;
     }
     FrameHooks hooks;
-    fd::Shown s = show(f, rest_src_, p, now, hooks);
+    ShowOpts o;
+    o.timed = list_timed_.lead >= 0 || list_timed_.way;
+    o.lead = list_timed_.lead;
+    fd::Shown s = show(f, rest_src_, p, now, hooks, o);
     rest_due_ = s != fd::Shown::Cpu && backend_.due();
     list_due_ = s == fd::Shown::Cpu && backend_.due();
     if (press && (s == fd::Shown::Cpu || s == fd::Shown::Gpu))
         press_chrome_drew();
     if (s != fd::Shown::Cpu && s != fd::Shown::Gpu)
         return true;
+    if (int64_t from = std::exchange(list_timed_.lead, -1); from >= 0 && log_info_on())
+        log_info("funeos: list timed scroll waited %lld ms, %s\n", (long long)(now - from),
+                 s == fd::Shown::Gpu ? "gpu" : "cpu");
     if (full)
         page_full_ = false;
     list_cpu_ = s == fd::Shown::Cpu && !list_due_;

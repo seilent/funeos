@@ -870,6 +870,8 @@ void SettingsPage::to_top(int64_t now)
     if (rows_.empty() || (focus_ == 0 && scroll_.pos() == 0 && !scroll_.moving()))
         return;
     set_focus(0, now, false);
+    if (scroll_.pos() > tok::motion_jumpScrollCut)
+        scroll_.set(tok::motion_jumpScrollCut);
     scroll_.animate(now, 0, ms_of(tok::motion_scroll), Curve::EaseIn);
     dirty_ = true;
 }

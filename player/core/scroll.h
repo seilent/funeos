@@ -62,6 +62,8 @@ public:
     void release(int64_t now, int64_t v_finger);
     void release(int64_t now, const Velocity& v);
     void animate(int64_t now, pos64 to, int ms, Curve c);
+    bool hold(int64_t now);
+    uint32_t anims() const { return anims_; }
     void lift(int64_t now, pos64 by, int ms, Curve c);
     void drop(int64_t now, int ms, Curve c);
     bool step(int64_t now);
@@ -93,7 +95,8 @@ private:
     bool dropping_ = false, drop_end_ = false;
     pos64 start_pos_ = 0;
     fx start_finger_ = 0;
-    bool fling_ = false, anim_ = false, from_move_ = false;
+    bool fling_ = false, anim_ = false, from_move_ = false, wait_ = false;
+    uint32_t anims_ = 0;
     int64_t v_ = 0, last_ = 0;
     int coast_ms_ = 0, ease_ms_ = 0;
     pos64 from_ = 0, to_ = 0, glide_to_ = 0;

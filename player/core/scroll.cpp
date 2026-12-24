@@ -299,7 +299,7 @@ void Scroll::stop()
         pos_ = end();
     back_ = held_ = past_ = short_ = false;
     fling_ = from_move_ = false;
-    anim_ = false;
+    anim_ = wait_ = false;
     v_ = 0;
     coast_ms_ = ease_ms_ = 0;
 }
@@ -309,7 +309,7 @@ bool Scroll::grab(int64_t at)
     const int64_t* keep = tab(kind_).keep;
     int64_t v = abs64(v_), min = std_u(tok::flingMin);
     bool fast = fling_ && (at < last_ ? v >= decay(keep, min, last_ - at) : decay(keep, v, at - last_) >= min);
-    if (anim_)
+    if (anim_ && !wait_)
         pos_ = to_;
     stop();
     settle();
@@ -453,6 +453,16 @@ void Scroll::animate(int64_t now, pos64 to, int ms, Curve c)
     anim_c_ = 0;
     curve_ = c;
     anim_ = true;
+    anims_++;
+}
+
+bool Scroll::hold(int64_t now)
+{
+    if (!anim_ || anim_c_)
+        return false;
+    anim_start_ = now;
+    wait_ = true;
+    return true;
 }
 
 bool Scroll::step(int64_t now)
@@ -467,6 +477,7 @@ bool Scroll::step(int64_t now)
             fx t = (fx)(e * kOne / anim_ms_);
             anim_c_ = curve(curve_, t);
             pos_ = from_ + (((to_ - from_) * anim_c_) >> kFxBits);
+            wait_ = false;
         }
         return true;
     }

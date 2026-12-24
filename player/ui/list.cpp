@@ -745,6 +745,8 @@ bool ListView::to_top(int64_t now)
     if (!m_ || m_->count() == 0 || (row_ == 0 && col_ == 0 && scroll_.pos() == 0 && !scroll_.moving()))
         return false;
     set_focus(0, 0, now, false);
+    if (scroll_.pos() > tok::motion_jumpScrollCut)
+        scroll_.set(tok::motion_jumpScrollCut);
     scroll_to(now, 0, 0, ms_of(tok::motion_scroll), Curve::EaseIn);
     return true;
 }

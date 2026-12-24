@@ -6735,6 +6735,15 @@ private:
         ListBy by = ListBy::None;
         int y0 = 0, y1 = 0, view = 0;
     };
+    struct ListTimed {
+        const Scroll* of = nullptr;
+        uint32_t seq = 0;
+        int64_t lead = -1;
+        int way = 0;
+    };
+    ListTimed list_timed_;
+    uint32_t list_page_ver() const;
+    void list_await(PageId id, int64_t now);
     Scroll* page_bound_ = nullptr;
     pos64 page_pos_ = 0;
     int page_lo_ = 0, page_hi_ = 0, page_heading_ = 1;

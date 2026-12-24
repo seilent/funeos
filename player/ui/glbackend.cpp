@@ -3932,6 +3932,18 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         took += was - own;
         budget = std::min(budget, own);
         ups_.room_used += (was - own) - (before - budget);
+        if (timed_end_ < 0)
+            return;
+        GpuSlotSize sh = shape(key);
+        int64_t most = (int64_t)sh.w * sh.h * (int64_t)sizeof(uint32_t), all = most,
+                end = std::exchange(warm_end_, timed_end_);
+        uint64_t at = table_.upload();
+        paint_band(key, paint_[(size_t)key], src, most, all, true);
+        warm_end_ = end;
+        int64_t sent = (int64_t)(table_.upload() - at);
+        took += sent;
+        budget = std::min(budget, most);
+        ups_.room_used += sent;
     };
     auto draw = [&](int key, bool view, int64_t rise_cost, int64_t rise_bytes) {
         PaintRec& r = paint_[(size_t)key];
@@ -4228,6 +4240,13 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
         return Try::Slot;
     int64_t budget = std::max(tick_, hold_tick_) - ahead_used_, cap = tick_ - ahead_used_ - ups_.hook;
     ups_.room = on_time_room(p);
+    timed_end_ = -1;
+    if (o.timed) {
+        int64_t at = prof::mono_ns(), end = o.lead >= 0 ? post_end(at) : -1;
+        if (end < 0)
+            end = at + ups_.room * 1000000 / kGpuUpRate - kGpuPostSlackNs;
+        timed_end_ = end > at ? end : -1;
+    }
     run_.uploads = true;
     if (o.cpu_run_uploads || run_.path != GpuPath::Cpu)
         uploads(f, src, p, budget, cap, h);
@@ -4842,6 +4861,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                             run.label, (unsigned long long)((sent - c.first) / 1024), (long long)(now - c.start));
             }
         }
+        if (wait && o.timed && o.lead >= 0 && now - o.lead < kGpuBeginMs)
+            return held();
         if (wait && now - run.at < kGpuBeginMs && !owed_cold) {
             if (!run.in_hold && log_info_on())
                 log_info("funeos: gl begin wait %s: %lld B owed, %lld parts of %lld B\n", run.label,

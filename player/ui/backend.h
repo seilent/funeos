@@ -86,7 +86,7 @@ struct ShowOpts {
     bool commit = false;
     Rect extra;
     bool cpu_run_uploads = true;
-    bool cpu = false, land = false, cold = false, sole = false, snap_only = false;
+    bool cpu = false, land = false, cold = false, sole = false, snap_only = false, timed = false;
     uint32_t probe = 0;
     uint64_t seq = 0;
     int64_t lead = -1, tick = -1;

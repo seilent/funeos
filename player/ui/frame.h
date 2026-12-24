@@ -263,7 +263,7 @@ struct PaintedExt {
     uint32_t version = 0, gen = 0;
     bool copy = false, overlap = false, keyed = false, opaque = false, hold = false, resident = false;
     bool nowindow = false, pieces = false, stamp_move = false, secret = false, wiped = false, five = false;
-    bool fade_copy = false, tight = false, pair = false;
+    bool fade_copy = false, tight = false, pair = false, part_copy = false;
     uint32_t epoch = 0;
     int ground_x1 = 0;
     uint32_t ground = 0;

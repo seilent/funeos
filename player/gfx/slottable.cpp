@@ -550,6 +550,30 @@ void SlotTable::stale_cut(Rec& b, int y0, int y1)
         b.stale0 = b.stale1 = 0;
 }
 
+std::pair<int, int> SlotTable::stale_part(const Rec& b, int y0, int y1)
+{
+    constexpr int kPartLeft = 128;
+    if (!(b.kind & kSlotPart))
+        return {b.stale0, b.stale1};
+    y0 = std::max(y0 - b.oy - 1, b.stale0);
+    y1 = std::min(y1 - b.oy + 1, b.stale1);
+    if (y0 >= y1)
+        return {0, 0};
+    if (y0 > b.stale0 && y1 < b.stale1) {
+        if (y0 - b.stale0 <= b.stale1 - y1)
+            y0 = b.stale0;
+        else
+            y1 = b.stale1;
+    }
+    if (y0 == b.stale0)
+        y1 = std::min(std::max(y1, y0 + board::kGlOwnAhead), b.stale1);
+    else
+        y0 = std::max(std::min(y0, y1 - board::kGlOwnAhead), b.stale0);
+    if (b.stale1 - b.stale0 - (y1 - y0) < kPartLeft)
+        return {b.stale0, b.stale1};
+    return {y0, y1};
+}
+
 void SlotTable::stale_keep(const Rec& b)
 {
     if constexpr (board::kGlOwnAhead > 0) {
@@ -789,15 +813,27 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                     }
                     u->ahead = u->h;
                 }
+                if (u->part_at == seq)
+                    continue;
                 if ((u->kind & kSlotRest) && u->by_row && room && np < kGpuParts &&
                     c.count + (uint32_t)np + 1 < kGlMaxDraws &&
-                    (u->stacked || (u->h >= kGpuCopyRows && u->stale1 - u->stale0 < u->h))) {
-                    if (u->stale1 > u->stale0) {
-                        parts[np++] = {u, u->stale0, u->stale1};
-                        copy_say("part", seq, *u, u->stale0, u->stale1);
+                    (u->stacked ||
+                     (u->h >= kGpuCopyRows && ((u->kind & kSlotPart) || u->stale1 - u->stale0 < u->h)))) {
+                    int r0 = INT32_MAX, r1 = 0;
+                    for (uint32_t i = d; i < c.count; i++)
+                        for (int j = 0; j < gl_srcs(c.draws[i].op); j++)
+                            if (used_[i][j] == u) {
+                                r0 = std::min(r0, (int)c.draws[i].sub[j].y0);
+                                r1 = std::max(r1, (int)c.draws[i].sub[j].y1);
+                            }
+                    auto [a, e] = stale_part(*u, r0, r1);
+                    if (e > a) {
+                        parts[np++] = {u, a, e};
+                        copy_say("part", seq, *u, a, e);
                     }
-                    u->stale0 = u->stale1 = 0;
-                    u->dirty = false;
+                    stale_cut(*u, a, e);
+                    u->part_at = seq;
+                    u->dirty = u->stale0 < u->stale1;
                     continue;
                 }
             }
@@ -814,7 +850,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 if (copied)
                     u->stale0 = u->stale1 = 0;
             }
-            u->dirty = false;
+            u->dirty = u->dirty && u->part_at == seq;
         }
     if constexpr (board::kGlOwnAhead > 0) {
         auto emit = [&](const Rec& r, int a, int b, int w) {
@@ -956,8 +992,16 @@ bool SlotTable::edge_owed(const GlFrameCmd& c, uint32_t since, int& slot, uint32
                 const Rec& b = s.b[s.cur];
                 if (std::find(cut, cut + cuts, &b) != cut + cuts)
                     continue;
-                if (b.by_row && cuts < kGpuParts && rows + own_rows(b, b.stale1 - b.stale0) <= board::kGlOwnAhead) {
-                    rows += own_rows(b, b.stale1 - b.stale0);
+                int r0 = INT32_MAX, r1 = 0;
+                for (uint32_t i = 0; i < c.count && i < kGlMaxDraws; i++)
+                    for (int j = 0; j < gl_srcs(c.draws[i].op); j++)
+                        if (c.draws[i].src[j] == src) {
+                            r0 = std::min(r0, (int)c.draws[i].sub[j].y0 + b.oy);
+                            r1 = std::max(r1, (int)c.draws[i].sub[j].y1 + b.oy);
+                        }
+                auto [y0, y1] = stale_part(b, r0, r1);
+                if (b.by_row && cuts < kGpuParts && rows + own_rows(b, y1 - y0) <= board::kGlOwnAhead) {
+                    rows += own_rows(b, y1 - y0);
                     cut[cuts++] = &b;
                     continue;
                 }
@@ -987,9 +1031,19 @@ int SlotTable::owed_pick() const
     return -1;
 }
 
+bool SlotTable::rest_band(const Slot& sl)
+{
+    constexpr uint8_t kBoth = kSlotRest | kSlotPart;
+    if (!sl.on || (sl.kind & kBoth) != kBoth || sl.band < 0 || sl.band == sl.writing)
+        return false;
+    const Rec& b = sl.b[sl.band];
+    return b.dirty && b.by_row && b.stale0 < b.stale1;
+}
+
 bool SlotTable::rest_owed() const
 {
-    return rest_pick(slots_, 0) != nullptr || owed_pick() >= 0 || rest_pick(slots_, 1) != nullptr;
+    return rest_pick(slots_, 0) != nullptr || owed_pick() >= 0 || rest_pick(slots_, 1) != nullptr ||
+           std::any_of(slots_.begin(), slots_.end(), rest_band);
 }
 
 bool SlotTable::rest_copy(uint32_t seq, GlDraw& d, int slot, uint32_t layer, uint32_t version)
@@ -1007,14 +1061,19 @@ bool SlotTable::rest_copy(uint32_t seq, GlDraw& d, int slot, uint32_t layer, uin
             pick = rest_pick(slots_, 1);
         at = pick ? -1 : owe;
         owed_skips_ = at >= 0 ? 0 : owed_skips_ + (pick && owe >= 0);
+        for (Slot& sl : slots_)
+            if (!pick && at < 0 && bands_ && rest_band(sl))
+                pick = &sl.b[sl.band];
     }
     uint32_t id = at >= 0 ? owed_[(size_t)at] : 0;
     if (!pick && !id)
         return false;
     id = pick ? pick->id : id;
+    bool part = pick && (pick->kind & kSlotPart) && pick->by_row && pick->stale0 < pick->stale1;
     if (auto at = std::find(owed_.begin(), owed_.end(), id); at != owed_.end()) {
         owed_.erase(at);
         owed_rest_++;
+        part = false;
     }
     d = GlDraw{};
     d.op = GlOp::Quad;
@@ -1039,6 +1098,12 @@ bool SlotTable::rest_copy(uint32_t seq, GlDraw& d, int slot, uint32_t layer, uin
         copy_say("owed", seq, r, 0, r.h);
         return true;
     }
+    int y0 = part ? pick->stale0 : 0, y1 = part ? pick->stale1 : pick->h;
+    if (part) {
+        d.op = GlOp::Own;
+        d.sub[0] = GlRect{pick->ox, pick->oy + y0, pick->ox + pick->w, pick->oy + y1};
+        d.dirty = 0;
+    }
     pick->dirty = false;
     pick->last = seq;
     pick->ahead = pick->rows;
@@ -1054,7 +1119,7 @@ bool SlotTable::rest_copy(uint32_t seq, GlDraw& d, int slot, uint32_t layer, uin
                     b.stale0 = b.stale1 = 0;
                 }
             }
-    copy_say(hj >= 0 ? "hold" : "rest", seq, *pick, 0, pick->h);
+    copy_say(hj >= 0 ? "hold" : "rest", seq, *pick, y0, y1);
     return true;
 }
 

@@ -86,7 +86,7 @@ template <> struct SlotTail<0> {
 
 enum class GpuDefer : uint8_t { None, Run, Named };
 
-constexpr uint8_t kSlotRest = 1, kSlotAhead = 2, kSlotOpen = 4, kSlotWatch = 8;
+constexpr uint8_t kSlotRest = 1, kSlotAhead = 2, kSlotOpen = 4, kSlotWatch = 8, kSlotPart = 16;
 constexpr int kGpuCopyRows = 320, kGpuParts = 8;
 constexpr int kOwedEvery = 4;
 
@@ -138,6 +138,14 @@ public:
         int j = sl.band >= 0 ? sl.band : sl.pend >= 0 ? sl.pend : sl.cur;
         return j >= 0 && sl.b[j].dirty ? std::max(0, stale_end(sl.b[j]) - sl.b[j].stale0) : 0;
     }
+    int stale_in(int slot, int y0, int y1) const
+    {
+        if (!bound(slot))
+            return 0;
+        const Slot& sl = slots_[slot - 1];
+        int j = sl.band >= 0 ? sl.band : sl.pend >= 0 ? sl.pend : sl.cur;
+        return j >= 0 && sl.b[j].dirty ? std::max(0, std::min(y1, sl.b[j].stale1) - std::max(y0, sl.b[j].stale0)) : 0;
+    }
     bool sampled(int slot, uint32_t done) const;
     bool id_busy(uint32_t id, uint32_t done) const;
     bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
@@ -180,9 +188,15 @@ public:
     void commit(uint32_t seq, GlFrameCmd& c);
     bool rest_copy(uint32_t seq, GlDraw& d, int slot = 0, uint32_t layer = 0, uint32_t version = 0);
     bool rest_owed() const;
+    void rest_bands(bool on) { bands_ = on; }
     bool copy_owed(int slot, uint32_t layer, uint32_t version) const { return copy_at(slot, layer, version) >= 0; }
     bool edge_owed(const GlFrameCmd& c, uint32_t since, int& slot, uint32_t& layer, uint32_t& version) const;
     void ahead_open(int slot, bool on);
+    void part_copy(int slot, bool on)
+    {
+        if (slot >= 1 && slot <= (int)slots_.size())
+            kind_set(slots_[slot - 1], kSlotPart, on);
+    }
     void ahead_once(int slot, bool pane, int rows)
     {
         once_ = slot;
@@ -223,7 +237,7 @@ public:
 
 private:
     struct Rec : SlotBuf, SlotSpans<board::kGlUpSpans> {
-        uint32_t last = 0, wrote_at = 0;
+        uint32_t last = 0, wrote_at = 0, part_at = 0;
         bool dirty = false, whole = false;
         uint32_t layer = 0, version = 0;
         int rows = 0, first = 0, gx = 0;
@@ -257,6 +271,7 @@ private:
     int wipe_take(int room, int64_t& left);
     void copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1);
     static bool rest_ok(const Slot& sl, int j, bool packed = false);
+    static bool rest_band(const Slot& sl);
     template <class Slots> static auto rest_pick(Slots& slots, int pass) -> decltype(&slots.front().b[0]);
     int copy_at(int slot, uint32_t layer, uint32_t version) const;
     int owed_pick() const;
@@ -264,13 +279,14 @@ private:
     static int stale_end(const Rec& b) { return b.whole ? b.stale1 : std::min(b.stale1, b.rows); }
     static void stale_add(Rec& b, int y0, int y1);
     static void stale_cut(Rec& b, int y0, int y1);
+    static std::pair<int, int> stale_part(const Rec& b, int y0, int y1);
     void stale_keep(const Rec& b);
     void stale_take(Rec& b) const;
 
     std::vector<Slot> slots_;
     std::vector<uint32_t> last_, owed_;
     std::vector<std::pair<int, int>> stale_;
-    bool owed_go_ = false, once_pane_ = false, once_stale_ = false, word_step_ = false;
+    bool owed_go_ = false, once_pane_ = false, once_stale_ = false, word_step_ = false, bands_ = false;
     int owed_rest_ = 0, owed_forced_ = 0, owed_skips_ = 0;
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
     uint32_t skips_ = 0, guard_ = 0, commits_ = 0;

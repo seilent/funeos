@@ -142,6 +142,7 @@ public:
     static constexpr bool stand_stalled() { return false; }
     static constexpr bool piece_bound(uint16_t) { return false; }
     static constexpr int copy_rows(uint16_t, Rect = {}) { return 0; }
+    static constexpr int copy_in(uint16_t, Rect) { return 0; }
     static constexpr bool master_whole(const FrameSources&, uint16_t, uint32_t) { return true; }
     static constexpr bool pin_view(uint16_t, uint32_t, const PaintedExt* = nullptr) { return false; }
     static constexpr void unpin_view() {}

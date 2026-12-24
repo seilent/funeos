@@ -1117,6 +1117,9 @@ int GlBackend::id_ask(uint16_t layer, const FrameSources& src)
         bool fresh = !was.known || was.e.version != e.version;
         k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2, e.r.y1 - e.r.y0 + 2, e.bind == PaintedBind::Twin ? 2 : 0,
                     e.fmt == PaintedFmt::Cover, e.pieces, e.tight && fresh);
+        int keys[kGlPieces], n = e.pieces ? piece_keys(layer, keys) : 0;
+        for (int i = 0; i < n; i++)
+            table_.part_copy(keys[i], e.part_copy);
     }
     return k ? k : -1;
 }
@@ -1252,6 +1255,22 @@ int GlBackend::copy_rows(uint16_t layer, Rect rows) const
         (void)rows;
     }
     return most;
+}
+
+int GlBackend::copy_in(uint16_t layer, Rect rows) const
+{
+    int left = 0;
+    if constexpr (kCopyClasses > 0) {
+        int keys[kGlPieces], n = layer_keys(layer, keys);
+        for (int i = 0; i < n; i++) {
+            const Rect at = paint_[(size_t)keys[i]].e.r, in = at.intersect(rows);
+            left += in.empty() ? 0 : table_.stale_in(keys[i], in.y0 - at.y0 + 1, in.y1 - at.y0 + 1);
+        }
+    } else {
+        (void)layer;
+        (void)rows;
+    }
+    return left;
 }
 
 void GlBackend::copy_stale(uint16_t layer, Rect drawn, int least)
@@ -1904,8 +1923,10 @@ void GlBackend::rest_step(const RestTick& tick)
     if (!edge_quiet_)
         edge_end("input");
     if (!tick.pan && !tick.drawing && !tick.press && !tick.pan_wait && !tick.down && !tick.input && !tick.finger &&
-        !run_.in_hold)
+        !run_.in_hold) {
+        table_.rest_bands(!sets_owed());
         rest_post(0, 0, 0);
+    }
     if (owed_from_ >= 0 && !warm_owed()) {
         int64_t now = prof::mono_ns();
         log_info("funeos: gl warm owed done at %lld ms, %lld ms after the first frame, own copies %d at rest and %d "
@@ -4004,11 +4025,11 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         bool drawn = false;
         uint32_t op_ver = 0, op_stand = 0;
         Rect rows;
-        int named = 0;
+        int named = 0, spare = 0;
     };
     Pick picks[kGpuKeys];
     int n = 0;
-    const bool clock = named_end_ >= 0 && !ahead;
+    const bool clock = named_end_ >= 0 && !ahead, rest = run_.rest && !clock && !ahead;
     bool none = paint_.empty() || !open_, cpu_only = none || (f.n > 0 && run_.path == GpuPath::Cpu);
     for (int i = 0; i < f.n && !cpu_only; i++)
         cpu_only = f.ops[i].kind == OpKind::Paint;
@@ -4037,7 +4058,7 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         if (f.ops[i].kind == OpKind::Quad && (!cpu_only || gpu_key_def(k).nostale || (lead && k == lead)))
             add(f.ops[i].layer, false, f.ops[i].version, f.ops[i].src, f.ops[i].stand);
     }
-    for (int i = 0; i < f.n && clock; i++) {
+    for (int i = 0; i < f.n && (clock || rest); i++) {
         const Op& o = f.ops[i];
         if (o.kind != OpKind::Quad || !op_shown(o))
             continue;
@@ -4208,6 +4229,9 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
             draw(picks[j].key, piece, picks[j].cost, picks[j].up);
         picks[j].key = piece ? picks[j].key : 0;
     };
+    for (int j = 0; j < n && rest; j++)
+        if (gpu_key_def(picks[j].key).piece && !picks[j].warm && !picks[j].drawn)
+            picks[j].spare = std::exchange(picks[j].key, 0);
     for (int rank = -3; rank < 0; rank++)
         for (bool w : {false, true}) {
             if (rank == -1 && !w) {
@@ -4239,6 +4263,21 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
     for (int j = 0; j < n; j++)
         if (picks[j].key && !(clock && in_room(picks[j])))
             draw(picks[j].key, false, picks[j].cost, picks[j].up);
+    if (int64_t spare = room - (start - budget) - took; rest && spare > 0) {
+        int64_t kept = std::max<int64_t>(budget - spare, 0);
+        int64_t end = std::exchange(warm_end_, prof::mono_ns() + spare * 1000000 / kGpuUpRate);
+        budget -= kept;
+        for (bool view : {true, false})
+            for (int j = 0; j < n; j++)
+                if ((picks[j].key = picks[j].spare)) {
+                    if (view && in_room(picks[j]))
+                        room_draw(picks[j], false);
+                    else
+                        draw(picks[j].key, view, picks[j].cost, picks[j].up);
+                }
+        budget += kept;
+        warm_end_ = end;
+    }
     if (!clock)
         return left;
     for (int j = 0; j < n; j++)
@@ -4495,8 +4534,7 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
         table_.own_due(due_keys, nd);
     }
     budget = std::min(budget, cap - (int64_t)(table_.upload() - at));
-    if (!run_.rest)
-        budget = std::min(budget, std::max<int64_t>(ups_.room - (int64_t)(table_.upload() - at), 0));
+    budget = std::min(budget, std::max<int64_t>(ups_.room - (int64_t)(table_.upload() - at), 0));
     left = std::min(left, paint_tick_ - (painted_ - p0));
     ups_.warm = warm_up(budget, left, true);
 }

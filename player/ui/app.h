@@ -6890,6 +6890,7 @@ private:
     int64_t list_check_at_ = -1;
     PageId list_check_id_ = PageId::Np;
     bool list_check_ = false;
+    bool list_own_ = false;
     bool list_run_ = false, list_ran_ = false, list_wait_ = false, list_cpu_ = false, list_drag_on_ = false,
          list_owe_ = false;
     bool list_due_ = false, list_look_due_ = false, list_look_owe_ = false, list_still_ = false, rest_cuts_ = false;

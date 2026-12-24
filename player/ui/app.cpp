@@ -53984,7 +53984,7 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now, bool loop)
         return false;
     }
     if (rest_admits(id) && !stack_.empty() && id == top()) {
-        list_run_ = list_wait_ = list_look_due_ = list_look_owe_ = false;
+        list_run_ = list_own_ = list_wait_ = list_look_due_ = list_look_owe_ = false;
         rest_drew(kScreen);
         rest_switch_ = true;
     }
@@ -55623,19 +55623,20 @@ int App::rows_top(const ListGeom& g, int at, int view) const
 App::ListFrom App::list_from(const ListGeom& g, uint32_t qv)
 {
     Rect vis{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view};
-    if (backend_.layer_whole(kPageList, list_ver_, vis))
-        return {ListBy::List};
+    const ListFrom list{backend_.layer_whole(kPageList, list_ver_, vis) ? ListBy::List : ListBy::None};
+    if (list.by == ListBy::List && (list_own_ || backend_.copy_in(kPageList, vis) <= kCopyNear))
+        return list;
     uint32_t v = 0;
     int view = 0;
     if (rest_rows_.who != RestRows::SheetDrag || rest_rows_.list != list_ver_ ||
         rest_rows_up(RestRows::SheetDrag, v, view) != RestRowsUp::Newest || v != qv)
-        return {};
+        return list;
     auto up = [&](int a, int b) {
         return a >= b || backend_.layer_whole(kPageList, list_ver_, Rect{g.r.x0, a, g.r.x1, b});
     };
     int y0 = std::max(vis.y0, rows_top(g, g.view, view) - view), y1 = std::min(vis.y1, g.r.y1 - view);
     if (y0 >= y1 || !up(vis.y0, y0) || !up(y1, vis.y1))
-        return {};
+        return list;
     return {ListBy::Rect, y0, y1, view};
 }
 
@@ -55666,7 +55667,9 @@ void App::page_bound()
     auto have = [&](int a, int b) {
         return a >= b || backend_.layer_whole(kPageList, list_ver_, Rect{g.r.x0, a, g.r.x1, b});
     };
-    bool stale = over_ == Over::None && (rest_rows_.list != list_ver_ || have(e0, e1));
+    Rect vis{g.r.x0, y0, g.r.x1, y1};
+    bool all = have(e0, e1), far = all && whole && !list_own_ && backend_.copy_in(kPageList, vis) > kCopyNear;
+    bool stale = over_ == Over::None && (rest_rows_.list != list_ver_ || (all && !far));
     if (stale || (!whole && g.view != rest_rows_.view)) {
         rest_rows_drop(RestRows::SheetDrag);
         return off();
@@ -55676,6 +55679,10 @@ void App::page_bound()
     Scope scope(page_fit(top()), "list");
     ListView* l = top() == PageId::Settings ? nullptr : rest_list(top());
     Scroll& s = l ? l->scroll() : settings_.scroll();
+    if (far) {
+        page_pos_ = s.pos();
+        return off();
+    }
     page_hi_ = y1;
     int p0 = rows_top(g, g.view + 1, view) - view;
     page_lo_ = p0 > y0 && p0 <= y1 ? p0 : y0;
@@ -55769,7 +55776,7 @@ void App::rows_start(EqPane& q, bool held, int64_t now)
     RowChange& r = row_change_;
     bool chain = r.at == RowRun::Wait && r.held;
     bool fresh = (rows_run() && !chain) || list_run_ || list_wait_ || list_look_due_;
-    list_run_ = list_wait_ = list_look_due_ = list_look_owe_ = false;
+    list_run_ = list_own_ = list_wait_ = list_look_due_ = list_look_owe_ = false;
     q.start_bright(row_rects_);
     if (fresh) {
         rows_new_list();
@@ -55820,7 +55827,8 @@ void App::rows_paint(EqPane& q, const ListGeom& g, int64_t now)
     if (r.taken && (r.all || rest_rows_up(RestRows::RowChange, v, view) == RestRowsUp::None || v < r.need))
         return;
     if (!r.taken && rest_rows_.who == RestRows::SheetDrag) {
-        if (r.held)
+        Rect near{g.r.x0, g.r.y0 - g.view - g.lead, g.r.x1, g.r.y1 - g.view + g.lead};
+        if (r.held && (over_ != Over::None || !backend_.layer_whole(kPageList, list_ver_, near)))
             return;
         rest_rows_drop(RestRows::SheetDrag);
     }
@@ -56684,7 +56692,7 @@ void App::page_rest(int64_t now)
 
 void App::list_settle(bool same, int64_t now)
 {
-    list_run_ = false;
+    list_run_ = list_own_ = false;
     const RestLook at = rest_look_;
     auto take = [&](auto& v) {
         rest_look_ = {v.focus_moving(now) ? v.rest_row() : v.focus_row(), v.focus_row(), v.focus_col()};
@@ -56871,6 +56879,7 @@ bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
         e.keyed = true;
         e.nowindow = true;
         e.pieces = true;
+        e.part_copy = true;
         return true;
     }
     if (id != kRestPage || !a.rest_bound())
@@ -57200,6 +57209,7 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
                 }
         bool rowed = steps && rows_run();
         ListFrom from = rowed || (steps && list_timed_.lead >= 0) ? ListFrom{} : list_from(*list, qv);
+        list_own_ = steps && list_run_ && (list_own_ || from.by == ListBy::List || list_timed_.lead >= 0);
         int y0 = l.y0 - list->view, y1 = l.y1 - list->view;
         bool rect = from.by == ListBy::Rect;
         auto rows = [&](uint16_t oid, int a, int b) {
@@ -59572,6 +59582,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     if (run) {
         bool start = !list_run_;
         list_ran_ = list_ran_ && !start;
+        list_own_ = list_own_ && !start;
         list_run_ = true;
         bool vw = backend_.layer_whole(kRestPage, rest_ver_);
         bool pw = rest_prev_ && backend_.layer_whole(kRestPage, rest_prev_);

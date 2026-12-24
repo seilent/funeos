@@ -2459,6 +2459,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
         int stride = 0;
         Rect owed;
         bool cur = held(key, id, l.ver);
+        both = both && (cur || rows(key, id, l.ver) < 0);
         bool kept = !now(key, &stride, true, &owed, &ver, &layer) || (layer == id && ver == l.ver && owed.empty());
         if (cur && (!both || kept))
             return true;

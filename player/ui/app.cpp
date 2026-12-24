@@ -51386,7 +51386,6 @@ void App::pull_warm(int64_t now)
         pull_rest_take(over_ == Over::PullDown ? pull_.info() : pulldown_info(now), now);
     const uint16_t ids[] = {kOvLayerId};
     backend_.warm_layers(WarmBy::Pull, fd::Warm::Rest, &over_src_, ids, on ? 1 : 0);
-    backend_.own_refill(on && over_ == Over::None ? kOvLayerId : 0);
 }
 
 void App::pull_rest_take(const PullDown::Info& i, int64_t now)

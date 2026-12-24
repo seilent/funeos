@@ -2063,6 +2063,12 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
                                              : kA30NotLayout);
     if (!banded)
         io_.log.line(tag + "model differ user_area");
+    std::vector<uint8_t> boot;
+    if (!a30_read(m, matched[0]->row("misc")->start, kSector, "misc", boot, w))
+        return false;
+    a30_start_ = boot[0] != 0;
+    if (a30_start_)
+        io_.log.line("a30 misc: a start command is set, an update of the player's own did not end");
     const LayoutRow& nvp = *matched[0]->row("nvp");
     std::vector<uint8_t> tab;
     if (!a30_read(m, nvp.start + kNvpTable, kNvpTable, "nvp", tab, w))
@@ -2926,12 +2932,66 @@ bool Flow::a30_layout_same(Mtk& m, Step& w)
     return false;
 }
 
+bool Flow::a30_misc_clear(Mtk& m, Step& w)
+{
+    std::string why;
+    const ModelSet& set = *model_table(why).set(a30_set_);
+    A30Source src;
+    src.size = src.room = kMtkMiscMax;
+    src.windows = {{0, kMtkMiscMax, ""}};
+    MtkAllowlist allow;
+    why = target_of(set, src.room, a30_head_, m.emmc().ua_size, "misc", src, src.windows[0], allow);
+    if (why.empty()) {
+        const MtkTarget& to = allow.targets[0];
+        bool zero = true;
+        auto look = [&] {
+            zero = true;
+            return m.read(to.start, to.size, [&](const uint8_t* p, size_t n) {
+                zero = zero && std::all_of(p, p + n, [](uint8_t c) { return c == 0; });
+                return true;
+            });
+        };
+        MtkError e = look();
+        if (e.ok() && zero) {
+            io_.log.line("a30 misc: the first 2048 bytes are zero, nothing to clear");
+            return true;
+        }
+        if (e.ok()) {
+            std::vector<uint8_t> none(kMtkMiscMax, 0);
+            e = m.write(allow, "misc", none.data(), none.size());
+            if (e.ok())
+                e = look();
+        }
+        if (e.ok() && zero) {
+            io_.log.line("a30 misc: the first 2048 bytes were not zero, cleared and read back before any other write");
+            return true;
+        }
+        why = e.ok() ? "the start command of an update did not clear" : mtk_error_text(e);
+        if (!e.ok() && e.status != MtkStatus::WriteAck && (mtk_cut(e) || lost())) {
+            io_.log.line("a30 misc: " + why);
+            w = reconnect();
+            return false;
+        }
+    }
+    io_.log.line("a30 misc: " + why);
+    bool back = j_.get("rehash") == "ok earlier";
+    w = told(Outcome::Failed, "misc",
+             kind_ == "a30-restore" ? fill(back ? kA30RestoreStoppedEarlier : kA30RestoreStopped,
+                                           {why, upper_first(io_.ui.restore_sony(true))})
+                                    : fill(flow_wrote() ? write_stopped(a30_class_) : kA30WriteNone, {why}),
+             state_name());
+    return false;
+}
+
 Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string>& todo, bool blank)
 {
     std::string why;
     const ModelSet& set = *model_table(why).set(a30_set_);
     if (io_.ui.cancelled())
         return cancelled();
+    Step clear;
+    if (!a30_misc_clear(m, clear))
+        return clear;
     st.words = kA30Writing;
     st.done = st.said = 0;
     st.total = blank ? 2 * kBlank : 0;
@@ -3003,6 +3063,9 @@ Flow::Step Flow::a30_back(Mtk& m, A30Stage& st, const std::vector<std::string>& 
 {
     std::string why;
     const ModelSet& set = *model_table(why).set(a30_set_);
+    Step clear;
+    if (!a30_misc_clear(m, clear))
+        return clear;
     st.words = kA30WritingBack;
     st.done = st.said = st.total = 0;
     for (const std::string& p : todo)
@@ -3262,6 +3325,8 @@ Flow::Step Flow::a30_restore(Mtk& m)
         todo.insert(fresh ? todo.begin() : todo.end(), kContents);
     if (!keep && fresh)
         io_.log.line("a30 no write of this player is confirmed on record, so contents goes first");
+    if (!a30_misc_clear(m, w))
+        return w;
     st.words = row ? kA30Restoring : kA30WritingBack;
     st.done = st.said = 0;
     st.total = keep ? 0 : 2 * (img.size() + 3 * kSector);
@@ -3305,7 +3370,7 @@ std::string Flow::a30_state() const
                                                   : kA30StateSony;
     if (head_word(j_.get("stop")) == "rolled_back")
         return kA30StateBack;
-    if (journal_broken(j_) || j_.has("write") || j_.has("rollback"))
+    if (journal_broken(j_) || j_.has("write") || j_.has("rollback") || a30_start_)
         return kA30StateCut;
     return "Nothing on the player was changed.";
 }
@@ -3371,9 +3436,9 @@ FlowResult Flow::a30_check(const std::string& what)
         if (ok)
             r = {Outcome::Done, out ? "logs" : "a30check", done, "Nothing was written to the player."};
         if (!ended && !cut)
-            r.text += std::string(" ") + kA30NoEnd;
+            r.text += std::string(" ") + (a30_start_ ? kA30NoEndCut : kA30NoEnd);
         else if (ended)
-            r.text += std::string(" ") + kA30Off;
+            r.text += std::string(" ") + (a30_start_ ? kA30OffCut : kA30Off);
         return a30_end(r);
     }
 }

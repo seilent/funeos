@@ -463,6 +463,7 @@ private:
     A30Put a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::string& part, const A30Source& src,
                    std::string& why);
     bool a30_layout_same(Mtk& m, Step& w);
+    bool a30_misc_clear(Mtk& m, Step& w);
     Step a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string>& todo, bool blank);
     Step a30_back(Mtk& m, A30Stage& st, const std::vector<std::string>& todo, const std::string& cause);
     bool a30_sums(Mtk& m, A30Stage& st, const std::string& part, std::vector<uint64_t> at,
@@ -578,7 +579,7 @@ private:
     FlowResult a30_done_;
     std::string a30_dir_, a30_inf_, a30_battery_said_;
     bool a30_cuts_ = false, a30_ready_ = false, a30_armed_ = false, a30_mtk_ = false, a30_let_go_ = false;
-    bool a30_offered_ = false, a30_staged_ = false, a30_sony_ask_ = false, a30_older_ = false;
+    bool a30_offered_ = false, a30_staged_ = false, a30_sony_ask_ = false, a30_older_ = false, a30_start_ = false;
     uint64_t a30_boot_at_ = 0, a30_access_at_ = 0, a30_driver_at_ = 0;
     UsbError a30_need_ = UsbError::Ok;
     UsbDevice a30_need_dev_;

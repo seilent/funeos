@@ -19,7 +19,7 @@ constexpr size_t kMtkInPacket = 512;
 constexpr uint32_t kMtkReadPacket = 0x100000, kMtkWritePacket = 0x100000, kMtkStagePacket = 0x1000;
 constexpr uint32_t kMtkHwCode = 0x8590, kMtkHwVersionFloor = 0xca00;
 constexpr uint32_t kMtkWatchdogReg = 0x10007000, kMtkWatchdogVal = 0x22000064;
-constexpr uint64_t kMtkPartBase = 0x2180000, kMtkContentsMax = 14712832;
+constexpr uint64_t kMtkPartBase = 0x2180000, kMtkContentsMax = 14712832, kMtkMiscMax = 2048;
 constexpr uint8_t kMtkUserPart = 0x8, kMtkWriteStorage = 0x1, kMtkReadStorage = 0x2;
 
 enum class MtkStatus {

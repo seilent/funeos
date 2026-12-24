@@ -37,7 +37,7 @@ constexpr uint8_t kCmdTargetConfig = 0xd8, kCmdFinish = 0xd9, kCmdSwitchPart = 0
 constexpr uint8_t kCmdUsbCheck = 0x72, kCmdHwSwVer = 0xfc, kCmdHwCode = 0xfd, kCmdBlVer = 0xfe, kCmdVersion = 0xff;
 constexpr uint8_t kCmdMeId = 0xe1;
 constexpr uint8_t kRspAck = 0x5a, kRspSync = 0xc0, kRspCont = 0x69;
-const char* const kWriteNames[] = {"android", "bootimg", "tee1", "tee2", "contents"};
+const char* const kWriteNames[] = {"android", "bootimg", "tee1", "tee2", "contents", "misc"};
 
 void put_be16(uint8_t* p, uint16_t v)
 {
@@ -905,7 +905,8 @@ MtkError Mtk::write(const MtkAllowlist& allow, const std::string& name, const ui
         return fail(MtkStatus::NotAllowed, step.c_str());
     uint64_t length = (n + 511) / 512 * 512, ua = emmc_.ua_size;
     if (t->start < kMtkPartBase || t->start % 512 || t->size % 512 || length > t->size ||
-        (name == "contents" && n > kMtkContentsMax) || t->start > ua || length > ua - t->start)
+        (name == "contents" && n > kMtkContentsMax) || (name == "misc" && n > kMtkMiscMax) || t->start > ua ||
+        length > ua - t->start)
         return fail(MtkStatus::Range, step.c_str());
     std::string switch_step = "the partition switch for " + name;
     e = switch_part(kMtkUserPart, switch_step.c_str(), length);

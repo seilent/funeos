@@ -310,6 +310,7 @@ trait kRecoveryCard 0
 trait kMkfsExfat "/usr/sbin/mkfs.exfat"
 trait kFsckExfat "/usr/lib/funeos/fsck/fsck.exfat"
 trait kFsckId 1064
+trait kFsckMemKb 0
 trait kUpdateKind InitUpt
 trait kUpdateFile "m500.upt"
 trait kSignFile "m500.upt"

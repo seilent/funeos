@@ -311,6 +311,7 @@ trait kRecoveryCard 0
 trait kMkfsExfat "/usr/sbin/mkfs.exfat"
 trait kFsckExfat "/usr/lib/funeos/fsck/fsck.exfat"
 trait kFsckId 1064
+trait kFsckMemKb 0
 trait kUpdateKind RkRec
 trait kUpdateFile "dx160.upt"
 trait kSignFile "dx160.upt"

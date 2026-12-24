@@ -309,6 +309,7 @@ trait kRecoveryCard 0
 trait kMkfsExfat "/usr/sbin/mkfs.exfat"
 trait kFsckExfat ""
 trait kFsckId 0
+trait kFsckMemKb 0
 trait kUpdateKind Ap80Iso
 trait kUpdateFile "ap80.upt"
 trait kSignFile "ap80.upt"

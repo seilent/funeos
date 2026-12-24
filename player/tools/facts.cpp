@@ -572,7 +572,7 @@ int values()
     FD_TRAIT(kMtpUsbBuffer) FD_TRAIT(kMkfs) FD_TRAIT(kMkfsLabel) FD_TRAIT(kMkfsExcl) FD_TRAIT(kMkfsAlign)
     FD_TRAIT(kUserArea)
     FD_TRAIT(kFatClusterCap) FD_TRAIT(kFormatK) FD_TRAIT(kFormatTable) FD_TRAIT(kRecoveryCard) FD_TRAIT(kMkfsExfat)
-    FD_TRAIT(kFsckExfat) FD_TRAIT(kFsckId) FD_TRAIT(kUpdateKind)
+    FD_TRAIT(kFsckExfat) FD_TRAIT(kFsckId) FD_TRAIT(kFsckMemKb) FD_TRAIT(kUpdateKind)
     FD_TRAIT(kUpdateFile) FD_TRAIT(kSignFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kRecNames)
     FD_TRAIT(kNvpSet) FD_TRAIT(kNvpSets) FD_TRAIT(kRecoveryCardRw)
     FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName) FD_TRAIT(kPlayerPkg) FD_TRAIT(kPlayerFile) FD_TRAIT(kPlayerKeepData)
@@ -680,6 +680,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kMkfsExfat", board::kMkfsExfat);
     text("kFsckExfat", board::kFsckExfat);
     num("kFsckId", board::kFsckId);
+    num("kFsckMemKb", board::kFsckMemKb);
     flag("kExfatReadOnly", board::kExfatReadOnly);
     list("kRecoveryNames", board::kRecoveryNames);
     flag("kPlayerPkg", board::kPlayerPkg);

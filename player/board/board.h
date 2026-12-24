@@ -71,6 +71,7 @@ constexpr const char* kNvpSet = "";
 constexpr NvpSet kNvpSets[] = {{"", 0, ""}};
 constexpr const char* kFsckExfat = "";
 constexpr int kFsckId = 0;
+constexpr long kFsckMemKb = 0;
 constexpr bool kMsgDrm = false;
 constexpr const char* kHoldSwDev = "";
 constexpr const char* kRescueKeyDev = kInputAdcKeys;

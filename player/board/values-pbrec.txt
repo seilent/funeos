@@ -305,6 +305,7 @@ trait kRecoveryCard 0
 trait kMkfsExfat ""
 trait kFsckExfat ""
 trait kFsckId 0
+trait kFsckMemKb 0
 trait kUpdateKind None
 trait kUpdateFile ""
 trait kUpdateOther ""

@@ -179,6 +179,11 @@ ExfatRun exfat_run(const char* mode, int claim, size_t need, int64_t bound_ms, c
         uint64_t as = 0, data = 0;
         if (fd::fat_limits(need, &as, &data) != 0)
             return x;
+        constexpr uint64_t cap = (uint64_t)fd::board::kFsckMemKb << 10;
+        if (cap) {
+            as = std::min(as, cap);
+            data = std::min(data, cap);
+        }
         s.limits.push_back({RLIMIT_DATA, data});
         s.limits.push_back({RLIMIT_AS, as});
     }

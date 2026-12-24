@@ -25,37 +25,91 @@ std::string uri_path(const std::string& s)
     return pct_decode(rest);
 }
 
-constexpr size_t kMovesMax = 256;
+constexpr size_t kGapOps = 256, kGapMoves = 2048;
 
-bool at_or_under(const std::string& rel, const std::string& from)
+}
+
+M3uRoute::M3uRoute(const std::vector<M3uMove>& moved, bool fold) : fold_(fold)
 {
-    return rel == from ||
-           (rel.size() > from.size() && rel.compare(0, from.size(), from) == 0 && rel[from.size()] == '/');
+    for (const M3uMove& m : moved) {
+        if (m.from.empty()) {
+            written_[m3u_fold(m.to)] = to_.size();
+            continue;
+        }
+        if (m.from != m.to)
+            from_[fold ? m3u_fold(m.from) : m.from].push_back((uint32_t)to_.size());
+        to_.push_back(m.to);
+        auto w = written_.find(m3u_fold(m.from));
+        size_t at = w == written_.end() ? 0 : w->second;
+        if (w != written_.end())
+            written_.erase(w);
+        written_.erase(m3u_fold(m.to));
+        if (at)
+            written_[m3u_fold(m.to)] = at;
+    }
 }
 
+bool M3uRoute::go(std::string& rel, bool inside, size_t at) const
+{
+    bool hit = false;
+    while (at < to_.size()) {
+        std::string was = fold_ ? m3u_fold(rel) : rel;
+        size_t next = to_.size(), cut = 0;
+        size_t n = inside ? was.rfind('/') : was.size();
+        while (n && n != std::string::npos) {
+            auto f = from_.find(was.substr(0, n));
+            if (f != from_.end()) {
+                auto i = std::lower_bound(f->second.begin(), f->second.end(), (uint32_t)at);
+                if (i != f->second.end() && *i < next) {
+                    next = *i;
+                    cut = n;
+                }
+            }
+            n = was.rfind('/', n - 1);
+        }
+        if (next == to_.size())
+            break;
+        rel = to_[next] + rel.substr(cut);
+        at = next + 1;
+        hit = true;
+    }
+    return hit;
 }
 
-void M3uMoves::add(const std::string& root, std::vector<M3uMove> moved, bool fold)
+size_t M3uRoute::after(const std::string& list) const
+{
+    auto w = written_.find(m3u_fold(list));
+    return w == written_.end() ? 0 : w->second;
+}
+
+void M3uMoves::add(const std::string& root, const std::vector<M3uMove>& moved, bool fold)
 {
     root_ = root;
-    if (fold)
-        for (M3uMove& m : moved)
-            m.from = m3u_fold(m.from);
-    if (ops_.size() >= kMovesMax)
-        ops_.erase(ops_.begin());
-    ops_.push_back({std::move(moved), fold});
+    ops_.emplace_back(moved, fold);
+    moves_ += ops_.back().size();
+    size_t drop = 0;
+    while (ops_.size() - drop > 1 && (ops_.size() - drop > kGapOps || moves_ > kGapMoves))
+        moves_ -= ops_[drop++].size();
+    ops_.erase(ops_.begin(), ops_.begin() + (long)drop);
+}
+
+void M3uMoves::wait(const std::string& root, uint32_t moves)
+{
+    if (moves)
+        root_ = root;
+    waiting_ = moves;
+}
+
+void M3uMoves::clear()
+{
+    ops_.clear();
+    moves_ = 0;
 }
 
 std::string M3uMoves::now(std::string rel) const
 {
-    for (const Op& o : ops_) {
-        std::string was = o.fold ? m3u_fold(rel) : rel;
-        for (const M3uMove& m : o.moved)
-            if (at_or_under(was, m.from)) {
-                rel = m.to + rel.substr(m.from.size());
-                break;
-            }
-    }
+    for (const M3uRoute& o : ops_)
+        o.go(rel);
     return rel;
 }
 
@@ -229,29 +283,20 @@ std::string m3u_relative(const std::string& rel, const std::string& dir)
     return lead(up + rel);
 }
 
-bool m3u_relink(M3u& m, const std::string& dir, const std::vector<M3uMove>& moved, bool fold)
+bool m3u_relink(M3u& m, const std::string& dir, const M3uRoute& route, size_t at)
 {
     bool hit = false;
     for (M3uItem& it : m.items) {
-        if (!it.entry)
+        if (!it.entry || !route.go(it.rel, false, std::max(at, (size_t)std::exchange(it.at, 0))))
             continue;
-        std::string rel = fold ? m3u_fold(it.rel) : it.rel;
-        for (const M3uMove& mv : moved) {
-            std::string from = fold ? m3u_fold(mv.from) : mv.from;
-            if (!at_or_under(rel, from))
-                continue;
-            std::string next = mv.to + it.rel.substr(from.size());
-            std::string& t = it.text;
-            size_t end = t.size();
-            while (end && (t[end - 1] == '\n' || t[end - 1] == '\r'))
-                end--;
-            size_t start = end ? t.rfind('\n', end - 1) : std::string::npos;
-            start = start == std::string::npos ? 0 : start + 1;
-            t = t.substr(0, start) + m3u_relative(next, dir) + t.substr(end);
-            it.rel = next;
-            hit = true;
-            break;
-        }
+        std::string& t = it.text;
+        size_t end = t.size();
+        while (end && (t[end - 1] == '\n' || t[end - 1] == '\r'))
+            end--;
+        size_t start = end ? t.rfind('\n', end - 1) : std::string::npos;
+        start = start == std::string::npos ? 0 : start + 1;
+        t = t.substr(0, start) + m3u_relative(it.rel, dir) + t.substr(end);
+        hit = true;
     }
     return hit;
 }

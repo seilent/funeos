@@ -17655,6 +17655,16 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     bool scrob_woke = false, fetch_woke = false, sign_woke = false, scrob_viewed = false;
     int64_t scrob_next = 0, fetch_next = 0, sign_next = 0;
     ScrobSignFacts sign_facts;
+    auto mtp_moves_end = [&]() {
+        std::vector<M3uMove> moves;
+        if (rd.safe)
+            return;
+        if (sys && sys->mtp_moves(moves))
+            companion.mtp_moved(moves);
+        companion.mtp_end();
+    };
+#else
+    auto mtp_moves_end = [] {};
 #endif
     int link_dev = -1;
     if (FD_DEV_FLAG(dev_dir, "linksock")) {
@@ -17966,6 +17976,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
 #endif
         sys->mtp_off(1000);
+        mtp_moves_end();
         sys->logs_stop();
         if (batrec)
             batrec->mark("off", battery_sample());
@@ -19391,6 +19402,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             if (batrec && batrec->due(nms))
                 batrec->tick(nms, battery_sample());
 #if FD_NET
+            std::vector<M3uMove> moves;
+            if (sys->mtp_moves(moves) && !rd.safe)
+                companion.mtp_moved(moves);
+            app.mtp_moves_wait(companion.moves_waiting() + sys->mtp_moving());
             sys->set_netoff(!net || !net->up() || net->netoff());
             if (svc) {
                 svc->card_ready(sys->sd_state() == SdState::Mounted, sys->card_unfinished());
@@ -20032,6 +20047,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         prefs.flush();
         app.eq_store().flush();
         marks.flush();
+        mtp_moves_end();
         if (batrec)
             batrec->mark("exit", battery_sample());
         persist.stop();

@@ -173,8 +173,11 @@ long Favorites::set(uint32_t track, bool on, LogBy by)
     bool held = d_.claim(rel, cue, track);
     if (!held && bytes() + add_bytes({track}) > kListReadMax)
         return kListFull;
-    if (!held)
-        d_.doc.items[m3u_insert(d_.doc, 0, rel, d_.dir, cue)].ref = track;
+    if (!held) {
+        M3uItem& it = d_.doc.items[m3u_insert(d_.doc, 0, rel, d_.dir, cue)];
+        it.ref = track;
+        it.at = d_.since(rec);
+    }
     d_.index();
     if (!held)
         save(by);
@@ -243,7 +246,11 @@ long Favorites::move_to(size_t row, uint32_t track, size_t to, LogBy by)
 int Favorites::link(const std::vector<M3uMove>& moved, bool fold)
 {
     M3u doc = d_.doc;
-    if (!m3u_relink(doc, d_.dir, moved, fold))
+    M3uRoute route(moved, fold);
+    bool hit = m3u_relink(doc, d_.dir, route, route.after(d_.list.source));
+    for (M3uItem& it : d_.doc.items)
+        it.at = 0;
+    if (!hit)
         return 0;
     bool any = false;
     for (size_t i = 0; i < doc.items.size(); i++)
@@ -254,7 +261,7 @@ int Favorites::link(const std::vector<M3uMove>& moved, bool fold)
         fprintf(stderr, "funeos: %s not relinked: %s\n", d_.list.name.c_str(), strerror(EFBIG));
         return -1;
     }
-    d_.doc = std::move(doc);
+    d_.take(std::move(doc));
     return 1;
 }
 
@@ -270,6 +277,7 @@ uint32_t Favorites::relink(const std::vector<M3uMove>& moved, bool fold, LogBy b
         return 0;
     owed_.push_back({moved, fold, by, {}});
     save(by);
+    resolve();
     return 1;
 }
 

@@ -23,6 +23,9 @@ namespace fd {
 namespace {
 
 const uint8_t kBase25519[32] = {9};
+constexpr int64_t kMovesRetryMs = 5000;
+
+bool follow_failed(const WebCardJob& job) { return job.code == proto::err::busy || job.code == proto::err::noCard; }
 
 std::string bytes_of(const void* p, size_t n) { return std::string((const char*)p, n); }
 
@@ -751,7 +754,7 @@ LinkResult LinkServer::card_write(Peer& p, int64_t now, bool work)
     const char* text = nullptr;
     if (uint8_t e = card_gate(text))
         return LinkResult(e, text);
-    if (app_.link_mtp())
+    if (app_.link_mtp() || moves_due())
         return LinkResult(proto::err::busy, "mtp");
     if (cards_->cardfw_held())
         return LinkResult(proto::err::busy, "cardfw");
@@ -908,7 +911,9 @@ void LinkServer::card_done(CardWait& cw, int64_t now)
         run_.last = now;
     drain_due_ = drain_due_ || job.more;
     uint32_t refused = 0;
-    uint32_t lists = job.lists + (job.moved.empty() ? 0 : app_.web_relink(job.moved, job.fold, cw.by, refused));
+    uint32_t lists = job.lists;
+    if (!job.moved.empty())
+        lists += app_.web_relink(job.moved, job.fold, cw.by, refused, job.wrote);
     std::vector<uint32_t> tracks = job.drop_tracks;
     if (c.type == m::LIB_DELETE && job.count)
         tracks.insert(tracks.end(), cw.tracks.begin(), cw.tracks.end());
@@ -1175,6 +1180,94 @@ void LinkServer::card_prep(int64_t now)
         run_end();
 }
 
+void LinkServer::mtp_moved(const std::vector<M3uMove>& moves)
+{
+    uint64_t key = !cards_ ? 0 : cards_->key() ? cards_->key() : card_key_;
+    if (!key) {
+        uint32_t refused = 0;
+        app_.mtp_lists_written(moves);
+        app_.web_relink(moves, true, LogBy::Unknown, refused, {});
+        return;
+    }
+    if (key != moves_key_)
+        moves_.clear();
+    moves_key_ = key;
+    moves_.insert(moves_.end(), moves.begin(), moves.end());
+    wake();
+}
+
+uint32_t LinkServer::moves_waiting() const
+{
+    auto pairs = [](const std::vector<M3uMove>& v) {
+        return (uint32_t)std::count_if(v.begin(), v.end(), [](const M3uMove& m) { return !m.from.empty(); });
+    };
+    return pairs(moves_) + (follow_ ? pairs(follow_->moved) : 0);
+}
+
+bool LinkServer::moves_due() const
+{
+    return cards_ && (follow_ || !moves_.empty()) && cards_->key() == moves_key_;
+}
+
+void LinkServer::mtp_follow(int64_t now)
+{
+    uint64_t key = cards_->key();
+    card_key_ = key ? key : card_key_;
+    if (follow_ && follow_->ready() && key && !cards_->held()) {
+        std::shared_ptr<WebCardJob> job = std::move(follow_);
+        if (follow_failed(*job)) {
+            if (follow_key_ == moves_key_)
+                moves_.insert(moves_.begin(), job->moved.begin(), job->moved.end());
+            moves_at_ = now + kMovesRetryMs;
+        } else if (key == follow_key_) {
+            if (job->code)
+                fprintf(stderr, "funeos: mtp moves, the lists on the card not moved: %s\n", job->text.c_str());
+            uint32_t refused = 0, lists = job->lists;
+            lists += app_.web_relink(job->moved, job->fold, LogBy::Unknown, refused, job->wrote);
+            log_event("funeos: mtp moves: %u lists moved with them, %u not\n", lists, job->failed + refused);
+            run_changed(job->changed, LogBy::Unknown);
+        }
+    }
+    if (key && key != moves_key_)
+        moves_.clear();
+    if (follow_ || moves_.empty() || !key || now < moves_at_ || cards_->held() || app_.link_mtp())
+        return;
+    app_.mtp_lists_written(moves_);
+    if (!moves_waiting()) {
+        moves_.clear();
+        return;
+    }
+    follow_key_ = key;
+    follow_ = cards_->follow(std::exchange(moves_, {}), app_.web_lists_held());
+}
+
+void LinkServer::mtp_end()
+{
+    uint64_t key = cards_ ? cards_->key() : 0;
+    if (!key || cards_->held())
+        return;
+    uint32_t refused = 0;
+    if (follow_ && follow_key_ == key) {
+        bool ran = follow_->ready();
+        std::map<std::string, uint32_t> wrote;
+        if (ran)
+            wrote = follow_->wrote;
+        if (ran && follow_failed(*follow_) && moves_key_ == key)
+            moves_.insert(moves_.begin(), follow_->moved.begin(), follow_->moved.end());
+        else
+            app_.web_relink(follow_->moved, true, LogBy::Unknown, refused, wrote);
+    }
+    follow_.reset();
+    if (moves_.empty() || moves_key_ != key)
+        return;
+    app_.mtp_lists_written(moves_);
+    if (moves_waiting()) {
+        cards_->follow(moves_, app_.web_lists_held());
+        app_.web_relink(moves_, true, LogBy::Unknown, refused, {});
+    }
+    moves_.clear();
+}
+
 std::shared_ptr<const std::vector<int64_t>> LinkServer::web_added(const Snapshot& s) const
 {
     std::shared_ptr<const WebPathMap> m = cards_ ? cards_->path_map() : nullptr;
@@ -1216,7 +1309,7 @@ LinkResult LinkServer::web_restore_all()
         return LinkResult(proto::err::busy, "queued");
     if (uint8_t e = card_gate(text))
         return LinkResult(e, text);
-    if (app_.link_mtp())
+    if (app_.link_mtp() || moves_due())
         return LinkResult(proto::err::busy, "mtp");
     if (cards_->cardfw_held())
         return LinkResult(proto::err::busy, "cardfw");
@@ -2318,6 +2411,8 @@ void LinkServer::scrob_tick(int64_t now, bool flush)
 
 void LinkServer::web_poll(int64_t now)
 {
+    if (cards_)
+        mtp_follow(now);
     if (!web_)
         return;
     card_poll(now);
@@ -2370,6 +2465,10 @@ void LinkServer::web_poll(int64_t now)
 
 void LinkServer::web_wake(int64_t now)
 {
+    if (moves_due()) {
+        int64_t at = follow_ ? now + 50 : std::max(moves_at_, now + 1000);
+        next_at_ = next_at_ < 0 ? at : std::min(next_at_, at);
+    }
     if (!web_)
         return;
     int64_t t = web_ask_.gen ? web_ask_.until : -1;
@@ -2509,10 +2608,10 @@ void LinkServer::put_cmd(Peer& p, LinkCommand& c, int64_t now)
         p.s->fail(c, e, text, now);
         return;
     }
-    if (app_.link_mtp() || cards_->cardfw_held() || app_.link_card_ro()) {
-        bool ro = !app_.link_mtp() && !cards_->cardfw_held();
-        p.s->fail(c, ro ? proto::err::readOnly : proto::err::busy,
-                  ro ? "card read only" : app_.link_mtp() ? "mtp" : "cardfw", now);
+    bool mtp = app_.link_mtp() || moves_due();
+    if (mtp || cards_->cardfw_held() || app_.link_card_ro()) {
+        bool ro = !mtp && !cards_->cardfw_held();
+        p.s->fail(c, ro ? proto::err::readOnly : proto::err::busy, ro ? "card read only" : mtp ? "mtp" : "cardfw", now);
         return;
     }
     if (up_) {

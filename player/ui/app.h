@@ -879,12 +879,15 @@ public:
     void web_play_log(PlayEntry& e, int64_t boot) { write_play(e, boot, false); }
     std::vector<std::string> web_busy() const;
     std::vector<uint32_t> web_queue() const;
-    uint32_t web_relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused)
+    void mtp_moves_wait(uint32_t n) { web_gap_.wait(root_, n); }
+    void mtp_lists_written(const std::vector<M3uMove>& moves);
+    uint32_t web_relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused,
+                        const std::map<std::string, uint32_t>& wrote)
     {
-        uint32_t n = pled_.relink(moved, fold, by, refused);
+        web_gap_.add(root_, moved, fold);
+        uint32_t n = pled_.relink(moved, fold, by, refused, wrote);
         for (Favorites* f : {favs_, dislikes_})
             n += f ? f->relink(moved, fold, by, refused) : 0;
-        web_gap_.add(root_, moved, fold);
         return n;
     }
     std::vector<std::string> web_lists_held() const { return pled_.held(); }

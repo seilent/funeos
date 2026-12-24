@@ -324,6 +324,9 @@ public:
     {
         web_rescan_ = std::move(f);
     }
+    void mtp_moved(const std::vector<M3uMove>& moves);
+    void mtp_end();
+    uint32_t moves_waiting() const;
     void set_booked(std::function<uint64_t()> f) { booked_ = std::move(f); }
     void set_streams(WebStreams* s) { streams_ = s; }
     void web_page(bool open);
@@ -546,6 +549,8 @@ private:
     void card_poll(int64_t now);
     void drain_tick(int64_t now);
     void card_prep(int64_t now);
+    void mtp_follow(int64_t now);
+    bool moves_due() const;
     void run_end();
     void run_changed(const std::vector<std::string>& changed, LogBy by);
     std::shared_ptr<WebCardJob> restore_step();
@@ -1148,7 +1153,10 @@ private:
     uint32_t run_seq_ = 0, op_writes_ = 0;
     std::set<uint32_t> told_;
     bool page_ = false, prep_due_ = false, mtp_was_ = false, data_low_ = false;
-    std::shared_ptr<WebCardJob> prep_, drain_, empty_, restore_, sum_, map_;
+    std::shared_ptr<WebCardJob> prep_, drain_, empty_, restore_, sum_, map_, follow_;
+    std::vector<M3uMove> moves_;
+    uint64_t moves_key_ = 0, follow_key_ = 0, card_key_ = 0;
+    int64_t moves_at_ = 0;
     uint32_t map_gen_ = 0, added_gen_ = 0, web_rev_ = 0;
     struct WebWait {
         uint32_t gen = 0, holds = 0, handoff_ms = 0;

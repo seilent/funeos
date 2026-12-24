@@ -17911,6 +17911,21 @@ std::vector<uint32_t> App::web_queue() const
     return out;
 }
 
+void App::mtp_lists_written(const std::vector<M3uMove>& moves)
+{
+    std::set<std::string> lists;
+    for (const M3uMove& m : moves)
+        for (const std::string& p : {m.from, m.to})
+            if (p.size() > 5 && m3u_fold(p.substr(p.size() - 5)) == ".m3u8")
+                lists.insert(m3u_fold(p));
+    for (const std::string& l : lists)
+        pled_.forget(l);
+    if (!favs_ || !lists.count(m3u_fold(favs_->list().source)))
+        return;
+    favs_->forget();
+    favs_->retry();
+}
+
 uint32_t App::web_drop(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths)
 {
     if (!player_)

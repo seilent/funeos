@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -182,6 +183,7 @@ struct WebCardJob {
     std::vector<std::string> failed_paths, changed, drop_paths, trashed;
     std::vector<uint8_t> failed_why;
     std::vector<WebMove> moved;
+    std::map<std::string, uint32_t> wrote;
     bool fold = false, writes = false;
     std::vector<uint32_t> drop_tracks, uploads;
     bool data_low = false, more = false, copy = false;
@@ -259,6 +261,7 @@ public:
                                      uint32_t peer, std::shared_ptr<const Snapshot> snap);
     std::shared_ptr<WebCardJob> storage(std::shared_ptr<const Snapshot> snap);
     std::shared_ptr<WebCardJob> op(WebOpReq q);
+    std::shared_ptr<WebCardJob> follow(std::vector<WebMove> moved, std::vector<std::string> cached);
     std::shared_ptr<WebCardJob> plan(WebPlanReq q);
     std::shared_ptr<WebCardJob> prep(uint32_t mtp, std::shared_ptr<const Snapshot> snap);
     std::shared_ptr<WebCardJob> trash_list(uint32_t offset);

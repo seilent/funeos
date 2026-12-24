@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace fd {
@@ -10,7 +11,7 @@ struct M3uItem {
     bool entry = false;
     uint32_t ref = 0xFFFFFFFFu;
     uint16_t cue = 0;
-    uint32_t run = 1;
+    uint32_t run = 1, at = 0;
 };
 
 struct M3u {
@@ -22,20 +23,34 @@ struct M3uMove {
     std::string from, to;
 };
 
-class M3uMoves {
+class M3uRoute {
 public:
-    void add(const std::string& root, std::vector<M3uMove> moved, bool fold);
-    void clear() { ops_.clear(); }
-    std::string now(std::string rel) const;
-    const std::string& root() const { return root_; }
+    M3uRoute(const std::vector<M3uMove>& moved, bool fold);
+    bool go(std::string& rel, bool inside = false, size_t at = 0) const;
+    size_t after(const std::string& list) const;
+    size_t size() const { return to_.size(); }
 
 private:
-    struct Op {
-        std::vector<M3uMove> moved;
-        bool fold = false;
-    };
+    bool fold_;
+    std::vector<std::string> to_;
+    std::unordered_map<std::string, std::vector<uint32_t>> from_;
+    std::unordered_map<std::string, size_t> written_;
+};
+
+class M3uMoves {
+public:
+    void add(const std::string& root, const std::vector<M3uMove>& moved, bool fold);
+    void clear();
+    std::string now(std::string rel) const;
+    const std::string& root() const { return root_; }
+    void wait(const std::string& root, uint32_t moves);
+    uint32_t waiting() const { return waiting_; }
+
+private:
     std::string root_;
-    std::vector<Op> ops_;
+    std::vector<M3uRoute> ops_;
+    size_t moves_ = 0;
+    uint32_t waiting_ = 0;
 };
 
 constexpr const char* kCueDirective = "#FUNEOS-CUE:";
@@ -56,6 +71,6 @@ void m3u_erase(M3u& m, size_t i);
 size_t m3u_remove(M3u& m, const std::string& rel);
 void m3u_swap(M3u& m, size_t a, size_t b);
 void m3u_split(M3u& m, size_t i, const std::vector<int>& cues);
-bool m3u_relink(M3u& m, const std::string& dir, const std::vector<M3uMove>& moved, bool fold);
+bool m3u_relink(M3u& m, const std::string& dir, const M3uRoute& route, size_t at = 0);
 
 }

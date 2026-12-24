@@ -442,9 +442,9 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
         fold_stamp_ = stamp;
     }
     std::unordered_map<uint64_t, std::vector<size_t>> want;
-    auto alias = [this](const M3uItem& it) {
+    auto known = [this](const M3uItem& it) {
         auto a = alias_.find(m3u_fold(it.rel));
-        return a == alias_.end() ? std::string() : a->second;
+        return a == alias_.end() ? it.rel : a->second;
     };
     for (size_t i = 0; i < doc.items.size(); i++) {
         M3uItem& it = doc.items[i];
@@ -452,11 +452,9 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
         it.run = 1;
         if (!it.entry || it.rel.empty())
             continue;
-        std::string other = alias(it), tail = it.cue ? "#" + std::to_string(it.cue) : "";
-        for (const std::string* p : {&it.rel, &other})
-            if (!p->empty())
-                for (uint64_t salt = 0; salt < 4; salt++)
-                    want[hash64(*p + tail, salt)].push_back(i);
+        std::string key = known(it) + (it.cue ? "#" + std::to_string(it.cue) : "");
+        for (uint64_t salt = 0; salt < 4; salt++)
+            want[hash64(key, salt)].push_back(i);
     }
     PathRec rec;
     for (uint32_t t = 0; snap && !want.empty() && t < snap->tracks(); t++) {
@@ -469,8 +467,7 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
                 if (!read && !snap->path(t, rec))
                     break;
                 read = true;
-                if ((rec.path == doc.items[i].rel || rec.path == alias(doc.items[i])) &&
-                    track_sub(snap->track(t)) == doc.items[i].cue)
+                if (rec.path == known(doc.items[i]) && track_sub(snap->track(t)) == doc.items[i].cue)
                     doc.items[i].ref = t;
             }
     }
@@ -579,16 +576,37 @@ void ListDoc::index()
         }
 }
 
+bool ListDoc::there(const PathRec& rec) const
+{
+    struct stat st;
+    return stat((gap_->root() + "/" + rec.path).c_str(), &st) == 0 && (int64_t)st.st_size == rec.size &&
+           (int64_t)st.st_mtime == rec.mtime;
+}
+
+uint32_t ListDoc::since(const PathRec& rec) const
+{
+    return gap_ && gap_->waiting() && there(rec) ? gap_->waiting() : 0;
+}
+
 std::string ListDoc::place(const PathRec& rec) const
 {
     std::string to = gap_ ? gap_->now(rec.path) : rec.path;
     if (fold_lower(to) == fold_lower(rec.path))
         return to;
-    struct stat st;
-    if (stat((gap_->root() + "/" + rec.path).c_str(), &st) == 0 && (int64_t)st.st_size == rec.size &&
-        (int64_t)st.st_mtime == rec.mtime)
+    if (there(rec))
         return rec.path;
+    struct stat st;
     return stat((gap_->root() + "/" + to).c_str(), &st) == 0 && (int64_t)st.st_size == rec.size ? to : rec.path;
+}
+
+void ListDoc::take(M3u next)
+{
+    PathRec rec;
+    for (size_t i = 0; gap_ && snap_ && i < doc.items.size() && i < next.items.size(); i++)
+        if (const M3uItem& was = doc.items[i];
+            was.ref != kNone && was.rel != next.items[i].rel && snap_->path(was.ref, rec) && !there(rec))
+            alias_[m3u_fold(next.items[i].rel)] = rec.path;
+    doc = std::move(next);
 }
 
 bool ListDoc::claim(const std::string& rel, int cue, uint32_t track)
@@ -617,7 +635,9 @@ int ListDoc::add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool to
         any = true;
         if (unique && claim(rel, cue, t))
             continue;
-        doc.items[m3u_insert(doc, top ? (size_t)n : SIZE_MAX, rel, dir, cue)].ref = t;
+        M3uItem& it = doc.items[m3u_insert(doc, top ? (size_t)n : SIZE_MAX, rel, dir, cue)];
+        it.ref = t;
+        it.at = since(rec);
         n++;
     }
     if (any)

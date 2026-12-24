@@ -1458,7 +1458,8 @@ struct OpRun {
     bool vfat;
     std::string text;
     bool wrote = false;
-    std::vector<std::string> folders = {};
+    std::vector<WebMove> folders = {};
+    uint32_t crc = 0;
 
     uint8_t refuse(uint8_t code, const std::string& t)
     {
@@ -1479,7 +1480,7 @@ struct OpRun {
     void moved(const std::string& from, const std::string& to, bool dir)
     {
         if (dir)
-            folders.push_back(from);
+            folders.push_back({from, to});
         job.moved.push_back({from, to});
         job.changed.push_back(abs_of(c, from));
         job.changed.push_back(abs_of(c, to));
@@ -1497,11 +1498,12 @@ struct OpRun {
     uint8_t trash(Trash& t);
     uint8_t restore(Trash& t);
     int dirs(const std::vector<std::string>& parts, size_t n, int& err);
-    int relist(const std::string& path, const std::string& source, const std::string& tmp, bool& landed,
-               int64_t& grown);
-    bool relist_trash();
-    void follow();
-    void lists(int root);
+    int relist(const std::string& path, const std::string& source, const std::string& tmp, const M3uRoute& route,
+               size_t at, bool& landed, int64_t& grown);
+    bool relist_trash(const M3uRoute& route);
+    void follow(const M3uRoute& route);
+    void lists(int root, const M3uRoute& route);
+    void relink(int root);
     void drops();
 };
 
@@ -2131,8 +2133,8 @@ bool paths_apart(const std::vector<std::string>& paths)
     });
 }
 
-int OpRun::relist(const std::string& path, const std::string& source, const std::string& tmp, bool& landed,
-                  int64_t& grown)
+int OpRun::relist(const std::string& path, const std::string& source, const std::string& tmp, const M3uRoute& route,
+                  size_t at, bool& landed, int64_t& grown)
 {
     landed = false;
     struct stat sb;
@@ -2143,7 +2145,7 @@ int OpRun::relist(const std::string& path, const std::string& source, const std:
         return -1;
     std::string dir = dir_of(source);
     M3u m = m3u_parse(raw, dir, c.root);
-    if (!m3u_relink(m, dir, job.moved, job.fold))
+    if (!m3u_relink(m, dir, route, at))
         return 0;
     std::vector<uint8_t> out = m3u_bytes(m);
     if (out.size() > kListReadMax) {
@@ -2151,13 +2153,14 @@ int OpRun::relist(const std::string& path, const std::string& source, const std:
         return -1;
     }
     grown = (int64_t)out.size() - (int64_t)raw.size();
+    crc = crc32(out.data(), out.size());
     if (write_atomic(path, out.data(), out.size(), tmp, 0644, WriteForm::Synced, &landed))
         return 1;
     fprintf(stderr, "funeos: web playlist %s not saved: %s\n", source.c_str(), strerror(errno));
     return -1;
 }
 
-bool OpRun::relist_trash()
+bool OpRun::relist_trash(const M3uRoute& route)
 {
     bool any = false;
     for (WebTrashEntry& e : st.trash)
@@ -2169,7 +2172,7 @@ bool OpRun::relist_trash()
                 file += "/" + std::to_string(k);
             bool landed = false;
             int64_t grown = 0;
-            relist(file, e.paths[k], c.web() + "/" + kWebListTmp, landed, grown);
+            relist(file, e.paths[k], c.web() + "/" + kWebListTmp, route, 0, landed, grown);
             if (!landed)
                 continue;
             e.bytes = (uint64_t)((int64_t)e.bytes + grown);
@@ -2180,22 +2183,16 @@ bool OpRun::relist_trash()
     return any;
 }
 
-void OpRun::follow()
+void OpRun::follow(const M3uRoute& route)
 {
-    if (job.moved.empty())
-        return;
     Trash t;
     if (int e = open_trash(st, o, c, t, false)) {
         if (e != ENOENT)
             fprintf(stderr, "funeos: web trash not read, its paths not moved: %s\n", strerror(e));
         return;
     }
-    bool relisted = relist_trash();
-    auto folded = [this](const std::string& s) { return job.fold ? m3u_fold(s) : s; };
-    std::vector<WebMove> tops;
-    for (const WebMove& m : job.moved)
-        if (std::find(folders.begin(), folders.end(), m.from) != folders.end())
-            tops.push_back({folded(m.from), m.to});
+    bool relisted = relist_trash(route);
+    M3uRoute tops(folders, job.fold);
     std::vector<WebTrashEntry> next = st.trash;
     bool any = false;
     for (WebTrashEntry& e : next) {
@@ -2204,12 +2201,8 @@ void OpRun::follow()
         std::vector<std::string> paths = e.paths;
         bool hit = false, ok = true;
         for (std::string& p : paths) {
-            std::string was = folded(p);
-            auto m = std::find_if(tops.begin(), tops.end(),
-                                  [&](const WebMove& x) { return was.size() > x.from.size() && under(was, x.from); });
-            if (m == tops.end())
+            if (!tops.go(p, true))
                 continue;
-            p = m->to + p.substr(m->from.size());
             hit = true;
             std::vector<std::string> parts;
             ok = ok && web_split(p, parts) && !trash_locked(e, parts, p);
@@ -2238,10 +2231,19 @@ void OpRun::follow()
         st.publish(c.key);
 }
 
-void OpRun::lists(int root)
+void OpRun::relink(int root)
+{
+    if (job.moved.empty())
+        return;
+    M3uRoute route(job.moved, job.fold);
+    follow(route);
+    lists(root, route);
+}
+
+void OpRun::lists(int root, const M3uRoute& route)
 {
     std::vector<WebEntry> top;
-    if (job.moved.empty() || !o.list(root, top))
+    if (!o.list(root, top))
         return;
     for (const WebEntry& t : top) {
         if (!t.dir || fold_lower(t.name) != "playlists")
@@ -2260,11 +2262,13 @@ void OpRun::lists(int root)
                 continue;
             bool landed = false;
             int64_t grown = 0;
-            int n = relist(path, source, "", landed, grown);
+            int n = relist(path, source, "", route, route.after(source), landed, grown);
             job.lists += n > 0;
             job.failed += n < 0;
-            if (landed)
-                job.changed.push_back(path);
+            if (!landed)
+                continue;
+            job.changed.push_back(path);
+            job.wrote[m3u_fold(source)] = crc;
         }
     }
 }
@@ -2366,14 +2370,46 @@ void run_op(WebCards::State& st, const WebCard& c, const WebOpReq& q, WebCardJob
                                     : r.refuse(proto::err::badValue, "refused");
         if (r.wrote)
             st.wrote(q.peer);
-        r.follow();
-        r.lists(root);
+        r.relink(root);
         r.drops();
         why = r.text;
     }
     o.close(root);
     if (code)
         return job.fail(code, why);
+    job.finish();
+}
+
+void run_follow(WebCards::State& st, const WebCard& c, const WebOpReq& q, WebCardJob& job)
+{
+    WebCardOps& o = *st.ops;
+    if (web_cardfw_held(st.proc))
+        return job.fail(proto::err::busy, "cardfw");
+    int root = open_root(o, c, job);
+    if (root < 0)
+        return;
+    struct statfs f {};
+    if (o.fstatfs(root, &f) != 0) {
+        fprintf(stderr, "funeos: mtp moves on %s: fstatfs: %s\n", c.root.c_str(), strerror(errno));
+        o.close(root);
+        return job.fail(proto::err::unknown, "io");
+    }
+    job.fold = web_fs((long)f.f_type) != WebFs::Other;
+    struct stat sb;
+    bool shut = st.fat < 0, trash = stat((c.web() + "/" + kWebTrashDir).c_str(), &sb) == 0;
+    std::string why;
+    if (trash && !st.open_fat(c, why))
+        fprintf(stderr, "funeos: mtp moves: %s\n", why.c_str());
+    {
+        WebWalk w(o, root);
+        OpRun r{st, o, c, q, job, w, web_fs((long)f.f_type) == WebFs::Vfat, std::string(), false};
+        r.folders = job.moved;
+        r.relink(root);
+    }
+    if (shut && st.fat >= 0)
+        o.close(std::exchange(st.fat, -1));
+    st.loaded = st.loaded && !shut;
+    o.close(root);
     job.finish();
 }
 
@@ -2827,6 +2863,19 @@ std::shared_ptr<WebCardJob> WebCards::op(WebOpReq q)
         q.busy = st->busy(std::move(q.busy));
         run_op(*st, c, q, *job);
     });
+    return job;
+}
+
+std::shared_ptr<WebCardJob> WebCards::follow(std::vector<WebMove> moved, std::vector<std::string> cached)
+{
+    auto job = std::make_shared<WebCardJob>();
+    job->moved = std::move(moved);
+    job->fold = true;
+    WebOpReq q;
+    q.cached = std::move(cached);
+    WebCard c = card();
+    std::shared_ptr<State> st = st_;
+    queue(c, job, [st, job, c, q] { run_follow(*st, c, q, *job); });
     return job;
 }
 

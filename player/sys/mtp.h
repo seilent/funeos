@@ -3,17 +3,20 @@
 #include <cstdint>
 #include <deque>
 #include <mutex>
+#include <set>
 #include <string>
 #include <sys/types.h>
 #include <vector>
 
 #include "../lib/hold.h"
+#include "../lib/m3u.h"
 #include "sd.h"
 
 namespace fd {
 
 constexpr int kBatchQuietMs = 2000;
 constexpr size_t kBatchMax = 4096;
+constexpr uint32_t kMovesMax = 8192;
 
 struct MtpPaths {
     std::string root, gadget, ffs, ffs_mount, mounts, dir, conf, pidfile, bin, meminfo, proc, mount, area, node, node_sys;
@@ -70,6 +73,8 @@ public:
     bool make_area();
     void sweep(const std::string& card_dir) const;
     bool take_batch(int64_t now, std::vector<std::string>& paths, bool& all);
+    bool take_moves(std::vector<M3uMove>& moves);
+    uint32_t moving() const { return pairs_; }
     bool take_end(MtpEnd& e);
     bool take_art();
     int64_t next_at(int64_t now) const;
@@ -85,6 +90,9 @@ private:
     void send(const std::string& l);
     void change(const std::string& path);
     void batch(const std::string& path);
+    void moved(const std::string& from, const std::string& to);
+    void wrote(const std::string& path, bool gone);
+    void read_lines(int64_t now);
     void close_fd();
     void sync_store();
     std::vector<pid_t> uid_pids() const;
@@ -113,6 +121,10 @@ private:
     bool exited_ = false, more_ = false, batch_all_ = false;
     MtpExit exit_;
     std::vector<std::string> batch_;
+    std::vector<M3uMove> moves_;
+    std::set<size_t> refilled_;
+    uint32_t pairs_ = 0;
+    bool over_ = false;
     int64_t batch_first_ = -1, batch_last_ = -1;
     bool touched_eq_ = false, touched_art_ = false, art_new_ = false;
     std::deque<MtpEnd> ends_;

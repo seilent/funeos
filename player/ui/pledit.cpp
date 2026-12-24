@@ -327,6 +327,7 @@ bool PlaylistEdits::fill(Edit& e)
     }
     e.gone = status == 0;
     e.adopted = status == 2;
+    e.crc = crc32(raw.data(), raw.size());
     e.d.doc = status > 0 ? m3u_parse(raw, e.d.dir, root_) : M3u{};
     e.d.resolve(snap_.get(), data_, not_read_);
     list_logged(*e.logged, m3u_rows(e.d.doc));
@@ -503,21 +504,35 @@ bool PlaylistEdits::drop(const std::string& source, LogBy by, bool unlink_file)
     return true;
 }
 
-uint32_t PlaylistEdits::relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused)
+void PlaylistEdits::forget(const std::string& source)
+{
+    auto it = edits_.find(m3u_fold(source));
+    if (it == edits_.end() || it->second.moving || renaming(it->first) ||
+        (it->second.gone && access((root_ + "/" + it->second.d.list.source).c_str(), F_OK) != 0))
+        return;
+    edits_.erase(it);
+    rev_++;
+}
+
+uint32_t PlaylistEdits::relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused,
+                               const std::map<std::string, uint32_t>& wrote)
 {
     uint32_t n = 0;
+    M3uRoute route(moved, fold);
     for (auto& e : edits_) {
-        if (e.second.gone)
-            continue;
+        auto w = wrote.find(e.first);
         M3u doc = e.second.d.doc;
-        if (!m3u_relink(doc, e.second.d.dir, moved, fold))
+        for (M3uItem& it : e.second.d.doc.items)
+            it.at = 0;
+        if (e.second.gone || (w != wrote.end() && w->second == e.second.crc) ||
+            !m3u_relink(doc, e.second.d.dir, route, route.after(e.second.d.list.source)))
             continue;
         if (m3u_size(doc) > kListReadMax) {
             fprintf(stderr, "funeos: playlist %s not relinked: %s\n", e.second.d.list.source.c_str(), strerror(EFBIG));
             refused++;
             continue;
         }
-        e.second.d.doc = std::move(doc);
+        e.second.d.take(std::move(doc));
         e.second.d.resolve(snap_.get(), data_, not_read_);
         save(e.second, by);
         n++;

@@ -51,6 +51,11 @@ bool under(const std::string& path, const std::string& dir)
            path[dir.size()] == '/';
 }
 
+bool is_list(const std::string& path)
+{
+    return path.size() > 5 && strcasecmp(path.c_str() + path.size() - 5, ".m3u8") == 0;
+}
+
 }
 
 MtpPaths MtpPaths::at(const std::string& root, const std::string& run_dir)
@@ -347,6 +352,7 @@ void Mtp::stop(int64_t now, int kill_ms)
     if (first)
         log_event("funeos: mtp umtprd stop\n");
     stopping_ = true;
+    read_lines(now);
     close_fd();
     if (node_mode()) {
         if (first) {
@@ -466,6 +472,53 @@ void Mtp::batch(const std::string& path)
     batch_.push_back(p_.root + path);
 }
 
+void Mtp::moved(const std::string& from, const std::string& to)
+{
+    std::string mnt = board::kMount;
+    if (from == to || !under(to, mnt) || (!from.empty() && !under(from, mnt)))
+        return;
+    if (!from.empty() && pairs_ >= kMovesMax) {
+        if (!over_)
+            fprintf(stderr, "funeos: mtp more than %u moves in one session, the later ones not followed\n", kMovesMax);
+        over_ = true;
+        return;
+    }
+    moves_.push_back({from.empty() ? from : from.substr(mnt.size() + 1), to.substr(mnt.size() + 1)});
+    pairs_ += !from.empty();
+}
+
+void Mtp::wrote(const std::string& path, bool gone)
+{
+    std::string mnt = board::kMount;
+    if (!under(path, mnt))
+        return;
+    std::string rel = path.substr(mnt.size() + 1);
+    for (size_t i = moves_.size(); i-- > 0;) {
+        M3uMove& m = moves_[i];
+        if (m.from.empty() || strcasecmp((gone ? m.to : m.from).c_str(), rel.c_str()) != 0)
+            continue;
+        if (!gone)
+            refilled_.insert(i);
+        else if (refilled_.count(i))
+            m.to = m.from;
+        break;
+    }
+    if (is_list(path))
+        moved("", path);
+}
+
+bool Mtp::take_moves(std::vector<M3uMove>& moves)
+{
+    if (moves_.empty() || (pid_ > 0 && card_mounted_ && !holding_))
+        return false;
+    moves.swap(moves_);
+    moves_.clear();
+    refilled_.clear();
+    pairs_ = 0;
+    over_ = false;
+    return true;
+}
+
 void Mtp::line(const std::string& l, int64_t now)
 {
     if (l == "ready") {
@@ -502,10 +555,15 @@ void Mtp::line(const std::string& l, int64_t now)
     bool any = false;
     if (l.compare(0, 4, "add ") == 0 || l.compare(0, 4, "del ") == 0) {
         change(l.substr(4));
+        wrote(l.substr(4), l[0] == 'd');
         any = true;
     } else if (l.compare(0, 5, "move ") == 0 && tab != std::string::npos) {
-        change(l.substr(5, tab - 5));
-        change(l.substr(tab + 1));
+        std::string from = l.substr(5, tab - 5), to = l.substr(tab + 1);
+        change(from);
+        change(to);
+        moved(from, to);
+        if (is_list(to) && !is_list(from))
+            moved("", to);
         any = true;
     }
     if (!any) {
@@ -553,12 +611,8 @@ void Mtp::sync_store()
     }
 }
 
-void Mtp::poll(int64_t now)
+void Mtp::read_lines(int64_t now)
 {
-    if (pid_ <= 0) {
-        gate_.grant();
-        return;
-    }
     size_t got = 0;
     int lines = 0;
     more_ = false;
@@ -588,6 +642,15 @@ void Mtp::poll(int64_t now)
         log_event("funeos: mtp channel closed by umtprd\n");
         close_fd();
     }
+}
+
+void Mtp::poll(int64_t now)
+{
+    if (pid_ <= 0) {
+        gate_.grant();
+        return;
+    }
+    read_lines(now);
     if (!ready_ && !stopping_ && now - start_at_ >= kReadyMs) {
         std::string base = p_.proc + "/" + std::to_string(pid_), st = read_small(base + "/stat");
         std::string w = trim(read_small(base + "/wchan"));

@@ -75,7 +75,9 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     void reread();
     void leave();
-    uint32_t relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused);
+    uint32_t relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused,
+                    const std::map<std::string, uint32_t>& wrote);
+    void forget(const std::string& source);
     std::vector<std::string> held() const;
     uint32_t rev() const { return rev_; }
     std::shared_ptr<const PlaylistSet> merge(const std::shared_ptr<const PlaylistSet>& scanned) const;
@@ -107,6 +109,7 @@ private:
         ListDoc d;
         bool adopted = false, gone = false, dirty = false;
         uint64_t moving = 0;
+        uint32_t crc = 0;
         LogBy by = LogBy::Unknown;
         std::shared_ptr<ListLog> logged = std::make_shared<ListLog>();
     };

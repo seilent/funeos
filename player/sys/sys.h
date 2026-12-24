@@ -147,6 +147,8 @@ public:
     bool usb_web_failed() const { return usb_.web_failed(); }
     bool usb_mtp_busy() const { return usb_.mtp_busy(); }
     uint32_t mtp_seen() const { return mtp_seen_; }
+    bool mtp_moves(std::vector<M3uMove>& moves) { return mtp_.take_moves(moves); }
+    uint32_t mtp_moving() const { return mtp_.moving(); }
     void set_mtp_hook(std::function<bool()> f) { usb_.set_mtp_hook(std::move(f)); }
     CardGate& mtp_gate() { return mtp_.gate(); }
     void mtp_off(int64_t bound_ms) { mtp_.off(bound_ms); }

@@ -76,6 +76,8 @@ public:
     long move_to(size_t row, uint32_t track, size_t to);
     void set_gap(const M3uMoves* m) { gap_ = m; }
     std::string place(const PathRec& rec) const;
+    uint32_t since(const PathRec& rec) const;
+    void take(M3u next);
     bool claim(const std::string& rel, int cue, uint32_t track);
 
 private:
@@ -85,6 +87,7 @@ private:
     size_t split_grow(long i) const;
     template <class F> long capped(long i, bool move, F edit);
     size_t row_of(size_t i) const;
+    bool there(const PathRec& rec) const;
 
     const Snapshot* snap_ = nullptr;
     const M3uMoves* gap_ = nullptr;

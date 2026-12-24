@@ -29870,6 +29870,7 @@ void App::tick_at(int64_t now)
             np_cold_open(now);
         }
         qp_page_tick();
+        album_land(now);
         if (page_gate() && !rest_moving(top(), now))
             rest_flip(top());
         if (rest_draws(now) && rest_change(top(), now)) {
@@ -56434,7 +56435,7 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
 {
     bool on = backend_.rest_warm() && phase_ == Phase::Page && !stack_.empty() && top() == PageId::Album &&
               over_ == Over::None && !move_.live() && press_from_ == PressFrom::None &&
-              (album_.moving(now) || alb_due_);
+              (album_.moving(now) || alb_due_ || alb_tail_ != AlbTail::None);
 #ifdef FD_GL
     on = on && gpu_p_ && gpu_p_->gpu_up() && !off_;
 #endif
@@ -56444,6 +56445,7 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
     }
     AlbumPage& ap = album_;
     Scope scope(page_fit(PageId::Album), "album");
+    bool moving = ap.moving(now);
     ap.step(now);
     AlbumQuads q = ap.quads(now);
     int marks = 3;
@@ -56455,6 +56457,7 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
 #endif
         alb_fault_ = rule;
         alb_live_ = alb_due_ = false;
+        alb_tail_ = AlbTail::None;
         return false;
     };
     if (!album_layout(ap, album_ring_h(ap)))
@@ -56525,6 +56528,8 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
         alb_gpu_ = false;
     }
     alb_gpu_ = alb_gpu_ || s == fd::Shown::Gpu;
+    if (s == fd::Shown::Cpu || s == fd::Shown::Gpu)
+        alb_tail_ = moving ? AlbTail::Moving : AlbTail::Still;
     d = s == fd::Shown::Cpu ? kScreen : Rect{};
     toast_tailed_ = true;
     leave_owe(kScreen, now);
@@ -56532,6 +56537,37 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
     alb_live_ = true;
     alb_owed_ = true;
     return true;
+}
+
+void App::album_land(int64_t now)
+{
+    if (alb_tail_ == AlbTail::None)
+        return;
+    if (stack_.empty() || top() != PageId::Album) {
+        alb_tail_ = AlbTail::None;
+        alb_live_ = alb_due_ = false;
+        return;
+    }
+    AlbumPage& ap = album_;
+    bool prep = press_from_ != PressFrom::None;
+    if (!page_gate() || (prep ? ap.pane().moving() : ap.moving(now)) ||
+        (!ap.presses_rest(now) && !ap.press_served(now)))
+        return;
+    bool stale = rest_moving(PageId::Album, now);
+    if (!prep && (alb_due_ || (stale && alb_tail_ == AlbTail::Moving)))
+        return;
+    alb_tail_ = AlbTail::None;
+    alb_live_ = alb_due_ = false;
+    if (!stale)
+        return;
+    rest_take(PageId::Album, now);
+    DrawMark m;
+    page_mark(PageId::Album, m, false);
+    m.at = now;
+    m.off = ap.pane().offset();
+    page_mark(PageId::Album, m, true);
+    rest_bump(kScreen, {}, false);
+    log_info("funeos: album run hands to rest page ver %u\n", rest_ver_);
 }
 
 #ifndef FD_ALSA

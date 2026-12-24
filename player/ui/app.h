@@ -4796,6 +4796,7 @@ private:
     void album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now);
     const Image* album_art(uint32_t& gen, bool touch = false);
     bool album_frame(int64_t now, Presenter& p, Rect& d);
+    void album_land(int64_t now);
     int strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row);
     void home_pan(int d, int64_t now);
     void key_pan(bool front, int64_t now);
@@ -6153,6 +6154,7 @@ private:
     int alb_art_px_ = 0;
     bool alb_art_shown_ = false, alb_live_ = false, alb_gpu_ = false, alb_start_ = false, alb_said_ = false;
     bool alb_owed_ = true, alb_lag_on_ = false, alb_due_ = false, alb_warm_on_ = false;
+    enum class AlbTail : uint8_t { None, Moving, Still } alb_tail_ = AlbTail::None;
     AlbumQuads alb_lag_q_;
     pos64 alb_lag_off_ = 0;
     uint32_t alb_run_ = 0, alb_rows_ = 0, alb_w7n_ = 0, alb_pressn_ = 0;

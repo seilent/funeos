@@ -1451,6 +1451,10 @@ public:
     void read_book(const std::string& path, uint64_t size, int64_t mtime, int64_t now);
     void read_news(int64_t now);
     bool read_settled();
+#if FD_DEVCTL
+    void read_drop(int64_t now) { read_release(now); }
+    std::string read_note();
+#endif
     void set_play_log(PlayLog* l) { playlog_ = l; }
     void set_card_log(CardLog* l) { cardlog_ = l; }
     void set_boot_clock(std::function<int64_t()> f) { boot_ = std::move(f); }

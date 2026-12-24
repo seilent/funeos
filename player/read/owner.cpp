@@ -610,6 +610,8 @@ bool ReadOwner::reply(const ReadReply& r, bool whole, int64_t now, ReadResult& o
             state_ = State::Ready;
             ready_seen_ = true;
             idle_at_ = now;
+            log_info("funeos: read %s helper %d ready %lld ms after its spawn\n", role_name(role_), (int)pid_,
+                     (long long)(now - ready_by_ + kReadReadyMs));
             out = ReadResult{};
             out.spawn = spawns_;
             return true;
@@ -636,6 +638,8 @@ bool ReadOwner::reply(const ReadReply& r, bool whole, int64_t now, ReadResult& o
     if (good && ok) {
         state_ = State::Ready;
         idle_at_ = now;
+        log_info("funeos: read %s helper %d %s reply %lld ms after its ask\n", role_name(role_), (int)pid_,
+                 kind_ == ReadKind::Open ? "open" : "item", (long long)(now - wall_by_ + wall_ms(budget_)));
         return true;
     }
     out.cls = !good || refused || (io && book_clean()) ? ReadClass::Book : time ? ReadClass::Time : ReadClass::Run;

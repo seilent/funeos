@@ -21760,6 +21760,22 @@ bool App::read_settled()
     }
 }
 
+#if FD_DEVCTL
+std::string App::read_note()
+{
+    if constexpr (board::kReader) {
+        auto n = [](int v) { return std::to_string(v); };
+        std::string out = "live " + n(read_.live()) + " settled " + n(read_settled()) + " shown " + n(read_.shown()) +
+                          " want " + n(read_.want());
+        for (int s = 0; s < kReadSlots; s++)
+            out += " slot " + n(s) + " laid " + n(read_.laid(s)) + " whole " + n(read_whole(s));
+        return out;
+    } else {
+        return "off";
+    }
+}
+#endif
+
 void App::read_tick(int64_t now)
 {
     if constexpr (board::kReader) {

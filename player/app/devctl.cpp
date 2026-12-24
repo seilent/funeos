@@ -855,6 +855,10 @@ void DevCtl::serve(int fd, char* line, int64_t now)
 #endif
         if (!strcmp(w[1], "playing"))
             return say(fd, playing && playing() ? "play" : "pause");
+        if (!strcmp(w[1], "read")) {
+            fill(out, kDevReserve, n, " %s\n", app_.read_note().c_str());
+            return answer(fd, n);
+        }
         if (!strcmp(w[1], "hold"))
             return say(fd, hold && hold() ? "on" : "off");
         if (!strcmp(w[1], "guards")) {
@@ -864,6 +868,17 @@ void DevCtl::serve(int fd, char* line, int64_t now)
             return answer(fd, n);
         }
         return say(fd, "err usage");
+    }
+    if (!strcmp(w[0], "read") && c == 3 && !strcmp(w[1], "open")) {
+        struct stat st;
+        if (w[2][0] != '/' || lstat(w[2], &st) != 0 || !S_ISREG(st.st_mode))
+            return say(fd, "err path");
+        app_.read_book(w[2], (uint64_t)st.st_size, (int64_t)st.st_mtime, now);
+        return say(fd, "ok");
+    }
+    if (!strcmp(w[0], "read") && c == 2 && !strcmp(w[1], "close")) {
+        app_.read_drop(now);
+        return say(fd, "ok");
     }
     if (!strcmp(w[0], "quiet")) {
         long ms = 0;

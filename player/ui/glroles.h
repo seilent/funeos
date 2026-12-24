@@ -151,7 +151,8 @@ constexpr fx tail_most()
             m = std::max(m, tail_reach(kT4RowPitch[i].v, kT4RowDy[i].v, span));
     for (const fd::Key& k : kT4hPitch)
         m = std::max(m, tail_reach(k.v, 0, fx_int(std_px(tok::motion_t4hRowsYa))));
-    return m;
+    fx s = kT4PartsS[sizeof kT4PartsS / sizeof kT4PartsS[0] - 1].v;
+    return std::max(m, fx_div(fx_mul(fx_mul(fx_int(board::kScreenH), kOne - kT4GridY), kOne - s), s));
 }
 
 constexpr fx kTailReach = tail_most();

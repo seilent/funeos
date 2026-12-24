@@ -124,6 +124,11 @@ inline constexpr Key kT4RowDy[] = {{0, key_fx(7.9)},   {33, key_fx(21.8)},  {50,
 inline constexpr Key kT4RowPitch[] = {{0, key_fx(0.984)},  {33, key_fx(0.942)},  {50, key_fx(0.930)},
                                       {67, key_fx(0.914)}, {83, key_fx(0.903)},  {100, key_fx(0.891)},
                                       {117, key_fx(0.883)}};
+inline constexpr Key kT4PartsS[] = {{0, kOne},             {17, key_fx(0.98)},   {33, key_fx(0.965)},
+                                    {50, key_fx(0.955)},  {67, key_fx(0.93)},   {83, key_fx(0.915)},
+                                    {100, key_fx(0.90)},  {117, key_fx(0.89)},  {133, key_fx(0.882)},
+                                    {150, key_fx(0.877)}, {167, key_fx(0.867)}, {183, key_fx(0.86)}};
+inline constexpr fx kT4GridX = key_fx(0.497), kT4GridY = key_fx(0.53);
 
 struct MoveForms {
     bool leave_fade = true;

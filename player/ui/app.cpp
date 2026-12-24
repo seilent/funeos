@@ -44656,15 +44656,26 @@ int App::tail_need(const PageMove& v, int hb, int anchor, fx s0, fx oy) const
 void App::leave_tail()
 {
     MoveCtx& m = mv_;
-    if (m.leave_bands <= 0 || m.tail_on)
-        return;
-    int hb = m.leave_y[m.leave_bands];
-    if (hb > kPortraitH)
+    bool parts = m.leave_bands <= 0 && !m.leave_parts.empty() && !m.leave_held;
+    if (m.tail_on || (m.leave_bands <= 0 && !parts))
         return;
     Scope scope(page_fit(m.from), "move");
-    int need = tail_need(move_, hb, m.leave_anchor, m.leave_s, m.leave_oy);
+    int top = m.leave_y[0], hb = m.leave_y[std::max(m.leave_bands, 0)], anchor = m.leave_anchor;
+    if (parts) {
+        auto foot = std::find_if(m.leave_parts.begin(), m.leave_parts.end(),
+                                 [](const Rect& r) { return r.y1 == kPortraitH; });
+        if (foot == m.leave_parts.end())
+            return;
+        top = foot->y0;
+        hb = std::min(px(content_bottom()), kPortraitH);
+        anchor = fx_round(move_.at(Part::Leave, Prop::PY, move_.t0()));
+        m.leave_bar_x = std::clamp(px(canvas_w() - tok::scrollbar_width), 0, kPortraitW);
+    }
+    if (hb > kPortraitH)
+        return;
+    int need = tail_need(move_, hb, anchor, m.leave_s, m.leave_oy);
     if (need > 0)
-        m.tail_leave = row_tail(m.from, move_buf(m.arrive), m.leave_y[0], hb, need);
+        m.tail_leave = row_tail(m.from, move_buf(parts ? 1 : m.arrive), top, hb, need);
 }
 
 bool App::row_tail(PageId id, LayerBuf& b, int top, int hb, int need)
@@ -44885,7 +44896,7 @@ void App::move_ops(Frame& f, int64_t at)
         auto quad = [&](uint16_t id, Rect src) {
             Op* o = f.add(OpKind::Quad, id);
             if (!o)
-                return;
+                return o;
             o->layer = pane_id(false);
             o->src = src;
             o->a = alpha256(la);
@@ -44899,9 +44910,19 @@ void App::move_ops(Frame& f, int64_t at)
                 o->sample = Sample::Linear;
             place(o, fx_mul(m.leave_s, ls), fx_mul(m.leave_s, px - fx_mul(px, ls)) + m.leave_ox,
                   fx_mul(m.leave_s, py - fx_mul(py, ls) + v.at(Part::Leave, Prop::Y, at)) + m.leave_oy);
+            return o;
         };
-        for (size_t i = 0; i < m.leave_parts.size(); i++)
-            quad((uint16_t)(kMoveLeaveBand + i), m.leave_parts[i]);
+        for (size_t i = 0; i < m.leave_parts.size(); i++) {
+            Rect r = m.leave_parts[i];
+            if (m.tail_on && m.tail_leave && r.y1 == kPortraitH)
+                r.y1 = m.tail_y;
+            quad((uint16_t)(kMoveLeaveBand + i), r);
+        }
+        if (m.tail_on && m.tail_leave)
+            if (Op* o = quad(kMoveLeaveTail, Rect{0, m.tail_y, m.leave_bar_x, m.tail_y + mv_.tail.surface().h})) {
+                o->layer = kMvTail;
+                o->clip = Rect{0, 0, kPortraitW, m.tail_y};
+            }
         if (m.leave_parts.empty())
             quad(kMoveLeave, line ? Rect{0, m.leave_line.y1, kPortraitW, kPortraitH} : kScreen);
     }
@@ -45482,6 +45503,8 @@ void App::move_retarget(int64_t now)
     m.tail_ground = tail_ground;
     m.tail_y = tail_y;
     m.tail_on = m.tail_leave = tail_on;
+    if (arrive_on && m.leave_bands <= 0 && !m.leave_parts.empty())
+        leave_tail();
     m.arrive_ok = under_ok && !m.to_home;
     m.arrive_on = m.arrive_ok;
     if (m.arrive_ok)

@@ -20,7 +20,7 @@ class 18 350x350 alloc 352x350 bufs 2 buffer 495616
 class 19 1544x174 alloc 1552x174 bufs 2 buffer 1081344
 class 20 3x1282 alloc 16x1282 bufs 2 buffer 86016
 class 21 3x1282 alloc 16x1282 bufs 2 buffer 86016
-class 22 722x29 alloc 736x29 bufs 2 buffer 86016
+class 22 722x102 alloc 736x102 bufs 2 buffer 303104
 class 23 722x298 alloc 736x77 bufs 2 buffer 229376
 class 24 722x1282 alloc 736x1282 bufs 0 buffer 3776512
 class 25 336x380 alloc 336x380 bufs 1 buffer 512000
@@ -46,4 +46,4 @@ class 44 722x1282 alloc 736x1282 bufs 1 buffer 3776512
 class 45 64x64 alloc 64x64 bufs 1 buffer 16384
 targets 3 720x1280 buffer 3686400
 home item canvases 8 of 581x272 and 8 of 548x123 at 1 byte a pixel, 1762 KiB
-pool 195704 KiB bound 262144 KiB
+pool 196128 KiB bound 262144 KiB

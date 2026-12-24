@@ -95,15 +95,6 @@ Projection menu_at(fx t)
     return pr;
 }
 
-Projection qp_at(fx t)
-{
-    Projection pr;
-    pr.x = to_px(fx_mul(kOne - t, tok::qpPeekX));
-    pr.y = to_px(fx_mul(kOne - t, tok::qpPeekY));
-    pr.scale = tok::qpPeekScale + fx_mul(kOne - tok::qpPeekScale, t);
-    return pr;
-}
-
 }
 
 int main(int argc, char** argv)
@@ -156,7 +147,7 @@ int main(int argc, char** argv)
 
     for (int q : {1, 2, 3}) {
         fx t = kOne * q / 4;
-        Projection m = menu_at(t), p = qp_at(t);
+        Projection m = menu_at(t), p = qp_projection(t);
         int ma = alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne));
         int pa = alpha256(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t));
         Rect mo = projected_bounds(kScreen, m).intersect(kScreen);

@@ -1071,6 +1071,8 @@ motion.quickplayAlpha 0.6 alpha
 motion.quickplayMenuInset 83.3 u
 motion.quickplayMenuX 156.7 u
 motion.quickplayMenuY 156.6 u
+motion.quickplayLead 0.25 ratio
+motion.quickplaySwing 58.3 u
 motion.nowPlayingIn 300 ms
 motion.nowPlayingScale 0.9 ratio
 motion.nowPlayingOriginX 0.4 ratio

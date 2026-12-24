@@ -12,6 +12,7 @@ struct HomeLay {
     fx text_x, bar_x, ring_x, ring_y, ring_hit_bottom, first, pitch, mark_y;
     fx qp_edge, qp_tile, qp_w, qp_text_x;
     fx peek_x, peek_y, peek_scale, peek_alpha, peek_tap_x, menu_px, menu_py, menu_scale, menu_angle;
+    fx qp_lead, qp_swing;
 };
 
 constexpr HomeLay home_lay()
@@ -41,6 +42,8 @@ constexpr HomeLay home_lay()
     l.menu_py = land ? 0 : tok::motion_quickplayMenuY;
     l.menu_scale = land ? kOne : tok::motion_quickplayScale;
     l.menu_angle = land ? 0 : tok::motion_quickplayAngle;
+    l.qp_lead = land ? 0 : tok::motion_quickplayLead;
+    l.qp_swing = land ? 0 : tok::motion_quickplaySwing;
     return l;
 }
 
@@ -56,9 +59,10 @@ inline bool pan_identity(const Projection& p) { return p.x == 0 && p.y == 0 && p
 inline Projection qp_projection(fx p)
 {
     constexpr HomeLay l = home_lay();
+    fx s = kOne - p, mid = fx_mul(s, p);
     Projection pr;
-    pr.x = std_to_px(fx_mul(kOne - p, l.peek_x));
-    pr.y = std_to_px(fx_mul(kOne - p, l.peek_y));
+    pr.x = std_to_px(fx_mul(s, l.peek_x) + fx_mul(mid, l.qp_swing));
+    pr.y = std_to_px(fx_mul(s + fx_mul(mid, l.qp_lead), l.peek_y));
     pr.scale = l.peek_scale + fx_mul(kOne - l.peek_scale, p);
     return pr;
 }

@@ -34,7 +34,7 @@ struct Readers : SysReaders {
     Persist* persist = nullptr;
     ChgLog* chglog = nullptr;
     EqStore* eq = nullptr;
-    Favorites* favs = nullptr;
+    Favorites *favs = nullptr, *dislikes = nullptr;
     PlaylistEdits* edits = nullptr;
     Markers* mk = nullptr;
     Wifi* wifi = nullptr;

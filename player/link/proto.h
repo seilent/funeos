@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "52"},
+    {"minor", "53"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -188,6 +188,7 @@ inline constexpr Code kFeatures[] = {
     {"svcAccount", 35},
     {"imgFocusX", 36},
     {"appPkg", 37},
+    {"heartState", 38},
     {"trackArtist", 39},
     {"libNext", 40},
     {"libDelete", 41},
@@ -214,7 +215,7 @@ inline constexpr Code kFeatures[] = {
     {"lyricsExact", 62},
     {"updWant", 63},
 };
-inline constexpr int kFeatureCount = 63;
+inline constexpr int kFeatureCount = 64;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -283,6 +284,7 @@ inline constexpr EnumValue kEnums[] = {
     {"VIEW", 15, "books"},
     {"VIEW", 16, "albumsAdded"},
     {"VIEW", 17, "through"},
+    {"VIEW", 18, "disliked"},
     {"TRANSPORT_CMD", 0, "toggle"},
     {"TRANSPORT_CMD", 1, "play"},
     {"TRANSPORT_CMD", 2, "pause"},
@@ -311,6 +313,7 @@ inline constexpr EnumValue kEnums[] = {
     {"ACTION_CMD", 0, "rescan"},
     {"ACTION_CMD", 1, "shuffleLibrary"},
     {"ACTION_CMD", 2, "favorite"},
+    {"ACTION_CMD", 3, "heart"},
     {"IMG_KIND", 0, "artist"},
     {"ABORT_CODE", 0, "crc"},
     {"ABORT_CODE", 1, "badValue"},
@@ -431,6 +434,9 @@ inline constexpr EnumValue kEnums[] = {
     {"PROV_BY", 3, "service"},
     {"PROV_BY", 4, "dev"},
     {"PROV_BY", 5, "web"},
+    {"HEART", 0, "none"},
+    {"HEART", 1, "favorite"},
+    {"HEART", 2, "disliked"},
     {"WEB_SCROB_ROW", 0, "hidden"},
     {"WEB_SCROB_ROW", 1, "signedOut"},
     {"WEB_SCROB_ROW", 2, "signingIn"},
@@ -448,7 +454,7 @@ inline constexpr EnumValue kEnums[] = {
     {"WEB_SCROB_SIGN", 5, "offline"},
     {"WEB_SCROB_SIGN", 6, "cancelled"},
 };
-inline constexpr int kEnumCount = 230;
+inline constexpr int kEnumCount = 235;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -679,6 +685,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 75, "lyricsWant", "bool", Kind::Bool, false},
     {"STATE", 76, "artRev", "u32", Kind::U32, false},
     {"STATE", 77, "cardQueue", "bool", Kind::Bool, false},
+    {"STATE", 78, "heart", "HEART", Kind::Enum, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -806,6 +813,7 @@ inline constexpr Tag kTags[] = {
     {"ACTION", 2, "track", "u64", Kind::U64, false},
     {"ACTION", 3, "service", "str", Kind::Str, false},
     {"ACTION", 4, "serviceKey", "u64", Kind::U64, false},
+    {"ACTION", 5, "heart", "HEART", Kind::Enum, false},
     {"ART_GET", 1, "track", "u64", Kind::U64, false},
     {"ART_GET", 2, "px", "u16", Kind::U16, false},
     {"ART_GET", 3, "offset", "u32", Kind::U32, false},
@@ -1431,12 +1439,12 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 873;
+inline constexpr int kTagCount = 875;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 52;
+inline constexpr int64_t minor = 53;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1578,6 +1586,7 @@ inline constexpr int libSections = 34;
 inline constexpr int svcAccount = 35;
 inline constexpr int imgFocusX = 36;
 inline constexpr int appPkg = 37;
+inline constexpr int heartState = 38;
 inline constexpr int trackArtist = 39;
 inline constexpr int libNext = 40;
 inline constexpr int libDelete = 41;
@@ -1798,6 +1807,7 @@ inline constexpr uint8_t folderTracks = 14;
 inline constexpr uint8_t books = 15;
 inline constexpr uint8_t albumsAdded = 16;
 inline constexpr uint8_t through = 17;
+inline constexpr uint8_t disliked = 18;
 }
 namespace TRANSPORT_CMD {
 inline constexpr uint8_t toggle = 0;
@@ -1838,6 +1848,7 @@ namespace ACTION_CMD {
 inline constexpr uint8_t rescan = 0;
 inline constexpr uint8_t shuffleLibrary = 1;
 inline constexpr uint8_t favorite = 2;
+inline constexpr uint8_t heart = 3;
 }
 namespace IMG_KIND {
 inline constexpr uint8_t artist = 0;
@@ -2001,6 +2012,11 @@ inline constexpr uint8_t service = 3;
 inline constexpr uint8_t dev = 4;
 inline constexpr uint8_t web = 5;
 }
+namespace HEART {
+inline constexpr uint8_t none = 0;
+inline constexpr uint8_t favorite = 1;
+inline constexpr uint8_t disliked = 2;
+}
 namespace WEB_SCROB_ROW {
 inline constexpr uint8_t hidden = 0;
 inline constexpr uint8_t signedOut = 1;
@@ -2153,6 +2169,7 @@ inline constexpr uint8_t lyricsFrom = 74;
 inline constexpr uint8_t lyricsWant = 75;
 inline constexpr uint8_t artRev = 76;
 inline constexpr uint8_t cardQueue = 77;
+inline constexpr uint8_t heart = 78;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -2318,6 +2335,7 @@ inline constexpr uint8_t cmd = 1;
 inline constexpr uint8_t track = 2;
 inline constexpr uint8_t service = 3;
 inline constexpr uint8_t serviceKey = 4;
+inline constexpr uint8_t heart = 5;
 }
 namespace ART_GET {
 inline constexpr uint8_t track = 1;

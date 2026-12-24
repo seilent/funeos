@@ -757,7 +757,7 @@ public:
     }
     void set_art(const PhoneArt* a) { art_ = a; }
     void art_moved() { art_gen_++; }
-    void set_favorites(const Favorites* f) { favs_ = f; }
+    void set_hearts(const Hearts* h) { hearts_ = h; }
     void set_service_heart(const int* state, const std::string* path)
     {
         svc_heart_ = state;
@@ -1153,7 +1153,12 @@ private:
     {
         return svc_heart_ && svc_path_ && !svc_path_->empty() && shown_.path == *svc_path_ ? *svc_heart_ : -1;
     }
-    bool heart_on() const { return remote_track(shown_.track) ? svc_heart() == 1 : favs_ && favs_->has(shown_.track); }
+    Heart heart() const
+    {
+        if (remote_track(shown_.track))
+            return svc_heart() == 1 ? Heart::Favorite : Heart::None;
+        return hearts_ ? hearts_->of(shown_.track) : Heart::None;
+    }
     bool heart_shown() const
     {
         return (variant_ && !web_src_) || (shown_.track != kNone && (!remote_track(shown_.track) || svc_heart() >= 0));
@@ -1330,7 +1335,7 @@ private:
     const std::string* phone_from_ = nullptr;
     const PhoneArt* art_ = nullptr;
     uint32_t art_gen_ = 0;
-    const Favorites* favs_ = nullptr;
+    const Hearts* hearts_ = nullptr;
     const int* svc_heart_ = nullptr;
     const std::string* svc_path_ = nullptr;
     int heart_drawn_ = -1;

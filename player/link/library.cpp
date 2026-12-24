@@ -348,7 +348,8 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
         return 0;
     }
     case v::favorites:
-        for (uint32_t t : lib.favorites)
+    case v::disliked:
+        for (uint32_t t : view == v::disliked ? lib.dislikes : lib.favorites)
             if (t < s.tracks())
                 tracks_.push_back(t);
         total_ = (uint32_t)tracks_.size();
@@ -398,6 +399,7 @@ uint8_t LinkIndex::start(LinkLib lib, uint8_t view, const std::string& parent, c
     case v::albums:
     case v::songs:
     case v::favorites:
+    case v::disliked:
         if (!parent.empty())
             return proto::err::badValue;
         phase_ = Target;
@@ -555,8 +557,9 @@ LinkIndex::Step LinkIndex::walk(uint32_t& budget)
         const std::vector<uint32_t>& l = lib_.lists->lists[item_].tracks;
         return count((uint32_t)l.size(), [&](uint32_t i) { return l[i] >= s.tracks() ? -1 : l[i] == target_; });
     }
-    case v::favorites: {
-        const std::vector<uint32_t>& l = lib_.favorites;
+    case v::favorites:
+    case v::disliked: {
+        const std::vector<uint32_t>& l = view_ == v::disliked ? lib_.dislikes : lib_.favorites;
         return count((uint32_t)l.size(), [&](uint32_t i) { return l[i] >= s.tracks() ? -1 : l[i] == target_; });
     }
     case v::folders: {

@@ -1919,10 +1919,11 @@ void NowPlaying::ring_states(bool* on, const char** names, bool* text) const
     }
     on[0] = player_ && player_->shuffle();
     on[1] = player_ && player_->repeat() != fa::Repeat::Off;
-    on[2] = heart_on();
+    Heart h = heart();
+    on[2] = h != Heart::None;
     names[0] = "shuffle";
     names[1] = player_ && player_->repeat() == fa::Repeat::One ? "repeatOne" : "repeat";
-    names[2] = "heart";
+    names[2] = h == Heart::Disliked ? "heartBroken" : "heart";
     if (phone_shown()) {
         on[0] = false;
         on[1] = phone_->shuffle != "off";
@@ -2002,7 +2003,7 @@ void NowPlaying::icons(std::vector<Icon>& out)
     int size = px(tok::npRing);
     out.push_back({nullptr, size, px(tok::ringStrokeFocused)});
     out.push_back({nullptr, size, px(tok::npRingStroke)});
-    for (const char* n : {"shuffle", "repeat", "heart", "play", "pause"})
+    for (const char* n : {"shuffle", "repeat", "heart", "heartBroken", "play", "pause"})
         out.push_back({n, size / 2});
     out.push_back({"one", px(tok::npRepeatOne)});
     mic_icons(out, size / 2);
@@ -2745,8 +2746,9 @@ uint64_t NowPlaying::content_key(bool lines) const
     mix(mark_shown());
     for (bool on : {player_ && player_->shuffle(), player_ && player_->repeat() != fa::Repeat::Off,
                     player_ && player_->repeat() == fa::Repeat::One,
-                    heart_on(), heart_shown()})
+                    heart_shown()})
         mix(on);
+    mix((uint64_t)heart());
     if (phone_shown()) {
         text(phone_->shuffle);
         text(phone_->repeat);
@@ -3331,7 +3333,12 @@ const char* NowPlaying::fav_verb() const
 {
     if ((variant_ && !web_src_) || !heart_shown())
         return nullptr;
-    return heart_on() ? "remove from favorites" : "add to favorites";
+    Heart h = heart();
+    if (h == Heart::None)
+        return "add to favorites";
+    if (h == Heart::Disliked)
+        return "remove dislike";
+    return remote_track(shown_.track) ? "remove from favorites" : "dislike";
 }
 
 void NowPlaying::repeat_key(int64_t now)

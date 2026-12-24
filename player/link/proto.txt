@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 52
+const minor 53
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -138,6 +138,7 @@ feature libSections 34
 feature svcAccount 35
 feature imgFocusX 36
 feature appPkg 37
+feature heartState 38
 feature trackArtist 39
 feature libNext 40
 feature libDelete 41
@@ -229,6 +230,7 @@ enum VIEW 14 folderTracks
 enum VIEW 15 books
 enum VIEW 16 albumsAdded
 enum VIEW 17 through
+enum VIEW 18 disliked
 enum TRANSPORT_CMD 0 toggle
 enum TRANSPORT_CMD 1 play
 enum TRANSPORT_CMD 2 pause
@@ -257,6 +259,7 @@ enum QUEUE_CMD 6 add
 enum ACTION_CMD 0 rescan
 enum ACTION_CMD 1 shuffleLibrary
 enum ACTION_CMD 2 favorite
+enum ACTION_CMD 3 heart
 enum IMG_KIND 0 artist
 enum ABORT_CODE 0 crc
 enum ABORT_CODE 1 badValue
@@ -377,6 +380,9 @@ enum PROV_BY 2 unit
 enum PROV_BY 3 service
 enum PROV_BY 4 dev
 enum PROV_BY 5 web
+enum HEART 0 none
+enum HEART 1 favorite
+enum HEART 2 disliked
 enum WEB_SCROB_ROW 0 hidden
 enum WEB_SCROB_ROW 1 signedOut
 enum WEB_SCROB_ROW 2 signingIn
@@ -519,6 +525,7 @@ tag STATE 74 lyricsFrom FETCH_SRC one
 tag STATE 75 lyricsWant bool one
 tag STATE 76 artRev u32 one
 tag STATE 77 cardQueue bool one
+tag STATE 78 heart HEART one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
 tag SCHEMA 2 offset u32 one
@@ -661,6 +668,7 @@ tag ACTION 1 cmd ACTION_CMD one
 tag ACTION 2 track u64 one
 tag ACTION 3 service str one
 tag ACTION 4 serviceKey u64 one
+tag ACTION 5 heart HEART one
 msg ART_GET 0x29 app req
 tag ART_GET 1 track u64 one
 tag ART_GET 2 px u16 one

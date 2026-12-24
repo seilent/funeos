@@ -3733,7 +3733,7 @@ App::WarmStamp App::warm_stamp() const
     w.gen = turn_gen_;
     w.status = status_turn_;
     w.art = art_turn_;
-    w.favs = favs_ ? favs_->rev() : 0;
+    w.favs = hearts_.rev();
     if (player_) {
         w.queue = player_->queue_rev();
         w.track = player_->track();
@@ -6168,6 +6168,11 @@ void App::svc_fav_reply(const SvcFavReply& r, int64_t now)
         if (!r.ask || r.ask != np_fav_.get || r.id != np_fav_.id)
             return;
         np_fav_.get = 0;
+        for (const auto& w : fav_writes_)
+            if (w.second.id == np_fav_.id && w.second.key == np_fav_.key) {
+                np_fav_.state = w.second.on ? 1 : 0;
+                return;
+            }
         if (r.err != SvcFavErr::None)
             return;
         bool on = std::find(r.on.begin(), r.on.end(), np_fav_.key) != r.on.end();
@@ -6198,6 +6203,8 @@ void App::svc_fav_reply(const SvcFavReply& r, int64_t now)
                          : r.err == SvcFavErr::NoCard    ? kCardUnavailable
                                                          : kFavsUnchanged,
                     "");
+    if (drawn && np_fav_.state >= 0)
+        svc_fav_show(!w.on);
     if (drawn && svc_send_)
         np_fav_.get = svc_send_->favorite_get(w.id, w.key);
 }
@@ -9131,14 +9138,16 @@ void App::hub_select(int64_t now, bool knob)
     }
 }
 
-void App::set_favorites(Favorites* f)
+void App::set_favorites(Favorites* favs, Favorites* dislikes)
 {
-    favs_ = f;
-    np_.set_favorites(f);
-    playlists_.set_favorites(f);
-    hub_.set_favorites(f, now_);
-    if (f && hub_.library())
-        f->set_library(hub_.library());
+    favs_ = favs;
+    dislikes_ = dislikes;
+    hearts_.attach(favs, dislikes);
+    np_.set_hearts(&hearts_);
+    playlists_.set_favorites(favs);
+    hub_.set_favorites(favs, now_);
+    if (hub_.library())
+        hearts_.set_library(hub_.library(), {});
 }
 
 void App::want_lyrics()
@@ -10734,8 +10743,17 @@ void App::svc_favorite(int64_t now)
     }
     bool on = np_fav_.state != 1;
     uint32_t a = svc_send_->favorite_set(np_fav_.id, np_fav_.key, on);
-    if (a)
-        fav_writes_[a] = SvcFavWrite{np_fav_.id, np_fav_.path, np_.shown_title(), np_fav_.key, on};
+    if (!a)
+        return;
+    fav_writes_[a] = SvcFavWrite{np_fav_.id, np_fav_.path, np_.shown_title(), np_fav_.key, on};
+    svc_fav_show(on);
+}
+
+void App::svc_fav_show(bool on)
+{
+    np_fav_.get = 0;
+    np_fav_.state = on ? 1 : 0;
+    np_.favorite_changed();
 }
 
 void App::toggle_favorite(int64_t now)
@@ -10746,16 +10764,34 @@ void App::toggle_favorite(int64_t now)
         svc_favorite(now);
         return;
     }
-    if (!favs_ || !lib || t >= lib->tracks() || list_refused(list_check(favs_->list().source), "", now))
+    if (!favs_ || !lib || t >= lib->tracks())
         return;
-    bool on = false;
-    long r = favs_->toggle(t, on, LogBy::Unit);
-    if (r < 0) {
-        toast_.show(now, r == kListFull ? kFavsFull : kCardUnavailable, "");
+    Heart to = next_heart(hearts_.of(t));
+    if (list_refused(set_heart(t, to, LogBy::Unit), "", now))
         return;
-    }
-    np_.favorite_changed();
-    toast_.show(now, on ? "added to favorites" : "removed from favorites", lib->str(lib->track(t).title));
+    toast_.show(now,
+                to == Heart::Favorite   ? "added to favorites"
+                : to == Heart::Disliked ? "disliked"
+                                        : "dislike removed",
+                lib->str(lib->track(t).title));
+}
+
+ListEdit App::set_heart(uint32_t track, Heart to, LogBy by)
+{
+    if (ListEdit w = list_check(favs_->list().source); w != ListEdit::Ok)
+        return w;
+    Heart was = hearts_.of(track);
+    if (was == Heart::Disliked || to == Heart::Disliked)
+        if (ListEdit w = list_check(dislikes_->list().source); w != ListEdit::Ok)
+            return w;
+    if (was == to)
+        return ListEdit::Ok;
+    long r = hearts_.set(track, to, by);
+    if (r < 0)
+        return r != kListFull ? ListEdit::Card : to == Heart::Disliked ? ListEdit::DislikesFull : ListEdit::FavsFull;
+    if (track == np_.shown_track())
+        np_.favorite_changed();
+    return ListEdit::Ok;
 }
 
 bool App::deleting(uint32_t track) const
@@ -25391,8 +25427,7 @@ void App::list_stamp()
     std::string id = sys_ ? sys_->card_id() : "";
     uint32_t gen = card_gen_ ? card_gen_() : 0;
     pled_.set_card(id, gen);
-    if (favs_)
-        favs_->set_card(id, gen);
+    hearts_.set_card(id, gen);
 }
 
 ListEdit App::card_write_check() const
@@ -25411,13 +25446,14 @@ ListEdit App::list_check(const std::string& src)
     if (ListEdit w = card_write_check(); w != ListEdit::Ok)
         return w;
     list_stamp();
-    if (favs_ && src == favs_->list().source) {
-        if (favs_->unreadable()) {
-            if (favs_->failed())
-                favs_->retry();
-            return ListEdit::FavsUnreadable;
+    bool dislikes = dislikes_ && src == dislikes_->list().source;
+    if (Favorites* f = dislikes ? dislikes_ : favs_ && src == favs_->list().source ? favs_ : nullptr) {
+        if (f->unreadable()) {
+            if (f->failed())
+                f->retry();
+            return dislikes ? ListEdit::DislikesUnreadable : ListEdit::FavsUnreadable;
         }
-        if (!favs_->ready())
+        if (!f->ready())
             return ListEdit::Card;
     } else if (!src.empty() && !pled_.open(src)) {
         return ListEdit::Unreadable;
@@ -25499,10 +25535,14 @@ bool App::list_refused(ListEdit w, const std::string& name, int64_t now)
         toast_.show(now, "card read only", "check it on a computer");
     else if (w == ListEdit::FavsUnreadable)
         toast_.show(now, kFavsUnreadable, "");
+    else if (w == ListEdit::DislikesUnreadable)
+        toast_.show(now, kDislikesUnreadable, "");
     else if (w == ListEdit::Unreadable)
         toast_.show(now, kPlaylistUnreadable, name);
     else if (w == ListEdit::FavsFull)
         toast_.show(now, kFavsFull, "");
+    else if (w == ListEdit::DislikesFull)
+        toast_.show(now, kDislikesFull, "");
     else if (w == ListEdit::Full)
         toast_.show(now, kPlaylistFull, name);
     return w != ListEdit::Ok;
@@ -26285,7 +26325,8 @@ void App::np_key_verb(const std::string& verb, int64_t now)
         close_overlay(now);
         return;
     }
-    if (verb == "add to favorites" || verb == "remove from favorites") {
+    if (verb == "add to favorites" || verb == "remove from favorites" || verb == "dislike" ||
+        verb == "remove dislike") {
         toggle_favorite(now);
         close_overlay(now);
         return;
@@ -30545,13 +30586,16 @@ void App::tick_at(int64_t now)
         eqs_.settle();
         eq_changed(now);
     }
-    if (pled_.pending() || (favs_ && favs_->pending())) {
+    if (pled_.pending() || hearts_.pending()) {
         std::string card = sys_ ? sys_->card_id() : "";
         uint32_t gen = card_gen_ ? card_gen_() : 0;
         bool hold = persist_ && persist_->holding(), rest = link_at_rest();
         pled_.poll(card, gen, hold, rest, card_ok());
-        if (favs_)
-            favs_->poll(card, gen, hold, rest, card_ok());
+        hearts_.poll(card, gen, hold, rest, card_ok());
+    }
+    if (hearts_.due()) {
+        list_stamp();
+        hearts_.settle(card_write_check() == ListEdit::Ok, LogBy::Unit);
     }
     EqBackupRead backup;
     if (eqs_.take_backup(backup))
@@ -31192,7 +31236,7 @@ int64_t App::wake_step() const
     take(rescan_at_);
     take(lyr_save_at_);
     bool drain = card_ok() && !(persist_ && persist_->holding());
-    if (!del_batches_.empty() || pled_.wake(drain) || (favs_ && favs_->wake(drain)))
+    if (!del_batches_.empty() || pled_.wake(drain) || hearts_.wake(drain))
         take(now_ + 50);
     if (eqs_.listing() || eqs_.renaming() || pled_.renaming() || eqs_.exporting() || eqs_.writes_held() || backup_seq_)
         take(now_ + 50);
@@ -34128,8 +34172,8 @@ const char* App::animating_term(bool pan) const
     if (phase_ == Phase::Page && top() == PageId::UsbDac && usb_dac_page_.pivot() == UsbDacPage::Eq &&
         usb_dac_page_.eq_pane().stale())
         return "phase_ == Phase::Page && top() == PageId::UsbDac && usb_dac_page_.p...";
-    if (favs_ && favs_->rev() != favs_rev_ && page_settled())
-        return "favs_ && favs_->rev() != favs_rev_ && page_settled()";
+    if (hearts_.rev() != favs_rev_ && page_settled())
+        return "hearts_.rev() != favs_rev_ && page_settled()";
     if (pled_.rev() != pled_rev_ && page_settled())
         return "pled_.rev() != pled_rev_ && page_settled()";
     if (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_ && page_settled())
@@ -50095,8 +50139,7 @@ void App::apply_library(int64_t now)
         vol_owed_ = true;
         if (marks_)
             marks_->attach_card(card_dir_);
-        if (favs_)
-            favs_->attach_card(card_dir_);
+        hearts_.attach_card(card_dir_);
         pled_.attach_card(card_dir_);
         if (player_) {
             uint32_t was = player_->building();
@@ -50145,8 +50188,7 @@ void App::apply_library(int64_t now)
         player_->set_folders(hub_.folders());
     if (marks_load && player_ && player_->track() == lyrics_.track)
         lyrics_offset_changed();
-    if (favs_)
-        favs_->set_library(pending_, pending_not_read_);
+    hearts_.set_library(pending_, pending_not_read_);
     pled_.set_library(pending_, pending_not_read_);
     pending_.reset();
     turn_bump(TurnSite::Library);
@@ -50727,8 +50769,8 @@ void App::frame_at(int64_t now, Presenter& p)
     if ((pled_.rev() != pled_rev_ || (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_)) &&
         page_settled())
         show_lists(now);
-    if (favs_ && favs_->rev() != favs_rev_) {
-        favs_rev_ = favs_->rev();
+    if (hearts_.rev() != favs_rev_) {
+        favs_rev_ = hearts_.rev();
         np_.invalidate("frame_at_3");
     }
     if (phase_ == Phase::Page && top() == PageId::Playlists)
@@ -54177,7 +54219,7 @@ bool App::rest_draws(int64_t now) { return page_gate() && !list_wait_ && !rest_m
 
 bool App::rest_stale() const
 {
-    return (favs_ && favs_->rev() != favs_rev_) || pled_.rev() != pled_rev_ ||
+    return hearts_.rev() != favs_rev_ || pled_.rev() != pled_rev_ ||
            (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_) ||
            (top() == PageId::Hub && hub_.lists_stale(player_)) ||
            ((top() == PageId::Hub || top() == PageId::Books) && hub_at(top()).scan_stale(now_));
@@ -58371,7 +58413,9 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
         if (s.lyrics >= 0 && !lyrics_.src.empty())
             s.lyrics_offset = lyrics_.offset_ms;
         if (favs_ && favs_->ready() && link_card_mounted())
-            s.favorite = favs_->has(i) ? 1 : 0;
+            s.favorite = hearts_.of(i) == Heart::Favorite ? 1 : 0;
+        if (hearts_.ready() && link_card_mounted())
+            s.heart = (int)hearts_.of(i);
     }
     s.playing = player_->playing();
     s.held = player_->position_held();
@@ -58543,6 +58587,10 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
         w.flag(t::favorite, s.favorite != 0);
     else if (now_bit && s.svc_fav >= 0)
         w.flag(t::favorite, s.svc_fav != 0);
+    if (s.heart >= 0)
+        w.u8(t::heart, (uint8_t)s.heart);
+    else if (now_bit && s.svc_fav >= 0)
+        w.u8(t::heart, s.svc_fav ? proto::val::HEART::favorite : proto::val::HEART::none);
     if (s.card >= 0)
         w.u8(t::card, (uint8_t)s.card);
     w.flag(t::cardQueue, s.card_queue);

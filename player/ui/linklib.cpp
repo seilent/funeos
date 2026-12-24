@@ -19,9 +19,13 @@ LinkLib App::link_lib(bool genres) const
     l.search = [this](const std::string& q) { return search_hits(q); };
     l.lists = shown_lists_;
     if (favs_ && favs_->ready()) {
-        l.favorites = favs_->list().tracks;
-        l.favorite = [f = favs_](uint32_t t) { return f->has(t); };
+        for (uint32_t t : favs_->list().tracks)
+            if (!hearts_.moving(t))
+                l.favorites.push_back(t);
+        l.favorite = [h = &hearts_](uint32_t t) { return h->of(t) == Heart::Favorite; };
     }
+    if (dislikes_ && dislikes_->ready())
+        l.dislikes = dislikes_->list().tracks;
     l.genres = genres ? genre_cache_.get(l.snap) : genre_cache_.peek(l.snap);
     l.keys = keys_ && keys_->of(l.snap) ? keys_ : nullptr;
     l.artists = artists_ && artists_->of(l.snap) ? artists_ : nullptr;
@@ -605,7 +609,7 @@ void App::link_svc_unwant(const std::string& id, const std::string& ref)
         svc_art_->unwant(id, ref);
 }
 
-LinkResult App::link_svc_favorite(const std::string& id, uint64_t key, int64_t now)
+LinkResult App::link_svc_favorite(const std::string& id, uint64_t key, int want, int64_t now)
 {
     now = step_time(now);
     if (!player_)
@@ -618,6 +622,8 @@ LinkResult App::link_svc_favorite(const std::string& id, uint64_t key, int64_t n
         return LinkResult(proto::err::staleRev);
     if (np_fav_.state < 0)
         return LinkResult(proto::err::busy);
+    if (np_fav_.state == want)
+        return LinkResult();
     for (const auto& w : fav_writes_)
         if (w.second.id == id && w.second.key == key)
             return LinkResult(proto::err::busy);
@@ -632,6 +638,7 @@ LinkResult App::link_svc_favorite(const std::string& id, uint64_t key, int64_t n
     if (!a)
         return LinkResult(proto::err::busy);
     fav_writes_[a] = SvcFavWrite{id, v->path, v->title, key, on, true};
+    svc_fav_show(on);
     return LinkResult();
 }
 
@@ -666,10 +673,14 @@ LinkResult list_result(ListEdit w)
         return LinkResult(proto::err::readOnly, "card read only", "check it on a computer");
     case ListEdit::FavsUnreadable:
         return LinkResult(proto::err::busy, "favorites not readable");
+    case ListEdit::DislikesUnreadable:
+        return LinkResult(proto::err::busy, "dislikes not readable");
     case ListEdit::Unreadable:
         return LinkResult(proto::err::busy, "playlist not readable");
     case ListEdit::FavsFull:
         return LinkResult(proto::err::tooBig, kFavsFull);
+    case ListEdit::DislikesFull:
+        return LinkResult(proto::err::tooBig, kDislikesFull);
     case ListEdit::Full:
         return LinkResult(proto::err::tooBig, kPlaylistFull);
     case ListEdit::NoSongs:
@@ -839,8 +850,10 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now, LogBy by)
         play_flush(now);
         shuffle_library(now, false);
         return LinkResult{};
-    case a::favorite: {
-        if (!c.body.has("track"))
+    case a::favorite:
+    case a::heart: {
+        if (!c.body.has("track") ||
+            (cmd == a::heart && (!c.body.has("heart") || c.body.u("heart") > proto::val::HEART::disliked)))
             return LinkResult{proto::err::badValue};
         if (!lib)
             return LinkResult{proto::err::noLibrary};
@@ -851,17 +864,10 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now, LogBy by)
             return LinkResult{proto::err::refused};
         if (!favs_)
             return LinkResult{proto::err::busy};
-        if (ListEdit w = list_check(favs_->list().source); w != ListEdit::Ok)
-            return list_result(w);
-        bool on = false;
-        long r = favs_->toggle(t, on, by);
-        if (r == kListFull)
-            return list_result(ListEdit::FavsFull);
-        if (r < 0)
-            return LinkResult{proto::err::busy, kCardUnavailable};
-        if (t == np_.shown_track())
-            np_.favorite_changed();
-        return LinkResult{};
+        Heart to = cmd == a::heart                      ? (Heart)c.body.u("heart")
+                   : hearts_.of(t) == Heart::Favorite ? Heart::None
+                                                      : Heart::Favorite;
+        return list_result(set_heart(t, to, by));
     }
     }
     return LinkResult{proto::err::badValue};

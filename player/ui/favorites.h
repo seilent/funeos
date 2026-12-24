@@ -16,14 +16,15 @@ class Persist;
 
 class Favorites {
 public:
-    void attach(Persist* p, const std::string& root, const std::string& data_dir);
+    void attach(Persist* p, const std::string& root, const std::string& data_dir,
+                const std::string& source = kFavoritesFile, const std::string& name = "favorites");
     void set_log(ChgLog* l) { log_ = l; }
     void attach_card(const std::string& dir)
     {
         data_ = dir;
         waits_.clear();
     }
-    std::string file() const { return root_ + "/" + kFavoritesFile; }
+    std::string file() const { return root_ + "/" + d_.list.source; }
     void reread(ArtService* art);
     void retry() { reread(art_); }
     uint32_t fold_passes() const { return d_.fold_passes(); }
@@ -34,7 +35,8 @@ public:
     bool failed() const { return failed_ && waiting_ == 0; }
     bool unreadable() const { return failed_; }
     bool has(uint32_t track) const;
-    long toggle(uint32_t track, bool& on, LogBy by);
+    long set(uint32_t track, bool on, LogBy by);
+    bool drop(const std::vector<uint32_t>& tracks, LogBy by);
     bool add(const std::vector<uint32_t>& tracks, int& added, LogBy by);
     long remove_row(size_t row, uint32_t track, LogBy by);
     long move_row(size_t row, uint32_t track, int d, LogBy by);
@@ -44,7 +46,7 @@ public:
     size_t bytes() const { return m3u_size(d_.doc); }
     size_t add_bytes(const std::vector<uint32_t>& tracks) const;
     void set_card(const std::string& id, uint32_t gen) { waits_.set_card(id, gen); }
-    void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
+    bool poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
     bool pending() const { return waits_.pending(); }
     bool wake(bool drain) const { return waits_.wake(drain); }
     ListWaits& waits() { return waits_; }
@@ -67,6 +69,43 @@ private:
     bool ready_ = false, failed_ = false, adopted_ = false;
     int waiting_ = 0;
     uint32_t rev_ = 1;
+};
+
+enum class Heart : uint8_t { None, Favorite, Disliked };
+
+inline Heart next_heart(Heart h)
+{
+    return h == Heart::None ? Heart::Favorite : h == Heart::Favorite ? Heart::Disliked : Heart::None;
+}
+
+class Hearts {
+public:
+    void attach(Favorites* favs, Favorites* dislikes)
+    {
+        favs_ = favs;
+        dislikes_ = dislikes;
+    }
+    Heart of(uint32_t track) const;
+    bool moving(uint32_t track) const;
+    long set(uint32_t track, Heart to, LogBy by);
+    bool ready() const { return favs_ && favs_->ready() && dislikes_->ready(); }
+    uint32_t rev() const { return favs_ ? favs_->rev() + dislikes_->rev() : 0; }
+    void set_library(std::shared_ptr<const Snapshot> s, const std::vector<std::string>& not_read);
+    void attach_card(const std::string& dir);
+    void set_card(const std::string& id, uint32_t gen);
+    void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
+    bool pending() const { return favs_ && (favs_->pending() || dislikes_->pending()); }
+    bool wake(bool drain) const { return favs_ && (favs_->wake(drain) || dislikes_->wake(drain)); }
+    bool due() const { return ready() && snap_ && !pending() && (!moving_.empty() || seen_ != rev()); }
+    void settle(bool can_write, LogBy by);
+
+private:
+    Favorites* favs_ = nullptr;
+    Favorites* dislikes_ = nullptr;
+    std::shared_ptr<const Snapshot> snap_;
+    std::vector<uint64_t> moving_;
+    bool stuck_ = false;
+    uint32_t seen_ = 0;
 };
 
 }

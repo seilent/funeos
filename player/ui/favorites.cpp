@@ -10,14 +10,15 @@
 
 namespace fd {
 
-void Favorites::attach(Persist* p, const std::string& root, const std::string& data_dir)
+void Favorites::attach(Persist* p, const std::string& root, const std::string& data_dir, const std::string& source,
+                       const std::string& name)
 {
     persist_ = p;
     root_ = root;
     data_ = data_dir;
-    d_.dir = dir_of(kFavoritesFile);
-    d_.list.name = "favorites";
-    d_.list.source = kFavoritesFile;
+    d_.dir = dir_of(source);
+    d_.list.name = name;
+    d_.list.source = source;
 }
 
 void Favorites::reload() { waiting_++; }
@@ -41,7 +42,7 @@ void Favorites::loaded(int status, const std::vector<uint8_t>& raw, unsigned lef
     if (waiting_ > 0)
         return;
     if (status < 0) {
-        fprintf(stderr, "funeos: favorites %s: %s\n", file().c_str(), strerror(-status));
+        fprintf(stderr, "funeos: %s %s: %s\n", d_.list.name.c_str(), file().c_str(), strerror(-status));
         ready_ = false;
         failed_ = true;
         d_.doc = M3u{};
@@ -73,9 +74,9 @@ uint64_t Favorites::save(LogBy by)
     uint32_t crc = crc32(bytes.data(), bytes.size());
     uint64_t size = bytes.size();
     uint64_t seq = persist_->write(file(), std::move(bytes), adopted_ ? file() + ".new" : "", 0644, WriteForm::Synced);
-    waits_.add(seq, kFavoritesFile);
+    waits_.add(seq, d_.list.source);
     std::vector<std::string> rows = m3u_rows(d_.doc);
-    log_list(persist_, log_, file(), kFavoritesFile, logged_, std::move(rows), false, by, "", crc, size);
+    log_list(persist_, log_, file(), d_.list.source, logged_, std::move(rows), false, by, "", crc, size);
     return seq;
 }
 
@@ -84,12 +85,13 @@ size_t Favorites::add_bytes(const std::vector<uint32_t>& tracks) const
     return snap_ ? list_add_bytes(d_, *snap_, tracks, true, true) : 0;
 }
 
-void Favorites::poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok)
+bool Favorites::poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok)
 {
     if (waits_.poll(persist_, card_id, card_gen, holding, card_ok && !holding && at_rest).empty())
-        return;
-    fprintf(stderr, "funeos: favorites write failed, reread from the card\n");
+        return false;
+    fprintf(stderr, "funeos: %s write failed, reread from the card\n", d_.list.name.c_str());
     retry();
+    return true;
 }
 
 void Favorites::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read)
@@ -114,28 +116,39 @@ void Favorites::index()
 
 bool Favorites::has(uint32_t track) const { return std::binary_search(sorted_.begin(), sorted_.end(), track); }
 
-long Favorites::toggle(uint32_t track, bool& on, LogBy by)
+long Favorites::set(uint32_t track, bool on, LogBy by)
 {
     PathRec rec;
     if (!ready() || !snap_ || track >= snap_->tracks() || !snap_->path(track, rec))
         return -1;
-    if (!has(track) && bytes() + add_bytes({track}) > kListReadMax)
+    if (on == has(track))
+        return 0;
+    if (!on)
+        return drop({track}, by) ? 0 : -1;
+    if (bytes() + add_bytes({track}) > kListReadMax)
         return kListFull;
-    on = !has(track);
-    if (on) {
-        d_.doc.items[m3u_insert(d_.doc, 0, rec.path, d_.dir, track_sub(snap_->track(track)))].ref = track;
-    } else {
-        for (size_t i = d_.doc.items.size(); i-- > 0;)
-            if (d_.doc.items[i].entry && d_.doc.items[i].ref == track) {
-                size_t u = m3u_unit(d_.doc, i);
-                m3u_erase(d_.doc, i);
-                i = u;
-            }
-    }
+    d_.doc.items[m3u_insert(d_.doc, 0, rec.path, d_.dir, track_sub(snap_->track(track)))].ref = track;
     d_.index();
     save(by);
     index();
     return 0;
+}
+
+bool Favorites::drop(const std::vector<uint32_t>& tracks, LogBy by)
+{
+    if (!ready())
+        return false;
+    for (size_t i = d_.doc.items.size(); i-- > 0;)
+        if (d_.doc.items[i].entry &&
+            std::find(tracks.begin(), tracks.end(), d_.doc.items[i].ref) != tracks.end()) {
+            size_t u = m3u_unit(d_.doc, i);
+            m3u_erase(d_.doc, i);
+            i = u;
+        }
+    d_.index();
+    save(by);
+    index();
+    return true;
 }
 
 bool Favorites::add(const std::vector<uint32_t>& tracks, int& added, LogBy by)
@@ -178,6 +191,95 @@ long Favorites::move_to(size_t row, uint32_t track, size_t to, LogBy by)
     save(by);
     index();
     return at;
+}
+
+bool Hearts::moving(uint32_t track) const
+{
+    return !moving_.empty() && snap_ && track < snap_->tracks() &&
+           std::find(moving_.begin(), moving_.end(), snap_->track(track).id) != moving_.end();
+}
+
+Heart Hearts::of(uint32_t track) const
+{
+    if (!favs_)
+        return Heart::None;
+    if (moving(track))
+        return Heart::Disliked;
+    return favs_->has(track) ? Heart::Favorite : dislikes_->has(track) ? Heart::Disliked : Heart::None;
+}
+
+long Hearts::set(uint32_t track, Heart to, LogBy by)
+{
+    if (!favs_ || !snap_ || track >= snap_->tracks())
+        return -1;
+    stuck_ = false;
+    uint64_t id = snap_->track(track).id;
+    if (to == Heart::Disliked) {
+        if (long r = dislikes_->set(track, true, by); r < 0)
+            return r;
+        if (favs_->has(track) && !moving(track))
+            moving_.push_back(id);
+        return 0;
+    }
+    if (to == Heart::Favorite)
+        if (long r = favs_->set(track, true, by); r < 0)
+            return r;
+    moving_.erase(std::remove(moving_.begin(), moving_.end(), id), moving_.end());
+    if (to == Heart::Favorite)
+        return 0;
+    if (long r = favs_->set(track, false, by); r < 0)
+        return r;
+    return dislikes_->ready() ? dislikes_->set(track, false, by) : 0;
+}
+
+void Hearts::settle(bool can_write, LogBy by)
+{
+    std::vector<uint32_t> leave, both;
+    for (uint32_t t : favs_->list().tracks)
+        if (t < snap_->tracks() && dislikes_->has(t))
+            (moving(t) ? leave : both).push_back(t);
+    moving_.clear();
+    if (can_write && !stuck_ && !leave.empty())
+        favs_->drop(leave, by);
+    if (can_write && !stuck_ && !both.empty())
+        dislikes_->drop(both, by);
+    seen_ = rev();
+}
+
+void Hearts::poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok)
+{
+    if (!favs_)
+        return;
+    bool f = favs_->poll(card_id, card_gen, holding, at_rest, card_ok);
+    bool d = dislikes_->poll(card_id, card_gen, holding, at_rest, card_ok);
+    stuck_ = stuck_ || f || d;
+}
+
+void Hearts::set_library(std::shared_ptr<const Snapshot> s, const std::vector<std::string>& not_read)
+{
+    if (!favs_)
+        return;
+    favs_->set_library(s, not_read);
+    dislikes_->set_library(s, not_read);
+    snap_ = std::move(s);
+}
+
+void Hearts::attach_card(const std::string& dir)
+{
+    if (!favs_)
+        return;
+    favs_->attach_card(dir);
+    dislikes_->attach_card(dir);
+    moving_.clear();
+    stuck_ = false;
+}
+
+void Hearts::set_card(const std::string& id, uint32_t gen)
+{
+    if (!favs_)
+        return;
+    favs_->set_card(id, gen);
+    dislikes_->set_card(id, gen);
 }
 
 }

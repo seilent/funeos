@@ -2,7 +2,7 @@ import * as L from './link.js';
 
 const PAGE = 100;
 const BACKOFF = String(L.C.backoffMs).split(',').map(Number);
-const LISTS = new Set(['playlists', 'favorites', 'through']);
+const LISTS = new Set(['playlists', 'favorites', 'through', 'disliked']);
 
 export function revs(app, view) {
   const s = app.state || {};

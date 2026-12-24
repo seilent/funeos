@@ -572,6 +572,79 @@ dec action_favorite_reply 0.type ACTION
 dec action_favorite_reply 0.flags 0x01
 dec action_favorite_reply 0.seq 14
 act action_favorite_reply accept
+vec action_heart app
+hex action_heart 13002804910101010003020800c90000000000000005010002
+dec action_heart 0.len 19
+dec action_heart 0.type ACTION
+dec action_heart 0.flags 0x04
+dec action_heart 0.seq 401
+dec action_heart 0.body.cmd heart
+dec action_heart 0.body.track 201
+dec action_heart 0.body.heart disliked
+act action_heart accept
+vec action_heart_reply dev
+hex action_heart_reply 000028019101
+re action_heart_reply action_heart
+dec action_heart_reply 0.len 0
+dec action_heart_reply 0.type ACTION
+dec action_heart_reply 0.flags 0x01
+dec action_heart_reply 0.seq 401
+act action_heart_reply accept
+vec action_heart_unknown dev
+hex action_heart_unknown 0e002803910101010001020700756e6b6e6f776e
+re action_heart_unknown action_heart
+dec action_heart_unknown 0.len 14
+dec action_heart_unknown 0.type ACTION
+dec action_heart_unknown 0.flags 0x03
+dec action_heart_unknown 0.seq 401
+dec action_heart_unknown 0.body.code 1
+dec action_heart_unknown 0.body.text unknown
+act action_heart_unknown accept
+vec state_heart dev
+hex state_heart 17001000920103080065000000000000000c0100011f0100004e010002
+dec state_heart 0.len 23
+dec state_heart 0.type STATE
+dec state_heart 0.flags 0x00
+dec state_heart 0.seq 402
+dec state_heart 0.body.track 101
+dec state_heart 0.body.playing true
+dec state_heart 0.body.favorite false
+dec state_heart 0.body.heart disliked
+act state_heart accept
+vec lib_get_disliked app
+hex lib_get_disliked 2000270493010101001203040000000000040400640000000504000700000006040004000000
+dec lib_get_disliked 0.len 32
+dec lib_get_disliked 0.type LIB_GET
+dec lib_get_disliked 0.flags 0x04
+dec lib_get_disliked 0.seq 403
+dec lib_get_disliked 0.body.view disliked
+dec lib_get_disliked 0.body.offset 0
+dec lib_get_disliked 0.body.count 100
+dec lib_get_disliked 0.body.libRev 7
+dec lib_get_disliked 0.body.snapRev 4
+act lib_get_disliked accept
+vec lib_get_disliked_reply dev
+hex lib_get_disliked_reply 000027019301
+re lib_get_disliked_reply lib_get_disliked
+dec lib_get_disliked_reply 0.len 0
+dec lib_get_disliked_reply 0.type LIB_GET
+dec lib_get_disliked_reply 0.flags 0x01
+dec lib_get_disliked_reply 0.seq 403
+act lib_get_disliked_reply accept
+vec lib_disliked dev
+hex lib_disliked 270015009401010400070000000201001203000008040004000000040400000000000504000000000006010000
+dec lib_disliked 0.len 39
+dec lib_disliked 0.type LIB
+dec lib_disliked 0.flags 0x00
+dec lib_disliked 0.seq 404
+dec lib_disliked 0.body.libRev 7
+dec lib_disliked 0.body.view disliked
+dec lib_disliked 0.body.parent
+dec lib_disliked 0.body.snapRev 4
+dec lib_disliked 0.body.offset 0
+dec lib_disliked 0.body.total 0
+dec lib_disliked 0.body.more false
+act lib_disliked accept
 vec img_begin app
 hex img_begin 520030040f0001010000020c004b697269652048616e616e6f03240061316232633364342d303030302d343030302d383030302d303030303030303030303031
 hex img_begin 04040018000000050400aebb5d910602008001070200e001

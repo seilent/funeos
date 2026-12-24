@@ -144,6 +144,8 @@ void Readers::release(int r)
         left_ = false;
         if (favs)
             favs->reread(art);
+        if (dislikes)
+            dislikes->reread(art);
         if (edits)
             edits->reread();
         return;

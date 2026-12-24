@@ -4778,10 +4778,12 @@ std::string fonts_dir();
         fprintf(stderr, "funeos: shot %s: a list fixture under %s not written\n", screen.c_str(), dirs.root.c_str());
         return 1;
     }
-    Favorites favs;
+    Favorites favs, dislikes;
     favs.attach(nullptr, dirs.root, dirs.data);
     favs.reread(nullptr);
-    app.set_favorites(&favs);
+    dislikes.attach(nullptr, dirs.root, dirs.data, kDislikedFile, "dislikes");
+    dislikes.reread(nullptr);
+    app.set_favorites(&favs, &dislikes);
     setenv("TZ", "UTC0", 1);
     tzset();
     app.set_about("shot", "/usr/bin/funeos", dirs.root);
@@ -11022,11 +11024,15 @@ std::string fonts_dir();
                                 favs.loaded(-EFBIG, {}, 0);
                             }});
         }
-        if (how == "off" || how == "unread") {
+        for (int more = how == "off" ? 2 : how == "unread" || how == "broken" ? 1 : 0; more > 0; more--) {
             at += 4000;
             std_tap(at, tok::npRingX2, tok::npRingY);
         }
         end = at + num(1, 500);
+        if (how == "broken")
+            acts.push_back({end - 50, [toast_check](int) { toast_check("disliked"); }});
+        if (how == "off")
+            acts.push_back({end - 50, [toast_check](int) { toast_check("dislike removed"); }});
         if (how == "full")
             acts.push_back({end - 50, [toast_check](int) { toast_check(kFavsFull); }});
         if (how == "unread")
@@ -13701,9 +13707,8 @@ std::string fonts_dir();
                                 m.browsing = true;
                                 m.browser = how == "line" ? "Tab 2" : "";
                             } else if (s && i < s->tracks()) {
-                                bool on = false;
-                                if (how == "fav" && !favs.has(i))
-                                    favs.toggle(i, on, LogBy::Unit);
+                                if (how == "fav")
+                                    favs.set(i, true, LogBy::Unit);
                                 m.now.gen = m.now.play = m.now.samples = 1;
                                 m.now.index = gone ? kNone : i;
                                 m.now.track = gone ? ~0ull : s->track(i).id;
@@ -14778,7 +14783,7 @@ std::string fonts_dir();
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two][:tap|:turn]], eqrows:MS:save|update|reset[:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
-                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card|ro|full|unread], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "
@@ -16723,12 +16728,16 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         app.set_package(pkg);
     }
-    Favorites favs;
+    Favorites favs, dislikes;
     favs.attach(&persist, dirs.root, dirs.data);
     favs.set_log(&ident.log());
-    if (sys)
+    dislikes.attach(&persist, dirs.root, dirs.data, kDislikedFile, "dislikes");
+    dislikes.set_log(&ident.log());
+    if (sys) {
         favs.attach_card("");
-    app.set_favorites(&favs);
+        dislikes.attach_card("");
+    }
+    app.set_favorites(&favs, &dislikes);
     app.set_lyrics_source(&art);
     app.set_backdrops(&art);
     app.set_update_art(&art);
@@ -16763,7 +16772,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         log_info("funeos: row press request off (dev/norowreq)\n");
     }
     rd.favs = &favs;
+    rd.dislikes = &dislikes;
     favs.reread(&art);
+    dislikes.reread(&art);
     std::unique_ptr<SysAdapter> link;
     if (sys) {
         link = std::make_unique<SysAdapter>(*sys);
@@ -18366,6 +18377,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 while (art.take_file(fr))
                     if (fr.path == favs.file())
                         favs.loaded(fr.status, fr.bytes, fr.left);
+                    else if (fr.path == dislikes.file())
+                        dislikes.loaded(fr.status, fr.bytes, fr.left);
                     else
                         app.file_read(fr);
                 if (bt_cover) {

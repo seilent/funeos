@@ -8,7 +8,7 @@ const MARGIN_MS = 2000;
 export const APP_FEATURES = ['settings', 'eq', 'library', 'queue', 'art', 'lyrics', 'eqPresets', 'lyricsGet', 'stateClock',
   'eqSlots', 'eqGraphic', 'eqPass', 'outputKinds', 'rowConfirm', 'search', 'lyricsOffset', 'genres', 'queueAdd', 'eqStages',
   'liveRows', 'libSections', 'trackArtist', 'libNext', 'libDelete', 'quickplay', 'playlistEdit', 'trackInfo', 'artistSongs',
-  'books', 'web', 'cardFiles', 'lyricsSyl'];
+  'books', 'web', 'cardFiles', 'lyricsSyl', 'heartState'];
 
 export const featureMask = (names) => names.reduce((m, n) => m | 1n << BigInt(L.F[n]), 0n);
 

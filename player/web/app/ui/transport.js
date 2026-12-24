@@ -1,4 +1,5 @@
 import { el, clear, icon, setIcon, noart } from './dom.js';
+import { HEARTS } from '../music.js';
 
 const HOLD_MS = 500;
 const SEEK_STEP_MS = 250;
@@ -136,8 +137,9 @@ export class Transport {
     this.mini.onclick = () => this.app.nowPlaying();
     this.heart.onclick = (e) => {
       e.stopPropagation();
-      if (this.app.music && this.st.track !== undefined)
-        this.app.music.toggle(this.st.track);
+      const m = this.app.music;
+      if (m && this.st.track !== undefined)
+        m.toggle(this.st.track, m.shownHeart(this.st));
     };
     this.sk.onclick = (e) => {
       e.stopPropagation();
@@ -300,10 +302,14 @@ export class Transport {
     const m = this.app.music;
     if (m && !this.favEar)
       this.favEar = m.on('favs', () => this.favView());
-    const s = this.st;
-    const on = s.browser ? !!m && s.track !== undefined && m.fav(s.track) : !!s.favorite;
-    this.heart.classList.toggle('on', on);
-    this.heart.setAttribute('aria-label', on ? 'Remove from favorites' : 'Favorite');
+    const h = m ? m.shownHeart(this.st) : 'none';
+    const name = h === 'disliked' ? 'heart-broken' : 'heart';
+    if (this.heart.dataset.icon !== name) {
+      this.heart.dataset.icon = name;
+      setIcon(this.heart, name);
+    }
+    this.heart.classList.toggle('on', h !== 'none');
+    this.heart.setAttribute('aria-label', HEARTS[h].act);
   }
 
   reart() {

@@ -499,9 +499,9 @@ uint32_t LinkServer::lib_rev()
     std::shared_ptr<const Snapshot> s = app_.link_library();
     std::shared_ptr<const PlaylistSet> l = app_.link_lists();
     std::shared_ptr<const AlbumArtistList> a = app_.link_artist_list();
-    uint32_t f = app_.link_favorites_rev();
+    uint32_t f = app_.link_favorites_rev(), d = app_.link_dislikes_rev();
     bool swap = s != lib_.lock() || a != artists_.lock() || (!a && by_album_);
-    if (swap || l != lists_.lock() || f != fav_rev_) {
+    if (swap || l != lists_.lock() || f != fav_rev_ || d != dislike_rev_) {
         if (swap)
             settings_first();
         lib_ = s;
@@ -509,6 +509,7 @@ uint32_t LinkServer::lib_rev()
         artists_ = a;
         by_album_ = a != nullptr;
         fav_rev_ = f;
+        dislike_rev_ = d;
         lib_rev_++;
         if (swap)
             snap_rev_++;
@@ -2141,7 +2142,7 @@ LinkResult lists_result(uint8_t code) { return LinkResult(code, code == proto::e
 bool list_view(uint8_t view)
 {
     return view == proto::val::VIEW::playlists || view == proto::val::VIEW::favorites ||
-           view == proto::val::VIEW::through;
+           view == proto::val::VIEW::through || view == proto::val::VIEW::disliked;
 }
 
 bool edit_view(uint8_t view, const std::string& parent)
@@ -2203,6 +2204,8 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE || c.type == m::QP_PIN || pl ||
                     (c.type == m::QUEUE_OP && qcmd != proto::val::QUEUE_CMD::page);
     bool web = p.cls == LinkClass::web;
+    bool heart = ((c.type == m::LIB_GET || idx) && c.body.u("view", 255) == proto::val::VIEW::disliked) ||
+                 (c.type == m::ACTION && qcmd == proto::val::ACTION_CMD::heart);
 #if FD_NET
     if (web && cards_ && !p.refused && (c.type == m::LIB_DELETE || (drop && pl_bit(p))))
         return web_trash(p, c, now);
@@ -2214,7 +2217,8 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         token = web                 ? LinkResult(proto::err::refused, kLinkNoTrash)
                 : lib_delete_bit(p) ? bind_check(p, "PL_EDIT", p.token_said_pl)
                                     : LinkResult(proto::err::refused, "not allowed");
-    if ((qp && !qp_bit(p)) || (pl && !pl_bit(p)) || (info && !info_bit(p)) || (idx && !pages_bit(p)))
+    if ((qp && !qp_bit(p)) || (pl && !pl_bit(p)) || (info && !info_bit(p)) || (idx && !pages_bit(p)) ||
+        (heart && !heart_bit(p)))
         r = LinkResult(proto::err::unknown);
     else if (p.refused)
         r = LinkResult(proto::err::refused);
@@ -2316,7 +2320,7 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
     uint8_t view = (uint8_t)c.body.u("view");
     std::string parent = c.body.str("parent");
     if ((view == v::artistSongs && !songs) || (paged_view(view) && !keyed && !web_view(web, view)) ||
-        view == v::through || view == v::books)
+        view == v::through || view == v::books || view == v::disliked)
         return proto::err::badValue;
     if (edit && !edit_view(view, parent))
         return proto::err::badValue;
@@ -2620,11 +2624,15 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
 
 LinkResult LinkServer::svc_favorite(Peer& p, const LinkCommand& c, int64_t now)
 {
+    namespace h = proto::val::HEART;
     const LinkBody& b = c.body;
-    if (!now_bit(p) || b.u("cmd", 255) != proto::val::ACTION_CMD::favorite || !b.has("service") ||
-        !b.has("serviceKey") || b.has("track"))
+    uint64_t cmd = b.u("cmd", 255), heart = b.u("heart", 255);
+    bool set = cmd == proto::val::ACTION_CMD::heart;
+    if (!now_bit(p) || (!set && cmd != proto::val::ACTION_CMD::favorite) ||
+        (set && heart != h::none && heart != h::favorite) || !b.has("service") || !b.has("serviceKey") ||
+        b.has("track"))
         return LinkResult(proto::err::badValue);
-    return app_.link_svc_favorite(b.str("service"), b.u("serviceKey"), now);
+    return app_.link_svc_favorite(b.str("service"), b.u("serviceKey"), set ? (int)heart : -1, now);
 }
 
 LinkResult LinkServer::lib_index(Peer& p, LinkCommand& c, int64_t now)
@@ -3703,7 +3711,7 @@ uint64_t link_features(bool art, bool writer)
                  1ull << f::libNext | 1ull << f::libDelete | 1ull << f::cardLog | 1ull << f::quickplay |
                  1ull << f::outputKinds | 1ull << f::libSections | 1ull << f::playlistEdit | 1ull << f::trackInfo |
                  1ull << f::artistSongs | 1ull << f::libPages | 1ull << f::nowState | 1ull << f::rowPages |
-                 1ull << f::about | 1ull << f::playWhole;
+                 1ull << f::about | 1ull << f::playWhole | 1ull << f::heartState;
     if (FD_NET)
         m |= 1ull << f::scrobWifi;
     if (FD_NET && art)
@@ -3738,7 +3746,7 @@ uint64_t link_web_features()
            1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows | 1ull << f::libSections |
            1ull << f::trackArtist | 1ull << f::libNext | 1ull << f::libDelete | 1ull << f::quickplay |
            1ull << f::playlistEdit | 1ull << f::trackInfo | 1ull << f::artistSongs | 1ull << f::books |
-           1ull << f::web | 1ull << f::cardFiles | 1ull << f::lyricsSyl;
+           1ull << f::web | 1ull << f::cardFiles | 1ull << f::lyricsSyl | 1ull << f::heartState;
 }
 
 int link_listen(const std::string& path)

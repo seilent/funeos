@@ -117,8 +117,10 @@ enum class ListEdit : uint8_t {
     Card,
     ReadOnly,
     FavsUnreadable,
+    DislikesUnreadable,
     Unreadable,
     FavsFull,
+    DislikesFull,
     Full,
     NoSongs,
     Failed,
@@ -188,8 +190,10 @@ constexpr int64_t kMvRandWaitMs = 1000;
 constexpr int64_t kLyrOffsetSaveMs = 1000;
 constexpr LogBy kPrefsApplied = LogBy::Unknown;
 constexpr const char* kFavsUnreadable = "favorites unreadable";
+constexpr const char* kDislikesUnreadable = "dislikes unreadable";
 constexpr const char* kPlaylistUnreadable = "playlist unreadable";
 constexpr const char* kFavsFull = "favorites full";
+constexpr const char* kDislikesFull = "dislikes full";
 constexpr const char* kPlaylistFull = "playlist full";
 constexpr const char* kFavsUnchanged = "favorites not changed";
 constexpr const char* kQueueUnchanged = "queue not changed";
@@ -744,6 +748,7 @@ public:
     bool link_bind_pending(const std::string& device, int64_t now) const;
     std::shared_ptr<const PlaylistSet> link_lists() const { return shown_lists_; }
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
+    uint32_t link_dislikes_rev() const { return dislikes_ && dislikes_->ready() ? dislikes_->rev() : 0; }
     LinkResult link_play(PlayReq r, int64_t now, uint32_t* gen = nullptr);
     void link_play_rows(PlayReq& r) const;
     void play_carry_in(uint32_t gen, uint32_t peer, uint32_t play, PlayCarry c, bool join = false);
@@ -771,7 +776,7 @@ public:
     SvcArtState link_svc_peek(const std::string& id, const std::string& ref, SvcArtFile& out) const;
     SvcArtState link_svc_want(const std::string& id, const std::string& ref, SvcArtFile& out);
     void link_svc_unwant(const std::string& id, const std::string& ref);
-    LinkResult link_svc_favorite(const std::string& id, uint64_t key, int64_t now);
+    LinkResult link_svc_favorite(const std::string& id, uint64_t key, int want, int64_t now);
     std::string link_folder(const std::shared_ptr<const Snapshot>& lib, uint32_t t) const;
     void link_lists_current(int64_t now);
     LinkResult link_favs_ready();
@@ -1462,7 +1467,7 @@ public:
     void sntp_clock(int64_t s, int32_t zone, int64_t now);
     bool sntp_failing() const { return sntp_failed_; }
     void clock_agreed() { wall_timed_ = true; }
-    void set_favorites(Favorites* f);
+    void set_favorites(Favorites* favs, Favorites* dislikes);
     void set_lyrics_source(ArtService* a) { lyrics_src_ = a; }
     void set_backdrops(ArtService* a)
     {
@@ -3034,6 +3039,7 @@ private:
                       long dest = -1);
     ListEdit list_drop(const std::string& src, LogBy by);
     bool list_refused(ListEdit w, const std::string& name, int64_t now);
+    ListEdit set_heart(uint32_t track, Heart to, LogBy by);
     void run_pick(int i, int64_t now);
     void run_entry_verb(const std::string& verb, int64_t now);
     void eq_changed(int64_t now);
@@ -3424,6 +3430,7 @@ private:
     std::string list_origin(const DetailPage& pg) const;
     void toggle_favorite(int64_t now);
     void svc_favorite(int64_t now);
+    void svc_fav_show(bool on);
     void svc_fav_tick();
     void transport(const Event& e, int64_t now);
     bool transport_core(const Event& e, int64_t now);
@@ -5378,6 +5385,8 @@ private:
     mutable GenreCache genre_cache_;
     std::function<int64_t()> boot_;
     Favorites* favs_ = nullptr;
+    Favorites* dislikes_ = nullptr;
+    Hearts hearts_;
     ArtService* lyrics_src_ = nullptr;
     std::shared_ptr<const Snapshot> plays_lib_;
     uint32_t plays_rev_ = 0;

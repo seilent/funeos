@@ -2,6 +2,7 @@ import * as L from '../link.js';
 import { el, add, clear, place, icon, setIcon, noart } from './dom.js';
 import { vlist, scrollbar, keyed } from './list.js';
 import * as themes from './themes.js';
+import { HEARTS } from '../music.js';
 
 const ART = 144;
 const FRAME = 154;
@@ -80,11 +81,12 @@ export class NowPlaying {
     this.tries = 0;
     this.music.on('track', () => this.track());
     this.music.on('queue', () => this.requeue());
-    this.music.on('lib', () => {
-      this.paintFav();
-      if (this.list)
-        this.list.repaint();
-    });
+    for (const name of ['lib', 'favs'])
+      this.music.on(name, () => {
+        this.paintFav();
+        if (this.list)
+          this.list.repaint();
+      });
     app.on('STATE', () => this.tick());
     app.player.on(() => this.played());
     app.on('QUEUE', (b) => this.take(b));
@@ -100,8 +102,7 @@ export class NowPlaying {
     btn.onclick = () => this.toggle();
     app.shell.onLook((l) => {
       this.look = l;
-      if (this.fav)
-        setIcon(this.fav, 'npmix', l);
+      this.paintFav();
       this.paintToggle();
     });
   }
@@ -181,11 +182,10 @@ export class NowPlaying {
     this.text = el('div', 'nptext' + (entering ? ' show' : ''));
     this.fav = el('button', 'npfav');
     this.fav.onclick = () => {
-      const t = this.app.view().track;
-      if (t !== undefined)
-        this.music.toggle(t);
+      const v = this.app.view();
+      if (v.track !== undefined)
+        this.music.toggle(v.track, this.music.shownHeart(v));
     };
-    setIcon(this.fav, 'npmix', this.look || 'dark');
     this.sleepLine = this.line('f-caps8 sl', '');
     add(info, this.artFrame, this.text);
     host.appendChild(info);
@@ -250,10 +250,15 @@ export class NowPlaying {
   paintFav() {
     if (!this.fav)
       return;
-    const v = this.app.view();
-    const on = v.browser ? v.track !== undefined && this.music.fav(v.track) : !!v.favorite;
-    this.fav.classList.toggle('on', on);
-    this.fav.setAttribute('aria-label', on ? 'Remove from favorites' : 'Favorite');
+    const h = this.music.shownHeart(this.app.view());
+    const name = h === 'disliked' ? 'npmix-broken' : 'npmix';
+    const look = this.look || 'dark';
+    if (this.fav.dataset.icon !== name + look) {
+      this.fav.dataset.icon = name + look;
+      setIcon(this.fav, name, look);
+    }
+    this.fav.classList.toggle('on', h !== 'none');
+    this.fav.setAttribute('aria-label', HEARTS[h].act);
   }
 
   track() {
@@ -464,11 +469,11 @@ export class NowPlaying {
   rate(track, playing) {
     if (track === undefined)
       return null;
-    const on = this.music.fav(track);
-    const b = el('button', 'nprate' + (playing ? ' now' : '') + (on ? ' on' : ''));
+    const h = this.music.heart(track);
+    const b = el('button', 'nprate' + (playing ? ' now' : '') + (h !== 'none' ? ' on' : ''));
     b.tabIndex = -1;
-    b.setAttribute('aria-label', on ? 'Remove from favorites' : 'Favorite');
-    setIcon(b, 'npfav', this.look || 'dark');
+    b.setAttribute('aria-label', HEARTS[h].act);
+    setIcon(b, h === 'disliked' ? 'npfav-broken' : 'npfav', this.look || 'dark');
     b.onclick = (e) => {
       e.stopPropagation();
       this.music.toggle(track);

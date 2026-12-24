@@ -138,7 +138,8 @@ struct LinkSig {
     bool playing = false, held = false, shuffle = false;
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
-    int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0, card = -1;
+    int battery = -1, lyrics = -1, favorite = -1, heart = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0,
+        card = -1;
     uint32_t lyrics_crc = 0, lyrics_crc_full = 0, play_log = 0, card_log = 0, scrob_rev = 0, art_rev = 0;
     uint8_t scrob_refused = 0;
     int lyrics_syl = -1, lyrics_from = -1;
@@ -170,7 +171,7 @@ struct LinkSig {
                volume_pct == o.volume_pct && step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc &&
                lyrics_crc_full == o.lyrics_crc_full && lyrics_syl == o.lyrics_syl && lyrics_offset == o.lyrics_offset &&
                lyrics_from == o.lyrics_from && lyrics_want == o.lyrics_want &&
-               eq_out == o.eq_out &&
+               heart == o.heart && eq_out == o.eq_out &&
                card == o.card && play_log == o.play_log && card_log == o.card_log && receiver == o.receiver &&
                scrob_rev == o.scrob_rev && scrob_refused == o.scrob_refused && img_hold == o.img_hold &&
                upd_hold == o.upd_hold && buffering == o.buffering && phone_file == o.phone_file &&
@@ -725,6 +726,10 @@ private:
     {
         return feature(proto::feature::books) && p.s->app_bit(proto::feature::books);
     }
+    bool heart_bit(const Peer& p) const
+    {
+        return feature(proto::feature::heartState) && p.s->app_bit(proto::feature::heartState);
+    }
     bool pages_bit(const Peer& p) const
     {
         return feature(proto::feature::libPages) && p.s->app_bit(proto::feature::libPages);
@@ -943,7 +948,8 @@ private:
     std::vector<std::unique_ptr<Peer>> peers_;
     Peer* ticking_ = nullptr;
     int ep_ = -1;
-    uint32_t gen_ = 0, lib_rev_ = 0, snap_rev_ = 0, stat_rev_ = 0, fav_rev_ = 0, qp_rev_ = 0;
+    uint32_t gen_ = 0, lib_rev_ = 0, snap_rev_ = 0, stat_rev_ = 0, fav_rev_ = 0, dislike_rev_ = 0,
+             qp_rev_ = 0;
     std::string phone_dev_, phone_owed_;
     int64_t phone_owed_until_ = -1;
     uint32_t phone_gen_ = 0;

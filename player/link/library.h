@@ -22,7 +22,7 @@ struct LinkLib {
     std::shared_ptr<const Snapshot> snap;
     std::shared_ptr<const Folders> folders;
     std::shared_ptr<const PlaylistSet> lists;
-    std::vector<uint32_t> favorites;
+    std::vector<uint32_t> favorites, dislikes;
     std::function<std::shared_ptr<const SearchHits>(const std::string&)> search;
     std::shared_ptr<const GenreList> genres;
     std::shared_ptr<const AlbumArtistList> artists;

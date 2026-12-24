@@ -6,6 +6,11 @@ import { ROW, scrollbar } from './ui/list.js';
 import { MAX, windowFrom, originsOf } from './player.js';
 
 export const FAVORITES = 'Favorites';
+export const HEARTS = {
+  none: { next: 'favorite', act: 'Favorite' },
+  favorite: { next: 'disliked', act: 'Dislike' },
+  disliked: { next: 'none', act: 'Remove dislike' },
+};
 const NAME_MAX = 64;
 const NOTE_MS = 10000;
 
@@ -32,7 +37,9 @@ export class Music {
   constructor(app) {
     this.app = app;
     this.art = new Art(app);
+    this.heartLists = [];
     this.favs = new Set();
+    this.dislikes = new Set();
     this.ears = new Map();
     this.snap = undefined;
     this.lib = undefined;
@@ -62,10 +69,10 @@ export class Music {
     this.qp = undefined;
     this.queueRev = undefined;
     this.art.forget();
-    if (this.favList)
-      this.favList.drop();
-    this.favList = null;
+    this.heartLists.forEach((p) => p.drop());
+    this.heartLists = [];
     this.favs = new Set();
+    this.dislikes = new Set();
   }
 
   state(s) {
@@ -78,7 +85,7 @@ export class Music {
     if (s.libRev !== this.lib) {
       const first = this.lib === undefined;
       this.lib = s.libRev;
-      this.loadFavs();
+      this.loadHearts();
       if (!first)
         this.emit('lib');
     }
@@ -97,15 +104,14 @@ export class Music {
     }
   }
 
-  async loadFavs() {
-    if (this.favList)
-      this.favList.drop();
-    const p = new Pages(this.app, 'favorites');
-    this.favList = p;
-    const rows = await p.all();
-    if (p.gone || p.stale || p.error)
+  async loadHearts() {
+    this.heartLists.forEach((p) => p.drop());
+    const lists = ['favorites', 'disliked'].map((v) => new Pages(this.app, v));
+    this.heartLists = lists;
+    const rows = await Promise.all(lists.map((p) => p.all()));
+    if (lists.some((p) => p.gone || p.stale || p.error))
       return;
-    this.favs = new Set(rows.filter(Boolean).map((r) => String(r.first)));
+    [this.favs, this.dislikes] = rows.map((l) => new Set(l.filter(Boolean).map((r) => String(r.first))));
     this.emit('favs');
   }
 
@@ -113,8 +119,15 @@ export class Music {
     return !!row && row.first !== undefined && row.first === this.app.view().track;
   }
 
-  fav(id) {
-    return this.favs.has(String(id));
+  heart(id) {
+    const k = String(id);
+    return this.favs.has(k) ? 'favorite' : this.dislikes.has(k) ? 'disliked' : 'none';
+  }
+
+  shownHeart(v) {
+    if (v.browser)
+      return v.track === undefined ? 'none' : this.heart(v.track);
+    return v.heart || (v.favorite ? 'favorite' : 'none');
   }
 
   fail(what) {
@@ -194,8 +207,9 @@ export class Music {
     return this.app.move(() => this.app.player.sendQueue(Math.max(0, i)), 'play on the device');
   }
 
-  toggle(id) {
-    return this.app.request('ACTION', { cmd: 'favorite', track: id }).catch(this.fail('favorite'));
+  toggle(id, from = this.heart(id)) {
+    const { next: heart, act } = HEARTS[from];
+    return this.app.request('ACTION', { cmd: 'heart', track: id, heart }).catch(this.fail(act.toLowerCase()));
   }
 
   trash(row, album) {

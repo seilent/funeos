@@ -5,7 +5,7 @@ import * as themes from './themes.js';
 import { Pages } from '../lib.js';
 import { clock } from './transport.js';
 import * as card from '../card.js';
-import { FAVORITES } from '../music.js';
+import { FAVORITES, HEARTS } from '../music.js';
 
 const VIEWS = [['artists', 'artists'], ['genres', 'genres'], ['albums', 'albums'], ['songs', 'songs'],
   ['playlists', 'playlists'], ['folders', 'folders']];
@@ -1022,7 +1022,7 @@ export class Collection {
       ['Add to Now Playing', () => this.music.queue({ track: [id] }, [r])],
       ['Play next', () => this.music.playNext([r])],
       this.lists() ? ['Add to playlist', () => this.music.addTo({ track: [id] })] : null,
-      [this.music.fav(id) ? 'Remove from favorites' : 'Favorite', () => this.music.toggle(id)],
+      [HEARTS[this.music.heart(id)].act, () => this.music.toggle(id)],
       ['Pin to Quickplay', () => this.music.pin('song', r.key, true)],
       ['Properties', () => this.music.props(id)],
       r.albumKey ? ['Go to album', () => this.goAlbum(r)] : null,
@@ -1087,11 +1087,11 @@ export class Collection {
   }
 
   heart(r) {
-    const on = this.music.fav(r.first);
-    const b = el('button', 'fav' + (on ? ' on' : ''));
+    const h = this.music.heart(r.first);
+    const b = el('button', 'fav' + (h !== 'none' ? ' on' : ''));
     b.tabIndex = -1;
-    b.setAttribute('aria-label', on ? 'Remove from favorites' : 'Favorite');
-    b.appendChild(icon('heart'));
+    b.setAttribute('aria-label', HEARTS[h].act);
+    b.appendChild(icon(h === 'disliked' ? 'heart-broken' : 'heart'));
     b.onclick = (e) => {
       e.stopPropagation();
       this.music.toggle(r.first);

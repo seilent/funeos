@@ -50990,8 +50990,11 @@ void App::page_warm_set()
     bool rest = pane_diffs() && twin_rest_done_ && over_page_ok() && over_ == Over::None && !move_.live() &&
                 press_from_ == PressFrom::None && !touch_down_ && !lock_shown_ && !saver_.shown() &&
                 !saver_.visible(now_) && !kbd_.active() && !animating(false) && !(fade && fade->fading(now_));
-    if (rest)
+    if (rest) {
         page_form(true, true, true, false, {});
+        if (over_scr_.buf.pix.empty())
+            over_scr_ = LayerBuf(kPortraitW, kPortraitH);
+    }
     bool on = rest || (over_ != Over::None && !move_.live() && page_gen_ != kPageSaver);
     const uint16_t ids[] = {kOvPage};
     backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, ids, on ? 1 : 0);
@@ -55273,12 +55276,11 @@ void App::panel_take(int64_t now)
     LayerBuf& l = layer_[1];
     if (over_scr_.buf.pix.size() != l.buf.pix.size())
         over_scr_ = LayerBuf(kPortraitW, kPortraitH);
-    over_scr_.buf.pix = l.buf.pix;
-    over_scr_.mask = l.mask;
     layer_bounds_ = over_render(over_scr_, now);
     Surface src = over_scr_.surface(), dst = l.surface();
     std::vector<Rect> rs;
-    np_diff(src, over_scr_.mask.data(), dst, l.mask.data(), 0, kScreen, rs);
+    np_diff(src, over_scr_.mask.data(), dst, l.mask.data(), 0,
+            menu_.form() == Menu::Sheet ? layer_bounds_.intersect(kScreen) : kScreen, rs);
     for (const Rect& b : diff_bands(rs)) {
         for (int y = b.y0; y < b.y1; y++) {
             size_t at = (size_t)y * kPortraitW;

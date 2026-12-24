@@ -4378,7 +4378,8 @@ void smooth_kept(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, const ty
         const int* f = c.fine.data() + o.fine;
         int need = p.affine ? 0 : f[2 * n - 1] + 1 - f[0];
         bool pan = !p.area && pose_rows(k.last, p) && !pose_lines(k.last, p);
-        if (k.kind == kFormLines && pose_lines(k.made, p)) {
+        bool reach = !p.affine || !p.area || (p.ya >= k.made.ya && p.yb <= k.made.yb);
+        if (k.kind == kFormLines && reach && pose_lines(k.made, p)) {
             o.form = kFormLines;
         } else if (k.kind == kFormRows && pose_rows(k.made, p) && need <= k.wr) {
             o.form = kFormRows;
@@ -4728,23 +4729,31 @@ void area_line(const CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o
     }
 }
 
-template <class F>
+template <class F, int M, class Tap> uint32_t area_sum(Tap tap, const int* wt)
+{
+    static_assert(M == 3 || M == 4);
+    typename Filt<F>::Acc s;
+    s.add(tap(0), wt[0]);
+    s.add(tap(1), wt[1]);
+    s.add(tap(2), wt[2]);
+    if constexpr (M == 4)
+        s.add(tap(3), wt[3]);
+    return s.done();
+}
+
+template <class F, int M>
 void roll_area(uint32_t* h, const typename F::T* sr, int64_t u, int64_t du, int s0, int s1, int k, int k1,
-               const int* tab, int m)
+               const int* tab)
 {
     u += (int64_t)k * du;
     int32_t w = (int32_t)u, dw = (int32_t)du;
     for (; k < k1; k++, w += dw) {
         int i = w >> 16;
-        const int* wt = tab + (size_t)((w >> 8) & 255) * m;
-        typename Filt<F>::Acc s;
-        if (i >= s0 && i + m <= s1)
-            for (int t = 0; t < m; t++)
-                s.add(Filt<F>::word(sr[i + t]), wt[t]);
+        const int* wt = tab + (size_t)((w >> 8) & 255) * M;
+        if (i >= s0 && i + M <= s1)
+            h[k] = area_sum<F, M>([p = sr + i](int t) { return Filt<F>::word(p[t]); }, wt);
         else
-            for (int t = 0; t < m; t++)
-                s.add(Filt<F>::word(sr[std::clamp(i + t, s0, s1 - 1)]), wt[t]);
-        h[k] = s.done();
+            h[k] = area_sum<F, M>([&](int t) { return Filt<F>::word(sr[std::clamp(i + t, s0, s1 - 1)]); }, wt);
     }
 }
 
@@ -4782,8 +4791,10 @@ const uint32_t* smooth_line(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>
         int64_t& u = c.us[o.ut + (size_t)(j - o.at.y0)];
         if (u == INT64_MIN)
             u = std::llround((o.ka * (o.xa + 0.5) + o.kb * (j + 0.5) + o.kc - 0.5) * 65536);
-        if (o.mx)
-            roll_area<F>(h, sr, u + o.hx, o.dk, o.at.x0, o.at.x1, a, b, c.area.data() + o.xw, o.mx);
+        if (o.mx == 3)
+            roll_area<F, 3>(h, sr, u + o.hx, o.dk, o.at.x0, o.at.x1, a, b, c.area.data() + o.xw);
+        else if (o.mx)
+            roll_area<F, 4>(h, sr, u + o.hx, o.dk, o.at.x0, o.at.x1, a, b, c.area.data() + o.xw);
         else
             roll_line<F>(h, sr, u, o.dk, o.at.x0, o.at.x1, a, b);
     };
@@ -4848,12 +4859,73 @@ void rows_lerp(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int 
     }
 }
 
+template <class O> std::pair<int, int> area_cols(const O& o, int j, int ya, int yb)
+{
+    double a = o.back[3], c = a * 0.5 + o.back[5] + o.hy / 65536.0, lo = o.xa, hi = o.xb;
+    auto edge = [&](double r, bool under) {
+        if (under == (a > 0))
+            hi = std::min(hi, r / a + 2);
+        else
+            lo = std::max(lo, r / a - 2);
+    };
+    if (j < o.at.y1 - 1)
+        edge(j + 1 - c - o.back[4] * (ya + 0.5), true);
+    if (j > o.at.y0)
+        edge(j - o.my + 1 - c - o.back[4] * (yb - 0.5), false);
+    int x0 = (int)std::floor(lo) - o.xa, x1 = (int)std::ceil(hi) - o.xa;
+    return x0 < x1 ? std::pair{x0, x1} : std::pair{0, o.xb - o.xa};
+}
+
+template <int M, class F, class L>
+void area_short(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, typename F::T* d, int k0, int m, int64_t v)
+{
+    bool kept = o.form == kFormLines;
+    const uint32_t* lb = kept ? c.kept.px.data() : c.lines.data() + o.line;
+    const int *tag = kept ? c.kept.at.data() : c.tags.data() + o.tag, *tab = c.area.data() + o.yw;
+    size_t n = (size_t)(o.xb - o.xa);
+    int32_t dv = (int32_t)o.dv, vv = (int32_t)(v + o.hy);
+    int ja = vv >> 16, jb = (vv + (m - 1) * dv) >> 16, lo = std::min(ja, jb), hi = std::max(ja, jb) + M;
+    if (c.ln.size() < (size_t)(hi - lo))
+        c.ln.resize((size_t)(hi - lo));
+    int at = std::clamp(lo, o.at.y0, o.at.y1 - 1), slot = at % o.ring;
+    for (int j = lo; j < hi; j++) {
+        if (int q = std::clamp(j, o.at.y0, o.at.y1 - 1); q != at) {
+            at = q;
+            slot = ring_next(slot, o.ring);
+        }
+        if (const int* t = tag + 3 * (size_t)slot; t[0] != at || t[1] == t[2]) {
+            auto [x0, x1] = area_cols(o, at, kept ? c.kept.made.ya : o.ya, kept ? c.kept.made.yb : o.yb);
+            smooth_line(c, o, at, slot, x0, x1);
+        }
+        c.ln[(size_t)(j - lo)] = lb + (size_t)slot * n;
+    }
+    const uint32_t* const* ln = c.ln.data();
+    auto px = [&](int i) {
+        const uint32_t* const* p = ln + ((vv >> 16) - lo);
+        const int* wt = tab + (size_t)((vv >> 8) & 255) * M;
+        vv += dv;
+        return Filt<F>::fold(area_sum<F, M>([p, x = k0 + i](int t) { return p[t][x]; }, wt));
+    };
+    if constexpr (std::is_same_v<F, R565>)
+        pair_span(d, 0, m, px);
+    else
+        for (int i = 0; i < m; i++)
+            d[i] = px(i);
+}
+
 template <class F, class L>
 void area_span(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, typename F::T* d, int k0, int m, int64_t v)
 {
     int n = o.xb - o.xa, my = o.my;
     int32_t dv = (int32_t)o.dv;
     uint32_t ad = (uint32_t)(dv < 0 ? -dv : dv);
+    if (ad > 65536 / kAreaRun && m > 0) {
+        if (my == 3)
+            area_short<3>(c, o, d, k0, m, v);
+        else
+            area_short<4>(c, o, d, k0, m, v);
+        return;
+    }
     auto line = [&](int j) { return std::clamp(j, o.at.y0, o.at.y1 - 1); };
     auto walk = [&](auto&& at) {
         int32_t vv = (int32_t)(v + o.hy);

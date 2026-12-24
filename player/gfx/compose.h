@@ -79,7 +79,7 @@ constexpr int kHomShift = 5, kHomSpan = 1 << kHomShift;
 constexpr int64_t kHomBend = kOne * 7 / 100;
 bool homography_fx(const double* inv, HomographyFx& out);
 constexpr double kSmoothShear = 0.15, kSmoothMin = 0.45, kSmoothMax = 1.000001;
-constexpr int kAreaTaps = 4;
+constexpr int kAreaTaps = 4, kAreaRun = 32;
 constexpr double kAreaFrom = 1 + 1.0 / 1024;
 bool affine_smooth(const double* h, bool area = false);
 int homography_span(const HomographyFx& h, int y, int x0, int n, int* u, int* v);
@@ -334,6 +334,7 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
     std::vector<T> row, held, tmp;
     std::vector<int> fine, hu, hv, area;
     std::vector<uint32_t> lines;
+    std::vector<const uint32_t*> ln;
     std::vector<int64_t> us;
     Kept kept;
     bool keep = false, out_only = false;
@@ -346,7 +347,8 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
                    sizeof(int) +
                tabs.capacity() * sizeof(int16_t) + lanes.capacity() + kept.done.capacity() +
                (row.capacity() + held.capacity() + tmp.capacity() + kept.out.capacity()) * sizeof(T) +
-               (lines.capacity() + kept.px.capacity()) * sizeof(uint32_t) + us.capacity() * sizeof(int64_t);
+               (lines.capacity() + kept.px.capacity()) * sizeof(uint32_t) + ln.capacity() * sizeof(const uint32_t*) +
+               us.capacity() * sizeof(int64_t);
     }
     void drop()
     {
@@ -354,6 +356,7 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
         std::vector<int>().swap(fine);
         std::vector<int>().swap(area);
         std::vector<uint32_t>().swap(lines);
+        std::vector<const uint32_t*>().swap(ln);
         std::vector<int64_t>().swap(us);
         kept = Kept{};
     }

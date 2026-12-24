@@ -1041,10 +1041,10 @@ bool LinkServer::old_peer(bool web) const
     return false;
 }
 
-bool LinkServer::rich_peer() const
+bool LinkServer::pages_peer(LinkPages v) const
 {
     for (const auto& p : peers_)
-        if (p->hello && !p->refused && p->s->open() && rich(*p))
+        if (p->hello && !p->refused && p->s->open() && row_pages(*p) == v)
             return true;
     return false;
 }
@@ -1660,29 +1660,30 @@ void LinkServer::phone_poll(int64_t now)
         next_at_ = t;
 }
 
-void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool web, bool rich)
+void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool web, LinkPages page)
 {
     if (feature(proto::feature::settings)) {
         uint32_t pr = app_.link_prefs_rev();
         int64_t minute = app_.link_wall() / 60;
         bool stale = schema_at_ < 0 || now - schema_at_ >= 1000 || minute != schema_min_, any = false;
         web |= web_peer();
-        rich |= rich_peer();
-        for (int k = 0; k < 3; k++) {
-            if ((k == 1 && !web) || (k == 2 && !rich))
+        for (int k = 0; k < kLinkRowSets; k++) {
+            LinkPages pg = k < 2 ? LinkPages::None : LinkPages(k - 1);
+            bool paged = pg != LinkPages::None;
+            if ((k == 1 && !web) || (paged && pg != page && !pages_peer(pg)))
                 continue;
             RowBuild& r = rows_[k];
             bool changed = !r.made || pr != r.prefs;
             r.made = true;
             r.prefs = pr;
-            bool old = k != 2 && old_peer(k == 1);
+            bool old = !paged && old_peer(k == 1);
             bool due = changed || schema_due || stale || (old && !r.legacy_on);
             any |= due;
             uint32_t gen = due || settings_due ? app_.link_gen(now) : r.gen;
-            bool led = k == 2 && app_.link_led_rows();
+            bool led = paged && app_.link_led_rows();
             if (changed || settings_due || led != r.led) {
                 r.led = led;
-                std::string text = app_.link_settings(now, k == 1, k == 2);
+                std::string text = app_.link_settings(now, k == 1, pg);
                 if (settings_due || text != r.text || r.settings_rev == 0) {
                     r.text = text;
                     r.settings_rev++;
@@ -1691,7 +1692,7 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool w
             if (due && (gen != r.gen || old != r.legacy_on)) {
                 r.gen = gen;
                 r.legacy_on = old;
-                const LinkSchema& sc = app_.link_schema(now, old, k == 1, k == 2);
+                const LinkSchema& sc = app_.link_schema(now, old, k == 1, pg);
                 if (sc.defs != r.defs || r.schema_rev == 0) {
                     r.defs = sc.defs;
                     std::string sig = pivot_sig(sc.rows);
@@ -2037,7 +2038,7 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
     LogBy by = link_by(p.cls);
     app_.eq_store().set_by(by);
     if (!p.refused && c.type == m::SET)
-        code = c.body.has("text") ? app_.link_set(c.body.str("text"), kept, refused, now, web, rich(p), by)
+        code = c.body.has("text") ? app_.link_set(c.body.str("text"), kept, refused, now, web, row_pages(p), by)
                                   : (uint8_t)proto::err::badValue;
     else if (!p.refused && c.type == m::DRAFT)
         code = sleep_end && !books_bit(p) ? (uint8_t)proto::err::refused : app_.link_draft(c.body, pending, now, web);

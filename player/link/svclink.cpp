@@ -117,9 +117,9 @@ void LinkServer::hello(LinkHello& reply, uint64_t app_features)
         reply.services = svc_->services();
     bind_issue(reply, app_features);
     card_hello(reply, app_features);
-    if (ticking_ && feature(proto::feature::settings) && rich(*ticking_)) {
-        refresh(clock_().mono, false, false, false, true);
-        reply.settings_rev = rows_[2].settings_rev;
+    if (ticking_ && feature(proto::feature::settings) && row_pages(*ticking_) != LinkPages::None) {
+        refresh(clock_().mono, false, false, false, row_pages(*ticking_));
+        reply.settings_rev = rows(*ticking_).settings_rev;
     }
 }
 

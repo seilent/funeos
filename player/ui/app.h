@@ -819,7 +819,7 @@ public:
     void link_live(const std::string& device, bool quiet, int64_t now);
     void link_cancel(int64_t now);
     uint8_t link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
-                     int64_t now, bool web = false, bool rich = false, LogBy by = LogBy::Unit);
+                     int64_t now, bool web = false, LinkPages pages = LinkPages::None, LogBy by = LogBy::Unit);
     uint8_t merge_prefs(const std::string& text, const std::vector<std::string>& extra, std::vector<std::string>& kept,
                         std::vector<std::string>& refused, int64_t now, bool apply = true, bool import = false,
                         bool web = false, LogBy by = LogBy::Unit);
@@ -836,9 +836,9 @@ public:
     uint32_t link_gen(int64_t now) const { return link_gen(prefs(), settings_info(), now); }
     uint32_t link_gen(const Prefs& p, const SettingsInfo& info, int64_t now) const;
     void link_closed();
-    const LinkSchema& link_schema(int64_t now, bool legacy, bool web = false, bool rich = false) const;
+    const LinkSchema& link_schema(int64_t now, bool legacy, bool web = false, LinkPages pages = LinkPages::None) const;
     uint32_t link_schema_builds() const { return link_memo_.builds; }
-    std::string link_settings(int64_t now, bool web = false, bool rich = false) const;
+    std::string link_settings(int64_t now, bool web = false, LinkPages pages = LinkPages::None) const;
     bool link_led_rows() const;
     void link_eq_names(int out, LinkEq& e) const;
     void link_eq_values(int out, LinkEq& e) const;
@@ -7480,8 +7480,8 @@ private:
         bool built = false;
         uint32_t gen = 0, defs = 0, builds = 0;
         std::vector<LiveRow> rows;
-        LinkSchema schema[3][2];
-        uint32_t schema_gen[3][2] = {{0, 0}, {0, 0}, {0, 0}}, schema_defs[3][2] = {{0, 0}, {0, 0}, {0, 0}};
+        LinkSchema schema[kLinkRowSets][2];
+        uint32_t schema_gen[kLinkRowSets][2] = {}, schema_defs[kLinkRowSets][2] = {};
     };
     mutable LinkMemo link_memo_;
     mutable uint32_t link_sigs_ = 0;

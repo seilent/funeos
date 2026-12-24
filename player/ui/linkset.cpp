@@ -24,6 +24,17 @@ constexpr int kBluetoothPivot = (int)SettingsPage::Pivot::Count;
 const char* link_pivot(int p) { return p == kBluetoothPivot ? "bluetooth" : SettingsPage::pivot_name(p); }
 const char* kUsbWords[] = {"storage", "charge", "audio", "mtp", "prompt", "web"};
 static_assert(std::size(kUsbWords) == (size_t)UsbMode::Web + 1);
+const char* kHoldIds[] = {"holdScreen", "holdVolume", "holdPlay", "holdSkip", "holdPower"};
+static_assert(std::size(kHoldIds) == std::size(kHoldClasses));
+
+int hold_index(const std::string& id)
+{
+    for (size_t i = 0; i < std::size(kHoldIds); i++)
+        if (id == kHoldIds[i])
+            return (int)i;
+    return -1;
+}
+
 const uint8_t kBandTypes[] = {proto::val::BAND_TYPE::off, proto::val::BAND_TYPE::peak, proto::val::BAND_TYPE::lowShelf,
                               proto::val::BAND_TYPE::highShelf};
 
@@ -286,7 +297,8 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         info.held = 0;
     std::vector<LiveRow> rows = live_rows(fonts_, cur, info);
     std::string lines, seconds, base_lines;
-    bool mode = false, mode_ok = false;
+    bool mode = false, mode_ok = false, locked = false;
+    uint8_t locks = cur.hold_set;
     uint32_t held = 0;
     size_t held_n = 0, at = 0;
     Overlay to_base;
@@ -304,6 +316,7 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
             if (x.d.id == k)
                 r = &x;
         bool more = std::find(extra.begin(), extra.end(), k) != extra.end();
+        int lock = more ? hold_index(k) : -1;
         bool ok = eq != std::string::npos && (more || (r && r->d.settable() && (!web || r->d.web)));
         if (ok && !more) {
             std::string v = trim(std::string_view(line).substr(eq + 1));
@@ -335,6 +348,9 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         } else if (ok && k == "holdSet") {
             uint8_t set = 0;
             ok = hold_set_of(trim(std::string_view(line).substr(eq + 1)), set);
+        } else if (ok && lock >= 0) {
+            std::string v = trim(std::string_view(line).substr(eq + 1));
+            ok = v == "on" || v == "off";
         } else if (ok) {
             std::string v = trim(std::string_view(line).substr(eq + 1));
             int8_t pick = 0;
@@ -345,7 +361,7 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
                 else if (k == led_slot_level_key((LedSlot)i))
                     ok = led_level_of(v, level);
         }
-        uint32_t bit = overlay_key(ov_, k);
+        uint32_t bit = overlay_key(ov_, lock < 0 ? k : "holdSet");
         bool base_only = bit && import && ok;
         if (base_only) {
             to_base.mask |= bit;
@@ -356,6 +372,15 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         }
         if (ok && !base_only && k == "saverSeconds")
             seconds = trim(std::string_view(line).substr(eq + 1));
+        if (ok && k == "hold") {
+            locks = parse_prefs(line + "\n").hold_set;
+        } else if (ok && lock >= 0) {
+            uint8_t bits = kHoldClasses[lock].bits;
+            locks = trim(std::string_view(line).substr(eq + 1)) == "on" ? locks | bits : locks & ~bits;
+            line = hold_lines(locks);
+            line.pop_back();
+            locked = true;
+        }
         mode = mode || k == "saverMode";
         mode_ok = mode_ok || (ok && k == "saverMode");
         std::vector<std::string>& to = ok ? kept : refused;
@@ -407,7 +432,8 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         auto o = b.find(kv.first);
         bool differs = o == b.end() ? !kv.second.empty() : o->second != kv.second;
         if (differs && !in_kept(kv.first.c_str()) && !(power_row && kv.first == "powerOnVolume") &&
-            !(saver_row && kv.first == "saverSeconds") && !(in_kept("hold") && kv.first == "holdSet"))
+            !(saver_row && kv.first == "saverSeconds") && !((locked || in_kept("hold")) && kv.first == "holdSet") &&
+            !(locked && kv.first == "hold"))
             smuggled.push_back(kv.first);
     }
     if (!smuggled.empty()) {
@@ -430,9 +456,10 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
 }
 
 uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
-                      int64_t now, bool web, bool rich, LogBy by)
+                      int64_t now, bool web, LinkPages pages, LogBy by)
 {
     link_cancel(now);
+    bool rich = pages != LinkPages::None;
     std::vector<std::string> extra;
     if (!web)
         extra = {"saverMode", "saverSeconds"};
@@ -444,6 +471,8 @@ uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, s
         }
     if (rich && board::kPlayerPkg)
         extra.push_back(minor_updates_row().id);
+    if (board::kHasHold && pages == LinkPages::Hold)
+        extra.insert(extra.end(), std::begin(kHoldIds), std::end(kHoldIds));
     uint8_t r = merge_prefs(text, extra, kept, refused, now, true, false, web, by);
     if (!r)
         log_info("funeos: companion SET %zu kept, %zu refused\n", kept.size(), refused.size());
@@ -799,11 +828,12 @@ void App::link_closed()
     qp_full_ok_ = false;
 }
 
-const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, bool rich) const
+const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, LinkPages pages) const
 {
+    bool rich = pages != LinkPages::None, hold = board::kHasHold && pages == LinkPages::Hold;
     uint32_t gen = link_gen(now);
     LinkMemo& m = link_memo_;
-    int k = web ? 1 : rich ? 2 : 0;
+    int k = link_row_set(web, pages);
     LinkSchema& out = m.schema[k][legacy];
     if (m.schema_gen[k][legacy] == gen)
         return out;
@@ -851,6 +881,8 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, bool rich
                 w.str(r::sub, sub);
             if (led && x.key == K::Led)
                 w.str(r::page, "led");
+            if (hold && x.key == K::Hold)
+                w.str(r::page, "hold");
             if (x.d.draft >= 0)
                 w.u8(r::draft, (uint8_t)x.d.draft);
             if (x.d.role >= 0)
@@ -909,6 +941,26 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, bool rich
             out.rows.back().rows.push_back(std::move(b));
         }
     }
+    if (defs && hold)
+        for (const LiveRow& x : m.rows) {
+            if (x.key != K::Hold)
+                continue;
+            out.rows.push_back({"hold", {}});
+            for (size_t i = 0; i < std::size(kHoldIds); i++) {
+                LinkWriter w;
+                w.str(r::key, kHoldIds[i])
+                    .str(r::label, row_upper(kHoldClasses[i].title))
+                    .str(r::pivot, "hold")
+                    .u8(r::kind, kind::toggle);
+                for (const char* v : {"off", "on"})
+                    w.str(r::value, v);
+                for (const char* v : {"OFF", "ON"})
+                    w.str(r::word, v);
+                for (uint8_t f : x.d.flags)
+                    w.u8(r::flag, f);
+                out.rows.back().rows.push_back(std::move(w));
+            }
+        }
     if (defs && pkg) {
         RowDesc d = minor_updates_row();
         LinkWriter w;
@@ -940,8 +992,9 @@ bool App::link_led_rows() const
     return false;
 }
 
-std::string App::link_settings(int64_t now, bool web, bool rich) const
+std::string App::link_settings(int64_t now, bool web, LinkPages pages) const
 {
+    bool rich = pages != LinkPages::None;
     std::vector<std::string> keys;
     if (!web)
         keys = {"btCodec", "btCodecHeadphones", "saverSeconds"};
@@ -974,6 +1027,9 @@ std::string App::link_settings(int64_t now, bool web, bool rich) const
         if (std::find(keys.begin(), keys.end(), k) != keys.end())
             out += line;
     }
+    if (board::kHasHold && pages == LinkPages::Hold)
+        for (size_t i = 0; i < std::size(kHoldIds); i++)
+            out += std::string(kHoldIds[i]) + (shown.hold_set & kHoldClasses[i].bits ? "=on\n" : "=off\n");
     return out;
 }
 

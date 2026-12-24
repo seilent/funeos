@@ -102,15 +102,15 @@ bool address(const std::string& v)
     return true;
 }
 
-std::string hold_set_text(uint8_t set)
+}
+
+std::string hold_lines(uint8_t set)
 {
     std::string out;
     for (const HoldClass& c : kHoldClasses)
         if (set & c.bits)
             out += (out.empty() ? "" : ",") + std::string(c.word);
-    return out.empty() ? "none" : out;
-}
-
+    return std::string("hold=") + kHolds[hold_near(set)] + "\nholdSet=" + (out.empty() ? "none" : out) + "\n";
 }
 
 int hold_near(uint8_t set)
@@ -462,10 +462,8 @@ std::string prefs_text(const Prefs& p)
     kv("screenOffKeys", kOffKeys[(int)p.off_keys]);
     if (board::kBootLogo)
         kv("bootLogo", kBootLogos[p.boot_logo]);
-    if (board::kHasHold) {
-        kv("hold", kHolds[hold_near(p.hold_set)]);
-        kv("holdSet", hold_set_text(p.hold_set));
-    }
+    if (board::kHasHold)
+        o += hold_lines(p.hold_set);
     if (board::kSwapKeys)
         kv("swapTrackKeys", p.swap_keys ? "on" : "off");
     if (board::kFourthKey)

@@ -243,6 +243,7 @@ std::map<std::string, std::string> ini_map(const std::string& text);
 std::vector<std::string> ini_words(const std::string& value);
 bool hold_set_of(const std::string& value, uint8_t& out);
 std::string hold_set_shown(uint8_t set);
+std::string hold_lines(uint8_t set);
 int hold_near(uint8_t set);
 uint8_t hold_near_set(int near);
 const char* codec_word(BtCodec c);

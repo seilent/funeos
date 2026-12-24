@@ -54,6 +54,8 @@ constexpr uint16_t kLinkFeaturesMinor = 47;
 static_assert(kLinkFeaturesMinor <= proto::minor);
 constexpr uint16_t kLinkPlayOrderMinor = 51;
 static_assert(kLinkPlayOrderMinor <= proto::minor);
+constexpr uint16_t kLinkHoldMinor = 55;
+static_assert(kLinkHoldMinor <= proto::minor);
 constexpr const char* kLinkListsOff = "playlists off";
 constexpr uint16_t kLinkErrMinor = 22;
 constexpr uint16_t kLinkFailedMinor = 22;
@@ -243,6 +245,10 @@ struct LinkSchema {
     std::string live;
     uint32_t defs = 0;
 };
+
+enum class LinkPages : uint8_t { None, Led, Hold };
+constexpr int kLinkRowSets = 4;
+constexpr int link_row_set(bool web, LinkPages p) { return web ? 1 : p == LinkPages::None ? 0 : (int)p + 1; }
 
 struct LinkEqName {
     std::string key, name;
@@ -765,16 +771,17 @@ private:
     bool old_peer(bool web) const;
     bool web_peer() const;
     static bool comp(const Peer& p) { return p.cls != LinkClass::web; }
-    RowBuild& rows(const Peer& p) { return rows_[p.cls == LinkClass::web ? 1 : rich(p) ? 2 : 0]; }
-    bool rich(const Peer& p) const
+    RowBuild& rows(const Peer& p) { return rows_[link_row_set(p.cls == LinkClass::web, row_pages(p))]; }
+    LinkPages row_pages(const Peer& p) const
     {
-        return p.cls != LinkClass::web && live_rows(p) && feature(proto::feature::rowPages) &&
-               p.s->app_bit(proto::feature::rowPages);
+        bool rich = p.cls != LinkClass::web && live_rows(p) && feature(proto::feature::rowPages) &&
+                    p.s->app_bit(proto::feature::rowPages);
+        return !rich ? LinkPages::None : p.s->app_minor() < kLinkHoldMinor ? LinkPages::Led : LinkPages::Hold;
     }
-    bool rich_peer() const;
+    bool pages_peer(LinkPages v) const;
     int eq_out(const Peer& p, const LinkBody& b) const;
     int eq_slots(const Peer& p) const;
-    void refresh(int64_t now, bool settings_due, bool schema_due, bool web = false, bool rich = false);
+    void refresh(int64_t now, bool settings_due, bool schema_due, bool web = false, LinkPages page = LinkPages::None);
     void settings(Peer& p, int64_t now);
     bool settings_push(Peer& p, int64_t now);
     void settings_first();
@@ -972,7 +979,7 @@ private:
     PollSig once_;
     bool polling_ = false, late_ = false;
     int64_t next_at_ = -1, card_at_ = -1, woke_at_ = -1;
-    RowBuild rows_[3];
+    RowBuild rows_[kLinkRowSets];
     std::string eq_sig_[4];
     size_t eq_names_[4] = {0, 0, 0, 0};
     LinkEq eq_[4];

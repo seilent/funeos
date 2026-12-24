@@ -5187,6 +5187,8 @@ private:
     fx picker_a0_ = 0;
     bool picker_hold_ = false, picker_warmed_ = false;
     bool pick_old_ = false;
+    static constexpr int kPickWaits = 4;
+    int pick_waits_ = 0;
     bool over_closing_ = false, over_moving_ = false, over_dirty_ = false, over_show_ = false, deco_dirty_ = false,
          over_nav_ = false, over_room_ = false, over_owed_ = false;
     Over over_drawn_ = Over::None;

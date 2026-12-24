@@ -50342,12 +50342,13 @@ void App::picker_ops(Frame& f, const Xform& turn, bool rest, int64_t now)
 {
     Scope scope(Fit::Kept, "picker");
     uint32_t page = picker_whole(ClockPicker::Page), text = picker_whole(ClockPicker::Text);
-    pick_old_ = page != picker_.sheet_ver(ClockPicker::Page) || text != picker_.sheet_ver(ClockPicker::Text);
+    bool seeds = !over_closing_ && text && backend_.copy_rows(kOvPickText) > kCopyNear;
+    pick_old_ = seeds || page != picker_.sheet_ver(ClockPicker::Page) || text != picker_.sheet_ver(ClockPicker::Text);
     if (picker_.rising() >= 0)
         picker_.rise(!picker_.rise_ready(text, now), now);
     page = page ? page : picker_.sheet_ver(ClockPicker::Page);
     ClockPicker::Quad qs[ClockPicker::kQuads];
-    int n = picker_.sheet_quads(text, over_moving_ && !over_closing_, now, qs);
+    int n = picker_.sheet_quads(text, seeds || (over_moving_ && !over_closing_), now, qs);
     if (turn.plain()) {
         if (Op* o = f.add(OpKind::Fill, pick_op(0))) {
             o->src = kScreen;
@@ -50691,6 +50692,10 @@ void App::over_put(int64_t& budget, const OverHooks& h)
     budget -= was - cap;
     if (over_moving_ && under_stands())
         backend_.copy_ahead(kOvPage);
+    else if (over_ == Over::Picker && !over_closing_ && backend_.copy_rows(kOvPick) > kCopyNear)
+        backend_.copy_stale(kOvPick);
+    else if (over_ == Over::Picker && !over_closing_ && backend_.copy_rows(kOvPickText) > kCopyNear)
+        backend_.copy_stale(kOvPickText);
     else if (sheet_apart() && !over_moving_)
         backend_.copy_stale(kOvRows, sheet_drew_, kSheetCopy);
 }
@@ -50733,9 +50738,12 @@ bool App::kbd_hold()
 
 bool App::picker_hold()
 {
-    picker_hold_ = over_ == Over::Picker && over_moving_ && !over_closing_ && backend_.gpu_on() &&
-                   !backend_.cpu_run() && !(picker_.sheet(ClockPicker::Page) && picker_whole(ClockPicker::Page)) &&
-                   !backend_.warm_miss(kOvPick);
+    bool on = over_ == Over::Picker && over_moving_ && !over_closing_ && backend_.gpu_on() && !backend_.cpu_run() &&
+              !backend_.warm_miss(kOvPick),
+         up = picker_.sheet(ClockPicker::Page) && picker_whole(ClockPicker::Page);
+    bool copies = up && pick_waits_ < kPickWaits && backend_.copy_rows(kOvPick) > kCopyNear;
+    picker_hold_ = on && (!up || copies);
+    pick_waits_ = !on || !up ? 0 : copies ? pick_waits_ + 1 : kPickWaits;
     return picker_hold_;
 }
 

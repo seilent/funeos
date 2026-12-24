@@ -145,7 +145,7 @@ public:
         first_ = at.first;
         free_ = true;
     }
-    bool at_top() const { return scrolls_ ? scroll_.pos_in() == 0 : first_ <= pin_; }
+    bool at_top() const { return scrolls_ ? scroll_.aim() == 0 : first_ <= pin_; }
     void place(Fonts& f, int64_t now);
     bool scrolls() const { return scrolls_; }
     bool dragging() const { return touch_ == Touch::Drag; }
@@ -444,6 +444,7 @@ public:
     void stop_scroll();
     void cancel_touch();
     pos64 offset() const { return scroll_.pos(); }
+    pos64 aim() const { return scroll_.aim(); }
     pos64 limit() const { return scroll_.limit(); }
     void set_bottom(fx b, fx at);
     void key_down(int64_t now) { press_.key_down(focus_, focus_ != kExit, now); }

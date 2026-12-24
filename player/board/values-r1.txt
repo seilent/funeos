@@ -98,6 +98,8 @@ trait kMipPan 1
 trait kWarpPrefetch 0
 trait kWarpRowWalk 0
 trait kNpStartMs 170
+trait kFlingTailPx 0
+trait kTouchReportMs 23
 trait kBackend Cpu
 trait kGlyphsAhead 1
 trait kFontCopyLock 1

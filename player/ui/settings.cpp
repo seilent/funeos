@@ -1061,7 +1061,7 @@ void SettingsPage::clamp_focus_to_view(int64_t now)
 {
     if (rows_.empty())
         return;
-    pos64 top = scroll_.pos_in(), bottom = top + view();
+    pos64 top = scroll_.aim(), bottom = top + view();
     pos64 rt = tops_[(size_t)focus_];
     if (rt >= top && rt + heights_[(size_t)focus_] <= bottom)
         return;
@@ -2220,7 +2220,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             return Act::None;
         vel_.add(e.ms, e.y);
         if (drag_) {
-            scroll_.drag(e.y);
+            scroll_.drag(e.y, e.ms);
             clamp_focus_to_view(now);
         } else if (!touch_tap(down_x_, down_y_, e.x, e.y)) {
             lit_.up();
@@ -2233,7 +2233,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             }
             drag_ = true;
             was_focus_ = -1;
-            scroll_.begin(e.y);
+            scroll_.begin(e.y, e.ms);
         }
         return Act::None;
     case Ev::TouchUp: {
@@ -2281,7 +2281,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
 
 bool SettingsPage::step(int64_t now)
 {
-    bool fl = scroll_.flinging();
+    bool fl = scroll_.flinging() || scroll_.following();
     bool moved = scroll_.step(now);
     if (fl)
         clamp_focus_to_view(now);

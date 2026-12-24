@@ -5682,7 +5682,7 @@ void App::home_show(int item)
 void App::home_focus_after_scroll(int64_t now)
 {
     auto at = [&](int i) { return (pos64)(item_baseline(i) - kHome.first); };
-    pos64 off = home_scroll_.pos_in(), end = off + home_view(), top = at(focus_);
+    pos64 off = home_scroll_.aim(), end = off + home_view(), top = at(focus_);
     if (top >= off && at(focus_ + 1) <= end)
         return;
     int n = (int)items_.size(), first = 0;
@@ -26050,10 +26050,10 @@ void App::overlay_event(const Event& e, int64_t now)
         }
         drag_y_min_ = std::min(drag_y_min_, e.y);
         if (jump && touch_down_) {
-            pos64 off = jump_.offset();
+            pos64 off = jump_.aim();
             if (jump_.move_touch(e, now))
                 over_dirty_ = true;
-            drag_scrolled_ = drag_scrolled_ || jump_.offset() != off;
+            drag_scrolled_ = drag_scrolled_ || jump_.aim() != off;
         }
         if (sheet_grip_ && touch_down_) {
             if constexpr (Backend::moves_tiles())
@@ -29198,7 +29198,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
             break;
         home_vel_.add(e.ms, e.y);
         if (home_drag_) {
-            home_scroll_.drag(e.y, home_vel_.per_s());
+            home_scroll_.drag(e.y, e.ms, home_vel_.per_s());
             home_focus_after_scroll(now);
             break;
         }
@@ -29208,7 +29208,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
             home_lit_.up();
             if (home && home_scroll_.limit() > 0 && axis_of(e.x - touch_x_, e.y - touch_y_) == Axis::Vertical) {
                 home_drag_ = true;
-                home_scroll_.begin(e.y);
+                home_scroll_.begin(e.y, e.ms);
             }
         }
         break;
@@ -35237,7 +35237,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
             front_shown_.sig = front_sig_rest(now);
         return sh == fd::Shown::Cpu ? shown_home_ : Rect{};
     }
-    bool fl = home_scroll_.flinging();
+    bool fl = home_scroll_.flinging() || home_scroll_.following();
     home_scroll_.step(now);
     if (fl)
         home_focus_after_scroll(now);

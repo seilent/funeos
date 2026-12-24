@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 
+#include "../board/board.h"
 #include "curves.h"
 
 namespace fd {
@@ -32,6 +33,30 @@ private:
     int n_ = 0;
 };
 
+class Follow {
+public:
+    static constexpr int kPeriod = board::kTouchReportMs;
+
+    void start(int64_t ms, fx v)
+    {
+        s_[0] = {ms, v};
+        n_ = 1;
+    }
+    void add(int64_t ms, fx v);
+    fx at(int64_t now) const;
+    fx newest() const { return s_[n_ - 1].v; }
+    int64_t end() const { return s_[n_ - 1].ms + kPeriod; }
+
+private:
+    struct S {
+        int64_t ms = 0;
+        fx v = 0;
+    };
+    void push(S s);
+    S s_[3];
+    int n_ = 1;
+};
+
 enum class ScrollKind : uint8_t { List, Quickplay, Grid };
 enum class ScrollEdge : uint8_t { Follow, Lead };
 
@@ -56,8 +81,8 @@ public:
     }
     bool held_back() const { return short_; }
 
-    void begin(fx finger);
-    void drag(fx finger, int64_t v_finger = 0);
+    void begin(fx finger, int64_t at);
+    void drag(fx finger, int64_t at, int64_t v_finger = 0);
     void end_drag();
     void release(int64_t now, int64_t v_finger);
     void release(int64_t now, const Velocity& v);
@@ -74,11 +99,13 @@ public:
     void unpark(bool shown);
 
     bool flinging() const { return fling_; }
+    bool following() const { return line_; }
     bool animating() const { return anim_; }
     bool returning() const { return back_; }
-    bool moving() const { return fling_ || anim_ || back_; }
+    bool moving() const { return fling_ || anim_ || back_ || line_; }
     bool to_end() const { return dropping_ && drop_end_; }
     int64_t velocity() const { return v_; }
+    pos64 aim() const;
     pos64 target() const { return anim_ ? to_ : back_ ? end() : pos_; }
     pos64 rest() const { return fling_ ? (glide_to_ < 0 ? 0 : glide_to_ > limit_ ? limit_ : glide_to_) : target(); }
 
@@ -90,8 +117,13 @@ private:
     pos64 end() const { return (back_ && kind_ == ScrollKind::List ? sink_ : pos_) < 0 ? 0 : limit_; }
     pos64 outside() const;
     pos64 room_past() const;
+    pos64 drag_room() const;
     pos64 glide_end() const;
     void halt();
+    void drop_line() { line_ = let_ = false; }
+    pos64 place(fx finger) const { return start_pos_ - ((pos64)finger - start_finger_); }
+    void follow(fx finger);
+    void lift_off(int64_t now, int64_t v_finger);
     void let_go();
     void start_back(pos64 depth, int64_t at, int64_t in);
     bool step_back(int64_t now);
@@ -108,6 +140,9 @@ private:
     int64_t back_at_ = 0, sink_in_ = 0;
     pos64 start_pos_ = 0;
     fx start_finger_ = 0;
+    Follow finger_;
+    int64_t finger_v_ = 0;
+    bool line_ = false, let_ = false;
     bool fling_ = false, anim_ = false, from_move_ = false, wait_ = false;
     uint32_t anims_ = 0;
     int64_t v_ = 0, last_ = 0;

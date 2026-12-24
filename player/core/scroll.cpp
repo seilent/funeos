@@ -1,8 +1,8 @@
 #include "scroll.h"
 
 #include <algorithm>
-
-#include "../board/board.h"
+#include <iterator>
+#include <utility>
 
 namespace fd {
 
@@ -206,6 +206,40 @@ int64_t Velocity::per_s() const
     return ((int64_t)r.y - at_y) * 1000 / dt;
 }
 
+void Follow::push(S s)
+{
+    if (n_ == (int)std::size(s_)) {
+        std::copy(s_ + 1, s_ + n_, s_);
+        n_--;
+    }
+    s_[n_++] = s;
+}
+
+void Follow::add(int64_t ms, fx v)
+{
+    S& l = s_[n_ - 1];
+    if (ms <= l.ms) {
+        l.v = v;
+        return;
+    }
+    if (ms - l.ms > kPeriod)
+        push({ms - kPeriod, l.v});
+    push({ms, v});
+}
+
+fx Follow::at(int64_t now) const
+{
+    int64_t t = now - kPeriod;
+    for (int i = n_ - 1; i > 0; i--) {
+        const S &a = s_[i - 1], &b = s_[i];
+        if (t >= b.ms)
+            return b.v;
+        if (t > a.ms)
+            return a.v + (fx)(((int64_t)b.v - a.v) * (t - a.ms) / (b.ms - a.ms));
+    }
+    return s_[0].v;
+}
+
 int64_t fling_velocity(int64_t v)
 {
     if (abs64(v) < std_u(tok::flingMin))
@@ -237,7 +271,12 @@ pos64 Scroll::room_past() const
         return outside_ ? std::max(deep, abs64(outside())) : 0;
     if (back_)
         return std::max(!ends() ? 0 : kind_ == ScrollKind::List ? deep : cap, abs64(outside()));
-    return held_ && ends() ? std::max(cap, room_) : 0;
+    return held_ || line_ ? drag_room() : 0;
+}
+
+pos64 Scroll::drag_room() const
+{
+    return ends() ? std::max<pos64>(std_u(tok::motion_overscrollCap), room_) : reach_ ? 0 : room_;
 }
 
 void Scroll::start_back(pos64 depth, int64_t at, int64_t in)
@@ -251,12 +290,10 @@ void Scroll::start_back(pos64 depth, int64_t at, int64_t in)
 void Scroll::lift(int64_t now, pos64 by, int ms, Curve c)
 {
     pos64 at = pos_;
-    bool out = back_;
     dropping_ = false;
     reach_ = target() + by;
     set_limit(base_);
-    if (out)
-        pos_ = at;
+    pos_ = at;
     animate(now, reach_, ms, c);
 }
 
@@ -351,6 +388,8 @@ void Scroll::stop()
 {
     if (back_)
         pos_ = end();
+    else if (line_)
+        pos_ = pos_in();
     halt();
 }
 
@@ -363,6 +402,7 @@ void Scroll::halt()
     coast_ms_ = ease_ms_ = 0;
     tail_left_ = 0;
     pull_ = -1;
+    drop_line();
 }
 
 bool Scroll::grab(int64_t at)
@@ -373,9 +413,19 @@ bool Scroll::grab(int64_t at)
         held_ = true;
         return false;
     }
-    if (back_ && kind_ == ScrollKind::List)
+    if (back_ && kind_ == ScrollKind::List) {
+        if (let_)
+            let_go();
+        drop_line();
+        if (abs64(rem_) > std_u(tok::motion_overscrollCapList)) {
+            halt();
+            room_ = abs64(outside());
+            held_ = true;
+            return false;
+        }
         return abs64(rem_) > std_u(tok::motion_overscrollCap) ||
                (back_at_ != kNoTime && at * kOne < back_at_ + sink_in_);
+    }
     const int64_t* keep = tab(kind_).keep;
     int64_t v = abs64(v_), min = std_u(tok::flingMin);
     bool fast = fling_ && (at < last_ ? v >= decay(keep, min, last_ - at) : decay(keep, v, at - last_) >= min);
@@ -388,6 +438,7 @@ bool Scroll::grab(int64_t at)
 
 bool Scroll::land()
 {
+    drop_line();
     if (!anim_ && !back_)
         return false;
     pos64 was = pos_;
@@ -421,29 +472,44 @@ void Scroll::unpark(bool shown)
 
 pos64 Scroll::outside() const { return pos_ < 0 ? pos_ : pos_ > limit_ ? pos_ - limit_ : 0; }
 
-void Scroll::begin(fx finger)
+void Scroll::begin(fx finger, int64_t at)
 {
     bool lead = back_ && edge_ == ScrollEdge::Lead;
     if (!lead) {
         halt();
         settle();
     }
+    drop_line();
     fit_at_ = -1;
     start_pos_ = pos_;
     start_finger_ = finger;
+    finger_.start(at, finger);
     held_ = true;
     past_ = lead;
     pull_ = lead ? abs64(rem_) : -1;
     room_ = abs64(outside());
 }
 
-void Scroll::drag(fx finger, int64_t v_finger)
+void Scroll::drag(fx finger, int64_t at, int64_t v_finger)
 {
-    pos64 room = ends() ? std::max<pos64>(std_u(tok::motion_overscrollCap), room_) : 0;
-    pos64 want = start_pos_ - ((pos64)finger - start_finger_), p = std::clamp(want, lo_, hi_);
+    held_ = true;
+    finger_v_ = v_finger;
+    if constexpr (Follow::kPeriod > 0) {
+        finger_.add(at, finger);
+        line_ = true;
+    } else {
+        follow(finger);
+    }
+}
+
+pos64 Scroll::aim() const { return line_ ? std::clamp<pos64>(place(finger_.newest()), 0, limit_) : pos_in(); }
+
+void Scroll::follow(fx finger)
+{
+    pos64 room = drag_room();
+    pos64 want = place(finger), p = std::clamp(want, lo_, hi_);
     short_ = p != want;
     start_pos_ += p - want;
-    held_ = true;
     if (edge_ == ScrollEdge::Follow || !room) {
         pos_ = std::clamp<pos64>(p, -room, limit_ + room);
         room_ = abs64(outside());
@@ -461,7 +527,7 @@ void Scroll::drag(fx finger, int64_t v_finger)
         return;
     }
     past_ = true;
-    pos64 lead = lead_of(v_finger, tok::motion_overscrollLead, tok::motion_overscrollCap);
+    pos64 lead = lead_of(finger_v_, tok::motion_overscrollLead, tok::motion_overscrollCap);
     pos_ = p < 0 ? -lead : limit_ + lead;
     if (lead > 0)
         start_back(p < 0 ? -lead : lead, kNoTime, 0);
@@ -471,6 +537,7 @@ void Scroll::end_drag()
 {
     if (!held_)
         return;
+    drop_line();
     let_go();
     unlift();
     if (!back_ && outside()) {
@@ -488,6 +555,23 @@ void Scroll::let_go()
 }
 
 void Scroll::release(int64_t now, int64_t v_finger)
+{
+    if (line_) {
+        pos64 p = place(finger_.newest());
+        if (!reach_ && (kind_ == ScrollKind::Quickplay || p < 0 || p > limit_ ||
+                        abs64(fling_velocity(v_finger)) < stop_of(kind_))) {
+            held_ = false;
+            let_ = true;
+            finger_v_ = v_finger;
+            return;
+        }
+        follow(finger_.newest());
+        drop_line();
+    }
+    lift_off(now, v_finger);
+}
+
+void Scroll::lift_off(int64_t now, int64_t v_finger)
 {
     if (past_) {
         let_go();
@@ -646,6 +730,16 @@ bool Scroll::step_tail(int64_t now, int64_t span)
 
 bool Scroll::step(int64_t now)
 {
+    if (line_) {
+        follow(finger_.at(now));
+        if (now >= finger_.end()) {
+            line_ = false;
+            if (std::exchange(let_, false))
+                lift_off(finger_.end(), finger_v_);
+        }
+        if (!fling_ && !anim_ && !back_)
+            return true;
+    }
     if (anim_) {
         int64_t e = now - anim_start_;
         if (e >= anim_ms_) {

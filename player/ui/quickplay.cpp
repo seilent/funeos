@@ -995,7 +995,7 @@ void Quickplay::clamp_focus_to_view()
 {
     if (focus_ < 0 || focus_ >= count())
         return;
-    pos64 off = scroll_.pos_in(), top = tile_top(focus_);
+    pos64 off = scroll_.aim(), top = tile_top(focus_);
     if (top >= off && top + tile_side(focus_) <= off + tok::canvasH)
         return;
     int best = -1;
@@ -1023,7 +1023,7 @@ bool Quickplay::step(int64_t now)
         if (key_focus_)
             ensure_visible(now, ms(tok::motion_scroll));
     }
-    bool fl = scroll_.flinging();
+    bool fl = scroll_.flinging() || scroll_.following();
     bool moved = scroll_.step(now);
     if (fl)
         clamp_focus_to_view();
@@ -1092,7 +1092,7 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
             return Act::None;
         vel_.add(e.ms, e.y);
         if (drag_) {
-            scroll_.drag(e.y);
+            scroll_.drag(e.y, e.ms);
             clamp_focus_to_view();
             return Act::None;
         }
@@ -1108,7 +1108,7 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
             return Act::None;
         }
         drag_ = true;
-        scroll_.begin(e.y);
+        scroll_.begin(e.y, e.ms);
         return Act::None;
     }
     case Ev::TouchUp: {

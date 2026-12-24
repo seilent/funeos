@@ -453,7 +453,7 @@ void HubPage::focus_in_view(int64_t now)
     int k = page ? (sub_.head ? -1 : sub_.focus) : index_in(focus_);
     if (n == 0 || k < 0 || (!page && active_ != scroll_pivot_))
         return;
-    pos64 top = sc.pos_in();
+    pos64 top = sc.aim();
     int first = (int)((top + lay().pitch - 1) / lay().pitch), last = (int)((top + view) / lay().pitch) - 1;
     int to = std::clamp(k, std::min(first, n - 1), std::clamp(last, 0, n - 1));
     if (to == k)
@@ -978,7 +978,7 @@ int HubPage::event(const Event& e, int64_t now)
             return -1;
         vel_.add(e.ms, e.y);
         if (drag_) {
-            sc.drag(e.y);
+            sc.drag(e.y, e.ms);
             focus_in_view(now);
             content_dirty_ = true;
             return -1;
@@ -1004,7 +1004,7 @@ int HubPage::event(const Event& e, int64_t now)
                 head_down_ = false;
                 down_item_ = -1;
                 swipe_.reset();
-                sc.begin(e.y);
+                sc.begin(e.y, e.ms);
             }
         }
         return -1;
@@ -1457,8 +1457,11 @@ void HubPage::frame(int64_t now, Presenter& p)
     limits();
     if (scroll_pivot_ != active_)
         scroll_to_focus();
+    bool line = scroll_.following() || sub_scroll_.following();
     bool scrolled = scroll_.step(now);
     scrolled = sub_scroll_.step(now) || scrolled;
+    if (line)
+        focus_in_view(now);
     if (pmove_.live() && now >= pmove_.end_at()) {
         pmove_.stop();
         dirty_ = true;

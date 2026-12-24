@@ -1895,7 +1895,8 @@ void Style::scroll_to_front(bool keep)
     if (!keep)
         scroll_.stop();
     scroll_.set_limit(lim);
-    keep = keep && (scroll_.pos() == live || scroll_.flinging());
+    pos64 deep = std_u(tok::motion_overscrollCapList), off = scroll_.pos();
+    keep = keep && (off == live || scroll_.flinging()) && off >= -deep && off <= lim + deep;
     pos64 at = keep && scroll_.returning() ? scroll_.pos() : std::clamp<pos64>(sd.scroll, 0, lim);
     if (at != sd.scroll) {
         sd.scroll = at;
@@ -2202,9 +2203,9 @@ Act Style::event(const Event& e, int64_t now)
             scrub_move(e.y, now);
         } else if (st == Gesture::State::Vertical && scrolls(sides_[front_])) {
             if (!was)
-                scroll_.begin(e.y);
+                scroll_.begin(e.y, e.ms);
             tap_ok_ = false;
-            scroll_.drag(e.y);
+            scroll_.drag(e.y, e.ms);
             vel_.add(e.ms, e.y);
             seq_++;
         }

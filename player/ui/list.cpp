@@ -789,7 +789,7 @@ void ListView::focus_after_scroll(int64_t now)
     int n = m_ ? m_->count() : 0;
     if (n == 0)
         return;
-    pos64 off = scroll_.pos_in();
+    pos64 off = scroll_.aim();
     pos64 view = bottom_ - top_;
     pos64 top = row_top(row_);
     pos64 band = off - lift_at(off);
@@ -899,7 +899,7 @@ void ListView::move_touch(fx x, fx y, int64_t at, int64_t now)
         return;
     vel_.add(at, y);
     if (drag_) {
-        scroll_.drag(y);
+        scroll_.drag(y, at);
         focus_after_scroll(now);
         return;
     }
@@ -917,7 +917,7 @@ void ListView::move_touch(fx x, fx y, int64_t at, int64_t now)
     }
     drag_ = true;
     was_row_ = -1;
-    scroll_.begin(y);
+    scroll_.begin(y, at);
 }
 
 bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& tap_col)
@@ -972,10 +972,10 @@ void ListView::scroll_into(int row, int64_t now)
 
 bool ListView::step(int64_t now)
 {
-    bool fl = scroll_.flinging();
+    bool fl = scroll_.flinging(), line = scroll_.following();
     bool moved = scroll_.step(now);
     slid_ = slid_ && scroll_.animating();
-    if (fl)
+    if (fl || line)
         focus_after_scroll(now);
     if (fl && !scroll_.flinging()) {
         landed_ = first_at(scroll_.target());

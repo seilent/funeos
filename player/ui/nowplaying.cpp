@@ -3250,9 +3250,9 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
                 return Act::None;
             }
             plain_drag_ = true;
-            plain_scroll_.begin(e.y);
+            plain_scroll_.begin(e.y, e.ms);
         }
-        plain_scroll_.drag(e.y);
+        plain_scroll_.drag(e.y, e.ms);
         mark(kSiteLyricsDrag);
         return Act::None;
     }

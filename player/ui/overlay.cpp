@@ -989,11 +989,11 @@ bool Menu::drag(fx x, fx y, fx x0, fx y0, int64_t at, int64_t now)
             return false;
         touch_ = axis_of(dx, dy) == Axis::Horizontal ? Touch::Off : Touch::Drag;
         if (touch_ == Touch::Drag)
-            scroll_.begin(y);
+            scroll_.begin(y, at);
         return touch_ == Touch::Drag;
     }
     int was = view_px();
-    scroll_.drag(y);
+    scroll_.drag(y, at);
     return scrolled(was, now) || held_back();
 }
 
@@ -1002,11 +1002,14 @@ bool Menu::release(fx y, int64_t at, int64_t now, bool stop)
     Touch was = std::exchange(touch_, Touch::Up);
     bool caught = std::exchange(caught_, false);
     if (was == Touch::Drag) {
+        int px = view_px();
         vel_.add(at, y);
         if (stop)
             scroll_.stop();
         else
             scroll_.release(now, vel_);
+        if (laid_ && view_px() != px)
+            lay_rows();
     }
     return caught || was == Touch::Drag || was == Touch::Off;
 }
@@ -1046,7 +1049,7 @@ bool Menu::scrolled(int was, int64_t now)
 
 void Menu::follow_focus(int64_t now)
 {
-    int off = std::clamp(view_px(), 0, total_ - win_h_), lo = -1, hi = -1;
+    int off = std::clamp(px64(scroll_.aim()), 0, total_ - win_h_), lo = -1, hi = -1;
     for (int i = pin_; i < model_.count(); i++) {
         size_t k = (size_t)(i - pin_);
         if (y_[k] < off || y_[k + 1] > off + win_h_)
@@ -1350,7 +1353,7 @@ void JumpGrid::focus_after_scroll(int64_t now)
 {
     if (focus_ == kSearch && search_row())
         return;
-    pos64 off = scroll_.pos();
+    pos64 off = scroll_.aim();
     int fs = slot_of(focus_);
     if (in_band(fs, off))
         return;
@@ -1423,7 +1426,7 @@ bool JumpGrid::move_touch(fx x, fx y, int64_t at, int64_t now)
     if (drag_) {
         pos64 was = scroll_.pos();
         int f = focus_;
-        scroll_.drag(y);
+        scroll_.drag(y, at);
         focus_after_scroll(now);
         return scroll_.pos() != was || focus_ != f;
     }
@@ -1437,7 +1440,7 @@ bool JumpGrid::move_touch(fx x, fx y, int64_t at, int64_t now)
         return false;
     }
     drag_ = true;
-    scroll_.begin(y);
+    scroll_.begin(y, at);
     return false;
 }
 
@@ -1475,7 +1478,7 @@ bool JumpGrid::advance(int64_t now)
     Scope scope(Fit::Kept, "jump");
     if (!scroll_.moving())
         return false;
-    bool fl = scroll_.flinging();
+    bool fl = scroll_.flinging() || scroll_.following();
     pos64 was = scroll_.pos();
     int f = focus_;
     scroll_.step(now);

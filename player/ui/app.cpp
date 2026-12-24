@@ -50641,7 +50641,13 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             if (!split && pa < 256)
                 fill(kOverScrim, kScreen, under, 256 - pa);
         } else if (pa > 0 && !jump_moved_) {
-            quad(kOverPage, kOvPage, kScreen, Xform{}, pa);
+            auto held = [&](uint16_t id, const Rect& r) {
+                return r.empty() || backend_.gpu_on() || backend_.scratch().window(id);
+            };
+            int dim = held(kOvGridA, sa) && held(kOvGridB, sb) ? 256 - pa : 0;
+            quad(kOverPage, kOvPage, kScreen, Xform{}, dim > 0 ? 256 : pa);
+            if (dim > 0)
+                fill(kOverScrim, kScreen, under, dim);
         }
         if (!over_moving_) {
             grid();

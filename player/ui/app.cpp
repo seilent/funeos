@@ -4618,7 +4618,8 @@ void App::gpu_ahead(Presenter& p)
                 log_info("funeos: np rest paint %lld B, paint %.2f ms, copy %.2f ms, fading %d\n",
                          (long long)(backend_.painted() - painted), pn / 1e6, cn / 1e6, (int)np_.backdrop_fading(now_));
         }
-        if (np_.by_ops() && !np_pose_ && !off_ && var_at_ < 0 && keep_view_at_ < 0 && !np_stage_.snapped)
+        if (np_.by_ops() && !np_pose_ && !off_ && var_at_ < 0 && keep_view_at_ < 0 && !np_stage_.snapped &&
+            !np_.lyr_changing(now_))
             np_snap_step();
         np_page_step(p);
         return;
@@ -38931,6 +38932,9 @@ bool App::np_snap_step(bool leaving, bool bare)
     np_snap_ok_ = true;
     np_snap_directs_ = backend_.drawn_directs();
     np_snap_seq_ = backend_.snap_seq();
+    if (log_frames_on())
+        log_info("funeos: np snap seq %u, leaving %d bare %d, lyrics changing %d\n", np_snap_seq_, (int)leaving,
+                 (int)bare, (int)np_.lyr_changing(now_));
     np_snap_id_ = gpu_key((uint16_t)gl::Np, l);
     np_snap_ver_ = l.ver;
     np_rows_owed_.clear();
@@ -39557,7 +39561,8 @@ bool App::np_rest_lag() const
     if (phase_ == Phase::Np)
         return nav_held_ || np_ops_owed() || (np_lyric_view() && np_keys_owed()) || bd_stage_owed() ||
                (!off_ &&
-                ((np_.by_ops() && !np_pose_ && !np_snap_current(np_stage_.snapped)) || !np_band_owed_.empty()));
+                ((np_.by_ops() && !np_pose_ && !np_.lyr_changing(now_) && !np_snap_current(np_stage_.snapped)) ||
+                 !np_band_owed_.empty()));
     if (off_ || !np_home_ready())
         return false;
     const GpuLayer& w = gpu_mv_[0];

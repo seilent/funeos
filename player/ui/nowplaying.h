@@ -714,6 +714,7 @@ public:
         return (slide_at_ >= 0 && now - slide_at_ < slide_d_) ||
                (plain_shown() && (plain_scroll_.moving() || (plain_drag_ && touch_down_))) || edge_owed(now);
     }
+    bool lyr_changing(int64_t now) const { return lyr_moving(now) || plain_fade_.fading(now); }
     bool dim_moving(int64_t now) const
     {
         int64_t t = dim_back_ < 0 ? now : 2 * dim_back_ - now;

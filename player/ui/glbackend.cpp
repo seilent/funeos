@@ -2106,13 +2106,15 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
     GpuKind kind = gpu_key_def(key).kind;
     GpuDefer defer = in_run_ && key >= kGpuIdKey0 && kind == GpuKind::Master ? GpuDefer::Run : GpuDefer::None;
     uint32_t wl = 0, wv = 0;
-    if (whole && key >= kGpuIdKey0 && (kind == GpuKind::Band || kind == GpuKind::Painted) &&
-        !gpu_key_def(key).piece && table_.writes(key, wl, wv) && (keep(key) || held(key, wl, wv))) {
-        auto op = std::find_if(id_ops_.begin(), id_ops_.end(),
-                               [&](const std::pair<uint16_t, uint32_t>& o) { return o.first == key; });
-        if (!in_run_ || op == id_ops_.end() || op->second != wv)
-            defer = GpuDefer::Named;
-    }
+    bool id = whole && key >= kGpuIdKey0 && table_.writes(key, wl, wv);
+    auto op = std::find_if(id_ops_.begin(), id_ops_.end(),
+                           [&](const std::pair<uint16_t, uint32_t>& o) { return o.first == key; });
+    bool named = id && in_run_ && op != id_ops_.end() && op->second == wv;
+    if (named && kind == GpuKind::Master)
+        defer = GpuDefer::None;
+    if (id && !named && (kind == GpuKind::Band || kind == GpuKind::Painted) && !gpu_key_def(key).piece &&
+        (keep(key) || held(key, wl, wv)))
+        defer = GpuDefer::Named;
     table_.wrote(key, dirty, whole, bytes, paid, defer, gx, gnd, owe, put);
     ink_owe(key, dirty);
 }

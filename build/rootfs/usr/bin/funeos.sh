@@ -116,6 +116,10 @@ holdsaid=
 holdbad=
 hung=0
 tainted_seen=0
+kt=0 ktl=0 kto= ktu= ktm= ktp= ktd=0 ktn=-10
+kts=$r/usr/lib/funeos/ktext.sum
+ktc=$r/sys/class/power_supply/usb/online
+[ $fam = x1600 ] && [ -x "$r/usr/bin/funeos-ktext" ] && [ -f "$kts" ] && kt=1
 bleft=
 rfix= rfixd= rfixv=
 clist=
@@ -876,6 +880,50 @@ dreboot() {
     return 0
 }
 
+ktext() {
+    [ $fam = x1600 ] || return 0
+    [ $kt = 1 ] || return 0
+    if [ "$1" = fault ]; then
+        "$r/usr/bin/funeos-ktext" "$kts" "$d/ktext.rec" "$t/funeos.ktext" fault < /dev/null >> "$log" 2>&1
+        return 0
+    fi
+    ( setsid -- "$r/usr/bin/funeos-ktext" "$kts" "$d/ktext.rec" "$t/funeos.ktext" "$1" < /dev/null >> "$log" 2>&1 3>&- & )
+}
+
+ktext_mark() {
+    local o= u= e= m=0 w=0 now x
+    [ $kt = 1 ] || return 0
+    read -r o 2> /dev/null < "$ktc"
+    read -r u 2> /dev/null < "$t/funeos.usb"
+    if [ $ktl = 0 ] && [ -e "$t/funeos.late" ]; then
+        ktl=1
+        e=late
+    fi
+    [ -z "$kto" ] || [ "$o" = "$kto" ] || { [ "$o" = 1 ] && e=${e:+$e,}cable-in || e=${e:+$e,}cable-out; }
+    [ "$ktu" != storage ] || [ "$u" = storage ] || { e=${e:+$e,}storage-end w=10; }
+    sd_on && m=1
+    [ "$ktm" != 0 ] || [ $m = 0 ] || { e=${e:+$e,}mount w=10; }
+    kto=$o
+    ktu=$u
+    ktm=$m
+    [ -n "$e$ktp" ] || return 0
+    now=
+    read -r now x 2> /dev/null < "$r/proc/uptime"
+    now=${now%%.*}
+    case $now in '' | *[!0-9]*) return 0 ;; esac
+    if [ -n "$e" ]; then
+        ktp=${ktp:+$ktp,}$e
+        w=$((now + w))
+        [ $w -ge $((ktn + 10)) ] || w=$((ktn + 10))
+        [ $ktd -ge $w ] || ktd=$w
+    fi
+    [ $now -ge $ktd ] || return 0
+    e=$ktp
+    ktp=
+    ktn=$now
+    ktext "$e"
+}
+
 taint_check() {
     local tv
     [ $fam = x1600 ] || return 0
@@ -889,6 +937,7 @@ taint_check() {
 }
 
 taint_save() {
+    ktext fault
     [ -e "$d/hang.log" ] && mv -f "$d/hang.log" "$d/hang.log.1"
     "$r/bin/dmesg" < /dev/null 2> /dev/null | hput
     crash_seen
@@ -915,6 +964,9 @@ taint_reboot() {
     fi
     if ! reboot_hold_ok "$d/taintreboot"; then
         say "kernel tainted $tv, reboot held off (last $hold_last, now ${hold_now:-?})"
+        h=$hung
+        bounded_for 30 ktext fault
+        hung=$h
         return 1
     fi
     x=
@@ -1246,6 +1298,7 @@ marks() {
     [ $rmode = 0 ] || return 0
     late "$1"
     [ $fam = x1600 ] && cardfw_mark
+    ktext_mark
     if [ $seen_h = 0 ] && [ -e "$t/funeos.healthy" ]; then
         seen_h=1
         put_n 0
@@ -4558,6 +4611,7 @@ launch() {
     crash_take left
     [ $first = 0 ] || log_turn
     taint_notice
+    [ $first = 0 ] || ktext start
     [ $first = 0 ] || pmu_boot
     p=
     read -r p 2> /dev/null < "$d/fatcheck.build"

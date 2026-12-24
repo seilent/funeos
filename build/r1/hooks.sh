@@ -110,6 +110,10 @@ hook_kernel() {
             want=$(awk '$1 == "xImage" {print $3}' "$kernel/report.txt")
             have=$(md5sum < "$kernel/xImage" | cut -c1-32)
             [[ $have == "$want" ]] || die "kernel $kernel xImage md5 $have, report.txt has $want"
+            [[ -f $kernel/ktext.sum ]] || die "no $kernel/ktext.sum, run kernel/build.sh all"
+            want=$(awk '$1 == "ktext" {print $2}' "$kernel/report.txt")
+            have=$(md5sum < "$kernel/ktext.sum" | cut -c1-32)
+            [[ -n $want && $have == "$want" ]] || die "kernel $kernel ktext.sum md5 $have, report.txt has '$want'"
             want=$(awk '$1 == "stock" && $2 == "xImage" {print $3}' "$kernel/r1/report.txt")
             have=$(md5sum < "$u/xImage" | cut -c1-32)
             [[ $have == "$want" ]] || die "kernel $kernel was checked against the stock R1 xImage $want, the unpack has $have"
@@ -145,6 +149,7 @@ hook_kernel() {
                 [[ -f $from ]] || die "$table $file: no $from"
                 install -D -m "$( [[ -x $from ]] && echo 775 || echo 664)" "$from" "$g/$file"
             done < <(ksets_rows "$table" "$ksets")
+            install -D -m 644 "$kernel/ktext.sum" "$g/usr/lib/funeos/ktext.sum"
             from=$(hook_panel path)
             read -r file h <<< "$(hook_panel want)"
             install -D -m 664 "$from" "$g/$file"

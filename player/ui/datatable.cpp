@@ -235,6 +235,7 @@ const std::vector<DataPath>& data_paths()
         {"format.pend", T},
         {"format.start", T},
         {"hang.log*", T},
+        {"ktext.rec*", T},
         {"crash.log*", T},
         {"crash.rec", T},
         {"funeos.log.kept*", T},

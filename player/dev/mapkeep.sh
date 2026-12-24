@@ -64,7 +64,7 @@ prune() {
         esac
     done
     find "$store" -mindepth 1 -maxdepth 1 -name '.tmp.*' -mmin +1440 -exec rm -rf {} + 2> /dev/null
-    while [ "$(du -sk "$store" | cut -f1)" -gt "$cap_kb" ]; do
+    while [ "$(du -sk --exclude="kernel-*" "$store" | cut -f1)" -gt "$cap_kb" ]; do
         v=
         for x in "$store"/*/; do
             x=${x%/}
@@ -121,15 +121,40 @@ promote() {
     say "$2 image in $store"
 }
 
+kernel() {
+    [ -f "$1" ] || nostore "no kernel $1"
+    mkdir -p "$store" || nostore "store $store not made"
+    id=$(python3 -I "$repo/kernel/ktext.py" id "$1") || nostore "no build id in $1"
+    case $id in
+        '' | *[!0-9a-f]*) nostore "build id [$id] of $1" ;;
+    esac
+    k=$store/kernel-$id
+    [ ! -d "$k" ] || xz -t "$k/vmlinux.xz" 2> /dev/null || rm -rf "${k:?}"
+    if [ ! -d "$k" ]; then
+        t=$store/.tmp.kernel-$id.$$
+        rm -rf "${t:?}"
+        if mkdir "$t" && xz -T1 -c "$1" > "$t/vmlinux.xz" && echo "version ${2:-unknown}" > "$t/build"; then
+            mv -T "$t" "$k" 2> /dev/null || rm -rf "${t:?}"
+        else
+            rm -rf "${t:?}"
+            nostore "kernel $id not written to $store"
+        fi
+    fi
+    [ -f "$k/vmlinux.xz" ] || nostore "kernel $id not in $store"
+    grep -q -x -F "version ${2:-unknown}" "$k/build" || echo "version ${2:-unknown}" >> "$k/build"
+    say "kernel $id in $store"
+}
+
 case ${1:-} in
     --class) keep "${2:-}" "${3:-}" ;;
     --promote) promote "${2:-}" "${3:-}" ;;
+    --kernel) kernel "${2:-}" "${3:-}" ;;
     --store)
         mkdir -p "$store" || nostore "store $store not made"
         p=$store/.tmp.probe.$$
         { mkdir "$p" && rmdir "$p"; } 2> /dev/null || nostore "store $store is not writable"
         echo "$store"
         ;;
-    *) quit "usage: mapkeep.sh --class rest|push|image <out dir> | --promote image <md5> | --store" ;;
+    *) quit "usage: mapkeep.sh --class rest|push|image <out dir> | --promote image <md5> | --kernel <vmlinux> [version] | --store" ;;
 esac
 exit 0

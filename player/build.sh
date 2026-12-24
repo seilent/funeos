@@ -1287,6 +1287,7 @@ compile() {
         "$ob"/lib_util.cpp.o
     pool binary "$dir/funeos-syncfs" "$cxx" "$@" "$ob/tools_syncfs.cpp.o"
     pool binary "$dir/funeos-socid" "$cxx" "$@" "$ob/tools_socid.cpp.o"
+    pool binary "$dir/funeos-ktext" "$cxx" "$@" "$ob/tools_ktext.cpp.o"
     pool binary "$dir/funeos-flock" "$cxx" "$@" "$ob/tools_flock.cpp.o"
     [[ ${pred[m500]} == 1 ]] && pool binary "$dir/funeos-m500slot" "$cxx" "$@" "$ob/tools_m500slot.cpp.o" "$ob/lib_util.cpp.o"
     [[ ${pred[m500]} == 1 ]] && pool binary "$dir/funeos-m500bt" "$cxx" "$@" "$ob/tools_m500bt.cpp.o" "$ob/lib_util.cpp.o"
@@ -1859,7 +1860,7 @@ build_dev() {
         "$bin/$tc_host-strip" "$d/funeos" "$d/funeos-gen" \
             "$d/funeos-btcheck" "$d/funeos-bipcheck" "$d/funeos-fbprobe" "$d/funeos-fbband" \
             "$d/funeos-fbmsg" "$d/funeos-fblogo" "$d/funeos-fatck" "$d/funeos-fatls" "$d/funeos-gfxbench" \
-            "$d/funeos-fwsig" "$d/funeos-socid" "$d/funeos-flock" "$d/funeos-syncfs" \
+            "$d/funeos-fwsig" "$d/funeos-socid" "$d/funeos-ktext" "$d/funeos-flock" "$d/funeos-syncfs" \
             "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
             "$d/funeos-generic"
         [[ ${pred[pkg]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-plslot"

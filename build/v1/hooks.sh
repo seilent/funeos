@@ -13,6 +13,10 @@ hook_kernel() {
             want=$(awk '$1 == "xImage" {print $3}' "$kernel/report.txt")
             have=$(md5sum < "$kernel/xImage" | cut -c1-32)
             [[ $have == "$want" ]] || die "kernel $kernel xImage md5 $have, report.txt has $want"
+            [[ -f $kernel/ktext.sum ]] || die "no $kernel/ktext.sum, run kernel/build.sh all"
+            want=$(awk '$1 == "ktext" {print $2}' "$kernel/report.txt")
+            have=$(md5sum < "$kernel/ktext.sum" | cut -c1-32)
+            [[ -n $want && $have == "$want" ]] || die "kernel $kernel ktext.sum md5 $have, report.txt has '$want'"
             if [[ -f $u/xImage ]]; then
                 want=$(awk '$1 == "stock" && $2 == "xImage" {print $3}' "$kernel/report.txt")
                 have=$(md5sum < "$u/xImage" | cut -c1-32)
@@ -57,6 +61,7 @@ hook_kernel() {
                 [[ -f $from ]] || die "modules.tsv $file: no $from"
                 install -D -m "$( [[ -x $from ]] && echo 775 || echo 664)" "$from" "$g/$file"
             done < <(hook_kernel rows)
+            install -D -m 644 "$kernel/ktext.sum" "$g/usr/lib/funeos/ktext.sum"
             mkdir -p "$g/etc"
             {
                 awk '$1 == "tree" || $1 == "uname"' "$kernel/report.txt"

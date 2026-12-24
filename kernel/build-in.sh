@@ -115,6 +115,7 @@ for opt in PREEMPT MODULE_UNLOAD CPU_MIPS32_R2 32BIT; do
     grep -q "^CONFIG_$opt=y" .config || { echo "kernel: CONFIG_$opt must be y" >&2; exit 1; }
 done
 ! grep -q '^CONFIG_MODVERSIONS=y' .config || { echo "kernel: MODVERSIONS refuses the vendor modules" >&2; exit 1; }
+! grep -qE '^CONFIG_(JUMP_LABEL|FTRACE|DYNAMIC_FTRACE|KPROBES|UPROBES|KGDB)=y' .config || { echo "kernel: JUMP_LABEL, FTRACE, KPROBES, UPROBES and KGDB rewrite code that funeos-ktext checks" >&2; exit 1; }
 ! grep -qE '^CONFIG_CMDLINE_(BOOL|OVERRIDE)=y' .config || { echo "kernel: CMDLINE_BOOL and CMDLINE_OVERRIDE must be off" >&2; exit 1; }
 grep -q '^CONFIG_MIPS_CMDLINE_FROM_BOOTLOADER=y' .config || { echo "kernel: MIPS_CMDLINE_FROM_BOOTLOADER must be y" >&2; exit 1; }
 diff <(grep -E "$guard" "$o/config-parity.new") <(grep -E "$guard" .config) ||
@@ -267,6 +268,7 @@ fi
 
 cp arch/mips/boot/zcompressed/xImage "$o/xImage.new"
 cp System.map "$o/System.map"
+python3 "$k/ktext.py" make vmlinux "$o/ktext.sum"
 cp .config "$o/config"
 mv "$o/config-parity.new" "$o/config-parity"
 rm -rf "$o/modules" "$o/test"
@@ -405,6 +407,7 @@ mv "$o/xImage.new" "$o/xImage"
     echo "build $fresh"
     echo "uname $(sed -n 's/.*UTS_RELEASE "\(.*\)"/\1/p' include/generated/utsrelease.h) $(sed -n 's/.*UTS_VERSION "\(.*\)"/\1/p' include/generated/compile.h)"
     echo "xImage $(stat -c %s "$o/xImage") $(md5sum < "$o/xImage" | cut -c1-32)"
+    echo "ktext $(md5sum < "$o/ktext.sum" | cut -c1-32)"
     echo "stock xImage $(cat "$o/stock/xImage.md5")"
     echo "$(tail -n 1 "$o/period_test.txt" | sed 's/^period_test: /period_test /')"
     echo "$(tail -n 1 "$o/rates_test.txt" | sed 's/^rates_test: /rates_test /')"

@@ -139,6 +139,7 @@ for i in "${!boards[@]}"; do
     esac
 done
 ((player || !kern)) || step kernel/build.sh all
+((player || !kern)) || step player/dev/mapkeep.sh --kernel "$FUNEOS_KERNEL_OUT/tree/vmlinux" "$version"
 for b in "${boards[@]}"; do
     board_facts "$b"
     step env BOARD="$b" player/build.sh "$board_arch"

@@ -43,6 +43,7 @@ constexpr int kTailPx = board::kFlingTailPx;
 constexpr int kTailSteps = 3;
 constexpr int kTailHz = 60;
 constexpr fx kTailFrom = fx_int(162);
+constexpr int kLiftMs = 13;
 constexpr int64_t kNoTime = INT64_MIN;
 thread_local int64_t tl_glide_at = kNoTime;
 
@@ -401,6 +402,7 @@ void Scroll::halt()
     v_ = 0;
     coast_ms_ = ease_ms_ = 0;
     tail_left_ = 0;
+    owed_ = 0;
     pull_ = -1;
     drop_line();
 }
@@ -554,24 +556,36 @@ void Scroll::let_go()
     pull_ = -1;
 }
 
-void Scroll::release(int64_t now, int64_t v_finger)
+void Scroll::release(int64_t now, int64_t v_finger) { release(now, v_finger, now); }
+
+void Scroll::release(int64_t now, int64_t v_finger, int64_t clock)
 {
+    pos64 owed = 0;
     if (line_) {
-        pos64 p = place(finger_.newest());
-        if (!reach_ && (kind_ == ScrollKind::Quickplay || p < 0 || p > limit_ ||
-                        abs64(fling_velocity(v_finger)) < stop_of(kind_))) {
+        fx to = finger_.newest();
+        pos64 p = place(to);
+        int64_t v = fling_velocity(v_finger);
+        if (!reach_ && (kind_ == ScrollKind::Quickplay || p < 0 || p > limit_ || abs64(v) < stop_of(kind_) ||
+                        tails(kind_, v))) {
             held_ = false;
             let_ = true;
             finger_v_ = v_finger;
             return;
         }
-        follow(finger_.newest());
+        fx at = finger_.at(clock + kLiftMs);
+        pos64 near = place(at);
+        if (!reach_ && near >= 0 && near <= limit_ && (p < near) == (v < 0)) {
+            follow(at);
+            owed = place(to) - pos_;
+        } else {
+            follow(to);
+        }
         drop_line();
     }
-    lift_off(now, v_finger);
+    lift_off(now, v_finger, owed);
 }
 
-void Scroll::lift_off(int64_t now, int64_t v_finger)
+void Scroll::lift_off(int64_t now, int64_t v_finger, pos64 owed)
 {
     if (past_) {
         let_go();
@@ -596,6 +610,8 @@ void Scroll::lift_off(int64_t now, int64_t v_finger)
     v_ = v;
     last_ = now;
     fling_ = true;
+    owed_ = owed;
+    owed_wait_ = true;
     tl_glide_at = now;
     if (kind_ == ScrollKind::List) {
         int n = 0;
@@ -618,7 +634,7 @@ pos64 Scroll::glide_end() const
     const Tables& t = tab(kind_);
     int64_t v = v_, stop = stop_of(kind_);
     int coast = coast_ms_, ease = ease_ms_;
-    pos64 p = pos_, d;
+    pos64 p = pos_ + owed_, d;
     while (abs64(v) >= stop) {
         if (tails(kind_, v))
             return p + (v < 0 ? -tail_steps_ : tail_steps_) * tail_step();
@@ -631,8 +647,9 @@ pos64 Scroll::glide_end() const
 void Scroll::release(int64_t now, const Velocity& v)
 {
     int64_t at = v.moved_at();
-    release(now, v.per_s());
-    if (!fling_ || v.stilled() || at > now || v.last_at() - at > kWindow)
+    bool moved = !v.stilled() && at <= now && v.last_at() - at <= kWindow;
+    release(now, v.per_s(), moved ? at : now);
+    if (!fling_ || !moved)
         return;
     last_ = at;
     from_move_ = true;
@@ -698,21 +715,26 @@ bool Scroll::step_back(int64_t now)
     return true;
 }
 
-bool Scroll::step_tail(int64_t now, int64_t span)
+bool Scroll::step_tail(int64_t now, int64_t span, bool pay)
 {
     pos64 one = v_ < 0 ? -tail_step() : tail_step();
-    if (!tail_left_) {
+    bool first = !tail_left_;
+    if (first) {
         tail_left_ = tail_steps_;
         tail_mark_ = (now - span) * kTailHz;
         v_ = one * kTailHz;
     }
     tl_glide_at = now;
     int n = (int)std::min<int64_t>((now * kTailHz - tail_mark_ + 500) / 1000, tail_left_);
+    if (first)
+        tail_mark_ = now * kTailHz;
     if (n <= 0)
         return true;
-    tail_mark_ += (int64_t)n * 1000;
+    if (!first)
+        tail_mark_ += (int64_t)n * 1000;
     int64_t was = v_;
-    pos64 want = pos_ + n * one, p = std::clamp(want, lo_, hi_);
+    pos64 want = pos_ + n * one + (pay || n == tail_left_ ? std::exchange(owed_, 0) : 0);
+    pos64 p = std::clamp(want, lo_, hi_);
     short_ = p != want;
     glide_to_ += p - want;
     if ((p < 0 || p > limit_) && ends()) {
@@ -772,14 +794,16 @@ bool Scroll::step(int64_t now)
     int64_t span = std::clamp<int64_t>(now - last_, 0, from_move_ ? kWindow + kMaxStep : kMaxStep);
     last_ = std::max(last_, now);
     from_move_ = short_ = false;
+    bool pay = span > 0 && !std::exchange(owed_wait_, false);
     while (span > 0) {
         if (tails(kind_, v_))
-            return step_tail(now, span);
+            return step_tail(now, span, pay);
         int64_t was = v_;
         pos64 d;
         int dt = glide(t, v_, coast_ms_, ease_ms_, span, d);
         span -= dt;
-        pos64 want = pos_ + d, p = std::clamp(want, lo_, hi_);
+        pos64 want = pos_ + d + (pay || abs64(v_) < stop_of(kind_) ? std::exchange(owed_, 0) : 0);
+        pos64 p = std::clamp(want, lo_, hi_);
         short_ = short_ || p != want;
         glide_to_ += p - want;
         if ((p < 0 || p > limit_) && ends()) {

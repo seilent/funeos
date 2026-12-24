@@ -123,11 +123,12 @@ private:
     void drop_line() { line_ = let_ = false; }
     pos64 place(fx finger) const { return start_pos_ - ((pos64)finger - start_finger_); }
     void follow(fx finger);
-    void lift_off(int64_t now, int64_t v_finger);
+    void release(int64_t now, int64_t v_finger, int64_t clock);
+    void lift_off(int64_t now, int64_t v_finger, pos64 owed = 0);
     void let_go();
     void start_back(pos64 depth, int64_t at, int64_t in);
     bool step_back(int64_t now);
-    bool step_tail(int64_t now, int64_t span);
+    bool step_tail(int64_t now, int64_t span, bool pay);
     bool cross(int64_t now, int64_t v, pos64 p, int64_t since);
 
     ScrollKind kind_;
@@ -143,9 +144,10 @@ private:
     Follow finger_;
     int64_t finger_v_ = 0;
     bool line_ = false, let_ = false;
-    bool fling_ = false, anim_ = false, from_move_ = false, wait_ = false;
+    bool fling_ = false, anim_ = false, from_move_ = false, wait_ = false, owed_wait_ = false;
     uint32_t anims_ = 0;
     int64_t v_ = 0, last_ = 0;
+    pos64 owed_ = 0;
     int coast_ms_ = 0, ease_ms_ = 0;
     int tail_steps_ = 0, tail_left_ = 0;
     int64_t tail_mark_ = 0;

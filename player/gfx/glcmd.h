@@ -14,7 +14,6 @@ enum class GlOp : uint32_t {
     StripMix = 5,
     ScrimOver = 6,
     Mix = 7,
-    Box = 8,
     Own = 9
 };
 

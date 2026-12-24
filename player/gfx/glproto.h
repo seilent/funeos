@@ -11,7 +11,7 @@
 namespace fd::glproto {
 
 constexpr uint32_t kProtoCells = 20;
-constexpr uint32_t kProto = kProtoCells;
+constexpr uint32_t kProto = 21;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -197,7 +197,7 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of, const GlCell* cells 
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
         if ((uint32_t)d.op < (uint32_t)GlOp::Fill ||
-            ((uint32_t)d.op > (uint32_t)GlOp::ScrimOver && d.op != GlOp::Mix && d.op != GlOp::Box &&
+            ((uint32_t)d.op > (uint32_t)GlOp::ScrimOver && d.op != GlOp::Mix &&
              (d.op != GlOp::Own || board::kGlOwnAhead == 0)) ||
             d.alpha > kGlAlphaOne || (d.filter != GlFilter::Nearest && d.filter != GlFilter::Linear) ||
             (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::Reground ||
@@ -210,9 +210,6 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of, const GlCell* cells 
             return false;
         if ((d.fmt == GlFmt::Ground || d.fmt == GlFmt::Reground) &&
             (d.op != GlOp::Quad || d.filter != GlFilter::Nearest || d.blend != GlBlend::Copy || d.alpha != kGlAlphaOne))
-            return false;
-        if (d.op == GlOp::Box && (t.role != Role::Group || d.fmt != GlFmt::Premul || d.filter != GlFilter::Nearest ||
-                                  d.blend != GlBlend::Copy || d.alpha != kGlAlphaOne))
             return false;
         if (d.op == GlOp::Own && (d.dirty || d.clip.x0 || d.clip.y0 || d.clip.x1 || d.clip.y1))
             return false;
@@ -302,7 +299,7 @@ template <class Out> bool rebinds(const GlFrameCmd& c, Out out)
     return any;
 }
 
-static_assert(kProto == 20 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
+static_assert(kProto == 21 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
                   sizeof(GlDraw) == 216 && offsetof(Hello, proto) == 4 && sizeof(Hello) == 84 &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
                   sizeof(Quit) == 4 && kFrameHead == 40 &&

@@ -30562,7 +30562,7 @@ void App::tick_at(int64_t now)
     apps_tick(now);
     svc_tick(now);
     if (pending_ && library_due(now)) {
-        if (run_waits())
+        if (run_waits() || card_left())
             close_card_overlays(now);
         apply_library(now);
     }
@@ -51154,7 +51154,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
 
 bool App::library_due(int64_t now) const
 {
-    bool waits = run_waits();
+    bool waits = run_waits() || card_left();
     if (over_ != Over::None && !waits)
         return false;
     if (off_ || storage_ || style_on() || (waits && over_ != Over::None))

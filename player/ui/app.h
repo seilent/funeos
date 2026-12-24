@@ -2832,6 +2832,10 @@ private:
     {
         return sys_ && sys_->card_run() && sys_->card_run_record().trigger != RunTrigger::KnownGood;
     }
+    bool card_left() const
+    {
+        return *board::kUserArea && pending_ && pending_card_.gen && pending_card_.dir.empty() && !card_dir_.empty();
+    }
     bool library_due(int64_t now) const;
     const char* card_term() const;
     const char* library_term() const;

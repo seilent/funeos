@@ -61,6 +61,12 @@ private:
     std::function<bool()> stop_;
 };
 
+struct CutTail : Decoder {
+    bool open(Source*, std::string&) override { return true; }
+    int64_t read(void*, uint32_t) override { return 0; }
+    bool seek(uint64_t) override { return false; }
+};
+
 struct LockPass {
     bool lock = true;
     size_t bytes = 0;
@@ -2866,8 +2872,10 @@ void Engine::decode_loop()
                 shut = !area_.empty();
                 bool over = shut && lane && !dec && cur >= queue.size() && (plays || (!h && (end_gen || end_pending)));
                 if (lane && dec && cur < queue.size() && in_area(queue[cur].path)) {
-                    if (tail && !in_area(tail_ra->current_path()))
-                        drop_tail();
+                    if (tail && !in_area(tail_ra->current_path())) {
+                        tail = std::make_unique<CutTail>();
+                        tail_ra->close_all();
+                    }
                     keep_dec.reset();
                     keep_src = nullptr;
                     if (tail)

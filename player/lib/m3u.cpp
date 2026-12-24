@@ -25,28 +25,32 @@ std::string uri_path(const std::string& s)
     return pct_decode(rest);
 }
 
-constexpr size_t kGapOps = 256, kGapMoves = 2048;
+constexpr size_t kGapMoves = 2048;
 
 }
 
 M3uRoute::M3uRoute(const std::vector<M3uMove>& moved, bool fold) : fold_(fold)
 {
-    for (const M3uMove& m : moved) {
-        if (m.from.empty()) {
-            written_[m3u_fold(m.to)] = to_.size();
-            continue;
-        }
-        if (m.from != m.to)
-            from_[fold ? m3u_fold(m.from) : m.from].push_back((uint32_t)to_.size());
-        to_.push_back(m.to);
-        auto w = written_.find(m3u_fold(m.from));
-        size_t at = w == written_.end() ? 0 : w->second;
-        if (w != written_.end())
-            written_.erase(w);
-        written_.erase(m3u_fold(m.to));
-        if (at)
-            written_[m3u_fold(m.to)] = at;
+    for (const M3uMove& m : moved)
+        add(m);
+}
+
+void M3uRoute::add(const M3uMove& m)
+{
+    if (m.from.empty()) {
+        written_[m3u_fold(m.to)] = to_.size();
+        return;
     }
+    if (m.from != m.to)
+        from_[fold_ ? m3u_fold(m.from) : m.from].push_back((uint32_t)to_.size());
+    to_.push_back(m.to);
+    auto w = written_.find(m3u_fold(m.from));
+    size_t at = w == written_.end() ? 0 : w->second;
+    if (w != written_.end())
+        written_.erase(w);
+    written_.erase(m3u_fold(m.to));
+    if (at)
+        written_[m3u_fold(m.to)] = at;
 }
 
 bool M3uRoute::go(std::string& rel, bool inside, size_t at) const
@@ -85,12 +89,19 @@ size_t M3uRoute::after(const std::string& list) const
 void M3uMoves::add(const std::string& root, const std::vector<M3uMove>& moved, bool fold)
 {
     root_ = root;
-    ops_.emplace_back(moved, fold);
-    moves_ += ops_.back().size();
-    size_t drop = 0;
-    while (ops_.size() - drop > 1 && (ops_.size() - drop > kGapOps || moves_ > kGapMoves))
-        moves_ -= ops_[drop++].size();
-    ops_.erase(ops_.begin(), ops_.begin() + (long)drop);
+    if (moves_.empty())
+        route_ = M3uRoute({}, fold);
+    size_t was = moves_.size();
+    for (const M3uMove& m : moved)
+        if (!m.from.empty()) {
+            moves_.push_back(m);
+            route_.add(m);
+        }
+    size_t keep = std::max(kGapMoves / 2, moves_.size() - was);
+    if (moves_.size() <= std::max(kGapMoves, keep))
+        return;
+    moves_.erase(moves_.begin(), moves_.end() - (long)keep);
+    route_ = M3uRoute(moves_, fold);
 }
 
 void M3uMoves::wait(const std::string& root, uint32_t moves)
@@ -102,14 +113,13 @@ void M3uMoves::wait(const std::string& root, uint32_t moves)
 
 void M3uMoves::clear()
 {
-    ops_.clear();
-    moves_ = 0;
+    moves_.clear();
+    route_ = M3uRoute({}, true);
 }
 
 std::string M3uMoves::now(std::string rel) const
 {
-    for (const M3uRoute& o : ops_)
-        o.go(rel);
+    route_.go(rel);
     return rel;
 }
 

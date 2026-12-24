@@ -75,7 +75,8 @@ public:
     long move_row(size_t row, uint32_t track, int d);
     long move_to(size_t row, uint32_t track, size_t to);
     void set_gap(const M3uMoves* m) { gap_ = m; }
-    std::string place(const PathRec& rec) const;
+    std::string place(const PathRec& rec);
+    size_t row_bytes(const PathRec& rec) const;
     uint32_t since(const PathRec& rec) const;
     void take(M3u next);
     bool claim(const std::string& rel, int cue, uint32_t track);

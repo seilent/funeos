@@ -588,7 +588,13 @@ uint32_t ListDoc::since(const PathRec& rec) const
     return gap_ && gap_->waiting() && there(rec) ? gap_->waiting() : 0;
 }
 
-std::string ListDoc::place(const PathRec& rec) const
+size_t ListDoc::row_bytes(const PathRec& rec) const
+{
+    size_t n = m3u_relative(rec.path, dir).size();
+    return gap_ ? std::max(n, m3u_relative(gap_->now(rec.path), dir).size()) : n;
+}
+
+std::string ListDoc::place(const PathRec& rec)
 {
     std::string to = gap_ ? gap_->now(rec.path) : rec.path;
     if (fold_lower(to) == fold_lower(rec.path))
@@ -596,7 +602,10 @@ std::string ListDoc::place(const PathRec& rec) const
     if (there(rec))
         return rec.path;
     struct stat st;
-    return stat((gap_->root() + "/" + to).c_str(), &st) == 0 && (int64_t)st.st_size == rec.size ? to : rec.path;
+    if (stat((gap_->root() + "/" + to).c_str(), &st) != 0 || (int64_t)st.st_size != rec.size)
+        return rec.path;
+    alias_[m3u_fold(to)] = rec.path;
+    return to;
 }
 
 void ListDoc::take(M3u next)

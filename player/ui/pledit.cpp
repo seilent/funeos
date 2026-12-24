@@ -129,8 +129,7 @@ size_t list_add_bytes(const ListDoc& d, const Snapshot& s, const std::vector<uin
         if (t >= s.tracks() || (unique && !have.insert(t).second) || !s.path(t, rec))
             continue;
         int cue = track_sub(s.track(t));
-        bytes += (cue ? strlen(kCueDirective) + std::to_string(cue).size() + eol : 0) +
-                 m3u_relative(d.place(rec), d.dir).size() + eol;
+        bytes += (cue ? strlen(kCueDirective) + std::to_string(cue).size() + eol : 0) + d.row_bytes(rec) + eol;
         n++;
     }
     if (!n)

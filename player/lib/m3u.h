@@ -26,9 +26,9 @@ struct M3uMove {
 class M3uRoute {
 public:
     M3uRoute(const std::vector<M3uMove>& moved, bool fold);
+    void add(const M3uMove& m);
     bool go(std::string& rel, bool inside = false, size_t at = 0) const;
     size_t after(const std::string& list) const;
-    size_t size() const { return to_.size(); }
 
 private:
     bool fold_;
@@ -48,8 +48,8 @@ public:
 
 private:
     std::string root_;
-    std::vector<M3uRoute> ops_;
-    size_t moves_ = 0;
+    std::vector<M3uMove> moves_;
+    M3uRoute route_{{}, true};
     uint32_t waiting_ = 0;
 };
 

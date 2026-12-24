@@ -1,7 +1,7 @@
-dir work/nw-a105/kbuild/r23
-rev r23
+dir work/nw-a105/kbuild/r24
+rev r24
 release 4.14.78-g69dd21e
-Image b27170768553f30b21a546f364b8177f
+Image 80949a900f82251814139b3c270e0389
 Module.symvers c2a0e4e5e1a3bd707192701a36fca64b
 config 9f87b6e32f377be8e9f00f905e289122
 dtb/sony-imx8mm-icx1293-0.dtb 4169e6ae54c1230b960a2d9cd3e37e2a

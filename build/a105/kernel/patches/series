@@ -123,3 +123,4 @@
 0124-Bluetooth-L2CAP-check-the-socket-in-set_shutdown-and-suspend-callbacks.patch
 0125-Bluetooth-L2CAP-recheck-the-channel-s-connection-in-shutdown.patch
 0126-exfat-wait-for-direct-io-before-a-size-change.patch
+0127-Bluetooth-L2CAP-Fix-attempting-to-adjust-outgoing-MTU.patch

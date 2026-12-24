@@ -152,6 +152,12 @@ struct SpanRows {
             end = std::max(end, y0[i] + rows[i]);
         return n ? Rect{0, y0[0], w, end} : Rect{0, top, w, top};
     }
+    int strips(int w, Rect* out) const
+    {
+        for (int i = 0; i < n; i++)
+            out[i] = Rect{0, y0[i], w, y0[i] + rows[i]};
+        return n;
+    }
 };
 
 SpanRows span_rows(const GpuWrite& w, int tex_w, int tex_h, GpuSlotSize slot, int64_t budget, int64_t row, bool cols)
@@ -421,7 +427,8 @@ bool GlBackend::open()
         if (kinds.empty() || d.cls < 0 || d.cls >= (int)classes_.size() || classes_[(size_t)d.cls].group ||
             d.kind == GpuKind::Group)
             continue;
-        kinds[(size_t)k - 1] = (uint8_t)(kSlotRest | (d.kind == GpuKind::Band && !d.piece ? kSlotAhead : 0));
+        kinds[(size_t)k - 1] = (uint8_t)(kSlotRest | (k == gl::PaneA ? kSlotPart : 0) |
+                                         (d.kind == GpuKind::Band && !d.piece ? kSlotAhead : 0));
     }
     table_.open(live, kinds);
     if constexpr (board::kGlOwnCopy && board::kGlUpSpans == 0) {
@@ -2223,14 +2230,18 @@ bool GlBackend::takes(int key, uint32_t layer, uint32_t version, bool band)
 }
 
 void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect* paid, int gx, uint32_t gnd,
-                      const Rect* owe, const Rect* put)
+                      const Rect* owe, const GpuRows& put)
 {
     if (!open_)
         return;
     if constexpr (board::kGlUpSpans > 0) {
         if (gpu_stacked(key))
             table_.picture(key, master_[(size_t)key].l.t.w, master_[(size_t)key].l.t.h);
-        table_.spans(key, dirty, paid, gpu_fold_rows(shape(key)));
+        if (put.n > 1)
+            for (int i = 0; i < put.n; i++)
+                table_.spans(key, put.r[i], nullptr, gpu_fold_rows(shape(key)));
+        else
+            table_.spans(key, dirty, paid, gpu_fold_rows(shape(key)));
     }
     GpuKind kind = gpu_key_def(key).kind;
     GpuDefer defer = in_run_ && key >= kGpuIdKey0 && kind == GpuKind::Master ? GpuDefer::Run : GpuDefer::None;
@@ -2849,8 +2860,9 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
             Rect rows{x0, l.v.r.y0 - 1 + sr.y0[i], x1, l.v.r.y0 - 1 + sr.y0[i] + sr.rows[i]};
             up += gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold, palette(ui_scheme()).bg);
         }
-        Rect none, put = sr.dirty(l.t.w);
-        wrote(key, put, sr.done, up, &sr.paid, 0, 0, cur ? &none : nullptr, &put);
+        Rect none, put[2 * kGpuBands];
+        int puts = sr.strips(l.t.w, put);
+        wrote(key, sr.dirty(l.t.w), sr.done, up, &sr.paid, 0, 0, cur ? &none : nullptr, {put, puts});
         budget -= std::max<int64_t>(up, row);
         return sr.done;
     }
@@ -2888,7 +2900,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
     GpuSlotSize slot = shape(key);
     Rect paid = l.rows >= h ? Rect{0, 0, slot.w, slot.h} : Rect{0, l.rows - n, slot.w, l.rows};
     Rect put{0, l.rows - n, l.t.w, l.rows};
-    wrote(key, put, l.rows >= h, up, &paid, 0, 0, nullptr, &put);
+    wrote(key, put, l.rows >= h, up, &paid, 0, 0, nullptr, {&put, 1});
     budget -= std::max<int64_t>(up, row);
     return l.rows >= h;
 }
@@ -4166,8 +4178,9 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
         copy_ns_ = prof::mono_ns() - c0;
         copy_b_ = std::max(up, urow);
     }
-    Rect put = sr.dirty(r.t.w);
-    wrote(key, put, sr.done, up, &sr.paid, 0, 0, nullptr, &put);
+    Rect put[2 * kGpuBands];
+    int puts = sr.strips(r.t.w, put);
+    wrote(key, sr.dirty(r.t.w), sr.done, up, &sr.paid, 0, 0, nullptr, {put, puts});
     if (sr.done && !table_.pinned(key) && (wr.n > 1 || fresh))
         r.both = false;
     if ((sr.done || warm_end_ < 0) &&

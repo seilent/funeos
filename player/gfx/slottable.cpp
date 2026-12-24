@@ -265,7 +265,7 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
 }
 
 void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, GpuDefer defer, int gx,
-                      uint32_t gnd, const Rect* owe, const Rect* put)
+                      uint32_t gnd, const Rect* owe, const GpuRows& put)
 {
     if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].writing < 0)
         return;
@@ -282,7 +282,8 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
             return Rect{o.x0, o.y0, o.x1, d.y0};
         return o;
     };
-    Rect at = put ? *put : paid ? dirty.unite(*paid) : dirty;
+    const Rect all = paid ? dirty.unite(*paid) : dirty, *at = put.r ? put.r : &all;
+    const int puts = put.r ? put.n : 1;
     bool kept = whole;
     for (int j = 0; j < sl.n && kept && !sl.wrange; j++)
         if ((sl.both || j == sl.writing) &&
@@ -323,9 +324,12 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
             b.gx = gx;
             b.gnd = gnd;
             b.dirty = true;
-            if (!at.empty())
-                stale_add(b, at.y0, at.y1);
-            else if (bytes > 0)
+            bool any = false;
+            for (int i = 0; i < puts; i++) {
+                stale_add(b, at[i].y0, at[i].y1);
+                any = any || !at[i].empty();
+            }
+            if (!any && bytes > 0)
                 stale_add(b, 0, b.h);
             b.wrote_at = commits_;
             if ((sl.kind & kSlotWatch) && log_frames_on()) {

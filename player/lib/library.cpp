@@ -470,6 +470,12 @@ bool Library::take_done(ArtistKeys& out)
     return true;
 }
 
+std::shared_ptr<const Snapshot> Library::take_area()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return std::exchange(area_done_, nullptr);
+}
+
 std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std::shared_ptr<const Folders>* folders,
                                               AlbumMoves* moves, std::shared_ptr<const SearchIndex>* search,
                                               CardView* card, IdMoves* ids, std::vector<std::string>* not_read,
@@ -833,6 +839,8 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
     {
         std::lock_guard<std::mutex> l(mu_);
         area_scanning_ = false;
+        if (done && st.not_read.empty())
+            area_done_ = area_;
         if (st.error == "cancelled") {
             area_want_ = true;
             if (so.partial && !area_full_)
@@ -842,6 +850,8 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
         }
     }
     cv_.notify_all();
+    if (done && st.not_read.empty())
+        signal_fd(efd_);
     if (view != was || (fresh && view == area_))
         publish(view ? view : Snapshot::empty(), gen, false, card != nullptr);
 }

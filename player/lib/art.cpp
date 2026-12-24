@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cinttypes>
 #include <cmath>
 #include <csetjmp>
 #include <cstdio>
@@ -130,15 +131,42 @@ bool live_size(int px)
            std::find(std::begin(kThumbSizes), std::end(kThumbSizes), px) != std::end(kThumbSizes);
 }
 
-bool stale_size_dir(const char* name)
+int size_dir(const char* name)
 {
     int px = 0, n = 0;
     for (; name[n]; n++) {
         if (name[n] < '0' || name[n] > '9' || n >= 5)
-            return false;
+            return 0;
         px = px * 10 + (name[n] - '0');
     }
-    return n > 0 && !live_size(px);
+    return px;
+}
+
+bool stale_size_dir(const char* name)
+{
+    int px = size_dir(name);
+    return px > 0 && !live_size(px);
+}
+
+constexpr uint32_t kAreaThumbs = 1u << 1 | 1u << 4 | 1u << 5;
+constexpr uint64_t kAreaThumbCap = 256u << 20;
+constexpr uint32_t kAreaSweepStep = 64;
+
+bool area_px(int px)
+{
+    for (int i = 0; i < kThumbCount; i++)
+        if ((kAreaThumbs >> i & 1) && kThumbSizes[i] == px)
+            return true;
+    return false;
+}
+
+void thumb_used(const std::string& path)
+{
+    struct stat st;
+    timespec ts[2] = {{0, UTIME_OMIT}, {0, UTIME_NOW}};
+    int64_t now = (int64_t)time(nullptr);
+    if (stat(path.c_str(), &st) == 0 && (st.st_mtime > now || now - (int64_t)st.st_mtime > 86400))
+        utimensat(AT_FDCWD, path.c_str(), ts, 0);
 }
 
 bool thumb_file(const char* name)
@@ -1820,6 +1848,28 @@ bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, Ima
     return true;
 }
 
+namespace {
+
+bool thumb_kept(const std::string& root, int px, const ArtSource& s)
+{
+    uint8_t b[kThumbHead] = {};
+    int fd = ::open(thumb_path(root, px, s.id).c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    struct stat st;
+    bool ok = fstat(fd, &st) == 0 && st.st_size == (off_t)(kThumbHead + (size_t)px * px * 4) &&
+              ::pread(fd, b, sizeof b, 0) == (ssize_t)sizeof b;
+    ::close(fd);
+    uint32_t off;
+    int64_t mt, sz;
+    memcpy(&mt, b + 16, 8);
+    memcpy(&sz, b + 24, 8);
+    memcpy(&off, b + 36, 4);
+    return ok && memcmp(b, kArtThumbMagic, 8) == 0 && mt == s.mtime && sz == s.size && off == s.off;
+}
+
+}
+
 template void thumb_image(const void*, int, ImageT<X888, Rows>&);
 template void thumb_image(const void*, int, ImageT<R565, Rows>&);
 template bool thumb_decode(const std::vector<uint8_t>&, const ArtSource&, int, ImageT<X888, Rows>&);
@@ -2282,9 +2332,13 @@ void ArtService::set_writable(bool on)
             return;
         writable_ = on;
         if (!on) {
+            std::deque<ThumbWrite> own;
             for (ThumbWrite& w : thumb_writes_)
-                kept_.push_back(std::move(w.job));
-            thumb_writes_.clear();
+                if (area_file(w.src.path))
+                    own.push_back(std::move(w));
+                else
+                    kept_.push_back(std::move(w.job));
+            thumb_writes_.swap(own);
             while (kept_.size() > kFillMax)
                 kept_.pop_front();
             return;
@@ -4988,7 +5042,7 @@ bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key, bool ev
     if (kind == FetchKind::Cover) {
         uint64_t id = store_art_id(path, mtime, size);
         for (int px : kThumbSizes) {
-            std::string tp = thumb_path(root_, px, id);
+            std::string tp = thumb_path(area ? area_thumbs_ : root_, px, id);
             if (unlink(tp.c_str()) == 0)
                 fsync_dir(dir_of(tp));
         }
@@ -8207,7 +8261,7 @@ bool ArtService::derive_row(const ArtSource& s, const Job& j, bool show, bool ah
         return false;
     std::vector<uint8_t> b;
     ImageT<X888, Rows> big;
-    if (!read_file(thumb_path(root_, from, s.id), b, kThumbHead + (size_t)from * from * 4) ||
+    if (!read_file(thumb_path(thumb_root(s), from, s.id), b, kThumbHead + (size_t)from * from * 4) ||
         !thumb_decode(b, s, from, big))
         return false;
     std::vector<uint32_t> acc((size_t)to * to * 3), small((size_t)to * to);
@@ -8217,8 +8271,8 @@ bool ArtService::derive_row(const ArtSource& s, const Job& j, bool show, bool ah
     th.want = 1u << 4;
     th.px[4] = to;
     rotate(small.data(), to, th.mem[4]);
-    bool writable;
-    {
+    bool area = area_file(s.path), writable = area && area_room();
+    if (!area) {
         std::lock_guard<std::mutex> l(mu_);
         writable = writable_;
     }
@@ -8250,8 +8304,11 @@ bool ArtService::try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show
     res.gen = j.gen;
     res.preload = j.pre;
     res.path = path;
-    if (!thumb_read(root_, j.px, s, res.img))
+    const std::string& root = thumb_root(s);
+    if (!thumb_read(root, j.px, s, res.img))
         return false;
+    if (area_file(s.path))
+        thumb_used(thumb_path(root, j.px, s.id));
     if (!show)
         return true;
     if (t0)
@@ -8288,9 +8345,10 @@ bool ArtService::stopped(const Job& j)
 
 void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
 {
-    bool timed = log_info_on() && !fill && !ahead, clocked = log_info_on(), thumbs = j.src.thumbs && !apart_;
+    bool timed = log_info_on() && !fill && !ahead, clocked = log_info_on(), thumbs = j.src.thumbs;
     auto probe = [&](const ArtSource& s) {
-        bool page = timed && thumbs && s.kind != ArtKind::None && paged(thumb_path(root_, j.px, s.id));
+        bool page = timed && thumbs && s.kind != ArtKind::None && (!apart_ || area_file(s.path)) &&
+                    paged(thumb_path(thumb_root(s), j.px, s.id));
         return page ? ArtPath::Page : ArtPath::Card;
     };
     ArtPath own = probe(j.src), other = probe(j.alt);
@@ -8336,7 +8394,8 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         slow_hit(j.src);
         return;
     }
-    bool alt = thumbs && same_picture(j.src, j.alt, ahead ? &ahead_stop_ : nullptr);
+    bool alt = thumbs && (!apart_ || area_file(j.alt.path)) &&
+               same_picture(j.src, j.alt, ahead ? &ahead_stop_ : nullptr);
     if (alt)
         mark_same(j.src, j.alt);
     const ArtSource& src = alt ? j.alt : j.src;
@@ -8386,11 +8445,11 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         failed();
         return;
     }
-    bool began;
+    bool area = area_file(src.path), began = area && area_room();
     uint32_t gen;
     {
         std::lock_guard<std::mutex> l(mu_);
-        began = writable_;
+        began = area ? began : writable_;
         gen = gen_.load();
     }
     if (!arena_ready()) {
@@ -8403,7 +8462,10 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     int64_t t1 = stamp();
     bool asked = board::kArtAskedFirst && j.list && !fill;
     Thumbs th;
-    th.want = began && thumbs && !asked ? src.want : 0;
+    th.want = began && thumbs && !asked ? src.want & (area ? kAreaThumbs : ~0u) : 0;
+    for (int i = 0; area && i < kThumbCount; i++)
+        if ((th.want >> i & 1) && thumb_kept(area_thumbs_, kThumbSizes[i], src))
+            th.want &= ~(1u << i);
     th.stop = ahead ? &ahead_stop_ : j.list && !fill ? &fly_stop_ : nullptr;
     th.on_size = opts_.on_size;
     for (int i = 0; i < kThumbCount; i++)
@@ -8465,9 +8527,9 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
                 : st == ArtStatus::Memory ? ", our arena"
                 : cut                     ? ", card going"
                                           : "");
-        if (!cut && thumbs && st == ArtStatus::Capped)
+        if (!cut && thumbs && !apart_ && st == ArtStatus::Capped)
             mark_capped(src);
-        else if (!cut && thumbs)
+        else if (!cut && thumbs && !apart_)
             mark_bad(src);
         res.bad = !cut;
         res.status = cut && st != ArtStatus::Memory ? ArtStatus::Io : st;
@@ -8490,13 +8552,13 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     bool writable, filling = false;
     {
         std::lock_guard<std::mutex> l(mu_);
-        writable = began && writable_ && thumbs;
+        writable = began && (area || writable_) && thumbs;
         auto same = [&](const Job& k) { return k.src.id == j.src.id; };
         fills_.erase(std::remove_if(fills_.begin(), fills_.end(), same), fills_.end());
         kept_.erase(std::remove_if(kept_.begin(), kept_.end(), same), kept_.end());
         pre_missed_.erase(std::remove_if(pre_missed_.begin(), pre_missed_.end(), same), pre_missed_.end());
         uint32_t rest = src.want & ~th.want & ((1u << kThumbCount) - 1);
-        if (!writable && thumbs && gen == gen_.load()) {
+        if (!writable && thumbs && !area && gen == gen_.load()) {
             std::deque<Job>& q = writable_ ? fills_ : kept_;
             q.push_back(j);
             if (q.size() > kFillMax)
@@ -8532,12 +8594,12 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         std::lock_guard<std::mutex> l(mu_);
         held = run_first_;
     }
-    if (held && writable) {
+    if (held && writable && !apart_) {
         std::lock_guard<std::mutex> l(mu_);
-        if (gen == gen_.load() && writable_) {
+        if (gen == gen_.load() && (area || writable_)) {
             auto same = [&](const ThumbWrite& w) { return w.src.id == src.id; };
             thumb_writes_.erase(std::remove_if(thumb_writes_.begin(), thumb_writes_.end(), same), thumb_writes_.end());
-            thumb_writes_.push_back({src, j, std::move(th), gen, root_});
+            thumb_writes_.push_back({src, j, std::move(th), gen, thumb_root(src)});
             if (thumb_writes_.size() > kThumbWriteMax)
                 thumb_writes_.pop_front();
             writable = false;
@@ -8549,7 +8611,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
             log_info("funeos: art ahead %016llx write out stopped %.1f ms after the ask, %d sizes left\n",
                      (unsigned long long)j.src.id, since_stop(), __builtin_popcount(th.want >> left));
         std::lock_guard<std::mutex> l(mu_);
-        if (gen == gen_.load()) {
+        if (gen == gen_.load() && !area) {
             std::deque<Job>& q = writable_ ? fills_ : kept_;
             q.push_back({j.src, th.px[left], j.alt});
             if (q.size() > kFillMax)
@@ -8601,9 +8663,9 @@ void ArtService::run_write(ThumbWrite& w)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (w.gen != gen_.load() || w.root != root_)
+        if (w.gen != gen_.load() || w.root != thumb_root(w.src))
             return;
-        if (!writable_) {
+        if (!writable_ && !area_file(w.src.path)) {
             kept_.push_back(std::move(w.job));
             if (kept_.size() > kFillMax)
                 kept_.pop_front();
@@ -8619,28 +8681,175 @@ void ArtService::run_write(ThumbWrite& w)
 
 int ArtService::write_thumbs(const ArtSource& src, const Thumbs& th, bool skip, const std::atomic<bool>* stop)
 {
-    if (!mkdirs(root_ + "/tmp"))
+    const std::string& root = thumb_root(src);
+    bool area = area_file(src.path);
+    if (!mkdirs(root + "/tmp"))
         return -1;
     if (opts_.on_write)
         opts_.on_write();
     for (int i = 0; i < kThumbCount; i++) {
-        if (!(th.want >> i & 1))
+        if (!(th.want >> i & 1) || (area && !(kAreaThumbs >> i & 1)))
             continue;
         if (stop && stop->load())
             return i;
-        std::string path = thumb_path(root_, th.px[i], src.id);
-        if ((skip && access(path.c_str(), F_OK) == 0) || !mkdirs(dir_of(path)))
+        std::string path = thumb_path(root, th.px[i], src.id);
+        if ((skip && !area && access(path.c_str(), F_OK) == 0) || !mkdirs(dir_of(path)))
             continue;
         std::vector<uint8_t> enc = thumb_encode(src, th.px[i], th.mem[i]);
-        std::string tmp = root_ + "/tmp/" + std::to_string(th.px[i]) + "-" + base_of(path) + ".tmp";
-        batch_.wrote(enc.size());
+        std::string tmp = root + "/tmp/" + std::to_string(th.px[i]) + "-" + base_of(path) + ".tmp";
+        if (area)
+            area_bytes_ += enc.size();
+        else
+            batch_.wrote(enc.size());
         if (persist_)
             persist_->write(path, std::move(enc), tmp, 0644, WriteForm::Fresh);
         else
             write_atomic(path, enc.data(), enc.size(), tmp, 0644, WriteForm::Fresh);
     }
-    batch_turn();
+    uint64_t cap = 0;
+    if (!area)
+        batch_turn();
+    else if (area_room(&cap) && area_bytes_ > cap)
+        area_over_ = true;
     return -1;
+}
+
+const std::string& ArtService::thumb_root(const ArtSource& s) const
+{
+    return area_file(s.path) ? area_thumbs_ : root_;
+}
+
+bool ArtService::area_room(uint64_t* cap)
+{
+    struct statvfs v {};
+    if (!*board::kUserArea || statvfs(board::kUserArea, &v) != 0)
+        return false;
+    uint64_t total = (uint64_t)v.f_blocks * v.f_frsize, free = (uint64_t)v.f_bavail * v.f_frsize;
+    if (cap)
+        *cap = std::min(kAreaThumbCap, total / 100);
+    return !(v.f_flag & ST_RDONLY) &&
+           free >= std::min<uint64_t>(total * kFetchFreePct / 100, (uint64_t)kFetchFreeMiB << 20);
+}
+
+void ArtService::area_lib(std::shared_ptr<const Snapshot> s)
+{
+    if (sync_)
+        return;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        area_lib_in_ = std::move(s);
+    }
+    cv_.notify_one();
+}
+
+bool ArtService::area_sweep_due() const
+{
+    return *board::kUserArea && (area_sweep_.on || area_over_ || (area_lib_in_ && st_[1].cover.ready()));
+}
+
+void ArtService::area_sweep_step()
+{
+    AreaSweep& w = area_sweep_;
+    std::shared_ptr<const Snapshot> lib;
+    if (st_[1].cover.ready()) {
+        std::lock_guard<std::mutex> l(mu_);
+        lib = std::exchange(area_lib_in_, nullptr);
+    }
+    if (!w.on || lib) {
+        w = AreaSweep{};
+        w.on = true;
+        w.from = (int64_t)time(nullptr);
+        w.lib = std::move(lib);
+        w.named = w.lib != nullptr;
+        area_over_ = false;
+        if (DIR* d = opendir(area_thumbs_.c_str())) {
+            while (dirent* e = readdir(d))
+                if (int px = size_dir(e->d_name))
+                    w.px.push_back(px);
+            closedir(d);
+        }
+        if (w.px.empty()) {
+            area_bytes_ = 0;
+            w = AreaSweep{};
+        }
+        return;
+    }
+    if (w.named && w.track < w.lib->tracks()) {
+        for (uint32_t n = 0; n < kAreaSweepStep && w.track < w.lib->tracks(); n++, w.track++)
+            for (const ArtSource& a : art_sources(*w.lib, w.track, card_root_, board::kUserArea)) {
+                std::string rel;
+                if (media_rel(card_root_, board::kUserArea, a.path, rel))
+                    w.live.push_back(art_id(rel, a.off));
+            }
+        if (w.track < w.lib->tracks())
+            return;
+        const StoreIndex& ix = st_[1].cover;
+        for (size_t i = 0; i < ix.files(); i++)
+            w.live.push_back(store_art_id(ix.path(ix.key(i)), ix.mtime(i), ix.size(i)));
+        std::sort(w.live.begin(), w.live.end());
+        w.live.erase(std::unique(w.live.begin(), w.live.end()), w.live.end());
+        return;
+    }
+    if (!w.px.empty()) {
+        int px = w.px.back();
+        char b[24];
+        snprintf(b, sizeof b, "/%d/%02x", px, (unsigned)w.bucket);
+        std::string sub = area_thumbs_ + b;
+        if (DIR* d = opendir(sub.c_str())) {
+            while (dirent* e = readdir(d)) {
+                struct stat st;
+                uint64_t id = 0;
+                if (!thumb_file(e->d_name) || sscanf(e->d_name, "%16" SCNx64, &id) != 1 ||
+                    fstatat(dirfd(d), e->d_name, &st, 0) != 0)
+                    continue;
+                bool fresh = st.st_mtime >= w.from && st.st_mtime <= time(nullptr);
+                bool keep = area_px(px) && (!w.named || fresh ||
+                                            std::binary_search(w.live.begin(), w.live.end(), id));
+                if (keep)
+                    w.files.push_back({id, (int64_t)st.st_mtime, (uint32_t)st.st_size, px});
+                else
+                    w.drop.push_back({id, 0, (uint32_t)st.st_size, px});
+            }
+            closedir(d);
+        }
+        if (++w.bucket > 0xFF) {
+            w.bucket = 0;
+            w.px.pop_back();
+        }
+        return;
+    }
+    if (!w.ranked) {
+        w.ranked = true;
+        std::unordered_map<uint64_t, int64_t> used;
+        uint64_t total = 0, cap = 0;
+        for (const AreaThumb& f : w.files) {
+            int64_t& at = used[f.id];
+            at = std::max(at, f.used);
+            total += f.size;
+        }
+        area_room(&cap);
+        if (cap && total > cap) {
+            std::sort(w.files.begin(), w.files.end(), [&](const AreaThumb& a, const AreaThumb& b) {
+                return std::make_pair(used[a.id], a.id) < std::make_pair(used[b.id], b.id);
+            });
+            for (size_t i = 0; i < w.files.size() && total > cap / 10 * 9; i++) {
+                total -= w.files[i].size;
+                w.drop.push_back(w.files[i]);
+            }
+        }
+        area_bytes_ = total;
+        if (!w.drop.empty())
+            log_event("funeos: art internal covers %zu files removed, %llu kB left\n", w.drop.size(),
+                      (unsigned long long)(total / 1024));
+        w.files = {};
+        return;
+    }
+    for (uint32_t n = 0; n < kAreaSweepStep && !w.drop.empty(); n++) {
+        unlink(thumb_path(area_thumbs_, w.drop.back().px, w.drop.back().id).c_str());
+        w.drop.pop_back();
+    }
+    if (w.drop.empty())
+        w = AreaSweep{};
 }
 
 void ArtService::time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts)
@@ -8823,6 +9032,8 @@ ArtService::AreaTask ArtService::area_pick() const
         return AreaTask::Index;
     if (dec && !ahead_off_ && std::any_of(ahead_.begin(), ahead_.end(), area_job<Job>))
         return AreaTask::Ahead;
+    if (area_sweep_due())
+        return AreaTask::Sweep;
     return AreaTask::None;
 }
 
@@ -8896,10 +9107,13 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         get_job(gj);
     else if (t == AreaTask::Index)
         area_index();
+    else if (t == AreaTask::Sweep)
+        area_sweep_step();
     else
         work(j, false, t == AreaTask::First, t == AreaTask::Ahead);
     apart_ = false;
-    settled_wake(t == AreaTask::First || t == AreaTask::Job || t == AreaTask::Ahead || t == AreaTask::Index);
+    settled_wake(t == AreaTask::First || t == AreaTask::Job || t == AreaTask::Ahead || t == AreaTask::Index ||
+                 t == AreaTask::Sweep);
     l.lock();
     if (t == AreaTask::Ahead) {
         ahead_run_ = false;
@@ -8915,6 +9129,8 @@ void ArtService::run()
 {
     tid_ = self_tid();
     lower_priority(10, true);
+    if (*board::kUserArea)
+        remove_tmp(area_thumbs_ + "/tmp");
     {
         std::unique_lock<std::mutex> l(mu_);
         for (;;) {
@@ -9037,7 +9253,8 @@ void ArtService::run()
                        ((decodes() || !thumb_writes_.empty() || !reads_.empty() || pushes() || bd_keep_ ||
                          reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
                          upd_sweep_ || copy_.on || ix_work() || plays_new_ || finds_due_ || recheck_due_ ||
-                         (artists_ && store_.walking()) || (writable_ && (sweep_due_ || thumb_sweep_))) &&
+                         (artists_ && store_.walking()) || (writable_ && (sweep_due_ || thumb_sweep_)) ||
+                         area_sweep_due()) &&
                         !held_);
             };
             bool idle = false;
@@ -9318,6 +9535,8 @@ void ArtService::run()
                     low = 1;
                 } else if (writable_ && sweep_due_) {
                     low = 3;
+                } else if (area_sweep_due()) {
+                    low = 5;
                 } else if (writable_ && thumb_sweep_) {
                     low = 2;
                 } else if (dec && preload_ok_ && !preloads_.empty() && now >= pre_next_) {
@@ -9522,6 +9741,10 @@ void ArtService::run()
             bool more = thumb_sweep_step();
             std::lock_guard<std::mutex> l(mu_);
             thumb_sweep_ = more;
+            continue;
+        }
+        if (low == 5) {
+            area_sweep_step();
             continue;
         }
         if (low == 4) {

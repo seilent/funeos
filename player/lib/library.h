@@ -165,6 +165,7 @@ public:
     std::shared_ptr<const PlaylistSet> take_playlists();
     std::shared_ptr<const std::vector<std::string>> take_eq_files();
     bool take_done(ArtistKeys& out);
+    std::shared_ptr<const Snapshot> take_area();
     bool scanning() const { return scanning_.load() || hashing_.load() || area_scanning_.load(); }
     bool join_over() const { return join_over_.load(); }
     int found() const { return found_.load(); }
@@ -250,6 +251,7 @@ private:
     std::atomic<bool> join_due_{false};
     std::atomic<bool> join_over_{false};
     bool area_on_ = false, area_want_ = false, area_full_ = false;
+    std::shared_ptr<const Snapshot> area_done_;
     std::vector<std::string> area_touched_;
     std::atomic<bool> area_cancel_{false};
     std::atomic<bool> area_scanning_{false};

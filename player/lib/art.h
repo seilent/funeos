@@ -586,6 +586,7 @@ public:
     void set_artists(int w, int h, uint32_t chunk, uint32_t max_bytes);
     void push(PushJob j);
     void prune(ArtistKeys k);
+    void area_lib(std::shared_ptr<const Snapshot> s);
     bool take_push(PushDone& out);
     void import(const std::string& id, const std::string& ref, const std::string& name, std::vector<uint8_t>&& bytes);
     bool take_import(ImportDone& out);
@@ -836,7 +837,27 @@ private:
     void mv_rows(DecodeAsk& a, DecodeDone& d);
     int decode_pick(bool urgent, bool area = false) const;
     DecodeAsk decode_take(int k);
-    enum class AreaTask { None, Read, Decode, First, Job, Cover, Ground, Fold, Get, Index, Ahead };
+    struct AreaThumb {
+        uint64_t id;
+        int64_t used;
+        uint32_t size;
+        int px;
+    };
+    struct AreaSweep {
+        bool on = false, named = false, ranked = false;
+        uint32_t track = 0;
+        int bucket = 0;
+        std::vector<int> px;
+        std::vector<uint64_t> live;
+        std::vector<AreaThumb> files, drop;
+        std::shared_ptr<const Snapshot> lib;
+        int64_t from = 0;
+    };
+    const std::string& thumb_root(const ArtSource& s) const;
+    bool area_room(uint64_t* cap = nullptr);
+    bool area_sweep_due() const;
+    void area_sweep_step();
+    enum class AreaTask { None, Read, Decode, First, Job, Cover, Ground, Fold, Get, Index, Ahead, Sweep };
     AreaTask area_pick() const;
     bool area_step(std::unique_lock<std::mutex>& l);
     void area_index();
@@ -1085,6 +1106,11 @@ private:
     int64_t tabs_at_ = -1;
     Stores st_[2];
     const std::string area_dir_ = *board::kUserArea ? std::string(board::kUserArea) + "/" + kCardDir : std::string();
+    const std::string area_thumbs_ = area_dir_ + "/thumbs";
+    std::shared_ptr<const Snapshot> area_lib_in_;
+    AreaSweep area_sweep_;
+    uint64_t area_bytes_ = 0;
+    bool area_over_ = *board::kUserArea != 0;
     uint32_t area_free_ = 0, area_total_ = 0;
     bool area_known_ = false;
     int today_ = -1;

@@ -18553,6 +18553,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 ArtistKeys keys;
                 if (library.take_done(keys))
                     art.prune(std::move(keys));
+                if (std::shared_ptr<const Snapshot> in = library.take_area())
+                    art.area_lib(std::move(in));
                 if (std::shared_ptr<const PlaylistSet> pl = library.take_playlists()) {
                     log_event("funeos: %zu playlists\n", pl->lists.size());
                     app.set_playlists(pl);

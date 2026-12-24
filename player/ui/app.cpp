@@ -50852,6 +50852,7 @@ bool App::panel_extent(uint16_t id, PaintedExt& e) const
     e.version = pull ? pull_ver_ : over_ver_;
     e.bind = PaintedBind::Twin;
     e.fmt = id == kOvCoverId ? PaintedFmt::Cover : PaintedFmt::Premul;
+    e.opaque = id == kOvLayerId && !pull;
     e.hold = e.overlap = true;
     return true;
 }
@@ -51033,16 +51034,15 @@ bool App::panel_bind(Rect at)
     if (at.empty() || menu_master_ || layer1_gen_ != over_gen_)
         return false;
     GpuLayer& l = gpu_panel_;
-    const uint8_t* m = mask_of(layer_[1]);
-    MipView v = mip_view(layer_[1].surface(), m, at, tok::key_layer);
-    bool same = l.painted && l.opaque == !m && l.at.x0 == v.r.x0 && l.at.y0 == v.r.y0 && l.at.x1 == v.r.x1 &&
-                l.at.y1 == v.r.y1;
+    bool full = over_ == Over::Sheet || !mask_of(layer_[1]);
+    MipView v = mip_view(layer_[1].surface(), mask_of(layer_[1]), at, tok::key_layer);
+    bool same = l.painted && l.opaque == full && same_rect(l.at, v.r);
     l.sprite = nullptr;
     l.v = v;
     l.t = gl_pan_geom(v);
     l.at = v.r;
     if (!same) {
-        l.opaque = !m;
+        l.opaque = full;
         l.gen++;
         backend_.fit(l, gl::OvPanel);
         log_info("funeos: gl over panel %d,%d to %d,%d, over %d, opaque %d\n", v.r.x0, v.r.y0, v.r.x1, v.r.y1,

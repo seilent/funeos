@@ -1729,7 +1729,9 @@ bool GlBackend::set_owed(const WarmSet& w, bool landing) const
         if (k >= kGpuIdKey0 && !gpu_key_def(k).piece &&
             (shape(k).w < e.r.x1 - e.r.x0 + 2 || shape(k).h < e.r.y1 - e.r.y0 + 2))
             return true;
-        if (!layer_waits(w.ids[i], k, e.version, landing) && !layer_whole(w.ids[i], e.version))
+        if (!layer_waits(w.ids[i], k, e.version, landing) &&
+            (!layer_whole(w.ids[i], e.version) ||
+             (e.wiped && !table_.pinned(k) && !clean(paint_[(size_t)k], e.version))))
             return true;
         if (e.pair && pair_owed(k, e.version))
             return true;
@@ -3964,13 +3966,20 @@ void GlBackend::paint_wipe(PaintRec& r)
     r.secret = false;
 }
 
-void GlBackend::drop_secret(uint16_t layer, uint32_t version)
+bool GlBackend::clean(const PaintRec& r, uint32_t version) const
+{
+    return !r.secret || (r.have && !r.both && !r.dirty && r.ram == version);
+}
+
+bool GlBackend::drop_secret(uint16_t layer, uint32_t version)
 {
     int k = id_key(layer);
     if (k <= 0 || k >= (int)paint_.size())
-        return;
-    if (PaintRec& r = paint_[(size_t)k]; r.have && !r.both && !r.dirty && r.ram == version)
+        return true;
+    PaintRec& r = paint_[(size_t)k];
+    if (clean(r, version))
         r.secret = false;
+    return !r.secret;
 }
 
 void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left)

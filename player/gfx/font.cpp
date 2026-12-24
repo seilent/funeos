@@ -1594,6 +1594,7 @@ Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, floa
     {
         std::unique_lock<std::mutex> lk(mu_);
         if (busy_on_ && busy_.key == key) {
+            busy_.dropped = false;
             if (busy) {
                 if (band_ && mark)
                     busy_.owed = busy_.kept = true;
@@ -2669,6 +2670,11 @@ void Fonts::drop_px(int px)
         return;
     std::lock_guard<std::mutex> lk(mu_);
     jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(), [&at](const Job& j) { return at(j.key); }), jobs_.end());
+    if (busy_on_ && at(busy_.key))
+        busy_.dropped = true;
+    for (Done& d : done_)
+        if (at(d.job.key))
+            explicit_bzero(d.g.rot.data(), d.g.rot.size());
     done_.erase(std::remove_if(done_.begin(), done_.end(), [&at](const Done& d) { return at(d.job.key); }),
                 done_.end());
 }
@@ -2854,10 +2860,10 @@ void Fonts::run()
         busy_us_.fetch_add(spent, std::memory_order_relaxed);
         (direct ? ahead_rasters_ : worker_rasters_)++;
         lk.lock();
-        if (!direct)
-            done_.push_back({busy_, std::move(g)});
-        else if (!busy_.dropped)
-            direct_done_.push_back({busy_, std::move(g)});
+        if (!busy_.dropped)
+            (direct ? direct_done_ : done_).push_back({busy_, std::move(g)});
+        else if (!direct)
+            explicit_bzero(g.rot.data(), g.rot.size());
         busy_on_ = busy_nice_ = false;
         done_cv_.notify_all();
         signal();

@@ -49358,11 +49358,8 @@ void App::kbd_warm()
             keys_wipe_ = true;
         }
     }
-    if (keys_wipe_ && backend_.layer_whole(kOvKeys, kbd_.keys_seq())) {
-        keys_wipe_ = false;
-        if (!keys_secret_)
-            backend_.drop_secret(kOvKeys, kbd_.keys_seq());
-    }
+    if (keys_wipe_ && backend_.layer_whole(kOvKeys, kbd_.keys_seq()))
+        keys_wipe_ = !keys_secret_ && !backend_.drop_secret(kOvKeys, kbd_.keys_seq());
     bool page_sec = (page_gen_ == 4 || page_screen() == 4) && (kbd_.secret_text() || keys_secret_);
     if (page_secret_ && !page_sec) {
         if (snap_secret_) {
@@ -49379,10 +49376,8 @@ void App::kbd_warm()
         pull_snap_drop();
 #endif
     page_secret_ = page_sec;
-    if (page_wipe_ && !page_secret_ && backend_.layer_whole(kOvPage, page_ver_)) {
-        page_wipe_ = false;
-        backend_.drop_secret(kOvPage, page_ver_);
-    }
+    if (page_wipe_ && !page_secret_ && backend_.layer_whole(kOvPage, page_ver_))
+        page_wipe_ = !backend_.drop_secret(kOvPage, page_ver_);
     bool wipe = over_ != Over::Keyboard && keys_wipe_,
          prep = over_ != Over::Keyboard && !wipe && prep1_.kind == Over::Keyboard,
          on = over_ == Over::Keyboard || wipe || prep, kb = prep && prep1_.ahead;

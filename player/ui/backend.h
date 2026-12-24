@@ -124,7 +124,7 @@ public:
     static constexpr bool moves_tiles() { return false; }
     static constexpr int up_rows() { return 0; }
     static constexpr bool scales_levels() { return false; }
-    static void drop_secret(uint16_t, uint32_t) {}
+    static bool drop_secret(uint16_t, uint32_t) { return true; }
     static constexpr bool warm_miss(uint16_t) { return false; }
     static constexpr bool land_skip(Presenter&, Land&) { return false; }
     static void screen(const Presenter*) {}

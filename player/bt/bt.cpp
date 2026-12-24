@@ -12,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../con/proto.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
 #include "spawn.h"
@@ -647,7 +648,7 @@ void Bt::loop()
         deliver(now);
         for (auto& c : cmds) {
             command(c, bt_now_ms());
-            std::fill(c.pin.begin(), c.pin.end(), '\0');
+            con::wipe(&c.pin[0], c.pin.size());
             c.pin.clear();
         }
         con_.tick(bt_now_ms());

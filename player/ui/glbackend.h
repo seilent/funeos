@@ -988,7 +988,7 @@ public:
     static constexpr bool moves_tiles() { return true; }
     static constexpr int up_rows() { return (int)(kGpuUpTick / ((kPortraitW + 2) * (int64_t)sizeof(uint32_t))); }
     static constexpr bool scales_levels() { return true; }
-    void drop_secret(uint16_t layer, uint32_t version);
+    bool drop_secret(uint16_t layer, uint32_t version);
     uint64_t run_seq() const { return run_.seq; }
     bool motion_shown() const { return run_.seq != 0 && !run_.rest; }
     bool start_held() const { return run_.path == GpuPath::None && run_.in_hold; }
@@ -1130,6 +1130,7 @@ private:
     enum class Busy : uint8_t { Pool, Wait, Bound };
     Busy busy_bind(int key);
     bool set_owed(const WarmSet& w, bool landing = true) const;
+    bool clean(const PaintRec& r, uint32_t version) const;
     bool layer_waits(uint16_t layer, int key, uint32_t version, bool landing) const;
     int pack_of(int key) const;
     void evict(int key, int by = 0);

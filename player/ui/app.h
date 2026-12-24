@@ -4057,7 +4057,7 @@ private:
     void knob_focus(int64_t now, bool on);
     fx ring_level() const;
     int ring_alpha(int64_t now) const;
-    void render_front(Canvas& c, int64_t now, bool hide_focus, bool presses = true);
+    bool render_front(Canvas& c, int64_t now, bool hide_focus, bool presses = true);
     void draw_pan(int64_t now, Presenter& p);
     void pan_frame(int64_t now, fx t, const Surface& dst);
     void pan_frame_project(int64_t now, fx t, const Surface& dst, LayerBuf& l0);

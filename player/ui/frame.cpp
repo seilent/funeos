@@ -2585,6 +2585,37 @@ MipView window_view(FrameScratch& sc, const FrameScratch::Window& w, uint32_t gr
 }
 #endif
 
+Painted painted_rows(const Op& q, const PaintedExt& e, Rect a, Tgt& t, Rect oc, const FrameSources& src,
+                     FrameScratch& sc)
+{
+    constexpr int kRows = 64;
+    int w = e.r.x1 - e.r.x0, ry = q.xf.rows_y();
+    Op p = q;
+    if (ry)
+        p.xf = Xform::at(q.xf.x, q.xf.y);
+    Painted out = Painted::Done;
+    for (int y0 = a.y0; y0 < a.y1; y0 += kRows) {
+        int h = std::min(kRows, a.y1 - y0);
+        size_t n = (size_t)w * h;
+        sc.quad.px.assign(n, Pix{});
+        sc.quad.m.assign(n, 0);
+        Surface s = surface_of(sc.quad.px.data(), w, h);
+        Canvas c(s, sc.quad.m.data());
+        c.set_clip(Rect{a.x0 - e.r.x0, 0, a.x1 - e.r.x0, h});
+        Painted r = src.content(q.layer, q.version, c, -e.r.x0, -y0, 256);
+        if (r == Painted::Gone)
+            return r;
+        out = r == Painted::Done ? out : r;
+        LayerRef lr{s, sc.quad.m.data(), 0, LayerFmt::Masked, e.r.x0, y0 + ry};
+        lr.keyed = false;
+        lr.five = e.five;
+        lr.painted = true;
+        p.src = Rect{a.x0, y0 + ry, a.x1, y0 + h + ry};
+        quad_px(p, lr, t, oc, tone_of(p, sc));
+    }
+    return out;
+}
+
 Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, Tgt& t, Rect oc,
                      const FrameSources& src, FrameScratch& sc, const Op* next, Rect nc, const Plan* pl, bool& fused)
 {
@@ -2607,6 +2638,8 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
             if (v.empty())
                 return Painted::Done;
             a = Rect{composed ? s.x0 : v.x0 - ox, v.y0 - oy, composed ? s.x1 : v.x1 - ox, v.y1 - oy};
+            if (e.bind == PaintedBind::Band && (a.x0 > e.r.x0 || a.x1 < e.r.x1))
+                return painted_rows(q, e, a, t, oc, src, sc);
         }
         int w = a.x1 - a.x0, h = a.y1 - a.y0;
         FrameScratch::CopySlot* cs = kept ? &sc.copy_slot(q.layer, q.id, e.fade_copy) : nullptr;

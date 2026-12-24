@@ -1840,15 +1840,17 @@ void App::ensure_sprites(int64_t now)
     fonts_.begin_frame(kGlyphCap);
 }
 
-void App::render_front(Canvas& c, int64_t now, bool hide_focus, bool presses)
+bool App::render_front(Canvas& c, int64_t now, bool hide_focus, bool presses)
 {
     Scope scope(Fit::Std, "home");
     pan_ring();
     Frame f;
     front_build(f, now, flat_ground(c, ui_scheme()), hide_focus, presses, false);
     FrameScratch sc;
-    if (!frame_draw(f, c, AppSrc(*this, home_src_), sc) && !std::exchange(front_said_, true))
+    bool ok = frame_draw(f, c, AppSrc(*this, home_src_), sc);
+    if (!ok && !std::exchange(front_said_, true))
         fprintf(stderr, "funeos: front snapshot ops did not draw\n");
+    return ok;
 }
 
 bool App::pan_layers(bool front, int64_t now)
@@ -2319,7 +2321,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
         Canvas c(out.surface());
         if (front) {
             pan_form_ = nf->project ? live : nf->f;
-            render_front(c, end, false);
+            ok = render_front(c, end, false) && ok;
             pan_form_ = live;
         } else {
             std::vector<Rec> recs;
@@ -32721,7 +32723,7 @@ void App::front_bands(int64_t now)
     fonts_.begin_frame(-1);
     for (int n = 0; w.band < kSpriteBands && same() && sprite_fits(std::max(w.ns, w.run), n); n++, w.band++) {
         int64_t a = prof::mono_ns();
-        bool owed = false;
+        bool owed = false, drawn = false;
         {
             Scope scope(Fit::Std, "home");
             prof::Scope pl(prof::Leave);
@@ -32732,9 +32734,9 @@ void App::front_bands(int64_t now)
             buf_ground(layer_[0]) = flat_ground(c, ui_scheme());
             c.set_bound(band);
             c.set_clip(band);
-            render_front(c, w.at, false, false);
+            drawn = render_front(c, w.at, false, false);
         }
-        w.owed = w.owed || owed;
+        w.owed = w.owed || owed || !drawn;
         int64_t ns = prof::mono_ns() - a;
         w.run = std::max(w.run, ns);
         w.worst = std::max(w.worst, ns);

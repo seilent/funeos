@@ -819,6 +819,8 @@ bool swivel_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c)
     return true;
 }
 
+bool flat_xf(const Xform& xf) { return xf.angle == 0 && !xf.swivel && !xf.hom; }
+
 bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t, Rect clip, FrameScratch& sc,
               const Band* band = nullptr, const ColSpan* skip = nullptr, bool bare = false)
 {
@@ -967,6 +969,19 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
         MapsForms fm = maps_forms(sc, l, f.ground);
         blend_scaled_rect(l.s, l.mask, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, xf.scale,
                           xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, l.key, q.a, true, true, &fm);
+        return true;
+    }
+    if (l.fmt == LayerFmt::Masked && l.mask && flat_xf(xf) && xf.scale > 0 && l.mix >= 256
+#ifdef FD_RESCUE
+        && cut_path(q)
+#endif
+    ) {
+        if (!sc.lin)
+            sc.lin = std::make_unique<LinearScratch>();
+        Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+        const FrameInk* ink = table_of(sc, l);
+        blend_scaled_linear(l.s, l.mask, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, xf.scale,
+                            xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, l.key, l.keyed, q.a, *sc.lin, ink);
         return true;
     }
     bool px_whole = (xf.x & (kOne - 1)) == 0 && (xf.y & (kOne - 1)) == 0;
@@ -2586,7 +2601,7 @@ bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, T
     lr.painted = true;
     Op p = q;
     p.src = s;
-    if (!fused && (!w->opaque || !run_quad(f, first, p, lr, t, oc, sc)))
+    if (!fused && ((!w->opaque && !flat_xf(p.xf)) || !run_quad(f, first, p, lr, t, oc, sc)))
         quad_px(p, lr, t, oc, tone_of(p, sc));
     if (w->drawn != sc.win_frame) {
         w->drawn = sc.win_frame;
@@ -2765,7 +2780,7 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
         p.src = Rect{a.x0, a.y0 + ry, a.x1, a.y1 + ry};
         if (ry)
             p.xf = Xform::at(q.xf.x, q.xf.y);
-        if (!opaque || !run_quad(f, first, p, lr, t, oc, sc))
+        if ((!opaque && !flat_xf(p.xf)) || !run_quad(f, first, p, lr, t, oc, sc))
             quad_px(p, lr, t, oc, tone_of(p, sc));
         return r;
     }

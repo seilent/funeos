@@ -8276,7 +8276,7 @@ void App::push_page(PageId id, int64_t now)
     req.to = id;
     req.leave_held = held;
     MoveKind k = push_kind(from, id, req, now);
-    land_pages();
+    land_pages(now);
     hold_presses(now);
     if (phase_ == Phase::Np && var_at_ >= 0)
         land_np_fade();
@@ -8360,7 +8360,7 @@ void App::pop_page(int64_t now)
     usb_dac_page_.eq_pane().confirm();
     cancel_touch();
     hide_toast();
-    land_pages();
+    land_pages(now);
     hold_presses(now);
     popping_ = true;
     device_pop_ = input_depth_ == 0;
@@ -8591,23 +8591,26 @@ void App::home_under(int64_t now)
     menu_stale_ = peek_stale_ = staled("home_under");
 }
 
-void App::land_pages()
+void App::land_pages(int64_t now)
 {
     pdrag_ = false;
-    hub_.land();
-    search_hub_.land();
-    hits_hub_.land();
-    books_hub_.land();
-    artist_.land();
-    history_.land();
-    eq_.land();
-    bt_page_.land();
-    usb_dac_page_.land();
+    for (PageId id : {PageId::Hub, PageId::Search, PageId::SearchHits, PageId::Books, PageId::Artist, PageId::History,
+                      PageId::Eq, PageId::Bt, PageId::UsbDac, PageId::Wifi, PageId::Service, PageId::SvcArtist,
+                      PageId::Settings})
+        with_pivot_page(id, [&](auto& pg) {
+            DrawMark m;
+            page_mark(id, m, false);
+            const EqPane* q = id == PageId::Bt       ? &bt_page_.eq_pane()
+                              : id == PageId::UsbDac ? &usb_dac_page_.eq_pane()
+                                                     : nullptr;
+            bool moved = q && q->staging(m.at);
+            for (int64_t at : {now, m.at})
+                moved = moved || pg.pivot_motion().active(at) || std::as_const(pg).chrome().moving(at);
+            pg.land();
+            if (!moved)
+                page_mark(id, m, true);
+        });
     pair_page_.land();
-    wifi_page_.land();
-    svc_page_.land();
-    svc_artist_.land();
-    settings_.land();
 }
 
 void App::settle_phase()
@@ -11633,7 +11636,7 @@ void App::render_ended(PageId id, Canvas& c, int64_t now, bool hide_focus, bool 
 
 void App::snapshot_state(int64_t now)
 {
-    land_pages();
+    land_pages(now);
     hold_presses(now);
     if (stack_.empty())
         ensure_sprites(now);
@@ -32979,7 +32982,7 @@ void App::open_now_playing(int64_t now, bool knob)
     if (hit) {
         snap_owed_ = snap_hide_ = snap_covered_ = snap_chrome_ = false;
     } else if (leave) {
-        land_pages();
+        land_pages(now);
         leave_.at = at;
         leave_whole(at);
     }
@@ -32997,7 +33000,7 @@ void App::open_now_playing(int64_t now, bool knob)
     Rect pband;
     if (phase_ == Phase::Page) {
         int64_t r0 = prof::mono_ns();
-        land_pages();
+        land_pages(now);
         hold_presses(now);
         bool rest = !cut.on && presses_rest(now);
         ListView* pane = list_view(top());
@@ -33063,7 +33066,7 @@ void App::open_now_playing(int64_t now, bool knob)
     np_req_ = !home ? NpForm::Page : qp_front_ ? NpForm::Front : NpForm::Ring;
     np_owed_ = false;
     if (home) {
-        land_pages();
+        land_pages(now);
         hold_presses(now);
 #ifdef FD_GL
         p1 = prof::mono_ns();
@@ -33079,7 +33082,7 @@ void App::open_now_playing(int64_t now, bool knob)
         p2 = prof::mono_ns();
 #endif
     } else {
-        land_pages();
+        land_pages(now);
         hold_presses(now);
         leave_tiles(top());
         Rect band;
@@ -51072,7 +51075,7 @@ bool App::over_land_post(int64_t now, Presenter& p, Rect& d)
         nav_post(nv);
     d = s == fd::Shown::Cpu ? kScreen : Rect{};
     over_land_ = s == fd::Shown::Held;
-    page_full_ = page_full_ || (over_kept_ && !over_land_);
+    page_full_ = page_full_ || (!over_land_ && (over_kept_ || rest_admits(top())));
     return true;
 }
 
@@ -52756,7 +52759,7 @@ void App::frame_at(int64_t now, Presenter& p)
     else if (EqPane* q = phase_ == Phase::Page ? eq_pane() : nullptr)
         q->sync(now);
     if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_, recent_sig()) &&
-        history_.idle(now)) {
+        over_ == Over::None && history_.idle(now)) {
         rt_give();
         history_.refresh(marks_, newest_, now, recent());
     }

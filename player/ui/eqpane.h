@@ -30,6 +30,7 @@ public:
     bool enter_build(int64_t now, bool held = false, bool land = false);
     void close(int64_t now);
     void land() { stage_at_ = -1; }
+    bool staging(int64_t at) const;
     void reset(int64_t now);
     void confirm();
     bool cancel(int64_t now);

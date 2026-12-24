@@ -285,7 +285,11 @@ public:
     bool phone_pressed() const { return touch_down_ && pivot_ == Phone && !touch_phones_ && phone_hit(touch_y_); }
     bool block_pressed() const { return touch_down_ && touch_block_; }
 #endif
-    DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, drawn_secs_, dirty_, retry_}; }
+    DrawMark draw_mark() const
+    {
+        bool dirty = dirty_ || (pivot_ == Eq && eq_.content_dirty());
+        return {thumb_, fade_, drawn_at_, 0, drawn_off_, drawn_secs_, dirty, retry_};
+    }
     void set_draw_mark(const DrawMark& m)
     {
         thumb_ = m.thumb;

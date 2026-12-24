@@ -3100,7 +3100,8 @@ private:
     bool run_screen() const;
     bool ui_still() const
     {
-        return !finger_ && !pan_moving_ && !pan_drag_ && (phase_ != Phase::Page || page_idle(top(), now_));
+        return !finger_ && !pan_moving_ && !pan_drag_ &&
+               (phase_ != Phase::Page || over_ != Over::None || page_idle(top(), now_));
     }
     bool storage_wanted() const
     {
@@ -3126,7 +3127,7 @@ private:
     {
         return sys_ && (sys_->mounted() != format_mounted_ || sys_->card_id() != format_card_);
     }
-    void land_pages();
+    void land_pages(int64_t now);
     void leave_tiles(PageId id);
     void leave_page(PageId id, int64_t now);
     void leave_pages(size_t from, size_t to, int64_t now);

@@ -118,7 +118,10 @@ public:
     const std::vector<ERow>& rows() const { return eq_pane().rows(); }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
-    DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, -1, dirty_, retry_}; }
+    DrawMark draw_mark() const
+    {
+        return {thumb_, fade_, drawn_at_, 0, drawn_off_, -1, dirty_ || eq_pane().content_dirty(), retry_};
+    }
     void set_draw_mark(const DrawMark& m)
     {
         thumb_ = m.thumb;

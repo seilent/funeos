@@ -1236,12 +1236,14 @@ bool EqPane::animating(int64_t now, int64_t drawn_at) const
     return dirty_ || press_dirty_ || (enter_held_ && enter_ready_) || in_motion(now, drawn_at);
 }
 
+bool EqPane::staging(int64_t at) const { return stage_at_ >= 0 && at - stage_at_ < ms_of(tok::motion_focusAlpha); }
+
 bool EqPane::rest_busy(int64_t now, int64_t drawn_at) const
 {
     bool press = press_stale(now) || list_.focus_moving(now) || list_.focus_moving(drawn_at) || glow_.live(now) ||
                  back_glow_.live(now) || lit_.on(lit_.row, now);
     return list_.moving() || (enter_at_ >= 0 && !enter_held_ && !served_) ||
-           (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)) || (press && !press_served(now));
+           staging(drawn_at) || (press && !press_served(now));
 }
 
 bool EqPane::stage_fading(int64_t now) const
@@ -1264,7 +1266,7 @@ bool EqPane::press_served(int64_t now) const
 bool EqPane::in_motion(int64_t now, int64_t drawn_at) const
 {
     return list_.animating(now) || list_.animating(drawn_at) || list_.dragging() || (enter_at_ >= 0 && !enter_held_) ||
-           (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)) || glow_.moving(now) ||
+           staging(drawn_at) || glow_.moving(now) ||
            back_glow_.moving(now);
 }
 
@@ -1272,7 +1274,7 @@ bool EqPane::held(int64_t now, int64_t drawn_at, HeldRows& out) const
 {
     if (dirty_ || press_dirty_ || list_.moving() || list_.pressed() || list_.press_stale(now) ||
         list_.press_stale(drawn_at) || (enter_at_ >= 0 && !enter_held_) ||
-        (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)))
+        staging(drawn_at))
         return false;
     list_.held_rows(out, now);
     for (const PressGlow* g : {&glow_, &back_glow_}) {

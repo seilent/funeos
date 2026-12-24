@@ -572,9 +572,9 @@ for r in home np0 np1 np2 npbt0 lymode1 backnp backalbum artist0 artist2 pairbt 
 done
 shot_list+=("${ringpress_list[@]}")
 rowpress_list=()
-rowpress_items=(hubsongs hubsongsend hubalbums hubletter hubletterfocus artistsongs artistart album queue playlists
-    history favorites btphone bthead btarc btpulse home quickplay quickplayr qpplaying qpplayingbox albcol albcolletter
-    albcolring jump jumpsearch)
+rowpress_items=(hubsongs hubsongsend hubalbums hubalbumslong hubletter hubletterfocus artistsongs artistart album queue
+    playlists history favorites btphone bthead btarc btpulse home quickplay quickplayr qpplaying qpplayingbox albcol
+    albcolletter albcolring jump jumpsearch)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && rowpress_items+=(wifi apps svcgrid)
 for r in "${rowpress_items[@]}"; do
     for ph in down held tap up; do rowpress_list+=("rowpress:0:$r:$ph"); done
@@ -668,11 +668,17 @@ big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs
     big-queue=queue:1500:@end big-folder=folders:500:Sosa_Rabel_0+Auta_Raau_0:@end)
 
-group_list=(group-hub=hub:albums group-hub-mixed=hub:albums:36 group-album-mixed=album:2500:@Mixed_Bag
+group_list=(group-hub=hub:albums group-hub-mixed=hub:albums:38 group-album-mixed=album:2500:@Mixed_Bag
     group-album-parts=album:2500:@Anthology group-artist-parts=artist:2500:@Quebec:4:trackartist
     group-artist-parts2=artist:2500:@Quebec:5:trackartist group-album-rowdrag=album:1200:@Mixed_Bag:rowdrag
     group-album-discart=album:2500:@Art_Discs group-album-discart2=album:2500:@Art_Discs:3
-    group-album-tagdisc=album:2500:@Tagged_Discs group-album-tagdisc2=album:2500:@Tagged_Discs:3)
+    group-album-tagdisc=album:2500:@Tagged_Discs group-album-tagdisc2=album:2500:@Tagged_Discs:3
+    group-hub-long=hub:albums:@end group-albcol-short=albcol:500:@Zest
+    group-albcol-mixed=albcol:500:@Zinc
+    group-albcol-long=albcol:500:@Zulu_Evenings_Recorded_On_The_Long_Way_Home_From_The_Sea
+    group-hub-rtl=hub:albums:@הקלטות_מהקיץ_Live_בתל_אביב group-albcol-rtl=albcol:500:@הקלטות_מהקיץ_Live_בתל_אביב
+    group-hub-thai=hub:albums:@น้ำค้างแข็งบนทุ่งหญ้า_ร้องเพลงอีกครั้ง
+    group-albcol-thai=albcol:500:@น้ำค้างแข็งบนทุ่งหญ้า_ร้องเพลงอีกครั้ง)
 cue_list=(cue-albums-play=hub:albums:play)
 style_list=()
 for style_scheme in teal red; do

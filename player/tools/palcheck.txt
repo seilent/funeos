@@ -14,9 +14,7 @@ rec/hub.cpp|c.fill(lay().screen, tok::color_black);|1
 rec/hub.cpp|lc.fill(clear, tok::color_black);|1
 rec/hub.cpp|coverage_scaled(layer_.surface(), nullptr, dst, ink_, s, lay().dialog_x, lay().screen.y1 / 2, kWhite,|1
 ui/albcol.cpp|if (!draw_clipped(c, fonts_, ls, cell.title, x64, base, alpha256(role::letterGlyph.alpha), t, {}, kWhite))|1
-ui/albcol.cpp|uint32_t color = cell.accent ? accent(ui_scheme()) : kWhite;|1
-ui/albcol.cpp|if (!draw_clipped(c, fonts_, role::albcolArtist.style(), cell.sub, tx * 64, line, aa, clip, {}, kWhite))|1
-ui/albcol.cpp|if (!draw_clipped(c, fonts_, ks, lift_tracks_[k], tx * 64, y, ka, clip, {}, kWhite))|1
+ui/albcol.cpp|cell.accent && i < nl ? accent(ui_scheme()) : kWhite))|1
 ui/app.cpp|fonts_.draw(warm, ts, it.name, 0, 100, kWhite, 256);|1
 ui/app.cpp|fonts_.draw(warm, ss, it.sub, 0, 100, kWhite, 256);|1
 ui/app.cpp|fonts_.draw(warm, role::watermark.style(), kOsName, 0, 100, kWhite, 256);|1
@@ -102,8 +100,6 @@ ui/fill.h|fonts.draw(c, st, text.c_str(), 0, 200, kWhite, 256, z);|1
 ui/glbackend.cpp|mip_build(r.s, nullptr, Rect{0, 2 * s0, r.s.w, 2 * s1}, tok::key_layer, half_);|1
 ui/hub.cpp|if (!draw_block(c, fonts_, st, s, hint_b_[k], to64(tok::hubEdge), base, px(tok::qpHintPitch), clip, false, kWhite,|1
 ui/hub.cpp|alpha256(letter_role().alpha), t, {}, kWhite);|1
-ui/hub.cpp|draw_text(c, ts, cell.title, x * 64, lift_ys_[0], ta, cap, {}, cell.accent ? accent(ui_scheme()) : kWhite);|1
-ui/hub.cpp|draw_text(c, cs, cell.sub, x * 64, lift_ys_[1], alpha256(caption_role().alpha), cap, {}, kWhite);|1
 ui/hud.cpp|false, kWhite, mul_a(a, r.alpha));|1
 ui/hud.cpp|ok = f.draw(c, st, line.c_str(), x64, base + (int)k * line_gap(f, st.px), kWhite, 256) && ok;|1
 ui/hud.cpp|build_part(i, r, [&](Canvas& c) { draw_centered(c, cv, cx - r.x0, cy - r.y0, kWhite, 256); });|1
@@ -193,6 +189,8 @@ ui/recoverypage.cpp|kWhite, alpha256(role::listCount.alpha));|1
 ui/recoverypage.cpp|look.scrim_rgb = tok::color_bg;|1
 ui/recoverypage.cpp|sc.fill(kScreen, tok::color_black);|1
 ui/roles.h|constexpr uint32_t kWhite = 0xFFFFFF;|1
+ui/rows.cpp|uint32_t color = cell.accent ? accent(ui_scheme()) : kWhite;|1
+ui/rows.cpp|ok = draw_run(c, f, l.runs[i], t.x0 * 64, l.ys[i], name ? ta : sa, cap, name ? color : kWhite) && ok;|1
 ui/rows.cpp|c.fill(q, kWhite);|1
 ui/rows.cpp|c.blend(q, kWhite, a);|1
 ui/rows.cpp|tok::color_pageHeader, alpha256(fx_mul(ha, header_part_.alpha))) &&|1
@@ -252,10 +250,8 @@ ui/setuppage.cpp|sc.fill(kScreen, tok::color_black);|1
 ui/svclogin.cpp|bool ok = c.clip().empty() || fonts_.draw(c, st, s.c_str(), x64, base, kWhite, a);|1
 ui/svclogin.cpp|if (!fonts_.draw(c, role::listCount.style(), count.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,|1
 ui/svclogin.cpp|qr_draw(c, qr_, qr_box(), palette(ui_scheme()).bg, kWhite);|1
-ui/svcpage.cpp|if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, lift_ys_[0], ta, cap, {}, kWhite) |||1
-ui/svcpage.cpp|!draw_clipped(c, fonts_, cs, cell.sub, x * 64, lift_ys_[1], alpha256(cr.alpha), cap, {}, kWhite))|1
 ui/svcpage.cpp|if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, ys[i], alpha256(al), clip, {}, kWhite))|1
-ui/svcpage.cpp|{}, kWhite))|1
+ui/svcpage.cpp|if (!draw_run(c, fonts_, lift_runs_[0], tx * 64, base, alpha256(role::detailSub.alpha), clip, kWhite))|1
 ui/svcpage.cpp|{px(tok::hubEdge) + dx, 0, kPortraitW + dx, kPortraitH}, {}, kWhite);|1
 ui/svcpage.cpp|alpha256(role::npArtist.alpha), clip, {}, kWhite) &&|1
 ui/svcpage.cpp|alpha256(role::npAlbum.alpha), clip, {}, kWhite) &&|1

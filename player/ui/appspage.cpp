@@ -183,7 +183,7 @@ bool AppsPage::row_text(const AppsRow& r, int top, TileText& t)
     int tx = px(tok::detailTextX), right = px(canvas_w() - tok::hubEdge);
     int dot = fx_round(fx_mul(tok::capHeight, fx_int(t.ts.px)));
     t.x64 = (tx + dot) * 64 + fonts_.width64(t.ts, " ");
-    t.n = wrap_lines(t.lines, fonts_, t.ts, r.name, right * 64 - t.x64, (size_t)(tok::detailTitleLines >> kFxBits));
+    t.n = wrap_text(t.lines, fonts_, t.ts, r.name, right * 64 - t.x64, (size_t)(tok::detailTitleLines >> kFxBits));
     t.clip = Rect{tx, top, right, top + px(tok::detailRow)};
     t.hi = tok::alpha_full;
     t.lo = tok::alpha_high;
@@ -272,7 +272,7 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     int n = std::max<int>(1, (int)tt.n);
     TextStyle ws = role::detailSub.style();
     size_t nw =
-        wrap_lines(lift_words_, fonts_, ws, r.word, (right - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
+        wrap_text(lift_words_, fonts_, ws, r.word, (right - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
     for (size_t i = 0; i < nw; i++) {
         int sub = top + px(tok::detailTitleDrop + (n - 1) * pitch + (fx)(i + 1) * subp);
         if (!draw_clipped(c, fonts_, ws, lift_words_[i], tx * 64, sub, alpha256(role::detailSub.alpha),

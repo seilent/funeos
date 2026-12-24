@@ -408,8 +408,21 @@ void SvcPage::start()
     if (mode_ == Mode::Artist)
         chrome_.measure(fonts_, "artist", {"albums", "songs"});
     bottom_ = content_bottom();
-    for (int p = mode_ == Mode::Artist ? 1 : 0; p < kPivotsMax; p++)
-        panes_[p].set_fonts(&fonts_);
+    for (int p = 0; p < kPivotsMax; p++)
+        fresh_pane(p);
+}
+
+void SvcPage::fresh_pane(int p)
+{
+    panes_[p] = ListView();
+    if (mode_ == Mode::Artist && p == 0)
+        return;
+    panes_[p].set_fonts(&fonts_, [](Fonts& f, int, const Row& r, RowLines& l) {
+        if (r.kind == Row::Grid)
+            grid_row_lines(f, r, tok::gridTile, l);
+        else
+            list_row_lines(f, r, l);
+    });
 }
 
 SvcFeed& SvcPage::cur() { return levels_[mode_ == Mode::Artist ? 0 : (size_t)pivot_].back().feed; }
@@ -551,7 +564,7 @@ void SvcPage::open_hub(const SvcView& v, int64_t now, bool radio)
         levels_[p][0].feed.reset(s ? std::string() : nodes_[p], s, false, local[p]);
         rows_[p] = SvcRows();
         rows_[p].unfinished = unfinished_;
-        panes_[p] = ListView();
+        fresh_pane((int)p);
         bind((int)p, now, 0);
     }
     pivot_ = 0;
@@ -578,7 +591,7 @@ void SvcPage::open_detail(const SvcView& v, const SvcRow& r, int64_t now)
         rows_[p].unfinished = unfinished_;
         rows_[p].filtered = mode_ == Mode::Artist;
         rows_[p].album = mode_ == Mode::Album;
-        panes_[p] = ListView();
+        fresh_pane(p);
         bind(p, now, 0);
     }
     pivot_ = 0;
@@ -597,7 +610,7 @@ void SvcPage::close()
     for (int p = 0; p < kPivotsMax; p++) {
         rows_[p] = SvcRows();
         rows_[p].unfinished = unfinished_;
-        panes_[p] = ListView();
+        fresh_pane(p);
     }
     pivot_ = 0;
     want_ = Want::None;
@@ -1070,8 +1083,6 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
         int x = px(p.cell_x[(size_t)i]);
         Scope scope(Fit::Std, "svc.grid");
         int tile = std_px(tok::gridTile);
-        Role cr = role::gridCaption;
-        TextStyle cs = cr.style();
         bool focused = !hide_focus && row == p.focus_row() && i == p.focus_col();
         Rect t{x, top, x + tile, top + tile};
         int item = rows_[pivot_].item(row, i);
@@ -1080,10 +1091,6 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
         const Image* img = sr ? tiles_.service(id_, sr->art, tile, SvcArtPrio::Tile, &cover) : nullptr;
         if (sr && !twin_)
             art_cells_.push_back({t, tile, 0xFFFFFFFFu, sr->art, !img});
-        fx drop = tok::tileCaptionDrop;
-        fx pitch = tok::tileCaptionPitch;
-        Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
-        int ta = alpha256(focused ? tok::alpha_full : tok::type_gridCaption_alphaName);
         if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t, focused ? px(tok::focus_border) : 0,
                            role::boxCaptionLib, tok::boxLines >> kFxBits))
             retry_ = true;
@@ -1095,19 +1102,7 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
             g.clip = c.clip();
             glows_.push_back(g);
         }
-        grow_runs(lift_runs_, 2);
-        if (lift_ys_.size() < 2)
-            lift_ys_.resize(2);
-        lift_ys_[0] = top + tile + px(drop);
-        lift_ys_[1] = top + tile + px(drop + pitch);
-        if (!cell.sub.empty()) {
-            fonts_.run_into(lift_runs_[0], cs, cell.title, Dir::Auto);
-            fonts_.run_into(lift_runs_[1], cs, cell.sub, Dir::Auto);
-            if (!lift_lines(fonts_, lift_runs_.data(), 2, lift_ys_.data(), x * 64, cap))
-                retry_ = true;
-        }
-        if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, lift_ys_[0], ta, cap, {}, kWhite) ||
-            !draw_clipped(c, fonts_, cs, cell.sub, x * 64, lift_ys_[1], alpha256(cr.alpha), cap, {}, kWhite))
+        if (!draw_caption(c, fonts_, cell, t, focused))
             retry_ = true;
     }
 }
@@ -1153,12 +1148,14 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
     for (size_t i = 0; i < tt.n; i++)
         if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, ys[i], alpha256(al), clip, {}, kWhite))
             retry_ = true;
-    if (!r->subtitle.empty()) {
-        int n = std::max<int>(1, (int)tt.n);
-        int base = top + px(tok::detailTitleDrop + (n - 1) * pitch + sub);
-        if (!draw_clipped(c, fonts_, role::detailSub.style(), r->subtitle, tx * 64, base,
-                          alpha256(role::detailSub.alpha), {tx, top, px(canvas_w() - tok::hubEdge), top + px(tok::detailRow)},
-                          {}, kWhite))
+    int n = std::max<int>(1, (int)tt.n);
+    TextStyle ws = role::detailSub.style();
+    grow_runs(lift_runs_, 1);
+    size_t line = 0;
+    for (const auto& w : kept_lines(fonts_, ws, r->subtitle, (clip.x1 - tx) * 64, (size_t)kRowLines)) {
+        int base = top + px(tok::detailTitleDrop + (n - 1) * pitch + (fx)(++line) * sub);
+        line_run(lift_runs_[0], fonts_, ws, r->subtitle, w.first, w.second);
+        if (!draw_run(c, fonts_, lift_runs_[0], tx * 64, base, alpha256(role::detailSub.alpha), clip, kWhite))
             retry_ = true;
     }
 }
@@ -1167,11 +1164,10 @@ bool SvcPage::album_text(const SvcRow& r, int top, TileText& t)
 {
     t.reset();
     t.ts = role::detailTitle.style();
-    int tx = px(tok::detailTextX);
-    t.n = wrap_lines(t.lines, fonts_, t.ts, r.title, (kPortraitW - tx) * 64,
-                     (size_t)(tok::detailTitleLines >> kFxBits));
+    int tx = px(tok::detailTextX), right = px(canvas_w() - tok::hubEdge);
+    t.n = wrap_text(t.lines, fonts_, t.ts, r.title, (right - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
     t.x64 = tx * 64;
-    t.clip = Rect{tx, top, kPortraitW, top + px(tok::detailRow)};
+    t.clip = Rect{tx, top, right, top + px(tok::detailRow)};
     t.hi = tok::alpha_full;
     t.lo = tok::alpha_high;
     t.steps = !rings_.on;
@@ -1260,7 +1256,8 @@ Rect SvcPage::focus_box(int row, int col)
     int x = px(p.cell_x[(size_t)col]), top = p.row_px(row);
     Scope scope(Fit::Std, "svc.grid");
     int tile = std_px(tok::gridTile);
-    Rect t{x, top, x + tile, top + tile}, cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
+    Rect t{x, top, x + tile, top + tile};
+    Rect cap{x, t.y1, t.x1, t.y1 + px(tok::tileCaptionBand) + p.slot(row).lines.add[0]};
     return t.grow(px(tok::focus_border)).unite(cap);
 }
 

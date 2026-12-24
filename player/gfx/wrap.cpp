@@ -13,6 +13,14 @@ using Ranges = std::vector<std::pair<size_t, size_t>>;
 using Width = std::function<int(size_t, size_t)>;
 using Step = std::function<size_t(size_t, size_t)>;
 
+constexpr size_t kKeptLines = 128, kKeptText = 1024;
+
+bool same_face(const TextStyle& a, const TextStyle& b)
+{
+    return a.px == b.px && a.weight == b.weight && a.track64 == b.track64 && a.tcase == b.tcase && a.saver == b.saver &&
+           a.serif == b.serif && a.tabular == b.tabular;
+}
+
 bool thai_follow(uint32_t c) { return c == 0x0E30 || c == 0x0E32 || c == 0x0E33 || c == 0x0E45; }
 
 bool thai_sonorant(uint32_t c)
@@ -482,6 +490,77 @@ void wrap_block(Fonts& f, const TextStyle& st, std::string_view s, int width64, 
         for (GlyphRun& r : out.runs)
             r.complete = false;
     }
+}
+
+const std::vector<std::pair<size_t, size_t>>& kept_lines(Fonts& f, const TextStyle& st, std::string_view s, int width64,
+                                                         size_t max_lines)
+{
+    struct Kept {
+        const Fonts* f = nullptr;
+        TextStyle st;
+        std::string s;
+        int width64 = 0;
+        size_t max = 0;
+        bool ready = false;
+        uint64_t used = 0;
+        Ranges lines;
+    };
+    thread_local std::vector<Kept> kept(kKeptLines);
+    thread_local TextBlock b;
+    thread_local uint64_t tick = 0;
+    bool ready = f.faces_ready();
+    Kept* old = &kept[0];
+    tick++;
+    for (Kept& k : kept) {
+        if (k.f == &f && k.width64 == width64 && k.max == max_lines && k.ready == ready && same_face(k.st, st) &&
+            k.s == s) {
+            k.used = tick;
+            return k.lines;
+        }
+        if (k.used < old->used)
+            old = &k;
+    }
+    wrap_block(f, st, s, width64, {1, max_lines}, b, 0);
+    if (!b.complete || s.size() > kKeptText)
+        return b.lines;
+    old->f = &f;
+    old->st = st;
+    old->s.assign(s);
+    old->width64 = width64;
+    old->max = max_lines;
+    old->ready = ready;
+    old->used = tick;
+    old->lines = b.lines;
+    return old->lines;
+}
+
+void line_run(GlyphRun& out, Fonts& f, const TextStyle& st, std::string_view s, size_t b, size_t e, int keep)
+{
+    size_t at = 0;
+    while (s.size() > kBidiParaMax) {
+        std::string_view h = bidi_head(s);
+        size_t skip = s[h.size()] == ' ' ? h.size() + 1 : h.size();
+        if (b < at + skip) {
+            s = h;
+            break;
+        }
+        at += skip;
+        s.remove_prefix(skip);
+    }
+    f.run_into(out, st, s, b - at, e - at, Dir::Auto, keep);
+}
+
+size_t wrap_text(std::vector<std::string>& out, Fonts& f, const TextStyle& st, std::string_view s, int width64,
+                 size_t max_lines)
+{
+    const Ranges& rows = kept_lines(f, st, s, width64, max_lines);
+    while (out.size() < rows.size()) {
+        out.emplace_back();
+        out.back().reserve(kRunReserve);
+    }
+    for (size_t i = 0; i < rows.size(); i++)
+        out[i].assign(s.substr(rows[i].first, rows[i].second - rows[i].first));
+    return rows.size();
 }
 
 void block_room(TextBlock& b, size_t n)

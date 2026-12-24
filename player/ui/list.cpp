@@ -51,6 +51,11 @@ uint32_t row_key(const Row& r)
                  (uint64_t)r.ring << 10 | (uint64_t)(r.accent && accent_off()) << 11;
     for (const std::string* s : {&r.primary, &r.secondary, &r.album, &r.number, &r.trailing})
         h = hash64(*s, h);
+    for (int i = 0; r.kind == Row::Grid && i < r.ncells; i++) {
+        const Cell& c = r.cells[i];
+        h = hash64(c.sub, hash64(c.title, h ^ (uint64_t)c.letter << 12 ^ (uint64_t)c.accent << 13 ^
+                                              (uint64_t)(c.accent && accent_off()) << 14));
+    }
     return (uint32_t)(h ^ h >> 32) | 1u;
 }
 
@@ -817,7 +822,7 @@ fx ListView::hit_h(int row, bool& box, bool& line)
 {
     box = box_row && row == 0;
     line = !box && !cell_x.empty() && m_->cells(row) == 1 && slot(row).kind != Row::Grid;
-    return box ? box_h : line ? sz().rowHeight + (fx)(row_h(row) - pitch_) : cell_h;
+    return box ? box_h : line ? sz().rowHeight + (fx)(row_h(row) - pitch_) : cell_h_at(row);
 }
 
 int ListView::hit(fx x, fx y, int& col, bool& ring)

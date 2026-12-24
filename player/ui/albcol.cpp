@@ -263,56 +263,54 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
         return;
     int tx = side + px(tok::albcolTextGap), right = px(canvas_w() - tok::edge);
     Rect clip{tx, top, right, top + side};
-    TextStyle ts = role::albcolTitle.style();
-    size_t nl = wrap_lines(lift_text_, fonts_, ts, cell.title, (right - tx) * 64,
-                           (size_t)(tok::albcolTitleLines >> kFxBits));
+    if (clip.intersect(c.clip()).empty())
+        return;
+    TextStyle ts = role::albcolTitle.style(), as = role::albcolArtist.style(), ks = role::sectionLabel.style();
+    int w64 = (right - tx) * 64;
+    auto box = [&](const TextStyle& s) { return fonts_.ascent(s.px) + fonts_.descent(s.px); };
+    size_t nr = 0;
+    auto put = [&](const TextStyle& s, std::string_view text, const std::pair<size_t, size_t>& r, int y) {
+        grow_runs(lift_runs_, nr + 1);
+        if (lift_ys_.size() <= nr)
+            lift_ys_.resize(nr + 1);
+        lift_ys_[nr] = y;
+        line_run(lift_runs_[nr++], fonts_, s, text, r.first, r.second);
+    };
     int base = top + px(tok::albcolTitleTop + fx_mul(tok::capHeight, tok::type_albcolTitle_size));
-    uint32_t color = cell.accent ? accent(ui_scheme()) : kWhite;
-    int n = std::max<int>(1, (int)nl);
-    int line = base + px((fx)(n - 1) * tok::albcolTitlePitch + tok::albcolArtistPitch);
+    for (const auto& r : kept_lines(fonts_, ts, cell.title, w64, (size_t)(tok::albcolTitleLines >> kFxBits)))
+        put(ts, cell.title, r, base + px((fx)nr * tok::albcolTitlePitch));
+    size_t nl = nr;
+    int line = base + px((fx)(std::max<int>(1, (int)nl) - 1) * tok::albcolTitlePitch + tok::albcolArtistPitch);
+    for (const auto& r : kept_lines(fonts_, as, cell.sub, w64, (size_t)kRowLines))
+        put(as, cell.sub, r, line + (int)(nr - nl) * box(as));
+    size_t na = nr;
     const LibAlbum& a = snap_->album(cell.album);
-    TextStyle ks = role::sectionLabel.style();
     int tail = tok::albcolTrackTail ? fonts_.descent(ks.px) : 0;
-    size_t nt = 0;
-    for (int y = line + px(tok::albcolTrackDrop); nt < a.count && y + tail <= top + side;
-         y += px(tok::albcolTrackPitch)) {
-        if (lift_tracks_.size() <= nt) {
-            lift_tracks_.emplace_back();
-            lift_tracks_.back().reserve(kRunReserve);
-        }
-        lift_tracks_[nt].assign(snap_->str(snap_->track(snap_->album_track(a.first + (uint32_t)nt)).title));
-        nt++;
-    }
-    size_t nr = nl + 1 + nt;
-    grow_runs(lift_runs_, nr);
-    if (lift_ys_.size() < nr)
-        lift_ys_.resize(nr);
-    for (size_t i = 0; i < nl; i++) {
-        lift_ys_[i] = base + px((fx)i * tok::albcolTitlePitch);
-        fonts_.run_into(lift_runs_[i], ts, lift_text_[i], Dir::Auto);
-    }
-    lift_ys_[nl] = line;
-    fonts_.run_into(lift_runs_[nl], role::albcolArtist.style(), cell.sub, Dir::Auto);
-    for (size_t k = 0; k < nt; k++) {
-        lift_ys_[nl + 1 + k] = line + px(tok::albcolTrackDrop) + (int)k * px(tok::albcolTrackPitch);
-        fonts_.run_into(lift_runs_[nl + 1 + k], ks, lift_tracks_[k], Dir::Auto);
+    int step = px(tok::albcolTrackPitch), apart = px(tok::albcolTrackPitch * 4 / 3), bottom = top + side - tail;
+    int y = line + std::max(0, (int)(na - nl) - 1) * box(as) + px(tok::albcolTrackDrop);
+    bool tall = false;
+    for (uint32_t k = 0; k < a.count && y <= bottom; k++) {
+        std::string_view name = snap_->str(snap_->track(snap_->album_track(a.first + k)).title);
+        const auto& rows = kept_lines(fonts_, ks, name, w64, (size_t)kRowLines);
+        bool more = rows.size() > 1;
+        if (k)
+            y += tall || more ? apart : step;
+        int last = y + (more ? (int)rows.size() - 1 : 0) * step;
+        if (last > bottom && k)
+            break;
+        for (size_t i = 0; i < rows.size() && y + (int)i * step <= bottom; i++)
+            put(ks, name, rows[i], y + (int)i * step);
+        y = last;
+        tall = more;
     }
     if (!lift_lines(fonts_, lift_runs_.data(), nr, lift_ys_.data(), tx * 64, clip))
         retry_ = true;
-    for (size_t i = 0; i < nl; i++)
-        if (!draw_clipped(c, fonts_, ts, lift_text_[i], tx * 64, lift_ys_[i], alpha256(role::albcolTitle.alpha), clip,
-                          {}, color))
-            retry_ = true;
-    line = lift_ys_[nl];
-    int aa = alpha256(role::albcolArtist.alpha);
-    if (!draw_clipped(c, fonts_, role::albcolArtist.style(), cell.sub, tx * 64, line, aa, clip, {}, kWhite))
-        retry_ = true;
+    int ta = alpha256(role::albcolTitle.alpha), aa = alpha256(role::albcolArtist.alpha);
     int ka = alpha256(role::sectionLabel.alpha);
-    for (size_t k = 0; k < nt; k++) {
-        int y = lift_ys_[nl + 1 + k];
-        if (!draw_clipped(c, fonts_, ks, lift_tracks_[k], tx * 64, y, ka, clip, {}, kWhite))
+    for (size_t i = 0; i < nr; i++)
+        if (!draw_run(c, fonts_, lift_runs_[i], tx * 64, lift_ys_[i], i < nl ? ta : i < na ? aa : ka, clip,
+                      cell.accent && i < nl ? accent(ui_scheme()) : kWhite))
             retry_ = true;
-    }
 }
 
 bool AlbumColPage::cell_glow(int row, int col, bool focused, fx level, GlowRec& g)

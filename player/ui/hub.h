@@ -466,8 +466,6 @@ private:
     bool grid_up_ = false, bottom_said_ = false, twin_ = false, rest_ = false;
     bool touch_content_ = false;
     fx touch_x_ = INT32_MIN / 2, touch_y_ = INT32_MIN / 2;
-    std::vector<GlyphRun> lift_runs_;
-    std::vector<int> lift_ys_;
     LineEdges title_edge_[2];
     mutable std::string line_;
     std::string card_step_;

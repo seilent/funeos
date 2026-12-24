@@ -561,7 +561,7 @@ g() {
     mkdir -p "$(dirname "$f")"
     cp grp.flac "$f"
     for t; do a+=(--set-tag="$t"); done
-    ((${#a[@]} == 0)) || metaflac "${a[@]}" "$f"
+    ((${#a[@]} == 0)) || metaflac --no-utf8-convert "${a[@]}" "$f"
 }
 for i in $(seq -w 1 12); do
     g "mixed/$i.flac" "TITLE=Mixed $i" "ARTIST=Artist $i" 'ALBUM=Mixed Bag' "TRACKNUMBER=$i"
@@ -583,6 +583,25 @@ ff -i grp.flac -c copy -metadata title='Звёзды ♥ ★' -metadata artist='
     -metadata track='1' group/cyr/1.flac
 ff -i grp.flac -c copy -metadata title='Ночь ♥' -metadata artist='Сова' -metadata album='Звёзды ♥ ★' \
     -metadata track='2' group/cyr/2.flac
+i=0
+for t in 'Evening Trains Along The Northern Coast Line' 'Rain' 'Slow Water Under The Old Stone Bridge' \
+    'Letters From A House With No Address' 'Lanterns' 'The Last Ferry Leaves At Quarter Past Nine' 'Harbour Bells' \
+    'A Map Of Every Street We Walked That Winter'; do
+    i=$((i + 1))
+    g "zlong/$i.flac" "TITLE=$t" 'ARTIST=Zulu Harbour Light Orchestra And Friends' \
+        'ALBUM=Zulu Evenings Recorded On The Long Way Home From The Sea' "TRACKNUMBER=$i"
+    g "zshort/$i.flac" "TITLE=Part $i" ARTIST=Zed ALBUM=Zest "TRACKNUMBER=$i"
+done
+g zmixed/1.flac TITLE=Rain ARTIST=Zed ALBUM=Zinc TRACKNUMBER=1
+g zmixed/2.flac 'TITLE=Slow Water Under The Old Stone Bridge' ARTIST=Zed ALBUM=Zinc TRACKNUMBER=2
+g zmixed/3.flac TITLE=Lanterns ARTIST=Zed ALBUM=Zinc TRACKNUMBER=3
+g zmixed/4.flac 'TITLE=Harbour Bells' ARTIST=Zed ALBUM=Zinc TRACKNUMBER=4
+for i in 1 2; do
+    g "zrtl/$i.flac" "TITLE=שיר $i" 'ARTIST=להקת החוף Harbour Club מתל אביב' 'ALBUM=הקלטות מהקיץ Live בתל אביב' \
+        "TRACKNUMBER=$i"
+    g "zthai/$i.flac" "TITLE=เพลง $i" 'ARTIST=ชายฝั่ง ภูมิใจ ร้องเพลงอีกครั้ง' \
+        'ALBUM=น้ำค้างแข็งบนทุ่งหญ้า ร้องเพลงอีกครั้ง' "TRACKNUMBER=$i"
+done
 for i in 1 2 3; do
     g "vatag/$i.flac" "TITLE=Tagged Mix $i" "ARTIST=Delta $i" 'ALBUM=Tagged Mix' 'ALBUMARTIST=Various Artists' "TRACKNUMBER=$i"
     g "feat/$i.flac" "TITLE=Solo $i" ARTIST=Solo 'ALBUM=Solo Album' "TRACKNUMBER=$i"

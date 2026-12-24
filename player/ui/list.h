@@ -364,6 +364,7 @@ public:
     bool painting() const { return paint_; }
     pos64 row_top(int row) const { return add_.empty() || row <= 0 ? (pos64)row * pitch_ : grown_top(row); }
     pos64 row_h(int row) const { return pitch_ + (row >= 0 && (size_t)row < add_.size() ? add_[(size_t)row] : 0); }
+    fx cell_h_at(int row) const { return cell_h ? cell_h + (fx)(row_h(row) - pitch_) : 0; }
     int row_px(int row) const { return px64(row_top(row)) + view_px(); }
     uint32_t gen() const { return gen_; }
     pos64 lift() const { return lift_at(scroll_.pos()); }

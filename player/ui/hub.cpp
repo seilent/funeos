@@ -612,12 +612,16 @@ private:
 }
 
 Hub::Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set, bool box)
-    : fonts_(f), tiles_(t), glyphs_(g), set_(set), box_(box), lift_ys_(2)
+    : fonts_(f), tiles_(t), glyphs_(g), set_(set), box_(box)
 {
-    grow_runs(lift_runs_, 2);
     line_.reserve(kRunReserve);
     for (ListView& p : panes_)
-        p.set_fonts(&fonts_);
+        p.set_fonts(&fonts_, [](Fonts& fo, int, const Row& r, RowLines& l) {
+            if (r.kind == Row::Grid)
+                grid_row_lines(fo, r, kGrid.tile, l);
+            else
+                list_row_lines(fo, r, l);
+        });
 }
 
 Hub::~Hub() = default;
@@ -1086,7 +1090,6 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         int x = px(pane.cell_x[i]);
         Scope scope(Fit::Std, "hub.grid");
         int tile = std_px(kGrid.tile);
-        TextStyle cs = caption_role().style();
         bool focused = !hide_focus && row == pane.focus_row() && i == pane.focus_col();
         Rect t{x, top, x + tile, top + tile};
         fx framed = pane.press_frame(row, i, now);
@@ -1119,23 +1122,8 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
                 glows_.push_back(g);
             }
         }
-        fx drop = tok::tileCaptionDrop;
-        fx pitch = tok::tileCaptionPitch;
-        Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
-        TextStyle ts = cs;
-        if (cell.accent)
-            accent_bold(ts);
-        int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : tok::type_gridCaption_alphaName);
-        lift_ys_[0] = top + tile + px(drop);
-        lift_ys_[1] = top + tile + px(drop + pitch);
-        if (!cell.sub.empty()) {
-            fonts_.run_into(lift_runs_[0], ts, cell.title, Dir::Auto);
-            fonts_.run_into(lift_runs_[1], cs, cell.sub, Dir::Auto);
-            if (!lift_lines(fonts_, lift_runs_, lift_ys_, x * 64, cap))
-                retry_ = true;
-        }
-        draw_text(c, ts, cell.title, x * 64, lift_ys_[0], ta, cap, {}, cell.accent ? accent(ui_scheme()) : kWhite);
-        draw_text(c, cs, cell.sub, x * 64, lift_ys_[1], alpha256(caption_role().alpha), cap, {}, kWhite);
+        if (!draw_caption(c, fonts_, cell, t, focused))
+            retry_ = true;
     }
 }
 
@@ -1428,13 +1416,15 @@ bool Hub::cell_rects(int row, int col, Rect& tile, Rect& title)
         return false;
     int top = pane.row_px(row), x = px(pane.cell_x[(size_t)col]);
     Scope scope(Fit::Std, "hub.grid");
-    int side = std_px(kGrid.tile), base = top + side + px(tok::tileCaptionDrop);
+    int side = std_px(kGrid.tile);
     TextStyle ts = caption_role().style();
     if (r.cells[col].accent)
         accent_bold(ts);
     int down = title_edge_[(row + col) & 1].at(fonts_, ts, r.cells[col].title.c_str()).down;
     tile = Rect{x, top, x + side, top + side};
-    title = Rect{0, top + side, kPortraitW, std::min(base + down, top + side + px(tok::tileCaptionBand))};
+    title = Rect{0, top + side, kPortraitW,
+                 std::min(caption_base(fonts_, r.cells[col], tile) + down,
+                          top + side + px(tok::tileCaptionBand) + r.lines.add[0])};
     return true;
 }
 
@@ -1886,7 +1876,8 @@ Rect Hub::focus_box(int row, int col)
             return {};
         Scope scope(Fit::Std, "hub.grid");
         int x = px(pane.cell_x[(size_t)col]), tile = std_px(kGrid.tile);
-        Rect t{x, top, x + tile, top + tile}, cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
+        Rect t{x, top, x + tile, top + tile};
+        Rect cap{x, t.y1, t.x1, t.y1 + px(tok::tileCaptionBand) + r.lines.add[0]};
         return r.cells[col].letter ? t : t.grow(px(tok::focus_border)).unite(cap);
     }
     if (r.kind == Row::Divider)

@@ -846,8 +846,8 @@ bool ArtistPage::album_text(uint32_t album, int top, TileText& t)
     t.reset();
     t.ts = role::detailTitle.style();
     int tx = px(tok::detailTextX + kArtist.list_x), right = px(canvas_w() - tok::hubEdge);
-    t.n = wrap_lines(t.lines, fonts_, t.ts, snap_->str(snap_->album(album).title), (right - tx) * 64,
-                     (size_t)(tok::detailTitleLines >> kFxBits));
+    t.n = wrap_text(t.lines, fonts_, t.ts, snap_->str(snap_->album(album).title), (right - tx) * 64,
+                    (size_t)(tok::detailTitleLines >> kFxBits));
     t.x64 = tx * 64;
     t.clip = Rect{tx, top, right, top + px(tok::detailRow)};
     t.hi = tok::alpha_full;

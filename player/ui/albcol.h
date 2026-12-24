@@ -52,6 +52,7 @@ public:
     RingAt ring_at(int row, bool focused);
     Rect focus_box(int row);
     void jump(int section, int64_t now);
+    void place(int row, int64_t now);
     void sections(bool avail[kSectionCount]) const;
     int focus_section() const;
     bool row_target(Kind& k, uint32_t& index) const;
@@ -82,7 +83,6 @@ private:
     std::vector<GlowRec> glows_;
     std::vector<Rect> glow_holes_;
     void draw_entry(Canvas& c, const Cell& cell, int top, int row, int64_t now, bool focused, int rank);
-    void place(int row, int64_t now);
     void tile_tail(const AskRows& asks, int64_t now);
 
     AlbumColRows rows_;
@@ -91,7 +91,6 @@ private:
     int top_section_ = -1;
     uint32_t hidden_ = kNone;
     bool books_ = false;
-    std::vector<std::string> lift_tracks_;
 };
 
 }

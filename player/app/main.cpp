@@ -5439,7 +5439,9 @@ std::string fonts_dir();
                             std::replace(title.begin(), title.end(), '_', ' ');
                             if (r < 0 && (how[1] != '#' || how.size() > 2))
                                 r = list_find(m, [&](const Row& row, const std::string& no) {
-                                    return how[1] == '#' ? no == how.substr(2) : row.primary == title;
+                                    bool cell = std::any_of(row.cells, row.cells + row.ncells,
+                                                            [&](const Cell& c) { return c.title == title; });
+                                    return how[1] == '#' ? no == how.substr(2) : row.primary == title || cell;
                                 });
                             if (r < 0 || r >= n) {
                                 fprintf(stderr, "funeos: shot focus %s not found\n", how.c_str());
@@ -10260,6 +10262,30 @@ std::string fonts_dir();
             key(at, Ev::KnobDouble);
         }
         end = at + num(1, 0);
+    } else if (kind == "albcol") {
+        std::string who = f.size() > 2 && !f[2].empty() ? f[2].substr(1) : "";
+        std::replace(who.begin(), who.end(), '_', ' ');
+        enter_hub(kAlbumPivot);
+        acts.push_back({2600, [&](int t) { app.open_jump(t); }});
+        key(3200, Ev::KnobSelect);
+        acts.push_back({4800, [&app, &broken, who](int t) {
+                            AlbumColPage& col = app.albcol_page();
+                            const ListView& l = col.pane();
+                            int n = l.model() ? l.model()->count() : 0, r = 0;
+                            Row row;
+                            for (; r < n; r++) {
+                                l.model()->fill(r, row);
+                                if (!row.cells[0].letter && row.primary == who)
+                                    break;
+                            }
+                            if (r == n) {
+                                fprintf(stderr, "funeos: albcol: no album %s\n", who.c_str());
+                                broken = true;
+                                return;
+                            }
+                            col.place(r, t);
+                        }});
+        end = 4800 + num(1, 500);
     } else if (kind == "t3aartist") {
         std::string who = f.size() > 2 && !f.back().empty() && f.back()[0] == '@' ? f.back() : "";
         if (who.empty()) {
@@ -12500,15 +12526,18 @@ std::string fonts_dir();
                 y = row_y(l, r);
             };
         };
-        auto grid_cell = [&](bool letter) {
-            where = [&app, letter](fx& x, fx& y) {
+        auto grid_cell = [&](bool letter, bool longest) {
+            where = [&app, letter, longest](fx& x, fx& y) {
                 ListView& l = app.hub().pane();
+                size_t most = 0;
                 for (int r = l.first_visible(); r <= l.last_visible(); r++)
                     for (int c = l.slot(r).ncells - 1; c >= 0; c--)
-                        if (l.slot(r).cells[c].letter == letter) {
+                        if (const Cell& cell = l.slot(r).cells[c]; cell.letter == letter && cell.title.size() >= most) {
                             x = l.cell_x[(size_t)c] + kept_u(l.cell_w) / 2;
                             y = (fx)((pos64)l.top() + l.row_top(r) - l.offset()) + kept_u(l.cell_w) / 2;
-                            return;
+                            if (!longest)
+                                return;
+                            most = cell.title.size() + 1;
                         }
             };
         };
@@ -12531,10 +12560,10 @@ std::string fonts_dir();
                                     app.hub().invalidate();
                                 }});
             list_row([&app]() -> ListView& { return app.hub().pane(); }, -1, item == "hubsongsend");
-        } else if (item == "hubalbums" || item == "hubletter" || item == "hubletterfocus") {
+        } else if (item == "hubalbums" || item == "hubalbumslong" || item == "hubletter" || item == "hubletterfocus") {
             enter_hub(kAlbumPivot);
             at = 3000;
-            grid_cell(item != "hubalbums");
+            grid_cell(item == "hubletter" || item == "hubletterfocus", item == "hubalbumslong");
             if (item == "hubletterfocus")
                 acts.push_back({at - 400, [&app](int t) {
                                     ListView& l = app.hub().pane();
@@ -15123,8 +15152,8 @@ std::string fonts_dir();
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
-                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings|playlists[:in]], t4n:MS, t4nback:MS[:artist|album][:key|in][:qpoff], t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
-                        "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
+                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubalbumslong|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings|playlists[:in]], t4n:MS, t4nback:MS[:artist|album][:key|in][:qpoff], t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
+                        "t3c:MS[:back], albcol:MS:@ALBUM, t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "

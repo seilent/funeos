@@ -504,7 +504,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     press_text_.ys.reserve((size_t)(tok::detailTitleLines >> kFxBits));
     press_glow_.reserve((size_t)(tok::detailTitleLines >> kFxBits));
     reserve_press_glow();
-    int step_h = std::max({px(tok::detailRow), px(tok::albcolPitch), px(grid_lay().pitch),
+    int step_h = std::max({px(tok::detailRow), px(tok::albcolPitch), px(grid_lay().pitch) + caption_most(),
                            px(tok::rowCollection) + 2 * (kRowLines - 1) * grown_line_px(), px(tok::rowSong),
                            px(sz().rowHeight), px(sz().settingsPitch)});
     backend_.fade_reserve((size_t)kPortraitW * (size_t)(step_h + 1 + 2 * px(tok::focus_border)));
@@ -11394,7 +11394,7 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
         const ListModel* m = lv ? lv->model() : nullptr;
         if (!m || index < 0 || index >= m->count())
             return false;
-        pos64 h = lv->cell_h ? lv->cell_h : lv->row_h(index);
+        pos64 h = lv->cell_h ? lv->cell_h_at(index) : lv->row_h(index);
         pos64 row = (pos64)lv->top() + lv->row_top(index) - lv->offset();
         y = (fx)std::clamp<pos64>(row + h / 2, -reach, reach);
         return row >= (pos64)lv->top() - lv->lift() && row + h <= lv->bottom() && lv->row_at(y) == index;

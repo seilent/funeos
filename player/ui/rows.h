@@ -23,6 +23,7 @@ namespace fd {
 
 bool draw_clipped(Canvas& c, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
                   const Zoom& z, uint32_t color);
+bool draw_run(Canvas& c, Fonts& f, const GlyphRun& r, int x64, int base, int a, Rect clip, uint32_t rgb);
 int loop_dir(int from, int to, int n);
 
 struct ChromePart {
@@ -309,6 +310,10 @@ struct RingAt {
     Rect clip;
 };
 RingAt list_ring_at(const Row& r, int top, bool focused, int left = 0);
+int caption_base(Fonts& f, const Cell& cell, Rect t);
+int caption_most();
+void grid_row_lines(Fonts& f, const Row& r, fx tile, RowLines& out);
+bool draw_caption(Canvas& c, Fonts& f, const Cell& cell, Rect t, bool focused);
 void list_row_lines(Fonts& f, const Row& r, RowLines& out);
 void fit_label_path(Fonts& f, Row& r);
 bool draw_label_row(Canvas& c, Fonts& f, const Row& r, int top);

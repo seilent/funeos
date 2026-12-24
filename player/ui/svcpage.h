@@ -279,6 +279,7 @@ private:
     void refresh();
     void refocus(Level& l, int p, int64_t now);
     void bind(int p, int64_t now, uint64_t key);
+    void fresh_pane(int p);
     void layout(int p);
     void refilter();
     void retry();

@@ -439,7 +439,7 @@ protected:
     uint32_t target_ = kNone;
     std::vector<GlyphRun> lift_runs_;
     std::vector<int> lift_ys_;
-    std::vector<std::string> lift_text_, lift_words_;
+    std::vector<std::string> lift_words_;
     std::vector<GlowText> lift_glow_;
     TileText kept_tile_;
 };

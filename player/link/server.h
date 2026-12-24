@@ -541,6 +541,7 @@ private:
     uint8_t card_gate(const char*& text) const;
     size_t card_queued(uint32_t gen) const;
     bool dry_held() const;
+    bool card_moving() const;
     LinkResult card_write(Peer& p, int64_t now, bool work = true);
     void card_poll(int64_t now);
     void drain_tick(int64_t now);

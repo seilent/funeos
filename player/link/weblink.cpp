@@ -738,6 +738,14 @@ bool LinkServer::dry_held() const
     return std::any_of(card_waits_.begin(), card_waits_.end(), [](const CardWait& w) { return w.dry != nullptr; });
 }
 
+bool LinkServer::card_moving() const
+{
+    namespace k = proto::val::CARD_OP_KIND;
+    return std::any_of(card_waits_.begin(), card_waits_.end(), [](const CardWait& w) {
+        return w.c.type == proto::msg::CARD_OP && (w.op == k::rename || w.op == k::move);
+    });
+}
+
 LinkResult LinkServer::card_write(Peer& p, int64_t now, bool work)
 {
     const char* text = nullptr;
@@ -1010,6 +1018,8 @@ bool LinkServer::web_trash(Peer& p, LinkCommand& c, int64_t now)
         for (const std::string& b : busy)
             if (b == r || (b.size() > r.size() && b.compare(0, r.size(), r) == 0 && b[r.size()] == '/'))
                 return fail(LinkResult(proto::err::busy, "in use"));
+    if (c.type == m::PL_EDIT && card_moving())
+        return fail(LinkResult(proto::err::busy, "in use"));
     bool dry = dry_held() || (!run_.open && app_.web_card_playing());
     if (LinkResult g = card_write(p, now, !dry); g.code)
         return fail(g);

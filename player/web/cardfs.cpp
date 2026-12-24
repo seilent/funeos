@@ -35,6 +35,7 @@ constexpr const char* kRootLocks[] = {"playlists", "eq", "backup", "funeos-backu
                                       "wifi.txt"};
 constexpr const char* kRootTails[] = {".upt", ".sig", ".k", ".push", ".fnpl"};
 constexpr const char* kRootHeads[] = {"v1.upt.", "r1.upt."};
+constexpr const char* kWebListTmp = "list.tmp";
 
 bool ends(const std::string& s, const char* tail)
 {
@@ -1496,6 +1497,9 @@ struct OpRun {
     uint8_t trash(Trash& t);
     uint8_t restore(Trash& t);
     int dirs(const std::vector<std::string>& parts, size_t n, int& err);
+    int relist(const std::string& path, const std::string& source, const std::string& tmp, bool& landed,
+               int64_t& grown);
+    bool relist_trash();
     void follow();
     void lists(int root);
     void drops();
@@ -2127,9 +2131,58 @@ bool paths_apart(const std::vector<std::string>& paths)
     });
 }
 
+int OpRun::relist(const std::string& path, const std::string& source, const std::string& tmp, bool& landed,
+                  int64_t& grown)
+{
+    landed = false;
+    struct stat sb;
+    if (stat(path.c_str(), &sb) != 0)
+        return 0;
+    std::vector<uint8_t> raw;
+    if ((size_t)sb.st_size > kListReadMax || !read_file(path, raw, kListReadMax))
+        return -1;
+    std::string dir = dir_of(source);
+    M3u m = m3u_parse(raw, dir, c.root);
+    if (!m3u_relink(m, dir, job.moved, job.fold))
+        return 0;
+    std::vector<uint8_t> out = m3u_bytes(m);
+    if (out.size() > kListReadMax) {
+        fprintf(stderr, "funeos: web playlist %s not saved: %s\n", source.c_str(), strerror(EFBIG));
+        return -1;
+    }
+    grown = (int64_t)out.size() - (int64_t)raw.size();
+    if (write_atomic(path, out.data(), out.size(), tmp, 0644, WriteForm::Synced, &landed))
+        return 1;
+    fprintf(stderr, "funeos: web playlist %s not saved: %s\n", source.c_str(), strerror(errno));
+    return -1;
+}
+
+bool OpRun::relist_trash()
+{
+    bool any = false;
+    for (WebTrashEntry& e : st.trash)
+        for (size_t k = 0; e.card == c.key && !e.dir && k < e.paths.size(); k++) {
+            if (!writable_list(e.paths[k]) || fold_lower(dir_of(e.paths[k])) != "playlists")
+                continue;
+            std::string file = c.web() + "/" + kWebTrashDir + "/" + std::to_string(e.seq);
+            if (e.paths.size() > 1)
+                file += "/" + std::to_string(k);
+            bool landed = false;
+            int64_t grown = 0;
+            relist(file, e.paths[k], c.web() + "/" + kWebListTmp, landed, grown);
+            if (!landed)
+                continue;
+            e.bytes = (uint64_t)((int64_t)e.bytes + grown);
+            any = true;
+        }
+    if (any)
+        fsync_dir(c.web());
+    return any;
+}
+
 void OpRun::follow()
 {
-    if (folders.empty())
+    if (job.moved.empty())
         return;
     Trash t;
     if (int e = open_trash(st, o, c, t, false)) {
@@ -2137,6 +2190,7 @@ void OpRun::follow()
             fprintf(stderr, "funeos: web trash not read, its paths not moved: %s\n", strerror(e));
         return;
     }
+    bool relisted = relist_trash();
     auto folded = [this](const std::string& s) { return job.fold ? m3u_fold(s) : s; };
     std::vector<WebMove> tops;
     for (const WebMove& m : job.moved)
@@ -2169,16 +2223,19 @@ void OpRun::follow()
         e.paths = std::move(paths);
         any = true;
     }
-    if (!any)
-        return;
-    size_t size = web_slot_bytes(0, 0, next, st.seen).size();
+    size_t size = any ? web_slot_bytes(0, 0, next, st.seen).size() : 0;
     if (size > kWebTrashBytes && size > web_slot_bytes(0, 0, st.trash, st.seen).size()) {
         fprintf(stderr, "funeos: web trash paths not moved: %s\n", strerror(EFBIG));
-        return;
+        any = false;
     }
-    st.trash = std::move(next);
+    if (any)
+        st.trash = std::move(next);
+    if (!any && !relisted)
+        return;
     if (int e = write_index(st, o, t.web, t.gone))
         fprintf(stderr, "funeos: web trash index not written: %s\n", strerror(e));
+    if (relisted)
+        st.publish(c.key);
 }
 
 void OpRun::lists(int root)
@@ -2198,32 +2255,14 @@ void OpRun::lists(int root)
             continue;
         for (const WebEntry& f : files) {
             std::string source = t.name + "/" + f.name, path = abs_of(c, source);
-            struct stat sb;
             if (f.dir || !writable_list(source) ||
-                std::find(q.cached.begin(), q.cached.end(), m3u_fold(source)) != q.cached.end() ||
-                stat(path.c_str(), &sb) != 0)
+                std::find(q.cached.begin(), q.cached.end(), m3u_fold(source)) != q.cached.end())
                 continue;
-            std::vector<uint8_t> raw;
-            if ((size_t)sb.st_size > kListReadMax || !read_file(path, raw, kListReadMax)) {
-                job.failed++;
-                continue;
-            }
-            M3u m = m3u_parse(raw, t.name, c.root);
-            if (!m3u_relink(m, t.name, job.moved, job.fold))
-                continue;
-            std::vector<uint8_t> out = m3u_bytes(m);
-            if (out.size() > kListReadMax) {
-                fprintf(stderr, "funeos: web playlist %s not saved: %s\n", source.c_str(), strerror(EFBIG));
-                job.failed++;
-                continue;
-            }
             bool landed = false;
-            if (write_atomic(path, out.data(), out.size(), "", 0644, WriteForm::Synced, &landed)) {
-                job.lists++;
-            } else {
-                fprintf(stderr, "funeos: web playlist %s not saved: %s\n", source.c_str(), strerror(errno));
-                job.failed++;
-            }
+            int64_t grown = 0;
+            int n = relist(path, source, "", landed, grown);
+            job.lists += n > 0;
+            job.failed += n < 0;
             if (landed)
                 job.changed.push_back(path);
         }
@@ -2981,6 +3020,10 @@ std::shared_ptr<WebCardJob> WebCards::prep(uint32_t mtp, std::shared_ptr<const S
         bool seen = false;
         if (!e)
             e = sweep_parts(*st, o, c, t, seen);
+        if (!e && !absent(o, t.web, kWebListTmp)) {
+            e = gone_file(*st, o, t, kWebListTmp);
+            seen = true;
+        }
         if (!e && seen)
             e = write_index(*st, o, t.web, t.gone);
         if (e) {

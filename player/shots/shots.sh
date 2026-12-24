@@ -325,6 +325,14 @@ if [[ $board != pb ]]; then
 fi
 [[ $board != pb ]] && shot_list+=(settings:1200:pivot:connect settings:1200:pivot:connect:wifion:usbon)
 shot_list+=(home:btoff settings:1200:pivot:system:btoff)
+if [[ $board == v1 || $board == r1 || $board == a105 || $board == a30 || $board == a40 || $board == a50 ]]; then
+    [[ $board == v1 || $board == r1 ]] || shot_list+=(bookhome:full)
+    for home_off in booksoff listsoff historyoff booksoff:listsoff:historyoff; do
+        shot_list+=("bookhome:full:$home_off")
+    done
+    shot_list+=(apps:500:home:appsoff settings:1200:pivot:connect:bottom:appsoff
+        settings:1200:pivot:library:bottom:booksoff:listsoff:historyoff)
+fi
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:connect:wifion:usbon:wifioff)
 [[ $board == dx160 || $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(settings:1200:pivot:power:bottom settings:1200:pivot:power:bottom:menuoff)
 [[ $board == dx160 ]] && shot_list+=(settings:1200:pivot:power:sleeplost settings:1200:pivot:power:sleepflag:sleeplost)

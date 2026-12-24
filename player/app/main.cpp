@@ -4584,9 +4584,9 @@ constexpr const char* kShotCardText = "Nothing playing";
 constexpr const char* kShotCardSub = "Pick something";
 constexpr const char* kShotCardLong = "A very long line that runs past two lines of the hero to show the ellipsis";
 
-bool shot_books(const std::string& root, const std::string& data, bool many, bool book_names, bool kana)
+bool shot_books(const std::string& root, const std::string& data, bool many, bool book_names, bool kana, bool on = true)
 {
-    set_books_on(true);
+    set_books_on(on);
     auto wav = [](const std::string& path, uint32_t rate, const std::string& title = "") {
         uint32_t n = rate * 2 * 40, sl = (uint32_t)title.size() + 1, list = title.empty() ? 0 : 20 + sl + (sl & 1);
         std::vector<uint8_t> b(44 + n + list);
@@ -4656,7 +4656,9 @@ bool shot_books(const std::string& root, const std::string& data, bool many, boo
         ok = wav(long_dir + "/0" + std::to_string(i) + " A Chapter Title Long Enough To Clip Before Its Time Left.wav",
                  8000);
     ScanStats st;
-    return ok && scan_library({root, data, data, false, ~0ull}, nullptr, nullptr, nullptr, st) != nullptr;
+    ScanOptions so{root, data, data, false, ~0ull};
+    so.books = on;
+    return ok && scan_library(so, nullptr, nullptr, nullptr, st) != nullptr;
 }
 
 uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& chapters)
@@ -4828,6 +4830,14 @@ std::string fonts_dir();
                 pr.wifi_radio = false;
             if (w == "jackoff")
                 pr.jack_detect = false;
+            if (w == "listsoff")
+                pr.playlists = false;
+            if (w == "booksoff")
+                pr.books = false;
+            if (w == "historyoff")
+                pr.history = false;
+            if (w == "appsoff")
+                pr.apps = false;
             for (const auto& b : buttons)
                 if (w == b.first)
                     pr.nav_button = b.second;
@@ -4839,12 +4849,6 @@ std::string fonts_dir();
                     pr.color_scheme = w == "teal" ? style::ColorScheme::Teal : style::ColorScheme::Red;
                 if (w == "rx" || w == "rxstay" || w == "signin")
                     pr.streaming = true;
-                if (w == "listsoff")
-                    pr.playlists = false;
-                if (w == "booksoff")
-                    pr.books = false;
-                if (w == "historyoff")
-                    pr.history = false;
             }
         }
         std::string how = sf.size() > 2 ? sf[2] : "";
@@ -4939,11 +4943,10 @@ std::string fonts_dir();
                                return std::find(std::begin(nav_flags), std::end(nav_flags), w) != std::end(nav_flags);
                            }),
             f.end());
-    for (const char* w : {"btoff", "wifioff"})
+    for (const char* w : {"btoff", "wifioff", "listsoff", "booksoff", "historyoff", "appsoff"})
         f.erase(std::remove(f.begin() + 1, f.end(), std::string(w)), f.end());
     if (f[0] == "style")
-        for (const char* w :
-             {"teal", "red", "pic", "gone", "text", "sub", "long", "listsoff", "booksoff", "historyoff"})
+        for (const char* w : {"teal", "red", "pic", "gone", "text", "sub", "long"})
             f.erase(std::remove(f.begin() + 1, f.end(), std::string(w)), f.end());
     auto max30_at = std::find(f.begin() + 1, f.end(), "max30");
     bool max30 = max30_at != f.end();
@@ -5109,7 +5112,7 @@ std::string fonts_dir();
     bool style_books = kind == "style" && f.size() > 1 && f[1] == "audiobooks";
     if ((kind == "bookkeys" || kind == "bookpage" || kind == "bookhist" || kind == "bookhome" || jump_books ||
          style_books) &&
-        !shot_books(dirs.root, dirs.data, many, book_names, book_kana)) {
+        !shot_books(dirs.root, dirs.data, many, book_names, book_kana, shot_prefs.get().books)) {
         fprintf(stderr, "funeos: shot %s: the books under %s not written or scanned\n", kind.c_str(),
                 dirs.root.c_str());
         return 1;
@@ -5788,7 +5791,8 @@ std::string fonts_dir();
     } else if (kind == "apps") {
         std::string how = f.size() > 2 ? f[2] : "rows";
         bool walk = how != "home" && how != "homeempty" && how != "homecases" && how != "linkask";
-        int at = how == "linkask" || how == "homeempty" ? 1000 : knob(1000, home_at("apps")) + 120;
+        bool stay = how == "linkask" || how == "homeempty" || (how == "home" && !shot_prefs.get().apps);
+        int at = stay ? 1000 : knob(1000, home_at("apps")) + 120;
         if (walk) {
             key(at, Ev::KnobSelect);
             if (how != "open")

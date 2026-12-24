@@ -665,10 +665,23 @@ void ArtistPage::pivot_prepare(int64_t now)
     }
 }
 
-uint64_t ArtistPage::pane_stamp() const
+uint64_t ArtistPage::pane_art()
+{
+    ListView& p = pane();
+    uint64_t h = 0;
+    if (pivot_ != 0 || !p.model())
+        return h;
+    p.settle_view(false);
+    for (int r = p.first_visible(), last = p.last_visible(); r <= last; r++)
+        h = stamp_mix({h, row_art(r)});
+    return h;
+}
+
+uint64_t ArtistPage::pane_stamp()
 {
     const ListView& p = panes_[pivot_];
-    return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)p.offset(), tiles_.rev(), (uint64_t)scheme_gen()});
+    uint64_t art = pane_art();
+    return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)p.offset(), art, (uint64_t)scheme_gen()});
 }
 
 void ArtistPage::land()
@@ -734,7 +747,7 @@ Thumb ArtistPage::pivot_tick(int64_t now)
     return thumb_;
 }
 
-uint64_t ArtistPage::pane_version() const
+uint64_t ArtistPage::pane_version()
 {
     uint64_t h =
         stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane().focus_row(), (uint64_t)rings_.on, (uint64_t)ready_});

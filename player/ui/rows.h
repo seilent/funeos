@@ -205,6 +205,7 @@ public:
     bool split() const { return out_.px != in_.px; }
     static void planes_written();
     void prepare(uint64_t stamp);
+    bool prepared() const { return out_ready_; }
     bool prepared(uint64_t stamp) const;
     void restamp(uint64_t stamp)
     {

@@ -36658,7 +36658,8 @@ void App::lend_planes(const void* to)
     if (rest)
         with_pivot_page(top(), [&](auto& pg) {
             const PivotMotion& m = pg.pivot_motion();
-            rest = !m.prepared(pg.pane_stamp()) && !m.active(now_);
+            Scope scope(page_fit(top()), "planes");
+            rest = !m.active(now_) && !(m.prepared() && m.prepared(pg.pane_stamp()));
         });
     if (move_.live())
         frames_page_ = -1;
@@ -53593,6 +53594,9 @@ void App::block_rest(int64_t now)
     });
     if (busy)
         return;
+    const int need[2] = {block_need(id, 0), block_need(id, 1)};
+    if (!need[0] && !need[1])
+        return;
     PaneMark want = pane_mark(id);
     int first = 1;
     for (int k = 0; k < 2; k++) {
@@ -53602,8 +53606,8 @@ void App::block_rest(int64_t now)
             first = k;
     }
     for (int k : {first, 1 - first})
-        if (int need = block_need(id, k)) {
-            if (!block_write(id, k, need))
+        if (need[k]) {
+            if (!block_write(id, k, need[k]))
                 blk_retry_at_ = now + kQuietMs;
             return;
         }

@@ -788,10 +788,33 @@ void SvcPage::pivot_prepare(int64_t now)
     }
 }
 
-uint64_t SvcPage::pane_stamp() const
+uint64_t SvcPage::pane_art()
+{
+    ListView& p = pane();
+    const SvcRows& m = rows_[pivot_];
+    uint64_t h = 0;
+    if (!p.model() || (!m.grid && !tile_rows()))
+        return h;
+    p.settle_view(false);
+    for (int r = p.first_visible(), last = p.last_visible(); r <= last; r++)
+        for (int i = 0; i < m.cells(r); i++) {
+            Rect t;
+            int side = 0;
+            const SvcRow* sr = nullptr;
+            if (!tile_at(r, i, t, side, sr) || !sr)
+                continue;
+            uint32_t gen = 0;
+            CoverTile cover = tiles_.service_cover(id_, sr->art, side, &gen);
+            h = stamp_text(stamp_mix({h, (uint64_t)cover, gen}), sr->art);
+        }
+    return h;
+}
+
+uint64_t SvcPage::pane_stamp()
 {
     const ListView& p = panes_[pivot_];
-    return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)rows_[pivot_].count(), (uint64_t)p.offset(), tiles_.rev(),
+    uint64_t art = pane_art();
+    return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)rows_[pivot_].count(), (uint64_t)p.offset(), art,
                       (uint64_t)scheme_gen()});
 }
 
@@ -850,7 +873,7 @@ Thumb SvcPage::pivot_tick(int64_t now)
     return Thumb{};
 }
 
-uint64_t SvcPage::pane_version() const
+uint64_t SvcPage::pane_version()
 {
     uint64_t h = stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane().focus_row(), (uint64_t)(int64_t)pane().focus_col(),
                             (uint64_t)ready_, (uint64_t)mode_});

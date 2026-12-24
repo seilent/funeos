@@ -1606,10 +1606,23 @@ void Hub::pivot_prepare(int64_t now)
     }
 }
 
-uint64_t Hub::pane_stamp() const
+uint64_t Hub::pane_art()
+{
+    ListView& pane = panes_[pivot_];
+    uint64_t h = 0;
+    if (hub_status_shown() || !pane.model() || scan_shown())
+        return h;
+    pane.settle_view(false);
+    for (int r = pane.first_drawn(), last = pane.last_visible(); r <= last; r++)
+        h = stamp_mix({h, row_art_stamp(r)});
+    return h;
+}
+
+uint64_t Hub::pane_stamp()
 {
     const ListView& pane = panes_[pivot_];
-    return stamp_mix({pane.gen(), (uint64_t)pivot_, (uint64_t)pane.offset(), tiles_.rev(), (uint64_t)scheme_gen()});
+    uint64_t art = pane_art();
+    return stamp_mix({pane.gen(), (uint64_t)pivot_, (uint64_t)pane.offset(), art, (uint64_t)scheme_gen()});
 }
 
 void Hub::land()
@@ -1677,7 +1690,7 @@ Thumb Hub::pivot_tick(int64_t now)
     return thumb_;
 }
 
-uint64_t Hub::pane_version() const
+uint64_t Hub::pane_version()
 {
     const ListView& pane = panes_[pivot_];
     uint64_t h = stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane.focus_row(), (uint64_t)(int64_t)pane.focus_col(),

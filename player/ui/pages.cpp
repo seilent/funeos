@@ -651,7 +651,7 @@ void HistoryPage::pivot_prepare(int64_t now)
 uint64_t HistoryPage::pane_stamp() const
 {
     const ListView& p = panes_[pivot_];
-    return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)p.offset(), tiles_.rev(), (uint64_t)scheme_gen()});
+    return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)p.offset(), (uint64_t)scheme_gen()});
 }
 
 void HistoryPage::land()

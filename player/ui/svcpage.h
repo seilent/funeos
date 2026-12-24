@@ -165,8 +165,9 @@ public:
         rings_.untap(now);
         pane().untap(now);
     }
-    uint64_t pane_stamp() const;
-    uint64_t pane_version() const;
+    uint64_t pane_art();
+    uint64_t pane_stamp();
+    uint64_t pane_version();
     bool pane_live(int64_t now) const
     {
         (void)now;

@@ -53436,7 +53436,7 @@ void App::page_rest(int64_t now)
                              rest_warm_on_ ? 2 : 0);
     }
     bool drag = page && screen && finger_ && over_ == Over::None && !move_.live() && !kbd_.active() &&
-                !saver_.shown();
+                !saver_.shown() && !moving;
     if (drag != list_drag_on_) {
         list_drag_on_ = drag;
         backend_.warm_layers(WarmBy::PageDrag, fd::Warm::Press, &rest_src_, ids, drag ? 2 : 0);

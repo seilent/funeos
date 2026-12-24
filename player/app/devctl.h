@@ -62,6 +62,7 @@ public:
     void pass(int64_t now, uint32_t frame, bool blind);
     void cut(int64_t now, std::vector<Event>& evs);
     void gate(std::vector<Event>& evs, int64_t now);
+    bool admit(const Event& e, int64_t now);
     void blind(int64_t now);
     void hit(bool down, int64_t now, uint32_t frame);
 
@@ -92,15 +93,17 @@ private:
     struct Lease {
         DevLk kind = DevLk::None;
         int fd = -1;
-        char id[kDevIdMax] = {};
-        char path[kDevPathMax] = {};
+        char id[kDevIdMax] = {}, id2[kDevIdMax] = {};
+        char path[kDevPathMax] = {}, tpath[kDevPathMax] = {};
         uint64_t sig = 0;
+        uint64_t vals[kDevSigs] = {};
         int64_t at = 0, until = 0, post = -1;
         uint16_t allow = 0;
         int node = -1, code = -1, slot = -1, count = 1, steps = 0, keyh = -1;
+        int tnode = -1, tslot = -1, downs = 0;
         Ev tap = Ev::Play;
         const char* why = nullptr;
-        bool hold = false, first = true, down = false, dead = false, pan = false, seen = false;
+        bool hold = false, first = true, down = false, dead = false, pan = false, seen = false, pair = false;
     };
 
     void arm();
@@ -109,6 +112,7 @@ private:
     void put(DevRk kind, int64_t now, int32_t a, int32_t b, uint64_t key, const char* word, const char* id = nullptr);
     void serve(int fd, char* line, int64_t now);
     void lease_ask(int fd, const char* const* w, size_t c, int64_t now);
+    bool lease_el(int fd, const char* id, bool press, DevEl& e);
     void answer(int fd, size_t n, bool keep = false);
     void say(int fd, const char* text, bool keep = false);
     size_t head(char* at, size_t room) const;
@@ -123,12 +127,15 @@ private:
     const char* shown(const char* id) const;
     bool lease_ev(const Event& e) const;
     bool foreign_ev(const Event& e) const;
+    const char* pair_want() const;
+    bool pair_open() const;
     void lease_dead(const char* why);
     void lease_foreign();
     void watch_key(int64_t now, bool& down, bool& pending);
     void refuse(int64_t now, const char* why, const char* id);
     void lease_file(bool on);
     void ups(const char* path, int code, int slot, int keyh);
+    void lease_ups();
     void found_lease();
 
     App& app_;

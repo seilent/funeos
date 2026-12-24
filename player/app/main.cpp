@@ -18699,6 +18699,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         for (const Event& e : evs) {
             int64_t t = e.ns >= 0 ? e.ns : e.ms * 1000000;
 #if FD_DEVCTL
+            if (!devctl.admit(e, nms))
+                continue;
             if (e.kind == Ev::TouchUp)
                 devctl.hit(false, nms, frames_drawn);
 #endif

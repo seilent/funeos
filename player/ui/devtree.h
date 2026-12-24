@@ -12,6 +12,7 @@ class App;
 constexpr size_t kDevIdMax = 96;
 constexpr size_t kDevTextMax = 80;
 constexpr size_t kDevEls = 192;
+constexpr size_t kDevSigs = 10;
 
 enum DevCls : uint16_t {
     kClsPower = 1,
@@ -50,6 +51,8 @@ struct DevTree {
     static int at(App& app, fx x, fx y, DevEl& out);
     static bool pressed(App& app, char* id, size_t cap);
     static uint64_t sig(App& app);
+    static void sig_vals(App& app, uint64_t (&v)[kDevSigs]);
+    static const char* sig_word(size_t i);
     static const char* scope_of(App& app);
     static bool style_on(App& app);
     static bool still(App& app, const char* scope, int64_t now);

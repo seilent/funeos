@@ -2308,12 +2308,32 @@ bool DevTree::pressed(App& app, char* id, size_t cap)
     return true;
 }
 
+void DevTree::sig_vals(App& app, uint64_t (&v)[kDevSigs])
+{
+    v[0] = (uint64_t)app.phase();
+    v[1] = (uint64_t)app.top();
+    v[2] = (uint64_t)app.depth();
+    v[3] = (uint64_t)app.overlay();
+    v[4] = app.quickplay_front();
+    v[5] = app.saver_shown();
+    v[6] = app.now_playing().lyrics_shown();
+    v[7] = app.mv_session();
+    v[8] = app.toast_visible();
+    v[9] = app.screen_on();
+}
+
+const char* DevTree::sig_word(size_t i)
+{
+    static const char* const kWords[] = {"sig-phase", "sig-page",   "sig-depth", "sig-overlay", "sig-qp",
+                                         "sig-saver", "sig-lyrics", "sig-mv",    "sig-toast",   "sig-screen"};
+    static_assert(sizeof kWords / sizeof kWords[0] == kDevSigs, "every value of the signature has a word");
+    return kWords[i];
+}
+
 uint64_t DevTree::sig(App& app)
 {
-    const uint64_t v[] = {(uint64_t)app.phase(), (uint64_t)app.top(), (uint64_t)app.depth(),
-                          (uint64_t)app.overlay(), app.quickplay_front(), app.saver_shown(),
-                          app.now_playing().lyrics_shown(), app.mv_session(), app.toast_visible(),
-                          app.screen_on()};
+    uint64_t v[kDevSigs];
+    sig_vals(app, v);
     uint64_t h = 1469598103934665603ull;
     for (uint64_t x : v)
         for (int i = 0; i < 8; i++) {

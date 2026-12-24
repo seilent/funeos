@@ -1371,6 +1371,10 @@ bool GlBackend::piece_ext(int key, const PaintedExt& e, Rect view, const LayerRe
     if (j == n || hp <= 0 || e.r.empty())
         return false;
     Rect seen = view;
+    if (!view.empty()) {
+        seen.y0 -= seen.y0 > e.r.y0 && seen.y0 % hp != 0;
+        seen.y1 += seen.y1 < e.r.y1 && seen.y1 % hp != 0;
+    }
     for (int i = 0; i < n && seen.empty(); i++)
         if (!paint_[(size_t)keys[i]].view.intersect(e.r).empty())
             seen = paint_[(size_t)keys[i]].view;
@@ -4212,7 +4216,11 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
     };
     auto band_view = [&](const Pick& q, bool shown) {
         PaintRec& r = paint_[(size_t)q.key];
-        Rect was = r.view, rows = shown && q.drawn ? q.rows.intersect(was) : was;
+        Rect was = r.view, rows = q.rows;
+        int edge = gpu_key_def(q.key).piece;
+        rows.y0 -= edge;
+        rows.y1 += edge;
+        rows = shown && q.drawn ? rows.intersect(was) : was;
         r.view = rows.empty() ? was : rows;
         return was;
     };

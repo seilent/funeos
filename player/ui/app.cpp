@@ -2992,6 +2992,10 @@ bool App::qp_level_band(bool active, Rect b, int& done)
         }
         Rect panel = pan_qp();
         int top = qp_view_top(), ph = top & 1, e = top - ph;
+        if (backend_.reads_bands() && e % kPortraitH != 0) {
+            b.y0 -= b.y0 == 0 ? 2 : 0;
+            b.y1 += b.y1 == kPortraitH ? 2 : 0;
+        }
         for (int y = b.y0; y < b.y1; y += band) {
             Rect r{b.x0, e + y, b.x1, e + std::min(b.y1, y + band)};
             std::fill_n(qp_band_m_.data(), (size_t)kPortraitW * (size_t)(r.y1 - r.y0), 0);
@@ -36153,7 +36157,8 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
         if (!a.prefs().quickplay)
             return false;
         int top = a.qp_view_top();
-        e.r = {0, top, std::min(kPortraitW, a.pan_qp().x1), top + kPortraitH};
+        int cut = a.backend_.reads_bands() && top % kPortraitH != 0;
+        e.r = {0, top - cut, std::min(kPortraitW, a.pan_qp().x1), top + kPortraitH + cut};
         e.version = a.qp0_ver();
         e.gen = 1;
         e.bind = PaintedBind::Band;

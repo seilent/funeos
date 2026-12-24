@@ -19,6 +19,7 @@ constexpr int kFrameOps = 96;
 constexpr bool kKeyPressWords = false;
 constexpr bool kMoveHeadRow = false;
 constexpr int kNpStartMs = 120;
+constexpr int kFlingTailPx = 0;
 constexpr int kMvGroundMax = kScreenH;
 constexpr bool kGlyphsAhead = false;
 constexpr bool kFontCopyLock = false;

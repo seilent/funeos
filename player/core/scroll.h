@@ -95,6 +95,7 @@ private:
     void let_go();
     void start_back(pos64 depth, int64_t at, int64_t in);
     bool step_back(int64_t now);
+    bool step_tail(int64_t now, int64_t span);
     bool cross(int64_t now, int64_t v, pos64 p, int64_t since);
 
     ScrollKind kind_;
@@ -111,6 +112,8 @@ private:
     uint32_t anims_ = 0;
     int64_t v_ = 0, last_ = 0;
     int coast_ms_ = 0, ease_ms_ = 0;
+    int tail_steps_ = 0, tail_left_ = 0;
+    int64_t tail_mark_ = 0;
     pos64 from_ = 0, to_ = 0, glide_to_ = 0;
     int64_t anim_start_ = 0;
     int anim_ms_ = 0;

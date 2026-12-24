@@ -95,6 +95,7 @@ constexpr bool kWarpRowWalk = false;
 constexpr bool kMvSmooth = false;
 constexpr int kMvGroundMax = kScreenH;
 constexpr int kNpStartMs = 170;
+constexpr int kFlingTailPx = 0;
 constexpr BackendKind kBackend = BackendKind::Cpu;
 constexpr bool kRowsOut = false;
 constexpr bool kGlyphsAhead = true;

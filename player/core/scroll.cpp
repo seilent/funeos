@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "../board/board.h"
+
 namespace fd {
 
 namespace {
@@ -37,6 +39,10 @@ constexpr int kBackShort = (int)(tok::motion_overscrollBackShort >> kFxBits);
 constexpr int kBackLong = (int)(tok::motion_overscrollBackLong >> kFxBits);
 constexpr int kReleaseQp = (int)(tok::motion_overscrollReleaseQp >> kFxBits);
 constexpr pos64 kLand = tok::motion_overscrollLand;
+constexpr int kTailPx = board::kFlingTailPx;
+constexpr int kTailSteps = 3;
+constexpr int kTailHz = 60;
+constexpr fx kTailFrom = fx_int(162);
 constexpr int64_t kNoTime = INT64_MIN;
 thread_local int64_t tl_glide_at = kNoTime;
 
@@ -132,6 +138,10 @@ int glide(const Tables& t, int64_t& v, int& coast, int& ease, int64_t span, pos6
     v = (v * t.keep[dt]) >> kQ;
     return dt;
 }
+
+pos64 tail_step() { return ((pos64)kTailPx << (2 * kFxBits)) / ppu(); }
+
+bool tails(ScrollKind k, int64_t v) { return kTailPx > 0 && k == ScrollKind::List && abs64(v) < std_u(kTailFrom); }
 
 pos64 lead_of(int64_t v, fx ms, fx cap) { return std::min<pos64>(abs64(v) * ms / (1000 * (int64_t)kOne), std_u(cap)); }
 
@@ -351,6 +361,7 @@ void Scroll::halt()
     anim_ = wait_ = false;
     v_ = 0;
     coast_ms_ = ease_ms_ = 0;
+    tail_left_ = 0;
     pull_ = -1;
 }
 
@@ -509,6 +520,12 @@ void Scroll::release(int64_t now, int64_t v_finger)
         coast_ms_ = std::max(0, n - kEaseMs);
         ease_ms_ = std::min(n, kEaseMs);
     }
+    tail_steps_ = kTailSteps;
+    if (tails(kind_, v_)) {
+        tail_steps_ = 0;
+        for (int64_t s = abs64(v_); s >= stop_of(kind_) && tail_steps_ < kTailSteps; tail_steps_++)
+            s = decay(tab(kind_).keep, s, (1000 + kTailHz / 2) / kTailHz);
+    }
     glide_to_ = glide_end();
 }
 
@@ -519,6 +536,8 @@ pos64 Scroll::glide_end() const
     int coast = coast_ms_, ease = ease_ms_;
     pos64 p = pos_, d;
     while (abs64(v) >= stop) {
+        if (tails(kind_, v))
+            return p + (v < 0 ? -tail_steps_ : tail_steps_) * tail_step();
         glide(t, v, coast, ease, kMaxStep, d);
         p += d;
     }
@@ -595,6 +614,36 @@ bool Scroll::step_back(int64_t now)
     return true;
 }
 
+bool Scroll::step_tail(int64_t now, int64_t span)
+{
+    pos64 one = v_ < 0 ? -tail_step() : tail_step();
+    if (!tail_left_) {
+        tail_left_ = tail_steps_;
+        tail_mark_ = (now - span) * kTailHz;
+        v_ = one * kTailHz;
+    }
+    tl_glide_at = now;
+    int n = (int)std::min<int64_t>((now * kTailHz - tail_mark_ + 500) / 1000, tail_left_);
+    if (n <= 0)
+        return true;
+    tail_mark_ += (int64_t)n * 1000;
+    int64_t was = v_;
+    pos64 want = pos_ + n * one, p = std::clamp(want, lo_, hi_);
+    short_ = p != want;
+    glide_to_ += p - want;
+    if ((p < 0 || p > limit_) && ends()) {
+        halt();
+        tl_glide_at = kNoTime;
+        return cross(now, was, p, (p < 0 ? p : p - limit_) * 1000 / kTailHz * kOne / one);
+    }
+    tail_left_ -= n;
+    if (!write(p) || !tail_left_) {
+        stop();
+        tl_glide_at = kNoTime;
+    }
+    return true;
+}
+
 bool Scroll::step(int64_t now)
 {
     if (anim_) {
@@ -630,6 +679,8 @@ bool Scroll::step(int64_t now)
     last_ = std::max(last_, now);
     from_move_ = short_ = false;
     while (span > 0) {
+        if (tails(kind_, v_))
+            return step_tail(now, span);
         int64_t was = v_;
         pos64 d;
         int dt = glide(t, v_, coast_ms_, ease_ms_, span, d);

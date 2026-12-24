@@ -123,6 +123,7 @@ constexpr bool kWarpRowWalk = false;
 constexpr bool kMvSmooth = true;
 constexpr int kMvGroundMax = kScreenH;
 constexpr int kNpStartMs = 170;
+constexpr int kFlingTailPx = 0;
 #ifdef FD_RESCUE
 constexpr BackendKind kBackend = BackendKind::Cpu;
 #else

@@ -6328,7 +6328,7 @@ private:
     uint32_t alb_art_album_ = kNone;
     int alb_art_px_ = 0;
     bool alb_art_shown_ = false, alb_live_ = false, alb_gpu_ = false, alb_start_ = false, alb_said_ = false;
-    bool alb_owed_ = true, alb_lag_on_ = false, alb_due_ = false, alb_warm_on_ = false;
+    bool alb_owed_ = true, alb_lag_on_ = false, alb_due_ = false, alb_warm_on_ = false, alb_last_ = false;
     enum class AlbTail : uint8_t { None, Moving, Still } alb_tail_ = AlbTail::None;
     AlbumQuads alb_lag_q_;
     pos64 alb_lag_off_ = 0;

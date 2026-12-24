@@ -8184,7 +8184,7 @@ bool App::page_held(PageId id, int64_t now, HeldRows* out) const
         case PageId::Artist:
             return artist_.still(now);
         case PageId::Album:
-            return album_.still(now);
+            return album_.still(now) && !album_.pressing(now) && !(alb_last_ && alb_due_);
         case PageId::AlbumCol:
             return albcol_.still(now);
         case PageId::Queue:
@@ -40382,7 +40382,8 @@ void App::rows_first(int64_t now)
     auto waits = [&] {
         ListGeom g;
         uint32_t v = list_page_ver();
-        return !backend_.layer_whole(kRestPage, v) || (list_geom(top(), g) && list_from(g, v).by == ListBy::None);
+        return !(alb_last_ && !alb_fault_) &&
+               (!backend_.layer_whole(kRestPage, v) || (list_geom(top(), g) && list_from(g, v).by == ListBy::None));
     };
     while (rest_draws(now) && waits() && !(input_waiting_ && input_waiting_()) && backend_.warm_drag(end)) {
     }
@@ -56401,9 +56402,16 @@ Rect App::rest_take(PageId id, int64_t now)
     Surface none;
     none.w = none.h = 0;
     Canvas c(none);
+    bool lead = id == PageId::Album && alb_last_;
+    std::vector<Press::Mark> marks;
+    std::vector<Press::Mark>* was = Press::marks;
+    if (lead)
+        Press::marks = &marks;
     tiles_.mute(true);
     Rect r = update_page(id, c, now);
     tiles_.mute(false);
+    Press::marks = was;
+    Press::undo(marks);
     return id == PageId::Settings ? want : r;
 }
 
@@ -56607,7 +56615,12 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
                                                                          : 0;
     if (!press_parts(id, now, qv ? qv : rest_ver_))
         return refuse();
-    if (!qv || (list && list_from(g, qv).by == ListBy::None)) {
+    bool lead = id == PageId::Album && alb_last_ && (!qv || press_short_);
+    if (lead && !alb_fault_ && (album_.moving(now) || alb_due_)) {
+        rest_due_ = false;
+        return false;
+    }
+    if (!qv || lead || (list && list_from(g, qv).by == ListBy::None)) {
         rest_wait_ = true;
         return true;
     }
@@ -56698,6 +56711,11 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     m.thumb = t;
     m.at = now;
     page_mark(id, m, true);
+    if (id == PageId::Album) {
+        alb_last_ = false;
+        alb_tail_ = AlbTail::None;
+        alb_live_ = alb_due_ = false;
+    }
     rest_say_shown(qv, now, "rest", s == fd::Shown::Cpu);
     rest_shown_ = qv;
     if (list) {
@@ -59066,8 +59084,10 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
         alb_gpu_ = false;
     }
     alb_gpu_ = alb_gpu_ || s == fd::Shown::Gpu;
-    if (s == fd::Shown::Cpu || s == fd::Shown::Gpu)
+    if (s == fd::Shown::Cpu || s == fd::Shown::Gpu) {
+        alb_last_ = true;
         alb_tail_ = moving ? AlbTail::Moving : AlbTail::Still;
+    }
     d = s == fd::Shown::Cpu ? kScreen : Rect{};
     toast_tailed_ = true;
     leave_owe(kScreen, now);
@@ -59079,6 +59099,8 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
 
 void App::album_land(int64_t now)
 {
+    if (!page_gate() || top() != PageId::Album)
+        alb_last_ = false;
     if (alb_tail_ == AlbTail::None)
         return;
     if (stack_.empty() || top() != PageId::Album) {

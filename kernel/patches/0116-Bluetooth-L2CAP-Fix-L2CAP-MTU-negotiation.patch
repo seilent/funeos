@@ -1,0 +1,67 @@
+From: Frédéric Danis <frederic.danis@collabora.com>
+Date: Thu, 12 Jun 2025 09:50:34 +0200
+Subject: [PATCH] Bluetooth: L2CAP: Fix L2CAP MTU negotiation
+
+When a peer's configuration request carries no MTU, the response of
+an ERTM channel whose outgoing MTU was set to a value other than the
+default carries that MTU, and every other channel's carries the
+default 672. Before, every response without a peer MTU carried 672,
+and a phone sending OBEX over ERTM kept its packets to 672 bytes.
+
+__l2cap_chan_add gives a BR/EDR channel the default outgoing MTU only
+when its socket set none, so the MTU set before connect, or on the
+listener, is still there when the peer's request is answered.
+
+CVE: none in the kernel CNA records read
+Upstream: 042bb9603c44620dce98717a2d23235ca57a00d7, with
+ d24e4a7fedae121d33fb32ad785b87046527eedb
+Taken from: linux-cip linux-4.4.y-cip
+ dc6d3c08157e9d910187e5a00bfdd9fdcee265eb (v4.4-st67) and
+ 7d9eb86f19e0bb7a0dc15d8a5715202f34a7401c (v4.4-st68)
+Dropped: the comments both add above the test, and the one
+ d24e4a7fedae adds inside it
+Changes: as one patch: d24e4a7fedae rewrites 042bb9603c44's test,
+ which alone answered with this side's own incoming MTU on every mode,
+ so a basic mode peer could be sent packets larger than it accepts.
+ The __l2cap_chan_add hunk is our own: there upstream sets 672 on
+ every new BR/EDR channel, after the socket's own value and before the
+ peer's request, so d24e4a7fedae's test never holds. A socket that
+ sets no outgoing MTU starts at 0 (l2cap_sock_init) and keeps 672
+Needs: 0111, whose l2cap_core.c is the base
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -582,7 +582,7 @@ void __l2cap_chan_add(struct l2cap_conn
+ 	case L2CAP_CHAN_CONN_ORIENTED:
+ 		/* Alloc CID for connection-oriented socket */
+ 		chan->scid = l2cap_alloc_cid(conn);
+-		if (conn->hcon->type == ACL_LINK)
++		if (conn->hcon->type == ACL_LINK && !chan->omtu)
+ 			chan->omtu = L2CAP_DEFAULT_MTU;
+ 		break;
+ 
+@@ -3371,7 +3371,7 @@ static int l2cap_parse_conf_req(struct l
+ 	struct l2cap_conf_rfc rfc = { .mode = L2CAP_MODE_BASIC };
+ 	struct l2cap_conf_efs efs;
+ 	u8 remote_efs = 0;
+-	u16 mtu = L2CAP_DEFAULT_MTU;
++	u16 mtu = 0;
+ 	u16 result = L2CAP_CONF_SUCCESS;
+ 	u16 size;
+ 
+@@ -3484,6 +3484,14 @@ done:
+ 		/* Configure output options and let the other side know
+ 		 * which ones we don't like. */
+ 
++		if (!mtu) {
++			if (chan->mode == L2CAP_MODE_ERTM &&
++			    chan->omtu && chan->omtu != L2CAP_DEFAULT_MTU)
++				mtu = chan->omtu;
++			else
++				mtu = L2CAP_DEFAULT_MTU;
++		}
++
+ 		if (mtu < L2CAP_DEFAULT_MIN_MTU)
+ 			result = L2CAP_CONF_UNACCEPT;
+ 		else {

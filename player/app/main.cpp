@@ -7509,9 +7509,27 @@ std::string fonts_dir();
                 acts.push_back({at, [&app, k](int t) { app.settings_page().focus_on(k, t); }});
                 at += 800;
             }
-            open(at, k);
+            bool tapped = f.size() > 4 && f[4] == "tap";
+            if (tapped) {
+                auto row = std::make_shared<int>(0);
+                acts.push_back({at, [&app, k, row](int t) {
+                                    app.settings_page().focus_on(k, t);
+                                    *row = app.settings_page().focus_row();
+                                    app.event({Ev::KnobCw, t}, t);
+                                }});
+                at += 800;
+                for (Ev e : {Ev::TouchDown, Ev::TouchUp})
+                    acts.push_back({at + (e == Ev::TouchDown ? 0 : 60), [&app, row, e](int t) {
+                                        Rect r = app.settings_page().row_rect(*row, 0);
+                                        app.event({e, t, canvas_w() / 2, fx_div(fx_int((r.y0 + r.y1) / 2), ppu())}, t);
+                                    }});
+            } else {
+                open(at, k);
+            }
             int turns = parked ? 0 : num(4, 0);
-            if (turns > 0) {
+            if (tapped) {
+                at += 500;
+            } else if (turns > 0) {
                 for (int i = 0; i < turns; i++)
                     key(at + 500 + i * 120, Ev::KnobCcw);
                 at += 500 + turns * 120;

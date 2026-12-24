@@ -3880,10 +3880,11 @@ private:
     void render_ended(PageId id, Canvas& c, int64_t now, bool hide_focus, bool covered);
     static constexpr bool over_card(Over k) { return k == Over::Sheet || k == Over::Dialog || k == Over::Guard; }
     static constexpr bool over_stands(Over k) { return over_card(k) || k == Over::Volume || k == Over::Adjust; }
-    static constexpr uint16_t row_fade_op(int i) { return i ? (uint16_t)(kOverLiftBand + i - 1) : kOverBandPage; }
+    static constexpr int kRowFades = JumpGrid::kDecos;
+    static constexpr uint16_t row_fade_op(int i) { return (uint16_t)(kOverDeco + i); }
     bool row_fades() const { return row_fade_.seq && row_fade_.seq == over_seq_ && over_card(over_); }
-    uint64_t row_fade_place();
-    void row_fade_rows(int64_t now);
+    uint64_t row_fade_place(int& view);
+    void row_fade_rows(Over k, int64_t now);
     void row_fade_begin(fx from, int64_t now);
     fx row_fade_level(int64_t now) const;
     void row_fade_hold(int64_t now);
@@ -4584,6 +4585,7 @@ private:
     static constexpr void pull_snap_drop() {}
     static constexpr const char* under_make(uint32_t&, int64_t) { return nullptr; }
     void under_take(const char*, uint32_t, int64_t now) { row_fade_hold(now); }
+    static constexpr bool under_stands() { return false; }
     static constexpr bool under_due() { return false; }
     static constexpr bool under_drop(const char*, bool = false) { return false; }
     static constexpr int64_t over_late(int64_t) { return 0; }
@@ -5258,8 +5260,8 @@ private:
     Rect pull_lit_r_, pull_ahead_r_;
     int64_t pull_ahead_t_ = -1;
     struct RowFade {
-        Rect r[4];
-        int n = 0, run = 0;
+        Rect r[kRowFades];
+        int n = 0, run = 0, view = 0;
         uint32_t seq = 0;
         int64_t at = 0;
         fx from = 0;

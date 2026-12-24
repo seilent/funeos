@@ -3704,6 +3704,20 @@ Rect NowPlaying::text_ink_box(const Shown& s) const
     return Rect{0, y0, kPortraitW, std::clamp(std::max(y1, y0 + 1), y0, kPortraitH)};
 }
 
+int NowPlaying::press_boxes(Rect* out, int64_t now) const
+{
+    Scope scope(Fit::Kept, "np");
+    int n = 0, d = px(tok::npRing), reach = d / 2 + ring_halo(d) + 2, y = px(ring_y());
+    for (int i = 0; i < 3; i++)
+        if (ring_shown(i) && (press_[i].held() || press_[i].moving(now))) {
+            int x = px(kRingX[i]);
+            out[n++] = {x - reach, y - reach, x + reach + 1, y + reach + 1};
+        }
+    if (title_glow_.live(now))
+        out[n++] = glow_box();
+    return n;
+}
+
 Rect NowPlaying::glow_box() const
 {
     Rect r = glow_ink_box();

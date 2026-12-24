@@ -302,6 +302,7 @@ public:
     bool np_retained(const Op& o, RetainedOps& out) const;
     int np_refused(const Op& o) const;
     Rect glow_box() const;
+    int press_boxes(Rect* out, int64_t now) const;
     Rect glow_ink_box() const;
     static constexpr int kTextBoxH = std::max(902, std_px(fx_div(fx_int(902), fx_int(3))));
     static constexpr int kGlowBoxH =

@@ -8029,24 +8029,25 @@ std::string fonts_dir();
                                 }});
                 at += 200;
                 if (fh("drag") || fh("dragging") || fh("dragback")) {
-                    acts.push_back({at, [&app, &broken, up = fh("drag")](int t) {
-                                        const Menu& u = app.menu();
-                                        Rect w = u.window();
-                                        fx x = canvas_w() / 2, y = fx_div(fx_int((w.y0 + 3 * w.y1) / 4), ppu()),
-                                           to = y - 2 * tok::touchSlop,
-                                           end = to - fx_div(fx_int((w.y1 - w.y0) * 2 / 5), ppu());
-                                        if (app.overlay() != Over::Sheet || !u.scrolls()) {
-                                            fprintf(stderr, "funeos: shot: the sheet has no rows out of view\n");
-                                            broken = true;
-                                            return;
-                                        }
-                                        app.event({Ev::TouchDown, t, x, y}, t);
-                                        app.event({Ev::TouchMove, t + 16, x, to}, t + 16);
-                                        app.event({Ev::TouchMove, t + 32, x, end}, t + 32);
-                                        app.event({Ev::TouchMove, t + 140, x, end}, t + 140);
-                                        if (up)
-                                            app.event({Ev::TouchUp, t + 160, x, end}, t + 160);
-                                    }});
+                    constexpr int kMoves = 6;
+                    auto touch = [&app, &broken](Ev k, int i, int t) {
+                        const Menu& u = app.menu();
+                        Rect w = u.window();
+                        fx x = canvas_w() / 2, y = fx_div(fx_int((w.y0 + 3 * w.y1) / 4), ppu()),
+                           to = y - 2 * tok::touchSlop, far = fx_div(fx_int((w.y1 - w.y0) * 2 / 5), ppu());
+                        if (app.overlay() != Over::Sheet || !u.scrolls()) {
+                            fprintf(stderr, "funeos: shot: the sheet has no rows out of view\n");
+                            broken = true;
+                            return;
+                        }
+                        app.event({k, t, x, i < 0 ? y : to - far / kMoves * i}, t);
+                    };
+                    acts.push_back({at, [touch](int t) { touch(Ev::TouchDown, -1, t); }});
+                    for (int i = 0; i <= kMoves; i++)
+                        acts.push_back({at + 16 * (i + 1), [touch, i](int t) { touch(Ev::TouchMove, i, t); }});
+                    acts.push_back({at + 230, [touch](int t) { touch(Ev::TouchMove, kMoves, t); }});
+                    if (fh("drag"))
+                        acts.push_back({at + 250, [touch](int t) { touch(Ev::TouchUp, kMoves, t); }});
                     at += 300;
                     if (fh("dragback"))
                         key(at, Ev::KnobDouble);

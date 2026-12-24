@@ -963,6 +963,16 @@ public:
     GpuPath path() const { return run_.path; }
     bool lands() const { return run_.path == GpuPath::Gpu; }
     bool cpu_run() const { return run_.path == GpuPath::Cpu; }
+    void close_copy(int key)
+    {
+        if (kCopyClasses > 0 && key == gl::MvB0)
+            table_.first_copy(key, true);
+    }
+    void close_done()
+    {
+        if (kCopyClasses > 0)
+            table_.first_copy(gl::MvB0, false);
+    }
     bool snap_barred() const { return snap_bar_; }
     bool gpu_on() const { return gpu_ready() && !gpu_off(); }
     static constexpr bool holds_twins() { return true; }

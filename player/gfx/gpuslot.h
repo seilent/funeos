@@ -197,6 +197,15 @@ public:
         if (slot >= 1 && slot <= (int)slots_.size())
             kind_set(slots_[slot - 1], kSlotPart, on);
     }
+    void first_copy(int slot, bool on)
+    {
+        if (slot >= 1 && slot <= (int)slots_.size())
+            kind_set(slots_[slot - 1], kSlotAhead | kSlotPart | kSlotFirst, on);
+    }
+    bool first_copies(int slot) const
+    {
+        return slot >= 1 && slot <= (int)slots_.size() && (slots_[slot - 1].kind & kSlotFirst);
+    }
     void ahead_once(int slot, bool pane, int rows)
     {
         once_ = slot;

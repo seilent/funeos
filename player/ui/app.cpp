@@ -8891,6 +8891,7 @@ void App::np_end()
     mv_.np_leave_q.clear();
 #ifdef FD_GL
     np_open_ahead(false);
+    backend_.close_done();
     if (!np_pose_)
         np_band_drop();
     if (phase_ == Phase::NpExit && qp_front_ && peek_run_.stage && !peek_run_.rows && peek_home_next()) {
@@ -38446,6 +38447,8 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
         l.at = l.v.r;
         l.stamp = stamp;
         backend_.fit(l, role);
+        if (t8)
+            backend_.close_copy(role);
         if (role == gl::Np) {
             np_band_owed_.clear();
             mv_.np_bound = true;
@@ -38608,6 +38611,11 @@ bool App::MoveHooks::fills() const
     if (kOpenAfterPost && a.move_.kind() == MoveKind::T7)
         return a.mv_.np_later || (!a.np_pend_ && a.np_.by_ops());
     return !np_move(a.move_.kind()) && !a.mv_.to_home && !a.move_.reversed() && a.arrive_later();
+}
+
+bool App::MoveHooks::warm_after() const
+{
+    return kOpenAfterPost && a.move_.kind() == MoveKind::T8 && !a.backend_.cpu_run();
 }
 
 void App::MoveHooks::fill(int64_t& budget)

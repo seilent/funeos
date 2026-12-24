@@ -2737,7 +2737,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
             return false;
     }
     GpuWrite w;
-    bool grows = key == gl::MvB1 || l.band || (kCopyClasses > 0 && key == gl::Np);
+    bool grows = key == gl::MvB1 || l.band || (kCopyClasses > 0 && table_.first_copies(key));
     if (!write(key, gpu_key((uint16_t)key, l), l.ver, both, w, grows))
         return false;
     uint32_t serial = recs_[(size_t)key].serial;
@@ -4562,7 +4562,8 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     budget = std::min(budget, cap - (int64_t)(table_.upload() - at));
     budget = std::min(budget, std::max<int64_t>(ups_.room - (int64_t)(table_.upload() - at), 0));
     left = std::min(left, paint_tick_ - (painted_ - p0));
-    ups_.warm = warm_up(budget, left, true);
+    if (!h.warm_after() || run_.in_hold)
+        ups_.warm = warm_up(budget, left, true);
 }
 
 int64_t GlBackend::on_time_room(const Presenter& p) const

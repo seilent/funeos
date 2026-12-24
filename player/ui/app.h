@@ -6576,6 +6576,12 @@ private:
     bool rest_cut_stale(bool list, const Rect& l) const;
     int rest_cut(const Rect* in, int n, Rect* out);
     void rest_bump(Rect r, Rect also = {}, bool list = true);
+    void rest_log(const Rect* parts, int n, bool whole);
+    enum class RestRows : uint8_t { None, SheetDrag, RowChange };
+    enum class RestRowsUp : uint8_t { None, Earlier, Newest };
+    bool rest_rows_take(RestRows who, const Rect* parts, int n);
+    RestRowsUp rest_rows_up(RestRows who, uint32_t& v, int& view);
+    void rest_rows_drop(RestRows who);
     void rest_flip(PageId id);
     void rest_drew(Rect r);
     void rest_say_shown(uint32_t v, int64_t now, const char* by, bool cpu) const;
@@ -6668,6 +6674,13 @@ private:
     bool list_run_ = false, list_wait_ = false, list_cpu_ = false, list_drag_on_ = false, list_owe_ = false;
     bool list_due_ = false, list_look_due_ = false, list_look_owe_ = false, list_still_ = false, rest_cuts_ = false;
     Rect rest_clip_, list_rows_;
+    struct RestRowsAt {
+        RestRows who = RestRows::None;
+        uint32_t from = 0, ver = 0;
+        int view = 0;
+        Rect r;
+    };
+    RestRowsAt rest_rows_;
     bool gpu_land_skip(Presenter& p);
     int64_t piv_lead_at_ = -1, piv_lead_from_ = -1;
     uint32_t piv_lead_run_ = 0;

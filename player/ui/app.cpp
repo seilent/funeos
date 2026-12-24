@@ -53847,6 +53847,71 @@ int App::rest_cut(const Rect* in, int n, Rect* out)
     return k;
 }
 
+void App::rest_log(const Rect* parts, int n, bool whole)
+{
+    bool keep = !whole && rest_bound() && backend_.rest_keep(kRestPage, rest_ver_);
+    bool carry = !whole && rest_prev_ && rest_shown_ <= rest_prev_ && backend_.rest_keep(kRestPage, rest_prev_);
+    rest_log_.add(rest_ver_, rest_ver_ + 1, parts, n);
+    if (keep) {
+        rest_prev_ = rest_ver_;
+        rest_prev_look_ = rest_look_;
+    } else if (!carry) {
+        rest_prev_ = 0;
+    }
+    rest_ver_++;
+    if (whole)
+        rest_rows_ = {};
+}
+
+bool App::rest_rows_take(RestRows who, const Rect* parts, int n)
+{
+    ListGeom g;
+    if ((rest_rows_.who != RestRows::None && rest_rows_.who != who) || !rest_bound() || !list_geom(rest_id_, g) ||
+        rest_cut_stale(true, g.r))
+        return false;
+    Rect in[DamageLog::kParts];
+    int k = 0;
+    for (int i = 0; i < n; i++) {
+        Rect r = parts[i].intersect(g.r);
+        if (r.empty())
+            continue;
+        if (k < DamageLog::kParts)
+            in[k++] = r;
+        else
+            in[k - 1] = in[k - 1].unite(r);
+    }
+    if (!k)
+        return false;
+    RestRowsAt& at = rest_rows_;
+    bool more = at.who == who && at.view == g.view && same_rect(at.r, g.r);
+    rest_log(in, k, false);
+    at = {who, more ? at.from : rest_ver_, rest_ver_, g.view, g.r};
+    return true;
+}
+
+App::RestRowsUp App::rest_rows_up(RestRows who, uint32_t& v, int& view)
+{
+    ListGeom g;
+    const RestRowsAt& at = rest_rows_;
+    if (at.who != who || who == RestRows::None || !rest_bound() || !list_geom(rest_id_, g) || !same_rect(g.r, at.r))
+        return RestRowsUp::None;
+    view = at.view;
+    v = rest_ver_;
+    for (int i = 0; i < DamageLog::kDepth; i++, v--) {
+        if (backend_.layer_whole(kRestPage, v))
+            return v - at.from < at.ver - at.from ? RestRowsUp::Earlier : RestRowsUp::Newest;
+        if (v == at.from)
+            break;
+    }
+    return RestRowsUp::None;
+}
+
+void App::rest_rows_drop(RestRows who)
+{
+    if (rest_rows_.who == who)
+        rest_rows_ = {};
+}
+
 void App::rest_bump(Rect r, Rect also, bool list)
 {
     Rect parts[2] = {r.intersect(kScreen), also.intersect(kScreen)};
@@ -53861,18 +53926,8 @@ void App::rest_bump(Rect r, Rect also, bool list)
     bool whole = (span.x0 <= 0 && span.y0 <= 0 && span.x1 >= kScreen.x1 && span.y1 >= kScreen.y1) ||
                  rest_cut_stale(lg, g.r);
     Rect out[2 * kRestCut];
-    if (int k = rest_cut(parts, n, out)) {
-        bool keep = !whole && rest_bound() && backend_.rest_keep(kRestPage, rest_ver_);
-        bool carry = !whole && rest_prev_ && rest_shown_ <= rest_prev_ && backend_.rest_keep(kRestPage, rest_prev_);
-        rest_log_.add(rest_ver_, rest_ver_ + 1, out, k);
-        if (keep) {
-            rest_prev_ = rest_ver_;
-            rest_prev_look_ = rest_look_;
-        } else if (!carry) {
-            rest_prev_ = 0;
-        }
-        rest_ver_++;
-    }
+    if (int k = rest_cut(parts, n, out))
+        rest_log(out, k, whole);
     rest_at_ = now_;
     rest_look_.ring = rest_ring(rest_id_);
     if (!list || !lg)

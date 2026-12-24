@@ -200,6 +200,8 @@ void Charge::start(bool cable)
         resume(r, cable);
     else if (on_)
         check(cable, true);
+    else
+        restore();
     logcheck();
 }
 

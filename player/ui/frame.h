@@ -590,6 +590,7 @@ Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src)
 Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, FrameScratch& sc,
                   DamageList* out = nullptr);
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc);
+bool frame_level_bake(const Op& q, Canvas& c, const FrameSources& src, FrameScratch& sc);
 bool frame_draw_ops(const Frame& f, int i0, int i1, Canvas& c, const FrameSources& src, FrameScratch& sc);
 int frame_warm_rows(const Frame& f, const FrameSources& src, FrameScratch& sc);
 int frame_warm_paths(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc, bool store);

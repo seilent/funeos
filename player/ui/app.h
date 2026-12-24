@@ -1354,6 +1354,8 @@ public:
             open_settings_page(now);
         else if (id == PageId::Bt)
             open_bt_page(now);
+        else if (id == PageId::UsbDac)
+            enter_usb_dac(now);
         else if (id == PageId::CompanionPair)
             pair_start(false, now);
         else
@@ -4296,6 +4298,13 @@ private:
     void pan_head(Frame& f);
     void pan_ops(Frame& f, int64_t now, fx t);
     void pan_glow_ops(Frame& f);
+    void pan_leave(int64_t now);
+    bool pan_left() const;
+    void pan_bake(Op& o, fx t);
+    void pan_ahead(int64_t now);
+    bool pan_ahead_due(int64_t now) const;
+    bool pan_still(int64_t now) const;
+    fx pan_value(fx x) const;
     MipForm pan_tap(Rect s, const Projection& pr, Rect busy, MipForm fm) const;
     void gpu_cpu_layers();
     void gpu_cpu_tick();
@@ -5631,6 +5640,15 @@ private:
         uint64_t base = 0, seq = 0;
     };
     PanQp0 pan_qp0_;
+    struct PanPane {
+        bool on = false, ok = false;
+        fx t = 0;
+        uint32_t ver = 0, gen = 0;
+        Xform xf;
+        Rect r;
+    } pan_pane_;
+    bool pan_mask_ = false;
+    uint32_t pan_mask_gen_ = 0;
     bool pan_moved_ = false, front_said_ = false;
     std::vector<Rect> pan_tiles_, cut_rects_;
     const char* pan_why_ = nullptr;
@@ -5964,6 +5982,10 @@ private:
         int row_bottom = kPortraitH, row_right = kPortraitW;
         PageId hide_page = PageId::Hub;
         int hide_row = -1;
+        Op pan[3];
+        int pan_n = 0;
+        fx pan_a = 0;
+        bool pan_front = false;
         fx tile_s = kOne, tile_x = 0, tile_y = 0;
         bool tile_live = false;
         Image tile_img;

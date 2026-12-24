@@ -756,6 +756,47 @@ bool pane_rows(const Op& q, const LayerRef& l, Tgt& t, Rect c, Rect s, FrameScra
     return true;
 }
 
+MipLayer mip_up(const MipLayer& l, const Op& q, int level, Projection& pr)
+{
+    pr = q.xf.projection();
+    if (!level)
+        return l;
+    int eye = q.xf.eye;
+    MipLayer up = l;
+    pr.y += fx_mul(pr.scale, fx_int(eye));
+    up.l0.r = Rect{up.l0.r.x0, up.l0.r.y0 - eye, up.l0.r.x1, up.l0.r.y1 - eye};
+    up.l0.src = Rect{up.l0.src.x0, up.l0.src.y0 - eye, up.l0.src.x1, up.l0.src.y1 - eye};
+    return mip_lift(up, eye / 2);
+}
+
+#ifndef FD_RESCUE
+bool up_quad(const Op& q, const LayerRef& l)
+{
+    const Xform& xf = q.xf;
+    return l.fmt == LayerFmt::Mip && l.mip && (xf.eye || l.mip->l1b.v || l.mip->l1b.m) && xf.angle == 0 && !xf.hom &&
+           !xf.swivel && xf.d > 0 && !xf.z;
+}
+
+void up_draw(const Op& q, const MipLayer& l, Tgt& t, Rect c, FrameScratch& sc)
+{
+    prof::Scope ps(prof::FrameMip);
+    if (!sc.mip)
+        sc.mip = std::make_unique<MipScratch>();
+    Projection pr;
+    MipLayer up = mip_up(l, q, q.level, pr);
+    int a = mip_alpha<LiveF>(std::min(q.a, 256));
+    MipForm form = q.sample == Sample::Nearest ? MipForm::Nearest : MipForm::Bilinear;
+    if (!q.level || (!up.l1b.v && !up.l1b.m)) {
+        mip_menu(up, t.s, pr, a, form, q.level, *sc.mip, kScreen, c, t.m);
+        return;
+    }
+    int ys = mip_split(up, pr, form, projected_bounds(up.l0.src, pr).intersect(t.s.rect()));
+    MipLayer top{up.l0, up.l1, {}}, low{up.l0, up.l1b, {}};
+    mip_menu(top, t.s, pr, a, form, q.level, *sc.mip, kScreen, Rect{c.x0, c.y0, c.x1, std::min(c.y1, ys)}, t.m);
+    mip_menu(low, t.s, pr, a, form, q.level, *sc.mip, kScreen, Rect{c.x0, std::max(c.y0, ys), c.x1, c.y1}, t.m);
+}
+#endif
+
 bool mix_quad(const Op& q, const LayerRef& l)
 {
     return q.kind == OpKind::Quad && l.fmt == LayerFmt::Opaque && l.second && !l.mask && !q.xf.hom &&
@@ -830,6 +871,12 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
                         tone_of(q, sc), q.area);
         return true;
     }
+#ifndef FD_RESCUE
+    if (up_quad(q, l)) {
+        up_draw(q, *l.mip, t, c, sc);
+        return true;
+    }
+#endif
     if (l.fmt == LayerFmt::Mip
 #ifdef FD_RESCUE
         && cut_path(q)
@@ -2084,15 +2131,8 @@ void pan_draw(const Frame& f, const PanPair& p, Tgt& t, FrameScratch& sc)
     ink.l0.src = ink.l0.src.intersect(m.src);
     if (!sc.mip)
         sc.mip = std::make_unique<MipScratch>();
-    Projection pc = p.cut >= 0 ? f.ops[p.cut].xf.projection() : q.xf.projection(), pq = q.xf.projection();
-    MipLayer ql = *p.ql.mip;
-    if (p.ql.level) {
-        int eye = q.xf.eye;
-        pq.y += fx_mul(pq.scale, fx_int(eye));
-        ql.l0.r = Rect{ql.l0.r.x0, ql.l0.r.y0 - eye, ql.l0.r.x1, ql.l0.r.y1 - eye};
-        ql.l0.src = Rect{ql.l0.src.x0, ql.l0.src.y0 - eye, ql.l0.src.x1, ql.l0.src.y1 - eye};
-        ql = mip_lift(ql, eye / 2);
-    }
+    Projection pc = p.cut >= 0 ? f.ops[p.cut].xf.projection() : q.xf.projection(), pq;
+    MipLayer ql = mip_up(*p.ql.mip, q, p.ql.level, pq);
     mip_pan(ql, ink, t.s, pq, mip_alpha<LiveF>(q.a), form(q), q.level, m.xf.projection(),
             mip_alpha<LiveF>(m.a), form(m), m.level, f.ground, *sc.mip, r ? *p.rl.mip : MipLayer{},
             r ? mip_alpha<LiveF>(r->a) : 0, p.ring > p.qp, p.cut >= 0 ? *p.cl.mip : MipLayer{}, p.fills, p.nfill,
@@ -4885,6 +4925,28 @@ void ink_write(const Frame& f, const Tgt& t, FrameScratch& sc, bool held)
 }
 
 }
+
+#ifndef FD_RESCUE
+bool frame_level_bake(const Op& q, Canvas& c, const FrameSources& src, FrameScratch& sc)
+{
+    LayerRef l;
+    if (!src.layer(q.layer, l)) {
+        PaintedExt e;
+        const FrameScratch::Window* w = src.extent(q.layer, e) ? pan_window(q, e, src, sc) : nullptr;
+        if (!w)
+            return false;
+        sc.pan_qp = {window_view(sc, *w, e.ground), MipView{}};
+        l = LayerRef{};
+        l.fmt = LayerFmt::Mip;
+        l.mip = &sc.pan_qp;
+    }
+    if (l.fmt != LayerFmt::Mip || !l.mip)
+        return false;
+    Tgt t{c.surface(), c.mask(), c.clip()};
+    up_draw(q, *l.mip, t, t.clip.intersect(t.s.rect()), sc);
+    return true;
+}
+#endif
 
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc)
 {

@@ -962,6 +962,7 @@ public:
     static constexpr bool reads_bands() { return true; }
     static constexpr bool moves_tiles() { return true; }
     static constexpr int up_rows() { return (int)(kGpuUpTick / ((kPortraitW + 2) * (int64_t)sizeof(uint32_t))); }
+    static constexpr bool scales_levels() { return true; }
     void drop_secret(uint16_t layer, uint32_t version);
     uint64_t run_seq() const { return run_.seq; }
     bool motion_shown() const { return run_.seq != 0 && !run_.rest; }

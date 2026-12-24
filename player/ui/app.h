@@ -5186,7 +5186,7 @@ private:
     int64_t pull_ahead_t_ = -1;
     SheetLook sheet_from_;
     bool lift_open_ = false, lifting_ = false, lift_owed_ = false, lift_ops_ = false, jump_list_ = false;
-    bool jump_held_ = false;
+    bool jump_held_ = false, jump_moved_ = false;
     Rect lift_band_{};
     Buffer lift_ground_{1, kPortraitH};
     uint32_t lift_ground_ver_ = 0;
@@ -6693,6 +6693,10 @@ private:
     bool lift_list(int64_t now);
     bool jump_list(int64_t now);
     void jump_slide(int64_t now);
+    bool jump_rides() const;
+    bool jump_hidden(int64_t now) const;
+    bool jump_waits(int64_t now) const;
+    bool jump_fits(int64_t now);
     int jump_holes(const ListGeom& g, uint32_t pv, int64_t now, Rect* h, bool& split);
     Painted list_content(uint32_t v, Canvas& c, int oy);
     Painted list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide, int64_t at = -1);
@@ -6735,6 +6739,7 @@ private:
     static constexpr int kListWaits = 32;
     ListWait list_waits_[kListWaits];
     int list_waits_n_ = 0;
+    bool list_late_ = false;
     uint32_t list_said_[5] = {};
     int rest_why_ = 0;
     uint32_t list_ver_ = 1, list_rest_ver_ = 0, list_run_ver_ = 0, list_shown_ = 0, list_table_ver_ = 0;

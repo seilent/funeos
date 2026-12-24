@@ -11697,7 +11697,7 @@ void App::begin_overlay(Over k, int64_t now)
     lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
     sheet_shut_ = sheet_live_ = sheet_owe_ = sheet_due_ = sheet_grip_ = over_slid_ = false;
     sheet_ready_ = true;
-    lifting_ = lift_owed_ = lift_ops_ = jump_held_ = false;
+    lifting_ = lift_owed_ = lift_ops_ = jump_held_ = jump_moved_ = false;
     lift_band_ = {};
     fbands_.band = 0;
     page_state(now, k == Over::Dialog || k == Over::Guard,
@@ -24070,6 +24070,14 @@ void App::albcol_pick_letter(int section, int64_t now)
 {
     if (top() == PageId::AlbumCol) {
         albcol_.jump(section, now);
+        jump_moved_ = jump_fits(now);
+        if (jump_moved_) {
+            page_left_ver_ = page_ver_;
+            Scope scope(page_fit(top()), "list");
+            albcol_.list_live(now);
+            return;
+        }
+        jump_list_ = jump_held_ = false;
     } else if ((top() == PageId::Hub && hub_.pivot() == kAlbumPivot) || top() == PageId::Books) {
         albcol_pending_ = section;
         return;
@@ -24203,7 +24211,7 @@ bool App::overlay_settle(int64_t now)
         sheet_shut_ = sheet_live_ = sheet_owe_ = sheet_due_ = sheet_grip_ = false;
         if (std::exchange(sheet_lit_row_, -1) >= 0)
             pull_lit_r_ = {};
-        jump_list_ = jump_held_ = false;
+        jump_list_ = jump_held_ = jump_moved_ = false;
         lift_band_ = {};
         if (kbd && !kbd_.active() && kbd_.secret_text()) {
             kbd_.wipe();
@@ -25084,7 +25092,7 @@ void App::open_search(int64_t now)
     if (over_ == Over::Jump) {
         jump_.stop_scroll();
         over_ = Over::None;
-        over_moving_ = over_closing_ = jump_list_ = jump_held_ = false;
+        over_moving_ = over_closing_ = jump_list_ = jump_held_ = jump_moved_ = false;
         full_redraw("open_search");
     }
     if (phase_ != Phase::Page || (!hub_page(top()) && top() != PageId::AlbumCol) || top() == PageId::SearchHits ||
@@ -34609,6 +34617,8 @@ const char* App::animating_term(bool pan) const
     if (list_shown_ != list_ver_ && !list_rows_.empty() && page_gate() && !list_wait_ &&
         backend_.layer_whole(kPageList, list_ver_, list_rows_))
         return "list_shown_ != list_ver_ && !list_rows_.empty() && page_gate() && !...";
+    if (list_late_ && page_gate() && !page_full_)
+        return "list_late_ && page_gate() && !page_full_";
     if (phase_ == Phase::Page || phase_ == Phase::Np) {
         if (page_full_)
             return "phase_ == Phase::Page || phase_ == Phase::Np: page_full_";
@@ -49553,7 +49563,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             list_page(lg, holes, n, split ? 256 - pa : 0);
             if (!split && pa < 256)
                 fill(kOverScrim, kScreen, under, 256 - pa);
-        } else if (pa > 0) {
+        } else if (pa > 0 && !jump_moved_) {
             quad(kOverPage, kOvPage, kScreen, Xform{}, pa);
         }
         if (!over_moving_) {
@@ -51297,9 +51307,9 @@ void App::draw_overlay(int64_t now, Presenter& p)
             lift_ops_ = lift_list(now);
             jump_slide(now);
             jump_list_ = jump_held_ && jump_list(now);
-            if (jump_held_ && !jump_list_) {
+            if (jump_held_ && !jump_list_ && !(jump_moved_ && jump_waits(now))) {
                 jump_slide(now + ms(tok::motion_scroll));
-                jump_held_ = false;
+                jump_held_ = jump_moved_ = false;
                 pull_snap_drop();
                 page_redraw("jump_drop");
                 page_count(now, false, false);
@@ -55646,17 +55656,21 @@ void App::list_landed(const TileCache::LandedList* landed)
 {
     Rect at[DamageLog::kParts];
     int n = 0, k = 0;
+    bool late = backend_.gpu_on() && (jump_rides() || list_late_);
     for (int i = 0; i < list_waits_n_; i++) {
         const ListWait& w = list_waits_[i];
         bool hit = w.any || (w.svc && !landed);
         for (int j = 0; !hit && landed && j < w.n; j++)
             hit = tiles_.lands_wait(*landed, w.key[j]);
-        if (!hit)
-            list_waits_[k++] = w;
-        else if (n < DamageLog::kParts)
+        if (!hit || late) {
+            list_waits_[k] = w;
+            list_waits_[k++].any = hit;
+            list_late_ = list_late_ || hit;
+        } else if (n < DamageLog::kParts) {
             at[n++] = w.r;
-        else
+        } else {
             at[n - 1] = at[n - 1].unite(w.r);
+        }
     }
     list_waits_n_ = k;
     if (n)
@@ -55702,6 +55716,11 @@ void App::page_rest(int64_t now)
         rest_bind(id, stack_.size(), page_key(id));
     list_table_seen();
     rows_tick(now);
+    if (list_late_ && !jump_rides() && (over_ != Over::None || !page_full_)) {
+        list_late_ = false;
+        TileCache::LandedList none;
+        list_landed(&none);
+    }
     if (list_wait_ && (!page || backend_.layer_whole(kRestPage, rest_ver_)))
         list_wait_ = false;
     if (list_look_due_ && !list_wait_ && !list_run_) {
@@ -55714,7 +55733,8 @@ void App::page_rest(int64_t now)
         }
     }
     bool lifts = page && ((over_ == Over::Sheet && (lift_ || lift_open_) && over_moving_ && !over_closing_) ||
-                          (over_ == Over::Sheet && lift_kept()) || (over_ == Over::Jump && jump_held_));
+                          (over_ == Over::Sheet && lift_kept()) ||
+                          (over_ == Over::Jump && jump_held_ && !jump_moved_));
     if (page && !list_run_ && !rows_kept()) {
         auto move = [&](auto* v) {
             using V = std::remove_pointer_t<decltype(v)>;
@@ -55756,7 +55776,7 @@ void App::page_rest(int64_t now)
             move(u);
         else if (BtPage* b = rest_bt(id))
             move(b);
-        if (!(over_ == Over::Jump && over_moving_ && jump_held_))
+        if (!jump_rides() && !list_late_)
             rest_art(id);
     } else if (rest_arrive_) {
         rest_art(rest_id_);
@@ -55915,7 +55935,7 @@ void App::rest_bind(PageId id, size_t depth, uint64_t key)
     list_log_.clear();
     list_ver_++;
     list_rows_ = {};
-    list_look_due_ = list_look_owe_ = false;
+    list_look_due_ = list_look_owe_ = list_late_ = false;
     rest_art_ = {};
     list_owed_n_ = 0;
     list_waits_n_ = 0;
@@ -57650,7 +57670,7 @@ bool App::list_geom(PageId id, ListGeom& g)
     g.top = v ? std::max(g.r.y0, px(v->top() - v->above())) : g.r.y0;
     EqPane* q = v ? rows_kept() : nullptr;
     g.view = q && v == &q->list() ? q->start_view() : v ? v->view_px() : settings_.view_px();
-    g.lead = px(tok::flingCap / 30);
+    g.lead = over_ == Over::Jump && jump_moved_ ? 0 : px(tok::flingCap / 30);
     return true;
 }
 
@@ -57713,13 +57733,17 @@ bool App::lift_list(int64_t now)
 
 bool App::jump_list(int64_t now)
 {
-    if (!page_on() || over_ != Over::Jump || !hub_page(top()) || rest_stale())
+    if (!page_on() || over_ != Over::Jump || rest_stale())
         return false;
     PageId id = top();
+    bool gpu = backend_.gpu_on(), col = id == PageId::AlbumCol;
     ListView* l = rest_list(id);
+    if (!l || !(col ? gpu : hub_page(id)))
+        return false;
     ListGeom g;
-    bool gpu = backend_.gpu_on(), still = l && !l->focus_moving(now) && !jump_held_, slid = gpu && l && l->sliding();
-    if (!l || (still && !gpu) || !hub_at(id).rows_only(now, slid) || !list_geom(id, g) || list_busy(id, now, true))
+    bool still = !l->focus_moving(now) && !jump_held_, slid = gpu && l->sliding();
+    if ((still && !gpu) || !(col ? slid || !l->moving() : hub_at(id).rows_only(now, slid)) || !list_geom(id, g) ||
+        list_busy(id, now, true))
         return false;
     Rect rows = slid || jump_held_ ? Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view} : Rect{};
     return backend_.paint_whole(rest_src_, kPageList, list_ver_, rows) && !list_look_due_ &&
@@ -57733,6 +57757,27 @@ void App::jump_slide(int64_t now)
         l->step(now);
         page_left_ver_ = page_ver_;
     }
+}
+
+bool App::jump_rides() const { return over_ == Over::Jump && over_moving_ && jump_held_; }
+
+bool App::jump_hidden(int64_t now) const
+{
+    return !over_moving_ || alpha256(jump_look(now - over_start_).page) <= 0;
+}
+
+bool App::jump_waits(int64_t now) const
+{
+    return now - over_start_ < 3 * jump_lead() + ms(tok::motion_jumpPageInDelay);
+}
+
+bool App::jump_fits(int64_t now)
+{
+    ListGeom g;
+    if (!jump_held_ || !backend_.gpu_on() || !jump_hidden(now) || !list_geom(top(), g))
+        return false;
+    int64_t ticks = ms(tok::motion_jumpPageInDelay) / std::max(1, jump_lead()) + 2;
+    return (int64_t)(g.r.y1 - g.r.y0) * (kPortraitW + 2) * (int64_t)sizeof(uint32_t) <= backend_.tick_budget() * ticks;
 }
 
 int App::jump_holes(const ListGeom& g, uint32_t pv, int64_t now, Rect* h, bool& split)
@@ -58007,7 +58052,8 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
         return true;
     const RestLook& look = list_run_ || list_wait_ ? list_look_ : rest_look_;
     RestLook live{v->focus_row(), v->focus_row(), v->focus_col()};
-    bool alpha = id != PageId::AlbumCol, fading = jump_held_ || v->focus_moving(now);
+    bool alpha = id != PageId::AlbumCol;
+    bool fading = alpha ? jump_held_ || v->focus_moving(now) : over_ != Over::Jump && v->focus_moving(now);
     bool moved = live.row != look.row || live.col != look.col || (alpha && look.rest != live.row) || fading;
     Hub* hub = hub_page(id) ? &hub_at(id) : nullptr;
     bool pair = hub || id == PageId::Queue;

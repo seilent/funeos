@@ -1254,6 +1254,8 @@ bool App::menu_held(int64_t now, int watermark_a)
     menu_gen_ = layer1_gen_;
     menu_wa_ = watermark_a;
     menu_recs_ = recs;
+    if (n > 0)
+        menu_sig_ = menu_owed_ ? 0 : menu_sig(now, false);
     menu_refused_ = "";
     return true;
 }
@@ -1935,8 +1937,10 @@ bool App::pan_layers(bool front, int64_t now)
     int menu_part = (run && menu_run_.sig == msig) || (whole && menu_whole_sig_ == msig) ? menu_band_ : -1;
     menu_whole_ = false;
     bool held = menu_held(menu_at, 0);
-    if (!held)
+    if (!held) {
         render_menu_layer(now, 0, board::kMipPan ? -1 : now);
+        menu_sig_ = menu_owed_ ? 0 : menu_sig(now, false);
+    }
     menu_part_ = held ? menu_part : -1;
     if (menu_part_ >= 0)
         menu_level_rects();
@@ -3817,6 +3821,7 @@ void App::pan_finish(int64_t now)
         }
         if (!keep && front && menu_holds(now)) {
             keep = true;
+            menu_bands(true);
             menu_stale_ = false;
             menu_level_ok_ = menu_level_ok_ && !painted;
             log_info("funeos: sprite build menu pan kept\n");

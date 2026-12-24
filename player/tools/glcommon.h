@@ -220,7 +220,7 @@ bool program(Gl& gl, GLint* um, const char* fsrc = kFs, GLuint* out = nullptr);
 bool is_dmabuf(int fd);
 GLuint image_texture(Ctx& c, int fd, int pitch, void** img, uint32_t fourcc = DRM_FORMAT_ARGB8888);
 GLuint attach(Ctx& c, GLuint tex);
-bool dumb_make(int dfd, Dumb& d);
+bool dumb_make(int dfd, Dumb& d, bool any_pitch = false);
 void dumb_free(int dfd, Dumb& d);
 double pct(const std::vector<int64_t>& t, int p);
 void dist(const char* item, const char* name, std::vector<int64_t>& t);

@@ -2001,6 +2001,146 @@ void item_k(const char* stage)
     fclose(fp);
 }
 
+void quad(Ctx& c, GLuint tex)
+{
+    c.gl.BindTexture(GL_TEXTURE_2D, tex);
+    c.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+constexpr int kRtN = 60;
+constexpr int64_t kRtFrameNs = 16666667;
+
+struct Pbo {
+    void (*Gen)(GLsizei, GLuint*);
+    void (*Delete)(GLsizei, const GLuint*);
+    void (*Bind)(GLenum, GLuint);
+    void (*Data)(GLenum, intptr_t, const void*, GLenum);
+    void* (*Map)(GLenum, intptr_t, intptr_t, GLbitfield);
+    GLboolean (*Unmap)(GLenum);
+    void (*Store)(GLenum, GLint);
+};
+
+void rows_out(const Dumb& d, const void* from)
+{
+    for (int y = 0; y < kH; y++)
+        memcpy((uint8_t*)d.map + (size_t)y * d.pitch, (const uint32_t*)from + (size_t)y * kW, (size_t)kW * 4);
+}
+
+bool rt_right(const Dumb& d, const std::vector<uint32_t>& want, const char* name)
+{
+    int y = 0;
+    while (y < kH && memcmp((const uint8_t*)d.map + (size_t)y * d.pitch, &want[(size_t)y * kW], (size_t)kW * 4) == 0)
+        y++;
+    printf("RESULT rt %s content %s\n", name, y == kH ? "right" : "wrong");
+    return y == kH;
+}
+
+int item_rt(Ctx& c)
+{
+    constexpr GLenum kPack = 0x88EB, kStreamRead = 0x88E1, kRowLength = 0x0D02;
+    constexpr GLbitfield kMapRead = 1;
+    Pbo b{};
+    b.Gen = (decltype(b.Gen))gl_sym("glGenBuffers");
+    b.Delete = (decltype(b.Delete))gl_sym("glDeleteBuffers");
+    b.Bind = (decltype(b.Bind))gl_sym("glBindBuffer");
+    b.Data = (decltype(b.Data))gl_sym("glBufferData");
+    b.Map = (decltype(b.Map))gl_sym("glMapBufferRange");
+    b.Unmap = (decltype(b.Unmap))gl_sym("glUnmapBuffer");
+    b.Store = (decltype(b.Store))gl_sym("glPixelStorei");
+    if (!b.Gen || !b.Delete || !b.Bind || !b.Data || !b.Map || !b.Unmap || !b.Store) {
+        printf("RESULT rt entry points missing\n");
+        return 1;
+    }
+    Dumb d;
+    if (c.dfd < 0 || !dumb_make(c.dfd, d, true)) {
+        dumb_free(c.dfd, d);
+        return 1;
+    }
+    const std::vector<uint32_t>& src = *c.src;
+    std::vector<int64_t> issue, wait, copy, cpu, direct, plain;
+    bool ok = true;
+
+    GLuint pbo[2] = {};
+    b.Gen(2, pbo);
+    for (GLuint p : pbo) {
+        b.Bind(kPack, p);
+        b.Data(kPack, (intptr_t)kPx * 4, nullptr, kStreamRead);
+    }
+    memset(d.map, 0, d.size);
+    int64_t t0 = now_ns();
+    for (int i = 0; i <= kRtN; i++) {
+        int64_t left = t0 + i * kRtFrameNs - now_ns();
+        if (left > 0) {
+            timespec ts{0, (long)left};
+            nanosleep(&ts, nullptr);
+        }
+        int64_t spent = 0;
+        if (i) {
+            b.Bind(kPack, pbo[(i - 1) & 1]);
+            int64_t t1 = now_ns();
+            const void* m = b.Map(kPack, 0, (intptr_t)kPx * 4, kMapRead);
+            int64_t t2 = now_ns();
+            if (!m) {
+                printf("RESULT rt map fail gl_err 0x%x\n", c.gl.GetError());
+                ok = false;
+                break;
+            }
+            rows_out(d, m);
+            int64_t t3 = now_ns();
+            b.Unmap(kPack);
+            wait.push_back(t2 - t1);
+            copy.push_back(t3 - t2);
+            spent = t3 - t1;
+        }
+        if (i == kRtN) {
+            cpu.push_back(spent);
+            break;
+        }
+        quad(c, c.tsrc);
+        b.Bind(kPack, pbo[i & 1]);
+        int64_t t4 = now_ns();
+        c.gl.ReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        c.gl.Flush();
+        int64_t t5 = now_ns();
+        issue.push_back(t5 - t4);
+        if (i)
+            cpu.push_back(spent + t5 - t4);
+    }
+    b.Bind(kPack, 0);
+    b.Delete(2, pbo);
+    if (ok) {
+        stats("rt frame behind issue", issue);
+        stats("rt frame behind map wait", wait);
+        stats("rt frame behind copy to scanout", copy);
+        stats("rt frame behind cpu a frame", cpu);
+        ok = rt_right(d, src, "frame behind");
+    }
+
+    memset(d.map, 0, d.size);
+    b.Store(kRowLength, (GLint)(d.pitch / 4));
+    for (int i = 0; i < kRtN; i++) {
+        quad(c, c.tsrc);
+        c.gl.Finish();
+        int64_t a = now_ns();
+        c.gl.ReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, d.map);
+        direct.push_back(now_ns() - a);
+    }
+    b.Store(kRowLength, 0);
+    stats("rt read into scanout", direct);
+    ok &= rt_right(d, src, "read into scanout");
+
+    memset(d.map, 0, d.size);
+    for (int i = 0; i < kRtN; i++) {
+        int64_t a = now_ns();
+        rows_out(d, src.data());
+        plain.push_back(now_ns() - a);
+    }
+    stats("rt plain copy to scanout", plain);
+    ok &= rt_right(d, src, "plain copy");
+    dumb_free(c.dfd, d);
+    return !ok;
+}
+
 int item_sl(Ctx& c)
 {
     int bad = 1;
@@ -2209,9 +2349,9 @@ int main(int argc, char** argv)
     } items[] = {{"a", item_a},   {"b", item_b},   {"c", item_c},   {"d", item_d},   {"f", item_f},
                  {"g", item_g},   {"i", item_i},   {"j", item_j},   {"n", item_n},   {"r", item_r},
                  {"r2", item_r2}, {"r3", item_r3}, {"r4", item_r4}, {"r5", item_r5}, {"r6", item_r6},
-                 {"m", item_m},   {"ramp", item_ramp}, {"sl", item_sl}};
+                 {"m", item_m},   {"ramp", item_ramp}, {"sl", item_sl},   {"rt", item_rt}};
     for (const auto& it : items) {
-        if (!picked(it.name, strcmp(it.name, "i") != 0 && strcmp(it.name, "sl") != 0))
+        if (!picked(it.name, strcmp(it.name, "i") != 0 && strcmp(it.name, "sl") != 0 && strcmp(it.name, "rt") != 0))
             continue;
         reset(c);
         g_item = it.name;

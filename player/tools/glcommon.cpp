@@ -144,7 +144,7 @@ GLuint attach(Ctx& c, GLuint tex)
     return st == GL_FRAMEBUFFER_COMPLETE ? fbo : 0;
 }
 
-bool dumb_make(int dfd, Dumb& d)
+bool dumb_make(int dfd, Dumb& d, bool any_pitch)
 {
     drm_mode_create_dumb cd{};
     cd.width = kW;
@@ -173,7 +173,7 @@ bool dumb_make(int dfd, Dumb& d)
     md.handle = cd.handle;
     if (!ioctl(dfd, DRM_IOCTL_MODE_MAP_DUMB, &md))
         d.map = mmap(nullptr, cd.size, PROT_READ | PROT_WRITE, MAP_SHARED, dfd, (off_t)md.offset);
-    if (d.map == MAP_FAILED || d.pitch != kW * 4) {
+    if (d.map == MAP_FAILED || (d.pitch != kW * 4 && !any_pitch)) {
         printf("RESULT dumb map fail or pitch %u\n", d.pitch);
         return false;
     }

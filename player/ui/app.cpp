@@ -4785,7 +4785,7 @@ void App::play_tile(int64_t now, bool knob)
         qp_.untap(now);
         return;
     }
-    if (!player_->card_ready()) {
+    if (!(t->svc ? player_->card_in() : player_->card_ready())) {
         qp_veto();
         toast_.show(now, kCardUnavailable, "");
         qp_.untap(now);
@@ -4944,7 +4944,7 @@ void App::play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm,
     }
     svc_fetch_ = SvcFetch();
     play_owed_ = 0;
-    if (!player_->card_ready()) {
+    if (!(warm.kind == RemoteKind::Service ? player_->card_in() : player_->card_ready())) {
         play_refused(now);
         return;
     }
@@ -9254,6 +9254,15 @@ void App::card_back()
     want_lyrics();
 }
 
+bool App::area_only() const { return *board::kUserArea && !card_mounted() && player_ && player_->area_alone(); }
+
+bool App::area_stale() const { return *board::kUserArea && card_gen_ && card_gen_() != lib_gen_; }
+
+std::string App::pages_status() const
+{
+    return area_only() || (area_stale() && status_.empty()) ? std::string() : card_status();
+}
+
 CardWhy App::card_why() const
 {
     if (!sys_ || sys_->mounted() || sys_->exported() || sys_->formatting() || sys_->card_changing())
@@ -9292,7 +9301,8 @@ std::string App::card_step() const
 
 void App::card_look(const std::string& status, int64_t now)
 {
-    if (status != status_) {
+    bool turned = status != status_, unfinished = sys_ && sys_->card_unfinished();
+    if (turned) {
         status_ = status;
         turn_bump(TurnSite::Card);
         std::string step = card_step();
@@ -9306,7 +9316,9 @@ void App::card_look(const std::string& status, int64_t now)
         gone_pop_ = !status.empty();
         if (!status.empty())
             read_release(now);
-        bool unfinished = sys_ && sys_->card_unfinished();
+    }
+    if (turned || (*board::kUserArea && unfinished != unfinished_)) {
+        unfinished_ = unfinished;
         svc_page_.set_unfinished(unfinished);
         svc_artist_.set_unfinished(unfinished);
         svc_album_.set_unfinished(unfinished);
@@ -9314,7 +9326,7 @@ void App::card_look(const std::string& status, int64_t now)
     }
     if (style_on())
         return;
-    bool wait = mounted_or_changing() && !lib_ready_;
+    bool wait = mounted_or_changing() && !lib_ready_ && !area_only();
     if (wait != idx_wait_) {
         idx_wait_ = wait;
         qp_.set_waiting(wait);
@@ -9323,8 +9335,49 @@ void App::card_look(const std::string& status, int64_t now)
     }
 }
 
+void App::area_exits(int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    std::shared_ptr<const AlbumArtistList> al = artist_list();
+    auto leaves = [&](const StackEntry& s) {
+        if (s.id == PageId::List || (s.id == PageId::AlbumCol && !albcol_.pane().model()->count()))
+            return true;
+        if (s.id == PageId::Album) {
+            uint32_t a = 0, n = lib ? lib->albums() : 0;
+            while (a < n && album_key(*lib, a) != s.key)
+                a++;
+            return a == n;
+        }
+        if (s.id != PageId::Artist)
+            return false;
+        uint32_t a = lib ? artist_of_key(*lib, al.get(), s.key) : kNone;
+        return a == kNone || artist_albums(*lib, al.get(), a).empty();
+    };
+    bool page = phase_ == Phase::Page;
+    if (page ? over_ != Over::None || !page_settled() : phase_ != Phase::Np && phase_ != Phase::Home)
+        return;
+    bool pop = page && !stack_.empty() && leaves(stack_.back());
+    gone_pop_ = false;
+    for (size_t i = stack_.size(); i-- > 0;)
+        if (!(pop && i + 1 == stack_.size()) && leaves(stack_[i]))
+            stack_erase(i, i + 1);
+    if (pop)
+        pop_page(now);
+}
+
 void App::card_gone(int64_t now)
 {
+    if (*board::kUserArea) {
+        if (area_stale())
+            return;
+        if (area_only()) {
+            area_exits(now);
+            return;
+        }
+        gone_pop_ = !status_.empty();
+        if (!gone_pop_)
+            return;
+    }
     albcol_drop();
     auto music = [](PageId p) {
         return p == PageId::Artist || p == PageId::Album || p == PageId::AlbumCol || p == PageId::List ||
@@ -30824,7 +30877,8 @@ void App::tick_at(int64_t now)
         back_wait_ = false;
         card_back();
     }
-    std::string status = card_status();
+    bool stale = area_stale(), area = area_only();
+    std::string status = pages_status();
     if (lib_scanned_ && (!status.empty() || (card_gen_ && card_gen_() != lib_gen_)))
         lib_scanned_ = false;
     card_look(status, now);
@@ -30833,13 +30887,18 @@ void App::tick_at(int64_t now)
         fail_card_out(now);
     fail_.mounted = mounted;
     if (!style_on()) {
-        if (hub_.ready() != (mounted && lib_ready_) || queue_.ready() != mounted)
+        bool rows = mounted ? lib_ready_ : area, queue = mounted || area;
+        if (stale) {
+            rows = rows || hub_.ready();
+            queue = queue || queue_.ready();
+        }
+        if (hub_.ready() != rows || queue_.ready() != queue)
             turn_bump(TurnSite::Ready);
-        hub_.set_ready(mounted && lib_ready_);
-        books_hub_.set_ready(mounted && lib_ready_);
-        history_.set_ready(mounted && lib_ready_);
-        queue_.set_ready(mounted);
-        list_page_.set_ready(mounted && lib_ready_);
+        hub_.set_ready(rows);
+        books_hub_.set_ready(rows);
+        history_.set_ready(rows);
+        queue_.set_ready(queue);
+        list_page_.set_ready(rows);
     }
     if (gone_pop_)
         card_gone(now);
@@ -51227,6 +51286,7 @@ void App::apply_library(int64_t now)
         del_guard_.clear();
         del_fresh_.clear();
         marks_load = true;
+        gone_pop_ = gone_pop_ || (*board::kUserArea && pending_card_.dir.empty());
         card_dir_ = pending_card_.dir;
         fonts_.drop_warm();
         warm_idle_.clear();
@@ -51301,6 +51361,8 @@ void App::apply_library(int64_t now)
         if (owed && card_queue_ok() && !player_->playing())
             transport({Ev::Play, now}, now);
     }
+    if (*board::kUserArea)
+        card_look(pages_status(), now);
     if (faces_warmed_)
         warm_hub();
 }

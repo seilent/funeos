@@ -404,6 +404,7 @@ void Library::card(const CardReq& r)
         full_ = false;
         reparse_ = false;
         cancel_ = true;
+        area_cancel_ = true;
         ready_.reset();
         search_.reset();
         artists_.reset();

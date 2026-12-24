@@ -3503,6 +3503,10 @@ private:
     void remote_held(RemoteHeld& h) const;
     void card_back();
     CardWhy card_why() const;
+    bool area_only() const;
+    bool area_stale() const;
+    std::string pages_status() const;
+    void area_exits(int64_t now);
     std::string card_status() const;
     std::string card_step() const;
     void card_gone(int64_t now);
@@ -5219,7 +5223,7 @@ private:
     bool lib_ready_ = false, lib_scanned_ = false;
     CardView pending_card_;
     std::string card_dir_, status_, lib_card_;
-    bool gone_pop_ = false;
+    bool gone_pop_ = false, unfinished_ = false;
     bool artist_pop_ = false;
     std::function<uint32_t()> card_gen_;
     std::function<MountSeq()> mount_seq_;

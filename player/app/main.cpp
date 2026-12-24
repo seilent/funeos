@@ -18834,6 +18834,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (sys) {
             player.set_card_ready(sys->sd_state() == SdState::Mounted);
             card_up = sys->sd_state() == SdState::Mounted;
+            if (*board::kUserArea && !card_up.load() && !sys->card_changing() && !library.card_gen())
+                library.card({});
             mtp_up = sys->usb_mtp_up();
             if constexpr (board::kArtPreload)
                 app.set_preload_facts({sys->cable(), mtp_up.load(), uac.live() || sys->usb_audio()});

@@ -28941,7 +28941,7 @@ void App::handle(Event e, int64_t now)
     if (e.kind == Ev::PlayHoldLong) {
         bool note = std::exchange(exit_note_, false);
         if (exit_hold_ && e.src == Src::Board && (exit_ready() || note) &&
-            (over_ == exit_over_ || (exit_over_ == Over::Volume && over_ == Over::None))) {
+            (over_ == exit_over_ || over_ == Over::Volume || (exit_over_ == Over::Volume && over_ == Over::None))) {
             if (note)
                 note_held(now);
             else
@@ -34012,7 +34012,9 @@ void App::open_volume(int64_t now)
         uint32_t was = 0;
         const char* miss = under_make(was, now);
         strip_.drop();
+        bool hold = exit_hold_;
         cancel_touch();
+        exit_hold_ = hold;
         list_home(now);
         ensure_sprites(now);
         vol_.drop_touch();

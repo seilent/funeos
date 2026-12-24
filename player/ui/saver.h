@@ -396,7 +396,7 @@ public:
         bool held = false;
     };
     static MvReach mv_travel(const MvLayout& lay, int p, int w, int h, int64_t moved, int lp = 0, int lw = 0,
-                             int lo = 0, int ox = -1, int oy = -1);
+                             int lo = 0, int ox = -1, int oy = -1, int least = 0);
     struct MvHome {
         MvTry at, r0;
         MvReach r;
@@ -1356,9 +1356,11 @@ private:
     struct MvDisc {
         int x = 0, y = 0, d = 0, px = 0, over = 0;
         double peak = 0;
-        Rect g, room;
+        Rect g[8] = {}, room;
+        int n = 0;
         bool on = false;
     };
+    static void mv_even(MvDisc& o, int d, fx z);
     static double mv_pair(const MvLayout& lay, const MvDisc& d1, const MvDisc& d2, int& x, int& y, int sw, int sh);
     struct MvAsk {
         const MvFit* r0 = nullptr;

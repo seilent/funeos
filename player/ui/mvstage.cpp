@@ -1,5 +1,6 @@
 #include "mvlook.h"
 
+#include <algorithm>
 #include <array>
 #include <initializer_list>
 #include <iterator>
@@ -15,6 +16,7 @@ constexpr uint32_t kStageInk = 0xffffff, kStageDark = 0x2a2935, kStageDeep = 0x7
 constexpr uint8_t kStageCols = 0, kStageBars = 1, kStageQuiet = 2, kStageMidBar = 3, kStageCall = 4, kStageDiscs = 5,
                   kStageBeads = 6, kStageRing = 7, kStageTail = 8, kStageFlank = 9, kStageRows = 10, kStageBand = 11,
                   kStageDiscRow = 12, kStageQuietRow = 13;
+constexpr fx kStageDiscSize = std::max(tok::mvSub, fx_mul(mv_fr(0.037), tok::canvasH));
 
 constexpr MvLayout stage_base(MvForm f, MvPart at, fx size)
 {
@@ -92,12 +94,13 @@ constexpr std::array<MvLayout, 14> stage_layouts()
     call.pop_ms = fx_int(250);
     call.out_ms = fx_int(167);
     MvLayout& discs = a[kStageDiscs] = stage_base(
-        MvForm::Column, {MvPlace::Home, mv_fr(0.38), mv_fr(0.28), mv_anchor(kMvMid, kMvMid)}, fx_int(16));
+        MvForm::Column, {MvPlace::Home, mv_fr(0.38), mv_fr(0.28), mv_anchor(kMvMid, kMvMid)}, kStageDiscSize);
     discs.parts = 2;
     discs.part[1] = {MvPlace::Home, mv_fr(0.62), mv_fr(0.52), mv_anchor(kMvMid, kMvMid)};
-    discs.pitch = mv_fr(1.5);
-    discs.line_pitch = mv_fr(1.85);
-    discs.tall = fx_int(9);
+    discs.pitch = mv_fr(1.15);
+    discs.line_pitch = mv_fr(1.8);
+    discs.tall = mv_fr(5.7);
+    discs.cols = 4;
     discs.lines = 2;
     discs.kept = true;
     discs.reveal = 3;
@@ -106,7 +109,7 @@ constexpr std::array<MvLayout, 14> stage_layouts()
     discs.out_ms = fx_int(167);
     discs.pop_ms = fx_int(200);
     discs.rgb = kStageInk;
-    discs.box = {MvBoxKind::Disc, kStageRed, fx_int(7), mv_fr(0.6)};
+    discs.box = {MvBoxKind::Disc, kStageRed, fx_int(10), mv_fr(0.6)};
     discs.fallback = kStageDiscRow;
     MvLayout& beads = a[kStageBeads] = stage_base(
         MvForm::Column, {MvPlace::Home, mv_fr(0.84), mv_fr(0.26), mv_anchor(kMvMid, kMvTop)}, fx_int(16));
@@ -168,7 +171,10 @@ constexpr std::array<MvLayout, 14> stage_layouts()
     drow.pitch = 0;
     drow.line_pitch = mv_fr(1.3);
     drow.tall = 0;
-    drow.lines = 3;
+    drow.cols = 0;
+    drow.split = true;
+    drow.wrap = mv_fr(7.2);
+    drow.lines = 4;
     drow.fallback = kMvNone;
     MvLayout& qrow = a[kStageQuietRow] =
         stage_base(MvForm::BigRow, {MvPlace::Home, kHalf, mv_fr(0.30), mv_anchor(kMvMid, kMvMid)}, tok::mvSub);

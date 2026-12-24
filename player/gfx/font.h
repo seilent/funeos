@@ -104,6 +104,10 @@ struct VerticalUnit;
 
 enum class VertTurn : uint8_t { None, Latin, All };
 
+struct ColumnFit {
+    int most = 0, long64 = 0, across64 = 0;
+};
+
 struct GlyphRaster {
     int w = 0, h = 0, xoff = 0, yoff = 0;
     std::vector<uint8_t> cov;
@@ -329,7 +333,8 @@ public:
     GlyphRun run(const TextStyle& st, std::string_view s, Dir d);
     void run_into(GlyphRun& out, const TextStyle& st, const TextLayout& l, size_t b, size_t e);
     void run_into(GlyphRun& out, const TextStyle& st, std::string_view s, Dir d);
-    VerticalLine vertical(const TextStyle& st, std::string_view s, int max64, int pitch64);
+    VerticalLine vertical(const TextStyle& st, std::string_view s, int max64, int pitch64,
+                          const ColumnFit* fit = nullptr);
     void vertical_units(const TextStyle& st, std::string_view s, VertTurn turn, VerticalLine& v,
                         std::vector<VerticalUnit>& units);
     int span64(const TextStyle& st, const TextLayout& l, size_t b, size_t e);

@@ -125,6 +125,7 @@ struct MvLayout {
     uint8_t n_keys = 0, blink = 0, key_up = 0;
     bool kept = false;
     fx part_dx = 0, wrap = 0, piece_pitch = 0;
+    uint8_t cols = 0;
     const MvCount* count = nullptr;
     const char* cursor = nullptr;
     fx cursor_ms = 0, flicker_ms = 0;
@@ -488,6 +489,8 @@ constexpr bool mv_valid(const MvLook& k)
             ((l.widen || l.widen_long) && (l.box.kind != MvBoxKind::None || l.curve)) ||
             (l.count && l.count->tick_ms <= 0) || !angle(l.turn) || l.part_mid < 0 || l.part_mid > kOne ||
             !id(l.flat))
+            return false;
+        if (l.cols && (l.form != MvForm::Column || l.cols > 8))
             return false;
         if (l.flat != kMvNone &&
             (l.form != MvForm::Column || l.fallback != kMvNone || k.layouts[l.flat].form == MvForm::Column))

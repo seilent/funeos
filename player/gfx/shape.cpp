@@ -198,6 +198,12 @@ bool sticks(uint32_t c)
            c == 0x309E || c == 0x30FD || c == 0x30FE || (c >= 0x3099 && c <= 0x309C) || c == 0xFF65 || c == 0xFF70;
 }
 
+bool particle_cp(uint32_t c)
+{
+    return c == 0x304C || c == 0x3067 || c == 0x3068 || c == 0x306B || c == 0x306E || c == 0x306F || c == 0x3078 ||
+           c == 0x3082 || c == 0x3084 || c == 0x3092;
+}
+
 bool word_cp(uint32_t c) { return !blank(c) && orient(c) == kTurn; }
 
 Script script_of(uint32_t c)
@@ -218,6 +224,109 @@ Script script_of(uint32_t c)
 namespace {
 
 bool phrase(Script a, Script b) { return a != Script::Other && b != Script::Other && a != b && b != Script::Hira; }
+
+bool stem_kana(uint32_t c)
+{
+    return c == 0x3044 || c == 0x304D || c == 0x304E || c == 0x3057 || c == 0x3061 || c == 0x3073 || c == 0x307F ||
+           c == 0x308A;
+}
+
+int column_break(const std::vector<VerticalUnit>& units, size_t k, int inked)
+{
+    const VerticalUnit &a = units[k - 1], &b = units[k];
+    if ((!b.blank && (sticks(b.c0) || b.c0 == 0x3092 || b.c0 == 0x3093 || b.c0 == 0x30F3)) ||
+        (!a.blank && opens(a.c1)))
+        return -1;
+    if (a.blank || b.blank || closes(a.c1) || opens(b.c0))
+        return 0;
+    Script back = k > 1 && !units[k - 2].blank ? units[k - 2].s1 : Script::Other;
+    if (phrase(a.s1, b.s0))
+        return b.s0 == Script::Han && back == Script::Han && stem_kana(a.c1) ? 5 : 2;
+    bool kana = a.s1 == Script::Hira;
+    if (kana && b.c0 >= 0x3089 && b.c0 <= 0x308D)
+        return 8;
+    if (a.c1 == 0x3092)
+        return 2;
+    if (kana && particle_cp(b.c0))
+        return 10;
+    if (b.s0 != Script::Hira)
+        return 8;
+    if (particle_cp(a.c1) && a.c1 != 0x3084 && back != Script::Hira && back != Script::Other) {
+        bool verb = b.c0 == 0x3055 || b.c0 == 0x3057 || b.c0 == 0x3059 || b.c0 == 0x305B || b.c0 == 0x305D;
+        return a.c1 == 0x3068 && verb ? 8 : 2;
+    }
+    if (a.c1 == 0x3066 && inked >= 3 && b.c0 != 0x304F && b.c0 != 0x305F && b.c0 != 0x306A)
+        return 3;
+    return 8;
+}
+
+std::vector<size_t> column_ends(const std::vector<VerticalUnit>& units, int track64, int em, int max64, int pitch64,
+                                const ColumnFit& fit)
+{
+    struct Step {
+        int64_t cost = -1, len = 0;
+        size_t to = 0;
+    };
+    size_t n = units.size();
+    std::vector<size_t> best;
+    std::vector<int64_t> best_len;
+    int64_t least = -1;
+    const int64_t tall[3] = {(int64_t)em * 28 / 5, (int64_t)em * 27 / 4, (int64_t)em * 79 / 10},
+                  cap[3] = {max64, (int64_t)em * 34 / 5, fit.long64};
+    for (int cols = 1; cols <= fit.most; cols++) {
+        int64_t wide = em + (int64_t)(cols - 1) * pitch64, high = 0;
+        for (int c = 0; c < 3; c++)
+            if (tall[c] * tall[c] + wide * wide <= (int64_t)fit.across64 * fit.across64)
+                high = cap[c];
+        if (high <= 0)
+            continue;
+        std::vector<Step> at((size_t)(cols + 1) * (n + 1));
+        at[n].cost = 0;
+        for (size_t left = 1; left <= (size_t)cols; left++)
+            for (size_t a = 0; a < n; a++) {
+                Step& s = at[left * (n + 1) + a];
+                int64_t len = 0, gap = 0;
+                int inked = 0, holes = 0, open = 0;
+                for (size_t k = a; k < n; k++) {
+                    const VerticalUnit& u = units[k];
+                    if (u.blank && inked) {
+                        gap += u.len + track64;
+                        open++;
+                    } else if (!u.blank) {
+                        len += gap + u.len + (inked ? track64 : 0);
+                        holes += open;
+                        gap = open = 0;
+                        inked++;
+                    }
+                    if (len > high)
+                        break;
+                    const Step& next = at[(left - 1) * (n + 1) + k + 1];
+                    int cut = k + 1 < n ? column_break(units, k + 1, inked) : 0;
+                    if (!inked || next.cost < 0 || cut < 0)
+                        continue;
+                    bool lone = inked == 1 && cut > 0 && u.s1 == Script::Hira;
+                    int64_t cost = next.cost + em + len * len * 10 / ((int64_t)em * 57) +
+                                   (int64_t)em * (cut + 4 * holes + (len > max64 ? 2 : 0) + (lone ? 2 : 0));
+                    if (s.cost < 0 || cost < s.cost || (cost == s.cost && len > s.len))
+                        s = {cost, len, k + 1};
+                }
+            }
+        std::vector<size_t> ends;
+        std::vector<int64_t> lens;
+        int64_t cost = at[(size_t)cols * (n + 1)].cost;
+        for (size_t left = (size_t)cols, a = 0; cost >= 0 && left > 0; left--) {
+            const Step& s = at[left * (n + 1) + a];
+            ends.push_back(a = s.to);
+            lens.push_back(s.len);
+        }
+        if (cost >= 0 && (least < 0 || cost < least || (cost == least && lens > best_len))) {
+            least = cost;
+            best = std::move(ends);
+            best_len = std::move(lens);
+        }
+    }
+    return best;
+}
 
 }
 
@@ -1231,10 +1340,10 @@ void Fonts::vertical_units(const TextStyle& st, std::string_view s, VertTurn tur
     }
 }
 
-VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64, int pitch64)
+VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64, int pitch64, const ColumnFit* fit)
 {
     if (st.ink_cap)
-        return vertical(capped(st, s), s, max64, pitch64);
+        return vertical(capped(st, s), s, max64, pitch64, fit);
     VerticalLine v;
     std::vector<VerticalUnit> units;
     vertical_units(st, s, VertTurn::None, v, units);
@@ -1250,7 +1359,11 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
         return t;
     };
     size_t cut = units.size();
-    if (max64 > 0 && span(0, units.size()) > max64) {
+    std::vector<size_t> ends;
+    if (fit)
+        ends = column_ends(units, st.track64, em, max64, pitch64, *fit);
+    bool found = !ends.empty();
+    if (!fit && max64 > 0 && span(0, units.size()) > max64) {
         int64_t best = INT64_MAX;
         for (size_t k = 1; k < units.size(); k++) {
             const VerticalUnit &a = units[k - 1], &b = units[k];
@@ -1267,10 +1380,14 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
             }
         }
     }
-    int ncol = units.empty() ? 0 : cut < units.size() ? 2 : 1;
+    if (!found && cut < units.size())
+        ends.push_back(cut);
+    if (!found && !units.empty())
+        ends.push_back(units.size());
+    int ncol = (int)ends.size();
     v.width64 = ncol ? em + (ncol - 1) * pitch64 : 0;
     for (int c = 0; c < ncol; c++) {
-        size_t a = c ? cut : 0, b = c ? units.size() : cut;
+        size_t a = c ? ends[(size_t)c - 1] : 0, b = ends[(size_t)c];
         while (a < b && units[a].blank)
             a++;
         while (b > a && units[b - 1].blank)
@@ -1304,7 +1421,7 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
         int x = floor_px(o.x64 + 32), y = floor_px(o.y64 + 32);
         o.box = o.angle ? Rect{x - b.y1, y + b.x0, x - b.y0, y + b.x1} : Rect{x + b.x0, y + b.y0, x + b.x1, y + b.y1};
     }
-    v.fits = max64 <= 0 || v.height64 <= max64;
+    v.fits = fit ? found : max64 <= 0 || v.height64 <= max64;
     return v;
 }
 

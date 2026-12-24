@@ -62746,7 +62746,9 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
     if (phone || !player_)
         return s;
     const std::string& origin = player_->origin();
-    if (!origin.empty() && shown_lists_)
+    if (m3u_fold(origin) == m3u_fold(kFavoritesFile))
+        w.str(t::listKey, kFavoritesFile);
+    else if (!origin.empty() && shown_lists_)
         for (const Playlist& l : shown_lists_->lists)
             if (m3u_fold(l.source) == m3u_fold(origin)) {
                 if (l.source.size() <= kPlayTextMax)

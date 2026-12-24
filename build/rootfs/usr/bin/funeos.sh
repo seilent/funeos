@@ -246,7 +246,7 @@ put_n() {
 }
 
 gl_fam() {
-    [ $fam = dx160 ] || [ $fam = mt8590 ]
+    [ $fam = dx160 ] || [ $fam = mt8590 ] || [ $fam = m500 ]
 }
 
 gl_there() {
@@ -260,8 +260,22 @@ gl_there() {
     [ "$v" = "$3" ]
 }
 
+gl_count() {
+    local k h=$hung
+    k=$(($(num "$gls") + 1))
+    if ! { new600 "$gls.$$.tmp" "$k${build:+ $build}" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data" &&
+        mv -f "$gls.$$.tmp" "$gls" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data"; }; then
+        rm -f "$gls.$$.tmp"
+        hung=$h
+        tell "$1, stuck count $k not written to $gls"
+        crash_dead "gl stuck count not written" "crash record not saved"
+    fi
+    hung=$h
+    say "$1, stuck count $k"
+}
+
 gl_stuck() {
-    local p= s= u= ms= x i=0 k h=$hung
+    local p= s= u= ms= x i=0
     gl_fam && [ -f "$glp" ] || return 1
     read -r p s u ms x 2> /dev/null < "$glp"
     rm -f "$glp"
@@ -273,16 +287,7 @@ gl_stuck() {
         i=$((i + 1))
     done
     gl_there "$p" "$s" "$u" || return 1
-    k=$(($(num "$gls") + 1))
-    if ! { new600 "$gls.$$.tmp" "$k${build:+ $build}" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data" &&
-        mv -f "$gls.$$.tmp" "$gls" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data"; }; then
-        rm -f "$gls.$$.tmp"
-        hung=$h
-        tell "gl helper $p still there $ms ms after the player, stuck count $k not written to $gls"
-        crash_dead "gl stuck count not written" "crash record not saved"
-    fi
-    hung=$h
-    say "gl helper $p still there $ms ms after the player, stuck count $k"
+    gl_count "gl helper $p still there $ms ms after the player"
     return 0
 }
 
@@ -305,8 +310,8 @@ gl_restart() {
             mt_off "$w"
             exit 0
             ;;
-        dx160)
-            tell "gl helper stuck, syncfs and sysrq restart"
+        dx160 | m500)
+            tell "$y, syncfs and sysrq restart"
             bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data"
             hung=$h
             card_close 5 glrestart
@@ -2022,6 +2027,8 @@ crashnet() {
     if [ "$2" = memory ]; then
         e=memory w="m $1, memory over the gate" q="memory over the gate" rw="no record"
         l="memory limit 3 times"
+    elif [ "$2" = graphics ]; then
+        w="gl helper stuck $1 times" q="gl helper stuck twice" l="graphics stopped twice"
     elif [ $fam = a105 ] || [ $fam = mt8590 ]; then
         w="$w, c $c"
     fi
@@ -2029,15 +2036,19 @@ crashnet() {
     if [ $fam = m500 ]; then
         if devbin && devtrust; then
             say "$w, dev binary, no recovery"
-            return 0
+            [ "$2" = graphics ] || return 0
+            rm -f "$gls" "$glb"
+            crash_dead "$q" "$l"
         fi
         if slot player; then
             [ $e != memory ] || l="used too much memory 3 times"
             plfail "$w, crash net, player update" "player update $l"
+            slot player || rm -f "$gls" "$glb"
             return 1
         fi
         dlogs=0
         dead_logs && dlogs=1
+        rm -f "$gls" "$glb"
         if put_n 0 && put "$d/recovery.want" $e; then
             card_close 30 crashnet:recovery
             if bounded "$r/usr/bin/funeos-syncfs" "$r/data"; then
@@ -4729,7 +4740,10 @@ launch() {
             [ $fam != mt8590 ] || continue
         fi
         if gl_fam && [ "$(num "$gls")" -ge 2 ]; then
-            if [ $fam = mt8590 ] && slot player; then
+            if [ $fam = m500 ]; then
+                crashnet "$(num "$gls")" graphics
+                continue
+            elif [ $fam = mt8590 ] && slot player; then
                 say "gl helper stuck $(num "$gls") times, player update"
                 plfail "gl helper stuck twice, player update" "player update graphics stopped twice"
                 slot player || rm -f "$gls" "$glb"
@@ -4842,10 +4856,13 @@ launch() {
         gpu_floor
         [ $fam != ap80 ] && { [ $fam != mt8590 ] || [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; } && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"
-        gl_stuck && gl_restart
-        if [ $fam = mt8590 ] && [ -e "$t/gpuhung" ]; then
-            [ -n "${dlogs:-}" ] || { dead_logs && dlogs=1; }
-            gl_restart "the gpu hung, $t/gpuhung set"
+        if [ $fam != m500 ] || [ ! -e "$t/funeos.poweroff" ]; then
+            gl_stuck && gl_restart
+            if { [ $fam = mt8590 ] || [ $fam = m500 ]; } && [ -e "$t/gpuhung" ]; then
+                [ -n "${dlogs:-}" ] || { dead_logs && dlogs=1; }
+                [ $fam != m500 ] || gl_count "the gpu hung"
+                gl_restart "the gpu hung, $t/gpuhung set"
+            fi
         fi
         if [ -e "$t/funeos.rescue" ]; then
             hand=
@@ -4880,7 +4897,7 @@ launch() {
             fi
             continue
         fi
-        if { [ $fam = a105 ] || [ $fam = mt8590 ]; } && [ -e "$t/funeos.plgl" ]; then
+        if { [ $fam = a105 ] || [ $fam = mt8590 ] || [ $fam = m500 ]; } && [ -e "$t/funeos.plgl" ]; then
             gw=
             [ "$(find "$t/funeos.plgl" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$t/funeos.plgl" ] &&
                 gw=$(head -c 1024 "$t/funeos.plgl" 2> /dev/null | head -n 1)

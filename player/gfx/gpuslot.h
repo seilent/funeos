@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -120,6 +121,15 @@ public:
     bool bound(int slot) const { return slot >= 1 && slot <= (int)slots_.size() && slots_[slot - 1].on; }
     int cur(int slot) const { return bound(slot) ? slots_[slot - 1].cur : -1; }
     bool dirty(int slot) const { return cur(slot) >= 0 && slots_[slot - 1].b[cur(slot)].dirty; }
+    int copy_left(int slot) const
+    {
+        if (cur(slot) < 0)
+            return 0;
+        const Rec& b = slots_[slot - 1].b[cur(slot)];
+        if (!b.dirty || !b.by_row || std::find(owed_.begin(), owed_.end(), b.id) != owed_.end())
+            return 0;
+        return b.prefix && b.cols > 0 ? b.rows - b.ahead : b.stale1 - b.stale0;
+    }
     bool sampled(int slot, uint32_t done) const;
     bool id_busy(uint32_t id, uint32_t done) const;
     bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
@@ -165,10 +175,11 @@ public:
     bool copy_owed(int slot, uint32_t layer, uint32_t version) const { return copy_at(slot, layer, version) >= 0; }
     bool edge_owed(const GlFrameCmd& c, uint32_t since, int& slot, uint32_t& layer, uint32_t& version) const;
     void ahead_open(int slot, bool on);
-    void ahead_once(int slot, bool pane)
+    void ahead_once(int slot, bool pane, int rows)
     {
         once_ = slot;
         once_pane_ = pane;
+        once_rows_ = rows;
     }
     void open_rows(int rows) { open_rows_ = rows; }
     uint32_t commits() const { return commits_; }
@@ -180,6 +191,7 @@ public:
     int64_t ahead_cap(int64_t cap);
     bool ahead_owed() const;
     int64_t ahead_bytes() const;
+    int64_t span_left(int slot) const;
     bool span_only(uint32_t seq);
     const glproto::Spans& tail() const;
 #ifndef FD_ALSA
@@ -242,7 +254,7 @@ private:
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
     uint32_t skips_ = 0, guard_ = 0, commits_ = 0;
     uint64_t upload_ = 0;
-    int copy_lines_ = 0, open_rows_ = board::kGlOwnAhead, once_ = 0;
+    int copy_lines_ = 0, open_rows_ = board::kGlOwnAhead, once_ = 0, once_rows_ = 0;
 };
 
 enum class GpuLand { Wait, Shown, Gone };

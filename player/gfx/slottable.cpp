@@ -732,7 +732,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
     commits_++;
     if constexpr (board::kGlUpSpans > 0)
         span_emit(c, seq);
-    int once = std::exchange(once_, 0);
+    int once = std::exchange(once_, 0), share = std::exchange(once_rows_, 0);
     Slot* opened = bound(once) && !(slots_[once - 1].kind & kSlotOpen) ? &slots_[once - 1] : nullptr;
     bool pane = opened && once_pane_;
     if (opened)
@@ -813,6 +813,8 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
             emit(*parts[i].b, parts[i].y0, parts[i].y1, parts[i].b->w);
             left -= parts[i].y1 - parts[i].y0 + kFixed;
         }
+        if (share > 0)
+            left = std::max(left, share + kFixed);
         bool more = !own && room, open = false;
         for (size_t s = 0; more && s < 2 * slots_.size(); s++) {
             Slot& sl = slots_[s % slots_.size()];

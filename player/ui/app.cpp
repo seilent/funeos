@@ -888,6 +888,7 @@ constexpr uint32_t kWarmQuiet = 1, kWarmDue = 2, kWarmMotion = 4, kWarmLyrics = 
                    kWarmFinger = 64, kWarmSaver = 128, kWarmFit = 256, kWarmThrown = 512;
 constexpr int kWarmGlyphs = 4;
 constexpr int kArriveStepMs = 17;
+constexpr int kArriveSlices = 4;
 constexpr bool kLayerPrep = !Backend::kWarm;
 constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
 constexpr int kPrebuildMs = kQuietMs;
@@ -37517,6 +37518,8 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
         if (np_pane_early())
             bind(pane_id(true), OpKind::Quad);
     }
+    if (mv_.tail_on && !mv_.tail_leave && arrive_gates())
+        bind(kMvTail, OpKind::Quad);
     if (np)
         np_owed_put(gpu_mv_[gl::Np - gl::MvB0]);
     for (int role : {(int)gl::MvB0, (int)gl::MvB1, (int)gl::Np}) {
@@ -37537,7 +37540,10 @@ int App::MoveHooks::land(uint16_t* keys, int cap)
     if (!a.move_.live())
         return 0;
     Phase ph = a.mv_.to_home ? Phase::Home : a.mv_.to == PageId::Np ? Phase::Np : Phase::Page;
-    return a.rest_keys(keys, cap, ph);
+    int n = 0;
+    if (cap > 0 && a.arrive_gates() && a.move_.held(Part::Content))
+        keys[n++] = (uint16_t)a.move_role(kMvArrive);
+    return n + a.rest_keys(keys + n, cap - n, ph);
 }
 
 bool App::np_pane_early()
@@ -37609,10 +37615,12 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     bool pane = roles[0] == gl::MvB1, later = pane && a.arrive_later();
     bool hub = pane && !later && a.hub_page(a.mv_.to) && !a.move_.reversed();
     bool shown = pane && a.mv_.swapped && !a.move_.reversed();
+    bool waits = pane && a.arrive_gates() && (!shown || a.move_.held(Part::Content));
     auto ahead = [&](int64_t was) {
         const GpuLayer& m = *a.twins_.twin(kMvArrive);
-        if (shown && m.painted && !m.over && m.rows >= m.t.h && slack == was)
-            a.backend_.ahead_once(roles[0]);
+        if (m.painted && !m.over && m.stamp == a.arrive_stamp(a.mv_.arrive_opaque) &&
+            (waits || (shown && m.rows >= m.t.h && slack == was)))
+            a.backend_.ahead_once(roles[0], m.rows < m.t.h, waits ? kPortraitH / kArriveSlices + 2 : 0);
     };
     for (int i = 0; i < 2; i++) {
         int role = roles[i];
@@ -37674,6 +37682,25 @@ void App::arrive_send(int64_t& budget)
     gpu_bind_arrive(m, mv_.arrive_opaque);
     pane_send(move_role(kMvArrive), m, budget,
               m.rows >= m.t.h && mv_.swapped && !move_.reversed() && hub_page(mv_.to));
+    if (mv_.tail_on && !mv_.tail_leave && arrive_gates())
+        pane_send(move_role(kMvTail), *twins_.twin(kMvTail), budget, false);
+}
+
+App::ArriveUp App::arrive_up()
+{
+    const MoveCtx& m = mv_;
+    const GpuLayer &l = *twins_.twin(kMvArrive), &t = *twins_.twin(kMvTail);
+    ArriveUp u;
+    bool near = true;
+    u.rows = l.rows;
+    u.of = l.t.h;
+    u.copy = backend_.copy_left(move_role(kMvArrive), near);
+    bool page = l.over || (near && l.painted && l.stamp == arrive_stamp(m.arrive_opaque) &&
+                           backend_.layer_whole(kMvArrive, l.ver));
+    bool tail = !m.tail_on || m.tail_leave || t.over ||
+                (t.painted && t.stamp == tail_gen_ && backend_.layer_whole(kMvTail, t.ver));
+    u.up = page && tail && (!m.arrive_owed || m.whole);
+    return u;
 }
 
 namespace {
@@ -43281,6 +43308,35 @@ void App::move_swap(int64_t at)
     note_shown(at);
 }
 
+bool App::arrive_gates() const
+{
+    return backend_.gpu_on() && !backend_.cpu_run() && mv_.arrive && !mv_.to_home && !mv_.turn &&
+           !np_move(move_.kind()) && !move_.reversed() && (mv_.from_home || move_.cut());
+}
+
+int64_t App::arrive_bound() const
+{
+    int end = move_.word_end();
+    return move_.t0() + (end > 0 ? end : ms(tok::motion_wordHoldMax));
+}
+
+bool App::arrive_release(int64_t at)
+{
+    const MoveCtx& m = mv_;
+    bool gates = arrive_gates() && move_.held(Part::Content);
+    ArriveUp u = gates ? arrive_up() : ArriveUp{};
+    if (!u.up && at < arrive_bound())
+        return false;
+    move_.release(kArriveGroup | part_bit(Part::Ground), at);
+    if (gates)
+        log_info("funeos: move %u %s rows let go at +%lld ms: painted +%lld ms, slices %d top %lld us, owed %d, "
+                 "rows %d of %d, copy %lld B left, bound %d\n",
+                 m.seq, kMoveKinds[(int)move_.kind()], (long long)(at - move_.t0()),
+                 (long long)(m.done_at - move_.t0()), m.slices, (long long)(m.slice_top / 1000), m.arrive_owed, u.rows,
+                 u.of, (long long)u.copy, !u.up);
+    return gates && u.up;
+}
+
 void App::move_slice(int64_t at, bool all)
 {
     if (np_slice(at, all))
@@ -43292,23 +43348,28 @@ void App::move_slice(int64_t at, bool all)
     }
     if (m.to_home || move_.reversed())
         return;
-    if (m.arrive_ok && at > m.done_at) {
-        move_.release(kArriveGroup | part_bit(Part::Ground), at);
-    }
+    if (m.arrive_ok && at > m.done_at && arrive_release(at))
+        return;
     if (m.swapped && m.swapped_at == at && !all)
         return;
+    bool waits = arrive_gates() && move_.held(Part::Content) && at < arrive_bound();
+    WarmStamp warm = page_warm(m.to);
+    if (waits)
+        warm.art = m.stamp.art;
+    bool same = m.stamp == warm;
     bool started = move_.at(Part::Content, Prop::A, at) > 0 || at >= move_.end_at();
     if (started)
         all = true;
-    if (m.slice > 0 && !(m.stamp == page_warm(m.to)))
+    if (m.slice > 0 && !same)
         m.slice = 0;
-    bool reglyph = m.arrive_ok && m.arrive_owed && !m.whole && !m.reglyphed && !m.pressed && !started;
+    bool reglyph = m.arrive_ok && m.arrive_owed && !m.whole && !m.reglyphed && !m.pressed && !started && !waits;
     if (reglyph) {
         bool last = move_.at(Part::Content, Prop::A, at + (m.slices + 1) * kArriveStepMs) > 0;
         reglyph = last || (fonts_.landed() != m.landed && !fonts_.fetching());
         m.reglyphed = reglyph;
     }
-    if (m.arrive_ok && (!(m.stamp == page_warm(m.to)) || (started && m.arrive_owed && !m.whole) || reglyph)) {
+    if (m.arrive_ok &&
+        (!same || ((started || waits) && m.arrive_owed && !m.whole) || reglyph)) {
         m.arrive_ok = false;
         m.slice = 0;
         m.glyphs = reglyph;
@@ -43325,17 +43386,23 @@ void App::move_slice(int64_t at, bool all)
             m.whole = m.whole || all;
             m.done_at = at;
             if (move_.cut())
-                move_.release(kArriveGroup | part_bit(Part::Ground), at);
+                arrive_release(at);
             return;
         }
         m.taken = false;
         m.slice = 0;
     }
     if (m.slice == 0) {
+        m.whole = false;
         m.stamp = page_warm(m.to);
         m.landed = fonts_.landed();
         m.arrive_owed = false;
         m.pressed = false;
+        if (waits) {
+            m.glyphs = true;
+            m.slices = std::max(m.slices, kArriveSlices);
+            m.slice_top = 0;
+        }
     }
     PageId id = top();
     if (!m.swapped)
@@ -43364,6 +43431,7 @@ void App::move_slice(int64_t at, bool all)
         move_slices_++;
         m.slice++;
     } while (all && m.slice < n);
+    m.slice_top = std::max(m.slice_top, prof::mono_ns() - sa);
     if (fade)
         fade->restore(kept);
     if (press_row_ns_ <= 0 && srows > 0)
@@ -43374,13 +43442,14 @@ void App::move_slice(int64_t at, bool all)
     if (m.slice >= n) {
         m.arrive_ok = true;
         m.arrive_on = true;
-        m.whole = m.whole || all;
+        m.whole = m.whole || all || (waits && m.glyphs);
         m.done_at = at;
-        move_renders_ += !m.glyphs;
-        move_reglyphs_ += m.glyphs;
+        bool again = m.glyphs && m.reglyphed;
+        move_renders_ += !again;
+        move_reglyphs_ += again;
         band_rows();
         if (move_.cut())
-            move_.release(kArriveGroup | part_bit(Part::Ground), at);
+            arrive_release(at);
 #ifdef FD_GL
         up_probe(b, up_arrive_ns_, true);
 #endif

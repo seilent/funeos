@@ -362,17 +362,24 @@ bool SlotTable::ahead_owed() const
     return false;
 }
 
+int64_t SlotTable::span_left(int slot) const
+{
+    int64_t n = 0;
+    for (int j = 0; bound(slot) && j < slots_[slot - 1].n; j++) {
+        const Rec& r = slots_[slot - 1].b[j];
+        for (int k = 0; k < r.nsp; k++) {
+            Rect w = span_wide(r.sp[k], r.ox, r.w);
+            n += (int64_t)(w.y1 - w.y0) * (w.x1 - w.x0) * (int64_t)sizeof(uint32_t);
+        }
+    }
+    return n;
+}
+
 int64_t SlotTable::ahead_bytes() const
 {
     int64_t n = 0;
     for (uint16_t s : ahead_)
-        for (int j = 0; bound(s) && j < slots_[s - 1].n; j++) {
-            const Rec& r = slots_[s - 1].b[j];
-            for (int k = 0; k < r.nsp; k++) {
-                Rect w = span_wide(r.sp[k], r.ox, r.w);
-                n += (int64_t)(w.y1 - w.y0) * (w.x1 - w.x0) * (int64_t)sizeof(uint32_t);
-            }
-        }
+        n += span_left(s);
     return n;
 }
 

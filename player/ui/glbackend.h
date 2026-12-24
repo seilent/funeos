@@ -748,10 +748,24 @@ public:
     }
     void masters_ahead(const FrameSources& src, int64_t& budget);
     void ahead_open(const uint16_t* layers, int n, bool on, bool issue = true);
-    void ahead_once(int key, bool band = false)
+    void ahead_once(int key, bool band = false, int rows = 0)
     {
         if (kCopyClasses > 0 && (band || table_.dirty(key)))
-            table_.ahead_once(key, band);
+            table_.ahead_once(key, band, rows);
+    }
+    int64_t copy_left(int key, bool& near) const
+    {
+        int64_t n = 0;
+        near = true;
+        if constexpr (kCopyClasses > 0) {
+            int rows = table_.copy_left(key);
+            near = rows <= board::kGlOwnAhead;
+            n = (int64_t)rows * shape(key).w * (int64_t)sizeof(uint32_t);
+        } else if constexpr (board::kGlUpSpans > 0) {
+            n = table_.span_left(key);
+            near = n <= kGpuUpTick;
+        }
+        return n;
     }
     void master_ink(int key);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both = false);

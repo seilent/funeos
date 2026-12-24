@@ -3623,6 +3623,14 @@ private:
     void move_swap(int64_t at);
     bool move_held(int64_t at) const;
     void move_slice(int64_t at, bool all);
+    struct ArriveUp {
+        bool up = true;
+        int rows = 0, of = 0;
+        int64_t copy = 0;
+    };
+    bool arrive_gates() const;
+    int64_t arrive_bound() const;
+    bool arrive_release(int64_t at);
     void move_stop();
     void move_drop_held();
     void draw_move(int64_t at, Presenter& p);
@@ -4408,6 +4416,7 @@ private:
     bool arrive_later() const;
     bool pane_send(int role, GpuLayer& m, int64_t& budget, bool both);
     void arrive_send(int64_t& budget);
+    ArriveUp arrive_up();
     void twin_before(PageId id, Rect band, bool whole);
     void twin_after(Rect band);
     void twin_owe(Rect r);
@@ -4476,6 +4485,7 @@ private:
     static constexpr bool panel_extent(uint16_t, PaintedExt&) { return false; }
     static constexpr Painted panel_content(uint16_t, uint32_t, Canvas&, int, int, int) { return Painted::Gone; }
     static constexpr bool qp_art_latch() { return false; }
+    static ArriveUp arrive_up() { return {}; }
     struct MoveHooks : FrameHooks {
         explicit MoveHooks(App&) {}
     };
@@ -5811,7 +5821,7 @@ private:
         int bands = 0, leave_bands = 0;
         int band_y[kBands + 1] = {}, leave_y[kBands + 1] = {};
         fx xa = 0, ya = 0, leave_s = kOne, leave_ox = 0, leave_oy = 0;
-        int64_t done_at = -1, np_whole_at = -1;
+        int64_t done_at = -1, slice_top = 0, np_whole_at = -1;
         MorphSide::Kind leave_kind = MorphSide::Kind::Header, arrive_kind = MorphSide::Kind::Header;
         std::string row_text;
         TextStyle row_st;

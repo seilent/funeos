@@ -178,7 +178,7 @@ private:
         Look from;
     };
     struct Fade {
-        enum How { Rise, Hold, Fall } how = Fall;
+        enum How { Rise, Hold, Fall, Drop } how = Fall;
         uint64_t key = 0;
         fx from = 0;
         int64_t since = 0;
@@ -187,7 +187,7 @@ private:
     struct Drawn {
         ERow row;
         int top = 0, h = 0;
-        fx mix = 0;
+        fx mix = 0, title = 0;
         Look look;
         Step step;
     };

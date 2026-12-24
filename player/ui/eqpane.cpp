@@ -543,14 +543,14 @@ EqPane::Was EqPane::was_rows(int64_t now) const
             continue;
         const Step* s = step_of(i);
         int top = list_.row_px(i);
-        fx mix = lit_.on(i, now) && rows_.v[(size_t)i].value.empty() ? kOne : mix_of(i, now);
-        w.rows.push_back({rows_.v[(size_t)i], top + drift(i, now), list_.row_px(i + 1) - top, mix, look,
-                          s ? Step{k, s->at - e, s->from} : Step{}});
+        fx mix = mix_of(i, now);
+        w.rows.push_back({rows_.v[(size_t)i], top + drift(i, now), list_.row_px(i + 1) - top, mix,
+                          lit_.on(i, now) ? kOne : mix, look, s ? Step{k, s->at - e, s->from} : Step{}});
     }
     for (const Drawn& d : leave_) {
         Look look = left_of(d, now);
         if (look.in > 0)
-            w.rows.push_back({d.row, d.top + list_.view_px(), d.h, d.mix, look, {row_key(d.row), 0, look}});
+            w.rows.push_back({d.row, d.top + list_.view_px(), d.h, d.mix, d.title, look, {row_key(d.row), 0, look}});
     }
     return w;
 }
@@ -610,11 +610,12 @@ bool EqPane::enter_new(const Was& was, int64_t now)
     std::vector<Fade> fade;
     for (const Drawn& d : was.rows) {
         uint64_t k = row_key(d.row);
-        if (!rows_.find(k, row, col) || (k == focus ? d.mix >= list_.row_alpha(row, now, kOne, 0) : d.mix <= 0))
+        fx from = k == focus ? d.mix : d.title;
+        if (!rows_.find(k, row, col) || from == (k == focus ? list_.row_alpha(row, now, kOne, 0) : 0))
             continue;
         Fade::How how = k == focus ? Fade::Rise : k == was.focus ? Fade::Hold : Fade::Fall;
         int at = how == Fade::Hold ? in : 0;
-        fade.push_back({how, k, d.mix, now, at});
+        fade.push_back({how, k, from, now, at});
         end = std::max(end, at + ms_of(tok::motion_focusAlpha));
     }
     enter_ = std::move(enter);
@@ -677,7 +678,8 @@ fx EqPane::mix_of(int row, int64_t now) const
             continue;
         fx by = (fx)(std::clamp<int64_t>(now - f.since, 0, d) * kOne / d);
         fx up = std::min(kOne, f.from + by), down = (fx)((int64_t)std::clamp(e - f.at, 0, d) * kOne / d);
-        mix = f.how == Fade::Rise   ? std::min(mix, up)
+        mix = f.how == Fade::Rise   ? up
+              : f.how == Fade::Drop ? std::min(mix, std::max(0, f.from - by))
               : f.how == Fade::Hold ? std::max(mix, up - down)
                                     : std::max(mix, f.from - by);
     }
@@ -898,7 +900,7 @@ bool EqPane::draw_leave(Canvas& c, const Drawn& d, int64_t now) const
     Geo g;
     geo(d.row, top, to64(look.x), false, g);
     fx dim = dim_of(d.row, now);
-    return draw_text(c, d.row, g, top, fx_mul(title_alpha(d.mix, dim), look.in),
+    return draw_text(c, d.row, g, top, fx_mul(title_alpha(d.title, dim), look.in),
                      fx_mul(value_alpha(d.mix, dim), look.in), false);
 }
 
@@ -1089,9 +1091,18 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw: {
+        uint64_t off = list_.focus_key();
+        fx mix = fade_.empty() ? 0 : mix_of(list_.focus_row(), now);
         if (list_.move(e.kind == Ev::KnobCw ? 1 : -1, now))
-            for (Fade& f : fade_)
+            for (Fade& f : fade_) {
                 f.at = std::min(f.at, change_ms(now));
+                if (f.how == Fade::Rise && f.key == off) {
+                    f = {Fade::Drop, off, mix, now, f.at};
+                    end_ = std::max(end_, change_ms(now) + ms_of(tok::motion_focusAlpha));
+                } else if (f.how == Fade::Drop && f.key == list_.focus_key()) {
+                    f = {Fade::Fall, f.key, 0, now, f.at};
+                }
+            }
         if (key_glow_ && glow_.key() >= 0 && glow_.key() != list_.focus_row()) {
             std::swap(glow_, back_glow_);
             back_glow_.fade(now);

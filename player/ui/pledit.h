@@ -73,6 +73,7 @@ public:
     void set_log(ChgLog* l) { log_ = l; }
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     void reread();
+    void leave();
     uint32_t relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused);
     std::vector<std::string> held() const;
     uint32_t rev() const { return rev_; }

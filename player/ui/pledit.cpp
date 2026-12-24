@@ -250,6 +250,11 @@ void PlaylistEdits::attach(Persist* p, const std::string& root, const std::strin
 void PlaylistEdits::attach_card(const std::string& dir)
 {
     data_ = dir;
+    leave();
+}
+
+void PlaylistEdits::leave()
+{
     edits_.clear();
     waits_.clear();
     card_++;

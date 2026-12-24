@@ -155,8 +155,6 @@ void Readers::release(int r)
                 f->reread(art);
             }
         left_ = false;
-        if (edits)
-            edits->reread();
         return;
     case kLibrary:
         library->hold(false);
@@ -186,6 +184,10 @@ void Readers::resume(bool left)
         return;
     holding = false;
     left_ = left_ || left;
+    if (edits && left_ && !same_)
+        edits->leave();
+    else if (edits)
+        edits->reread();
     late_ = 0;
     std::string late;
     for (int r = 0; r < kReaders; r++) {
@@ -263,6 +265,7 @@ void Readers::card_ident(const FatVolume* v, const std::string& cid)
         r.id = card_of(*v, cid);
         std::string key = card_key(r.id) + " " + r.id.cid;
         same_ = key == card_;
+        left_ = left_ || (!same_ && !card_.empty());
         card_ = key;
         keyed_ = !v->fs.empty();
         if (svc)
@@ -270,7 +273,7 @@ void Readers::card_ident(const FatVolume* v, const std::string& cid)
         web_key();
         art->set_card_id(key, library->store().find(r.id) + "/" + kArtSumFile);
     } else {
-        keyed_ = false;
+        keyed_ = same_ = false;
         web_key();
         if (svc)
             svc->card_unkeyed();

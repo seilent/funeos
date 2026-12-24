@@ -36,6 +36,7 @@ int64_t gl_pan_cover_at(const MipViewT<X888>& lv, int top, int slot_rows, int sr
 int gl_fold_touched(int a, int b, int fold);
 int gl_fold_fit(int a, int most, int fold, int64_t cap);
 void gl_fold_row(const uint32_t* row, int w, int t, int x, uint32_t* const* dst, int n, int stride, int fold);
+int64_t gl_ink_write(const uint8_t* cov, int w, int h, uint32_t* dst, int stride, int fold);
 
 inline uint8_t gl_fold_at(const uint32_t* px, int stride, int fold, int x, int y)
 {

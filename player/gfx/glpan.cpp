@@ -6,6 +6,10 @@
 
 #include "xform.h"
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 namespace fd {
 
 namespace {
@@ -129,6 +133,32 @@ void gl_fold_row(const uint32_t* row, int w, int t, int x, uint32_t* const* dst,
                 o[4 * i] = (uint8_t)(row[i] >> 24);
         }
     }
+}
+
+int64_t gl_ink_write(const uint8_t* cov, int w, int h, uint32_t* dst, int stride, int fold)
+{
+    static thread_local std::vector<uint8_t> none;
+    none.assign((size_t)w, 0);
+    for (int y = 0; y < fold + 2; y++) {
+        const uint8_t* s[4];
+        for (int lane = 0; lane < 4; lane++) {
+            int j = lane * fold + y - 2;
+            s[gl_lane_byte(lane)] = j >= 0 && j < h ? cov + (size_t)j * w : none.data();
+        }
+        uint32_t* o = dst + (size_t)y * stride;
+        o[0] = o[w + 1] = 0;
+        o++;
+        int i = 0;
+#if defined(__aarch64__)
+        for (; i + 16 <= w; i += 16) {
+            uint8x16x4_t v{{vld1q_u8(s[0] + i), vld1q_u8(s[1] + i), vld1q_u8(s[2] + i), vld1q_u8(s[3] + i)}};
+            vst4q_u8((uint8_t*)(o + i), v);
+        }
+#endif
+        for (; i < w; i++)
+            o[i] = (uint32_t)s[0][i] | (uint32_t)s[1][i] << 8 | (uint32_t)s[2][i] << 16 | (uint32_t)s[3][i] << 24;
+    }
+    return (int64_t)(w + 2) * (fold + 2) * (int64_t)sizeof(uint32_t);
 }
 
 int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* const* dst, int n, int stride,

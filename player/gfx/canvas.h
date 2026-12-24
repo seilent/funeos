@@ -175,6 +175,20 @@ struct InkRecs {
     void add(Rect box, const InkRec& k);
 };
 
+struct InkTint {
+    Rect r;
+    uint32_t rgb = 0;
+    bool fill = false;
+};
+
+struct InkTints {
+    uint32_t ink = 0xFFFFFF, ground = 0;
+    std::vector<InkTint> v;
+
+    bool solid(Rect r, uint32_t rgb);
+    void tint(Rect r, uint32_t rgb);
+};
+
 template <class F, class L> class CanvasT {
 public:
     using T = typename F::T;
@@ -228,6 +242,8 @@ public:
     }
     void set_only(InkRole role, int part) = delete;
     void end_only() { only_ = -1; }
+    void set_ink(InkTints* t) { tints_ = t; }
+    InkTints* ink() const { return tints_; }
 
     void fill(Rect r, uint32_t rgb);
     void ground(Rect r, uint32_t rgb);
@@ -276,6 +292,7 @@ private:
     bool rec_on_ = false;
     int only_ = -1;
     uint32_t only_parts_ = 0;
+    InkTints* tints_ = nullptr;
 };
 
 template <class F, class L>

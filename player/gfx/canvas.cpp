@@ -90,6 +90,29 @@ void InkRecs::add(Rect box, const InkRec& k)
     v.back().box = box;
 }
 
+bool InkTints::solid(Rect r, uint32_t rgb)
+{
+    if (rgb == ink)
+        return true;
+    if (rgb != ground && !r.empty())
+        v.push_back({r, rgb, true});
+    return false;
+}
+
+void InkTints::tint(Rect r, uint32_t rgb)
+{
+    if (rgb == ink || r.empty())
+        return;
+    if (!v.empty()) {
+        InkTint& b = v.back();
+        if (!b.fill && b.rgb == rgb && b.r.y0 < r.y1 && r.y0 < b.r.y1) {
+            b.r = b.r.unite(r);
+            return;
+        }
+    }
+    v.push_back({r, rgb, false});
+}
+
 template <class F, class L> bool CanvasT<F, L>::take(Rect r)
 {
     if (only_ >= 0 && !(rec_on_ && (int)rec_.role == only_ && (only_parts_ & part_bit(rec_.part))))
@@ -114,6 +137,12 @@ template <class F, class L> void CanvasT<F, L>::paint(Rect r, uint32_t rgb, uint
 {
     T v = F::pack(rgb);
     Rect p = r.intersect(clip_);
+    if (tints_) {
+        uint8_t k = m && tints_->solid(p, rgb) ? m : 0;
+        for (int y = p.y0; y < p.y1; y++)
+            std::fill_n(mask_ + s_.index(p.x0, y), p.x1 - p.x0, k);
+        return;
+    }
     for (int y = p.y0; y < p.y1; y++) {
         kern::fill_lines(s_.row(y) + (p.x0 - s_.x0), v, p.x1 - p.x0);
         if (mask_)
@@ -152,6 +181,13 @@ template <class F, class L> void CanvasT<F, L>::blend(Rect r, uint32_t rgb, int 
         }
     }
     Rect p = r.intersect(clip_);
+    if (tints_) {
+        tints_->tint(p, rgb);
+        for (int y = p.y0; y < p.y1; y++)
+            for (int x = p.x0; x < p.x1; x++)
+                cover(s_.index(x, y), a);
+        return;
+    }
     for (int y = p.y0; y < p.y1; y++) {
         T* d = s_.row(y);
         for (int x = p.x0; x < p.x1; x++) {
@@ -187,7 +223,7 @@ void CanvasT<F, L>::vgradient(Rect r, uint32_t base, uint32_t over, int a_top, i
 template <class F, class L> void CanvasT<F, L>::blit(const ImageT<F, L>& img, int x, int y, int a)
 {
     Rect pr = Rect{x, y, x + img.w, y + img.h}.intersect(clip_);
-    if (pr.empty() || a <= 0 || !inks(pr))
+    if (pr.empty() || a <= 0 || tints_ || !inks(pr))
         return;
     int n = pr.x1 - pr.x0;
     for (int py = pr.y0; py < pr.y1; py++) {
@@ -217,6 +253,21 @@ void CanvasT<F, L>::coverage(const uint8_t* cov, int w, int h, int x, int y, uin
         store(i, aa);
     };
     int n = pr.x1 - pr.x0;
+    if (tints_) {
+        tints_->tint(pr, rgb);
+        for (int py = pr.y0; py < pr.y1; py++) {
+            const uint8_t* s = cov + (size_t)(py - y) * w + (pr.x0 - x);
+            uint8_t* m = mask_ + s_.index(pr.x0, py);
+            if (a >= 256)
+                for (int i = 0; i < n; i++)
+                    m[i] = union8(m[i], s[i]);
+            else
+                for (int i = 0; i < n; i++)
+                    if (s[i])
+                        m[i] = cover8(m[i], (s[i] + 1) * a >> 8);
+        }
+        return;
+    }
     if constexpr (std::is_same_v<F, R565>) {
         if (!mask_) {
             uint32_t vrb = lanes565(v), vg = v >> 5 & 63;
@@ -256,7 +307,7 @@ void CanvasT<F, L>::spans(const uint8_t* rows, int h, int x, int y, uint32_t rgb
 {
     if (a <= 0 || y >= clip_.y1 || y + h <= clip_.y0)
         return;
-    if (recs_ || only_ >= 0) {
+    if (recs_ || only_ >= 0 || tints_) {
         Rect box;
         for (int r = 0; r < h; r++) {
             const uint8_t* hd = rows + (size_t)r * 4;
@@ -264,8 +315,10 @@ void CanvasT<F, L>::spans(const uint8_t* rows, int h, int x, int y, uint32_t rgb
             if (n > 0)
                 box = box.unite(Rect{c0, y + r, c0 + n, y + r + 1});
         }
-        if (!take(box))
+        if (!inks(box))
             return;
+        if (tints_)
+            tints_->tint(box.intersect(clip_), rgb);
     }
     T v = F::pack(rgb);
     const ptrdiff_t step = (ptrdiff_t)s_.index(clip_.x0 + 1, clip_.y0) - (ptrdiff_t)s_.index(clip_.x0, clip_.y0);
@@ -282,7 +335,8 @@ void CanvasT<F, L>::spans(const uint8_t* rows, int h, int x, int y, uint32_t rgb
                     if (!c)
                         continue;
                     int aa = (c + 1) * a >> 8;
-                    s_.px[(size_t)i] = aa >= 256 ? v : F::blend(s_.px[(size_t)i], v, aa);
+                    if (!tints_)
+                        s_.px[(size_t)i] = aa >= 256 ? v : F::blend(s_.px[(size_t)i], v, aa);
                     store((size_t)i, aa);
                 }
             }
@@ -295,7 +349,7 @@ template <class F, class L>
 void CanvasT<F, L>::blit_cov(const ImageT<F, L>& img, const uint8_t* cov, int x, int y, int a)
 {
     Rect pr = Rect{x, y, x + img.w, y + img.h}.intersect(clip_);
-    if (pr.empty() || a <= 0 || !inks(pr))
+    if (pr.empty() || a <= 0 || tints_ || !inks(pr))
         return;
     glyph_mask(a, [&](auto store) {
         for (int py = pr.y0; py < pr.y1; py++) {
@@ -317,7 +371,7 @@ void CanvasT<F, L>::blit_cov(const ImageT<F, L>& img, const uint8_t* cov, int x,
 template <class F, class L> void CanvasT<F, L>::blit_spans(const SpanTileT<F, L>& t, int x, int y, int a)
 {
     Rect pr = Rect{x, y, x + t.w, y + t.h}.intersect(clip_);
-    if (pr.empty() || a <= 0 || !inks(pr))
+    if (pr.empty() || a <= 0 || tints_ || !inks(pr))
         return;
     glyph_mask(a, [&](auto store) {
         for (int py = pr.y0; py < pr.y1; py++) {
@@ -342,7 +396,7 @@ template <class F, class L>
 void CanvasT<F, L>::blit_edges(const ImageT<F, L>& img, const uint8_t* edge, bool rows, int x, int y, int a)
 {
     Rect pr = Rect{x, y, x + img.w, y + img.h}.intersect(clip_);
-    if (pr.empty() || a <= 0 || !inks(pr))
+    if (pr.empty() || a <= 0 || tints_ || !inks(pr))
         return;
     for (int py = pr.y0; py < pr.y1; py++) {
         size_t rb = s_.row_at(py);
@@ -651,6 +705,8 @@ void CanvasT<F, L>::coverage_turn(const uint8_t* cov, int w, int h, int x, int y
     if (pr.empty() || a <= 0 || !inks(pr))
         return;
     T v = F::pack(rgb);
+    if (tints_)
+        tints_->tint(pr, rgb);
     glyph_mask(a, [&](auto store) {
         for (int py = pr.y0; py < pr.y1; py++) {
             size_t rb = s_.row_at(py);
@@ -660,7 +716,8 @@ void CanvasT<F, L>::coverage_turn(const uint8_t* cov, int w, int h, int x, int y
                     continue;
                 size_t i = rb + s_.col_at(px);
                 int aa = (c + 1) * a >> 8;
-                s_.px[i] = aa >= 256 ? v : F::blend(s_.px[i], v, aa);
+                if (!tints_)
+                    s_.px[i] = aa >= 256 ? v : F::blend(s_.px[i], v, aa);
                 store(i, aa);
             }
         }
@@ -765,6 +822,13 @@ template <class F, class L> void CanvasT<F, L>::fill_aa(Rect64 r, uint32_t rgb, 
     Rect o = r.outer().intersect(clip_);
     if (o.empty() || !inks(o))
         return;
+    if (tints_) {
+        if (a >= 256)
+            paint(o, rgb, 255);
+        else
+            blend(o, rgb, a);
+        return;
+    }
     int l0 = o.y0, l1 = o.y1, k0 = o.x0, k1 = o.x1;
     int e0 = r.y0, e1 = r.y1, q0 = r.x0, q1 = r.x1;
     int f0 = std::clamp((q0 + 63) >> 6, k0, k1), f1 = std::clamp(q1 >> 6, f0, k1);
@@ -818,6 +882,8 @@ template <class F, class L> void CanvasT<F, L>::frame_aa(Rect64 r, Rect64 in, ui
     Rect o = r.outer().intersect(clip_);
     if (o.empty() || !inks(o))
         return;
+    if (tints_)
+        tints_->tint(o, rgb);
     for (int y = o.y0; y < o.y1; y++) {
         int cy = span64(y * 64, r.y0, r.y1), iy = span64(y * 64, in.y0, in.y1);
         size_t rb = s_.row_at(y);
@@ -826,9 +892,9 @@ template <class F, class L> void CanvasT<F, L>::frame_aa(Rect64 r, Rect64 in, ui
             if (c <= 0)
                 continue;
             size_t i = rb + s_.col_at(x);
-            T& d = s_.px[i];
             int aa = a * c >> 12;
-            d = aa >= 256 ? v : F::blend(d, v, aa);
+            if (!tints_)
+                s_.px[i] = aa >= 256 ? v : F::blend(s_.px[i], v, aa);
             cover(i, aa);
         }
     }
@@ -841,7 +907,7 @@ void CanvasT<F, L>::blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a, ArtK
         return;
     Rect out = r.outer();
     Rect part = out.intersect(clip_);
-    if (part.empty() || !inks(part))
+    if (part.empty() || tints_ || !inks(part))
         return;
     int ox = out.x0, oy = out.y0;
     Rect64 local{r.x0 - ox * 64, r.y0 - oy * 64, r.x1 - ox * 64, r.y1 - oy * 64};

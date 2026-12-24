@@ -59258,6 +59258,7 @@ Canvas origin_canvas(const Canvas& c, int ox, int oy)
     s.y0 -= oy;
     Canvas o(s, c.mask());
     o.set_keyed(c.keyed(), c.key_ground());
+    o.set_ink(c.ink());
     Rect cl = c.clip();
     o.set_bound(Rect{cl.x0 - ox, cl.y0 - oy, cl.x1 - ox, cl.y1 - oy});
     return o;

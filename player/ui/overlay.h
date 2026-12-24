@@ -131,13 +131,68 @@ public:
     Rect bounds() const { return bounds_; }
     int panel_h() const { return panel_h_; }
     int first() const { return first_; }
-    bool free_view() const { return free_; }
-    void free_at(int first)
+    struct At {
+        int first = 0, sub = 0;
+        bool free = false;
+    };
+    At at() const;
+    void back_to(At at)
     {
-        first_ = first;
+        want_ = at;
+        want_on_ = true;
+        if (!at.free)
+            return;
+        first_ = at.first;
         free_ = true;
     }
-    bool at_top() const { return first_ <= pin_; }
+    bool at_top() const { return scrolls_ ? scroll_.pos_in() == 0 : first_ <= pin_; }
+    void place(Fonts& f, int64_t now);
+    bool scrolls() const { return scrolls_; }
+    bool dragging() const { return touch_ == Touch::Drag; }
+    bool gliding() const { return scroll_.moving(); }
+    bool moves() const { return dragging() || gliding(); }
+    bool held_back() const { return scroll_.held_back(); }
+    int heading() const { return heading_; }
+    pos64 offset() const { return scroll_.pos(); }
+    int view_px() const { return px64(scroll_.pos()); }
+    int total_px() const { return total_; }
+    Rect window() const { return {0, win_y_, kPortraitW, win_y_ + win_h_}; }
+    bool grab(fx y, int64_t at);
+    bool drag(fx x, fx y, fx x0, fx y0, int64_t at, int64_t now);
+    bool release(fx y, int64_t at, int64_t now, bool stop);
+    void drop_touch(int64_t now);
+    void halt()
+    {
+        touch_ = Touch::Up;
+        scroll_.stop();
+    }
+    bool advance(int64_t now);
+    void bound(int y0, int y1);
+    void pin() { scroll_.bound(scroll_.pos(), scroll_.pos()); }
+    void focus_row(int i, int64_t now)
+    {
+        list_.set_focus(i, 0, now, false);
+        placed_focus_ = i;
+    }
+    uint64_t head_key() const;
+    bool fading(int64_t now) const { return list_.animating(now) || list_.animating(drawn_at_); }
+    bool glow_moving(int64_t now) const { return glow_.moving(now); }
+    bool laid() const { return laid_; }
+    void press_apart(bool on) { apart_ = on; }
+    Rect press_rect() const;
+    void render_press(Canvas& c, Fonts& f, int64_t now);
+    void render_list(Canvas& c, Fonts& f, int a);
+    struct RowStamp {
+        uint64_t key = 0;
+        int y0 = 0, y1 = 0;
+    };
+    void row_stamps(std::vector<RowStamp>& out) const;
+    struct InkSpan {
+        Rect r;
+        int a = 256;
+    };
+    int ink_spans(int y0, int y1, int64_t now, int baked, InkSpan* out, int cap) const;
+    Rect swatch_ring() const;
     void set_title_clip(bool on)
     {
         title_clip_ = on;
@@ -153,7 +208,6 @@ public:
     int shown() const { return shown_; }
     int pinned() const { return pin_; }
     int rows_in(int from, fx dy, bool notes) const;
-    fx height_above(int row) const;
     void set_held(bool h) { held_ = h; }
     void press(int i)
     {
@@ -185,6 +239,11 @@ public:
 #if FD_DEVCTL
     int lead() const { return lead_; }
     int notes_h() const { return notes_h_; }
+    bool sliver(int i) const
+    {
+        Rect r = row_rect(i);
+        return scrolls_ && laid_ && i >= pin_ && !r.empty() && 2 * (r.y1 - r.y0) < row_h(i);
+    }
 #endif
     bool animating(int64_t now) const
     {
@@ -216,10 +275,32 @@ private:
                : i == mixed_row_ || (u < mixed_.size() && mixed_[u]) ? y.mixed
                                                                          : y.item;
     }
+    enum class Touch : uint8_t { Up, Down, Drag, Off };
+    struct RowInk {
+        int text = 256, value = 256;
+        bool glow = false, ring = false;
+    };
     int row_at(fx y) const;
     int dialog_top() const;
     bool lay_owed(Fonts& f, int px) const { return !laid_ || lay_px_ != px || (!lay_ready_ && f.faces_ready()); }
     void layout(Fonts& f);
+    bool held() const { return held_ || (scrolls_ && moves()); }
+    void place_view(bool fresh);
+    void lay_rows();
+    bool scrolled(int was, int64_t now);
+    void follow_focus(int64_t now);
+    bool row_by(int delta);
+    int row_top(int i) const { return win_y_ + y_[(size_t)(i - pin_)] - view_px(); }
+    int row_h(int i) const { return y_[(size_t)(i - pin_) + 1] - y_[(size_t)(i - pin_)]; }
+    int value_top(int i) const { return vt_[(size_t)i] - (h_[(size_t)i] - row_h(i)); }
+    bool line_row(int i) const { return read_only_ || i < lead_; }
+    bool swatch_row(int i) const { return i >= lead_ && (size_t)(i - lead_) < swatches_.size(); }
+    bool sub_rows() const { return (form_ == Dialog && lead_ > 0) || !subs_.empty(); }
+    TextStyle value_style(const Styles& y, int i) const;
+    fx line_alpha(int i) const;
+    RowInk list_ink(int i, int a) const;
+    void draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh, int skip_px, const RowInk& ink,
+                  int64_t now);
     Form form_ = Dialog;
     bool read_only_ = false, mixed_title_ = false, value_ = false, wrap_ = false, mixed_subs_ = false;
     int mixed_row_ = -1, lead_ = 0, mark_ = -1, edit_ = -1;
@@ -234,7 +315,7 @@ private:
     TextBlock title_b_;
     std::vector<TextBlock> row_b_, val_b_, note_b_;
     std::vector<std::vector<SubPart>> sub_b_;
-    std::vector<int> h_, vx_;
+    std::vector<int> h_, vx_, tr_, vt_, y_;
     std::vector<bool> under_;
     std::vector<NoteRow> nr_;
     std::vector<uint32_t> swatches_;
@@ -250,6 +331,13 @@ private:
     Thumb bar_, thumb_;
     ThumbFade fade_;
     int drawn_first_ = 0, drawn_skip_ = 0;
+    int title_base_ = 0, skip_px_ = 0, win_y_ = 0, win_h_ = 0, total_ = 0, placed_focus_ = -1, heading_ = 1;
+    At want_;
+    bool want_on_ = false, scrolls_ = false, apart_ = false, caught_ = false;
+    Touch touch_ = Touch::Up;
+    fx last_y_ = 0;
+    Scroll scroll_{ScrollKind::List};
+    Velocity vel_;
     bool held_ = false;
     bool free_ = false, flow_ = false, relayout_ = false;
     bool title_shown_ = false, title_clip_ = false, whole_rows_ = false;

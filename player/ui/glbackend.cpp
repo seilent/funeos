@@ -26,8 +26,8 @@ constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Ju
                                        "QpPages",  "Fan",      "BootLogo",   "Lock", "PageArrive", "PageDrag",
                                        "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav", "Lift",
                                        "HomeSubs", "MovePrep",  "WordRest",  "MoveWords", "AlbumArt", "Pull",
-                                       "PanPress", "KbAhead",   "Picker"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::Picker + 1, "a log name for every warm set tag");
+                                       "PanPress", "KbAhead",   "Picker",    "OvRows"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::OvRows + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait", "none, the drag set through the press",
                                       "finger"};
 constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
@@ -1220,6 +1220,12 @@ int GlBackend::piece_keys(uint16_t layer, int* keys) const
         if (id_layers_[i] == layer && gpu_key_def(kGpuIdKey0 + (int)i).piece)
             keys[n++] = kGpuIdKey0 + (int)i;
     return n;
+}
+
+bool GlBackend::piece_bound(uint16_t layer) const
+{
+    int keys[kGlPieces], n = piece_keys(layer, keys);
+    return n > 0 && std::all_of(keys, keys + n, [&](int k) { return bound(k); });
 }
 
 int GlBackend::piece_make(uint16_t layer, GpuKind kind, int w)

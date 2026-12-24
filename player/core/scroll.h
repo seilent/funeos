@@ -10,6 +10,7 @@ using pos64 = int64_t;
 constexpr pos64 pos_u(fx u) { return (pos64)u; }
 constexpr pos64 pos_int(int64_t u) { return u << kFxBits; }
 inline int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
+inline pos64 px_pos(int64_t y) { return y * ((pos64)1 << 32) / ppu(); }
 
 class Velocity {
 public:
@@ -48,6 +49,12 @@ public:
     void fit(pos64 limit, pos64 lo, pos64 hi);
     bool shift(pos64 by);
     void carry(pos64 by, pos64 aim, pos64 reach);
+    void bound(pos64 lo, pos64 hi)
+    {
+        lo_ = lo;
+        hi_ = hi;
+    }
+    bool held_back() const { return short_; }
 
     void begin(fx finger);
     void drag(fx finger, int64_t v_finger = 0);
@@ -80,7 +87,8 @@ private:
 
     ScrollKind kind_;
     ScrollEdge edge_;
-    bool back_ = false, held_ = false, past_ = false;
+    bool back_ = false, held_ = false, past_ = false, short_ = false;
+    pos64 lo_ = INT64_MIN, hi_ = INT64_MAX;
     pos64 pos_ = 0, limit_ = 0, base_ = 0, reach_ = 0, rest_ = 0, fit_at_ = -1;
     bool dropping_ = false, drop_end_ = false;
     pos64 start_pos_ = 0;

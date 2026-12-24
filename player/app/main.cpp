@@ -7841,10 +7841,12 @@ std::string fonts_dir();
                                         return;
                                     Rect r = m.row_rect(m.first());
                                     fx x = canvas_w() / 2, y = fx_div(fx_int((r.y0 + r.y1) / 2), ppu());
-                                    fx d = m.height_above(m.first());
+                                    fx to = y + 2 * tok::touchSlop, end = to + (fx)m.offset();
                                     app.event({Ev::TouchDown, t, x, y}, t);
-                                    app.event({Ev::TouchMove, t + 16, x, y + d}, t + 16);
-                                    app.event({Ev::TouchUp, t + 32, x, y + d}, t + 32);
+                                    app.event({Ev::TouchMove, t + 16, x, to}, t + 16);
+                                    app.event({Ev::TouchMove, t + 32, x, end}, t + 32);
+                                    app.event({Ev::TouchMove, t + 140, x, end}, t + 140);
+                                    app.event({Ev::TouchUp, t + 160, x, end}, t + 160);
                                 }});
                 at += 600;
             }
@@ -7974,6 +7976,29 @@ std::string fonts_dir();
                                     }
                                 }});
                 at += 200;
+                if (fh("drag") || fh("dragging") || fh("dragback")) {
+                    acts.push_back({at, [&app, &broken, up = fh("drag")](int t) {
+                                        const Menu& u = app.menu();
+                                        Rect w = u.window();
+                                        fx x = canvas_w() / 2, y = fx_div(fx_int((w.y0 + 3 * w.y1) / 4), ppu()),
+                                           to = y - 2 * tok::touchSlop,
+                                           end = to - fx_div(fx_int((w.y1 - w.y0) * 2 / 5), ppu());
+                                        if (app.overlay() != Over::Sheet || !u.scrolls()) {
+                                            fprintf(stderr, "funeos: shot: the sheet has no rows out of view\n");
+                                            broken = true;
+                                            return;
+                                        }
+                                        app.event({Ev::TouchDown, t, x, y}, t);
+                                        app.event({Ev::TouchMove, t + 16, x, to}, t + 16);
+                                        app.event({Ev::TouchMove, t + 32, x, end}, t + 32);
+                                        app.event({Ev::TouchMove, t + 140, x, end}, t + 140);
+                                        if (up)
+                                            app.event({Ev::TouchUp, t + 160, x, end}, t + 160);
+                                    }});
+                    at += 300;
+                    if (fh("dragback"))
+                        key(at, Ev::KnobDouble);
+                }
             } else if (page) {
                 bool refused = fh("refused"), done = refused || fh("done"), step = done || fh("step");
                 int col = fh("col2") ? 2 : (fh("col1") || fh("d31")) ? 1 : 0;

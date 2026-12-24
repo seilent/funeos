@@ -76,7 +76,8 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     settings:500:type:zone settings:500:type:zone:known settings:500:type:zone:west settings:500:type:zonestep
     settings:500:type:zone:city:ID settings:500:type:zone:city:BR settings:500:type:zone:city:US:known
     settings:500:type:zone:at:S settings:500:type:zone:at:GS settings:500:type:zone:city:MX
-    settings:500:type:zone:city:KZ settings:500:type:zone:city:GL settings:500:type:row:12h
+    settings:500:type:zone:city:KZ settings:500:type:zone:city:GL settings:500:type:zone:city:US:known:drag
+    settings:500:type:zone:city:US:known:dragging settings:100:type:zone:city:US:known:dragback settings:500:type:row:12h
     settings:500:type:zonestep:max settings:500:type:time:done:known settings:500:type:time:done:known:max
     settings:500:type:date:refused:known:net settings:500:type:date:refused:known:net:col2 settings:500:type:zonestep:open
     settings:500:type:zonestep:known settings:500:type:zonestep:min settings:500:type:zonestep:accept

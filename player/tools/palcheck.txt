@@ -27,7 +27,7 @@ ui/app.cpp|np_source(now, false, tok::color_black);|2
 ui/app.cpp|f.reset(tok::color_black, label, phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);|1
 ui/app.cpp|r.key = tok::color_black;|1
 ui/app.cpp|buf_ground(b) = tok::color_black;|1
-ui/app.cpp|o->rgb = kWhite;|17
+ui/app.cpp|o->rgb = kWhite;|18
 ui/app.cpp|o->rgb = press_cover(id) && !q.arc ? kWhite : 0;|1
 ui/app.cpp|o->rgb = press_cover(id) ? kWhite : 0;|1
 ui/app.cpp|o->rgb = s.kind == 1 ? kWhite : bg;|1
@@ -68,6 +68,8 @@ ui/app.cpp|fill(kOverLiftThumb, t.r, kWhite, alpha256(t.a));|1
 ui/app.cpp|fill(kOverThumb, Rect{at(th.r.x0, xf.x), at(th.r.y0, xf.y), at(th.r.x1, xf.x), at(th.r.y1, xf.y)}, kWhite,|1
 ui/app.cpp|o->rgb = tok::color_black;|5
 ui/app.cpp|fill(kOverThumb, hole, kWhite, alpha256(fx_mul(th.a, l.alpha)));|1
+ui/app.cpp|fill(kOverThumb, hole, kWhite, alpha256(th.a));|1
+ui/app.cpp|o->rgb = tok::color_bgElevated;|1
 ui/app.cpp|fill(kOverThumb, hole, kWhite, alpha256(fx_div(ta, kOne - l.alpha + ta)));|1
 ui/app.cpp|f.reset(tok::color_black, "vol-mini", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);|1
 ui/app.cpp|f.reset(tok::color_black, "off", (int)phase_, (int)over_, kFrameFull);|1
@@ -144,14 +146,17 @@ ui/nowplaying.cpp|if (!fonts_.draw(c, st, text, cx * 64 - (l + r) / 2, cy - (top
 ui/nowplaying.cpp|draw_centered(c, glyphs_.glyph("bluetooth", bt_glyph_px(side)), ax + side / 2, ay + side / 2, kWhite, aa);|1
 ui/nowplaying.cpp|kWhite, parts_.content);|1
 ui/nowplaying.cpp|c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);|3
-ui/overlay.cpp|c.fill({0, y0, kPortraitW, bottom_px_}, tok::color_bgElevated);|1
+ui/overlay.cpp|c.fill(bounds_, tok::color_bgElevated);|1
+ui/overlay.cpp|c.fill(c.clip(), tok::color_bgElevated);|1
 ui/overlay.cpp|c.ground(kScreen, tok::color_black);|1
-ui/overlay.cpp|draw_block(c, f, ts, title_, title_b_, edge64, title_base, tbox, clip, false, kWhite,|1
+ui/overlay.cpp|kWhite, alpha256(role::dialogTitle.alpha));|1
 ui/overlay.cpp|at + (r.line > 0 ? 0 : npad) + f.ascent(ms.px), kWhite, alpha256(na));|1
-ui/overlay.cpp|i == edit_ ? accent(ui_scheme()) : kWhite, alpha256(va),|1
-ui/overlay.cpp|uint32_t ink = i == mark_ ? accent(ui_scheme()) : kWhite;|1
+ui/overlay.cpp|i == edit_ ? accent(ui_scheme()) : kWhite, ink.value,|1
+ui/overlay.cpp|draw_block(c, f, s, t, tb, edge64, base, sbox, clip, false, i == mark_ ? accent(ui_scheme()) : kWhite,|1
+ui/overlay.cpp|h = mix(h, i == mark_ ? accent(ui_scheme()) : kWhite);|1
+ui/overlay.cpp|h = mix(h, i == edit_ ? accent(ui_scheme()) : kWhite);|1
 ui/overlay.cpp|border(c, sq.grow(2 * b), b, kWhite, alpha256(tok::alpha_full));|1
-ui/overlay.cpp|draw_block(c, f, cs, p.text, p.b, edge64, sb, cbox, clip, false, kWhite,|1
+ui/overlay.cpp|draw_block(c, f, cs, p.text, p.b, edge64, sb, cbox, clip, false, kWhite, alpha256(sz().listCount.alpha),|1
 ui/overlay.cpp|f.draw(c, es, "exit", ex64, ebase, kWhite, alpha256(focused ? tok::alpha_full : role::jumpExit.alpha));|1
 ui/overlay.cpp|border(c, t, bw, kWhite, ba);|2
 ui/overlay.cpp|draw_centered(c, glyphs_->glyph("searchRing", g), cx, cy, kWhite, a);|1

@@ -1512,7 +1512,7 @@ bool App::sprite_room(int64_t cost, int bands, bool whole) const
     if (whole)
         return cost > 0 ? cost <= left
                         : bands == 0 && left > 0 && !page_moving() && !panning() && !pan_drag_ && !np_moving() &&
-                              !overlay_moving() && presses_rest(now_);
+                              !overlay_moving() && !sheet_moves() && presses_rest(now_);
     return cost > 0 ? cost <= left : bands == 0 && left > 0;
 }
 
@@ -6487,7 +6487,7 @@ void App::svc_sheet_tick(int64_t now)
     }
     bool phone = svc_sheet_phone(*v);
     std::vector<std::string> verbs = svc_sheet_verbs(*v, phone);
-    if (verbs == sheet_verbs_ && svc_sheet_cells(*v, phone) == svc_values_)
+    if ((verbs == sheet_verbs_ && svc_sheet_cells(*v, phone) == svc_values_) || sheet_moves())
         return;
     std::vector<std::string> keys = svc_sheet_keys(*v, phone);
     int f = menu_.focus(), at = -1;
@@ -6500,7 +6500,9 @@ void App::svc_sheet_tick(int64_t now)
         close_overlay(now);
         return;
     }
+    Menu::At place = menu_.at();
     svc_sheet_menu(*v, now);
+    menu_.back_to(place);
     if (at >= 0)
         menu_.list().set_focus(at, 0, now, false);
     over_dirty_ = true;
@@ -11614,6 +11616,7 @@ void App::begin_overlay(Over k, int64_t now)
     jump_pick_ = -1;
     over_dirty_ = true;
     lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
+    sheet_shut_ = sheet_live_ = sheet_owe_ = sheet_due_ = sheet_grip_ = over_slid_ = false;
     lifting_ = lift_owed_ = lift_ops_ = jump_held_ = false;
     lift_band_ = {};
     fbands_.band = 0;
@@ -17998,6 +18001,8 @@ void App::web_trash_tick(int64_t now)
         close_overlay(now);
         return;
     }
+    if (sheet_moves())
+        return;
     if (over_ == Over::Sheet && sheet_.web && sheet_.row_key == K::WebTrash && web_sheet_gone_ != web_m_.trash.gone) {
         int keep = menu_.focus() - sheet_.lead;
         SheetAsk a;
@@ -18009,10 +18014,12 @@ void App::web_trash_tick(int64_t now)
             close_overlay(now);
             return;
         }
+        Menu::At at = menu_.at();
         ThumbFade fade = menu_.thumb_fade();
         menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, false, sheet_.lead);
         menu_.list().set_focus(std::clamp(sheet_.lead + keep, sheet_.lead, (int)sheet_verbs_.size() - 1), 0, now,
                                false);
+        menu_.back_to(at);
         menu_.thumb_fade() = fade;
         sheet_swapped(now);
         over_dirty_ = true;
@@ -18101,7 +18108,7 @@ void App::open_web_changes(int64_t now)
     if (web_m_.data_low)
         add("", "internal storage low", false);
     sheet_path_row_ = -1;
-    int first = menu_.first();
+    Menu::At at = menu_.at();
     ThumbFade fade = menu_.thumb_fade();
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, true, sheet_path_row_, false);
     menu_.mixed_rows(std::move(mixed));
@@ -18109,7 +18116,8 @@ void App::open_web_changes(int64_t now)
         begin_overlay(Over::Sheet, now);
         return;
     }
-    menu_.free_at(first);
+    at.free = true;
+    menu_.back_to(at);
     menu_.thumb_fade() = fade;
     sheet_swapped(now);
     over_dirty_ = true;
@@ -19100,9 +19108,13 @@ void App::value_tick(int64_t now)
     std::string want = player_ && player_->end_armed() ? "end of track"
                        : left > 0                     ? std::to_string(left) + " min left"
                                                       : "";
-    if (want == (sheet_.lead ? sheet_verbs_[0] : ""))
+    if (want == (sheet_.lead ? sheet_verbs_[0] : "") || sheet_moves())
         return;
+    Menu::At at = menu_.at();
+    at.first -= sheet_.lead;
     value_menu(menu_.focus() - sheet_.lead, now);
+    at.first += sheet_.lead;
+    menu_.back_to(at);
     over_dirty_ = true;
 }
 
@@ -19654,7 +19666,7 @@ void App::row_tick(int64_t now)
     int f = menu_.focus(), n = (int)row_items_.size();
     bool on = f >= 0 && f < n && !row_items_[(size_t)f].line;
     RowItem k = on ? row_items_[(size_t)f] : RowItem{};
-    if (items == row_items_ && row_edit(items) == menu_.edit())
+    if ((items == row_items_ && row_edit(items) == menu_.edit()) || sheet_moves())
         return;
     int m = sheet_.playlists && k.path.empty() ? through_mark(items) : -1;
     if (m >= 0)
@@ -19668,11 +19680,9 @@ void App::row_tick(int64_t now)
             if (g >= 0 && g < n && !kept(k) && kept(row_items_[(size_t)g]))
                 k = row_items_[(size_t)g];
     row_items_ = std::move(items);
-    int first = menu_.first();
-    bool free = menu_.free_view();
+    Menu::At at = menu_.at();
     row_menu(k, now);
-    if (free)
-        menu_.free_at(first);
+    menu_.back_to(at);
     over_dirty_ = true;
 }
 
@@ -19971,7 +19981,7 @@ void App::row_coarse(int d, int64_t now)
 
 void App::row_tap(int i, int64_t now)
 {
-    menu_.list().set_focus(i, 0, now, false);
+    menu_.focus_row(i, now);
     if (EqPane* q = band_pane())
         q->apply_field();
     row_tick(now);
@@ -23357,6 +23367,9 @@ void App::take_touch(bool np)
     }
     touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = toast_touch_ = false;
     menu_.set_held(false);
+    over_slid_ = over_slid_ || sheet_grip_ || sheet_moves();
+    menu_.drop_touch(now_);
+    sheet_grip_ = false;
     release_thumbs(now_);
     toast_.reset();
     touch_item_ = -1;
@@ -24068,6 +24081,10 @@ void App::close_overlay(int64_t now)
         kb_from_ = over_moving_ ? kb_look(now - over_start_) : PanelLook{0, kOne};
     } else if (over_ == Over::Sheet) {
         sheet_from_ = over_moving_ ? sheet_look(now - over_start_) : SheetLook{};
+        menu_.halt();
+        sheet_shut_ = false;
+        if constexpr (Backend::moves_tiles())
+            sheet_shut_ = !over_moving_ && sheet_apart() && !sheet_fresh() && sheet_up_.on && sheet_cover();
     } else if (over_ == Over::Picker) {
         picker_a0_ = picker_xform(now - over_start_).angle;
     }
@@ -24094,6 +24111,9 @@ bool App::overlay_settle(int64_t now)
 #endif
         over_ = Over::None;
         over_closing_ = rise_tag_ = lift_owed_ = hold_drawn_ = lift_ops_ = lift_open_ = false;
+        sheet_shut_ = sheet_live_ = sheet_owe_ = sheet_due_ = sheet_grip_ = false;
+        if (std::exchange(sheet_lit_row_, -1) >= 0)
+            pull_lit_r_ = {};
         jump_list_ = jump_held_ = false;
         lift_band_ = {};
         if (kbd && !kbd_.active() && kbd_.secret_text()) {
@@ -25744,7 +25764,7 @@ void App::overlay_event(const Event& e, int64_t now)
         keyboard_act(kbd_.event(e, now), now);
         return;
     }
-    bool jump = over_ == Over::Jump;
+    bool jump = over_ == Over::Jump, caught = false;
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw: {
@@ -25791,7 +25811,10 @@ void App::overlay_event(const Event& e, int64_t now)
                          : menu_.has_notes() && menu_.notes_hit(e.y) ? menu_.notes_first() == 0 : menu_.at_top();
         drag_scrolled_ = false;
         drag_y_min_ = e.y;
-        if (over_ == Over::Sheet && row_typed(menu_.hit(e.y))) {
+        sheet_grip_ = over_ == Over::Sheet && menu_.scrolls() && !row_field();
+        over_slid_ = over_slid_ || (sheet_grip_ && menu_.gliding());
+        caught = sheet_grip_ && menu_.grab(e.y, e.ms);
+        if (over_ == Over::Sheet && !caught && row_typed(menu_.hit(e.y))) {
             lp_armed_ = true;
             lp_at_ = e.ms;
             lp_x_ = e.x;
@@ -25804,7 +25827,7 @@ void App::overlay_event(const Event& e, int64_t now)
             deco_dirty_ = deco_dirty_ || jump_.focus() != was;
         } else {
             int was = menu_.pressed();
-            menu_.press(menu_.hit(e.y));
+            menu_.press(caught ? -1 : menu_.hit(e.y));
             over_press_ = over_press_ || menu_.pressed() != was;
             if (over_ == Over::Sheet)
                 sheet_prepare(menu_.pressed(), now);
@@ -25826,7 +25849,13 @@ void App::overlay_event(const Event& e, int64_t now)
                 over_dirty_ = true;
             drag_scrolled_ = drag_scrolled_ || jump_.offset() != off;
         }
-        if (!jump && touch_down_ && !row_field() &&
+        if (sheet_grip_ && touch_down_) {
+            if constexpr (Backend::moves_tiles())
+                sheet_bound();
+            over_slid_ = menu_.drag(e.x, e.y, touch_x_, touch_y_, e.ms, now) || over_slid_;
+            drag_scrolled_ = drag_scrolled_ || !menu_.at_top();
+        }
+        if (!jump && touch_down_ && !sheet_grip_ && !row_field() &&
             (menu_.has_notes() && menu_.notes_hit(touch_y_)
                  ? menu_.notes_to(touch_first_ + menu_.rows_in(touch_first_, touch_y_ - e.y, true))
                  : menu_.scroll_to(touch_first_ + menu_.rows_in(touch_first_, touch_y_ - e.y, false), now))) {
@@ -25847,6 +25876,12 @@ void App::overlay_event(const Event& e, int64_t now)
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
         bool down = drag_top_ && !drag_scrolled_ && touch_y_ - drag_y_min_ <= std_u(tok::touchSlop) &&
                     swipe_down_of(dx, dy) == Swipe::Down;
+        if (std::exchange(sheet_grip_, false)) {
+            bool slid = menu_.release(e.y, e.ms, now, down);
+            over_slid_ = true;
+            if (slid && !down)
+                break;
+        }
         if (jump) {
             int h = jump_.release(e, now);
             if (h == -2 && down && jump_.offset() == 0) {
@@ -25883,7 +25918,7 @@ void App::overlay_event(const Event& e, int64_t now)
         } else if (i >= 0) {
             if ((confirm_dialog() || rise_tag_) && (rise_end_ < 0 || touch_at_ <= rise_end_))
                 break;
-            menu_.list().set_focus(i, 0, now, false);
+            menu_.focus_row(i, now);
             accept_menu(now, false);
         } else if (scrim) {
             overlay_back(now);
@@ -30393,6 +30428,7 @@ void App::tick_at(int64_t now)
     pull_warm(now);
     page_warm_set();
     picker_warm();
+    sheet_warm();
     pull_snap_post();
     np_stage_tick();
 #endif
@@ -32116,8 +32152,8 @@ bool App::room_wait(int64_t now, RoomWait& w, const char* what, uint64_t id, lon
 
 bool App::room_still() const
 {
-    return !page_moving() && !overlay_moving() && !vol_.moving(now_) && !np_.in_motion(now_) && var_at_ < 0 &&
-           wake_.t0 < 0;
+    return !page_moving() && !overlay_moving() && !sheet_moves() && !vol_.moving(now_) && !np_.in_motion(now_) &&
+           var_at_ < 0 && wake_.t0 < 0;
 }
 
 void App::room_freed()
@@ -34201,7 +34237,7 @@ void App::wake(int64_t now)
 bool App::link_at_rest() const
 {
     return (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np) && !move_.live() && !pan_moving_ &&
-           presses_rest(now_) && !overlay_moving() && var_at_ < 0 && !np_.touching();
+           presses_rest(now_) && !overlay_moving() && !sheet_moves() && var_at_ < 0 && !np_.touching();
 }
 
 const char* App::card_term() const
@@ -34347,7 +34383,8 @@ const char* App::animating_term(bool pan) const
     if (const char* t = card_term())
         return t;
     if (over_ != Over::None)
-        return (over_moving_ || over_dirty_ || over_show_ || over_press_ ||
+        return (over_moving_ || over_dirty_ || over_show_ || over_press_ || over_slid_ ||
+                (over_ == Over::Sheet && (over_owed_ || (sheet_due_ && menu_.dragging()))) ||
                 (over_ == Over::Jump && (deco_dirty_ || jump_trails())) ||
                menu_moving(now_) || over_thumb_fading(now_) || kbd_owed(now_) ||
                (over_ == Over::Sheet && sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_)) ||
@@ -34997,7 +35034,7 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
         return &app.home_src_;
     if (move_block(id) || layer_in(LayerBlock::Word, id))
         return &app.move_src_;
-    if (layer_in(LayerBlock::Overlay, id))
+    if (layer_in(LayerBlock::Overlay, id) || id == kOvRows)
         return &app.over_src_;
     if (layer_in(LayerBlock::Np, id) || id == kTailNpTicks || id == kTailNpStatus || id == kTailNpShade ||
         id == kTailNpBdRest || id == kTailNpRest1)
@@ -41347,6 +41384,8 @@ void App::np_under_warm()
     bool page = phase_ == Phase::Page && !stack_.empty() && top() != PageId::Np && np_target() &&
                 over_ == Over::None && screen;
     bool on = page || np_over_page();
+    if constexpr (Backend::moves_tiles())
+        on = on && !sheet_ring();
     const StackEntry* served = np_served();
     bool np = !stack_.empty() && top() == PageId::Np;
     bool held = served && np_page_holds(*served, np) && np_page_glyph_.empty() && (!np || np_page_band_.empty());
@@ -47727,11 +47766,86 @@ void App::over_whole()
     over_ver_++;
     over_press_drawn_ = menu_.pressed();
     over_focus_drawn_ = menu_.focus();
+    sheet_drawn();
+}
+
+void App::sheet_drawn()
+{
+    sheet_at_ = {over_ver_, 0, menu_.head_key(), menu_.view_px(), menu_.focus(), menu_.scrolls() && menu_.laid()};
+    if constexpr (Backend::moves_tiles())
+        if (sheet_at_.on)
+            rows_take();
+    sheet_at_.rows = rows_ver_;
+}
+
+namespace {
+
+void rows_shift(const Surface& s, Rect r, int dy)
+{
+    int n = r.y1 - r.y0 - std::abs(dy), from = dy < 0 ? r.y0 - dy : r.y0, to = from + dy;
+    if (n <= 0 || !dy)
+        return;
+    if (s.index(r.x0, r.y0 + 1) == s.index(r.x0, r.y0) + 1) {
+        for (int x = r.x0; x < r.x1; x++)
+            std::memmove(&s.at(x, to), &s.at(x, from), (size_t)n * sizeof(*s.px));
+        return;
+    }
+    size_t w = (size_t)(r.x1 - r.x0) * sizeof(*s.px);
+    for (int k = 0; k < n; k++) {
+        int j = dy < 0 ? k : n - 1 - k;
+        std::memmove(&s.at(r.x0, to + j), &s.at(r.x0, from + j), w);
+    }
+}
+
+}
+
+void App::sheet_shift(int64_t now)
+{
+    Rect th = menu_.thumb_rect();
+    int focus = over_focus_drawn_, press = over_press_drawn_;
+    menu_.place(fonts_, now);
+    Rect win = menu_.window();
+    int dy = sheet_at_.view - menu_.view_px(), n = std::min(std::abs(dy), win.y1 - win.y0);
+    th = th.unite(menu_.thumb_rect());
+    over_band_ = th;
+    over_banded_ = true;
+    if (!n && focus == menu_.focus() && press == menu_.pressed())
+        return;
+    prof::Scope pl(prof::Layer1);
+    over_renders_++;
+    rows_shift(layer_[1].surface(), win, dy);
+    auto row = [&](int i, bool on) { return on ? menu_.row_rect(i) : Rect{}; };
+    const Rect parts[] = {dy < 0 ? Rect{win.x0, win.y1 - n, win.x1, win.y1} : Rect{win.x0, win.y0, win.x1, win.y0 + n},
+                          row(focus, focus != menu_.focus()), row(menu_.focus(), focus != menu_.focus()),
+                          row(press, press != menu_.pressed())};
+    fonts_.begin_frame(-1);
+    for (const Rect& p : parts) {
+        Rect r = p.intersect(win);
+        if (r.empty())
+            continue;
+        Canvas lc = layer_canvas(layer_[1]);
+        lc.set_clip(r);
+        menu_.render(lc, fonts_, now, false);
+    }
+    fonts_.begin_frame(kGlyphCap);
+    over_log_.add(over_ver_, over_ver_ + 1, win);
+    uint32_t was = over_ver_;
+    over_ver_++;
+    LayerRef g;
+    g.s = layer_[1].surface();
+    g.mask = mask_of(layer_[1]);
+    g.gen = over_ver_;
+    groups_land(backend_.scratch(), g, was, win.y0, win.y1);
+    over_press_drawn_ = menu_.pressed();
+    over_focus_drawn_ = menu_.focus();
+    over_band_ = win.unite(th);
+    sheet_drawn();
 }
 
 void App::overlay_layer(int64_t now)
 {
-    over_banded_ = false;
+    over_banded_ = over_slid_ = false;
+    menu_.press_apart(Backend::moves_tiles());
     if (over_ == Over::Picker) {
         if (backend_.moves_tiles()) {
             prof::Scope pl(prof::Layer1);
@@ -47763,6 +47877,34 @@ void App::overlay_layer(int64_t now)
         over_dirty_ = over_press_ = false;
         return;
     }
+    if (over_ == Over::Sheet && menu_.scrolls() && menu_.laid()) {
+        bool run = menu_.moves(), shut = over_closing_ && sheet_shut_, kept = sheet_at_.on && layer1_gen_ == over_gen_;
+        if (run || shut)
+            sheet_owe_ = sheet_owe_ || over_dirty_;
+        else
+            over_dirty_ = std::exchange(sheet_owe_, false) || over_dirty_;
+        if constexpr (Backend::moves_tiles()) {
+            sheet_lit(now);
+            bool same = kept && !over_dirty_ && sheet_at_.view == menu_.view_px() &&
+                        over_focus_drawn_ == menu_.focus() && !menu_.fading(now);
+            over_press_ = false;
+            if (kept && (run || shut || same)) {
+                over_dirty_ = false;
+                menu_.place(fonts_, now);
+                return;
+            }
+            over_dirty_ = true;
+        } else if (!kept) {
+            over_dirty_ = true;
+        } else if (run || (!over_dirty_ && sheet_at_.view != menu_.view_px())) {
+            sheet_shift(now);
+            over_press_ = false;
+            if (run) {
+                over_dirty_ = false;
+                return;
+            }
+        }
+    }
     if (over_dirty_ || over_press_ || menu_moving(now)) {
         prof::Scope pl(prof::Layer1);
         over_renders_++;
@@ -47789,7 +47931,7 @@ void App::overlay_layer(int64_t now)
             g.gen = over_ver_;
             groups_land(backend_.scratch(), g, was, band.y0, band.y1);
             over_press_drawn_ = menu_.pressed();
-            over_band_ = band;
+            over_band_ = over_banded_ ? over_band_.unite(band) : band;
             over_banded_ = true;
         } else if (!same) {
 #ifdef FD_GL
@@ -47851,6 +47993,17 @@ constexpr uint16_t pick_op(int n)
 
 static_assert(pick_op(ClockPicker::kQuads) != 0, "the clock pages' ops fit the overlay op block beside the toast");
 
+constexpr uint16_t sheet_op(int n)
+{
+    for (uint16_t id = App::kOverGridBand; id < App::kOverPress; id++)
+        if (id != App::kOverToastQuad && id != App::kOverToastGlow && n-- == 0)
+            return id;
+    return 0;
+}
+
+static_assert(sheet_op(App::kSheetRows + 10) != 0,
+              "a scrolling sheet's ground, steer, rows, focus ring and close fit the overlay op block");
+
 int fan_sheet(uint16_t id) { return id == kOvFan || id == kOvRing ? id - kOvFan : -1; }
 
 bool ov_panel(uint16_t id) { return id == kOvLayer || id == kOvCover || id == kOvLayerId || id == kOvCoverId; }
@@ -47907,6 +48060,8 @@ uint32_t nav_band_ver(const Frame& f)
 
 bool App::OverSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
+    if (id == kOvRows)
+        return app->rows_log_.span(v0, v1, r);
     if (id == kOvPage)
         return app->page_log_.span(v0, v1, r);
     if (id == kOvParts)
@@ -47924,6 +48079,8 @@ bool App::OverSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 
 int App::OverSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
 {
+    if (id == kOvRows)
+        return app->rows_log_.bands(v0, v1, out, cap);
     if (id == kOvPage)
         return app->page_log_.bands(v0, v1, out, cap);
     if (id == kOvParts)
@@ -47944,6 +48101,18 @@ int App::OverSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out,
 
 bool App::OverSrc::extent(uint16_t id, PaintedExt& e) const
 {
+    if constexpr (Backend::moves_tiles())
+        if (id == kOvRows) {
+            if (app->over_ != Over::Sheet || !app->menu_.scrolls())
+                return false;
+            e.r = app->rows_ext();
+            e.version = app->rows_ver_;
+            e.gen = app->rows_gen_;
+            e.bind = PaintedBind::Band;
+            e.nowindow = true;
+            e.pieces = true;
+            return true;
+        }
     if (id == kOvGround) {
         e.r = Rect{0, 0, 1, kPortraitH};
         e.version = app->lift_ground_ver_;
@@ -48002,6 +48171,9 @@ bool App::OverSrc::extent(uint16_t id, PaintedExt& e) const
 
 Painted App::OverSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
 {
+    if constexpr (Backend::moves_tiles())
+        if (id == kOvRows)
+            return app->rows_content(v, c, ox, oy, a);
     if (id == kOvPage)
         return app->page_content(v, c, ox, oy, a);
     if (id == kOvGridA || id == kOvGridB)
@@ -48624,6 +48796,12 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
     r.key = tok::key_layer;
     r.fmt = id == kOvCover || id == kOvCoverId ? LayerFmt::Cover : r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
     r.gen = !panel && app->layer1_gen_ == app->over_gen_ ? app->over_ver_ : 0;
+    if constexpr (!Backend::moves_tiles())
+        if (!panel && id == kOvLayer && app->over_ == Over::Sheet) {
+            r.fmt = LayerFmt::Opaque;
+            r.mask = nullptr;
+            r.keyed = false;
+        }
     return true;
 }
 
@@ -48742,7 +48920,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         over_risen_ = over_start_;
     int dur = overlay_dur();
     done = e >= dur;
-    bool rest = !over_closing_ && done;
+    bool rest = !over_closing_ && done && !(over_ == Over::Sheet && menu_.moves());
     uint32_t under = palette(over_scheme()).bg;
     bool turns = over_ == Over::Picker && over_moving_ && !picker_hold_;
     f.reset(under, over_ == Over::Jump ? "jump" : over_ == Over::Keyboard ? "kbd" : turns ? "turn" : "overlay",
@@ -48859,8 +49037,45 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         Thumb th = menu_.track_thumb(now);
         Rect r = th.on() ? th.r.intersect(pr).intersect(kScreen) : Rect{};
         Rect hole{r.x0, r.y0 + dy, r.x1, r.y1 + dy};
-        if (r.empty() || a >= 256) {
-            quad(kOverPanel, sheet, pr, sx, a);
+        int sn = 0;
+        bool live = false;
+        if constexpr (Backend::moves_tiles())
+            live = sheet_live();
+        if (live) {
+            if constexpr (Backend::moves_tiles())
+                sheet_rows_ops(f, dy, sn, now, rest);
+            if (!r.empty())
+                fill(kOverThumb, hole, kWhite, alpha256(th.a));
+            Rect m = Rect{pr.x0, pr.y0 + dy, pr.x1, pr.y1 + dy}.intersect(kScreen);
+            fx sa = fx_mul(l.scrim, tok::motion_sheetScrim), in = fx_mul(sa, kOne - l.alpha);
+            int pa = in < kOne ? alpha256(fx_div(fx_mul(kOne - sa, kOne - l.alpha), kOne - in)) : 0;
+            auto part = [&](Op* o, int y0, int y1) {
+                if (o)
+                    o->clip = Rect{m.x0, std::max(m.y0, y0), m.x1, std::min(m.y1, y1)};
+            };
+            if (a < 256) {
+                int ldy = lift_page_dy(), b0 = lift_band_.y0, b1 = std::min(lift_band_.y1, kPortraitH);
+                bool band = ldy > 0 && b1 > b0;
+                int cut = band ? std::clamp(lift_band_.y1 - ldy, b0, b1) : 0;
+                part(quad(sheet_op(sn++), kOvPage, kScreen, Xform{}, pa), 0, band ? b0 : kPortraitH);
+                if (band) {
+                    part(quad(sheet_op(sn++), kOvPage, Rect{0, b0 + ldy, kPortraitW, lift_band_.y1},
+                              Xform::at(0, -fx_int(ldy)), pa),
+                         b0, cut);
+                    if (Op* o = f.add(OpKind::Strip, sheet_op(sn++))) {
+                        o->layer = kOvGround;
+                        o->version = lift_ground_ver_;
+                        o->src = kScreen;
+                        o->a = pa;
+                        part(o, cut, b1);
+                    }
+                    part(quad(sheet_op(sn++), kOvPage, kScreen, Xform{}, pa), b1, kPortraitH);
+                }
+                part(fill(sheet_op(sn++), kScreen, under, alpha256(in)), 0, kPortraitH);
+            }
+        } else if (r.empty() || a >= 256) {
+            if (Op* o = quad(kOverPanel, sheet, pr, sx, a))
+                o->covers = !Backend::moves_tiles();
             if (!r.empty())
                 fill(kOverThumb, hole, kWhite, alpha256(fx_mul(th.a, l.alpha)));
         } else {
@@ -48869,6 +49084,14 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             fill(kOverThumb, hole, kWhite, alpha256(fx_div(ta, kOne - l.alpha + ta)));
             if (Op* o = quad(kOverThumbPanel, sheet, pr, sx, alpha256(fx_mul(l.alpha, kOne - th.a))))
                 o->clip = hole;
+        }
+        if constexpr (Backend::moves_tiles()) {
+            if (sheet_apart() && !over_moving_) {
+                Rect win = menu_.window();
+                if (!live && sheet_up_.on && sheet_up_.ver == over_ver_)
+                    sheet_steer(f, sheet_op(sn), win.y0 - menu_.view_px(), win.intersect(kScreen));
+                sheet_press_op(f);
+            }
         }
     } else if (over_ == Over::Keyboard) {
         PanelLook l = kb_look(e);
@@ -49100,12 +49323,8 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
     }
 }
 
-void App::pull_lit_draw(Rect at, int64_t now)
+Canvas App::pull_lit_canvas(Rect at)
 {
-    pull_lit_r_ = at;
-    pull_lit_ver_++;
-    if (at.empty())
-        return;
     Surface s = pull_lit_.surface();
     if (s.w != at.x1 - at.x0 || s.h != at.y1 - at.y0) {
         pull_lit_ = LayerBuf(at.x1 - at.x0, at.y1 - at.y0);
@@ -49113,7 +49332,16 @@ void App::pull_lit_draw(Rect at, int64_t now)
     }
     s.x0 = at.x0;
     s.y0 = at.y0;
-    Canvas c(s, mask_of(pull_lit_));
+    return Canvas(s, mask_of(pull_lit_));
+}
+
+void App::pull_lit_draw(Rect at, int64_t now)
+{
+    pull_lit_r_ = at;
+    pull_lit_ver_++;
+    if (at.empty())
+        return;
+    Canvas c = pull_lit_canvas(at);
     fonts_.begin_frame(-1);
     pull_.render(c, fonts_, glyphs_, now, at, true);
     fonts_.begin_frame(kGlyphCap);
@@ -49330,7 +49558,8 @@ uint16_t App::panel_id() const
 {
     bool pull = pull_owns();
     if ((!pull && (menu_master_ || layer1_gen_ != over_gen_)) || (pair_code_open() && pair_code_) ||
-        (over_ == Over::Dialog && dialog_ == DialogKind::WebPair) || move_.live() || page_gen_ == kPageSaver)
+        (over_ == Over::Dialog && dialog_ == DialogKind::WebPair) || move_.live() || page_gen_ == kPageSaver ||
+        (over_ == Over::Sheet && menu_.scrolls()))
         return 0;
     if (over_ == Over::Sheet || pull)
         return kOvLayerId;
@@ -49510,8 +49739,9 @@ bool App::over_source(const Op& o, GlSrc& s) const
     s = GlSrc{(uint32_t)role, 0, 0, l.t.w, l.t.h, l.t.x0, l.t.y0, l.t.w > 0 ? l.t.sw / l.t.w : 1,
               o.layer == kOvCover ? GlFmt::Cover : l.opaque ? GlFmt::Opaque : GlFmt::Premul};
     uint32_t key = gpu_key((uint16_t)role, l);
-    bool held = backend_.held(role, key, l.ver);
-    if (int rows = held ? -1 : backend_.rows(role, key, l.ver); rows > 0) {
+    uint32_t ver = o.version != l.ver && sheet_apart() && backend_.held(role, key, o.version) ? o.version : l.ver;
+    bool held = backend_.held(role, key, ver);
+    if (int rows = held ? -1 : backend_.rows(role, key, ver); rows > 0) {
         s.slot |= kGpuBandSrc;
         s.rows = rows;
         held = true;
@@ -49567,7 +49797,8 @@ bool App::over_pass(bool both, int64_t& cap)
 {
     GpuLayer& l = gpu_panel_;
     if (!l.painted || l.over || over_ == Over::None || !over_lowers() || over_panel_.empty() ||
-        (over_ == Over::PullDown && pull_named_))
+        (over_ == Over::PullDown && pull_named_) ||
+        (sheet_live_ && (menu_.moves() || touch_down_ || (over_closing_ && sheet_shut_))))
         return false;
     GpuSpan sp{&over_log_, l.at, Rect{0, 0, l.t.w, l.t.h}};
     SlotDamage d = sp.damage();
@@ -49579,7 +49810,9 @@ void App::over_put(int64_t& budget, const OverHooks& h)
     int64_t cap = std::min(budget, kGpuUpTick), was = cap;
     bool first = h.led ? h.up : over_pass(false, cap);
     bool second = first && (h.led ? !h.paid : cap == was) && over_pass(true, cap);
-    over_owed_ = over_ == Over::PullDown && first && !second;
+    over_owed_ = (over_ == Over::PullDown && first && !second) ||
+                 (sheet_live_ && sheet_lag_ && !touch_down_ && !first) ||
+                 (first && sheet_apart() && sheet_up_.ver != over_ver_);
     budget -= was - cap;
 }
 
@@ -49621,6 +49854,329 @@ void App::picker_warm()
     picker_warmed_ = on;
     const uint16_t ids[] = {kOvPick, kOvPickText};
     backend_.warm_layers(WarmBy::Picker, fd::Warm::Rest, &over_src_, ids, on ? 2 : 0);
+}
+
+bool App::sheet_ring() const
+{
+    if (over_ != Over::Sheet || !menu_.scrolls())
+        return false;
+    return over_closing_ ? sheet_shut_ : !over_moving_ || sheet_ring_on_;
+}
+
+void App::sheet_warm()
+{
+    bool on = sheet_ring();
+    const uint16_t ids[] = {kOvRows};
+    if (on != sheet_ring_on_) {
+        sheet_ring_on_ = on;
+        sheet_ring_up_ = sheet_due_ = false;
+        sheet_tries_ = 0;
+        backend_.warm_layers(WarmBy::OvRows, fd::Warm::Rest, &over_src_, ids, on ? 1 : 0);
+    }
+    if (!on || !sheet_gpu())
+        return;
+    bool up = backend_.piece_bound(kOvRows);
+    if (!up && sheet_tries_ < kSheetTries) {
+        sheet_tries_++;
+        backend_.warm_layers(WarmBy::OvRows, fd::Warm::Rest, &over_src_, ids, 1);
+        over_show_ = true;
+    }
+    if (up && !sheet_ring_up_) {
+        sheet_tries_ = 0;
+        over_show_ = true;
+    }
+    sheet_ring_up_ = up;
+}
+
+void App::sheet_span(int& y0, int& y1) const
+{
+    Rect w = menu_.window();
+    int v = menu_.view_px();
+    y0 = std::max(v, 0);
+    y1 = std::min(v + w.y1 - w.y0, menu_.total_px());
+}
+
+void App::sheet_held(int& y0, int& y1) const
+{
+    y0 = y1 = 0;
+    if (!sheet_up_.on || sheet_up_.rows != rows_ver_)
+        return;
+    Rect w = menu_.window();
+    y0 = std::max(sheet_up_.view, 0);
+    y1 = std::min(sheet_up_.view + w.y1 - w.y0, menu_.total_px());
+}
+
+Rect App::rows_ext() const
+{
+    Rect w = menu_.window();
+    int h = w.y1 - w.y0, total = menu_.total_px(), v = std::clamp(menu_.view_px(), 0, std::max(0, total - h));
+    int lead = std::max(0, (2 * kPortraitH - h) / 2);
+    return {0, std::max(0, v - lead), kPortraitW, std::min(total, v + h + lead)};
+}
+
+Painted App::rows_content(uint32_t v, Canvas& c, int ox, int oy, int a)
+{
+    if (v != rows_ver_ || !menu_.scrolls())
+        return Painted::Gone;
+    if (!menu_.laid()) {
+        rows_gone_ = true;
+        return Painted::Gone;
+    }
+    int cap = fonts_.budget(), press = fonts_.press_budget();
+    uint32_t epoch = fonts_.owed_epoch(), misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
+    fonts_.begin_frame(-1);
+    Canvas o = origin_canvas(c, ox, oy);
+    menu_.render_list(o, fonts_, a);
+    fonts_.set_budget(cap, press);
+    bool owed = fonts_.owed_epoch() != epoch || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
+    return owed ? Painted::Owed : Painted::Done;
+}
+
+void App::rows_take()
+{
+    menu_.row_stamps(rows_new_);
+    bool gone = std::exchange(rows_gone_, false), shape = rows_new_.size() != rows_sig_.size();
+    Rect parts[DamageLog::kParts];
+    int n = 0;
+    for (size_t i = 0; !shape && i < rows_new_.size(); i++) {
+        const Menu::RowStamp &a = rows_new_[i], &b = rows_sig_[i];
+        shape = a.y0 != b.y0 || a.y1 != b.y1;
+        if (a.key == b.key && !gone)
+            continue;
+        Rect r{0, a.y0, kPortraitW, a.y1};
+        if (n < DamageLog::kParts)
+            parts[n++] = r;
+        else
+            parts[n - 1] = parts[n - 1].unite(r);
+    }
+    rows_sig_.swap(rows_new_);
+    if (shape) {
+        rows_gen_++;
+        rows_log_.clear();
+    } else if (n) {
+        rows_log_.add(rows_ver_, rows_ver_ + 1, parts, n);
+    }
+    rows_ver_ += shape || n;
+}
+
+void App::sheet_seen()
+{
+    if (!sheet_gpu() || backend_.layer_whole(kOvLayer, over_ver_)) {
+        sheet_up_ = sheet_at_;
+        sheet_up_.ver = over_ver_;
+    } else if (sheet_up_.on && (sheet_up_.head != sheet_at_.head || !backend_.layer_whole(kOvLayer, sheet_up_.ver))) {
+        sheet_up_.on = false;
+    }
+}
+
+bool App::sheet_have(int y0, int y1) const
+{
+    return y0 >= y1 || !sheet_gpu() || backend_.layer_whole(kOvRows, rows_ver_, Rect{0, y0, kPortraitW, y1});
+}
+
+bool App::sheet_cover() const
+{
+    int y0, y1, p0, p1;
+    sheet_span(y0, y1);
+    if (sheet_have(y0, y1))
+        return true;
+    sheet_held(p0, p1);
+    p0 = std::max(p0, y0);
+    p1 = std::min(p1, y1);
+    return p0 < p1 && sheet_have(y0, p0) && sheet_have(p1, y1);
+}
+
+bool App::sheet_fresh()
+{
+    sheet_seen();
+    return sheet_up_.on && sheet_up_.ver == over_ver_ && sheet_up_.view == menu_.view_px();
+}
+
+bool App::sheet_live()
+{
+    sheet_live_ = sheet_lag_ = false;
+    bool shut = over_closing_ && sheet_shut_;
+    if (!sheet_apart() || (over_moving_ && !shut))
+        return false;
+    bool up = sheet_fresh() && sheet_up_.focus == menu_.focus();
+    sheet_lag_ = !menu_.moves() && !shut && !up;
+    if (up && !shut)
+        return false;
+    sheet_live_ = shut || (sheet_up_.on && sheet_cover());
+    return sheet_live_;
+}
+
+void App::sheet_bound()
+{
+    sheet_due_ = false;
+    if (!sheet_apart())
+        return;
+    sheet_lo_ = 0;
+    sheet_hi_ = menu_.total_px();
+    if (sheet_gpu()) {
+        sheet_seen();
+        bool tries = sheet_ring_up_ || sheet_tries_ < kSheetTries;
+        if (!sheet_up_.on || !sheet_cover()) {
+            sheet_due_ = menu_.dragging() && tries;
+            menu_.pin();
+            return;
+        }
+        Rect e = rows_ext();
+        int p0, p1;
+        sheet_span(sheet_lo_, sheet_hi_);
+        sheet_held(p0, p1);
+        for (int k = 0; k < 2; k++) {
+            if (sheet_hi_ >= p0 && sheet_hi_ < p1)
+                sheet_hi_ = p1;
+            if (sheet_lo_ > p0 && sheet_lo_ <= p1)
+                sheet_lo_ = p0;
+            int a = sheet_hi_, b = std::max(a, e.y1);
+            while (a < b) {
+                int m = (a + b + 1) / 2;
+                if (sheet_have(sheet_hi_, m))
+                    a = m;
+                else
+                    b = m - 1;
+            }
+            sheet_hi_ = a;
+            b = sheet_lo_;
+            a = std::min(b, e.y0);
+            while (a < b) {
+                int m = (a + b) / 2;
+                if (sheet_have(m, sheet_lo_))
+                    b = m;
+                else
+                    a = m + 1;
+            }
+            sheet_lo_ = b;
+        }
+        bool more = menu_.heading() > 0 ? sheet_hi_ < e.y1 : sheet_lo_ > e.y0;
+        sheet_due_ = menu_.dragging() && more && tries;
+    }
+    menu_.bound(sheet_lo_, sheet_hi_);
+}
+
+void App::sheet_lit(int64_t now)
+{
+    Rect at = over_moving_ ? Rect{} : menu_.press_rect();
+    if (at.empty()) {
+        if (sheet_lit_row_ >= 0)
+            pull_lit_r_ = {};
+        sheet_lit_row_ = -1;
+        return;
+    }
+    if (menu_.pressed() == sheet_lit_row_ && same_rect(at, pull_lit_r_) && !over_press_ && !over_dirty_ &&
+        !menu_.glow_moving(now))
+        return;
+    sheet_lit_row_ = menu_.pressed();
+    pull_lit_r_ = at;
+    pull_lit_ver_++;
+    Canvas c = pull_lit_canvas(at);
+    fonts_.begin_frame(-1);
+    menu_.render_press(c, fonts_, now);
+    fonts_.begin_frame(kGlyphCap);
+}
+
+void App::sheet_press_op(Frame& f) const
+{
+    if (sheet_lit_row_ < 0 || pull_lit_r_.empty())
+        return;
+    if (Op* o = f.add(OpKind::Quad, kOverPress)) {
+        o->layer = kOvPress;
+        o->version = pull_lit_ver_;
+        o->src = pull_lit_r_;
+    }
+}
+
+void App::sheet_steer(Frame& f, uint16_t id, int top, Rect clip) const
+{
+    if (!backend_.piece_bound(kOvRows))
+        return;
+    Rect e = rows_ext();
+    int y0, y1;
+    sheet_span(y0, y1);
+    bool run = sheet_live_ && menu_.moves();
+    if (run && menu_.heading() > 0 && sheet_hi_ < e.y1) {
+        y0 = sheet_hi_;
+        y1 = std::min(e.y1, y0 + 2 * backend_.up_rows());
+    } else if (run && menu_.heading() < 0 && sheet_lo_ > e.y0) {
+        y1 = sheet_lo_;
+        y0 = std::max(e.y0, y1 - backend_.up_rows());
+    }
+    if (Op* o = f.add_rows(id, top)) {
+        o->layer = kOvRows;
+        o->version = rows_ver_;
+        o->src = Rect{0, y0, kPortraitW, y1};
+        o->clip = clip;
+        o->a = 0;
+    }
+}
+
+void App::sheet_rows_ops(Frame& f, int dy, int& n, int64_t now, bool rest)
+{
+    Rect pr = over_panel_, win = menu_.window();
+    Rect clip = Rect{win.x0, win.y0 + dy, win.x1, win.y1 + dy}.intersect(kScreen);
+    int view = menu_.view_px(), top = win.y0 - view + dy, left = kSheetRows, y0, y1, p0, p1;
+    uint32_t pv = sheet_up_.on ? sheet_up_.ver : over_ver_;
+    if (Op* o = f.add(OpKind::Fill, sheet_op(n++))) {
+        o->src = Rect{pr.x0, pr.y0 + dy, pr.x1, pr.y1 + dy};
+        o->rgb = tok::color_bgElevated;
+        o->rest = rest;
+    }
+    if (Op* o = f.add(OpKind::Quad, kOverPanel)) {
+        o->layer = kOvLayer;
+        o->version = pv;
+        o->src = Rect{pr.x0, pr.y0, pr.x1, win.y0};
+        o->xf = Xform::at(0, fx_int(dy));
+        o->rest = rest;
+    }
+    sheet_steer(f, sheet_op(n++), top, clip);
+    auto rows = [&](int a, int b, bool ring) {
+        Menu::InkSpan s[kSheetRows];
+        int m = a < b ? menu_.ink_spans(a, b, now, ring ? -1 : std::max(sheet_up_.focus, 0), s, left) : 0;
+        left -= m;
+        for (int i = 0; i < m; i++) {
+            Op* o = ring ? f.add_rows(sheet_op(n++), top) : f.add(OpKind::Quad, sheet_op(n++));
+            if (!o)
+                return;
+            o->src = s[i].r;
+            if (!ring) {
+                int at = win.y0 - sheet_up_.view;
+                o->src.y0 += at;
+                o->src.y1 += at;
+                o->xf = Xform::at(0, fx_int(sheet_up_.view - view + dy));
+            }
+            o->layer = ring ? kOvRows : kOvLayer;
+            o->version = ring ? rows_ver_ : pv;
+            o->clip = clip;
+            o->a = s[i].a;
+            o->rest = rest;
+        }
+    };
+    sheet_span(y0, y1);
+    sheet_held(p0, p1);
+    p0 = std::clamp(p0, y0, y1);
+    p1 = std::clamp(p1, p0, y1);
+    if (sheet_have(y0, y1))
+        p0 = p1 = y1;
+    rows(y0, p0, true);
+    rows(p0, p1, false);
+    rows(p1, y1, true);
+    Rect r = menu_.swatch_ring();
+    int b = px(tok::focus_border);
+    if (r.empty())
+        return;
+    const Rect sides[4] = {{r.x0, r.y0, r.x1, r.y0 + b},
+                           {r.x0, r.y1 - b, r.x1, r.y1},
+                           {r.x0, r.y0 + b, r.x0 + b, r.y1 - b},
+                           {r.x1 - b, r.y0 + b, r.x1, r.y1 - b}};
+    for (const Rect& s : sides)
+        if (Op* o = f.add(OpKind::Fill, sheet_op(n++))) {
+            o->src = Rect{s.x0, s.y0 + dy, s.x1, s.y1 + dy};
+            o->rgb = kWhite;
+            o->clip = clip;
+            o->rest = rest;
+        }
 }
 
 bool App::over_land_post(int64_t now, Presenter& p, Rect& d)
@@ -50345,6 +50901,11 @@ void App::draw_overlay(int64_t now, Presenter& p)
 #endif
     if (over_ == Over::Jump && jump_.advance(now))
         over_dirty_ = true;
+    if (over_ == Over::Sheet && menu_.moves()) {
+        if constexpr (Backend::moves_tiles())
+            sheet_bound();
+        over_slid_ = menu_.advance(now) || over_slid_;
+    }
     if (over_ == Over::PullDown) {
         if (!pull_.visible(now)) {
             drop_pulldown(now);
@@ -50492,14 +51053,15 @@ void App::draw_overlay(int64_t now, Presenter& p)
         return;
     }
     if ((over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard) && !over_dirty_ && !over_press_ &&
-        !toast && !menu_moving(now) && menu_.thumb_stale(now)) {
+        !toast && !over_slid_ && !over_show_ && !menu_moving(now) && menu_.thumb_stale(now)) {
         Rect d = menu_.thumb_rect();
         overlay_ops(over_fr_, now, kSettled, toast_.visible(now), done);
         d = d.unite(menu_.thumb_rect());
         over_show(p, now, d);
         return;
     }
-    if (over_dirty_ || over_show_ || over_press_ || toast || menu_moving(now) || kbd_owed(now)) {
+    bool owed = over_ == Over::Sheet && (over_slid_ || over_owed_ || (sheet_due_ && menu_.dragging()));
+    if (over_dirty_ || over_show_ || over_press_ || toast || menu_moving(now) || kbd_owed(now) || owed) {
         if (toasted) {
             if (dlg)
                 hold_drawn_ = up;
@@ -53183,6 +53745,7 @@ void App::panel_take(int64_t now)
     over_stamp_ = (uint64_t)over_ << 32 | menu_.serial();
     over_press_drawn_ = menu_.pressed();
     over_focus_drawn_ = menu_.focus();
+    sheet_drawn();
 }
 
 #ifndef FD_ALSA
@@ -54324,11 +54887,15 @@ void App::page_rest(int64_t now)
                    !saver_.shown() && (!moving || early);
     bool covered = page && screen && rest_owns(id) && !move_.live() && !saver_.shown() && !moving &&
                    (over_ != Over::None || kbd_.active());
-    if ((settled || covered) != rest_warm_on_ || covered != rest_warm_under_) {
+    bool ring = false;
+    if constexpr (Backend::moves_tiles())
+        ring = sheet_ring();
+    if ((settled || covered) != rest_warm_on_ || covered != rest_warm_under_ || ring != rest_warm_ring_) {
+        rest_warm_ring_ = ring;
         rest_warm_on_ = settled || covered;
         rest_warm_under_ = covered;
         backend_.warm_layers(WarmBy::RestPage, settled ? fd::Warm::Rest : fd::Warm::Under, &rest_src_, ids,
-                             rest_warm_on_ ? 2 : 0);
+                             !rest_warm_on_ ? 0 : ring ? 1 : 2);
     }
     early = early && settled;
     if (early || piv_early_on_)

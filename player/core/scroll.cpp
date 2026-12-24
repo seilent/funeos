@@ -297,7 +297,7 @@ void Scroll::stop()
 {
     if (back_)
         pos_ = end();
-    back_ = held_ = past_ = false;
+    back_ = held_ = past_ = short_ = false;
     fling_ = from_move_ = false;
     anim_ = false;
     v_ = 0;
@@ -344,7 +344,9 @@ void Scroll::begin(fx finger)
 void Scroll::drag(fx finger, int64_t v_finger)
 {
     pos64 room = ends() ? std_u(tok::motion_overscrollCap) : 0;
-    pos64 p = start_pos_ - ((pos64)finger - start_finger_);
+    pos64 want = start_pos_ - ((pos64)finger - start_finger_), p = std::clamp(want, lo_, hi_);
+    short_ = p != want;
+    start_pos_ += p - want;
     held_ = true;
     if (edge_ == ScrollEdge::Follow || !room) {
         pos_ = std::clamp<pos64>(p, -room, limit_ + room);
@@ -483,12 +485,14 @@ bool Scroll::step(int64_t now)
         return settle();
     int64_t span = std::clamp<int64_t>(now - last_, 0, from_move_ ? kWindow + kMaxStep : kMaxStep);
     last_ = std::max(last_, now);
-    from_move_ = false;
+    from_move_ = short_ = false;
     while (span > 0) {
         int64_t was = v_;
         pos64 d;
         span -= glide(t, v_, coast_ms_, ease_ms_, span, d);
-        pos64 p = pos_ + d;
+        pos64 want = pos_ + d, p = std::clamp(want, lo_, hi_);
+        short_ = short_ || p != want;
+        glide_to_ += p - want;
         if ((p < 0 || p > limit_) && ends()) {
             pos64 lead = std::min<pos64>(abs64(was) * kLead / 1000, std_u(tok::motion_overscrollCap));
             pos_ = p < 0 ? -lead : limit_ + lead;

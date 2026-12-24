@@ -723,6 +723,7 @@ public:
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
     bool rest_keep(uint16_t layer, uint32_t version) const { return gpu_ready() && layer_whole(layer, version); }
     uint32_t layer_held(uint16_t layer) const;
+    bool piece_bound(uint16_t layer) const;
     bool stand_stalled() const { return stand_on_ && stand_idle_ >= kStandTicks; }
     bool pair_held(int key, uint32_t version) const;
     bool pin_view(uint16_t layer, uint32_t version, const PaintedExt* at = nullptr);
@@ -949,6 +950,7 @@ public:
     static constexpr bool paints_covers() { return true; }
     static constexpr bool reads_bands() { return true; }
     static constexpr bool moves_tiles() { return true; }
+    static constexpr int up_rows() { return (int)(kGpuUpTick / ((kPortraitW + 2) * (int64_t)sizeof(uint32_t))); }
     void drop_secret(uint16_t layer, uint32_t version);
     uint64_t run_seq() const { return run_.seq; }
     bool motion_shown() const { return run_.seq != 0 && !run_.rest; }

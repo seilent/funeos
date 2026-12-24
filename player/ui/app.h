@@ -314,6 +314,7 @@ enum class LayerBlock : uint8_t {
     Lift,
     Word,
     ListStep,
+    SheetRows,
     Count
 };
 
@@ -323,7 +324,7 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {382, 42}, {180, 8},  {188, 3},  {347, 2},
                                                             {274, 11}, {285, 8},  {293, 4},  {349, 12},
                                                             {kReadPage0, kReadPages}, {364, 2}, {424, 6},
-                                                            {313, 20}, {333, 6}};
+                                                            {313, 20}, {333, 6},   {339, 1}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -363,6 +364,8 @@ constexpr uint16_t kRestPage = 109, kRestGround = 110, kPageList = 111;
 static_assert(layer_in(LayerBlock::Pivot, kRestPage) && layer_in(LayerBlock::Pivot, kRestGround) &&
                   layer_in(LayerBlock::Pivot, kPageList) && kRestPage > kPivStripF,
               "the rest frame layers sit in the Pivot block past the pivot switch layers");
+constexpr uint16_t kOvRows = 339;
+static_assert(layer_in(LayerBlock::SheetRows, kOvRows), "a scrolling sheet's rows are the SheetRows block");
 constexpr uint16_t kPressHalo = 274, kPressStep = 276, kPressRingHalo = 279, kPressRingDisc = 280, kPressOver = 281,
                    kPressCell = 283;
 constexpr int kPressStepIds = 3, kPressStepPart = kPressStep - kPressHalo, kPressParts = 11, kPressRings = 3;
@@ -1085,6 +1088,7 @@ public:
     Over overlay() const { return over_; }
     bool jump_listed() const { return jump_list_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
+    bool sheet_moves() const { return over_ == Over::Sheet && menu_.moves(); }
     bool overlay_closing() const { return overlay_moving() && over_closing_; }
     bool overlay_unprompted() const { return rise_tag_ && bar_kind(); }
     struct System {
@@ -1212,6 +1216,7 @@ public:
                               kOverLift = kOverLiftGround + 1, kOverLiftThumb = kOverLift + 1,
                               kOverPress = kOverLiftThumb + 1;
     static_assert(op_ids(OpFamily::Overlay).has(kOverPress), "the overlay ops fit the overlay op block");
+    static constexpr int kSheetRows = 22;
     static constexpr uint16_t kOverKeysBand = kOverFan;
     static_assert(kOverKeysBand + 13 <= kOverFan + Keyboard::kFanOps,
                   "a keyboard frame's fade bands take the fan's op ids and run only with no fan");
@@ -4076,7 +4081,7 @@ private:
     void accept_menu(int64_t now, bool knob);
     bool menu_moving(int64_t now) const
     {
-        return ((over_ == Over::Sheet || over_ == Over::Dialog) && menu_.animating(now)) ||
+        return ((over_ == Over::Sheet || over_ == Over::Dialog) && (menu_.animating(now) || menu_.gliding())) ||
                (over_ == Over::Jump && (jump_.animating(now) || jump_.moving()));
     }
     bool over_thumb_fading(int64_t now) const
@@ -4343,6 +4348,7 @@ private:
     bool kbd_hold();
     bool picker_hold();
     void picker_warm();
+    void sheet_warm();
     bool over_land_post(int64_t now, Presenter& p, Rect& d);
     bool hud_land(int64_t now);
     GpuLayer* gpu_twin_key(int key);
@@ -5303,6 +5309,45 @@ private:
     int over_press_drawn_ = -1, over_focus_drawn_ = -1;
     bool over_press_ = false, over_banded_ = false;
     void over_whole();
+    struct SheetAt {
+        uint32_t ver = 0, rows = 0;
+        uint64_t head = 0;
+        int view = 0, focus = -1;
+        bool on = false;
+    };
+    static constexpr int kSheetTries = 8;
+    SheetAt sheet_at_, sheet_up_;
+    std::vector<Menu::RowStamp> rows_sig_, rows_new_;
+    DamageLog rows_log_;
+    uint32_t rows_ver_ = 1, rows_gen_ = 0;
+    int sheet_lo_ = 0, sheet_hi_ = 0, sheet_lit_row_ = -1, sheet_tries_ = 0;
+    bool over_slid_ = false, sheet_owe_ = false, sheet_due_ = false, sheet_ring_on_ = false, sheet_ring_up_ = false,
+         sheet_shut_ = false, sheet_lag_ = false, sheet_live_ = false, sheet_grip_ = false;
+    bool rows_gone_ = false;
+    bool sheet_apart() const
+    {
+        return Backend::moves_tiles() && over_ == Over::Sheet && menu_.scrolls() && menu_.laid();
+    }
+    bool sheet_gpu() const { return backend_.gpu_on() && !backend_.cpu_run(); }
+    bool sheet_ring() const;
+    Rect rows_ext() const;
+    Painted rows_content(uint32_t v, Canvas& c, int ox, int oy, int a);
+    void rows_take();
+    void sheet_drawn();
+    void sheet_seen();
+    bool sheet_have(int y0, int y1) const;
+    void sheet_span(int& y0, int& y1) const;
+    void sheet_held(int& y0, int& y1) const;
+    bool sheet_cover() const;
+    bool sheet_fresh();
+    bool sheet_live();
+    void sheet_bound();
+    void sheet_lit(int64_t now);
+    void sheet_shift(int64_t now);
+    void sheet_steer(Frame& f, uint16_t id, int top, Rect clip) const;
+    void sheet_rows_ops(Frame& f, int dy, int& n, int64_t now, bool rest);
+    void sheet_press_op(Frame& f) const;
+    Canvas pull_lit_canvas(Rect at);
     const BdImage* t16_bd_img_ = nullptr;
     uint32_t t16_bd_img_gen_ = 0;
     bool t16_bd_ = false, t16_photo_ = false, np_restart_ = false, np_out_kept_ = false;
@@ -6456,7 +6501,7 @@ private:
         std::vector<std::pair<uint64_t, uint64_t>> cells, was;
     } rest_art_;
     bool rest_flat_ = false, rest_due_ = false, rest_wait_ = false, rest_warm_on_ = false, rest_switch_ = false;
-    bool rest_switch_on_ = false, rest_arrive_ = false, rest_warm_under_ = false;
+    bool rest_switch_on_ = false, rest_arrive_ = false, rest_warm_under_ = false, rest_warm_ring_ = false;
     uint32_t rest_prev_ = 0, rest_said_ver_ = 0;
     Painted rest_said_ = Painted::Done;
     struct RestLook {

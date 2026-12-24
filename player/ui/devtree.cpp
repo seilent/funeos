@@ -1228,7 +1228,7 @@ void DevTree::Surf::menu()
         if (lead ? !dialog : m.read_only())
             continue;
         Rect r = m.row_rect(i);
-        if (r.empty())
+        if (r.empty() || m.sliver(i))
             continue;
         Id id(sc);
         menu_id(a, sc, i, id);
@@ -2202,7 +2202,7 @@ bool DevTree::Surf::offscreen(App& a, const char* id, DevOff& off)
         if (strncmp(id, sc, k) || id[k] != '.')
             return false;
         for (int i = 0; i < n; i++) {
-            if (!m.row_rect(i).empty() && i >= m.pinned()) {
+            if (!m.row_rect(i).empty() && !m.sliver(i) && i >= m.pinned()) {
                 first = first < 0 ? i : first;
                 last = i;
             }
@@ -2461,7 +2461,7 @@ bool DevTree::still(App& app, const char* scope, int64_t now)
     if (is("jump"))
         return !a.over_moving_ && !a.jump_.moving() && !a.jump_.dragging();
     if (is("sheet") || !strncmp(scope, "dialog.", 7))
-        return !a.over_moving_ && !a.menu_.animating(now);
+        return !a.over_moving_ && !a.menu_.animating(now) && !a.sheet_moves();
     if (is("kbd"))
         return !a.over_moving_ && !a.kbd_owed(now) && !a.kbd_.fan_moving(now);
     if (is("pull"))
@@ -2503,7 +2503,7 @@ int64_t DevTree::scroll(App& app, const char* scope)
     if (!strcmp(scope, "sheet") || !strncmp(scope, "dialog.", 7)) {
         if (a.over_ != Over::Sheet && a.over_ != Over::Dialog)
             return INT64_MIN;
-        return a.menu_.has_notes() ? a.menu_.notes_first() : a.menu_.first();
+        return a.menu_.has_notes() ? a.menu_.notes_first() : a.menu_.scrolls() ? a.menu_.offset() : a.menu_.first();
     }
     if (strncmp(scope, "page.", 5) || a.phase_ != Phase::Page || strcmp(scope + 5, a.page_name()))
         return INT64_MIN;

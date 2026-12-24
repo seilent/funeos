@@ -48,7 +48,7 @@ constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest,
 enum class WarmBy : uint8_t {
     HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag,
     OvPage, StyleRest, StyleMove, Read, JumpAhead, Nav, Lift, HomeSubs, MovePrep, WordRest, MoveWords, AlbumArt, Pull,
-    PanPress, KbAhead, Picker
+    PanPress, KbAhead, Picker, OvRows
 };
 
 struct FrameHooks {
@@ -116,6 +116,7 @@ public:
     static constexpr bool paints_covers() { return false; }
     static constexpr bool reads_bands() { return false; }
     static constexpr bool moves_tiles() { return false; }
+    static constexpr int up_rows() { return 0; }
     static void drop_secret(uint16_t, uint32_t) {}
     static constexpr bool warm_miss(uint16_t) { return false; }
     static constexpr bool land_skip(Presenter&, Land&) { return false; }
@@ -134,6 +135,7 @@ public:
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
     static constexpr uint32_t layer_held(uint16_t) { return 0; }
     static constexpr bool stand_stalled() { return false; }
+    static constexpr bool piece_bound(uint16_t) { return false; }
     static constexpr bool master_whole(const FrameSources&, uint16_t, uint32_t) { return true; }
     static constexpr bool pin_view(uint16_t, uint32_t, const PaintedExt* = nullptr) { return false; }
     static constexpr void unpin_view() {}

@@ -16499,8 +16499,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         else
             engine.reset();
     }
-    if (engine)
+    if (engine) {
+        engine->set_area(board::kUserArea);
         engine->set_out_pace(board::kOutPace);
+    }
     if (engine && FD_DEV_FLAG(dev_dir, "nostart")) {
         engine->set_start_pace(false);
         log_info("funeos: decode start pacing off (dev/nostart)\n");

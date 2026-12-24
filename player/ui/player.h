@@ -155,7 +155,10 @@ public:
     void use_cards() { cards_ = true; }
     void attach_card(const std::string& dir, bool adopted);
     void set_card_ready(bool on);
-    bool card_ready() const { return !cards_ || card_ready_; }
+    bool card_in() const { return !cards_ || card_ready_; }
+    bool card_ready() const { return card_in() || area_alone(); }
+    bool area_alone() const;
+    bool area_playing() const { return !build_ && playing() && area_row(q_.current_row()); }
     bool restore_open() const { return restore_open_; }
     void restore_close() { restore_open_ = false; }
     void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100, int gain = fa::kFullScaleHigh);
@@ -662,7 +665,8 @@ private:
     std::string join_dir() const;
     bool load_saved(fa::PlayState& st);
     bool keep_area_queue() const;
-    void drop_card_rows();
+    bool resting() const;
+    void drop_card_rows(bool all);
     void load_area();
     void art_hold();
     void lost_pause(const char* why);
@@ -774,9 +778,9 @@ private:
     mutable uint32_t home_rev_ = ~0u, home_n_ = 0;
     mutable bool home_area_ = false, home_other_ = false;
     Home saved_home_ = Home::Card;
-    uint32_t area_rev_ = ~0u;
-    uint64_t area_pos_ = 0;
-    bool area_tried_ = true;
+    uint32_t area_rev_ = ~0u, rest_rev_ = 0;
+    uint64_t area_pos_ = 0, rest_pos_ = 0;
+    bool area_tried_ = true, rest_ = false;
     std::shared_ptr<Build> build_, job_;
     std::shared_ptr<Append> append_, append_job_;
     std::vector<Garbage> garbage_;

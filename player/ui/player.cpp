@@ -1117,7 +1117,7 @@ void Player::attach_card(const std::string& dir, bool adopted)
         return;
     }
     adopt_ = false;
-    bool keep = false;
+    bool keep = false, rest = false;
     if (dir != card_) {
         frozen_.save = 0;
         veto(building());
@@ -1126,7 +1126,10 @@ void Player::attach_card(const std::string& dir, bool adopted)
             first_ = false;
         if (paths_)
             own_paths();
-        keep = keep_area_queue();
+        keep = !resting() && keep_area_queue();
+        rest = !keep && dir.empty() && home() != Home::Card;
+        keep = keep || rest;
+        rest_ = false;
         bool fresh = !q_.empty() && area_row(q_.current_row()) && !keep;
         if (!q_.empty() && !fresh && (!card_.empty() || home() == Home::Area)) {
             save_queue();
@@ -1135,7 +1138,7 @@ void Player::attach_card(const std::string& dir, bool adopted)
         drop_paths();
         stashed_ = false;
         if (keep) {
-            drop_card_rows();
+            drop_card_rows(dir.empty());
         } else if (!q_.empty()) {
             bool from_book = book_queue();
             retire(kHeadMin);
@@ -1166,6 +1169,11 @@ void Player::attach_card(const std::string& dir, bool adopted)
     }
     if (keep) {
         restore_open_ = false;
+        if (rest) {
+            rest_ = true;
+            rest_rev_ = q_.rev();
+            rest_pos_ = session_.position();
+        }
         save_queue();
         save_state();
         return;
@@ -1531,6 +1539,10 @@ int Player::add(const std::vector<uint32_t>& tracks, bool next, const std::strin
 {
     if (!snap_ || tracks.empty() || !card_ready())
         return 0;
+    if (!card_in() && tracks.front() >= snap_->tracks()) {
+        post_refused_ = true;
+        return 0;
+    }
     Held a{Held::Add};
     a.on = next;
     a.origin = origin;
@@ -1588,6 +1600,11 @@ void Player::insert(const Held& a)
 bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, PlayIntent intent, const std::string& origin)
 {
     if (!snap_ || tracks.empty() || start >= tracks.size() || !card_ready()) {
+        start_up_us_ = -1;
+        return false;
+    }
+    if (!card_in() && tracks[start] >= snap_->tracks()) {
+        post_refused_ = true;
         start_up_us_ = -1;
         return false;
     }
@@ -2382,7 +2399,7 @@ void Player::toggle()
             resume();
         return;
     }
-    if (q_.empty() || (!playing() && !card_ready()))
+    if (q_.empty() || (!playing() && !card_ready() && !area_row(q_.current_row())))
         return;
     if (eng_ && !playing() && headset_ && sending_ && now_ - jack_at_ < kJackWaitMs && is_phone(q_.current_row())) {
         jack_play_ = !jack_play_;
@@ -4128,6 +4145,17 @@ bool Player::area_row(uint32_t row) const
     return *board::kUserArea && row < q_.count() && !owed(row) && in_dir(board::kUserArea, q_.path(row));
 }
 
+bool Player::resting() const
+{
+    return rest_ && q_.rev() == rest_rev_ && session_.status() != fa::Session::Status::Playing &&
+           session_.position() == rest_pos_;
+}
+
+bool Player::area_alone() const
+{
+    return *board::kUserArea && card_.empty() && snap_ && snap_->tracks() && area_rel(snap_->prefix());
+}
+
 Player::Home Player::home() const
 {
     if (!*board::kUserArea || !cards_)
@@ -4194,12 +4222,12 @@ bool Player::keep_area_queue() const
            session_.position() != area_pos_;
 }
 
-void Player::drop_card_rows()
+void Player::drop_card_rows(bool all)
 {
     bool gone = false;
     for (uint32_t s = q_.count(); s-- > 0;) {
         uint32_t row = q_.row_at(s);
-        if (owed(row) || area_row(row) || !in_dir(root_, q_.path(row)) || !q_.remove_slot(s))
+        if (owed(row) || area_row(row) || !(all || in_dir(root_, q_.path(row))) || !q_.remove_slot(s))
             continue;
         if (row < rows_.size())
             rows_.erase(rows_.begin() + row);
@@ -4222,7 +4250,9 @@ void Player::load_area()
     std::string ad = area_dir();
     if (ad.empty() || !q_.empty() || !fa::load_state(ad, st, kSpotFile))
         return;
+    bool first = first_;
     restore_spot(std::move(st));
+    first_ = first;
 }
 
 uint64_t Player::save_queue(std::vector<uint8_t>* built)
@@ -4241,6 +4271,11 @@ uint64_t Player::save_queue(std::vector<uint8_t>* built)
         }
         queue_gone_ = false;
         return 0;
+    }
+    if (rest_) {
+        rest_ = queue_saved_ = resting();
+        saved_rev_ = q_.rev();
+        saved_home_ = h;
     }
     if (queue_saved_ && q_.rev() == saved_rev_ && h == saved_home_)
         return 0;
@@ -4321,6 +4356,8 @@ void Player::save_state()
     vol_changed_ = -1;
     if (!persist_ || !eng_ || paths_)
         return;
+    if (rest_ && !resting())
+        save_queue();
     fa::PlayState st;
     bool kept = frozen_.save && q_.rev() == kept_rev_;
     if (kept) {
@@ -4351,7 +4388,8 @@ void Player::save_state()
     st.save = kept ? frozen_.save : ++save_;
     Home h = home();
     if (h == Home::Area && !stashed_) {
-        persist_->write(area_dir() + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode);
+        if (!rest_)
+            persist_->write(area_dir() + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode);
     } else if (h == Home::Mixed && !stashed_) {
         persist_->write(join_dir() + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode);
         fa::PlayState cs = st;

@@ -490,6 +490,7 @@ public:
     bool lpa_idle(bool& idle, bool& deep) const;
     static void set_boot_clock(int64_t (*fn)(clockid_t)) { clock_fn_ = fn; }
     static int64_t clock_ns(clockid_t id);
+    void set_area(const std::string& root) { area_ = root.empty() ? root : root + "/"; }
     void hold();
     void reopen();
     uint32_t live(int fd, const PcmFormat& f, const LiveParams& p, bool mix = false);
@@ -912,6 +913,7 @@ private:
     std::atomic<uint32_t> out_ack_{0};
     uint32_t out_req_ = 0;
     uint8_t hold_bits_ = 0;
+    std::string area_;
     std::atomic<bool> held_{false};
     std::atomic<uint32_t> held_ack_{0};
     uint32_t hold_req_ = 0;

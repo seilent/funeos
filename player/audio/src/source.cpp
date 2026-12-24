@@ -221,6 +221,13 @@ Source* ReadAhead::current()
     return &stream_;
 }
 
+void ReadAhead::close_next()
+{
+    close_slot(slot_[1]);
+    if constexpr (fd::board::kMem.prefetch > 0)
+        prefetch::closed(this, 1);
+}
+
 void ReadAhead::close_all()
 {
     close_slot(slot_[0]);

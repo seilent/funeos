@@ -1798,11 +1798,14 @@ void Engine::decode_loop()
         bool mix = mix_scope() && !dop;
         return DecFlags{dop, mix, dsd_mode_of(dop, mix)};
     };
-    bool held = false;
+    bool held = false, shut = false, waits = false;
+    uint32_t wait_gen = 0;
     uint32_t held_track = 0;
     uint64_t held_frame = 0;
     uint32_t held_rate = 0;
     bool held_moved = false;
+    auto in_area = [&](const std::string& p) { return !area_.empty() && p.compare(0, area_.size(), area_) == 0; };
+    auto shut_out = [&](const std::string& p) { return shut && !in_area(p); };
     uint32_t live_tok = 0;
     bool live_last = false, live_mix = false;
     uint32_t live_gen = 0, live_rate = 0;
@@ -2233,7 +2236,7 @@ void Engine::decode_loop()
             dec.reset();
             free_sources();
             pending.on = false;
-            reopen_cur = false;
+            reopen_cur = waits = false;
             flush_all(false, std::exchange(quieted, false));
             pace.arm(false);
             if (held)
@@ -2410,7 +2413,7 @@ void Engine::decode_loop()
             return;
         }
         const QueueEntry& e = queue[i + 1];
-        if ((stream_held(e.path) && !primed_for(i + 1)) || stream_gone(e.path)) {
+        if ((stream_held(e.path) && !primed_for(i + 1)) || stream_gone(e.path) || shut_out(e.path)) {
             prime_drop();
             return;
         }
@@ -2449,6 +2452,22 @@ void Engine::decode_loop()
         parked = true;
         event(EngineEvent::Parked, key_of(i));
     };
+    auto shut_at = [&](uint32_t i, uint64_t at, uint32_t rate, bool announce) {
+        unstall();
+        dec.reset();
+        free_sources();
+        cur = i;
+        gap_due = true;
+        waits = true;
+        held_track = i;
+        held_frame = at;
+        held_rate = rate;
+        held_moved = announce;
+    };
+    auto end_back = [&]() {
+        if (!waits && !dec && end_gen && !end_pending)
+            last_end_ = end_gen;
+    };
     auto drop_tail = [&]() {
         if (!tail)
             return;
@@ -2471,7 +2490,7 @@ void Engine::decode_loop()
         ReadAhead* o = nullptr;
         std::unique_ptr<Decoder> d;
         SeekData* fade_sd = nullptr;
-        if (stream_held(e.path) || stream_gone(e.path))
+        if (stream_held(e.path) || stream_gone(e.path) || shut_out(e.path))
             return false;
         if (stream_claimed(e.path)) {
             PcmFormat pf;
@@ -2637,6 +2656,12 @@ void Engine::decode_loop()
         pending.on = false;
         reopen_cur = false;
         parked = false;
+        if (std::exchange(waits, false)) {
+            gap_due = false;
+            if (wait_gen >= floor_gen)
+                drop(wait_gen, wait_gen + 1, false);
+        }
+        wait_gen = 0;
         if (x_used && !xfade_ms_.load()) {
             if (keep_src && keep_src == xra_.current_stream()) {
                 keep_dec.reset();
@@ -2670,6 +2695,10 @@ void Engine::decode_loop()
                 i++;
                 announce = true;
                 continue;
+            }
+            if (shut_out(p)) {
+                shut_at(i, at, at_rate, announce);
+                return;
             }
             bool stream = stream_claimed(p);
             std::unique_ptr<Decoder> handed;
@@ -2775,6 +2804,12 @@ void Engine::decode_loop()
         cur = i;
         end_pending = true;
     };
+    auto area_back = [&]() {
+        if (!held || !shut || (live_tok && !live_mix) || held_track >= queue.size() || !in_area(queue[held_track].path))
+            return;
+        held = false;
+        open_track(held_track, held_frame, held_rate, held_moved);
+    };
 
     while (!quit_) {
         if (live_tok && live_gone_.load(std::memory_order_acquire) == live_tok) {
@@ -2824,9 +2859,42 @@ void Engine::decode_loop()
             }
             bool skipped = false;
             if (c.type == DecodeCmd::Hold) {
-                if (!held) {
-                    PlayPos p = play_pos();
-                    Hist* h = p.gen >= floor_gen ? find_hist(p.gen) : nullptr;
+                PlayPos p = play_pos();
+                Hist* h = p.gen >= floor_gen ? find_hist(p.gen) : nullptr;
+                bool lane = !held && !pending.on && !parked && (!live_tok || live_mix);
+                bool plays = lane && h && h->track < queue.size() && in_area(queue[h->track].path);
+                shut = !area_.empty();
+                bool over = shut && lane && !dec && cur >= queue.size() && (plays || (!h && (end_gen || end_pending)));
+                if (lane && dec && cur < queue.size() && in_area(queue[cur].path)) {
+                    if (tail && !in_area(tail_ra->current_path()))
+                        drop_tail();
+                    keep_dec.reset();
+                    keep_src = nullptr;
+                    if (tail)
+                        tail_ra->close_next();
+                    else
+                        (ra == &ra_ ? xra_ : ra_).close_all();
+                    ra->close_next();
+                    preload_next();
+                } else if (waits || over) {
+                    end_back();
+                } else if (plays && dec) {
+                    uint32_t last = 0, i = cur, from = cur;
+                    for (const Hist& x : hist)
+                        if (x.gen >= floor_gen && !x.dead && x.key != key_of(i) && x.gen > last) {
+                            last = x.gen;
+                            from = x.track;
+                        }
+                    drop_tail();
+                    drop(last + 1, next_gen, false, DropKeep);
+                    for (Hist& x : hist)
+                        x.dead |= x.gen > last;
+                    if (tail_gen && last == tail_gen) {
+                        open_track(from, tail_frame, 0, false);
+                    } else {
+                        shut_at(i, 0, 0, true);
+                    }
+                } else if (!held) {
                     Hist* g = find_hist(gen);
                     held_track = h ? h->track : !live_last && (dec || pending.on || parked) ? cur : UINT32_MAX;
                     held_frame = h ? p.frame : dec && g ? g->at : 0;
@@ -2852,12 +2920,23 @@ void Engine::decode_loop()
                 }
                 held_ = true;
                 held_ack_ = c.index;
+                area_back();
             } else if (c.type == DecodeCmd::Reopen) {
+                bool was = std::exchange(shut, false);
                 if (held) {
                     held = false;
                     held_ = false;
                     if ((!live_tok || live_mix) && held_track < queue.size())
                         open_track(held_track, held_frame, held_rate, held_moved);
+                } else if (was) {
+                    held_ = false;
+                    skipped = !waits;
+                    if (waits)
+                        open_track(held_track, held_frame, held_rate, held_moved);
+                    else if (dec)
+                        preload_next();
+                    else
+                        end_back();
                 }
             } else if (held) {
                 if (c.type == DecodeCmd::Play || c.type == DecodeCmd::Edit) {
@@ -2879,6 +2958,7 @@ void Engine::decode_loop()
                             break;
                         }
                 }
+                area_back();
             } else if (c.type == DecodeCmd::Play) {
                 stream_fails = 0;
                 take(c);
@@ -2955,7 +3035,8 @@ void Engine::decode_loop()
                     if (kh)
                         kh->track = c.index;
                     if (tail_gen && last == tail_gen) {
-                        tail_gen = 0;
+                        if (area_.empty())
+                            tail_gen = 0;
                         open_track(at, tail_frame, 0, false);
                     } else {
                         if (last != gen)
@@ -2973,7 +3054,7 @@ void Engine::decode_loop()
                 if (dec) {
                     if (next_path.empty() && !prime_job)
                         preload_next();
-                } else if (!pending.on && !parked) {
+                } else if (!pending.on && !parked && !waits) {
                     if (end_gen)
                         drop(end_gen, end_gen + 1, false);
                     end_gen = 0;
@@ -3088,6 +3169,7 @@ void Engine::decode_loop()
                 continue;
             }
             gap_due = false;
+            wait_gen = waits ? next_gen - 1 : 0;
         }
         ahead_.store(cur + 1 < queue.size() ? uint32_t(queue.size() - cur - 1) : 0);
         cmd_done_.store(done, std::memory_order_release);
@@ -3135,7 +3217,7 @@ void Engine::decode_loop()
             if (ra->pump()) {
                 dec_w_.worked();
             } else {
-                if (held || (!pending.on && !parked && !reopen_cur && !prime_job && cur >= queue.size()))
+                if (held || waits || (!pending.on && !parked && !reopen_cur && !prime_job && cur >= queue.size()))
                     ui_floor_.store(0, std::memory_order_release);
                 idle_wait();
             }

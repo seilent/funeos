@@ -111,6 +111,7 @@ public:
     void adopt_current(const std::string& path, std::shared_ptr<StreamSource> s);
     bool has_next() const { return slot_[1].kind != Slot::Kind::None; }
     bool rotate();
+    void close_next();
     void close_all();
     void trim();
     bool pump();

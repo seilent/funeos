@@ -39,7 +39,7 @@ void Readers::hold(HoldKind k)
         web->card_hold();
     if (wifi)
         wifi->card(false);
-    if (player && !holding)
+    if (player && !holding && !player->area_playing())
         player->pause();
     holding = true;
     late_ = 0;

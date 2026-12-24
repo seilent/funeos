@@ -6709,15 +6709,15 @@ private:
         int step = -1, fade = -1;
         fx mix = 0;
         bool list = false, still = false, rows = false;
-        uint32_t drawn = 0, seq = 0;
+        uint32_t seq = 0;
         uint64_t base = 0;
         int64_t at = -1;
     };
     struct PressRow {
         Rect box, test, title, strip[3];
-        fx live = 0, at = 0, hi = 0, lo = 0, tl = 0, slive[3] = {}, sat[3] = {};
+        fx live = 0, at = 0, hi = 0, lo = 0, tl = 0, fill = 0, slive[3] = {}, sat[3] = {};
         int strips = 0, ta = 0;
-        uint64_t what = 0;
+        uint64_t what = 0, ink = 0;
         bool up = false, hide = false, lit = false, tq = false, titled = false;
     };
     std::vector<Rect> press_holes_;
@@ -6870,7 +6870,7 @@ private:
         uint64_t seq = 0;
     } row_hop_;
     struct StepRun {
-        bool first = false, still = false, fresh = false;
+        bool first = false, still = false, fast = false;
     };
     struct RowLate {
         int row = -1, id = 0, n = 0;
@@ -6883,14 +6883,15 @@ private:
     bool row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestLook& look, bool build, bool* used,
                    const StepRun& run);
     void row_late(int row, int id);
+    bool row_hops(int live, bool fresh);
+    int step_held(uint64_t key, const bool* used) const;
     bool list_steps_end(PageId id, int64_t now, const ListGeom& g, const bool* used, bool halo = false);
     int live_view(PageId id);
     bool lift_scan(PageId id, int64_t now, const ListGeom& g, bool frame);
     void list_step_ops(Frame& f, const ListGeom& g, uint16_t first, int cap, bool flat, uint16_t over = kPageList);
-    int list_pure(PageId id, ListView& v, int row, Rect box, const RestLook& look, bool test);
-    int list_layer(int row, Rect rows, Rect box, int view, const RestLook& look, int step, fx mix, uint64_t key,
-                   uint64_t base, bool* used, int fade, bool lift = false);
-    int list_newest(int row, uint64_t base, bool lift = false) const;
+    int list_layer(int row, Rect rows, int view, const RestLook& look, uint64_t key, uint64_t base, bool* used,
+                   int fade, bool lift = false);
+    int list_newest(int row, uint64_t base) const;
     bool list_frame(int64_t now, Presenter& p, Rect& d);
     void list_settle(bool same, int64_t now);
     bool list_look_bump();
@@ -6926,7 +6927,7 @@ private:
     bool list_check_ = false;
     bool list_own_ = false;
     bool list_run_ = false, list_ran_ = false, list_wait_ = false, list_cpu_ = false, list_drag_on_ = false,
-         list_owe_ = false;
+         list_owe_ = false, list_rings_ = false;
     bool list_due_ = false, list_look_due_ = false, list_look_owe_ = false, list_still_ = false, rest_cuts_ = false;
     Rect rest_clip_, list_rows_;
     struct RestRowsAt {

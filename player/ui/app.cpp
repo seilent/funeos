@@ -56236,7 +56236,7 @@ bool App::rows_own(EqPane& q, const ListGeom& g, int64_t now)
             continue;
         uint64_t key = stamp_mix({base, (uint64_t)i, (uint64_t)(int64_t)(band.y1 - band.y0),
                                   (uint64_t)(int64_t)(band.y0 - g.view), q.lift_stamp(i), (uint64_t)bright});
-        int k = list_layer(i, band, {}, g.view, RestLook{bright ? i : -1, -1, 0}, -1, 0, key, base, used, -1);
+        int k = list_layer(i, band, g.view, RestLook{bright ? i : -1, -1, 0}, key, base, used, -1);
         if (k < 0)
             return false;
         r.own[r.owns] = {i, k};
@@ -58021,12 +58021,13 @@ bool App::press_step_row(PageId id, ListView& v, int r, int64_t now, const RestL
     if (alpha256(pr.live) == alpha256(pr.at) || pr.hi == pr.lo)
         return false;
     pr.up = pr.live > pr.at;
-    Rect box;
+    Rect box, text;
     if (query) {
         GlowText t;
         Rect clip;
         search_glow_text(fonts_, row.primary, v.row_px(r), v.box_l, v.box_r, t, clip);
         Rect ink = press_ink_box(t);
+        text = ink.intersect(clip);
         box = Rect{0, ink.y0, kPortraitW, ink.y1};
     } else {
         thread_local std::vector<GlowText> t;
@@ -58042,11 +58043,22 @@ bool App::press_step_row(PageId id, ListView& v, int r, int64_t now, const RestL
         return false;
     uint64_t art = hub ? hub->row_thumb_stamp(r) : d ? d->row_art(r) : 0;
     pr.hide = !query;
-    pr.test = pr.strip[0] = box;
+    pr.test = box;
+    if (query) {
+        box = text.intersect(band);
+        pr.fill = tok::searchBoxFillAlpha;
+    } else if (hub && !drawn) {
+        Rect thumbs = hub->thumbs_rect(r, false);
+        if (!thumbs.intersect(box).empty())
+            box.y1 = thumbs.y0;
+    }
+    pr.strip[0] = box;
     pr.strips = 1;
     pr.slive[0] = pr.live;
     pr.sat[0] = pr.up ? pr.hi : pr.at;
     pr.what = stamp_mix({hash64(row.primary), hash64(row.secondary), art, (uint64_t)(row.ring && r == named.row)});
+    pr.ink = stamp_mix({hash64(row.primary), hash64(row.secondary), (uint64_t)row.accent, (uint64_t)(int64_t)box.x0,
+                        (uint64_t)(int64_t)box.x1});
     return true;
 }
 
@@ -58080,12 +58092,13 @@ bool App::press_tile_row(DetailPage& d, ListView& v, int r, int64_t now, const R
         return false;
     pr.up = pr.live > pr.at;
     Rect box;
-    uint64_t what = d.row_art(r);
+    uint64_t what = d.row_art(r), ink = 0;
     tile_glow_text(tt, press_glow_);
     for (size_t i = 0; i < tt.n; i++) {
-        Rect ink = press_ink_box(press_glow_[i]);
-        box = box.empty() ? ink : box.unite(ink);
+        Rect at = press_ink_box(press_glow_[i]);
+        box = box.empty() ? at : box.unite(at);
         what = stamp_mix({what, hash64(tt.lines[i])});
+        ink = stamp_mix({ink, hash64(tt.lines[i])});
     }
     box = box.intersect(tt.clip).intersect(band);
     pr.box = Rect{0, box.y0, kPortraitW, box.y1}.intersect(band);
@@ -58097,6 +58110,7 @@ bool App::press_tile_row(DetailPage& d, ListView& v, int r, int64_t now, const R
     pr.slive[0] = pr.live;
     pr.sat[0] = pr.up ? pr.hi : pr.at;
     pr.what = stamp_mix({what, (uint64_t)r});
+    pr.ink = stamp_mix({ink, (uint64_t)(int64_t)box.x0, (uint64_t)(int64_t)box.x1});
     return true;
 }
 
@@ -58353,16 +58367,14 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
     DetailPage* det = hub ? nullptr : rest_detail(id);
     bool tiles = rows_on && det && det->tile_rows();
     auto weight = [](fx live, fx at) { return 256 - (int)(((int64_t)live * 256 + at / 2) / at); };
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n && !list; i++) {
         int r = rows[i];
         PressRow pr;
-        if (r >= count || (list && !tiles) || !press_step_row(id, *v, r, now, named, body, pr))
+        if (r >= count || !press_step_row(id, *v, r, now, named, body, pr))
             continue;
         bool strip = !pr.up && pr.hide &&
                      press_hide(id, r, pr.test, stamp_mix({(uint64_t)v->gen(), pr.what}), named);
         bool on_rows = tiles && !strip && !pr.lit;
-        if (list && !on_rows)
-            continue;
         int k = take(kPressStepPart, kPressStepPart + kPressStepIds, r);
         if (k < 0)
             return end(false);
@@ -58835,9 +58847,6 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
     if (q.list) {
         if (a < 256 || (l && (!l->model() || q.row >= l->model()->count())))
             return Painted::Gone;
-        press_part_[k].drawn = q.ver;
-        if (l && !q.clip.empty())
-            list_pure(pg, *l, q.row, q.clip, q.look, true);
         Canvas o = ox ? origin_canvas(c, ox, 0) : c;
         if (pg == PageId::Album)
             return album_step(o, oy, q.step, q.mix);
@@ -59201,55 +59210,10 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
     return owed ? Painted::Owed : Painted::Done;
 }
 
-int App::list_pure(PageId id, ListView& v, int row, Rect box, const RestLook& look, bool test)
+int App::list_newest(int row, uint64_t base) const
 {
-    ListGeom g;
-    if (box.empty() || row < 0 || !v.model() || row >= v.model()->count() || !list_geom(id, g))
-        return 0;
-    int top = v.row_px(row) - g.view;
-    uint64_t key = stamp_mix({(uint64_t)row, (uint64_t)box.x0, (uint64_t)box.x1, (uint64_t)(int64_t)(box.y0 - top),
-                              (uint64_t)(int64_t)(box.y1 - top), (uint64_t)v.gen(), hash64(v.slot(row).primary),
-                              (uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
-                              (uint64_t)accent_off(), (uint64_t)rest_gen_, (uint64_t)(row == look.rest), list_ver_});
-    uint32_t owe = fonts_.owed_epoch();
-    for (const HideTest& h : hide_tests_)
-        if (h.key == key && (!h.owed || h.owe == owe))
-            return h.strip;
-    if (!test)
-        return -1;
-    int w = kPortraitW, h = box.y1 - box.y0;
-    hide_px_.assign((size_t)w * h, Pix{});
-    hide_m_.assign((size_t)w * h, 0);
-    Surface s;
-    s.px = hide_px_.data();
-    s.w = w;
-    s.h = h;
-    s.stride = w;
-    Canvas c(s, hide_m_.data());
-    c.ground(Rect{0, 0, w, h}, tok::key_layer);
-    c.set_keyed(true);
-    Painted r = Painted::Gone;
-    {
-        prof::Scope pp(prof::Paint);
-        bool was = tiles_.muted();
-        tiles_.mute(true);
-        r = list_render(c, -box.y0, look, -1, 0, row);
-        tiles_.mute(was);
-    }
-    bool pure = r == Painted::Done;
-    Pix k = LiveF::pack(tok::key_layer);
-    for (int y = 0; y < h && pure; y++)
-        for (int x = box.x0; x < box.x1 && pure; x++)
-            pure = s.at(x, y) == k;
-    hide_tests_[hide_next_] = {key, pure, r != Painted::Done, owe};
-    hide_next_ = (hide_next_ + 1) % (int)(sizeof hide_tests_ / sizeof hide_tests_[0]);
-    return pure;
-}
-
-int App::list_newest(int row, uint64_t base, bool lift) const
-{
-    int best = -1, lo = lift ? kPressParts : kStepPart, hi = lift ? kPressAll : kPartsAll;
-    for (int i = lo; i < hi; i++) {
+    int best = -1;
+    for (int i = kPressParts; i < kPressAll; i++) {
         const PressPart& p = press_part_[i];
         if (p.list && p.fade == row && p.base == base && backend_.layer_whole(press_id(i), p.ver) &&
             (best < 0 || p.seq > press_part_[best].seq))
@@ -59258,28 +59222,28 @@ int App::list_newest(int row, uint64_t base, bool lift) const
     return best;
 }
 
-int App::list_layer(int row, Rect rows, Rect box, int view, const RestLook& look, int step, fx mix, uint64_t key,
-                    uint64_t base, bool* used, int fade, bool lift)
+int App::list_layer(int row, Rect rows, int view, const RestLook& look, uint64_t key, uint64_t base, bool* used,
+                    int fade, bool lift)
 {
     int k = -1, lo = lift ? kPressParts : kStepPart, hi = lift ? kPressAll : kPartsAll;
     for (int i = lo; i < hi && k < 0; i++)
         if (!used[i] && press_part_[i].list && press_part_[i].key == key)
             k = i;
-    int mine = fade >= 0 ? list_newest(fade, base, lift) : -1;
+    int mine = fade >= 0 ? list_newest(fade, base) : -1;
     bool behind = true;
     for (int i = lo; i < hi && fade >= 0; i++) {
         const PressPart& p = press_part_[i];
         if (p.list && !p.still && p.fade >= 0 && p.fade != fade && p.base == base &&
-            list_newest(p.fade, base, lift) == i && mine >= 0 && p.seq < press_part_[mine].seq)
+            list_newest(p.fade, base) == i && mine >= 0 && p.seq < press_part_[mine].seq)
             behind = false;
     }
-    for (int i = lo; i < hi && k < 0; i++)
+    for (int i = lo; i < hi && k < 0 && fade >= 0; i++)
         if (!used[i] && (!press_part_[i].list || press_part_[i].fade < 0 || press_part_[i].base != base))
             k = i;
     if (k < 0 && (fade < 0 || behind))
         for (int i = lo; i < hi; i++) {
             const PressPart& p = press_part_[i];
-            bool kept = fade >= 0 && p.fade >= 0 && p.base == base && list_newest(p.fade, base, lift) == i;
+            bool kept = fade >= 0 && p.fade >= 0 && p.base == base && list_newest(p.fade, base) == i;
             if (!used[i] && !kept && (k < 0 || p.seq < press_part_[k].seq))
                 k = i;
         }
@@ -59296,14 +59260,14 @@ int App::list_layer(int row, Rect rows, Rect box, int view, const RestLook& look
     q.row = row;
     q.list = q.layer = true;
     q.look = look;
-    q.step = step;
-    q.mix = mix;
-    q.up = mix > 0;
+    q.step = -1;
+    q.mix = 0;
+    q.up = false;
     q.fade = fade;
     q.at = -1;
     q.a = 256;
     q.r = Rect{rows.x0, rows.y0 - view, rows.x1, rows.y1 - view};
-    q.clip = box;
+    q.clip = {};
     return k;
 }
 
@@ -59328,6 +59292,24 @@ void App::row_late(int row, int id)
         log_info("funeos: list row %d stood %d frames without its layer %d\n", row_late_.row, row_late_.n,
                  row_late_.id);
     row_late_ = id ? RowLate{row, id, 1} : RowLate{};
+}
+
+bool App::row_hops(int live, bool fresh)
+{
+    if (fresh)
+        row_hop_ = {live, 0};
+    bool hop = live != row_hop_.row, fast = backend_.gpu_on() && hop && row_hop_.seq + 1 == frame_seq_;
+    if (hop)
+        row_hop_ = {live, frame_seq_};
+    return fast;
+}
+
+int App::step_held(uint64_t key, const bool* used) const
+{
+    for (int k = kStepPart; k < kPartsAll; k++)
+        if (!used[k] && press_part_[k].list && press_part_[k].key == key)
+            return k;
+    return -1;
 }
 
 template <class V>
@@ -59359,6 +59341,7 @@ bool App::row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestL
         if (a > 0 && !clip.empty())
             list_steps_.push_back({kind, k, a, clip});
     };
+    auto box_fill = [](const PressRow& pr, int w) { return (w * alpha256(pr.fill) + 128) / 256; };
     parts_pass_++;
     for (int i = 0; i < n; i++) {
         int r = rows[i];
@@ -59375,19 +59358,22 @@ bool App::row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestL
             continue;
         bool served;
         if constexpr (kPlain)
-            served = v.presses_on_items(now, true);
+            served = id != PageId::Album || v.presses_on_items(now, true);
         else
             served = v.press_served(now);
         if (!served)
             return false;
         if (!pr.up && !pr.tq) {
-            for (int j = 0; j < pr.strips && build; j++)
-                step(0, -1, 256 - part(pr.slive[j], pr.sat[j]), pr.strip[j].intersect(band));
+            for (int j = 0; j < pr.strips && build; j++) {
+                int w = 256 - part(pr.slive[j], pr.sat[j]);
+                step(0, -1, w, pr.strip[j].intersect(band));
+                step(1, -1, box_fill(pr, w), pr.strip[j].intersect(band));
+            }
             continue;
         }
         if (m == kListSteps)
             return false;
-        uint64_t stamp = pr.what;
+        uint64_t stamp = pr.ink;
         if constexpr (!kPlain)
             stamp = v.row_stamp(r);
         Bright& u = up[m++];
@@ -59403,22 +59389,14 @@ bool App::row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestL
     if (!build)
         return true;
     for (int i = 0; i < m; i++)
-        for (int k = kStepPart; k < kPartsAll && up[i].k < 0; k++)
-            if (!used[k] && press_part_[k].list && press_part_[k].key == up[i].key) {
-                up[i].k = k;
-                used[k] = true;
-            }
-    if (run.fresh)
-        row_hop_ = {live, 0};
-    bool hop = live != row_hop_.row, fast = backend_.gpu_on() && hop && row_hop_.seq + 1 == frame_seq_;
-    if (hop)
-        row_hop_ = {live, frame_seq_};
+        if ((up[i].k = step_held(up[i].key, used)) >= 0)
+            used[up[i].k] = true;
     for (int i = 0; i < m; i++) {
         const Bright& u = up[i];
         const PressRow& pr = u.pr;
         bool need = u.row == lit || (kPlain ? run.first || run.still : u.row == live && (run.first || run.still));
         int k = u.k;
-        if (k < 0 && !need && u.row == live && fast) {
+        if (k < 0 && !need && u.row == live && run.fast) {
             row_late(u.row, -1);
             continue;
         }
@@ -59457,8 +59435,11 @@ bool App::row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestL
         if (!kPlain)
             step(0, -1, 256, u.band);
         step(2, k, part(pr.tl, tok::alpha_full), pr.title.intersect(u.band));
-        for (int j = pr.titled ? 1 : 0; j < pr.strips; j++)
-            step(2, k, part(pr.slive[j], pr.sat[j]), pr.strip[j].intersect(u.band));
+        for (int j = pr.titled ? 1 : 0; j < pr.strips; j++) {
+            int a = part(pr.slive[j], pr.sat[j]);
+            step(2, k, a, pr.strip[j].intersect(u.band));
+            step(1, -1, box_fill(pr, 256 - a), pr.strip[j].intersect(u.band));
+        }
     }
     return true;
 }
@@ -59467,20 +59448,21 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
 {
     if (build)
         list_steps_.clear();
-    bool set = id == PageId::Settings;
+    bool set = id == PageId::Settings, gpu = backend_.gpu_on(), jump = over_ == Over::Jump;
     ListView* v = set ? nullptr : rest_list(id);
     if (!set && (!v || !v->model()))
         return true;
-    const RestLook& look = list_run_ || list_wait_ ? list_look_ : rest_look_;
+    RestLook look = list_run_ || list_wait_ ? list_look_ : rest_look_;
     bool used[kPartsAll] = {}, served = true;
+    StepRun run{!jump && (!list_run_ || !list_ran_), false, false};
+    if (build) {
+        DrawMark mark;
+        page_mark(id, mark, false);
+        run.still = !jump && mark.off == list_offset(id);
+    }
     auto row_view = [&](auto& rv) {
         Scope scope(page_fit(id), "list");
-        StepRun run{!list_run_ || !list_ran_, false, !list_run_};
-        if (build) {
-            DrawMark mark;
-            page_mark(id, mark, false);
-            run.still = mark.off == list_offset(id);
-        }
+        run.fast = build && row_hops(rv.focus_row(), !list_run_);
         served = row_steps(id, rv, now, g, look, build, used, run);
     };
     if (set)
@@ -59488,105 +59470,54 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
     if (set || with_row_page(id, row_view))
         return served && (!build || list_steps_end(id, now, g, used));
     RestLook live{v->focus_row(), v->focus_row(), v->focus_col()};
-    bool alpha = id != PageId::AlbumCol;
-    bool fading = alpha ? jump_held_ || v->focus_moving(now) : over_ != Over::Jump && v->focus_moving(now);
-    bool moved = live.row != look.row || live.col != look.col || (alpha && look.rest != live.row) || fading;
+    bool col = id == PageId::AlbumCol;
+    bool fading = col ? !jump && v->focus_moving(now) : jump_held_ || v->focus_moving(now);
     Hub* hub = hub_page(id) ? &hub_at(id) : nullptr;
-    bool pair = hub || id == PageId::Queue;
+    DetailPage* dp = hub ? nullptr : rest_detail(id);
+    bool rings = dp && !dp->row_steps();
+    if (!list_run_ && !list_wait_)
+        list_rings_ = rest_look_.ring >= 0;
+    const RestLook held = look;
+    if (list_rings_)
+        look.rest = look.row = -1;
+    bool moved = live.row != look.row || live.col != look.col || (!col && look.rest != live.row) || fading;
     Scope scope(page_fit(id), "list");
-    int count = v->model()->count(), rows[4] = {live.row, fading ? v->prev_row() : -1, look.rest, look.row};
-    int b = px(tok::focus_border), layers = 0;
+    int count = v->model()->count(), rows[4] = {live.row, fading ? v->prev_row() : -1, held.rest, held.row};
+    int b = px(tok::focus_border), n = 0;
+    run.fast = build && row_hops(live.row, !list_run_);
     uint64_t base = stamp_mix({(uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
-                               (uint64_t)accent_off(), (uint64_t)rest_gen_, (uint64_t)v->gen(), list_ver_});
-    auto layer = [&](int r, Rect rows_r, Rect clip, const RestLook& lk, int step, fx mix, int a, Rect box, int fade,
-                     uint64_t extra) {
-        if (!build)
-            return ++layers <= kListSteps;
+                               (uint64_t)accent_off(), (uint64_t)rest_gen_, (uint64_t)v->gen()});
+    struct Whole {
+        int row = -1, k = -1;
+        Rect box, clip;
+        uint64_t key = 0;
+    } whole[4];
+    auto want = [&](int r, Rect box, Rect clip, uint64_t stamp) {
+        if (!build || clip.empty())
+            return;
         int top = v->row_px(r);
-        uint64_t key = stamp_mix({base, (uint64_t)r, (uint64_t)(int64_t)rows_r.x0, (uint64_t)(int64_t)rows_r.x1,
-                                  (uint64_t)(int64_t)(rows_r.y0 - top), (uint64_t)(int64_t)(rows_r.y1 - top),
-                                  (uint64_t)lk.rest, (uint64_t)lk.row, (uint64_t)lk.col, (uint64_t)step,
-                                  (uint64_t)(uint32_t)mix, extra});
-        int k = list_layer(r, rows_r, box, g.view, lk, step, mix, key, base, used, fade);
-        if (k < 0 && fade < 0)
-            return false;
-        bool whole = k >= 0 && backend_.layer_whole(press_id(k), press_part_[k].ver);
-        if (!whole && fade >= 0) {
-            int p = list_newest(fade, base);
-            if (p >= 0 && p != k && !used[p]) {
-                used[p] = true;
-                press_part_[p].row = fade;
-                list_steps_.push_back({0, -1, 256, clip});
-                list_steps_.push_back({2, p, a, clip});
-            }
-            return true;
-        }
-        PressPart& q = press_part_[k];
-        if (whole && clip.empty() && q.drawn == q.ver)
-            q.ver++;
-        else if (whole && !clip.empty()) {
-            list_steps_.push_back({0, -1, 256, clip});
-            list_steps_.push_back({2, k, a, clip});
-        }
-        return true;
-    };
-    auto fade_step = [&](int r, const PressRow& pr) {
-        fx hi = pr.hi, lo = pr.lo, at = pr.at, liv = pr.live;
-        Rect box = pr.test;
-        bool up = pr.up;
-        Rect rows_r{g.r.x0, box.y0, g.r.x1, box.y1};
-        if (alpha256(liv) == alpha256(up ? hi : lo))
-            return layer(r, rows_r, rows_r, look, r, up ? kOne : 0, 256, {}, -1, 0);
-        Rect bl{box.x0, box.y0 - g.view, box.x1, box.y1 - g.view};
-        int pure = list_pure(id, *v, r, bl, look, false);
-        if (!pure)
-            return layer(r, box, box, live, r, fx_div(liv - lo, hi - lo), 256, {}, r, 0);
-        if (pure < 0)
-            return layer(r, rows_r, {}, look, r, kOne, 0, bl, -1, 0);
-        if (!up) {
-            if (build)
-                list_steps_.push_back({0, -1, 256 - (int)(((int64_t)liv * 256 + at / 2) / at), box});
-            return true;
-        }
-        return layer(r, rows_r, box, look, r, kOne, (int)(((int64_t)liv * 256 + hi / 2) / hi), {}, -1, 0);
-    };
-    auto ring_step = [&](int r, const Row& row, DetailPage* dp, Rect band) {
-        RingAt at;
-        if (row.ring)
-            at = list_ring_at(row, v->row_px(r), true, 0);
-        else if (!dp || !dp->row_steps() || !dp->tile_rows() || !dp->focus_ring(r, at))
-            return true;
-        int h = at.d / 2 + 1;
-        Rect box = Rect{at.cx - h, at.cy - h, at.cx + h + 1, at.cy + h + 1}.intersect(band);
-        uint64_t art = hub ? hub->row_thumb_stamp(r) : dp ? dp->row_art(r) : 0;
-        return box.empty() || layer(r, box, box, live, -1, 0, 256, {}, -1, art);
-    };
-    auto step_covers = [&](int r) {
-        for (int k = kPressStepPart; k < kPressStepPart + kPressStepIds; k++) {
-            const PressPart& q = press_part_[k];
-            if (q.row == r && q.rows && q.layer && backend_.layer_whole(press_id(k), q.ver))
-                return true;
-        }
-        return false;
+        bool on = r == live.row && !rings;
+        uint64_t key = stamp_mix({base, (uint64_t)r, (uint64_t)(int64_t)box.x0, (uint64_t)(int64_t)box.x1,
+                                  (uint64_t)(int64_t)(box.y0 - top), (uint64_t)(int64_t)(box.y1 - top), (uint64_t)on,
+                                  (uint64_t)(on ? live.col : 0), (uint64_t)rings, stamp});
+        int k = step_held(key, used);
+        if (k >= 0)
+            used[k] = true;
+        else if (on && run.fast)
+            return;
+        whole[n++] = {r, k, box, clip, key};
     };
     for (int i = 0; i < 4 && moved; i++) {
         int r = rows[i];
-        if (r < 0 || r >= count || std::find(rows, rows + i, r) != rows + i)
-            continue;
-        Rect band = v->row_rect(r, 0).intersect(g.r);
-        if (band.empty())
+        if (r < 0 || r >= count || std::find(rows, rows + i, r) != rows + i ||
+            v->row_rect(r, 0).intersect(g.r).empty())
             continue;
         Row& row = v->slot(r);
-        bool flat = focus_binary(row) ||
-                    (backend_.gpu_on() &&
-                     (id == PageId::AlbumCol || row.kind == Row::Grid || row.kind == Row::Label));
-        bool lf = r == look.row, nf = r == live.row, fade = fading && !flat && (nf || r == v->prev_row());
-        if (lf == nf && !(nf && look.col != live.col) && step_covers(r))
-            continue;
-        bool search = hub && hub->search_row(r);
-        if (row.kind == Row::Item && (row.hide || (row.accent && row.ring)))
-            continue;
-        if (hub && row.kind == Row::Grid && (lf || nf) && !(lf && nf && look.col == live.col)) {
+        Rect band{g.r.x0, v->row_px(r), g.r.x1, v->row_px(r + 1)};
+        bool lf = r == look.row, nf = r == live.row, same = lf == nf && !(nf && look.col != live.col);
+        bool query = hub ? hub->search_row(r) : dp && dp->search_row(r);
+        bool flat = col || (!query && (row.kind == Row::Grid || row.kind == Row::Label));
+        if (hub && row.kind == Row::Grid && !same) {
             Rect t[2], line[2];
             bool cells = (!lf || hub->cell_rects(r, look.col, t[0], line[0])) &&
                          (!nf || hub->cell_rects(r, live.col, t[1], line[1]));
@@ -59603,32 +59534,46 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
                         if (build && !q.intersect(clip).empty())
                             list_steps_.push_back({on ? 1 : 0, -1, 256, q.intersect(clip)});
                 }
-                Rect rows_r = title.intersect(g.r);
-                if (!rows_r.empty() && !layer(r, rows_r, rows_r, live, -1, 0, 256, {}, -1, 0))
-                    return false;
+                want(r, title, title.intersect(g.r), list_ver_);
                 continue;
             }
         }
-        bool drew = row.listed && row.pair_hi >= 0;
-        DetailPage* dp = hub ? nullptr : rest_detail(id);
-        bool own = dp && (!dp->row_steps() || dp->tile_rows()), query = search || (dp && dp->search_row(r));
-        if (fade && !own && !query && (row.kind != Row::Item || !(drew || pair)))
+        bool still = flat || (row.kind == Row::Item && !query && !hub && id != PageId::Queue &&
+                              !(row.listed && row.pair_hi >= 0));
+        if (!gpu && still && fading && (nf || r == v->prev_row()) && !rings && !(dp && dp->tile_rows()))
             return false;
-        if (fade) {
-            PressRow pr;
-            if (press_step_row(id, *v, r, now, look, g.r, pr) && !pr.test.empty() && !fade_step(r, pr))
-                return false;
-            if (lf != nf && !ring_step(r, row, dp, band))
-                return false;
+        bool turned = list_rings_ && !rings && !nf && (r == held.rest || r == held.row);
+        if (flat || rings || turned || focus_binary(row)) {
+            if ((rings ? !lf && r != look.rest : same && !turned) || (row.kind == Row::Item && row.hide))
+                continue;
+            if (row.kind == Row::Grid)
+                band = Rect{band.x0, band.y0 - b, band.x1, band.y1 + b};
+            want(r, band, band.intersect(g.r), list_ver_);
             continue;
         }
-        bool lit = alpha && (row.kind == Row::Item || search) && (r == look.rest) != nf;
-        if (!lit && lf == nf && !(nf && look.col != live.col))
+        RingAt at;
+        if (lf == nf || !(row.ring || (dp && dp->tile_rows() && dp->focus_ring(r, at))))
             continue;
-        Rect rb = row.kind == Row::Grid ? Rect{band.x0, band.y0 - b, band.x1, band.y1 + b}.intersect(g.r) : band;
-        Rect rows_r{g.r.x0, rb.y0, g.r.x1, rb.y1};
-        if (!layer(r, rows_r, rows_r, live, -1, 0, 256, {}, -1, 0))
-            return false;
+        if (row.ring)
+            at = list_ring_at(row, v->row_px(r), true, 0);
+        int h = at.d / 2 + 1;
+        Rect box = Rect{at.cx - h, at.cy - h, at.cx + h + 1, at.cy + h + 1}.intersect(band);
+        want(r, box, box.intersect(g.r),
+             stamp_mix({hash64(row.glyph), (uint64_t)(int64_t)row.level, (uint64_t)(uint32_t)row.ring_scale,
+                        (uint64_t)row.ring_toggle, (uint64_t)row.ring_on, (uint64_t)row.ring_bare,
+                        dp ? dp->row_art(r) : 0}));
+    }
+    if (!col && !row_steps(id, *v, now, g, look, build, used, run))
+        return false;
+    for (int i = 0; i < n; i++) {
+        const Whole& w = whole[i];
+        if (w.k >= 0)
+            used[w.k] = false;
+        int k = list_layer(w.row, w.box, g.view, live, w.key, base, used, -1);
+        if (k < 0 || !backend_.layer_whole(press_id(k), press_part_[k].ver))
+            continue;
+        list_steps_.push_back({0, -1, 256, w.clip});
+        list_steps_.push_back({2, k, 256, w.clip});
     }
     Rect area = Hub::content_area(), strip = Rect{g.r.x0, g.r.y0, g.r.x1, area.y0}.intersect(g.r);
     if (build && hub && !strip.empty()) {
@@ -59654,7 +59599,7 @@ bool App::list_steps_end(PageId id, int64_t now, const ListGeom& g, const bool* 
             ids[n++] = press_id(k);
     if (!press_parts(id, now, rest_ver_, true))
         return false;
-    static constexpr int kOrder[] = {2, 3, 4, 5, 6, 0, 1, 7, 8, 9, 10};
+    static constexpr int kOrder[] = {5, 6, 0, 1, 7, 8, 9, 10};
     for (int k : kOrder) {
         const PressPart& q = press_part_[k];
         bool named = halo && k < 2 && q.ready;
@@ -59707,7 +59652,7 @@ bool App::lift_scan(PageId id, int64_t now, const ListGeom& g, bool frame)
             bool moves = fading && (r == live || r == prev);
             uint64_t key = stamp_mix({base, (uint64_t)r, (uint64_t)(int64_t)(band.y1 - band.y0), pg.lift_stamp(r),
                                       (uint64_t)(r == live), (uint64_t)(moves ? now : -1)});
-            int newest = list_newest(r, base, true);
+            int newest = list_newest(r, base);
             own[m] = 0;
             for (int k = kPressParts; k < kPressAll; k++)
                 if (press_part_[k].list && press_part_[k].key == key &&
@@ -59726,13 +59671,13 @@ bool App::lift_scan(PageId id, int64_t now, const ListGeom& g, bool frame)
         for (int j = 0; j < m; j++) {
             int i = order[j], r = rows[i];
             bool moves = fading && (r == live || r == prev);
-            int k = list_layer(r, bands[i], {}, g.view, rest_look_, -1, 0, keys[i], base, used, r, true);
+            int k = list_layer(r, bands[i], g.view, rest_look_, keys[i], base, used, r, true);
             if (k >= 0) {
                 press_part_[k].at = now;
                 press_part_[k].still = !moves;
             }
             if (k < 0 || !backend_.layer_whole(press_id(k), press_part_[k].ver)) {
-                k = list_newest(r, base, true);
+                k = list_newest(r, base);
                 k = k < 0 || used[k] ? -1 : k;
                 if (k >= 0) {
                     used[k] = true;
@@ -60238,7 +60183,8 @@ void App::album_steps(AlbumPage& ap, int64_t now, bool fresh)
     if (!row_geom(PageId::Album, g))
         return;
     bool used[kPartsAll] = {};
-    StepRun run{!alb_shown_, alb_shown_ && alb_shown_off_ == ap.pane().offset(), fresh};
+    StepRun run{!alb_shown_, alb_shown_ && alb_shown_off_ == ap.pane().offset(),
+                row_hops(ap.pane().focus_row(), fresh)};
     RestLook look{alb_mark_.rest, alb_mark_.rest, 0};
     if (!row_steps(PageId::Album, ap.pane(), now, g, look, true, used, run)) {
         list_steps_.clear();

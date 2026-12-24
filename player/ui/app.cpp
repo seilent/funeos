@@ -9655,7 +9655,9 @@ void App::page_np(int64_t now)
         page_t_ = now;
         page_log_.add(page_ver_, page_ver_ + 1, r);
         page_ver_++;
-        if (over_ != Over::PullDown)
+        if (over_ == Over::Sheet)
+            over_show_ = true;
+        else if (over_ != Over::PullDown)
             over_dirty_ = true;
     }
     page_np_at_ = np_.page_due(pos_seen_, pos_seen_at_, now);

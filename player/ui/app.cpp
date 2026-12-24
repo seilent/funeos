@@ -46010,10 +46010,13 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     m.np_pane = qp_.panel();
     m.np_pane_src = m.np_src;
     m.np_reach = m.np_peek_cut[0] = m.np_peek_cut[1] = Rect{};
+    auto word_top = [&] {
+        return px(item_baseline(0) - fx_mul(tok::capHeight, role::homeItem.size)) + home_view_px();
+    };
     auto music = [&](Rect& out) {
         double pm[9];
         Xform::of(menu_projection(kOne)).forward(pm);
-        double y = px(item_baseline(0) - fx_mul(tok::capHeight, role::homeItem.size)) + home_view_px();
+        double y = word_top();
         auto at = [&](double x, int& ox, int& oy) {
             double w = pm[6] * x + pm[7] * y + pm[8];
             ox = (int)std::lround((pm[0] * x + pm[1] * y + pm[2]) / w);
@@ -46064,8 +46067,9 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         }
         m.np_peek_eye = (r.y0 + r.y1) / 2;
         if (!items_.empty()) {
-            music(m.np_music);
-            m.np_peek_eye = (m.np_music.y0 + m.np_music.y1) / 2 + whole(tok::motion_t8PeekEye);
+            Rect w;
+            music(w);
+            m.np_peek_eye = (w.y0 + w.y1) / 2 + whole(tok::motion_t8PeekEye);
         }
     } else if (t8 && !m.to_home) {
 #ifdef FD_GL
@@ -46119,10 +46123,8 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     }
     m.np_home_eye = t8 ? m.to_home : m.np_form == NpForm::Ring;
     m.np_heye = m.np_peye;
-    if (m.np_home_eye && !items_.empty()) {
-        music(m.np_music);
-        m.np_heye = m.np_music.y0 + whole(tok::motion_t7HomeEye);
-    }
+    if (m.np_home_eye && !items_.empty())
+        m.np_heye = word_top() + whole(tok::motion_t7HomeEye);
     e.np_artist = m.np_artist;
     if (t8) {
         if (!np_stage_parts(m)) {

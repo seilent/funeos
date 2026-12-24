@@ -1294,7 +1294,6 @@ public:
     Rect move_np_reach() const { return mv_.np_reach; }
     Rect move_np_peek_cut(int i) const { return mv_.np_peek_cut[i]; }
     Rect move_np_peek() const { return mv_.np_peek_r; }
-    Rect move_np_music() const { return mv_.np_music; }
     int move_np_peek_eye() const { return mv_.np_peek_eye; }
     Rect move_np_ring() const { return mv_.np_ring; }
     Part move_np_leg(size_t i) const { return i < mv_.np_legs.size() ? mv_.np_legs[i] : Part::Count; }
@@ -6000,7 +5999,7 @@ private:
             np_paned = 1, np_d = 1, np_pd = 1, np_peye = 0, np_cx = 0, np_qp_hinge = 0, np_qp_d = 1, np_qp_eye = 0,
             np_qp_cx = 0, np_peek_hinge = 0, np_peek_d = 1, np_peek_eye = 0, np_heye = 0;
         bool np_home_eye = false;
-        Rect np_pane, np_col1, np_col2, np_src, np_pane_src, np_peek_r, np_music, np_ring, np_ticks, np_status,
+        Rect np_pane, np_col1, np_col2, np_src, np_pane_src, np_peek_r, np_ring, np_ticks, np_status,
             np_reach;
         Rect np_peek_cut[2];
         Rect np_part[NowPlaying::kParts];

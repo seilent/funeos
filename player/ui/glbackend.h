@@ -727,6 +727,13 @@ public:
     const uint32_t* ink(int key, int& bins) const;
     const uint32_t* now(int key, int* stride, bool other = false, Rect* owed = nullptr, uint32_t* version = nullptr,
                         uint32_t* layer = nullptr) const;
+    void owe_rect(int key, uint32_t layer, uint32_t version, Rect r) { table_.owe(key, layer, version, r); }
+    bool owes(int key) const
+    {
+        int stride = 0;
+        Rect owed;
+        return now(key, &stride, false, &owed) && !owed.empty();
+    }
     bool held(int key, uint32_t layer, uint32_t version) const;
     bool whole(int key, uint32_t layer) const;
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;

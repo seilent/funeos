@@ -356,6 +356,18 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
     sl.both = sl.wrange = sl.wcopy = false;
 }
 
+void SlotTable::owe(int slot, uint32_t layer, uint32_t version, Rect r)
+{
+    if (!bound(slot))
+        return;
+    Slot& sl = slots_[slot - 1];
+    for (int j = 0; j < sl.n; j++) {
+        Rec& b = sl.b[j];
+        if (b.layer == layer && b.version == version)
+            b.owed = b.owed.unite(r.intersect(Rect{0, 0, b.w, b.h}));
+    }
+}
+
 void SlotTable::land()
 {
     for (Slot& sl : slots_) {

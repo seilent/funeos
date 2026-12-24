@@ -3792,11 +3792,25 @@ private:
     TextStyle header_style(PageId id) const;
     fx header_alpha(PageId id) const;
     void header_rest(PageId id, fx& x, fx& y);
-    void move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare = true, bool glyphs = false,
-                     bool tail = false);
-    uint32_t& buf_gen(LayerBuf& b);
     enum class Wrote : uint8_t { Page, Pane, Np, Same };
+    void move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare = true, bool glyphs = false,
+                     Wrote how = Wrote::Page);
+    uint32_t& buf_gen(LayerBuf& b);
     void content_wrote(Wrote how, Rect band = {}, bool whole = false);
+    struct BareCells {
+        PageId id = PageId::Hub;
+        uint32_t gen = 0;
+        bool on = false;
+        ArtCells at;
+    } bare_cells_;
+    std::vector<Rect> arrive_put_;
+    void bare_note(PageId id, Rect band, uint32_t was);
+    CoverTile cell_cover(PageId id, const ArtCell& c, uint32_t& gen);
+    bool arrive_shows(int64_t at) const { return move_.at(Part::Content, Prop::A, at) > 0; }
+    bool arrive_covers(bool started);
+    void arrive_glyphs();
+    void arrive_touch(int64_t at);
+    void arrive_head();
     uint32_t& buf_ground(LayerBuf& b);
     LayerBuf& under_buf() { return np_page_on_ ? np_page_ : layer_[0]; }
     uint32_t ver_of(const LayerBuf& b) const
@@ -4592,6 +4606,8 @@ private:
     void twin_unpress(PageId id, int64_t now);
     bool twin_in_bands(const Rect& r, uint32_t bands) const;
     bool gpu_put_rects(int role, GpuLayer& l, std::vector<Rect>& owed, int64_t& budget, bool both);
+    void arrive_put(int role, GpuLayer& l, int64_t& budget);
+    void arrive_put_drop();
     void np_band_put(GpuLayer& n, int64_t& budget, int64_t left);
     void np_owed_put(GpuLayer& n);
     void np_band_add(Rect b);
@@ -4620,6 +4636,7 @@ private:
     void gpu_ahead(Presenter& p);
     void menu_scratch();
 #else
+    void arrive_put_drop() { arrive_put_.clear(); }
     static constexpr bool np_touch_due() { return false; }
     static constexpr void np_touch() {}
     void menu_scratch() { layer1_gen_++; }
@@ -6072,6 +6089,8 @@ private:
         uint32_t head_kept = 0, head_full = 0;
         int arrive_top = 0;
         uint32_t arrive_top_gen = 0;
+        std::vector<Rect> touch;
+        bool touch_tail = false;
         Rect leave_line, arrive_line;
         std::vector<Rect> leave_parts;
         Layer tail{0, 0};

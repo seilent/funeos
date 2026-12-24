@@ -30372,8 +30372,14 @@ void App::fonts_ready()
     if (move_.live() && mv_.leave_owed && !mv_.swapped)
         move_leave();
     if (move_.live() && mv_.arrive_owed && mv_.arrive_ok) {
-        mv_.arrive_ok = false;
-        mv_.slice = 0;
+        if (mv_.np || mv_.to_home || !mv_.arrive || !arrive_shows(mv_.shown + mv_.slices * kArriveStepMs)) {
+            mv_.arrive_ok = false;
+            mv_.slice = 0;
+            mv_.touch.clear();
+            mv_.touch_tail = false;
+        } else {
+            mv_.whole = false;
+        }
     }
     if (over_ != Over::None)
         over_dirty_ = true;
@@ -38674,12 +38680,14 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     for (int i = 0; i < a.word_dues_ && slack > 0 && !window; i++)
         a.backend_.warm_now(a.word_due_[i], slack);
     a.move_chrome_ahead(slack);
-    if (!later)
-        return;
     int64_t was = slack;
-    if (!std::exchange(a.mv_.sent_late, false))
+    if (later && !std::exchange(a.mv_.sent_late, false))
         a.arrive_send(slack, !a.window_open());
-    ahead(was);
+    for (uint16_t id : {kMvArrive, kMvLeave})
+        if (GpuLayer* l = a.twins_.twin(id))
+            a.arrive_put(a.move_role(id), *l, slack);
+    if (later)
+        ahead(was);
 }
 
 int64_t App::MoveHooks::tick_cap() const { return np_move(a.move_.kind()) ? INT64_MAX : kMoveTickBytes; }
@@ -40447,6 +40455,27 @@ void App::gpu_bind_twin(GpuLayer& l)
     l.stamp = twin_stamp();
     backend_.fit(l, gl::MvB0);
     leave_owed_.clear();
+}
+
+void App::arrive_put(int role, GpuLayer& l, int64_t& budget)
+{
+    if (!l.painted || l.over || l.stamp != arrive_stamp(l.opaque) || l.rows < l.t.h)
+        return;
+    for (Rect r : arrive_put_) {
+        r = texture_rect(r);
+        backend_.owe_rect(role, gpu_key((uint16_t)role, l), l.ver, Rect{r.x0 + 1, r.y0 + 1, r.x1 + 1, r.y1 + 1});
+    }
+    arrive_put_.clear();
+    if (backend_.owes(role))
+        pane_send(role, l, budget, true);
+}
+
+void App::arrive_put_drop()
+{
+    if (arrive_put_.empty() && !backend_.owes(pivot_role(kPivPaneC)))
+        return;
+    arrive_put_.clear();
+    content_ver_++;
 }
 
 void App::np_band_put(GpuLayer& n, int64_t& budget, int64_t left)
@@ -42261,13 +42290,17 @@ uint32_t& App::buf_gen(LayerBuf& b)
 
 void App::content_wrote(Wrote how, Rect band, bool whole)
 {
-    content_gen_++;
+    uint32_t was = content_gen_++;
+    if (how == Wrote::Same && bare_cells_.gen == was)
+        bare_cells_.gen = content_gen_;
 #ifdef FD_GL
     Rect r = band.intersect(kScreen);
     bool page = how == Wrote::Page, first = page && (whole || r.y0 <= 0),
          next = page && !first && r.y0 <= content_rows_;
-    if (how != Wrote::Same && !next)
+    if (how != Wrote::Same && !next) {
         content_ver_++;
+        arrive_put_.clear();
+    }
     if (first)
         content_rows_ = whole ? kPortraitH : r.y1;
     else if (next)
@@ -42676,7 +42709,32 @@ void App::movecheck_lines()
     sc.stale.clear();
 }
 
-void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare, bool glyphs, bool tail)
+void App::bare_note(PageId id, Rect band, uint32_t was)
+{
+    BareCells& k = bare_cells_;
+    const ArtCells* cells = page_art(id);
+    if (!k.on || k.id != id || k.gen != was || band.y0 <= 0) {
+        k.at.clear();
+        k.on = cells && band.y0 <= 0;
+        k.id = id;
+    }
+    k.gen = content_gen_;
+    if (!k.on)
+        return;
+    k.at.erase(std::remove_if(k.at.begin(), k.at.end(),
+                              [&](const ArtCell& c) { return c.r.y0 >= band.y0 && c.r.y1 <= band.y1; }),
+               k.at.end());
+    for (const ArtCell& c : *cells) {
+        bool held = std::any_of(k.at.begin(), k.at.end(), [&](const ArtCell& o) {
+            return o.r.x0 == c.r.x0 && o.r.y0 == c.r.y0 && o.px == c.px && o.album == c.album && o.ref == c.ref;
+        });
+        uint32_t gen = 0;
+        if (c.bare && !held && !c.r.intersect(band).empty() && cell_cover(id, c, gen) != CoverTile::None)
+            k.at.push_back(c);
+    }
+}
+
+void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare, bool glyphs, Wrote how)
 {
     uint32_t was = buf_gen(b);
 #ifdef FD_GL
@@ -42686,7 +42744,7 @@ void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole,
     }
 #endif
     if (&b == &content_)
-        content_wrote(tail ? Wrote::Same : Wrote::Page, band, whole);
+        content_wrote(how, band, whole);
     prof::Scope pp(prof::Page);
     if (&b == &layer_[0])
         layer0_gen_++;
@@ -42725,6 +42783,8 @@ void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole,
         if (prep && hub_page(id))
             hub_at(id).pane().set_glow_off(true);
         render_page(id, c, now_, bare, false, false);
+        if (&b == &content_ && how == Wrote::Page)
+            bare_note(id, band, was);
         if (prep && hub_page(id))
             hub_at(id).pane().set_glow_off(false);
         hide_row_word(id, -1);
@@ -44879,6 +44939,80 @@ bool App::arrive_release(int64_t at)
     return gates && u.up;
 }
 
+bool App::arrive_covers(bool started)
+{
+    MoveCtx& m = mv_;
+    BareCells& k = bare_cells_;
+    if (!page_art(m.to))
+        return true;
+    if (!k.on || k.id != m.to || k.gen != content_gen_) {
+        if (started)
+            arrive_glyphs();
+        return started;
+    }
+    for (size_t i = 0; i < k.at.size();) {
+        uint32_t gen = 0;
+        if (cell_cover(m.to, k.at[i], gen) == CoverTile::Wait) {
+            i++;
+            continue;
+        }
+        Rect r = k.at[i].r.intersect(kScreen);
+        bool held = std::any_of(m.touch.begin(), m.touch.end(), [&](const Rect& t) { return rect_inside(r, t); });
+        if (!r.empty() && !held)
+            m.touch.push_back(r);
+        k.at.erase(k.at.begin() + (long)i);
+    }
+    return true;
+}
+
+void App::arrive_glyphs()
+{
+    MoveCtx& m = mv_;
+    int n = std::max(m.slices, kArriveSlices);
+    m.touch.erase(std::remove_if(m.touch.begin(), m.touch.end(),
+                                 [](const Rect& r) { return r.x0 > 0 || r.x1 < kPortraitW; }),
+                  m.touch.end());
+    for (int i = 0; i < n; i++) {
+        Rect s{0, kPortraitH * i / n, kPortraitW, kPortraitH * (i + 1) / n};
+        if (std::none_of(m.touch.begin(), m.touch.end(), [&](const Rect& r) { return rect_inside(s, r); }))
+            m.touch.push_back(s);
+    }
+    m.arrive_owed = false;
+    m.whole = true;
+}
+
+void App::arrive_touch(int64_t at)
+{
+    MoveCtx& m = mv_;
+    bool end = at >= move_.end_at();
+    if (m.touch.empty()) {
+        if (std::exchange(m.touch_tail, false) && !end)
+            band_tail();
+        return;
+    }
+    if (end && (int)m.touch.size() > std::max(m.slices, kArriveSlices))
+        arrive_glyphs();
+    ThumbFade* fade = page_fade(m.to);
+    ThumbFade kept = fade ? *fade : ThumbFade{};
+    if (fade)
+        fade->show(move_.swap_at());
+    size_t n = end ? m.touch.size() : 1;
+    for (size_t i = 0; i < n; i++) {
+        Rect r = m.touch[i];
+        bool top = m.arrive_top_gen == content_gen_ && r.y0 >= m.arrive_top;
+        move_render(m.to, content_, r, m.arrive_owed, true, !m.page_image, true, Wrote::Same);
+        if (top)
+            m.arrive_top_gen = content_gen_;
+        else
+            arrive_head();
+        arrive_put_.push_back(r);
+        m.touch_tail = m.touch_tail || (m.tail_on && !m.tail_leave && r.y1 >= m.tail_y);
+    }
+    if (fade)
+        fade->restore(kept);
+    m.touch.erase(m.touch.begin(), m.touch.begin() + (long)n);
+}
+
 void App::move_slice(int64_t at, bool all)
 {
     if (np_slice(at, all))
@@ -44894,15 +45028,24 @@ void App::move_slice(int64_t at, bool all)
     WarmStamp warm = page_warm(m.to);
     if (waits)
         warm.art = m.stamp.art;
-    bool same = m.stamp == warm;
-    bool started = move_.at(Part::Content, Prop::A, at) > 0 || at >= move_.end_at();
+    bool started = arrive_shows(at) || at >= move_.end_at();
     if (started)
         all = true;
+    if (m.arrive_ok && m.arrive && !waits && (!m.swapped || top() == m.to)) {
+        WarmStamp was = m.stamp;
+        was.art = warm.art;
+        if (was == warm && m.stamp.art != warm.art && arrive_covers(started))
+            m.stamp.art = warm.art;
+        if (started && m.stamp == warm && m.arrive_owed && !m.whole)
+            arrive_glyphs();
+    }
+    bool same = m.stamp == warm;
     if (m.slice > 0 && !same)
         m.slice = 0;
-    bool reglyph = m.arrive_ok && m.arrive_owed && !m.whole && !m.reglyphed && !m.pressed && !started && !waits;
+    bool reglyph = m.arrive_ok && m.arrive_owed && !m.whole && !m.reglyphed && !m.pressed && !started && !waits &&
+                   !arrive_shows(at + (m.slices - 1) * kArriveStepMs);
     if (reglyph) {
-        bool last = move_.at(Part::Content, Prop::A, at + (m.slices + 1) * kArriveStepMs) > 0;
+        bool last = arrive_shows(at + (m.slices + 1) * kArriveStepMs);
         reglyph = last || (fonts_.landed() != m.landed && !fonts_.fetching());
         m.reglyphed = reglyph;
     }
@@ -44911,9 +45054,13 @@ void App::move_slice(int64_t at, bool all)
         m.arrive_ok = false;
         m.slice = 0;
         m.glyphs = reglyph;
+        m.touch.clear();
+        m.touch_tail = false;
     }
-    if (m.arrive_ok)
+    if (m.arrive_ok) {
+        arrive_touch(at);
         return;
+    }
     if (kLayerPrep && !all && !m.taken && m.slice == 0 && !m.leave_parts.empty()) {
         move_.release(Part::Content, at);
         if (move_.at(Part::Leave, Prop::A, at) > 0)
@@ -45172,14 +45319,20 @@ void App::album_art_rest()
     backend_.warm_layers(WarmBy::AlbumArt, fd::Warm::Rest, &pivot_src_, ids, on ? 1 : 0);
 }
 
-void App::band_rows()
+void App::arrive_head()
 {
     MoveCtx& m = mv_;
-    m.bands = m.band_lead = 0;
     LayerBuf& b = move_buf(m.arrive);
     bool grid = board::kMoveHeadRow && m.headrow_on && !m.arrive_opaque && grid_page(m.to);
     m.arrive_top = grid ? ink_top(b, m.headrow.surface().h + 2) : 0;
     m.arrive_top_gen = buf_gen(b);
+}
+
+void App::band_rows()
+{
+    MoveCtx& m = mv_;
+    m.bands = m.band_lead = 0;
+    arrive_head();
     if (!m.rows)
         return;
     Scope scope(page_fit(m.to), "move");
@@ -45195,6 +45348,7 @@ void App::band_tail()
     m.bar_x = kPortraitW;
     if (m.bands <= 0)
         return;
+    Scope scope(page_fit(m.to), "move");
     m.bar_x = std::clamp(px(canvas_w() - tok::scrollbar_width), 0, kPortraitW);
     int hb = m.band_y[m.bands];
     fx lift = fx_int(hb) - m.ya;
@@ -45283,7 +45437,7 @@ bool App::row_tail(PageId id, LayerBuf& b, int top, int hb, int need)
     if (shifted) {
         bool owed = false;
         tiles_.mute(true);
-        move_render(id, b, Rect{0, top, kPortraitW, hb}, owed, true, !m.page_image, false, true);
+        move_render(id, b, Rect{0, top, kPortraitW, hb}, owed, true, !m.page_image, false, Wrote::Same);
         tiles_.mute(false);
         shifted = s->pos() == was.pos() + d;
     }
@@ -45304,7 +45458,11 @@ bool App::row_tail(PageId id, LayerBuf& b, int top, int hb, int need)
         copy_px(bs.row(top + r), keep.data() + (size_t)r * kPortraitW, kPortraitW);
         std::copy_n(keep_m.data() + (size_t)r * kPortraitW, kPortraitW, bm + bs.index(0, top + r));
     }
-    uint32_t gen0 = buf_gen(b)++;
+    uint32_t gen0 = buf_gen(b);
+    if (&b == &content_)
+        content_wrote(Wrote::Same);
+    else
+        buf_gen(b)++;
     move_table(b, gen0, Rect{0, top, kPortraitW, hb});
     return shifted;
 }
@@ -45344,6 +45502,7 @@ void App::move_stop()
     hide_row_word(mv_.hide_page, -1);
     if (retargeting_)
         return;
+    arrive_put_drop();
     table_drop(backend_.scratch());
     for (TableOwed& o : table_owed_)
         o = TableOwed{};
@@ -54884,7 +55043,7 @@ void App::pane_arrive()
     bool keyed = !m.arrive_opaque;
     pane_keyed_gen_ = 0;
     if (phase_ != Phase::PageEnter || move_.reversed() || !hub_page(id) || stack_.empty() || top() != id || !m.arrive ||
-        !m.arrive_ok || m.arrive_owed || (keyed && (!pane_diffs() || !mask_of(content_))) ||
+        !m.arrive_ok || m.arrive_owed || !m.touch.empty() || (keyed && (!pane_diffs() || !mask_of(content_))) ||
         !(m.stamp == page_warm(id)) || (m.hide_page == id && m.hide_row >= 0) ||
         LiveF::pack(bg) == LiveF::pack(tok::key_layer) || !pane_arrive_key())
         return;
@@ -55561,7 +55720,8 @@ bool App::pane_arrive_key()
 {
     int role = pivot_role(kPivPaneC);
     const GpuLayer& l = *pivot_gpu(role);
-    if (!l.painted || l.over || !backend_.held(role, gpu_key((uint16_t)role, l), l.ver))
+    if (!l.painted || l.over || !arrive_put_.empty() || backend_.owes(role) ||
+        !backend_.held(role, gpu_key((uint16_t)role, l), l.ver))
         return false;
     piv_lgen_[1] = l.gen;
     piv_lver_[1] = l.ver;
@@ -57205,6 +57365,16 @@ void App::rest_say_shown(uint32_t v, int64_t now, const char* by, bool cpu) cons
         log_info("funeos: rest shown ver %u at %lld ms, %s frame, %s\n", v, (long long)now, by, cpu ? "cpu" : "gpu");
 }
 
+CoverTile App::cell_cover(PageId id, const ArtCell& c, uint32_t& gen)
+{
+    if (c.ref.empty())
+        return tiles_.album_cover(c.album, c.px, &gen);
+    const std::string& svc = id == PageId::SvcArtist ? svc_artist_.id()
+                             : id == PageId::SvcAlbum ? svc_album_.id()
+                                                      : svc_page_.id();
+    return tiles_.service_cover(svc, c.ref, c.px, &gen);
+}
+
 void App::rest_art(PageId id)
 {
     ArtStamp& s = rest_art_;
@@ -57213,15 +57383,10 @@ void App::rest_art(PageId id)
         s.on = false;
         return;
     }
-    const std::string& svc = id == PageId::SvcArtist ? svc_artist_.id()
-                             : id == PageId::SvcAlbum ? svc_album_.id()
-                                                      : svc_page_.id();
     std::swap(s.cells, s.was);
     s.cells.resize(cells->size());
     bool same = s.on && s.was.size() == cells->size();
-    auto cover_at = [&](const ArtCell& c, uint32_t& gen) {
-        return c.ref.empty() ? tiles_.album_cover(c.album, c.px, &gen) : tiles_.service_cover(svc, c.ref, c.px, &gen);
-    };
+    auto cover_at = [&](const ArtCell& c, uint32_t& gen) { return cell_cover(id, c, gen); };
     for (size_t i = 0; i < cells->size(); i++) {
         const ArtCell& c = (*cells)[i];
         uint32_t gen = 0;

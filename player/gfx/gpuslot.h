@@ -170,6 +170,7 @@ public:
     void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, GpuDefer defer, int gx = 0,
                uint32_t gnd = 0, const Rect* owe = nullptr, const GpuRows& put = {});
     void ground_of(int slot, uint32_t src, int& gx, uint32_t& gnd) const;
+    void owe(int slot, uint32_t layer, uint32_t version, Rect r);
     void land();
     bool writes(int slot, uint32_t& layer, uint32_t& version) const;
     bool named(int slot) const { return bound(slot) && slots_[slot - 1].named; }

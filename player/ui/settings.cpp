@@ -230,7 +230,7 @@ const std::string& SettingsPage::value_of(Key k, const std::string& svc) const
 
 void SettingsPage::open(const Prefs& p, const SettingsInfo& info, int64_t now)
 {
-    prefs_ = p;
+    prefs_ = base_ = p;
     info_ = info;
     editing_ = false;
     edit_key_ = Key::None;

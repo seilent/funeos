@@ -815,7 +815,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 }
                 if (u->part_at == seq)
                     continue;
-                if ((u->kind & kSlotRest) && u->by_row && room && np < kGpuParts &&
+                if ((u->kind & (kSlotRest | kSlotPart)) && u->by_row && room && np < kGpuParts &&
                     c.count + (uint32_t)np + 1 < kGlMaxDraws &&
                     (u->stacked ||
                      (u->h >= kGpuCopyRows && ((u->kind & kSlotPart) || u->stale1 - u->stale0 < u->h)))) {
@@ -834,6 +834,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                     stale_cut(*u, a, e);
                     u->part_at = seq;
                     u->dirty = u->stale0 < u->stale1;
+                    u->prefix = u->prefix && !u->dirty;
                     continue;
                 }
             }
@@ -845,8 +846,8 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
             Rec* u = used_[d][k];
             if constexpr (board::kGlOwnAhead > 0) {
                 bool copied = u->dirty && (c.draws[d].dirty >> k & 1);
-                if (copied && u != own && (u->kind & kSlotRest) && (u->stacked || u->h >= kGpuCopyRows))
-                    copy_say("whole", seq, *u, 0, u->h);
+                if (copied && u != own && (u->stacked || u->h >= kGpuCopyRows))
+                    copy_say("whole", seq, *u, 0, u->h, true);
                 if (copied)
                     u->stale0 = u->stale1 = 0;
             }
@@ -898,22 +899,24 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
         if (share > 0)
             left = word_step_ ? 0 : std::max(left, share + kFixed);
         bool more = !own && room, open = false;
-        for (size_t s = 0; more && s < 2 * slots_.size(); s++) {
+        for (size_t s = 0; more && s < 3 * slots_.size(); s++) {
             Slot& sl = slots_[s % slots_.size()];
-            bool wholes = s < slots_.size();
-            if (!sl.on || !(sl.kind & (kSlotAhead | kSlotOpen)) || (open && !(sl.kind & kSlotOpen)) ||
-                (pane && &sl != opened) || (left <= kFixed && !least) || (wholes && !(sl.kind & kSlotOpen)))
+            bool first = s < slots_.size(), wholes = !first && s < 2 * slots_.size();
+            if (!sl.on || !(sl.kind & (kSlotAhead | kSlotOpen)) || first != ((sl.kind & kSlotFirst) != 0) ||
+                (open && !(sl.kind & kSlotOpen)) || ((pane || first) && opened && &sl != opened) ||
+                (left <= kFixed && !least) || (wholes && !(sl.kind & kSlotOpen)))
                 continue;
             int both = (sl.kind & kSlotOpen) && sl.n == 2 && sl.cur < 0 && sl.band < 0 && sl.pend < 0 ? 0 : -1;
             for (int j : {sl.band, sl.pend, sl.cur, both}) {
                 Rec* b = j >= 0 && more && c.count < kGlMaxDraws ? &sl.b[j] : nullptr;
-                if (!b || !b->by_row || b->last == seq || (wholes && !b->whole) ||
+                if (!b || !b->by_row || b->last == seq || b->id == c.target || (wholes && !b->whole) ||
                     ((j == sl.cur || j == both || !b->prefix) && !b->dirty) ||
                     std::find(owed_.begin(), owed_.end(), b->id) != owed_.end())
                     continue;
                 bool range = stale && &sl == opened, band = !b->prefix || range;
                 int a = band ? b->stale0 : b->ahead, most = range ? stale_end(*b) : band ? b->stale1 : b->rows;
-                if (a >= most || (band ? !pane : b->cols <= 0))
+                if (a >= most || (band ? !pane : b->cols <= 0) ||
+                    (first && !b->whole && most - a < board::kGlOwnAhead))
                     continue;
                 int fit = band ? (int)((left * board::kGlOpenRowNs - kPaneSpareNs) / kPaneRowNs) : left - kFixed;
                 fit = range ? std::max(fit, std::exchange(least, 0)) : fit;
@@ -932,7 +935,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 emit(*b, a, e, band ? b->w : b->cols);
                 open = (sl.kind & kSlotOpen) != 0;
                 left -= e - a + kFixed;
-                more = open && left > kFixed;
+                more = (first || open) && left > kFixed;
             }
         }
     }
@@ -1123,15 +1126,16 @@ bool SlotTable::rest_copy(uint32_t seq, GlDraw& d, int slot, uint32_t layer, uin
     return true;
 }
 
-void SlotTable::copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1)
+void SlotTable::copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1, bool drawn)
 {
     constexpr int kCopyLines = 512;
-    if (!log_info_on() || copy_lines_ >= kCopyLines)
+    int& lines = drawn ? whole_lines_ : copy_lines_;
+    if (!log_info_on() || lines >= kCopyLines)
         return;
     log_info("funeos: gl own copy seq %u key %d layer %u ver %u id %u rows %d %d how %s\n", seq, b.slot, b.layer,
              b.version, b.id, y0, y1, how);
-    if (++copy_lines_ == kCopyLines)
-        log_info("funeos: gl own copy: %d lines logged, no more\n", kCopyLines);
+    if (++lines == kCopyLines)
+        log_info("funeos: gl own copy: %d %slines logged, no more\n", kCopyLines, drawn ? "whole " : "");
 }
 
 void SlotTable::redirty(const uint32_t* ids, size_t n)

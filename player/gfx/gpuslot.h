@@ -86,7 +86,7 @@ template <> struct SlotTail<0> {
 
 enum class GpuDefer : uint8_t { None, Run, Named };
 
-constexpr uint8_t kSlotRest = 1, kSlotAhead = 2, kSlotOpen = 4, kSlotWatch = 8, kSlotPart = 16;
+constexpr uint8_t kSlotRest = 1, kSlotAhead = 2, kSlotOpen = 4, kSlotWatch = 8, kSlotPart = 16, kSlotFirst = 32;
 constexpr int kGpuCopyRows = 320, kGpuParts = 8;
 constexpr int kOwedEvery = 4;
 
@@ -269,7 +269,7 @@ private:
     void span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, uint32_t seq);
     void span_ring(int slot, int j);
     int wipe_take(int room, int64_t& left);
-    void copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1);
+    void copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1, bool drawn = false);
     static bool rest_ok(const Slot& sl, int j, bool packed = false);
     static bool rest_band(const Slot& sl);
     template <class Slots> static auto rest_pick(Slots& slots, int pass) -> decltype(&slots.front().b[0]);
@@ -293,7 +293,7 @@ private:
     uint64_t upload_ = 0;
     int copy_lines_ = 0, open_rows_ = board::kGlOwnAhead, once_ = 0, once_rows_ = 0, once_least_ = 0;
     uint16_t due_[4] = {};
-    int dues_ = 0;
+    int dues_ = 0, whole_lines_ = 0;
 };
 
 enum class GpuLand { Wait, Shown, Gone };

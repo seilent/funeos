@@ -214,8 +214,7 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of, const GlCell* cells 
         if (d.op == GlOp::Box && (t.role != Role::Group || d.fmt != GlFmt::Premul || d.filter != GlFilter::Nearest ||
                                   d.blend != GlBlend::Copy || d.alpha != kGlAlphaOne))
             return false;
-        if (d.op == GlOp::Own && (d.dirty || d.clip.x0 || d.clip.y0 || d.clip.x1 || d.clip.y1 ||
-                                  info_of(d.src[0]).role != Role::Layer))
+        if (d.op == GlOp::Own && (d.dirty || d.clip.x0 || d.clip.y0 || d.clip.x1 || d.clip.y1))
             return false;
         if (d.op == GlOp::Mix) {
             if ((d.fmt != GlFmt::Opaque && d.fmt != GlFmt::Premul) || d.scrim_k > kGlAlphaOne ||

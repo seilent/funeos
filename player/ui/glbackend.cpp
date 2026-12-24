@@ -416,6 +416,8 @@ bool GlBackend::open()
     for (int k = 1; k <= kGpuKeys; k++) {
         GpuKeyDef d = gpu_key_def(k);
         live[(size_t)k - 1] = std::max(1, d.bufs);
+        if (!kinds.empty() && k == gl::Np)
+            kinds[(size_t)k - 1] = kSlotAhead | kSlotPart | kSlotFirst;
         if (kinds.empty() || d.cls < 0 || d.cls >= (int)classes_.size() || classes_[(size_t)d.cls].group ||
             d.kind == GpuKind::Group)
             continue;
@@ -2735,7 +2737,8 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
             return false;
     }
     GpuWrite w;
-    if (!write(key, gpu_key((uint16_t)key, l), l.ver, both, w, key == gl::MvB1 || l.band))
+    bool grows = key == gl::MvB1 || l.band || (kCopyClasses > 0 && key == gl::Np);
+    if (!write(key, gpu_key((uint16_t)key, l), l.ver, both, w, grows))
         return false;
     uint32_t serial = recs_[(size_t)key].serial;
     serial_misses_ += l.rows > 0 && l.serial != serial;

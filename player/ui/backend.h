@@ -129,7 +129,7 @@ public:
     static constexpr uint32_t layer_held(uint16_t) { return 0; }
     static constexpr bool stand_stalled() { return false; }
     static constexpr bool master_whole(const FrameSources&, uint16_t, uint32_t) { return true; }
-    static constexpr void pin_view(uint16_t, uint32_t) {}
+    static constexpr bool pin_view(uint16_t, uint32_t, const PaintedExt* = nullptr) { return false; }
     static constexpr void unpin_view() {}
     static constexpr bool rest_keep(uint16_t, uint32_t) { return false; }
     static constexpr bool pane_held(int, uint32_t, uint32_t) { return true; }

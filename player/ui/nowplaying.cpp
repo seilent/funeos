@@ -2121,6 +2121,14 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         Ink art(c, InkRole::Tile, kPartArt);
         if ((hv ? hv->rest.glyph : phone_shown() && !phone_art) && aa > 0) {
             draw_centered(c, glyphs_.glyph("bluetooth", bt_glyph_px(side)), ax + side / 2, ay + side / 2, kWhite, aa);
+        } else if (aa > 0 && hv && hv->seen) {
+            const Cover* k = hv->cover >= 0 ? &cover_[hv->cover] : nullptr;
+            const Image* img = k && (k->art ? art_ && art_->gen == k->art : k->tile == tiles_.kept_tile()) ? k->tile
+                                                                                                            : nullptr;
+            if (const Image* fit = fit_art(kCovers, img, side, k && k->art ? (uint64_t)k->art : tiles_.rev()))
+                c.blit(*fit, ax, ay, aa);
+            else if (!hv->blank)
+                c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);
         } else if (aa > 0 && sliding) {
             int o = fx_round(to_px(slide_offset(now))), w = px(tok::canvasW);
             if (drag_.target != kNone) {
@@ -3723,8 +3731,10 @@ void NowPlaying::covers(int64_t now)
         int x;
         bool shown, drawn;
     } want[kCovers];
-    int n = 0, cap = held_view_.cover >= 0 ? kCovers - 1 : kCovers;
+    int keep = sliding ? held_view_.cover : kept_cover(), n = 0, cap = keep >= 0 ? kCovers - 1 : kCovers;
     auto add = [&](uint32_t track, int x, bool shown, bool drawn) {
+        if (keep >= 0 && !drawn && track == cover_[keep].track)
+            return;
         if (track != kNone && n < cap)
             want[n++] = {track, x, shown, drawn};
     };
@@ -3748,8 +3758,8 @@ void NowPlaying::covers(int64_t now)
     std::copy(cover_, cover_ + kCovers, was);
     int slot[kCovers];
     bool taken[kCovers] = {};
-    if (held_view_.cover >= 0)
-        taken[held_view_.cover] = true;
+    if (keep >= 0)
+        taken[keep] = true;
     for (int i = 0; i < n; i++) {
         slot[i] = -1;
         for (int j = 0; j < kCovers && slot[i] < 0; j++)
@@ -3787,7 +3797,7 @@ void NowPlaying::covers(int64_t now)
     const Image* phone_art =
         phone_shown() && art_ && art_->matches(phone_->address, shown_.img) && art_->np.w == side ? &art_->np : nullptr;
     for (int j = 0; j < kCovers; j++) {
-        if (j == held_view_.cover)
+        if (j == keep)
             continue;
         Cover& c = cover_[j];
         const Image* img = c.tile;
@@ -3854,8 +3864,9 @@ bool NowPlaying::cover_owed() const
 {
     if (!by_ops() || drag_.live || drag_.d != 0 || slide_busy())
         return false;
+    int keep = kept_cover();
     for (int j = 0; j < kCovers; j++)
-        if (j != held_view_.cover && cover_[j].track != kNone && !cover_[j].drawn &&
+        if (j != keep && cover_[j].track != kNone && !cover_[j].drawn &&
             (cover_[j].ask || cover_due(cover_[j])))
             return true;
     return false;
@@ -4531,7 +4542,11 @@ bool NowPlaying::np_layer(uint16_t id, LayerRef& r) const
     r.gen = gen;
     if (cover) {
         r.ox = cover_[id - kNpArt0].x;
-        r.oy = art_rect().y0;
+        int j = id - kNpArt0;
+        const HeldView* v = held_view_.on ? (held_view_.land && j == held_view_.cover ? &held_view_ : nullptr)
+                            : j == kept_cover() ? &seen_view_
+                                                : nullptr;
+        r.oy = v ? v->rest.art_y : art_rect().y0;
         r.fmt = LayerFmt::Opaque;
     } else {
         r.fmt = LayerFmt::Solid;
@@ -4629,13 +4644,13 @@ int NowPlaying::fade_keys(uint16_t* id, uint32_t* ver, int cap) const
     return n;
 }
 
-void NowPlaying::hold_view(bool glow, bool land)
+void NowPlaying::fill_view(HeldView& h, bool glow) const
 {
     Scope scope(Fit::Kept, "np");
-    HeldView h;
     h.on = true;
     h.variant = variant_;
-    h.land = land;
+    h.cover = -1;
+    h.n = 0;
     int slot = kept_.text >= 0 ? kept_.text : text_slot_;
     h.text_slot = slot;
     h.glow_key = glow ? title_glow_.key() : -1;
@@ -4648,8 +4663,11 @@ void NowPlaying::hold_view(bool glow, bool land)
     for (int j = 0; j < kCovers; j++)
         if (cover_[j].drawn && cover_[j].shown)
             h.cover = j;
-    if (h.cover >= 0 && !cover_[h.cover].art && cover_[h.cover].img)
-        cover_[h.cover].rev = tiles_.rev();
+    const Cover* k = h.cover >= 0 ? &cover_[h.cover] : nullptr;
+    h.cover_x = k ? k->x : 0;
+    h.cover_ver = k ? cover_ver_[h.cover] : 0;
+    h.cover_track = k ? k->track : kNone;
+    h.blank = art_blank();
     for (uint16_t id : {rest_layer(), (uint16_t)(kNpText0 + slot), kTailNpTicks, kTailNpStatus, kNpGlow})
         if (PaintedExt e; h.n < kHeldLayers && (id != kNpGlow || glow) && np_extent(id, e)) {
             e.version = id == kTailNpStatus ? status_ver() : e.version;
@@ -4657,8 +4675,21 @@ void NowPlaying::hold_view(bool glow, bool land)
             h.ext[h.n++] = e;
         }
     Frame f;
-    ops(f, OpsMode::Bare, 0);
+    ops(f, OpsMode::Bare, 0, 256, glow);
     h.ops.assign(f.ops, f.ops + f.n);
+}
+
+void NowPlaying::hold_view(bool glow, bool land)
+{
+    HeldView h;
+    fill_view(h, glow);
+    h.land = land;
+    const Cover* k = land && h.cover >= 0 ? &cover_[h.cover] : nullptr;
+    bool tile = k && !k->art && (k->tile == tiles_.kept_tile() || k->rev == tiles_.rev());
+    if (h.cover >= 0 && !cover_[h.cover].art && cover_[h.cover].img)
+        cover_[h.cover].rev = tiles_.rev();
+    seen_view_ = HeldView{};
+    tiles_.keep_tile(tile ? k->tile : nullptr);
     held_view_ = std::move(h);
     land_kept(true, true);
 }
@@ -4668,6 +4699,90 @@ void NowPlaying::drop_view()
     if (held_view_.on)
         mark(kSiteDropView);
     held_view_ = HeldView{};
+    tiles_.keep_tile(nullptr);
+}
+
+void NowPlaying::see_view()
+{
+    if (held_view_.on)
+        return;
+    if (lyrics_shown() || drag_.live || drag_.d != 0 || slide_busy() || text_held_) {
+        forget_view();
+        return;
+    }
+    HeldView& h = seen_view_;
+    fill_view(h, true);
+    h.land = h.seen = true;
+    if (h.cover >= 0 && !cover_[h.cover].img)
+        h.cover = -1;
+    const Cover* c = h.cover >= 0 ? &cover_[h.cover] : nullptr;
+    bool tile = c && !c->art;
+    if (tile && c->tile != tiles_.kept_tile() && c->rev != tiles_.rev()) {
+        forget_view();
+        return;
+    }
+    tiles_.keep_tile(tile ? c->tile : nullptr);
+}
+
+void NowPlaying::see_held()
+{
+    HeldView& h = held_view_;
+    if (!h.on || !h.land || h.seen)
+        return;
+    if (h.cover >= 0 && !cover_[h.cover].img)
+        h.cover = -1;
+    h.seen = true;
+    seen_view_ = std::move(h);
+    h = HeldView{};
+    mark(kSiteDropView);
+}
+
+int NowPlaying::kept_cover() const
+{
+    if (held_view_.cover >= 0)
+        return held_view_.cover;
+    const HeldView& h = seen_view_;
+    if (!h.on || h.cover < 0 || h.cover_track == shown_.track)
+        return -1;
+    const Cover& c = cover_[h.cover];
+    return c.track == h.cover_track && c.tile && c.tile == tiles_.kept_tile() ? h.cover : -1;
+}
+
+bool NowPlaying::take_view()
+{
+    HeldView& h = seen_view_;
+    if (!h.on || held_view_.on || lyrics_shown())
+        return false;
+    if (h.cover >= 0) {
+        Cover& c = cover_[h.cover];
+        if (cover_ver_[h.cover] != h.cover_ver || c.track != h.cover_track ||
+            (c.art ? !art_ || art_->gen != c.art : c.tile != tiles_.kept_tile()))
+            return false;
+        c.x = h.cover_x;
+        c.rev = tiles_.rev();
+        for (Cover& o : cover_)
+            o.drawn = o.shown = &o == &c;
+    }
+    held_view_ = std::move(h);
+    h = HeldView{};
+    return true;
+}
+
+void NowPlaying::forget_view()
+{
+    if (!seen_view_.on)
+        return;
+    seen_view_ = HeldView{};
+    if (!held_view_.on)
+        tiles_.keep_tile(nullptr);
+}
+
+int NowPlaying::seen_layers(uint16_t* layer, PaintedExt* ext, int cap) const
+{
+    int n = seen_view_.on ? std::min(seen_view_.n, cap) : 0;
+    std::copy_n(seen_view_.id, n, layer);
+    std::copy_n(seen_view_.ext, n, ext);
+    return n;
 }
 
 int NowPlaying::held_layers(uint16_t* layer, uint32_t* ver, int cap) const

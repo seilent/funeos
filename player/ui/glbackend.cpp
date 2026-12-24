@@ -2087,21 +2087,22 @@ bool GlBackend::pair_held(int key, uint32_t version) const
     return want == ov;
 }
 
-void GlBackend::pin_view(uint16_t layer, uint32_t version)
+bool GlBackend::pin_view(uint16_t layer, uint32_t version, const PaintedExt* at)
 {
     int key = painted_key(layer);
     if (!open_ || !key || key >= (int)paint_.size() || !paint_[(size_t)key].known)
-        return;
-    PaintedExt e = paint_[(size_t)key].e;
+        return false;
+    PaintedExt e = at ? *at : paint_[(size_t)key].e;
     if (e.secret || paint_[(size_t)key].secret)
-        return;
+        return false;
     uint32_t id = gpu_painted_id(key, e.gen);
     if (!table_.pin(key, id, version))
-        return;
+        return false;
     e.version = version;
     int bins = 0;
     const uint8_t* in = table_.held_src(key, id, version) ? nullptr : ink(key, bins);
     held_pins_.push_back({key, e, std::vector<uint8_t>(in, in + bins)});
+    return true;
 }
 
 void GlBackend::unpin_view()

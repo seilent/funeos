@@ -720,7 +720,7 @@ public:
     uint32_t layer_held(uint16_t layer) const;
     bool stand_stalled() const { return stand_on_ && stand_idle_ >= kStandTicks; }
     bool pair_held(int key, uint32_t version) const;
-    void pin_view(uint16_t layer, uint32_t version);
+    bool pin_view(uint16_t layer, uint32_t version, const PaintedExt* at = nullptr);
     void unpin_view();
     bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }

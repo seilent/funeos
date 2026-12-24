@@ -158,6 +158,7 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
 void TileCache::reload()
 {
     slot_reset();
+    kept_tile_ = nullptr;
     map_.clear();
     lru_.clear();
     bytes_ = maps_ = 0;
@@ -1033,6 +1034,8 @@ bool TileCache::pump()
 
 void TileCache::drop(std::unordered_map<uint64_t, Entry>::iterator it)
 {
+    if (&it->second.img == kept_tile_)
+        kept_tile_ = nullptr;
     bytes_ -= tile_cost(it->second.img);
     maps_ -= tile_maps(it->second.img);
     lru_.erase(it->second.lru);
@@ -1110,7 +1113,7 @@ bool TileCache::ahead_pending() const
 
 bool TileCache::evictable(uint64_t k, const Entry& e) const
 {
-    if (e.seen >= mark_ || std::find(pins_.begin(), pins_.end(), k) != pins_.end())
+    if (e.seen >= mark_ || &e.img == kept_tile_ || std::find(pins_.begin(), pins_.end(), k) != pins_.end())
         return false;
     return !e.ahead || std::find(set_.begin(), set_.end(), k) == set_.end();
 }

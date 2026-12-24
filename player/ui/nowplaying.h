@@ -333,6 +333,14 @@ public:
     int fade_keys(uint16_t* id, uint32_t* ver, int cap) const;
     void hold_view(bool glow, bool land);
     void drop_view();
+    void see_view();
+    void see_held();
+    bool view_seen() const { return seen_view_.on; }
+    bool glow_seen() const { return title_glow_.key() == seen_view_.glow_key; }
+    int seen_layers(uint16_t* layer, PaintedExt* ext, int cap) const;
+    const std::vector<Op>& seen_ops() const { return seen_view_.ops; }
+    bool take_view();
+    void forget_view();
     bool view_held() const { return held_view_.on; }
     int held_layers(uint16_t* layer, uint32_t* ver, int cap) const;
     bool held_other(uint16_t layer, uint32_t ver) const;
@@ -1463,8 +1471,9 @@ private:
         }
     };
     struct HeldView {
-        bool on = false, variant = false, land = false;
-        int text_slot = 0, cover = -1, glow_key = -1, n = 0;
+        bool on = false, variant = false, land = false, seen = false, blank = false;
+        int text_slot = 0, cover = -1, glow_key = -1, n = 0, cover_x = 0;
+        uint32_t cover_ver = 0, cover_track = kNone;
         int64_t at = 0;
         Shown shown;
         Ticks ticks;
@@ -1474,7 +1483,9 @@ private:
         uint16_t id[kHeldLayers] = {};
         PaintedExt ext[kHeldLayers];
         std::vector<Op> ops;
-    } held_view_;
+    } held_view_, seen_view_;
+    void fill_view(HeldView& h, bool glow) const;
+    int kept_cover() const;
     const HeldView* held_at(uint16_t id, uint32_t v) const;
     int rest_boxes(Rect* out) const;
     void rest_add(const Rect* parts, int n);

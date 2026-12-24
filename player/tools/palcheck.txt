@@ -141,7 +141,7 @@ ui/nowplaying.cpp|draw_centered(c, glyphs_.glyph(one ? "repeat" : names[i], size
 ui/nowplaying.cpp|if (!fonts_.draw(c, st, text, cx * 64 - (l + r) / 2, cy - (top + bottom) / 2, kWhite, a))|1
 ui/nowplaying.cpp|draw_centered(c, glyphs_.glyph("bluetooth", bt_glyph_px(side)), ax + side / 2, ay + side / 2, kWhite, aa);|1
 ui/nowplaying.cpp|kWhite, parts_.content);|1
-ui/nowplaying.cpp|c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);|2
+ui/nowplaying.cpp|c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);|3
 ui/overlay.cpp|c.fill({0, y0, kPortraitW, bottom_px_}, tok::color_bgElevated);|1
 ui/overlay.cpp|c.ground(kScreen, tok::color_black);|1
 ui/overlay.cpp|draw_block(c, f, ts, title_, title_b_, edge64, title_base, tbox, clip, false, kWhite,|1

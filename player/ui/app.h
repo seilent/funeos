@@ -4205,7 +4205,6 @@ private:
         void bind(const Frame& f, Presenter& p) override { a.gpu_move_bind(f, p); }
         int warm(uint16_t* ids, int cap) override;
         int land(uint16_t* keys, int cap) override;
-        void first(Presenter& p, int64_t& budget) override;
         void after(Presenter& p, int64_t& budget) override;
     };
     struct OverHooks : FrameHooks {
@@ -4289,6 +4288,9 @@ private:
         bool bound = false, art = false;
     };
     NpOwed np_snap_owed() const;
+    bool np_cover_up() const;
+    bool np_seen_take(uint16_t& refused);
+    void np_seen_keep(const Frame& f);
     bool pull_snap_gate() const;
     void pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, bool gpu);
     void pull_snap_post();
@@ -5979,8 +5981,7 @@ private:
     bool np_leave_twin_ = false;
     uint32_t warmed_gen_ = 0, np_t8_gen_ = 0;
     bool np_delta_ok_ = false, np_snap_failed_ = false;
-    int np_snap_tries_ = 0;
-    uint32_t np_snap_bare_ = 0;
+    uint32_t np_seen_sig_ = 0;
     struct NpStage {
         static constexpr int kParts = 2, kSteps = board::kGlUpSpans > 0 ? kParts + 1 : kParts;
         int step = 0;

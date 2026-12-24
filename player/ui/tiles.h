@@ -256,6 +256,8 @@ public:
     void quiet_begin() { quiet_ = true; }
     void quiet_end() { quiet_ = false; }
     void pin(uint32_t track);
+    void keep_tile(const Image* img) { kept_tile_ = img; }
+    const Image* kept_tile() const { return kept_tile_; }
     void ahead_set(const std::vector<uint32_t>& tracks, int px);
     bool ahead_want(const std::vector<uint32_t>& tracks, int px);
     bool ahead_send(const std::vector<uint32_t>& tracks, int px, const std::function<bool(size_t)>& admit);
@@ -452,6 +454,7 @@ private:
     std::unordered_map<uint64_t, std::pair<std::string, std::string>> svc_refs_;
     size_t svc_sweep_at_ = 0;
     uint32_t pin_track_ = kNone;
+    const Image* kept_tile_ = nullptr;
     std::shared_ptr<const Snapshot> snap_;
     std::string root_;
     std::unordered_map<uint32_t, ArtSource> sources_;

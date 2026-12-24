@@ -8355,6 +8355,7 @@ void App::style_switch(int64_t now)
         } else if (to) {
             cancel_touch();
             end_np_fade();
+            np_.forget_view();
             strip_.drop();
             np_.end_slide();
             reset_presses();
@@ -8751,6 +8752,7 @@ void App::turn_land(int64_t now)
 void App::np_end()
 {
     mv_.subs_on = false;
+    np_drop_view();
     Rect held = np_.art_rect();
     bool drop_owed = np_.unhold_drop();
     np_cuts_restore();
@@ -29783,6 +29785,9 @@ void App::tick_at(int64_t now)
         np_.set_covers_ahead(np_gpu_ahead());
         np_.set_rest_whole(backend_.master_whole(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver()));
         np_.set_keep(np_ops_gate() && phase_ == Phase::Np);
+        if (off_ || phase_ != Phase::Np || over_ != Over::None || saver_.visible(now) || !np_.by_ops() || !gpu_p_ ||
+            !gpu_p_->gpu_up())
+            np_.forget_view();
         if (keep_view_at_ >= 0 &&
             (!np_ops_gate() || phase_ != Phase::Np || !np_view_owed() || now - keep_view_at_ >= kNpVarWaitMs)) {
             if (std::string ids; log_info_on() && np_view_owed(&ids)) {
@@ -29800,7 +29805,7 @@ void App::tick_at(int64_t now)
             bool status_whole = np_.np_extent(kTailNpStatus, e) && backend_.layer_whole(kTailNpStatus, e.version);
             if (!text_whole || !np_.kept_moves()) {
                 np_.land_kept(text_whole, status_whole);
-            } else if (var_at_ < 0 && !np_.view_held()) {
+            } else if (var_at_ < 0 && !np_.view_held() && np_cover_up()) {
                 np_hold_view(true);
                 np_.step(now);
                 keep_view_at_ = now;
@@ -32074,7 +32079,7 @@ void App::open_now_playing(int64_t now, bool knob)
 #ifdef FD_GL
     int64_t leave_ns = 0, p0 = prof::mono_ns(), p1 = p0, p2 = p0;
     np_delta_ok_ = home_delta_ok_ = false;
-    np_snap_tries_ = 0;
+    np_drop_view();
     bool warm = false, kept = false;
     Rect pband;
     if (phase_ == Phase::Page) {
@@ -32809,6 +32814,7 @@ void App::close_now_playing(int64_t now)
     if (std::exchange(flip_np_, false))
         flip_hold_ = true;
     turns_++;
+    np_.see_held();
     end_np_fade();
     strip_.drop();
     stack_pop();
@@ -32821,6 +32827,17 @@ void App::close_now_playing(int64_t now)
     np_mask(true);
     fonts_.begin_frame(-1);
     bool leave_owed = false;
+#ifdef FD_GL
+    backend_.unpin_view();
+    NpOwed owed = np_snap_owed();
+    uint16_t refused = 0;
+    bool seen = (owed.n || owed.art) && np_seen_take(refused);
+    if (int64_t room = backend_.tick_budget() - backend_.ahead_used(); owed.n && !seen && room > 0) {
+        uint64_t sent = backend_.stats().upload;
+        backend_.paint_ahead(np_rest_src_, owed.ids, owed.n, room);
+        backend_.spend((int64_t)(backend_.stats().upload - sent));
+    }
+#endif
     if (!np_stage_take(leave_owed)) {
         content_gen_++;
 #ifdef FD_GL
@@ -32835,25 +32852,16 @@ void App::close_now_playing(int64_t now)
 #ifdef FD_GL
     np_snap_failed_ = false;
     np_stage_.snap_took = np_stage_.snap_ran && np_snap_current(true);
-    NpOwed owed = np_snap_owed();
-    if (int64_t room = backend_.tick_budget() - backend_.ahead_used(); owed.n && room > 0) {
-        uint64_t sent = backend_.stats().upload;
-        backend_.paint_ahead(np_rest_src_, owed.ids, owed.n, room);
-        backend_.spend((int64_t)(backend_.stats().upload - sent));
-    }
-    NpOwed rest = owed.n ? np_snap_owed() : NpOwed{};
-    int left = rest.n;
-    np_delta_ok_ = !left && np_snap_now(true);
-    std::string why = np_snap_failed_ ? backend_.snap_why() : left ? "still owed" : "no snapshot";
-    if (owed.n || np_snap_failed_)
+    np_delta_ok_ = np_snap_now(true);
+    std::string why = np_snap_failed_ ? backend_.snap_why() : "no snapshot";
+    if (owed.n || owed.art || np_snap_failed_)
         fprintf(stderr,
-                "funeos: t8 now playing close: layer %u want %u held %u bound %d, %d owed, %s; nav bar %d, companion %d, "
-                "%s, screen on %lld ms\n",
-                (unsigned)owed.ids[0], owed.want, owed.held, (int)owed.bound, owed.n,
-                np_delta_ok_ ? "painted" : why.c_str(), (int)prefs().nav_bar, (int)prefs().companion,
-                player_ ? player_->paused_by() : "no player", (long long)(on_at_ < 0 ? -1 : now - on_at_));
-    np_snap_tries_ = left && !rest.art ? kGpuHolds : 0;
-    np_snap_bare_ = left ? np_snap_ver(np_snap_ops(true)) : 0;
+                "funeos: t8 now playing close: layer %u want %u held %u bound %d, %d owed, cover %d, refused by %u, %s; "
+                "nav bar %d, companion %d, %s, screen on %lld ms\n",
+                (unsigned)owed.ids[0], owed.want, owed.held, (int)owed.bound, owed.n, (int)owed.art, (unsigned)refused,
+                !np_delta_ok_ ? why.c_str() : seen ? "kept frame" : "painted", (int)prefs().nav_bar,
+                (int)prefs().companion, player_ ? player_->paused_by() : "no player",
+                (long long)(on_at_ < 0 ? -1 : now - on_at_));
     if (!np_delta_ok_ && gpu_p_ && gpu_p_->gpu_up()) {
         GpuPaths& g = backend_.paths();
         g.npstale++;
@@ -37289,45 +37297,6 @@ int App::MoveHooks::warm(uint16_t* ids, int cap)
     return n;
 }
 
-void App::MoveHooks::first(Presenter&, int64_t& budget)
-{
-    if (a.move_.kind() != MoveKind::T8 || a.np_delta_ok_ || a.np_snap_tries_ <= 0)
-        return;
-    GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
-    bool same = a.np_.by_ops() && a.np_snap_ver(a.np_snap_ops(true)) == a.np_snap_bare_;
-    bool shown = a.backend_.path() != GpuPath::None || a.mv_.subs_drawn;
-    bool stop = !same || shown || (n.painted && n.rows >= n.t.h);
-    if (!stop && budget <= 0)
-        return;
-    a.np_snap_tries_ = stop ? 0 : a.np_snap_tries_ - 1;
-    NpOwed owed = a.np_snap_owed();
-    if (owed.n && !stop) {
-        a.backend_.paint_ahead(a.np_rest_src_, owed.ids, owed.n, budget);
-        owed = a.np_snap_owed();
-    }
-    std::string why = !same ? "page changed" : shown ? "move shown" : stop ? "page copy up" : "still owed";
-    if (!stop && !owed.n) {
-        MipView v = n.v;
-        uint32_t stamp = n.stamp, ver = n.ver;
-        a.np_snap_tries_ = 0;
-        a.np_delta_ok_ = !owed.art && a.np_snap_now(true);
-        why = owed.art ? "art owed" : "no snapshot";
-        if (a.np_delta_ok_ && board::kGlUpSpans == 0)
-            a.mv_.np_owed = a.mv_.np_cuts;
-        if (!a.np_delta_ok_ && n.ver != ver) {
-            why = a.backend_.snap_why();
-            n.v = v;
-            n.t = gl_pan_geom(v);
-            n.at = v.r;
-            n.stamp = stamp;
-            a.backend_.fit(n, gl::Np);
-        }
-    }
-    if (!a.np_delta_ok_ && a.np_snap_tries_ == 0)
-        fprintf(stderr, "funeos: t8 now playing close: the leave draws its own page copy, layer %u, %d owed, %s\n",
-                (unsigned)owed.ids[0], owed.n, why.c_str());
-}
-
 void App::MoveHooks::after(Presenter&, int64_t& budget)
 {
     int64_t spare = a.shot_spare_ >= 0 ? a.shot_spare_ : std::max<int64_t>(0, a.period_ns_ - a.frame_ns_) / 2;
@@ -37489,7 +37458,8 @@ uint32_t App::np_snap_ver(const Frame& f) const
 void App::np_snap_frame(Frame& f, bool bare) const
 {
     f.reset(bare ? 0 : palette(dark_scheme()).bg, "np", (int)Phase::Np, (int)Over::None, 0);
-    np_.ops(f, bare ? NowPlaying::OpsMode::Bare : NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
+    using Mode = NowPlaying::OpsMode;
+    np_.ops(f, !bare ? Mode::Shown : np_.view_held() ? Mode::Held : Mode::Bare, op_ids(OpFamily::Np).first);
 }
 
 const Frame& App::np_rest_ops() const
@@ -37550,6 +37520,73 @@ App::NpOwed App::np_snap_owed() const
         o.ids[o.n++] = q.layer;
     }
     return o;
+}
+
+bool App::np_cover_up() const
+{
+    uint16_t id[NowPlaying::kFadeKeys];
+    uint32_t ver[NowPlaying::kFadeKeys];
+    for (int i = 0, n = np_.fade_keys(id, ver, NowPlaying::kFadeKeys); i < n; i++)
+        if (id[i] >= kNpArt0 && id[i] < kNpArt0 + kNpArts && !backend_.layer_whole(id[i], ver[i]))
+            return false;
+    return true;
+}
+
+bool App::np_seen_take(uint16_t& refused)
+{
+    uint16_t layer[NowPlaying::kHeldLayers];
+    PaintedExt ext[NowPlaying::kHeldLayers];
+    bool whole[NowPlaying::kHeldLayers] = {};
+    int n = np_.seen_layers(layer, ext, NowPlaying::kHeldLayers);
+    for (int i = 0; i < n; i++)
+        whole[i] = backend_.pin_view(layer[i], ext[i].version, &ext[i]);
+    bool ok = n > 0;
+    for (const Op& o : np_.seen_ops()) {
+        if (o.kind != OpKind::Quad || (o.layer == kNpGlow && !np_.glow_seen()))
+            continue;
+        int i = (int)(std::find(layer, layer + n, o.layer) - layer);
+        if (i < n ? whole[i] : backend_.layer_whole(o.layer, o.version))
+            continue;
+        refused = o.layer;
+        ok = false;
+        break;
+    }
+    if (ok && np_.take_view())
+        return true;
+    if (ok)
+        refused = kNpArt0;
+    backend_.unpin_view();
+    return false;
+}
+
+void App::np_seen_keep(const Frame& f)
+{
+    uint32_t sig = np_snap_ver(f);
+    if (np_.view_seen() && sig == np_seen_sig_)
+        return;
+    const std::vector<Op>& was = np_.seen_ops();
+    bool stale = false, moved = false;
+    for (int i = 0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        bool ours = o.layer >= kNpArt0 && o.layer < kNpArt0 + kNpArts;
+        for (uint16_t id : kNpRestLayers)
+            ours = ours || o.layer == id;
+        if (o.kind != OpKind::Quad || !ours)
+            continue;
+        if (!backend_.layer_whole(o.layer, o.version))
+            stale = true;
+        else
+            moved = moved || std::none_of(was.begin(), was.end(), [&](const Op& w) {
+                        return w.layer == o.layer && w.version == o.version;
+                    });
+    }
+    if (stale) {
+        if (moved)
+            np_.forget_view();
+        return;
+    }
+    np_seen_sig_ = sig;
+    np_.see_view();
 }
 
 bool App::np_snap_now(bool bare)
@@ -46810,6 +46847,10 @@ Rect App::np_show(int64_t now, Presenter& p)
     if (sh == fd::Shown::None || sh == fd::Shown::Held)
         return {};
     toast_tailed_ = true;
+#ifdef FD_GL
+    if (sh == fd::Shown::Gpu)
+        np_seen_keep(f);
+#endif
     return sh == fd::Shown::Cpu ? f.damage : Rect{};
 }
 

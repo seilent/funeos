@@ -5196,6 +5196,36 @@ void zm_glow_lines()
     zm_report("glow build ref", r, kZmFrame);
     printf("zm glow build: the kernel mask and the ref mask %s (%dx%d)\n", out.rot == rout.rot ? "equal" : "DIFFER",
            out.w, out.h);
+    int pd = px(tok::pressGlowDilate), pg = px(tok::pressGlow), th = kPortraitW * 18 / 100;
+    const struct {
+        const char* name;
+        int w, h, d, grow, reach;
+    } boxes[] = {{"long title", kPortraitW * 11 / 20, th, pd, pg, pg},
+                 {"narrow", 3, th, pd, pg, pg},
+                 {"low", th, 2, pd, pg, pg},
+                 {"grow 1", 9, 7, 1, 1, 1},
+                 {"no reach", g.text_w, g.text_h, g.dilate, g.grow, 0},
+                 {"wide blur", g.text_w, g.text_h, 2, 60, 60}};
+    for (const auto& b : boxes) {
+        src.w = b.w + 2 * b.d;
+        src.h = b.h + 2 * b.d;
+        src.rot.assign((size_t)src.w * src.h, 0);
+        ink = zk_glyphs(b.w, b.h);
+        for (int y = 0; y < b.h; y++)
+            for (int x = 0; x < b.w; x++)
+                src.rot[src.index(x + b.d, y + b.d)] = ink[(size_t)y * b.w + x];
+        auto build = [&] {
+            dilate_coverage(src, b.d, dil);
+            glow_coverage(dil, b.grow, out, 0, b.reach);
+        };
+        build();
+        zm_dilate_ref(src, b.d, rdil);
+        zm_glow_ref(rdil, b.grow, rout, b.reach);
+        printf("zm glow build %s: the kernel mask and the ref mask %s (%dx%d)\n", b.name,
+               out.rot == rout.rot ? "equal" : "DIFFER", out.w, out.h);
+        if (&b == boxes)
+            zm_report("glow build long title", bench("zm glow build long title", out.w * out.h, build), kZmFrame);
+    }
 }
 
 void zm_frame_glow_lines()

@@ -99,7 +99,7 @@ void reserve_press_glow()
     fill(glow_dil.rot);
     for (std::vector<uint8_t>& m : glow_masks)
         fill(m);
-    reserve_cover_scratch(n, (size_t)(kPortraitW + 2 * r));
+    reserve_cover_scratch(n, (size_t)std::max(2 * (kPortraitW + 4 * r + 1), 3 * (kPortraitW + 2 * r)));
 }
 
 GlowMask& GlowMask::operator=(const GlowMask& o)
@@ -1267,11 +1267,14 @@ bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect c
     src.h = b.h;
     src.rot.resize((size_t)src.w * src.h);
     Surface sf = b.surface();
-    for (int y = 0; y < src.h; y++)
-        for (int x = 0; x < src.w; x++) {
-            uint32_t v = LiveF::unpack(sf.at(x, y));
-            src.rot[src.index(x, y)] = (uint8_t)std::max({v >> 16 & 255, v >> 8 & 255, v & 255});
+    for (int y = 0; y < src.h; y++) {
+        const Buffer::T* s = &sf.at(0, y);
+        uint8_t* o = src.rot.data() + src.index(0, y);
+        for (int x = 0, w = src.w; x < w; x++) {
+            uint32_t v = LiveF::unpack(s[x]);
+            o[x] = (uint8_t)std::max({v >> 16 & 255, v >> 8 & 255, v & 255});
         }
+    }
     dilate_coverage(src, d, dil);
     mask_.take((size_t)(dil.w + 2 * g) * (size_t)(dil.h + 2 * g));
     glow_coverage(dil, g, mask_, 0, g);

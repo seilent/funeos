@@ -1992,7 +1992,7 @@ struct GlowCoreJob {
 
     GlowCoreJob(int w_, int h_, int src_, int hole_)
         : w(w_), h(h_), src(src_), hole(hole_), d(px(tok::tileGlowDilate)), g(px(tok::tileGlow)), at(d + src_),
-          dilate(sa, sb, sl), glow(sa, sb), out(std::make_shared<Coverage>())
+          dilate(sa, sb, sl), glow(sa, sb, sl), out(std::make_shared<Coverage>())
     {
         s.w = w + 2 * d;
         s.h = h + 2 * d;

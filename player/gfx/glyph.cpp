@@ -6,6 +6,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <type_traits>
+
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 namespace fd {
 
@@ -509,20 +514,128 @@ void reserve_cover_scratch(size_t n, size_t line)
 
 namespace {
 
-template <class Quot>
-void box_line(const uint8_t* sp, uint8_t* dp, int r, int len, size_t step, Quot quot)
+static_assert(std::is_same_v<LiveL, Rows>, "the box and dilate passes walk a coverage row by row");
+
+#if !defined(__mips__)
+using Bytes = uint8_t __attribute__((vector_size(16)));
+using Half = uint8_t __attribute__((vector_size(8)));
+using Sums = uint16_t __attribute__((vector_size(16)));
+constexpr int kSums = 8, kBytes = 16;
+
+template <class V, class T> inline V load(const T* p)
 {
-    int n = 2 * r + 1;
-    int sum = 0;
-    for (int i = 0; i < std::min(r, len); i++)
-        sum += sp[(size_t)i * step];
-    for (int i = 0; i < len; i++) {
-        if (i + r < len)
-            sum += sp[(size_t)(i + r) * step];
-        if (i - r - 1 >= 0)
-            sum -= sp[(size_t)(i - r - 1) * step];
-        dp[(size_t)i * step] = (uint8_t)quot((uint32_t)(sum + n / 2));
+    V v;
+    std::memcpy(&v, p, sizeof v);
+    return v;
+}
+
+template <class V, class T> inline void save(T* p, V v) { std::memcpy(p, &v, sizeof v); }
+
+inline Sums wide(const uint8_t* p) { return __builtin_convertvector(load<Half>(p), Sums); }
+
+inline Sums mul_high(Sums v, uint16_t m)
+{
+#if defined(__aarch64__)
+    uint16x8_t u = (uint16x8_t)v;
+    uint32x4_t lo = vmull_n_u16(vget_low_u16(u), m), hi = vmull_high_n_u16(u, m);
+    return (Sums)vuzp2q_u16(vreinterpretq_u16_u32(lo), vreinterpretq_u16_u32(hi));
+#else
+    for (int i = 0; i < kSums; i++)
+        v[i] = (uint16_t)((uint32_t)v[i] * m >> 16);
+    return v;
+#endif
+}
+#endif
+
+struct MulQuot {
+    uint32_t m;
+    int s;
+
+    uint32_t one(uint32_t v) const { return v * m >> s; }
+#if !defined(__mips__)
+    Sums eight(Sums v) const
+    {
+        return s > 16 ? mul_high(v, (uint16_t)m) >> (s - 16) : mul_high(v, (uint16_t)(m << (16 - s)));
     }
+#endif
+};
+
+struct DivQuot {
+    uint32_t n;
+
+    uint32_t one(uint32_t v) const { return v / n; }
+#if !defined(__mips__)
+    Sums eight(Sums v) const { return v / (uint16_t)n; }
+#endif
+};
+
+#if !defined(__mips__)
+template <class Quot> void box_line(const uint8_t* s, uint8_t* d, int r, int w, uint16_t* at, Quot quot)
+{
+    std::fill_n(at, r + 1, 0);
+    uint16_t sum = 0, half = (uint16_t)r, *p = at + r + 1;
+    for (int x = 0; x < w; x++)
+        p[x] = sum = (uint16_t)(sum + s[x]);
+    std::fill_n(p + w, r, sum);
+    const uint16_t* to = p + r;
+    int x = 0;
+    for (; x + kSums <= w; x += kSums)
+        save(d + x, __builtin_convertvector(quot.eight(load<Sums>(to + x) - load<Sums>(at + x) + half), Half));
+    for (; x < w; x++)
+        d[x] = (uint8_t)quot.one((uint32_t)(uint16_t)(to[x] - at[x]) + half);
+}
+#else
+template <class Quot> void box_line(const uint8_t* s, uint8_t* d, int r, int w, uint16_t*, Quot quot)
+{
+    uint32_t sum = (uint32_t)r;
+    for (int x = 0; x < std::min(r, w); x++)
+        sum += s[x];
+    int in = std::max(w - r, 0), out = std::min(r + 1, w), a = std::min(in, out), b = std::max(in, out), x = 0;
+    for (; x < a; x++)
+        d[x] = (uint8_t)quot.one(sum += s[x + r]);
+    if (in > out)
+        for (; x < b; x++) {
+            sum += (uint32_t)s[x + r] - s[x - r - 1];
+            d[x] = (uint8_t)quot.one(sum);
+        }
+    else
+        for (; x < b; x++)
+            d[x] = (uint8_t)quot.one(sum);
+    for (; x < w; x++)
+        d[x] = (uint8_t)quot.one(sum -= s[x - r - 1]);
+}
+#endif
+
+template <class Quot>
+void box_row(const uint8_t* in, const uint8_t* out, uint16_t* sums, uint8_t* d, int r, int w, Quot quot)
+{
+    uint16_t half = (uint16_t)r;
+    int x = 0;
+#if !defined(__mips__)
+    for (; x + kSums <= w; x += kSums) {
+        Sums v = load<Sums>(sums + x) + wide(in + x) - wide(out + x);
+        save(sums + x, v);
+        save(d + x, __builtin_convertvector(quot.eight(v + half), Half));
+    }
+#endif
+    for (; x < w; x++) {
+        uint32_t v = (uint32_t)sums[x] + in[x] - out[x];
+        sums[x] = (uint16_t)v;
+        d[x] = (uint8_t)quot.one(v + half);
+    }
+}
+
+void max_row(uint8_t* d, const uint8_t* a, const uint8_t* b, int w)
+{
+    int x = 0;
+#if !defined(__mips__)
+    for (; x + kBytes <= w; x += kBytes) {
+        Bytes u = load<Bytes>(a + x), v = load<Bytes>(b + x);
+        save(d + x, u > v ? u : v);
+    }
+#endif
+    for (; x < w; x++)
+        d[x] = std::max(a[x], b[x]);
 }
 
 }
@@ -545,6 +658,8 @@ void GlowBands::begin(const Coverage& src, int grow, Coverage& out, int hole, in
         return;
     a_.assign((size_t)w_ * h_, 0);
     b_.assign((size_t)w_ * h_, 0);
+    int r = reach > 0 ? (reach + 2) / 3 : std::max(1, grow / 3);
+    line_.resize((size_t)std::max(2 * (w_ + 2 * r + 1), 3 * w_));
     stage_ = 0;
 }
 
@@ -568,26 +683,35 @@ bool GlowBands::step()
     int w = w_, h = h_;
     if (stage_ == 0) {
         if (at_ < src_->h)
-            for (int x = 0; x < src_->w; x++)
-                a_[(size_t)(at_ + grow_) * w + x + grow_] = src_->rot[src_->index(x, at_)];
+            std::copy_n(src_->rot.data() + src_->index(0, at_), src_->w, a_.data() + (size_t)(at_ + grow_) * w + grow_);
         if (++at_ >= src_->h)
             enter(1);
     } else if (stage_ <= 6) {
         bool col = (stage_ - 1) & 1;
-        const std::vector<uint8_t>& in = col ? b_ : a_;
-        std::vector<uint8_t>& to = col ? a_ : b_;
-        size_t line = col ? 1 : (size_t)w, step = col ? (size_t)w : 1;
-        int len = col ? h : w, lines = col ? w : h;
-        const uint8_t* sp = in.data() + (size_t)at_ * line;
-        uint8_t* dp = to.data() + (size_t)at_ * line;
-        if (q_.m) {
-            BoxDiv q = q_;
-            box_line(sp, dp, r_, len, step, [q](uint32_t v) { return v * q.m >> q.s; });
-        } else {
-            uint32_t n = (uint32_t)n_;
-            box_line(sp, dp, r_, len, step, [n](uint32_t v) { return v / n; });
+        const uint8_t* in = col ? b_.data() : a_.data();
+        uint8_t* to = (col ? a_.data() : b_.data()) + (size_t)at_ * w;
+        uint16_t* sums = reinterpret_cast<uint16_t*>(line_.data());
+        const uint8_t* none = line_.data() + 2 * (size_t)w;
+        auto row = [&](int y) { return y >= 0 && y < h ? in + (size_t)y * w : none; };
+        if (col && at_ == 0) {
+            std::fill_n(line_.data(), 3 * (size_t)w, 0);
+            for (int y = 0; y < std::min(r_, h); y++) {
+                const uint8_t* s = row(y);
+                for (int x = 0; x < w; x++)
+                    sums[x] = (uint16_t)(sums[x] + s[x]);
+            }
         }
-        if (++at_ >= lines) {
+        auto pass = [&](auto quot) {
+            if (col)
+                box_row(row(at_ + r_), row(at_ - r_ - 1), sums, to, r_, w, quot);
+            else
+                box_line(row(at_), to, r_, w, sums, quot);
+        };
+        if (q_.m)
+            pass(MulQuot{q_.m, q_.s});
+        else
+            pass(DivQuot{(uint32_t)n_});
+        if (++at_ >= h) {
             if (q_.m)
                 div_passes.fetch_add(1, std::memory_order_relaxed);
             enter(stage_ + 1);
@@ -595,9 +719,12 @@ bool GlowBands::step()
     } else if (stage_ == 7) {
         int64_t cut = (int64_t)4 * hole_ * hole_;
         int y = at_;
-        for (int x = 0; x < w; x++) {
+        uint8_t* d = out_->rot.data() + out_->index(0, y);
+        std::copy_n(a_.data() + (size_t)y * w, w, d);
+        for (int x = 0; hole_ > 0 && x < w; x++) {
             int64_t dx = 2 * x + 1 - w, dy = 2 * y + 1 - h;
-            store(*out_, x, y, hole_ > 0 && dx * dx + dy * dy < cut ? 0 : a_[(size_t)y * w + x]);
+            if (dx * dx + dy * dy < cut)
+                d[x] = 0;
         }
         if (++at_ >= h)
             stage_ = 8;
@@ -607,7 +734,7 @@ bool GlowBands::step()
 
 void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole, int reach)
 {
-    GlowBands bands(cover_scratch.a, cover_scratch.b);
+    GlowBands bands(cover_scratch.a, cover_scratch.b, cover_scratch.line);
     bands.begin(src, grow, out, hole, reach);
     while (!bands.step()) {
     }
@@ -641,17 +768,13 @@ bool DilateBands::step()
     uint8_t* p = line_.data();
     auto take = [&](int j) {
         int y = j - r;
-        if (y < 0 || y >= h)
-            return;
-        const uint8_t* s = &b[(size_t)y * w];
-        for (int x = 0; x < w; x++)
-            p[x] = std::max(p[x], s[x]);
+        if (y >= 0 && y < h)
+            max_row(p, p, &b[(size_t)y * w], w);
     };
     switch (stage_) {
     case 0: {
         int y = at_;
-        for (int x = 0; x < w; x++)
-            a[(size_t)y * w + x] = src_->rot[src_->index(x, y)];
+        std::copy_n(src_->rot.data() + src_->index(0, y), w, &a[(size_t)y * w]);
         if (++at_ >= h) {
             stage_ = 1;
             at_ = 0;
@@ -662,6 +785,14 @@ bool DilateBands::step()
         int y = at_;
         uint8_t* d = &b[(size_t)y * w];
         std::copy_n(&a[(size_t)y * w], w, p + r);
+#if !defined(__mips__)
+        std::fill_n(p, r, 0);
+        std::fill_n(p + r + w, r, 0);
+        int span = 1;
+        for (; 2 * span <= k; span *= 2)
+            max_row(p, p, p + span, lw - 2 * span + 1);
+        max_row(d, p, p + k - span, w);
+#else
         for (int b0 = (w - 1) / k * k; b0 >= 0; b0 -= k) {
             uint8_t m = 0;
             for (int j = std::min(lw, b0 + k) - 1; j >= b0; j--) {
@@ -678,6 +809,7 @@ bool DilateBands::step()
                     d[j - 2 * r] = std::max(d[j - 2 * r], m);
             }
         }
+#endif
         if (++at_ >= h) {
             stage_ = 2;
             at_ = (h - 1) / k * k;
@@ -704,9 +836,7 @@ bool DilateBands::step()
             take(j);
             if (j < 2 * r)
                 continue;
-            const uint8_t* s = &a[(size_t)(j - 2 * r) * w];
-            for (int x = 0; x < w; x++)
-                store(*out_, x, j - 2 * r, std::max(s[x], p[x]));
+            max_row(out_->rot.data() + out_->index(0, j - 2 * r), &a[(size_t)(j - 2 * r) * w], p, w);
         }
         at_ += k;
         if (at_ >= lh)

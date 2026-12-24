@@ -58,13 +58,15 @@ private:
 
 class GlowBands {
 public:
-    GlowBands(std::vector<uint8_t>& a, std::vector<uint8_t>& b) : a_(a), b_(b) {}
+    GlowBands(std::vector<uint8_t>& a, std::vector<uint8_t>& b, std::vector<uint8_t>& line) : a_(a), b_(b), line_(line)
+    {
+    }
     void begin(const Coverage& src, int grow, Coverage& out, int hole, int reach);
     bool step();
 
 private:
     void enter(int stage);
-    std::vector<uint8_t> &a_, &b_;
+    std::vector<uint8_t> &a_, &b_, &line_;
     const Coverage* src_ = nullptr;
     Coverage* out_ = nullptr;
     BoxDiv q_;

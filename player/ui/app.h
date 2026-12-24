@@ -4400,7 +4400,7 @@ private:
         int64_t tick_cap() const override;
         int due(uint16_t* ids, int cap) const override;
         bool fills() const override;
-        bool holds_arrive() const override;
+        bool holds(WarmBy by) const override;
         void fill(int64_t& budget) override;
     };
     struct OverHooks : FrameHooks {
@@ -6564,6 +6564,7 @@ private:
         int land(uint16_t* keys, int cap) override;
         bool owed(Presenter& p, int64_t& budget) override;
         void after(Presenter& p, int64_t& budget) override;
+        bool holds(WarmBy by) const override;
     };
     bool pivot_source(const Op& o, GlSrc& s) const;
     static int pivot_role(uint16_t layer);

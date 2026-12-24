@@ -1904,7 +1904,8 @@ bool op_shown(const Op& o) { return o.a > 0 && !op_bounds(o).intersect(o.clip).i
 
 }
 
-int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t end, uint16_t only, bool arrives)
+int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t end, uint16_t only,
+                           const FrameHooks* h)
 {
     uint64_t sent = table_.upload();
     bool mapped = false;
@@ -1912,7 +1913,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
     for (Warm owner : kWarmOrder)
         for (WarmSet& w : sets_)
             for (size_t i = 0; w.owner == owner && (!drag_pass_ || w.by == WarmBy::PageDrag) &&
-                               !(arrives && w.by == WarmBy::PageArrive) && i < w.ids.size() &&
+                               !(h && h->holds(w.by)) && i < w.ids.size() &&
                                budget > 0 && !warm_late(budget, 0, 0);
                  i++) {
                 if (only && w.ids[i] != only)
@@ -4724,7 +4725,7 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     budget = std::min(budget, std::max<int64_t>(ups_.room - (int64_t)(table_.upload() - at), 0));
     left = std::min(left, paint_tick_ - (painted_ - p0));
     if (!late_warm || run_.in_hold)
-        ups_.warm = warm_up(budget, left, true, -1, 0, h.holds_arrive());
+        ups_.warm = warm_up(budget, left, true, -1, 0, &h);
 }
 
 int64_t GlBackend::on_time_room(const Presenter& p) const
@@ -5636,7 +5637,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 }
                 bool next = o.follows && seq && run.first == seq && depth() > 1;
                 if (int64_t b = room(); b > 0 && !next && warm_owed())
-                    warm_up(b, b, true, until, 0, h.holds_arrive());
+                    warm_up(b, b, true, until, 0, &h);
                 int64_t up = (int64_t)(table_.upload() - from);
                 GpuUps& u = ups_ring_[(ups_at_ - 1) % std::size(ups_ring_)];
                 if (up > 0 && seq && log_info_on() && u.seq == seq) {

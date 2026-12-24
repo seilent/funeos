@@ -38703,9 +38703,10 @@ bool App::MoveHooks::fills() const
     return a.mv_.np_later || a.opens_late() || a.hub_copy_late();
 }
 
-bool App::MoveHooks::holds_arrive() const
+bool App::MoveHooks::holds(WarmBy by) const
 {
-    return kOpenAfterPost && a.arrive_gates() && a.move_.held(Part::Content) && a.mv_.shown < a.arrive_bound();
+    return by == WarmBy::PageArrive && kOpenAfterPost && a.arrive_gates() && a.move_.held(Part::Content) &&
+           a.mv_.shown < a.arrive_bound();
 }
 
 void App::MoveHooks::fill(int64_t& budget)
@@ -55753,6 +55754,11 @@ bool App::PivHooks::owed(Presenter&, int64_t& budget)
     bool done = a.pane_put(k, budget, true);
     budget -= (int64_t)(a.backend_.stats().upload - sent);
     return done;
+}
+
+bool App::PivHooks::holds(WarmBy by) const
+{
+    return album && (by == WarmBy::RestPage || by == WarmBy::PageDrag) && a.album_.pane().moving();
 }
 
 void App::PivHooks::after(Presenter&, int64_t& budget)

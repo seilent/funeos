@@ -5493,7 +5493,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                         warm_end_ = -1;
                     }
                 }
-                if (int64_t b = room(); b > 0 && warm_owed())
+                bool next = o.follows && seq && run.first == seq && depth() > 1;
+                if (int64_t b = room(); b > 0 && !next && warm_owed())
                     warm_up(b, b, true, until, 0, h.holds_arrive());
                 int64_t up = (int64_t)(table_.upload() - from);
                 GpuUps& u = ups_ring_[(ups_at_ - 1) % std::size(ups_ring_)];

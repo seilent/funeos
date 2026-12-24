@@ -50870,6 +50870,7 @@ bool App::over_show(Presenter& p, int64_t now, Rect clip)
     FrameHooks h;
 #endif
     o.snap_only = over_ == Over::Jump && jump_cut_;
+    o.late_warm = o.follows = over_card(over_) && over_moving_;
     fd::Shown shown = show(over_fr_, over_src_, p, now, h, o);
     over_shown_ver_ = over_ver_;
     if (pid) {

@@ -2025,6 +2025,14 @@ Lyrics shot_lyric(const std::string& how)
               "[00:09.00]丸屋根の下で\n"
               "[00:12.00]もう一度頭を縫い直す\n"
               "[00:15.00]静かな木立\n";
+    else if (how == "cjkmark")
+        lrc = "[00:02.00]夜明けの空\n[00:04.00]ヨルノミズタマリーチ\n[00:09.00]静かな木立\n";
+    else if (how == "cjkcomma")
+        lrc = "[00:02.00]夜明けの空\n[00:04.00]雨の坂道の上から、灯りを待つ\n[00:09.00]静かな木立\n";
+    else if (how == "cjkopen")
+        lrc = "[00:02.00]夜明けの空\n[00:04.00]はじまりの歌を「灯り」と呼ぶ\n[00:09.00]静かな木立\n";
+    else if (how == "cjkspace")
+        lrc = "[00:02.00]夜明けの空\n[00:04.00]\u3000灯りを待つ\n[00:09.00]\u3000\n[00:12.00]静かな木立\n";
     else if (how == "accent")
         lrc = "[00:00.00]Été à Zürich\n[00:02.00]Quelque part, jusqu'à Genève\n"
               "[00:04.00]Jamais déjà vu, quelque part. Éve, Ångström, Ça y est\n"

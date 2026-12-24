@@ -14,6 +14,7 @@ using Width = std::function<int(size_t, size_t)>;
 using Step = std::function<size_t(size_t, size_t)>;
 
 constexpr size_t kKeptLines = 128, kKeptText = 1024;
+constexpr std::string_view kIdeoSpace = "\xE3\x80\x80";
 
 bool same_face(const TextStyle& a, const TextStyle& b)
 {
@@ -270,20 +271,64 @@ void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s
                  bool path, bool gt, const std::function<bool(size_t)>& breaks)
 {
     out.clear();
+    auto first = [&](size_t i) {
+        const char* q = s.data() + i;
+        return utf8_next(q, s.data() + s.size());
+    };
+    auto before = [&](size_t i) {
+        uint32_t c = 0;
+        while (i > 0) {
+            size_t b = i - 1;
+            while (b > 0 && ((unsigned char)s[b] & 0xC0) == 0x80)
+                b--;
+            const char* q = s.data() + b;
+            c = utf8_next(q, s.data() + i);
+            i = b;
+            if (!bidi_mark(c))
+                break;
+        }
+        return c;
+    };
+    auto tight = [&](size_t i) {
+        if (i == 0 || s[i - 1] == ' ' || (i >= 3 && s.substr(i - 3, 3) == kIdeoSpace))
+            return false;
+        return cjk_break(before(i)) || cjk_break(first(i));
+    };
+    size_t lead = 0;
+    while (s.substr(lead, kIdeoSpace.size()) == kIdeoSpace)
+        lead += kIdeoSpace.size();
+    auto allowed = [&](size_t i) {
+        return breaks || (i > lead && (!tight(i) || (!sticks(first(i)) && !opens(before(i)))));
+    };
+    auto word = [&](size_t i) {
+        size_t sp = s.find(' ', i);
+        if (!breaks)
+            sp = std::min(sp, s.find(kIdeoSpace, std::max(i, lead)));
+        bool last = sp == std::string_view::npos;
+        size_t gap = last ? s.size() : sp, end = breaks ? gap : word_end(s, i, gap);
+        size_t sl = path && i + 1 < end ? s.substr(0, end).find('/', i + 1) : std::string_view::npos;
+        if (sl != std::string_view::npos && sl + 1 < end)
+            return std::make_pair(sl + 1, sl + 1);
+        return std::make_pair(end, end < gap || last ? end : sp + (s[sp] == ' ' ? 1 : kIdeoSpace.size()));
+    };
     size_t lb = 0, le = 0, lw = 0, lp = 0, i = 0;
     bool line = false;
+    auto moves = [&](std::pair<size_t, size_t> w) {
+        while (width(lw, w.first) <= width64) {
+            if (w.second >= s.size() || allowed(w.second))
+                return true;
+            w = word(w.second);
+        }
+        return false;
+    };
     while (i < s.size() && out.size() < max_rows) {
-        size_t sp = s.find(' ', i);
-        size_t gap = sp == std::string_view::npos ? s.size() : sp, end = breaks ? gap : word_end(s, i, gap);
-        size_t sl = path && i + 1 < end ? s.substr(0, end).find('/', i + 1) : std::string_view::npos;
-        bool cut = sl != std::string_view::npos && sl + 1 < end;
-        size_t we = cut ? sl + 1 : end;
-        size_t next = cut ? sl + 1 : end < gap || sp == std::string_view::npos ? end : sp + 1;
+        std::pair<size_t, size_t> w = word(i);
+        size_t we = w.first, next = w.second;
         size_t cb = line ? lb : i;
         if (width(cb, we) <= width64) {
             if (!line)
                 lw = cb;
-            else if (we > i) {
+            else if (we > i && allowed(i)) {
                 lw = i;
                 lp = le;
             }
@@ -295,7 +340,7 @@ void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s
         }
         bool seed = line && breaks;
         if (line && !seed) {
-            if (gt && s[i] == '>' && lw > lb) {
+            if (lw > lb && ((gt && s[i] == '>') || (!allowed(i) && out.size() + 1 < max_rows && moves(w)))) {
                 out.push_back({lb, lp});
                 line = false;
                 i = lw;

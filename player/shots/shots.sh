@@ -538,7 +538,8 @@ mirev_list=(mirev:800:push:fwd mirev:800:push:10 mirev:800:push:50 mirev:800:pus
 
 lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:accent lymode:1000:before lymode:1000:none
     lymode:1000:idtag lymode:1000:pending lymode:1000:plain lymode:1000:marks
-    lymode:1000:kana lymode:1000:kananfc)
+    lymode:1000:kana lymode:1000:kananfc lymode:1000:cjkmark lymode:1000:cjkcomma lymode:1000:cjkopen
+    lymode:1000:cjkspace)
 lydim_list=(lydim:1000:short lydim:1000:plain lydim:1000:t10 lydim:40:enter lydim:40:leave lydim:1000:short:off
     lydim:1000:short:none lydim:1000:short:white lydim:1000:short:hi lydim:1000:long:hi)
 lyfade_list=(lyfade:150:back:100 lyfade:500:key:380)

@@ -2442,6 +2442,32 @@ private:
         std::vector<uint32_t> tracks;
         std::string title, source;
     };
+    struct SheetAsk {
+        SheetTarget t;
+        std::vector<std::string> verbs;
+        std::string id;
+        int path_row = -1, svc_item = -1, eq_out = 0;
+        uint32_t gone = 0;
+        SvcRow svc;
+        EqPane::ERow eq;
+    };
+    struct SheetInk {
+        Scheme scheme = Scheme::Dark;
+        uint32_t accent = 0;
+        bool off = false;
+        uint32_t faces = 0;
+        bool operator==(const SheetInk& o) const
+        {
+            return scheme == o.scheme && accent == o.accent && off == o.off && faces == o.faces;
+        }
+    };
+    struct SheetPrep {
+        int64_t at = -1;
+        bool done = true;
+        Menu menu;
+        std::vector<WarmText> text;
+        SheetInk ink;
+    };
     struct RowItem {
         SettingsPage::Key key = SettingsPage::Key::None;
         EqField field = EqField::Type;
@@ -2948,7 +2974,7 @@ private:
     void web_usb_tick(int64_t now);
     void web_tick(int64_t now);
     bool web_leave(int64_t now);
-    bool web_sheet(SheetTarget& t);
+    bool web_sheet(SheetAsk& a) const;
     void open_web_browsers(uint32_t id, int64_t now);
     bool web_sheet_pick(int i, const std::string& verb, int64_t now);
     void web_verb(const std::string& verb, int64_t now);
@@ -2984,8 +3010,8 @@ private:
     const Playlist* shown_list(const std::string& source) const;
     bool list_unread(const Playlist* pl, const UnreadList* u, int64_t now);
     bool unread_hold(int64_t now);
-    bool list_sheet(const Playlist* pl, SheetTarget& t);
-    bool eq_sheet(SheetTarget& t);
+    bool list_sheet(const Playlist* pl, SheetAsk& a) const;
+    bool eq_sheet(SheetAsk& a);
     bool card_ok() const { return !storage_ && card_mounted(); }
     bool card_writable(int64_t now);
     void open_picker(int64_t now);
@@ -3251,6 +3277,11 @@ private:
     void draw_lock(int64_t now, Presenter& p);
     void render_page_under(int64_t now);
     bool sheet_target(SheetTarget& t);
+    bool sheet_find(SheetAsk& a);
+    void sheet_menu(Menu& m, const SheetTarget& t, const std::vector<std::string>& verbs, int path_row, int64_t now);
+    SheetInk sheet_ink() const;
+    void sheet_long(int64_t now);
+    void sheet_take(int64_t now);
     bool album_deletable(const std::shared_ptr<const Snapshot>& lib, uint32_t album,
                          const std::vector<uint32_t>& tracks) const;
     void album_span(const std::shared_ptr<const Snapshot>& lib, const std::vector<uint32_t>& albums) const;
@@ -5260,6 +5291,7 @@ private:
     std::string lists_shown_ = kListsNone;
     bool idx_wait_ = false;
     SheetTarget sheet_;
+    SheetPrep sheet_prep_;
     std::vector<std::string> sheet_verbs_;
     int sheet_path_row_ = -1;
     int64_t lp_at_ = -1;

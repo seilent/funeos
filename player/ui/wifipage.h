@@ -131,8 +131,11 @@ public:
     const std::vector<WRow>& rows() const { return rows_.v; }
     int focus_row() const { return list_.focus_row(); }
     std::string scan_state() const;
-    bool sheet_target(std::string& title, std::vector<std::string>& verbs);
+    const WRow* sheet_row() const;
+    bool sheet_target(std::string& title, std::vector<std::string>& verbs) const;
+    void sheet_pick();
     bool target_sheet(std::string& title, std::vector<std::string>& verbs) const;
+    bool row_sheet(const WRow& w, std::string& title, std::vector<std::string>& verbs) const;
     void sheet_verb(const std::string& verb);
     const std::string& target_ssid() const { return target_.ssid; }
     bool forget_held() const { return m_.lost || m_.join == WifiJoin::Connecting; }

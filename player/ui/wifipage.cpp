@@ -513,27 +513,41 @@ WifiPage::Act WifiPage::security(bool open)
     return Act::None;
 }
 
-bool WifiPage::sheet_target(std::string& title, std::vector<std::string>& verbs)
+const WifiPage::WRow* WifiPage::sheet_row() const
 {
     int r = list_.pressed_row() >= 0 ? list_.pressed_row() : list_.focus_row();
     if (r < 0 || r >= rows_.count() || starting())
-        return false;
+        return nullptr;
     const WRow& w = rows_.v[(size_t)r];
-    if (w.scan || w.other)
-        return false;
-    target_ = w;
-    return target_sheet(title, verbs);
+    return w.scan || w.other ? nullptr : &w;
+}
+
+bool WifiPage::sheet_target(std::string& title, std::vector<std::string>& verbs) const
+{
+    const WRow* w = sheet_row();
+    return w && row_sheet(*w, title, verbs);
+}
+
+void WifiPage::sheet_pick()
+{
+    if (const WRow* w = sheet_row())
+        target_ = *w;
 }
 
 bool WifiPage::target_sheet(std::string& title, std::vector<std::string>& verbs) const
 {
-    title = wifi_shown(target_.ssid);
+    return row_sheet(target_, title, verbs);
+}
+
+bool WifiPage::row_sheet(const WRow& w, std::string& title, std::vector<std::string>& verbs) const
+{
+    title = wifi_shown(w.ssid);
     verbs.clear();
-    if (pivot_ == Networks || target_.connected)
+    if (pivot_ == Networks || w.connected)
         verbs.push_back("info");
-    if (target_.connected)
+    if (w.connected)
         verbs.push_back("disconnect");
-    if (target_.saved >= 0)
+    if (w.saved >= 0)
         verbs.push_back("forget");
     return !verbs.empty();
 }

@@ -174,15 +174,36 @@ void Menu::cells(std::vector<std::string> values, std::vector<bool> mixed, int e
     laid_ = false;
 }
 
+Menu::Styles Menu::styles() const
+{
+    Styles y{role::dialogTitle.std_style(), sz().dialogItem.style(), sz().dialogItem.style(), sz().settingsValue.style(),
+             sz().listCount.style()};
+    y.mixed.tcase = Case::Mixed;
+    if (mixed_title_)
+        y.title.tcase = Case::Mixed;
+    if (mixed_subs_)
+        y.count.tcase = Case::Mixed;
+    return y;
+}
+
+void Menu::warm(Fonts& f, std::vector<WarmText>& out)
+{
+    const Styles y = styles();
+    if (lay_owed(f, y.item.px))
+        layout(f);
+    auto add = [&](const TextStyle& s, const std::string& t, const TextBlock& b) {
+        for (const auto& l : b.lines)
+            warm_add(out, s, t.substr(l.first, l.second - l.first));
+    };
+    add(y.title, title_, title_b_);
+    for (int i = 0; i < model_.count(); i++)
+        add(row_style(y, i), model_.items[(size_t)i], row_b_[(size_t)i]);
+}
+
 void Menu::layout(Fonts& f)
 {
-    TextStyle ts = role::dialogTitle.std_style(), is = sz().dialogItem.style(), ms = is, vs = sz().settingsValue.style(),
-              cs = sz().listCount.style();
-    ms.tcase = Case::Mixed;
-    if (mixed_title_)
-        ts.tcase = Case::Mixed;
-    if (mixed_subs_)
-        cs.tcase = Case::Mixed;
+    const Styles y = styles();
+    const TextStyle &ts = y.title, &is = y.item, &ms = y.mixed, &vs = y.value, &cs = y.count;
     laid_ = true;
     lay_px_ = is.px;
     lay_ready_ = f.faces_ready();
@@ -217,11 +238,10 @@ void Menu::layout(Fonts& f)
     under_.assign((size_t)n, false);
     for (int i = 0; i < n; i++) {
         size_t u = (size_t)i;
-        bool line = read_only_ || i < lead_, note = value_ && i < lead_;
-        bool mixed = i == mixed_row_ || (u < mixed_.size() && mixed_[u]);
+        bool line = read_only_ || i < lead_;
         bool split = u < splits_.size() && splits_[u], path = u < paths_.size() && paths_[u];
         int si = i - lead_;
-        const TextStyle& s = note ? vs : mixed ? ms : is;
+        const TextStyle& s = row_style(y, i);
         const std::string& t = model_.items[u];
         size_t most = line ? text : name;
         int slot64 = end64, vh = 0;
@@ -319,15 +339,10 @@ void Menu::layout(Fonts& f)
 
 Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
 {
-    TextStyle ts = role::dialogTitle.std_style(), is = sz().dialogItem.style(), ms = is, vs = sz().settingsValue.style(),
-              cs = sz().listCount.style();
+    const Styles sty = styles();
+    const TextStyle &ts = sty.title, &is = sty.item, &ms = sty.mixed, &vs = sty.value, &cs = sty.count;
     Rect keep = c.clip();
-    ms.tcase = Case::Mixed;
-    if (mixed_title_)
-        ts.tcase = Case::Mixed;
-    if (mixed_subs_)
-        cs.tcase = Case::Mixed;
-    bool relaid = !laid_ || lay_px_ != is.px || (!lay_ready_ && f.faces_ready());
+    bool relaid = lay_owed(f, is.px);
     int skip_from = skip_;
     if (relaid)
         layout(f);
@@ -552,8 +567,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         rows_.push_back({i, Rect{0, rt, kPortraitW, rt + rh}});
         ends_.push_back((row + 1) * sz().settingsPitch + fx_div(fx_int(rt + rh - top - (row + 1) * pitch), ppu()));
         bool line = read_only_ || i < lead_, note = value_ && i < lead_;
-        bool mixed = i == mixed_row_ || (u < mixed_.size() && mixed_[u]);
-        const TextStyle& s = note ? vs : mixed ? ms : is;
+        const TextStyle& s = row_style(sty, i);
         int sbox = f.ascent(s.px) + f.descent(s.px);
         int g = rh == h[u] && u < gaps_.size() && gaps_[u] ? gap : 0;
         int base = rt - (row == 0 ? skip_px : 0) + g + (pitch - sbox) / 2 + f.ascent(s.px);

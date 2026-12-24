@@ -887,6 +887,8 @@ static_assert(NowPlaying::kParts <= 32 && NowPlaying::kParts < kNpRoleParts,
 constexpr uint32_t kWarmQuiet = 1, kWarmDue = 2, kWarmMotion = 4, kWarmLyrics = 8, kWarmVariant = 16, kWarmOverlay = 32,
                    kWarmFinger = 64, kWarmSaver = 128, kWarmFit = 256, kWarmThrown = 512;
 constexpr int kWarmGlyphs = 4;
+constexpr bool kLayerPrep = !Backend::kWarm;
+constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
 constexpr int kPrebuildMs = kQuietMs;
 constexpr int64_t kLeaveBandNs = 2000000;
 constexpr size_t kLeaveOwes = 8;
@@ -17730,19 +17732,21 @@ void App::web_act(LedPage::Act a, int64_t now)
     }
 }
 
-bool App::web_sheet(SheetTarget& t)
+bool App::web_sheet(SheetAsk& a) const
 {
     using K = SettingsPage::Key;
+    SheetTarget& t = a.t;
+    a.gone = web_sheet_gone_;
     if (web_page_.focus_key() == K::WebTrash && web_m_.trash.entries && web_card()) {
         t.web = true;
         t.row_key = K::WebTrash;
         t.title = "trash";
-        web_sheet_gone_ = web_m_.trash.gone;
-        if (web_m_.trash.gone)
-            sheet_verbs_ = {erasing_words(web_m_.trash.gone)};
-        t.lead = (int)sheet_verbs_.size();
-        sheet_verbs_.push_back("empty trash");
-        sheet_verbs_.push_back("restore all");
+        a.gone = web_m_.trash.gone;
+        if (a.gone)
+            a.verbs = {erasing_words(a.gone)};
+        t.lead = (int)a.verbs.size();
+        a.verbs.push_back("empty trash");
+        a.verbs.push_back("restore all");
         return true;
     }
     if (web_page_.focus_key() != K::WebAccount || web_m_.user.empty())
@@ -17750,9 +17754,9 @@ bool App::web_sheet(SheetTarget& t)
     t.web = true;
     t.row_key = K::WebAccount;
     t.title = "account";
-    sheet_verbs_ = {"change password", "delete account"};
+    a.verbs = {"change password", "delete account"};
     if (web_m_.slowed)
-        sheet_verbs_.push_back("info");
+        a.verbs.push_back("info");
     return true;
 }
 
@@ -17887,9 +17891,12 @@ void App::web_trash_tick(int64_t now)
     }
     if (over_ == Over::Sheet && sheet_.web && sheet_.row_key == K::WebTrash && web_sheet_gone_ != web_m_.trash.gone) {
         int keep = menu_.focus() - sheet_.lead;
-        sheet_ = SheetTarget{};
-        sheet_verbs_.clear();
-        if (!web_sheet(sheet_)) {
+        SheetAsk a;
+        bool ok = web_sheet(a);
+        sheet_ = std::move(a.t);
+        sheet_verbs_ = std::move(a.verbs);
+        web_sheet_gone_ = a.gone;
+        if (!ok) {
             close_overlay(now);
             return;
         }
@@ -22157,19 +22164,51 @@ bool App::library_sheet(Kind k, uint32_t index, SheetTarget& t) const
 
 bool App::sheet_target(SheetTarget& t)
 {
-    t = SheetTarget{};
-    sheet_verbs_.clear();
+    SheetAsk a;
+    bool ok = sheet_find(a);
+    t = std::move(a.t);
+    sheet_verbs_ = std::move(a.verbs);
+    if (!ok)
+        return false;
+    if (t.info)
+        sheet_path_row_ = a.path_row;
+    if (t.bt)
+        sheet_bt_path_ = a.id;
+    if (t.apps)
+        apps_target_ = a.id;
+    if (t.stream)
+        stream_target_ = a.id;
+    if (t.wifi)
+        wifi_page_.sheet_pick();
+    if (t.web)
+        web_sheet_gone_ = a.gone;
+    if (t.eq) {
+        eq_value_ = a.eq;
+        eq_value_out_ = a.eq_out;
+    }
+    if (t.svc_row) {
+        svc_target_ = a.id;
+        svc_row_ = a.svc;
+        svc_item_ = a.svc_item;
+    }
+    return true;
+}
+
+bool App::sheet_find(SheetAsk& a)
+{
+    SheetTarget& t = a.t;
+    std::vector<std::string>& verbs = a.verbs;
     if (phase_ == Phase::Home && qp_front_) {
         const QpTile* q = qp_.focused();
         if (!q || q->section == kPlayingSection || !marks_ || !library_sheet(q->kind, q->index, t))
             return false;
         t.qp = true;
         bool pinned = marks_->pinned(q->kind, mark_key(*hub_.library(), q->kind, q->index));
-        sheet_verbs_ = {"play next", "add to now playing"};
+        verbs = {"play next", "add to now playing"};
         if (prefs().quickplay)
-            sheet_verbs_.insert(sheet_verbs_.begin(), pinned ? "unpin" : "pin to quickplay");
+            verbs.insert(verbs.begin(), pinned ? "unpin" : "pin to quickplay");
         if (q->section == 1 && q->kind == Kind::Song)
-            sheet_verbs_.push_back("remove from history");
+            verbs.push_back("remove from history");
         return true;
     }
     if (phase_ == Phase::Np) {
@@ -22182,53 +22221,51 @@ bool App::sheet_target(SheetTarget& t)
             t.title = v.title;
             t.info = true;
             t.named = true;
-            sheet_path_row_ = -1;
-            sheet_verbs_ = svc_info_lines(v);
-            return !sheet_verbs_.empty();
+            verbs = svc_info_lines(v);
+            return !verbs.empty();
         }
         if (!lib || track >= lib->tracks())
             return false;
         t.title = lib->str(lib->track(track).title);
         t.info = true;
         t.named = true;
-        sheet_verbs_ = info_lines(*lib, track, sheet_path_row_);
+        verbs = info_lines(*lib, track, a.path_row);
         return true;
     }
     if (phase_ != Phase::Page)
         return false;
     if (top() == PageId::Eq || (top() == PageId::Bt && bt_page_.pivot() == BtPage::Eq) ||
         (top() == PageId::UsbDac && usb_dac_page_.pivot() == UsbDacPage::Eq))
-        return eq_sheet(t);
+        return eq_sheet(a);
     if (top() == PageId::UsbDac)
         return false;
     if (top() == PageId::Bt) {
         std::string name;
-        if (!bt_page_.headset_target(sheet_bt_path_, name) && !bt_page_.phone_target(sheet_bt_path_, name))
+        if (!bt_page_.headset_target(a.id, name) && !bt_page_.phone_target(a.id, name))
             return false;
         t.title = name;
         t.bt = true;
-        sheet_verbs_ = {"forget"};
+        verbs = {"forget"};
         return true;
     }
     if (top() == PageId::Wifi) {
         t.wifi = true;
-        return wifi_page_.sheet_target(t.title, sheet_verbs_);
+        return wifi_page_.sheet_target(t.title, verbs);
     }
     if (top() == PageId::Web)
-        return web_sheet(t);
+        return web_sheet(a);
     if (top() == PageId::Apps) {
         const AppsRow* r = apps_page_.focused();
         if (!r || !r->installed)
             return false;
         t.apps = true;
         t.title = r->name;
-        apps_target_ = r->id;
-        sheet_verbs_.clear();
+        a.id = r->id;
         if (r->removable)
-            sheet_verbs_.push_back("remove app");
+            verbs.push_back("remove app");
         if (r->prefs_bad)
-            sheet_verbs_.push_back("reset settings");
-        sheet_verbs_.push_back("clear data");
+            verbs.push_back("reset settings");
+        verbs.push_back("clear data");
         return true;
     }
     if (top() == PageId::Stream) {
@@ -22237,8 +22274,8 @@ bool App::sheet_target(SheetTarget& t)
             return false;
         t.stream = true;
         t.title = r->name;
-        stream_target_ = r->id;
-        sheet_verbs_ = {"clear data"};
+        a.id = r->id;
+        verbs = {"clear data"};
         return true;
     }
     if (top() == PageId::Queue) {
@@ -22247,16 +22284,16 @@ bool App::sheet_target(SheetTarget& t)
         if (i < 0 || i >= n)
             return false;
         int cur = (int)player_->slot();
-        sheet_verbs_ = {"remove"};
+        verbs = {"remove"};
         if (i != cur && i != cur + 1)
-            sheet_verbs_.push_back("play next");
+            verbs.push_back("play next");
         if (i > 0)
-            sheet_verbs_.push_back("move up");
+            verbs.push_back("move up");
         if (i < n - 1)
-            sheet_verbs_.push_back("move down");
+            verbs.push_back("move down");
         std::shared_ptr<const Snapshot> lib = player_->library();
         if (lib && player_->track_at((uint32_t)i) < lib->tracks())
-            sheet_verbs_.push_back("info");
+            verbs.push_back("info");
         t.title = queue_.pane().slot(i).primary;
         t.queue = true;
         t.named = true;
@@ -22265,20 +22302,21 @@ bool App::sheet_target(SheetTarget& t)
     }
     if (SvcPage* pg = svc_on(top())) {
         const SvcView* v = svc_view(pg->id());
-        if (!v || !pg->sheet_row(svc_row_, svc_item_) || (svc_row_.kind == SvcRowKind::Node && !v->download))
+        SvcRow& r = a.svc;
+        if (!v || !pg->sheet_row(r, a.svc_item) || (r.kind == SvcRowKind::Node && !v->download))
             return false;
         t.svc_row = true;
-        t.title = svc_row_.title;
-        svc_target_ = pg->id();
-        if (svc_row_.kind == SvcRowKind::Node) {
-            sheet_verbs_ = {"remove downloads"};
+        t.title = r.title;
+        a.id = pg->id();
+        if (r.kind == SvcRowKind::Node) {
+            verbs = {"remove downloads"};
             return true;
         }
-        sheet_verbs_ = {"play", "play next", "add to now playing"};
-        if (svc_row_.kind != SvcRowKind::Track)
-            sheet_verbs_.push_back("shuffle");
+        verbs = {"play", "play next", "add to now playing"};
+        if (r.kind != SvcRowKind::Track)
+            verbs.push_back("shuffle");
         if (v->download)
-            svc_dl_items(svc_row_.flags, sheet_verbs_);
+            svc_dl_items(r.flags, verbs);
         return true;
     }
     if (top() == PageId::List) {
@@ -22287,25 +22325,25 @@ bool App::sheet_target(SheetTarget& t)
         if (!list_page_.row_target(row, track) || !lib || track >= lib->tracks())
             return false;
         int n = list_page_.rows();
-        sheet_verbs_ = {"play", "play next", "add to now playing"};
+        verbs = {"play", "play next", "add to now playing"};
         if (prefs().playlists) {
-            sheet_verbs_.push_back("add to playlist");
+            verbs.push_back("add to playlist");
             t.lists = true;
         }
         if (marks_ && prefs().quickplay)
-            sheet_verbs_.push_back(marks_->pinned(Kind::Song, mark_key(*lib, Kind::Song, track)) ? "unpin from quickplay"
-                                                                                              : "pin to quickplay");
+            verbs.push_back(marks_->pinned(Kind::Song, mark_key(*lib, Kind::Song, track)) ? "unpin from quickplay"
+                                                                                       : "pin to quickplay");
         if (list_page_.writable()) {
-            sheet_verbs_.push_back("remove");
+            verbs.push_back("remove");
             if (row > 0)
-                sheet_verbs_.push_back("move up");
+                verbs.push_back("move up");
             if ((int)row < n - 1)
-                sheet_verbs_.push_back("move down");
+                verbs.push_back("move down");
         }
-        sheet_verbs_.push_back("info");
+        verbs.push_back("info");
         if (lib->track(track).album < lib->albums())
-            sheet_verbs_.push_back("go to album");
-        sheet_verbs_.push_back("go to artist");
+            verbs.push_back("go to album");
+        verbs.push_back("go to artist");
         list_page_.selection(t.tracks, t.start);
         t.startable = true;
         t.title = lib->str(lib->track(track).title);
@@ -22320,7 +22358,7 @@ bool App::sheet_target(SheetTarget& t)
     uint32_t idx;
     Hub& hub = hub_at(top());
     if (top() == PageId::Hub && hub.pivot() == kListPivot)
-        return list_sheet(hub.focused_list(), t);
+        return list_sheet(hub.focused_list(), a);
     if (top() == PageId::Hub && (hub.pivot() == kGenrePivot || hub.on_folder())) {
         uint32_t start = 0;
         if (!hub.selection(t.tracks, start))
@@ -22328,9 +22366,9 @@ bool App::sheet_target(SheetTarget& t)
         t.kind = Kind::Album;
         t.title = hub.pane().slot(hub.pane().focus_row()).primary;
         t.named = true;
-        sheet_verbs_ = {"play", "play next", "add to now playing", "shuffle"};
+        verbs = {"play", "play next", "add to now playing", "shuffle"};
         if (prefs().playlists) {
-            sheet_verbs_.push_back("add to playlist");
+            verbs.push_back("add to playlist");
             t.lists = true;
         }
         return true;
@@ -22356,7 +22394,7 @@ bool App::sheet_target(SheetTarget& t)
             return false;
         }
     } else if (top() == PageId::Playlists) {
-        return list_sheet(playlists_.focused(), t);
+        return list_sheet(playlists_.focused(), a);
     } else if (top() == PageId::History) {
         if (!history_.row_target(k, idx) || !library_sheet(k, idx, t))
             return false;
@@ -22390,42 +22428,42 @@ bool App::sheet_target(SheetTarget& t)
         t.book = lib->track(t.index).album;
     if (t.book != kNone) {
         bool pinned = marks_ && marks_->pinned(Kind::Album, album_key(*lib, t.book));
-        sheet_verbs_ = {"play"};
+        verbs = {"play"};
         if (t.kind == Kind::Album)
-            sheet_verbs_.push_back("start over");
-        sheet_verbs_.push_back("play next");
-        sheet_verbs_.push_back("add to now playing");
+            verbs.push_back("start over");
+        verbs.push_back("play next");
+        verbs.push_back("add to now playing");
         if (top() == PageId::History && t.kind == Kind::Album)
-            sheet_verbs_.push_back("open book");
+            verbs.push_back("open book");
         if (marks_ && prefs().quickplay)
-            sheet_verbs_.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
+            verbs.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
         if (t.kind == Kind::Song || album_deletable(lib, t.index, t.tracks))
-            sheet_verbs_.push_back("delete");
+            verbs.push_back("delete");
         return true;
     }
     bool pinned = marks_ && marks_->pinned(t.kind, mark_key(*lib, t.kind, t.index));
-    sheet_verbs_ = {"play", "play next", "add to now playing"};
+    verbs = {"play", "play next", "add to now playing"};
     if (t.kind != Kind::Song)
-        sheet_verbs_.push_back("shuffle");
+        verbs.push_back("shuffle");
     if (top() == PageId::History && t.kind == Kind::Album)
-        sheet_verbs_.push_back("open album");
+        verbs.push_back("open album");
     if (!t.tracks.empty() && prefs().playlists) {
-        sheet_verbs_.push_back("add to playlist");
+        verbs.push_back("add to playlist");
         t.lists = true;
     }
     if (marks_ && prefs().quickplay)
-        sheet_verbs_.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
+        verbs.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
     if (t.kind == Kind::Song) {
-        sheet_verbs_.push_back("info");
+        verbs.push_back("info");
         if (top() != PageId::Album)
-            sheet_verbs_.push_back("go to album");
+            verbs.push_back("go to album");
         if (!go_targets(*lib, t.index).empty())
-            sheet_verbs_.push_back("go to artist");
+            verbs.push_back("go to artist");
         if (top() == PageId::History && marks_)
-            sheet_verbs_.push_back("remove from history");
-        sheet_verbs_.push_back("delete");
+            verbs.push_back("remove from history");
+        verbs.push_back("delete");
     } else if (t.album && album_deletable(lib, t.index, t.tracks)) {
-        sheet_verbs_.push_back("delete");
+        verbs.push_back("delete");
     }
     return true;
 }
@@ -22658,10 +22696,11 @@ bool App::unread_hold(int64_t now)
            list_unread(hub.focused_list(), hub.focused_unread(), now);
 }
 
-bool App::list_sheet(const Playlist* pl, SheetTarget& t)
+bool App::list_sheet(const Playlist* pl, SheetAsk& a) const
 {
     if (!pl)
         return false;
+    SheetTarget& t = a.t;
     t.kind = Kind::Album;
     t.tracks = pl->tracks;
     t.title = pl->name;
@@ -22669,25 +22708,96 @@ bool App::list_sheet(const Playlist* pl, SheetTarget& t)
     t.source = pl->source;
     t.lists = true;
     if (!pl->tracks.empty())
-        sheet_verbs_ = {"play", "play next", "add to now playing", "add to playlist", "shuffle"};
-    sheet_verbs_.push_back("open playlist");
+        a.verbs = {"play", "play next", "add to now playing", "add to playlist", "shuffle"};
+    a.verbs.push_back("open playlist");
     if (writable_list(pl->source) && !pled_.renaming(pl->source))
-        sheet_verbs_.push_back("rename playlist");
+        a.verbs.push_back("rename playlist");
     if (writable_list(pl->source))
-        sheet_verbs_.push_back("delete playlist");
+        a.verbs.push_back("delete playlist");
     return true;
 }
 
-bool App::eq_sheet(SheetTarget& t)
+bool App::eq_sheet(SheetAsk& a)
 {
     EqPane* q = eq_pane();
-    if (!q || !q->value_row(eq_value_))
+    if (!q || !q->value_row(a.eq))
         return false;
-    eq_value_out_ = q->output();
-    t.eq = true;
-    t.title = eq_value_.title;
-    sheet_verbs_ = {"type value"};
+    a.eq_out = q->output();
+    a.t.eq = true;
+    a.t.title = a.eq.title;
+    a.verbs = {"type value"};
     return true;
+}
+
+void App::sheet_menu(Menu& m, const SheetTarget& t, const std::vector<std::string>& verbs, int path_row, int64_t now)
+{
+    m.open(Menu::Sheet, t.title, verbs, now, t.info, t.info ? path_row : -1, t.wifi || t.stream || t.apps || t.named,
+           t.lead);
+}
+
+App::SheetInk App::sheet_ink() const { return {ui_scheme(), accent(ui_scheme()), accent_off(), fonts_.face_gen()}; }
+
+void App::sheet_long(int64_t now)
+{
+    SheetPrep& p = sheet_prep_;
+    if (!lp_armed_ || now - lp_at_ < ms(tok::input_keyHoldMs) / 2)
+        return;
+    bool open = row_lp_ < 0 && over_ == Over::None && !storage_ && !off_ && page_settled();
+    if (p.at != lp_at_) {
+        p = SheetPrep{};
+        p.at = lp_at_;
+        if (prep1_.kind == Over::Sheet)
+            prep1_ = {};
+        if (!open || phase_ == Phase::Np || !fonts_.faces_ready() || !pressed_item())
+            return;
+        const StreamRow* sr = phase_ == Phase::Page && top() == PageId::Stream ? stream_page_.focused() : nullptr;
+        if (sr && svc_view(sr->id))
+            return;
+        if constexpr (board::kReader)
+            if (phase_ == Phase::Page && !stack_.empty() && top() == PageId::Read)
+                return;
+        SheetAsk a;
+        if (!sheet_find(a))
+            return;
+        p.menu.set_frame(px(tok::statusTop + tok::statusHeight), px(surface_bottom()));
+        sheet_menu(p.menu, a.t, a.verbs, a.path_row, now);
+        p.menu.warm(fonts_, p.text);
+        warm_list(p.text, Need::Predicted);
+        p.done = !kLayerPrep || a.t.eq || phase_ != Phase::Page || stack_.empty();
+        return;
+    }
+    if (p.done || now < lp_at_ + kSheetLayerMs || !open || prep1_.kind != Over::None || !text_ready(p.text) ||
+        animating_term(false))
+        return;
+    p.done = true;
+    uint32_t epoch = fonts_.owed_epoch();
+    {
+        prof::Scope pl(prof::Layer1);
+        fonts_.begin_frame(-1);
+        menu_scratch();
+        Canvas lc = layer_canvas(layer_[1]);
+        p.menu.render(lc, fonts_, now, false);
+        fonts_.begin_frame(kGlyphCap);
+    }
+    over_preps_++;
+    p.ink = sheet_ink();
+    if (fonts_.owed_epoch() == epoch && !p.menu.relayout_owed())
+        prep1_ = {Over::Sheet, layer1_gen_, ""};
+}
+
+void App::sheet_take(int64_t now)
+{
+    if constexpr (!kLayerPrep)
+        return;
+    bool same = prep1_.kind == Over::Sheet && menu_.same(sheet_prep_.menu) && sheet_prep_.ink == sheet_ink();
+    bool take = prep_take(Over::Sheet, "") && same;
+    log_info("funeos: sheet layer %s\n", take ? "taken" : "drawn");
+    over_dirty_ = !take;
+    if (!take)
+        return;
+    menu_.take(sheet_prep_.menu, now);
+    layer_bounds_ = menu_.bounds();
+    over_whole();
 }
 
 void App::open_sheet(int64_t now)
@@ -22706,9 +22816,9 @@ void App::open_sheet(int64_t now)
         return;
     if (!page_settled() || over_ != Over::None || unread_hold(now) || !sheet_target(sheet_))
         return;
-    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, sheet_.info, sheet_.info ? sheet_path_row_ : -1,
-               sheet_.wifi || sheet_.stream || sheet_.apps || sheet_.named, sheet_.lead);
+    sheet_menu(menu_, sheet_, sheet_verbs_, sheet_path_row_, now);
     begin_overlay(Over::Sheet, now);
+    sheet_take(now);
 }
 
 void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
@@ -27699,6 +27809,8 @@ void App::run_event(const Event& e, int64_t now)
     }
     if (e.kind == Ev::TouchUp)
         press_up(now);
+    if (e.kind == Ev::TouchUp && prep1_.kind == Over::Sheet)
+        prep1_ = {};
     if (arm && (exit_ready() || on_note)) {
         exit_hold_ = true;
         exit_note_ = on_note;
@@ -30614,6 +30726,8 @@ void App::tick_at(int64_t now)
     if (!style_on()) {
         kbd_long(now);
         input_depth_++;
+        if (lp_armed_ && now - lp_at_ < ms(tok::input_keyHoldMs))
+            sheet_long(now);
         if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
             long_press(lp_at_ + ms(tok::input_keyHoldMs));
         if (pull_lp_at_ >= 0 && (over_ != Over::PullDown || pull_.closing() || !touch_down_))
@@ -31038,6 +31152,10 @@ int64_t App::wake_step() const
         take(lfm_done_at_ + kScrobLfmCloseMs);
     if (lp_armed_)
         take(lp_at_ + ms(tok::input_keyHoldMs));
+    if (lp_armed_ && over_ == Over::None && sheet_prep_.at != lp_at_ && !style_on())
+        take(lp_at_ + ms(tok::input_keyHoldMs) / 2);
+    else if (lp_armed_ && over_ == Over::None && !sheet_prep_.done)
+        take(std::max(lp_at_ + kSheetLayerMs, now_ + 16));
     if constexpr (board::kStyleUi)
         if (band_touch_ && !band_held_.empty() && style_.band() == style::Band::Pending)
             take(band_held_.front().ms + ms(tok::input_keyHoldMs));
@@ -48999,7 +49117,7 @@ void App::kbd_ahead(int64_t now)
 void App::pull_layer_prep(int64_t now)
 {
     prep1_ = {};
-    if constexpr (Backend::kWarm)
+    if constexpr (!kLayerPrep)
         return;
     if (over_ != Over::None || storage_ || phase_ != Phase::Page || stack_.empty())
         return;

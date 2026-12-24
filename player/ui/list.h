@@ -216,6 +216,7 @@ using RowMeasure = std::function<void(Fonts&, int, const Row&, RowLines&)>;
 class ListView {
 public:
     void attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collapse = 0);
+    void rebind(const ListModel* m) { m_ = m; }
     void set_bottom(fx bottom);
     void set_top(fx top);
     void set_fonts(Fonts* f, RowMeasure m = {});

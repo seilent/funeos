@@ -104,6 +104,22 @@ public:
     const std::string& title() const { return title_; }
     const std::vector<std::string>& items() const { return model_.items; }
     Rect render(Canvas& c, Fonts& f, int64_t now, bool thumb = true);
+    void warm(Fonts& f, std::vector<WarmText>& out);
+    bool same(const Menu& o) const
+    {
+        return form_ == o.form_ && read_only_ == o.read_only_ && mixed_title_ == o.mixed_title_ &&
+               mixed_row_ == o.mixed_row_ && lead_ == o.lead_ && top_px_ == o.top_px_ && bottom_px_ == o.bottom_px_ &&
+               room_ == o.room_ && title_ == o.title_ && model_.items == o.model_.items;
+    }
+    void take(const Menu& o, int64_t now)
+    {
+        uint32_t serial = serial_;
+        *this = o;
+        serial_ = serial;
+        list_.rebind(&model_);
+        fade_ = ThumbFade{};
+        track_thumb(now);
+    }
     Thumb track_thumb(int64_t now);
     void set_frame(int top, int bottom, bool room = false)
     {
@@ -184,8 +200,20 @@ private:
         size_t k;
         int line, h, g;
     };
+    struct Styles {
+        TextStyle title, item, mixed, value, count;
+    };
+    Styles styles() const;
+    const TextStyle& row_style(const Styles& y, int i) const
+    {
+        size_t u = (size_t)i;
+        return value_ && i < lead_                                      ? y.value
+               : i == mixed_row_ || (u < mixed_.size() && mixed_[u]) ? y.mixed
+                                                                         : y.item;
+    }
     int row_at(fx y) const;
     int dialog_top() const;
+    bool lay_owed(Fonts& f, int px) const { return !laid_ || lay_px_ != px || (!lay_ready_ && f.faces_ready()); }
     void layout(Fonts& f);
     Form form_ = Dialog;
     bool read_only_ = false, mixed_title_ = false, value_ = false, wrap_ = false, mixed_subs_ = false;

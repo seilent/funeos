@@ -130,7 +130,6 @@ ui/navbar.cpp|draw_centered(c, g.glyph("searchRing", gs), cx, cy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph("searchHandle", gs), cx, cy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph(name, gs), cx, cy, kWhite, a);|1
 ui/nowplaying.cpp|c.blend({x, y, x + side, y + side}, tok::color_tile, a);|1
-ui/nowplaying.cpp|c.blend(r, tok::color_tile, 256);|1
 ui/nowplaying.cpp|if (!c.clip().empty() && !fonts_.draw(c, st, s.c_str(), x64, base, kWhite, a * parts_.content >> 8))|1
 ui/nowplaying.cpp|if (!c.clip().empty() && !fonts_.draw(c, r, x64, base, kWhite, a * parts_.content >> 8))|1
 ui/nowplaying.cpp|draw_centered(c, glyphs_.ring(s, std::max(1, px(tok::npRingStroke)), press), cx, cy, kWhite, a);|1
@@ -259,7 +258,6 @@ ui/svcpage.cpp|alpha256(role::npAlbum.alpha), clip, {}, kWhite) &&|1
 ui/svcpage.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
 ui/usbdacpage.cpp|kWhite, alpha256(role::npArtist.alpha));|1
 ui/usbdacpage.cpp|ok = fonts_.draw(c, sz().listCount.style(), state_.c_str(), to64(tok::hubEdge), px(state_base()), kWhite,|1
-ui/app.cpp|r.under = tok::color_tile;|1
 ui/app.cpp|o->rgb = tok::color_tile;|1
 ui/app.cpp|f.reset(saver_.laid_ground() ? saver_.ground_under(now) : tok::color_black, black ? "saver-black" : "saver-np",|1
 ui/app.cpp|np_.render(c, now, false, false, q.ground ? saver_.ground_under(now) : tok::color_black, q);|1

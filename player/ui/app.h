@@ -647,8 +647,6 @@ public:
         backend_.scratch().check = on;
     }
     bool movecheck() const { return movecheck_; }
-    void set_npartheld(bool on) { npartheld_ = on; }
-    bool npartheld() const { return npartheld_; }
     void set_warptally(bool on) { warptally_ = on; }
     bool warptally() const { return warptally_; }
     void set_postpone(bool on) { postpone_ = on; }
@@ -1211,7 +1209,6 @@ public:
                               kMoveTail = op_ids(OpFamily::MoveRows).first, kMoveBar = kMoveTail + 1,
                               kMoveLeaveTail = kMoveTail + 2, kMoveLeaveBar = kMoveTail + 3,
                               kMoveNpPeek = op_ids(OpFamily::Np).first, kMoveNpPane = kMoveNpPeek + 1,
-                              kMoveNpArt = kMoveNpPeek + 2,
                               kMoveNpRing = kMoveNpPeek + 3,
                               kMoveNpUnder = kMoveNpPeek + 4,
                               kMoveNpEnd = kMoveNpUnder + 16, kMoveNpLeave = kMoveNpEnd,
@@ -2382,14 +2379,8 @@ public:
     void set_frame_cost(int64_t ns) { frame_cost_ = ns; }
     void shot_np_band(Surface dst, int64_t at, Rect band, bool leave);
     void shot_page_band(PageId id, Surface dst, int64_t at, Rect band);
-    void set_art_layer(bool on) { art_layer_on_ = on; }
-    void set_art_mask(bool on) { art_mask_ = on; }
     void set_np_pend(bool on) { np_pend_ = on; }
 #endif
-    bool move_np_art() const { return mv_.np_art; }
-    bool move_np_art_tile() const { return mv_.np_art && mv_.np_art_tile; }
-    Surface move_np_art_layer() { return np_art_.surface(); }
-    uint32_t np_art_rows() const { return np_art_rows_; }
     uint32_t np_rebands() const { return mv_.np_rebands; }
     bool np_glyph_owed() const
     {
@@ -3747,7 +3738,6 @@ private:
     bool np_slice(int64_t at, bool all);
     void np_paint_slices(int n);
     void np_band(int y0, int y1);
-    bool np_art_step(Rect a, const std::function<void()>& band);
     void band_begin(int kind);
     bool band_end();
     void np_glyph_tick();
@@ -5947,10 +5937,9 @@ private:
     int frames_page_ = -1;
     int64_t home_show_ = -1, home_ask_ = -1;
     uint32_t layer0_ground_ = tok::key_layer, content_ground_ = tok::key_layer;
-    bool movecheck_ = false, warptally_ = false, postpone_ = true, npartheld_ = false;
-    uint32_t np_art_rows_ = 0, leave_cols_miss_ = 0;
+    bool movecheck_ = false, warptally_ = false, postpone_ = true;
+    uint32_t leave_cols_miss_ = 0;
     int np_setup_ = 0;
-    Rect np_marked_;
     std::function<long()> mem_probe_;
     mutable long room_kb_ = 0, room_used_kb_ = -1;
     mutable int64_t room_at_ = INT64_MIN;
@@ -6128,7 +6117,7 @@ private:
             np_reach;
         Rect np_peek_cut[2];
         Rect np_part[NowPlaying::kParts];
-        bool np_mask_tick = false, np_ring_owed = false, np_strips_owed = false, np_pct = false, np_art = false;
+        bool np_mask_tick = false, np_ring_owed = false, np_strips_owed = false, np_pct = false;
         bool np_glyph_due = false, np_glyph_home = false, np_strips_glyph = false;
         Rect np_glyph_r, np_leave_r, np_reband_r, np_reband_lv;
         std::vector<Rect> np_glyph_q, np_leave_q, np_cut;
@@ -6137,11 +6126,6 @@ private:
         bool np_leave_lyrics_off = false;
         std::vector<int> np_faces;
         uint32_t np_rebands = 0;
-        Rect np_art_r;
-        bool np_art_tile = false, np_art_owed = false, np_art_end = false;
-        const Image* np_art_img = nullptr;
-        const Image* np_art_src = nullptr;
-        int np_art_a = 256;
         int np_vol = -1, np_bat = -1;
         std::string np_clock;
         struct NpPiece {
@@ -6292,10 +6276,9 @@ private:
     bool mark_ok_ = false;
     Rect ring_at_{};
     bool ring_built_ = false, ring_lit_ = false;
-    Layer np_ring_{0, 0}, np_ticks_{0, 0}, np_status_{0, 0}, np_art_{0, 0};
-    uint32_t np_art_gen_ = 0, band_d0_ = 0, band_def_[kBandKinds] = {};
+    Layer np_ring_{0, 0}, np_ticks_{0, 0}, np_status_{0, 0};
+    uint32_t band_d0_ = 0, band_def_[kBandKinds] = {};
     int band_kind_ = BandNp;
-    bool art_layer_on_ = true, art_mask_ = false;
     static constexpr int kUnderRows = 36;
     struct UnderKey {
         uint32_t serial = 0;

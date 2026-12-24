@@ -530,17 +530,6 @@ void NowPlaying::skip_fade()
         art_track_ = kNone;
 }
 
-bool NowPlaying::art_fading()
-{
-    if (art_track_ != shown_.track || variant_)
-        art_track_ = kNone;
-    if (art_track_ == kNone || art_wait_)
-        return false;
-    Scope scope(Fit::Kept, "np");
-    int side = std_px(tok::npArt);
-    return art_from_ >= 0 || tiles_.track(shown_.track, side);
-}
-
 Rect NowPlaying::art_rect() const
 {
     Scope scope(Fit::Kept, "np");
@@ -552,35 +541,6 @@ int NowPlaying::art_row_y() const
 {
     Scope scope(Fit::Kept, "np");
     return held_view_.on && held_view_.land ? held_view_.rest.art_y : px(tok::npArtTop) + art_dy();
-}
-
-const Image* NowPlaying::art_shown()
-{
-    Scope scope(Fit::Kept, "np");
-    int side = std_px(tok::npArt);
-    return fit_art(kCovers, tiles_.track(shown_.track, side), art_side(), tiles_.rev());
-}
-
-const Image* NowPlaying::art_tile(int64_t now)
-{
-    ops_gen_++;
-    const Image* img = art_shown();
-    if (img) {
-        art_drawn_ = img;
-        art_a_ = art_in(now);
-    }
-    return img;
-}
-
-void NowPlaying::render_art(Canvas& c, int64_t now, int x, int y)
-{
-    const Image* img = art_tile(now);
-    Scope scope(Fit::Kept, "np");
-    int side = art_side();
-    Rect r{x, y, x + side, y + side};
-    c.blend(r, tok::color_tile, 256);
-    if (img && art_a_ > 0)
-        c.blit(*img, x, y, art_a_);
 }
 
 void NowPlaying::draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown)
@@ -3705,7 +3665,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         draw_lines(c, album_role().style(), t.album_title, dr.head[2], to64(tok::npTextX), dr.base[2] + top_dy,
                    dr.gap[2], alpha256(album_role().alpha) * parts.top >> 8, text_clip);
     }
-    if ((art_hole_ || art_skip_) && art_cover)
+    if (art_hole_ && art_cover)
         c.ground({ax, ay, ax + side, ay + side}, under);
     int aa = parts.content;
     {
@@ -3731,7 +3691,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
                 if (drag_.prev != kNone)
                     draw_cover(c, drag_.prev, ax + o - w, ay, side, aa, false);
             }
-        } else if (aa > 0 && !art_skip_ && !art_blank()) {
+        } else if (aa > 0 && !art_blank()) {
             const Image* img = phone_shown() ? phone_art : tiles_.track(shown_.track, tile);
             img = fit_art(kCovers, img, side, phone_art ? (uint64_t)art_->gen : tiles_.rev());
             if (img) {

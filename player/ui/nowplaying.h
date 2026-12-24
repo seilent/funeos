@@ -396,12 +396,7 @@ public:
     void lay_lyrics(Canvas& c, int64_t now);
     Rect art_rect() const;
     int art_row_y() const;
-    bool art_split_ok() const { return !variant_ && !lyrics_mode_ && !drag_.live && drag_.d == 0 && !slide_busy(); }
-    void set_art_skip(bool on) { art_skip_ = on; }
     void set_art_hole(bool on) { art_hole_ = on; }
-    void render_art(Canvas& c, int64_t now, int x, int y);
-    const Image* art_tile(int64_t now);
-    const Image* art_shown();
     size_t fit_held_bytes() const
     {
         size_t n = 0;
@@ -409,7 +404,6 @@ public:
             n += mem::block(f.mem.capacity() * sizeof(Image::T));
         return n;
     }
-    int art_alpha() const { return art_a_; }
     void hold_art()
     {
         art_track_ = shown_.track;
@@ -419,7 +413,6 @@ public:
     void land_fade(bool touched);
     void skip_fade();
     void drop_fade();
-    bool art_fading();
     uint64_t content_key(bool lines = true) const;
     bool render_awake(Canvas& c, int64_t now, Rect band);
     void twin_begin();
@@ -1667,7 +1660,7 @@ private:
     std::vector<GlowText> title_text_;
     const Image* art_drawn_ = nullptr;
     int art_a_ = 256;
-    bool art_skip_ = false, art_hole_ = false, art_wait_ = false;
+    bool art_hole_ = false, art_wait_ = false;
     uint32_t art_track_ = kNone;
     int64_t art_from_ = -1;
     bool seeking_ = false, seek_dirty_ = false;

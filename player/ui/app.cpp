@@ -8876,7 +8876,6 @@ void App::np_end()
 {
     mv_.subs_on = false;
     np_drop_view();
-    Rect held = np_.art_rect();
     bool drop_owed = np_.unhold_drop();
     np_cuts_restore();
     std::vector<uint8_t>().swap(np_alpha_);
@@ -8886,13 +8885,6 @@ void App::np_end()
     np_ring_ = Layer(0, 0);
     np_ticks_ = Layer(0, 0);
     np_status_ = Layer(0, 0);
-    if (std::exchange(mv_.np_art, false)) {
-        Rect a = np_.art_rect().unite(held);
-        np_band(a.y0, a.y1);
-    }
-    mv_.np_art_tile = mv_.np_art_owed = false;
-    mv_.np_art_img = mv_.np_art_src = nullptr;
-    np_art_ = Layer(0, 0);
     mv_.np_glyph_r = mv_.np_leave_r = Rect{};
     mv_.np_glyph_q.clear();
     mv_.np_leave_q.clear();
@@ -38002,7 +37994,7 @@ void App::tail_ops(Frame& f, int64_t now)
 namespace {
 
 constexpr uint16_t kMvLeave = 32, kMvArrive = 33, kMvTile = 34, kMvStrip = 35, kMvPivRow = 36, kMvTail = 37,
-                   kMvNpRing = 50, kMvNpTicks = 51, kMvNpStatus = 52, kMvNpArt = 53, kMvNpLeave = 60,
+                   kMvNpRing = 50, kMvNpTicks = 51, kMvNpStatus = 52, kMvNpLeave = 60,
                    kMvNpArrive = 61, kMvUnder = 62, kMvNpStrip = layer_ids(LayerBlock::NpStrip).first;
 constexpr uint16_t kMvHeadRow = 38;
 
@@ -38177,23 +38169,6 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.fmt = LayerFmt::Cover;
         r.ox = m.np_ring.x0;
         r.oy = m.np_ring.y0;
-        return true;
-    }
-    if (id == kMvNpArt) {
-        if (!m.np || !m.np_art || (m.np_art_tile ? !m.np_art_src : app->np_art_.buf.pix.empty()))
-            return false;
-        if (m.np_art_tile) {
-            r.s = frame_view(m.np_art_src);
-            r.under = tok::color_tile;
-            r.mix = (int16_t)m.np_art_a;
-        } else {
-            r.s = app->np_art_.surface();
-        }
-        r.fmt = LayerFmt::Opaque;
-        r.keyed = false;
-        r.ox = m.np_art_r.x0;
-        r.oy = m.np_art_r.y0;
-        r.gen = app->np_art_gen_;
         return true;
     }
     if (id >= kMvNpStrip && id < kMvNpStrip + kNpStrips) {
@@ -47189,9 +47164,7 @@ void App::np_cut_draw(Canvas& cv, Rect c, bool t8, int64_t at)
         NpParts q;
         q.back = 0;
         q.bare = true;
-        np_.set_art_skip(mv_.np_art);
         np_.render(cv, now_, false, false, tok::key_layer, q, c);
-        np_.set_art_skip(false);
     }
     np_.set_art_hole(false);
 }
@@ -47492,30 +47465,12 @@ bool App::np_slice(int64_t at, bool all)
         }
         return did;
     };
-    auto extents = [&](uint32_t was, int y0, int y1) {
-        np_part_srcs(false, {0, y0, kPortraitW, y1});
-        np_land_cols(false, was, y0, y1);
-    };
     if (m.np_whole) {
         if (!t8) {
             int64_t ink = PageMove::np_ink(m.np_leave) + (m.np_late ? ms(tok::motion_npDark) : 0);
             bool did = setup(all || e + 3 * (period_ns_ / 1000000) >= ink);
             if (!did || all)
                 np_tick();
-            if (np_.art_fading() || m.np_art) {
-                Rect a = np_.art_rect();
-                auto band = [&] {
-                    uint32_t was = buf_gen(move_buf(m.arrive));
-                    fonts_.begin_frame(-1);
-                    np_band(a.y0, a.y1);
-                    np_art_rows_ += (uint32_t)std::max(0, a.y1 - a.y0);
-                    np_marked_ = Rect{0, a.y0, kPortraitW, a.y1};
-                    fonts_.begin_frame(kGlyphCap);
-                    extents(was, a.y0, a.y1);
-                };
-                if (!np_art_step(a, band))
-                    band();
-            }
         }
         return true;
     }
@@ -47715,13 +47670,11 @@ void App::np_ahead()
     FrameScratch& sc = backend_.scratch();
     LayerRef r = np_buf_ref(mv_.arrive);
     int rendered = kPortraitH * m.np_slice / std::max(1, m.np_slices);
-    bool fading = np_.art_fading();
     prof::Scope pt(prof::MoveTable);
     for (int i : kOrder)
         for (const MoveCtx::NpPiece& p : m.np_pieces) {
             int y0 = std::max(p.src.y0, 0), y1 = std::min(p.src.y1, r.s.h);
-            if (p.part != i || p.layer != arrive || y0 >= y1 || y1 > rendered ||
-                (i == NowPlaying::kPartArt && fading) || (y0 < np_marked_.y1 && y1 > np_marked_.y0))
+            if (p.part != i || p.layer != arrive || y0 >= y1 || y1 > rendered)
                 continue;
             ink_cols_of(sc, r, y0, y1);
             if (sc.ink_frame == sc.frames)
@@ -47781,58 +47734,6 @@ void App::np_page_ahead()
         if (sc.ink_frame == sc.frames)
             return;
     }
-}
-
-bool App::np_art_step(Rect a, const std::function<void()>& band)
-{
-#ifdef FD_GL
-    (void)a;
-    (void)band;
-    return false;
-#else
-    MoveCtx& m = mv_;
-    if (!m.np_art) {
-        if (!art_layer_on_ || !np_.art_split_ok() || m.np_art_end)
-            return false;
-        long need = (long)(page_round((size_t)(a.x1 - a.x0) * (size_t)(a.y1 - a.y0) * sizeof(Pix)) >> 10);
-        bool held = npartheld_ || !cover_room(now_, "np art", 0, need, nullptr);
-        if (held && !np_.art_shown())
-            return false;
-        if (npartheld_)
-            log_info("funeos: np art held at the ask, dev/npartheld\n");
-        np_art_ = Layer(0, 0);
-        if (!held) {
-            np_art_.buf = Buffer(a.x1 - a.x0, a.y1 - a.y0);
-            if (art_mask_)
-                np_art_.mask.assign(np_art_.buf.pix.size(), 0);
-        }
-        m.np_art = true;
-        m.np_art_tile = held;
-        m.np_art_owed = false;
-        m.np_art_r = a;
-        np_.set_art_skip(true);
-        band();
-        np_.set_art_skip(false);
-    }
-    if (np_.art_fading() && np_.art_split_ok() && !m.np_art_owed) {
-        if (m.np_art_tile) {
-            m.np_art_img = np_.art_tile(now_);
-            m.np_art_a = np_.art_alpha();
-        } else {
-            Canvas c(np_art_.surface(), np_art_.mask.empty() ? nullptr : np_art_.mask.data());
-            np_.render_art(c, now_, 0, 0);
-        }
-        np_art_gen_++;
-        if (np_.art_fading() && (!m.np_art_tile || m.np_art_img))
-            return true;
-    }
-    m.np_art_end = m.np_art_tile && np_.art_fading();
-    m.np_art = m.np_art_tile = m.np_art_owed = false;
-    m.np_art_img = m.np_art_src = nullptr;
-    np_art_ = Layer(0, 0);
-    band();
-    return true;
-#endif
 }
 
 [[gnu::section(".saverstart.band_begin")]]
@@ -47902,9 +47803,7 @@ void App::shot_np_band(Surface dst, int64_t at, Rect band, bool leave)
     NpParts q;
     q.back = leave ? 256 : 0;
     q.bare = !leave;
-    np_.set_art_skip(!leave && mv_.np_art);
     np_.render(c, at, false, false, palette(dark_scheme()).bg, q, band);
-    np_.set_art_skip(false);
     fonts_.begin_frame(kGlyphCap);
 }
 
@@ -48014,9 +47913,7 @@ void App::np_glyph_tick()
                     m.np_glyph_r = m.np_glyph_r.unite(b);
                 continue;
             }
-            np_.set_art_skip(m.np_art);
             np_band(b.y0, b.y1);
-            np_.set_art_skip(false);
 #ifdef FD_GL
             if (!t8)
                 np_band_add(b);
@@ -48389,12 +48286,6 @@ bool App::np_ops(Frame& f, int64_t at)
                                                         Part::NpBar,    Part::NpTimeL,  Part::NpTimeR, Part::NpTitle,
                                                         Part::NpNext,   Part::NpShuffle, Part::NpRings};
     Xform np = np_cam(Part::NpIn, m.np_pd, at), row = np_cam(Part::NpIn, m.np_pd, at - ms(tok::motion_t7RowDelay));
-    if (m.np_art && m.np_art_tile) {
-        const Image* img = np_.art_shown();
-        bool same = img && img == m.np_art_img;
-        mv_.np_art_src = same ? img : nullptr;
-        mv_.np_art_owed |= !same;
-    }
     if (!fresh && !std::exchange(mv_.np_said, true))
         fprintf(stderr, "funeos: np arrival of move %u: its parts are of gen %u, the layer is at %u\n", m.seq,
                 m.np_pieces_gen, content_gen_);
@@ -48406,8 +48297,6 @@ bool App::np_ops(Frame& f, int64_t at)
         for (int i : {NowPlaying::kPartBar, NowPlaying::kPartTimeL, NowPlaying::kPartTimeR})
             if (r == InkRole::Sub)
                 part(kMvNpTicks, m.np_part[i], i, xf, v.at(kNpLegs[i], Prop::A, at));
-        if (r == InkRole::Tile && m.np_art && (!m.np_art_tile || m.np_art_src))
-            quad(kMvNpArt, kMoveNpArt, m.np_art_r, xf, v.at(kNpLegs[NowPlaying::kPartArt], Prop::A, at), true);
         for (const MoveCtx::NpPiece& p : m.np_pieces)
             if (fresh && p.role == r) {
                 bool rings = p.part == NowPlaying::kPartShuffle || p.part == NowPlaying::kPartRings;
@@ -48485,9 +48374,8 @@ void App::draw_move(int64_t at, Presenter& p)
     }
     uint32_t g1 = fonts_.rasters();
     FrameScratch& fs = backend_.scratch();
-    uint32_t b0 = fs.ink_builds, s0 = move_slices_, r0 = np_art_rows_;
+    uint32_t b0 = fs.ink_builds, s0 = move_slices_;
     np_setup_ = 0;
-    np_marked_ = Rect{};
     {
         prof::Scope ps(prof::MoveSlice);
         bool held = move_.held(Part::Content);
@@ -48575,10 +48463,10 @@ void App::draw_move(int64_t at, Presenter& p)
     if (fs.tally && log_frames_on()) {
         static const char* const kSetup[4] = {"none", "ring", "strips", "both"};
         log_info("funeos: np warp whole %u copy %u mask %u zero %u inside %u strip %u szero %u builds %u solid %u "
-                 "slices %u art %u setup %s bounds %u owed %u\n",
+                 "slices %u setup %s bounds %u owed %u\n",
                  fs.warps.whole - wt.whole, fs.warps.copy - wt.copy, fs.warps.mask - wt.mask, fs.warps.zero - wt.zero,
                  fs.warps.inside - wt.inside, fs.warps.strip - wt.strip, fs.warps.szero - wt.szero,
-                 fs.ink_builds - b0, fs.warps.solid - wt.solid, move_slices_ - s0, np_art_rows_ - r0,
+                 fs.ink_builds - b0, fs.warps.solid - wt.solid, move_slices_ - s0,
                  kSetup[np_setup_ & 3], fs.warps.bounds - wt.bounds, fs.warps.owed - wt.owed);
     }
     if (fs.zeros && log_frames_on()) {

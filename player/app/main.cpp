@@ -17318,7 +17318,6 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_dev_keyboard(FD_DEV_FLAG(dev_dir, "kbd"));
     app.set_step_flag(FD_DEV_FLAG(dev_dir, "stepclock"));
     app.set_movecheck(FD_DEV_FLAG(dev_dir, "movecheck"));
-    app.set_npartheld(FD_DEV_FLAG(dev_dir, "npartheld"));
     app.set_warptally(FD_DEV_FLAG(dev_dir, "warptally"));
     st.all.set(FD_DEV_FLAG(dev_dir, "profall"));
     st.all.set_labels(log_info_on() ? FD_DEV_READ(dev_dir, "proflabels") : std::string());
@@ -18561,11 +18560,6 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                         if (collide != app.saver_collide()) {
                             app.saver_collide(collide);
                             printf("funeos: saver collide %s\n", collide ? "on" : "off");
-                        }
-                        bool artheld = access((dev_dir + "/npartheld").c_str(), F_OK) == 0;
-                        if (artheld != app.npartheld()) {
-                            app.set_npartheld(artheld);
-                            log_info("funeos: np art held %s\n", artheld ? "on" : "off");
                         }
                         bool tally = access((dev_dir + "/warptally").c_str(), F_OK) == 0;
                         if (tally != app.warptally()) {

@@ -4554,13 +4554,14 @@ private:
     bool arrive_later() const;
     bool opens_late() const;
     bool window_open() const;
+    bool hub_copy_late();
     bool window_next() const;
     bool tile_waits();
     MipView tile_view();
     bool mv_bind(GpuLayer& l, int role, uint32_t stamp);
     void tile_send(int64_t& budget);
     bool pane_send(int role, GpuLayer& m, int64_t& budget, bool both);
-    void arrive_send(int64_t& budget);
+    void arrive_send(int64_t& budget, bool copy);
     ArriveUp arrive_up();
     void twin_before(PageId id, Rect band, bool whole);
     void twin_after(Rect band);

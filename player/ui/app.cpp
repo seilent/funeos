@@ -38591,7 +38591,7 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
             continue;
         GpuLayer& m = a.gpu_mv_[role - gl::MvB0];
         int64_t was = slack;
-        bool done = a.pane_send(role, m, slack, i == 0 && hub && m.rows >= m.t.h);
+        bool done = a.pane_send(role, m, slack, i == 0 && hub && m.rows >= m.t.h && !a.window_open());
         if (i == 0 && done)
             ahead(was);
     }
@@ -38603,7 +38603,7 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         return;
     int64_t was = slack;
     if (!std::exchange(a.mv_.sent_late, false))
-        a.arrive_send(slack);
+        a.arrive_send(slack, !a.window_open());
     ahead(was);
 }
 
@@ -38620,7 +38620,7 @@ bool App::MoveHooks::fills() const
 {
     if (kOpenAfterPost && a.move_.kind() == MoveKind::T7)
         return a.mv_.np_later || (!a.np_pend_ && a.np_.by_ops());
-    return a.opens_late();
+    return a.opens_late() || a.hub_copy_late();
 }
 
 bool App::MoveHooks::holds_arrive() const
@@ -38641,8 +38641,12 @@ void App::MoveHooks::fill(int64_t& budget)
             a.mv_.np_fill_seq = a.frame_seq_;
         return;
     }
+    if (!a.opens_late()) {
+        a.pane_send(a.move_role(kMvArrive), *a.twins_.twin(kMvArrive), budget, true);
+        return;
+    }
     a.tile_send(budget);
-    a.arrive_send(budget);
+    a.arrive_send(budget, true);
     a.mv_.sent_late = budget < was || a.window_open();
 }
 
@@ -38668,6 +38672,13 @@ bool App::opens_late() const
 bool App::window_open() const
 {
     return kOpenAfterPost && backend_.gpu_on() && !backend_.cpu_run() && !backend_.holding();
+}
+
+bool App::hub_copy_late()
+{
+    const GpuLayer& m = *twins_.twin(kMvArrive);
+    return window_open() && !np_move(move_.kind()) && !mv_.to_home && !move_.reversed() && mv_.arrive && to_hub() &&
+           !arrive_later() && m.painted && m.rows >= m.t.h;
 }
 
 bool App::window_next() const
@@ -38722,14 +38733,14 @@ bool App::pane_send(int role, GpuLayer& m, int64_t& budget, bool both)
            backend_.upload(role, m, budget, both, both ? &d : nullptr);
 }
 
-void App::arrive_send(int64_t& budget)
+void App::arrive_send(int64_t& budget, bool copy)
 {
     GpuLayer& m = *twins_.twin(kMvArrive);
     if (!m.painted && !mv_.arrive_ok && mv_.slice <= 0)
         return;
     gpu_bind_arrive(m, mv_.arrive_opaque);
     pane_send(move_role(kMvArrive), m, budget,
-              m.rows >= m.t.h && mv_.swapped && !move_.reversed() && to_hub());
+              copy && m.rows >= m.t.h && mv_.swapped && !move_.reversed() && to_hub());
     if (mv_.tail_on && !mv_.tail_leave && arrive_gates())
         pane_send(move_role(kMvTail), *twins_.twin(kMvTail), budget, false);
 }

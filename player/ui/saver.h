@@ -245,7 +245,7 @@ public:
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
     struct MvLine {
         int64_t ms = 0, show = 0, hold = 0, sung = 0, reveal = 0, last = 0, still_to = INT64_MIN;
-        int main = -1, sub = -1, tr = -1, ruby = -1, pair = -1, tall = 0, low = 0, units = 0, whole64 = 0;
+        int main = -1, sub = -1, tr = -1, ruby = -1, pair = -1, low = 0, units = 0, whole64 = 0;
         Rect home, mirror;
         MvKind kind = MvKind::Small;
         bool chorus = false, entry = false, gap = false, blank = true, cut = false, half = false, shot = false,
@@ -320,13 +320,13 @@ public:
         int move = 0, sign = 0, dir = 0;
         double sx = 0, sy = 0;
         int sec = -1, block = -1;
-        int fell = 0, tall = 0;
+        int fell = 0;
         int64_t card = -1, least = -1;
         double ax = 0, ay = 0;
         bool anchored = false;
         double z = 0, tx = 0, ty = 0;
         bool to = false, drift = false, steady = false;
-        double span = 0, sr = 0, tr = 0;
+        double sr = 0, tr = 0;
         int64_t fit = 0;
         uint8_t row = kMvNone, mv = kMvNone;
         bool close = false;

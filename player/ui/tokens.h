@@ -2235,8 +2235,9 @@ inline constexpr Token kTokens[] = {
     {"readBody", "16", "u", 1048576},
     {"readPitch", "1.75", "em", 114688},
     {"readMargin", "12", "u", 786432},
+    {"mvFaceDrift", "0.035", "ratio", 2294},
 };
-inline constexpr int kTokenCount = 2207;
+inline constexpr int kTokenCount = 2208;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -4445,6 +4446,7 @@ inline constexpr int32_t npArtMin = (int32_t)kTokens[2203].num;
 inline constexpr int32_t readBody = (int32_t)kTokens[2204].num;
 inline constexpr int32_t readPitch = (int32_t)kTokens[2205].num;
 inline constexpr int32_t readMargin = (int32_t)kTokens[2206].num;
+inline constexpr int32_t mvFaceDrift = (int32_t)kTokens[2207].num;
 
 }
 #endif

@@ -2205,3 +2205,4 @@ npArtMin 0.5 ratio
 readBody 16 u
 readPitch 1.75 em
 readMargin 12 u
+mvFaceDrift 0.035 ratio

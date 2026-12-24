@@ -2893,11 +2893,11 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
             double c = std::cos(turn * M_PI / 180), n = std::sin(turn * M_PI / 180),
                    cover = std::max(kPortraitW * c + kPortraitH * n, kPortraitW * n + kPortraitH * c) / Saver::mv_h();
             printf("funeos: mvclip shot %lld %lld %s chorus %d move %d dir %d sign %d stop %.1f %.1f scale %.4f"
-                   " fell %d card %lld least %lld tall %d row %d cam %d zoom %.2f drift %.2f %.2f range %.4f %.4f"
+                   " fell %d card %lld least %lld row %d cam %d zoom %.2f drift %.2f %.2f range %.4f %.4f"
                    " roll %.2f fill %.4f tilt %.2f %.2f from %.4f exit %.4f %.2f\n",
                    (long long)s.at, (long long)s.end, kinds[(int)s.kind], (int)s.chorus, s.move, s.dir, s.sign, s.sx,
                    s.sy, Saver::mv_pose(*pl, shots, s.at).scale / 65536.0, (int)s.fell, (long long)s.card,
-                   (long long)s.least, s.tall, s.row == kMvNone ? -1 : (int)s.row, s.mv == kMvNone ? -1 : (int)s.mv,
+                   (long long)s.least, s.row == kMvNone ? -1 : (int)s.row, s.mv == kMvNone ? -1 : (int)s.mv,
                    (std::exp(s.go.rate * 1000) - 1) * 100, -s.go.vx * 1000 / kPortraitW * 100,
                    -s.go.vy * 1000 / kPortraitH * 100, lo, hi, turn, cover, -s.go.tx / kPortraitW * 100,
                    -s.go.ty / kPortraitH * 100, s.go.from, s.go.oz, -s.go.oy / kPortraitH * 100);

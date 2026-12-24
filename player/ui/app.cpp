@@ -31851,9 +31851,13 @@ void App::backdrop_tick(int64_t now)
             bd_ahead_side_ = -1;
         bd_cover_ = cover;
         bd_ask_ = false;
+        if (!cover)
+            cover_stage_drop();
         if (cover) {
-            bd_stage_ = BdAhead{};
-            np_.stage(0, nullptr);
+            if (!bd_stage_.cover) {
+                bd_stage_ = BdAhead{};
+                np_.stage(0, nullptr);
+            }
             if (bd_want_)
                 bd_src_->backdrop(0, 0, bd_shown_);
         } else if (!bd_want_) {
@@ -31928,7 +31932,7 @@ bool App::np_enter_ahead() const
 
 bool App::bd_stage_on() const
 {
-    return (np_gpu_ahead() || np_enter_ahead()) && np_.by_ops();
+    return (np_gpu_ahead() || np_enter_ahead()) && !lock_pending() && !lock_shown_ && np_.by_ops();
 }
 
 bool App::bd_stage_whole() const
@@ -32054,7 +32058,12 @@ void App::bd_stage_tick(int64_t now)
     std::shared_ptr<BdImage> img = std::move(bd_stage_.img);
     uint64_t key = bd_stage_.key;
     uint32_t crc = bd_stage_.crc;
+    bool cover = bd_stage_.cover;
     bd_stage_ = BdAhead{};
+    if (cover) {
+        cover_set(std::move(img), key, now, cut, -1);
+        return;
+    }
     bd_set(std::move(img), key, crc, true, now, cut, -1, bd_stage_how_);
 }
 
@@ -32237,14 +32246,41 @@ void App::room_freed()
 
 void App::cover_drop()
 {
-    if (cover_img_ && cover_shown_ != cover_img_id_) {
+    if (cover_img_ && cover_shown_ != cover_img_id_ && !(bd_stage_.cover && bd_stage_.key == cover_img_id_)) {
         cover_img_.reset();
         cover_img_id_ = cover_img_key_ = 0;
         room_freed();
     }
 }
 
+void App::cover_stage_drop()
+{
+    if (!bd_stage_.cover)
+        return;
+    bd_stage_ = BdAhead{};
+    np_.stage(0, nullptr);
+}
+
 void App::show_cover(std::shared_ptr<BdImage> img, uint64_t id, int64_t now)
+{
+    bool cut = saver_.shown() || (board::kSaverGroundCut && lock_shown_);
+    if (!cut && bd_stage_.cover && bd_stage_.key == id)
+        return;
+    bd_stage_ = BdAhead{};
+    int64_t at = !cut && wake_.t0 >= 0 ? wake_end() : -1;
+    if (img && !cut && at < 0 && bd_stage_on()) {
+        np_.stage(0, img->plain);
+        if (!bd_stage_whole()) {
+            bd_stage_ = {id, 0, std::move(img), true};
+            bd_stage_at_ = now;
+            bd_stage_said_ = false;
+            return;
+        }
+    }
+    cover_set(std::move(img), id, now, cut, at);
+}
+
+void App::cover_set(std::shared_ptr<BdImage> img, uint64_t id, int64_t now, bool cut, int64_t at)
 {
     if (bd_change_at_ >= 0)
         log_info("funeos: cover %016llx handed off %lld ms after the track change\n", (unsigned long long)id,
@@ -32261,8 +32297,8 @@ void App::show_cover(std::shared_ptr<BdImage> img, uint64_t id, int64_t now)
         np_.shot_land_next();
     }
 #endif
-    bool cut = saver_.shown() || (board::kSaverGroundCut && lock_shown_);
-    np_.set_backdrop(std::move(img), now, cut, !cut && wake_.t0 >= 0 ? wake_end() : -1);
+    np_.set_backdrop(std::move(img), now, cut, at);
+    np_.stage(0, nullptr);
 }
 
 void App::cover_tick(int64_t now)
@@ -32279,13 +32315,17 @@ void App::cover_tick(int64_t now)
         uint64_t c = crc32(tile->mem.data(), tile->mem.size() * sizeof(Pix));
         cover_pic_ = c << 32 | (uint32_t)tile->w << 16 | (uint32_t)tile->h;
     }
-    if (!phone && (st == CoverTile::Ready ? cover_pic_ != cover_img_id_ : key != cover_img_key_))
+    if (!phone && (st == CoverTile::Ready ? cover_pic_ != cover_img_id_ : key != cover_img_key_)) {
+        if (st != CoverTile::Ready || bd_stage_.key != cover_pic_)
+            cover_stage_drop();
         cover_drop();
+    }
     if (bd_view_ && st == CoverTile::Ready)
         want = cover_pic_;
     bool wait = bd_view_ && st == CoverTile::Wait, held = board::kSaverGroundCut && saver_ask_at_ > now;
     bool keep = saver_.shown() && bd_want_;
     if (want != cover_want_) {
+        cover_stage_drop();
         cover_want_ = want;
         cover_held_ = cover_fail_ = 0;
         cover_room_ = RoomWait{};

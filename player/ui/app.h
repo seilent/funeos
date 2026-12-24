@@ -3595,6 +3595,8 @@ private:
     long cover_ask_kb() const;
     void cover_drop();
     void show_cover(std::shared_ptr<BdImage> img, uint64_t id, int64_t now);
+    void cover_set(std::shared_ptr<BdImage> img, uint64_t id, int64_t now, bool cut, int64_t at);
+    void cover_stage_drop();
     void cover_tick(int64_t now);
     void fold_tick(int64_t now);
     void ahead_tick(int64_t now);
@@ -7282,6 +7284,7 @@ private:
         uint64_t key = 0;
         uint32_t crc = 0;
         std::shared_ptr<BdImage> img;
+        bool cover = false;
     };
     BdAhead bd_ahead_[2], bd_ahead_ask_, bd_stage_;
     int bd_ahead_side_ = -1;

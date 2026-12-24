@@ -987,7 +987,7 @@ int SlotTable::owed_pick() const
 
 bool SlotTable::rest_owed() const
 {
-    return rest_pick(slots_, 0) != nullptr || (owed_go_ && !owed_.empty()) || rest_pick(slots_, 1) != nullptr;
+    return rest_pick(slots_, 0) != nullptr || owed_pick() >= 0 || rest_pick(slots_, 1) != nullptr;
 }
 
 bool SlotTable::rest_copy(uint32_t seq, GlDraw& d, int slot, uint32_t layer, uint32_t version)

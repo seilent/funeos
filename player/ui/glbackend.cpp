@@ -423,9 +423,11 @@ bool GlBackend::open()
     table_.open(live, kinds);
     if constexpr (board::kGlOwnCopy && board::kGlUpSpans == 0) {
         std::vector<uint32_t> owed;
-        for (size_t i = 0; i < pool_.size(); i++)
-            if (pool_cls_[i] >= 0 && pool_cls_[i] < (int)classes_.size() && !classes_[(size_t)pool_cls_[i]].group)
+        for (size_t i = 0; i < pool_.size(); i++) {
+            int c = pool_cls_[i];
+            if (c >= 0 && c < (int)classes_.size() && (!classes_[(size_t)c].group || c == kClsNpSnap))
                 owed.push_back(pool_[i].id);
+        }
         table_.own_owe(std::move(owed));
     }
     owed_from_ = -1;

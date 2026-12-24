@@ -261,8 +261,8 @@ constexpr Key kT8PeekR[] = {{0, F(-79.57)}, {17, F(-75.03)}, {33, F(-67.16)}, {5
                             {250, F(-8.74)}, {267, F(-6.85)}, {284, F(-5.00)}, {300, F(-3.38)}, {317, F(-1.44)},
                             {334, F(-0.99)}, {350, F(-0.60)}, {367, F(-0.02)}, {384, 0}};
 constexpr Key kT8PeekA[] = {{0, 0}, {1, F(0.26)}, {50, F(0.46)}, {83, F(0.64)}, {117, F(0.78)}, {384, F(1.0)}};
-constexpr fx kT8HomeR = F(-65.6), kT8HomeX = F(-3.46), kT8HomeHinge = F(5.9);
-constexpr int kT8HomeTurn = 349, kT8HomeSlide = 138, kT8HomeFade = 50;
+constexpr fx kT8HomeR = F(-70.4), kT8HomeX = F(-3.46), kT8HomeHinge = F(5.9);
+constexpr int kT8HomeTurn = 408, kT8HomeSlide = 138, kT8HomeFade = 117;
 constexpr Key kT8RingX[] = {{0, F(15.5)},   {17, F(20.7)},   {33, F(22.6)},   {50, F(21.8)},  {67, F(17.3)},
                             {83, F(9.1)},   {100, F(-0.2)},  {117, F(-11.9)}, {133, F(-24.6)}, {150, F(-41.0)}};
 constexpr Key kT8RingY[] = {{0, F(1.0)},    {17, F(7.6)},   {33, F(11.9)},  {50, F(16.1)}, {67, F(19.9)},
@@ -272,13 +272,17 @@ constexpr Key kT8RingS[] = {{0, F(1.0)},     {17, F(0.91)},   {33, F(0.92)},   {
 constexpr Key kT8RingR[] = {{33, 0},        {50, F(11.8)}, {67, F(20.7)},  {83, F(27.1)},
                             {100, F(31.4)}, {117, F(35)},  {133, F(38)}};
 constexpr int kT8RingGone = 167;
-constexpr Key kT8HomePeekX[] = {{17, F(51.5)},  {33, F(48.5)},  {50, F(45.5)},  {67, F(42.5)},  {83, F(38.1)},
-                                {100, F(33.6)}, {117, F(30.6)}, {133, F(26.1)}, {150, F(23.1)}, {167, F(20.1)},
-                                {183, F(17.2)}, {217, F(14.2)}, {234, F(11.2)}, {250, F(9.0)},  {267, F(6.7)},
-                                {284, F(4.5)},  {300, F(3.0)},  {317, F(1.5)},  {334, F(0.7)},  {350, 0}};
-constexpr Key kT8HomePeekR[] = {{17, F(-84)},  {33, F(-67)},  {50, F(-64)},  {67, F(-60)}, {83, F(-57)},
-                                {100, F(-41)}, {117, F(-36)}, {133, F(-30)}, {267, 0}};
-constexpr int kT8HomePeekIn = 17, kT8SubDelay = 17, kT8Sub = 100;
+constexpr Key kT8HomePeekX[] = {{17, F(47.3)},  {33, F(44.4)},  {50, F(41.3)},  {67, F(38.3)},  {83, F(35.5)},
+                                {100, F(32.6)}, {117, F(29.8)}, {133, F(27.2)}, {150, F(24.5)}, {167, F(21.9)},
+                                {183, F(19.5)}, {200, F(17.0)}, {217, F(14.6)}, {233, F(12.4)}, {250, F(10.2)},
+                                {267, F(8.1)},  {283, F(6.2)},  {300, F(4.4)},  {317, F(2.7)},  {333, F(1.4)},
+                                {350, F(0.2)},  {356, 0}};
+constexpr Key kT8HomePeekR[] = {{17, F(-85.4)},  {33, F(-76.2)},  {50, F(-66.0)},  {67, F(-60.5)},  {83, F(-56.7)},
+                                {100, F(-50.2)}, {117, F(-45.5)}, {133, F(-41.8)}, {150, F(-36.1)}, {183, F(-32.3)},
+                                {233, F(-28.5)}, {250, F(-24.7)}, {300, F(-19.0)}, {333, 0}};
+constexpr Key kT8HomePeekA[] = {{17, 0},        {33, F(0.39)},  {50, F(0.67)}, {83, F(0.72)},
+                                {133, F(0.80)}, {167, F(0.87)}, {200, F(1.0)}};
+constexpr int kT8SubDelay = 50, kT8Sub = 175;
 constexpr Key kT8ArtistR[] = {{0, F(-51.3)},   {17, F(-45.4)},  {50, F(-37.6)},  {67, F(-34.4)}, {83, F(-31.0)},
                               {100, F(-29.9)}, {117, F(-25.9)}, {133, F(-25.1)}, {150, F(-19.4)}, {167, F(-17.4)},
                               {183, F(-12.7)}, {234, F(-9.1)},  {250, F(-3.5)},  {317, 0}};
@@ -888,12 +892,12 @@ void PageMove::t8_legs(const MoveEnds& e)
         ramp(Part::NpUnder, Prop::R, kT8HomeR, 0, in, kT8HomeTurn, Curve::EaseOut);
         ramp(Part::NpUnder, Prop::X, fx_mul(kT8HomeX, e.px_u), 0, in, kT8HomeSlide, Curve::Linear);
         set(Part::NpUnder, Prop::PX, fx_mul(kT8HomeHinge, e.px_u));
-        ramp(Part::NpUnder, Prop::A, 0, kOne, in, kT8HomeFade, Curve::Linear);
+        ramp(Part::NpUnder, Prop::A, 0, kOne, in, kT8HomeFade, Curve::EaseOut);
         ramp(Part::Sub, Prop::A, 0, kOne, in + kT8SubDelay, kT8Sub, Curve::Linear);
         px(kT8HomePeekX, nkeys(kT8HomePeekX), k);
         keys(Part::NpPeek, Prop::X, k.data(), (int)k.size(), Curve::Linear, in);
         keys(Part::NpPeek, Prop::R, kT8HomePeekR, nkeys(kT8HomePeekR), Curve::Linear, in);
-        step(Part::NpPeek, Prop::A, 0, kOne, in + kT8HomePeekIn);
+        keys(Part::NpPeek, Prop::A, kT8HomePeekA, nkeys(kT8HomePeekA), Curve::Linear, in);
         return;
     }
     if (e.np_artist) {

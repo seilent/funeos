@@ -49840,15 +49840,18 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             o->rest = rest;
         }
     };
-    auto list_page = [&](const ListGeom& g, const Rect* holes, int n, int scrim) {
+    auto banded = [&](uint16_t more, const Rect* holes, int n, int scrim) {
         Rect bands[kListBands];
         for (int k = 0, m = hole_bands(holes, n, bands); k < m; k++) {
-            uint16_t id = k ? (uint16_t)(kOverLiftBand + std::min(k - 1, 2)) : kOverPage;
+            uint16_t id = k ? (uint16_t)(more + std::min(k - 1, 2)) : kOverPage;
             if (Op* o = quad(id, kOvPage, kScreen, Xform{}, 256))
                 o->clip = bands[k];
             if (Op* o = scrim > 0 ? fill(id, kScreen, under, scrim) : nullptr)
                 o->clip = bands[k];
         }
+    };
+    auto list_page = [&](const ListGeom& g, const Rect* holes, int n, int scrim) {
+        banded(kOverLiftBand, holes, n, scrim);
         for (int k = 0; k < n; k++) {
             if (!page_gradient(top()))
                 fill(kOverLiftGround, holes[k], palette(ui_scheme()).bg, 256);
@@ -49891,8 +49894,12 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     if (over_ == Over::Sheet) {
         SheetLook l = over_closing_ ? sheet_out(e, sheet_from_) : sheet_look(e);
         int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - l.rise, fx_int(h))), a = alpha256(l.alpha);
-        page(alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)));
+        int scrim = alpha256(fx_mul(l.scrim, tok::motion_sheetScrim));
         Rect pr{0, b - h, kPortraitW, b}, vis{pr.x0, pr.y0, pr.x1, std::min(pr.y1, kPortraitH - dy)};
+        if (Backend::moves_tiles() && !over_moving_ && a >= 256 && !lift_ops_ && lift_page_dy() <= 0)
+            banded(kOverBandPage, &pr, 1, scrim);
+        else
+            page(scrim);
         Xform sx = Xform::at(0, fx_int(dy));
         over_panel_ = pr;
         over_need_ = vis.empty() ? 0 : vis.y1;

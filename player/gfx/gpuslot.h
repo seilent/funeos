@@ -181,6 +181,11 @@ public:
         once_pane_ = pane;
         once_rows_ = rows;
     }
+    void own_due(const uint16_t* slots, int n)
+    {
+        dues_ = std::min(n, (int)std::size(due_));
+        std::copy_n(slots, dues_, due_);
+    }
     void open_rows(int rows) { open_rows_ = rows; }
     uint32_t commits() const { return commits_; }
     void redirty(const uint32_t* ids, size_t n);
@@ -249,12 +254,14 @@ private:
     std::vector<Slot> slots_;
     std::vector<uint32_t> last_, owed_;
     std::vector<std::pair<int, int>> stale_;
-    bool owed_go_ = false, once_pane_ = false;
+    bool owed_go_ = false, once_pane_ = false, word_step_ = false;
     int owed_rest_ = 0, owed_forced_ = 0, owed_skips_ = 0;
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
     uint32_t skips_ = 0, guard_ = 0, commits_ = 0;
     uint64_t upload_ = 0;
     int copy_lines_ = 0, open_rows_ = board::kGlOwnAhead, once_ = 0, once_rows_ = 0;
+    uint16_t due_[4] = {};
+    int dues_ = 0;
 };
 
 enum class GpuLand { Wait, Shown, Gone };

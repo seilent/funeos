@@ -11,6 +11,7 @@ namespace fd {
 namespace {
 
 constexpr std::pair<int, int> kStaleAll{0, INT32_MAX};
+constexpr int kDueRows = 240;
 constexpr int64_t kTexelPs = 8500, kRowPs = std::max<int64_t>(board::kGlOpenRowNs, 1) * 1000;
 
 template <class B> int own_cols(const B& b) { return b.stacked && b.cols > 0 ? b.cols : b.w; }
@@ -742,6 +743,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
     commits_++;
     if constexpr (board::kGlUpSpans > 0)
         span_emit(c, seq);
+    int due = std::exchange(dues_, 0);
     int once = std::exchange(once_, 0), share = std::exchange(once_rows_, 0);
     Slot* opened = bound(once) && !(slots_[once - 1].kind & kSlotOpen) ? &slots_[once - 1] : nullptr;
     bool pane = opened && once_pane_;
@@ -824,8 +826,31 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
             emit(*parts[i].b, parts[i].y0, parts[i].y1, own_cols(*parts[i].b));
             left -= own_rows(*parts[i].b, parts[i].y1 - parts[i].y0) + kFixed;
         }
+        int word = kDueRows;
+        bool turn = share > 0 && word_step_;
+        for (int i = 0; i < due && !turn && !own && room && std::min(left - kFixed, word) > 0 && c.count < kGlMaxDraws;
+             i++) {
+            if (cur(due_[i]) < 0)
+                continue;
+            Rec& b = slots_[due_[i] - 1].b[cur(due_[i])];
+            if (!b.stacked || !b.whole || !b.dirty || b.last == seq ||
+                std::find(owed_.begin(), owed_.end(), b.id) != owed_.end())
+                continue;
+            int fit = std::max<int>(1, (int)(std::min(left - kFixed, word) * kRowPs / (own_cols(b) * kTexelPs)));
+            int a = b.stale0, e = std::min(b.stale1, a + fit);
+            if (a < e) {
+                copy_say("ahead", seq, b, a, e);
+                emit(b, a, e, own_cols(b));
+                word -= own_rows(b, e - a);
+                left -= own_rows(b, e - a) + kFixed;
+                b.last = seq;
+                stale_cut(b, a, e);
+            }
+            b.dirty = b.stale0 < b.stale1;
+        }
+        word_step_ = np > 0 || word < kDueRows;
         if (share > 0)
-            left = std::max(left, share + kFixed);
+            left = word_step_ ? 0 : std::max(left, share + kFixed);
         bool more = !own && room, open = false;
         for (size_t s = 0; more && s < 2 * slots_.size(); s++) {
             Slot& sl = slots_[s % slots_.size()];

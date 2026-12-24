@@ -4163,6 +4163,14 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     ups_.warmmiss = paths_.warmmiss - misses;
     ups_.skips = table_.skips() - skips;
     h.after(p, budget);
+    if constexpr (kCopyClasses > 0) {
+        uint16_t due[4], due_keys[4];
+        int nd = 0;
+        for (int i = 0, k = h.due(due, (int)std::size(due)); i < k; i++)
+            if (int key = master_key(due[i]))
+                due_keys[nd++] = (uint16_t)key;
+        table_.own_due(due_keys, nd);
+    }
     budget = std::min(budget, cap - (int64_t)(table_.upload() - at));
     if (!run_.rest)
         budget = std::min(budget, std::max<int64_t>(ups_.room - (int64_t)(table_.upload() - at), 0));

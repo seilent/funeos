@@ -320,9 +320,6 @@ constexpr Key kT8ArtistX[] = {{0, F(-33.0)},   {17, F(-30.2)}, {50, F(-22.2)}, {
 constexpr Key kT8ArtistA[] = {{0, F(0.4)}, {350, F(1.0)}};
 constexpr int kT8ArtistRest = 317;
 
-constexpr fx kT4nInR = F(-67.2), kT4nInX = F(-4.3), kT4nInHinge = F(7.9), kT4nPeekX = F(45.9);
-constexpr int kT4nIn = 418, kT4nInSlide = 203, kT4nSubDelay = 60, kT4nSub = 75, kT4nPeek = 380;
-
 }
 
 fx Leg::at(int64_t e) const
@@ -946,23 +943,6 @@ void PageMove::t8_legs(const MoveEnds& e)
     append(Leg{Part::NpUnder, Prop::A, kT8ArtistA[0].v, kT8ArtistA[1].v, in + kT8ArtistA[0].t,
                kT8ArtistA[1].t - kT8ArtistA[0].t, Curve::EaseOut});
     step(Part::NpURows, Prop::A, 0, kOne, in + kT8ArtistRest);
-}
-
-void PageMove::turn_legs(const MoveEnds& e)
-{
-    int in = kT4nOut + ms(tok::motion_npDark);
-    swap_ = kT4nOut;
-    ramp(Part::Leave, Prop::R, 0, tok::motion_t8OutAngle, ms(tok::motion_t8OutDelay), ms(tok::motion_t8Out),
-         Curve::PowIn15);
-    step(Part::Leave, Prop::A, kOne, 0, kT4nOut);
-    step(Part::LeaveGround, Prop::A, kOne, 0, 0);
-    ramp(Part::HomeTurn, Prop::R, kT4nInR, 0, in, kT4nIn, Curve::CubicOut);
-    ramp(Part::HomeTurn, Prop::X, fx_mul(kT4nInX, e.home_u), 0, in, kT4nInSlide, Curve::Linear);
-    set(Part::HomeTurn, Prop::PX, fx_mul(kT4nInHinge, e.home_u));
-    step(Part::HomeTurn, Prop::A, 0, kOne, in);
-    ramp(Part::Sub, Prop::A, 0, kOne, in + kT4nSubDelay, kT4nSub, Curve::Linear);
-    step(Part::Peek, Prop::A, 0, e.peek1, in);
-    ramp(Part::Peek, Prop::X, fx_mul(kT4nPeekX, e.home_u), 0, in, kT4nPeek, Curve::EaseOut);
 }
 
 void PageMove::np_legs(MoveKind k, const MoveEnds& e)
@@ -1653,10 +1633,6 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
     }
     case MoveKind::T4h:
     case MoveKind::T4n: {
-        if (k == MoveKind::T4n && e.turn) {
-            turn_legs(e);
-            break;
-        }
         bool word = k == MoveKind::T4h && e.word;
         int pl = ms(tok::motion_t4hPivot), cl = ms(tok::motion_t4hContent);
         swap_ = word ? ms(tok::motion_t4hSwap) : cl;

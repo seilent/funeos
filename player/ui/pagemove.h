@@ -64,7 +64,6 @@ enum class Part : uint8_t {
     NpLLabel,
     NpLPress,
     Face,
-    HomeTurn,
     Count
 };
 
@@ -114,11 +113,9 @@ struct Key {
 };
 
 inline constexpr fx kPopPitch0 = fx_int(984) / 1000, kPopDrop0 = fx_int(79) / 10;
-inline constexpr int kT4nItems = 133, kT4nOut = 167;
+inline constexpr int kT4nItems = 133;
 
 constexpr fx key_fx(double v) { return (fx)(v * 65536 + (v < 0 ? -0.5 : 0.5)); }
-
-inline constexpr fx kT4nInEye = key_fx(0.498);
 
 inline constexpr Key kT4hPitch[] = {{0, key_fx(0.975)}, {17, key_fx(0.94)}, {50, key_fx(0.928)},
                                     {67, key_fx(0.912)}, {83, key_fx(0.90)}, {100, key_fx(0.885)}};
@@ -158,9 +155,9 @@ struct MoveEnds {
     fx rows_dx = 0;
     NpForm np_form = NpForm::Page;
     NpLeave np_leave = NpLeave::Pane;
-    bool np_cut = false, np_home = false, np_artist = false, plug = false, np_queue = false, turn = false;
+    bool np_cut = false, np_home = false, np_artist = false, plug = false, np_queue = false;
     bool col_hold = false, tile_back = false, col_back = false, thumb = false;
-    fx px_u = kOne, home_u = kOne, sw = 0, sh = 0;
+    fx px_u = kOne, sw = 0, sh = 0;
     fx zoom_x = 0, zoom_y = 0, zoom_base = 0, lhead_base = 0, tap_x = 0, tap_y = 0;
     fx leave_px = 0, leave_py = 0;
     bool lhead = false;
@@ -233,7 +230,6 @@ private:
     void detail_leave(const MoveEnds& e);
     void page_leave();
     void t8_legs(const MoveEnds& e);
-    void turn_legs(const MoveEnds& e);
     void finish();
     void col_legs(const MoveEnds& e, const MoveForms& f);
     void art_legs(const MoveEnds& e, const MoveForms& f);

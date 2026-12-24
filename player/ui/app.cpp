@@ -8377,7 +8377,6 @@ void App::pop_page(int64_t now, bool morph)
         if (item >= 0)
             home_show(item);
         mv_.item = item;
-        mv_.turn = morph && item < 0 && !retargeting_;
         k = item >= 0 ? MoveKind::T4h : MoveKind::T4n;
     } else {
         PageId under = stack_[stack_.size() - 2].id;
@@ -37795,7 +37794,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
 {
     const MoveCtx& m = app->mv_;
     if (mv_pane(id)) {
-        if (!app->move_.live() || (id == kMvArrive && !m.np && m.to_home && !m.turn))
+        if (!app->move_.live() || (id == kMvArrive && !m.np && m.to_home))
             return false;
         bool leave = mv_leave(id);
         LayerBuf& b = app->move_buf(leave ? m.leave : m.arrive);
@@ -38261,7 +38260,7 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
     };
     for (int i = 0; i < f.n; i++)
         bind(f.ops[i].layer, f.ops[i].kind);
-    if (t8 || (mv_.turn && mv_.home_slice > 0))
+    if (t8)
         bind(pane_id(true), OpKind::Quad);
     if (kind == MoveKind::T7) {
         bind(kMvNpRing, OpKind::Quad);
@@ -38311,12 +38310,12 @@ int App::MoveHooks::warm(uint16_t* ids, int cap)
         ids[1] = a.pane_id(true);
         return 2;
     }
-    if (cap < 1 || (a.move_.kind() != MoveKind::T8 && !(a.mv_.turn && a.mv_.home_slice > 0)))
+    if (cap < 1 || a.move_.kind() != MoveKind::T8)
         return 0;
     int n = 0;
     if (a.pane_id(true) != kMvUnder)
         ids[n++] = a.pane_id(true);
-    if (a.move_.kind() != MoveKind::T8 || cap < n + 1)
+    if (cap < n + 1)
         return n;
     ids[n++] = kMvNpRing;
     if (cap < n + 1 || !a.mv_.subs_drawn)
@@ -38369,7 +38368,7 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         return;
     int64_t slack = a.backend_.start_held() ? std::max<int64_t>(0, budget) : slack_of();
     int roles[2] = {a.move_role(kMvArrive), a.move_role(kMvLeave)};
-    bool unseen = a.mv_.to_home && !a.mv_.turn;
+    bool unseen = a.mv_.to_home;
     bool pane = !unseen && roles[0] == gl::MvB1, later = pane && a.arrive_later();
     bool hub = pane && !later && a.to_hub() && !a.move_.reversed();
     bool shown = pane && a.mv_.swapped && !a.move_.reversed();
@@ -38412,7 +38411,7 @@ int App::MoveHooks::due(uint16_t* ids, int cap) const
 
 bool App::MoveHooks::fills() const
 {
-    return !np_move(a.move_.kind()) && (!a.mv_.to_home || a.mv_.turn) && !a.move_.reversed() && a.arrive_later();
+    return !np_move(a.move_.kind()) && !a.mv_.to_home && !a.move_.reversed() && a.arrive_later();
 }
 
 void App::MoveHooks::fill(int64_t& budget)
@@ -39690,7 +39689,7 @@ void App::move_chrome_ahead(int64_t& budget)
 {
     uint16_t ls[12];
     int n = 0;
-    if (!mv_.from_home && !mv_.turn && !mv_.leave_held)
+    if (!mv_.from_home && !mv_.leave_held)
         n += move_chrome_layers(true, ls, 6);
     if (!mv_.to_home)
         n += move_chrome_layers(false, ls + n, 6);
@@ -43062,19 +43061,31 @@ void App::press_zoom_tick(int64_t spare)
     words_tick();
 }
 
+int App::page_bands(PageId id, int* y, int& lead)
+{
+    lead = 0;
+    if (id == PageId::Settings)
+        return settings_.bands(y, MoveCtx::kBands);
+    ListView* v = list_view(id);
+    if (!v || !v->cell_x.empty())
+        return 0;
+    if (v->above() > 0)
+        return v->bands(y, MoveCtx::kBands);
+    lead = 1;
+    y[0] = px(tok::pivotTop);
+    return 1 + v->bands(y + 1, MoveCtx::kBands - 1);
+}
+
 void App::band_leave(MoveCtx& m)
 {
-    m.leave_bands = 0;
+    m.leave_bands = m.leave_lead = 0;
     m.leave_s = kOne;
     m.leave_ox = m.leave_oy = 0;
     m.leave_bar_x = kPortraitW;
     if (m.from_home)
         return;
     Scope scope(page_fit(m.from), "move");
-    if (m.from == PageId::Settings)
-        m.leave_bands = settings_.bands(m.leave_y, MoveCtx::kBands);
-    else if (ListView* v = list_view(m.from))
-        m.leave_bands = v->cell_x.empty() ? v->bands(m.leave_y, MoveCtx::kBands) : 0;
+    m.leave_bands = page_bands(m.from, m.leave_y, m.leave_lead);
     if (m.leave_bands > 0)
         m.leave_bar_x = std::clamp(px(canvas_w() - tok::scrollbar_width), 0, kPortraitW);
 }
@@ -43894,7 +43905,6 @@ void App::move_start(MoveKind k, int64_t now)
     m.to_home = req.to_home;
     m.item = req.item;
     m.leave_held = req.leave_held;
-    m.turn = req.turn && k == MoveKind::T4n;
     std::copy(req.pan, req.pan + req.pan_n, m.pan);
     m.pan_n = req.pan_n;
     m.pan_a = req.pan_a;
@@ -43922,7 +43932,7 @@ void App::move_start(MoveKind k, int64_t now)
     m.arrive_gradient = !to_home && page_gradient(to);
     m.leave_opaque = !np_move(k) && !from_home && from == PageId::Np;
     if constexpr (!board::kMoveMaskResident)
-        if (!retargeting_ && !np_move(k) && (!to_home || m.turn || mask_size(content_) != 0) &&
+        if (!retargeting_ && !np_move(k) && (!to_home || mask_size(content_) != 0) &&
             !((press_.taken || (pan_mask_ && pan_mask_gen_ == content_gen_)) && mask_size(content_) != 0)) {
             prof::Scope pm(prof::MoveMask);
             int64_t at = prof::mono_ns();
@@ -43936,21 +43946,10 @@ void App::move_start(MoveKind k, int64_t now)
     }
     MoveEnds e;
     e.np_queue = !from_home && from == PageId::Np && !to_home && to == PageId::Queue;
-    e.turn = m.turn;
     {
         Scope scope(np_move(k) ? Fit::Std : page_fit(to_home ? from : to), "move");
         e.px_u = ppu();
         m.xa = to_px(std_u(tok::hubEdge));
-    }
-    if (m.turn) {
-        Scope scope(Fit::Std, "move");
-        e.home_u = ppu();
-        m.turn_d = std::max(1, fx_round(to_px(tok::motion_perspective)));
-        m.turn_hinge = fx_round(to_px(tok::motion_t8OutHinge));
-        m.turn_eye = fx_round(fx_mul(tok::motion_t8OutEye, fx_int(kPortraitH)));
-        m.turn_in_d = std::max(1, fx_round(to_px(tok::motion_t7Persp)));
-        m.turn_in_eye = fx_round(fx_mul(kT4nInEye, fx_int(kPortraitH)));
-        m.turn_cx = fx_round(fx_mul(tok::motion_t7EyeX, fx_int(kPortraitW)));
     }
     e.sw = fx_int(kPortraitW);
     e.sh = fx_int(kPortraitH);
@@ -44078,10 +44077,10 @@ void App::move_start(MoveKind k, int64_t now)
             }
         }
     }
-    if (!from_home && !m.turn && (k == MoveKind::T4 || k == MoveKind::T4h || k == MoveKind::T4n) &&
-        (k != MoveKind::T4 || e.morph_kind == MorphKind::Row))
+    if (!from_home && (k == MoveKind::T4h || k == MoveKind::T4n ||
+                       (k == MoveKind::T4 && e.morph_kind == MorphKind::Row)))
         band_leave(m);
-    if (!from_home && !m.turn)
+    if (!from_home)
         m.leave_line = line_band(from);
     if (k == MoveKind::T4 && e.morph_kind == MorphKind::Pivot && !m.leave_line.empty() &&
         (!retargeting_ || retarget_still_))
@@ -44198,8 +44197,6 @@ void App::move_start(MoveKind k, int64_t now)
     if (!retargeting_) {
         move_leave();
         leave_tail();
-        if (m.turn)
-            turn_chrome();
     }
     bool np_touch = k != MoveKind::T8;
     motion_begin(now, np_touch);
@@ -44280,7 +44277,7 @@ void App::move_swap(int64_t at)
 
 bool App::arrive_gates() const
 {
-    return backend_.gpu_on() && !backend_.cpu_run() && mv_.arrive && !mv_.to_home && !mv_.turn &&
+    return backend_.gpu_on() && !backend_.cpu_run() && mv_.arrive && !mv_.to_home &&
            !np_move(move_.kind()) && !move_.reversed() && (mv_.from_home || move_.cut());
 }
 
@@ -44312,10 +44309,6 @@ void App::move_slice(int64_t at, bool all)
     if (np_slice(at, all))
         return;
     MoveCtx& m = mv_;
-    if (m.turn) {
-        turn_slice(at, all);
-        return;
-    }
     if (m.to_home || move_.reversed())
         return;
     if (m.arrive_ok && at > m.done_at && arrive_release(at))
@@ -44428,89 +44421,11 @@ void App::move_slice(int64_t at, bool all)
     }
 }
 
-void App::turn_chrome()
-{
-    MoveCtx& m = mv_;
-    Chrome* ch = chrome_of(m.from);
-    if (!ch)
-        return;
-    LayerBuf& b = move_buf(m.leave);
-    Scope scope(page_fit(m.from), "move");
-    int pp = std::max(role::pivotActive.style().px, role::pivotInactive.style().px);
-    int bottom = std::max(std_px(tok::pivotTop), px(tok::page_pivotBaseline) + pp);
-    Rect r = Rect{0, 0, kPortraitW, bottom}.intersect(kScreen);
-    fonts_.begin_frame(-1);
-    Canvas c = layer_canvas(b);
-    c.set_keyed(true);
-    c.set_bound(r);
-    c.set_clip(r);
-    ch->draw(c, fonts_, now_);
-    fonts_.begin_frame(kGlyphCap);
-    if (&b == &layer_[0])
-        layer0_gen_++;
-#ifdef FD_GL
-    if (&b == &leave_twin_) {
-        twin_owe(r);
-        leave_gen_++;
-        twin_on_ = false;
-    }
-#endif
-}
-
-void App::turn_slice(int64_t at, bool all)
-{
-    MoveCtx& m = mv_;
-    constexpr int kSlices = 4;
-    int64_t e = at - move_.t0();
-    bool out = all || e >= kT4nOut;
-    if (!m.home_whole) {
-        int need = out ? kSlices : (int)std::clamp<int64_t>((kSlices * e + kT4nOut - 1) / kT4nOut, 0, kSlices);
-        for (; m.home_slice < need; m.home_slice++)
-            turn_home(at, Rect{0, kPortraitH * m.home_slice / kSlices, kPortraitW,
-                               kPortraitH * (m.home_slice + 1) / kSlices});
-        if (m.home_slice >= kSlices) {
-            m.home_whole = true;
-            move_renders_++;
-        }
-    }
-    if (!m.subs_drawn && e >= kT4nOut) {
-        turn_sub_bands(at);
-        m.subs_drawn = true;
-    }
-}
-
-void App::turn_home(int64_t at, Rect band)
-{
-    LayerBuf& b = move_buf(mv_.arrive);
-    if (&b == &content_)
-        content_wrote(Wrote::Page, band);
-    move_slices_++;
-    Scope scope(Fit::Std, "home");
-    fonts_.begin_frame(-1);
-    std::vector<Rec> recs;
-    home_recs(at, recs);
-    for (size_t i = 0; i < recs.size(); i++) {
-        Rec& r = recs[i];
-        r.x64 = to64(tok::homeTextX);
-        r.a = alpha256(items_[i].alpha.at(at));
-        r.v = 0;
-        r.r = item_rect(items_[i], r.x64, r.base);
-    }
-    Canvas c = layer_canvas(b);
-    c.set_bound(band);
-    c.set_clip(band);
-    c.set_keyed(true, palette(ui_scheme()).bg);
-    buf_ground(b) = flat_ground(c, ui_scheme());
-    render_home(c, at, recs, true, alpha256(role::watermark.alpha), -1, 0, true,
-                alpha256(np_track() ? tok::alpha_full : tok::alpha_mid));
-    fonts_.begin_frame(kGlyphCap);
-}
-
 [[gnu::section(".saverstart.turn_sub_bands")]]
 void App::turn_sub_bands(int64_t at)
 {
     MoveCtx& m = mv_;
-    LayerBuf& b = move_buf(m.leave);
+    LayerBuf& b = content_;
     Scope scope(Fit::Std, "home");
     fonts_.begin_frame(-1);
     std::vector<Rec> recs;
@@ -44519,7 +44434,7 @@ void App::turn_sub_bands(int64_t at)
     c.set_keyed(true);
     m.sub_bands.clear();
 #ifdef FD_GL
-    bool flat = board::kGlUpSpans > 0 && &b == &content_ && m.np;
+    constexpr bool flat = board::kGlUpSpans > 0;
 #endif
     for (size_t i = 0; i < recs.size(); i++) {
         Rect r = home_sub_row(recs[i], items_[i]);
@@ -44532,24 +44447,15 @@ void App::turn_sub_bands(int64_t at)
             retry_ = true;
         m.sub_bands.push_back(r);
 #ifdef FD_GL
-        if (&b == &leave_twin_)
-            twin_owe(r);
-        if (&b == &content_ && !flat)
+        if (!flat)
             np_band_add(r);
 #endif
     }
     fonts_.begin_frame(kGlyphCap);
-    if (&b == &layer_[0])
-        layer0_gen_++;
-    if (&b == &content_)
-        content_wrote(Wrote::Same);
+    content_wrote(Wrote::Same);
 #ifdef FD_GL
-    if (&b == &leave_twin_) {
-        leave_gen_++;
-        twin_on_ = false;
-    }
-    if constexpr (board::kGlUpSpans > 0)
-        if (flat && !np_flat_subs(recs))
+    if constexpr (flat)
+        if (!np_flat_subs(recs))
             for (Rect r : m.sub_bands)
                 np_band_add(r);
 #endif
@@ -44689,7 +44595,7 @@ void App::album_art_rest()
 void App::band_rows()
 {
     MoveCtx& m = mv_;
-    m.bands = 0;
+    m.bands = m.band_lead = 0;
     LayerBuf& b = move_buf(m.arrive);
     bool grid = board::kMoveHeadRow && m.headrow_on && !m.arrive_opaque && grid_page(m.to);
     m.arrive_top = grid ? ink_top(b, m.headrow.surface().h + 2) : 0;
@@ -44697,10 +44603,7 @@ void App::band_rows()
     if (!m.rows)
         return;
     Scope scope(page_fit(m.to), "move");
-    if (m.to == PageId::Settings)
-        m.bands = settings_.bands(m.band_y, MoveCtx::kBands);
-    else if (ListView* v = list_view(m.to))
-        m.bands = v->cell_x.empty() ? v->bands(m.band_y, MoveCtx::kBands) : 0;
+    m.bands = page_bands(m.to, m.band_y, m.band_lead);
     band_tail();
 }
 
@@ -44920,11 +44823,11 @@ void App::move_ops(Frame& f, int64_t at)
         }
     };
     auto zoom = [&](Op* o, fx s, fx px, fx py, fx dy) { place(o, s, px - fx_mul(px, s), py - fx_mul(py, s) + dy); };
-    auto bands = [&](uint16_t op, uint16_t layer, int n, const int* y, int x1, fx s, fx tx, fx ty, int a) {
+    auto bands = [&](uint16_t op, uint16_t layer, int n, int lead, const int* y, int x1, fx s, fx tx, fx ty, int a) {
         for (int i = 0; i < n; i++)
             if (Op* o = f.add(OpKind::Quad, (uint16_t)(op + i))) {
                 o->layer = layer;
-                o->src = Rect{0, y[i], x1, y[i + 1]};
+                o->src = Rect{0, y[i], i < lead ? kPortraitW : x1, y[i + 1]};
                 o->a = a;
                 o->sample = s == kOne ? Sample::Nearest : Sample::Linear;
                 place(o, s, tx, ty);
@@ -44961,7 +44864,7 @@ void App::move_ops(Frame& f, int64_t at)
         fx ty = ly + fx_mul(kOne - ls, fx_int(m.leave_anchor));
         fx bs = fx_mul(m.leave_s, ls), bx = fx_mul(m.leave_s, lx) + m.leave_ox, by = fx_mul(m.leave_s, ty) + m.leave_oy;
         int a = alpha256(la);
-        bands(kMoveLeaveBand, pane_id(false), m.leave_bands, m.leave_y, m.leave_bar_x, bs, bx, by, a);
+        bands(kMoveLeaveBand, pane_id(false), m.leave_bands, m.leave_lead, m.leave_y, m.leave_bar_x, bs, bx, by, a);
         if (m.tail_on && m.tail_leave && bs != kOne)
             if (Op* o = f.add(OpKind::Quad, kMoveLeaveTail)) {
                 o->layer = kMvTail;
@@ -44974,7 +44877,7 @@ void App::move_ops(Frame& f, int64_t at)
         if (m.leave_bar_x < kPortraitW)
             if (Op* o = f.add(OpKind::Quad, kMoveLeaveBar)) {
                 o->layer = pane_id(false);
-                o->src = Rect{m.leave_bar_x, m.leave_y[0], kPortraitW, m.leave_y[m.leave_bands]};
+                o->src = Rect{m.leave_bar_x, m.leave_y[m.leave_lead], kPortraitW, m.leave_y[m.leave_bands]};
                 o->a = a;
                 place(o, kOne, 0, 0);
             }
@@ -44996,13 +44899,6 @@ void App::move_ops(Frame& f, int64_t at)
                 o->sample = Sample::Linear;
             place(o, fx_mul(m.leave_s, ls), fx_mul(m.leave_s, px - fx_mul(px, ls)) + m.leave_ox,
                   fx_mul(m.leave_s, py - fx_mul(py, ls) + v.at(Part::Leave, Prop::Y, at)) + m.leave_oy);
-            if (m.turn) {
-                o->xf.angle = v.at(Part::Leave, Prop::R, at);
-                o->xf.hinge = m.turn_hinge;
-                o->xf.d = m.turn_d;
-                o->xf.eye = m.turn_eye;
-                o->part = true;
-            }
         };
         for (size_t i = 0; i < m.leave_parts.size(); i++)
             quad((uint16_t)(kMoveLeaveBand + i), m.leave_parts[i]);
@@ -45025,37 +44921,8 @@ void App::move_ops(Frame& f, int64_t at)
                 o->xf.x += x;
             }
         }
-    int leave_at = !m.from_home && !m.turn && !m.leave_held ? f.n : -1;
-    Xform hx;
-    if (m.turn) {
-        int slide = fx_round(v.at(Part::HomeTurn, Prop::X, at));
-        hx.angle = v.at(Part::HomeTurn, Prop::R, at);
-        hx.hinge = fx_round(v.at(Part::HomeTurn, Prop::PX, at));
-        hx.x = fx_int(slide);
-        hx.d = m.turn_in_d;
-        hx.eye = m.turn_in_eye;
-        hx.cam = true;
-        hx.cx = m.turn_cx - slide;
-        int sa = m.subs_drawn ? alpha256(v.at(Part::Sub, Prop::A, at)) : 0;
-        for (size_t i = 0; sa > 0 && i < m.sub_bands.size() && i < (size_t)MoveCtx::kBands; i++)
-            if (Op* o = f.add(OpKind::Quad, (uint16_t)(kMoveLeaveBand + i))) {
-                o->layer = pane_id(false);
-                o->src = m.sub_bands[i];
-                o->a = sa;
-                o->xf = hx;
-                o->part = true;
-            }
-    }
+    int leave_at = !m.from_home && !m.leave_held ? f.n : -1;
     int home_at = m.from_home || m.to_home ? f.n : -1;
-    int ta = m.turn && m.home_whole ? alpha256(v.at(Part::HomeTurn, Prop::A, at)) : 0;
-    if (ta > 0)
-        if (Op* o = f.add(OpKind::Quad, kMoveArrive)) {
-            o->layer = pane_id(true);
-            o->src = kScreen;
-            o->a = ta;
-            o->xf = hx;
-            o->part = true;
-        }
     fx ca = v.at(Part::Content, Prop::A, at), cs = v.at(Part::Content, Prop::S, at);
     fx rx = fx_int(fx_round(v.at(Part::Content, Prop::X, at))) + fx_mul(kOne - cs, m.xa), ry = fx_mul(kOne - cs, m.ya);
     bool pivrow = m.pivrow_on && v.has(Part::Pivots, Prop::S);
@@ -45065,7 +44932,7 @@ void App::move_ops(Frame& f, int64_t at)
         tile();
     if (m.bands_drawn) {
         int a = alpha256(ca);
-        bands(kMoveBand, pane_id(true), m.bands, m.band_y, m.bar_x, cs, rx, ry, a);
+        bands(kMoveBand, pane_id(true), m.bands, m.band_lead, m.band_y, m.bar_x, cs, rx, ry, a);
         if (m.tail_on && cs != kOne)
             if (Op* o = f.add(OpKind::Quad, kMoveTail)) {
                 o->layer = kMvTail;
@@ -45078,7 +44945,7 @@ void App::move_ops(Frame& f, int64_t at)
         if (m.bar_x < kPortraitW)
             if (Op* o = f.add(OpKind::Quad, kMoveBar)) {
                 o->layer = pane_id(true);
-                o->src = Rect{m.bar_x, m.band_y[0], kPortraitW, m.band_y[m.bands]};
+                o->src = Rect{m.bar_x, m.band_y[m.band_lead], kPortraitW, m.band_y[m.bands]};
                 o->a = a;
                 place(o, kOne, 0, 0);
             }
@@ -45461,8 +45328,7 @@ void App::move_home_ops(Frame& f)
     if (!m.pan_n && prefs().quickplay && peek > 0 && !peek_sprite_.px.empty()) {
         Rect src;
         home_peek_rect(qp_.panel(), peek_sprite_.r, src);
-        quad(kMoveHomeParts, kLayerPeek, src, Xform::at(fx_int(fx_round(v.at(Part::Peek, Prop::X, at))), 0), peek,
-             peek_ver_);
+        quad(kMoveHomeParts, kLayerPeek, src, Xform{}, peek, peek_ver_);
     }
     int view = home_view_px(), wa = alpha256(fx_mul(role::watermark.alpha, ha));
     Rect wr = watermark_rect(), ws{wr.x0, wr.y0 - view, wr.x1, wr.y1 - view};
@@ -45536,7 +45402,7 @@ void App::move_retarget(int64_t now)
        band_oy = fx_mul(kOne - band_s, mv_.ya);
     std::copy(mv_.band_y, mv_.band_y + band_n + 1, band_y);
     bool tail_on = band_n > 0 && mv_.tail_on && !mv_.tail_leave;
-    int tail_y = mv_.tail_y, bar_x = band_n > 0 ? mv_.bar_x : kPortraitW;
+    int tail_y = mv_.tail_y, bar_x = band_n > 0 ? mv_.bar_x : kPortraitW, band_lead = band_n > 0 ? mv_.band_lead : 0;
     Layer tail = std::move(mv_.tail);
     uint32_t tail_ground = mv_.tail_ground;
     int zset = word_find(mv_.zoom, mv_.zoom_st, mv_.zoom_path);
@@ -45604,6 +45470,7 @@ void App::move_retarget(int64_t now)
     m.leave = old_arrive;
     m.arrive = old_leave;
     m.leave_bands = band_n;
+    m.leave_lead = band_lead;
     m.leave_s = band_s;
     m.leave_ox = band_ox;
     m.leave_oy = band_oy;
@@ -45960,7 +45827,7 @@ void App::move_touch_down(const Event& e)
                   y < fx_int(px(tok::pivotBottom));
     if (content && m.rows) {
         fx s = move_.at(Part::Content, Prop::S, at);
-        int top = m.bands_drawn ? list_top(m.to, m.band_y[0]) : px(tok::page_contentTop);
+        int top = m.bands_drawn && !m.band_lead ? list_top(m.to, m.band_y[0]) : px(tok::page_contentTop);
         if (y >= m.ya + fx_mul(s, fx_int(top) - m.ya)) {
             mv_.touch_part = 1;
             mv_.touch_s = std::max(s, (fx)1);

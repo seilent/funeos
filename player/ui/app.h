@@ -3713,9 +3713,6 @@ private:
     void np_ahead();
     void np_home_ahead();
     void np_page_ahead();
-    void turn_chrome();
-    void turn_slice(int64_t at, bool all);
-    void turn_home(int64_t at, Rect band);
     void turn_sub_bands(int64_t at);
     void home_sub_lines(const std::vector<Rec>& recs, std::vector<size_t>& out);
     bool home_sub_strip(int64_t at);
@@ -5975,7 +5972,7 @@ private:
         fx touch_s = kOne, touch_ox = 0, touch_oy = 0, touch_dx = 0, touch_dy = 0;
         static constexpr int kBands = 12;
         bool rows = false, bands_drawn = false;
-        int bands = 0, leave_bands = 0;
+        int bands = 0, leave_bands = 0, band_lead = 0, leave_lead = 0;
         int band_y[kBands + 1] = {}, leave_y[kBands + 1] = {};
         fx xa = 0, ya = 0, leave_s = kOne, leave_ox = 0, leave_oy = 0;
         int64_t done_at = -1, slice_top = 0, np_whole_at = -1;
@@ -6046,8 +6043,7 @@ private:
         std::vector<Rect> np_bands, np_lbands;
         std::vector<Part> np_legs, np_lparts;
         bool np_artist = false;
-        bool turn = false, home_whole = false, subs_drawn = false;
-        int home_slice = 0, turn_hinge = 0, turn_d = 1, turn_eye = 0, turn_in_d = 1, turn_in_eye = 0, turn_cx = 0;
+        bool subs_drawn = false;
         std::vector<Rect> sub_bands, sub_ink;
         uint32_t sub_gen = 0;
     };
@@ -6078,6 +6074,7 @@ private:
     MoveForms forms_ = MoveForms::board();
     MoveCtx mv_;
     void move_tile_art(MoveCtx& m);
+    int page_bands(PageId id, int* y, int& lead);
     void band_leave(MoveCtx& m);
     void part_leave(MoveCtx& m);
     MoveKind push_kind(PageId from, PageId to, MoveCtx& req, int64_t now);

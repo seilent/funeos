@@ -399,7 +399,10 @@ void SlotTable::land_named(int slot)
     if (!bound(slot) || !slots_[slot - 1].named)
         return;
     Slot& sl = slots_[slot - 1];
-    if (sl.b[sl.pend].whole)
+    const Rec& b = sl.b[sl.pend];
+    bool same = sl.cur >= 0 && sl.b[sl.cur].whole && sl.b[sl.cur].layer == b.layer &&
+                sl.b[sl.cur].version == b.version && sl.b[sl.cur].owed.empty();
+    if (b.whole && !same)
         sl.cur = sl.pend;
     sl.pend = -1;
     sl.named = false;

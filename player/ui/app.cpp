@@ -47257,6 +47257,7 @@ bool App::OverSrc::extent(uint16_t id, PaintedExt& e) const
                    ((app->page_gen_ == 4 || app->page_screen() == 4) && (app->kbd_.secret_text() || app->keys_secret_));
         e.nowindow = e.secret;
         e.wiped = app->page_wipe_;
+        e.pair = app->kbd_still() && !e.secret;
         return true;
     }
     if (id == kOvKeys) {
@@ -47270,6 +47271,7 @@ bool App::OverSrc::extent(uint16_t id, PaintedExt& e) const
         e.secret = k->secret_text() || app->keys_wipe_ || app->keys_secret_;
         e.nowindow = e.secret;
         e.wiped = app->keys_wipe_;
+        e.pair = app->kbd_still() && !e.secret;
         return true;
     }
     if (id == kOvPress) {
@@ -47375,7 +47377,11 @@ void App::kbd_warm()
     }
     bool wipe = over_ != Over::Keyboard && keys_wipe_,
          prep = over_ != Over::Keyboard && !wipe && prep1_.kind == Over::Keyboard,
-         on = over_ == Over::Keyboard || wipe || prep;
+         on = over_ == Over::Keyboard || wipe || prep, kb = prep && prep1_.ahead;
+    const uint16_t ahead[] = {kOvPage, kOvKeys};
+    if (kb || kbd_copies_)
+        backend_.ahead_open(ahead, 2, kb, false);
+    kbd_copies_ = kb;
     if (!on && !kbd_warmed_) {
         if (kbd_prep_.active())
             kbd_prep_ = Keyboard();
@@ -47388,8 +47394,7 @@ void App::kbd_warm()
             k->keys_refresh();
     }
     kbd_step();
-    const uint16_t ids[] = {kOvKeys, kOvFan, kOvRing}, ahead[] = {kOvPage, kOvKeys};
-    bool kb = prep && prep1_.ahead;
+    const uint16_t ids[] = {kOvKeys, kOvFan, kOvRing};
     fd::Warm owner = prep ? fd::Warm::Press : kbd_.fan_ahead() ? fd::Warm::Ahead : fd::Warm::Rest;
     int n = kb ? 0 : prep || wipe ? 1 : on ? 2 + kbd_.fan_ringed() : 0;
     backend_.warm_layers(WarmBy::Fan, owner, &over_src_, ids, n);
@@ -48018,7 +48023,8 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     done = e >= dur;
     bool rest = !over_closing_ && done;
     uint32_t under = palette(over_scheme()).bg;
-    f.reset(under, over_ == Over::Jump ? "jump" : "overlay", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);
+    f.reset(under, over_ == Over::Jump ? "jump" : over_ == Over::Keyboard ? "kbd" : "overlay",
+            phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);
     jump_cut_ = false;
     uint32_t pv = page_quad_ver();
     bool by_id = panel_draws();

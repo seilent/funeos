@@ -1257,6 +1257,14 @@ void warm(Gpu& g)
         }
         std::fill(std::begin(x.sa), std::end(x.sa), 0u);
     }
+    x.filter = GlFilter::Nearest;
+    x.fmt = fd::GlFmt::Opaque;
+    x.color = 0x80FF0000;
+    x.sa[1] = 128;
+    for (GlOp op : {GlOp::ScrimMix, GlOp::ScrimOver}) {
+        x.op = op;
+        draw(g, x);
+    }
     g.bufs.erase(1);
     g.bufs.erase(0);
     if constexpr (kNative) {

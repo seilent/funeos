@@ -721,6 +721,7 @@ public:
     bool stand_stalled() const { return stand_on_ && stand_idle_ >= kStandTicks; }
     bool pair_held(int key, uint32_t version) const;
     bool pin_view(uint16_t layer, uint32_t version, const PaintedExt* at = nullptr);
+    bool pair_owed(int key, uint32_t version) const;
     void unpin_view();
     bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
@@ -741,7 +742,7 @@ public:
         copy = std::exchange(scratch_copy_ns_, 0);
     }
     void masters_ahead(const FrameSources& src, int64_t& budget);
-    void ahead_open(const uint16_t* layers, int n, bool on);
+    void ahead_open(const uint16_t* layers, int n, bool on, bool issue = true);
     void ahead_once(int key, bool band = false)
     {
         if (kCopyClasses > 0 && (band || table_.dirty(key)))

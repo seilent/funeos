@@ -3537,6 +3537,7 @@ private:
     void over_copy_drop();
     void kbd_step();
     Keyboard* keypad();
+    bool kbd_still() const { return over_ == Over::Keyboard && !over_moving_ && !over_closing_; }
     bool keys_whole() const;
     uint32_t keys_version() const;
     Painted keys_content(uint32_t v, Canvas& c, int ox, int oy, int a);
@@ -5065,7 +5066,7 @@ private:
     bool page_secret_ = false, page_wipe_ = false, snap_secret_ = false, page_model_due_ = false;
     bool keys_wipe_ = false, kbd_hold_ = false, keys_secret_ = false;
     fx kbd_down_x_ = 0, kbd_down_y_ = 0;
-    bool kbd_fan_ = false, kbd_warmed_ = false;
+    bool kbd_fan_ = false, kbd_warmed_ = false, kbd_copies_ = false;
     bool dev_kbd_ = false;
     Rect layer_bounds_;
     std::shared_ptr<const Snapshot> pending_;

@@ -121,6 +121,7 @@ public:
     static constexpr void warm(Warm, const uint16_t*, int) {}
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
     static constexpr void drop_layers(const uint16_t*, int) {}
+    static constexpr void ahead_open(const uint16_t*, int, bool, bool = true) {}
     void rest_step(const RestTick& tick);
     bool warm_owed() const;
     bool warm_owed(WarmBy by) const;

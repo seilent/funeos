@@ -1559,6 +1559,8 @@ bool GlBackend::set_owed(const WarmSet& w, bool landing) const
             return true;
         if (!layer_waits(w.ids[i], k, e.version, landing) && !layer_whole(w.ids[i], e.version))
             return true;
+        if (e.pair && pair_owed(k, e.version))
+            return true;
     }
     return false;
 }
@@ -1947,7 +1949,7 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
     GpuDefer defer = in_run_ && key >= kGpuIdKey0 && kind == GpuKind::Master ? GpuDefer::Run : GpuDefer::None;
     uint32_t wl = 0, wv = 0;
     if (whole && key >= kGpuIdKey0 && (kind == GpuKind::Band || kind == GpuKind::Painted) &&
-        !gpu_key_def(key).piece && keep(key) && table_.writes(key, wl, wv)) {
+        !gpu_key_def(key).piece && table_.writes(key, wl, wv) && (keep(key) || held(key, wl, wv))) {
         auto op = std::find_if(id_ops_.begin(), id_ops_.end(),
                                [&](const std::pair<uint16_t, uint32_t>& o) { return o.first == key; });
         if (!in_run_ || op == id_ops_.end() || op->second != wv)
@@ -2087,6 +2089,18 @@ bool GlBackend::pair_held(int key, uint32_t version) const
         want = st.from;
     }
     return want == ov;
+}
+
+bool GlBackend::pair_owed(int key, uint32_t version) const
+{
+    if (key <= 0 || key >= (int)paint_.size() || table_.bufs(key) != 2 || table_.pinned(key))
+        return false;
+    uint32_t id = gpu_painted_id(key, paint_[(size_t)key].e.gen), at = 0, ver = 0;
+    int stride = 0;
+    Rect owed;
+    bool whole = false, same = table_.now(key, &stride, true, &owed, &ver, &at, &whole) && whole && at == id &&
+                              ver == version && owed.empty();
+    return !same && held(key, id, version);
 }
 
 bool GlBackend::pin_view(uint16_t layer, uint32_t version, const PaintedExt* at)
@@ -3155,13 +3169,13 @@ void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t ve
     master_ink(key);
 }
 
-void GlBackend::ahead_open(const uint16_t* layers, int n, bool on)
+void GlBackend::ahead_open(const uint16_t* layers, int n, bool on, bool issue)
 {
     if constexpr (kCopyClasses > 0) {
         for (int i = 0; i < n; i++)
-            if (int key = gpu_painted_key(layers[i]) ? gpu_painted_key(layers[i]) : gpu_master_key(layers[i]))
+            if (int key = set_key(layers[i]))
                 table_.ahead_open(key, on);
-        if (on) {
+        if (on && issue) {
             issue_on_ = log_frames_on();
             issue_go_ = false;
             issue_np_ = 4;
@@ -3170,6 +3184,7 @@ void GlBackend::ahead_open(const uint16_t* layers, int n, bool on)
         (void)layers;
         (void)n;
         (void)on;
+        (void)issue;
     }
 }
 
@@ -3652,7 +3667,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
             r.acc.add(r.left.r[i]);
         r.want = e.version;
     }
-    bool writing = r.have && rows(key, id, r.ram) >= 0;
+    bool writing = r.have && (r.both || !held(key, id, r.ram)) && rows(key, id, r.ram) >= 0;
     if (!r.left.empty() && !writing) {
         while (!r.left.empty() && left >= (int64_t)(r.left.r[0].x1 - r.left.r[0].x0) * bpp) {
             Rect& part = r.left.r[0];
@@ -3728,8 +3743,10 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
         bool other = now(key, &st, true, nullptr, nullptr, &l1) && l1 == id;
         r.both = r.both || (!cur && !other);
     }
-    bool fresh = r.have && held(key, id, r.ram);
-    if (!r.have || r.dirty || ((!r.both || table_.pinned(key)) && (fresh || table_.pend_whole(key, id, r.ram))))
+    bool fresh = r.have && held(key, id, r.ram),
+         fill = rest_paint_ && e.pair && r.left.empty() && pair_owed(key, r.ram);
+    if (!r.have || r.dirty ||
+        ((!(r.both || fill) || table_.pinned(key)) && (fresh || table_.pend_whole(key, id, r.ram))))
         return;
     GpuSlotSize slot = shape(key);
     if (r.t.w > slot.w || r.t.h > slot.h)
@@ -3740,7 +3757,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
     GpuSpan ts{&r.log, all, Rect{0, 0, r.t.w, r.t.h}, true};
     SlotDamage sd = ts.damage();
     GpuWrite wr;
-    if (!write(key, id, r.ram, r.both && !fresh && rows(key, id, r.ram) < 0, wr, true, &sd))
+    if (!write(key, id, r.ram, r.both && !fresh && rows(key, id, r.ram) < 0, wr, true, &sd, false, fill))
         return;
     SpanRows sr = span_rows(wr, r.t.w, r.t.h, slot, warm_end_ < 0 ? budget : std::min(budget, chunk), urow, ts.cols);
     int64_t c0 = warm_end_ < 0 ? 0 : prof::mono_ns();

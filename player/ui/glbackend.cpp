@@ -20,6 +20,7 @@ namespace {
 constexpr board::GlRoute gl_route(board::GlKey k) { return board::kGlRoutes[(int)k]; }
 static_assert(std::size(board::kGlRoutes) == (size_t)board::GlKey::Stale + 1, "a GL route for every GL key");
 
+constexpr int kCopyLeast = 64;
 constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFrameNs + 1) * kGpuUpTick;
 
 constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump", "Press",      "NpUnder", "NpAhead",
@@ -1228,6 +1229,51 @@ bool GlBackend::piece_bound(uint16_t layer) const
 {
     int keys[kGlPieces], n = piece_keys(layer, keys);
     return n > 0 && std::all_of(keys, keys + n, [&](int k) { return bound(k); });
+}
+
+int GlBackend::layer_keys(uint16_t layer, int* keys) const
+{
+    int n = open_ ? piece_keys(layer, keys) : 0;
+    if (int key = n || !open_ ? 0 : set_key(layer))
+        keys[n++] = key;
+    return n;
+}
+
+int GlBackend::copy_rows(uint16_t layer, Rect rows) const
+{
+    int most = 0;
+    if constexpr (kCopyClasses > 0) {
+        int keys[kGlPieces], n = layer_keys(layer, keys);
+        for (int i = 0; i < n; i++)
+            if (rows.empty() || !paint_[(size_t)keys[i]].e.r.intersect(rows).empty())
+                most = std::max(most, table_.stale_rows(keys[i]));
+    } else {
+        (void)layer;
+        (void)rows;
+    }
+    return most;
+}
+
+void GlBackend::copy_stale(uint16_t layer, Rect drawn, int least)
+{
+    if constexpr (kCopyClasses > 0) {
+        int keys[kGlPieces], n = layer_keys(layer, keys), best = 0, most = 0;
+        for (int i = 0; i < n; i++) {
+            const PaintRec& r = paint_[(size_t)keys[i]];
+            bool off = !gpu_key_def(keys[i]).piece || (r.known && r.e.r.intersect(drawn).empty());
+            int left = off ? table_.stale_rows(keys[i]) : 0;
+            if (left > most && (left >= kCopyLeast || table_.cur(keys[i]) >= 0)) {
+                best = keys[i];
+                most = left;
+            }
+        }
+        if (best)
+            table_.ahead_stale(best, least);
+    } else {
+        (void)layer;
+        (void)drawn;
+        (void)least;
+    }
 }
 
 int GlBackend::piece_make(uint16_t layer, GpuKind kind, int w)

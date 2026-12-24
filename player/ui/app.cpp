@@ -48558,13 +48558,15 @@ void App::overlay_layer(int64_t now)
             over_dirty_ = std::exchange(sheet_owe_, false) || over_dirty_;
         if constexpr (Backend::moves_tiles()) {
             sheet_lit(now);
-            bool same = kept && !over_dirty_ && sheet_at_.view == menu_.view_px() &&
-                        over_focus_drawn_ == menu_.focus() && !menu_.fading(now);
+            bool clean = kept && !over_dirty_, same = clean && sheet_at_.view == menu_.view_px() &&
+                                                      over_focus_drawn_ == menu_.focus() && !menu_.fading(now);
             over_press_ = false;
-            if (kept && (run || shut || same)) {
-                over_dirty_ = false;
+            if (kept && (run || shut || clean)) {
                 menu_.place(fonts_, now);
-                return;
+                if (run || shut || same || sheet_stands()) {
+                    over_dirty_ = false;
+                    return;
+                }
             }
             over_dirty_ = true;
         } else if (!kept) {
@@ -48641,6 +48643,7 @@ Toast::Place App::toast_place(int64_t now) const
 
 namespace {
 
+constexpr int kCopyNear = 128, kSheetCopy = 200;
 constexpr uint16_t kOvPage = 64, kOvLayer = 65, kOvCover = 66, kOvGround = 67, kOvParts = 68, kOvLayerId = 69,
                    kOvCoverId = 70, kOvPress = 71, kOvPick = 72, kOvGridA = 73, kOvGridB = 74, kOvFan = 75, kOvRing = 76,
                    kOvKeys = 77, kOvSaver = 78, kOvPickText = 79;
@@ -50688,6 +50691,8 @@ void App::over_put(int64_t& budget, const OverHooks& h)
     budget -= was - cap;
     if (over_moving_ && under_stands())
         backend_.copy_ahead(kOvPage);
+    else if (sheet_apart() && !over_moving_)
+        backend_.copy_stale(kOvRows, sheet_drew_, kSheetCopy);
 }
 
 void App::OverHooks::first(Presenter&, int64_t& budget)
@@ -50698,11 +50703,12 @@ void App::OverHooks::first(Presenter&, int64_t& budget)
         const uint16_t lit[] = {kOvPress};
         a.backend_.paint_ahead(a.over_src_, lit, 1, budget);
     }
-    int64_t cap = std::min(budget, kGpuUpTick), was = cap;
+    bool opens = a.sheet_apart() && a.over_moving_ && !a.over_closing_;
+    int64_t cap = opens ? 3 * kGpuUpTick : std::min(budget, kGpuUpTick), was = cap;
     led = true;
     up = a.over_pass(false, cap);
     paid = cap != was;
-    budget -= was - cap;
+    budget = std::max<int64_t>(budget - (was - cap), 0);
 }
 
 bool App::OverHooks::owed(Presenter&, int64_t& budget)
@@ -50879,15 +50885,24 @@ bool App::sheet_fresh()
     return sheet_up_.on && sheet_up_.ver == over_ver_ && sheet_up_.view == menu_.view_px();
 }
 
+bool App::sheet_stands()
+{
+    if (!sheet_gpu() || over_moving_ || over_closing_)
+        return false;
+    sheet_seen();
+    return sheet_up_.on && sheet_cover();
+}
+
 bool App::sheet_live()
 {
     sheet_live_ = sheet_lag_ = false;
-    bool shut = over_closing_ && sheet_shut_;
+    sheet_drew_ = {};
+    bool shut = over_closing_ && sheet_shut_, gpu = sheet_gpu();
     if (!sheet_apart() || (over_moving_ && !shut))
         return false;
     bool up = sheet_fresh() && sheet_up_.focus == menu_.focus();
-    sheet_lag_ = !menu_.moves() && !shut && !up;
-    if (up && !shut)
+    sheet_lag_ = !menu_.moves() && !shut && (gpu ? !sheet_up_.on || sheet_up_.ver != over_ver_ : !up);
+    if (up && !shut && !gpu)
         return false;
     sheet_live_ = shut || (sheet_up_.on && sheet_cover());
     return sheet_live_;
@@ -51003,6 +51018,8 @@ void App::sheet_rows_ops(Frame& f, int dy, int& n, int64_t now, bool rest)
             if (!o)
                 return;
             o->src = s[i].r;
+            if (ring)
+                sheet_drew_ = sheet_drew_.unite(s[i].r);
             if (!ring) {
                 int at = win.y0 - sheet_up_.view;
                 o->src.y0 += at;
@@ -51020,7 +51037,7 @@ void App::sheet_rows_ops(Frame& f, int dy, int& n, int64_t now, bool rest)
     sheet_held(p0, p1);
     p0 = std::clamp(p0, y0, y1);
     p1 = std::clamp(p1, p0, y1);
-    if (sheet_have(y0, y1))
+    if (sheet_have(y0, y1) && (p0 >= p1 || backend_.copy_rows(kOvRows, Rect{0, p0, kPortraitW, p1}) <= kCopyNear))
         p0 = p1 = y1;
     rows(y0, p0, true);
     rows(p0, p1, false);

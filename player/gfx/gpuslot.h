@@ -130,6 +130,14 @@ public:
             return 0;
         return b.prefix && b.cols > 0 ? b.rows - b.ahead : b.stale1 - b.stale0;
     }
+    int stale_rows(int slot) const
+    {
+        if (!bound(slot))
+            return 0;
+        const Slot& sl = slots_[slot - 1];
+        int j = sl.band >= 0 ? sl.band : sl.pend >= 0 ? sl.pend : sl.cur;
+        return j >= 0 && sl.b[j].dirty ? std::max(0, stale_end(sl.b[j]) - sl.b[j].stale0) : 0;
+    }
     bool sampled(int slot, uint32_t done) const;
     bool id_busy(uint32_t id, uint32_t done) const;
     bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
@@ -180,6 +188,13 @@ public:
         once_ = slot;
         once_pane_ = pane;
         once_rows_ = rows;
+        once_stale_ = false;
+    }
+    void ahead_stale(int slot, int least)
+    {
+        ahead_once(slot, true, 0);
+        once_stale_ = true;
+        once_least_ = least;
     }
     void own_due(const uint16_t* slots, int n)
     {
@@ -246,6 +261,7 @@ private:
     int copy_at(int slot, uint32_t layer, uint32_t version) const;
     int owed_pick() const;
     static void kind_set(Slot& sl, uint8_t bits, bool on);
+    static int stale_end(const Rec& b) { return b.whole ? b.stale1 : std::min(b.stale1, b.rows); }
     static void stale_add(Rec& b, int y0, int y1);
     static void stale_cut(Rec& b, int y0, int y1);
     void stale_keep(const Rec& b);
@@ -254,12 +270,12 @@ private:
     std::vector<Slot> slots_;
     std::vector<uint32_t> last_, owed_;
     std::vector<std::pair<int, int>> stale_;
-    bool owed_go_ = false, once_pane_ = false, word_step_ = false;
+    bool owed_go_ = false, once_pane_ = false, once_stale_ = false, word_step_ = false;
     int owed_rest_ = 0, owed_forced_ = 0, owed_skips_ = 0;
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
     uint32_t skips_ = 0, guard_ = 0, commits_ = 0;
     uint64_t upload_ = 0;
-    int copy_lines_ = 0, open_rows_ = board::kGlOwnAhead, once_ = 0, once_rows_ = 0;
+    int copy_lines_ = 0, open_rows_ = board::kGlOwnAhead, once_ = 0, once_rows_ = 0, once_least_ = 0;
     uint16_t due_[4] = {};
     int dues_ = 0;
 };

@@ -779,6 +779,9 @@ public:
         if (int key = painted_key(layer); key && table_.bound(key))
             ahead_once(key, true);
     }
+    int layer_keys(uint16_t layer, int* keys) const;
+    int copy_rows(uint16_t layer, Rect rows = {}) const;
+    void copy_stale(uint16_t layer, Rect drawn = {}, int least = 0);
     void master_ink(int key);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both = false);
     void touch(const FrameSources& src, uint16_t layer, const PaintedExt& e);

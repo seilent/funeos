@@ -755,7 +755,8 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
     int due = std::exchange(dues_, 0);
     int once = std::exchange(once_, 0), share = std::exchange(once_rows_, 0);
     Slot* opened = bound(once) && !(slots_[once - 1].kind & kSlotOpen) ? &slots_[once - 1] : nullptr;
-    bool pane = opened && once_pane_;
+    bool pane = opened && once_pane_, stale = std::exchange(once_stale_, false);
+    int least = stale ? std::exchange(once_least_, 0) : 0;
     if (opened)
         kind_set(*opened, kSlotOpen, true);
     struct Part {
@@ -865,7 +866,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
             Slot& sl = slots_[s % slots_.size()];
             bool wholes = s < slots_.size();
             if (!sl.on || !(sl.kind & (kSlotAhead | kSlotOpen)) || (open && !(sl.kind & kSlotOpen)) ||
-                (pane && &sl != opened) || left <= kFixed || (wholes && !(sl.kind & kSlotOpen)))
+                (pane && &sl != opened) || (left <= kFixed && !least) || (wholes && !(sl.kind & kSlotOpen)))
                 continue;
             int both = (sl.kind & kSlotOpen) && sl.n == 2 && sl.cur < 0 && sl.band < 0 && sl.pend < 0 ? 0 : -1;
             for (int j : {sl.band, sl.pend, sl.cur, both}) {
@@ -874,16 +875,17 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                     ((j == sl.cur || j == both || !b->prefix) && !b->dirty) ||
                     std::find(owed_.begin(), owed_.end(), b->id) != owed_.end())
                     continue;
-                bool band = !b->prefix;
-                int a = band ? b->stale0 : b->ahead, most = band ? b->stale1 : b->rows;
+                bool range = stale && &sl == opened, band = !b->prefix || range;
+                int a = band ? b->stale0 : b->ahead, most = range ? stale_end(*b) : band ? b->stale1 : b->rows;
                 if (a >= most || (band ? !pane : b->cols <= 0))
                     continue;
                 int fit = band ? (int)((left * board::kGlOpenRowNs - kPaneSpareNs) / kPaneRowNs) : left - kFixed;
+                fit = range ? std::max(fit, std::exchange(least, 0)) : fit;
                 if (fit <= 0)
                     continue;
-                int e = std::min(most, a + std::min(fit, board::kGlOwnAhead));
-                if (!band)
-                    b->ahead = e;
+                int e = std::min(most, a + std::min(fit, (range ? 2 : 1) * board::kGlOwnAhead));
+                if (!band || (b->prefix && a <= b->ahead))
+                    b->ahead = std::max(e, band ? b->ahead : 0);
                 if (band || b->cols >= b->w)
                     stale_cut(*b, a, e);
                 if (j != both)

@@ -5397,6 +5397,7 @@ private:
     };
     static constexpr int kSheetTries = 8;
     SheetAt sheet_at_, sheet_up_;
+    Rect sheet_drew_;
     std::vector<Menu::RowStamp> rows_sig_, rows_new_;
     DamageLog rows_log_;
     uint32_t rows_ver_ = 1, rows_gen_ = 0;
@@ -5419,6 +5420,7 @@ private:
     void sheet_span(int& y0, int& y1) const;
     void sheet_held(int& y0, int& y1) const;
     bool sheet_cover() const;
+    bool sheet_stands();
     bool sheet_fresh();
     bool sheet_live();
     void sheet_bound();

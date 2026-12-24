@@ -2773,7 +2773,8 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
     l.rows += n;
     GpuSlotSize slot = shape(key);
     Rect paid = l.rows >= h ? Rect{0, 0, slot.w, slot.h} : Rect{0, l.rows - n, slot.w, l.rows};
-    wrote(key, {0, l.rows - n, l.t.w, l.rows}, l.rows >= h, up, &paid);
+    Rect put{0, l.rows - n, l.t.w, l.rows};
+    wrote(key, put, l.rows >= h, up, &paid, 0, 0, nullptr, &put);
     budget -= std::max<int64_t>(up, row);
     return l.rows >= h;
 }

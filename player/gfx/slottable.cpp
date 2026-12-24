@@ -929,7 +929,8 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                     stale_cut(*b, a, e);
                 if (j != both)
                     b->last = seq;
-                if (band ? b->stale0 >= b->stale1 : (sl.kind & kSlotOpen) && b->whole && b->ahead >= b->rows)
+                if (band ? b->stale0 >= b->stale1
+                         : (sl.kind & (kSlotOpen | kSlotFirst)) && b->whole && b->ahead >= b->rows)
                     b->dirty = false;
                 copy_say("ahead", seq, *b, a, e);
                 emit(*b, a, e, band ? b->w : b->cols);

@@ -77,7 +77,8 @@ struct Even {
     Even(std::string_view t, const Width& w, int lim, const WrapSpec& spec) : s(t), width(w), limit(lim)
     {
         for (size_t sp = s.find(' '); sp != std::string_view::npos; sp = s.find(' ', sp + 1))
-            if (sp > 0 && sp + 1 < s.size() && s[sp - 1] != ' ' && s[sp + 1] != ' ' && !(spec.gt && s[sp + 1] == '>'))
+            if (sp > 0 && sp + 1 < s.size() && s[sp - 1] != ' ' && s[sp + 1] != ' ' &&
+                !(spec.gt && s[sp + 1] == '>') && !(spec.units && unit_gap(s, sp)))
                 cut.push_back(sp);
         size_t n = cut.size() + 1;
         rows = std::min(spec.max_lines, n);
@@ -237,6 +238,23 @@ void block_ranges(Ranges& out, std::vector<int>& wide, std::string_view s, int w
         wide.push_back(width(out[k].first, out[k].second));
 }
 
+}
+
+bool unit_gap(std::string_view s, size_t space)
+{
+    size_t from = space ? s.rfind(' ', space - 1) : std::string_view::npos;
+    from = from == std::string_view::npos ? 0 : from + 1;
+    if (from < space && (s[from] == '+' || s[from] == '-'))
+        from++;
+    if (from >= space || s[from] < '0' || s[from] > '9')
+        return false;
+    std::string_view unit = s.substr(space + 1);
+    unit = unit.substr(0, unit.find(' '));
+    for (std::string_view u : {"s", "min", "ms", "v", "db", "hz", "khz", "bit", "kbps", "ma", "kb", "mb", "gb"})
+        if (std::equal(unit.begin(), unit.end(), u.begin(), u.end(),
+                       [](char a, char b) { return (a >= 'A' && a <= 'Z' ? a + ('a' - 'A') : a) == b; }))
+            return true;
+    return false;
 }
 
 void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s, int width64, size_t max_rows,

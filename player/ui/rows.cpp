@@ -1374,7 +1374,7 @@ std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const 
     int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - f.width64(ts, title.c_str()) -
                  (px(tok::gutter) << 6);
     thread_local TextBlock b;
-    wrap_block(f, vs, value, room64, {1, most, Break::Even, room64, false, false, true, true}, b);
+    wrap_block(f, vs, value, room64, {1, most, Break::Even, room64, false, false, true, true, true, false, true}, b);
     return block_strings(value, b);
 }
 
@@ -1390,7 +1390,7 @@ std::vector<std::string> settings_value_shown(Fonts& f, const Role& role, const 
     int full64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
     int room64 = full64 - f.width64(ts, title.c_str());
     thread_local TextBlock b;
-    wrap_block(f, vs, value, room64, {1, most, Break::Even, room64, false, false, true, true}, b);
+    wrap_block(f, vs, value, room64, {1, most, Break::Even, room64, false, false, true, true, true, false, true}, b);
     bool one = b.lines.size() == 1 && !b.width64.empty();
     if (split && one && b.width64[0] > room64 && b.width64[0] <= full64) {
         thread_local TextBlock in;
@@ -1398,6 +1398,8 @@ std::vector<std::string> settings_value_shown(Fonts& f, const Role& role, const 
         bool fits = !in.lines.empty() && in.lines.size() <= most;
         for (int w : in.width64)
             fits = fits && w <= room64;
+        for (const std::pair<size_t, size_t>& l : in.lines)
+            fits = fits && (l.second >= value.size() || value[l.second] != ' ' || !unit_gap(value, l.second));
         if (fits)
             return block_strings(value, in);
     }

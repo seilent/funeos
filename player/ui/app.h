@@ -3971,7 +3971,7 @@ private:
     bool pull_lit_take(Rect at, int64_t now);
     Painted pull_lit_content(uint32_t v, Canvas& c, int ox, int oy, int a);
     void over_tail_ops(Frame& f, bool toast, int64_t now);
-    void over_show(Presenter& p, int64_t now, Rect clip = kScreen);
+    bool over_show(Presenter& p, int64_t now, Rect clip = kScreen);
     std::string kb_key(const KbRequest& r, bool toast, fx bottom) const;
     KbRequest search_request() const;
     std::string search_open_word() const;
@@ -4038,6 +4038,7 @@ private:
     void vol_seek();
     bool pull_event(const Event& e, int64_t now);
     void pulldown_event(const Event& e, int64_t now);
+    void pull_close(int64_t now);
     void pull_dismiss();
     void drop_pulldown(int64_t land = -1);
     void pulldown_act(int item, int64_t now);
@@ -4453,6 +4454,10 @@ private:
     bool under_stands() const;
     bool under_due() const;
     bool under_drop(const char* why);
+    int64_t over_late(int64_t now) const;
+    void over_stand(int64_t now);
+    void over_note(int64_t now, bool held);
+    bool over_waits() const { return over_hold_.at >= 0 && over_hold_.stood < kStandMs; }
     int snap_holes(Rect r, int view, uint32_t pv, Rect* h, int n) const;
     bool np_rest_lag() const;
     bool home_check_live() const;
@@ -4569,6 +4574,10 @@ private:
     static constexpr void under_take(const char*, uint32_t, int64_t) {}
     static constexpr bool under_due() { return false; }
     static constexpr bool under_drop(const char*) { return false; }
+    static constexpr int64_t over_late(int64_t) { return 0; }
+    static constexpr void over_stand(int64_t) {}
+    static constexpr void over_note(int64_t, bool) {}
+    static constexpr bool over_waits() { return false; }
     static int snap_holes(Rect r, int, uint32_t, Rect* h, int)
     {
         h[0] = r;
@@ -6110,7 +6119,8 @@ private:
         PageId page = PageId::Hub;
         bool back = false;
     };
-    HoldNote move_hold_, piv_hold_;
+    HoldNote move_hold_, piv_hold_, over_hold_;
+    int64_t over_hold_key_ = 0;
     int64_t hold_later(const HoldNote& n, int64_t at, int64_t start) const;
     int64_t focus_at_ = 0;
     LayerBuf content_;

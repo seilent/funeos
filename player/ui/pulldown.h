@@ -47,6 +47,12 @@ public:
     PullDown();
     void open(int64_t now);
     void close(int64_t now);
+    void later(int64_t d)
+    {
+        in_at_ += d;
+        if (fade_at_ >= 0)
+            fade_at_ += d;
+    }
     void dismiss()
     {
         shown_ = false;

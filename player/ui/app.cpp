@@ -24297,6 +24297,7 @@ void App::close_overlay(int64_t now)
         overlay_land(now);
         return;
     }
+    over_stand(now);
     if ((over_motion() && now <= over_start_) || (over_ == Over::Picker && picker_hold_)) {
         over_closing_ = true;
         overlay_settle(now);
@@ -24353,6 +24354,7 @@ void App::close_overlay(int64_t now)
 
 bool App::overlay_settle(int64_t now)
 {
+    over_note(now, false);
     over_moving_ = false;
     if (over_closing_) {
         bool jump = over_ == Over::Jump, kbd = over_ == Over::Keyboard, picked = over_ == Over::Picker;
@@ -26821,12 +26823,18 @@ void App::end_hold(int hb, int64_t now)
         ramp_.release(now);
 }
 
+void App::pull_close(int64_t now)
+{
+    over_stand(now);
+    pull_.close(now);
+}
+
 void App::overlay_back(int64_t now)
 {
     if (over_ == Over::Adjust)
         adjust_back(now);
     else if (over_ == Over::PullDown)
-        pull_.close(now);
+        pull_close(now);
     else if (over_ == Over::Volume)
         vol_close(now);
     else if (over_ == Over::Keyboard)
@@ -27933,7 +27941,7 @@ bool App::back_target(fx x, fx y, int64_t now) const
     bool band = bar_over() && y >= NavBar::top();
     if (over_ == Over::Sheet && over_motion() && !over_closing_ && !band) {
         int h = menu_.panel_h();
-        fx p = sheet_look(now - over_start_).rise;
+        fx p = sheet_look(now - over_late(now) - over_start_).rise;
         if (y < fx_div(fx_int(menu_.bottom_px() - h + fx_round(fx_mul(kOne - p, fx_int(h)))), ppu()))
             return true;
     }
@@ -34036,6 +34044,7 @@ void App::open_pulldown(int64_t now)
     if ((over_ != Over::None && !(over_ == Over::PullDown && pull_.closing())) || storage_ || !page_settled())
         return;
     now_ = now;
+    over_stand(now);
     const char* owed = animating_term(false);
     land_np_fade();
     strip_.drop();
@@ -34327,7 +34336,7 @@ void App::pulldown_act(int item, int64_t now)
     case PullDown::Wifi: {
         bool bt = item == PullDown::Bluetooth;
         if (bt ? !bt_send_ : !wifi_send_) {
-            pull_.close(now);
+            pull_close(now);
             toast_.show(now, bt ? "bluetooth" : "wi-fi", "unavailable");
             return;
         }
@@ -34393,7 +34402,7 @@ void App::pull_hold(int item, int64_t now)
     cancel_touch();
     bool bt = item == PullDown::Bluetooth;
     if (bt ? !bt_send_ : !wifi_send_) {
-        pull_.close(now);
+        pull_close(now);
         toast_.show(now, bt ? "bluetooth" : "wi-fi", "unavailable");
         return;
     }
@@ -34445,7 +34454,7 @@ void App::pulldown_event(const Event& e, int64_t now)
         pull_.slop_cancel(now);
         touch_down_ = false;
         if (touch_y_ - e.y > std_u(tok::touchSlop))
-            pull_.close(now);
+            pull_close(now);
         return;
     case Ev::TouchUp: {
         if (!touch_down_)
@@ -34462,7 +34471,7 @@ void App::pulldown_event(const Event& e, int64_t now)
             return;
         }
         if (touch_item_ < 0) {
-            pull_.close(now);
+            pull_close(now);
             return;
         }
         pull_.tap(now);
@@ -49343,6 +49352,47 @@ bool App::under_drop(const char* why)
     return true;
 }
 
+int64_t App::over_late(int64_t now) const
+{
+    const HoldNote& n = over_hold_;
+    if (n.at < 0 || over_ == Over::None || over_hold_key_ != over_start_ || frame_seq_ - n.seq > 1)
+        return 0;
+    return std::max<int64_t>(std::min(now - n.at, kStandMs - n.stood), 0);
+}
+
+void App::over_stand(int64_t now)
+{
+    HoldNote& n = over_hold_;
+    if (n.at < 0)
+        return;
+    if (over_ == Over::None || over_hold_key_ != over_start_ || frame_seq_ - n.seq > 1) {
+        n = HoldNote{};
+        return;
+    }
+    int64_t d = over_late(now);
+    if (swap_at_ == over_start_)
+        swap_at_ += d;
+    if (over_risen_ == over_start_)
+        over_risen_ += d;
+    over_start_ += d;
+    over_hold_key_ = over_start_;
+    if (over_ == Over::PullDown)
+        pull_.later(d);
+    if (lifting_ && lift_)
+        lift_->later(d);
+    if (ListView* l = jump_held_ ? rest_list(top()) : nullptr; l && l->sliding())
+        l->scroll().later(d);
+    n.stood += d;
+    n.at = std::max(n.at, now);
+}
+
+void App::over_note(int64_t now, bool held)
+{
+    int64_t stood = over_hold_.at >= 0 && over_hold_key_ == over_start_ ? over_hold_.stood : 0;
+    over_hold_ = held ? HoldNote{now, stood, frame_seq_} : HoldNote{};
+    over_hold_key_ = over_start_;
+}
+
 void App::pull_snap_take(const char* owed)
 {
     PullSnap& s = pull_snap_;
@@ -49650,7 +49700,7 @@ int App::over_ms(Over k, bool closing) const
 
 void App::sheet_swapped(int64_t now)
 {
-    if (!over_moving_ || now <= over_start_)
+    if (!over_moving_ || now - over_late(now) <= over_start_)
         return;
     swap_h_ = menu_.panel_h();
     swap_at_ = over_start_;
@@ -50212,7 +50262,7 @@ Painted App::pull_lit_content(uint32_t v, Canvas& c, int ox, int oy, int a)
     return Painted::Done;
 }
 
-void App::over_show(Presenter& p, int64_t now, Rect clip)
+bool App::over_show(Presenter& p, int64_t now, Rect clip)
 {
     over_fr_.damage = clip;
     over_show_ = over_owed_ = false;
@@ -50257,6 +50307,9 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
         p.present(over_fr_.damage.empty() ? kScreen : over_fr_.damage);
     else if (backend_.due())
         over_show_ = true;
+    bool held = shown == fd::Shown::Held;
+    over_note(now, held && (over_moving_ || (over_ == Over::PullDown && pull_.moving(now))));
+    return held;
 }
 
 uint32_t App::picker_whole(int sheet) const
@@ -51696,6 +51749,7 @@ void App::vol_ops(int64_t now, Presenter& p)
 
 void App::draw_overlay(int64_t now, Presenter& p)
 {
+    over_stand(now);
 #ifdef FD_GL
     if (!over_lowers() && over_ != Over::Volume && over_ != Over::Adjust)
         gpu_cpu_tick();
@@ -51782,7 +51836,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         vol_ops(now, p);
         return;
     }
-    bool done = false;
+    bool done = false, held = false;
     if (over_moving_) {
         if (lift_open_ && !over_closing_)
             lift_opener(now);
@@ -51809,6 +51863,8 @@ void App::draw_overlay(int64_t now, Presenter& p)
             ListGeom g;
             if (now - over_start_ >= overlay_dur() || !lift_may(now, g))
                 overlay_land(now);
+            else
+                over_note(now, true);
             return;
         }
         if (home && lift_->moving())
@@ -51840,7 +51896,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
             if (lift_ && over_ == Over::Sheet && !over_closing_ && !lift_ops_ && log_info_on())
                 log_info("funeos: lift frame at %lld ms has no list ops\n", (long long)(now - over_start_));
             overlay_ops(over_fr_, now, now - over_start_, drawn, done);
-            over_show(p, now);
+            held = over_show(p, now);
             if (ListGeom g; done && home && lift_away()) {
                 EqPane* q = eq_pane();
                 done = lift_->to_end() ? !(q && q->changing()) : !lift_may(now, g);
@@ -51848,7 +51904,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
             if (dlg)
                 hold_drawn_ = hold;
         }
-        if (!done)
+        if (!done || (held && over_waits()))
             return;
         if (!overlay_settle(now))
             return;

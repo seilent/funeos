@@ -48360,7 +48360,7 @@ void App::draw_move(int64_t at, Presenter& p)
     o.land = !np_wait_ && wall >= move_.end_at() && !np_land_held(wall);
     o.timed = !mv_.np;
     o.spare = mv_.np;
-    o.late_warm = mv_.np;
+    o.late_warm = mv_.np || window_next();
     if (o.land && phase_ == Phase::PageEnter && !mv_.np)
         move_fr_.flags |= kFrameEnd;
 #if defined(FD_GL) && !defined(FD_ALSA)

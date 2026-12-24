@@ -1048,7 +1048,6 @@ motion.headerForm zoom mode
 motion.t3mForm fade mode
 motion.tileBack 250 ms
 motion.t4aFade 67 ms
-motion.t3cFade 100 ms
 motion.t3cBackDelay 300 ms
 motion.t3cBack 167 ms
 motion.wordForm morph mode

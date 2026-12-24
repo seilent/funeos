@@ -91,6 +91,9 @@ constexpr Key kT3PivRow[] = {{267, F(0.49)}, {283, F(0.55)}, {300, F(0.63)}, {31
 constexpr int kT3PivRowIn = 267, kT3PivRowLand = 400;
 constexpr Key kT3PivContentA[] = {{550, 0}, {567, F(0.40)}, {583, F(0.83)}, {600, F(1.0)}};
 constexpr fx kT3PivRowA0 = F(0.20), kT3PivRowX = F(0.59), kT3PivRowY = F(0.46);
+constexpr Key kT3cContentA[] = {{0, 0},          {17, F(0.10)},  {33, F(0.28)},  {50, F(0.37)},  {67, F(0.53)},
+                                {83, F(0.64)},   {100, F(0.74)}, {117, F(0.82)}, {133, F(0.88)}, {150, F(0.92)},
+                                {167, F(0.96)}, {183, F(0.98)}, {200, F(1.0)}};
 constexpr Key kT4mLeaveA[] = {{0, F(1.0)},    {17, F(1.0)},   {33, F(0.90)},  {50, F(0.78)},  {67, F(0.63)},
                               {83, F(0.53)},   {100, F(0.43)}, {117, F(0.33)}, {133, F(0.25)}, {150, F(0.18)},
                               {167, F(0.10)},  {183, F(0.05)}, {200, F(0.03)}, {217, F(0.01)}, {233, 0}};
@@ -1084,7 +1087,7 @@ void PageMove::col_legs(const MoveEnds& e, const MoveForms& f)
     const Leg* s = last(Part::Word, Prop::S);
     int from = s ? (int)s->end() : ms(tok::motion_t3mLabelDelay) + ms(tok::motion_t3mLabel);
     if (f.t3m_fade)
-        ramp(Part::Content, Prop::A, 0, kOne, from, ms(tok::motion_t3cFade), Curve::Linear);
+        keys(Part::Content, Prop::A, kT3cContentA, nkeys(kT3cContentA), Curve::Linear, from);
     else
         step(Part::Content, Prop::A, 0, kOne, from);
     set(Part::Content, Prop::S, kOne);

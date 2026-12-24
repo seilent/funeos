@@ -43,6 +43,8 @@ constexpr uint64_t kDhcpFiles = 16;
 constexpr uint64_t kDhcpFsize = 64 << 10;
 constexpr int kReapTries = 1000;
 constexpr useconds_t kReapStepUs = 1000;
+static_assert(board::kExecveat || !board::kUsbWeb,
+              "the dhcp helper's program is outside its jail, so it needs execveat");
 const std::vector<std::string> kDhcpArgv = {"udhcpd", "-f", "-a", "500", "/udhcpd.conf"};
 
 bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }

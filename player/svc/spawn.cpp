@@ -1,10 +1,15 @@
 #include "spawn.h"
 
 #include <cerrno>
+#include <climits>
 #include <csignal>
 #include <cstdio>
+#include <cstring>
 #include <fcntl.h>
 #include <linux/capability.h>
+#include <sched.h>
+#include <string_view>
+#include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -67,6 +72,61 @@ bool caps_none()
     _exit(code);
 }
 
+struct OwnJail {
+    char elf[PATH_MAX];
+    char at[NAME_MAX + 2];
+    struct stat root;
+};
+
+bool own_jail_names(const SvcSpawn& s, OwnJail& j)
+{
+    constexpr std::string_view kGone = " (deleted)";
+    auto refuse = [&](const char* why) {
+        fprintf(stderr, "funeos: spawn %s: %s\n", s.name.c_str(), why);
+        errno = ENOEXEC;
+        return false;
+    };
+    if (s.name.empty() || s.name == "." || s.name == ".." || s.name.find('/') != std::string::npos ||
+        s.name.size() + 2 > sizeof j.at)
+        return refuse("no name for its program in the jail");
+    snprintf(j.at, sizeof j.at, "/%s", s.name.c_str());
+    char fd[32];
+    snprintf(fd, sizeof fd, "/proc/self/fd/%d", s.exe);
+    ssize_t n = readlink(fd, j.elf, sizeof j.elf);
+    if (n < 0)
+        return refuse((std::string("the path of its program is not read, ") + strerror(errno)).c_str());
+    if ((size_t)n >= sizeof j.elf)
+        return refuse("the path of its program is too long");
+    std::string_view elf(j.elf, (size_t)n);
+    if (elf.size() >= kGone.size() && elf.substr(elf.size() - kGone.size()) == kGone)
+        return refuse("the player file was replaced, so this helper starts only after the next player start");
+    j.elf[n] = '\0';
+    return true;
+}
+
+void own_jail_enter(const SvcSpawn& s, OwnJail& j)
+{
+    const char* at = j.at + 1;
+    if (unshare(CLONE_NEWNS) != 0)
+        child_exit(128, "jail unshare");
+    if (mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) != 0)
+        child_exit(129, "jail private");
+    if (mount("tmpfs", s.root.c_str(), "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "size=16k,mode=0111") != 0)
+        child_exit(130, "jail tmpfs");
+    if (chdir(s.root.c_str()) != 0)
+        child_exit(131, "jail chdir");
+    if (stat(".", &j.root) != 0)
+        child_exit(132, "jail stat");
+    if (mknod(at, S_IFREG | 0444, 0) != 0)
+        child_exit(133, "jail mknod");
+    if (mount(j.elf, at, nullptr, MS_BIND, nullptr) != 0)
+        child_exit(134, "jail bind");
+    if (mount(nullptr, at, nullptr, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV, nullptr) != 0)
+        child_exit(135, "jail bind read only");
+    if (mount(nullptr, ".", nullptr, MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, nullptr) != 0)
+        child_exit(136, "jail tmpfs read only");
+}
+
 }
 
 pid_t svc_spawn(const SvcSpawn& s)
@@ -105,6 +165,11 @@ pid_t svc_spawn(const SvcSpawn& s)
         lims.push_back({l.res, {l.value, l.value}});
     uid_t uid = s.uid;
     gid_t gid = s.gid;
+    OwnJail jail{};
+    bool own_jail = !board::kExecveat && !s.root.empty() && s.path.empty();
+    if constexpr (!board::kExecveat)
+        if (own_jail && !own_jail_names(s, jail))
+            return -1;
     pid_t parent = getpid();
     pid_t pid = fork();
     if (pid != 0)
@@ -146,7 +211,10 @@ pid_t svc_spawn(const SvcSpawn& s)
     for (const Lim& l : lims)
         if (syscall(SYS_prlimit64, 0, l.res, l.v, nullptr) != 0)
             child_exit(114, "prlimit");
-    if (!s.root.empty() && chroot(s.root.c_str()) != 0)
+    if constexpr (!board::kExecveat)
+        if (own_jail)
+            own_jail_enter(s, jail);
+    if (!s.root.empty() && chroot(own_jail ? "." : s.root.c_str()) != 0)
         child_exit(118, "chroot");
     if (!s.root.empty() && chdir("/") != 0)
         child_exit(118, "chdir root");
@@ -207,13 +275,16 @@ pid_t svc_spawn(const SvcSpawn& s)
         child_exit(127, "execveat");
     } else {
         struct stat r, p, f;
+        const char* path = own_jail ? jail.at : s.path.c_str();
         errno = 0;
         if (lstat("/", &r) != 0 || r.st_uid != 0 || (r.st_mode & (S_IWGRP | S_IWOTH)))
             child_exit(123, "jail root");
-        if (lstat(s.path.c_str(), &p) != 0 || fstat(exe, &f) != 0 || !S_ISREG(p.st_mode) || p.st_dev != f.st_dev ||
+        if (own_jail && (r.st_dev != jail.root.st_dev || r.st_ino != jail.root.st_ino))
+            child_exit(137, "jail own root");
+        if (lstat(path, &p) != 0 || fstat(exe, &f) != 0 || !S_ISREG(p.st_mode) || p.st_dev != f.st_dev ||
             p.st_ino != f.st_ino)
             child_exit(122, "exe identity");
-        execve(s.path.c_str(), argv.data(), envp.data());
+        execve(path, argv.data(), envp.data());
         child_exit(127, "execve");
     }
 }

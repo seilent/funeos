@@ -54364,7 +54364,7 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now, bool loop)
     }
     if (rest_admits(id) && !stack_.empty() && id == top()) {
         list_run_ = list_own_ = list_wait_ = list_look_due_ = list_look_owe_ = false;
-        rest_drew(kScreen);
+        rest_drew(kScreen, true);
         rest_switch_ = true;
     }
     pane_check(id, &leave);
@@ -55511,7 +55511,7 @@ bool App::album_rest(int64_t& budget)
         if (!ok)
             alb_retry_at_ = now_ + kQuietMs;
     }
-    const Image* art = ap.art_tile(alb_art_shown_);
+    const Image* art = ap.art_tile(alb_art_shown_, true);
     alb_art_album_ = ap.album();
     alb_art_px_ = art ? art->w : 0;
     alb_rev_ = tiles_.rev();
@@ -56721,7 +56721,7 @@ void App::list_take(PageId id, int64_t now)
               Rect{std::max(r.x0, l.x1), std::max(r.y0, l.y0), r.x1, std::min(r.y1, l.y1)}, false);
 }
 
-void App::rest_drew(Rect r)
+void App::rest_drew(Rect r, bool commit)
 {
     if (stack_.empty() || !rest_admits(top()) || r.intersect(kScreen).empty())
         return;
@@ -56729,7 +56729,10 @@ void App::rest_drew(Rect r)
     rest_bump(r);
     list_lead(&r, 1);
     rest_prev_ = 0;
-    rest_say_shown(rest_ver_, now_, "draw", true);
+    if (!commit)
+        rest_say_shown(rest_ver_, now_, "draw", true);
+    else if (rest_ver_ > rest_shown_ && log_info_on())
+        log_info("funeos: rest shown ver %u at %lld ms, pivot commit\n", rest_ver_, (long long)now_);
     rest_shown_ = rest_ver_;
     if (list_shown_ == lv)
         list_shown_ = list_ver_;
@@ -60513,9 +60516,11 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
     }
     int v0 = q.rows_clip.y0 - q.pane_y, travel = fresh ? 0 : std::abs(v0 - alb_v0_);
     alb_v0_ = v0;
-    const Image* art = ap.art_tile(alb_art_shown_);
-    alb_art_album_ = ap.album();
-    alb_art_px_ = art ? art->w : 0;
+    const Image* art = ap.art_tile(alb_art_shown_, true);
+    if (uint32_t gen = 0; !album_art(gen, true) || !backend_.layer_whole(kPivArt, gen)) {
+        alb_art_album_ = ap.album();
+        alb_art_px_ = art ? art->w : 0;
+    }
     piv_flat_ = true;
     album_steps(ap, now, fresh);
     Frame& f = backend_.next();

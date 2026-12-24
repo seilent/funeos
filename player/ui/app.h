@@ -6819,7 +6819,7 @@ private:
     RestRowsUp rest_rows_up(RestRows who, uint32_t& v, int& view);
     void rest_rows_drop(RestRows who);
     void rest_flip(PageId id);
-    void rest_drew(Rect r);
+    void rest_drew(Rect r, bool commit = false);
     void rest_say_shown(uint32_t v, int64_t now, const char* by, bool cpu) const;
     void page_rest(int64_t now);
     void rest_bind(PageId id, size_t depth, uint64_t key);

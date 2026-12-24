@@ -799,7 +799,7 @@ public:
     Rect rows_clip() const { return {0, px64(rows_top()), kPortraitW, px(content_bottom())}; }
     Thumb album_thumb(int64_t now) { return thumb_step(now); }
     int rows_reach() const;
-    const Image* art_tile(bool& shown);
+    const Image* art_tile(bool& shown, bool large_first = false);
     uint64_t rows_base_version() const;
     uint64_t rows_version() const;
     bool moving(int64_t now) const;

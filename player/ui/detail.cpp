@@ -1664,7 +1664,7 @@ const Image* AlbumPage::art_image() const
     return snap_ && album_ < snap_->albums() ? tiles_.peek(album_, std_px(tok::tileL)) : nullptr;
 }
 
-const Image* AlbumPage::art_tile(bool& shown)
+const Image* AlbumPage::art_tile(bool& shown, bool large_first)
 {
     shown = !no_art_;
     if (no_art_)
@@ -1672,7 +1672,7 @@ const Image* AlbumPage::art_tile(bool& shown)
     int side = art_side_px();
     bool ok = snap_ && album_ < snap_->albums();
     int grid = std_px(kGridTile), large = std_px(tok::tileL);
-    const Image* img = ok && side <= grid ? tiles_.get(album_, grid) : nullptr;
+    const Image* img = ok && !large_first && side <= grid ? tiles_.get(album_, grid) : nullptr;
     if (!img && ok)
         img = tiles_.get(album_, large);
     if (!img && ok)

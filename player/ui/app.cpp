@@ -55763,7 +55763,10 @@ bool App::PivHooks::holds(WarmBy by) const
 
 void App::PivHooks::after(Presenter&, int64_t& budget)
 {
+    constexpr int kCopyFrames = 6;
     budget += over;
+    if (album && !a.album_.pane().moving() && a.backend_.copy_owed(kRestPage, a.rest_ver_))
+        a.backend_.ahead_once(a.backend_.painted_key(kRestPage), true, kPortraitH / kCopyFrames + 1);
     if (a.twin_wait_at_ >= 0) {
         GpuLayer& l = a.gpu_mv_[0];
         a.twin_wait_frames_++;
@@ -58033,13 +58036,15 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     uint32_t qv = backend_.layer_whole(kRestPage, rest_ver_)             ? rest_ver_
                   : owned && backend_.layer_whole(kRestPage, rest_prev_) ? rest_prev_
                                                                          : 0;
-    bool runs = id == PageId::Album && alb_last_ && !alb_fault_ && (album_.moving(now) || alb_due_);
+    bool runs = id == PageId::Album && alb_last_ && !alb_fault_ && press_from_ == PressFrom::None &&
+                (album_.moving(now) || alb_due_);
     press_hand_ = runs;
     bool parts = press_parts(id, now, qv ? qv : rest_ver_);
     press_hand_ = false;
     if (!parts)
         return refuse();
-    bool lead = id == PageId::Album && alb_last_ && (!qv || press_short_);
+    bool lead = id == PageId::Album && alb_last_ &&
+                (!qv || press_short_ || (runs && backend_.copy_owed(kRestPage, qv)));
     if (lead && runs) {
         rest_due_ = false;
         return false;

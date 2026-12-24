@@ -144,6 +144,7 @@ public:
     static constexpr uint32_t layer_held(uint16_t) { return 0; }
     static constexpr bool stand_stalled() { return false; }
     static constexpr bool piece_bound(uint16_t) { return false; }
+    static constexpr bool copy_owed(uint16_t, uint32_t) { return false; }
     static constexpr int copy_rows(uint16_t, Rect = {}) { return 0; }
     static constexpr int copy_in(uint16_t, Rect) { return 0; }
     static constexpr bool master_whole(const FrameSources&, uint16_t, uint32_t) { return true; }

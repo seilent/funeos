@@ -4608,7 +4608,7 @@ void App::gpu_ahead(Presenter& p)
     if (phase_ == Phase::Np) {
         uint64_t sent = backend_.stats().upload;
         int64_t rest = ahead_left(sent);
-        if (rest > 0 && over_ == Over::None && (np_.by_ops() || np_exit_pend())) {
+        if (rest > 0 && (over_ == Over::None || np_pose_) && (np_.by_ops() || np_exit_pend())) {
             int64_t painted = backend_.painted(), pn = 0, cn = 0;
             backend_.take_scratch_ns(pn, cn);
             ahead_np_++;
@@ -4618,6 +4618,8 @@ void App::gpu_ahead(Presenter& p)
                 log_info("funeos: np rest paint %lld B, paint %.2f ms, copy %.2f ms, fading %d\n",
                          (long long)(backend_.painted() - painted), pn / 1e6, cn / 1e6, (int)np_.backdrop_fading(now_));
         }
+        if (np_pose_ && over_ != Over::None && !np_land_held(now_))
+            np_pose_end();
         if (np_.by_ops() && !np_pose_ && !off_ && var_at_ < 0 && keep_view_at_ < 0 && !np_stage_.snapped &&
             !np_.lyr_changing(now_))
             np_snap_step();
@@ -38945,7 +38947,7 @@ void App::np_seen_keep(const Frame& f)
 
 bool App::np_snap_now(bool bare)
 {
-    if (shot_np_nosnap_ || (!bare && np_.backdrop_fading(now_)))
+    if (shot_np_nosnap_ || (!bare && (np_pose_ || np_.backdrop_fading(now_))))
         return false;
     return np_snap_current(bare) || (np_snap_step(true, bare) && np_snap_current(bare));
 }
@@ -39631,8 +39633,10 @@ Rect App::np_pose_show(int64_t now, Presenter& p)
 
 bool App::np_rest_lag() const
 {
-    if (!gpu_p_ || !gpu_p_->gpu_up() || over_ != Over::None || move_.live())
+    if (!gpu_p_ || !gpu_p_->gpu_up() || move_.live())
         return false;
+    if (over_ != Over::None)
+        return np_pose_ && phase_ == Phase::Np;
     if (phase_ == Phase::Np)
         return nav_held_ || np_ops_owed() || (np_lyric_view() && np_keys_owed()) || bd_stage_owed() ||
                (!off_ &&

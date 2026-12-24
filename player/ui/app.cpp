@@ -1127,11 +1127,16 @@ const char* App::menu_refusal() const
                                            : "";
 }
 
-bool App::menu_hold_due() const
+bool App::menu_hold_still() const
 {
     auto lit = [this](const PressGlow& g) { return g.key() >= 0 && home_items_.lit(g.key(), now_) > 0; };
-    if (lit(home_glow_) || lit(home_back_glow_) || home_drag_ || press_mask_ ||
-        home_scroll_.pos() != home_scroll_.target())
+    return !lit(home_glow_) && !lit(home_back_glow_) && !home_drag_ && !press_mask_ &&
+           home_scroll_.pos() == home_scroll_.target();
+}
+
+bool App::menu_hold_due() const
+{
+    if (!menu_hold_still())
         return false;
     const char* why = menu_refusal();
     return !std::strcmp(why, "plain") || !std::strcmp(why, "stale") || !std::strcmp(why, "gen");
@@ -1158,6 +1163,36 @@ void App::menu_hold_render(int64_t now)
     fonts_.begin_frame(kGlyphCap);
     log_info("funeos: pan hold menu layer1 %.2f ms, was %s, owed %d\n", (prof::mono_ns() - a) / 1e6, was,
              (int)menu_owed_);
+}
+
+void App::menu_level_rects()
+{
+    uint8_t* mm = mask_of(layer_[1]);
+    for (Rect r : menu_rs_) {
+        mip_update(layer_[1].surface(), mm, r, menu1_);
+        if constexpr (board::kMipPan && !kPanFront)
+            mip_blocks(layer_[1].surface(), mm, kScreen, menu_key(mm), r, menu0_);
+    }
+    menu1_touch(menu_rs_.data(), (int)menu_rs_.size());
+}
+
+bool App::menu_hold_fresh(int64_t now)
+{
+    if (!backend_.gpu_on() || menu_stale_ || !menu_hold_still() || *menu_refusal())
+        return false;
+    uint32_t was = layer1_gen_;
+    bool whole = menu_whole_ && menu_whole_gen_ == was && menu1_.built && menu_band_ >= menu1_.r.y1;
+    fonts_.begin_frame(-1);
+    bool held = menu_held(now, 0);
+    fonts_.begin_frame(kGlyphCap);
+    if (!held || layer1_gen_ == was)
+        return false;
+    if (whole) {
+        menu_level_rects();
+        menu_whole_gen_ = layer1_gen_;
+        menu_whole_sig_ = menu_sig(now, false);
+    }
+    return true;
 }
 
 bool App::menu_held(int64_t now, int watermark_a)
@@ -1895,22 +1930,16 @@ bool App::pan_layers(bool front, int64_t now)
     fonts_.begin_frame(-1);
     bool run = front && menu_run_.stage >= 2 && menu_run_.gen == layer1_gen_,
          whole = front && menu_whole_ && menu_whole_gen_ == layer1_gen_ && menu1_.built && menu_band_ >= menu1_.r.y1;
-    uint64_t msig = run || whole ? menu_sig(now, false) : 0;
+    int64_t menu_at = pan_held_ && pan_menu_at_ >= 0 ? pan_menu_at_ : now;
+    uint64_t msig = run || whole ? menu_sig(menu_at, false) : 0;
     int menu_part = (run && menu_run_.sig == msig) || (whole && menu_whole_sig_ == msig) ? menu_band_ : -1;
     menu_whole_ = false;
-    bool held = menu_held(now, 0);
+    bool held = menu_held(menu_at, 0);
     if (!held)
         render_menu_layer(now, 0, board::kMipPan ? -1 : now);
     menu_part_ = held ? menu_part : -1;
-    if (menu_part_ >= 0) {
-        uint8_t* mm = mask_of(layer_[1]);
-        for (Rect r : menu_rs_) {
-            mip_update(layer_[1].surface(), mm, r, menu1_);
-            if constexpr (board::kMipPan && !kPanFront)
-                mip_blocks(layer_[1].surface(), mm, kScreen, menu_key(mm), r, menu0_);
-        }
-        menu1_touch(menu_rs_.data(), (int)menu_rs_.size());
-    }
+    if (menu_part_ >= 0)
+        menu_level_rects();
     const char* miss = qp_miss(front);
     if (!miss && !pan_held_ && qp_art_moved(now))
         miss = "art";
@@ -1955,8 +1984,9 @@ bool App::pan_layers(bool front, int64_t now)
             if (q.shown)
                 pan_tiles_.push_back(q.r);
         pan_built_ = pan_end_built_ = false;
-        pan_focus_ = menu_moved_ && menu_level_ok_ && !menu_stale_ && !home_entering(now) && home_moving(now);
-        pan_stale_ = qp_.animating(now) || (home_moving(now) && !pan_focus_);
+        bool moving = home_moving(held ? menu_at : now);
+        pan_focus_ = menu_moved_ && menu_level_ok_ && !menu_stale_ && !home_entering(now) && moving;
+        pan_stale_ = qp_.animating(now) || (moving && !pan_focus_);
         pan_why_ = qp_.animating(now) ? "startqp" : pan_stale_ ? "starthome" : nullptr;
         pan_ring();
         pan_press_pick(front, now);
@@ -2491,6 +2521,7 @@ bool App::pan_wait(bool front, bool drag, fx x, int64_t now)
     pan_wait_ = {true, front, drag, now, qp_.stamp(now, v.pos, false, qp_rows()), tiles_.rev(), x};
     pan_wait_.held = held_.size();
 #ifdef FD_GL
+    pan_menu_at_ = -1;
     pan_wait_.sent = backend_.stats().upload;
 #endif
     log_info("funeos: pan hold %s %s, %s\n", front ? "in" : "out", drag ? "drag" : "tap", why);
@@ -2516,11 +2547,25 @@ void App::pan_wait_tick(int64_t now)
     }
     w.ticks++;
     pan_wait_view(w.front, now);
-    if (!w.menu && menu_hold_due()) {
+    if ((!w.menu || w.fresh) && menu_hold_due()) {
         menu_hold_render(now);
         w.menu = true;
+        w.fresh = false;
+        pan_menu_at_ = -1;
     }
-    const char* why = pan_wait_why(w.front, now, false);
+    auto owed = [&] {
+        const char* s = pan_wait_why(w.front, now, false);
+        if (pan_menu_at_ >= 0 && !home_moving(now) && pan_wait_owed(w.front, now, false))
+            pan_menu_at_ = -1;
+        if (!s && pan_menu_at_ < 0 && menu_hold_fresh(now)) {
+            pan_menu_at_ = now;
+            w.menu = true;
+            w.fresh = true;
+            s = pan_wait_why(w.front, now, false);
+        }
+        return s;
+    };
+    const char* why = owed();
     if (why) {
 #ifdef FD_GL
         uint64_t sent = backend_.stats().upload;
@@ -2544,7 +2589,7 @@ void App::pan_wait_tick(int64_t now)
         backend_.pieces_copy(kLayerQp);
         backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
 #endif
-        why = pan_wait_why(w.front, now, false);
+        why = owed();
     }
     if (why)
         return;
@@ -4406,7 +4451,7 @@ bool App::gpu_lag() const
 
 bool App::gpu_focus_due() const
 {
-    return board::kMipPan && menu_moved_ && !focus_ahead_ && gpu_p_ && gpu_p_->gpu_up() &&
+    return board::kMipPan && menu_moved_ && !focus_ahead_ && !pan_wait_.on && gpu_p_ && gpu_p_->gpu_up() &&
            phase_ == Phase::Home && over_ == Over::None && !pan_moving_ && !pan_drag_ && !finger_ && !off_ &&
            !qp_front_ && !saver_.shown() && !lock_shown_ && menu_level_ok_ && !menu_stale_ && menu_master_ &&
            menu1_.built && !home_moving(now_) && presses_rest(now_);

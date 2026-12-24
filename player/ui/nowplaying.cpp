@@ -3817,8 +3817,10 @@ void NowPlaying::covers(int64_t now)
         c.img = kQuadDim ? img : fit_art(j, img, fit_side, c.art ? (uint64_t)c.art : tiles_.rev());
         c.wait = c.wait && !c.img;
         if (c.img != was[j].img || c.tile != was[j].tile || fit_key_[j] != fit || c.track != was[j].track ||
-            c.art != was[j].art)
+            c.art != was[j].art) {
             cover_ver_[j]++;
+            ops_gen_ += c.drawn;
+        }
         if (!sliding && c.drawn && c.shown && c.img) {
             art_drawn_ = c.img;
             art_a_ = art_in(now);
@@ -3826,9 +3828,12 @@ void NowPlaying::covers(int64_t now)
     }
 }
 
-void NowPlaying::cover_ahead(int64_t now)
+void NowPlaying::cover_ahead(int64_t now, bool entering)
 {
-    if (covers_ahead_ && by_ops() && !drag_.live && drag_.d == 0 && !slide_busy())
+    bool due = covers_ahead_ || (entering && std::any_of(std::begin(cover_), std::end(cover_), [&](const Cover& c) {
+        return c.shown && (cover_due(c) || (!c.img && phone_shown()));
+    }));
+    if (due && by_ops() && !drag_.live && drag_.d == 0 && !slide_busy())
         covers(now);
 }
 

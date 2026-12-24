@@ -38021,7 +38021,7 @@ void App::np_fill(int64_t& budget, int64_t allow)
         uint32_t bv = 0;
         if (np_.stage_layer(0, bl, bv))
             backend_.master_warm(np_rest_src_, bl, bv, budget);
-        np_.cover_ahead(now_);
+        np_.cover_ahead(now_, np_enter_ahead());
         uint16_t art[kNpArts];
         uint32_t ver[kNpArts];
         for (int i = 0, n = np_.art_slots(art, ver, kNpArts); i < n; i++)

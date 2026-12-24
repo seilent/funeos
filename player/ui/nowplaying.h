@@ -273,7 +273,7 @@ public:
                 uint32_t under = palette(dark_scheme()).bg, NpParts parts = {}, Rect band = kScreen);
     enum class OpsMode : uint8_t { Shown, Covered, Bare, Held, Ground };
     void step(int64_t now);
-    void cover_ahead(int64_t now);
+    void cover_ahead(int64_t now, bool entering);
     void set_covers_ahead(bool on) { covers_ahead_ = on; }
     void set_rest_whole(bool whole);
     bool cover_owed() const;

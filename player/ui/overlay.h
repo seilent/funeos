@@ -164,7 +164,7 @@ public:
     void halt()
     {
         touch_ = Touch::Up;
-        scroll_.stop();
+        scroll_.freeze();
     }
     bool advance(int64_t now);
     void bound(int y0, int y1);
@@ -289,6 +289,7 @@ private:
     void lay_rows();
     bool scrolled(int was, int64_t now);
     void follow_focus(int64_t now);
+    bool runs_on(int i);
     bool row_by(int delta);
     int row_top(int i) const { return win_y_ + y_[(size_t)(i - pin_)] - view_px(); }
     int row_h(int i) const { return y_[(size_t)(i - pin_) + 1] - y_[(size_t)(i - pin_)]; }

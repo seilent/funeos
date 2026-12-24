@@ -96,6 +96,7 @@ public:
     void drop(int64_t now, int ms, Curve c);
     bool step(int64_t now);
     void stop();
+    void freeze() { halt(); }
     bool grab(int64_t at);
     bool land();
     void park();

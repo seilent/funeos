@@ -613,7 +613,7 @@ void Menu::place_view(bool fresh)
     if (want_on_)
         scroll_.set(px_pos(y_[(size_t)std::clamp(want_.first - pin_, 0, rows - 1)] + want_.sub));
     if (!free_ && !read_only_ && !moves() && (fresh || want_on_ || list_.focus_row() != placed_focus_)) {
-        int off = view_px(), y0 = y_[(size_t)fr], y1 = y_[(size_t)fr + 1], to = off;
+        int off = px64(scroll_.pos_in()), y0 = y_[(size_t)fr], y1 = y_[(size_t)fr + 1], to = off;
         if (y0 < off) {
             to = y0;
         } else if (y1 > off + win_h_) {
@@ -1005,7 +1005,7 @@ bool Menu::release(fx y, int64_t at, int64_t now, bool stop)
         int px = view_px();
         vel_.add(at, y);
         if (stop)
-            scroll_.stop();
+            scroll_.end_drag();
         else
             scroll_.release(now, vel_);
         if (laid_ && view_px() != px)
@@ -1119,16 +1119,29 @@ bool Menu::reveal_focus()
 {
     if (!free_ || !swatches_.empty() || !row_rect(list_.focus_row()).empty())
         return false;
+    if (!dragging())
+        scroll_.stop();
     free_ = false;
     placed_focus_ = -1;
     return true;
+}
+
+bool Menu::runs_on(int i)
+{
+    if (!scroll_.returning())
+        return false;
+    int off = px64(scroll_.target());
+    if (y_[(size_t)(i - pin_)] >= off && y_[(size_t)(i - pin_) + 1] <= off + win_h_)
+        return true;
+    scroll_.stop();
+    return false;
 }
 
 bool Menu::step(int delta, int64_t now, bool hold)
 {
     if (dragging())
         return false;
-    if (gliding())
+    if (gliding() && !scroll_.returning())
         scroll_.stop();
     if (read_only_)
         return scroll_to(first_ + delta, now);
@@ -1148,14 +1161,20 @@ bool Menu::step(int delta, int64_t now, bool hold)
     if (reveal_focus())
         return true;
     if (to >= lead_ && to < n) {
-        bool moved = list_.move(delta, now);
+        bool moved = true;
+        if (runs_on(to))
+            list_.set_focus(to, 0, now, false);
+        else
+            moved = list_.move(delta, now);
         if (moved)
             free_ = false;
         return moved;
     }
     if (!wrap_ || hold || n - lead_ < 2)
         return false;
-    list_.set_focus(delta > 0 ? lead_ : n - 1, 0, now, true);
+    to = delta > 0 ? lead_ : n - 1;
+    bool runs = runs_on(to);
+    list_.set_focus(to, 0, now, !runs);
     free_ = false;
     return true;
 }

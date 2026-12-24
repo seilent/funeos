@@ -11774,7 +11774,7 @@ void App::lift_leave(int64_t now)
 
 int App::lift_page_dy() const
 {
-    return lift_ && !lift_band_.empty() ? std::max(0, px64(lift_->pos()) - px64(lift_->base())) : 0;
+    return lift_ && !lift_band_.empty() ? std::max(0, px64(lift_->pos()) - px64(lift_->rests())) : 0;
 }
 
 void App::begin_overlay(Over k, int64_t now)
@@ -58533,7 +58533,7 @@ bool App::list_geom(PageId id, ListGeom& g)
     g.view = q && v == &q->list() ? q->start_view() : v ? v->view_px() : settings_.view_px();
     g.lead = over_ == Over::Jump && jump_moved_ ? 0 : px(tok::flingCap / 30);
     bool away = lift_ == (v ? &v->scroll() : &settings_.scroll()) && lift_away();
-    g.back = away ? px64(lift_->pos()) - px64(lift_->base()) : 0;
+    g.back = away ? px64(lift_->pos()) - px64(lift_->rests()) : 0;
     g.up = std::max(g.lead, g.back);
     return true;
 }

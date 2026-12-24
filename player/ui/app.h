@@ -3942,7 +3942,7 @@ private:
     bool hold_toast_up(int64_t now) const;
     void lift_opener(int64_t now);
     bool lift_shown(const ListView*& l);
-    bool lift_away() const { return lift_ && std::max(lift_->pos(), lift_->target()) > lift_->base(); }
+    bool lift_away() const { return lift_ && std::max(lift_->pos(), lift_->target()) > lift_->rests(); }
     bool lift_homes() const { return lift_home_ && over_closing_; }
     void lift_leave(int64_t now);
     void lift_looks(std::vector<uint64_t>& out);

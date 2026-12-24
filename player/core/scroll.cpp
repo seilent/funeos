@@ -288,10 +288,11 @@ void Scroll::start_back(pos64 depth, int64_t at, int64_t in)
     sink_in_ = in;
 }
 
-void Scroll::lift(int64_t now, pos64 by, int ms, Curve c)
+void Scroll::lift(int64_t now, pos64 by, int ms, Curve c, bool home)
 {
     pos64 at = pos_;
     dropping_ = false;
+    home_ = home;
     reach_ = target() + by;
     set_limit(base_);
     pos_ = at;
@@ -302,20 +303,22 @@ void Scroll::drop(int64_t now, int ms, Curve c)
 {
     if (!reach_)
         return;
-    if (std::max(pos_, target()) <= base_) {
+    if (std::max(pos_, target()) <= rests()) {
+        home_ = false;
         reach_ = 0;
         set_limit(base_);
         return;
     }
     dropping_ = true;
-    drop_end_ = target() >= base_;
-    animate(now, std::min(target(), base_), ms, c);
+    drop_end_ = target() >= rests();
+    animate(now, std::min(target(), rests()), ms, c);
     if (!anim_)
         settle();
 }
 
 void Scroll::unlift()
 {
+    home_ = false;
     reach_ = 0;
     limit_ = base_;
 }
@@ -325,7 +328,7 @@ bool Scroll::settle()
     if (!dropping_)
         return false;
     pos64 was = pos_;
-    dropping_ = false;
+    dropping_ = home_ = false;
     reach_ = 0;
     set_limit(base_);
     return pos_ != was;
@@ -662,6 +665,8 @@ void Scroll::animate(int64_t now, pos64 to, int ms, Curve c)
     halt();
     fit_at_ = -1;
     to = std::clamp<pos64>(to, 0, limit_);
+    if (dropping_ && to != rests())
+        home_ = false;
     if (to == pos_ || ms <= 0) {
         pos_ = to;
         return;

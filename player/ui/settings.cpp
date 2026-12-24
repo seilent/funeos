@@ -976,15 +976,14 @@ fx SettingsPage::focus_mix(int row, int64_t now) const
 void SettingsPage::move(int delta, int64_t now)
 {
     int t = nearest(focus_ + delta, delta);
-    if (t < 0 || t == focus_)
-        return;
-    set_focus(t, now, true);
+    if (t >= 0)
+        set_focus(t, now, true);
     ensure_visible(now);
 }
 
 void SettingsPage::ensure_visible(int64_t now)
 {
-    if (rows_.empty())
+    if (rows_.empty() || focus_ < 0)
         return;
     pos64 top = tops_[(size_t)focus_], h = heights_[(size_t)focus_];
     pos64 off = scroll_.target(), want = off;
@@ -1002,26 +1001,30 @@ bool SettingsPage::lift_fits(const SRow& r, int room, int& by) const
     if (r.lines.empty() || r.value_lines.empty())
         return false;
     TextStyle ts = role::pageRowTitle.style(), vs = sz().settingsValue.style(), ss = sz().settingsSub.style();
-    auto blank = [&](const TextStyle& s, const std::string& t, bool above) {
-        Rect ink;
-        if (!fonts_.line_box(s, t.c_str(), 0, 0, ink))
-            return 0;
-        return std::max(0, above ? fonts_.ascent(s.px) + ink.y0 : fonts_.descent(s.px) - ink.y1);
+    auto ink = [&](const TextStyle& s, const std::string& t) {
+        Rect box;
+        return fonts_.line_box(s, t.c_str(), 0, 0, box) ? box
+                                                        : Rect{0, -fonts_.ascent(s.px), 0, fonts_.descent(s.px)};
     };
     bool under = settings_under(r.lines), tall = !under && r.value_lines.size() > 1;
     int drawn = settings_drawn_h(fonts_, role::pageRowTitle, r.lines.size(), r.value_lines.size());
-    int pad = r.sub ? r.pad : std::max(0, (r.band - drawn) / 2);
-    int free = tall ? 0 : under ? blank(vs, r.value_lines.back(), false) : blank(ts, r.lines.back(), false);
-    int least = pad + drawn - free - room, most = pad + (tall ? 0 : blank(ts, r.lines[0], true));
+    int pad = r.pad + std::max(0, (r.band - drawn) / 2);
+    int tail = under ? ink(vs, r.value_lines.back()).y1 : ink(ts, r.lines.back()).y1;
+    if (r.lines.size() == 1)
+        tail = std::max(tail, ink(vs, r.value_lines[0]).y1);
+    int below = tall ? 0 : std::max(0, fonts_.descent(ts.px) - tail);
+    int above = tall ? 0 : std::max(0, fonts_.ascent(ts.px) + ink(ts, r.lines[0]).y0);
+    int least = pad + drawn - below - room, most = pad + above;
     if (least > most)
         return false;
     by = std::max(least, 0);
     if (!r.sub)
         return true;
-    int line = fonts_.ascent(ss.px) + fonts_.descent(ss.px), n = (int)r.sub_lines.size();
+    int desc = fonts_.descent(ss.px), line = fonts_.ascent(ss.px) + desc, n = (int)r.sub_lines.size();
     while (n > 0 && r.sub_y + n * line - room > most)
         n--;
-    by = std::min(r.sub_y + n * line - room, most);
+    int hang = n > 0 ? std::max(0, ink(ss, r.sub_lines[(size_t)n - 1]).y1 - desc) : 0;
+    by = std::min(r.sub_y + n * line + hang - room, most);
     return true;
 }
 
@@ -1044,7 +1047,7 @@ bool SettingsPage::lift_focus(fx y, int64_t now)
     }
     if (to <= off)
         return false;
-    scroll_.lift(now, to - off, ms_of(tok::motion_scroll), Curve::EaseIn);
+    scroll_.lift(now, to - off, ms_of(tok::motion_scroll), Curve::EaseIn, focus_ == nearest(0, 1));
     return true;
 }
 

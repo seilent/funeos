@@ -33,7 +33,8 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     toast:1200:wrap toast:1200:wrap3 toast:1200:line toast:1500:shrink toast:50:wrap3 toast:3900:wrap3
     toast:1200:press3 toast:1200:intl toast:1200:long
     settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
-    settings:500:editkey:usbmode settings:500:editkey:saver settings:500:editkey:screenoff
+    settings:500:editkey:usbmode settings:500:editkey:saver settings:500:editkey:saver:close
+    settings:500:editkey:screenoff settings:500:editkey:normalization:quiet
     settings:500:editkey:idle settings:500:editkey:lockknob settings:500:editkey:offkeys
     settings:500:editkey:remote settings:500:editkey:playthrough settings:500:editkey:playthrough:1
     settings:500:editkey:playthrough:2 settings:500:editkey:playthrough:3 settings:500:editkey:playthrough:4

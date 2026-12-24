@@ -68,6 +68,7 @@ public:
     void set_limit(pos64 limit);
     pos64 limit() const { return limit_; }
     pos64 base() const { return base_; }
+    pos64 rests() const { return home_ ? 0 : base_; }
     pos64 pos() const { return pos_; }
     pos64 pos_in() const { return pos_ < 0 ? 0 : pos_ > limit_ ? limit_ : pos_; }
     void set(pos64 p);
@@ -91,7 +92,7 @@ public:
     void later(int64_t ms);
     int anim_ms() const { return anim_ms_; }
     uint32_t anims() const { return anims_; }
-    void lift(int64_t now, pos64 by, int ms, Curve c);
+    void lift(int64_t now, pos64 by, int ms, Curve c, bool home = false);
     void drop(int64_t now, int ms, Curve c);
     bool step(int64_t now);
     void stop();
@@ -138,7 +139,7 @@ private:
     bool back_ = false, held_ = false, past_ = false, short_ = false;
     pos64 lo_ = INT64_MIN, hi_ = INT64_MAX;
     pos64 pos_ = 0, limit_ = 0, base_ = 0, reach_ = 0, rest_ = 0, fit_at_ = -1;
-    bool dropping_ = false, drop_end_ = false, outside_ = false;
+    bool dropping_ = false, drop_end_ = false, home_ = false, outside_ = false;
     pos64 sink_ = 0, rem_ = 0, pull_ = -1, room_ = 0;
     int64_t back_at_ = 0, sink_in_ = 0;
     pos64 start_pos_ = 0;

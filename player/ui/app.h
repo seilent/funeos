@@ -2662,6 +2662,7 @@ private:
                : id == PageId::Books      ? books_hub_
                                           : hub_;
     }
+    bool to_hub() const { return !mv_.to_home && hub_page(mv_.to); }
     static bool hub_page(PageId id)
     {
         return id == PageId::Hub || id == PageId::Search || id == PageId::SearchHits || id == PageId::Books;

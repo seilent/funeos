@@ -38059,8 +38059,9 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     }
     int64_t slack = slack_of();
     int roles[2] = {a.move_role(kMvArrive), a.move_role(kMvLeave)};
-    bool pane = roles[0] == gl::MvB1, later = pane && a.arrive_later();
-    bool hub = pane && !later && a.hub_page(a.mv_.to) && !a.move_.reversed();
+    bool unseen = a.mv_.to_home && !a.mv_.turn;
+    bool pane = !unseen && roles[0] == gl::MvB1, later = pane && a.arrive_later();
+    bool hub = pane && !later && a.to_hub() && !a.move_.reversed();
     bool shown = pane && a.mv_.swapped && !a.move_.reversed();
     bool waits = pane && a.arrive_gates() && (!shown || a.move_.held(Part::Content));
     auto ahead = [&](int64_t was) {
@@ -38071,7 +38072,7 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     };
     for (int i = 0; i < 2; i++) {
         int role = roles[i];
-        if (!role || (i == 1 && role == roles[0]) || (i == 0 && later))
+        if (!role || (i == 0 && (unseen || later)) || (i == 1 && !unseen && role == roles[0]))
             continue;
         GpuLayer& m = a.gpu_mv_[role - gl::MvB0];
         int64_t was = slack;
@@ -38128,7 +38129,7 @@ void App::arrive_send(int64_t& budget)
         return;
     gpu_bind_arrive(m, mv_.arrive_opaque);
     pane_send(move_role(kMvArrive), m, budget,
-              m.rows >= m.t.h && mv_.swapped && !move_.reversed() && hub_page(mv_.to));
+              m.rows >= m.t.h && mv_.swapped && !move_.reversed() && to_hub());
     if (mv_.tail_on && !mv_.tail_leave && arrive_gates())
         pane_send(move_role(kMvTail), *twins_.twin(kMvTail), budget, false);
 }

@@ -154,7 +154,7 @@ struct MoveEnds {
     bool word = false;
     MorphKind morph_kind = MorphKind::None;
     bool rows = false;
-    bool leave_rows = false;
+    bool leave_rows = false, leave_parts = false;
     fx rows_dx = 0;
     NpForm np_form = NpForm::Page;
     NpLeave np_leave = NpLeave::Pane;

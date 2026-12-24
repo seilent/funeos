@@ -5947,6 +5947,7 @@ private:
         int arrive_top = 0;
         uint32_t arrive_top_gen = 0;
         Rect leave_line, arrive_line;
+        std::vector<Rect> leave_parts;
         Layer tail{0, 0};
         bool subs_on = false;
         uint32_t tail_ground = tok::key_layer;
@@ -6078,6 +6079,7 @@ private:
     MoveCtx mv_;
     void move_tile_art(MoveCtx& m);
     void band_leave(MoveCtx& m);
+    void part_leave(MoveCtx& m);
     MoveKind push_kind(PageId from, PageId to, MoveCtx& req, int64_t now);
     MoveKind pop_kind(PageId from, PageId to, const StackEntry& e);
     MoveKind albcol_push_kind(PageId from, PageId to, MoveCtx& req, int64_t now);
@@ -6099,7 +6101,7 @@ private:
     void scroll_land_move(MoveCtx& m);
     MoveSrc move_src_;
     Frame move_fr_;
-    bool move_ok_ = true, move_held_ = false, retargeting_ = false, prewarmed_ = false;
+    bool move_ok_ = true, move_held_ = false, retargeting_ = false, retarget_still_ = false, prewarmed_ = false;
     int64_t move_held_at_ = -1;
     int64_t focus_at_ = 0;
     LayerBuf content_;

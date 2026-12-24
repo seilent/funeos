@@ -43096,6 +43096,32 @@ void App::pivrow_tick(int64_t at, bool held)
                  (prof::mono_ns() - t0) / 1e6, quiet);
 }
 
+void App::part_leave(MoveCtx& m)
+{
+    const DetailPage* pg = svc_on(m.from);
+    if (m.from == PageId::Artist)
+        pg = &artist_;
+    if (!pg)
+        return;
+    std::vector<Rect> r;
+    std::vector<Part> p;
+    {
+        Scope scope(page_fit(m.from), "move");
+        pg->leave_bands(r, p);
+    }
+    int rings = 0;
+    for (Part q : p)
+        rings += q == Part::NpLRing0 || q == Part::NpLRing1 || q == Part::NpLRing2;
+    for (size_t i = 0; i < r.size() && i < p.size() && (int)m.leave_parts.size() < MoveCtx::kBands; i++) {
+        if (p[i] == Part::NpLHead || p[i] == Part::NpLPivot || (p[i] == Part::NpLPress && rings == 3))
+            continue;
+        Rect b = r[i];
+        b.y0 = std::max(b.y0, m.leave_line.y1);
+        if (!b.empty())
+            m.leave_parts.push_back(b);
+    }
+}
+
 void App::pivrow_render(PageId id, int left, int right)
 {
     MoveCtx& m = mv_;
@@ -44056,6 +44082,10 @@ void App::move_start(MoveKind k, int64_t now)
         band_leave(m);
     if (!from_home && !m.turn)
         m.leave_line = line_band(from);
+    if (k == MoveKind::T4 && e.morph_kind == MorphKind::Pivot && !m.leave_line.empty() &&
+        (!retargeting_ || retarget_still_))
+        part_leave(m);
+    e.leave_parts = !m.leave_parts.empty();
     e.leave_rows = m.leave_bands > 0;
     m.leave_anchor = m.leave_bands > 0 ? PageMove::pop_anchor(k, list_top(m.from, m.leave_y[0]), kPortraitH) : 0;
     kstep("morph");
@@ -44895,7 +44925,7 @@ void App::move_ops(Frame& f, int64_t at)
             }
     };
     bool line = !m.from_home && m.leave_bands == 0 && !m.leave_line.empty() &&
-                fx_mul(m.leave_s, v.at(Part::Leave, Prop::S, at)) == kOne;
+                (!m.leave_parts.empty() || fx_mul(m.leave_s, v.at(Part::Leave, Prop::S, at)) == kOne);
     if (!m.from_home && la > 0 && m.leave_bands > 0) {
         fx ls = v.at(Part::Leave, Prop::S, at), ly = v.at(Part::Leave, Prop::Y, at);
         fx lx = fx_int(fx_round(v.at(Part::Leave, Prop::X, at))) + fx_mul(kOne - ls, m.xa);
@@ -44920,9 +44950,12 @@ void App::move_ops(Frame& f, int64_t at)
                 place(o, kOne, 0, 0);
             }
     } else if (!m.from_home && la > 0) {
-        if (Op* o = f.add(OpKind::Quad, kMoveLeave)) {
+        auto quad = [&](uint16_t id, Rect src) {
+            Op* o = f.add(OpKind::Quad, id);
+            if (!o)
+                return;
             o->layer = pane_id(false);
-            o->src = line ? Rect{0, m.leave_line.y1, kPortraitW, kPortraitH} : kScreen;
+            o->src = src;
             o->a = alpha256(la);
             fx px = v.at(Part::Leave, Prop::PX, at), py = v.at(Part::Leave, Prop::PY, at);
             if (px == 0 && py == 0) {
@@ -44939,7 +44972,11 @@ void App::move_ops(Frame& f, int64_t at)
                 o->xf.eye = m.turn_eye;
                 o->part = true;
             }
-        }
+        };
+        for (size_t i = 0; i < m.leave_parts.size(); i++)
+            quad((uint16_t)(kMoveLeaveBand + i), m.leave_parts[i]);
+        if (m.leave_parts.empty())
+            quad(kMoveLeave, line ? Rect{0, m.leave_line.y1, kPortraitW, kPortraitH} : kScreen);
     }
     fx lpa = line ? v.at(Part::LeavePivots, Prop::A, at) : 0;
     if (lpa > 0)
@@ -45501,6 +45538,7 @@ void App::move_retarget(int64_t now)
             w.move = next;
     words_free(mv_.seq);
     retargeting_ = true;
+    retarget_still_ = cs == kOne && band_s == kOne;
     pop_page(now);
     retargeting_ = false;
     MoveCtx& m = mv_;

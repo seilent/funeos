@@ -548,6 +548,7 @@ private:
     std::vector<SRow> listed_rows(bool phone = false) const;
     void build(int64_t now, Key keep, const std::string& keep_svc = std::string());
     void measure(SRow& r, const std::vector<std::string>& cands) const;
+    bool lift_fits(const SRow& r, int room, int& by) const;
     bool scrob_named(Key k) const;
     pos64 overflow() const;
     void show_pivot(int p, int64_t now);

@@ -997,18 +997,53 @@ void SettingsPage::ensure_visible(int64_t now)
         scroll_.animate(now, want, ms_of(tok::motion_scroll), Curve::EaseIn);
 }
 
+bool SettingsPage::lift_fits(const SRow& r, int room, int& by) const
+{
+    if (r.lines.empty() || r.value_lines.empty())
+        return false;
+    TextStyle ts = role::pageRowTitle.style(), vs = sz().settingsValue.style(), ss = sz().settingsSub.style();
+    auto blank = [&](const TextStyle& s, const std::string& t, bool above) {
+        Rect ink;
+        if (!fonts_.line_box(s, t.c_str(), 0, 0, ink))
+            return 0;
+        return std::max(0, above ? fonts_.ascent(s.px) + ink.y0 : fonts_.descent(s.px) - ink.y1);
+    };
+    bool under = settings_under(r.lines), tall = !under && r.value_lines.size() > 1;
+    int drawn = settings_drawn_h(fonts_, role::pageRowTitle, r.lines.size(), r.value_lines.size());
+    int pad = r.sub ? r.pad : std::max(0, (r.band - drawn) / 2);
+    int free = tall ? 0 : under ? blank(vs, r.value_lines.back(), false) : blank(ts, r.lines.back(), false);
+    int least = pad + drawn - free - room, most = pad + (tall ? 0 : blank(ts, r.lines[0], true));
+    if (least > most)
+        return false;
+    by = std::max(least, 0);
+    if (!r.sub)
+        return true;
+    int line = fonts_.ascent(ss.px) + fonts_.descent(ss.px), n = (int)r.sub_lines.size();
+    while (n > 0 && r.sub_y + n * line - room > most)
+        n--;
+    by = std::min(r.sub_y + n * line - room, most);
+    return true;
+}
+
 bool SettingsPage::lift_focus(fx y, int64_t now)
 {
     if (rows_.empty())
         return false;
-    pos64 top = tops_[(size_t)focus_], off = scroll_.target();
-    pos64 by = (pos64)tok::page_contentTop + top + heights_[(size_t)focus_] - off - y;
-    if (by - (top - off) > tok::gutter)
+    const SRow& r = rows_[(size_t)focus_];
+    fx room = y + tok::gutter - tok::page_contentTop;
+    pos64 top = tops_[(size_t)focus_], off = scroll_.target(), to = off;
+    if (heights_[(size_t)focus_] > room) {
+        int down = 0;
+        if (!lift_fits(r, px(room), down))
+            return false;
+        to = top + fx_div(fx_int(down), ppu());
+    } else {
+        pos64 by = std::min((pos64)tok::page_contentTop + top + heights_[(size_t)focus_] - off - y, top - off);
+        if (by > 0)
+            to = *std::lower_bound(tops_.begin(), tops_.end(), (fx)(off + by));
+    }
+    if (to <= off)
         return false;
-    by = std::min(by, top - off);
-    if (by <= 0)
-        return false;
-    pos64 to = *std::lower_bound(tops_.begin(), tops_.end(), (fx)(off + by));
     scroll_.lift(now, to - off, ms_of(tok::motion_scroll), Curve::EaseIn);
     return true;
 }

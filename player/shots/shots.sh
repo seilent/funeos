@@ -213,7 +213,8 @@ if [[ $qwerty == 1 ]]; then
         kb:300:cycle kb:500:cycle)
 fi
 [[ $board == r1 ]] && shot_list+=(settings:500:editkey:priority:navon settings:500:editkey:replaygain:navon
-    settings:500:editkey:normalization:navon
+    settings:500:editkey:normalization:navon settings:500:editkey:normalization:close:navon
+    settings:500:focus:normalization:navon
     settings:500:editkey:resume:navon settings:500:editkey:saver:navon settings:500:editkey:offkeys:navon
     settings:500:editkey:gain:navon settings:500:editkey:chargespeed:navon)
 shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones settings:500:editkey:priority

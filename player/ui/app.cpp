@@ -34579,7 +34579,8 @@ bool App::HomeSrc::layer(uint16_t id, LayerRef& r) const
             for (int p = r.band0 + i; p <= r.band0 + i + q.ph; p++) {
                 const QpPv* at = std::find_if(app->qp1_pv_, app->qp1_pv_ + app->qp1_pvn_,
                                               [p](const QpPv& x) { return x.page == p; });
-                h = stamp_mix({h, at != app->qp1_pv_ + app->qp1_pvn_ ? at->ver : app->qp_page_ver(p)});
+                if (at != app->qp1_pv_ + app->qp1_pvn_)
+                    h = stamp_mix({h, (uint64_t)p, at->ver});
             }
             uint32_t v = (uint32_t)(h ^ h >> 32);
             r.band_ver[i] = v ? v : 1;

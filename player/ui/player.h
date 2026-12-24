@@ -168,6 +168,7 @@ struct LoudPass {
     std::vector<LoudRec> done;
     std::vector<uint64_t> failed;
     int wake = -1;
+    bool area = false;
     ~LoudPass();
 };
 

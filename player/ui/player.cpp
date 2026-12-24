@@ -1224,6 +1224,7 @@ void Player::attach_card(const std::string& dir, bool adopted)
         }
         if (!idx_new_.empty() && persist_ && (!card_.empty() || *board::kUserArea))
             write_indexes(card_);
+        pass_stop("card");
         save_loud();
         idx_.clear();
         idx_new_.clear();
@@ -4829,6 +4830,7 @@ void Player::load_loud(const std::string& dir)
 {
     loud_.clear();
     loud_dirty_ = false;
+    pass_none_ = 0;
     loud_dir_ = dir;
     std::vector<uint8_t> b;
     uint32_t n;
@@ -5122,6 +5124,7 @@ void Player::pass_start()
     }
     auto p = std::make_shared<LoudPass>();
     p->wake = build_fd_ >= 0 ? fcntl(build_fd_, F_DUPFD_CLOEXEC, 0) : -1;
+    p->area = area_alone();
     pass_ = p;
     pass_dir_ = loud_dir_;
     pass_on_ = true;
@@ -5193,7 +5196,8 @@ void Player::loud_gate(const char* closed)
         pass_stop("done");
     if (pass_on_ && closed)
         pass_stop(closed);
-    if (pass_on_ || closed || pass_held_ || (pass_ && pass_->running.load()) || !snap_ || snap_->gen() == pass_none_)
+    if (pass_on_ || closed || (pass_held_ && !area_alone()) || (pass_ && pass_->running.load()) || !snap_ ||
+        snap_->gen() == pass_none_)
         return;
     pass_start();
 }
@@ -5203,12 +5207,17 @@ bool Player::loud_hold() const { return pass_ && pass_->busy.load() && !pass_stu
 void Player::card_hold()
 {
     pass_held_ = true;
+    if (pass_ && pass_->area)
+        return;
     if (pass_)
         pass_->hold++;
     pass_stop("card");
 }
 
-bool Player::card_held() { return !pass_ || !pass_->running.load() || pass_->acked.load() == pass_->hold.load(); }
+bool Player::card_held()
+{
+    return !pass_ || pass_->area || !pass_->running.load() || pass_->acked.load() == pass_->hold.load();
+}
 
 pid_t Player::card_holder() { return pass_ && pass_->running.load() ? pass_->tid.load() : 0; }
 

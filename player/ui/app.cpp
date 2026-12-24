@@ -203,6 +203,13 @@ bool pick_or_move(Ev k)
            k == Ev::Next || k == Ev::PrevHold || k == Ev::NextHold;
 }
 
+bool surface_key(Ev k)
+{
+    return pick_or_move(k) || k == Ev::SelectDown || k == Ev::KnobDouble || k == Ev::PlayHold || k == Ev::PlayDouble ||
+           k == Ev::PowerDouble || k == Ev::PivotPrev || k == Ev::PivotNext || k == Ev::Pad || k == Ev::PadHold ||
+           k == Ev::VolUp || k == Ev::VolDown;
+}
+
 KbPad kb_pad(PadKey k)
 {
     switch (k) {
@@ -24389,6 +24396,34 @@ bool App::pressed_item() const
     return false;
 }
 
+bool App::touch_drag()
+{
+    if (storage_ || pan_drag_)
+        return false;
+    if (over_ == Over::Jump)
+        return jump_.dragging();
+    if (over_ == Over::Sheet || over_ == Over::Dialog)
+        return sheet_grip_ ? menu_.dragging() : touch_down_ && drag_scrolled_;
+    if (over_ != Over::None)
+        return false;
+    if (phase_ == Phase::Home)
+        return home_drag_ || qp_.dragging();
+    if (phase_ == Phase::Np)
+        return np_.plain_dragging();
+    if (phase_ != Phase::Page)
+        return false;
+    if (top() == PageId::Settings)
+        return settings_.dragging();
+    ListView* v = rest_list(top());
+    return v && v->dragging();
+}
+
+void App::key_ends_drag(const Event& e)
+{
+    if (surface_key(e.kind) && !player_key(e) && touch_drag())
+        cancel_touch();
+}
+
 void App::cancel_touch()
 {
     take_touch();
@@ -29600,6 +29635,7 @@ void App::run_event(const Event& e, int64_t now)
         now_ = now;
         if (e.kind == Ev::SelectDown && motion_input(e, now))
             return;
+        key_ends_drag(e);
         select_edge(e.kind == Ev::SelectDown, now);
         return;
     }
@@ -30021,6 +30057,7 @@ void App::handle(Event e, int64_t now)
     bool landed = e.kind == Ev::TouchDown && turning();
     if (motion_input(e, now))
         return;
+    key_ends_drag(e);
     if constexpr (board::kStyleUi)
         if (style_on() && over_ == Over::None && !storage_) {
             if (lock_shown_)

@@ -152,6 +152,7 @@ public:
     bool animating(int64_t now) const;
     bool others_moving() const;
     bool scrolling() const { return scroll_.moving() || drag_; }
+    bool dragging() const { return drag_; }
     bool tile_moving(int64_t now) const;
     bool pressed() const { return down_; }
     bool pressed_tile() const { return down_ && !drag_ && down_tile_ >= 0; }

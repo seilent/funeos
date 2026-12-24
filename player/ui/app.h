@@ -3441,6 +3441,8 @@ private:
     void seek_end(bool final, int64_t now);
     int64_t seek_wake() const;
     bool pressed_item() const;
+    bool touch_drag();
+    void key_ends_drag(const Event& e);
     void take_touch(bool np = true);
     void motion_begin(int64_t now, bool np = true);
     void motion_end(int64_t now);

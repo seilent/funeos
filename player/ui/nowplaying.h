@@ -795,6 +795,7 @@ public:
         return (slide_at_ >= 0 && now - slide_at_ < slide_d_) ||
                (plain_shown() && (plain_scroll_.moving() || (plain_drag_ && touch_down_))) || edge_owed(now);
     }
+    bool plain_dragging() const { return plain_drag_ && touch_down_; }
     bool lyr_changing(int64_t now) const
     {
         return lyr_moving(now) || plain_fade_.fading(now) || words_moving(kWordsRestMs);

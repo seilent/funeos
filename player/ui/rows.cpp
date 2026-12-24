@@ -194,9 +194,14 @@ void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots
         }
     }
     for (int k = 0; k < 2; k++) {
-        int pp = (k ? role::pivotActive : role::pivotInactive).style().px;
-        band_[k][0] = f.ascent(pp) + 1;
-        band_[k][1] = f.descent(pp) + 1;
+        TextStyle s = (k ? role::pivotActive : role::pivotInactive).style();
+        band_[k][0] = f.ascent(s.px) + 1;
+        band_[k][1] = f.descent(s.px) + 1;
+        int room = strip_h_max() - band_[k][0];
+        Rect ink;
+        for (const char* n : names_)
+            if (f.line_box(s, n, 0, 0, ink))
+                band_[k][1] = std::max(band_[k][1], std::min(ink.y1, room));
     }
     active_ = 0;
 }

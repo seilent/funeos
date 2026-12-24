@@ -90,7 +90,7 @@ inline int stage_space(const std::string& dir, uint64_t& avail, uint64_t& total)
     return e;
 }
 
-constexpr uint32_t kCardImageSeq = 6001000;
+constexpr uint32_t kCardImageSeq = UINT32_MAX;
 
 }
 
@@ -992,8 +992,9 @@ void Sys::poll_update()
 std::string Sys::card_writer()
 {
     if (board::kUpdateKind == board::UpdateKind::NwRec && fw_seq_ < kCardImageSeq)
-        return "image seq " + std::to_string(fw_seq_) + " is under the card install seq " +
-               std::to_string(kCardImageSeq);
+        return kCardImageSeq == UINT32_MAX ? "image installs on the unit are off"
+                                           : "image seq " + std::to_string(fw_seq_) + " is under the card install seq " +
+                                                 std::to_string(kCardImageSeq);
     return writer_.present() ? "" : "no writer";
 }
 

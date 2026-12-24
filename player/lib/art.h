@@ -836,7 +836,7 @@ private:
     void mv_rows(DecodeAsk& a, DecodeDone& d);
     int decode_pick(bool urgent, bool area = false) const;
     DecodeAsk decode_take(int k);
-    enum class AreaTask { None, Read, Decode, First, Job, Cover, Ground, Fold, Index, Ahead };
+    enum class AreaTask { None, Read, Decode, First, Job, Cover, Ground, Fold, Get, Index, Ahead };
     AreaTask area_pick() const;
     bool area_step(std::unique_lock<std::mutex>& l);
     void area_index();

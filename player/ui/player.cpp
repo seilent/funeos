@@ -1173,6 +1173,7 @@ void Player::attach_card(const std::string& dir, bool adopted)
             rest_ = true;
             rest_rev_ = q_.rev();
             rest_pos_ = session_.position();
+            rest_key_ = current_key();
         }
         save_queue();
         save_state();
@@ -1265,6 +1266,7 @@ void Player::restore_spot(fa::PlayState st)
     restores_++;
     area_rev_ = q_.rev();
     area_pos_ = session_.position();
+    area_key_ = current_key();
     log_event("funeos: restored %u tracks at %u, %llu frames, paused, %s\n", q_.count(), q_.current_row(),
               (unsigned long long)frozen_.position, card_.c_str());
     restore_open_ = false;
@@ -2399,7 +2401,7 @@ void Player::toggle()
             resume();
         return;
     }
-    if (q_.empty() || (!playing() && !card_ready() && !area_row(q_.current_row())))
+    if (q_.empty() || (!playing() && !card_ready() && !area_act(Act::Play)))
         return;
     if (eng_ && !playing() && headset_ && sending_ && now_ - jack_at_ < kJackWaitMs && is_phone(q_.current_row())) {
         jack_play_ = !jack_play_;
@@ -2468,7 +2470,7 @@ Skip Player::next()
 {
     if (hold({Held::Next}))
         return Skip::Deferred;
-    if (q_.empty() || !card_ready())
+    if (q_.empty() || !(card_ready() || area_act(Act::Next)))
         return Skip::Refused;
     if (eng_) {
         press_word_ = eng_->loss_word();
@@ -2536,7 +2538,7 @@ void Player::prev(PrevTo to)
 {
     Held h{Held::Prev};
     h.prev = to;
-    if (hold(std::move(h)) || q_.empty() || !card_ready())
+    if (hold(std::move(h)) || q_.empty() || !(card_ready() || area_act(Act::Prev, to)))
         return;
     if (eng_) {
         press_word_ = eng_->loss_word();
@@ -2802,7 +2804,7 @@ bool Player::play_entry(uint32_t key, uint32_t ms, bool paused)
     bool post = start_up_us_ >= 0 && start_post_;
     int64_t up = std::exchange(start_up_us_, -1);
     int s = slot_of_key(key);
-    bool ok = s >= 0 && card_ready();
+    bool ok = s >= 0 && (card_ready() || area_row(q_.row_at((uint32_t)s)));
     if (ok) {
         if (eng_) {
             press_word_ = eng_->loss_word();
@@ -2989,7 +2991,7 @@ void Player::seek_ms(int64_t ms, bool follow)
         idle_pos_ = std::max<int64_t>(0, ms);
         idle_at_ = shot_now_ ? shot_now_() : 0;
     }
-    if (at_end() && card_ready()) {
+    if (at_end() && (card_ready() || area_act(Act::Here))) {
         if (uint32_t rate = file_rate()) {
             edge(PlayEdge::Seek, current_key(), position_ms());
             start_drop("new");
@@ -3943,7 +3945,7 @@ Commit Player::start_release(const char* why)
     if (!postponed())
         return Commit::None;
     post_due_ = false;
-    if (!card_ready()) {
+    if (!card_ready() && !area_act(Act::Here)) {
         start_drop("card", true);
         return Commit::Card;
     }
@@ -4145,10 +4147,20 @@ bool Player::area_row(uint32_t row) const
     return *board::kUserArea && row < q_.count() && !owed(row) && in_dir(board::kUserArea, q_.path(row));
 }
 
+bool Player::area_act(Act a, PrevTo to) const
+{
+    if (!*board::kUserArea || build_ || q_.empty())
+        return false;
+    bool here = a == Act::Here || (a == Act::Play && !at_end()) ||
+                (a == Act::Prev && (to == PrevTo::ByTime ? prev_restarts() : to == PrevTo::Restart));
+    int s = here ? -1 : a == Act::Play ? 0 : a == Act::Next ? q_.next_slot() : q_.prev_slot();
+    return area_row(s < 0 ? q_.current_row() : q_.row_at((uint32_t)s));
+}
+
 bool Player::resting() const
 {
     return rest_ && q_.rev() == rest_rev_ && session_.status() != fa::Session::Status::Playing &&
-           session_.position() == rest_pos_;
+           session_.position() == rest_pos_ && current_key() == rest_key_;
 }
 
 bool Player::area_alone() const
@@ -4219,7 +4231,7 @@ bool Player::keep_area_queue() const
     if (q_.empty() || !area_row(q_.current_row()))
         return false;
     return q_.rev() != area_rev_ || session_.status() == fa::Session::Status::Playing ||
-           session_.position() != area_pos_;
+           session_.position() != area_pos_ || current_key() != area_key_;
 }
 
 void Player::drop_card_rows(bool all)

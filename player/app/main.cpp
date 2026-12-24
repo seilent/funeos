@@ -18869,7 +18869,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (sys) {
             player.set_card_ready(sys->sd_state() == SdState::Mounted);
             card_up = sys->sd_state() == SdState::Mounted;
-            if (*board::kUserArea && !card_up.load() && !sys->card_changing() && !library.card_gen())
+            bool fixing = sys->card_run() && sys->card_run_record().step == RunStep::Repair;
+            if (*board::kUserArea && !card_up.load() && (fixing || !sys->card_changing()) && !library.card_gen())
                 library.card({});
             mtp_up = sys->usb_mtp_up();
             if constexpr (board::kArtPreload)

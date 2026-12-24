@@ -159,6 +159,8 @@ public:
     bool card_ready() const { return card_in() || area_alone(); }
     bool area_alone() const;
     bool area_playing() const { return !build_ && playing() && area_row(q_.current_row()); }
+    enum class Act : uint8_t { Here, Play, Next, Prev };
+    bool area_act(Act a, PrevTo to = PrevTo::ByTime) const;
     bool restore_open() const { return restore_open_; }
     void restore_close() { restore_open_ = false; }
     void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100, int gain = fa::kFullScaleHigh);
@@ -778,7 +780,7 @@ private:
     mutable uint32_t home_rev_ = ~0u, home_n_ = 0;
     mutable bool home_area_ = false, home_other_ = false;
     Home saved_home_ = Home::Card;
-    uint32_t area_rev_ = ~0u, rest_rev_ = 0;
+    uint32_t area_rev_ = ~0u, rest_rev_ = 0, area_key_ = 0, rest_key_ = 0;
     uint64_t area_pos_ = 0, rest_pos_ = 0;
     bool area_tried_ = true, rest_ = false;
     std::shared_ptr<Build> build_, job_;

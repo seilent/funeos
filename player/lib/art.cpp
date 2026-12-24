@@ -84,6 +84,8 @@ template <class T> bool area_track(const T& a)
 
 bool area_ask(const DecodeAsk& a) { return !a.bytes.empty() || area_file(a.src.path) || area_track(a); }
 
+bool area_get(const GetJob& j) { return j.owner == GetOwner::Bt && j.file.empty() && area_track(j); }
+
 uint64_t block_key(uint64_t artist, uint32_t crc, uint32_t size)
 {
     char b[16];
@@ -3940,7 +3942,7 @@ void ArtService::art_get(GetJob j)
     }
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (!held_) {
+        if (!held_ || area_get(j)) {
             bool bt = j.owner == GetOwner::Bt;
             if (!bt)
                 visible_locked();
@@ -4217,6 +4219,8 @@ void ArtService::get_job(GetJob& j)
     }
     int64_t t0 = timing_ns();
     for (const ArtSource& a : srcs) {
+        if (apart_ && !area_file(a.path))
+            continue;
         int fd = ::open(a.path.c_str(), O_RDONLY | O_CLOEXEC);
         if (fd < 0)
             continue;
@@ -4233,7 +4237,7 @@ void ArtService::get_job(GetJob& j)
         }
         std::string why;
         d.jpg = ArtJpeg();
-        d.code = encode_art(fd, a.off, len, a.kind, j.px, arena_, d.jpg, &holding_, &why);
+        d.code = encode_art(fd, a.off, len, a.kind, j.px, arena_, d.jpg, apart_ ? &quit_ : &holding_, &why);
         d.cid = d.code == GetCode::Ok ? a.cid : 0;
         ::close(fd);
         encoded_++;
@@ -8813,6 +8817,8 @@ ArtService::AreaTask ArtService::area_pick() const
         return AreaTask::Fold;
     if (dec && decode_pick(false, true) >= 0)
         return AreaTask::Decode;
+    if (dec && std::any_of(bt_gets_.begin(), bt_gets_.end(), area_get))
+        return AreaTask::Get;
     if (st_[1].due || st_[1].cover.walking() || st_[1].lrc.walking())
         return AreaTask::Index;
     if (dec && !ahead_off_ && std::any_of(ahead_.begin(), ahead_.end(), area_job<Job>))
@@ -8831,6 +8837,7 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
     CoverAsk ca;
     GroundAsk ga;
     FoldAsk fa;
+    GetJob gj;
     fly_stop_ = false;
     if (t == AreaTask::Read) {
         auto it = std::find_if(reads_.begin(), reads_.end(), area_read<Read>);
@@ -8858,6 +8865,10 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
     } else if (t == AreaTask::Fold) {
         fa = std::exchange(fold_ask_, FoldAsk{});
         fold_pending_ = false;
+    } else if (t == AreaTask::Get) {
+        auto it = std::find_if(bt_gets_.begin(), bt_gets_.end(), area_get);
+        gj = std::move(*it);
+        bt_gets_.erase(it);
     } else if (t == AreaTask::Ahead) {
         auto it = std::find_if(ahead_.begin(), ahead_.end(), area_job<Job>);
         j = std::move(*it);
@@ -8881,6 +8892,8 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         ground_job(ga);
     else if (t == AreaTask::Fold)
         fold_job(fa);
+    else if (t == AreaTask::Get)
+        get_job(gj);
     else if (t == AreaTask::Index)
         area_index();
     else

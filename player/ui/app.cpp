@@ -17161,7 +17161,8 @@ void App::media_key(const Event& e, int64_t now)
     if (e.kind == Ev::MediaPause) {
         play_owed_ = 0;
         player_->pause();
-    } else if (card_queue_ok()) {
+    } else if (card_queue_ok(Player::Act::Play)) {
+        check_play_ = false;
         player_->resume();
     } else if (uint32_t gen = card_queue_due()) {
         play_owed_ = gen;
@@ -22360,13 +22361,18 @@ Painted App::ReadSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
     }
 }
 
-bool App::card_queue_ok() const
+bool App::card_queue_in() const
 {
     return player_ && player_->card_ready() && (!card_gen_ || lib_gen_ >= card_gen_()) &&
            !(sys_ && sys_->card_run() && run_screen());
 }
 
-bool App::link_play_busy() const { return !card_queue_ok() || link_card_off(); }
+bool App::card_queue_ok(Player::Act a, PrevTo to) const
+{
+    return card_queue_in() || (player_ && player_->area_act(a, to));
+}
+
+bool App::link_play_busy() const { return !card_queue_in() || link_card_off(); }
 
 uint32_t App::card_queue_due() const
 {
@@ -26117,7 +26123,10 @@ bool App::transport_core(const Event& e, int64_t now, PrevTo to)
 {
     if (!player_)
         return false;
-    if (!card_queue_ok() && !(e.kind == Ev::Play && player_->playing())) {
+    Player::Act act = e.kind == Ev::Play   ? Player::Act::Play
+                      : e.kind == Ev::Prev ? Player::Act::Prev
+                                           : Player::Act::Next;
+    if (!card_queue_ok(act, to) && !(e.kind == Ev::Play && player_->playing())) {
         uint32_t due = card_queue_due();
         play_owed_ = e.kind == Ev::Play && !play_owed_ ? due : 0;
         if (!due && !storage_)
@@ -26128,6 +26137,7 @@ bool App::transport_core(const Event& e, int64_t now, PrevTo to)
         prof::Scope ps(prof::PlaySkip);
         if (e.kind == Ev::Play) {
             play_owed_ = 0;
+            check_play_ = false;
             player_->toggle();
         } else if (e.kind == Ev::Prev) {
             player_->prev(to);
@@ -51363,7 +51373,7 @@ void App::apply_library(int64_t now)
     if (play_owed_ && lib_gen_ >= play_owed_) {
         bool owed = lib_gen_ == play_owed_ && !phone_.active && !dac_held();
         play_owed_ = 0;
-        if (owed && card_queue_ok() && !player_->playing())
+        if (owed && card_queue_ok(Player::Act::Play) && !player_->playing())
             transport({Ev::Play, now}, now);
     }
     if (*board::kUserArea)
@@ -59057,7 +59067,8 @@ void App::swipe_act(Swipe s, int64_t now)
             open_queue(now);
     } else if (phase_ == Phase::Np) {
         bool slid = np_.slide_touch();
-        if (!slid || (player_ && player_->track() == np_.slide_start() && card_queue_ok() &&
+        if (!slid || (player_ && player_->track() == np_.slide_start() &&
+                      card_queue_ok(d > 0 ? Player::Act::Next : Player::Act::Prev, np_.slide_prev_to()) &&
                       np_.slide_commit(d, kHoldCapMs)))
             np_skip({d > 0 ? Ev::Next : Ev::Prev, now}, now, slid ? np_.slide_prev_to() : PrevTo::ByTime);
     } else if (phase_ == Phase::Page && pivot_page(top()))

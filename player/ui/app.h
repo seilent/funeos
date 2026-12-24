@@ -2847,7 +2847,8 @@ private:
     void apply_search(int64_t now);
     void apply_artists(int64_t now);
     void artists_changed(int64_t now);
-    bool card_queue_ok() const;
+    bool card_queue_in() const;
+    bool card_queue_ok(Player::Act a = Player::Act::Here, PrevTo to = PrevTo::ByTime) const;
     uint32_t card_queue_due() const;
     void storage_event(const Event& e, int64_t now);
     void power_off_item(int64_t now);

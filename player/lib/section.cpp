@@ -93,6 +93,10 @@ constexpr char kFoldExtAdd[] = "aabbbbbbccddddddddddeeeeeeeeeeffgghhhhhhhhhhiiii
 
 bool latin_fold(uint32_t c, std::string& out)
 {
+    if (c >= 0x218 && c <= 0x21B) {
+        out += c < 0x21A ? 's' : 't';
+        return true;
+    }
     const char* t = c >= 0xC0 && c <= 0xFF       ? kFoldLatin1 + (c - 0xC0)
                     : c >= 0x100 && c <= 0x17F   ? kFoldExtA + (c - 0x100)
                     : c >= 0x1E00 && c <= 0x1EFF ? kFoldExtAdd + (c - 0x1E00)

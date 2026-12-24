@@ -54,6 +54,8 @@ template <class V> void put_base(V& v, uint32_t c)
         }
         return;
     }
+    if (c >= 0x218 && c <= 0x21B)
+        c = c < 0x21A ? 's' : 't';
     v.push_back(c);
 }
 

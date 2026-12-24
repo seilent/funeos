@@ -418,6 +418,8 @@ bool Scroll::grab(int64_t at)
         held_ = true;
         return false;
     }
+    if (let_out() && !back_)
+        start_back(outside(), kNoTime, 0);
     if (back_ && kind_ == ScrollKind::List) {
         if (let_)
             let_go();
@@ -517,7 +519,8 @@ void Scroll::follow(fx finger)
     start_pos_ += p - want;
     if (edge_ == ScrollEdge::Follow || !room) {
         pos_ = std::clamp<pos64>(p, -room, limit_ + room);
-        room_ = abs64(outside());
+        if (!let_)
+            room_ = abs64(outside());
         return;
     }
     if (p >= 0 && p <= limit_) {
@@ -540,7 +543,7 @@ void Scroll::follow(fx finger)
 
 void Scroll::end_drag()
 {
-    if (!held_)
+    if (!held_ && !let_out())
         return;
     drop_line();
     let_go();
@@ -567,6 +570,10 @@ void Scroll::release(int64_t now, int64_t v_finger, int64_t clock)
     if (line_) {
         fx to = finger_.newest();
         pos64 p = place(to);
+        if (reach_ && pos_ > 0 && p >= 0 && p <= limit_) {
+            unlift();
+            room_ = std::max(abs64(outside()), p - base_);
+        }
         int64_t v = fling_velocity(v_finger);
         if (!reach_ && (kind_ == ScrollKind::Quickplay || p < 0 || p > limit_ || abs64(v) < stop_of(kind_) ||
                         tails(kind_, v))) {

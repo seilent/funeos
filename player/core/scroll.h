@@ -125,6 +125,7 @@ private:
     pos64 glide_end() const;
     void halt();
     void drop_line() { line_ = let_ = false; }
+    bool let_out() const { return kind_ == ScrollKind::List && let_ && outside(); }
     pos64 place(fx finger) const { return start_pos_ - ((pos64)finger - start_finger_); }
     void follow(fx finger);
     void release(int64_t now, int64_t v_finger, int64_t clock);

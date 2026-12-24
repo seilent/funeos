@@ -22,6 +22,22 @@ struct M3uMove {
     std::string from, to;
 };
 
+class M3uMoves {
+public:
+    void add(const std::string& root, std::vector<M3uMove> moved, bool fold);
+    void clear() { ops_.clear(); }
+    std::string now(std::string rel) const;
+    const std::string& root() const { return root_; }
+
+private:
+    struct Op {
+        std::vector<M3uMove> moved;
+        bool fold = false;
+    };
+    std::string root_;
+    std::vector<Op> ops_;
+};
+
 constexpr const char* kCueDirective = "#FUNEOS-CUE:";
 
 std::string m3u_fold(std::string s);

@@ -71,6 +71,7 @@ public:
     void attach(Persist* p, const std::string& root, const std::string& data_dir);
     void attach_card(const std::string& dir);
     void set_log(ChgLog* l) { log_ = l; }
+    void set_gap(const M3uMoves* m) { gap_ = m; }
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     void reread();
     void leave();
@@ -125,6 +126,7 @@ private:
 
     Persist* persist_ = nullptr;
     ChgLog* log_ = nullptr;
+    const M3uMoves* gap_ = nullptr;
     std::string root_, data_;
     std::shared_ptr<const Snapshot> snap_;
     std::vector<std::string> not_read_;

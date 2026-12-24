@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <sys/stat.h>
 #include <unordered_map>
 #include <utility>
 
@@ -578,20 +579,48 @@ void ListDoc::index()
         }
 }
 
+std::string ListDoc::place(const PathRec& rec) const
+{
+    std::string to = gap_ ? gap_->now(rec.path) : rec.path;
+    if (fold_lower(to) == fold_lower(rec.path))
+        return to;
+    struct stat st;
+    if (stat((gap_->root() + "/" + rec.path).c_str(), &st) == 0 && (int64_t)st.st_size == rec.size &&
+        (int64_t)st.st_mtime == rec.mtime)
+        return rec.path;
+    return stat((gap_->root() + "/" + to).c_str(), &st) == 0 && (int64_t)st.st_size == rec.size ? to : rec.path;
+}
+
+bool ListDoc::claim(const std::string& rel, int cue, uint32_t track)
+{
+    for (M3uItem& it : doc.items)
+        if (it.entry && it.ref == kNone && it.cue == cue && it.rel == rel) {
+            it.ref = track;
+            return true;
+        }
+    return false;
+}
+
 int ListDoc::add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique)
 {
     std::unordered_set<uint32_t> have;
     if (unique)
         have.insert(list.tracks.begin(), list.tracks.end());
     int n = 0;
+    bool any = false;
     PathRec rec;
     for (uint32_t t : tracks) {
         if (t >= s.tracks() || (unique && !have.insert(t).second) || !s.path(t, rec))
             continue;
-        doc.items[m3u_insert(doc, top ? (size_t)n : SIZE_MAX, rec.path, dir, track_sub(s.track(t)))].ref = t;
+        std::string rel = place(rec);
+        int cue = track_sub(s.track(t));
+        any = true;
+        if (unique && claim(rel, cue, t))
+            continue;
+        doc.items[m3u_insert(doc, top ? (size_t)n : SIZE_MAX, rel, dir, cue)].ref = t;
         n++;
     }
-    if (n)
+    if (any)
         index();
     return n;
 }

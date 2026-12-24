@@ -130,7 +130,7 @@ size_t list_add_bytes(const ListDoc& d, const Snapshot& s, const std::vector<uin
             continue;
         int cue = track_sub(s.track(t));
         bytes += (cue ? strlen(kCueDirective) + std::to_string(cue).size() + eol : 0) +
-                 m3u_relative(rec.path, d.dir).size() + eol;
+                 m3u_relative(d.place(rec), d.dir).size() + eol;
         n++;
     }
     if (!n)
@@ -308,6 +308,7 @@ std::shared_ptr<const PlaylistSet> PlaylistEdits::merge(const std::shared_ptr<co
 
 void PlaylistEdits::init(Edit& e, const std::string& source) const
 {
+    e.d.set_gap(gap_);
     e.d.dir = source.find('/') == std::string::npos ? "" : dir_of(source);
     e.d.expand = true;
     e.d.list.source = source;
@@ -393,6 +394,7 @@ size_t PlaylistEdits::add_bytes(const std::string& source, const std::vector<uin
         return 0;
     if (source.empty()) {
         ListDoc d;
+        d.set_gap(gap_);
         d.dir = dir_of(kFavoritesFile);
         return list_add_bytes(d, *snap_, tracks, false, false);
     }
@@ -435,6 +437,7 @@ int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>&
         if (used || taken(root_ + "/" + source) || taken(root_ + "/" + source + ".tmp"))
             continue;
         Edit e;
+        e.d.set_gap(gap_);
         e.d.dir = dir;
         e.d.list.name = nm;
         e.d.list.source = source;

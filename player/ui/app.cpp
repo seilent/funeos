@@ -9203,6 +9203,10 @@ void App::set_favorites(Favorites* favs, Favorites* dislikes)
     favs_ = favs;
     dislikes_ = dislikes;
     hearts_.attach(favs, dislikes);
+    for (Favorites* f : {favs, dislikes})
+        if (f)
+            f->set_gap(&web_gap_);
+    pled_.set_gap(&web_gap_);
     np_.set_hearts(&hearts_);
     playlists_.set_favorites(favs);
     hub_.set_favorites(favs, now_);
@@ -53012,6 +53016,7 @@ void App::apply_library(int64_t now)
             marks_->attach_card(card_dir_);
         hearts_.attach_card(card_dir_);
         pled_.attach_card(card_dir_);
+        web_gap_.clear();
         if (player_) {
             uint32_t was = player_->building();
             player_->attach_card(card_dir_, pending_card_.adopted);

@@ -74,6 +74,9 @@ public:
     long remove_row(size_t row, uint32_t track);
     long move_row(size_t row, uint32_t track, int d);
     long move_to(size_t row, uint32_t track, size_t to);
+    void set_gap(const M3uMoves* m) { gap_ = m; }
+    std::string place(const PathRec& rec) const;
+    bool claim(const std::string& rel, int cue, uint32_t track);
 
 private:
     long entry_of(size_t row, uint32_t track) const;
@@ -84,6 +87,7 @@ private:
     size_t row_of(size_t i) const;
 
     const Snapshot* snap_ = nullptr;
+    const M3uMoves* gap_ = nullptr;
 
     std::unordered_map<std::string, std::string> alias_;
     std::unordered_map<std::string, uint32_t> first_;

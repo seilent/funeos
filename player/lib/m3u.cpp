@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <string_view>
+#include <utility>
 
 #include "index.h"
 #include "tags.h"
@@ -24,6 +25,38 @@ std::string uri_path(const std::string& s)
     return pct_decode(rest);
 }
 
+constexpr size_t kMovesMax = 256;
+
+bool at_or_under(const std::string& rel, const std::string& from)
+{
+    return rel == from ||
+           (rel.size() > from.size() && rel.compare(0, from.size(), from) == 0 && rel[from.size()] == '/');
+}
+
+}
+
+void M3uMoves::add(const std::string& root, std::vector<M3uMove> moved, bool fold)
+{
+    root_ = root;
+    if (fold)
+        for (M3uMove& m : moved)
+            m.from = m3u_fold(m.from);
+    if (ops_.size() >= kMovesMax)
+        ops_.erase(ops_.begin());
+    ops_.push_back({std::move(moved), fold});
+}
+
+std::string M3uMoves::now(std::string rel) const
+{
+    for (const Op& o : ops_) {
+        std::string was = o.fold ? m3u_fold(rel) : rel;
+        for (const M3uMove& m : o.moved)
+            if (at_or_under(was, m.from)) {
+                rel = m.to + rel.substr(m.from.size());
+                break;
+            }
+    }
+    return rel;
 }
 
 std::string m3u_fold(std::string s)
@@ -205,8 +238,7 @@ bool m3u_relink(M3u& m, const std::string& dir, const std::vector<M3uMove>& move
         std::string rel = fold ? m3u_fold(it.rel) : it.rel;
         for (const M3uMove& mv : moved) {
             std::string from = fold ? m3u_fold(mv.from) : mv.from;
-            if (rel != from && (rel.size() <= from.size() || rel.compare(0, from.size(), from) != 0 ||
-                                rel[from.size()] != '/'))
+            if (!at_or_under(rel, from))
                 continue;
             std::string next = mv.to + it.rel.substr(from.size());
             std::string& t = it.text;

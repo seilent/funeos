@@ -168,11 +168,16 @@ long Favorites::set(uint32_t track, bool on, LogBy by)
         return 0;
     if (!on)
         return drop({track}, by) ? 0 : -1;
-    if (bytes() + add_bytes({track}) > kListReadMax)
+    std::string rel = d_.place(rec);
+    int cue = track_sub(snap_->track(track));
+    bool held = d_.claim(rel, cue, track);
+    if (!held && bytes() + add_bytes({track}) > kListReadMax)
         return kListFull;
-    d_.doc.items[m3u_insert(d_.doc, 0, rec.path, d_.dir, track_sub(snap_->track(track)))].ref = track;
+    if (!held)
+        d_.doc.items[m3u_insert(d_.doc, 0, rel, d_.dir, cue)].ref = track;
     d_.index();
-    save(by);
+    if (!held)
+        save(by);
     index();
     return 0;
 }
@@ -199,10 +204,9 @@ bool Favorites::add(const std::vector<uint32_t>& tracks, int& added, LogBy by)
     if (!editable() || !snap_)
         return false;
     added = d_.add(*snap_, tracks, true, true);
-    if (added) {
+    if (added)
         save(by);
-        index();
-    }
+    index();
     return true;
 }
 

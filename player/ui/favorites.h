@@ -19,6 +19,7 @@ public:
     void attach(Persist* p, const std::string& root, const std::string& data_dir,
                 const std::string& source = kFavoritesFile, const std::string& name = "favorites");
     void set_log(ChgLog* l) { log_ = l; }
+    void set_gap(const M3uMoves* m) { d_.set_gap(m); }
     void attach_card(const std::string& dir)
     {
         data_ = dir;

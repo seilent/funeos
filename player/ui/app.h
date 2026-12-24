@@ -884,6 +884,7 @@ public:
         uint32_t n = pled_.relink(moved, fold, by, refused);
         for (Favorites* f : {favs_, dislikes_})
             n += f ? f->relink(moved, fold, by, refused) : 0;
+        web_gap_.add(root_, moved, fold);
         return n;
     }
     std::vector<std::string> web_lists_held() const { return pled_.held(); }
@@ -7352,6 +7353,7 @@ private:
     std::set<uint64_t> del_guard_;
     std::vector<uint64_t> del_fresh_, del_armed_;
     uint32_t del_ask_ = 0;
+    M3uMoves web_gap_;
     std::vector<LinkDel> link_dels_;
     std::vector<LinkPlay> link_plays_;
     std::vector<std::string> deleted_;

@@ -30564,6 +30564,7 @@ void App::tick_at(int64_t now)
     }
     rt.spare = rest_tick_ ? band_spare() : 0;
     rt.landed = fonts_.landed();
+    rows_first(now);
     backend_.rest_step(rt);
     home_aside_land(now);
     if (!style_on()) {
@@ -40321,6 +40322,20 @@ void App::prep_words_up(int64_t& budget, bool page)
         word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, nullptr, 0);
     for (int i = 0; home && i < m && budget > 0; i++)
         backend_.warm_now(ids[i], budget);
+}
+
+void App::rows_first(int64_t now)
+{
+    if (style_on() || !finger_)
+        return;
+    const int64_t end = prof::mono_ns() + period_ns_ / 2;
+    auto waits = [&] {
+        ListGeom g;
+        uint32_t v = list_page_ver();
+        return !backend_.layer_whole(kRestPage, v) || (list_geom(top(), g) && list_from(g, v).by == ListBy::None);
+    };
+    while (rest_draws(now) && waits() && !(input_waiting_ && input_waiting_()) && backend_.warm_drag(end)) {
+    }
 }
 
 bool App::press_up_owed() const

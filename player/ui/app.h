@@ -4494,6 +4494,7 @@ private:
     void np_band_drop();
     void gpu_prep_up(Presenter& p, int64_t budget, int64_t end = -1);
     bool press_up_owed() const;
+    void rows_first(int64_t now);
     bool gpu_press_owed() const;
     uint32_t twin_stamp() const { return leave_ver_ << 4 | 6u << 1; }
     uint32_t arrive_stamp(bool opaque) const { return content_ver_ << 4 | 1u << 1 | (opaque ? 1u : 0u); }
@@ -4546,6 +4547,7 @@ private:
     static constexpr bool qp_art_latch() { return false; }
     static ArriveUp arrive_up() { return {}; }
     static constexpr bool press_up_owed() { return false; }
+    static constexpr void rows_first(int64_t) {}
     struct MoveHooks : FrameHooks {
         explicit MoveHooks(App&) {}
     };

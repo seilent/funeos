@@ -1771,6 +1771,28 @@ void GlBackend::warm_now(uint16_t layer, int64_t& budget)
     warm_up(budget, budget, true, prof::mono_ns() + budget * 1000000 / kGpuUpRate, layer);
 }
 
+bool GlBackend::warm_drag(int64_t end)
+{
+    if (!open_ || p_->gpu_off() || !warm_owed(WarmBy::PageDrag))
+        return false;
+    auto unpainted = [&] {
+        int rows = 0;
+        for (const WarmSet& w : sets_)
+            for (size_t i = 0; w.by == WarmBy::PageDrag && i < w.ids.size(); i++)
+                if (int k = painted_key(w.ids[i]); k > 0 && k < (int)paint_.size())
+                    for (int j = 0; j < paint_[(size_t)k].left.n; j++)
+                        rows += paint_[(size_t)k].left.r[j].y1 - paint_[(size_t)k].left.r[j].y0;
+        return rows;
+    };
+    int64_t budget = kGpuUpTick;
+    int was = unpainted();
+    bool drag = std::exchange(drag_pass_, true);
+    int64_t up = warm_up(budget, kGpuUpTick, false, end);
+    drag_pass_ = drag;
+    int left = unpainted();
+    return up > 0 || (left > 0 && left != was);
+}
+
 void GlBackend::rest_step(const RestTick& tick)
 {
     landed_ = tick.landed;

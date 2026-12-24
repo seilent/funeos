@@ -809,6 +809,7 @@ public:
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
     void drop_layers(const uint16_t* ids, int n);
     void warm_now(uint16_t layer, int64_t& budget);
+    bool warm_drag(int64_t end);
     void rest_step(const RestTick& tick);
     bool warm_owed() const;
     bool warm_owed(WarmBy by) const;

@@ -1410,7 +1410,7 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
             if (!list_.release(e.x, e.y, e.ms, now, row, col) || row < 0)
                 return Act::None;
             Act a = activate(now);
-            if (a != Act::None)
+            if (a == Act::Changed || a == Act::BandAdded || a == Act::Export)
                 dirty_ = glow_.off() || dirty_;
             return a;
         }

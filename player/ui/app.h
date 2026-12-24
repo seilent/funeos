@@ -4386,7 +4386,6 @@ private:
         int64_t tick_cap() const override;
         int due(uint16_t* ids, int cap) const override;
         bool fills() const override;
-        bool warm_after() const override;
         bool holds_arrive() const override;
         void fill(int64_t& budget) override;
     };

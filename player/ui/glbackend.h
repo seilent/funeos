@@ -698,7 +698,8 @@ public:
     static constexpr void fade_reserve(size_t) {}
     static void take_screen(Presenter&, Rect, const Surface&, int, int) {}
     bool ok() const { return cpu_.ok(); }
-    void uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget, int64_t cap, FrameHooks& h);
+    void uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget, int64_t cap, FrameHooks& h,
+                 bool late_warm);
     GlLowered lower(const Frame& f, const FrameSources& src, GlFrameCmd& c);
     bool upload(int key, GpuLayer& l, int64_t& budget, bool both = false, const SlotDamage* d = nullptr);
     bool page_left(const GpuLayer& l) const;

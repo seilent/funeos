@@ -4446,7 +4446,7 @@ void GlBackend::pend_free()
 }
 
 void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget, int64_t cap,
-                        FrameHooks& h)
+                        FrameHooks& h, bool late_warm)
 {
     uint64_t at = table_.upload();
     int64_t p0 = painted_;
@@ -4581,7 +4581,7 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     budget = std::min(budget, cap - (int64_t)(table_.upload() - at));
     budget = std::min(budget, std::max<int64_t>(ups_.room - (int64_t)(table_.upload() - at), 0));
     left = std::min(left, paint_tick_ - (painted_ - p0));
-    if (!h.warm_after() || run_.in_hold)
+    if (!late_warm || run_.in_hold)
         ups_.warm = warm_up(budget, left, true, -1, 0, h.holds_arrive());
 }
 
@@ -4641,7 +4641,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     stop_ = o.stop;
     run_.uploads = true;
     if (o.cpu_run_uploads || run_.path != GpuPath::Cpu)
-        uploads(f, src, p, budget, cap, h);
+        uploads(f, src, p, budget, cap, h, o.late_warm && kOpenAfterPost && run_.path != GpuPath::Cpu);
     else
         ups_.warm = warm_up(cap, paint_tick_, true);
     why_ = 3;

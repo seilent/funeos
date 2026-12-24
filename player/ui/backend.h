@@ -69,7 +69,6 @@ struct FrameHooks {
     virtual int64_t tick_cap() const { return INT64_MAX; }
     virtual int due(uint16_t*, int) const { return 0; }
     virtual bool fills() const { return false; }
-    virtual bool warm_after() const { return false; }
     virtual bool holds_arrive() const { return false; }
     virtual void fill(int64_t&) {}
 };
@@ -92,6 +91,7 @@ struct ShowOpts {
     Rect extra;
     bool cpu_run_uploads = true;
     bool cpu = false, land = false, sole = false, snap_only = false, timed = false, spare = false;
+    bool late_warm = false;
     uint32_t probe = 0;
     uint64_t seq = 0;
     int64_t lead = -1, tick = -1;

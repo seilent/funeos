@@ -35476,6 +35476,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
         FrameHooks h;
         ShowOpts o;
         o.commit = true;
+        o.late_warm = qp_.scrolling();
         fd::Shown sh = show(f, home_src_, p, now, h, o);
         if (sh == fd::Shown::Held) {
             front_dirty_ = true;
@@ -38631,11 +38632,6 @@ bool App::MoveHooks::fills() const
     if (kOpenAfterPost && a.move_.kind() == MoveKind::T7)
         return a.mv_.np_later || (!a.np_pend_ && a.np_.by_ops());
     return !np_move(a.move_.kind()) && !a.mv_.to_home && !a.move_.reversed() && a.arrive_later();
-}
-
-bool App::MoveHooks::warm_after() const
-{
-    return kOpenAfterPost && a.move_.kind() == MoveKind::T8 && !a.backend_.cpu_run();
 }
 
 bool App::MoveHooks::holds_arrive() const
@@ -48286,6 +48282,7 @@ void App::draw_move(int64_t at, Presenter& p)
     o.land = !np_wait_ && wall >= move_.end_at() && !np_land_held(wall);
     o.timed = !mv_.np;
     o.spare = mv_.np;
+    o.late_warm = mv_.np;
     if (o.land && phase_ == Phase::PageEnter && !mv_.np)
         move_fr_.flags |= kFrameEnd;
 #if defined(FD_GL) && !defined(FD_ALSA)

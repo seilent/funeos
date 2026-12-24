@@ -31,7 +31,6 @@ constexpr uint32_t kMediaPcm = 0x09001000, kPowerModeXoOff = 1;
 constexpr uint32_t kMaxAifs = 64;
 constexpr size_t kCtlStack = 1 << 20;
 constexpr uint64_t kArmed = 0xfffffffffffffffeull;
-constexpr int kStatePrepared = 2, kStateRunning = 3;
 constexpr uint32_t kStageCap = 160 * kRsMaxTaps;
 
 enum class Op : uint32_t { Open, Start, Close, Quit };

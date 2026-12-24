@@ -22,7 +22,7 @@ constexpr int kJackDetectMs = 0;
 constexpr JackKind kJackKind = JackKind::None;
 constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaNoStepMs = 0;
 constexpr uint32_t kLpaRingBytes = 0, kLpaPeriodBytes = 0, kLpaRingMinBytes = 0;
-constexpr uint32_t kLpaShallowBytes = 0;
+constexpr uint32_t kLpaShallowBytes = 0, kLpaStartBytes = 0;
 constexpr bool kPcmDrainState = false;
 constexpr bool kLpaSleep = false;
 constexpr bool kLpaLong = false;

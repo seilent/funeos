@@ -179,7 +179,7 @@ constexpr std::array<const char*, 0> kWakeIrqRtc{}, kWakeIrqBt{}, kWakeIrqKey{};
 constexpr bool kSleepWithRoute = true;
 constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaWakeMarginMs = 0, kLpaNoStepMs = 0;
 constexpr uint32_t kLpaRingBytes = 0, kLpaPeriodBytes = 0, kLpaRingMinBytes = 0;
-constexpr uint32_t kLpaShallowBytes = 0;
+constexpr uint32_t kLpaShallowBytes = 0, kLpaStartBytes = 0;
 constexpr bool kPcmDrainState = false;
 constexpr bool kDop = true;
 constexpr unsigned kDopMaxRate = 352800;

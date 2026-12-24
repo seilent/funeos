@@ -179,7 +179,7 @@ constexpr std::array<const char*, 0> kWakeIrqKey{};
 constexpr bool kSleepWithRoute = false;
 constexpr uint32_t kLpaBufferMs = 20000, kLpaPeriodMs = 23, kLpaWakeMarginMs = 4000, kLpaNoStepMs = 2000;
 constexpr uint32_t kLpaRingBytes = 0, kLpaPeriodBytes = 0, kLpaRingMinBytes = 0;
-constexpr uint32_t kLpaShallowBytes = 0;
+constexpr uint32_t kLpaShallowBytes = 0, kLpaStartBytes = 0;
 constexpr bool kPcmDrainState = false;
 constexpr bool kDop = false;
 constexpr unsigned kDopMaxRate = 0;

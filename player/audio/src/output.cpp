@@ -2084,7 +2084,7 @@ void Engine::output_loop()
             if (sink_->xruns() != xr) {
                 tr_xq = lp_step_q;
                 tr_xhw = lp_last_hw;
-                lp_xf = lp_first && !lp_steps;
+                lp_xf = !fd::board::kLpaStartBytes && lp_first && !lp_steps;
             }
             if (r == kWritePrepareFailed) {
                 EngineEvent te;
@@ -3711,7 +3711,8 @@ void Engine::output_loop()
         lp_err = false;
         lp_deep = want_long() && (lp_deep || written - lp_last_hw > lp_shallow);
         int64_t awake = mono - lp_slept;
-        if (!lp_started && written >= info.period) {
+        if (!lp_started &&
+            (fd::board::kLpaStartBytes ? sink_->stream_state() == kStateRunning : written >= info.period)) {
             lp_started = true;
             lp_ref_mono = tr_start = awake;
             lp_start_boot = Engine::clock_ns(CLOCK_BOOTTIME);
@@ -3766,6 +3767,12 @@ void Engine::output_loop()
         lp_end = true;
         uint32_t room = lp_room();
         uint32_t pad = uint32_t((info.period - written % info.period) % info.period);
+        if constexpr (fd::board::kLpaStartBytes > 0) {
+            uint32_t delay = 0;
+            timespec ts{};
+            if (sink_->stream_state() == kStatePrepared && sink_->position(delay, ts) && delay && delay < start_frames)
+                pad = std::max(pad, start_frames - delay);
+        }
         if (fill || pad) {
             if (!room) {
                 lp_wait(true, false);

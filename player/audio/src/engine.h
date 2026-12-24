@@ -150,6 +150,7 @@ inline SinkRequest lpa_geometry(uint32_t rate)
     }
     if constexpr (fd::board::kLpaRingBytes > 0)
         r.count = std::min(r.count, fd::board::kLpaRingBytes / (r.period * kLpaFrameBytes));
+    r.start = std::max(r.start, fd::board::kLpaStartBytes / kLpaFrameBytes);
     return r;
 }
 

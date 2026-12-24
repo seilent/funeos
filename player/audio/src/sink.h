@@ -19,6 +19,7 @@ struct SinkInfo {
 };
 
 constexpr int kWritePrepareFailed = -2;
+constexpr int kStatePrepared = 2, kStateRunning = 3;
 
 struct SinkRequest {
     uint32_t period = 0;

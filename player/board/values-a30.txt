@@ -199,6 +199,7 @@ trait kLpaRingBytes 2097152
 trait kLpaPeriodBytes 30720
 trait kLpaRingMinBytes 0
 trait kLpaShallowBytes 393216
+trait kLpaStartBytes 139264
 trait kPcmDrainState 1
 trait kLpaPeriodMs 23
 trait kLpaWakeMarginMs 4000

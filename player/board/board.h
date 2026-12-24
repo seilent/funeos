@@ -115,6 +115,7 @@ static_assert(!fd::board::kBalanceSamples || (*fd::board::kCtlBalanceL == '\0' &
 static_assert(!fd::board::kLpaSleep || fd::board::kLpaLong, "a play sleep board plays the long buffer");
 static_assert(!fd::board::kLpaIdleWake || fd::board::kLpaLong, "an idle wake board plays the long buffer");
 static_assert(!fd::board::kLpaShallowBytes || fd::board::kLpaLong, "a shallow floor board plays the long buffer");
+static_assert(fd::board::kLpaStartBytes <= fd::board::kLpaShallowBytes, "the least fill reaches the start");
 static_assert(fd::board::kPlayerPkg == (*fd::board::kPlayerFile != '\0'), "a package board names its package file");
 static_assert(!fd::board::kScreenOffIdle || (fd::board::kLpaLong && fd::board::kLpaIdleWake),
               "the screen off idle plays the long buffer with its idle wake");

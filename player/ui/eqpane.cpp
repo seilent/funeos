@@ -339,7 +339,10 @@ bool EqPane::apply(const ERow& r, int value, int64_t now)
         return false;
     Was was = was_rows(now);
     build(now, row_key(r));
-    enter_new(was, now);
+    if (enter_new(was, now)) {
+        enter_held_ = true;
+        enter_ready_ = false;
+    }
     return true;
 }
 
@@ -537,7 +540,7 @@ EqPane::Was EqPane::was_rows(int64_t now) const
     Was w;
     w.focus = list_.focus_key();
     w.thumb = thumb(now);
-    w.view = enter_held_ ? start_view_ : list_.view_px();
+    w.view = enter_held_ ? start_view() : list_.view_px();
     bool chain = enter_held_ && rows_fit();
     int e = change_ms(now);
     for (int i = 0; i < (int)rows_.v.size(); i++) {
@@ -794,7 +797,7 @@ int EqPane::old_y(int i) const
 EqPane::RowShot::From EqPane::row_from(int i, Rect area, int64_t now, bool& bright) const
 {
     const Old& o = old_[(size_t)i];
-    int at = old_y(i) + start_view_, h = list_.row_px(i + 1) - list_.row_px(i);
+    int at = old_y(i) + start_view(), h = list_.row_px(i + 1) - list_.row_px(i);
     bool seen = o.had && at < area.y1 && at + h > area.y0;
     bool focus = i == list_.focus_row(), glows = !focus && (mix_of(i, now) > 0 || lit_.on(i, now));
     if (seen && o.stamp == lift_stamp(i) && (!(focus || glows) || o.bright())) {
@@ -845,7 +848,7 @@ void EqPane::row_shots(std::vector<RowShot>& out, Rect area, int64_t now) const
         s.from = row_from(i, area, now, s.bright);
         s.h = list_.row_px(i + 1) - top;
         s.y = top + drift(i, now);
-        s.y0 = s.from == RowShot::From::Old ? old_y(i) : s.from == RowShot::From::New ? top : top - start_view_;
+        s.y0 = s.from == RowShot::From::Old ? old_y(i) : s.from == RowShot::From::New ? top : top - start_view();
         fx mix = mix_of(i, now);
         put(rows_.v[(size_t)i], s, mix, mix, lit_.on(i, now), look_of(i, now),
             editing_ && i == list_.focus_row());
@@ -858,7 +861,7 @@ void EqPane::row_olds(std::vector<Rect>& out, Rect area, int64_t now) const
     if (enter_at_ < 0 || !rows_fit())
         return;
     auto put = [&](int y, int h) {
-        if (y + start_view_ < area.y1 && y + start_view_ + h > area.y0)
+        if (y + start_view() < area.y1 && y + start_view() + h > area.y0)
             out.push_back(Rect{0, y, kPortraitW, y + h});
     };
     for (const Drawn& d : leave_)
@@ -879,6 +882,21 @@ void EqPane::row_news(std::vector<Rect>& out, Rect area, int64_t now) const
         if (row_from(i, area, now, bright) == RowShot::From::New)
             if (Rect r = Rect{0, list_.row_px(i), kPortraitW, list_.row_px(i + 1)}.intersect(area); !r.empty())
                 out.push_back(r);
+}
+
+uint64_t EqPane::row_fresh(std::vector<Rect>& out) const
+{
+    uint64_t h = 0;
+    if (enter_at_ < 0 || !rows_fit())
+        return h;
+    for (int i = 0; i < (int)old_.size(); i++) {
+        const Old& o = old_[(size_t)i];
+        uint64_t s = lift_stamp(i);
+        h = stamp_mix({h, s});
+        if (o.had && o.stamp != s)
+            out.push_back(Rect{0, old_y(i), kPortraitW, old_y(i) + list_.row_px(i + 1) - list_.row_px(i)});
+    }
+    return h;
 }
 
 void EqPane::start_bright(std::vector<Rect>& out) const
@@ -1273,7 +1291,10 @@ void EqPane::run_rows(int64_t now)
 {
     if (!enter_held_ || !enter_ready_)
         return;
+    start_view_ = start_view();
     enter_held_ = enter_ready_ = false;
+    if (enter_at_ < 0)
+        return;
     enter_at_ = now;
     dirty_ = true;
 }
@@ -1324,6 +1345,7 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
         bool mid = enter_at_ >= 0;
         if (mid) {
             row = drawn_row(e.y, now);
+            start_view_ = start_view();
             enter_held_ = enter_ready_ = false;
             land_change(now);
             dirty_ = true;

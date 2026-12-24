@@ -83,6 +83,7 @@ public:
 private:
     bool write(pos64 p);
     bool settle();
+    void unlift();
     bool ends() const;
     pos64 end() const { return pos_ < 0 ? 0 : limit_; }
     pos64 glide_end() const;

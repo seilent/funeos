@@ -2228,6 +2228,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
             if (editing_ || axis_of(dx, dy) == Axis::Horizontal) {
                 down_ = false;
+                scroll_.end_drag();
                 return Act::None;
             }
             drag_ = true;
@@ -2250,6 +2251,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             scroll_.release(now, vel_);
             return Act::None;
         }
+        scroll_.end_drag();
         if (!touch_tap(down_x_, down_y_, e.x, e.y))
             return Act::None;
         was_focus_ = -1;

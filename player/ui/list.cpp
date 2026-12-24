@@ -912,6 +912,7 @@ void ListView::move_touch(fx x, fx y, int64_t at, int64_t now)
         glow_.clear();
     if (axis_of(dx, dy) == Axis::Horizontal) {
         down_ = false;
+        scroll_.end_drag();
         return;
     }
     drag_ = true;
@@ -933,6 +934,7 @@ bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& t
             fling_rest_ = first_at(scroll_.rest());
         return false;
     }
+    scroll_.end_drag();
     int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;
     int64_t slop = std_u(tok::touchSlop);
     if (dx * dx + dy * dy > slop * slop || down_row_ < 0) {

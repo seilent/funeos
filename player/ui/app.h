@@ -3927,6 +3927,14 @@ private:
     Toast::Place toast_place(int64_t now) const;
     bool hold_toast_up(int64_t now) const;
     void lift_opener(int64_t now);
+    bool lift_shown(const ListView*& l);
+    bool lift_away() const { return lift_ && std::max(lift_->pos(), lift_->target()) > lift_->base(); }
+    bool lift_homes() const { return lift_home_ && over_closing_; }
+    void lift_leave(int64_t now);
+    void lift_looks(std::vector<uint64_t>& out);
+    Rect lift_row(int i);
+    bool lift_fresh();
+    bool list_home(int64_t now);
     bool over_motion() const { return bar_kind() && over_moving_; }
     bool confirm_dialog() const;
     void motion_reverse(int64_t now);
@@ -5206,6 +5214,8 @@ private:
     int64_t pull_ahead_t_ = -1;
     SheetLook sheet_from_;
     bool lift_open_ = false, lifting_ = false, lift_owed_ = false, lift_ops_ = false, jump_list_ = false;
+    bool lift_home_ = false;
+    std::vector<uint64_t> lift_looks_;
     bool jump_held_ = false, jump_moved_ = false;
     Rect lift_band_{};
     Buffer lift_ground_{1, kPortraitH};
@@ -6695,7 +6705,7 @@ private:
     bool rest_change(PageId id, int64_t now);
     Rect rest_take(PageId id, int64_t now);
     bool rest_stale() const;
-    bool page_on() const;
+    bool page_on(bool keys = false) const;
     bool page_gate() const;
     bool rest_screen() const;
     bool rest_draws(int64_t now);
@@ -6703,7 +6713,7 @@ private:
     Thumb rest_thumb(PageId id, int64_t now);
     struct ListGeom {
         Rect r;
-        int top = 0, view = 0, lead = 0;
+        int top = 0, view = 0, lead = 0, up = 0, back = 0;
     };
     Thumb rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list = nullptr, bool still = true,
                    bool steps = true);
@@ -6715,6 +6725,7 @@ private:
     bool list_busy(PageId id, int64_t now, bool lift = false);
     bool list_draws(int64_t now);
     bool lift_kept() const { return lift_ops_ && lift_band_.empty() && page_version() != page_ver_; }
+    bool lift_may(int64_t now, ListGeom& g);
     bool lift_list(int64_t now);
     bool jump_list(int64_t now);
     void jump_slide(int64_t now);
@@ -6815,7 +6826,8 @@ private:
         RowRun at = RowRun::None;
         bool held = false, taken = false, all = false, page = false, late = false;
         uint32_t seq = 0, gen = 0, need = 0, full = 0;
-        uint64_t sig = 0;
+        uint64_t sig = 0, looks = 0;
+        std::vector<Rect> fresh;
         int64_t last = 0, since = 0;
         RestLook look;
         Rect news[DamageLog::kParts];
@@ -6837,6 +6849,7 @@ private:
     void rows_stop(bool skip);
     void rows_new_list();
     void rows_look(EqPane& q);
+    void rows_fresh(EqPane& q);
     void rows_paint(EqPane& q, const ListGeom& g, int64_t now);
     bool rows_own(EqPane& q, const ListGeom& g, int64_t now);
     bool rows_whole(EqPane& q, const ListGeom& g, uint32_t v, int64_t now);

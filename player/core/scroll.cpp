@@ -201,6 +201,8 @@ void Scroll::set_limit(pos64 limit)
     base_ = std::max<pos64>(0, limit);
     limit_ = std::max(base_, reach_);
     pos64 room = (held_ || back_) && ends() ? std_u(tok::motion_overscrollCap) : 0;
+    if (back_)
+        room = std::max({room, -pos_, pos_ - limit_});
     pos_ = std::clamp<pos64>(pos_, -room, limit_ + room);
     if (back_ && pos_ >= 0 && pos_ <= limit_)
         back_ = false;
@@ -230,6 +232,12 @@ void Scroll::drop(int64_t now, int ms, Curve c)
         settle();
 }
 
+void Scroll::unlift()
+{
+    reach_ = 0;
+    limit_ = base_;
+}
+
 bool Scroll::settle()
 {
     if (!dropping_)
@@ -250,8 +258,10 @@ bool Scroll::write(pos64 p)
 
 void Scroll::set(pos64 p)
 {
+    bool caught = held_ && reach_;
     stop();
     settle();
+    held_ = caught;
     write(p);
 }
 
@@ -306,6 +316,12 @@ void Scroll::stop()
 
 bool Scroll::grab(int64_t at)
 {
+    if (dropping_ && anim_) {
+        stop();
+        dropping_ = false;
+        held_ = true;
+        return false;
+    }
     const int64_t* keep = tab(kind_).keep;
     int64_t v = abs64(v_), min = std_u(tok::flingMin);
     bool fast = fling_ && (at < last_ ? v >= decay(keep, min, last_ - at) : decay(keep, v, at - last_) >= min);
@@ -371,6 +387,7 @@ void Scroll::end_drag()
     if (!held_)
         return;
     held_ = past_ = false;
+    unlift();
     if (!back_ && (pos_ < 0 || pos_ > limit_)) {
         back_ = true;
         last_ = kNoTime;
@@ -385,6 +402,7 @@ void Scroll::release(int64_t now, int64_t v_finger)
         return;
     }
     stop();
+    unlift();
     fit_at_ = -1;
     if (pos_ < 0 || pos_ > limit_) {
         if (kind_ == ScrollKind::Quickplay) {
@@ -439,6 +457,8 @@ void Scroll::release(int64_t now, const Velocity& v)
 
 void Scroll::animate(int64_t now, pos64 to, int ms, Curve c)
 {
+    if (held_)
+        unlift();
     stop();
     fit_at_ = -1;
     to = std::clamp<pos64>(to, 0, limit_);

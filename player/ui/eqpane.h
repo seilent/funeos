@@ -51,15 +51,14 @@ public:
     bool begin_pick();
     std::vector<std::string> pick_words(int& current, std::vector<bool>& mixed) const;
     bool pick_set(int i, int64_t now);
-    bool keep_pick()
+    void keep_pick(bool cut)
     {
         pick_on_ = false;
-        if (enter_held_) {
+        if (cut && enter_held_) {
             enter_held_ = false;
             end_change();
             dirty_ = true;
         }
-        return pick_moved_;
     }
     bool end_pick(int64_t now);
     std::string pick_title() const;
@@ -83,7 +82,7 @@ public:
     bool changing() const { return enter_at_ >= 0; }
     bool rows_held() const { return enter_held_; }
     uint32_t change_seq() const { return change_seq_; }
-    int start_view() const { return start_view_; }
+    int start_view() const { return enter_held_ ? list_.view_px() - start_dv_ : start_view_; }
     void serve_rows(bool on) { served_ = on; }
     void start_rows(int64_t now);
     void late_rows(int64_t ms);
@@ -102,6 +101,7 @@ public:
     void row_shots(std::vector<RowShot>& out, Rect area, int64_t now) const;
     void row_olds(std::vector<Rect>& out, Rect area, int64_t now) const;
     void row_news(std::vector<Rect>& out, Rect area, int64_t now) const;
+    uint64_t row_fresh(std::vector<Rect>& out) const;
     void start_bright(std::vector<Rect>& out) const;
     bool touch_held() const { return touch_down_ && !touch_list_; }
     bool settled() const { return !list_.moving() && !list_.pressed() && !touch_down_; }

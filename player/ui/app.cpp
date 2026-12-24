@@ -50687,19 +50687,26 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             Rect b1 = nb == 2 ? bands[1] : Rect{0, bands[0].y1, kPortraitW, bands[0].y1};
             const int ys[8] = {0, keys.y0, bands[0].y0, bands[0].y1, b1.y0, b1.y1, keys.y1, kPortraitH};
             int n = 0, nk = 0;
+            if (Backend::page_over())
+                page(sa);
             for (int k = 0; k < 7; k++) {
                 Rect r{0, ys[k], kPortraitW, ys[k + 1]};
                 if (r.empty())
                     continue;
                 bool lit = k == 2 || k == 4, folded = k == 1 || k == 3 || k == 5;
-                uint16_t pid = n ? (uint16_t)(kOverKeysBand + n - 1) : kOverPage;
-                uint16_t fid = n ? (uint16_t)(kOverKeysBand + 5 + n) : kOverScrim;
-                n++;
-                if (Op* o = quad(pid, kOvPage, kScreen, Xform{}, 256))
-                    o->clip = r;
-                words_ops(f, r);
-                if (Op* o = fill(fid, kScreen, folded ? fc : under, folded ? fa : sa))
-                    o->clip = r;
+                if (Backend::page_over()) {
+                    if (folded)
+                        fill((uint16_t)(kOverKeysBand + k), r, kbd_.ground(), ka);
+                } else {
+                    uint16_t pid = n ? (uint16_t)(kOverKeysBand + n - 1) : kOverPage;
+                    uint16_t fid = n ? (uint16_t)(kOverKeysBand + 5 + n) : kOverScrim;
+                    n++;
+                    if (Op* o = quad(pid, kOvPage, kScreen, Xform{}, 256))
+                        o->clip = r;
+                    words_ops(f, r);
+                    if (Op* o = fill(fid, kScreen, folded ? fc : under, folded ? fa : sa))
+                        o->clip = r;
+                }
                 if (!lit)
                     continue;
                 uint16_t kid = nk++ ? (uint16_t)(kOverKeysBand + 12) : kOverPanel;

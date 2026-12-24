@@ -122,6 +122,7 @@ public:
     static constexpr bool paints_covers() { return false; }
     static constexpr bool reads_bands() { return false; }
     static constexpr bool moves_tiles() { return false; }
+    static constexpr bool page_over() { return false; }
     static constexpr int up_rows() { return 0; }
     static constexpr bool scales_levels() { return false; }
     static bool drop_secret(uint16_t, uint32_t) { return true; }

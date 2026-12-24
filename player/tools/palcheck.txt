@@ -99,7 +99,7 @@ ui/eqpane.cpp|ok = fonts_.draw(c, g.ts, g.tl[l].c_str(), g.x64, g.tbase + (int)l
 ui/eqpane.cpp|g.bases[l], edit ? accent(ui_scheme()) : kWhite, alpha256(va)) &&|1
 ui/fill.h|fonts.draw(c, st, text.c_str(), 0, 200, kWhite, 256);|1
 ui/fill.h|fonts.draw(c, st, text.c_str(), 0, 200, kWhite, 256, z);|1
-ui/glbackend.cpp|mip_build(r.s, nullptr, r.s.rect(), tok::key_layer, m.half);|1
+ui/glbackend.cpp|mip_build(r.s, nullptr, Rect{0, 2 * s0, r.s.w, 2 * s1}, tok::key_layer, half_);|1
 ui/hub.cpp|if (!draw_block(c, fonts_, st, s, hint_b_[k], to64(tok::hubEdge), base, px(tok::qpHintPitch), clip, false, kWhite,|1
 ui/hub.cpp|alpha256(letter_role().alpha), t, {}, kWhite);|1
 ui/hub.cpp|draw_text(c, ts, cell.title, x * 64, lift_ys_[0], ta, cap, {}, cell.accent ? accent(ui_scheme()) : kWhite);|1

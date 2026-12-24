@@ -1715,14 +1715,14 @@ int64_t GlBackend::named_bytes() const
     return kGpuUpRate * std::max<int64_t>(named_end_ - prof::mono_ns(), 0) / 1000000;
 }
 
-template <class Fn> bool GlBackend::by_clock(int64_t row, Fn&& send)
+template <class Fn> bool GlBackend::by_clock(int64_t row, Fn&& send, bool half)
 {
     if (named_end_ < 0 || row <= 0)
         return false;
-    int64_t end = std::exchange(warm_end_, named_end_);
+    int64_t end = std::exchange(warm_end_, named_end_), ns = copy_ns_, b = copy_b_;
     bool done = false;
     while (!done) {
-        int64_t part = row * kGpuPageBand;
+        int64_t part = row * (half ? kGpuHalfBand : kGpuPageBand);
         if (warm_late(part, 0, part))
             break;
         int64_t t0 = prof::mono_ns();
@@ -1735,6 +1735,10 @@ template <class Fn> bool GlBackend::by_clock(int64_t row, Fn&& send)
         copy_b_ = sent;
     }
     warm_end_ = end;
+    if (half) {
+        copy_ns_ = ns;
+        copy_b_ = b;
+    }
     return done;
 }
 
@@ -3064,11 +3068,10 @@ bool GlBackend::mix_flatten(int key, MasterRec& m, uint32_t version)
     m.l.painted = true;
     m.l.rows = m.l.t.h;
     table_.flat(key, j, seq, gpu_key((uint16_t)key, m.l), m.l.ver);
-    m.half = MipLevelT<X888>{};
     return true;
 }
 
-bool GlBackend::upload_half(int key, MasterRec& m, int64_t& budget)
+bool GlBackend::upload_half(int key, const LayerRef& r, MasterRec& m, int64_t& budget)
 {
     GpuLayer& l = m.l;
     if (!l.painted || l.over)
@@ -3083,20 +3086,24 @@ bool GlBackend::upload_half(int key, MasterRec& m, int64_t& budget)
     if (!write(key, gpu_key((uint16_t)key, l), l.ver, false, w))
         return false;
     prof::Scope pc(prof::Copy);
-    MipViewT<X888> v = mip_view(m.half);
-    for (int y = l.rows; y < l.rows + n; y++) {
-        uint32_t* d = w.px[0] + (size_t)y * w.stride;
-        for (int x = 0; x < kGpuPackW; x++) {
-            int i = std::clamp(x, v.r.x0, v.r.x1 - 1), j = std::clamp(y, v.r.y0, v.r.y1 - 1);
-            d[x] = 0xFF000000u | (v.v[(size_t)(j - v.oy) * v.stride + (size_t)(i - v.ox)] & 0xFFFFFF);
+    int hh = (r.s.h + 1) / 2;
+    for (int y0 = l.rows, y1 = y0; y0 < l.rows + n; y0 = y1) {
+        y1 = std::min(y0 + kGpuHalfBand, l.rows + n);
+        int s0 = std::min(y0, hh - 1), s1 = std::clamp(y1, s0 + 1, hh);
+        mip_build(r.s, nullptr, Rect{0, 2 * s0, r.s.w, 2 * s1}, tok::key_layer, half_);
+        MipViewT<X888> v = mip_view(half_);
+        for (int y = y0; y < y1; y++) {
+            uint32_t* d = w.px[0] + (size_t)y * w.stride;
+            for (int x = 0; x < kGpuPackW; x++) {
+                int i = std::clamp(x, v.r.x0, v.r.x1 - 1), j = std::clamp(y, v.r.y0, v.r.y1 - 1);
+                d[x] = 0xFF000000u | (v.v[(size_t)(j - v.oy) * v.stride + (size_t)(i - v.ox)] & 0xFFFFFF);
+            }
         }
     }
     int64_t up = (int64_t)n * row;
     l.rows += n;
     wrote(key, {0, l.rows - n, kGpuPackW, l.rows}, l.rows >= l.t.h, up);
     budget -= up;
-    if (l.rows >= l.t.h)
-        m.half = MipLevelT<X888>{};
     return l.rows >= l.t.h;
 }
 
@@ -3109,7 +3116,6 @@ void GlBackend::master_fit(int key, const LayerRef& r, uint32_t version)
     m.l.v = mv ? *mv : mip_view(r.s, r.mask, r.s.rect(), tok::key_layer);
     m.l.t = gl_pan_geom(m.l.v);
     if (gpu_half(key)) {
-        mip_build(r.s, nullptr, r.s.rect(), tok::key_layer, m.half);
         m.l.t = GlPanTex{};
         m.l.t.w = kGpuPackW;
         m.l.t.h = kGpuPackH;
@@ -3254,7 +3260,7 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
         bool half = gpu_half(key);
         auto send = [&](int64_t& part) {
             if (half)
-                return upload_half(key, m, part);
+                return upload_half(key, r, m, part);
             MasterSpan ms = master_span(src, o.layer, m.l);
             SlotDamage d = ms.damage();
             return upload(key, m.l, part, false, &d);
@@ -3263,7 +3269,7 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
         bool done = budget > 0 && send(budget);
         if (!done && named_end_ >= 0 && std::any_of(f.ops + i, f.ops + f.n, holds) &&
             (strict_ || !m.stale_ok || !whole(key, gpu_key((uint16_t)key, m.l))))
-            by_clock((int64_t)(half ? kGpuPackW : m.l.t.w) * (int64_t)sizeof(uint32_t), send);
+            by_clock((int64_t)(half ? kGpuPackW : m.l.t.w) * (int64_t)sizeof(uint32_t), send, half);
         if (!half)
             master_ink(key);
     }
@@ -3329,14 +3335,15 @@ void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t ve
         return;
     MasterRec& m = master_[(size_t)key];
     master_sync(key, r, version);
-    int64_t chunk = (int64_t)shape(key).w * kGpuPageBand * (int64_t)sizeof(uint32_t);
+    int64_t chunk = (int64_t)shape(key).w * (gpu_half(key) ? kGpuHalfBand : kGpuPageBand) * (int64_t)sizeof(uint32_t);
     MasterSpan ms = master_span(src, layer, m.l);
     SlotDamage d = ms.damage();
+    int64_t ns = copy_ns_, b = copy_b_;
     for (bool more = true; more;) {
         int64_t part = warm_end_ < 0 ? budget : std::min(budget, chunk), was = part;
         int64_t t0 = warm_end_ < 0 ? 0 : prof::mono_ns();
         uint64_t at = table_.upload();
-        bool done = gpu_half(key) ? upload_half(key, m, part) : upload(key, m.l, part, both, &d);
+        bool done = gpu_half(key) ? upload_half(key, r, m, part) : upload(key, m.l, part, both, &d);
         budget -= was - part;
         int64_t sent = (int64_t)(table_.upload() - at);
         if (warm_end_ >= 0 && sent > 0) {
@@ -3344,6 +3351,10 @@ void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t ve
             copy_b_ = sent;
         }
         more = warm_end_ >= 0 && sent > 0 && !done && budget > 0 && !warm_late(budget, 0, std::min(budget, chunk));
+    }
+    if (gpu_half(key)) {
+        copy_ns_ = ns;
+        copy_b_ = b;
     }
     master_ink(key);
 }
@@ -3380,7 +3391,7 @@ void GlBackend::masters_ahead(const FrameSources& src, int64_t& budget)
             continue;
         master_sync(key, r, r.gen);
         if (gpu_half(key)) {
-            upload_half(key, m, budget);
+            upload_half(key, r, m, budget);
             continue;
         }
         MasterSpan ms = master_span(src, layer_of(key), m.l);

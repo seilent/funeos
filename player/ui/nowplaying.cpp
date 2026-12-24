@@ -4650,6 +4650,8 @@ bool NowPlaying::np_layer(uint16_t id, LayerRef& r) const
             return false;
         gen = rest_bd_ver_;
     } else if (id == kNpMix) {
+        if (mix_gen_ != mix_seen_)
+            return false;
         g = bd_frame(kBdFrames - 1);
         gen = bd_ver_[kBdFrames - 1];
     } else if (cover) {

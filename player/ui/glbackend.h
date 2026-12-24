@@ -125,7 +125,7 @@ struct GpuKeyDef {
 };
 
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
-constexpr int kGpuPageBand = 160;
+constexpr int kGpuPageBand = 160, kGpuHalfBand = kGpuPageBand / 2;
 
 inline constexpr std::array<GpuKeyDef, 82> kGpuBaseDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
@@ -822,7 +822,7 @@ public:
     int64_t rest_spent() const { return ahead_used_ - rest_up_; }
     size_t held_bytes() const
     {
-        size_t n = band_.held_bytes();
+        size_t n = band_.held_bytes() + half_.held_bytes();
         for (const PaintRec& r : paint_)
             n += r.px.held_bytes() + mem::block(r.cov.capacity());
         for (const Layer& l : scratch_)
@@ -1041,7 +1041,6 @@ private:
     };
     struct MasterRec {
         GpuLayer l;
-        MipLevelT<X888> half;
         uint32_t prev_ver = 0, prev_lver = 0;
         uint32_t ver = 0;
         bool known = false, cover = false, stale_ok = false;
@@ -1144,7 +1143,7 @@ private:
     bool touched() const { return run_.in_hold && stop_ && *stop_ && (*stop_)(); }
     int64_t tick_left() const { return std::max<int64_t>(tick_own_ - (int64_t)(table_.upload() - tick_from_), 0); }
     int64_t named_bytes() const;
-    template <class Fn> bool by_clock(int64_t row, Fn&& send);
+    template <class Fn> bool by_clock(int64_t row, Fn&& send, bool half = false);
     void warm_rest(const RestTick& tick);
     bool refill_owed() const;
     void refill();
@@ -1179,7 +1178,7 @@ private:
     void master_sync(int key, const LayerRef& r, uint32_t version);
     bool master_owes(int key, const FrameSources& src, bool follow) const;
     bool master_ext(int key, const LayerRef& r, Rect view);
-    bool upload_half(int key, MasterRec& m, int64_t& budget);
+    bool upload_half(int key, const LayerRef& r, MasterRec& m, int64_t& budget);
     bool mix_flatten(int key, MasterRec& m, uint32_t version);
     void masters(const Frame& f, const FrameSources& src, int64_t& budget);
     void strips(const Frame& f, const FrameSources& src, int64_t& budget);
@@ -1251,6 +1250,7 @@ private:
     GlFlat flat_;
     std::vector<Layer> scratch_;
     Layer band_{0, 0};
+    MipLevelT<X888> half_;
     int demand_high_ = 0;
     int64_t paint_tick_ = kGpuPaintTick, painted_ = 0;
     void painted_add(int64_t bytes, int shift = 2)

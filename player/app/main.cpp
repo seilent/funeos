@@ -15370,7 +15370,7 @@ std::string fonts_dir();
         fprintf(stderr, "funeos: frames dir %s not made\n", frames.c_str());
         return 1;
     }
-    bool gone = false;
+    [[maybe_unused]] bool gone = false;
 #ifdef FD_BOARD_PB
     auto host_flat = [](Surface src, Surface dst, fx k) {
         for (int y = 0; y < src.h; y++)
@@ -17531,7 +17531,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (board::kLateStage)
             led_open();
     };
-    auto after_home = [&](int64_t now) {
+    auto after_home = [&]([[maybe_unused]] int64_t now) {
 #if FD_NET
         if (net) {
             std::string err;
@@ -17899,7 +17899,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
 #if defined(FD_DRM) || defined(FD_GL)
     int dropped = 0;
-    auto blind_now = [&](int64_t now) {
+    auto blind_now = [&]([[maybe_unused]] int64_t now) {
         p.ready();
         bool blind = p.lost();
 #ifdef FD_GL

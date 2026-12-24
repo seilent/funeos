@@ -133,7 +133,19 @@
 .ly { color: var(--text); }
 .ly.now { color: var(--playing); }
 .ly.off { color: var(--text-soft); }
+.ly .role { display: none; }
+.lyr.bysyl .ly:not(.now) .line { opacity: .6; transition: opacity .1s linear, color .1s linear; }
+.ly .syl { transition: none; }
+.lyr.bysyl .ly:not(.now) .line .syl { transition: opacity .1s linear; }
+.ly.now .role, .ly.carry .role.back { display: block; }
+.ly .role.still { opacity: .85; }
+.ly.carry .role.back { color: var(--playing); transition: opacity .1s linear; }
+.ly.carry .role.back.gone { opacity: 0; }
+.ly.now .syl, .ly.carry .back .syl { opacity: .6; }
+.ly.now .syl.on, .ly.carry .back .syl.on { opacity: 1; transition: opacity .1s linear; }
 @media (prefers-reduced-motion: reduce) {
+  .ly.now .syl.on, .ly.carry .back .syl.on, .ly.carry .role.back { transition: none; }
+  .lyr.bysyl .ly:not(.now) .line, .lyr.bysyl .ly:not(.now) .line .syl { transition: none; }
   .npart.show, .nptext.show .l, .tracklist.show { animation: none; }
   .cell, .cell .art, .cell .art.in, .wash .light i { transition: none; }
 }

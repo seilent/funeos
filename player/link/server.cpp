@@ -3738,7 +3738,7 @@ uint64_t link_web_features()
            1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows | 1ull << f::libSections |
            1ull << f::trackArtist | 1ull << f::libNext | 1ull << f::libDelete | 1ull << f::quickplay |
            1ull << f::playlistEdit | 1ull << f::trackInfo | 1ull << f::artistSongs | 1ull << f::books |
-           1ull << f::web | 1ull << f::cardFiles;
+           1ull << f::web | 1ull << f::cardFiles | 1ull << f::lyricsSyl;
 }
 
 int link_listen(const std::string& path)

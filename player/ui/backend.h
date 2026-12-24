@@ -61,6 +61,7 @@ struct FrameHooks {
     virtual int land(uint16_t*, int) { return 0; }
     virtual bool live_later() const { return false; }
     virtual void first(Presenter&, int64_t&) {}
+    virtual bool owed(Presenter&, int64_t&) { return true; }
     virtual void after(Presenter&, int64_t&) {}
     virtual void posted(uint32_t) {}
     virtual int64_t tick_cap() const { return INT64_MAX; }

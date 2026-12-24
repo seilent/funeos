@@ -4214,13 +4214,22 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     int64_t was = own;
     h.first(p, own);
     budget -= was - own;
+    const bool start = start_held();
+    const int64_t tick = budget;
+    const uint64_t from = table_.upload();
+    auto tick_left = [&] { return std::max<int64_t>(tick - (int64_t)(table_.upload() - from), 0); };
+    if (start)
+        budget = std::max(budget, ups_.room);
     ups_.budget = budget;
     uint64_t pu = table_.upload();
     int64_t left = paint(f, src, warm, nw, budget, unshown_ ? (int64_t)board::kGpuPoolKb * 1024 : -1, false, ups_.room,
                          h.live_later());
     ups_.paint = (int64_t)(table_.upload() - pu);
+    if (start)
+        budget = std::min(budget, std::max(on_time_room(p), tick_left()));
     masters(f, src, budget);
     strips(f, src, budget);
+    bool paid = h.owed(p, budget);
     uint64_t sent = table_.upload();
     uint32_t misses = paths_.warmmiss, skips = table_.skips();
     for (int pass = 0; pass < 3 && budget > 0; pass++)
@@ -4255,6 +4264,14 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     ups_.twins = (int64_t)(table_.upload() - sent);
     ups_.warmmiss = paths_.warmmiss - misses;
     ups_.skips = table_.skips() - skips;
+    if (!paid)
+        h.owed(p, budget);
+    if (start) {
+        uint16_t due[4];
+        for (int i = 0, k = h.due(due, (int)std::size(due)); i < k && budget > 0; i++)
+            warm_now(due[i], budget);
+        budget = std::min(budget, tick_left());
+    }
     h.after(p, budget);
     if constexpr (kCopyClasses > 0) {
         uint16_t due[4], due_keys[4];
@@ -4273,7 +4290,7 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
 
 int64_t GlBackend::on_time_room(const Presenter& p) const
 {
-    bool none = run_.path == GpuPath::None && run_.in_hold;
+    bool none = start_held();
     if (!none && (run_.lower < 0 || !run_.first))
         return 0;
     int64_t now = prof::mono_ns(), due = now;

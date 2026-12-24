@@ -38027,6 +38027,18 @@ int App::MoveHooks::warm(uint16_t* ids, int cap)
     return n;
 }
 
+bool App::MoveHooks::owed(Presenter&, int64_t& budget)
+{
+    if (np_move(a.move_.kind()) || a.leave_owed_.empty())
+        return true;
+    GpuLayer& l = a.gpu_mv_[0];
+    if (budget <= 0 || !l.painted || l.stamp != a.twin_stamp() || l.rows < l.t.h)
+        return false;
+    a.gpu_put_rects(gl::MvB0, l, a.leave_owed_, budget, false);
+    a.twin_debt_tries_ = 0;
+    return true;
+}
+
 void App::MoveHooks::after(Presenter&, int64_t& budget)
 {
     int64_t spare = a.shot_spare_ >= 0 ? a.shot_spare_ : std::max<int64_t>(0, a.period_ns_ - a.frame_ns_) / 2;
@@ -38057,12 +38069,7 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     }
     if (np_move(a.move_.kind()))
         return;
-    GpuLayer& l = a.gpu_mv_[0];
-    if (!a.leave_owed_.empty() && budget > 0 && l.painted && l.stamp == a.twin_stamp() && l.rows >= l.t.h) {
-        a.gpu_put_rects(gl::MvB0, l, a.leave_owed_, budget, false);
-        a.twin_debt_tries_ = 0;
-    }
-    int64_t slack = slack_of();
+    int64_t slack = a.backend_.start_held() ? std::max<int64_t>(0, budget) : slack_of();
     int roles[2] = {a.move_role(kMvArrive), a.move_role(kMvLeave)};
     bool unseen = a.mv_.to_home && !a.mv_.turn;
     bool pane = !unseen && roles[0] == gl::MvB1, later = pane && a.arrive_later();

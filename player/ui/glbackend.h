@@ -965,6 +965,7 @@ public:
     void drop_secret(uint16_t layer, uint32_t version);
     uint64_t run_seq() const { return run_.seq; }
     bool motion_shown() const { return run_.seq != 0 && !run_.rest; }
+    bool start_held() const { return run_.path == GpuPath::None && run_.in_hold; }
     bool run_uploads() const { return run_.uploads; }
     int64_t tick_budget() const { return tick_; }
     int64_t begin_budget() const;

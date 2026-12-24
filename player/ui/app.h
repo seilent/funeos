@@ -4318,6 +4318,7 @@ private:
         void bind(const Frame& f, Presenter& p) override { a.gpu_move_bind(f, p); }
         int warm(uint16_t* ids, int cap) override;
         int land(uint16_t* keys, int cap) override;
+        bool owed(Presenter& p, int64_t& budget) override;
         void after(Presenter& p, int64_t& budget) override;
         int64_t tick_cap() const override;
         int due(uint16_t* ids, int cap) const override;

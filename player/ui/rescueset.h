@@ -18,7 +18,7 @@ struct SetSpec {
     SetWords words;
     const char* law_key = nullptr;
     const char* law_value = nullptr;
-    std::vector<const char*> covered;
+    std::vector<const char*> covered{};
     bool wrap = false;
 };
 

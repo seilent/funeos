@@ -11,8 +11,8 @@ struct input_absinfo;
 
 namespace fd {
 
-constexpr uint8_t kLockTouch = 1, kLockVolume = 2, kLockMedia = 4, kLockPower = 8, kLockOther = 16;
-constexpr uint8_t kLockKeys = kLockVolume | kLockMedia | kLockPower | kLockOther;
+constexpr uint8_t kLockTouch = 1, kLockVolume = 2, kLockSkip = 4, kLockPower = 8, kLockOther = 16, kLockPlay = 32;
+constexpr uint8_t kLockKeys = kLockVolume | kLockSkip | kLockPower | kLockOther | kLockPlay;
 
 struct WlTouch;
 

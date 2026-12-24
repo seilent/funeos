@@ -184,7 +184,8 @@ uint16_t DevTree::cls_setting(int key)
     case K::Hold:
     case K::HoldScreen:
     case K::HoldVolume:
-    case K::HoldMedia:
+    case K::HoldPlay:
+    case K::HoldSkip:
     case K::HoldPower:
     case K::LockKnob:
     case K::OffKeys:

@@ -281,7 +281,8 @@ public:
         ListenBrainz,
         HoldScreen,
         HoldVolume,
-        HoldMedia,
+        HoldPlay,
+        HoldSkip,
         HoldPower,
         Count
     };

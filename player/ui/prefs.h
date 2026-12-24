@@ -66,7 +66,8 @@ struct HoldClass {
 };
 constexpr HoldClass kHoldClasses[] = {{kLockTouch, "screen", "screen"},
                                       {kLockVolume, "volume", "volume keys"},
-                                      {kLockMedia | kLockOther, "media", "media keys"},
+                                      {kLockPlay, "play", "play/pause"},
+                                      {kLockSkip | kLockOther, "prev/next", "prev/next"},
                                       {kLockPower, "power", "power key"}};
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 constexpr int kWbSteps = 10;

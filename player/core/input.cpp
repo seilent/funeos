@@ -111,9 +111,10 @@ uint8_t key_class(int code)
         return kLockVolume;
     if (code == board::kKeyPower)
         return kLockPower;
-    if (code == board::kKeyPrev || code == board::kKeyPlay || code == board::kKeyNext || code == KEY_PLAYCD ||
-        code == KEY_PAUSECD)
-        return kLockMedia;
+    if (code == board::kKeyPlay || code == KEY_PLAYCD || code == KEY_PAUSECD)
+        return kLockPlay;
+    if (code == board::kKeyPrev || code == board::kKeyNext)
+        return kLockSkip;
     return kLockOther;
 }
 
@@ -550,7 +551,7 @@ void Input::forget(int fd, int64_t ms, std::vector<Event>* out, uint8_t classes)
 {
     static const Ev end[3] = {Ev::PrevHoldEnd, Ev::PlayHold, Ev::NextHoldEnd};
     for (int s = 0; s < 6; s++)
-        if ((classes & kLockMedia) && key_down_[s] >= 0 && key_fd_[s] == fd) {
+        if (key_down_[s] >= 0 && key_fd_[s] == fd && (key_class(key_code_[s]) & classes)) {
             int k = s % 3, p = s / 3;
             int64_t down = key_down_[s];
             if (out && key_held_[s] && k != 1)

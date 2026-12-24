@@ -1258,7 +1258,8 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::UsbDebug:
     case Key::HoldScreen:
     case Key::HoldVolume:
-    case Key::HoldMedia:
+    case Key::HoldPlay:
+    case Key::HoldSkip:
     case Key::HoldPower:
     case Key::MinorUpdates:
         return RowKind::Draft;
@@ -1360,7 +1361,8 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Background:
     case Key::HoldScreen:
     case Key::HoldVolume:
-    case Key::HoldMedia:
+    case Key::HoldPlay:
+    case Key::HoldSkip:
     case Key::HoldPower:
     case Key::MinorUpdates:
         n = 2;
@@ -1472,7 +1474,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return info_.usb_debug_held || p.usb_debug;
     case Key::HoldScreen:
     case Key::HoldVolume:
-    case Key::HoldMedia:
+    case Key::HoldPlay:
+    case Key::HoldSkip:
     case Key::HoldPower:
         return (p.hold_set & hold_bits(k)) != 0;
     case Key::MinorUpdates:
@@ -1771,7 +1774,8 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::HoldScreen:
     case Key::HoldVolume:
-    case Key::HoldMedia:
+    case Key::HoldPlay:
+    case Key::HoldSkip:
     case Key::HoldPower:
         p.hold_set = uint8_t(v ? p.hold_set | hold_bits(k) : p.hold_set & ~hold_bits(k));
         break;

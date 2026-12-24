@@ -297,7 +297,7 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
         T v = 0;
         bool copy = false, motion = false, hold = false, dither = false, mix = false, smooth = false, fill = false,
              hom = false, affine = false, near = false, over = false, gather = false, take = false, put = false,
-             soft = false;
+             soft = false, grid = false;
         Rect at;
         HomographyFx hf{};
         double back[6] = {};
@@ -377,16 +377,17 @@ void cover_rows_fill(CoverRowsT<F, L>& c, Rect r, uint32_t rgb, int a256);
 template <class F = LiveF, class L = LiveL>
 void cover_rows_affine(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, const double* h,
                        uint32_t toward, int a256, const ToneT<F>* tone = nullptr, bool smooth = false,
-                       uint32_t gen = 0, bool area = false);
+                       uint32_t gen = 0, bool area = false, bool grid = false);
 template <class F = LiveF, class L = LiveL>
 void cover_rows_hom(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, const double* h, int a256,
                     bool nearest, const ToneT<F>* tone = nullptr);
 template <class F = LiveF, class L = LiveL>
 void cover_rows_over(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, const double* h, int a256,
-                     const ToneT<F>* tone = nullptr, bool smooth = false, bool area = false);
+                     const ToneT<F>* tone = nullptr, bool smooth = false, bool area = false, bool grid = false);
 template <class F = LiveF, class L = LiveL>
 void mix_homography(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip,
-                    const double* h, int a256, bool nearest, const ToneT<F>* tone = nullptr, bool area = false);
+                    const double* h, int a256, bool nearest, const ToneT<F>* tone = nullptr, bool area = false,
+                    bool grid = false);
 template <class F = LiveF, class L = LiveL>
 void mix_scaled_rect(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip,
                      fx scale, fx tx, fx ty, int a256, bool smooth, const ToneT<F>* tone = nullptr,

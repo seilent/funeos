@@ -192,7 +192,7 @@ struct LayerRef {
     uint32_t under = 0;
     int16_t mix = 256;
     const CoverRuns* runs = nullptr;
-    bool dither = false, second = false, flat = false, five = false, painted = false, secret = false;
+    bool dither = false, second = false, blurred = false, flat = false, five = false, painted = false, secret = false;
     LayerBind bind = LayerBind::None;
     bool over = false;
     uint8_t level = 0;

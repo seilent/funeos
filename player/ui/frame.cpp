@@ -522,7 +522,7 @@ bool affine_ground(const Op& q, const LayerRef& l)
 
 bool ground_h(const Op& q, const LayerRef& l, double* h)
 {
-    return affine_h(q, l, h) && (q.sample == Sample::Nearest || affine_smooth(h, q.area));
+    return affine_h(q, l, h) && (q.sample == Sample::Nearest || l.blurred || affine_smooth(h, q.area));
 }
 
 CoverRows& off_rows(FrameScratch& sc, bool keep)
@@ -558,7 +558,7 @@ bool affine_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& s
     prof::Scope ps(prof::BlendScaled);
     CoverRows& rows = off_rows(sc, sc.mv_keep && q.part);
     cover_rows_begin(rows, t.s, c);
-    cover_rows_affine(rows, l.s, p, c, h, q.rgb, q.a, tone_of(q, sc), true, l.gen, q.area);
+    cover_rows_affine(rows, l.s, p, c, h, q.rgb, q.a, tone_of(q, sc), true, l.gen, q.area, l.blurred);
     cover_rows_run(rows);
     return true;
 }
@@ -571,7 +571,8 @@ bool hom_mix(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc)
     Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
     if (!s.empty() && !c.empty())
         mix_homography(off_rows(sc, false), l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, h,
-                       q.a, q.sample == Sample::Nearest, tone_of(q, sc), q.area);
+                       q.a, q.sample == Sample::Nearest, tone_of(q, sc), q.area,
+                       l.blurred && q.sample == Sample::Linear);
     return true;
 }
 
@@ -3122,14 +3123,15 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                 Rect s = q.src.intersect(Rect{lr.ox, lr.oy, lr.ox + lr.s.w, lr.oy + lr.s.h});
                 Rect p{s.x0 - lr.ox, s.y0 - lr.oy, s.x1 - lr.ox, s.y1 - lr.oy};
                 fx tx = q.xf.x + q.xf.scale * lr.ox, ty = q.xf.y + q.xf.scale * lr.oy;
-                bool smooth = q.sample == Sample::Linear;
+                bool smooth = q.sample == Sample::Linear, grid = smooth && lr.blurred;
                 sc.mv_used = sc.mv_used || smooth;
                 double h[9];
                 if (q.xf.hom && affine_h(q, lr, h)) {
                     if (k == pl->v0)
-                        cover_rows_affine(cr, lr.s, p, gk, h, q.rgb, q.a, tone_of(q, sc), smooth, lr.gen, q.area);
-                    else if (!smooth || affine_smooth(h, q.area))
-                        cover_rows_over(cr, lr.s, p, gk, h, q.a, tone_of(q, sc), smooth, q.area);
+                        cover_rows_affine(cr, lr.s, p, gk, h, q.rgb, q.a, tone_of(q, sc), smooth, lr.gen, q.area,
+                                          grid);
+                    else if (!smooth || grid || affine_smooth(h, q.area))
+                        cover_rows_over(cr, lr.s, p, gk, h, q.a, tone_of(q, sc), smooth, q.area, grid);
                     else
                         cover_rows_hom(cr, lr.s, p, gk, h, q.a, !smooth, tone_of(q, sc));
                 } else if (k == pl->v0)

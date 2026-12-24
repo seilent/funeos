@@ -19775,7 +19775,7 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
         r.keyed = LiveF::pack(palette(dark_scheme()).bg) == LiveF::pack(tok::key_layer);
         r.fmt = LayerFmt::Opaque;
         r.gen = j->gen;
-        r.second = true;
+        r.second = r.blurred = true;
         return true;
     }
     if (id == kMvGrey) {

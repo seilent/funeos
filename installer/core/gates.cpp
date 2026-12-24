@@ -308,6 +308,7 @@ const char* const kA30NoEnd =
 const char* const kA30NoEndCut = "The player's download mode did not end. Unplug it and leave it off.";
 const char* const kA30Off = "The player is turning off. To start it, hold Power until the WALKMAN logo appears.";
 const char* const kA30OffCut = "The player is turning off. Unplug it and leave it off.";
+const char* const kA30HungNext = "To get it working again, {0}.";
 const char* const kA30TurningOff = "The player is turning off.";
 const char* const kA30CableIn = "Keep the cable in.";
 const char* const kA30BackupCutNoBand =
@@ -471,6 +472,7 @@ const char* const kA30StateFuneos = "funeOS is on the player.";
 const char* const kA30StateSony = "Sony's firmware is on the player.";
 const char* const kA30StateBack = "The player holds its earlier firmware again.";
 const char* const kA30StateCut = "The player's firmware was partly written. The player may not start.";
+const char* const kA30StateHung = "An update on the player did not finish. The player may not start.";
 const char* const kDX160Lost =
     "The connection to the player was lost. Connect it again, then run the installer again.";
 const char* const kDX160LostWriting = "The connection to the player was lost while writing. Connect it again, then run "

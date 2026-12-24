@@ -1756,7 +1756,7 @@ Flow::Step Flow::a30_step(const Seen& s)
     bool finished = w.kind == 2 && w.res.outcome == Outcome::Done && j_.has("done");
     bool boot = ended && finished &&
                 !(kind_ == "a30-restore" && (a30_from_ == "kas" || a30_from_.compare(0, 7, "conf_bk") == 0));
-    bool half = a30_state() == kA30StateCut || (!bound_ && a30_tie_.cut);
+    bool half = a30_start_ || a30_state() == kA30StateCut || (!bound_ && a30_tie_.cut);
     const std::string& code = w.res.code;
     bool usable = w.res.outcome == Outcome::Done || w.res.outcome == Outcome::Cancelled || code == "cid" ||
                   code == "funeos_backup" || code == "newer" || code == "contents" ||
@@ -1770,6 +1770,9 @@ Flow::Step Flow::a30_step(const Seen& s)
                               : w.res.text + " " + (half ? kA30NoEndCut : kA30NoEnd);
     else if (ended && w.kind == 2 && !finished)
         w.res.text += std::string(" ") + (half ? kA30OffCut : usable ? kA30Off : kA30TurningOff);
+    if (a30_start_ && w.kind == 2 && !finished && !cut && !flow_wrote() &&
+        w.res.text.find("Run the installer again") == std::string::npos)
+        w.res.text += " " + fill(kA30HungNext, {io_.ui.install_funeos()});
     if (!boot)
         return w;
     a30_let_go_off();
@@ -3370,9 +3373,9 @@ std::string Flow::a30_state() const
                                                   : kA30StateSony;
     if (head_word(j_.get("stop")) == "rolled_back")
         return kA30StateBack;
-    if (journal_broken(j_) || j_.has("write") || j_.has("rollback") || a30_start_)
+    if (journal_broken(j_) || j_.has("write") || j_.has("rollback"))
         return kA30StateCut;
-    return "Nothing on the player was changed.";
+    return a30_start_ ? kA30StateHung : "Nothing on the player was changed.";
 }
 
 FlowResult Flow::a30_check(const std::string& what)
@@ -3439,6 +3442,8 @@ FlowResult Flow::a30_check(const std::string& what)
             r.text += std::string(" ") + (a30_start_ ? kA30NoEndCut : kA30NoEnd);
         else if (ended)
             r.text += std::string(" ") + (a30_start_ ? kA30OffCut : kA30Off);
+        if (a30_start_ && !cut)
+            r.text += " " + fill(kA30HungNext, {io_.ui.install_funeos()});
         return a30_end(r);
     }
 }

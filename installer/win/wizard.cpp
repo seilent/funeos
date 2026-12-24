@@ -1679,6 +1679,8 @@ bool shot_state(const std::string& name)
          "Nothing on the player was changed.", true},
         {"a30-stop-read-cut", Page::Stop, Gate::None,
          fill(kA30ReadCut, {"firmware", "the read: status error"}) + half, kA30StateCut, true},
+        {"a30-stop-backup-hung", Page::Stop, Gate::None,
+         kA30BackupFuneos + half + " " + fill(kA30HungNext, {kInstallFuneos}), kA30StateHung, true},
         {"a30-stop-restore-read", Page::Stop, Gate::None,
          fill(kA30RestoreRead, {"firmware", "the read: status error", upper_first(kRerun)}) + off,
          "Nothing on the player was changed.", true},

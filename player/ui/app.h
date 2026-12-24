@@ -4275,6 +4275,9 @@ private:
     void qp_page_owe(int p);
     void qp_page_redo(int p);
     void qp_page_tick();
+    uint64_t qp_ahead_key() const;
+    bool qp_ahead_due() const;
+    void qp_ahead_tick();
     void qp_span(int top, int& first, int& last) const;
     void qp_window();
     int qp_front_pages(int* pages, uint32_t* vers, uint32_t* stands, bool* waits = nullptr, bool art = false) const;
@@ -7095,7 +7098,8 @@ private:
     mutable uint32_t qp_split_gen_ = 0;
     mutable int qp_split_v_ = -1;
     bool qp_warm_on_ = false, qp_settle_ = false;
-    uint64_t qp_heal_key_ = 0;
+    uint64_t qp_heal_key_ = 0, qp_ahead_key_ = 0, qp_ahead_run_ = 0;
+    int qp_ahead_at_ = 0;
     struct QpDrawn {
         int page = -1;
         uint32_t ver = 0, stand = 0;

@@ -741,6 +741,21 @@ void Quickplay::page_ask(int top, int rows)
     tiles_.quiet_end();
 }
 
+bool Quickplay::read_ahead(int top, int rows)
+{
+    Scope scope(Fit::Kept, "qp");
+    for (int i = 0; !waiting_ && i < count(); i++) {
+        const QpTile& t = tiles_v_[i];
+        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        if (y >= rows || y + side <= 0 || t.svc || !t.service.empty())
+            continue;
+        bool song = t.section == kPlayingSection || t.kind == Kind::Song;
+        if (tiles_.read_ahead(song ? t.index : kNone, song ? kNone : t.album))
+            return true;
+    }
+    return false;
+}
+
 bool Quickplay::page_owes(int top, int rows)
 {
     Scope scope(Fit::Kept, "qp");

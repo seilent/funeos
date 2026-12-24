@@ -31908,7 +31908,8 @@ int64_t App::wake_step() const
         take(now_ + 1);
     if (!style_on())
         take(sprite_wake_);
-    if (!style_on() && (icon_due() || warm_idle_due() || ahead_wait_ || np_touch_due() || list_table_due()))
+    if (!style_on() &&
+        (icon_due() || warm_idle_due() || ahead_wait_ || np_touch_due() || list_table_due() || qp_ahead_due()))
         take(std::max(now_ + 16, last_input_ + kPrebuildMs));
     if (!style_on() && ahead_due_ >= 0)
         take(ahead_due_);
@@ -36062,6 +36063,46 @@ void App::qp_page_tick()
         }
     }
     qp_warm_on_ = on;
+    qp_ahead_tick();
+}
+
+uint64_t App::qp_ahead_key() const
+{
+    int first = 0, last = 0;
+    qp_span(qp_view_top(), first, last);
+    return stamp_mix({(uint64_t)qp_.layout_gen(), tiles_.gen(), tiles_.tracks_lost(), (uint64_t)first,
+                      (uint64_t)last});
+}
+
+bool App::qp_ahead_due() const
+{
+    return prebuild_rest(now_) && !qp_.scrolling() && qp_pages() > 0 && !tiles_.visible_pending() &&
+           !tiles_.ahead_pending() && qp_ahead_key_ != qp_ahead_key();
+}
+
+void App::qp_ahead_tick()
+{
+    constexpr int kAhead[] = {1, -1, 2, -2};
+    if (!qp_ahead_due() || now_ < last_input_ + kPrebuildMs || animating(false) ||
+        (input_waiting_ && input_waiting_()))
+        return;
+    uint64_t key = qp_ahead_key();
+    if (std::exchange(qp_ahead_run_, key) != key)
+        qp_ahead_at_ = 0;
+    int first = 0, last = 0;
+    qp_span(qp_view_top(), first, last);
+    if (qp_.read_ahead((first - 2) * kPortraitH, (last - first + 5) * kPortraitH))
+        return;
+    while (!backend_.composes_ground() && qp_ahead_at_ < (int)std::size(kAhead)) {
+        int d = kAhead[qp_ahead_at_++], p = d > 0 ? last + d : first + d;
+        if (p < 0 || p >= qp_pages())
+            continue;
+        qp_.page_ask(p * kPortraitH, qp_page_rows(p));
+        if (tiles_.ahead_pending())
+            return;
+    }
+    qp_ahead_key_ = key;
+    log_info("funeos: qp covers ahead ready, pages %d to %d\n", first, last);
 }
 
 void App::qp_span(int top, int& first, int& last) const

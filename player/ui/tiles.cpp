@@ -14,7 +14,7 @@ namespace fd {
 
 namespace {
 
-constexpr size_t kTrackSources = 64;
+constexpr size_t kTrackSources = 96, kRefSweep = 64;
 constexpr int kThumbMin = *std::min_element(std::begin(kThumbSizes), std::end(kThumbSizes));
 static_assert(!board::kMem.ledger || thumb_pixels(kThumbMin) * sizeof(Pix) >= kOwnMapBytes,
               "every thumbnail image is page backed on ledger boards");
@@ -546,8 +546,12 @@ const TileCache::TrackArt* TileCache::track_art(uint32_t track)
     const LibTrack& t = snap_->track(track);
     auto it = tracks_.find(track);
     if (it == tracks_.end()) {
-        if (tracks_.size() >= kTrackSources)
-            tracks_.clear();
+        if (tracks_.size() >= kTrackSources) {
+            tracks_.erase(std::min_element(tracks_.begin(), tracks_.end(), [](const auto& x, const auto& y) {
+                return x.second.used < y.second.used;
+            }));
+            tracks_lost_++;
+        }
         TrackArt a;
         PathRec pr;
         if (snap_->path(track, pr)) {
@@ -571,7 +575,30 @@ const TileCache::TrackArt* TileCache::track_art(uint32_t track)
         }
         it = tracks_.emplace(track, a).first;
     }
+    it->second.used = ++tracks_use_;
     return &it->second;
+}
+
+bool TileCache::read_ahead(uint32_t track, uint32_t album)
+{
+    if (!snap_)
+        return false;
+    bool read = false;
+    if (track != kNone) {
+        if (remote_track(track) || track >= snap_->tracks())
+            return false;
+        const LibTrack& t = snap_->track(track);
+        if (t.art_kind && !tracks_.count(track)) {
+            track_art(track);
+            read = true;
+        }
+        album = t.album;
+    }
+    if (album < snap_->albums() && !sources_.count(album)) {
+        source(album);
+        read = true;
+    }
+    return read;
 }
 
 bool TileCache::resolve(uint32_t track, ArtSource& src, ArtSource& alt)
@@ -633,13 +660,13 @@ bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px,
     out.thumbs = false;
     if (probe_)
         return true;
-    if (svc_refs_.size() >= std::max(kTrackSources * 4, svc_sweep_at_)) {
+    if (svc_refs_.size() >= std::max(kRefSweep * 4, svc_sweep_at_)) {
         std::unordered_set<uint64_t> busy;
         for (const Pending& p : pending_)
             busy.insert(p.src.id);
         for (auto it = svc_refs_.begin(); it != svc_refs_.end();)
             it = busy.count(it->first) ? std::next(it) : svc_refs_.erase(it);
-        svc_sweep_at_ = svc_refs_.size() + kTrackSources * 2;
+        svc_sweep_at_ = svc_refs_.size() + kRefSweep * 2;
     }
     svc_refs_[out.id] = {id, ref};
     return true;

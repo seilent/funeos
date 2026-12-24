@@ -161,6 +161,8 @@ public:
     void reload();
     const Image* get(uint32_t album, int px, CoverTile* cover = nullptr);
     uint64_t art_key(uint32_t album);
+    bool read_ahead(uint32_t track, uint32_t album);
+    uint64_t tracks_lost() const { return tracks_lost_; }
     const Image* peek(uint32_t album, int px);
     uint32_t entry_gen(uint32_t album, int px);
     const Image* get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover = nullptr);
@@ -407,6 +409,7 @@ private:
     };
     struct TrackArt {
         ArtSource src, alt;
+        uint64_t used = 0;
     };
     struct Slot {
         uint64_t want = 0, failed = 0;
@@ -459,6 +462,7 @@ private:
     std::string root_;
     std::unordered_map<uint32_t, ArtSource> sources_;
     std::unordered_map<uint32_t, TrackArt> tracks_;
+    uint64_t tracks_use_ = 0, tracks_lost_ = 0;
     std::vector<CoverNote> covers_;
     std::unordered_multimap<uint64_t, uint32_t> cover_albums_;
     std::string card_dir_;

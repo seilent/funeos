@@ -133,6 +133,7 @@ public:
     void page_arts(int top, int rows, std::vector<QpArt>& out) const;
     bool page_owes(int top, int rows);
     void page_ask(int top, int rows);
+    bool read_ahead(int top, int rows);
     int content_rows() const;
     Rect panel() const;
     int border_reach() const;

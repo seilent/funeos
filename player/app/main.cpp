@@ -17587,6 +17587,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
     };
 #endif
+#ifdef FD_GL
+    auto run_depth = [&] { return gpu_depth2 && app.gpu_frames() ? 2 : app.gpu_depth(); };
+#endif
     auto arm = [&](int64_t now) {
         if (armed)
             return;
@@ -17598,6 +17601,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #ifdef FD_GL
         if constexpr (!Presenter::kScanCopy) {
             if (app.gpu_frames()) {
+                p.gpu_depth(run_depth());
                 if (!p.claim()) {
                     want_frame = true;
                     return;
@@ -19047,7 +19051,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             gpu_lost_seen = g;
             app.gpu_lost();
         }
-        int depth = gpu_depth2 && app.gpu_frames() ? 2 : app.gpu_depth();
+        int depth = run_depth();
         p.gpu_depth(depth);
 #endif
 #if defined(FD_DRM) || defined(FD_GL)

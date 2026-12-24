@@ -3,20 +3,24 @@
 #include <cerrno>
 #include <climits>
 #include <csignal>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <linux/capability.h>
+#include <linux/seccomp.h>
 #include <sched.h>
 #include <string_view>
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
 #include "../board/board.h"
+#include "../core/bpf.h"
 #include "../core/fds.h"
 
 namespace fd {
@@ -53,6 +57,38 @@ bool caps_none()
         if (x.effective || x.permitted || x.inheritable)
             return false;
     return true;
+}
+
+#ifdef __arm__
+constexpr uint32_t kSocketCall = 102, kAnyCall = 113;
+#elif defined(SYS_socketcall) && defined(SYS_syscall)
+constexpr uint32_t kSocketCall = SYS_socketcall, kAnyCall = SYS_syscall;
+#else
+constexpr uint32_t kSocketCall = 0xffffffff, kAnyCall = 0xffffffff;
+#endif
+
+bool unix_sockets_only()
+{
+    sock_filter f[] = {
+        bpf_op(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(seccomp_data, arch)),
+        bpf_op(BPF_JMP | BPF_JEQ | BPF_K, kAuditArch, 1, 0),
+        bpf_op(BPF_RET | BPF_K, SECCOMP_RET_KILL),
+        bpf_op(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(seccomp_data, nr)),
+        bpf_op(BPF_JMP | BPF_JEQ | BPF_K, kSocketCall, 7, 0),
+        bpf_op(BPF_JMP | BPF_JEQ | BPF_K, kAnyCall, 6, 0),
+        bpf_op(BPF_JMP | BPF_JEQ | BPF_K, SYS_ptrace, 5, 0),
+        bpf_op(BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 2, 0),
+        bpf_op(BPF_JMP | BPF_JEQ | BPF_K, SYS_socketpair, 1, 0),
+        bpf_op(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        bpf_op(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(seccomp_data, args)),
+        bpf_op(BPF_JMP | BPF_JEQ | BPF_K, AF_UNIX, 1, 0),
+        bpf_op(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+        bpf_op(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    sock_fprog p;
+    p.len = sizeof f / sizeof f[0];
+    p.filter = f;
+    return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p, 0, 0) == 0;
 }
 
 [[noreturn]] void child_exit(int code, const char* step)
@@ -266,6 +302,8 @@ pid_t svc_spawn(const SvcSpawn& s)
         child_exit(117, "no_new_privs");
     if (chdir("/") != 0)
         child_exit(120, "chdir");
+    if (s.no_net && !unix_sockets_only())
+        child_exit(138, "socket filter");
     if (s.root.empty()) {
         fexecve(exe, argv.data(), envp.data());
         child_exit(127, "fexecve");

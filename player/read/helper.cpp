@@ -5,9 +5,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#include <linux/audit.h>
 #include <linux/capability.h>
-#include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -15,6 +13,8 @@
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <unistd.h>
+
+#include "../core/bpf.h"
 
 namespace fd {
 
@@ -26,18 +26,6 @@ constexpr int kAskFd = 3, kBookFd = 4, kBlobFd = 5;
 constexpr long kSysGetresuid = SYS_getresuid32, kSysGetresgid = SYS_getresgid32;
 #else
 constexpr long kSysGetresuid = SYS_getresuid, kSysGetresgid = SYS_getresgid;
-#endif
-
-#if defined(__x86_64__)
-constexpr uint32_t kArch = AUDIT_ARCH_X86_64;
-#elif defined(__aarch64__)
-constexpr uint32_t kArch = AUDIT_ARCH_AARCH64;
-#elif defined(__arm__)
-constexpr uint32_t kArch = AUDIT_ARCH_ARM;
-#elif defined(__mips__) && defined(__MIPSEL__) && defined(_ABIO32) && _MIPS_SIM == _ABIO32
-constexpr uint32_t kArch = AUDIT_ARCH_MIPSEL;
-#else
-#error "the read helper filter names no audit arch for this target"
 #endif
 
 constexpr long kAllowed[] = {
@@ -73,29 +61,19 @@ constexpr long kAllowed[] = {
 
 constexpr size_t kAllowedN = sizeof kAllowed / sizeof kAllowed[0];
 
-sock_filter op(uint16_t code, uint32_t k, uint8_t jt = 0, uint8_t jf = 0)
-{
-    sock_filter f;
-    f.code = code;
-    f.jt = jt;
-    f.jf = jf;
-    f.k = k;
-    return f;
-}
-
 bool filter_on()
 {
     sock_filter f[5 + 2 * kAllowedN];
     unsigned short k = 0;
-    f[k++] = op(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(seccomp_data, arch));
-    f[k++] = op(BPF_JMP | BPF_JEQ | BPF_K, kArch, 1, 0);
-    f[k++] = op(BPF_RET | BPF_K, SECCOMP_RET_KILL);
-    f[k++] = op(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(seccomp_data, nr));
+    f[k++] = bpf_op(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(seccomp_data, arch));
+    f[k++] = bpf_op(BPF_JMP | BPF_JEQ | BPF_K, kAuditArch, 1, 0);
+    f[k++] = bpf_op(BPF_RET | BPF_K, SECCOMP_RET_KILL);
+    f[k++] = bpf_op(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(seccomp_data, nr));
     for (long n : kAllowed) {
-        f[k++] = op(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)n, 0, 1);
-        f[k++] = op(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+        f[k++] = bpf_op(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)n, 0, 1);
+        f[k++] = bpf_op(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
     }
-    f[k++] = op(BPF_RET | BPF_K, SECCOMP_RET_KILL);
+    f[k++] = bpf_op(BPF_RET | BPF_K, SECCOMP_RET_KILL);
     sock_fprog p;
     p.len = k;
     p.filter = f;

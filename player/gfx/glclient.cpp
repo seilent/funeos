@@ -610,6 +610,7 @@ bool GlClient::start()
     s.uid = cfg_.uid;
     s.gid = cfg_.gid;
     s.drop = cfg_.drop;
+    s.no_net = true;
     s.name = "funeos-gl";
     s.limits = {{RLIMIT_AS, cfg_.as_bytes}, {RLIMIT_NOFILE, cfg_.nofile}, {RLIMIT_CORE, 0}, {RLIMIT_FSIZE, kGlLogCap},
                 {RLIMIT_NPROC, kGlNproc}};

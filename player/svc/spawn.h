@@ -15,7 +15,7 @@ struct SvcSpawn {
     int exe = -1, ctl = -1, data = -1, log = -1, funeos_ctl = -1, payload = -1, err = -1;
     uid_t uid = 0;
     gid_t gid = 0;
-    bool drop = true, pdeath = false, strict = false;
+    bool drop = true, pdeath = false, strict = false, no_net = false;
     std::string name, root, path;
     std::vector<std::string> argv;
     std::vector<SvcLimit> limits;

@@ -51674,6 +51674,7 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now, bool loop)
         return false;
     }
     if (rest_admits(id) && !stack_.empty() && id == top()) {
+        list_run_ = list_wait_ = list_look_due_ = list_look_owe_ = false;
         rest_drew(kScreen);
         rest_switch_ = true;
     }

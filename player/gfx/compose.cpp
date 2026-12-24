@@ -6038,6 +6038,56 @@ template GroundRunCount ground_run<X888, Rows>(const SurfaceT<X888, Rows>&, Rect
 template GroundRunCount ground_run<R565, Rows>(const SurfaceT<R565, Rows>&, Rect, const GroundRunT<R565, Rows>&,
                                                const GroundBandT<R565, Rows>*, int);
 
+namespace {
+
+#if defined(__mips__)
+constexpr size_t kSameStep = 16;
+
+inline bool same_step(const uint8_t* a, const uint8_t* b)
+{
+    struct [[gnu::packed, gnu::may_alias]] Word {
+        uint32_t v;
+    };
+    const Word *x = (const Word*)a, *y = (const Word*)b;
+    return ((x[0].v ^ y[0].v) | (x[1].v ^ y[1].v) | (x[2].v ^ y[2].v) | (x[3].v ^ y[3].v)) == 0;
+}
+#else
+constexpr size_t kSameStep = 64;
+
+inline bool same_step(const uint8_t* a, const uint8_t* b)
+{
+    using Pair = uint64_t __attribute__((vector_size(16)));
+    Pair x[4], y[4];
+    std::memcpy(x, a, sizeof x);
+    std::memcpy(y, b, sizeof y);
+    Pair d = (x[0] ^ y[0]) | (x[1] ^ y[1]) | (x[2] ^ y[2]) | (x[3] ^ y[3]);
+    return (d[0] | d[1]) == 0;
+}
+#endif
+
+}
+
+bool diff_span(const void* pa, const void* pb, size_t n, size_t& lo, size_t& hi)
+{
+    const uint8_t *a = (const uint8_t*)pa, *b = (const uint8_t*)pb;
+    size_t i = 0, e = n;
+    while (n - i >= kSameStep && same_step(a + i, b + i))
+        i += kSameStep;
+    if (n - i < kSameStep && n >= kSameStep && same_step(a + n - kSameStep, b + n - kSameStep))
+        return false;
+    while (i < n && a[i] == b[i])
+        i++;
+    if (i == n)
+        return false;
+    while (e - i >= kSameStep && same_step(a + e - kSameStep, b + e - kSameStep))
+        e -= kSameStep;
+    while (a[e - 1] == b[e - 1])
+        e--;
+    lo = i;
+    hi = e;
+    return true;
+}
+
 void np_diff(const Surface& a, const uint8_t* am, const Surface& b, const uint8_t* bm, int boff, Rect rows,
              std::vector<Rect>& out)
 {

@@ -444,6 +444,8 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect ban
 template <class F = LiveF, class L = LiveL>
 PaneExtent pane_extent(const SurfaceT<F, L>& layer, int y, typename F::T ground);
 
+bool diff_span(const void* pa, const void* pb, size_t n, size_t& lo, size_t& hi);
+
 template <class Row> void diff_rows(Row row, int w, int half, Rect rows, std::vector<Rect>& out)
 {
     for (int g = rows.y0; g < rows.y1; g += 16) {
@@ -452,17 +454,15 @@ template <class Row> void diff_rows(Row row, int w, int half, Rect rows, std::ve
             const Pix *pa = nullptr, *pb = nullptr;
             const uint8_t *ma = nullptr, *mb = nullptr;
             row(y, pa, pb, ma, mb);
-            if (std::memcmp(pa, pb, (size_t)w * sizeof *pa) == 0 && (!ma || std::memcmp(ma, mb, (size_t)w) == 0))
-                continue;
             for (int k = 0; k < 2; k++) {
-                int lo = -1, hi = -1;
-                for (int x = k ? half : 0; x < (k ? w : half); x++)
-                    if (pa[x] != pb[x] || (ma && ma[x] != mb[x])) {
-                        lo = lo < 0 ? x : lo;
-                        hi = x + 1;
-                    }
-                if (lo >= 0)
-                    span[k] = span[k].empty() ? Rect{lo, y, hi, y + 1} : span[k].unite(Rect{lo, y, hi, y + 1});
+                int x0 = k ? half : 0, n = k ? w - half : half;
+                size_t lo = 0, hi = 0;
+                Rect d;
+                if (diff_span(pa + x0, pb + x0, (size_t)n * sizeof *pa, lo, hi))
+                    d = Rect{x0 + (int)(lo / sizeof *pa), y, x0 + (int)((hi - 1) / sizeof *pa) + 1, y + 1};
+                if (ma && diff_span(ma + x0, mb + x0, (size_t)n, lo, hi))
+                    d = d.unite(Rect{x0 + (int)lo, y, x0 + (int)hi, y + 1});
+                span[k] = span[k].unite(d);
             }
         }
         for (const Rect& r : span)

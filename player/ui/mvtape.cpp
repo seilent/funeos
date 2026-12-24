@@ -11,8 +11,8 @@ namespace fd {
 
 namespace {
 
-constexpr uint32_t kTapeInk = 0xfafefd, kTapeBox = 0x1c2122, kTapeLit = 0x2a3330, kTapeCard = 0x0e0f11,
-                   kTapeRed = 0xe86c5a, kTapeTitleInk = 0xf4fdfd, kTapeTitleBox = 0x1a2423;
+constexpr uint32_t kTapeInk = 0xffffff, kTapeBox = 0x202020, kTapeLit = 0x313131, kTapeCard = 0x0f0f0f,
+                   kTapeRed = 0xe86c5a, kTapeTitleInk = 0xffffff, kTapeTitleBox = 0x222222;
 constexpr uint8_t kTapeCol = 0, kTapeMid = 1, kTapeStep = 2, kTapeLeft = 3, kTapeRight = 4, kTapeIndent = 5,
                   kTapeBig = 6, kTapeZig = 7, kTapeSide = 8, kTapeWide = 9, kTapeLow = 10, kTapeTitle = 11,
                   kTapeArtist = 12, kTapeAlbum = 13, kTapeVerseCol = 14, kTapeIntroMid = 15;

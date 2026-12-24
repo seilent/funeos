@@ -31756,7 +31756,8 @@ void App::backdrop_tick(int64_t now)
         bd_blocks_gen_ = g;
         svc_asked_.clear();
     }
-    bool keys = bd_src_->take_keys(bd_keys_);
+    bool away = area_only(), keys = bd_src_->take_keys(bd_keys_) || away != bd_away_;
+    bd_away_ = away;
     bd_near_stale_ = bd_near_stale_ || keys;
     bd_dirty_ = keys || bd_dirty_ || prefs().artist_photo != bd_on_;
     bd_on_ = prefs().artist_photo;
@@ -31943,6 +31944,8 @@ bool App::bd_stage_owed() const
 
 void App::bd_key_of(const std::vector<std::string>& artists, uint64_t& want, uint32_t& crc) const
 {
+    if (bd_away_)
+        return;
     for (const std::string& a : artists) {
         uint64_t k = artist_key(a);
         auto it = std::lower_bound(bd_keys_.begin(), bd_keys_.end(), std::make_pair(k, 0u));

@@ -70,6 +70,20 @@ constexpr uint32_t kArtBatchFiles = 64;
 constexpr size_t kThumbHead = 40;
 constexpr size_t kSrcBuf = 16 * 1024;
 
+bool area_file(const std::string& path) { return *board::kUserArea && in_dir(board::kUserArea, path); }
+
+template <class T> bool area_job(const T& j) { return area_file(j.src.path); }
+
+template <class T> bool area_read(const T& r) { return area_file(r.path); }
+
+template <class T> bool area_track(const T& a)
+{
+    PathRec pr;
+    return *board::kUserArea && a.snap && a.snap->path(a.track, pr) && area_rel(pr.path);
+}
+
+bool area_ask(const DecodeAsk& a) { return !a.bytes.empty() || area_file(a.src.path) || area_track(a); }
+
 uint64_t block_key(uint64_t artist, uint32_t crc, uint32_t size)
 {
     char b[16];
@@ -2020,7 +2034,9 @@ bool ArtService::cancel(uint64_t id, int px)
 
 bool ArtService::visible_queued_locked() const
 {
-    return !jobs_.empty() || first_on_ || !thumb_writes_.empty() || !reads_.empty() || bd_pending_ || cover_pending_ ||
+    bool reads = *board::kUserArea && held_ ? std::any_of(reads_.begin(), reads_.end(), area_read<Read>)
+                                            : !reads_.empty();
+    return !jobs_.empty() || first_on_ || !thumb_writes_.empty() || reads || bd_pending_ || cover_pending_ ||
            ground_pending_ || lay_pending_ || fold_pending_ || decode_any() || !lrcs_.empty() ||
            !gets_.empty() || !upds_.empty() || !pushes_.empty() || !boots_.empty();
 }
@@ -5096,6 +5112,27 @@ bool ArtService::ix_walking() const
     return false;
 }
 
+void ArtService::stores_start(int i)
+{
+    st_[i].due = false;
+    st_[i].lrc.start(lrc_store_dir(set_dir(i)), ".lrc");
+    st_[i].cover.start(cover_store_dir(set_dir(i)), ".jpg", true);
+}
+
+void ArtService::area_index()
+{
+    Stores& ss = st_[1];
+    bool cover = ss.due || ss.cover.walking();
+    if (ss.due)
+        stores_start(1);
+    else if (cover)
+        ss.cover.step(kStoreWalkStep);
+    else
+        ss.lrc.step(kStoreWalkStep);
+    if (cover && ss.cover.ready())
+        post_covers();
+}
+
 void ArtService::ix_step()
 {
     take_plays();
@@ -5150,9 +5187,7 @@ void ArtService::ix_step()
         for (int i = 0; i < sets(); i++) {
             Stores& ss = st_[i];
             if (ss.due) {
-                ss.due = false;
-                ss.lrc.start(lrc_store_dir(set_dir(i)), ".lrc");
-                ss.cover.start(cover_store_dir(set_dir(i)), ".jpg", true);
+                stores_start(i);
             }
             files += ss.lrc.files() + ss.cover.files();
         }
@@ -7206,13 +7241,24 @@ bool ArtService::take_decode(DecodeDone& out)
     return true;
 }
 
-int ArtService::decode_pick(bool urgent) const
+DecodeAsk ArtService::decode_take(int k)
+{
+    DecodeSlot& d = decodes_[k];
+    DecodeAsk a = std::exchange(d.ask, DecodeAsk{});
+    d.pending = false;
+    d.fly = a.id;
+    decode_stop_[k] = false;
+    decode_rushed_[k] = false;
+    return a;
+}
+
+int ArtService::decode_pick(bool urgent, bool area) const
 {
     static constexpr DecodeFor kOrder[2][kDecodeKinds] = {{DecodeFor::Saver, DecodeFor::Cover, DecodeFor::Mv},
                                                           {DecodeFor::Mv, DecodeFor::Saver, DecodeFor::Cover}};
     for (DecodeFor k : kOrder[urgent ? 1 : 0]) {
         const DecodeSlot& d = decodes_[(size_t)k];
-        if (d.pending && (!urgent || d.ask.urgent))
+        if (d.pending && (!urgent || d.ask.urgent) && (!area || area_ask(d.ask)))
             return (int)k;
     }
     return -1;
@@ -7388,6 +7434,8 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
         sink.poll = mv_lift;
         sink.ctx = &lift;
         for (const ArtSource& s : track_sources(a.snap.get(), a.track, nullptr, true)) {
+            if (apart_ && !area_file(s.path))
+                continue;
             int fd = ::open(s.path.c_str(), O_RDONLY | O_CLOEXEC);
             if (fd < 0 && errno == ENOENT)
                 continue;
@@ -8236,9 +8284,9 @@ bool ArtService::stopped(const Job& j)
 
 void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
 {
-    bool timed = log_info_on() && !fill && !ahead, clocked = log_info_on();
+    bool timed = log_info_on() && !fill && !ahead, clocked = log_info_on(), thumbs = j.src.thumbs && !apart_;
     auto probe = [&](const ArtSource& s) {
-        bool page = timed && j.src.thumbs && s.kind != ArtKind::None && paged(thumb_path(root_, j.px, s.id));
+        bool page = timed && thumbs && s.kind != ArtKind::None && paged(thumb_path(root_, j.px, s.id));
         return page ? ArtPath::Page : ArtPath::Card;
     };
     ArtPath own = probe(j.src), other = probe(j.alt);
@@ -8279,7 +8327,6 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         stop();
         return;
     }
-    bool thumbs = j.src.thumbs;
     if (thumbs && try_hit(j.src, j, timed ? t0 : 0, !fill, ahead, own)) {
         posted();
         slow_hit(j.src);
@@ -8407,7 +8454,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         return;
     }
     if (st != ArtStatus::Ok) {
-        bool cut = st == ArtStatus::Io || st == ArtStatus::Memory || holding_.load() ||
+        bool cut = st == ArtStatus::Io || st == ArtStatus::Memory || (holding_.load() && !apart_) ||
                    access(src.path.c_str(), F_OK) != 0;
         fprintf(stderr, "funeos: art %s: %s%s\n", src.path.c_str(), why.c_str(),
                 st == ArtStatus::Io       ? ", read error"
@@ -8709,6 +8756,148 @@ void ArtService::batch_flush()
     persist_->call(root_, std::move(job), std::move(dropped), false);
 }
 
+void ArtService::read_job(Read& rd)
+{
+    FileRead fr;
+    fr.path = std::move(rd.path);
+    if (rd.lrc && rd.view) {
+        LyricsFound l = lyrics_for(*rd.view, &fr.sink);
+        fr.lines = std::move(l.lines);
+        fr.plain = std::move(l.plain);
+        fr.source = l.source;
+        fr.status = fr.lines.empty() && fr.plain.empty() ? 0 : 1;
+    } else if (rd.lrc && rd.snap) {
+        LyricsFound l = lyrics_for(*rd.snap, rd.track, fr.path);
+        fr.lines = std::move(l.lines);
+        fr.plain = std::move(l.plain);
+        fr.source = l.source;
+        fr.isrc = std::move(l.isrc);
+        fr.from = l.from;
+        fr.want = l.want;
+        fr.span = l.span;
+        if (rd.track < rd.snap->tracks())
+            fr.track = rd.snap->track(rd.track).id;
+        fr.status = fr.lines.empty() ? 0 : 1;
+    } else if (rd.lrc) {
+        fr.status = read_file(fr.path, fr.bytes, kLrcCap) ? 1 : 0;
+        fr.lines = lrc_parse(fr.bytes.data(), fr.bytes.size(), &fr.plain);
+        fr.source = fr.lines.empty() && fr.plain.empty() ? LrcSource::None : LrcSource::Beside;
+        fr.bytes.clear();
+    } else {
+        fr.status = read_or_tmp(fr.path, fr.bytes, kListReadMax);
+        if (fr.status > 0)
+            fr.left = (uint8_t)leftovers(fr.path);
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    read_done_.push_back(std::move(fr));
+}
+
+ArtService::AreaTask ArtService::area_pick() const
+{
+    if (!*board::kUserArea)
+        return AreaTask::None;
+    if (std::any_of(reads_.begin(), reads_.end(), area_read<Read>))
+        return AreaTask::Read;
+    bool dec = !decode_hold_.load();
+    if (dec && decode_pick(true, true) >= 0)
+        return AreaTask::Decode;
+    if (dec && first_on_ && area_job(first_))
+        return AreaTask::First;
+    if (dec && std::any_of(jobs_.begin(), jobs_.end(), area_job<Job>))
+        return AreaTask::Job;
+    if (dec && cover_pending_)
+        return AreaTask::Cover;
+    if (dec && ground_pending_ && ground_ask_.src)
+        return AreaTask::Ground;
+    if (dec && fold_pending_ && (fold_ask_.src || !fold_ask_.tile.mem.empty()))
+        return AreaTask::Fold;
+    if (dec && decode_pick(false, true) >= 0)
+        return AreaTask::Decode;
+    if (st_[1].due || st_[1].cover.walking() || st_[1].lrc.walking())
+        return AreaTask::Index;
+    if (dec && !ahead_off_ && std::any_of(ahead_.begin(), ahead_.end(), area_job<Job>))
+        return AreaTask::Ahead;
+    return AreaTask::None;
+}
+
+bool ArtService::area_step(std::unique_lock<std::mutex>& l)
+{
+    AreaTask t = area_pick();
+    if (t == AreaTask::None)
+        return false;
+    Read rd;
+    Job j;
+    DecodeAsk da;
+    CoverAsk ca;
+    GroundAsk ga;
+    FoldAsk fa;
+    fly_stop_ = false;
+    if (t == AreaTask::Read) {
+        auto it = std::find_if(reads_.begin(), reads_.end(), area_read<Read>);
+        rd = std::move(*it);
+        reads_.erase(it);
+    } else if (t == AreaTask::Decode) {
+        int k = decode_pick(true, true);
+        da = decode_take(k >= 0 ? k : decode_pick(false, true));
+    } else if (t == AreaTask::First) {
+        j = std::move(first_);
+        first_on_ = false;
+    } else if (t == AreaTask::Job) {
+        auto it = std::find_if(jobs_.rbegin(), jobs_.rend(), area_job<Job>);
+        j = std::move(*it);
+        jobs_.erase(std::next(it).base());
+        fly_id_ = j.src.id;
+        fly_px_ = j.px;
+        fly_list_ = j.list;
+    } else if (t == AreaTask::Cover) {
+        ca = std::exchange(cover_ask_, CoverAsk{});
+        cover_pending_ = false;
+    } else if (t == AreaTask::Ground) {
+        ga = std::exchange(ground_ask_, GroundAsk{});
+        ground_pending_ = false;
+    } else if (t == AreaTask::Fold) {
+        fa = std::exchange(fold_ask_, FoldAsk{});
+        fold_pending_ = false;
+    } else if (t == AreaTask::Ahead) {
+        auto it = std::find_if(ahead_.begin(), ahead_.end(), area_job<Job>);
+        j = std::move(*it);
+        ahead_.erase(it);
+        run_id_ = j.src.id;
+        run_px_ = j.px;
+        run_promoted_ = run_first_ = run_posted_ = false;
+        ahead_stop_ = false;
+        ahead_run_ = true;
+    }
+    busy_ = true;
+    l.unlock();
+    apart_ = true;
+    if (t == AreaTask::Read)
+        read_job(rd);
+    else if (t == AreaTask::Decode)
+        decode_job(da);
+    else if (t == AreaTask::Cover)
+        cover_job(ca);
+    else if (t == AreaTask::Ground)
+        ground_job(ga);
+    else if (t == AreaTask::Fold)
+        fold_job(fa);
+    else if (t == AreaTask::Index)
+        area_index();
+    else
+        work(j, false, t == AreaTask::First, t == AreaTask::Ahead);
+    apart_ = false;
+    settled_wake(t == AreaTask::First || t == AreaTask::Job || t == AreaTask::Ahead || t == AreaTask::Index);
+    l.lock();
+    if (t == AreaTask::Ahead) {
+        ahead_run_ = false;
+        run_promoted_ = run_first_ = run_posted_ = false;
+    }
+    busy_ = false;
+    fly_px_ = -1;
+    fly_list_ = false;
+    return true;
+}
+
 void ArtService::run()
 {
     tid_ = self_tid();
@@ -8742,7 +8931,21 @@ void ArtService::run()
             }
             if (stage_step(l))
                 continue;
-            cv_.wait(l, [this] { return quit_ || !held_ || ack_.load() != gen_.load() || boot_file() || stage_due(); });
+            if (area_pick() != AreaTask::None) {
+                if (enter_hold_)
+                    enter_wait(l);
+                else
+                    area_step(l);
+                continue;
+            }
+            waiting_ = *board::kUserArea;
+            if (waiting_ && idle_ask_.exchange(false))
+                wake();
+            cv_.wait(l, [this] {
+                return quit_ || !held_ || ack_.load() != gen_.load() || boot_file() || stage_due() ||
+                       area_pick() != AreaTask::None;
+            });
+            waiting_ = false;
         }
         busy_ = true;
     }
@@ -8816,6 +9019,7 @@ void ArtService::run()
             };
             auto ready = [this, &decodes, &pushes] {
                 return quit_ || (held_ && ack_.load() != gen_.load()) || (held_ && stage_due()) ||
+                       (held_ && area_pick() != AreaTask::None) ||
                        (boot_file() && !decode_hold_.load()) ||
                        ((decodes() || !thumb_writes_.empty() || !reads_.empty() || pushes() || bd_keep_ ||
                          reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
@@ -8876,13 +9080,9 @@ void ArtService::run()
                     batch_ = ArtChanges{};
                     batch_at_ = 0;
                     batch_left_ = std::make_shared<ArtFlushLeft>();
+                    post_covers();
                 }
                 l.lock();
-                if (!release) {
-                    cover_news_.clear();
-                    cover_reset_ = true;
-                    wake();
-                }
                 if (cut)
                     rerun_ = true;
                 walk_rush_ = false;
@@ -8947,13 +9147,7 @@ void ArtService::run()
             bool rush = pushes() && blocked() && aged(pushes_.front().at);
             int urgent = dec && !held_ ? decode_pick(true) : -1, normal = dec && !held_ ? decode_pick(false) : -1;
             auto take_decode_ask = [&](int k) {
-                DecodeSlot& d = decodes_[k];
-                da = std::move(d.ask);
-                d.ask = DecodeAsk{};
-                d.pending = false;
-                d.fly = da.id;
-                decode_stop_[k] = false;
-                decode_rushed_[k] = false;
+                da = decode_take(k);
                 task = 19;
             };
             bool bd_up = dec && bd_pending_ && !tiles && !(bd_yield_ && (!jobs_.empty() || !reads_.empty()));
@@ -8971,7 +9165,8 @@ void ArtService::run()
                 boots_.pop_front();
                 task = 11;
             } else if (held_) {
-                stage_step(l);
+                if (!stage_step(l))
+                    area_step(l);
                 continue;
             } else if (reindex_) {
                 reindex_ = false;
@@ -9133,6 +9328,8 @@ void ArtService::run()
             pass_due_ = false;
             pass_why_.clear();
             if (clear) {
+                if (st_[1].cover.ready())
+                    post_covers();
                 bool had = !store_.entries().empty();
                 store_.clear();
                 bool loaded = store_.load_index();
@@ -9348,40 +9545,7 @@ void ArtService::run()
         }
         if (rd.lrc && rd.snap)
             tag_idle(rd.snap.get(), rd.track);
-        FileRead fr;
-        fr.path = std::move(rd.path);
-        if (rd.lrc && rd.view) {
-            LyricsFound l = lyrics_for(*rd.view, &fr.sink);
-            fr.lines = std::move(l.lines);
-            fr.plain = std::move(l.plain);
-            fr.source = l.source;
-            fr.status = fr.lines.empty() && fr.plain.empty() ? 0 : 1;
-        } else if (rd.lrc && rd.snap) {
-            LyricsFound l = lyrics_for(*rd.snap, rd.track, fr.path);
-            fr.lines = std::move(l.lines);
-            fr.plain = std::move(l.plain);
-            fr.source = l.source;
-            fr.isrc = std::move(l.isrc);
-            fr.from = l.from;
-            fr.want = l.want;
-            fr.span = l.span;
-            if (rd.track < rd.snap->tracks())
-                fr.track = rd.snap->track(rd.track).id;
-            fr.status = fr.lines.empty() ? 0 : 1;
-        } else if (rd.lrc) {
-            fr.status = read_file(fr.path, fr.bytes, kLrcCap) ? 1 : 0;
-            fr.lines = lrc_parse(fr.bytes.data(), fr.bytes.size(), &fr.plain);
-            fr.source = fr.lines.empty() && fr.plain.empty() ? LrcSource::None : LrcSource::Beside;
-            fr.bytes.clear();
-        } else {
-            fr.status = read_or_tmp(fr.path, fr.bytes, kListReadMax);
-            if (fr.status > 0)
-                fr.left = (uint8_t)leftovers(fr.path);
-        }
-        {
-            std::lock_guard<std::mutex> l(mu_);
-            read_done_.push_back(std::move(fr));
-        }
+        read_job(rd);
         settled_wake();
     }
     if (hits_.n || misses_.n || fails_.n)

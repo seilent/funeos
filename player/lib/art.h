@@ -834,7 +834,14 @@ private:
     };
     static void mv_lift(void* p);
     void mv_rows(DecodeAsk& a, DecodeDone& d);
-    int decode_pick(bool urgent) const;
+    int decode_pick(bool urgent, bool area = false) const;
+    DecodeAsk decode_take(int k);
+    enum class AreaTask { None, Read, Decode, First, Job, Cover, Ground, Fold, Index, Ahead };
+    AreaTask area_pick() const;
+    bool area_step(std::unique_lock<std::mutex>& l);
+    void area_index();
+    void stores_start(int i);
+    void read_job(Read& rd);
     bool decode_any() const
     {
         return std::any_of(std::begin(decodes_), std::end(decodes_), [](const DecodeSlot& d) { return d.pending; });
@@ -1198,7 +1205,7 @@ private:
     std::atomic<const std::atomic<bool>*> ui_fifo_{nullptr};
     ArtOptions opts_;
     std::atomic<bool> quit_{false};
-    bool sync_ = false, held_ = false, busy_ = false, enter_hold_ = false;
+    bool sync_ = false, held_ = false, busy_ = false, enter_hold_ = false, apart_ = false;
     int efd_ = -1;
     std::atomic<uint32_t> decoded_{0}, bd_decoded_{0};
     std::atomic<long> peak_anon_{0};

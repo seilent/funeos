@@ -1826,6 +1826,13 @@ int64_t GlBackend::post_end(int64_t t0) const
     return std::min(vbl, show_tick_ + kFrameNs) - kGpuPostSlackNs;
 }
 
+int64_t GlBackend::window_bytes(int64_t budget) const
+{
+    if (warm_end_ < 0)
+        return budget;
+    return std::min(budget, kGpuUpRate * std::max<int64_t>(warm_end_ - prof::mono_ns(), 0) / 1000000);
+}
+
 bool GlBackend::warm_late(int64_t& budget, int64_t paint, int64_t copy) const
 {
     if (warm_end_ < 0)

@@ -6326,6 +6326,7 @@ private:
     int64_t up_arrive_ns_ = 0;
     void up_probe(LayerBuf& b, int64_t render_ns, bool arrive);
     void np_slice_after();
+    void np_pane_up(GpuLayer& n, int64_t& budget);
     Twins twins_;
     GpuLayer gpu_panel_;
     Rect panel_id_r_;

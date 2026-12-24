@@ -38627,8 +38627,8 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     if (a.move_.kind() == MoveKind::T7) {
         int64_t slack = slack_of();
         uint64_t sent = a.backend_.stats().upload;
-        if (n.band && n.painted && n.rows < std::min(n.t.h, n.avail))
-            a.backend_.upload(gl::Np, n, budget);
+        if (!kOpenAfterPost || !std::exchange(a.mv_.sent_late, false) || !a.window_open())
+            a.np_pane_up(n, budget);
         a.np_band_put(n, budget, slack);
         if (kOpenAfterPost && !a.backend_.cpu_run())
             return;
@@ -38715,6 +38715,14 @@ void App::MoveHooks::fill(int64_t& budget)
         a.np_slice_after();
         if (a.np_pend_ || !a.np_.by_ops())
             return;
+        GpuLayer& pane = a.gpu_mv_[gl::Np - gl::MvB0];
+        for (bool more = a.mv_.np_bound; more;) {
+            int64_t part = std::min(a.backend_.window_bytes(budget), kMoveTickBytes / 6), left = part;
+            a.np_pane_up(pane, left);
+            budget -= part - left;
+            more = left < part;
+        }
+        a.mv_.sent_late = true;
         uint64_t sent = a.backend_.stats().upload;
         a.np_fill(budget, was);
         if (a.backend_.stats().upload > sent)
@@ -38729,6 +38737,12 @@ void App::MoveHooks::fill(int64_t& budget)
     a.arrive_send(budget, true);
     a.mv_.sent_late = budget < was || a.window_open();
     a.mv_.sent_skip = false;
+}
+
+void App::np_pane_up(GpuLayer& n, int64_t& budget)
+{
+    if (n.band && n.painted && n.rows < std::min(n.t.h, n.avail))
+        backend_.upload(gl::Np, n, budget);
 }
 
 void App::np_slice_after()
@@ -39756,8 +39770,7 @@ Rect App::np_pose_show(int64_t now, Presenter& p)
         {
             GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
             int64_t budget = a.backend_.tick_budget();
-            if (n.band && n.painted && n.rows < std::min(n.t.h, n.avail))
-                a.backend_.upload(gl::Np, n, budget);
+            a.np_pane_up(n, budget);
             a.np_owed_put(n);
             a.np_band_put(n, budget, budget);
             return 1;

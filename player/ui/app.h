@@ -6009,7 +6009,7 @@ private:
         uint32_t shown = 0, kept = 0;
         Rect live;
         int key = 0;
-        bool ok = false, due = false;
+        bool ok = false, due = false, drawn = false;
     } pull_snap_;
     uint64_t warmed_key_ = 0, np_t8_key_ = 0;
     uint32_t np_leave_serial_ = 0;

@@ -47795,7 +47795,7 @@ void App::pull_snap_take(const char* owed)
     ListGeom lg;
     Rect live = over_ == Over::Jump && jump_list_ && list_geom(top(), lg) ? lg.r : Rect{};
     auto in_live = [&](Rect d) { return !live.empty() && same_rect(d.intersect(live), d); };
-    if (owed == kTermPageMoving && !live.empty())
+    if ((owed == kTermPageMoving || owed == kTermPress) && !live.empty())
         owed = nullptr;
     if (np) {
         if (!np_snap_current(false)) {
@@ -47827,7 +47827,7 @@ void App::pull_snap_take(const char* owed)
             why += " sampled";
     }
     Rect pd;
-    bool form_only = page_form_only_ ||
+    bool form_only = page_form_only_ || (!live.empty() && s.drawn) ||
                      (!live.empty() && page_log_.span(s.ver, page_ver_, pd) && (pd.empty() || in_live(pd)));
     if (phase_ == Phase::Page && !form_only)
         why += " content";
@@ -47869,13 +47869,16 @@ void App::pull_snap_take(const char* owed)
 const char* App::pull_snap_open(const char* owed, bool always)
 {
     PullSnap& s = pull_snap_;
+    s.drawn = false;
     if (phase_ == Phase::Np && !owed && !np_snap_current(false))
         np_snap_now(false);
-    if ((owed != kTermPress && (owed || !always)) || phase_ != Phase::Page || !s.ok || !s.fr || !s.next || !s.fsrc)
+    bool tried = owed == kTermPress || (always && (!owed || owed == kTermPageMoving));
+    if (!tried || phase_ != Phase::Page || !s.ok || !s.fr || !s.next || !s.fsrc)
         return owed;
     if (!s.cmp)
         s.cmp = std::make_unique<Frame>();
     PageId id = top();
+    s.drawn = rest_shown_ == rest_ver_ && !rest_change(id, now_);
     rest_frame_ops(*s.cmp, id, now_, rest_shown_);
     ground_first(*s.next, *s.cmp);
     s.kept = 0;
@@ -53524,7 +53527,8 @@ void App::page_rest(int64_t now)
             move(u);
         else if (BtPage* b = rest_bt(id))
             move(b);
-        rest_art(id);
+        if (!(over_ == Over::Jump && over_moving_ && jump_held_))
+            rest_art(id);
     } else if (rest_arrive_) {
         rest_art(rest_id_);
     }
@@ -55413,7 +55417,8 @@ bool App::jump_list(int64_t now)
     PageId id = top();
     ListView* l = rest_list(id);
     ListGeom g;
-    if (!l || (!l->focus_moving(now) && !jump_held_) || !hub_at(id).rows_only(now) || !list_geom(id, g) ||
+    bool still = l && !l->focus_moving(now) && !jump_held_;
+    if (!l || (still && !backend_.gpu_on()) || !hub_at(id).rows_only(now) || !list_geom(id, g) ||
         list_busy(id, now, true))
         return false;
     return backend_.paint_whole(rest_src_, kPageList, list_ver_) && !list_look_due_ && list_steps(id, now, g, true) &&
@@ -55773,7 +55778,9 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
         if (band.empty())
             continue;
         Row& row = v->slot(r);
-        bool lf = r == look.row, nf = r == live.row, fade = fading && !focus_binary(row) && (nf || r == v->prev_row());
+        bool flat = focus_binary(row) ||
+                    (hub && backend_.gpu_on() && (row.kind == Row::Grid || row.kind == Row::Label));
+        bool lf = r == look.row, nf = r == live.row, fade = fading && !flat && (nf || r == v->prev_row());
         if (lf == nf && !(nf && look.col != live.col) && step_covers(r))
             continue;
         bool search = hub && hub->search_row(r);

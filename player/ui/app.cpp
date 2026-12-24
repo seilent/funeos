@@ -42051,8 +42051,9 @@ void App::move_tables()
         if (!o.b)
             continue;
         bool arrive = live && o.b == &move_buf(m.arrive), leave = live && o.b == &move_buf(m.leave);
-        bool read = (arrive && m.rows && (m.arrive_on ? m.bands > 0 : bands(m.to))) ||
-                    (leave && m.leave_bands > 0 && !m.leave_opaque) ||
+        bool read = (arrive && (m.rows ? (m.arrive_on ? m.bands > 0 : bands(m.to))
+                                       : m.morph && move_.has(Part::Content, Prop::S))) ||
+                    (leave && (m.leave_bands > 0 || !m.leave_parts.empty()) && !m.leave_opaque) ||
                     (!live && press_.on && o.b == &content_ && bands(press_.to)) ||
                     (!live && press_from_ == PressFrom::Edge && o.b == &layer_[0] && bands(prep_page_));
         if (!read)
@@ -44086,6 +44087,11 @@ void App::move_start(MoveKind k, int64_t now)
         (!retargeting_ || retarget_still_))
         part_leave(m);
     e.leave_parts = !m.leave_parts.empty();
+    if (const Chrome* ch = e.leave_parts ? page_chrome(from) : nullptr) {
+        Scope scope(page_fit(from), "move");
+        e.leave_px = fx_of64(ch->pivot_x64(ch->active()));
+        e.leave_py = to_px(tok::page_pivotBaseline - fx_mul(tok::capHeight, tok::type_pivotActive_size) / 2);
+    }
     e.leave_rows = m.leave_bands > 0;
     m.leave_anchor = m.leave_bands > 0 ? PageMove::pop_anchor(k, list_top(m.from, m.leave_y[0]), kPortraitH) : 0;
     kstep("morph");
@@ -44924,6 +44930,29 @@ void App::move_ops(Frame& f, int64_t at)
                 place(o, s, tx, ty);
             }
     };
+    auto tile = [&] {
+        uint32_t gen = 0;
+        if (m.tile_on && m.tile_rest && !album_art(gen, true)) {
+            mv_.tile_rest = false;
+            move_tile_art(mv_);
+        }
+        if (m.tile_on && v.at(Part::Tile, Prop::A, at) > 0)
+            if (Op* o = f.add(OpKind::Quad, kMoveTile)) {
+                fx side = v.at(Part::Tile, Prop::S, at), cx = v.at(Part::Tile, Prop::X, at),
+                   cy = v.at(Part::Tile, Prop::Y, at);
+                int w = m.tile_rest ? alb_art_px_ : m.tile.w, h = m.tile_rest ? alb_art_px_ : m.tile.h;
+                o->layer = m.tile_rest ? kPivArt : kMvTile;
+                o->version = gen;
+                o->src = Rect{0, 0, w, h};
+                o->a = alpha256(v.at(Part::Tile, Prop::A, at));
+                o->xf.scale = fx_div(side, fx_int(std::max(1, w)));
+                o->xf.x = cx - side / 2;
+                o->xf.y = cy - side / 2;
+            }
+    };
+    bool under = !m.leave_parts.empty();
+    if (under)
+        tile();
     bool line = !m.from_home && m.leave_bands == 0 && !m.leave_line.empty() &&
                 (!m.leave_parts.empty() || fx_mul(m.leave_s, v.at(Part::Leave, Prop::S, at)) == kOne);
     if (!m.from_home && la > 0 && m.leave_bands > 0) {
@@ -44963,6 +44992,8 @@ void App::move_ops(Frame& f, int64_t at)
                 py = m.oy;
             }
             fx ls = v.at(Part::Leave, Prop::S, at);
+            if (!m.leave_parts.empty() && ls != kOne)
+                o->sample = Sample::Linear;
             place(o, fx_mul(m.leave_s, ls), fx_mul(m.leave_s, px - fx_mul(px, ls)) + m.leave_ox,
                   fx_mul(m.leave_s, py - fx_mul(py, ls) + v.at(Part::Leave, Prop::Y, at)) + m.leave_oy);
             if (m.turn) {
@@ -44984,8 +45015,15 @@ void App::move_ops(Frame& f, int64_t at)
             o->layer = pane_id(false);
             o->src = m.leave_line;
             o->a = alpha256(lpa);
-            place(o, kOne, fx_int(fx_round(v.at(Part::LeavePivots, Prop::X, at))) + m.leave_ox,
-                  fx_int(fx_round(v.at(Part::LeavePivots, Prop::Y, at))) + m.leave_oy);
+            fx s = v.at(Part::LeavePivots, Prop::S, at), x = v.at(Part::LeavePivots, Prop::X, at),
+               y = v.at(Part::LeavePivots, Prop::Y, at);
+            if (s == kOne) {
+                place(o, kOne, fx_int(fx_round(x)) + m.leave_ox, fx_int(fx_round(y)) + m.leave_oy);
+            } else {
+                o->sample = Sample::Linear;
+                zoom(o, s, v.at(Part::LeavePivots, Prop::PX, at), v.at(Part::LeavePivots, Prop::PY, at), y);
+                o->xf.x += x;
+            }
         }
     int leave_at = !m.from_home && !m.turn && !m.leave_held ? f.n : -1;
     Xform hx;
@@ -45023,27 +45061,7 @@ void App::move_ops(Frame& f, int64_t at)
     bool pivrow = m.pivrow_on && v.has(Part::Pivots, Prop::S);
     fx pva = pivrow ? v.at(Part::Pivots, Prop::A, at) : 0;
     mv_.bands_drawn = !m.to_home && m.arrive_on && ca > 0 && m.rows && m.bands > 0;
-    auto tile = [&] {
-        uint32_t gen = 0;
-        if (m.tile_on && m.tile_rest && !album_art(gen, true)) {
-            mv_.tile_rest = false;
-            move_tile_art(mv_);
-        }
-        if (m.tile_on && v.at(Part::Tile, Prop::A, at) > 0)
-            if (Op* o = f.add(OpKind::Quad, kMoveTile)) {
-                fx side = v.at(Part::Tile, Prop::S, at), cx = v.at(Part::Tile, Prop::X, at),
-                   cy = v.at(Part::Tile, Prop::Y, at);
-                int w = m.tile_rest ? alb_art_px_ : m.tile.w, h = m.tile_rest ? alb_art_px_ : m.tile.h;
-                o->layer = m.tile_rest ? kPivArt : kMvTile;
-                o->version = gen;
-                o->src = Rect{0, 0, w, h};
-                o->a = alpha256(v.at(Part::Tile, Prop::A, at));
-                o->xf.scale = fx_div(side, fx_int(std::max(1, w)));
-                o->xf.x = cx - side / 2;
-                o->xf.y = cy - side / 2;
-            }
-    };
-    if (m.thumb)
+    if (m.thumb && !under)
         tile();
     if (m.bands_drawn) {
         int a = alpha256(ca);
@@ -45066,8 +45084,13 @@ void App::move_ops(Frame& f, int64_t at)
             }
     } else if (!m.to_home && m.arrive_on && ca > 0) {
         if (Op* o = f.add(OpKind::Quad, kMoveArrive)) {
-            fx px = m.page_image ? v.at(Part::Content, Prop::PX, at) : m.ox;
-            fx py = m.page_image ? v.at(Part::Content, Prop::PY, at) : m.oy;
+            fx px = v.at(Part::Content, Prop::PX, at), py = v.at(Part::Content, Prop::PY, at);
+            if (px == 0 && py == 0) {
+                px = m.ox;
+                py = m.oy;
+            } else if (cs != kOne && !m.page_image) {
+                o->sample = Sample::Linear;
+            }
             bool cut = pva > 0 && !m.arrive_line.empty() && !m.page_image && !m.rows && cs == kOne &&
                        v.at(Part::Content, Prop::Y, at) == 0;
             o->layer = pane_id(true);
@@ -45095,7 +45118,7 @@ void App::move_ops(Frame& f, int64_t at)
                 }
         }
     }
-    if (!m.thumb)
+    if (!m.thumb && !under)
         tile();
     if (pva > 0)
         if (Op* o = f.add(OpKind::Quad, kMovePivRow)) {
@@ -45370,6 +45393,9 @@ void App::move_chrome_ops(Frame& f, bool leave, int& row_a)
         return;
     int act = ch->active(), shift = ch->strip_shift(at);
     int travel = ch->moving(at) ? move_reach(*ch, act, ch->from_slot()) : strip_reach(*ch, act, 0);
+    fx ls_s = leave ? move_.at(Part::LeavePivots, Prop::S, at) : kOne;
+    fx lx = move_.at(Part::LeavePivots, Prop::X, at), ly = move_.at(Part::LeavePivots, Prop::Y, at);
+    fx lpx = move_.at(Part::LeavePivots, Prop::PX, at), lpy = move_.at(Part::LeavePivots, Prop::PY, at);
     StripLabel ls[Chrome::kMaxLabels];
     int n = ch->strip_labels(act, travel, ls, Chrome::kMaxLabels);
     for (int j = 0; j < n; j++) {
@@ -45383,8 +45409,17 @@ void App::move_chrome_ops(Frame& f, bool leave, int& row_a)
         if (s.screen.x1 + dx <= 0 || s.screen.x0 + dx >= kPortraitW)
             continue;
         int k = strip_slot(l.id, *ch, act, travel, s.row);
+        int n0 = f.n;
         quad((uint16_t)(op + 1 + j), kPivStrips[k], piv_strip_[k].ver, s.strip, s.screen.x0 - s.strip.x0 + dx,
              s.screen.y0 - s.strip.y0 + p.dy, alpha256(fx_mul(ch->label_alpha(s.i, at), p.alpha)));
+        if (ls_s == kOne || f.n == n0 || (mv_.morph && s.i == mv_.morph_leave))
+            continue;
+        Op& o = f.ops[n0];
+        o.xf.x = lpx + lx + fx_mul(fx_int(s.screen.x0 - s.strip.x0 + shift) - lpx, ls_s);
+        o.xf.y = lpy + ly + fx_mul(fx_int(s.screen.y0 - s.strip.y0) - lpy, ls_s);
+        o.xf.scale = ls_s;
+        o.sample = Sample::Linear;
+        o.part = true;
     }
 }
 
@@ -45700,6 +45735,10 @@ void App::tile_retarget(PageMove& n)
         n.set(Part::Tile, Prop::A, kOne);
         return;
     }
+    if (!m.leave_parts.empty()) {
+        n.parts_tile(m.tile_s, m.tile_x, m.tile_y);
+        return;
+    }
     int leave = ms(n.kind() == MoveKind::T4h || n.kind() == MoveKind::T4n ? tok::motion_t4hContent : tok::motion_leave);
     n.set(Part::Tile, Prop::S, m.tile_s);
     n.set(Part::Tile, Prop::X, m.tile_x);
@@ -45933,8 +45972,9 @@ void App::move_touch_down(const Event& e)
     } else if (content) {
         mv_.touch_part = 1;
         mv_.touch_s = std::max(move_.at(Part::Content, Prop::S, at), (fx)1);
-        mv_.touch_ox = m.ox;
-        mv_.touch_oy = m.oy;
+        fx ox = move_.at(Part::Content, Prop::PX, at), oy = move_.at(Part::Content, Prop::PY, at);
+        mv_.touch_ox = ox ? ox : m.ox;
+        mv_.touch_oy = oy ? oy : m.oy;
         mv_.touch_dx = mv_.touch_dy = 0;
     } else if (pivots) {
         mv_.touch_part = 2;

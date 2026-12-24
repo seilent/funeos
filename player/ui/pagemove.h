@@ -162,6 +162,7 @@ struct MoveEnds {
     bool col_hold = false, tile_back = false, col_back = false, thumb = false;
     fx px_u = kOne, home_u = kOne, sw = 0, sh = 0;
     fx zoom_x = 0, zoom_y = 0, zoom_base = 0, lhead_base = 0, tap_x = 0, tap_y = 0;
+    fx leave_px = 0, leave_py = 0;
     bool lhead = false;
 };
 
@@ -210,6 +211,7 @@ public:
     void append(const Leg& l);
     void keys(Part p, Prop q, const Key* k, int n, Curve c = Curve::Linear, int delay = 0);
     void pivot(Part p, fx x, fx y, int at);
+    void parts_tile(fx s, fx x, fx y);
     void clear(Part p);
     void land(Part p);
     static void pivrow_span(const MoveEnds& e, int w, int& left, int& right);

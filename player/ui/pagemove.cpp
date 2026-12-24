@@ -134,23 +134,43 @@ constexpr int kT4RowHeader = 283, kT4RowIn = 300, kT4RowInLen = 167;
 constexpr Key kT4PivLeave[] = {{0, F(1.0)},   {17, F(0.97)},  {33, F(0.87)},  {50, F(0.68)},  {67, F(0.60)},
                                {83, F(0.48)},  {100, F(0.35)}, {117, F(0.23)}, {133, F(0.15)}, {150, F(0.09)},
                                {167, F(0.06)}, {183, F(0.05)}, {200, 0}};
-constexpr Key kT4PivWordA[] = {{0, F(1.0)},   {17, F(0.97)},  {33, F(0.87)},  {50, F(0.68)},
-                               {67, F(0.60)},  {83, F(0.48)},  {100, F(0.35)}, {117, F(0.23)},
-                               {133, F(0.15)}, {150, F(0.09)}, {167, F(0.06)}, {183, 0}};
+constexpr Key kT4PartsA[] = {{0, F(1.0)},    {17, F(0.95)},  {33, F(0.767)}, {50, F(0.617)}, {67, F(0.51)},
+                             {83, F(0.386)}, {100, F(0.283)}, {117, F(0.21)}, {133, F(0.15)}, {150, F(0.09)},
+                             {167, F(0.05)}, {183, F(0.03)},  {200, F(0.02)}, {233, 0}};
+constexpr Key kT4PartsS[] = {{0, F(1.0)},     {17, F(0.98)},   {33, F(0.965)},  {50, F(0.955)},
+                             {67, F(0.93)},   {83, F(0.915)},  {100, F(0.90)},  {117, F(0.89)},
+                             {133, F(0.882)}, {150, F(0.877)}, {167, F(0.867)}, {183, F(0.86)}};
+constexpr Key kT4PartsPivX[] = {{33, 0},          {50, F(6.5)},   {67, F(13.0)}, {83, F(18.2)},
+                                {100, F(22.1)}, {117, F(24.7)}, {133, F(27.2)}};
+constexpr Key kT4PartsPivY[] = {{33, 0}, {50, F(4.2)}, {67, F(14.1)}, {83, F(18.9)}, {100, F(21.4)}};
+constexpr Key kT4PartsPivS[] = {{33, F(1.0)},    {50, F(0.963)},  {67, F(0.888)}, {83, F(0.832)},
+                                {100, F(0.785)}, {117, F(0.767)}, {133, F(0.75)}};
+constexpr Key kT4PartsPivA[] = {{33, F(1.0)},   {50, F(0.77)},  {67, F(0.34)},  {83, F(0.23)},  {100, F(0.16)},
+                                {117, F(0.08)}, {133, F(0.05)}, {150, F(0.03)}, {167, F(0.02)}, {183, 0}};
+static_assert(kT4PartsPivX[nkeys(kT4PartsPivX) - 1].v <= tok::motion_pivotInX, "pivot X within the strip travel floor");
+constexpr fx kT4GridX = F(0.497), kT4GridY = F(0.53);
+constexpr Key kT4PivWordA[] = {{0, F(1.0)},   {17, F(0.82)},  {33, F(0.46)},  {50, F(0.41)},
+                               {67, F(0.32)},  {83, F(0.29)},  {100, F(0.25)}, {117, F(0.20)},
+                               {133, F(0.16)}, {150, F(0.11)}, {167, F(0.01)}, {183, 0}};
 constexpr int kT4PivWordOut = 183;
 constexpr Key kT4PivPivotsA[] = {{17, F(1.0)},  {33, F(0.63)}, {50, F(0.55)}, {67, F(0.43)},
                                  {83, F(0.26)}, {100, F(0.15)}, {117, 0}};
 constexpr fx kT4PivPivotsDx = F(19.9), kT4PivPivotsDy = F(26.5);
 static_assert(kT4PivPivotsDx <= tok::motion_pivotInX, "pivot part X within the strip travel floor");
 constexpr int kT4PivPivotsMove = 50;
-constexpr Key kT4PivZoomA[] = {{183, F(0.25)}, {200, F(0.34)}, {217, F(0.43)}, {233, F(0.53)},
-                               {250, F(0.65)}, {267, F(0.76)}, {283, F(0.92)}, {300, F(1.0)}};
-constexpr fx kT4PivZoomX = F(0.4);
-constexpr int kT4PivZoomIn = 183, kT4PivHeader = 300;
+constexpr Key kT4PivZoom[] = {{183, F(1.285)}, {199, F(1.22)},  {216, F(1.165)}, {233, F(1.125)}, {249, F(1.08)},
+                              {266, F(1.043)}, {283, F(1.018)}, {299, F(1.004)}, {316, F(1.003)}, {333, F(1.0)}};
+constexpr Key kT4PivZoomA[] = {{183, F(0.19)}, {199, F(0.28)}, {216, F(0.36)}, {233, F(0.45)}, {249, F(0.56)},
+                               {266, F(0.69)}, {283, F(0.86)}, {299, F(0.96)}, {333, F(0.98)}, {349, F(1.0)}};
+constexpr int kT4PivHeader = 349, kT4PivCutIn = 299, kT4PivRowsIn = 332;
+constexpr Key kPivCut[] = {{0, 0}, {17, F(0.63)}, {33, F(0.97)}, {50, F(1.0)}};
 constexpr Key kT4PivPivots[] = {{300, 0}, {317, F(0.02)}, {333, F(0.79)}, {350, F(1.0)}};
-constexpr Key kT4PivRows[] = {{333, F(0.16)}, {350, F(0.30)}, {367, F(0.41)}, {383, F(0.54)},
-                              {400, F(0.67)}, {417, F(0.77)}, {433, F(0.83)}, {450, F(0.88)},
-                              {467, F(0.92)}, {483, F(0.95)}, {500, F(0.99)}, {516, F(1.0)}};
+constexpr Key kT4PivRowsA[] = {{0, 0},           {17, F(0.06)},  {33, F(0.19)},  {50, F(0.30)},  {67, F(0.40)},
+                               {83, F(0.52)},   {100, F(0.64)}, {117, F(0.73)}, {133, F(0.79)}, {150, F(0.86)},
+                               {167, F(0.90)}, {183, F(0.95)}, {200, F(0.985)}, {217, F(1.0)}};
+constexpr Key kT4PivRowsS[] = {{17, F(1.035)},  {50, F(1.033)},  {67, F(1.028)},  {83, F(1.025)},
+                               {100, F(1.020)}, {117, F(1.018)}, {133, F(1.015)}, {150, F(1.010)},
+                               {167, F(1.008)}, {200, F(1.005)}, {233, F(1.003)}, {250, F(1.0)}};
 
 constexpr int kT3aIn = 83, kT3aLand = 450;
 constexpr fx kT3aRide = F(0.85);
@@ -1397,17 +1417,53 @@ void PageMove::row_pop(const MoveEnds& e, const MoveForms& f)
     set(Part::Content, Prop::S, kOne);
 }
 
+void PageMove::parts_tile(fx s, fx x, fx y)
+{
+    fx px = value(Part::Leave, Prop::PX, 0), py = value(Part::Leave, Prop::PY, 0);
+    std::vector<Key> side, cx, cy;
+    for (const Key& k : kT4PartsS) {
+        side.push_back({k.t, fx_mul(s, k.v)});
+        cx.push_back({k.t, px + fx_mul(x - px, k.v)});
+        cy.push_back({k.t, py + fx_mul(y - py, k.v)});
+    }
+    keys(Part::Tile, Prop::S, side.data(), (int)side.size());
+    keys(Part::Tile, Prop::X, cx.data(), (int)cx.size());
+    keys(Part::Tile, Prop::Y, cy.data(), (int)cy.size());
+    keys(Part::Tile, Prop::A, kT4PartsA, nkeys(kT4PartsA));
+}
+
 void PageMove::pivot_pop(const MoveEnds& e, const MoveForms& f)
 {
-    if (f.leave_fade)
-        keys(Part::Leave, Prop::A, kT4PivLeave, nkeys(kT4PivLeave));
-    else
+    if (!f.leave_fade)
         step(Part::Leave, Prop::A, kOne, 0, 0);
-    if (f.chrome_slide) {
-        ramp(Part::LeavePivots, Prop::X, 0, fx_mul(kT4PivPivotsDx, e.px_u), 0, kT4PivPivotsMove, Curve::EaseOut);
-        ramp(Part::LeavePivots, Prop::Y, 0, fx_mul(kT4PivPivotsDy, e.px_u), 0, kT4PivPivotsMove, Curve::EaseOut);
+    else if (e.leave_parts)
+        keys(Part::Leave, Prop::A, kT4PartsA, nkeys(kT4PartsA));
+    else
+        keys(Part::Leave, Prop::A, kT4PivLeave, nkeys(kT4PivLeave));
+    if (e.leave_parts) {
+        keys(Part::Leave, Prop::S, kT4PartsS, nkeys(kT4PartsS));
+        set(Part::Leave, Prop::PX, fx_mul(kT4GridX, e.sw));
+        set(Part::Leave, Prop::PY, fx_mul(kT4GridY, e.sh));
+        if (f.chrome_slide) {
+            std::vector<Key> x, y;
+            for (const Key& k : kT4PartsPivX)
+                x.push_back({k.t, fx_mul(k.v, e.px_u)});
+            for (const Key& k : kT4PartsPivY)
+                y.push_back({k.t, fx_mul(k.v, e.px_u)});
+            keys(Part::LeavePivots, Prop::X, x.data(), (int)x.size());
+            keys(Part::LeavePivots, Prop::Y, y.data(), (int)y.size());
+        }
+        keys(Part::LeavePivots, Prop::S, kT4PartsPivS, nkeys(kT4PartsPivS));
+        set(Part::LeavePivots, Prop::PX, e.leave_px);
+        set(Part::LeavePivots, Prop::PY, e.leave_py);
+        keys(Part::LeavePivots, Prop::A, kT4PartsPivA, nkeys(kT4PartsPivA));
+    } else {
+        if (f.chrome_slide) {
+            ramp(Part::LeavePivots, Prop::X, 0, fx_mul(kT4PivPivotsDx, e.px_u), 0, kT4PivPivotsMove, Curve::EaseOut);
+            ramp(Part::LeavePivots, Prop::Y, 0, fx_mul(kT4PivPivotsDy, e.px_u), 0, kT4PivPivotsMove, Curve::EaseOut);
+        }
+        keys(Part::LeavePivots, Prop::A, kT4PivPivotsA, nkeys(kT4PivPivotsA));
     }
-    keys(Part::LeavePivots, Prop::A, kT4PivPivotsA, nkeys(kT4PivPivotsA));
     step(Part::LeaveHeader, Prop::A, kOne, 0, 0);
     if (e.grounds) {
         ramp(Part::LeaveGround, Prop::A, kOne, 0, 0, ms(tok::motion_ground), Curve::Linear);
@@ -1416,20 +1472,16 @@ void PageMove::pivot_pop(const MoveEnds& e, const MoveForms& f)
         set(Part::LeaveGround, Prop::A, kOne);
     }
     word_end_ = word_legs(WordLeg::Pop, e);
-    if (e.zoom && f.header_zoom) {
-        zoom_legs(nullptr, 0, kT4PivZoomA, nkeys(kT4PivZoomA), fx_mul(kT4PivZoomX, e.sw), e.zoom_base, kT4PivHeader);
-        ramp(Part::Zoom, Prop::S, tok::motion_headerZoom, kOne, kT4PivZoomIn, kT4PivHeader - kT4PivZoomIn,
-             Curve::EaseOut);
-    } else {
+    if (e.zoom && f.header_zoom)
+        zoom_legs(kT4PivZoom, nkeys(kT4PivZoom), kT4PivZoomA, nkeys(kT4PivZoomA), e.zoom_x, e.zoom_y, kT4PivHeader);
+    else
         step(Part::Header, Prop::A, 0, kOne, kT4PivHeader);
-    }
     if (e.pivots)
-        keys(Part::Pivots, Prop::A, kT4PivPivots, nkeys(kT4PivPivots));
-    step(Part::Content, Prop::A, 0, kT4PivRows[0].v, kT4PivRows[0].t);
-    for (int i = 0; i + 1 < nkeys(kT4PivRows); i++)
-        append(Leg{Part::Content, Prop::A, kT4PivRows[i].v, kT4PivRows[i + 1].v, kT4PivRows[i].t,
-                   kT4PivRows[i + 1].t - kT4PivRows[i].t, Curve::Linear});
-    set(Part::Content, Prop::S, kOne);
+        keys(Part::Pivots, Prop::A, kPivCut, nkeys(kPivCut), Curve::Linear, kT4PivCutIn);
+    keys(Part::Content, Prop::A, kT4PivRowsA, nkeys(kT4PivRowsA), Curve::Linear, kT4PivRowsIn);
+    keys(Part::Content, Prop::S, kT4PivRowsS, nkeys(kT4PivRowsS), Curve::Linear, kT4PivRowsIn);
+    set(Part::Content, Prop::PX, fx_mul(kT4GridX, e.sw));
+    set(Part::Content, Prop::PY, fx_mul(kT4GridY, e.sh));
 }
 
 void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms& f)

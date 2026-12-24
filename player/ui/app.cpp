@@ -38634,6 +38634,10 @@ void App::move_words_warm(const Frame& f)
     if (int set = word_set(0); set >= 0)
         for (int level = 0; level < 2; level++)
             add(word_fits(set, 0, level));
+    bool zoomed = std::any_of(f.ops, f.ops + f.n, [](const Op& o) { return o.id == kMoveZoom; });
+    if (int set = zoomed ? -1 : word_set(1), k = -1, level = -1;
+        set >= 0 && word_next(1, words_[(size_t)set], k, level))
+        add(word_fits(set, k, level));
     word_warm(WarmBy::MoveWords, fd::Warm::Move, move_words_, ids + drawn, n - drawn);
     if (!log_info_on())
         return;

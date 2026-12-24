@@ -181,13 +181,16 @@ public:
     void owe(Frame& f) const;
     void direct(Rect r, bool = false)
     {
+        draws_++;
         pend_ = pend_.unite(r);
+        stray_ = stray_.unite(r);
         owed_ = {};
         due_ = false;
     }
     void full_redraw()
     {
-        pend_ = kScreen;
+        draws_++;
+        pend_ = stray_ = kScreen;
         due_ = false;
     }
     Shown show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
@@ -215,6 +218,20 @@ public:
     }
     void hold_windows(bool on);
     void shows_own(bool on) { shows_own_ = on; }
+    uint32_t draws() const { return draws_; }
+    Frame& spare()
+    {
+        if (!loose_)
+            return next();
+        pend_ = kScreen;
+        return fr_[fi_];
+    }
+    void differs(const Frame& f, const FrameSources& src, DamageList& out);
+    static constexpr bool keeps()
+    {
+        return std::is_same_v<Presenter, RotPresenter> || std::is_same_v<Presenter, PresenterT<R565, Rows>>;
+    }
+    bool seed(const Frame& f, const FrameSources& src, uint16_t layer, uint32_t version, const Presenter& p);
 
 private:
     struct WarmSet {
@@ -233,7 +250,9 @@ private:
     Rect pend_, owed_;
     FrameScratch sc_;
     int64_t band_ns_ = 0;
-    bool ok_ = true, due_ = false, src_said_ = false, shows_own_ = false;
+    uint32_t draws_ = 0;
+    Rect stray_;
+    bool ok_ = true, due_ = false, src_said_ = false, shows_own_ = false, loose_ = false;
 };
 
 #ifdef FD_GL

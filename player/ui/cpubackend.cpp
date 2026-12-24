@@ -40,6 +40,16 @@ template <class P> void rows_give(P& p, FrameScratch& sc)
     sc.rows_done = {};
 }
 
+template <class P> Surface last_shown([[maybe_unused]] const P& p)
+{
+    if constexpr (std::is_same_v<P, RotPresenter>)
+        return p.screen();
+    else if constexpr (std::is_same_v<P, PresenterT<R565, Rows>>)
+        return p.last();
+    else
+        return {};
+}
+
 template <class P> uint32_t takes_of(const P& p)
 {
     if constexpr (board::kGroundInked)
@@ -78,6 +88,17 @@ Rect CpuBackend::diff(Frame& f, const FrameSources& src, Rect extra)
     l.add(extra);
     f.parts = l;
     return d.intersect(kScreen);
+}
+
+void CpuBackend::differs(const Frame& f, const FrameSources& src, DamageList& out)
+{
+    frame_damage(loose_ ? next() : base(), f, src, sc_, &out);
+    out.add(loose_ ? stray_ : pend_);
+}
+
+bool CpuBackend::seed(const Frame& f, const FrameSources& src, uint16_t layer, uint32_t version, const Presenter& p)
+{
+    return window_seed(sc_, f, src, layer, version, last_shown(p));
 }
 
 Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, bool sole)
@@ -149,6 +170,7 @@ void CpuBackend::take_screen(Presenter& p, Rect r, const Surface& to, int x0, in
 
 void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
 {
+    draws_++;
     if (commit)
         for (FrameScratch::Window& w : sc_.windows)
             w.shown = w.used == sc_.win_frame;
@@ -163,6 +185,8 @@ void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
             if (!b.empty())
                 owed_ = owed_.empty() ? b : owed_.unite(b);
         }
+    loose_ = !commit && &f == &next();
+    stray_ = commit || whole(drawn) ? held : stray_.unite(held);
     if (!commit) {
         pend_ = pend_.unite(drawn).unite(held);
         sc_.owed.reset();

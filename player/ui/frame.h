@@ -612,5 +612,7 @@ Painted window_paint(FrameScratch& sc, FrameScratch::Window& w, const FrameSourc
                      uint32_t epoch, int rows);
 bool window_retry(FrameScratch::Window& w);
 bool window_owes(const FrameScratch::Window& w);
+bool window_seed(FrameScratch& sc, const Frame& f, const FrameSources& src, uint16_t layer, uint32_t version,
+                 const Surface& from);
 
 }

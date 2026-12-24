@@ -3433,12 +3433,15 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, const RestL
         heart_drawn_ = svc_heart();
         ring_states(on, names, text);
     }
+    focus_drawn_ = -1;
     for (int i = 0; i < 3; i++) {
         const RingLook* look = rest ? &rest->ring[i] : nullptr;
         if (look ? !look->shown : !ring_shown(i))
             continue;
         Ink ink(c, InkRole::Row, i ? kPartRings : kPartShuffle);
         bool focused = look ? look->focus : !hide_focus && knob_shown(now) && !title_focus_ && ring_ == i;
+        if (focused)
+            focus_drawn_ = i;
         bool lit = look ? look->lit : variant_ && !web_src_ && i == 0 ? focused : on[i];
         if (look) {
             text[i] = look->text;

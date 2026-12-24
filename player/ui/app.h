@@ -4508,6 +4508,11 @@ private:
     bool row_fade_held() const;
     void row_fade_free();
     int snap_holes(Rect r, int view, uint32_t pv, Rect* h, int n) const;
+    static constexpr const char* page_term() { return nullptr; }
+    static constexpr void page_keep(const char*, bool, bool, int64_t) {}
+    static constexpr void page_keep_drop() {}
+    static constexpr void page_keep_form(Rect*, int&) {}
+    static constexpr void page_keep_seed(const Frame&, const FrameSources&, const Presenter&) {}
     bool np_rest_lag() const;
     bool home_check_live() const;
     bool np_ops_owed() const;
@@ -4656,6 +4661,18 @@ private:
         h[0] = r;
         return 1;
     }
+    const char* page_term() const;
+    bool rest_refocused(PageId id);
+    const char* page_keep_ops(Frame& f, const FrameSources*& src, int64_t now);
+    void page_keep(const char* owed, bool hide_focus, bool covered, int64_t now);
+    void page_keep_drop();
+    void page_keep_form(Rect* parts, int& n);
+    void page_keep_seed(const Frame& f, const FrameSources& src, const Presenter& p);
+    struct PageKeep {
+        DamageList parts;
+        uint32_t draws = 0, ver = 0;
+        bool form = false, seed = false;
+    } page_keep_;
     static Rect pull_panel_moved() { return {}; }
     static constexpr bool pane_diffs() { return false; }
     static constexpr bool panel_extent(uint16_t, PaintedExt&) { return false; }
@@ -6873,8 +6890,8 @@ private:
         int top = 0, view = 0, lead = 0, up = 0, back = 0;
     };
     Thumb rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list = nullptr, bool still = true,
-                   bool steps = true);
-    Thumb rest_frame_ops(Frame& f, PageId id, int64_t now, uint32_t qv);
+                   bool steps = true, bool press = true);
+    Thumb rest_frame_ops(Frame& f, PageId id, int64_t now, uint32_t qv, bool press = true);
     bool rest_frame(int64_t now, Presenter& p, Rect& d);
     bool list_geom(PageId id, ListGeom& g);
     void list_ink(const ListGeom& g);

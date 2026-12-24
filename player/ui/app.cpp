@@ -11765,6 +11765,8 @@ void App::page_form(bool hide_focus, bool covered, bool chrome, bool count, Rect
             r = parts[0] = kScreen;
             n = 1;
         }
+        if (!count)
+            page_keep_form(parts, n);
     }
     page_hide_ = hide_focus;
     page_covered_ = covered;
@@ -11968,6 +11970,7 @@ void App::begin_overlay(Over k, int64_t now)
     if (saver_.shown())
         leave_saver(now);
     const char* owed = k == Over::Jump ? animating_term(false) : nullptr;
+    const char* term = page_term();
     land_np_fade();
     np_apart(k != Over::Keyboard);
     uint32_t was = 0;
@@ -11986,6 +11989,8 @@ void App::begin_overlay(Over k, int64_t now)
     if (k == Over::Jump)
         owed = pull_snap_open(owed, true);
     ensure_sprites(now);
+    bool hides = k == Over::Dialog || k == Over::Guard, covers = hides || k == Over::Sheet || k == Over::Keyboard;
+    page_keep(term, hides, covers, now);
     over_ = k;
     guard_down_at_ = -1;
     fx bottom = surface_bottom();
@@ -12027,12 +12032,14 @@ void App::begin_overlay(Over k, int64_t now)
     fbands_.band = 0;
     if (fading > 0)
         row_fade_begin(fading, now);
-    if (EqPane* q = eq_pane())
+    if (EqPane* q = eq_pane()) {
+        if (q->changing())
+            page_keep_drop();
         q->land_rows();
-    if (!lift_open_)
-        list_home(now);
-    page_state(now, k == Over::Dialog || k == Over::Guard,
-               k == Over::Sheet || k == Over::Dialog || k == Over::Guard || k == Over::Keyboard);
+    }
+    if (!lift_open_ && list_home(now))
+        page_keep_drop();
+    page_state(now, hides, covers);
     if (over_card(k))
         under_take(miss, was, now);
     jump_held_ = jump_list_ = jump_list(now);
@@ -27126,6 +27133,7 @@ void App::adjust_check(int64_t now)
 
 void App::open_adjust(Adj k, int64_t now)
 {
+    const char* term = page_term();
     land_np_fade();
     uint32_t was = 0;
     const char* miss = under_make(was, now);
@@ -27134,6 +27142,7 @@ void App::open_adjust(Adj k, int64_t now)
     list_home(now);
     reset_presses();
     ensure_sprites(now);
+    page_keep(term, false, false, now);
     toast_drawn_ = false;
     adj_ = k;
     adj_side_ = 0;
@@ -34088,6 +34097,7 @@ void App::open_volume(int64_t now)
     std::string artist, title;
     track_text(artist, title);
     if (over_ == Over::None) {
+        const char* term = page_term();
         land_np_fade();
         uint32_t was = 0;
         const char* miss = under_make(was, now);
@@ -34098,9 +34108,10 @@ void App::open_volume(int64_t now)
         list_home(now);
         ensure_sprites(now);
         vol_.drop_touch();
+        status_volume_ = -1;
+        page_keep(term, false, false, now);
         toast_drawn_ = false;
         over_ = Over::Volume;
-        status_volume_ = -1;
         over_closing_ = false;
         over_start_ = now;
         fbands_.band = 0;
@@ -34283,6 +34294,7 @@ void App::open_pulldown(int64_t now)
     now_ = now;
     over_stand(now);
     const char* owed = animating_term(false);
+    const char* term = page_term();
     land_np_fade();
     strip_.drop();
     cancel_touch();
@@ -34290,6 +34302,7 @@ void App::open_pulldown(int64_t now)
     reset_presses();
     row_fade_end();
     owed = pull_snap_open(owed, false);
+    page_keep(term, false, false, now);
     toast_drawn_ = false;
     over_ = Over::PullDown;
     over_closing_ = over_moving_ = false;
@@ -37061,6 +37074,7 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     gpu_show_src_ = &ops;
 #endif
     lend_planes();
+    page_keep_seed(f, ops, p);
     fd::Shown s = backend_.show(f, AppSrc(*this, ops), p, now, h, o);
     tick_nones_ += s == fd::Shown::None;
     tick_shown_ += s != fd::Shown::None;
@@ -49584,7 +49598,142 @@ int hole_bands(const Rect* h, int n, Rect* out)
 
 }
 
-#ifdef FD_GL
+#ifndef FD_GL
+const char* App::page_term() const
+{
+    const char* t = Backend::keeps() ? animating_term(false) : nullptr;
+    return phase_ == Phase::Page && (t == kTermPress || t == kTermPageMoving) ? nullptr : t;
+}
+
+bool App::rest_refocused(PageId id)
+{
+    auto off = [&](const auto& v) { return v.focus_row() != rest_look_.row || v.focus_col() != rest_look_.col; };
+    if (ListView* v = rest_list(id))
+        return off(*v);
+    if (id == PageId::Settings)
+        return off(settings_);
+    if (UsbDacPage* u = rest_usb(id))
+        return off(*u);
+    BtPage* b = rest_bt(id);
+    return b && off(*b);
+}
+
+const char* App::page_keep_ops(Frame& f, const FrameSources*& src, int64_t now)
+{
+    if (phase_ == Phase::Home) {
+        ensure_sprites(now);
+        src = &home_src_;
+        if (qp_front_) {
+            front_build(f, now, palette(ui_scheme()).bg, false, false, true);
+            return nullptr;
+        }
+        std::vector<Rec> recs;
+        home_recs(now, recs);
+        if (full_ || home_retry_ || drawn_.size() != recs.size())
+            return "home";
+        home_ops(f, now, recs, alpha256(peek_alpha(now)), ring_alpha(now));
+        return nullptr;
+    }
+    if (phase_ == Phase::Np) {
+        if (!np_behind() || !np_.by_ops() || var_at_ >= 0 || keep_view_at_ >= 0 || page_full_)
+            return "np";
+        np_.tick_now();
+        np_.step(now);
+        if (np_.animating(now) || np_.focus_stale(now))
+            return "np";
+        src = &np_rest_src_;
+        f.reset(palette(dark_scheme()).bg, "np", (int)Phase::Np, (int)Over::None, 0u);
+        np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
+        return nullptr;
+    }
+    PageId id = top();
+    if (!page_gate())
+        return "page";
+    rest_art(id);
+    if (page_full_ || target_stale_ || list_wait_ || rest_shown_ != rest_ver_ || rest_moving(id, now) ||
+        rest_change(id, now))
+        return "rest";
+    if (rest_refocused(id))
+        return "focus";
+    DrawMark m;
+    page_mark(id, m, false);
+    if (m.dirty)
+        return "dirty";
+    src = &rest_src_;
+    rest_frame_ops(f, id, now, rest_shown_, false);
+    return nullptr;
+}
+
+void App::page_keep(const char* owed, bool hide_focus, bool covered, int64_t now)
+{
+    page_keep_ = {};
+    if constexpr (!Backend::keeps())
+        return;
+    const FrameSources* src = nullptr;
+    const char* why = owed;
+    if (!why && (over_ != Over::None || !page_settled() || toast_.visible(now) || toast_drawn_ || nav_on() || off_ ||
+                 po_ || storage_ || lock_shown_ || saver_.shown() || saver_.visible(now) || wake_.t0 >= 0 ||
+                 kbd_.active() || boot_logo_shown() || move_.live() || lift_))
+        why = "state";
+    bool page = phase_ == Phase::Page, front = phase_ == Phase::Home && qp_front_;
+    if (!why && hide_focus && (phase_ == Phase::Np || front || (page && top() == PageId::Bt)))
+        why = "focus";
+    Frame* f = why ? nullptr : &backend_.spare();
+    if (!why)
+        why = page_keep_ops(*f, src, now);
+    if (!why) {
+        DamageList& l = page_keep_.parts;
+        backend_.differs(*f, AppSrc(*this, *src), l);
+        if (page && (hide_focus || covered)) {
+            PageId id = top();
+            Rect clip = rows_clip(id), lit[DamageLog::kParts];
+            if (hide_focus)
+                l.add(page_focus_band(id, page_focus(id), clip));
+            if (DetailPage* d = rest_ring(id) >= 0 ? rest_detail(id) : nullptr)
+                l.add(d->ring_area());
+            for (int i = 0, k = page_accents(id, lit, clip); i < k; i++)
+                l.add(lit[i]);
+        }
+        if (l.whole || (front && l.n) ||
+            std::any_of(l.r, l.r + l.n, [](const Rect& r) { return same_rect(r, kScreen); }))
+            why = "frame";
+    }
+    if (why) {
+        log_info("funeos: page kept no: %s, %d parts%s\n", why, page_keep_.parts.n, page_keep_.parts.whole ? " whole" : "");
+        return;
+    }
+    page_keep_.draws = backend_.draws();
+    page_keep_.form = true;
+}
+
+void App::page_keep_drop()
+{
+    if (std::exchange(page_keep_.form, false))
+        log_info("funeos: page kept no: list\n");
+}
+
+void App::page_keep_form(Rect* parts, int& n)
+{
+    if (!std::exchange(page_keep_.form, false))
+        return;
+    n = 0;
+    for (int i = 0; i < page_keep_.parts.n; i++)
+        n = damage_put(parts, n, page_keep_.parts.r[i]);
+    page_log_.add(page_ver_, page_ver_ + 1, kScreen);
+    page_ver_++;
+    page_keep_.ver = page_ver_;
+    page_keep_.seed = true;
+}
+
+void App::page_keep_seed(const Frame& f, const FrameSources& src, const Presenter& p)
+{
+    if (!std::exchange(page_keep_.seed, false))
+        return;
+    bool ok = over_ != Over::None && page_keep_.draws == backend_.draws() &&
+              backend_.seed(f, AppSrc(*this, src), kOvPage, page_keep_.ver, p);
+    log_info("funeos: page kept %s: ver %u, %d parts\n", ok ? "yes" : "lost", page_keep_.ver, page_keep_.parts.n);
+}
+#else
 namespace {
 
 void ground_first(Frame& to, const Frame& f)
@@ -57821,15 +57970,16 @@ Thumb App::rest_thumb(PageId id, int64_t now)
     return t;
 }
 
-Thumb App::rest_frame_ops(Frame& f, PageId id, int64_t now, uint32_t qv)
+Thumb App::rest_frame_ops(Frame& f, PageId id, int64_t now, uint32_t qv, bool press)
 {
     ListGeom g;
     bool list = list_geom(id, g);
     Scope scope(page_fit(id), "rest_ops");
-    return rest_ops(f, id, now, qv, list ? &g : nullptr, true, false);
+    return rest_ops(f, id, now, qv, list ? &g : nullptr, true, false, press);
 }
 
-Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list, bool still, bool steps)
+Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list, bool still, bool steps,
+                    bool press)
 {
     uint32_t bg = palette(ui_scheme()).bg;
     f.reset(bg, list && steps ? "list" : "rest", (int)phase_, (int)over_, kFrameParts | (still ? kFrameRest : 0u));
@@ -57902,7 +58052,7 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
     }
     ListGeom lg;
     bool album = id == PageId::Album && row_geom(id, lg);
-    if (!list || !steps)
+    if (press && (!list || !steps))
         press_ops(f, list || album ? live_view(id) : 0, list ? list->r : album ? lg.r : kScreen);
     Thumb t = rest_thumb(id, now);
     Chrome* ch = album_header(id) ? nullptr : chrome_of(id);

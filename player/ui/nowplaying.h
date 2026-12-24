@@ -460,6 +460,8 @@ public:
     }
     void land(int64_t now);
     bool tick_due(int64_t now) const { return ticking() && now >= next_tick_; }
+    void tick_now() { next_tick_ = -1; }
+    bool focus_stale(int64_t now) const { return focus_at(now) != focus_drawn_; }
     void hold_lines(bool on, int64_t now);
     void render_ticks(Canvas& c, int64_t now, int oy);
     void render_status(Canvas& c, int64_t now);
@@ -974,6 +976,7 @@ public:
     void set_variant(bool v, int64_t now);
     void reset_focus(int64_t now);
     bool knob_shown(int64_t now) const;
+    int focus_at(int64_t now) const { return knob_shown(now) && !title_focus_ && ring_shown(ring_) ? ring_ : -1; }
     void knob_on(int64_t now) { knob_at_ = now; }
     void clear_title_focus();
     bool title_focused() const { return title_focus_; }
@@ -1576,7 +1579,7 @@ private:
     const Hearts* hearts_ = nullptr;
     const int* svc_heart_ = nullptr;
     const std::string* svc_path_ = nullptr;
-    int heart_drawn_ = -1;
+    int heart_drawn_ = -1, focus_drawn_ = -1;
     const Lyrics* lyrics_ = nullptr;
     int shot_line_ = kNoLyrics;
     Dir lyr_dir_ = Dir::Ltr;

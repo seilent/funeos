@@ -5014,6 +5014,29 @@ bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch
     return ok;
 }
 
+bool window_seed(FrameScratch& sc, const Frame& f, const FrameSources& src, uint16_t layer, uint32_t version,
+                 const Surface& from)
+{
+    PaintedExt e;
+    bool drawn = std::any_of(f.ops, f.ops + f.n,
+                             [&](const Op& o) { return o.kind == OpKind::Quad && o.layer == layer; });
+    if (!drawn || !sc.windows_on || sc.window(layer) || !from.px || from.w != kPortraitW || from.h != kPortraitH ||
+        !src.extent(layer, e) || !window_kind(e) || !e.opaque || e.secret || !same_rect(e.r, kScreen))
+        return false;
+    lend_check(f, src, sc);
+    FrameScratch::Window* w = window_place(sc, layer, e, 0, kPortraitH, false, true);
+    if (!w)
+        return false;
+    prof::Scope pc(prof::Copy);
+    Surface to = surface_of(window_px(sc, *w), kPortraitW, kPortraitH);
+    for (int y = 0; y < kPortraitH; y++)
+        copy_px(to.row(y), from.row(y), kPortraitW);
+    w->version = version;
+    w->p0 = w->p1 = 0;
+    window_wrote(sc, *w);
+    return true;
+}
+
 namespace {
 
 struct Fnv {

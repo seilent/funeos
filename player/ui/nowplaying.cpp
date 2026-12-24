@@ -3825,6 +3825,7 @@ void NowPlaying::covers(int64_t now)
         c.tile = img;
         uint64_t fit = fit_key_[j];
         c.img = kQuadDim ? img : fit_art(j, img, fit_side, c.art ? (uint64_t)c.art : tiles_.rev());
+        c.w = c.img ? c.img->w : 0;
         c.wait = c.wait && !c.img;
         if (c.img != was[j].img || c.tile != was[j].tile || fit_key_[j] != fit || c.track != was[j].track ||
             c.art != was[j].art) {
@@ -3855,7 +3856,7 @@ bool NowPlaying::cover_due(const Cover& c) const
 const Image* NowPlaying::cover_img(int j) const
 {
     const Cover& c = cover_[j];
-    if (j == held_view_.cover && c.art)
+    if (c.art)
         return art_ && art_->gen == c.art ? c.img : nullptr;
     return c.shown || c.rev == tiles_.rev() ? c.img : nullptr;
 }
@@ -4478,7 +4479,7 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow) 
                     o->blend = Blend::Copy;
                 else
                     o->a = art_a_;
-                int t = cover_[i].img->w, x = cover_[i].x, s = ar.x1 - ar.x0;
+                int t = cover_[i].w, x = cover_[i].x, s = ar.x1 - ar.x0;
                 if (t != s) {
                     fx k = fx_div(fx_int(s), fx_int(t));
                     o->src = {x, ar.y0, x + t, ar.y0 + t};

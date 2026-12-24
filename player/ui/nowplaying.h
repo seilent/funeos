@@ -1429,7 +1429,7 @@ private:
     struct Cover {
         const Image* img = nullptr;
         const Image* tile = nullptr;
-        int x = 0;
+        int x = 0, w = 0;
         uint32_t track = kNone;
         uint64_t rev = 0;
         size_t queued = 0;

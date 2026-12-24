@@ -757,6 +757,7 @@ void ListView::scroll_to(int64_t now, pos64 to, int row, int ms, Curve c)
         to += row_top(row) - at;
     }
     aim_row_ = row;
+    slid_ = false;
     scroll_.animate(now, to, ms, c);
 }
 
@@ -942,7 +943,10 @@ bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& t
     was_row_ = -1;
     tap_row = down_row_;
     tap_col = down_col_;
+    slid_ = false;
+    bool was = scroll_.animating();
     scroll_into(tap_row, now);
+    slid_ = !was && scroll_.animating();
     return true;
 }
 
@@ -966,6 +970,7 @@ bool ListView::step(int64_t now)
 {
     bool fl = scroll_.flinging();
     bool moved = scroll_.step(now);
+    slid_ = slid_ && scroll_.animating();
     if (fl)
         focus_after_scroll(now);
     if (fl && !scroll_.flinging()) {

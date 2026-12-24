@@ -47653,7 +47653,8 @@ uint32_t App::page_version() const
 {
     uint32_t v = page_ver_;
     bool gpu = backend_.gpu_on() && !backend_.cpu_run();
-    bool older = gpu && page_named_ && page_named_ != v && !page_whole(v) && page_whole(page_named_);
+    bool left = over_closing_ && !jump_held_ && page_named_ <= page_left_ver_;
+    bool older = gpu && !left && page_named_ && page_named_ != v && !page_whole(v) && page_whole(page_named_);
     return older ? page_named_ : v;
 }
 
@@ -49815,8 +49816,10 @@ void App::draw_overlay(int64_t now, Presenter& p)
             done = true;
         } else {
             lift_ops_ = lift_list(now);
+            jump_slide(now);
             jump_list_ = jump_held_ && jump_list(now);
             if (jump_held_ && !jump_list_) {
+                jump_slide(now + ms(tok::motion_scroll));
                 jump_held_ = false;
                 pull_snap_drop();
                 page_redraw("jump_drop");
@@ -55505,12 +55508,21 @@ bool App::jump_list(int64_t now)
     PageId id = top();
     ListView* l = rest_list(id);
     ListGeom g;
-    bool still = l && !l->focus_moving(now) && !jump_held_;
-    if (!l || (still && !backend_.gpu_on()) || !hub_at(id).rows_only(now) || !list_geom(id, g) ||
-        list_busy(id, now, true))
+    bool gpu = backend_.gpu_on(), still = l && !l->focus_moving(now) && !jump_held_, slid = gpu && l && l->sliding();
+    if (!l || (still && !gpu) || !hub_at(id).rows_only(now, slid) || !list_geom(id, g) || list_busy(id, now, true))
         return false;
-    return backend_.paint_whole(rest_src_, kPageList, list_ver_) && !list_look_due_ && list_steps(id, now, g, true) &&
-           list_steps_.size() <= (size_t)Keyboard::kFanOps;
+    Rect rows = slid || jump_held_ ? Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view} : Rect{};
+    return backend_.paint_whole(rest_src_, kPageList, list_ver_, rows) && !list_look_due_ &&
+           list_steps(id, now, g, true) && list_steps_.size() <= (size_t)Keyboard::kFanOps;
+}
+
+void App::jump_slide(int64_t now)
+{
+    ListView* l = jump_held_ ? rest_list(top()) : nullptr;
+    if (l && l->sliding()) {
+        l->step(now);
+        page_left_ver_ = page_ver_;
+    }
 }
 
 int App::jump_holes(const ListGeom& g, uint32_t pv, int64_t now, Rect* h, bool& split)

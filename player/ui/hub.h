@@ -249,7 +249,7 @@ public:
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool still(int64_t now) const;
-    bool rows_only(int64_t now) const;
+    bool rows_only(int64_t now, bool slid) const;
     uint32_t top_album() const
     {
         const SectionModel* m = models_[kAlbumPivot].get();

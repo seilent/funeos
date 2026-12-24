@@ -143,9 +143,9 @@ public:
     static constexpr int64_t paint_unspent(const FrameSources&, const uint16_t*, int) { return 0; }
     static constexpr AheadMark ahead_mark() { return {}; }
     static constexpr void paint_since(const FrameSources&, const uint16_t*, int, const AheadMark&) {}
-    bool paint_whole(const FrameSources&, uint16_t layer, uint32_t version) const
+    bool paint_whole(const FrameSources&, uint16_t layer, uint32_t version, Rect rows = {}) const
     {
-        return layer_whole(layer, version);
+        return layer_whole(layer, version, rows);
     }
     Frame& next() { return fr_[fi_ ^ 1]; }
     const Frame& next() const { return fr_[fi_ ^ 1]; }

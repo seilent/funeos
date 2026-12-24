@@ -730,10 +730,10 @@ public:
     int64_t paint_unspent(const FrameSources& src, const uint16_t* layers, int n);
     AheadMark ahead_mark() const { return {ahead_used_, stats().upload}; }
     void paint_since(const FrameSources& src, const uint16_t* layers, int n, const AheadMark& m);
-    bool paint_whole(const FrameSources& src, uint16_t layer, uint32_t version)
+    bool paint_whole(const FrameSources& src, uint16_t layer, uint32_t version, Rect rows = {})
     {
         paint_since(src, &layer, 1, ahead_mark());
-        return layer_whole(layer, version);
+        return layer_whole(layer, version, rows);
     }
     static constexpr bool spans() { return board::kGlUpSpans > 0; }
     void take_scratch_ns(int64_t& paint, int64_t& copy)

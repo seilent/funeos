@@ -1926,10 +1926,10 @@ bool Hub::still(int64_t now) const
            !chrome_.moving(now);
 }
 
-bool Hub::rows_only(int64_t now) const
+bool Hub::rows_only(int64_t now, bool slid) const
 {
     const ListView& pane = panes_[pivot_];
-    return !retry_ && !pane.moving() && !motion_.active(now) && !chrome_.moving(now);
+    return !retry_ && (slid || !pane.moving()) && !motion_.active(now) && !chrome_.moving(now);
 }
 
 void Hub::sections(bool avail[kSectionCount]) const

@@ -5093,6 +5093,7 @@ private:
     JumpGrid jump_;
     Keyboard kbd_, kbd_prep_;
     uint32_t keys_named_ = 0, page_ver_ = 1, page_named_ = 0, page_gen_ = 0, page_snap_ = 0, page_stale_ = 0;
+    uint32_t page_left_ver_ = 0;
     bool page_hide_ = false, page_covered_ = false, page_chrome_ = true, page_pure_ = false, page_late_ = false;
     bool page_form_only_ = false;
     DamageLog page_log_;
@@ -6529,6 +6530,7 @@ private:
     bool list_draws(int64_t now);
     bool lift_list(int64_t now);
     bool jump_list(int64_t now);
+    void jump_slide(int64_t now);
     int jump_holes(const ListGeom& g, uint32_t pv, int64_t now, Rect* h, bool& split);
     Painted list_content(uint32_t v, Canvas& c, int oy);
     Painted list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide, int64_t at = -1);

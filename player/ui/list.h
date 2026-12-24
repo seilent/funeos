@@ -341,6 +341,7 @@ public:
 
     bool step(int64_t now);
     bool moving() const { return scroll_.moving() || drag_; }
+    bool sliding() const { return slid_ && scroll_.animating() && !drag_; }
     bool glow_live(int64_t now) const { return glow_.live(now) || back_glow_.live(now); }
     bool glow_moving(int64_t now) const { return glow_.moving(now) || back_glow_.moving(now); }
     bool animating(int64_t now) const;
@@ -436,7 +437,7 @@ private:
     int prev_row_ = -1;
     int64_t focus_at_ = -1000000;
     Tween alpha_in_, alpha_out_;
-    bool down_ = false, drag_ = false;
+    bool down_ = false, drag_ = false, slid_ = false;
     fx down_x_ = 0, down_y_ = 0;
     int down_row_ = -1, down_col_ = 0;
     int was_row_ = -1, was_col_ = 0;

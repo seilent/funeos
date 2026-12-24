@@ -88,7 +88,8 @@ constexpr Key kT3Thumb[] = {{33, 0}, {100, F(0.4306)}, {200, F(0.7222)}, {300, F
 constexpr Key kT3PivRow[] = {{267, F(0.49)}, {283, F(0.55)}, {300, F(0.63)}, {317, F(0.68)},
                              {333, F(0.75)}, {350, F(0.82)}, {367, F(0.86)}, {383, F(0.90)},
                              {400, F(0.95)}, {417, F(0.97)}, {433, F(0.99)}, {450, F(1.0)}};
-constexpr int kT3PivRowIn = 267, kT3PivRowLand = 400, kT3PivContent = 567;
+constexpr int kT3PivRowIn = 267, kT3PivRowLand = 400;
+constexpr Key kT3PivContentA[] = {{550, 0}, {567, F(0.40)}, {583, F(0.83)}, {600, F(1.0)}};
 constexpr fx kT3PivRowA0 = F(0.20), kT3PivRowX = F(0.59), kT3PivRowY = F(0.46);
 constexpr Key kT4mLeaveA[] = {{0, F(1.0)},    {17, F(1.0)},   {33, F(0.90)},  {50, F(0.78)},  {67, F(0.63)},
                               {83, F(0.53)},   {100, F(0.43)}, {117, F(0.33)}, {133, F(0.25)}, {150, F(0.18)},
@@ -1303,7 +1304,7 @@ void PageMove::pivot_push(const MoveEnds& e, const MoveForms& f)
     }
     if (e.pivots)
         t3_pivots(e);
-    step(Part::Content, Prop::A, 0, kOne, kT3PivContent);
+    keys(Part::Content, Prop::A, kT3PivContentA, nkeys(kT3PivContentA));
     set(Part::Content, Prop::S, kOne);
 }
 

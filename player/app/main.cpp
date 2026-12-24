@@ -194,6 +194,7 @@ static_assert(std::string_view(board::kName) != "a30" || board::kSvcBoard == svc
 static_assert(std::string_view(board::kName) != "a40" || board::kSvcBoard == svcproto::val::BOARD::a30);
 static_assert(std::string_view(board::kName) != "a50" || board::kSvcBoard == svcproto::val::BOARD::a30);
 static_assert(board::kSvcBoard == 0 || svc_floors(board::kSvcBoard)->board == board::kSvcBoard);
+static_assert(board::kSvcBoard == 0 || svc_floors(board::kSvcBoard)->ashmem == !board::kMemfd);
 #endif
 
 int64_t now_ns()
@@ -7263,6 +7264,7 @@ std::string fonts_dir();
             fprintf(stderr, "funeos: shot reader: no fixture %s\n", book.c_str());
             return 1;
         }
+        shot_read->run_dir = paths().run;
         shot_read->room.set_mem(
             [](long& anon, long& avail) {
                 anon = 0;
@@ -16715,6 +16717,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_ahead_mem(mem);
     art.set_cover_mem(mem, gate.gate_kb());
 #ifdef FD_READER
+    read_base.run_dir = paths().run;
     read_base.room.set_mem(mem, gate.gate_kb());
     BookReader books(read_base, paths().run);
     if (books.start()) {

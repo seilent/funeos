@@ -36,6 +36,7 @@ constexpr bool kHosted = false;
 constexpr const char* kMusicHint = "copy music over usb";
 constexpr bool kGetrandom = false;
 constexpr bool kExecveat = false;
+constexpr bool kMemfd = false;
 
 constexpr const char* kInputTouch[] = {"himax-hx8526-icx", nullptr};
 constexpr const char* kInputKeys = "icx_key";

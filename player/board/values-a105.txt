@@ -388,6 +388,7 @@ trait kMusicHint "copy music to the card over usb"
 trait kHasHold 1
 trait kGetrandom 1
 trait kExecveat 1
+trait kMemfd 1
 trait kReader 1
 trait kReadArenaKb 12288
 trait kReadHelperKb 16384

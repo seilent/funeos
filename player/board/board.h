@@ -55,6 +55,7 @@ constexpr bool kSwapKeys = kKeyPrev >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::
 constexpr bool kFourthKey = kKeyPrev < 0 && kKeyPlay >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
 constexpr bool kFilterRow = *kCtlFilter || kNumidFilter > 0;
 namespace dflt {
+constexpr bool kMemfd = true;
 constexpr int kGlUpSpans = 0;
 constexpr int kGlOwnAhead = 0;
 constexpr int kFrameOps = 96;
@@ -86,6 +87,7 @@ constexpr bool kAudioAgm = false;
 }
 using namespace dflt;
 constexpr bool kHasHold = *kHoldSwitch || kHoldKey >= 0 || board::kHoldSwCode >= 0;
+static_assert(kExecveat || !board::kMemfd, "a kernel with no execveat is not counted on for a sealed memfd");
 }
 
 #ifdef FD_PREFETCH

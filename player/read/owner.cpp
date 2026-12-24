@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
+#include <sys/vfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -44,6 +45,58 @@ constexpr bool kIdsFree = board::kReadIdsFree;
 #endif
 
 const char* role_name(ReadRole r) { return r == ReadRole::Open ? "open" : "?"; }
+
+int payload_make(const std::string& run_dir, const char* role, uint32_t n, uint32_t size)
+{
+    int fd = -1;
+    auto fail = [&](const char* step) {
+        int e = errno;
+        if (fd >= 0)
+            ::close(fd);
+        fprintf(stderr, "funeos: read: %s payload %s: %s\n", role, step, strerror(e));
+        errno = e;
+        return -1;
+    };
+    if constexpr (board::kMemfd) {
+        fd = (int)syscall(SYS_memfd_create, "funeos-read", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+        if (fd < 0)
+            return fail("memfd_create");
+        if (ftruncate(fd, (off_t)size) != 0)
+            return fail("size");
+        if (fcntl(fd, F_ADD_SEALS, F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) != 0)
+            return fail("seals");
+        return fd;
+    } else {
+        if (run_dir.empty()) {
+            errno = EINVAL;
+            return fail("run dir");
+        }
+        std::string path = run_dir + "/read-" + role + "-" + std::to_string(getpid()) + "-" + std::to_string(n);
+        fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0)
+            return fail("open");
+        if (unlink(path.c_str()) != 0)
+            return fail("unlink");
+#ifdef FD_ALSA
+        constexpr unsigned long kTmpfs = 0x01021994;
+        struct statfs fs {};
+        if (fstatfs(fd, &fs) != 0)
+            return fail("fstatfs");
+        if ((unsigned long)fs.f_type != kTmpfs) {
+            fprintf(stderr, "funeos: read: %s is type 0x%lx, not a tmpfs\n", run_dir.c_str(), (unsigned long)fs.f_type);
+            errno = EINVAL;
+            return fail("filesystem");
+        }
+#endif
+        int r;
+        do
+            r = fallocate(fd, 0, 0, (off_t)size);
+        while (r != 0 && errno == EINTR);
+        if (r != 0)
+            return fail("fallocate");
+        return fd;
+    }
+}
 
 int64_t budget_ns(ReadKind k)
 {
@@ -397,13 +450,11 @@ ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
     }
     room_by_ = -1;
     uint32_t size = (uint32_t)kRunsMax;
-    int mfd = (int)syscall(SYS_memfd_create, "funeos-read", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    int mfd = payload_make(base_.run_dir, role_name(role_), payloads_++, size);
     int cs[2] = {-1, -1}, lp[2] = {-1, -1}, data = -1, fl = -1;
-    bool ok = mfd >= 0 && ftruncate(mfd, (off_t)size) == 0 &&
-              fcntl(mfd, F_ADD_SEALS, F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) == 0 &&
-              socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, cs) == 0 && (fl = fcntl(cs[0], F_GETFL)) >= 0 &&
-              fcntl(cs[0], F_SETFL, fl | O_NONBLOCK) == 0 && pipe2(lp, O_CLOEXEC | O_NONBLOCK) == 0 &&
-              (data = book_again(b)) >= 0;
+    bool ok = mfd >= 0 && socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, cs) == 0 &&
+              (fl = fcntl(cs[0], F_GETFL)) >= 0 && fcntl(cs[0], F_SETFL, fl | O_NONBLOCK) == 0 &&
+              pipe2(lp, O_CLOEXEC | O_NONBLOCK) == 0 && (data = book_again(b)) >= 0;
     int e = errno;
     pid_t pid = -1;
     if (ok) {

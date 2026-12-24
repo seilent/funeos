@@ -29,6 +29,7 @@ constexpr bool kHosted = false;
 constexpr const char* kMusicHint = "copy music to the card over usb";
 constexpr bool kGetrandom = false;
 constexpr bool kExecveat = false;
+constexpr bool kMemfd = false;
 
 constexpr const char* kInputTouch[] = {"GT9XX", nullptr};
 constexpr const char* kInputKeys = "gpio-keys";

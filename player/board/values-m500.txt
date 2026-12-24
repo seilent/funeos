@@ -344,6 +344,7 @@ trait kMusicHint "copy music over usb"
 trait kHasHold 1
 trait kGetrandom 1
 trait kExecveat 1
+trait kMemfd 1
 trait kReader 0
 trait kReadArenaKb 0
 trait kReadRunsKb 0

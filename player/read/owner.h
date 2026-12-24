@@ -36,7 +36,7 @@ private:
 struct ReadBase {
     int exe = -1;
     bool root = false;
-    std::string root_dir;
+    std::string root_dir, run_dir;
     uint64_t map = 0, map_rw = 0;
     bool posture = false;
     ReadRoom room;
@@ -141,7 +141,7 @@ private:
     End end_ = End::None;
     pid_t pid_ = -1;
     int ctl_ = -1, log_ = -1, memfd_ = -1, book_fd_ = -1;
-    uint32_t memfd_size_ = 0, seq_ = 0, cap_ = 0, spawns_ = 0;
+    uint32_t memfd_size_ = 0, seq_ = 0, cap_ = 0, spawns_ = 0, payloads_ = 0;
     ReadKind kind_ = ReadKind::Ready;
     uint64_t size_ = 0, book_hash_ = 0, cpu_ask_ = 0, hard_s_ = 0;
     int64_t budget_ = 0, ready_by_ = 0, wall_by_ = 0, idle_at_ = 0, room_at_ = -1, room_by_ = -1;

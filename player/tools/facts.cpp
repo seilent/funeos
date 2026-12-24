@@ -597,7 +597,7 @@ int values()
     FD_TRAIT(kAdbScript) FD_TRAIT(kAdbAtStart)
     FD_TRAIT(kMusicHint)
     FD_TRAIT(kHasHold)
-    FD_TRAIT(kGetrandom) FD_TRAIT(kExecveat)
+    FD_TRAIT(kGetrandom) FD_TRAIT(kExecveat) FD_TRAIT(kMemfd)
     FD_TRAIT(kReader) FD_TRAIT(kReadArenaKb) FD_TRAIT(kReadHelperKb) FD_TRAIT(kReadRunsKb) FD_TRAIT(kReadIdsFree)
     FD_TRAIT(kReadOpenId)
     macro("FD_DRM", FD_STR(FD_DRM));

@@ -39291,9 +39291,9 @@ Rect App::rows_clip(PageId id)
 
 Rect App::page_thumb_rect(PageId id)
 {
-    Rect r;
-    with_pivot_page(id, [&](auto& pg) { r = pg.draw_mark().thumb.r; });
-    return r.empty() ? kScreen : r;
+    DrawMark m;
+    page_mark(id, m, false);
+    return m.thumb.r.empty() ? kScreen : m.thumb.r;
 }
 
 int App::page_timed(PageId id, Rect* out, Rect clip)

@@ -53312,13 +53312,19 @@ void App::rest_flip(PageId id)
     if (!d || !d->take_ring_flip())
         return;
     Rect ring = d->ring_area();
-    rest_bump(ring, {}, false);
     ListView& v = d->pane();
     ListGeom g;
     int count = v.model() ? v.model()->count() : 0;
-    if (!count || !list_geom(id, g))
-        return;
     auto band = [&](int r) { return Rect{0, v.row_px(r), kPortraitW, v.row_px(r + 1)}; };
+    if (!count || !list_geom(id, g)) {
+        Rect rows;
+        for (int r : {rest_look_.rest, rest_look_.row, v.focus_row(), v.prev_row()})
+            if (r >= 0 && r < count)
+                rows = rows.unite(band(r).unite(rest_focus_box(id, v, r, rest_look_.col)));
+        rest_bump(ring, rows, false);
+        return;
+    }
+    rest_bump(ring, {}, false);
     std::vector<Rect> spans;
     if (d->tile_rows()) {
         int rest = rest_look_.rest, row = rest_look_.row;

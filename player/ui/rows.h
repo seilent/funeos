@@ -443,10 +443,10 @@ inline constexpr StatusBox kNpStatus{tok::npStatusTop, tok::npStatusHeight, tok:
                                      tok::npBackRingX + tok::npBackRing, tok::npStatusBatteryW, tok::npStatusBatteryH,
                                      tok::npStatusText, tok::npStatusBatteryNub, tok::npStatusBatteryNubH};
 bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a256, bool bluetooth,
-                 const std::string& clock, bool percent, int wifi, int volume, const StatusBox& box,
-                 bool phone = false);
+                 const std::string& clock, bool percent, int wifi, int volume, const StatusBox& box, bool phone,
+                 uint32_t ink, int* x0 = nullptr);
 void status_icons(std::vector<Icon>& out, const StatusBox& box);
-void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a256);
+void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a256, uint32_t ink = kWhite);
 void wifi_icons(std::vector<Icon>& out, int size);
 void draw_mic(Canvas& c, GlyphCache& g, int size, int cx, int cy, int a256, fx scale = kOne);
 void mic_icons(std::vector<Icon>& out, int size);

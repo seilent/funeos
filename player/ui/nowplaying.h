@@ -58,6 +58,7 @@ struct NpParts {
     fx top_dy = 0;
     const Image* ground = nullptr;
     int ground_a = 0;
+    bool bare = false;
 };
 
 struct NpLay {
@@ -285,6 +286,7 @@ public:
     void status_step(int64_t now, bool first = false);
     uint32_t status_ver() const { return kept_.status ? kept_.status_ver : status_ver_; }
     int status_alpha() const { return status_a_; }
+    void set_scrimmed(bool on) { scrimmed_ = on; }
     bool interacting(int64_t now) const;
     bool by_ops() const { return !lyrics_shown(); }
     int text_ahead() const { return kept_.text >= 0 ? text_slot_ : ahead_ ? text_slot_ ^ 1 : -1; }
@@ -455,11 +457,16 @@ public:
         mark(kSiteBackdropFrom);
     }
     bool backdrop_seen() const { return bd_seen_; }
-    void backdrop_unseen() { bd_seen_ = false; }
+    void backdrop_unseen(int64_t now)
+    {
+        bd_seen_ = false;
+        status_step(now, true);
+    }
+    bool backdrop_waits() const { return bd_ && !bd_seen_ && !handed_ && !next_ && !mix_ && !bd_prev_; }
     void land_backdrop(int64_t now)
     {
         mix_flush(band_.now);
-        if (bd_seen_ || !bd_ || handed_ || next_ || mix_ || bd_prev_)
+        if (!backdrop_waits())
             return;
         bd_seen_ = true;
         bd_fade_at_ = now;
@@ -470,6 +477,7 @@ public:
     {
         mix_flush(band_.now);
         handed_ = std::move(g);
+        strip_forget();
         bd_gen_++;
         handed_key_ = key;
         handed_blur_ = blur;
@@ -481,6 +489,7 @@ public:
     {
         mix_flush(band_.now);
         next_ = std::move(g);
+        strip_forget();
         next_key_ = key;
         next_at_ = at;
         next_out_ = false;
@@ -1267,20 +1276,47 @@ private:
     PlayState play_drawn_ = PlayState::None;
     struct StatusSeen {
         int battery = -2, wifi = -2, volume = -2, heart = -2, accent = -2;
-        bool bt = false, link = false, percent = false, accent_off = false;
+        bool bt = false, link = false, percent = false, accent_off = false, dark = false;
         std::string clock;
         PlayState play = PlayState::None;
         bool operator==(const StatusSeen& o) const
         {
             return battery == o.battery && wifi == o.wifi && volume == o.volume && heart == o.heart && bt == o.bt &&
                    link == o.link && percent == o.percent && clock == o.clock && play == o.play && accent == o.accent &&
-                   accent_off == o.accent_off;
+                   accent_off == o.accent_off && dark == o.dark;
         }
     } status_seen_;
-    StatusSeen status_live() const;
+    StatusSeen status_live(int64_t now) const;
+    uint32_t strip_ground(int64_t at) const;
+    uint32_t strip_mean(const std::shared_ptr<const Image>& img) const;
+    bool strip_dark(int64_t now) const;
     void status_seen_drawn();
-    bool status_stale() const
+    bool dark_drawn_ = false, scrimmed_ = false;
+    struct StripMean {
+        std::weak_ptr<const Image> of;
+        uint32_t rgb = 0;
+    };
+    mutable StripMean strip_means_[4];
+    mutable int strip_mean_at_ = 0;
+    void strip_forget()
     {
+        for (StripMean& m : strip_means_)
+            m.of.reset();
+    }
+    int strip_x0_ = -1;
+    void strip_from(int x0)
+    {
+        if (x0 != strip_x0_)
+            strip_forget();
+        strip_x0_ = x0;
+    }
+    uint32_t mix_strip_ = 0;
+    mutable uint32_t strip_for_ = 0xFFFFFFFFu;
+    mutable bool strip_dark_ = false;
+    bool status_stale(int64_t now) const
+    {
+        if (strip_dark(now) != dark_drawn_)
+            return true;
         return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) || (wifi_glyph_ && *wifi_glyph_ != wifi_drawn_) ||
                (link_glyph_ && *link_glyph_ != link_drawn_) ||
                (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_) ||
@@ -1393,7 +1429,8 @@ private:
     struct TwinKeep {
         Tween fade;
         NpParts parts;
-        bool dirty = false, rest_owed = false, seek = false, bt = false, link = false, percent = false, lyr = false;
+        bool dirty = false, rest_owed = false, seek = false, bt = false, link = false, percent = false, lyr = false,
+             dark = false;
         std::array<uint64_t, 2> sites{};
         const char* by[4] = {};
         bool by_full[4] = {};

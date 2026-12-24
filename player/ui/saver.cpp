@@ -14,6 +14,7 @@
 #include "../core/log.h"
 #include "../core/prof.h"
 #include "../lib/util.h"
+#include "luma.h"
 #include "nfdbase.h"
 #include "nowplaying.h"
 #include "roles.h"
@@ -955,12 +956,6 @@ void mv_put(std::vector<uint8_t>& p, int w, int h, const GlyphRaster& g, int x0,
             set(x0 + x, y0 + y, g.cov[LiveL::index(g.w, g.h, x, y)]);
 }
 
-double mv_lin(double c)
-{
-    c /= 255;
-    return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
-}
-
 double mv_gam(double l)
 {
     l = std::clamp(l, 0.0, 1.0);
@@ -985,7 +980,7 @@ MvLabC mv_to_lab(double r, double g, double b)
     return {116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)};
 }
 
-MvLabC mv_lab_of(uint32_t c) { return mv_to_lab(mv_lin(c >> 16 & 255), mv_lin(c >> 8 & 255), mv_lin(c & 255)); }
+MvLabC mv_lab_of(uint32_t c) { return mv_to_lab(srgb_lin(c >> 16 & 255), srgb_lin(c >> 8 & 255), srgb_lin(c & 255)); }
 
 uint32_t mv_snap565(uint32_t c)
 {
@@ -1016,13 +1011,6 @@ void mv_from_lab(const MvLabC& c, double& r, double& g, double& b)
     g = -0.9692660 * x + 1.8760108 * y + 0.0415560 * z;
     b = 0.0556434 * x - 0.2040259 * y + 1.0572252 * z;
 }
-
-double mv_y_of(uint32_t c)
-{
-    return 0.2126729 * mv_lin(c >> 16 & 255) + 0.7151522 * mv_lin(c >> 8 & 255) + 0.0721750 * mv_lin(c & 255);
-}
-
-double mv_contrast(double y1, double y2) { return (std::max(y1, y2) + 0.05) / (std::min(y1, y2) + 0.05); }
 
 uint32_t mv_lch(double l, double c, double h)
 {
@@ -1108,13 +1096,13 @@ Rect mv_part_frame(const MvLook& k, uint8_t layout, const MvPart& at, Rect& win,
 
 double mv_on(const Saver::MvPick& p, const Saver::MvPick& on)
 {
-    double y = mv_y_of(p.ink);
+    double y = luma_of(p.ink);
     if (p.dark)
-        return on.dark ? mv_contrast(y, mv_lab_r((on.lo + 16) / 116)) : 0;
-    return mv_contrast(y, mv_lin(mv_gam(mv_lab_r((on.hi + 16) / 116)) * (1 - p.halo_a / 256.0)));
+        return on.dark ? contrast_of(y, mv_lab_r((on.lo + 16) / 116)) : 0;
+    return contrast_of(y, srgb_lin(mv_gam(mv_lab_r((on.hi + 16) / 116)) * (1 - p.halo_a / 256.0)));
 }
 
-bool mv_light(uint32_t c) { return 116 * mv_lab_f(mv_y_of(c)) - 16 >= tok::mvDarkL / 65536.0; }
+bool mv_light(uint32_t c) { return 116 * mv_lab_f(luma_of(c)) - 16 >= tok::mvDarkL / 65536.0; }
 
 bool mv_legible(const MvLayout& lay, uint32_t ink, int px, fx g)
 {
@@ -17044,7 +17032,7 @@ void Saver::mv_lab_build(MvLab& j, const Image& g)
 {
     double lin[256];
     for (int k = 0; k < 256; k++)
-        lin[k] = mv_lin(k);
+        lin[k] = srgb_lin(k);
     int vw = std::min((int)((int64_t)j.w * j.cell * g.w / mv_w()), g.w),
         vh = std::min((int)((int64_t)j.h * j.cell * g.h / mv_h()), g.h), vx = 0, vy = 0;
     size_t n = (size_t)j.w * j.h;
@@ -17236,7 +17224,7 @@ Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const s
         double r = 0, g = 0, b = 0;
         mv_from_lab(c, r, g, b);
         auto k = [&](double v) {
-            return mv_lin(std::clamp(mv_gam(v) * (e.gain / 256.0) + e.lift, 0.0, 255.0) * gain);
+            return srgb_lin(std::clamp(mv_gam(v) * (e.gain / 256.0) + e.lift, 0.0, 255.0) * gain);
         };
         return mv_to_lab(k(r), k(g), k(b));
     };
@@ -17294,7 +17282,7 @@ Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const s
         double step = std::max(0.5, mv_num(tok::mvDarkStep)), low = mv_num(tok::mvDarkMin);
         for (double l = mv_num(tok::mvDarkL0);; l -= step) {
             p.ink = mv_lch(std::max(l, low), c, h);
-            p.contrast = mv_contrast(mv_y_of(p.ink), ylo);
+            p.contrast = contrast_of(luma_of(p.ink), ylo);
             if (p.contrast >= floor || l - step < low)
                 break;
         }
@@ -17302,7 +17290,7 @@ Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const s
         p.ring0 = 0;
         p.ring1 = 1;
     }
-    double yw = mv_y_of(kMvWhite), yf = std::max(0.0, (yw + 0.05) / floor - 0.05), lf = mv_gam(yf), lmed = mv_gam(yg),
+    double yw = luma_of(kMvWhite), yf = std::max(0.0, (yw + 0.05) / floor - 0.05), lf = mv_gam(yf), lmed = mv_gam(yg),
            lmax = mv_gam(yhi);
     double a = std::max(mv_num(tok::mvHaloDark) / std::max(1.0, lmed), lmax > lf ? 1 - lf / lmax : 0.0);
     p.white_a = std::min(256, (int)std::ceil(256 * std::clamp(a, 0.0, 1.0)));
@@ -17311,7 +17299,7 @@ Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const s
     if (!p.dark) {
         p.ink = kMvWhite;
         p.halo_a = p.white_a;
-        p.contrast = mv_contrast(yw, mv_lin(lmax * (1 - p.halo_a / 256.0)));
+        p.contrast = contrast_of(yw, srgb_lin(lmax * (1 - p.halo_a / 256.0)));
         p.ring0 = p.white0;
         p.ring1 = p.white1;
     }

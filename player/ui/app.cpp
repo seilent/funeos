@@ -13714,6 +13714,7 @@ bool App::vol_frame(Frame& f, int64_t now, bool track, int64_t at)
     }
     if (!np_behind() || saver_behind())
         return drew;
+    np_.set_scrimmed(vol_.scrimmed(now));
     np_.status_step(now);
     if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + 2 + VolumeHud::kParts))) {
         o->layer = kTailNpStatus;
@@ -30950,6 +30951,7 @@ void App::status_refresh(int64_t now)
         turn_bump(TurnSite::Percent);
     status_percent_ = prefs().battery_percent;
     status_volume_ = vol;
+    np_.set_scrimmed(over_ == Over::Volume && vol_.scrimmed(now));
     if (battery_src_ && (battery_at_ < 0 || now - battery_at_ >= kBatteryMs))
         set_battery(battery_src_(), now);
 }
@@ -38321,7 +38323,7 @@ void App::np_first_step(int64_t now)
     bool seen = np_.backdrop_seen();
     np_.step(now);
     if (!seen)
-        np_.backdrop_unseen();
+        np_.backdrop_unseen(now);
 }
 
 Rect App::np_pose_show(int64_t now, Presenter& p)
@@ -45456,6 +45458,7 @@ void App::np_cut_draw(Canvas& cv, Rect c, bool t8, int64_t at)
     } else {
         NpParts q;
         q.back = 0;
+        q.bare = true;
         np_.set_art_skip(mv_.np_art);
         np_.render(cv, now_, false, false, tok::key_layer, q, c);
         np_.set_art_skip(false);
@@ -46166,6 +46169,7 @@ void App::np_band(int y0, int y1)
     } else {
         NpParts q;
         q.back = 0;
+        q.bare = true;
         np_.render(c, now_, false, false, tok::key_layer, q, band);
     }
     if (band_end())
@@ -46184,6 +46188,7 @@ void App::shot_np_band(Surface dst, int64_t at, Rect band, bool leave)
     c.ground(band, palette(dark_scheme()).bg);
     NpParts q;
     q.back = leave ? 256 : 0;
+    q.bare = !leave;
     np_.set_art_skip(!leave && mv_.np_art);
     np_.render(c, at, false, false, palette(dark_scheme()).bg, q, band);
     np_.set_art_skip(false);

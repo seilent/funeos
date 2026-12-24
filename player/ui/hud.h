@@ -293,6 +293,7 @@ public:
                              std::max(ms_of(tok::motion_volumeTextIn), ms_of(tok::motion_volumeTextInFade))});
     }
     int64_t end_at() const { return in_at_ + ms_of(tok::motion_volumeOpenEnd); }
+    bool scrimmed(int64_t now) const { return scrim_k(now) * 2 >= kOne; }
 
 private:
     int64_t number_at() const

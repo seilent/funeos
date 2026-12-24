@@ -1311,10 +1311,10 @@ void warm_list_row(const Row& r, std::vector<WarmText>& out)
 const char* const kWifiParts[] = {"wifiDot", "wifiArc1", "wifiArc2"};
 const char* const kMicParts[] = {"micHead", "micBase"};
 
-void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a)
+void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a, uint32_t ink)
 {
     for (int i = 0; i < 3; i++)
-        draw_centered(c, g.glyph(kWifiParts[i], size), cx, cy, kWhite,
+        draw_centered(c, g.glyph(kWifiParts[i], size), cx, cy, ink,
                       level < 0 || i < level ? a : a * alpha256(tok::alpha_low) >> 8);
 }
 
@@ -2201,7 +2201,8 @@ void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, uint32_t ground, const 
 }
 
 bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a, bool bluetooth,
-                 const std::string& clock, bool percent, int wifi, int volume, const StatusBox& box, bool phone)
+                 const std::string& clock, bool percent, int wifi, int volume, const StatusBox& box, bool phone,
+                 uint32_t ink, int* x0)
 {
     int size = px(box.height), top = px(box.top), gap = px(box.gap);
     int right = px(canvas_w() - box.right);
@@ -2213,7 +2214,7 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
     bool ok = true;
     if (battery >= 0) {
         bool low = battery < (tok::batteryLowPercent >> kFxBits);
-        uint32_t rgb = low ? accent(Scheme::Dark) : kWhite;
+        uint32_t rgb = low ? accent(Scheme::Dark) : ink;
         if (percent || (low && accent_off())) {
             std::string n = std::to_string(std::min(battery, 100)) + "%";
             int w64 = f.width64(ts, n.c_str());
@@ -2251,11 +2252,11 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
         }
     }
     if (bluetooth) {
-        draw_centered(c, g.glyph("bluetooth", size), right - size / 2, top + size / 2, kWhite, a);
+        draw_centered(c, g.glyph("bluetooth", size), right - size / 2, top + size / 2, ink, a);
         right -= size + gap;
     }
     if (phone) {
-        draw_centered(c, g.glyph("phone", size), right - size / 2, top + size / 2, kWhite, a);
+        draw_centered(c, g.glyph("phone", size), right - size / 2, top + size / 2, ink, a);
         right -= size + gap;
     }
     if (st != PlayState::None) {
@@ -2265,27 +2266,30 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
                            : st == PlayState::SeekForward ? "seekForward"
                                                           : "seekBack";
         int dx = seek ? (size * kSeekInkDx + fx_round(tok::glyphBox) / 2) / fx_round(tok::glyphBox) : 0;
-        draw_centered(c, g.glyph(name, size), right - size / 2 + dx, top + size / 2, kWhite, a);
+        draw_centered(c, g.glyph(name, size), right - size / 2 + dx, top + size / 2, ink, a);
         right -= size + gap;
     }
     if (wifi >= 0) {
-        draw_wifi(c, g, size, right - size / 2, top + size / 2, wifi, a);
+        draw_wifi(c, g, size, right - size / 2, top + size / 2, wifi, a, ink);
         right -= size + gap;
     }
     if (!clock.empty()) {
         int w64 = f.width64(ts, clock.c_str());
-        ok = f.draw(c, ts, clock.c_str(), right * 64 - w64, base, kWhite, ta) && ok;
+        ok = f.draw(c, ts, clock.c_str(), right * 64 - w64, base, ink, ta) && ok;
         right -= (w64 + 63) / 64 + gap;
     }
     int left = std_px(box.left) + gap;
     std::string n = volume >= 0 ? std::to_string(volume) : "";
     int w64 = n.empty() ? 0 : f.width64(ts, n.c_str());
     if (!n.empty() && right - (w64 + 63) / 64 - gap - size >= left) {
-        ok = f.draw(c, ts, n.c_str(), right * 64 - w64, base, kWhite, ta) && ok;
+        ok = f.draw(c, ts, n.c_str(), right * 64 - w64, base, ink, ta) && ok;
         right -= (w64 + 63) / 64 + gap;
-        draw_centered(c, g.glyph("speaker", size), right - size / 2, top + size / 2, kWhite, a);
-        draw_centered(c, g.glyph("speakerWaves", size), right - size / 2, top + size / 2, kWhite, a);
+        draw_centered(c, g.glyph("speaker", size), right - size / 2, top + size / 2, ink, a);
+        draw_centered(c, g.glyph("speakerWaves", size), right - size / 2, top + size / 2, ink, a);
+        right -= size + gap;
     }
+    if (x0)
+        *x0 = right + gap;
     return ok;
 }
 

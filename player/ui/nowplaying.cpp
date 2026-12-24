@@ -14,6 +14,7 @@
 #include "accent.h"
 #include "backend.h"
 #include "detail.h"
+#include "luma.h"
 #include "roles.h"
 #include "scrollbar.h"
 #include "size.h"
@@ -77,6 +78,14 @@ struct Shade {
         }
     }
 };
+
+constexpr double kStripContrast = 3;
+
+uint32_t strip_ink(bool dark)
+{
+    const Palette& p = palette(dark_scheme());
+    return dark ? p.black : p.ink;
+}
 
 int rest_dim() { return alpha256(fx_mul(kOne, tok::scrim_sheet_alpha)); }
 
@@ -729,7 +738,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t) const
     k.status = mix((uint64_t)status_play(), idle);
     k.status = mix(k.status, battery_ ? (uint32_t)*battery_ : ~0u);
     k.status = mix(k.status, (bt_glyph_ && *bt_glyph_ ? 1 : 0) + (link_glyph_ && *link_glyph_ ? 2 : 0) +
-                                 (percent_ && *percent_ ? 4 : 0));
+                                 (percent_ && *percent_ ? 4 : 0) + (strip_dark(t) ? 8 : 0));
     k.status = mix(mix(k.status, wifi_glyph_ ? (uint32_t)*wifi_glyph_ : ~0u), volume_ ? (uint32_t)*volume_ : ~0u);
     k.status = mix(k.status, h(clock_ ? std::string_view(*clock_) : std::string_view()));
     if (hv && !lyrics_shown()) {
@@ -740,7 +749,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t) const
         const StatusSeen& st = hv->status;
         k.status = mix(mix(mix((uint64_t)st.play, idle), (uint32_t)st.battery), h(st.clock));
         k.status = mix(mix(mix(k.status, (uint32_t)st.wifi), (uint32_t)st.volume),
-                       (st.bt ? 1 : 0) + (st.link ? 2 : 0) + (st.percent ? 4 : 0));
+                       (st.bt ? 1 : 0) + (st.link ? 2 : 0) + (st.percent ? 4 : 0) + (st.dark ? 8 : 0));
     }
     std::string tk = d      ? view_key(hv ? hv->shown : kept_.shown, *d)
                      : held ? view_key(held_, drop_ref(held_))
@@ -1356,6 +1365,62 @@ NowPlaying::Backdrop NowPlaying::backdrop(int64_t at) const
 
 bool NowPlaying::backdrop_stale(int64_t now) const { return !(backdrop(now) == bd_drawn_); }
 
+uint32_t NowPlaying::strip_mean(const std::shared_ptr<const Image>& img) const
+{
+    for (const StripMean& m : strip_means_)
+        if (m.of.lock() == img)
+            return m.rgb;
+    int y0 = px(kNpStatus.top), y1 = std::min(img->h, y0 + px(kNpStatus.height));
+    int x0 = strip_x0_ < 0 ? img->w / 2 : strip_x0_, x1 = std::min(img->w, px(canvas_w() - kNpStatus.right));
+    uint32_t r = 0, g = 0, b = 0, n = 0;
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x += 2, n++) {
+            uint32_t p = LiveF::unpack(img->at(x, y));
+            r += p >> 16 & 255;
+            g += p >> 8 & 255;
+            b += p & 255;
+        }
+    StripMean& m = strip_means_[strip_mean_at_];
+    strip_mean_at_ = (strip_mean_at_ + 1) % (int)std::size(strip_means_);
+    m.of = img;
+    m.rgb = n ? r / n << 16 | g / n << 8 | b / n : palette(dark_scheme()).bg;
+    return m.rgb;
+}
+
+uint32_t NowPlaying::strip_ground(int64_t at) const
+{
+    if (backdrop_waits())
+        return palette(dark_scheme()).bg;
+    Backdrop b = backdrop(at);
+    if (b.a >= 128 && bd_ && bd_->plain)
+        return strip_mean(bd_->plain);
+    if (b.a >= 128 && !bd_ && next_)
+        return strip_mean(next_);
+    if (b.old_a >= 128 && mix_)
+        return mix_strip_;
+    if (b.old_a >= 128 && bd_prev_)
+        return strip_mean(bd_prev_);
+    if (handed_ && std::max(b.hand, b.old_a) >= 128)
+        return strip_mean(handed_);
+    return palette(dark_scheme()).bg;
+}
+
+bool NowPlaying::strip_dark(int64_t now) const
+{
+    uint32_t bg = palette(dark_scheme()).bg, rgb = strip_ground(now);
+    if (rgb == bg)
+        return false;
+    if (backdrop(now).dim * 2 >= rest_dim())
+        rgb = blend_px(rgb, bg, rest_dim());
+    if (scrimmed_)
+        rgb = blend_px(rgb, palette(dark_scheme()).black, alpha256(tok::scrim_overlay_alpha));
+    if (rgb != strip_for_) {
+        strip_for_ = rgb;
+        strip_dark_ = contrast_of(luma_of(palette(dark_scheme()).ink), luma_of(rgb)) < kStripContrast;
+    }
+    return strip_dark_;
+}
+
 bool NowPlaying::fold_cross(const Backdrop& b, const Image* was) const
 {
     return kPix16 && b.old_a > 0 && was && b.dim > 0 && b.dim == rest_dim() && bd_prev_fold_ && bd_ && bd_->folded;
@@ -1548,6 +1613,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
         return;
     }
     Backdrop cur = backdrop(now);
+    uint32_t strip = strip_ground(now);
     int dim = cur.dim;
     cur.dim = 0;
     if (cur.a >= 256 && bd_) {
@@ -1586,6 +1652,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
         Canvas fc(Surface{(f ? f : mix_)->mem.data()});
         paint_backdrop(fc, cur, kScreen);
         mix_gen_++;
+        mix_strip_ = strip;
         if (f)
             mix_ = std::move(f);
         bd_prev_.reset();
@@ -1647,6 +1714,7 @@ void NowPlaying::paint_band(int y1)
 void NowPlaying::mix_take(int64_t now)
 {
     ops_gen_++;
+    mix_strip_ = strip_ground(now);
     MixBand b = std::move(band_);
     band_ = MixBand{};
     mix_ = std::move(b.f);
@@ -2544,13 +2612,15 @@ void NowPlaying::render_status(Canvas& c, int64_t now)
 {
     Scope scope(Fit::Kept, "np");
     parts_ = {};
+    parts_.bare = true;
     c.ground(c.bound(), tok::key_layer);
     draw_status_bar(c, now);
 }
 
-NowPlaying::StatusSeen NowPlaying::status_live() const
+NowPlaying::StatusSeen NowPlaying::status_live(int64_t now) const
 {
     StatusSeen l;
+    l.dark = strip_dark(now);
     l.battery = battery_ ? *battery_ : -1;
     l.wifi = wifi_glyph_ ? *wifi_glyph_ : -1;
     l.volume = volume_ ? *volume_ : -1;
@@ -2579,7 +2649,8 @@ PlayState NowPlaying::status_play() const
 void NowPlaying::draw_status_bar(Canvas& c, int64_t now, const StatusSeen* st)
 {
     prof::Scope pn(prof::NpStatus);
-    StatusSeen l = st ? *st : status_live();
+    StatusSeen l = st ? *st : status_live(now);
+    l.dark = l.dark && !parts_.bare;
     PlayState ps = l.play;
     int bat = l.battery;
     bool bt = l.bt;
@@ -2589,10 +2660,14 @@ void NowPlaying::draw_status_bar(Canvas& c, int64_t now, const StatusSeen* st)
     percent_drawn_ = l.percent;
     volume_drawn_ = l.volume;
     int sa = (alpha256(idle_alpha(now)) * parts_.content >> 8) * parts_.status >> 8;
+    int x0 = 0;
     Ink ink(c, InkRole::Plane, kPartStatus);
     if (!draw_status(c, fonts_, glyphs_, bat, ps, sa, bt, clock_drawn_, percent_drawn_, wifi, volume_drawn_, kNpStatus,
-                     link))
+                     link, strip_ink(l.dark), &x0))
         mark(kSiteDrawStatus);
+    if (!st)
+        strip_from(x0);
+    dark_drawn_ = l.dark;
     play_drawn_ = ps;
     battery_drawn_ = bat;
     bt_drawn_ = bt;
@@ -2608,7 +2683,7 @@ bool NowPlaying::stale(int64_t now)
         idle_fade_.run(now, idle_alpha(now), tok::motion_idleAlpha, ms(tok::motion_idleFade), Curve::Decel);
         mark(kSiteStaleIdle);
     }
-    if (status_stale() || backdrop_stale(now))
+    if (status_stale(now) || backdrop_stale(now))
         mark(kSiteStaleStatus);
     if (!dirty_ && lyrics_shown() && shown_.track == line_track_ && lyric_index() != line_shown_)
         mark(kSiteStaleLyric);
@@ -2737,6 +2812,7 @@ void NowPlaying::twin_begin()
     k.heart = heart_drawn_;
     k.clock = clock_drawn_;
     k.play = play_drawn_;
+    k.dark = dark_drawn_;
     k.art = art_drawn_;
     k.art_a = art_a_;
     k.art_track = art_track_;
@@ -2814,6 +2890,7 @@ void NowPlaying::twin_end()
     heart_drawn_ = k.heart;
     clock_drawn_ = k.clock;
     play_drawn_ = k.play;
+    dark_drawn_ = k.dark;
     art_drawn_ = k.art;
     art_a_ = k.art_a;
     art_track_ = k.art_track;
@@ -2920,7 +2997,7 @@ bool NowPlaying::moving(int64_t now) const
     Scope scope(Fit::Kept, "np");
     return dirty_ || seek_dirty_ || (!lyrics_shown() && nout_at(now) != nout_drawn_) ||
            (lyrics_shown() && shown_.track == line_track_ && lyric_index() != line_shown_) ||
-           (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale() || backdrop_stale(now) ||
+           (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale(now) || backdrop_stale(now) ||
            backdrop_fading(now) || (plain_shown() && plain_scroll_.moving()) || pressing(now) || slide_busy();
 }
 
@@ -3706,7 +3783,7 @@ std::string NowPlaying::text_key() const
 void NowPlaying::status_step(int64_t now, bool first)
 {
     int sa = alpha256(idle_alpha(now));
-    StatusSeen live = status_live();
+    StatusSeen live = status_live(now);
     bool seen = first || !(live == status_seen_);
     if (seen && keep_ && !first && !kept_.status && !held_view_.on) {
         kept_.status = true;
@@ -4820,6 +4897,7 @@ void NowPlaying::status_seen_drawn()
     percent_drawn_ = status_seen_.percent;
     volume_drawn_ = status_seen_.volume;
     play_drawn_ = status_seen_.play;
+    dark_drawn_ = status_seen_.dark;
 }
 
 Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a)
@@ -4847,10 +4925,13 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
         parts_.status = std::clamp(a, 0, 256);
         const StatusSeen& st = h ? h->status : old_bar ? kept_.seen : status_seen_;
         prof::Scope pn(prof::NpStatus);
+        int x0 = 0;
         Ink ink(c, InkRole::Plane, kPartStatus);
         if (!draw_status(c, fonts_, glyphs_, st.battery, st.play, parts_.status, st.bt, st.clock, st.percent, st.wifi,
-                         st.volume, kNpStatus, st.link))
+                         st.volume, kNpStatus, st.link, strip_ink(st.dark), &x0))
             mark(kSiteDrawStatus);
+        if (!h && !old_bar)
+            strip_from(x0);
         break;
     }
     case kTailNpShade: {

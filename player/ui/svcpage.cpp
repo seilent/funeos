@@ -1079,7 +1079,7 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
         CoverTile cover = CoverTile::Wait;
         const Image* img = sr ? tiles_.service(id_, sr->art, tile, SvcArtPrio::Tile, &cover) : nullptr;
         if (sr && !twin_)
-            art_cells_.push_back({t, tile, 0xFFFFFFFFu, sr->art});
+            art_cells_.push_back({t, tile, 0xFFFFFFFFu, sr->art, !img});
         fx drop = tok::tileCaptionDrop;
         fx pitch = tok::tileCaptionPitch;
         Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
@@ -1120,7 +1120,7 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
     CoverTile cover = CoverTile::Wait;
     const Image* img = r ? tiles_.service(id_, r->art, side, SvcArtPrio::Tile, &cover) : nullptr;
     if (r && !twin_)
-        art_cells_.push_back({art, side, 0xFFFFFFFFu, r->art});
+        art_cells_.push_back({art, side, 0xFFFFFFFFu, r->art, !img});
     if (!draw_art_tile(c, fonts_, img, r && cover == CoverTile::None, r ? r->title : std::string(), art, 0,
                        role::boxCaptionLib, tok::boxLines >> kFxBits))
         retry_ = true;
@@ -1516,6 +1516,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
     bool was = retry_;
     retry_ = false;
     if (mode_ == Mode::Album) {
+        bool missing = false;
         c.set_clip(kScreen);
         c.ground(kScreen, flat_ground(c, ui_scheme()));
         {
@@ -1532,6 +1533,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
                 retry_ = true;
             int ax = px(tok::albumArtX), ay = px(tok::albumArtTop), side = std_px(tok::tileL);
             const Image* img = tiles_.service(id_, art_, side, SvcArtPrio::Tile);
+            missing = !img;
             if (img)
                 c.blit(*img, ax, ay);
             else
@@ -1539,6 +1541,8 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
         }
         c.set_clip(content_rect());
         draw_content(c, now, hide_focus, covered);
+        if (!twin_ && !art_cells_.empty())
+            art_cells_.front().bare = missing;
         paint_thumb(c, now);
         c.set_clip(kScreen);
         drawn_off_ = pane().offset();

@@ -20,6 +20,7 @@ struct ArtCell {
     int px = 0;
     uint32_t album = 0xFFFFFFFFu;
     std::string ref;
+    bool bare = false;
 };
 using ArtCells = std::vector<ArtCell>;
 void held_add(HeldRows& v, Rect r);

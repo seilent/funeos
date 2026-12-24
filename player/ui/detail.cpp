@@ -796,7 +796,7 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     CoverTile cover = CoverTile::Wait;
     const Image* img = tiles_.get_list(album, side, &panes_[0], now, rank, &cover);
     if (album != hidden && !twin_)
-        art_cells_.push_back({art, side, album, {}});
+        art_cells_.push_back({art, side, album, {}, !img});
     if (album != hidden) {
         if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, snap_->str(a.title), art, 0, role::boxCaptionLib,
                            tok::boxLines >> kFxBits))
@@ -1690,9 +1690,11 @@ void AlbumPage::draw_art(Canvas& c)
     const Image* img = art_tile(shown);
     if (!shown)
         return;
+    int grid = std_px(kGridTile), want = side <= grid ? grid : std_px(tok::tileL);
     if (!twin_ && snap_ && album_ < snap_->albums())
-        for (int s : {std_px(kGridTile), std_px(tok::tileL)})
-            art_cells_.push_back({Rect{ax, ay, ax + side, ay + side}, s, album_, {}});
+        for (int s : {grid, std_px(tok::tileL)})
+            art_cells_.push_back(
+                {Rect{ax, ay, ax + side, ay + side}, s, album_, {}, !img || (s == want && img->w != want)});
     Rect keep = c.clip();
     c.set_clip(Rect{ax, ay, ax + side, ay + side}.intersect(keep));
     if (!img)

@@ -55955,20 +55955,27 @@ void App::rest_art(PageId id)
     std::swap(s.cells, s.was);
     s.cells.resize(cells->size());
     bool same = s.on && s.was.size() == cells->size();
+    auto cover_at = [&](const ArtCell& c, uint32_t& gen) {
+        return c.ref.empty() ? tiles_.album_cover(c.album, c.px, &gen) : tiles_.service_cover(svc, c.ref, c.px, &gen);
+    };
     for (size_t i = 0; i < cells->size(); i++) {
         const ArtCell& c = (*cells)[i];
         uint32_t gen = 0;
-        CoverTile cover = c.ref.empty() ? tiles_.album_cover(c.album, c.px, &gen)
-                                        : tiles_.service_cover(svc, c.ref, c.px, &gen);
+        CoverTile cover = cover_at(c, gen);
         uint64_t at = stamp_mix({(uint64_t)(int64_t)c.r.x0, (uint64_t)(int64_t)c.r.y0, (uint64_t)(int64_t)c.r.x1,
                                  (uint64_t)(int64_t)c.r.y1, c.album, hash64(c.ref), (uint64_t)c.px});
         s.cells[i] = {at, stamp_mix({(uint64_t)cover, gen})};
         same = same && s.was[i].first == at;
     }
+    auto due = [&](size_t i) {
+        const ArtCell& c = (*cells)[i];
+        uint32_t gen = 0;
+        return same ? s.cells[i].second != s.was[i].second : c.bare && cover_at(c, gen) == CoverTile::Ready;
+    };
     Rect lp[DamageLog::kParts];
     int k = 0;
-    for (size_t i = 0; same && i < s.cells.size(); i++)
-        if (s.cells[i].second != s.was[i].second) {
+    for (size_t i = 0; i < s.cells.size(); i++)
+        if (due(i)) {
             const Rect& r = (*cells)[i].r;
             rest_bump(r, {}, false);
             if (k < DamageLog::kParts)

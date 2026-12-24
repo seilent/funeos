@@ -240,7 +240,7 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     CoverTile cover = CoverTile::Wait;
     const Image* img = tiles_.get_list(cell.album, side, &list_, now, rank, &cover);
     if (cell.album != hidden_ && !twin_)
-        art_cells_.push_back({art, side, cell.album, {}});
+        art_cells_.push_back({art, side, cell.album, {}, !img});
     bool lit = row == list_.ring_row();
     fx frame = lit ? 0 : list_.press_frame(row, 0, now);
     if (cell.album != hidden_) {

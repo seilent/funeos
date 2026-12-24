@@ -1106,7 +1106,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         const Image* img =
             grid_art(cell, rank >= 0) ? tiles_.get_list(cell.album, tile, &pane, now, rank + i, &cover) : nullptr;
         if (rank >= 0 && cell.album != hidden && grid_art(cell, true) && !twin_)
-            art_cells_.push_back({t, tile, cell.album, {}});
+            art_cells_.push_back({t, tile, cell.album, {}, !img});
         if (rank >= 0 && cell.album != hidden) {
             if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t, focused ? px(tok::focus_border) : 0,
                                role::boxCaptionLib, tok::boxLines >> kFxBits))
@@ -1299,7 +1299,7 @@ void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& ra
     each_row_thumb(r, [&](uint32_t album, int x, int side) {
         const Image* img = tiles_.get_list(album, side, &pane, now, rank++);
         if (album != hidden_ && !twin_)
-            art_cells_.push_back({Rect{x, y, x + side, y + side}, side, album, {}});
+            art_cells_.push_back({Rect{x, y, x + side, y + side}, side, album, {}, !img});
         if (img && album != hidden_)
             draw_art_tile(c, img, Rect{x, y, x + side, y + side}, 0, z);
     });

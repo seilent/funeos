@@ -33821,7 +33821,8 @@ const char* App::animating_term(bool pan) const
     if (const char* t = card_term())
         return t;
     if (over_ != Over::None)
-        return (over_moving_ || over_dirty_ || over_show_ || over_press_ || (over_ == Over::Jump && deco_dirty_) ||
+        return (over_moving_ || over_dirty_ || over_show_ || over_press_ ||
+                (over_ == Over::Jump && (deco_dirty_ || jump_trails())) ||
                menu_moving(now_) || over_thumb_fading(now_) || kbd_owed(now_) ||
                (over_ == Over::Sheet && sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_)) ||
                (bar_over() && look_due(now_)))
@@ -49122,13 +49123,15 @@ int64_t App::jump_wake() const
     return jcontent_owed_ && jcontent_tries_ < kTwinRetries ? jcontent_owed_at_ + kQuietMs : -1;
 }
 
+bool App::grid_whole(uint32_t v) const
+{
+    return backend_.layer_whole(kOvGridA, v) &&
+           (jcontent_.content_px() <= kPortraitH || backend_.layer_whole(kOvGridB, v));
+}
+
 void App::jump_shown()
 {
-    bool two = jcontent_.content_px() > kPortraitH;
-    auto both = [&](uint32_t v) {
-        return backend_.layer_whole(kOvGridA, v) && (!two || backend_.layer_whole(kOvGridB, v));
-    };
-    if (both(jcontent_ver_) || !both(jcontent_shown_))
+    if (grid_whole(jcontent_ver_) || !grid_whole(jcontent_shown_))
         jcontent_shown_ = jcontent_ver_;
     const JumpPartsAt& cur = jparts_at_[jparts_ver_ % DamageLog::kDepth];
     auto same = [&](uint32_t v) {
@@ -49147,7 +49150,11 @@ void App::jump_shown()
     jparts_shown_ = pick;
 }
 
-bool App::jump_trails() const { return jcontent_shown_ != jcontent_ver_ || jparts_shown_ != jparts_ver_; }
+bool App::jump_trails() const
+{
+    return (jcontent_shown_ != jcontent_ver_ && grid_whole(jcontent_ver_)) ||
+           (jparts_shown_ != jparts_ver_ && backend_.layer_whole(kOvParts, jparts_ver_));
+}
 
 bool App::jump_extent(uint16_t id, PaintedExt& e) const
 {
@@ -49583,7 +49590,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
     if (rise_end_ < 0 && bar_kind())
         rise_end_ = std::max(now, over_start_ + overlay_dur());
     if (over_ == Over::Jump && !over_dirty_ && !jump_.moving() &&
-        (deco_dirty_ || jump_.animating(now) || jump_.thumb_stale(now))) {
+        (deco_dirty_ || jump_.animating(now) || jump_.thumb_stale(now) || jump_trails())) {
         Rect d = jump_damage();
         if (deco_dirty_ || jump_.animating(now))
             jump_decos(jump_, now, false);

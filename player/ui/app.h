@@ -3893,6 +3893,7 @@ private:
     void jump_ink_whole();
     uint32_t jink_checked_ = 0;
 #endif
+    bool grid_whole(uint32_t v) const;
     bool jump_trails() const;
     Rect jump_damage() const;
     void kbd_touch(int64_t now);

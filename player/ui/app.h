@@ -5705,7 +5705,8 @@ private:
         int item = -1, leave = 0, arrive = 1, slice = 0, slices = 2;
         uint32_t seq = 0;
         bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false, taken = false;
-        bool swapped = false, held = false, leave_held = false, whole = false, glyphs = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
+        uint32_t landed = 0;
+        bool swapped = false, held = false, leave_held = false, whole = false, glyphs = false, reglyphed = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
         int64_t swapped_at = -1, shown = -1, t0 = 0, np_land_at = -1;
         bool np_wait_said = false, np_land_said = false, cap_said = false, strips_said = false;
         std::string word, zoom, leave_word;

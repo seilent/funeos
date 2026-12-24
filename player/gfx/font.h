@@ -227,6 +227,7 @@ public:
     void set_idle_ahead(bool pending);
     void set_ui(bool busy, bool ahead);
     bool warm_queued() const;
+    bool fetching() const;
     void next_frame()
     {
         frame_++;

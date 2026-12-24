@@ -887,6 +887,7 @@ static_assert(NowPlaying::kParts <= 32 && NowPlaying::kParts < kNpRoleParts,
 constexpr uint32_t kWarmQuiet = 1, kWarmDue = 2, kWarmMotion = 4, kWarmLyrics = 8, kWarmVariant = 16, kWarmOverlay = 32,
                    kWarmFinger = 64, kWarmSaver = 128, kWarmFit = 256, kWarmThrown = 512;
 constexpr int kWarmGlyphs = 4;
+constexpr int kArriveStepMs = 17;
 constexpr bool kLayerPrep = !Backend::kWarm;
 constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
 constexpr int kPrebuildMs = kQuietMs;
@@ -43069,10 +43070,12 @@ void App::move_slice(int64_t at, bool all)
         all = true;
     if (m.slice > 0 && !(m.stamp == page_warm(m.to)))
         m.slice = 0;
-    bool reglyph = false;
-#ifdef FD_GL
-    reglyph = m.arrive_ok && m.arrive_owed && !m.whole && !m.glyphs && !m.pressed && !started;
-#endif
+    bool reglyph = m.arrive_ok && m.arrive_owed && !m.whole && !m.reglyphed && !m.pressed && !started;
+    if (reglyph) {
+        bool last = move_.at(Part::Content, Prop::A, at + (m.slices + 1) * kArriveStepMs) > 0;
+        reglyph = last || (fonts_.landed() != m.landed && !fonts_.fetching());
+        m.reglyphed = reglyph;
+    }
     if (m.arrive_ok && (!(m.stamp == page_warm(m.to)) || (started && m.arrive_owed && !m.whole) || reglyph)) {
         m.arrive_ok = false;
         m.slice = 0;
@@ -43098,6 +43101,7 @@ void App::move_slice(int64_t at, bool all)
     }
     if (m.slice == 0) {
         m.stamp = page_warm(m.to);
+        m.landed = fonts_.landed();
         m.arrive_owed = false;
         m.pressed = false;
     }

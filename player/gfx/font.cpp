@@ -2450,6 +2450,13 @@ bool Fonts::warm_queued() const
     return false;
 }
 
+bool Fonts::fetching() const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    return loading_ || !loads_.empty() || !done_.empty() || (busy_on_ && busy_.need < Need::Warm) ||
+           std::any_of(jobs_.begin(), jobs_.end(), [](const Job& j) { return j.need < Need::Warm; });
+}
+
 bool Fonts::owes() const
 {
     if (!th_.joinable())

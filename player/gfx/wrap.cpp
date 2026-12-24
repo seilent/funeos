@@ -326,7 +326,8 @@ void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s
             p = q;
             if (!breaks || breaks(q))
                 bp = q;
-            if (!breaks && q - 1 > pb && (s[q - 1] == '.' || s[q - 1] == '_' || s[q - 1] == '-'))
+            if (!breaks && q - 1 > pb && (s[q - 1] == '.' || s[q - 1] == '_' || s[q - 1] == '-' ||
+                                          (s[q - 1] == '/' && s.substr(q, 1) != "/")))
                 mp = q;
         }
         lb = pb;

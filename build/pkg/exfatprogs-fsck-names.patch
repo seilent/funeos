@@ -1,0 +1,64 @@
+--- a/fsck/fsck.c
++++ b/fsck/fsck.c
+@@ -704,12 +704,25 @@
+ 			ER_DE_DUPLICATED_NAME, "filename is duplicated");
+ }
+ 
++#define NAME_BITS	(1u << 20)
++#define NAME_MAP_SIZE	EXFAT_BITMAP_SIZE(EXFAT_MAX_HASH_COUNT + NAME_BITS)
++
++static unsigned int name_bit(const __le16 *name, size_t len)
++{
++	uint32_t h = 2166136261u;
++
++	while (len--)
++		h = (h ^ le16_to_cpu(*name++)) * 16777619u;
++	return EXFAT_MAX_HASH_COUNT + ((h ^ h >> 20) & (NAME_BITS - 1));
++}
++
+ static int check_name_dentry_set(struct exfat_de_iter *iter,
+ 				 struct exfat_inode *inode)
+ {
+ 	struct exfat_dentry *stream_de;
+ 	size_t name_len;
+ 	__u16 hash;
++	unsigned int bit;
+ 	int ret = 0;
+ 
+ 	exfat_de_iter_get(iter, 1, &stream_de);
+@@ -750,10 +763,14 @@
+ 		}
+ 	}
+ 
+-	if (BITMAP_GET(iter->name_hash_bitmap, hash)) {
++	bit = name_bit(inode->name, name_len);
++	if (BITMAP_GET(iter->name_hash_bitmap, hash) &&
++	    BITMAP_GET(iter->name_hash_bitmap, bit)) {
+ 		ret = handle_duplicated_filename(iter, inode);
+-	} else
++	} else {
+ 		BITMAP_SET(iter->name_hash_bitmap, hash);
++		BITMAP_SET(iter->name_hash_bitmap, bit);
++	}
+ 
+ 	return ret;
+ }
+@@ -1411,8 +1428,7 @@
+ 		return ret;
+ 
+ 	de_iter->name_hash_bitmap = fsck->name_hash_bitmap;
+-	memset(fsck->name_hash_bitmap, 0,
+-			EXFAT_BITMAP_SIZE(EXFAT_MAX_HASH_COUNT));
++	memset(fsck->name_hash_bitmap, 0, NAME_MAP_SIZE);
+ 
+ 	while (1) {
+ 		ret = exfat_de_iter_get(de_iter, 0, &dentry);
+@@ -1553,7 +1569,7 @@
+ 		return -ENOENT;
+ 	}
+ 
+-	fsck->name_hash_bitmap = malloc(EXFAT_BITMAP_SIZE(EXFAT_MAX_HASH_COUNT));
++	fsck->name_hash_bitmap = malloc(NAME_MAP_SIZE);
+ 	if (!fsck->name_hash_bitmap) {
+ 		exfat_err("failed to allocate name hash bitmap\n");
+ 		return nomem("name hash");

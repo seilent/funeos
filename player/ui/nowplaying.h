@@ -289,7 +289,11 @@ public:
     int lyric_sheets(uint16_t* id, int cap) const;
     int lyric_owed(uint16_t* id, int cap) const;
     int lyric_keys(uint16_t* id, uint32_t* ver, int cap) const;
-    bool lyric_short() const { return lyr_short_; }
+    Rect plain_seen() const { return plain_.src; }
+    bool lyric_short() const
+    {
+        return lyr_short_ || (plain_shown() && plain_text() && !(plain_.live && plain_.full));
+    }
     bool lyric_whole() const;
     void lyric_cut() { lyr_raster_ = true; }
     void lyric_leave(int64_t now);
@@ -303,8 +307,7 @@ public:
     int status_alpha() const { return status_a_; }
     void set_scrimmed(bool on) { scrimmed_ = on; }
     bool interacting(int64_t now) const;
-    bool plain_text() const { return lyrics_shown() && has_lyrics() && lyrics_->lines.empty(); }
-    bool by_ops() const { return kQuadDim ? !plain_text() : !lyrics_shown(); }
+    bool by_ops() const { return kQuadDim || !lyrics_shown(); }
     int text_ahead() const { return kept_.text >= 0 ? text_slot_ : ahead_ ? text_slot_ ^ 1 : -1; }
     int text_slot() const { return text_slot_; }
     void set_keep(bool on);
@@ -706,7 +709,8 @@ public:
     }
     bool lyr_moving(int64_t now) const
     {
-        return (slide_at_ >= 0 && now - slide_at_ < slide_d_) || (plain_shown() && plain_scroll_.moving());
+        return (slide_at_ >= 0 && now - slide_at_ < slide_d_) || (plain_shown() && plain_scroll_.moving()) ||
+               edge_owed(now);
     }
     bool dim_moving(int64_t now) const
     {
@@ -728,6 +732,8 @@ public:
             p.drop();
         if (title_glow_.off())
             mark(kSiteCancelGlow);
+        if (plain_drag_)
+            mark(kSiteLyricsUp);
         touch_down_ = plain_down_ = plain_drag_ = plain_caught_ = false;
         plain_scroll_.end_drag();
         seek_dirty_ = seek_dirty_ || seeking_;
@@ -1212,6 +1218,23 @@ private:
     void draw_mark(Canvas& c, int ax, int ay, int side, fx press);
     bool has_lyrics() const;
     bool plain_shown() const { return lyrics_shown() && line_shown_ == kNoLyrics && has_lyrics(); }
+    bool plain_text() const { return has_lyrics() && lyrics_->lines.empty(); }
+    bool plain_on() const
+    {
+        return lyrics_shown() && !plain_lines_.empty() &&
+               (plain_.live || (plain_text() && plain_track_ == lyrics_->track));
+    }
+    uint32_t plain_ver() const { return 1 + (uint32_t)plain_lines_.size(); }
+    static int plain_right(const GlyphRun& r)
+    {
+        int right = px(tok::canvasW - tok::edge);
+        return std::max(right, std::min(px(tok::scrollbar_x), right + ((r.ink_right64 + 63) >> 6)));
+    }
+    bool plain_extent(PaintedExt& e) const;
+    Rect plain_damage(uint32_t v0, uint32_t v1) const;
+    Painted plain_content(uint32_t v, Canvas& c, int ox, int oy, int a);
+    void plain_step(bool waits, int64_t now);
+    bool thumb_step(int64_t now, Rect& r);
     fx lyrics_bottom(fx pitch) const;
     enum class LyrView : uint8_t { None, Column, Plain };
     void draw_lyrics(Canvas& c, int64_t now);
@@ -1241,6 +1264,7 @@ private:
         bool cut = false;
     };
     static constexpr int kSheetWraps = 4, kSheetCutRows = 4, kSheetLines = 3;
+    static constexpr uint8_t kEdgeRow = 1;
     struct LyrDraw {
         uint16_t layer = 0;
         uint32_t ver = 0;
@@ -1290,6 +1314,7 @@ private:
     int sheet_slot(bool big, int lo, int hi) const;
     bool sheet_build(bool big, int from, int lo, int hi, bool cut, bool force, int64_t now);
     bool sheet_extent(uint16_t id, PaintedExt& e) const;
+    template <class F> Painted ink_layer(F&& rows);
     Painted sheet_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
     bool row_ink(Canvas& c, const GlyphRun& r, int x64, int base, int a, Rect clip);
     void column_layout(int from, int to, fx p);
@@ -1300,9 +1325,41 @@ private:
     struct PlainRow {
         int line, base, y0, y1;
         Rect clip;
+        bool edge;
     };
+    struct EdgeRow {
+        int line = -1;
+        Rect r;
+        bool operator==(const EdgeRow& o) const { return line == o.line && r.y0 == o.r.y0 && r.y1 == o.r.y1; }
+    };
+    struct PlainEdge {
+        EdgeRow at[2], key[2];
+        int a = 0, slot = -1;
+        uint32_t ver = 0, gen = 0;
+        int64_t seen = 0, ask_at = 0;
+        bool cut = false;
+        Tween fade;
+
+        bool on() const { return at[0].line >= 0 || at[1].line >= 0; }
+    };
+    struct PlainView {
+        Rect src, clip;
+        int y = 0, x1 = 0;
+        uint32_t gen = 0;
+        bool full = false, live = false, cold = false;
+        PlainEdge edge;
+    };
+    std::pair<int, int> run_ink(const GlyphRun& r);
+    std::pair<int, int> tight_ink(const GlyphRun& r);
     void plain_layout(int64_t now);
-    void paint_plain(Canvas& c);
+    bool edge_step(int64_t now);
+    bool edge_held() const;
+    bool edge_whole() const { return edge_held() && lyr_whole_[plain_.edge.slot] == plain_.edge.ver; }
+    bool edge_ready() const { return !plain_.edge.on() || plain_.edge.a >= 256 || edge_whole(); }
+    void edge_sheet(int64_t now);
+    void edge_draws();
+    bool edge_owed(int64_t now) const;
+    void paint_plain(Canvas& c, const Rect* part = nullptr);
     Backdrop backdrop(int64_t now) const;
     void paint_backdrop(Canvas& c, const Backdrop& b, Rect r);
     void log_form(const char* form);
@@ -1465,6 +1522,8 @@ private:
     std::vector<RowDraw> row_draws_;
     std::vector<Form> forms_;
     std::vector<PlainRow> plain_rows_;
+    PlainView plain_;
+    uint32_t plain_whole_ = 0;
     Sheet sheets_[2][kSheets];
     SheetText sheet_text_;
     uint32_t sheet_ver_ = 0, sheet_gen_ = 1, lyrics_rev_ = 0;
@@ -1563,6 +1622,7 @@ private:
         std::vector<ColumnRow> col_rows;
         std::vector<Form> forms;
         std::vector<PlainRow> plain_rows;
+        PlainView plain;
         fx col_bottom = 0;
         std::vector<std::vector<GlyphRun>> wrap[2];
         std::vector<uint8_t> wrap_done[2];

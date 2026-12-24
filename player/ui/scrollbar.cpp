@@ -103,10 +103,12 @@ Thumb thumb_of(const ListView& l)
     return thumb_of(px64(top), px64(l.bottom()), (pos64)l.bottom() - top, l.row_top(l.model()->count()), off - lift);
 }
 
+uint32_t thumb_rgb() { return kWhite; }
+
 void draw_thumb(Canvas& c, const Thumb& t)
 {
     if (t.on())
-        c.blend(t.r, kWhite, alpha256(t.a));
+        c.blend(t.r, thumb_rgb(), alpha256(t.a));
 }
 
 Rect thumb_column(const Thumb& a, const Thumb& b) { return a.r.unite(b.r); }

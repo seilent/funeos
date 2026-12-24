@@ -53,6 +53,7 @@ struct DrawMark {
 Thumb thumb_of(int top, int bottom, int64_t view, int64_t content, int64_t scrolled);
 Thumb thumb_of(const Scroll& s, fx top, fx bottom);
 Thumb thumb_of(const ListView& l);
+uint32_t thumb_rgb();
 void draw_thumb(Canvas& c, const Thumb& t);
 Rect thumb_column(const Thumb& a, const Thumb& b);
 

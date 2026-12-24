@@ -845,8 +845,11 @@ void NowPlaying::hold_lines(bool on, int64_t now)
 {
     Scope scope(Fit::Kept, "np");
     lines_held_ = false;
-    if (on)
+    if (on) {
         step_lyrics(now);
+        if (!plain_scroll_.moving())
+            plain_.edge.fade.set(0);
+    }
     lines_held_ = on;
 }
 
@@ -941,7 +944,7 @@ void NowPlaying::set_lyrics_mode(bool on)
         land_kept(true, false);
         lyr_draws_.clear();
         sheet_marks();
-        lyr_short_ = false;
+        plain_.live = lyr_short_ = false;
         lyr_wait_at_ = -1;
     }
     mark(kSiteLyricsMode);
@@ -1321,6 +1324,26 @@ void NowPlaying::sheet_text()
     sheet_ask_at_[0] = sheet_ask_at_[1] = -1;
 }
 
+std::pair<int, int> NowPlaying::run_ink(const GlyphRun& r)
+{
+    if (!r.is_plain)
+        return {std::max(r.up, (r.ink_top64 + 63) >> 6), std::max(r.down, (r.ink_bottom64 + 63) >> 6)};
+    int top = 0, bottom = 0, p = r.st.px;
+    fonts_.ink_rows(r.st, r.plain.c_str(), top, bottom);
+    bool face = top == -fonts_.ascent(p) && bottom == fonts_.descent(p);
+    return {(face ? fonts_.ink_ascent(p) : -top) + 1, (face ? fonts_.ink_descent(p) : bottom) + 1};
+}
+
+std::pair<int, int> NowPlaying::tight_ink(const GlyphRun& r)
+{
+    int top = 0, bottom = 0;
+    if (!r.is_plain)
+        return fonts_.ink_rows(r, top, bottom) ? std::pair{-top, bottom} : run_ink(r);
+    fonts_.ink_rows(r.st, r.plain.c_str(), top, bottom);
+    bool face = top == -fonts_.ascent(r.st.px) && bottom == fonts_.descent(r.st.px);
+    return face ? run_ink(r) : std::pair{-top, bottom};
+}
+
 bool NowPlaying::sheet_add(Sheet& s, int line, uint8_t kind, const std::vector<GlyphRun>& runs, size_t n, fx pitch,
                            fx mid, bool rtl)
 {
@@ -1328,17 +1351,8 @@ bool NowPlaying::sheet_add(Sheet& s, int line, uint8_t kind, const std::vector<G
     int edge = px(tok::edge), right = px(tok::canvasW - tok::edge), cap = px(tok::scrollbar_x);
     int left64 = to64(tok::edge) - 64 * edge, right64 = to64(tok::canvasW - tok::edge) - 64 * edge;
     std::vector<std::pair<int, int>> ink(n);
-    for (size_t i = 0; i < n; i++) {
-        const GlyphRun& r = runs[i];
-        if (!r.is_plain) {
-            ink[i] = {std::max(r.up, (r.ink_top64 + 63) >> 6), std::max(r.down, (r.ink_bottom64 + 63) >> 6)};
-            continue;
-        }
-        int top = 0, bottom = 0, p = r.st.px;
-        fonts_.ink_rows(r.st, r.plain.c_str(), top, bottom);
-        bool face = top == -fonts_.ascent(p) && bottom == fonts_.descent(p);
-        ink[i] = {(face ? fonts_.ink_ascent(p) : -top) + 1, (face ? fonts_.ink_descent(p) : bottom) + 1};
-    }
+    for (size_t i = 0; i < n; i++)
+        ink[i] = run_ink(runs[i]);
     int base = s.h, end = s.h;
     for (size_t i = 0; i < n; i++)
         base = std::max(base, s.h + ink[i].first - drop(i));
@@ -1567,30 +1581,96 @@ bool NowPlaying::sheet_extent(uint16_t id, PaintedExt& e) const
     return true;
 }
 
+template <class F> Painted NowPlaying::ink_layer(F&& rows)
+{
+    NpParts keep = parts_;
+    parts_ = {};
+    uint32_t owe = fonts_.owed_epoch(), misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
+    bool ok = rows();
+    parts_ = keep;
+    return ok && fonts_.owed_epoch() == owe && fonts_.fallback_misses() == misses && fonts_.deferrals() == deferred
+               ? Painted::Done
+               : Painted::Owed;
+}
+
 Painted NowPlaying::sheet_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a)
 {
     const Sheet* s = sheet_at(id);
     if (!s || s->ver != v)
         return Painted::Gone;
-    NpParts keep = parts_;
-    parts_ = {};
-    uint32_t owe = fonts_.owed_epoch(), misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
-    Rect cl = c.clip();
-    bool ok = true;
-    for (const SheetEntry& e : s->entries) {
-        if (e.y1 + oy <= cl.y0 || e.y0 + oy >= cl.y1)
-            continue;
-        for (int i = e.row; i < e.row + e.rows; i++) {
-            const SheetRow& r = s->rows[(size_t)i];
-            ok = row_ink(c, r.run, r.x64 + 64 * ox, r.base + oy, std::clamp(a, 0, 256),
-                         Rect{ox, e.y0 + oy, ox + r.x1, e.y1 + oy}) &&
+    return ink_layer([&] {
+        Rect cl = c.clip();
+        bool ok = true;
+        for (const SheetEntry& e : s->entries) {
+            if (e.y1 + oy <= cl.y0 || e.y0 + oy >= cl.y1)
+                continue;
+            for (int i = e.row; i < e.row + e.rows; i++) {
+                const SheetRow& r = s->rows[(size_t)i];
+                ok = row_ink(c, r.run, r.x64 + 64 * ox, r.base + oy, std::clamp(a, 0, 256),
+                             Rect{ox, e.y0 + oy, ox + r.x1, e.y1 + oy}) &&
+                     ok;
+            }
+        }
+        return ok;
+    });
+}
+
+bool NowPlaying::plain_extent(PaintedExt& e) const
+{
+    if (!plain_on())
+        return false;
+    Scope scope(Fit::Kept, "np");
+    int end = px64((pos64)plain_lines_.size() * sz().npAlbumPitch), h = kPortraitH;
+    end = std::max(end, plain_.src.y1);
+    e.r = Rect{px(tok::edge), 0, std::max(px(tok::canvasW - tok::edge), px(tok::scrollbar_x)), end};
+    if (plain_.cold || !plain_.live) {
+        e.r.y0 = plain_.src.y0;
+        e.r.y1 = plain_.src.y1;
+        if (e.r.empty())
+            return false;
+    } else if (end > 3 * h) {
+        e.r.y0 = std::clamp((plain_.src.y0 + plain_.src.y1) / 2 - h, 0, end - 2 * h);
+        e.r.y1 = e.r.y0 + 2 * h;
+    }
+    e.version = plain_ver();
+    e.gen = plain_.gen;
+    e.bind = PaintedBind::Band;
+    e.nowindow = true;
+    e.pieces = true;
+    return true;
+}
+
+Rect NowPlaying::plain_damage(uint32_t v0, uint32_t v1) const
+{
+    Scope scope(Fit::Kept, "np");
+    pos64 pitch = sz().npAlbumPitch;
+    int up = px64(pitch);
+    return Rect{0, px64((pos64)(v0 - 1) * pitch) - up, kPortraitW, px64((pos64)(v1 - 1) * pitch) + up};
+}
+
+Painted NowPlaying::plain_content(uint32_t v, Canvas& c, int ox, int oy, int a)
+{
+    if (!plain_on() || v < 1 || v > plain_ver())
+        return Painted::Gone;
+    return ink_layer([&] {
+        pos64 pitch = sz().npAlbumPitch;
+        fx half = (sz().npAlbumPitch + fx_mul(tok::capHeight, sz().npPlainAlbum.size)) / 2;
+        int x64 = to64(tok::edge), right64 = to64(tok::canvasW - tok::edge), up = px64(pitch), edge = px(tok::edge);
+        bool rtl = lyr_dir_ == Dir::Rtl, ok = true;
+        Rect cl = c.clip();
+        for (size_t i = (size_t)std::max(0, (cl.y0 - oy) / std::max(up, 1) - 2); i + 1 < v; i++) {
+            pos64 doc = (pos64)i * pitch;
+            if (px64(doc) - up + oy >= cl.y1)
+                break;
+            const GlyphRun& w = plain_lines_[i];
+            if (!w.is_plain && w.g.empty())
+                continue;
+            ok = row_ink(c, w, (rtl ? right64 - w.width64 : x64) + 64 * ox, px64(doc + half) + oy,
+                         std::clamp(a, 0, 256), Rect{edge + ox, cl.y0, plain_right(w) + ox, cl.y1}) &&
                  ok;
         }
-    }
-    parts_ = keep;
-    return ok && fonts_.owed_epoch() == owe && fonts_.fallback_misses() == misses && fonts_.deferrals() == deferred
-               ? Painted::Done
-               : Painted::Owed;
+        return ok;
+    });
 }
 
 bool NowPlaying::lyric_ready(int from, int to, int64_t now)
@@ -1674,6 +1754,7 @@ void NowPlaying::lyric_draws(int64_t now)
             continue;
         lyr_draws_.push_back(d);
     }
+    edge_draws();
     sheet_marks();
 }
 
@@ -1681,13 +1762,35 @@ void NowPlaying::lyric_lay(int64_t now)
 {
     lyr_text_ = sheet_gen_;
     lyr_line_ = line_shown_;
-    if (line_shown_ == kNoLyrics && has_lyrics()) {
+    plain_.live = plain_.live && plain_shown() && plain_text();
+    if (plain_shown()) {
         slide_track_ = kNone;
         forms_.clear();
     } else {
         lyric_view(now);
     }
     lyric_draws(now);
+}
+
+void NowPlaying::plain_step(bool waits, int64_t now)
+{
+    plain_layout(now);
+    bool late = lyr_wait_at_ >= 0 && now - lyr_wait_at_ >= kSheetHoldMs;
+    if (waits && !plain_.live && !late && !(plain_.full && plain_whole_ == plain_.gen && edge_ready())) {
+        if (lyr_wait_at_ < 0) {
+            lyr_wait_at_ = now;
+            lyr_wait_old_ = true;
+        }
+        slide_at_ = -1;
+        return;
+    }
+    if (lyr_wait_at_ >= 0 && now > lyr_wait_at_)
+        log_info("funeos: lyrics wait plain %lld ms, %zu rows\n", (long long)(now - lyr_wait_at_),
+                 plain_lines_.size());
+    lyr_wait_at_ = -1;
+    plain_.live = true;
+    step_lyrics(now);
+    lyric_lay(now);
 }
 
 void NowPlaying::lyric_step(int64_t now)
@@ -1697,14 +1800,19 @@ void NowPlaying::lyric_step(int64_t now)
     bool fresh = shown_.track != line_track_, old = lyr_text_ != sheet_gen_;
     int line = lyric_index();
     bool waits = (lyr_gate_ == LyrGate::Wait || lyr_gate_ == LyrGate::Pose) && !lines_held_ && !pending;
-    if (std::exchange(lyr_raster_, false) && waits) {
+    bool raster = std::exchange(lyr_raster_, false);
+    if (plain_text()) {
+        plain_step(waits && !raster, now);
+        return;
+    }
+    if (raster && waits) {
         lyr_wait_at_ = -1;
         if (fresh)
             step_lyrics(now);
         lyric_lay(now);
         return;
     }
-    waits = waits && (fresh || old || line != line_shown_) && !(line == kNoLyrics && has_lyrics());
+    waits = waits && (fresh || old || line != line_shown_);
     bool slides = !fresh && !old && line > 0 && line == line_shown_ + 1;
     if (waits && !lyric_ready(slides ? line_shown_ : line, line, now)) {
         if (lyr_wait_at_ < 0) {
@@ -1715,6 +1823,7 @@ void NowPlaying::lyric_step(int64_t now)
             slide_at_ = -1;
             if (old && now - lyr_wait_at_ >= kSheetHoldMs) {
                 ops_gen_++;
+                plain_.live = false;
                 lyr_draws_.clear();
                 sheet_marks();
             }
@@ -1748,6 +1857,8 @@ void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, int64_t now
     lyr_gate_ = gate;
     for (int i = 0; i < kLyrSheets; i++)
         lyr_whole_[i] = whole >> i & 1 ? sheets_[i / kSheets][i % kSheets].ver : 0;
+    plain_whole_ = whole >> kLyrSheets & 1 ? plain_.gen : 0;
+    plain_.cold = plain_.cold && plain_whole_ != plain_.gen && (gate == LyrGate::Ask || gate == LyrGate::Pose);
     bool shown = lyrics_shown() && by_ops();
     if (!warm || !shown)
         lyr_wait_at_ = -1;
@@ -1762,6 +1873,17 @@ void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, int64_t now
         from = slide_at_ >= 0 && line > 0 && lyr_text_ == sheet_gen_ ? slide_from_ : line;
     } else if (same && lyr_text_ == sheet_gen_ && line > 0 && line == line_shown_ + 1) {
         from = line_shown_;
+    }
+    if (shown && plain_text()) {
+        if (asks && same && plain_shown() && !(plain_.live && plain_.full)) {
+            plain_step(false, now);
+            ops_gen_++;
+        } else if (!asks && !plain_.live && lyr_wait_at_ >= 0 &&
+                   ((plain_.full && plain_whole_ == plain_.gen && edge_ready()) ||
+                    now - lyr_wait_at_ >= kSheetHoldMs)) {
+            mark(kSiteLyricsSheet);
+        }
+        return;
     }
     bool none = line == kNoLyrics;
     if (none ? !shown || has_lyrics() : !timed() || line >= (int)lyrics_->lines.size())
@@ -1778,7 +1900,8 @@ void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, int64_t now
             lyric_lay(now);
         return;
     }
-    bool late = lyr_wait_at_ >= 0 && lyr_wait_old_ && !lyr_draws_.empty() && now - lyr_wait_at_ >= kSheetHoldMs;
+    bool late = lyr_wait_at_ >= 0 && lyr_wait_old_ && (plain_.live || !lyr_draws_.empty()) &&
+                now - lyr_wait_at_ >= kSheetHoldMs;
     if (late || (ready && (lyr_wait_at_ >= 0 || lyr_short_)) || lyric_stale())
         mark(kSiteLyricsSheet);
 }
@@ -1792,6 +1915,10 @@ int NowPlaying::lyric_sheets(uint16_t* id, int cap) const
     };
     for (const LyrDraw& d : lyr_draws_)
         add(d.layer);
+    if (plain_on())
+        add(kPlainLayer);
+    if (plain_on() && plain_.edge.on() && edge_held())
+        add((uint16_t)(kNpLyr0 + plain_.edge.slot));
     for (uint32_t from = 0;;) {
         int at = -1;
         for (int i = 0; i < kLyrSheets; i++) {
@@ -1804,7 +1931,7 @@ int NowPlaying::lyric_sheets(uint16_t* id, int cap) const
         const Sheet& s = sheets_[at / kSheets][at % kSheets];
         from = s.ver;
         int lo = std::min(sheet_lo_[0], sheet_lo_[1]);
-        if (lo == INT_MAX || s.entries.back().line >= lo)
+        if (s.entries.back().kind != kEdgeRow && (lo == INT_MAX || s.entries.back().line >= lo))
             add((uint16_t)(kNpLyr0 + at));
     }
 }
@@ -1814,7 +1941,8 @@ int NowPlaying::lyric_owed(uint16_t* id, int cap) const
     uint16_t all[kLyrSheets];
     int n = 0;
     for (int i = 0, k = lyrics_shown() ? lyric_sheets(all, kLyrSheets) : 0; i < k && n < cap; i++)
-        if (const Sheet* s = sheet_at(all[i]); s && lyr_whole_[all[i] - kNpLyr0] != s->ver)
+        if (const Sheet* s = sheet_at(all[i]);
+            s ? lyr_whole_[all[i] - kNpLyr0] != s->ver : all[i] == kPlainLayer && plain_whole_ != plain_.gen)
             id[n++] = all[i];
     return n;
 }
@@ -1829,11 +1957,21 @@ int NowPlaying::lyric_keys(uint16_t* id, uint32_t* ver, int cap) const
             id[n] = d.layer;
             ver[n++] = d.ver;
         }
+    if (plain_on() && plain_shown() && n < cap) {
+        id[n] = kPlainLayer;
+        ver[n++] = plain_ver();
+        if (!plain_.edge.cut && plain_.edge.on() && plain_.edge.a < 256 && edge_held() && n < cap) {
+            id[n] = (uint16_t)(kNpLyr0 + plain_.edge.slot);
+            ver[n++] = plain_.edge.ver;
+        }
+    }
     return n;
 }
 
 bool NowPlaying::lyric_whole() const
 {
+    if (plain_on() && plain_.live && !plain_scroll_.moving() && !plain_drag_ && plain_whole_ != plain_.gen)
+        return false;
     return std::all_of(lyr_draws_.begin(), lyr_draws_.end(),
                        [&](const LyrDraw& d) { return lyr_whole_[d.layer - kNpLyr0] == d.ver; });
 }
@@ -1849,11 +1987,21 @@ void NowPlaying::lyric_leave(int64_t now)
     if (shown_.track != line_track_ || lyr_text_ != sheet_gen_)
         step_lyrics(now);
     lines_held_ = true;
+    if (plain_shown() && plain_text()) {
+        plain_scroll_.stop();
+        plain_step(false, now);
+    }
     lyric_lay(now);
 }
 
 void NowPlaying::lyric_trim(uint32_t whole)
 {
+    if (plain_on() && plain_.live && !(whole >> kLyrSheets & 1)) {
+        plain_.live = false;
+        ops_gen_++;
+        log_info("funeos: lyrics close, the plain text left out\n");
+    }
+    plain_.edge.cut = plain_.edge.cut && (whole >> plain_.edge.slot & 1);
     size_t was = lyr_draws_.size();
     lyr_draws_.erase(std::remove_if(lyr_draws_.begin(), lyr_draws_.end(),
                                     [&](const LyrDraw& d) { return !(whole >> (d.layer - kNpLyr0) & 1); }),
@@ -1918,7 +2066,7 @@ void NowPlaying::wrap_plain()
     if (!lyrics_ || lyrics_->pending)
         return;
     bool fresh = plain_track_ != lyrics_->track || plain_size_ != &s;
-    if (!fresh && plain_next_ >= lyrics_->plain.size())
+    if (!fresh && (plain_next_ >= lyrics_->plain.size() || (kQuadDim && lines_held_ && plain_.full)))
         return;
     if (fresh) {
         plain_lines_.clear();
@@ -1926,6 +2074,11 @@ void NowPlaying::wrap_plain()
         plain_ns_ = 0;
         plain_track_ = lyrics_->track;
         plain_size_ = &s;
+        plain_.gen++;
+        plain_.x1 = px(tok::canvasW - tok::edge);
+        plain_.live = plain_.full = false;
+        plain_.cold = true;
+        plain_.edge = PlainEdge{};
         wraps_++;
     }
     TextStyle st = s.npPlainAlbum.style();
@@ -1942,8 +2095,10 @@ void NowPlaying::wrap_plain()
             plain_next_++;
             if (t.empty())
                 plain_lines_.emplace_back();
-            for (GlyphRun& w : rows)
+            for (GlyphRun& w : rows) {
+                plain_.x1 = std::max(plain_.x1, plain_right(w));
                 plain_lines_.push_back(std::move(w));
+            }
         }
         t1 = clock();
         if (!whole || t1 - t0 >= kWarmPassNs)
@@ -2000,34 +2155,164 @@ void NowPlaying::plain_layout(int64_t now)
     int view = px64((pos64)top - off);
     fx half = (pitch + fx_mul(tok::capHeight, sz().npPlainAlbum.size)) / 2;
     plain_rows_.clear();
-    for (size_t i = (size_t)(plain_scroll_.pos_in() / pitch); i < plain_lines_.size(); i++) {
+    PlainEdge& edge = plain_.edge;
+    edge.at[0] = edge.at[1] = EdgeRow{};
+    size_t first = (size_t)(plain_scroll_.pos_in() / pitch);
+    bool under = false;
+    for (size_t i = first > 0 ? first - 1 : 0; i < plain_lines_.size() && !under; i++) {
         pos64 doc = (pos64)i * pitch;
-        if (top + doc - off >= bottom)
-            break;
+        under = top + doc - off >= bottom;
         const GlyphRun& w = plain_lines_[i];
         if (!w.is_plain && w.g.empty())
             continue;
         int base = px64(doc + half) + view;
         Rect rc = clip;
-        if (end && i + 1 == plain_lines_.size())
+        if (i < first || under) {
+            auto [up, down] = tight_ink(w);
+            if (std::max(clip.y0, base - up) >= std::min(clip.y1, base + down))
+                continue;
+            int y0 = std::max(clip.y0, base - up - 1), y1 = std::min(clip.y1, base + down + 1);
+            edge.at[under] = {(int)i, Rect{clip.x0, y0 - view, plain_.x1, y1 - view}};
+        } else if (end && i + 1 == plain_lines_.size()) {
             rc.y1 = std::max(rc.y1, std::min(room_y1, base + ((w.ink_bottom64 + 63) >> 6)));
-        plain_rows_.push_back({(int)i, base, px64(doc) + view, px64(doc + pitch) + view, rc});
+        }
+        plain_rows_.push_back({(int)i, base, px64(doc) + view, px64(doc + pitch) + view, rc, i < first || under});
+    }
+    plain_.y = view;
+    edge_step(now);
+    int rows_y1 = px64((pos64)plain_lines_.size() * pitch) + view;
+    plain_.full = plain_wrapped() || under;
+    plain_.clip = Rect{clip.x0, clip.y0, plain_.x1, clip.y1};
+    if (!plain_rows_.empty() && plain_rows_.back().line + 1 == (int)plain_lines_.size())
+        rows_y1 = std::max(rows_y1, plain_rows_.back().base + ((plain_lines_.back().ink_bottom64 + 63) >> 6));
+    plain_.src = Rect{clip.x0, std::max(0, clip.y0 - view), plain_.x1, std::min(rows_y1, clip.y1) - view};
+    if (!plain_rows_.empty() && plain_rows_.back().clip.y1 > clip.y1) {
+        plain_.clip.y1 = plain_rows_.back().clip.y1;
+        plain_.src.y1 = plain_.clip.y1 - view;
     }
     plain_bar_ = thumb_of(plain_scroll_, top, bottom);
     plain_fade_.track(plain_bar_.on(), plain_scroll_.moving() || plain_drag_, now);
     plain_thumb_ = plain_bar_.faded(plain_fade_.at(now));
 }
 
-void NowPlaying::paint_plain(Canvas& c)
+bool NowPlaying::edge_step(int64_t now)
 {
-    int x64 = to64(tok::edge), right64 = to64(tok::canvasW - tok::edge);
-    int cap = px(tok::scrollbar_x), a = alpha256(sz().npPlainAlbum.alpha);
-    bool rtl = lyr_dir_ == Dir::Rtl;
+    PlainEdge& e = plain_.edge;
+    bool moves = plain_scroll_.moving() || plain_drag_;
+    if (kQuadDim && e.on() && !moves && (!lines_held_ || e.a < 256))
+        edge_sheet(now);
+    if (lines_held_) {
+        e.fade.start += now - e.seen;
+    } else if (moves) {
+        e.fade.set(kOne);
+    } else if (!e.on()) {
+        e.fade.set(0);
+    } else {
+        if (e.cut && !edge_whole())
+            e.fade.set(kOne);
+        if (e.fade.to != 0 && (!kQuadDim || edge_whole()))
+            e.fade.run(now, kOne, 0, ms(tok::motion_focusAlpha), Curve::Linear);
+    }
+    e.seen = now;
+    int a = std::exchange(e.a, alpha256(e.fade.at(now)));
+    return e.on() && (a != e.a || (kQuadDim && plain_.live && e.cut != (e.a < 256 && edge_whole())));
+}
+
+bool NowPlaying::edge_held() const
+{
+    const PlainEdge& e = plain_.edge;
+    return e.slot >= 0 && e.ver && sheets_[0][e.slot].ver == e.ver && e.gen == plain_.gen && e.key[0] == e.at[0] &&
+           e.key[1] == e.at[1];
+}
+
+void NowPlaying::edge_sheet(int64_t now)
+{
+    PlainEdge& e = plain_.edge;
+    int slot = edge_held() ? -1 : sheet_slot(false, 1, 0);
+    if (slot < 0)
+        return;
+    Sheet t;
     for (const PlainRow& k : plain_rows_) {
         const GlyphRun& w = plain_lines_[(size_t)k.line];
-        Ink ink(c, InkRole::Plane, kPartTitle, k.line);
-        draw_row(c, k.line, w, rtl ? right64 - w.width64 : x64, k.base, a, k.clip, cap, k.y0, k.y1);
+        auto [up, down] = run_ink(w);
+        int y0 = k.base - up - plain_.y, y1 = k.base + down - plain_.y;
+        if (std::any_of(e.at, e.at + 2, [&](const EdgeRow& r) { return r.line >= 0 && y0 < r.r.y1 && y1 > r.r.y0; }) &&
+            !sheet_add(t, k.line, kEdgeRow, {w}, 1, sz().npAlbumPitch, 0, lyr_dir_ == Dir::Rtl))
+            return;
     }
+    if (t.entries.empty())
+        return;
+    t.last = true;
+    t.ver = ++sheet_ver_;
+    t.text = sheet_gen_;
+    e.slot = slot;
+    e.ver = t.ver;
+    e.gen = plain_.gen;
+    e.key[0] = e.at[0];
+    e.key[1] = e.at[1];
+    e.ask_at = now;
+    sheets_[0][slot] = std::move(t);
+}
+
+void NowPlaying::edge_draws()
+{
+    PlainEdge& e = plain_.edge;
+    e.cut = plain_.live && plain_shown() && e.on() && e.a < 256 && edge_whole();
+    if (!e.cut)
+        return;
+    const Sheet& s = sheets_[0][e.slot];
+    int x = px(tok::edge), full = alpha256(sz().npPlainAlbum.alpha);
+    for (const EdgeRow& r : e.at)
+        for (const PlainRow& k : plain_rows_) {
+            auto n = std::find_if(s.entries.begin(), s.entries.end(),
+                                  [&](const SheetEntry& o) { return o.line == k.line; });
+            int a = k.edge ? full * e.a >> 8 : full;
+            if (r.line < 0 || n == s.entries.end() || a <= 0 || (int)lyr_draws_.size() >= kLyrLines)
+                continue;
+            LyrDraw d;
+            d.layer = (uint16_t)(kNpLyr0 + e.slot);
+            d.ver = s.ver;
+            d.line = k.line;
+            d.x = x;
+            d.y = k.base - n->base;
+            d.a = a;
+            d.src = Rect{0, n->y0, s.w, n->y1};
+            d.clip = Rect{r.r.x0, r.r.y0 + plain_.y, r.r.x1, r.r.y1 + plain_.y};
+            if (!d.clip.intersect(Rect{x, d.y + n->y0, x + s.w, d.y + n->y1}).empty())
+                lyr_draws_.push_back(d);
+        }
+}
+
+bool NowPlaying::edge_owed(int64_t now) const
+{
+    const PlainEdge& e = plain_.edge;
+    if (!e.on() || lines_held_ || !plain_shown() || plain_scroll_.moving() || plain_drag_)
+        return false;
+    if (kQuadDim && !edge_whole())
+        return edge_held() && now - e.ask_at < kSheetHoldMs;
+    return e.a > 0 || (kQuadDim && plain_.live && !e.cut);
+}
+
+void NowPlaying::paint_plain(Canvas& c, const Rect* part)
+{
+    int x64 = to64(tok::edge), right64 = to64(tok::canvasW - tok::edge);
+    int cap = px(tok::scrollbar_x), full = alpha256(sz().npPlainAlbum.alpha), pitch = px(sz().npAlbumPitch);
+    bool rtl = lyr_dir_ == Dir::Rtl;
+    for (const PlainRow& k : plain_rows_) {
+        int a = k.edge ? full * plain_.edge.a >> 8 : full;
+        if (a <= 0 || (part && (k.y0 - pitch >= part->y1 || k.y1 + pitch <= part->y0)))
+            continue;
+        const GlyphRun& w = plain_lines_[(size_t)k.line];
+        int x = rtl ? right64 - w.width64 : x64;
+        Ink ink(c, InkRole::Plane, kPartTitle, k.line);
+        if (!part) {
+            draw_row(c, k.line, w, x, k.base, a, k.clip, cap, k.y0, k.y1);
+        } else if (!row_ink(c, w, x, k.base, a, Rect{k.clip.x0, k.clip.y0, plain_right(w), k.clip.y1})) {
+            mark(kSiteDrawRow);
+        }
+    }
+    if (part)
+        return;
     Ink ink(c, InkRole::Plane, kPartTitle, kInkThumb);
     draw_thumb(c, plain_thumb_);
 }
@@ -3381,6 +3666,18 @@ bool NowPlaying::stale(int64_t now)
     return dirty_ || pressing(now) || slide_busy();
 }
 
+bool NowPlaying::thumb_step(int64_t now, Rect& r)
+{
+    bool plain = plain_shown();
+    plain_fade_.track(plain && plain_bar_.on(), plain && (plain_scroll_.moving() || plain_drag_), now);
+    Thumb t = plain_bar_.faded(plain_fade_.at(now));
+    if (!plain || t == plain_thumb_)
+        return false;
+    r = t.r.unite(plain_thumb_.r);
+    plain_thumb_ = t;
+    return true;
+}
+
 Rect NowPlaying::update(Canvas& c, int64_t now)
 {
     Scope scope(Fit::Kept, "np");
@@ -3388,18 +3685,26 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         render(c, now, false);
         return kScreen;
     }
-    bool plain = plain_shown();
-    plain_fade_.track(plain && plain_bar_.on(), plain && (plain_scroll_.moving() || plain_drag_), now);
-    Thumb t = plain_bar_.faded(plain_fade_.at(now));
-    if (plain && t != plain_thumb_) {
-        Rect r = t.r.unite(plain_thumb_.r);
-        c.set_clip(r);
-        paint_backdrop(c, bd_drawn_, r);
-        draw_thumb(c, t);
-        c.set_clip(kScreen);
-        plain_thumb_ = t;
-        return r;
+    Rect thumb, drew;
+    if (thumb_step(now, thumb)) {
+        c.set_clip(thumb);
+        paint_backdrop(c, bd_drawn_, thumb);
+        draw_thumb(c, plain_thumb_);
+        drew = thumb;
     }
+    if (plain_shown() && edge_step(now))
+        for (const EdgeRow& k : plain_.edge.at) {
+            Rect r{k.r.x0, k.r.y0 + plain_.y, k.r.x1, k.r.y1 + plain_.y};
+            if (k.line < 0)
+                continue;
+            c.set_clip(r);
+            paint_backdrop(c, bd_drawn_, r);
+            paint_plain(c, &r);
+            drew = drew.unite(r);
+        }
+    c.set_clip(kScreen);
+    if (!drew.empty())
+        return drew;
     if (lyrics_shown() || (held_view_.on && held_view_.land) ||
         (!seek_dirty_ && nout_at(now) == nout_drawn_ && (!ticking() || now < next_tick_)))
         return {};
@@ -3529,6 +3834,7 @@ void NowPlaying::twin_begin()
     keep(k.col_rows, col_rows_);
     keep(k.forms, forms_);
     keep(k.plain_rows, plain_rows_);
+    k.plain = plain_;
     k.col_bottom = col_bottom_;
     for (int b = 0; b < 2; b++) {
         keep(k.wrap[b], wrap_[b]);
@@ -3610,6 +3916,7 @@ void NowPlaying::twin_end()
     col_rows_ = std::move(k.col_rows);
     forms_ = std::move(k.forms);
     plain_rows_ = std::move(k.plain_rows);
+    plain_ = k.plain;
     col_bottom_ = k.col_bottom;
     for (int b = 0; b < 2; b++) {
         wrap_[b] = std::move(k.wrap[b]);
@@ -3695,7 +4002,8 @@ bool NowPlaying::moving(int64_t now) const
     Scope scope(Fit::Kept, "np");
     return dirty_ || seek_dirty_ || (!lyrics_shown() && nout_at(now) != nout_drawn_) || line_moved() ||
            (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale(now) || backdrop_stale(now) ||
-           backdrop_fading(now) || (plain_shown() && plain_scroll_.moving()) || pressing(now) || slide_busy();
+           backdrop_fading(now) || (plain_shown() && plain_scroll_.moving()) || edge_owed(now) || pressing(now) ||
+           slide_busy();
 }
 
 bool NowPlaying::pressing(int64_t now) const
@@ -4764,9 +5072,10 @@ void NowPlaying::step(int64_t now)
         shade_ok_ = rest_ok();
         shade_ver_++;
     }
-    if (plain_text() && !lyr_draws_.empty()) {
-        lyr_draws_.clear();
-        sheet_marks();
+    if (Rect r; by_ops() && lyrics_shown()) {
+        thumb_step(now, r);
+        if (plain_shown() && !plain_rows_.empty() && edge_step(now) && plain_.live)
+            lyric_draws(now);
     }
     if (!by_ops() && !(kQuadDim && full && !looked_))
         return;
@@ -4961,6 +5270,8 @@ int NowPlaying::rest_damage(const RestLook& a, const RestLook& b, Rect* out) con
 
 bool NowPlaying::np_damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
+    if (id == kPlainLayer)
+        return np_bands(id, v0, v1, &r, 1) == 1;
     return (id == rest_layer() && rest_log_.span(v0, v1, r)) || (id == kTailNpTicks && ticks_log_.span(v0, v1, r));
 }
 
@@ -5073,7 +5384,10 @@ int NowPlaying::np_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int c
         return rest_log_.bands(v0, v1, out, cap, true);
     if (id == kTailNpTicks)
         return ticks_log_.bands(v0, v1, out, cap, true);
-    return -1;
+    if (id != kPlainLayer || v0 < 1 || v0 > v1 || v1 > plain_ver() || cap < 1)
+        return -1;
+    out[0] = plain_damage(v0, v1);
+    return 1;
 }
 
 int NowPlaying::np_gap_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
@@ -5293,6 +5607,20 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow) 
                 o->clip = d.clip;
                 o->a = d.a;
             }
+        if (plain_on() && plain_.live && !plain_.src.empty()) {
+            if (Op* o = quad(kPlainLayer, plain_ver(), plain_.src)) {
+                const EdgeRow* cut = plain_.edge.at;
+                o->xf = Xform::at(0, fx_int(plain_.y));
+                o->clip = plain_.clip;
+                if (plain_.edge.cut && cut[0].line >= 0)
+                    o->clip.y0 = cut[0].r.y1 + plain_.y;
+                if (plain_.edge.cut && cut[1].line >= 0)
+                    o->clip.y1 = cut[1].r.y0 + plain_.y;
+                o->a = alpha256(sz().npPlainAlbum.alpha);
+            }
+            if (plain_thumb_.on())
+                fill(thumb_rgb(), alpha256(plain_thumb_.a), plain_thumb_.r);
+        }
         id = end;
         low();
         return;
@@ -5391,7 +5719,7 @@ bool NowPlaying::np_layer(uint16_t id, LayerRef& r) const
 bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
 {
     if (id >= kNpLyr0 && id < kNpLyr0 + kNpLyrs)
-        return sheet_extent(id, e);
+        return id == kPlainLayer ? plain_extent(e) : sheet_extent(id, e);
     Scope scope(Fit::Kept, "np");
     switch (id) {
     case kTailNpTicks:
@@ -5662,7 +5990,7 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
 {
     Scope scope(Fit::Kept, "np");
     if (id >= kNpLyr0 && id < kNpLyr0 + kNpLyrs)
-        return sheet_content(id, v, c, ox, oy, a);
+        return id == kPlainLayer ? plain_content(v, c, ox, oy, a) : sheet_content(id, v, c, ox, oy, a);
     PaintedExt e;
     bool boxed = id == kTailNpTicks || id == kNpGlow || id == kNpText0 || id == kNpText0 + 1;
     if (!np_extent_at(id, v, e) || e.version != v || ox || (oy && !boxed))

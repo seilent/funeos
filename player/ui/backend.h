@@ -20,7 +20,7 @@ constexpr uint16_t kTailToast = 80, kTailToastGlow = 81, kTailNpTicks = 82, kTai
                    kTailGroupProbe = 94, kTailProbe = 95;
 constexpr uint16_t kNpBd0 = 112, kNpBds = 6, kNpMix = 118, kNpArt0 = 119, kNpArts = 3, kNpRest = 122, kNpText0 = 123,
                    kNpGlow = 125, kNpVar = 127;
-constexpr uint16_t kNpLyr0 = 430, kNpLyrs = 7;
+constexpr uint16_t kNpLyr0 = 430, kNpLyrs = 7, kPlainLayer = kNpLyr0 + kNpLyrs - 1;
 constexpr uint16_t kPivHead = 96, kPivStripA = 97, kPivStripB = 98, kPivPaneC = 99, kPivPaneL = 100, kPivTwin = 101,
                    kPivStripC = 102, kPivStripD = 103, kPivHeadArrive = 104, kPivGround = 105, kPivArt = 106,
                    kPivStripE = 107, kPivStripF = 108;

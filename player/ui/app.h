@@ -4482,6 +4482,7 @@ private:
     bool np_keys_owed() const;
     bool np_key_owed(uint16_t id) const;
     bool np_lyric_view() const { return np_.lyrics_shown() && np_.by_ops(); }
+    bool np_layer_whole(uint16_t id, uint32_t ver) const;
     bool np_lyric_owed() const;
     uint32_t np_sheets_whole() const;
     void np_lyric_tick(int64_t now);

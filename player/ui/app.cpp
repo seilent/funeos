@@ -4608,7 +4608,7 @@ void App::gpu_ahead(Presenter& p)
     if (phase_ == Phase::Np) {
         uint64_t sent = backend_.stats().upload;
         int64_t rest = ahead_left(sent);
-        if (rest > 0 && over_ == Over::None && (np_.by_ops() || np_exit_pend() || np_.lyrics_shown())) {
+        if (rest > 0 && over_ == Over::None && (np_.by_ops() || np_exit_pend())) {
             int64_t painted = backend_.painted(), pn = 0, cn = 0;
             backend_.take_scratch_ns(pn, cn);
             ahead_np_++;
@@ -38658,15 +38658,15 @@ bool App::np_snap_current(bool bare) const
 
 App::NpOwed App::np_snap_owed() const
 {
-    static_assert(std::size(kNpRestLayers) + NowPlaying::kLyrSheets <= sizeof(NpOwed::ids) / sizeof(uint16_t),
-                  "a slot for every rest layer and every lyric sheet");
+    static_assert(std::size(kNpRestLayers) + kNpLyrs <= sizeof(NpOwed::ids) / sizeof(uint16_t),
+                  "a slot for every rest layer and every lyric layer");
     NpOwed o;
     if (!gpu_p_ || !gpu_p_->gpu_up() || !np_.by_ops() || np_snap_current(true))
         return o;
     const Frame& f = np_snap_ops(true);
     for (int i = 0; i < f.n; i++) {
         const Op& q = f.ops[i];
-        if (q.kind != OpKind::Quad || backend_.layer_whole(q.layer, q.version) ||
+        if (q.kind != OpKind::Quad || np_layer_whole(q.layer, q.version) ||
             std::find(o.ids, o.ids + o.n, q.layer) != o.ids + o.n)
             continue;
         if (std::find(std::begin(kNpRestLayers), std::end(kNpRestLayers), q.layer) == std::end(kNpRestLayers) &&
@@ -39136,12 +39136,17 @@ bool App::np_key_owed(uint16_t id) const
                                                 : !backend_.layer_whole(id, e.version));
 }
 
+bool App::np_layer_whole(uint16_t id, uint32_t ver) const
+{
+    return backend_.layer_whole(id, ver, id == kPlainLayer ? np_.plain_seen() : Rect{});
+}
+
 bool App::np_lyric_owed() const
 {
     uint16_t id[NowPlaying::kLyrSheets], bl = 0;
     uint32_t ver[NowPlaying::kLyrSheets], bv = 0;
     for (int i = 0, n = np_.lyric_keys(id, ver, NowPlaying::kLyrSheets); i < n; i++)
-        if (!backend_.layer_whole(id[i], ver[i]))
+        if (!np_layer_whole(id[i], ver[i]))
             return true;
     return np_.lyric_short() || np_key_owed(np_.rest_layer()) || np_key_owed(kTailNpStatus) ||
            (np_.rest_key(bl, bv) && !backend_.master_whole(np_rest_src_, bl, bv));
@@ -39151,8 +39156,8 @@ uint32_t App::np_sheets_whole() const
 {
     uint32_t m = 0;
     PaintedExt e;
-    for (int i = 0; i < NowPlaying::kLyrSheets; i++)
-        if (np_.np_extent((uint16_t)(kNpLyr0 + i), e) && backend_.layer_whole((uint16_t)(kNpLyr0 + i), e.version))
+    for (int i = 0; i < kNpLyrs; i++)
+        if (np_.np_extent((uint16_t)(kNpLyr0 + i), e) && np_layer_whole((uint16_t)(kNpLyr0 + i), e.version))
             m |= 1u << i;
     return m;
 }
@@ -39183,14 +39188,7 @@ bool App::np_ops_owed() const
 {
     if (np_lyric_view() && !np_exit_pend())
         return np_lyric_owed();
-    if (np_.by_ops() || np_exit_pend())
-        return np_keys_owed();
-    if (!np_.lyrics_shown())
-        return false;
-    PaintedExt e;
-    uint16_t rest = np_.rest_layer();
-    return (np_.np_extent(rest, e) && !backend_.pair_held(backend_.painted_key(rest), e.version)) ||
-           (np_.np_extent(kTailNpTicks, e) && !backend_.layer_whole(kTailNpTicks, e.version));
+    return (np_.by_ops() || np_exit_pend()) && np_keys_owed();
 }
 
 bool App::np_exit_pend() const { return lyr_exit_; }
@@ -39239,7 +39237,7 @@ bool App::np_land_held(int64_t at)
         if (np_key_owed(id))
             layers += " " + std::to_string(id);
     for (int i = 0, n = np_.lyric_keys(art, ver, kNpArts); i < n; i++)
-        if (!backend_.layer_whole(art[i], ver[i]))
+        if (!np_layer_whole(art[i], ver[i]))
             layers += " " + std::to_string(art[i]);
     log_info("funeos: np land %lld ms past T7's end with keys owed: masters %d, cover %d, art slots%s, layers%s\n",
              (long long)(at - move_.end_at()), (int)backend_.masters_owed(np_rest_src_), (int)np_.cover_owed(),
@@ -39343,9 +39341,6 @@ void App::np_fill(int64_t& budget, int64_t allow)
                 backend_.master_warm(np_rest_src_, bl, bv, budget);
         backend_.masters_ahead(np_rest_src_, budget);
         put(kNpRestLayers, (int)std::size(kNpRestLayers));
-    } else if (np_.lyrics_shown()) {
-        uint16_t keys[] = {np_.rest_layer(), kTailNpTicks};
-        put(keys, 2);
     }
 }
 

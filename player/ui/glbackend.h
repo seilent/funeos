@@ -1153,7 +1153,8 @@ private:
     bool in_sets(uint16_t layer) const;
     const WarmSet* first_set(uint16_t layer, const WarmSet* but) const;
     void union_keys(std::vector<uint16_t>& out) const;
-    int64_t warm_up(int64_t& budget, int64_t left, bool frame, int64_t end = -1, uint16_t only = 0);
+    int64_t warm_up(int64_t& budget, int64_t left, bool frame, int64_t end = -1, uint16_t only = 0,
+                    bool arrives = false);
     bool warm_late(int64_t& budget, int64_t paint, int64_t copy) const;
     bool touched() const { return run_.in_hold && stop_ && *stop_ && (*stop_)(); }
     int64_t tick_left() const { return std::max<int64_t>(tick_own_ - (int64_t)(table_.upload() - tick_from_), 0); }

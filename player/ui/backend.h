@@ -70,6 +70,7 @@ struct FrameHooks {
     virtual int due(uint16_t*, int) const { return 0; }
     virtual bool fills() const { return false; }
     virtual bool warm_after() const { return false; }
+    virtual bool holds_arrive() const { return false; }
     virtual void fill(int64_t&) {}
 };
 

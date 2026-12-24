@@ -38618,6 +38618,11 @@ bool App::MoveHooks::warm_after() const
     return kOpenAfterPost && a.move_.kind() == MoveKind::T8 && !a.backend_.cpu_run();
 }
 
+bool App::MoveHooks::holds_arrive() const
+{
+    return kOpenAfterPost && a.arrive_gates() && a.move_.held(Part::Content) && a.mv_.shown < a.arrive_bound();
+}
+
 void App::MoveHooks::fill(int64_t& budget)
 {
     int64_t was = budget;

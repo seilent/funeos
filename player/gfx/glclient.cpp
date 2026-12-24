@@ -114,15 +114,15 @@ const char* node_open()
 std::string sock_sizes(const int* sv, int want)
 {
     for (int k = 0; k < 2; k++)
-        for (int opt : {SO_SNDBUF, SO_RCVBUF}) {
+        for (auto [force, opt] : {std::pair{SO_SNDBUFFORCE, SO_SNDBUF}, std::pair{SO_RCVBUFFORCE, SO_RCVBUF}}) {
             int got = 0;
             socklen_t n = sizeof got;
-            if (setsockopt(sv[k], SOL_SOCKET, opt, &want, sizeof want) != 0 ||
+            if (setsockopt(sv[k], SOL_SOCKET, force, &want, sizeof want) != 0 ||
                 getsockopt(sv[k], SOL_SOCKET, opt, &got, &n) != 0)
                 return std::string("socket buffers: ") + strerror(errno);
             if (got < 0 || (size_t)got < kGlSockNeed)
                 return std::string(opt == SO_SNDBUF ? "SO_SNDBUF " : "SO_RCVBUF ") + std::to_string(got) + " under " +
-                       std::to_string(kGlSockNeed) + ", raise net.core." + (opt == SO_SNDBUF ? "wmem_max" : "rmem_max");
+                       std::to_string(kGlSockNeed);
         }
     return "";
 }
@@ -234,6 +234,17 @@ std::string first_line(const std::string& path)
     fclose(f);
     std::string s = got ? b : "";
     return s.substr(0, s.find('\n'));
+}
+
+std::string spawn_step(const std::string& log)
+{
+    std::string s = first_line(log);
+    if (s.compare(0, 14, "funeos: spawn ") != 0)
+        return "";
+    for (char& c : s)
+        if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e)
+            c = '?';
+    return ", " + s.substr(8);
 }
 
 std::vector<std::string> lines_of(const std::string& path)
@@ -776,9 +787,9 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
     if (n >= (ssize_t)sizeof type)
         memcpy(&type, m, sizeof type);
     auto bad = [&](const char* what) {
+        fail(GlFault::Bad, std::string(what) + " type " + std::to_string(type) + " size " + std::to_string(n));
         if (fd >= 0)
             ::close(fd);
-        fail(GlFault::Bad, std::string(what) + " type " + std::to_string(type) + " size " + std::to_string(n));
     };
     if (state_ == GlState::Starting) {
         uint32_t proto = 0;
@@ -890,7 +901,10 @@ void GlClient::read_all()
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
             return;
         if (n <= 0) {
-            fail(GlFault::Exit, n == 0 ? "socket closed" : std::string("recv: ") + strerror(errno));
+            std::string why = n == 0 ? "socket closed" : std::string("recv: ") + strerror(errno);
+            if (state_ == GlState::Starting)
+                why += spawn_step(cfg_.run_dir + "/funeos-gl.log");
+            fail(GlFault::Exit, why);
             return;
         }
         int fd = -1;
@@ -910,9 +924,9 @@ void GlClient::read_all()
             }
         }
         if (h.msg_flags & (MSG_CTRUNC | MSG_TRUNC)) {
+            fail(GlFault::Bad, "truncated message");
             if (fd >= 0)
                 ::close(fd);
-            fail(GlFault::Bad, "truncated message");
             return;
         }
         on_msg(buf, n, fd);

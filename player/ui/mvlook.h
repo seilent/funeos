@@ -429,7 +429,7 @@ struct MvLook {
     MvSpanRole span_roles[4] = {};
     int32_t intro_gap_ms = 0, pre_span_ms = 0, post_span_ms = 0;
     int32_t call_ms = 2500, gap_ms = 0;
-    bool gap_read = false;
+    bool gap_read = false, cut_at_line = false;
     const MvPage* pages = nullptr;
     uint8_t n_pages = 0;
     const MvTitleRow* frame = nullptr;
@@ -541,7 +541,8 @@ constexpr bool mv_valid(const MvLook& k)
                 return false;
     for (uint16_t e = 0; e < k.n_events; e++) {
         const MvEvent& v = k.events[e];
-        if ((v.pre_span && !v.lead) || (v.shown && v.at == MvMark::Change && v.dur_ms <= 0))
+        if ((v.pre_span && !v.lead) || (v.shown && v.at == MvMark::Change && v.dur_ms <= 0) ||
+            (k.cut_at_line && v.kind == MvEvKind::Flash))
             return false;
         if (!id(v.layout) || !id(v.word) ||
             ((v.kind == MvEvKind::Sprite || v.kind == MvEvKind::Prism) && v.sprite >= k.n_sprites) ||

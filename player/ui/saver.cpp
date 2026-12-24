@@ -10740,14 +10740,20 @@ static_assert(board::kMvGroundMax >= kPortraitH &&
                   board::kMvGroundMax <= (int)((int64_t)kPortraitH * tok::mvZoom * tok::mvReframe >> 32),
               "the mv ground side lies between the screen height and the face zoom's");
 
+static int64_t mv_cut_lead(const MvLook& k, bool entry)
+{
+    const int64_t cut = ms(tok::motion_mvCut);
+    if (k.cut_at_line)
+        return 0;
+    return entry ? ms(tok::motion_mvFlashHold) : std::max<int64_t>(1, cut / 3) + (cut - cut / 2);
+}
+
 std::pair<int64_t, bool> Saver::mv_shot_at(const MvPlan& p, const MvSpan& s)
 {
-    const int64_t hold = ms(tok::motion_mvFlashHold), cut = ms(tok::motion_mvCut),
-                  swap = std::max<int64_t>(1, cut / 3) + (cut - cut / 2);
     auto it = std::lower_bound(p.lines.begin(), p.lines.end(), s.b,
                                [](const MvLine& l, int64_t x) { return l.ms < x; });
     bool entry = it != p.lines.end() && it->ms == s.b && it->entry;
-    return std::make_pair(entry ? s.b - hold : s.b - swap, entry);
+    return std::make_pair(s.b - mv_cut_lead(*p.look, entry), entry);
 }
 
 int64_t Saver::mv_gap_at(const MvPlan& p, const MvSpan& s)
@@ -10766,8 +10772,8 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
     const double g = mv_h(), sw = kPortraitW, sh = kPortraitH, step = tok::mvZoom / 65536.0,
                  tight = step * tok::mvReframe / 65536.0, least = std::max(sw, sh) / g,
                  apart = tok::mvShotApart / 65536.0, overlap = tok::mvShotOverlap / 65536.0, lo = sw / (2 * least);
-    const int64_t up = ms(tok::motion_mvFlashUp), hold = ms(tok::motion_mvFlashHold), cut = ms(tok::motion_mvCut),
-                  swap = std::max<int64_t>(1, cut / 3) + (cut - cut / 2), open = ms(tok::motion_mvOpen),
+    const int64_t up = ms(tok::motion_mvFlashUp), hold = mv_cut_lead(*p.look, true),
+                  swap = mv_cut_lead(*p.look, false), open = ms(tok::motion_mvOpen),
                   lineless = std::max<int64_t>(1, ms(tok::motion_mvLineless)),
                   piece = std::max<int64_t>(1, ms(tok::motion_mvGapShot));
     auto line_of = [&](int64_t a) {
@@ -12760,7 +12766,7 @@ int64_t Saver::mv_section_end(const MvPlan& p, size_t j)
         if (int64_t start = mv_gap_at(p, s); a < s.a && s.a < b && start >= 0)
             cut = std::min(cut, start);
     if (cut == b && j + 1 < p.sections.size() && j + 1 < p.chorus.size() && p.chorus[j + 1] && b >= up + hold)
-        cut = b - hold;
+        cut = b - mv_cut_lead(*p.look, true);
     return std::max(a, cut);
 }
 

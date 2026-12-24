@@ -46,6 +46,7 @@ private:
     void settle();
     void save();
     void close_power();
+    bool dma_blocks(bool on);
 
     Sleeper s_;
     SleepIo& io_;

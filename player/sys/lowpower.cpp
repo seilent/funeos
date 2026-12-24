@@ -30,8 +30,13 @@ enum Said : unsigned {
     kSaidFb = 128,
     kSaidState = 256,
     kSaidClear = 512,
-    kSaidOpen = 1024
+    kSaidOpen = 1024,
+    kSaidShut = 2048,
+    kSaidLift = 4096
 };
+
+constexpr const char* kDmaBlocks = "disable 12";
+constexpr const char* kDmaPasses = "enable 12";
 
 int number(const std::string& s)
 {
@@ -98,6 +103,7 @@ LowPower::LowPower(const SleepPaths& p, SleepIo& io, const std::string& root, co
         });
         plat::name_thread(fb_.native_handle(), "fd-lpfb");
     }
+    dma_blocks(false);
     save();
 }
 
@@ -146,6 +152,11 @@ bool LowPower::put(const std::string& path, const std::string& v, unsigned bit, 
     return false;
 }
 
+bool LowPower::dma_blocks(bool on)
+{
+    return put(dpidle_, on ? kDmaBlocks : kDmaPasses, on ? kSaidShut : kSaidLift, "dpidle_state");
+}
+
 void LowPower::save()
 {
     char b[128];
@@ -174,8 +185,12 @@ void LowPower::set_mode(int m, const IdleFacts& f, int64_t now)
 {
     if (m && !arm(f, now))
         return;
+    if (!m)
+        dma_blocks(true);
     if (!put(dpidle_, m ? "mode 1" : "mode 0", kSaidMode, "dpidle_state"))
         return;
+    if (m)
+        dma_blocks(false);
     mode_ = m;
     writes_++;
     if (!m)
@@ -250,6 +265,12 @@ void LowPower::engage(int64_t now)
         close_power();
         return;
     }
+    if (!dma_blocks(true)) {
+        broken_ = true;
+        close_power();
+        put(unlock_, kIdleLock, kSaidUnlock, "wake_unlock");
+        return;
+    }
     sleeps0_ = sh_->sleeps.load();
     wakes0_ = sh_->wakes.load();
     if (int e = fd_write(power_fd_, "mem")) {
@@ -257,6 +278,7 @@ void LowPower::engage(int64_t now)
         if (once(kSaidMem))
             fprintf(stderr, "funeos: screen off idle: state mem not written: %s\n", strerror(e));
         close_power();
+        dma_blocks(false);
         put(unlock_, kIdleLock, kSaidUnlock, "wake_unlock");
         return;
     }
@@ -268,9 +290,12 @@ void LowPower::engage(int64_t now)
 void LowPower::settle()
 {
     due_ = -1;
-    if (mode_ && put(dpidle_, "mode 0", kSaidMode, "dpidle_state")) {
-        mode_ = 0;
-        writes_++;
+    if (mode_) {
+        dma_blocks(true);
+        if (put(dpidle_, "mode 0", kSaidMode, "dpidle_state")) {
+            mode_ = 0;
+            writes_++;
+        }
     }
     if (found_ && limit_ != found_ && put(cpulimit_, std::to_string(found_), kSaidLimit, "cpu_num_limit"))
         limit_ = found_;
@@ -318,6 +343,7 @@ void LowPower::reap(int64_t now)
             fprintf(stderr, "funeos: screen off idle: state on not written: %s, funeos-lp kept\n", strerror(e));
         return;
     }
+    dma_blocks(false);
     if (u && once(kSaidUnlock))
         fprintf(stderr, "funeos: screen off idle: wake_unlock %s not written: %s\n", kIdleLock, strerror(u));
     log_event("funeos: screen off idle on returned %lld ms after the screen on\n", (long long)(now - on_at_));

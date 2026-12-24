@@ -1406,6 +1406,7 @@ public:
     uint32_t arrive_misses() const { return arrive_misses_; }
     void set_press_rows(int rows) { press_rows_ = rows; }
     void set_prep_late(bool on) { prep_late_ = on; }
+    bool press_late() const;
     void prep_after(int64_t target, bool drew);
     void set_press_words(bool on) { press_words_ = on; }
     void set_press_home(bool on) { press_home_on_ = on; }
@@ -4491,7 +4492,8 @@ private:
     template <int K = 0> bool np_flat_owe();
     template <int K = 0> bool np_flat_subs(const std::vector<Rec>& recs);
     void np_band_drop();
-    void gpu_prep_up(Presenter& p, int64_t budget);
+    void gpu_prep_up(Presenter& p, int64_t budget, int64_t end = -1);
+    bool press_up_owed() const;
     bool gpu_press_owed() const;
     uint32_t twin_stamp() const { return leave_ver_ << 4 | 6u << 1; }
     uint32_t arrive_stamp(bool opaque) const { return content_ver_ << 4 | 1u << 1 | (opaque ? 1u : 0u); }
@@ -4543,6 +4545,7 @@ private:
     static constexpr Painted panel_content(uint16_t, uint32_t, Canvas&, int, int, int) { return Painted::Gone; }
     static constexpr bool qp_art_latch() { return false; }
     static ArriveUp arrive_up() { return {}; }
+    static constexpr bool press_up_owed() { return false; }
     struct MoveHooks : FrameHooks {
         explicit MoveHooks(App&) {}
     };

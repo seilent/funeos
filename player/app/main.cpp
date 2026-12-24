@@ -16908,7 +16908,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     int64_t start_ms = t0 / 1000000;
     App app(fonts, tiles);
     app.set_presenter(&p);
+#ifdef FD_GL
+    app.set_prep_late(true);
+#else
     app.set_prep_late(board::kFbTe);
+#endif
     app.set_player(&player);
 #if FD_NET
     svc_app = &app;
@@ -19686,7 +19690,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         if (ask && !p.pacing() && !frame_wait)
             arm(now_ns());
-        app.prep_after(armed ? frame_target : -1, drew);
+        int64_t due = armed ? frame_target : -1;
+#ifdef FD_GL
+        if (!Presenter::kScanCopy && app.gpu_frames())
+            due = -1;
+#endif
+        app.prep_after(due, drew);
 #ifdef FD_FB_ROTATED
         if (board::kFbTe && !drew && p.rest_at() >= 0 && now_ns() > p.rest_at())
             st.rest_count(p.pans());

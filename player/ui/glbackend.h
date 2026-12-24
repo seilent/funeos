@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <initializer_list>
 #include <string>
 #include <utility>
@@ -697,6 +698,7 @@ public:
     GlLowered lower(const Frame& f, const FrameSources& src, GlFrameCmd& c);
     bool upload(int key, GpuLayer& l, int64_t& budget, bool both = false, const SlotDamage* d = nullptr);
     bool page_left(const GpuLayer& l) const;
+    void page_up(GpuLayer& l, int64_t& budget, int64_t end, int rows, const std::function<bool()>& stop);
     int painted_key(uint16_t layer) const;
     void fit(GpuLayer& l, int key);
     GpuSlotSize shape(int key) const;

@@ -31468,8 +31468,8 @@ int64_t App::wake_step() const
         take(prebuild_runs() ? std::max(prebuild_at(), now_ + 16) : prebuild_at());
     if (!style_on() && (pan_wait_.on || enter_wait_.on))
         take(now_ + 16);
-    if (!style_on() && prep_late_ && press_from_ != PressFrom::None && !move_.live() &&
-        (press_.band >= 0 || prep_band_ >= 0 || press_home_ > 0 ||
+    if (!style_on() && press_late() && press_from_ != PressFrom::None && !move_.live() &&
+        (press_.band >= 0 || press_up_owed() || prep_band_ >= 0 || press_home_ > 0 ||
          (!board::kWordResident && press_words_ && press_zoom_ >= 0)) &&
         !animating())
         take(now_ + period_ms());
@@ -38080,6 +38080,8 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         if (i == 0 && done)
             ahead(was);
     }
+    for (int i = 0; i < a.word_dues_ && slack > 0; i++)
+        a.backend_.warm_now(a.word_due_[i], slack);
     a.move_chrome_ahead(slack);
     if (!later)
         return;
@@ -40321,7 +40323,14 @@ void App::prep_words_up(int64_t& budget, bool page)
         backend_.warm_now(ids[i], budget);
 }
 
-void App::gpu_prep_up(Presenter& p, int64_t budget)
+bool App::press_up_owed() const
+{
+    const GpuLayer& l = gpu_mv_[gl::MvB1 - gl::MvB0];
+    return gprep_on_ && press_.on && press_.painted && press_.to == gprep_to_ && backend_.gpu_on() &&
+           (!l.painted || l.stamp != arrive_stamp(!press_.bare) || l.rows < l.t.h);
+}
+
+void App::gpu_prep_up(Presenter& p, int64_t budget, int64_t end)
 {
     if (!gprep_on_ || !p.gpu_up() || move_.live() || budget <= 0)
         return;
@@ -40340,7 +40349,7 @@ void App::gpu_prep_up(Presenter& p, int64_t budget)
     if (press_from_ == PressFrom::Home && owed())
         prep_words_up(budget, true);
     if (unsent() && budget > 0)
-        backend_.upload(gl::MvB1, *page, budget);
+        backend_.page_up(*page, budget, end, kPortraitH / kArriveSlices, input_waiting_);
     if ((press_from_ == PressFrom::Page || press_from_ == PressFrom::Edge) && twin_on_ && twin_page_ == prep_page_ &&
         budget > 0) {
         GpuLayer& l = gpu_mv_[0];
@@ -42368,22 +42377,24 @@ void App::home_rest_warm()
     backend_.warm_layers(WarmBy::HomeRest, fd::Warm::Rest, &home_src_, ids, n);
 }
 
+bool App::press_late() const { return prep_late_ && (kLayerPrep || press_from_ == PressFrom::Home); }
+
 void App::prep_after(int64_t target, bool drew)
 {
-    if (style_on() || !prep_late_ || press_from_ == PressFrom::None || move_.live())
+    if (style_on() || !press_late() || press_from_ == PressFrom::None || move_.live())
         return;
     int64_t now = prof::mono_ns(), due = target;
     if (due < 0)
-        due = animating() && frame_begin_ns_ >= 0 ? frame_begin_ns_ + period_ns_ : now + period_ns_ - frame_ns_;
-    prep_tick(due - now - kTeFirstWake, true, drew && due > now);
+        due = animating() && frame_begin_ns_ >= 0 ? frame_begin_ns_ + period_ns_
+                                                  : now + period_ns_ - (kLayerPrep ? frame_ns_ : 0);
+    prep_tick(due - now - kTeFirstWake, true, kLayerPrep && drew && due > now);
 }
 
 void App::prep_tick(int64_t budget, bool after, bool force)
 {
     bool cpu = !Backend::kWarm, home_cpu = press_from_ == PressFrom::Home && cpu;
-    prep_late_ = prep_late_ && cpu;
-    bool none = prep_late_ && !after;
-    if ((after && !prep_late_) || press_from_ == PressFrom::None || move_.live())
+    bool late = press_late(), none = late && !after;
+    if ((after && !late) || press_from_ == PressFrom::None || move_.live())
         return;
     if (!press_held()) {
         prep_drop();
@@ -42406,9 +42417,11 @@ void App::prep_tick(int64_t budget, bool after, bool force)
                     a.gpu_prep_up(*a.gpu_p_, a.prep_up_ >= 0 ? a.prep_up_ : kGpuUpRate * a.period_ns_ / 1000000);
                 return;
             }
+            if (a.press_late() && a.input_waiting_ && a.input_waiting_())
+                return;
             int64_t spare = ns - (prof::mono_ns() - at);
             if (a.gpu_p_ && spare > 0)
-                a.gpu_prep_up(*a.gpu_p_, kGpuUpRate * spare / 1000000);
+                a.gpu_prep_up(*a.gpu_p_, kGpuUpRate * spare / 1000000, a.press_late() ? at + ns : -1);
         }
     } up{*this, prof::mono_ns(), budget};
 #endif
@@ -42430,7 +42443,7 @@ void App::prep_tick(int64_t budget, bool after, bool force)
             return std::min(left, press_rows_);
         int64_t spare = budget - (prof::mono_ns() - t0);
         int n = spare <= 0 ? 0
-                : row_ns <= 0 ? (home_cpu ? 0 : kPortraitH / 4)
+                : row_ns <= 0 ? (home_cpu ? 0 : kPortraitH / (late && !cpu ? 16 : 4))
                               : (int)std::min<int64_t>(spare / row_ns, kPortraitH);
         if (n <= 0) {
             if (forced || home_cpu || !force)
@@ -42455,9 +42468,14 @@ void App::prep_tick(int64_t budget, bool after, bool force)
                 press_row_was_ = press_row_top_;
             press_row_top_ = 0;
         }
-        int64_t est = press_row_top_ ? press_row_ns_ : std::max(press_row_ns_, press_row_was_);
-        int n = press_.band >= 0 ? rows(est, kPortraitH - press_.band) : 0;
-        if (n > 0) {
+        bool step = !kLayerPrep && late && clock;
+        auto waits = [&] { return input_waiting_ && input_waiting_(); };
+        for (bool more = press_.band >= 0; more;) {
+            int64_t est = press_row_top_ ? press_row_ns_ : std::max(press_row_ns_, press_row_was_);
+            int n = rows(est, step ? std::min(kPortraitH - press_.band, kPortraitH / kArriveSlices)
+                                   : kPortraitH - press_.band);
+            if (n <= 0)
+                break;
             if (press_.band == 0)
                 press_.owed = false;
             int y0 = press_.band, y1 = y0 + n;
@@ -42480,6 +42498,7 @@ void App::prep_tick(int64_t budget, bool after, bool force)
             press_.stamp.gen = 0;
             press_.painted = y1 >= kPortraitH;
             press_.band = press_.painted ? -1 : y1;
+            more = step && !press_.painted && !waits();
         }
     }
     if constexpr (!board::kWordResident)

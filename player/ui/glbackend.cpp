@@ -2485,6 +2485,27 @@ void GlBackend::fit(GpuLayer& l, int key)
     l.painted = true;
 }
 
+void GlBackend::page_up(GpuLayer& l, int64_t& budget, int64_t end, int rows, const std::function<bool()>& stop)
+{
+    if (end < 0) {
+        upload(gl::MvB1, l, budget);
+        return;
+    }
+    const int64_t row = (int64_t)l.t.w * (int64_t)sizeof(uint32_t), part = row * rows;
+    int64_t cost = part * 1000000 / kGpuUpRate;
+    while (l.rows < l.t.h && budget > 0) {
+        int64_t at = prof::mono_ns(), give = std::min({budget, part, row * (l.t.h - l.rows)}), was = give;
+        if (end - at < cost * give / part || (stop && stop()))
+            break;
+        upload(gl::MvB1, l, give);
+        if (give == was)
+            break;
+        budget -= was - give;
+        cost = (prof::mono_ns() - at) * part / (was - give);
+    }
+    budget = std::min(budget, kGpuUpRate * std::max<int64_t>(end - prof::mono_ns(), 0) / 1000000);
+}
+
 bool GlBackend::page_left(const GpuLayer& l) const
 {
     bool near = true;

@@ -1,5 +1,5 @@
 allow|board|ui/app.cpp|App::close_row_sheet|1
-allow|board|ui/app.cpp|App::dialog_accept|2
+allow|board|ui/app.cpp|App::dialog_act|2
 allow|board|ui/app.cpp|App::open_power_menu|1
 allow|board|ui/app.cpp|App::open_reboot_sheet|1
 allow|board|ui/app.cpp|App::reboot_offered|1

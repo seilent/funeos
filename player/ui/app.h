@@ -2680,7 +2680,9 @@ private:
     DelWhy delete_run(const DelAsk& a, DelOrigin o, uint64_t& token);
     bool delete_refused(const char* what, const std::string& title, DelWhy w, int64_t now);
     void delete_tick(int64_t now);
+    bool dialog_leads() const;
     void dialog_accept(int64_t now);
+    void dialog_act(const std::string& item, int64_t now);
     void dialog_cancel(int64_t now);
     void dialog_dismiss(int64_t now);
     void line_refuse();

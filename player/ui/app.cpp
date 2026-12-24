@@ -10244,7 +10244,9 @@ std::string App::link_pkg_prompt() const
 {
     if (pl_prompt_due_ && pl_prompt_.package)
         return pl_prompt_.version;
-    return over_ == Over::Dialog && dialog_ == DialogKind::FwPick && fw_pick_.package ? fw_pick_.version : "";
+    return over_ == Over::Dialog && !over_closing_ && dialog_ == DialogKind::FwPick && fw_pick_.package
+               ? fw_pick_.version
+               : "";
 }
 
 LinkPkgWent App::link_pkg_went() const
@@ -12012,6 +12014,8 @@ bool App::confirm_dialog() const
 
 void App::dialog_cancel(int64_t now)
 {
+    if (over_closing_)
+        return;
     discard_slot_ = -1;
     if (dialog_ == DialogKind::Keep)
         keep_pick_ = 3;
@@ -12072,15 +12076,49 @@ static const char* web_cause(uint8_t code, const std::string& text)
     return "";
 }
 
+bool App::dialog_leads() const
+{
+    switch (dialog_) {
+    case DialogKind::PairAsk:
+    case DialogKind::Rebuild:
+    case DialogKind::Check:
+    case DialogKind::Format:
+    case DialogKind::Leave:
+    case DialogKind::Discard:
+    case DialogKind::Power:
+    case DialogKind::Usb:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void App::dialog_accept(int64_t now)
 {
     int i = menu_.focus();
     std::string item = i >= 0 && i < (int)dialog_items_.size() ? dialog_items_[(size_t)i] : "";
-    int slot = discard_slot_;
-    discard_slot_ = -1;
+    bool leads = item != kNo && item != "cancel" && dialog_leads();
+    uint32_t seq = over_seq_, turns = turns_;
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
-    full_redraw("dialog_accept");
+    if (leads)
+        full_redraw("dialog_accept");
+    dialog_act(item, now);
+    if (over_ == Over::None && over_seq_ == seq && turns_ == turns && page_settled() &&
+        storage_wanted() == storage_ && !off_ && !po_ && !rescue_ && !builtin_) {
+        over_ = Over::Dialog;
+        page_count(now, false, false);
+        close_overlay(now);
+        return;
+    }
+    if (!leads)
+        full_redraw("dialog_accept");
+}
+
+void App::dialog_act(const std::string& item, int64_t now)
+{
+    int slot = discard_slot_;
+    discard_slot_ = -1;
     if (dialog_ == DialogKind::Keep) {
         keep_pick_ = item == "close player" ? 1 : item == "keep in background" ? 2 : 3;
         return;
@@ -12518,7 +12556,7 @@ void App::sys_event(const SysEvent& e, int64_t now)
         toast_.show(now, "low battery", std::to_string(e.capacity) + "%");
         break;
     case SysEvent::UsbDialog:
-        usb_pending_ = !usb_dialog_open();
+        usb_pending_ = !usb_dialog_open() || over_closing_;
         usb_dac_pick_ = false;
         usb_settle_at_ = -1;
         break;
@@ -18204,7 +18242,7 @@ void App::web_tick(int64_t now)
     const WebPairAsk& k = web_m_.ask;
     if (k.gen && k.gen != web_asked_) {
         web_asked_ = k.gen;
-        if (storage_ || (over_ == Over::Dialog && dialog_ != DialogKind::Power)) {
+        if (storage_ || (over_ == Over::Dialog && !over_closing_ && dialog_ != DialogKind::Power)) {
             web_send_->answer(k.gen, false, now);
             if (!off_)
                 toast_.show(now, "web ui", "pairing refused");
@@ -26293,6 +26331,8 @@ void App::overlay_back(int64_t now)
     else if (over_ == Over::Keyboard)
         keyboard_act(kbd_.event({Ev::KnobDouble, now}, now), now);
     else if (over_ == Over::Dialog) {
+        if (over_closing_)
+            return;
         if (dialog_ == DialogKind::FwPick && fw_pick_.package)
             pl_kept();
         format_back_ = dialog_ == DialogKind::Format && *board::kMkfsExfat && !board::kExfatReadOnly;
@@ -49832,7 +49872,9 @@ void App::draw_overlay(int64_t now, Presenter& p)
         if (step)
             lifting_ = lift_->step(now) && lift_->moving();
         bool dlg = over_ == Over::Dialog || over_ == Over::Guard, hold = dlg && hold_toast_up(now);
-        bool drawn = ((over_ == Over::Keyboard || over_ == Over::Sheet) && toast_.visible(now)) || hold;
+        bool drawn = ((over_ == Over::Keyboard || over_ == Over::Sheet || (over_ == Over::Dialog && over_closing_)) &&
+                      toast_.visible(now)) ||
+                     hold;
         if (!over_closing_ && now - over_start_ >= overlay_dur()) {
             done = true;
         } else {
@@ -57772,8 +57814,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
         return;
     }
     pair_cancel_ = false;
-    bool busy = over_ == Over::Dialog && dialog_ != DialogKind::Power &&
-                !(dialog_ == DialogKind::PairCode && over_closing_);
+    bool busy = over_ == Over::Dialog && !over_closing_ && dialog_ != DialogKind::Power;
     if (storage_ || busy || !prefs().bt_radio || (e.ask == BtAsk::Pin && kbd_.active())) {
         BtCommand c;
         c.type = BtCommand::PairConfirm;

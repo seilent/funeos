@@ -61,7 +61,7 @@ allowset=(
     'board ui/tokens.h - 7'
     'board ui/app.cpp App::open_power_menu 1'
     'board ui/app.cpp App::reboot_offered 1'
-    'board ui/app.cpp App::dialog_accept 2'
+    'board ui/app.cpp App::dialog_act 2'
     'board ui/app.cpp App::settings_info 2'
     'board ui/app.cpp App::settings_act 1'
     'board ui/app.cpp App::row_group 1'

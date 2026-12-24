@@ -6721,11 +6721,27 @@ private:
     Rect rest_clip_, list_rows_;
     struct RestRowsAt {
         RestRows who = RestRows::None;
-        uint32_t from = 0, ver = 0;
+        uint32_t from = 0, ver = 0, list = 0;
         int view = 0;
         Rect r;
     };
     RestRowsAt rest_rows_;
+    enum class ListBy : uint8_t { None, List, Rect };
+    struct ListFrom {
+        ListBy by = ListBy::None;
+        int y0 = 0, y1 = 0, view = 0;
+    };
+    Scroll* page_bound_ = nullptr;
+    pos64 page_pos_ = 0;
+    int page_lo_ = 0, page_hi_ = 0, page_heading_ = 1;
+    bool sheet_ready_ = true;
+    void rest_rows_moved(Rect clip);
+    void rest_rows_follow(const Rect* at, int n);
+    bool sheet_page_ready();
+    ListFrom list_from(const ListGeom& g, uint32_t qv);
+    void page_bound();
+    void list_steer(Frame& f, uint16_t id, const ListGeom& g, int y0, int y1) const;
+    void list_give(Frame& f, uint16_t id);
     bool gpu_land_skip(Presenter& p);
     int64_t piv_lead_at_ = -1, piv_lead_from_ = -1;
     uint32_t piv_lead_run_ = 0;

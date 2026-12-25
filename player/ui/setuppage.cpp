@@ -73,8 +73,8 @@ void SetupPage::choice(int64_t now)
     line_.clear();
     page_dirty_ = true;
     lay();
-    open(Over::Choice, "erase fune data?", {"erase and format", "boot android", "reboot to fastboot", "power off"},
-         3, 0, now);
+    open(Over::Choice, "erase fune data and music?",
+         {"erase and format", "boot android", "reboot to fastboot", "power off"}, 3, 0, now);
 }
 
 void SetupPage::open_sheet(int64_t now)

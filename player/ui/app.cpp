@@ -20084,7 +20084,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::RestoreAndroid:
         if (!restore_)
             return;
-        open_dialog(DialogKind::Restore, "erase fune data?", {kYes, kNo}, 1, now);
+        open_dialog(DialogKind::Restore, "erase fune data and music?", {kYes, kNo}, 1, now);
         return;
     case SettingsPage::Act::PowerReboot:
         open_reboot_sheet(now);

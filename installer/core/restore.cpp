@@ -100,8 +100,8 @@ Flow::Step Flow::r1_step(const Seen& s)
         return mode_hold(a, mode);
     mode_seen(mode);
     if (!j_.has("restore_asked")) {
-        if (!io_.ui.ask(Ask::Restore, "Restore Android with its original storage. funeOS's data on the player is "
-                                      "erased. Go on?"))
+        if (!io_.ui.ask(Ask::Restore, "Restore Android with its original storage. funeOS's data on the internal "
+                                      "storage is erased, music included. Go on?"))
             return cancelled();
         if (!unit_lock(a, w))
             return w;
@@ -302,8 +302,8 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
     std::string text = other ? "The backup in " + io_.folder + " is from another player. You put its partition "
                                                                "table on this player."
                              : std::string("Put back the player's original partition table.");
-    if (!io_.ui.ask(Ask::Restore, text + " funeOS's data and Android's storage are erased. " + kKeepConnected +
-                                      " Go on?"))
+    if (!io_.ui.ask(Ask::Restore, text + " funeOS's data and Android's storage are erased, music included. " +
+                                      kKeepConnected + " Go on?"))
         return cancelled();
     wait_line(kKeepConnected);
     Step w;
@@ -449,8 +449,8 @@ Flow::Step Flow::r3_funeos(Adb& a, const Orientation& o)
         j_.add("relock_rows", "ok");
     }
     if (!j_.has("relock_asked")) {
-        if (!io_.ui.ask(Ask::Relock, "This erases funeOS's data and Android's storage, then relocks the player's "
-                                     "bootloader with Sony's Android. Go on?"))
+        if (!io_.ui.ask(Ask::Relock, "This erases funeOS's data and Android's storage, music included, then relocks "
+                                     "the player's bootloader with Sony's Android. Go on?"))
             return cancelled();
         if (!j_.add("relock_asked", unix_text()))
             return journal_failed();

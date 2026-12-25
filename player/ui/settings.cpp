@@ -92,7 +92,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::Companion: return "let funeCOMP connect over Bluetooth";
     case K::Scrobble: return "send what you play to scrobble services";
 #ifdef FD_BOARD_A105
-    case K::RestoreAndroid: return "erase fune data and start Android";
+    case K::RestoreAndroid: return "erase fune data and music, start Android";
 #endif
     default: return nullptr;
     }

@@ -3966,16 +3966,8 @@ void App::draw_pan(int64_t now, Presenter& p)
     pan_glow_ops(f);
 #ifdef FD_GL
     gpu_pan_masters(f);
-    struct Prep : FrameHooks {
-        App& a;
-        int64_t pt;
-        fx t;
-        Prep(App& app, int64_t at, fx v) : a(app), pt(at), t(v) {}
-        int gpu(Presenter& pr) override { return a.gpu_pan_prep(pt, t, pr); }
-    } prep(*this, pt, t);
-#else
-    FrameHooks prep;
 #endif
+    FrameHooks prep;
     fd::Shown sh = show(f, home_src_, p, now, prep);
     bool held = sh == fd::Shown::Held;
 #ifdef FD_GL
@@ -4697,26 +4689,6 @@ void App::up_probe(LayerBuf& b, int64_t render_ns, bool arrive)
              l.render_ns / 1e6, l.upload_ns / 1e6, (long long)l.bytes, p95(&UpProbe::render_ns),
              p95(&UpProbe::upload_ns), sum[(sum.size() * 95 + 99) / 100 - 1] / 1e6,
              (long long)(ns > 0 ? bytes * 1000000 / ns : 0));
-}
-
-namespace {
-
-int home_pan_slot(uint16_t layer, int level)
-{
-    return layer == kLayerQpCut || (layer == kLayerQp && level == 0) ? 0 : -1;
-}
-
-}
-
-int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
-{
-    Scope scope(Fit::Std, "home");
-    if (!board::kMipPan || !p.gpu_up())
-        return 0;
-    fx peek = peek_enter_.at(now);
-    int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
-    int lq = mip_pick(qp_.panel(), qp_projection(t), pan_form_.sw);
-    return lq > 0 && aq > 0 && !qp1_ready() ? -1 : 1;
 }
 
 namespace {
@@ -36423,8 +36395,6 @@ Painted App::HomeSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
 #ifdef FD_GL
 bool App::Twins::source(const Op& o, GlSrc& s) const
 {
-    if (layer_in(LayerBlock::Home, o.layer) || layer_in(LayerBlock::HomeItems, o.layer))
-        return app->home_source(o, o.layer, s);
     if (layer_in(LayerBlock::Hud, o.layer) || layer_in(LayerBlock::Adjust, o.layer))
         return app->hud_part_source(o, s);
     if (layer_in(LayerBlock::Pivot, o.layer))
@@ -36467,15 +36437,6 @@ int App::Twins::refused(const Op& o) const
     if (s == &a.np_rest_src_)
         return a.np_.np_refused(o);
     return 0;
-}
-
-bool App::Twins::unready(const Op& o) const
-{
-    const App& a = *app;
-    if (a.gpu_show_src_ != &a.home_src_ || o.kind != OpKind::Quad)
-        return false;
-    int s = home_pan_slot(o.layer, o.level);
-    return s >= 0 && a.backend_.pan_tex(s).w <= 0;
 }
 
 bool App::Twins::mix_recipe(uint32_t ver, GpuMix& out) const
@@ -36919,21 +36880,6 @@ App::GpuLayer* App::gpu_twin_key(int key)
     if (key == gl::OvPanel)
         return &gpu_panel_;
     return nullptr;
-}
-
-bool App::home_source(const Op& o, uint16_t layer, GlSrc& s) const
-{
-    const App& a = *this;
-    int slot = home_pan_slot(layer, o.level);
-    if (slot < 0 || a.backend_.pan_tex(slot).w <= 0)
-        return false;
-    const GlPanTex& t = a.backend_.pan_tex(slot);
-    s = GlSrc{(uint32_t)slot + 1, 0, 0, t.w, t.h, t.x0, t.y0, t.sw / t.w,
-              layer == kLayerQpCut ? GlFmt::Cover : GlFmt::Premul};
-    s.hold = a.backend_.pan_rows(slot) < t.h;
-    if (!s.hold)
-        s.ink = a.backend_.ink(slot + 1, s.bins);
-    return true;
 }
 
 #ifndef FD_ALSA

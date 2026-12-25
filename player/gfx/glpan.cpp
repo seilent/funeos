@@ -126,7 +126,7 @@ void gl_fold_row(const uint32_t* row, int w, int t, int x, uint32_t* const* dst,
         for (int b = 0; b < n; b++) {
             uint8_t* o = (uint8_t*)(dst[b] + (size_t)y * stride + x) + gl_lane_byte(lane);
             for (int i = 0; i < w; i++)
-                o[4 * i] = row ? (uint8_t)(row[i] >> 24) : 0;
+                o[4 * i] = (uint8_t)(row[i] >> 24);
         }
     }
 }
@@ -242,25 +242,6 @@ int64_t gl_pan_cover_at(const MipViewT<X888>& lv, int top, int slot_rows, int sr
                         uint32_t* const* dst, int n, int stride, int fold, int gx, uint32_t over_ground)
 {
     return gl_pan_write_at(lv, top, slot_rows, src_rows, true, texels, dst, n, stride, fold, 0, gx, over_ground);
-}
-
-int64_t gl_pan_clear_rect(const MipViewT<X888>& lv, Rect texels, uint32_t* const* dst, int n, int stride, int fold)
-{
-    Rect r = lv.r;
-    texels = texels.intersect({r.x0 - 1, r.y0 - 1, r.x1 + 1, r.y1 + 1});
-    if (texels.empty())
-        return 0;
-    int w = texels.x1 - texels.x0;
-    for (int j = texels.y0; j < texels.y1; j++) {
-        if (fold) {
-            gl_fold_row(nullptr, w, j - r.y0 + 1, texels.x0 - r.x0 + 1, dst, n, stride, fold);
-            continue;
-        }
-        for (int b = 0; b < n; b++)
-            std::fill_n(dst[b] + (size_t)(j - r.y0 + 1) * stride + (size_t)(texels.x0 - r.x0 + 1), w, 0u);
-    }
-    int rows = fold ? gl_fold_touched(texels.y0 - r.y0 + 1, texels.y1 - r.y0 + 1, fold) : texels.y1 - texels.y0;
-    return (int64_t)w * rows * n * (int64_t)sizeof(uint32_t);
 }
 
 int gl_pan_cover(const MipViewT<X888>& lv, bool coverage, const double* m, int x, int y)

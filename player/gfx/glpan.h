@@ -33,7 +33,6 @@ int64_t gl_pan_write_at(const MipViewT<X888>& lv, int top, int slot_rows, int sr
 int64_t gl_pan_cover_rect(const MipViewT<X888>& lv, Rect texels, uint32_t* const* dst, int n, int stride, int fold = 0);
 int64_t gl_pan_cover_at(const MipViewT<X888>& lv, int top, int slot_rows, int src_rows, Rect texels,
                         uint32_t* const* dst, int n, int stride, int fold = 0, int gx = 0, uint32_t over_ground = 0);
-int64_t gl_pan_clear_rect(const MipViewT<X888>& lv, Rect texels, uint32_t* const* dst, int n, int stride, int fold = 0);
 int gl_fold_touched(int a, int b, int fold);
 int gl_fold_fit(int a, int most, int fold, int64_t cap);
 void gl_fold_row(const uint32_t* row, int w, int t, int x, uint32_t* const* dst, int n, int stride, int fold);

@@ -589,7 +589,6 @@ struct GlTwins {
     virtual bool page_twin(int) const { return false; }
     virtual bool mix_recipe(uint32_t, GpuMix&) const { return false; }
     virtual int refused(const Op&) const { return 0; }
-    virtual bool unready(const Op&) const { return false; }
     virtual uint32_t page_snap(const Op&, int&, uint32_t&) const { return 0; }
     virtual bool page_band(const Op&) const { return false; }
 };
@@ -813,8 +812,6 @@ public:
     void master_pieces(const FrameSources& src, uint16_t layer, Rect at, int64_t& budget);
     bool pieces_owed(const FrameSources& src, uint16_t layer) const;
     void pieces_copy(uint16_t layer);
-    bool pan_copy_owed(int s) const;
-    void pan_copy(int s);
     int rows(int key, uint32_t layer, uint32_t version, int* first = nullptr) const;
     bool bound(int key) const { return open_ && table_.bound(key); }
     int buf_key(uint32_t id) const;
@@ -838,8 +835,6 @@ public:
         return n;
     }
     GpuStats stats() const;
-    bool pan_fill(int s, const MipView& v, int avail, int budget, Rect hole);
-    bool pan_put(int s, const MipView& v, const Rect* rs, int n, bool both, Rect hole);
     struct SlotRead {
         std::vector<uint32_t> px;
         int w = 0, h = 0, twin = -1;
@@ -849,13 +844,6 @@ public:
     bool master_read(uint16_t layer, SlotRead& out);
     GlPanTex master_tex(uint16_t layer) const;
     bool master_held(uint16_t layer) const;
-    int pan_rows(int s) const { return pan_rows_[s]; }
-    uint32_t pan_version(int s) const { return pan_ver_[s]; }
-    const GlPanTex& pan_tex(int s) const { return pan_tex_[s]; }
-    void pan_stale(int s);
-    bool pan_bad() const { return pan_bad_; }
-    int64_t pan_part_put() const { return part_put_; }
-    void pan_part_put_reset() { part_put_ = 0; }
     enum class Spend { Other, Ahead, Prep, Press };
     void set_tick_budget(int64_t bytes) { tick_ = bytes; }
     void hold_tick(int64_t bytes) { hold_tick_ = bytes; }
@@ -881,11 +869,6 @@ public:
     {
         ahead_used_ += bytes;
         spent_[(int)kind] += bytes;
-    }
-    int64_t pan_put_owed() const { return put_owed_; }
-    int64_t pan_owed(int s) const
-    {
-        return open_ ? 4 * table_.owed_px(s + 1, (uint32_t)s + 1, pan_ver_[s], pan_rows_[s]) : 0;
     }
     GpuPaths& paths() { return paths_; }
     GpuPaths paths() const { return paths_; }
@@ -1322,12 +1305,7 @@ private:
     uint16_t hold_ids_[16] = {};
     uint32_t hold_vers_[16] = {};
     int hold_rows_[16] = {}, hold_n_ = 0;
-    GlPanTex pan_tex_[1];
-    int pan_rows_[1] = {};
-    uint32_t pan_ver_[1] = {};
-    bool pan_bad_ = false;
     std::vector<uint32_t> flats_, strip_col_;
-    int64_t part_put_ = 0, put_owed_ = 0;
     int64_t scratch_paint_ns_ = 0, scratch_copy_ns_ = 0, band_ns_ = 0, band_b_ = 0, copy_ns_ = 0, copy_b_ = 0;
     int64_t warm_end_ = -1, named_end_ = -1, ahead_end_ = -1, show_tick_ = -1, tick_vbl_ = -1, owed_from_ = -1;
     int64_t tick_own_ = 0;

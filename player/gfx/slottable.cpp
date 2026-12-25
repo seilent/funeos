@@ -489,21 +489,6 @@ bool SlotTable::held_src(int slot, uint32_t layer, uint32_t version) const
     return sl.pin != sl.cur && b.whole && b.layer == layer && b.version == version;
 }
 
-int64_t SlotTable::owed_px(int slot, uint32_t layer, uint32_t version, int rows) const
-{
-    if (!bound(slot))
-        return 0;
-    const Slot& sl = slots_[slot - 1];
-    int64_t px = 0;
-    for (int j = 0; j < sl.n; j++) {
-        const Rec& b = sl.b[j];
-        Rect o = b.layer != layer || b.version != version ? Rect{0, 0, b.w, b.h} : b.owed;
-        o = o.intersect({o.x0, 0, o.x1, rows});
-        px += o.empty() ? 0 : (int64_t)(o.x1 - o.x0) * (o.y1 - o.y0);
-    }
-    return px;
-}
-
 bool SlotTable::owed_rect(int slot, uint32_t layer, uint32_t version, Rect& out) const
 {
     if (!layer || !bound(slot))

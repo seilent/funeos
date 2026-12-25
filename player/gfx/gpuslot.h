@@ -185,7 +185,6 @@ public:
     void unpin(int slot);
     bool pinned(int slot) const { return bound(slot) && slots_[slot - 1].pin >= 0; }
     bool held_src(int slot, uint32_t layer, uint32_t version) const;
-    int64_t owed_px(int slot, uint32_t layer, uint32_t version, int rows) const;
     bool owed_rect(int slot, uint32_t layer, uint32_t version, Rect& out) const;
     uint32_t buf_id(int slot, int j) const;
     uint32_t buf_last(int slot, int j) const;

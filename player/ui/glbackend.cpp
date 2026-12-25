@@ -2951,83 +2951,6 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
     return l.rows >= h;
 }
 
-bool GlBackend::pan_fill(int s, const MipView& v, int avail, int budget, Rect hole)
-{
-    if (!v.v)
-        return false;
-    int h = v.r.y1 - v.r.y0 + 2;
-    int& done = pan_rows_[s];
-    if (done >= h)
-        return true;
-    if (done == 0) {
-        pan_tex_[s] = gl_pan_geom(v);
-        GpuSlotSize want = shape(s + 1);
-        if (pan_tex_[s].w != want.w || pan_tex_[s].h != want.h) {
-            fprintf(stderr, "funeos: gl pan level %d is %dx%d, its class %dx%d\n", s, pan_tex_[s].w, pan_tex_[s].h,
-                    want.w, want.h);
-            pan_bad_ = true;
-            return false;
-        }
-    }
-    int to = std::min({h, avail, budget >= h - done ? h : done + budget});
-    if (to <= done)
-        return false;
-    Rect rows{v.r.x0 - 1, v.r.y0 - 1 + done, v.r.x1 + 1, v.r.y0 - 1 + to};
-    prof::Scope pc(prof::Copy);
-    GpuWrite w;
-    if (!write(s + 1, (uint32_t)s + 1, pan_ver_[s] + (done == 0), true, w))
-        return false;
-    pan_ver_[s] += done == 0;
-    int64_t up = gl_pan_cover_rect(v, rows, w.px, 2, w.stride, w.fold);
-    if (!hole.empty())
-        up += gl_pan_clear_rect(v, hole.intersect(rows), w.px, 2, w.stride, w.fold);
-    wrote(s + 1, {0, done, rows.x1 - rows.x0, to}, to >= h, up);
-    done = to;
-    return done >= h;
-}
-
-bool GlBackend::pan_put(int s, const MipView& v, const Rect* rs, int n, bool both, Rect hole)
-{
-    GpuWrite w;
-    if (!write(s + 1, (uint32_t)s + 1, pan_ver_[s], both, w))
-        return false;
-    int ox = v.r.x0 - 1, oy = v.r.y0 - 1;
-    Rect dirty, paid;
-    int64_t up = 0;
-    for (int j = 0; j < w.n; j++) {
-        uint32_t* d = w.px[j];
-        Rect due = w.owed[j].intersect({w.owed[j].x0, 0, w.owed[j].x1, pan_rows_[s]});
-        Rect owed{due.x0 + ox, due.y0 + oy, due.x1 + ox, due.y1 + oy}, all;
-        bool inside = false;
-        for (int k = 0; k < n && !due.empty(); k++)
-            inside = inside ||
-                     (rs[k].x0 <= owed.x0 && rs[k].y0 <= owed.y0 && rs[k].x1 >= owed.x1 && rs[k].y1 >= owed.y1);
-        if (!due.empty() && !inside) {
-            int64_t o = gl_pan_cover_rect(v, owed, &d, 1, w.stride, w.fold);
-            up += o;
-            put_owed_ += o;
-        }
-        all = due.empty() ? Rect{} : owed;
-        paid = paid.unite(due);
-        for (int k = 0; k < n; k++) {
-            up += gl_pan_cover_rect(v, rs[k], &d, 1, w.stride, w.fold);
-            all = all.unite(rs[k]);
-            dirty = dirty.unite(rs[k]);
-        }
-        if (!hole.empty())
-            up += gl_pan_clear_rect(v, hole.intersect(all), &d, 1, w.stride, w.fold);
-    }
-    wrote(s + 1, {dirty.x0 - ox, dirty.y0 - oy, dirty.x1 - ox, dirty.y1 - oy}, pan_rows_[s] >= v.r.y1 - v.r.y0 + 2, up,
-          &paid);
-#ifndef FD_ALSA
-    if (pan_rows_[s] < v.r.y1 - v.r.y0 + 2)
-        part_put_ = std::max(part_put_, up);
-#endif
-    return true;
-}
-
-void GlBackend::pan_stale(int s) { pan_rows_[s] = 0; }
-
 void GlBackend::flats_lost()
 {
     p_->gpu_flats_lost(flats_);
@@ -3755,17 +3678,6 @@ bool GlBackend::copy_owed(uint16_t layer, uint32_t version) const
     int key = kCopyClasses > 0 && open_ ? painted_key(layer) : 0;
     return key > 0 && key < (int)paint_.size() && paint_[(size_t)key].known &&
            table_.copy_owed(key, gpu_painted_id(key, paint_[(size_t)key].e.gen), version);
-}
-
-bool GlBackend::pan_copy_owed(int s) const
-{
-    return open_ && p_ && p_->gpu_up() && !p_->gpu_off() && table_.copy_owed(s + 1, (uint32_t)s + 1, pan_ver_[s]);
-}
-
-void GlBackend::pan_copy(int s)
-{
-    if (pan_copy_owed(s))
-        rest_post(s + 1, (uint32_t)s + 1, pan_ver_[s]);
 }
 
 void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left,
@@ -5430,12 +5342,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             tally_try(f, t, cold);
             int r = (int)(std::mismatch(was, was + kGpuFails, paths_.failed).first - was);
             const GpuLayer* l = r == kFailKey && miss_.op >= 0 && miss_.op < f.n ? twins_->twin(miss_.layer) : nullptr;
-            int at = t == Try::Paint ? miss_.paint : miss_.op;
-            Op q = at >= 0 && at < f.n ? f.ops[at] : Op{};
-            if (r == kFailKey && at == miss_.op)
-                q.layer = miss_.layer;
-            bool unready = (l && !l->over && (!l->painted || l->rows < l->t.h)) ||
-                           ((r == kFailKey || r == kFailRefused) && at >= 0 && at < f.n && twins_->unready(q));
+            bool unready = l && !l->over && (!l->painted || l->rows < l->t.h);
             if (r < kGpuFails && r != kFailPrep && r != kFailHold && r != kFailStale && r != kFailCold && !unready)
                 return end(kGpuFailName[r]);
         }

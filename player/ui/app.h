@@ -1948,8 +1948,6 @@ public:
     int64_t shot_np_band_bytes() const { return np_band_bytes_; }
     void shot_mv_stale(int role) { gpu_mv_[role - gl::MvB0].stamp = 0; }
     int shot_mv_rows(int role) const { return gpu_mv_[role - gl::MvB0].rows; }
-    int64_t shot_part_put() const { return backend_.pan_part_put(); }
-    void shot_part_put_reset() { backend_.pan_part_put_reset(); }
     void shot_gpu_attach(Presenter* p, const int* counts, GpuClassMask evict);
     const GlBackend& shot_backend() const { return backend_; }
     GlBackend& shot_backend() { return backend_; }
@@ -4379,7 +4377,6 @@ private:
         bool page_twin(int page) const override;
         bool mix_recipe(uint32_t ver, GpuMix& out) const override;
         int refused(const Op& o) const override;
-        bool unready(const Op& o) const override;
         uint32_t page_snap(const Op& o, int& key, uint32_t& label) const override;
         bool page_band(const Op& o) const override;
     };
@@ -4461,7 +4458,6 @@ private:
     void gpu_move_bind(const Frame& f, Presenter& p);
     bool np_pane_early();
     bool move_source(const Op& o, GlSrc& s) const;
-    bool home_source(const Op& o, uint16_t layer, GlSrc& s) const;
     bool gpu_rects(int role, GpuLayer& l, const MipView& v, const std::vector<Rect>& rs, int64_t& up);
     bool np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* cm, Surface twin, uint8_t* tm,
                   uint32_t key, std::vector<Rect>& owed, Rect area = kScreen);
@@ -4604,7 +4600,6 @@ private:
     int64_t gpu_ahead_room() const;
     bool qp_panel_owed() const;
     void gpu_pan_masters(const Frame& f);
-    int gpu_pan_prep(int64_t now, fx t, Presenter& p);
     bool qp_art_latch() const { return qp_art_latch_; }
     bool ring_rest_owed() const;
     bool menu_l0_now() const;

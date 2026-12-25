@@ -6678,6 +6678,7 @@ private:
     PageId twin_page_ = PageId::Hub, gprep_to_ = PageId::Hub;
     PrepStamp twin_stamp_;
     uint32_t twin_owed_bands_ = 0, twin_glyph_bands_ = 0, twin_glyph_lost_ = 0, twin_press_bits_ = 0;
+    bool twin_press_old_ = false;
     uint32_t twin_raw_bands_ = ~0u;
     uint32_t twin_why_ = 0;
     int64_t twin_drawn_ = -1;

@@ -42285,8 +42285,9 @@ void App::twin_owe(Rect r)
 bool App::pane_alone()
 {
     const PaneMark& mk = pane_mark_[1];
-    return mk.on && mk.page == top() && mk.gen == content_gen_ &&
-           (!twin_current(top(), true) || (twin_raw_bands_ & ~twin_press_bits_));
+    return mk.on && mk.page == top() && mk.gen == content_gen_ && mk.pivot == pane_mark(top()).pivot &&
+           (!twin_current(top(), true) || (twin_raw_bands_ & ~twin_press_bits_) ||
+            (twin_press_old_ && twin_press_bits_ && !twin_free_bands_));
 }
 
 bool App::twin_current(PageId id, bool press)
@@ -42361,6 +42362,7 @@ void App::twin_step()
     }
     twin_rest_done_ = false;
     twin_press_bits_ = 0;
+    twin_press_old_ = false;
     if (twin_wait_at_ >= 0)
         log_info("funeos: twin unpress wait %lld ms %d frames, ended at rest with %zu rects owed\n",
                  (long long)(now_ - twin_wait_at_), twin_wait_frames_, leave_owed_.size());
@@ -42511,6 +42513,7 @@ void App::gpu_move_prep(PageId target, int item, int64_t now)
     twin_next_ = twin_need_ = 0;
     twin_free_bands_ = 0;
     twin_free_owed_.clear();
+    twin_press_old_ = twin_press_bits_ != 0;
     if (press_from_ == PressFrom::Page && prep_band_ == 0 && twin_current(prep_page_, true)) {
         twin_press(prep_page_, prep_row_);
         twin_keep();

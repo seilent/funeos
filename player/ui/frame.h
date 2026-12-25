@@ -259,7 +259,7 @@ enum class PaintedFmt : uint8_t { Premul, Cover };
 struct PaintedExt {
     Rect r;
     uint32_t version = 0, gen = 0;
-    bool copy = false, overlap = false, keyed = false, opaque = false, hold = false, resident = false;
+    bool copy = false, overlap = false, keyed = false, opaque = false, hold = false, resident = false, edges = false;
     bool nowindow = false, pieces = false, stamp_move = false, secret = false, wiped = false, five = false;
     bool fade_copy = false, tight = false, pair = false, part_copy = false, once = false;
     uint32_t epoch = 0;
@@ -495,7 +495,12 @@ struct FrameScratch {
     std::vector<int16_t> col_q, col_y0, col_y1;
     std::vector<int> over_x, over_y;
     std::unique_ptr<MipScratch> mip;
+    struct PanSeam {
+        std::vector<MipView::T> px;
+        std::vector<uint8_t> m;
+    };
     MipLayer pan_qp, pan_cut;
+    PanSeam pan_seam[2];
     std::unique_ptr<LinearScratch> lin;
     std::unique_ptr<CoverRows> mv_rows, mv_off;
     std::unique_ptr<FrameWalks> walks;
@@ -588,7 +593,7 @@ Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src)
 Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, FrameScratch& sc,
                   DamageList* out = nullptr);
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc);
-bool frame_level_bake(const Op& q, Canvas& c, const FrameSources& src, FrameScratch& sc);
+bool frame_level_bake(const Op* q, int n, Canvas& c, const FrameSources& src, FrameScratch& sc);
 bool frame_draw_ops(const Frame& f, int i0, int i1, Canvas& c, const FrameSources& src, FrameScratch& sc);
 int frame_warm_rows(const Frame& f, const FrameSources& src, FrameScratch& sc);
 int frame_warm_paths(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc, bool store);

@@ -403,6 +403,15 @@ bool CpuBackend::layer_whole(uint16_t layer, uint32_t version, Rect) const
     return true;
 }
 
+bool CpuBackend::layer_rows(uint16_t layer, uint32_t version, int y0, int y1) const
+{
+    const FrameScratch::Window* w = sc_.window(layer);
+    if (!sc_.windows_on)
+        return true;
+    return w && w->version == version && !w->bn && w->y0 <= y0 && w->y0 + w->n >= y1 &&
+           (w->p0 >= w->p1 || w->p1 <= y0 || w->p0 >= y1);
+}
+
 void CpuBackend::hold_windows(bool on)
 {
     sc_.windows_on = on;

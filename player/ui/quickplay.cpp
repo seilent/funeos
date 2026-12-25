@@ -685,11 +685,30 @@ QpArt Quickplay::art_rec(int i, int y, int side, int r0, int r1, const Image* im
     return {i, r0, r1, img ? gen : cover == CoverTile::None ? UINT32_MAX : 0, h};
 }
 
-bool Quickplay::render_page(Canvas& c, int top, std::vector<QpArt>* arts)
+void Quickplay::looks_note(int top, int rows)
+{
+    Scope scope(Fit::Kept, "qp");
+    looks_.assign((size_t)count(), Look::New);
+    for (int i = 0; !waiting_ && i < count(); i++) {
+        int side = tile_px(i), y = px64(tile_top(i)) - top;
+        if (y >= rows || y + side <= 0)
+            continue;
+        const Image* img = nullptr;
+        uint64_t key = 0;
+        tiles_.probe_begin();
+        CoverTile cover = art_of(tiles_v_[i], side, img, key);
+        tiles_.probe_end();
+        looks_[(size_t)i] = img || cover == CoverTile::None ? Look::Art : Look::Plain;
+    }
+}
+
+bool Quickplay::render_page(Canvas& c, int top, std::vector<QpArt>* arts, bool noted, Rect own)
 {
     Scope scope(Fit::Kept, "qp");
     int view = -top;
     Rect band = c.clip();
+    int a0 = own.empty() ? band.y0 : std::max(band.y0, own.y0);
+    int a1 = own.empty() ? band.y1 : std::min(band.y1, own.y1);
     draw_heads(c, view);
     bool ok = true;
     if (arts)
@@ -705,9 +724,18 @@ bool Quickplay::render_page(Canvas& c, int top, std::vector<QpArt>* arts)
         tiles_.probe_begin();
         CoverTile cover = art_of(t, side, img, key);
         uint32_t gen = tiles_.probe_end();
-        if (arts)
-            arts->push_back(art_rec(i, y - view, side, std::max(band.y0 - y, 0), std::min(band.y1 - y, side), img,
-                                    cover, gen));
+        if (noted && looks_.size() == (size_t)count()) {
+            Look& l = looks_[(size_t)i];
+            if (l == Look::New)
+                l = img || cover == CoverTile::None ? Look::Art : Look::Plain;
+            if (l == Look::Plain && img) {
+                img = nullptr;
+                cover = CoverTile::Wait;
+            }
+        }
+        bool mine = y < a1 && y + side > a0, was = ok;
+        if (arts && mine)
+            arts->push_back(art_rec(i, y - view, side, std::max(a0 - y, 0), std::min(a1 - y, side), img, cover, gen));
         ok = ok && (img || cover == CoverTile::None);
         if (t.section != kPlayingSection) {
             prof::Scope ps(prof::QpTiles);
@@ -727,6 +755,7 @@ bool Quickplay::render_page(Canvas& c, int top, std::vector<QpArt>* arts)
                                tok::boxLinesPlaying >> kFxBits) &&
                  ok;
         }
+        ok = mine ? ok : was;
     }
     return ok;
 }

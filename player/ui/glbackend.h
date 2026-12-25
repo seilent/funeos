@@ -42,7 +42,6 @@ inline uint32_t gpu_key(uint16_t key, const GpuLayer& l) { return key | l.gen <<
 
 enum GpuClass : int {
     kClsScreen,
-    kClsPanel,
     kClsQph,
     kClsHalf,
     kClsMark,
@@ -129,7 +128,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160, kGpuHalfBand = kGpuPageBand / 2;
 
-inline constexpr std::array<GpuKeyDef, 83> kGpuBaseDefs{{
+inline constexpr std::array<GpuKeyDef, 81> kGpuBaseDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsHomeSub, 2, false, GpuKind::Painted},
@@ -170,8 +169,6 @@ inline constexpr std::array<GpuKeyDef, 83> kGpuBaseDefs{{
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
-    {kClsPanel, 1, false, GpuKind::Band, 0, false, false, true},
-    {kClsPanel, 1, false, GpuKind::Band, 0, false, false, true},
     {kClsScreen, 2, false, GpuKind::Painted},   {kClsScreen, 2, false, GpuKind::Painted},
     {kClsStrip1, 1, false, GpuKind::Strip},     {kClsStrip0, 1, false, GpuKind::Strip},
     {kClsStrip0, 1, false, GpuKind::Strip},     {kClsPress, 2, false, GpuKind::Painted},
@@ -192,6 +189,7 @@ inline constexpr std::array<GpuKeyDef, 2> kGpuLitDefs{{
     {kClsLitOne, 2, false, GpuKind::Painted},
     {kClsLitTwo, 2, false, GpuKind::Painted},
 }};
+static_assert(kGpuBaseDefs.back().cls == kClsNpFlat, "the page snapshot is the last base key");
 constexpr size_t kGpuStyleRows = board::kStyleTail ? kGpuStyleDefs.size() : 0;
 constexpr size_t kGpuReadRows = board::kReader ? kGpuReadDefs.size() : 0;
 constexpr size_t kGpuLitRows = board::kGlOwnCopy ? kGpuLitDefs.size() : 0;
@@ -489,10 +487,6 @@ static_assert(gpu_kind_rows_fit(), "a class holds a buffer for every id row of o
 static_assert(gpu_piece_rows(kClsScreen) <= kGlPieces, "the screen class's piece rows fit one layer's pieces");
 static_assert(gpu_piece_rows(kClsQph) <= kGlPieces && gpu_piece_rows(kClsQph) <= kGpuClassCounts[(size_t)kClsQph],
               "the quickplay level's piece rows each bind a buffer of their class and fit one layer's pieces");
-static_assert(gpu_piece_rows(kClsPanel) >= 2 && gpu_piece_rows(kClsPanel) <= kGlPieces &&
-                  gpu_piece_rows(kClsPanel) <= kGpuClassCounts[(size_t)kClsPanel],
-              "quickplay level 0's piece rows each bind a buffer of their class, and two of a screen's rows each "
-              "hold any screen of the list");
 static_assert(gpu_painted_key(kTailToast) == gl::Toast && gpu_painted_key(kTailToastGlow) == gl::ToastGlow &&
                   gpu_painted_key(kTailProbe) == kGpuTwinKey && gpu_painted_key(kNpRest) == gl::NpRest &&
                   gpu_painted_key(kTailNpRest1) == gl::NpRest1 &&
@@ -748,6 +742,7 @@ public:
     bool held(int key, uint32_t layer, uint32_t version) const;
     bool whole(int key, uint32_t layer) const;
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
+    bool layer_rows(uint16_t layer, uint32_t version, int y0, int y1) const;
     int rows_owed(uint16_t layer, uint32_t version) const;
     bool rest_keep(uint16_t layer, uint32_t version) const { return gpu_ready() && layer_whole(layer, version); }
     uint32_t layer_held(uint16_t layer) const;
@@ -798,6 +793,7 @@ public:
         return n;
     }
     bool copy_owed(uint16_t layer, uint32_t version) const;
+    void page_copy(uint16_t layer, uint32_t version);
     void copy_ahead(uint16_t layer)
     {
         if (int key = painted_key(layer); key && table_.bound(key))
@@ -1025,6 +1021,7 @@ public:
     bool upload_named(int key, GpuLayer& l, const SlotDamage* d = nullptr);
     bool run_uploads() const { return run_.uploads; }
     int64_t tick_budget() const { return tick_; }
+    int send_ticks(int64_t bytes) const { return (int)(bytes / std::max<int64_t>(tick_, 1) + 1); }
     int64_t begin_budget() const;
     int64_t ahead_used() const { return ahead_used_; }
     bool joins(const Frame& f, uint64_t seq) const;

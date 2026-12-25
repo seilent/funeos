@@ -250,6 +250,7 @@ enum class OpFamily : uint8_t {
     NpLyr,
     MoveWord,
     ListInk,
+    MovePane,
     Count
 };
 
@@ -270,15 +271,16 @@ inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 
                                                        {315 + 2 * Frame::kOps, 9}, {324 + 2 * Frame::kOps, 16},
                                                        {340 + 2 * Frame::kOps, NowPlaying::kLyrQuads},
                                                        {340 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 22},
-                                                       {362 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 61}};
+                                                       {362 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 61},
+                                                       {423 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 1}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
                                         OpFamily::Np,       OpFamily::Overlay,   OpFamily::Hud,
                                         OpFamily::MoveRows, OpFamily::Adjust,    OpFamily::NpParts,
                                         OpFamily::MoveHead, OpFamily::MoveChrome, OpFamily::MoveHome,
-                                        OpFamily::MoveSubs, OpFamily::Nav,       OpFamily::NpLyr,
-                                        OpFamily::MoveWord};
+                                        OpFamily::MovePane, OpFamily::MoveSubs,  OpFamily::Nav,
+                                        OpFamily::NpLyr,    OpFamily::MoveWord};
 inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
 inline constexpr OpFamily kVolMvOps[] = {OpFamily::Np, OpFamily::Mv, OpFamily::Hud};
 inline constexpr OpFamily kStyleOps[] = {OpFamily::Style};
@@ -1665,8 +1667,7 @@ public:
     void shot_next_tick() { frame_seq_++; }
     const FrameSources& shot_toast_src() const { return toast_src_; }
     static_assert(layer_in(LayerBlock::Home, kLayerMenu) && layer_in(LayerBlock::Home, kLayerGlow + 1) &&
-                      layer_in(LayerBlock::Home, kLayerTileGlow + 1) &&
-                      layer_in(LayerBlock::Home, kLayerQp0) && layer_in(LayerBlock::Home, kLayerMenu1) &&
+                      layer_in(LayerBlock::Home, kLayerTileGlow + 1) && layer_in(LayerBlock::Home, kLayerMenu1) &&
                       layer_in(LayerBlock::Home, kLayerMark1) &&
                       layer_ids(LayerBlock::HomeItems).first == kLayerItem &&
                       layer_in(LayerBlock::HomeParts, kLayerHomeHalo) &&
@@ -4441,7 +4442,15 @@ private:
     int qp_page_of(uint16_t id) const;
     uint64_t qp_base() const;
     uint32_t qp_page_ver(int p) const;
-    uint32_t qp0_ver() const;
+    uint32_t qp_page_live(int p) const;
+    uint32_t qp_view_ver() const;
+    bool qp_noting() const;
+    void qp_note();
+    void qp_note_end();
+    const char* qp_pages_owed() const;
+    int qp_pages_ticks() const;
+    static constexpr uint16_t qp_page_id(int p) { return (uint16_t)(kQpPage0 + p % kQpPageIds); }
+    void pan_pages_drop();
     void pan_press_warm(bool on);
     uint32_t qp_stand(int p, uint16_t id, uint32_t cur) const;
     void qp_paint_note(int p, uint32_t ver);
@@ -4520,10 +4529,17 @@ private:
     bool qp1_ready() const;
     void pan_head(Frame& f);
     void pan_ops(Frame& f, int64_t now, fx t);
-    void pan_glow_ops(Frame& f);
+    struct QpPane {
+        int page = 0;
+        uint32_t ver = 0, stand = 0;
+        Rect src, clip;
+        Xform xf;
+    };
+    int pan_panes(const Projection& pq, QpPane* out);
+    void pan_glow_ops(Frame& f, fx t);
     void pan_leave(int64_t now);
     bool pan_left() const;
-    void pan_bake(Op& o, fx t);
+    void pan_bake(Op* o, int& n, fx t);
     void pan_ahead(int64_t now);
     bool pan_ahead_due(int64_t now) const;
     bool pan_still(int64_t now) const;
@@ -5974,12 +5990,14 @@ private:
     int64_t pan_from_ = -1, pan_until_ = -1;
     int64_t pan_begun_ = -1;
     bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
-    struct PanQp0 {
+    struct QpNoted {
+        int page = 0;
         uint32_t ver = 0;
-        int top = 0;
-        uint64_t base = 0, seq = 0;
     };
-    PanQp0 pan_qp0_;
+    mutable std::vector<QpNoted> qp_note_;
+    uint64_t qp_note_base_ = 0;
+    bool qp_note_on_ = false;
+    int pan_aq_ = 256;
     struct PanPane {
         bool on = false, ok = false;
         fx t = 0;
@@ -6009,7 +6027,7 @@ private:
         int64_t at = 0;
         uint64_t art = 0, rev = 0;
         fx x = 0;
-        int ticks = 0, bands = 0;
+        int ticks = 0, bands = 0, pages = 0;
         uint64_t sent = 0;
         size_t held = 0;
         bool menu = false, fresh = false;
@@ -6340,7 +6358,7 @@ private:
         int row_bottom = kPortraitH, row_right = kPortraitW;
         PageId hide_page = PageId::Hub;
         int hide_row = -1;
-        Op pan[3];
+        Op pan[4];
         int pan_n = 0;
         fx pan_a = 0;
         bool pan_front = false;
@@ -7434,6 +7452,7 @@ private:
     struct QpDrawn {
         int page = -1;
         uint32_t ver = 0, stand = 0;
+        bool noted = false;
     } qp_drawn_[kQpPageIds];
     struct QpPaint {
         int page = -1;
@@ -7472,7 +7491,7 @@ private:
     int lit_drawn_ = -1;
     uint64_t home_seq_ = 0;
     std::vector<uint16_t> home_warm_;
-    uint16_t pan_ids_[9] = {};
+    uint16_t pan_ids_[8] = {};
     std::vector<uint16_t> style_rest_ids_, style_move_ids_;
     bool home_retry_ = false, home_rest_ = false;
     uint8_t home_rows_owed_ = 0;

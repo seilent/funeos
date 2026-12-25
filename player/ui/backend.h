@@ -28,7 +28,7 @@ constexpr uint16_t kMvSubs = 39;
 constexpr uint16_t kQpPage0 = 180, kQpPageIds = 8;
 constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing = 4, kLayerHomeMark = 5,
                    kLayerHomeRing = 6, kLayerQpCut = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerTileGlow = 11,
-                   kLayerQp0 = 13, kLayerMenu1 = 14, kLayerMark1 = 15, kLayerItem = 16, kLayerHomeHalo = 189,
+                   kLayerMenu1 = 14, kLayerMark1 = 15, kLayerItem = 16, kLayerHomeHalo = 189,
                    kLayerHomeDisc = 190;
 constexpr uint16_t kSysHead = 285, kSysLine = 286, kSysRow = 287, kSysLogo = 288, kSysGround = 290;
 constexpr uint16_t kSetupPage = 347, kSetupPanel = 348;
@@ -148,6 +148,7 @@ public:
     bool warm_owed(WarmBy by) const;
     static constexpr int64_t rest_spent() { return 0; }
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
+    bool layer_rows(uint16_t layer, uint32_t version, int y0, int y1) const;
     int rows_owed(uint16_t, uint32_t) const { return 0; }
     static constexpr uint32_t layer_held(uint16_t) { return 0; }
     static constexpr bool cells_open(uint16_t, const FrameSources&) { return false; }
@@ -158,6 +159,7 @@ public:
     static constexpr bool stand_stalled() { return false; }
     static constexpr bool piece_bound(uint16_t) { return false; }
     static constexpr bool copy_owed(uint16_t, uint32_t) { return false; }
+    static constexpr int send_ticks(int64_t) { return 40; }
     static constexpr int copy_rows(uint16_t, Rect = {}) { return 0; }
     static constexpr int copy_in(uint16_t, Rect) { return 0; }
     static constexpr bool master_whole(const FrameSources&, uint16_t, uint32_t) { return true; }

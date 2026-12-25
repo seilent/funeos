@@ -60,7 +60,13 @@ template <class F> struct MipViewT {
 };
 
 template <class F> struct MipLayerT {
-    MipViewT<F> l0, l1, l1b;
+    MipViewT<F> l0, l1, l1b, l0s, l0b;
+};
+
+template <class F> struct MipPartsT {
+    MipLayerT<F> l[3];
+    Rect r[3];
+    int n = 0;
 };
 
 #ifdef FD_MIP_X888
@@ -140,6 +146,8 @@ void ring_update(const SurfaceT<F, L>& src, const uint8_t* mask, Rect band, MipR
 template <class F> MipLayerT<F> ring_layer(const MipRingT<F>& l, const MipViewT<F>& l0);
 template <class F> MipLayerT<F> mip_lift(MipLayerT<F> l, int d);
 template <class F> int mip_split(const MipLayerT<F>& l, const Projection& pr, MipForm form, Rect o);
+template <class F>
+MipPartsT<F> mip_parts(const MipLayerT<F>& l, const Projection& pr, MipForm form, int level, Rect o);
 template <class F = MipT<LiveF>>
 MipViewT<F> mip_cover(const uint8_t* cov, size_t stride, Rect r, uint32_t tint, const MipBlocks* blocks = nullptr);
 fx mip_step(Rect src, const Projection& pr);

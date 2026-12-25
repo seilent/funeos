@@ -867,13 +867,11 @@ template <class F> MipLayerT<F> mip_lift(MipLayerT<F> l, int d)
     return l;
 }
 
-template <class F> int mip_split(const MipLayerT<F>& l, const Projection& pr, MipForm form, Rect o)
+static int split_row(const Projection& pr, MipForm form, int sh, int tw, Rect o)
 {
-    if ((!l.l1b.v && !l.l1b.m) || pr.scale < kMipMinScale)
-        return o.y1;
     Map map(pr);
     bool near = form == MipForm::Nearest;
-    int sh = l.l1b.shift, tw = l.l1b.r.y0, lo = o.y0, hi = o.y1;
+    int lo = o.y0, hi = o.y1;
     while (lo < hi) {
         int y = lo + (hi - lo) / 2;
         MipAcc s = acc(map.row(y, map.inv));
@@ -883,6 +881,40 @@ template <class F> int mip_split(const MipLayerT<F>& l, const Projection& pr, Mi
             lo = y + 1;
     }
     return lo;
+}
+
+template <class F> int mip_split(const MipLayerT<F>& l, const Projection& pr, MipForm form, Rect o)
+{
+    if ((!l.l1b.v && !l.l1b.m) || pr.scale < kMipMinScale)
+        return o.y1;
+    return split_row(pr, form, l.l1b.shift, l.l1b.r.y0, o);
+}
+
+template <class F>
+MipPartsT<F> mip_parts(const MipLayerT<F>& l, const Projection& pr, MipForm form, int level, Rect o)
+{
+    MipPartsT<F> p;
+    bool half = level > 0 && has_l1(l), two = half && (l.l1b.v || l.l1b.m), pair = !half && (l.l0b.v || l.l0b.m);
+    if ((!two && !pair) || pr.scale < kMipMinScale) {
+        p.l[0] = l;
+        p.r[0] = kScreen;
+        p.n = 1;
+        return p;
+    }
+    int y1 = two ? mip_split(l, pr, form, o) : split_row(pr, form, 0, l.l0b.r.y0, o);
+    int y0 = two || form == MipForm::Nearest ? y1 : split_row(pr, form, 0, l.l0b.r.y0 - 1, o);
+    auto add = [&p](const MipViewT<F>& l0, const MipViewT<F>& l1, int a, int b) {
+        if (a >= b)
+            return;
+        p.l[p.n].l0 = l0;
+        p.l[p.n].l1 = l1;
+        p.r[p.n++] = Rect{kScreen.x0, a, kScreen.x1, b};
+    };
+    add(l.l0, two ? l.l1 : MipViewT<F>{}, kScreen.y0, y0);
+    if (pair)
+        add(l.l0s, {}, y0, y1);
+    add(two ? l.l0 : l.l0b, two ? l.l1b : MipViewT<F>{}, y1, kScreen.y1);
+    return p;
 }
 
 template <class F, class L>
@@ -1551,18 +1583,11 @@ void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const
         piece[0] = piece[0].unite(piece[1]);
         piece[1] = Rect{};
     }
-    bool two = ql > 0 && has_l1(qp) && (qp.l1b.v || qp.l1b.m);
-    int ys = two ? mip_split(qp, pq, qf, qb) : qb.y1;
-    MipLayerT<MipT<F>> part[2] = {{qp.l0, qp.l1, {}}, {qp.l0, qp.l1b, {}}};
-    Rect side[2] = {Rect{kScreen.x0, kScreen.y0, kScreen.x1, ys}, Rect{kScreen.x0, ys, kScreen.x1, kScreen.y1}};
+    MipPartsT<MipT<F>> pane = mip_parts(qp, pq, qf, ql, qb);
     {
         prof::Scope ps(prof::MipQp);
-        if (two) {
-            for (int k = 0; k < 2; k++)
-                mip_qp(part[k], dst, pq, qa, qf, ql, ground, sc, side[k]);
-        } else {
-            mip_qp(qp, dst, pq, qa, qf, ql, ground, sc);
-        }
+        for (int k = 0; k < pane.n; k++)
+            mip_qp(pane.l[k], dst, pq, qa, qf, ql, ground, sc, pane.r[k]);
     }
     typename F::T k = ground_px<F>(ground);
     {
@@ -1579,8 +1604,11 @@ void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const
         prof::Scope ps(prof::MipRing);
         mip_menu(ring, dst, pm, ra, mf, 0, sc, rb);
         Rect rq = rb.intersect(qb);
-        if (cut.l0.m && !rq.empty())
-            mip_menu(cut, dst, pc ? *pc : pq, mip_alpha<F>(256), qf, 0, sc, rq, rq);
+        if (cut.l0.m && !rq.empty()) {
+            MipPartsT<MipT<F>> hole = mip_parts(cut, pc ? *pc : pq, qf, 0, qb);
+            for (int i = 0; i < hole.n; i++)
+                mip_menu(hole.l[i], dst, pc ? *pc : pq, mip_alpha<F>(256), qf, 0, sc, rq, rq.intersect(hole.r[i]));
+        }
         for (int i = 0; i < nfill; i++) {
             Rect r = fills[i].intersect(rb);
             for (int y = r.y0; y < r.y1; y++)
@@ -1592,12 +1620,8 @@ void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const
         for (Rect r : piece) {
             if (r.empty())
                 continue;
-            if (!two) {
-                mip_menu(qp, dst, pq, qa, qf, ql, sc, r, r);
-                continue;
-            }
-            for (int k = 0; k < 2; k++)
-                mip_menu(part[k], dst, pq, qa, qf, ql, sc, r, r.intersect(side[k]));
+            for (int i = 0; i < pane.n; i++)
+                mip_menu(pane.l[i], dst, pq, qa, qf, ql, sc, r, r.intersect(pane.r[i]));
         }
     }
     if (ring_over && !rb.empty()) {
@@ -1714,6 +1738,7 @@ template void ring_update<R565, Rows>(const S16&, const uint8_t*, Rect, MipRingT
 template L16 ring_layer<R565>(const MipRingT<R565>&, const MipViewT<R565>&);
 template L16 mip_lift<R565>(L16, int);
 template int mip_split<R565>(const L16&, const Projection&, MipForm, Rect);
+template MipPartsT<R565> mip_parts<R565>(const L16&, const Projection&, MipForm, int, Rect);
 template void mip_blocks<R565, Rows>(const S16&, const uint8_t*, Rect, uint32_t, Rect, MipBlocks&);
 template MipViewT<R565> mip_view<R565, Rows>(const S16&, const uint8_t*, Rect, uint32_t, const MipBlocks*);
 template MipViewT<R565> mip_view<R565, Rows>(const S16&, const uint8_t*, int, int, uint32_t);
@@ -1745,6 +1770,7 @@ template void ring_update<X888, Rows>(const S32&, const uint8_t*, Rect, MipRingT
 template L32 ring_layer<X888>(const MipRingT<X888>&, const MipViewT<X888>&);
 template L32 mip_lift<X888>(L32, int);
 template int mip_split<X888>(const L32&, const Projection&, MipForm, Rect);
+template MipPartsT<X888> mip_parts<X888>(const L32&, const Projection&, MipForm, int, Rect);
 template void mip_blocks<X888, Rows>(const S32&, const uint8_t*, Rect, uint32_t, Rect, MipBlocks&);
 template MipViewT<X888> mip_view<X888, Rows>(const S32&, const uint8_t*, Rect, uint32_t, const MipBlocks*);
 template MipViewT<X888> mip_view<X888, Rows>(const S32&, const uint8_t*, int, int, uint32_t);

@@ -767,7 +767,7 @@ MipLayer mip_up(const MipLayer& l, const Op& q, int level, Projection& pr)
         return l;
     int eye = q.xf.eye;
     MipLayer up = l;
-    pr.y += fx_mul(pr.scale, fx_int(eye));
+    pr.y = (fx)((uint32_t)pr.y + (uint32_t)((int64_t)pr.scale * eye));
     up.l0.r = Rect{up.l0.r.x0, up.l0.r.y0 - eye, up.l0.r.x1, up.l0.r.y1 - eye};
     up.l0.src = Rect{up.l0.src.x0, up.l0.src.y0 - eye, up.l0.src.x1, up.l0.src.y1 - eye};
     return mip_lift(up, eye / 2);
@@ -790,14 +790,9 @@ void up_draw(const Op& q, const MipLayer& l, Tgt& t, Rect c, FrameScratch& sc)
     MipLayer up = mip_up(l, q, q.level, pr);
     int a = mip_alpha<LiveF>(std::min(q.a, 256));
     MipForm form = q.sample == Sample::Nearest ? MipForm::Nearest : MipForm::Bilinear;
-    if (!q.level || (!up.l1b.v && !up.l1b.m)) {
-        mip_menu(up, t.s, pr, a, form, q.level, *sc.mip, kScreen, c, t.m);
-        return;
-    }
-    int ys = mip_split(up, pr, form, projected_bounds(up.l0.src, pr).intersect(t.s.rect()));
-    MipLayer top{up.l0, up.l1, {}}, low{up.l0, up.l1b, {}};
-    mip_menu(top, t.s, pr, a, form, q.level, *sc.mip, kScreen, Rect{c.x0, c.y0, c.x1, std::min(c.y1, ys)}, t.m);
-    mip_menu(low, t.s, pr, a, form, q.level, *sc.mip, kScreen, Rect{c.x0, std::max(c.y0, ys), c.x1, c.y1}, t.m);
+    MipPartsT<MipT<LiveF>> p = mip_parts(up, pr, form, q.level, t.s.rect());
+    for (int i = 0; i < p.n; i++)
+        mip_menu(p.l[i], t.s, pr, a, form, q.level, *sc.mip, kScreen, p.n > 1 ? c.intersect(p.r[i]) : c, t.m);
 }
 #endif
 
@@ -2051,8 +2046,9 @@ void solid_rows(const Op& o, const LayerRef& l, Rect clip, int h, FrameScratch& 
 }
 
 #ifndef FD_RESCUE
-const FrameScratch::Window* pan_window(const Op& q, const PaintedExt& e, const FrameSources& src, FrameScratch& sc);
-MipView window_view(FrameScratch& sc, const FrameScratch::Window& w, uint32_t ground);
+bool pan_mate(const Op& q, const Op& o, const FrameSources& src);
+bool pan_pane(const Op& q, const Op* next, const FrameSources& src, FrameScratch& sc, MipLayer& out,
+              FrameScratch::PanSeam& seam);
 
 bool plan_pan(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, int first, Plan& pl)
 {
@@ -2086,28 +2082,23 @@ bool plan_pan(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratc
         if (!src.layer(q.layer, l)) {
             if (!src.extent(q.layer, e))
                 continue;
-            const FrameScratch::Window* w = pan_window(q, e, src, sc);
-            if (!w)
-                return miss(i, "painted layer");
-            MipView v = window_view(sc, *w, e.ground);
+            const Op* next = i + 1 < f.n && pan_mate(q, f.ops[i + 1], src) ? &f.ops[i + 1] : nullptr;
             if (q.cut) {
-                if (p.cut >= 0 || !v.m)
+                if (p.cut >= 0 || !pan_pane(q, next, src, sc, sc.pan_cut, sc.pan_seam[1]))
                     return miss(i, "cut");
-                sc.pan_cut = {mip_cover(v.m, v.stride, v.src, q.rgb), MipView{}};
-                sc.pan_cut.l0.r = v.r;
-                sc.pan_cut.l0.ox = v.ox;
-                sc.pan_cut.l0.oy = v.oy;
                 p.cut = i;
                 p.cl = LayerRef{};
                 p.cl.fmt = LayerFmt::Cover;
                 p.cl.mip = &sc.pan_cut;
-                continue;
+            } else {
+                if (!pan_pane(q, next, src, sc, sc.pan_qp, sc.pan_seam[0]))
+                    return miss(i, "painted layer");
+                p.qp = i;
+                p.ql = LayerRef{};
+                p.ql.fmt = LayerFmt::Mip;
+                p.ql.mip = &sc.pan_qp;
             }
-            sc.pan_qp = {v, MipView{}};
-            p.qp = i;
-            p.ql = LayerRef{};
-            p.ql.fmt = LayerFmt::Mip;
-            p.ql.mip = &sc.pan_qp;
+            i += next != nullptr;
             continue;
         }
         if (l.fmt == LayerFmt::Cover && l.mip && p.cut < 0) {
@@ -2554,7 +2545,7 @@ bool window_move(FrameScratch& sc, FrameScratch::Window& w, Rect s)
 }
 
 Painted window_show(FrameScratch& sc, FrameScratch::Window& w, const FrameSources& src, uint32_t version,
-                    uint32_t epoch, Rect s);
+                    uint32_t epoch, Rect s, int ahead = kPortraitH / 8);
 
 bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, Tgt& t, Rect oc, Rect s,
                  const FrameSources& src, FrameScratch& sc, Painted& out, const Op* next, Rect nc, const Plan* pl,
@@ -2615,9 +2606,9 @@ bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, T
 #ifndef FD_RESCUE
 const FrameScratch::Window* pan_window(const Op& q, const PaintedExt& e, const FrameSources& src, FrameScratch& sc)
 {
-    if ((!sc.windows_on && !e.pieces) || !window_kind(e))
-        return nullptr;
     Rect s = q.src.intersect(e.r);
+    if (!window_kind(e) || s.empty())
+        return nullptr;
     FrameScratch::Window* w = sc.window(q.layer);
     if (w && !window_extent(sc, *w, e)) {
         sc.window_drop(q.layer);
@@ -2633,13 +2624,7 @@ const FrameScratch::Window* pan_window(const Op& q, const PaintedExt& e, const F
     w->used = sc.win_frame;
     if ((s.y0 < w->y0 || s.y1 > w->y0 + w->n) && !window_move(sc, *w, s))
         return nullptr;
-    owe_rows(*w, w->o0, w->o1);
-    w->o0 = w->o1 = 0;
-    Painted out = window_paint(sc, *w, src, q.version, e.epoch, INT_MAX);
-    while (out != Painted::Gone && w->p0 < w->p1) {
-        Painted a = window_paint(sc, *w, src, q.version, e.epoch, INT_MAX);
-        out = a == Painted::Done ? out : a;
-    }
+    Painted out = window_show(sc, *w, src, q.version, e.epoch, s, 0);
     if (out == Painted::Gone) {
         sc.window_drop(q.layer);
         return nullptr;
@@ -2660,6 +2645,72 @@ MipView window_view(FrameScratch& sc, const FrameScratch::Window& w, uint32_t gr
     v.oy = w.y0;
     v.r = v.src = Rect{w.r.x0, w.y0, w.r.x1, w.y0 + w.n};
     return v;
+}
+
+bool pan_mate(const Op& q, const Op& o, const FrameSources& src)
+{
+    LayerRef l;
+    PaintedExt e;
+    return o.kind == OpKind::Quad && o.cut == q.cut && o.xf.scale == q.xf.scale && o.src.x0 == q.src.x0 &&
+           o.src.x1 == q.src.x1 && o.src.y0 - o.xf.eye == q.src.y1 - q.xf.eye && !src.layer(o.layer, l) &&
+           src.extent(o.layer, e);
+}
+
+bool pan_pane(const Op& q, const Op* next, const FrameSources& src, FrameScratch& sc, MipLayer& out,
+              FrameScratch::PanSeam& seam)
+{
+    MipView v[2];
+    const Op* ops[2] = {&q, next};
+    int n = next ? 2 : 1;
+    for (int i = 0; i < n; i++) {
+        PaintedExt e;
+        const FrameScratch::Window* w = src.extent(ops[i]->layer, e) ? pan_window(*ops[i], e, src, sc) : nullptr;
+        if (!w)
+            return false;
+        v[i] = window_view(sc, *w, e.ground);
+        if (q.cut && !v[i].m)
+            return false;
+        int d = q.xf.eye - ops[i]->xf.eye;
+        Rect r = ops[i]->src.intersect(v[i].r);
+        v[i].oy += d;
+        v[i].r = v[i].src = Rect{r.x0, r.y0 + d, r.x1, r.y1 + d};
+    }
+    out = MipLayer{};
+    out.l0 = v[0];
+    if (n > 1) {
+        int w = v[0].r.x1 - v[0].r.x0, y = v[1].r.y0;
+        if (v[0].r.y1 != y || v[0].ox != v[1].ox || v[0].r.x0 != v[1].r.x0 || w != v[1].r.x1 - v[1].r.x0)
+            return false;
+        seam.px.resize((size_t)w * 2);
+        seam.m.resize((size_t)w * 2);
+        MipView s = v[0];
+        for (int i = 0; i < 2; i++) {
+            size_t at = (size_t)(y - 1 + i - v[i].oy) * v[i].stride + (size_t)(v[i].r.x0 - v[i].ox);
+            std::copy_n(v[i].v + at, w, seam.px.data() + i * w);
+            if (v[i].m)
+                std::copy_n(v[i].m + at, w, seam.m.data() + i * w);
+        }
+        s.v = seam.px.data();
+        s.m = v[0].m ? seam.m.data() : nullptr;
+        s.stride = (size_t)w;
+        s.ox = v[0].r.x0;
+        s.oy = y - 1;
+        s.r = Rect{v[0].r.x0, y - 1, v[0].r.x1, y + 1};
+        out.l0s = s;
+        out.l0b = v[1];
+        out.l0.src = out.l0s.src = out.l0b.src = v[0].r.unite(v[1].r);
+    }
+    if (q.cut)
+        for (MipView* l : {&out.l0, &out.l0s, &out.l0b}) {
+            if (!l->m)
+                continue;
+            MipView k = mip_cover(l->m, l->stride, l->src, q.rgb);
+            k.r = l->r;
+            k.ox = l->ox;
+            k.oy = l->oy;
+            *l = k;
+        }
+    return true;
 }
 #endif
 
@@ -3637,7 +3688,7 @@ Painted window_rows(FrameScratch& sc, FrameScratch::Window& w, const FrameSource
 }
 
 Painted window_show(FrameScratch& sc, FrameScratch::Window& w, const FrameSources& src, uint32_t version,
-                    uint32_t epoch, Rect s)
+                    uint32_t epoch, Rect s, int ahead)
 {
     bool lead = w.drawn != sc.win_frame;
     window_sync(w, src, version, epoch);
@@ -3646,7 +3697,7 @@ Painted window_show(FrameScratch& sc, FrameScratch::Window& w, const FrameSource
         w.o0 = w.o1 = 0;
     }
     Painted out = Painted::Done;
-    int more = lead ? kPortraitH / 8 : 0;
+    int more = lead ? ahead : 0;
     while (out != Painted::Gone && w.p0 < w.p1) {
         int y0 = std::max(s.y0, w.p0), y1 = std::min(s.y1, w.p1);
         bool shown = y0 < y1;
@@ -4999,15 +5050,14 @@ void ink_write(const Frame& f, const Tgt& t, FrameScratch& sc, bool held)
 }
 
 #ifndef FD_RESCUE
-bool frame_level_bake(const Op& q, Canvas& c, const FrameSources& src, FrameScratch& sc)
+bool frame_level_bake(const Op* q, int n, Canvas& c, const FrameSources& src, FrameScratch& sc)
 {
     LayerRef l;
-    if (!src.layer(q.layer, l)) {
-        PaintedExt e;
-        const FrameScratch::Window* w = src.extent(q.layer, e) ? pan_window(q, e, src, sc) : nullptr;
-        if (!w)
+    if (n <= 0)
+        return false;
+    if (!src.layer(q->layer, l)) {
+        if (!pan_pane(*q, n > 1 ? q + 1 : nullptr, src, sc, sc.pan_qp, sc.pan_seam[0]))
             return false;
-        sc.pan_qp = {window_view(sc, *w, e.ground), MipView{}};
         l = LayerRef{};
         l.fmt = LayerFmt::Mip;
         l.mip = &sc.pan_qp;
@@ -5015,7 +5065,7 @@ bool frame_level_bake(const Op& q, Canvas& c, const FrameSources& src, FrameScra
     if (l.fmt != LayerFmt::Mip || !l.mip)
         return false;
     Tgt t{c.surface(), c.mask(), c.clip()};
-    up_draw(q, *l.mip, t, t.clip.intersect(t.s.rect()), sc);
+    up_draw(*q, *l.mip, t, t.clip.intersect(t.s.rect()), sc);
     return true;
 }
 #endif

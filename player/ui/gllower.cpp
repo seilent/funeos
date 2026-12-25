@@ -1120,7 +1120,10 @@ struct Lower {
         bool ground_arm = o.blend == Blend::Ground && o.kind == OpKind::Quad && folds == 1 &&
                           src.fmt == GlFmt::Premul && (uint32_t)times(ga, o.a) == kGlAlphaOne &&
                           o.sample != Sample::Linear;
-        if (over_composed && !(ground_arm && sub.x0 - src.tx >= 1 && sub.x1 - src.tx <= src.gx)) {
+        bool unground = over_composed && !ground_arm && o.blend == Blend::Over && folds == 1 &&
+                        src.fmt == GlFmt::Premul && sub.x1 - src.tx <= src.gx;
+        if (over_composed && !unground && src.fmt != GlFmt::Cover &&
+            !(ground_arm && sub.x0 - src.tx >= 1 && sub.x1 - src.tx <= src.gx)) {
             if constexpr (kGlPartLayer)
                 if (flat && part(*flat, at, o, dc.intersect(extent(*flat, o, gm, dx, dy)), 8))
                     return;
@@ -1162,6 +1165,10 @@ struct Lower {
                     composed_at = (int)c.count - 1;
                 }
             }
+            if (unground && (src.gnd & 0xFFFFFF)) {
+                g->fmt = GlFmt::Unground;
+                g->rec = src.gnd;
+            }
             g->clip = gl_of(dc);
             if (o.kind == OpKind::Strip) {
                 gl_homography(g->m, fw, tw, th);
@@ -1169,6 +1176,8 @@ struct Lower {
                 continue;
             }
             gl_quad(fw, src, cut, g->m, tw, th);
+            if (unground)
+                continue;
             if (o.post_a) {
                 int lo = o.lift, hi = ((255 * o.gain + 128) >> 8) + o.lift;
                 if ((lo < 0 && o.post_v > 0) || (hi > 255 && o.post_v < 255)) {

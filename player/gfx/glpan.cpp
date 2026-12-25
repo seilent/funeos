@@ -187,7 +187,9 @@ int64_t gl_pan_write_at(const MipViewT<X888>& lv, int top, int slot_rows, int sr
         }
     uint32_t over[256];
     gx = fold ? 0 : std::min(gx, r.x1 - r.x0);
-    int cx0 = std::max(texels.x0, r.x0) - texels.x0, cx1 = std::min(texels.x1, r.x0 + gx) - texels.x0;
+    bool wide = gx > 0 && gx >= r.x1 - r.x0;
+    int cx0 = wide ? 0 : std::max(texels.x0, r.x0) - texels.x0,
+        cx1 = wide ? texels.x1 - texels.x0 : std::min(texels.x1, r.x0 + gx) - texels.x0;
     bool compose = gx > 0 && cx1 > cx0;
     uint32_t clear = over_ground & 0xFFFFFF;
     if (compose)
@@ -231,7 +233,7 @@ int64_t gl_pan_write_at(const MipViewT<X888>& lv, int top, int slot_rows, int sr
                 }
             }
         }
-        if (compose && j >= r.y0 && j < r.y1)
+        if (compose && (wide || (j >= r.y0 && j < r.y1)))
             for (uint32_t *o = row.data() + cx0, *e = row.data() + cx1; o < e; o++) {
                 uint32_t a = *o >> 24;
                 if (a == 255)

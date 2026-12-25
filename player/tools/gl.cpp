@@ -182,6 +182,16 @@ const char* kFsReground = FRAG("uniform sampler2D s0;\n"
                                "  vec3 v = clamp(t.rgb - dg(gr, t.a) + dg(gf, t.a), 0.0, 255.0);\n"
                                "  gl_FragColor = vec4(v / 255.0, a * k); }\n");
 
+const char* kFsUnground = FRAG("uniform sampler2D s0;\n"
+                               "uniform vec4 rec;\n"
+                               "uniform float a;\n"
+                               "uniform float k;\n"
+                               "uniform vec4 c0;\n"
+                               "varying highp vec2 v0;\n"
+                               "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw));\n"
+                               "  vec3 v = max(t.rgb - rec.rgb * (1.0 - t.a), 0.0);\n"
+                               "  gl_FragColor = vec4(v, t.a * k) * a; }\n");
+
 const char* kFsScrim = FRAG("uniform sampler2D s0;\n"
                             "uniform vec4 col;\n"
                             "uniform float a;\n"
@@ -479,7 +489,7 @@ struct Gpu {
     Gl gl{};
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
-    Prog fill, tex, expo, strip, cover, ground, reground, scrim, over, mix, mixn[3];
+    Prog fill, tex, expo, strip, cover, ground, reground, unground, scrim, over, mix, mixn[3];
     std::vector<Prog> linked;
     bool strip_on = true, snap_on = true, own_log = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_made = 0;
@@ -817,7 +827,10 @@ const Prog& prog_of(Gpu& g, const GlDraw& d)
             return g.expo;
         if (fd::gl_lane(d.fmt) >= 0)
             return g.cover;
-        return d.fmt == fd::GlFmt::Ground ? g.ground : d.fmt == fd::GlFmt::Reground ? g.reground : g.tex;
+        return d.fmt == fd::GlFmt::Ground     ? g.ground
+               : d.fmt == fd::GlFmt::Reground ? g.reground
+               : d.fmt == fd::GlFmt::Unground ? g.unground
+                                              : g.tex;
     }
 }
 
@@ -1302,6 +1315,11 @@ void warm(Gpu& g)
     draw(g, d);
     d.fmt = fd::GlFmt::Reground;
     draw(g, d);
+    d.fmt = fd::GlFmt::Unground;
+    d.blend = fd::GlBlend::Over;
+    draw(g, d);
+    d.filter = GlFilter::Linear;
+    draw(g, d);
     for (const Prog& p : g.linked) {
         use(g, p);
         g.gl.UniformMatrix4fv(p.m, 1, 0, d.m);
@@ -1498,6 +1516,7 @@ void up(Gpu& g)
     g.cover = make_prog(g, kFsCover);
     g.ground = make_prog(g, kFsGround);
     g.reground = make_prog(g, kFsReground);
+    g.unground = make_prog(g, kFsUnground);
     g.scrim = make_prog(g, fd::board::kGlFragHigh ? kFsScrim : kFsScrimX);
     g.mix = make_prog(g, fd::board::kGlFragHigh ? kFsStripMix : kFsStripMixX);
     g.over = make_prog(g, fd::board::kGlFragHigh ? kFsScrimOver : kFsScrimOverX);
@@ -1552,13 +1571,13 @@ void up(Gpu& g)
     if (!g.strip_on)
         say("FUNEOS_GL_STRIPCLAMP set, strips draw through the clamped texture program");
 #endif
-    for (const Prog* p : {&g.tex, &g.expo, &g.strip, &g.cover, &g.ground, &g.reground, &g.scrim, &g.mix})
+    for (const Prog* p : {&g.tex, &g.expo, &g.strip, &g.cover, &g.ground, &g.reground, &g.unground, &g.scrim, &g.mix})
         if (p->a < 0 || p->s0 < 0 || p->st0 < 0)
             init_fail(gp::kErrGl, "program locations");
     if (g.expo.ex < 0)
         init_fail(gp::kErrGl, "program locations");
     if (g.fill.col < 0 || g.cover.col < 0 || g.cover.sel < 0 || g.ground.col < 0 || g.reground.col < 0 ||
-        g.reground.rec < 0 || g.scrim.col < 0 || g.mix.s1 < 0 || g.mix.st1 < 0)
+        g.reground.rec < 0 || g.unground.rec < 0 || g.scrim.col < 0 || g.mix.s1 < 0 || g.mix.st1 < 0)
         init_fail(gp::kErrGl, "program locations");
     g.gl.UseProgram(0);
     g.gl.ActiveTexture(GL_TEXTURE0);

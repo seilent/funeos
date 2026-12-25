@@ -3784,6 +3784,23 @@ bool GlBackend::copy_owed(uint16_t layer, uint32_t version) const
            table_.copy_owed(key, gpu_painted_id(key, paint_[(size_t)key].e.gen), version);
 }
 
+bool GlBackend::layer_rows(uint16_t layer, uint32_t version, int y0, int y1) const
+{
+    if (!gpu_on() || layer_whole(layer, version))
+        return true;
+    int key = painted_key(layer), first = 0;
+    if (key <= 0 || key >= (int)paint_.size() || !paint_[(size_t)key].known)
+        return false;
+    int done = rows(key, gpu_painted_id(key, paint_[(size_t)key].e.gen), version, &first);
+    return first <= y0 && done >= y1 + 2;
+}
+
+void GlBackend::page_copy(uint16_t layer, uint32_t version)
+{
+    if (int key = painted_key(layer); copy_owed(layer, version))
+        rest_post(key, gpu_painted_id(key, paint_[(size_t)key].e.gen), version);
+}
+
 void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left,
                               bool lead)
 {
@@ -3944,7 +3961,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         if (warm_late(budget, 0, 0))
             return;
         int n = joint_ ? band_rows(w + 2, budget / 2, budget / 2) : band_rows(w + 2, left, budget);
-        n = piece ? std::min(n, kGpuPageBand - 2) : n;
+        n = e.edges ? n - 2 : piece ? std::min(n, kGpuPageBand - 2) : n;
         if (n < 1)
             return;
         int y0 = done > 0 ? done - 1 : 0, y1 = std::min(y0 + n, h);
@@ -3970,7 +3987,8 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
             full = std::min(c0, y0) == 0 && std::max(c1, y1) == h;
         }
         int r0 = y0 ? y0 + 1 : 0, r1 = y1 == h ? h + 2 : y1 + 1;
-        int ext0 = piece && y0 == 0 && e.r.y0 > r.reach.y0, ext1 = piece && y1 == h && e.r.y1 < r.reach.y1;
+        int ext0 = y0 == 0 && (e.edges || (piece && e.r.y0 > r.reach.y0)),
+            ext1 = y1 == h && (e.edges || (piece && e.r.y1 < r.reach.y1));
         int64_t bytes = master ? 0 : (int64_t)w * (y1 - y0 + ext0 + ext1) * (int64_t)sizeof(uint32_t);
         int64_t up_bytes = (int64_t)(w + 2) * (r1 - r0) * 4;
         if (warm_late(budget, bytes, up_bytes) || left < bytes || budget < up_bytes + (joint_ ? bytes : 0))
@@ -4049,7 +4067,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         copy_rate_[0].ns = t2 - t1;
         copy_rate_[0].b = std::max(up, up_bytes);
         Rect paid{0, r0, slot.w, y1 == h ? slot.h : r1};
-        wrote(key, {0, r0, w + 2, r1}, full, up, &paid, gx > 0 ? gx + 1 : 0, e.ground & 0xFFFFFF);
+        wrote(key, {0, r0, w + 2, r1}, full, up, &paid, gx > 0 ? gx + (gx >= w ? 2 : 1) : 0, e.ground & 0xFFFFFF);
         if (!master)
             stand_reset();
         budget -= std::max(up, up_bytes);

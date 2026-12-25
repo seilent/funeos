@@ -29,6 +29,12 @@ bool mat3_invert(const double* a, double* out)
     return true;
 }
 
+static double xform_y(const Xform& f)
+{
+    int64_t up = (int64_t)f.scale * f.eye;
+    return (int32_t)(uint32_t)(f.y + up) / 65536.0 - up / 65536.0;
+}
+
 bool Xform::front() const
 {
     if (swivel)
@@ -56,7 +62,7 @@ void Xform::inverse(double* m, bool kernel) const
         s = sin_deg(angle) / 65536.0;
     }
     double h = hinge, cam_x = camera(), dd = d ? d : 1, sc = scale / 65536.0, px = x / 65536.0,
-           py = y / 65536.0 + rows_y_, es = eye * s / dd, cz = -z;
+           py = xform_y(*this) + rows_y_, es = eye * s / dd, cz = -z;
     double sm[9] = {1 / sc, 0, -px / sc, 0, 1 / sc, -py / sc, 0, 0, 1};
     double ay[9] = {1 - h * s / dd - cz * (1 - c) / dd, 0,
                     h * c - h + h * cam_x * s / dd + cam_x * cz * (1 - c) / dd + cz * s, -es,
@@ -86,10 +92,11 @@ Rect xform_bounds(const Xform& f, Rect r)
     if (r.empty())
         return {};
     if (f.plain()) {
-        auto lo = [](int v, fx t) { return (int)std::floor(v + t / 65536.0); };
-        auto hi = [](int v, fx t) { return (int)std::ceil(v + t / 65536.0); };
+        auto lo = [](int v, double t) { return (int)std::floor(v + t); };
+        auto hi = [](int v, double t) { return (int)std::ceil(v + t); };
         int ry = f.rows_y();
-        return {lo(r.x0, f.x), lo(r.y0, f.y) + ry, hi(r.x1, f.x), hi(r.y1, f.y) + ry};
+        double x = f.x / 65536.0, y = xform_y(f);
+        return {lo(r.x0, x), lo(r.y0, y) + ry, hi(r.x1, x), hi(r.y1, y) + ry};
     }
     double m[9];
     f.forward(m);

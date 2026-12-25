@@ -139,7 +139,8 @@ public:
     }
     void render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses, int rows);
     uint64_t stamp(int64_t now, pos64 off, bool presses, int rows);
-    bool render_page(Canvas& c, int top, std::vector<QpArt>* arts = nullptr);
+    bool render_page(Canvas& c, int top, std::vector<QpArt>* arts = nullptr, bool noted = false, Rect own = {});
+    void looks_note(int top, int rows);
     uint64_t page_stamp(int top, int rows) const;
     void page_arts(int top, int rows, std::vector<QpArt>& out) const;
     bool page_owes(int top, int rows);
@@ -272,6 +273,8 @@ private:
     pos64 tile_top(int i) const;
     fx tile_x(int i) const;
     int tile_left(int i) const;
+    enum class Look : uint8_t { New, Art, Plain };
+    std::vector<Look> looks_;
     fx tile_side(int i) const;
     int tile_px(int i) const;
     int first_section() const;

@@ -29,7 +29,8 @@ enum class GlFmt : uint32_t {
     CoverG = 4,
     CoverB = 5,
     Ground = 6,
-    Reground = 7
+    Reground = 7,
+    Unground = 8
 };
 
 constexpr int gl_lane(GlFmt f)

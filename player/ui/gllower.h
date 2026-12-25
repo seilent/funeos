@@ -70,7 +70,7 @@ struct GlMiss {
     int op = -1;
     uint16_t id = 0, layer = 0;
     uint8_t why = 0;
-    int paint = -1;
+    int paint = -1, cut = -1;
     uint32_t slot = 0;
 };
 
@@ -80,7 +80,7 @@ bool gl_solid_covers(const GlFrameCmd& c, Rect area, float tw, float th);
 void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m, float tw = kPortraitW,
              float th = kPortraitH);
 GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out,
-                   GlStale* stale = nullptr, GlMiss* miss = nullptr, GlFlat* flat = nullptr);
+                   GlStale* stale = nullptr, GlMiss* miss = nullptr, GlFlat* flat = nullptr, bool fit = false);
 GlLowered gl_lower_into(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out, int w, int h,
                         Rect damage, GlStale* stale = nullptr, GlMiss* miss = nullptr);
 void gl_mark_stale(Frame& f, const GlStale& stale);

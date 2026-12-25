@@ -44,7 +44,7 @@ hook_kernel() {
             ;;
         files)
             local f
-            for f in wlan.ko modules.dep; do
+            for f in wlan.ko u_audio.ko usb_f_uac2.ko modules.dep; do
                 add 644 "$kernel/lib/modules/$release/$f" "lib/modules/$release/$f" kernel
             done
             add 644 "$repo/build/a105/licenses/qcacld.txt" usr/share/doc/funeos/licenses/qcacld.txt license
@@ -637,6 +637,9 @@ hook_verify_extra() {
     rm -f "$f"
     (( n > 0 )) || die "no ext4 features read from dumpe2fs"
     echo "fw-a105: mke2fs.conf: $n ext4 features, each one 4.14 mounts read write (no orphan_file)"
-    python3 "$repo/build/a105/modcheck.py" "$t/rn/lib/modules/$release/wlan.ko" "$kernel/Module.symvers" "$release"
-    [[ $(cat "$t/rn/lib/modules/$release/modules.dep") == wlan.ko: ]] || die "modules.dep is not wlan.ko alone"
+    for w in wlan u_audio usb_f_uac2; do
+        python3 "$repo/build/a105/modcheck.py" "$t/rn/lib/modules/$release/$w.ko" "$kernel/Module.symvers" "$release"
+    done
+    [[ $(cat "$t/rn/lib/modules/$release/modules.dep") == $'u_audio.ko:\nusb_f_uac2.ko: u_audio.ko\nwlan.ko:' ]] ||
+        die "modules.dep is not u_audio.ko, usb_f_uac2.ko on it and wlan.ko"
 }

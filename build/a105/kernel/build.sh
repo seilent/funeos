@@ -141,10 +141,12 @@ mkdir -p "$st/dtb" "$st/lib/modules/$release" "$w/depmod/lib/modules/$release"
 cp "$o/arch/arm64/boot/Image" "$o/Module.symvers" "$st/"
 cp "$o/.config" "$st/config"
 cp "$o"/arch/arm64/boot/dts/sony/$dtb-[0-5].dtb "$st/dtb/"
-"$tc/bin/aarch64-linux-android-strip" --strip-debug -o "$st/lib/modules/$release/wlan.ko" "$o/drivers/net/wireless/qcacld-2.0_sony/wlan.ko"
-cp "$st/lib/modules/$release/wlan.ko" "$w/depmod/lib/modules/$release/"
+for m in net/wireless/qcacld-2.0_sony/wlan.ko usb/gadget/function/u_audio.ko usb/gadget/function/usb_f_uac2.ko; do
+    "$tc/bin/aarch64-linux-android-strip" --strip-debug -o "$st/lib/modules/$release/${m##*/}" "$o/drivers/$m"
+    cp "$st/lib/modules/$release/${m##*/}" "$w/depmod/lib/modules/$release/"
+done
 depmod -b "$w/depmod" "$release"
-cp "$w/depmod/lib/modules/$release/modules.dep" "$st/lib/modules/$release/"
+LC_ALL=C sort "$w/depmod/lib/modules/$release/modules.dep" > "$st/lib/modules/$release/modules.dep"
 
 bad=0
 while read -r f m; do

@@ -4614,6 +4614,11 @@ launch() {
         for p in all default; do
             echo 0 2> /dev/null > "$r/proc/sys/net/ipv4/conf/$p/accept_redirects"
         done
+        if [ -e "$r/proc/sys/net/ipv4/tcp_min_snd_mss" ]; then
+            echo 512 2> /dev/null > "$r/proc/sys/net/ipv4/tcp_min_snd_mss"
+        else
+            echo 0 2> /dev/null > "$r/proc/sys/net/ipv4/tcp_sack"
+        fi
         echo 1 2> /dev/null > "$r/proc/sys/kernel/print-fatal-signals"
         [ -z "$r" ] && mount -o remount,hidepid=2 /proc 2> /dev/null
     fi

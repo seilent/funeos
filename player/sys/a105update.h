@@ -22,7 +22,7 @@ struct UpdEnv {
     std::string misc, sys_block = "/sys/class/block", dev_dir = "/dev";
     std::string ab_conf, cmdline;
     std::string data_dir = kUpdDataDir, model = kUpdModel, card_root;
-    std::string run_dir = "/tmp/funeos", tmp_dir = "/tmp/funeos/update";
+    std::string run_dir = "/tmp/funeos", tmp_dir = "/tmp/funeos/update", version;
     uint32_t own_seq = 0, image_seq = 0;
     bool test_ok = true, recovery = false;
     int battery_min = 30;

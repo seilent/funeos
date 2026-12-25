@@ -398,7 +398,7 @@ imports_check() {
         { echo "installer: $bin imports ${bad[*]}: not a KnownDLL, a UCRT set or one of: $*" >&2; return 1; }
 }
 
-core=(clock os log fastboot mtk rkusb rsce ext4 adb adbkey release record stock slots journal lock awake unit gpt gates
+core=(clock os log fastboot mtk rkusb rsce adb adbkey release record stock slots journal lock awake unit gpt gates
     ops evidence backup fetch flow a30 dx160 m500 restore report scrub)
 
 trust=(-DFD_SIG_FWTEST)
@@ -457,7 +457,7 @@ linkto() {
 }
 
 linux_in() {
-    local dir=${1:-/out} play=(core/json net/http net/url sys/cardlayout sys/fatid)
+    local dir=${1:-/out} play=(core/json net/http net/url sys/cardlayout sys/ext4 sys/fatid)
     ((lsmode)) || libusb "$dir" "" gcc --disable-udev
     objects "$dir" g++ gcc
     linkto "$dir/funeos-install" g++ -static -s "${fobjs[@]}" "${objs[@]}" "$dir/libusb/lib/libusb-1.0.a" -pthread \
@@ -514,7 +514,7 @@ gen_all() {
 win_libs=(-lcomctl32 -lsetupapi -lole32 -luuid -lshell32 -lntdll)
 
 win64_build() {
-    local dir=$out/win64$kind winflags winsrc=(route drivers wizard) play=(core/json sys/cardlayout sys/fatid)
+    local dir=$out/win64$kind winflags winsrc=(route drivers wizard) play=(core/json sys/cardlayout sys/ext4 sys/fatid)
     if ((lsmode == 0)); then
         sources
         gen "$dir"

@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-namespace fd::inst {
+namespace fd {
 
 using ExtRead = bool (*)(void* arg, uint64_t off, uint64_t n, std::vector<uint8_t>& out);
 

@@ -538,6 +538,8 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         return "unsigned, " + sg.why;
     if (sg.sign == UptSign::Older)
         return "older";
+    if (!env.version.empty() && sg.version != env.version)
+        return "another version";
     bool back = older && sg.seq < floor;
     if (back)
         floor = sg.seq;

@@ -4,16 +4,16 @@
 #include <array>
 #include <cstring>
 
-#include "release.h"
-#include "unit.h"
+#include "../lib/hex.h"
 
-namespace fd::inst {
+namespace fd {
 
 namespace {
 
 constexpr uint32_t kExtKnown = 0x2 | 0x4 | 0x40 | 0x80 | 0x100 | 0x200 | 0x2000 | 0x4000;
 constexpr uint32_t kExtExtents = 0x80000, kExtInline = 0x10000000, kExtCrypt = 0x800;
 constexpr uint64_t kDirMax = 4 << 20;
+constexpr size_t kExtUuid = 16;
 constexpr uint32_t kJbdMagic = 0xc03b3998, kJbd64 = 0x2, kJbdCsum2 = 0x8, kJbdCsum3 = 0x10;
 constexpr uint32_t kJbdKnown = 0x1 | kJbd64 | 0x4 | kJbdCsum2 | kJbdCsum3;
 constexpr uint64_t kJbdMax = 1 << 30, kJbdRead = 1 << 20;
@@ -60,7 +60,7 @@ bool ext_fail(Ext4& x, const char* why)
 
 bool ext_read(Ext4& x, uint64_t off, uint64_t n, std::vector<uint8_t>& out)
 {
-    if (off + n > x.span)
+    if (n > x.span || off > x.span - n)
         return ext_fail(x, "a read past the partition");
     out.clear();
     return x.read(x.arg, off, n, out);
@@ -75,7 +75,7 @@ bool ext_block(Ext4& x, uint64_t b, std::vector<uint8_t>& out, uint64_t n = 1)
             return true;
         }
     }
-    if (b + n > x.blocks)
+    if (n > x.blocks || b > x.blocks - n)
         return ext_fail(x, "a block past the filesystem");
     if (!ext_read(x, b * x.bs, n * x.bs, out))
         return false;
@@ -308,9 +308,9 @@ bool ext_replay(Ext4& x, const std::vector<uint8_t>& s)
 std::string ext4_uuid(const uint8_t* sb)
 {
     const uint8_t* u = sb + 0x68;
-    bool zero = std::all_of(u, u + kUuidLen, [](uint8_t b) { return b == 0; });
-    bool ones = std::all_of(u, u + kUuidLen, [](uint8_t b) { return b == 0xff; });
-    return sb[0x38] != 0x53 || sb[0x39] != 0xef || zero || ones ? "" : hex(u, kUuidLen);
+    bool zero = std::all_of(u, u + kExtUuid, [](uint8_t b) { return b == 0; });
+    bool ones = std::all_of(u, u + kExtUuid, [](uint8_t b) { return b == 0xff; });
+    return sb[0x38] != 0x53 || sb[0x39] != 0xef || zero || ones ? "" : hex_str(u, kExtUuid);
 }
 
 std::string ext_cut(const Ext4& x)

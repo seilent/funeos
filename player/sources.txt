@@ -214,6 +214,8 @@ lib sys/a105upt.cpp bcb|initupt
 lib sys/upttext.cpp bcb|initupt
 lib sys/initupt.cpp initupt
 lib sys/a105update.cpp bcb
+lib sys/ext4.cpp bcb
+lib sys/imgchanges.cpp bcb
 lib sys/rkupdate.cpp rk
 lib ui/gllower.cpp gl
 lib ui/glbackend.cpp gl

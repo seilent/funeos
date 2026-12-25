@@ -1043,8 +1043,8 @@ bool Sys::image_arm(const std::string& file, std::function<std::string()> copy)
         return false;
     bool older = upt_info_.sign == UptSign::Older;
     if constexpr (board::card_stage(board::kUpdateKind))
-        return arm_.start(root_, file, fw_seq_, stage_env(sd_.paths()), std::move(copy), older);
-    return arm_.start(root_, file, fw_seq_, upd_env_, std::move(copy), older);
+        return arm_.start(root_, file, fw_seq_, stage_env(sd_.paths()), std::move(copy), older, upt_info_.version);
+    return arm_.start(root_, file, fw_seq_, upd_env_, std::move(copy), older, upt_info_.version);
 }
 
 bool Sys::update_check(const std::string& path)

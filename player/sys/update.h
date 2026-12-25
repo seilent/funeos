@@ -172,7 +172,7 @@ class ImageArmer {
 public:
     ~ImageArmer();
     bool start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env = nullptr,
-               std::function<std::string()> copy = {}, bool older = false);
+               std::function<std::string()> copy = {}, bool older = false, const std::string& version = "");
     void stop();
     bool running() const { return th_.joinable() && !done_.load(); }
     bool arming() const { return th_.joinable(); }

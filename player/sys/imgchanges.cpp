@@ -1,0 +1,100 @@
+#include "imgchanges.h"
+
+#include <cerrno>
+#include <cstdio>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+#include "../sig/sig.h"
+#include "a105upt.h"
+#include "ext4.h"
+
+namespace fd {
+
+namespace {
+
+struct Part {
+    int fd;
+    uint64_t off;
+};
+
+bool part_read(void* arg, uint64_t off, uint64_t n, std::vector<uint8_t>& out)
+{
+    const Part& p = *(const Part*)arg;
+    out.resize((size_t)n);
+    for (size_t at = 0; at < out.size();) {
+        ssize_t r = pread(p.fd, out.data() + at, out.size() - at, (off_t)(p.off + off + at));
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return false;
+        at += (size_t)r;
+    }
+    return true;
+}
+
+std::string changes_in(int fd, const UptStamp& want, std::string& why)
+{
+    struct stat st;
+    uint8_t raw[kUptHead];
+    UptHeader head;
+    if (fstat(fd, &st) != 0 ||
+        !(UptStamp{(int64_t)st.st_size, (int64_t)st.st_mtime, (uint64_t)st.st_ino} == want)) {
+        why = "changed since its check";
+        return "";
+    }
+    if (pread(fd, raw, sizeof raw, 0) != (ssize_t)sizeof raw ||
+        upt_head(raw, (uint64_t)st.st_size, head) != UptError::Ok) {
+        why = "header not read";
+        return "";
+    }
+    for (const UptEntry& e : head.e) {
+        if (e.name != "android")
+            continue;
+        Part p{fd, e.off};
+        Ext4 x{part_read, &p, e.size};
+        uint32_t ino = 2;
+        std::vector<uint8_t> node;
+        std::string text;
+        bool ok = ext_open(x, false);
+        if (ok && x.incompat & 0x4) {
+            why = "its journal is not empty";
+            return "";
+        }
+        for (const char* n : {"etc", "funeos", "changes"}) {
+            ok = ok && ext_find(x, ino, n, ino);
+            if (ok && !ino) {
+                why = "no change lines";
+                return "";
+            }
+        }
+        if (!ok || !ext_inode(x, ino, node) || !ext_kind(x, node, 0x8000, "no regular file") ||
+            !ext_file(x, node, sig::kPlNotesMax, text)) {
+            why = x.why ? x.why : "not read";
+            return "";
+        }
+        why = sig::changes_problem(text.data(), text.size(), "");
+        return why.empty() ? text : "";
+    }
+    why = "no android part";
+    return "";
+}
+
+}
+
+std::string image_changes(const std::string& path, const UptStamp& want)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    std::string why = "not opened", text;
+    if (fd >= 0) {
+        text = changes_in(fd, want, why);
+        ::close(fd);
+    }
+    if (!why.empty())
+        fprintf(stderr, "funeos: change lines of %s: %s\n", path.c_str(), why.c_str());
+    return text;
+}
+
+}

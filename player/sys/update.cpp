@@ -30,6 +30,7 @@
 #include "a105update.h"
 #include "a105upt.h"
 #include "fwid.h"
+#include "imgchanges.h"
 #include "initupt.h"
 #include "isoread.h"
 
@@ -1044,8 +1045,16 @@ bool upt_stamp(const std::string& path, UptStamp& out)
 UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
                    uint32_t floor, const UpdEnv* env)
 {
-    if constexpr (board::a105_card(board::kUpdateKind))
-        return a105_check_upt(path, cancel, stamp, info, floor, env);
+    if constexpr (board::a105_card(board::kUpdateKind)) {
+        UptStamp seen;
+        UptCheck r = a105_check_upt(path, cancel, &seen, info, floor, env);
+        if (stamp)
+            *stamp = seen;
+        if constexpr (board::kUpdateKind == board::UpdateKind::NwRec)
+            if (r == UptCheck::Ok && info && info->sign != UptSign::Unsigned)
+                info->changes = image_changes(path, seen);
+        return r;
+    }
     if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt)
         return init_check_upt(path, cancel, stamp, info, floor);
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
@@ -1305,7 +1314,7 @@ void ImageArmer::stop()
 }
 
 bool ImageArmer::start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env,
-                       std::function<std::string()> copy, bool older)
+                       std::function<std::string()> copy, bool older, const std::string& version)
 {
     if (th_.joinable() && !done_.load())
         return false;
@@ -1313,7 +1322,7 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
         th_.join();
     done_ = false;
     copying_ = (bool)copy;
-    th_ = std::thread([this, root, file, image_seq, env, copy, older] {
+    th_ = std::thread([this, root, file, image_seq, env, copy, older, version] {
         lower_priority(10, true);
         std::string kept = copy ? copy() : "";
         copying_ = false;
@@ -1324,6 +1333,7 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
                 UpdWriter w;
                 UpdEnv e = env ? *env : upd_env();
                 e.image_seq = image_seq;
+                e.version = version;
                 w.fd = upd_writer_same(root, w.size, w.sha, &w.fw);
                 why_ = w.fd < 0 ? "writer differs from its sum" : upd_arm(e, RecKind::Update, file, {}, &w, older);
                 if (w.fd >= 0)

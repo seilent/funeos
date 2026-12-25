@@ -1,0 +1,33 @@
+From: seilent <github@seilent.net>
+Date: Fri, 25 Dec 2026 18:00:00 +0900
+Subject: [PATCH] exfat: free an inode after an RCU grace period
+
+A path walk reads inodes under RCU with no reference held. The driver
+gave an inode's memory back at once when it was dropped, so a walk
+running beside it could read memory that already held something else.
+The inode and its symlink target are now freed from an RCU callback, as
+the FAT driver does. Unloading already waits for pending callbacks.
+---
+--- a/fs/exfat/super.c
++++ b/fs/exfat/super.c
+@@ -2932,12 +2932,19 @@
+ 	return &ei->vfs_inode;
+ }
+ 
+-static void exfat_destroy_inode(struct inode *inode)
++static void exfat_i_callback(struct rcu_head *head)
+ {
++	struct inode *inode = container_of(head, struct inode, i_rcu);
++
+ 	kfree(EXFAT_I(inode)->target);
+ 	EXFAT_I(inode)->target = NULL;
+ 
+ 	kmem_cache_free(exfat_inode_cachep, EXFAT_I(inode));
++}
++
++static void exfat_destroy_inode(struct inode *inode)
++{
++	call_rcu(&inode->i_rcu, exfat_i_callback);
+ }
+ 
+ static int __exfat_write_inode(struct inode *inode, int sync)

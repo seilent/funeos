@@ -2012,7 +2012,6 @@ public:
     bool shot_pan_frame() const { return shot_pt_ >= 0; }
     void shot_gpu_force(int frames, int kind) { backend_.force(frames, kind); }
     void shot_gpu_wedge(int frames) { backend_.wedge(frames); }
-    void shot_album_fault(int rule) { shot_alb_fault_ = rule; }
     void shot_gpu_tick(int64_t bytes) { backend_.set_tick_budget(bytes); }
     void shot_move_spare(int64_t ns) { shot_spare_ = ns; }
     uint32_t shot_prep_rev(PageId id) { return prep_stamp(id).rev; }
@@ -6722,9 +6721,8 @@ private:
     uint64_t alb_rev_ = 0;
     int64_t alb_retry_at_ = -1;
     int alb_fault_ = 0;
-#if defined(FD_GL) && !defined(FD_ALSA)
-    int shot_alb_fault_ = 0;
-#endif
+    bool alb_owed_text_ = false;
+    uint32_t alb_landed_ = 0;
     struct PaneAt {
         uint32_t gen = 0;
         int64_t at = 0;

@@ -59878,8 +59878,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     uint32_t qv = backend_.layer_whole(kRestPage, rest_ver_)             ? rest_ver_
                   : owned && backend_.layer_whole(kRestPage, rest_prev_) ? rest_prev_
                                                                          : 0;
-    bool runs = id == PageId::Album && alb_last_ && !alb_fault_ && press_from_ == PressFrom::None &&
-                (album_.moving(now) || alb_due_);
+    bool runs = id == PageId::Album && alb_last_ && !alb_fault_ && (album_.moving(now) || alb_due_);
     press_hand_ = runs;
     press_parts(id, now, qv ? qv : rest_ver_);
     press_hand_ = false;
@@ -63165,11 +63164,8 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
 bool App::album_frame(int64_t now, Presenter& p, Rect& d)
 {
     bool on = backend_.rest_warm() && phase_ == Phase::Page && !stack_.empty() && top() == PageId::Album &&
-              over_ == Over::None && !move_.live() && press_from_ == PressFrom::None &&
+              over_ == Over::None && !off_ && !move_.live() &&
               (album_.moving(now) || alb_due_ || alb_tail_ != AlbTail::None);
-#ifdef FD_GL
-    on = on && gpu_p_ && gpu_p_->gpu_up() && !off_;
-#endif
     if (!on) {
         alb_live_ = alb_due_ = false;
         return false;
@@ -63193,12 +63189,10 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
     };
     if (!album_layout(ap, album_ring_h(ap)))
         return fault(15);
-#if defined(FD_GL) && !defined(FD_ALSA)
-    if (shot_alb_fault_)
-        return fault(shot_alb_fault_);
-#endif
     if (q.rows_clip.y1 - q.rows_clip.y0 > alb_h_)
         return fault(16);
+    if (alb_owed_text_ && fonts_.landed() != alb_landed_)
+        alb_owed_text_ = alb_mark_.on = alb_w7_.on = alb_press_.on = false;
     marks = album_marks(ap, !alb_live_ && alb_lag_on_ ? alb_lag_q_ : q);
 #ifdef FD_GL
     bool held = piv_lseen_[0] == layer0_gen_ &&
@@ -63208,8 +63202,10 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
     bool ok = album_window(ap, q, now, true);
     ok = album_w7(ap) && ok;
     ok = album_press(ap, q) && ok;
-    if (!ok)
-        return fault(17);
+    if (!ok) {
+        alb_owed_text_ = alb_mark_.on = alb_w7_.on = alb_press_.on = true;
+        alb_landed_ = fonts_.landed();
+    }
     bool single = alb_rows_ == rows0 && alb_w7n_ == w70 && alb_pressn_ == press0 + 1;
     alb_fault_ = 0;
     bool fresh = !alb_live_;
@@ -63290,11 +63286,10 @@ void App::album_land(int64_t now)
         return;
     }
     AlbumPage& ap = album_;
-    bool prep = press_from_ != PressFrom::None;
-    if (!page_gate() || (prep ? ap.pane().moving() : ap.moving(now)))
+    if (!page_gate() || ap.moving(now))
         return;
     bool stale = rest_moving(PageId::Album, now);
-    if (!prep && (alb_due_ || (stale && alb_tail_ == AlbTail::Moving)))
+    if (alb_due_ || (stale && alb_tail_ == AlbTail::Moving))
         return;
     alb_tail_ = AlbTail::None;
     alb_live_ = alb_due_ = false;

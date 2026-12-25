@@ -102,10 +102,12 @@ struct WordPath {
     fx x0 = 0, s0 = kOne, x1 = 0, s1 = kOne;
     bool on = false;
     fx r0 = fx_int(kPortraitW), r1 = fx_int(kPortraitW);
+    fx track = 0, from = kOne;
     bool operator==(const WordPath& o) const
     {
         return on == o.on &&
-               (!on || (x0 == o.x0 && s0 == o.s0 && x1 == o.x1 && s1 == o.s1 && r0 == o.r0 && r1 == o.r1));
+               (!on || (x0 == o.x0 && s0 == o.s0 && x1 == o.x1 && s1 == o.s1 && r0 == o.r0 && r1 == o.r1 &&
+                        track == o.track && from == o.from));
     }
 };
 
@@ -244,6 +246,7 @@ enum class OpFamily : uint8_t {
     Nav,
     MoveSubs,
     NpLyr,
+    MoveWord,
     Count
 };
 
@@ -262,14 +265,16 @@ inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 
                                                        {258 + Frame::kOps, 2 * (Chrome::kMaxLabels + 2)},
                                                        {294 + Frame::kOps, 21}, {315 + Frame::kOps, Frame::kOps},
                                                        {315 + 2 * Frame::kOps, 9}, {324 + 2 * Frame::kOps, 16},
-                                                       {340 + 2 * Frame::kOps, NowPlaying::kLyrQuads}};
+                                                       {340 + 2 * Frame::kOps, NowPlaying::kLyrQuads},
+                                                       {340 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 22}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
                                         OpFamily::Np,       OpFamily::Overlay,   OpFamily::Hud,
                                         OpFamily::MoveRows, OpFamily::Adjust,    OpFamily::NpParts,
                                         OpFamily::MoveHead, OpFamily::MoveChrome, OpFamily::MoveHome,
-                                        OpFamily::MoveSubs, OpFamily::Nav,       OpFamily::NpLyr};
+                                        OpFamily::MoveSubs, OpFamily::Nav,       OpFamily::NpLyr,
+                                        OpFamily::MoveWord};
 inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
 inline constexpr OpFamily kVolMvOps[] = {OpFamily::Np, OpFamily::Mv, OpFamily::Hud};
 inline constexpr OpFamily kStyleOps[] = {OpFamily::Style};
@@ -1228,7 +1233,8 @@ public:
                               kMoveHeader = op_ids(OpFamily::MoveHead).first,
                               kMoveLeaveParts = op_ids(OpFamily::MoveChrome).first,
                               kMoveArriveParts = kMoveLeaveParts + Chrome::kMaxLabels + 2,
-                              kMoveHomeParts = op_ids(OpFamily::MoveHome).first;
+                              kMoveHomeParts = op_ids(OpFamily::MoveHome).first,
+                              kMoveWordParts = op_ids(OpFamily::MoveWord).first;
     static constexpr int kNpLeaveBands = 9;
     static_assert(kMoveNpLeave + kNpLeaveBands <= op_ids(OpFamily::Np).end(), "the T7 leave bands fit the np op block");
     static constexpr uint16_t kOverPage = op_ids(OpFamily::Overlay).first, kOverBand = kOverPage + 1,
@@ -6116,13 +6122,18 @@ private:
         struct Glyph {
             uint16_t face = 0;
             uint32_t gid = 0;
-            int x = 0, y = 0;
+            int x = 0, y = 0, at = 0, gap = 0;
             bool got = false, asked = false;
             GlyphRaster r;
+        };
+        struct Part {
+            int x = 0;
+            fx gap = 0;
         };
         struct Raster {
             int px = 0, w = 0, h = 0, pen = 0, base = 0;
             std::vector<Glyph> g;
+            std::vector<Part> parts;
             std::vector<uint8_t> cov;
             MipLevel l1;
             MipBlocks b0;
@@ -6143,7 +6154,7 @@ private:
         TextStyle st;
         uint32_t move = 0, press = 0;
         bool resident = false, rest = false, ready = false, hold = false, trim = false;
-        int reach = 0;
+        int reach = 0, reach_gap = 0, gaps = 0;
         fx left = 0;
         uint64_t seen = 0, born = 0;
         WordPath path;
@@ -6154,7 +6165,14 @@ private:
     static constexpr int kWordSlots = kWordIds / 2;
     static constexpr double kWordCutMargin = 4, kWordLevel0From = 31.0 / 64, kWordLevel1To = 33.0 / 64;
     static constexpr fx kWordRaster0From = kOne / 4;
+    static constexpr int kWordParts = 12, kWordGapsSeen = 40, kMoveOpsMost = 32 + 2 * (Chrome::kMaxLabels + 1);
+    static_assert(kMoveOpsMost + 2 * (kWordParts - 1) <= Frame::kOps, "two words in parts fit the largest move");
+    static_assert(op_ids(OpFamily::MoveWord).count == 2 * (kWordParts - 1), "every word part has its op id");
     static void word_compose(WordSet::Raster* r);
+    static void word_split(WordSet::Raster* rs, const std::vector<WordSet::Glyph> (&gs)[2]);
+    static fx word_shift(const WordPath& p, fx gaps, fx s);
+    std::vector<int> word_gaps(TextStyle st, const std::string& text);
+    fx word_track(const MorphSide& small, const TextStyle& st, const MorphSide& big);
     static int word_raster(const WordSet& w, fx s, fx x);
     fx word_x(int g, int64_t t, fx s) const;
     static uint32_t word_img(const WordSet& w, int k, int level, Rect cut = Rect{});

@@ -42567,6 +42567,7 @@ int App::word_want(const std::string& text, const TextStyle& in, uint32_t move, 
     w.resident = resident;
     w.press = w.move;
     std::vector<bool> keep;
+    std::vector<int> gaps;
     for (int k = 0; k < 2; k++) {
         WordSet::Raster& r = w.r[k];
         r.px = k ? std::max(1, st.px / 4) : st.px;
@@ -42574,6 +42575,8 @@ int App::word_want(const std::string& text, const TextStyle& in, uint32_t move, 
         rs.px = r.px;
         rs.track64 = k ? st.track64 / 4 : st.track64;
         GlyphRun run = fonts_.run(rs, text, Dir::Auto);
+        if (k == 0)
+            gaps = word_gaps(rs, text);
         std::vector<Rect> inks;
         std::vector<bool> heads;
         if (k == 0)
@@ -42583,6 +42586,9 @@ int App::word_want(const std::string& text, const TextStyle& in, uint32_t move, 
             WordSet::Glyph g;
             g.face = rg.face;
             g.gid = rg.gid;
+            g.at = (int)j;
+            g.gap = j < gaps.size() ? gaps[j] : 0;
+            w.gaps = std::max(w.gaps, g.gap);
             g.x = (rg.x64 + rg.dx64 + 32) >> 6;
             g.y = rg.dy64 >> 6;
             Rect box;
@@ -42590,6 +42596,7 @@ int App::word_want(const std::string& text, const TextStyle& in, uint32_t move, 
             bool head = true;
             if (k == 0 && clip && has) {
                 auto seen = [&](fx x, fx s, fx cut) {
+                    x += word_shift(path, fx_int(g.gap), s);
                     int64_t lo = x + (int64_t)(g.x + box.x0) * s, hi = x + (int64_t)(g.x + box.x1) * s;
                     return hi > 0 && lo < cut;
                 };
@@ -42628,6 +42635,7 @@ int App::word_want(const std::string& text, const TextStyle& in, uint32_t move, 
                 return -1;
             w.trim = true;
             w.reach = inks[far].x0;
+            w.reach_gap = r.g[far].gap;
             w.path = path;
             inks.erase(inks.begin() + (long)far);
             heads.erase(heads.begin() + (long)far);
@@ -42711,8 +42719,90 @@ bool App::word_build(WordSet& w, bool now)
     return word_build(w);
 }
 
+std::vector<int> App::word_gaps(TextStyle st, const std::string& text)
+{
+    st.track64 = 0;
+    GlyphRun none = fonts_.run(st, text, Dir::Auto);
+    st.track64 = 64;
+    GlyphRun one = fonts_.run(st, text, Dir::Auto);
+    std::vector<int> gaps(one.g.size());
+    for (size_t j = 0; j < gaps.size() && j < none.g.size(); j++)
+        gaps[j] = (one.g[j].x64 - none.g[j].x64 + 32) >> 6;
+    return gaps;
+}
+
+fx App::word_track(const MorphSide& small, const TextStyle& st, const MorphSide& big)
+{
+    if (small.s >= kOne)
+        return 0;
+    if (fold_word(small.text) == fold_word(big.text)) {
+        GlyphRun r = fonts_.run(st, small.text, Dir::Auto), h = fonts_.run(big.st, big.text, Dir::Auto);
+        std::vector<int> gaps = word_gaps(big.st, big.text);
+        if (!gaps.empty() && gaps.back() > 0 && r.g.size() == h.g.size())
+            return (fx)(((int64_t)r.g.back().x64 * kOne - (int64_t)h.g.back().x64 * small.s) / (64 * gaps.back()));
+    }
+    return fx_mul(small.s, (fx)(small.st.track64 - big.st.track64) * (kOne / 64));
+}
+
+fx App::word_shift(const WordPath& p, fx gaps, fx s)
+{
+    if (!p.track || p.from >= kOne)
+        return 0;
+    return fx_mul(fx_mul(gaps, p.track), std::clamp(fx_div(kOne - s, kOne - p.from), (fx)0, kOne));
+}
+
+void App::word_split(WordSet::Raster* rs, const std::vector<WordSet::Glyph> (&gs)[2])
+{
+    const std::vector<WordSet::Glyph>& all = gs[1];
+    const int blanks[2] = {word_sample() == Sample::Linear ? 2 : 1, 1};
+    struct Start {
+        size_t i = 0;
+        int x[2] = {};
+    };
+    std::vector<Start> starts(1);
+    for (size_t i = 1; i < all.size(); i++) {
+        Start st;
+        st.i = i;
+        bool open = all[i].r.w > 0;
+        for (int k = 0; k < 2 && open; k++) {
+            int lo = 0, hi = INT_MAX, blank = blanks[k];
+            for (const WordSet::Glyph& g : gs[k]) {
+                if (g.r.w <= 0)
+                    continue;
+                int x = rs[k].pen + g.x + g.r.xoff;
+                if (g.at < all[i].at)
+                    lo = std::max(lo, x + g.r.w);
+                else
+                    hi = std::min(hi, x);
+            }
+            if (hi == INT_MAX) {
+                st.x[k] = rs[k].w;
+                continue;
+            }
+            int first = (lo + blank + 1) & ~1;
+            open = first <= hi - blank;
+            st.x[k] = std::max(first, ((lo + hi) / 2) & ~1);
+        }
+        if (open)
+            starts.push_back(st);
+    }
+    size_t per = (starts.size() + kWordParts - 1) / kWordParts;
+    for (size_t p = 0; p < starts.size(); p += per) {
+        size_t end = p + per < starts.size() ? starts[p + per].i : all.size();
+        int64_t sum = 0, n = 0;
+        for (size_t i = starts[p].i; i < end; i++)
+            if (all[i].r.w > 0) {
+                sum += all[i].gap;
+                n++;
+            }
+        for (int k = 0; k < 2; k++)
+            rs[k].parts.push_back({starts[p].x[k], n ? (fx)((sum << kFxBits) / n) : 0});
+    }
+}
+
 void App::word_compose(WordSet::Raster* rs)
 {
+    std::vector<WordSet::Glyph> gs[2];
     for (int k = 0; k < 2; k++) {
         WordSet::Raster& r = rs[k];
         r.cov.assign((size_t)r.w * r.h, 0);
@@ -42728,8 +42818,8 @@ void App::word_compose(WordSet::Raster* rs)
                     d = union8(d, (uint8_t)v);
                 }
         }
-        r.g.clear();
-        r.g.shrink_to_fit();
+        gs[k] = std::move(r.g);
+        r.g = {};
         Rect area{0, 0, r.w, r.h};
         if constexpr (board::kWordColor) {
             r.color = Layer(r.w, r.h);
@@ -42745,6 +42835,7 @@ void App::word_compose(WordSet::Raster* rs)
             mip_blocks(r.cov.data(), (size_t)r.w, area, area, r.b0);
         }
     }
+    word_split(rs, gs);
 }
 
 void App::row_word_warm(PageId id, int row)
@@ -42969,7 +43060,8 @@ TextStyle App::home_zoom_style() const
 
 int App::word_raster(const WordSet& w, fx s, fx x)
 {
-    bool whole = !w.trim || x + (int64_t)w.reach * s >= fx_int(kPortraitW);
+    bool whole = !w.trim ||
+                 x + word_shift(w.path, fx_int(w.reach_gap), s) + (int64_t)w.reach * s >= fx_int(kPortraitW);
     return (s >= kWordRaster0From && whole) || w.r[1].px == w.r[0].px ? 0 : 1;
 }
 
@@ -43080,19 +43172,22 @@ Rect App::word_cut(int g, const WordSet& w, int k, int level) const
         return {};
     const WordSet::Raster& r = w.r[0];
     double lo = 1e9, hi = -1e9;
-    auto take = [&](fx x, fx s) {
+    auto take = [&](fx x, fx s, const WordPath& path = WordPath{}) {
         double sd = (double)s / kOne, xd = (double)x / kOne;
         if (word_raster(w, s, x) != 0 || (level ? sd > kWordLevel1To : sd < kWordLevel0From))
             return;
         lo = std::min(lo, r.pen - (xd + kWordCutMargin) / sd);
         hi = std::max(hi, r.pen + (kPortraitW + kWordCutMargin - xd) / sd);
+        double shift = (double)word_shift(path, fx_int(std::min(w.gaps, kWordGapsSeen)), s) / kOne;
+        lo = std::min(lo, r.pen - (xd + shift + kWordCutMargin) / sd);
+        hi = std::max(hi, r.pen + (kPortraitW + kWordCutMargin - xd - shift) / sd);
     };
     if (g <= 2) {
         int64_t end = word_end(g);
         for (int64_t t = move_.t0();; t = std::min(t + 2, end)) {
             fx x[2], s[2];
             for (int i = 0, n = word_poses(g, t, x, s); i < n; i++)
-                take(x[i], s[i]);
+                take(x[i], s[i], g == 0 && mv_.morph ? mv_.morph_path : WordPath{});
             if (t >= end)
                 break;
         }
@@ -43100,7 +43195,7 @@ Rect App::word_cut(int g, const WordSet& w, int k, int level) const
         take(mv_.row_x, kOne);
     } else {
         const MoveCtx::Fade& fd = mv_.fade[g - 3];
-        take(fd.x, fd.s);
+        take(fd.x, fd.s, fd.path);
     }
     if (lo > hi)
         return {};
@@ -43114,7 +43209,8 @@ Rect App::word_rest_cut(const WordSet& w, int k, int level)
         return {};
     const WordSet::Raster& r = w.r[0];
     double from = level ? (double)kWordRaster0From / kOne : kWordLevel0From;
-    double hi = r.pen + (kPortraitW + kWordCutMargin - std::min(0.0, (double)w.left / kOne)) / from;
+    double shift = std::min(w.gaps, kWordGapsSeen) * (double)std_to_px(kOne / 2) / kOne * (1 - from);
+    double hi = r.pen + (kPortraitW + kWordCutMargin + shift - std::min(0.0, (double)w.left / kOne)) / from;
     Rect cut{0, 0, std::min(r.w, (int)std::ceil(hi) + 2), r.h};
     return cut.x0 < cut.x1 ? cut : Rect{};
 }
@@ -45240,6 +45336,7 @@ bool App::morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide&
     for (MorphSide* m : {&a, &b})
         if (m->st.ink_cap)
             m->st = fonts_.capped(m->st, m->text);
+    const TextStyle drawn[2] = {a.st, b.st};
     int hpx = std::max(a.kind == MorphSide::Kind::Header ? a.st.px : 0, b.kind == MorphSide::Kind::Header ? b.st.px : 0);
     if (hpx <= 0)
         return false;
@@ -45252,6 +45349,9 @@ bool App::morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide&
     }
     path = a.x <= b.x ? WordPath{a.x, a.s, b.x, b.s, true, a.cut, b.cut}
                       : WordPath{b.x, b.s, a.x, a.s, true, b.cut, a.cut};
+    bool first = a.s <= b.s;
+    path.from = first ? a.s : b.s;
+    path.track = first ? word_track(a, drawn[0], b) : word_track(b, drawn[1], a);
     return true;
 }
 
@@ -46834,22 +46934,47 @@ void App::move_ops(Frame& f, int64_t at)
         int level = mip_pick(src, pr, kMipSwitch);
         if (backend_.gpu_on() && !word_fits(set, k, level))
             return false;
-        Op* o = f.add(OpKind::Quad, kSiteOps[(int)site]);
-        if (!o)
-            return false;
-        o->layer = word_id(set, k, level, true);
-        o->version = word_img(words_[(size_t)set], k, level, r.cut[level]);
-        o->src = src;
-        o->xf = Xform::of(pr);
-        o->a = a;
+        uint16_t layer = word_id(set, k, level, true);
+        uint32_t version = word_img(words_[(size_t)set], k, level, r.cut[level]);
         fx right = fx_int(row ? m.row_right : kPortraitW);
         if (path.on && path.r0 < fx_int(kPortraitW))
             right = std::min(right, x + fx_mul(fx_div(path.r0 - path.x0, path.s0), s));
         if (path.on && path.r1 < fx_int(kPortraitW))
             right = std::min(right, x + fx_mul(fx_div(path.r1 - path.x1, path.s1), s));
-        o->clip = Rect{0, 0, std::clamp(fx_round(right), 0, kPortraitW), std::clamp(bottom, 0, kPortraitH)};
-        o->sample = word_sample();
-        o->level = level;
+        const Rect clip{0, 0, std::clamp(fx_round(right), 0, kPortraitW), std::clamp(bottom, 0, kPortraitH)};
+        const std::vector<WordSet::Part>& ps = r.parts;
+        bool parts = path.track && site <= Site::Fade0 && !ps.empty();
+        int n = parts ? (int)ps.size() : 1, made = 0;
+        for (int i = 0; i < n; i++) {
+            Projection to = pr;
+            Rect part = src, in = clip;
+            if (parts) {
+                to.x += word_shift(path, ps[(size_t)i].gap, s);
+                part.x0 = ps[(size_t)i].x;
+                part.x1 = i + 1 < n ? ps[(size_t)i + 1].x : r.w;
+                auto edge = [&](int c) {
+                    int64_t e = to.x + (int64_t)to.scale * c + kOne / 2 - 1;
+                    return (int)std::clamp<int64_t>(e >> kFxBits, 0, kPortraitW);
+                };
+                in.x0 = i ? edge(part.x0) : in.x0;
+                in.x1 = i + 1 < n ? std::min(in.x1, edge(part.x1)) : in.x1;
+                if (part.empty() || in.empty())
+                    continue;
+            }
+            int base = kMoveWordParts + (site == Site::Morph ? 0 : kWordParts - 1);
+            Op* o = f.add(OpKind::Quad, (uint16_t)(made ? base + made - 1 : kSiteOps[(int)site]));
+            if (!o)
+                return made > 0;
+            made++;
+            o->layer = layer;
+            o->version = version;
+            o->src = part;
+            o->xf = Xform::of(to);
+            o->a = a;
+            o->clip = in;
+            o->sample = word_sample();
+            o->level = level;
+        }
         return true;
     };
     auto progress = [&](Prop q, fx now_v) {

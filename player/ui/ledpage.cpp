@@ -106,6 +106,12 @@ LedPage::Key LedPage::focus_key() const
     return i >= 0 && i < rows_.count() ? rows_.v[(size_t)i].key : Key::None;
 }
 
+std::string LedPage::focus_title() const
+{
+    int i = list_.focus_row();
+    return i >= 0 && i < rows_.count() ? rows_.v[(size_t)i].title : std::string();
+}
+
 bool LedPage::focus_on(Key k, int64_t now)
 {
     int row = -1, col = 0;
@@ -168,6 +174,11 @@ bool LedPage::draw_content(Canvas& c, int64_t now)
                                r.words, lit, g, now, false, r.mixed, heights_[(size_t)i],
                                (size_t)(tok::textLines >> kFxBits)) &&
              ok;
+        if (r.swatch)
+            c.blend(settings_swatch_box(top, list_.row_px(i + 1) - top), accent(ui_scheme()),
+                    alpha256(fx_div(fx_lerp(tok::settingsValueDim, tok::settingsValueFocused,
+                                            list_.row_alpha(i, now, kOne, 0)),
+                                    tok::settingsValueFocused)));
     }
     return ok;
 }
@@ -236,7 +247,7 @@ bool LedPage::press_served(int64_t now) const
 uint64_t LedPage::row_stamp(int i) const
 {
     const LRow& r = rows_.v[(size_t)i];
-    uint64_t h = stamp_mix({hash64(r.title), hash64(r.value), (uint64_t)r.key, (uint64_t)r.mixed});
+    uint64_t h = stamp_mix({hash64(r.title), hash64(r.value), (uint64_t)r.key, (uint64_t)r.mixed, (uint64_t)r.swatch});
     for (const std::string& w : r.words)
         h = stamp_mix({h, hash64(w)});
     return h;
@@ -249,7 +260,10 @@ uint64_t LedPage::lift_stamp(int i) const
 
 bool LedPage::lifts(int i) const
 {
-    return i >= 0 && i < rows_.count() && !SettingsPage::led_state_key(rows_.v[(size_t)i].key);
+    if (i < 0 || i >= rows_.count())
+        return false;
+    const LRow& r = rows_.v[(size_t)i];
+    return r.sheet && !SettingsPage::led_state_key(r.key);
 }
 
 void LedPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) const
@@ -257,6 +271,8 @@ void LedPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) co
     const LRow& r = rows_.v[(size_t)i];
     p = settings_row_parts(fonts_, role::pageRowTitle, r.title, r.value, top, list_.row_px(i + 1), r.words, false,
                            r.mixed, box, heights_[(size_t)i], (size_t)(tok::textLines >> kFxBits));
+    if (r.swatch)
+        p.swatch = settings_swatch_box(top, list_.row_px(i + 1) - list_.row_px(i)).intersect(p.band);
 }
 
 void LedPage::touch_rows(HeldRows& out, int64_t now) const

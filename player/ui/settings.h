@@ -107,6 +107,7 @@ struct SettingsInfo {
 
 std::string card_size_word(uint64_t mib);
 std::string zone_word(int32_t zone_s);
+Rect settings_swatch_box(int y, int h);
 
 class SettingsPage {
 public:
@@ -399,6 +400,7 @@ public:
     static std::vector<Item> about_items(const SettingsInfo& info, Fonts& fonts);
     static constexpr int32_t kZoneMinS = -12 * 3600, kZoneMaxS = 14 * 3600, kZoneStepS = 15 * 60;
     std::vector<Shown> shown() const;
+    std::string clock_value(Key k) const;
     std::vector<Shown> listed(const Prefs& p, const SettingsInfo& info);
     uint32_t layouts() const { return layouts_; }
     Act event(const Event& e, int64_t now);
@@ -583,7 +585,6 @@ private:
     void draw_content(Canvas& c, int64_t now);
     Thumb thumb(int64_t now);
     bool draw_row(Canvas& c, int i, int top, int64_t now);
-    std::string clock_value(Key k) const;
     BtCodec active_codec() const
     {
         return info_.bt_role == BtRole::Receiver ? prefs_.bt_codec : prefs_.bt_codec_headphones;

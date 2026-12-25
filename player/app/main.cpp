@@ -14156,15 +14156,30 @@ std::string fonts_dir();
     } else if (kind == "firststart") {
         std::string how = f.size() > 3 ? f[3] : "";
         int at = 400;
+        if (board::kHasWifi) {
+            app.set_wifi(&shot_wifi_send);
+            if (how != "nonet")
+                acts.push_back({at - 200, [&app](int t) { app.wifi_model(shot_web_wifi(), t); }});
+        }
+        if (how == "zone")
+            app.set_net_time([] { return (int64_t)-1; }, [] { return true; });
         acts.push_back({at, [&app](int) { app.set_first_start(true); }});
         for (int i = num(2, 0); i > 0; i--) {
             at += 1000;
             acts.push_back({at, [&app](int t) { app.shot_first_next(t); }});
         }
-        if (how == "back" || how == "end") {
+        if (how == "pick") {
+            at += 1000;
+            acts.push_back({at, [&app, row = num(4, 0)](int t) {
+                                const std::vector<LedPage::LRow>& r = app.first_page().rows();
+                                if (row >= 0 && row < (int)r.size())
+                                    app.first_page().focus_on(r[(size_t)row].key, t);
+                                app.event({Ev::KnobSelect, t}, t);
+                            }});
+        } else if (how == "back" || how == "end") {
             at += 1000;
             acts.push_back({at, [&app, how](int t) { how == "back" ? app.back(t) : app.shot_first_end(t); }});
-        } else if (!how.empty()) {
+        } else if (!how.empty() && how != "zone" && how != "nonet") {
             broken = true;
         }
         end = at + num(1, 0);

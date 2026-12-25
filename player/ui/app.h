@@ -130,7 +130,7 @@ enum class ListEdit : uint8_t {
     End
 };
 
-enum class FirstStep : uint8_t { Welcome, Done };
+enum class FirstStep : uint8_t { Welcome, Wifi, Date, Updates, Online, Home, Color, Done };
 
 struct StackEntry {
     PageId id = PageId::Hub;
@@ -676,10 +676,12 @@ public:
     HistoryPage& history_page() { return history_; }
     EqPage& eq_page() { return eq_; }
     EqPane* eq_pane();
+    LedPage* led_form();
     BtPage& bt_page() { return bt_page_; }
     UsbDacPage& usb_dac_page() { return usb_dac_page_; }
     LedPage& led_page() { return led_page_; }
     LedPage& web_page() { return web_page_; }
+    LedPage& first_page() { return first_page_; }
     void set_web(WebSend* s)
     {
         web_send_ = s;
@@ -2966,9 +2968,14 @@ private:
     void pl_note(bool held, const std::string& title, const std::string& sub, int64_t now);
     void auto_notice(int64_t now);
     bool first_waits() const;
+    bool first_zone() const;
+    bool apps_installed() const;
+    uint64_t first_state() const;
     void first_take(int64_t now);
     std::vector<FirstStep> first_steps() const;
     void first_show(int64_t now);
+    void first_rows(int64_t now);
+    void first_pick(SettingsPage::Key k, int64_t now);
     void first_next(int64_t now);
     void first_act(LedPage::Act a, int64_t now);
     void first_end(int64_t now);
@@ -7489,7 +7496,8 @@ private:
     LedPage web_page_;
     LedPage first_page_;
     std::vector<FirstStep> first_path_;
-    bool first_due_ = false, first_open_ = false;
+    bool first_due_ = false, first_open_ = false, first_net_ = false;
+    uint64_t first_key_ = 0;
     WebSend* web_send_ = nullptr;
     WebModel web_m_;
     WebNow web_now_, web_np_;

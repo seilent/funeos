@@ -21,9 +21,11 @@ public:
         std::string title, value;
         std::vector<std::string> words;
         bool mixed = false;
+        bool swatch = false, sheet = true;
         bool operator==(const LRow& o) const
         {
-            return key == o.key && title == o.title && value == o.value && words == o.words && mixed == o.mixed;
+            return key == o.key && title == o.title && value == o.value && words == o.words && mixed == o.mixed &&
+                   swatch == o.swatch && sheet == o.sheet;
         }
     };
 
@@ -99,6 +101,7 @@ public:
     int64_t press_due(int64_t now) const { return glow_.due(now); }
     void invalidate() { dirty_ = true; }
     Key focus_key() const;
+    std::string focus_title() const;
     bool focus_on(Key k, int64_t now);
     void set_edit(Key k) { edit_ = k; }
     Key edit() const { return edit_; }

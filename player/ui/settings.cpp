@@ -148,13 +148,13 @@ std::string two(int v)
     return b;
 }
 
-Rect swatch_box(int y, int h)
+}
+
+Rect settings_swatch_box(int y, int h)
 {
     int s = px(tok::settingsSwatch);
     int sx = (to64(canvas_w() - tok::hubEdge) >> 6) - s, sy = y + (h - s) / 2;
     return Rect{sx, sy, sx + s, sy + s};
-}
-
 }
 
 const char* SettingsPage::pivot_name(int p) { return kPivotNames[p]; }
@@ -2344,7 +2344,7 @@ void SettingsPage::row_parts(int i, int top, SettingsParts& p, const LineBox& bo
     int row_h = px64((pos64)tops_[(size_t)i] + heights_[(size_t)i]) - px64(tops_[(size_t)i]);
     p.band = Rect{0, top, kPortraitW, top + row_h};
     if (r.swatch) {
-        Rect s = swatch_box(y, h);
+        Rect s = settings_swatch_box(y, h);
         p.swatch = s.intersect(p.band);
         clip_x = s.x0 - px(tok::gutter);
     } else if (!r.value.empty()) {
@@ -2466,7 +2466,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     int clip_x = right64 >> 6;
     bool ok = true;
     if (r.swatch) {
-        Rect s = swatch_box(y, h);
+        Rect s = settings_swatch_box(y, h);
         c.blend(s, accent(ui_scheme()), alpha256(fx_div(va, tok::settingsValueFocused)));
         clip_x = s.x0 - px(tok::gutter);
     } else {

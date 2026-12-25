@@ -5940,12 +5940,17 @@ void App::apps_open(const AppsRow& r, int64_t now)
     log_event("funeos: apps: %s is a canvas app, nothing opens it yet\n", r.id.c_str());
 }
 
+bool App::apps_installed() const
+{
+    for (const AppsRow& r : apps_m_.rows)
+        if (r.installed)
+            return true;
+    return false;
+}
+
 void App::apps_home(int64_t now)
 {
-    bool apps = false;
-    for (const AppsRow& r : apps_m_.rows)
-        apps = apps || r.installed;
-    apps = apps && board::kHasWifi && board::kSvcBoard != 0 && prefs().apps;
+    bool apps = apps_installed() && board::kHasWifi && board::kSvcBoard != 0 && prefs().apps;
     if (apps != apps_item_ && !home_rows_wait(now)) {
         apps_item_ = apps;
         home_item("apps", apps_sub_.c_str(), apps, now, "apps_home");
@@ -8409,6 +8414,7 @@ void App::pop_page(int64_t now)
         if (step) {
             first_path_.pop_back();
             first_show(now);
+            first_page_.focus_on(first_path_.size() > 1 ? SettingsPage::Key::SetupNext : SettingsPage::Key::SetupStart, now);
         }
         reopen_entry(stack_[stack_.size() - 2], at, now);
         k = pop_kind(top(), under, stack_.back());
@@ -9842,8 +9848,8 @@ void App::lift_looks(std::vector<uint64_t>& out)
         put(settings_.row_count(), settings_);
     else if (EqPane* q = eq_pane())
         put(q->row_count(), *q);
-    else
-        put(led_page_.row_count(), led_page_);
+    else if (LedPage* p = led_form())
+        put(p->row_count(), *p);
 }
 
 Rect App::lift_row(int i)
@@ -12066,7 +12072,8 @@ bool App::lift_shown(const ListView*& l)
     if (top() == PageId::Settings)
         return lift_ == &settings_.scroll();
     EqPane* q = eq_pane();
-    l = top() == PageId::Led ? &led_page_.list() : q ? &q->list() : nullptr;
+    LedPage* p = led_form();
+    l = p ? &p->list() : q ? &q->list() : nullptr;
     return l && lift_ == &l->scroll();
 }
 
@@ -12193,8 +12200,8 @@ void App::lift_opener(int64_t now)
         s = &settings_.scroll();
     else if (q && q->list().lift_focus(y, now))
         s = &q->list().scroll();
-    else if (top() == PageId::Led && led_page_.list().lift_focus(y, now))
-        s = &led_page_.list().scroll();
+    else if (LedPage* p = led_form(); p && p->list().lift_focus(y, now))
+        s = &p->list().scroll();
     if (!s) {
         if (list_home(now)) {
             page_count(now, snap_hide_, snap_covered_, true, lift_rect());
@@ -17782,6 +17789,23 @@ void App::usb_dac_take(int64_t now)
         leave_mode_page(PageId::Bt);
 }
 
+LedPage* App::led_form()
+{
+    return top() == PageId::Led ? &led_page_ : top() == PageId::FirstStart ? &first_page_ : nullptr;
+}
+
+bool App::first_zone() const { return wifi_page_.model().connected && net_agreed_ && net_agreed_(); }
+
+uint64_t App::first_state() const
+{
+    const WifiModel& m = wifi_page_.model();
+    int64_t wall = wall_ ? wall_() : (int64_t)time(nullptr);
+    int32_t zone = playlog_ && playlog_->has_zone() ? playlog_->zone_s() : INT32_MAX;
+    return stamp_mix({(uint64_t)first_path_.back(), prefs_rev_, (uint64_t)m.connected, hash64(m.ssid),
+                      (uint64_t)hub_.scanning(), (uint64_t)first_zone(), (uint64_t)apps_installed(),
+                      (uint64_t)(wall / 60), (uint64_t)(int64_t)place_, (uint64_t)(int64_t)zone});
+}
+
 bool App::first_waits() const { return first_open_ || (first_due_ && !style_on()); }
 
 void App::first_take(int64_t now)
@@ -17796,28 +17820,125 @@ void App::first_take(int64_t now)
     leave_home(PageId::FirstStart, now);
 }
 
-std::vector<FirstStep> App::first_steps() const { return {FirstStep::Welcome, FirstStep::Done}; }
+std::vector<FirstStep> App::first_steps() const
+{
+    std::vector<FirstStep> s = {FirstStep::Welcome};
+    if (board::kHasWifi && wifi_send_)
+        s.push_back(FirstStep::Wifi);
+    if (!board::kHosted)
+        s.push_back(FirstStep::Date);
+    if (board::kPlayerPkg)
+        s.push_back(FirstStep::Updates);
+    s.insert(s.end(), {FirstStep::Online, FirstStep::Home, FirstStep::Color, FirstStep::Done});
+    return s;
+}
 
-void App::first_show(int64_t now)
+void App::first_rows(int64_t now)
 {
     using K = SettingsPage::Key;
     std::vector<LedPage::LRow> r;
-    const char* lead = "";
-    auto row = [&](K k, const char* title) { r.push_back({k, title, "", {}, false}); };
+    std::string lead;
+    first_key_ = first_state();
+    auto row = [&](K k, const char* title, const std::string& value = "", bool mixed = false) {
+        r.push_back({k, title, value, value.empty() ? std::vector<std::string>{} : settings_.values(k).words, mixed,
+                     false, !value.empty() && k != K::Wifi});
+    };
+    std::vector<SettingsPage::Shown> all;
+    auto listed = [&](std::initializer_list<K> keys) {
+        if (all.empty()) {
+            settings_.set_prefs(prefs(), now);
+            settings_.set_info(settings_info(), now);
+            all = settings_.shown();
+        }
+        for (K k : keys)
+            for (const SettingsPage::Shown& s : all)
+                if (s.key == k) {
+                    row(k, s.title.c_str(), s.value);
+                    r.back().swatch = k == K::Accent;
+                    r.back().sheet = true;
+                }
+    };
     switch (first_path_.back()) {
     case FirstStep::Welcome:
         lead = "let's set up your player";
         row(K::SetupStart, "start");
         row(K::SetupSkip, "skip setup");
         break;
+    case FirstStep::Wifi: {
+        const WifiModel& m = wifi_page_.model();
+        lead = "connect to wi-fi";
+        bool on = prefs().wifi_radio && m.connected;
+        row(K::Wifi, "wi-fi", on ? wifi_shown(m.ssid) : "not connected", on);
+        break;
+    }
+    case FirstStep::Date:
+        if (first_zone()) {
+            lead = "pick your time zone";
+            settings_.set_info(settings_info(), now);
+            row(K::DateTime, "zone", settings_.clock_value(K::Zone));
+        } else {
+            lead = "set the date and time";
+            listed({K::DateTime});
+        }
+        break;
+    case FirstStep::Updates:
+        lead = "install player updates when not in use";
+        row(K::MinorUpdates, "auto update", prefs().minor_updates ? "on" : "off");
+        break;
+    case FirstStep::Online:
+        listed({K::OnlineLyrics, K::OnlinePhotos, K::Scrobble});
+        lead = board::kHasWifi || board::kCompanionCleared ? "send what you play to scrobble services"
+                                                           : "keep a list of what you play on the card";
+        if (std::any_of(r.begin(), r.end(), [](const LedPage::LRow& x) { return x.key == K::OnlineLyrics; }))
+            lead = "look up lyrics and artist photos, and " + lead;
+        break;
+    case FirstStep::Home:
+        lead = "pick what to show on home";
+        listed({K::Books, K::Playlists, K::History});
+        if (apps_installed())
+            listed({K::Apps, K::Streaming});
+        break;
+    case FirstStep::Color:
+        lead = "pick your colors";
+        listed({K::Accent, K::Background});
+        break;
     case FirstStep::Done:
-        lead = "all set";
+        lead = hub_.scanning() ? "all set, still adding your music. change any of this in settings"
+                               : "all set. change any of this in settings";
         row(K::SetupDone, "done");
         break;
     }
+    if (first_path_.back() != FirstStep::Welcome && first_path_.back() != FirstStep::Done)
+        row(K::SetupNext, "next");
     first_page_.set_lead(lead);
     first_page_.set_rows(r, now);
+}
+
+void App::first_show(int64_t now)
+{
+    first_rows(now);
     first_page_.open(now);
+}
+
+void App::first_pick(SettingsPage::Key k, int64_t now)
+{
+    using K = SettingsPage::Key;
+    if (!shown(PageId::FirstStart) || over_ != Over::None)
+        return;
+    if (k == K::Wifi) {
+        if (!prefs().wifi_radio) {
+            Prefs p = prefs();
+            p.wifi_radio = true;
+            apply_prefs(p, now);
+        }
+        wifi_page_.open(now);
+        first_net_ = true;
+        push_page(PageId::Wifi, now);
+    } else if (k == K::DateTime) {
+        open_row_sheet(k, first_zone() ? K::Zone : K::SelectDate, now);
+    } else {
+        open_key_sheet(k, first_page_.focus_title().c_str(), now);
+    }
 }
 
 void App::first_next(int64_t now)
@@ -17826,6 +17947,12 @@ void App::first_next(int64_t now)
     auto at = std::find(all.begin(), all.end(), first_path_.back());
     if (at == all.end() || ++at == all.end() || !shown(PageId::FirstStart) || over_ != Over::None)
         return;
+    if (first_path_.back() == FirstStep::Updates && !prefs().auto_notice) {
+        Prefs p = prefs();
+        p.auto_notice = true;
+        log_event("funeos: settings autoUpdateNotice on\n");
+        store_prefs(p, now);
+    }
     hold_leave(true);
     hold_next_ = true;
     first_path_.push_back(*at);
@@ -17845,6 +17972,8 @@ void App::first_act(LedPage::Act a, int64_t now)
         first_next(now);
     else if (k == K::SetupSkip || k == K::SetupDone)
         first_end(now);
+    else
+        first_pick(k, now);
 }
 
 void App::first_end(int64_t now)
@@ -17852,7 +17981,7 @@ void App::first_end(int64_t now)
     if (!first_open_ || !shown(PageId::FirstStart) || over_ != Over::None)
         return;
     log_event("funeos: setup %s\n", first_path_.back() == FirstStep::Done ? "done" : "skipped");
-    first_open_ = false;
+    first_open_ = first_net_ = false;
     if (prefs_)
         prefs_->end_setup(now);
     stack_root(top());
@@ -31505,7 +31634,8 @@ void App::tick_at(int64_t now)
                  player_->volume());
     }
     post_wifi_block();
-    bool wifi_hold = wifi_send_ && held(PageId::Wifi) && !storage_ && prefs().wifi_radio;
+    bool wifi_hold = wifi_send_ && (held(PageId::Wifi) || (first_open_ && first_net_)) && !storage_ &&
+                     prefs().wifi_radio;
     if (wifi_hold != wifi_held_) {
         wifi_held_ = wifi_hold;
         WifiCommand c;
@@ -31697,6 +31827,8 @@ void App::tick_at(int64_t now)
             settings_.set_info(settings_info(), now);
     }
     web_tick(now);
+    if (first_open_ && shown(PageId::FirstStart) && first_state() != first_key_)
+        first_rows(now);
     if (held(PageId::UsbDac)) {
         usb_dac_rows();
         usb_dac_page_.set_state(usb_dac_, usb_dac_rise_, now);
@@ -32548,7 +32680,7 @@ int64_t App::wake_step() const
         take(guard_down_at_ + ms(tok::input_modeExitHoldMs));
     if (phase_ == Phase::Page && (top() == PageId::Hub || top() == PageId::Books))
         take(hub_at(top()).scan_wake());
-    if (shown(PageId::Settings) && wall_)
+    if ((shown(PageId::Settings) || shown(PageId::FirstStart)) && wall_)
         take(now_ + (60 - wall_() % 60) * 1000);
     if (style_on() && wall_)
         take(now_ + (60 - wall_() % 60) * 1000);
@@ -51019,7 +51151,7 @@ void App::list_ink(const ListGeom& g)
     Scope scope(page_fit(id), "list");
     EqPane* q = eq_pane();
     list_inked_ = false;
-    if ((id != PageId::Settings && id != PageId::Led && !q) || (q && q->changing()))
+    if ((id != PageId::Settings && !led_form() && !q) || (q && q->changing()))
         return;
     ListInk& k = list_ink_;
     uint64_t key = stamp_mix({list_ver_, rest_gen_, (uint64_t)id});
@@ -51073,8 +51205,8 @@ void App::list_ink(const ListGeom& g)
     };
     if (id == PageId::Settings)
         take(settings_);
-    else if (id == PageId::Led)
-        take(led_page_);
+    else if (LedPage* p = led_form())
+        take(*p);
     else
         take(*q);
 }
@@ -58208,7 +58340,8 @@ void App::page_rest(int64_t now)
     ListGeom lg;
     bool lifter = id == PageId::Settings          ? settings_.lifts(settings_.focus_row())
                   : lv && eq && lv == &eq->list() ? eq->lift_ahead(lv->focus_row())
-                                                  : lv && lv == &led_page_.list() && led_page_.lifts(lv->focus_row());
+                                                  : lv && led_form() && lv == &led_form()->list() &&
+                                                        led_form()->lifts(lv->focus_row());
     bool ahead = page && screen && over_ == Over::None && !move_.live() && !kbd_.active() && !saver_.shown() &&
                  lifter && !list_moving(id) && list_geom(id, lg) && lift_scan(id, now, lg, false);
     if (ahead || !lifts)
@@ -60973,8 +61106,8 @@ bool App::lift_scan(PageId id, int64_t now, const ListGeom& g, bool frame)
         scan(&settings_, settings_);
     else if (l && l->model() && q && l == &q->list())
         scan(l, *q);
-    else if (l && l->model() && l == &led_page_.list())
-        scan(l, led_page_);
+    else if (LedPage* p = led_form(); l && l->model() && p && l == &p->list())
+        scan(l, *p);
     for (int k = kPressParts; k < kPressAll; k++)
         if (!used[k]) {
             press_part_[k].row = -1;

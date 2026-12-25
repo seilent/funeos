@@ -17061,8 +17061,8 @@ std::string fonts_dir();
         if (f.size() > 2 && f[2] == "press")
             acts.push_back({end - 150, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), fx_int(30)}, t); }});
     } else if (kind == "jackout") {
-        acts.push_back({1000, [&player](int) { player.shot_jack_out(); }});
-        acts.push_back({1050, [&player](int) { player.shot_jack_out(); }});
+        acts.push_back({1000, [&player](int) { player.say_jack_out(); }});
+        acts.push_back({1050, [&player](int) { player.say_jack_out(); }});
         end = 1000 + num(1, 0);
     } else if (kind == "holdlock") {
         if (f.size() > 2 && f[2] == "menu")
@@ -17132,6 +17132,16 @@ std::string fonts_dir();
             at += 1000;
             drag(at, 190, 200, line(190, 200, 70, 200, 4));
         } else if (how == "eq") {
+            if (state == "bt") {
+                Prefs pr = shot_prefs.get();
+                pr.usb_output = UsbOutput::Bluetooth;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+                acts.push_back({at - 500, [&app](int t) {
+                                    app.bt_model(shot_bt({"headphones"}, t), t);
+                                    app.set_bt_sending(true);
+                                }});
+            }
             acts.push_back({at, [&app](int t) { app.usb_dac_page().switch_pivot(UsbDacPage::Eq, t); }});
             at += 1000;
             if (state == "edit")
@@ -17154,6 +17164,13 @@ std::string fonts_dir();
                 key(at, Ev::KnobCw);
             if (state == "output")
                 acts.push_back({at, [&app](int) { app.usb_dac_page().focus_on(UsbDacPage::Act::Output); }});
+            if (out == "leave")
+                acts.push_back({at, [&app, &shot_prefs](int t) {
+                                    Prefs pr = shot_prefs.get();
+                                    pr.bt_radio = false;
+                                    shot_prefs.set(pr, t);
+                                    app.set_prefs(&shot_prefs);
+                                }});
             if (state == "gain" || state == "feedback" || out == "sheet" || out == "sheet2") {
                 key(at + 300, Ev::KnobSelect);
                 at += 300;
@@ -21581,6 +21598,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         link = std::make_unique<SysAdapter>(*sys);
         app.set_sys(link.get());
         sys->set_mtp_hook([&app] { return app.mtp_starting(); });
+        sys->set_audio_end([&uac] { uac.stop(); });
         app.set_charge(sys->charge_available());
         app.set_speed_ok(sys->speed_ok());
     }
@@ -23430,7 +23448,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             us.configured = sys->usb_configured();
             us.up = sys->usb_audio();
             us.failed = sys->usb_failed();
-            us.live = uac.live();
+            us.live = uac.live() && !uac.parked();
             us.feeding = uac.feeding();
             us.dop = uac.dop();
             us.rate = uac.rate();
@@ -23545,7 +23563,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                         mount_poll();
             }
         }
-        app.set_idle_hold(uac.live() || (sys && sys->external_power()));
+        app.set_idle_hold(uac.live() ||
+                          (sys && (sys->external_power() || (sys->usb_audio() && sys->usb_configured()))));
 #if FD_NET
         app.set_download_hold(svc && svc->download_hold(nms));
 #endif

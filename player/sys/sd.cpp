@@ -960,6 +960,11 @@ int RealOps::insmod(const std::string& path, const std::string& args)
     return e;
 }
 
+int RealOps::rmmod(const char* module)
+{
+    return syscall(SYS_delete_module, module, O_NONBLOCK) == 0 ? 0 : errno;
+}
+
 int RealOps::mkdir(const std::string& path) { return ::mkdir(path.c_str(), 0755) == 0 ? 0 : errno; }
 
 int RealOps::rmdir(const std::string& path) { return ::rmdir(path.c_str()) == 0 ? 0 : errno; }

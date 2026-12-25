@@ -3152,6 +3152,7 @@ gadget_mt() {
         [ $fn != mass_storage ] || adbd_mt $fn
         return 1
     fi
+    [ ! -d "$r/sys/module/funeos_uac" ] || "$r/sbin/rmmod" funeos_uac 2> /dev/null || say "usb audio guard not removed"
     echo 18d1 2> /dev/null > "$g/idVendor" || w="$w idVendor"
     echo d002 2> /dev/null > "$g/idProduct" || w="$w idProduct"
     [ -z "$bw" ] || echo $bw 2> /dev/null > "$g/bcdDevice" || w="$w bcdDevice"

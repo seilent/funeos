@@ -212,6 +212,7 @@ h1 v1,r1,a105 08-settings-wrap gswipe:{0+22}:settingswrap:accentoff
 h1 v1,r1,a105 08-settings-wrapback gswipe:{0+22}:settingswrapback:accentoff
 h1 v1,r1,a105 08-artist-wrap gswipe:{0+22}:artistwrap:accentoff
 h1 v1,r1 08-usbdac-wrap usbdac:{0+22}:wrap:accentoff
+h1 a30 08-usbdac-btoff usbdac:{0+22}:settings:output:leave:accentoff
 h1 a105 08-search-wrap gswipe:{0+22}:searchwrap:accentoff
 h1 v1,r1,a105 08-edge-turn gswipe:{0+22}:edgeturn:accentoff
 h2 v1,r1,a105,pb 08-hub-pivot t5:{0+22}:accentoff

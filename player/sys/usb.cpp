@@ -65,9 +65,12 @@ const std::vector<std::pair<const char*, const char*>> kBaseIds = {
     {"idVendor", "0x18d1"}, {"idProduct", "0xd002"}, {"bDeviceClass", "0"}, {"bDeviceSubClass", "0"},
     {"bDeviceProtocol", "0"}, {"strings/0x409/manufacturer", board::kUsbMaker},
     {"strings/0x409/product", board::kDeviceName}};
+constexpr bool kSonyUac = board::kUacKind == board::UacKind::Sony;
+constexpr const char* kGuard = "funeos_uac";
 const std::vector<std::pair<const char*, const char*>> kAudioIds = {
-    {"idVendor", "0x22e1"}, {"idProduct", "0xf008"}, {"bDeviceClass", "239"}, {"bDeviceSubClass", "2"},
-    {"bDeviceProtocol", "1"}, {"strings/0x409/manufacturer", board::kUsbMaker},
+    {"idVendor", kSonyUac ? "0x054c" : "0x22e1"}, {"idProduct", kSonyUac ? "0x0b8c" : "0xf008"},
+    {"bDeviceClass", "239"}, {"bDeviceSubClass", "2"}, {"bDeviceProtocol", "1"},
+    {"strings/0x409/manufacturer", board::kUsbMaker},
     {"strings/0x409/product", board::kDeviceName}};
 const std::vector<std::pair<const char*, const char*>> kMtpIds = {
     {"idVendor", "0x18d1"}, {"idProduct", "0x4ee2"}, {"bDeviceClass", "0"}, {"bDeviceSubClass", "0"},
@@ -169,6 +172,9 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.role = *board::kUsbRole ? root + board::kUsbRole : "";
     p.composite = *board::kUsbComposite ? root + board::kUsbComposite : "";
     p.ntb = root + "/sys/module/usb_f_ncm/parameters/ntb_bounds";
+    p.guard = root + "/lib/modules/funeos-uac.ko";
+    p.guard_up = root + "/sys/module/" + kGuard;
+    p.uac_card = root + "/proc/asound/UAC2Gadget";
     p.module = *board::kUsbWebModule ? root + board::kUsbWebModule : "";
     p.params = root + kUsbWebParams;
     return p;
@@ -309,6 +315,8 @@ void Usb::adb_spawn(const char* verb)
     adb_verb_ = verb;
     adb_killed_ = false;
     adb_at_ = ops_.now_ms();
+    if (kSonyUac && audio_end_ && current() == UsbMode::Audio)
+        audio_end_();
     adb_pid_ = p_.script.empty() ? -1 : ops_.spawn({p_.script, verb}, -1);
     if (adb_pid_ > 0) {
         log_event("funeos: usb adb %s started, pid %d\n", verb, (int)adb_pid_);
@@ -737,7 +745,7 @@ void Usb::mtp_poll()
 
 void Usb::mtp_step()
 {
-    if (!mtp_ || adb_off_running())
+    if (!mtp_ || adb_off_running() || script_holds())
         return;
     bool waited = mtp_wait_;
     mtp_wait_ = false;
@@ -1115,6 +1123,18 @@ bool Usb::names_done()
     return names_;
 }
 
+int Usb::guard(bool on)
+{
+    if (!kSonyUac || (!on && !exists(p_.guard_up)))
+        return 0;
+    int e = on ? ops_.insmod(p_.guard, "") : ops_.rmmod(kGuard);
+    if (on && e == EEXIST)
+        e = 0;
+    if (e)
+        fprintf(stderr, "funeos: usb audio guard not %s: %s\n", on ? "loaded" : "removed", strerror(e));
+    return e;
+}
+
 bool Usb::web_bound() const { return trim(read_small(p_.params + "/bound")) == "Y"; }
 
 int Usb::web_load()
@@ -1154,7 +1174,11 @@ int Usb::write_functions(UsbMode to, bool adb, bool cls)
     bool audio = to == UsbMode::Audio, misc = audio || to == UsbMode::Web;
     names_ = true;
     switch_at_ = ops_.now_ms();
+    if (kSonyUac && audio_end_ && current() == UsbMode::Audio)
+        audio_end_();
     int e = ops_.put(p_.gadget + "/enable", "0");
+    if (!e && audio)
+        e = guard(true);
     if (to == UsbMode::Web)
         e = e ? e : web_load();
     if (board::kMtp) {
@@ -1164,6 +1188,8 @@ int Usb::write_functions(UsbMode to, bool adb, bool cls)
         }
     }
     e = e ? e : ops_.put(p_.gadget + "/functions", functions);
+    if (!e && !audio)
+        guard(false);
     if (!e && cls) {
         e = ops_.put(p_.gadget + "/bDeviceClass", misc ? "239" : "0");
         e = e ? e : ops_.put(p_.gadget + "/bDeviceSubClass", misc ? "2" : "0");
@@ -1186,6 +1212,12 @@ int Usb::write_functions(UsbMode to, bool adb, bool cls)
         fprintf(stderr, "funeos: usb functions %s, write failed\n", functions);
     else
         log_event("funeos: usb functions %s\n", functions);
+    if (kSonyUac && audio && !e && !f &&
+        (trim(read_small(p_.guard_up + "/parameters/ready")) != "Y" || !exists(p_.uac_card))) {
+        fprintf(stderr, "funeos: usb audio did not start\n");
+        write_set(UsbMode::Charge, adb, true);
+        return ENODEV;
+    }
     return e ? e : f;
 }
 
@@ -1307,6 +1339,7 @@ void Usb::gadget(UsbMode to, bool cls)
         if (int e = write_set(to, !board::kAdbToggle || debug_, cls)) {
             fprintf(stderr, "funeos: usb switch to %s failed\n", functions_of(to, !board::kAdbToggle || debug_));
             failed_ = failed_ || to == UsbMode::Audio;
+            tries_ = kSonyUac && to == UsbMode::Audio ? 2 : tries_;
             storage_failed_ = storage_failed_ || to == UsbMode::Storage;
             if (to == UsbMode::Web) {
                 tries_ = 2;
@@ -1368,7 +1401,7 @@ void Usb::switch_state(UsbMode to, const std::string& why, bool watched)
 
 void Usb::apply()
 {
-    if (!board::kUsbCleared || adb_off_running() || !gadget_ready())
+    if (!board::kUsbCleared || adb_off_running() || script_holds() || !gadget_ready())
         return;
     if (off_owed_ && !debug_ && want_debug_ == debug_ && sd_.lun_empty()) {
         off_owed_ = false;

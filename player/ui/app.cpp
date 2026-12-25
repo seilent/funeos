@@ -35179,7 +35179,7 @@ bool App::exit_gated(PageId id) const
     case PageId::Bt:
         return !hybrid_on() && !style_on() && bt_.role == BtRole::Receiver && bt_audio_peer(bt_) != nullptr;
     case PageId::UsbDac:
-        return usb_dac_.configured;
+        return usb_dac_.configured && !usb_dac_.failed;
     default:
         return false;
     }
@@ -39215,6 +39215,8 @@ void App::tick_at(int64_t now, bool frame_only)
         first_rows(now);
     if (held(PageId::UsbDac)) {
         usb_dac_rows(now);
+        if (std::exchange(usb_dac_up_, usb_dac_.up) && !usb_dac_.up && !usb_dac_.failed && usb_dac_rise_ >= 0)
+            usb_dac_rise_ = now;
         usb_dac_page_.set_state(usb_dac_, usb_dac_rise_, now);
         if (over_ == Over::Sheet && sheet_.value)
             settings_.set_info(settings_info(), now);

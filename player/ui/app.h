@@ -8666,6 +8666,7 @@ private:
     bool usb_dac_sent_ = false, pending_usb_dac_ = false, usb_dac_leave_ = false, usb_dac_pick_ = false;
     UsbMode usb_dac_to_ = UsbMode::Charge;
     int64_t usb_dac_rise_ = -1;
+    bool usb_dac_up_ = false;
     int usb_dac_rows_key_ = -1;
     LedPage led_page_;
     uint64_t led_rows_key_ = ~0ull;

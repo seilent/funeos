@@ -45,7 +45,7 @@ enum class UsbLeave { Manual, Charge, PowerOff, Other, Audio, Mtp, Web };
 
 struct UsbPaths {
     std::string gadget, udc, session, charge, start_ok, start_ok_old, feedback, inquiry, ffs, proc, script,
-        fail, role, composite, ntb, module, params;
+        fail, role, composite, ntb, guard, guard_up, uac_card, module, params;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 
@@ -68,6 +68,7 @@ public:
     bool mtp_waiting() const { return mtp_wait_; }
     bool mtp_busy() const { return mtp_wait_ || (mtp_ && mtp_->running()) || mtp_up(); }
     void set_mtp_hook(std::function<bool()> f) { mtp_hook_ = std::move(f); }
+    void set_audio_end(std::function<void()> f) { audio_end_ = std::move(f); }
     bool web(bool from_dialog);
     bool web_up() const { return current_ == UsbMode::Web && plugged_; }
     bool web_failed() const { return plugged_ && switch_failed_ && tried_mode_ == UsbMode::Web; }
@@ -90,7 +91,7 @@ public:
     void set_hold(std::function<bool()> held) { hold_ = std::move(held); }
     bool leave(UsbLeave why);
     bool take(UsbEvent& e);
-    bool audio_up() const { return current_ == UsbMode::Audio; }
+    bool audio_up() const { return current_ == UsbMode::Audio && !script_holds(); }
     bool failed() const { return failed_; }
     bool switch_failed() const { return switch_failed_; }
     void set_feedback(bool on);
@@ -105,6 +106,7 @@ public:
 
 private:
     std::function<bool()> mtp_hook_;
+    std::function<void()> audio_end_;
     bool mtp_wait_ = false;
     int64_t mtp_ask_at_ = 0;
     void apply();
@@ -116,6 +118,7 @@ private:
     UsbMode current() const;
     void gadget(UsbMode to, bool cls);
     int write_set(UsbMode to, bool adb, bool cls);
+    int guard(bool on);
     int write_functions(UsbMode to, bool adb, bool cls);
     int web_load();
     bool web_bound() const;
@@ -157,6 +160,7 @@ private:
     void end_once();
     pid_t running(const char* comm) const;
     bool adb_off_running() const { return off_pending_ || (adb_pid_ > 0 && adb_off_); }
+    bool script_holds() const { return board::kUacKind == board::UacKind::Sony && adb_pid_ > 0; }
 
     UsbPaths p_;
     SdMachine& sd_;

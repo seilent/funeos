@@ -162,6 +162,7 @@ public:
     bool mtp_quiet() const { return mtp_.quiet(ops_.now_ms()); }
     void mtp_list_written(const std::string& path) { mtp_.list_written(path); }
     void set_mtp_hook(std::function<bool()> f) { usb_.set_mtp_hook(std::move(f)); }
+    void set_audio_end(std::function<void()> f) { usb_.set_audio_end(std::move(f)); }
     CardGate& mtp_gate() { return mtp_.gate(); }
     void mtp_off(int64_t bound_ms) { mtp_.off(bound_ms); }
     void mtp_quit(int64_t bound_ms) { usb_.mtp_quit(bound_ms); }

@@ -524,7 +524,6 @@ bool EqPane::resize(bool add, int64_t now)
     build(now, row_key(to));
     if (add)
         list_.ensure_visible(now);
-    list_.scroll().land();
     if (enter_new(was, now) && add) {
         enter_held_ = true;
         enter_ready_ = false;
@@ -567,7 +566,21 @@ EqPane::Was EqPane::was_rows(int64_t now) const
     return w;
 }
 
-bool EqPane::enter_new(const Was& was, int64_t now)
+void EqPane::take_scroll(Was& was)
+{
+    Scroll& s = list_.scroll();
+    if (s.flinging())
+        s.freeze();
+    else if (!list_.dragging())
+        s.land();
+    int far = list_.view_px() - was.view, most = px(list_.bottom() - list_.top());
+    int cut = far - std::clamp(far, -most, most);
+    for (Drawn& d : was.rows)
+        d.top += cut;
+    was.view += cut;
+}
+
+bool EqPane::enter_new(Was& was, int64_t now)
 {
     int n = (int)rows_.v.size();
     bool same = (int)was.keys.size() == n, moves = false;
@@ -575,6 +588,8 @@ bool EqPane::enter_new(const Was& was, int64_t now)
         same = was.keys[(size_t)i] == row_key(rows_.v[(size_t)i]);
     if (same && enter_at_ >= 0)
         return false;
+    if (!same)
+        take_scroll(was);
     std::vector<Step> enter;
     std::vector<int> fresh, off((size_t)n, 0);
     std::vector<Old> old((size_t)n);
@@ -801,7 +816,8 @@ EqPane::RowShot::From EqPane::row_from(int i, Rect area, int64_t now, bool& brig
     int at = old_y(i) + start_view(), h = list_.row_px(i + 1) - list_.row_px(i);
     bool seen = o.had && at < area.y1 && at + h > area.y0;
     bool focus = i == list_.focus_row(), glows = !focus && (mix_of(i, now) > 0 || lit_.on(i, now));
-    if (seen && o.stamp == lift_stamp(i) && (!(focus || glows) || o.bright())) {
+    bool gone = list_.row_px(i + 1) <= area.y0 || list_.row_px(i) >= area.y1;
+    if (seen && (gone || (o.stamp == lift_stamp(i) && (!(focus || glows) || o.bright())))) {
         bright = o.bright();
         return RowShot::From::Old;
     }

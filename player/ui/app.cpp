@@ -58222,6 +58222,7 @@ void App::rows_start(EqPane& q, bool held, int64_t now)
     list_run_ = list_own_ = list_wait_ = list_look_due_ = list_look_owe_ = false;
     q.start_bright(row_rects_);
     if (fresh) {
+        pic_off();
         rows_new_list();
     } else if (!row_rects_.empty()) {
         Rect at[DamageLog::kParts];
@@ -58380,7 +58381,7 @@ void App::rows_tick(int64_t now)
         return;
     ListGeom g;
     bool held = q->rows_held(), gate = page_gate();
-    if ((!held && !gate) || (!rows_run() && q->list().moving())) {
+    if (!held && !gate) {
         r.q = q;
         rows_stop(true);
         return;

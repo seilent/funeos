@@ -248,7 +248,8 @@ private:
     Act activate(int64_t now);
     bool resize(bool add, int64_t now);
     Was was_rows(int64_t now) const;
-    bool enter_new(const Was& was, int64_t now);
+    void take_scroll(Was& was);
+    bool enter_new(Was& was, int64_t now);
     int change_ms(int64_t now) const;
     const Step* step_of(int row) const;
     Look look_of(int row, int64_t now) const;

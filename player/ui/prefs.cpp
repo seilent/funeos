@@ -7,11 +7,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #include "../board/board.h"
 #include "../core/logevent.h"
 #include "../lib/chglog.h"
+#include "../lib/ident.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "../link/proto.h"
@@ -559,6 +561,7 @@ std::string prefs_text(const Prefs& p)
         kv("minorUpdates", p.minor_updates ? "on" : "off");
     if (board::kPlayerPkg && p.auto_notice)
         kv("autoUpdateNotice", "on");
+    kv("setupDone", p.setup_done ? "on" : "off");
     if (!p.bt_last_phone.empty())
         kv("btLastPhone", p.bt_last_phone);
     if (!p.bt_last_phone_name.empty())
@@ -810,6 +813,11 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "autoUpdateNotice") {
             if (board::kPlayerPkg && (v == "on" || v == "off"))
                 p.auto_notice = v == "on";
+        } else if (k == "setupDone") {
+            if (v == "on" || v == "off") {
+                p.setup_done = v == "on";
+                r.setup = true;
+            }
         } else if (k == "scrobble") {
             p.scrobble = v == scrobble_word(Scrobble::Off) ? Scrobble::Off : Scrobble::On;
         } else if (k == "lockKnob" || k == "inlineRemote") {
@@ -1078,6 +1086,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     }
     if (!has_minor)
         p.auto_notice = false;
+    if (!r.setup)
+        p.setup_done = false;
     if (read)
         *read = r;
     return p;
@@ -1350,10 +1360,49 @@ uint64_t PrefStore::flush()
         return 0;
     std::string s;
     if (disk_ == Disk::Ours)
-        s = prefs_text(p_);
+        s = text_ = prefs_text(p_);
     else if (!under_text(s))
         return 0;
     return persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()), "", board::kDataMode);
+}
+
+bool PrefStore::first_start()
+{
+    if (disk_ != Disk::Ours || !persist_)
+        return false;
+    struct statvfs v;
+    if (statvfs(dir_.c_str(), &v) != 0 || (v.f_flag & ST_RDONLY)) {
+        log_event("funeos: setup not asked, the data dir is not there or read only\n");
+        return false;
+    }
+    std::string mark = dir_ + "/" + kIdentDir + "/setup";
+    Prefs p = p_;
+    bool done = false;
+    if (text_.empty()) {
+        p.setup_done = false;
+        set(p, 0);
+        dirty_ = true;
+        flush();
+    } else if (!read_.setup) {
+        done = p.setup_done = true;
+        persist_->write(mark, {}, "", 0600);
+        fit(p);
+    } else {
+        done = p.setup_done = p_.setup_done && ::access(mark.c_str(), F_OK) == 0;
+        fit(p);
+    }
+    log_event("funeos: setup %s\n", done ? "done" : "open");
+    return !done;
+}
+
+void PrefStore::end_setup(int64_t now)
+{
+    if (persist_)
+        persist_->write(dir_ + "/" + kIdentDir + "/setup", {}, "", 0600);
+    Prefs p = p_;
+    p.setup_done = true;
+    set(p, now);
+    flush();
 }
 
 }

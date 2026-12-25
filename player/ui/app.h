@@ -130,6 +130,8 @@ enum class ListEdit : uint8_t {
     End
 };
 
+enum class FirstStep : uint8_t { Welcome, Done };
+
 struct StackEntry {
     PageId id = PageId::Hub;
     bool from = false;
@@ -1375,6 +1377,8 @@ public:
     void shot_sprites(int64_t now) { ensure_sprites(now); }
     void shot_phone_active(bool on) { phone_.active = on; }
     void shot_play_tile(int64_t now) { play_tile(now, false); }
+    void shot_first_next(int64_t now) { first_next(now); }
+    void shot_first_end(int64_t now) { first_end(now); }
     void shot_open_page(PageId id, int64_t now)
     {
         if (id == PageId::Settings)
@@ -1792,6 +1796,7 @@ public:
     void set_wifi_radio(bool on, int64_t now);
     void set_powered(bool p) { host_powered_ = p; }
     void set_prefs(PrefStore* p);
+    void set_first_start(bool on) { first_due_ = on; }
     static Scheme pref_scheme(const Prefs& p);
     const Prefs& base_prefs() const { return prefs_ ? prefs_->get() : local_prefs_; }
     const Prefs& prefs() const { return ov_.any() ? effective() : base_prefs(); }
@@ -2960,6 +2965,13 @@ private:
     void pl_toast(const std::string& title, const std::string& sub, int64_t now);
     void pl_note(bool held, const std::string& title, const std::string& sub, int64_t now);
     void auto_notice(int64_t now);
+    bool first_waits() const;
+    void first_take(int64_t now);
+    std::vector<FirstStep> first_steps() const;
+    void first_show(int64_t now);
+    void first_next(int64_t now);
+    void first_act(LedPage::Act a, int64_t now);
+    void first_end(int64_t now);
     bool quiet_idle(int64_t now) const;
     struct PlArm;
     bool quiet_waits(const PlArm& a) const;
@@ -3926,6 +3938,9 @@ private:
             return true;
         case PageId::Web:
             f(web_page_);
+            return true;
+        case PageId::FirstStart:
+            f(first_page_);
             return true;
         case PageId::UsbDac:
             if (usb_dac_page_.pivot() == UsbDacPage::Eq)
@@ -6774,6 +6789,8 @@ private:
             return go(led_page_);
         case PageId::Web:
             return go(web_page_);
+        case PageId::FirstStart:
+            return go(first_page_);
         case PageId::Wifi:
             return go(wifi_page_);
         case PageId::CompanionPair:
@@ -7470,6 +7487,9 @@ private:
     LedPage led_page_;
     uint64_t led_rows_key_ = ~0ull;
     LedPage web_page_;
+    LedPage first_page_;
+    std::vector<FirstStep> first_path_;
+    bool first_due_ = false, first_open_ = false;
     WebSend* web_send_ = nullptr;
     WebModel web_m_;
     WebNow web_now_, web_np_;

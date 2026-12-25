@@ -9,6 +9,12 @@
 
 namespace fd {
 
+namespace {
+
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
+
+}
+
 bool LedPage::Rows::find(uint64_t k, int& row, int& col) const
 {
     for (int r = 0; r < count(); r++)
@@ -30,15 +36,46 @@ void LedPage::start()
         heights_[(size_t)row] = h;
         l.add[0] = (int16_t)(h - px(sz().settingsPitch));
     });
-    list_.attach(&rows_, sz().settingsPitch, tok::page_contentTop, content_bottom());
+    list_.attach(&rows_, sz().settingsPitch, rows_top(), content_bottom());
 }
 
-Rect LedPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
+Rect LedPage::content_rect() const { return {0, px(rows_top()), kPortraitW, px(content_bottom())}; }
+
+void LedPage::set_lead(const std::string& lead)
+{
+    if (lead == lead_)
+        return;
+    lead_ = lead;
+    text_rev_++;
+    TextStyle ts = role::listCount.style();
+    int box = fonts_.ascent(ts.px) + fonts_.descent(ts.px);
+    lead_b_ = TextBlock{};
+    if (!lead_.empty())
+        wrap_block(fonts_, ts, lead_, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge),
+                   {1, (size_t)(tok::textLines >> kFxBits)}, lead_b_);
+    int n = (int)lead_b_.lines.size();
+    lead_extra_ = n > 2 ? fx_div(fx_int((n - 2) * box), ppu()) : 0;
+    list_.set_top(rows_top());
+    dirty_ = true;
+}
+
+bool LedPage::draw_lead(Canvas& c)
+{
+    if (lead_.empty())
+        return true;
+    TextStyle ts = role::listCount.style();
+    Rect clip{0, px(tok::pivotTop), px(canvas_w() - tok::hubEdge), px(rows_top())};
+    c.set_clip(clip);
+    return draw_block(c, fonts_, ts, lead_, lead_b_, to64(tok::hubEdge), px(tok::page_countBaseline),
+                      fonts_.ascent(ts.px) + fonts_.descent(ts.px), clip, false, kWhite,
+                      alpha256(role::listCount.alpha));
+}
 
 void LedPage::open(int64_t now)
 {
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
+    list_.set_bottom(content_bottom());
     cancel_touch();
     dirty_ = true;
 }
@@ -50,6 +87,7 @@ void LedPage::set_rows(const std::vector<LRow>& rows, int64_t now)
     uint64_t key = list_.focus_key();
     int was = rows_.count();
     rows_.v = rows;
+    text_rev_++;
     heights_.assign(rows_.v.size(), -1);
     shape_ = rows_.v.size();
     for (const LRow& r : rows_.v)
@@ -149,6 +187,8 @@ void LedPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     c.set_clip(kScreen);
     page_ground(c, kScreen, ui_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
+        retry_ = true;
+    if (!draw_lead(c))
         retry_ = true;
     c.set_clip(content_rect());
     if (!draw_content(c, now))
@@ -346,7 +386,7 @@ LedPage::Act LedPage::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        touch_list_ = e.y >= tok::page_contentTop;
+        touch_list_ = e.y >= rows_top();
         lit_.up();
         press_dirty_ = glow_.off() || press_dirty_;
         if (touch_list_) {

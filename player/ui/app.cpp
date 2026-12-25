@@ -495,7 +495,8 @@ App::App(Fonts& fonts, TileCache& tiles)
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
       saver_(fonts), lock_(fonts, tiles, glyphs_), qp_(fonts, tiles), style_(fonts, tiles), bt_page_(fonts, glyphs_),
       usb_dac_page_(fonts),
-      led_page_(fonts), web_page_(fonts, "web ui"), pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_),
+      led_page_(fonts), web_page_(fonts, "web ui"), first_page_(fonts, "setup"), pair_page_(fonts, glyphs_),
+      wifi_page_(fonts, glyphs_),
       stream_page_(fonts, tiles, glyphs_), apps_page_(fonts, tiles, glyphs_),
       svc_page_(fonts, tiles, glyphs_, SvcPage::Mode::Hub), svc_artist_(fonts, tiles, glyphs_, SvcPage::Mode::Artist),
       svc_album_(fonts, tiles, glyphs_, SvcPage::Mode::Album), svc_login_(fonts, tiles, glyphs_), read_(fonts)
@@ -658,6 +659,7 @@ void App::start(int64_t now)
     usb_dac_page_.start();
     led_page_.start();
     web_page_.start();
+    first_page_.start();
     pair_page_.start();
     rescan_chrome_.measure(fonts_, "library", {});
     rescan_chrome_.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
@@ -7700,6 +7702,8 @@ const char* App::page_name() const
         return "led";
     case PageId::Web:
         return "webui";
+    case PageId::FirstStart:
+        return "firststart";
     case PageId::Stream:
         return "stream";
     case PageId::Apps:
@@ -7777,6 +7781,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_fo
         break;
     case PageId::Web:
         web_page_.render(c, now, bare, hide_focus);
+        break;
+    case PageId::FirstStart:
+        first_page_.render(c, now, bare, hide_focus);
         break;
     case PageId::List:
         list_page_.render(c, now, bare, hide_focus, covered);
@@ -7884,6 +7891,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::Web:
         web_page_.step(now);
         return web_page_.update(c, now);
+    case PageId::FirstStart:
+        first_page_.step(now);
+        return first_page_.update(c, now);
     case PageId::List:
         list_page_.step(now);
         return list_page_.update(c, now);
@@ -7970,6 +7980,8 @@ const ThumbFade* App::page_fade(PageId id) const
         return &led_page_.thumb_fade();
     case PageId::Web:
         return &web_page_.thumb_fade();
+    case PageId::FirstStart:
+        return &first_page_.thumb_fade();
     case PageId::List:
         return &list_page_.thumb_fade();
     case PageId::Wifi:
@@ -8031,6 +8043,8 @@ bool App::page_animating(PageId id, int64_t now, bool pan) const
         return led_page_.animating(now);
     case PageId::Web:
         return web_page_.animating(now);
+    case PageId::FirstStart:
+        return first_page_.animating(now);
     case PageId::List:
         return list_page_.animating(now);
     case PageId::CompanionPair:
@@ -8098,6 +8112,8 @@ bool App::page_in_motion(PageId id, int64_t now) const
         return led_page_.in_motion(now);
     case PageId::Web:
         return web_page_.in_motion(now);
+    case PageId::FirstStart:
+        return first_page_.in_motion(now);
     case PageId::List:
         return list_page_.in_motion(now);
     case PageId::CompanionPair:
@@ -8165,6 +8181,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return led_page_.idle(now);
     case PageId::Web:
         return web_page_.idle(now);
+    case PageId::FirstStart:
+        return first_page_.idle(now);
     case PageId::List:
         return list_page_.idle(now);
     case PageId::CompanionPair:
@@ -8233,6 +8251,8 @@ bool App::page_held(PageId id, int64_t now, HeldRows* out) const
             return led_page_.held(now, out);
         case PageId::Web:
             return web_page_.held(now, out);
+        case PageId::FirstStart:
+            return first_page_.held(now, out);
         case PageId::List:
             return list_page_.held(now, out);
         case PageId::Wifi:
@@ -8331,6 +8351,8 @@ void App::pop_page(int64_t now)
     prof::Scope pp(prof::PopPage);
     if (stack_.empty())
         return;
+    if (first_open_ && top() == PageId::FirstStart && first_path_.size() < 2)
+        return;
     if (top() == PageId::SearchHits && stack_.size() > 1 && stack_[stack_.size() - 2].id == PageId::Search)
         search_arm_clear();
     if (top() == PageId::Search)
@@ -8379,9 +8401,14 @@ void App::pop_page(int64_t now)
     } else {
         PageId under = stack_[stack_.size() - 2].id;
         mv_.to = under;
-        if (under == top() && at != kNone && !retargeting_) {
+        bool step = under == top() && under == PageId::FirstStart;
+        if (under == top() && (at != kNone || step) && !retargeting_) {
             hold_leave(false);
             mv_.leave_held = true;
+        }
+        if (step) {
+            first_path_.pop_back();
+            first_show(now);
         }
         reopen_entry(stack_[stack_.size() - 2], at, now);
         k = pop_kind(top(), under, stack_.back());
@@ -10501,8 +10528,9 @@ void App::auto_notice(int64_t now)
         return;
     if (!sys_ || prefs().auto_notice)
         return;
-    if (!prefs().minor_updates && (pl_prompt_due_ || fw_pending_ || fw_asking_ || !pl_toasts_.empty() || off_ ||
-                                   over_ != Over::None || !page_settled() || kbd_.active() || rescue_))
+    if (!prefs().minor_updates &&
+        (first_waits() || pl_prompt_due_ || fw_pending_ || fw_asking_ || !pl_toasts_.empty() || off_ ||
+         over_ != Over::None || !page_settled() || kbd_.active() || rescue_))
         return;
     Prefs p = prefs();
     p.auto_notice = true;
@@ -13639,7 +13667,8 @@ bool App::np_open_armed() const
             home = style_.page() == style::Screen::Home && style_.top_rest();
             page = style_.list() && style_.top_rest();
         }
-    return (home || page) && np_target() && !in_stack(PageId::UsbDac) && !off_ && !po_ && over_ == Over::None &&
+    return (home || page) && np_target() && !in_stack(PageId::UsbDac) && !first_waits() && !off_ && !po_ &&
+           over_ == Over::None &&
            !over_moving_ && !storage_ && !lock_shown_ && !kbd_.active() && !boot_logo_shown() &&
            !saver_.visible(now_) && !screen_hold(now_) && !usb_pending_ && !update_pending_ &&
            bt_.window == BtWindow::None && holds_ == 0 && !ramp_.on() && !finger_;
@@ -17178,6 +17207,7 @@ void App::apply_prefs(const Prefs& in, int64_t now, LogBy by)
         p.usb_mode = old.usb_mode;
     p.bt_pick = old.bt_pick;
     p.auto_notice = old.auto_notice;
+    p.setup_done = old.setup_done;
     if (!jack_detect_ && p.output_priority == OutputPriority::Newest)
         p.output_priority = old.output_priority;
     if (p.output_priority == OutputPriority::Newest && old.output_priority != OutputPriority::Newest)
@@ -17750,6 +17780,83 @@ void App::usb_dac_take(int64_t now)
         push_page(PageId::UsbDac, now);
     if (bt)
         leave_mode_page(PageId::Bt);
+}
+
+bool App::first_waits() const { return first_open_ || (first_due_ && !style_on()); }
+
+void App::first_take(int64_t now)
+{
+    if ((!first_due_ && !(first_open_ && !in_stack(PageId::FirstStart))) || style_on() || storage_ || off_ ||
+        lock_shown_ || boot_logo_shown() || over_ != Over::None || phase_ != Phase::Home || !page_settled())
+        return;
+    first_due_ = false;
+    first_open_ = true;
+    first_path_ = {FirstStep::Welcome};
+    first_show(now);
+    leave_home(PageId::FirstStart, now);
+}
+
+std::vector<FirstStep> App::first_steps() const { return {FirstStep::Welcome, FirstStep::Done}; }
+
+void App::first_show(int64_t now)
+{
+    using K = SettingsPage::Key;
+    std::vector<LedPage::LRow> r;
+    const char* lead = "";
+    auto row = [&](K k, const char* title) { r.push_back({k, title, "", {}, false}); };
+    switch (first_path_.back()) {
+    case FirstStep::Welcome:
+        lead = "let's set up your player";
+        row(K::SetupStart, "start");
+        row(K::SetupSkip, "skip setup");
+        break;
+    case FirstStep::Done:
+        lead = "all set";
+        row(K::SetupDone, "done");
+        break;
+    }
+    first_page_.set_lead(lead);
+    first_page_.set_rows(r, now);
+    first_page_.open(now);
+}
+
+void App::first_next(int64_t now)
+{
+    std::vector<FirstStep> all = first_steps();
+    auto at = std::find(all.begin(), all.end(), first_path_.back());
+    if (at == all.end() || ++at == all.end() || !shown(PageId::FirstStart) || over_ != Over::None)
+        return;
+    hold_leave(true);
+    hold_next_ = true;
+    first_path_.push_back(*at);
+    first_show(now);
+    push_page(PageId::FirstStart, now);
+}
+
+void App::first_act(LedPage::Act a, int64_t now)
+{
+    using K = SettingsPage::Key;
+    if (a == LedPage::Act::Back)
+        pop_page(now);
+    if (a != LedPage::Act::Pick)
+        return;
+    K k = first_page_.focus_key();
+    if (k == K::SetupStart || k == K::SetupNext)
+        first_next(now);
+    else if (k == K::SetupSkip || k == K::SetupDone)
+        first_end(now);
+}
+
+void App::first_end(int64_t now)
+{
+    if (!first_open_ || !shown(PageId::FirstStart) || over_ != Over::None)
+        return;
+    log_event("funeos: setup %s\n", first_path_.back() == FirstStep::Done ? "done" : "skipped");
+    first_open_ = false;
+    if (prefs_)
+        prefs_->end_setup(now);
+    stack_root(top());
+    pop_page(now);
 }
 
 void App::refuse_usb_dac(int64_t now) { guard_leave(PageId::Bt, GuardGo::UsbDac, now); }
@@ -22093,6 +22200,10 @@ bool App::shared_event(PageId id, const Event& e, int64_t now, bool by_key, bool
         web_act(web_page_.event(e, now), now);
         return true;
     }
+    if (id == PageId::FirstStart) {
+        first_act(first_page_.event(e, now), now);
+        return true;
+    }
     if (id == PageId::Rescan) {
         rescan_event(e, now);
         return true;
@@ -23941,6 +24052,8 @@ bool App::pressed_item() const
         return led_page_.pressed_item();
     case PageId::Web:
         return web_page_.pressed_item();
+    case PageId::FirstStart:
+        return first_page_.pressed_item();
     case PageId::List:
         return list_page_.pressed_item();
     case PageId::Wifi:
@@ -24031,6 +24144,7 @@ void App::take_touch(bool np)
     usb_dac_page_.cancel_touch();
     led_page_.cancel_touch();
     web_page_.cancel_touch();
+    first_page_.cancel_touch();
     pair_page_.cancel_touch();
     wifi_page_.cancel_touch();
     stream_page_.cancel_touch();
@@ -24287,6 +24401,7 @@ void App::select_edge(bool down, int64_t now)
         usb_dac_page_.key_up();
         led_page_.key_up();
         web_page_.key_up();
+        first_page_.key_up();
         return;
     }
     if (off_ || storage_ || saver_.shown() || lock_shown_ || kbd_.active())
@@ -24386,6 +24501,9 @@ void App::select_edge(bool down, int64_t now)
         break;
     case PageId::Web:
         web_page_.key_down(now);
+        break;
+    case PageId::FirstStart:
+        first_page_.key_down(now);
         break;
     default:
         break;
@@ -32402,6 +32520,7 @@ int64_t App::wake_step() const
         take(usb_dac_page_.press_due(now_));
         take(led_page_.press_due(now_));
         take(web_page_.press_due(now_));
+        take(first_page_.press_due(now_));
         take(pair_page_.press_due(now_));
         take(wifi_page_.press_due(now_));
         take(svc_page_.press_due(now_));
@@ -33833,6 +33952,9 @@ void App::page_mark(PageId id, DrawMark& m, bool set)
         break;
     case PageId::Web:
         pick(web_page_);
+        break;
+    case PageId::FirstStart:
+        pick(first_page_);
         break;
     case PageId::Wifi:
         pick(wifi_page_);
@@ -40476,6 +40598,7 @@ bool App::rows_in_clip(PageId id)
     case PageId::Eq:
     case PageId::Led:
     case PageId::Web:
+    case PageId::FirstStart:
     case PageId::Settings:
     case PageId::UsbDac:
     case PageId::Wifi:
@@ -41723,6 +41846,8 @@ Chrome* App::chrome_of(PageId id)
         return const_cast<Chrome*>(&led_page_.chrome());
     case PageId::Web:
         return const_cast<Chrome*>(&web_page_.chrome());
+    case PageId::FirstStart:
+        return const_cast<Chrome*>(&first_page_.chrome());
     case PageId::SvcLogin:
         return const_cast<Chrome*>(&svc_login_.chrome());
     case PageId::Rescan:
@@ -43335,6 +43460,8 @@ App::PrepStamp App::prep_stamp(PageId id)
         s.rev += hub_at(id).text_rev();
     else if (id == PageId::CompanionPair)
         s.rev += pair_page_.text_rev();
+    else if (id == PageId::FirstStart)
+        s.rev += first_page_.text_rev();
     else if (id == PageId::SvcLogin)
         s.rev += svc_login_.text_rev();
     else if (DetailPage* d = rest_detail(id))
@@ -44670,6 +44797,8 @@ ListView* App::list_view(PageId id)
         return &led_page_.list();
     case PageId::Web:
         return &web_page_.list();
+    case PageId::FirstStart:
+        return &first_page_.list();
     case PageId::Service:
         return &svc_page_.pane();
     case PageId::SvcArtist:
@@ -44716,7 +44845,8 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     const Chrome* pch = page_chrome(page);
     e.pivots = pch && pch->pivots() > 0;
     const char* hw = to_home ? nullptr : header_word(to);
-    e.zoom = hw && *hw;
+    e.keep_head = !m.from_home && !to_home && from == to && to == PageId::FirstStart;
+    e.zoom = hw && *hw && !e.keep_head;
     if (e.zoom) {
         m.zoom = hw;
         m.zoom_st = header_style(to);
@@ -46501,7 +46631,7 @@ bool App::move_retargetable() const
         over_ != Over::None)
         return false;
     PageId id = top();
-    if (id == PageId::Np || id == PageId::UsbDac || (guarded(id) && exit_gated(id)))
+    if (id == PageId::Np || id == PageId::UsbDac || id == PageId::FirstStart || (guarded(id) && exit_gated(id)))
         return false;
     if ((id == PageId::Bt && bt_page_.header_closes()) || (id == PageId::CompanionPair && pair_page_.window_open()))
         return false;
@@ -54139,6 +54269,7 @@ void App::frame_services(int64_t now)
         usb_dac_leave_ = false;
         mode_leave(now);
     }
+    first_take(now);
     usb_dac_take(now);
     svc_phone_take(now);
     rx_ask_take(now);
@@ -63877,6 +64008,10 @@ void App::go_home(int64_t now)
     }
     if (go_home_guard(now))
         return;
+    if (first_open_ && in_stack(PageId::FirstStart)) {
+        pd_page(PageId::FirstStart, now);
+        return;
+    }
     leave_pages(0, stack_.size() - 1, now);
     eq_.confirm();
     bt_page_.eq_pane().confirm();
@@ -63925,6 +64060,8 @@ unsigned App::nav_set_of(bool home, PageId id) const
 {
     if (home)
         return 0;
+    if (id == PageId::FirstStart)
+        return first_open_ && first_path_.size() > 1 ? 1u << NavBar::Back : 0;
     unsigned s = 1u << NavBar::Back | 1u << NavBar::Home;
     bool live = true;
     switch (prefs().nav_button) {

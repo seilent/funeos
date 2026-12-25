@@ -144,6 +144,8 @@ uint16_t DevTree::cls_setting(int key)
     case K::Folder:
     case K::Rescan:
     case K::WebTrash:
+    case K::SetupSkip:
+    case K::SetupDone:
         return kClsData;
     case K::Wifi:
     case K::Streaming:
@@ -268,6 +270,8 @@ uint16_t DevTree::cls_setting(int key)
     case K::LedChargingLevel:
     case K::WebAddress:
     case K::WebConnected:
+    case K::SetupStart:
+    case K::SetupNext:
     case K::WebChanges:
     case K::CardSpace:
     case K::Artists:
@@ -548,6 +552,15 @@ uint16_t DevTree::cls_page(int page, int act)
             return 0;
         case L::Pick:
             return kClsNet;
+        }
+        return kClsUnclassed;
+    case PageId::FirstStart:
+        switch ((L)act) {
+        case L::None:
+        case L::Back:
+            return 0;
+        case L::Pick:
+            return kClsData;
         }
         return kClsUnclassed;
     case PageId::CompanionPair:

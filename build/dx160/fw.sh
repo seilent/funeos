@@ -63,7 +63,7 @@ needs it, or \$FUNEOS_DX160_FIRST set to its version for the first release; buil
 one a release needs from the signing ledger and the kept set (the recipe's prev line) and refuses either from its
 environment. data
 DIR writes DIR/data.img, the /data install state for the userdata partition: .funeos-data and funeos/settings.ini
-with usbDebug=on. rows FW BOOT prints the kernel.txt rows
+with usbDebug=on and setupDone=off. rows FW BOOT prints the kernel.txt rows
 and the installer.txt ibasso row of a stock boot image of firmware FW. seq FILE prints the seq a dx160.upt carries, 0
 included, which build/sign/fw-sign.sh holds to the tag's.
 imglist prints the path of each file an image compare reads, relative to \$FUNEOS_WORK.

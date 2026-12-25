@@ -180,6 +180,7 @@ struct Prefs {
     bool lyrics_mode = false;
     bool minor_updates = false;
     bool auto_notice = false;
+    bool setup_done = true;
 
     bool services_on() const { return apps && streaming; }
     bool operator==(const Prefs& o) const
@@ -206,7 +207,7 @@ struct Prefs {
                streaming == o.streaming && books == o.books && playlists == o.playlists && history == o.history &&
                apps == o.apps && fetch_lyrics == o.fetch_lyrics && fetch_art == o.fetch_art &&
                lyrics_mode == o.lyrics_mode && minor_updates == o.minor_updates &&
-               auto_notice == o.auto_notice;
+               auto_notice == o.auto_notice && setup_done == o.setup_done;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };
@@ -290,6 +291,7 @@ struct PrefsRead {
     bool saver_mode = false;
     bool lyrics_form = false;
     bool background_default = false;
+    bool setup = false;
 };
 
 Prefs parse_prefs(const std::string& text, PrefsRead* read = nullptr);
@@ -309,6 +311,8 @@ public:
     void fit(const Prefs& p);
     bool tick(int64_t now);
     uint64_t flush();
+    bool first_start();
+    void end_setup(int64_t now);
     bool unread() const { return disk_ == Disk::Unread; }
     int64_t due() const { return dirty_ ? changed_ + delay() : -1; }
     std::string path() const { return dir_ + "/settings.ini"; }

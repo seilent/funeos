@@ -166,6 +166,7 @@ struct MoveEnds {
     fx zoom_x = 0, zoom_y = 0, zoom_base = 0, lhead_base = 0, tap_x = 0, tap_y = 0;
     fx leave_px = 0, leave_py = 0;
     bool lhead = false;
+    bool keep_head = false;
 };
 
 class PageMove {

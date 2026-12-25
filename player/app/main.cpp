@@ -14153,6 +14153,21 @@ std::string fonts_dir();
             at += 1200;
         }
         end = at + num(1, 0);
+    } else if (kind == "firststart") {
+        std::string how = f.size() > 3 ? f[3] : "";
+        int at = 400;
+        acts.push_back({at, [&app](int) { app.set_first_start(true); }});
+        for (int i = num(2, 0); i > 0; i--) {
+            at += 1000;
+            acts.push_back({at, [&app](int t) { app.shot_first_next(t); }});
+        }
+        if (how == "back" || how == "end") {
+            at += 1000;
+            acts.push_back({at, [&app, how](int t) { how == "back" ? app.back(t) : app.shot_first_end(t); }});
+        } else if (!how.empty()) {
+            broken = true;
+        }
+        end = at + num(1, 0);
     } else if (kind == "webui") {
         std::string how = f.size() > 2 ? f[2] : "erase";
         bool named = how != "rownolabel" && how != "erasenolabel" && how != "toastnolabel";
@@ -16860,6 +16875,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     PrefStore prefs;
     prefs.attach(&persist, dirs.data);
     prefs.load();
+    bool first_start = !safe && prefs.first_start();
     ScanOptions so{dirs.root, dirs.data, dirs.run, FD_DEV_ENV("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
     so.pkg = board::kPlayerPkg;
     so.books = prefs.get().books;
@@ -17517,6 +17533,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_artists_by([&library](bool on) { library.set_artists(on); });
     app.set_books_by([&library](bool on) { library.set_books(on); });
     app.set_prefs(&prefs);
+    app.set_first_start(first_start);
     app.set_switch(&swstore);
     if constexpr (board::kHasHold)
         app.switch_pos(sw_held, start_ms);

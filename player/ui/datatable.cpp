@@ -162,6 +162,7 @@ const std::vector<DataKey>& data_keys()
         {"usbDebug", K},
         {"devName", S},
         {"autoUpdateNotice", K},
+        {"setupDone", K},
     };
     return keys;
 }

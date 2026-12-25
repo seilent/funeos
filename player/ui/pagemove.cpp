@@ -1004,7 +1004,9 @@ void PageMove::np_legs(MoveKind k, const MoveEnds& e)
 void PageMove::page_in(const MoveEnds& e, const MoveForms& f)
 {
     int hd = ms(tok::motion_headerDelay), hl = ms(tok::motion_header);
-    if (!e.zoom) {
+    if (e.keep_head) {
+        set(Part::Header, Prop::A, kOne);
+    } else if (!e.zoom) {
         step(Part::Header, Prop::A, 0, kOne, hd);
     } else if (!f.header_zoom) {
         step(Part::Header, Prop::A, 0, kOne, hd + hl);
@@ -1528,7 +1530,7 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
         } else if (k == MoveKind::T4m && f.leave_fade) {
             t4m_leave(e);
         } else {
-            leave_page(leave, true);
+            leave_page(leave, !e.keep_head);
             if (f.leave_fade)
                 ramp(Part::LeavePivots, Prop::A, kOne, 0, 0, leave, Curve::Linear);
             else

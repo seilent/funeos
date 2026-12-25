@@ -925,7 +925,7 @@ if [ -e $f ]; then
     had=1
 fi
 if [ $had = 0 ]; then
-    echo usbDebug=on > $f.tmp && chmod 644 $f.tmp && sync && mv -f $f.tmp $f && sync
+    printf '%s\n' usbDebug=on setupDone=off > $f.tmp && chmod 644 $f.tmp && sync && mv -f $f.tmp $f && sync
 elif grep -q '^cmd_usbdebug()' /usr/libexec/funeos-datafw 2> /dev/null; then
     (umask 022 && /usr/libexec/funeos-datafw usbdebug on < /dev/null > /dev/null 2>&1)
 else

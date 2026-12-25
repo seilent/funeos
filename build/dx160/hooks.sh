@@ -628,7 +628,7 @@ cmd_data() {
     mkdir -m 700 "$s/funeos"
     echo dx160 > "$s/.funeos-data"
     chmod 644 "$s/.funeos-data"
-    echo usbDebug=on > "$s/funeos/settings.ini"
+    printf '%s\n' usbDebug=on setupDone=off > "$s/funeos/settings.ini"
     chmod 600 "$s/funeos/settings.ini"
     ext4_pack "$s" "$d/data.img" "$(conf data_size)" yes no
     rm -rf "$s"
@@ -641,10 +641,10 @@ cmd_data() {
         'drwx------ 0/0 ./lost+found' | LC_ALL=C sort) <(LC_ALL=C sort "$d/data.list") ||
         die "data.img entries differ from .funeos-data, funeos/, funeos/settings.ini and lost+found, all 0:0"
     [[ $("$e2h/debugfs" -R "cat /.funeos-data" "$d/data.img" 2> /dev/null) == dx160 &&
-        $("$e2h/debugfs" -R "cat /funeos/settings.ini" "$d/data.img" 2> /dev/null) == usbDebug=on ]] ||
-        die "data.img .funeos-data or funeos/settings.ini does not read dx160 and usbDebug=on"
+        $("$e2h/debugfs" -R "cat /funeos/settings.ini" "$d/data.img" 2> /dev/null) == $'usbDebug=on\nsetupDone=off' ]] ||
+        die "data.img .funeos-data or funeos/settings.ini does not read dx160, usbDebug=on and setupDone=off"
     rm -f "$d/data.list"
-    echo "fw-dx160: $d/data.img $(conf data_size) bytes with a journal, .funeos-data dx160, funeos/settings.ini usbDebug=on 600," \
+    echo "fw-dx160: $d/data.img $(conf data_size) bytes with a journal, .funeos-data dx160, funeos/settings.ini usbDebug=on setupDone=off 600," \
         "md5 $(md5sum < "$d/data.img" | cut -c1-32)"
 }
 

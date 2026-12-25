@@ -31,6 +31,9 @@ public:
     void start();
     void open(int64_t now);
     void set_rows(const std::vector<LRow>& rows, int64_t now);
+    void set_lead(const std::string& lead);
+    const std::string& lead() const { return lead_; }
+    uint32_t text_rev() const { return text_rev_; }
     Act event(const Event& e, int64_t now);
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
@@ -125,6 +128,8 @@ private:
     };
 
     bool draw_content(Canvas& c, int64_t now);
+    bool draw_lead(Canvas& c);
+    fx rows_top() const { return tok::page_contentTop + lead_extra_; }
     void touch_rows(HeldRows& out, int64_t now) const;
     Rect content_rect() const;
     Thumb thumb(int64_t now);
@@ -134,6 +139,10 @@ private:
     Chrome chrome_;
     Rows rows_;
     ListView list_;
+    std::string lead_;
+    TextBlock lead_b_;
+    fx lead_extra_ = 0;
+    uint32_t text_rev_ = 0;
     uint64_t shape_ = 0;
     std::vector<uint64_t> stamps_;
     std::vector<int> heights_;

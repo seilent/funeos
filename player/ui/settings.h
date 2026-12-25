@@ -245,6 +245,10 @@ public:
         WebConnected,
         WebChanges,
         WebTrash,
+        SetupStart,
+        SetupSkip,
+        SetupNext,
+        SetupDone,
         CardSpace,
         ClearHistory,
 #ifdef FD_BOARD_A105

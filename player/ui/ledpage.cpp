@@ -381,7 +381,6 @@ LedPage::Act LedPage::event(const Event& e, int64_t now)
             int row = -1, col = 0;
             if (!list_.release(e.x, e.y, e.ms, now, row, col) || row < 0)
                 return Act::None;
-            dirty_ = glow_.off() || dirty_;
             return Act::Pick;
         }
         return touch_tap(touch_x_, touch_y_, e.x, e.y) && chrome_.header_hit(touch_x_, touch_y_) ? Act::Back

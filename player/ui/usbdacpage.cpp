@@ -753,10 +753,7 @@ UsbDacPage::Act UsbDacPage::event(const Event& e, int64_t now)
         if (pv >= 0)
             return Act::None;
         int r = pivot_ == Settings ? row_hit(x, y) : -1;
-        Act a = r >= 0 ? rows_[(size_t)r].act : Act::None;
-        if (a != Act::None)
-            dirty_ = glow_.off() || dirty_;
-        return a;
+        return r >= 0 ? rows_[(size_t)r].act : Act::None;
     }
     default:
         return Act::None;

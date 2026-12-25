@@ -1609,10 +1609,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         } else if (pivot_ == Settings && settings_hit(x, y) >= 0) {
             move_setting(settings_hit(x, y), now);
             press_dirty_ = true;
-            Act a = settings_act(settings_focus_);
-            if (a != Act::None)
-                glow_.off();
-            return a;
+            return settings_act(settings_focus_);
         }
         return Act::None;
     }

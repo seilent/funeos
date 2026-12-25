@@ -29,21 +29,22 @@ constexpr uint32_t kDsdMix441 = dsd_mix_rate(352800), kDsdMix48 = dsd_mix_rate(3
 constexpr uint32_t kDsdMaxStep = 16;
 
 constexpr uint32_t kFirTaps = sizeof kDsd512Fir / sizeof kDsd512Fir[0];
-static_assert(kFirTaps % 32 == 0, "each half of the taps fills whole table pairs");
+constexpr uint32_t kFirHalfTaps = sizeof kDsd512FirHalf / sizeof kDsd512FirHalf[0];
+static_assert(kFirTaps % 32 == 0 && kFirHalfTaps % 32 == 0, "each half of the taps fills whole table pairs");
 
-constexpr bool fir512(uint32_t k, uint32_t d)
+constexpr const double* fir512(uint32_t k, uint32_t d)
 {
-    return d < 2 && k >= 8;
+    return k < 8 || d >= 4 ? nullptr : d >= 2 ? kDsd512FirHalf : kDsd512Fir;
 }
 
 constexpr uint32_t table_bytes(uint32_t k, uint32_t d)
 {
     if (fir512(k, d))
-        return kFirTaps / 8;
+        return (d >= 2 ? kFirHalfTaps : kFirTaps) / 8;
     if (d >= 4)
         return 56 * k;
     if (d >= 2)
-        return k >= 8 ? 160 : k >= 4 ? 80 : k >= 2 ? 40 : 24;
+        return k >= 4 ? 80 : k >= 2 ? 40 : 24;
     return k >= 4 ? 48 : k >= 2 ? 32 : 24;
 }
 

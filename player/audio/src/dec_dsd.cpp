@@ -39,9 +39,9 @@ std::vector<double> dsd_coefs(uint32_t rate, uint32_t k, uint32_t d)
     const uint32_t n = table_bytes(k, d) * 8;
     std::vector<double> h(n);
     double sum = 0;
-    if (fir512(k, d)) {
+    if (const double* fir = fir512(k, d)) {
         for (uint32_t t = 0; t < n; t++) {
-            h[t] = kDsd512Fir[t];
+            h[t] = fir[t];
             sum += h[t];
         }
     } else {

@@ -287,7 +287,7 @@ bool opaque_bytes(const LayerRef& r) { return opaque_fmt(r.fmt) || maskless_cove
 const void* layer_px(const LayerRef& r)
 {
     const MipView* v = mip_level(r);
-    return v ? (const void*)v->v : (const void*)r.s.px;
+    return !v ? (const void*)r.s.px : v->v ? (const void*)v->v : (const void*)v->m;
 }
 
 bool unbound(int key, const LayerRef& r) { return !gpu_key_def(key).layer && r.bind == LayerBind::None; }

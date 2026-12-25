@@ -717,7 +717,11 @@ public:
     void wrote(int key, Rect dirty, bool whole, int64_t bytes = 0, const Rect* paid = nullptr, int gx = 0,
                uint32_t gnd = 0, const Rect* owe = nullptr, const GpuRows& put = {});
     bool cells_open(uint16_t layer, const FrameSources& src);
-    bool cells_put(uint16_t layer, Rect r, const InkArt* arts, size_t n);
+    bool cells_put(uint16_t layer, Rect r, const InkArt* arts, size_t n, bool half);
+    static constexpr int64_t cells_most()
+    {
+        return std::min<int64_t>(5 * kGpuUpTick / 2, (int64_t)kPortraitW * kPortraitW * 9 / 4);
+    }
     uint32_t cells_done() const { return p_ ? p_->gpu_done_seq() : 0; }
     uint32_t cells_last(uint16_t layer) const;
     int ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed, uint32_t layer,

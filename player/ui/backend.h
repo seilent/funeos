@@ -148,7 +148,8 @@ public:
     int rows_owed(uint16_t, uint32_t) const { return 0; }
     static constexpr uint32_t layer_held(uint16_t) { return 0; }
     static constexpr bool cells_open(uint16_t, const FrameSources&) { return false; }
-    static constexpr bool cells_put(uint16_t, Rect, const InkArt*, size_t) { return false; }
+    static constexpr bool cells_put(uint16_t, Rect, const InkArt*, size_t, bool) { return false; }
+    static constexpr int64_t cells_most() { return 0; }
     static constexpr uint32_t cells_done() { return 0; }
     static constexpr uint32_t cells_last(uint16_t) { return 0; }
     static constexpr bool stand_stalled() { return false; }

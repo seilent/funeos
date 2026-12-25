@@ -7199,8 +7199,9 @@ private:
     RestRowsAt rest_rows_;
     struct ListPic {
         bool on = false, owed = false, lack = false, drawn = false, fading = false;
-        bool due = false, said = false;
-        int tries = 0;
+        bool due = false, said = false, art = false;
+        int tries = 0, stood = 0, step = 0;
+        uint64_t sum = 0;
         uint32_t landed = 0;
         uint32_t ver = 0, list = 0;
         int view = 0;

@@ -2260,6 +2260,23 @@ bool GlBackend::write(int key, uint32_t layer, uint32_t version, bool both, GpuW
     return true;
 }
 
+namespace {
+
+void halve(uint32_t* d, const uint32_t* a, const uint32_t* b, int w)
+{
+    auto mean = [](uint32_t p, uint32_t q, uint32_t r, uint32_t s) {
+        constexpr uint32_t m = 0xFF00FF, g = 0xFF00;
+        uint32_t rb = ((p & m) + (q & m) + (r & m) + (s & m) + 0x20002) >> 2 & m;
+        return 0xFF000000u | rb | (((p & g) + (q & g) + (r & g) + (s & g) + 0x200) >> 2 & g);
+    };
+    for (int j = 0; j < w / 2; j++)
+        d[j] = mean(a[2 * j], a[2 * j + 1], b[2 * j], b[2 * j + 1]);
+    if (w & 1)
+        d[w / 2] = mean(a[w - 1], a[w - 1], b[w - 1], b[w - 1]);
+}
+
+}
+
 bool GlBackend::cells_open(uint16_t layer, const FrameSources& src)
 {
     PaintedExt e;
@@ -2273,7 +2290,7 @@ bool GlBackend::cells_open(uint16_t layer, const FrameSources& src)
     return held(k, id, e.version) || (bind(k, 2, true) && table_.adopt(k, id, e.version, p_->gpu_done_seq()));
 }
 
-bool GlBackend::cells_put(uint16_t layer, Rect r, const InkArt* arts, size_t n)
+bool GlBackend::cells_put(uint16_t layer, Rect r, const InkArt* arts, size_t n, bool half)
 {
     static_assert(std::is_same_v<Pix, uint32_t>, "a cover's pixels go to the gpu as they are");
     int k = id_key(layer);
@@ -2292,12 +2309,15 @@ bool GlBackend::cells_put(uint16_t layer, Rect r, const InkArt* arts, size_t n)
         int x = 0;
         for (size_t i = 0; i < n; i++) {
             const Image& img = *static_cast<const Image*>(arts[i].img);
-            const Pix* from = img.mem.data() + (size_t)y * (size_t)img.w;
-            int x0 = arts[i].r.x0 - left;
+            int x0 = (arts[i].r.x0 - left) >> half, w = half ? (img.w + 1) / 2 : img.w;
+            const Pix* from = img.mem.data() + (size_t)(y << half) * (size_t)img.w;
             std::fill_n(d + x, std::max(0, x0 - x), 0u);
-            for (int j = 0; j < img.w; j++)
-                d[x0 + j] = 0xFF000000u | from[j];
-            x = x0 + img.w;
+            if (half)
+                halve(d + x0, from, 2 * y + 1 < img.h ? from + img.w : from, img.w);
+            else
+                for (int j = 0; j < w; j++)
+                    d[x0 + j] = 0xFF000000u | from[j];
+            x = x0 + w;
         }
         std::fill_n(d + x, std::max(0, wide - x), 0u);
     }

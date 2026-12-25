@@ -51,7 +51,13 @@ struct ArtPlace {
     uint64_t list = 0;
     int x0 = 0, x1 = 0, h = 0, part = 0, y = 0;
     uint32_t seq = 0;
-    bool drawn = false;
+    bool drawn = false, half = false;
+
+    int rows() const { return half ? (h + 1) / 2 : h; }
+    Rect at() const
+    {
+        return half ? Rect{0, y, (x1 - x0 + 1) / 2, y + rows()} : Rect{x0, y, x1, y + h};
+    }
 };
 
 class ArtPlaces {
@@ -71,10 +77,12 @@ public:
     bool have(const ArtStrip& s, bool old, ArtPlace& out)
     {
         ArtPlace* at = nullptr;
-        for (ArtPlace& p : v_)
-            if (old ? p.list == s.list && p.row == s.row && p.h == s.h && (!at || (int32_t)(p.seq - at->seq) > 0)
-                    : p.key == s.key)
+        for (ArtPlace& p : v_) {
+            int newer = !old || !at ? 0 : (int32_t)(p.seq - at->seq);
+            if ((old ? p.list == s.list && p.row == s.row && p.h == s.h : p.key == s.key) &&
+                (!at || newer > 0 || (newer == 0 && at->half)))
                 at = &p;
+        }
         if (!at)
             return false;
         at->drawn = true;
@@ -83,15 +91,16 @@ public:
         out = *at;
         return true;
     }
-    bool take(const ArtStrip& s, int parts, int tall, uint32_t done, ArtPlace& out)
+    bool take(const ArtStrip& s, bool half, int parts, int tall, uint32_t done, ArtPlace& out)
     {
+        const int h = half ? (s.h + 1) / 2 : s.h;
         auto busy = [&](const ArtPlace& p) { return p.drawn || (p.seq && (int32_t)(p.seq - done) > 0); };
-        auto meets = [&](const ArtPlace& p, int k, int y) { return p.part == k && p.y < y + s.h && y < p.y + p.h; };
+        auto meets = [&](const ArtPlace& p, int k, int y) { return p.part == k && p.y < y + h && y < p.y + p.rows(); };
         int part = -1, at = 0;
         uint32_t cost = 0;
         auto weigh = [&](int k, int y) {
             uint32_t age = 0;
-            if (y + s.h > tall)
+            if (y + h > tall)
                 return;
             for (const ArtPlace& p : v_)
                 if (meets(p, k, y)) {
@@ -110,13 +119,13 @@ public:
             for (const ArtPlace& p : v_)
                 if (p.part == k) {
                     weigh(k, p.y);
-                    weigh(k, p.y + p.h);
+                    weigh(k, p.y + p.rows());
                 }
         }
         if (part < 0)
             return false;
         v_.erase(std::remove_if(v_.begin(), v_.end(), [&](const ArtPlace& p) { return meets(p, part, at); }), v_.end());
-        v_.push_back({s.key, s.row, s.list, s.x0, s.x1, s.h, part, at, 0, true});
+        v_.push_back({s.key, s.row, s.list, s.x0, s.x1, s.h, part, at, 0, true, half});
         out = v_.back();
         return true;
     }

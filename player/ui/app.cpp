@@ -58658,6 +58658,10 @@ void App::list_log_at(const Rect* at, int n, bool exact)
     if (rows_run())
         return;
     if (list_run_) {
+        ListPic& q = list_pic_;
+        const Rect seen{q.r.x0, q.r.y0 - q.view, q.r.x1, q.r.y1 - q.view};
+        auto met = [&](const Rect& r) { return !r.intersect(seen).empty(); };
+        q.art = q.art || (q.drawn && (!exact || std::any_of(at, at + n, met)));
         if (!exact)
             list_owe_ = true;
         for (int i = 0; !list_owe_ && i < n; i++) {
@@ -59061,7 +59065,8 @@ void App::page_rest(int64_t now)
             sheet_ready_ = true;
         page_bound();
     }
-    bool drawn = (list_run_ && list_pic_.drawn) || (edge_drag() && list_pic_.on), lone = drawn;
+    bool drawn = (list_run_ && list_pic_.drawn) || (edge_drag() && list_pic_.on && !backend_.cpu_run()),
+         lone = drawn;
     if constexpr (Backend::moves_tiles())
         lone = lone || (sheet_ring() && !lift_kept() && !lift_homes());
     if ((settled || covered) != rest_warm_on_ || covered != rest_warm_under_ || lone != rest_warm_lone_) {
@@ -61286,8 +61291,8 @@ bool App::pic_stale(const ListGeom& g)
     const ListPic& q = list_pic_;
     const ListView* v = rest_id_ == PageId::Settings ? nullptr : rest_list(rest_id_);
     int row = v ? v->focus_row() : settings_.focus_row(), col = v ? v->focus_col() : 0;
-    return !q.ver || q.fading || q.list != list_ver_ || q.view != g.view || !same_rect(q.r, g.r) || q.look.row != row ||
-           q.look.col != col || pic_owes();
+    return !q.ver || q.fading || q.art || q.list != list_ver_ || q.view != g.view || !same_rect(q.r, g.r) ||
+           q.look.row != row || q.look.col != col || pic_owes();
 }
 
 bool App::pic_owes() const
@@ -61296,15 +61301,38 @@ bool App::pic_owes() const
     return (q.owed || q.lack) && (q.tries < kPicTries || q.landed != fonts_.landed());
 }
 
+namespace {
+
+uint64_t ink_sum(const std::vector<uint8_t>& cov)
+{
+    uint64_t h[4] = {1, 2, 3, 4}, w[4];
+    size_t i = 0;
+    for (; i + sizeof w <= cov.size(); i += sizeof w) {
+        std::memcpy(w, cov.data() + i, sizeof w);
+        for (int k = 0; k < 4; k++) {
+            h[k] = (h[k] ^ w[k]) * 1099511628211ull;
+            h[k] ^= h[k] >> 32;
+        }
+    }
+    for (; i < cov.size(); i++)
+        h[0] = (h[0] ^ cov[i]) * 1099511628211ull;
+    return stamp_mix({h[0], h[1], h[2], h[3]});
+}
+
+}
+
 void App::pic_paint(const ListGeom& g)
 {
     ListPic& q = list_pic_;
     ListView* v = rest_id_ == PageId::Settings ? nullptr : rest_list(rest_id_);
     int row = v ? v->focus_row() : settings_.focus_row(), w = kPortraitW, h = g.r.y1 - g.r.y0;
     bool same = q.list == list_ver_ && q.view == g.view && q.landed == fonts_.landed();
-    q.tries = same ? q.tries + 1 : 0;
+    q.tries = same && !q.art ? q.tries + 1 : 0;
+    const bool there = q.list == list_ver_ && q.view == g.view && same_rect(q.r, g.r);
+    q.step = q.r.empty() ? 0 : std::abs(g.view - q.view);
+    q.stood = q.r.empty() || q.step ? 0 : q.stood + 1;
+    q.art = false;
     q.landed = fonts_.landed();
-    q.ver++;
     q.list = list_ver_;
     q.view = g.view;
     q.r = g.r;
@@ -61339,6 +61367,8 @@ void App::pic_paint(const ListGeom& g)
         }
     }
     v ? v->set_rest_fade(-1) : settings_.set_rest_fade(-1);
+    const uint64_t sum = ink_sum(q.cov);
+    q.ver += std::exchange(q.sum, sum) != sum || !there;
     uint64_t list = v ? stamp_mix({(uint64_t)(uintptr_t)v, (uint64_t)v->gen()}) : settings_.gen() + 1ull;
     art_strips(q.tints.arts, g.r, g.view, list, q.lone, q.strips);
 }
@@ -61410,21 +61440,54 @@ void App::pic_send(const ListGeom& g, bool fresh)
     int mid = (g.r.y0 + g.r.y1) / 2;
     auto far = [&](int i) { return std::abs(q.strips[(size_t)i].y + q.strips[(size_t)i].h / 2 - mid); };
     std::sort(due.begin(), due.end(), [&](int a, int b) { return far(a) < far(b); });
-    int64_t until = prof::mono_ns() + kPicCoverNs;
+    const bool rests = !list_run_ || q.stood > 1;
+    int64_t until = prof::mono_ns() + (rests ? 3 : 1) * kPicCoverNs, sent = 0, all = 0;
     uint32_t done = backend_.cells_done();
-    for (int i : due) {
+    auto bytes = [&](int i) {
         const ArtStrip& s = q.strips[(size_t)i];
-        ArtPlace& p = q.at[(size_t)i];
-        if (fresh && prof::mono_ns() < until && q.places.take(s, parts, kPortraitH, done, p)) {
-            if (backend_.cells_put((uint16_t)(kListArt + p.part), Rect{p.x0, p.y, p.x1, p.y + p.h},
-                                   q.tints.arts.data() + s.first, s.n))
-                continue;
+        return (int64_t)(s.x1 - s.x0) * s.h * (int64_t)sizeof(uint32_t);
+    };
+    auto put = [&](int i, bool half) {
+        const ArtStrip& s = q.strips[(size_t)i];
+        ArtPlace p;
+        if (!fresh || prof::mono_ns() >= until || !q.places.take(s, half, parts, kPortraitH, done, p))
+            return false;
+        if (!backend_.cells_put((uint16_t)(kListArt + p.part), p.at(), q.tints.arts.data() + s.first, s.n, half)) {
             q.places.undo();
+            return false;
         }
+        q.at[(size_t)i] = p;
+        sent += half ? bytes(i) / 4 : bytes(i);
+        return true;
+    };
+    int tall = 0;
+    for (int i : due) {
+        all += bytes(i);
+        tall = std::max(tall, q.strips[(size_t)i].h);
+    }
+    const bool half = !rests && due.size() > 1 && q.step >= tall && all > backend_.cells_most();
+    const int came = (int)due.size();
+    auto fits = [&](int i) { return rests || !sent || sent + bytes(i) <= backend_.cells_most(); };
+    for (int i : due) {
+        if ((half || fits(i)) && put(i, half))
+            continue;
         q.lack = true;
-        if (!q.places.have(s, true, p))
+        ArtPlace& p = q.at[(size_t)i];
+        if (!q.places.have(q.strips[(size_t)i], true, p))
             p = ArtPlace{};
     }
+    due.clear();
+    for (int i = 0; i < n; i++)
+        if (q.at[(size_t)i].half && q.at[(size_t)i].key == q.strips[(size_t)i].key)
+            due.push_back(i);
+    std::sort(due.begin(), due.end(), [&](int a, int b) { return far(a) < far(b); });
+    int soft = 0;
+    for (int i : due)
+        soft += half || !(fits(i) && put(i, false));
+    q.lack = q.lack || soft;
+    if (fresh && !due.empty() && log_info_on())
+        log_info("funeos: list covers: %d rows, %d new, %d at half size, %lld B, %s\n", n, came, soft, (long long)sent,
+                 rests ? "rests" : "moves");
 }
 
 void App::pic_ahead(const ListGeom& g)
@@ -61495,10 +61558,17 @@ bool App::pic_ops(Frame& f, const ListGeom& g)
             if (Op* o = add(OpKind::Quad)) {
                 o->layer = (uint16_t)(kListArt + p.part);
                 o->version = 1;
-                o->src = Rect{p.x0, p.y, p.x1, p.y + p.h};
+                o->src = p.at();
                 o->xf = Xform::at(0, fx_int(s.y - p.y));
                 o->clip = g.r;
                 o->a = 256;
+                if (p.half) {
+                    o->xf = Xform::at(fx_int(p.x0), fx_int(s.y - 2 * p.y));
+                    o->xf.scale = 2 * kOne;
+                    o->sample = Sample::Linear;
+                    o->part = true;
+                    o->clip = Rect{p.x0, s.y, p.x1, s.y + p.h}.intersect(g.r);
+                }
             }
     }
     auto ink = [&](Rect r, uint32_t rgb) {

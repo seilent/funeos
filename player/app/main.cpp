@@ -18462,6 +18462,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     if (si.ssi_signo == SIGUSR1) {
                         frame_dump(p, app, hid, dirs.run + "/funeos.fb", dirs.run + "/funeos.state", 0644);
 #ifdef FD_GL
+#if FD_DEVCTL
+                        if (FD_DEV_FLAG(dev_dir, "glmiss"))
+                            GlBackend::dev_miss();
+#endif
                         if constexpr (board::kGlLoss == board::GlLoss::End)
                             if (log_info_on()) {
                                 int64_t t0 = now_ns();

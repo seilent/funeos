@@ -51922,7 +51922,7 @@ bool App::over_land_post(int64_t now, Presenter& p, Rect& d)
         nav_post(nv);
     d = s == fd::Shown::Cpu ? kScreen : Rect{};
     over_land_ = s == fd::Shown::Held;
-    page_full_ = page_full_ || (!over_land_ && (over_kept_ || rest_admits(top())));
+    page_full_ = page_full_ || (!over_land_ && (over_kept_ || rest_admits(top()) || backend_.left_out()));
     return true;
 }
 

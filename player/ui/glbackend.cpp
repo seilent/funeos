@@ -1151,16 +1151,16 @@ int GlBackend::id_ask(uint16_t layer, const FrameSources& src, bool frame)
     GpuKind kind{};
     if (!id_maps(layer, src, e, r, kind))
         return 0;
-    int k = 0;
+    int k = 0, grow = frame && dev_grow_ ? kPortraitW * 4 : 0;
     if (kind == GpuKind::Master) {
         const MipView* mv = mip_level(r);
         GlPanTex t = gl_pan_geom(mv ? *mv : mip_view(r.s, r.mask, r.s.rect(), tok::key_layer));
-        k = id_make(layer, kind, t.w, t.h, r.bind == LayerBind::Live ? 2 : 1, mv && layer == kLayerPanRing,
+        k = id_make(layer, kind, t.w + grow, t.h, r.bind == LayerBind::Live ? 2 : 1, mv && layer == kLayerPanRing,
                     r.pieces, false, frame);
     } else {
         const PaintRec& was = paint_[(size_t)id_key(layer)];
         bool fresh = !was.known || was.e.version != e.version;
-        k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2, e.r.y1 - e.r.y0 + 2, e.bind == PaintedBind::Twin ? 2 : 0,
+        k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2 + grow, e.r.y1 - e.r.y0 + 2, e.bind == PaintedBind::Twin ? 2 : 0,
                     e.fmt == PaintedFmt::Cover, e.pieces, e.tight && fresh, frame);
         int keys[kGlPieces], n = e.pieces ? piece_keys(layer, keys) : 0;
         for (int i = 0; i < n; i++)
@@ -1210,12 +1210,15 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
         }
         if (!any)
             return 0;
-        const char* why = !near ? "bufs" : gap ? "size" : "fold";
+        misfit_ = true;
+        uint16_t* said = std::find_if(std::begin(misfits_), std::end(misfits_),
+                                      [&](uint16_t l) { return !l || l == layer; });
+        if (said == std::end(misfits_) || *said)
+            return 0;
+        *said = layer;
         int row = near ? near : any;
-        char b[160];
-        std::snprintf(b, sizeof b, "gl end: layer %u %dx%d over its class %dx%d (%s)", (unsigned)layer, w, h,
-                      shape(row).w, shape(row).h, why);
-        crash::end(b);
+        fprintf(stderr, "funeos: gl misfit: layer %u %dx%d over its class %dx%d (%s)\n", (unsigned)layer, w, h,
+                shape(row).w, shape(row).h, !near ? "bufs" : gap ? "size" : "fold");
         return 0;
     };
     if (kind == GpuKind::Band || (kind == GpuKind::Master && pieces)) {
@@ -4450,19 +4453,28 @@ int GlBackend::chain_key(const Op& o) const
 void GlBackend::collect(const Frame& f, const FrameSources& src)
 {
     cur_.clear();
+    left_ask_.reset();
     no_key_ = rows_wait_ = false;
     if (!open_)
         return;
     shrink();
     if (evict_)
         frame_++;
-    auto add = [&](const Op& o) {
-        row_wait_ = false;
+    dev_grow_ = dev_misfit_ > 0 && !dev_late_ && std::strcmp(f.label, "overlay") == 0;
+    dev_misfit_ -= dev_grow_;
+    auto add = [&](const Op& o, int at) {
+        row_wait_ = misfit_ = false;
         int k = chain_key(o), keys[kGlPieces], n = 0;
         bool by_id = (o.kind == OpKind::Quad || o.kind == OpKind::Strip) && (!k || k >= kGpuIdKey0);
         if (by_id) {
             int a = id_ask(o.layer, src, true);
-            no_key_ = no_key_ || (a < 0 && !row_wait_);
+            bool leave = a < 0 && (misfit_ || (board::kGlLoss == board::GlLoss::End &&
+                                               (!row_wait_ || left_late_ || left_of(f.label, f.ops[at]))));
+            if (leave) {
+                left_ask_.set((size_t)at);
+                row_wait_ = false;
+            }
+            no_key_ = no_key_ || (a < 0 && !row_wait_ && !leave);
             if (a < 0 && row_wait_ && !rows_wait_)
                 log_info("funeos: gl rows short: layer %u waits for the frame before\n", (unsigned)o.layer);
             rows_wait_ = rows_wait_ || (a < 0 && row_wait_);
@@ -4515,15 +4527,16 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
             for (int k = 0; k < ro.n; k++) {
                 if (said)
                     note(ro.ops[k]);
-                add(ro.ops[k]);
+                add(ro.ops[k], i);
             }
         } else if (f.ops[i].kind == OpKind::Quad || f.ops[i].kind == OpKind::Strip ||
                    frame_group_keyed(f.ops[i])) {
             if (said && f.ops[i].kind == OpKind::Quad)
                 note(f.ops[i]);
-            add(f.ops[i]);
+            add(f.ops[i], i);
         }
     }
+    dev_grow_ = false;
     stamp_++;
     for (uint16_t k : cur_) {
         recs_[k].seen = stamp_;
@@ -4711,6 +4724,138 @@ GlLowered GlBackend::lower(const Frame& f, const FrameSources& src, GlFrameCmd& 
     return gl_lower(f, src, src_, c);
 }
 
+GlBackend::LeftOp* GlBackend::left_of(const char* label, const Op& o)
+{
+    for (LeftOp& l : lefts_)
+        if (l.on && l.id == o.id && l.layer == o.layer && std::strcmp(l.label, label) == 0)
+            return &l;
+    return nullptr;
+}
+
+const char* GlBackend::left_why(const Frame& f, GlLowered lw)
+{
+    int at = miss_.op;
+    if (board::kGlLoss != board::GlLoss::End || lw == GlLowered::Ok || at < 0 || at >= f.n)
+        return nullptr;
+    if (pool_fail_)
+        return kGpuFailName[kFailPool];
+    if (lw == GlLowered::Hold)
+        return left_late_ || left_of(f.label, f.ops[at]) ? "late" : nullptr;
+    if (lw != GlLowered::Missing)
+        return nullptr;
+    if (miss_.why == 1 || miss_.why == 2 || miss_.why == 6)
+        return kGpuFailName[miss_.why == 1 ? kFailPart : miss_.why == 2 ? kFailRects : kFailFold];
+    Op q = f.ops[at];
+    q.layer = miss_.layer;
+    if (twins_->unready(q))
+        return nullptr;
+    if (miss_.why == 7 || twins_->refused(f.ops[at]))
+        return kGpuFailName[kFailRefused];
+    const GpuLayer* l = twins_->twin(miss_.layer);
+    bool short_of = l && !l->over && (!l->painted || l->rows < l->t.h);
+    return chain_key(q) > 0 && !short_of ? kGpuFailName[kFailKey] : nullptr;
+}
+
+void GlBackend::left_note(const Frame& f, int at, const char* why)
+{
+    Op q = at < f.n ? f.ops[at] : Op{};
+    if (left_of(f.label, q))
+        return;
+    LeftOp* l = std::find_if(std::begin(lefts_), std::end(lefts_), [](const LeftOp& e) { return !e.on; });
+    if (l == std::end(lefts_))
+        l = &lefts_[left_at_++ % std::size(lefts_)];
+    *l = LeftOp{f.label, why, q.id, q.layer, true};
+    if (left_said_ >= kLeftSays)
+        return;
+    left_said_++;
+    int key = at < f.n ? chain_key(q) : 0;
+    GpuSlotSize c = key > 0 ? shape(key) : GpuSlotSize{};
+    fprintf(stderr, "funeos: gl left out %s: %s, op %d of %d id %u layer %u key %d class %d %dx%d\n", f.label, why, at,
+            f.n, (unsigned)q.id, (unsigned)q.layer, key, key > 0 ? gpu_key_def(key).cls : -1, c.w, c.h);
+}
+
+GlLowered GlBackend::lower_left(Frame& f, const FrameSources& src, GlStale& stale)
+{
+    int was[Frame::kOps] = {};
+    auto leave = [&](int i, const char* why) {
+        if (left_[(size_t)i])
+            return false;
+        left_note(f, i, why);
+        left_.set((size_t)i);
+        was[i] = std::exchange(f.ops[i].a, 0);
+        return true;
+    };
+    left_.reset();
+    for (int i = 0; i < f.n && left_ask_.any(); i++)
+        if (left_ask_[(size_t)i])
+            leave(i, kGpuFailName[kFailPool]);
+#if FD_DEVCTL
+    auto forced = [&](int& left, auto is) {
+        int at = left > 0 ? f.n - 1 : -1;
+        while (at >= 0 && (f.ops[at].kind != OpKind::Quad || f.ops[at].a <= 0 || !is(f.ops[at])))
+            at--;
+        left -= at >= 0 && leave(at, "forced");
+    };
+    auto keyed = [&](const Op& o) { return chain_key(o) > 0; };
+    if (std::strcmp(f.label, "overlay") == 0)
+        forced(dev_late_, keyed);
+    if (f.flags & kFrameEnd)
+        forced(dev_end_, keyed);
+    forced(dev_shade_, [](const Op& o) { return o.layer == kTailNpShade; });
+#endif
+    GlLowered lw = GlLowered::Ok;
+    for (;;) {
+        pool_fail_ = nostale_held_ = stand_used_ = false;
+        lw = gl_lower(f, src, src_, cmd_, &stale, &miss_, &flat_, board::kGlLoss == board::GlLoss::End);
+        const char* why = left_why(f, lw);
+        if (!why || !leave(miss_.op, why))
+            break;
+    }
+    for (int i = 0; i < f.n && left_.any(); i++)
+        if (left_[(size_t)i])
+            f.ops[i].a = was[i];
+    if (lw == GlLowered::Ok && board::kGlLoss == board::GlLoss::End)
+        pool_fail_ = false;
+    if (lw == GlLowered::Ok && miss_.cut >= 0)
+        left_note(f, miss_.cut, kGpuFailName[kFailCap]);
+    return lw;
+}
+
+bool GlBackend::left_land(Frame& f)
+{
+    bool cut = miss_.cut >= 0, any = left_.any();
+    for (LeftOp& l : lefts_) {
+        bool here = l.on && std::strcmp(l.label, f.label) == 0;
+        if (!l.on || (here && cut && std::strcmp(l.why, kGpuFailName[kFailCap]) == 0))
+            continue;
+        int at = here ? 0 : f.n;
+        while (at < f.n && !(left_[(size_t)at] && f.ops[at].id == l.id && f.ops[at].layer == l.layer))
+            at++;
+        if (at == f.n)
+            l = LeftOp{};
+    }
+    uint64_t form = 14695981039346656037ull;
+    for (int i = 0; i < f.n && any; i++) {
+        Rect r = op_bounds(f.ops[i]);
+        for (int v : {(int)f.ops[i].id, f.ops[i].a, r.x0, r.y0, r.x1, r.y1, (int)f.ops[i].xf.x, (int)f.ops[i].xf.y})
+            form = (form ^ (uint32_t)v) * 1099511628211ull;
+    }
+    if (std::exchange(left_form_, form) != form)
+        left_asks_ = std::min(left_asks_, kLeftAsks - kLeftAfter);
+    if (!any || std::strcmp(left_run_, f.label) != 0)
+        left_seen_.reset();
+    if ((left_ & ~left_seen_).any() || !any)
+        left_asks_ = 0;
+    left_seen_ |= left_;
+    left_run_ = f.label;
+    bool again = any && left_asks_ < kLeftAsks;
+    left_asks_ += again;
+    left_owed_ = cut || (any && !again);
+    if (again)
+        gl_mark_stale(f, left_);
+    return again;
+}
+
 GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, const ShowOpts& o,
                                   GlStale& stale)
 {
@@ -4743,7 +4888,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     else
         ups_.warm = warm_up(cap, paint_tick_, true);
     why_ = 3;
-    if (g < 0)
+    if (g < 0 && !left_late_)
         return Try::Hold;
 #ifndef FD_ALSA
     why_ = 6;
@@ -4753,10 +4898,9 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     }
 #endif
     why_ = 4;
-    pool_fail_ = nostale_held_ = stand_used_ = false;
     named_high(f.label);
     lower_at_ = prof::mono_ns();
-    GlLowered lw = gl_lower(f, src, src_, cmd_, &stale, &miss_, &flat_);
+    GlLowered lw = lower_left(f, src, stale);
     if (nostale_held_) {
         paths_.failed[kFailNpRest]++;
         if (log_info_on() && !std::exchange(run_.nostale_said, true)) {
@@ -5192,6 +5336,13 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     busy_now_ = false;
     run.uploads = false;
     tick_vbl_ = up ? p.gpu_vblank(prof::mono_ns()) : -1;
+    left_.reset();
+    left_late_ = false;
+    if (board::kGlLoss == board::GlLoss::End && run.in_hold && !first_up_) {
+        const StallClock& c = stall_clock();
+        left_late_ = now - c.start >= kLeftMs ||
+                     table_.upload() - warm_aside_ - c.first > (uint64_t)board::kGpuPoolKb * 1024;
+    }
     Try t = !up ? Try::Gone : o.cpu ? Try::Direct : attempt(f, src, p, h, o, stale);
     if ((t == Try::Hold || t == Try::Cap || t == Try::Stale) &&
         (o.spare || tick_vbl_ < 0 || run.hold_vbl < 0 || tick_vbl_ - run.hold_vbl > kFrameNs / 2)) {
@@ -5262,7 +5413,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     auto stall = [&] {
         StallClock& c = stall_clock();
         uint64_t sent = own_up();
-        if (run.in_hold && sent - c.first > (uint64_t)board::kGpuPoolKb * 1024) {
+        if (left_late_ && run.in_hold && sent - c.first > (uint64_t)board::kGpuPoolKb * 1024) {
             char why[96];
             std::snprintf(why, sizeof why, "hold past the pool's bytes, %llu KiB in %lld ms",
                           (unsigned long long)((sent - c.first) / 1024), (long long)(now - c.start));
@@ -5320,9 +5471,10 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                   "an end board holds the begin, lead and hold moves and ends on a cap or a loss");
     int64_t begin_owed = !run.rest && run.path == GpuPath::None ? id_owed() : 0;
     bool cold = begin_owed > kGpuBeginBytes;
+    bool old = t == Try::Stale && left_late_;
     if constexpr (board::kGlLoss == board::GlLoss::End) {
         if (run.path != GpuPath::Cpu &&
-            (t == Try::Hold || (t == Try::Stale && (run.path == GpuPath::None || o.lead >= 0))))
+            (t == Try::Hold || (t == Try::Stale && !old && (run.path == GpuPath::None || o.lead >= 0))))
             return stall();
         if (!lowered) {
             uint32_t was[kGpuFails];
@@ -5341,7 +5493,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         }
     }
     if (run.path == GpuPath::None) {
-        post = t == Try::Ok;
+        post = t == Try::Ok || old;
         bool wait = !post && (t == Try::Hold || t == Try::Stale);
         if (wait && run.rest) {
             StallClock& c = stall_clock();
@@ -5375,7 +5527,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         }
         paths_.begin50 += wait;
     } else if (run.path == GpuPath::Gpu) {
-        bool lead = o.lead >= 0 && (t == Try::Hold || t == Try::Stale);
+        bool lead = o.lead >= 0 && (t == Try::Hold || (t == Try::Stale && !old));
         post = lowered && !lead;
         if (lead && now - o.lead < kGpuBeginMs)
             return held();
@@ -5598,12 +5750,12 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                     u.post_ns = prof::mono_ns() - t0;
                 }
             }
-            run.post_stale = stale.any();
+            run.post_stale = stale.any() || left_.any() || miss_.cut >= 0;
             run.land = o.land;
             run.end_posted = (f.flags & kFrameEnd) != 0;
             gl_mark_stale(f, stale);
             paths_.stale += stale.any();
-            due_ = stale.any();
+            due_ = left_land(f) || stale.any();
             owed_ = due_ ? owe() : Rect{};
             cmd_at_ = now;
             return Shown::Gpu;
@@ -5697,6 +5849,10 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
         int n = (f.flags & kFrameFull) || f.parts.whole ? -1 : row_merge(f.parts.r, f.parts.n, m, 4);
         for (int k = 0; k < n && n >= 2; k++)
             parts.in[parts.n++] = GlRect{m[k].x0, m[k].y0, m[k].x1, m[k].y1};
+    }
+    if (left_owed_) {
+        f.damage = kScreen;
+        parts.n = 0;
     }
     Shown s = Shown::Cpu;
     cls_ = false;

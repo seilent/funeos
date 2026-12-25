@@ -894,6 +894,7 @@ public:
     void rest(bool on) { rest_ = on; }
     void tick(bool animating);
     bool land_skip(Presenter& p, Land& land);
+    bool left_out() const { return board::kGlLoss == board::GlLoss::End && due_; }
     void cmd_t(fx t) { cmd_t_ = t; }
     int snap_step() const { return snap_.step; }
     GpuPost snap_post() const { return snap_.post; }
@@ -907,6 +908,16 @@ public:
                       (unsigned)snap_.miss.why, snap_.stale_op, (int)snap_.pool, (int)snap_.post);
         return b;
     }
+#if FD_DEVCTL
+    static void dev_miss()
+    {
+        dev_late_ = dev_misfit_ = dev_shade_ = kDevMissFrames;
+        dev_end_ = 1;
+        log_info("funeos: gl miss forced: %d frames late, %d frames over their class, %d frames of the np shade, the "
+                 "last frame of %d page move\n",
+                 dev_late_, dev_misfit_, dev_shade_, dev_end_);
+    }
+#endif
 #ifndef FD_ALSA
     void (*shot_snap_fn)(void* ctx, const GlFrameCmd& c, int key) = nullptr;
     int shot_pack(int key) const { return pack_of(key) >= 0 ? packs_[(size_t)pack_of(key)].buf : -1; }
@@ -1364,6 +1375,26 @@ private:
 #ifndef FD_ALSA
     int force_ = 0, force_kind_ = 0, wedge_ = 0;
 #endif
+    struct LeftOp {
+        const char *label = "", *why = "";
+        uint16_t id = 0, layer = 0;
+        bool on = false;
+    };
+    static constexpr int kLeftAsks = 60, kLeftAfter = 12, kLeftSays = 64, kDevMissFrames = 5;
+    static constexpr int64_t kLeftMs = std::min<int64_t>(2000, board::kGlHungNs / 2000000);
+    const char* left_why(const Frame& f, GlLowered lw);
+    LeftOp* left_of(const char* label, const Op& o);
+    void left_note(const Frame& f, int at, const char* why);
+    GlLowered lower_left(Frame& f, const FrameSources& src, GlStale& stale);
+    bool left_land(Frame& f);
+    GlStale left_, left_ask_, left_seen_;
+    LeftOp lefts_[32];
+    const char* left_run_ = "";
+    uint64_t left_form_ = 0;
+    uint16_t misfits_[16] = {};
+    int left_at_ = 0, left_said_ = 0, left_asks_ = 0;
+    static inline int dev_late_ = 0, dev_misfit_ = 0, dev_shade_ = 0, dev_end_ = 0;
+    bool left_late_ = false, left_owed_ = false, misfit_ = false, dev_grow_ = false;
 };
 
 static_assert(!GlBackend::kWarm || board::kMoveMaskResident, "the press paint writes content_ with its resident mask");

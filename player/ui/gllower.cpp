@@ -356,7 +356,7 @@ struct Lower {
     float tw = kPortraitW, th = kPortraitH;
     int cuts = 0;
     bool cut_used = false;
-    int strip_at = -1;
+    int strip_at = -1, top = 0;
     const GlSrc* piece = nullptr;
     bool into = false;
     int composed_at = -1;
@@ -879,6 +879,7 @@ struct Lower {
         RetainedOps ro;
         for (int i = i0; i < i1 && r == GlLowered::Ok; i++) {
             Op o = f.ops[i];
+            top = i;
             if (o.kind == OpKind::End)
                 continue;
             if ((cuts & kGlCutMix) && o.kind != OpKind::Group) {
@@ -911,6 +912,8 @@ struct Lower {
             }
             ro.n = 0;
             if (fs.retained(o, ro)) {
+                if (o.a <= 0)
+                    continue;
                 for (int k = 0; k < ro.n && r == GlLowered::Ok; k++) {
                     const Op& q = ro.ops[k];
                     if (q.kind == OpKind::Paint || q.kind == OpKind::Group || q.kind == OpKind::End ||
@@ -1226,6 +1229,7 @@ template <class P> void part_pass(P& p, Lower& l, int cut)
     l.stale = e.stale;
     l.miss = e.miss;
     l.cut_used = e.cut_used;
+    l.top = e.top;
 }
 
 }
@@ -1265,10 +1269,10 @@ void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m, flo
 }
 
 GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out, GlStale* stale,
-                   GlMiss* miss, GlFlat* flat)
+                   GlMiss* miss, GlFlat* flat, bool fit)
 {
     bool used = false;
-    auto once = [&](int cut) {
+    auto once = [&](int cut, bool part) {
         if (flat) {
             flat->used = flat->stale = false;
             flat->key = 0;
@@ -1278,7 +1282,7 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
         out.ground = f.ground & 0xFFFFFF;
         Rect d = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage.intersect(kScreen);
         out.damage = gl_of(d);
-        if (f.over_cap || f.over_depth)
+        if ((f.over_cap || f.over_depth) && !part)
             return GlLowered::Cap;
         Lower l{f, fs, s, out};
         l.flat = flat;
@@ -1286,10 +1290,21 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
         if constexpr (kGlPartLayer)
             if (flat)
                 part_clear(*flat);
+        int at = f.n;
+        auto fits = [&] {
+            if (part && l.r == GlLowered::Cap) {
+                at = l.top;
+                l.r = GlLowered::Ok;
+            }
+        };
         l.range(0, f.n, kId, 0, 0, (int)kGlAlphaOne, kNoClip, kScreen);
+        fits();
         if constexpr (kGlPartLayer)
             if (flat)
                 part_pass(*flat, l, cut);
+        fits();
+        if (part && l.r == GlLowered::Ok)
+            l.miss.cut = at;
         if (l.r == GlLowered::Ok) {
             drop_covered(out, l.tw, l.th);
             no_clear(out, l.tw, l.th);
@@ -1301,9 +1316,11 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
             *miss = l.miss;
         return l.r;
     };
-    GlLowered r = once(s.cut());
+    GlLowered r = once(s.cut(), false);
     if (r == GlLowered::Cap && used)
-        r = once(0);
+        r = once(0, false);
+    if (r == GlLowered::Cap && fit)
+        r = once(0, true);
     return r;
 }
 

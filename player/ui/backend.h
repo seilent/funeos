@@ -127,6 +127,7 @@ public:
     static bool drop_secret(uint16_t, uint32_t) { return true; }
     static constexpr bool warm_miss(uint16_t) { return false; }
     static constexpr bool land_skip(Presenter&, Land&) { return false; }
+    static constexpr bool left_out() { return false; }
     static void screen(const Presenter*) {}
     static constexpr bool gpu_off() { return false; }
     static constexpr bool gpu_ready() { return true; }

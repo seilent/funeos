@@ -407,7 +407,7 @@ void Scroll::halt()
     coast_ms_ = ease_ms_ = 0;
     tail_left_ = 0;
     owed_ = 0;
-    pull_ = -1;
+    pull_ = late_ = -1;
     unmap();
     drop_line();
 }
@@ -594,11 +594,14 @@ void Scroll::release(int64_t now, int64_t v_finger) { release(now, v_finger, now
 void Scroll::release(int64_t now, int64_t v_finger, int64_t clock)
 {
     if (mapped()) {
+        pos64 to = map_aim();
         held_ = false;
         finger_v_ = 0;
         let_ = line_;
-        if (!line_)
-            lift_off(now, 0);
+        if (line_)
+            return;
+        lift_off(now, 0);
+        late_ = to == pos_ ? -1 : to;
         return;
     }
     pos64 owed = 0;

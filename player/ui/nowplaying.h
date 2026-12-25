@@ -796,6 +796,7 @@ public:
                (plain_shown() && (plain_scroll_.moving() || (plain_drag_ && touch_down_))) || edge_owed(now);
     }
     bool plain_dragging() const { return plain_drag_ && touch_down_; }
+    bool edge_dragging() const { return plain_dragging() && plain_edge_.on(); }
     bool lyr_changing(int64_t now) const
     {
         return lyr_moving(now) || plain_fade_.fading(now) || words_moving(kWordsRestMs);
@@ -1674,6 +1675,8 @@ private:
     bool lyrics_mode_ = false;
     Scroll plain_scroll_{ScrollKind::List};
     Velocity plain_vel_;
+    EdgeDrag plain_edge_;
+    ThumbMap plain_map() const;
     bool plain_down_ = false, plain_drag_ = false, plain_caught_ = false;
     Thumb plain_bar_, plain_thumb_;
     ThumbFade plain_fade_;

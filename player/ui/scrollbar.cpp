@@ -15,13 +15,6 @@ constexpr int kHold = tok::scrollbar_hold >> kFxBits;
 constexpr int kFade = tok::scrollbar_fade >> kFxBits;
 constexpr int kLetterHold = tok::jumpLetter_hold >> kFxBits, kLetterFade = tok::jumpLetter_fade >> kFxBits;
 
-Thumb held(Thumb t, const Scroll& s)
-{
-    if (s.map_held())
-        t.a = tok::scrollbar_alphaDrag;
-    return t;
-}
-
 }
 
 void ThumbFade::show(int64_t now)
@@ -121,7 +114,7 @@ Thumb thumb_of(int top, int bottom, int64_t view, int64_t content, int64_t scrol
 Thumb thumb_of(const Scroll& s, fx top, fx bottom)
 {
     pos64 view = (pos64)bottom - top;
-    return held(thumb_of(px(top), px(bottom), view, s.base() + view, std::min(s.pos(), s.base())), s);
+    return thumb_held(thumb_of(px(top), px(bottom), view, s.base() + view, std::min(s.pos(), s.base())), s);
 }
 
 Thumb thumb_of(const ListView& l)
@@ -131,8 +124,15 @@ Thumb thumb_of(const ListView& l)
         return {};
     pos64 off = std::min(s.pos(), s.base()), lift = std::clamp<pos64>(off, 0, l.collapse());
     pos64 top = (pos64)l.top() - lift;
-    return held(
+    return thumb_held(
         thumb_of(px64(top), px64(l.bottom()), (pos64)l.bottom() - top, l.row_top(l.model()->count()), off - lift), s);
+}
+
+Thumb thumb_held(Thumb t, const Scroll& s)
+{
+    if (s.map_held())
+        t.a = tok::scrollbar_alphaDrag;
+    return t;
 }
 
 ThumbMap thumb_map(pos64 top, pos64 bottom, pos64 view, pos64 content)

@@ -27234,7 +27234,7 @@ void App::overlay_event(const Event& e, int64_t now)
         drag_y_min_ = e.y;
         sheet_grip_ = over_ == Over::Sheet && menu_.scrolls() && !row_field();
         over_slid_ = over_slid_ || (sheet_grip_ && menu_.gliding());
-        caught = sheet_grip_ && menu_.grab(e.y, e.ms);
+        caught = sheet_grip_ && menu_.grab(e.x, e.y, e.ms, now);
         touch_row_ = sheet_grip_ && !caught ? menu_.hit(e.y) : -1;
         if (over_ == Over::Sheet && !caught && row_typed(menu_.hit(e.y))) {
             lp_armed_ = true;
@@ -36091,7 +36091,7 @@ const char* App::animating_term(bool pan) const
     if (over_ != Over::None)
         return (over_moving_ || over_dirty_ || over_show_ || over_press_ || over_slid_ ||
                 (over_card(over_) && over_owed_) ||
-                (over_ == Over::Sheet && ((sheet_due_ && menu_.dragging()) ||
+                (over_ == Over::Sheet && ((sheet_due_ && menu_.pulls()) ||
                                           (!sheet_ready_ && backend_.layer_whole(kRestPage, rest_ver_)))) ||
                 (over_ == Over::Jump && (deco_dirty_ || jump_trails())) ||
                menu_moving(now_) || over_thumb_fading(now_) || kbd_owed(now_) ||
@@ -53430,7 +53430,7 @@ void App::sheet_bound()
         sheet_seen();
         bool tries = sheet_ring_up_ || sheet_tries_ < kSheetTries;
         if (!sheet_up_.on || !sheet_cover()) {
-            sheet_due_ = menu_.dragging() && tries;
+            sheet_due_ = menu_.pulls() && tries;
             menu_.pin();
             return;
         }
@@ -53440,7 +53440,7 @@ void App::sheet_bound()
         sheet_held(p0, p1);
         rows_reach(sheet_lo_, sheet_hi_, e.y0, e.y1, p0, p1, [&](int a, int b) { return sheet_have(a, b); });
         bool more = menu_.heading() > 0 ? sheet_hi_ < e.y1 : sheet_lo_ > e.y0;
-        sheet_due_ = menu_.dragging() && more && tries;
+        sheet_due_ = menu_.pulls() && more && tries;
     }
     menu_.bound(sheet_lo_, sheet_hi_);
 }
@@ -54360,7 +54360,10 @@ void App::draw_overlay(int64_t now, Presenter& p)
     if (over_ == Over::Sheet && menu_.moves()) {
         if constexpr (Backend::moves_tiles())
             sheet_bound();
-        over_slid_ = menu_.advance(now) || over_slid_;
+        bool slid = menu_.advance(now);
+        over_slid_ = slid || over_slid_;
+        if (!slid && !sheet_due_)
+            menu_.give_up();
     }
     if (over_ == Over::PullDown) {
         if (!pull_.visible(now)) {
@@ -54539,7 +54542,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         return;
     }
     bool owed = (over_card(over_) && over_owed_) ||
-                (over_ == Over::Sheet && (over_slid_ || (sheet_due_ && menu_.dragging())));
+                (over_ == Over::Sheet && (over_slid_ || (sheet_due_ && menu_.pulls())));
     if (over_dirty_ || over_show_ || over_press_ || toast || menu_moving(now) || kbd_owed(now) || owed) {
         if (toasted) {
             if (dlg)
@@ -63174,7 +63177,7 @@ void App::swipe_watch(const Event& in, int64_t now)
     Scope scope(swipe_home_ ? Fit::Std : Fit::Page, "swipe");
     Event e = scoped(in);
     swipe_watched_ = true;
-    if (edge_drag())
+    if (edge_drag() || menu_.edge_dragging() || np_.edge_dragging())
         swipe_.cancel();
     if (e.kind == Ev::TouchDown) {
         edge_try_ = false;

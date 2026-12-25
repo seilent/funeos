@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 
 #include "../board/board.h"
@@ -94,6 +95,16 @@ public:
     }
     bool mapped() const { return track_ > 0; }
     bool map_held() const { return mapped() && held_; }
+    pos64 map_aim() const { return std::clamp<pos64>(place(at_finger_), std::max<pos64>(floor_, 0), limit_); }
+    bool late() const { return late_ >= 0; }
+    void catch_up()
+    {
+        late_ = std::min(late_, limit_);
+        pos_ = std::max(std::min(late_, hi_), std::max<pos64>(lo_, 0));
+        late_ = pos_ == late_ ? -1 : late_;
+    }
+    pos64 late_by() const { return late() ? late_ - pos_ : 0; }
+    void give_up() { late_ = -1; }
     void end_drag();
     void release(int64_t now, int64_t v_finger);
     void release(int64_t now, const Velocity& v);
@@ -167,7 +178,7 @@ private:
     int64_t back_at_ = 0, sink_in_ = 0;
     pos64 start_pos_ = 0;
     fx start_finger_ = 0, at_finger_ = 0, from_finger_ = 0;
-    pos64 room_map_ = 0, track_ = 0, from_pos_ = 0, floor_ = 0;
+    pos64 room_map_ = 0, track_ = 0, from_pos_ = 0, floor_ = 0, late_ = -1;
     bool aside_ = false;
     Follow finger_;
     int64_t finger_v_ = 0;

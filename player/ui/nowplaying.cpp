@@ -2717,7 +2717,7 @@ void NowPlaying::plain_layout(int64_t now)
         plain_.src.y1 = plain_.clip.y1 - view;
     }
     plain_bar_ = thumb_of(plain_scroll_, top, bottom);
-    plain_fade_.track(plain_bar_.on(), plain_scroll_.moving() || plain_drag_, now);
+    plain_fade_.track(plain_bar_, plain_scroll_.moving() || plain_drag_, now);
     plain_thumb_ = plain_bar_.faded(plain_fade_.at(now));
 }
 
@@ -4887,6 +4887,11 @@ void NowPlaying::toggle_ring(int i, int64_t now)
     mark(kSiteToggleRingNext);
 }
 
+ThumbMap NowPlaying::plain_map() const
+{
+    return thumb_map(plain_scroll_, kLay.lyric_top, lyrics_bottom(sz().npAlbumPitch));
+}
+
 NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
 {
     bool plain = plain_shown();
@@ -4900,6 +4905,8 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         plain_drag_ = false;
         plain_caught_ = plain_down_ && plain_scroll_.grab(e.ms);
         if (plain_down_) {
+            plain_edge_.press(e.x, e.y, plain_map(), plain_scroll_.pos(), plain_fade_.at(now) > 0);
+            plain_caught_ = plain_caught_ || plain_edge_.on_thumb();
             plain_vel_.clear();
             plain_vel_.add(e.ms, e.y);
         }
@@ -4920,7 +4927,16 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
                 return Act::None;
             }
             plain_drag_ = true;
-            plain_scroll_.begin(e.y, e.ms);
+            plain_edge_.press(touch_x_, touch_y_, plain_map(), plain_scroll_.pos(), false);
+            if (!plain_edge_.begin(plain_scroll_, plain_map(), e.x, e.y, e.ms))
+                plain_scroll_.begin(e.y, e.ms);
+        }
+        if (plain_edge_.on() && !plain_edge_.follow(plain_scroll_, plain_map(), e.x)) {
+            plain_down_ = plain_drag_ = false;
+            plain_edge_.drop();
+            plain_scroll_.end_drag();
+            mark(kSiteLyricsUp);
+            return Act::None;
         }
         plain_scroll_.drag(e.y, e.ms);
         mark(kSiteLyricsDrag);
@@ -4933,7 +4949,11 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         release_presses(touch_tap(touch_x_, touch_y_, e.x, e.y), now);
         if (plain_drag_) {
             plain_vel_.add(e.ms, e.y);
-            plain_scroll_.release(now, plain_vel_);
+            if (plain_edge_.lost(plain_scroll_))
+                plain_scroll_.end_drag();
+            else
+                plain_scroll_.release(now, plain_vel_);
+            plain_edge_.drop();
             plain_down_ = plain_drag_ = false;
             mark(kSiteLyricsUp);
             return Act::None;

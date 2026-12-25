@@ -75,6 +75,7 @@ struct DrawMark {
 Thumb thumb_of(int top, int bottom, int64_t view, int64_t content, int64_t scrolled);
 Thumb thumb_of(const Scroll& s, fx top, fx bottom);
 Thumb thumb_of(const ListView& l);
+Thumb thumb_held(Thumb t, const Scroll& s);
 struct ThumbMap {
     pos64 top = 0, len = 0, room = 0, track = 0, base = 0;
 

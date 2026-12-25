@@ -606,7 +606,7 @@ void Menu::place(Fonts& f, int64_t now)
     int at_now = scrolls_ ? std::max(view_px(), 0) : first_;
     bool moved = off_was >= 0 && ran == scrolls_ &&
                  (at_now != off_was || (!scrolls_ && (relaid ? skip_from : skip_) != drawn_skip_));
-    fade_.track(bar_.on(), moved || held(), now);
+    fade_.track(bar_, moved || held(), now);
     if (!held())
         fade_.release(now);
     drawn_first_ = at_now;
@@ -664,7 +664,7 @@ void Menu::lay_rows()
     }
     first_ = std::max(first_, pin_);
     shown_ = (int)rows_.size();
-    bar_ = thumb_of(win_y_, bottom_px_, win_h_, total_, off);
+    bar_ = thumb_held(thumb_of(win_y_, bottom_px_, win_h_, total_, off), scroll_);
 }
 
 void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh, int skip_px, const RowInk& ink,
@@ -976,12 +976,19 @@ Menu::At Menu::at() const
     return {first_, std::max(view_px(), 0) - y_[(size_t)k], free_};
 }
 
-bool Menu::grab(fx y, int64_t at)
+ThumbMap Menu::edge_map() const
+{
+    return scrolls_ ? thumb_map(px_pos(win_y_), px_pos(bottom_px_), px_pos(win_h_), px_pos(total_)) : ThumbMap{};
+}
+
+bool Menu::grab(fx x, fx y, int64_t at, int64_t now)
 {
     int was = view_px();
     caught_ = scroll_.grab(at);
     if (laid_ && view_px() != was)
         lay_rows();
+    edge_.press(x, y, edge_map(), scroll_.pos(), fade_.at(now) > 0);
+    caught_ = caught_ || edge_.on_thumb();
     touch_ = Touch::Down;
     last_y_ = y;
     vel_.clear();
@@ -994,19 +1001,38 @@ bool Menu::drag(fx x, fx y, fx x0, fx y0, int64_t at, int64_t now)
     if (!laid_ || touch_ == Touch::Up || touch_ == Touch::Off)
         return false;
     vel_.add(at, y);
-    heading_ = y < last_y_ ? 1 : y > last_y_ ? -1 : heading_;
+    int way = y < last_y_ ? 1 : y > last_y_ ? -1 : heading_;
+    heading_ = edge_.on() ? heading_ : way;
     last_y_ = y;
     if (touch_ == Touch::Down) {
         int64_t dx = (int64_t)x - x0, dy = (int64_t)y - y0, slop = std_u(tok::touchSlop);
         if (dx * dx + dy * dy <= slop * slop)
             return false;
         touch_ = axis_of(dx, dy) == Axis::Horizontal ? Touch::Off : Touch::Drag;
-        if (touch_ == Touch::Drag)
+        if (touch_ != Touch::Drag)
+            return false;
+        edge_.press(x0, y0, edge_map(), scroll_.pos(), false);
+        if (edge_.begin(scroll_, edge_map(), x, y, at)) {
+            heading_ = y > y0 ? 1 : -1;
+            lay_rows();
+        } else {
             scroll_.begin(y, at);
-        return touch_ == Touch::Drag;
+        }
+        return true;
+    }
+    if (edge_.on() && !edge_.follow(scroll_, edge_map(), x)) {
+        touch_ = Touch::Off;
+        edge_.drop();
+        scroll_.end_drag();
+        return true;
     }
     int was = view_px();
+    pos64 from = scroll_.pos();
     scroll_.drag(y, at);
+    if (edge_.on()) {
+        pos64 to = scroll_.map_aim(), by = to == scroll_.pos() ? to - from : to - scroll_.pos();
+        heading_ = by > 0 ? 1 : by < 0 ? -1 : heading_;
+    }
     return scrolled(was, now) || held_back();
 }
 
@@ -1014,14 +1040,16 @@ bool Menu::release(fx y, int64_t at, int64_t now, bool stop)
 {
     Touch was = std::exchange(touch_, Touch::Up);
     bool caught = std::exchange(caught_, false);
+    bool edge = was == Touch::Drag && edge_.on(), lost = edge_.lost(scroll_);
+    edge_.drop();
     if (was == Touch::Drag) {
         int px = view_px();
         vel_.add(at, y);
-        if (stop)
+        if (stop || lost)
             scroll_.end_drag();
         else
             scroll_.release(now, vel_);
-        if (laid_ && view_px() != px)
+        if (laid_ && (edge || view_px() != px))
             lay_rows();
     }
     return caught || was == Touch::Drag || was == Touch::Off;
@@ -1029,13 +1057,29 @@ bool Menu::release(fx y, int64_t at, int64_t now, bool stop)
 
 void Menu::drop_touch(int64_t now)
 {
+    bool edge = edge_dragging();
     if (std::exchange(touch_, Touch::Up) == Touch::Drag)
         scroll_.release(now, 0);
+    scroll_.give_up();
     caught_ = false;
+    edge_.drop();
+    if (laid_ && edge)
+        lay_rows();
 }
 
 bool Menu::advance(int64_t now)
 {
+    if (laid_ && edge_dragging() && !scroll_.moving()) {
+        int was = view_px();
+        scroll_.again();
+        return scrolled(was, now);
+    }
+    if (laid_ && scroll_.late()) {
+        int was = view_px();
+        heading_ = scroll_.late_by() < 0 ? -1 : 1;
+        scroll_.catch_up();
+        return scrolled(was, now) || !scroll_.late();
+    }
     if (!laid_ || !scroll_.moving())
         return false;
     if (int64_t v = scroll_.velocity())
@@ -1157,7 +1201,7 @@ bool Menu::step(int delta, int64_t now, bool hold)
 {
     if (dragging())
         return false;
-    if (gliding() && !scroll_.returning())
+    if (scroll_.late() || (gliding() && !scroll_.returning()))
         scroll_.stop();
     if (read_only_)
         return scroll_to(first_ + delta, now);

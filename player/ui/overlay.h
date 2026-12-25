@@ -157,15 +157,17 @@ public:
     void place(Fonts& f, int64_t now);
     bool scrolls() const { return scrolls_; }
     bool dragging() const { return touch_ == Touch::Drag; }
+    bool edge_dragging() const { return dragging() && edge_.on(); }
     bool gliding() const { return scroll_.moving(); }
-    bool moves() const { return dragging() || gliding(); }
+    bool pulls() const { return dragging() || scroll_.late(); }
+    bool moves() const { return pulls() || gliding(); }
     bool held_back() const { return scroll_.held_back(); }
     int heading() const { return heading_; }
     pos64 offset() const { return scroll_.pos(); }
     int view_px() const { return px64(scroll_.pos()); }
     int total_px() const { return total_; }
     Rect window() const { return {0, win_y_, kPortraitW, win_y_ + win_h_}; }
-    bool grab(fx y, int64_t at);
+    bool grab(fx x, fx y, int64_t at, int64_t now);
     bool drag(fx x, fx y, fx x0, fx y0, int64_t at, int64_t now);
     bool release(fx y, int64_t at, int64_t now, bool stop);
     void drop_touch(int64_t now);
@@ -177,6 +179,7 @@ public:
     bool advance(int64_t now);
     void bound(int y0, int y1);
     void pin() { scroll_.bound(scroll_.pos(), scroll_.pos()); }
+    void give_up() { scroll_.give_up(); }
     void focus_row(int i, int64_t now)
     {
         list_.set_focus(i, 0, now, false);
@@ -346,6 +349,8 @@ private:
     Touch touch_ = Touch::Up;
     fx last_y_ = 0;
     Scroll scroll_{ScrollKind::List};
+    EdgeDrag edge_;
+    ThumbMap edge_map() const;
     Velocity vel_;
     bool held_ = false;
     bool free_ = false, flow_ = false, relayout_ = false;

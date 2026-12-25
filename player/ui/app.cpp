@@ -10588,6 +10588,9 @@ void App::link_update_ready(int64_t now, bool package, const std::string& name, 
     if (!package) {
         if constexpr (board::card_image(board::kUpdateKind)) {
             upt_push_ = true;
+#ifdef FD_IMAGE_NOTICE
+            upt_go_ = go ? version : "";
+#endif
             return;
         }
         if constexpr (board::kUpdateKind != board::UpdateKind::V1Ota || !board::kRescue) {
@@ -11297,7 +11300,31 @@ void App::notice_install(int64_t now)
     else
         toast_.show(now, v + " not sent", "phone app not connected");
 }
+
+bool App::notice_go() const
+{
+    if (upt_go_.empty() || !upt_ready_ || upt_go_ != notice_.st.version || upt_go_ != upd_info_.version ||
+        upd_info_.sign == UptSign::Unsigned || upd_info_.sign == UptSign::Older)
+        return false;
+    std::vector<FwChange> seen = fw_changes_since(notice_.notes, version_);
+    std::vector<FwChange> own = fw_changes_since(upd_info_.changes, version_);
+    return std::equal(seen.begin(), seen.end(), own.begin(), own.end(), [](const FwChange& a, const FwChange& b) {
+        return a.version == b.version && a.lines == b.lines;
+    });
+}
 #endif
+
+void App::update_yes(int64_t now)
+{
+    if (sys_ && sys_->update_run()) {
+        upd_confirmed_ = true;
+        return;
+    }
+    fprintf(stderr, "funeos: update refused\n");
+    upd_hold_ = false;
+    if (sys_ && (sys_->exported() || sys_->card_changing() || sys_->card_run()))
+        toast_.show(now, "update firmware", "card busy, try again");
+}
 
 void App::open_news(int64_t now)
 {
@@ -12996,14 +13023,8 @@ void App::dialog_act(const std::string& item, int64_t now)
         return;
     }
     if (dialog_ == DialogKind::Update) {
-        if (item == kYes && sys_ && sys_->update_run()) {
-            upd_confirmed_ = true;
-        } else if (item == kYes) {
-            fprintf(stderr, "funeos: update refused\n");
-            upd_hold_ = false;
-            if (sys_ && (sys_->exported() || sys_->card_changing() || sys_->card_run()))
-                toast_.show(now, "update firmware", "card busy, try again");
-        }
+        if (item == kYes)
+            update_yes(now);
         return;
     }
     if (dialog_ == DialogKind::Rebuild) {
@@ -32840,8 +32861,23 @@ void App::tick_at(int64_t now)
                   kYes, kNo, now);
     }
     bool pushed = upt_ready_ && !kbd_.active() && !rescue_;
+#ifdef FD_IMAGE_NOTICE
+    if (upt_ready_ && !upt_go_.empty() &&
+        (off_ || over_ != Over::None || kbd_.active() || dap_audible() || !sys_ || sys_->exported() ||
+         sys_->usb_mtp_up() || sys_->card_changing() || sys_->card_run()))
+        upt_go_.clear();
+    if (pushed && !update_pending_ && !po_ && page_settled() && notice_go()) {
+        upt_ready_ = pushed = false;
+        log_event("funeos: %s installs, its changes are those of its notice\n", upt_go_.c_str());
+        upt_go_.clear();
+        update_yes(now);
+    }
+#endif
     if ((update_pending_ || pushed) && !off_ && !po_ && over_ == Over::None && page_settled()) {
         update_pending_ = upt_ready_ = false;
+#ifdef FD_IMAGE_NOTICE
+        upt_go_.clear();
+#endif
         FwImage m = upt_image(upd_info_);
         bool norec = fw_norec_;
         fw_norec_ = false;

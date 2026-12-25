@@ -981,10 +981,12 @@ public:
     std::optional<bool> notice_due(const FwNotice& n) const;
     bool notice_ready(FwNotice n);
     void notice_install(int64_t now);
+    bool notice_go() const;
 #endif
     void link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha,
                            const std::string& version, uint32_t seq, bool go = false);
     void link_ask_done(const LinkAnswer& a, int64_t now);
+    void update_yes(int64_t now);
     void link_want_end(const LinkAnswer& a, const std::string& version);
     void set_bt_sending(bool sending);
     void set_bt_holding(bool holding) { bt_holding_ = holding; }
@@ -5933,7 +5935,7 @@ private:
 #ifdef FD_IMAGE_NOTICE
     FwNotice notice_;
     bool notice_ask_ = false, notice_again_ = false;
-    std::string notice_shown_;
+    std::string notice_shown_, upt_go_;
     uint32_t notice_owed_ = 0;
 #endif
     int64_t quiet_from_ = 0, pl_toast_at_ = 0;

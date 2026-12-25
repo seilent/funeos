@@ -68,6 +68,7 @@ constexpr uint32_t kLinkRideIdleMs = 120000;
 constexpr int64_t kLinkArtStallMs = 10000;
 constexpr int64_t kLinkLatchMs = 75000;
 constexpr int64_t kLinkLatchCapMs = 3600000;
+constexpr int64_t kLinkWantMs = 1800000;
 constexpr int64_t kLinkLatchGapMs = 300000;
 constexpr uint8_t kLinkLatchPkg = 1;
 constexpr uint8_t kLinkLatchUpd = 2;
@@ -965,6 +966,7 @@ private:
     uint8_t ask_type_ = 0;
     struct Want {
         uint32_t gen = 0, seq = 0;
+        int64_t at = 0;
         std::string version, hash;
     };
     Want want_;

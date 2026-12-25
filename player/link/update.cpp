@@ -226,7 +226,8 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
         j.kind = UpdJob::Begin;
         j.size = (uint32_t)c.body.u("size");
         j.md5 = c.body.str("md5");
-        if (!code && want_.gen && p.gen == want_.gen && st.version == want_.version && st.seq == want_.seq) {
+        if (!code && want_.gen && p.gen == want_.gen && now - want_.at < kLinkWantMs && st.version == want_.version &&
+            st.seq == want_.seq) {
             uint8_t h[sig::kShaLen];
             sig::sha256(j.sig.data(), j.sig.size(), h);
             j.go = hex_str(h, sizeof h) == want_.hash;
@@ -451,6 +452,7 @@ bool LinkServer::upd_want(const std::string& version, uint32_t seq, const std::s
             continue;
         want_.gen = p.gen;
         want_.seq = seq;
+        want_.at = now;
         want_.version = version;
         want_.hash = hash;
         return true;

@@ -17888,7 +17888,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         if (look.badge && !card.empty() && high && y + uni.y0 < card.y1 + clear)
             y = std::max(y, std::min(card.y1 + clear - uni.y0, low_end));
         else if (look.badge && !card.empty() && !high && y + uni.y1 > card.y0 - clear)
-            y = card.y0 - clear - uni.y1;
+            y = std::min(y, std::max(card.y0 - clear - uni.y1, std::min(-uni.y0, card.y0 - uni.y1)));
         if (look.lamp < look.n_sprites && y + uni.y0 < z && x + uni.x1 > sw / 2 - z / 2 && x + uni.x0 < sw / 2 + z / 2)
             y = std::max(y, std::min(z - uni.y0, low_end));
     };

@@ -130,6 +130,8 @@
 0131-usb-chipidea-udc-complete-a-failed-iso-packet-with-no-data.patch
 0132-usb-chipidea-udc-fix-DMA-and-SG-cleanup-in-_ep_nuke.patch
 0133-usb-chipidea-udc-unmap-a-dequeued-request-by-the-device-that-mapped-it.patch
+0134-usb-gadget-f_ncm-bounds-checks.patch
+0135-usb-gadget-u_ether-port_usb-under-lock.patch
 0136-usb-chipidea-udc-add-CI_HDRC_CONTROLLER_PULLUP_EVENT-event.patch
 0137-usb-chipidea-imx-add-imx_usbmisc_pullup-hook.patch
 0138-usb-chipidea-imx-implement-workaround-for-ERR051725.patch

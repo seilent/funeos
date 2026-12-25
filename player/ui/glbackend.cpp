@@ -21,6 +21,7 @@ constexpr board::GlRoute gl_route(board::GlKey k) { return board::kGlRoutes[(int
 static_assert(std::size(board::kGlRoutes) == (size_t)board::GlKey::Stale + 1, "a GL route for every GL key");
 
 constexpr int kCopyLeast = 64;
+constexpr int64_t kPassStillTicks = 4;
 constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFrameNs + 1) * kGpuUpTick;
 
 constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump", "Press",      "NpUnder", "NpAhead",
@@ -2034,7 +2035,8 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                     return q.known && q.e.r.y0 < q.view.y1 && q.view.y0 < q.e.r.y1;
                 });
                 int64_t cap[kGlPieces];
-                std::fill(cap, cap + np, kGpuUpTick);
+                bool wide = board::kGlUpSpans == 0 && pass_still_ && gpu_key_def(keys[0]).kind == GpuKind::Master;
+                std::fill(cap, cap + np, wide ? kPassStillTicks * kGpuUpTick : kGpuUpTick);
                 for (int pi = 0; pi < (gpu_key_def(keys[0]).piece ? 2 * np : np) && budget > 0; pi++) {
                     k = keys[pi % np];
                     bool piece = gpu_key_def(k).piece;
@@ -2184,8 +2186,10 @@ void GlBackend::rest_step(const RestTick& tick)
     drag_pass_ = drag;
     pass_ = tick.only;
     pass_n_ = tick.only_n;
+    pass_still_ = tick.only && tick.still;
     warm_rest(tick);
     pass_ = nullptr;
+    pass_still_ = false;
     drag_pass_ = false;
 }
 

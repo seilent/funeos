@@ -1416,6 +1416,7 @@ private:
     bool scheme_held_ = false, drag_pass_ = false, lyr_after_ = false, lyr_slow_ = false;
     const uint16_t* pass_ = nullptr;
     int pass_n_ = 0;
+    bool pass_still_ = false;
     int scheme_ticks_ = 0;
     Rect owed_;
     uint32_t probe_ = 0;

@@ -879,6 +879,14 @@ void App::qp_landed(const TileCache::LandedList& landed)
     for (int p = 0; p < qp_pages(); p++)
         if (qp_.page_lands(p * kPortraitH, qp_page_rows(p), landed))
             qp_page_redo(p);
+    qp_lands_owed_ = true;
+    qp_lands_apply();
+}
+
+void App::qp_lands_apply()
+{
+    if (qp_noting() || !std::exchange(qp_lands_owed_, false))
+        return;
     qp_dirty();
 }
 
@@ -2601,7 +2609,9 @@ const char* App::pan_wait_why(bool front, int64_t now, bool art)
     if (!why && pan_wait_.pages < qp_pages_ticks())
         why = qp_pages_owed();
 #ifdef FD_GL
-    if (!why && pan_wait_.menu && !*menu_refusal() && backend_.master_owed(home_src_, kLayerMenu, layer1_gen_))
+    if (!why && pan_wait_.menu && !*menu_refusal() &&
+        (backend_.master_owed(home_src_, kLayerMenu, layer1_gen_) ||
+         (front && backend_.master_owed(home_src_, kLayerMenu1, menu1_gen_))))
         why = "menu";
     if (!why && pan_wait_.on && backend_.pieces_owed(home_src_, kLayerQp))
         why = "qp copy";
@@ -2626,6 +2636,7 @@ bool App::pan_wait(bool front, bool drag, fx x, int64_t now)
         pan_moving_ || pan_drag_ || front == qp_front_ || (front && !prefs().quickplay) ||
         (board::kSaverGroundCut && saver_.visible(now)) || !qp_back())
         return false;
+    qp_lands_apply();
     pan_wait_view(front, now);
     const char* why = pan_wait_why(front, now, true);
     if (!why)
@@ -2692,6 +2703,10 @@ void App::pan_wait_tick(int64_t now)
             int64_t left = room;
             backend_.master_warm(home_src_, kLayerMenu, layer1_gen_, left);
             backend_.master_copy(home_src_, kLayerMenu, layer1_gen_);
+            if (w.front) {
+                backend_.master_warm(home_src_, kLayerMenu1, menu1_gen_, left);
+                backend_.master_copy(home_src_, kLayerMenu1, menu1_gen_);
+            }
         }
 #endif
         reserve_off_ = true;
@@ -2762,6 +2777,7 @@ void App::pan_wait_drop(const char* why)
         }
     }
     pan_wait_ = PanWait{};
+    qp_lands_apply();
     held_due_ = held_due_ || !held_.empty();
 }
 
@@ -2814,6 +2830,7 @@ void App::pan_stop(int64_t now)
 {
     pan_moving_ = false;
     qp_note_end();
+    qp_lands_apply();
     pan_until_ = std::min(pan_until_, now);
     motion_end(now);
     front_dirty_ = true;
@@ -4057,6 +4074,7 @@ void App::pan_finish(int64_t now)
 #endif
         pan_moving_ = pan_end_built_ = pan_finishing_ = false;
         qp_note_end();
+        qp_lands_apply();
         pan_press_warm(false);
         if (!backend_.scratch().windows_on)
             pan_pages_drop();
@@ -6249,7 +6267,8 @@ void App::svc_art_ready(const std::string& id, const std::string& ref)
         for (int p = 0; p < qp_pages(); p++)
             if (qp_.page_shows_art(p * kPortraitH, qp_page_rows(p), id, ref))
                 qp_page_redo(p);
-        qp_dirty();
+        qp_lands_owed_ = true;
+        qp_lands_apply();
     }
     for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
         if (pg->shows_art(id, ref)) {
@@ -32170,6 +32189,9 @@ void App::tick_at(int64_t now)
         rt.np_touch = phase_ == Phase::Np && (touch_held() || np_.interacting(now));
         rt.down = down_tick_;
         rt.input = input_waiting_ && input_waiting_();
+        bool idle = !moving || (undrawn_ > 0 && !press && !front_dirty_ && !full_ && !retry_ &&
+                                toast_drawn_ == toast_.visible(now));
+        rt.still = pan_wait_.on && idle && !qp_pending_ && !down_tick_ && !rt.input && !motion_term();
         rt.held = np_cold_pend_;
         rt.rest_wait = rest_wait_ || (list_run_ && !backend_.layer_whole(kRestPage, list_rest_ver_));
         rt.direct = frame_direct_;
@@ -37501,6 +37523,7 @@ void App::qp_page_tick()
     qp_window();
     if (qp_note_on_ && !qp_noting())
         qp_note_end();
+    qp_lands_apply();
     uint64_t base = qp_base();
     if (base != qp_redo_base_) {
         qp_redo_base_ = base;

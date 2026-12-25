@@ -4386,6 +4386,7 @@ private:
     void qp_dirty();
     void qp_pages_dirty();
     void qp_landed(const TileCache::LandedList& landed);
+    void qp_lands_apply();
     bool in_stack(PageId id) const
     {
         return std::any_of(stack_.begin(), stack_.end(), [id](const StackEntry& s) { return s.id == id; });
@@ -6009,7 +6010,7 @@ private:
     };
     mutable std::vector<QpNoted> qp_note_;
     uint64_t qp_note_base_ = 0;
-    bool qp_note_on_ = false;
+    bool qp_note_on_ = false, qp_lands_owed_ = false;
     int pan_aq_ = 256;
     struct PanPane {
         bool on = false, ok = false;

@@ -728,7 +728,7 @@ bool Quickplay::render_page(Canvas& c, int top, std::vector<QpArt>* arts, bool n
             Look& l = looks_[(size_t)i];
             if (l == Look::New)
                 l = img || cover == CoverTile::None ? Look::Art : Look::Plain;
-            if (l == Look::Plain && img) {
+            if (l == Look::Plain && (img || cover == CoverTile::None)) {
                 img = nullptr;
                 cover = CoverTile::Wait;
             }

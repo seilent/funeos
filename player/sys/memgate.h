@@ -46,6 +46,8 @@ public:
     GateStep tick(int64_t ms, bool healthy);
     long gate_kb() const { return gate_kb_; }
     long avail_kb() const { return avail_kb_; }
+    long floor_kb() const { return floor_kb_; }
+    bool read_now() const { return fresh_; }
 
 private:
     MemGatePaths p_;
@@ -53,7 +55,7 @@ private:
     void end();
 
     long gate_kb_ = 0, floor_kb_ = board::kMemFloorKb, avail_kb_ = -1;
-    bool off_ = false, dev_ = false;
+    bool off_ = false, dev_ = false, fresh_ = false;
     int beats_ = 0, over_ = 0;
     int64_t last_ = -1;
 };

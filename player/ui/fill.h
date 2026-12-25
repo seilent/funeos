@@ -36,7 +36,7 @@ inline std::string fill_done_line(int64_t ms, const App& app, const TileCache& t
     snprintf(buf, sizeof buf,
              "funeos: mem fill done in %lld ms, tiles %zu of %zu kB, glyphs %zu of %zu kB, scaled glyphs %zu of %zu "
              "kB, decode %zu of %zu kB, %zu searches cached\n",
-             (long long)ms, tiles.bytes() / 1024, tiles.room() / 1024, fonts.plain_bytes() / 1024,
+             (long long)ms, tiles.bytes() / 1024, std::min(tiles.room(), tiles.cap()) / 1024, fonts.plain_bytes() / 1024,
              board::kMem.glyphs / 1024, fonts.scaled_bytes() / 1024, board::kMem.glyphs_scaled / 1024,
              mem::g_decode_peak.load() / 1024, mem::g_decode_cap.load() / 1024, app.searches_cached());
     return buf;

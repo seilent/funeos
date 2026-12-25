@@ -245,8 +245,10 @@ trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite ""
 trait kUsbMaxPowerByMode 1
-trait kMem {gate=Total,gate_total_kb=262144,gate_net_kb=0,ledger=0,tiles=2796202,glyphs=1048576,glyphs_scaled=262144,search=4,search_bytes=0,read_ahead=1048576,read_chunk=262144,prefetch=0,art_source=3937428,bt_art_source=791700,ram_kb=467932,copies=0}
+trait kMem {gate=Total,gate_total_kb=262144,gate_net_kb=0,ledger=0,tiles=25165824,glyphs=4194304,glyphs_scaled=1048576,search=32,search_bytes=1048576,read_ahead=4194304,read_chunk=262144,prefetch=0,art_source=3937428,bt_art_source=791700,ram_kb=467932,copies=0}
 trait kMemFloorKb 8192
+trait kTilesLow 2796202
+trait kTilesFreeKb 16384
 trait kMemPlay {plateau_kb=24280,excursion_kb=2800}
 trait kArtAhead 1
 trait kAheadFloorKb 9984
@@ -286,7 +288,7 @@ trait kMixRateMax 192000
 trait kPcmRateList {0}
 trait kPhoneRingKb 5120
 trait kStreamPoolChunks 80
-trait kStreamMoovKb 1024
+trait kStreamMoovKb 4096
 trait kPhoneNextChunks 16
 trait kPhoneWav 0
 trait kPhoneAdvert 0

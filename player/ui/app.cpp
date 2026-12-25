@@ -11889,8 +11889,7 @@ void App::page_form(bool hide_focus, bool covered, bool chrome, bool count, Rect
     page_ended_ = over_card(over_);
     Rect r = page_damage(gen, hide_focus, covered, chrome, count ? site : Rect{}, parts, n);
     if constexpr (!Backend::kWarm) {
-        bool closing = close_mark_ && !count && page_covered_ && !covered;
-        if (!closing || hide_focus != page_hide_ || chrome != page_chrome_) {
+        if (std::exchange(page_bare_, false) || style_on()) {
             r = parts[0] = kScreen;
             n = 1;
         }
@@ -25293,9 +25292,7 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
             if (search_query_.empty() || search_clear_) {
                 pop_page(now);
             } else {
-                close_mark_ = true;
                 close_keyboard(now);
-                close_mark_ = false;
             }
             return;
         }
@@ -25303,9 +25300,7 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
             discard_slot_ = -1;
             open_dialog(DialogKind::Discard, "discard text?", {kYes, kNo}, 1, now);
         } else {
-            close_mark_ = true;
             close_keyboard(now);
-            close_mark_ = false;
         }
         return;
     case Keyboard::Act::Done: {
@@ -54539,6 +54534,7 @@ void App::frame_at(int64_t now, Presenter& p)
         pan_drag_)
         lat_at_ = -1;
     if (over_ == Over::None) {
+        page_bare_ = true;
         backend_.scratch().drop_scrim();
         backend_.scratch().drop_flat();
     }

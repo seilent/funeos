@@ -7905,7 +7905,7 @@ private:
     HeldRows damage_rows_;
     Rect timed_rows_[DamageLog::kParts];
     int timed_n_ = 0;
-    bool close_mark_ = false;
+    bool page_bare_ = true;
 };
 
 }

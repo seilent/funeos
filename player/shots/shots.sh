@@ -670,10 +670,11 @@ usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:acti
     usbdac:500:settings:feedback usbdac:500:settings:btoff)
 [[ $board == a30 ]] && usbdac_list+=(usbdac:500:host:btoff usbdac:500:eq:btoff usbdac:500:eq:bt
     usbdac:500:settings:output:leave)
-[[ $board == v1 || $board == a30 ]] && usbdac_list+=(usbdac:500:settings:output usbdac:500:settings:output:bt
+[[ $board == a105 ]] && usbdac_list+=(usbdac:500:host:btoff)
+[[ $board == v1 || $board == a30 || $board == a105 ]] && usbdac_list+=(usbdac:500:settings:output usbdac:500:settings:output:bt
     usbdac:500:settings:output:np usbdac:500:settings:output:sheet usbdac:500:settings:output:sheet2)
-[[ $board == v1 || $board == r1 || $board == a30 ]] && usbdac_list+=(usbdac:500:settings:output:nooutput)
-[[ $board == a105 ]] || shot_list+=("${usbdac_list[@]}")
+[[ $board == v1 || $board == r1 || $board == a30 || $board == a105 ]] && usbdac_list+=(usbdac:500:settings:output:nooutput)
+shot_list+=("${usbdac_list[@]}")
 stream_list=(stream:1000:rest stream:600:end stream:1500:page stream:150:press stream:0:fling stream:16:fling
     stream:33:fling stream:50:fling stream:66:fling stream:100:fling stream:200:fling stream:600:fling stream:0:flingback
     stream:33:flingback stream:100:flingback stream:600:flingback stream:33:toastfling

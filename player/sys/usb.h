@@ -106,8 +106,9 @@ private:
     void apply();
     bool job_holds() const { return hold_ && hold_(); }
     bool gadget_ready() const;
-    std::string read_state() const;
+    std::string read_state(bool* up = nullptr) const;
     std::string udc_name() const;
+    std::string udc_name(const std::string& name) const;
     UsbMode current() const;
     void gadget(UsbMode to, bool cls);
     int write_set(UsbMode to, bool adb, bool cls);

@@ -277,7 +277,7 @@ void Sys::mtp_card()
     if (!board::kMtp)
         return;
     MountLine m;
-    bool mounted = sd_.state() == SdState::Mounted && !sd_.card_run() && sd_.mounted(&m);
+    bool mounted = sd_.state() == SdState::Mounted && !sd_.card_run() && sd_.take_mount(&m);
     bool ro = mounted && (m.opts.compare(0, 2, "ro") == 0 && (m.opts.size() == 2 || m.opts[2] == ','));
     mtp_.card(mounted, ro, mounted ? kCardDir : "");
 }
@@ -1179,11 +1179,17 @@ void Sys::tick(int64_t now)
     if constexpr (board::kFormatK)
         keep_tick();
     usb_.mtp_poll();
-    if (now >= check_at_) {
-        check_at_ = now + 1000;
+    bool card = now >= check_at_;
+    if (card) {
+        check_at_ = now + kCheckMs;
         sd_.check();
         read_hold();
         mtp_card();
+    }
+    if (now >= usb_at_ || (!lit_ && card)) {
+        usb_at_ = check_at_ - (lit_ ? kCheckMs / 2 : 0);
+        while (usb_at_ - now < kCheckMs / 2)
+            usb_at_ += kCheckMs;
         usb_.set_online(batt_.usb());
         usb_.poll();
         usbnet_.poll(usb_.web_up() && !netoff_);
@@ -1195,8 +1201,9 @@ void Sys::tick(int64_t now)
     }
     mtp_events(now);
     collect();
-    next_ = sd_.pending() || power_wait_ || usb_.mtp_waiting() || batt_.waiting() ? std::min(check_at_, now + 50)
-                                                                                  : check_at_;
+    next_ = std::min(check_at_, usb_at_);
+    if (sd_.pending() || power_wait_ || usb_.mtp_waiting() || batt_.waiting())
+        next_ = std::min(next_, now + 50);
     if (board::kMtp)
         next_ = std::min(next_, mtp_.next_at(now));
 }

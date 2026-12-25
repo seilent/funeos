@@ -655,6 +655,8 @@ bool find_mount(const std::string& text, const std::string& dst, MountLine* out)
         char src[1024], d[1024], type[64], opts[1024];
         std::string line = text.substr(a, b - a);
         a = b + 1;
+        if (line.find(dst) == std::string::npos)
+            continue;
         if (sscanf(line.c_str(), "%1023s %1023s %63s %1023s", src, d, type, opts) != 4 || dst != d)
             continue;
         if (out)
@@ -1270,6 +1272,7 @@ void SdMachine::observe_mount(const MountLine& m, bool boot)
 
 void SdMachine::set(SdState s)
 {
+    seen_ = false;
     if (s != state_)
         log_event("funeos: sd %s -> %s\n", sd_state_name(state_), sd_state_name(s));
     if (s != SdState::Mounted)
@@ -1411,6 +1414,14 @@ bool SdMachine::lun_empty(std::string* value) const
 }
 
 bool SdMachine::mounted(MountLine* m) const { return find_mount(read_small(p_.mounts), p_.mnt_name, m); }
+
+bool SdMachine::take_mount(MountLine* m)
+{
+    if (!std::exchange(seen_, false))
+        return mounted(m);
+    *m = std::move(seen_mount_);
+    return true;
+}
 
 bool SdMachine::releasing() const { return state_ == SdState::Releasing && !ui_end_; }
 
@@ -3042,6 +3053,7 @@ bool SdMachine::made_held() const
 
 void SdMachine::check()
 {
+    seen_ = false;
     if (observe())
         return;
     if (parked_)
@@ -3092,6 +3104,9 @@ void SdMachine::check()
                 if (have_vol_)
                     record("deep");
             }
+        } else {
+            seen_ = true;
+            seen_mount_ = std::move(m);
         }
         return;
     case SdState::Releasing:

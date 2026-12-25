@@ -342,6 +342,7 @@ public:
     bool present(const std::string& disk) const;
     bool lun_empty(std::string* value = nullptr) const;
     bool mounted(MountLine* m = nullptr) const;
+    bool take_mount(MountLine* m);
     bool busy() const;
     bool releasing() const;
     SdThen releasing_then() const { return then_; }
@@ -503,6 +504,8 @@ private:
     std::string disk_, last_disk_, dir_key_;
     MountLine cap_;
     bool have_cap_ = false, parked_ = false, kick_ = false, last_present_ = false, mount_failed_ = false;
+    bool seen_ = false;
+    MountLine seen_mount_;
     bool busy_logged_ = false, ro_noted_ = false, ro_by_check_ = false, forced_ = false, check_own_ = false;
     bool have_vol_ = false, left_ = true, clearing_ = false, clear_refused_ = false, detaching_ = false;
     bool ejected_ = false;

@@ -20188,6 +20188,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (sys) {
             if (!first && library.booted())
                 sys->sd().settle();
+            sys->set_lit(app.screen_on());
             sys->tick(nms);
             if (batrec && batrec->due(nms))
                 batrec->tick(nms, battery_sample());

@@ -221,7 +221,7 @@ void Usb::watchdog()
 void Usb::unbound_check()
 {
     bool lone = board::kernel().gadget == board::Gadget::Configfs && debug_ && !watch_ && !adb_off_running() &&
-                !bound() && exists(p_.gadget + "/configs/c.1/ffs.adb");
+                !was_bound_ && exists(p_.gadget + "/configs/c.1/ffs.adb");
     lone_ = lone ? lone_ + 1 : 0;
     if (lone_ == 3) {
         fprintf(stderr, "funeos: usb udc unbound, adb linked, no adbd bind\n");
@@ -438,11 +438,12 @@ void Usb::stuck_step()
         rebind();
 }
 
-std::string Usb::udc_name() const
+std::string Usb::udc_name() const { return udc_name(trim(read_small(p_.gadget + "/UDC"))); }
+
+std::string Usb::udc_name(const std::string& name) const
 {
-    std::string u = trim(read_small(p_.gadget + "/UDC"));
-    if (!u.empty())
-        return u;
+    if (!name.empty())
+        return name;
     std::vector<std::string> names;
     if (DIR* d = opendir(p_.udc.c_str())) {
         while (dirent* e = readdir(d))
@@ -454,11 +455,15 @@ std::string Usb::udc_name() const
     return names.empty() ? "" : names[0];
 }
 
-std::string Usb::read_state() const
+std::string Usb::read_state(bool* up) const
 {
-    if (board::kernel().gadget == board::Gadget::AndroidUsb)
+    bool droid = board::kernel().gadget == board::Gadget::AndroidUsb;
+    std::string u = up || !droid ? trim(read_small(p_.gadget + "/UDC")) : "";
+    if (up)
+        *up = !u.empty();
+    if (droid)
         return trim(read_small(p_.gadget + "/state"));
-    std::string s = trim(read_small(p_.udc + "/" + udc_name() + "/state"));
+    std::string s = trim(read_small(p_.udc + "/" + udc_name(u) + "/state"));
     if (s == "configured" && !p_.composite.empty())
         return trim(read_small(p_.composite));
     return s == "configured" ? "CONFIGURED" : s == "not attached" ? "DISCONNECTED" : s;
@@ -483,8 +488,7 @@ UsbMode Usb::current() const
 
 void Usb::poll()
 {
-    state_ = read_state();
-    was_bound_ = bound();
+    state_ = read_state(&was_bound_);
     if (!was_bound_)
         adb_stash_ = false;
     charge_file_ = exists(p_.charge);
@@ -694,8 +698,9 @@ void Usb::mtp_step()
     mtp_wait_ = false;
     bool droid = board::kernel().gadget == board::Gadget::AndroidUsb;
     int64_t now = ops_.now_ms();
-    if (target() != UsbMode::Mtp) {
-        if (target() == UsbMode::Web && web_refusal() && mtp_->running()) {
+    UsbMode to = target();
+    if (to != UsbMode::Mtp) {
+        if (to == UsbMode::Web && web_refusal() && mtp_->running()) {
             if (tries_ < 2)
                 gadget(UsbMode::Web, false);
             return;
@@ -703,7 +708,6 @@ void Usb::mtp_step()
         if (mtp_->running() && !mtp_->stopping()) {
             mtp_->stop(now, 2000);
         } else if (droid && !mtp_->running() && gadget_ready() && current() == UsbMode::Mtp) {
-            UsbMode to = target();
             if (tried_mode_ != to)
                 tries_ = 0;
             if (tries_ < 2 && !mtp_left()) {
@@ -859,7 +863,7 @@ void Usb::feedback()
 {
     if (!board::kUacFeedback || !board::kUsbCleared)
         return;
-    if (current() != UsbMode::Audio || !bound() || !exists(p_.feedback)) {
+    if (!exists(p_.feedback) || current() != UsbMode::Audio || !bound()) {
         fb_written_ = -1;
         fb_failed_ = false;
         return;

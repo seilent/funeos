@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "../core/clock.h"
+#include "../core/fiber.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
 #include "../core/prof.h"
@@ -575,6 +576,8 @@ App::App(Fonts& fonts, TileCache& tiles)
 
 App::~App()
 {
+    if (unwind_.joinable())
+        unwind_.join();
     if constexpr (board::kMem.ledger)
         mem::drop(&search_cache_);
 }
@@ -13512,6 +13515,22 @@ const Playlist* App::shown_list(const std::string& source) const
 }
 
 bool App::saver_armed() const { return !saver_block(); }
+
+bool App::unwind_due() const { return saver_armed() && saver_.sliced() && !unwind_.joinable(); }
+
+void App::unwind_start()
+{
+    unwind_ = std::thread([] {
+        lower_priority(19, true);
+        prof::Use a = prof::use_now();
+        int64_t from = prof::mono_ns();
+        Fiber::prime();
+        prof::Use b = prof::use_now();
+        log_info("funeos: unwind ready in %.2f ms, cpu %.2f ms, faults %ld minor %ld major\n",
+                 (prof::mono_ns() - from) / 1e6, (b.cpu - a.cpu) / 1e6, b.minflt - a.minflt, b.majflt - a.majflt);
+    });
+    plat::name_thread(unwind_.native_handle(), "fd-unwind");
+}
 
 bool App::saver_mv_due() const
 {
@@ -32482,6 +32501,8 @@ void App::tick_at(int64_t now)
                 saver_.drop_lead(gone);
                 saver_warm_ = -1;
             }
+            if (unwind_due() && !rest_animating())
+                unwind_start();
             if (saver_armed() && saver_warm_ != due && now >= due - Saver::kLeadMs && now < due && !rest_animating()) {
                 saver_warm_ = due;
                 saver_text();

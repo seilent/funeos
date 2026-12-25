@@ -141,6 +141,7 @@ public:
     }
     void drop_lead(const char* why = "lead");
     void set_sliced(bool on) { sliced_ = on; }
+    bool sliced() const { return sliced_; }
     bool searching() const;
     bool start_moves() const;
     void search(int64_t now, bool moving);

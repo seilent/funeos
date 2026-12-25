@@ -36,6 +36,14 @@ public:
     Fiber& operator=(const Fiber&) = delete;
     ~Fiber() { drop(); }
 
+    static void prime()
+    {
+        try {
+            throw Dropped{};
+        } catch (const Dropped&) {
+        }
+    }
+
     void start(std::function<void()> f)
     {
         drop();

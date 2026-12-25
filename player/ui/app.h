@@ -10,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -3247,6 +3248,8 @@ private:
     bool go_home_guard(int64_t now);
     void home_under(int64_t now);
     bool saver_armed() const;
+    bool unwind_due() const;
+    void unwind_start();
     bool saver_mv_due() const;
     bool mv_known() const;
     uint64_t mv_key() const;
@@ -5606,6 +5609,7 @@ private:
     BandSrc band_src_;
     EqProfileI eq_sent_p_[kEqOutputs], eq_sent_c_[kEqOutputs];
     Saver saver_;
+    std::thread unwind_;
     int64_t t16_at_ = -1;
     int64_t saver_after_ms_ = (int64_t)(tok::settings_saverStart >> kFxBits) * 1000;
     int64_t saver_warm_ = -1, saver_asked_ = -1;

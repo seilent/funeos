@@ -270,11 +270,11 @@ shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin 
 shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
 [[ $board == v1 ]] && shot_list+=(btnp:500:keys:noshuffle)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookkeys:500 bookkeys:500:slow bookkeys:500:rings)
-[[ $board == v1 ]] && shot_list+=(btnp:1000:cases gswipe:48:nppair:@Lyrics_Busy:@Lyrics_Bright
-    npalbum:1000:clear:@Köln_Köln_Köln_Köln npalbum:1000:cut:@Ģirģa_Ģirģa_Ģirģa_Ģirģa
+[[ $board == v1 || $board == ap80 ]] && shot_list+=(btnp:1000:cases gswipe:48:nppair:@Lyrics_Busy:@Lyrics_Bright
     npalbum:1000:title:@Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ)
 [[ $board == ap80 ]] && shot_list+=(npalbum:1000:title:@Ễg_Ấy_Ễg_Ấy_Ễg_Ấy
     npalbum:1000:titlenext:@Ễg_Ấy_Ễg_Ấy_Ễg_Ấy npalbum:1000:titlenav:@Ễg_Ấy_Ễg_Ấy_Ễg_Ấy)
+[[ $board == v1 ]] && shot_list+=(npalbum:1000:clear:@Köln_Köln_Köln_Köln npalbum:1000:cut:@Ģirģa_Ģirģa_Ģirģa_Ģirģa)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:2500 bookpage:2500:long bookhist:1000 bookhist:500:sheet
     bookhist:500:sheet:qpoff)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:1000:rows bookpage:1000:long:rows bookhist:1000:sheet:end
@@ -584,7 +584,7 @@ lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000
 shot_list+=("${lyind_list[@]}")
 ringpress_list=()
 for r in home np0 np1 np2 npbt0 lymode1 backnp backalbum artist0 artist2 pairbt pairapp; do
-    [[ $board == v1 && $r == lymode1 ]] && continue
+    [[ ($board == v1 || $board == ap80) && $r == lymode1 ]] && continue
     for ph in rest down held tap up; do ringpress_list+=("ringpress:0:$r:$ph"); done
 done
 shot_list+=("${ringpress_list[@]}")

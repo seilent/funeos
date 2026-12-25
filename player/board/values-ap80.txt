@@ -250,8 +250,8 @@ trait kAheadFloorKb 12288
 trait kAheadSwitchKb 5888
 trait kAheadMarginKb 1024
 trait kCmaKb 0
-trait kArtPin {art=4194304,bt_art=1048576}
-trait kThumbPx {174,111,114,84,19,98}
+trait kArtPin {art=4346512,bt_art=1200784}
+trait kThumbPx {174,111,150,84,19,98}
 trait kEmmcDisk ""
 trait kArtAskedFirst 0
 trait kArtPreload 0
@@ -360,7 +360,7 @@ macro FD_READER -
 type Pix 4
 type Presenter fd::RotPresenter
 type Backend fd::CpuBackend
-thumbs 174 111 114 84 19 98
+thumbs 174 111 150 84 19 98
 tok u 1.5
 pred ab 0
 pred ap80 1

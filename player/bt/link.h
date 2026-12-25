@@ -99,6 +99,7 @@ private:
     void first_audio(const std::string& path, int64_t now);
     void send_volume();
     void send_delay(uint32_t frames);
+    void shut_live(int64_t now);
     void full_range();
     bool two_levels() const;
     int level() const;
@@ -143,7 +144,7 @@ private:
     int back_n_ = -1;
     int jack_n_ = -1;
     bool bt_prev_ = false;
-    bool last_absolute_ = false, live_seen_ = false, wired_ = false, blocked_ = false;
+    bool last_absolute_ = false, live_seen_ = false, live_shut_ = false, wired_ = false, blocked_ = false;
     uint32_t live_token_ = 0;
     uint32_t last_track_ = UINT32_MAX;
     BtTrack sent_;

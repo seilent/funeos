@@ -4205,6 +4205,13 @@ void Engine::output_loop()
             fill = 0;
         check_lost();
     };
+    auto mx_heavy = [](const PcmFormat& f) { return dsd_class(f) && f.rate > fd::board::kMixRateMax; };
+    auto mx_shut = [&](uint32_t tok) {
+        if (live_shut_.load(std::memory_order_relaxed) == tok)
+            return;
+        live_shut_.store(tok, std::memory_order_release);
+        note_event();
+    };
     auto mx_hold = [&, mx_close, mx_silence](bool keep) {
         MixLane& m = mx_;
         if (!m.l_paused)
@@ -4465,6 +4472,7 @@ void Engine::output_loop()
                 mx_hold(false);
             if ((l && !paused) || out_hold_.load() || rb_hold || stuck || dac_gated())
                 return false;
+            mx_shut(0);
             if (jack_gone() && sink_->next_dac()) {
                 if (jack_wait()) {
                     sink_open_ = open;
@@ -4489,10 +4497,17 @@ void Engine::output_loop()
             return true;
         }
         if (!m.joined) {
-            bool over = !m.pcm_live && (orate > fd::board::kMixRateMax || orate < 44100 ||
-                                        (dsd_class(fmt) && fmt.rate > fd::board::kMixRateMax));
-            if (lng || dop || info.channels != 2 || !m.rate || over) {
+            bool over = !m.pcm_live && (orate > fd::board::kMixRateMax || orate < 44100 || mx_heavy(fmt));
+            bool shut = lng || dop || info.channels != 2 || over;
+            mx_shut(shut ? m.tok : 0);
+            if (shut || !m.rate) {
                 m.tied = false;
+                while (shut && h && h->kind == REC_DATA && h->gen == m.gen) {
+                    took(h, h->frames - m.consumed);
+                    live_ring_.release();
+                    m.consumed = 0;
+                    h = live_ring_.peek();
+                }
                 if (m.rate && live_eof_.load()) {
                     live_drop(m.gen, m.gen + 2);
                     bool hold = m.l_paused;
@@ -4501,7 +4516,7 @@ void Engine::output_loop()
                     if (hold && !paused)
                         do_pause();
                 }
-                return mx_hold(!m.rate && !over);
+                return mx_hold(!shut);
             }
             mx_join();
         }
@@ -5069,7 +5084,8 @@ void Engine::output_loop()
             o.rate = next.rate(r->fmt.rate);
             bool kept_rate = !lng && (ratio.staged() || next.staged()) && o.rate == orate &&
                              std::max<uint32_t>(2, r->fmt.channels) == info.channels;
-            if (!dop && !(r->fmt.pad & kDopFlag) && (kept_rate || sink_->retune(o, si))) {
+            bool unjoin = fd::board::kHybrid && mx_.joined && mx_heavy(r->fmt);
+            if (!dop && !(r->fmt.pad & kDopFlag) && !unjoin && (kept_rate || sink_->retune(o, si))) {
                 fmt = r->fmt;
                 memcpy(rec_eqb, r->eqb, sizeof rec_eqb);
                 if constexpr (fd::board::kHybrid)

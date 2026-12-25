@@ -1,10 +1,13 @@
 #include "link.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "../core/input.h"
@@ -249,6 +252,23 @@ void BtLink::end_live(bool pause_phone, const char* why, int64_t now, bool reope
     jack_park_ = -1;
 }
 
+void BtLink::shut_live(int64_t now)
+{
+    bool shut = engine_->live_shut(live_token_);
+    if (shut == live_shut_ || live_ctl_ < 0)
+        return;
+    live_shut_ = shut;
+    char buf[64];
+    while (::recv(live_ctl_, buf, sizeof buf, MSG_DONTWAIT) > 0) {
+    }
+    const char* c = shut ? "Pause" : "Resume";
+    if (::send(live_ctl_, c, strlen(c), MSG_DONTWAIT | MSG_NOSIGNAL) < 0)
+        printf("funeos: bluetooth receive %s at %lld ms not sent: %s\n", c, (long long)now, strerror(errno));
+    else
+        log_event("funeos: bluetooth receive %s at %lld ms\n",
+                  shut ? "held, the track cannot be mixed" : "on again", (long long)now);
+}
+
 bool BtLink::pcm_running(const std::string& path) const
 {
     for (auto& c : m_.pcms)
@@ -468,7 +488,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             live_path_ = e.path;
             live_rate_ = e.rate;
             live_format_ = e.format;
-            live_seen_ = false;
+            live_seen_ = live_shut_ = false;
             gap_at_ = now + kBtGapWindowMs;
             gaps_ = gap_ms_ = gap_max_ = 0;
             if (e.path == reopen_path_) {
@@ -775,6 +795,9 @@ int64_t BtLink::next_at(int64_t now) const
 
 void BtLink::poll(int64_t now)
 {
+    if constexpr (board::kHybrid)
+        if (engine_ && !live_path_.empty())
+            shut_live(now);
     if (player_ && route_ && !route_->alt() && src_path_.empty() && reattach_until_ < 0)
         jack_n_ = player_->volume();
     if (uint32_t s = pipe_ ? pipe_->xruns() : 0; s != stalls_seen_) {

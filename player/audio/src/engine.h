@@ -501,6 +501,7 @@ public:
     uint32_t live_owner() const;
     uint32_t sole_owner() const;
     bool live_mixed(uint32_t token) const { return token && live_mix_tok_.load(std::memory_order_acquire) == token; }
+    bool live_shut(uint32_t token) const { return token && live_shut_.load(std::memory_order_acquire) == token; }
     void set_lane_gain(MixLaneId lane, int32_t q);
     void reroute();
     bool poll(EngineEvent& ev);
@@ -994,6 +995,7 @@ private:
     std::atomic<uint32_t> live_splices_{0};
     std::atomic<uint32_t> live_end_ack_{0};
     std::atomic<uint32_t> live_gone_{0};
+    std::atomic<uint32_t> live_shut_{0};
     std::atomic<uint32_t> live_in_fb_{4};
     static_assert(std::atomic<int>::is_always_lock_free);
     uint32_t live_frames() const

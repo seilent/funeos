@@ -13,7 +13,8 @@
 namespace fd::inst {
 
 constexpr uint16_t kSonyVid = 0x054c, kGoogleVid = 0x18d1, kUbootVid = 0x0525, kUbootPid = 0xa4a5;
-constexpr uint16_t kRecoveryPid = 0x4ee7, kFuneosPid = 0xd002, kFuneosMtpPid = 0x4ee2, kA105Bcd = 0x101;
+constexpr uint16_t kRecoveryPid = 0x4ee7, kFuneosPid = 0xd002, kFuneosMtpPid = 0x4ee2, kFuneosWebPid = 0x4eec;
+constexpr uint16_t kA105Bcd = 0x101;
 constexpr uint16_t kAudioVid = 0x22e1, kAudioPid = 0xf008;
 constexpr const char* kA105Product = "fune a105";
 constexpr uint16_t kStockMtpPid = 0x0cf3, kStockAdbPid = 0x0d00;

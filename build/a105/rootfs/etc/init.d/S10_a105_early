@@ -267,9 +267,21 @@ wl_boot() {
     kill -0 $p 2> /dev/null && kill -9 $p 2> /dev/null && say "wifi: $wl unbind still running after 5 s, left"
 }
 
+uac_mods() {
+    local e m
+    for m in u_audio usb_f_uac2; do
+        e=$("$r/sbin/insmod" "$r/lib/modules/$(uname -r)/$m.ko" 2>&1) || {
+            say "usb audio: insmod $m failed: $e"
+            return
+        }
+    done
+    say "usb audio: gadget modules loaded"
+}
+
 start() {
     mkdir -m 755 "$t"
     early || return 0
+    uac_mods
     vendor
     answer
     if [ -c "$r/dev/galcore" ] && chown root:gl "$r/dev/galcore" && chmod 660 "$r/dev/galcore"; then

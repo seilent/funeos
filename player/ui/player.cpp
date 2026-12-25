@@ -4069,6 +4069,7 @@ bool Player::tick(int64_t now)
                 setpriority(PRIO_PROCESS, (id_t)tid, 0);
         }
         save_state();
+        last_save_ = now_;
     } else if (vol_changed_ >= 0 && now - vol_changed_ >= kVolumeSaveMs) {
         save_state();
     }
@@ -4557,7 +4558,7 @@ void Player::save_state()
         return;
     if (save_hook_)
         save_hook_();
-    last_save_ = now_;
+    last_save_ = now_ - kSaveEveryMs / 4;
     vol_changed_ = -1;
     if (!persist_ || !eng_ || paths_)
         return;

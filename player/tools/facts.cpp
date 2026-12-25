@@ -84,6 +84,8 @@ const char* name(board::Gadget v)
         return "Vendor";
     case board::UacKind::Uac2:
         return "Uac2";
+    case board::UacKind::Sony:
+        return "Sony";
     }
     return nullptr;
 }

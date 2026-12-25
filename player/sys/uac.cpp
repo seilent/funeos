@@ -47,6 +47,7 @@ public:
             return;
         lo_ = std::max(lo, kPitchUnity - kPitchSpan);
         hi_ = std::min(hi, kPitchUnity + kPitchSpan);
+        dev.steer(kPitchUnity);
         set_us_ = int64_t(target_ms) * 1000 + us(pipe / kFrame / 2);
         edge_us_ = int64_t(target_ms) * 1000 + us(pipe / kFrame + dev.capacity());
     }

@@ -21044,6 +21044,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
     if constexpr (board::kUacKind == board::UacKind::Uac2)
         uac_dev = std::make_unique<fa::GadgetUacDev>(uac_root);
+    if constexpr (board::kUacKind == board::UacKind::Sony)
+        uac_dev = std::make_unique<fa::SonyUacDev>(uac_root);
     std::unique_ptr<fa::Sink> sink;
     std::unique_ptr<fa::AlsaSink> coax;
     std::unique_ptr<fa::RouteSink> wired;

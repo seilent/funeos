@@ -1,14 +1,20 @@
 #include "uaccap.h"
 #include "alsa.h"
+#include "dsdrate.h"
 #include "../../core/logevent.h"
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <linux/netlink.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <tinyalsa/asoundlib.h>
 #include <unistd.h>
+#include <utility>
 
 extern "C" int pcm_state(struct pcm* pcm);
 
@@ -19,18 +25,18 @@ namespace {
 constexpr const char* kCardId = "UAC2Gadget";
 constexpr unsigned kPeriod = 512, kPeriods = 16, kFrameBytes = 8;
 constexpr int kWaitMs = 10;
+constexpr int kNetlinkUac2 = 24;
+constexpr int kDopRate = 176400;
+constexpr int kCopyUs = 2500;
+constexpr int kPitchUnity = 1000000, kTuneStep = 100, kTuneMax = 5;
 
 int error_of(int e) { return e ? e : EIO; }
 
 }
 
-GadgetUacDev::GadgetUacDev(const std::string& root) : root_(root) {}
+bool UacCapture::exists() const { return access((root_ + "/proc/asound/" + kCardId).c_str(), F_OK) == 0; }
 
-GadgetUacDev::~GadgetUacDev() { close(); }
-
-bool GadgetUacDev::exists() const { return access((root_ + "/proc/asound/" + kCardId).c_str(), F_OK) == 0; }
-
-int GadgetUacDev::fail(const char* what, int e)
+int UacCapture::fail(const char* what, int e)
 {
     if (e != ENODEV && e != said_) {
         said_ = e;
@@ -40,14 +46,21 @@ int GadgetUacDev::fail(const char* what, int e)
     return -e;
 }
 
-bool GadgetUacDev::open()
+bool UacCapture::find()
 {
-    if (mixer_)
-        return true;
     int c = find_card((root_ + kSoundDir).c_str(), kCardId);
     if (c < 0)
         return false;
     card_ = unsigned(c);
+    return true;
+}
+
+bool GadgetUacDev::open()
+{
+    if (mixer_)
+        return true;
+    if (!find())
+        return false;
     mixer_ = mixer_open(card_);
     if (!mixer_) {
         fail("control open", error_of(errno));
@@ -64,7 +77,7 @@ bool GadgetUacDev::open()
     return true;
 }
 
-void GadgetUacDev::close_pcm()
+void UacCapture::close_pcm()
 {
     if (pcm_)
         pcm_close(pcm_);
@@ -87,7 +100,7 @@ int GadgetUacDev::host_rate() const
     return v >= 0 ? v : -error_of(errno);
 }
 
-int GadgetUacDev::card_rate() const
+int UacCapture::card_rate() const
 {
     struct pcm_params* p = pcm_params_get(card_, 0, PCM_IN);
     int e = errno;
@@ -98,15 +111,15 @@ int GadgetUacDev::card_rate() const
     return r;
 }
 
-bool GadgetUacDev::restart() { return pcm_prepare(pcm_) == 0 && pcm_start(pcm_) == 0; }
+bool UacCapture::restart() { return pcm_prepare(pcm_) == 0 && pcm_start(pcm_) == 0; }
 
-bool GadgetUacDev::overrun()
+bool UacCapture::overrun()
 {
     overruns_++;
     return restart();
 }
 
-int GadgetUacDev::start_at(int rate)
+int UacCapture::start_at(int rate)
 {
     close_pcm();
     struct pcm_config cfg{};
@@ -146,7 +159,7 @@ void GadgetUacDev::drop()
     }
 }
 
-void GadgetUacDev::check_speed() const
+void UacCapture::check_speed() const
 {
     std::string dir = root_ + "/sys/class/udc";
     DIR* d = opendir(dir.c_str());
@@ -166,19 +179,24 @@ void GadgetUacDev::check_speed() const
     closedir(d);
 }
 
+int UacCapture::check_pcm()
+{
+    int s = pcm_ ? pcm_state(pcm_) : PCM_STATE_RUNNING;
+    if (s == PCM_STATE_DISCONNECTED)
+        return fail("capture", ENODEV);
+    if (s != PCM_STATE_RUNNING && !overrun())
+        return fail("capture restart", error_of(errno));
+    return 0;
+}
+
 int GadgetUacDev::prepare(int& ready)
 {
     ready = 0;
     int r = host_rate();
     if (r < 0)
         return fail("rate read", -r);
-    if (pcm_) {
-        int s = pcm_state(pcm_);
-        if (s == PCM_STATE_DISCONNECTED)
-            return fail("capture", ENODEV);
-        if (s != PCM_STATE_RUNNING && !overrun())
-            return fail("capture restart", error_of(errno));
-    }
+    if (int e = check_pcm())
+        return e;
     if (r == 0) {
         if (!pcm_) {
             int c = card_rate();
@@ -197,7 +215,7 @@ int GadgetUacDev::prepare(int& ready)
     return 0;
 }
 
-int GadgetUacDev::info(fd::UacInfo& out)
+int UacCapture::info(fd::UacInfo& out)
 {
     out.format = 1;
     out.rate = rate_;
@@ -247,7 +265,7 @@ ssize_t GadgetUacDev::read(void* buf, size_t n)
     return -1;
 }
 
-int GadgetUacDev::queued()
+int UacCapture::queued()
 {
     if (!pcm_ || pcm_state(pcm_) != PCM_STATE_RUNNING)
         return -1;
@@ -258,7 +276,7 @@ int GadgetUacDev::queued()
     return int(std::min(avail, kPeriod * kPeriods));
 }
 
-int GadgetUacDev::capacity() const { return int(kPeriod * kPeriods); }
+int UacCapture::capacity() const { return int(kPeriod * kPeriods); }
 
 bool GadgetUacDev::pitch_range(int& lo, int& hi) const
 {
@@ -272,5 +290,202 @@ bool GadgetUacDev::pitch_range(int& lo, int& hi) const
 bool GadgetUacDev::steer(int pitch) { return pitch_ctl_ && mixer_ctl_set_value(pitch_ctl_, 0, pitch) == 0; }
 
 int GadgetUacDev::wait_fd() const { return pcm_ ? pcm_get_poll_fd(pcm_) : -1; }
+
+SonyUacDev::~SonyUacDev()
+{
+    stop_pcm();
+    if (sock_ >= 0)
+        ::close(sock_);
+}
+
+bool SonyUacDev::open()
+{
+    if (sock_ < 0) {
+        int s = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, kNetlinkUac2);
+        if (s < 0) {
+            fail("message socket", errno);
+            return false;
+        }
+        sockaddr_nl a{};
+        a.nl_family = AF_NETLINK;
+        a.nl_groups = 1;
+        if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
+            int e = errno;
+            ::close(s);
+            fail("message socket", e);
+            return false;
+        }
+        sock_ = s;
+    }
+    return find();
+}
+
+void SonyUacDev::stop_pcm()
+{
+    if (!pcm_)
+        return;
+    pcm_stop(pcm_);
+    usleep(kCopyUs);
+    close_pcm();
+}
+
+void SonyUacDev::close()
+{
+    stop_pcm();
+    dsd_ = false;
+}
+
+void SonyUacDev::event(const std::string& text)
+{
+    auto of = [&](const char* key) {
+        size_t i = text.find(key);
+        if (i == std::string::npos)
+            return std::string();
+        i += strlen(key);
+        return text.substr(i, text.find('\n', i) - i);
+    };
+    std::string action = of("ACTION="), format = of("FORMAT=");
+    int freq = atoi(of("FREQ=").c_str());
+    if (action != "PLAY") {
+        host_ = Host::Stopped;
+        return;
+    }
+    host_ = format == "PCM" && freq > 0 ? Host::Pcm : Host::Dsd;
+    broke_ = broke_ || host_ == Host::Dsd;
+    want_ = host_ == Host::Pcm ? freq : 0;
+    dop_ = format == "DOP" && freq == 96000 ? 192000 : kDopRate;
+}
+
+void SonyUacDev::events()
+{
+    alignas(nlmsghdr) char buf[1024];
+    for (;;) {
+        sockaddr_nl from{};
+        socklen_t len = sizeof from;
+        ssize_t n = recvfrom(sock_, buf, sizeof buf, 0, reinterpret_cast<sockaddr*>(&from), &len);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 && errno == ENOBUFS) {
+            if (!lost_said_)
+                fd::log_event("funeos: usb audio host messages lost\n");
+            lost_said_ = true;
+            continue;
+        }
+        if (n <= 0)
+            return;
+        const nlmsghdr* h = reinterpret_cast<const nlmsghdr*>(buf);
+        if (from.nl_pid == 0 && NLMSG_OK(h, size_t(n)))
+            event(std::string(static_cast<const char*>(NLMSG_DATA(h)), h->nlmsg_len - NLMSG_HDRLEN));
+    }
+}
+
+int SonyUacDev::prepare(int& ready)
+{
+    ready = 0;
+    events();
+    dsd_ = host_ == Host::Dsd;
+    if (host_ != Host::Pcm) {
+        stop_pcm();
+        ready = dsd_ ? 1 : 0;
+        return 0;
+    }
+    if (int e = check_pcm())
+        return e;
+    bool broke = std::exchange(broke_, false);
+    if (!pcm_ || rate_ != want_ || broke) {
+        stop_pcm();
+        return start_at(want_);
+    }
+    if (queued() < int(kPeriod))
+        return 0;
+    check_speed();
+    ready = 1;
+    return 0;
+}
+
+int SonyUacDev::info(fd::UacInfo& out)
+{
+    UacCapture::info(out);
+    if (dsd_)
+        out.rate = dop_;
+    return 0;
+}
+
+ssize_t SonyUacDev::read(void* buf, size_t n)
+{
+    size_t room = n / kFrameBytes;
+    if (dsd_) {
+        events();
+        if (host_ != Host::Dsd)
+            return -1;
+        int32_t* o = static_cast<int32_t*>(buf);
+        for (size_t i = 0; i < room; i++)
+            o[2 * i] = o[2 * i + 1] = int32_t((i & 1 ? 0xfau : 0x05u) << 24 | uint32_t(kDsdIdle) << 16 |
+                                              uint32_t(kDsdIdle) << 8);
+        return ssize_t(room * kFrameBytes);
+    }
+    if (!pcm_)
+        return -1;
+    int w = pcm_wait(pcm_, kWaitMs);
+    if (w == -EINTR)
+        return 0;
+    int held = w < 0 ? 0 : queued();
+    events();
+    bool dop_rate = rate_ >= kDopRate, stopped = host_ == Host::Stopped;
+    if (broke_ || (host_ == Host::Pcm && want_ != rate_) || (stopped && (dop_rate || held <= 0))) {
+        stop_pcm();
+        return -1;
+    }
+    int e = w < 0 ? -w : 0;
+    if (!e && held >= 0) {
+        if (dop_rate)
+            held -= rate_ * (kCopyUs / 100) / 10000;
+        if (held <= 0)
+            return 0;
+        int got = pcm_readi(pcm_, buf, unsigned(std::min(size_t(held), room)));
+        if (got > 0)
+            return ssize_t(got) * kFrameBytes;
+        e = got < 0 ? error_of(errno) : EAGAIN;
+    }
+    if (e == EAGAIN)
+        return 0;
+    if (!e || e == EPIPE) {
+        if (overrun())
+            return 0;
+        e = error_of(errno);
+    }
+    fail("capture read", e);
+    return -1;
+}
+
+int SonyUacDev::wait_fd() const { return pcm_ ? pcm_get_poll_fd(pcm_) : sock_; }
+
+int SonyUacDev::queued() { return dsd_ ? -1 : UacCapture::queued(); }
+
+bool SonyUacDev::pitch_range(int& lo, int& hi) const
+{
+    lo = kPitchUnity - kTuneMax * kTuneStep;
+    hi = kPitchUnity + kTuneMax * kTuneStep;
+    return true;
+}
+
+bool SonyUacDev::tune(const char* name, int v) const
+{
+    char s[8];
+    int n = snprintf(s, sizeof s, "%d", v), h = ::open((tune_ + name).c_str(), O_WRONLY | O_CLOEXEC);
+    if (h < 0)
+        return false;
+    bool ok = ::write(h, s, size_t(n)) == n;
+    int e = errno;
+    ::close(h);
+    errno = e;
+    return ok;
+}
+
+bool SonyUacDev::steer(int pitch)
+{
+    int d = pitch - kPitchUnity, v = std::min((std::abs(d) + kTuneStep / 2) / kTuneStep, kTuneMax);
+    return tune(d > 0 ? "f_plus" : "f_minus", v) && tune("f_thresh", d > 0 ? 100 : 0);
+}
 
 }

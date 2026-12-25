@@ -2668,7 +2668,9 @@ void Engine::decode_loop()
         uint32_t got = 0;
         bool ended = false;
         while (!x_eof && got < n) {
+            in_rec = true;
             int64_t m = tail->read(x_buf_ + size_t(got) * fb, n - got);
+            in_rec = false;
             if (m == kReadAgain)
                 continue;
             if (m <= 0) {

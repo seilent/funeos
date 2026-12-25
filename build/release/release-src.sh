@@ -161,6 +161,8 @@ tar -C "$cache/src" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -
 
 qr_rev=$(sed -n 's/^qr_rev=//p' "$repo/player/build.sh")
 [[ $qr_rev =~ ^[0-9a-f]{40}$ ]] || die "no qr_rev in player/build.sh"
+drflac_rev=$(sed -n 's/^drflac_rev=//p' "$repo/player/audio/build.sh")
+[[ $drflac_rev =~ ^[0-9a-f]{10}$ ]] || die "no drflac_rev in player/audio/build.sh"
 missing=0
 : > "$tmp/keep"
 while read -r n; do
@@ -180,7 +182,8 @@ while read -r n; do
         continue
     else
         src=
-        for c in "$cache/src/qrcodegen-${qr_rev:0:8}/$n" "$cache/$n" "$cache/src/$n" "$cache/inc/$n" "$cache/adbd/$n" \
+        for c in "$cache/src/qrcodegen-${qr_rev:0:8}/$n" "$cache/inc/dr_flac-$drflac_rev/$n" "$cache/$n" \
+            "$cache/src/$n" "$cache/inc/$n" "$cache/adbd/$n" \
             "$cache/adbd/mincrypt/$n"; do
             [[ -f $c ]] && src=$c && break
         done

@@ -76,6 +76,8 @@
 #include "../lib/tags.h"
 #include "../lib/treefs.h"
 #include "../lib/treepass.h"
+#include "../lib/uni.h"
+#include "../lib/unitab.h"
 #include "../lib/util.h"
 
 namespace {

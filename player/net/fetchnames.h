@@ -3,12 +3,10 @@
 #include <string>
 #include <vector>
 
+#include "../lib/uni.h"
+
 namespace fd {
 
-std::u32string uni_cps(const std::string& s);
-std::string uni_utf8(const std::u32string& s);
-std::u32string uni_nfkc(const std::u32string& s);
-std::u32string uni_nfc(const std::u32string& s);
 std::u32string uni_lower(const std::u32string& s);
 bool uni_blank(const std::string& s);
 

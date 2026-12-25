@@ -15,6 +15,7 @@
 #include "scan.h"
 #include "section.h"
 #include "treefs.h"
+#include "uni.h"
 #include "util.h"
 
 namespace fd {
@@ -22,6 +23,7 @@ namespace fd {
 namespace {
 
 constexpr uint32_t kHeld = kNone - 1;
+constexpr int kNameRank = INT32_MAX / 2;
 
 bool ends_with_ci(const char* s, const char* tail)
 {
@@ -36,6 +38,28 @@ bool ends_with_ci(const char* s, const char* tail)
             return false;
     }
     return true;
+}
+
+bool ascii(const std::string& s)
+{
+    return std::all_of(s.begin(), s.end(), [](char c) { return (unsigned char)c < 0x80; });
+}
+
+std::string name_key(const std::string& path)
+{
+    std::string f = m3u_fold(path);
+    if (ascii(f))
+        return f;
+    if (utf8_valid(f.data(), f.size()))
+        return uni_name(f);
+    std::string out;
+    for (size_t a = 0; a < f.size();) {
+        size_t b = std::min(f.find('/', a), f.size() - 1) + 1;
+        std::string part = f.substr(a, b - a);
+        out += utf8_valid(part.data(), part.size()) ? uni_name(part) : part;
+        a = b;
+    }
+    return out;
 }
 
 int fs_read(const TreeFs& fs, const std::string& path, std::vector<uint8_t>& out, size_t cap)
@@ -93,6 +117,7 @@ struct Reader {
 class Tails {
 public:
     bool empty() const { return wants_.empty(); }
+    bool ascii_only() const { return ascii_; }
     uint32_t best(size_t w) const { return wants_[w].tied ? kNone : wants_[w].best; }
 
     size_t want(const std::string& dir, const std::string& tail)
@@ -104,28 +129,32 @@ public:
         if (d.second) {
             Folder f;
             f.fdir = m3u_fold(dir);
+            f.ndir = name_key(dir);
             for (std::string up = dir; !up.empty();) {
                 size_t k = up.rfind('/');
                 up = k == std::string::npos ? "" : up.substr(0, k);
                 f.ups.push_back(up);
                 f.fups.push_back(m3u_fold(up));
+                f.nups.push_back(name_key(up));
             }
             folders_.push_back(std::move(f));
         }
         Want w;
         w.tail = tail;
         w.ftail = m3u_fold(tail);
+        w.ntail = name_key(tail);
+        ascii_ = ascii_ && ascii(w.ntail);
         w.folder = d.first->second;
-        base_[m3u_fold(base_of(tail))].push_back(wants_.size());
+        base_[base_of(w.ntail)].push_back(wants_.size());
         wants_.push_back(std::move(w));
         return at.first->second;
     }
 
-    const std::vector<size_t>* bucket(const std::string& path) const
+    const std::vector<size_t>* bucket(const std::string& name) const
     {
         if (wants_.empty())
             return nullptr;
-        auto b = base_.find(m3u_fold(base_of(path)));
+        auto b = base_.find(base_of(name));
         return b == base_.end() ? nullptr : &b->second;
     }
 
@@ -133,39 +162,37 @@ public:
     {
         for (const std::string& e : set) {
             if (e.empty() || e.back() != '/') {
-                if (const std::vector<size_t>* b = bucket(e))
-                    offer(*b, e, kHeld);
+                std::string name = name_key(e);
+                if (const std::vector<size_t>* b = bucket(name))
+                    offer(*b, e, name, kHeld);
                 continue;
             }
             for (size_t i = 0; i < wants_.size(); i++)
-                offer({i}, e + wants_[i].tail, kHeld);
+                offer({i}, e + wants_[i].tail, name_key(e + wants_[i].tail), kHeld);
         }
     }
 
-    void offer(const std::vector<size_t>& bucket, const std::string& path, uint32_t t)
+    void offer(const std::vector<size_t>& bucket, const std::string& path, const std::string& name, uint32_t t)
     {
         std::string fpath = m3u_fold(path);
         for (size_t i : bucket) {
             Want& w = wants_[i];
             const Folder& d = folders_[w.folder];
-            size_t n = w.tail.size(), m = path.size();
-            if (m < n || (m > n && path[m - n - 1] != '/') || fpath.compare(m - n, n, w.ftail) != 0)
+            size_t step = steps(fpath, w.ftail, d.fdir, d.fups);
+            bool named = step == SIZE_MAX;
+            if (named)
+                step = steps(name, w.ntail, d.ndir, d.nups);
+            if (step == SIZE_MAX)
                 continue;
-            size_t x = m > n ? m - n - 1 : 0;
-            std::string fx = fpath.substr(0, x);
-            if (fx == d.fdir)
-                continue;
-            size_t step = (size_t)(std::find(d.fups.begin(), d.fups.end(), fx) - d.fups.begin());
-            if (step == d.fups.size() && fx.find('/') != std::string::npos)
-                step++;
-            bool exact =
-                path.compare(m - n, n, w.tail) == 0 && (step >= d.ups.size() || path.compare(0, x, d.ups[step]) == 0);
-            int rank = (int)step * 2 + !exact;
+            size_t n = w.tail.size(), m = path.size(), x = m > n ? m - n - 1 : 0;
+            bool exact = !named && path.compare(m - n, n, w.tail) == 0 &&
+                         (step >= d.ups.size() || path.compare(0, x, d.ups[step]) == 0);
+            int rank = named ? kNameRank + (int)step : (int)step * 2 + !exact;
             if (rank < w.rank) {
                 w.rank = rank;
                 w.best = t;
                 w.tied = false;
-            } else if (rank == w.rank && t != w.best && step >= d.ups.size()) {
+            } else if (rank == w.rank && t != w.best && (named || step >= d.ups.size())) {
                 w.tied = true;
             }
         }
@@ -173,16 +200,31 @@ public:
 
 private:
     struct Folder {
-        std::string fdir;
-        std::vector<std::string> ups, fups;
+        std::string fdir, ndir;
+        std::vector<std::string> ups, fups, nups;
     };
     struct Want {
-        std::string tail, ftail;
+        std::string tail, ftail, ntail;
         size_t folder = 0;
         uint32_t best = kNone;
         int rank = INT32_MAX;
         bool tied = false;
     };
+
+    static size_t steps(const std::string& path, const std::string& tail, const std::string& dir,
+                        const std::vector<std::string>& ups)
+    {
+        size_t n = tail.size(), m = path.size();
+        if (m < n || (m > n && path[m - n - 1] != '/') || path.compare(m - n, n, tail) != 0)
+            return SIZE_MAX;
+        std::string from = path.substr(0, m > n ? m - n - 1 : 0);
+        if (from == dir)
+            return SIZE_MAX;
+        size_t step = (size_t)(std::find(ups.begin(), ups.end(), from) - ups.begin());
+        return step + (step == ups.size() && from.find('/') != std::string::npos);
+    }
+
+    bool ascii_ = true;
     std::vector<Folder> folders_;
     std::vector<Want> wants_;
     std::unordered_map<std::string, size_t> index_, folder_of_;
@@ -199,6 +241,15 @@ std::vector<std::string> fold_set(const std::vector<std::string>& set)
     std::vector<std::string> out;
     for (const std::string& e : set)
         out.push_back(m3u_fold(e));
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::vector<std::string> name_set(const std::vector<std::string>& set)
+{
+    std::vector<std::string> out;
+    for (const std::string& e : set)
+        out.push_back(name_key(e));
     std::sort(out.begin(), out.end());
     return out;
 }
@@ -292,10 +343,13 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
         int cue;
         size_t tail;
         uint32_t lost;
+        const uint32_t* named;
     };
     std::vector<std::vector<Entry>> entries;
     Tails tails;
-    std::vector<std::string> unread = fold_set(not_read), unread_lost = lost_set(not_read);
+    std::unordered_map<std::string, uint32_t> named;
+    std::vector<std::string> unread = fold_set(not_read), unread_lost = lost_set(not_read),
+                             unread_name = name_set(not_read);
     for (const std::string& rel : files) {
         if (m3u_fold(rel) == m3u_fold(kFavoritesFile))
             continue;
@@ -329,20 +383,35 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
                 if (at_lost != lost.end() && folded.find(key) == folded.end() && !not_read_has(unread_lost, key))
                     l = at_lost->second;
             }
-            es.push_back({k, e.cue, tail.empty() ? SIZE_MAX : tails.want(dir, tail), l});
+            const uint32_t* n = nullptr;
+            if (x == exact.end() && !held && f == folded.end() && !e.rel.empty()) {
+                std::string key = name_key(e.rel);
+                if (!not_read_has(unread_name, key))
+                    n = &named.emplace(key, kNone).first->second;
+            }
+            es.push_back({k, e.cue, tail.empty() ? SIZE_MAX : tails.want(dir, tail), l, n});
         }
         entries.push_back(std::move(es));
         set.lists.push_back(std::move(pl));
     }
     PathsReader r2;
-    if (!tails.empty() && r2.open(data_dir + "/" + kPathsFile, s.head().paths_stamp))
+    bool folds = tails.ascii_only() &&
+                 std::all_of(named.begin(), named.end(), [](const auto& n) { return ascii(n.first); });
+    if (!(tails.empty() && named.empty()) && r2.open(data_dir + "/" + kPathsFile, s.head().paths_stamp))
         while (r2.next(rec, off)) {
-            const std::vector<size_t>* b = tails.bucket(rec.path);
-            if (!b)
+            std::string name = folds ? m3u_fold(rec.path) : name_key(rec.path);
+            const std::vector<size_t>* b = tails.bucket(name);
+            auto n = named.find(name);
+            if (!b && n == named.end())
                 continue;
             auto it = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
-            if (it != at.end() && it->first == off && s.track(it->second).id == rec.id)
-                tails.offer(*b, rec.path, (uint32_t)(it - at.begin()));
+            if (it == at.end() || it->first != off || s.track(it->second).id != rec.id)
+                continue;
+            uint32_t k = (uint32_t)(it - at.begin());
+            if (b)
+                tails.offer(*b, rec.path, name, k);
+            if (n != named.end())
+                n->second = n->second == kNone || n->second == k ? k : kHeld;
         }
     tails.hold(not_read);
     for (size_t i = 0; i < set.lists.size(); i++) {
@@ -357,7 +426,9 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
             return pl.tracks.size() > was;
         };
         for (const Entry& e : entries[i]) {
-            uint32_t k = e.k != kNone || e.tail == SIZE_MAX ? e.k : tails.best(e.tail);
+            uint32_t k = e.k == kNone && e.named && *e.named != kHeld ? *e.named : e.k;
+            if (k == kNone && e.tail != SIZE_MAX)
+                k = tails.best(e.tail);
             if (k == kNone)
                 k = e.lost;
             if (k == kNone || k == kHeld || !add(k, e.cue))
@@ -555,6 +626,7 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
     std::unordered_map<std::string, std::vector<size_t>> folded;
     std::unordered_map<std::string, std::pair<std::string, std::vector<size_t>>> tailed;
     std::vector<std::string> unread = fold_set(not_read);
+    std::unordered_set<std::string> names;
     bool fresh = false;
     for (size_t i = 0; i < doc.items.size(); i++)
         if (doc.items[i].entry && !doc.items[i].rel.empty() && doc.items[i].ref == kNone &&
@@ -573,6 +645,7 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
             }
             fresh = fresh || !tried_.count(k) || (!tk.empty() && !tried_.count(tk));
             folded[k].push_back(i);
+            names.insert(name_key(k));
             if (!tk.empty()) {
                 auto& t = tailed[tk];
                 t.first = tail;
@@ -587,24 +660,32 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
         for (uint32_t i = 0; i < snap->tracks(); i++)
             at[i] = {snap->track(i).path, i};
         std::sort(at.begin(), at.end());
-        std::unordered_map<std::string, std::pair<uint32_t, std::string>> hit, lost;
+        std::unordered_map<std::string, std::pair<uint32_t, std::string>> hit, lost, named;
         bool any_lost =
             std::any_of(folded.begin(), folded.end(), [](const auto& f) { return m3u_is_lost(f.first); });
         Tails tails;
         std::unordered_map<std::string, size_t> wants;
         for (const auto& t : tailed)
             wants[t.first] = tails.want(dir, t.second.first);
+        bool folds = tails.ascii_only() && std::all_of(names.begin(), names.end(), ascii);
         while (r.next(rec, off)) {
             auto f = folded.find(m3u_fold(rec.path));
             auto l = any_lost && m3u_can_lose(rec.path) ? folded.find(m3u_fold(m3u_lost(rec.path))) : folded.end();
-            const std::vector<size_t>* b = tails.bucket(rec.path);
-            if (f == folded.end() && l == folded.end() && !b)
+            std::string name = folds ? m3u_fold(rec.path) : name_key(rec.path);
+            const std::vector<size_t>* b = tails.bucket(name);
+            bool n = names.count(name) > 0;
+            if (f == folded.end() && l == folded.end() && !b && !n)
                 continue;
             auto a = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
             if (a == at.end() || a->first != off || snap->track(a->second).id != rec.id)
                 continue;
             if (b)
-                tails.offer(*b, rec.path, a->second);
+                tails.offer(*b, rec.path, name, a->second);
+            if (n) {
+                auto h = named.emplace(name, std::make_pair(a->second, rec.path));
+                if (!h.second && h.first->second.first != a->second)
+                    h.first->second.first = kNone;
+            }
             if (l != folded.end()) {
                 auto h = lost.emplace(l->first, std::make_pair(a->second, rec.path));
                 if (!h.second)
@@ -617,10 +698,17 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
                 h.first->second.first = kNone;
         }
         tails.hold(not_read);
+        std::vector<std::string> unread_name = named.empty() ? std::vector<std::string>() : name_set(not_read);
         for (const auto& f : folded) {
             tried_.insert(f.first);
             auto h = hit.find(f.first);
-            if (h == hit.end() || h->second.first == kNone)
+            if (h == hit.end()) {
+                std::string name = name_key(f.first);
+                h = named.find(name);
+                if (h == named.end() || not_read_has(unread_name, name))
+                    continue;
+            }
+            if (h->second.first == kNone)
                 continue;
             alias_[f.first] = h->second.second;
             first_[f.first] = h->second.first;

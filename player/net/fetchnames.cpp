@@ -5,9 +5,9 @@
 #include <set>
 #include <string_view>
 
+#include "../lib/unitab.h"
 #include "../lib/util.h"
 #include "jahan.h"
-#include "unitab.h"
 
 namespace fd {
 
@@ -17,8 +17,6 @@ using U = std::u32string;
 using V = std::u32string_view;
 
 constexpr size_t kNo = U::npos;
-constexpr char32_t kSBase = 0xAC00, kLBase = 0x1100, kVBase = 0x1161, kTBase = 0x11A7;
-constexpr uint32_t kLCount = 19, kVCount = 21, kTCount = 28, kNCount = kVCount * kTCount, kSCount = kLCount * kNCount;
 constexpr size_t kMinLines = 5;
 constexpr int kGateLines = 3, kGatePct = 30, kTransLines = 4, kTransPct = 10, kFuriGroups = 6, kFuriPct = 25;
 constexpr int64_t kDigitsMax = 1000000000000000LL;
@@ -41,14 +39,7 @@ constexpr V kChannel[] = {U"official", U"Official", U"OFFICIAL", U"channel", U"C
 constexpr std::pair<char32_t, char32_t> kQuotes[] = {
     {0x2018, 0x2019}, {0x201C, 0x201D}, {0x300C, 0x300D}, {0x300E, 0x300F}, {'"', '"'}, {'\'', '\''}};
 
-template <size_t N> size_t run_of(const uint32_t (&at)[N], char32_t c)
-{
-    return (size_t)(std::upper_bound(at, at + N, (uint32_t)c) - at) - 1;
-}
-
-uint8_t prop(char32_t c) { return kUniPropVal[run_of(kUniPropAt, c)]; }
-
-uint8_t ccc(char32_t c) { return kUniCccVal[run_of(kUniCccAt, c)]; }
+uint8_t prop(char32_t c) { return kUniPropVal[uni_run(kUniPropAt, c)]; }
 
 uint8_t cls(char32_t c) { return prop(c) & kUniClass; }
 
@@ -224,102 +215,6 @@ template <class F> std::vector<U> pieces(const U& s, F m, size_t limit)
     }
     out.push_back(s.substr(from));
     return out;
-}
-
-void decompose(char32_t c, bool compat, U& out)
-{
-    if (c >= kSBase && c < kSBase + kSCount) {
-        uint32_t s = c - kSBase;
-        out += (char32_t)(kLBase + s / kNCount);
-        out += (char32_t)(kVBase + s % kNCount / kTCount);
-        if (s % kTCount)
-            out += (char32_t)(kTBase + s % kTCount);
-        return;
-    }
-    const uint32_t* cps = compat ? kUniKdCp : kUniCdCp;
-    size_t n = compat ? std::size(kUniKdCp) : std::size(kUniCdCp);
-    const uint32_t* f = std::lower_bound(cps, cps + n, (uint32_t)c);
-    if (f == cps + n || *f != c) {
-        out += c;
-        return;
-    }
-    size_t i = (size_t)(f - cps);
-    uint32_t at = compat ? (uint32_t)kUniKdAt[i] : (uint32_t)kUniCdAt[i];
-    uint32_t len = compat ? kUniKdLen[i] : kUniCdLen[i];
-    const char* p = (const char*)kUniPool + at;
-    const char* end = p + len;
-    while (p < end)
-        out += (char32_t)utf8_next(p, end);
-}
-
-char32_t composite(char32_t a, char32_t b)
-{
-    if (a >= kLBase && a < kLBase + kLCount && b >= kVBase && b < kVBase + kVCount)
-        return kSBase + ((a - kLBase) * kVCount + (b - kVBase)) * kTCount;
-    if (a >= kSBase && a < kSBase + kSCount && (a - kSBase) % kTCount == 0 && b > kTBase && b < kTBase + kTCount)
-        return a + (b - kTBase);
-    size_t lo = 0, hi = std::size(kUniCompA);
-    while (lo < hi) {
-        size_t mid = (lo + hi) / 2;
-        if (kUniCompA[mid] < a || (kUniCompA[mid] == a && kUniCompB[mid] < b))
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    return lo < std::size(kUniCompA) && kUniCompA[lo] == a && kUniCompB[lo] == b ? (char32_t)kUniCompC[lo] : 0;
-}
-
-U normalize(const U& s, bool compat)
-{
-    U d;
-    d.reserve(s.size());
-    for (char32_t c : s)
-        decompose(c, compat, d);
-    for (size_t i = 0; i < d.size();) {
-        if (!ccc(d[i])) {
-            i++;
-            continue;
-        }
-        size_t j = i;
-        while (j < d.size() && ccc(d[j]))
-            j++;
-        std::stable_sort(d.begin() + (std::ptrdiff_t)i, d.begin() + (std::ptrdiff_t)j,
-                         [](char32_t a, char32_t b) { return ccc(a) < ccc(b); });
-        i = j;
-    }
-    if (d.empty())
-        return d;
-    size_t st = 0, at = 1;
-    char32_t sc = d[0];
-    int last = ccc(sc) ? 256 : 0;
-    for (size_t i = 1; i < d.size(); i++) {
-        char32_t c = d[i];
-        int k = ccc(c);
-        char32_t m = composite(sc, c);
-        if (m && (last < k || last == 0)) {
-            d[st] = sc = m;
-        } else {
-            if (!k) {
-                st = at;
-                sc = c;
-            }
-            last = k;
-            d[at++] = c;
-        }
-    }
-    d.resize(at);
-    return d;
-}
-
-char32_t low1(char32_t c)
-{
-    const uint32_t* f = std::upper_bound(std::begin(kUniLowFirst), std::end(kUniLowFirst), (uint32_t)c);
-    if (f == std::begin(kUniLowFirst))
-        return c;
-    size_t i = (size_t)(f - std::begin(kUniLowFirst)) - 1;
-    if (c > kUniLowLast[i] || (c - kUniLowFirst[i]) % kUniLowStep[i])
-        return c;
-    return (char32_t)((int64_t)c + kUniLowDelta[i]);
 }
 
 bool final_sigma(const U& s, size_t i, bool spec)
@@ -1062,28 +957,6 @@ template <class F> int groups(const U& cps, F inside)
 
 }
 
-std::u32string uni_cps(const std::string& s)
-{
-    U out;
-    const char* p = s.data();
-    const char* end = p + s.size();
-    while (p < end)
-        out += (char32_t)utf8_next(p, end);
-    return out;
-}
-
-std::string uni_utf8(const std::u32string& s)
-{
-    std::string out;
-    for (char32_t c : s)
-        utf8_put(out, c);
-    return out;
-}
-
-std::u32string uni_nfkc(const std::u32string& s) { return normalize(s, true); }
-
-std::u32string uni_nfc(const std::u32string& s) { return normalize(s, false); }
-
 std::u32string uni_lower(const std::u32string& s)
 {
     bool spec = std::any_of(s.begin(), s.end(), [](char32_t c) { return c == kUniLowSpecial || c > 0xFFFF; });
@@ -1096,7 +969,7 @@ std::u32string uni_lower(const std::u32string& s)
         else if (c == 0x3A3)
             out += final_sigma(s, i, spec) ? U'\u03C2' : U'\u03C3';
         else
-            out += low1(c);
+            out += uni_low(c);
     }
     return out;
 }

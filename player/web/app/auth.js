@@ -275,7 +275,7 @@ export async function account(p, raw, password, step, iterations = ITERATIONS) {
     wipe(v);
     wipe(p.token);
   }
-  return { s: p.s, hello: p.hello, name: '', user, kept, tokenId: r.tokenId };
+  return { s: p.s, hello: p.hello, name: r.name, user, kept, tokenId: r.tokenId };
 }
 
 export async function login(app, raw, password, remember, name, step) {

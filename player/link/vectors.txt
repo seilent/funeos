@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc000101010001040046444350020200010003020037000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc000101010001040046444350020200010003020038000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000600e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 55
+dec hello_reply 0.body.minor 56
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -8084,13 +8084,14 @@ dec web_account 0.body.iterations 120000
 dec web_account 0.body.verifier 29b5445d373d91a5ac82805cac659a68b704138a137ae3c332efe99994702176e48ebd0e793b4469c9f93a9a5dfc4d71b5e06d6a382e15a284667921a7e0ad2c5a4f5b1c9d22e1320a57ab16a68172e3bdeb39fd0bb5f753ac166af4e736770b01
 act web_account accept
 vec web_account_reply dev
-hex web_account_reply 070065019a000104004d3c2b1a
+hex web_account_reply 110065019a000104004d3c2b1a02070066756e65207631
 re web_account_reply web_account
-dec web_account_reply 0.len 7
+dec web_account_reply 0.len 17
 dec web_account_reply 0.type WEB_ACCOUNT
 dec web_account_reply 0.flags 0x01
 dec web_account_reply 0.seq 154
 dec web_account_reply 0.body.tokenId 439041101
+dec web_account_reply 0.body.name fune v1
 act web_account_reply accept
 vec web_login_info app
 hex web_login_info 080066049b00010500616c696365

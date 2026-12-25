@@ -2171,7 +2171,8 @@ void LinkServer::web_done(Peer& p, int64_t now)
         web_evicted(w, now);
         if (!web_bound(p, w.token, now))
             return web_full(p, w.c, now);
-        r.u32(proto::tag::WEB_ACCOUNT_reply::tokenId, w.token);
+        r.u32(proto::tag::WEB_ACCOUNT_reply::tokenId, w.token)
+            .str(proto::tag::WEB_ACCOUNT_reply::name, app_.dev_name());
         p.s->reply(w.c, r, now);
         return;
     case WebPeer::spake:

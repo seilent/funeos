@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "55"},
+    {"minor", "56"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -1128,6 +1128,7 @@ inline constexpr Tag kTags[] = {
     {"WEB_ACCOUNT", 3, "iterations", "u32", Kind::U32, false},
     {"WEB_ACCOUNT", 4, "verifier", "bytes", Kind::Bytes, false},
     {"WEB_ACCOUNT.reply", 1, "tokenId", "u32", Kind::U32, false},
+    {"WEB_ACCOUNT.reply", 2, "name", "str", Kind::Str, false},
     {"WEB_LOGIN_INFO", 1, "user", "str", Kind::Str, false},
     {"WEB_LOGIN_INFO.reply", 1, "salt", "bytes", Kind::Bytes, false},
     {"WEB_LOGIN_INFO.reply", 2, "iterations", "u32", Kind::U32, false},
@@ -1440,12 +1441,12 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 876;
+inline constexpr int kTagCount = 877;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 55;
+inline constexpr int64_t minor = 56;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -2835,6 +2836,7 @@ inline constexpr uint8_t verifier = 4;
 }
 namespace WEB_ACCOUNT_reply {
 inline constexpr uint8_t tokenId = 1;
+inline constexpr uint8_t name = 2;
 }
 namespace WEB_LOGIN_INFO {
 inline constexpr uint8_t user = 1;

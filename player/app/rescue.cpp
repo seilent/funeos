@@ -253,14 +253,14 @@ std::string rescue_key_hint()
                                                 : "power to pick, hold it to turn off";
 }
 
-std::vector<std::string> rescue_power_items()
-{
-    if (rescue_board() == kRescueNw)
-        return {"screen off", "power off"};
-    return {"screen off", "power off", "reboot"};
-}
+const char* rescue_start_name() { return rescue_board() == kRescueA105 ? "boot funeos" : "start fune"; }
 
-const char* rescue_repair_line() { return rescue_board() == kRescueNw ? kDataRepairOff : kDataRepair; }
+const char* rescue_repair_line()
+{
+    return rescue_board() == kRescueNw     ? kDataRepairOff
+           : rescue_board() == kRescueA105 ? kDataRepairBoot
+                                           : kDataRepair;
+}
 
 bool rescue_asks_reboot(const RescueArgs& a, bool start, bool held)
 {
@@ -350,7 +350,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
                : id == "repair"      ? "storage repaired"
                                      : title + " done";
         sub = id == "logs"                               ? "in funeos-logs on the card"
-              : id == "restoretar" || id == "builtin"    ? "start fune to use it"
+              : id == "restoretar" || id == "builtin"    ? std::string(rescue_start_name()) + " to use it"
               : id == "keepold"                          ? "the newer copy stays on the dap"
               : id == "usbdebug"                         ? "from the next start"
               : id == "resetdevice" || id == "resetuser" ? "from the next start"
@@ -371,7 +371,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
            : id == "usbdebug"    ? "usb debugging still off"
            : id == "set"         ? title + " not changed"
                                  : title + " not done";
-    bool busy = head(l, "data dir busy") || head(l, "card writer lock held by");
+    bool busy = head(l, "data dir busy") || head(l, "card writer lock held by") || head(l, "a card repair runs");
     bool part = has(" not moved") || head(l, "funeos.new not marked complete");
     if (id == "backup" || id == "logs") {
         bool full = head(l, "card free ") && (has(", the backup needs ") || has(", the logs need "));
@@ -383,6 +383,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
         sub = busy                                                   ? "try again in a minute"
               : head(l, "data free ") && has(", the restore needs ") ? "not enough room on the dap"
               : head(l, "two copies kept, restore refused")          ? "use the older copy first"
+              : head(l, "a card repair is pending") ? std::string(rescue_start_name()) + " to fix the card"
               : part ? "stopped part way, see the data page"
                      : "nothing changed";
     } else if (id == "keepold") {
@@ -395,9 +396,10 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
               : head(l, "user files not removed") ? "settings reset, some files left. try again"
                                                   : "nothing changed";
     } else if (id == "factory") {
-        sub = busy   ? "try again in a minute"
-              : part ? "stopped part way, see the data page"
-                     : "nothing changed";
+        sub = busy                                  ? "try again in a minute"
+              : part                                ? "stopped part way, see the data page"
+              : head(l, "a card repair is pending") ? "take the card out, then try again"
+                                                    : "nothing changed";
     } else if (id == "resetdevice") {
         sub = busy ? "try again in a minute" : "nothing changed";
     } else if (id == "usbdebug") {
@@ -443,7 +445,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
               : head(l, "set: funeos started")            ? "change it in fune settings"
               : head(l, "set: settings.ini too big")      ? "factory reset or a computer"
               : head(l, "set: settings.ini holds a NUL byte") ? "factory reset or a computer"
-              : head(l, "set: settings from an older firmware") ? "start fune once first"
+              : head(l, "set: settings from an older firmware") ? std::string(rescue_start_name()) + " once first"
               : head(l, "set: data not mounted")          ? "internal storage unreadable"
                                                           : "";
     } else {
@@ -565,7 +567,7 @@ DataState read_data(const RescueEnv& e, pid_t own_group)
     bool stage = exists(e.data + ".new"), old = exists(e.data + ".old");
     s.kept_two = real && !done && old;
     s.start = here || (!stage && !old);
-    s.why = !s.mounted ? "internal storage unreadable" : s.held ? rescue_repair_line() : "";
+    s.why = !s.mounted ? "internal storage unreadable" : s.held || !s.start ? rescue_repair_line() : "";
     return s;
 }
 
@@ -786,17 +788,13 @@ void Rescue::open(int64_t now)
     beat_at_ = input_at_ = poll_at_ = now;
     card_was_ = card_in(env_);
     refresh();
-    bool adopted = run_.adopt(now);
-    if (args_.quiet && (adopted || args_.ums || !hand_)) {
-        quiet_mark(env_.run, args_, !hand_ ? "handoff" : adopted ? "busy" : "card");
+    bool busy = adopted(now);
+    if (args_.quiet && (busy || args_.ums || !hand_)) {
+        quiet_mark(env_.run, args_, !hand_ ? "handoff" : busy ? "busy" : "card");
         exit_ = kRescueStart;
         return;
     }
-    if (adopted) {
-        const RescueRow* r = rescue_row(run_.verb().c_str());
-        title_ = r ? r->title : run_.verb();
-        verb_id_ = run_.verb();
-        job_ = verb_id_ == "set" ? Job::Set : run_.kind() == VerbKind::Write ? Job::Write : Job::Read;
+    if (busy) {
         working(now);
         return;
     }
@@ -804,10 +802,35 @@ void Rescue::open(int64_t now)
         show(RescuePage::Storage);
     else if (hand_ || !pend_line_.empty())
         firmware(now);
+    else if (kept_top())
+        show_row(RescuePage::Top, "data");
     else if (const char* f = rescue_focus(args_, view_.start, data_.held); *f)
         show_row(RescuePage::Top, f);
     else
         show(RescuePage::Top);
+}
+
+bool Rescue::adopted(int64_t now)
+{
+    if (!run_.adopt(now))
+        return false;
+    const RescueRow* r = rescue_row(run_.verb().c_str());
+    title_ = r ? r->title : run_.verb();
+    verb_id_ = run_.verb();
+    job_ = verb_id_ == "set" ? Job::Set : run_.kind() == VerbKind::Write ? Job::Write : Job::Read;
+    return true;
+}
+
+void Rescue::open_at(RescuePage p, int64_t now)
+{
+    beat_at_ = input_at_ = poll_at_ = now;
+    card_was_ = card_in(env_);
+    refresh();
+    at_ = p;
+    if (adopted(now))
+        working(now);
+    else
+        show(p);
 }
 
 void Rescue::refresh()
@@ -816,7 +839,7 @@ void Rescue::refresh()
     data_ = read_data(env_, run_.pgid());
     view_.card = card_.state == "rw" || card_.state == "ro";
     view_.card_rw = card_.state == "rw";
-    view_.data = data_.mounted && !data_.held;
+    view_.data = data_.mounted && !data_.held && data_.start;
     view_.kept_two = data_.kept_two;
     view_.start = data_.start;
     view_.reboot = rescue_asks_reboot(args_, view_.start, data_.held);
@@ -852,10 +875,14 @@ void Rescue::refresh()
     }
 }
 
+bool Rescue::kept_top() const { return view_.kept_two && args_.entry == "journal" && rescue_row("keepold"); }
+
 std::string Rescue::line_for(RescuePage p) const
 {
     switch (p) {
     case RescuePage::Top:
+        if (kept_top())
+            return std::string(kDataKeptTwo) + "\v" + rescue_key_hint();
         return rescue_top_line(args_, view_.start, data_.held,
                                !(rescue_board() & (kRescueAp80 | kRescueNw)) ? ""
                                : !view_.data                                 ? data_.why
@@ -864,10 +891,10 @@ std::string Rescue::line_for(RescuePage p) const
         return view_.data ? kSettingsLine : data_.why;
     case RescuePage::Data:
         return !view_.data ? data_.why
-             : view_.kept_two ? "a restore or reset stopped. use the older copy to undo it"
+             : view_.kept_two ? kDataKeptTwo
                               : card_line(card_);
     case RescuePage::Reset:
-        return view_.data ? "" : data_.why;
+        return !view_.data ? data_.why : view_.kept_two ? kDataKeptTwo : "";
     case RescuePage::Usb:
         return view_.card ? "" : card_line(card_);
     case RescuePage::Logs:
@@ -976,7 +1003,7 @@ void Rescue::working(int64_t now)
 {
     int64_t s = std::max<int64_t>(0, now - run_.started()) / 1000;
     const RescueRow* r = rescue_row(verb_id_.c_str());
-    bool card = verb_id_ == "restoretar" || verb_id_ == "plinstall" ||
+    bool card = verb_id_ == "restoretar" || verb_id_ == "backup" || verb_id_ == "plinstall" ||
                 (verb_id_ == "plback" && !board::kPlayerKeepData) ||
                 (r && r->helper && (strcmp(r->helper, kCardfw) == 0 || strcmp(r->helper, kM500Rec) == 0)) ||
                 (verb_id_ == "logs" && (rescue_board() & (kRescueAp80 | kRescueNw)));
@@ -1458,6 +1485,8 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
     case Job::None: {
         std::string id = verb_id_, line, sub, title = title_;
         refresh();
+        if (id == "keepold" && d.rc == 0)
+            args_.entry = "menu";
         if (id == "install" && d.known && d.rc == 0) {
             exit_ = kRescueReboot;
             return;
@@ -1482,6 +1511,11 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
             }
         } else {
             RescuePage at = at_ == RescuePage::Backups && view_.backups == 0 ? RescuePage::Data : at_;
+            if (home && args_.pages) {
+                rescue_toast(id, title, d, left_line_, left_sub_);
+                exit_ = kRescueStart;
+                return;
+            }
             if (home) {
                 list_at_ = 0;
                 show_row(RescuePage::Top, "start");
@@ -1557,7 +1591,7 @@ void Rescue::pick(const std::string& id, int64_t now)
         if (!sp)
             return;
         if (!cur.usable()) {
-            toast(sp->title, "start fune once first", now);
+            toast(sp->title, std::string(rescue_start_name()) + " once first", now);
             return;
         }
         std::vector<std::string> items;
@@ -1580,6 +1614,10 @@ void Rescue::pick(const std::string& id, int64_t now)
     case RescueKind::Back: {
         RescuePage from = at_;
         bool more = from == r->to;
+        if (args_.pages && r->to == RescuePage::Top) {
+            exit_ = kRescueStart;
+            return;
+        }
         refresh();
         list_at_ = 0;
         show_row(r->to, [more, from](const RecoveryPage::Row& row) {
@@ -1673,7 +1711,9 @@ void Rescue::event(const Event& e, int64_t now)
         int i = page_.picked();
         if (power_open_) {
             power_open_ = false;
-            if (i == 0)
+            if (args_.pages)
+                exit_ = i == 0 ? kRescuePowerOff : exit_;
+            else if (i == 0)
                 dark_ = true;
             else if (i == 1)
                 exit_ = kRescuePowerOff;
@@ -1767,7 +1807,8 @@ bool Rescue::charger() const
 void Rescue::tick(int64_t now)
 {
     if (now - beat_at_ >= 1000) {
-        marks_.heartbeat(now);
+        if (!args_.pages)
+            marks_.heartbeat(now);
         beat_at_ = now;
     }
     if (run_.live()) {
@@ -1807,6 +1848,8 @@ void Rescue::tick(int64_t now)
         if (std::any_of(rows.begin(), rows.end(), yes))
             show(at_, page_.focus());
     }
+    if (args_.pages)
+        return;
     int64_t off = (int64_t)(tok::power_screenOffDefaultS >> 16) * 1000;
     int64_t idle = (int64_t)(tok::settings_idleDefault >> 16) * 60000;
     if (!dark_ && !run_.live() && job_ == Job::None && now - input_at_ >= off)
@@ -1819,7 +1862,9 @@ int64_t Rescue::wake_at(int64_t now) const
 {
     int64_t off = (int64_t)(tok::power_screenOffDefaultS >> 16) * 1000;
     int64_t idle = (int64_t)(tok::settings_idleDefault >> 16) * 60000;
-    int64_t at = std::min({beat_at_ + 1000, poll_at_ + kCardPollMs, dark_ ? input_at_ + idle : input_at_ + off});
+    int64_t at = std::min(beat_at_ + 1000, poll_at_ + kCardPollMs);
+    if (!args_.pages)
+        at = std::min(at, dark_ ? input_at_ + idle : input_at_ + off);
     if (run_.live())
         at = std::min(at, now + 100);
     else if (chord_at_ >= 0)

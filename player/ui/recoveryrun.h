@@ -22,6 +22,7 @@ public:
         std::function<UpdData(std::string& line)> builtin;
         std::function<std::string(bool older, std::string& version)> install;
         std::function<std::string()> logs;
+        std::function<std::string(bool on)> safe;
         std::function<void()> wake;
     };
 
@@ -32,14 +33,19 @@ public:
     ~RecoveryRun();
     RecoveryRun(const RecoveryRun&) = delete;
     RecoveryRun& operator=(const RecoveryRun&) = delete;
+    void top(const std::string& line, const std::string& confirm, bool player, bool own, const std::string& focus);
+    void left(const std::string& focus, bool player);
     void act(RecoveryPage::Act a, int64_t now);
+    void power_hold(int64_t now);
+    void power_off() { done_ = "funeos.poweroff"; }
     void tick(int64_t now);
     bool finish(int64_t now, bool lost);
     bool busy() const { return done_ != nullptr || worker_.joinable(); }
 
 private:
-    enum class Job : uint8_t { None, BuiltIn, Install, Logs };
+    enum class Job : uint8_t { None, BuiltIn, Install, Logs, Safe };
 
+    void booted(BootTarget t, const std::string& why, int64_t now);
     void start(Job j, const char* line, std::function<void()> fn);
     void menu_back(int64_t now, const std::string& line, const std::string& sub);
 
@@ -53,7 +59,8 @@ private:
     std::thread worker_;
     std::atomic<bool> finished_{false};
     UpdData result_ = UpdData::Failed;
-    std::string line_, menu_line_, why_, older_v_;
+    std::string line_, menu_line_, why_, older_v_, top_line_, top_confirm_;
+    bool top_player_ = false, top_own_ = false;
     int menu_focus_ = 0, older_row_ = -1;
     std::vector<RecoveryPage::Row> menu_rows_;
 };
@@ -65,7 +72,7 @@ struct HoldRead {
 
 HoldRead hold_read(const std::string& text);
 
-constexpr int64_t kHoldPollMs = 2000, kCardPollMs = 5000, kBatteryPollMs = 30000;
+constexpr int64_t kHoldPollMs = 2000, kInstallCardMs = 5000, kBatteryPollMs = 30000;
 
 class InstallRun {
 public:

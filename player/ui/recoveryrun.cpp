@@ -3,15 +3,17 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include "../lib/util.h"
+#include "rescuerows.h"
 #include "switchwords.h"
 
 namespace fd {
 
 void crash_toast(RecoveryPage& page, int64_t now)
 {
-    page.toast("fune crashed 3 times in a row", "pick boot android, or use a computer", now);
+    page.toast("fune crashed 3 times in a row", "pick start in safe mode, or use a computer", now);
 }
 
 void package_toast(RecoveryPage& page, int64_t now)
@@ -25,10 +27,58 @@ RecoveryRun::~RecoveryRun()
         worker_.join();
 }
 
+void RecoveryRun::top(const std::string& line, const std::string& confirm, bool player, bool own,
+                      const std::string& focus)
+{
+    top_line_ = line;
+    top_confirm_ = confirm;
+    top_player_ = player;
+    top_own_ = own;
+    page_.menu(line, confirm, player, own, focus);
+}
+
+void RecoveryRun::left(const std::string& focus, bool player)
+{
+    top_player_ = player;
+    page_.menu(top_line_, top_confirm_, top_player_, top_own_, focus);
+    page_.redraw();
+}
+
+void RecoveryRun::power_hold(int64_t now)
+{
+    if (busy())
+        return;
+    if (page_.list_open() || page_.confirming())
+        page_.dismiss(now);
+    page_.open_list("power", rescue_power_items(), 0, now);
+}
+
 void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
 {
     if (done_ || worker_.joinable())
         return;
+    if (a == RecoveryPage::Act::Row) {
+        bool more = strcmp(page_.rows()[(size_t)page_.focus()].id, "more") == 0;
+        page_.menu(top_line_, top_confirm_, top_player_, top_own_, "", more ? page_.part() + 1 : 0);
+        return;
+    }
+    if (a == RecoveryPage::Act::Back && page_.part() > 0) {
+        page_.menu(top_line_, top_confirm_, top_player_, top_own_, "", 0);
+        return;
+    }
+    if (a == RecoveryPage::Act::Pick) {
+        power_off();
+        return;
+    }
+    if (a == RecoveryPage::Act::Safe && io_.safe) {
+        start(Job::Safe, "working", [this] {
+            why_ = io_.safe(true);
+            line_ = why_.empty() ? write_(BootTarget::Funeos) : "";
+            if (!why_.empty() || (!line_.empty() && line_ != kBootSlotReset))
+                io_.safe(false);
+        });
+        return;
+    }
     if (a == RecoveryPage::Act::PowerOff) {
         done_ = "funeos.poweroff";
         return;
@@ -59,7 +109,11 @@ void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
         t = BootTarget::Fastboot;
     else
         return;
-    std::string why = write_(t);
+    booted(t, write_(t), now);
+}
+
+void RecoveryRun::booted(BootTarget t, const std::string& why, int64_t now)
+{
     if (why.empty() || why == kBootSlotReset) {
         page_.working("restarting");
         if (!why.empty()) {
@@ -123,6 +177,14 @@ void RecoveryRun::tick(int64_t now)
         menu_back(now, "install failed", why_);
         return;
     }
+    if (j == Job::Safe) {
+        page_.menu(menu_line_, menu_rows_, menu_focus_);
+        if (why_.empty())
+            booted(BootTarget::Funeos, line_, now);
+        else
+            page_.toast("safe mode not started", why_, now);
+        return;
+    }
     if (j == Job::Logs) {
         const std::string fail = "logs not copied";
         auto head = [&](const char* x) { return why_.rfind(x, 0) == 0; };
@@ -138,16 +200,8 @@ void RecoveryRun::tick(int64_t now)
                                                                                  : why_);
         return;
     }
-    std::vector<RecoveryPage::Row> rows;
-    int at = 0;
-    for (const RecoveryPage::Row& r : menu_rows_) {
-        if (result_ == UpdData::Ok && r.act == RecoveryPage::Act::BuiltIn)
-            continue;
-        if (r.act == RecoveryPage::Act::Funeos)
-            at = (int)rows.size();
-        rows.push_back(r);
-    }
-    page_.menu(menu_line_, rows, at);
+    top_player_ = top_player_ && result_ != UpdData::Ok;
+    page_.menu(top_line_, top_confirm_, top_player_, top_own_, "bootfuneos");
     if (result_ == UpdData::Ok)
         page_.toast("built in player in use", "boot funeos to use it", now);
     else if (result_ == UpdData::Check)
@@ -447,7 +501,7 @@ void InstallRun::tick(int64_t now)
         else
             page_.set_row(0, h.value, {});
     }
-    if (form_ == Form::Install && job_ == Job::None && now - seen_at_ >= (seen_once_ ? kCardPollMs : 0)) {
+    if (form_ == Form::Install && job_ == Job::None && now - seen_at_ >= (seen_once_ ? kInstallCardMs : 0)) {
         seen_at_ = now;
         run_job(Job::Seen, [this] { result_ = io_.seen ? io_.seen() : ""; });
     }
@@ -490,7 +544,7 @@ int64_t InstallRun::wake_at(int64_t now) const
     if (form_ == Form::Hold)
         take(held_at_ + kHoldPollMs);
     if (form_ == Form::Install && job_ == Job::None)
-        take(seen_once_ ? seen_at_ + kCardPollMs : now);
+        take(seen_once_ ? seen_at_ + kInstallCardMs : now);
     if (form)
         take(battery_at_ + kBatteryPollMs);
     if (form && !dark_)

@@ -130,6 +130,7 @@
 #include "../sys/update.h"
 #include "../ui/recoverypage.h"
 #include "../ui/recoveryrun.h"
+#include "recoverypages.h"
 #endif
 #include "../ui/accent.h"
 #include "../ui/app.h"
@@ -3144,7 +3145,13 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
                                : boot_slot_line("other=stock\n", "androidboot.slot_suffix=_a", ab);
     bool player = how == "builtin" || how == "builtinconfirm" || how == "builtindone" || how == "builtinfail" ||
                   how == "package" || how == "crash";
-    page.menu(line, slot_b ? "bootfuneos" : "bootandroid", player, !slot_b, how == "package" ? "a105builtin" : "");
+    const char* confirm = slot_b ? "bootfuneos" : "bootandroid";
+    page.menu(line, confirm, player, !slot_b,
+              how == "package" ? "a105builtin" : how == "crash" ? "a105safe" : "");
+    auto tap = [&](const char* id) {
+        page.menu(line, confirm, player, !slot_b, id);
+        page.tap_row(page.focus(), 0);
+    };
     bool hold = how == "hold" && (sub.empty() || sub == "copy" || sub == "confirm");
     bool install = how == "install" && (sub.empty() || sub == "confirm" || sub == "failed" || sub == "lowbattery" ||
                                         (sub == "card" && n >= 0 && n <= (int)UpdCard::Unreadable));
@@ -3152,18 +3159,68 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
         for (int i = 0; i < arg; i++)
             page.event({Ev::Next, 0}, 0);
     } else if (how == "slotbconfirm") {
-        page.open_confirm(0);
+        tap("bootfuneos");
     } else if (how == "menu" || how == "failed" || how == "menub") {
-        for (int i = 0; i < (how == "failed" ? 4 : arg); i++)
+        for (int i = 0; i < arg; i++)
             page.event({Ev::Next, 0}, 0);
+        if (how == "failed")
+            page.menu(line, confirm, player, !slot_b, "fastboot");
         if (how == "failed")
             page.toast("reboot to fastboot failed", "boot setting not saved", 0);
     } else if (how == "confirm") {
-        page.open_confirm(0);
+        tap("bootandroid");
     } else if (how == "installconfirm") {
-        page.tap_row(1, 0);
+        tap("installcard");
     } else if (how == "logsconfirm") {
-        page.tap_row(2, 0);
+        tap("copylogs");
+    } else if (how == "more") {
+        page.menu(line, confirm, player, !slot_b, "", 1);
+    } else if (how == "safefail") {
+        page.menu(line, confirm, player, !slot_b, "a105safe");
+        page.toast("safe mode not started", "boot funeos to check the storage", 0);
+    } else if (how == "restored" || how == "fixcard") {
+        VerbDone d;
+        d.rc = how == "restored" ? 0 : 1;
+        d.out = how == "restored" ? "" : "datafw: a card repair is pending for the inserted card\n";
+        std::string say, more;
+        rescue_toast("restoretar", "restore", d, say, more);
+        page.toast(say, more, 0);
+    } else if (how == "power") {
+        page.open_list("power", rescue_power_items(), 0, 0);
+    } else if (how == "page" && (sub == "settings" || sub == "data" || sub == "reset" || sub == "backups")) {
+        std::string row = f.size() > 4 ? f[4] : "";
+        RescuePage at = sub == "settings" ? RescuePage::Settings
+                        : sub == "data"   ? RescuePage::Data
+                        : sub == "reset"  ? RescuePage::Reset
+                                          : RescuePage::Backups;
+        RescueView v;
+        v.data = row != "nodata" && row != "half";
+        v.card = row != "nocard";
+        v.card_rw = v.card && row != "cardro";
+        v.kept_two = row == "keepold" || row == "two";
+        v.backups = 2;
+        for (const SetSpec& sp : rescueset_specs())
+            v.set_values.push_back({sp.key, rescueset_word(sp, sp.def)});
+        std::string say = row == "half"       ? rescue_repair_line()
+                          : !v.data           ? "internal storage unreadable"
+                          : sub == "settings" ? kSettingsLine
+                          : v.kept_two        ? kDataKeptTwo
+                          : !v.card           ? card_line({"none", "no card"})
+                          : !v.card_rw        ? card_line({"ro", "card needs a check"})
+                                              : "";
+        std::vector<RecoveryPage::Row> rows;
+        for (const char* n : {"a105-20261226-101500.tar", "a105-20261224-213000.tar"})
+            if (at == RescuePage::Backups) {
+                rows.push_back(rescue_page_row(*rescue_row("restoretar")));
+                rows.back().title = rows.back().body = backup_name(n);
+            }
+        for (const RecoveryPage::Row& r : rescue_rows(at, v))
+            rows.push_back(r);
+        rows = rescue_fit_rows(page, rows, 0, say).rows;
+        page.menu(rescue_page_header(at), say, rows, 0);
+        for (int i = 0; i < (int)rows.size(); i++)
+            if (row == rows[(size_t)i].id && !page.confirm_open())
+                page.tap_row(i, 0);
     } else if (how == "installfailed") {
         page.menu(line, "", false, !slot_b, "installcard");
         page.toast("install failed", sub.empty() ? "no a105.upt" : sub, 0);
@@ -3176,9 +3233,9 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
     } else if (how == "crash") {
         crash_toast(page, 0);
     } else if (how == "builtin") {
-        page.event({Ev::Next, 0}, 0);
+        page.menu(line, confirm, player, !slot_b, "a105builtin");
     } else if (how == "builtinconfirm") {
-        page.tap_row(1, 0);
+        tap("a105builtin");
     } else if (how == "builtinwork") {
         page.working("working");
     } else if (how == "builtindone" || how == "builtinfail") {
@@ -3186,6 +3243,7 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
         UpdData r = how == "builtindone" ? UpdData::Ok : UpdData::NotMounted;
         io.builtin = [r](std::string&) { return r; };
         RecoveryRun rr(page, [](BootTarget) { return std::string(); }, "", io);
+        rr.top(line, confirm, player, !slot_b, "a105builtin");
         rr.act(RecoveryPage::Act::BuiltIn, 0);
         for (int i = 0; i < 5000 && rr.busy(); i++) {
             usleep(1000);
@@ -3239,7 +3297,9 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
         page.set_row(0, "slot a, funeos 0.6.0.3 from the card, slot b, funeos 0.6.0.2", page.rows()[0].asks);
 #endif
     } else {
-        fprintf(stderr, "funeos: recovery shot %s, want menu[:N], confirm[:select], installconfirm, logsconfirm, "
+        fprintf(stderr, "funeos: recovery shot %s, want menu[:N], more, power, safefail, restored, fixcard, "
+                        "page:PAGE[:ROW|:STATE], "
+                        "confirm[:select], installconfirm, logsconfirm, "
                         "installfailed[:WORD], logsdone, logsfailed[:WORD], crash, slotreset, restarting, checking, "
                         "writing, battery, batterywriting, finished, failed, slotb[:N], slotbconfirm[:select], menub, "
                         "hold[:copy|:confirm], install[:confirm|:failed|:lowbattery|:card:N], installing, "
@@ -3624,6 +3684,7 @@ int run_recovery(Fonts& fonts)
     int64_t fed = 0;
     UpdEnv e = recovery_env(run);
     bool page_lost = false;
+    RecoveryPages pages(fonts, e, run, recovery_hooks(e, run, dog, fed).feed, [] { return now_ns() / 1000000; });
     UpdEnd end = recovery_update(fonts, e, run, dog, fed, why, page_lost);
     switch (end) {
     case UpdEnd::Reboot:
@@ -3713,19 +3774,15 @@ int run_recovery(Fonts& fonts)
     std::string slot = boot_slot_line();
     AbConfig cfg;
     int fs = ab_config(e.ab_conf, e.cmdline, cfg) ? funeos_slot(cfg) : -1;
-    bool player = false, own_slot = fs >= 0 && fs == cfg.own;
+    bool player = false, own_slot = fs >= 0 && fs == cfg.own, pkg = false, crashed = false;
     if (!ir) {
         player = upd_data_slot(e, run + "/mnt-data", recovery_hooks(e, run, dog, fed).feed);
         uint8_t s[kMiscSector];
         std::string w = !e.misc.empty() && sector_read(e.misc, s, e.io) == AbError::Ok ? rec_entry(s) : "";
-        bool pkg = w == "package" || w == "packageadb";
-        page.menu(slot, confirm, player, own_slot, pkg ? "a105builtin" : "");
-        if (w == "crash" || w == "crashadb" || pkg)
+        pkg = w == "package" || w == "packageadb";
+        crashed = w == "crash" || w == "crashadb";
+        if (crashed || pkg)
             printf("funeos: recovery %s entry\n", w.c_str());
-        if (w == "crash" || w == "crashadb")
-            crash_toast(page, now_ns() / 1000000);
-        if (pkg)
-            package_toast(page, now_ns() / 1000000);
     }
     printf("funeos: recovery %s, %s, confirm %s, player %s\n", FUNEOS_VERSION, slot.c_str(),
            *confirm ? confirm : "none", player ? "yes" : "no");
@@ -3770,6 +3827,22 @@ int run_recovery(Fonts& fonts)
         printf("funeos: recovery copy logs%s%s\n", why.empty() ? " done" : ", ", why.c_str());
         return why;
     };
+    rio.safe = [&e, &pages, run](bool on) {
+        std::string at = run + "/mnt-data", f = at + "/funeos/safe.next";
+        UpdData r = upd_mount_data_rw(e, at, {});
+        bool ok = r == UpdData::Ok && (on ? write_atomic(f, "", 0) : unlink(f.c_str()) == 0);
+        std::string why = ok                    ? ""
+                          : r == UpdData::Check ? "boot funeos to check the storage"
+                          : r == UpdData::Ok    ? "changes not saved"
+                          : pages.detached()    ? "storage still in use"
+                                                : "internal storage unreadable";
+        sync();
+        if (r == UpdData::Ok && umount(at.c_str()) != 0)
+            printf("funeos: recovery data not unmounted, %s\n", strerror(errno));
+        printf("funeos: recovery safe start %s%s%s\n", on ? "asked" : "taken back", why.empty() ? "" : ", not saved, ",
+               why.c_str());
+        return why;
+    };
     rio.wake = [wake] {
         uint64_t one = 1;
         if (write(wake, &one, sizeof one) < 0)
@@ -3780,6 +3853,14 @@ int run_recovery(Fonts& fonts)
         printf("funeos: recovery %s%s%s\n", boot_target_name(t), why.empty() ? "" : ", ", why.c_str());
         return why;
     }, run, rio);
+    if (!ir)
+        rr.top(slot, confirm, player, own_slot, pkg ? "a105builtin" : crashed ? "a105safe" : "");
+    if (crashed)
+        crash_toast(page, now_ns() / 1000000);
+    if (pkg)
+        package_toast(page, now_ns() / 1000000);
+    if (std::string line, sub; !ir && pages.verb_left())
+        pages.open(RescuePage::Data, now_ns() / 1000000, line, sub);
     bool running = true;
     std::vector<Event> evs;
     int64_t drawn = -1;
@@ -3791,12 +3872,13 @@ int run_recovery(Fonts& fonts)
         int64_t nms = now_ns() / 1000000;
         bool lit = !ir || !ir->dark();
         bool gone = p.lost();
+        RecoveryPage& shown = pages.on() ? pages.page() : page;
         if (ir ? ir->finish(nms, gone) : rr.finish(nms, gone))
             break;
-        if (!running || (gone && !(ir ? ir->busy() : rr.busy())))
+        if ((!running || (gone && !(ir ? ir->busy() : rr.busy()))) && !pages.busy())
             break;
-        int timeout = lit && !gone && page.animating(nms) ? p.frame_wait(nms, drawn) : -1;
-        for (int64_t at : {page.wake_at(nms), in.deadline(), ir ? ir->wake_at(nms) : (int64_t)-1})
+        int timeout = lit && !gone && shown.animating(nms) ? p.frame_wait(nms, drawn) : -1;
+        for (int64_t at : {shown.wake_at(nms), in.deadline(), ir ? ir->wake_at(nms) : pages.wake_at(nms)})
             if (at >= 0) {
                 int d = (int)std::clamp<int64_t>(at - nms, 0, 60000);
                 timeout = timeout < 0 ? d : std::min(timeout, d);
@@ -3841,21 +3923,43 @@ int run_recovery(Fonts& fonts)
             Event m = e;
             if (m.kind == Ev::Play)
                 m.kind = Ev::PowerTap;
-            if (ir && !ir->key(e, nms))
+            if (ir && !ir->key(e, nms)) {
                 ir->act(page.event(m, nms), nms);
-            else if (!ir && !rr.busy())
-                rr.act(page.event(m, nms), nms);
+            } else if (pages.on()) {
+                pages.event(m, nms);
+            } else if (!ir && !rr.busy() && m.kind == Ev::PowerHold) {
+                rr.power_hold(nms);
+            } else if (!ir && !rr.busy()) {
+                RecoveryPage::Act a = page.event(m, nms);
+                bool data = a == RecoveryPage::Act::Data;
+                std::string line, sub;
+                if (!data && a != RecoveryPage::Act::Settings)
+                    rr.act(a, nms);
+                else if (!pages.open(data ? RescuePage::Data : RescuePage::Settings, nms, line, sub))
+                    page.toast(line, sub, nms);
+            }
         }
         if (ir)
             ir->tick(nms);
         else
             rr.tick(nms);
+        pages.tick(nms);
+        RescueLeft left;
+        if (pages.take(left, player)) {
+            const char* from = pages.from() == RescuePage::Data ? "a105data" : "a105settings";
+            rr.left(!left.line.empty() ? "bootfuneos" : from, player);
+            if (!left.line.empty())
+                page.toast(left.line, left.sub, nms);
+            if (left.code == kRescuePowerOff)
+                rr.power_off();
+        }
+        RecoveryPage& now_shown = pages.on() ? pages.page() : page;
 #if FD_DEVCTL
-        recovery_state(run, page, nms, state);
+        recovery_state(run, now_shown, nms, state);
 #endif
         gone = p.lost();
-        if ((!ir || !ir->dark()) && !gone && page.animating(nms) && p.claim()) {
-            page.frame(nms, p);
+        if ((!ir || !ir->dark()) && !gone && now_shown.animating(nms) && p.claim()) {
+            now_shown.frame(nms, p);
             drawn = nms;
         }
     }
@@ -17109,6 +17213,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if (argc > 1 && strcmp(argv[1], "--scan") == 0)
         return run_scan(argc, argv);
 
+    [[maybe_unused]] bool recovery = argc > 1 && strcmp(argv[1], "--recovery") == 0;
     int run_fd = -1;
 #ifdef FD_ALSA
     bool early = board::kHosted;
@@ -17129,7 +17234,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
 #ifdef FD_ALSA
     if constexpr (!crash::kSanitized)
-        crash::install("funeos", crash::open_record(paths().data), FUNEOS_VERSION);
+        crash::install("funeos", recovery ? -1 : crash::open_record(paths().data), FUNEOS_VERSION);
 #endif
     Presenter p;
     p.set_touch_mark(paths().run + "/funeos.touchoff");
@@ -17149,7 +17254,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     int64_t at_fonts = clock_ms(CLOCK_BOOTTIME);
 
 #ifdef FD_BOARD_A105
-    if (argc > 1 && strcmp(argv[1], "--recovery") == 0)
+    if (recovery)
         return run_recovery(fonts);
     if (argc > 1 && strcmp(argv[1], "--chargewait") == 0)
         return run_chargewait(fonts);

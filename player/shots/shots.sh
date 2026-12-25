@@ -505,7 +505,13 @@ for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
     recovery:500:builtindone recovery:500:builtinfail recovery:500:package
     recovery:500:installconfirm recovery:500:logsconfirm recovery:500:installfailed recovery:500:logsdone recovery:500:logsfailed
     recovery:1500:confirm:select recovery:1500:slotbconfirm:select recovery:1500:builtinconfirm:select
-    recovery:500:longline recovery:500:longrow)
+    recovery:500:longline recovery:500:longrow recovery:500:more
+    recovery:500:power recovery:500:page:settings recovery:500:page:reset recovery:500:page:reset:resetdevice
+    recovery:500:page:reset:resetuser recovery:500:page:reset:factory recovery:500:page:data
+    recovery:500:page:data:backup recovery:500:page:data:nodata recovery:500:page:data:nocard
+    recovery:500:page:data:cardro recovery:500:page:data:keepold recovery:500:page:data:two recovery:500:page:reset:two
+    recovery:500:page:data:half recovery:500:safefail recovery:500:restored recovery:500:fixcard recovery:500:page:backups
+    recovery:500:page:backups:restoretar)
 [[ $board == a105 ]] && for e in {4..17}; do shot_list+=("settings:500:updatefail:$e"); done
 
 rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm

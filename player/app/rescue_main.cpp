@@ -385,6 +385,10 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         a.why = a.entry == "crashmark" ? "a reinstall was already tried" : "ap80.upt is not signed";
         a.entry = "crash";
     }
+    bool half = a.entry == "journalhalf" || tail == "half";
+    bool two = a.entry == "journaltwo";
+    if (a.entry == "journalhalf" || two)
+        a.entry = "journal";
     if (a.entry == "recoverygate") {
         a.why = "update.upt is for another player";
         a.entry = "recovery";
@@ -394,14 +398,14 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     if (v.player)
         a.player = "v0.5.1";
     bool known = ask || tail == "keepold" || tail == "nocard" || tail == "carderrors" || tail == "cardunknown" ||
-                 tail == "nodata" || tail == "on" || tail == "confirm";
+                 tail == "nodata" || half || two || tail == "on" || tail == "confirm";
     if (head == "top" && a.entry != "key" && !known && rescue_line(a).empty()) {
         fprintf(stderr, "funeos-rescue: shot %s names no entry\n", name.c_str());
         return 1;
     }
-    if (tail == "nostart")
-        v.start = false;
-    if (tail == "keepold")
+    if (tail == "nostart" || half)
+        v.start = v.data = false;
+    if (tail == "keepold" || two)
         v.kept_two = true;
     if (tail == "nocard" || tail == "cardunknown")
         v.card = v.card_rw = false;
@@ -524,25 +528,38 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                                                                        : "card has errors, START FUNE to fix"})
                         : tail == "cardunknown" ? card_line({"none", kCardUnknown})
                                                 : "";
-            line = rescue_top_line(a, v.start, false, state);
+            line = two ? std::string(kDataKeptTwo) + "\v" + rescue_key_hint()
+                       : rescue_top_line(a, v.start, false, state);
         }
         if (at == RescuePage::Storage)
             line = "usb storage on. eject the card on the computer, then stop usb storage";
         if (at == RescuePage::Settings)
             line = kSettingsLine;
-        if (at == RescuePage::Data && v.kept_two)
-            line = "a restore or reset stopped. use the older copy to undo it";
+        if ((at == RescuePage::Data || at == RescuePage::Reset) && v.kept_two)
+            line = kDataKeptTwo;
+        own_state = own_state && at == RescuePage::Top;
+        if (half && at != RescuePage::Top)
+            line = rescue_repair_line();
         if (tail == "nocard" && !own_state)
-            line = card_line({"ro", "card has errors, START FUNE to fix"});
+            line = card_line({"none", ""});
+        if (tail == "carderrors" && !own_state)
+            line = card_line({"ro", rescue_board() == kRescueNw ? "card has errors, fix on a computer"
+                                                                : "card has errors, START FUNE to fix"});
         if (tail == "cardunknown" && !own_state)
             line = card_line({"none", kCardUnknown});
         if (tail == "nodata" && !own_state)
             line = "internal storage unreadable";
-        rows = at == RescuePage::Top ? rescue_top(page, rows, more ? 1 : 0, line).rows
-                                     : rescue_fit_rows(page, rows, 0, line).rows;
+        auto data = [](const RecoveryPage::Row& r) { return strcmp(r.id, "data") == 0; };
+        RescueList l = at == RescuePage::Top ? rescue_top(page, rows, more ? 1 : 0, line)
+                                             : rescue_fit_rows(page, rows, 0, line);
+        if (two && std::none_of(l.rows.begin(), l.rows.end(), data))
+            l = rescue_top(page, rows, 1, line);
+        rows = l.rows;
     }
     int focus = 0;
-    const char* want = at == RescuePage::Logs || copied ? "logs" : rescue_focus(a, v.start, false);
+    const char* want = at == RescuePage::Logs || copied ? "logs"
+                       : two                                  ? "data"
+                                                              : rescue_focus(a, v.start, false);
     if (at == RescuePage::Top || at == RescuePage::Logs)
         for (int i = 0; i < (int)rows.size(); i++)
             if (strcmp(rows[(size_t)i].id, want) == 0)
@@ -571,12 +588,14 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         VerbDone d;
         bool pl = tail == "player", kk = tail == "keepk";
         bool bi = tail == "builtin" || tail == "builtinfail";
+        bool reset = tail == "factorycard", back = tail == "restorecard";
         bool copy = tail == "logs" || tail == "logsro" || tail == "logsbusy" || tail == "logsfull";
         d.rc = tail == "fail" || tail == "flash" || kk || pl || tail == "builtinfail" ? 1 : 0;
-        if (tail == "logsro" || tail == "logsbusy" || tail == "logsfull")
+        if (tail == "logsro" || tail == "logsbusy" || tail == "logsfull" || reset || back)
             d.rc = 1;
         std::string bn = board::kName;
         d.out = tail == "fail"           ? "datafw: data dir busy\n"
+                : reset || back          ? "datafw: a card repair is pending for the inserted card\n"
                 : tail == "flash"        ? "cardfw: v0.6.0 not installed: card full, needs 60 MB\n"
                 : kk                     ? "cardfw: v0.5.3.1-12-g1a2b3c4 not kept: card full, needs 60 MB\n"
                 : pl                     ? "space\n"
@@ -593,12 +612,16 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                      : pl            ? "plinstall"
                      : bi            ? "builtin"
                      : copy          ? "logs"
+                     : reset         ? "factory"
+                     : back          ? "restoretar"
                                      : "backup",
                      tail == "flash" ? "v0.6.0"
                      : kk            ? "v0.5.3.1-12-g1a2b3c4"
                      : pl            ? "fune v0.5.1"
                      : bi            ? "built in player"
                      : copy          ? "copy logs"
+                     : reset         ? "factory reset"
+                     : back          ? "restore"
                                      : "back up to the card",
                      d, l, sub);
         page.toast(l, sub, 0);

@@ -32,6 +32,9 @@ public:
         Back,
         BuiltIn,
         Logs,
+        Safe,
+        Settings,
+        Data,
     };
     struct Row {
         const char* id;
@@ -46,7 +49,9 @@ public:
     explicit RecoveryPage(Fonts& f) : fonts_(f), mf_(f, toast_) { b_.shows_own(true); }
     RecoveryPage(const RecoveryPage&) = delete;
     RecoveryPage& operator=(const RecoveryPage&) = delete;
-    void menu(const std::string& line, const std::string& confirm, bool player, bool own, const std::string& focus);
+    void menu(const std::string& line, const std::string& confirm, bool player, bool own, const std::string& focus,
+              int part = -1);
+    int part() const { return part_; }
     void menu(const std::string& line, const std::vector<Row>& rows, int focus);
     void set_row(int row, const std::string& value, std::vector<std::string> asks);
     void redraw()
@@ -67,7 +72,6 @@ public:
     void working(const std::string& line);
     void status_page(const std::string& title, const std::string& line,
                      const std::vector<std::pair<std::string, std::string>>& rows);
-    void open_confirm(int64_t now);
     void ask(int row, int64_t now);
     void toast(const std::string& line, const std::string& sub, int64_t now);
     Act event(const Event& e, int64_t now);
@@ -124,7 +128,7 @@ private:
     TextBlock line_b_[2];
     fx extra_ = 0;
     bool laid_ready_ = false;
-    int focus_ = 0, prev_focus_ = -1, confirm_row_ = 1, ask_row_ = 0, ask_at_ = 0, ask_lead_ = 0, picked_ = -1;
+    int focus_ = 0, prev_focus_ = -1, ask_row_ = 0, ask_at_ = 0, ask_lead_ = 0, picked_ = -1;
     Over over_kind_ = Over::Ask;
     bool list_next_ = false;
     std::string next_title_;
@@ -138,6 +142,7 @@ private:
     CpuBackend b_;
     FrameHooks hooks_;
     bool faded_ = false, hidden_ = false;
+    int part_ = 0;
 };
 
 }

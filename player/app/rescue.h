@@ -22,6 +22,8 @@ constexpr int kRescueStart = 0, kRescueSafe = 10, kRescueReboot = 11, kRescuePow
 constexpr int64_t kCardPollMs = 2000, kChordMs = 2000;
 constexpr const char* kDataRepair = "data being repaired, reboot to finish";
 constexpr const char* kDataRepairOff = "data being repaired, power off to finish";
+constexpr const char* kDataRepairBoot = "data being repaired, boot funeos to finish";
+constexpr const char* kDataKeptTwo = "a restore or reset did not finish. use the older copy to undo it";
 constexpr const char* kSettingsLine = "changes apply at the next start\nmax volume can only go down here";
 constexpr const char* kCardUnknown = "card state unknown";
 constexpr const char* kSeqUnread = "running version unreadable";
@@ -40,12 +42,17 @@ struct RescueEnv {
 
 struct RescueArgs {
     std::string entry, why;
-    bool ums = false, logo = false, quiet = false, back = false;
+    bool ums = false, logo = false, quiet = false, back = false, pages = false;
     std::string cls, version, seq, size, mtime, build, image, known, need, player;
 };
 
 struct RescueCard {
     std::string state, why;
+};
+
+struct RescueLeft {
+    int code = kRescueStart;
+    std::string line, sub;
 };
 
 struct DataState {
@@ -56,8 +63,8 @@ struct DataState {
 std::string rescue_line(const RescueArgs& a);
 bool rescue_play_picks();
 std::string rescue_key_hint();
-std::vector<std::string> rescue_power_items();
 const char* rescue_repair_line();
+const char* rescue_start_name();
 bool rescue_asks_reboot(const RescueArgs& a, bool start, bool held);
 const char* rescue_focus(const RescueArgs& a, bool start, bool held);
 std::string rescue_top_line(const RescueArgs& a, bool start, bool held, const std::string& state);
@@ -99,12 +106,14 @@ class Rescue {
 public:
     Rescue(Fonts& f, RescueEnv env, RescueArgs a, RescueClock clock);
     void open(int64_t now);
+    void open_at(RescuePage p, int64_t now);
     void event(const Event& e, int64_t now);
     void keys(bool play, bool vol_down, int64_t now);
     void tick(int64_t now);
     int64_t wake_at(int64_t now) const;
     bool done() const { return exit_ >= 0; }
     int exit_code() const { return exit_; }
+    RescueLeft left() const { return {exit_, left_line_, left_sub_}; }
     bool dark() const { return dark_; }
     RecoveryPage& page() { return page_; }
     RescuePage at() const { return at_; }
@@ -140,6 +149,8 @@ private:
         Install
     };
 
+    bool adopted(int64_t now);
+    bool kept_top() const;
     void refresh();
     void show(RescuePage p, int focus = 0);
     std::string line_for(RescuePage p) const;
@@ -180,7 +191,7 @@ private:
     RescuePage at_ = RescuePage::Top;
     Job job_ = Job::None;
     std::string title_, k_twin_, k_name_, k_line_, then_, then_title_, seq_, build_, image_why_, version_, pend_line_,
-        pend_sub_, toasted_, toast_sub_, k_why_;
+        pend_sub_, toasted_, toast_sub_, k_why_, left_line_, left_sub_;
     std::string verb_id_, sheet_key_, set_key_, set_value_, slot_was_;
     std::vector<int> sheet_vals_;
     std::vector<std::pair<std::string, SetRead>> sets_;

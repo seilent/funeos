@@ -34,7 +34,7 @@ enum class RescueShow : uint8_t {
 };
 
 constexpr uint8_t kRescueV1 = 1, kRescueR1 = 2, kRescueA105 = 4, kRescueM500 = 8, kRescueAp80 = 16, kRescueNw = 32,
-                  kRescueVR = kRescueV1 | kRescueR1;
+                  kRescueVR = kRescueV1 | kRescueR1, kRescueData = kRescueVR | kRescueA105 | kRescueNw;
 constexpr const char* kCardfw = "/usr/libexec/funeos-cardfw";
 constexpr const char* kDatafw = "/usr/libexec/funeos-datafw";
 constexpr const char* kFwsig = "/usr/bin/funeos-fwsig";
@@ -78,6 +78,7 @@ struct RescueView {
 const char* rescue_page_name(RescuePage p);
 const char* rescue_page_header(RescuePage p);
 uint8_t rescue_board();
+std::vector<std::string> rescue_power_items();
 const std::vector<RescueRow>& rescue_table();
 const RescueRow* rescue_row(const char* id);
 RecoveryPage::Row rescue_page_row(const RescueRow& r);

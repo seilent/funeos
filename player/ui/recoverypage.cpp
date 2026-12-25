@@ -24,16 +24,26 @@ fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * k
 }
 
 void RecoveryPage::menu(const std::string& line, const std::string& confirm, bool player, bool own,
-                        const std::string& focus)
+                        const std::string& focus, int part)
 {
-    std::vector<Row> rows = recovery_rows(confirm, player, own);
-    int at = 0, ask = -1;
-    for (int i = 0; i < (int)rows.size(); i++) {
-        at = focus == rows[(size_t)i].id ? i : at;
-        ask = confirm == rows[(size_t)i].id ? i : ask;
+    std::vector<Row> all = recovery_rows(confirm, player, own);
+    RescueList l = rescue_top(*this, all, part, line);
+    auto has = [&focus](const Row& r) { return focus == r.id; };
+    int k = std::max(0, part);
+    for (int i = 0; part < 0 && i < l.pages; i++) {
+        RescueList x = rescue_top(*this, all, i, line);
+        if (std::any_of(x.rows.begin(), x.rows.end(), has)) {
+            l = std::move(x);
+            k = i;
+            break;
+        }
     }
+    const std::vector<Row>& rows = l.rows;
+    int at = 0;
+    for (int i = 0; i < (int)rows.size(); i++)
+        at = has(rows[(size_t)i]) ? i : at;
     menu(line, rows, at);
-    confirm_row_ = ask;
+    part_ = k % l.pages;
 }
 
 void RecoveryPage::menu(const std::string& title, const std::string& line, const std::vector<Row>& rows, int focus)
@@ -90,7 +100,6 @@ void RecoveryPage::menu(const std::string& line, const std::vector<Row>& rows, i
     title_ = "recovery";
     info_.clear();
     rows_ = rows;
-    confirm_row_ = -1;
     focus_ = std::clamp(focus, 0, std::max(0, (int)rows_.size() - 1));
     prev_focus_ = -1;
     mix_.set(kOne);
@@ -203,8 +212,6 @@ int RecoveryPage::row_top(size_t i) const
 {
     return px(tok::contentTop + extra_ + tops_[std::min(i, tops_.size() - 1)]);
 }
-
-void RecoveryPage::open_confirm(int64_t now) { ask(confirm_row_, now); }
 
 void RecoveryPage::ask(int row, int64_t now)
 {

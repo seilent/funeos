@@ -18,9 +18,14 @@ using K = RescueKind;
 using P = RescuePage;
 using S = RescueShow;
 
+constexpr const char* kMusicStays =
+    *board::kUserArea ? "music on the dap and the card stays" : "music on the card stays";
+
 const std::vector<RescueRow> kTable = {
     {"bootfuneos", "boot funeos", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {kSwitchFuneos},
      A::Funeos},
+    {"a105safe", "start in safe mode", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0,
+     {kSwitchFuneos}, A::Safe},
     {"a105builtin", "built in player", kRescueA105, P::Top, S::Player, K::Boot, 0, P::None, nullptr, {}, 0,
      {"use the built in player?"}, A::BuiltIn, "the player update will be removed"},
     {"installcard", "install a105.upt", kRescueA105, P::Top, S::Own, K::Boot, 0, P::None, nullptr, {}, 0,
@@ -28,6 +33,9 @@ const std::vector<RescueRow> kTable = {
     {"copylogs", "copy logs", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0,
      {"copy logs to the card?"}, A::Logs, "every log on the dap, into funeos-logs",
      "pairings, logins and Wi-Fi passwords stay out"},
+    {"a105settings", "settings", kRescueA105, P::Top, S::Always, K::Boot, 0, P::Settings, nullptr, {}, 0, {},
+     A::Settings},
+    {"a105data", "data", kRescueA105, P::Top, S::Always, K::Boot, 0, P::Data, nullptr, {}, 0, {}, A::Data},
     {"bootandroid", "boot android", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0,
      {kSwitchAndroid}, A::Android, kSwitchAndroidA105Body},
     {"fastboot", "reboot to fastboot", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {},
@@ -58,40 +66,44 @@ const std::vector<RescueRow> kTable = {
      A::Row},
     {"builtin", "built in player", kRescueVR | kRescueNw, P::Top, S::Player, K::Write, 0, P::None, kPlslot,
      {"remove", "rescue"}, 30, {"use the built in player?"}, A::Row, "the player update will be removed"},
+    {"reboot", "reboot", kRescueVR, P::Top, S::Reboot, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
+    {"settings", "settings", kRescueVR | kRescueNw, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {},
+     A::Row},
+    {"data", "data", kRescueVR | kRescueNw, P::Top, S::Always, K::Page, 0, P::Data, nullptr, {}, 0, {}, A::Row},
     {"logspage", "logs", kRescueNw, P::Top, S::DataCard, K::Page, 0, P::Logs, nullptr, {}, 0, {}, A::Row},
     {"poweroff", "power off", kRescueNw, P::Top, S::Always, K::Exit, 12, P::None, nullptr, {}, 0, {}, A::Row},
-    {"reboot", "reboot", kRescueVR, P::Top, S::Reboot, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
-    {"settings", "settings", kRescueVR, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
-    {"data", "data", kRescueVR, P::Top, S::Always, K::Page, 0, P::Data, nullptr, {}, 0, {}, A::Row},
     {"firmware", "firmware", kRescueVR, P::Top, S::Always, K::Page, 0, P::Firmware, nullptr, {}, 0, {}, A::Row},
     {"poweroff", "power off", kRescueVR, P::Top, S::NoStart, K::Exit, 12, P::None, nullptr, {}, 0, {}, A::Row},
 
-    {"brightness", "brightness", kRescueVR, P::Settings, S::Data, K::Set, 0, P::None, nullptr, {}, 0, {}, A::Row},
-    {"screenOffSeconds", "screen off after", kRescueVR, P::Settings, S::Data, K::Set, 0, P::None, nullptr, {}, 0, {},
+    {"brightness", "brightness", kRescueData, P::Settings, S::Data, K::Set, 0, P::None, nullptr, {}, 0, {}, A::Row},
+    {"screenOffSeconds", "screen off after", kRescueData, P::Settings, S::Data, K::Set, 0, P::None, nullptr, {}, 0, {},
      A::Row},
-    {"maxVolume", "max volume", kRescueVR, P::Settings, S::Data, K::Set, 0, P::None, nullptr, {}, 0, {}, A::Row},
-    {"reset", "reset", kRescueVR, P::Settings, S::Data, K::Page, 0, P::Reset, nullptr, {}, 0, {}, A::Row},
-    {"settingsback", "back", kRescueVR, P::Settings, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
-    {"set", "settings", kRescueVR, P::Settings, S::Never, K::Write, 0, P::None, kDatafw, {"set"}, 10, {}, A::Row},
+    {"maxVolume", "max volume", kRescueData, P::Settings, S::Data, K::Set, 0, P::None, nullptr, {}, 0, {}, A::Row},
+    {"reset", "reset", kRescueData, P::Settings, S::Data, K::Page, 0, P::Reset, nullptr, {}, 0, {}, A::Row},
+    {"settingsback", "back", kRescueData, P::Settings, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
+    {"set", "settings", kRescueData, P::Settings, S::Never, K::Write, 0, P::None, kDatafw, {"set"}, 10, {}, A::Row},
 
     {"backup", "back up to the card", kRescueVR, P::Data, S::DataCard, K::Write, 0, P::None, kCardfw, {"backup"}, 300,
      {"back up to the card?"}, A::Row, "Wi-Fi, Bluetooth pairings and logins are left out"},
-    {"restore", "restore", kRescueVR, P::Data, S::Restore, K::Page, 0, P::Backups, nullptr, {}, 0, {}, A::Row},
-    {"keepold", "use the older copy", kRescueVR, P::Data, S::KeepOld, K::Write, 0, P::None, kDatafw, {"takeold"}, 30,
+    {"backup", "back up to the card", kRescueNw | kRescueA105, P::Data, S::DataCard, K::Write, 0, P::None, kDatafw,
+     {"backup", "<backup>"}, 300, {"back up to the card?"}, A::Row,
+     "Wi-Fi, Bluetooth pairings and logins are left out"},
+    {"restore", "restore", kRescueData, P::Data, S::Restore, K::Page, 0, P::Backups, nullptr, {}, 0, {}, A::Row},
+    {"keepold", "use the older copy", kRescueData, P::Data, S::KeepOld, K::Write, 0, P::None, kDatafw, {"takeold"}, 30,
      {"use the older copy?"}, A::Row, "the newer copy stays on the dap"},
     {"logspage", "logs", kRescueVR, P::Data, S::DataCard, K::Page, 0, P::Logs, nullptr, {}, 0, {}, A::Row},
     {"usb", "usb", kRescueVR, P::Data, S::Always, K::Page, 0, P::Usb, nullptr, {}, 0, {}, A::Row},
-    {"databack", "back", kRescueVR, P::Data, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
+    {"databack", "back", kRescueData, P::Data, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 
-    {"resetdevice", "reset device settings", kRescueVR, P::Reset, S::Data, K::Write, 0, P::None, kDatafw,
+    {"resetdevice", "reset device settings", kRescueData, P::Reset, S::Data, K::Write, 0, P::None, kDatafw,
      {"reset", "device"}, 10, {"reset device settings?"}, A::Row,
      "back to default: brightness, screen, power, output, keys", "volume limits, USB and Bluetooth too"},
-    {"resetuser", "reset user settings", kRescueVR, P::Reset, S::Data, K::Write, 0, P::None, kDatafw,
+    {"resetuser", "reset user settings", kRescueData, P::Reset, S::Data, K::Write, 0, P::None, kDatafw,
      {"reset", "user"}, 10, {"reset user settings?"}, A::Row,
      "back to default: EQ choice, playback, display, services", "EQ presets, correction EQ and queues stay"},
-    {"factory", "factory reset", kRescueVR, P::Reset, S::Factory, K::Write, 0, P::None, kDatafw, {"factory"}, 120,
-     {"factory reset?"}, A::Row, "all fune data will be erased, logins and pairings too", "music on the card stays"},
-    {"resetback", "back", kRescueVR, P::Reset, S::Always, K::Back, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
+    {"factory", "factory reset", kRescueData, P::Reset, S::Factory, K::Write, 0, P::None, kDatafw, {"factory"}, 120,
+     {"factory reset?"}, A::Row, "all fune data will be erased, logins and pairings too", kMusicStays},
+    {"resetback", "back", kRescueData, P::Reset, S::Always, K::Back, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
 
     {"storage", "usb storage", kRescueVR, P::Usb, S::Card, K::Exit, 15, P::None, nullptr, {}, 0, {}, A::Row},
     {"usbdebug", "usb debugging", kRescueVR, P::Usb, S::Data, K::Write, 0, P::None, kDatafw,
@@ -142,14 +154,13 @@ const std::vector<RescueRow> kTable = {
     {"plback", "player", kRescueVR, P::Firmware, S::Never, K::Write, 0, P::None, kPlslot,
      {"install", "--back", "<board>"}, 300, {}, A::Row},
 
-    {"restoretar", "restore", kRescueVR, P::Backups, S::Never, K::Write, 0, P::None, kDatafw, {"restore"}, 300,
+    {"restoretar", "restore", kRescueData, P::Backups, S::Never, K::Write, 0, P::None, kDatafw, {"restore"}, 300,
      {"restore this backup?"}, A::Row, nullptr, "EQ, balance and volume limits stay"},
-    {"backupsback", "back", kRescueVR, P::Backups, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
+    {"backupsback", "back", kRescueData, P::Backups, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
     {"more", "more", kRescueVR | kRescueA105 | kRescueNw | kRescueAp80, P::None, S::Always, K::More, 0, P::None,
      nullptr, {}, 0, {}, A::Row},
-    {"topback", "back", kRescueVR | kRescueNw | kRescueAp80, P::None, S::Always, K::Back, 0, P::Top, nullptr, {}, 0,
-     {}, A::Row},
+    {"topback", "back", kRescueData | kRescueAp80, P::None, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 };
 
 }
@@ -218,6 +229,15 @@ uint8_t rescue_board()
            : n == "m500" ? kRescueM500
            : n == "ap80" ? kRescueAp80
                          : 0;
+}
+
+std::vector<std::string> rescue_power_items()
+{
+    if (rescue_board() == kRescueNw)
+        return {"screen off", "power off"};
+    if (rescue_board() == kRescueA105)
+        return {"power off"};
+    return {"screen off", "power off", "reboot"};
 }
 
 const std::vector<RescueRow>& rescue_table() { return kTable; }
@@ -316,9 +336,10 @@ std::vector<std::string> rescue_argv(const RescueRow& r, const std::vector<std::
     av.push_back(r.helper);
     for (const char* a : r.args)
         if (a)
-            av.push_back(strcmp(a, "<board>") == 0  ? board::kName
-                         : strcmp(a, "<logs>") == 0 ? std::string(board::kMount) + "/funeos-logs"
-                                                    : a);
+            av.push_back(strcmp(a, "<board>") == 0    ? board::kName
+                         : strcmp(a, "<logs>") == 0   ? std::string(board::kMount) + "/funeos-logs"
+                         : strcmp(a, "<backup>") == 0 ? std::string(board::kMount) + "/funeos-backup"
+                                                      : a);
     av.insert(av.end(), more.begin(), more.end());
     return av;
 }
@@ -490,7 +511,8 @@ std::vector<RecoveryPage::Row> recovery_rows(const std::string& confirm, bool pl
         if (r.kind != K::Boot || !rescue_shown(r, v))
             continue;
         out.push_back(rescue_page_row(r));
-        if (r.act != A::BuiltIn && r.act != A::Install && r.act != A::Logs && confirm != r.id)
+        bool asks = confirm == r.id || (r.act == A::Safe && confirm == "bootfuneos");
+        if (r.act != A::BuiltIn && r.act != A::Install && r.act != A::Logs && !asks)
             out.back().asks.clear();
     }
     return out;

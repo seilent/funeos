@@ -2052,7 +2052,7 @@ to_rec() {
     if [ -n "$e" ]; then
         a105_msg "$l2" "recovery starts in 10 s" "pick BUILT IN PLAYER"
     else
-        a105_msg "$l2" "recovery starts in 10 s" "pick BOOT ANDROID" "or reinstall from a computer"
+        a105_msg "$l2" "recovery starts in 10 s" "pick START IN SAFE MODE" "or reinstall from a computer"
     fi
     while [ $i -lt 5 ]; do
         [ -e "$lock/stop" ] && quit "$1, recovery held by a stop"
@@ -3509,7 +3509,7 @@ settle() {
     local rc=0
     jrun || rc=$?
     [ $rc = 0 ] && return 0
-    if rescue_ok && [ $fam != mt8590 ] && { [ $rc != 2 ] || [ $fam != ap80 ]; }; then
+    if rescue_ok && { [ $rc != 2 ] || [ $fam != ap80 ]; }; then
         [ -n "$resc" ] || resc=journal
         say "data dir not settled, journal rc $rc, rescue"
         return 1
@@ -4613,6 +4613,19 @@ cmd_rcard() {
     exit 0
 }
 
+safe_next() {
+    local f=$d/safe.next
+    [ -e "$f" ] || [ -L "$f" ] || return 0
+    rm -f "$f"
+    sync
+    if [ -e "$f" ] || [ -L "$f" ]; then
+        say "safe.next not removed, a normal start"
+        return 0
+    fi
+    safe1=1
+    say "safe.next taken, one start in safe mode"
+}
+
 launch() {
     local n c mx mode bin arg p u first=0 why scr b1=0 hand ul gm ia
     cd /
@@ -4782,6 +4795,7 @@ launch() {
         gadget
     fi
     gpu_rest
+    [ $fam != a105 ] || safe_next
     while :; do
         data_here
         if [ -e "$lock/stop" ]; then

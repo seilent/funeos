@@ -240,6 +240,7 @@ enum class OpFamily : uint8_t {
     Style,
     Nav,
     MoveSubs,
+    NpLyr,
     Count
 };
 
@@ -257,14 +258,15 @@ inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 
                                                        {252 + Frame::kOps, 1}, {253 + Frame::kOps, 5},
                                                        {258 + Frame::kOps, 2 * (Chrome::kMaxLabels + 2)},
                                                        {294 + Frame::kOps, 21}, {315 + Frame::kOps, Frame::kOps},
-                                                       {315 + 2 * Frame::kOps, 9}, {324 + 2 * Frame::kOps, 16}};
+                                                       {315 + 2 * Frame::kOps, 9}, {324 + 2 * Frame::kOps, 16},
+                                                       {340 + 2 * Frame::kOps, NowPlaying::kLyrQuads}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
                                         OpFamily::Np,       OpFamily::Overlay,   OpFamily::Hud,
                                         OpFamily::MoveRows, OpFamily::Adjust,    OpFamily::NpParts,
                                         OpFamily::MoveHead, OpFamily::MoveChrome, OpFamily::MoveHome,
-                                        OpFamily::MoveSubs, OpFamily::Nav};
+                                        OpFamily::MoveSubs, OpFamily::Nav,       OpFamily::NpLyr};
 inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
 inline constexpr OpFamily kVolMvOps[] = {OpFamily::Np, OpFamily::Mv, OpFamily::Hud};
 inline constexpr OpFamily kStyleOps[] = {OpFamily::Style};
@@ -439,7 +441,12 @@ static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVa
                   layer_in(LayerBlock::Tail, kTailNpShade),
               "the Now Playing layers sit in the Np block, its time and status layers in the Tail block");
 static_assert(NowPlaying::kSheetHoldMs == kHoldCapMs, "a lyric line waits for its glyphs as long as any hold");
-static_assert(NowPlaying::kLyrOps <= op_ids(OpFamily::Np).count, "an op id for every lyric line of a slide");
+static_assert(NowPlaying::kLyrOps <= op_ids(OpFamily::Np).count, "an op id for each part of the lyrics view");
+static_assert(op_ids(OpFamily::Np).first + NowPlaying::kLyrQuadAt == op_ids(OpFamily::NpLyr).first,
+              "the lyric lines draw under the NpLyr op block");
+static_assert(NowPlaying::kViewOps + NowPlaying::kLyrQuads + NowPlaying::kTailOps + op_ids(OpFamily::Nav).count <=
+                  Frame::kOps,
+              "a slide of lit lyric lines, the view, the toast and the nav bar fit the op cap");
 static_assert(layer_ids(LayerBlock::QpPage).first == kQpPage0 &&
                   layer_ids(LayerBlock::QpPage).count == kQpPageIds,
               "the Quickplay page layers sit in the QpPage block");

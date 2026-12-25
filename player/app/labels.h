@@ -71,7 +71,7 @@ inline uint8_t np_motion_label(App& app, int64_t now)
         return kMoveF5;
     if (np.art_ramping(now))
         return kMoveArt;
-    if (np.lyr_moving(now))
+    if (np.lyr_moving(now) || np.words_moving())
         return kMoveLyr;
     if (np.dim_moving(now))
         return kMoveDim;

@@ -92,6 +92,7 @@ struct GlyphRun {
     bool is_plain = false;
     std::vector<G> g;
     int width64 = 0, up = 0, down = 0, ink_top64 = 0, ink_bottom64 = 0, ink_right64 = 0;
+    uint32_t at = 0;
     bool ranged = false, complete = true;
 };
 

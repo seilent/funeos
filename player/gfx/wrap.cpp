@@ -453,17 +453,37 @@ std::vector<std::string> wrap_lines(Fonts& f, const TextStyle& st, const std::st
     return out;
 }
 
-std::vector<GlyphRun> wrap_runs(Fonts& f, const TextStyle& st, const std::string& s, Dir d, int width64, size_t max_rows)
+static int turns(const TextLayout& l, size_t b, size_t e)
+{
+    auto at = [&](size_t v) {
+        return std::lower_bound(l.g.begin(), l.g.end(), v, [](const TextLayout::G& g, size_t x) { return g.byte < x; });
+    };
+    int n = 0;
+    auto g = at(b), end = at(e);
+    for (; g != end && g + 1 != end; ++g)
+        n += g[0].level != g[1].level;
+    return n;
+}
+
+std::vector<GlyphRun> wrap_runs(Fonts& f, const TextStyle& st, const std::string& s, Dir d, int width64, size_t max_rows,
+                                int max_turns)
 {
     std::vector<GlyphRun> out;
     uint32_t d0 = f.deferrals();
     if (bidi_plain(s, d)) {
-        for (std::string& row : wrap_lines(f, st, s, width64, max_rows)) {
+        std::string probe;
+        auto width = [&](size_t b, size_t e) {
+            probe.assign(s, b, e - b);
+            return f.width64(st, probe.c_str());
+        };
+        auto step = [&](size_t p, size_t end) { return plain_next(s, p, end); };
+        for (const std::pair<size_t, size_t>& row : wrap_ranges(s, width64, max_rows, std::cref(width), std::cref(step))) {
             GlyphRun r;
             r.st = st;
             r.is_plain = true;
-            r.width64 = f.width64(st, row.c_str());
-            r.plain = std::move(row);
+            r.width64 = width(row.first, row.second);
+            r.plain.assign(s, row.first, row.second - row.first);
+            r.at = (uint32_t)row.first;
             out.push_back(std::move(r));
         }
     } else {
@@ -475,11 +495,16 @@ std::vector<GlyphRun> wrap_runs(Fonts& f, const TextStyle& st, const std::string
             f.prefix64(st, *l, pre);
             auto width = [&](size_t b, size_t e) {
                 int w = 0;
+                if (max_turns != INT_MAX && piece.substr(b, e - b).find(' ') != std::string_view::npos &&
+                    turns(*l, b, e) > max_turns)
+                    return INT_MAX;
                 return pre.span64(*l, b, e, w) ? w : f.span64(st, *l, b, e);
             };
             auto step = [&](size_t p, size_t end) { return cluster_next(*l, p, end); };
-            for (const std::pair<size_t, size_t>& r : wrap_ranges(piece, width64, max_rows - out.size(), width, step))
+            for (const std::pair<size_t, size_t>& r : wrap_ranges(piece, width64, max_rows - out.size(), width, step)) {
                 out.push_back(f.run(st, *l, r.first, r.second));
+                out.back().at = (uint32_t)(piece.data() - s.data());
+            }
         }
     }
     if (f.deferrals() != d0)

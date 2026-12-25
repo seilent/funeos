@@ -2646,6 +2646,8 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     size_t n = 2;
     bool latin = f.size() > n && f[n] == "latin";
     n += latin;
+    bool text = f.size() > n && f[n] == "text";
+    n += text;
     MvStyle style = MvStyle::Classic;
     if (f.size() > n && mv_style_of(f[n], style))
         n++;
@@ -2669,7 +2671,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         song = mvclip_song(latin, form, len);
     }
     bool bad = (!form.empty() && song.empty()) || secs <= 0;
-    int64_t touch = -1, key = -1, vol = -1, back = -1;
+    int64_t touch = -1, key = -1, vol = -1, back = -1, start = -1;
     auto stamp = [&bad](const std::string& s, const char* name, int64_t& v) {
         size_t m = strlen(name);
         if (s.compare(0, m, name) != 0 || s.size() == m || s.find_first_not_of("0123456789", m) != std::string::npos)
@@ -2685,9 +2687,10 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         if (f[n].compare(0, 6, "cover=") == 0 && pic.empty() && f[n].size() > 6 && f[n].find('/') == std::string::npos)
             pic = f[n].substr(6);
         else if (!stamp(f[n], "touch=", touch) && !stamp(f[n], "key=", key) && !stamp(f[n], "vol", vol) &&
-                 !stamp(f[n], "back=", back))
+                 !stamp(f[n], "back=", back) && !stamp(f[n], "from=", start))
             bad = true;
     bad = bad || (!pic.empty() && !look.empty());
+    len += std::max<int64_t>(0, start);
     int64_t to = (int64_t)secs * 1000, end = to;
     bad = bad || touch > to || key > to || back > to;
     if (!bad && touch >= 0)
@@ -2701,8 +2704,10 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         for (int i = 0; i < (int)MvStyle::Count; i++)
             styles += std::string(!i ? "" : i + 1 < (int)MvStyle::Count ? ", " : " or ") + mv_style_word((MvStyle)i);
         fprintf(stderr,
-                "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin][:STYLE][:song:FORM[:flat|:peak]]"
-                "[:cover=FILE][:touch=MS|:key=MS|:back=MS][:volMS]], STYLE %s, FORM plain, sub, long, ruby, longsub, "
+                "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin][:text][:STYLE][:song:FORM[:flat|:peak]]"
+                "[:cover=FILE][:from=MS][:touch=MS|:key=MS|:back=MS][:volMS]], text the lyrics view in place of STATIC "
+                "MV at 60 frames a second, from the song's position at the start, STYLE %s, FORM plain, sub, long, "
+                "ruby, longsub, "
                 "longtag, blank, dense, burst, sparse or lrc:PATH (a timed LRC file played for SECONDS), "
                 "FILE a picture in FUNEOS_SHOT_PICTURES as the folder art in place of flat or peak, MS with its wake "
                 "inside SECONDS, FUNEOS_SHOT the frames dir\n",
@@ -2780,7 +2785,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     pr.saver_mode = SaverMode::Off;
     pr.background = Background::Gray;
     pr.accent_off = false;
-    pr.lyrics_style = LyricsStyle::MV;
+    pr.lyrics_style = text ? LyricsStyle::Text : LyricsStyle::MV;
     pr.mv_style = style;
     pr.mv_random = false;
     pr.lyrics_mode = true;
@@ -2811,7 +2816,8 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     Lyrics l;
     l.lines = lrc_parse((const uint8_t*)lrc.data(), lrc.size(), &l.plain);
     int64_t from = -1, k0 = -1, press = -1;
-    int idx = 0;
+    int idx = 0, quads = 0;
+    int64_t quads_at = 0;
     uint64_t first = 0;
     bool moved = false, ground = false, down = false, up = false, lifted = false, backed = false;
     fx cx = fx_int(kPortraitW / 2), cy = fx_int(kPortraitH / 2);
@@ -2822,13 +2828,15 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
             k0 = k;
             player.play(std::vector<uint32_t>{0}, 0, PlayIntent::InOrder);
             app.shot_lyrics_load(l);
+            if (start > 0)
+                player.seek_ms(start);
             app.open_now_playing(t);
         }
         if (vol >= 0 && from >= 0 && t >= from + vol) {
             app.event({Ev::VolUp, t}, t);
             vol = -1;
         }
-        if (from >= 0 && t == from + kShowMs && !app.saver().mv()) {
+        if (!text && from >= 0 && t == from + kShowMs && !app.saver().mv()) {
             fprintf(stderr, "funeos: mvclip: lyrics mode did not show STATIC MV\n");
             return 1;
         }
@@ -2862,8 +2870,12 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
             app.frame(t, p);
             p.flip();
         }
-        ground = ground || (from >= 0 && app.saver().mv() && app.saver().mv_ground_image());
-        for (; k0 >= 0 && 2 * idx <= k - k0 && idx * 1000 / 30 <= end; idx++) {
+        ground = ground || text || (from >= 0 && app.saver().mv() && app.saver().mv_ground_image());
+        if (int q = app.shot_now_playing().lyric_quads(); text && from >= 0 && q > quads) {
+            quads = q;
+            quads_at = player.position_ms();
+        }
+        for (; k0 >= 0 && (text ? 1 : 2) * idx <= k - k0 && idx * 1000 / (text ? 60 : 30) <= end; idx++) {
             char name[32];
             snprintf(name, sizeof name, "/f%04d.png", idx);
             p.flush();
@@ -2885,6 +2897,8 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
                 !ground ? "the saver laid no mv ground" : "every frame is the same");
         return 1;
     }
+    if (text)
+        printf("funeos: mvclip text: most lyric quads %d at %lld ms\n", quads, (long long)quads_at);
     if (const Saver::MvPlan* pl = app.saver().mv_planned()) {
         const Saver::MvWalk& wk = app.saver().mv_walked();
         const std::vector<Saver::MvTake>& shots = app.saver().mv_live_takes();

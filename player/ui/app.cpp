@@ -35128,7 +35128,7 @@ const char* App::motion_term() const
     if (turning() || move_.live())
         return "page move";
     if (phase_ == Phase::Np)
-        return np_in_motion(now_) ? "now playing" : nullptr;
+        return np_in_motion(now_) || np_.words_moving() ? "now playing" : nullptr;
     if (phase_ == Phase::Page)
         return page_in_motion(top(), now_) ? "page" : nullptr;
     if (pan_moving_ || (pan_drag_ && (pan_line_ || pan_.at(now_) != pan_drawn_)))
@@ -57543,7 +57543,7 @@ Painted App::page_content(uint32_t v, Canvas& c, int ox, int oy, int a)
     if ((v != page_ver_ && !(page_named_ && v == page_named_)) || a < 256 || page_gen_ == kPageSaver)
         return Painted::Gone;
     int64_t t = page_t_ >= 0 ? page_t_ : now_;
-    if (page_np_at_ >= 0 && np_behind() && !(np_.page_key(t) == page_np_))
+    if (page_np_at_ >= 0 && np_behind() && !(np_.page_key(t, &page_np_) == page_np_))
         return Painted::Gone;
     if (page_home_due())
         return Painted::Gone;

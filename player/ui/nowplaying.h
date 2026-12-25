@@ -284,7 +284,10 @@ public:
     static constexpr int kStages = 3;
     static constexpr int64_t kSheetHoldMs = 500;
     enum class LyrGate : uint8_t { Ask, Pose, Wait, Force };
-    static constexpr int kSheets = 3, kLyrSheets = 2 * kSheets, kLyrLines = 26, kLyrOps = 8 + kLyrLines + 1 + 4;
+    static constexpr int kSheets = 3, kLyrSheets = 2 * kSheets, kLyrLines = 26, kViewOps = 12, kTailOps = 3;
+    static constexpr int kLyrOps = 8 + 1 + 1 + 4;
+    static constexpr int kColumnLines = 20, kLyrQuads = kColumnLines + 7 + 6 * 7, kLyrQuadAt = 300 + 2 * Frame::kOps;
+    int lyric_quads() const { return (int)lyr_draws_.size(); }
     void lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead, int64_t now);
     void lyric_still() { sheet_more_ = false; }
     void set_lyric_late(bool on) { lyr_late_ = on; }
@@ -421,10 +424,12 @@ public:
         uint32_t track = 0xFFFFFFFFu;
         int view = -1;
         uint64_t ticks = 0, ring = 0, status = 0, art = 0, line = 0, look = 0, slide = 0;
+        uint64_t words = 0;
+        int64_t words_pos = 0;
         bool operator==(const PageKey& o) const
         {
             return track == o.track && view == o.view && ticks == o.ticks && ring == o.ring && status == o.status &&
-                   art == o.art && line == o.line && look == o.look && slide == o.slide;
+                   art == o.art && line == o.line && look == o.look && slide == o.slide && words == o.words;
         }
     };
     struct PageMoving {
@@ -433,14 +438,16 @@ public:
         bool any() const { return ring[0] || ring[1] || ring[2] || idle || look || line || art; }
     };
     PageMoving page_moving(int64_t t) const;
-    PageKey page_key(int64_t t) const;
-    Rect page_band(const PageKey& a, const PageKey& b) const;
+    PageKey page_key(int64_t t, const PageKey* at = nullptr) const;
+    Rect page_band(const PageKey& a, const PageKey& b);
     int64_t page_due(int64_t pos, int64_t seen_at, int64_t now) const
     {
         int64_t land_end = drag_.land_at + (tok::motion_npSlideLand >> kFxBits);
         if (page_moving(now).any() || (!lyrics_shown() && drag_.land_at >= 0 && drag_.landed_at < 0 && now < land_end))
             return now;
-        int64_t line = line_due(pos, seen_at, now), tick = ticks_due(now);
+        if (words_moving())
+            return now + kWordsPageMs;
+        int64_t line = lyric_due(pos, seen_at, now), tick = ticks_due(now);
         int64_t due = line < 0 ? tick : tick < 0 ? line : std::min(line, tick), hold = -1;
         if (drag_.target != kNone && shown_.track == drag_.target && drag_.shown_at >= 0)
             hold = std::max(drag_.up_at + (tok::motion_npSlideTextDelay >> kFxBits), drag_.shown_at);
@@ -740,7 +747,11 @@ public:
         return (slide_at_ >= 0 && now - slide_at_ < slide_d_) ||
                (plain_shown() && (plain_scroll_.moving() || (plain_drag_ && touch_down_))) || edge_owed(now);
     }
-    bool lyr_changing(int64_t now) const { return lyr_moving(now) || plain_fade_.fading(now); }
+    bool lyr_changing(int64_t now) const
+    {
+        return lyr_moving(now) || plain_fade_.fading(now) || words_moving(kWordsRestMs);
+    }
+    bool words_moving(int64_t ahead = 0) const;
     bool dim_moving(int64_t now) const
     {
         int64_t t = dim_back_ < 0 ? now : 2 * dim_back_ - now;
@@ -1078,6 +1089,7 @@ public:
         int rows;
         fx pitch, alpha;
         Rect clip;
+        uint8_t role = 0;
     };
     fx column_bottom() const { return col_bottom_; }
     struct Shown {
@@ -1238,8 +1250,24 @@ private:
     void draw_face(Canvas& c, const char* text, int cx, int cy, int a);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     void draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int base, int a, Rect clip, int cap, int y0, int y1);
+    struct WordSpan {
+        int x0, x1, a;
+    };
+    void row_spans(const Form& f, size_t row, const GlyphRun& r, Rect clip, std::vector<WordSpan>& out) const;
+    void draw_words(Canvas& c, const Form& f, size_t row, const GlyphRun& r, int x64, int base, Rect clip, int cap,
+                    int y0, int y1);
     int lyric_index() const;
     int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;
+    int64_t lyric_due(int64_t pos, int64_t seen_at, int64_t now) const;
+    struct WordsSeen {
+        uint64_t key = 0;
+        int64_t next = INT64_MAX;
+        bool moving = false;
+    };
+    WordsSeen words_seen(int64_t pos) const;
+    static constexpr int64_t kWordsRestMs = 500, kWordsPageMs = 12;
+    bool words_moved() const;
+    Rect words_rect(int64_t from, int64_t to);
     int64_t slide_len(int line) const;
     void step_lyrics(int64_t now);
     bool line_moved() const
@@ -1278,7 +1306,24 @@ private:
     void lyric_draws(int64_t now);
     bool lyric_ready(int from, int to, int64_t now);
     bool lyric_stale() const;
-    const std::vector<GlyphRun>& wrapped(int i, bool big);
+    struct WordSeg {
+        uint16_t row = 0, word = 0;
+        int x0 = 0, x1 = 0;
+    };
+    static constexpr int kLyrRoles = 3, kWraps = 2 + kLyrRoles;
+    static constexpr int kRowTurns = 1, kRoleClearDu = 4;
+    static constexpr size_t kRoleRows = 2;
+    static constexpr int64_t kRiseLeadMs = 80, kRiseLeastMs = 300, kRiseMostMs = 600, kBackOutMs = 300;
+    static int wrap_form(bool big, uint8_t role) { return role ? 1 + role : big; }
+    static uint8_t role_of(LrcRoleKind k) { return (uint8_t)(1 + (int)k); }
+    const std::vector<GlyphRun>& wrapped(int i, int form);
+    const LrcRole* lyric_role_at(int i, uint8_t role) const;
+    const std::vector<LrcWord>* form_words(int i, int form) const;
+    static int64_t words_end(const std::vector<LrcWord>& words);
+    static int64_t rise_ms(const std::vector<LrcWord>& words, size_t i);
+    bool back_rides(int line) const;
+    fx back_alpha(int line) const;
+    void word_segs(const std::vector<GlyphRun>& runs, const std::vector<LrcWord>& words, std::vector<WordSeg>& out);
     struct LyricBlock {
         int line;
         bool big;
@@ -1286,6 +1331,7 @@ private:
         int rows;
         fx pitch, alpha;
         bool blank = false;
+        uint8_t role = 0;
     };
     fx lyric_blocks(int line, std::vector<LyricBlock>& out);
     void pair_blocks(std::vector<LyricBlock>& a, const std::vector<LyricBlock>& b);
@@ -1297,7 +1343,7 @@ private:
         bool cut = false;
     };
     static constexpr int kSheetWraps = 4, kSheetCutRows = 4, kSheetLines = 3;
-    static constexpr uint8_t kEdgeRow = 1;
+    static constexpr uint8_t kEdgeRow = 1 + kLyrRoles;
     struct LyrDraw {
         uint16_t layer = 0;
         uint32_t ver = 0;
@@ -1343,6 +1389,8 @@ private:
     void sheet_text();
     bool sheet_add(Sheet& s, int line, uint8_t kind, const std::vector<GlyphRun>& runs, size_t n, fx pitch, fx mid,
                    bool rtl);
+    bool sheet_roles(Sheet& s, int line, int& rows);
+    bool line_done(int line, bool big) const;
     bool sheet_ready(int line, bool big, int64_t now);
     int sheet_slot(bool big, int lo, int hi) const;
     bool sheet_build(bool big, int from, int lo, int hi, bool cut, bool force, int64_t now);
@@ -1535,8 +1583,12 @@ private:
     std::function<int64_t()> wrap_clock_;
     uint32_t plain_track_ = kNone;
     const SizeTable* plain_size_ = nullptr;
-    std::vector<std::vector<GlyphRun>> wrap_[2];
-    std::vector<uint8_t> wrap_done_[2];
+    std::vector<std::vector<GlyphRun>> wrap_[kWraps];
+    std::vector<uint8_t> wrap_done_[kWraps];
+    std::vector<std::vector<WordSeg>> segs_[kWraps];
+    int64_t words_pos_ = 0;
+    uint64_t words_key_ = 0;
+    int forms_line_ = kNoLyrics;
     uint32_t wrap_track_ = kNone, wrap_shown_ = kNone;
     const SizeTable* wrap_size_ = nullptr;
     int wraps_ = 0;
@@ -1562,6 +1614,7 @@ private:
     bool sheet_full_ = false, sheet_more_ = false;
     int sheet_lo_[2] = {}, sheet_hi_[2] = {kNoLyrics, kNoLyrics};
     std::vector<LyrDraw> lyr_draws_;
+    std::vector<WordSpan> spans_;
     LyrGate lyr_gate_ = LyrGate::Ask;
     uint32_t lyr_whole_[kLyrSheets] = {}, lyr_text_ = 0;
     int lyr_line_ = kNoLyrics;
@@ -1654,8 +1707,12 @@ private:
         std::vector<PlainRow> plain_rows;
         PlainView plain;
         fx col_bottom = 0;
-        std::vector<std::vector<GlyphRun>> wrap[2];
-        std::vector<uint8_t> wrap_done[2];
+        std::vector<std::vector<GlyphRun>> wrap[kWraps];
+        std::vector<uint8_t> wrap_done[kWraps];
+        std::vector<std::vector<WordSeg>> segs[kWraps];
+        int64_t words_pos = 0;
+        uint64_t words_key = 0;
+        int forms_line = kNoLyrics;
         const SizeTable* wrap_size = nullptr;
         const SizeTable* plain_size = nullptr;
         std::vector<GlyphRun> plain_lines;

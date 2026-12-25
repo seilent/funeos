@@ -1,4 +1,5 @@
 #pragma once
+#include <climits>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -39,7 +40,8 @@ bool unit_gap(std::string_view s, size_t space);
 std::vector<std::string> wrap_lines(Fonts& f, const TextStyle& st, const std::string& s, int width64, size_t max_lines);
 size_t wrap_lines(std::vector<std::string>& out, Fonts& f, const TextStyle& st, std::string_view s, int width64,
                   size_t max_lines);
-std::vector<GlyphRun> wrap_runs(Fonts& f, const TextStyle& st, const std::string& s, Dir d, int width64, size_t max_rows);
+std::vector<GlyphRun> wrap_runs(Fonts& f, const TextStyle& st, const std::string& s, Dir d, int width64, size_t max_rows,
+                                int max_turns = INT_MAX);
 void wrap_block(Fonts& f, const TextStyle& st, std::string_view s, int width64, const WrapSpec& w, TextBlock& out,
                 int keep = 1);
 size_t wrap_text(std::vector<std::string>& out, Fonts& f, const TextStyle& st, std::string_view s, int width64,

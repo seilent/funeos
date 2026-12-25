@@ -131,6 +131,28 @@ std::string m3u_fold(std::string s)
     return s;
 }
 
+bool m3u_is_lost(const std::string& rel) { return rel.find("??") != std::string::npos; }
+
+bool m3u_can_lose(const std::string& path)
+{
+    return std::any_of(path.begin(), path.end(), [](char c) { return ((unsigned char)c & 0xF8) == 0xF0; });
+}
+
+std::string m3u_lost(const std::string& path)
+{
+    std::string out;
+    for (size_t i = 0; i < path.size();) {
+        bool wide = ((unsigned char)path[i] & 0xF8) == 0xF0;
+        size_t n = wide ? std::min<size_t>(4, path.size() - i) : 1;
+        if (wide)
+            out += "??";
+        else
+            out += path[i];
+        i += n;
+    }
+    return out;
+}
+
 int m3u_cue(const std::string& line)
 {
     size_t n = strlen(kCueDirective);

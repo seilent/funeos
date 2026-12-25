@@ -205,6 +205,16 @@ std::vector<std::string> fold_set(const std::vector<std::string>& set)
 
 }
 
+std::vector<std::string> lost_set(const std::vector<std::string>& set)
+{
+    std::vector<std::string> out;
+    for (const std::string& e : set)
+        if (m3u_can_lose(e))
+            out.push_back(m3u_fold(m3u_lost(e)));
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
 bool is_playlist(const char* name) { return ends_with_ci(name, ".m3u") || ends_with_ci(name, ".m3u8"); }
 
 std::string book_origin(uint64_t key)
@@ -256,7 +266,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
     for (uint32_t i = 0; i < s.tracks(); i++)
         at[i] = {s.track(i).path, i};
     std::sort(at.begin(), at.end());
-    std::unordered_map<std::string, uint32_t> exact, folded;
+    std::unordered_map<std::string, uint32_t> exact, folded, lost;
     PathsReader r;
     PathRec rec;
     uint32_t off;
@@ -271,15 +281,21 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
             auto f = folded.emplace(m3u_fold(rec.path), k);
             if (!f.second)
                 f.first->second = kNone;
+            if (!m3u_can_lose(rec.path))
+                continue;
+            auto l = lost.emplace(m3u_fold(m3u_lost(rec.path)), k);
+            if (!l.second)
+                l.first->second = kNone;
         }
     struct Entry {
         uint32_t k;
         int cue;
         size_t tail;
+        uint32_t lost;
     };
     std::vector<std::vector<Entry>> entries;
     Tails tails;
-    std::vector<std::string> unread = fold_set(not_read);
+    std::vector<std::string> unread = fold_set(not_read), unread_lost = lost_set(not_read);
     for (const std::string& rel : files) {
         if (m3u_fold(rel) == m3u_fold(kFavoritesFile))
             continue;
@@ -306,7 +322,14 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
             auto f = x == exact.end() && !held ? folded.find(m3u_fold(e.rel)) : folded.end();
             uint32_t k = x != exact.end() ? x->second : f != folded.end() ? f->second : kNone;
             std::string tail = k == kNone && !held ? m3u_tail(e.line) : "";
-            es.push_back({k, e.cue, tail.empty() ? SIZE_MAX : tails.want(dir, tail)});
+            uint32_t l = kNone;
+            if (k == kNone && !held && !lost.empty() && m3u_is_lost(e.rel)) {
+                std::string key = m3u_fold(e.rel);
+                auto at_lost = lost.find(key);
+                if (at_lost != lost.end() && folded.find(key) == folded.end() && !not_read_has(unread_lost, key))
+                    l = at_lost->second;
+            }
+            es.push_back({k, e.cue, tail.empty() ? SIZE_MAX : tails.want(dir, tail), l});
         }
         entries.push_back(std::move(es));
         set.lists.push_back(std::move(pl));
@@ -335,6 +358,8 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
         };
         for (const Entry& e : entries[i]) {
             uint32_t k = e.k != kNone || e.tail == SIZE_MAX ? e.k : tails.best(e.tail);
+            if (k == kNone)
+                k = e.lost;
             if (k == kNone || k == kHeld || !add(k, e.cue))
                 pl.skipped++;
         }
@@ -514,21 +539,29 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
         for (uint32_t i = 0; i < snap->tracks(); i++)
             at[i] = {snap->track(i).path, i};
         std::sort(at.begin(), at.end());
-        std::unordered_map<std::string, std::pair<uint32_t, std::string>> hit;
+        std::unordered_map<std::string, std::pair<uint32_t, std::string>> hit, lost;
+        bool any_lost =
+            std::any_of(folded.begin(), folded.end(), [](const auto& f) { return m3u_is_lost(f.first); });
         Tails tails;
         std::unordered_map<std::string, size_t> wants;
         for (const auto& t : tailed)
             wants[t.first] = tails.want(dir, t.second.first);
         while (r.next(rec, off)) {
             auto f = folded.find(m3u_fold(rec.path));
+            auto l = any_lost && m3u_can_lose(rec.path) ? folded.find(m3u_fold(m3u_lost(rec.path))) : folded.end();
             const std::vector<size_t>* b = tails.bucket(rec.path);
-            if (f == folded.end() && !b)
+            if (f == folded.end() && l == folded.end() && !b)
                 continue;
             auto a = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
             if (a == at.end() || a->first != off || snap->track(a->second).id != rec.id)
                 continue;
             if (b)
                 tails.offer(*b, rec.path, a->second);
+            if (l != folded.end()) {
+                auto h = lost.emplace(l->first, std::make_pair(a->second, rec.path));
+                if (!h.second)
+                    h.first->second.first = kNone;
+            }
             if (f == folded.end())
                 continue;
             auto h = hit.emplace(f->first, std::make_pair(a->second, rec.path));
@@ -554,6 +587,17 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
             first_[t.first] = best;
             for (size_t i : t.second.second)
                 doc.items[i].ref = pick(best, doc.items[i].cue);
+        }
+        std::vector<std::string> unread_lost = lost.empty() ? std::vector<std::string>() : lost_set(not_read);
+        for (const auto& l : lost) {
+            const std::vector<size_t>& rows = folded.at(l.first);
+            if (l.second.first == kNone || hit.count(l.first) || not_read_has(unread_lost, l.first) ||
+                std::any_of(rows.begin(), rows.end(), [this](size_t i) { return doc.items[i].ref != kNone; }))
+                continue;
+            alias_[l.first] = l.second.second;
+            first_[l.first] = l.second.first;
+            for (size_t i : rows)
+                doc.items[i].ref = pick(l.second.first, doc.items[i].cue);
         }
     }
     for (M3uItem& it : doc.items)

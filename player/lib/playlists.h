@@ -47,6 +47,7 @@ struct M3uEntry {
     int cue = 0;
 };
 
+std::vector<std::string> lost_set(const std::vector<std::string>& set);
 bool is_playlist(const char* name);
 std::string m3u_text(const std::vector<uint8_t>& raw, bool m3u8);
 std::vector<M3uEntry> m3u_entries(const std::string& text, const std::string& dir, const std::string& root);

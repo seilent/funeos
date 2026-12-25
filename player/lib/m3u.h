@@ -56,6 +56,9 @@ private:
 constexpr const char* kCueDirective = "#FUNEOS-CUE:";
 
 std::string m3u_fold(std::string s);
+bool m3u_is_lost(const std::string& rel);
+bool m3u_can_lose(const std::string& path);
+std::string m3u_lost(const std::string& path);
 int m3u_cue(const std::string& line);
 std::string clean_rel(const std::string& path);
 std::string m3u_rel(std::string line, const std::string& dir, const std::string& root);

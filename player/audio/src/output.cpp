@@ -2376,8 +2376,10 @@ void Engine::output_loop()
         size_t fb = size_t(info.channels) * (blk_bypass ? out_bytes(info.format) : sizeof(int32_t));
         uint8_t* p = blk_bypass ? outbuf_ : reinterpret_cast<uint8_t*>(work_);
         while (fill >= block) {
-            if (!write_block(block, blk_bypass))
+            if (!write_block(block, blk_bypass)) {
+                fill = 0;
                 break;
+            }
             fill -= block;
             memmove(p, p + block * fb, fill * fb);
         }

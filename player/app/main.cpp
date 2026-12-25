@@ -17217,7 +17217,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             watch(sys->fd());
         if (board::kMtp) {
             CardGate* cg = &sys->mtp_gate();
-            persist.set_card_gate([cg] { return cg->begin(10000); }, [cg] { cg->end(); });
+            persist.set_card_gate([cg](const std::string& who) { return cg->begin(10000, who); }, [cg] { cg->end(); });
         }
         rd.hold(HoldKind::Release);
     }
@@ -19898,7 +19898,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 if (!kept.empty())
                     fprintf(stderr, "funeos: %s holds another table than the unit's original (%s), left as is\n",
                             dst.c_str(), kept.c_str());
-            }, [&gpt_again] { gpt_again = true; });
+            }, [&gpt_again] { gpt_again = true; }, false);
         }
 #endif
 #if FD_DEVCTL

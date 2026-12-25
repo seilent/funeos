@@ -1030,7 +1030,7 @@ uint64_t WebCards::queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std:
     }
     Persist* p = persist_;
     auto failed = [p, job, gated] { job->fail(proto::err::busy, gated && !p->holding() ? "mtp" : "hold"); };
-    return persist_->call(c.web(), std::move(fn), std::move(failed), gated, false, songs);
+    return persist_->call(c.web(), std::move(fn), std::move(failed), gated, songs);
 }
 
 namespace {

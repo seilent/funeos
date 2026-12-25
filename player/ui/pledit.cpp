@@ -115,7 +115,8 @@ void log_list(Persist* p, ChgLog* log, const std::string& path, const std::strin
         [st] {
             std::lock_guard<std::mutex> l(st->mu);
             st->queued--;
-        });
+        },
+        false);
 }
 
 size_t list_add_bytes(const ListDoc& d, const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique)

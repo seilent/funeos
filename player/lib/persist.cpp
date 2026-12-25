@@ -411,7 +411,7 @@ std::vector<PersistMade> Persist::take_made(const std::vector<uint64_t>& seqs)
     return out;
 }
 
-void Persist::set_card_gate(std::function<bool()> begin, std::function<void()> end)
+void Persist::set_card_gate(std::function<bool(const std::string&)> begin, std::function<void()> end)
 {
     std::lock_guard<std::mutex> l(mu_);
     card_begin_ = std::move(begin);
@@ -505,7 +505,7 @@ uint64_t Persist::remove_batch(const std::string& root, std::vector<std::string>
         *rec = std::move(b);
         rec->done = true;
     };
-    uint64_t seq = call(root + "/", std::move(fn), std::move(failed), true, false, SongUse::Change);
+    uint64_t seq = call(root + "/", std::move(fn), std::move(failed), true, SongUse::Change);
     std::lock_guard<std::mutex> g(batch_mu_);
     batches_.emplace_back(seq, std::move(rec));
     return seq;
@@ -712,14 +712,13 @@ uint64_t Persist::call(std::function<void()> fn)
 }
 
 uint64_t Persist::call(const std::string& path, std::function<void()> fn, std::function<void()> failed, bool gated,
-                       bool card, SongUse songs)
+                       SongUse songs)
 {
     Job j;
     j.path = path;
     j.fn = std::move(fn);
     j.failed = std::move(failed);
     j.ungated = !gated;
-    j.card = card;
     j.songs = songs;
     return push(std::move(j));
 }
@@ -745,8 +744,8 @@ void Persist::run()
         bool ok = true;
         PersistMade made{j.seq, "", 0};
         if (j.fn && !j.path.empty()) {
-            bool gated = card_begin_ && !j.ungated && (j.card || card_path(j.path));
-            if (gated && !card_begin_()) {
+            bool gated = card_begin_ && !j.ungated && card_path(j.path);
+            if (gated && !card_begin_(bt_masked(j.path))) {
                 ok = gated = false;
                 fprintf(stderr, "funeos: persist %s waited for the computer's card writes\n",
                         bt_masked(j.path).c_str());
@@ -765,7 +764,7 @@ void Persist::run()
             bool gated = card_begin_ && !fail_made_.load();
             if (int e = fail_made_.load()) {
                 made.err = e;
-            } else if (gated && !card_begin_()) {
+            } else if (gated && !card_begin_(bt_masked(j.path))) {
                 made.err = EBUSY;
                 gated = false;
                 fprintf(stderr, "funeos: persist %s waited for the computer's card writes\n",

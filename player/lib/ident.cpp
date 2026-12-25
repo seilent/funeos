@@ -483,7 +483,7 @@ uint64_t Ident::pin(Persist& p, const std::string& root, const CardPlan& plan, s
             if (done)
                 done(s);
         },
-        {});
+        {}, false);
 }
 
 }

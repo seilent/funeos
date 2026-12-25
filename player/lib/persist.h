@@ -59,7 +59,7 @@ public:
     void set_batch_hook(std::function<void(const char*, const std::string&)> f) { batch_hook_ = std::move(f); }
     uint64_t call(std::function<void()> fn);
     uint64_t call(const std::string& path, std::function<void()> fn, std::function<void()> failed,
-                  bool gated = true, bool card = false, SongUse songs = SongUse::None);
+                  bool gated = true, SongUse songs = SongUse::None);
     uint64_t write_new(const std::string& dir, const std::string& base, const std::string& ext, std::vector<uint8_t> data);
     uint64_t write_dir(const std::string& dir, const std::string& base, PersistFiles files);
     std::vector<PersistMade> take_made(const std::vector<uint64_t>& seqs);
@@ -73,7 +73,7 @@ public:
     void wait_done(uint64_t seq);
     std::vector<uint64_t> take_failed(const std::vector<uint64_t>& seqs);
     void gate(int jobs);
-    void set_card_gate(std::function<bool()> begin, std::function<void()> end);
+    void set_card_gate(std::function<bool(const std::string& who)> begin, std::function<void()> end);
     void set_card_root(const std::string& root) { card_root_ = root; }
     void set_wrote(std::function<void(const std::string&)> f) { wrote_ = std::move(f); }
     uint64_t card_writes() const { return card_writes_.load(); }
@@ -83,7 +83,7 @@ public:
 private:
     struct Job {
         std::string path, tmp, keep, dir, base, ext;
-        bool unlink = false, made = false, tree = false, ungated = false, card = false;
+        bool unlink = false, made = false, tree = false, ungated = false;
         mode_t mode = 0644;
         WriteForm form = WriteForm::Replace;
         SongUse songs = SongUse::None;
@@ -119,7 +119,7 @@ private:
     std::vector<uint64_t> failed_;
     std::vector<PersistMade> made_;
     std::vector<dev_t> rofs_;
-    std::function<bool()> card_begin_;
+    std::function<bool(const std::string&)> card_begin_;
     std::function<void()> card_end_;
     int gate_ = -1;
     bool quit_ = false, gone_ = false;

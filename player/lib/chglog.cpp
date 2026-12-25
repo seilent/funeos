@@ -2095,7 +2095,7 @@ void ChgLog::schedule(const ScopeRef& s)
 
 void ChgLog::job(const ScopeRef& s, const std::string& path, std::function<void()> fn, std::function<void()> failed)
 {
-    persist_->call(path, std::move(fn), std::move(failed), true, !s->unit);
+    persist_->call(path, std::move(fn), std::move(failed), false);
 }
 
 bool ChgLog::flush(const ScopeRef& s)

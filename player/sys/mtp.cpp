@@ -82,15 +82,22 @@ MtpPaths MtpPaths::at(const std::string& root, const std::string& run_dir, const
     return p;
 }
 
-bool CardGate::begin(int timeout_ms)
+bool CardGate::begin(int timeout_ms, const std::string& who)
 {
+    int64_t at = clock_ms(CLOCK_MONOTONIC);
     std::unique_lock<std::mutex> l(mu_);
     want_++;
     uint64_t g = ++asked_;
-    if (cv_.wait_for(l, std::chrono::milliseconds(timeout_ms), [&] { return granted_ >= g || !live_; }))
-        return true;
-    want_--;
-    return false;
+    if (!cv_.wait_for(l, std::chrono::milliseconds(timeout_ms), [&] { return granted_ >= g || !live_; })) {
+        want_--;
+        return false;
+    }
+    bool live = live_;
+    l.unlock();
+    if (live)
+        log_event("funeos: mtp card read only for the computer after %lld ms, for %s\n",
+                  (long long)(clock_ms(CLOCK_MONOTONIC) - at), who.c_str());
+    return true;
 }
 
 void CardGate::end()

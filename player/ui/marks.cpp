@@ -1037,7 +1037,7 @@ void Marks::card_put(size_t i, const std::vector<uint8_t>& b)
             else if (errno != EROFS)
                 fprintf(stderr, "funeos: marks: %s not written: %s\n", path.c_str(), strerror(errno ? errno : EIO));
         },
-        {});
+        {}, false);
 }
 
 void Marks::merge_card()
@@ -1089,7 +1089,8 @@ void Marks::merge_card()
             r->card = 0;
             std::lock_guard<std::mutex> l(box->mu);
             box->read = r;
-        });
+        },
+        false);
 }
 
 void Marks::poll()
@@ -1216,7 +1217,7 @@ void Marks::merge_apply(const CardRead& r)
                                if (log && log->card() == card)
                                    seen_put(seen, i, c);
                            },
-                           {});
+                           {}, false);
     }
     rev_++;
     off_rev_++;

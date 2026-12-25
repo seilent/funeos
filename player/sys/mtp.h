@@ -35,7 +35,7 @@ struct MtpExit {
 
 class CardGate {
 public:
-    bool begin(int timeout_ms);
+    bool begin(int timeout_ms, const std::string& who);
     void end();
     bool want() const;
     void grant();

@@ -59014,7 +59014,8 @@ void App::page_bound()
 
 namespace {
 
-constexpr uint16_t kOpRows = 60, kOpListSteer = 120, kOpListRect = 121, kOpListTail = 122;
+constexpr uint16_t kOpRows = 60, kOpListSteer = 120, kOpListRect = 121, kOpListTail = 122,
+                   kOpList = 123;
 constexpr int kRowsSeen = (tok::canvasH - tok::page_contentTop) / tok::settingsPitch + 2;
 static_assert(!Backend::rest_warm() || 2 * kRowsSeen + 3 <= kListStepOps,
               "a row change draws the rows of two views and splits three that fade");
@@ -60643,7 +60644,7 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
                 o->clip = l;
                 o->a = 256;
             }
-            rows(20, y0, from.y0);
+            rows(kOpList, y0, from.y0);
             rows(kOpListTail, from.y1, y1);
         } else if (from.by == ListBy::None && pic_ops(f, *list)) {
             pic = true;
@@ -60651,7 +60652,7 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
             if (steps && list_timed_.way)
                 list_steer(f, kOpListSteer, *list, y0 - (list_timed_.way < 0 ? list->lead : 0),
                            y1 + (list_timed_.way > 0 ? list->lead : 0));
-            rows(20, y0, y1);
+            rows(kOpList, y0, y1);
             if (list_run_ && edge_drag() && backend_.gpu_on() && !backend_.cpu_run())
                 pic_ahead(*list);
         }

@@ -30,6 +30,7 @@ public:
     int64_t anchor_s() const;
     bool sntp_agrees() const;
     int64_t agreed_s() const;
+    int64_t alone_s() const;
     int64_t wall_target(int64_t wall_s) const;
     bool sntp_off(int64_t wall_s) const;
     bool distrust();

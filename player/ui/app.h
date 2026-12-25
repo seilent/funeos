@@ -1898,10 +1898,12 @@ public:
             player_->set_wall(wall_);
     }
     void set_zone_of(std::function<int32_t(int64_t)> f) { zone_of_ = std::move(f); }
-    void set_net_time(std::function<int64_t()> utc, std::function<bool()> agreed)
+    void set_net_time(std::function<int64_t()> utc, std::function<bool()> agreed,
+                      std::function<int64_t()> alone = nullptr)
     {
         net_utc_ = std::move(utc);
         net_agreed_ = std::move(agreed);
+        net_alone_ = std::move(alone);
     }
     void set_rescan(std::function<uint32_t()> f) { rescan_ = std::move(f); }
     void set_rescan_paths(std::function<void(const std::vector<std::string>&)> f) { rescan_paths_ = std::move(f); }
@@ -2969,6 +2971,7 @@ private:
     void auto_notice(int64_t now);
     bool first_waits() const;
     bool first_zone() const;
+    int64_t net_now() const;
     bool apps_installed() const;
     uint64_t first_state() const;
     void first_take(int64_t now);
@@ -7415,7 +7418,7 @@ private:
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;
     std::function<int32_t(int64_t)> zone_of_;
-    std::function<int64_t()> net_utc_;
+    std::function<int64_t()> net_utc_, net_alone_;
     std::function<bool()> net_agreed_;
     bool sntp_failed_ = false, wall_timed_ = false, step_failed_ = false;
     int64_t sntp_fail_d_ = 0;
@@ -7496,7 +7499,7 @@ private:
     LedPage web_page_;
     LedPage first_page_;
     std::vector<FirstStep> first_path_;
-    bool first_due_ = false, first_open_ = false, first_net_ = false;
+    bool first_due_ = false, first_open_ = false, first_net_ = false, first_zoned_ = false;
     uint64_t first_key_ = 0;
     WebSend* web_send_ = nullptr;
     WebModel web_m_;

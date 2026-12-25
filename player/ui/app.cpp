@@ -17794,7 +17794,17 @@ LedPage* App::led_form()
     return top() == PageId::Led ? &led_page_ : top() == PageId::FirstStart ? &first_page_ : nullptr;
 }
 
-bool App::first_zone() const { return wifi_page_.model().connected && net_agreed_ && net_agreed_(); }
+int64_t App::net_now() const
+{
+    int64_t u = net_utc_ ? net_utc_() : -1;
+    return u < 0 && first_open_ && !wall_timed_ && net_alone_ ? net_alone_() : u;
+}
+
+bool App::first_zone() const
+{
+    return first_zoned_ ||
+           (wifi_page_.model().connected && ((net_agreed_ && net_agreed_()) || net_now() >= 0));
+}
 
 uint64_t App::first_state() const
 {
@@ -17981,7 +17991,7 @@ void App::first_end(int64_t now)
     if (!first_open_ || !shown(PageId::FirstStart) || over_ != Over::None)
         return;
     log_event("funeos: setup %s\n", first_path_.back() == FirstStep::Done ? "done" : "skipped");
-    first_open_ = first_net_ = false;
+    first_open_ = first_net_ = first_zoned_ = false;
     if (prefs_)
         prefs_->end_setup(now);
     stack_root(top());
@@ -21176,13 +21186,17 @@ bool App::apply_zone(int32_t n, int64_t now)
 {
     bool zone = playlog_ && playlog_->has_zone();
     int32_t z = zone ? playlog_->zone_s() : 0;
-    int64_t u = net_utc_ ? net_utc_() : -1, w = wall_ ? wall_() : (int64_t)time(nullptr);
-    bool off = u >= 0 && (!zone || std::llabs(u + z - w) >= 2), ok = true;
+    int64_t u = net_now(), w = wall_ ? wall_() : (int64_t)time(nullptr);
+    bool off = u >= 0 && (!zone || std::llabs(u + z - w) >= 2), ok = true, first = first_open_ && !wall_timed_;
     int64_t s = (off ? u + z : w) + n - z;
     if (!set_clock_ || !(off || (zone && (u >= 0 || wall_timed_)))) {
         zone_to(true, n);
     } else if (clock_to(s, true, n, s - w)) {
         wall_timed_ = true;
+        if (first && u >= 0) {
+            first_zoned_ = true;
+            log_event("funeos: clock set from internet time in the setup, %+lld s\n", (long long)(s - w));
+        }
     } else {
         fprintf(stderr, "funeos: set clock failed\n");
         toast_.show(now, "clock not set", "");
@@ -21195,7 +21209,7 @@ bool App::apply_zone(int32_t n, int64_t now)
 void App::apply_place(int zone, int64_t now)
 {
     bool known = playlog_ && playlog_->has_zone();
-    int64_t u = net_utc_ ? net_utc_() : -1, w = wall_ ? wall_() : (int64_t)time(nullptr);
+    int64_t u = net_now(), w = wall_ ? wall_() : (int64_t)time(nullptr);
     int64_t utc = u >= 0 ? u : w - (known ? playlog_->zone_s() : 0);
     if (!apply_zone(tz::offset_at(zone, utc), now))
         return;
@@ -32682,6 +32696,9 @@ int64_t App::wake_step() const
         take(hub_at(top()).scan_wake());
     if ((shown(PageId::Settings) || shown(PageId::FirstStart)) && wall_)
         take(now_ + (60 - wall_() % 60) * 1000);
+    if (shown(PageId::FirstStart) && first_path_.back() == FirstStep::Date && wifi_page_.model().connected &&
+        !wall_timed_ && !first_zone())
+        take(now_ + 1000);
     if (style_on() && wall_)
         take(now_ + (60 - wall_() % 60) * 1000);
     if (shown(PageId::Settings) && sleep_at_ > now_)

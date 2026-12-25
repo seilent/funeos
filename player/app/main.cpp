@@ -17748,7 +17748,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                   [](int64_t s) { return !board::kHosted && set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
     if constexpr (board::kHosted)
         app.set_zone_of(host_zone_s);
-    app.set_net_time([&net_clock] { return net_clock.agreed_s(); }, [&net_clock] { return net_clock.agreed_once(); });
+    app.set_net_time([&net_clock] { return net_clock.agreed_s(); }, [&net_clock] { return net_clock.agreed_once(); },
+                     [&net_clock] { return net_clock.alone_s(); });
     app.zone_boot();
     app.set_battery_source([&] { return sys ? sys->battery_capacity() : read_battery(battery); });
     app.start(start_ms);

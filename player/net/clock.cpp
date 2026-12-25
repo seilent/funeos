@@ -182,6 +182,12 @@ int64_t NetClock::agreed_s() const
     return sntp_s(true);
 }
 
+int64_t NetClock::alone_s() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return anchor_.on ? -1 : sntp_s(false);
+}
+
 int64_t NetClock::wall_target(int64_t wall_s) const
 {
     std::lock_guard<std::mutex> l(mu_);

@@ -812,7 +812,10 @@ int BtPage::pairing_sweep(int64_t now) const
 void BtPage::draw_pairing(Canvas& c, int64_t now)
 {
     if (!pairing_.draw(c, fonts_, glyphs_, bt_own_name(m_), pairing_state(now), hint(), pairing_sweep(now),
-                       rest_ ? kOne : pulse_scale(ring_pulse_, now), rest_ ? 0 : press_.look(now)))
+                       !rest_         ? ring_scale(now)
+                       : ring_hidden_ ? 0
+                                      : kOne,
+                       rest_ ? 0 : press_.look(now)))
         retry_ = true;
 }
 
@@ -1221,8 +1224,8 @@ void BtPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 
 bool BtPage::animating(int64_t now) const
 {
-    if (dirty_ || press_dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || glow_.moving(now) ||
-        back_glow_.moving(now))
+    if (dirty_ || press_dirty_ || retry_ || ring_hidden_ || motion_.active(now) || chrome_.moving(now) ||
+        glow_.moving(now) || back_glow_.moving(now))
         return true;
     if ((pivot_ == Settings && !settings_mix_.done(now)) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) ||
         (pivot_ == Pairing && press_.stale(now)) || (pivot_ == Phone && phone_.active && phone_press_.stale(now)))
@@ -1278,10 +1281,14 @@ bool BtPage::idle(int64_t now) const
            (pivot_ != Eq || (eq_.settled() && !eq_.animating(now, drawn_at_)));
 }
 
+bool BtPage::ring_pulses(int64_t now) const
+{
+    return pivot_ == Pairing && now - ring_pulse_ < ms_of(tok::motion_pulse_t4);
+}
+
 bool BtPage::rest_busy(int64_t now)
 {
-    int64_t pulse = ms_of(tok::motion_pulse_t4);
-    if (motion_.active(now) || now - ring_pulse_ < pulse || drawn_at_ - ring_pulse_ < pulse)
+    if (motion_.active(now))
         return true;
     if (pivot_ == Settings || pivot_ == Pairing)
         return false;

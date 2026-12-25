@@ -106,6 +106,12 @@ public:
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
     bool rest_busy(int64_t now);
     int press_ring(int64_t now, RingAt& at, fx& lit) const;
+    fx ring_scale(int64_t now) const { return pulse_scale(ring_pulse_, now); }
+    bool ring_pulses(int64_t now) const;
+    int ring_sweep(int64_t now) const { return pairing_sweep(now); }
+    PairingDraw& pairing_draw() { return pairing_; }
+    void hide_ring(bool on) { ring_hidden_ = on; }
+    bool ring_hidden() const { return ring_hidden_; }
     void ring_shown(int64_t now)
     {
         if (pivot_ == Pairing)
@@ -377,6 +383,7 @@ private:
     std::string name_, state_, path_, codec_, focus_path_;
     BtPhone phone_;
     int64_t ring_pulse_ = -1000000;
+    bool ring_hidden_ = false;
     int phone_focus_ = 0, settings_focus_ = 0, settings_prev_ = -1;
     int was_phone_ = -1;
     bool audio_ = true, hybrid_ = false;

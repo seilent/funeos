@@ -392,7 +392,7 @@ static_assert(layer_ids(LayerBlock::Press).first == kPressHalo && kPressStep == 
                   kPressRingHalo == kPressStep + kPressStepIds && kPressOver == kPressRingDisc + 1 &&
                   kPressCell == kPressOver + 2 && layer_ids(LayerBlock::Press).count == kPressParts,
               "the press layers fill the Press block: two halos, the steps, the ring parts, two over parts, two cells");
-constexpr int kCardPart = kPressRingHalo - kPressHalo;
+constexpr int kCardPart = kPressRingHalo - kPressHalo, kPulsePart = kPressOver - kPressHalo;
 static_assert(RingRow::kRings <= kPressRings, "a ring row's rings lit at once fit the ring layers");
 static_assert(2 * (int64_t)tok::vol_glowRing * std::max(tok::detailRing, tok::detailBlockRing) / tok::vol_ring <
                   tok::detailRingGap,
@@ -6953,6 +6953,20 @@ private:
         bool on = false;
         std::vector<std::pair<uint64_t, uint64_t>> cells, was;
     } rest_art_;
+    struct RingPulse {
+        PairingDraw* draw = nullptr;
+        RingAt at;
+        fx scale = kOne;
+        int sweep = 0;
+        bool on = false;
+    };
+    RingPulse ring_pulse(PageId id, int64_t now);
+    void ring_hide(PageId id, bool on);
+    void ring_back(int64_t now);
+    bool ring_hidden(PageId id) const;
+    uint32_t pulse_from_ = 0, pulse_to_ = 0;
+    fx press_scale_ = kOne;
+    bool press_ringless_ = false;
     int strip_at_ = 0;
     int strip_at(PageId id, int64_t now);
     bool rest_flat_ = false, rest_due_ = false, rest_wait_ = false, rest_warm_on_ = false, rest_switch_ = false;
@@ -6981,7 +6995,7 @@ private:
         RestLook look;
         int step = -1, fade = -1;
         fx mix = 0;
-        bool list = false, still = false, rows = false;
+        bool list = false, still = false, rows = false, pulse = false;
         uint32_t seq = 0;
         uint64_t base = 0;
         int64_t at = -1;

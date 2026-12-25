@@ -57757,6 +57757,46 @@ void App::pivot_ops(Frame& f, PageId id, int64_t now)
     toast_ops(f, 4, 5, 6);
 }
 
+App::RingPulse App::ring_pulse(PageId id, int64_t now)
+{
+    RingPulse r;
+    auto take = [&](auto& pg) {
+        r.draw = &pg.pairing_draw();
+        r.at = r.draw->press_ring();
+        r.scale = pg.ring_scale(now);
+        r.sweep = pg.ring_sweep(now);
+        r.on = pg.ring_pulses(now);
+    };
+    if (id == PageId::CompanionPair)
+        take(pair_page_);
+    else if (id == PageId::Bt && bt_page_.pivot() == BtPage::Pairing)
+        take(bt_page_);
+    return r;
+}
+
+void App::ring_hide(PageId id, bool on)
+{
+    if (id == PageId::CompanionPair)
+        pair_page_.hide_ring(on);
+    else if (id == PageId::Bt)
+        bt_page_.hide_ring(on);
+}
+
+void App::ring_back(int64_t now)
+{
+    if (!ring_hidden(rest_id_))
+        return;
+    ring_hide(rest_id_, false);
+    pulse_from_ = pulse_to_ = 0;
+    if (RingPulse b = ring_pulse(rest_id_, now); b.draw)
+        rest_bump(b.draw->ring_rect());
+}
+
+bool App::ring_hidden(PageId id) const
+{
+    return id == PageId::CompanionPair ? pair_page_.ring_hidden() : id == PageId::Bt && bt_page_.ring_hidden();
+}
+
 int App::strip_at(PageId id, int64_t now)
 {
     const Chrome* ch = album_header(id) ? nullptr : chrome_of(id);
@@ -59040,6 +59080,7 @@ void App::page_rest(int64_t now)
     bool screen = rest_screen();
     if (!page || !screen || saver_.shown() || over_ != Over::None || move_.live() || kbd_.active()) {
         rest_wait_ = false;
+        ring_back(now);
         if (!row_change_.held || !row_change_.owns)
             press_warm(nullptr, 0);
     }
@@ -59199,6 +59240,9 @@ void App::rest_bind(PageId id, size_t depth, uint64_t key)
     rest_key_ = key;
     rest_gen_ = ++rest_gens_;
     strip_at_ = 0;
+    pulse_from_ = pulse_to_ = 0;
+    bt_page_.hide_ring(false);
+    pair_page_.hide_ring(false);
     rest_log_.clear();
     rest_bump(kScreen, {}, false);
     list_log_.clear();
@@ -59805,18 +59849,30 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     list_rows_ = list ? Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view} : Rect{};
     if (rest_cut_stale(list, g.r))
         rest_bump(kScreen, {}, false);
+    RingPulse beat = ring_pulse(id, now);
+    if (!beat.draw) {
+        ring_back(now);
+    } else if (beat.on != ring_hidden(id) &&
+               (!beat.on || (press_part_[kPulsePart].pulse && press_shown_ver(kPulsePart)))) {
+        ring_hide(id, beat.on);
+        rest_bump(beat.draw->ring_rect());
+        (beat.on ? pulse_from_ : pulse_to_) = rest_ver_;
+        if (beat.on)
+            pulse_to_ = 0;
+    }
     bool moved = list && list_shown_ != list_ver_;
     bool owned = rest_prev_ && rest_shown_ <= rest_prev_ && rest_logged(rest_prev_, rest_ver_);
     bool swap = owned && backend_.layer_whole(kRestPage, rest_ver_), toast = rest_toast(now);
     bool pic = list && list_pic_.on && backend_.gpu_on() && !backend_.cpu_run(),
          pic_due = pic && list_pic_.drawn && (pic_stale(g) || backend_.layer_whole(kPageList, list_ver_, list_rows_));
     bool fading = (fade && fade->fading(now)) || letter_moves(id, now), letter = letter_due(now),
-         slid = strip_at(id, now) != strip_at_, band = id == PageId::Rescan;
+         slid = strip_at(id, now) != strip_at_, band = id == PageId::Rescan,
+         beats = beat.draw && (beat.on || pulse_from_);
     DrawMark was;
     page_mark(id, was, false);
     bool thumb_off = !fading && was.thumb.on() && rest_thumb(id, now) != was.thumb;
-    if (!fading && !letter && !slid && !band && !rest_due_ && !page_full_ && !change && !toast && !press && !swap &&
-        !thumb_off && rest_shown_ == rest_ver_ && !moved && !pic_due && !nav_due(now))
+    if (!fading && !letter && !slid && !band && !beats && !rest_due_ && !page_full_ && !change && !toast && !press &&
+        !swap && !thumb_off && rest_shown_ == rest_ver_ && !moved && !pic_due && !nav_due(now))
         return refuse();
     d = {};
     uint32_t qv = backend_.layer_whole(kRestPage, rest_ver_)             ? rest_ver_
@@ -59840,8 +59896,11 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         return true;
     }
     if (!rest_due_ && !page_full_ && qv == rest_shown_ && !moved && !toast_.visible(now) && !toast_drawn_ &&
-        !was.thumb.on() && !rest_thumb(id, now).on() && !press && !pic_due && !letter && !slid && !band && !nav_due(now))
+        !was.thumb.on() && !rest_thumb(id, now).on() && !press && !pic_due && !letter && !slid && !band && !beats &&
+        !nav_due(now))
         return true;
+    press_ringless_ = pulse_from_ && qv >= pulse_from_ && (!pulse_to_ || qv < pulse_to_);
+    press_scale_ = beat.on ? beat.scale : kOne;
     DrawMark m;
     page_mark(id, m, false);
     page_owe_.clear();
@@ -59869,6 +59928,8 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         l.add(letter_look(now).r.unite(letter_drawn_.r));
     if (band)
         l.add(mount_bar(tok::page_contentTop));
+    if (beats)
+        l.add(beat.draw->ring_rect());
     if (const Chrome* ch = slid ? chrome_of(id) : nullptr)
         l.add(ch->label_band());
     if (t != m.thumb)
@@ -59930,6 +59991,8 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     letter_drawn_ = letter_look(now);
     strip_at_ = strip_at(id, now);
     rescan_drawn_ = rescan_drawn_ || band;
+    if (pulse_to_ && qv >= pulse_to_)
+        pulse_from_ = pulse_to_ = 0;
     toast_tailed_ = true;
     if (toast_on_)
         toast_drawn_rect_ = toast_.rect();
@@ -60517,7 +60580,7 @@ template <class V> void App::press_parts_on(PageId id, V* v, int64_t now, uint32
         q.list = false;
         q.rows = false;
         q.rings = 0;
-        q.arc = false;
+        q.arc = q.pulse = false;
     };
     uint64_t look = stamp_mix({(uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
                                (uint64_t)accent_off(), (uint64_t)rest_gen_, (uint64_t)(v ? v->gen() : 0)});
@@ -60700,6 +60763,22 @@ template <class V> void App::press_parts_on(PageId id, V* v, int64_t now, uint32
         }
         if (n > 0 && !list)
             ring_layers(kPressRingHalo - kPressHalo, at, lit, n, 0, false, kScreen);
+        if (RingPulse b = ring_pulse(id, now); b.draw && !list && (b.on || pulse_from_)) {
+            int r = b.at.d / 2 + 2;
+            Rect box = Rect{b.at.cx - r, b.at.cy - r, b.at.cx + r, b.at.cy + r}.intersect(kScreen);
+            PressPart& q = pp[kPulsePart];
+            uint64_t geo = stamp_mix({look, (uint64_t)b.at.d, (uint64_t)b.at.cx, (uint64_t)b.at.cy});
+            if (q.layer && q.ver && backend_.layer_whole(press_id(kPulsePart), q.ver)) {
+                q.whole_ver = q.ver;
+                q.whole_geo = q.geo;
+            }
+            set(kPulsePart, 0, stamp_mix({geo, (uint64_t)b.sweep}), box, 256);
+            q.geo = geo;
+            q.ring[0] = b.at;
+            q.step = b.sweep;
+            q.cut = kScreen;
+            q.layer = q.pulse = q.arc = true;
+        }
         if (!v)
             return end();
         const PressSlots& ps = v->presses();
@@ -60769,6 +60848,15 @@ uint32_t App::press_shown_ver(int k) const
 
 void App::press_ops(Frame& f, int view, Rect clip, bool fixed) const
 {
+    auto pulse = [&](Op& o, const RingAt& at) {
+        if (press_scale_ == kOne)
+            return;
+        fx cx = fx_int(at.cx), cy = fx_int(at.cy);
+        o.xf = Xform::at(cx - fx_mul(press_scale_, cx), cy - fx_mul(press_scale_, cy));
+        o.xf.scale = press_scale_;
+        o.sample = Sample::Linear;
+        o.bounds = {};
+    };
     static constexpr int kOrder[] = {2, 3, 4, kStepPart, 5, 6, 0, 1, 7, 8, 9, 10};
     auto quad = [&](const PressPart& q, uint16_t op) {
         Op* o = q.rows ? f.add_rows(op, view) : f.add(OpKind::Quad, op);
@@ -60780,7 +60868,7 @@ void App::press_ops(Frame& f, int view, Rect clip, bool fixed) const
         const PressPart& q = press_part_[k];
         uint16_t id = press_id(k);
         uint32_t ver = press_shown_ver(k);
-        if (q.row < 0 || (q.layer && !ver) || (fixed && (q.rows || q.list)))
+        if (q.row < 0 || (q.layer && !ver) || (fixed && (q.rows || q.list)) || (q.pulse && !press_ringless_))
             continue;
         if (!q.layer) {
             Rect clip[3] = {q.r, q.part[0], q.part[1]};
@@ -60807,6 +60895,8 @@ void App::press_ops(Frame& f, int view, Rect clip, bool fixed) const
                         o->bounds = q.rows ? Rect{} : q.ring_r[m];
                         o->a = q.ring_a[m];
                         o->rgb = press_cover(id) && !q.arc ? kWhite : 0;
+                        if (!q.rows)
+                            pulse(*o, q.ring[m]);
                     }
             }
             continue;
@@ -60819,6 +60909,8 @@ void App::press_ops(Frame& f, int view, Rect clip, bool fixed) const
                 o->bounds = q.rows ? Rect{} : q.r;
                 o->a = q.a;
                 o->rgb = press_cover(id) ? kWhite : 0;
+                if (q.pulse)
+                    pulse(*o, q.ring[0]);
             }
         if (!q.title.empty())
             if (Op* o = f.add(OpKind::Quad, (uint16_t)(60 + k))) {
@@ -60993,6 +61085,14 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
         return Painted::Done;
     }
     PageId pg = stack_.empty() ? PageId::Np : top();
+    if (k == kPulsePart && press_part_[k].pulse) {
+        const PressPart& q = press_part_[k];
+        PairingDraw* p = ring_pulse(pg, now_).draw;
+        if (q.row < 0 || !p || v != q.ver || a < 256)
+            return Painted::Gone;
+        p->ring_picture(c, glyphs_, q.step, q.ring[0].cx + ox, q.ring[0].cy + oy);
+        return Painted::Done;
+    }
     bool list = k >= 0 && k < kPartsAll && press_part_[k].list;
     ListView* l = list ? rest_list(pg) : press_list(pg);
     bool set = pg == PageId::Settings;

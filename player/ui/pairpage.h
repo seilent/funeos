@@ -29,10 +29,12 @@ public:
     bool ring_hit(fx x, fx y) const;
     Rect ring_rect() const;
     RingAt press_ring() const;
+    void ring_picture(Canvas& c, GlyphCache& glyphs, int sweep, int cx, int cy);
     int ring_dy() const { return name_l_.grow - lift_; }
     int name_grow() const { return name_l_.grow; }
 
 private:
+    const Coverage& arc_of(int sweep);
     HeadLines name_l_;
     int lift_ = 0;
     std::vector<std::string> hint_lines_;
@@ -68,7 +70,17 @@ public:
     bool animating(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool idle(int64_t now) const { return !touch_down_ && !chrome_.moving(now); }
-    bool rest_busy(int64_t now) const;
+    bool rest_busy(int64_t now) const
+    {
+        (void)now;
+        return false;
+    }
+    fx ring_scale(int64_t now) const { return pulse_scale(ring_pulse_, now); }
+    bool ring_pulses(int64_t now) const;
+    int ring_sweep(int64_t now) const { return sweep(now); }
+    PairingDraw& pairing_draw() { return pairing_; }
+    void hide_ring(bool on) { ring_hidden_ = on; }
+    bool ring_hidden() const { return ring_hidden_; }
     int press_ring(int64_t now, RingAt& at, fx& lit) const;
     void ring_shown(int64_t now) { press_.look(now); }
     bool content_due(int64_t now) const;
@@ -141,7 +153,7 @@ private:
     int64_t ring_pulse_ = -1000000, count_at_ = -1;
     std::string shown_count_, bound_;
     int drawn_secs_ = -1;
-    bool dirty_ = true, retry_ = false, touch_down_ = false, twin_ = false, rest_ = false;
+    bool dirty_ = true, retry_ = false, touch_down_ = false, twin_ = false, rest_ = false, ring_hidden_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
 };
 

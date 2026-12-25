@@ -63,6 +63,26 @@ Rect PairingDraw::ring_rect() const
     return Rect{cx - r, cy - r, cx + r, cy + r}.intersect(kScreen);
 }
 
+const Coverage& PairingDraw::arc_of(int sweep)
+{
+    if (!arc_have_ || sweep != arc_sweep_) {
+        arc_coverage(px(tok::backRing), px(tok::ringStrokeFocused), tok::ringArcStart >> kFxBits, sweep, arc_);
+        arc_sweep_ = sweep;
+        arc_have_ = true;
+    }
+    return arc_;
+}
+
+void PairingDraw::ring_picture(Canvas& c, GlyphCache& glyphs, int sweep, int cx, int cy)
+{
+    int d = px(tok::backRing), stroke = px(tok::ringStrokeFocused);
+    draw_centered(c, glyphs.ring(d, stroke), cx, cy, kWhite,
+                  sweep > 0 && accent_off() ? alpha256(tok::overlayDim) : 256);
+    draw_centered(c, glyphs.glyph("bluetooth", d / 2), cx, cy, kWhite, 256);
+    if (sweep > 0)
+        draw_centered(c, arc_of(sweep), cx, cy, accent(ui_scheme()), 256);
+}
+
 bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& name, const std::string& state,
                        const std::string& h, int sweep, fx scale, fx lit)
 {
@@ -102,7 +122,7 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
     int ring_a = sweep > 0 && accent_off() ? alpha256(tok::overlayDim) : 256;
     if (scale == kOne) {
         draw_ring_press(c, glyphs, d, stroke, cx, cy, lit);
-    } else if (lit > 0) {
+    } else if (scale > 0 && lit > 0) {
         const Coverage& h = glyphs.halo(base, stroke, ring_halo(base));
         Coverage hc;
         scale_coverage(h, (int)((int64_t)h.w * d / base), hc);
@@ -115,29 +135,16 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
         }
     }
     if (scale == kOne) {
-        draw_centered(c, glyphs.ring(d, stroke), cx, cy, kWhite, ring_a);
-        draw_centered(c, glyphs.glyph("bluetooth", d / 2), cx, cy, kWhite, 256);
-    } else {
+        ring_picture(c, glyphs, sweep, cx, cy);
+    } else if (scale > 0) {
         Coverage rc, gc;
         scale_coverage(glyphs.ring(base, stroke), d, rc);
         scale_coverage(glyphs.glyph("bluetooth", base / 2), d / 2, gc);
         draw_centered(c, rc, cx, cy, kWhite, ring_a);
         draw_centered(c, gc, cx, cy, kWhite, 256);
-    }
-    if (sweep > 0) {
-        if (sweep != arc_sweep_) {
-            arc_have_ = false;
-            arc_sweep_ = sweep;
-        }
-        if (!arc_have_) {
-            arc_coverage(base, stroke, tok::ringArcStart >> kFxBits, sweep, arc_);
-            arc_have_ = true;
-        }
-        if (d == base) {
-            draw_centered(c, arc_, cx, cy, accent(ui_scheme()), 256);
-        } else {
+        if (sweep > 0) {
             Coverage a;
-            scale_coverage(arc_, d, a);
+            scale_coverage(arc_of(sweep), d, a);
             draw_centered(c, a, cx, cy, accent(ui_scheme()), 256);
         }
     }
@@ -318,7 +325,10 @@ int PairPage::sweep(int64_t now) const
 
 void PairPage::draw_content(Canvas& c, int64_t now)
 {
-    if (!pairing_.draw(c, fonts_, glyphs_, bt_own_name(m_), "", hint(), sweep(now), pulse_scale(ring_pulse_, now),
+    if (!pairing_.draw(c, fonts_, glyphs_, bt_own_name(m_), "", hint(), sweep(now),
+                       !rest_         ? ring_scale(now)
+                       : ring_hidden_ ? 0
+                                      : kOne,
                        rest_ ? 0 : press_.look(now)))
         retry_ = true;
 }
@@ -354,7 +364,7 @@ Rect PairPage::update(Canvas& c, int64_t now)
 {
     if (!dirty_ && !animating(now))
         return {};
-    if (dirty_ || retry_ || in_motion(now) || in_motion(now_) || word_of(count()) != word_of(shown_count_)) {
+    if (dirty_ || retry_ || chrome_.moving(now) || chrome_.moving(now_) || word_of(count()) != word_of(shown_count_)) {
         render(c, now, 0, false);
         return kScreen;
     }
@@ -368,7 +378,7 @@ Rect PairPage::update(Canvas& c, int64_t now)
 
 bool PairPage::animating(int64_t now) const
 {
-    if (dirty_ || retry_ || chrome_.moving(now) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) || press_.stale(now))
+    if (dirty_ || retry_ || ring_hidden_ || chrome_.moving(now) || ring_pulses(now) || press_.stale(now))
         return true;
     return m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_;
 }
@@ -378,11 +388,7 @@ bool PairPage::content_due(int64_t now) const
     return dirty_ || retry_ || (m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_);
 }
 
-bool PairPage::rest_busy(int64_t now) const
-{
-    int64_t pulse = ms_of(tok::motion_pulse_t4);
-    return now - ring_pulse_ < pulse || now_ - ring_pulse_ < pulse;
-}
+bool PairPage::ring_pulses(int64_t now) const { return now - ring_pulse_ < ms_of(tok::motion_pulse_t4); }
 
 int PairPage::press_ring(int64_t now, RingAt& at, fx& lit) const
 {

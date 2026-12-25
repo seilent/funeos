@@ -9971,7 +9971,7 @@ void App::page_model()
     bool rows = warm_page_ == id && s.lib == warm_key_.lib && s.warm.gen == warm_key_.warm.gen;
     Rect site = kScreen;
     if (rows && id == PageId::Settings && s.scroll == warm_key_.scroll) {
-        site = settings_.content_dirt();
+        site = settings_.under_dirt();
         warm_key_.rev = s.rev;
         if (site.empty())
             return;
@@ -12104,6 +12104,7 @@ void App::page_form(bool hide_focus, bool covered, bool chrome, bool count, Rect
         if (!count)
             page_keep_form(parts, n);
     }
+    settings_.under_done();
     page_hide_ = hide_focus;
     page_covered_ = covered;
     page_chrome_ = chrome;

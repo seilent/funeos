@@ -430,6 +430,8 @@ public:
         return dirty_ || retry_ || !rows_due_.empty();
     }
     Rect content_dirt() const;
+    Rect under_dirt() const;
+    void under_done();
     const HeldRows& rows_due() const { return rows_due_; }
     void rows_done() { rows_due_.clear(); }
     bool idle(int64_t now) const;
@@ -444,7 +446,7 @@ public:
     void key_down(int64_t now);
     void key_up();
     int64_t press_due(int64_t now) const { return glow_.due(now); }
-    void invalidate() { dirty_ = true; }
+    void invalidate() { whole_due(); }
     bool editing() const { return editing_; }
     int focus_row() const { return focus_; }
     bool focus_moving(int64_t now) const { return focus_fading(now); }
@@ -634,12 +636,15 @@ private:
     LitRow lit_;
     PressGlow glow_, back_glow_;
     bool key_glow_ = false;
-    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false, lift_ = false, press_dirty_ = false,
-         paint_ = false;
+    bool dirty_ = true, under_dirty_ = true, retry_ = false, twin_ = false, rest_ = false, lift_ = false,
+         press_dirty_ = false, paint_ = false;
     bool step_up_ = false, step_lit_ = false, scope_ = false;
     int rest_row_ = -1, step_row_ = -1;
     int64_t rest_fade_ = -1;
-    HeldRows rows_drawn_, rows_due_;
+    HeldRows rows_drawn_, rows_due_, under_due_;
+    void whole_due();
+    void row_due(Rect r);
+    Rect dirt_of(bool all, const HeldRows& due) const;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0, paint_lo_ = 0, paint_hi_ = 0;
     int paint_view_ = 0;

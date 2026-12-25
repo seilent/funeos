@@ -249,7 +249,7 @@ void SettingsPage::open(const Prefs& p, const SettingsInfo& info, int64_t now)
     alpha_in_.set(kOne);
     alpha_out_.set(0);
     cancel_touch();
-    dirty_ = true;
+    whole_due();
 }
 
 void SettingsPage::set_info(const SettingsInfo& info, int64_t now)
@@ -750,13 +750,13 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
                a.sub == b.sub && a.sub_lines == b.sub_lines && a.pad == b.pad && a.band == b.band &&
                a.sub_y == b.sub_y && a.height == b.height;
     };
-    if (!scope_ || dirty_ || rows_.size() != was_rows.size() || tops_ != was_tops) {
-        dirty_ = true;
+    if (!scope_ || rows_.size() != was_rows.size() || tops_ != was_tops) {
+        whole_due();
         return;
     }
     for (size_t i = 0; i < rows_.size(); i++)
         if (!same(rows_[i], was_rows[i]) || (focus_ != was_row && ((int)i == focus_ || (int)i == was_row)))
-            held_add(rows_due_, band_rect((int)i));
+            row_due(band_rect((int)i));
 }
 
 pos64 SettingsPage::overflow() const
@@ -865,14 +865,14 @@ void SettingsPage::show_pivot(int p, int64_t now)
     alpha_in_.set(kOne);
     alpha_out_.set(0);
     fade_.show(now);
-    dirty_ = true;
+    whole_due();
 }
 
 void SettingsPage::land()
 {
     motion_.end();
     chrome_.land();
-    dirty_ = true;
+    whole_due();
 }
 
 void SettingsPage::to_top(int64_t now)
@@ -883,7 +883,7 @@ void SettingsPage::to_top(int64_t now)
     if (scroll_.pos() > tok::motion_jumpScrollCut)
         scroll_.set(tok::motion_jumpScrollCut);
     scroll_.animate(now, 0, ms_of(tok::motion_scroll), Curve::EaseIn);
-    dirty_ = true;
+    whole_due();
 }
 
 void SettingsPage::switch_pivot(int p, int64_t now, int dir)
@@ -959,7 +959,7 @@ bool SettingsPage::focus_on(Key k, int64_t now, const std::string& svc)
         return false;
     set_focus(i, now, false);
     ensure_visible(now);
-    dirty_ = true;
+    whole_due();
     return true;
 }
 
@@ -1149,7 +1149,7 @@ void SettingsPage::fit_bottom()
     }
     pos64 top = tops_[(size_t)focus_];
     scroll_.fit(overflow(), top + heights_[(size_t)focus_] - view(), top);
-    dirty_ = true;
+    whole_due();
 }
 
 void SettingsPage::confirm(int64_t now)
@@ -2017,7 +2017,7 @@ bool SettingsPage::set_balance(int b, int64_t now)
     if (p == prefs_)
         return false;
     prefs_ = p;
-    scope_ = !dirty_;
+    scope_ = true;
     build(now);
     scope_ = false;
     return true;
@@ -2406,12 +2406,31 @@ Rect SettingsPage::band_rect(int i) const
     return Rect{0, top, kPortraitW, top + h};
 }
 
-Rect SettingsPage::content_dirt() const
+void SettingsPage::whole_due() { dirty_ = under_dirty_ = true; }
+
+void SettingsPage::row_due(Rect r)
 {
-    if (dirty_)
+    held_add(rows_due_, r);
+    if (!under_dirty_)
+        held_add(under_due_, r);
+}
+
+void SettingsPage::under_done()
+{
+    under_dirty_ = false;
+    under_due_.clear();
+}
+
+Rect SettingsPage::content_dirt() const { return dirt_of(dirty_, rows_due_); }
+
+Rect SettingsPage::under_dirt() const { return dirt_of(under_dirty_, under_due_); }
+
+Rect SettingsPage::dirt_of(bool all, const HeldRows& due) const
+{
+    if (all)
         return kScreen;
     Rect body = content_rect(), r = retry_ ? body : Rect{};
-    for (Rect q : rows_due_)
+    for (Rect q : due)
         if (!(q = q.intersect(body)).empty())
             r = r.empty() ? q : r.unite(q);
     return r;
@@ -2420,11 +2439,11 @@ Rect SettingsPage::content_dirt() const
 SettingsPage::Act SettingsPage::act_on(int row, int64_t now)
 {
     bool was = editing_;
-    scope_ = !dirty_;
+    scope_ = true;
     Act a = activate(now);
     scope_ = false;
     if (a != Act::None || editing_ != was)
-        held_add(rows_due_, band_rect(row));
+        row_due(band_rect(row));
     return a;
 }
 

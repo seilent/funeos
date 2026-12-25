@@ -140,35 +140,6 @@ bool build_name(const std::string& v)
            v.find_first_not_of('.') != std::string::npos;
 }
 
-uint32_t fwseq(const std::string& v)
-{
-    std::vector<std::string> p;
-    if (v.empty() || v[0] != 'v')
-        return 0;
-    for (size_t at = 1;;) {
-        size_t e = std::min(v.find('.', at), v.size());
-        p.push_back(v.substr(at, e - at));
-        if (e == v.size())
-            break;
-        at = e + 1;
-    }
-    if (p.size() < 3 || p.size() > 4)
-        return 0;
-    uint64_t n[4] = {};
-    for (size_t i = 0; i < p.size(); i++) {
-        const std::string& d = p[i];
-        if (d.empty() || d.size() > (i ? 3u : 4u) || d.find_first_not_of("0123456789") != std::string::npos ||
-            (d.size() > 1 && d[0] == '0') || (i == 3 && d == "0"))
-            return 0;
-        n[i] = std::stoull(d);
-    }
-    uint64_t b = n[0] * 1000000 + n[1] * 1000 + n[2];
-    uint64_t seq = p.size() == 3                                ? (b <= 4005 ? b : 1000 * b)
-                   : b >= 4006 || (b == 4005 && n[3] == 1) ? 1000 * b + n[3]
-                                                                : 0;
-    return seq <= 0xffffffffull ? (uint32_t)seq : 0;
-}
-
 int64_t stamp_s(const std::string& v)
 {
     static const char form[] = "dddd-dd-ddTdd:dd:ddZ";
@@ -270,7 +241,7 @@ std::string entry_rules(const Node& n, bool dev, Entry& e, std::vector<uint64_t>
     e.image = kind == "image";
     if (!seq && !(dev && e.image && build_name(e.version)))
         return "seq 0 for " + v;
-    if (seq && fwseq(e.version) != seq)
+    if (seq && sig::fwseq(e.version) != seq)
         return "seq " + std::to_string(seq) + " for " + v;
     text_of(n.at("published"), e.published);
     if (!notes_ok(n.at("notes")))
@@ -286,7 +257,7 @@ std::string entry_rules(const Node& n, bool dev, Entry& e, std::vector<uint64_t>
                   text_of(f.at("sha256"), sha) && hex_form(sha, 64) && whole(f.at("sigSize"), INT64_MAX, sig_size) &&
                   text_of(f.at("sigSha256"), sig_sha) && hex_form(sig_sha, 64);
         if (ok && !e.image) {
-            uint32_t is = text_of(f.at("image"), image) ? fwseq(image) : 0;
+            uint32_t is = text_of(f.at("image"), image) ? sig::fwseq(image) : 0;
             ok = text_of(f.at("pin"), pin) && hex_form(pin, 32) && is && is < seq && is / 1000000 == seq / 1000000;
         }
         if (!ok)
@@ -657,7 +628,7 @@ void pins_wanted(const Feed& f, const Entry* latest, bool dev, const std::vector
         for (const Entry& x : f.all)
             if (x.image && x.a105 && x.sha == p.sha)
                 e = &x;
-        bool form = dev && !p.seq ? build_name(p.version) : p.seq && fwseq(p.version) == p.seq;
+        bool form = dev && !p.seq ? build_name(p.version) : p.seq && sig::fwseq(p.version) == p.seq;
         if (!hex_form(p.sha, 64) || (!e && !form)) {
             out.refused.push_back({p.sha, "funeOS " + journal_shown(p.version) + " is not a release this installer "
                                           "downloads"});

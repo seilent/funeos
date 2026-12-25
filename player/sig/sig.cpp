@@ -472,6 +472,35 @@ bool version_ok(std::string_view v)
            v.find_first_not_of(ok) == v.npos;
 }
 
+uint32_t fwseq(const std::string& v)
+{
+    std::vector<std::string> p;
+    if (v.empty() || v[0] != 'v')
+        return 0;
+    for (size_t at = 1;;) {
+        size_t e = std::min(v.find('.', at), v.size());
+        p.push_back(v.substr(at, e - at));
+        if (e == v.size())
+            break;
+        at = e + 1;
+    }
+    if (p.size() < 3 || p.size() > 4)
+        return 0;
+    uint64_t n[4] = {};
+    for (size_t i = 0; i < p.size(); i++) {
+        const std::string& d = p[i];
+        if (d.empty() || d.size() > (i ? 3u : 4u) || d.find_first_not_of("0123456789") != std::string::npos ||
+            (d.size() > 1 && d[0] == '0') || (i == 3 && d == "0"))
+            return 0;
+        n[i] = std::stoull(d);
+    }
+    uint64_t b = n[0] * 1000000 + n[1] * 1000 + n[2];
+    uint64_t seq = p.size() == 3                                ? (b <= 4005 ? b : 1000 * b)
+                   : b >= 4006 || (b == 4005 && n[3] == 1) ? 1000 * b + n[3]
+                                                                : 0;
+    return seq <= 0xffffffffull ? (uint32_t)seq : 0;
+}
+
 std::string changes_problem(const char* p, size_t n, std::string_view own)
 {
     if (n > kPlNotesMax)

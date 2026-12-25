@@ -2545,6 +2545,9 @@ bool window_move(FrameScratch& sc, FrameScratch::Window& w, Rect s)
     return true;
 }
 
+Painted window_show(FrameScratch& sc, FrameScratch::Window& w, const FrameSources& src, uint32_t version,
+                    uint32_t epoch, Rect s);
+
 bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, Tgt& t, Rect oc, Rect s,
                  const FrameSources& src, FrameScratch& sc, Painted& out, const Op* next, Rect nc, const Plan* pl,
                  bool& fused)
@@ -2569,13 +2572,7 @@ bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, T
         return true;
     if ((s.y0 < w->y0 || s.y1 > w->y0 + w->n) && !window_move(sc, *w, s))
         return false;
-    owe_rows(*w, w->o0, w->o1);
-    w->o0 = w->o1 = 0;
-    out = window_paint(sc, *w, src, q.version, e.epoch, INT_MAX);
-    while (out != Painted::Gone && w->p0 < w->p1) {
-        Painted a = window_paint(sc, *w, src, q.version, e.epoch, INT_MAX);
-        out = a == Painted::Done ? out : a;
-    }
+    out = window_show(sc, *w, src, q.version, e.epoch, s);
     if (out == Painted::Gone) {
         sc.window_drop(q.layer);
         return true;
@@ -3569,28 +3566,31 @@ FrameScratch::Window* window_place(FrameScratch& sc, uint16_t layer, const Paint
     return &sc.windows.back();
 }
 
-Painted window_paint(FrameScratch& sc, FrameScratch::Window& w, const FrameSources& src, uint32_t version,
-                     uint32_t epoch, int rows)
+namespace {
+
+void window_sync(FrameScratch::Window& w, const FrameSources& src, uint32_t version, uint32_t epoch)
 {
-    if (version != w.version || epoch != w.epoch) {
-        Rect d, parts[DamageLog::kParts];
-        int end = w.y0 + w.n, k = -1;
-        if (w.bands && epoch == w.epoch)
-            k = src.damage_bands(w.layer, w.version, version, parts, DamageLog::kParts);
-        bool known = k < 0 && epoch == w.epoch && src.damage(w.layer, w.version, version, d);
-        if (k < 0)
-            owe_rows(w, known ? std::max(d.y0, w.y0) : w.y0, known ? std::min(d.y1, end) : end);
-        for (int i = 0; i < k; i++)
-            owe_rows(w, std::max(parts[i].y0, w.y0), std::min(parts[i].y1, end));
-        owe_rows(w, w.o0, w.o1);
-        w.o0 = w.o1 = w.tries = 0;
-        w.version = version;
-        w.epoch = epoch;
-    }
-    if (w.p0 >= w.p1)
-        return Painted::Done;
-    int y1 = rows >= w.p1 - w.p0 ? w.p1 : w.p0 + rows, width = w.r.x1 - w.r.x0, done = y1 - w.p0;
-    size_t off = (size_t)(w.p0 - w.y0) * (size_t)width, n = (size_t)done * (size_t)width;
+    if (version == w.version && epoch == w.epoch)
+        return;
+    Rect d, parts[DamageLog::kParts];
+    int end = w.y0 + w.n, k = -1;
+    if (w.bands && epoch == w.epoch)
+        k = src.damage_bands(w.layer, w.version, version, parts, DamageLog::kParts);
+    bool known = k < 0 && epoch == w.epoch && src.damage(w.layer, w.version, version, d);
+    if (k < 0)
+        owe_rows(w, known ? std::max(d.y0, w.y0) : w.y0, known ? std::min(d.y1, end) : end);
+    for (int i = 0; i < k; i++)
+        owe_rows(w, std::max(parts[i].y0, w.y0), std::min(parts[i].y1, end));
+    owe_rows(w, w.o0, w.o1);
+    w.o0 = w.o1 = w.tries = 0;
+    w.version = version;
+    w.epoch = epoch;
+}
+
+Painted window_rows(FrameScratch& sc, FrameScratch::Window& w, const FrameSources& src, int y0, int y1)
+{
+    int width = w.r.x1 - w.r.x0, done = y1 - y0;
+    size_t off = (size_t)(y0 - w.y0) * (size_t)width, n = (size_t)done * (size_t)width;
     Pix* px = window_px(sc, w) + off;
     uint8_t* m = window_mask(sc, w);
     if (!w.opaque)
@@ -3601,28 +3601,75 @@ Painted window_paint(FrameScratch& sc, FrameScratch::Window& w, const FrameSourc
     }
     Surface ws = surface_of(px, width, done);
     Canvas c(ws, m);
-    Painted r = src.content(w.layer, w.version, c, -w.r.x0, -w.p0, 256);
+    Painted r = src.content(w.layer, w.version, c, -w.r.x0, -y0, 256);
     int g = std::min(done, w.gain);
     w.gain -= g;
     sc.win_gained += (uint32_t)g;
     sc.win_repainted += (uint32_t)(done - g);
     if (r == Painted::Owed) {
         bool owed = w.o0 < w.o1;
-        w.o0 = owed ? std::min(w.o0, w.p0) : w.p0;
+        w.o0 = owed ? std::min(w.o0, y0) : y0;
         w.o1 = owed ? std::max(w.o1, y1) : y1;
     } else if (r == Painted::Done && w.o0 < w.o1) {
-        if (w.p0 <= w.o0 && y1 > w.o0)
+        if (y0 <= w.o0 && y1 > w.o0)
             w.o0 = std::min(y1, w.o1);
-        else if (w.p0 < w.o1 && y1 >= w.o1)
-            w.o1 = w.p0;
+        else if (y0 < w.o1 && y1 >= w.o1)
+            w.o1 = y0;
         if (w.o0 >= w.o1)
             w.o0 = w.o1 = 0;
     }
-    w.p0 = y1;
+    if (y0 == w.p0)
+        w.p0 = y1;
+    else
+        w.p1 = y0;
     if (w.p0 >= w.p1)
         band_next(w);
     window_wrote(sc, w);
     return r;
+}
+
+Painted window_show(FrameScratch& sc, FrameScratch::Window& w, const FrameSources& src, uint32_t version,
+                    uint32_t epoch, Rect s)
+{
+    bool lead = w.drawn != sc.win_frame;
+    window_sync(w, src, version, epoch);
+    if (lead && w.p0 >= w.p1) {
+        owe_rows(w, w.o0, w.o1);
+        w.o0 = w.o1 = 0;
+    }
+    Painted out = Painted::Done;
+    int more = lead ? kPortraitH / 8 : 0;
+    while (out != Painted::Gone && w.p0 < w.p1) {
+        int y0 = std::max(s.y0, w.p0), y1 = std::min(s.y1, w.p1);
+        bool shown = y0 < y1;
+        if (w.bn || (shown && y0 > w.p0 && y1 < w.p1)) {
+            y0 = w.p0;
+            y1 = w.p1;
+        } else if (shown ? y0 == w.p0 : w.p0 >= s.y1) {
+            y0 = w.p0;
+            y1 = std::min(w.p1, (shown ? y1 : y0) + more);
+        } else {
+            y1 = w.p1;
+            y0 = std::max(w.p0, (shown ? y0 : y1) - more);
+        }
+        if (y0 >= y1)
+            break;
+        Painted r = window_rows(sc, w, src, y0, y1);
+        out = r == Painted::Done ? out : r;
+        more = 0;
+    }
+    return out == Painted::Done && w.o0 < w.o1 ? Painted::Owed : out;
+}
+
+}
+
+Painted window_paint(FrameScratch& sc, FrameScratch::Window& w, const FrameSources& src, uint32_t version,
+                     uint32_t epoch, int rows)
+{
+    window_sync(w, src, version, epoch);
+    if (w.p0 >= w.p1)
+        return Painted::Done;
+    return window_rows(sc, w, src, w.p0, rows >= w.p1 - w.p0 ? w.p1 : w.p0 + rows);
 }
 
 bool window_retry(FrameScratch::Window& w)

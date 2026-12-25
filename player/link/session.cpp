@@ -308,6 +308,12 @@ bool LinkSession::busy(int64_t now) const { return busy_since_ >= 0 && now - bus
 
 uint32_t LinkSession::interval(int64_t now) const { return busy(now) ? hello_.busy_ms : hello_.idle_ms; }
 
+int64_t LinkSession::dead_at(int64_t now, int64_t iv) const
+{
+    int64_t ask = asked_ > last_rx_ ? asked_ : std::max(std::max(last_rx_, last_ping_) + iv, now);
+    return std::max(std::max(last_rx_, anchor_) + proto::deadIntervals * iv, ask + (proto::deadIntervals - 1) * iv);
+}
+
 int64_t LinkSession::hold_until(int64_t now) const
 {
     int64_t t = -1;
@@ -508,7 +514,7 @@ int LinkSession::tick(int64_t now)
     if (open())
         t = (held() ? std::max(last_ping_, start_) : std::max(last_rx_, last_ping_)) + iv;
     if (!closing_ && !(held() && staged_ >= kLinkReadBytes))
-        t = std::min(t, std::max(last_rx_, anchor_) + proto::deadIntervals * iv);
+        t = std::min(t, dead_at(now, iv));
     if (!open_ && !closing_)
         t = std::min(t, start_ + proto::helloTimeoutMs);
     if (web_pending() && open_ && !closing_ && opens_.empty())
@@ -536,7 +542,7 @@ int64_t LinkSession::quiet_until(int64_t now) const
         img_.active || ask_.type || !reads_.empty())
         return -1;
     int64_t iv = interval(now);
-    int64_t t = std::min(std::max(last_rx_, last_ping_) + iv, std::max(last_rx_, anchor_) + proto::deadIntervals * iv);
+    int64_t t = std::min(std::max(last_rx_, last_ping_) + iv, dead_at(now, iv));
     return web_pending() ? std::min(t, gate_at_ + std::max<int64_t>(0, gate_left_)) : t;
 }
 
@@ -665,8 +671,7 @@ void LinkSession::timers(int64_t now)
     gate_time(now);
     if (web_pending() && open_ && !closing_ && gate_left_ <= 0)
         return close("auth timeout");
-    if (!closing_ && !(held() && staged_ >= kLinkReadBytes) &&
-        now - std::max(last_rx_, anchor_) >= proto::deadIntervals * iv)
+    if (!closing_ && !(held() && staged_ >= kLinkReadBytes) && now >= dead_at(now, iv))
         return close("dead");
     if (!out_.empty() && now - std::max(last_tx_, anchor_) >= proto::deadIntervals * iv)
         return close("stalled");
@@ -701,6 +706,7 @@ void LinkSession::timers(int64_t now)
     }
     if (open() && now - (held() ? std::max(last_ping_, start_) : std::max(last_rx_, last_ping_)) >= iv) {
         last_ping_ = now;
+        asked_ = asked_ > last_rx_ ? asked_ : now;
         send(proto::msg::PING, proto::flagWant, next_seq(), {}, now);
         if (!tx_hold_)
             write(now);

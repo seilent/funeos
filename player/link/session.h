@@ -107,6 +107,7 @@ public:
 
     int tick(int64_t now);
     int64_t quiet_until(int64_t now) const;
+    int64_t dead_at(int64_t now, int64_t iv) const;
     void hold_tx(bool on) { tx_hold_ = on; }
     void flush(int64_t now)
     {
@@ -241,7 +242,7 @@ private:
     bool open_ = false, closing_ = false, busy_ = false, fast_ = false, read_held_ = false, reads_paused_ = false,
          tx_hold_ = false;
     int64_t frozen_at_ = -1, work_at_ = -1, wrote_at_ = -1;
-    int64_t start_, last_rx_, last_ping_ = -1, last_tx_, anchor_, closing_at_ = 0, busy_since_ = -1;
+    int64_t start_, last_rx_, last_ping_ = -1, asked_ = -1, last_tx_, anchor_, closing_at_ = 0, busy_since_ = -1;
     std::string why_;
     std::function<void(int)> closer_;
     std::function<void(const LinkFrame&)> framed_;

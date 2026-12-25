@@ -75,6 +75,7 @@ hook_kernel() {
                     die "$1: $n is not $s"
             done <<EOF
 init $repo/build/m500/init/rel.sh
+m500w/adbd ${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}/$arch/adbd
 usr/libexec/funeos-m500-flash $po/$arch/funeos-m500-flash
 usr/libexec/funeos-m500slot $po/$arch/funeos-m500slot
 usr/libexec/funeos-m500-rec $repo/build/m500/recovery/funeos-m500-rec
@@ -91,7 +92,7 @@ usr/libexec/funeos-logmask.sed $repo/build/rootfs/usr/libexec/funeos-logmask.sed
 etc/funeos/datatable $po/datatable
 EOF
             rm -rf "${t:?}"
-            echo "fw-m500: $1 holds this build's init, flasher, slot tool, recovery and its tools"
+            echo "fw-m500: $1 holds this build's init, adbd, flasher, slot tool, recovery and its tools"
             ;;
         name)
             echo "$(hook_kernel kv release), HiBy firmware $fw"

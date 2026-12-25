@@ -42274,6 +42274,13 @@ void App::twin_owe(Rect r)
     }
 }
 
+bool App::pane_alone()
+{
+    const PaneMark& mk = pane_mark_[1];
+    return mk.on && mk.page == top() && mk.gen == content_gen_ &&
+           (!twin_current(top(), true) || (twin_raw_bands_ & ~twin_press_bits_));
+}
+
 bool App::twin_current(PageId id, bool press)
 {
     uint32_t owed = twin_owed_bands_ & (press ? ~twin_press_bits_ : ~0u);
@@ -42767,7 +42774,8 @@ void App::gpu_prep_up(Presenter& p, int64_t budget, int64_t end)
     }
     uint64_t sent = backend_.stats().upload;
     GpuLayer* page = nullptr;
-    if (press_.on && press_.to == gprep_to_) {
+    if (press_.on && press_.to == gprep_to_ &&
+        (press_from_ != PressFrom::Page || press_.painted || press_.band > 0)) {
         page = &gpu_mv_[gl::MvB1 - gl::MvB0];
         gpu_bind_arrive(*page, !press_.bare);
     }
@@ -45039,9 +45047,10 @@ void App::prep_tick(int64_t budget, bool after, bool force)
         return;
     if (none)
         budget = 0;
-    bool clock = press_rows_ <= 0, forced = false;
+    bool clock = press_rows_ <= 0, forced = false, later = press_from_ == PressFrom::Page && prep_band_ >= 0;
     int64_t t0 = clock ? prof::mono_ns() : 0;
 #ifdef FD_GL
+    later = later || (press_from_ == PressFrom::Page && (twin_next_ < twin_bands_.size() || pane_alone()));
     struct PrepUp {
         App& a;
         int64_t at, ns;
@@ -45091,7 +45100,7 @@ void App::prep_tick(int64_t budget, bool after, bool force)
     if constexpr (!Backend::kWarm && board::kPressArriveHome)
         if (!none && press_from_ == PressFrom::Home && press_home_ > 0 && now_ > press_home_at_)
             press_home_tick(clock, t0, budget);
-    if (press_.on) {
+    if (press_.on && !later) {
         PrepStamp s = prep_stamp(press_.to);
         s.gen = 0;
         if (!(s == press_.stamp) && (press_.painted || press_.band > 0)) {
@@ -59434,6 +59443,7 @@ bool App::rows_frame(int64_t now, Presenter& p, Rect& d)
         toast_drawn_rect_ = toast_.rect();
     post_owe(l, nv, now);
     leave_.shown_at = now;
+    press_lat(now);
     page_mark(id, m, false);
     m.thumb = t;
     m.at = now;
@@ -60840,6 +60850,8 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         toast_drawn_rect_ = toast_.rect();
     post_owe(l, nv, now);
     leave_.shown_at = now;
+    if (!press_short_)
+        press_lat(now);
     page_mark(id, m, false);
     m.thumb = t;
     m.at = now;
@@ -63627,6 +63639,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         toast_drawn_rect_ = toast_.rect();
     post_owe(l, nv, now);
     leave_.shown_at = now;
+    press_lat(now);
     page_mark(id, m, false);
     m.thumb = t;
     m.at = now;

@@ -4781,6 +4781,7 @@ private:
     void twin_after(Rect band);
     void twin_owe(Rect r);
     bool twin_current(PageId id, bool press);
+    bool pane_alone();
     uint32_t twin_why() const;
     bool twin_ready() const;
     bool twin_lag() const;

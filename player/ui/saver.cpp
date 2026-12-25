@@ -261,14 +261,19 @@ bool lead_head(std::string_view t, bool word, std::string_view& h, std::string_v
 {
     h = {};
     r = t;
+    uint32_t from = UINT32_MAX;
     for (const char *p = t.data(), *e = p + t.size(), *c = p; c < e;) {
         uint32_t b = (uint32_t)(c - p), cp = utf8_next(c, e);
-        if (!letter_cp(cp) || (!word && ((cp >= 0x2190 && cp <= 0x2BFF) || (cp >= 0x1F000 && cp <= 0x1FAFF))))
+        if (!letter_cp(cp) || (!word && ((cp >= 0x2190 && cp <= 0x2BFF) || (cp >= 0x1F000 && cp <= 0x1FAFF)))) {
+            bool mark = word && (opens(cp) || cp == '"' || cp == '\'' || cp == 0xAB || cp == 0xA1 || cp == 0xBF);
+            from = mark ? std::min(from, b) : UINT32_MAX;
             continue;
+        }
+        uint32_t head = std::min(from, b);
         bool wide = cjk_cp(cp) && (word || !(cp >= 0xFF10 && cp <= 0xFF5A));
         size_t end = wide ? cluster_end(t, b) : word ? t.find(' ', b) : std::string_view::npos;
         if (end != std::string_view::npos) {
-            h = t.substr(b, end - b);
+            h = t.substr(head, end - head);
             r = stripped(t.substr(end));
         }
         break;
@@ -16162,13 +16167,21 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     size_t head_at = 0, lead_len = 0;
     std::string_view lh;
     if (look.engine && lay->lead && kind == MvKind::Small && lead_head(main, true, lh, body)) {
-        const char* c = lh.data();
+        const char *c = lh.data(), *le = c + lh.size();
+        uint32_t mark = utf8_next(c, le), first = mark;
+        while (c < le && !letter_cp(first))
+            first = utf8_next(c, le);
         hs.px = mv_px(lay->lead, zf);
         head_at = (size_t)(lh.data() - main.data());
         lead_len = lh.size();
         hrun = fonts_.run(hs, lh, body_dir);
+        if (cjk_cp(mark) && opens(mark) && mark != 0xFF62) {
+            for (GlyphRun::G& q : hrun.g)
+                q.x64 -= hs.px * 32;
+            hrun.width64 -= hs.px * 32;
+        }
         hw = ((hrun.width64 + 63) >> 6) + fx_round(fx_mul(lay->lead_gap, fx_int(hs.px)));
-        if (!cjk_cp(utf8_next(c, c + lh.size())) && 2 * hw > width) {
+        if (!cjk_cp(first) && 2 * hw > width) {
             hrun = {};
             hw = 0;
             body = main;

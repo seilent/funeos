@@ -1,0 +1,13 @@
+--- a/translate.c
++++ b/translate.c
+@@ -29,8 +29,8 @@
+ #define READONLY_VENDOR_MNT_PATH	"/readonly/vendor/firmware_mnt/image/"
+ 
+ #ifndef ANDROID
+-#define FIRMWARE_BASE	"/lib/firmware/"
+-#define TQFTPSERV_RW_DIR	"/var/lib/tqftpserv"
++#define FIRMWARE_BASE	"/vendor/firmware_mnt/image/"
++#define TQFTPSERV_RW_DIR	"/tmp/funeos/tqftp"
+ #else
+ #define FIRMWARE_BASE	"/vendor/firmware/"
+ #define TQFTPSERV_RW_DIR	"/data/vendor/tmp/tqftpserv"

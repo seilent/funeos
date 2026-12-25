@@ -143,6 +143,8 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `pd-mapper` (HiBy M500) | pd-mapper | git 34ae9570a7ab | BSD-3-Clause | https://github.com/linux-msm/pd-mapper | `pd-mapper-34ae9570a7ab70850c84ba65bcc6994a73eabc79.tar.gz` (built by `build/m500/audioreach.sh`) |
 | `pd-mapper` (HiBy M500) | libqrtr (qrtr) | git 29e36ae16438 | BSD-3-Clause | https://github.com/linux-msm/qrtr | `qrtr-29e36ae164389580a0f8ea7a7fdb728140ae978d.tar.gz` |
 | `pd-mapper` (HiBy M500) | liblzma (XZ Utils) | 5.8, git 59fe283691c0 | 0BSD | https://github.com/tukaani-project/xz | `xz-59fe283691c0d18793e3aad43cdf45ea700a3972.tar.gz` |
+| `rmtfs` (HiBy M500) | rmtfs, changed by `build/m500/rmtfs.patch`; libqrtr as in `pd-mapper` | git b30a3eb38f9a | BSD-3-Clause | https://github.com/linux-msm/rmtfs | `rmtfs-b30a3eb38f9af283f18dbd3c7755653efc52c094.tar.gz` (built by `build/m500/audioreach.sh`) |
+| `tqftpserv` (HiBy M500) | tqftpserv, changed by `build/m500/tqftpserv.patch`; libqrtr as in `pd-mapper` | git eb4b9a04ff92 | BSD-3-Clause | https://github.com/linux-msm/tqftpserv | `tqftpserv-eb4b9a04ff92d2753ededf32cc3b6ed287f6e29b.tar.gz` (built by `build/m500/audioreach.sh`) |
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
@@ -370,6 +372,10 @@ These parts of the images are not built here.
 - HiBy M500: the WCN3950 Bluetooth firmware (`cmbtfw13.tlv`, `cmnv13s.bin`) is not in the image. The firmware stays on
   the unit's own `bluetooth` partition, and funeos-bt copies it to RAM at each start, with the unit's Bluetooth
   address written into the RAM copy of `cmnv13s.bin`
+- HiBy M500: the WCN3950 Wi-Fi firmware (`modem.*`, `wlanmdsp.mbn`, `bdwlan.*`), its settings (`WCNSS_qcom_cfg.ini`) and
+  HiBy's Wi-Fi modules (`qca_cld3_wlan.ko`, `icnss2.ko`, `cfg80211.ko`, `cnss_nl.ko`, `cnss_prealloc.ko` and
+  `wlan_firmware_service.ko`) are not in the image. They stay on the unit's own `modem`, `vendor` and `vendor_dlkm`
+  partitions, and funeos-wifi copies the modules to RAM when Wi-Fi is first turned on
 - NW-A105: the Wi-Fi and QCA Bluetooth firmware stay on the unit's own vendor partition and load from
   `/vendor/firmware`; the image holds only two links to the Bluetooth files (`rampatch_tlv_3.2.tlv`,
   `nvm_tlv_3.2.bin`) in `/lib/firmware/qca/`

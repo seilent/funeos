@@ -1,0 +1,408 @@
+--- a/rmtfs.c
++++ b/rmtfs.c
+@@ -316,7 +316,7 @@
+ 	}
+ 
+ 	rmtfd = storage_get(pkt->node, req.caller_id);
+-	if (rmtfd) {
++	if (!rmtfd) {
+ 		qmi_result_error(&resp.result, QMI_RMTFS_ERR_INTERNAL);
+ 		goto respond;
+ 	}
+--- a/sharedmem.c
++++ b/sharedmem.c
+@@ -6,7 +6,6 @@
+ #include <fcntl.h>
+ #include <inttypes.h>
+ #ifndef ANDROID
+-#include <libudev.h>
+ #else
+ #include <sys/endian.h>
+ #endif
+@@ -29,173 +28,89 @@
+ 
+ #ifndef ANDROID
+ 
+-static int parse_hex_sysattr(struct udev_device *dev, const char *name,
+-			     uint64_t *value)
++#define UIO_CLASS "/sys/class/uio"
++
++static int read_uio_attr(const char *dev, const char *name, char *buf, size_t len)
+ {
+-	unsigned long long val;
+-	const char *buf;
+-	char *endptr;
+-
+-	buf = udev_device_get_sysattr_value(dev, name);
+-	if (!buf)
+-		return -ENOENT;
++	char path[PATH_MAX];
++	ssize_t n;
++	int fd;
+ 
+-	errno = 0;
+-	val = strtoull(buf, &endptr, 16);
+-	if ((val == ULLONG_MAX && errno == ERANGE) || endptr == buf) {
++	snprintf(path, sizeof(path), UIO_CLASS "/%s/%s", dev, name);
++	fd = open(path, O_RDONLY | O_CLOEXEC);
++	if (fd < 0)
+ 		return -errno;
+-	}
+-
+-	*value = val;
+-
++	n = read(fd, buf, len - 1);
++	close(fd);
++	if (n <= 0)
++		return -EIO;
++	buf[n] = '\0';
++	buf[strcspn(buf, "\n")] = '\0';
+ 	return 0;
+ }
+ 
+-static int rmtfs_mem_open_rfsa(struct rmtfs_mem *rmem, int client_id)
++static int read_uio_hex(const char *dev, const char *name, uint64_t *value)
+ {
+-	struct udev_device *dev;
+-	struct udev *udev;
+-	int saved_errno;
+-	struct stat sb;
+-	char path[32];
+-	int ret;
+-	int fd;
+-
+-	sprintf(path, "/dev/qcom_rmtfs_mem%d", client_id);
+-
+-	fd = open(path, O_RDWR);
+-	if (fd < 0) {
+-		saved_errno = errno;
+-		fprintf(stderr, "failed to open %s: %s\n", path, strerror(errno));
+-		return -saved_errno;
+-	}
+-	rmem->fd = fd;
+-
+-	ret = fstat(fd, &sb);
+-	if (ret < 0) {
+-		saved_errno = errno;
+-		fprintf(stderr, "failed to stat %s: %s\n", path, strerror(errno));
+-		close(fd);
+-		goto err_close_fd;
+-	}
+-
+-	udev = udev_new();
+-	if (!udev) {
+-		saved_errno = errno;
+-		fprintf(stderr, "failed to create udev context\n");
+-		goto err_close_fd;
+-	}
+-
+-	dev = udev_device_new_from_devnum(udev, 'c', sb.st_rdev);
+-	if (!dev) {
+-		saved_errno = errno;
+-		fprintf(stderr, "unable to find udev device\n");
+-		goto err_unref_udev;
+-	}
+-
+-	ret = parse_hex_sysattr(dev, "phys_addr", &rmem->address);
+-	if (ret < 0) {
+-		fprintf(stderr, "failed to parse phys_addr of %s\n", path);
+-		saved_errno = -ret;
+-		goto err_unref_dev;
+-	}
+-
+-	ret = parse_hex_sysattr(dev, "size", &rmem->size);
+-	if (ret < 0) {
+-		fprintf(stderr, "failed to parse size of %s\n", path);
+-		saved_errno = -ret;
+-		goto err_unref_dev;
+-	}
+-
+-	udev_device_unref(dev);
+-	udev_unref(udev);
++	char buf[64];
++	char *end;
++	int ret = read_uio_attr(dev, name, buf, sizeof(buf));
+ 
+-	return 0;
++	if (ret < 0)
++		return ret;
++	errno = 0;
++	*value = strtoull(buf, &end, 16);
++	return errno || end == buf || *end ? -EINVAL : 0;
++}
+ 
+-err_unref_dev:
+-	udev_device_unref(dev);
+-err_unref_udev:
+-	udev_unref(udev);
+-err_close_fd:
+-	close(fd);
+-	return -saved_errno;
++static int rmtfs_mem_open_rfsa(struct rmtfs_mem *rmem, int client_id)
++{
++	return -ENOENT;
+ }
+ 
+ static int rmtfs_mem_open_uio(struct rmtfs_mem *rmem, int client_id)
+ {
+-	struct udev_device *dev;
+-	struct udev *udev;
+-	int saved_errno;
+-	struct stat sb;
+-	char path[32];
++	char name[64], path[PATH_MAX];
++	struct dirent *de;
++	DIR *dir;
+ 	int ret;
+-	int fd;
+-
+-	snprintf(path, sizeof(path), "/dev/qcom_rmtfs_uio%d", client_id);
+-
+-	fd = open(path, O_RDWR);
+-	if (fd < 0) {
+-		saved_errno = errno;
+-		fprintf(stderr, "failed to open %s: %s\n", path, strerror(errno));
+-		return -saved_errno;
+-	}
+-	rmem->fd = fd;
+-
+-	ret = fstat(fd, &sb);
+-	if (ret < 0) {
+-		saved_errno = errno;
+-		fprintf(stderr, "failed to stat %s: %s\n", path, strerror(errno));
+-		close(fd);
+-		goto err_close_fd;
+-	}
+-
+-	udev = udev_new();
+-	if (!udev) {
+-		saved_errno = errno;
+-		fprintf(stderr, "failed to create udev context\n");
+-		goto err_close_fd;
+-	}
+ 
+-	dev = udev_device_new_from_devnum(udev, 'c', sb.st_rdev);
+-	if (!dev) {
+-		saved_errno = errno;
+-		fprintf(stderr, "unable to find udev device\n");
+-		goto err_unref_udev;
++	dir = opendir(UIO_CLASS);
++	if (!dir)
++		return -EIO;
++	path[0] = '\0';
++	while ((de = readdir(dir)) != NULL) {
++		if (strncmp(de->d_name, "uio", 3) ||
++		    read_uio_attr(de->d_name, "name", name, sizeof(name)) < 0 || strcmp(name, "rmtfs"))
++			continue;
++		ret = read_uio_hex(de->d_name, "maps/map0/addr", &rmem->address);
++		if (!ret)
++			ret = read_uio_hex(de->d_name, "maps/map0/size", &rmem->size);
++		if (ret < 0 || !rmem->size) {
++			closedir(dir);
++			fprintf(stderr, "no address or size of the rmtfs memory in %s\n", de->d_name);
++			return -EIO;
++		}
++		snprintf(path, sizeof(path), "/dev/%s", de->d_name);
++		break;
++	}
++	closedir(dir);
++	if (!path[0]) {
++		fprintf(stderr, "no uio device named rmtfs\n");
++		return -EIO;
+ 	}
+-
+-	ret = parse_hex_sysattr(dev, "maps/map0/addr", &rmem->address);
+-	if (ret < 0) {
+-		fprintf(stderr, "failed to parse phys_addr of %s\n", path);
+-		saved_errno = -ret;
+-		goto err_unref_dev;
+-	}
+-
+-	ret = parse_hex_sysattr(dev, "maps/map0/size", &rmem->size);
+-	if (ret < 0) {
+-		fprintf(stderr, "failed to parse size of %s\n", path);
+-		saved_errno = -ret;
+-		goto err_unref_dev;
++	rmem->fd = open(path, O_RDWR | O_CLOEXEC);
++	if (rmem->fd < 0) {
++		fprintf(stderr, "failed to open %s: %s\n", path, strerror(errno));
++		return -EIO;
+ 	}
+-
+-	rmem->base = mmap(0, rmem->size, PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0);
++	rmem->base = mmap(0, rmem->size, PROT_READ | PROT_WRITE, MAP_SHARED, rmem->fd, 0);
+ 	if (rmem->base == MAP_FAILED) {
+-		saved_errno = errno;
+-		fprintf(stderr, "failed to mmap: %s\n", strerror(errno));
+-		goto err_unref_dev;
++		ret = -errno;
++		fprintf(stderr, "failed to mmap %s: %s\n", path, strerror(-ret));
++		close(rmem->fd);
++		return ret;
+ 	}
+-
+-	udev_device_unref(dev);
+-	udev_unref(udev);
+-
+ 	return 0;
+-
+-err_unref_dev:
+-	udev_device_unref(dev);
+-err_unref_udev:
+-	udev_unref(udev);
+-err_close_fd:
+-	close(fd);
+-	return -saved_errno;
+ }
+ 
+ #else
+--- a/storage.c
++++ b/storage.c
+@@ -1,3 +1,5 @@
++#include <sys/ioctl.h>
++#include <sys/mount.h>
+ #include <sys/stat.h>
+ #include <sys/types.h>
+ #include <errno.h>
+@@ -33,7 +35,6 @@
+ };
+ 
+ static const char *storage_dir = "/boot";
+-static int storage_read_only;
+ static int storage_use_partitions;
+ 
+ static const struct partition partition_table[] = {
+@@ -56,6 +57,23 @@
+ 
+ static int storage_populate_shadow_buf(struct rmtfd *rmtfd, const char *file);
+ 
++static int storage_lock(const char *label)
++{
++	char path[256];
++	int on = 1, ro = 0, fd;
++
++	snprintf(path, sizeof(path), "%s/%s", storage_dir, label);
++	fd = open(path, O_RDONLY | O_CLOEXEC);
++	if (fd < 0 || ioctl(fd, BLKROSET, &on) < 0 || ioctl(fd, BLKROGET, &ro) < 0 || !ro) {
++		fprintf(stderr, "[storage] %s not set read only: %s\n", path, strerror(errno));
++		if (fd >= 0)
++			close(fd);
++		return -1;
++	}
++	close(fd);
++	return 0;
++}
++
+ int storage_init(const char *storage_root, bool read_only, bool use_partitions)
+ {
+ 	int i;
+@@ -69,7 +87,18 @@
+ 		storage_use_partitions = true;
+ 	}
+ 
+-	storage_read_only = read_only;
++	if (!read_only) {
++		fprintf(stderr, "[storage] built read only, run with -r\n");
++		return -1;
++	}
++
++	if (!use_partitions) {
++		fprintf(stderr, "[storage] run with -P\n");
++		return -1;
++	}
++	if (storage_lock("modemst1") || storage_lock("modemst2") || storage_lock("fsc") || storage_lock("fsg") ||
++	    storage_lock("persist"))
++		return -1;
+ 
+ 	for (i = 0; i < MAX_CALLERS; i++) {
+ 		rmtfds[i].id = i;
+@@ -84,26 +113,13 @@
+ {
+ 	int saved_errno;
+ 	int ret;
+-	int fd;
+ 
+-	if (!storage_read_only) {
+-		fd = open(fspath, O_RDWR);
+-		if (fd < 0) {
+-			saved_errno = errno;
+-			fprintf(stderr, "[storage] failed to open '%s' (requested '%s'): %s\n",
+-					fspath, part->path, strerror(saved_errno));
+-			return saved_errno;
+-		}
+-		rmtfd->fd = fd;
+-		rmtfd->shadow_len = 0;
+-	} else {
+-		ret = storage_populate_shadow_buf(rmtfd, fspath);
+-		if (ret < 0) {
+-			saved_errno = errno;
+-			fprintf(stderr, "[storage] failed to open '%s' (requested '%s'): %s\n",
+-					fspath, part->path, strerror(saved_errno));
+-			return saved_errno;
+-		}
++	ret = storage_populate_shadow_buf(rmtfd, fspath);
++	if (ret < 0) {
++		saved_errno = errno;
++		fprintf(stderr, "[storage] failed to open '%s' (requested '%s'): %s\n",
++				fspath, part->path, strerror(saved_errno));
++		return saved_errno;
+ 	}
+ 
+ 	return 0;
+@@ -191,11 +207,11 @@
+ {
+ 	struct rmtfd *rmtfd;
+ 
+-	if (caller_id >= MAX_CALLERS)
++	if (caller_id < 0 || caller_id >= MAX_CALLERS)
+ 		return NULL;
+ 
+ 	rmtfd = &rmtfds[caller_id];
+-	if (rmtfd->node != node)
++	if (rmtfd->node != node || !rmtfd->partition)
+ 		return NULL;
+ 
+ 	return rmtfd;
+@@ -223,15 +239,11 @@
+ {
+ 	ssize_t n;
+ 
+-	if (!storage_read_only) {
+-		n = pread(rmtfd->fd, buf, nbyte, offset);
+-	} else {
+-		n = MIN((ssize_t)nbyte, (ssize_t)rmtfd->shadow_len - offset);
+-		if (n > 0)
+-			memcpy(buf, (char*)rmtfd->shadow_buf + offset, n);
+-		else
+-			n = 0;
+-	}
++	n = MIN((ssize_t)nbyte, (ssize_t)rmtfd->shadow_len - offset);
++	if (n > 0)
++		memcpy(buf, (char*)rmtfd->shadow_buf + offset, n);
++	else
++		n = 0;
+ 
+ 	if (n < nbyte)
+ 		memset((char*)buf + n, 0, nbyte - n);
+@@ -244,9 +256,6 @@
+ 	size_t new_len = offset + nbyte;
+ 	void *new_buf;
+ 
+-	if (!storage_read_only)
+-		return pwrite(rmtfd->fd, buf, nbyte, offset);
+-
+ 	if (new_len >= STORAGE_MAX_SIZE) {
+ 		fprintf(stderr, "write to %zd bytes exceededs max size\n", new_len);
+ 		errno = -EINVAL;
+@@ -271,10 +280,7 @@
+ 
+ int storage_sync(struct rmtfd *rmtfd)
+ {
+-	if (storage_read_only)
+-		return 0;
+-	
+-	return fdatasync(rmtfd->fd);
++	return 0;
+ }
+ 
+ static int storage_populate_shadow_buf(struct rmtfd *rmtfd, const char *file)

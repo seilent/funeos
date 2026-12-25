@@ -411,6 +411,7 @@ private:
     void repair_end();
     int fold(const std::string& res, const FatVolume& v, bool* ro_only, bool* need, bool* card = nullptr);
     void stop_fix(bool ask = false);
+    void kill_fatck(pid_t pid);
     void fold_launcher();
     void fold_cut();
     void lend();

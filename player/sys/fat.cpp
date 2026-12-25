@@ -1624,10 +1624,10 @@ void Checker::run()
 
 namespace {
 
-constexpr uint64_t kWin = 32;
+constexpr uint64_t kWin = kFatWindow;
 constexpr size_t kSpan = 3 * kPage;
-constexpr int kWinSides = 4;
-constexpr size_t kDirWins = 8;
+constexpr int kWinSides = kFatWindows;
+constexpr size_t kDirWins = kFatDirWindows, kRunPlan = 1024, kLogBlock = 64 << 10;
 
 int64_t uptime_ms()
 {
@@ -1932,6 +1932,7 @@ int load_run(std::string_view text, uint64_t id, uint64_t off, Run* run)
     if (at == std::string_view::npos)
         return ENOENT;
     bool bad = false;
+    size_t held = 0;
     std::string ids = num(id);
     for (size_t e; (e = text.find('\n', at)) != std::string_view::npos; at = e + 1) {
         std::string l(text.substr(at, e - at)), t;
@@ -1942,7 +1943,8 @@ int load_run(std::string_view text, uint64_t id, uint64_t off, Run* run)
         auto w = words(t);
         if (w.size() < 2 || w[1] != ids)
             continue;
-        if (bad)
+        held += l.size() + 1;
+        if (bad || held > kFatRunMost)
             return EBADMSG;
         if (w[0] == "run") {
             if (run->id)
@@ -1958,7 +1960,8 @@ int load_run(std::string_view text, uint64_t id, uint64_t off, Run* run)
             for (size_t i = 2; i < w.size(); i++) {
                 size_t a = w[i].find(':'), b = w[i].rfind(':');
                 Pl p;
-                if (a == std::string::npos || a == b || !parse64(w[i].substr(0, a), &p.sector) ||
+                if (run->p.size() >= kRunPlan || a == std::string::npos || a == b ||
+                    !parse64(w[i].substr(0, a), &p.sector) ||
                     !parse32(w[i].substr(a + 1, b - a - 1), &p.before) || !parse32(w[i].substr(b + 1), &p.after))
                     return EBADMSG;
                 run->p.push_back(p);
@@ -1976,7 +1979,7 @@ int load_run(std::string_view text, uint64_t id, uint64_t off, Run* run)
                 if (e == std::string::npos)
                     e = w[9].size();
                 uint32_t c;
-                if (!parse32(w[9].substr(a, e - a), &c))
+                if (x.wcrc.size() >= kWin || !parse32(w[9].substr(a, e - a), &c))
                     return EBADMSG;
                 x.wcrc.push_back(c);
                 a = e + 1;
@@ -2848,13 +2851,13 @@ void Repair::end_stop(uint64_t id, bool fresh)
 
 void Repair::rotate(bool torn)
 {
-    if (!torn && s_.size(o_.log) < (long long)kFatLogRotate)
+    if (pend_err_ || (!torn && s_.size(o_.log) < (long long)kFatLogRotate))
         return;
     Buf<char> b;
     size_t n = 0;
     if (text(o_.log, b, &n)) {
         b.drop(a_);
-        if (pend_.empty())
+        if (std::none_of(pend_.begin(), pend_.end(), [](const Pend& p) { return p.run != 0; }))
             s_.rename(o_.log, o_.log + ".1");
         return;
     }
@@ -2862,32 +2865,46 @@ void Repair::rotate(bool torn)
         b.drop(a_);
         return;
     }
-    std::string_view t(b.p, n);
-    std::string fresh = o_.log + ".new";
-    bool ok = s_.put(fresh, "");
+    std::string fresh = o_.log + ".new", block;
+    bool ok = s_.put(fresh, ""), old = false;
     uint64_t size = 0;
-    std::vector<uint64_t> offs;
-    for (auto& p : pend_) {
-        Run run;
-        size_t at = run_at(t, p.run, p.off);
-        ok = ok && load_run(t, p.run, p.off, &run) == 0;
-        offs.push_back(size);
-        std::string ids = num(p.run);
-        bool first = true;
-        for (size_t e; ok && (e = t.find('\n', at)) != std::string_view::npos; at = e + 1) {
-            std::string l(t.substr(at, e - at)), x;
-            if (!unseal(l, &x))
+    std::vector<uint64_t> offs(pend_.size());
+    std::vector<bool> due;
+    for (auto& p : pend_)
+        due.push_back(p.run != 0);
+    auto flush = [&] {
+        bool put = block.empty() || s_.append(fresh, block, false);
+        block.clear();
+        return put;
+    };
+    auto take = [&](std::string_view t, bool from_old) {
+        for (size_t i = 0; ok && i < pend_.size(); i++) {
+            if (!due[i])
                 continue;
-            auto w = words(x);
-            if (w.size() < 2 || w[1] != ids || (w[0] == "run" && !first))
+            uint64_t at = size;
+            int e = fat_log_part(t, pend_[i].run, pend_[i].off, [&](const std::string& l) {
+                block += l;
+                size += l.size();
+                ok = ok && (block.size() < kLogBlock || flush());
+            });
+            if (e == ENOENT)
                 continue;
-            first = false;
-            ok = s_.append(fresh, l + "\n", false);
-            size += l.size() + 1;
+            offs[i] = at;
+            due[i] = false;
+            old = old || from_old;
         }
-    }
+    };
+    take(std::string_view(b.p, n), false);
     b.drop(a_);
-    if (!ok || !s_.append(fresh, "", true) || !s_.rename(o_.log, o_.log + ".1") || !s_.rename(fresh, o_.log)) {
+    if (ok && std::find(due.begin(), due.end(), true) != due.end()) {
+        int e = text(o_.log + ".1", b, &n);
+        if (!e)
+            take(std::string_view(b.p, n), true);
+        ok = ok && (!e || e == ENOENT);
+        b.drop(a_);
+    }
+    if (!ok || !flush() || !s_.append(fresh, "", true) || (!old && !s_.rename(o_.log, o_.log + ".1")) ||
+        !s_.rename(fresh, o_.log)) {
         s_.remove(fresh);
         return;
     }
@@ -4418,6 +4435,88 @@ bool fat_pend_has(const std::string& pend, const FatVolume& v)
         if (p.vol == fat_vol(v.serial, v.total))
             return true;
     return !bad.empty();
+}
+
+std::vector<std::pair<uint64_t, uint64_t>> fat_pend_runs(const std::string& pend, const std::string& vol, bool own)
+{
+    std::vector<std::string> bad;
+    std::vector<std::pair<uint64_t, uint64_t>> runs;
+    for (auto& p : pend_parse(pend, &bad))
+        if ((p.vol == vol) == own)
+            runs.push_back({p.run, p.off});
+    return runs;
+}
+
+bool fat_pend_keeps(const std::string& was, const std::string& now, const std::string& vol)
+{
+    std::vector<std::string> bad[2];
+    std::vector<std::pair<std::string, uint64_t>> others[2];
+    const std::string* text[2] = {&was, &now};
+    for (int i = 0; i < 2; i++)
+        for (auto& p : pend_parse(*text[i], &bad[i]))
+            if (p.vol != vol)
+                others[i].push_back({p.vol, p.run});
+    return bad[0] == bad[1] && others[0] == others[1];
+}
+
+bool fat_log_whole(const std::string& text, const std::function<bool(uint64_t)>& run)
+{
+    bool torn = false;
+    size_t at = 0;
+    for (auto& l : lines_of(text, &torn)) {
+        std::string t;
+        uint64_t id = 0;
+        if (l.empty() && at++ == 0)
+            continue;
+        if (l.size() >= kFatLogLine || !unseal(l, &t))
+            return false;
+        auto w = words(t);
+        if (w.size() < 2 || !parse64(w[1], &id) || w[1] != num(id) || !run(id))
+            return false;
+    }
+    return !torn;
+}
+
+int fat_log_part(std::string_view text, uint64_t run, uint64_t off, const std::function<void(const std::string&)>& line)
+{
+    std::string ids = num(run);
+    int e = 0;
+    {
+        Run r;
+        e = load_run(text, run, off, &r);
+    }
+    if (e == EBADMSG)
+        line(seal("run " + ids + " bad"));
+    if (e)
+        return e;
+    bool first = true;
+    for (size_t at = run_at(text, run, off), z; (z = text.find('\n', at)) != std::string_view::npos; at = z + 1) {
+        std::string l(text.substr(at, z - at)), t;
+        if (!unseal(l, &t))
+            continue;
+        auto w = words(t);
+        if (w.size() < 2 || w[1] != ids || (w[0] == "run" && !first))
+            continue;
+        first = false;
+        line(l + "\n");
+    }
+    return 0;
+}
+
+std::string fat_log_run(const std::string& text, uint64_t run)
+{
+    std::string out, ids = num(run);
+    for (size_t at = 0, e; (e = text.find('\n', at)) != std::string::npos; at = e + 1) {
+        std::string l = text.substr(at, e - at), t;
+        if (!unseal(l, &t)) {
+            out = "?";
+            break;
+        }
+        auto w = words(t);
+        if (w.size() > 1 && w[1] == ids)
+            out += l + "\n";
+    }
+    return out;
 }
 
 std::string fat_fmt_hash(const uint8_t* sector0)

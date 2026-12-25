@@ -29,6 +29,7 @@
 #include "../lib/cards.h"
 #include "../lib/crc.h"
 #include "../lib/util.h"
+#include "../svc/sweep.h"
 #include "fatdir.h"
 
 namespace fd {
@@ -1014,16 +1015,8 @@ void RealOps::kill_group(pid_t pid)
 
 void RealOps::kill_uid(int uid)
 {
-    if (uid <= 0 || geteuid() != 0)
-        return;
-    pid_t p = fork();
-    if (p == 0) {
-        if (setgid((gid_t)uid) == 0 && setuid((uid_t)uid) == 0 && getuid() == (uid_t)uid)
-            ::kill(-1, SIGKILL);
-        _exit(0);
-    }
-    while (p > 0 && waitpid(p, nullptr, 0) < 0 && errno == EINTR) {
-    }
+    if (uid > 0)
+        uid_kill("/proc", (uid_t)uid);
 }
 
 int RealOps::open_ro(const std::string& path, int* fd)
@@ -2065,7 +2058,7 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
             fprintf(stderr, "funeos: sd %s is not the card volume %s, umount\n", part_.c_str(),
                     j.lay.node.empty() ? "none" : j.lay.node.c_str());
         if (boot_run_ > 0) {
-            ops_.stop(boot_run_);
+            kill_fatck(boot_run_);
             ::unlink(p_.check_marker.c_str());
         }
         mount_exit(SdState::Unmounted);
@@ -2600,7 +2593,7 @@ void SdMachine::power_release(int64_t bound, bool repair, bool recovery)
     if (!stopped_.empty()) {
         fprintf(stderr, "funeos: sd power off, %d stopped runs still going, killed\n", (int)stopped_.size());
         for (pid_t s : stopped_)
-            ops_.stop(s);
+            kill_fatck(s);
     }
     auto wait = [&] {
         while (io_.running() && clock_ms(CLOCK_MONOTONIC) < end)
@@ -3715,7 +3708,7 @@ void SdMachine::stop_pend()
 {
     if (pend_ <= 0)
         return;
-    ops_.stop(pend_);
+    kill_fatck(pend_);
     stopped_.push_back(pend_);
     pend_ = 0;
     ::unlink(p_.fmt_out.c_str());
@@ -3798,7 +3791,7 @@ void SdMachine::reconcile()
         return;
     }
     if (run > 0) {
-        ops_.stop(run);
+        kill_fatck(run);
         ::unlink(p_.check_marker.c_str());
     }
     if (mt) {
@@ -3900,7 +3893,7 @@ bool SdMachine::spawn_check(const std::string& part)
     std::string text = std::to_string(pid) + "\n";
     if (!write_atomic(p_.check_marker, text.data(), text.size())) {
         fprintf(stderr, "funeos: sd check: marker %s not written, check stopped\n", p_.check_marker.c_str());
-        ops_.stop(pid);
+        kill_fatck(pid);
         stopped_.push_back(pid);
         forced_ = false;
         return false;
@@ -3930,6 +3923,12 @@ void SdMachine::due_run()
     remount_rw(nullptr);
 }
 
+void SdMachine::kill_fatck(pid_t pid)
+{
+    ops_.stop(pid);
+    ops_.kill_uid(board::kFsckId);
+}
+
 void SdMachine::stop_check()
 {
     if (!due_.empty()) {
@@ -3941,7 +3940,7 @@ void SdMachine::stop_check()
     if (check_ <= 0)
         return;
     log_event("funeos: sd check %d stopped\n", (int)check_);
-    ops_.stop(check_);
+    kill_fatck(check_);
     if (check_own_)
         stopped_.push_back(check_);
     check_ = 0;
@@ -3975,7 +3974,7 @@ void SdMachine::reap_checks()
     char s = proc_state(p_.proc + "/" + std::to_string(check_));
     fprintf(stderr, "funeos: sd check %d still running %d s after its bound in state %c, stopped\n", (int)check_,
             (int)(kCheckSlackMs / 1000), s);
-    ops_.stop(check_);
+    kill_fatck(check_);
     if (check_own_)
         stopped_.push_back(check_);
     ::unlink(p_.check_out.c_str());
@@ -4492,6 +4491,30 @@ void SdMachine::repair_claimed(SdJob& j)
     log_event("funeos: sd repair %s, pid %d\n", part_.c_str(), (int)pid);
 }
 
+namespace {
+
+std::string worker_dir(const std::string& proc, pid_t of)
+{
+    std::string hit;
+    DIR* d = opendir(proc.c_str());
+    if (!d)
+        return hit;
+    while (dirent* e = readdir(d)) {
+        if (!numeric(e->d_name))
+            continue;
+        std::string st = read_small(proc + "/" + e->d_name + "/stat");
+        size_t at = st.rfind(')');
+        if (at != std::string::npos && at + 4 < st.size() && atoi(st.c_str() + at + 4) == (int)of) {
+            hit = proc + "/" + e->d_name;
+            break;
+        }
+    }
+    closedir(d);
+    return hit;
+}
+
+}
+
 void SdMachine::repair_poll()
 {
     if (fix_ <= 0 || io_.busy())
@@ -4501,17 +4524,27 @@ void SdMachine::repair_poll()
         repair_end();
         return;
     }
-    if (fix_killed_ || ops_.now_ms() < fix_until_)
+    if (ops_.now_ms() < fix_until_)
         return;
-    std::string pd = p_.proc + "/" + std::to_string(fix_), on;
+    fix_until_ = ops_.now_ms() + kCheckSlackMs;
+    std::string pd = worker_dir(p_.proc, fix_), on;
+    if (pd.empty())
+        pd = p_.proc + "/" + std::to_string(fix_);
     char s = proc_state(pd);
+    if (fix_killed_) {
+        if (s == 'D')
+            ops_.term(fix_);
+        else
+            kill_fatck(fix_);
+        return;
+    }
     if (s == 'D')
         stop_where(pd, &on);
     count_fail(fix_vol_);
     fix_counted_ = true;
     fprintf(stderr, "funeos: sd repair %d still running after %d s in state %c%s, counted, stopped\n", (int)fix_,
             (int)(fix_ms_ / 1000), s, on.c_str());
-    ops_.stop(fix_);
+    ops_.term(fix_);
     ::unlink((fix_launcher_ ? p_.fix_fold : p_.fix_out).c_str());
     ::unlink(p_.fix_prog.c_str());
     fix_killed_ = true;
@@ -4536,7 +4569,10 @@ void SdMachine::repair_end()
     fix_killed_ = false;
     ::unlink(p_.fix_marker.c_str());
     ::unlink(p_.fix_prog.c_str());
-    std::string res = read_small(fix_launcher_ ? p_.fix_fold : p_.fix_out);
+    const std::string& out = fix_launcher_ ? p_.fix_fold : p_.fix_out;
+    if (fix_counted_)
+        ::unlink(out.c_str());
+    std::string res = read_small(out);
     bool ro_only = false, need = false, card = false;
     int cls = fold(res, fix_vol_, &ro_only, &need, &card);
     if (fix_launcher_)
@@ -4708,7 +4744,7 @@ void SdMachine::stop_fix(bool ask)
     if (ask)
         ops_.term(fix_);
     else
-        ops_.stop(fix_);
+        kill_fatck(fix_);
     if (fix_own_ || ask)
         stopped_.push_back(fix_);
     fix_ = 0;

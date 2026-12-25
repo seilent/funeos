@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace fd {
@@ -12,8 +14,9 @@ constexpr int kFatClean = 0, kFatBlocking = 2, kFatNotChecked = 3, kFatIo = 4, k
 constexpr uint32_t kFatFixClusters = 8192, kFatFixHeads = 8, kFatFixFew = 128, kFatFixSectors = 128, kFatPendLines = 4;
 constexpr uint32_t kFatUnitClusters = 32u << 20;
 static_assert(kFatFixHeads <= kFatFixFew && kFatFixFew <= kFatFixClusters, "head caps are ordered");
-constexpr size_t kFatLogRotate = 256 << 10, kFatLogCap = 2 << 20;
+constexpr size_t kFatLogRotate = 256 << 10, kFatLogCap = 2 << 20, kFatRunMost = 768 << 10, kFatLogLine = 16 << 10;
 constexpr size_t kFatRecordLines = 16;
+constexpr uint32_t kFatWindow = 32, kFatWindows = 4, kFatDirWindows = 8;
 
 struct FatReader {
     virtual ~FatReader() = default;
@@ -218,6 +221,12 @@ int fat_probe(const FatVolume& v, const std::string& record, const std::string& 
 bool fat_pend_has(const std::string& pend, const FatVolume& v);
 std::string fat_pend_drop(const std::string& pend, const FatVolume& v, std::vector<uint64_t>* runs);
 std::string fat_pend_add(const std::string& pend, const FatVolume& v);
+std::vector<std::pair<uint64_t, uint64_t>> fat_pend_runs(const std::string& pend, const std::string& vol, bool own);
+bool fat_pend_keeps(const std::string& was, const std::string& now, const std::string& vol);
+bool fat_log_whole(const std::string& text, const std::function<bool(uint64_t)>& run);
+int fat_log_part(std::string_view text, uint64_t run, uint64_t off,
+                 const std::function<void(const std::string&)>& line);
+std::string fat_log_run(const std::string& text, uint64_t run);
 
 struct FatFmtLine {
     std::string cid, serial, hash, seen, start;

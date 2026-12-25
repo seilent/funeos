@@ -23,6 +23,7 @@ constexpr int kRampMs = 300;
 constexpr int kMixWaitUs = 200000;
 constexpr int kPowerWaitMs = 3000;
 constexpr int kPortHoldMs = 1000;
+constexpr int64_t kPathWaitNs = 20000000, kPathPollNs = 1000000;
 constexpr int kUsbGoneMs = 500;
 constexpr uint32_t kKeepStepMs = 100, kKeepStepMaxMs = 1000;
 constexpr uint32_t kNosMaxRate = 352800;
@@ -587,7 +588,7 @@ void Engine::output_loop()
     uint64_t written = 0;
     uint32_t last_gen = 0;
     uint32_t consumed = 0;
-    bool one_start = false, start_two = false;
+    bool start_fill = false;
     uint32_t xr_base = 0;
     WaitStats wait_base[4];
     int64_t empty_ns = 0;
@@ -599,7 +600,7 @@ void Engine::output_loop()
     } cost_off{sink_};
     bool cost_on = false;
     int64_t cost_cpu0 = 0, cost_wall0 = 0;
-    uint32_t cost_paces0 = 0, cost_arms0 = 0, cost_waits0 = 0;
+    uint32_t cost_waits0 = 0;
     uint32_t prep_resume = 0, prep_open = 0, prep_flush = 0;
     bool late_prep = false;
     bool cost_due = false;
@@ -618,7 +619,7 @@ void Engine::output_loop()
         if (s && (!loss_seq || seq_after(s, loss_seq)))
             loss_seq = s;
     uint64_t dl_hw = 0;
-    int64_t dl_set = 0, dl_move = 0, dl_open = 0, dl_first = -1, stuck_at = 0;
+    int64_t dl_set = 0, dl_move = 0, dl_open = 0, dl_from = 0, dl_first = -1, stuck_at = 0;
     auto next_seq = [&]() {
         loss_seq = (loss_seq + 1) & 0xffffff;
         if (!loss_seq)
@@ -651,8 +652,6 @@ void Engine::output_loop()
     auto ph_pre = [&]() { return ph_on && !ph_due; };
     auto put_cost = [&]() {
         cost_due = false;
-        cost.paces = out_paces_.load(std::memory_order_relaxed) - cost_paces0;
-        cost.arms = out_arms_.load(std::memory_order_relaxed) - cost_arms0;
         cost.resume_preps = prep_resume;
         cost.open_preps = prep_open;
         cost.flush_preps = prep_flush;
@@ -684,13 +683,12 @@ void Engine::output_loop()
         ph_on = cost_on;
         ph_from = prep_end_wall = 0;
         cost = StartCost{};
-        cost_paces0 = out_paces_.load(std::memory_order_relaxed);
-        cost_arms0 = out_arms_.load(std::memory_order_relaxed);
         sink_->time_start(cost_on ? &cost : nullptr);
     };
     auto dl_now = [&]() { return Engine::clock_ns(CLOCK_MONOTONIC); };
     auto dl_arm = [&]() {
-        dl_set = dl_now();
+        dl_set = dl_from = dl_now();
+        dl_first = -1;
         dl_moved = dl_pend = false;
         dl_base = true;
         dl_fill = dl_skip = 0;
@@ -704,7 +702,7 @@ void Engine::output_loop()
         stage_rs_.reset();
         dop_warm = warm_due = warm_log = false;
         bool ok = sink_->flush();
-        start_two = one_start;
+        start_fill = sink_->dac();
         dl_arm();
         late_prep = false;
         if (ph_on) {
@@ -720,7 +718,7 @@ void Engine::output_loop()
         arm_cost();
         stage_rs_.reset();
         sink_->stop();
-        start_two = one_start;
+        start_fill = sink_->dac();
         dl_arm();
         late_prep = true;
         if (ph_on) {
@@ -736,9 +734,8 @@ void Engine::output_loop()
     uint64_t stat_frames = 0;
     uint32_t rs_req = 0, rs_done = 0, rs_xr = 0;
     uint32_t took_owed = 0;
-    uint64_t rs_hw = UINT64_MAX, pace_base = 0;
-    int64_t pace_t0 = 0;
-    bool rs_wait = false, rs_due = false, pcm_run = false, pace_on = false, rs_psv = false;
+    uint64_t rs_hw = UINT64_MAX;
+    bool rs_wait = false, rs_due = false, pcm_run = false, rs_psv = false;
     uint32_t rs_ps = 0;
 
     bool live = false, live_wait = false, live_paced = false, cap_logged = false, live_start = false, ramp_in = false;
@@ -888,7 +885,7 @@ void Engine::output_loop()
             if (!ph_on || !ph_from || cost.paired >= 0)
                 return;
             cost.paired = mono_ns() - ph_from;
-            if (ph_due && !cost_due)
+            if (ph_due && !cost_due && !fade_at)
                 put_phases();
         }
     };
@@ -907,21 +904,12 @@ void Engine::output_loop()
         rs_xr = sink_->xruns();
         rs_begin(false);
         rs_mark();
-        pace_on = false;
         if (!lng)
             owed += lost;
         dl_fill = 0;
         dl_pend = false;
     };
     sink_->bind_recover([](void* p, uint32_t lost) { (*static_cast<decltype(rs_recover)*>(p))(lost); }, &rs_recover);
-
-    auto pace_arm = [&]() {
-        pace_on = out_pace_.load(std::memory_order_relaxed) && open && !lng && !live;
-        if (pace_on)
-            out_arms_.fetch_add(1, std::memory_order_relaxed);
-        pace_base = written;
-        pace_t0 = 0;
-    };
 
     auto publish_pos = [&](uint64_t v, int64_t t = 0, uint32_t cap = 0, uint32_t rate = 0) {
         uint32_t s = pos_seq_.load(std::memory_order_relaxed);
@@ -1498,9 +1486,9 @@ void Engine::output_loop()
             cost_due = true;
             sink_->time_start(nullptr);
         }
-        if (cost_due && !pace_on)
+        if (cost_due && !fade_at && (lng || !dl_own || dl_moved))
             put_cost();
-        if (ph_due && !cost_due && cost.paired >= 0)
+        if (ph_due && !cost_due && !fade_at && cost.paired >= 0)
             put_phases();
         if (started)
             if (void (*fn)() = bound_fn_.load(std::memory_order_relaxed))
@@ -1784,7 +1772,7 @@ void Engine::output_loop()
             dl_move = now;
             dl_pend = false;
             if (dl_first < 0)
-                dl_first = now - dl_open;
+                dl_first = now - dl_from;
         }
         dl_hw = hw;
     };
@@ -1971,8 +1959,28 @@ void Engine::output_loop()
         fade_words_.store(w);
     };
 
+    auto path_wait = [&]() {
+        if (!rs_wait || !rs_psv || vol_cur == 0)
+            return;
+        bool ph = ph_on;
+        int64_t c0 = 0, w0 = 0;
+        if (ph)
+            StartCost::now(c0, w0);
+        for (int64_t until = mono_ns() + kPathWaitNs; rs_wait && rs_psv && !quit_.load() && mono_ns() < until;) {
+            out_w_.wait(0, mono_ns() + kPathPollNs, [&]() { return quit_.load(); });
+            if (!mix_sync(MixSettled, 0))
+                break;
+            update_position();
+        }
+        if (ph) {
+            cost.add(StartCost::PhPath, c0, w0);
+            cost.path_end = rs_wait ? StartCost::PathCap : StartCost::PathCount;
+        }
+    };
+
     auto fade_in = [&]() {
         if (fade_at && written >= fade_at) {
+            path_wait();
             fade_at = 0;
             if (!cur_stat.fade_in_at)
                 cur_stat.fade_in_at = written;
@@ -1993,7 +2001,10 @@ void Engine::output_loop()
     };
 
     auto note_start = [&]() {
-        if (!started_ns && sent - fade_sent >= start_frames)
+        if (sent - fade_sent < start_frames)
+            return;
+        start_fill = false;
+        if (!started_ns)
             started_ns = mono_ns();
     };
 
@@ -2003,12 +2014,10 @@ void Engine::output_loop()
         bool cost_prep = cost_on && cost.wall[StartCost::Prepare] < 0;
         if (ph_on)
             cost.add(StartCost::PhFill, prep_end_cpu, prep_end_wall);
-        int64_t c0 = 0, w0 = 0, p0 = pace_t0 ? mono_ns() : 0;
+        int64_t c0 = 0, w0 = 0;
         if (cost_prep || ph_on)
             StartCost::now(c0, w0);
         bool ok = sink_->prepare();
-        if (p0)
-            pace_t0 += mono_ns() - p0;
         if (cost_prep)
             cost.set(StartCost::Prepare, c0, w0);
         if (ph_on) {
@@ -2024,7 +2033,6 @@ void Engine::output_loop()
     auto send = [&](uint8_t* p, uint32_t frames) -> uint32_t {
         if (stuck)
             return 0;
-        start_two = false;
         if (!pcm_run && !rs_wait)
             rs_begin(false);
         if (dop)
@@ -2270,7 +2278,6 @@ void Engine::output_loop()
         if (uint32_t xr = sink_->xruns(); xr != rs_xr) {
             rs_xr = xr;
             rs_begin(false);
-            pace_on = false;
         }
         if (reopen_from) {
             timed(EngineEvent::Reopened, reopen_from, mono_ns());
@@ -2467,7 +2474,7 @@ void Engine::output_loop()
         usb_on = usb && on_dac;
         gain_on = usb_on || (fd::board::kBalanceSamples && on_dac);
         usb_g[0] = usb_g[1] = -1;
-        one_start = start_two = req.start_one && on_dac;
+        start_fill = on_dac;
         if (dac_route_.exchange(on_dac) != on_dac)
             dec_w_.wake(WakeCmd);
         if (fd::board::kNosFilter >= 0 && nos_cur != nos_set && mixer_ && !dop && f.rate < kNosMaxRate && sink_->dac() &&
@@ -2538,7 +2545,6 @@ void Engine::output_loop()
         late_prep = false;
         dl_own = on_dac && sink_->own_dac();
         dl_open = dl_now();
-        dl_first = -1;
         dl_arm();
         rs_mark();
         if (on_dac && *szc_param_ && rate_drop_.load(std::memory_order_relaxed))
@@ -2596,7 +2602,6 @@ void Engine::output_loop()
             mx_.have = 0;
         }
         rs_stop();
-        pace_on = false;
         dop_warm = warm_due = warm_log = false;
         stuck = dl_own = false;
         owed = dl_skip = 0;
@@ -2946,7 +2951,6 @@ void Engine::output_loop()
             first_due = true;
             first_based = false;
         }
-        pace_arm();
         select_row();
         if (live && mixer_ && vol_target > 0) {
             mix_sync(MixVolume, 0);
@@ -3016,7 +3020,7 @@ void Engine::output_loop()
         warm_t = mono_ns();
         written = warm_at = q;
         rs_hw = written;
-        pace_on = false;
+        dl_first = -1;
         dop_warm = warm_due = true;
         warm_log = false;
         return true;
@@ -3066,10 +3070,8 @@ void Engine::output_loop()
         forget_stream();
         if (lost)
             flush_lost();
-        if (keep_open && !lost) {
+        if (keep_open && !lost)
             arm_fade();
-            pace_arm();
-        }
         lp_reset();
         lp_publish();
         if (!have)
@@ -3321,7 +3323,6 @@ void Engine::output_loop()
                 rewrite(n);
         }
         fit_fill();
-        pace_arm();
         if (live && live_paced) {
             dly.reseed();
             dly_post = true;
@@ -3404,8 +3405,6 @@ void Engine::output_loop()
                 flush_lost();
             if (open)
                 arm_fade();
-            if (open)
-                pace_arm();
             if (open && dop)
                 dop_idle(block);
             flushes_.fetch_add(1, std::memory_order_release);
@@ -3441,8 +3440,6 @@ void Engine::output_loop()
                 flush_lost();
             if (open)
                 arm_fade();
-            if (open)
-                pace_arm();
             if (open && dop)
                 dop_idle(block);
             if (open && lng)
@@ -3518,7 +3515,6 @@ void Engine::output_loop()
                         } else {
                             if (fade_at || dop)
                                 arm_fade();
-                            pace_arm();
                             if (dop)
                                 dop_idle(block);
                             rewrite(uint32_t(pos - hw));
@@ -3544,7 +3540,6 @@ void Engine::output_loop()
                             flush_lost();
                         } else {
                             arm_fade();
-                            pace_arm();
                             if (dop)
                                 dop_idle(block);
                         }
@@ -3636,44 +3631,32 @@ void Engine::output_loop()
 
     auto period_ns = [&]() { return int64_t(block) * 1000000000 / std::max(1u, orate); };
 
-    auto pace_due = [&](uint32_t b) {
-        if (!pace_on)
-            return false;
-        uint64_t sent_now = written - pace_base, two = 2 * uint64_t(block);
-        if (sent_now + two >= 2 * uint64_t(info.buffer)) {
-            pace_on = false;
-            return false;
-        }
-        int64_t now = mono_ns(), per = std::max<int64_t>(1, period_ns());
-        if (!pace_t0)
-            pace_t0 = now;
-        uint64_t k = uint64_t((now - pace_t0) / per);
-        if (sent_now + b <= two * (k + 1))
-            return false;
-        out_paces_.fetch_add(1, std::memory_order_relaxed);
-        int64_t held = dl_now();
-        lpa_idle_set(false);
-        out_w_.wait(WakeCmd, pace_t0 + int64_t(k + 1) * per, cmd_ready);
-        dl_hold(held);
-        return true;
-    };
-
     auto start_due = [&](uint32_t b) {
-        if (!start_two)
+        if (!start_fill || !fade_at || live || sent - fade_sent + b < start_frames)
             return false;
+        if constexpr (fd::board::kHybrid)
+            if (mx_.joined)
+                return false;
+        uint64_t left = fade_at > written + fill ? fade_at - written - fill : 0;
+        uint32_t half = ring_.capacity() / 2 / uint32_t(frame_bytes(fmt));
+        uint32_t want = std::min(consumed + ratio.need(uint32_t(left)), half);
         bool end = false;
-        uint32_t want = consumed + ratio.need(2 * std::max(info.period, b) - b);
-        auto two = [&]() { return ring_.frames_held(want, end) >= want || end; };
-        if (two()) {
-            start_two = false;
+        uint32_t had = ring_.frames_held(want, end);
+        auto ready = [&]() { return !unserved() && (ring_.frames_held(want, end) >= want || end); };
+        if (ready())
             return false;
-        }
-        dl_pend = dl_own;
-        int64_t held = dl_now();
+        int64_t held = dl_now(), c0 = 0, w0 = 0;
+        bool ph = ph_on;
+        if (ph)
+            StartCost::now(c0, w0);
         lpa_idle_set(false);
-        out_w_.wait(WakeCmd | WakeData, backstop(period_ns()), [&]() { return cmd_ready() || two(); });
+        WaitEnd we = out_w_.wait(WakeCmd | WakeData, backstop(period_ns()), [&]() { return cmd_ready() || ready(); });
         dl_hold(held);
-        dl_check();
+        if (we == WaitEnd::TimedOut && !unserved() && source_dry_.load(std::memory_order_relaxed) &&
+            ring_.frames_held(want, end) == had)
+            start_fill = false;
+        if (ph)
+            cost.add(StartCost::PhWait, c0, w0);
         return true;
     };
 
@@ -4291,7 +4274,7 @@ void Engine::output_loop()
         xf_restart();
         tb_restart();
         wd_restart();
-        live = live_paced = pace_on = false;
+        live = live_paced = false;
         select_row();
         if (mixer_ && vol_target > 0) {
             mix_sync(MixVolume, 0);
@@ -4390,7 +4373,6 @@ void Engine::output_loop()
             hist_head = hist_count = 0;
             m.l_silent = false;
             m.nspan = 0;
-            pace_on = false;
             flushes_.fetch_add(1, std::memory_order_release);
             return true;
         }
@@ -4909,8 +4891,6 @@ void Engine::output_loop()
                 lp_wait(true, false);
                 continue;
             }
-            if (pace_due(b))
-                continue;
             if (dop)
                 std::fill(reinterpret_cast<int32_t*>(outbuf_),
                           reinterpret_cast<int32_t*>(outbuf_) + size_t(b) * info.channels, idle_word());
@@ -5347,6 +5327,8 @@ void Engine::output_loop()
         bool tb_split = !want_bypass && !blk_bypass && tb_slot() >= 0 &&
                         tube_rung(tb_drive, r->tube) != tube_rung(tb_drive, blk_tube);
         if (fill && (want_bypass != blk_bypass || tb_split)) {
+            if (fill == block && start_due(fill))
+                continue;
             if (lng) {
                 uint32_t b = std::min(fill, lp_room());
                 if (b)
@@ -5408,11 +5390,11 @@ void Engine::output_loop()
             uint32_t b = lng ? std::min(fill, lp_room()) : fill;
             if constexpr (fd::board::kHybrid) {
                 bool mixed = mx_.joined;
-                if (!b || (!mixed && (start_due(b) || pace_due(b))))
+                if (!b || start_due(b))
                     continue;
                 if (mixed)
                     mx_prep();
-            } else if (!b || start_due(b) || pace_due(b)) {
+            } else if (!b || start_due(b)) {
                 continue;
             }
             write_part(b);

@@ -2167,8 +2167,10 @@ void Engine::decode_loop()
         conv_pass();
         uint32_t room = stall_room();
         ring_.want_room(room);
+        source_dry_.store(true, std::memory_order_relaxed);
         dec_w_.wait(WakeCmd | WakeData | WakeRoom, mono_ns() + stream_step_ns(),
                     [&]() { return ready() || conv_due() || (room && ring_.has_room(room)); });
+        source_dry_.store(false, std::memory_order_relaxed);
         ring_.want_room(0);
     };
     FnWaiter dwait([&](StreamSource& src, int64_t off, int64_t n) {

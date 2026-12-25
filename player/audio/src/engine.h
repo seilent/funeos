@@ -564,8 +564,6 @@ public:
     }
     void set_out_pace(bool on) { out_pace_ = on; }
     void set_rt_required(bool on) { rt_required_ = on; }
-    uint32_t out_paces() const { return out_paces_.load(std::memory_order_relaxed); }
-    uint32_t out_pace_arms() const { return out_arms_.load(std::memory_order_relaxed); }
     bool start_pace() const { return start_on_.load(); }
     void hold_fill(int64_t until_ns);
     bool start_cost(StartCost& c) const
@@ -798,8 +796,6 @@ private:
     const char* szc_param_ = "";
     int szc_fd_ = -1, pcm_mute_ms_ = 0, ramp_mute_ms_ = 0;
     std::atomic<bool> out_pace_{false};
-    std::atomic<uint32_t> out_paces_{0};
-    std::atomic<uint32_t> out_arms_{0};
     std::atomic<uint32_t> hold_ms_{0};
     std::atomic<uint32_t> starts_{0};
     std::atomic<uint32_t> start_hz_{0};
@@ -895,6 +891,7 @@ private:
     std::atomic<uint32_t> stuck_lines_{0};
     std::atomic<uint32_t> resume_seq_{0};
     std::atomic<bool> stalled_{false};
+    std::atomic<bool> source_dry_{false};
     std::atomic<uint32_t> stalls_{0};
     Waker prime_w_;
     pthread_t prime_thread_{};

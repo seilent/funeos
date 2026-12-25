@@ -104,14 +104,18 @@ inline SinkRequest lpa_request(uint32_t rate, uint32_t block, uint32_t buffer_ms
 
 struct StartCost {
     enum Step { Stop, Prepare, Dsp, Write, Start, kSteps };
-    enum Phase { PhFadeout, PhStop, PhPrep, PhDrain, PhShut, PhOpen, PhMix, PhOprep, PhFill, PhFadein, kPhases };
+    enum Phase {
+        PhFadeout, PhStop, PhPrep, PhDrain, PhShut, PhOpen, PhMix, PhOprep, PhFill, PhWait, PhPath, PhFadein, kPhases
+    };
+    enum PathEnd : uint8_t { PathNone, PathCount, PathCap };
     static constexpr size_t kLine = 384;
-    uint32_t rate = 0, paces = 0, arms = 0, resume_preps = 0, open_preps = 0, flush_preps = 0, waits = 0;
+    uint32_t rate = 0, resume_preps = 0, open_preps = 0, flush_preps = 0, waits = 0;
     int32_t first_ms = -1;
     int64_t cpu[kSteps] = {-1, -1, -1, -1, -1}, wall[kSteps] = {-1, -1, -1, -1, -1};
-    int64_t ph_cpu[kPhases] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
-    int64_t ph_wall[kPhases] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    int64_t ph_cpu[kPhases] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    int64_t ph_wall[kPhases] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     int64_t paired = -1;
+    PathEnd path_end = PathNone;
 
     static void now(int64_t& cpu_ns, int64_t& wall_ns)
     {
@@ -148,9 +152,8 @@ struct StartCost {
                       : snprintf(b + at, n - size_t(at), " %s -/-", kName[s]);
         if (at >= 0 && size_t(at) < n)
             at += snprintf(b + at, n - size_t(at),
-                           " us, paces %u, arms %u, resume prepares %u, open prepares %u, flush prepares %u, "
-                           "waits %u, ",
-                           paces, arms, resume_preps, open_preps, flush_preps, waits);
+                           " us, resume prepares %u, open prepares %u, flush prepares %u, waits %u, ", resume_preps,
+                           open_preps, flush_preps, waits);
         if (at >= 0 && size_t(at) < n)
             at += first_ms >= 0 ? snprintf(b + at, n - size_t(at), "first move %d ms, ", int(first_ms))
                                 : snprintf(b + at, n - size_t(at), "first move - ms, ");
@@ -160,8 +163,9 @@ struct StartCost {
     }
     int phases(char* b, size_t n) const
     {
-        static const char* const kName[kPhases] = {"fadeout", "stop", "prep",  "drain", "shut",
-                                                   "open",    "mix",  "oprep", "fill",  "fadein"};
+        static const char* const kName[kPhases] = {"fadeout", "stop",  "prep", "drain", "shut", "open",
+                                                   "mix",     "oprep", "fill", "wait",  "path", "fadein"};
+        static const char* const kEnd[] = {"-", "count", "cap"};
         int at = snprintf(b, n, "funeos: output phases %u", rate);
         for (int p = 0; p < kPhases && at >= 0 && size_t(at) < n; p++)
             at += ph_cpu[p] >= 0 && ph_wall[p] >= 0
@@ -169,8 +173,9 @@ struct StartCost {
                                  (long long)(ph_wall[p] / 1000))
                       : snprintf(b + at, n - size_t(at), " %s -/-", kName[p]);
         if (at >= 0 && size_t(at) < n)
-            at += paired >= 0 ? snprintf(b + at, n - size_t(at), " paired %lld us\n", (long long)(paired / 1000000))
-                              : snprintf(b + at, n - size_t(at), " paired - us\n");
+            at += paired >= 0 ? snprintf(b + at, n - size_t(at), " paired %lld us, path by %s\n",
+                                         (long long)(paired / 1000000), kEnd[path_end])
+                              : snprintf(b + at, n - size_t(at), " paired - us, path by %s\n", kEnd[path_end]);
         return at;
     }
 };

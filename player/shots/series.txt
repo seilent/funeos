@@ -500,3 +500,6 @@ dragpress v1,r1 artistart-held rowpress:{0+22}:artistart:held:series:accentoff r
 npgo v1,r1,a105 np-artist-go npline:{0+100}:artistgo:accentoff npline:{0+55}:artistback:accentoff npline:{0+12}:artist:accentoff
 npgo v1,r1,a105 np-album-go npline:{0+100}:albumgo:accentoff npline:{0+55}:albumback:accentoff npline:{0+12}:album:accentoff
 npgo v1,r1,a105 np-artist-home t4nback:{0+20}:artist:accentoff t4nback:{0+20}:artist:key:accentoff
+backtwice v1,r1,a105 artist-hub-home t4:{183+40}:again250:accentoff
+backtwice v1,r1,a105 sub-settings-home t4:{200+40}:settings:again250:accentoff
+backtwice v1,r1,a105 album-hub-home t4m:{133+40}:again200:accentoff

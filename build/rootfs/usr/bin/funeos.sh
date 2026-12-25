@@ -1440,6 +1440,7 @@ recovery() {
         fi
     fi
     if slot player player.new player.gone player.prev player.prev.next player.allow player.back && ! plslot 30 remove flash; then
+        gate_back
         plfail "player update not removed${pline:+: $pline}" "player update not removed"
         return 1
     fi
@@ -1552,7 +1553,8 @@ devtrust() {
 slot() {
     local p
     [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = m500 ] ||
-        { [ $fam = mt8590 ] && [ -f "$r/usr/bin/funeos-plslot" ] && [ ! -L "$r/usr/bin/funeos-plslot" ]; } || return 1
+        { { [ $fam = mt8590 ] || [ $fam = ap80 ]; } && [ -f "$r/usr/bin/funeos-plslot" ] &&
+            [ ! -L "$r/usr/bin/funeos-plslot" ]; } || return 1
     for p in "$@"; do
         { [ -e "$d/$p" ] || [ -L "$d/$p" ]; } && return 0
     done
@@ -4702,6 +4704,8 @@ launch() {
             rescue_ok && gm=menu
             if devbin && devtrust; then
                 say "n $n, dev binary, no recovery"
+            elif slot player; then
+                crashnet $n
             elif [ -n "$build" ] && [ "$(cat "$d/crashnet.build" 2> /dev/null)" = "$build" ]; then
                 [ -n "$gm" ] || crash_dead "crash net: mark names this build" "crashed 3 times in a row"
                 say "n $n, crash net: mark names this build, rescue"
@@ -4894,7 +4898,8 @@ launch() {
             fi
             say "player mark with no slot"
         fi
-        if { [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = mt8590 ] || [ $fam = m500 ]; } && [ -e "$t/funeos.player" ]; then
+        if { [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = mt8590 ] || [ $fam = m500 ] || [ $fam = ap80 ]; } &&
+            [ -e "$t/funeos.player" ]; then
             hand=
             [ "$(find "$t/funeos.player" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$t/funeos.player" ] &&
                 hand=$(head -c 1024 "$t/funeos.player" 2> /dev/null | head -n 1)
@@ -4912,7 +4917,8 @@ launch() {
             fi
             case $fam:$hand in
                 "a105:install "* | "a105:quiet "* | "a105:back "* | "mt8590:install "* | "mt8590:quiet "* | \
-                    "mt8590:back "* | "m500:install "* | "m500:quiet "* | "m500:back "*)
+                    "mt8590:back "* | "m500:install "* | "m500:quiet "* | "m500:back "* | \
+                    "ap80:install "* | "ap80:quiet "* | "ap80:back "*)
                     put_n 0
                     plinstall "$hand"
                     continue

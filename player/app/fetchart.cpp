@@ -26,7 +26,7 @@ constexpr const char* kDeezerEmpty = "d41d8cd98f00b204e9800998ecf8427e";
 constexpr uint64_t kArtJsonCap = 512 * 1024;
 constexpr size_t kArtParse = 2 * kArtJsonCap;
 constexpr bool kArtBig = board::kBackdropW >= 720;
-constexpr uint64_t kArtImageCap = kArtBig ? 2u << 20 : 384u << 10;
+constexpr uint64_t kArtImageCap = board::kMem.ram_kb >= 262144 ? 2u << 20 : 384u << 10;
 static_assert(kArtImageCap <= kCoverMaxBytes && kArtImageCap <= kSrcMaxBytes, "art image cap");
 constexpr int64_t kWikiStep = 1920;
 constexpr size_t kArtCands = 4;

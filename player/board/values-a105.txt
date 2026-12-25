@@ -244,7 +244,7 @@ trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite ""
 trait kUsbMaxPowerByMode 0
-trait kMem {gate=Total,gate_total_kb=692224,gate_net_kb=194560,ledger=1,tiles=403701760,glyphs=12582912,glyphs_scaled=3145728,search=32,search_bytes=6291456,read_ahead=1048576,read_chunk=262144,prefetch=403701760,art_source=3937428,bt_art_source=791700,ram_kb=3979432,copies=0}
+trait kMem {gate=Total,gate_total_kb=753664,gate_net_kb=194560,ledger=1,tiles=403701760,glyphs=12582912,glyphs_scaled=3145728,search=32,search_bytes=6291456,read_ahead=1048576,read_chunk=262144,prefetch=403701760,art_source=67108864,bt_art_source=791700,ram_kb=3979432,copies=0}
 trait kMemFloorKb 65536
 trait kTilesLow 0
 trait kTilesFreeKb 0

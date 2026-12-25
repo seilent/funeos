@@ -256,8 +256,8 @@ constexpr uint32_t kStreamPoolChunks = 512;
 constexpr uint32_t kStreamMoovKb = 16384;
 constexpr long kCmaKb = 819200;
 constexpr MemBudget kMem =
-    ram_budget({GateMode::Total, 0, 194560, true, 0, 0, 0, 32, 0, 1048576, 262144, 0, 3937428, 791700, 3979432}, kCmaKb,
-               long(kStreamPoolChunks) * 64 + 2 * long(kStreamMoovKb) + 9085);
+    ram_budget({GateMode::Total, 0, 194560, true, 0, 0, 0, 32, 0, 1048576, 262144, 0, 67108864, 791700, 3979432},
+               kCmaKb, long(kStreamPoolChunks) * 64 + 2 * long(kStreamMoovKb) + 9085);
 constexpr long kMemFloorKb = 65536;
 constexpr MemPlay kMemPlay{0, 0};
 constexpr ArtPin kArtPin{};

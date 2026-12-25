@@ -480,6 +480,8 @@ bool over_cap(const JErr& err)
            (err.pub.msg_code == JERR_OUT_OF_MEMORY && fd_jstore_open());
 }
 
+constexpr int kArtScans = 100;
+
 struct JStop {
     jpeg_progress_mgr pub;
     const std::atomic<bool>* stop = nullptr;
@@ -493,6 +495,8 @@ void j_progress(j_common_ptr c)
         p->hit = true;
         ERREXIT(c, JERR_OUT_OF_MEMORY);
     }
+    if (((j_decompress_ptr)c)->input_scan_number > kArtScans)
+        ERREXIT(c, JERR_NOTIMPL);
 }
 
 int thumb_top(uint32_t want)

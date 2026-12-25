@@ -47502,6 +47502,7 @@ void App::move_ops(Frame& f, int64_t at)
         MoveKind mk = move_.kind();
         if (mk == MoveKind::T3m || mk == MoveKind::T3c || mk == MoveKind::T4m)
             look = fx_lerp(role::pivotActive.alpha, look, mk == MoveKind::T4m ? kOne - p : p);
+        look = fx_mul(look, v.at(Part::Word, Prop::A, at));
         fx wa = fx_mul(look, kOne - v.at(Part::Look, Prop::A, at)), wx = v.at(Part::Word, Prop::X, at);
         int bottom = fx_round(fx_lerp(fx_int(kPortraitH), y + fx_mul(hext, s), to_header ? p : kOne - p));
         fx face = morph && !m.zoom.empty() ? v.at(Part::Face, Prop::A, at) : 0, fa = fx_mul(wa, face), s0 = 0, s1 = 0;
@@ -47823,7 +47824,9 @@ void App::move_retarget(int64_t now)
     WordPath zoom_path = mv_.zoom_path;
     bool zoomed = !mv_.zoom.empty() && cur(Part::Zoom, Prop::A) > 0 && ha <= 0 && zset >= 0 &&
                   words_[(size_t)zset].ready;
-    fx zs = cur(Part::Zoom, Prop::S);
+    fx za = cur(Part::Zoom, Prop::A), zs = cur(Part::Zoom, Prop::S), zx = word_x(1, at, zs);
+    fx zpx = cur(Part::Zoom, Prop::PX), zpy = cur(Part::Zoom, Prop::PY);
+    fx zy = zpy + fx_mul(mv_.zoom_base - zpy, zs);
     fx pa = was(Part::Pivots, Prop::A), pvx = was(Part::Pivots, Prop::X), pvy = was(Part::Pivots, Prop::Y);
     fx ga = was(Part::Ground, Prop::A);
     bool word = v.has(Part::Word, Prop::S) && cur(Part::Word, Prop::A) > 0;
@@ -47848,8 +47851,10 @@ void App::move_retarget(int64_t now)
     std::vector<uint8_t> tile_mask = std::move(mv_.tile_mask);
     bool tile_rest = mv_.tile_rest;
     uint32_t next = move_seq_ + 1;
+    bool homes = zoomed && stack_.size() == 1 && home_word(zoom.c_str()) >= 0;
     for (WordSet& w : words_)
-        if (w.move == mv_.seq && !w.resident && (board::kWordResident || w.text != zoom || !zoomed))
+        if (w.move == mv_.seq && !w.resident &&
+            (board::kWordResident || w.text != zoom || !zoomed || (homes && !w.path.on)))
             w.move = next;
     words_free(mv_.seq);
     retargeting_ = true;
@@ -47907,24 +47912,33 @@ void App::move_retarget(int64_t now)
     int leave = (int)(tok::motion_leave >> kFxBits);
     if (n.kind() == MoveKind::T4h || n.kind() == MoveKind::T4n)
         leave = (int)(tok::motion_t4hContent >> kFxBits);
-    auto fade_from = [&](Part p, fx a) {
-        const Leg* f = n.leg(p, Prop::A);
-        if (!f || f->from != kOne || n.legs_of(p, Prop::A) < 2) {
-            n.from(p, Prop::A, a);
-            return;
-        }
+    auto remap = [&](Part p, Prop q, auto&& f) {
         std::vector<Leg> chain;
         for (const Leg& l : n.legs())
-            if (l.part == p && l.prop == Prop::A)
+            if (l.part == p && l.prop == q)
                 chain.push_back(l);
         for (size_t i = 0; i < chain.size(); i++) {
-            chain[i].from = fx_mul(chain[i].from, a);
-            chain[i].to = fx_mul(chain[i].to, a);
+            chain[i].from = f(chain[i].from);
+            chain[i].to = f(chain[i].to);
             if (i == 0)
                 n.add(chain[i]);
             else
                 n.append(chain[i]);
         }
+    };
+    auto fade_from = [&](Part p, fx a) {
+        const Leg* f = n.leg(p, Prop::A);
+        if (!f || f->from != kOne || n.legs_of(p, Prop::A) < 2)
+            n.from(p, Prop::A, a);
+        else
+            remap(p, Prop::A, [&](fx v) { return fx_mul(v, a); });
+    };
+    auto fly_from = [&](Prop q, fx v) {
+        fx a = 0, b = 0;
+        if (n.span(Part::Word, q, a, b) && a != b)
+            remap(Part::Word, q, [&](fx u) { return b + fx_mul(fx_div(u - b, a - b), v - b); });
+        else
+            n.from(Part::Word, q, v);
     };
     fade_from(Part::Leave, arrive_on ? ca : 0);
     n.set(Part::Leave, Prop::S, cs);
@@ -47966,7 +47980,25 @@ void App::move_retarget(int64_t now)
             };
             words_.erase(std::remove_if(words_.begin(), words_.end(), gone), words_.end());
         }
-        if (zoomed && board::kWordResident && !m.morph) {
+        if (zoomed && m.word == zoom && n.has(Part::Word, Prop::S) &&
+            fonts_.cap_px(m.word_st, zoom) == fonts_.cap_px(zoom_st, zoom)) {
+            zoom_how = "carry";
+            if (int i = word_find(m.word, m.word_st, m.morph ? m.morph_path : WordPath{}); i >= 0)
+                word_build(words_[(size_t)i], true);
+            fly_from(Prop::S, zs);
+            fly_from(Prop::X, zx);
+            fly_from(Prop::Y, zy);
+            Leg out = *n.leg(Part::Word, Prop::A);
+            if (out.dur <= 0) {
+                n.add(Leg{Part::Word, Prop::A, za, kOne, 0, out.delay, Curve::Linear});
+                n.append(out);
+            } else if (out.to == kOne) {
+                n.from(Part::Word, Prop::A, za);
+            } else {
+                fade_from(Part::Word, za);
+            }
+            n.shift(Part::Word, -n.leg(Part::Word, Prop::S)->delay);
+        } else if (zoomed && board::kWordResident && !m.morph) {
             zoom_how = "fade";
             m.leave_word = zoom;
             m.leave_path = zoom_path;
@@ -47974,10 +48006,12 @@ void App::move_retarget(int64_t now)
             m.leave_pen = zoom_pen;
             m.leave_base = zoom_base;
             n.set(Part::LeaveWord, Prop::S, zs);
-            n.add(Leg{Part::LeaveWord, Prop::A, kOne, 0, 0, leave, Curve::Linear});
+            n.set(Part::LeaveWord, Prop::PX, zpx);
+            n.set(Part::LeaveWord, Prop::PY, zpy);
+            n.add(Leg{Part::LeaveWord, Prop::A, za, 0, 0, leave, Curve::Linear});
         } else if (zoomed) {
             zoom_how = "snap";
-            n.from(Part::LeaveHeader, Prop::A, kOne);
+            n.from(Part::LeaveHeader, Prop::A, za);
         }
     }
     if (word && !m.morph && m.word == morph_word && n.has(Part::Word, Prop::S)) {

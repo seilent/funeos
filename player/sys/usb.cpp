@@ -167,7 +167,8 @@ bool Usb::gadget_ready() const
         return exists(p_.gadget + "/functions/ffs.adb") && bound();
     if (!debug_)
         return exists(p_.gadget + "/configs/c.1");
-    return exists(p_.gadget + "/functions/ffs.adb") && (bound() || !exists(p_.gadget + "/configs/c.1/ffs.adb"));
+    return exists(p_.gadget + "/functions/ffs.adb") &&
+           (bound() || !exists(p_.gadget + "/configs/c.1/ffs.adb") || exists(p_.ffs + "/ep1"));
 }
 
 bool Usb::bound() const { return !trim(read_small(p_.gadget + "/UDC")).empty(); }
@@ -315,8 +316,13 @@ void Usb::debug_rebind()
 {
     if (!board::kUsbCleared || !gadget_ready())
         return;
-    UsbMode t = target();
     log_event("funeos: usb debugging off, the gadget bound again\n");
+    rebind();
+}
+
+void Usb::rebind()
+{
+    UsbMode t = target();
     gadget(t == UsbMode::Mtp ? fallback() : t, true);
     current_ = current();
 }
@@ -406,9 +412,30 @@ void Usb::link_step()
         sd_.state() == SdState::Exported || current() == UsbMode::Mtp)
         return;
     log_event("funeos: usb adb function up, linked\n");
-    UsbMode t = target();
-    gadget(t == UsbMode::Mtp ? fallback() : t, true);
-    current_ = current();
+    rebind();
+}
+
+void Usb::stuck_step()
+{
+    int64_t now = ops_.now_ms();
+    if (configured())
+        stuck_done_ = false;
+    if (gone_ || online_ != 1 || (state_ != "default" && state_ != "addressed") || !bound()) {
+        stuck_ms_ = -1;
+        return;
+    }
+    if (stuck_ms_ < 0)
+        stuck_ms_ = now;
+    if (stuck_done_ || now - stuck_ms_ < kUsbStuckMs)
+        return;
+    bool again = board::kUsbCleared && !adb_off_running() && gadget_ready() &&
+                 (sd_.lun_empty() || target() == UsbMode::Storage);
+    stuck_done_ = true;
+    stuck_ms_ = -1;
+    fprintf(stderr, "funeos: usb stuck %s %lld s%s\n", state_.c_str(), (long long)(kUsbStuckMs / 1000),
+            again ? ", the gadget bound again" : "");
+    if (again)
+        rebind();
 }
 
 std::string Usb::udc_name() const
@@ -474,18 +501,9 @@ void Usb::poll()
     watchdog();
     unbound_check();
     bool cfs = board::kernel().gadget == board::Gadget::Configfs;
-    int64_t now = ops_.now_ms();
     if (state_ != "DISCONNECTED")
         switch_at_ = -1;
     bool gone = online_ == 0 || (state_ == "DISCONNECTED" && (cfs ? was_bound_ : switch_at_ < 0));
-    if (gone || online_ != 1 || state_ != "addressed" || !bound())
-        stuck_ms_ = -1;
-    else if (stuck_ms_ < 0)
-        stuck_ms_ = now;
-    else if (!stuck_logged_ && now - stuck_ms_ > kUsbHostMs) {
-        stuck_logged_ = true;
-        fprintf(stderr, "funeos: usb stuck addressed %lld s\n", (long long)((now - stuck_ms_) / 1000));
-    }
     gone_ = gone ? gone_ + 1 : 0;
     host_cfg_ = configured() || (!gone_ && state_ == "suspended" && host_cfg_);
     if (!gone_)
@@ -501,7 +519,7 @@ void Usb::poll()
         ev_.push_back({UsbEvent::DialogClose});
     }
     if (gone_ == 3) {
-        stuck_logged_ = false;
+        stuck_done_ = false;
         unlink(p_.session.c_str());
         plugged_ = mtp_blocked_ = mtp_noted_ = storage_failed_ = false;
         answer_owed_ = switch_noted_ = false;
@@ -557,6 +575,7 @@ void Usb::poll()
         }
     }
     link_step();
+    stuck_step();
     mtp_step();
     apply();
     feedback();

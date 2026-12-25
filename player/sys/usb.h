@@ -14,6 +14,7 @@ namespace fd {
 enum class UsbMode { Storage, Charge, Audio, Mtp, Prompt, Web };
 constexpr int64_t kMtpHookMs = 300;
 constexpr int64_t kUsbHostMs = 5000;
+constexpr int64_t kUsbStuckMs = 10000;
 constexpr int64_t kAdbScriptMs = 10000;
 
 static_assert(!board::kUsbWeb || (board::kUsbCleared && board::kHasWifi && board::kWebPeers > 0 &&
@@ -139,6 +140,8 @@ private:
     std::string serial() const;
     void debug_step();
     void link_step();
+    void stuck_step();
+    void rebind();
     void adb_spawn(const char* verb);
     void adb_done(int code);
     void debug_rebind();
@@ -164,7 +167,7 @@ private:
     int fb_written_ = -1;
     int tries_ = 0, watch_ = 0;
     int64_t stuck_ms_ = -1, switch_at_ = -1;
-    bool stuck_logged_ = false;
+    bool stuck_done_ = false;
     bool debug_ = true, want_debug_ = true, held_ = false, off_pending_ = false, adb_off_ = false;
     bool adb_killed_ = false, off_retry_ = false, off_retried_ = false, debug_waits_ = false, mark_waits_ = false;
     bool adb_stopped_ = false;

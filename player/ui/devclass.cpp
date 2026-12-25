@@ -422,6 +422,7 @@ uint16_t DevTree::cls_vol(int part)
     case VolumeHud::Prev:
     case VolumeHud::Ring:
     case VolumeHud::Next:
+    case VolumeHud::Find:
         return 0;
     }
     return kClsUnclassed;
@@ -589,6 +590,8 @@ uint16_t DevTree::cls_kbd(int target)
     case KbTarget::DevEcho:
     case KbTarget::Search:
     case KbTarget::LyricsOffset:
+    case KbTarget::FindTitle:
+    case KbTarget::FindArtist:
         return 0;
     case KbTarget::WifiPassword:
     case KbTarget::WifiSsid:

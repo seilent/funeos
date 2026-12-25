@@ -124,6 +124,16 @@ void exit_place(Fonts& f, const TextStyle& es, int& x64, int& base)
     base = px(tok::vol_exitY) + cap_mid(es.px);
 }
 
+constexpr bool kFindWord = board::kHasWifi && !landscape();
+
+void find_place(Fonts& f, const TextStyle& es, int& x64, int& base)
+{
+    int l, r;
+    f.ink64(es, "lyrics", l, r);
+    x64 = to64(tok::canvasW - tok::edge) - r;
+    base = px(tok::vol_numberY) + cap_mid(es.px);
+}
+
 int line_gap(Fonts& f, int size) { return f.ascent(size) + f.descent(size); }
 
 size_t block_n(const TextBlock& b) { return std::max<size_t>(1, b.lines.size()); }
@@ -490,6 +500,9 @@ int VolumeHud::hit(fx x, fx y, fx k, fx size) const
     auto in = [&](fx gx, fx gy, fx h) { return x >= gx - h && x < gx + h && y >= gy - h && y < gy + h; };
     if (in(tok::vol_exitX, tok::vol_exitY, tok::adjustExit / 2))
         return Exit;
+    if (find_ && x >= find_left() && y >= tok::vol_numberY - tok::adjustExit / 2 &&
+        y < tok::vol_numberY + tok::adjustExit / 2)
+        return Find;
     struct Target {
         int hit;
         fx x, y, h;
@@ -528,7 +541,7 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         drag_ = Drag::Tap;
         hit_ = at_rest_ ? hit(e.x, e.y) : hit(e.x, e.y, lk.k, lk.size);
         at_rest_ = true;
-        press_ = hit_ == Exit ? None : hit_;
+        press_ = hit_ == Exit || hit_ == Find ? None : hit_;
         press_up_ = -1;
         press_end_ = Up::Held;
         glyph_ = hit_ == Prev || hit_ == Next ? hit_ : None;
@@ -536,9 +549,11 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         held_at_ = glyph_ != None ? -1 : now;
         holding_ = 0;
         hold_touch_ = false;
-        exit_lit_ = hit_ == Exit;
-        if (exit_lit_)
+        exit_lit_ = hit_ == Exit || hit_ == Find;
+        if (exit_lit_) {
+            word_ = hit_;
             exit_press_.down(now);
+        }
         row_ = e.y >= tok::vol_ringY - tok::vol_hit / 2 && e.y < tok::vol_ringY + tok::vol_hit / 2;
         x0_ = e.x;
         y0_ = ly_ = e.y;
@@ -651,6 +666,10 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         return Act::Ring;
     case Next:
         return Act::Next;
+    case Find:
+        exit_press_.reset();
+        hide(now);
+        return Act::Find;
     default:
         exit_press_.reset();
         hide(now);
@@ -895,6 +914,8 @@ Rect VolumeHud::box(int i) const
     switch (i) {
     case BExit:
         return part_[PExit].r;
+    case BFind:
+        return find_ ? part_[PFind].r : Rect{};
     case BNumber:
         return seek_in_ >= 0 ? part_[PNumber].r.unite(part_[PSeek].r) : part_[PNumber].r;
     case BPlus:
@@ -921,7 +942,7 @@ void VolumeHud::corners(const double* h, int* out) const
     const double flat[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     for (int i = 0; i < kBoxes; i++) {
         Rect r = box(i);
-        const double* m = i == BExit || i == BNumber || i == BArtist || i == BTitle ? flat : h;
+        const double* m = i == BExit || i == BFind || i == BNumber || i == BArtist || i == BTitle ? flat : h;
         int j = i * 8;
         for (int y : {r.y0, r.y1})
             for (int x : {r.x0, r.x1}) {
@@ -999,6 +1020,7 @@ void VolumeHud::look_key(const Look& l, int* out) const
                                l.cross ? fx_round(to_px(l.old[0].dx)) : 0,
                                l.cross ? alpha256(l.old[1].a) : 0,
                                l.cross ? fx_round(to_px(l.old[1].dx)) : 0,
+                               find_,
                                alpha256(l.exit_glow),
                                alpha256(l.press),
                                alpha256(l.seek)};
@@ -1092,21 +1114,18 @@ void VolumeHud::build_text(int i, Fonts& f, const TextStyle& st, const std::stri
     part_[i].owed = owed || f.owed_epoch() != asked;
 }
 
-void VolumeHud::build_exit_glow(Fonts& f)
+void VolumeHud::build_glow_word(int i, Fonts& f, const char* word, int x64, int base)
 {
     TextStyle es = role::volExit.style();
-    int x64, base;
-    exit_place(f, es, x64, base);
     int grow = px(tok::pressGlow + tok::pressGlowDilate) + 2;
-    Rect r = ink_box(f, es, "exit", x64, base).grow(grow).intersect(kScreen);
+    Rect r = ink_box(f, es, word, x64, base).grow(grow).intersect(kScreen);
     bool owed = false;
-    build_part(PExitGlow, r, [&](Canvas& c) {
+    build_part(i, r, [&](Canvas& c) {
         PressGlow pg;
         pg.follow(0, kOne, true);
-        owed = !pg.draw(c, f, {{es, "exit", x64 - r.x0 * 64, base - r.y0}}, 1, c.clip(), {},
-                        ms(tok::motion_pressGlow));
+        owed = !pg.draw(c, f, {{es, word, x64 - r.x0 * 64, base - r.y0}}, 1, c.clip(), {}, ms(tok::motion_pressGlow));
     });
-    part_[PExitGlow].owed = owed;
+    part_[i].owed = owed;
 }
 
 void VolumeHud::line_bases(Fonts& f, int& artist, int& title)
@@ -1457,18 +1476,30 @@ bool VolumeHud::build(Fonts& f, GlyphCache& g, bool spare, int groups)
         build_text(PLabel, f, ls, "volume", cx * 64 - f.width64(ls, "volume") / 2, base, kScreen);
         lw = true;
     }
-    if (!part_[PExit].ver || part_[PExit].owed) {
-        TextStyle es = role::volExit.style();
-        int ex64, ebase;
+    auto owes = [this](int i) { return !part_[i].ver || part_[i].owed; };
+    TextStyle es = role::volExit.style();
+    int ex64, ebase;
+    if (owes(PExit)) {
         exit_place(f, es, ex64, ebase);
         build_text(PExit, f, es, "exit", ex64, ebase, kScreen);
         lw = true;
     }
-    if (!part_[PExitGlow].ver || part_[PExitGlow].owed) {
-        build_exit_glow(f);
+    if (kFindWord && owes(PFind)) {
+        find_place(f, es, ex64, ebase);
+        build_text(PFind, f, es, "lyrics", ex64, ebase, kScreen);
         lw = true;
     }
-    if (lw && done("label", part_[PLabel].owed || part_[PExit].owed || part_[PExitGlow].owed))
+    if (owes(PExitGlow) || glow_word_ != word_) {
+        bool lyrics = word_ == Find;
+        if (lyrics)
+            find_place(f, es, ex64, ebase);
+        else
+            exit_place(f, es, ex64, ebase);
+        build_glow_word(PExitGlow, f, lyrics ? "lyrics" : "exit", ex64, ebase);
+        glow_word_ = word_;
+        lw = true;
+    }
+    if (lw && done("label", part_[PLabel].owed || !words_ready()))
         return true;
     bool nowed = false;
     if (numbers(f, spare, nowed) && done("numbers", nowed))
@@ -1544,6 +1575,12 @@ bool VolumeHud::build_lines(Fonts& f)
     return work;
 }
 
+bool VolumeHud::words_ready() const
+{
+    auto ready = [this](int i) { return part_[i].ver && !part_[i].owed; };
+    return ready(PExit) && ready(PExitGlow) && (!kFindWord || ready(PFind));
+}
+
 bool VolumeHud::prepared(int percent, const std::string& artist, const std::string& title, bool faces) const
 {
     int near[4];
@@ -1552,7 +1589,7 @@ bool VolumeHud::prepared(int percent, const std::string& artist, const std::stri
     return plate_ == kPlateSteps && ready(PNumber, percent) && ready(PNumLo, near[0]) && ready(PNumHi, near[1]) &&
            ready(PNumLo2, near[2]) && ready(PNumHi2, near[3]) && part_artist_ == artist && part_title_ == title &&
            !part_[PArtist].owed && !part_[PTitle].owed && part_[PLabel].ver && !part_[PLabel].owed &&
-           part_[PExit].ver && !part_[PExit].owed && part_[PExitGlow].ver && !part_[PExitGlow].owed && lift_set_ &&
+           words_ready() && lift_set_ &&
            lift_for_ == title && lift_artist_ == artist && lift_ready_ == faces;
 }
 
@@ -1646,8 +1683,10 @@ int VolumeHud::part_alpha(int i, const Look& l, fx pk) const
         return press_ == Ring ? mul_a(fx_mul(l.group, pk), tok::vol_discAlpha) : 0;
     case PExit:
         return mul_a(l.exit, tok::overlayLit);
+    case PFind:
+        return find_ ? mul_a(l.exit, tok::overlayLit) : 0;
     case PExitGlow:
-        return mul_a(fx_mul(l.exit, l.exit_glow), tok::overlayLit);
+        return glow_word_ == word_ ? mul_a(fx_mul(l.exit, l.exit_glow), tok::overlayLit) : 0;
     case PNumLo:
     case PNumHi:
     case PNumLo2:
@@ -1798,8 +1837,8 @@ int VolumeHud::part_ops(Frame* fr, int64_t now, uint16_t first) const
         else
             quad(i, a, flat_xform(i, l), Sample::Nearest, kScreen);
     }
-    quad(PExitGlow, part_alpha(PExitGlow, l, pk), Xform{}, Sample::Nearest, kScreen);
-    quad(PExit, part_alpha(PExit, l, pk), Xform{}, Sample::Nearest, kScreen);
+    for (int i : {PExitGlow, PExit, PFind})
+        quad(i, part_alpha(i, l, pk), Xform{}, Sample::Nearest, kScreen);
     Rect clip = line_clip(l);
     each_line(l, [&](int i, int a, fx dx) { quad(i, a, Xform::at(dx, 0), Sample::Nearest, clip); });
     return n;
@@ -1894,6 +1933,8 @@ void VolumeHud::warm(const std::string& artist, const std::string& title, std::v
     warm_add(out, role::volSeek.style(), "0123456789:-");
     warm_add(out, role::volLabel.style(), "volume");
     warm_add(out, role::volExit.style(), "exit");
+    if (kFindWord)
+        warm_add(out, role::volExit.style(), "lyrics");
 }
 
 int AdjustHud::fade_ms() { return (int)VolumeHud::close_ms(); }

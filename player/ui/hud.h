@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../core/event.h"
@@ -43,8 +44,8 @@ constexpr VolLay vol_lay()
 class VolumeHud {
 public:
     VolumeHud();
-    enum Hit { None = -1, Exit, Plus, Minus, Prev, Ring, Next };
-    enum class Act : uint8_t { None, Pass, Plus, Minus, Prev, Ring, Next, Volume, Seek, Draw, SeekEnd };
+    enum Hit { None = -1, Exit, Plus, Minus, Prev, Ring, Next, Find };
+    enum class Act : uint8_t { None, Pass, Plus, Minus, Prev, Ring, Next, Volume, Seek, Draw, SeekEnd, Find };
     struct Pos {
         bool on = false;
         int64_t ms = 0, dur = 0;
@@ -88,6 +89,7 @@ public:
         PNumLo2,
         PNumHi2,
         PSeek,
+        PFind,
         kParts
     };
     static constexpr int kPlateParts = PExit;
@@ -172,6 +174,12 @@ public:
         case Ring:
             h = fx_mul(tok::vol_ring / 2, size);
             break;
+        case Find:
+            x0 = find_left();
+            y0 = tok::vol_numberY - tok::adjustExit / 2;
+            x1 = tok::canvasW;
+            y1 = tok::vol_numberY + tok::adjustExit / 2;
+            return;
         case Next:
             gx = cx + fx_mul(tok::vol_skipX, k);
             break;
@@ -198,6 +206,9 @@ public:
             part_[i].value = -2;
     }
     void set_bottom_band(bool on) { bottom_band_ = on; }
+    bool set_find(bool on) { return std::exchange(find_, on) != on; }
+    bool find() const { return find_; }
+    bool words_ready() const;
     void set_near(int below, int above, int below2, int above2)
     {
         near_[0] = below;
@@ -252,7 +263,7 @@ public:
     void drop_touch();
     void cancel(int64_t now);
     int keep() const { return own_ && drag_ == Drag::Volume ? keep_ : -1; }
-    enum Box { BExit, BNumber, BPlus, BRow, BMinus, BLabel, BArtist, BTitle, kBoxes };
+    enum Box { BExit, BFind, BNumber, BPlus, BRow, BMinus, BLabel, BArtist, BTitle, kBoxes };
     fx tilt_k(int64_t now) const;
     void tilt_frame(int64_t now);
     void tilt(int64_t now, double& rx, double& ry, double& depth) const;
@@ -322,6 +333,7 @@ private:
     static void number_place(Fonts& f, const TextStyle& ns, const std::string& num, int& x64, int& base);
     static TextStyle label_style(int& base);
     static int text_right();
+    static constexpr fx find_left() { return tok::canvasW - tok::edge - tok::adjustExit; }
     static int pause_px();
     static int play_px();
     static std::string number_text(int percent) { return (percent < 10 ? "0" : "") + std::to_string(percent); }
@@ -335,7 +347,7 @@ private:
     bool corners_moved() const;
     template <class D> void build_part(int i, Rect r, D draw);
     void build_glyph(int i, const Coverage& cv, int cx, int cy);
-    void build_exit_glow(Fonts& f);
+    void build_glow_word(int i, Fonts& f, const char* word, int x64, int base);
     void build_value(int i, Fonts& f, int value);
     void near_values(int percent, int* out) const;
     bool numbers(Fonts& f, bool spare, bool& owed);
@@ -358,7 +370,7 @@ private:
     template <class F> void each_line(const Look& l, F fn) const;
     int part_ops(Frame* fr, int64_t now, uint16_t first) const;
     int64_t press_end() const;
-    bool shown_ = false;
+    bool shown_ = false, find_ = false;
     int percent_ = 0;
     bool playing_ = false;
     std::string artist_, title_;
@@ -367,7 +379,7 @@ private:
     fx back_from_ = kOne, scrim_from_ = kOne, close_from_ = kOne, close_scrim_ = kOne, num_from_ = kOne, close_k_ = kOne,
        close_size_ = kOne;
     bool at_rest_ = false, cross_swap_ = false, num_seek_ = false;
-    static constexpr int kLookKey = 19;
+    static constexpr int kLookKey = 20;
     int drawn_look_[kLookKey] = {};
     Line out_from_[2] = {{kOne, 0}, {kOne, 0}};
     bool held_ = false, own_ = false, drop_ = false, row_ = false, seeking_ = false, exit_lit_ = false, bottom_band_ = true;
@@ -386,7 +398,7 @@ private:
     fx tx_ = 0, ty_ = 0, drawn_tx_ = 0, drawn_ty_ = 0, drawn_k_ = 0, tilt_from_ = 0, tilt_lift_ = kOne;
     PartBuf part_[kParts];
     Press exit_press_;
-    int press_ = None;
+    int press_ = None, word_ = Exit, glow_word_ = None;
     int64_t press_up_ = -1;
     Up press_end_ = Up::Held;
     int corner_[kBoxes * 8] = {};

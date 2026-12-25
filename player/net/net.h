@@ -35,6 +35,7 @@ constexpr uint32_t kNetHoldScrob = 4;
 constexpr uint32_t kNetHoldWeb = 8;
 constexpr uint32_t kNetHoldFetch = 16;
 constexpr uint32_t kNetHoldSign = 32;
+constexpr uint32_t kNetHoldFind = 64;
 
 struct HttpRequest {
     std::string method = "GET", url;

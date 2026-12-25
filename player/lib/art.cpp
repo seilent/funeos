@@ -5732,21 +5732,7 @@ PushCode ArtService::import_job(PushJob& j)
         return PushCode::Busy;
     if (unit && j.bytes.size() > kSrcMaxBytes)
         return PushCode::TooBig;
-    auto clean = [](const std::string& s) {
-        std::string out;
-        const char* p = s.data();
-        const char* e = p + s.size();
-        while (p < e) {
-            const char* at = p;
-            uint32_t c = utf8_next(p, e);
-            size_t n = (size_t)(p - at);
-            bool shortest = n == (c < 0x80 ? 1u : c < 0x800 ? 2u : c < 0x10000 ? 3u : 4u);
-            if (c == 0xFFFD || !shortest || (c >= 0xD800 && c < 0xE000) || c > 0x10FFFF || text_control(c))
-                continue;
-            out.append(at, n);
-        }
-        return cap_meta(out);
-    };
+    auto clean = [](const std::string& s) { return cap_meta(text_plain(s)); };
     j.head.source = clean(j.head.source);
     j.head.credit = clean(j.head.credit);
     int w = 0, h = 0;

@@ -6,6 +6,7 @@
 #include <set>
 #include <utility>
 
+#include "../lib/util.h"
 #include "../net/api.h"
 #include "../net/fetchnames.h"
 #include "../net/scrob.h"
@@ -32,6 +33,9 @@ constexpr int kNeteaseCap = 3;
 constexpr size_t kNeteaseRows = 256;
 constexpr size_t kLrclibRows = 256;
 constexpr size_t kLrclibNameCap = 4096;
+constexpr uint64_t kFindBodyCap = 512 * 1024;
+constexpr size_t kFindRows = 10, kFindNameCap = 512;
+constexpr double kFindMaxS = 86400;
 
 int64_t secs(uint32_t ms) { return ((int64_t)ms + 500) / 1000; }
 
@@ -100,7 +104,7 @@ void LrclibJson::value(JsonTok t, const std::string& text)
 
 class LrclibList : public ScrobJson {
 public:
-    LrclibList() : ScrobJson(kLyricsBodyCap + 1) {}
+    explicit LrclibList(uint64_t cap = kLyricsBodyCap) : ScrobJson(cap + 1) {}
     std::vector<LrclibRow> rows;
 
 protected:
@@ -379,12 +383,13 @@ private:
 
 struct NeSong {
     int64_t id = 0, dt = 0;
+    std::string name, artist;
     std::vector<std::string> cores, keys;
 };
 
 class NeteaseJson : public ScrobJson {
 public:
-    NeteaseJson() : ScrobJson(kLyricsBodyCap + 1) {}
+    explicit NeteaseJson(uint64_t cap = kLyricsBodyCap) : ScrobJson(cap + 1) {}
     JNum code;
     bool nolyric = false, uncollected = false, has_lyric = false;
     std::string lyric;
@@ -437,6 +442,10 @@ void NeteaseJson::close()
 {
     if (path_.size() != 4 || !in_song() || !has_id_ || songs.size() >= kNeteaseRows)
         return;
+    cur_.name = name_;
+    for (const std::string& a : ar_names_)
+        if (!a.empty())
+            cur_.artist += (cur_.artist.empty() ? "" : ", ") + a;
     names_.push_back(name_);
     for (const std::string& n : names_)
         if (n.size() <= kLrcCap)
@@ -528,14 +537,20 @@ NeteaseChain::NeteaseChain(const FetchItem& it, std::string agent) : it_(it), ag
     advance();
 }
 
+FetchAsk netease_ask(const char* url, std::string body, const std::string& agent)
+{
+    FetchAsk a = lyrics_ask(url, agent);
+    a.req.hosts = {kNeteaseHost};
+    a.req.method = "POST";
+    a.req.body = std::move(body);
+    a.req.headers.emplace_back("Referer", kNeteaseReferer);
+    a.req.headers.emplace_back("Content-Type", "application/x-www-form-urlencoded");
+    return a;
+}
+
 void NeteaseChain::post(const char* url, std::string body)
 {
-    ask_ = lyrics_ask(url, agent_);
-    ask_.req.hosts = {kNeteaseHost};
-    ask_.req.method = "POST";
-    ask_.req.body = std::move(body);
-    ask_.req.headers.emplace_back("Referer", kNeteaseReferer);
-    ask_.req.headers.emplace_back("Content-Type", "application/x-www-form-urlencoded");
+    ask_ = netease_ask(url, std::move(body), agent_);
     ready_ = true;
 }
 
@@ -760,6 +775,86 @@ private:
     std::string agent_;
 };
 
+FindAsk find_ask(FetchAsk a, std::shared_ptr<FindReader> r)
+{
+    a.req.body_cap = kFindBodyCap;
+    a.parse = 2 * kFindBodyCap;
+    return {std::move(a), std::move(r)};
+}
+
+bool find_text(const std::string& s) { return s.size() <= kLrcCap && !uni_blank(s); }
+
+class LrclibFind : public FindReader {
+public:
+    FetchVerdict read(int status, const std::string& body, std::string& text, bool& ro) override;
+};
+
+FetchVerdict LrclibFind::read(int status, const std::string& body, std::string& text, bool& ro)
+{
+    (void)status;
+    (void)text;
+    ro = false;
+    LrclibList j(kFindBodyCap);
+    j.feed((const uint8_t*)body.data(), body.size());
+    j.end();
+    if (j.bad())
+        return FetchVerdict::Failed;
+    std::set<std::pair<std::string, int64_t>> had;
+    for (LrclibRow& r : j.rows) {
+        r.track = trim(text_plain(r.track));
+        r.artist = trim(text_plain(r.artist));
+    }
+    for (bool synced : {true, false})
+        for (LrclibRow& r : j.rows) {
+            std::string& t = synced ? r.synced : r.plain;
+            bool timed = r.has_synced && find_text(r.synced);
+            if (hits.size() >= kFindRows || r.instrumental || timed != synced || !(synced ? timed : r.has_plain) ||
+                !find_text(t) || r.track.empty() || r.track.size() > kFindNameCap || r.artist.size() > kFindNameCap)
+                continue;
+            int64_t ms = r.dur.on && r.dur.d > 0 && r.dur.d < kFindMaxS ? (int64_t)(r.dur.d * 1000) : 0;
+            if (!had.insert({lyric_fold(r.track) + "\n" + lyric_fold(r.artist), (ms + 500) / 1000}).second)
+                continue;
+            hits.push_back({std::move(r.track), std::move(r.artist), std::move(t), 0, ms});
+            r.instrumental = true;
+        }
+    return hits.empty() ? FetchVerdict::Empty : FetchVerdict::More;
+}
+
+class NeteaseFind : public FindReader {
+public:
+    explicit NeteaseFind(bool lyric) : lyric_(lyric) {}
+    FetchVerdict read(int status, const std::string& body, std::string& text, bool& ro) override;
+
+private:
+    bool lyric_;
+};
+
+FetchVerdict NeteaseFind::read(int status, const std::string& body, std::string& text, bool& ro)
+{
+    (void)status;
+    ro = false;
+    NeteaseJson j(kFindBodyCap);
+    j.feed((const uint8_t*)body.data(), body.size());
+    j.end();
+    if (j.bad() || !j.code.on || j.code.l != kNeteaseOk)
+        return FetchVerdict::Failed;
+    if (lyric_) {
+        bool synced = false;
+        if (j.nolyric || j.uncollected || !j.has_lyric || j.lyric.size() > kLrcCap ||
+            !netease_text(j.lyric, text, synced))
+            return FetchVerdict::Empty;
+        return FetchVerdict::Text;
+    }
+    for (NeSong& s : j.songs) {
+        s.name = trim(text_plain(s.name));
+        s.artist = trim(text_plain(s.artist));
+        if (hits.size() < kFindRows && !s.name.empty() && s.name.size() <= kFindNameCap &&
+            s.artist.size() <= kFindNameCap)
+            hits.push_back({std::move(s.name), std::move(s.artist), std::string(), s.id, s.dt > 0 ? s.dt : 0});
+    }
+    return hits.empty() ? FetchVerdict::Empty : FetchVerdict::More;
+}
+
 }
 
 std::unique_ptr<FetchSource> fetch_lrclib(const std::string& version)
@@ -770,6 +865,29 @@ std::unique_ptr<FetchSource> fetch_lrclib(const std::string& version)
 std::unique_ptr<FetchSource> fetch_netease(const std::string& version)
 {
     return std::make_unique<NeteaseSource>(scrob_agent(version));
+}
+
+FindAsk find_lrclib(const std::string& version, const std::string& title, const std::string& artist)
+{
+    std::string url = std::string(kLrclibSearch) + "?track_name=" + api_enc(title);
+    if (!artist.empty())
+        url += "&artist_name=" + api_enc(artist);
+    FetchAsk a = lyrics_ask(url, scrob_agent(version));
+    a.req.hosts = {kLrclibHost};
+    return find_ask(std::move(a), std::make_shared<LrclibFind>());
+}
+
+FindAsk find_netease(const std::string& version, const std::string& title, const std::string& artist)
+{
+    std::string q = artist.empty() ? title : title + " " + artist;
+    return find_ask(netease_ask(kNeteaseSearch, "s=" + api_form(q) + "&type=1&limit=10&offset=0", scrob_agent(version)),
+                    std::make_shared<NeteaseFind>(false));
+}
+
+FindAsk find_netease_text(const std::string& version, int64_t id)
+{
+    return find_ask(netease_ask(kNeteaseLyric, "id=" + std::to_string(id) + "&lv=1&tv=-1", scrob_agent(version)),
+                    std::make_shared<NeteaseFind>(true));
 }
 
 void fetch_names(FetchItem& it)

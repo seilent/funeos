@@ -76,6 +76,7 @@
 #include "fetch.h"
 #include "fetchart.h"
 #include "fetchlyrics.h"
+#include "lyricfind.h"
 #include "scrobsend.h"
 #include "scrobsign.h"
 #include "../sig/sig.h"
@@ -11998,6 +11999,58 @@ std::string fonts_dir();
         acts.push_back({at + 100, [&app, to, y](int t) { app.event({Ev::TouchMove, t, to, y}, t); }});
         end = at + 100 + num(1, 500);
 #ifndef FD_ALSA
+    } else if (kind == "find") {
+        std::string how = f.size() > 2 ? f[2] : "vol";
+        static const std::map<std::string, FindState> states = {
+            {"loading", FindState::Loading}, {"results", FindState::Found},    {"nothing", FindState::Nothing},
+            {"nonet", FindState::NoNetwork}, {"cardfull", FindState::CardFull}, {"failed", FindState::Failed}};
+        auto st = states.find(how);
+        if (st == states.end() && how != "vol" && how != "sheet" && how != "title" && how != "artist") {
+            fprintf(stderr, "funeos: find needs vol, sheet, title, artist, loading, results, nothing, nonet, cardfull or "
+                            "failed\n");
+            broken = true;
+        }
+        int at = now_playing(kAlbumPivot, num(3, 4)) + 1000;
+        app.set_find_calls({[](uint32_t, const std::string&, const std::string&) {}, [](size_t) {}, [] {}});
+        acts.push_back({at, [&app](int t) {
+                            app.shot_lyrics(Lyrics(), false);
+                            FindView v;
+                            v.can = true;
+                            v.seq = 1;
+                            app.set_find_view(v, t);
+                        }});
+        key(at + 100, board::kCwLouder ? Ev::KnobCw : Ev::KnobCcw);
+        at += 100;
+        if (how != "vol") {
+            std_tap(at + 1200, tok::canvasW - tok::edge - tok::adjustExit / 2, tok::vol_numberY);
+            at += 2400;
+        }
+        if (how == "title" || how == "artist") {
+            if (how == "artist")
+                key(at, Ev::KnobCw);
+            key(at + 200, Ev::KnobSelect);
+            at += 200;
+        }
+        if (st != states.end()) {
+            key(at, Ev::KnobCw);
+            key(at + 120, Ev::KnobCw);
+            key(at + 300, Ev::KnobSelect);
+            at += 1300;
+            FindView v;
+            v.can = true;
+            v.seq = 2;
+            v.state = st->second;
+            if (v.state == FindState::Found)
+                v.rows = {{"Harbour Lights", "Copper Kettle Choir", 221000},
+                          {"Harbour Lights (Live)", "Copper Kettle Choir", 254000},
+                          {"Morning Platforms Where the Harbour Lanterns Wait for a Tide",
+                           "Lantern Hill and the Copper Kettle Choir", 263000},
+                          {"Harbour Lights", "", 219000},
+                          {"夜明けの空", "ヨミビト", 197000},
+                          {"Harbour Light", "Nolu Fine", 0}};
+            acts.push_back({at, [&app, v](int t) { app.set_find_view(v, t); }});
+        }
+        end = at + num(1, 1000);
     } else if (kind == "lymode") {
         std::string how = f.size() > 2 ? f[2] : "short";
         int at = now_playing(kAlbumPivot, 3) + 1000;
@@ -15343,6 +15396,7 @@ std::string fonts_dir();
                         "playlists:MS[:N|sheet|none|play|unread|unreadopen|unreadrow|favunread], pledit:MS:pick|many|new|full|favfull|sheet|delete, plview:MS[:sheet|fav|play|fav:play|favunread|empty|head:ja|ar|th|en|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty|gone[:tap]], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp[:history]|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
+                        "find:MS:vol|sheet|title|artist|loading|results|nothing|nonet|cardfull|failed[:DETENTS], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubalbumslong|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings|playlists[:in]], t4n:MS, t4nback:MS[:artist|album][:key|in][:qpoff], t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
@@ -17638,10 +17692,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_NET
     if (svc)
         companion.set_svc(&link_svc);
-    uint32_t ring_scrob = 0, ring_fetch = 0;
+    uint32_t ring_scrob = 0, ring_fetch = 0, ring_find = 0;
     std::unique_ptr<Fetch> fetch;
     std::unique_ptr<ScrobSend> scrob;
     std::unique_ptr<ScrobSignIn> sign;
+    std::unique_ptr<LyricFind> find;
     std::unique_ptr<ScrobWeb> sign_web;
     if (net) {
         ScrobOptions so;
@@ -17652,9 +17707,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         so.log = &cardlog;
         so.hosted = board::kHosted;
         if (engine)
-            so.raise = [e = engine.get(), &ring_scrob, &ring_fetch](uint32_t ms) {
+            so.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find](uint32_t ms) {
                 ring_scrob = ms;
-                e->raise_ring(std::max(ring_scrob, ring_fetch));
+                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find}));
             };
         so.hold = [n = net.get()](bool on) { n->hold(kNetHoldScrob, on); };
         so.woke = [&fetch](int64_t at) {
@@ -17688,9 +17743,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         fo.dev = dev_dir;
         fo.dir = dirs.data + "/" + kFetchDir;
         if (engine)
-            fo.raise = [e = engine.get(), &ring_scrob, &ring_fetch](uint32_t ms) {
+            fo.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find](uint32_t ms) {
                 ring_fetch = ms;
-                e->raise_ring(std::max(ring_scrob, ring_fetch));
+                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find}));
             };
         fo.room = [&app] { return app.gate_room(); };
         fo.names = fetch_names;
@@ -17700,7 +17755,26 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         for (std::unique_ptr<FetchSource>& s : fetch_art(FUNEOS_VERSION))
             fetch->add(std::move(s));
         watch(fetch->event_fd());
-        companion.set_fetch_done([&fetch](const LrcDone& d) {
+        FindOptions fio;
+        fio.version = FUNEOS_VERSION;
+        fio.net = net.get();
+        fio.art = &art;
+        fio.hold = [n = net.get()](bool on) { n->hold(kNetHoldFind, on); };
+        if (engine)
+            fio.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find](uint32_t ms) {
+                ring_find = ms;
+                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find}));
+            };
+        fio.room = [&app] { return app.gate_room(); };
+        find = std::make_unique<LyricFind>(fio);
+        watch(find->event_fd());
+        app.set_find_calls({[l = find.get()](uint32_t t, const std::string& title, const std::string& artist) {
+                                l->search(t, title, artist);
+                            },
+                            [l = find.get()](size_t i) { l->pick(i); }, [l = find.get()] { l->stop(); }});
+        companion.set_fetch_done([&fetch, &find](const LrcDone& d) {
+            if (find)
+                find->lrc_done(d);
             if (fetch)
                 fetch->lrc_done(d);
         });
@@ -17770,10 +17844,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         scrob->set_hour(atoll(trim(FD_DEV_READ(dev_dir, "scrobhour")).c_str()));
         if (fetch)
             fetch->set_dev(quiet, form);
+        if (find)
+            find->set_quiet(quiet);
     };
     scrob_dev();
-    bool scrob_woke = false, fetch_woke = false, sign_woke = false, scrob_viewed = false;
-    int64_t scrob_next = 0, fetch_next = 0, sign_next = 0;
+    bool scrob_woke = false, fetch_woke = false, sign_woke = false, find_woke = false, scrob_viewed = false;
+    int64_t scrob_next = 0, fetch_next = 0, sign_next = 0, find_next = 0;
     ScrobSignFacts sign_facts;
     auto mtp_moves_end = [&]() {
         std::vector<M3uMove> moves;
@@ -18513,6 +18589,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             limit(sign->due(nms));
         if (fetch && fetch->due(nms) >= 0)
             limit(fetch->due(nms));
+        if (find && find->due(nms) >= 0)
+            limit(find->due(nms));
         if (web && web->next_at(nms) >= 0)
             limit(web->next_at(nms));
 #endif
@@ -18991,6 +19069,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             } else if (fetch && fd == fetch->event_fd()) {
                 fetch->drain();
                 fetch_woke = true;
+            } else if (find && fd == find->event_fd()) {
+                find->drain();
+                find_woke = true;
 #endif
             } else if (sys && fd == sys->fd()) {
                 sys->on_uevent();
@@ -19480,6 +19561,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             scrob->set_fetch(fetch->wake_wants());
             int64_t d = fetch->due(nms);
             fetch_next = std::min(d >= 0 ? d : INT64_MAX, nms + kFetchPollMs);
+        }
+        if (find && (find_woke || find->kicked() || nms >= find_next)) {
+            find_woke = false;
+            bool ring = !engine || !player.playing() || engine->ring_raised();
+            find->tick(nms, find_facts(app, net.get(), nms, ring));
+            app.set_find_view(find->view(), nms);
+            int64_t d = find->due(nms);
+            find_next = d >= 0 ? d : nms + kFetchPollMs;
         }
 #endif
         prof::src_end(ps);

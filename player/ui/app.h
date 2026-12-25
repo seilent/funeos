@@ -29,6 +29,7 @@
 #include "../bt/btart.h"
 #include "../bt/guard.h"
 #include "../lib/cardlog.h"
+#include "../lib/lyricfind.h"
 #include "../lib/svcplay.h"
 #include "../link/library.h"
 #include "../link/server.h"
@@ -724,6 +725,8 @@ public:
     void set_scrob_parked(uint8_t bits, int64_t now);
     void set_scrob_view(const ScrobView& v, int64_t now);
     void set_scrob_calls(ScrobCalls c) { scrob_calls_ = std::move(c); }
+    void set_find_calls(FindCalls c) { find_calls_ = std::move(c); }
+    void set_find_view(const FindView& v, int64_t now);
     const ScrobView& scrob_view() const { return scrob_v_; }
     static bool wall_known(int64_t wall);
     int wifi_glyph() const { return wifi_glyph_; }
@@ -2484,7 +2487,7 @@ private:
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
              album = false, np_keys = false, firmware = false, web = false, led = false, named = false, speed = false,
              np_book = false, np_speed = false, np_variant = false, np_shuffle = false, np_repeat = false,
-             format = false, read = false, lists = false, scrob = false;
+             format = false, read = false, lists = false, scrob = false, find = false, results = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0, zone = 0, zone_country = -1;
@@ -2532,10 +2535,11 @@ private:
         EqField field = EqField::Type;
         std::string title, value, path;
         bool line = false, mixed = false;
+        std::string sub = {};
         bool operator==(const RowItem& o) const
         {
             return key == o.key && field == o.field && title == o.title && value == o.value && path == o.path &&
-                   line == o.line && mixed == o.mixed;
+                   line == o.line && mixed == o.mixed && sub == o.sub;
         }
         bool same(const RowItem& o) const { return key == o.key && field == o.field && path == o.path; }
     };
@@ -2930,7 +2934,7 @@ private:
             return true;
 #endif
         return sheet_.row || sheet_.band || sheet_.import || sheet_.choice || sheet_.backups || sheet_.lyrics ||
-               sheet_.pictures || sheet_.playlists || sheet_.firmware || sheet_.format;
+               sheet_.pictures || sheet_.playlists || sheet_.firmware || sheet_.format || sheet_.find;
     }
     std::vector<RowItem> row_group();
     int row_edit(const std::vector<RowItem>& items);
@@ -3573,6 +3577,15 @@ private:
     int32_t lyric_live(uint64_t id) const;
     uint64_t lyrics_id() const;
     void open_lyrics_sheet(int64_t now);
+    bool find_can() const;
+    bool find_stays() const;
+    void find_tick(int64_t now);
+    void open_find_sheet(int64_t now);
+    void find_menu(int64_t now);
+    std::vector<RowItem> find_rows() const;
+    void find_search(int64_t now);
+    void find_back(int64_t now);
+    void find_accept(const RowItem& it, int64_t now);
     void open_speed_sheet(int64_t now);
     void speed_pick(int64_t now);
     void book_skip(int64_t ms, int64_t now);
@@ -7496,6 +7509,11 @@ private:
     SvcLoginPage svc_login_;
     ScrobView scrob_v_;
     ScrobCalls scrob_calls_;
+    FindCalls find_calls_;
+    FindView find_view_;
+    std::string find_title_, find_artist_;
+    uint64_t find_id_ = 0;
+    bool find_due_ = false;
     ScrobLoginSend scrob_send_;
     ScrobRowView scrob_sheet_v_;
     int scrob_target_ = 0;

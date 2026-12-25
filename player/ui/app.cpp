@@ -19745,6 +19745,8 @@ std::vector<SettingsPage::Item> App::sheet_lines() const
 std::vector<App::RowItem> App::row_group()
 {
     std::vector<RowItem> out;
+    if (sheet_.find)
+        return find_rows();
     if (sheet_.lyrics) {
         out.push_back({SettingsPage::Key::None, EqField::Type, "OFFSET", lyr_field_.text()});
         return out;
@@ -20198,7 +20200,7 @@ void App::eq_sheet_act(EqPane::Act a, int64_t now)
 
 void App::row_menu(const RowItem& focus, int64_t now)
 {
-    std::vector<std::string> values;
+    std::vector<std::string> values, subs;
     std::vector<bool> mixed, paths, splits;
     sheet_verbs_.clear();
     int lines = 0, at = -1;
@@ -20207,6 +20209,7 @@ void App::row_menu(const RowItem& focus, int64_t now)
         sheet_verbs_.push_back(it.title);
         values.push_back(it.value);
         mixed.push_back(it.mixed);
+        subs.push_back(it.sub);
         paths.push_back(it.key == SettingsPage::Key::Binary);
         splits.push_back(sheet_.firmware || it.key == SettingsPage::Key::GoBack);
         lines += it.line;
@@ -20219,6 +20222,8 @@ void App::row_menu(const RowItem& focus, int64_t now)
     menu_.cells(std::move(values), std::move(mixed), row_edit(row_items_));
     menu_.path_rows(std::move(paths));
     menu_.split_rows(std::move(splits));
+    if (sheet_.results)
+        menu_.lead_parts(std::move(subs), true);
     if (sheet_.playlists)
         menu_.mark(through_mark(row_items_));
     if (at >= 0)
@@ -20229,7 +20234,7 @@ void App::row_tick(int64_t now)
 {
     if (!rows_open() || over_ != Over::Sheet || over_closing_ || sheet_.led)
         return;
-    if (sheet_.lyrics && !lyrics_sheet_ok()) {
+    if ((sheet_.lyrics && !lyrics_sheet_ok()) || (sheet_.find && !find_stays())) {
         close_row_sheet(false, now);
         return;
     }
@@ -20289,6 +20294,8 @@ void App::close_row_sheet(bool instant, int64_t now)
     if (q && (sheet_.choice ? q->end_pick(now) : q->end_field(now)))
         eq_changed(now);
     bool draft = sheet_.lyrics && lyr_field_.editing();
+    if (std::exchange(sheet_.find, false) && find_calls_.stop)
+        find_calls_.stop();
     sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = sheet_.backups = sheet_.lyrics =
         sheet_.pictures = sheet_.playlists = sheet_.firmware = sheet_.led = sheet_.format = false;
     sheet_.zone = 0;
@@ -20384,6 +20391,10 @@ void App::row_accept(int64_t now)
     if (i < 0 || i >= (int)row_items_.size() || row_items_[(size_t)i].line)
         return;
     RowItem it = row_items_[(size_t)i];
+    if (sheet_.find) {
+        find_accept(it, now);
+        return;
+    }
 #ifdef FD_BOARD_A105
     if (reboot_sheet_) {
         close_row_sheet(false, now);
@@ -20588,7 +20599,7 @@ void App::row_tap(int i, int64_t now)
 bool App::row_typed(int i) const
 {
     if (!rows_open() || sheet_.import || sheet_.backups || sheet_.pictures || sheet_.playlists || sheet_.type ||
-        sheet_.choice || sheet_.zone || sheet_.firmware || sheet_.led || sheet_.format || i < 0 ||
+        sheet_.choice || sheet_.zone || sheet_.firmware || sheet_.led || sheet_.format || sheet_.find || i < 0 ||
         i >= (int)row_items_.size() ||
         row_items_[(size_t)i].line)
         return false;
@@ -20643,6 +20654,8 @@ void App::row_back(int64_t now)
         zone_back(now);
     else if (sheet_.choice)
         choice_close(false, now);
+    else if (sheet_.find && sheet_.results)
+        find_back(now);
     else if (row_field())
         row_drop(now);
     else
@@ -24816,6 +24829,8 @@ bool App::row_reopen(int64_t now)
         open_band_sheet(r.band, r.out, r.field, now);
     if (r.kind == 3 && r.track && lyrics_id() == r.track)
         open_lyrics_sheet(now);
+    if (r.kind == 4 && find_stays())
+        open_find_sheet(now);
     if (r.adjust && over_ == Over::Sheet && rows_open()) {
         row_accept(now);
         if (row_field())
@@ -25002,6 +25017,10 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
         }
         if (target == KbTarget::EqRename && eqs_.rename_preset(eq_rename_, text, now))
             eq_changed(now);
+        if (target == KbTarget::FindTitle)
+            find_title_ = text;
+        if (target == KbTarget::FindArtist)
+            find_artist_ = text;
         if (target == KbTarget::PlRename)
             run_list_rename(text, now);
         if (target == KbTarget::EqValue && edited) {
@@ -26642,6 +26661,10 @@ void App::vol_touch(const Event& e, int64_t now)
         over_dirty_ = true;
         break;
     case VolumeHud::Act::Draw:
+        over_dirty_ = true;
+        break;
+    case VolumeHud::Act::Find:
+        find_due_ = true;
         over_dirty_ = true;
         break;
     case VolumeHud::Act::SeekEnd:
@@ -31854,6 +31877,7 @@ void App::tick_at(int64_t now)
         open_pair_ask(now);
     if constexpr (board::kReader)
         read_tick(now);
+    find_tick(now);
     row_tick(now);
     if constexpr (board::kStyleUi)
         if (style_on() && band_hold_due(now))
@@ -34279,6 +34303,7 @@ void App::track_text(std::string& artist, std::string& title) const
 
 void App::open_volume(int64_t now)
 {
+    find_due_ = false;
     if ((np_moving() || panning() || pan_wait_.on || (phase_ == Phase::Np && var_at_ >= 0 && over_ == Over::None)) &&
         !po_) {
         vol_due_ = true;
@@ -34318,6 +34343,7 @@ void App::open_volume(int64_t now)
         vol_cap_said_ = false;
         behind_log_.clear();
     }
+    vol_.set_find(find_can());
     vol_.show(now, vol_pct(), vol_playing(), artist, title);
     over_dirty_ = true;
 }

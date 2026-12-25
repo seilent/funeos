@@ -23,7 +23,7 @@ constexpr int kMaxActs = 64;
 
 const char* const kNavNames[] = {"back", "home", "custom"};
 const char* const kButtonNames[] = {"play", "nowplaying", "bluetooth", "next", "shuffle", "search", "settings"};
-const char* const kVolNames[] = {"exit", "plus", "minus", "prev", "ring", "next"};
+const char* const kVolNames[] = {"exit", "plus", "minus", "prev", "ring", "next", "lyrics"};
 const char* const kPullNames[] = {"bluetooth", "wifi", "gain", "sleep", "dimmer", "brighter",
                                   "brightness", "prev", "play", "next", "track"};
 const char* const kAdjNames[] = {"exit", "up0", "down0", "up1", "down1"};
@@ -34,7 +34,7 @@ const char* const kDetailRings[] = {"play", "add", "shuffle"};
 
 static_assert(sizeof(kNavNames) / sizeof(*kNavNames) == NavBar::kSlots, "one name per nav slot");
 static_assert(sizeof(kButtonNames) / sizeof(*kButtonNames) == kNavButtons, "one name per nav button");
-static_assert(sizeof(kVolNames) / sizeof(*kVolNames) == VolumeHud::Next + 1, "one name per volume part");
+static_assert(sizeof(kVolNames) / sizeof(*kVolNames) == VolumeHud::Find + 1, "one name per volume part");
 static_assert(sizeof(kPullNames) / sizeof(*kPullNames) == PullDown::kItems, "one name per pulldown item");
 static_assert(sizeof(kAdjNames) / sizeof(*kAdjNames) == AdjustHud::Down1 + 1, "one name per adjust part");
 static_assert(sizeof(kPickerSlots) / sizeof(*kPickerSlots) == ClockPicker::kSlots, "one name per picker band slot");
@@ -1203,6 +1203,8 @@ uint16_t DevTree::Surf::sheet_cls(App& a, int i)
         return cls_setting((int)K::Eq);
     if (t.lyrics)
         return cls_sheet("lyrics offset");
+    if (t.find)
+        return t.results ? kClsData | kClsNet : items[(size_t)i] == "search" ? kClsNet : 0;
     if (t.speed)
         return 0;
     if (t.go_artist)
@@ -1367,7 +1369,7 @@ void DevTree::Surf::vol()
         return;
     fx k, size, band = v.bottom_band() ? canvas_h() - std_u(tok::gesture_bottom) : canvas_h();
     v.hit_look(now, k, size);
-    for (int p = VolumeHud::Exit; p <= VolumeHud::Next; p++) {
+    for (int p = VolumeHud::Exit; p <= (v.find() ? VolumeHud::Find : VolumeHud::Next); p++) {
         fx x0, y0, x1, y1;
         v.rect_of(p, k, size, x0, y0, x1, y1);
         Id id("vol");
@@ -1922,7 +1924,7 @@ bool DevTree::Surf::over_press(App& a, Id& id)
             return true;
         }
         int p = a.vol_.down_hit();
-        if (p < VolumeHud::Exit || p > VolumeHud::Next)
+        if (p < VolumeHud::Exit || p > VolumeHud::Find)
             return false;
         id.add("vol");
         id.part(kVolNames[p]);

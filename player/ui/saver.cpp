@@ -14275,8 +14275,8 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
         return holds_run(out.back().run, out.back().b);
     };
     bool bidi = d == Dir::Rtl || (keep && mv_bidi(s)), spaced = bidi || mv_west(s),
-         worded = words && !split && !bidi && spaced, joints = !split && !from && !spaced, tight = false,
-         whole_word = false;
+         worded = words && !split && !bidi && spaced, joints = !split && !from && !spaced,
+         halved = split && !from && !spaced && !lv, tight = false, whole_word = false;
     if (s.size() <= kBidiParaMax) {
         GlyphRun all = lv ? span(0, (uint32_t)s.size()) : mv_run(st, s, d, west64, s);
         bool whole = holds_run(all, 0);
@@ -14285,8 +14285,14 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
         MvWays ways;
         uint32_t cut = whole && !split ? 0
                                        : mv_cut(s, words, split, from, worded ? &comma : nullptr, &how, bidi,
-                                                joints ? &ways : nullptr);
-        if (whole && (!cut || (how != MvSeam::Edge && (spaced || how != MvSeam::Free)))) {
+                                                joints || halved ? &ways : nullptr);
+        MvSeam seam = MvSeam::Free;
+        MvWays apart;
+        const uint32_t own = halved ? mv_cut(s, words, false, 0, nullptr, &seam, bidi, &apart) : 0;
+        const bool parted = own && seam == MvSeam::Edge;
+        bool one = halved && !parted &&
+                   std::none_of(std::begin(ways.at), std::end(ways.at), [](uint32_t b) { return b > 0; });
+        if (whole && (!cut || one || (how != MvSeam::Edge && (spaced || how != MvSeam::Free)))) {
             out.push_back({0, std::move(all)});
             return true;
         }
@@ -14302,7 +14308,7 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
             auto g = std::find_if(all.g.begin(), all.g.end(), [&](const GlyphRun::G& q) { return q.byte >= b; });
             return (int64_t)(g == all.g.end() ? all.width64 : g->x64);
         };
-        const bool ranked = joints && !lv && how <= MvSeam::Count;
+        const bool ranked = halved || (joints && !lv && how <= MvSeam::Count);
         auto even = [&](uint32_t b, int most) {
             int64_t w = (int64_t)all.width64 + st.track64;
             return b && 100 * std::max(x_of(b), w - x_of(b)) <= most * w;
@@ -14329,28 +14335,40 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
             }
             return mv_word(before) && (gap ? mv_word(after) : !opens(after));
         };
-        whole_word = rough && ranked &&
+        const bool spans = parted && even(own, 76);
+        cut = spans ? own : cut;
+        how = spans ? seam : how;
+        const bool firm = spans || (halved && how == MvSeam::Edge &&
+                                    (cut == ways.at[(int)MvJoint::Word] || cut == ways.at[(int)MvJoint::Stem]));
+        whole_word = rough && ranked && !firm &&
                      std::any_of(std::begin(order), std::end(order), [&](const auto& q) { return level(q.first); });
         for (auto [j, most] : order)
-            if (ranked && even(ways.at[(int)j], most) && halves(ways.at[(int)j]))
+            if (ranked && !spans && !(firm && j > MvJoint::Stem) && even(ways.at[(int)j], most) &&
+                halves(ways.at[(int)j]))
                 return true;
-        if (ranked && even(ways.led, 75) && halves(ways.led))
+        if (ranked && !firm && even(ways.led, 75) && halves(ways.led))
             return true;
-        if (ranked && level(MvJoint::Compound) && halves(ways.at[(int)MvJoint::Compound]))
+        if (ranked && !firm && level(MvJoint::Compound) && halves(ways.at[(int)MvJoint::Compound]))
             return true;
         if (!ranked && ways.led && !lv && turns(cut) && level(MvJoint::Word) && halves(ways.at[(int)MvJoint::Word]))
             return true;
         tight = whole_word && halves(cut);
         if (tight)
             *rough = true;
+        if (tight && halved)
+            return false;
         out.clear();
         bool fit = !tight && row(0, cut);
         fit = fit && row(cut, (uint32_t)s.size());
-        if (fit && rough && *rough && ranked)
+        if (fit && rough && *rough && ranked && !firm)
             return false;
         if (fit)
             return how == MvSeam::Edge || (how == MvSeam::Run && spaced && mv_drawn_out(s, cut)) ||
                    (how <= MvSeam::Run && !(worded || bidi || (split && spaced)));
+        if (spans && rough) {
+            *rough = true;
+            return false;
+        }
         if (!tight && ways.led && !lv && halves(ways.led))
             return true;
         out.clear();
@@ -16652,9 +16670,10 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             bool ink = !blank_cp(c) && !mark_cp(c);
             c = mv_quote(c, prev, p, e, open);
             if (b > 0 && ink && !mv_tied(prev, c)) {
+                MvJoint j = mv_joint(past, c, p, e, inks);
                 int t = mv_break(back, script, past.letter(), c, true, false, bidi)  ? 1
-                        : mv_break(back, script, past.letter(), c, true, true, bidi) ? 2
-                        : width_cut(prev, c)                                         ? 3
+                        : mv_break(back, script, past.letter(), c, true, true, bidi) ? 2 + (j == MvJoint::Compound)
+                        : width_cut(prev, c)                                         ? 3 + (j == MvJoint::Inside)
                                                                                      : 0;
                 if (t)
                     pts.push_back({b, t, inks, !marked && particle_cp(prev), glyph_at(b), glyph_at(last)});
@@ -16701,38 +16720,36 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 return x.after > y.after;
             return x.wide != y.wide ? x.wide < y.wide : x.thin > y.thin;
         };
-        std::vector<const Pt*> t1, t2, t23;
+        std::vector<const Pt*> t1, pool[5];
         int ink0 = 0;
         for (const Pt& q : pts) {
             if (q.tier == 1 && q.ink - ink0 >= 2) {
                 t1.push_back(&q);
                 ink0 = q.ink;
             }
-            if (q.tier == 2)
-                t2.push_back(&q);
-            if (q.tier >= 2)
-                t23.push_back(&q);
+            for (int t = std::max(2, q.tier); q.tier >= 2 && t <= 4; t++)
+                pool[t].push_back(&q);
         }
         if (!t1.empty() && inks - t1.back()->ink < 2)
             t1.pop_back();
         bool base = (int)t1.size() < most;
-        Set best[4];
-        bool got[4] = {};
-        auto offer = [&](int t, const std::vector<const Pt*>& pool, const int* ix, int k) {
+        Set best[5];
+        bool got[5] = {};
+        auto offer = [&](int t, const std::vector<const Pt*>& from, const int* ix, int k) {
             Set s;
-            bool ok = t != 3;
+            bool ok = t < 3;
             for (size_t i = 0; base && i < t1.size(); i++)
                 s.cut[s.n++] = t1[i];
             for (int i = 0; i < k; i++) {
-                s.cut[s.n++] = pool[(size_t)ix[i]];
-                ok = ok || pool[(size_t)ix[i]]->tier == 3;
+                s.cut[s.n++] = from[(size_t)ix[i]];
+                ok = ok || from[(size_t)ix[i]]->tier == t;
             }
             if (!ok)
                 return;
             std::sort(s.cut, s.cut + s.n, [](const Pt* x, const Pt* y) { return x->b < y->b; });
             for (int i = 0; i < s.n; i++)
                 s.after += s.cut[i]->after;
-            if (score(s) && (!got[t] || beats(s, best[t], t == 3))) {
+            if (score(s) && (!got[t] || beats(s, best[t], t >= 3))) {
                 best[t] = s;
                 got[t] = true;
             }
@@ -16760,8 +16777,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         else if (!base)
             combos((int)t1.size(), most - 1, [&](const int* ix) { offer(1, t1, ix, most - 1); });
         for (int k = 1; base && k < most - (int)t1.size(); k++) {
-            combos((int)t2.size(), k, [&](const int* ix) { offer(2, t2, ix, k); });
-            combos((int)t23.size(), k, [&](const int* ix) { offer(3, t23, ix, k); });
+            for (int t = 2; t <= 4; t++)
+                combos((int)pool[t].size(), k, [&](const int* ix) { offer(t, pool[t], ix, k); });
         }
         Set pick;
         score(pick);
@@ -16770,10 +16787,11 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             pick = best[1];
             won = 1;
         }
-        for (int t = 2; t <= 3; t++)
+        for (int t = 2; t <= 4; t++)
             if (got[t] && 4 * best[t].size >= 5 * pick.size) {
-                pick = best[t];
-                won = t;
+                bool word = t == 4 && got[3] && best[3].size > pick.size && 4 * best[4].size < 5 * best[3].size;
+                won = word ? 3 : t;
+                pick = best[won];
             }
         brks = (uint8_t)pick.n;
         for (int i = 0; i < pick.n; i++)

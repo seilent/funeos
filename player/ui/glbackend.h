@@ -1455,18 +1455,20 @@ private:
     struct LeftOp {
         const char *label = "", *why = "";
         uint16_t id = 0, layer = 0;
-        bool on = false;
+        bool on = false, flat = false;
     };
     static constexpr int kLeftAsks = 60, kLeftAfter = 12, kLeftSays = 64, kDevMissFrames = 5;
     static constexpr int64_t kLeftMs = std::min<int64_t>(2000, board::kGlHungNs / 2000000);
     const char* left_why(const Frame& f, GlLowered lw);
+    int left_at() const { return miss_.op >= 0 ? miss_.op : miss_.paint; }
     LeftOp* left_of(const char* label, const Op& o);
     void left_note(const Frame& f, int at, const char* why);
+    void left_flat(const Frame& f, const char* why);
     GlLowered lower_left(Frame& f, const FrameSources& src, GlStale& stale);
     bool left_land(Frame& f);
     GlStale left_, left_ask_, left_seen_;
     LeftOp lefts_[32];
-    const char* left_run_ = "";
+    const char *left_run_ = "", *refused_ = "";
     uint64_t left_form_ = 0;
     uint16_t misfits_[16] = {};
     int left_at_ = 0, left_said_ = 0, left_asks_ = 0;

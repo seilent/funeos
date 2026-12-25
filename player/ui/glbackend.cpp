@@ -977,12 +977,9 @@ void GlBackend::snap_gone()
     GpuWhy fw = p_->gpu_why();
     GpuFail why = flat_fail_of(fw);
     paths_.failed[why]++;
-    if constexpr (board::kGlLoss == board::GlLoss::End)
-        if (fw != GpuWhy::Down) {
-            char b[64];
-            std::snprintf(b, sizeof b, "gl end page snap: %s", kGpuFailName[why]);
-            crash::end(b);
-        }
+    static bool said = false;
+    if (board::kGlLoss == board::GlLoss::End && fw != GpuWhy::Down && !std::exchange(said, true))
+        fprintf(stderr, "funeos: gl page snap not made: %s\n", kGpuFailName[why]);
 }
 
 bool GlBackend::sampled(int key) const
@@ -5012,7 +5009,7 @@ GlBackend::LeftOp* GlBackend::left_of(const char* label, const Op& o)
 
 const char* GlBackend::left_why(const Frame& f, GlLowered lw)
 {
-    int at = miss_.op;
+    int at = left_at();
     if (board::kGlLoss != board::GlLoss::End || lw == GlLowered::Ok || at < 0 || at >= f.n)
         return nullptr;
     if (pool_fail_)
@@ -5050,6 +5047,16 @@ void GlBackend::left_note(const Frame& f, int at, const char* why)
             f.n, (unsigned)q.id, (unsigned)q.layer, key, key > 0 ? gpu_key_def(key).cls : -1, c.w, c.h);
 }
 
+void GlBackend::left_flat(const Frame& f, const char* why)
+{
+    for (int i = 0; i < f.n; i++)
+        if (f.ops[i].kind == OpKind::Group && gpu_group_key(f.ops[i].layer) == flat_.key) {
+            left_note(f, i, why);
+            if (LeftOp* l = left_of(f.label, f.ops[i]))
+                l->flat = true;
+        }
+}
+
 GlLowered GlBackend::lower_left(Frame& f, const FrameSources& src, GlStale& stale)
 {
     int was[Frame::kOps] = {};
@@ -5065,6 +5072,9 @@ GlLowered GlBackend::lower_left(Frame& f, const FrameSources& src, GlStale& stal
     for (int i = 0; i < f.n && left_ask_.any(); i++)
         if (left_ask_[(size_t)i])
             leave(i, kGpuFailName[kFailPool]);
+    for (int i = 0; i < f.n; i++)
+        if (const LeftOp* l = f.ops[i].kind == OpKind::Group ? left_of(f.label, f.ops[i]) : nullptr; l && l->flat)
+            leave(i, l->why);
 #if FD_DEVCTL
     auto forced = [&](int& left, auto is) {
         int at = left > 0 ? f.n - 1 : -1;
@@ -5084,7 +5094,7 @@ GlLowered GlBackend::lower_left(Frame& f, const FrameSources& src, GlStale& stal
         pool_fail_ = nostale_held_ = stand_used_ = false;
         lw = gl_lower(f, src, src_, cmd_, &stale, &miss_, &flat_, board::kGlLoss == board::GlLoss::End);
         const char* why = left_why(f, lw);
-        if (!why || !leave(miss_.op, why))
+        if (!why || !leave(left_at(), why))
             break;
     }
     for (int i = 0; i < f.n && left_.any(); i++)
@@ -5697,6 +5707,10 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         crash::end(b);
         return held();
     };
+    auto refuse = [&](const char* why) {
+        if (std::exchange(refused_, why) != why)
+            fprintf(stderr, "funeos: gl refused %s: %s, the frame is made again\n", run.label, why);
+    };
     auto stall = [&] {
         StallClock& c = stall_clock();
         uint64_t sent = own_up();
@@ -5711,7 +5725,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             c.since = now;
         } else if (now - c.since >= board::kGlHungNs / 1000000) {
             char why[64];
-            std::snprintf(why, sizeof why, "stall, no post or upload in %lld ms", (long long)(now - c.since));
+            std::snprintf(why, sizeof why, "stall, no post or upload in %lld ms%s%s", (long long)(now - c.since),
+                          *refused_ ? ", last " : "", refused_);
             return end(why);
         }
         return held();
@@ -5755,7 +5770,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                        (gl_route(board::GlKey::Part) == board::GlRoute::CpuFrame ||
                         gl_route(board::GlKey::Part) == board::GlRoute::Layer) &&
                        gl_route(board::GlKey::Lost) == board::GlRoute::End),
-                  "an end board holds the begin, lead and hold moves and ends on a cap or a loss");
+                  "an end board holds the begin, lead and hold moves, cuts a frame past the cap and ends on a loss");
     int64_t begin_owed = !run.rest && run.path == GpuPath::None ? id_owed() : 0;
     bool cold = begin_owed > kGpuBeginBytes;
     bool old = t == Try::Stale && left_late_;
@@ -5770,8 +5785,10 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             int r = (int)(std::mismatch(was, was + kGpuFails, paths_.failed).first - was);
             const GpuLayer* l = r == kFailKey && miss_.op >= 0 && miss_.op < f.n ? twins_->twin(miss_.layer) : nullptr;
             bool unready = l && !l->over && (!l->painted || l->rows < l->t.h);
-            if (r < kGpuFails && r != kFailPrep && r != kFailHold && r != kFailStale && r != kFailCold && !unready)
-                return end(kGpuFailName[r]);
+            if (r < kGpuFails && r != kFailPrep && r != kFailHold && r != kFailStale && r != kFailCold && !unready) {
+                refuse(kGpuFailName[r]);
+                return stall();
+            }
         }
     }
     if (run.path == GpuPath::None) {
@@ -5841,7 +5858,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         paths_.failed[why]++;
         if constexpr (board::kGlLoss == board::GlLoss::End) {
             if (fr == GpuPost::Gone && fw != GpuWhy::Down)
-                return end(kGpuFailName[why]);
+                left_flat(f, kGpuFailName[why]);
             return stall();
         }
         paths_.hold++;
@@ -5969,6 +5986,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 paths_.path++;
             }
             run.path = GpuPath::Gpu;
+            refused_ = "";
             run.holds = run.spent = 0;
             run.hold_vbl = -1;
             run.lower = lower_ns;
@@ -6061,7 +6079,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                           (gl_route(board::GlKey::Post) == board::GlRoute::Held &&
                            gl_route(board::GlKey::Lost) == board::GlRoute::End &&
                            gl_route(board::GlKey::Cap) == board::GlRoute::End),
-                      "an end board holds an unready or scoped post and ends on a loss or a cap");
+                      "an end board holds an unready, scoped or refused post and ends on a loss");
         if constexpr (board::kGlLoss == board::GlLoss::End) {
             GpuWhy w = p.gpu_why();
             if (r == GpuPost::Unready || (r == GpuPost::Mixed && w != GpuWhy::AfterPresent))
@@ -6070,7 +6088,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 return held();
             if (r == GpuPost::Gone) {
                 tally_post(r, w);
-                return end(kGpuFailName[w == GpuWhy::Table ? kFailTable : kFailDraws]);
+                refuse(kGpuFailName[w == GpuWhy::Table ? kFailTable : kFailDraws]);
+                return stall();
             }
         }
         tally_post(r, p.gpu_why());

@@ -892,6 +892,10 @@ struct Lower {
             Rect oc = shifted(o.clip, dx, dy).intersect(clip);
             if (o.kind == OpKind::Group) {
                 int end = frame_group_end(f, i, i1);
+                if (o.a <= 0) {
+                    i = end;
+                    continue;
+                }
                 if (o.xf.plain() && o.a >= 256 && !o.frozen) {
                     range(i + 1, end, gm, dx + o.xf.x, dy + o.xf.y, ga, oc, sclip);
                 } else if (o.xf.angle != 0 || o.frozen) {

@@ -57,6 +57,7 @@ ratchet|paint|tools/gfxbench.cpp|zm_forms|1
 ratchet|paint|tools/zmscene.h|zm_t2_ops|2
 ratchet|paint|tools/zmscene.h|zm_t3_push_ops|2
 ratchet|paint|tools/zmscene.h|zm_t4_pop_ops|2
+ratchet|paint|ui/app.cpp|App::draw_scene|1
 ratchet|paint|ui/app.cpp|App::np_snap_step|1
 ratchet|paint|ui/app.cpp|App::shot_np_snap_why|1
 ratchet|paint|ui/app.h|App|1

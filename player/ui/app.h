@@ -2336,9 +2336,10 @@ public:
                               kSaverOpFrame = kSaverOpGround + 2, kSaverOpRing = kSaverOpGround + 3,
                               kSaverOpPart = kSaverOpGround + 4, kSaverOpBand = kSaverOpPart + NowPlaying::kParts,
                               kSaverOpPage = kSaverOpBand + NowPlaying::kWakeBands, kSaverOpLayer = kSaverOpPage + 1,
-                              kSaverOpToast = kSaverOpLayer + 1;
-    static_assert(kSaverOpToast + 2 < op_ids(OpFamily::Np).end(),
-                  "the saver ops and the toast ops fit the np op block");
+                              kSaverOpToast = kSaverOpLayer + 1, kSaverOpNpGround = kSaverOpToast + 3,
+                              kSaverOpNp = op_ids(OpFamily::NpParts).first;
+    static_assert(kSaverOpNpGround + 4 <= op_ids(OpFamily::Np).end() && op_ids(OpFamily::NpParts).count >= Frame::kOps,
+                  "the saver ops and the toast ops fit the np op block, the parts of now playing their own");
     static constexpr uint16_t kMvOp = op_ids(OpFamily::Mv).first, kMvOpEnd = op_ids(OpFamily::Mv).end();
     static_assert(kMvOpEnd - kMvOp >= 2, "the mv ops start with a ground and a second pose");
     bool lock_shown() const { return lock_shown_; }
@@ -3406,7 +3407,11 @@ private:
     struct SaverHooks : FrameHooks {
         App& a;
         explicit SaverHooks(App& app) : a(app) {}
-        void after(Presenter&, int64_t& budget) override { a.strips_put(budget); }
+        void after(Presenter&, int64_t& budget) override
+        {
+            a.strips_put(budget);
+            a.sv_np_put(budget, -1);
+        }
         void posted(uint32_t seq) override { a.strips_posted(seq); }
     };
     static constexpr uint16_t kSvNp = 192, kSvRing = 193, kSvGround = 194, kSvFrame = 195, kSvSaver = 196,
@@ -3441,11 +3446,43 @@ private:
     void wake_ground_end(int64_t now);
     void saver_tail(Frame& f, int64_t at);
     void saver_show(Frame& f, Presenter& p, int64_t now, bool gpu = kSaverGpu);
+    void saver_black(int64_t now);
+    int64_t sv_waited(int64_t now) const;
     void saver_form();
     void saver_strips(int64_t now);
     void strips_put(int64_t& budget);
     void strips_posted(uint32_t seq);
     void draw_scene(int64_t now, Presenter& p);
+    enum SvPart : uint8_t { kSvText = 1, kSvArt = 2, kSvTicks = 4, kSvRest = 8, kSvGlow = 16, kSvStatus = 32 };
+    static constexpr uint8_t kSvNeed = kSvText | kSvArt | kSvTicks | kSvRest, kSvAll = 63;
+    bool sv_gpu() const;
+    bool sv_over() const { return sv_gpu() && (saver_.visible(now_) || wake_.t0 >= 0); }
+    bool sv_pic_whole(uint32_t gen) const;
+    uint8_t sv_np_part(uint16_t layer) const;
+    bool sv_np_whole(uint16_t layer, uint32_t version) const;
+    uint8_t sv_np_missing() const;
+    void sv_np_tick(int64_t now);
+    int sv_np_ids(uint16_t* ids) const;
+    void sv_np_put(int64_t& budget, int64_t allow);
+    void sv_np_warm();
+    void sv_np_see();
+    bool sv_art(bool& none);
+    void sv_np_land(int64_t now);
+    void sv_np_drew(int64_t now);
+    bool sv_np_moved() const;
+    uint32_t sv_laid_gen() const;
+    void sv_np_ready(int64_t now);
+    void sv_np_lay(int64_t now, bool strip);
+    void sv_np_ops(Frame& f, Rect part, const Xform& z, int a, uint16_t layer = 0);
+    void sv_ground_np(Frame& f, int a);
+    void sv_t16_ops(Frame& f, int64_t at, const char* label);
+    void sv_wake_ops(Frame& f, int64_t now);
+    void sv_scene_ops(Frame& f, int64_t now, const char* label);
+    bool sv_flat_take(int64_t now);
+    void sv_flat_drop();
+    void sv_fade_start(int64_t now);
+    bool sv_fade_wait(int64_t now);
+    void sv_fade_ops(Frame& f, int64_t now);
     uint16_t saver_pic(uint32_t gen, uint16_t id) const
     {
         return !saver_.strips_on() ? id : saver_.ground_slot(gen) ? kSvFrame : kSvGround;
@@ -5817,6 +5854,20 @@ private:
     uint32_t saver_shows_ = 1;
     bool saver_held_ = false;
     uint16_t saver_pics_[2] = {};
+    static constexpr int kSvIds = 10;
+    uint16_t sv_warm_[kSvIds] = {}, sv_op_ = 0;
+    int sv_warm_n_ = 0;
+    uint8_t sv_seen_ = 0;
+    int64_t sv_seen_at_ = -1, sv_flat_at_ = -1;
+    bool sv_under_ = false, sv_flat_on_ = false, sv_owed_ = false, sv_t16_ = false;
+    uint32_t sv_flat_ver_ = 0, sv_np_gen_ = 0;
+    uint8_t sv_np_drew_ = 0;
+    int sv_text_on_ = -1, sv_art_on_ = -1;
+    bool sv_np_late_ = false, sv_np_zoom_ = false;
+    int64_t sv_wait_at_ = -1, sv_wait_ms_ = 0, sv_keep_at_ = -1;
+    Rect sv_lit_;
+    uint64_t sv_lit_show_ = 0, sv_lit_directs_ = 0;
+    std::unique_ptr<Frame> sv_np_fr_;
     struct SaverTurn {
         int64_t at = -1, deferred = -1;
         bool hid = false, restart = false, dropped = false;

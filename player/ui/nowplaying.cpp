@@ -192,7 +192,7 @@ std::string_view title_of(const Player* player, const Snapshot* lib, uint32_t t)
 }
 
 void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, const std::string* browser,
-                const Player* player)
+                const Player* player, bool ahead)
 {
     std::shared_ptr<const Snapshot> lib = player ? player->library() : nullptr;
     uint32_t track = kNone, album = kNone, dur = 0, key = 0;
@@ -234,7 +234,7 @@ void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, c
     } else {
         if (browser)
             from_tail = *browser;
-        uint32_t t = player ? player->track() : kNone;
+        uint32_t t = !player ? kNone : ahead ? player->next_track() : player->track();
         key = player ? player->key() : 0;
         if (player && remote_track(t)) {
             const TrackView* v = player->remote().get(t);
@@ -263,9 +263,10 @@ void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, c
         }
     }
     if (queue) {
-        next = title_of(player, lib.get(), player->next_track());
+        uint32_t on = ahead ? 1 : 0;
+        next = title_of(player, lib.get(), ahead ? player->upcoming_track(2) : player->next_track());
         for (int i = 1; i < kNextLines; i++)
-            later[i - 1] = title_of(player, lib.get(), player->upcoming_track((uint32_t)i + 1));
+            later[i - 1] = title_of(player, lib.get(), player->upcoming_track((uint32_t)i + 1 + on));
     }
     s.track = track;
     s.album = album;
@@ -286,10 +287,11 @@ void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, c
     s.stretch = stretch;
 }
 
-NowPlaying::Shown NowPlaying::current() const
+NowPlaying::Shown NowPlaying::current(bool ahead) const
 {
     Shown s;
-    now_source(s, web_shown() ? web_ : nullptr, phone_shown() ? phone_ : nullptr, browser_, player_);
+    now_source(s, web_shown() ? web_ : nullptr, phone_shown() ? phone_ : nullptr, browser_, player_,
+               ahead);
     if (s.path.compare(0, 6, "phone:") == 0 && phone_from_ && !phone_from_->empty())
         s.from = *phone_from_;
     return s;
@@ -5498,23 +5500,27 @@ bool NowPlaying::np_retained(const Op& o, RetainedOps& out) const
     c->version = r >= 0 ? bd_ring_ver_[r] : rest_bd_ver_;
     c->src = kScreen;
     c->clip = o.clip;
-    c->blend = Blend::Copy;
-    c->a = 256;
+    c->a = std::clamp(o.a, 0, 256);
+    c->blend = c->a < 256 ? Blend::Over : Blend::Copy;
     f->rgb = palette(dark_scheme()).bg;
-    f->a = std::min(bd_drawn_.dim, 256);
+    f->a = std::min(bd_drawn_.dim, 256) * c->a >> 8;
     f->src = kScreen;
     f->clip = o.clip;
     return true;
 }
 
-Rect NowPlaying::text_box(const Shown& s) const
+Rect NowPlaying::text_box(const Shown& s) const { return text_box(s, drop_ref(s)); }
+
+Rect NowPlaying::text_ink_box(const Shown& s) const { return text_ink_box(s, drop_ref(s)); }
+
+Rect NowPlaying::text_box(const Shown& s, const Drop& d) const
 {
-    Rect r = text_ink_box(s);
+    Rect r = text_ink_box(s, d);
     r.y1 = std::min(r.y1, r.y0 + kTextBoxH);
     return r;
 }
 
-Rect NowPlaying::text_ink_box(const Shown& s) const
+Rect NowPlaying::text_ink_box(const Shown& s, const Drop& d) const
 {
     int y0 = kPortraitH, y1 = 0;
     auto line = [&](const Role& r, int base) {
@@ -5526,7 +5532,6 @@ Rect NowPlaying::text_ink_box(const Shown& s) const
         line(r, base);
         line(r, base + std::max(0, (int)b.lines.size() - 1) * gap);
     };
-    const Drop& d = drop_ref(s);
     if (!s.from.empty())
         lines(from_role(), d.base[0], d.head[0], d.gap[0]);
     lines(artist_role(), d.base[1], d.head[1], d.gap[1]);
@@ -5662,6 +5667,20 @@ Rect NowPlaying::status_rect() const
     return p[kPartStatus];
 }
 
+Rect NowPlaying::back_rect() const
+{
+    Scope scope(Fit::Kept, "np");
+    return back_ring_clip(kNpBackRing).intersect(kScreen);
+}
+
+int NowPlaying::cover_on() const
+{
+    for (int j = 0; j < kCovers; j++)
+        if (cover_[j].drawn && cover_[j].shown)
+            return cover_img(j) ? j : -1;
+    return -1;
+}
+
 Rect NowPlaying::status_box() const
 {
     Scope scope(Fit::Kept, "np");
@@ -5724,7 +5743,20 @@ void NowPlaying::covers(int64_t now)
         int x;
         bool shown, drawn;
     } want[kCovers];
-    int keep = sliding ? held_view_.cover : kept_cover(), n = 0, cap = keep >= 0 ? kCovers - 1 : kCovers;
+    const int had = kept_art();
+    if (keep_cover_ && !sliding && !held_view_.on && !seen_view_.on)
+        for (int j = 0; j < kCovers; j++) {
+            const Cover& c = cover_[j];
+            if (had < 0 && kept_art() < 0 && c.drawn && c.shown && cover_img(j) && c.track != shown_.track) {
+                art_keep_ = j;
+                art_keep_ver_ = cover_ver_[j];
+                tiles_.keep_tile(c.art ? nullptr : c.tile);
+            } else if (j == had && c.track == shown_.track) {
+                land_cover();
+            }
+        }
+    int keep = sliding ? held_view_.cover : kept_cover() >= 0 ? kept_cover() : kept_art();
+    int n = 0, cap = keep >= 0 ? kCovers - 1 : kCovers;
     auto add = [&](uint32_t track, int x, bool shown, bool drawn) {
         if (keep >= 0 && !drawn && track == cover_[keep].track)
             return;
@@ -5851,7 +5883,8 @@ const Image* NowPlaying::cover_img(int j) const
     const Cover& c = cover_[j];
     if (c.art)
         return art_ && art_->gen == c.art ? c.img : nullptr;
-    return c.shown || c.rev == tiles_.rev() ? c.img : nullptr;
+    bool pinned = j == art_keep_ && c.tile && c.tile == tiles_.kept_tile();
+    return c.shown || pinned || c.rev == tiles_.rev() ? c.img : nullptr;
 }
 
 bool NowPlaying::cover_owed() const
@@ -6022,12 +6055,12 @@ void NowPlaying::step(int64_t now)
         int hold = held_view_.on ? held_view_.text_slot : kept_.text;
         if (hold < 0 || text_slot_ == hold)
             text_slot_ ^= 1;
-        if (slot_key_[text_slot_] != k) {
-            slot_key_[text_slot_] = k;
-            text_ver_[text_slot_] = ++text_next_[text_slot_];
-        }
         slot_text_ = text_held_ ? held_ : shown_;
         slot_drop_ = drop_rec(text_held_ ? held_ : shown_);
+        if (slot_key_[text_slot_] != k)
+            text_bump(text_slot_, k, text_box(text_held_ ? held_ : shown_), slot_drop_);
+        if (text_ahead_.text == text_slot_)
+            text_ahead_.text = -1;
     }
     slot_box_ = text_box(text_held_ ? held_ : shown_);
     ahead_ = false;
@@ -6035,6 +6068,8 @@ void NowPlaying::step(int64_t now)
         std::string in = shown_key();
         int o = text_slot_ ^ 1;
         ahead_ = in != k;
+        if (ahead_)
+            text_ahead_.text = -1;
         if (ahead_ && slot_key_[o] != in) {
             slot_key_[o] = in;
             text_ver_[o] = ++text_next_[o];
@@ -6171,6 +6206,8 @@ bool NowPlaying::np_damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
     if (id == kPlainLayer)
         return np_bands(id, v0, v1, &r, 1) == 1;
+    if (id == kNpText0 || id == kNpText0 + 1)
+        return text_log_[id - kNpText0].span(v0, v1, r);
     return (id == rest_layer() && rest_log_.span(v0, v1, r)) || (id == kTailNpTicks && ticks_log_.span(v0, v1, r));
 }
 
@@ -6209,6 +6246,78 @@ void NowPlaying::set_keep(bool on)
     keep_ = on;
     if (!on)
         land_kept(true, true);
+}
+
+void NowPlaying::text_bump(int slot, const std::string& k, const Rect& box, const Drop& d)
+{
+    int up = std::max(px(tok::npArtTop) + d.art, d.base[2] + std::max(0, (int)d.head[2].lines.size() - 1) * d.gap[2] +
+                                                     fonts_.ink_descent(album_role().style().px) + 1),
+        down = std::min(px(tok::npArtTop) + d.art + d.side, d.base[3] - fonts_.ink_ascent(title_role().style().px) - 1);
+    TextAt& w = text_at_[slot];
+    uint32_t v = ++text_next_[slot];
+    if (w.v && w.v == text_ver_[slot] && w.box.y0 == box.y0 && w.box.y1 == box.y1 && w.up == up && w.down == down &&
+        !kLay.land && box.y0 < up && up < down && down < box.y1) {
+        const Rect parts[2] = {Rect{box.x0, box.y0, box.x1, up}, Rect{box.x0, down, box.x1, box.y1}};
+        text_log_[slot].add(w.v, v, parts, 2);
+    }
+    w = TextAt{v, up, down, box};
+    slot_key_[slot] = k;
+    text_ver_[slot] = v;
+}
+
+void NowPlaying::next_ahead(bool on)
+{
+    Scope scope(Fit::Kept, "np");
+    if (!on || !player_ || variant_ || web_shown() || lyrics_shown() || !by_ops() || !looked_ ||
+        held_view_.on || kept_.text >= 0 || ahead_ || text_held_ || pend_on_ || drag_.live || drag_.d != 0 ||
+        slide_busy() || player_->next_track() == kNone) {
+        text_ahead_.text = -1;
+        return;
+    }
+    if (dirty_)
+        return;
+    const uint64_t at[] = {player_->queue_rev(), player_->remote_rev(), (uint64_t)player_->repeat(), player_->track(),
+                           player_->next_track(), (uint64_t)text_slot_};
+    if (text_ahead_.text >= 0 && std::equal(std::begin(at), std::end(at), text_ahead_.at))
+        return;
+    text_ahead_.text = -1;
+    Shown s = current(true);
+    if (s.track == kNone)
+        return;
+    Drop d;
+    d.drop = drop_of(s, d);
+    if (d.drop < 0)
+        return;
+    std::string k = s.artist + '\x1f' + s.album_title + '\x1f' + s.title;
+    for (int i = 0; i < next_lines(); i++)
+        k += '\x1f' + (i ? s.later[(size_t)i - 1] : s.next);
+    k += '\x1f' + std::to_string(px(tok::npTitleY)) + '\x1f' + s.from + '\x1f' + drop_word(d) + '\x1f' + '0';
+    int o = text_slot_ ^ 1;
+    text_ahead_.box = text_box(s, d);
+    if (slot_key_[o] != k)
+        text_bump(o, k, text_ahead_.box, d);
+    text_ahead_.shown = std::move(s);
+    text_ahead_.drop = std::move(d);
+    text_ahead_.text = o;
+    std::copy(std::begin(at), std::end(at), text_ahead_.at);
+}
+
+void NowPlaying::set_keep_cover(bool on)
+{
+    keep_cover_ = on;
+    if (!on)
+        land_cover();
+}
+
+void NowPlaying::land_cover()
+{
+    if (art_keep_ < 0)
+        return;
+    art_keep_ = -1;
+    if (!held_view_.on && !seen_view_.on)
+        tiles_.keep_tile(nullptr);
+    ops_gen_++;
+    mark(kSiteLandKept);
 }
 
 void NowPlaying::land_kept(bool text, bool status)
@@ -6283,6 +6392,8 @@ int NowPlaying::np_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int c
         return rest_log_.bands(v0, v1, out, cap, true);
     if (id == kTailNpTicks)
         return ticks_log_.bands(v0, v1, out, cap, true);
+    if (id == kNpText0 || id == kNpText0 + 1)
+        return text_log_[id - kNpText0].bands(v0, v1, out, cap, true);
     if (id != kPlainLayer || v0 < 1 || v0 > v1 || v1 > plain_ver() || cap < 1)
         return -1;
     out[0] = plain_damage(v0, v1);
@@ -6555,18 +6666,19 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow, 
     for (int i = 0; i < kCovers; i++) {
         Rect r = cover_[i].drawn ? Rect{cover_[i].x, ar.y0, cover_[i].x + (ar.x1 - ar.x0), ar.y1}.intersect(kScreen)
                                  : Rect{};
-        bool img = cover_[i].img && !r.empty();
+        int j = kept_art() >= 0 && cover_[i].drawn && cover_[i].shown ? kept_art() : i;
+        bool img = cover_[j].img && !r.empty();
         if (!r.empty() && (phone_shown() ? img && art_a_ < 256 : !img || art_a_ < 256))
             fill(palette(dark_scheme()).tile, 256, r);
         else
             id++;
         if (img && art_a_ > 0) {
-            if (Op* o = quad((uint16_t)(kNpArt0 + i), cover_ver_[i], r)) {
+            if (Op* o = quad((uint16_t)(kNpArt0 + j), cover_ver_[j], r)) {
                 if (art_a_ >= 256)
                     o->blend = Blend::Copy;
                 else
                     o->a = art_a_;
-                int t = cover_[i].w, x = cover_[i].x, s = ar.x1 - ar.x0;
+                int t = cover_[j].w, x = cover_[i].x, s = ar.x1 - ar.x0;
                 if (t != s) {
                     fx k = fx_div(fx_int(s), fx_int(t));
                     o->src = {x, ar.y0, x + t, ar.y0 + t};
@@ -6672,10 +6784,11 @@ bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
         break;
     case kNpText0:
     case kNpText0 + 1:
-        if (id != kNpText0 + text_slot_ && id - kNpText0 != kept_.text && !ahead_)
+        if (id != kNpText0 + text_slot_ && id - kNpText0 != kept_.text && id - kNpText0 != text_ahead_.text && !ahead_)
             return false;
-        e.r = id - kNpText0 == kept_.text ? kept_.box
-                                          : text_box(text_held_ && id == kNpText0 + text_slot_ ? held_ : shown_);
+        e.r = id - kNpText0 == kept_.text   ? kept_.box
+              : id - kNpText0 == text_ahead_.text ? text_ahead_.box
+                                            : text_box(text_held_ && id == kNpText0 + text_slot_ ? held_ : shown_);
         e.version = text_ver_[id - kNpText0];
         break;
     default:
@@ -6988,9 +7101,13 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
     default: {
         const Shown& t = h                                              ? h->shown
                        : kept_.text >= 0 && id - kNpText0 == kept_.text ? kept_.shown
+                       : id - kNpText0 == text_ahead_.text                    ? text_ahead_.shown
                        : text_held_ && id == kNpText0 + text_slot_      ? held_
                                                                         : shown_;
-        const Drop* k = h ? &h->drop : kept_.text >= 0 && id - kNpText0 == kept_.text ? &kept_.drop : nullptr;
+        const Drop* k = h                                                ? &h->drop
+                        : kept_.text >= 0 && id - kNpText0 == kept_.text ? &kept_.drop
+                        : id - kNpText0 == text_ahead_.text                    ? &text_ahead_.drop
+                                                                         : nullptr;
         const Drop& d = k ? *k : drop_ref(t);
         auto lines = [&](const Role& r, const std::string& s, int i, int x64) {
             draw_lines(c, r.style(), s, d.head[i], x64, d.base[i] + oy, d.gap[i], alpha256(r.alpha),

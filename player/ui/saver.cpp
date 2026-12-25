@@ -2149,6 +2149,9 @@ void Saver::show(int64_t now, int64_t at)
     ar_.rng.seed(seed_);
     stepped_ = false;
     leg_ = GLeg::None;
+    rise_ = false;
+    black_due_ = false;
+    black_skips_ = 0;
     if (mv_want_) {
         mv_begin();
         return;
@@ -2241,7 +2244,7 @@ void Saver::warm_end()
     s.want_all(at);
     std::stable_sort(s.warm_.begin(), s.warm_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     std::unordered_map<uint64_t, bool> asked;
-    for (size_t i = 0; i < s.warm_.size() && fonts_.queued() < kWarmQueued; i += kPhases)
+    for (size_t i = 0; !strips_only() && i < s.warm_.size() && fonts_.queued() < kWarmQueued; i += kPhases)
         for (size_t j = i; j < i + kPhases && j < s.warm_.size(); j++) {
             const Later& k = s.warm_[j].second;
             s.hold(k, false);
@@ -2356,6 +2359,18 @@ void Saver::hide(int64_t now)
     hide_at_ = now;
     cut_due_ = key_until_ = -1;
     fade_.run(now, fade_.at(now), 0, ms(tok::motion_saver), Curve::Decel);
+}
+
+void Saver::fade_hold(int64_t now)
+{
+    if (fade_.done(now) && !shown_ && hide_at_ < 0)
+        return;
+    if (shown_) {
+        go(now);
+        return;
+    }
+    hide_at_ = now;
+    fade_.run(now, fade_.from, 0, ms(tok::motion_saver), Curve::Decel);
 }
 
 bool Saver::lit(int64_t now) const
@@ -2519,11 +2534,13 @@ void Saver::own_ground(std::unique_ptr<Image> g)
         ground_wait(gen_);
 }
 
+int64_t Saver::land_ms() const { return ms(rise_ ? tok::motion_saverFade : tok::motion_backdropFade); }
+
 [[gnu::section(".saverstart.ground_a")]]
 int Saver::ground_a(int64_t now) const
 {
     if (leg_ == GLeg::Landing) {
-        int64_t d = ms(tok::motion_backdropFade);
+        int64_t d = land_ms();
         return alpha256((fx)std::clamp<int64_t>(d > 0 ? (now - leg_at_) * kOne / d : kOne, 0, kOne));
     }
     if (leg_ != GLeg::Content)
@@ -2579,7 +2596,7 @@ void Saver::pair_a(int64_t now, int& a1, int& a2, int f) const
 
 int64_t Saver::leg_from(int64_t now) const
 {
-    return leg_ == GLeg::Landing && now - leg_at_ < ms(tok::motion_backdropFade) ? leg_at_ : -1;
+    return leg_ == GLeg::Landing && !rise_ && now - leg_at_ < land_ms() ? leg_at_ : -1;
 }
 
 bool Saver::ground_moving(int64_t now) const
@@ -2589,7 +2606,7 @@ bool Saver::ground_moving(int64_t now) const
     if (((paired() || ramped()) && pair_f(now) < 256) || first_f(now) < 256)
         return true;
     if (leg_ == GLeg::Landing)
-        return now - leg_at_ < ms(tok::motion_backdropFade);
+        return now - leg_at_ < land_ms();
     if (leg_ != GLeg::Content)
         return false;
     int64_t z = leg_at_ >= 0 ? leg_at_ : start_at_ >= 0 && light_at_ >= 0 ? np_zoom() : -1;
@@ -2604,6 +2621,7 @@ void Saver::grounded(int64_t now)
     Stage st = stage(now);
     bool content = start_at_ >= 0 &&
                    (st == Stage::Cut || (st == Stage::In && now < np_zoom() + ms(tok::motion_npWakeContentDelay)));
+    rise_ = false;
     leg_ = content ? GLeg::Content : GLeg::Landing;
     leg_at_ = content ? -1 : now;
     under_ = st == Stage::Scene || st == Stage::Whoosh || st == Stage::Gap ? palette(dark_scheme()).bg : tok::color_black;
@@ -7499,6 +7517,9 @@ void Saver::step(int64_t now)
     if (strips_on() && !ar_.lanes.empty() && ar_.serial != strips_go_ && now + kHeldTickMs >= ar_.scene_at) {
         if (strips_ok_ == ar_.serial || strips_late_ >= kStripWaitMs) {
             strips_go_ = ar_.serial;
+            if (strips_ok_ != ar_.serial)
+                log_info("funeos: saver strips %s wait bound %lld ms hit, %d strips not whole\n", name(ar_.scene),
+                         (long long)kStripWaitMs, strips_short_);
             if (strips_late_ > 0)
                 log_info("funeos: saver strips %s late %lld ms\n", name(ar_.scene), (long long)strips_late_);
             strips_late_ = 0;
@@ -7594,6 +7615,9 @@ void Saver::track_start(int64_t now, bool local)
         mv_track(now);
         return;
     }
+    Stage from = stage(now);
+    bool scene = from == Stage::Scene || from == Stage::Whoosh || from == Stage::Gap;
+    black_skips_ = cut_due_ >= 0 || (from == Stage::Cut && black_due_) ? black_skips_ + 1 : scene ? 1 : 0;
     if (cut_due_ >= 0) {
         full_ = true;
         return;
@@ -8000,6 +8024,7 @@ void Saver::cut(int64_t now)
 {
     from_scale_ = from_page_ = 0;
     ilude_ = ilude_scene_ = false;
+    black_due_ = true;
     start_at_ = ask_from_ = now;
     ready_at_ = light_at_ = hold_at_ = -1;
     black_ = uniform(ar_.rng, tok::motion_saverNpBlackMin, tok::motion_saverNpBlackMax);
@@ -8021,6 +8046,21 @@ void Saver::clear_lanes()
     early_.clear();
     if (swap && freed_)
         freed_();
+}
+
+int64_t Saver::black_end(int64_t now, int& skips)
+{
+    Stage st = stage(now);
+    if (!black_due_ || start_at_ < 0 || (st != Stage::In && st != Stage::Hold))
+        return -1;
+    bool lit = false;
+    for (Leg g : {Leg::Back, Leg::Rings, Leg::Next, Leg::Lines, Leg::Content})
+        lit = lit || leg(g, now - np_zoom()) > 0;
+    if (!lit)
+        return -1;
+    black_due_ = false;
+    skips = std::exchange(black_skips_, 0);
+    return now - start_at_;
 }
 
 void Saver::np_ready(int64_t now)
@@ -8895,6 +8935,8 @@ void Saver::ask_at(Lane& l, int64_t at)
 
 void Saver::ask_phases(const Lane& l, int64_t at)
 {
+    if (strips_only())
+        return;
     int angle = turned(l.spec->angle) ? l.spec->angle : 0, kind = angle ? Fonts::kAheadTurned : Fonts::kAheadUpright;
     for (const G* g : asks_) {
         uint32_t n = 0;
@@ -9192,8 +9234,9 @@ std::shared_ptr<Saver::TileJob> Saver::post_tile(const Spec& sp, const Image& sr
     int angle = turned(sp.angle) ? sp.angle : 0, side = std::min(src.w, src.h);
     Pt dir = pen_dir(sp);
     bool slot = full != nullptr;
-    uint32_t n = (uint32_t)w * (uint32_t)(angle ? w : h) * (angle ? 2 : 1);
-    uint32_t m = cut_src(side, w, h, angle, slot, kPhases);
+    bool one = strips_only();
+    uint32_t n = (uint32_t)w * (uint32_t)(angle && !one ? w : h) * (angle && !one ? 2 : 1);
+    uint32_t m = cut_src(side, w, h, one ? 0 : angle, slot, one ? 1 : kPhases);
     if (!fonts_.ahead_take(Fonts::kAheadTile, n, m))
         return nullptr;
     std::shared_ptr<TileJob> j = std::make_shared<TileJob>();
@@ -9204,9 +9247,10 @@ std::shared_ptr<Saver::TileJob> Saver::post_tile(const Spec& sp, const Image& sr
     j->h = h;
     j->angle = angle;
     j->dir = dir;
-    if (strips_on()) {
+    if (one) {
         j->no = ++strip_names_;
-        j->bytes += angle ? (size_t)w * h * sizeof(Pix) : 0;
+        j->bytes = cut_bytes(side, w, h, 0, Pt{1, 0}, slot) -
+                   (kPhases - 1) * ((size_t)(w + 1) * h * sizeof(Pix) + 2 * (size_t)h);
     }
     j->charge.bind(charge_);
     j->charge.set(j->bytes + (slot ? 0 : j->art->mem.size() * sizeof(Pix)));
@@ -9216,14 +9260,15 @@ std::shared_ptr<Saver::TileJob> Saver::post_tile(const Spec& sp, const Image& sr
     bool held = ar_.step_at < tile_hold_;
     fonts_.post_ahead(
         [j, held] {
-            bool built = cut(*j->art, j->w, j->h, j->angle, j->dir, j->slot, j->tile, j->cover,
+            bool flat = j->no && j->angle;
+            bool built = flat || cut(*j->art, j->w, j->h, j->angle, j->dir, j->slot, j->tile, j->cover,
                              j->angle ? j->span : nullptr, [&j] {
                 if (j.use_count() > 1)
                     return true;
                 tile_drops_++;
                 return false;
-            });
-            if (built && j->no && j->angle) {
+            }, j->no ? 1 : kPhases);
+            if (flat) {
                 int form = cut_form(std::min(j->art->w, j->art->h), j->w, j->h, 0, j->slot);
                 Image box;
                 std::vector<uint8_t> none;
@@ -9263,12 +9308,12 @@ size_t Saver::cut_bytes(int side, int w, int h, int angle, Pt dir, bool slot)
 }
 
 bool Saver::cut(const Image& src, int w, int h, int angle, Pt dir, bool slot, Image* tile, std::vector<uint8_t>* cover,
-                SpanTile* span, const std::function<bool()>& go)
+                SpanTile* span, const std::function<bool()>& go, int phases)
 {
     int form = cut_form(std::min(src.w, src.h), w, h, angle, slot);
     Image box;
     const Image& from = cut_box(src, form, w, h, box);
-    for (int k = 0; k < kPhases; k++) {
+    for (int k = 0; k < phases; k++) {
         if (!go())
             return false;
         fx sx = (fx)(wrap(k * dir.x, kPhases) * kOne / kPhases), sy = (fx)(wrap(k * dir.y, kPhases) * kOne / kPhases);
@@ -9710,6 +9755,12 @@ bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
         const TileJob* tj = tile_of(l);
         if (!tj) {
             tile_late_++;
+            return true;
+        }
+        if (tj->no) {
+            const Image& one = tj->tile[0];
+            if (l.spec->angle == 0 && !one.mem.empty())
+                c.blit(one, p.x, p.y - one.h, a);
             return true;
         }
         const Image &base = tj->tile[0], &img = tj->tile[j];
@@ -13502,13 +13553,21 @@ void Saver::set_strips(StripBuffers in)
     strips_late_ = 0;
     was_.reset();
     waits_ = false;
-    if (!strips_on())
+    if (!strips_on()) {
+        early_.clear();
+        for (Lane& l : ar_.lanes)
+            if (l.job && l.job->no) {
+                l.job.reset();
+                l.swap.reset();
+                l.took = false;
+                l.asked_at = -1;
+            }
         return;
+    }
     if (ground_ || whole_)
         ground_wait(gen_);
     if (frame_)
         ground_wait(frame_gen_);
-    waits_ = false;
     for (Lane& l : ar_.lanes)
         if (!l.t.g.empty())
             l.text_no = ++strip_names_;
@@ -13661,9 +13720,9 @@ bool Saver::tile_in(const Lane& l) const
     return p && p->whole;
 }
 
-bool Saver::strips_want(Saver& s, std::vector<StripView>& views, int64_t t)
+int Saver::strips_want(Saver& s, std::vector<StripView>& views, int64_t t)
 {
-    bool ready = true;
+    int owed = 0;
     for (size_t i = 0; i < s.ar_.lanes.size(); i++) {
         const Lane& l = s.ar_.lanes[i];
         if (l.skip)
@@ -13687,7 +13746,7 @@ bool Saver::strips_want(Saver& s, std::vector<StripView>& views, int64_t t)
             n.serial = s.ar_.serial;
             n.lane = (uint16_t)i;
             n.of = e == &k.text ? StripOf::Text : StripOf::Time;
-            n.what = e == &k.text ? v.no : e == &k.time ? v.time : v.next;
+            n.what = e == &k.text ? v.no : (uint64_t)l.t.st.px << 48 | (e == &k.time ? v.time : v.next);
             if (e != &k.text && l.ahead.empty())
                 continue;
             for (size_t j = 0; t >= l.out && j < e->of[0].size(); j++) {
@@ -13715,11 +13774,11 @@ bool Saver::strips_want(Saver& s, std::vector<StripView>& views, int64_t t)
                     StripPic& p = strip_want(n, q.w - 2 * StripPlaces::kEdge, q.h - 2 * StripPlaces::kEdge, due);
                     if (!p.job)
                         strip_glyphs(p, q, *e->g, l.t.st.px, z || k.half ? -1 : k.twice ? 1 : 0);
-                    ready = ready && (z || e == &k.next || p.whole);
+                    owed += !z && e != &k.next && !p.whole;
                 }
         }
     }
-    return ready;
+    return owed;
 }
 
 void Saver::strip_leave(StripPic& p)
@@ -13749,8 +13808,10 @@ void Saver::strips_step(int64_t now, uint32_t done)
         return;
     Scope scope(Fit::Kept, "saver");
     strips_mark_++;
-    if (visible(now) && !ar_.lanes.empty())
-        strips_ok_ = strips_want(*this, views_, std::max(now, ar_.scene_at)) ? ar_.serial : 0;
+    if (visible(now) && !ar_.lanes.empty()) {
+        strips_short_ = strips_want(*this, views_, std::max(now, ar_.scene_at));
+        strips_ok_ = strips_short_ ? 0 : ar_.serial;
+    }
     if (visible(now) && search_ && search_->done && !search_->again && !search_->warm &&
         (start_at_ >= 0 || now >= scene_end() - kStripEarlyMs))
         strips_want(search_->s, next_views_, search_->s.ar_.scene_at);
@@ -13943,7 +14004,7 @@ void Saver::lane_draw(size_t i, Pt pen, int a, int64_t now, uint16_t layer, uint
         n.serial = v.serial;
         n.lane = (uint16_t)i;
         n.of = p.s == &v.k.text ? StripOf::Text : StripOf::Time;
-        n.what = p.s == &v.k.text ? v.no : v.time;
+        n.what = p.s == &v.k.text ? v.no : (uint64_t)l.t.st.px << 48 | v.time;
         n.at = (uint16_t)at;
         n.small = small;
         return strip_find(n);
@@ -14090,7 +14151,7 @@ void Saver::ground_wait(uint32_t gen)
     waits_ = true;
 }
 
-void Saver::ground_in(int64_t now)
+void Saver::ground_in(int64_t now, bool rise)
 {
     if (!waits_)
         return;
@@ -14098,7 +14159,12 @@ void Saver::ground_in(int64_t now)
     waits_ = false;
     was_.reset();
     laid_at_ = now;
-    if (first && (leg_ == GLeg::Landing || (leg_ == GLeg::Content && ground_a(now) > 0))) {
+    if (rise && leg_ == GLeg::None) {
+        rise_ = true;
+        leg_ = GLeg::Landing;
+        leg_at_ = now;
+    } else if (first && (leg_ == GLeg::Landing || (leg_ == GLeg::Content && ground_a(now) > 0))) {
+        rise_ = rise_ && leg_ == GLeg::Landing;
         leg_ = GLeg::Landing;
         leg_at_ = now;
     }
@@ -14145,8 +14211,8 @@ std::string Saver::scene_strips(const StripBuffers& in, int64_t pos, const std::
             if (!placed && std::find(r.forced.begin(), r.forced.end(), l.spec->id) == r.forced.end())
                 r.forced.push_back(l.spec->id);
             tiles.push_back({&l, on, out.v.size(), placed});
-            out.v.push_back({on - from - kStripAheadMs, out.gone, w + 2 * StripPlaces::kEdge, h + 2 * StripPlaces::kEdge, w, true,
-                             l.spec->id});
+            out.v.push_back({on - from - kStripAheadMs, out.gone, w + 2 * StripPlaces::kEdge,
+                             h + 2 * StripPlaces::kEdge, w, true, l.spec->id});
             continue;
         }
         StripLane k;

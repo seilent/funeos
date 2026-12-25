@@ -60,7 +60,8 @@ constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest,
 enum class WarmBy : uint8_t {
     HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag,
     OvPage, StyleRest, StyleMove, Read, JumpAhead, Nav, Lift, HomeSubs, MovePrep, WordRest, MoveWords, AlbumArt, Pull,
-    PanPress, KbAhead, Picker, OvRows, NpLyr, NpStatus, Power, SaverText, Pane
+    PanPress, KbAhead, Picker, OvRows, NpLyr, NpStatus, Power, SaverText, Pane,
+    SaverNp
 };
 
 enum class LateBy : uint8_t { Backdrop, Power };
@@ -169,7 +170,7 @@ public:
     static constexpr bool cells_extent(uint16_t, PaintedExt&) { return false; }
     static constexpr bool cells_copied(uint16_t, Rect) { return false; }
     static constexpr bool cells_idle() { return true; }
-    static constexpr bool cells_post(bool) { return false; }
+    static constexpr bool cells_post(bool, const uint16_t* = nullptr, int = 0) { return false; }
     static constexpr void cells_hold(const FrameSources&, const uint16_t* = nullptr, int = 0) {}
     static constexpr void cells_drop() {}
     static constexpr int cells_texts() { return 0; }
@@ -177,6 +178,11 @@ public:
     static constexpr int64_t cells_rest() { return 0; }
     static constexpr void cells_spent(int64_t) {}
     static constexpr bool lends_words() { return false; }
+    static constexpr bool draws_saver() { return false; }
+    static constexpr uint32_t directs() { return 0; }
+    static constexpr void ahead_put(const FrameSources&, uint16_t, int64_t&, int64_t) {}
+    static constexpr bool page_take(const Frame&, const FrameSources&, uint32_t) { return false; }
+    static constexpr void page_free() {}
     static constexpr int64_t cells_most() { return 0; }
     static constexpr uint32_t cells_done() { return 0; }
     static constexpr uint32_t cells_last(uint16_t) { return 0; }

@@ -753,13 +753,29 @@ public:
     bool cells_extent(uint16_t layer, PaintedExt& e) const;
     bool cells_copied(uint16_t layer, Rect at) const;
     bool cells_idle() const;
-    bool cells_post(bool twice);
+    bool cells_post(bool twice, const uint16_t* more = nullptr, int nm = 0);
     void cells_hold(const FrameSources& src, const uint16_t* more = nullptr, int n = 0);
     static constexpr int cells_texts() { return kGpuTexts; }
     static constexpr int cells_widest(int w) { return board::kGlUpSpans > 0 && !board::kGlReadOut ? w / 2 : w; }
     int64_t cells_rest() const { return kGpuRestTick - ahead_used_; }
     void cells_spent(int64_t bytes) { spend(bytes, Spend::Ahead); }
     void cells_drop() { warm_layers(WarmBy::SaverText, Warm::Rest, nullptr, nullptr, 0); }
+    static constexpr bool draws_saver() { return true; }
+    void ahead_put(const FrameSources& src, uint16_t layer, int64_t& budget, int64_t allowance)
+    {
+        paint_ahead(src, &layer, 1, budget, allowance);
+    }
+    static constexpr uint32_t page_id() { return gpu_painted_id(kGpuPageSnapKey, 0xFFFF); }
+    bool page_take(const Frame& f, const FrameSources& src, uint32_t version)
+    {
+        return snapshot(f, src, kGpuPageSnapKey, page_id(), version, {}, true);
+    }
+    void page_free() { snap_drop(kGpuPageSnapKey); }
+    uint32_t page_named(int& key) const
+    {
+        key = kGpuPageSnapKey;
+        return page_id();
+    }
     static constexpr bool lends_words() { return kGpuTextWords == kGpuClassCounts[(size_t)kClsWord]; }
     static constexpr int64_t cells_most()
     {

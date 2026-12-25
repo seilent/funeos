@@ -350,6 +350,7 @@ public:
     int text_ahead() const { return kept_.text >= 0 ? text_slot_ : ahead_ ? text_slot_ ^ 1 : -1; }
     int text_slot() const { return text_slot_; }
     void set_keep(bool on);
+    bool kept_text() const { return kept_.text >= 0; }
     bool kept() const { return kept_.text >= 0 || kept_.status; }
     bool kept_moves() const
     {
@@ -385,6 +386,11 @@ public:
     int np_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const;
     int np_gap_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const;
     Rect status_rect() const;
+    Rect back_rect() const;
+    int cover_on() const;
+    int kept_art() const { return art_keep_ >= 0 && cover_ver_[art_keep_] == art_keep_ver_ ? art_keep_ : -1; }
+    void set_keep_cover(bool on);
+    void land_cover();
     Rect status_box() const;
     void ops(Frame& f, OpsMode m, uint16_t first, int alpha = 256, bool glow = true, bool lines = true,
              bool strip = true) const;
@@ -1191,6 +1197,7 @@ public:
     };
     Rect text_box(const Shown& s) const;
     Rect text_ink_box(const Shown& s) const;
+    void next_ahead(bool on);
 
 private:
     void mark(Site s)
@@ -1239,7 +1246,7 @@ private:
             return a == o.a && old_a == o.old_a && dim == o.dim && hand == o.hand;
         }
     };
-    Shown current() const;
+    Shown current(bool ahead = false) const;
     struct Drop;
     const Drop& drop_ref(const Shown& t) const;
     static int bt_glyph_px(int side) { return std::min(px(tok::npBtGlyph), side); }
@@ -1990,6 +1997,25 @@ private:
         Drop drop;
         Rect box;
     } kept_;
+    struct NextText {
+        int text = -1;
+        uint64_t at[6] = {};
+        Shown shown;
+        Drop drop;
+        Rect box;
+    } text_ahead_;
+    struct TextAt {
+        uint32_t v = 0;
+        int up = 0, down = 0;
+        Rect box;
+    } text_at_[2];
+    DamageLog text_log_[2];
+    int art_keep_ = -1;
+    uint32_t art_keep_ver_ = 0;
+    bool keep_cover_ = false;
+    void text_bump(int slot, const std::string& k, const Rect& box, const Drop& d);
+    Rect text_box(const Shown& s, const Drop& d) const;
+    Rect text_ink_box(const Shown& s, const Drop& d) const;
     Shown slot_text_;
     Drop slot_drop_;
     Rect slot_box_;
@@ -1997,7 +2023,7 @@ private:
 };
 
 void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, const std::string* browser,
-                const Player* player);
+                const Player* player, bool ahead = false);
 
 constexpr int np_strip_lines() { return std::max(np_lay().next_count, np_lay().next_nav_count); }
 

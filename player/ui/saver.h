@@ -248,7 +248,9 @@ public:
     void set_swap_room(uint64_t id) { swap_room_ = id; }
     static size_t cut_bytes(int side, int w, int h, int angle, Pt dir, bool slot);
     static bool cut(const Image& src, int w, int h, int angle, Pt dir, bool slot, Image* tile,
-                    std::vector<uint8_t>* cover, SpanTile* span, const std::function<bool()>& go);
+                    std::vector<uint8_t>* cover, SpanTile* span, const std::function<bool()>& go,
+                    int phases = kPhases);
+    bool strips_only() const { return strips_on() && !collide_; }
     static constexpr uint16_t kMvGround = 382, kMvCardOld = kMvGround + 1, kMvCard = kMvCardOld + 1,
                               kMvEdge = kMvCard + 1, kMvLeak = kMvEdge + 1, kMvGrain = kMvLeak + 1,
                               kMvRule = kMvGrain + 1, kMvShot = kMvRule + 1, kMvLine = kMvShot + 1,
@@ -531,7 +533,8 @@ public:
     bool ground_waits() const { return waits_; }
     uint32_t ground_due() const { return waits_ ? wait_gen_ : 0; }
     uint32_t ground_was() const { return waits_ && was_ ? was_gen_ : 0; }
-    void ground_in(int64_t now);
+    void ground_in(int64_t now, bool rise = false);
+    void fade_hold(int64_t now);
     int ground_slot(uint32_t gen) const { return slots_[1] == gen; }
     const Image* slot_image(int slot, uint32_t& gen) const;
 #ifndef FD_ALSA
@@ -583,6 +586,7 @@ public:
     static NpParts wake_parts(int64_t e);
     static int64_t draw_gap(std::mt19937& rng);
     int64_t np_zoom() const;
+    int64_t black_end(int64_t now, int& skips);
     void set_ground(const std::shared_ptr<const Backdrop>& b);
     void set_ground_shaded(const std::shared_ptr<const Image>& f);
     void set_ground_frame(const std::shared_ptr<const Image>& f);
@@ -1293,7 +1297,7 @@ private:
     const StripPic* strip_find(const StripName& n) const { return const_cast<Saver*>(this)->strip_find(n); }
     StripPic& strip_want(const StripName& n, int w, int h, int64_t due);
     void strip_glyphs(StripPic& p, const Strip& s, const std::vector<G>& g, int px, int zoom);
-    bool strips_want(Saver& s, std::vector<StripView>& views, int64_t t);
+    int strips_want(Saver& s, std::vector<StripView>& views, int64_t t);
     void strip_leave(StripPic& p);
     void strips_drop();
     static StripName tile_name(const Lane& l);
@@ -1831,6 +1835,8 @@ private:
     bool after_change_ = false;
     int64_t shown_at_ = -1, from_at_ = -1;
     fx from_scale_ = 0, from_page_ = 0;
+    int black_skips_ = 0;
+    bool black_due_ = false;
     int64_t start_at_ = -1, ask_from_ = -1, ready_at_ = -1, light_at_ = -1, hold_at_ = -1, black_ = 0;
     int64_t cut_due_ = -1, key_until_ = -1, skip_end_ = -1;
     bool keyed_ = false;
@@ -1854,6 +1860,7 @@ private:
     static constexpr int64_t kStripWaitMs = 1500;
     int64_t scene_now_ = -1, strips_late_ = 0;
     uint32_t strips_mark_ = 0, strips_ok_ = 0, strips_go_ = 0;
+    int strips_short_ = 0;
     static inline std::atomic<uint32_t> strip_names_{0};
     uint32_t builds_ = 0;
     enum class GLeg : uint8_t { None, Content, Landing };
@@ -1862,6 +1869,8 @@ private:
     bool stepped_ = false, lay_room_ = false, sharp_ = false;
     int lay_n_ = -1;
     int64_t lay_at_ = -1, leg_at_ = -1, laid_at_ = -1;
+    bool rise_ = false;
+    int64_t land_ms() const;
     std::weak_ptr<const Backdrop> lay_of_;
     Stage drawn_stage_ = Stage::Scene;
     int drawn_scene_ = -1;

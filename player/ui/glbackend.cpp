@@ -29,8 +29,8 @@ constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Ju
                                        "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav", "Lift",
                                        "HomeSubs", "MovePrep",  "WordRest",  "MoveWords", "AlbumArt", "Pull",
                                        "PanPress", "KbAhead",   "Picker",    "OvRows",    "NpLyr",    "NpStatus",
-                                       "Power",    "SaverText", "Pane"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::Pane + 1, "a log name for every warm set tag");
+                                       "Power",    "SaverText", "Pane",      "SaverNp"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::SaverNp + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait", "none, the drag set through the press",
                                       "finger"};
 constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
@@ -2377,7 +2377,8 @@ int64_t GlBackend::cells_piece(uint16_t layer, Rect at, bool turned, const CellP
         }
         std::fill_n(d, kPieceEdge, 0u);
         if (turned)
-            cell_ink(d + kPieceEdge, pic.px + (std::ptrdiff_t)(pic.h - 1) * pic.stride + row, -(std::ptrdiff_t)pic.stride, pw);
+            cell_ink(d + kPieceEdge, pic.px + (std::ptrdiff_t)(pic.h - 1) * pic.stride + row,
+                     -(std::ptrdiff_t)pic.stride, pw);
         else
             cell_ink(d + kPieceEdge, pic.px + (std::ptrdiff_t)row * pic.stride, 1, pw);
         std::fill_n(d + kPieceEdge + pw, w - kPieceEdge - pw, 0u);
@@ -2423,12 +2424,16 @@ bool GlBackend::cells_idle() const
     return true;
 }
 
-bool GlBackend::cells_post(bool twice)
+bool GlBackend::cells_post(bool twice, const uint16_t* more, int nm)
 {
     if constexpr (board::kGlUpSpans > 0) {
-        uint16_t keys[kGpuTexts];
+        constexpr int kMore = 10;
+        uint16_t keys[kGpuTexts + kMore];
         auto owed = [&] {
             int n = 0;
+            for (int i = 0; i < std::min(nm, kMore); i++)
+                if (int k = set_key(more[i]); k > 0 && table_.bound(k) && table_.span_left(k) > 0)
+                    keys[n++] = (uint16_t)k;
             for (int k = kGpuTextKey0; k <= kGpuKeys; k++)
                 if (table_.span_left(k) > 0)
                     keys[n++] = (uint16_t)k;
@@ -2443,6 +2448,8 @@ bool GlBackend::cells_post(bool twice)
         return owed() > 0;
     } else {
         (void)twice;
+        (void)more;
+        (void)nm;
         return false;
     }
 }

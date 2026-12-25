@@ -9693,8 +9693,8 @@ void App::page_np(int64_t now)
         np_.hold_backdrop(now);
     np_.slide_step(now);
     NowPlaying::PageKey k = np_.page_key(now);
-    bool fades = np_.apart() && over_moves() && np_.idle_moving(now) && k.track == page_np_.track &&
-                 k.view == page_np_.view;
+    bool fades = np_.apart() && (over_moves() || over_ == Over::Volume) && np_.idle_moving(now) &&
+                 k.track == page_np_.track && k.view == page_np_.view;
     if (!fades && !(k == page_np_)) {
         Rect r = np_.page_band(page_np_, k);
         page_t_ = now;

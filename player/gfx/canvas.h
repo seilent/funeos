@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <climits>
 #include <cstdint>
 #include <memory>
 #include <type_traits>
@@ -155,6 +156,32 @@ template <class T> struct ArtKeep {
 
 enum class InkRole : uint8_t { Plane, Sub, Tile, Row, Own, Stray };
 
+#if defined(FD_ALSA) || defined(FD_RESCUE)
+constexpr bool kPageParts = false;
+#else
+constexpr bool kPageParts = true;
+#endif
+
+enum PagePart : uint8_t {
+    kPgRest,
+    kPgChrome,
+    kPgTitle,
+    kPgRing,
+    kPgNumber,
+    kPgTrail,
+    kPgSub,
+    kPgTile,
+    kPgStatus,
+    kPgScroll,
+    kPgNav,
+    kPgWhole,
+    kPgParts
+};
+
+constexpr int kLineTop = INT_MIN;
+
+constexpr int tile_line(Rect t) { return t.y0 * kPortraitW + t.x0; }
+
 constexpr uint32_t kAnyPart = ~0u;
 
 constexpr uint32_t part_bit(int part) { return part >= 0 && part < 32 ? 1u << part : 0u; }
@@ -250,6 +277,7 @@ public:
     }
     void set_only(InkRole role, int part) = delete;
     void end_only() { only_ = -1; }
+    bool recording() const { return recs_ || only_ >= 0; }
     void set_ink(InkTints* t) { tints_ = t; }
     InkTints* ink() const { return tints_; }
 
@@ -271,7 +299,7 @@ public:
 
 private:
     void paint(Rect r, uint32_t rgb, uint8_t m);
-    bool inks(Rect r) { return (!recs_ && only_ < 0) || take(r); }
+    bool inks(Rect r) { return !recording() || take(r); }
     bool take(Rect r);
     void cover(size_t i, int a256)
     {
@@ -321,12 +349,31 @@ template <class F, class L>
 void pack_spans(const ImageT<F, L>& img, const std::vector<uint8_t>& cov, SpanTileT<F, L>& out);
 
 struct Ink {
-    Canvas& c;
+    Canvas* c;
     Canvas::RecState was;
 
-    Ink(Canvas& k, InkRole r, int part, int line = 0) : c(k), was(k.rec_state()) { c.set_rec(r, part, line); }
-    ~Ink() { c.set_rec_state(was); }
+    Ink(Canvas& k, InkRole r, int part, int line = 0) : c(k.recording() ? &k : nullptr)
+    {
+        if (!c)
+            return;
+        was = c->rec_state();
+        c->set_rec(r, part, line);
+    }
+    ~Ink()
+    {
+        if (c)
+            c->set_rec_state(was);
+    }
+    Ink(const Ink&) = delete;
+    Ink& operator=(const Ink&) = delete;
 };
+
+struct NoInk {
+    NoInk(Canvas&, InkRole, int, int = 0) {}
+    ~NoInk() {}
+};
+
+using PageInk = std::conditional_t<kPageParts, Ink, NoInk>;
 
 Rect mem_rect(Rect portrait);
 

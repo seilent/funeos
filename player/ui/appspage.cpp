@@ -235,6 +235,7 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     const Image* img = icon(r);
     auto ic = icons_.find(r.id);
     bool missing = !r.icon || (ic != icons_.end() && ic->second.png == r.icon && !ic->second.ok);
+    PageInk tile(c, InkRole::Tile, kPgTile, tile_line(art));
     if (!draw_art_tile(c, fonts_, img, missing, r.name, art, 0, role::boxCaptionLib, tok::boxLines >> kFxBits))
         retry_ = true;
     if (img && img->w == side)
@@ -260,7 +261,9 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     fx subp = tok::detailSubPitch;
     const std::vector<int>& ys = tt.ys;
     int base = tt.n ? ys[0] : top + px(tok::detailTitleDrop);
+    PageInk bullet(c, InkRole::Plane, kPgRing, top);
     draw_centered(c, glyphs_.ring(dot, stroke), tx + dot / 2, base - (cap + 1) / 2, kWhite, alpha256(tok::alpha_full));
+    PageInk title(c, InkRole::Plane, kPgTitle, top);
     PressGlow* glow = list_.glow(row, now);
     if (glow && !glow->draw(c, fonts_, glow_text(tt), tt.n, clip, {}, now))
         retry_ = true;
@@ -269,6 +272,7 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
             retry_ = true;
     if (r.word.empty())
         return;
+    PageInk under(c, InkRole::Sub, kPgSub, top);
     int n = std::max<int>(1, (int)tt.n);
     TextStyle ws = role::detailSub.style();
     size_t nw =

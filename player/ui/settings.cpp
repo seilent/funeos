@@ -2484,6 +2484,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     bool ok = true;
     if (r.swatch) {
         Rect s = settings_swatch_box(y, h);
+        PageInk ink(c, InkRole::Plane, kPgTrail, y);
         c.blend(s, accent(ui_scheme()), alpha256(fx_div(va, tok::settingsValueFocused)));
         clip_x = s.x0 - px(tok::gutter);
     } else {
@@ -2675,6 +2676,7 @@ void SettingsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         return;
     }
     thumb_ = thumb(now);
+    PageInk ink(c, InkRole::Plane, kPgScroll);
     draw_thumb(c, thumb_);
     drawn_off_ = scroll_.pos();
     c.set_clip(kScreen);

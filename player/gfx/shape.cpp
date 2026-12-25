@@ -1477,11 +1477,19 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
 
 bool Fonts::draw(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a)
 {
+#ifndef FD_ALSA
+    if (draws_ && !r.is_plain)
+        draws_->push_back({x64, baseline, r.width64, r.st.px, c.clip(), r.st.name, a, c.rec_state()});
+#endif
     return lay_run({&c, nullptr, c.clip()}, r, x64, baseline, rgb, a, nullptr);
 }
 
 bool Fonts::draw(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a, const Zoom& z)
 {
+#ifndef FD_ALSA
+    if (draws_ && !r.is_plain)
+        draws_->push_back({x64, baseline, r.width64, r.st.px, c.clip(), r.st.name, a, c.rec_state()});
+#endif
     return lay_run({&c, nullptr, c.clip()}, r, x64, baseline, rgb, a, z.on() ? &z : nullptr);
 }
 

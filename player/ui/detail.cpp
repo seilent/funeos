@@ -247,6 +247,7 @@ bool draw_album_header(Canvas& c, Fonts& f, const char* word, fx right)
     int band = std_px(tok::pivotTop);
     if (c.clip().y0 >= band)
         return true;
+    PageInk ink(c, InkRole::Plane, kPgChrome);
     return draw_clipped(c, f, role::albumHeader.std_style(), word, std64(tok::page_albumHeaderX),
                         std_px(tok::page_headerBaseline), alpha256(role::albumHeader.alpha),
                         {0, 0, std::min(kPortraitW, std_px(right)), band}, {}, tok::color_pageHeader);
@@ -413,6 +414,7 @@ bool DetailPage::held(int64_t now, HeldRows* out) const
 void DetailPage::draw_line(Canvas& c, pos64 top, const std::string& text, int view)
 {
     int base = px64(top + tok::qpHintDrop) + view;
+    PageInk ink(c, InkRole::Sub, kPgStatus, base);
     if (!draw_clipped(c, fonts_, role::quickplayHint.style(), text, to64(tok::hubEdge), base,
                       alpha256(role::quickplayHint.alpha), content_rect(), {}, kWhite))
         retry_ = true;
@@ -432,6 +434,7 @@ void DetailPage::draw_card_status(Canvas& c, const ListView& l)
         step_ready_ = ready;
         step_px_ = st.px;
     }
+    PageInk ink(c, InkRole::Sub, kPgStatus);
     if (!draw_block(c, fonts_, st, card_step_, step_b_, to64(tok::hubEdge),
                     px64((pos64)l.top() + tok::qpHintDrop) + px(tok::qpHintPitch) + l.paint_dy(),
                     px(tok::qpHintPitch), content_rect(), false,
@@ -1660,6 +1663,7 @@ void AlbumPage::draw_header(Canvas& c)
         c.clip().y0 >= px(kAlbum.title_y) + artist_l_.grow + title_l_.grow + fonts_.descent(role::npAlbum.style().px))
         return;
     Rect clip{x, 0, px(canvas_w() - tok::edge), kPortraitH};
+    PageInk ink(c, InkRole::Plane, kPgTitle);
     if (!artist_l_.draw(c, fonts_, role::npArtist.style(), x64, px(tok::npTextTop), alpha256(role::npArtist.alpha),
                         clip) ||
         !title_l_.draw(c, fonts_, role::npAlbum.style(), x64, px(tok::npAlbumBaseline) + artist_l_.grow,
@@ -1711,6 +1715,7 @@ void AlbumPage::draw_art(Canvas& c)
                 {Rect{ax, ay, ax + side, ay + side}, s, album_, {}, !img || (s == want && img->w != want)});
     Rect keep = c.clip();
     c.set_clip(Rect{ax, ay, ax + side, ay + side}.intersect(keep));
+    PageInk ink(c, InkRole::Tile, kPgTile, tile_line({ax, ay, ax + side, ay + side}));
     if (!img)
         c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);
     else if (img->w == side)
@@ -1910,6 +1915,7 @@ void AlbumPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
     Rect art{0, px64(rows_top() - kept_u(tok::albumRowsGap)), kPortraitW, bottom};
     Scope scope(Fit::Std, "album.block");
     int ring = px(tok::detailBlockRing), cy = top + ring / 2;
+    PageInk ink(c, InkRole::Plane, kPgRing, top);
     c.set_clip(art.intersect(keep));
     if (a == 256 && !rest_)
         rings_.draw_press(c, glyphs_, cy, ring, now, a);
@@ -2503,6 +2509,7 @@ void QueuePage::draw_count(Canvas& c)
 {
     if (!status_.empty() || (ready_ && rows_.count() == 0))
         return;
+    PageInk ink(c, InkRole::Sub, kPgNumber);
     if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline),
                      kWhite, alpha256(role::listCount.alpha)))
         retry_ = true;

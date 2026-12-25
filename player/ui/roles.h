@@ -25,6 +25,9 @@ struct Role {
     fx tracking;
     fx ink_cap = 0;
     fx ink_x = 0;
+#ifndef FD_ALSA
+    const char* name = "";
+#endif
 
     TextStyle style() const
     {
@@ -35,6 +38,9 @@ struct Role {
             s.ink_x64 = (to_px(ink_x) + 512) >> 10;
             s.ink_room = px(tok::canvasW);
         }
+#ifndef FD_ALSA
+        s.name = name;
+#endif
         return s;
     }
     TextStyle std_style() const
@@ -46,6 +52,9 @@ struct Role {
             s.ink_x64 = std64(ink_x);
             s.ink_room = std_px(tok::canvasW);
         }
+#ifndef FD_ALSA
+        s.name = name;
+#endif
         return s;
     }
 };
@@ -68,13 +77,23 @@ constexpr Weight weight_of(std::string_view s)
 }
 constexpr Case case_of(const char* s) { return s[0] == 'l' ? Case::Lower : s[0] == 'u' ? Case::Upper : Case::Mixed; }
 
-#define FD_ROLE(n, track) \
-    Role { tok::type_##n##_size, weight_of(tok::type_##n##_style), case_of(tok::type_##n##_case), tok::type_##n##_alpha, track }
+#ifndef FD_ALSA
+#define FD_ROLE_NAME(n) , #n
+#else
+#define FD_ROLE_NAME(n)
+#endif
+
+#define FD_ROLE(n, track)                                                                                              \
+    Role                                                                                                               \
+    {                                                                                                                  \
+        tok::type_##n##_size, weight_of(tok::type_##n##_style), case_of(tok::type_##n##_case), tok::type_##n##_alpha, \
+            track, 0, 0 FD_ROLE_NAME(n)                                                                                \
+    }
 #define FD_HEAD_ROLE(n, track, x)                                                                                       \
     Role                                                                                                               \
     {                                                                                                                  \
         tok::type_##n##_size, weight_of(tok::type_##n##_style), case_of(tok::type_##n##_case), tok::type_##n##_alpha, \
-            track, tok::page_headerBaseline, x                                                                         \
+            track, tok::page_headerBaseline, x FD_ROLE_NAME(n)                                                         \
     }
 
 namespace role {
@@ -94,7 +113,7 @@ inline constexpr Role qpHint = FD_ROLE(qpHint, tok::tracking);
 inline constexpr Role sectionLabel = FD_ROLE(sectionLabel, tok::tracking);
 inline constexpr Role settingsItem = FD_ROLE(settingsItem, tok::tracking);
 inline constexpr Role pageRowTitle{tok::page_rowTitle, settingsItem.weight, settingsItem.tcase, settingsItem.alpha,
-                                   settingsItem.tracking};
+                                   settingsItem.tracking, 0, 0 FD_ROLE_NAME(pageRowTitle)};
 inline constexpr Role settingsValue = FD_ROLE(settingsValue, tok::tracking);
 inline constexpr Role settingsSub = FD_ROLE(settingsSub, tok::tracking);
 inline constexpr Role detailName = FD_ROLE(detailName, tok::tracking);

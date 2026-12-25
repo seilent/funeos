@@ -1941,6 +1941,9 @@ public:
     Chrome* header_chrome(PageId id) { return chrome_of(id); }
     const Chrome* header_chrome(PageId id) const { return const_cast<App*>(this)->chrome_of(id); }
     void shot_page_paint(Canvas& c);
+#ifndef FD_ALSA
+    bool shot_page_parts();
+#endif
     void shot_page_full() { page_full_ = true; }
     bool shot_page_full_owed() const { return page_full_; }
     void shot_page(PageId id)

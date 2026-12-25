@@ -220,6 +220,7 @@ void PlaylistsPage::draw_count(Canvas& c)
 {
     if (!status_.empty())
         return;
+    PageInk ink(c, InkRole::Sub, kPgNumber);
     if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline),
                      kWhite, alpha256(role::listCount.alpha)))
         retry_ = true;
@@ -390,6 +391,7 @@ void ListPage::draw_count(Canvas& c)
 {
     if (ready_ && rows_.count() == 0 && !unreadable_)
         return;
+    PageInk ink(c, InkRole::Sub, kPgNumber);
     if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline),
                      kWhite, alpha256(role::listCount.alpha)))
         retry_ = true;

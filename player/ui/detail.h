@@ -399,6 +399,7 @@ protected:
     {
         if (twin_)
             return;
+        PageInk ink(c, InkRole::Plane, kPgScroll);
         draw_thumb(c, thumb_step(now));
     }
     virtual Rect draw_press(Canvas& c, int64_t now)

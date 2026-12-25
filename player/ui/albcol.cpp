@@ -228,6 +228,7 @@ void AlbumColPage::draw_letter(Canvas& c, const Cell& cell, int top, bool focuse
     Rect t{side - tile, top + side - tile, side, top + side};
     int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
     int ba = alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha);
+    PageInk ink(c, InkRole::Tile, kPgTile, tile_line(t));
     draw_letter_tile(c, t, bw, ba, palette(ui_scheme()).bg, {});
     if (frame > 0)
         glows_.push_back({t, 0, bw, frame, c.clip()});
@@ -250,6 +251,7 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     bool lit = row == list_.ring_row();
     fx frame = lit ? 0 : list_.press_frame(row, 0, now);
     if (cell.album != hidden_) {
+        PageInk ink(c, InkRole::Tile, kPgTile, tile_line(art));
         if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, art, 0, role::boxCaptionLib,
                            tok::boxLines >> kFxBits))
             retry_ = true;
@@ -262,6 +264,7 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
         }
     }
     int ring = px(tok::albcolRing);
+    PageInk play(c, InkRole::Plane, kPgRing, top);
     if (cell.album != hidden_)
         draw_ring(c, "play", side - px(tok::albcolRingInset), top + px(tok::albcolRingDrop), ring, focused,
                   lit ? list_.press_look(row, 0, now) : 0);
@@ -313,10 +316,12 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
         retry_ = true;
     int ta = alpha256(role::albcolTitle.alpha), aa = alpha256(role::albcolArtist.alpha);
     int ka = alpha256(role::sectionLabel.alpha);
-    for (size_t i = 0; i < nr; i++)
+    for (size_t i = 0; i < nr; i++) {
+        PageInk ink(c, i < nl ? InkRole::Plane : InkRole::Sub, i < nl ? kPgTitle : kPgSub, top);
         if (!draw_run(c, fonts_, lift_runs_[i], tx * 64, lift_ys_[i], i < nl ? ta : i < na ? aa : ka, clip,
                       cell.accent && i < nl ? accent(ui_scheme()) : kWhite))
             retry_ = true;
+    }
 }
 
 bool AlbumColPage::cell_glow(int row, int col, bool focused, fx level, GlowRec& g)

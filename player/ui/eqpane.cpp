@@ -1132,6 +1132,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
                                                : nullptr) {
         std::vector<GlowText> gt;
         settings_glow_text(fonts_, role::pageRowTitle, g.tl, top, kPortraitW, g.h, g.x64, gt, gc);
+        PageInk ink(c, InkRole::Plane, kPgTitle, top);
         ok = p->draw(c, fonts_, gt, gt.size(), gc, {}, now);
     }
     fx va = edit ? kOne : value_alpha(mix, dim);
@@ -1141,10 +1142,12 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
 bool EqPane::draw_text(Canvas& c, const ERow& r, const Geo& g, int top, fx ta, fx va, bool edit) const
 {
     bool ok = true;
+    PageInk title(c, InkRole::Plane, kPgTitle, top);
     for (size_t l = 0; l < g.tl.size(); l++)
         ok = fonts_.draw(c, g.ts, g.tl[l].c_str(), g.x64, g.tbase + (int)l * g.tpitch, kWhite, alpha256(ta)) && ok;
     if (r.value.empty())
         return ok;
+    PageInk value(c, InkRole::Sub, kPgTrail, top);
     Rect keep = c.clip();
     c.set_clip(Rect{g.slot_x, top, kPortraitW, top + g.h}.intersect(keep));
     for (int l = 0; l < Geo::kLines && !c.clip().empty(); l++)

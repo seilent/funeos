@@ -66,6 +66,7 @@ bool LedPage::draw_lead(Canvas& c)
     TextStyle ts = role::listCount.style();
     Rect clip{0, px(tok::pivotTop), px(canvas_w() - tok::hubEdge), px(rows_top())};
     c.set_clip(clip);
+    PageInk ink(c, InkRole::Sub, kPgStatus);
     return draw_block(c, fonts_, ts, lead_, lead_b_, to64(tok::hubEdge), px(tok::page_countBaseline),
                       fonts_.ascent(ts.px) + fonts_.descent(ts.px), clip, false, kWhite,
                       alpha256(role::listCount.alpha));
@@ -174,11 +175,13 @@ bool LedPage::draw_content(Canvas& c, int64_t now)
                                r.words, lit, g, now, false, r.mixed, heights_[(size_t)i],
                                (size_t)(tok::textLines >> kFxBits)) &&
              ok;
-        if (r.swatch)
+        if (r.swatch) {
+            PageInk ink(c, InkRole::Plane, kPgTrail, top);
             c.blend(settings_swatch_box(top, list_.row_px(i + 1) - top), accent(ui_scheme()),
                     alpha256(fx_div(fx_lerp(tok::settingsValueDim, tok::settingsValueFocused,
                                             list_.row_alpha(i, now, kOne, 0)),
                                     tok::settingsValueFocused)));
+        }
     }
     return ok;
 }
@@ -210,6 +213,7 @@ void LedPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         return;
     }
     thumb_ = thumb(now);
+    PageInk ink(c, InkRole::Plane, kPgScroll);
     draw_thumb(c, thumb_);
     c.set_clip(kScreen);
     drawn_off_ = list_.offset();

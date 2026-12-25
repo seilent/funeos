@@ -87,6 +87,16 @@ Pix page_ground_row(const Canvas& c, Scheme s, int y)
 
 uint32_t flat_ground(const Canvas& c, Scheme s) { return c.keyed() ? c.key_ground() : palette(s).bg; }
 
+void page_fill(Canvas& c, Rect r)
+{
+    if constexpr (kPageParts)
+        if (c.recording()) {
+            c.ground(r, flat_ground(c, ui_scheme()));
+            return;
+        }
+    c.fill(r, palette(ui_scheme()).bg);
+}
+
 bool accent_bold(TextStyle& s)
 {
     if (!g_off || s.weight == Weight::Bold)

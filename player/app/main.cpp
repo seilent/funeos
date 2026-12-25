@@ -16461,6 +16461,10 @@ std::string fonts_dir();
         printf("funeos: %s usb keep %d\n", screen.c_str(), shot_sys.kept);
     if (kind == "album" && f.size() > 3 && std::find(f.begin() + 3, f.end(), "rowdrag") != f.end())
         printf("funeos: %s rowdrag walk_settled %d\n", screen.c_str(), app.walk_settled(end) ? 1 : 0);
+#ifndef FD_ALSA
+    if (getenv("FUNEOS_PAGE_PARTS") && !app.shot_page_parts())
+        return 1;
+#endif
     return 0;
 }
 

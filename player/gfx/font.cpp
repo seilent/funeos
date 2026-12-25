@@ -2059,7 +2059,8 @@ bool Fonts::lay(const Sink& k, const TextStyle& st, const char* s, int x64, int 
         return lay(k, capped(st, s), s, x64, baseline, rgb, a);
 #ifndef FD_ALSA
     if (draws_)
-        draws_->push_back({x64, baseline, width64(st, s), st.px, k.clip});
+        draws_->push_back({x64, baseline, width64(st, s), st.px, k.clip, st.name, a,
+                           k.c ? k.c->rec_state() : Canvas::RecState{}});
 #endif
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto)) {
         run_into(*text_run_, st, s, Dir::Auto);
@@ -2132,7 +2133,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         return draw(c, st, s, x64, baseline, rgb, a);
 #ifndef FD_ALSA
     if (draws_)
-        draws_->push_back({x64, baseline, width64(st, s), st.px, c.clip()});
+        draws_->push_back({x64, baseline, width64(st, s), st.px, c.clip(), st.name, a, c.rec_state()});
 #endif
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto)) {
         run_into(*text_run_, st, s, Dir::Auto);

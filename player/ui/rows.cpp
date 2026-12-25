@@ -318,6 +318,7 @@ bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
 {
     bool ok = true;
     Rect keep = c.clip();
+    PageInk ink(c, InkRole::Plane, kPgChrome);
     if (!header_part_.hidden) {
         int hy = header_part_.dy;
         c.set_clip(Rect{0, hy, kPortraitW, hy + std_px(tok::pivotTop)}.intersect(keep));
@@ -329,6 +330,7 @@ bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
              ok;
         c.set_clip(keep);
     }
+    PageInk labels(c, InkRole::Plane, kPgChrome, 1);
     int np = pivots(), row = to64(tok::hubEdge) + shift64(now);
     for (int s = -(np - 1), sx = row + slot_pos64(s, active_); s < np; sx += slot_gap64(s, active_), s++) {
         int i = ((active_ + s) % np + np) % np;
@@ -981,6 +983,7 @@ bool draw_caption(Canvas& c, Fonts& f, const Cell& cell, Rect t, bool focused)
     int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : tok::type_gridCaption_alphaName);
     int sa = alpha256(role::gridCaption.alpha);
     uint32_t color = cell.accent ? accent(ui_scheme()) : kWhite;
+    PageInk ink(c, InkRole::Sub, kPgSub, t.y1);
     for (size_t i = 0; i < l.n; i++) {
         bool name = i < l.titles;
         ok = draw_run(c, f, l.runs[i], t.x0 * 64, l.ys[i], name ? ta : sa, cap, name ? color : kWhite) && ok;
@@ -1095,6 +1098,7 @@ bool draw_label_row(Canvas& c, Fonts& f, const Row& r, int top)
     LabelAt l = label_at(f, r, top);
     int a = alpha256(role::sectionLabel.alpha);
     bool ok = true;
+    PageInk ink(c, InkRole::Sub, kPgSub, top);
     for (int k = 0; k < r.lines.n[0]; k++)
         ok = draw_row_part(c, f, l.st, r.primary, r.lines, 0, k, 0, l.x64, l.base + k * l.gap, a, l.clip, kWhite) && ok;
     return ok;
@@ -1260,6 +1264,7 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         TextStyle st = divider_role().style();
         int w = 0;
         Rect t = divider_tile(f, r, top, &w);
+        PageInk ink(c, InkRole::Tile, kPgTile, tile_line(t));
         draw_letter_tile(c, t, px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder),
                          alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha), palette(ui_scheme()).bg,
                          {});
@@ -1272,6 +1277,7 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     int base = list_row_base(f, r, top, ps);
     int x64 = row_title_x64(f, r, r.ring && g) + left * 64;
     if (r.ring && g) {
+        PageInk ink(c, InkRole::Plane, kPgRing, top);
         RingAt at = list_ring_at(r, top, focused, left);
         int d = at.d, cx = at.cx, cy = at.cy, stroke = at.stroke;
         bool lit = r.ring_toggle ? r.ring_on : focused;
@@ -1302,16 +1308,20 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         }
         c.set_clip(keep);
     }
-    if (!r.number.empty())
+    if (!r.number.empty()) {
+        PageInk ink(c, InkRole::Sub, kPgNumber, top);
         ok = draw_clipped(c, f, count_role().style(), r.number, to64(tok::hubEdge), base, alpha256(count_role().alpha),
                           band, {}, kWhite) && ok;
+    }
     int primary_right = right;
     if (!r.trailing.empty()) {
+        PageInk ink(c, InkRole::Sub, kPgTrail, top);
         TextStyle ts = count_role().style();
         int tx64 = right * 64 - f.width64(ts, r.trailing.c_str());
         ok = draw_clipped(c, f, ts, r.trailing, tx64, base, alpha256(count_role().alpha), band, {}, kWhite) && ok;
         primary_right = (tx64 >> 6) - px(tok::gutter);
     }
+    PageInk title(c, InkRole::Plane, kPgTitle, top);
     Rect clip{x64 >> 6, top, primary_right, bottom}, sub{x64 >> 6, top, right, bottom};
     TextStyle ts = ps;
     if (r.accent)
@@ -1328,6 +1338,7 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
                            r.accent && (!focus_shown || (r.ring && g)) ? 256 : alpha256(alpha), clip,
                            r.accent ? accent(ui_scheme()) : kWhite) &&
              ok;
+    PageInk under(c, InkRole::Sub, kPgSub, top);
     if (r.song) {
         int sb = base + px(tok::songSubDrop) + l.add[0];
         size_t at = r.secondary.size() + 1, b = 0, e = 0, ab = 0, ae = 0;
@@ -1380,6 +1391,7 @@ void search_box_frame(Canvas& c, Rect box, uint32_t rgb)
 bool draw_search_box(Canvas& c, Fonts& f, const std::string& query, int top, fx l, fx r, fx alpha, PressGlow* glow,
                      int64_t now, bool hide)
 {
+    PageInk ink(c, InkRole::Plane, kPgTitle, top);
     int w = px(tok::searchBoxBorder);
     Rect in{px(l) + w, top + w, px(r) - w, top + px(tok::searchBoxH) - w};
     search_box_frame(c, in.grow(w), kWhite);
@@ -1684,6 +1696,7 @@ bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::strin
                          int top, uint32_t rgb, int a256, int& clip_x, bool split, int h, bool edit, bool editable,
                          int title_lines, bool mixed, size_t most, const std::vector<std::string>* shown, bool cut)
 {
+    PageInk ink(c, InkRole::Sub, kPgTrail, top);
     bool ok = true;
     int edge64 = to64(tok::hubEdge), right = to64(canvas_w() - tok::hubEdge) >> 6;
     clip_x = settings_value_run(f, role, title, value, top, split, h, edit, editable, title_lines, mixed, most, shown,
@@ -1727,6 +1740,7 @@ bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vecto
     int base = 0, pitch = 0;
     Rect clip = settings_title_at(f, role, lines.size(), top, clip_x, h, base, pitch);
     TextStyle ts = role.style();
+    PageInk ink(c, InkRole::Plane, kPgTitle, top);
     bool ok = true;
     if (glow) {
         std::vector<GlowText> gt;
@@ -1834,6 +1848,7 @@ bool draw_settings_sub(Canvas& c, Fonts& f, const std::vector<std::string>& line
 {
     TextStyle ss = sz().settingsSub.style();
     int line_h = f.ascent(ss.px) + f.descent(ss.px);
+    PageInk ink(c, InkRole::Sub, kPgSub, top);
     bool ok = true;
     for (size_t k = 0; k < lines.size(); k++)
         ok = draw_clipped(c, f, ss, lines[k], to64(tok::hubEdge), top + sub_y + f.ascent(ss.px) + (int)k * line_h, a256,
@@ -2319,8 +2334,10 @@ void paint_press_glow_cover(uint8_t* dst, int stride, Rect clip, const GlowRec& 
 
 void draw_press_glows(Canvas& c, const std::vector<GlowRec>& recs, const std::vector<Rect>& holes)
 {
-    for (const GlowRec& g : recs)
+    for (const GlowRec& g : recs) {
+        PageInk ink(c, InkRole::Tile, kPgTile, tile_line(g.r));
         draw_press_glow(c, g, holes);
+    }
 }
 
 void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, fx lit, int a256)

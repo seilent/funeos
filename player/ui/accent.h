@@ -19,6 +19,7 @@ void set_accent_off(bool off);
 void page_ground(Canvas& c, Rect r, Scheme s, int oy = 0);
 Pix page_ground_row(const Canvas& c, Scheme s, int y);
 uint32_t flat_ground(const Canvas& c, Scheme s);
+void page_fill(Canvas& c, Rect r);
 bool accent_bold(TextStyle& s);
 
 }

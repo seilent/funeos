@@ -330,6 +330,7 @@ void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
     int center64 = to64(canvas_w() / 2), limit = to64(canvas_w() - 2 * tok::hubEdge);
     std::vector<std::string> hints = hint_lines(hint(now), hs);
     fx first = url_base(hints.size()) + tok::qpHintPitch;
+    PageInk lines(c, InkRole::Sub, kPgStatus);
     for (size_t i = 0; i < hints.size(); i++) {
         int w = fonts_.width64(hs, hints[i].c_str());
         text(hs, hints[i], std::max(to64(tok::hubEdge), center64 - w / 2), px(first + (fx)i * tok::qpHintPitch),
@@ -337,11 +338,13 @@ void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
     }
     if (shown(now) != SvcLoginShown::Pending || phone_)
         return;
+    PageInk code(c, InkRole::Plane, kPgTitle);
     const Role& cr = code_fits_ ? role::npArtist : role::listPrimary;
     for (size_t i = 0; i < code_lines_.size(); i++)
         text(mixed(cr), code_lines_[i], to64(tok::hubEdge), px(kPairNameBase) + (int)i * code_pitch(), alpha256(cr.alpha));
     if (qr_shown())
         qr_draw(c, qr_, qr_box(), palette(ui_scheme()).bg, kWhite);
+    PageInk address(c, InkRole::Sub, kPgSub);
     TextStyle us = mixed(role::listCount);
     std::string a = svc_login_address(login_.uri);
     if (fonts_.width64(us, a.c_str()) > limit) {
@@ -362,6 +365,7 @@ void SvcLoginPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bo
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     std::string count = svc_login_count(login_, now, minutes_);
+    PageInk ink(c, InkRole::Sub, kPgNumber);
     if (!fonts_.draw(c, role::listCount.style(), count.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,
                      alpha256(role::listCount.alpha)))
         retry_ = true;

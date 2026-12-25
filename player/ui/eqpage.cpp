@@ -222,6 +222,7 @@ void EqPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         return;
     }
     thumb_ = thumb(now);
+    PageInk ink(c, InkRole::Plane, kPgScroll);
     draw_thumb(c, thumb_);
     c.set_clip(kScreen);
     drawn_off_ = pane().offset();

@@ -65,6 +65,9 @@ struct TextStyle {
     int ink_cap = 0;
     int ink_x64 = 0;
     int ink_room = 0;
+#ifndef FD_ALSA
+    const char* name = "";
+#endif
 };
 
 inline constexpr std::pair<uint32_t, uint32_t> kCjkRanges[] = {{0x1100, 0x11FF}, {0x2E80, 0x9FFF}, {0xAC00, 0xD7AF},
@@ -423,6 +426,9 @@ public:
     struct DrawRec {
         int x64, base, w64, px;
         Rect clip;
+        const char* name = "";
+        int a = 0;
+        Canvas::RecState rec;
     };
     void record_draws(std::vector<DrawRec>* out) { draws_ = out; }
     struct PutRec {

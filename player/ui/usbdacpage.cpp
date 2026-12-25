@@ -319,10 +319,12 @@ void UsbDacPage::draw_host(Canvas& c, int64_t now)
     int d = mark_drop(fonts_, role::npArtist.style(), name_, to64(tok::hubEdge), clip, px(kNameBase), clip.y0);
     c.set_clip(clip.intersect(keep));
     int base = px(kNameBase) + std::max(0, d);
+    PageInk name(c, InkRole::Plane, kPgTitle);
     bool ok = c.clip().empty() || fonts_.draw(c, role::npArtist.style(), name_.c_str(), to64(tok::hubEdge), base,
                                               kWhite, alpha256(role::npArtist.alpha));
     ok = ok && d >= 0;
     c.set_clip(keep);
+    PageInk state(c, InkRole::Sub, kPgStatus);
     ok = fonts_.draw(c, sz().listCount.style(), state_.c_str(), to64(tok::hubEdge), px(state_base()), kWhite,
                      alpha256(sz().listCount.alpha)) &&
          ok;
@@ -452,6 +454,7 @@ void UsbDacPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         return;
     }
     thumb_ = thumb(now);
+    PageInk ink(c, InkRole::Plane, kPgScroll);
     draw_thumb(c, thumb_);
     c.set_clip(kScreen);
     drawn_off_ = list_offset();

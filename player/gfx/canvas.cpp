@@ -81,6 +81,13 @@ void InkRecs::add(Rect box, const InkRec& k)
 {
     if (box.empty())
         return;
+    if constexpr (kPageParts)
+        if (k.line == kLineTop) {
+            InkRec q = k;
+            q.line = box.y0;
+            add(box, q);
+            return;
+        }
     for (InkRec& o : v)
         if (o.same(k)) {
             o.box = o.box.unite(box);

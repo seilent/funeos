@@ -1094,6 +1094,7 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
         const Image* img = sr ? tiles_.service(id_, sr->art, tile, SvcArtPrio::Tile, &cover) : nullptr;
         if (sr && !twin_)
             art_cells_.push_back({t, tile, 0xFFFFFFFFu, sr->art, !img});
+        PageInk ink(c, InkRole::Tile, kPgTile, tile_line(t));
         if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t, focused ? px(tok::focus_border) : 0,
                            role::boxCaptionLib, tok::boxLines >> kFxBits))
             retry_ = true;
@@ -1119,6 +1120,7 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
     const Image* img = r ? tiles_.service(id_, r->art, side, SvcArtPrio::Tile, &cover) : nullptr;
     if (r && !twin_)
         art_cells_.push_back({art, side, 0xFFFFFFFFu, r->art, !img});
+    PageInk tile(c, InkRole::Tile, kPgTile, tile_line(art));
     if (!draw_art_tile(c, fonts_, img, r && cover == CoverTile::None, r ? r->title : std::string(), art, 0,
                        role::boxCaptionLib, tok::boxLines >> kFxBits))
         retry_ = true;
@@ -1130,6 +1132,7 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
         glows_.push_back(g);
     }
     int ring = px(tok::detailRing);
+    PageInk play(c, InkRole::Plane, kPgRing, top);
     draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2, ring,
               focused);
     if (!r)
@@ -1142,12 +1145,14 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
     Rect clip = tt.clip;
     fx pitch = tok::detailTitlePitch;
     fx sub = tok::detailSubPitch;
+    PageInk title(c, InkRole::Plane, kPgTitle, top);
     PressGlow* glow = pane().glow(row, now);
     if (glow && !glow->draw(c, fonts_, glow_text(tt), tt.n, clip, {}, now))
         retry_ = true;
     for (size_t i = 0; i < tt.n; i++)
         if (!draw_tile_line(c, tt, i, alpha256(al), kWhite))
             retry_ = true;
+    PageInk under(c, InkRole::Sub, kPgSub, top);
     int n = std::max<int>(1, (int)tt.n);
     TextStyle ws = role::detailSub.style();
     grow_runs(lift_runs_, 1);
@@ -1379,6 +1384,7 @@ void SvcPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
 {
     Scope scope(Fit::Std, "svc.block");
     int ring = px(tok::detailBlockRing);
+    PageInk ink(c, InkRole::Plane, kPgRing);
     rings_.draw(c, glyphs_, px(tok::detailRingTop) + ring / 2, ring, rings_.on && !hide_focus ? rings_.ring : -1, now,
                 !rest_);
 }
@@ -1501,6 +1507,7 @@ bool SvcPage::draw_name(Canvas& c, int dy, int dx)
     if (mode_ != Mode::Artist)
         return true;
     int d = name_dy();
+    PageInk ink(c, InkRole::Plane, kPgTitle);
     bool ok = draw_clipped(c, fonts_, role::detailName.style(), name_line(), to64(tok::hubEdge) + dx * 64,
                            px(tok::detailNameBaseline) + std::max(0, d) + dy, alpha256(role::detailName.alpha),
                            {px(tok::hubEdge) + dx, 0, kPortraitW + dx, kPortraitH}, {}, kWhite);
@@ -1525,6 +1532,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
             Rect clip{px(tok::edge), 0, px(canvas_w() - tok::edge), kPortraitH};
             std::string artist = album_line(role::npArtist, subtitle_), album = album_line(role::npAlbum, title_);
             bool drawn = bare || draw_album_header(c, fonts_);
+            PageInk lines(c, InkRole::Plane, kPgTitle);
             drawn = draw_clipped(c, fonts_, role::npArtist.style(), artist, to64(tok::edge), px(tok::npTextTop),
                                  alpha256(role::npArtist.alpha), clip, {}, kWhite) &&
                     drawn;
@@ -1536,6 +1544,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
             int ax = px(tok::albumArtX), ay = px(tok::albumArtTop), side = std_px(tok::tileL);
             const Image* img = tiles_.service(id_, art_, side, SvcArtPrio::Tile);
             missing = !img;
+            PageInk tile(c, InkRole::Tile, kPgTile, tile_line({ax, ay, ax + side, ay + side}));
             if (img)
                 c.blit(*img, ax, ay);
             else

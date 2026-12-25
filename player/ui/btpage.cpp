@@ -766,10 +766,12 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
     const HeadLines& nl = name_l_;
     int d = mark_drop(fonts_, role::npArtist.style(), nl.first, to64(tok::hubEdge), clip, px(kNameBase), clip.y0);
     fx na = phone_focus_ == 0 ? role::npArtist.alpha : tok::type_listPrimary_alphaDim;
+    PageInk name(c, InkRole::Plane, kPgTitle);
     bool ok = nl.draw(c, fonts_, role::npArtist.style(), to64(tok::hubEdge), px(kNameBase) + std::max(0, d),
                       alpha256(na), clip) &&
               d >= 0;
     bool bare = name_.empty() && phones_.v.empty() && !phone_.active;
+    PageInk state(c, InkRole::Sub, kPgStatus);
     if (bare && (down_ || (!starting() && !m_.switching)))
         ok = text(c, role::quickplayHint.style(), !down_ ? "no devices" : hint(),
                   to64(tok::hubEdge), px(tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha),
@@ -1212,6 +1214,7 @@ void BtPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         return;
     }
     thumb_ = thumb(now);
+    PageInk ink(c, InkRole::Plane, kPgScroll);
     draw_thumb(c, thumb_);
     c.set_clip(kScreen);
     drawn_off_ = list_offset();

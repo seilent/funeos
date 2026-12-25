@@ -21767,11 +21767,19 @@ Rect App::draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandSte
             o->src = bar;
         }
     band_ops(f, b, now, fill, top);
+    PageInk ink(c, InkRole::Sub, kPgStatus, bar.y0);
     c.set_clip(bar);
-    FrameScratch sc;
-    frame_draw(f, c, band_src_, sc);
+    if (kPageParts && fill < 0 && c.recording()) {
+        Rect dots[kBusyDots];
+        for (int i = 0, n = busy_dot_rects(bar, now - b.t0, dots); i < n; i++)
+            c.fill(dots[i], accent(ui_scheme()));
+    } else {
+        FrameScratch sc;
+        frame_draw(f, c, band_src_, sc);
+    }
     Rect d = bar;
     if (whole || text) {
+        PageInk step(c, InkRole::Sub, kPgStatus, box.y0);
         c.set_clip(box);
         band_text(c, b, top, 0, 0, 256);
         d = d.unite(box);
@@ -22895,8 +22903,10 @@ void App::render_rescan(Canvas& c, int64_t now, bool bare)
     if (!bare)
         rescan_chrome_.draw(c, fonts_, now);
     if (rescan_rest_ || !((over_ == Over::Dialog || over_ == Over::Guard) && !over_moving_ && !over_closing_)) {
+        PageInk count(c, InkRole::Sub, kPgNumber);
         fonts_.draw(c, role::listCount.style(), "scanning", to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,
                     alpha256(role::listCount.alpha));
+        PageInk step(c, InkRole::Sub, kPgStatus);
         if (rescan_rest_)
             band_text(c, rescan_band_, tok::page_contentTop, 0, 0, 256);
         else
@@ -22978,6 +22988,7 @@ void App::render_wb(Canvas& c)
 {
     Rect band = wb_band();
     c.set_clip(kScreen);
+    PageInk ink(c, InkRole::Plane, kPgWhole);
     c.fill({0, 0, kPortraitW, band.y0}, kWhite);
     if (band.y1 < kPortraitH)
         page_ground(c, {0, band.y1, kPortraitW, kPortraitH}, ui_scheme());
@@ -23413,7 +23424,7 @@ void App::read_sheet_pick(int i, int64_t now)
 bool App::render_read(Canvas& c)
 {
     if constexpr (board::kReader) {
-        c.fill(c.clip(), palette(ui_scheme()).bg);
+        page_fill(c, c.clip());
         return !read_.ready() || read_.paint(c, read_.shown(), 0, 0);
     } else {
         return true;
@@ -49693,6 +49704,357 @@ void App::shot_page_band(PageId id, Surface dst, int64_t at, Rect band)
     render_page(id, c, at, false, false, false);
     fonts_.begin_frame(kGlyphCap);
 }
+
+namespace {
+
+constexpr const char* kPartNames[] = {"rest", "chrome", "title",  "ring",   "number", "trail",
+                                      "sub",  "tile",   "status", "scroll", "nav",    "whole"};
+constexpr const char* kRoleNames[] = {"plane", "sub", "tile", "row", "own", "stray"};
+static_assert(std::size(kPartNames) == kPgParts, "every page part has its word in the dump");
+
+struct PageCuts {
+    const std::vector<Rect>& bands;
+
+    int cls(const InkRec& r) const { return (int)r.role << 8 | r.line; }
+    int band(Rect r) const
+    {
+        int i = 0;
+        while (i + 1 < (int)bands.size() && r.y0 >= bands[(size_t)i].y1)
+            i++;
+        return i;
+    }
+};
+
+struct PageBox {
+    Rect box;
+    int cls = 0;
+    bool strip = false, full = false;
+};
+
+int64_t box_px(Rect r) { return (int64_t)(r.x1 - r.x0) * (r.y1 - r.y0); }
+
+bool box_full(const std::vector<uint8_t>& mask, const Surface& s, Rect r)
+{
+    for (int y = r.y0; y < r.y1; y++)
+        for (int x = r.x0; x < r.x1; x++)
+            if (mask[s.index(x, y)] != 255)
+                return false;
+    return true;
+}
+
+bool box_plain(const Surface& s, Rect r, Pix v)
+{
+    for (int y = r.y0; y < r.y1; y++)
+        for (int x = r.x0; x < r.x1; x++)
+            if (s.px[s.index(x, y)] != v)
+                return false;
+    return true;
+}
+
+void page_merge(std::vector<PageBox>& v, bool ground, const std::vector<uint8_t>& mask, const Surface& s)
+{
+    auto join = [&](const PageBox& a, const PageBox& b) {
+        if (a.strip || b.strip || a.cls != b.cls || a.box.y0 >= b.box.y1 || b.box.y0 >= a.box.y1)
+            return false;
+        PageBox u{a.box.unite(b.box), a.cls};
+        auto goes = [&u](const PageBox& k) { return !k.strip && k.cls == u.cls && rect_inside(k.box, u.box); };
+        for (const PageBox& k : v)
+            if (!goes(k) && !k.box.intersect(u.box).empty())
+                return false;
+        u.full = box_full(mask, s, u.box);
+        if (ground && (box_px(u.box) * 4 > (box_px(a.box) + box_px(b.box)) * 5 || ((a.full || b.full) && !u.full)))
+            return false;
+        v.erase(std::remove_if(v.begin(), v.end(), goes), v.end());
+        v.push_back(u);
+        return true;
+    };
+    for (bool joined = true; joined;) {
+        joined = false;
+        for (size_t i = 0; i < v.size() && !joined; i++)
+            for (size_t j = i + 1; j < v.size() && !joined; j++)
+                joined = join(v[i], v[j]);
+    }
+}
+
+struct TextInk {
+    const char* name;
+    InkRole role;
+    uint32_t parts;
+};
+
+constexpr uint32_t kHeadText = part_bit(kPgChrome), kTitleText = part_bit(kPgTitle), kTileText = part_bit(kPgTile),
+                   kSubText = part_bit(kPgNumber) | part_bit(kPgTrail) | part_bit(kPgSub) | part_bit(kPgStatus);
+
+constexpr TextInk kTextInks[] = {
+    {"hubHeader", InkRole::Plane, kHeadText},
+    {"pageHeader", InkRole::Plane, kHeadText},
+    {"albumHeader", InkRole::Plane, kHeadText},
+    {"pivotActive", InkRole::Plane, kHeadText},
+    {"pivotInactive", InkRole::Plane, kHeadText},
+    {"pageRowTitle", InkRole::Plane, kTitleText},
+    {"settingsItem", InkRole::Plane, kTitleText},
+    {"detailName", InkRole::Plane, kTitleText},
+    {"detailTitle", InkRole::Plane, kTitleText},
+    {"albcolTitle", InkRole::Plane, kTitleText},
+    {"listPrimary", InkRole::Plane, kTitleText},
+    {"listPlaylist", InkRole::Plane, kTitleText},
+    {"listCollection", InkRole::Plane, kTitleText},
+    {"listSong", InkRole::Plane, kTitleText},
+    {"npArtist", InkRole::Plane, kTitleText},
+    {"npAlbum", InkRole::Plane, kTitleText},
+    {"quickplayHint", InkRole::Sub, kSubText},
+    {"sectionLabel", InkRole::Sub, kSubText},
+    {"settingsValue", InkRole::Sub, kSubText},
+    {"settingsSub", InkRole::Sub, kSubText},
+    {"detailSub", InkRole::Sub, kSubText},
+    {"albcolArtist", InkRole::Sub, kSubText},
+    {"listSecondary", InkRole::Sub, kSubText},
+    {"listCount", InkRole::Sub, kSubText},
+    {"listCollectionCount", InkRole::Sub, kSubText},
+    {"listLibSecondary", InkRole::Sub, kSubText},
+    {"listSongSub", InkRole::Sub, kSubText},
+    {"gridCaption", InkRole::Sub, kSubText},
+    {"letterGlyph", InkRole::Tile, kTileText},
+    {"boxCaption", InkRole::Tile, kTileText},
+    {"boxCaptionLib", InkRole::Tile, kTileText},
+};
+
+bool text_right(const Fonts::DrawRec& d)
+{
+    const InkRec& r = d.rec.rec;
+    if (r.part == kPgWhole)
+        return true;
+    for (const TextInk& t : kTextInks)
+        if (!strcmp(t.name, d.name))
+            return r.role == t.role && (t.parts & part_bit(r.part));
+    return false;
+}
+
+bool part_right(const InkRec& r)
+{
+    switch (r.role) {
+    case InkRole::Plane:
+        return r.part == kPgTrail || !((kSubText | kTileText) & part_bit(r.part));
+    case InkRole::Sub:
+        return kSubText & part_bit(r.part);
+    case InkRole::Tile:
+        return r.part == kPgTile;
+    default:
+        return false;
+    }
+}
+
+uint32_t page_need(PageId id)
+{
+    constexpr uint32_t head = part_bit(kPgChrome), title = part_bit(kPgTitle), ring = part_bit(kPgRing),
+                       tile = part_bit(kPgTile), number = part_bit(kPgNumber);
+    switch (id) {
+    case PageId::Hub:
+    case PageId::Search:
+    case PageId::SearchHits:
+    case PageId::Books:
+    case PageId::Queue:
+    case PageId::Playlists:
+    case PageId::History:
+    case PageId::List:
+    case PageId::Apps:
+    case PageId::Bt:
+    case PageId::UsbDac:
+    case PageId::Service:
+        return head;
+    case PageId::Settings:
+    case PageId::Eq:
+    case PageId::Led:
+    case PageId::Web:
+    case PageId::FirstStart:
+    case PageId::Wifi:
+    case PageId::Stream:
+        return head | title;
+    case PageId::Album:
+    case PageId::AlbumCol:
+        return head | title | ring | tile;
+    case PageId::SvcArtist:
+    case PageId::CompanionPair:
+        return head | title | ring;
+    case PageId::SvcAlbum:
+        return head | title | tile;
+    case PageId::SvcLogin:
+        return head | number;
+    case PageId::Rescan:
+        return head | number | part_bit(kPgStatus);
+    case PageId::Read:
+        return title;
+    case PageId::Wb:
+        return part_bit(kPgWhole);
+    case PageId::Artist:
+    case PageId::Np:
+        return 0;
+    }
+    return 0;
+}
+
+bool ring_lost(const Fonts::DrawRec& d, const std::vector<InkRec>& recs, int bottom)
+{
+    if (strcmp(d.name, "detailTitle") && strcmp(d.name, "albcolTitle"))
+        return false;
+    int top = d.rec.rec.line;
+    auto at = [&](const InkRec& r) {
+        return r.part == kPgTile && r.box.y0 == top && r.line == tile_line(r.box) && r.box.y1 < bottom;
+    };
+    return std::any_of(recs.begin(), recs.end(), at) &&
+           std::none_of(recs.begin(), recs.end(),
+                        [&](const InkRec& r) { return r.part == kPgRing && r.line == top; });
+}
+
+}
+
+bool App::shot_page_parts()
+{
+    const StackEntry* e = np_served();
+    if (!e) {
+        printf("funeos: page parts: no page\n");
+        return false;
+    }
+    Layer l;
+    InkRecs recs;
+    std::vector<Fonts::DrawRec> texts;
+    uint32_t bg = palette(ui_scheme()).bg;
+    {
+        DrawMarks keep(*this, true, e->id);
+        Canvas c(l);
+        c.set_keyed(true, bg);
+        c.ground(kScreen, bg);
+        c.set_bare(true);
+        c.set_recs(&recs);
+        fonts_.begin_frame(-1);
+        fonts_.record_draws(&texts);
+        PageInk rest(c, InkRole::Plane, kPgRest, kLineTop);
+        render_page(e->id, c, now_, false, false, false);
+        if (nav_on()) {
+            NavBar::Look look;
+            nav_rest_look(look, e->id);
+            c.set_clip(NavBar::band());
+            nav_paint(c, e->id, look, 0);
+        }
+        fonts_.record_draws(nullptr);
+        fonts_.begin_frame(kGlyphCap);
+    }
+    std::string name = e->id == top() ? page_name() : "under now playing";
+    bool turns = e->id != PageId::Artist;
+    int bottom = 0, bad = 0, rests = 0, has[kPgParts] = {};
+    {
+        Scope scope(page_fit(e->id), "shot");
+        bottom = px(content_bottom());
+    }
+    std::vector<uint8_t> in(l.mask.size());
+    Surface s = l.surface();
+    for (const InkRec& r : recs.v) {
+        bool rest = r.part == kPgRest;
+        const char* why = !part_right(r) ? " ROLE"
+                          : r.part != kPgTile && box_full(l.mask, s, r.box) && box_plain(s, r.box, LiveF::pack(bg))
+                              ? " GROUND"
+                          : rest && turns ? " MISSED"
+                                          : "";
+        rests += rest;
+        has[r.part]++;
+        bad += *why != 0;
+        printf("funeos: page record %s %s %s line %d at %d %d %d %d%s\n", name.c_str(), kRoleNames[(int)r.role],
+               kPartNames[r.part], r.line, r.box.x0, r.box.y0, r.box.x1, r.box.y1, why);
+        for (int y = r.box.y0; y < r.box.y1; y++)
+            std::fill_n(in.data() + s.index(r.box.x0, y), r.box.x1 - r.box.x0, (uint8_t)1);
+    }
+    for (const Fonts::DrawRec& d : texts) {
+        const InkRec& r = d.rec.rec;
+        Rect b{d.x64 >> 6, d.base - d.px, (d.x64 + d.w64 + 63) >> 6, d.base + d.px / 3};
+        if (d.a <= 0 || d.w64 <= 0 || b.intersect(d.clip).empty() || !d.rec.on || r.part == kPgRest)
+            continue;
+        const char* why = !text_right(d) ? "TEXT" : ring_lost(d, recs.v, bottom) ? "NO RING" : nullptr;
+        if (!why)
+            continue;
+        bad++;
+        printf("funeos: page text %s %s in %s %s line %d at %d %d %d %d %s\n", name.c_str(),
+               *d.name ? d.name : "no role", kRoleNames[(int)r.role], kPartNames[r.part], r.line, b.x0, b.y0, b.x1,
+               b.y1, why);
+    }
+    uint32_t need = page_need(e->id);
+    for (int i = 0; i < kPgParts; i++) {
+        bool lack = !has[i] && (need & part_bit(i));
+        bad += lack;
+        if (has[i] || lack)
+            printf("funeos: page has %s %s %d%s\n", name.c_str(), kPartNames[i], has[i], lack ? " LACKS" : "");
+    }
+    if (turns && !has[kPgTitle] && !has[kPgTile] && !has[kPgSub] && !has[kPgStatus] && !has[kPgWhole]) {
+        bad++;
+        printf("funeos: page has %s no content LACKS\n", name.c_str());
+    }
+    Rect stray;
+    int out = 0;
+    for (int y = 0; y < s.h; y++)
+        for (int x = 0; x < s.w; x++)
+            if (size_t i = s.index(x, y); l.mask[i] && !in[i]) {
+                stray = stray.unite(Rect{x, y, x + 1, y + 1});
+                out++;
+            }
+    std::vector<Rect> bands, cuts;
+    std::vector<Part> legs;
+    page_bands(e->id, bands, legs);
+    std::vector<InkRec> rs;
+    for (const InkRec& r : recs.v)
+        for (size_t i = 0; i < bands.size(); i++)
+            if (Rect b = r.box.intersect(bands[i]); !b.empty())
+                rs.push_back({b, r.role, r.part, (int)i});
+    PageCuts cs{bands};
+    cut_build(cs, rs, cuts);
+    int strips = 0, rows = 0;
+    for (const Rect& k : cuts) {
+        std::vector<int> seen;
+        for (const InkRec& r : rs)
+            if (!r.box.intersect(k).empty() && std::find(seen.begin(), seen.end(), cs.cls(r)) == seen.end())
+                seen.push_back(cs.cls(r));
+        strips += (int)seen.size();
+        rows += (int)seen.size() * (k.y1 - k.y0);
+        printf("funeos: page cut %s rows %d to %d, %zu strips\n", name.c_str(), k.y0, k.y1, seen.size());
+    }
+    std::vector<PageBox> parts;
+    for (const InkRec& r : rs) {
+        int y = r.box.y0;
+        auto put = [&](int y0, int y1, bool strip) {
+            Rect b{r.box.x0, y0, r.box.x1, y1};
+            if (b.empty())
+                return;
+            parts.push_back({b, cs.cls(r), strip, !strip && box_full(l.mask, s, b)});
+            printf("funeos: page part %s %s band %d at %d %d %d %d%s\n", name.c_str(), kRoleNames[(int)r.role], r.line,
+                   b.x0, b.y0, b.x1, b.y1, strip ? " strip" : parts.back().full ? " full" : "");
+        };
+        for (const Rect& k : cuts)
+            if (Rect m = r.box.intersect(k); !m.empty()) {
+                put(y, m.y0, false);
+                put(m.y0, m.y1, true);
+                y = m.y1;
+            }
+        put(y, r.box.y1, false);
+    }
+    for (bool ground : {false, true}) {
+        std::vector<PageBox> v = parts;
+        page_merge(v, ground, l.mask, s);
+        int full = 0, cols = 0;
+        int64_t covered = 0;
+        for (const PageBox& p : v) {
+            full += p.full;
+            cols += !p.strip && !p.full;
+            covered += box_px(p.box);
+        }
+        size_t held = (size_t)cols * (sizeof(InkCols::Band) + 2 * (size_t)kPortraitW * sizeof(ColSpan));
+        printf("funeos: page list %s %s: %zu of %zu parts, %d full, %lld of %lld px, %zu KB of columns\n", name.c_str(),
+               ground ? "over a ground" : "bare", v.size(), parts.size(), full, (long long)covered,
+               (long long)box_px(kScreen), held >> 10);
+    }
+    printf("funeos: page parts %s id %d: %zu records, %d of them rest, %zu cuts, %d strips over %d rows, "
+           "%d px of ink in no record at %d %d %d %d, %s\n",
+           name.c_str(), (int)e->id, recs.v.size(), rests, cuts.size(), strips, rows, out, stray.x0, stray.y0,
+           stray.x1, stray.y1, bad || out ? "WRONG" : turns ? "good" : "good, turns as one");
+    return !bad && !out;
+}
 #endif
 
 void App::np_glyph_tick()
@@ -66213,11 +66575,12 @@ void App::nav_paint(Canvas& c, PageId id, const NavBar::Look& l, int oy)
     b.y0 += oy;
     b.y1 += oy;
     if (!page_gradient(id))
-        c.fill(b, palette(ui_scheme()).bg);
+        page_fill(c, b);
     else
         page_ground(c, b, ui_scheme(), oy);
     NavBar::Look at = l;
     at.y += oy;
+    PageInk ink(c, InkRole::Plane, kPgNav);
     nav_.draw(c, glyphs_, at, 256);
 }
 

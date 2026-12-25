@@ -1050,6 +1050,7 @@ void Hub::draw_hint(Canvas& c, const std::string& s, int base, Rect clip, size_t
         hint_ready_[k] = ready;
         hint_px_[k] = st.px;
     }
+    PageInk ink(c, InkRole::Sub, kPgStatus, base);
     if (!draw_block(c, fonts_, st, s, hint_b_[k], to64(tok::hubEdge), base, px(tok::qpHintPitch), clip, false, kWhite,
                     alpha256(role::quickplayHint.alpha)))
         retry_ = true;
@@ -1118,6 +1119,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         if (cell.letter) {
             int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
             int ba = alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha);
+            PageInk ink(c, InkRole::Tile, kPgTile, tile_line(t));
             draw_letter_tile(c, t, bw, ba, palette(ui_scheme()).bg, {});
             if (framed > 0)
                 glows_.push_back({t, 0, bw, framed, c.clip()});
@@ -1133,6 +1135,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         if (rank >= 0 && cell.album != hidden && grid_art(cell, true) && !twin_)
             art_cells_.push_back({t, tile, cell.album, {}, !img});
         if (rank >= 0 && cell.album != hidden) {
+            PageInk ink(c, InkRole::Tile, kPgTile, tile_line(t));
             if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t, focused ? px(tok::focus_border) : 0,
                                role::boxCaptionLib, tok::boxLines >> kFxBits))
                 retry_ = true;
@@ -1310,8 +1313,11 @@ void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& ra
         const Image* img = tiles_.get_list(album, side, &pane, now, rank++);
         if (album != hidden_ && !twin_)
             art_cells_.push_back({Rect{x, y, x + side, y + side}, side, album, {}, !img});
-        if (img && album != hidden_)
-            draw_art_tile(c, img, Rect{x, y, x + side, y + side}, 0, z);
+        if (img && album != hidden_) {
+            Rect t{x, y, x + side, y + side};
+            PageInk ink(c, InkRole::Tile, kPgTile, tile_line(t));
+            draw_art_tile(c, img, t, 0, z);
+        }
     });
 }
 
@@ -1738,6 +1744,7 @@ void Hub::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covere
         return;
     }
     thumb_ = thumb(now);
+    PageInk ink(c, InkRole::Plane, kPgScroll);
     draw_thumb(c, thumb_);
     drawn_off_ = panes_[pivot_].offset();
     drawn_at_ = now;

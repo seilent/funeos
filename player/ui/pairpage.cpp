@@ -99,9 +99,11 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
         c.set_clip(keep);
         return ok;
     };
+    PageInk title(c, InkRole::Plane, kPgTitle);
     bool ok = name_l_.draw(c, fonts, role::npArtist.style(), to64(tok::hubEdge), nb, alpha256(role::npArtist.alpha),
                            clip) &&
               drop >= 0;
+    PageInk under(c, InkRole::Sub, kPgSub);
     int sb = px(tok::page_contentTop + sz().btStateDrop) + g;
     if (!state.empty())
         ok = text(sz().listCount.style(), state, to64(tok::hubEdge), sb, alpha256(sz().listCount.alpha)) && ok;
@@ -120,6 +122,7 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
     lift_ = hint_lines_.empty() ? 0 : std::clamp(last - px(content_bottom()), 0, std::max(0, cy - base / 2 - above));
     cy -= lift_;
     int ring_a = sweep > 0 && accent_off() ? alpha256(tok::overlayDim) : 256;
+    PageInk ring(c, InkRole::Plane, kPgRing);
     if (scale == kOne) {
         draw_ring_press(c, glyphs, d, stroke, cx, cy, lit);
     } else if (scale > 0 && lit > 0) {
@@ -148,6 +151,7 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
             draw_centered(c, a, cx, cy, accent(ui_scheme()), 256);
         }
     }
+    PageInk hints(c, InkRole::Sub, kPgStatus);
     int center64 = to64(canvas_w() / 2);
     for (size_t i = 0; i < hint_lines_.size(); i++) {
         int w = fonts.width64(st, hint_lines_[i].c_str());
@@ -311,6 +315,7 @@ void PairPage::draw_count(Canvas& c)
 {
     if (shown_count_.empty())
         return;
+    PageInk ink(c, InkRole::Sub, kPgNumber);
     if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline),
                      kWhite, alpha256(role::listCount.alpha)))
         retry_ = true;

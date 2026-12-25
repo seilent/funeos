@@ -17,6 +17,7 @@
 #include "../core/logevent.h"
 #include "../lib/util.h"
 #include "../read/text.h"
+#include "accent.h"
 #include "palette.h"
 #include "roles.h"
 #include "size.h"
@@ -1091,17 +1092,19 @@ bool ReaderPage::paint(Canvas& c, int s, int ox, int oy)
     if (!laid(s))
         return true;
     const FlowLaid& l = src_->laid(s);
+    PageInk ink(c, InkRole::Plane, kPgTitle);
     fa_.paint(c, l, ox + margin_, oy + margin_, kWhite);
     return !slot_[s].chrome || chrome_lines(c, s, ox, oy);
 }
 
 bool ReaderPage::chrome_lines(Canvas& c, int s, int ox, int oy)
 {
-    uint32_t bg = palette(ui_scheme()).bg;
     Rect b[2];
     for (int i = 0, n = chrome_bands(b); i < n; i++)
-        c.fill(Rect{b[i].x0 + ox, b[i].y0 + oy, b[i].x1 + ox, b[i].y1 + oy}, bg);
+        page_fill(c, Rect{b[i].x0 + ox, b[i].y0 + oy, b[i].x1 + ox, b[i].y1 + oy});
+    PageInk title(c, InkRole::Plane, kPgChrome);
     bool head = head_.paint_header(c, fonts_, ox, oy, alpha256(head_.header_alpha()));
+    PageInk at(c, InkRole::Sub, kPgStatus);
     TextStyle ts = role::quickplayHint.std_style();
     int base = bottom_ - std_px(tok::edge) - fonts_.descent(ts.px);
     char line[32];

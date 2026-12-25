@@ -310,6 +310,7 @@ while [ $I -lt 60 ]; do
   I=$((I + 1))
   $B sleep 1
 done
+OUT=$($SLOT lock 2>&1) || log "partitions still writable: $OUT"
 nodeloop() {
   while true; do
     $B sleep 5

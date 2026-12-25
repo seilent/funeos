@@ -513,6 +513,8 @@ chip_m500() {
         failed "firmware not copied from bluetooth_$s"
     m500_umount "$src" || failed "bluetooth_$s not unmounted"
     d=$("$r/usr/bin/funeos-m500bt" addr "$stock" 2>&1) || failed "$d"
+    p=$(readlink "$r/dev/block/by-name/persist")
+    [ "$(cat "$r/sys/class/block/${p##*/}/ro" 2> /dev/null)" = 1 ] || failed "persist is not read only"
     mount -t ext4 -o ro,noload "$r/dev/block/by-name/persist" "$per" || failed "persist not mounted"
     a=$(m500_addr "$per" "$d")
     rc=$?

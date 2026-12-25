@@ -395,11 +395,29 @@ int mark(const std::string& slot, bool on)
     return 0;
 }
 
+int lock()
+{
+    int bad = 0;
+    for (const char* n : {"modemst1", "modemst2", "fsc", "fsg", "persist"}) {
+        std::string p = std::string("/dev/block/by-name/") + n;
+        int on = 1, ro = 0, fd = open(p.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0 || ioctl(fd, BLKROSET, &on) != 0 || ioctl(fd, BLKROGET, &ro) != 0 || !ro) {
+            fprintf(stderr, "%s not set read only: %s\n", n, strerror(errno));
+            bad = 1;
+        }
+        if (fd >= 0)
+            close(fd);
+    }
+    return bad;
+}
+
 int usage()
 {
     fprintf(stderr, "usage: funeos-m500slot show\n"
+                    "       funeos-m500slot lock\n"
                     "       funeos-m500slot mark a|b\n"
                     "       funeos-m500slot clear a|b\n"
+                    "lock: the modem's partitions and persist set read only until the next restart\n"
                     "show: boot_a and boot_b attribute bytes, after 'mark repairs ...' when a GPT copy needs a repair\n"
                     "mark: the successful bit set in both GPT copies, after 'repaired ...' when one needed a repair\n"
                     "clear: the successful bit cleared and the retry count set to 7 the same way, so the next boots\n"
@@ -414,6 +432,8 @@ int main(int argc, char** argv)
     setvbuf(stdout, nullptr, _IOLBF, 0);
     if (argc == 2 && !strcmp(argv[1], "show"))
         return show();
+    if (argc == 2 && !strcmp(argv[1], "lock"))
+        return lock();
     bool ab = argc == 3 && (!strcmp(argv[2], "a") || !strcmp(argv[2], "b"));
     if (ab && !strcmp(argv[1], "mark"))
         return mark(argv[2], true);

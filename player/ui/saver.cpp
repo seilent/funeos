@@ -17766,14 +17766,14 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         tier(ink.y0, ink.y1, uni.y0, uni.y1, frim.y0, frim.y1, kMvFitH, fp.y0, fp.y1);
     }
     auto clear_of = [&](int x, int& y, const Rect& card, int sw, int sh, int z) {
-        int clear = em * 85 / 100;
+        int clear = em * 85 / 100, low_end = sh - (sh == kPortraitH ? rim : mv_fit(rim)) - ink.y1;
         bool high = card.y0 + card.y1 < sh;
         if (look.badge && !card.empty() && high && y + uni.y0 < card.y1 + clear)
-            y = card.y1 + clear - uni.y0;
+            y = std::max(y, std::min(card.y1 + clear - uni.y0, low_end));
         else if (look.badge && !card.empty() && !high && y + uni.y1 > card.y0 - clear)
             y = card.y0 - clear - uni.y1;
         if (look.lamp < look.n_sprites && y + uni.y0 < z && x + uni.x1 > sw / 2 - z / 2 && x + uni.x0 < sw / 2 + z / 2)
-            y = z - uni.y0;
+            y = std::max(y, std::min(z - uni.y0, low_end));
     };
     Rect fblock;
     int fway = 0, fpx = 0, fpy = 0;
@@ -17840,6 +17840,14 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             x1 -= ax;
             y0 -= ay;
             y1 -= ay;
+            auto inside = [&](int& lo, int& hi, int own0, int own1) {
+                int a = std::max(lo, own0), b = std::min(hi, own1);
+                if (!lay->step_x && lo <= hi && own0 <= own1) {
+                    lo = a <= b ? a : std::clamp(lo, own0, own1);
+                    hi = a <= b ? b : lo;
+                }
+            };
+            inside(x0, x1, lim.x0 - took.x0, lim.x1 - took.x1);
             if (x0 <= x1 && y0 <= y1) {
                 s.x = std::clamp(spots[c0].first, x0, x1);
                 s.y = std::clamp(spots[c0].second, y0, y1);
@@ -17851,6 +17859,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                     tier(bb.x0, bb.x1, bu.x0, bu.x1, frim.x0, frim.x1, kMvFitW, gx0, gx1);
                     tier(bb.y0, bb.y1, bu.y0, bu.y1, frim.y0, frim.y1, kMvFitH, gy0, gy1);
                     fblock = {gx0 - ax, gy0 - ay, gx1 - ax, gy1 - ay};
+                    inside(fblock.x0, fblock.x1, flim.x0 - took.x0, flim.x1 - took.x1);
                     fway = 2;
                 }
             }

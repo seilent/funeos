@@ -3703,7 +3703,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             mark(kSiteLyricsIdle);
         if (slide_at_ >= 0)
             mark(kSiteLyricsSlide);
-        if (backdrop_runs(now))
+        if (backdrop && backdrop_runs(now))
             mark(kSiteLyricsBackdrop);
         if (pressing(now))
             mark(kSiteLyricsPress);
@@ -3802,7 +3802,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         draw_status_bar(c, now, hv ? &hv->status : nullptr);
     if (!idle_fade_.done(now))
         mark(kSiteEndIdle);
-    if (backdrop_runs(now))
+    if (backdrop && backdrop_runs(now))
         mark(kSiteEndBackdrop);
     if (pressing(now))
         mark(kSiteEndPress);
@@ -4679,7 +4679,10 @@ bool NowPlaying::ticking() const
     return player_ && player_->playing() && !lyrics_shown();
 }
 
-bool NowPlaying::animating(int64_t now) const { return (ticking() && now >= next_tick_) || moving(now); }
+bool NowPlaying::animating(int64_t now, bool backdrop) const
+{
+    return (ticking() && now >= next_tick_) || moving(now, backdrop);
+}
 
 bool NowPlaying::in_motion(int64_t now) const
 {
@@ -4705,13 +4708,13 @@ int64_t NowPlaying::motion_end(int64_t now) const
     return std::max(e, press_due(now));
 }
 
-bool NowPlaying::moving(int64_t now) const
+bool NowPlaying::moving(int64_t now, bool backdrop) const
 {
     Scope scope(Fit::Kept, "np");
     return dirty_ || seek_dirty_ || (!lyrics_shown() && nout_at(now) != nout_drawn_) || line_moved() ||
-           (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale(now) || backdrop_stale(now) ||
-           backdrop_runs(now) || (plain_shown() && plain_scroll_.moving()) || edge_owed(now) || pressing(now) ||
-           slide_busy() || words_moving() || words_moved();
+           (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale(now) ||
+           (backdrop && (backdrop_stale(now) || backdrop_runs(now))) || (plain_shown() && plain_scroll_.moving()) ||
+           edge_owed(now) || pressing(now) || slide_busy() || words_moving() || words_moved();
 }
 
 bool NowPlaying::pressing(int64_t now) const

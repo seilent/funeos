@@ -14319,7 +14319,7 @@ void App::saver_np(int64_t now)
 
 bool App::saver_np_stale(int64_t now) const
 {
-    return saver_.np_shown(now) && (np_.dirty() || np_.animating(now) || np_zooming(now));
+    return saver_.np_shown(now) && (np_.dirty() || np_.animating(now, false) || np_zooming(now));
 }
 
 bool App::np_zooming(int64_t now) const
@@ -15353,7 +15353,8 @@ bool App::np_rest(int64_t now)
     np_mask(true);
     np_rest_on_ = true;
     if (!np_whole() || np_src_at_ != saver_.start_at() || !np_src_status_ || mask_size(content_) == 0 ||
-        np_.dirty() || np_.animating(now)) {
+        np_.dirty() || np_.animating(now, false)) {
+        np_.stale(now);
         np_src_ = 0;
         np_source(now, true, tok::color_black, true);
     }

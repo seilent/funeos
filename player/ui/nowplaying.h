@@ -783,8 +783,8 @@ public:
     bool stale(int64_t now);
     bool in_motion(int64_t now) const;
     int64_t motion_end(int64_t now) const;
-    bool animating(int64_t now) const;
-    bool moving(int64_t now) const;
+    bool animating(int64_t now, bool backdrop = true) const;
+    bool moving(int64_t now, bool backdrop = true) const;
     bool press_moving(int64_t now) const { return pressing(now) || title_glow_.moving(now); }
     bool idle_moving(int64_t now) const { return !idle_fade_.done(now); }
     bool art_ramping(int64_t now) const

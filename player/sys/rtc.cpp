@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "../board/board.h"
+#include "../lib/util.h"
 #include "wall.h"
 
 namespace fd {
@@ -45,15 +46,31 @@ bool write_rtc(const char* dev, int64_t s, RtcIo io)
     return ok;
 }
 
-bool set_wall(int64_t s, const char* dev, ClockSet set, RtcIo io)
+bool keep_wall(int64_t s, const char* since, const std::string& keep)
+{
+    FILE* f = fopen(since, "re");
+    if (!f)
+        return false;
+    long long up = -1;
+    bool ok = fscanf(f, "%lld", &up) == 1 && up >= 0 && s >= up;
+    fclose(f);
+    std::string t = std::to_string(s - up) + "\n";
+    return ok && write_atomic(keep, t.data(), t.size(), "", 0600);
+}
+
+bool set_wall(int64_t s, const char* dev, const char* since, const std::string& keep, ClockSet set, RtcIo io)
 {
     if (!time_fits(s, (int)sizeof(time_t) * 8))
         return false;
     timespec ts{(time_t)s, 0};
     if (set(CLOCK_REALTIME, &ts) != 0)
         return false;
-    if (!write_rtc(dev, s, io))
-        fprintf(stderr, "funeos: rtc write to %s failed\n", dev);
+    if (write_rtc(dev, s, io)) {
+        unlink(keep.c_str());
+        return true;
+    }
+    fprintf(stderr, "funeos: rtc write to %s failed, its offset %s\n", dev,
+            keep_wall(s, since, keep) ? "kept" : "not kept");
     return true;
 }
 

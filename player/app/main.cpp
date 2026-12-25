@@ -18238,7 +18238,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_phone_tracks(&phone_tracks);
     app.set_card_log(&cardlog);
     app.set_clock([] { return (int64_t)time(nullptr); },
-                  [](int64_t s) { return !board::kHosted && set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
+                  [keep = dirs.data + "/clock.offset"](int64_t s) {
+                      return !board::kHosted && set_wall(s, "/dev/rtc0", "/sys/class/rtc/rtc0/since_epoch", keep,
+                                                         clock_settime, rtc_ioctl);
+                  });
     if constexpr (board::kHosted)
         app.set_zone_of(host_zone_s);
     app.set_net_time([&net_clock] { return net_clock.agreed_s(); }, [&net_clock] { return net_clock.agreed_once(); },

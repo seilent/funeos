@@ -189,6 +189,23 @@ trusted() {
     ?????w* | ????????w*) return 1 ;;
   esac
 }
+clock() {
+  F=$UD/funeos/clock.offset
+  [ -f $F ] || return
+  if ! trusted $UD/funeos || ! trusted $F; then
+    log "clock.offset untrusted, clock not set"
+    return
+  fi
+  O= S=
+  read -r O < $F
+  read -r S < /sys/class/rtc/rtc0/since_epoch
+  for V in "$O" "$S"; do
+    case "$V" in
+      "" | *[!0-9]* | 0?* | ????????????*) log "clock not set: offset '$O', rtc '$S'"; return ;;
+    esac
+  done
+  $B date -s @$((S + O)) > /dev/null 2>&1 || log "clock not set to @$((S + O))"
+}
 usbdebug() {
   F=$UD/funeos/settings.ini
   [ -f $F ] || [ -L $F ] || return 1
@@ -392,6 +409,7 @@ while [ $UM = 0 ]; do
     $B chmod 700 $UD/funeos/update
   fi
 done
+clock
 RS=0
 [ -x $UD/rootfs/start ] && RS=1
 ADB=0

@@ -6,6 +6,7 @@ audio/src/aac_core.cpp
 audio/src/aac_fdk.cpp
 audio/src/alac.cpp
 audio/src/alac.h
+audio/src/ape_neon.h
 audio/src/caf.cpp
 audio/src/caf.h
 audio/src/chunks.cpp

@@ -308,8 +308,21 @@ build() {
         cmp -s "$dgen/entropy.c.tmp" "$dgen/entropy.c" 2>/dev/null && rm "$dgen/entropy.c.tmp" || mv "$dgen/entropy.c.tmp" "$dgen/entropy.c"
     fi
     list+=("$cc|$dgen/entropy.c|$obj/demac/entropy.o|-std=gnu23 -w -fwrapv -I$demac")
+    local dneon=0 dsrc dinc
+    [[ $target == a64* || $target == a32* ]] && dneon=1
+    if ((lsmode == 0 && dneon)); then
+        sed -e 's/^#include "vector_math_generic\.h"$/#include "ape_neon.h"/' "$demac/filter.c" > "$dgen/filter.c.tmp"
+        [[ $(grep -c '^#include "ape_neon\.h"$' "$dgen/filter.c.tmp") == 2 ]] ||
+            { echo "build.sh: filter.c patch failed" >&2; exit 1; }
+        cmp -s "$dgen/filter.c.tmp" "$dgen/filter.c" 2>/dev/null && rm "$dgen/filter.c.tmp" || mv "$dgen/filter.c.tmp" "$dgen/filter.c"
+        for s in filter_1280_15 filter_16_11 filter_256_13 filter_32_10 filter_64_11; do
+            cmp -s "$demac/$s.c" "$dgen/$s.c" 2>/dev/null || cp "$demac/$s.c" "$dgen/$s.c"
+        done
+    fi
     for s in crc decoder filter_1280_15 filter_16_11 filter_256_13 filter_32_10 filter_64_11 parser predictor; do
-        list+=("$cc|$demac/$s.c|$obj/demac/$s.o|-std=gnu23 -w -fwrapv -I$demac")
+        dsrc=$demac dinc=
+        [[ $s == filter_* ]] && ((dneon)) && dsrc=$dgen dinc=" -I$here/src"
+        list+=("$cc|$dsrc/$s.c|$obj/demac/$s.o|-std=gnu23 -w -fwrapv -I$demac$dinc")
     done
     for s in common_utils decorr_utils entropy_utils open_utils read_words unpack unpack_floats unpack_seek \
         unpack_utils tags unpack_dsd; do

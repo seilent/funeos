@@ -39,6 +39,15 @@ constexpr uint16_t kWord0 = 313, kWordIds = 20;
 constexpr uint16_t kLockSheet = 293, kLockPage = 294, kLockLyric0 = 295;
 constexpr uint16_t kReadPage0 = 361, kReadPages = 3;
 constexpr uint16_t kListInk = 437, kListArt = 438, kListArts = 2, kJumpLetter = kListArt + kListArts;
+constexpr uint16_t kSaverText = 199, kSaverTexts = 6;
+
+constexpr int kCellRows = 16;
+constexpr int cell_side(int ink) { return ink + 2 < kCellRows ? kCellRows : ink + 2; }
+
+template <class T> struct CellPic {
+    const T* px = nullptr;
+    int w = 0, h = 0, stride = 0;
+};
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
@@ -51,7 +60,7 @@ constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest,
 enum class WarmBy : uint8_t {
     HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag,
     OvPage, StyleRest, StyleMove, Read, JumpAhead, Nav, Lift, HomeSubs, MovePrep, WordRest, MoveWords, AlbumArt, Pull,
-    PanPress, KbAhead, Picker, OvRows, NpLyr, NpStatus, Power
+    PanPress, KbAhead, Picker, OvRows, NpLyr, NpStatus, Power, SaverText
 };
 
 enum class LateBy : uint8_t { Backdrop, Power };
@@ -153,6 +162,17 @@ public:
     static constexpr uint32_t layer_held(uint16_t) { return 0; }
     static constexpr bool cells_open(uint16_t, const FrameSources&) { return false; }
     static constexpr bool cells_put(uint16_t, Rect, const InkArt*, size_t, bool) { return false; }
+    template <class T> static constexpr int64_t cells_piece(uint16_t, Rect, bool, const CellPic<T>&, int, int&)
+    {
+        return 0;
+    }
+    static constexpr bool cells_extent(uint16_t, PaintedExt&) { return false; }
+    static constexpr bool cells_copied(uint16_t, Rect) { return false; }
+    static constexpr bool cells_idle() { return true; }
+    static constexpr bool cells_post(bool) { return false; }
+    static constexpr void cells_hold(const FrameSources&) {}
+    static constexpr void cells_drop() {}
+    static constexpr bool lends_words() { return false; }
     static constexpr int64_t cells_most() { return 0; }
     static constexpr uint32_t cells_done() { return 0; }
     static constexpr uint32_t cells_last(uint16_t) { return 0; }

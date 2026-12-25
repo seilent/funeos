@@ -324,6 +324,10 @@ void GpuDevice::gpu_service()
             for (uint32_t d = 0; d < c.count; d++)
                 for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
                     dropped_.push_back(c.draws[d].src[k]);
+            if constexpr (board::kGlOwnAhead > 0)
+                for (uint32_t d = 0; d < c.count; d++)
+                    if (const GlRect& r = c.draws[d].sub[0]; c.draws[d].op == GlOp::Own)
+                        dropped_own_.push_back({c.draws[d].src[0], Rect{r.x0, r.y0, r.x1, r.y1}});
             if constexpr (board::kGlUpSpans > 0)
                 gpu_spans_lost(li);
             if constexpr (Presenter::kScanCopy)
@@ -536,6 +540,16 @@ void GpuDevice::gpu_retire_lost()
     gpu_retire();
 }
 
+void GpuDevice::gpu_dropped()
+{
+    table_->redirty(dropped_.data(), dropped_.size());
+    dropped_.clear();
+    if constexpr (board::kGlOwnAhead > 0) {
+        table_->rects_back(dropped_own_.data(), dropped_own_.size());
+        dropped_own_.clear();
+    }
+}
+
 GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32_t& seq)
 {
     Presenter& s = static_cast<Presenter&>(*this);
@@ -544,8 +558,7 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32
     gwhy_ = GpuWhy::Table;
     if (!table_)
         return GpuPost::Gone;
-    table_->redirty(dropped_.data(), dropped_.size());
-    dropped_.clear();
+    gpu_dropped();
     if constexpr (board::kGlUpSpans > 0)
         gpu_spans_back();
     gwhy_ = GpuWhy::Down;
@@ -713,18 +726,16 @@ bool GpuDevice::gpu_rest_copy(uint32_t target, int slot, uint32_t layer, uint32_
     if (!table_ || !gpu_up_ || !target || s.scan_held() || gscope_ || gpu_in_flight() + 2 > (int)kGlInFlight ||
         !gl_->pend_ready())
         return false;
-    table_->redirty(dropped_.data(), dropped_.size());
-    dropped_.clear();
+    gpu_dropped();
     GlFrameCmd c;
     c.target = target;
     c.flags = kGlCmdNoClear;
     c.damage = GlRect{0, 0, 1, 1};
     uint32_t seq = s.scan_seq() + 1;
-    if (!table_->rest_copy(seq, c.draws[0], slot, layer, version))
+    if (!table_->rest_copy(seq, c, slot, layer, version))
         return false;
     s.scan_next_seq();
     flat_seq_ = seq;
-    c.count = 1;
     flat_.push_back(seq);
     gpu_done_store();
     mail_.push_back({seq, c});

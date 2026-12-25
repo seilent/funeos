@@ -248,6 +248,8 @@ private:
     std::vector<PoolBuf> pool_;
     SlotTable* table_ = nullptr;
     std::vector<uint32_t> dropped_;
+    std::vector<GpuOwnRect> dropped_own_;
+    void gpu_dropped();
     std::atomic<uint32_t> gdone_{0};
     std::unique_ptr<GlClient> gl_;
     std::atomic<GlClient*> glp_{nullptr};

@@ -43412,10 +43412,43 @@ void App::word_drop(const WordSet& w)
 
 void App::word_warm(WarmBy by, fd::Warm owner, std::vector<uint16_t>& on, const uint16_t* ids, int n)
 {
+    if constexpr (Backend::lends_words())
+        if (by == WarmBy::WordRest)
+            words_lent_.clear();
     if (on.size() == (size_t)n && std::equal(on.begin(), on.end(), ids))
         return;
     on.assign(ids, ids + n);
     backend_.warm_layers(by, owner, &move_src_, on.data(), n);
+}
+
+void App::words_lend()
+{
+    if constexpr (Backend::lends_words()) {
+        if (rest_words_.empty())
+            return;
+        std::vector<uint16_t> had = rest_words_;
+        word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, nullptr, 0);
+        words_lent_ = std::move(had);
+    }
+}
+
+bool App::words_back()
+{
+    if constexpr (Backend::lends_words()) {
+        if (words_lent_.empty())
+            return true;
+        if (!backend_.cells_idle())
+            return false;
+        std::vector<uint16_t> ids = std::move(words_lent_);
+        ids.erase(std::remove_if(ids.begin(), ids.end(),
+                                 [&](uint16_t id) {
+                                     int set = -1, k = 0, level = 0;
+                                     return !word_of(id, set, k, level);
+                                 }),
+                  ids.end());
+        word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, ids.data(), (int)ids.size());
+    }
+    return true;
 }
 
 void App::words_free(uint32_t move)

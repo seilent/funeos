@@ -28,8 +28,8 @@ constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Ju
                                        "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav", "Lift",
                                        "HomeSubs", "MovePrep",  "WordRest",  "MoveWords", "AlbumArt", "Pull",
                                        "PanPress", "KbAhead",   "Picker",    "OvRows",    "NpLyr",    "NpStatus",
-                                       "Power"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::Power + 1, "a log name for every warm set tag");
+                                       "Power",    "SaverText"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::SaverText + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait", "none, the drag set through the press",
                                       "finger"};
 constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
@@ -432,8 +432,9 @@ bool GlBackend::open()
         if (kinds.empty() || d.cls < 0 || d.cls >= (int)classes_.size() || classes_[(size_t)d.cls].group ||
             d.kind == GpuKind::Group)
             continue;
-        kinds[(size_t)k - 1] = (uint8_t)(kSlotRest | (k == gl::PaneA ? kSlotPart : 0) |
-                                         (d.kind == GpuKind::Band && !d.piece ? kSlotAhead : 0));
+        kinds[(size_t)k - 1] = gpu_text(k) ? kSlotRects
+                                           : (uint8_t)(kSlotRest | (k == gl::PaneA ? kSlotPart : 0) |
+                                                       (d.kind == GpuKind::Band && !d.piece ? kSlotAhead : 0));
     }
     table_.open(live, kinds);
     if constexpr (board::kGlOwnCopy && board::kGlUpSpans == 0) {
@@ -1270,8 +1271,9 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
     auto fits = [&](int k) {
         GpuSlotSize s = shape(k);
         GpuKeyDef d = gpu_key_def(k);
-        return d.kind == kind && !d.piece && (!d.layer || d.layer == layer) && (!bufs || d.bufs == bufs) && s.w >= w &&
-               s.h >= h && (cover || !s.fold);
+        bool own = d.layer ? d.layer == layer : !gpu_text_key(layer);
+        return d.kind == kind && !d.piece && own && (!bufs || d.bufs == bufs) && s.w >= w && s.h >= h &&
+               (cover || !s.fold);
     };
     auto misfit = [&] {
         int near = 0, any = 0;
@@ -1281,7 +1283,7 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
             if (d.kind != kind)
                 continue;
             any = any ? any : k;
-            if (d.piece || (bufs && d.bufs != bufs))
+            if (d.piece || (bufs && d.bufs != bufs) || (gpu_text(k) && d.layer != layer))
                 continue;
             int64_t g = std::max(0, w - shape(k).w) + (int64_t)std::max(0, h - shape(k).h);
             if (!near || g < gap) {
@@ -2326,6 +2328,128 @@ bool GlBackend::cells_put(uint16_t layer, Rect r, const InkArt* arts, size_t n, 
     }
     wrote(k, to, true, (int64_t)wide * (r.y1 - r.y0) * (int64_t)sizeof(uint32_t));
     return true;
+}
+
+namespace {
+
+void cell_ink(uint32_t* d, const uint8_t* cov, std::ptrdiff_t step, int n)
+{
+    for (int j = 0; j < n; j++)
+        d[j] = cov[j * step] * 0x01010101u;
+}
+
+void cell_ink(uint32_t* d, const Pix* px, std::ptrdiff_t step, int n)
+{
+    for (int j = 0; j < n; j++)
+        d[j] = 0xFF000000u | px[j * step];
+}
+
+}
+
+template <class T>
+int64_t GlBackend::cells_piece(uint16_t layer, Rect at, bool turned, const CellPic<T>& pic, int y0, int& y1)
+{
+    static_assert(std::is_same_v<Pix, uint32_t>, "a cover's pixels go to the gpu as they are");
+    int k = id_key(layer), w = at.x1 - at.x0, h = at.y1 - at.y0;
+    const int pw = turned ? pic.h : pic.w, ph = turned ? pic.w : pic.h;
+    if (!gpu_text(k) || !paint_[(size_t)k].known || !pic.px || pw <= 0 || ph <= 0 || w < pw + 2 || h < ph + 2 ||
+        y0 < 0 || y0 >= h)
+        return 0;
+    const PaintedExt& e = paint_[(size_t)k].e;
+    uint32_t id = gpu_painted_id(k, e.gen);
+    GpuWrite wr;
+    if (!same_rect(at.intersect(e.r), at) || !held(k, id, e.version) ||
+        !table_.write(k, id, e.version, false, wr, false, p_->gpu_done_seq(), nullptr, true))
+        return 0;
+    int to = std::min(h, std::max(y1, y0 + kCellRows));
+    to = h - to < kCellRows ? h : to;
+    const int from = std::min(y0, std::max(0, to - kCellRows));
+    const Rect put{at.x0 - e.r.x0 + 1, at.y0 - e.r.y0 + 1 + from, at.x1 - e.r.x0 + 1, at.y0 - e.r.y0 + 1 + to};
+    for (int y = from; y < to; y++) {
+        uint32_t* d = wr.px[0] + (size_t)(put.y0 + y - from) * (size_t)wr.stride + put.x0;
+        int row = y - 1;
+        if (row < 0 || row >= ph) {
+            std::fill_n(d, w, 0u);
+            continue;
+        }
+        d[0] = 0;
+        if (turned)
+            cell_ink(d + 1, pic.px + (std::ptrdiff_t)(pic.h - 1) * pic.stride + row, -(std::ptrdiff_t)pic.stride, pw);
+        else
+            cell_ink(d + 1, pic.px + (std::ptrdiff_t)row * pic.stride, 1, pw);
+        std::fill_n(d + 1 + pw, w - 1 - pw, 0u);
+    }
+    y1 = to;
+    const int64_t bytes = (int64_t)w * (to - from) * (int64_t)sizeof(uint32_t);
+    wrote(k, put, true, bytes);
+    return bytes;
+}
+
+template int64_t GlBackend::cells_piece(uint16_t, Rect, bool, const CellPic<uint8_t>&, int, int&);
+template int64_t GlBackend::cells_piece(uint16_t, Rect, bool, const CellPic<Pix>&, int, int&);
+
+bool GlBackend::cells_extent(uint16_t layer, PaintedExt& e) const
+{
+    int k = gpu_text_key(layer);
+    GpuSlotSize s = k ? shape(k) : GpuSlotSize{};
+    if (s.w <= 2 || s.h <= 2)
+        return false;
+    e = PaintedExt{};
+    e.r = Rect{0, 0, s.w - 2, s.h - 2};
+    e.version = e.gen = 1;
+    e.bind = PaintedBind::Band;
+    return true;
+}
+
+bool GlBackend::cells_copied(uint16_t layer, Rect at) const
+{
+    int k = id_key(layer);
+    if (!gpu_text(k) || !paint_[(size_t)k].known)
+        return false;
+    const PaintedExt& e = paint_[(size_t)k].e;
+    return held(k, gpu_painted_id(k, e.gen), e.version) &&
+           table_.rect_copied(k, Rect{at.x0 - e.r.x0 + 1, at.y0 - e.r.y0 + 1, at.x1 - e.r.x0 + 1, at.y1 - e.r.y0 + 1});
+}
+
+bool GlBackend::cells_idle() const
+{
+    uint32_t done = p_ ? p_->gpu_done_seq() : 0;
+    for (int k = kGpuTextKey0; k <= kGpuKeys; k++)
+        if (table_.bound(k) && (keep(k) || in_sets(layer_of(k)) || table_.sampled(k, done)))
+            return false;
+    return true;
+}
+
+bool GlBackend::cells_post(bool twice)
+{
+    if constexpr (board::kGlUpSpans > 0) {
+        uint16_t keys[kGpuTexts];
+        auto owed = [&] {
+            int n = 0;
+            for (int k = kGpuTextKey0; k <= kGpuKeys; k++)
+                if (table_.span_left(k) > 0)
+                    keys[n++] = (uint16_t)k;
+            return n;
+        };
+        int n = owed();
+        if (!n || !up() || (posted_seq_ && (int32_t)(p_->gpu_done_seq() - posted_seq_) < 0) || !p_->gpu_flats_idle())
+            return n > 0;
+        span_ahead(keys, n, (twice ? 2 : 1) * kGpuUpTick);
+        span_post();
+        warm_spans();
+        return owed() > 0;
+    } else {
+        (void)twice;
+        return false;
+    }
+}
+
+void GlBackend::cells_hold(const FrameSources& src)
+{
+    uint16_t ids[kGpuTexts];
+    for (int i = 0; i < kGpuTexts; i++)
+        ids[i] = (uint16_t)(kSaverText + i);
+    warm_layers(WarmBy::SaverText, Warm::Rest, &src, ids, kGpuTexts);
 }
 
 uint32_t GlBackend::cells_last(uint16_t layer) const
@@ -3911,6 +4035,12 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
     uint32_t id = gpu_painted_id(key, e.gen);
     if (!r.known || e.r.empty() || held(key, id, e.version) || table_.pend_whole(key, id, e.version))
         return;
+    if (gpu_text(key)) {
+        r.waits = r.gone = true;
+        r.wait_ver = e.version;
+        r.wait_land = landed_;
+        return;
+    }
     int w = e.r.x1 - e.r.x0, h = e.r.y1 - e.r.y0;
     GpuSlotSize slot = shape(key);
     if (w + 2 > slot.w || h + 2 > slot.h) {

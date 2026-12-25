@@ -3377,7 +3377,10 @@ private:
     struct SaverSrc : FrameSources {
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;
-        bool extent(uint16_t id, PaintedExt& e) const override { return app->toast_src_.extent(id, e); }
+        bool extent(uint16_t id, PaintedExt& e) const override
+        {
+            return app->backend_.cells_extent(id, e) || app->toast_src_.extent(id, e);
+        }
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override
         {
             return app->toast_src_.content(id, v, c, ox, oy, a);
@@ -3388,6 +3391,9 @@ private:
     static_assert(layer_in(LayerBlock::Saver, kSvNp) && layer_in(LayerBlock::Saver, kSvBackdrop) &&
                       layer_in(LayerBlock::Saver, kSvTile) && layer_in(LayerBlock::Saver, kSvTile + kSvTiles - 1),
                   "the saver layer ids sit in the Saver block");
+    static_assert(layer_in(LayerBlock::Saver, kSaverText) && kSaverText > kSvBackdrop &&
+                      kSaverText + kSaverTexts <= kSvTile,
+                  "the layers of the saver's text sit in the Saver block between its named layers and its tiles");
     static_assert(Saver::kMvGround == layer_ids(LayerBlock::Mv).first && layer_in(LayerBlock::Mv, Saver::kMvEnd - 1) &&
                       !layer_in(LayerBlock::Mv, Saver::kMvEnd),
                   "the mv layer ids fill the Mv block");
@@ -6288,6 +6294,8 @@ private:
     const MipLayer* word_cut_view(WordSet::Raster& r);
     void word_drop(const WordSet& w);
     void word_warm(WarmBy by, fd::Warm owner, std::vector<uint16_t>& on, const uint16_t* ids, int n);
+    void words_lend();
+    bool words_back();
     struct MoveCtx {
         PageId from = PageId::Hub, to = PageId::Hub;
         bool from_home = false, to_home = false;
@@ -6499,7 +6507,7 @@ private:
     bool rest_fail_ = false;
     int word_ids_most_ = 0, word_sets_most_ = 0, word_slots_most_ = 0;
     uint64_t word_slot_drawn_[kWordSlots] = {};
-    std::vector<uint16_t> prep_words_, rest_words_, move_words_;
+    std::vector<uint16_t> prep_words_, rest_words_, move_words_, words_lent_;
     bool word_build(WordSet& w, bool now = false);
     const MipLayer* word_layer(int set, fx s, fx x, int& raster);
     const MipLayer* word_view(WordSet::Raster& r);

@@ -16792,9 +16792,8 @@ int run_pool()
     constexpr Buffer kWord = kPortraitW == 1080   ? Buffer{2518, 1293, 2518}
                              : kPortraitW == 480 ? Buffer{1678, 862, 839}
                                                  : Buffer{1678, 862, 1678};
-    Saver::StripBuffers bufs(kPortraitW == 480 || board::kGlOwnCopy ? 3 : 4, kWord);
-    if (board::kGlOwnCopy)
-        bufs.insert(bufs.end(), 3, Buffer{720, 1280, 720});
+    Saver::StripBuffers bufs(kGpuTextWords, kWord);
+    bufs.insert(bufs.end(), kGpuTextScreens, Buffer{720, 1280, 720});
     Saver::SceneCensus sc;
     bad = Saver::scene_census(fonts, bufs, board::kGpuUpTick, sc);
     if (!bad.empty()) {

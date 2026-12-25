@@ -1713,6 +1713,35 @@ Buf& pic_for(Gpu& g, Buf& b, const Span& e)
     return *at;
 }
 
+void pics_end(Gpu& g, Buf& b, uint32_t id)
+{
+    static const uint32_t none = 0;
+    const void* rows = b.pics.empty() ? b.img : nullptr;
+    for (Buf& t : b.pics)
+        gl_drop(g, t);
+    b.pics.clear();
+    if (GLenum was = drain(g.gl))
+        say("layer %u: gl 0x%x was pending before its one texture", id, was);
+    bind_unit(g, 0, b, b.filter, false);
+    auto make = [&] {
+        g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)kBgra, (GLsizei)b.w, (GLsizei)b.h, 0, kBgra, GL_UNSIGNED_BYTE, rows);
+        return drain(g.gl);
+    };
+    GLenum err = make();
+    if (err) {
+        spares_drop(g);
+        bind_unit(g, 0, b, b.filter, false);
+        err = make();
+    }
+    if (err) {
+        if (!b.blank)
+            say("layer %u texture %ux%u gl 0x%x, what it holds is left out", id, b.w, b.h, err);
+        g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)kBgra, 1, 1, 0, kBgra, GL_UNSIGNED_BYTE, &none);
+        drain(g.gl);
+    }
+    b.blank = err != 0;
+}
+
 bool fd_covers(int fd, const gp::Import& m)
 {
     uint64_t need = (uint64_t)m.h * m.pitch;
@@ -1897,8 +1926,8 @@ void gl_rebind(Gpu& g, Buf& b, const Span* s, int n, bool dirty = false)
         std::vector<uint32_t>& pack = win().pack;
         for (int i = 0; i < n; i++) {
             const Span& e = s[i];
-            if (!e.steps && !b.pics.empty())
-                bad("whole buffer rows on a buffer with pictures", gp::kFrame, 0);
+            if (!e.steps && (!b.pics.empty() || (b.blank && i == 0)))
+                pics_end(g, b, e.id);
             Buf& t = e.steps ? pic_for(g, b, e) : b;
             if (t.blank)
                 continue;
@@ -2417,7 +2446,7 @@ int main()
     if constexpr (kUp)
         pics_ready(g);
     gp::Hello h;
-    h.caps = gp::kCapNeed;
+    h.caps = gp::kCapNeed | (kUp ? gp::kCapUnpic : 0);
     h.max_tex = g.max_tex > 0 ? (uint32_t)g.max_tex : 0;
     if (!send_msg(&h, sizeof h))
         _exit(4);

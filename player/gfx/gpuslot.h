@@ -93,9 +93,14 @@ struct GpuRows {
 };
 
 constexpr uint8_t kSlotRest = 1, kSlotAhead = 2, kSlotOpen = 4, kSlotWatch = 8, kSlotPart = 16, kSlotFirst = 32,
-                  kSlotLate = 64;
+                  kSlotLate = 64, kSlotRects = 128;
 constexpr int kGpuCopyRows = 320, kGpuParts = 8;
 constexpr int kOwedEvery = 4;
+
+struct GpuOwnRect {
+    uint32_t id = 0;
+    Rect r;
+};
 
 struct GpuHand {
     int64_t ns = -1;
@@ -114,6 +119,7 @@ public:
         slots_.clear();
         stale_.clear();
         owed_.clear();
+        rects_.clear();
         owed_go_ = false;
         owed_rest_ = owed_forced_ = owed_skips_ = 0;
         wipe_clear();
@@ -208,7 +214,7 @@ public:
     void carry(int slot, uint32_t layer, uint32_t version, bool whole, int first, int rows);
     bool resolve(GlFrameCmd& c);
     void commit(uint32_t seq, GlFrameCmd& c);
-    bool rest_copy(uint32_t seq, GlDraw& d, int slot = 0, uint32_t layer = 0, uint32_t version = 0);
+    bool rest_copy(uint32_t seq, GlFrameCmd& c, int slot = 0, uint32_t layer = 0, uint32_t version = 0);
     bool rest_owed() const;
     void rest_bands(bool on) { bands_ = on; }
     bool copy_owed(int slot, uint32_t layer, uint32_t version) const { return copy_at(slot, layer, version) >= 0; }
@@ -264,6 +270,8 @@ public:
     }
     uint32_t commits() const { return commits_; }
     void redirty(const uint32_t* ids, size_t n);
+    void rects_back(const GpuOwnRect* r, size_t n);
+    bool rect_copied(int slot, Rect r) const;
     void spans(int slot, Rect dirty, const Rect* paid, int fold);
     void respan(const glproto::Span* s, size_t n);
     void picture(int slot, int w, int h);
@@ -323,6 +331,7 @@ private:
     void span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, uint32_t seq);
     void span_ring(int slot, int j);
     int wipe_take(int room, int64_t& left);
+    void wipe_fit(const Rec& b);
     void copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1, bool drawn = false);
     static bool rest_ok(const Slot& sl, int j, bool packed = false);
     static bool rest_band(const Slot& sl);
@@ -338,10 +347,19 @@ private:
     static Parts stale_part(const Rec& b, int y0, int y1);
     void stale_keep(const Rec& b);
     void stale_take(Rec& b) const;
+    Rec* rect_buf(uint32_t id);
+    void rect_add(const Rec& b, Rect r);
+    void rect_drop(uint32_t id);
+    void rect_say(uint32_t seq, const Rec& b, Rect r) const;
+    void rect_send(uint32_t seq, GlFrameCmd& c, Rec& b, Rect r);
+    bool rect_take(uint32_t seq, GlFrameCmd& c, int rows, bool late);
+    bool rect_commit(uint32_t seq, GlFrameCmd& c, uint32_t draws, int used, bool busy);
 
     std::vector<Slot> slots_;
     std::vector<uint32_t> last_, owed_;
     std::vector<std::pair<int, int>> stale_;
+    std::vector<GpuOwnRect> rects_;
+    int rect_waits_ = 0;
     bool owed_go_ = false, once_pane_ = false, once_stale_ = false, word_step_ = false, bands_ = false, screen_ = false;
     bool quiet_ = false, quiet_late_ = false;
     GpuHand hand_;

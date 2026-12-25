@@ -820,6 +820,8 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
         live_ = true;
         log_info("funeos: gl up pid %d caps %u textures up to %u in %.1f ms\n", (int)pid_, caps_, h.max_tex,
                  (now() - started_at_) / 1e6);
+        if (board::kGlUpSpans > 0 && !(caps_ & gp::kCapUnpic))
+            fprintf(stderr, "funeos: gl helper is older than the player: rows on a buffer that held a word end it\n");
         return;
     }
     if ((type == gp::kImported || type == gp::kForgotten) && n == (ssize_t)sizeof(gp::Ack) && fd < 0) {

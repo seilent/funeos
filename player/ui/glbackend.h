@@ -190,26 +190,50 @@ inline constexpr std::array<GpuKeyDef, 2> kGpuLitDefs{{
     {kClsLitTwo, 2, false, GpuKind::Painted},
 }};
 static_assert(kGpuBaseDefs.back().cls == kClsNpFlat, "the page snapshot is the last base key");
+constexpr int kGpuTextWords = board::kGlOwnCopy || (board::kGlUpSpans > 0 && !board::kGlReadOut) ? 3 : 4;
+constexpr int kGpuTextScreens = board::kGlOwnCopy ? 3 : 0;
+constexpr int kGpuTexts = kGpuTextWords + kGpuTextScreens;
+static_assert(kGpuTexts <= kSaverTexts, "every buffer the saver's text borrows has its layer id");
+
+constexpr std::array<GpuKeyDef, (size_t)kGpuTexts> gpu_text_defs()
+{
+    std::array<GpuKeyDef, (size_t)kGpuTexts> d{};
+    for (int i = 0; i < kGpuTexts; i++)
+        d[(size_t)i] = {i < kGpuTextWords ? kClsWord : kClsScreen, 1, false, GpuKind::Band, (uint16_t)(kSaverText + i)};
+    return d;
+}
+
+inline constexpr std::array<GpuKeyDef, (size_t)kGpuTexts> kGpuTextDefs = gpu_text_defs();
 constexpr size_t kGpuStyleRows = board::kStyleTail ? kGpuStyleDefs.size() : 0;
 constexpr size_t kGpuReadRows = board::kReader ? kGpuReadDefs.size() : 0;
 constexpr size_t kGpuLitRows = board::kGlOwnCopy ? kGpuLitDefs.size() : 0;
-constexpr size_t kGpuIdRows = kGpuBaseDefs.size() + kGpuStyleRows + kGpuReadRows + kGpuLitRows;
+constexpr size_t kGpuIdRows = kGpuBaseDefs.size() + kGpuStyleRows + kGpuReadRows + kGpuLitRows + kGpuTextDefs.size();
 
 constexpr std::array<GpuKeyDef, kGpuIdRows> gpu_id_defs()
 {
     std::array<GpuKeyDef, kGpuIdRows> d{};
-    constexpr size_t style = kGpuBaseDefs.size(), read = style + kGpuStyleRows, lit = read + kGpuReadRows;
+    constexpr size_t style = kGpuBaseDefs.size(), read = style + kGpuStyleRows, lit = read + kGpuReadRows,
+                     text = lit + kGpuLitRows;
     for (size_t i = 0; i < kGpuIdRows; i++)
         d[i] = i < style ? kGpuBaseDefs[i]
                : i < read ? kGpuStyleDefs[i - style]
                : i < lit  ? kGpuReadDefs[i - read]
-                          : kGpuLitDefs[i - lit];
+               : i < text ? kGpuLitDefs[i - lit]
+                          : kGpuTextDefs[i - text];
     return d;
 }
 
 inline constexpr std::array<GpuKeyDef, kGpuIdRows> kGpuIdDefs = gpu_id_defs();
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
 constexpr int kGpuPageSnapKey = kGpuIdKey0 + (int)kGpuBaseDefs.size() - 1;
+constexpr int kGpuTextKey0 = kGpuKeys - kGpuTexts + 1;
+
+constexpr bool gpu_text(int key) { return key >= kGpuTextKey0 && key <= kGpuKeys; }
+
+constexpr int gpu_text_key(uint16_t layer)
+{
+    return layer >= kSaverText && layer < kSaverText + kGpuTexts ? kGpuTextKey0 + (layer - kSaverText) : 0;
+}
 
 constexpr GpuKeyDef gpu_key_def(int key)
 {
@@ -484,6 +508,20 @@ constexpr bool gpu_kind_rows_fit()
 
 static_assert(gpu_kind_rows_fit(), "a class holds a buffer for every id row of one kind");
 
+constexpr bool gpu_text_rows_hold()
+{
+    for (int i = 0; i < kGpuTexts; i++) {
+        GpuKeyDef d = gpu_key_def(gpu_text_key((uint16_t)(kSaverText + i)));
+        if (d.layer != kSaverText + i || d.kind != GpuKind::Band || d.bufs != 1 || d.resident || d.packed || d.piece ||
+            d.cls != (i < kGpuTextWords ? kClsWord : kClsScreen))
+            return false;
+    }
+    return kGpuTextWords <= kGpuClassCounts[(size_t)kClsWord];
+}
+
+static_assert(gpu_text_rows_hold(), "the saver's text rows are the last id rows, one buffer and one layer each, and "
+                                    "the word class holds those it lends");
+
 static_assert(gpu_piece_rows(kClsScreen) <= kGlPieces, "the screen class's piece rows fit one layer's pieces");
 static_assert(gpu_piece_rows(kClsQph) <= kGlPieces && gpu_piece_rows(kClsQph) <= kGpuClassCounts[(size_t)kClsQph],
               "the quickplay level's piece rows each bind a buffer of their class and fit one layer's pieces");
@@ -712,6 +750,15 @@ public:
                uint32_t gnd = 0, const Rect* owe = nullptr, const GpuRows& put = {});
     bool cells_open(uint16_t layer, const FrameSources& src);
     bool cells_put(uint16_t layer, Rect r, const InkArt* arts, size_t n, bool half);
+    template <class T>
+    int64_t cells_piece(uint16_t layer, Rect at, bool turned, const CellPic<T>& pic, int y0, int& y1);
+    bool cells_extent(uint16_t layer, PaintedExt& e) const;
+    bool cells_copied(uint16_t layer, Rect at) const;
+    bool cells_idle() const;
+    bool cells_post(bool twice);
+    void cells_hold(const FrameSources& src);
+    void cells_drop() { warm_layers(WarmBy::SaverText, Warm::Rest, nullptr, nullptr, 0); }
+    static constexpr bool lends_words() { return kGpuTextWords == kGpuClassCounts[(size_t)kClsWord]; }
     static constexpr int64_t cells_most()
     {
         return std::min<int64_t>(5 * kGpuUpTick / 2, (int64_t)kPortraitW * kPortraitW * 9 / 4);

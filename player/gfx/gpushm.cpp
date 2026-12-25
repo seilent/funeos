@@ -240,6 +240,13 @@ void SlotTable::wipe(int slot)
         }
 }
 
+void SlotTable::wipe_fit(const Rec& b)
+{
+    wipe_.erase(std::remove_if(wipe_.begin(), wipe_.end(),
+                               [&](const gp::Span& w) { return w.id == b.id && (w.steps != 0) != b.stacked; }),
+                wipe_.end());
+}
+
 int SlotTable::wipe_take(int room, int64_t& left)
 {
     int n = 0;

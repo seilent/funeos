@@ -463,7 +463,7 @@ log_turn() {
 
 crash_take() {
     local f=$d/crash.rec l=$d/crash.log tmp=$t/crash.take kind=exit up x m hdr pl=0 s= p= a b z tok=0 ge=
-    local none="no player record"
+    local none="no player record" bf=$r/etc/funeos/build
     crec=0
     [ -L "$f" ] && f=
     [ "$1" = 3 ] && [ -e "$t/funeos.memgate.exit" ] && none="memory gate"
@@ -482,7 +482,13 @@ crash_take() {
             kind=stopkill
         fi
         [ $rmode = 0 ] || kind=rescue
-        m=$(md5sum 2> /dev/null < "$bin")
+        case $1 in 132 | 135 | 138 | 139) bf= ;; esac
+        if [ "$bin" = "$r/usr/bin/funeos" ] && [ ${#build} = 32 ] && [ -n "$bf" ] && [ -f "$bf" ] &&
+            ! [ "$bin" -nt "$bf" ] && ! [ "$bin" -ot "$bf" ]; then
+            m=$build
+        else
+            m=$(md5sum 2> /dev/null < "$bin")
+        fi
         hdr="$kind $1 at $(date +%s) up $up bin $bin md5 ${m%% *} n $2 c $3"
     fi
     true > "$tmp" && chmod 600 "$tmp" && tok=1

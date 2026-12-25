@@ -4786,6 +4786,7 @@ private:
     static ArriveUp arrive_up() { return {}; }
     static constexpr bool press_up_owed() { return false; }
     static constexpr void rows_first(int64_t) {}
+    static constexpr bool window_open() { return false; }
     static constexpr bool window_next() { return false; }
     static constexpr bool tile_waits() { return false; }
     struct MoveHooks : FrameHooks {
@@ -6161,7 +6162,7 @@ private:
         uint32_t landed = 0;
         bool sent_late = true, swapped = false, held = false, leave_held = false, whole = false, glyphs = false, reglyphed = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
         int64_t swapped_at = -1, shown = -1, t0 = 0, np_land_at = -1;
-        bool sent_skip = false;
+        bool sent_skip = false, let_go = false;
         uint64_t np_fill_seq = UINT64_MAX;
         bool np_wait_said = false, np_land_said = false, cap_said = false, strips_said = false;
         std::string word, zoom, leave_word;

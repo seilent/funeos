@@ -39295,8 +39295,8 @@ bool App::MoveHooks::fills() const
 
 bool App::MoveHooks::holds(WarmBy by) const
 {
-    return by == WarmBy::PageArrive && kOpenAfterPost && a.arrive_gates() && a.move_.held(Part::Content) &&
-           a.mv_.shown < a.arrive_bound();
+    return by == WarmBy::PageArrive && kOpenAfterPost && a.arrive_gates() &&
+           (a.mv_.let_go || (a.move_.held(Part::Content) && a.mv_.shown < a.arrive_bound()));
 }
 
 void App::MoveHooks::fill(int64_t& budget)
@@ -49214,6 +49214,7 @@ void App::draw_move(int64_t at, Presenter& p)
         prof::Scope ps(prof::MoveSlice);
         bool held = move_.held(Part::Content);
         move_slice(at, false);
+        mv_.let_go = held && !move_.held(Part::Content);
         pivrow_tick(at, held);
     }
     if (mv_.np && mv_.np_whole && mv_.np_whole_at < 0)
@@ -49242,7 +49243,7 @@ void App::draw_move(int64_t at, Presenter& p)
     o.land = !np_wait_ && wall >= move_.end_at() && !np_land_held(wall);
     o.timed = !mv_.np;
     o.spare = mv_.np;
-    o.late_warm = mv_.np || window_next();
+    o.late_warm = mv_.np || (window_open() && mv_.arrive && !mv_.to_home && !move_.reversed());
     if (o.land && phase_ == Phase::PageEnter && !mv_.np)
         move_fr_.flags |= kFrameEnd;
 #if defined(FD_GL) && !defined(FD_ALSA)

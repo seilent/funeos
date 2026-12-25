@@ -88,6 +88,7 @@ constexpr Key kT3PivRow[] = {{267, F(0.49)}, {283, F(0.55)}, {300, F(0.63)}, {31
                              {400, F(0.95)}, {417, F(0.97)}, {433, F(0.99)}, {450, F(1.0)}};
 constexpr int kT3PivRowIn = 267, kT3PivRowLand = 400;
 constexpr Key kT3PivContentA[] = {{550, 0}, {567, F(0.40)}, {583, F(0.83)}, {600, F(1.0)}};
+constexpr int kT2nAlbumGap = 20;
 constexpr fx kT3PivRowA0 = F(0.20), kT3PivRowX = F(0.59), kT3PivRowY = F(0.46);
 constexpr Key kT3cContentA[] = {{0, 0},          {17, F(0.10)},  {33, F(0.28)},  {50, F(0.37)},  {67, F(0.53)},
                                 {83, F(0.64)},   {100, F(0.74)}, {117, F(0.82)}, {133, F(0.88)}, {150, F(0.92)},
@@ -1031,6 +1032,16 @@ void PageMove::page_in(const MoveEnds& e, const MoveForms& f)
         ramp(Part::Ground, Prop::A, 0, kOne, ms(tok::motion_groundDelay), ms(tok::motion_ground), Curve::Linear);
     if (kind_ == MoveKind::T4 || kind_ == MoveKind::T4m || kind_ == MoveKind::T4a) {
         pop_in(e, f);
+        return;
+    }
+    if (e.waits) {
+        word_end_ = hd + hl;
+        int from = word_end_ + kT2nAlbumGap;
+        if (f.t3m_fade)
+            ramp(Part::Content, Prop::A, 0, kOne, from, ms(tok::motion_t3mFade), Curve::Linear);
+        else
+            step(Part::Content, Prop::A, 0, kOne, from);
+        set(Part::Content, Prop::S, kOne);
         return;
     }
     int cd = ms(tok::motion_contentDelay), cl = ms(tok::motion_content);

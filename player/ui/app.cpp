@@ -46383,7 +46383,9 @@ void App::move_start(MoveKind k, int64_t now)
     if (!to_home) {
         bool grid = grid_page(to);
         e.rows = !grid;
-        e.waits = m.waits = k == MoveKind::T2 && e.word && e.pivots && !grid && to != PageId::Settings;
+        bool album = to == PageId::Album;
+        e.waits = m.waits = (k == MoveKind::T2 && e.word && (e.pivots || album) && !grid && to != PageId::Settings) ||
+                            (k == MoveKind::T2n && album);
         e.plug = k == MoveKind::T2n && to == PageId::UsbDac;
         f.content = grid ? forms_.content : hub_page(to) ? forms_.hub_rows : forms_.page_rows;
         m.rows = e.rows && !e.waits && f.content != ContentForm::Rest &&

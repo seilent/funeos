@@ -183,23 +183,31 @@ bool App::logs_in_web() const { return kWebUi && web_send_ && sys_ && sys_->logs
 
 std::string App::logs_way(const std::string& why) const
 {
-    if (!logs_in_web())
+    if (why.empty() || !logs_in_web())
         return why;
     if (prefs().wifi_radio || web_usb_on())
         return why + ", get them in WEB UI";
     return board::kUsbWeb ? "get them in WEB UI, over Wi-Fi or USB" : "turn on Wi-Fi and get them in WEB UI";
 }
 
+std::string App::logs_card() const
+{
+    if (!sys_ || storage_)
+        return std::string();
+    return card_why() == CardWhy::Error && !sys_->card_ejected() ? "card has errors" : card_status();
+}
+
 void App::copy_logs(int64_t now)
 {
     if (!sys_)
         return;
-    std::string why = card_why() == CardWhy::Error && !sys_->card_ejected() ? "card has errors" : card_status();
-    if (!storage_ && !why.empty() && logs_in_web()) {
+    std::string why = logs_card();
+    bool area = !why.empty() && sys_->logs_area();
+    if (!why.empty() && !area && logs_in_web()) {
         toast_.show(now, "logs not copied", logs_way(why));
         return;
     }
-    if (!card_writable(now))
+    if (!area && !card_writable(now))
         return;
     if (!sys_->logs_copy())
         toast_.show(now, "logs not copied", "try again in a minute");
@@ -208,16 +216,19 @@ void App::copy_logs(int64_t now)
 void App::logs_done(const LogsDone& d, int64_t now)
 {
     if (d.rc == 0) {
-        toast_.show(now, "logs copied", "in funeos-logs on the card");
+        toast_.show(now, "logs copied",
+                    d.area ? "in funeos-logs on the internal storage" : "in funeos-logs on the card");
         return;
     }
     const std::string& l = d.line;
     auto has = [&](const char* x) { return l.find(x) != std::string::npos; };
     auto head = [&](const char* x) { return l.rfind(x, 0) == 0; };
-    bool ro = head("card ") && has(" not mounted rw");
+    bool ro = logs_card_ro(l);
     toast_.show(now, "logs not copied",
                 head("data dir busy") || head("card writer lock held by") ? "try again in a minute"
-                : head("card free ") && has(", the logs need ")            ? "card full"
+                : logs_card_full(l)                                        ? logs_way("card full")
+                : head("area free ") && has(", the logs need ")            ? "internal storage low"
+                : !d.card                                                  ? logs_way(logs_card())
                 : ro && sys_ && sys_->card_checking()                      ? "checking the card"
                 : ro && sys_ && sys_->card_errors() && !logs_in_web()      ? "repair the card on a computer"
                 : ro && sys_ && sys_->card_errors()                        ? logs_way("card has errors")

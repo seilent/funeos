@@ -121,11 +121,15 @@ private:
 
 struct LogsDone {
     int rc = -1;
+    bool card = true, area = false;
     std::string line;
 };
 
 const char* logs_helper();
 bool logs_form(const char* form);
+bool logs_area();
+bool logs_card_ro(const std::string& line);
+bool logs_card_full(const std::string& line);
 std::string logs_line(const std::string& out);
 
 class LogStream;
@@ -133,7 +137,7 @@ class LogStream;
 class LogCopier {
 public:
     ~LogCopier();
-    bool start(LogStream* stream = nullptr);
+    bool start(LogStream* stream = nullptr, bool card = true);
     void cancel() { cancel_ = true; }
     void stop();
     bool running() const { return th_.joinable(); }

@@ -688,9 +688,10 @@ bool Sys::pl_job(PlJob j)
 
 bool Sys::logs_copy()
 {
-    if (card_changing() || card_keeping() || sd_.state() != SdState::Mounted)
+    bool card = sd_.state() == SdState::Mounted;
+    if (card_changing() || card_keeping() || (!card && (sd_.state() == SdState::Exported || !logs_area())))
         return false;
-    return logs_.start(&stream_);
+    return logs_.start(&stream_, card);
 }
 
 bool Sys::exists(const std::string& p)

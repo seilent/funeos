@@ -954,6 +954,17 @@ bool logs_form(const char* form)
     return read_small(kDatafw).find(std::string("\n") + form) != std::string::npos;
 }
 
+bool logs_area()
+{
+    static const bool has = *board::kUserArea && logs_form("logs_area()");
+    return has;
+}
+
+bool logs_card_ro(const std::string& line)
+{
+    return line.compare(0, 5, "card ") == 0 && line.find(" not mounted rw") != std::string::npos;
+}
+
 LogCopier::~LogCopier() { stop(); }
 
 void LogCopier::stop()
@@ -963,31 +974,51 @@ void LogCopier::stop()
         th_.join();
 }
 
-bool LogCopier::start(LogStream* stream)
+bool logs_card_full(const std::string& line)
+{
+    return line.compare(0, 10, "card free ") == 0 && line.find(", the logs need ") != std::string::npos;
+}
+
+bool LogCopier::start(LogStream* stream, bool card)
 {
     if (board::kLogCopy == board::LogCopy::None || th_.joinable())
         return false;
     done_ = false;
     cancel_ = false;
     done_logs_ = LogsDone{};
+    done_logs_.card = card;
     if (stream)
         stream->cancel();
-    th_ = std::thread([this, stream] {
+    th_ = std::thread([this, stream, card] {
         lower_priority(10, true);
         if (stream)
             stream->settle(cancel_);
         constexpr bool cardfw = board::kLogCopy == board::LogCopy::Cardfw;
-        const char* helper = cardfw ? kCardfw : kDatafw;
-        std::vector<std::string> argv = {kCardfw, "logs"};
-        if (!cardfw)
-            argv = {"/bin/sh", kDatafw, "logs", std::string(board::kMount) + "/funeos-logs"};
-        std::string out;
-        bool cut = false;
-        done_logs_.rc = spawn_for(argv, kLogsMs, &cancel_, out, cut, nullptr, kLogsTermMs);
-        done_logs_.line = logs_line(out);
-        if (done_logs_.rc != 0)
-            fprintf(stderr, "funeos: %s logs exit %d%s, %s\n", helper, done_logs_.rc, cut ? ", stopped" : "",
-                    done_logs_.line.empty() ? "no line" : done_logs_.line.c_str());
+        auto run = [&](const char* helper, const std::vector<std::string>& argv, std::string& line) {
+            std::string out;
+            bool cut = false;
+            int rc = spawn_for(argv, kLogsMs, &cancel_, out, cut, nullptr, kLogsTermMs);
+            line = logs_line(out);
+            if (rc != 0)
+                fprintf(stderr, "funeos: %s logs exit %d%s, %s\n", helper, rc, cut ? ", stopped" : "",
+                        line.empty() ? "no line" : line.c_str());
+            return rc;
+        };
+        LogsDone& d = done_logs_;
+        if (card && cardfw)
+            d.rc = run(kCardfw, {kCardfw, "logs"}, d.line);
+        else if (card)
+            d.rc = run(kDatafw, {"/bin/sh", kDatafw, "logs", std::string(board::kMount) + "/funeos-logs"}, d.line);
+        bool shut = !card || (d.rc != 0 && (logs_card_ro(d.line) || logs_card_full(d.line)));
+        if (shut && logs_area() && !cancel_.load()) {
+            std::string line;
+            int rc = run(kDatafw, {"/bin/sh", kDatafw, "logs", "area", board::kUserArea}, line);
+            d.area = rc == 0;
+            if (rc == 0 || !card) {
+                d.rc = rc;
+                d.line = line;
+            }
+        }
         done_ = true;
     });
     return true;

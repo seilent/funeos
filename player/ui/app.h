@@ -3075,6 +3075,7 @@ private:
     void copy_logs(int64_t now);
     void logs_done(const LogsDone& d, int64_t now);
     bool logs_in_web() const;
+    std::string logs_card() const;
     std::string logs_way(const std::string& why) const;
     void apply_backup(const EqBackupRead& b, int64_t now);
     void boot_post(BootJob::Kind k, const std::string& path = "");

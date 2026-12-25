@@ -33,8 +33,8 @@ say() {
 usage() {
     cat >&2 << EOF
 usage: funeos-datafw journal [mark]
-       funeos-datafw backup DIR | logs DIR|- | restore TAR | takeold | reset device|user | factory | battery
-       funeos-datafw usbdebug on | set KEY VALUE
+       funeos-datafw backup DIR | logs DIR|-|area DIR | restore TAR | takeold | reset device|user | factory
+       funeos-datafw battery | usbdebug on | set KEY VALUE
 EOF
     exit 1
 }
@@ -198,9 +198,15 @@ unlinked() {
 }
 
 sweep() {
-    local g
+    local g p
     for g in "$dt"/funeos.gone.*; do
         real "$g" || continue
+        case $g in
+            *.l)
+                p=${g%.l}
+                ! live "${p##*.}" || continue
+                ;;
+        esac
         ( setsid -- nice -n 19 rm -rf "${g:?}" < /dev/null > /dev/null 2>&1 3>&- & )
     done
 }
@@ -820,9 +826,90 @@ logs_out() {
     say "logs sent, $sent files"
 }
 
+older_set() {
+    local s=${1#"./$board-"}
+    real "$1" && [ "$1" != "./$2" ] || return 1
+    case $s in
+        [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]*) ;;
+        *) return 1 ;;
+    esac
+    case ${s#????????-??????} in
+        '') ;;
+        -*[!0-9]* | -) return 1 ;;
+        -*) ;;
+        *) return 1 ;;
+    esac
+}
+
+logs_area() {
+    local at=$1 top=$1/funeos-logs x m y o z= g n=0 free
+    case $at in
+        *//* | */ | */. | */.. | */./* | */../* | *[!A-Za-z0-9/._-]*) at= ;;
+        "$dt"/?*) ;;
+        *) at= ;;
+    esac
+    [ -n "$at" ] || { say "area $1 is not a folder under /data"; return 1; }
+    while read -r x m y o x; do
+        [ "$m" = "$dt" ] && z=$y,$o
+        case $at/ in
+            "$m"/*)
+                [ ${#m} -le ${#dt} ] || { say "area $at is on another mount"; return 1; }
+                ;;
+        esac
+    done < "$pr/mounts"
+    case $z, in ext4,*,rw,* | ext4,rw,*) ;; *) say "area $at not mounted rw"; return 1 ;; esac
+    [ "$(cd "$at" 2> /dev/null && pwd -P)" = "$at" ] || { say "area $at is not a directory"; return 1; }
+    g=$(ls -ldn "$at" | awk '{print $4}')
+    free=$(df -k "$at" 2> /dev/null | awk 'NR > 1 && NF > 3 {n = $(NF - 2)} END {print n}')
+    case $g:$free in :* | *: | *[!0-9:]*) say "area free space not read"; return 1 ;; esac
+    if [ "$free" -lt 65536 ]; then
+        say "area free ${free} KB, the logs need 65536 KB"
+        return 1
+    fi
+    x=$dt/funeos.gone.$$.l
+    none "$x" && (umask 077 && mkdir "$x") || { say "work dir not made"; return 1; }
+    part=$x
+    step 170 copy_full "$part" || { say "logs not copied"; return 1; }
+    real "$top" || { mkdir "$top" && chown "0:$g" "$top" && chmod 2775 "$top"; } ||
+        { say "$top not made"; return 1; }
+    chown -R "0:$g" "$part" && find "$part" -type f -exec chmod 664 {} \; &&
+        find "$part" -mindepth 1 -type d -exec chmod 2775 {} \; && chmod 2775 "$part" ||
+        { say "logs owner not set"; return 1; }
+    sync
+    x=$(stamp "$top" "$board" "")
+    x=${x##*/}
+    cd "$top" && [ "$(pwd -P)" = "$top" ] || { say "$top is not a directory"; return 1; }
+    none "./$x" && mv "$part" "./$x" || { say "$x not placed"; return 1; }
+    part=
+    set -- ./"$board"-[0-9]*
+    for g in "$@"; do
+        older_set "$g" "$x" && n=$((n + 1))
+    done
+    if [ $n -gt 2 ]; then
+        part=$dt/funeos.gone.$$.o
+        none "$part" && (umask 077 && mkdir "$part") || { part=; n=0; say "older logs kept, no work dir"; }
+    fi
+    for g in "$@"; do
+        [ $n -gt 2 ] || break
+        older_set "$g" "$x" || continue
+        mv "$g" "$part/${g#./}" && say "older logs ${g#./} removed"
+        n=$((n - 1))
+    done
+    [ -z "$part" ] || rm -rf "${part:?}"
+    part=
+    n=$(ls "./$x" | wc -l)
+    cd /
+    sync
+    say "logs $x, $n files"
+}
+
 cmd_logs() {
     local out=${1:-} x free m y o z= g p
-    [ $# = 1 ] || usage
+    if [ "$out" = area ]; then
+        [ $# = 2 ] || usage
+    else
+        [ $# = 1 ] || usage
+    fi
     if [ "$out" = - ]; then
         trap '' PIPE
         true 2> /dev/null >&3 || { say "logs - has no fd 3"; return 1; }
@@ -846,6 +933,10 @@ cmd_logs() {
         logs_out
         return
     fi
+    if [ "$out" = area ]; then
+        logs_area "$2"
+        return
+    fi
     while read -r x m y o x; do
         [ "$m" = "${out%/*}" ] && z=$o
     done < "$pr/mounts"
@@ -861,7 +952,7 @@ cmd_logs() {
         live "$p" && continue
         rm -rf "${g:?}" && say "part ${g##*/} of a writer that is gone removed"
     done
-    free=$(df -k "$out" 2> /dev/null | awk 'NR == 2 {print $4}')
+    free=$(df -k "$out" 2> /dev/null | awk 'NR > 1 && NF > 3 {n = $(NF - 2)} END {print n}')
     case $free in '' | *[!0-9]*) say "card free space not read"; return 1 ;; esac
     if [ "$free" -lt 26624 ]; then
         say "card free ${free} KB, the logs need 26624 KB"

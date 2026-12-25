@@ -175,6 +175,7 @@ public:
     virtual bool logs_copy() { return false; }
     virtual bool logs_copying() const { return false; }
     virtual bool logs_web() const { return false; }
+    virtual bool logs_area() const { return false; }
     virtual std::string run_note(const std::string& name) const
     {
         (void)name;
@@ -307,6 +308,7 @@ public:
     bool logs_copy() override { return s_.logs_copy(); }
     bool logs_copying() const override { return s_.logs_copying(); }
     bool logs_web() const override { return LogStream::offered(); }
+    bool logs_area() const override { return fd::logs_area(); }
     std::string run_note(const std::string& name) const override { return s_.run_note(name); }
     bool set_run_note(const std::string& name, const std::string& text) override
     {

@@ -19756,7 +19756,8 @@ SettingsInfo App::settings_info() const
         i.usb_debug_held = sys_->usb_debug_held();
     }
     about_info(i);
-    i.logs = board::kLogCopy != board::LogCopy::None && i.sys && (i.card || (!storage_ && logs_in_web()));
+    i.logs = board::kLogCopy != board::LogCopy::None && i.sys &&
+             (i.card || (!storage_ && (logs_in_web() || sys_->logs_area())));
     i.card_why = card_why();
     i.logs_busy = sys_ && sys_->logs_copying();
     i.usb_dac = usb_dac_on();

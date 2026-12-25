@@ -399,6 +399,8 @@ void Session::seek(uint64_t frame, uint32_t rate)
     if (live_held() || held_)
         return;
     floor_gen_ = eng_->written_gen();
+    if (status_ == Status::Playing && start_hook_)
+        start_hook_();
     eng_->seek_key(frame, cur_key_, rate);
     pos_valid_ = false;
 }

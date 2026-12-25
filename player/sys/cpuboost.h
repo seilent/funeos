@@ -10,6 +10,7 @@
 namespace fd {
 
 constexpr int kBoostIdleMs = 300;
+constexpr int kBoostStartMs = 5000 - kBoostIdleMs;
 constexpr int kCpuCapSteps = 3;
 constexpr int kCpuCapRetryMs = 1000;
 
@@ -18,7 +19,12 @@ public:
     bool open(const char* policy, const std::string& run);
     void tick(int64_t now_ms, bool drawing);
     void hold(int64_t now_ms, bool on);
-    int64_t next_at() const { return on_ && !start_hold_ && !stuck_ ? last_ + kBoostIdleMs : -1; }
+    void start(int64_t now_ms);
+    bool start_held(int64_t now_ms, bool busy);
+    int64_t next_at() const
+    {
+        return start_until_ >= 0 ? start_until_ : on_ && !start_hold_ && !stuck_ ? last_ + kBoostIdleMs : -1;
+    }
     void stop();
     void cap(int step, int64_t now_ms);
     bool on() const { return on_; }
@@ -39,13 +45,15 @@ private:
     std::vector<Policy> pols_;
     bool on_ = false, held_ = false, start_hold_ = false, stuck_ = false, cap_stuck_ = false;
     int errors_ = 0, lead_ = 0, cap_ = 0;
-    int64_t last_ = 0, cap_retry_ = 0;
+    int64_t last_ = 0, cap_retry_ = 0, start_until_ = -1;
 };
 
 struct NoBoost {
     bool open(const char*, const std::string&) { return false; }
     void tick(int64_t, bool) {}
     void hold(int64_t, bool) {}
+    void start(int64_t) {}
+    bool start_held(int64_t, bool) { return false; }
     int64_t next_at() const { return -1; }
     void stop() {}
     void cap(int, int64_t) {}

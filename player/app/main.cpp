@@ -18758,7 +18758,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (up && board::kBoostMovesOnly)
             app.set_boost_lead(boost.lead_ms());
         if constexpr (!board::kBoostMotionOnly)
-            player.set_start_hook([&] { boost.hold(now_ns() / 1000000, true); });
+            player.set_start_hook([&] { boost.start(now_ns() / 1000000); });
     }
 #endif
     Floor gpu_floor;
@@ -20273,12 +20273,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         const char* term = (board::kBoostMotionOnly && anim) || (kGpuFloorOn && drawn) ? app.motion_term() : nullptr;
 #ifdef FD_SCREEN_OFF_IDLE
         if constexpr (board::kCpuBoost)
-            boost_frame(boost, now_ns() / 1000000, player.starting() || sliced, drawn, app.move_boost(),
-                        term != nullptr && !(low && low->hold()));
+            boost_frame(boost, now_ns() / 1000000, boost.start_held(now_ns() / 1000000, player.start_busy()) || sliced,
+                        drawn, app.move_boost(), term != nullptr && !(low && low->hold()));
 #else
         if constexpr (board::kCpuBoost)
-            boost_frame(boost, now_ns() / 1000000, player.starting() || sliced, drawn, app.move_boost(),
-                        term != nullptr);
+            boost_frame(boost, now_ns() / 1000000, boost.start_held(now_ns() / 1000000, player.start_busy()) || sliced,
+                        drawn, app.move_boost(), term != nullptr);
 #endif
         if constexpr (kGpuFloorOn)
             gpu_floor.tick(now_ns() / 1000000, drawn && !app.frames_cpu() ? term : nullptr);

@@ -234,6 +234,12 @@ public:
     int start_up_sample() const { return start_up_[1]; }
     int start_held() const { return start_up_[2]; }
     bool starting() const { return session_.starting() && !start_failed_; }
+    bool start_busy() const
+    {
+        return !start_lost_ && (starting() || (playing() && !start_failed_ && !session_.postponed() &&
+                                               !session_.yielded() && eng_ && !eng_->output_held() &&
+                                               !eng_->start_filled()));
+    }
     void start_from(int64_t up_us, bool postpone = false)
     {
         start_up_us_ = up_us;
@@ -887,7 +893,7 @@ private:
     int start_ms_[8] = {}, start_n_ = 0;
     uint32_t start_key_ = 0;
     int start_allow_ = 0;
-    bool start_opened_ = false, start_failed_ = false;
+    bool start_opened_ = false, start_failed_ = false, start_lost_ = false;
     int start_lines_ = 0;
     int start_up_[3] = {-1, -1, -1};
     std::function<bool()> start_hold_;

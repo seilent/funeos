@@ -160,6 +160,19 @@ void CpuBoost::hold(int64_t now, bool on)
         last_ = now;
 }
 
+void CpuBoost::start(int64_t now)
+{
+    start_until_ = now + kBoostStartMs;
+    hold(now, true);
+}
+
+bool CpuBoost::start_held(int64_t now, bool busy)
+{
+    if (!busy || now >= start_until_)
+        start_until_ = -1;
+    return start_until_ >= 0;
+}
+
 bool CpuBoost::put_max(Policy& p, const std::string& v)
 {
     int err = write_line(p.max_path, v);
@@ -262,6 +275,7 @@ void CpuBoost::put_caps()
 void CpuBoost::stop()
 {
     start_hold_ = false;
+    start_until_ = -1;
     if (on_)
         off();
     cap_ = 0;

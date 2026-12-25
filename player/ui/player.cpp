@@ -325,7 +325,7 @@ Player::Player(fa::Engine* eng, uint32_t seed) : eng_(eng), q_(seed), session_(e
     });
     session_.set_loud([this](uint32_t row) { return loud_wanted(row); });
     session_.set_start_hook([this] {
-        start_failed_ = false;
+        start_failed_ = start_lost_ = false;
         if (start_hook_)
             start_hook_();
     });
@@ -3836,6 +3836,8 @@ void Player::drain()
             log_info("funeos: lpa guard window, %u rebases, closed by %s after %u ms, lead %lld ms, main %u ms\n",
                      ev.token, ev.fresh ? "hw" : "time", ev.ms, (long long)int64_t(ev.frame), ev.delay);
         } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
+            if (ev.track == current_key() && !eng_->stale(ev.token))
+                start_lost_ = true;
             int row = q_.row_of_key(ev.track);
             fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",
                     row < 0 ? "?" : bt_masked(q_.path((uint32_t)row)).c_str());

@@ -41,6 +41,7 @@ constexpr int kMixPriority = 5;
 constexpr double kPi = 3.14159265358979323846;
 constexpr uint32_t kXfadeEofMs = 5;
 constexpr int64_t kSinkCushionNs = 93000000;
+constexpr bool kStartFloor = fd::board::kCpuBoost && !fd::board::kBoostMotionOnly;
 constexpr uint64_t kStallMarkMs = 300;
 constexpr uint64_t kUnstallMs = 5000;
 constexpr int64_t kPrimeHead = 64 * 1024;
@@ -682,6 +683,15 @@ int32_t Engine::start_full_ms() const
 {
     uint32_t at = full_ms_.load(std::memory_order_acquire);
     return at ? int32_t(at - start_push_ms_) : -1;
+}
+
+bool Engine::start_filled() const
+{
+    if (down_)
+        return true;
+    if (int32_t(start_done_.load(std::memory_order_acquire) - start_seq_) < 0)
+        return false;
+    return full_ms_.load(std::memory_order_acquire) || !ui_floor_.load(std::memory_order_acquire);
 }
 
 uint32_t Engine::ring_ms() const
@@ -1740,6 +1750,7 @@ void Engine::decode_loop()
     int64_t hold_until = 0;
     bool refill = true;
     uint32_t turn_at = 0;
+    uint32_t flush_at = 0;
     uint64_t turn_from = 0;
     std::vector<QueueEntry> queue;
     std::vector<uint32_t> keys;
@@ -2181,6 +2192,7 @@ void Engine::decode_loop()
         gap_due = false;
         refill = true;
         refill_t0 = 0;
+        flush_at = ring_.head();
         full_ms_.store(0, std::memory_order_relaxed);
         set_nice(-5);
         pace.arm(slow_ok && start_on_.load());
@@ -3436,6 +3448,12 @@ void Engine::decode_loop()
                 bool full = pace.full(ring_.passed(pace.at));
                 uint32_t pg = play_gen_.load(std::memory_order_relaxed);
                 bool old = int32_t(gen - pg) > 0;
+                if constexpr (kStartFloor)
+                    if (!full_ms_.load(std::memory_order_relaxed) && ring_.passed(flush_at)) {
+                        full_ms_.store(std::max<uint32_t>(1, uint32_t(clock_ns(CLOCK_MONOTONIC) / 1000000)),
+                                       std::memory_order_release);
+                        note_event();
+                    }
                 if (full && old && full_gen_.load(std::memory_order_relaxed)) {
                     full = false;
                     refill_t0 = 0;

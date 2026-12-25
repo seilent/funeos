@@ -548,6 +548,7 @@ public:
     static uint32_t start_level(const PcmFormat& f);
     uint32_t starts_pushed() const { return start_seq_; }
     int32_t start_full_ms() const;
+    bool start_filled() const;
     uint32_t ring_ms() const;
     int64_t rt_cpu() const;
     void set_start_pace(bool on) { start_on_ = on; }

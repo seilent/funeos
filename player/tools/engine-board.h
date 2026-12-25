@@ -18,6 +18,7 @@ constexpr bool kHasFullScale = false;
 constexpr uint32_t kHistFrames = 32768;
 constexpr bool kHosted = true;
 constexpr bool kHybrid = true;
+constexpr bool kCpuBoost = false, kBoostMotionOnly = false;
 constexpr int kJackDetectMs = 0;
 constexpr JackKind kJackKind = JackKind::None;
 constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaNoStepMs = 0;

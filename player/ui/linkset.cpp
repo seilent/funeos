@@ -632,6 +632,7 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now, bool stages)
             return proto::err::badValue;
         if (!eqs_.set_profile(o, "default", now) && eqs_.own(o))
             return eqs_.listed_once() ? proto::err::noSpace : proto::err::busy;
+        eq_rows_follow(now);
         eq_changed(now);
         return 0;
     }
@@ -698,6 +699,7 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now, bool stages)
     snap.follow = false;
     eqs_.restore(o, snap, now);
     eqs_.keep_stamp(o);
+    eq_rows_follow(now);
     eq_changed(now);
     log_info("funeos: companion EQ_SET output %d, %s\n", o, snap.graphic ? eqs_.preset(o).c_str() : eqs_.key(o).c_str());
     return 0;
@@ -739,6 +741,7 @@ LinkResult App::link_eq_preset(const LinkBody& b, int o, std::string& key, uint6
         if (!listed_op(e, op::resetCustom))
             return LinkResult(proto::err::staleRev);
         eqs_.reset_custom(o, now);
+        eq_rows_follow(now);
         eq_changed(now);
         log_info("funeos: companion EQ_PRESET op %u\n", (unsigned)what);
         return LinkResult();
@@ -759,6 +762,7 @@ LinkResult App::link_eq_preset(const LinkBody& b, int o, std::string& key, uint6
         if (!eqs_.update_preset(o, graphic, path, eqs_.preset_name(path), now, &why))
             return eq_refusal(why);
         key = path;
+        eq_rows_follow(now);
         eq_changed(now);
         log_info("funeos: companion EQ_PRESET op %u, %s\n", (unsigned)what, key.c_str());
         return LinkResult();
@@ -804,6 +808,7 @@ LinkResult App::link_eq_preset(const LinkBody& b, int o, std::string& key, uint6
         std::string to = eqs_.preset_taken(graphic, name, path);
         key = to.empty() ? path : to;
     }
+    eq_rows_follow(now);
     eq_changed(now);
     log_info("funeos: companion EQ_PRESET op %u, %s\n", (unsigned)what, save ? key.c_str() : path.c_str());
     return LinkResult();

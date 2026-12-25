@@ -12539,6 +12539,13 @@ void App::eq_rows_enter(int out, int64_t now)
         q->ready_rows();
 }
 
+void App::eq_rows_follow(int64_t now)
+{
+    EqPane* q = phase_ == Phase::Page && !off_ && !move_.live() ? eq_pane() : nullptr;
+    if (q && q->settled())
+        eq_rows_enter(q->output(), now);
+}
+
 void App::eq_export(int64_t now)
 {
     EqPane* q = eq_pane();
@@ -32450,10 +32457,8 @@ void App::tick_at(int64_t now)
         pair_leave(now);
     if (bool fits = !eqs_.importing().empty(); eqs_.poll()) {
         eqs_.settle();
-        bool rest = phase_ == Phase::Page && !off_ && !move_.live();
-        EqPane* q = fits && rest && eqs_.importing().empty() ? eq_pane() : nullptr;
-        if (q && q->settled())
-            eq_rows_enter(q->output(), now);
+        if (fits && eqs_.importing().empty())
+            eq_rows_follow(now);
         eq_changed(now);
     }
     if (pled_.pending() || hearts_.pending()) {

@@ -202,6 +202,10 @@ static_assert(std::string_view(board::kName) != "a40" || board::kSvcBoard == svc
 static_assert(std::string_view(board::kName) != "a50" || board::kSvcBoard == svcproto::val::BOARD::a30);
 static_assert(board::kSvcBoard == 0 || svc_floors(board::kSvcBoard)->board == board::kSvcBoard);
 static_assert(board::kSvcBoard == 0 || svc_floors(board::kSvcBoard)->ashmem == !board::kMemfd);
+static_assert(board::kSvcBoard == 0 || (svc_floors(board::kSvcBoard)->start_kb > svc_floors(board::kSvcBoard)->stop_kb &&
+                                        svc_floors(board::kSvcBoard)->stop_kb > svc_floors(board::kSvcBoard)->hard_kb &&
+                                        svc_floors(board::kSvcBoard)->hard_kb > (uint32_t)board::kMemFloorKb),
+              "an app is stopped for memory before the player gives covers back or ends");
 #endif
 
 int64_t now_ns()

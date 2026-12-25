@@ -135,6 +135,7 @@ template <int N> constexpr size_t spans_max()
 
 constexpr size_t kFrameHead = offsetof(Frame, cmd) + offsetof(GlFrameCmd, draws);
 constexpr size_t kSpansMax = spans_max<board::kGlUpSpans>();
+constexpr uint64_t kSpanCap = 2 * (uint64_t)board::kGpuUpTick;
 constexpr size_t kMsgMax = sizeof(Frame) + kSpansMax;
 
 inline size_t frame_bytes(uint32_t count, uint32_t cells = 0)

@@ -399,7 +399,7 @@ int64_t SlotTable::ahead_bytes() const
 bool SlotTable::span_only(uint32_t seq)
 {
     tail_.n = 0;
-    int64_t left = board::kGpuUpTick;
+    int64_t left = std::clamp<int64_t>(ahead_cap_, board::kGpuUpTick, gp::kSpanCap);
     int wiped = wipe_take(board::kGlUpSpans, left);
     span_undrawn(nullptr, 0, std::min<int64_t>(ahead_cap_, left), board::kGlUpSpans - wiped, seq);
     return tail_.n > 0;

@@ -49,7 +49,6 @@ constexpr bool kNative = fd::board::kGlNeed & gp::kCapFence;
 constexpr bool kWin = !(fd::board::kGlNeed & gp::kCapSurfaceless);
 constexpr bool kUp = fd::board::kGlUpSpans > 0;
 constexpr bool kBack = fd::board::kGlReadOut;
-constexpr uint64_t kSpanCap = 2 * (uint64_t)fd::board::kGpuUpTick;
 static_assert(!kUp || !kNative, "an upload span board acks its span messages through the frame queue");
 static_assert(kUp == (kWin || kBack) && !(kWin && kBack),
               "an upload span board shows its frames in a window or reads them back into the scanout buffers");
@@ -2129,7 +2128,7 @@ template <class F> void frame_tail(const gp::Frame& f, size_t n, F info_of)
 {
     size_t head = frame_head(f, n);
     const unsigned char* t = (const unsigned char*)&f + head;
-    if (!gp::spans_ok(t, n - head, info_of) || undrawn_bytes(t, &f.cmd) > kSpanCap)
+    if (!gp::spans_ok(t, n - head, info_of) || undrawn_bytes(t, &f.cmd) > gp::kSpanCap)
         bad("frame spans", f.type, (ssize_t)n);
 }
 
@@ -2338,7 +2337,7 @@ void on_spans(Gpu& g, const unsigned char* m, size_t n)
         auto it = g.bufs.find(id);
         return it == g.bufs.end() ? gp::BufInfo{} : gp::BufInfo{it->second.role, it->second.w, it->second.h};
     };
-    if (!gp::spans_ok(t, n - sizeof h, info_of) || undrawn_bytes(t, nullptr) > kSpanCap)
+    if (!gp::spans_ok(t, n - sizeof h, info_of) || undrawn_bytes(t, nullptr) > gp::kSpanCap)
         bad("span message", h.type, (ssize_t)n);
     upload(g, t, nullptr, false);
     queue(g, h.seq, none, 0, 0);

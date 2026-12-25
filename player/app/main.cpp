@@ -11088,7 +11088,15 @@ std::string fonts_dir();
                 end = at + num(1, 500);
             } else {
                 int up = at;
-                acts.push_back({at, [&](int) {
+                acts.push_back({at, [&, late](int t) {
+                                    for (int i = 0; i < 2000 && !late && !app.search_hub().hits(); i++) {
+                                        usleep(1000);
+                                        app.search_poll(t);
+                                    }
+                                    if (!late && !app.search_hub().hits()) {
+                                        fprintf(stderr, "funeos: shot search: the hits did not answer\n");
+                                        broken = true;
+                                    }
                                     for (int i = 0; i < 500 && tiles.pending(); i++) {
                                         usleep(10000);
                                         if (tiles.pump())

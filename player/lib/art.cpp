@@ -3865,6 +3865,15 @@ void ArtService::upd_job(UpdJob& j)
     d.id = j.id;
     d.pkg = j.pkg;
     d.go = j.go;
+#ifdef FD_IMAGE_NOTICE
+    if (j.kind == UpdJob::Notice) {
+        d.code = sig::verify_fw(j.notice.st) == sig::FwCheck::Ok ? UpdCode::Ok : UpdCode::Signature;
+        d.notice = std::move(j.notice);
+        std::lock_guard<std::mutex> l(mu_);
+        upd_done_.push_back(std::move(d));
+        return;
+    }
+#endif
     if (!j.pkg && board::kUpdateKind == board::UpdateKind::None) {
         if (j.kind == UpdJob::Data)
             return;

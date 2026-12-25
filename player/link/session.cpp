@@ -8,6 +8,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
 
@@ -86,6 +87,8 @@ int group_of(uint8_t type)
     case m::UPD_WANT:
     case m::UPD_WANT_FAIL:
         return proto::feature::updWant;
+    case m::UPD_NOTICE:
+        return proto::feature::updNotice;
     case m::SVC_LOGIN:
     case m::SVC_LOGIN_END:
     case m::SVC_PKCE:
@@ -881,6 +884,8 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
     if (((hello_.features >> proto::feature::about) & 1) && app_bit(proto::feature::about))
         for (const LinkAboutLine& a : hello_.about)
             w.rec(t::aboutLine, link_about_rec(a));
+    if (board::kImageNotice && ((hello_.features >> proto::feature::updNotice) & 1))
+        w.str(t::updateFile, board::kUpdateFile);
     if ((hello_.features >> proto::feature::playerPkg) & 1) {
         if (!hello_.image_build.empty())
             w.str(t::imageBuild, hello_.image_build);

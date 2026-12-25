@@ -916,6 +916,11 @@ public:
         return link_pkg_min_seq(!(link_pkg_refused(r) && fw_fixable(r.word)));
     }
     bool link_pkg_refused(FwRefused& r) const { return sys_ && sys_->pl_refused(r); }
+#ifdef FD_IMAGE_NOTICE
+    static uint32_t notice_floor() { return sig::test_image() ? 0 : sig::running_seq(); }
+    std::optional<bool> notice_due(const FwNotice& n) const;
+    bool notice_ready(FwNotice n);
+#endif
     void link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha,
                            const std::string& version, uint32_t seq, bool go = false);
     void link_ask_done(const LinkAnswer& a, int64_t now);
@@ -2463,6 +2468,9 @@ private:
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
         WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut,
         ClearHistory, ScrobSignOut,
+#ifdef FD_IMAGE_NOTICE
+        ImageNotice,
+#endif
 #ifdef FD_BOARD_A105
         Restore,
 #endif
@@ -2943,6 +2951,10 @@ private:
     bool go_waits(bool transfer = true) const;
     void minor_changed(bool on);
     void fw_notes(const FwImage& m);
+#ifdef FD_IMAGE_NOTICE
+    uint32_t notice_mark() const { return sys_ ? sys_->notice_mark() : 0; }
+    void open_notice(int64_t now);
+#endif
     bool fw_open() const;
     bool go_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::GoBack; }
     void go_read();
@@ -5743,6 +5755,12 @@ private:
     std::vector<PlJob> pl_jobs_;
     std::vector<std::pair<std::string, std::string>> pl_toasts_;
     std::vector<FwChange> news_;
+#ifdef FD_IMAGE_NOTICE
+    FwNotice notice_;
+    bool notice_ask_ = false, notice_again_ = false;
+    std::string notice_shown_;
+    uint32_t notice_owed_ = 0;
+#endif
     int64_t quiet_from_ = 0, pl_toast_at_ = 0;
     bool pl_start_ = true, pl_prompt_due_ = false, pl_ok_ = false, quiet_hold_ = false, pl_dark_ = false;
     bool pl_go_job_ = false, pl_arm_job_ = false;

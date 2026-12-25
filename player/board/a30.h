@@ -349,6 +349,7 @@ constexpr char kMkfsExfat[] = "/usr/sbin/mkfs.exfat";
 constexpr char kFsckExfat[] = "/usr/lib/funeos/fsck/fsck.exfat";
 constexpr int kFsckId = 1064;
 constexpr UpdateKind kUpdateKind = UpdateKind::NwRec;
+#define FD_IMAGE_NOTICE 1
 #if defined(FD_BOARD_A50)
 constexpr const char* kUpdateFile = "a50.upg";
 constexpr const char* kSignFile = "a50.upg";

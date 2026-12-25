@@ -308,13 +308,29 @@ struct GetDone {
 
 enum class UpdCode : uint8_t { Ok, BadValue, Other, NoSpace, ReadOnly, WriteError, Busy, Md5, Offset, Signature, Older, Kept };
 
+#ifdef FD_IMAGE_NOTICE
+struct FwNotice {
+    sig::FwStatement st;
+    std::string statement, notes;
+    std::vector<std::string> player;
+};
+#endif
+
 struct UpdJob {
-    enum Kind : uint8_t { Begin, Data, End, Hold, Drop };
+    enum Kind : uint8_t {
+        Begin, Data, End, Hold, Drop,
+#ifdef FD_IMAGE_NOTICE
+        Notice,
+#endif
+    };
     Kind kind = Begin;
     uint32_t id = 0, size = 0, offset = 0, min_seq = 0, refused_seq = 0;
     std::string md5, sha, sig, build, refused, name;
     std::vector<uint8_t> bytes;
     bool pkg = false, minor = false, go = false, copy_ok = false;
+#ifdef FD_IMAGE_NOTICE
+    FwNotice notice;
+#endif
 };
 
 struct UpdDone {
@@ -323,6 +339,9 @@ struct UpdDone {
     UpdCode code = UpdCode::Ok;
     bool pkg = false, go = false, copy = false;
     std::string word, pin_version, name, sha, version, statement;
+#ifdef FD_IMAGE_NOTICE
+    FwNotice notice;
+#endif
 };
 
 constexpr int64_t kUpdStaleS = 7 * 86400;

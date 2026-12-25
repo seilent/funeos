@@ -137,6 +137,9 @@ void Sys::start(int64_t now)
     if (*board::kChargeCurrent)
         speed_.start();
     read_hold();
+#ifdef FD_IMAGE_NOTICE
+    read_notice_mark();
+#endif
     if constexpr (board::kOutputPortUsb >= 0)
         usb_dac_scan();
     if constexpr (board::kFormatK)
@@ -736,6 +739,43 @@ uint32_t Sys::pl_min_seq(bool refused) const
         top = std::max<uint64_t>(top, r.seq);
     return (uint32_t)std::min<uint64_t>(top + 1, 0xffffffffull);
 }
+
+#ifdef FD_IMAGE_NOTICE
+namespace {
+
+std::string trust_class()
+{
+    std::string s = trim(sig::trust_mark());
+    return s.substr(s.rfind(' ') + 1);
+}
+
+}
+
+void Sys::read_notice_mark()
+{
+    std::string line = read_mark(data_ + "/fw.notice");
+    if (line.empty())
+        return;
+    size_t a = line.find(' '), b = line.rfind(' ');
+    if (a < b && line.substr(0, a) == trust_class() && sig::version_ok(line.substr(a + 1, b - a - 1))) {
+        std::string seq = line.substr(b + 1);
+        if (!seq.empty() && seq.size() <= 10 && seq.find_first_not_of("0123456789") == std::string::npos &&
+            strtoull(seq.c_str(), nullptr, 10) <= 0xffffffffull) {
+            notice_mark_ = (uint32_t)strtoull(seq.c_str(), nullptr, 10);
+            return;
+        }
+    }
+    log_event("funeos: fw.notice not read: %s\n", line.c_str());
+}
+
+void Sys::set_notice_mark(const std::string& version, uint32_t seq)
+{
+    notice_mark_ = seq;
+    std::string p = data_ + "/fw.notice", t = trust_class() + " " + version + " " + std::to_string(seq) + "\n";
+    if (!write_atomic(p, t.data(), t.size(), p + ".tmp", 0600))
+        fprintf(stderr, "funeos: %s not written\n", p.c_str());
+}
+#endif
 
 bool Sys::pl_refuse(const std::string& line)
 {

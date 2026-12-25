@@ -11012,6 +11012,58 @@ void App::fw_notes(const FwImage& m)
         menu_.notes(std::move(lines), std::move(gaps), std::move(splits));
 }
 
+#ifdef FD_IMAGE_NOTICE
+namespace {
+
+constexpr const char* kNoticeHow = "install it from a computer";
+constexpr const char* kNoticeWhere = "get the installer at funeos.com";
+constexpr const char* kNoticeClose = "close";
+constexpr const char* kNoticeKind = "firmware";
+constexpr const char* kNoticeRow = "\nnotice";
+
+}
+
+std::optional<bool> App::notice_due(const FwNotice& n) const
+{
+    if (n.statement == notice_.statement)
+        return notice_.st.seq > notice_mark();
+    bool counts = sig::test_image() ? sig::test_key(sig::Purpose::Firmware, n.st.id) : sig::running_seq() > 0;
+    if (!counts || n.st.seq <= notice_floor() || n.st.seq < std::max(notice_mark(), notice_.st.seq))
+        return false;
+    return std::nullopt;
+}
+
+bool App::notice_ready(FwNotice n)
+{
+    uint32_t seq = n.st.seq;
+    if (seq > std::max(notice_floor(), notice_.st.seq) && seq >= notice_mark()) {
+        notice_ = std::move(n);
+        notice_ask_ = seq > notice_mark();
+        log_event("funeos: image notice %s%s\n", notice_.st.version.c_str(), notice_ask_ ? "" : ", shown before");
+    }
+    return seq == notice_.st.seq && seq > notice_mark();
+}
+
+void App::open_notice(int64_t now)
+{
+    notice_shown_ = notice_.st.version;
+    notice_owed_ = notice_ask_ ? notice_.st.seq : 0;
+    notice_ask_ = notice_again_ = false;
+    std::string title = notice_.st.version + " is out";
+    open_dialog(DialogKind::ImageNotice, title.c_str(), {kNoticeHow, kNoticeClose}, 1, now, 1, {kNoticeWhere});
+    std::vector<std::string> lines;
+    std::vector<bool> gaps, splits;
+    for (const FwChange& c : fw_changes_since(notice_.notes, version_)) {
+        bool player = std::find(notice_.player.begin(), notice_.player.end(), c.version) != notice_.player.end();
+        size_t head = lines.size();
+        note_rows({c}, lines, gaps, splits, "", player);
+        if (!player)
+            lines[head] = "fune " + c.version + ", " + kNoticeKind;
+    }
+    menu_.notes(std::move(lines), std::move(gaps), std::move(splits));
+}
+#endif
+
 void App::open_news(int64_t now)
 {
     std::vector<std::string> lines;
@@ -12774,6 +12826,10 @@ void App::dialog_act(const std::string& item, int64_t now)
         }
         return;
     }
+#ifdef FD_IMAGE_NOTICE
+    if (dialog_ == DialogKind::ImageNotice)
+        return;
+#endif
     if (dialog_ == DialogKind::Recovery) {
         if (item == kYes && rescue_offered())
             power_recovery();
@@ -16518,6 +16574,9 @@ bool App::lock_keeps() const
     case DialogKind::SvcKeys:
     case DialogKind::AppAsk:
     case DialogKind::LineOut:
+#ifdef FD_IMAGE_NOTICE
+    case DialogKind::ImageNotice:
+#endif
         return true;
     default:
         return false;
@@ -19650,6 +19709,11 @@ std::vector<App::RowItem> App::row_group()
         std::string l = fw_line(fw_list_, c);
         if (!l.empty())
             out.push_back({SettingsPage::Key::None, EqField::Type, l, "", "", true});
+#ifdef FD_IMAGE_NOTICE
+        if (notice_.st.seq)
+            out.push_back({SettingsPage::Key::None, EqField::Type, "fune " + notice_.st.version, kNoticeKind,
+                           kNoticeRow, false, true});
+#endif
         if constexpr (board::kPlayerPkg)
             out.push_back({SettingsPage::Key::MinorUpdates, EqField::Type, "auto update",
                            prefs().minor_updates ? "on" : "off", "\nminor"});
@@ -20294,6 +20358,12 @@ void App::row_accept(int64_t now)
             open_led_form(it.key, now);
             return;
         }
+#ifdef FD_IMAGE_NOTICE
+        if (it.path == kNoticeRow) {
+            notice_again_ = true;
+            return;
+        }
+#endif
         if (!fw_checking_.empty())
             return;
         if (it.path == "\nrecovery") {
@@ -31657,6 +31727,10 @@ void App::tick_at(int64_t now)
         close_row_sheet(true, now);
     if (fw_asking_ && over_ == Over::Sheet && sheet_.firmware)
         close_row_sheet(true, now);
+#ifdef FD_IMAGE_NOTICE
+    if (notice_again_ && over_ == Over::Sheet && sheet_.firmware)
+        close_row_sheet(true, now);
+#endif
     if (fw_pending_ && over_ == Over::None && page_settled()) {
         fw_pending_ = false;
         open_fw_sheet(now);
@@ -31706,6 +31780,22 @@ void App::tick_at(int64_t now)
             open_dialog(DialogKind::Update, fw_title(m).c_str(), {kYes, kNo}, 1, now);
         fw_notes(m);
     }
+#ifdef FD_IMAGE_NOTICE
+    if (notice_owed_ && !(over_ == Over::Dialog && dialog_ == DialogKind::ImageNotice)) {
+        notice_owed_ = 0;
+        notice_ask_ = true;
+    } else if (notice_owed_ && !over_moving_ && !off_ && !lock_shown_) {
+        uint32_t seq = std::exchange(notice_owed_, 0u);
+        if (sys_)
+            sys_->set_notice_mark(notice_shown_, seq);
+    }
+    if (off_)
+        notice_again_ = false;
+    if ((notice_again_ || (notice_ask_ && (!board::kPlayerPkg || prefs().auto_notice) && !lock_shown_ &&
+                           !saver_.visible(now))) && !off_ && !po_ &&
+        over_ == Over::None && page_settled() && !kbd_.active() && !rescue_)
+        open_notice(now);
+#endif
     if (pair_wait_ && !off_ && !po_ && over_ == Over::None && page_settled())
         open_pair_ask(now);
     if constexpr (board::kReader)

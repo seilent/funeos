@@ -366,6 +366,10 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
         if (is(item, "turn on"))
             return kClsFw | kClsAsk;
         return dismiss(item, "not now");
+#ifdef FD_IMAGE_NOTICE
+    case K::ImageNotice:
+        return dismiss(item, "close");
+#endif
     case K::LineOut:
         return is(item, "keep playing") ? kClsVol | kClsAsk : dismiss(item, "pause");
     case K::ClearHistory:

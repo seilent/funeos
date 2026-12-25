@@ -8348,6 +8348,54 @@ std::string fonts_dir();
             at += 600;
             if (f.size() > 4 && f[4] == "end")
                 at = knob(at + 600, 64);
+#ifdef FD_IMAGE_NOTICE
+        } else if (how == "imagenotice") {
+            std::string m = f.size() > 3 ? f[3] : "";
+            app.set_sys(&shot_sys);
+            app.set_about("v0.6.1", "/usr/bin/funeos", dirs.root);
+            shot_sys.fw_ver = "v0.6.1";
+            acts.push_back({at, [&app, m](int) {
+                                FwNotice n;
+                                n.statement = "shot";
+                                n.st.version = m == "16" ? "v0.7.15" : m == "long" ? "v0.10.100.999" : "v0.7.0";
+                                n.st.seq = sig::fwseq(n.st.version);
+                                if (m == "16")
+                                    for (int v = 15; v >= 0; v--) {
+                                        std::string s = "v0.7." + std::to_string(v);
+                                        n.notes += s + " Library loads faster on big cards\n" + s + " Clock fix\n" + s +
+                                                   " Scrobbling fixes\n";
+                                        if (v % 5)
+                                            n.player.push_back(s);
+                                    }
+                                else if (m == "long")
+                                    n.notes = n.st.version + " " + std::string(sig::kChangeText, 'W') + "\n" +
+                                              n.st.version + " Album pages open faster on large cards\n";
+                                else
+                                    n.notes = n.st.version + " Library loads faster on big cards\n" + n.st.version +
+                                              " Clock fix\n";
+                                app.notice_ready(std::move(n));
+                            }});
+            at += 300;
+            if (m == "row") {
+                key(at + 600, Ev::KnobSelect);
+                at += 1200;
+                open(at, K::About);
+                at += 600;
+                acts.push_back({at, [&app](int t) {
+                                    SysEvent e{SysEvent::FwReady};
+                                    e.fw.images = false;
+                                    e.fw.image_off = true;
+                                    app.sys_event(e, t);
+                                }});
+                at += 600;
+            }
+            if (f.size() > 4 && f[4] == "scrolled") {
+                key(at + 1000, Ev::KnobCw);
+                key(at + 1120, Ev::KnobCw);
+                key(at + 1240, Ev::KnobCw);
+                at += 1240;
+            }
+#endif
         } else if (how == "package" || how == "builtin") {
             std::string m = f.size() > 3 ? f[3] : "";
             shot_sys.out = m == "nocard";
@@ -15238,7 +15286,7 @@ std::string fonts_dir();
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt|wrapbtpast]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], homeleave:MS[:drag[:X]|fling|rest|pull], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, hub:MS:booksonly, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS[:usb], "
-                        "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap|close]|focus:ROW[:earlong|earsplit|earthree|eqone|normal|quiet]|bgpick|led[:N[:sheet[:close]|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|favunread|favunreadoff|favunreadpick|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed][:ejected]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|format[:confirm|unread|screen|done|fail]|recovery|powermenu|hold[:pick|set|row]|suspend[:jackin]|reboot], "
+                        "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap|close]|focus:ROW[:earlong|earsplit|earthree|eqone|normal|quiet]|bgpick|led[:N[:sheet[:close]|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|favunread|favunreadoff|favunreadpick|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed][:ejected]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|imagenotice[:16[:scrolled]|long|row] (a30, a40, a50)|format[:confirm|unread|screen|done|fail]|recovery|powermenu|hold[:pick|set|row]|suspend[:jackin]|reboot], "
                         "playlists:MS[:N|sheet|none|play|unread|unreadopen|unreadrow|favunread], pledit:MS:pick|many|new|full|favfull|sheet|delete, plview:MS[:sheet|fav|play|fav:play|favunread|empty|head:ja|ar|th|en|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty|gone[:tap]], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp[:history]|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "

@@ -241,6 +241,10 @@ public:
     bool image_left();
     bool pl_refuse(const std::string& line);
     bool pl_refused(FwRefused& r) const;
+#ifdef FD_IMAGE_NOTICE
+    uint32_t notice_mark() const { return notice_mark_; }
+    void set_notice_mark(const std::string& version, uint32_t seq);
+#endif
     bool set_pl_went(const std::string& line);
     bool pl_went(sig::WentLine& w) const;
     bool pl_drop_marks(bool& any);
@@ -381,6 +385,9 @@ private:
     void mtp_card();
     void mtp_events(int64_t now);
     void read_hold();
+#ifdef FD_IMAGE_NOTICE
+    void read_notice_mark();
+#endif
     void usb_dac_scan();
 
     SysReaders& r_;
@@ -415,6 +422,9 @@ private:
     LogCopier logs_;
     std::string fw_build_, fw_version_, data_, run_;
     uint32_t fw_seq_ = 0;
+#ifdef FD_IMAGE_NOTICE
+    uint32_t notice_mark_ = 0;
+#endif
     WriterCheck writer_;
     KKeeper keep_;
     KPhase kphase_ = KPhase::None;

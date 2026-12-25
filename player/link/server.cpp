@@ -1267,6 +1267,10 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return update(*p, c, now);
     if (c.type == m::UPD_WANT_FAIL)
         return want_fail(*p, c);
+#ifdef FD_IMAGE_NOTICE
+    if (c.type == m::UPD_NOTICE)
+        return image_notice(*p, c, now);
+#endif
     if (c.type >= m::PKG_BEGIN && c.type <= m::PKG_END)
         return pkg_cmd(*p, c, now);
     if (c.type >= m::APP_BEGIN && c.type <= m::APP_STATE)
@@ -3728,6 +3732,8 @@ uint64_t link_features(bool art, bool writer)
         m &= ~(1ull << f::update | 1ull << f::updSig);
     if (art && writer && !board::no_image_install(board::kUpdateKind))
         m |= 1ull << f::updWant;
+    if (art && board::kImageNotice)
+        m |= 1ull << f::updNotice;
     if (books_on())
         m |= 1ull << f::books;
     if (board::kPlayerPkg)

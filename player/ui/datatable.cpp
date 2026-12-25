@@ -222,6 +222,9 @@ const std::vector<DataPath>& data_paths()
         {"player.armed", S},
         {"player.go", S},
         {"settings.failed", T},
+#ifdef FD_IMAGE_NOTICE
+        {"fw.notice", T},
+#endif
         {"runs", T},
         {"crashnet", T},
         {"crashnet.build", T},

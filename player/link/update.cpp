@@ -2,6 +2,7 @@
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/art.h"
 #include "../lib/hex.h"
 #include "../sys/fwid.h"
@@ -268,8 +269,128 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
     art_->update(std::move(j));
 }
 
+#ifdef FD_IMAGE_NOTICE
+namespace {
+
+std::string notice_problem(const FwNotice& n, uint32_t floor)
+{
+    std::string why = sig::changes_problem(n.notes.data(), n.notes.size(), n.st.version);
+    if (!why.empty())
+        return why;
+    std::vector<FwChange> cs = fw_changes(n.notes);
+    uint32_t last = 0;
+    for (const FwChange& c : cs) {
+        uint32_t q = sig::fwseq(c.version);
+        if (!q || q <= floor || (last ? q >= last : q != n.st.seq))
+            return "bad version " + c.version;
+        last = q;
+    }
+    if (n.player.size() >= sig::kChangeVersions)
+        return "too many player versions";
+    for (size_t i = 0; i < n.player.size(); i++) {
+        const std::string& v = n.player[i];
+        auto end = n.player.begin() + (ptrdiff_t)i;
+        if (v == n.st.version || std::find(n.player.begin(), end, v) != end ||
+            std::none_of(cs.begin(), cs.end(), [&](const FwChange& c) { return c.version == v; }))
+            return "bad player version";
+    }
+    return "";
+}
+
+}
+
+void LinkServer::image_notice(Peer& p, LinkCommand& c, int64_t now)
+{
+    UpdJob j;
+    j.kind = UpdJob::Notice;
+    FwNotice& n = j.notice;
+    uint8_t code = 0;
+    std::string why;
+    std::optional<bool> due;
+    if (p.refused) {
+        code = proto::err::refused;
+    } else if (in_flight(p, c.type) || !art_ || art_->update_held()) {
+        code = proto::err::busy;
+    } else {
+        std::string s = c.body.str("sig");
+        sig::parse_fw((const uint8_t*)s.data(), s.size(), n.st);
+        if (!(why = sig_reason(s, hello_.board, n.st.size, n.st)).empty()) {
+            code = proto::err::badSignature;
+        } else {
+            uint8_t h[sig::kShaLen];
+            sig::sha256(s.data(), s.size(), h);
+            n.statement = hex_str(h, sizeof h);
+            n.notes = c.body.str("notes");
+            for (const LinkField* f : c.body.all("player"))
+                n.player.push_back(f->s);
+            uint32_t floor = App::notice_floor();
+            if (!(why = notice_problem(n, n.st.seq > floor ? floor : 0)).empty())
+                code = proto::err::badValue;
+            else
+                due = app_.notice_due(n);
+        }
+    }
+    if (code && why.empty())
+        why = text_of(UpdCode::Ok, code);
+    log_info("funeos: companion UPD_NOTICE seq %u, %s\n", c.seq,
+             code ? why.c_str() : !due ? "queued" : *due ? "due" : "not due");
+    if (code) {
+        if (code == proto::err::badSignature || code == proto::err::badValue)
+            log_event("funeos: image notice refused: %s\n", why.c_str());
+        p.s->fail(c, code, why, now);
+        return;
+    }
+    if (due) {
+        LinkWriter w;
+        w.flag(proto::tag::UPD_NOTICE_reply::due, *due);
+        p.s->reply(c, w, now);
+        return;
+    }
+    j.id = ++req_;
+    Pending q;
+    q.id = j.id;
+    q.gen = p.gen;
+    q.device = p.device;
+    q.c.type = c.type;
+    q.c.flags = c.flags;
+    q.c.seq = c.seq;
+    pending_.push_back(std::move(q));
+    c.deferred = true;
+    art_->update(std::move(j));
+}
+
+void LinkServer::notice_done(UpdDone& d, int64_t now)
+{
+    bool due = d.code == UpdCode::Ok && app_.notice_ready(std::move(d.notice));
+    auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });
+    if (it == pending_.end())
+        return;
+    Pending q = std::move(*it);
+    pending_.erase(it);
+    Peer* p = peer(q.gen);
+    if (!p)
+        return;
+    log_info("funeos: companion UPD_NOTICE reply %d%s\n", (int)d.code, due ? ", due" : "");
+    if (d.code != UpdCode::Ok) {
+        uint8_t code = err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
+        if (code == proto::err::badSignature || code == proto::err::badValue)
+            log_event("funeos: image notice refused: %s\n", text_of(d.code, code).c_str());
+        p->s->fail(q.c, code, text_of(d.code, code), now);
+    } else {
+        LinkWriter w;
+        w.flag(proto::tag::UPD_NOTICE_reply::due, due);
+        p->s->reply(q.c, w, now);
+    }
+    tick(*p, now);
+}
+#endif
+
 void LinkServer::update_done(UpdDone& d, int64_t now)
 {
+#ifdef FD_IMAGE_NOTICE
+    if (d.kind == UpdJob::Notice)
+        return notice_done(d, now);
+#endif
     if (d.kind == UpdJob::Data)
         return upd_abort_all(d, now);
     auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });

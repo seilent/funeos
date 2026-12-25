@@ -625,6 +625,10 @@ private:
     void upd_abort_all(const UpdDone& d, int64_t now);
     void update(Peer& p, LinkCommand& c, int64_t now);
     void update_done(UpdDone& d, int64_t now);
+#ifdef FD_IMAGE_NOTICE
+    void image_notice(Peer& p, LinkCommand& c, int64_t now);
+    void notice_done(UpdDone& d, int64_t now);
+#endif
     void pkg_cmd(Peer& p, LinkCommand& c, int64_t now);
     void pkg_done(UpdDone& d, int64_t now);
     void want_answer(const LinkAnswer& a);

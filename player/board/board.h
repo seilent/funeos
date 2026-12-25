@@ -88,9 +88,16 @@ constexpr bool kAudioAgm = false;
 }
 using namespace dflt;
 constexpr bool kHasHold = *kHoldSwitch || kHoldKey >= 0 || board::kHoldSwCode >= 0;
+constexpr bool kImageNotice =
+    (kUpdateKind == UpdateKind::None || kUpdateKind == UpdateKind::NwRec) && *kUpdateFile != '\0';
 static_assert(kExecveat || !board::kMemfd, "a kernel with no execveat is not counted on for a sealed memfd");
 }
 
+#ifdef FD_IMAGE_NOTICE
+static_assert(fd::board::kImageNotice, "FD_IMAGE_NOTICE goes with an image only the PC installer writes");
+#else
+static_assert(!fd::board::kImageNotice, "an image only the PC installer writes goes with FD_IMAGE_NOTICE");
+#endif
 #ifdef FD_PREFETCH
 static_assert(fd::board::kMem.prefetch > 0, "a prefetch board has a prefetch window");
 #else

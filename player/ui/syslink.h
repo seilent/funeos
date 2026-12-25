@@ -115,6 +115,14 @@ public:
         (void)r;
         return false;
     }
+#ifdef FD_IMAGE_NOTICE
+    virtual uint32_t notice_mark() const { return 0; }
+    virtual void set_notice_mark(const std::string& version, uint32_t seq)
+    {
+        (void)version;
+        (void)seq;
+    }
+#endif
     virtual bool set_pl_went(const std::string& line)
     {
         (void)line;
@@ -270,6 +278,10 @@ public:
     uint32_t pl_min_seq(bool refused) const override { return s_.pl_min_seq(refused); }
     bool pl_refuse(const std::string& line) override { return s_.pl_refuse(line); }
     bool pl_refused(FwRefused& r) const override { return s_.pl_refused(r); }
+#ifdef FD_IMAGE_NOTICE
+    uint32_t notice_mark() const override { return s_.notice_mark(); }
+    void set_notice_mark(const std::string& version, uint32_t seq) override { s_.set_notice_mark(version, seq); }
+#endif
     bool set_pl_went(const std::string& line) override { return s_.set_pl_went(line); }
     bool pl_went(sig::WentLine& w) const override { return s_.pl_went(w); }
     bool pl_drop_marks(bool& any) override { return s_.pl_drop_marks(any); }

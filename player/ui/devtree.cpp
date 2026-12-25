@@ -1018,6 +1018,10 @@ const char* DevTree::Surf::dialog_scope(App::DialogKind k)
         return "dialog.goback";
     case K::AutoNotice:
         return "dialog.autonotice";
+#ifdef FD_IMAGE_NOTICE
+    case K::ImageNotice:
+        return "dialog.imagenotice";
+#endif
     case K::LineOut:
         return "dialog.lineout";
     case K::ClearHistory:

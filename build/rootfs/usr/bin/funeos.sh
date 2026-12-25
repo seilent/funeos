@@ -1410,10 +1410,17 @@ quit() {
 }
 
 on_term() {
+    local i=0
     if alive_child "$child"; then
         true > "$t/funeos.stop"
         kill -TERM "$child" 2> /dev/null
+        [ -z "$gpr" ] || true > "$lock/stop"
+        while [ -n "$gpr" ] && [ $i -lt 30 ] && alive_child "$child"; do
+            sleep 0.1
+            i=$((i + 1))
+        done
     fi
+    gpu_floor
     [ $rmode = 0 ] || lun_clear
     say term
     gate_back

@@ -455,6 +455,7 @@ std::string prefs_text(const Prefs& p)
     kv("saverLyricsForm", "words");
     kv("saverLyricsScene", p.saver_lyrics_scene ? "on" : "off");
     kv("saverBlur", p.saver_blur ? "on" : "off");
+    kv("saverFps", p.saver_half ? "30" : "60");
     kv("screenOffSeconds", std::to_string(p.screen_off_s));
     kv("idleShutdownMinutes", std::to_string(p.idle_min));
     if (board::kSleep)
@@ -864,6 +865,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "saverBlur") {
             if (v == "on" || v == "off")
                 p.saver_blur = v == "on";
+        } else if (k == "saverFps") {
+            if (v == "30" || v == "60")
+                p.saver_half = v == "30";
         } else if (k == "nowPlayingWhenIdle") {
             if (v == "on" || v == "off")
                 p.np_when_idle = v == "on";

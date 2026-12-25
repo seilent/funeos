@@ -16600,6 +16600,7 @@ void App::saver_fade_ops(Frame& f, int64_t now)
 [[gnu::section(".saverstart.draw_saver")]]
 void App::draw_saver(int64_t now, Presenter& p)
 {
+    saver_.set_half(prefs().saver_half);
     gpu_cpu_tick();
     if (board::kSaverDropBehind && saver_.shown() && !saver_.moving(now) && layer0_gen_ == layer0_show_gen_)
         layer0_drop();
@@ -23416,6 +23417,18 @@ bool App::run_screen() const
     if (r.trigger != RunTrigger::BootAdopt && r.trigger != RunTrigger::BootMount)
         return true;
     return storage_ || (r.stalled && ui_still()) || r.step == RunStep::Repair || card_answer() == CardAnswer::No;
+}
+
+int64_t App::saver_step() const
+{
+    int64_t at = saver_.wake_at(now_);
+    return at >= 0 ? std::max(at, frame_due_) : at;
+}
+
+bool App::frame_gate(int64_t now) const
+{
+    return saver_.gate(now) && over_ == Over::None && wake_.t0 < 0 && !saver_np_stale(now) && !toast_.moving(now) &&
+           toast_drawn_ == toast_.visible(now);
 }
 
 bool App::frame_held(int64_t now)
@@ -33120,7 +33133,7 @@ int64_t App::wake_step() const
         if (saver_.searching())
             take(now_ + Saver::kHeldTickMs);
         if ((over_ == Over::None || saver_behind()) && !saver_.stale(now_))
-            take(saver_.wake_at(now_));
+            take(saver_step());
         else if (over_ != Over::None && !saver_behind())
             take(saver_.event_at(now_));
         if (saver_.np_shown(now_))

@@ -67,6 +67,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::Saver: return "CHARGE: only while plugged in";
     case K::SaverLyricsScene: return "show lyrics on the saver";
     case K::SaverBlur: return "blur the photo behind the saver";
+    case K::SaverFps: return "longer battery life at 30 fps";
     case K::NpWhenIdle: {
         static const std::string note =
             "open it " + std::to_string(tok::settings_npReturn >> kFxBits) + " s after the last touch or key";
@@ -353,6 +354,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::ScreenLock:
     case Key::SaverLyricsScene:
     case Key::SaverBlur:
+    case Key::SaverFps:
     case Key::NpWhenIdle:
     case Key::LyricsStyle:
     case Key::NoSynced:
@@ -535,6 +537,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::ScreenLock, "lock screen", prefs_.screen_lock ? "on" : "off", false);
     row(Key::SaverLyricsScene, "saver lyrics", prefs_.saver_lyrics_scene ? "on" : "off", false);
     row(Key::SaverBlur, "saver blur", prefs_.saver_blur ? "on" : "off", false);
+    row(Key::SaverFps, "saver fps", prefs_.saver_half ? "30 fps" : "60 fps", false);
     row(Key::NpWhenIdle, "now playing when idle", prefs_.np_when_idle ? "on" : "off", false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     if (!host)
@@ -1183,6 +1186,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::ScreenLock:
     case Key::SaverLyricsScene:
     case Key::SaverBlur:
+    case Key::SaverFps:
     case Key::NpWhenIdle:
     case Key::LyricsStyle:
     case Key::NoSynced:
@@ -1344,6 +1348,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::OnlinePhotos:
     case Key::SaverLyricsScene:
     case Key::SaverBlur:
+    case Key::SaverFps:
     case Key::NpWhenIdle:
     case Key::LyricsStyle:
     case Key::NoSynced:
@@ -1535,6 +1540,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.saver_lyrics_scene;
     case Key::SaverBlur:
         return p.saver_blur;
+    case Key::SaverFps:
+        return !p.saver_half;
     case Key::NpWhenIdle:
         return p.np_when_idle;
     case Key::LyricsStyle:
@@ -1726,6 +1733,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::SaverBlur:
         p.saver_blur = v != 0;
+        break;
+    case Key::SaverFps:
+        p.saver_half = v == 0;
         break;
     case Key::NpWhenIdle:
         p.np_when_idle = v != 0;

@@ -172,6 +172,7 @@ public:
         ScreenLock,
         SaverLyricsScene,
         SaverBlur,
+        SaverFps,
         NpWhenIdle,
         LyricsStyle,
         NoSynced,

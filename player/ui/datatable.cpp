@@ -51,6 +51,7 @@ const std::vector<DataKey>& data_keys()
         {"saverLyricsForm", U},
         {"saverLyricsScene", U},
         {"saverBlur", U},
+        {"saverFps", U},
         {"screenOffSeconds", D},
         {"idleShutdownMinutes", D},
         {"whenIdle", D},

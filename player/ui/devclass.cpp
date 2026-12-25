@@ -227,6 +227,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::Filter:
     case K::SaverLyricsScene:
     case K::SaverBlur:
+    case K::SaverFps:
     case K::LyricsStyle:
     case K::NoSynced:
     case K::MvStyle:

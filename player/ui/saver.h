@@ -539,8 +539,10 @@ public:
     void ask(int64_t now);
     void render(Canvas& c, int64_t now, Rect r = kScreen);
     void drew(int64_t now);
+    void set_half(bool on) { half_ = on; }
     Rect damage(int64_t now) const;
     bool stale(int64_t now, bool pan = true) const;
+    bool gate(int64_t now) const;
     bool drifting(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     int64_t event_at(int64_t now) const;
@@ -1634,6 +1636,7 @@ private:
     Stage drawn_stage_ = Stage::Scene;
     int drawn_scene_ = -1;
     int64_t drawn_scene_at_ = -1;
+    bool half_ = false;
     bool full_ = true, ilude_ = false, ilude_scene_ = false;
     bool mv_on_ = false, mv_want_ = false, mv_laid_ = false, mv_fresh_ = false;
     std::shared_ptr<const Image> mv_g_;

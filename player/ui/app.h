@@ -1203,6 +1203,9 @@ public:
     const FrameSources& band_source() const { return band_src_; }
     uint32_t rescan_number() const { return rescan_n_; }
     bool frame_held(int64_t now);
+    bool frame_gate(int64_t now) const;
+    void frame_due(int64_t ms) { frame_due_ = ms; }
+    int64_t saver_step() const;
     const char* saver_block() const;
     const std::string& card_dir() const { return card_dir_; }
     void art_ready(bool full = false)
@@ -7519,6 +7522,7 @@ private:
     uint32_t peek_runs_ = 0, menu_runs_ = 0, qp_runs_ = 0;
     uint64_t peek_tried_ = 0;
     uint32_t peek_lost_ = 0;
+    int64_t frame_due_ = -1;
     bool peek_short_ = false;
     int sprite_bands_ = -1;
     bool fitted_ = false, floored_ = false, still_said_ = false, sliced_ = false;

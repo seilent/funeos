@@ -9273,6 +9273,11 @@ bool Saver::changed(int64_t now) const
            st == Stage::In || st == Stage::Out || (st == Stage::Whoosh && whooshing(now)) || ground_moving(now);
 }
 
+bool Saver::gate(int64_t now) const
+{
+    return half_ && shown_ && !full_ && !mv_wide_ && !np_shown(now) && !moving(now);
+}
+
 bool Saver::whooshing(int64_t now) const
 {
     for (const Lane& l : ar_.lanes)

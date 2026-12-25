@@ -1294,7 +1294,7 @@ stash() {
 }
 
 walk_keys() {
-    wkl="saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur scrobble onlineLyrics onlinePhotos
+    wkl="saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur saverFps scrobble onlineLyrics onlinePhotos
         lyricsMode navBar navButton navOrder gestures accentOff background backgroundDefault companion"
     for k in $wkl; do
         wkr=$(grep -c "^$k=" "$S/f/settings.ini" 2> /dev/null)

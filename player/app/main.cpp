@@ -18787,17 +18787,41 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #ifdef FD_GL
     auto run_depth = [&] { return gpu_depth2 && app.gpu_frames() ? 2 : app.gpu_depth(); };
 #endif
+    constexpr int64_t kHalfLeadNs = 1000000;
+    int64_t half_due = 0, shown_ns = 0;
+    bool half_armed = false;
+    auto half_wait = [&](int64_t now) { return half_due > now + kHalfLeadNs && app.frame_gate(now / 1000000); };
+    auto half_vbl = [&]([[maybe_unused]] int64_t start) -> int64_t {
+#ifdef FD_GL
+        if constexpr (!Presenter::kScanCopy)
+            return p.gpu_vblank(start);
+#endif
+        return -1;
+    };
+    auto half_from = [&](int64_t start, int64_t vbl) {
+        constexpr bool free_run = board::kDisplay == board::Display::Fbdev && !board::kFbFlip && !board::kFbTe &&
+                                  board::kBackend == board::BackendKind::Cpu;
+        int64_t per = free_run ? kFrameNs : p.period_us() * 1000;
+        if (vbl > 0)
+            return vbl + per + kHalfLeadNs;
+        return (half_due > 0 && start - half_due < per ? half_due : start) + 2 * per;
+    };
     auto arm = [&](int64_t now) {
-        if (armed)
+        bool half = half_wait(now);
+        if (armed && half_armed == half)
             return;
+        if (half_armed)
+            frame_target = shown_ns;
+        armed = false;
+        half_armed = half;
 #ifdef FD_FB_ROTATED
         if (p.first_rested(now))
             p.coming(stats_label(app, now / 1000000) == "home");
 #endif
-        int64_t t = p.next_tick(now, std::max(frame_target + kFrameNs, now));
+        int64_t t = half ? half_due : p.next_tick(now, std::max(frame_target + kFrameNs, now));
 #ifdef FD_GL
         if constexpr (!Presenter::kScanCopy) {
-            if (app.gpu_frames()) {
+            if (app.gpu_frames() && !half) {
                 p.gpu_depth(run_depth());
                 if (!p.claim()) {
                     want_frame = true;
@@ -20568,13 +20592,20 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         } else if (still) {
             want_frame = false;
             prof::idle();
+        } else if ((frame || want_frame) && half_wait(now_ns())) {
+            want_frame = false;
+            prof::ev_open();
         } else if ((frame || want_frame) && !p.claim()) {
             want_frame = true;
             prof::ev_open();
         } else if (frame || want_frame) {
             want_frame = false;
             drew = true;
+            shown_ns = now_ns();
+            int64_t vbl = half_vbl(shown_ns);
             draw_frame(frame ? frame_target : -1, false);
+            half_due = app.frame_gate(now_ns() / 1000000) ? half_from(shown_ns, vbl) : 0;
+            app.frame_due(half_due > 0 ? half_due / 1000000 + 2 : -1);
         } else {
             prof::ev_open();
         }
@@ -20651,7 +20682,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #else
         bool ask = app.animating() && !app.frames_hidden();
 #endif
-        if (ask && !p.pacing() && !frame_wait)
+        if ((ask || (half_due > 0 && !app.frames_hidden() && half_wait(now_ns()))) && !p.pacing() && !frame_wait)
             arm(now_ns());
         int64_t due = armed ? frame_target : -1;
 #ifdef FD_GL

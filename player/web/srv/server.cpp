@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "../../core/clock.h"
+#include "../../sys/usbalias.h"
 
 namespace fd::web {
 
@@ -770,7 +771,7 @@ void Server::redirect(Conn& c, const Request& r)
 {
     if ((r.method != "GET" && r.method != "HEAD") || r.body) {
         respond(c, 405, true, "Allow: GET, HEAD\r\n");
-    } else if (r.host != alias_host_ && r.host != alias_host_port_) {
+    } else if (r.host != alias_host_ && r.host != alias_host_port_ && r.host != kUsbName) {
         respond(c, 421, true);
     } else if (!r.upgrade.empty()) {
         respond(c, 400, true);

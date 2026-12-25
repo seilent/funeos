@@ -13592,8 +13592,8 @@ void App::mv_tick(int64_t now)
             mv_room_ = RoomWait{};
         } else if (d.room) {
             int w = board::kMvGroundMax, h = board::kMvGroundMax;
-            mv_room_ = RoomWait{d.id, mv_need_kb(w, h) + saver_.mv_style_kb(w, h, mv_style_want()), room_seq_, true,
-                                true};
+            long own = mv_need_kb(w, h) + saver_.mv_style_kb(w, h, mv_style_want());
+            mv_room_ = RoomWait{d.id, std::max(own, d.need), room_seq_, true, true};
         } else {
             bare(d.id, d.why);
         }
@@ -14054,7 +14054,7 @@ void App::saver_slot_tick(int64_t now)
             slot_rushed_ = key;
         return;
     }
-    long need = TileCache::saver_need_kb() + (ground_asked_ ? ground_need_kb(kPortraitW, kPortraitH, true) : 0) +
+    long need = tiles_.saver_room_kb() + (ground_asked_ ? ground_need_kb(kPortraitW, kPortraitH, true) : 0) +
                 (cover_asked_ ? cover_ask_kb() : 0);
     if constexpr (!board::kBackdropRows) {
         std::shared_ptr<const BdImage> b = np_.backdrop_ref();

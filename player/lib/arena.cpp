@@ -1,5 +1,6 @@
 #include "arena.h"
 
+#include <algorithm>
 #include <cstring>
 #include <sys/mman.h>
 #ifdef __SANITIZE_ADDRESS__
@@ -68,7 +69,8 @@ bool Arena::init(size_t bytes)
     }
     base_ = (unsigned char*)p;
     cap_ = bytes;
-    used_ = peak_ = 0;
+    used_ = peak_ = want_ = 0;
+    limit_ = kNoLimit;
     hide(base_, map_);
     charge(this, map_, 0);
     return true;
@@ -79,7 +81,7 @@ void* Arena::alloc(size_t n)
     if (!base_ || n > cap_)
         return nullptr;
     size_t need = taken(n);
-    if (need > cap_ - used_)
+    if (need > left())
         return nullptr;
     unsigned char* p = base_ + used_;
     show(p, sizeof n);
@@ -121,8 +123,23 @@ void Arena::reset()
     }
     if (base_)
         hide(base_, map_);
-    used_ = peak_ = 0;
+    used_ = peak_ = want_ = 0;
+    limit_ = kNoLimit;
     charge(this, map_, 0);
+}
+
+bool Arena::admit(size_t base, size_t more)
+{
+    if (want_ || !room_)
+        return !pressed() || limit_ > used_;
+    size_t full = std::max<size_t>(std::min(base + std::min(more, cap_), left()), 1), got = room_();
+    want_ = full;
+    if (got >= full)
+        return true;
+    bool some = got > base;
+    limit_ = some ? used_ + got : used_;
+    want_ = std::min(full, some ? got + kRoomStep : base + 1) + ((used_ + 4095) & ~(size_t)4095) + kRoomSlack;
+    return some;
 }
 
 void Arena::rewind(size_t to)
@@ -168,3 +185,5 @@ Arena* Arena::bound() { return g_arena; }
 extern "C" void* fd_arena_alloc(size_t n) { return fd::g_arena ? fd::g_arena->alloc(n) : nullptr; }
 
 extern "C" size_t fd_arena_left(void) { return fd::g_arena ? fd::g_arena->left() : 0; }
+
+extern "C" int fd_arena_admit(size_t base, size_t more) { return !fd::g_arena || fd::g_arena->admit(base, more); }

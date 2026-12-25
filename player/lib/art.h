@@ -61,7 +61,7 @@ constexpr size_t kBtArtArena = board::kMem.bt_art_source + thumb_work(kThumbMax)
 constexpr int kSaverLaneMax = std_px(tok::saverTileK3);
 constexpr int kSaverSlot = (kSaverLaneMax * 5 + 3) / 4;
 
-enum class ArtStatus { Ok, Capped, Failed, Io, Stopped, Memory };
+enum class ArtStatus { Ok, Capped, Failed, Io, Stopped, Memory, Held };
 enum class CoverCode { Ok, NotPicture, TooLarge, TooSmall, Capped, ColorSpace, Interlaced, Memory, Stopped, Bad };
 enum class GetCode { Ok, NotFound, Busy };
 
@@ -88,7 +88,7 @@ struct Thumbs {
     int px[kThumbCount] = {};
     std::vector<uint32_t> mem[kThumbCount];
     long anon_kb = 0;
-    size_t arena_peak = 0;
+    size_t arena_peak = 0, need = 0;
     int64_t read_ns = 0, scale_ns = 0;
     int err = 0;
     const std::atomic<bool>* stop = nullptr;
@@ -358,7 +358,7 @@ struct BootJob {
 
 struct BootDone {
     BootJob::Kind kind = BootJob::List;
-    bool busy = false, ok = false;
+    bool busy = false, room = false, ok = false;
     CoverCode code = CoverCode::Ok;
     std::string why, path;
     std::vector<std::string> names;
@@ -466,6 +466,7 @@ struct DecodeDone {
     std::shared_ptr<const Image> img;
     std::vector<uint32_t> map;
     size_t arena_peak = 0;
+    long need = 0;
 };
 
 struct ArtFlush {
@@ -505,6 +506,7 @@ public:
     void ahead(const std::vector<AheadJob>& set);
     void ahead_suspend(bool on);
     void hold_decodes(bool on);
+    void memory_freed();
     void hold_sync(bool on);
     bool decodes_held() const { return decode_hold_.load(); }
     bool visible_idle() const { return visible_idle_.load(); }
@@ -733,7 +735,12 @@ private:
         bool pane = false;
         uint64_t key = 0;
         uint32_t gen = 0, pos = 0;
-        bool pre = false, list = false;
+        bool pre = false, list = false, waited = false;
+    };
+    struct Parked {
+        Job job;
+        bool fill = false, first = false;
+        size_t need = 0;
     };
     struct Read {
         std::string path;
@@ -843,6 +850,13 @@ private:
                        const std::string& why, bool data);
     ArtStatus decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Image* rows, std::string* why);
     bool cover_room(const char* what, uint64_t id, long need, long* seen = nullptr);
+    size_t gate_left();
+    void park(Job j, bool fill, bool first, size_t need);
+    bool parked_may(const Parked& p) const;
+    bool parked_any() const;
+    bool parked_due() const;
+    Parked parked_take();
+    void work_mark(const Job& j);
     bool tile_cover(const Image& t, int w, int h, Backdrop* x888, Image* plain, Image* folded, size_t& peak);
     void cover_job(CoverAsk& a);
     void decode_job(DecodeAsk& a);
@@ -876,7 +890,7 @@ private:
     bool area_room(uint64_t* cap = nullptr);
     bool area_sweep_due() const;
     void area_sweep_step();
-    enum class AreaTask { None, Read, Decode, First, Job, Cover, Ground, Fold, Get, Index, Ahead, Sweep };
+    enum class AreaTask { None, Read, Decode, First, Job, Parked, Cover, Ground, Fold, Get, Index, Ahead, Sweep };
     AreaTask area_pick() const;
     bool area_step(std::unique_lock<std::mutex>& l);
     void area_index();
@@ -1003,6 +1017,13 @@ private:
     MonoCond cv_;
     std::vector<Job> jobs_;
     std::deque<Job> kept_, fills_, preloads_, pre_missed_;
+    std::vector<Parked> parked_;
+    int64_t parked_at_ = 0;
+    size_t park_max_ = 16, pledge_ = 0;
+    std::vector<uint64_t> park_told_;
+    uint64_t work_id_ = 0;
+    int work_px_ = -1;
+    bool work_first_ = false, work_drop_ = false;
     std::deque<ThumbWrite> thumb_writes_;
     Job first_{};
     bool first_on_ = false;

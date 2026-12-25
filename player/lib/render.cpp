@@ -592,8 +592,12 @@ Render render_in(const RenderIn& in, int w, int h, uint16_t focus_x, uint16_t fo
     volatile Render res = Render::Failed;
     FdSrc* volatile src = nullptr;
     if (setjmp(err.jump)) {
-        bool stop = cut || prog.hit;
-        res = stop ? Render::Cut : err.pub.msg_code == JERR_OUT_OF_MEMORY ? Render::Capped : Render::Failed;
+        bool stop = cut || prog.hit, oom = err.pub.msg_code == JERR_OUT_OF_MEMORY;
+        bool store = err.pub.msg_code == JERR_TFILE_CREATE || err.pub.msg_code == JERR_TFILE_WRITE;
+        res = stop                                 ? Render::Cut
+              : arena.pressed() && (oom || store) ? Render::Held
+              : oom                                ? Render::Capped
+                                                   : Render::Failed;
         if (prog.scans)
             res = Render::Refused;
         if (why)

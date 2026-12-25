@@ -231,7 +231,11 @@ GLOBAL(size_t)
 jpeg_mem_available(j_common_ptr cinfo, size_t min_bytes_needed,
                    size_t max_bytes_needed, size_t already_allocated)
 {
-  size_t left = fd_arena_left();
+  size_t left;
+  if (max_bytes_needed > min_bytes_needed &&
+      !fd_arena_admit(min_bytes_needed, max_bytes_needed - min_bytes_needed))
+    ERREXIT(cinfo, JERR_OUT_OF_MEMORY);
+  left = fd_arena_left();
   return max_bytes_needed <= left && left - max_bytes_needed >= FD_RESERVE ? left : min_bytes_needed;
 }
 

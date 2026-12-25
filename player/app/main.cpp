@@ -18605,6 +18605,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
     prof::set_main();
     prof_on();
+    bool scan_was = false;
     while (running) {
         if constexpr (board::kHosted)
             playing_mark.set(player.playing());
@@ -19441,7 +19442,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
 #endif
         uint32_t raw_faults = library.scan_raw_faults();
-        app.set_scan(library.scanning(), library.found(), library.requested(), library.scan_done(), library.scan_status(),
+        bool scans = library.scanning();
+        if (scan_was && !scans)
+            art.memory_freed();
+        scan_was = scans;
+        app.set_scan(scans, library.found(), library.requested(), library.scan_done(), library.scan_status(),
                      library.scan_ok(), library.scan_not_read(), library.scan_fails(), raw_faults,
                      raw_faults ? library.scan_card() : std::string());
         app.set_join_over(library.join_over());

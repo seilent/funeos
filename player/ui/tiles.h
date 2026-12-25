@@ -306,6 +306,7 @@ public:
     bool saver_held() const { return slot_.held; }
     bool saver_failed(uint64_t key) const { return key && key == slot_.failed; }
     static long saver_need_kb();
+    long saver_room_kb() const { return std::max(saver_need_kb(), slot_.room); }
     bool cover_ask(uint32_t track, int px);
     std::shared_ptr<const Image> cover_slot(uint32_t track) const
     {
@@ -320,7 +321,7 @@ public:
     std::shared_ptr<const Image> card_slot() const { return cover_card_ ? cover_slot_.img : nullptr; }
     bool card_lost() const { return cover_card_ && (cover_slot_.held || cover_slot_.want == cover_slot_.failed); }
     uint64_t cover_held() const { return cover_slot_.held ? cover_slot_.want : 0; }
-    long cover_need_kb() const { return cover_slot_.ask.need; }
+    long cover_need_kb() const { return std::max(cover_slot_.ask.need, cover_slot_.room); }
     void cover_retry();
     void cover_unfail() { cover_slot_.failed = 0; }
     void cover_drop();
@@ -419,6 +420,7 @@ private:
         std::shared_ptr<const Image> img, wait;
         size_t cost = 0;
         int64_t at = 0;
+        long room = 0;
     };
     bool saver_source(uint32_t track, ArtSource& out);
     bool slot_want(DecodeAsk a);

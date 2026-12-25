@@ -1328,6 +1328,7 @@ bool TileCache::slot_take(Slot& s, DecodeFor kind)
     if (!svc_->take_decode(d) || !s.asked || d.id != s.want)
         return false;
     s.asked = false;
+    s.room = d.need;
     if (d.ok && d.img) {
         s.wait = std::move(d.img);
         if (s.failed == d.id)

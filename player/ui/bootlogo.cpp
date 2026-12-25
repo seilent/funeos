@@ -64,6 +64,8 @@ void App::boot_poll(int64_t now)
             boot_converting_ = false;
             if (d.busy) {
                 toast_.show(now, kCardUnavailable, "");
+            } else if (d.room) {
+                toast_.show(now, "boot logo", "try again in a minute");
             } else if (d.code == CoverCode::TooSmall) {
                 toast_.show(now, bootlogo_reason(d.code),
                             "at least " + std::to_string(board::kScreenW) + "x" + std::to_string(board::kScreenH));

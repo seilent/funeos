@@ -15,6 +15,22 @@ nvp() {
     esac
 }
 
+unused_pcm() {
+    local f a b kb=0
+    for f in "$r"/proc/asound/card0/pcm*/sub0/prealloc; do
+        case $f in
+            */pcm4p/*) continue ;;
+        esac
+        a=$(cat "$f")
+        [ "${a:-0}" -gt 0 ] || continue
+        echo 0 > "$f"
+        b=$(cat "$f")
+        [ "${b:-0}" -eq 0 ] || say "$f kept $b kB"
+        kb=$((kb + a - ${b:-0}))
+    done
+    say "sound buffers of unused streams freed, $kb kB"
+}
+
 start() {
     local n k
     n=$(nvp)
@@ -29,6 +45,7 @@ start() {
     "$r/sbin/insmod" "$r/lib/modules/icx_usbconn.ko" || say "icx_usbconn.ko not loaded"
     "$r/sbin/insmod" "$r/lib/modules/icx_usbscsi.ko" || say "icx_usbscsi.ko not loaded"
     "$r/sbin/insmod" "$r/lib/modules/exfat.ko" || say "exfat.ko not loaded"
+    unused_pcm
     if [ -e "$r/etc/funeos/devroot" ]; then
         k=$r/tmp/funeos/funeos-boot.kmsg
         ( umask 077; set -C; rm -f "$k" && dmesg > "$k" ) 2> /dev/null ||

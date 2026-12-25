@@ -12531,8 +12531,12 @@ void App::open_eq_reset(int64_t now)
 
 void App::eq_rows_enter(int out, int64_t now)
 {
-    if (EqPane* q = eq_pane(); q && q->output() == out)
-        q->enter_build(now, true);
+    EqPane* q = eq_pane();
+    if (!q || q->output() != out)
+        return;
+    q->enter_build(now, true);
+    if (over_ == Over::None && over_drawn_ == Over::None)
+        q->ready_rows();
 }
 
 void App::eq_export(int64_t now)
@@ -12878,8 +12882,11 @@ void App::dialog_act(const std::string& item, int64_t now)
         return;
     }
     if (dialog_ == DialogKind::EqDelete) {
-        if (item == kYes && eqs_.delete_preset(eq_delete_, now))
+        if (item == kYes && eqs_.delete_preset(eq_delete_, now)) {
+            if (EqPane* q = eq_pane())
+                eq_rows_enter(q->output(), now);
             eq_changed(now);
+        }
         return;
     }
     if (dialog_ == DialogKind::EqUpdate) {
@@ -20931,7 +20938,7 @@ void App::row_accept(int64_t now)
     if (sheet_.import) {
         close_row_sheet(false, now);
         if (q && eqs_.import(q->output(), it.path, now))
-            q->sync(now);
+            eq_rows_enter(q->output(), now);
         return;
     }
     if (sheet_.band) {
@@ -32441,8 +32448,12 @@ void App::tick_at(int64_t now)
         delete_exits(std::exchange(delete_waits_, {}), now);
     if (pair_due_)
         pair_leave(now);
-    if (eqs_.poll()) {
+    if (bool fits = !eqs_.importing().empty(); eqs_.poll()) {
         eqs_.settle();
+        bool rest = phase_ == Phase::Page && !off_ && !move_.live();
+        EqPane* q = fits && rest && eqs_.importing().empty() ? eq_pane() : nullptr;
+        if (q && q->settled())
+            eq_rows_enter(q->output(), now);
         eq_changed(now);
     }
     if (pled_.pending() || hearts_.pending()) {

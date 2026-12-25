@@ -314,7 +314,7 @@ trait kMkfs "/sbin/mkdosfs"
 trait kMkfsLabel "FUNEA105"
 trait kMkfsExcl 0
 trait kMkfsAlign 1
-trait kUserArea ""
+trait kUserArea "/data/media"
 trait kFatClusterCap 268435446
 trait kFormatK 0
 trait kFormatTable 0
@@ -400,7 +400,7 @@ trait kRoomByFree 1
 trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/S05adb"
 trait kAdbAtStart 0
-trait kMusicHint "copy music to the card over usb"
+trait kMusicHint "copy music over usb"
 trait kHasHold 1
 trait kImageNotice 0
 trait kGetrandom 1

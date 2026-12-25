@@ -24,7 +24,7 @@ constexpr uint32_t kFrameBudgetUs = 15150;
 constexpr Display kDisplay = Display::Drm;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
-constexpr const char* kMusicHint = "copy music to the card over usb";
+constexpr const char* kMusicHint = "copy music over usb";
 constexpr bool kGetrandom = true;
 constexpr bool kExecveat = true;
 
@@ -322,7 +322,7 @@ constexpr bool kUsbWeb = false;
 constexpr bool kMtp = true;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;
-constexpr const char* kUserArea = "";
+constexpr const char* kUserArea = "/data/media";
 constexpr int kGlId = 1030;
 constexpr int kWebId = 1061;
 constexpr const char* kWebRoot = "/usr/share/funeos";

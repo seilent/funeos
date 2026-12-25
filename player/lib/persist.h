@@ -78,6 +78,7 @@ public:
     void set_wrote(std::function<void(const std::string&)> f) { wrote_ = std::move(f); }
     uint64_t card_writes() const { return card_writes_.load(); }
     size_t queued();
+    bool ending();
 
 private:
     struct Job {

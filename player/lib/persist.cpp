@@ -365,6 +365,12 @@ size_t Persist::queued()
     return q_.size() + (busy_seq_ ? 1 : 0);
 }
 
+bool Persist::ending()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return quit_;
+}
+
 uint64_t Persist::below() const
 {
     uint64_t low = busy_seq_ ? busy_seq_ : next_;

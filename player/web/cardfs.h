@@ -125,6 +125,7 @@ uint32_t web_track(const WebPathMap* m, const Snapshot* s, const std::string& re
 struct WebCard {
     std::string root, dir, id, data, jail;
     uint64_t key = 0;
+    uint32_t hold = 0;
     AppendKind append = AppendKind::Proven;
     std::function<std::string()> cid;
     std::function<uint64_t()> need, reserve;
@@ -239,7 +240,7 @@ bool web_slot_parse(const uint8_t* p, size_t n, uint64_t& seq, uint32_t& counter
 struct WebSums {
     uint64_t lyrics = 0, art = 0, parts = 0, trash = 0;
     uint32_t lyrics_files = 0, art_files = 0, part_files = 0, trash_files = 0;
-    uint32_t page = 0;
+    uint32_t page = 0, hold = 0;
     bool walked = false;
 };
 

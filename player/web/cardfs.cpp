@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <unordered_map>
 
+#include "../core/clock.h"
 #include "../core/log.h"
 #include "../lib/art.h"
 #include "../lib/hidden.h"
@@ -36,6 +37,7 @@ constexpr const char* kRootLocks[] = {"playlists", "eq", "backup", "funeos-backu
 constexpr const char* kRootTails[] = {".upt", ".sig", ".k", ".push", ".fnpl"};
 constexpr const char* kRootHeads[] = {"v1.upt.", "r1.upt."};
 constexpr const char* kWebListTmp = "list.tmp";
+constexpr int64_t kSumStepMs = 50;
 
 bool ends(const std::string& s, const char* tail)
 {
@@ -99,16 +101,6 @@ void walk_sum(WebCardOps& o, int at, int depth, uint64_t& bytes, uint32_t& files
             o.close(d);
         }
     }
-}
-
-bool walk_path(WebCardOps& o, const std::string& dir, uint64_t& bytes, uint32_t& files)
-{
-    int d = o.openat(AT_FDCWD, dir.c_str(), kDirOpen, 0);
-    if (d < 0)
-        return errno == ENOENT;
-    walk_sum(o, d, 1, bytes, files);
-    o.close(d);
-    return true;
 }
 
 uint32_t mib(uint64_t bytes) { return (uint32_t)std::min<uint64_t>(bytes >> 20, UINT32_MAX); }
@@ -840,21 +832,61 @@ struct WebCards::State {
         total++;
         by[peer]++;
     }
-    WebSums sums_for(const WebCard& c)
-    {
+    struct SumDir {
+        std::string path;
+        int depth = 1;
+        bool art = false;
+    };
+    struct SumWalk {
         WebSums out;
+        std::vector<SumDir> dirs;
+    };
+    std::unique_ptr<SumWalk> walk;
+    void sum_dir(SumWalk& w)
+    {
+        WebCardOps& o = *ops;
+        SumDir dir = std::move(w.dirs.back());
+        w.dirs.pop_back();
+        int d = o.openat(AT_FDCWD, dir.path.c_str(), kDirOpen, 0);
+        if (d < 0)
+            return;
+        std::vector<WebEntry> es;
+        if (o.list(d, es))
+            for (const WebEntry& e : es) {
+                struct stat st;
+                if (o.fstatat(d, e.name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0)
+                    continue;
+                if (S_ISREG(st.st_mode)) {
+                    (dir.art ? w.out.art : w.out.lyrics) += (uint64_t)st.st_size;
+                    (dir.art ? w.out.art_files : w.out.lyrics_files)++;
+                } else if (S_ISDIR(st.st_mode) && dir.depth < kWebWalkDepth) {
+                    w.dirs.push_back({dir.path + "/" + e.name, dir.depth + 1, dir.art});
+                }
+            }
+        o.close(d);
+    }
+    bool sums_step(const WebCard& c)
+    {
         uint32_t want;
         {
             std::lock_guard<std::mutex> l(mu);
-            out = sums;
             want = page;
+            if (sums.walked && sums.page == want && sums.hold == c.hold)
+                return true;
         }
-        if (out.walked && out.page == want)
-            return out;
-        out = WebSums();
-        walk_path(*ops, c.dir + "/lyrics", out.lyrics, out.lyrics_files);
-        walk_path(*ops, c.dir + "/art", out.art, out.art_files);
-        out.page = want;
+        if (!walk || walk->out.page != want || walk->out.hold != c.hold) {
+            walk = std::make_unique<SumWalk>();
+            walk->out.page = want;
+            walk->out.hold = c.hold;
+            walk->dirs = {{c.dir + "/art", 1, true}, {c.dir + "/lyrics", 1, false}};
+        }
+        for (int64_t t0 = clock_ms(CLOCK_MONOTONIC); !walk->dirs.empty();) {
+            sum_dir(*walk);
+            if (!walk->dirs.empty() && clock_ms(CLOCK_MONOTONIC) - t0 >= kSumStepMs)
+                return false;
+        }
+        WebSums out = walk->out;
+        walk.reset();
         out.walked = true;
         std::lock_guard<std::mutex> l(mu);
         out.trash = sums.trash;
@@ -862,7 +894,7 @@ struct WebCards::State {
         out.parts = sums.parts;
         out.part_files = sums.part_files;
         sums = out;
-        return out;
+        return true;
     }
     bool open_fat(const WebCard& c, std::string& why)
     {
@@ -1015,12 +1047,15 @@ int open_root(WebCardOps& o, const WebCard& c, WebCardJob& job)
     return fd;
 }
 
-void walk_sums(Persist& p, const std::shared_ptr<WebCards::State>& st, const WebCard& c)
+void after_sums(Persist* p, const std::shared_ptr<WebCards::State>& st, const WebCard& c, std::function<void()> fn,
+                std::function<void()> failed)
 {
-    p.call(c.web(), [st, c] {
-        if (c.same())
-            st->sums_for(c);
-    }, {}, false);
+    if (c.same() && !p->ending() && !st->sums_step(c)) {
+        p->call(c.web(), [p, st, c, fn, failed] { after_sums(p, st, c, fn, failed); }, failed, false);
+        return;
+    }
+    if (const std::function<void()>& end = p->ending() ? failed : fn)
+        end();
 }
 
 uint8_t walk_code(int err) { return err == ENOENT || err == ENOTDIR ? proto::err::notFound : proto::err::unknown; }
@@ -1127,9 +1162,7 @@ std::shared_ptr<WebCardJob> WebCards::storage(std::shared_ptr<const Snapshot> sn
     WebCard c = card();
     std::shared_ptr<State> st = st_;
     map(snap);
-    if (persist_ && !c.root.empty())
-        walk_sums(*persist_, st, c);
-    queue(c, job, [st, job, c, snap] {
+    auto run = [st, job, c, snap] {
         namespace t = proto::tag::STORAGE_GET_reply;
         namespace sp = proto::tag::StoragePart;
         namespace k = proto::val::STORAGE_KIND;
@@ -1146,7 +1179,11 @@ std::shared_ptr<WebCardJob> WebCards::storage(std::shared_ptr<const Snapshot> sn
             return job->fail(proto::err::unknown, "io");
         }
         std::shared_ptr<const WebPathMap> map = st->map_for(snap.get());
-        WebSums sums = st->sums_for(c);
+        WebSums sums;
+        {
+            std::lock_guard<std::mutex> l(st->mu);
+            sums = st->sums;
+        }
         if (!c.key) {
             sums.trash = sums.parts = 0;
             sums.trash_files = sums.part_files = 0;
@@ -1189,6 +1226,9 @@ std::shared_ptr<WebCardJob> WebCards::storage(std::shared_ptr<const Snapshot> sn
                                             : proto::val::CARD_FS::other);
         o.close(root);
         job->finish(std::move(body));
+    };
+    queue(c, job, [st, job, c, run, p = persist_] {
+        after_sums(p, st, c, run, [job] { job->fail(proto::err::busy, "hold"); });
     }, false, false);
     return job;
 }
@@ -1199,6 +1239,7 @@ WebCard WebCards::card() const
     WebCard c = card_ ? card_() : WebCard();
     c.jail = jail_;
     c.key = key_;
+    c.hold = holds_;
     c.append = append_;
     return c;
 }
@@ -1220,6 +1261,7 @@ void WebCards::close_fat(bool held)
         if (held) {
             st->stop_copy();
             st->mine.clear();
+            st->walk.reset();
             std::lock_guard<std::mutex> l(st->mu);
             WebTrashSum none;
             none.gen = st->sum.gen + 1;
@@ -3101,7 +3143,7 @@ std::shared_ptr<WebCardJob> WebCards::prep()
             uint64_t r = c.reserve ? c.reserve() : 0, need = c.need() - r;
             job->data_low = (uint64_t)dv.f_bavail * dv.f_frsize < 2 * need + r;
         }
-        walk_sums(*p, st, c);
+        p->call(c.web(), [p, st, c] { after_sums(p, st, c, {}, {}); }, {}, false);
         job->finish();
     });
     return job;

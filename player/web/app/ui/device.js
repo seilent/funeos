@@ -93,6 +93,7 @@ export class Device {
     this.tsel = new Set();
     this.selDir = '';
     this.store = null;
+    this.storing = null;
     this.held = null;
     this.busy = false;
     this.seq = 0;
@@ -118,7 +119,7 @@ export class Device {
     app.on('lost', () => {
       this.sel.clear();
       this.tsel.clear();
-      this.store = null;
+      this.store = this.storing = null;
       this.held = null;
       this.revs = undefined;
       this.figs = undefined;
@@ -349,7 +350,7 @@ export class Device {
     let st;
     const n = this.start();
     try {
-      st = await card.storage(this.app);
+      st = await this.stored();
     } catch (e) {
       if (n !== this.seq)
         return;
@@ -364,6 +365,16 @@ export class Device {
     this.store = st;
     main.replaceChild(show(st), slot);
     this.loaded();
+  }
+
+  stored() {
+    if (!this.storing) {
+      const p = this.storing = card.storage(this.app).finally(() => {
+        if (this.storing === p)
+          this.storing = null;
+      });
+    }
+    return this.storing;
   }
 
   gauge(st) {
@@ -564,7 +575,7 @@ export class Device {
     const hold = el('div', 'sheetbox');
     dev.appendChild(hold);
     if (!this.store)
-      card.storage(app).then((st) => {
+      this.stored().then((st) => {
         this.store = st;
       }, () => {});
     let got;
@@ -808,7 +819,7 @@ export class Device {
     }
     let st;
     try {
-      st = this.store = await card.storage(app);
+      st = this.store = await this.stored();
     } catch (e) {
       app.fail('upload', { why: card.why(e) });
       return;

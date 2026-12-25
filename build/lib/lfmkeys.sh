@@ -174,7 +174,10 @@ lfm_write_src() {
 
 lfm_scan() {
     local x=0 rc=0 hits g=(grep)
-    [[ ${LFM_SUDO:-0} != 1 ]] || g=(sudo -n grep)
+    if [[ ${LFM_SUDO:-0} == 1 ]]; then
+        sudo -n true || { echo "lfmkeys.sh: no sudo for the scan of $*" >&2; return 1; }
+        g=(sudo -n grep)
+    fi
     lfm_load || rc=$?
     ((rc == 0)) || {
         ((rc != 3)) || echo "lfmkeys.sh: no Last.fm pair to scan for" >&2

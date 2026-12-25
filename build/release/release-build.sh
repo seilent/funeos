@@ -120,6 +120,18 @@ elif [[ -z ${FUNEOS_RELEASE_PREV_TAG:-} && $vs != 0 && -f $ledger ]]; then
     fi
 fi
 ((player || !kern)) || step kernel/fetch.sh
+for b in "${boards[@]}"; do
+    board_facts "$b"
+    [[ -f $board_image/image.conf ]] || continue
+    ul=$(awk '$1 == "unpack" {$1 = ""; print substr($0, 2)}' "$board_image/image.conf")
+    [[ -n $ul ]] || continue
+    [[ $ul =~ ^([a-z0-9][a-z0-9._/-]*)\ ([0-9a-f]{64})$ && " ${paths[*]} " == *" ${BASH_REMATCH[1]} "* ]] ||
+        die "$board_image/image.conf has an unpack line other than one PATH SHA256 of its stock line"
+    uf=$repo/work/${BASH_REMATCH[1]} us=${BASH_REMATCH[2]}
+    [[ $(sha256sum < "$uf" | cut -c1-64) == "$us" ]] || die "$uf is not the stock file $us of $board_image/image.conf"
+    step env BOARD="$b" "$board_image/fw.sh" unpack "$uf"
+    [[ $(sha256sum < "$repo/work/${uf##*/}" | cut -c1-64) == "$us" ]] || die "work/${uf##*/}, the file unpacked, is not $us"
+done
 v1ota=0
 for i in "${!boards[@]}"; do
     board_facts "${boards[i]}"
@@ -133,8 +145,9 @@ for i in "${!boards[@]}"; do
             ;;
         A105Ab | Sidecar)
             step env BOARD="${boards[i]}" player/bt/build.sh all
-            step env BOARD="${boards[i]}" player/mtp/build.sh "$board_arch"
-            step env BOARD="${boards[i]}" build/pkg/adbd/build.sh
+            wo=" $([[ ! -f $board_image/image.conf ]] || awk '$1 == "without" {$1 = ""; print substr($0, 2)}' "$board_image/image.conf") "
+            [[ $wo == *" mtp "* ]] || step env BOARD="${boards[i]}" player/mtp/build.sh "$board_arch"
+            [[ $wo == *" adbd "* ]] || step env BOARD="${boards[i]}" build/pkg/adbd/build.sh
             ;;
     esac
 done

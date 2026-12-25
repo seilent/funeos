@@ -89,7 +89,7 @@ sidecar_reader() {
         a30 | a40 | a50) sr_tool=build/a30/upg.py sr_part=android ;;
         dx160) sr_tool=build/dx160/upt.py sr_part=system ;;
         m500) sr_tool=build/m500/upt.py sr_part=rootfs ;;
-        ap80) die "$2 is an ap80 image, a UBI system image with no reader" ;;
+        ap80) sr_tool=build/ap80/fw.sh sr_part=ubi ;;
         *) die "$2 is a Sidecar image of $1, a board with no reader for its system image" ;;
     esac
 }
@@ -125,6 +125,7 @@ ext4_is() {
 sidecar_id() {
     local LC_ALL=C dbg k o v=()
     sidecar_reader "$2" "$3"
+    [[ $sr_part != ubi ]] || die "$3 is an ap80 image, a UBI system image with no reader for its id"
     if [[ $sr_part == rootfs ]]; then
         o=$(python3 -I "$1/$sr_tool" id "$3" "$4" "$5") || die "$sr_tool id gives no rootfs entry of $3"
         sed 's/^rootfs /system /' <<< "$o"
@@ -170,6 +171,14 @@ image_devctl_check() (
     elif [[ $kind == A105Ab ]]; then
         python3 "$repo/build/sign/fwstate.py" upt-id --image "$img" --work "$d" --system "$d/rootfs" > /dev/null ||
             die "fwstate.py upt-id gives no system.img of $img"
+    elif [[ $sr_part == ubi ]]; then
+        "$fw" bins "$img" "$d" >&2 || die "$fw bins gives no usr/bin/funeos of $img"
+        [[ -f $d/funeos && ! -L $d/funeos && -s $d/funeos && -f $d/names && ! -L $d/names ]] &&
+            grep -qxF funeos "$d/names" || die "$fw bins left no usr/bin/funeos or names of $img"
+        devctl_check "$d/funeos" "usr/bin/funeos of $img" 0
+        rc=0
+        grep -qxF funeos-devctl "$d/names" || rc=$?
+        ((rc == 1)) || die "$img packs usr/bin/funeos-devctl, the dev control client, or its names do not read"
     elif [[ $sr_part == rootfs ]]; then
         python3 -I "$root/$sr_tool" id "$img" "$d" "$d/rootfs.tgz" > /dev/null || die "$sr_tool id gives no rootfs entry of $img"
         mkdir "$d/rn" || die "cannot make $d/rn"

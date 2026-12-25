@@ -94,25 +94,58 @@ def mtimes(path, leb, root):
     print(f"fwnorm: {done} mtimes set under {root}")
 
 
-def seq(path, leb, name):
+def tree(path, leb):
+    from ubireader import settings
     from ubireader.ubi_io import ubi_file
     from ubireader.ubifs import ubifs, walk
-    from ubireader.ubifs.output import _process_reg_file
 
+    settings.error_action = "exit"
     fs = ubifs(ubi_file(path, leb, 0, None))
     inodes = {}
     walk.index(fs, fs.master_node.root_lnum, fs.master_node.root_offs, inodes, [])
+    return fs, inodes
+
+
+def find(inodes, parts, name):
     inum = 1
-    for part in ("etc", "funeos", "seq"):
-        inum = next((d.inum for d in inodes[inum].get("dent", []) if d.name == part), None)
-        if inum is None or inum not in inodes:
-            sys.exit(f"fwnorm: no etc/funeos/seq in {name}")
-    if not stat.S_ISREG(inodes[inum]["ino"].mode):
-        sys.exit(f"fwnorm: etc/funeos/seq in {name} is not a regular file")
-    text = _process_reg_file(fs, inodes[inum], "etc/funeos/seq").decode("ascii", "replace").strip()
+    for n, part in enumerate(parts):
+        if not stat.S_ISDIR(inodes[inum]["ino"].mode):
+            sys.exit(f"fwnorm: {'/'.join(parts[:n])} in {name} is no directory")
+        hits = [d.inum for d in inodes[inum].get("dent", []) if d.name == part]
+        if len(hits) != 1 or hits[0] not in inodes:
+            sys.exit(f"fwnorm: {len(hits)} of {'/'.join(parts)} in {name}, want one")
+        inum = hits[0]
+    return inodes[inum]
+
+
+def regular(fs, inodes, parts, name):
+    from ubireader.ubifs.output import _process_reg_file
+
+    node, p = find(inodes, parts, name), "/".join(parts)
+    if not stat.S_ISREG(node["ino"].mode):
+        sys.exit(f"fwnorm: {p} in {name} is not a regular file")
+    return _process_reg_file(fs, node, p)
+
+
+def seq(path, leb, name):
+    fs, inodes = tree(path, leb)
+    text = regular(fs, inodes, ("etc", "funeos", "seq"), name).decode("ascii", "replace").strip()
     if not re.fullmatch(r"0|[1-9][0-9]{0,9}", text):
         sys.exit(f"fwnorm: etc/funeos/seq in {name} holds {text!r}, not a seq")
     print(text)
+
+
+def bins(path, leb, name, out):
+    fs, inodes = tree(path, leb)
+    data = regular(fs, inodes, ("usr", "bin", "funeos"), name)
+    want = regular(fs, inodes, ("etc", "funeos", "build"), name).decode("ascii", "replace").strip()
+    if hashlib.md5(data).hexdigest() != want:
+        sys.exit(f"fwnorm: usr/bin/funeos in {name} is not the md5 {want!r} of its etc/funeos/build")
+    names = sorted(d.name for d in find(inodes, ("usr", "bin"), name).get("dent", []))
+    with open(os.path.join(out, "funeos"), "wb") as f:
+        f.write(data)
+    with open(os.path.join(out, "names"), "w") as f:
+        f.writelines(n + "\n" for n in names)
 
 
 def iso(path, epoch):
@@ -147,5 +180,8 @@ elif len(sys.argv) == 4 and sys.argv[1] == "iso":
     iso(sys.argv[2], int(sys.argv[3]))
 elif len(sys.argv) == 5 and sys.argv[1] == "seq":
     seq(sys.argv[2], int(sys.argv[3]), sys.argv[4])
+elif len(sys.argv) == 6 and sys.argv[1] == "bins":
+    bins(sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5])
 else:
-    sys.exit("usage: fwnorm.py ubifs IMAGE LEB INODES | mtimes IMAGE LEB ROOTFS | iso IMAGE EPOCH | seq IMAGE LEB NAME")
+    sys.exit("usage: fwnorm.py ubifs IMAGE LEB INODES | mtimes IMAGE LEB ROOTFS | iso IMAGE EPOCH | seq IMAGE LEB NAME |"
+             " bins IMAGE LEB NAME DIR")

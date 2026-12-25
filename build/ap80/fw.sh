@@ -24,6 +24,7 @@ die() {
 }
 
 . "$repo/build/lib/identity.sh"
+. "$repo/build/lib/lfmkeys.sh"
 . "$repo/build/sign/kinds.sh"
 
 variants() {
@@ -59,9 +60,12 @@ usage: fw.sh image
        fw.sh verify VARIANT
        fw.sh all
        fw.sh seq FILE
+       fw.sh bins FILE DIR
 Work tree: \$FUNEOS_WORK (default work/ in the repo). Variants: $(variants | tr '\n' ' ')
 seq FILE prints the seq in etc/funeos/seq of an ap80.upt's SYSTEM.UBI, 0 included, which build/sign/fw-sign.sh
 holds to the tag's; a file without it fails.
+bins FILE DIR writes usr/bin/funeos of an ap80.upt's SYSTEM.UBI to DIR/funeos and the names in its usr/bin to DIR/names,
+which build/lib/identity.sh reads for the dev control.
 EOF
     exit 2
 }
@@ -85,11 +89,12 @@ fsck_files() {
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$ovl/player fonts f ver exf
     face_set "$o/fonts"
-    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}"; do
+    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/devctl" "$o/datatable" "${fonts[@]}"; do
         [[ -f $f ]] || die "no $f, run player/build.sh mips"
     done
     release_keys "$o"
     hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
+    devctl_check "$o/$arch/funeos" "$o/$arch/funeos" "$(cat "$o/devctl")"
     for f in "${tools[@]}"; do
         size_check "$o/$arch/$f"
     done
@@ -165,6 +170,10 @@ run() {
         "$image" bash /src/build/ap80/fw-in.sh "$@"
 }
 
+have_image() {
+    "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
+}
+
 mkdir -p "$work/out"
 case ${1:-} in
     image)
@@ -174,6 +183,7 @@ case ${1:-} in
     unpack)
         [[ -f ${2:-} ]] || usage
         [[ $(realpath "$2") == "$(realpath -m "$work/stock.upt")" ]] || cp "$2" "$work/stock.upt"
+        have_image
         run unpack /work/stock.upt /work/stock
         ;;
     pack)
@@ -192,13 +202,15 @@ case ${1:-} in
         ;;
     all)
         python3 "$repo/build/ap80/fbioctl.py" "$repo/kernel/patches/ap80-fb.patch" "$repo/player/board/ap80.h" || exit 1
-        "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
+        have_image
         stage $(variants | grep -vx stock)
         player_files
         name=$(release_name) || exit 1
         rm -f "$work/out/$name" "$work/out/$name.sig"
         for v in $(variants); do
             run pack /work/stock "$v" "/work/out/funeos-$v.upt"
+            LFM_SUDO=1 lfm_scan_stage "$work/stock/stage-$v" "${FUNEOS_PLAYER_OUT:-$repo/player/out}/gen/scrobkey_data.cpp" ||
+                die "the Last.fm scan of the $v stage failed"
             run verify /work/stock "$v" "/work/out/funeos-$v.upt"
         done
         cp "$work/out/funeos-player.upt" "$work/out/$name"
@@ -206,9 +218,15 @@ case ${1:-} in
         ;;
     seq)
         [[ $# == 2 && -f $2 ]] || usage
-        "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
+        have_image
         "${pm[@]}" run --rm --network none -v "$repo:/src:ro" -v "$(realpath "$2"):/seq.upt:ro" "$image" \
             bash /src/build/ap80/fw-in.sh seq /seq.upt "$2"
+        ;;
+    bins)
+        [[ $# == 3 && -f $2 && -d $3 ]] || usage
+        have_image
+        "${pm[@]}" run --rm --network none -v "$repo:/src:ro" -v "$(realpath "$2"):/bins.upt:ro" \
+            -v "$(realpath "$3"):/bins" "$image" bash /src/build/ap80/fw-in.sh bins /bins.upt "$2" /bins
         ;;
     *)
         usage

@@ -149,6 +149,9 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
                int level, uint32_t ground, MipScratch& sc, Rect clip = kScreen);
 template <class F = LiveF, class L = LiveL> void mip_ground(const SurfaceT<F, L>& dst, Rect keep, uint32_t ground);
 template <class F = LiveF, class L = LiveL>
+int mip_tint(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Projection& pr, int a, MipForm form,
+             int level, MipScratch& sc, Rect clip = kScreen, uint8_t* mask = nullptr);
+template <class F = LiveF, class L = LiveL>
 int mip_menu(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Projection& pr, int a, MipForm form,
              int level, MipScratch& sc, Rect busy = kScreen, Rect clip = kScreen, uint8_t* mask = nullptr);
 template <class F = LiveF, class L = LiveL>

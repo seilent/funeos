@@ -381,7 +381,11 @@ template <class F> void cover_build(const uint8_t* cov, size_t stride, Rect r, u
     flag_blocks(MaskPlane{out.m.data(), (size_t)out.w, out.ox, out.oy, g, t}, g, out.blocks);
 }
 
-uint16_t tint_px(uint16_t d, uint16_t v, int m, int a5) { return tint565(d, v, m, a5); }
+uint16_t tint_px(uint16_t d, uint16_t v, int m, int a)
+{
+    uint32_t aa = (uint32_t)((m + 1) * a) >> 8;
+    return aa >= 256 ? v : blend565_lanes(d, lanes565(v), v >> 5 & 63, aa);
+}
 
 #ifdef FD_MIP_X888
 uint32_t tint_px(uint32_t d, uint32_t v, int m, int a)
@@ -603,7 +607,7 @@ void tint_menu(const MipViewT<F>& lv, const SurfaceT<F, L>& dst, const Projectio
     }
     MipCol* cols = sc.cols.data();
     T v = lv.tint;
-    bool fill = a == kMipOpaque<F>;
+    bool fill = a >= 256;
     int ry0 = lv.r.y0, ry1 = lv.r.y1;
     auto tap = [&](int x) { return near ? near_a(cols[x - o.x0].a, sh) : bil_a(cols[x - o.x0].a, sh); };
     auto cov = [&](int i, int j) { return inside(lv.r, i, j) ? (int)lv.m[at(lv, i, j)] : 0; };
@@ -611,8 +615,10 @@ void tint_menu(const MipViewT<F>& lv, const SurfaceT<F, L>& dst, const Projectio
         if (!m)
             return;
         d = tint_px(d, v, m, a);
-        if (mask)
-            cover_at<F>(mask, &d - dst.px, a, m);
+        if (mask) {
+            uint8_t& u = mask[&d - dst.px];
+            u = cover8(u, (a * m + 127) / 255);
+        }
     };
     auto slow = [&](T& d, const MipCol& c, int ty) {
         int i = c.t >> 5, j = ty >> 5;
@@ -1218,21 +1224,33 @@ template <class F, class L> void mip_ground(const SurfaceT<F, L>& dst, Rect keep
 }
 
 template <class F, class L>
-int mip_menu(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Projection& pr, int a, MipForm form,
-             int level, MipScratch& sc, Rect busy, Rect clip, uint8_t* mask)
+int mip_tint(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Projection& pr, int a, MipForm form,
+             int level, MipScratch& sc, Rect clip, uint8_t* mask)
 {
     static_assert(std::is_same_v<L, Rows>, "mip levels are rows");
-    using T = typename F::T;
     if (a <= 0 || pr.scale < kMipMinScale)
         return -1;
     Rect o = projected_bounds(l.l0.src, pr).intersect(dst.rect()).intersect(clip);
     if (o.empty())
         return -1;
+    tint_menu(view_for(l, level), dst, pr, a, form, o, sc, mask);
+    return used(l, level);
+}
+
+template <class F, class L>
+int mip_menu(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Projection& pr, int a, MipForm form,
+             int level, MipScratch& sc, Rect busy, Rect clip, uint8_t* mask)
+{
+    static_assert(std::is_same_v<L, Rows>, "mip levels are rows");
+    using T = typename F::T;
     const MipViewT<F>& lv = view_for(l, level);
-    if (!lv.v) {
-        tint_menu(lv, dst, pr, a, form, o, sc, mask);
-        return used(l, level);
-    }
+    if (!lv.v)
+        return mip_tint(l, dst, pr, std::is_same_v<F, R565> ? a << 3 : a, form, level, sc, clip, mask);
+    if (a <= 0 || pr.scale < kMipMinScale)
+        return -1;
+    Rect o = projected_bounds(l.l0.src, pr).intersect(dst.rect()).intersect(clip);
+    if (o.empty())
+        return -1;
     if (mask)
         busy = dst.rect();
     T k = lv.k;
@@ -1702,6 +1720,8 @@ template MipViewT<R565> mip_view<R565, Rows>(const S16&, const uint8_t*, int, in
 template MipDraw mip_qp<R565, Rows>(const L16&, const S16&, const Projection&, int, MipForm, int, uint32_t, MipScratch&,
                                     Rect);
 template void mip_ground<R565, Rows>(const S16&, Rect, uint32_t);
+template int mip_tint<R565, Rows>(const L16&, const S16&, const Projection&, int, MipForm, int, MipScratch&, Rect,
+                                  uint8_t*);
 template int mip_menu<R565, Rows>(const L16&, const S16&, const Projection&, int, MipForm, int, MipScratch&, Rect,
                                   Rect, uint8_t*);
 template void mip_pan<R565, Rows>(const L16&, const L16&, const S16&, const Projection&, int, MipForm, int,
@@ -1731,6 +1751,8 @@ template MipViewT<X888> mip_view<X888, Rows>(const S32&, const uint8_t*, int, in
 template MipDraw mip_qp<X888, Rows>(const L32&, const S32&, const Projection&, int, MipForm, int, uint32_t, MipScratch&,
                                     Rect);
 template void mip_ground<X888, Rows>(const S32&, Rect, uint32_t);
+template int mip_tint<X888, Rows>(const L32&, const S32&, const Projection&, int, MipForm, int, MipScratch&, Rect,
+                                  uint8_t*);
 template int mip_menu<X888, Rows>(const L32&, const S32&, const Projection&, int, MipForm, int, MipScratch&, Rect,
                                   Rect, uint8_t*);
 template void mip_pan<X888, Rows>(const L32&, const L32&, const S32&, const Projection&, int, MipForm, int,

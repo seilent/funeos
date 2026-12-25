@@ -133,19 +133,6 @@ inline uint16_t over_ground5(uint16_t d, uint16_t v, int m, uint16_t k, int a5)
     return (uint16_t)(lane(11, 31) | lane(5, 63) | lane(0, 31));
 }
 
-inline uint16_t tint565(uint16_t d, uint16_t v, int m, int a5)
-{
-    if (m == 255 && a5 == 32)
-        return v;
-    int ma = m * a5;
-    bool solid = m == 255;
-    auto lane = [&](int sh, int top) {
-        int dc = d >> sh & top, e = (int)(v >> sh & top) - dc;
-        return (uint16_t)((dc + (solid ? (e * a5 + 16) >> 5 : div8160(e * ma + 4080))) << sh);
-    };
-    return (uint16_t)(lane(11, 31) | lane(5, 63) | lane(0, 31));
-}
-
 inline uint32_t over_ground256(uint32_t d, uint32_t v, int m, uint32_t k, int a256)
 {
     if (m >= 255 || d == k)

@@ -954,7 +954,10 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
             }
         }
         sc.mip_inplace++;
-        mip_menu(ink, t.s, pr, a, form, q.level, *sc.mip, kScreen, c, t.m);
+        if (ink.l0.v)
+            mip_menu(ink, t.s, pr, a, form, q.level, *sc.mip, kScreen, c, t.m);
+        else
+            mip_tint(ink, t.s, pr, std::min(q.a, 256), form, q.level, *sc.mip, c, t.m);
         return true;
     }
     if (l.fmt == LayerFmt::Masked && l.mask && xf.angle == 0 && xf.scale > 0 && q.sample == Sample::Nearest

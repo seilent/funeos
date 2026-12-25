@@ -5114,6 +5114,13 @@ void GlBackend::page_cpu(const char* why)
         fprintf(stderr, "funeos: gl cpu page: %s, drawn by the page on the cpu\n", why);
 }
 
+void GlBackend::page_owed(const char* page, const char* owed)
+{
+    undrawn_ = owed ? undrawn_ + 1 : 0;
+    if (undrawn_ == kUndrawnTicks)
+        fprintf(stderr, "funeos: gl page undrawn: %s, %s owed for %u ticks, no frame takes it\n", page, owed, undrawn_);
+}
+
 void GlBackend::tally(Cls c, GpuFail r)
 {
     cls_ = true;
@@ -5956,6 +5963,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
 
 Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o)
 {
+    undrawn_ = 0;
     scheme_held_ = false;
     show_tick_ = o.tick;
     GlPostParts parts;

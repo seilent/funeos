@@ -115,7 +115,6 @@ Rect settings_swatch_box(int y, int h);
 class SettingsPage {
 public:
     static constexpr bool kRestFrame = true;
-    static constexpr bool kRestSync = true;
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,

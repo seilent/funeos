@@ -449,8 +449,6 @@ constexpr bool press_layer(uint16_t id)
 }
 template <class P, class = void> inline constexpr bool kRestFramed = false;
 template <class P> inline constexpr bool kRestFramed<P, std::void_t<decltype(P::kRestFrame)>> = P::kRestFrame;
-template <class P, class = void> inline constexpr bool kRestSynced = false;
-template <class P> inline constexpr bool kRestSynced<P, std::void_t<decltype(P::kRestSync)>> = P::kRestSync;
 static_assert(layer_ids(LayerBlock::Nav).first == kNavBand && layer_ids(LayerBlock::Nav).count == 2 &&
                   kNavGlyphs == kNavBand + 1,
               "the nav band and the nav glyphs are the Nav block");
@@ -2738,6 +2736,8 @@ private:
                      int peek_a = -1, bool ground = true, int ring_a = -1, Rect walk = {}, int64_t ring_at = -1);
     Rect draw_home(int64_t now, Presenter& p);
     Rect draw_page(int64_t now, Presenter& p);
+    Rect page_direct(int64_t now, Presenter& p);
+    void page_catch(int64_t now);
     void pivot_later(int64_t now);
     void move_later(int64_t at);
     Rect np_show(int64_t now, Presenter& p);
@@ -5222,6 +5222,7 @@ private:
     const Image* album_art(uint32_t& gen, bool touch = false);
     bool album_frame(int64_t now, Presenter& p, Rect& d);
     void album_land(int64_t now);
+    void album_settle(int64_t now);
     int strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row);
     void home_pan(int d, int64_t now);
     void key_pan(bool front, int64_t now);
@@ -5353,7 +5354,7 @@ private:
     int64_t now_ = 0;
     bool full_ = true;
     bool page_full_ = true;
-    bool target_stale_ = false, end_shown_ = false;
+    bool end_shown_ = false;
     bool background_ = false, mini_ = false, mini_hide_ = false, mini_close_ = false, mini_down_ = false;
     fx mini_x_ = 0, mini_y_ = 0;
     fx layer_k_ = kOne;
@@ -6816,12 +6817,6 @@ private:
     ChromeRest chrome_rest_;
     int chrome_layers(PageId id, uint16_t* ls, int cap);
     int piv_rest_slot_ = -1, piv_rest_head_ = -1;
-    uint32_t sync_bands_ = 0, sync_shows_ = 0;
-    int64_t sync_retry_at_ = -1;
-    int sync_retries_ = 0;
-    bool rest_sync_on() const;
-    bool rest_sync_lag() const;
-    void rest_sync(Presenter& p);
     bool over_landing_ = false, over_kept_ = false;
 #endif
     bool over_land_ = false;

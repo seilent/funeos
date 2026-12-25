@@ -660,18 +660,18 @@ public:
         return run_.path == GpuPath::Cpu ? cpu_.warm_show(f, src, to) : 0;
     }
     static constexpr size_t lock_saver_code() { return 0; }
-    void direct(Rect r, bool sync = false)
+    void direct(Rect r)
     {
         cpu_.direct(r);
         supersede(r);
         directed_ = directed_ || !r.empty();
         directs_ += !r.empty();
-        syncs_ += sync && !r.empty();
     }
     void page_cpu(const char* why);
+    static constexpr bool page_direct() { return false; }
+    void page_owed(const char* page, const char* owed);
     bool directed() const { return directed_; }
     uint32_t directs() const { return directs_; }
-    uint32_t drawn_directs() const { return directs_ - syncs_; }
     uint32_t table_skips() const { return table_.skips(); }
     uint64_t table_upload() const { return table_.upload(); }
     void lend(FramePlane level, FramePlane composite, FramePlane menu = {})
@@ -1287,7 +1287,7 @@ private:
     bool open_ = false, pool_fail_ = false, nostale_held_ = false, directed_ = false;
     bool up_probe_ = false, first_up_ = true, unshown_ = true;
     int nostale_key_ = 0;
-    uint32_t nostale_ver_ = 0, directs_ = 0, syncs_ = 0;
+    uint32_t nostale_ver_ = 0, directs_ = 0, undrawn_ = 0;
     SlotTable table_;
     std::vector<SlotBuf> pool_;
     std::vector<int> pool_cls_, owner_;
@@ -1336,7 +1336,7 @@ private:
     mutable bool fmt_said_ = false, stand_used_ = false, stand_on_ = false, stand_said_ = false;
     mutable QpSaid qp_said_[kQpPageIds];
     uint32_t stand_idle_ = 0, landed_ = 0;
-    static constexpr uint32_t kStandTicks = 2;
+    static constexpr uint32_t kStandTicks = 2, kUndrawnTicks = 30;
     static constexpr int64_t kLyrPartUs = 400;
     std::vector<std::pair<uint16_t, uint32_t>> id_ops_;
     int snapped_ = 0;

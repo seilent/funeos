@@ -4541,8 +4541,6 @@ int64_t App::gpu_ahead_wake() const
         int64_t at = twin_scan_at_ + kTwinScanMs;
         w = w < 0 ? at : std::min(w, at);
     }
-    if (!style_on() && sync_bands_ && now_ < sync_retry_at_ && rest_sync_on())
-        w = w < 0 ? sync_retry_at_ : std::min(w, sync_retry_at_);
     if (!style_on() && !np_page_glyph_.empty() && np_page_ready() && (top() == PageId::Np || twin_rest_done_)) {
         int64_t at = std::max(np_page_retry_at_, now_ + 1);
         w = w < 0 ? at : std::min(w, at);
@@ -4558,7 +4556,7 @@ bool App::gpu_lag() const
     if (lock_pending())
         return false;
     if (np_rest_lag() || twin_lag() || chrome_lag() || pivot_hold_lag() ||
-        np_page_lag() || hud_atlas_lag() || album_lag() || rest_sync_lag() ||
+        np_page_lag() || hud_atlas_lag() || album_lag() ||
         (!off_ && backend_.warm_owed()))
         return true;
     if (!board::kMipPan || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home ||
@@ -4679,8 +4677,6 @@ void App::gpu_ahead(Presenter& p)
         twin_step();
         if (twin_rest_done_)
             np_page_step();
-        if (!twin_lag())
-            rest_sync(p);
         return;
     }
     if (phase_ == Phase::Np) {
@@ -40346,7 +40342,7 @@ bool App::np_snap_step(bool leaving, bool bare)
         np_snap_fr_ = std::make_unique<Frame>();
     *np_snap_fr_ = f;
     np_snap_ok_ = true;
-    np_snap_directs_ = backend_.drawn_directs();
+    np_snap_directs_ = backend_.directs();
     np_snap_seq_ = backend_.snap_seq();
     if (log_frames_on())
         log_info("funeos: np snap seq %u, leaving %d bare %d, lyrics changing %d\n", np_snap_seq_, (int)leaving,
@@ -41953,72 +41949,6 @@ bool App::twin_owing() const
     uint32_t ver = 0, layer = 0;
     return l.painted && l.stamp == twin_stamp() && backend_.now(gl::MvB0, &stride, true, &debt, &ver, &layer) &&
            !debt.empty() && ver == l.ver && layer == gpu_key(gl::MvB0, l);
-}
-
-bool App::rest_sync_on() const
-{
-    if (phase_ != Phase::Page || stack_.empty())
-        return false;
-    bool sync = false;
-    const_cast<App&>(*this).with_rest_page(top(), [&](auto& pg) { sync = kRestSynced<std::decay_t<decltype(pg)>>; });
-    return sync && !nav_on() && !lock_shown_ && !saver_.shown() && !kbd_.active() && !po_ && !storage_ &&
-           !toast_.visible(now_) && twin_ready() && backend_.after();
-}
-
-bool App::rest_sync_lag() const { return (!sync_bands_ || now_ >= sync_retry_at_) && rest_sync_on(); }
-
-void App::rest_sync(Presenter& p)
-{
-    if (!rest_sync_on()) {
-        sync_bands_ = 0;
-        return;
-    }
-    PageId id = top();
-    if (!sync_bands_ || sync_shows_ != shows_) {
-        sync_bands_ = kTwinAll;
-        sync_shows_ = shows_;
-        sync_retry_at_ = -1;
-        sync_retries_ = 0;
-        if (hub_page(id))
-            hub_at(id).step(now_);
-    }
-    if (now_ < sync_retry_at_)
-        return;
-    if (sync_retry_at_ >= 0) {
-        sync_retry_at_ = -1;
-        sync_retries_++;
-    }
-    int64_t t0 = prof::mono_ns(), spare = band_spare();
-    uint32_t left = sync_bands_;
-    fonts_.begin_frame(-1);
-    while (left && prof::mono_ns() - t0 < spare) {
-        int b = __builtin_ctz(left);
-        left &= ~(1u << b);
-        Rect band{0, b * kTwinBand, kPortraitW, std::min(kPortraitH, (b + 1) * kTwinBand)};
-        bool owed = false;
-        uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
-        {
-            DrawMarks keep(*this, true, id);
-            Owed ow(fonts_, owed);
-            Canvas c(p.draw_target());
-            c.set_bound(band);
-            c.set_clip(band);
-            render_page(id, c, now_, false, false, false);
-        }
-        bool missed = owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
-        if (missed && sync_retries_ < kTwinRetries)
-            sync_retry_at_ = now_ + kQuietMs;
-        else
-            sync_bands_ &= ~(1u << b);
-    }
-    fonts_.begin_frame(kGlyphCap);
-    if (sync_bands_)
-        return;
-    page_rows_rest(id, now_);
-    gpu_cpu_layers();
-    target_stale_ = false;
-    backend_.direct(kScreen, true);
-    p.gpu_resync();
 }
 
 void App::twin_step()
@@ -50060,7 +49990,6 @@ void App::draw_move(int64_t at, Presenter& p)
     }
     fs.tally = fs.zeros = false;
     end_shown_ = (move_fr_.flags & kFrameEnd) && shown == fd::Shown::Gpu && rest_admits(top());
-    target_stale_ = target_stale_ || end_shown_;
     full_ = true;
     page_full_ = !end_shown_;
 }
@@ -50090,13 +50019,13 @@ Rect App::draw_page(int64_t now, Presenter& p)
     if constexpr (board::kReader)
         if (Rect rd; read_frame(now, p, rd))
             return rd;
-    page_full_ = page_full_ || backend_.after();
     if (Rect pd; pivot_frame(now, p, pd))
         return pd;
     if (Rect ad; album_frame(now, p, ad))
         return ad;
-    gpu_cpu_tick();
     if (phase_ == Phase::Np && !stack_.empty() && top() == PageId::Np) {
+        page_full_ = page_full_ || backend_.after();
+        gpu_cpu_tick();
         {
             prof::Scope ps(prof::NpStep);
             np_.step(now);
@@ -50115,7 +50044,33 @@ Rect App::draw_page(int64_t now, Presenter& p)
     if (fresh)
         twin_owed_bands_ = kTwinAll;
 #endif
-    bool stale = target_stale_ && !page_full_ && !rest_take(top(), now).empty();
+    if (backend_.page_direct())
+        return page_direct(now, p);
+    page_catch(now);
+    return {};
+}
+
+void App::page_catch(int64_t now)
+{
+    if (!page_gate())
+        return;
+    if (top() == PageId::Album && !album_.moving(now) && rest_moving(PageId::Album, now))
+        album_settle(now);
+    EqPane* q = eq_pane();
+    if (rows_shown(q) && !rows_run() && q->changing() && !q->rows_held()) {
+        q->rows_drop();
+        q->end_rows();
+    }
+    bool lags = rest_change(top(), now) || rest_moving(top(), now);
+    backend_.page_owed(page_name(), page_full_             ? "whole page"
+                                    : press_stale()        ? "press"
+                                    : !toast_owed_.empty() ? "toast"
+                                    : lags                 ? "content"
+                                                           : nullptr);
+}
+
+Rect App::page_direct(int64_t now, Presenter& p)
+{
     int part = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
     bool press = false;
     Rect pr;
@@ -50133,11 +50088,11 @@ Rect App::draw_page(int64_t now, Presenter& p)
         press_drawn_c_ = press_chrome_;
         press_drawn_ = part;
     }
-    if (page_full_ || stale)
+    if (page_full_)
         p.begin_full();
     Canvas c(p.draw_target());
-    if (page_full_ || stale) {
-        const char* why = press ? "press" : page_full_ ? "flag" : "stale";
+    if (page_full_) {
+        const char* why = press ? "press" : "flag";
         if (part >= 0)
             log_info("funeos: page full %s pivot %d\n", why, part);
         else
@@ -50151,9 +50106,8 @@ Rect App::draw_page(int64_t now, Presenter& p)
         if (top() == PageId::Settings)
             settings_.rows_done();
         page_rows_rest(top(), now);
-        page_full_ = target_stale_ = false;
+        page_full_ = false;
         frames_page_ = -1;
-        backend_.page_cpu(why);
         backend_.direct(kScreen);
         rest_drew(kScreen);
         return kScreen;
@@ -50189,10 +50143,8 @@ Rect App::draw_page(int64_t now, Presenter& p)
             page_full_ = true;
     }
     d = d.unite(pr);
-    if (!d.empty()) {
+    if (!d.empty())
         frames_page_ = -1;
-        backend_.page_cpu("parts");
-    }
     backend_.direct(d);
     rest_drew(d);
     return d;
@@ -51187,7 +51139,7 @@ const char* App::page_keep_ops(Frame& f, const FrameSources*& src, int64_t now)
     if (!page_gate())
         return "page";
     rest_art(id);
-    if (page_full_ || target_stale_ || list_wait_ || rest_shown_ != rest_ver_ || rest_moving(id, now) ||
+    if (page_full_ || list_wait_ || rest_shown_ != rest_ver_ || rest_moving(id, now) ||
         rest_change(id, now))
         return "rest";
     if (rest_refocused(id))
@@ -51336,7 +51288,7 @@ void App::pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, 
     if (!s.next)
         s.next = std::make_unique<Frame>();
     ground_first(*s.next, f);
-    s.next_directs = backend_.drawn_directs();
+    s.next_directs = backend_.directs();
     s.shown++;
     int part = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
     s.due = s.last = gpu && !page_drawn(f) && (part == Chrome::kNoPress || !press_chrome_->lit(part, now));
@@ -51344,7 +51296,7 @@ void App::pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, 
         return;
     s.src = &src;
     s.at = now;
-    s.at_directs = backend_.drawn_directs();
+    s.at_directs = backend_.directs();
 }
 
 void App::pull_snap_post()
@@ -51425,7 +51377,7 @@ const char* App::under_make(uint32_t& was, int64_t now)
     PaintedExt e;
     np_apart(true);
     s.failed = false;
-    s.page = s.next && s.next_directs == backend_.drawn_directs() ? page_drawn(*s.next) : 0;
+    s.page = s.next && s.next_directs == backend_.directs() ? page_drawn(*s.next) : 0;
     was = s.page && backend_.layer_whole(kOvPage, s.page) ? s.page : page_ver_;
     if (!backend_.layer_whole(kOvPage, was))
         was = 0;
@@ -51449,12 +51401,12 @@ const char* App::under_make(uint32_t& was, int64_t now)
         return "cpu";
     if (phase_ == Phase::Np) {
         if (np_snap_now(false))
-            return backend_.drawn_directs() == np_snap_directs_ ? nullptr : "np direct";
+            return backend_.directs() == np_snap_directs_ ? nullptr : "np direct";
         return np_pose_ ? "np pose" : np_.backdrop_fading(now_) ? "np fade" : "np";
     }
     if (!s.last || !s.next || !s.src)
         return "snap";
-    if (backend_.drawn_directs() != s.at_directs)
+    if (backend_.directs() != s.at_directs)
         return "direct";
     if (pull_snap_draw()) {
         s.due = false;
@@ -51602,7 +51554,7 @@ void App::pull_snap_take(const char* owed)
         if (!np_snap_current(false)) {
             why += " snap";
         } else {
-            if (backend_.drawn_directs() != np_snap_directs_)
+            if (backend_.directs() != np_snap_directs_)
                 why += " direct";
             if (!backend_.snap_held(gl::Np, np_snap_id_, np_snap_ver_))
                 why += " lost";
@@ -51614,7 +51566,7 @@ void App::pull_snap_take(const char* owed)
         Rect seen = s.kept != s.shown ? frame_damage(*s.fr, *s.next, AppSrc(*this, *s.fsrc)) : Rect{};
         if (!seen.empty() && !in_live(seen))
             why += " frame";
-        if (backend_.drawn_directs() != s.directs)
+        if (backend_.directs() != s.directs)
             why += " direct";
         if (!kept)
             why += " lost";
@@ -63433,14 +63385,19 @@ void App::album_land(int64_t now)
     alb_live_ = alb_due_ = false;
     if (!stale)
         return;
+    album_settle(now);
+    log_info("funeos: album run hands to rest page ver %u\n", rest_ver_);
+}
+
+void App::album_settle(int64_t now)
+{
     rest_take(PageId::Album, now);
     DrawMark m;
     page_mark(PageId::Album, m, false);
     m.at = now;
-    m.off = ap.pane().offset();
+    m.off = album_.pane().offset();
     page_mark(PageId::Album, m, true);
     rest_bump(kScreen, {}, false);
-    log_info("funeos: album run hands to rest page ver %u\n", rest_ver_);
 }
 
 #ifndef FD_ALSA

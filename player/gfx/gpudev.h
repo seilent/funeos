@@ -110,7 +110,6 @@ public:
     bool gpu_up() const { return gpu_up_.load(); }
     bool gpu_off() const;
     bool gpu_after() const;
-    void gpu_resync();
     void gpu_files();
     GpuPost gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32_t& seq);
     GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);

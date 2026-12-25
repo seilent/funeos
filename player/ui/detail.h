@@ -452,7 +452,6 @@ protected:
 class ArtistPage : public DetailPage {
 public:
     static constexpr bool kRestFrame = true;
-    static constexpr bool kRestSync = true;
     ArtistPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     const Chrome& chrome() const { return chrome_; }
@@ -918,7 +917,6 @@ public:
 class QueuePage : public DetailPage {
 public:
     static constexpr bool kRestFrame = true;
-    static constexpr bool kRestSync = true;
     const Chrome& chrome() const { return chrome_; }
     QueuePage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }

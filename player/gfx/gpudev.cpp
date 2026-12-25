@@ -898,16 +898,6 @@ bool GpuDevice::gpu_after() const
     return gafter_;
 }
 
-void GpuDevice::gpu_resync()
-{
-    Presenter& s = static_cast<Presenter&>(*this);
-    bool copied = s.scan_copy(kScreen);
-    auto lk = s.scan_lock();
-    if (!copied)
-        s.scan_owe_full();
-    gafter_ = false;
-}
-
 bool GpuDevice::gpu_off() const { return gpu_offed_.load(std::memory_order_acquire); }
 
 GpuStats GpuDevice::gpu_stats() const

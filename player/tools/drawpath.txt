@@ -33,10 +33,9 @@ allow|target|ui/setuppage.cpp|SetupPage::frame|1
 ratchet|backend|ui/glroles.h|-|1
 ratchet|backend|ui/glroles.h|tail_most|1
 ratchet|direct|ui/app.cpp|App::draw_np_variant|1
-ratchet|direct|ui/app.cpp|App::draw_page|2
 ratchet|direct|ui/app.cpp|App::draw_saver|1
 ratchet|direct|ui/app.cpp|App::np_show|1
-ratchet|direct|ui/app.cpp|App::rest_sync|1
+ratchet|direct|ui/app.cpp|App::page_direct|2
 ratchet|gl|ui/app.cpp|*|479
 ratchet|gl|ui/app.h|*|41
 ratchet|gl|ui/devclass.cpp|*|1
@@ -97,13 +96,12 @@ ratchet|target|ui/app.cpp|App::adjust_ops|1
 ratchet|target|ui/app.cpp|App::boot_logo_frame|1
 ratchet|target|ui/app.cpp|App::draw_move|1
 ratchet|target|ui/app.cpp|App::draw_np_variant|3
-ratchet|target|ui/app.cpp|App::draw_page|3
 ratchet|target|ui/app.cpp|App::draw_saver|4
 ratchet|target|ui/app.cpp|App::frame_at|4
 ratchet|target|ui/app.cpp|App::lock_post|1
 ratchet|target|ui/app.cpp|App::nav_tail|2
 ratchet|target|ui/app.cpp|App::over_show|1
-ratchet|target|ui/app.cpp|App::rest_sync|1
+ratchet|target|ui/app.cpp|App::page_direct|3
 ratchet|target|ui/app.cpp|App::saver_show|1
 ratchet|target|ui/app.cpp|App::style_page|1
 ratchet|target|ui/app.cpp|App::vol_ops|1

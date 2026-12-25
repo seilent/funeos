@@ -1,0 +1,27 @@
+From: Eric Dumazet <edumazet@google.com>
+Date: Mon, 23 Jul 2018 09:28:18 -0700
+Subject: [PATCH] tcp: avoid collapses in tcp_prune_queue() if possible
+
+A new connection that got tiny out of order packets walked and merged its
+whole out of order queue at every packet, long before the receive buffer
+was full. The queue is now left alone until the buffer is full.
+
+CVE: CVE-2018-5390
+Upstream: f4a3313d8e2ca9fd8d8f45e40a2903ba782607e7
+Taken from: linux-4.4.y 5fbec4801264cb3279ef6ac9c70bcbe2aaef89d5 (v4.4.145)
+Dropped: none
+Changes: none, the hunk at this tree's line numbers
+---
+diff --git a/net/ipv4/tcp_input.c b/net/ipv4/tcp_input.c
+--- a/net/ipv4/tcp_input.c
++++ b/net/ipv4/tcp_input.c
+@@ -4875,6 +4875,9 @@ static int tcp_prune_queue(struct sock *
+ 	else if (tcp_under_memory_pressure(sk))
+ 		tp->rcv_ssthresh = min(tp->rcv_ssthresh, 4U * tp->advmss);
+ 
++	if (atomic_read(&sk->sk_rmem_alloc) <= sk->sk_rcvbuf)
++		return 0;
++
+ 	tcp_collapse_ofo_queue(sk);
+ 	if (!skb_queue_empty(&sk->sk_receive_queue))
+ 		tcp_collapse(sk, &sk->sk_receive_queue,

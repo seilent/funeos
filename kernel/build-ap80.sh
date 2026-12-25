@@ -20,6 +20,11 @@ patches=(
     0120-tcp-tcp_fragment-should-apply-sane-memory-limits.patch
     0121-tcp-add-tcp_min_snd_mss-sysctl.patch
     0122-tcp-enforce-tcp_min_snd_mss-in-tcp_mtu_probing.patch
+    0123-tcp-avoid-collapses-in-tcp_prune_queue-if-possible.patch
+    0124-tcp-detect-malicious-patterns-in-tcp_collapse_ofo_queue.patch
+    0125-tcp-increment-sk_drops-for-dropped-rx-packets.patch
+    0126-tcp-use-an-RB-tree-for-ooo-receive-queue.patch
+    0127-tcp-free-batches-of-packets-in-tcp_prune_ofo_queue.patch
     v1-kbuild-gzip-n.patch
     ap80-dts.patch
     ap80-x1000-wdt.patch

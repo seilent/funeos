@@ -1,0 +1,63 @@
+From: Eric Dumazet <edumazet@google.com>
+Date: Mon, 23 Jul 2018 09:28:19 -0700
+Subject: [PATCH] tcp: detect malicious patterns in tcp_collapse_ofo_queue()
+
+With a queue full of tiny out of order packets, the merge copied every one
+and freed no memory. A lone tiny packet is no longer copied, and the merge
+ends once such packets take an eighth of the receive buffer.
+
+CVE: CVE-2018-5390
+Upstream: 3d4bf93ac12003f9b8e1e2de37fe27983deebdcf
+Taken from: linux-4.4.y dc6ae4dffd656811dee7151b19545e4cd839d378 (v4.4.145)
+ and 42962538cd9fe281a6e8602f22c7b1e218ed812a (v4.4.149)
+Dropped: upstream's comment above the size test
+Changes: as one patch: 42962538cd9f adds the line that sums a range's
+ truesize, which the first backport missed
+---
+diff --git a/net/ipv4/tcp_input.c b/net/ipv4/tcp_input.c
+--- a/net/ipv4/tcp_input.c
++++ b/net/ipv4/tcp_input.c
+@@ -4789,6 +4789,7 @@ restart:
+ static void tcp_collapse_ofo_queue(struct sock *sk)
+ {
+ 	struct tcp_sock *tp = tcp_sk(sk);
++	u32 range_truesize, sum_tiny = 0;
+ 	struct sk_buff *skb = skb_peek(&tp->out_of_order_queue);
+ 	struct sk_buff *head;
+ 	u32 start, end;
+@@ -4798,6 +4799,7 @@ static void tcp_collapse_ofo_queue(struc
+ 
+ 	start = TCP_SKB_CB(skb)->seq;
+ 	end = TCP_SKB_CB(skb)->end_seq;
++	range_truesize = skb->truesize;
+ 	head = skb;
+ 
+ 	for (;;) {
+@@ -4812,15 +4814,25 @@ static void tcp_collapse_ofo_queue(struc
+ 		if (!skb ||
+ 		    after(TCP_SKB_CB(skb)->seq, end) ||
+ 		    before(TCP_SKB_CB(skb)->end_seq, start)) {
+-			tcp_collapse(sk, &tp->out_of_order_queue,
+-				     head, skb, start, end);
++			if (range_truesize != head->truesize ||
++			    end - start >= SKB_WITH_OVERHEAD(SK_MEM_QUANTUM)) {
++				tcp_collapse(sk, &tp->out_of_order_queue,
++					     head, skb, start, end);
++			} else {
++				sum_tiny += range_truesize;
++				if (sum_tiny > sk->sk_rcvbuf >> 3)
++					return;
++			}
++
+ 			head = skb;
+ 			if (!skb)
+ 				break;
+ 			/* Start new segment */
+ 			start = TCP_SKB_CB(skb)->seq;
+ 			end = TCP_SKB_CB(skb)->end_seq;
++			range_truesize = skb->truesize;
+ 		} else {
++			range_truesize += skb->truesize;
+ 			if (before(TCP_SKB_CB(skb)->seq, start))
+ 				start = TCP_SKB_CB(skb)->seq;
+ 			if (after(TCP_SKB_CB(skb)->end_seq, end))

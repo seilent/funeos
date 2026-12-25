@@ -262,11 +262,10 @@ private:
     HistoryRows rows_[2];
     ListView panes_[2];
     int pivot_ = 0, from_pivot_ = 0;
-    uint32_t rev_ = 0;
+    uint32_t rev_ = 0, ids_gen_ = 0;
     uint64_t svc_rev_ = 0;
     std::vector<uint32_t> newest_;
     std::vector<std::pair<uint64_t, uint32_t>> ids_;
-    const Snapshot* ids_for_ = nullptr;
 };
 
 }

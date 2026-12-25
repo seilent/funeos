@@ -522,12 +522,12 @@ void HistoryPage::load(const Marks* m, const std::vector<uint32_t>& newest, cons
     if (!snap_)
         return;
     if (m && !m->history().empty()) {
-        if (ids_for_ != snap_.get()) {
+        if (ids_gen_ != snap_->gen()) {
             ids_.resize(snap_->tracks());
             for (uint32_t i = 0; i < snap_->tracks(); i++)
                 ids_[i] = {snap_->track(i).id, i};
             std::sort(ids_.begin(), ids_.end());
-            ids_for_ = snap_.get();
+            ids_gen_ = snap_->gen();
         }
         size_t at = 0;
         std::vector<uint32_t> books;

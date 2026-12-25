@@ -53620,8 +53620,10 @@ void App::apply_library(int64_t now)
     lib_gen_ = pending_card_.gen;
     lib_card_ = sys_ ? sys_->card_id() : "";
     lib_ready_ = !pending_card_.gen || pending_card_.indexed;
-    if (player_)
+    if (player_) {
         player_->move_loud(pending_ids_);
+        player_->find_lost();
+    }
     if (marks_) {
         marks_->move_albums(pending_moves_);
         marks_->move_ids(pending_ids_);

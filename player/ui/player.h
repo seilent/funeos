@@ -196,6 +196,7 @@ public:
     bool restore(Resume mode = Resume::Position);
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     void move_loud(const std::vector<std::pair<uint64_t, uint64_t>>& moves);
+    void find_lost();
     CardUser* loud_card() { return this; }
     void loud_gate(const char* closed);
     bool loud_hold() const;
@@ -694,6 +695,7 @@ private:
     void save_state();
     uint64_t save_queue(std::vector<uint8_t>* built = nullptr);
     void restore_spot(fa::PlayState st);
+    void note_lost();
     enum class Home : uint8_t { Card, Mixed, Area };
     Home home() const;
     bool area_row(uint32_t row) const;
@@ -819,6 +821,8 @@ private:
     bool held_shot_ = false;
     std::atomic<bool> eq_busy_{false};
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
+    uint32_t lost_key_ = 0, lost_rate_ = 0;
+    uint64_t lost_frame_ = 0, lost_stamp_ = 0;
     uint32_t live_tok_ = 0, live_frames_ = 0, live_ended_ = 0, lane_ended_ = 0;
     int out_seen_ = -1;
     uint32_t rerenders_seen_ = 0, fades_ = 0, fade_in_seen_ = 0;

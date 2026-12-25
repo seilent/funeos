@@ -28,6 +28,7 @@
 #include "../lib/m3u.h"
 #include "../lib/persist.h"
 #include "../lib/playlists.h"
+#include "../lib/scan.h"
 #include "../lib/tags.h"
 #include "../lib/util.h"
 #include "fileframe.h"
@@ -1172,6 +1173,7 @@ bool Player::restore(Resume mode)
     idle_key_ = books_on() && spot_ahead() ? current_key() : 0;
     log_event("funeos: restored %u tracks at %u, %llu frames, paused\n", q_.count(), q_.current_row(),
             (unsigned long long)frozen_.position);
+    note_lost();
     art_restore(false);
     return true;
 }
@@ -1341,8 +1343,94 @@ void Player::restore_spot(fa::PlayState st)
     area_key_ = current_key();
     log_event("funeos: restored %u tracks at %u, %llu frames, paused, %s\n", q_.count(), q_.current_row(),
               (unsigned long long)frozen_.position, card_.c_str());
+    note_lost();
     restore_open_ = false;
     art_restore(false);
+}
+
+void Player::note_lost()
+{
+    lost_key_ = m3u_is_lost(q_.path(q_.current_row())) ? current_key() : 0;
+    lost_frame_ = frozen_.position;
+    lost_rate_ = frozen_.rate;
+    lost_stamp_ = 0;
+    find_lost();
+}
+
+void Player::find_lost()
+{
+    if (!eng_ || !snap_ || !snap_->tracks() || !card_in())
+        return;
+    std::unordered_map<std::string, std::vector<uint32_t>> want;
+    std::string rel;
+    for (uint32_t r = 0; r < q_.count(); r++)
+        if (!owed(r) && m3u_is_lost(q_.path(r)) && media_rel(root_, board::kUserArea, q_.path(r), rel))
+            want[rel].push_back(r);
+    uint64_t stamp = snap_->head().paths_stamp;
+    int fd = want.empty() || stamp == lost_stamp_ ? -1 : fcntl(snap_->paths_fd(), F_DUPFD_CLOEXEC, 0);
+    if (fd < 0)
+        return;
+    PathsReader in;
+    if (!in.open(fd, stamp))
+        return;
+    std::unordered_map<std::string, std::string> hit;
+    PathRec rec;
+    uint32_t off;
+    while (in.next(rec, off)) {
+        rec.path.insert(0, snap_->prefix());
+        if (m3u_is_lost(rec.path))
+            want.erase(rec.path);
+        if (!m3u_can_lose(rec.path))
+            continue;
+        std::string was = m3u_lost(rec.path);
+        if (want.find(was) == want.end())
+            continue;
+        auto h = hit.emplace(std::move(was), rec.path);
+        if (!h.second)
+            h.first->second.clear();
+    }
+    if (!in.verified())
+        return;
+    lost_stamp_ = stamp;
+    if (hit.empty())
+        return;
+    std::vector<std::string> unread = lost_set(not_read_);
+    uint32_t cur = current_key(), rate = session_.position_rate(), back = kNone, n = 0;
+    uint64_t at = session_.position();
+    for (const auto& h : hit) {
+        auto w = want.find(h.first);
+        if (w == want.end() || h.second.empty() || not_read_has(unread, m3u_fold(h.first)))
+            continue;
+        std::string path = media_path(root_, board::kUserArea, h.second);
+        for (uint32_t r : w->second) {
+            if (lost_key_ && q_.key(r) == lost_key_)
+                back = r;
+            q_.set_path(r, path);
+            if (r < rows_.size())
+                rows_[r] = kUnresolved;
+            n++;
+        }
+    }
+    if (!n)
+        return;
+    rows_rev_++;
+    if (back != kNone && !playing() && !session_.postponed()) {
+        if (idle_key_ == lost_key_)
+            idle_key_ = q_.key(back);
+        session_.play_slot(q_.slot_of(back), lost_frame_, true, lost_rate_);
+        last_key_ = current_key();
+        restores_++;
+    } else if (current_key() != cur && !stopped() && !session_.postponed()) {
+        session_.play_slot(q_.current_slot(), at, !playing(), rate);
+        last_key_ = current_key();
+    } else {
+        requeue();
+    }
+    if (back != kNone)
+        lost_key_ = 0;
+    log_event("funeos: queue, %u songs found by their full names\n", n);
+    save_queue();
+    save_state();
 }
 
 void Player::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read)
@@ -3787,6 +3875,8 @@ void Player::drain()
 bool Player::tick(int64_t now)
 {
     now_ = now;
+    if (lost_key_ && playing())
+        lost_key_ = 0;
     if (art_keep_ && now - art_keep_at_ >= kArtKeepMs)
         art_keep_ = false;
     art_hold();
@@ -3994,6 +4084,7 @@ void Player::push_start(uint32_t slot, bool paused, int64_t up, bool post, const
 {
     int64_t us = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
     start_asked_ = key_at(slot);
+    lost_key_ = 0;
     asking_ = true;
     held_fails_.clear();
     fail_reset();

@@ -74,6 +74,12 @@ public:
         entries_[row].span = s;
         rev_++;
     }
+    void set_path(uint32_t row, std::string path)
+    {
+        entries_[row].path = std::move(path);
+        entries_[row].key = next_key_++;
+        rev_++;
+    }
     uint32_t key(uint32_t row) const { return entries_[row].key; }
     uint16_t origin_index(uint32_t row) const { return entries_[row].origin; }
     const std::string& origin(uint32_t row) const;

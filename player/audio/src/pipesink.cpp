@@ -129,7 +129,8 @@ void PipeSink::take()
 {
     if (seq_.load(std::memory_order_acquire) == applied_ || !mu_.try_lock())
         return;
-    apply();
+    if (seq_.load() != applied_)
+        apply();
     mu_.unlock();
 }
 
@@ -238,6 +239,11 @@ bool PipeSink::push(const uint8_t* p, size_t n)
         if (w < 0 && errno != EAGAIN && errno != EINTR) {
             gone_ = gone_ || seq_.load() == applied_;
             lost_ = true;
+            left_ = n;
+            return false;
+        }
+        if (seq_.load() != applied_) {
+            sleep_us(200);
             left_ = n;
             return false;
         }
@@ -378,7 +384,7 @@ void PipeSink::drain()
     }
     int64_t until = now_ms() + 3000;
     int queued = 1;
-    while (cur_.pcm >= 0 && now_ms() < until && pipe_queued(queued) && queued > 0)
+    while (cur_.pcm >= 0 && seq_.load() == applied_ && now_ms() < until && pipe_queued(queued) && queued > 0)
         sleep_us(10000);
     drained_ = true;
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -75,6 +76,8 @@ public:
     bool take_batch(int64_t now, std::vector<std::string>& paths, bool& all);
     bool take_moves(std::vector<M3uMove>& moves);
     uint32_t moving() const { return pairs_; }
+    bool quiet(int64_t now) const;
+    void list_written(const std::string& path);
     bool take_end(MtpEnd& e);
     bool take_art();
     int64_t next_at(int64_t now) const;
@@ -123,9 +126,9 @@ private:
     std::vector<std::string> batch_;
     std::vector<M3uMove> moves_;
     std::set<size_t> refilled_;
-    uint32_t pairs_ = 0;
+    std::atomic<uint32_t> pairs_{0};
     bool over_ = false;
-    int64_t batch_first_ = -1, batch_last_ = -1;
+    int64_t batch_first_ = -1, batch_last_ = -1, host_at_ = -1;
     bool touched_eq_ = false, touched_art_ = false, art_new_ = false;
     std::deque<MtpEnd> ends_;
 };

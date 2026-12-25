@@ -21,8 +21,9 @@ export const ODD = 'the device sent a wrong reply';
 const DATA_FULL = 'the device has no room for its library files';
 const BUSY = Object.assign({}, card.BUSY, {
   idle: 'upload stopped', 'upload running': 'another upload is running', playing: PLAYING, preparing: 'preparing',
+  mtp: 'waiting: ' + card.BUSY.mtp,
 });
-const WAITS = new Set(['upload running', 'preparing']);
+const WAITS = new Set(['upload running', 'preparing', 'mtp']);
 const LIVE = new Set(['queued', 'paused', 'active']);
 
 class Hasher {
@@ -479,17 +480,39 @@ export class Uploads {
         }
       }
       if (at >= f.size) {
-        f.ended = true;
-        this.changed();
-        try {
-          await this.app.request('CARD_END', { id: f.id, sha256: hs.h.digest() });
-        } catch (e) {
-          if (live())
-            await this.refused(b, f, e);
-          return;
+        const sha256 = hs.h.digest();
+        for (let told = false; !told;) {
+          f.ended = true;
+          f.quiet = false;
+          this.changed();
+          try {
+            await this.app.request('CARD_END', { id: f.id, sha256 });
+            told = true;
+          } catch (e) {
+            if (!live())
+              return;
+            if (e.code !== L.E.busy || e.why !== 'mtp') {
+              await this.refused(b, f, e);
+              return;
+            }
+            f.ended = false;
+            f.held = true;
+            b.why = BUSY.mtp;
+            this.changed();
+            await this.until(f, () => f.quiet || b.pausing);
+            f.held = false;
+            if (b.why === BUSY.mtp)
+              b.why = '';
+            if (!live())
+              return;
+            if (b.pausing) {
+              await this.pauseClose(b, f);
+              return;
+            }
+          }
+          if (!live())
+            return;
         }
-        if (!live())
-          return;
         f.state = 'done';
         f.id = undefined;
         f.pid = undefined;
@@ -550,6 +573,8 @@ export class Uploads {
     if (f && b.state === 'running') {
       b.pausing = true;
       this.changed();
+      if (f.held)
+        this.wake(f);
       return;
     }
     b.state = 'paused';
@@ -618,7 +643,7 @@ export class Uploads {
     if (ids.length || body.path) {
       const r = await this.hold(card.ops(this.app, 'cancel', {}, 'path', body.path || [], undefined, { upload: ids })
         .catch((e) => this.app.fail('cancel', { why: card.why(e) })));
-      const kept = r ? (r.failedWhy || []).filter((w) => w === 'notMade').length : 0;
+      const kept = r ? (r.failedWhy || []).filter((w) => w === 'notMade' || w === 'busy').length : 0;
       if (kept)
         b.dirsLeft = (b.dirsLeft || 0) + kept;
     }
@@ -660,6 +685,7 @@ export class Uploads {
     if (a.code === undefined) {
       f.durable = Math.max(f.durable || 0, Number(a.durable || 0));
       f.wrote = Math.max(f.wrote || 0, Number(a.wrote || 0));
+      f.quiet = f.quiet || a.text === 'quiet';
       const w = this.acks.get(a.id);
       if (w && w.ok()) {
         this.acks.delete(a.id);
@@ -679,8 +705,8 @@ export class Uploads {
       this.halt(b, f, BUSY[text] || 'card busy', text);
     else if (c === 'writeError')
       this.halt(b, f, text === 'readOnly' ? 'card read only' : 'card error');
-    else if (c === 'offsetMismatch' || c === 'superseded')
-      this.halt(b, f, c === 'superseded' ? BUSY[text] || 'card busy' : 'card error');
+    else if (c === 'offsetMismatch')
+      this.halt(b, f, 'card error');
     else
       this.fail(f, text);
   }

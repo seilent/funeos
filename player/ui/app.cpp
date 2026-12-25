@@ -12740,7 +12740,9 @@ static const char* web_cause(uint8_t code, const std::string& text)
     if (code == proto::err::exists)
         return "already there";
     if (text == "mtp")
-        return "mtp on";
+        return "copying over usb";
+    if (text == "moves")
+        return "unplug usb first";
     if (text == "cardfw")
         return "card busy";
     if (code == proto::err::busy && (text == "card" || text == "hold"))
@@ -18404,7 +18406,7 @@ void App::mtp_lists_written(const std::vector<M3uMove>& moves)
     std::set<std::string> lists;
     for (const M3uMove& m : moves)
         for (const std::string& p : {m.from, m.to})
-            if (p.size() > 5 && m3u_fold(p.substr(p.size() - 5)) == ".m3u8")
+            if (!m.page && p.size() > 5 && m3u_fold(p.substr(p.size() - 5)) == ".m3u8")
                 lists.insert(m3u_fold(p));
     for (const std::string& l : lists)
         pled_.forget(l);

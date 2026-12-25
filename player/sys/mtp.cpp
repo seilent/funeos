@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
+#include <utility>
 
 #include "../board/board.h"
 #include "../core/clock.h"
@@ -336,6 +337,7 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
     card_ro_sent_ = gate_sent_ = ro_acked_ = false;
     busy_ = 0;
     busy_after_ = -1;
+    host_at_ = -1;
     start_at_ = now;
     kill_at_ = hold_close_at_ = hold_kill_at_ = -1;
     touched_eq_ = touched_art_ = art_new_ = false;
@@ -483,7 +485,7 @@ void Mtp::moved(const std::string& from, const std::string& to)
         over_ = true;
         return;
     }
-    moves_.push_back({from.empty() ? from : from.substr(mnt.size() + 1), to.substr(mnt.size() + 1)});
+    moves_.push_back({from.empty() ? from : from.substr(mnt.size() + 1), to.substr(mnt.size() + 1), false});
     pairs_ += !from.empty();
 }
 
@@ -505,6 +507,18 @@ void Mtp::wrote(const std::string& path, bool gone)
     }
     if (is_list(path))
         moved("", path);
+}
+
+bool Mtp::quiet(int64_t now) const
+{
+    return pid_ <= 0 || (fd_ >= 0 && !busy_ && (host_at_ < 0 || now - host_at_ >= kBatchQuietMs));
+}
+
+void Mtp::list_written(const std::string& path)
+{
+    std::string mnt = board::kMount;
+    if (pid_ > 0 && is_list(path) && under(path, mnt))
+        moves_.push_back({"", path.substr(mnt.size() + 1), true});
 }
 
 bool Mtp::take_moves(std::vector<M3uMove>& moves)
@@ -542,7 +556,8 @@ void Mtp::line(const std::string& l, int64_t now)
         return;
     }
     if (l.compare(0, 5, "busy ") == 0) {
-        busy_ = atoi(l.c_str() + 5);
+        int was = std::exchange(busy_, atoi(l.c_str() + 5));
+        host_at_ = busy_ || was ? now : host_at_;
         if (ro_acked_)
             busy_after_ = busy_;
         return;
@@ -572,7 +587,7 @@ void Mtp::line(const std::string& l, int64_t now)
     }
     if (batch_first_ < 0)
         batch_first_ = now;
-    batch_last_ = now;
+    batch_last_ = host_at_ = now;
 }
 
 void Mtp::card(bool mounted, bool ro, const std::string& card_dir)

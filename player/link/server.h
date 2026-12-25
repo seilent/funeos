@@ -125,6 +125,7 @@ struct WebTrashSum;
 struct WebPart;
 struct WebPutReq;
 struct WebOpReq;
+struct WebCancel;
 
 struct LinkTime {
     int64_t mono = 0, boot = 0;
@@ -546,6 +547,10 @@ private:
     bool dry_held() const;
     bool card_moving() const;
     LinkResult card_write(Peer& p, int64_t now, bool work = true);
+    LinkResult card_quiet(bool moved) const;
+    LinkResult card_change(Peer& p, int64_t now, bool work, bool moved);
+    void quiet_poll(int64_t now);
+    bool up_wait(Peer& p, const LinkCommand& c, int64_t now);
     void card_poll(int64_t now);
     void drain_tick(int64_t now);
     void card_prep(int64_t now);
@@ -1115,7 +1120,7 @@ private:
         uint64_t size = 0, next = 0, due = 0, key = 0, wrote = 0;
         int64_t last = 0;
         int usb = -1;
-        bool open = false, sealing = false, marking = false;
+        bool open = false, sealing = false, marking = false, held = false, usb_mtp = false;
         std::shared_ptr<WebPart> part;
         std::optional<LinkCommand> end;
     };
@@ -1127,8 +1132,9 @@ private:
         std::shared_ptr<WebCardJob> job;
         std::shared_ptr<WebPart> part;
         std::shared_ptr<WebPutReq> q;
-        std::vector<std::string> paths;
+        std::vector<std::string> paths, dirs, named;
         std::vector<uint8_t> whys;
+        std::shared_ptr<std::vector<WebCancel>> parts;
         uint8_t code = 0;
         std::string text, ended;
     };
@@ -1148,7 +1154,7 @@ private:
     struct TrashRun {
         std::vector<uint32_t> ids;
         uint64_t key = 0;
-        uint32_t mtp = 0, done = 0, failed = 0;
+        uint32_t done = 0, failed = 0;
         uint8_t why = 0;
     };
     WebCards* cards_ = nullptr;
@@ -1156,7 +1162,7 @@ private:
     WebRun run_;
     uint32_t run_seq_ = 0, op_writes_ = 0;
     std::set<uint32_t> told_;
-    bool page_ = false, prep_due_ = false, mtp_was_ = false, data_low_ = false;
+    bool page_ = false, prep_due_ = false, data_low_ = false;
     std::shared_ptr<WebCardJob> prep_, drain_, empty_, restore_, sum_, map_, follow_;
     std::vector<M3uMove> moves_;
     uint64_t moves_key_ = 0, follow_key_ = 0, card_key_ = 0;
@@ -1189,7 +1195,7 @@ private:
     std::unique_ptr<Upload> up_;
     std::vector<UpJob> up_jobs_, put_checks_;
     std::map<uint32_t, std::vector<UpGone>> up_gone_;
-    std::set<uint32_t> up_waits_;
+    std::set<uint32_t> up_waits_, quiet_waits_;
     uint32_t up_seq_ = 0;
 };
 

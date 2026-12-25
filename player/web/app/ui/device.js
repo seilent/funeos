@@ -1384,7 +1384,7 @@ export class Device {
     add(head, this.uqSay, el('span', 'sp'));
     if (b.state === 'running' && !b.pausing)
       head.appendChild(link('pause', () => u.pause()));
-    if (b.state === 'paused' || (b.state === 'waiting' && b.word !== 'playing'))
+    if (b.state === 'paused' || (b.state === 'waiting' && b.word !== 'playing' && b.word !== 'mtp'))
       head.appendChild(link('resume', () => u.resume()));
     if (u.busy())
       head.appendChild(link('cancel', () => u.cancel()));
@@ -1442,7 +1442,8 @@ export class Device {
     if (f.state === 'failed')
       return f.why ? 'failed, ' + f.why : 'failed';
     if (f.state === 'active')
-      return f.ended ? 'checking' : (f.miss >= 0 && f.miss === f.good) || f.restarted ? 'sending again' : STATES.active;
+      return f.held ? 'waiting' : f.ended ? 'checking' :
+        (f.miss >= 0 && f.miss === f.good) || f.restarted ? 'sending again' : STATES.active;
     if (f.state === 'queued' && f.got > 0 && b.state !== 'running')
       return b.state === 'waiting' ? 'waiting' : 'paused';
     return STATES[f.state] || f.state;

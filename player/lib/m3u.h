@@ -21,6 +21,7 @@ struct M3u {
 
 struct M3uMove {
     std::string from, to;
+    bool page = false;
 };
 
 class M3uRoute {

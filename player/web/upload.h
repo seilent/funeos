@@ -46,7 +46,6 @@ struct WebPart {
     std::string name, path;
     uint64_t size = 0, key = 0, build = 0;
     int64_t mtime = 0;
-    uint32_t mtp = 0;
     bool replace = false;
     int fd = -1, dir = -1;
     WebHash hash;

@@ -143,7 +143,7 @@ struct WebOpReq {
     std::vector<uint32_t> ids;
     std::string to;
     bool has_rev = false;
-    uint32_t rev = 0, peer = 0, mtp = 0;
+    uint32_t rev = 0, peer = 0;
     std::vector<std::string> busy, cached;
     std::vector<uint32_t> queue;
     std::shared_ptr<const Snapshot> snap;
@@ -156,7 +156,6 @@ struct WebPutReq {
     uint64_t size = 0, booked = 0;
     int64_t mtime = 0;
     bool replace = false, restart = false;
-    uint32_t mtp = 0;
     std::vector<std::string> busy;
 };
 
@@ -252,6 +251,7 @@ public:
 
     void set_card(std::function<WebCard()> f) { card_ = std::move(f); }
     void set_outer(std::function<uint32_t()> f);
+    void set_moving(std::function<bool()> f);
     bool cardfw_held() const;
     bool held() const;
     void page_open();
@@ -263,12 +263,12 @@ public:
     std::shared_ptr<WebCardJob> op(WebOpReq q);
     std::shared_ptr<WebCardJob> follow(std::vector<WebMove> moved, std::vector<std::string> cached);
     std::shared_ptr<WebCardJob> plan(WebPlanReq q);
-    std::shared_ptr<WebCardJob> prep(uint32_t mtp, std::shared_ptr<const Snapshot> snap);
+    std::shared_ptr<WebCardJob> prep(std::shared_ptr<const Snapshot> snap);
     std::shared_ptr<WebCardJob> trash_list(uint32_t offset);
-    std::shared_ptr<WebCardJob> empty(std::vector<uint32_t> ids, uint64_t key, uint32_t mtp);
+    std::shared_ptr<WebCardJob> empty(std::vector<uint32_t> ids, uint64_t key);
     std::shared_ptr<WebCardJob> sum();
     WebTrashSum trash_head() const;
-    std::shared_ptr<WebCardJob> drain(uint32_t mtp);
+    std::shared_ptr<WebCardJob> drain();
     std::shared_ptr<WebCardJob> put_check(WebPutReq q);
     std::shared_ptr<WebCardJob> put_open(WebPutReq q, std::shared_ptr<WebPart> part);
     std::shared_ptr<WebCardJob> put_data(std::shared_ptr<WebPart> part, uint64_t offset, std::string data);
@@ -276,7 +276,7 @@ public:
     std::shared_ptr<WebCardJob> put_end(std::shared_ptr<WebPart> part, std::string sha, WebOpReq trash);
     std::shared_ptr<WebCardJob> put_close(std::shared_ptr<WebPart> part, bool sync);
     std::shared_ptr<WebCardJob> put_cancel(std::vector<WebCancel> parts, std::vector<std::string> dirs,
-                                           std::vector<std::string> named, uint32_t mtp);
+                                           std::vector<std::string> named);
     void set_build(uint64_t build);
     void set_jail(std::string rel) { jail_ = std::move(rel); }
     std::shared_ptr<WebCardJob> map(std::shared_ptr<const Snapshot> snap);
@@ -291,8 +291,6 @@ public:
     WebTrashSum trash_sum() const;
     void set_hold(bool on);
     void page_close();
-    void mtp_start();
-    uint32_t mtp() const;
     bool take_resumed() { return std::exchange(resumed_, false); }
     bool writable() const { return writable_; }
     uint64_t key() const { return key_; }
@@ -315,7 +313,7 @@ public:
 private:
     WebCard card() const;
     uint64_t queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std::function<void()> fn,
-                   bool keyed = true);
+                   bool keyed = true, bool gated = true);
     void close_fat(bool held);
 
     Persist* persist_;

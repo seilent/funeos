@@ -2,6 +2,7 @@ import * as L from './link.js';
 import * as auth from './auth.js';
 import * as store from './store.js';
 import { Session, LinkError, errWord } from './session.js';
+import { BUSY } from './card.js';
 import { Lease, KEY as LEASE, RENEW_MS } from './lease.js';
 import { Shell } from './ui/shell.js';
 import { Transport } from './ui/transport.js';
@@ -34,6 +35,7 @@ const SHOWN = {
   'bluetooth receiver': 'Bluetooth receiver', 'usb dac': 'USB DAC', 'delete waiting': 'busy', 'index waiting': 'busy',
   'edit waiting': 'busy', 'rename waiting': 'busy', 'card work': 'card busy', 'count changed': 'library changed',
   'queue cleared': 'now playing changed', 'a queue jump': 'now playing changed',
+  mtp: BUSY.mtp, moves: BUSY.moves, cardfw: BUSY.cardfw,
 };
 const BYE = {
   'bye shutdown': 'funeOS on the device stopped', 'bye replaced': 'opened in another tab or browser',

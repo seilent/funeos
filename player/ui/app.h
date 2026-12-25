@@ -903,6 +903,13 @@ public:
     bool link_card_busy() const { return link_card_off() || (sys_ && sys_->card_run()); }
     bool link_card_none() const { return sys_ && sys_->card_out(); }
     bool link_mtp() const { return sys_ && sys_->usb_mtp_busy(); }
+    bool link_mtp_quiet() const { return !sys_ || sys_->mtp_quiet(); }
+    bool link_mtp_moves() const { return sys_ && sys_->mtp_moving(); }
+    void link_mtp_list(const std::string& path)
+    {
+        if (sys_)
+            sys_->mtp_list_written(path);
+    }
     bool link_card_ro() const;
     bool dap_audible() const;
     uint32_t audible_gen()
@@ -913,6 +920,7 @@ public:
     LinkResult web_card_work(bool run_open);
     bool web_card_playing() const;
     int link_usb() const { return sys_ ? (int)sys_->usb_row() : -1; }
+    bool link_usb_mtp() const { return sys_ && sys_->usb_row() == UsbMode::Mtp; }
     LinkResult web_play_gate(bool& paused);
     int32_t web_level_gain(const LibTrack& t) const { return player_ ? player_->level_gain(t) : 0; }
     void web_play_resume(const char* why);

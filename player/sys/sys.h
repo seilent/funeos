@@ -149,6 +149,8 @@ public:
     uint32_t mtp_seen() const { return mtp_seen_; }
     bool mtp_moves(std::vector<M3uMove>& moves) { return mtp_.take_moves(moves); }
     uint32_t mtp_moving() const { return mtp_.moving(); }
+    bool mtp_quiet() const { return mtp_.quiet(ops_.now_ms()); }
+    void mtp_list_written(const std::string& path) { mtp_.list_written(path); }
     void set_mtp_hook(std::function<bool()> f) { usb_.set_mtp_hook(std::move(f)); }
     CardGate& mtp_gate() { return mtp_.gate(); }
     void mtp_off(int64_t bound_ms) { mtp_.off(bound_ms); }

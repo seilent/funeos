@@ -723,7 +723,7 @@ struct WebCards::State {
     uint32_t page = 0, total = 0;
     std::map<uint32_t, uint32_t> by;
     std::function<uint32_t()> outer;
-    std::atomic<uint32_t> mtp{0};
+    std::function<bool()> moving;
     std::string proc = "/proc";
     std::vector<WebTrashEntry> trash;
     std::vector<WebSeen> seen;
@@ -780,7 +780,6 @@ struct WebCards::State {
     struct Copy {
         std::string name, path;
         int in = -1, out = -1, dir = -1;
-        uint32_t mtp = 0;
         uint64_t at = 0, len = 0;
         WebInf good;
         WebHash hash;
@@ -790,6 +789,12 @@ struct WebCards::State {
     uint32_t copy_gen = 0;
     std::atomic<bool> copying{false};
     std::set<std::string> mine;
+
+    bool computer_moved()
+    {
+        std::lock_guard<std::mutex> l(mu);
+        return moving && moving();
+    }
 
     ~State()
     {
@@ -950,6 +955,12 @@ void WebCards::copy_stop()
 
 WebCards::~WebCards() = default;
 
+void WebCards::set_moving(std::function<bool()> f)
+{
+    std::lock_guard<std::mutex> l(st_->mu);
+    st_->moving = std::move(f);
+}
+
 void WebCards::set_outer(std::function<uint32_t()> f)
 {
     std::lock_guard<std::mutex> l(st_->mu);
@@ -974,7 +985,8 @@ void WebCards::forget(uint32_t peer)
     st_->by.erase(peer);
 }
 
-uint64_t WebCards::queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std::function<void()> fn, bool keyed)
+uint64_t WebCards::queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std::function<void()> fn, bool keyed,
+                         bool gated)
 {
     if (c.root.empty() || !persist_) {
         job->fail(proto::err::noCard, "no card");
@@ -985,8 +997,8 @@ uint64_t WebCards::queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std:
         return 0;
     }
     Persist* p = persist_;
-    auto failed = [p, job] { job->fail(proto::err::busy, p->holding() ? "hold" : "mtp"); };
-    return persist_->call(c.web(), std::move(fn), std::move(failed));
+    auto failed = [p, job, gated] { job->fail(proto::err::busy, gated && !p->holding() ? "mtp" : "hold"); };
+    return persist_->call(c.web(), std::move(fn), std::move(failed), gated);
 }
 
 namespace {
@@ -1096,7 +1108,7 @@ std::shared_ptr<WebCardJob> WebCards::list(const std::string& dir, uint32_t offs
             job->finish(std::move(body));
         }
         o.close(root);
-    }, false);
+    }, false, false);
     return job;
 }
 
@@ -1165,7 +1177,7 @@ std::shared_ptr<WebCardJob> WebCards::storage(std::shared_ptr<const Snapshot> sn
                                             : proto::val::CARD_FS::other);
         o.close(root);
         job->finish(std::move(body));
-    }, false);
+    }, false, false);
     return job;
 }
 
@@ -1236,10 +1248,6 @@ pid_t WebCards::card_holder()
 }
 
 void WebCards::page_close() { close_fat(false); }
-
-void WebCards::mtp_start() { st_->mtp++; }
-
-uint32_t WebCards::mtp() const { return st_->mtp.load(); }
 
 namespace {
 
@@ -2329,8 +2337,8 @@ void run_op(WebCards::State& st, const WebCard& c, const WebOpReq& q, WebCardJob
     if ((q.op == k::move && !c.inside(q.to, true)) ||
         !std::all_of(q.paths.begin(), q.paths.end(), [&c](const std::string& p) { return c.inside(p); }))
         return job.fail(proto::err::refused, "outside devtest");
-    if (st.mtp.load() != q.mtp)
-        return job.fail(proto::err::busy, "mtp");
+    if (!q.dry && q.op != k::mkdir && st.computer_moved())
+        return job.fail(proto::err::busy, "moves");
     if (web_cardfw_held(st.proc))
         return job.fail(proto::err::busy, "cardfw");
     int root = open_root(o, c, job);
@@ -2616,19 +2624,17 @@ std::shared_ptr<WebCardJob> WebCards::trash_list(uint32_t offset)
         for (const LinkWriter& w : out)
             body.rec(t::entry, w);
         job->finish(std::move(body));
-    });
+    }, true, false);
     return job;
 }
 
-std::shared_ptr<WebCardJob> WebCards::empty(std::vector<uint32_t> ids, uint64_t key, uint32_t mtp)
+std::shared_ptr<WebCardJob> WebCards::empty(std::vector<uint32_t> ids, uint64_t key)
 {
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, ids, key, mtp] {
+    queue(c, job, [st, job, c, ids, key] {
         WebCardOps& o = *st->ops;
-        if (st->mtp.load() != mtp)
-            return job->fail(proto::err::busy, "mtp");
         if (web_cardfw_held(st->proc))
             return job->fail(proto::err::busy, "cardfw");
         if (key != c.key)
@@ -2676,23 +2682,21 @@ std::shared_ptr<WebCardJob> WebCards::empty(std::vector<uint32_t> ids, uint64_t 
             return job->fail(io_code(e), io_text(e));
         }
         job->finish();
-    });
+    }, true, false);
     return job;
 }
 
-std::shared_ptr<WebCardJob> WebCards::drain(uint32_t mtp)
+std::shared_ptr<WebCardJob> WebCards::drain()
 {
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, mtp] {
+    queue(c, job, [st, job, c] {
         WebCardOps& o = *st->ops;
         if (st->hold.load()) {
             job->more = true;
             return job->finish();
         }
-        if (st->mtp.load() != mtp)
-            return job->fail(proto::err::busy, "mtp");
         if (web_cardfw_held(st->proc))
             return job->fail(proto::err::busy, "cardfw");
         int root = open_root(o, c, *job);
@@ -2735,7 +2739,7 @@ std::shared_ptr<WebCardJob> WebCards::drain(uint32_t mtp)
         job->count = (uint32_t)r.removed;
         job->more = !(r.done && names.size() == 1);
         job->finish();
-    });
+    }, true, false);
     return job;
 }
 
@@ -2761,7 +2765,7 @@ std::shared_ptr<WebCardJob> WebCards::map(std::shared_ptr<const Snapshot> snap)
     queue(card(), job, [st, job, snap] {
         st->map_for(snap.get());
         job->finish();
-    }, false);
+    }, false, false);
     return job;
 }
 
@@ -2825,7 +2829,7 @@ std::shared_ptr<WebOpenJob> WebCards::open_stream(const std::string& rel)
         job->fd = fd;
         job->size = (uint64_t)s.st_size;
         job->finish();
-    }, false);
+    }, false, false);
     return job;
 }
 
@@ -2859,10 +2863,11 @@ std::shared_ptr<WebCardJob> WebCards::op(WebOpReq q)
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
+    bool visible = !q.dry;
     queue(c, job, [st, job, c, q]() mutable {
         q.busy = st->busy(std::move(q.busy));
         run_op(*st, c, q, *job);
-    });
+    }, true, visible);
     return job;
 }
 
@@ -2913,7 +2918,7 @@ std::shared_ptr<WebCardJob> WebCards::plan(WebPlanReq q)
         LinkWriter w;
         w.flag(t::ok, !shortfall && !data).u64(t::free, room).u64(t::shortfall, shortfall).u64(t::dataShortfall, data);
         job->finish(std::move(w));
-    });
+    }, true, false);
     return job;
 }
 
@@ -2943,7 +2948,7 @@ std::shared_ptr<WebCardJob> WebCards::sum()
             return job->fail(io_code(e), io_text(e));
         st->publish(c.key);
         job->finish();
-    });
+    }, true, false);
     return job;
 }
 
@@ -3041,15 +3046,13 @@ int sweep_parts(WebCards::State& st, WebCardOps& o, const WebCard& c, const Tras
 
 }
 
-std::shared_ptr<WebCardJob> WebCards::prep(uint32_t mtp, std::shared_ptr<const Snapshot> snap)
+std::shared_ptr<WebCardJob> WebCards::prep(std::shared_ptr<const Snapshot> snap)
 {
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, mtp, snap] {
+    queue(c, job, [st, job, c, snap] {
         WebCardOps& o = *st->ops;
-        if (st->mtp.load() != mtp)
-            return job->fail(proto::err::busy, "mtp");
         if (web_cardfw_held(st->proc))
             return job->fail(proto::err::busy, "cardfw");
         int root = open_root(o, c, *job);
@@ -3095,12 +3098,8 @@ std::shared_ptr<WebCardJob> WebCards::prep(uint32_t mtp, std::shared_ptr<const S
 
 namespace {
 
-bool card_ok(WebCards::State& st, const WebCard& c, uint32_t mtp, WebCardJob& job)
+bool card_ok(WebCards::State& st, const WebCard& c, WebCardJob& job)
 {
-    if (st.mtp.load() != mtp) {
-        job.fail(proto::err::busy, "mtp");
-        return false;
-    }
     if (web_cardfw_held(st.proc)) {
         job.fail(proto::err::busy, "cardfw");
         return false;
@@ -3208,7 +3207,6 @@ int copy_start(WebCards::State& st, WebCardOps& o, const PutRun& r, const std::s
     k->in = in;
     k->out = out;
     k->dir = dir;
-    k->mtp = r.q.mtp;
     k->len = r.good.offset;
     k->good = r.good;
     k->buf.resize((size_t)kWebSyncBytes);
@@ -3232,7 +3230,6 @@ int open_part(WebCards::State& st, WebCardOps& o, PutRun& r, WebPart& p, int wd,
     p.replace = q.replace;
     p.key = r.c.key;
     p.build = st.build;
-    p.mtp = q.mtp;
     struct stat sb;
     bool had = o.fstatat(wd, file.c_str(), &sb, AT_SYMLINK_NOFOLLOW) == 0;
     if (!had && errno != ENOENT)
@@ -3361,7 +3358,7 @@ void copy_step(const std::shared_ptr<WebCards::State>& st, Persist* p, const Web
     if (!k || st->copy_gen != gen)
         return;
     WebCardOps& o = *st->ops;
-    if (st->mtp.load() != k->mtp || web_cardfw_held(st->proc) || !c.same()) {
+    if (web_cardfw_held(st->proc) || !c.same()) {
         log_info("funeos: web upload %s: copy stopped\n", k->path.c_str());
         st->stop_copy();
         return;
@@ -3392,7 +3389,7 @@ void copy_step(const std::shared_ptr<WebCards::State>& st, Persist* p, const Web
         p->call(c.web(), [st, p, c, gen] { copy_step(st, p, c, gen); }, [st, p, gen] {
             if (p->tid() == self_tid() && st->copy_gen == gen)
                 st->stop_copy();
-        });
+        }, false);
         return;
     }
     copy_done(*st, c);
@@ -3410,7 +3407,7 @@ std::shared_ptr<WebCardJob> WebCards::put_check(WebPutReq q)
     queue(c, job, [st, job, c, q]() mutable {
         WebCardOps& o = *st->ops;
         q.busy = st->busy(std::move(q.busy));
-        if (!card_ok(*st, c, q.mtp, *job))
+        if (!card_ok(*st, c, *job))
             return;
         int root = open_root(o, c, *job);
         if (root < 0)
@@ -3436,7 +3433,7 @@ std::shared_ptr<WebCardJob> WebCards::put_check(WebPutReq q)
         if (code)
             return job->fail(code, text);
         job->finish();
-    });
+    }, true, false);
     return job;
 }
 
@@ -3450,7 +3447,7 @@ std::shared_ptr<WebCardJob> WebCards::put_open(WebPutReq q, std::shared_ptr<WebP
         q.busy = st->busy(std::move(q.busy));
         if (part->closed.load())
             return job->fail(proto::err::busy, "ended");
-        if (!card_ok(*st, c, q.mtp, *job))
+        if (!card_ok(*st, c, *job))
             return;
         if (st->copy) {
             job->copy = true;
@@ -3496,7 +3493,7 @@ std::shared_ptr<WebCardJob> WebCards::put_open(WebPutReq q, std::shared_ptr<WebP
             p->call(c.web(), [st, p, c, gen] { copy_step(st, p, c, gen); }, [st, p, gen] {
                 if (p->tid() == self_tid() && st->copy_gen == gen)
                     st->stop_copy();
-            });
+            }, false);
             job->copy = true;
             job->more = !st->gone_size.empty();
             code = proto::err::busy;
@@ -3514,7 +3511,7 @@ std::shared_ptr<WebCardJob> WebCards::put_open(WebPutReq q, std::shared_ptr<WebP
         job->more = !st->gone_size.empty();
         log_info("funeos: web upload %s opened at %llu\n", q.path.c_str(), (unsigned long long)part->at);
         job->finish();
-    });
+    }, true, false);
     return job;
 }
 
@@ -3530,7 +3527,7 @@ std::shared_ptr<WebCardJob> WebCards::put_data(std::shared_ptr<WebPart> part, ui
                      (unsigned long long)offset);
             return job->finish();
         }
-        if (!card_ok(*st, c, part->mtp, *job))
+        if (!card_ok(*st, c, *job))
             return;
         if (part->fd < 0 || offset != part->at)
             return job->fail(proto::err::badValue, "offset");
@@ -3548,7 +3545,7 @@ std::shared_ptr<WebCardJob> WebCards::put_data(std::shared_ptr<WebPart> part, ui
         job->durable = durable;
         job->offset = part->at;
         job->finish();
-    });
+    }, true, false);
     return job;
 }
 
@@ -3561,7 +3558,7 @@ std::shared_ptr<WebCardJob> WebCards::put_mark(std::shared_ptr<WebPart> part, ui
         WebCardOps& o = *st->ops;
         if (part->closed.load())
             return job->fail(proto::err::busy, "ended");
-        if (!card_ok(*st, c, part->mtp, *job))
+        if (!card_ok(*st, c, *job))
             return;
         if (!offset || part->due != offset || part->at != offset || sha.size() != 32)
             return job->fail(proto::err::badValue, "no mark due");
@@ -3580,7 +3577,7 @@ std::shared_ptr<WebCardJob> WebCards::put_mark(std::shared_ptr<WebPart> part, ui
         job->count = match;
         job->offset = part->good.offset;
         job->finish();
-    });
+    }, true, false);
     return job;
 }
 
@@ -3604,7 +3601,7 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
             st->publish(c.key);
         };
         uint8_t h[32];
-        if (!card_ok(*st, c, tq.mtp, *job))
+        if (!card_ok(*st, c, *job))
             return done();
         if (part->fd < 0 || part->at != part->size || part->due || sha.size() != sizeof h) {
             job->fail(proto::err::badValue, "incomplete");
@@ -3664,6 +3661,9 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
         if (old && old->dir) {
             code = proto::err::exists;
             why = "exists";
+        } else if (old && part->replace && st->computer_moved()) {
+            code = proto::err::busy;
+            why = "moves";
         } else if (old && part->replace) {
             OpRun r{*st, o, c, tq, *job, w, web_fs((long)f.f_type) == WebFs::Vfat, std::string(), false};
             uint8_t tc = r.trash(t);
@@ -3758,17 +3758,17 @@ std::shared_ptr<WebCardJob> WebCards::put_close(std::shared_ptr<WebPart> part, b
             return job->fail(io_code(e), io_text(e));
         }
         job->finish();
-    });
+    }, true, false);
     return job;
 }
 
 std::shared_ptr<WebCardJob> WebCards::put_cancel(std::vector<WebCancel> parts, std::vector<std::string> dirs,
-                                                 std::vector<std::string> named, uint32_t mtp)
+                                                 std::vector<std::string> named)
 {
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, parts, dirs, named, mtp] {
+    queue(c, job, [st, job, c, parts, dirs, named] {
         namespace f = proto::val::CARD_OP_FAIL;
         WebCardOps& o = *st->ops;
         if (!std::all_of(named.begin(), named.end(), [&c](const std::string& d) { return c.inside(d); }))
@@ -3776,7 +3776,7 @@ std::shared_ptr<WebCardJob> WebCards::put_cancel(std::vector<WebCancel> parts, s
         for (const WebCancel& x : parts)
             if (st->part && st->part->name == x.name)
                 st->drop_part();
-        if (!card_ok(*st, c, mtp, *job))
+        if (!card_ok(*st, c, *job))
             return;
         int root = open_root(o, c, *job);
         if (root < 0)
@@ -3854,7 +3854,7 @@ std::shared_ptr<WebCardJob> WebCards::put_cancel(std::vector<WebCancel> parts, s
         o.close(root);
         st->publish(c.key);
         job->finish();
-    });
+    }, true, !dirs.empty());
     return job;
 }
 

@@ -780,6 +780,8 @@ public:
                (next_ && handed_ && !bd_ && now - next_at_ < fade);
     }
     Rect update(Canvas& c, int64_t now);
+    bool ticks_only(int64_t now) const;
+    Rect update_ticks(Canvas& c, int64_t now, uint32_t under, NpParts parts);
     bool stale(int64_t now);
     bool in_motion(int64_t now) const;
     int64_t motion_end(int64_t now) const;
@@ -1572,6 +1574,9 @@ private:
     int ticks_damage(const Ticks& a, const Ticks& b, Rect* out);
     void ticks_slots(const Ticks& k);
     Rect ticks_rect() const;
+    Rect ticks_band() const;
+    bool ticks_owed(int64_t now) const;
+    bool moved(int64_t now, bool backdrop) const;
     std::string text_key() const;
     const Image* bd_frame(int i) const;
     static uint16_t bd_layer(int i);

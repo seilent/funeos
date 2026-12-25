@@ -4445,15 +4445,10 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
     c.set_clip(kScreen);
     if (!drew.empty())
         return drew;
-    if (lyrics_shown() || (held_view_.on && held_view_.land) ||
-        (!seek_dirty_ && nout_at(now) == nout_drawn_ && (!ticking() || now < next_tick_)))
+    if (!ticks_owed(now))
         return {};
     seek_dirty_ = false;
-    TextStyle ts = time_role().style();
-    Rect band{0, bar_rect().y0, kPortraitW,
-              px(tok::npProgressY + time_base()) + under_dy() + fonts_.descent(ts.px) + 1};
-    if (int at = screen_drop().split)
-        band.y1 = std::min(band.y1, at);
+    Rect band = ticks_band();
     if (screen_drop().over) {
         Rect bound = c.bound();
         render(c, now, false, true, 0, NpParts{}, band);
@@ -4465,6 +4460,36 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
     paint_backdrop(c, bd_drawn_, band);
     draw_times(c, now);
     c.set_clip(kScreen);
+    return band;
+}
+
+Rect NowPlaying::ticks_band() const
+{
+    TextStyle ts = time_role().style();
+    Rect band{0, bar_rect().y0, kPortraitW,
+              px(tok::npProgressY + time_base()) + under_dy() + fonts_.descent(ts.px) + 1};
+    if (int at = screen_drop().split)
+        band.y1 = std::min(band.y1, at);
+    return band;
+}
+
+bool NowPlaying::ticks_owed(int64_t now) const
+{
+    return !lyrics_shown() && !(held_view_.on && held_view_.land) &&
+           (seek_dirty_ || nout_at(now) != nout_drawn_ || tick_due(now));
+}
+
+bool NowPlaying::ticks_only(int64_t now) const
+{
+    Scope scope(Fit::Kept, "np");
+    return ticks_owed(now) && !moved(now, false);
+}
+
+Rect NowPlaying::update_ticks(Canvas& c, int64_t now, uint32_t under, NpParts parts)
+{
+    Scope scope(Fit::Kept, "np");
+    Rect band = ticks_band();
+    render(c, now, false, false, under, parts, band);
     return band;
 }
 
@@ -4760,8 +4785,12 @@ int64_t NowPlaying::motion_end(int64_t now) const
 bool NowPlaying::moving(int64_t now, bool backdrop) const
 {
     Scope scope(Fit::Kept, "np");
-    return dirty_ || seek_dirty_ || (!lyrics_shown() && nout_at(now) != nout_drawn_) || line_moved() ||
-           (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale(now) ||
+    return seek_dirty_ || (!lyrics_shown() && nout_at(now) != nout_drawn_) || moved(now, backdrop);
+}
+
+bool NowPlaying::moved(int64_t now, bool backdrop) const
+{
+    return dirty_ || line_moved() || (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale(now) ||
            (backdrop && (backdrop_stale(now) || backdrop_runs(now))) || (plain_shown() && plain_scroll_.moving()) ||
            edge_owed(now) || pressing(now) || slide_busy() || words_moving() || words_moved();
 }

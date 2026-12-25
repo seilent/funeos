@@ -3365,6 +3365,7 @@ private:
     bool np_zooming(int64_t now) const;
     bool np_whole() const;
     void np_source(int64_t now, bool all, uint32_t ground, bool status = false);
+    void np_source_ticks(int64_t now, uint32_t ground);
     bool np_rest_due(int64_t now) const;
     bool np_rest(int64_t now);
     void vol_behind(int64_t now);

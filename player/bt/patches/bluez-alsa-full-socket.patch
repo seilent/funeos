@@ -1,0 +1,65 @@
+--- a/src/io.c
++++ b/src/io.c
+@@ -13,6 +13,7 @@
+ #include <stdbool.h>
+ #include <stdint.h>
+ #include <string.h>
++#include <sys/ioctl.h>
+ #include <unistd.h>
+ 
+ #include <glib.h>
+@@ -66,6 +67,9 @@
+ 		size_t count) {
+ 
+ 	const int fd = pcm->fd_bt;
++	static int64_t said_at = 0;
++	int64_t full = 0;
++	bool said = false;
+ 	ssize_t ret;
+ 
+ retry:
+@@ -73,14 +77,29 @@
+ 		switch (errno) {
+ 		case EINTR:
+ 			goto retry;
+-		case EAGAIN:
++		case EAGAIN: {
++			const int64_t now = g_get_monotonic_time();
+ 			/* In order to provide a way of escaping from the infinite poll()
+ 			 * we have to temporally re-enable thread cancellation. */
+ 			pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+ 			struct pollfd pfd = { fd, POLLOUT, 0 };
+-			poll(&pfd, 1, -1);
++			const int ready = poll(&pfd, 1, 1000);
+ 			pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
++			if (full == 0)
++				full = now;
++			if (ready == 0 && !said) {
++				const int64_t at = g_get_monotonic_time();
++				if (said_at == 0 || at - said_at >= 30 * G_USEC_PER_SEC) {
++					int room = -1;
++					ioctl(fd, TIOCOUTQ, &room);
++					warn("BT socket full for %lld ms at %lld ms, %d bytes free",
++							(long long)((at - full) / 1000), (long long)(at / 1000), room);
++					said_at = at;
++					said = true;
++				}
++			}
+ 			goto retry;
++		}
+ 		case ECONNRESET:
+ 		case ENOTCONN:
+ 			debug("BT socket disconnected: %s", strerror(errno));
+@@ -92,6 +111,12 @@
+ 			ret = 0;
+ 		}
+ 
++	if (said && ret > 0) {
++		const int64_t at = g_get_monotonic_time();
++		warn("BT socket took data again at %lld ms after %lld ms",
++				(long long)(at / 1000), (long long)((at - full) / 1000));
++	}
++
+ 	if (ret == 0)
+ 		ba_transport_pcm_bt_release(pcm);
+ 

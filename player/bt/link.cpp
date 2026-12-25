@@ -802,12 +802,23 @@ void BtLink::poll(int64_t now)
         jack_n_ = player_->volume();
     if (uint32_t s = pipe_ ? pipe_->xruns() : 0; s != stalls_seen_) {
         if (s > stalls_seen_ && !src_path_.empty() && (stall_said_ < 0 || now - stall_said_ >= kBtStallSayMs)) {
-            printf("funeos: bluetooth pipe stalled at %lld ms, bluealsad took no frames, %u pushes timed out\n",
-                   (long long)now, s - stalls_logged_);
-            stall_said_ = now;
+            printf("funeos: bluetooth pipe stalled at %lld ms, bluealsad took no frames, %u pushes timed out, "
+                   "pcm running %d\n",
+                   (long long)now, s - stalls_logged_, pcm_running(src_path_));
+            stall_said_ = stall_at_ = now;
+            stall_frames_ = pipe_->frames();
+            stall_count_ = s;
             stalls_logged_ = s;
         }
         stalls_seen_ = s;
+    }
+    if (stall_at_ >= 0 && pipe_->frames() != stall_frames_) {
+        log_event("funeos: bluetooth pipe moves again at %lld ms, %lld ms after the stall line, %u more timed out\n",
+                  (long long)now, (long long)(now - stall_at_), stalls_seen_ - stall_count_);
+        stall_at_ = -1;
+    } else if (stall_at_ >= 0 &&
+               (src_path_.empty() || !((player_ && player_->playing()) || (engine_ && engine_->live_owner())))) {
+        stall_at_ = -1;
     }
     if (uint32_t w = engine_ ? engine_->loss_word() : 0; w != pipe_word_) {
         pipe_word_ = w;

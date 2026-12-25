@@ -62,7 +62,8 @@ int usage()
                     "       funeos-devctl events after EPOCH:SEQ\n"
                     "       funeos-devctl quiet on MS | quiet off\n"
                     "       funeos-devctl tap ID [MS] | longpress ID [MS] | reveal ID\n"
-                    "       funeos-devctl swipe FROM TO MS [STEPS] | fling FROM TO MS\n"
+                    "       funeos-devctl swipe FROM TO MS [STEPS] [--back] | fling FROM TO MS\n"
+                    "         --back: one touch goes to TO and straight back, MS and STEPS each way\n"
                     "       funeos-devctl key NAME [MS] | knob cw|ccw [N]\n"
                     "       funeos-devctl double play [GAP] (GAP 0 to 100 ms)\n"
                     "       funeos-devctl pair key next|prev|play ID GAP | pair tap ID ID GAP (GAP 0 to 100 ms)\n"
@@ -347,7 +348,7 @@ struct Opts {
     Words pos;
     std::string sig, then, flags;
     long then_ms = 0;
-    bool moving = false;
+    bool moving = false, back = false;
 };
 
 bool parse(int argc, char** argv, Opts& o)
@@ -358,6 +359,8 @@ bool parse(int argc, char** argv, Opts& o)
             o.sig = argv[++i];
         } else if (a == "--moving") {
             o.moving = true;
+        } else if (a == "--back") {
+            o.back = true;
         } else if (a == "--then" && i + 2 < argc && kind_word(argv[i + 1]) &&
                    num(argv[i + 2], 1, fd::kDevWaitMaxMs, o.then_ms)) {
             o.then = argv[i + 1];
@@ -970,7 +973,7 @@ int touch(const char* kind, const El& e, const Opts& o, const Spot& a, const Spo
     std::vector<input_event> dn, up;
     press_frames(g, a, dn, up);
     arm_ups(up);
-    long total = ms + still;
+    long legs = o.back ? 2 : 1, total = ms * legs + still;
     Rt rt;
     int k = g.grant(std::string("lease ") + kind + " " + e.id + " " + (o.sig.empty() ? e.sig : o.sig) + " " +
                     std::to_string(total) + o.flags);
@@ -984,12 +987,13 @@ int touch(const char* kind, const El& e, const Opts& o, const Spot& a, const Spo
         g_live = 1;
         g.down = true;
         k = g.frame(dn);
-        for (long i = 1; !k && b && i <= steps; i++) {
+        for (long i = 1; !k && b && i <= steps * legs; i++) {
+            double at = (double)(i > steps ? 2 * steps - i : i) / steps;
             std::vector<input_event> mv;
             if (g.mtb)
                 add(mv, EV_ABS, ABS_MT_SLOT, g.slot);
-            add(mv, EV_ABS, ABS_MT_POSITION_X, a.rx + (int)std::lround((b->rx - a.rx) * (double)i / steps));
-            add(mv, EV_ABS, ABS_MT_POSITION_Y, a.ry + (int)std::lround((b->ry - a.ry) * (double)i / steps));
+            add(mv, EV_ABS, ABS_MT_POSITION_X, a.rx + (int)std::lround((b->rx - a.rx) * at));
+            add(mv, EV_ABS, ABS_MT_POSITION_Y, a.ry + (int)std::lround((b->ry - a.ry) * at));
             add(mv, EV_SYN, SYN_REPORT, 0);
             k = g.idle(t0 + ms * kNsMs * i / steps);
             if (!k)
@@ -1429,6 +1433,8 @@ int run(const std::string& verb, const Opts& o, std::string& mark)
 {
     const Words& p = o.pos;
     long ms = 0, n = 0;
+    if (o.back && verb != "swipe")
+        return usage();
     if (verb == "key") {
         ms = kKeyMs;
         if (p.empty() || p.size() > 2 || (p.size() == 2 && !num(p[1], 1, fd::kDevWaitMaxMs, ms)))
@@ -1514,7 +1520,7 @@ int run(const std::string& verb, const Opts& o, std::string& mark)
     if (!point(p[0], a) || !point(p[1], b))
         return usage();
     long still = verb == "swipe" ? ms / steps : 0;
-    if (int k = over(ms + still))
+    if (int k = over(ms * (o.back ? 2 : 1) + still))
         return k;
     std::vector<El> els;
     if (int k = ready({a.id, b.id}, els, o))

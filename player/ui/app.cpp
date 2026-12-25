@@ -15944,6 +15944,11 @@ void App::saver_drop()
     saver_dropped_ = true;
 }
 
+bool App::saver_ask_held(int64_t now) const
+{
+    return saver_ask_at_ > now || (saver_ask_at_ >= 0 && saver_.lay_waits(now, Saver::kAskLeadMs));
+}
+
 void App::saver_restore()
 {
     if (std::exchange(saver_drop_at_, -1) >= 0)
@@ -16110,7 +16115,7 @@ void App::copy_tick(int64_t now)
         return;
     }
     bool due = !prefs().saver_blur && qp_loan_ && lay_key_ && saver_.shown() &&
-               saver_.laid_frame() == qp_loan_.get() && saver_ask_at_ <= now;
+               saver_.laid_frame() == qp_loan_.get() && !saver_ask_held(now);
     if (!due)
         copy_room_ = RoomWait{};
     if (!due || copy_own_ ||
@@ -16378,7 +16383,7 @@ void App::ground_tick(int64_t now, bool show)
         ground_room_ = RoomWait{};
     bool have = ground_id_ && !ground_ref_.expired();
     if (!have && id != ground_asked_ && id != ground_fail_ && (at_show || soon) &&
-        (!board::kSaverGroundCut || saver_ask_at_ <= now)) {
+        (!board::kSaverGroundCut || !saver_ask_held(now))) {
         long need = ground_need_kb(kPortraitW, kPortraitH, true);
         if (room_wait(now, ground_room_, "ground", id, need, true, saver_.shown() || room_still())) {
             ground_room_ = RoomWait{};
@@ -32827,7 +32832,7 @@ void App::tick_at(int64_t now)
                         saver_drop();
                 }
             }
-            if (saver_ask_at_ >= 0 && now >= saver_ask_at_)
+            if (saver_ask_at_ >= 0 && !saver_ask_held(now))
                 saver_restore();
         } else if (!saver_.visible(now)) {
             if (saver_.hide_at() >= 0) {
@@ -33302,7 +33307,7 @@ int64_t App::wake_step() const
         if (saver_.start_at() >= 0 && saver_.light_at() < 0)
             take(saver_.ask_from() + kHoldCapMs);
         if (saver_ask_at_ >= 0)
-            take(saver_ask_at_);
+            take(saver_ask_at_ <= now_ && saver_ask_held(now_) ? now_ + Saver::kHeldTickMs : saver_ask_at_);
         if (saver_drop_at_ >= 0)
             take(saver_drop_at_);
     }
@@ -33611,7 +33616,7 @@ void App::backdrop_tick(int64_t now)
     cover_tick(now);
     bool cover = !(saver_.shown() && bd_want_) &&
                  (cover_want_ ? cover_want_ != cover_fail_ && cover_want_ != cover_held_ : cover_wait_);
-    bool held = board::kSaverGroundCut && (saver_ask_at_ > now || (lay_wanted() && saver_.shown())), wait = false;
+    bool held = board::kSaverGroundCut && (saver_ask_held(now) || (lay_wanted() && saver_.shown())), wait = false;
     if (board::kSaverGroundCut && !held && !cover && bd_ask_ && bd_want_ &&
         (np_.handed() || (waking && saver_.laid_ground())) &&
         (bd_want_ != bd_shown_ || bd_crc_ != bd_shown_crc_ || !np_.backdrop_image()))
@@ -34155,7 +34160,7 @@ void App::cover_tick(int64_t now)
     }
     if (bd_view_ && st == CoverTile::Ready)
         want = cover_pic_;
-    bool wait = bd_view_ && st == CoverTile::Wait, held = board::kSaverGroundCut && saver_ask_at_ > now;
+    bool wait = bd_view_ && st == CoverTile::Wait, held = board::kSaverGroundCut && saver_ask_held(now);
     bool keep = saver_.shown() && bd_want_;
     if (want != cover_want_) {
         cover_stage_drop();

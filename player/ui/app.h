@@ -3306,6 +3306,7 @@ private:
     void saver_start(int64_t now, bool local = true);
     void saver_drop();
     void saver_restore();
+    bool saver_ask_held(int64_t now) const;
     uint64_t ground_photo() const;
     uint64_t shown_photo() const;
     uint64_t want_photo() const { return bd_want_ ? bd_want_ ^ (uint64_t)bd_crc_ << 32 : 0; }

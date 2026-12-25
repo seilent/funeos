@@ -7309,9 +7309,9 @@ int64_t Saver::next_at() const
 }
 
 [[gnu::section(".saverstart.lay_waits")]]
-bool Saver::lay_waits(int64_t now) const
+bool Saver::lay_waits(int64_t now, int64_t lead) const
 {
-    return start_at_ >= 0 && hold_at_ >= 0 && now < out_at() - kLayLeadMs && ground_moving(now);
+    return start_at_ >= 0 && hold_at_ >= 0 && now < out_at() - lead && ground_moving(now);
 }
 
 [[gnu::section(".saverstart.stage")]]

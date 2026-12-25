@@ -59721,8 +59721,8 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
     }
     ListGeom lg;
     bool album = id == PageId::Album && row_geom(id, lg);
-    if (press && (!list || !steps))
-        press_ops(f, list || album ? live_view(id) : 0, list ? list->r : album ? lg.r : kScreen);
+    if (press)
+        press_ops(f, list || album ? live_view(id) : 0, list ? list->r : album ? lg.r : kScreen, list && steps);
     Thumb t = rest_thumb(id, now);
     Chrome* ch = album_header(id) ? nullptr : chrome_of(id);
     if (int h = head_slot(id); h >= 0)
@@ -60559,12 +60559,12 @@ template <class V> void App::press_parts_on(PageId id, V* v, int64_t now, uint32
         };
         uint64_t key = key_of(name);
         auto same = [&](int j) { return !pp[j].list && pp[j].key == key; };
-        for (int j = 0; j < 2 && k < 0; j++)
+        for (int j = 0; j < 2 && k < 0 && g < 2; j++)
             if (!used[j] && same(j))
                 k = j;
-        k = k < 0 ? take(0, 2, r) : k;
+        k = g == 2 ? kCardPart : k < 0 ? take(0, 2, r) : k;
         if (k < 0)
-            return -2;
+            return -1;
         bool held = same(k) && backend_.layer_whole(press_id(k), pp[k].ver);
         if (!held) {
             gl.prepare(fonts_, t, tn, clip);
@@ -60612,7 +60612,7 @@ template <class V> void App::press_parts_on(PageId id, V* v, int64_t now, uint32
         size_t pn = 0;
         Rect pc;
         int pa = 0;
-        PressGlow* gl = id == PageId::Bt && !list ? bt_page_.phone_glow(now, pn, pc, pa) : nullptr;
+        PressGlow* gl = id == PageId::Bt ? bt_page_.phone_glow(now, pn, pc, pa) : nullptr;
         if (gl)
             halo(*gl, 2, bt_page_.phone_text(), pn, pc, body, pa);
         auto ring_layers = [&](int k0, const RingAt* a, const fx* l, int c, int row, bool rows, Rect cut) {
@@ -60756,7 +60756,7 @@ uint32_t App::press_shown_ver(int k) const
     return q.arc && q.whole_ver && q.whole_geo == q.geo && backend_.layer_held(id) == q.whole_ver ? q.whole_ver : 0;
 }
 
-void App::press_ops(Frame& f, int view, Rect clip) const
+void App::press_ops(Frame& f, int view, Rect clip, bool fixed) const
 {
     static constexpr int kOrder[] = {2, 3, 4, kStepPart, 5, 6, 0, 1, 7, 8, 9, 10};
     auto quad = [&](const PressPart& q, uint16_t op) {
@@ -60769,7 +60769,7 @@ void App::press_ops(Frame& f, int view, Rect clip) const
         const PressPart& q = press_part_[k];
         uint16_t id = press_id(k);
         uint32_t ver = press_shown_ver(k);
-        if (q.row < 0 || (q.layer && !ver))
+        if (q.row < 0 || (q.layer && !ver) || (fixed && (q.rows || q.list)))
             continue;
         if (!q.layer) {
             Rect clip[3] = {q.r, q.part[0], q.part[1]};
@@ -61005,7 +61005,7 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
         return r;
     }
     Scope scope(page_fit(pg), "press");
-    if (id < kPressStep) {
+    if (id < kPressStep || k == kCardPart) {
         PressGlow* row_glow = nullptr;
         with_row_page(pg, [&](auto& r) { row_glow = &r.glow_at(q.glow); });
         PressGlow* card = pg == PageId::Bt && q.glow == 2 ? &bt_page_.phone_glow_at() : nullptr;
@@ -61116,7 +61116,7 @@ bool App::list_busy(PageId id, int64_t now)
 {
     bool busy = false;
     with_pivot_page(id, [&](auto& pg) { busy = pg.pivot_motion().active(now); });
-    return busy || (id == PageId::Bt && bt_page_.phone_lit(now));
+    return busy;
 }
 
 bool App::lift_may(int64_t now, ListGeom& g)
@@ -62574,7 +62574,8 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
                  (q && (list_shown_ != list_run_ver_ || !q->stage_fading(now))),
          full = page_full_, toast = rest_toast(now), press = press_stale();
     bool letter = letter_due(now), slid = strip_at(id, now) != strip_at_;
-    if (!moved && !stepped && !letter && !slid && !rest_due_ && !full && t == m.thumb && !toast && !press &&
+    bool card = id == PageId::Bt && (bt_page_.phone_lit(now) || bt_page_.phone_lit(m.at));
+    if (!moved && !stepped && !card && !letter && !slid && !rest_due_ && !full && t == m.thumb && !toast && !press &&
         list_rest_ver_ == rest_shown_ && !nav_due(now)) {
         tick_nones_ += !backend_.due() && !list_wait_;
         return true;
@@ -62606,6 +62607,8 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         l.add(g.r);
     if (stepped)
         l.add(steps.unite(list_step_rect_));
+    if (card)
+        l.add(bt_page_.phone_rect());
     if (letter)
         l.add(letter_look(now).r.unite(letter_drawn_.r));
     if (const Chrome* ch = slid ? chrome_of(id) : nullptr)
@@ -62662,6 +62665,8 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     list_step_rect_ = steps;
     letter_drawn_ = letter_look(now);
     strip_at_ = strip_at(id, now);
+    if (card)
+        bt_page_.phone_shown(now);
     toast_tailed_ = true;
     if (toast_on_)
         toast_drawn_rect_ = toast_.rect();

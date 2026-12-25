@@ -392,6 +392,7 @@ static_assert(layer_ids(LayerBlock::Press).first == kPressHalo && kPressStep == 
                   kPressRingHalo == kPressStep + kPressStepIds && kPressOver == kPressRingDisc + 1 &&
                   kPressCell == kPressOver + 2 && layer_ids(LayerBlock::Press).count == kPressParts,
               "the press layers fill the Press block: two halos, the steps, the ring parts, two over parts, two cells");
+constexpr int kCardPart = kPressRingHalo - kPressHalo;
 static_assert(RingRow::kRings <= kPressRings, "a ring row's rings lit at once fit the ring layers");
 static_assert(2 * (int64_t)tok::vol_glowRing * std::max(tok::detailRing, tok::detailBlockRing) / tok::vol_ring <
                   tok::detailRingGap,
@@ -7039,7 +7040,7 @@ private:
     SetParts set_parts_[8];
     uint32_t parts_pass_ = 0;
     uint32_t press_shown_ver(int k) const;
-    void press_ops(Frame& f, int view, Rect clip) const;
+    void press_ops(Frame& f, int view, Rect clip, bool fixed = false) const;
     void press_warm(const uint16_t* ids, int n);
     void lift_warm(bool on, fd::Warm by);
     bool press_hide(PageId id, int row, Rect box, uint64_t what, const RestLook& look);

@@ -483,6 +483,8 @@ bool over_cap(const JErr& err)
            (err.pub.msg_code == JERR_OUT_OF_MEMORY && fd_jstore_open());
 }
 
+constexpr int kArtScans = 100;
+
 struct JStop {
     jpeg_progress_mgr pub;
     const std::atomic<bool>* stop = nullptr;
@@ -496,6 +498,8 @@ void j_progress(j_common_ptr c)
         p->hit = true;
         ERREXIT(c, JERR_OUT_OF_MEMORY);
     }
+    if (((j_decompress_ptr)c)->input_scan_number > kArtScans)
+        ERREXIT(c, JERR_NOTIMPL);
 }
 
 int thumb_top(uint32_t want)
@@ -7263,6 +7267,9 @@ size_t ArtService::gate_left()
     if (!mem || gate <= 0 || !mem(anon, avail) || anon < 0)
         return ~(size_t)0;
     long left = gate - board::kAheadMarginKb - anon;
+    if constexpr (board::kRoomByFree)
+        if (avail >= 0)
+            left = std::min(left, avail - board::kAheadFloorKb);
     size_t n = left > 0 ? (size_t)left << 10 : 0;
     return n > pledge_ ? n - pledge_ : 0;
 }

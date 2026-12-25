@@ -264,6 +264,8 @@ public:
     size_t yield(size_t want, const Image* keep, bool part = false, bool preloaded = false);
     size_t give_back();
     size_t fit(long spare_kb);
+    size_t shed(size_t want, const Image* keep);
+    void hold_cap() { cap_ = std::max(bytes_, board::kTilesLow); }
     size_t cap() const { return cap_; }
     int ask_rows(int px, int per_row) const { return ask_budget(px, per_row, cap_); }
     void ahead_suspend(bool on);

@@ -245,8 +245,8 @@ constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";
 constexpr bool kUsbMaxPowerByMode = false;
 constexpr bool kSdManaged = true;
-constexpr MemBudget kMem{GateMode::Total, 344064, 169336, true, 134217728, 21233664, 5308416, 32, 4194304, 1048576,
-                         262144, 0, 3937428, 791700, 3745080};
+constexpr MemBudget kMem{GateMode::Total, 406528, 169336, true, 134217728, 21233664, 5308416, 32, 4194304, 1048576,
+                         262144, 0, 67108864, 791700, 3745080};
 constexpr long kMemFloorKb = 65536;
 constexpr MemPlay kMemPlay{0, 0};
 constexpr ArtPin kArtPin{};

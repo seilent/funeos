@@ -7749,7 +7749,7 @@ private:
     uint64_t cover_key_ = 0, cover_pic_ = 0, cover_img_id_ = 0, cover_img_key_ = 0, cover_ask_key_ = 0;
     const Image* cover_tile_ = nullptr;
     std::shared_ptr<BdImage> cover_img_;
-    int64_t cover_read_at_ = -1000000;
+    int64_t cover_read_at_ = -1000000, low_at_ = -1;
     uint32_t room_seq_ = 0;
     RoomWait mv_room_, mv_style_room_, cover_room_, style_cover_room_;
     uint32_t style_play_id_ = 0;

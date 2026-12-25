@@ -33653,6 +33653,23 @@ bool App::cover_room(int64_t now, const char* what, uint64_t id, long need, cons
                       (unsigned long long)id, freed >> 10, want, cover_anon_);
         }
     }
+    if constexpr (board::kTilesFreeKb > 0) {
+        bool low = yield && fresh && cover_anon_ >= 0 && cover_avail_ >= 0 && !floor_ok();
+        if (low && (low_at_ < 0 || now - low_at_ > 10 * kAheadReadMs)) {
+            low_at_ = now;
+        } else if (low && now - low_at_ >= kAheadReadMs) {
+            low_at_ = -1;
+            long want = board::kAheadFloorKb + copy + need + (long)(kArtArena >> 10) - cover_avail_;
+            size_t spare = tiles_.bytes() - std::min(tiles_.bytes(), board::kTilesLow);
+            if (size_t freed = tiles_.shed(std::min((size_t)want << 10, spare), tile)) {
+                tiles_.hold_cap();
+                room_freed();
+                read();
+                log_event("funeos: %s %016llx covers given back %zu kB of %ld kB short, %ld kB available after\n", what,
+                          (unsigned long long)id, freed >> 10, want, cover_avail_);
+            }
+        }
+    }
     bool ok = floor_ok() && anon_ok();
     if (!ok && log)
         log_event("funeos: %s %016llx held at the ask, avail %ld kB anon %ld kB copy %ld kB need %ld kB\n", what,

@@ -22,6 +22,8 @@ static_assert(!board::kArtPreload || board::kMem.tiles > kPreloadReserve, "a pre
 constexpr size_t kPreloadShare = board::kMem.tiles - kPreloadReserve;
 constexpr size_t kMapCountDefault = 65530;
 constexpr long kFitGapKb = 2048;
+static_assert(!board::kTilesFreeKb || board::kTilesFreeKb >= board::kAheadFloorKb + (long)(kArtArena >> 10) + 21,
+              "the covers leave free what the largest grid cover decode asks for");
 constexpr size_t kTileMaps = std::min<size_t>(board::kMem.tiles / 4096, 16384);
 static_assert(kTileMaps * 3 <= kMapCountDefault, "the tile cache's own maps stay under a third of the map count");
 constexpr size_t kGridCost = thumb_cost(std_px(kGridTile));
@@ -1199,11 +1201,17 @@ size_t TileCache::fit(long spare_kb)
     long over = spare_kb > 0 ? std::max(0L, spare_kb - kFitGapKb) : spare_kb;
     long long want = (long long)bytes_ + (long long)over * 1024;
     cap_ = (size_t)std::clamp<long long>(want, board::kTilesLow, board::kMem.tiles);
-    size_t was = bytes_;
-    for (auto it = lru_.end(); bytes_ > cap_ && it != lru_.begin();) {
+    return shed(bytes_ - std::min(bytes_, cap_), nullptr);
+}
+
+size_t TileCache::shed(size_t want, const Image* keep)
+{
+    size_t was = bytes_, to = was - std::min(was, want);
+    for (auto it = lru_.end(); bytes_ > to && it != lru_.begin();) {
         auto at = std::prev(it);
         auto e = map_.find(*at);
-        if (evictable(*at, e->second) && std::find(set_.begin(), set_.end(), *at) == set_.end())
+        if (&e->second.img != keep && evictable(*at, e->second) &&
+            std::find(set_.begin(), set_.end(), *at) == set_.end())
             drop(e);
         else
             it = at;

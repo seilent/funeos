@@ -269,10 +269,10 @@ constexpr bool kUsbMaxPowerByMode = true;
 constexpr bool kSdManaged = true;
 constexpr SetupForm kSetupForm = SetupForm::Format;
 constexpr MemBudget kMem{GateMode::Total, 262144, 0, false, 25165824, 4194304, 1048576, 32, 1048576, 4194304, 262144, 0,
-                         3937428, 791700, 467932};
+                         8388608, 791700, 467932};
 constexpr long kMemFloorKb = 8192;
 constexpr size_t kTilesLow = 2796202;
-constexpr long kTilesFreeKb = 16384;
+constexpr long kTilesFreeKb = 20480;
 constexpr MemPlay kMemPlay{24280, 2800};
 constexpr ArtPin kArtPin{};
 constexpr int kThumbPx[] = {232, 148, 299, 112, 25, 130};

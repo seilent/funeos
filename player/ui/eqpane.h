@@ -26,7 +26,7 @@ public:
     void open(EqStore* store, int output, int64_t now);
     void set_stages(bool on) { stages_ = on; }
     int stage() const { return output_ >= kEqOutputs; }
-    void sync(int64_t now);
+    void sync(int64_t now, bool frame = true);
     bool enter_build(int64_t now, bool held = false, bool land = false);
     void close(int64_t now);
     void land() { stage_at_ = -1; }
@@ -104,6 +104,11 @@ public:
     uint64_t row_fresh(std::vector<Rect>& out) const;
     void start_bright(std::vector<Rect>& out) const;
     bool touch_held() const { return touch_down_ && !touch_list_; }
+    bool follows() const
+    {
+        return stale() && !plain_ && !list_.pressed() && !touch_down_ && !list_.scroll().flinging() &&
+               !(served_ && enter_at_ >= 0 && store_->rev() == seen_rev_ && store_->levels_rev() == seen_levels_);
+    }
     bool settled() const { return !list_.moving() && !list_.pressed() && !touch_down_; }
     bool still(int64_t now) const
     {
@@ -284,7 +289,7 @@ private:
     bool stages_ = false;
     Rows rows_;
     ListView list_;
-    uint32_t rev_ = 0, levels_rev_ = 0;
+    uint32_t rev_ = 0, levels_rev_ = 0, seen_rev_ = 0, seen_levels_ = 0;
     uint64_t shape_ = 0;
     std::vector<uint64_t> stamps_;
     std::string peak_line_;
@@ -299,7 +304,7 @@ private:
     int start_dv_ = 0, start_view_ = 0;
     uint32_t change_seq_ = 0;
     Pose pose_ = Pose::Live;
-    bool served_ = false, landed_ = false;
+    bool served_ = false, landed_ = false, plain_ = false;
     Thumb was_thumb_;
     bool editing_ = false;
     uint64_t edit_key_ = 0;

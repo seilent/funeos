@@ -22,7 +22,7 @@ public:
     void start();
     void open(EqStore* store, int pivot, int64_t now, int stage = 0);
     int stage() const { return stage_; }
-    void sync(int64_t now);
+    void sync(int64_t now, bool frame = true);
     void set_scratch(Surface s, Surface leave = {})
     {
         scratch_ = s;

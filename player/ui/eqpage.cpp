@@ -35,10 +35,10 @@ void EqPage::open(EqStore* store, int pivot, int64_t now, int stage)
     dirty_ = true;
 }
 
-void EqPage::sync(int64_t now)
+void EqPage::sync(int64_t now, bool frame)
 {
     for (EqPane& q : panes_)
-        q.sync(now);
+        q.sync(now, frame);
 }
 
 void EqPage::confirm()

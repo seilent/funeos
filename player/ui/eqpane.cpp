@@ -103,10 +103,11 @@ void EqPane::open(EqStore* store, int output, int64_t now)
     dirty_ = true;
 }
 
-void EqPane::sync(int64_t now)
+void EqPane::sync(int64_t now, bool frame)
 {
     if (stale() && !(served_ && enter_at_ >= 0))
         build(now);
+    plain_ = plain_ && !frame;
 }
 
 bool EqPane::enter_build(int64_t now, bool held, bool land)
@@ -220,11 +221,15 @@ void EqPane::build(int64_t now, uint64_t focus, bool held)
     bool same = out.size() == rows_.v.size() &&
                 std::equal(out.begin(), out.end(), rows_.v.begin(),
                            [](const ERow& a, const ERow& b) { return row_key(a) == row_key(b); });
-    if (same && held && served_ && enter_at_ >= 0)
+    if (same && held && served_ && enter_at_ >= 0) {
+        seen_rev_ = store_ ? store_->rev() : 0;
+        seen_levels_ = store_ ? store_->levels_rev() : 0;
         return;
+    }
     uint64_t lit = lit_.row >= 0 && lit_.row < was ? row_key(rows_.v[(size_t)lit_.row]) : 0;
     rows_.v = std::move(out);
     if (!same) {
+        plain_ = true;
         end_change();
         int row = 0, col = 0;
         lit_.row = lit && rows_.find(lit, row, col) ? row : -1;
@@ -332,7 +337,7 @@ bool EqPane::value_of(const ERow& r, int& value) const
 bool EqPane::apply(const ERow& r, int value, int64_t now)
 {
     int cur = 0;
-    sync(now);
+    sync(now, false);
     if (!value_of(r, cur))
         return false;
     bool ok = r.kind == ERow::Preamp ? store_->set_preamp(output_, value, now)
@@ -584,6 +589,7 @@ void EqPane::take_scroll(Was& was)
 
 bool EqPane::enter_new(Was& was, int64_t now)
 {
+    plain_ = false;
     int n = (int)rows_.v.size();
     bool same = (int)was.keys.size() == n, moves = false;
     for (int i = 0; same && i < n; i++)

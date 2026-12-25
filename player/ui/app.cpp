@@ -12634,11 +12634,24 @@ void App::eq_rows_enter(int out, int64_t now)
         q->ready_rows();
 }
 
-void App::eq_rows_follow(int64_t now)
+void App::eq_rows_sync(int64_t now, bool frame)
 {
-    EqPane* q = phase_ == Phase::Page && !off_ && !move_.live() ? eq_pane() : nullptr;
-    if (q && q->settled())
+    EqPane* q = (phase_ == Phase::Page || style_on()) ? eq_pane() : nullptr;
+    bool turn = pdrag_;
+    if (q && !turn) {
+        PageId id = PageId::Eq;
+        if constexpr (board::kStyleUi)
+            id = style_on() ? style_.page_top() : top();
+        else
+            id = top();
+        with_pivot_page(id, [&](auto& pg) { turn = pg.pivot_motion().active(now); });
+    }
+    if (q && !turn && !move_.live() && !(lift_ && lift_->moving()) && q->follows())
         eq_rows_enter(q->output(), now);
+    if (q && at_top(PageId::Eq))
+        eq_.sync(now, frame);
+    else if (q)
+        q->sync(now, frame);
 }
 
 void App::eq_export(int64_t now)
@@ -12750,7 +12763,7 @@ void App::rename_tick(int64_t now)
 void App::open_eq_value(int64_t now)
 {
     if (EqPane* q = eq_pane())
-        q->sync(now);
+        q->sync(now, false);
     KbRequest r;
     if (eq_value_request(eq_value_, eq_value_out_, r))
         open_keyboard(std::move(r), now);
@@ -28355,8 +28368,8 @@ void App::adjust_refresh(int64_t now)
             row_menu(k, now);
         }
     }
-    if (EqPane* q = adj_ == Adj::Eq ? eq_pane() : nullptr)
-        q->sync(now);
+    if (adj_ == Adj::Eq)
+        eq_rows_sync(now, false);
     std::string l1, l2;
     std::vector<AdjustHud::Col> c = adjust_cols(l1, l2);
     adj_hud_.set(std::move(c), l2, now);
@@ -32569,10 +32582,8 @@ void App::tick_at(int64_t now)
         delete_exits(std::exchange(delete_waits_, {}), now);
     if (pair_due_)
         pair_leave(now);
-    if (bool fits = !eqs_.importing().empty(); eqs_.poll()) {
+    if (eqs_.poll()) {
         eqs_.settle();
-        if (fits && eqs_.importing().empty())
-            eq_rows_follow(now);
         eq_changed(now);
     }
     if (pled_.pending() || hearts_.pending()) {
@@ -36216,6 +36227,10 @@ const char* App::style_term(bool pan) const
             return "pending_lists_ && !pending_ && page_settled()";
         if (const char* t = style_.motion_term(now_, pan && style_parts_shown()))
             return t;
+        if ((at_top(PageId::Eq) && eq_.stale()) ||
+            (at_top(PageId::Bt) && bt_page_.pivot() == BtPage::Eq && bt_page_.eq_pane().stale()) ||
+            (at_top(PageId::UsbDac) && usb_dac_page_.pivot() == UsbDacPage::Eq && usb_dac_page_.eq_pane().stale()))
+            return "an eq page is stale in a style";
         if (style_.page_rest() && page_animating(style_.page_top(), now_, false))
             return "style_.page_rest() && page_animating(style_.page_top(), now_, false)";
         return page_full_ || style_.due() ? "style" : nullptr;
@@ -55591,10 +55606,7 @@ void App::frame_at(int64_t now, Presenter& p)
             frame_storage(now);
             frame_services(now);
             auto_notice(now);
-            if (at_top(PageId::Eq))
-                eq_.sync(now);
-            else if (EqPane* q = eq_pane())
-                q->sync(now);
+            eq_rows_sync(now);
             if (boot_logo_frame(now, p))
                 return;
             style_page(now, p);
@@ -55666,10 +55678,7 @@ void App::frame_at(int64_t now, Presenter& p)
         playlists_.sync(now);
     if (phase_ == Phase::Page && top() == PageId::Hub && hub_.lists_stale(player_))
         hub_.sync_lists(player_);
-    if (phase_ == Phase::Page && top() == PageId::Eq)
-        eq_.sync(now);
-    else if (EqPane* q = phase_ == Phase::Page ? eq_pane() : nullptr)
-        q->sync(now);
+    eq_rows_sync(now);
     if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_, recent_sig()) &&
         over_ == Over::None && history_.idle(now)) {
         rt_give();

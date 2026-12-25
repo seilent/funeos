@@ -6824,6 +6824,23 @@ private:
         void set_twin(bool on) { (void)on; }
         void set_rest(bool on) { (void)on; }
     };
+    struct RescanRest {
+        static constexpr bool kRestFrame = true;
+        App& a;
+        bool content_due(int64_t now) const { return band_text_due(a.rescan_band_, now, a.rescan_step()); }
+        bool rest_busy(int64_t now) const
+        {
+            (void)now;
+            return false;
+        }
+        Thumb rest_thumb(int64_t now)
+        {
+            (void)now;
+            return {};
+        }
+        void set_twin(bool on) { (void)on; }
+        void set_rest(bool on) { a.rescan_rest_ = on; }
+    };
     template <class F> bool with_rest_page(PageId id, F&& f)
     {
         auto go = [&](auto& pg) {
@@ -6885,6 +6902,10 @@ private:
         case PageId::Wb: {
             WbRest w{*this};
             return go(w);
+        }
+        case PageId::Rescan: {
+            RescanRest r{*this};
+            return go(r);
         }
         default:
             return false;
@@ -7565,7 +7586,8 @@ private:
     ScanStatus scan_status_ = ScanStatus::Done, rebuild_end_ = ScanStatus::Done;
     bool rebuild_ended_ = false;
     std::string rebuild_card_;
-    bool scan_good_ = true, rescan_touch_ = false, rescan_drawn_ = false, scan_failed_ = false, scan_fail_owed_ = false;
+    bool scan_good_ = true, rescan_touch_ = false, rescan_drawn_ = false, rescan_rest_ = false;
+    bool scan_failed_ = false, scan_fail_owed_ = false;
     bool join_over_ = false;
     mutable std::weak_ptr<const Snapshot> link_dir_snap_;
     mutable uint32_t link_dir_track_ = kNone;

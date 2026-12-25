@@ -22703,10 +22703,13 @@ void App::render_rescan(Canvas& c, int64_t now, bool bare)
     page_ground(c, kScreen, ui_scheme());
     if (!bare)
         rescan_chrome_.draw(c, fonts_, now);
-    if (!((over_ == Over::Dialog || over_ == Over::Guard) && !over_moving_ && !over_closing_)) {
+    if (rescan_rest_ || !((over_ == Over::Dialog || over_ == Over::Guard) && !over_moving_ && !over_closing_)) {
         fonts_.draw(c, role::listCount.style(), "scanning", to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,
                     alpha256(role::listCount.alpha));
-        draw_band(rescan_band_, c, now, -1, rescan_step(), tok::page_contentTop, true);
+        if (rescan_rest_)
+            band_text(c, rescan_band_, tok::page_contentTop, 0, 0, 256);
+        else
+            draw_band(rescan_band_, c, now, -1, rescan_step(), tok::page_contentTop, true);
     }
     if (phase_ == Phase::Page || (style_on() && held(PageId::Rescan)))
         rescan_drawn_ = true;
@@ -59759,7 +59762,12 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
             o->a = alpha256(t.a);
         }
     toast_step(now);
-    toast_ops(f, 4, 5, 6);
+    if (id == PageId::Rescan) {
+        band_ops(f, rescan_band_, now, -1, tok::page_contentTop);
+        toast_ops(f, 5, 6, 7);
+    } else {
+        toast_ops(f, 4, 5, 6);
+    }
     if (nav_up(now))
         nav_ops(f, kNavBand, now);
     return t;
@@ -59803,12 +59811,12 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     bool pic = list && list_pic_.on && backend_.gpu_on() && !backend_.cpu_run(),
          pic_due = pic && list_pic_.drawn && (pic_stale(g) || backend_.layer_whole(kPageList, list_ver_, list_rows_));
     bool fading = (fade && fade->fading(now)) || letter_moves(id, now), letter = letter_due(now),
-         slid = strip_at(id, now) != strip_at_;
+         slid = strip_at(id, now) != strip_at_, band = id == PageId::Rescan;
     DrawMark was;
     page_mark(id, was, false);
     bool thumb_off = !fading && was.thumb.on() && rest_thumb(id, now) != was.thumb;
-    if (!fading && !letter && !slid && !rest_due_ && !page_full_ && !change && !toast && !press && !swap && !thumb_off &&
-        rest_shown_ == rest_ver_ && !moved && !pic_due && !nav_due(now))
+    if (!fading && !letter && !slid && !band && !rest_due_ && !page_full_ && !change && !toast && !press && !swap &&
+        !thumb_off && rest_shown_ == rest_ver_ && !moved && !pic_due && !nav_due(now))
         return refuse();
     d = {};
     uint32_t qv = backend_.layer_whole(kRestPage, rest_ver_)             ? rest_ver_
@@ -59832,7 +59840,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         return true;
     }
     if (!rest_due_ && !page_full_ && qv == rest_shown_ && !moved && !toast_.visible(now) && !toast_drawn_ &&
-        !was.thumb.on() && !rest_thumb(id, now).on() && !press && !pic_due && !letter && !slid && !nav_due(now))
+        !was.thumb.on() && !rest_thumb(id, now).on() && !press && !pic_due && !letter && !slid && !band && !nav_due(now))
         return true;
     DrawMark m;
     page_mark(id, m, false);
@@ -59859,6 +59867,8 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         l.add(list_step_rect_);
     if (letter)
         l.add(letter_look(now).r.unite(letter_drawn_.r));
+    if (band)
+        l.add(mount_bar(tok::page_contentTop));
     if (const Chrome* ch = slid ? chrome_of(id) : nullptr)
         l.add(ch->label_band());
     if (t != m.thumb)
@@ -59919,6 +59929,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         return true;
     letter_drawn_ = letter_look(now);
     strip_at_ = strip_at(id, now);
+    rescan_drawn_ = rescan_drawn_ || band;
     toast_tailed_ = true;
     if (toast_on_)
         toast_drawn_rect_ = toast_.rect();

@@ -2287,6 +2287,7 @@ public:
         return (menu_stale_ && qp_front_) || (peek_stale_ && !qp_front_ && prefs().quickplay);
     }
     bool saver_shown() const { return saver_.shown(); }
+    int64_t saver_shown_at() const { return saver_.shown_at(); }
     bool wake_live() const { return wake_.t0 >= 0; }
     bool saver_behind() const
     {

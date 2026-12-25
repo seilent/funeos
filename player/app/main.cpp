@@ -16969,6 +16969,41 @@ size_t frame_dump(Presenter& p, App& app, const Secrets& last, const std::string
     return ok ? n : 0;
 }
 
+#ifdef FD_GL
+void scan_dump(Presenter& p, App& app, const Secrets& last, const std::string& path)
+{
+    if constexpr (board::kGlLoss == board::GlLoss::End) {
+        if (!log_info_on())
+            return;
+        int64_t t0 = now_ns();
+        Buffer scan;
+        Surface so = scan.surface();
+        uint32_t seq = 0, after = 0;
+        int front = 0;
+        bool got = false;
+        for (int k = 0; k < 3 && !(got && after == seq); k++) {
+            uint32_t sq = 0;
+            Presenter::S s = p.shown(&sq);
+            if (!s.px)
+                break;
+            for (int y = 0; y < so.h; y++)
+                copy_px(so.row(y), s.row(y), so.w);
+            auto lk = p.scan_lock();
+            front = p.scan_front(&after);
+            seq = sq;
+            got = true;
+        }
+        if (!got)
+            return;
+        bool trail = after != seq || seq != p.posted_seq();
+        black_secrets(so, app, last, trail);
+        write_atomic(path, scan.pix.data(), scan.pix.size() * sizeof(Pix), "", 0600);
+        log_info("funeos: scan dump seq %u %s%s%s in %lld ms\n", seq, front >= 2 ? "gpu" : "cpu",
+                 after == seq ? "" : " torn", trail ? " blacked" : "", (long long)((now_ns() - t0) / 1000000));
+    }
+}
+#endif
+
 }
 
 static_assert(kLauncherIface == 3);
@@ -18079,6 +18114,25 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     walk.book_queue = [&player] { return player.book_queue(); };
     walk.percent = [&player] { return player.percent(); };
     DevCtl devctl(app, in, dirs.run, dev_dir);
+    int64_t sv_shot_from = -1;
+    size_t sv_shot_n = 0;
+    auto saver_shots = [&](int64_t now) {
+        static constexpr int64_t kAt[] = {0, 150, 400};
+        int64_t from = app.saver_shown() ? app.saver_shown_at() : -1;
+        if (from != sv_shot_from) {
+            sv_shot_from = from;
+            sv_shot_n = FD_DEV_FLAG(dev_dir, "savershots") ? 0 : std::size(kAt);
+        }
+        if (from < 0 || sv_shot_n == std::size(kAt) || now - from < kAt[sv_shot_n])
+            return;
+        std::string name = dirs.run + "/funeos.sv" + std::to_string(kAt[sv_shot_n++]);
+        frame_dump(p, app, hid, name + ".fb", name + ".state", 0644);
+#ifdef FD_GL
+        scan_dump(p, app, hid, name + ".scan");
+#endif
+        log_info("funeos: saver shot %s, frame %u, %lld ms after the start\n", name.c_str(), p.posted_seq(),
+                 (long long)(now - from));
+    };
     devctl.playing = [&player] { return player.playing(); };
     devctl.volume = [&player] {
         return player.mix_scope() ? std::max(player.volume(), player.phone_level()) : player.volume();
@@ -19280,36 +19334,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                         if (FD_DEV_FLAG(dev_dir, "glmiss"))
                             GlBackend::dev_miss();
 #endif
-                        if constexpr (board::kGlLoss == board::GlLoss::End)
-                            if (log_info_on()) {
-                                int64_t t0 = now_ns();
-                                Buffer scan;
-                                Surface so = scan.surface();
-                                uint32_t seq = 0, after = 0;
-                                int front = 0;
-                                bool got = false;
-                                for (int k = 0; k < 3 && !(got && after == seq); k++) {
-                                    uint32_t sq = 0;
-                                    Presenter::S s = p.shown(&sq);
-                                    if (!s.px)
-                                        break;
-                                    for (int y = 0; y < so.h; y++)
-                                        copy_px(so.row(y), s.row(y), so.w);
-                                    auto lk = p.scan_lock();
-                                    front = p.scan_front(&after);
-                                    seq = sq;
-                                    got = true;
-                                }
-                                if (got) {
-                                    bool trail = after != seq || seq != p.posted_seq();
-                                    black_secrets(so, app, hid, trail);
-                                    write_atomic(dirs.run + "/funeos.scan", scan.pix.data(),
-                                                 scan.pix.size() * sizeof(Pix), "", 0600);
-                                    log_info("funeos: scan dump seq %u %s%s%s in %lld ms\n", seq,
-                                             front >= 2 ? "gpu" : "cpu", after == seq ? "" : " torn",
-                                             trail ? " blacked" : "", (long long)((now_ns() - t0) / 1000000));
-                                }
-                            }
+                        scan_dump(p, app, hid, dirs.run + "/funeos.scan");
                         if (log_info_on() && FD_DEV_FLAG(dev_dir, "slotdump"))
                             app.slot_dump(dirs.run);
 #endif
@@ -20617,6 +20642,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             st.frame(ph, work, b, q, p.posted_seq(), p.pan_records(), log_info_on() ? (uint32_t)p.period_us() : 0,
                      app.np_shifts(), app.arrive_misses(), FrameRing::us_of(app.take_leave_band()), np_move,
                      app.none_ticks() != none0, input);
+#if FD_DEVCTL
+            saver_shots(b / 1000000);
+#endif
             if (input >= 0 && p.pan_records() && p.posted_seq() == q)
                 input_ns = input_ns < 0 ? input : std::min(input_ns, input);
             PaceFrame pace_f;

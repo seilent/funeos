@@ -75,7 +75,7 @@ public:
 
 private:
     struct Files {
-        std::string supply, mv, ma, temp;
+        std::string supply, mv, ma, temp, soc;
         bool found = false;
     };
 
@@ -123,6 +123,20 @@ private:
         return own;
     }
 
+    static std::string zone(const std::string& supply, const char* type)
+    {
+        std::string dir = supply.substr(0, supply.rfind('/')) + "/../thermal/", at;
+        if (DIR* d = opendir(dir.c_str())) {
+            while (dirent* e = readdir(d))
+                if (at.empty() && e->d_name[0] != '.' && trim(read_small(dir + e->d_name + "/type")) == type)
+                    at = dir + e->d_name + "/temp";
+            closedir(d);
+        }
+        return at;
+    }
+
+    static std::string soc(const Files& f) { return f.soc.empty() ? "" : " soc " + scaled(f.soc, 1000, true, "C"); }
+
     static std::string reads(Files& f)
     {
         if (!f.found) {
@@ -130,6 +144,7 @@ private:
             f.mv = field(f.supply, "voltage_now");
             f.ma = field(f.supply, "current_now");
             f.temp = field(f.supply, "temp");
+            f.soc = zone(f.supply, "mtktscpu");
         }
         std::string st = trim(read_small(f.supply + "/status"));
         return (st.empty() ? "-" : st) + " " + scaled(f.mv, 1000, false, "mV") + " " +
@@ -144,7 +159,10 @@ private:
         std::string tail = std::string(" ext") + bit(s.external) + " cable" + bit(s.cable) + " charging" +
                            bit(s.charging) + " screen" + bit(s.screen) + " play" + bit(s.playing) + " bt" + bit(s.bt) +
                            " wifi" + bit(s.wifi);
-        return [f = files_, head = std::move(head), tail = std::move(tail)] { return head + reads(*f) + tail; };
+        return [f = files_, head = std::move(head), tail = std::move(tail)] {
+            std::string mid = reads(*f);
+            return head + mid + tail + soc(*f);
+        };
     }
 
     std::shared_ptr<Files> files_;

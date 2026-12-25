@@ -1214,13 +1214,18 @@ void Fonts::vertical_units(const TextStyle& st, std::string_view s, VertTurn tur
         int cy = ink ? scale64(y0 + y1, px, u) / 2 : 0;
         v.g.push_back({(uint16_t)fi, 0, 0, gid, byte, -cx, y + step / 2 + cy + rise_at(f, px), {}});
     };
+    auto midway = [&](int fi, uint32_t gid) {
+        Face& f = face(fi);
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        int mid = bounds(f, (int)gid, x0, y0, x1, y1) ? scale64(y0 + y1, px, upem_at(f, px)) / 2 : 0;
+        return -mid - rise_at(f, px);
+    };
     auto mark = [&](int fi, uint32_t gid, uint32_t byte) {
         Face& f = face(fi);
-        int u = upem_at(f, px), adv = 0, lsb = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        int adv = 0, lsb = 0;
         stbtt_GetGlyphHMetrics(f.info, (int)gid, &adv, &lsb);
-        int mid = bounds(f, (int)gid, x0, y0, x1, y1) ? scale64(y0 + y1, px, u) / 2 : 0;
-        v.g.push_back({(uint16_t)fi, 90, 0, gid, byte, -mid - rise_at(f, px), 0, {}});
-        return scale64(adv, px, u);
+        v.g.push_back({(uint16_t)fi, 90, 0, gid, byte, midway(fi, gid), 0, {}});
+        return scale64(adv, px, upem_at(f, px));
     };
     for (size_t i = 0; i < n;) {
         if (bidi_ignorable(cp[i])) {
@@ -1232,10 +1237,12 @@ void Fonts::vertical_units(const TextStyle& st, std::string_view s, VertTurn tur
             bool space = blank(cp[i]);
             while (j < n && blank(cp[j]) == space && (space || all || orient(cp[j]) == kTurn))
                 j++;
+            auto only = [&](auto&& of) { return std::all_of(cp.begin() + (long)i, cp.begin() + (long)j, of); };
+            bool calls = !all && !space && only([](uint32_t c) { return c == '!' || c == '?'; }),
+                 dots = !all && !space && only([](uint32_t c) { return c == '.'; });
+            j = calls ? std::min(j, i + 2) : j;
             bool tcy = !all && !space && j - i <= 2 &&
-                       std::all_of(cp.begin() + (long)i, cp.begin() + (long)j, [](uint32_t c) {
-                           return c >= '0' && c <= '9';
-                       });
+                       (calls || only([](uint32_t c) { return c >= '0' && c <= '9'; }));
             if (space && roman == units.size() && j < n && script_of(cp[j]) == Script::Latin) {
                 unit(g0, i, j, em / 2, true);
                 i = j;
@@ -1263,9 +1270,11 @@ void Fonts::vertical_units(const TextStyle& st, std::string_view s, VertTurn tur
                 i = j;
                 continue;
             }
+            TextStyle close = st;
+            close.track64 = tcy ? 0 : st.track64;
             std::shared_ptr<const TextLayout> l =
-                find_layout(st, std::string_view(text).substr(at[i], at[j] - at[i]), Dir::Ltr, false, 0);
-            GlyphRun r = run(st, *l, 0, l->text.size());
+                find_layout(close, std::string_view(text).substr(at[i], at[j] - at[i]), Dir::Ltr, false, 0);
+            GlyphRun r = run(close, *l, 0, l->text.size());
             v.complete = v.complete && r.complete;
             int asc = 0, desc = 0;
             if (!r.g.empty()) {
@@ -1282,7 +1291,8 @@ void Fonts::vertical_units(const TextStyle& st, std::string_view s, VertTurn tur
                         v.g.push_back({g.face, 0, 0, g.gid, byte, g.x64 + g.dx64 - r.width64 / 2,
                                        (em - asc - desc) / 2 + asc + g.dy64, {}});
                     else
-                        v.g.push_back({g.face, 90, 0, g.gid, byte, (desc - asc) / 2 - g.dy64, g.x64 + g.dx64, {}});
+                        v.g.push_back({g.face, 90, 0, g.gid, byte,
+                                       dots ? midway(g.face, g.gid) : (desc - asc) / 2 - g.dy64, g.x64 + g.dx64, {}});
                 }
             unit(g0, i, j, tcy ? em : r.width64, space);
             i = j;

@@ -20,7 +20,7 @@ constexpr uint64_t image_room()
     if constexpr (board::card_stage(board::kUpdateKind))
         for (size_t i = 0; i < kUptBoard.entries; i++)
             n += kUptBoard.caps[i];
-    return std::max(n, kUpdReserve);
+    return std::max(std::min(n, kUptBoard.total), kUpdReserve);
 }
 
 }

@@ -193,6 +193,8 @@ public:
     bool format_too_small() const { return sd_.format_too_small(); }
     bool card_unfinished() const { return sd_.card_unfinished(); }
     bool card_errors() const { return sd_.errors_held(); }
+    bool card_returning() const { return sd_.returning(); }
+    bool card_ro_check() const { return sd_.card_ro_check(); }
     bool recovery_card() const { return sd_.recovery_card(); }
     bool format_whole() const { return sd_.format_whole(); }
     std::string card_id() const { return sd_.card_id(); }

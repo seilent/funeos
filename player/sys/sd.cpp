@@ -131,6 +131,8 @@ bool exfat_ro(const std::string& type) { return board::kExfatReadOnly && type ==
 
 int64_t repair_ms(const FatVolume& v) { return v.fs == "exfat" ? kRepairMs + kCheckSlackMs : v.fix_scale * kRepairMs; }
 
+constexpr int kBackMs[] = {0, 5000, 20000, 60000};
+constexpr int64_t kBackSpanMs = 600000;
 constexpr int64_t kReleaseMs = 10000, kMountWaitMs = 30000, kIoLateMs = 10000, kSeqWaitMs = 5000;
 
 bool numeric(const char* s)
@@ -1275,8 +1277,16 @@ void SdMachine::set(SdState s)
     seen_ = false;
     if (s != state_)
         log_event("funeos: sd %s -> %s\n", sd_state_name(state_), sd_state_name(s));
-    if (s != SdState::Mounted)
+    if (s != SdState::Mounted) {
         dir_key_.clear();
+        if (back_due_) {
+            back_due_ = 0;
+            backs_--;
+            ro_noted_ = false;
+        }
+        if (s != SdState::Releasing)
+            single_ = false;
+    }
     if (s == SdState::Mounted) {
         held_ = false;
         MountLine m;
@@ -1284,6 +1294,7 @@ void SdMachine::set(SdState s)
     }
     if (s == SdState::CardOut) {
         pend_tried_ = io_failed_ = fmt_type_ = held_ = false;
+        backs_ = 0;
         refused_.clear();
         made_.clear();
         reused_ = noted_ = busy_noted_ = false;
@@ -2124,6 +2135,7 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
             boot_end_ = true;
         } else {
             append(rw ? adopt_kind(j) : AppendKind::Restart);
+            single_ = rw && known_single();
             opened();
         }
         boot_run_ = 0;
@@ -2681,6 +2693,8 @@ void SdMachine::power_release(int64_t bound, bool repair, bool recovery)
             return;
         }
         std::string mnt = p_.mnt, n = node_of(p_.block, disk_, m.src), part = p_.dev + "/" + n;
+        if ((mount_opts(m.opts).flags & MS_RDONLY) && !ro_by_check_ && !hw_ro() && !exfat_ro(m.type))
+            record("deep");
         std::string line = record_line();
         bool vol = !line.empty() && !n.empty();
         auto j = std::make_shared<SdJob>();
@@ -3095,15 +3109,10 @@ void SdMachine::check()
         } else if (!mt) {
             lost();
         } else if (!ro_noted_ && (mount_opts(m.opts).flags & MS_RDONLY)) {
-            mode_ro();
-            fprintf(stderr, "funeos: sd %s mounted read only\n", m.src.c_str());
-            hooks_.note(hw_ro() || !checkable() ? SdNote::ReadOnly : SdNote::ReadOnlyCheck);
-            hooks_.card_writable(false);
-            if (!ro_by_check_ && trim(read_small(p_.block + "/" + d + "/ro")) != "1") {
-                hooks_.raw_ok(false);
-                if (have_vol_)
-                    record("deep");
-            }
+            turned_ro(m);
+        } else if (back_due_ && now() >= back_due_ && !io_.busy()) {
+            back_due_ = 0;
+            remount_rw(nullptr);
         } else {
             seen_ = true;
             seen_mount_ = std::move(m);
@@ -3152,6 +3161,48 @@ void SdMachine::check()
         child();
         return;
     }
+}
+
+void SdMachine::turned_ro(const MountLine& m)
+{
+    mode_ro();
+    fprintf(stderr, "funeos: sd %s mounted read only\n", m.src.c_str());
+    hooks_.card_writable(false);
+    bool driver = !ro_by_check_ && !hw_ro();
+    if (driver) {
+        hooks_.raw_ok(false);
+        if (have_vol_)
+            record("deep");
+    }
+    if (driver && single_ && checkable() && !pend_has(vol_)) {
+        int64_t t = now();
+        int most = (int)(sizeof kBackMs / sizeof kBackMs[0]);
+        if (t - back_at_ >= kBackSpanMs)
+            backs_ = 0;
+        if (backs_ < most) {
+            back_due_ = back_at_ = t + kBackMs[backs_++];
+            log_event("funeos: sd remount rw in %d ms, %d of %d\n", (int)(back_due_ - t), backs_, most);
+            return;
+        }
+        fprintf(stderr, "funeos: sd turned read only %d times within %d min of each other, read only until a check\n",
+                backs_ + 1, (int)(kBackSpanMs / 60000));
+    }
+    hooks_.note(card_ro_check() ? SdNote::ReadOnlyCheck : SdNote::ReadOnly);
+}
+
+bool SdMachine::card_ro_check() const
+{
+    if (hw_ro() || exfat_ro(mount_type_) || !checkable())
+        return false;
+    if (!errors_held())
+        return true;
+    FatRecord r = fat_record(record_line());
+    return !r.torn && (r.fix || (pend_has(vol_) && (r.fixfail < 2 || vol_.fs == "exfat")));
+}
+
+bool SdMachine::known_single() const
+{
+    return have_vol_ && vol_.fs == "exfat" && fat_record(record_line()).cls == "reported";
 }
 
 void SdMachine::uevent(const Uevent& e)
@@ -3875,6 +3926,7 @@ bool SdMachine::wants_check(const std::string& d, int r, const FatVolume& v)
     }
     bool need = forced || r == kFatBlocking || pend_has(v) || fat_probe(v, read_small(p_.record)) == kFatProbeCheck;
     if (!need) {
+        single_ = known_single();
         std::string line = record_line();
         if (line.compare(0, 8, "checked ") == 0)
             mount_kind_ = AppendKind::Proven;
@@ -4088,6 +4140,9 @@ void SdMachine::check_end(char stopped)
         fprintf(stderr, "funeos: sd repair io end counted after the check\n");
     }
     bool ex = have_vol_ && vol_.fs == "exfat";
+    single_ = ex && cls == kFatReport;
+    if (cls == kFatClean || cls == kFatReport)
+        backs_ = 0;
     if (ex && (cls == kFatClean || cls == kFatReport || cls == kFatNotChecked) && pend_has(vol_))
         pend_drop();
     FatRecord was = fat_record(record_line());
@@ -4312,6 +4367,7 @@ void SdMachine::remount_rw(std::function<void(bool)> after)
                ro_by_check_ = ro_noted_ = false;
                log_event("funeos: sd remounted rw\n");
                hooks_.card_writable(true);
+               hooks_.raw_ok(true);
            }
            if (after)
                after(e == 0);
@@ -4636,6 +4692,9 @@ void SdMachine::repair_end()
     std::string res = read_small(out);
     bool ro_only = false, need = false, card = false;
     int cls = fold(res, fix_vol_, &ro_only, &need, &card);
+    single_ = cls == kFatReport && fix_vol_.fs == "exfat";
+    if (cls == kFatClean || cls == kFatReport)
+        backs_ = 0;
     if (fix_launcher_)
         ::unlink(p_.fix_fold.c_str());
     fix_counted_ = fix_launcher_ = false;

@@ -327,6 +327,8 @@ public:
     FormatFs card_fs() const;
     bool checking() const { return check_ > 0 || !due_.empty(); }
     bool checkable() const { return formattable() && !checking(); }
+    bool returning() const { return back_due_ != 0; }
+    bool card_ro_check() const;
     bool errors_held() const;
     int check_card();
     void stop_check();
@@ -464,6 +466,8 @@ private:
     void reap_checks();
     void check_end(char stopped = 0);
     void remount_rw(std::function<void(bool)> after);
+    void turned_ro(const MountLine& m);
+    bool known_single() const;
     void mode_ro();
     void opened();
     bool appendable(const std::string& line) const;
@@ -560,6 +564,9 @@ private:
     bool held_ = false, pend_ok_ = false, fmt_added_ = false;
     uint32_t run_ids_ = 0;
     int64_t run_moved_ = 0, prog_at_ = 0;
+    int64_t back_due_ = 0, back_at_ = 0;
+    int backs_ = 0;
+    bool single_ = false;
 };
 
 }

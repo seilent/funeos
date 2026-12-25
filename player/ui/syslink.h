@@ -202,6 +202,8 @@ public:
     virtual bool card_checkable() const = 0;
     virtual bool card_checking() const = 0;
     virtual bool card_errors() const { return false; }
+    virtual bool card_returning() const { return false; }
+    virtual bool card_ro_check() const { return false; }
     virtual int check_card() = 0;
     virtual bool card_ejected() const { return false; }
     virtual std::string card_named() const { return {}; }
@@ -325,6 +327,8 @@ public:
     bool card_checkable() const override { return s_.checkable(); }
     bool card_checking() const override { return s_.checking(); }
     bool card_errors() const override { return s_.card_errors(); }
+    bool card_returning() const override { return s_.card_returning(); }
+    bool card_ro_check() const override { return s_.card_ro_check(); }
     int check_card() override { return s_.check_card(); }
     bool card_ejected() const override { return s_.card_ejected(); }
     std::string card_named() const override { return s_.card_named(); }

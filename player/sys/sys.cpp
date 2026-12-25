@@ -130,6 +130,7 @@ bool Sys::open() { return sock_.open(); }
 void Sys::start(int64_t now)
 {
     batt_.start(now);
+    usb_.set_online(batt_.usb());
     cable_ = cable();
     if (*board::kAxpReg)
         charge_.start(cable_);
@@ -1138,6 +1139,7 @@ void Sys::tick(int64_t now)
         sd_.check();
         read_hold();
         mtp_card();
+        usb_.set_online(batt_.usb());
         usb_.poll();
         usbnet_.poll(usb_.web_up() && !netoff_);
         bool poll = polls_++ % 5 == 0;

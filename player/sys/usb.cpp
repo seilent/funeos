@@ -133,7 +133,6 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     UsbPaths p;
     p.gadget = root + board::kernel().gadget_path;
     p.udc = root + "/sys/class/udc";
-    p.online = root + board::kUsbOnline;
     p.session = run_dir + "/funeos.usb";
     p.charge = dev_dir + "/charge";
     p.start_ok = root + "/tmp/funeos/start.ok";
@@ -175,7 +174,7 @@ bool Usb::bound() const { return !trim(read_small(p_.gadget + "/UDC")).empty(); 
 
 bool Usb::cable_waits() const
 {
-    return board::kernel().gadget == board::Gadget::Configfs && switch_failed_ && trim(read_small(p_.online)) != "1";
+    return board::kernel().gadget == board::Gadget::Configfs && switch_failed_ && online_ != 1;
 }
 
 bool Usb::mtp_left()
@@ -474,13 +473,12 @@ void Usb::poll()
     }
     watchdog();
     unbound_check();
-    std::string online = trim(read_small(p_.online));
     bool cfs = board::kernel().gadget == board::Gadget::Configfs;
     int64_t now = ops_.now_ms();
     if (state_ != "DISCONNECTED")
         switch_at_ = -1;
-    bool gone = online == "0" || (state_ == "DISCONNECTED" && (cfs ? was_bound_ : switch_at_ < 0));
-    if (gone || online != "1" || state_ != "addressed" || !bound())
+    bool gone = online_ == 0 || (state_ == "DISCONNECTED" && (cfs ? was_bound_ : switch_at_ < 0));
+    if (gone || online_ != 1 || state_ != "addressed" || !bound())
         stuck_ms_ = -1;
     else if (stuck_ms_ < 0)
         stuck_ms_ = now;

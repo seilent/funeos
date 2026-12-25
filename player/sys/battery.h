@@ -45,6 +45,7 @@ public:
     bool charging_now() const { return status_ == "Charging"; }
     bool external() const { return ext_; }
     bool powered() const { return powered_; }
+    int usb() const { return usb_; }
     bool cable() const { return (!p_.ac.empty() && ac_ != 0) || usb_ != 0; }
     bool cable_now() const;
     bool take(BatteryEvent& e);

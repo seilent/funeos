@@ -40,7 +40,7 @@ inline std::vector<UsbMode> usb_picks()
 enum class UsbLeave { Manual, Charge, PowerOff, Other, Audio, Mtp, Web };
 
 struct UsbPaths {
-    std::string gadget, udc, online, session, charge, start_ok, start_ok_old, feedback, inquiry, ffs, proc, script,
+    std::string gadget, udc, session, charge, start_ok, start_ok_old, feedback, inquiry, ffs, proc, script,
         fail, role, composite, ntb;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
@@ -53,6 +53,7 @@ struct UsbEvent {
 class Usb {
 public:
     Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops, Mtp* mtp = nullptr);
+    void set_online(int v) { online_ = v; }
     void poll();
     void mtp_poll();
     void mtp_quit(int64_t bound_ms);
@@ -153,7 +154,7 @@ private:
     UsbMode row_;
     bool ask_ = true;
     std::string state_;
-    int gone_ = 0;
+    int gone_ = 0, online_ = -1;
     bool dialog_ = false, charge_file_ = false, unplug_error_ = false, failed_ = false, row_set_ = false;
     bool fb_want_ = true, fb_failed_ = false;
     bool plugged_ = false, mtp_blocked_ = false, mtp_noted_ = false, switch_noted_ = false, switch_failed_ = false;

@@ -414,6 +414,23 @@ stamp() {
     echo "$x"
 }
 
+freekb() {
+    df -k "$1" 2> /dev/null | awk 'NR > 1 && NF > 4 {f = $(NF - 2)} END {print f}'
+}
+
+unpart() {
+    local g p
+    for g in "$1"/*.part.*; do
+        [ -f "$g" ] || [ -d "$g" ] || continue
+        [ ! -L "$g" ] || continue
+        p=${g##*.part.}
+        case $p in '' | *[!0-9]*) continue ;; esac
+        [ "$p" = $$ ] && continue
+        live "$p" && continue
+        rm -rf "${g:?}" && say "part ${g##*/} of a writer that is gone removed"
+    done
+}
+
 built() {
     local b= m
     read -r b 2> /dev/null < "$r/etc/funeos/build"
@@ -488,9 +505,14 @@ card_dev() {
     [ "$lfs $lnode" != "none $b" ] && [ -e "$r$k/$lnode" ] && echo "$r$k/$lnode"
 }
 
+card_rw() {
+    awk '$2 == "/mnt/sd_0" && ("," $4 ",") ~ /,rw,/ { f = 1 } END { exit !f }' "$pr/mounts" 2> /dev/null
+}
+
 pend_card() {
     local p k x rc=0
     [ -s "$d/fatfix.pend" ] || return 1
+    [ -e "$r/usr/bin/funeos-fatck" ] || ! card_rw || return 1
     p=$(card_dev) || rc=$?
     [ $rc != 1 ] || return 1
     [ $rc = 0 ] || { say "card layout not read${p:+, $p}, kept as a pending repair"; return 0; }
@@ -669,12 +691,13 @@ cmd_backup() {
     real "$d" || { say "no data dir"; return 1; }
     real "${out%/*}" || { say "${out%/*} is not a directory"; return 1; }
     real "$out" || mkdir "$out" || { say "$out not made"; return 1; }
+    unpart "$out"
     w=$dt/funeos.gone.$$.b
     none "$w" && mkdir "$w" || { say "work dir not made"; return 1; }
     tree || { say "backup tree not made"; return 1; }
     need=$(du -sk "$w/funeos" 2> /dev/null | awk '{print $1 + 1024}')
-    free=$(df -k "$out" 2> /dev/null | awk 'NR == 2 {print $4}')
-    case $need$free in '' | *[!0-9]*) say "card free space not read"; return 1 ;; esac
+    free=$(freekb "$out")
+    case $need,$free in ,* | *, | *[!0-9,]*) say "card free space not read"; return 1 ;; esac
     if [ "$free" -lt "$need" ]; then
         say "card free ${free} KB, the backup needs ${need} KB"
         return 1
@@ -922,7 +945,7 @@ logs_area() {
     case $z, in ext4,*,rw,* | ext4,rw,*) ;; *) say "area $at not mounted rw"; return 1 ;; esac
     [ "$(cd "$at" 2> /dev/null && pwd -P)" = "$at" ] || { say "area $at is not a directory"; return 1; }
     g=$(ls -ldn "$at" | awk '{print $4}')
-    free=$(df -k "$at" 2> /dev/null | awk 'NR > 1 && NF > 3 {n = $(NF - 2)} END {print n}')
+    free=$(freekb "$at")
     case $g:$free in :* | *: | *[!0-9:]*) say "area free space not read"; return 1 ;; esac
     if [ "$free" -lt 65536 ]; then
         say "area free ${free} KB, the logs need 65536 KB"
@@ -1005,16 +1028,8 @@ cmd_logs() {
     case ,$z, in *,rw,*) ;; *) say "card ${out%/*} not mounted rw"; return 1 ;; esac
     real "${out%/*}" || { say "${out%/*} is not a directory"; return 1; }
     real "$out" || mkdir "$out" || { say "$out not made"; return 1; }
-    for g in "$out"/*.part.*; do
-        [ -f "$g" ] || [ -d "$g" ] || continue
-        [ ! -L "$g" ] || continue
-        p=${g##*.part.}
-        case $p in '' | *[!0-9]*) continue ;; esac
-        [ "$p" = $$ ] && continue
-        live "$p" && continue
-        rm -rf "${g:?}" && say "part ${g##*/} of a writer that is gone removed"
-    done
-    free=$(df -k "$out" 2> /dev/null | awk 'NR > 1 && NF > 3 {n = $(NF - 2)} END {print n}')
+    unpart "$out"
+    free=$(freekb "$out")
     case $free in '' | *[!0-9]*) say "card free space not read"; return 1 ;; esac
     if [ "$free" -lt 26624 ]; then
         say "card free ${free} KB, the logs need 26624 KB"
@@ -1203,8 +1218,8 @@ cmd_restore() {
         return 1
     fi
     need=$(cat "$w/need")
-    free=$(df -k "$dt" 2> /dev/null | awk 'NR == 2 {print $4}')
-    case $need$free in '' | *[!0-9]*) say "data free space not read"; return 1 ;; esac
+    free=$(freekb "$dt")
+    case $need,$free in ,* | *, | *[!0-9,]*) say "data free space not read"; return 1 ;; esac
     if [ "$free" -lt "$need" ]; then
         say "data free ${free} KB, the restore needs ${need} KB"
         return 1
@@ -1250,6 +1265,10 @@ cmd_factory() {
     if [ -f "$d/settings.ini" ]; then
         ( umask 077 && ini drop "user device secret" "$d/settings.ini" > "$n/settings.ini" ) && chmod 600 "$n/settings.ini" ||
             { say "settings not kept"; return 1; }
+    fi
+    x=$dt/media
+    if real "$x" && real "$x/funeos-logs"; then
+        gone "$x/funeos-logs" > /dev/null || { say "log copies in $x stay, nothing reset"; return 1; }
     fi
     sync
     swap || return 1
@@ -1526,8 +1545,8 @@ case $v in
     takeold | reset | usbdebug) ;;
     backup | logs | restore | factory | set)
         case $v:$board in
-            "$v":v1 | "$v":r1 | "$v":a105) ;;
-            logs:dx160 | logs:a30 | logs:a40 | logs:a50 | logs:ap80 | logs:m500 | logs:r4) ;;
+            "$v":v1 | "$v":r1 | "$v":a105 | "$v":a30 | "$v":a40 | "$v":a50) ;;
+            logs:dx160 | logs:ap80 | logs:m500 | logs:r4) ;;
             *)
                 if [ -e "$r/etc/funeos/board" ]; then say "board file says '$board'"; else say "no board file"; fi
                 exit 1

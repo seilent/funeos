@@ -13032,7 +13032,7 @@ std::string fonts_dir();
             at += 400;
             list_row([&app]() -> ListView& { return app.artist_page().pane(); }, 1, false);
         } else if (item == "artistart") {
-            at = detail(kArtistPivot, "1") + 1000;
+            at = detail(kArtistPivot, f.size() > 4 ? f[4] : "1") + 1000;
             where = [&app](fx& x, fx& y) {
                 const ListView& l = app.artist_page().pane();
                 x = kept_u(tok::hubEdge) + kept_u(tok::tileL) / 2;

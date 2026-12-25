@@ -701,7 +701,17 @@ group_list=(group-hub=hub:albums group-hub-mixed=hub:albums:38 group-album-mixed
     group-albcol-long=albcol:500:@Zulu_Evenings_Recorded_On_The_Long_Way_Home_From_The_Sea
     group-hub-rtl=hub:albums:@הקלטות_מהקיץ_Live_בתל_אביב group-albcol-rtl=albcol:500:@הקלטות_מהקיץ_Live_בתל_אביב
     group-hub-thai=hub:albums:@น้ำค้างแข็งบนทุ่งหญ้า_ร้องเพลงอีกครั้ง
-    group-albcol-thai=albcol:500:@น้ำค้างแข็งบนทุ่งหญ้า_ร้องเพลงอีกครั้ง)
+    group-albcol-thai=albcol:500:@น้ำค้างแข็งบนทุ่งหญ้า_ร้องเพลงอีกครั้ง
+    group-artist-rtl=artist:2500:@להקת_החוף_הצפוני_והתזמורת_של_בית_הספר_הישן
+    group-artist-rtl-songs=artist:2500:@להקת_החוף_הצפוני_והתזמורת_של_בית_הספר_הישן:0:songs
+    group-artist-rtl-press=rowpress:0:artistart:held:@להקת_החוף_הצפוני_והתזמורת_של_בית_הספר_הישן
+    group-album-rtl=album:2500:@הקלטות_מהקיץ_האחרון_Recorded_On_The_Long_Way_Home_From_The_Sea
+    group-hub-rtl-long=hub:albums:@שירים_שהקלטנו_בלילות_החורף_הארוכים_ליד_הים_הצפוני_הישן
+    group-albcol-rtl-long=albcol:500:@שירים_שהקלטנו_בלילות_החורף_הארוכים_ליד_הים_הצפוני_הישן
+    group-np-he=npalbum:1000:title:@שירים_שהקלטנו_בלילות_החורף_הארוכים_ליד_הים_הצפוני_הישן
+    group-np-heen=npalbum:1000:title:@הקלטות_מהקיץ_האחרון_Recorded_On_The_Long_Way_Home_From_The_Sea
+    group-np-enhe=npalbum:1000:title:@Evening_Trains_שירים_שהקלטנו_בלילות_החורף_הארוכים
+    group-np-ar=npalbum:1000:title:@أغنيات_سجلناها_في_ليالي_الشتاء_الطويلة_قرب_البحر_الشمالي_القديم)
 cue_list=(cue-albums-play=hub:albums:play)
 style_list=()
 for style_scheme in teal red; do

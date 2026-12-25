@@ -602,6 +602,14 @@ for i in 1 2; do
     g "zthai/$i.flac" "TITLE=เพลง $i" 'ARTIST=ชายฝั่ง ภูมิใจ ร้องเพลงอีกครั้ง' \
         'ALBUM=น้ำค้างแข็งบนทุ่งหญ้า ร้องเพลงอีกครั้ง' "TRACKNUMBER=$i"
 done
+i=0
+for t in 'שירים שהקלטנו בלילות החורף הארוכים ליד הים הצפוני הישן' \
+    'הקלטות מהקיץ האחרון Recorded On The Long Way Home From The Sea' \
+    'Evening Trains Along The Coast שירים שהקלטנו בלילות החורף הארוכים' \
+    'أغنيات سجلناها في ليالي الشتاء الطويلة قرب البحر الشمالي القديم' 'הקלטות מהקיץ החם Harbour בתל אביב'; do
+    i=$((i + 1))
+    g "zrtllong/$i.flac" "TITLE=$t" 'ARTIST=להקת החוף הצפוני והתזמורת של בית הספר הישן' "ALBUM=$t" TRACKNUMBER=1
+done
 for i in 1 2 3; do
     g "vatag/$i.flac" "TITLE=Tagged Mix $i" "ARTIST=Delta $i" 'ALBUM=Tagged Mix' 'ALBUMARTIST=Various Artists' "TRACKNUMBER=$i"
     g "feat/$i.flac" "TITLE=Solo $i" ARTIST=Solo 'ALBUM=Solo Album' "TRACKNUMBER=$i"

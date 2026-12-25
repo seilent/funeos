@@ -24,3 +24,6 @@ v0.6.0.5 HEADPHONE DETECT setting, ONLINE row fix
 v0.6.1 WEB UI over USB, EJECT CARD, exFAT check
 v0.6.1 Normalization, internet clock, QR login
 v0.6.1 A30, A40, A50 internal storage and MTP
+v0.6.1.1 A30, A40, A50 crash and cover fixes
+v0.6.1.1 A30, A40, A50: screen saver off for now
+v0.6.1.1 Crash, exFAT card and Bluetooth fixes

@@ -5345,6 +5345,16 @@ std::string fonts_dir();
                         }});
         return at + 60;
     };
+    auto hits_in = [&app, &broken](int t) {
+        for (int i = 0; i < 20000 && !app.search_hub().hits(); i++) {
+            usleep(1000);
+            app.search_poll(t);
+        }
+        if (!app.search_hub().hits()) {
+            fprintf(stderr, "funeos: shot search: the hits did not answer\n");
+            broken = true;
+        }
+    };
     auto page_to = [&](int at, int& page, int want) {
         for (int n = 0; page != want && n < 3; n++) {
             int next = page;
@@ -11013,6 +11023,7 @@ std::string fonts_dir();
                                 app.shot_query("alpha");
                                 app.open_search(t);
                             }});
+            acts.push_back({4200, hits_in});
             key(4200, Ev::KnobDouble);
             acts.push_back({4600, [&app](int) { app.search_hub().set_pivot(kSearchSongPivot); }});
             at = 5000;
@@ -11076,6 +11087,8 @@ std::string fonts_dir();
                             }});
             at += 1600;
             if (sw) {
+                if (!late)
+                    acts.push_back({at, hits_in});
                 acts.push_back({at, [&app](int t) { app.search_hub().switch_pivot(kSearchSongPivot, t); }});
                 acts.push_back({at + 1200, [&app](int t) { app.open_search(t); }});
                 at += 2800;
@@ -11103,14 +11116,8 @@ std::string fonts_dir();
             } else {
                 int up = at;
                 acts.push_back({at, [&, late](int t) {
-                                    for (int i = 0; i < 2000 && !late && !app.search_hub().hits(); i++) {
-                                        usleep(1000);
-                                        app.search_poll(t);
-                                    }
-                                    if (!late && !app.search_hub().hits()) {
-                                        fprintf(stderr, "funeos: shot search: the hits did not answer\n");
-                                        broken = true;
-                                    }
+                                    if (!late)
+                                        hits_in(t);
                                     for (int i = 0; i < 500 && tiles.pending(); i++) {
                                         usleep(10000);
                                         if (tiles.pump())
@@ -11138,20 +11145,13 @@ std::string fonts_dir();
                     }
                     end = at + 1600 + num(1, 500);
                 } else if (late) {
-                    acts.push_back({at, [&app, &broken](int t) {
+                    acts.push_back({at, [&app, &broken, hits_in](int t) {
                                         if (app.top() != PageId::SearchHits || app.search_hub().hits()) {
                                             fprintf(stderr, "funeos: shot search: no results page before the hits\n");
                                             broken = true;
                                         }
                                         app.search_worker().hold(false);
-                                        for (int i = 0; i < 2000 && !app.search_hub().hits(); i++) {
-                                            usleep(1000);
-                                            app.search_poll(t);
-                                        }
-                                        if (!app.search_hub().hits()) {
-                                            fprintf(stderr, "funeos: shot search: the held hits did not answer\n");
-                                            broken = true;
-                                        }
+                                        hits_in(t);
                                     }});
                     end = at + num(1, 500);
                 } else if (sub == "press") {
@@ -11212,8 +11212,10 @@ std::string fonts_dir();
                 acts.push_back({at, [&app](int t) { app.open_search(t); }});
             }
             at += 1600;
-            if (done)
+            if (done) {
+                acts.push_back({at, hits_in});
                 at = flick(at, Keyboard::Done, KbDir::Tap, true) + 800;
+            }
             end = at + num(1, 500);
         } else {
             std::string q = how == "kblong" || how == "longq" ? "an artist name long enough to clip at the right edge"
@@ -11230,6 +11232,7 @@ std::string fonts_dir();
                                 app.open_search(t);
                             }});
             at += 1600;
+            acts.push_back({at, hits_in});
             bool kb = how == "kb" || how == "kblong" || how == "kana";
             if (!kb) {
                 key(at, Ev::KnobDouble);

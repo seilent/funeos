@@ -72,6 +72,7 @@ const VerbCls kVerbs[] = {
     {"reset settings", kClsData},
     {"restart app", kClsSys},
     {"restore all", kClsData},
+    {"retry download", kClsData | kClsNet},
     {"shuffle", 0},
     {"sign in", kClsNet},
     {"sign in on phone", kClsNet},

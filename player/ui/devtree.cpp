@@ -1177,6 +1177,8 @@ SettingsPage::Key DevTree::Surf::row_opener(App& a)
         return K::BootLogo;
     if (a.sheet_.backups)
         return K::ImportSettings;
+    if (a.sheet_.playlists)
+        return K::PlayThrough;
     if (a.sheet_.band || a.sheet_.import)
         return K::Eq;
     return K::None;
@@ -1188,8 +1190,29 @@ uint16_t DevTree::Surf::sheet_cls(App& a, int i)
     const std::vector<std::string>& items = a.menu_.items();
     if (i < 0 || i >= (int)items.size())
         return kClsUnclassed;
-    if (a.sheet_.value)
+    const App::SheetTarget& t = a.sheet_;
+    if (t.value || t.led)
         return cls_setting((int)a.settings_.edit_key());
+    if (t.zone)
+        return cls_setting((int)K::Zone);
+    if (t.type || t.choice)
+        return cls_setting((int)K::Eq);
+    if (t.lyrics)
+        return cls_sheet("lyrics offset");
+    if (t.speed)
+        return 0;
+    if (t.go_artist)
+        return cls_sheet("go to artist");
+    if (t.artists)
+        return cls_sheet("pick photo");
+    if (t.pick) {
+        bool fav = a.favs_ && i < (int)a.pick_sources_.size() && a.pick_sources_[(size_t)i] == a.favs_->list().source;
+        return cls_sheet(fav ? "add to favorites" : "new playlist");
+    }
+    if (t.svc_value || (t.svc && i < (int)a.svc_keys_.size() && !a.svc_keys_[(size_t)i].empty()))
+        return cls_setting((int)K::Service);
+    if (t.web && t.row_key == K::WebBrowsers && i < (int)a.web_forget_.size())
+        return cls_setting((int)K::WebBrowsers);
     if (a.rows_open()) {
         K k = i < (int)a.row_items_.size() ? a.row_items_[(size_t)i].key : K::None;
         if (k == K::None)

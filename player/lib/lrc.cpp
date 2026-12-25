@@ -99,6 +99,23 @@ bool word_stamp(std::string_view s, size_t k, size_t& e, int64_t& ms)
     return true;
 }
 
+size_t singer_mark(std::string_view s, size_t k)
+{
+    size_t j = k + 1;
+    if (k >= s.size() || s[k] != 'v')
+        return k;
+    while (j < s.size() && s[j] >= '0' && s[j] <= '9')
+        j++;
+    if (j == k + 1 || j - k > 5 || j >= s.size() || s[j] != ':')
+        return k;
+    j++;
+    while (j < s.size() && (unsigned char)s[j] <= ' ')
+        j++;
+    size_t e;
+    int64_t v;
+    return j < s.size() && (s[j] == '<' || s[j] == '[') && word_stamp(s, j, e, v) ? j : k;
+}
+
 struct Syl {
     uint32_t byte = 0;
     int64_t ms = 0, end = -1;
@@ -114,6 +131,7 @@ int64_t strip(std::string_view s, std::string& text, std::vector<Syl>& syls, int
     size_t k = 0;
     while (k < s.size() && (unsigned char)s[k] <= ' ')
         k++;
+    k = singer_mark(s, k);
     while (k < s.size()) {
         unsigned char c = (unsigned char)s[k];
         size_t e = 0;
@@ -226,17 +244,22 @@ void put32(std::string& b, uint32_t v)
         b += (char)(v >> (8 * k) & 0xFF);
 }
 
-bool role_kind(std::string_view line, size_t i, LrcRoleKind& kind, size_t& body)
+bool role_kind(std::string_view line, size_t i, LrcRoleKind& kind, std::string_view& body)
 {
     static const char* const kRoleTags[] = {"[ro:]", "[tr:]", "[bg:]"};
     static const LrcRoleKind kRoleKinds[] = {LrcRoleKind::Translit, LrcRoleKind::Translation, LrcRoleKind::Background};
     for (int k = 0; k < 3; k++)
         if (line.substr(i, 5) == kRoleTags[k]) {
             kind = kRoleKinds[k];
-            body = i + 5;
+            body = line.substr(i + 5);
             return true;
         }
-    return false;
+    size_t e = line.find_last_not_of(" \t");
+    if (line.substr(i, 4) != "[bg:" || e == std::string_view::npos || line[e] != ']')
+        return false;
+    kind = LrcRoleKind::Background;
+    body = line.substr(i + 4, e - i - 4);
+    return true;
 }
 
 bool id_tag(std::string_view t)
@@ -298,10 +321,10 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::stri
         while (i < line.size() && (line[i] == ' ' || line[i] == '\t'))
             i++;
         LrcRoleKind kind = LrcRoleKind::Translit;
-        size_t body = 0;
+        std::string_view body;
         if (stamped && role_kind(line, i, kind, body)) {
             if (parent != SIZE_MAX)
-                roles.push_back({parent, kind, line.substr(body)});
+                roles.push_back({parent, kind, body});
             continue;
         }
         size_t tags = 0, ids = 0;

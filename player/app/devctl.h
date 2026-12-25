@@ -103,7 +103,8 @@ private:
         int tnode = -1, tslot = -1, downs = 0;
         Ev tap = Ev::Play;
         const char* why = nullptr;
-        bool hold = false, first = true, down = false, dead = false, pan = false, seen = false, pair = false;
+        bool hold = false, first = true, down = false, dead = false, pan = false, seen = false, pair = false,
+             twice = false;
     };
 
     void arm();

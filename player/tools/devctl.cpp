@@ -64,6 +64,7 @@ int usage()
                     "       funeos-devctl tap ID [MS] | longpress ID [MS] | reveal ID\n"
                     "       funeos-devctl swipe FROM TO MS [STEPS] | fling FROM TO MS\n"
                     "       funeos-devctl key NAME [MS] | knob cw|ccw [N]\n"
+                    "       funeos-devctl double play [GAP] (GAP 0 to 100 ms)\n"
                     "       funeos-devctl pair key next|prev|play ID GAP | pair tap ID ID GAP (GAP 0 to 100 ms)\n"
                     "       FROM, TO: ID or ID@X,Y (per mille inside its rect)\n"
                     "       gesture options: --sig HEX --moving --then KIND MS --allow CLASS --hold --scrob --sound\n");
@@ -568,6 +569,12 @@ bool key_rec(const Words& w)
     return w.size() > m && w[m] == "1";
 }
 
+bool key_is(const Words& w, const char* name)
+{
+    size_t i = digits(w[4]) ? 7 : 4;
+    return w.size() > i && w[i] == name;
+}
+
 int scan(std::string after, int64_t until_ns, const Look& look)
 {
     for (;;) {
@@ -1013,13 +1020,16 @@ int touch(const char* kind, const El& e, const Opts& o, const Spot& a, const Spo
     return g.end();
 }
 
-int press(const char* kind, const std::string& name, long ms, long n, const Opts& o, std::string& mark)
+int press(const char* kind, const std::string& name, long ms, long n, const Opts& o, std::string& mark, long gap = -1)
 {
     long rp = fd::board::kRingPairMs, d = std::max(1L, rp / 6);
-    long total = n ? (n - 1) * 2 * rp + 3 * d : ms;
+    bool twice = gap >= 0;
+    long total = n ? (n - 1) * 2 * rp + 3 * d : twice ? 2 * ms + gap : ms;
     std::string line = std::string("lease ") + kind + " " + name + " - " + std::to_string(total) + o.flags;
     if (n)
         line += " --count " + std::to_string(n);
+    if (twice)
+        line += " --double";
     Gest g;
     g.keys = true;
     int k = g.grant(line);
@@ -1048,9 +1058,9 @@ int press(const char* kind, const std::string& name, long ms, long n, const Opts
     mark = g.mark;
     int64_t t0 = mono_ns();
     g_live = 1;
-    for (long i = 0; !k && i < (n ? n * 4 : 2); i++) {
+    for (long i = 0; !k && i < (n ? n * 4 : twice ? 4 : 2); i++) {
         bool on = i % 2 == 0;
-        k = g.idle(t0 + (n ? (i / 4) * 2 * rp + (i % 4) * d : i * ms) * kNsMs);
+        k = g.idle(t0 + (n ? (i / 4) * 2 * rp + (i % 4) * d : (i / 2) * (ms + gap) + (i % 2) * ms) * kNsMs);
         if (!k && on)
             k = g.check();
         if (k)
@@ -1311,7 +1321,7 @@ int confirm_swipe(const std::string& mark, const std::string& id, double dx, dou
                      o.then.empty() ? "scroll record of the swipe's scope" : "--then record", ms);
 }
 
-int confirm_keys(std::string& mark, long n)
+int confirm_keys(std::string& mark, long n, const char* name = nullptr)
 {
     long got = 0;
     std::string at = mark;
@@ -1322,6 +1332,8 @@ int confirm_keys(std::string& mark, long n)
                                if (!key_rec(w))
                                    return 0;
                                show(l);
+                               if (name && !key_is(w, name))
+                                   return -1;
                                at = w[0];
                                return ++got >= n ? 1 : 0;
                            }),
@@ -1426,6 +1438,14 @@ int run(const std::string& verb, const Opts& o, std::string& mark)
         if (int k = press("key", p[0], ms, 0, o, mark))
             return k;
         return confirm_keys(mark, 1);
+    }
+    if (verb == "double") {
+        long gap = kGapMaxMs;
+        if (p.empty() || p.size() > 2 || p[0] != "play" || (p.size() == 2 && !num(p[1], 0, kGapMaxMs, gap)))
+            return usage();
+        if (int k = press("key", p[0], kKeyMs, 0, o, mark, gap))
+            return k;
+        return confirm_keys(mark, 1, "playdouble");
     }
     if (verb == "knob") {
         n = 1;
@@ -1542,7 +1562,8 @@ int main(int argc, char** argv)
     if (argc < 2)
         return usage();
     std::string verb = argv[1];
-    static const char* const kGestures[] = {"tap", "longpress", "swipe", "fling", "reveal", "key", "knob", "pair"};
+    static const char* const kGestures[] = {"tap", "longpress", "swipe", "fling", "reveal",
+                                            "key", "double",    "knob",  "pair"};
     bool gesture = false;
     for (const char* g : kGestures)
         gesture = gesture || verb == g;

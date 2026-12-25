@@ -563,7 +563,7 @@ size_t DevCtl::rec_line(const Rec& r, char* at, size_t room, size_t n) const
         else if (r.kind == DevRk::Hit)
             fill(at, room, n, " %d %d", (int)r.a, (int)r.b);
         else if (r.kind == DevRk::Key)
-            fill(at, room, n, " %d %lld %d", (int)r.a, (long long)r.key, (int)r.b);
+            fill(at, room, n, " %d %lld %d %s", (int)r.a, (long long)r.key, (int)r.b, r.word);
         else if (r.kind == DevRk::Scroll)
             fill(at, room, n, " %lld %d", (long long)(int64_t)r.key, (int)r.b);
         fill(at, room, n, "\n");
@@ -1158,11 +1158,15 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
         } else if (!strcmp(w[i], "--pair") && i + 1 < c && !l.pair) {
             l.pair = true;
             snprintf(l.id2, sizeof l.id2, "%s", w[++i]);
+        } else if (!strcmp(w[i], "--double")) {
+            l.twice = true;
         } else {
             return say(fd, "err usage");
         }
     }
     if (l.pair && ((kind != DevLk::Tap && kind != DevLk::Key) || l.hold || l.count != 1))
+        return say(fd, "err usage");
+    if (l.twice && (kind != DevLk::Key || l.pair || l.hold || l.count != 1))
         return say(fd, "err usage");
     if (hold && hold())
         return say(fd, "err hold");
@@ -1189,6 +1193,8 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
             return say(fd, "err usage");
         l.code = k->code;
         l.tap = in_.tap_of(k->code);
+        if (l.twice && l.tap != Ev::Play)
+            return say(fd, "err nodouble");
         l.node = in_.key_node(k->code, path);
         if (l.node < 0 || !path)
             return say(fd, "err nonode");

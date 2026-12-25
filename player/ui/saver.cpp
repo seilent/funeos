@@ -1711,7 +1711,7 @@ const char* Saver::name(int scene)
 struct Saver::Search {
     Saver s;
     Fiber turn;
-    int64_t at = -1, ready_at = -1, ns = 0, longest = 0;
+    int64_t at = -1, ready_at = -1, ns = 0, longest = 0, longest_cpu = 0;
     int slices = 0, pin = -1, walk_at = 0;
     size_t deep = 0;
     uint32_t seed = 0, faces = 0;
@@ -1785,12 +1785,16 @@ void Saver::run(Search& q, int64_t ns)
     prof::Scope sec(prof::SaverArrange);
     int64_t from = prof::mono_ns();
     q.s.slice_end_ = ns < 0 ? INT64_MAX : from + ns;
+    int64_t cpu = log_info_on() ? prof::use_now().cpu : 0;
     bool ui = std::exchange(prof::tl_main, false);
     q.turn.resume();
     prof::tl_main = ui;
     int64_t took = prof::mono_ns() - from;
     q.ns += took;
-    q.longest = std::max(q.longest, took);
+    if (took > q.longest) {
+        q.longest = took;
+        q.longest_cpu = log_info_on() ? prof::use_now().cpu - cpu : 0;
+    }
     q.slices++;
     q.done = !q.turn.live();
     if (!q.done)
@@ -1831,7 +1835,8 @@ void Saver::search(int64_t now, bool moving)
     }
     if (search_->done)
         return;
-    moving = moving || std::any_of(ar_.lanes.begin(), ar_.lanes.end(), [&](const Lane& l) { return lane_in(l, now); });
+    moving = moving || (visible(now) && (np_shown(now) || ground_moving(now))) ||
+             std::any_of(ar_.lanes.begin(), ar_.lanes.end(), [&](const Lane& l) { return lane_in(l, now); });
     run(*search_, moving ? kSliceMovingNs : kSliceStillNs);
     if (!search_->done)
         return;
@@ -1843,10 +1848,11 @@ void Saver::search(int64_t now, bool moving)
 void Saver::say_search(const Search& q, int64_t at) const
 {
     bool late = q.ready_at > q.at;
-    log_info("funeos: saver lay %s%s steps %lld, slices %d, %.1f ms, longest slice %.1f ms, stack %zu, %s %lld ms\n",
+    log_info("funeos: saver lay %s%s steps %lld, slices %d, %.1f ms, longest slice %.1f ms cpu %.1f, stack %zu, "
+             "%s %lld ms\n",
              name(q.s.ar_.scene), q.warm ? " ahead" : q.again ? " again" : "",
-             (long long)(q.s.laid_steps_ + q.s.pair_steps_), q.slices, q.ns / 1e6, q.longest / 1e6, q.deep,
-             late ? "late" : "ready before", (long long)(late ? at - q.at : at - q.ready_at));
+             (long long)(q.s.laid_steps_ + q.s.pair_steps_), q.slices, q.ns / 1e6, q.longest / 1e6, q.longest_cpu / 1e6,
+             q.deep, late ? "late" : "ready before", (long long)(late ? at - q.at : at - q.ready_at));
 }
 
 void Saver::move_by(int64_t by)

@@ -100,7 +100,6 @@ void MemGate::end()
 
 GateStep MemGate::floor_step(long anon, long swap)
 {
-    avail_kb_ = mem::available_kb(p_.meminfo.c_str());
     if (avail_kb_ < 0 || avail_kb_ >= floor_kb_) {
         over_ = 0;
         return GateStep::Ok;
@@ -115,7 +114,14 @@ GateStep MemGate::floor_step(long anon, long swap)
 
 GateStep MemGate::tick(int64_t ms, bool healthy)
 {
-    if (off_ || !healthy || ++beats_ % kEvery != 0)
+    fresh_ = false;
+    if (off_ || ++beats_ % kEvery != 0)
+        return GateStep::Ok;
+    if constexpr (board::kMemFloorKb > 0) {
+        avail_kb_ = mem::available_kb(p_.meminfo.c_str());
+        fresh_ = avail_kb_ >= 0;
+    }
+    if (!healthy)
         return GateStep::Ok;
     if (last_ >= 0 && ms - last_ > kGapMs)
         over_ = 0;

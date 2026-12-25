@@ -18695,6 +18695,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     if constexpr (board::kMem.ledger)
                         mem::g_rings.store(size_t(stream_pool.mapped()) * fa::kPoolChunk, std::memory_order_relaxed);
                     GateStep mem_step = gate.tick(clock_ms(MemGate::kClock), mk.healthy());
+                    if constexpr (board::kTilesFreeKb > 0)
+                        if (gate.read_now() && mem_step != GateStep::Exit)
+                            app.covers_fit(gate.avail_kb(), gate.floor_kb() - board::kMemFloorKb + board::kTilesFreeKb);
                     if (mem_step == GateStep::Low)
                         app.memory_low(gate.avail_kb());
                     if (mem_step == GateStep::Exit) {

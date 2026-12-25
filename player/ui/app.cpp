@@ -32966,7 +32966,7 @@ bool App::mtp_starting()
 
 long App::ahead_reserve_kb() const
 {
-    size_t tiles = board::kMem.tiles - std::min(tiles_.bytes(), (size_t)board::kMem.tiles);
+    size_t tiles = tiles_.cap() - std::min(tiles_.bytes(), tiles_.cap());
     return board::kAheadSwitchKb + (long)(tiles >> 10);
 }
 
@@ -42562,6 +42562,19 @@ void App::memory_low(long avail_kb)
         room_freed();
     log_event("funeos: memory low, %ld kB available, %zu of %zu kB of covers given back\n", avail_kb, freed >> 10,
               was >> 10);
+}
+
+void App::covers_fit(long avail_kb, long line_kb)
+{
+    size_t was = tiles_.cap(), freed = tiles_.fit(avail_kb - line_kb);
+    if (freed) {
+        room_freed();
+        log_event("funeos: covers fit, %ld kB available, %zu kB of covers given back, %zu kB kept\n", avail_kb,
+                  freed >> 10, tiles_.bytes() >> 10);
+    }
+    if (was >> 20 != tiles_.cap() >> 20)
+        log_info("funeos: covers room %zu kB, %zu kB used, %ld kB available\n", tiles_.cap() >> 10,
+                 tiles_.bytes() >> 10, avail_kb);
 }
 
 long App::gate_room() const

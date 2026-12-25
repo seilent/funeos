@@ -21,6 +21,7 @@ static_assert(!board::kMem.ledger || thumb_pixels(kThumbMin) * sizeof(Pix) >= kO
 static_assert(!board::kArtPreload || board::kMem.tiles > kPreloadReserve, "a preload board has a preload share");
 constexpr size_t kPreloadShare = board::kMem.tiles - kPreloadReserve;
 constexpr size_t kMapCountDefault = 65530;
+constexpr long kFitGapKb = 2048;
 constexpr size_t kTileMaps = std::min<size_t>(board::kMem.tiles / 4096, 16384);
 static_assert(kTileMaps * 3 <= kMapCountDefault, "the tile cache's own maps stay under a third of the map count");
 constexpr size_t kGridCost = thumb_cost(std_px(kGridTile));
@@ -141,6 +142,7 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
     asks_.clear();
     dropped_++;
     set_.clear();
+    set_albums_.clear();
     rev_++;
     gen_++;
     first_key_ = 0;
@@ -171,6 +173,8 @@ void TileCache::reload()
     dropped_++;
     set_.clear();
     pins_.clear();
+    pin_albums_.clear();
+    set_albums_.clear();
     rev_++;
     gen_++;
     first_key_ = 0;
@@ -953,7 +957,7 @@ bool TileCache::pump()
         size_t cost = tile_cost(r.img), own = tile_maps(r.img), freed = 0;
         if (ahead && !ahead_room(cost, true))
             continue;
-        while (!lru_.empty() && (bytes_ + cost > board::kMem.tiles || maps_ + own > kTileMaps ||
+        while (!lru_.empty() && (bytes_ + cost > cap_ || maps_ + own > kTileMaps ||
                                  (bytes_ + cost > room() && freed < cost))) {
             auto it = map_.find(lru_.back());
             freed += tile_cost(it->second.img);
@@ -1114,6 +1118,13 @@ bool TileCache::evictable(uint64_t k, const Entry& e) const
 {
     if (e.seen >= mark_ || &e.img == kept_tile_ || std::find(pins_.begin(), pins_.end(), k) != pins_.end())
         return false;
+    auto stands = [&](const std::pair<uint64_t, uint64_t>& a) {
+        auto own = a.second == k ? map_.find(a.first) : map_.end();
+        return own != map_.end() && !own->second.ok;
+    };
+    if (std::any_of(pin_albums_.begin(), pin_albums_.end(), stands) ||
+        std::any_of(set_albums_.begin(), set_albums_.end(), stands))
+        return false;
     return !e.ahead || std::find(set_.begin(), set_.end(), k) == set_.end();
 }
 
@@ -1156,6 +1167,25 @@ size_t TileCache::give_back()
     return was - bytes_;
 }
 
+size_t TileCache::fit(long spare_kb)
+{
+    long over = spare_kb > 0 ? std::max(0L, spare_kb - kFitGapKb) : spare_kb;
+    long long want = (long long)bytes_ + (long long)over * 1024;
+    cap_ = (size_t)std::clamp<long long>(want, board::kTilesLow, board::kMem.tiles);
+    size_t was = bytes_;
+    for (auto it = lru_.end(); bytes_ > cap_ && it != lru_.begin();) {
+        auto at = std::prev(it);
+        auto e = map_.find(*at);
+        if (evictable(*at, e->second) && std::find(set_.begin(), set_.end(), *at) == set_.end())
+            drop(e);
+        else
+            it = at;
+    }
+    if (bytes_ < was)
+        slot_settle();
+    return was - bytes_;
+}
+
 size_t TileCache::make_room(bool preloaded)
 {
     size_t c = charged() + (board::kMem.tiles - room());
@@ -1179,20 +1209,20 @@ size_t TileCache::make_room(bool preloaded)
 
 bool TileCache::ahead_room(size_t cost, bool evict)
 {
-    if (bytes_ + cost <= board::kMem.tiles)
+    if (bytes_ + cost <= cap_)
         return true;
     if (dry_mark_ == mark_ && dry_rev_ == rev_)
         return false;
     size_t freed = 0;
     std::vector<uint64_t> out;
-    for (auto it = lru_.rbegin(); it != lru_.rend() && bytes_ + cost - freed > board::kMem.tiles; ++it) {
+    for (auto it = lru_.rbegin(); it != lru_.rend() && bytes_ + cost - freed > cap_; ++it) {
         const Entry& e = map_.at(*it);
         if (!evictable(*it, e))
             continue;
         freed += tile_cost(e.img);
         out.push_back(*it);
     }
-    if (bytes_ + cost - freed > board::kMem.tiles) {
+    if (bytes_ + cost - freed > cap_) {
         dry_mark_ = mark_;
         dry_rev_ = rev_;
         return false;
@@ -1440,9 +1470,18 @@ void TileCache::slot_reset()
     cover_slot_.failed = 0;
 }
 
+void TileCache::hold_album(uint32_t track, uint64_t own, int px, std::vector<std::pair<uint64_t, uint64_t>>& to)
+{
+    if (!snap_ || track >= snap_->tracks() || !snap_->track(track).art_kind)
+        return;
+    if (const ArtSource* s = source(snap_->track(track).album))
+        to.push_back({own, key(*s, px)});
+}
+
 void TileCache::pin(uint32_t track)
 {
     pins_.clear();
+    pin_albums_.clear();
     pin_track_ = track;
     ArtSource s, alt;
     std::string id, ref;
@@ -1460,17 +1499,22 @@ void TileCache::pin(uint32_t track)
     }
     if (track == kNone || !resolve(track, s, alt))
         return;
-    for (int p : {std_px(kNpArt), std_px(tok::saverArt)})
+    for (int p : {std_px(kNpArt), std_px(tok::saverArt)}) {
         pins_.push_back(key(s, p));
+        hold_album(track, key(s, p), p, pin_albums_);
+    }
 }
 
 void TileCache::ahead_set(const std::vector<uint32_t>& tracks, int px)
 {
     set_.clear();
+    set_albums_.clear();
     for (uint32_t t : tracks) {
         ArtSource s, alt;
-        if (resolve(t, s, alt))
-            set_.push_back(key(s, px));
+        if (!resolve(t, s, alt))
+            continue;
+        set_.push_back(key(s, px));
+        hold_album(t, key(s, px), px, set_albums_);
     }
     std::vector<AheadJob> jobs;
     for (size_t i = 0; i < pending_.size();) {
@@ -1518,7 +1562,7 @@ bool TileCache::ahead_send(const std::vector<uint32_t>& tracks, int px, const st
         size_t cost = (size_t)px * px * sizeof(Pix) + 64;
         if (!ahead_room(cost, false))
             continue;
-        size_t room = board::kMem.tiles > bytes_ ? board::kMem.tiles - bytes_ : 0;
+        size_t room = cap_ > bytes_ ? cap_ - bytes_ : 0;
         if (!admit(std::min(cost, room)))
             return false;
         pending_.add(k, s, &alt, true, px);

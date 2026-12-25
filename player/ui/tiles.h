@@ -63,13 +63,11 @@ constexpr size_t thumb_cost(int px)
     return board::kMem.ledger && n >= kOwnMapBytes ? page_round((size_t)px * px * sizeof(Pix)) : n + 64;
 }
 
-constexpr int ask_budget(int px, int per_row)
+constexpr int ask_budget(int px, int per_row, size_t tiles = board::kMem.tiles)
 {
     size_t held = thumb_cost(std_px(kNpArt)) * (board::kArtAhead ? 3 : 1) + thumb_cost(std_px(tok::saverArt));
-    return held >= board::kMem.tiles ? 0 : (int)((board::kMem.tiles - held) / (thumb_cost(px) * (size_t)per_row));
+    return held >= tiles ? 0 : (int)((tiles - held) / (thumb_cost(px) * (size_t)per_row));
 }
-
-constexpr int kTileLAsk = ask_budget(std_px(tok::tileL), 1);
 
 inline bool tile_maps(const Image& img)
 {
@@ -263,6 +261,9 @@ public:
     bool ahead_send(const std::vector<uint32_t>& tracks, int px, const std::function<bool(size_t)>& admit);
     size_t yield(size_t want, const Image* keep, bool part = false, bool preloaded = false);
     size_t give_back();
+    size_t fit(long spare_kb);
+    size_t cap() const { return cap_; }
+    int ask_rows(int px, int per_row) const { return ask_budget(px, per_row, cap_); }
     void ahead_suspend(bool on);
 #ifndef FD_ALSA
     bool shot_drop(uint32_t album, int px);
@@ -434,6 +435,7 @@ private:
     bool resolve(uint32_t track, ArtSource& src, ArtSource& alt);
     bool track_sources(uint32_t track, ArtSource& src, ArtSource& album);
     bool evictable(uint64_t k, const Entry& e) const;
+    void hold_album(uint32_t track, uint64_t own, int px, std::vector<std::pair<uint64_t, uint64_t>>& to);
     bool yields(uint64_t k, const Entry& e, const Image* keep, bool preloaded = false) const;
     bool ahead_room(size_t cost, bool evict);
     void drop(std::unordered_map<uint64_t, Entry>::iterator it);
@@ -470,6 +472,8 @@ private:
     std::vector<std::pair<const ArtSource*, int>> reqs_;
     std::list<uint64_t> lru_;
     std::vector<uint64_t> pins_, set_;
+    std::vector<std::pair<uint64_t, uint64_t>> pin_albums_, set_albums_;
+    size_t cap_ = board::kTilesFreeKb > 0 ? board::kTilesLow : board::kMem.tiles;
     size_t bytes_ = 0, room_charge_ = 0, maps_ = 0, pre_stop_share_ = 0;
     std::shared_ptr<std::atomic<uint32_t>> charge_ = tile_charge();
     Slot slot_, cover_slot_;

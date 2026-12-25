@@ -27,7 +27,6 @@ constexpr uint64_t kLabelKey = kQueryKey | 1;
 constexpr uint64_t kFolderKey = kLetterKey | (1ull << 61);
 constexpr GridLay kGrid = grid_lay();
 static_assert(kGridTile == kGrid.tile, "the albums grid thumbnail is the drawn tile");
-constexpr int kGridAsk = ask_budget(std_px(kGrid.tile), kGrid.cols);
 constexpr int kBandRank = 1 << 20;
 
 const char* kPivotNames[kPivots] = {"albums", "artists", "playlists", "songs", "genres", "folders"};
@@ -1336,7 +1335,8 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
             grid_off_ = pane.offset();
         bool down = grid && !grid_up_ && pane.moving();
         int cols = (int)pane.cell_x.size();
-        AskRows asks = grid ? pane.asks(down, grid_up_, kAheadRows, kGridAsk) : AskRows{};
+        int budget = tiles_.ask_rows(std_px(kGrid.tile), kGrid.cols);
+        AskRows asks = grid ? pane.asks(down, grid_up_, kAheadRows, budget) : AskRows{};
         int thumb_rank = 0, band_rank = kBandRank;
         glows_.clear();
         glow_holes_.clear();
@@ -1439,7 +1439,8 @@ void Hub::list_live(int64_t now)
     if (grid)
         grid_off_ = pane.offset();
     bool down = grid && !grid_up_ && pane.moving();
-    AskRows asks = grid ? pane.asks(down, grid_up_, kAheadRows, kGridAsk) : AskRows{};
+    int budget = tiles_.ask_rows(std_px(kGrid.tile), kGrid.cols);
+    AskRows asks = grid ? pane.asks(down, grid_up_, kAheadRows, budget) : AskRows{};
     each_art(
         [&](uint32_t album, int side, Rect at, int rank, bool thumb) {
             tiles_.get_list(album, side, &pane, now, rank);

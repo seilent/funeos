@@ -388,7 +388,7 @@ void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
         top_key_ = rows_.key(first, 0);
         top_section_ = rows_.section(first);
     }
-    AskRows asks = p.asks(false, false, kAheadRows, kTileLAsk);
+    AskRows asks = p.asks(false, false, kAheadRows, tiles_.ask_rows(std_px(tok::tileL), 1));
     glows_.clear();
     glow_holes_.clear();
     for (int r = first; r <= last; r++) {
@@ -423,7 +423,7 @@ void AlbumColPage::list_live(int64_t now)
     int first = list_.first_visible(), last = list_.last_visible();
     top_key_ = rows_.key(first, 0);
     top_section_ = rows_.section(first);
-    AskRows asks = list_.asks(false, false, kAheadRows, kTileLAsk);
+    AskRows asks = list_.asks(false, false, kAheadRows, tiles_.ask_rows(std_px(tok::tileL), 1));
     for (int r = first; r <= last; r++) {
         const Cell& cell = list_.slot(r).cells[0];
         if (cell.letter)

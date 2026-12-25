@@ -656,6 +656,7 @@ public:
     void set_mem_probe(std::function<long()> f) { mem_probe_ = std::move(f); }
     long gate_room() const;
     void memory_low(long avail_kb);
+    void covers_fit(long avail_kb, long line_kb);
     struct HudSrc : FrameSources {
         const App* app = nullptr;
         bool adjust = false;

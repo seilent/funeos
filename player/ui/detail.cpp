@@ -939,7 +939,7 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cove
     bool down = pivot_ == 0 && !rows_up_ && p.moving();
     p.settle_view();
     int first = p.first_visible(), last = p.last_visible();
-    AskRows asks = pivot_ == 0 ? p.asks(down, rows_up_, kAheadRows, kTileLAsk) : AskRows{};
+    AskRows asks = pivot_ == 0 ? p.asks(down, rows_up_, kAheadRows, tiles_.ask_rows(std_px(tok::tileL), 1)) : AskRows{};
     glows_.clear();
     glow_holes_.clear();
     for (int r = first; r <= last; r++) {
@@ -983,7 +983,7 @@ void ArtistPage::list_live(int64_t now)
     rows_off_ = p.offset();
     bool down = !rows_up_ && p.moving();
     int first = p.first_visible(), last = p.last_visible();
-    AskRows asks = p.asks(down, rows_up_, kAheadRows, kTileLAsk);
+    AskRows asks = p.asks(down, rows_up_, kAheadRows, tiles_.ask_rows(std_px(tok::tileL), 1));
     for (int r = first; r <= last; r++) {
         uint32_t album = albums_.albums[r];
         int top = p.row_px(r);

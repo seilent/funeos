@@ -37379,6 +37379,8 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
         int first = 0, last = 0;
         a.qp_span(a.qp_view_top(), first, last);
         e.resident = a.qp_front_ && !a.saver_.shown() && p >= first && p <= last;
+        if constexpr (!Backend::moves_tiles())
+            e.nowindow = !e.resident && a.over_ != Over::None;
         return true;
     }
     if (id == kLayerQp0) {

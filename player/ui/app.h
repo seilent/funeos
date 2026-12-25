@@ -3091,6 +3091,7 @@ private:
     void leave_mode_page(PageId id);
     void mode_pause(PageId id);
     void apply_lists(int64_t now);
+    void new_list(int64_t now);
     void show_lists(int64_t now);
     void lists_count();
     void lists_sub();

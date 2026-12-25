@@ -128,6 +128,7 @@ public:
     std::shared_ptr<const Snapshot> library() const { return snap_; }
     void set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now);
     void follow_list(const std::string& from, const std::string& to);
+    void made_list(const std::string& source);
     void set_favorites(const Favorites* f, int64_t now);
     bool lists_stale(const Player* pl) const;
     void sync_lists(const Player* pl);
@@ -143,6 +144,7 @@ public:
     {
         return set_ == HubSet::Music && pivot_ == kListPivot && panes_[pivot_].focus_row() == 0;
     }
+    bool on_new_list() const;
     const Playlist* focused_list() const;
     const UnreadList* focused_unread() const;
 

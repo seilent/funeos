@@ -5072,7 +5072,7 @@ DetailPage* App::row_page(PageId id)
     case PageId::History:
         return history_.svc_target(sid) ? nullptr : &history_;
     case PageId::Playlists:
-        return playlists_.on_now_playing() ? nullptr : &playlists_;
+        return playlists_.on_now_playing() || playlists_.on_new_list() ? nullptr : &playlists_;
     default:
         return nullptr;
     }
@@ -9154,6 +9154,8 @@ void App::hub_select(int64_t now, bool knob)
             return;
         if (hub.on_now_playing())
             open_now_playing(now, knob);
+        else if (hub.on_new_list())
+            new_list(now);
         else if (pl && pl->tracks.empty())
             open_list(*pl, hub.pane().focus_row(), now);
         else
@@ -13321,6 +13323,23 @@ void App::lists_count()
     }
     lists_sub_ = sub;
     lists_sub();
+}
+
+void App::new_list(int64_t now)
+{
+    std::string name;
+    int added = 0;
+    if (list_refused(list_add("", {}, name, added, LogBy::Unit), "", now))
+        return;
+    std::string source = dir_of(kFavoritesFile) + "/" + name + ".m3u8";
+    bool page = top() == PageId::Playlists;
+    if (page)
+        playlists_.made(source);
+    else
+        hub_.made_list(source);
+    show_lists(now);
+    (page ? playlists_.pane() : hub_.pane()).ensure_visible(now);
+    toast_.show(now, "playlist made", name);
 }
 
 void App::show_lists(int64_t now)
@@ -29564,6 +29583,8 @@ void App::handle(Event e, int64_t now)
         DetailPage::Act a = playlists_.event(e, now);
         if (a == DetailPage::Act::Play && playlists_.on_now_playing())
             open_now_playing(now, by_key);
+        else if (a == DetailPage::Act::Play && playlists_.on_new_list())
+            new_list(now);
         else
             detail_act(playlists_, a, now, by_key);
         return;

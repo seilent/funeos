@@ -12,6 +12,7 @@ namespace {
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr size_t kRows = (size_t)(tok::history_rows >> kFxBits);
+constexpr uint64_t kNewRow = 8;
 
 }
 
@@ -27,21 +28,29 @@ void PlaylistRows::fill(int row, Row& out) const
         out.secondary = songs_label(player ? player->slots() : 0);
         return;
     }
+    if (row == new_row()) {
+        out.primary = "new playlist";
+        out.secondary = "hold a song to add it";
+        return;
+    }
     const Playlist* p = list(row);
     const UnreadList* u = p ? nullptr : unread(row);
     const std::string* src = p ? &p->source : u ? &u->source : nullptr;
     bool bad = u || (favs && row == 1 && favs->unreadable());
     out.primary = p ? p->name : u ? u->name : "";
-    out.secondary = bad ? kListUnreadable : songs_label(p ? p->tracks.size() : 0);
+    bool bare = favs && row == 1 && favs->ready() && p->tracks.empty() && !p->skipped;
+    out.secondary = bad    ? kListUnreadable
+                    : bare ? "tap the heart on now playing"
+                           : songs_label(p ? p->tracks.size() : 0);
     out.accent = src && player && !player->empty() && !player->origin().empty() &&
                  m3u_fold(*src) == m3u_fold(player->origin());
 }
 
 long PlaylistRows::slot(int row) const
 {
-    if (row <= 0 || (favs && row == 1))
+    if (row <= new_row())
         return -1;
-    size_t i = (size_t)row - (favs ? 2 : 1);
+    size_t i = (size_t)(row - new_row() - 1);
     return set_ && i < order_.size() ? (long)i : -1;
 }
 
@@ -96,12 +105,20 @@ void PlaylistRows::follow(const std::string& from, const std::string& to)
     to_ = hash64(to) | 2;
 }
 
+void PlaylistRows::made(const std::string& source)
+{
+    from_ = kNewRow;
+    to_ = hash64(source) | 2;
+}
+
 uint64_t PlaylistRows::key(int row, int) const
 {
     if (row == 0)
         return 1;
     if (favs && row == 1)
         return 4;
+    if (row == new_row())
+        return kNewRow;
     const Playlist* p = list(row);
     const UnreadList* u = p ? nullptr : unread(row);
     return p ? hash64(p->source) | 2 : u ? hash64(u->source) | 2 : 0;

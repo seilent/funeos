@@ -18,7 +18,8 @@ class PlaylistRows : public ListModel {
 public:
     const Player* player = nullptr;
     const Favorites* favs = nullptr;
-    int count() const override { return 1 + (favs ? 1 : 0) + (int)order_.size(); }
+    int count() const override { return new_row() + 1 + (int)order_.size(); }
+    int new_row() const { return favs ? 2 : 1; }
     size_t listed() const { return order_.size(); }
     const Playlist* list(int row) const;
     const UnreadList* unread(int row) const;
@@ -29,6 +30,7 @@ public:
     void replace(ListView& v, const ListModel* m, std::shared_ptr<const PlaylistSet> p, int64_t now);
     void forget() { held_ = gap_ = 0; }
     void follow(const std::string& from, const std::string& to);
+    void made(const std::string& source);
 
 private:
     long slot(int row) const;
@@ -50,6 +52,7 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now);
     void follow(const std::string& from, const std::string& to) { rows_.follow(from, to); }
+    void made(const std::string& source) { rows_.made(source); }
     void set_favorites(const Favorites* f) { rows_.favs = f; }
     void sync(int64_t now);
     bool stale() const
@@ -64,6 +67,7 @@ public:
     const ListView& pane() const override { return list_; }
     bool page_moving(int64_t now) const override { return chrome_.moving(now); }
     bool on_now_playing() const { return list_.focus_row() == 0; }
+    bool on_new_list() const { return list_.focus_row() == rows_.new_row(); }
     const std::string& shown_count() const { return shown_count_; }
     const Playlist* focused() const;
     const UnreadList* focused_unread() const { return rows_.unread(list_.focus_row()); }

@@ -942,6 +942,12 @@ void Hub::follow_list(const std::string& from, const std::string& to)
         m->rows.follow(from, to);
 }
 
+void Hub::made_list(const std::string& source)
+{
+    if (auto* m = static_cast<ListsModel*>(models_[kListPivot].get()))
+        m->rows.made(source);
+}
+
 void Hub::set_favorites(const Favorites* f, int64_t now)
 {
     favs_ = f;
@@ -1958,6 +1964,14 @@ bool Hub::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
     const ListView& pane = panes_[pivot_];
     const SectionModel* m = models_[pivot_].get();
     return m && m->count() && m->tracks(pane.focus_row(), pane.focus_col(), tracks, start);
+}
+
+bool Hub::on_new_list() const
+{
+    if (set_ != HubSet::Music || pivot_ != kListPivot)
+        return false;
+    auto* m = static_cast<const ListsModel*>(models_[kListPivot].get());
+    return m && panes_[kListPivot].focus_row() == m->rows.new_row();
 }
 
 const Playlist* Hub::focused_list() const

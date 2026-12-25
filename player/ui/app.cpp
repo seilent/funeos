@@ -46197,7 +46197,22 @@ void App::move_start(MoveKind k, int64_t now)
         row_warm_seq_ = 0;
     PageId from = m.from, to = m.to;
     bool from_home = m.from_home, to_home = m.to_home;
+    bool klog = log_info_on();
+    prof::Use ku = klog ? prof::use_now() : prof::Use{};
+    int64_t kw = klog ? prof::mono_ns() : 0;
+    auto kstep = [&](const char* step) {
+        if (!klog)
+            return;
+        prof::Use u = prof::use_now();
+        int64_t w = prof::mono_ns();
+        log_info("funeos: move-keys %u %s wall %.2f cpu %.2f minflt %ld majflt %ld nvcsw %ld nivcsw %ld\n", m.seq, step,
+                 (w - kw) / 1e6, (u.cpu - ku.cpu) / 1e6, u.minflt - ku.minflt, u.majflt - ku.majflt,
+                 u.nvcsw - ku.nvcsw, u.nivcsw - ku.nivcsw);
+        ku = u;
+        kw = w;
+    };
     rest_arrive(to_home || np_move(k) ? PageId::Np : to, now);
+    kstep("rest_arrive");
     m.leave_lit = !from_home && press_chrome_ && press_chrome_ == chrome_of(from) &&
                   press_chrome_->pressed() == Chrome::kHeader;
     m.leave_gradient = !from_home && page_gradient(from);
@@ -46225,20 +46240,7 @@ void App::move_start(MoveKind k, int64_t now)
     }
     e.sw = fx_int(kPortraitW);
     e.sh = fx_int(kPortraitH);
-    bool klog = log_info_on();
-    prof::Use ku = klog ? prof::use_now() : prof::Use{};
-    int64_t kw = klog ? prof::mono_ns() : 0;
-    auto kstep = [&](const char* step) {
-        if (!klog)
-            return;
-        prof::Use u = prof::use_now();
-        int64_t w = prof::mono_ns();
-        log_info("funeos: move-keys %u %s wall %.2f cpu %.2f minflt %ld majflt %ld nvcsw %ld nivcsw %ld\n", m.seq, step,
-                 (w - kw) / 1e6, (u.cpu - ku.cpu) / 1e6, u.minflt - ku.minflt, u.majflt - ku.majflt,
-                 u.nvcsw - ku.nvcsw, u.nivcsw - ku.nivcsw);
-        ku = u;
-        kw = w;
-    };
+    kstep("room");
     bool keys = prof::g_on && prof::enter(prof::MoveKeys);
     word_ends(k, m, e);
     kstep("word_ends");
@@ -46470,10 +46472,12 @@ void App::move_start(MoveKind k, int64_t now)
     key_words_up_ = -1;
     phase_start_ = now;
     phase_end_ = move_.swap_at();
+    kstep("prep");
     if (!retargeting_) {
         move_leave();
         leave_tail();
     }
+    kstep("leave");
     bool np_touch = k != MoveKind::T8;
     motion_begin(now, np_touch);
 }

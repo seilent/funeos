@@ -32475,8 +32475,11 @@ void App::tick_at(int64_t now)
                 saver_.drop_warm(now);
                 saver_warm_ = -1;
             }
-            if (saver_.has_lead() && !saver_.visible(now) && (!(saver_lead() == saver_lead_) || !saver_.lead_holds())) {
-                saver_.drop_lead();
+            const char* gone = !saver_.has_lead() || saver_.visible(now) ? nullptr
+                               : saver_lead() == saver_lead_             ? saver_.lead_gone()
+                                                                         : "song";
+            if (gone) {
+                saver_.drop_lead(gone);
                 saver_warm_ = -1;
             }
             if (saver_armed() && saver_warm_ != due && now >= due - Saver::kLeadMs && now < due && !rest_animating()) {

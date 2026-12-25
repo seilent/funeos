@@ -132,12 +132,14 @@ public:
     void warm(int64_t at);
     void drop_warm(int64_t now);
     bool has_lead() const { return lead_ || search_; }
-    bool lead_holds() const
+    const char* lead_gone() const
     {
         int64_t from = -1;
-        return search_ ? search_holds() : lead_ && lead_match(*lead_, lead_->at, from);
+        if (search_)
+            return search_holds() ? nullptr : "text";
+        return lead_ ? lead_off(*lead_, lead_->at, from) : nullptr;
     }
-    void drop_lead();
+    void drop_lead(const char* why = "lead");
     void set_sliced(bool on) { sliced_ = on; }
     bool searching() const;
     bool start_moves() const;
@@ -954,7 +956,7 @@ private:
         if (pair_steps_ >= look_at_)
             look();
     }
-    bool lead_match(const Lead& d, int64_t at, int64_t& from) const;
+    const char* lead_off(const Lead& d, int64_t at, int64_t& from) const;
     uint8_t seams() const { return (uint8_t)(trim_ | cjk_ << 1); }
     static size_t bytes_of(const Lane& l);
     struct Hit {

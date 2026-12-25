@@ -1913,10 +1913,12 @@ bool Saver::take(int64_t at, int64_t now)
     return true;
 }
 
-void Saver::drop_lead()
+void Saver::drop_lead(const char* why)
 {
+    if (lead_)
+        log_info("funeos: saver lead dropped by %s\n", why);
     lead_.reset();
-    drop_search("lead");
+    drop_search(why);
 }
 
 void Saver::show(int64_t now, int64_t at)
@@ -1962,11 +1964,11 @@ void Saver::show(int64_t now, int64_t at)
         Art a = art_ ? art_() : Art{};
         return a.cover == Cover::None || a.cover == Cover::Failed;
     };
-    const char* why = !lead                           ? "none"
-                      : lead->at != at                ? "late"
-                      : !lead_match(*lead, now, from) ? "key"
-                      : lead->ar.gone != gone()       ? "art"
-                                                      : nullptr;
+    const char* off = lead ? lead_off(*lead, now, from) : "none";
+    const char* why = lead && lead->at != at            ? "late"
+                      : off                             ? off
+                      : lead->ar.gone != gone()         ? "art"
+                                                        : nullptr;
     if (why) {
         ar_.first_at = at + uniform(ar_.rng, tok::motion_saverWordDelayMin, tok::motion_saverWordDelayMax);
         ar_.word_shapes = 0;
@@ -1980,7 +1982,8 @@ void Saver::show(int64_t now, int64_t at)
         smalls_.clear();
         heads_.clear();
         pin_ = lead->pin;
-        ar_.start_pos = from;
+        if (!ar_.words || start_line(*ar_.words, from) == ar_.start)
+            ar_.start_pos = from;
         log_info("funeos: saver lead taken\n");
     }
     ar_.latch_due = false;
@@ -2082,24 +2085,27 @@ bool Saver::time_fits(const Arranged& a, int64_t at) const
     return true;
 }
 
-bool Saver::lead_match(const Lead& d, int64_t at, int64_t& from) const
+const char* Saver::lead_off(const Lead& d, int64_t at, int64_t& from) const
 {
     if (d.seed != seed_ || d.pin_from != pin_ || d.walk != walk_ || d.walk_at != walk_at_ || d.seams != seams() ||
         d.faces != fonts_.face_gen() || d.ar.title != want_title_ || d.ar.artist != want_artist_ ||
         d.ar.album != want_album_ || d.ar.bluetooth != want_bluetooth_ || d.ar.words != want_words_)
-        return false;
+        return "key";
     int64_t p = mv_raw(at);
     bool run = run_ && run_();
     from = p >= 0 && run ? std::max<int64_t>(0, p + d.ar.scene_at - at) : p;
-    if (run != d.ar.read_run || (d.ar.words ? start_line(*d.ar.words, from) : -1) != d.ar.start)
-        return false;
+    bool near = (p < 0) == (d.ar.read_p < 0) && std::abs(from - d.ar.start_pos) <= kWordSlackMs;
+    if (run != d.ar.read_run)
+        return "play";
+    if (d.ar.words && !near && start_line(*d.ar.words, from) != d.ar.start)
+        return "line";
     std::string tm = p < 0 ? std::string() : format_time(p);
     int64_t len = secs_ms(length(d.ar.scene));
     for (const Lane& l : d.ar.lanes)
         if ((l.spec->src == Src::Time || l.spec->src2 == Src::Time) &&
-            (l.time != tm || grows(p, len) != grows(d.ar.read_p, len)))
-            return false;
-    return true;
+            ((!near && l.time != tm) || grows(p, len) != grows(d.ar.read_p, len)))
+            return "time";
+    return nullptr;
 }
 
 size_t Saver::lead_bytes() const

@@ -293,8 +293,6 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsAdjStatic, 1};
     case gl::AdjLines:
         return {kClsAdjLines, 1};
-    case gl::PaneA:
-        return {kClsScreen, 1};
     case gl::PivHead:
         return {kClsHead, 1, true, GpuKind::Scratch, kPivHead};
     case gl::PivStripA:
@@ -567,8 +565,7 @@ struct GpuSpan {
     bool cols = false;
     static bool span(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect& out);
     static int bands(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect* out, int cap);
-    static bool base(const void* ctx, uint32_t layer, Rect& out, uint32_t& version);
-    SlotDamage damage() const { return SlotDamage{this, span, bands, base}; }
+    SlotDamage damage() const { return SlotDamage{this, span, bands, nullptr}; }
 };
 
 struct MasterSpan {
@@ -577,7 +574,8 @@ struct MasterSpan {
     Rect at, slot;
     static bool span(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect& out);
     static int bands(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect* out, int cap);
-    SlotDamage damage() const { return SlotDamage{this, span, bands, nullptr}; }
+    static bool base(const void* ctx, uint32_t layer, Rect& out, uint32_t& version);
+    SlotDamage damage() const { return SlotDamage{this, span, bands, base}; }
 };
 
 struct GpuMix {
@@ -843,7 +841,9 @@ public:
     void page_copy(uint16_t layer, uint32_t version);
     void copy_ahead(uint16_t layer)
     {
-        if (int key = painted_key(layer); key && table_.bound(key))
+        int key = painted_key(layer);
+        key = key ? key : master_key(layer);
+        if (key && table_.bound(key))
             ahead_once(key, true);
     }
     int layer_keys(uint16_t layer, int* keys) const;
@@ -1136,7 +1136,7 @@ private:
         GpuLayer l;
         uint32_t prev_ver = 0, prev_lver = 0;
         uint32_t ver = 0;
-        bool known = false, cover = false, stale_ok = false;
+        bool known = false, cover = false, stale_ok = false, move = false;
     };
     struct PaintRec {
         PaintedExt e;

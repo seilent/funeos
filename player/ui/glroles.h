@@ -98,7 +98,6 @@ enum MoveKey : int {
     HudLines,
     AdjStatic,
     AdjLines,
-    PaneA,
     PivHead,
     PivStripA,
     PivStripB,

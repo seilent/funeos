@@ -194,7 +194,7 @@ struct LayerRef {
     LayerBind bind = LayerBind::None;
     bool over = false;
     uint8_t level = 0;
-    bool pieces = false, copy = false, stale_ok = false, strip = false;
+    bool pieces = false, copy = false, stale_ok = false, strip = false, move = false, part_copy = false;
     int band0 = 0, bands = 0;
     uint32_t band_ver[3] = {};
 };
@@ -297,9 +297,9 @@ struct DamageLog {
         int parts = 0;
     };
     struct Base {
-        uint32_t id = 0, v = 0;
+        uint32_t v = 0;
         Rect r;
-        bool open = false;
+        bool open = false, done = false;
     };
     Step steps[kDepth];
     Base base;
@@ -322,6 +322,7 @@ struct FrameSources {
     virtual bool rects(uint16_t, const Rect*&, int&) const { return false; }
     virtual bool damage(uint16_t, uint32_t, uint32_t, Rect&) const { return false; }
     virtual int damage_bands(uint16_t, uint32_t, uint32_t, Rect*, int) const { return -1; }
+    virtual bool damage_base(uint16_t, Rect&, uint32_t&) const { return false; }
     virtual bool paint(const Op&, Canvas&) const { return false; }
     virtual bool retained(const Op&, RetainedOps&) const { return false; }
     virtual bool extent(uint16_t, PaintedExt&) const { return false; }

@@ -2095,9 +2095,6 @@ public:
     int shot_thumb_key() const { return stack_.empty() ? -1 : thumb_key(top()); }
     uint32_t shot_twin_ver() const { return leave_ver_; }
     uint16_t shot_pivot_in();
-    bool shot_pane_a_held() const;
-    DamageLog::Base shot_pane_base() const { return piv_log_[0].base; }
-    void shot_pane_a_cold() { buf_gen(layer_[0])++; }
     bool shot_home_warm() const { return warmed_on_ && warmed_gen_ == leave_gen_; }
     void shot_open_queue(int64_t now) { open_queue(now); }
     Rect shot_pivrow_ink() const { return mv_.pivrow_ink; }
@@ -4491,6 +4488,7 @@ private:
         bool rects(uint16_t id, const Rect*& out, int& n) const override;
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
         int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
+        bool damage_base(uint16_t id, Rect& r, uint32_t& v) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
         bool extent_at(uint16_t id, uint32_t v, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
@@ -6750,6 +6748,9 @@ private:
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
+        bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
+        int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
+        bool damage_base(uint16_t id, Rect& r, uint32_t& v) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
     };
@@ -6814,13 +6815,15 @@ private:
 #endif
     uint32_t over_seq_ = 0;
     DamageLog piv_log_[2];
-    uint32_t piv_lver_[2] = {}, piv_lgen_[2] = {}, piv_lseen_[2] = {};
+    uint32_t piv_lver_ = 0, piv_lgen_ = 0, piv_lseen_ = 0, pane_gen_ = 0;
+    bool pane_warm_on_ = false;
+    void pane_warm(bool lock = false);
+    void pane_close();
     bool piv_took_ = false;
     uint32_t piv_early_run_ = 0;
     bool piv_early_on_ = false;
     uint32_t pane_keyed_gen_ = 0;
 #ifdef FD_GL
-    GpuLayer gpu_pane_a_;
     uint64_t over_land_seq_ = 0;
     uint32_t piv_enter_run_ = 0;
     struct PivHooks : FrameHooks {
@@ -6832,6 +6835,7 @@ private:
         int64_t over = 0;
         explicit PivHooks(App& app) : a(app) {}
         int land(uint16_t* keys, int cap) override;
+        void first(Presenter& p, int64_t& budget) override;
         bool owed(Presenter& p, int64_t& budget) override;
         void after(Presenter& p, int64_t& budget) override;
         bool holds(WarmBy by) const override;
@@ -6841,7 +6845,7 @@ private:
     GpuLayer* pivot_gpu(int role);
     const GpuLayer* pivot_gpu(int role) const;
     void pivot_bind(const Frame& f, uint16_t in);
-    void pane_bind(int k);
+    void pane_bind();
     bool pane_put(int k, int64_t& budget, bool named = false);
     int pivot_rest_pane() const;
     int pivot_hold_pane() const;

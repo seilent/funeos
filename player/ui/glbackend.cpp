@@ -28,8 +28,8 @@ constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Ju
                                        "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav", "Lift",
                                        "HomeSubs", "MovePrep",  "WordRest",  "MoveWords", "AlbumArt", "Pull",
                                        "PanPress", "KbAhead",   "Picker",    "OvRows",    "NpLyr",    "NpStatus",
-                                       "Power",    "SaverText"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::SaverText + 1, "a log name for every warm set tag");
+                                       "Power",    "SaverText", "Pane"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::Pane + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait", "none, the drag set through the press",
                                       "finger"};
 constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
@@ -321,16 +321,6 @@ bool GpuSpan::span(const void* ctx, uint32_t, uint32_t v0, uint32_t v1, Rect& ou
     return true;
 }
 
-bool GpuSpan::base(const void* ctx, uint32_t layer, Rect& out, uint32_t& version)
-{
-    const GpuSpan& t = *static_cast<const GpuSpan*>(ctx);
-    if (!t.log || t.log->base.open || !t.log->base.id || t.log->base.id != layer)
-        return false;
-    out = span_place(t.at, t.slot, t.log->base.r);
-    version = t.log->base.v;
-    return !out.empty();
-}
-
 int GpuSpan::bands(const void* ctx, uint32_t, uint32_t v0, uint32_t v1, Rect* out, int cap)
 {
     const GpuSpan& t = *static_cast<const GpuSpan*>(ctx);
@@ -351,6 +341,16 @@ int MasterSpan::bands(const void* ctx, uint32_t, uint32_t v0, uint32_t v1, Rect*
 {
     const MasterSpan& t = *static_cast<const MasterSpan*>(ctx);
     return span_bands(t.at, t.slot, out, t.src->damage_bands(t.layer, v0, v1, out, cap));
+}
+
+bool MasterSpan::base(const void* ctx, uint32_t, Rect& out, uint32_t& version)
+{
+    const MasterSpan& t = *static_cast<const MasterSpan*>(ctx);
+    Rect r;
+    if (!t.src->damage_base(t.layer, r, version))
+        return false;
+    out = span_place(t.at, t.slot, r);
+    return !out.empty();
 }
 
 void GlBackend::attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>& classes, GpuClassMask evict,
@@ -432,9 +432,9 @@ bool GlBackend::open()
         if (kinds.empty() || d.cls < 0 || d.cls >= (int)classes_.size() || classes_[(size_t)d.cls].group ||
             d.kind == GpuKind::Group)
             continue;
-        kinds[(size_t)k - 1] = gpu_text(k) ? kSlotRects
-                                           : (uint8_t)(kSlotRest | (k == gl::PaneA ? kSlotPart : 0) |
-                                                       (d.kind == GpuKind::Band && !d.piece ? kSlotAhead : 0));
+        kinds[(size_t)k - 1] =
+            gpu_text(k) ? kSlotRects
+                        : (uint8_t)(kSlotRest | (d.kind == GpuKind::Band && !d.piece ? kSlotAhead : 0));
     }
     table_.open(live, kinds);
     if constexpr (board::kGlOwnCopy && board::kGlUpSpans == 0) {
@@ -1209,6 +1209,8 @@ int GlBackend::id_ask(uint16_t layer, const FrameSources& src, bool frame)
         GlPanTex t = gl_pan_geom(mv ? *mv : mip_view(r.s, r.mask, r.s.rect(), tok::key_layer));
         k = id_make(layer, kind, t.w + grow, t.h, r.bind == LayerBind::Live ? 2 : 1, mv && layer == kLayerPanRing,
                     r.pieces, false, frame);
+        if (k > 0)
+            table_.part_copy(k, r.part_copy);
     } else {
         const PaintRec& was = paint_[(size_t)id_key(layer)];
         bool fresh = !was.known || was.e.version != e.version;
@@ -3377,6 +3379,7 @@ bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
                   l.t.w > 0 ? l.t.sw / l.t.w : 1, f};
     }
     s.stale = stale;
+    s.move = m.move;
     if (!l.opaque && !stale)
         s.ink = ink(key, s.bins);
     return true;
@@ -3526,6 +3529,7 @@ void GlBackend::master_sync(int key, const LayerRef& r, uint32_t version)
     m.l.oy = r.oy;
     m.cover = maskless_cover(r);
     m.stale_ok = r.stale_ok;
+    m.move = r.move;
 }
 
 bool GlBackend::master_owes(int key, const FrameSources& src, bool follow) const

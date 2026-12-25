@@ -16,6 +16,7 @@
 
 #include "../board/board.h"
 #include "../bt/spawn.h"
+#include "../core/ifaces.h"
 #include "../lib/util.h"
 #include "../sys/a105update.h"
 #include "../sys/a105upt.h"
@@ -31,6 +32,7 @@ constexpr char kRun[] = "/tmp/funeos";
 constexpr char kData[] = "/data";
 constexpr int64_t kDrawMs = 5000;
 constexpr bool kRk = fd::board::kUpdateKind == fd::board::UpdateKind::RkRec;
+static_assert(fd::kWriterIface == 1 && fd::kRecVersion == 1);
 
 int usage()
 {

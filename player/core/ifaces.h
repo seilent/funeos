@@ -79,6 +79,7 @@ constexpr uint32_t kFwsigIface = 1;
 constexpr uint32_t kFatckIface = 9;
 constexpr uint32_t kLauncherIface = 3;
 constexpr uint32_t kHandoffIface = 3;
+constexpr uint32_t kWriterIface = 1;
 constexpr uint64_t kPlayerGrowth = 2u << 20;
 constexpr uint64_t kStageReserve = 2u << 20;
 
@@ -174,6 +175,7 @@ constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kFatckIface),
     FD_IFACE(kLauncherIface),
     FD_IFACE(kHandoffIface),
+    FD_IFACE(kWriterIface),
     FD_IFACE(kPlayerGrowth),
     FD_IFACE(kStageReserve),
 };

@@ -23,6 +23,7 @@ WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 WIDTH = {'u8': 1, 'bool': 1, 'u16': 2, 'u32': 4, 'i32': 4, 'u64': 8, 'i64': 8}
 CONTEXT = b'funeos-web login 1'
 REPLY_S = 95
+END_WAIT_S = 600
 SYNC_BYTES = 262144
 
 P25519 = 2 ** 255 - 19
@@ -1376,6 +1377,19 @@ class Run:
                 return 'wait', None, None, best or 0, None
             self.poll(min(left, 0.5))
 
+    def quiet(self, uid, secs):
+        until = time.monotonic() + secs
+        while True:
+            for g in self.take('CARD_ACK'):
+                if get(g[3], 'id', 0) == uid and get(g[3], 'code') is None and get(g[3], 'text') == b'quiet':
+                    return True
+                if get(g[3], 'id', 0) == uid and get(g[3], 'code') is not None:
+                    return False
+            left = until - time.monotonic()
+            if left <= 0:
+                return False
+            self.poll(min(left, 0.5))
+
     def room(self, uid, need, secs):
         until = time.monotonic() + secs
         while True:
@@ -1521,7 +1535,13 @@ class Run:
                             info['rewound'] = g
                             continue
                     if at >= size:
-                        e, code, te = self.call('CARD_END', [('id', uid), ('sha256', h.digest())], True)
+                        while True:
+                            e, code, te = self.call('CARD_END', [('id', uid), ('sha256', h.digest())], True)
+                            if e is not None or not (code.startswith('busy') and 'mtp' in code):
+                                break
+                            info['end_waits'] = info.get('end_waits', 0) + 1
+                            if not self.quiet(uid, END_WAIT_S):
+                                break
                         info['end_ms'] = '%.1f' % te
                         if e is None and code.startswith('crc') and not restart:
                             restart = True

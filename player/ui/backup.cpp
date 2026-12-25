@@ -359,7 +359,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         bool keep = !same && board_key(k);
         keep = keep || (loud_key(k) && differs);
         keep = keep || (k == "stereoWidth" && differs && known[k] != "off");
-        keep = keep || (k == "chargeLimit" && differs && kv.second != "4200");
+        keep = keep || (k == "chargeLimit" && differs && kv.second != board::kChargeLimitPref);
         keep = keep || (k == "chargeSpeed" && differs && kv.second != "300");
         keep = keep || (k == "balance" && differs && louder_balance(known[k], kv.second));
         if (keep) {

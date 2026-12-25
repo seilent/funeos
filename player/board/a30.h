@@ -254,6 +254,7 @@ constexpr bool kExtNeedsCharging = true;
 constexpr bool kBatteryGauge = false;
 constexpr bool kTimedSaver = false;
 constexpr const char* kAxpReg = "";
+constexpr const char* kChargeCare = "/sys/class/power_supply/battery/device/fully_weakly";
 constexpr int kKeyOffBoundMs = 10000;
 constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";

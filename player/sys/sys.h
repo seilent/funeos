@@ -305,10 +305,14 @@ public:
     bool cable_now() const { return batt_.cable_now() || !usb_.unplugged(); }
     bool battery_ok() const;
     void dispatch(const Uevent& e);
-    bool charge_available() const { return charge_.available(); }
+    bool charge_available() const { return *board::kChargeCare ? care_.available() : charge_.available(); }
     bool hold() const { return hold_; }
     void set_charge_limit(bool on)
     {
+        if (*board::kChargeCare) {
+            care_.set(on);
+            return;
+        }
         cable_ = cable();
         charge_.set(on, cable_);
     }
@@ -420,6 +424,7 @@ private:
     Charge charge_;
     FileSpeedOps speed_ops_;
     ChargeSpeed speed_;
+    ChargeCare care_;
     UeventSocket sock_;
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;

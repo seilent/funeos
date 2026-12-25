@@ -770,4 +770,41 @@ void ChargeSpeed::write(int ma)
         fprintf(stderr, "funeos: charge speed write %d failed, %s\n", ma, why);
 }
 
+void ChargeCare::start()
+{
+    started_ = true;
+    std::string v = trim(read_small(path_));
+    avail_ = v == "fully" || v == "weakly";
+    if (!avail_) {
+        fprintf(stderr, "funeos: charge limit unavailable, fully_weakly reads '%s'\n", v.c_str());
+        return;
+    }
+    if ((v == "weakly") != on_)
+        apply();
+}
+
+void ChargeCare::set(bool on)
+{
+    if (on == on_)
+        return;
+    on_ = on;
+    if (started_ && avail_)
+        apply();
+}
+
+void ChargeCare::apply()
+{
+    const std::string w = on_ ? "weakly" : "fully";
+    int fd = ::open(path_.c_str(), O_WRONLY | O_CLOEXEC);
+    bool ok = fd >= 0 && ::write(fd, w.data(), w.size()) == (ssize_t)w.size();
+    if (fd >= 0)
+        ::close(fd);
+    std::string v = trim(read_small(path_));
+    const char* word = on_ ? board::kChargeLimitWord : "off";
+    if (ok && v == w)
+        log_event("funeos: charge limit %s, fully_weakly %s\n", word, w.c_str());
+    else
+        fprintf(stderr, "funeos: charge limit %s not set, fully_weakly reads '%s'\n", word, v.c_str());
+}
+
 }

@@ -442,6 +442,8 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
     settings:500:focus:hold:holdnone settings:500:focus:hold:holdpower settings:500:focus:hold:holdmost
     settings:500:focus:hold:holdall
     settings:500:hold settings:500:hold:pick settings:500:hold:set settings:500:hold:row)
+[[ $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(settings:1200:pivot:power:chargeon
+    settings:500:editkey:chargelimit)
 [[ $board == a105 ]] && shot_list+=(settings:500:focus:swapkeys settings:500:editkey:swapkeys settings:500:about:gpuoff
     "${wifi_list[@]}" "${keys_list[@]}" holdlock:1000 holdlock:1000:menu)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(webui:500:row webui:500:erase webui:500:rise

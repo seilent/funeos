@@ -137,4 +137,18 @@ private:
     bool started_ = false, avail_ = false;
 };
 
+class ChargeCare {
+public:
+    explicit ChargeCare(const std::string& path) : path_(path) {}
+    void start();
+    void set(bool on);
+    bool available() const { return avail_; }
+
+private:
+    void apply();
+
+    std::string path_;
+    bool started_ = false, avail_ = false, on_ = false;
+};
+
 }

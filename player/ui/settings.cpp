@@ -564,8 +564,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::Idle, "idle shutdown", off_or(prefs_.idle_min, "min"), false);
     if (!host && board::kSleep && info_.sleep)
         row(Key::WhenIdle, "when idle", prefs_.when_idle == WhenIdle::Sleep ? "sleep" : "power off", false);
-    if (!host && *board::kAxpReg && info_.charge)
-        row(Key::ChargeLimit, "charge limit", prefs_.charge_limit ? "4.20 v" : "off", false);
+    if (!host && board::kChargeLimit && info_.charge)
+        row(Key::ChargeLimit, "charge limit", prefs_.charge_limit ? board::kChargeLimitWord : "off", false);
     if (!host && *board::kChargeCurrent && info_.speed)
         row(Key::ChargeSpeed, "charge speed", std::to_string(prefs_.charge_speed) + " ma", false);
     if (!host)

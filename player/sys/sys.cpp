@@ -102,7 +102,7 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
       batt_(BatteryPaths::at(root, dev_dir)),
       axp_(root + board::kAxpReg, root + board::kAxpVoltage, data_dir + "/charge.mark", root + board::kCellVoltage),
       charge_(charge ? *charge : axp_), speed_ops_(root + board::kChargeCurrent),
-      speed_(speed ? *speed : speed_ops_), upt_root_(root + board::kMount),
+      speed_(speed ? *speed : speed_ops_), care_(root + board::kChargeCare), upt_root_(root + board::kMount),
       hold_path_(*board::kHoldSwitch ? root + board::kHoldSwitch : "")
 {
     usb_.set_hold([this] {
@@ -135,6 +135,8 @@ void Sys::start(int64_t now)
     cable_ = cable();
     if (*board::kAxpReg)
         charge_.start(cable_);
+    if (*board::kChargeCare)
+        care_.start();
     if (*board::kChargeCurrent)
         speed_.start();
     read_hold();

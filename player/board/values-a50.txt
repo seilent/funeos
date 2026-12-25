@@ -239,6 +239,7 @@ trait kAxpVoltage ""
 trait kExtNeedsCharging 1
 trait kBatteryGauge 0
 trait kTimedSaver 0
+trait kChargeCare "/sys/class/power_supply/battery/device/fully_weakly"
 trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kCardHost "mtk-msdc.1"
@@ -398,6 +399,9 @@ trait kWebRoot "/usr/libexec/funeos-web"
 trait kSwapKeys 1
 trait kFourthKey 0
 trait kFilterRow 0
+trait kChargeLimit 1
+trait kChargeLimitPref "4100"
+trait kChargeLimitWord "4.10 v"
 trait kRoomByFree 1
 trait kAdbToggle 1
 trait kAdbScript "/usr/libexec/funeos-adb"

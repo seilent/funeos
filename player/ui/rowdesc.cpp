@@ -275,7 +275,8 @@ RowDesc desc(K k, BtRole role)
         return d;
     }
     case K::ChargeLimit: {
-        RowDesc d = words("chargeLimit", kind::choice, true, {"off", "4200"}, {"OFF", "4.20 V"});
+        RowDesc d = words("chargeLimit", kind::choice, true, {"off", board::kChargeLimitPref},
+                          {"OFF", row_upper(board::kChargeLimitWord)});
         d.flags = {flag::boardOnly};
         return d;
     }

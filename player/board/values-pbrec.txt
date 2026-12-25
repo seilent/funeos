@@ -233,6 +233,7 @@ trait kAxpVoltage ""
 trait kExtNeedsCharging 0
 trait kBatteryGauge 1
 trait kTimedSaver 1
+trait kChargeCare ""
 trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kCardHost ""
@@ -351,6 +352,9 @@ trait kRecBusybox "/blockie/recovery/bin/busybox"
 trait kSwapKeys 0
 trait kFourthKey 0
 trait kFilterRow 0
+trait kChargeLimit 0
+trait kChargeLimitPref "4200"
+trait kChargeLimitWord "4.20 v"
 trait kRoomByFree 0
 trait kAdbToggle 0
 trait kAdbScript ""

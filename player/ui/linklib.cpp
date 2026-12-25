@@ -412,6 +412,7 @@ LinkResult App::link_pin(uint8_t kind, const std::string& key, bool on, bool sam
     uint64_t mkey = mark_key(*s, mk, index);
     if (on && !pin_room(mk, mkey))
         return LinkResult(proto::err::noSpace);
+    qp_found(s.get(), mk, mkey, index);
     if (books_on() && mk == Kind::Album && s->book_album(index))
         marks_->pin_book(mkey, book_name(*s, index), on, by);
     else

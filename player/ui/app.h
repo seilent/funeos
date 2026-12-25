@@ -2621,6 +2621,7 @@ private:
     bool qp_stale() const;
     bool qp_rebuild_due() const;
     bool qp_res_stale(const QpKeys& k) const;
+    void qp_found(const Snapshot* lib, Kind k, uint64_t key, uint32_t index);
     void rt_give()
     {
         if (rt_give_)

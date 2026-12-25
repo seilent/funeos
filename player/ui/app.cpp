@@ -796,10 +796,13 @@ const QpLists& App::qp_lists(bool link, bool full)
         return out;
     rt_give();
     int64_t t0 = prof::mono_ns();
+    bool note = log_info_on();
+    prof::Use u0 = note ? prof::use_now() : prof::Use{};
     std::shared_ptr<const Snapshot> s = hub_.library();
     std::shared_ptr<const AlbumArtistList> al = artist_list();
+    int walked = 0;
     if (a) {
-        qp_resolve(s.get(), marks_, qp_res_, al.get());
+        walked = qp_resolve(s.get(), marks_, qp_res_, al.get());
         qp_res_keys_ = k;
         qp_res_ok_ = true;
     }
@@ -808,11 +811,27 @@ const QpLists& App::qp_lists(bool link, bool full)
     out.artists = std::move(al);
     out.keys = k;
     ok = true;
-    log_info("funeos: qp lists %s by %s pan %d over %d %zu pins %zu history %zu local %zu new in %lld us\n",
-             a ? "a" : "b", link ? full ? "link full" : "link" : "device", (int)pan_shown(), (int)(over_ != Over::None),
-             out.pins.size(), out.history.size(), out.local.size(), out.fresh.size(),
-             (long long)((prof::mono_ns() - t0) / 1000));
+    if (note) {
+        static const char* const names[] = {"none",    "songs",         "albums",         "songs albums",
+                                            "artists", "songs artists", "albums artists", "all"};
+        long long us = (long long)((prof::mono_ns() - t0) / 1000);
+        prof::Use u1 = prof::use_now();
+        log_info("funeos: qp lists %s by %s pan %d over %d %zu pins %zu history %zu local %zu new in %lld us, "
+                 "walked %s, faults %ld minor %ld major\n",
+                 a ? "a" : "b", link ? full ? "link full" : "link" : "device", (int)pan_shown(),
+                 (int)(over_ != Over::None), out.pins.size(), out.history.size(), out.local.size(),
+                 out.fresh.size(), us, names[walked], u1.minflt - u0.minflt, u1.majflt - u0.majflt);
+    }
     return out;
+}
+
+void App::qp_found(const Snapshot* lib, Kind k, uint64_t key, uint32_t index)
+{
+    std::shared_ptr<const Snapshot> s = hub_.library();
+    if (index != kNone && lib != s.get())
+        return;
+    if (k != Kind::Artist || artist_row(*s, artist_list().get(), index))
+        qp_res_.found(s.get(), k, key, index);
 }
 
 void App::qp_dirty()
@@ -5286,6 +5305,7 @@ void App::record_play()
         return;
     }
     last_played_ = id;
+    qp_found(lib.get(), Kind::Song, id, lib && t < lib->tracks() ? t : kNone);
     marks_->played(id);
 }
 
@@ -24274,6 +24294,7 @@ void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
             toast_.show(now, "quickplay full", sheet_.title);
             return;
         }
+        qp_found(lib.get(), Kind::Album, key, sheet_.book);
         marks_->pin_book(key, book_name(*lib, sheet_.book), on);
         toast_.show(now, on ? kPinToast : kUnpinToast, "", false, true);
     } else if (marks_ && lib && (verb == "pin to quickplay" || verb == "unpin from quickplay" || verb == "unpin")) {
@@ -24283,6 +24304,7 @@ void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
             toast_.show(now, "quickplay full", sheet_.title);
             return;
         }
+        qp_found(lib.get(), sheet_.kind, key, sheet_.index);
         if (books_on() && sheet_.kind == Kind::Album && sheet_.index < lib->albums() && lib->book_album(sheet_.index))
             marks_->pin_book(key, book_name(*lib, sheet_.index), on);
         else
@@ -54450,11 +54472,9 @@ void App::apply_library(int64_t now)
             qp_resolve(pending_.get(), marks_, at);
             bool keep_various = !artist_list();
             uint64_t various = hash64(kVariousArtists);
-            for (size_t i = 0; i < at.pins.size() && i < marks_->pins().size(); i++) {
-                const Pin& p = marks_->pins()[i];
-                if (at.pins[i] == kNone && !(keep_various && p.kind == Kind::Artist && p.key == various))
+            for (const Pin& p : marks_->pins())
+                if (at.index(p.kind, p.key) == kNone && !(keep_various && p.kind == Kind::Artist && p.key == various))
                     dormant.push_back(p);
-            }
         }
         marks_->repin_books(*pending_, kQpPinMax, dormant);
     }

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <type_traits>
-#include <unordered_map>
 
 #include "../core/log.h"
 #include "../core/logevent.h"
@@ -33,45 +32,96 @@ constexpr HomeLay kHome = home_lay();
 static_assert(kQpTile == kHome.qp_tile, "the Quickplay thumbnail is the drawn tile");
 constexpr fx kPlayingSpan = tok::qpPlayTop + kPlayingArt + tok::qpPlayGap;
 
+bool before(const QpPlace& a, uint64_t key) { return a.key < key; }
+
+QpPlace place(const Snapshot& s, Kind k, uint64_t key, uint32_t index)
+{
+    bool book = k == Kind::Song && index < s.tracks() && s.track(index).kind && s.track(index).album < s.albums();
+    return {key, index, book ? s.track(index).album : kNone};
 }
 
-void qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out, const AlbumArtistList* list)
+void walk(const Snapshot& s, Kind k, bool various, std::vector<QpPlace>& v)
 {
-    out.pins.clear();
-    out.history.clear();
-    if (!s || !m)
+    auto set = [&](uint64_t key, uint32_t index, bool over) {
+        auto it = std::lower_bound(v.begin(), v.end(), key, before);
+        if (it != v.end() && it->key == key && (over || it->index == kNone))
+            *it = place(s, k, key, index);
+    };
+    uint32_t n = k == Kind::Song ? s.tracks() : k == Kind::Album ? s.albums() : s.artists();
+    for (uint32_t i = 0; i < n; i++)
+        set(mark_key(s, k, i), i, true);
+    if (k == Kind::Artist && various)
+        set(artist_key(s, kVariousRow), kVariousRow, false);
+}
+
+}
+
+const QpPlace* QpResolved::find(Kind k, uint64_t key) const
+{
+    const std::vector<QpPlace>& v = places[(size_t)k];
+    auto it = std::lower_bound(v.begin(), v.end(), key, before);
+    return it != v.end() && it->key == key ? &*it : nullptr;
+}
+
+uint32_t QpResolved::index(Kind k, uint64_t key) const
+{
+    const QpPlace* p = find(k, key);
+    return p ? p->index : kNone;
+}
+
+void QpResolved::found(const Snapshot* s, Kind k, uint64_t key, uint32_t index)
+{
+    if (!s || s->gen() != gen)
         return;
-    std::unordered_map<uint64_t, uint32_t> songs, albums, artists;
-    for (const Pin& p : m->pins())
-        (p.kind == Kind::Song ? songs : p.kind == Kind::Album ? albums : artists).emplace(p.key, kNone);
-    for (uint64_t id : m->history())
-        songs.emplace(id, kNone);
-    for (uint32_t i = 0; i < s->tracks(); i++) {
-        auto it = songs.find(s->track(i).id);
-        if (it != songs.end())
-            it->second = i;
+    std::vector<QpPlace>& v = places[(size_t)k];
+    auto it = std::lower_bound(v.begin(), v.end(), key, before);
+    if (it == v.end() || it->key != key)
+        v.insert(it, place(*s, k, key, index));
+}
+
+int qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out, const AlbumArtistList* list)
+{
+    uint32_t gen = s ? s->gen() : 0;
+    bool various = list && list->various != kNone;
+    if (out.gen != gen || out.various != various) {
+        out = {};
+        out.gen = gen;
+        out.various = various;
     }
-    for (uint32_t i = 0; !albums.empty() && i < s->albums(); i++) {
-        auto it = albums.find(album_key(*s, i));
-        if (it != albums.end())
-            it->second = i;
+    std::vector<QpPlace> want[3];
+    size_t n[3] = {};
+    if (s && m) {
+        for (const Pin& p : m->pins())
+            n[(size_t)p.kind]++;
+        n[(size_t)Kind::Song] += m->history().size();
+        for (size_t k = 0; k < 3; k++)
+            want[k].reserve(n[k]);
+        for (const Pin& p : m->pins())
+            want[(size_t)p.kind].push_back({p.key});
+        for (uint64_t id : m->history())
+            want[(size_t)Kind::Song].push_back({id});
     }
-    for (uint32_t i = 0; !artists.empty() && i < s->artists(); i++) {
-        auto it = artists.find(artist_key(*s, i));
-        if (it != artists.end())
-            it->second = i;
+    int walked = 0;
+    for (size_t k = 0; k < 3; k++) {
+        std::vector<QpPlace>& v = want[k];
+        std::sort(v.begin(), v.end(), [](const QpPlace& a, const QpPlace& b) { return a.key < b.key; });
+        auto same = [](const QpPlace& a, const QpPlace& b) { return a.key == b.key; };
+        v.erase(std::unique(v.begin(), v.end(), same), v.end());
+        bool owed = false;
+        for (QpPlace& p : v) {
+            const QpPlace* was = out.find((Kind)k, p.key);
+            if (was)
+                p = *was;
+            else
+                owed = true;
+        }
+        if (owed) {
+            walk(*s, (Kind)k, various, v);
+            walked |= 1 << k;
+        }
+        out.places[k] = std::move(v);
     }
-    if (list && list->various != kNone) {
-        auto it = artists.find(artist_key(*s, kVariousRow));
-        if (it != artists.end() && it->second == kNone)
-            it->second = kVariousRow;
-    }
-    out.pins.reserve(m->pins().size());
-    for (const Pin& p : m->pins())
-        out.pins.push_back((p.kind == Kind::Song ? songs : p.kind == Kind::Album ? albums : artists)[p.key]);
-    out.history.reserve(m->history().size());
-    for (uint64_t id : m->history())
-        out.history.push_back(songs[id]);
+    return walked;
 }
 
 void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved& r,
@@ -87,31 +137,29 @@ void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved
     if (!out.snap || !m)
         return;
     const Snapshot& snap = *out.snap;
-    const std::vector<Pin>& pins = m->pins();
-    for (size_t i = 0; i < pins.size() && i < r.pins.size(); i++) {
-        if (r.pins[i] == kNone) {
-            out.unresolved.push_back(pins[i]);
-            continue;
-        }
+    for (const Pin& p : m->pins()) {
         QpEntry e;
-        e.kind = pins[i].kind;
-        e.index = r.pins[i];
-        out.pins.push_back(e);
+        e.kind = p.kind;
+        e.index = r.index(p.kind, p.key);
+        if (e.index == kNone)
+            out.unresolved.push_back(p);
+        else
+            out.pins.push_back(e);
     }
     const std::vector<uint64_t>& ids = m->history();
     std::vector<uint32_t> books;
-    for (size_t at = 0; history && at < ids.size() && at < r.history.size(); at++) {
+    for (size_t at = 0; history && at < ids.size(); at++) {
         if (out.history.size() >= n && out.local.size() >= n)
             break;
+        const QpPlace* p = r.find(Kind::Song, ids[at]);
         QpEntry e;
-        e.index = r.history[at];
-        if (e.index != kNone && books_on() && snap.track(e.index).kind && snap.track(e.index).album < snap.albums()) {
-            uint32_t a = snap.track(e.index).album;
-            if (std::find(books.begin(), books.end(), a) != books.end())
+        e.index = p ? p->index : kNone;
+        if (p && p->book != kNone && books_on()) {
+            if (std::find(books.begin(), books.end(), p->book) != books.end())
                 continue;
-            books.push_back(a);
+            books.push_back(p->book);
             e.kind = Kind::Album;
-            e.index = a;
+            e.index = p->book;
         }
         if (e.index != kNone) {
             if (out.history.size() < n)
@@ -159,12 +207,9 @@ void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const s
 void Quickplay::build(const QpLists& l, const QpNow& now)
 {
     Scope scope(Fit::Kept, "qp");
-    auto key = [this](const QpTile& t) {
-        return t.svc ? t.svc : snap_ && t.index != kNone ? mark_key(*snap_, t.kind, t.index) : 0;
-    };
     const QpTile* was = l.snap == snap_ ? focused() : nullptr;
     QpTile keep = was ? *was : QpTile();
-    uint64_t keep_key = was ? key(keep) : 0;
+    bool same = l.snap == snap_ && l.artists == artists_;
     bool seen = focused() && visible_pos() == scroll_.target();
     bool had = playing_;
     int prev = count();
@@ -180,6 +225,19 @@ void Quickplay::build(const QpLists& l, const QpNow& now)
         art_asked_ = 0;
     }
     now_key_ = now.on ? now.key : 0;
+    std::vector<QpTile> old;
+    if (same)
+        old.swap(tiles_v_);
+    size_t at = 0;
+    auto held = [&](Kind k, uint32_t index) -> const QpTile* {
+        for (size_t n = old.size(); n; n--) {
+            const QpTile& t = old[at];
+            at = at + 1 < old.size() ? at + 1 : 0;
+            if (t.kind == k && t.index == index && t.section != kPlayingSection)
+                return &t;
+        }
+        return nullptr;
+    };
     tiles_v_.clear();
     std::fill(counts_, counts_ + 3, 0);
     unresolved_ = l.unresolved;
@@ -201,6 +259,12 @@ void Quickplay::build(const QpLists& l, const QpNow& now)
         focus_ += playing_ ? 1 : -1;
     if (snap_) {
         auto add = [&](Kind k, uint32_t index, int section) {
+            counts_[section]++;
+            if (const QpTile* t = held(k, index)) {
+                tiles_v_.push_back(*t);
+                tiles_v_.back().section = section;
+                return;
+            }
             QpTile t;
             t.kind = k;
             t.index = index;
@@ -219,7 +283,6 @@ void Quickplay::build(const QpLists& l, const QpNow& now)
             if (t.album >= snap_->albums())
                 t.album = kNone;
             tiles_v_.push_back(t);
-            counts_[section]++;
         };
         for (const QpEntry& e : l.pins)
             add(e.kind, e.index, 0);
@@ -240,8 +303,9 @@ void Quickplay::build(const QpLists& l, const QpNow& now)
         for (const QpEntry& e : l.fresh)
             add(Kind::Album, e.index, 2);
     }
-    for (int i = 0; keep_key && i < count(); i++)
-        if (tiles_v_[i].section == keep.section && tiles_v_[i].kind == keep.kind && key(tiles_v_[i]) == keep_key) {
+    for (int i = 0; (keep.svc || keep.index != kNone) && i < count(); i++)
+        if (tiles_v_[i].section == keep.section && tiles_v_[i].kind == keep.kind && tiles_v_[i].svc == keep.svc &&
+            tiles_v_[i].index == keep.index) {
             focus_ = i;
             break;
         }

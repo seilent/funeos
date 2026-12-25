@@ -65,8 +65,19 @@ struct QpEntry {
     std::string title, artist, service, art;
 };
 
+struct QpPlace {
+    uint64_t key = 0;
+    uint32_t index = kNone, book = kNone;
+};
+
 struct QpResolved {
-    std::vector<uint32_t> pins, history;
+    uint32_t gen = 0;
+    bool various = false;
+    std::vector<QpPlace> places[3];
+
+    const QpPlace* find(Kind k, uint64_t key) const;
+    uint32_t index(Kind k, uint64_t key) const;
+    void found(const Snapshot* s, Kind k, uint64_t key, uint32_t index);
 };
 
 struct QpLists {
@@ -77,7 +88,7 @@ struct QpLists {
     std::vector<Pin> unresolved;
 };
 
-void qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out, const AlbumArtistList* list = nullptr);
+int qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out, const AlbumArtistList* list = nullptr);
 void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved& r,
              const std::vector<uint32_t>& newest, const SvcRecent& svc, QpLists& out, size_t rows = 0,
              bool history = true);

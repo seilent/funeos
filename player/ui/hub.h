@@ -144,7 +144,8 @@ public:
     {
         return set_ == HubSet::Music && pivot_ == kListPivot && panes_[pivot_].focus_row() == 0;
     }
-    bool on_new_list() const;
+    bool new_list_row(int row) const;
+    bool on_new_list() const { return new_list_row(panes_[pivot_].focus_row()); }
     const Playlist* focused_list() const;
     const UnreadList* focused_unread() const;
 

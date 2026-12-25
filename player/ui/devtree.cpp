@@ -876,6 +876,8 @@ uint16_t DevTree::Surf::list_cls(App& a, PageId pg, int r, uint16_t base)
         const TrackView* v = a.svc_hist_ ? a.svc_hist_->view(id) : nullptr;
         return v && a.svc_recent(v->service) ? kClsNet : kClsBt;
     }
+    if (pg == PageId::Playlists ? a.playlists_.new_list_row(r) : pg == PageId::Hub && a.hub_at(pg).new_list_row(r))
+        return cls_sheet("new playlist");
     return base;
 }
 
@@ -2343,6 +2345,10 @@ uint16_t DevTree::Surf::focus_cls(App& a)
             return cls_setting((int)a.settings_.focus_key());
         if (a.top() == PageId::History)
             return list_cls(a, PageId::History, a.history_.pane().focus_row(), row_cls(a, PageId::History));
+        if (a.top() == PageId::Playlists)
+            return list_cls(a, a.top(), a.playlists_.pane().focus_row(), row_cls(a, a.top()));
+        if (a.top() == PageId::Hub)
+            return list_cls(a, a.top(), a.hub_at(a.top()).pane().focus_row(), row_cls(a, a.top()));
         return row_cls(a, a.top());
     case Route::Qp:
         return a.qp_.key_focus() ? tile_cls(a, a.qp_.tile(a.qp_.focus())) : 0;

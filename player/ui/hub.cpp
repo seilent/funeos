@@ -1966,12 +1966,12 @@ bool Hub::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
     return m && m->count() && m->tracks(pane.focus_row(), pane.focus_col(), tracks, start);
 }
 
-bool Hub::on_new_list() const
+bool Hub::new_list_row(int row) const
 {
     if (set_ != HubSet::Music || pivot_ != kListPivot)
         return false;
     auto* m = static_cast<const ListsModel*>(models_[kListPivot].get());
-    return m && panes_[kListPivot].focus_row() == m->rows.new_row();
+    return m && row == m->rows.new_row();
 }
 
 const Playlist* Hub::focused_list() const

@@ -67,7 +67,8 @@ public:
     const ListView& pane() const override { return list_; }
     bool page_moving(int64_t now) const override { return chrome_.moving(now); }
     bool on_now_playing() const { return list_.focus_row() == 0; }
-    bool on_new_list() const { return list_.focus_row() == rows_.new_row(); }
+    bool new_list_row(int row) const { return row == rows_.new_row(); }
+    bool on_new_list() const { return new_list_row(list_.focus_row()); }
     const std::string& shown_count() const { return shown_count_; }
     const Playlist* focused() const;
     const UnreadList* focused_unread() const { return rows_.unread(list_.focus_row()); }

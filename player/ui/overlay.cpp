@@ -306,7 +306,7 @@ void Menu::layout(Fonts& f)
                 int vl = (int)val_b_[u].lines.size();
                 vh = std::max(pitch, vl * vbox + std::max(0, pitch - 2 * vbox));
             }
-        } else if (form_ == Dialog && i < lead_) {
+        } else if (form_ == Dialog ? i < lead_ : i == mixed_row_ && i >= lead_) {
             wrap_block(f, s, t, room64, {1, SIZE_MAX, Break::Greedy, 0, path, kPathGt}, row_b_[u], 0);
         } else if (line && split) {
             wrap_block(f, s, t, room64, {1, text, Break::Even, room64, false, true}, row_b_[u], 0);
@@ -526,9 +526,16 @@ void Menu::place(Fonts& f, int64_t now)
     bool more = form_ == Sheet && max_first_ > pin_;
     if (more && varied) {
         relayout_ = fixed_h_ == 0;
-        if (relayout_)
+        if (relayout_) {
             fixed_h_ = rows_h;
-        rows_h = std::max(rows_h, fixed_h_);
+            int next = first_ + vis - pin_;
+            if (next == mixed_row_ && next >= lead_) {
+                int box = line_box(next), pad = (pitch - box) / 2;
+                int lines = (bottom_px_ - top_px_ - 2 * edge - title_h - rows_h - pad) / box;
+                fixed_h_ += lines > 0 ? pad + lines * box : 0;
+            }
+        }
+        rows_h = fixed_h_;
     }
     if (form_ == Sheet) {
         panel_h_ = edge + title_h + rows_h + edge;
@@ -1077,13 +1084,16 @@ bool Menu::row_by(int delta)
     if (!laid_)
         return false;
     int off = std::clamp(view_px(), 0, total_ - win_h_), to = off;
+    int pitch = px(sz().settingsPitch), part = std::max(win_h_ - pitch, pitch);
     for (int d = delta; d > 0; d--) {
         auto it = std::upper_bound(y_.begin(), y_.end(), to);
-        to = std::min(it == y_.end() ? total_ : *it, to + win_h_);
+        int next = it == y_.end() ? total_ : *it;
+        to = next - to > win_h_ ? to + part : next;
     }
     for (int d = delta; d < 0; d++) {
         auto it = std::lower_bound(y_.begin(), y_.end(), to);
-        to = std::max(it == y_.begin() ? 0 : *(it - 1), to - win_h_);
+        int prev = it == y_.begin() ? 0 : *(it - 1);
+        to = to - prev > win_h_ ? to - part : prev;
     }
     to = std::clamp(to, 0, total_ - win_h_);
     if (to == off)
@@ -1163,7 +1173,8 @@ bool Menu::step(int delta, int64_t now, bool hold)
     if (n < model_.count() && list_.focus_row() == n - 1) {
         if (delta > 0)
             return scroll_to(first_ + delta, now);
-        if (free_ && row_rect(n - 1).empty() && scroll_to(first_ + delta, now))
+        bool cut = scrolls_ ? row_top(n - 1) < win_y_ : row_rect(n - 1).empty();
+        if (free_ && cut && scroll_to(first_ + delta, now))
             return true;
     }
     bool above = lead_ > 0 && delta < 0 && !hold && to < lead_ && list_.focus_row() >= first_;

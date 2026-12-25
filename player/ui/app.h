@@ -3565,6 +3565,12 @@ private:
     void open_lyrics_keyboard(int64_t now);
     KbRequest lyrics_request() const;
     void page_np(int64_t now);
+    bool np_apart_due() const;
+    void np_apart(bool open);
+    bool page_apart(uint32_t v) const;
+    void page_np_take(const NowPlaying::PageKey& k);
+    bool words_due() const;
+    void words_ops(Frame& f, Rect in = kScreen, int alpha = 256) const;
     bool page_np_due() const { return over_ != Over::None && page_np_at_ >= 0 && now_ >= page_np_at_; }
     void page_home();
     bool page_model_owed();
@@ -5348,6 +5354,8 @@ private:
     bool page_form_only_ = false, page_ended_ = false;
     DamageLog page_log_;
     NowPlaying::PageKey page_np_;
+    uint32_t words_ver_ = 0, words_new_ = 0, words_track_ = kNone;
+    bool words_dirty_ = false;
     int64_t page_t_ = -1, page_np_at_ = -1;
     std::optional<Scroll> page_lift_;
     bool page_secret_ = false, page_wipe_ = false, snap_secret_ = false, page_model_due_ = false;
@@ -6341,7 +6349,7 @@ private:
     int64_t shot_spare_ = -1;
     uint32_t ring_gen_ = 0, ticks_gen_ = 0, status_gen_ = 0, np_strip_gen_ = 0;
     std::unique_ptr<Frame> np_snap_fr_;
-    mutable std::unique_ptr<Frame> np_ops_fr_, np_bare_fr_;
+    mutable std::unique_ptr<Frame> np_ops_fr_, np_bare_fr_, np_apart_fr_;
     mutable int64_t np_ops_at_ = -1;
     mutable uint32_t np_ops_gen_ = 0, np_ops_ver_ = 0;
     bool np_snap_ok_ = false, shot_np_nosnap_ = false;

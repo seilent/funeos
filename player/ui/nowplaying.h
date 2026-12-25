@@ -294,6 +294,7 @@ public:
     void set_lyric_late(bool on) { lyr_late_ = on; }
     bool lyric_late() const { return lyr_late_ && held_view_.on; }
     void lyric_behind(int64_t now);
+    bool lines_step(int64_t now);
     int lyric_sheets(uint16_t* id, int cap) const;
     int lyric_owed(uint16_t* id, int cap) const;
     int lyric_keys(uint16_t* id, uint32_t* ver, int cap) const;
@@ -355,7 +356,11 @@ public:
     int np_gap_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const;
     Rect status_rect() const;
     Rect status_box() const;
-    void ops(Frame& f, OpsMode m, uint16_t first, int alpha = 256, bool glow = true) const;
+    void ops(Frame& f, OpsMode m, uint16_t first, int alpha = 256, bool glow = true, bool lines = true) const;
+    void lyric_ops(Frame& f, uint16_t first, Rect in = kScreen, int alpha = 256) const;
+    void set_apart(bool on) { apart_ = on; }
+    bool apart() const { return apart_; }
+    void skip_lines(bool on) { skip_lines_ = on; }
     bool np_layer(uint16_t id, LayerRef& r) const;
     bool np_extent(uint16_t id, PaintedExt& e) const;
     bool np_extent_at(uint16_t id, uint32_t v, PaintedExt& e) const;
@@ -422,6 +427,7 @@ public:
     void twin_end();
     Rect lyric_band() const;
     struct PageKey {
+        static constexpr int kApart = 3;
         uint32_t track = 0xFFFFFFFFu;
         int view = -1;
         uint64_t ticks = 0, ring = 0, status = 0, art = 0, line = 0, look = 0, slide = 0;
@@ -446,7 +452,10 @@ public:
         int64_t land_end = drag_.land_at + (tok::motion_npSlideLand >> kFxBits);
         if (page_moving(now).any() || (!lyrics_shown() && drag_.land_at >= 0 && drag_.landed_at < 0 && now < land_end))
             return now;
-        if (words_moving())
+        bool words = words_moving();
+        if (apart_ && (words || lyr_moving(now) || lyr_wait_at_ >= 0 || lyr_short_))
+            return now;
+        if (words)
             return now + kWordsPageMs;
         int64_t line = lyric_due(pos, seen_at, now), tick = ticks_due(now);
         int64_t due = line < 0 ? tick : tick < 0 ? line : std::min(line, tick), hold = -1;
@@ -1621,6 +1630,7 @@ private:
     LyrGate lyr_gate_ = LyrGate::Ask;
     uint32_t lyr_whole_[kLyrSheets] = {}, lyr_text_ = 0;
     int lyr_line_ = kNoLyrics;
+    uint32_t lyr_track_ = kNone;
     bool lyr_short_ = false, lyr_wait_old_ = false, lyr_raster_ = false, lyr_late_ = false;
     int64_t lyr_wait_at_ = -1;
     fx col_bottom_ = 0;
@@ -1638,7 +1648,7 @@ private:
     int64_t fade_logged_[4] = {-1, -1, -1, -1};
     int64_t ground_ = -1;
     int64_t next_tick_ = -1;
-    bool lines_held_ = false;
+    bool lines_held_ = false, apart_ = false, skip_lines_ = false;
     bool touch_down_ = false, mark_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
     Press press_[5];

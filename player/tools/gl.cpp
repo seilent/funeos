@@ -1143,11 +1143,13 @@ void warm(Gpu& g)
             draw(g, d);
         }
     const fd::GlCell two[] = {{0, 0, n, 1}, {0, 2, 1, n}};
-    d.op = GlOp::Quad;
     d.fmt = fd::GlFmt::Premul;
     d.filter = GlFilter::Nearest;
     d.mode = fd::gl_cell_mode(0, 2);
-    draw(g, d, two);
+    for (GlOp op : {GlOp::Quad, GlOp::ScrimMix}) {
+        d.op = op;
+        draw(g, d, two);
+    }
     d.mode = 0;
     d.filter = GlFilter::Linear;
     d.op = GlOp::ScrimOver;

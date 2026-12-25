@@ -84,9 +84,11 @@ struct GlCell {
     uint16_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 };
 
-constexpr uint32_t gl_cells(const GlDraw& d) { return d.op == GlOp::Quad ? d.mode & 0xFFFF : 0; }
+constexpr bool gl_celled(GlOp op) { return op == GlOp::Quad || op == GlOp::ScrimMix; }
 
-constexpr uint32_t gl_cell_at(const GlDraw& d) { return d.op == GlOp::Quad ? d.mode >> 16 : 0; }
+constexpr uint32_t gl_cells(const GlDraw& d) { return gl_celled(d.op) ? d.mode & 0xFFFF : 0; }
+
+constexpr uint32_t gl_cell_at(const GlDraw& d) { return gl_celled(d.op) ? d.mode >> 16 : 0; }
 
 constexpr uint32_t gl_cell_mode(uint32_t at, uint32_t n) { return at << 16 | n; }
 

@@ -7,6 +7,7 @@
 
 #include "../core/log.h"
 #include "../gfx/xform.h"
+#include "backend.h"
 
 namespace fd {
 
@@ -128,14 +129,14 @@ bool solid(const GlDraw& g)
 
 uint32_t dim_color(const GlDraw& dim) { return (dim.alpha * 255 + 128) / 256 << 24 | (dim.color & 0xFFFFFF); }
 
-bool page_dim(GlFrameCmd& c, float tw, float th)
+bool page_dim(GlFrameCmd& c, float tw, float th, bool words)
 {
     if (c.count < 2)
         return false;
     const Rect all{0, 0, (int)tw, (int)th};
-    auto quad = [](const GlDraw& g) {
+    auto quad = [&](const GlDraw& g) {
         return g.op == GlOp::Quad && g.src[0] && g.blend == GlBlend::Over && g.gain == kGlAlphaOne && !g.lift &&
-               !gl_cells(g) && (g.fmt == GlFmt::Opaque || g.fmt == GlFmt::Premul);
+               (words || !gl_cells(g)) && (g.fmt == GlFmt::Opaque || g.fmt == GlFmt::Premul);
     };
     auto whole = [&](const GlDraw& g) {
         Rect r;
@@ -143,7 +144,8 @@ bool page_dim(GlFrameCmd& c, float tw, float th)
     };
     GlDraw& page = c.draws[0];
     const GlDraw& dim = c.draws[c.count - 1];
-    if (dim.op != GlOp::Fill || dim.alpha == 0 || dim.alpha >= kGlAlphaOne || dim.color != (0xFF000000u | c.ground) ||
+    bool clear = board::kGlPageOver && dim.color == (0xFF000000u | c.ground);
+    if (dim.op != GlOp::Fill || dim.alpha == 0 || dim.alpha >= kGlAlphaOne || (!clear && (!words || c.count < 3)) ||
         !quad(page) || page.fmt != GlFmt::Opaque || page.alpha != kGlAlphaOne || !whole(page) || !whole(dim))
         return false;
     float over = 0;
@@ -155,13 +157,18 @@ bool page_dim(GlFrameCmd& c, float tw, float th)
         r = r.intersect(rect_of(g.clip));
         over += r.empty() ? 0 : (float)(r.x1 - r.x0) * (float)(r.y1 - r.y0);
     }
-    if (over * 2 > tw * th)
+    if (over * (words ? 1 : 2) > tw * th)
         return false;
     for (uint32_t i = 1; i + 1 < c.count; i++) {
         c.draws[i].op = GlOp::ScrimMix;
         c.draws[i].color = dim_color(dim);
     }
-    page.alpha = kGlAlphaOne - dim.alpha;
+    if (clear) {
+        page.alpha = kGlAlphaOne - dim.alpha;
+    } else {
+        page.op = GlOp::ScrimMix;
+        page.color = dim_color(dim);
+    }
     page.clip = gl_of(all);
     c.count--;
     return true;
@@ -680,7 +687,7 @@ struct Lower {
             return true;
         }
         GlDraw* p = c.count > 1 ? &c.draws[c.count - 2] : nullptr;
-        if (p && gl_cells(*p) && gl_cell_at(*p) + gl_cells(*p) == from && p->src[0] == g.src[0] &&
+        if (p && p->op == g.op && gl_cells(*p) && gl_cell_at(*p) + gl_cells(*p) == from && p->src[0] == g.src[0] &&
             p->alpha == g.alpha && same(rect_of(p->sub[0]), rect_of(sub)) && std::equal(p->m, p->m + 16, g.m)) {
             from = gl_cell_at(*p);
             p->clip = gl_of(rect_of(p->clip).unite(rect_of(g.clip)));
@@ -950,6 +957,14 @@ struct Lower {
         }
     }
 
+    bool words(int at) const
+    {
+        for (int i = 1; i < at; i++)
+            if (f.ops[i].kind != OpKind::Quad || f.ops[i].layer < kNpLyr0 || f.ops[i].layer >= kNpLyr0 + kNpLyrs)
+                return false;
+        return at > 1;
+    }
+
     void leaf(int from, int at, const Op& o, const double* gm, fx dx, fx dy, int ga, Rect clip, Rect sclip)
     {
         if (o.a <= 0)
@@ -995,7 +1010,7 @@ struct Lower {
             g->alpha = (uint32_t)times(ga, o.a);
             g->clip = gl_of(dc);
             rect_matrix(gm, rr, g->m, tw, th);
-            if (!board::kGlPageOver || into || !page_dim(c, tw, th))
+            if (into || !page_dim(c, tw, th, words(at)))
                 fuse(c, tw, th, composed_at);
             return;
         }

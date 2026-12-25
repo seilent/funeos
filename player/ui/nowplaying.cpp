@@ -787,7 +787,7 @@ NowPlaying::PageMoving NowPlaying::page_moving(int64_t t) const
     m.idle = idle_moving(t);
     m.look = press_[kMarkPress].moving(t) || press_[kBackPress].moving(t) || title_glow_.moving(t) ||
              (backdrop_runs(t) && bd_now(t) >= bd_fade_at_) || dim_moving(t);
-    m.line = lines && lyr_moving(t);
+    m.line = lines && !apart_ && lyr_moving(t);
     m.art = !lines && art_ramping(t);
     return m;
 }
@@ -796,7 +796,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
 {
     PageKey k;
     k.track = shown_.track;
-    k.view = variant_ ? 2 : lyrics_shown() ? 1 : 0;
+    k.view = variant_ ? 2 : !lyrics_shown() ? 0 : apart_ ? PageKey::kApart : 1;
     std::hash<std::string_view> h;
     auto mix = [](uint64_t a, uint64_t b) { return (a ^ b) * 1099511628211ull; };
     auto at = [t](bool moving) { return moving ? (uint64_t)t : 0; };
@@ -845,6 +845,8 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
     if (d)
         k.look = mix(k.look, (uint32_t)(hv ? hv->rest.art_y : px(tok::npArtTop) + art_dy()));
     k.look = mix(mix(k.look, at(m.look)), bd_gen_);
+    if (k.view == PageKey::kApart)
+        return k;
     if (k.view == 1) {
         k.line = (uint64_t)(uint32_t)lyric_index() << 32 | (m.line ? (uint64_t)(uint32_t)t : 0);
         k.words_pos = at_key ? at_key->words_pos : player_ ? player_->position_ms() : 0;
@@ -2202,6 +2204,7 @@ void NowPlaying::lyric_lay(int64_t now)
 {
     lyr_text_ = sheet_gen_;
     lyr_line_ = line_shown_;
+    lyr_track_ = shown_.track;
     plain_.live = plain_.live && plain_shown() && plain_text();
     if (plain_shown()) {
         slide_track_ = kNone;
@@ -2289,6 +2292,32 @@ void NowPlaying::lyric_behind(int64_t now)
     ops_gen_++;
     Scope scope(Fit::Kept, "np");
     lyric_step(now);
+}
+
+bool NowPlaying::lines_step(int64_t now)
+{
+    if (!apart_ || !lyrics_shown() || !by_ops())
+        return false;
+    {
+        Scope scope(Fit::Kept, "np");
+        sheet_text();
+    }
+    if (shown_.track == line_track_ && lyr_text_ == sheet_gen_ && lyr_line_ == line_shown_ && !words_moving() &&
+        !words_moved() && !line_moved() && slide_at_ < 0 && lyr_wait_at_ < 0 && !lyr_short_ && !lyric_stale())
+        return false;
+    std::vector<LyrDraw> was = lyr_draws_;
+    if (lyr_track_ != shown_.track) {
+        lyr_draws_.clear();
+        sheet_marks();
+    }
+    lyric_behind(now);
+    if (words_moving() || slide_at_ >= 0 || lyr_wait_at_ >= 0)
+        return true;
+    return !std::equal(was.begin(), was.end(), lyr_draws_.begin(), lyr_draws_.end(),
+                       [](const LyrDraw& a, const LyrDraw& b) {
+                           return a.layer == b.layer && a.ver == b.ver && a.x == b.x && a.y == b.y && a.a == b.a &&
+                                  same_rect(a.src, b.src) && same_rect(a.clip, b.clip);
+                       });
 }
 
 bool NowPlaying::lyric_stale() const
@@ -3620,7 +3649,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
                    alpha256(from_role().alpha) * parts.top >> 8, text_clip);
     }
     if (lyrics_shown()) {
-        draw_lyrics(c, now);
+        if (!skip_lines_)
+            draw_lyrics(c, now);
         draw_rings(c, now, hide_focus);
         draw_status_bar(c, now);
         if (!idle_fade_.done(now))
@@ -5987,7 +6017,25 @@ bool NowPlaying::interacting(int64_t now) const
     return pressing(now) || title_glow_.moving(now) || slide_busy() || drag_.live || drag_.d != 0 || slide_held(now);
 }
 
-void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow) const
+void NowPlaying::lyric_ops(Frame& f, uint16_t first, Rect in, int alpha) const
+{
+    uint16_t id = (uint16_t)(first + kLyrQuadAt);
+    for (const LyrDraw& d : lyr_draws_) {
+        uint16_t at = id++;
+        Rect clip = d.clip.intersect(in);
+        int a = d.a * alpha >> 8;
+        if (Op* o = clip.empty() || a <= 0 ? nullptr : f.add(OpKind::Quad, at)) {
+            o->layer = d.layer;
+            o->version = d.ver;
+            o->src = d.src;
+            o->xf = Xform::at(fx_int(d.x), fx_int(d.y));
+            o->clip = clip;
+            o->a = a;
+        }
+    }
+}
+
+void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow, bool lines) const
 {
     Scope scope(Fit::Kept, "np");
     uint16_t id = first;
@@ -6120,13 +6168,8 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow) 
     }
     if (lyrics_shown()) {
         uint16_t end = (uint16_t)(id + 2);
-        id = (uint16_t)(first + kLyrQuadAt);
-        for (const LyrDraw& d : lyr_draws_)
-            if (Op* o = quad(d.layer, d.ver, d.src)) {
-                o->xf = Xform::at(fx_int(d.x), fx_int(d.y));
-                o->clip = d.clip;
-                o->a = d.a;
-            }
+        if (lines)
+            lyric_ops(f, first);
         id = (uint16_t)(end - 2);
         if (plain_on() && plain_.live && !plain_.src.empty()) {
             if (Op* o = quad(kPlainLayer, plain_ver(), plain_.src)) {

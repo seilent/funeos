@@ -235,7 +235,7 @@ constexpr bool kUsbMaxPowerByMode = false;
 constexpr bool kSdManaged = true;
 constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,
                          791700, 56972};
-constexpr long kMemFloorKb = 0;
+constexpr long kMemFloorKb = 2048;
 constexpr MemPlay kMemPlay{10784, 2800};
 constexpr ArtPin kArtPin{4234924, 1089196};
 constexpr int kThumbPx[] = {116, 74, 92, 56, 13, 65};

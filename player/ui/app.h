@@ -980,6 +980,7 @@ public:
     static uint32_t notice_floor() { return sig::test_image() ? 0 : sig::running_seq(); }
     std::optional<bool> notice_due(const FwNotice& n) const;
     bool notice_ready(FwNotice n);
+    void notice_install(int64_t now);
 #endif
     void link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha,
                            const std::string& version, uint32_t seq, bool go = false);

@@ -11216,6 +11216,8 @@ namespace {
 constexpr const char* kNoticeHow = "install it from a computer";
 constexpr const char* kNoticeWhere = "get the installer at funeos.com";
 constexpr const char* kNoticeClose = "close";
+constexpr const char* kNoticePhone = "sent from your phone";
+constexpr const char* kNoticeInstall = "install";
 constexpr const char* kNoticeKind = "firmware";
 constexpr const char* kNoticeRow = "\nnotice";
 
@@ -11248,7 +11250,10 @@ void App::open_notice(int64_t now)
     notice_owed_ = notice_ask_ ? notice_.st.seq : 0;
     notice_ask_ = notice_again_ = false;
     std::string title = notice_.st.version + " is out";
-    open_dialog(DialogKind::ImageNotice, title.c_str(), {kNoticeHow, kNoticeClose}, 1, now, 1, {kNoticeWhere});
+    if (link_ && link_->can_ask(proto::msg::UPD_WANT))
+        open_dialog(DialogKind::ImageNotice, title.c_str(), {kNoticePhone, kNoticeInstall, kNoticeClose}, 1, now, 1);
+    else
+        open_dialog(DialogKind::ImageNotice, title.c_str(), {kNoticeHow, kNoticeClose}, 1, now, 1, {kNoticeWhere});
     std::vector<std::string> lines;
     std::vector<bool> gaps, splits;
     for (const FwChange& c : fw_changes_since(notice_.notes, version_)) {
@@ -11259,6 +11264,15 @@ void App::open_notice(int64_t now)
             lines[head] = "fune " + c.version + ", " + kNoticeKind;
     }
     menu_.notes(std::move(lines), std::move(gaps), std::move(splits));
+}
+
+void App::notice_install(int64_t now)
+{
+    const std::string& v = notice_.st.version;
+    if (link_ && link_->upd_want(v, notice_.st.seq, notice_.statement, now))
+        toast_.show(now, "getting " + v, "from your phone");
+    else
+        toast_.show(now, v + " not sent", "phone app not connected");
 }
 #endif
 
@@ -13073,8 +13087,11 @@ void App::dialog_act(const std::string& item, int64_t now)
         return;
     }
 #ifdef FD_IMAGE_NOTICE
-    if (dialog_ == DialogKind::ImageNotice)
+    if (dialog_ == DialogKind::ImageNotice) {
+        if (item == kNoticeInstall)
+            notice_install(now);
         return;
+    }
 #endif
     if (dialog_ == DialogKind::Recovery) {
         if (item == kYes && rescue_offered())
@@ -24093,6 +24110,13 @@ void App::link_want_end(const LinkAnswer& a, const std::string& version)
                       : a.kind == LinkAnswer::Closed ? "phone gone"
                                                      : link_err_text(a.code);
     fprintf(stderr, "funeos: fune %s not sent from the phone: %s\n", version.c_str(), why);
+    toast_.show(now_, version + " not sent",
+                a.kind == LinkAnswer::Timeout          ? "phone did not answer"
+                : a.kind == LinkAnswer::Closed         ? "phone app not connected"
+                : a.code == proto::err::offline        ? "phone is offline"
+                : a.code == proto::err::busy           ? "phone busy"
+                : a.code == proto::err::noSpace        ? "not enough space"
+                                                       : "try again later");
 }
 
 bool App::list_unread(const Playlist* pl, const UnreadList* u, int64_t now)

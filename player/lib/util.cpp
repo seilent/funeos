@@ -685,6 +685,18 @@ unsigned leftovers(const std::string& path)
     return left;
 }
 
+namespace {
+
+std::string& never_made()
+{
+    static std::string* p = new std::string;
+    return *p;
+}
+
+}
+
+void mkdirs_never(const std::string& path) { never_made() = path; }
+
 bool mkdirs(const std::string& path, mode_t mode)
 {
     if (path.empty())
@@ -692,6 +704,10 @@ bool mkdirs(const std::string& path, mode_t mode)
     struct stat st;
     if (stat(path.c_str(), &st) == 0)
         return S_ISDIR(st.st_mode);
+    if (path == never_made()) {
+        errno = EROFS;
+        return false;
+    }
     std::string parent = dir_of(path);
     if (parent != path && !mkdirs(parent, mode))
         return false;

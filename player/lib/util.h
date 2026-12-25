@@ -159,6 +159,7 @@ constexpr mode_t dir_mode(mode_t file) { return file | ((file & 0444) >> 2); }
 constexpr int fdiv(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 constexpr int wrap(int a, int b) { return (a % b + b) % b; }
 bool mkdirs(const std::string& path, mode_t mode = 0755);
+void mkdirs_never(const std::string& path);
 
 void lower_priority(int nice_value, bool io_idle);
 pid_t self_tid();

@@ -623,6 +623,7 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.check_seen = run_dir + "/funeos.fatck.seen";
     p.proven = run_dir + "/funeos.proven";
     p.record = data_dir + "/fatcheck.vol";
+    p.stray = data_dir + "/sdmnt-stray.";
     p.holders = data_dir + "/sd.holders";
     p.release = run_dir + "/funeos.sdrel";
     p.fail = run_dir + "/funeos.fail";
@@ -1471,10 +1472,32 @@ int SdMachine::dir_kind() const
     return k;
 }
 
-void SdMachine::tidy()
+void SdMachine::tidy() { free_point(); }
+
+bool SdMachine::free_point()
 {
-    if (dir_kind() == 1)
-        ::rmdir(p_.mnt.c_str());
+    struct stat st;
+    if (lstat(p_.mnt.c_str(), &st) != 0)
+        return true;
+    if (!S_ISDIR(st.st_mode) || read_small(p_.mounts).find(" " + p_.mnt_name + "/") != std::string::npos)
+        return false;
+    auto free_name = [&st](const std::string& pre) {
+        int i = 1;
+        while (lstat((pre + std::to_string(i)).c_str(), &st) == 0)
+            i++;
+        return pre + std::to_string(i);
+    };
+    std::string out = free_name(p_.mnt + ".out.");
+    if (::rename(p_.mnt.c_str(), out.c_str()) != 0)
+        return ::rmdir(p_.mnt.c_str()) == 0;
+    if (::rmdir(out.c_str()) == 0)
+        return true;
+    ::chmod(out.c_str(), 0755);
+    std::string to = free_name(p_.stray);
+    if (::rename(out.c_str(), to.c_str()) != 0)
+        to = out;
+    log_event("funeos: sd %s not empty, moved to %s\n", p_.mnt.c_str(), to.c_str());
+    return true;
 }
 
 std::string SdMachine::vol_node() const
@@ -1667,7 +1690,7 @@ void SdMachine::mount_prepare()
         return;
     }
     int k = dir_kind();
-    if (k == 2) {
+    if (k == 2 && !free_point()) {
         fprintf(stderr, "funeos: sd %s is not an empty directory, no mount\n", p_.mnt.c_str());
         mount_exit(SdState::Unmounted);
         return;
@@ -1792,7 +1815,11 @@ void SdMachine::node_ready()
     }
     if (::mkdir(p_.mnt.c_str(), 0777) != 0) {
         int e = errno;
-        if (e != EEXIST || dir_kind() != 1) {
+        if (e == EEXIST && dir_kind() == 1)
+            e = 0;
+        else if (e == EEXIST && free_point())
+            e = ::mkdir(p_.mnt.c_str(), 0777) == 0 ? 0 : errno;
+        if (e) {
             if (e == EEXIST)
                 fprintf(stderr, "funeos: sd %s is not an empty directory, no mount\n", p_.mnt.c_str());
             else

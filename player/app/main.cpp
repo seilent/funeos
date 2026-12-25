@@ -17177,6 +17177,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             if (f.compare(0, root.size(), root) == 0)
                 lib_watch.wrote(f);
         });
+    if (board::kSdManaged)
+        mkdirs_never(FD_DEV_ENV("FUNEOS_SYS_ROOT", "") + board::kMount);
     persist.start();
     PhoneTracks phone_tracks;
     Library library;

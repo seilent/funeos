@@ -1344,7 +1344,7 @@ rootfs_of() {
         set -- "$@" "$ch"
     done
     [ $# -gt 0 ] || { say "$rel holds no rootfs"; say "$v $w: file damaged"; return 1; }
-    mkdir -p "$c/.funeos/rescue" || { say "no .funeos/rescue on the card"; return 1; }
+    { card_rw "$c" && mkdir -p "$c/.funeos/rescue"; } || { say "no .funeos/rescue on the card"; return 1; }
     pp=$c/.funeos/rescue/$b.upt.rootfs.part.$$
     cat "$@" > "$pp" || { say "$v $w: file damaged"; return 1; }
     pm2=$t/cardfw.rootfs.$$

@@ -2458,7 +2458,21 @@ writer_bump() {
 }
 
 sd_strays() {
-    local x m i
+    local x m i p
+    for p in "$sd".out.*; do
+        [ -d "$p" ] && [ ! -L "$p" ] || continue
+        i=1
+        while [ -e "$d/sdmnt-stray.$i" ] || [ -L "$d/sdmnt-stray.$i" ]; do
+            i=$((i + 1))
+        done
+        rmdir "$p" 2> /dev/null && continue
+        if mv "$p" "$d/sdmnt-stray.$i" 2>> "$log"; then
+            chmod -R go-w "$d/sdmnt-stray.$i" 2> /dev/null
+            say "$p moved to $d/sdmnt-stray.$i"
+        else
+            say "$p not moved"
+        fi
+    done
     [ -e "$sd" ] || [ -L "$sd" ] || return 0
     while read -r x m x; do
         case $m in "$sd" | "$sd"/*) return 0 ;; esac

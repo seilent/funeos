@@ -71,7 +71,7 @@ const char* run_step_name(RunStep s);
 
 struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
-    std::string check_marker, check_out, check_seen, record, release, fail, holders, proven;
+    std::string check_marker, check_out, check_seen, record, release, fail, holders, proven, stray;
     std::string fix_marker, fix_out, fix_prog, fix_want, fix_fold, fix_log, fix_pend, fix_cut, fix_side;
     std::string run_off, writer, fmt_pend, fmt_out, uevent_seq, mdev_seq;
     std::string mnt_name = board::kMount;
@@ -365,6 +365,7 @@ private:
     void set(SdState s);
     int dir_kind() const;
     void tidy();
+    bool free_point();
     void pull();
     void lost();
     void io(const char* name, std::function<void(SysOps&, SdJob&)> run, std::function<void(SdJob&)> after);

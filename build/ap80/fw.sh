@@ -17,6 +17,7 @@ ovl=$work/overlay
 sources=(adb:build/ap80/adb player:build/rootfs player:build/ap80/rootfs)
 lists=(build/ap80/player.base build/ap80/player.delete)
 tools=(funeos funeos-fbmsg funeos-rescue funeos-fatck funeos-syncfs funeos-flock funeos-fwsig funeos-wdt)
+fs=ubifs
 
 die() {
     echo "fw: $*" >&2
@@ -61,11 +62,22 @@ usage: fw.sh image
        fw.sh all
        fw.sh seq FILE
        fw.sh bins FILE DIR
+       fw.sh id FILE DIR
+       fw.sh tree UBI DIR
+       fw.sh parts FILE
+       fw.sh inputs
+       fw.sh imglist
 Work tree: \$FUNEOS_WORK (default work/ in the repo). Variants: $(variants | tr '\n' ' ')
 seq FILE prints the seq in etc/funeos/seq of an ap80.upt's SYSTEM.UBI, 0 included, which build/sign/fw-sign.sh
 holds to the tag's; a file without it fails.
 bins FILE DIR writes usr/bin/funeos of an ap80.upt's SYSTEM.UBI to DIR/funeos and the names in its usr/bin to DIR/names,
 which build/lib/identity.sh reads for the dev control.
+id FILE DIR writes the SYSTEM.UBI of an ap80.upt to DIR/system and prints its board, version, seq and build, and tree UBI
+DIR writes the root of a SYSTEM.UBI into the empty DIR; build/lib/identity.sh and build/sign/pl-sign.sh read them.
+parts FILE holds the files of an ap80.upt beside SYSTEM.UBI and UPDATE.TXT to those of the stock file of image.conf.
+inputs builds and checks what the player stage reads, for build/release/release-build.sh --player. imglist prints the path
+of the image, relative to \$FUNEOS_WORK; build/sign/pl-sign.sh sources this file with it and runs stage_inputs and
+stage_rootfs.
 EOF
     exit 2
 }
@@ -86,14 +98,17 @@ fsck_files() {
     chmod 664 "$dst/etc/passwd" "$dst/etc/group"
 }
 
-player_files() {
-    local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$ovl/player fonts f ver exf
-    face_set "$o/fonts"
+tool_list() {
     case $("$repo/build/lib/trait.sh" ap80 kPlayerPkg) in
         0) ;;
-        1) tools+=(funeos-plslot) ;;
+        1) [[ " ${tools[*]} " == *" funeos-plslot "* ]] || tools+=(funeos-plslot) ;;
         *) die "no kPlayerPkg in the ap80 board facts" ;;
     esac
+}
+
+player_inputs() {
+    face_set "$o/fonts"
+    tool_list
     [[ $("$repo/build/lib/trait.sh" ap80 kPlayerKeepData) == 0 ]] ||
         die "kPlayerKeepData of the ap80 board facts is not 0, the image has no etc/funeos/keepdata"
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/devctl" "$o/datatable" "$o/formats" "${fonts[@]}"; do
@@ -107,6 +122,64 @@ player_files() {
     for f in "${tools[@]}"; do
         size_check "$o/$arch/$f"
     done
+    exf=$("$repo/build/pkg/exfatprogs.sh" | tail -n 1) || die "build/pkg/exfatprogs.sh failed"
+    [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad && -f $bt/bin/amixer && -f $bt/alsa/alsa.conf &&
+        -f $bt/bin/dbus-daemon && -f $bt/bin/hciattach && -f $bt/bin/funeos-psload && -f $bt/bin/btmgmt ]] ||
+        { echo "fw: no Bluetooth build in $bt/bin, run player/bt/build.sh" >&2; exit 1; }
+    FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
+}
+
+stock_line() {
+    local l
+    l=$(awk '$1 == "unpack" {$1 = ""; print substr($0, 2)}' "$repo/build/ap80/image.conf")
+    [[ $l =~ ^([a-z0-9][a-z0-9._/-]*)\ ([0-9a-f]{64})$ ]] || die "build/ap80/image.conf has no one unpack line of PATH SHA256"
+    stock_path=${BASH_REMATCH[1]} stock_sha=${BASH_REMATCH[2]}
+}
+
+stock_check() {
+    [[ -f $1 && $(sha256sum < "$1" | cut -c1-64) == "$stock_sha" ]] ||
+        die "$1 is not the stock file $stock_sha of build/ap80/image.conf"
+}
+
+stage_inputs() {
+    local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} fonts f exf stock_path stock_sha
+    stock_line
+    stock_check "$work/$stock_path"
+    player_inputs
+    for f in noto-cjk nanum; do
+        [[ -s ${FUNEOS_PKG_OUT:-$repo/build/pkg/out}/fontlic/licenses/$f.txt ]] ||
+            die "no $f.txt from build/pkg/fontlic.sh, run build/ap80/fw.sh inputs"
+    done
+}
+
+run_image() {
+    iid=$("${pm[@]}" image inspect --format '{{.Id}}' "$image" 2> /dev/null) && [[ $iid =~ ^[0-9a-f]{64}$ ]] ||
+        die "no podman image $image, run build/ap80/fw.sh image"
+}
+
+stage_rootfs() {
+    local stock_path stock_sha
+    run_image
+    stock_line
+    [[ -d $dir && ! -e $dir/stock.upt && ! -e $dir/stock && ! -e $dir/overlay && ! -e $dir/stage && ! -L $dir/stage ]] ||
+        die "$dir is no dir or holds a stage"
+    cp --no-preserve=all "$work/$stock_path" "$dir/stock.upt"
+    stock_check "$dir/stock.upt"
+    local work=$dir ovl=$dir/overlay
+    run stock /work/stock.upt /work/stock
+    stage $(variants | grep -vx stock)
+    player_files
+    run stage /work/stock player
+    find "$dir/stock/stage-player" -type d ! -perm -700 -exec chmod u+rwx {} \; ||
+        die "the dirs of the player stage do not open"
+    mv "$dir/stock/stage-player" "$dir/stage"
+    echo "fw: $dir/stage is the player variant's root, by $image $iid"
+}
+
+player_files() {
+    local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} dst=$ovl/player
+    local fonts f ver exf
+    player_inputs
     install -D -m 775 -t "$dst/usr/bin" "${tools[@]/#/$o/$arch/}"
     install -D -m 775 -t "$dst/etc/init.d" "$repo/build/x1600/rootfs/etc/init.d/S12z_funeos_rescue"
     install -D -m 664 -t "$dst/usr/share/funeos/fonts" "${fonts[@]}"
@@ -116,7 +189,6 @@ player_files() {
     chmod 664 "$dst/etc/funeos/vfat.opts"
     "$repo/build/lib/vfatopts.sh" ap80 group > "$dst/etc/funeos/card.opts"
     chmod 664 "$dst/etc/funeos/card.opts"
-    exf=$("$repo/build/pkg/exfatprogs.sh" | tail -n 1) || die "build/pkg/exfatprogs.sh failed"
     install -D -m 775 "$exf/mkfs.exfat" "$dst/usr/sbin/mkfs.exfat"
     fsck_files "$dst" "$exf"
     install -m 664 "$o/seq" "$dst/etc/funeos/seq"
@@ -134,11 +206,6 @@ player_files() {
     changes_cut "$o" "$ver" "$dst/etc/funeos/changes"
     chmod 664 "$dst/etc/funeos/changes"
     player_faces "$dst" "the player overlay"
-    local bt=${FUNEOS_BT_OUT:-$repo/player/bt/out}
-    [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad && -f $bt/bin/amixer && -f $bt/alsa/alsa.conf &&
-        -f $bt/bin/dbus-daemon && -f $bt/bin/hciattach && -f $bt/bin/funeos-psload && -f $bt/bin/btmgmt ]] ||
-        { echo "fw: no Bluetooth build in $bt/bin, run player/bt/build.sh" >&2; exit 1; }
-    FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
     install -D -m 775 -t "$dst/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad" "$bt/bin/hciattach" \
         "$bt/bin/funeos-psload"
     install -D -m 775 -t "$dst/usr/bin" "$bt/bin/amixer" "$bt/bin/dbus-daemon" "$bt/bin/btmgmt"
@@ -174,14 +241,16 @@ fi
 
 run() {
     local c=()
+    [[ -n ${iid:-} ]] || run_image
     [[ $1 != verify || $3 != player ]] || c=(-v "$cache:/cache:ro" -e FUNEOS_CACHE=/cache
         -v "$(realpath "${FUNEOS_PLAYER_OUT:-$repo/player/out}"):/player-out:ro" -e FUNEOS_PLAYER_OUT=/player-out)
-    "${pm[@]}" run --rm --network none -e SOURCE_DATE_EPOCH="$epoch" -v "$repo:/src:ro" -v "$work:/work" "${kmount[@]}" "${c[@]}" \
-        "$image" bash /src/build/ap80/fw-in.sh "$@"
+    "${pm[@]}" run --rm --pull=never --network none -e SOURCE_DATE_EPOCH="$epoch" -v "$repo:/src:ro" -v "$work:/work" "${kmount[@]}" "${c[@]}" \
+        "$iid" bash /src/build/ap80/fw-in.sh "$@"
 }
 
 have_image() {
     "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
+    run_image
 }
 
 mkdir -p "$work/out"
@@ -229,14 +298,47 @@ case ${1:-} in
     seq)
         [[ $# == 2 && -f $2 ]] || usage
         have_image
-        "${pm[@]}" run --rm --network none -v "$repo:/src:ro" -v "$(realpath "$2"):/seq.upt:ro" "$image" \
+        "${pm[@]}" run --rm --pull=never --network none -v "$repo:/src:ro" -v "$(realpath "$2"):/seq.upt:ro" "$iid" \
             bash /src/build/ap80/fw-in.sh seq /seq.upt "$2"
         ;;
     bins)
         [[ $# == 3 && -f $2 && -d $3 ]] || usage
         have_image
-        "${pm[@]}" run --rm --network none -v "$repo:/src:ro" -v "$(realpath "$2"):/bins.upt:ro" \
-            -v "$(realpath "$3"):/bins" "$image" bash /src/build/ap80/fw-in.sh bins /bins.upt "$2" /bins
+        "${pm[@]}" run --rm --pull=never --network none -v "$repo:/src:ro" -v "$(realpath "$2"):/bins.upt:ro" \
+            -v "$(realpath "$3"):/bins" "$iid" bash /src/build/ap80/fw-in.sh bins /bins.upt "$2" /bins
+        ;;
+    id)
+        [[ $# == 3 && -f $2 && -d $3 ]] || usage
+        have_image
+        "${pm[@]}" run --rm --pull=never --network none -v "$repo:/src:ro" -v "$(realpath "$2"):/id.upt:ro" \
+            -v "$(realpath "$3"):/id" "$iid" bash /src/build/ap80/fw-in.sh id /id.upt "$2" /id
+        ;;
+    tree)
+        [[ $# == 3 && -f $2 && -d $3 ]] || usage
+        run_image
+        "${pm[@]}" run --rm --pull=never --network none -v "$repo:/src:ro" -v "$(realpath "$2"):/system.ubi:ro" \
+            -v "$(realpath "$3"):/tree" "$iid" bash /src/build/ap80/fw-in.sh tree /system.ubi "$2" /tree
+        ;;
+    parts)
+        [[ $# == 2 && -f $2 ]] || usage
+        run_image
+        stock_line
+        stock_check "$work/$stock_path"
+        "${pm[@]}" run --rm --pull=never --network none -v "$repo:/src:ro" -v "$(realpath "$work/$stock_path"):/stock.upt:ro" \
+            -v "$(realpath "$2"):/parts.upt:ro" "$iid" bash /src/build/ap80/fw-in.sh parts /stock.upt /parts.upt "$2"
+        ;;
+    inputs)
+        [[ $# == 1 ]] || usage
+        "$repo/build/pkg/fontlic.sh" > /dev/null || die "build/pkg/fontlic.sh failed"
+        stage_inputs
+        have_image
+        echo "fw: the stage inputs hold"
+        ;;
+    imglist)
+        [[ $# == 1 ]] || usage
+        tool_list
+        name=$(release_name) || exit 1
+        echo "out/$name"
         ;;
     *)
         usage

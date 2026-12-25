@@ -123,9 +123,21 @@ ext4_is() {
 }
 
 sidecar_id() {
-    local LC_ALL=C dbg k o v=()
+    local LC_ALL=C dbg k o v=() e=()
     sidecar_reader "$2" "$3"
-    [[ $sr_part != ubi ]] || die "$3 is an ap80 image, a UBI system image with no reader for its id"
+    if [[ $sr_part == ubi ]]; then
+        [[ ! -e $5 && ! -L $5 ]] || die "$5 exists: read it, then remove it"
+        k=$(mktemp -d "$4/.ubi-id.XXXXXX") || die "cannot make a dir under $4"
+        for o in FUNEOS_CACHE FUNEOS_PODMAN_ROOT FUNEOS_WORK; do
+            [[ -z ${!o:-} ]] || e+=("$o=${!o}")
+        done
+        o=$(env -i PATH="$PATH" HOME="$HOME" "${e[@]}" "$1/$sr_tool" id "$3" "$k" 8>&- 9>&-) || die "$sr_tool id gives no SYSTEM.UBI of $3"
+        [[ $(cut -d ' ' -f 1 <<< "$o") == $'board\nversion\nseq\nbuild' && -f $k/system && ! -L $k/system ]] ||
+            die "$sr_tool id left no board, version, seq and build or no SYSTEM.UBI of $3"
+        mv "$k/system" "$5" && rmdir "$k" || die "the SYSTEM.UBI of $3 does not move to $5"
+        printf '%s\n' "$o" "system $(sha256sum < "$5" | cut -c1-64)"
+        return 0
+    fi
     if [[ $sr_part == rootfs ]]; then
         o=$(python3 -I "$1/$sr_tool" id "$3" "$4" "$5") || die "$sr_tool id gives no rootfs entry of $3"
         sed 's/^rootfs /system /' <<< "$o"

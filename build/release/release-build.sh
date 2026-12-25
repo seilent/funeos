@@ -178,6 +178,8 @@ for b in "${boards[@]}"; do
         step env BOARD="$b" "$board_image/fw.sh" unpack
     elif [[ -f $board_image/image.conf && $(awk '$1 == "base" {print $2}' "$board_image/image.conf") == stage ]]; then
         step env BOARD="$b" "$board_image/fw.sh" inputs
+    elif [[ -f $board_image/image.conf && -n $(awk '$1 == "unpack"' "$board_image/image.conf") ]]; then
+        step env BOARD="$b" "$board_image/fw.sh" inputs
     fi
 done
 elfs=()

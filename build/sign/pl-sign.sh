@@ -72,7 +72,13 @@ for v in LANG LC_ALL CCACHE_DIR FUNEOS_CACHE FUNEOS_PODMAN_ROOT; do
     [[ -z ${!v:-} ]] || cenv+=("$v=${!v}")
 done
 imagesh() {
-    env -i "${cenv[@]}" b="$board" repo="$a" bash -c 'set -euo pipefail; . "$repo/build/lib/image.sh"; "$@"' imagesh "$@"
+    local l=image.sh
+    [[ $kind != Sidecar ]] || sidecar_reader "$board" "the $board image"
+    [[ $kind != Sidecar || $sr_part != ubi ]] || l=identity.sh
+    env -i "${cenv[@]}" b="$board" repo="$a" idlib="$l" bash -c 'set -euo pipefail
+        die() { echo "pl-sign: $*" >&2; exit 1; }
+        . "$repo/build/lib/$idlib"
+        "$@"' imagesh "$@"
 }
 pin_tree() {
     local outs bad
@@ -87,6 +93,20 @@ pin_tree() {
     [[ -z $bad ]] ||
         die "git diff $pin $2 names paths outside player/, build/release/changes.txt and build/release/kinds.txt" \
             "or under player/{${outs// /,}}/: $(echo $bad)"
+}
+podman_root() {
+    [[ -n ${FUNEOS_PODMAN_ROOT:-} ]] || die "set FUNEOS_PODMAN_ROOT to mirror A's podman root"
+    pr=$(realpath -e "$FUNEOS_PODMAN_ROOT") && [[ -d $pr ]] || die "FUNEOS_PODMAN_ROOT $FUNEOS_PODMAN_ROOT is no dir"
+    [[ $pr == "$FUNEOS_PODMAN_ROOT" && $pr != / ]] ||
+        die "FUNEOS_PODMAN_ROOT $FUNEOS_PODMAN_ROOT is / or not its realpath $pr"
+}
+podman_image() {
+    (cd "$a" && env -i "${cenv[@]}" BOARD="$board" FUNEOS_WORK="$a/work" bash -c 'set -euo pipefail
+        . "$0" imglist > /dev/null
+        echo "$image"
+        [[ $fs != squashfs && $fs != ubifs ]] || "${pm[@]}" image exists "$image"
+        [[ $fs != ubifs ]] || "${pm[@]}" image inspect --format "{{.Id}}" "$image"' "$a/$board_image/fw.sh" 2>> "$1" \
+        8>&- 9>&-)
 }
 helpers() {
     local hout=$a/player/out-helpers log=$a/pl-helpers-$board.log putc gen=gen what=player_files types="a regular file" ok=f
@@ -116,10 +136,7 @@ helpers() {
     if [[ $kind != V1Ota ]]; then
         [[ $mode == helpers || -n ${es:-} && ($gl == 0 || -n ${gs:-}) ]] ||
             die "the $board helpers check runs only after both mirrors' players and GL helpers compare equal"
-        [[ -n ${FUNEOS_PODMAN_ROOT:-} ]] || die "set FUNEOS_PODMAN_ROOT to mirror A's podman root"
-        pr=$(realpath -e "$FUNEOS_PODMAN_ROOT") && [[ -d $pr ]] || die "FUNEOS_PODMAN_ROOT $FUNEOS_PODMAN_ROOT is no dir"
-        [[ $pr == "$FUNEOS_PODMAN_ROOT" && $pr != / ]] ||
-            die "FUNEOS_PODMAN_ROOT $FUNEOS_PODMAN_ROOT is / or not its realpath $pr"
+        podman_root
         rec=$a/pl-helpers-$board.writes
         nonet=(http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9
             HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9)
@@ -183,10 +200,7 @@ helpers() {
         mkdir -m 700 "$pd/home"
         nohome=(HOME="$pd/home" XDG_RUNTIME_DIR="$pd/home" CCACHE_DISABLE=1)
         rset > "$pd/rset" || die "cannot hash what the release reads from $a"
-        pimg=$(cd "$a" && env -i "${cenv[@]}" BOARD="$board" FUNEOS_WORK="$a/work" bash -c 'set -euo pipefail
-            . "$0" imglist > /dev/null
-            echo "$image"
-            [[ $fs != squashfs ]] || "${pm[@]}" image exists "$image"' "$a/$board_image/fw.sh" 2>> "$inlog" 8>&- 9>&-) ||
+        pimg=$(podman_image "$inlog") ||
             die "no podman image ${pimg:-of $a/$board_image/fw.sh} in $FUNEOS_PODMAN_ROOT"
         find "$FUNEOS_CACHE" -maxdepth 1 -name '*.lock' -type f -size +0 -printf '%p\0' > "$pd/locks" ||
             die "find over $FUNEOS_CACHE fails"
@@ -218,7 +232,7 @@ helpers() {
         ((${#wrote[@]} == 0)) ||
             die "the stage inputs of $a are not all built, stage_inputs wrote $(printf '%s\n' "${wrote[@]}" | LC_ALL=C sort -u)"
     fi
-    rm -rf "${hout:?}/$board"
+    rm -rf "${hout:?}${board_outdir#player/out}"
     echo "pl-sign: BOARD=$board player/build.sh $board_arch in $a with the $pin version, seq and time $putc into $hout," \
         "then its player_files, log $log" >&2
     (cd "$a" && "${ns[@]}" env -i "${cenv[@]}" "${nohome[@]}" "${nonet[@]}" BOARD="$board" FUNEOS_PLAYER_OUT="$hout" \
@@ -230,7 +244,7 @@ helpers() {
             die "$a/$board_outdir/$gldir/funeos-gl is not the funeos-gl the helpers build of $a's tree writes"
     fi
     (
-        local p r t ps bs n rh gh only all=() keep=() miss=() differ=() other=() alwd=() tl=() img=() skip=("${excl[@]}" etc/funeos/build)
+        local p r t ps bs n rh gh only own= all=() keep=() miss=() differ=() other=() alwd=() tl=() img=() skip=("${excl[@]}" etc/funeos/build)
         ht=$(mktemp -d "$a/work/out/.pl-helpers.XXXXXX")
         trap '[[ -z $rec ]] || { writes && : > "$pd/rec-done"; } || echo "pl-sign: the writes record $rec is not whole" >&2
             mountpoint -q "$ht/iso" && sudo -n umount "$ht/iso"
@@ -253,6 +267,8 @@ helpers() {
                 ;;
             A105Ab | Sidecar)
                 [[ $(sha "$pd/system.img") == "$ssys" ]] || die "$pd/system.img is not the system entry of $pinf"
+                [[ $kind != Sidecar || $sr_part != ubi ]] || ubi_call parts "$pinf" ||
+                    die "a file of $pinf beside its rootfs is not stock's: $(tail -n 3 "$pd/ubi.err")"
                 rootfs_open "$ht/rn"
                 (cd "$a" && env -i "${cenv[@]}" "${nonet[@]}" BOARD="$board" FUNEOS_WORK="$a/work" bash -c 'set -euo pipefail
                     . "$0" imglist > /dev/null
@@ -260,12 +276,12 @@ helpers() {
                     die "no tools line read from $a/$board_image/fw.sh, log $log"
                 while read -r t; do
                     [[ " ${skip[*]} " != *" usr/bin/$t "* && $t != funeos-fatck ]] || continue
-                    p=$hout/${board_outdir#player/out/}/$board_arch/$t
+                    p=$hout${board_outdir#player/out}/$board_arch/$t
                     [[ -f $p && ! -L $p && -f $ht/rn/usr/bin/$t && ! -L $ht/rn/usr/bin/$t ]] ||
                         die "no $p or no usr/bin/$t in the rootfs of $pinf"
                     if [[ $t == funeos-writer ]] && ! cmp -s "$p" "$ht/rn/usr/bin/$t" &&
                         ! { grep -q '^kWriterIface ' "$ht/rn/etc/funeos/formats" &&
-                            grep -q '^kWriterIface ' "$hout/${board_outdir#player/out/}/formats"; }; then
+                            grep -q '^kWriterIface ' "$hout${board_outdir#player/out}/formats"; }; then
                         die "usr/bin/$t of $a's build is not the one in the rootfs of $pin, which a player package leaves in" \
                             "place, and etc/funeos/formats has no kWriterIface row to compare: it goes out only in a full image"
                     fi
@@ -295,6 +311,7 @@ helpers() {
             [[ " ${skip[*]} " == *" usr/bin/$p "* || $p == funeos-fatck ]] || img+=("usr/bin/$p")
         done
         mapfile -t all < <(cd "$ht/$gen" && find . ! -type d -printf '%y %P\n' | LC_ALL=C sort)
+        wait $! || die "find over $ht/$gen fails"
         for p in "${all[@]}"; do
             [[ " $ok " == *" ${p%% *} "* ]] || die "${p#* } of $what is not $types"
             p=${p#* }
@@ -353,9 +370,11 @@ helpers() {
                 die "$allowf:${alw[$p]##* } allows $p for $board $pin $hver, and the compare finds no such difference"
         done
         ((${#differ[@]} == ${#alwd[@]})) || exit 1
+        [[ $kind != Sidecar || $sr_part != ubi ]] ||
+            own=", nor UPDATE.TXT but its rootfs md5, the owners and the modes of the directories, by the container image ${pimg//$'\n'/ }"
         echo "pl-sign: helpers check: the $((${#keep[@]} - ${#alwd[@]})) files of $a's $what byte equal to the rootfs of $pin," \
             "${alwd[*]:+${alwd[*]} at the sha256 pairs $allowf lists, }the package's ${excl[*]}, etc/funeos/build and the image's" \
-            "tools ${img[*]} not compared${rec:+, its writes in $rec}" >&2
+            "tools ${img[*]} not compared$own${rec:+, its writes in $rec}" >&2
     ) || die "the helpers check refuses $board: it wants every file of $a's $what but the package's files and" \
         "the image's tools byte equal to the rootfs of $pin"
     if [[ -n $rec ]]; then
@@ -378,6 +397,10 @@ rootfs_unpack() {
         tar -xpzf "$1" -C "$2" || die "the rootfs of $pinf does not unpack"
         return 0
     fi
+    if [[ $sr_part == ubi ]]; then
+        ubi_call tree "$1" "$2" || die "the rootfs of $pinf does not unpack: $(tail -n 3 "$pd/ubi.err")"
+        return 0
+    fi
     dbg=$(ext4_debugfs "$a") || exit 1
     tops=$("$dbg" -R "ls -p /" "$1" 2> "$1.err" | awk -F/ '
         NF >= 7 && $2 != 0 && $6 != "" && $6 != "." && $6 != ".." && $6 != "lost+found" {
@@ -391,8 +414,19 @@ rootfs_unpack() {
     ((rc == 0)) && [[ -z $(grep -v '^debugfs ' "$1.err") ]] ||
         die "the rootfs of $pinf does not unpack: $(grep -v '^debugfs ' "$1.err" | sed -n 1,3p)"
 }
+ubi_call() {
+    local rc=0 c
+    c=(env -i "${cenv[@]}" BOARD="$board" FUNEOS_WORK="$a/work" "$a/$board_image/fw.sh" "$@")
+    clog start "${c[@]}" || die "no line goes into the call log $pd/calls"
+    "${c[@]}" > "$pd/ubi.err" 2>&1 8>&- 9>&- || rc=$?
+    clog rc "$rc" "${c[@]}" || die "no line goes into the call log $pd/calls"
+    return "$rc"
+}
 rset() {
     local f
+    if [[ $kind == Sidecar ]] && sidecar_reader "$board" "the $board image" && [[ $sr_part == ubi ]]; then
+        find "$a/work/out" -maxdepth 1 -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum || return 1
+    fi
     if [[ -d $a/work/out/$board ]]; then
         find "$a/work/out/$board" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum || return 1
     fi
@@ -524,6 +558,11 @@ pin_file() {
             [[ $sb == "$board" && $sv == "$pin" && $sq == "$pseq" ]] || die "$src.sig names $sb $sv seq $sq, not $board $pin seq $pseq"
             if [[ $kind == Sidecar ]]; then
                 sidecar_reader "$board" "$src"
+                if [[ $sr_part == ubi ]]; then
+                    podman_root
+                    podman_image "$pd/image.err" > /dev/null ||
+                        die "no podman image of $a/$board_image/fw.sh in $FUNEOS_PODMAN_ROOT: $(sed -n 1,3p "$pd/image.err")"
+                fi
                 id=$(sidecar_id "$a" "$board" "$pinf" "$pd" "$pd/system.img") || die "no id in the system entry of $src"
             else
                 id=$(python3 "${st[@]}" upt-id --image "$pinf" --work "$pd" --system "$pd/system.img") ||

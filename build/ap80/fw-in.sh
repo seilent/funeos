@@ -31,6 +31,13 @@ iso_list() {
     isoinfo -l -i "$1" | awk '/;1 *$/ {print $(NF-7), $(NF-2), $NF}' | sort -n -k2 | awk '{print $3, $1}'
 }
 
+iso_plain() {
+    local n
+    n=$(python3 -I "$src/build/ap80/fwnorm.py" names "$1" "$2") || die "$2 is no plain ap80 image"
+    [[ $(LC_ALL=C sort <<< "$n") == "$(printf '%s;1\n' "${iso_names[@]}" | LC_ALL=C sort)" ]] ||
+        die "$2 holds the files ${n//$'\n'/ }, want ${iso_names[*]}"
+}
+
 update_md5() {
     awk -v want="$1" '/^[[:space:]]*name=/ {sub(/^[[:space:]]*name=/, ""); cur = $0}
         /^[[:space:]]*md5=/ && cur == want {sub(/^[[:space:]]*md5=/, ""); print}' "$2"
@@ -172,12 +179,8 @@ fsck_check() {
     echo "fw: ${fsck_dir#/}/fsck.exfat $(md5sum < "$x" | cut -c1-32), alone in its root 0111 folder, uid $id"
 }
 
-cmd_pack() {
-    local dir=$1 variant=$2 out=$3
-    [[ ${SOURCE_DATE_EPOCH:-} =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH ${SOURCE_DATE_EPOCH:-unset}, want seconds"
-    local stage=$dir/stage-$variant isodir=$dir/iso-$variant
-    rm -rf "$stage" "$isodir"
-    python3 "$src/build/ap80/fwnorm.py" mtimes "$dir/iso/SYSTEM.UBI" "$leb" "$dir/rootfs" > /dev/null
+stage_tree() {
+    local dir=$1 variant=$2 stage=$1/stage-$2
     cp -a "$dir/rootfs" "$stage"
     chmod "$(sed -n 's/^root_mode=//p' "$dir/stock.sb")" "$stage"
     : > "$dir/$variant.overlay"
@@ -205,6 +208,15 @@ cmd_pack() {
     xattrs=$(getfattr -R -h -d -m - "$stage" 2>/dev/null || true)
     [[ -z $xattrs ]] || die "xattrs in staging tree: ${xattrs:0:200}"
     stage_times "$stage" "$dir/rootfs" "$dir/$variant.overlay"
+}
+
+cmd_pack() {
+    local dir=$1 variant=$2 out=$3
+    [[ ${SOURCE_DATE_EPOCH:-} =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH ${SOURCE_DATE_EPOCH:-unset}, want seconds"
+    local stage=$dir/stage-$variant isodir=$dir/iso-$variant
+    rm -rf "$stage" "$isodir"
+    python3 "$src/build/ap80/fwnorm.py" mtimes "$dir/iso/SYSTEM.UBI" "$leb" "$dir/rootfs" > /dev/null
+    stage_tree "$dir" "$variant"
 
     mkdir -p "$isodir"
     local args
@@ -347,11 +359,56 @@ cmd_bins() {
     python3 "$src/build/ap80/fwnorm.py" bins "$tmp/SYSTEM.UBI" "$leb" "$2" "$3"
 }
 
+cmd_id() {
+    local tmp r
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' RETURN
+    iso_plain "$1" "$2"
+    isoinfo -i "$1" -x "/SYSTEM.UBI;1" > "$3/system" && [[ -s $3/system ]] || die "no SYSTEM.UBI in $2"
+    isoinfo -i "$1" -x "/UPDATE.TXT;1" > "$tmp/UPDATE.TXT" && [[ -s $tmp/UPDATE.TXT ]] || die "no UPDATE.TXT in $2"
+    r=$(md5sum < "$3/system" | cut -c1-32)
+    [[ $(update_md5 rootfs "$tmp/UPDATE.TXT") == "$r" ]] || die "SYSTEM.UBI of $2 is not the rootfs md5 its UPDATE.TXT names"
+    python3 -I "$src/build/ap80/fwnorm.py" id "$3/system" "$leb" "$2"
+}
+
+cmd_tree() {
+    [[ -d $3 && -z $(ls -A "$3") ]] || die "$3 is no empty dir for the tree of $2"
+    python3 -I "$src/build/ap80/fwnorm.py" tree "$1" "$leb" "$2" "$3"
+}
+
+cmd_parts() {
+    local n
+    iso_plain "$1" "the stock file"
+    iso_plain "$2" "$3"
+    for n in "${iso_names[@]}"; do
+        [[ $n != SYSTEM.UBI && $n != UPDATE.TXT ]] || continue
+        cmp <(isoinfo -i "$1" -x "/$n;1") <(isoinfo -i "$2" -x "/$n;1") || die "$n of $3 differs from stock"
+    done
+}
+
+cmd_stock() {
+    mkdir "$2" "$2/iso" "$2/rootfs"
+    isoinfo -i "$1" -x "/SYSTEM.UBI;1" > "$2/iso/SYSTEM.UBI" && [[ -s $2/iso/SYSTEM.UBI ]] || die "no SYSTEM.UBI in $1"
+    python3 -I "$src/build/ap80/sb.py" "$2/iso/SYSTEM.UBI" "$leb" > "$2/stock.sb"
+    cmd_tree "$2/iso/SYSTEM.UBI" "the stock SYSTEM.UBI" "$2/rootfs"
+}
+
+cmd_stage() {
+    [[ ${SOURCE_DATE_EPOCH:-} =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH ${SOURCE_DATE_EPOCH:-unset}, want seconds"
+    stage_tree "$1" "$2"
+}
+
 case ${1:-} in
     unpack) cmd_unpack "$2" "$3" ;;
     pack) cmd_pack "$2" "$3" "$4" ;;
     verify) cmd_verify "$2" "$3" "$4" ;;
     seq) cmd_seq "$2" "$3" ;;
     bins) cmd_bins "$2" "$3" "$4" ;;
-    *) die "usage: fw-in.sh unpack UPT DIR | pack DIR VARIANT OUT | verify DIR VARIANT OUT | seq UPT NAME | bins UPT NAME DIR" ;;
+    id) cmd_id "$2" "$3" "$4" ;;
+    tree) cmd_tree "$2" "$3" "$4" ;;
+    parts) cmd_parts "$2" "$3" "$4" ;;
+    stock) cmd_stock "$2" "$3" ;;
+    stage) cmd_stage "$2" "$3" ;;
+    *) die "usage: fw-in.sh unpack UPT DIR | pack DIR VARIANT OUT | verify DIR VARIANT OUT | seq UPT NAME | bins UPT NAME DIR |" \
+        "id UPT NAME DIR | tree UBI NAME DIR | parts STOCK UPT NAME | stock UPT DIR | stage DIR VARIANT" ;;
 esac

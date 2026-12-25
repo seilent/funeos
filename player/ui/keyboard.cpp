@@ -539,6 +539,7 @@ void Keyboard::cancel_touch()
     Scope scope(Fit::Kept, "kbd");
     commit_pending();
     drop_touch();
+    step_ = false;
 }
 
 void Keyboard::drop_touch()
@@ -745,7 +746,7 @@ void Keyboard::type(uint32_t c)
     edits_++;
 }
 
-void Keyboard::mark()
+bool Keyboard::mark(bool kanas)
 {
     const char* p = text_.data();
     const char* end = p + text_.size();
@@ -757,16 +758,19 @@ void Keyboard::mark()
         at = (size_t)(p - text_.data());
         last = utf8_next(p, end);
     }
-    if (uint32_t form = kana_voiced(base, last)) {
+    if (uint32_t form = kanas ? kana_voiced(base, last) : 0) {
         at = base_at;
         last = form;
     }
-    uint32_t to = kb_mark(last);
+    uint32_t to = kanas ? kb_mark(last) : last;
+    if (to == last && accents_on_)
+        to = next_form(last);
     if (text_.empty() || to == last || at + utf8(to).size() > req_.max)
-        return;
+        return false;
     text_.resize(at);
     utf8_put(text_, to);
     edits_++;
+    return true;
 }
 
 void Keyboard::erase()
@@ -1030,7 +1034,7 @@ Keyboard::Act Keyboard::press(int code, int64_t now)
     switch (code) {
     case Shift:
         if (kana()) {
-            mark();
+            mark(true);
             return Act::Redraw;
         }
         if (shift_ == 0) {
@@ -1116,6 +1120,7 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
     if (knob && fan_ == FanTouch)
         return Act::None;
     bool was = knob && commit_pending();
+    was = (knob && std::exchange(step_, false)) || was;
     driven_ = driven_ || knob;
     switch (e.kind) {
     case Ev::KnobCw:
@@ -1142,11 +1147,12 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
         bool same = pend_code_ >= 0 && code == pend_code_ && now <= pend_until_;
         bool left = !same && commit_pending();
         drop_touch();
+        left = (code != Shift && std::exchange(step_, false)) || left;
         driven_ = false;
         down_ = code;
         down_x_ = last_x_ = e.x;
         down_y_ = last_y_ = e.y;
-        rest_at_ = hold_key(code) ? now : -1;
+        rest_at_ = hold_key(code) || (code == Shift && step_page()) ? now : -1;
         if (down_ >= 0)
             focus_on(down_);
         if (down_ >= 0 && down_ <= 9 && !number()) {
@@ -1166,6 +1172,8 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
             return std::exchange(form_, to) != to ? Act::Redraw : Act::None;
         }
         bool off = kb_dir(e.x - down_x_, e.y - down_y_) != KbDir::Tap;
+        if (down_ == Shift && off)
+            rest_at_ = -1;
         if (down_ == Delete && off)
             rep_at_ = -1;
         if (down_ >= kChar || down_ == kSlid) {
@@ -1224,8 +1232,12 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
         }
         if (code < 0)
             return Act::None;
-        if ((!tap && code < kChar) || (code == Delete && repeated))
+        if ((!tap && code < kChar) || repeated)
             return Act::Redraw;
+        if (code == Shift && step_) {
+            mark(false);
+            return Act::Redraw;
+        }
         Act a = press(code, now);
         return a == Act::None ? Act::Redraw : a;
     }
@@ -1246,7 +1258,7 @@ Keyboard::Act Keyboard::accept(int64_t now)
         return Act::Redraw;
     }
     if (code == Shift && kana()) {
-        mark();
+        mark(true);
         return Act::Redraw;
     }
     if (code == Shift) {
@@ -1268,7 +1280,8 @@ Keyboard::Act Keyboard::pad(KbPad k, bool repeat, int64_t now)
     hold_stop();
     driven_ = true;
     bool dir = k == KbPad::Up || k == KbPad::Down || k == KbPad::Left || k == KbPad::Right;
-    Act was = commit_pending() ? Act::Redraw : Act::None;
+    bool ended = std::exchange(step_, false);
+    Act was = commit_pending() || ended ? Act::Redraw : Act::None;
     if (fan()) {
         if (repeat)
             return was;
@@ -1409,7 +1422,7 @@ size_t Keyboard::label_into(int code, char* out, size_t cap) const
     } else if (code == Symbols && qwerty()) {
         add(page_ == KbLetters ? "123" : "abc");
     } else if (code == Shift) {
-        add(kana() ? "゛゜小" : shift_ ? "SHIFT" : "shift");
+        add(kana() ? "゛゜小" : step_ ? "á" : shift_ ? "SHIFT" : "shift");
     } else if (code == Symbols) {
         add(page_ == KbLetters ? (page_pair() ? "#+=" : "かな") : page_ == KbKana ? "#+=" : "abc");
     } else {
@@ -1429,7 +1442,7 @@ void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)
 {
     Rect r = px_rect(k);
     KbPalette p = colors();
-    bool locked = k.code == Shift && shift_ == 2 && !kana();
+    bool locked = k.code == Shift && shift_ == 2 && !kana() && !step_, forms = k.code == Shift && !step_ && step_page();
     c.fill(r, down_ == k.code || locked ? p.key_pressed : p.key);
     if (bare)
         return;
@@ -1444,14 +1457,15 @@ void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)
     std::string s = label(k.code);
     if (!s.empty())
         centered(c, f, ls, s, r, locked ? p.accent : inert ? p.dim : p.key_text, inert ? alpha256(tok::alpha_low) : a);
-    if (k.code >= 0 && k.code <= 9 && !number() && !kana()) {
+    if (forms || (k.code >= 0 && k.code <= 9 && !number() && !kana())) {
         TextStyle ds = role::sectionLabel.style();
-        char d[2] = {(char)('0' + k.code), 0};
-        int w = f.width64(ds, d);
+        ds.tcase = Case::Mixed;
+        std::string d = forms ? "á" : std::string(1, (char)('0' + k.code));
+        int w = f.width64(ds, d.c_str());
         Rect keep = c.clip();
         c.set_clip(r.intersect(keep));
-        f.draw(c, ds, d, (r.x1 - px(tok::letterInsetX)) * 64 - w, r.y1 - px(tok::letterInsetBaseline), p.key_text,
-               alpha256(role::sectionLabel.alpha));
+        f.draw(c, ds, d.c_str(), (r.x1 - px(tok::letterInsetX)) * 64 - w, r.y1 - px(tok::letterInsetBaseline),
+               p.key_text, alpha256(role::sectionLabel.alpha));
         c.set_clip(keep);
     }
     if (focus_code() == k.code)
@@ -1573,12 +1587,17 @@ bool Keyboard::hold_key(int code) const
     return accents_on_ && code >= kChar && req_.kind == KbKind::Text && !secret_text() && qwerty() && !kana();
 }
 
+bool Keyboard::step_page() const
+{
+    return accents_on_ && req_.kind == KbKind::Text && !secret_text() && !qwerty() && !land() && page_ == KbLetters;
+}
+
 int64_t Keyboard::hold_wake(int64_t now) const
 {
     int hold = ms(tok::input_keyHoldMs);
     if (rest_at_ < 0 || hold_ >= HoldOpen)
         return -1;
-    return hold_ == HoldReady ? std::max(rest_at_ + hold, now + 1) : rest_at_ + hold / 2;
+    return hold_ == HoldReady ? std::max(rest_at_ + hold, now + 1) : rest_at_ + (down_ == Shift ? hold : hold / 2);
 }
 
 bool Keyboard::hold_tick(int64_t now, bool whole)
@@ -1586,6 +1605,14 @@ bool Keyboard::hold_tick(int64_t now, bool whole)
     int hold = ms(tok::input_keyHoldMs);
     if (!open_ || rest_at_ < 0 || hold_ >= HoldOpen)
         return false;
+    if (down_ == Shift) {
+        if (now < rest_at_ + hold)
+            return false;
+        rest_at_ = -1;
+        reps_ = 1;
+        step_ = mark(false) || step_;
+        return true;
+    }
     if (hold_ == HoldOff && now >= rest_at_ + hold / 2) {
         if (prepare_forms())
             hold_ = HoldReady;
@@ -2051,6 +2078,7 @@ void Keyboard::keys_step(bool toast)
         n.down = k.code == down_ ? r : n.down;
         n.focus = k.code == focus ? r : n.focus;
         n.done = k.code == Done ? r : n.done;
+        n.mark = k.code == Shift ? r : n.mark;
     });
     n.field = px_rect(field_key());
     if (Key cell{}; press_cell(cell)) {
@@ -2064,6 +2092,7 @@ void Keyboard::keys_step(bool toast)
     n.edits = edits_;
     n.gen = scheme_gen();
     n.shift = shift_;
+    n.step = step_;
     n.page = page_;
     n.pend = pend_code_;
     n.hidden = hidden_;
@@ -2077,7 +2106,7 @@ void Keyboard::keys_step(bool toast)
                p.dim == q.dim && p.field == q.field && p.accent == q.accent && p.pick_text == q.pick_text;
     bool whole = keys_fresh_ || !pal || o.gen != n.gen || o.off != n.off || o.qwerty != n.qwerty ||
                  !same_rect(o.field, n.field) || !same_rect(o.keys, n.keys);
-    Rect parts[9];
+    Rect parts[10];
     int np = 0;
     auto add = [&](Rect r) {
         if (!r.empty())
@@ -2093,6 +2122,8 @@ void Keyboard::keys_step(bool toast)
         add(n.field);
     if (o.shift != n.shift || o.page != n.page)
         add(n.keys);
+    if (o.step != n.step)
+        add(n.mark);
     if (o.ready != n.ready)
         add(n.done);
     moved(o.down, n.down);

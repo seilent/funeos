@@ -510,7 +510,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     backend_.fade_reserve((size_t)kPortraitW * (size_t)(step_h + 1 + 2 * px(tok::focus_border)));
     hub_.set_genres(&genre_cache_);
     kbd_.set_qwerty(board::kQwerty);
-    kbd_.set_accents(true);
+    kbd_.set_accents(kAccentKeys);
     read_src_.app = this;
     read_.set_give([this] { rt_give(); });
     qp_.set_art_room([this](size_t bytes) { return gate_room() >= (long)((bytes + 1023) / 1024); });

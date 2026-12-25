@@ -58,6 +58,8 @@ struct KbFanLook {
     bool tap = false, rest = false, on = false, forms = false;
 };
 
+inline constexpr bool kAccentKeys = kPortraitW < kPortraitH;
+
 KbDir kb_dir(fx dx, fx dy);
 enum KbPage : int { KbLetters, KbKana, KbSymbols, KbSymbols2 };
 
@@ -213,12 +215,12 @@ private:
         uint32_t serial = 0;
     };
     struct KeysLook {
-        Rect field, keys, down, press, focus, done;
+        Rect field, keys, down, press, focus, done, mark;
         KbPalette pal{};
         std::string word;
         uint32_t edits = 0, gen = 0;
         int shift = 0, page = 0, pend = -1;
-        bool hidden = false, toast = false, ready = false, qwerty = false, off = false;
+        bool hidden = false, toast = false, ready = false, qwerty = false, off = false, step = false;
     };
     std::string label(int code) const;
     bool password() const { return req_.kind == KbKind::Password; }
@@ -230,7 +232,7 @@ private:
     Key field_key() const;
     Key toggle_key() const;
     void type(uint32_t c);
-    void mark();
+    bool mark(bool kanas);
     bool kana() const { return page_ == KbKana; }
     bool page_pair() const { return password() || !kana_on_; }
     KbPalette colors() const;
@@ -260,6 +262,7 @@ private:
     void prepare_fan(int code, fx x, fx y, bool cover);
     void hold_stop();
     bool hold_key(int code) const;
+    bool step_page() const;
     int64_t hold_wake(int64_t now) const;
     bool hold_tick(int64_t now, bool whole);
     bool prepare_forms();
@@ -312,7 +315,7 @@ private:
     uint32_t keys_seq_ = 0, edits_ = 0;
     bool keys_fresh_ = true;
     bool knob_ = false, prep_cover_ = false, prep_ring_ = false, prep_forms_ = false, driven_ = false,
-         close_blank_ = false, fan_owed_ = false;
+         close_blank_ = false, fan_owed_ = false, step_ = false;
     int down_ = -2;
     fx down_x_ = 0, down_y_ = 0;
     int64_t rep_at_ = -1;

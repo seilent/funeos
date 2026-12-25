@@ -13731,6 +13731,8 @@ std::string fonts_dir();
             r.min = pass ? 8 : 1;
             if (pin)
                 r.max = 16;
+            if (how == "step" && flag("full"))
+                r.max = fl[1].size();
             if (how == "kanadel")
                 r.initial = "\u304B\u3099\u3063\u3053\u3046\u306E\u30AB\u3099\u30A4\u30C8\u3099";
             else if (how == "kanamark")
@@ -13786,6 +13788,20 @@ std::string fonts_dir();
                     at = page_to(at, pg, want);
                     at = flick(at, code, d, false);
                 }
+            }
+            if (how == "step" && fl.size() > 1) {
+                at = type(at, fl[1]);
+                for (Ev k : {Ev::TouchDown, Ev::TouchUp})
+                    acts.push_back({at + (k == Ev::TouchUp ? 500 : 0), [&app, &kb, k](int t) {
+                                        fx x, y;
+                                        if (kb.center(Keyboard::Shift, x, y))
+                                            app.event(std_event({k, t, x, y}), t);
+                                    }});
+                at += 600;
+                for (int n = fl.size() > 2 ? atoi(fl[2].c_str()) : 0; n > 0; n--)
+                    at = flick(at, Keyboard::Shift, KbDir::Tap, true) + 100;
+                if (flag("end"))
+                    at = flick(at, Keyboard::Space, KbDir::Tap, true);
             }
             if (how == "hold" && fl.size() > 1) {
                 int want = KbLetters, code = 0, cell = 0;

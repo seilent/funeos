@@ -199,7 +199,8 @@ kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:5
     kb:500:discard kb:500:paircode kb:500:usb kb:500:refused kb:500:row kb:500:devecho kb:500:petal:7:left:lime
     kb:500:petal:7:left:yellow kb:500:lock:lime
     kb:500:path:7:row kb:500:path:8:back kb:500:path:0:far kb:500:path:1:swap kb:500:path:2:c
-    kb:500:path:shift9 kb:300:cycle kb:500:cycle)
+    kb:500:path:shift9 kb:300:cycle kb:500:cycle kb:500:step:nina kb:500:step:nina:3 kb:500:step:nina:1:end
+    kb:500:step:nina:0:full kb:500:step:wow)
 kb_shade=kb:500:petal:7:left
 qwerty=$("$repo/build/lib/trait.sh" "$board" kQwerty) || { echo "build.sh: no kQwerty for $board" >&2; exit 2; }
 if [[ $qwerty == 1 ]]; then

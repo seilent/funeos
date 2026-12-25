@@ -854,7 +854,8 @@ struct PhaseStats {
 };
 
 struct Stats {
-    static constexpr int64_t kGapNs = 100000000, kLateNs = 20833000, kLogNs = 1000000000;
+    static constexpr int64_t kGapNs = 100000000, kLateNs = 20833000, kLogNs = 1000000000,
+                             kGpuSlowNs = 30000000;
     static constexpr size_t kLogSamples = (size_t)((kLogNs + kFrameNs - 1) / kFrameNs + 1);
     static constexpr uint32_t kSeqLabels = 32;
 
@@ -865,6 +866,7 @@ struct Stats {
     std::pair<uint32_t, std::string> labels[kSeqLabels];
     uint32_t label_gens[kSeqLabels] = {}, last_gen = 0, pan_gen = 0;
     int64_t label_inputs[kSeqLabels] = {};
+    int label_mhz[kSeqLabels] = {};
     size_t label_at = 0;
     bool idled = false;
     int irq_fd = -1;
@@ -1775,7 +1777,7 @@ struct Stats {
     };
     Waits vm;
 
-    void label(uint32_t from, uint32_t to, const std::string& k, int64_t input)
+    void label(uint32_t from, uint32_t to, const std::string& k, int64_t input, int mhz = -1)
     {
         if (!active())
             return;
@@ -1784,6 +1786,7 @@ struct Stats {
         for (uint32_t q = from + 1; q - 1 != to; q++) {
             label_gens[label_at % kSeqLabels] = ring.idle_gen + ring.none_gen;
             label_inputs[label_at % kSeqLabels] = input;
+            label_mhz[label_at % kSeqLabels] = mhz;
             labels[label_at++ % kSeqLabels] = {q, k};
         }
     }
@@ -1797,11 +1800,13 @@ struct Stats {
         bool found = false;
         uint32_t gen = 0;
         int64_t input = -1;
+        [[maybe_unused]] int mhz = -1;
         for (size_t i = 0; i < kSeqLabels; i++)
             if (labels[i].first == d.seq && !labels[i].second.empty()) {
                 k = labels[i].second;
                 gen = label_gens[i];
                 input = label_inputs[i];
+                mhz = label_mhz[i];
                 found = true;
             }
         if (!found)
@@ -1809,6 +1814,9 @@ struct Stats {
 #ifdef FD_GL
         if (log_info_on() && d.gpu_ns >= 0 && d.post_ns >= 0)
             gpu_run_add(k, d);
+        if (log_frames_on() && d.gpu_ns > kGpuSlowNs)
+            log_info("funeos: %s gpu slow: seq %u took %.1f ms, clock %d MHz at the post\n", k.c_str(), d.seq,
+                     d.gpu_ns / 1e6, mhz);
 #endif
         auto e = std::find_if(ph.begin(), ph.end(), [&](const auto& x) { return x.first == k; });
         if (e == ph.end() || e->second.work_us.empty()) {

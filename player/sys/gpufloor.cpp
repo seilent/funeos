@@ -91,6 +91,7 @@ bool GpuFloor::open(const char* node, uint64_t floor, uint64_t rest)
     since_ = -1;
     s_ = std::make_shared<Shared>();
     s_->path = path;
+    clock_ = dir + "/target_freq";
     s_->hz[0] = rest_;
     s_->hz[1] = floor_;
     s_->written = got && found == rest_ ? 0 : -1;
@@ -173,6 +174,12 @@ int64_t GpuFloor::next_at() const
     if (s_->want != s_->written && since_ >= 0 && (t < 0 || since_ + kFloorBoundMs < t))
         t = since_ + kFloorBoundMs;
     return t;
+}
+
+int GpuFloor::clock_mhz() const
+{
+    uint64_t v = 0;
+    return !clock_.empty() && hz(clock_, v) ? (int)(v / 1000000) : -1;
 }
 
 void GpuFloor::stop(int64_t now)

@@ -20442,7 +20442,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             App::Motion pm = app.motion(App::MotionId::Pan);
             st.motion_begun(pm.label, pm.begin);
 #endif
-            st.label(q, p.posted_seq(), ph, input);
+            st.label(q, p.posted_seq(), ph, input, log_frames_on() ? gpu_floor.clock_mhz() : -1);
             {
                 const App::T5Probe& t = app.t5_probe();
                 if (t.gen != t5_gen) {

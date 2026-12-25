@@ -20,6 +20,7 @@ public:
     bool open(const char* node, uint64_t floor, uint64_t rest);
     void tick(int64_t now_ms, const char* motion);
     int64_t next_at() const;
+    int clock_mhz() const;
     void stop(int64_t now_ms);
 
 private:
@@ -37,6 +38,7 @@ private:
     void off(int64_t now);
 
     std::shared_ptr<Shared> s_;
+    std::string clock_;
     std::thread th_;
     uint64_t floor_ = 0, rest_ = 0;
     bool on_ = false, gone_ = false;
@@ -48,6 +50,7 @@ struct NoFloor {
     bool open(const char*, uint64_t, uint64_t) { return false; }
     void tick(int64_t, const char*) {}
     int64_t next_at() const { return -1; }
+    int clock_mhz() const { return -1; }
     void stop(int64_t) {}
 };
 

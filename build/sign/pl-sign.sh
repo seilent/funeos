@@ -118,7 +118,8 @@ helpers() {
             die "the $board helpers check runs only after both mirrors' players and GL helpers compare equal"
         [[ -n ${FUNEOS_PODMAN_ROOT:-} ]] || die "set FUNEOS_PODMAN_ROOT to mirror A's podman root"
         pr=$(realpath -e "$FUNEOS_PODMAN_ROOT") && [[ -d $pr ]] || die "FUNEOS_PODMAN_ROOT $FUNEOS_PODMAN_ROOT is no dir"
-        [[ $pr == "$FUNEOS_PODMAN_ROOT" ]] || die "FUNEOS_PODMAN_ROOT $FUNEOS_PODMAN_ROOT is not its realpath $pr"
+        [[ $pr == "$FUNEOS_PODMAN_ROOT" && $pr != / ]] ||
+            die "FUNEOS_PODMAN_ROOT $FUNEOS_PODMAN_ROOT is / or not its realpath $pr"
         rec=$a/pl-helpers-$board.writes
         nonet=(http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9
             HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9)

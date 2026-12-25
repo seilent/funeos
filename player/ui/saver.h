@@ -146,6 +146,9 @@ public:
     void set_sliced(bool on) { sliced_ = on; }
     bool sliced() const { return sliced_; }
     bool searching() const;
+    void reap_open();
+    void reap_run();
+    void reap_close();
     bool start_moves() const;
     void search(int64_t now, bool moving);
     size_t lead_bytes() const;
@@ -975,6 +978,7 @@ private:
     void run(Search& q, int64_t ns);
     bool search_holds() const;
     void drop_search(const char* why);
+    static void reap(std::unique_ptr<Search> q, const char* why, bool aside);
     void say_search(const Search& q, int64_t at) const;
     void seek_words(int64_t at);
     void warm_end();
@@ -1655,6 +1659,8 @@ private:
     Arranged ar_;
     std::unique_ptr<Lead> lead_;
     std::unique_ptr<Search> search_;
+    struct Reap;
+    std::unique_ptr<Reap> reap_;
     bool sliced_ = false;
     Fiber* turn_ = nullptr;
     int64_t slice_end_ = 0, laid_steps_ = 0;

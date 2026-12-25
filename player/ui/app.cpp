@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "../core/clock.h"
+#include "../core/crash.h"
 #include "../core/fiber.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
@@ -577,6 +578,7 @@ App::App(Fonts& fonts, TileCache& tiles)
 
 App::~App()
 {
+    saver_.reap_close();
     if (unwind_.joinable())
         unwind_.join();
     if constexpr (board::kMem.ledger)
@@ -13665,7 +13667,9 @@ bool App::unwind_due() const { return saver_armed() && saver_.sliced() && !unwin
 
 void App::unwind_start()
 {
-    unwind_ = std::thread([] {
+    saver_.reap_open();
+    unwind_ = std::thread([this] {
+        crash::ThreadStack ts;
         lower_priority(19, true);
         prof::Use a = prof::use_now();
         int64_t from = prof::mono_ns();
@@ -13673,6 +13677,7 @@ void App::unwind_start()
         prof::Use b = prof::use_now();
         log_info("funeos: unwind ready in %.2f ms, cpu %.2f ms, faults %ld minor %ld major\n",
                  (prof::mono_ns() - from) / 1e6, (b.cpu - a.cpu) / 1e6, b.minflt - a.minflt, b.majflt - a.majflt);
+        saver_.reap_run();
     });
     plat::name_thread(unwind_.native_handle(), "fd-unwind");
 }

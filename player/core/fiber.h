@@ -101,7 +101,8 @@ public:
         live_ = false;
         work_ = nullptr;
         if (base_) {
-            side.store(0, std::memory_order_relaxed);
+            uintptr_t own = (uintptr_t)base_;
+            side.compare_exchange_strong(own, 0, std::memory_order_relaxed);
             munmap(base_, kGuard + kStack);
         }
         base_ = nullptr;

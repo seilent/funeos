@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <limits>
 #include <list>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <tuple>
@@ -1865,6 +1867,17 @@ struct Saver::Search {
     explicit Search(Fonts& f) : s(f) {}
 };
 
+struct Saver::Reap {
+    struct Job {
+        std::unique_ptr<Search> q;
+        const char* why = "";
+    };
+    std::mutex mu;
+    std::condition_variable cv;
+    Job job;
+    bool stop = false;
+};
+
 Saver::Saver(Fonts& f) : fonts_(f) {}
 
 Saver::~Saver() = default;
@@ -1950,19 +1963,58 @@ void Saver::run(Search& q, int64_t ns)
     q.s.look_at_ = INT64_MAX;
 }
 
+void Saver::reap_open() { reap_ = std::make_unique<Reap>(); }
+
+void Saver::reap_run()
+{
+    std::unique_lock<std::mutex> lk(reap_->mu);
+    for (;;) {
+        reap_->cv.wait(lk, [&] { return reap_->stop || reap_->job.q; });
+        if (!reap_->job.q)
+            return;
+        Reap::Job job = std::move(reap_->job);
+        lk.unlock();
+        reap(std::move(job.q), job.why, true);
+        lk.lock();
+    }
+}
+
+void Saver::reap_close()
+{
+    if (!reap_)
+        return;
+    std::lock_guard<std::mutex> lk(reap_->mu);
+    reap_->stop = true;
+    reap_->cv.notify_one();
+}
+
 void Saver::drop_search(const char* why)
 {
-    if (!search_ || !log_info_on()) {
-        search_.reset();
+    if (!search_)
         return;
+    if (reap_ && search_->turn.live() && search_->slices) {
+        std::unique_lock<std::mutex> lk(reap_->mu, std::try_to_lock);
+        if (lk && !reap_->job.q) {
+            reap_->job = {std::move(search_), why};
+            reap_->cv.notify_one();
+            return;
+        }
     }
-    int slices = search_->slices;
-    int64_t spent = search_->ns, from = prof::mono_ns();
+    reap(std::move(search_), why, false);
+}
+
+void Saver::reap(std::unique_ptr<Search> q, const char* why, bool aside)
+{
+    if (!log_info_on())
+        return;
+    int slices = q->slices;
+    int64_t spent = q->ns, from = prof::mono_ns();
     prof::Use a = prof::use_now();
-    search_.reset();
+    q.reset();
     prof::Use b = prof::use_now();
-    log_info("funeos: saver lay dropped by %s after %d slices, %.1f ms, in %.2f ms, faults %ld minor %ld major\n", why,
-             slices, spent / 1e6, (prof::mono_ns() - from) / 1e6, b.minflt - a.minflt, b.majflt - a.majflt);
+    log_info("funeos: saver lay dropped by %s after %d slices, %.1f ms, in %.2f ms, faults %ld minor %ld major, %s\n",
+             why, slices, spent / 1e6, (prof::mono_ns() - from) / 1e6, b.minflt - a.minflt, b.majflt - a.majflt,
+             aside ? "aside" : "here");
 }
 
 void Saver::search(int64_t now, bool moving)

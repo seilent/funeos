@@ -9,6 +9,7 @@ namespace fd {
 
 class StripPlaces {
 public:
+    static constexpr int kLeast = 16, kEdge = 2;
     struct Buffer {
         int w = 0, h = 0, widest = 0;
     };
@@ -17,7 +18,7 @@ public:
         bool turned = false;
     };
 
-    explicit StripPlaces(std::vector<Buffer> buffers) : buffers_(std::move(buffers))
+    explicit StripPlaces(std::vector<Buffer> buffers) : buffers_(std::move(buffers)), shut_(buffers_.size(), 0)
     {
         for (const Buffer& b : buffers_)
             most_ = std::max(most_, (int64_t)b.w * b.h);
@@ -54,6 +55,7 @@ public:
         p.seq = seq;
         p.drawn = true;
     }
+    void shut(int buffer, bool on) { shut_[(size_t)buffer] = on; }
     void leave(int place) { pieces_[(size_t)place].left = true; }
     void forget(int buffer)
     {
@@ -103,7 +105,7 @@ private:
     void look(int buffer, int w, int h, bool turned, Best& best)
     {
         const Buffer& b = buffers_[(size_t)buffer];
-        if (!lies(b, w, h))
+        if (shut_[(size_t)buffer] || !lies(b, w, h))
             return;
         bool far = (int64_t)w * h * kSmall < (int64_t)b.w * b.h;
         xs_.assign(1, far ? b.w - w : 0);
@@ -138,6 +140,7 @@ private:
     }
 
     std::vector<Buffer> buffers_;
+    std::vector<uint8_t> shut_;
     std::vector<Piece> pieces_;
     std::vector<int> xs_, ys_;
     int64_t most_ = 0;

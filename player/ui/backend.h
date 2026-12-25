@@ -41,7 +41,7 @@ constexpr uint16_t kReadPage0 = 361, kReadPages = 3;
 constexpr uint16_t kListInk = 437, kListArt = 438, kListArts = 2, kJumpLetter = kListArt + kListArts;
 constexpr uint16_t kSaverText = 199, kSaverTexts = 6;
 
-constexpr int kCellRows = 16;
+constexpr int kCellRows = 16, kPieceEdge = 2;
 constexpr int cell_side(int ink) { return ink + 2 < kCellRows ? kCellRows : ink + 2; }
 
 template <class T> struct CellPic {
@@ -170,8 +170,12 @@ public:
     static constexpr bool cells_copied(uint16_t, Rect) { return false; }
     static constexpr bool cells_idle() { return true; }
     static constexpr bool cells_post(bool) { return false; }
-    static constexpr void cells_hold(const FrameSources&) {}
+    static constexpr void cells_hold(const FrameSources&, const uint16_t* = nullptr, int = 0) {}
     static constexpr void cells_drop() {}
+    static constexpr int cells_texts() { return 0; }
+    static constexpr int cells_widest(int w) { return w; }
+    static constexpr int64_t cells_rest() { return 0; }
+    static constexpr void cells_spent(int64_t) {}
     static constexpr bool lends_words() { return false; }
     static constexpr int64_t cells_most() { return 0; }
     static constexpr uint32_t cells_done() { return 0; }

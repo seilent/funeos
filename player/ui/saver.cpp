@@ -1920,6 +1920,7 @@ void Saver::seek(int64_t at, std::function<void(Saver&)> f)
     s.walk_ = walk_;
     s.walk_at_ = walk_at_;
     s.warming_ = true;
+    s.strips_in_ = strips_in_;
     s.ar_ = ar_;
     for (Lane& l : s.ar_.lanes) {
         l.job.reset();
@@ -2410,6 +2411,8 @@ void Saver::release_lanes(int64_t now)
     bool held = !ar_.lanes.empty() || (!warmed_ && !window_.empty());
     if (collide_)
         collide_flush();
+    if (!has_lead())
+        strips_drop();
     ar_.lanes.clear();
     early_.clear();
     mv_text_drop();
@@ -2424,8 +2427,8 @@ void Saver::release_lanes(int64_t now)
 void Saver::release_ground()
 {
     bool held = ground_ || whole_ || frame_ || spare_;
-    gen_++;
-    frame_gen_++;
+    gen_ = ++pics_;
+    frame_gen_ = ++pics_;
     ground_.reset();
     whole_.reset();
     frame_.reset();
@@ -2436,6 +2439,8 @@ void Saver::release_ground()
     fsrc_.reset();
     wsrc_.reset();
     lay_of_.reset();
+    was_.reset();
+    waits_ = false;
     src_set_ = stepped_ = sharp_ = false;
     lay_n_ = -1;
     leg_ = GLeg::None;
@@ -2446,8 +2451,8 @@ void Saver::release_ground()
 
 void Saver::drop_ground()
 {
-    gen_++;
-    frame_gen_++;
+    gen_ = ++pics_;
+    frame_gen_ = ++pics_;
     if constexpr (board::kSaverGroundCut)
         spare_.reset();
     else if (ground_)
@@ -2461,6 +2466,8 @@ void Saver::drop_ground()
     fsrc_.reset();
     wsrc_.reset();
     lay_of_.reset();
+    was_.reset();
+    waits_ = false;
     src_set_ = sharp_ = false;
     lay_n_ = -1;
     leg_ = GLeg::None;
@@ -2482,7 +2489,7 @@ std::shared_ptr<const Image> Saver::take_own()
 {
     if (ground_ || whole_)
         full_ = true;
-    gen_++;
+    gen_ = ++pics_;
     if (ground_)
         return std::shared_ptr<const Image>(std::move(ground_));
     return std::move(whole_);
@@ -2492,8 +2499,8 @@ void Saver::own_ground(std::unique_ptr<Image> g)
 {
     if (!g)
         return;
-    gen_++;
-    frame_gen_++;
+    gen_ = ++pics_;
+    frame_gen_ = ++pics_;
     builds_++;
     ground_ = std::move(g);
     whole_.reset();
@@ -2508,6 +2515,8 @@ void Saver::own_ground(std::unique_ptr<Image> g)
     src_set_ = true;
     lay_n_ = -1;
     full_ = true;
+    if (strips_on())
+        ground_wait(gen_);
 }
 
 [[gnu::section(".saverstart.ground_a")]]
@@ -2535,7 +2544,7 @@ uint32_t Saver::ground_under(int64_t now) const { return ground_a(now) < 256 ? u
 int Saver::pair_f(int64_t now) const
 {
     int64_t fade = ms(tok::motion_saverFade);
-    if ((!paired() && !ramped()) || laid_at_ < 0)
+    if ((!paired() && !ramped()) || laid_at_ < 0 || waits_)
         return 0;
     return fade > 0 ? (int)std::clamp<int64_t>((now - laid_at_) * 256 / fade, 0, 256) : 256;
 }
@@ -2551,6 +2560,11 @@ int Saver::first_f(int64_t now) const
 void Saver::pair_a(int64_t now, int& a1, int& a2, int f) const
 {
     int g = ground_a(now);
+    if (waits_) {
+        a1 = paired() ? g : 0;
+        a2 = 0;
+        return;
+    }
     if (f < 0 && !paired() && !ramped()) {
         a1 = g * first_f(now) >> 8;
         a2 = 0;
@@ -2570,6 +2584,8 @@ int64_t Saver::leg_from(int64_t now) const
 
 bool Saver::ground_moving(int64_t now) const
 {
+    if (waits_)
+        return true;
     if (((paired() || ramped()) && pair_f(now) < 256) || first_f(now) < 256)
         return true;
     if (leg_ == GLeg::Landing)
@@ -2688,8 +2704,13 @@ void Saver::lay(Lane& l)
             reshape(l, part);
     bool timed = sp.src == Src::Time || sp.src2 == Src::Time;
     std::string tm = timed ? time_text() : std::string();
+    Text was;
+    if (strips_on())
+        was = std::move(l.t);
     int pen64 = compose(l, tm, l.t);
     read_marks(l);
+    if (strips_on())
+        name_text(l, was);
     l.two = l.t.two;
     if (!l.t.g.empty() && sp.repeat) {
         int adv64 = sp.gap ? (l.t.ink1 - l.t.ink0) * 64 + to64(sp.gap) : pen64 + fonts_.width64(l.t.st, " ");
@@ -2715,6 +2736,10 @@ void Saver::lay(Lane& l)
 void Saver::lay_name(Lane& l)
 {
     bool kept = (l.w[0].shaped && !l.w[0].laid) || (l.w[1].shaped && !l.w[1].laid);
+    const uint32_t no = l.text_no;
+    Text was;
+    if (strips_on() && l.spec->full)
+        was = l.t;
     if (l.spec->full && !kept)
         l.spec = l.spec->full;
     lay(l);
@@ -2724,6 +2749,10 @@ void Saver::lay_name(Lane& l)
         return;
     l.spec = l.spec->low;
     lay(l);
+    if (!strips_on())
+        return;
+    l.text_no = was.g.empty() ? 0 : no;
+    name_text(l, was);
 }
 
 void Saver::reshape(Lane& l, int part)
@@ -3053,6 +3082,7 @@ void Saver::begin(int scene, int64_t at, bool first, int64_t now)
     ar_.words = want_words_;
     ar_.asked_at = -1;
     ar_.scene = scene;
+    ar_.serial = ++strip_names_;
     ar_.scene_at = at;
     ar_.gap = draw_gap(ar_.rng);
     ar_.latch_due = true;
@@ -7466,6 +7496,20 @@ void Saver::step(int64_t now)
             (ar_.words && std::abs(p - ar_.start_pos) > kWordSlackMs && start_line(*ar_.words, p) != ar_.start))
             reword(now);
     }
+    if (strips_on() && !ar_.lanes.empty() && ar_.serial != strips_go_ && now + kHeldTickMs >= ar_.scene_at) {
+        if (strips_ok_ == ar_.serial || strips_late_ >= kStripWaitMs) {
+            strips_go_ = ar_.serial;
+            if (strips_late_ > 0)
+                log_info("funeos: saver strips %s late %lld ms\n", name(ar_.scene), (long long)strips_late_);
+            strips_late_ = 0;
+        } else {
+            int64_t by = now + 2 * kHeldTickMs - ar_.scene_at;
+            if (ilude_ && start_at_ >= 0)
+                black_ += by;
+            move_by(by);
+            strips_late_ += by;
+        }
+    }
     Stage st = stage(now);
     bool same;
     if (by_frame_)
@@ -7501,8 +7545,8 @@ void Saver::step(int64_t now)
         ramp_from_.reset();
         full_ = true;
     }
-    if (paired() && pair_f(now) >= 256) {
-        gen_++;
+    if (paired() && pair_f(now) >= 256 && !waits_) {
+        gen_ = ++pics_;
         if (!board::kSaverGroundCut && !spare_)
             spare_ = std::move(ground_);
         ground_.reset();
@@ -7972,6 +8016,7 @@ void Saver::clear_lanes()
     bool swap = std::any_of(ar_.lanes.begin(), ar_.lanes.end(), [](const Lane& l) { return l.swap != nullptr; });
     if (collide_)
         collide_flush();
+    strips_drop();
     ar_.lanes.clear();
     early_.clear();
     if (swap && freed_)
@@ -8152,9 +8197,15 @@ void Saver::lay()
     lay_n_ = -1;
     if (by_frame_) {
         std::shared_ptr<const Image> f = fsrc_.lock();
-        frame_gen_ += f != frame_;
-        if (board::kSaverGroundCut || !(ground_ || whole_) || !sharp_ || !f) {
-            gen_++;
+        bool fresh = f != frame_, alone = board::kSaverGroundCut || !(ground_ || whole_) || !sharp_ || !f;
+        if (alone && fresh)
+            ground_keep();
+        if (fresh && !alone && waits_)
+            return;
+        if (fresh)
+            frame_gen_ = ++pics_;
+        if (alone) {
+            gen_ = ++pics_;
             ground_.reset();
             whole_.reset();
             spare_.reset();
@@ -8165,11 +8216,16 @@ void Saver::lay()
         if (!frame_) {
             fsrc_.reset();
             ramp_from_.reset();
+            was_.reset();
+            waits_ = false;
+        } else if (fresh) {
+            ground_wait(frame_gen_);
         }
         return;
     }
-    gen_++;
-    frame_gen_++;
+    ground_keep();
+    gen_ = ++pics_;
+    frame_gen_ = ++pics_;
     frame_.reset();
     if (by_whole_) {
         ground_.reset();
@@ -8180,6 +8236,12 @@ void Saver::lay()
         return;
     }
     ground_ = shaded(src_.lock(), ground_ ? std::move(ground_) : std::move(spare_));
+    if (ground_) {
+        ground_wait(gen_);
+    } else {
+        was_.reset();
+        waits_ = false;
+    }
     latched_ = src_;
     sharp_ = false;
 }
@@ -8197,8 +8259,8 @@ void Saver::lay_band(int64_t now)
             return;
         frame_.reset();
         ramp_from_.reset();
-        gen_++;
-        frame_gen_++;
+        gen_ = ++pics_;
+        frame_gen_ = ++pics_;
         ground_.reset();
         whole_ = std::move(f);
         sharp_ = true;
@@ -8243,11 +8305,13 @@ void Saver::lay_band(int64_t now)
     if (lay_n_ < n)
         return;
     lay_n_ = -1;
+    ground_keep();
     frame_.reset();
     ramp_from_.reset();
-    gen_++;
-    frame_gen_++;
+    gen_ = ++pics_;
+    frame_gen_ = ++pics_;
     ground_ = std::move(spare_);
+    ground_wait(gen_);
     latched_ = src_;
     sharp_ = true;
     builds_++;
@@ -9035,7 +9099,7 @@ void Saver::want_all(int64_t now)
                 tile_noarts_++;
             }
             drop_tile(l);
-        } else if (by < 0 && tile_of(l) && !keyed_ && cut_due_ < 0 &&
+        } else if (by < 0 && tile_in(l) && !keyed_ && cut_due_ < 0 &&
                    (l.waited_at < 0 || now >= l.waited_at + kAskTickMs)) {
             tile_wait((int)i, now);
         }
@@ -9140,6 +9204,10 @@ std::shared_ptr<Saver::TileJob> Saver::post_tile(const Spec& sp, const Image& sr
     j->h = h;
     j->angle = angle;
     j->dir = dir;
+    if (strips_on()) {
+        j->no = ++strip_names_;
+        j->bytes += angle ? (size_t)w * h * sizeof(Pix) : 0;
+    }
     j->charge.bind(charge_);
     j->charge.set(j->bytes + (slot ? 0 : j->art->mem.size() * sizeof(Pix)));
     if (room_)
@@ -9155,6 +9223,12 @@ std::shared_ptr<Saver::TileJob> Saver::post_tile(const Spec& sp, const Image& sr
                 tile_drops_++;
                 return false;
             });
+            if (built && j->no && j->angle) {
+                int form = cut_form(std::min(j->art->w, j->art->h), j->w, j->h, 0, j->slot);
+                Image box;
+                std::vector<uint8_t> none;
+                cut_phase(cut_box(*j->art, form, j->w, j->h, box), form, j->w, j->h, 0, 0, 0, j->flat, none);
+            }
             if (built)
                 (held ? j->built : j->done).store(true, std::memory_order_release);
             return built;
@@ -9221,7 +9295,7 @@ void Saver::settle_tiles(int64_t now)
             size_t n = 0;
             for (int k = 0; k < kPhases; k++)
                 n += j->tile[k].mem.size() * sizeof(Pix) + j->cover[k].size() + j->span[k].bytes();
-            j->charge.set(n);
+            j->charge.set(n + j->flat.mem.size() * sizeof(Pix));
         }
     };
     for (const auto& e : early_)
@@ -9240,7 +9314,7 @@ void Saver::settle_tiles(int64_t now)
         if (l.art_wait || now < std::max(l.t0, lane_on(l)))
             continue;
         int by = art_shown((size_t)(&l - ar_.lanes.data()), now);
-        if (!tile_of(l) || by >= 0 || l.unfit || l.nofit || l.capped) {
+        if (!tile_in(l) || by >= 0 || l.unfit || l.nofit || l.capped) {
             l.art_wait = !l.skip;
             l.behind = by;
             tile_behinds_ += !l.skip && by >= 0 && !l.behind_told;
@@ -9321,10 +9395,11 @@ size_t Saver::lane_tile_bytes(int i) const
     const Lane* l = has(i) ? &ar_.lanes[(size_t)i] : nullptr;
     if (!l || !l->job)
         return 0;
-    if (tile_of(*l))
+    if (tile_of(*l)) {
+        n += l->job->flat.mem.size() * sizeof(Pix);
         for (int k = 0; k < kPhases; k++)
             n += l->job->tile[k].mem.size() * sizeof(Pix) + l->job->cover[k].size() + l->job->span[k].bytes();
-    else if (l->job->art && !l->job->slot)
+    } else if (l->job->art && !l->job->slot)
         n += l->job->art->mem.size() * sizeof(Pix);
     if (l->swap && l->swap->done.load(std::memory_order_acquire))
         for (int k = 0; k < kPhases; k++)
@@ -9377,6 +9452,8 @@ size_t Saver::window_bytes() const
     size_t n = 0;
     for (const Held& h : window_)
         n += h.r.cov.capacity();
+    for (const StripPic& p : strips_)
+        n += p.job && p.job->done.load(std::memory_order_acquire) ? p.job->cov.capacity() : 0;
     return n;
 }
 
@@ -9388,7 +9465,7 @@ size_t Saver::tile_bytes() const
     for (const auto& e : early_) {
         const TileJob& j = *e.second;
         bool done = j.done.load(std::memory_order_acquire);
-        n += done ? 0 : j.bytes;
+        n += done ? j.flat.mem.size() * sizeof(Pix) : j.bytes;
         for (int k = 0; done && k < kPhases; k++)
             n += j.tile[k].mem.size() * sizeof(Pix) + j.cover[k].size() + j.span[k].bytes();
     }
@@ -9469,8 +9546,10 @@ Rect Saver::band(int i) const
 bool Saver::changed(int64_t now) const
 {
     Stage st = stage(now);
-    return full_ || st != drawn_stage_ || ar_.scene != drawn_scene_ || ar_.scene_at != drawn_scene_at_ ||
-           st == Stage::In || st == Stage::Out || (st == Stage::Whoosh && whooshing(now)) || ground_moving(now);
+    bool dark = strips_on() && st == drawn_stage_ && (st == Stage::Gap || st == Stage::Black);
+    return full_ || st != drawn_stage_ || ar_.scene != drawn_scene_ || (!dark && ar_.scene_at != drawn_scene_at_) ||
+           st == Stage::In || st == Stage::Out || (st == Stage::Whoosh && whooshing(now)) ||
+           (!waits_ && ground_moving(now));
 }
 
 bool Saver::gate(int64_t now) const
@@ -9549,7 +9628,7 @@ int64_t Saver::wake_at(int64_t now) const
             take(now + hold_cap(l, now + kGridMs - std::max<int64_t>(0, lane_on(l) - l.t0)) + 1);
         }
     }
-    if (fonts_.round_held())
+    if (fonts_.round_held() || strips_owed())
         take(now + kHeldTickMs);
     int64_t p = timed && pos_ ? pos_() : -1;
     if (p >= 0)
@@ -13208,7 +13287,6 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, 
     return o;
 }
 
-#ifndef FD_ALSA
 bool Saver::cut_strips(const std::vector<G>& g, size_t g0, size_t g1, int zoom, const StripBuffers& in,
                        std::vector<Strip>& out)
 {
@@ -13253,8 +13331,8 @@ bool Saver::cut_strips(const std::vector<G>& g, size_t g0, size_t g1, int zoom, 
             s.ink = j == i ? r : s.ink.unite(r);
             s.g1 = g0 + j + 1;
             int d = zoom < 0 ? 1 : 0, m = zoom > 0 ? 2 : 1;
-            s.w = (((s.ink.x1 + d) >> d) - (s.ink.x0 >> d)) * m + 2;
-            s.h = (((s.ink.y1 + d) >> d) - (s.ink.y0 >> d)) * m + 2;
+            s.w = (((s.ink.x1 + d) >> d) - (s.ink.x0 >> d)) * m + 2 * StripPlaces::kEdge;
+            s.h = (((s.ink.y1 + d) >> d) - (s.ink.y0 >> d)) * m + 2 * StripPlaces::kEdge;
             int longest = std::max(s.w, s.h);
             bool tail = j > i && longest * kStripLong > in[0].w && longest > 2 * std::min(s.w, s.h);
             if (tail || !StripPlaces::fits(in, s.w, s.h))
@@ -13289,7 +13367,8 @@ bool Saver::lane_strips(StripLane& k, const StripBuffers& in) const
                cut_strips(l.t.g, cut, n, zoom, in, tail.of[to]) &&
                cut_strips(l.ahead, lead ? 0 : mid, lead ? mid : m, zoom, in, k.next.of[to]);
     };
-    k.half = !(l.t.st.px <= px(kStripTwice) && all(1, 0)) && !all(0, 0);
+    k.twice = l.t.st.px <= px(kStripTwice) && all(1, 0);
+    k.half = !k.twice && !all(0, 0);
     if (!all(-1, k.half ? 0 : 1))
         return false;
     for (StripSet* s : {&k.text, &k.time, &k.next}) {
@@ -13371,6 +13450,673 @@ int Saver::strip_moment(const StripLane& k, StripSet& s, int64_t t)
     return quads;
 }
 
+namespace {
+
+struct LaneAxes {
+    double ux = 1, uy = 0, vx = 0, vy = 1;
+};
+
+LaneAxes lane_axes(int angle)
+{
+    constexpr double r = (double)kR / kOne;
+    return angle == 0    ? LaneAxes{}
+           : angle == 90 ? LaneAxes{0, -1, 1, 0}
+           : angle > 0   ? LaneAxes{r, r, -r, r}
+                         : LaneAxes{r, -r, r, r};
+}
+
+double texels_px(int zoom) { return zoom > 0 ? 2 : zoom < 0 ? 0.5 : 1; }
+
+const Hom& strip_hom(int angle, bool turned, int zoom)
+{
+    static const std::array<Hom, 24> all = [] {
+        std::array<Hom, 24> v;
+        for (int k = 0; k < 24; k++) {
+            LaneAxes x = lane_axes(std::array<int, 4>{0, 90, 45, -45}[(size_t)(k / 6)]);
+            double z = texels_px(k % 3 - 1);
+            double m[9] = {x.ux / z, x.vx / z, 0, x.uy / z, x.vy / z, 0, 0, 0, 1};
+            if (k / 3 % 2) {
+                std::swap(m[0], m[1]);
+                std::swap(m[3], m[4]);
+                m[0] = -m[0];
+                m[3] = -m[3];
+            }
+            v[(size_t)k] = Hom::of(m);
+        }
+        return v;
+    }();
+    int a = angle == 0 ? 0 : angle == 90 ? 1 : angle > 0 ? 2 : 3;
+    return all[(size_t)(a * 6 + turned * 3 + zoom + 1)];
+}
+
+}
+
+void Saver::set_strips(StripBuffers in)
+{
+    if (in.empty() == strips_in_.empty())
+        return;
+    strips_drop();
+    places_.reset();
+    strips_in_ = std::move(in);
+    strips_go_ = ar_.lanes.empty() ? 0 : ar_.serial;
+    strips_late_ = 0;
+    was_.reset();
+    waits_ = false;
+    if (!strips_on())
+        return;
+    if (ground_ || whole_)
+        ground_wait(gen_);
+    if (frame_)
+        ground_wait(frame_gen_);
+    waits_ = false;
+    for (Lane& l : ar_.lanes)
+        if (!l.t.g.empty())
+            l.text_no = ++strip_names_;
+}
+
+void Saver::strips_open()
+{
+    for (StripPic& p : strips_) {
+        p.place = -1;
+        p.row = 0;
+        p.sent = p.whole = false;
+    }
+    places_ = std::make_unique<StripPlaces>(strips_in_);
+}
+
+uint64_t Saver::strip_time(const std::string& s)
+{
+    uint64_t v = 0;
+    for (char c : s)
+        v = v << 4 | (uint64_t)(c >= '0' && c <= '9' ? c - '0' + 1 : c == ':' ? 11 : 12);
+    return v;
+}
+
+std::pair<size_t, size_t> Saver::text_part(const Lane& l, const Text& t)
+{
+    size_t n = t.g.size(), cut = std::min((size_t)t.cut, n);
+    return l.spec->src == Src::Time    ? std::pair<size_t, size_t>{cut, n}
+           : l.spec->src2 == Src::Time ? std::pair<size_t, size_t>{0, cut}
+                                       : std::pair<size_t, size_t>{0, n};
+}
+
+void Saver::name_text(Lane& l, const Text& was)
+{
+    auto [a, b] = text_part(l, was);
+    auto [c, d] = text_part(l, l.t);
+    bool same = l.text_no && b - a == d - c && was.st.px == l.t.st.px &&
+                std::equal(was.g.begin() + (std::ptrdiff_t)a, was.g.begin() + (std::ptrdiff_t)b,
+                           l.t.g.begin() + (std::ptrdiff_t)c, [](const G& p, const G& q) {
+                               return p.face == q.face && p.gid == q.gid && p.ox == q.ox && p.oy == q.oy &&
+                                      same_rect(p.box, q.box);
+                           });
+    if (!same)
+        l.text_no = ++strip_names_;
+}
+
+void Saver::strip_build(Fonts& fonts, StripJob& j)
+{
+    int half = j.zoom < 0 ? 1 : 0, w = j.w << half, h = j.h << half;
+    std::vector<uint8_t> a((size_t)w * h);
+    for (const StripGlyph& g : j.g) {
+        GlyphRaster r = fonts.ink(g.face, j.px, (int)g.gid);
+        if (r.cov.size() != (size_t)r.w * r.h)
+            continue;
+        int x = g.x + r.xoff, y = g.y + r.yoff, x0 = std::max(0, -x), x1 = std::min(r.w, w - x);
+        for (int k = std::max(0, -y); k < std::min(r.h, h - y); k++) {
+            const uint8_t* from = r.cov.data() + (size_t)k * r.w;
+            uint8_t* to = a.data() + (size_t)(y + k) * w + x;
+            for (int i = x0; i < x1; i++)
+                to[i] = (uint8_t)(from[i] + to[i] - (from[i] * to[i] + 127) / 255);
+        }
+    }
+    if (!half) {
+        j.cov = std::move(a);
+        return;
+    }
+    j.cov.resize((size_t)j.w * j.h);
+    for (int y = 0; y < j.h; y++) {
+        const uint8_t *p = a.data() + (size_t)(2 * y) * w, *q = p + w;
+        for (int x = 0; x < j.w; x++)
+            j.cov[(size_t)y * j.w + x] = (uint8_t)((p[2 * x] + p[2 * x + 1] + q[2 * x] + q[2 * x + 1] + 2) >> 2);
+    }
+}
+
+Saver::StripView& Saver::strip_view(Saver& s, std::vector<StripView>& views, size_t i)
+{
+    if (views.size() != s.ar_.lanes.size())
+        views.resize(s.ar_.lanes.size());
+    StripView& v = views[i];
+    const Lane& l = s.ar_.lanes[i];
+    uint64_t time = strip_time(l.time), next = strip_time(l.ahead_time);
+    if (!v.cut || v.serial != s.ar_.serial || v.no != l.text_no || v.time != time || v.next != next) {
+        bool told = v.cut && !v.ok;
+        v = StripView{};
+        v.serial = s.ar_.serial;
+        v.no = l.text_no;
+        v.time = time;
+        v.next = next;
+        v.cut = true;
+        v.k.lane = i;
+        v.ok = s.lane_strips(v.k, strips_in_);
+        if (!v.ok && !told)
+            fprintf(stderr, "funeos: saver strips: a letter of lane %s is larger than every buffer\n", l.spec->id);
+    }
+    v.k.text.g = v.k.time.g = &l.t.g;
+    v.k.next.g = &l.ahead;
+    return v;
+}
+
+Saver::StripPic* Saver::strip_find(const StripName& n)
+{
+    auto it = std::find_if(strips_.begin(), strips_.end(), [&](const StripPic& p) { return p.name == n; });
+    return it == strips_.end() ? nullptr : &*it;
+}
+
+Saver::StripPic& Saver::strip_want(const StripName& n, int w, int h, int64_t due)
+{
+    StripPic* p = strip_find(n);
+    if (!p) {
+        strips_.emplace_back();
+        p = &strips_.back();
+        p->name = n;
+        p->no = ++strip_names_;
+        p->w = w;
+        p->h = h;
+        p->due = due;
+    }
+    p->due = p->mark == strips_mark_ ? std::min(p->due, due) : due;
+    p->mark = strips_mark_;
+    return *p;
+}
+
+void Saver::strip_glyphs(StripPic& p, const Strip& s, const std::vector<G>& g, int px, int zoom)
+{
+    p.job = std::make_shared<StripJob>();
+    StripJob& j = *p.job;
+    int up = zoom > 0 ? 1 : 0, half = zoom < 0 ? 1 : 0;
+    int x0 = (s.ink.x0 >> half) * (1 << half), y0 = (s.ink.y0 >> half) * (1 << half);
+    j.px = px << up;
+    j.zoom = zoom;
+    j.w = p.w;
+    j.h = p.h;
+    for (size_t k = s.g0; k < s.g1; k++)
+        if (!g[k].box.empty())
+            j.g.push_back({g[k].face, g[k].gid, (g[k].ox - x0) * (1 << up), (g[k].oy - y0) * (1 << up)});
+}
+
+Saver::StripName Saver::tile_name(const Lane& l)
+{
+    StripName n;
+    n.of = StripOf::Tile;
+    n.what = l.job ? l.job->no : 0;
+    return n;
+}
+
+bool Saver::tile_in(const Lane& l) const
+{
+    if (!tile_of(l) || !strips_on())
+        return tile_of(l) != nullptr;
+    const StripPic* p = strip_find(tile_name(l));
+    return p && p->whole;
+}
+
+bool Saver::strips_want(Saver& s, std::vector<StripView>& views, int64_t t)
+{
+    bool ready = true;
+    for (size_t i = 0; i < s.ar_.lanes.size(); i++) {
+        const Lane& l = s.ar_.lanes[i];
+        if (l.skip)
+            continue;
+        if (l.spec->src == Src::Art) {
+            if (tile_of(l) && l.job->no && t < l.out + ms(tok::motion_saverWhoosh)) {
+                StripPic& p = strip_want(tile_name(l), l.job->w, l.job->h, kNever);
+                p.tile = l.job;
+                p.posted = true;
+            }
+            continue;
+        }
+        if (l.t.g.empty())
+            continue;
+        StripView& v = strip_view(s, views, i);
+        if (!v.ok)
+            continue;
+        StripLane& k = v.k;
+        for (StripSet* e : {&k.text, &k.time, &k.next}) {
+            StripName n;
+            n.serial = s.ar_.serial;
+            n.lane = (uint16_t)i;
+            n.of = e == &k.text ? StripOf::Text : StripOf::Time;
+            n.what = e == &k.text ? v.no : e == &k.time ? v.time : v.next;
+            if (e != &k.text && l.ahead.empty())
+                continue;
+            for (size_t j = 0; t >= l.out && j < e->of[0].size(); j++) {
+                n.at = (uint16_t)j;
+                const StripPic* p = strip_find(n);
+                e->kept[j] = p && p->whole;
+            }
+            s.strip_moment(k, *e, t);
+            for (int z : {0, 1})
+                for (size_t j = 0; j < e->of[z].size(); j++) {
+                    if (!e->on[z][j])
+                        continue;
+                    const Strip& q = e->of[z][j];
+                    n.at = (uint16_t)j;
+                    n.small = z == 1;
+                    int64_t due = t + kStripAheadMs;
+                    const StripPic* was = strip_find(n);
+                    for (int c = 0; c < kStripProbes && z == 0 && !(was && was->sent); c++) {
+                        int64_t at = std::max({t + c * kStripAheadMs / kStripProbes, l.t0, s.lane_on(l)});
+                        if (at <= t + kStripAheadMs && s.strip_copies(l, *e->g, q, s.strip_span(l, at, at))) {
+                            due = at;
+                            break;
+                        }
+                    }
+                    StripPic& p = strip_want(n, q.w - 2 * StripPlaces::kEdge, q.h - 2 * StripPlaces::kEdge, due);
+                    if (!p.job)
+                        strip_glyphs(p, q, *e->g, l.t.st.px, z || k.half ? -1 : k.twice ? 1 : 0);
+                    ready = ready && (z || e == &k.next || p.whole);
+                }
+        }
+    }
+    return ready;
+}
+
+void Saver::strip_leave(StripPic& p)
+{
+    if (p.place >= 0 && places_)
+        places_->leave(p.place);
+    p.place = -1;
+    p.row = 0;
+    p.sent = p.whole = false;
+}
+
+void Saver::strips_drop()
+{
+    for (StripPic& p : strips_)
+        strip_leave(p);
+    strips_.clear();
+    views_.clear();
+    next_views_.clear();
+    lane_ops_.clear();
+    lane_q_.clear();
+    strips_ok_ = 0;
+}
+
+void Saver::strips_step(int64_t now, uint32_t done)
+{
+    if (!strips_on())
+        return;
+    Scope scope(Fit::Kept, "saver");
+    strips_mark_++;
+    if (visible(now) && !ar_.lanes.empty())
+        strips_ok_ = strips_want(*this, views_, std::max(now, ar_.scene_at)) ? ar_.serial : 0;
+    if (visible(now) && search_ && search_->done && !search_->again && !search_->warm &&
+        (start_at_ >= 0 || now >= scene_end() - kStripEarlyMs))
+        strips_want(search_->s, next_views_, search_->s.ar_.scene_at);
+    if (!visible(now) && lead_) {
+        std::swap(ar_, lead_->ar);
+        strips_want(*this, next_views_, ar_.scene_at);
+        std::swap(ar_, lead_->ar);
+    }
+    for (StripPic& p : strips_)
+        if (p.mark != strips_mark_)
+            strip_leave(p);
+    strips_.erase(std::remove_if(strips_.begin(), strips_.end(),
+                                 [&](const StripPic& p) { return p.mark != strips_mark_; }),
+                  strips_.end());
+    std::stable_sort(strips_.begin(), strips_.end(), [](const StripPic& a, const StripPic& b) {
+        return a.due != b.due ? a.due < b.due : a.h != b.h ? a.h > b.h : a.w > b.w;
+    });
+    int busy = 0;
+    for (const StripPic& p : strips_)
+        busy += p.job && p.posted && !p.job->done.load(std::memory_order_acquire);
+    for (StripPic& p : strips_) {
+        if (places_ && p.place < 0)
+            p.place = places_->take(std::max(p.w + 2 * StripPlaces::kEdge, StripPlaces::kLeast),
+                                    std::max(p.h + 2 * StripPlaces::kEdge, StripPlaces::kLeast), done);
+        if (p.posted || busy >= kStripJobs)
+            continue;
+        p.posted = true;
+        p.job->charge.bind(charge_);
+        p.job->charge.set((size_t)p.w * p.h);
+        fonts_.post_ahead(
+            [j = p.job, f = &fonts_] {
+                if (j.use_count() > 1)
+                    strip_build(*f, *j);
+                j->done.store(true, std::memory_order_release);
+                return false;
+            },
+            0);
+        busy += !p.job->done.load(std::memory_order_acquire);
+    }
+}
+
+void Saver::strips_lost(int buffer)
+{
+    if (!places_)
+        return;
+    for (StripPic& p : strips_)
+        if (p.place >= 0 && places_->at(p.place).buffer == buffer)
+            strip_leave(p);
+    places_->forget(buffer);
+}
+
+void Saver::strips_shut(int buffer, bool shut)
+{
+    if (places_)
+        places_->shut(buffer, shut);
+}
+
+bool Saver::strips_owed() const
+{
+    return waits_ || std::any_of(strips_.begin(), strips_.end(), [](const StripPic& p) { return !p.whole; });
+}
+
+bool Saver::strip_next(StripSlice& s) const
+{
+    for (size_t i = 0; i < strips_.size(); i++) {
+        const StripPic& p = strips_[i];
+        if (p.sent || p.place < 0 || (p.job && !p.job->done.load(std::memory_order_acquire)))
+            continue;
+        const StripPlaces::Place& at = places_->at(p.place);
+        s = StripSlice{};
+        s.id = (int)i;
+        s.buffer = at.buffer;
+        s.at = Rect{at.x, at.y, at.x + at.w, at.y + at.h};
+        s.turned = at.turned;
+        s.w = p.w;
+        s.h = p.h;
+        s.y0 = p.row;
+        if (p.tile)
+            s.px = (p.tile->angle ? p.tile->flat : p.tile->tile[0]).mem.data();
+        else
+            s.cov = p.job->cov.data();
+        return true;
+    }
+    return false;
+}
+
+void Saver::strip_sent(int id, int y1)
+{
+    StripPic& p = strips_[(size_t)id];
+    p.row = y1;
+    p.sent = y1 >= places_->at(p.place).h;
+}
+
+bool Saver::strip_copying(int& id, int& buffer, Rect& at) const
+{
+    for (size_t i = (size_t)id; i < strips_.size(); i++)
+        if (const StripPic& p = strips_[i]; p.sent && !p.whole) {
+            const StripPlaces::Place& q = places_->at(p.place);
+            id = (int)i;
+            buffer = q.buffer;
+            at = Rect{q.x, q.y, q.x + q.w, q.y + q.h};
+            return true;
+        }
+    return false;
+}
+
+void Saver::strip_whole(int id, int64_t now)
+{
+    StripPic& p = strips_[(size_t)id];
+    p.whole = true;
+    full_ = full_ || p.due <= now;
+}
+
+void Saver::strips_shown(uint32_t seq)
+{
+    for (const StripPic& p : strips_)
+        if (p.drawn && p.place >= 0)
+            places_->shown(p.place, seq);
+}
+
+bool Saver::strip_quad(const Lane& l, Pt pen, const Rect& ink, const Rect& cut, int zoom, int64_t off,
+                       const StripPic& p, int a, uint16_t layer, Op& q) const
+{
+    const StripPlaces::Place& at = places_->at(p.place);
+    const int x0 = at.x + StripPlaces::kEdge, y0 = at.y + StripPlaces::kEdge;
+    double z = texels_px(zoom);
+    int half = zoom < 0 ? 1 : 0, u0 = (ink.x0 >> half) * (1 << half), v0 = (ink.y0 >> half) * (1 << half);
+    int c0 = std::clamp((int)std::floor((cut.x0 - u0) * z), 0, p.w);
+    int c1 = std::clamp((int)std::ceil((cut.x1 - u0) * z), 0, p.w);
+    if (c0 >= c1)
+        return false;
+    LaneAxes x = lane_axes(l.spec->angle);
+    double u = (double)u0 + (double)off, v = v0 + (at.turned ? p.h / z : 0);
+    double ax = x.ux / z, ay = x.uy / z, bx = x.vx / z, by = x.vy / z;
+    double mx = at.turned ? -bx : ax, my = at.turned ? -by : ay, nx = at.turned ? ax : bx, ny = at.turned ? ay : by;
+    double tx = pen.x / (double)kPhases + x.ux * u + x.vx * v - mx * x0 - nx * y0;
+    double ty = pen.y / (double)kPhases + x.uy * u + x.vy * v - my * x0 - ny * y0;
+    q = Op{};
+    q.kind = OpKind::Quad;
+    q.layer = (uint16_t)(layer + at.buffer);
+    q.version = 1;
+    q.src = at.turned ? Rect{x0, y0 + c0, x0 + p.h, y0 + c1} : Rect{x0 + c0, y0, x0 + c1, y0 + p.h};
+    q.xf = Xform::at((fx)std::llround(tx * kOne), (fx)std::llround(ty * kOne));
+    if (l.spec->angle == 0 && !at.turned)
+        q.xf.scale = zoom > 0 ? kOne / 2 : zoom < 0 ? 2 * kOne : kOne;
+    else
+        q.xf.hom = &strip_hom(l.spec->angle, at.turned, zoom);
+    q.a = a;
+    q.rgb = kWhite;
+    q.sample = Sample::Linear;
+    return !xform_bounds(q.xf, q.src).grow(1).intersect(kScreen).empty();
+}
+
+void Saver::lane_draw(size_t i, Pt pen, int a, int64_t now, uint16_t layer, uint32_t& sum)
+{
+    const Lane& l = ar_.lanes[i];
+    Op q;
+    auto put = [&](StripPic& p, int copy) {
+        lane_q_.push_back(q);
+        p.drawn = true;
+        sum = sum * 31 + p.no * 64 + (uint32_t)copy;
+    };
+    if (l.spec->src == Src::Art) {
+        StripPic* p = strip_find(tile_name(l));
+        Rect ink{0, l.t.top, l.t.ink1, 0};
+        if (!p || !p->whole)
+            tile_late_++;
+        else if (strip_quad(l, pen, ink, ink, 0, 0, *p, a, layer, q))
+            put(*p, 0);
+        return;
+    }
+    StripView& v = strip_view(*this, views_, i);
+    if (!v.ok)
+        return;
+    struct Part {
+        const StripSet* s = nullptr;
+        size_t at = 0;
+    };
+    std::vector<Part> parts;
+    for (const StripSet* s : {&v.k.text, &v.k.time})
+        for (size_t j = 0; j < s->of[0].size(); j++)
+            parts.push_back({s, j});
+    bool fwd = l.spec->speed >= 0;
+    std::sort(parts.begin(), parts.end(), [&](const Part& p, const Part& o) {
+        size_t x = p.s->of[0][p.at].g0, y = o.s->of[0][o.at].g0;
+        return fwd ? x > y : x < y;
+    });
+    auto find = [&](const Part& p, bool small, size_t at) {
+        StripName n;
+        n.serial = v.serial;
+        n.lane = (uint16_t)i;
+        n.of = p.s == &v.k.text ? StripOf::Text : StripOf::Time;
+        n.what = p.s == &v.k.text ? v.no : v.time;
+        n.at = (uint16_t)at;
+        n.small = small;
+        return strip_find(n);
+    };
+    int zoom = v.k.half ? -1 : v.k.twice ? 1 : 0;
+    StripSpan here = strip_span(l, now, now);
+    int c0, c1;
+    lane_copy_range(l, now, c0, c1);
+    for (int c = c0; c <= c1; c++) {
+        size_t g0, g1;
+        glyphs_of(l, c, l.t.g, g0, g1);
+        int64_t off = (fwd ? -1 : 1) * lane_copy_off(l, c);
+        StripSpan one = here;
+        one.c0 = one.c1 = c;
+        bool cut = false;
+        const StripPic* last = nullptr;
+        Rect joined;
+        for (size_t k = 0; k < parts.size() && !cut; k++) {
+            const Part& p = parts[k];
+            const Strip& s = p.s->of[0][p.at];
+            if (s.g0 < g0 || s.g1 > g1 || !strip_copies(l, l.t.g, s, one))
+                continue;
+            StripPic* full = find(p, false, p.at);
+            if (full && full->whole) {
+                if (strip_quad(l, pen, s.ink, s.ink, zoom, off, *full, a, layer, q))
+                    put(*full, c);
+                last = nullptr;
+                continue;
+            }
+            cut = now < l.out;
+            const std::vector<Strip>& low = p.s->of[1];
+            for (size_t m = 0; m < low.size() && !cut; m++) {
+                size_t at = fwd ? low.size() - 1 - m : m;
+                const Strip& w = low[at];
+                if (w.g0 >= s.g1 || w.g1 <= s.g0 || !strip_copies(l, l.t.g, w, one))
+                    continue;
+                StripPic* small = find(p, true, at);
+                cut = !small || !small->whole;
+                if (cut)
+                    break;
+                bool more = small == last;
+                joined = more ? joined.unite(s.ink) : s.ink;
+                if (!strip_quad(l, pen, w.ink, joined, -1, off, *small, a, layer, q))
+                    continue;
+                if (more)
+                    lane_q_.back() = q;
+                else
+                    put(*small, c);
+                last = small;
+            }
+        }
+    }
+}
+
+void Saver::scene_ops(Frame& f, int64_t now, uint16_t first, uint16_t end, uint16_t layer)
+{
+    Scope scope(Fit::Kept, "saver");
+    scene_now_ = now;
+    lane_first_ = first;
+    lane_ops_.clear();
+    lane_q_.clear();
+    for (StripPic& p : strips_)
+        p.drawn = false;
+    for (bool tiles : {false, true})
+        for (size_t i = 0; i < ar_.lanes.size(); i++) {
+            Lane& l = ar_.lanes[i];
+            if ((l.spec->src == Src::Art) != tiles)
+                continue;
+            Pt fine = fine_of(l, now), pen = pen_of(l, now);
+            int a = alpha(l, now);
+            l.drawn = pen;
+            l.drawn_f = fine;
+            l.drawn_a = a;
+            l.drawn_r = pen.x == kNoPen ? Rect{} : band((int)i);
+            if (pen.x == kNoPen || a <= 0 || !places_)
+                continue;
+            size_t from = lane_q_.size();
+            uint32_t sum = 0;
+            lane_draw(i, fine, a, now, layer, sum);
+            for (size_t k = from; k < lane_q_.size(); k += RetainedOps::kMax) {
+                Op* o = first + lane_ops_.size() < end ? f.add(OpKind::Paint, (uint16_t)(first + lane_ops_.size()))
+                                                       : nullptr;
+                if (!o)
+                    return;
+                int n = (int)std::min(lane_q_.size() - k, (size_t)RetainedOps::kMax);
+                lane_ops_.push_back({i, k, n, k == from});
+                Rect box;
+                for (int j = 0; j < n; j++) {
+                    const Op& q = lane_q_[k + (size_t)j];
+                    box = box.unite(xform_bounds(q.xf, q.src).grow(2));
+                }
+                o->layer = layer;
+                o->version = sum;
+                o->src = o->bounds = box.intersect(kScreen);
+                o->xf = Xform::at((fx)((int64_t)fine.x * kOne / kPhases), (fx)((int64_t)fine.y * kOne / kPhases));
+                o->a = a;
+            }
+        }
+}
+
+bool Saver::lane_quads(uint16_t id, RetainedOps& out) const
+{
+    size_t i = (size_t)(id - lane_first_);
+    if (id < lane_first_ || i >= lane_ops_.size())
+        return false;
+    const LaneOp& e = lane_ops_[i];
+    for (int k = 0; k < e.n; k++)
+        if (Op* o = out.add(OpKind::Quad))
+            *o = lane_q_[e.from + (size_t)k];
+    return true;
+}
+
+bool Saver::lane_paint(uint16_t id, Canvas& c)
+{
+    size_t i = (size_t)(id - lane_first_);
+    if (id < lane_first_ || i >= lane_ops_.size() || !has((int)lane_ops_[i].lane))
+        return false;
+    if (lane_ops_[i].head)
+        render_lane(c, (int)lane_ops_[i].lane, scene_now_, c.clip());
+    return true;
+}
+
+void Saver::ground_keep()
+{
+    const Image* g = strips_on() && !waits_ ? laid_ground() : nullptr;
+    if (!g)
+        return;
+    was_gen_ = g == frame_.get() ? frame_gen_ : gen_;
+    was_ = ground_ ? std::shared_ptr<const Image>(std::move(ground_)) : whole_ ? whole_ : frame_;
+}
+
+void Saver::ground_wait(uint32_t gen)
+{
+    if (!strips_on())
+        return;
+    auto live = [&](uint32_t v) {
+        return v && v != gen && ((was_ && v == was_gen_) || ((ground_ || whole_) && v == gen_) ||
+                                 (frame_ && v == frame_gen_));
+    };
+    if (live(slots_[0]) && live(slots_[1]))
+        was_.reset();
+    slots_[live(slots_[0]) ? 1 : 0] = gen;
+    wait_gen_ = gen;
+    waits_ = true;
+}
+
+void Saver::ground_in(int64_t now)
+{
+    if (!waits_)
+        return;
+    bool first = !was_ && !paired();
+    waits_ = false;
+    was_.reset();
+    laid_at_ = now;
+    if (first && (leg_ == GLeg::Landing || (leg_ == GLeg::Content && ground_a(now) > 0))) {
+        leg_ = GLeg::Landing;
+        leg_at_ = now;
+    }
+    full_ = true;
+}
+
+const Image* Saver::slot_image(int slot, uint32_t& gen) const
+{
+    gen = slots_[slot];
+    return !gen                                    ? nullptr
+           : was_ && gen == was_gen_               ? was_.get()
+           : ground_ && gen == gen_                ? ground_.get()
+           : whole_ && gen == gen_                 ? whole_.get()
+           : frame_ && gen == frame_gen_           ? frame_.get()
+                                                   : nullptr;
+}
+
+#ifndef FD_ALSA
 std::string Saver::scene_strips(const StripBuffers& in, int64_t pos, const std::string& sample, StripScene& out,
                                 SceneRow& r)
 {
@@ -13399,7 +14145,8 @@ std::string Saver::scene_strips(const StripBuffers& in, int64_t pos, const std::
             if (!placed && std::find(r.forced.begin(), r.forced.end(), l.spec->id) == r.forced.end())
                 r.forced.push_back(l.spec->id);
             tiles.push_back({&l, on, out.v.size(), placed});
-            out.v.push_back({on - from - kStripAheadMs, out.gone, w + 2, h + 2, w, true, l.spec->id});
+            out.v.push_back({on - from - kStripAheadMs, out.gone, w + 2 * StripPlaces::kEdge, h + 2 * StripPlaces::kEdge, w, true,
+                             l.spec->id});
             continue;
         }
         StripLane k;
@@ -13786,6 +14533,7 @@ void Saver::mv_begin()
     drop_search("video");
     if (collide_)
         collide_flush();
+    strips_drop();
     ar_.lanes.clear();
     early_.clear();
     drop_window();

@@ -505,8 +505,36 @@ public:
     bool mv_layer(uint16_t id, LayerRef& r) const;
     static int mv_w();
     static int mv_h();
-#ifndef FD_ALSA
     using StripBuffers = std::vector<StripPlaces::Buffer>;
+    struct StripSlice {
+        int id = -1, buffer = 0, w = 0, h = 0, y0 = 0;
+        Rect at;
+        bool turned = false;
+        const uint8_t* cov = nullptr;
+        const Pix* px = nullptr;
+    };
+    void set_strips(StripBuffers in);
+    bool strips_on() const { return !strips_in_.empty(); }
+    void strips_open();
+    void strips_step(int64_t now, uint32_t done);
+    void strips_lost(int buffer);
+    void strips_shut(int buffer, bool shut);
+    bool strips_owed() const;
+    bool strip_next(StripSlice& s) const;
+    void strip_sent(int id, int y1);
+    bool strip_copying(int& id, int& buffer, Rect& at) const;
+    void strip_whole(int id, int64_t now);
+    void strips_shown(uint32_t seq);
+    void scene_ops(Frame& f, int64_t now, uint16_t first, uint16_t end, uint16_t layer);
+    bool lane_quads(uint16_t id, RetainedOps& out) const;
+    bool lane_paint(uint16_t id, Canvas& c);
+    bool ground_waits() const { return waits_; }
+    uint32_t ground_due() const { return waits_ ? wait_gen_ : 0; }
+    uint32_t ground_was() const { return waits_ && was_ ? was_gen_ : 0; }
+    void ground_in(int64_t now);
+    int ground_slot(uint32_t gen) const { return slots_[1] == gen; }
+    const Image* slot_image(int slot, uint32_t& gen) const;
+#ifndef FD_ALSA
     struct SceneRow {
         size_t held = 0, send = 0, first = 0;
         int pieces = 0, quads = 0, frame = 0, lost = 0, late = 0, with = -1;
@@ -893,6 +921,8 @@ private:
         SpanTile span[kPhases];
         Charge charge;
         bool settled = false;
+        uint32_t no = 0;
+        Image flat;
         std::atomic<bool> done{false}, built{false};
     };
     struct Drop {
@@ -922,7 +952,7 @@ private:
         int period = 0, count = 0;
         bool skip = false, first = false, took = false, art_wait = false, gone = false, arranged = false;
         int64_t on_from = -1, asked_at = -1, waited_at = -1;
-        uint32_t asked_gen = 0, lane_gen = 0;
+        uint32_t asked_gen = 0, lane_gen = 0, text_no = 0;
         int behind = -1;
         std::shared_ptr<TileJob> job, swap;
         Pt drawn{kNoPen, kNoPen}, drawn_f{kNoPen, kNoPen};
@@ -959,6 +989,7 @@ private:
         bool worded = false;
         std::mt19937 rng;
         int scene = E;
+        uint32_t serial = 0;
         int64_t scene_at = 0, gap = 0, wdelay = 0;
         bool latch_due = false, gone = false;
         int64_t asked_at = -1, first_at = -1;
@@ -1179,12 +1210,9 @@ private:
                std::vector<Quad>& q, const Letter* only = nullptr) const;
     void quads_of(const Lane& l, int64_t now, std::vector<Quad>& out, const Letter* only = nullptr) const;
     void glyphs_of(const Lane& l, int c, const std::vector<G>& v, size_t& g0, size_t& g1) const;
-#ifndef FD_ALSA
-    static constexpr int kStripPrice = 150, kStripLong = 4, kSceneQuads = 6;
-    static constexpr size_t kLostLines = 12;
+    static constexpr int kStripPrice = 150, kStripLong = 4, kStripJobs = 2, kStripProbes = 4;
     static constexpr fx kStripTwice = 52 * kOne;
-    static constexpr int64_t kStripAheadMs = 500, kStripStepMs = 100, kStripWhooshMs = 50, kStripFreeMs = 50,
-                             kStripEarlyMs = 400, kStripPairMs = 1000, kStripTickMs = 17;
+    static constexpr int64_t kStripAheadMs = 500, kStripEarlyMs = 400;
     struct Strip {
         size_t g0 = 0, g1 = 0;
         Rect ink;
@@ -1199,12 +1227,87 @@ private:
     struct StripLane {
         size_t lane = 0;
         StripSet text, time, next;
-        bool half = false, last = false;
+        bool half = false, last = false, twice = false;
     };
     struct StripSpan {
         int c0 = 0, c1 = -1;
         int64_t lo = 0, hi = 0;
     };
+    static bool cut_strips(const std::vector<G>& g, size_t g0, size_t g1, int zoom, const StripBuffers& in,
+                           std::vector<Strip>& out);
+    bool lane_strips(StripLane& k, const StripBuffers& in) const;
+    StripSpan strip_span(const Lane& l, int64_t a, int64_t b) const;
+    int strip_copies(const Lane& l, const std::vector<G>& v, const Strip& p, const StripSpan& at) const;
+    int strip_moment(const StripLane& k, StripSet& s, int64_t t);
+    enum class StripOf : uint8_t { Text, Time, Tile };
+    struct StripName {
+        uint64_t what = 0;
+        uint32_t serial = 0;
+        uint16_t lane = 0, at = 0;
+        StripOf of = StripOf::Text;
+        bool small = false;
+        bool operator==(const StripName& o) const
+        {
+            return what == o.what && serial == o.serial && lane == o.lane && at == o.at && of == o.of &&
+                   small == o.small;
+        }
+    };
+    struct StripGlyph {
+        uint16_t face = 0;
+        uint32_t gid = 0;
+        int x = 0, y = 0;
+    };
+    struct StripJob {
+        std::vector<StripGlyph> g;
+        int px = 0, zoom = 0, w = 0, h = 0;
+        std::vector<uint8_t> cov;
+        Charge charge;
+        std::atomic<bool> done{false};
+    };
+    struct StripPic {
+        StripName name;
+        uint32_t no = 0, mark = 0;
+        std::shared_ptr<StripJob> job;
+        std::shared_ptr<TileJob> tile;
+        int w = 0, h = 0, place = -1, row = 0;
+        bool posted = false, sent = false, whole = false, drawn = false;
+        int64_t due = 0;
+    };
+    struct StripView {
+        uint32_t serial = 0, no = 0;
+        uint64_t time = 0, next = 0;
+        bool cut = false, ok = false;
+        StripLane k;
+    };
+    struct LaneOp {
+        size_t lane = 0, from = 0;
+        int n = 0;
+        bool head = false;
+    };
+    static uint64_t strip_time(const std::string& s);
+    static void strip_build(Fonts& fonts, StripJob& j);
+    static std::pair<size_t, size_t> text_part(const Lane& l, const Text& t);
+    void name_text(Lane& l, const Text& was);
+    StripView& strip_view(Saver& s, std::vector<StripView>& views, size_t i);
+    StripPic* strip_find(const StripName& n);
+    const StripPic* strip_find(const StripName& n) const { return const_cast<Saver*>(this)->strip_find(n); }
+    StripPic& strip_want(const StripName& n, int w, int h, int64_t due);
+    void strip_glyphs(StripPic& p, const Strip& s, const std::vector<G>& g, int px, int zoom);
+    bool strips_want(Saver& s, std::vector<StripView>& views, int64_t t);
+    void strip_leave(StripPic& p);
+    void strips_drop();
+    static StripName tile_name(const Lane& l);
+    bool tile_in(const Lane& l) const;
+    bool strip_quad(const Lane& l, Pt pen, const Rect& ink, const Rect& cut, int zoom, int64_t off, const StripPic& p,
+                    int a, uint16_t layer, Op& q) const;
+    void lane_draw(size_t i, Pt pen, int a, int64_t now, uint16_t layer, uint32_t& sum);
+    void ground_keep();
+    void ground_wait(uint32_t gen);
+#ifndef FD_ALSA
+    static constexpr int kSceneQuads = 6;
+    static constexpr size_t kLostLines = 12;
+    static constexpr int64_t kStripStepMs = 100, kStripWhooshMs = 50, kStripFreeMs = 50, kStripPairMs = 1000,
+                             kStripTickMs = 17;
     struct StripPiece {
         int64_t from = 0, to = 0;
         int w = 0, h = 0, px = 0;
@@ -1233,12 +1336,6 @@ private:
         int64_t when = 0;
         int n = 0, pieces = 0, lost = 0, late = 0;
     };
-    static bool cut_strips(const std::vector<G>& g, size_t g0, size_t g1, int zoom, const StripBuffers& in,
-                           std::vector<Strip>& out);
-    bool lane_strips(StripLane& k, const StripBuffers& in) const;
-    StripSpan strip_span(const Lane& l, int64_t a, int64_t b) const;
-    int strip_copies(const Lane& l, const std::vector<G>& v, const Strip& p, const StripSpan& at) const;
-    int strip_moment(const StripLane& k, StripSet& s, int64_t t);
     std::string scene_strips(const StripBuffers& in, int64_t pos, const std::string& sample, StripScene& out,
                              SceneRow& r);
     static void strip_run(StripRun& r, const StripScene& a, const StripScene* b, int64_t lo, int64_t hi,
@@ -1743,7 +1840,21 @@ private:
     bool src_set_ = false, by_frame_ = false, by_whole_ = false;
     std::unique_ptr<Image> ground_, spare_;
     std::shared_ptr<const Image> whole_, frame_, ramp_from_;
-    uint32_t ramp_gen_ = 0, gen_ = 0, frame_gen_ = 0;
+    uint32_t ramp_gen_ = 0, gen_ = 0, frame_gen_ = 0, pics_ = 0;
+    std::shared_ptr<const Image> was_;
+    uint32_t was_gen_ = 0, wait_gen_ = 0, slots_[2] = {};
+    bool waits_ = false;
+    StripBuffers strips_in_;
+    std::unique_ptr<StripPlaces> places_;
+    std::vector<StripPic> strips_;
+    std::vector<StripView> views_, next_views_;
+    std::vector<Op> lane_q_;
+    std::vector<LaneOp> lane_ops_;
+    uint16_t lane_first_ = 0;
+    static constexpr int64_t kStripWaitMs = 1500;
+    int64_t scene_now_ = -1, strips_late_ = 0;
+    uint32_t strips_mark_ = 0, strips_ok_ = 0, strips_go_ = 0;
+    static inline std::atomic<uint32_t> strip_names_{0};
     uint32_t builds_ = 0;
     enum class GLeg : uint8_t { None, Content, Landing };
     GLeg leg_ = GLeg::None;

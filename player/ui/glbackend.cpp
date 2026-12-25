@@ -2355,8 +2355,8 @@ int64_t GlBackend::cells_piece(uint16_t layer, Rect at, bool turned, const CellP
     static_assert(std::is_same_v<Pix, uint32_t>, "a cover's pixels go to the gpu as they are");
     int k = id_key(layer), w = at.x1 - at.x0, h = at.y1 - at.y0;
     const int pw = turned ? pic.h : pic.w, ph = turned ? pic.w : pic.h;
-    if (!gpu_text(k) || !paint_[(size_t)k].known || !pic.px || pw <= 0 || ph <= 0 || w < pw + 2 || h < ph + 2 ||
-        y0 < 0 || y0 >= h)
+    if (!gpu_text(k) || !paint_[(size_t)k].known || !pic.px || pw <= 0 || ph <= 0 || w < pw + 2 * kPieceEdge ||
+        h < ph + 2 * kPieceEdge || y0 < 0 || y0 >= h)
         return 0;
     const PaintedExt& e = paint_[(size_t)k].e;
     uint32_t id = gpu_painted_id(k, e.gen);
@@ -2370,17 +2370,17 @@ int64_t GlBackend::cells_piece(uint16_t layer, Rect at, bool turned, const CellP
     const Rect put{at.x0 - e.r.x0 + 1, at.y0 - e.r.y0 + 1 + from, at.x1 - e.r.x0 + 1, at.y0 - e.r.y0 + 1 + to};
     for (int y = from; y < to; y++) {
         uint32_t* d = wr.px[0] + (size_t)(put.y0 + y - from) * (size_t)wr.stride + put.x0;
-        int row = y - 1;
+        int row = y - kPieceEdge;
         if (row < 0 || row >= ph) {
             std::fill_n(d, w, 0u);
             continue;
         }
-        d[0] = 0;
+        std::fill_n(d, kPieceEdge, 0u);
         if (turned)
-            cell_ink(d + 1, pic.px + (std::ptrdiff_t)(pic.h - 1) * pic.stride + row, -(std::ptrdiff_t)pic.stride, pw);
+            cell_ink(d + kPieceEdge, pic.px + (std::ptrdiff_t)(pic.h - 1) * pic.stride + row, -(std::ptrdiff_t)pic.stride, pw);
         else
-            cell_ink(d + 1, pic.px + (std::ptrdiff_t)row * pic.stride, 1, pw);
-        std::fill_n(d + 1 + pw, w - 1 - pw, 0u);
+            cell_ink(d + kPieceEdge, pic.px + (std::ptrdiff_t)row * pic.stride, 1, pw);
+        std::fill_n(d + kPieceEdge + pw, w - kPieceEdge - pw, 0u);
     }
     y1 = to;
     const int64_t bytes = (int64_t)w * (to - from) * (int64_t)sizeof(uint32_t);
@@ -2447,12 +2447,14 @@ bool GlBackend::cells_post(bool twice)
     }
 }
 
-void GlBackend::cells_hold(const FrameSources& src)
+void GlBackend::cells_hold(const FrameSources& src, const uint16_t* more, int n)
 {
-    uint16_t ids[kGpuTexts];
+    uint16_t ids[kGpuTexts + 2];
     for (int i = 0; i < kGpuTexts; i++)
         ids[i] = (uint16_t)(kSaverText + i);
-    warm_layers(WarmBy::SaverText, Warm::Rest, &src, ids, kGpuTexts);
+    n = std::min(n, 2);
+    std::copy_n(more, n, ids + kGpuTexts);
+    warm_layers(WarmBy::SaverText, Warm::Rest, &src, ids, kGpuTexts + n);
 }
 
 uint32_t GlBackend::cells_last(uint16_t layer) const
@@ -4434,7 +4436,10 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
     const bool clock = named_end_ >= 0 && !ahead, rest = run_.rest && !clock && !ahead;
     bool none = paint_.empty() || !open_, cpu_only = none || (f.n > 0 && run_.path == GpuPath::Cpu);
     for (int i = 0; i < f.n && !cpu_only; i++)
-        cpu_only = f.ops[i].kind == OpKind::Paint;
+        if (f.ops[i].kind == OpKind::Paint) {
+            RetainedOps ro;
+            cpu_only = !src.retained(f.ops[i], ro);
+        }
     auto add = [&](uint16_t layer, bool w, uint32_t ver, Rect view, uint32_t stand) {
         int k = painted_key(layer), keys[kGlPieces], m = 0;
         if (!k || (!ahead && k < kGpuIdKey0 && gpu_key_def(k).kind == GpuKind::Band))

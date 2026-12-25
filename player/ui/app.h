@@ -3393,6 +3393,21 @@ private:
         {
             return app->toast_src_.content(id, v, c, ox, oy, a);
         }
+        bool retained(const Op& o, RetainedOps& out) const override
+        {
+            return o.kind == OpKind::Paint && o.layer == kSaverText && app->saver_.lane_quads(o.id, out);
+        }
+        bool paint(const Op& o, Canvas& c) const override
+        {
+            return o.layer == kSaverText && app->saver_.lane_paint(o.id, c);
+        }
+    };
+    static constexpr bool kSaverGpu = false;
+    struct SaverHooks : FrameHooks {
+        App& a;
+        explicit SaverHooks(App& app) : a(app) {}
+        void after(Presenter&, int64_t& budget) override { a.strips_put(budget); }
+        void posted(uint32_t seq) override { a.strips_posted(seq); }
     };
     static constexpr uint16_t kSvNp = 192, kSvRing = 193, kSvGround = 194, kSvFrame = 195, kSvSaver = 196,
                               kSvPage = 197, kSvBackdrop = 198, kSvTile = 208, kSvTiles = 64;
@@ -3425,7 +3440,16 @@ private:
     void wake_ground_ops(Frame& f, int64_t now);
     void wake_ground_end(int64_t now);
     void saver_tail(Frame& f, int64_t at);
-    void saver_show(Frame& f, Presenter& p, int64_t now);
+    void saver_show(Frame& f, Presenter& p, int64_t now, bool gpu = kSaverGpu);
+    void saver_form();
+    void saver_strips(int64_t now);
+    void strips_put(int64_t& budget);
+    void strips_posted(uint32_t seq);
+    void draw_scene(int64_t now, Presenter& p);
+    uint16_t saver_pic(uint32_t gen, uint16_t id) const
+    {
+        return !saver_.strips_on() ? id : saver_.ground_slot(gen) ? kSvFrame : kSvGround;
+    }
     bool saver_np_ops(Frame& f, int64_t now);
     bool saver_np_frame(int64_t now, Presenter& p);
     void saver_np_draw(Canvas& c, const Frame& f);
@@ -5791,6 +5815,8 @@ private:
     uint32_t t16_bd_img_gen_ = 0;
     bool t16_bd_ = false, t16_photo_ = false, np_restart_ = false, np_out_kept_ = false;
     uint32_t saver_shows_ = 1;
+    bool saver_held_ = false;
+    uint16_t saver_pics_[2] = {};
     struct SaverTurn {
         int64_t at = -1, deferred = -1;
         bool hid = false, restart = false, dropped = false;

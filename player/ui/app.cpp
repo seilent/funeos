@@ -15179,12 +15179,21 @@ void App::wake_ops(Frame& f, int64_t now)
 void App::saver_ground_name(Op& o, bool sharp) const
 {
     bool one = saver_.laid_ground() == saver_.laid_frame();
-    o.layer = sharp ? kSvBackdrop : one ? kSvFrame : kSvGround;
-    o.version = sharp ? 0 : one ? saver_.frame_gen() : saver_.ground_gen();
+    uint32_t gen = one ? saver_.frame_gen() : saver_.ground_gen();
+    o.layer = sharp ? kSvBackdrop : saver_pic(gen, one ? kSvFrame : kSvGround);
+    o.version = sharp ? 0 : gen;
 }
 
 void App::saver_ground_ops(Frame& f, int64_t now, int fv)
 {
+    int under = saver_.ground_was() ? saver_.ground_a(now) : 0;
+    if (under > 0)
+        if (Op* o = f.add(OpKind::Quad, kSaverOpBackdrop)) {
+            o->layer = saver_pic(saver_.ground_was(), kSvGround);
+            o->version = saver_.ground_was();
+            o->src = kScreen;
+            o->a = under;
+        }
     if (!saver_.laid_ground())
         return;
     bool pair = saver_.paired(), sharp = (fv >= 0 && !pair) || saver_.ramped();
@@ -15198,7 +15207,7 @@ void App::saver_ground_ops(Frame& f, int64_t now, int fv)
         }
     if ((pair || sharp) && a2 > 0)
         if (Op* o = f.add(OpKind::Quad, kSaverOpFrame)) {
-            o->layer = kSvFrame;
+            o->layer = saver_pic(saver_.frame_gen(), kSvFrame);
             o->version = saver_.frame_gen();
             o->src = kScreen;
             o->a = a2;
@@ -15296,15 +15305,137 @@ Painted App::ToastSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
     return done ? Painted::Done : Painted::Owed;
 }
 
-void App::saver_show(Frame& f, Presenter& p, int64_t now)
+void App::saver_show(Frame& f, Presenter& p, int64_t now, bool gpu)
 {
     toast_drawn_ = toast_.visible(now);
-    FrameHooks h;
+    FrameHooks plain;
+    SaverHooks puts(*this);
+    FrameHooks& h = gpu ? static_cast<FrameHooks&>(puts) : plain;
     ShowOpts o;
-    o.probe = saver_shows_;
+    o.probe = gpu ? 0 : saver_shows_;
     o.sole = true;
     if (show(f, saver_src_, p, now, h, o) == fd::Shown::Cpu)
         p.present(kScreen);
+}
+
+static_assert(StripPlaces::kLeast == kCellRows, "a place of the saver's text is as tall as the least put");
+static_assert(StripPlaces::kEdge == kPieceEdge, "a place of the saver's text is clear as far as a put clears it");
+
+void App::saver_form()
+{
+    if (!kSaverGpu)
+        return;
+    Saver::StripBuffers in;
+    PaintedExt e;
+    for (int i = 0; i < Backend::cells_texts() && backend_.gpu_on() && !saver_.collide(); i++) {
+        if (!backend_.cells_extent((uint16_t)(kSaverText + i), e)) {
+            in.clear();
+            break;
+        }
+        in.push_back({e.r.x1, e.r.y1, Backend::cells_widest(e.r.x1)});
+    }
+    saver_.set_strips(std::move(in));
+}
+
+void App::saver_strips(int64_t now)
+{
+    if (!kSaverGpu)
+        return;
+    if (saver_.strips_on() && !backend_.gpu_on())
+        saver_.set_strips({});
+    if (!saver_.strips_on() || saver_.mv() || !saver_.visible(now)) {
+        if (std::exchange(saver_held_, false))
+            backend_.cells_drop();
+        words_back();
+        saver_.strips_step(now, backend_.cells_done());
+        return;
+    }
+    uint16_t pics[2] = {};
+    int n = 0;
+    uint32_t gen = 0;
+    for (int slot : {0, 1})
+        if (saver_.slot_image(slot, gen))
+            pics[n++] = slot ? kSvFrame : kSvGround;
+    bool fresh = !std::exchange(saver_held_, true);
+    if (fresh) {
+        words_lend();
+        saver_.strips_open();
+    }
+    if (fresh || !std::equal(pics, pics + 2, saver_pics_)) {
+        std::copy(pics, pics + 2, saver_pics_);
+        backend_.cells_hold(saver_src_, pics, n);
+    }
+    for (int i = 0; i < Backend::cells_texts(); i++) {
+        uint16_t layer = (uint16_t)(kSaverText + i);
+        bool open = backend_.layer_whole(layer, 1);
+        if (!open) {
+            saver_.strips_lost(i);
+            open = backend_.cells_open(layer, saver_src_);
+        }
+        saver_.strips_shut(i, !open);
+    }
+    saver_.strips_step(now, backend_.cells_done());
+    Rect at;
+    for (int id = 0, i = 0; saver_.strip_copying(id, i, at); id++)
+        if (backend_.cells_copied((uint16_t)(kSaverText + i), at))
+            saver_.strip_whole(id, now);
+    if (uint32_t due = saver_.ground_due(); due && backend_.layer_whole(saver_pic(due, 0), due))
+        saver_.ground_in(now);
+    bool busy = over_ != Over::None && (over_dirty_ || !saver_behind());
+    if (busy || saver_.moving(now) || saver_.stale(now) || toast_.moving(now) || finger_ ||
+        (input_waiting_ && input_waiting_()))
+        return;
+    int64_t room = std::max<int64_t>(backend_.cells_rest(), 0), left = room;
+    strips_put(left);
+    backend_.cells_spent(room - left);
+    backend_.cells_post(true);
+}
+
+void App::strips_put(int64_t& budget)
+{
+    if (!saver_held_)
+        return;
+    Saver::StripSlice s;
+    while (saver_.strip_next(s)) {
+        int64_t rows = budget / ((s.at.x1 - s.at.x0) * (int64_t)sizeof(uint32_t));
+        if (rows < kCellRows)
+            return;
+        int y1 = s.y0 + (int)std::min<int64_t>(rows, s.at.y1 - s.at.y0);
+        uint16_t layer = (uint16_t)(kSaverText + s.buffer);
+        int64_t sent = s.cov ? backend_.cells_piece(layer, s.at, s.turned, CellPic<uint8_t>{s.cov, s.w, s.h, s.w},
+                                                    s.y0, y1)
+                             : backend_.cells_piece(layer, s.at, s.turned, CellPic<Pix>{s.px, s.w, s.h, s.w}, s.y0, y1);
+        if (sent <= 0)
+            return;
+        budget -= sent;
+        saver_.strip_sent(s.id, y1);
+    }
+}
+
+void App::strips_posted(uint32_t seq)
+{
+    if (!saver_held_)
+        return;
+    for (int i = 0; !seq && i < Backend::cells_texts(); i++)
+        seq = std::max(seq, backend_.cells_last((uint16_t)(kSaverText + i)));
+    saver_.strips_shown(seq);
+}
+
+void App::draw_scene(int64_t now, Presenter& p)
+{
+    if (!saver_.stale(now) && !toast_.moving(now) && toast_drawn_ == toast_.visible(now))
+        return;
+    Saver::Stage st = saver_.stage(now);
+    bool scene = st == Saver::Stage::Scene || st == Saver::Stage::Whoosh || st == Saver::Stage::Gap;
+    Frame& f = saver_fr_;
+    f.reset(saver_.laid_ground() ? saver_.ground_under(now) : scene ? palette(dark_scheme()).bg : tok::color_black,
+            "saver", (int)phase_, (int)over_, kFrameFull);
+    f.damage = kScreen;
+    saver_ground_ops(f, now);
+    saver_.scene_ops(f, now, kMvOp, kMvOpEnd, kSaverText);
+    saver_tail(f, now);
+    saver_show(f, p, now);
+    saver_.drew(now);
 }
 
 bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
@@ -15319,6 +15450,10 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
         r.keyed = false;
         return true;
     };
+    if ((id == kSvGround || id == kSvFrame) && app->saver_.strips_on()) {
+        r.bind = LayerBind::Still;
+        return image(app->saver_.slot_image(id == kSvFrame, r.gen));
+    }
     switch (id) {
     case kSvNp:
         r.s = app->content_.surface();
@@ -15561,6 +15696,7 @@ void App::show_saver(int64_t now, uint32_t seed, int64_t at)
         saver_ground_feed(true);
     }
     saver_.set_seed(seed);
+    saver_form();
     t16_at_ = staged ? now : -1;
     t16_photo_ = ground_photo() != 0;
     saver_.show(now, at);
@@ -15734,7 +15870,7 @@ void App::t16_ops(Frame& f, int64_t at, const char* label)
         }
         if (parts.ground_a > 0)
             if (Op* o = f.add(parts.ground ? OpKind::Quad : OpKind::Fill, kSaverOpFrame)) {
-                o->layer = parts.ground ? kSvFrame : 0;
+                o->layer = parts.ground ? saver_pic(saver_.frame_gen(), kSvFrame) : 0;
                 o->version = parts.ground ? saver_.frame_gen() : 0;
                 o->src = o->bounds = kScreen;
                 o->rgb = palette(dark_scheme()).bg;
@@ -16784,6 +16920,10 @@ void App::draw_saver(int64_t now, Presenter& p)
         if (board::kSaverDropBehind && (home_show_ != saver_.shown_at() || home_ask_ != saver_.ask_from()))
             home_drop(now);
     }
+    if (saver_held_ && !saver_.collide() && !saver_.np_shown(now)) {
+        draw_scene(now, p);
+        return;
+    }
     bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
     Rect r = toast || saver_np_stale(now) ? kScreen : saver_.damage(now);
     if (r.empty())
@@ -16813,7 +16953,7 @@ void App::draw_mv(int64_t now, Presenter& p)
     f.damage = kScreen;
     mv_frame_ops(f, p.show_at(now), a, Saver::kMvTail);
     saver_tail(f, now);
-    saver_show(f, p, now);
+    saver_show(f, p, now, false);
     saver_.drew(now);
 }
 
@@ -32829,6 +32969,7 @@ void App::tick_at(int64_t now)
                 saver_text();
                 saver_lead_ = saver_lead();
                 saver_.set_seed((uint32_t)due);
+                saver_form();
                 saver_.warm(due);
             }
             if (saver_warm_ >= 0 && !saver_.visible(now))
@@ -32942,6 +33083,7 @@ void App::tick_at(int64_t now)
                 saver_restore();
             }
         }
+        saver_strips(now);
     }
     if (lock_shown_) {
         lock_text();
@@ -55237,11 +55379,16 @@ void App::HudHooks::after(Presenter&, int64_t& budget)
     a.hud_used_[1] = a.hud_used_[3] = 0;
     for (int k = adjust ? 2 : 0; k < (adjust ? 4 : 2); k++)
         a.hud_atlas_put(k, budget);
+    a.strips_put(budget);
     if (a.under_stands())
         a.backend_.copy_ahead(kOvPage);
 }
 
-void App::HudHooks::posted(uint32_t seq) { a.hud_stamp(seq); }
+void App::HudHooks::posted(uint32_t seq)
+{
+    a.hud_stamp(seq);
+    a.strips_posted(seq);
+}
 #else
 void App::HudHooks::after(Presenter&, int64_t&) {}
 

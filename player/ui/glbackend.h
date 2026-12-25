@@ -754,7 +754,11 @@ public:
     bool cells_copied(uint16_t layer, Rect at) const;
     bool cells_idle() const;
     bool cells_post(bool twice);
-    void cells_hold(const FrameSources& src);
+    void cells_hold(const FrameSources& src, const uint16_t* more = nullptr, int n = 0);
+    static constexpr int cells_texts() { return kGpuTexts; }
+    static constexpr int cells_widest(int w) { return board::kGlUpSpans > 0 && !board::kGlReadOut ? w / 2 : w; }
+    int64_t cells_rest() const { return kGpuRestTick - ahead_used_; }
+    void cells_spent(int64_t bytes) { spend(bytes, Spend::Ahead); }
     void cells_drop() { warm_layers(WarmBy::SaverText, Warm::Rest, nullptr, nullptr, 0); }
     static constexpr bool lends_words() { return kGpuTextWords == kGpuClassCounts[(size_t)kClsWord]; }
     static constexpr int64_t cells_most()

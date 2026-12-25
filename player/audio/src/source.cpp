@@ -179,6 +179,8 @@ int64_t StreamSource::pread(void* dst, int64_t n, int64_t off)
     return done;
 }
 
+static constexpr uint32_t kDryChunk = 128 << 10;
+
 std::atomic<int> ReadAhead::inject_fail{0};
 std::atomic<int> ReadAhead::inject_eio_at{-1};
 
@@ -378,14 +380,20 @@ void ReadAhead::reclaim()
     }
 }
 
-bool ReadAhead::fill(Slot& s, uint64_t at)
+bool ReadAhead::fill_dry()
+{
+    Slot& a = slot_[0];
+    return fill(a, a.ring_lo + uint64_t(a.file_hi - a.file_lo), std::min(chunk_, kDryChunk));
+}
+
+bool ReadAhead::fill(Slot& s, uint64_t at, uint32_t chunk)
 {
     uint64_t used = at - slot_[0].ring_lo;
     if (used >= cap_)
         return false;
     uint64_t free_b = cap_ - used;
     uint64_t off = at % cap_;
-    uint64_t n = std::min<uint64_t>({chunk_, free_b, cap_ - off, uint64_t(s.size - s.file_hi)});
+    uint64_t n = std::min<uint64_t>({chunk, free_b, cap_ - off, uint64_t(s.size - s.file_hi)});
     if (n == 0)
         return false;
     ssize_t r;
@@ -414,7 +422,7 @@ bool ReadAhead::pump()
     if (end_abs() - a.ring_lo + chunk_ > cap_)
         return false;
     if (a.kind == Slot::Kind::File && a.file_hi < a.size)
-        return fill(a, end_abs());
+        return fill(a, end_abs(), chunk_);
     Slot& b = slot_[1];
     if (b.fd < 0)
         return false;
@@ -424,7 +432,7 @@ bool ReadAhead::pump()
         b.file_lo = b.file_hi = 0;
     }
     if (b.file_hi < b.size)
-        return fill(b, end_abs());
+        return fill(b, end_abs(), chunk_);
     return false;
 }
 
@@ -464,7 +472,7 @@ int64_t ReadAhead::Stream::read(void* dst, int64_t n)
         if (a.pos != a.file_hi || a.pos < a.file_lo)
             ra_->reset_at(a.pos);
         ra_->reclaim();
-        if (!ra_->fill(a, a.ring_lo + uint64_t(a.file_hi - a.file_lo)))
+        if (!ra_->fill_dry())
             break;
     }
     return done == 0 && n > 0 && a.failed ? -1 : done;
@@ -492,7 +500,7 @@ const uint8_t* ReadAhead::Stream::borrow(int64_t n)
             ra_->reset_at(a.pos);
         }
         ra_->reclaim();
-        if (!ra_->fill(a, a.ring_lo + uint64_t(a.file_hi - a.file_lo)))
+        if (!ra_->fill_dry())
             return nullptr;
     }
     uint64_t off = (a.ring_lo + uint64_t(a.pos - a.file_lo)) % ra_->cap_;

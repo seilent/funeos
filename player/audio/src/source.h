@@ -192,7 +192,8 @@ private:
     static void close_slot(Slot& s);
     uint64_t end_abs() const;
     void reclaim();
-    bool fill(Slot& s, uint64_t at);
+    bool fill(Slot& s, uint64_t at, uint32_t chunk);
+    bool fill_dry();
     void reset_at(int64_t pos);
 
     uint8_t* buf_;

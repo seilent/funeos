@@ -59,7 +59,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::Width: return "widen or narrow the stereo on the jack";
     case K::Replaygain: return "even out volume with ReplayGain tags";
     case K::Normalization: return "even out songs with no ReplayGain tags";
-    case K::Format: return "erases everything on the card";
+    case K::Format: return "erase everything on the card";
     case K::Artists: return "who shows on the artists page";
     case K::PlayThrough: return "what plays when the queue ends";
     case K::Resume: return "pick up where you left off";
@@ -77,12 +77,12 @@ const char* key_sub(SettingsPage::Key k)
     case K::Quickplay: return "pins and history, left of home";
     case K::ArtistPhoto: return "show it behind now playing";
     case K::NavButton: return "the extra button on the nav bar";
-    case K::WhenIdle: return "what idle shutdown does";
+    case K::WhenIdle: return "sleep or power off when not in use";
     case K::ChargeSpeed: return "how fast it charges while it is on";
     case K::LockKnob: return "no volume changes with the screen off";
     case K::PowerMenu: return "OFF: hold power to turn off";
     case K::OffKeys: return "keys that work while the screen is off";
-    case K::Hold: return "what the hold switch locks";
+    case K::Hold: return "pick what to lock";
     case K::UsbMode: return "what to do when you plug in USB";
     case K::BtHybrid: return board::kLpaLong ? "shorter battery life with a phone connected" : nullptr;
     case K::UsbDebug:
@@ -90,7 +90,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::Companion: return "let funeCOMP connect over Bluetooth";
     case K::Scrobble: return "send what you play to scrobble services";
 #ifdef FD_BOARD_A105
-    case K::RestoreAndroid: return "erases fune data, starts Android next";
+    case K::RestoreAndroid: return "erase fune data and start Android";
 #endif
     default: return nullptr;
     }

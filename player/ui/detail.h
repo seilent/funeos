@@ -823,7 +823,7 @@ public:
     {
         rings_.drop();
         head_sheet_ = head_sheet_ || head_touch_;
-        head_touch_ = false;
+        head_touch_ = head_drag_ = false;
         DetailPage::cancel_touch();
     }
     bool pressing(int64_t now) const override { return ring_alpha() == 256 && rings_.pressing(now); }
@@ -893,7 +893,8 @@ private:
     uint32_t album_ = kNone;
     int art_drawn_ = -1, art_top_drawn_ = -1, text_drawn_ = -1;
     bool bare_ = false, no_art_ = false, key_held_ = false, head_touch_ = false, head_sheet_ = false, book_ = false;
-    bool art_touch_ = false, live_ = false;
+    bool art_touch_ = false, live_ = false, head_drag_ = false;
+    int64_t touch_ms_ = 0;
     uint32_t spot_rev_ = 0;
     uint64_t key_ = 0;
     HeadLines artist_l_, title_l_;

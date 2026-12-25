@@ -7085,6 +7085,7 @@ std::string fonts_dir();
             };
             bool press = flag("press0") || flag("press1") || flag("press2");
             bool word = f.size() > 3 && (f[3] == "addfocus" || f[3] == "sheet" || f[3] == "rowdrag" ||
+                                         f[3] == "headdrag" || f[3] == "listdrag" || f[3] == "ringback" ||
                                          f[3].rfind("press", 0) == 0);
             bool rings = art && f.size() > 3 && !f[3].empty() && f[3][0] == '@';
             bool album_rows = !art && f.size() > 3 && !f[3].empty() && f[3] != "0" && !word;
@@ -7127,6 +7128,55 @@ std::string fonts_dir();
                                         app.event({e, t, canvas_w() / 2, *y - fx_int(10 * std::min(i, 3))}, t);
                                     }});
                 end = k + 500 + 4 * kStep + num(1, 1200);
+            }
+            if (!art && flag("ringback")) {
+                int s = k + 500;
+                for (int i = 0; i <= 24; i++)
+                    acts.push_back({s + i * kStep, [&app, i](int t) {
+                                        fx y = (fx)((pos64)app.album_page().pane().top() - tok::detailBlockRing / 2);
+                                        int n = i <= 12 ? i : 24 - i;
+                                        app.event({i == 0 ? Ev::TouchDown : i < 24 ? Ev::TouchMove : Ev::TouchUp, t,
+                                                   tok::albumRingCx0, y - fx_int(n * 8)},
+                                                  t);
+                                    }});
+                end = s + 24 * kStep + num(1, 1200);
+                acts.push_back({end - 20, [&app, &player, &broken](int) {
+                                    pos64 off = app.album_page().pane().offset();
+                                    if (player.playing() || off != 0 || app.top() != PageId::Album) {
+                                        fprintf(stderr, "funeos: shot album: a drag from a ring and back plays %d, offset %lld\n",
+                                                (int)player.playing(), (long long)off);
+                                        broken = true;
+                                    }
+                                }});
+            }
+            if (!art && (flag("headdrag") || flag("listdrag"))) {
+                bool head = flag("headdrag"), bend = flag("bend");
+                auto y = std::make_shared<fx>(0);
+                auto log = std::make_shared<std::string>();
+                int s = k + 500;
+                if (flag("aftertap")) {
+                    tap(s, kept_u(tok::albumArtX + tok::tileL / 2), kept_u(album_lay().art_top + tok::tileL / 2));
+                    s += 50 + kStep;
+                }
+                for (int i = 0; i <= 60; i++)
+                    acts.push_back({s + i * kStep, [&app, y, log, head, bend, i](int t) {
+                                        const ListView& l = app.album_page().pane();
+                                        if (i == 0)
+                                            *y = head ? kept_u(album_lay().art_top) + fx_int(4)
+                                                      : (fx)((pos64)l.top() + fx_int(2));
+                                        int n = std::min(i, 12);
+                                        fx x = canvas_w() / 2 - fx_int(bend ? std::min(n, 3) * 10 : 0);
+                                        fx dy = fx_int(bend ? std::max(n - 3, 0) * 8 : n * 8);
+                                        if (i <= 13)
+                                            app.event({i == 0 ? Ev::TouchDown : i < 13 ? Ev::TouchMove : Ev::TouchUp, t,
+                                                       x, *y - dy},
+                                                      t);
+                                        *log += " " + std::to_string((long long)l.offset());
+                                    }});
+                acts.push_back({s + 61 * kStep, [log, head](int) {
+                                    printf("funeos: album drag from the %s:%s\n", head ? "cover" : "rows", log->c_str());
+                                }});
+                end = s + 62 * kStep + num(1, 1200);
             }
         }
 #ifdef FD_BOARD_PB
@@ -15741,7 +15791,7 @@ std::string fonts_dir();
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt|wrapbtpast]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], homeleave:MS[:drag[:X]|fling|rest|pull], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, hub:MS:booksonly, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS[:usb], "
                         "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap|close]|focus:ROW[:earlong|earsplit|earthree|eqone|normal|quiet]|bgpick|led[:N[:sheet[:close]|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|favunread|favunreadoff|favunreadpick|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed][:ejected]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|imagenotice[:16[:scrolled]|long|row] (a30, a40, a50)|format[:confirm|unread|screen|done|fail]|recovery|powermenu|hold[:pick|set|row]|suspend[:jackin]|reboot], "
-                        "playlists:MS[:N|sheet|none|make|move|qsheet|qadd|qclear|qcleared|favclear|favcleared|npsheet|npremove|npadd|npadded|play|unread|unreadopen|unreadrow|favunread], pledit:MS:pick|many|new|full|favfull|sheet|delete, plview:MS[:sheet|moved|fav|play|fav:play|favunread|empty|head:ja|ar|th|en|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
+                        "playlists:MS[:N|sheet|none|make|move|qsheet|qadd|qclear|qcleared|favclear|favcleared|npsheet|npremove|npadd|npadded|play|unread|unreadopen|unreadrow|favunread], pledit:MS:pick|many|new|full|favfull|sheet|delete, plview:MS[:sheet|moved|fav|play|fav:play|favunread|empty|head:ja|ar|th|en|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag|headdrag[:aftertap|:bend]|listdrag[:aftertap|:bend]|ringback], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty|gone[:tap]|head|count|headclear|removed|removelast|movemid|moveask|moverefused|moved], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp[:history]|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "find:MS:vol|sheet|title|artist|loading|results|nothing|nonet|cardfull|failed[:DETENTS], "

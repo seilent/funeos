@@ -694,6 +694,10 @@ big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-
 group_list=(group-hub=hub:albums group-hub-mixed=hub:albums:38 group-album-mixed=album:2500:@Mixed_Bag
     group-album-parts=album:2500:@Anthology group-artist-parts=artist:2500:@Quebec:4:trackartist
     group-artist-parts2=artist:2500:@Quebec:5:trackartist group-album-rowdrag=album:1200:@Mixed_Bag:rowdrag
+    group-album-drag-head=album:200:@Mixed_Bag:headdrag group-album-drag-list=album:200:@Mixed_Bag:listdrag
+    group-album-drag-headtap=album:200:@Mixed_Bag:headdrag:aftertap group-album-drag-listtap=album:200:@Mixed_Bag:listdrag:aftertap
+    group-album-drag-headbend=album:200:@Mixed_Bag:headdrag:bend group-album-drag-listbend=album:200:@Mixed_Bag:listdrag:bend
+    group-album-drag-ringback=album:700:@Mixed_Bag:ringback
     group-album-discart=album:2500:@Art_Discs group-album-discart2=album:2500:@Art_Discs:3
     group-album-tagdisc=album:2500:@Tagged_Discs group-album-tagdisc2=album:2500:@Tagged_Discs:3
     group-hub-long=hub:albums:@end group-albcol-short=albcol:500:@Zest

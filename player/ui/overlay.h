@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <climits>
 #include <string>
 #include <vector>
 
@@ -61,6 +63,12 @@ public:
         paths_ = std::move(paths);
         laid_ = false;
     }
+    void tail(int first)
+    {
+        tail_ = first;
+        laid_ = false;
+    }
+    int tail() const { return std::min(tail_, model_.count()); }
     void split_rows(std::vector<bool> splits)
     {
         splits_ = std::move(splits);
@@ -108,8 +116,8 @@ public:
     bool same(const Menu& o) const
     {
         return form_ == o.form_ && read_only_ == o.read_only_ && mixed_title_ == o.mixed_title_ &&
-               mixed_row_ == o.mixed_row_ && lead_ == o.lead_ && top_px_ == o.top_px_ && bottom_px_ == o.bottom_px_ &&
-               room_ == o.room_ && title_ == o.title_ && model_.items == o.model_.items;
+               mixed_row_ == o.mixed_row_ && lead_ == o.lead_ && tail_ == o.tail_ && top_px_ == o.top_px_ &&
+               bottom_px_ == o.bottom_px_ && room_ == o.room_ && title_ == o.title_ && model_.items == o.model_.items;
     }
     void take(const Menu& o, int64_t now)
     {
@@ -211,7 +219,7 @@ public:
     void set_held(bool h) { held_ = h; }
     void press(int i)
     {
-        press_ = i >= lead_ && !read_only_ ? i : -1;
+        press_ = line_row(i) ? -1 : i;
         unglow_ = false;
         if (press_ < 0 || press_ != glow_.key())
             glow_.clear();
@@ -294,7 +302,7 @@ private:
     int row_top(int i) const { return win_y_ + y_[(size_t)(i - pin_)] - view_px(); }
     int row_h(int i) const { return y_[(size_t)(i - pin_) + 1] - y_[(size_t)(i - pin_)]; }
     int value_top(int i) const { return vt_[(size_t)i] - (h_[(size_t)i] - row_h(i)); }
-    bool line_row(int i) const { return read_only_ || i < lead_; }
+    bool line_row(int i) const { return read_only_ || i < lead_ || i >= tail_; }
     bool swatch_row(int i) const { return i >= lead_ && (size_t)(i - lead_) < swatches_.size(); }
     bool sub_rows() const { return (form_ == Dialog && lead_ > 0) || !subs_.empty(); }
     TextStyle value_style(const Styles& y, int i) const;
@@ -304,7 +312,7 @@ private:
                   int64_t now);
     Form form_ = Dialog;
     bool read_only_ = false, mixed_title_ = false, value_ = false, wrap_ = false, mixed_subs_ = false;
-    int mixed_row_ = -1, lead_ = 0, mark_ = -1, edit_ = -1;
+    int mixed_row_ = -1, lead_ = 0, tail_ = INT_MAX, mark_ = -1, edit_ = -1;
     bool cells_ = false;
     std::vector<std::string> values_;
     std::vector<bool> mixed_, paths_, splits_, gaps_, note_gaps_, note_splits_;

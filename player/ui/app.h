@@ -2487,13 +2487,13 @@ private:
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
              album = false, np_keys = false, firmware = false, web = false, led = false, named = false, speed = false,
              np_book = false, np_speed = false, np_variant = false, np_shuffle = false, np_repeat = false,
-             format = false, read = false, lists = false, scrob = false, find = false, results = false;
+             format = false, read = false, lists = false, scrob = false, find = false, results = false, np_list = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0, zone = 0, zone_country = -1;
         uint32_t index = kNone, slot = 0, start = 0, book = kNone;
         uint64_t key = 0;
-        int lead = 0, mark = -1;
+        int lead = 0, mark = -1, tail = -1;
         std::vector<uint32_t> tracks;
         std::string title, source;
     };
@@ -3093,6 +3093,8 @@ private:
     void apply_lists(int64_t now);
     void new_list(int64_t now);
     void shift_list(const std::string& source, int d, int64_t now);
+    const char* np_list(SheetTarget& t) const;
+    void np_unlist(int64_t now);
     void show_lists(int64_t now);
     void lists_count();
     void lists_sub();

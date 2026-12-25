@@ -135,6 +135,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     mixed_title_ = mixed_title;
     mixed_row_ = mixed_row;
     lead_ = read_only ? 0 : std::clamp(lead, 0, std::max(0, (int)items.size() - 1));
+    tail_ = INT_MAX;
     title_ = title;
     model_.items = items;
     list_.attach(&model_, sz().settingsPitch, 0, sz().settingsPitch * (int)items.size());
@@ -245,7 +246,7 @@ void Menu::layout(Fonts& f)
     under_.assign((size_t)n, false);
     for (int i = 0; i < n; i++) {
         size_t u = (size_t)i;
-        bool line = read_only_ || i < lead_;
+        bool line = line_row(i);
         bool split = u < splits_.size() && splits_[u], path = u < paths_.size() && paths_[u];
         int si = i - lead_;
         const TextStyle& s = row_style(y, i);
@@ -1061,11 +1062,11 @@ void Menu::follow_focus(int64_t now)
         lo = lo < 0 ? i : lo;
         hi = i;
     }
-    if (read_only_ || flow_ || !swatches_.empty() || lo < 0 || hi < lead_) {
+    if (read_only_ || flow_ || !swatches_.empty() || lo < 0 || hi < lead_ || lo >= tail()) {
         free_ = true;
         return;
     }
-    int fr = std::clamp(list_.focus_row(), std::max(lo, lead_), hi);
+    int fr = std::clamp(list_.focus_row(), std::max(lo, lead_), std::min(hi, tail() - 1));
     if (fr != list_.focus_row())
         list_.set_focus(fr, 0, now, false);
     placed_focus_ = fr;
@@ -1109,11 +1110,11 @@ bool Menu::scroll_to(int first, int64_t now)
         skip_row_ = first;
     }
     first_ = first;
-    if (!swatches_.empty() || flow_ || first_ + shown_ - pin_ <= lead_) {
+    if (!swatches_.empty() || flow_ || first_ + shown_ - pin_ <= lead_ || first_ >= tail()) {
         free_ = true;
         return true;
     }
-    int fr = std::clamp(list_.focus_row(), first_, first_ + shown_ - pin_ - 1);
+    int fr = std::clamp(list_.focus_row(), first_, std::min(first_ + shown_ - pin_, tail()) - 1);
     if (fr != list_.focus_row())
         list_.set_focus(fr, 0, now, false);
     return true;
@@ -1158,7 +1159,13 @@ bool Menu::step(int delta, int64_t now, bool hold)
         free_ = true;
         return true;
     }
-    int n = model_.count(), to = list_.focus_row() + delta;
+    int n = tail(), to = list_.focus_row() + delta;
+    if (n < model_.count() && list_.focus_row() == n - 1) {
+        if (delta > 0)
+            return scroll_to(first_ + delta, now);
+        if (free_ && row_rect(n - 1).empty() && scroll_to(first_ + delta, now))
+            return true;
+    }
     bool above = lead_ > 0 && delta < 0 && !hold && to < lead_ && list_.focus_row() >= first_;
     if (above && scroll_to(first_ + delta, now))
         return true;
@@ -1246,7 +1253,7 @@ int Menu::row_at(fx y) const
 int Menu::hit(fx y) const
 {
     int r = read_only_ ? -1 : row_at(y);
-    return r >= lead_ ? r : -1;
+    return line_row(r) ? -1 : r;
 }
 
 bool Menu::lead_hit(fx y) const

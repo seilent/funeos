@@ -23103,7 +23103,7 @@ bool App::sheet_target(SheetTarget& t)
     sheet_verbs_ = std::move(a.verbs);
     if (!ok)
         return false;
-    if (t.info)
+    if (t.info || t.tail >= 0)
         sheet_path_row_ = a.path_row;
     if (t.bt)
         sheet_bt_path_ = a.id;
@@ -23163,6 +23163,12 @@ bool App::sheet_find(SheetAsk& a)
         t.info = true;
         t.named = true;
         verbs = info_lines(*lib, track, a.path_row);
+        if (const char* verb = np_list(t)) {
+            t.info = false;
+            t.tail = 1;
+            verbs.insert(verbs.begin(), verb);
+            a.path_row += a.path_row >= 0;
+        }
         return true;
     }
     if (phase_ != Phase::Page)
@@ -23679,8 +23685,10 @@ bool App::eq_sheet(SheetAsk& a)
 
 void App::sheet_menu(Menu& m, const SheetTarget& t, const std::vector<std::string>& verbs, int path_row, int64_t now)
 {
-    m.open(Menu::Sheet, t.title, verbs, now, t.info, t.info ? path_row : -1, t.wifi || t.stream || t.apps || t.named,
-           t.lead);
+    m.open(Menu::Sheet, t.title, verbs, now, t.info, t.info || t.tail >= 0 ? path_row : -1,
+           t.wifi || t.stream || t.apps || t.named, t.lead);
+    if (t.tail >= 0)
+        m.tail(t.tail);
 }
 
 App::SheetInk App::sheet_ink() const { return {ui_scheme(), accent(ui_scheme()), accent_off(), fonts_.face_gen()}; }
@@ -23769,8 +23777,41 @@ void App::open_sheet(int64_t now)
     sheet_take(now);
 }
 
+const char* App::np_list(SheetTarget& t) const
+{
+    uint32_t track = np_.shown_track(), slot = player_ ? player_->slot() : 0;
+    if (!player_ || np_.variant() || player_->track_at(slot) != track)
+        return nullptr;
+    std::string source = player_->origin_at(slot);
+    bool fav = favs_ && source == favs_->list().source;
+    const Playlist* l = source.empty() ? nullptr : shown_list(source);
+    if (!l || (fav ? !favs_->ready() : !prefs().playlists || !writable_list(source)) ||
+        std::find(l->tracks.begin(), l->tracks.end(), track) == l->tracks.end())
+        return nullptr;
+    t.np_list = true;
+    t.source = source;
+    t.index = track;
+    t.slot = player_->row_at(slot);
+    return fav ? "remove from favorites" : "remove from playlist";
+}
+
+void App::np_unlist(int64_t now)
+{
+    const Playlist* l = shown_list(sheet_.source);
+    std::string name = l ? l->name : std::string(), title = sheet_.title;
+    long to = 0;
+    if (!l || list_refused(list_row(sheet_.source, sheet_.slot, sheet_.index, 0, false, to, LogBy::Unit), name, now))
+        return;
+    show_lists(now);
+    toast_.show(now, "removed from " + name, title);
+}
+
 void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
 {
+    if (sheet_.np_list && (verb == "remove from playlist" || verb == "remove from favorites")) {
+        np_unlist(now);
+        return;
+    }
     if (sheet_.art) {
         if (verb == "block photo" && (svc_source(art_entry_.source) || unit_source(art_entry_.source))) {
             if (!bd_src_ || !bd_src_->block_svc(art_entry_.name))
@@ -27196,6 +27237,8 @@ void App::open_np_keys(int64_t now)
     if (!np_.variant()) {
         if (const char* fav = book ? nullptr : np_.fav_verb())
             sheet_verbs_.push_back(fav);
+        if (const char* out = local && !book ? np_list(sheet_) : nullptr)
+            sheet_verbs_.push_back(out);
         sheet_verbs_.push_back("queue");
         if (local)
             sheet_verbs_.push_back("info");
@@ -27219,6 +27262,11 @@ void App::np_key_verb(const std::string& verb, int64_t now)
     }
     if (verb.rfind("shuffle ", 0) == 0) {
         np_.shuffle_key(now);
+        close_overlay(now);
+        return;
+    }
+    if (sheet_.np_list && (verb == "remove from playlist" || verb == "remove from favorites")) {
+        np_unlist(now);
         close_overlay(now);
         return;
     }

@@ -1254,7 +1254,7 @@ void DevTree::Surf::menu()
     }
     for (int i = 0; i < (int)items.size(); i++) {
         bool lead = i < m.lead();
-        if (lead ? !dialog : m.read_only())
+        if (lead ? !dialog : m.read_only() || i >= m.tail())
             continue;
         Rect r = m.row_rect(i);
         if (r.empty() || m.sliver(i))

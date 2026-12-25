@@ -135,7 +135,8 @@ setup() {
 
 fresh() {
     setup "$1"
-    [[ -n $stamp && -f $out/$1/adbd && $(cat "$out/$1/adbd.stamp" 2> /dev/null) == "$stamp" ]]
+    [[ -n $stamp && -f $out/$1/adbd ]] &&
+        [[ $(cat "$out/$1/adbd.stamp" 2> /dev/null) == "$stamp $(md5sum < "$out/$1/adbd" | cut -c1-32)" ]]
 }
 
 build() {
@@ -161,8 +162,9 @@ build() {
     "$strip" "$part"
     repro_check "$src" "$cache" "$out" -- "$part"
     "$repo/build/lib/adbdcheck.sh" "$part" "$arch"
+    s=$(md5sum < "$part" | cut -c1-32)
     mv "$part" "$out/$arch/adbd"
-    echo "$stamp" > "$out/$arch/adbd.stamp"
+    echo "$stamp $s" > "$out/$arch/adbd.stamp"
     echo "adbd/build.sh: $out/$arch/adbd $(wc -c < "$out/$arch/adbd") bytes"
 }
 

@@ -3875,13 +3875,14 @@ private:
     bool move_held(int64_t at) const;
     void move_slice(int64_t at, bool all);
     struct ArriveUp {
-        bool up = true;
+        bool up = true, page = true;
         int rows = 0, of = 0;
         int64_t copy = 0;
     };
     bool arrive_gates() const;
     int64_t arrive_bound() const;
     bool arrive_release(int64_t at);
+    void arrive_fade(int64_t at);
     void move_stop();
     void move_drop_held();
     void draw_move(int64_t at, Presenter& p);
@@ -6368,7 +6369,8 @@ private:
         int bands = 0, leave_bands = 0, band_lead = 0, leave_lead = 0;
         int band_y[kBands + 1] = {}, leave_y[kBands + 1] = {};
         fx xa = 0, ya = 0, leave_s = kOne, leave_ox = 0, leave_oy = 0;
-        int64_t done_at = -1, slice_top = 0, np_whole_at = -1;
+        int64_t done_at = -1, slice_top = 0, np_whole_at = -1, page_wait_at = -1;
+        bool page_short = false, page_fades = false;
         MorphSide::Kind leave_kind = MorphSide::Kind::Header, arrive_kind = MorphSide::Kind::Header;
         std::string row_text;
         TextStyle row_st;

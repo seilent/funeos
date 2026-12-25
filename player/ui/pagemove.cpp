@@ -167,7 +167,7 @@ constexpr Key kT4PivRowsS[] = {{17, F(1.035)},  {50, F(1.033)},  {67, F(1.028)},
                                {100, F(1.020)}, {117, F(1.018)}, {133, F(1.015)}, {150, F(1.010)},
                                {167, F(1.008)}, {200, F(1.005)}, {233, F(1.003)}, {250, F(1.0)}};
 
-constexpr int kT3aIn = 83, kT3aLand = 450;
+constexpr int kT3aIn = 83, kT3aLand = 450, kT3aFade = 100;
 constexpr fx kT3aRide = F(0.85);
 constexpr Key kT4aCut[] = {{267, 0}, {283, F(0.5)}, {300, F(1.0)}};
 
@@ -1477,6 +1477,8 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
         for (int q = 0; q < (int)Prop::Count; q++)
             row[q] = q == (int)Prop::S ? kOne : 0;
     swap_ = end_ = word_end_ = 0;
+    fade_end_ = -1;
+    fade_len_ = 0;
     held_ = tied_ = 0;
     cut_ = false;
     int leave = ms(tok::motion_leave);
@@ -1740,7 +1742,64 @@ void PageMove::shift(Part p, int ms, int64_t from)
     for (Leg& l : legs_)
         if (l.part == p && (held(p) || t0_ + l.delay >= from))
             l.delay += ms;
+    if (p == Part::Content && fade_end_ >= 0) {
+        fade_from_ += ms;
+        fade_end_ += ms;
+    }
     finish();
+}
+
+Leg* PageMove::fade_leg()
+{
+    if (!live_ || reversed_ || (kind_ != MoveKind::T3a && kind_ != MoveKind::T3m))
+        return nullptr;
+    for (Leg& l : legs_)
+        if (l.part == Part::Content && l.prop == Prop::A)
+            return &l;
+    return nullptr;
+}
+
+Leg* PageMove::fade_hold()
+{
+    Leg* l = fade_leg();
+    if (l && fade_end_ < 0) {
+        fade_from_ = l->delay;
+        fade_end_ = (int)l->end();
+        fade_len_ = kind_ == MoveKind::T3a ? std::min(kT3aFade, l->dur) : l->dur;
+    }
+    return l;
+}
+
+bool PageMove::fade_due(int64_t at) const
+{
+    const Leg* l = const_cast<PageMove*>(this)->fade_leg();
+    return l && at - t0_ >= l->delay;
+}
+
+bool PageMove::fade_late(int64_t at) const
+{
+    const Leg* l = const_cast<PageMove*>(this)->fade_leg();
+    return l && at - t0_ >= (fade_end_ >= 0 ? (int64_t)fade_end_ : l->end());
+}
+
+void PageMove::fade_wait(int64_t at)
+{
+    Leg* l = fade_hold();
+    if (!l)
+        return;
+    l->delay = (int)(at - t0_) + 1;
+    l->dur = fade_len_ > 0 ? std::max(1, fade_end_ - l->delay) : 0;
+}
+
+bool PageMove::fade_go(int64_t at)
+{
+    Leg* l = fade_hold();
+    if (!l)
+        return false;
+    l->delay = std::max(fade_from_, (int)(at - t0_) - kTail);
+    l->dur = fade_len_ > 0 ? std::max(fade_end_ - l->delay, fade_len_) : 0;
+    finish();
+    return l->delay > fade_from_;
 }
 
 int PageMove::release(Part p, int64_t at) { return release(part_bit(p), at); }

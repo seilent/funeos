@@ -40251,6 +40251,8 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
             (waits || (shown && m.rows >= m.t.h && slack == was)))
             a.backend_.ahead_once(roles[0], m.rows < m.t.h, waits ? kPortraitH / kArriveSlices + 2 : 0);
     };
+    if (later && a.mv_.page_wait_at >= 0 && !a.mv_.page_fades && !a.window_next())
+        a.arrive_send(slack, false);
     for (int i = 0; i < 2; i++) {
         int role = roles[i];
         if (!role || (i == 0 && (unseen || later)) || (i == 1 && !unseen && role == roles[0]))
@@ -40492,8 +40494,9 @@ App::ArriveUp App::arrive_up()
     u.rows = l.rows;
     u.of = l.t.h;
     u.copy = backend_.copy_left(move_role(kMvArrive), near);
-    bool page = l.over || (near && l.painted && l.stamp == arrive_stamp(m.arrive_opaque) &&
-                           backend_.layer_whole(kMvArrive, l.ver));
+    u.page = l.over ||
+             (l.painted && l.stamp == arrive_stamp(m.arrive_opaque) && backend_.layer_whole(kMvArrive, l.ver));
+    bool page = l.over || (near && u.page);
     bool tail = !m.tail_on || m.tail_leave || t.over ||
                 (t.painted && t.stamp == tail_gen_ && backend_.layer_whole(kMvTail, t.ver));
     u.up = page && tail && (!m.arrive_owed || m.whole);
@@ -46707,6 +46710,39 @@ bool App::arrive_release(int64_t at)
     return gates && u.up;
 }
 
+void App::arrive_fade(int64_t at)
+{
+    MoveCtx& m = mv_;
+    if (m.page_fades || !move_.fades())
+        return;
+    ArriveUp u;
+    bool whole = true;
+    if (backend_.gpu_on() && !backend_.cpu_run()) {
+        WarmStamp warm = page_warm(m.to);
+        warm.art = m.stamp.art;
+        u = arrive_up();
+        whole = m.arrive_ok && m.stamp == warm && u.page;
+    }
+    if (m.page_wait_at < 0 && !move_.fade_due(at)) {
+        m.page_short = !whole;
+        return;
+    }
+    if (!whole && !move_.fade_late(at)) {
+        if (m.page_wait_at < 0)
+            m.page_wait_at = at;
+        move_.fade_wait(at);
+        return;
+    }
+    m.page_fades = true;
+    if (whole && m.page_wait_at < 0 && !m.page_short)
+        return;
+    if (!move_.fade_go(at) && whole)
+        return;
+    log_info("funeos: move %u %s fade waited %lld ms to +%lld ms, painted %d, rows %d of %d, whole %d, end +%lld ms\n",
+             m.seq, kMoveKinds[(int)move_.kind()], (long long)(m.page_wait_at < 0 ? 0 : at - m.page_wait_at),
+             (long long)(at - move_.t0()), m.arrive_ok, u.rows, u.of, whole, (long long)(move_.end_at() - move_.t0()));
+}
+
 bool App::arrive_covers(bool started)
 {
     MoveCtx& m = mv_;
@@ -46788,6 +46824,7 @@ void App::move_slice(int64_t at, bool all)
     MoveCtx& m = mv_;
     if (m.to_home || move_.reversed())
         return;
+    arrive_fade(at);
     if (m.arrive_ok && at > m.done_at && arrive_release(at))
         return;
     if (m.swapped && m.swapped_at == at && !all)
@@ -63606,6 +63643,7 @@ void App::move_later(int64_t at)
     move_.later(d);
     mv_.morph_end += d;
     mv_.fade_at += d;
+    mv_.page_wait_at += mv_.page_wait_at >= 0 ? d : 0;
     phase_start_ += d;
     phase_end_ += d;
     move_hold_.stood = n.stood + d;

@@ -205,6 +205,11 @@ public:
     int word_end() const { return word_end_; }
     int word_legs(WordLeg k, const MoveEnds& e, int delay = 0);
     void np_shift(int ms);
+    bool fades() const { return const_cast<PageMove*>(this)->fade_leg() != nullptr; }
+    bool fade_due(int64_t at) const;
+    bool fade_late(int64_t at) const;
+    void fade_wait(int64_t at);
+    bool fade_go(int64_t at);
     int np_release(int64_t at);
     void np_pop(int delay);
     static int np_ink(NpLeave l = NpLeave::Pane);
@@ -238,6 +243,8 @@ private:
     void page_leave();
     void t8_legs(const MoveEnds& e);
     void finish();
+    Leg* fade_leg();
+    Leg* fade_hold();
     void col_legs(const MoveEnds& e, const MoveForms& f);
     void art_legs(const MoveEnds& e, const MoveForms& f);
     void art_back_legs(const MoveEnds& e, const MoveForms& f);
@@ -259,6 +266,7 @@ private:
     int64_t t0_ = 0;
     int swap_ = 0, end_ = 0;
     int word_end_ = 0;
+    int fade_from_ = 0, fade_end_ = -1, fade_len_ = 0;
     uint64_t held_ = 0, tied_ = 0;
     uint32_t serial_ = 0;
     bool clock_ = false;

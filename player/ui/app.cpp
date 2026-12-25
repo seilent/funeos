@@ -4177,7 +4177,7 @@ HudLayout hud_vol_layout()
 {
     Scope scope(Fit::Kept, "vol");
     using V = VolumeHud;
-    int w[V::kParts], h[V::kParts];
+    int w[V::kParts] = {}, h[V::kParts] = {};
     auto sq = [&](int i, int d) { w[i] = h[i] = d; };
     auto text = [&](int i, int wide, const Role& r) {
         w[i] = wide;
@@ -4205,8 +4205,9 @@ HudLayout hud_vol_layout()
     int label = role::volLabel.style().px, exit = role::volExit.style().px;
     text(V::PLabel, (int)std::strlen("volume") * label + 4, role::volLabel);
     text(V::PExit, (int)std::strlen("exit") * exit + 4, role::volExit);
+    text(V::PFind, (int)std::strlen("lyrics") * exit + 4, role::volExit);
     int glow = px(tok::pressGlow + tok::pressGlowDilate) + 2;
-    w[V::PExitGlow] = w[V::PExit] + 2 * glow;
+    w[V::PExitGlow] = std::max(w[V::PExit], w[V::PFind]) + 2 * glow;
     h[V::PExitGlow] = h[V::PExit] + 2 * glow;
     HudLayout l;
     std::fill(l.group, l.group + HudPut::kN, (int8_t)-1);
@@ -4235,7 +4236,7 @@ HudLayout hud_adj_layout()
 {
     Scope scope(Fit::Kept, "adjust");
     using A = AdjustHud;
-    int w[A::kAdjParts], h[A::kAdjParts];
+    int w[A::kAdjParts] = {}, h[A::kAdjParts] = {};
     auto text = [&](int i, int wide, const Role& r) {
         w[i] = wide;
         h[i] = hud_text_h(r);
@@ -4359,6 +4360,15 @@ std::string App::gpu_misfit(Fonts& fonts)
                           gpu_piece_rows(kClsQph), hp);
             bad = b;
         }
+    }
+    for (int k = 0; k < 2; k++) {
+        const HudLayout& l = hud_layout(k);
+        for (int i = 0; i < l.atlas[0].n && bad.empty(); i++)
+            if (l.group[i] < 0 && l.atlas[0].slot[i].empty()) {
+                char b[128];
+                std::snprintf(b, sizeof b, "%s overlay part %d has no size in its layout", k ? "adjust" : "volume", i);
+                bad = b;
+            }
     }
     return bad;
 }

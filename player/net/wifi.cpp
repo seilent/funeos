@@ -257,7 +257,8 @@ bool Wifi::request(const std::string& cmd, std::string& reply)
     while (recv(s.fd, buf, sizeof buf, MSG_DONTWAIT) > 0) {
     }
     std::string shown = wpa_redact(cmd);
-    line("> %s", shown.c_str());
+    if (cmd != "SIGNAL_POLL")
+        line("> %s", shown.c_str());
     if (send(s.fd, cmd.data(), cmd.size(), 0) < 0) {
         int e = errno;
         line("%s send: %s", shown.c_str(), strerror(e));
@@ -503,10 +504,11 @@ bool Wifi::status()
         m_.current = id.empty() ? -1 : atoi(id.c_str());
         wpa_unescape(wpa_kv(r, "ssid"), m_.ssid);
         m_.freq = atoi(wpa_kv(r, "freq").c_str());
-        if (!was)
+        if (!was) {
             assoc_at_ = wifi_now_ms();
-        if (request("SIGNAL_POLL", r))
-            m_.signal = atoi(wpa_kv(r, "RSSI").c_str());
+            signal_at_ = 0;
+        }
+        signal();
     } else {
         m_.current = -1;
         m_.ssid.clear();
@@ -514,6 +516,21 @@ bool Wifi::status()
         m_.no_address = false;
     }
     return true;
+}
+
+void Wifi::signal()
+{
+    std::string r;
+    if (!request("SIGNAL_POLL", r) || wpa_kv(r, "RSSI").empty())
+        return;
+    m_.signal = atoi(wpa_kv(r, "RSSI").c_str());
+    int64_t now = wifi_now_ms();
+    if (signal_at_ && (now - signal_at_ < 30000 || std::abs(m_.signal - signal_said_) < 6))
+        return;
+    signal_at_ = now;
+    signal_said_ = m_.signal;
+    line("signal %d dBm, link %s Mbps, %s MHz", m_.signal, wpa_kv(r, "LINKSPEED").c_str(),
+         wpa_kv(r, "FREQUENCY").c_str());
 }
 
 bool Wifi::networks()
@@ -745,9 +762,7 @@ void Wifi::timers(int64_t now)
             pong_by_ = now + o_.pong_ms;
         }
         if (attached_ && m_.connected) {
-            std::string r;
-            if (request("SIGNAL_POLL", r))
-                m_.signal = atoi(wpa_kv(r, "RSSI").c_str());
+            signal();
             lease();
         }
     } else if (!attached_ && raised_ && want_ && hpid_ < 0 && helpers_.empty() && !m_.lost && ping_at_ &&

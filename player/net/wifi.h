@@ -116,6 +116,7 @@ private:
     void resync();
     bool walk();
     bool status();
+    void signal();
     bool networks();
     void scan();
     void join(const WifiCommand& c);
@@ -163,7 +164,8 @@ private:
     std::deque<std::string> events_;
     std::vector<WpaBss> bss_;
     Pending join_;
-    int64_t ping_at_ = 0, pong_by_ = 0, retry_at_ = 0, assoc_at_ = 0, lease_at_ = 0;
+    int64_t ping_at_ = 0, pong_by_ = 0, retry_at_ = 0, assoc_at_ = 0, lease_at_ = 0, signal_at_ = 0;
+    int signal_said_ = 0;
     int ping_fails_ = 0, retries_ = 0;
 };
 

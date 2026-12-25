@@ -207,6 +207,19 @@ bool particle_cp(uint32_t c)
            c == 0x3082 || c == 0x3084 || c == 0x3092;
 }
 
+bool stem_kana(uint32_t c)
+{
+    return c == 0x3044 || c == 0x304D || c == 0x304E || c == 0x3057 || c == 0x3061 || c == 0x3073 || c == 0x307F ||
+           c == 0x308A;
+}
+
+bool polite_cp(uint32_t c) { return c == 0x304A || c == 0x3054; }
+
+bool prefix_cp(uint32_t before, uint32_t c)
+{
+    return c == 0x304A || (c == 0x3054 && before != 0x3093 && before != 0x304B && before != 0x307E);
+}
+
 bool word_cp(uint32_t c) { return !blank(c) && orient(c) == kTurn; }
 
 Script script_of(uint32_t c)
@@ -227,12 +240,6 @@ Script script_of(uint32_t c)
 namespace {
 
 bool phrase(Script a, Script b) { return a != Script::Other && b != Script::Other && a != b && b != Script::Hira; }
-
-bool stem_kana(uint32_t c)
-{
-    return c == 0x3044 || c == 0x304D || c == 0x304E || c == 0x3057 || c == 0x3061 || c == 0x3073 || c == 0x307F ||
-           c == 0x308A;
-}
 
 bool counted(const std::vector<VerticalUnit>& units, size_t k)
 {
@@ -257,6 +264,8 @@ int column_break(const std::vector<VerticalUnit>& units, size_t k, int inked)
     Script back = k > 1 && !units[k - 2].blank ? units[k - 2].s1 : Script::Other;
     if (counted(units, k))
         return 9;
+    if (polite_cp(a.c1) && (b.s0 == Script::Han || b.s0 == Script::Kata))
+        return 8;
     if (phrase(a.s1, b.s0))
         return b.s0 == Script::Han && back == Script::Han && stem_kana(a.c1) ? 5 : 2;
     bool kana = a.s1 == Script::Hira;

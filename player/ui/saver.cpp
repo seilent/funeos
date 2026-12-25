@@ -882,10 +882,11 @@ bool mv_counted(uint32_t back, uint32_t prev, uint32_t c)
 
 struct MvPast {
     uint32_t back = 0, prev = 0;
-    bool name = false;
+    bool name = false, count = false;
 
     void step(uint32_t c)
     {
+        count = mv_counted(back, letter(), c);
         back = mv_ka(prev) && mv_counted(back, prev, c) ? 0x30F6 : prev;
         name = mv_digit(c) && (name || mv_script(prev) == 1);
         prev = c;
@@ -903,14 +904,15 @@ uint32_t mv_base(uint32_t base, uint32_t c)
     return cjk_cp(base) == cjk_cp(c) ? base : kMvMixed;
 }
 
+bool mv_span_cp(uint32_t c) { return c == 0x524D || c == 0x5F8C || c == 0x9593 || c == 0x76EE || c == 0x534A; }
+
 bool mv_break(uint32_t back, uint32_t base, uint32_t prev, uint32_t c, bool words, bool split = false,
               bool bidi = false)
 {
     bool whole = mv_counted(back, prev, c) && !(split && mv_digit(prev) && mv_han(c));
     if (whole || mv_tied(prev, c) || mv_inside(prev, c))
         return false;
-    bool span = c == 0x524D || c == 0x5F8C || c == 0x9593 || c == 0x76EE || c == 0x534A;
-    if (split && mv_small_ka(back) && prev == 0x6708 && !span)
+    if (split && mv_small_ka(back) && prev == 0x6708 && !mv_span_cp(c))
         return true;
     if (opens(c) && !(latin_cp(prev) && (c == 0x2018 || c == 0x201C)))
         return true;
@@ -919,7 +921,8 @@ bool mv_break(uint32_t back, uint32_t base, uint32_t prev, uint32_t c, bool word
     if (base == kMvMixed || cjk_cp(base) != cjk_cp(c) || (mv_small(c) && mv_shut(prev)))
         return true;
     bool hira = prev >= 0x3041 && prev <= 0x309F, kata = prev >= 0x30A1 && prev <= 0x30FC;
-    if (split && (((hira || kata) && c >= 0x3400 && c <= 0x9FFF) || (hira && c >= 0x30A1 && c <= 0x30FA)))
+    if (split && !polite_cp(prev) &&
+        (((hira || kata) && c >= 0x3400 && c <= 0x9FFF) || (hira && c >= 0x30A1 && c <= 0x30FA)))
         return true;
     if (bidi && stop_cp(prev) && mv_script(c) == 3)
         return false;
@@ -937,6 +940,69 @@ bool mv_glyph_cut(uint32_t prev, uint32_t c)
     };
     return cjk_cp(prev) && cjk_cp(c) && !hangul(prev) && !hangul(c) && !mark_cp(c) && !sticks(c) && !opens(prev);
 }
+
+enum class MvJoint : uint8_t { Word, Stem, Lead, Compound, Inside };
+
+uint32_t mv_after(const char* p, const char* e)
+{
+    uint32_t c = 0;
+    while (p < e && (!c || mark_cp(c)))
+        c = utf8_next(p, e);
+    return mark_cp(c) ? 0 : c;
+}
+
+bool mv_led(uint32_t c, const char* p, const char* e)
+{
+    auto next = [&] {
+        uint32_t v = mv_after(p, e);
+        while (p < e && mark_cp(utf8_next(p, e)))
+            continue;
+        return v;
+    };
+    if (c == 0x3092)
+        return true;
+    uint32_t n = next();
+    if ((c == 0x307E && n == 0x3067) || (c == 0x304B && n == 0x3089) || (c == 0x3060 && n == 0x3051) ||
+        (c == 0x3088 && n == 0x308A) || (c == 0x306A && n == 0x3069))
+        return true;
+    n = particle_cp(c) && particle_cp(n) ? next() : n;
+    return particle_cp(c) && (!n || blank_cp(n) || script_of(n) != Script::Hira);
+}
+
+MvJoint mv_joint(const MvPast& past, uint32_t c, const char* p, const char* e, int inks)
+{
+    const uint32_t prev = past.prev, next = mv_after(p, e);
+    const bool drawn = prev == 0x30FC || (past.back != 0x30FC && (prev == 0x301C || prev == 0xFF5E));
+    Script a = script_of(past.back), b = drawn ? a : script_of(prev), d = script_of(c);
+    bool kana = b == Script::Hira || b == Script::Kata, noun = a == Script::Han || a == Script::Kata,
+         verb = c == 0x3055 || c == 0x3057 || c == 0x3059 || c == 0x305B || c == 0x305D;
+    if (inks < 2 || !next || blank_cp(next))
+        return MvJoint::Inside;
+    if (prev == 0x3092 || (b == Script::Other && mv_mark(prev)) ||
+        (b != Script::Latin && b != Script::Other && prefix_cp(prev, c) && script_of(next) == Script::Han))
+        return MvJoint::Word;
+    if (kana && b != d && (d == Script::Han || d == Script::Kata))
+        return polite_cp(prev)                                            ? MvJoint::Inside
+               : d == Script::Han && a == Script::Han && stem_kana(prev) ? MvJoint::Compound
+                                                                         : MvJoint::Word;
+    if ((d == Script::Kata && b == Script::Han) ||
+        (d == Script::Han && mv_small_ka(past.back) && prev == 0x6708 && !mv_span_cp(c)))
+        return MvJoint::Stem;
+    if (d != Script::Hira)
+        return MvJoint::Inside;
+    if (past.count && !particle_cp(c))
+        return MvJoint::Stem;
+    if (b == Script::Hira)
+        return noun && particle_cp(prev) && prev != 0x3084 && !particle_cp(c) && !(c >= 0x3089 && c <= 0x308D) &&
+                       !(prev == 0x3068 && verb)
+                   ? MvJoint::Stem
+                   : MvJoint::Inside;
+    return b == Script::Kata || mv_led(c, p, e) ? MvJoint::Lead : MvJoint::Inside;
+}
+
+struct MvWays {
+    uint32_t at[(int)MvJoint::Inside] = {}, led = 0;
+};
 
 enum class MvSeam : uint8_t { Free, Count, Run, Tail, Word, Tied, Edge };
 
@@ -970,9 +1036,12 @@ bool mv_drawn_out(std::string_view s, uint32_t at)
 }
 
 uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t from = 0, uint32_t* comma = nullptr,
-                MvSeam* how = nullptr, bool bidi = false)
+                MvSeam* how = nullptr, bool bidi = false, MvWays* ways = nullptr)
 {
     uint32_t best = 0, glyph = 0;
+    int inks = 0;
+    int64_t dist[(int)MvJoint::Inside], led = INT64_MAX;
+    std::fill(std::begin(dist), std::end(dist), INT64_MAX);
     int64_t cost = INT64_MAX, nearest = INT64_MAX, pause = INT64_MAX;
     std::pair<int64_t, uint32_t> at[(int)MvSeam::Edge];
     std::fill(std::begin(at), std::end(at), std::pair<int64_t, uint32_t>{INT64_MAX, 0});
@@ -987,9 +1056,23 @@ uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t fro
         c = mv_quote(c, prev, p, e, open);
         int64_t d = std::abs((int64_t)b * 2 - (int64_t)s.size());
         if (b > 0 && !blank_cp(c)) {
-            if (std::pair<int64_t, uint32_t>& q = at[(int)mv_seam(back, past.letter(), c, p, e)]; d < q.first)
+            MvSeam seam = mv_seam(back, past.letter(), c, p, e);
+            if (std::pair<int64_t, uint32_t>& q = at[(int)seam]; d < q.first)
                 q = {d, b};
-            if (b >= from && mv_break(back, base, past.letter(), c, words, split, bidi)) {
+            MvJoint j = ways && seam == MvSeam::Free ? mv_joint(past, c, p, e, inks) : MvJoint::Inside;
+            if (j != MvJoint::Inside && d < dist[(int)j]) {
+                dist[(int)j] = d;
+                ways->at[(int)j] = b;
+            }
+            bool edge = b >= from && mv_break(back, base, past.letter(), c, words, split, bidi);
+            if (edge && ways && mv_word(prev) && mv_led(c, p, e)) {
+                edge = false;
+                if (d < led) {
+                    led = d;
+                    ways->led = b;
+                }
+            }
+            if (edge) {
                 if (d < cost) {
                     cost = d;
                     best = b;
@@ -1005,6 +1088,7 @@ uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t fro
             }
         }
         past.step(c);
+        inks += !blank_cp(c);
         base = mv_base(base, c);
         ink = pause_ink(s, b, c, ink);
     }
@@ -14036,7 +14120,7 @@ GlyphRun Saver::mv_run(const TextStyle& st, std::string_view t, Dir d, int west6
 
 bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vector<MvRow>& out, bool words,
                     bool split, const std::function<int(const GlyphRun&, uint32_t)>& less, uint32_t from,
-                    std::optional<Dir> base, std::string_view line, bool keep, int west64)
+                    std::optional<Dir> base, std::string_view line, bool keep, int west64, bool* rough)
 {
     out.clear();
     int64_t wide = (int64_t)width * 64;
@@ -14056,13 +14140,17 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
         return holds_run(out.back().run, out.back().b);
     };
     bool bidi = d == Dir::Rtl || (keep && mv_bidi(s)), spaced = bidi || mv_west(s),
-         worded = words && !split && !bidi && spaced;
+         worded = words && !split && !bidi && spaced, joints = !split && !from && !spaced, tight = false,
+         whole_word = false;
     if (s.size() <= kBidiParaMax) {
         GlyphRun all = lv ? span(0, (uint32_t)s.size()) : mv_run(st, s, d, west64, s);
         bool whole = holds_run(all, 0);
         MvSeam how = MvSeam::Edge;
         uint32_t comma = 0;
-        uint32_t cut = whole && !split ? 0 : mv_cut(s, words, split, from, worded ? &comma : nullptr, &how, bidi);
+        MvWays ways;
+        uint32_t cut = whole && !split ? 0
+                                       : mv_cut(s, words, split, from, worded ? &comma : nullptr, &how, bidi,
+                                                joints ? &ways : nullptr);
         if (whole && (!cut || (how != MvSeam::Edge && (spaced || how != MvSeam::Free)))) {
             out.push_back({0, std::move(all)});
             return true;
@@ -14075,129 +14163,230 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                 return fit;
             out.clear();
         }
-        bool fit = row(0, cut);
-        fit = row(cut, (uint32_t)s.size()) && fit;
+        auto x_of = [&](uint32_t b) {
+            auto g = std::find_if(all.g.begin(), all.g.end(), [&](const GlyphRun::G& q) { return q.byte >= b; });
+            return (int64_t)(g == all.g.end() ? all.width64 : g->x64);
+        };
+        const bool ranked = joints && !lv && how <= MvSeam::Count;
+        auto even = [&](uint32_t b, int most) {
+            int64_t w = (int64_t)all.width64 + st.track64;
+            return b && 100 * std::max(x_of(b), w - x_of(b)) <= most * w;
+        };
+        auto level = [&](MvJoint j) { return even(ways.at[(int)j], j == MvJoint::Word ? 76 : 63); };
+        const std::pair<MvJoint, int> order[] = {{MvJoint::Word, 63}, {MvJoint::Stem, 63}, {MvJoint::Word, 76},
+                                                 {MvJoint::Lead, 63}, {MvJoint::Compound, 63}};
+        auto halves = [&](uint32_t b) {
+            out.clear();
+            bool first = row(0, b);
+            return row(b, (uint32_t)s.size()) && first;
+        };
+        auto turns = [&](uint32_t b) {
+            const char *y = s.data() + b, *z = s.data() + s.size();
+            uint32_t before = 0, after = utf8_next(y, z);
+            bool gap = false;
+            for (uint32_t q = b; q > 0 && (!before || blank_cp(before));) {
+                do
+                    q--;
+                while (q > 0 && ((unsigned char)s[q] & 0xC0) == 0x80);
+                const char* x = s.data() + q;
+                before = utf8_next(x, z);
+                gap = gap || blank_cp(before);
+            }
+            return mv_word(before) && (gap ? mv_word(after) : !opens(after));
+        };
+        whole_word = rough && ranked && (level(MvJoint::Word) || level(MvJoint::Stem));
+        for (auto [j, most] : order)
+            if (ranked && even(ways.at[(int)j], most) && halves(ways.at[(int)j]))
+                return true;
+        if (ranked && even(ways.led, 75) && halves(ways.led))
+            return true;
+        if (!ranked && ways.led && !lv && turns(cut) && level(MvJoint::Word) && halves(ways.at[(int)MvJoint::Word]))
+            return true;
+        tight = whole_word && halves(cut);
+        if (tight)
+            *rough = true;
+        out.clear();
+        bool fit = !tight && row(0, cut);
+        fit = fit && row(cut, (uint32_t)s.size());
         if (fit)
             return how == MvSeam::Edge || (how == MvSeam::Run && spaced && mv_drawn_out(s, cut)) ||
                    (how <= MvSeam::Run && !(worded || bidi || (split && spaced)));
+        if (!tight && ways.led && !lv && halves(ways.led))
+            return true;
         out.clear();
     }
-    bool fit = true;
     std::vector<std::pair<uint32_t, int>> at;
-    std::vector<uint32_t> any, edge, kin, run, tail, poor, pause, inner;
-    for (std::string_view piece : bidi_pieces(s)) {
-        uint32_t p0 = (uint32_t)(piece.data() - s.data()), pe = p0 + (uint32_t)piece.size();
-        GlyphRun all = lv ? span(p0, pe) : mv_run(st, piece, d, west64, s);
-        at.clear();
-        for (const GlyphRun::G& q : all.g)
-            at.push_back({p0 + q.byte, q.x64});
-        std::sort(at.begin(), at.end());
-        auto x_at = [&](uint32_t b) {
-            auto it = std::lower_bound(at.begin(), at.end(), std::pair<uint32_t, int>{b, INT32_MIN});
-            return it == at.end() ? all.width64 : it->second;
-        };
-        auto holds = [&](uint32_t b0, uint32_t b) {
-            std::string_view t = s.substr(b0, b - b0), k = stripped(t);
-            uint32_t kb = b0 + (uint32_t)(k.data() - t.data()), kz = kb + (uint32_t)k.size();
-            bool fw = d != Dir::Rtl && kz + 3 <= b && s.compare(b - 3, 3, "\xE3\x80\x80") == 0;
-            uint32_t e = d == Dir::Rtl || fw ? kz : b;
-            int pad = fw ? fonts_.width64(st, " ") : 0;
-            if (lv)
-                return less ? holds_run(span(kb, e), kb, pad) : fonts_.span64(st, *lv, off + kb, off + e) + pad <= wide;
-            if (!bidi && !less)
-                return x_at(e) - x_at(b0) + pad <= wide;
-            if (!bidi) {
-                int x0 = x_at(b0);
-                GlyphRun part;
-                part.width64 = x_at(e) - x0;
-                for (const GlyphRun::G& q : all.g)
-                    if (p0 + q.byte >= b0 && p0 + q.byte < e) {
-                        part.g.push_back(q);
-                        part.g.back().byte = p0 + q.byte - b0;
-                        part.g.back().x64 -= x0;
-                    }
-                return holds_run(part, b0, pad);
-            }
-            return fonts_.run(st, s.substr(kb, e - kb), d).width64 + pad <= wide;
-        };
-        for (uint32_t b0 = p0; b0 < pe;) {
-            any.clear();
-            edge.clear();
-            kin.clear();
-            run.clear();
-            tail.clear();
-            poor.clear();
-            pause.clear();
-            inner.clear();
-            MvPast past;
-            const uint32_t &prev = past.prev, &back = past.back;
-            uint32_t script = 0, next = 0, ink = 0;
-            bool open = mv_quoted(s, b0);
-            for (const char *p = s.data() + b0, *e = s.data() + pe; p <= e;) {
-                uint32_t b = (uint32_t)(p - s.data());
-                if (p == e) {
-                    any.push_back(b);
-                    edge.push_back(b);
-                    kin.push_back(b);
-                    break;
+    std::vector<uint32_t> any, edge, kin, run, tail, poor, pause, inner, led;
+    std::vector<MvJoint> joint;
+    bool loose = false;
+    auto greedy = [&](bool ranks) {
+        bool fit = true;
+        loose = false;
+        out.clear();
+        for (std::string_view piece : bidi_pieces(s)) {
+            uint32_t p0 = (uint32_t)(piece.data() - s.data()), pe = p0 + (uint32_t)piece.size();
+            GlyphRun all = lv ? span(p0, pe) : mv_run(st, piece, d, west64, s);
+            at.clear();
+            for (const GlyphRun::G& q : all.g)
+                at.push_back({p0 + q.byte, q.x64});
+            std::sort(at.begin(), at.end());
+            auto x_at = [&](uint32_t b) {
+                auto it = std::lower_bound(at.begin(), at.end(), std::pair<uint32_t, int>{b, INT32_MIN});
+                return it == at.end() ? all.width64 : it->second;
+            };
+            auto holds = [&](uint32_t b0, uint32_t b) {
+                std::string_view t = s.substr(b0, b - b0), k = stripped(t);
+                uint32_t kb = b0 + (uint32_t)(k.data() - t.data()), kz = kb + (uint32_t)k.size();
+                bool fw = d != Dir::Rtl && kz + 3 <= b && s.compare(b - 3, 3, "\xE3\x80\x80") == 0;
+                uint32_t e = d == Dir::Rtl || fw ? kz : b;
+                int pad = fw ? fonts_.width64(st, " ") : 0;
+                if (lv)
+                    return less ? holds_run(span(kb, e), kb, pad)
+                                : fonts_.span64(st, *lv, off + kb, off + e) + pad <= wide;
+                if (!bidi && !less)
+                    return x_at(e) - x_at(b0) + pad <= wide;
+                if (!bidi) {
+                    int x0 = x_at(b0);
+                    GlyphRun part;
+                    part.width64 = x_at(e) - x0;
+                    for (const GlyphRun::G& q : all.g)
+                        if (p0 + q.byte >= b0 && p0 + q.byte < e) {
+                            part.g.push_back(q);
+                            part.g.back().byte = p0 + q.byte - b0;
+                            part.g.back().x64 -= x0;
+                        }
+                    return holds_run(part, b0, pad);
                 }
-                uint32_t c = utf8_next(p, e);
-                c = mv_quote(c, prev, p, e, open);
-                if (b > b0 && !blank_cp(c) && !mark_cp(c)) {
-                    any.push_back(b);
-                    MvSeam t = mv_seam(back, past.letter(), c, p, e);
-                    if (t != MvSeam::Count)
-                        (t == MvSeam::Free ? kin : t == MvSeam::Run ? run : poor).push_back(b);
-                    if (t == MvSeam::Tail)
-                        tail.push_back(b);
-                    if (bidi && !from && mv_glyph_cut(prev, c))
-                        inner.push_back(b);
-                    if (mv_break(back, script, past.letter(), c, words, split, bidi) ||
-                        (from && b >= from && mv_glyph_cut(prev, c))) {
+                return fonts_.run(st, s.substr(kb, e - kb), d).width64 + pad <= wide;
+            };
+            for (uint32_t b0 = p0; b0 < pe;) {
+                any.clear();
+                edge.clear();
+                kin.clear();
+                joint.clear();
+                led.clear();
+                run.clear();
+                tail.clear();
+                poor.clear();
+                pause.clear();
+                inner.clear();
+                MvPast past;
+                const uint32_t &prev = past.prev, &back = past.back;
+                uint32_t script = 0, next = 0, ink = 0;
+                int inks = 0;
+                bool open = mv_quoted(s, b0);
+                for (const char *p = s.data() + b0, *e = s.data() + pe; p <= e;) {
+                    uint32_t b = (uint32_t)(p - s.data());
+                    if (p == e) {
+                        any.push_back(b);
                         edge.push_back(b);
-                        if (worded && pause_cp(ink))
-                            pause.push_back(b);
+                        kin.push_back(b);
+                        joint.push_back(MvJoint::Word);
+                        break;
                     }
+                    uint32_t c = utf8_next(p, e);
+                    c = mv_quote(c, prev, p, e, open);
+                    if (b > b0 && !blank_cp(c) && !mark_cp(c)) {
+                        any.push_back(b);
+                        MvSeam t = mv_seam(back, past.letter(), c, p, e);
+                        if (t != MvSeam::Count)
+                            (t == MvSeam::Free ? kin : t == MvSeam::Run ? run : poor).push_back(b);
+                        if (t == MvSeam::Free)
+                            joint.push_back(ranks ? mv_joint(past, c, p, e, inks) : MvJoint::Inside);
+                        if (t == MvSeam::Tail)
+                            tail.push_back(b);
+                        if (bidi && !from && mv_glyph_cut(prev, c))
+                            inner.push_back(b);
+                        bool on = mv_break(back, script, past.letter(), c, words, split, bidi);
+                        if (on && ranks && mv_word(prev) && mv_led(c, p, e)) {
+                            led.push_back(b);
+                            on = false;
+                        }
+                        if (on || (from && b >= from && mv_glyph_cut(prev, c))) {
+                            edge.push_back(b);
+                            if (worded && pause_cp(ink))
+                                pause.push_back(b);
+                        }
+                    }
+                    if (b == b0)
+                        next = (uint32_t)(p - s.data());
+                    if (mark_cp(c))
+                        continue;
+                    past.step(c);
+                    inks += !blank_cp(c);
+                    script = mv_base(script, c);
+                    ink = pause_ink(s, b, c, ink);
                 }
-                if (b == b0)
-                    next = (uint32_t)(p - s.data());
-                if (mark_cp(c))
-                    continue;
-                past.step(c);
-                script = mv_base(script, c);
-                ink = pause_ink(s, b, c, ink);
+                auto in = std::partition_point(any.begin(), any.end(), [&](uint32_t b) { return holds(b0, b); });
+                uint32_t b1 = std::max(next, b0 + 1);
+                bool edged = false;
+                if (in != any.begin()) {
+                    b1 = *(in - 1);
+                    auto e = std::upper_bound(edge.begin(), edge.end(), b1);
+                    auto m = std::upper_bound(pause.begin(), pause.end(), b1);
+                    edged = e != edge.begin();
+                    if (in != any.end() && m != pause.begin() && 2 * (int64_t)(x_at(*(m - 1)) - x_at(b0)) >= wide)
+                        b1 = *(m - 1);
+                    else if (edged)
+                        b1 = *(e - 1);
+                    else if (auto g = std::upper_bound(inner.begin(), inner.end(), b1); g != inner.begin()) {
+                        b1 = *(g - 1);
+                        edged = true;
+                    } else if (auto k = std::upper_bound(kin.begin(), kin.end(), b1); k != kin.begin()) {
+                        size_t n = (size_t)(k - kin.begin()), at_k = n - 1;
+                        int64_t end = x_at(pe), rest = end - x_at(kin[at_k]),
+                                fill = std::max<int64_t>(1, x_at(kin[at_k]) - x_at(b0));
+                        bool ends = ranks && !tight && holds(kin[at_k], pe);
+                        for (size_t i = ranks ? n - 1 : 0; i-- > 0;) {
+                            int64_t x = x_at(kin[i]);
+                            bool room = tight  ? 2 * (x - x_at(b0)) >= wide
+                                        : ends ? holds(kin[i], pe)
+                                               : (end - x + fill - 1) / fill <= (rest + fill - 1) / fill;
+                            if (!room || (!tight && 5 * (x - x_at(b0)) < 3 * fill))
+                                break;
+                            if (joint[i] < joint[at_k])
+                                at_k = i;
+                        }
+                        auto w = std::upper_bound(led.begin(), led.end(), kin[n - 1]);
+                        bool word = joint[at_k] != MvJoint::Inside || w != led.begin();
+                        b1 = kin[at_k];
+                        if (joint[at_k] == MvJoint::Inside && word) {
+                            size_t i = (size_t)(std::upper_bound(kin.begin(), kin.end(), *(w - 1)) - kin.begin()),
+                                   e = std::min(n, i + 3);
+                            while (i < e && joint[i] != MvJoint::Word)
+                                i++;
+                            b1 = i < e ? kin[i] : *(w - 1);
+                        }
+                        loose = loose || !word;
+                    } else if (auto r = std::upper_bound(run.begin(), run.end(), b1); r != run.begin()) {
+                        b1 = *(r - 1);
+                        edged = spaced && mv_drawn_out(s, b1);
+                    } else if (auto t = std::upper_bound(tail.begin(), tail.end(), b1); t != tail.begin())
+                        b1 = *(t - 1);
+                }
+                bool bad = split || worded || bidi || std::binary_search(poor.begin(), poor.end(), b1);
+                fit = row(b0, b1) && (edged || !bad) && fit;
+                b0 = b1;
+                while (b0 < pe && (unsigned char)s[b0] <= ' ')
+                    b0++;
             }
-            auto in = std::partition_point(any.begin(), any.end(), [&](uint32_t b) { return holds(b0, b); });
-            uint32_t b1 = std::max(next, b0 + 1);
-            bool edged = false;
-            if (in != any.begin()) {
-                b1 = *(in - 1);
-                auto e = std::upper_bound(edge.begin(), edge.end(), b1);
-                auto m = std::upper_bound(pause.begin(), pause.end(), b1);
-                edged = e != edge.begin();
-                if (in != any.end() && m != pause.begin() && 2 * (int64_t)(x_at(*(m - 1)) - x_at(b0)) >= wide)
-                    b1 = *(m - 1);
-                else if (edged)
-                    b1 = *(e - 1);
-                else if (auto g = std::upper_bound(inner.begin(), inner.end(), b1); g != inner.begin()) {
-                    b1 = *(g - 1);
-                    edged = true;
-                } else if (auto k = std::upper_bound(kin.begin(), kin.end(), b1); k != kin.begin())
-                    b1 = *(k - 1);
-                else if (auto r = std::upper_bound(run.begin(), run.end(), b1); r != run.begin()) {
-                    b1 = *(r - 1);
-                    edged = spaced && mv_drawn_out(s, b1);
-                } else if (auto t = std::upper_bound(tail.begin(), tail.end(), b1); t != tail.begin())
-                    b1 = *(t - 1);
-            }
-            bool bad = split || worded || bidi || std::binary_search(poor.begin(), poor.end(), b1);
-            fit = row(b0, b1) && (edged || !bad) && fit;
-            b0 = b1;
-            while (b0 < pe && (unsigned char)s[b0] <= ' ')
-                b0++;
+        }
+        return fit;
+    };
+    bool fit = greedy(joints);
+    if (joints && !tight && out.size() > 2) {
+        std::vector<MvRow> ranked = std::move(out);
+        bool held = fit;
+        fit = greedy(false);
+        if (ranked.size() <= out.size()) {
+            out = std::move(ranked);
+            fit = held;
         }
     }
-    return fit;
+    if (!loose || !whole_word || (!tight && out.size() != 2))
+        return fit;
+    *rough = true;
+    return false;
 }
 
 GlyphRun Saver::mv_dots(const TextStyle& st, std::string_view t, int width, std::string_view tail, uint32_t* kept,
@@ -16111,6 +16300,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             return mv_word(prev) && (mv_word(c) || mv_tied(prev, c));
         });
     };
+    bool rough = false, *ask = nullptr;
     auto breaks = [&](int wide, std::vector<MvRow>& out, bool sp,
                       const std::function<int(const GlyphRun&, uint32_t)>& less, uint32_t from = 0) {
         int in = indent(), ends = lay->box.kind == MvBoxKind::Pill && !hw
@@ -16118,7 +16308,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                                       : wide;
         auto past = [&](const MvRow& r) { return (r.run.width64 + 63) >> 6 > ends; };
         if (!in) {
-            bool fits = mv_rows(st, body, wide, out, words, sp, less, from, body_dir, main, true, west_of());
+            bool fits = mv_rows(st, body, wide, out, words, sp, less, from, body_dir, main, true, west_of(), ask);
             if (!fits || ends == wide || std::none_of(out.begin(), out.end(), past))
                 return fits;
             bool least = !a.r0 && chose + 1 >= tries.size();
@@ -16127,7 +16317,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             std::vector<MvRow> inner;
             bool held_in =
                 ends > 0 &&
-                mv_rows(st, body, ends, inner, words, sp, less, from, body_dir, main, true, west_of()) &&
+                mv_rows(st, body, ends, inner, words, sp, less, from, body_dir, main, true, west_of(), ask) &&
                 inner.size() <= out.size() + 1 && inner.back().run.g.size() > 1;
             if (held_in)
                 out = std::move(inner);
@@ -16137,7 +16327,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             int k = (int)std::count_if(out.begin(), out.end(), [&](const MvRow& o) { return o.b < b; });
             return (less ? less(r, b) : 0) - k * in;
         };
-        return mv_rows(st, body, wide, out, words, sp, steps, from, body_dir, main, true, west_of());
+        return mv_rows(st, body, wide, out, words, sp, steps, from, body_dir, main, true, west_of(), ask);
     };
     bool bal = false;
     uint32_t brk[3] = {};
@@ -16147,7 +16337,19 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         held = vert;
         cut = false;
         west = own_west;
+        size_t soft = SIZE_MAX;
+        int bk = 0, bn = 1;
+        bool plain = false, taken = chain(*lay, bk, bn) && bk > 0;
+        const fx floor = mv_least(*lay, latin);
+        auto spent = [&](size_t k) {
+            return k == tries.size() || 5 * mv_px(tries[k].z, zf) < 4 * mv_px(tries[soft].z, zf) ||
+                   (tries[k].z < floor && tries[soft].z >= floor);
+        };
         for (size_t k = 0; !held; k++) {
+            if (soft != SIZE_MAX && !taken && spent(k)) {
+                k = soft;
+                taken = true;
+            }
             if (k == tries.size()) {
                 if (!last || tries.empty() || west || a.r0 || bal || !parted())
                     break;
@@ -16158,6 +16360,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 continue;
             chose = k;
             scanned++;
+            rough = false;
+            ask = plain || taken ? nullptr : &rough;
             st.px = mv_px(tries[k].z, zf);
             st.track64 = flat(st.px, latin);
             int tall = INT32_MAX;
@@ -16181,7 +16385,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             } else if (bal ? breaks(wide - hw, rows, false, shrink, 1) : breaks(wide - hw, rows, lay->split, sh)) {
                 tall = (int)rows.size() * row_pitch(st.px) + head_x(st.px);
                 drawn = bal || (sh && !lay->split);
-            } else if (!bal && sh && !lay->split && breaks(wide - hw, rows, false, none)) {
+            } else if (!bal && sh && !lay->split && !rough && breaks(wide - hw, rows, false, none)) {
                 tall = (int)rows.size() * row_pitch(st.px) + head_x(st.px);
             }
             for (std::vector<MvRow> wider;; drawn = false) {
@@ -16213,6 +16417,13 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                     break;
                 rows = std::move(wider);
                 tall = (int)rows.size() * row_pitch(st.px) + head_x(st.px);
+            }
+            if (plain) {
+                soft = held ? k : soft;
+                held = plain = false;
+            } else if (!held && rough && soft == SIZE_MAX) {
+                plain = true;
+                k--;
             }
         }
         int keep = std::max(1, (room - head_x(st.px)) / row_pitch(st.px));

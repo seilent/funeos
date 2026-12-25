@@ -1405,7 +1405,7 @@ private:
     bool mv_rows(const TextStyle& st, std::string_view s, int width, std::vector<MvRow>& out, bool words = false,
                  bool split = false, const std::function<int(const GlyphRun&, uint32_t)>& less = {},
                  uint32_t from = 0, std::optional<Dir> base = std::nullopt, std::string_view line = {},
-                 bool keep = true, int west64 = 0);
+                 bool keep = true, int west64 = 0, bool* rough = nullptr);
     GlyphRun mv_run(const TextStyle& st, std::string_view t, Dir d, int west64, std::string_view line = {});
     GlyphRun mv_dots(const TextStyle& st, std::string_view t, int width, std::string_view tail = {},
                      uint32_t* kept = nullptr, Dir d = Dir::Auto, int west64 = 0);

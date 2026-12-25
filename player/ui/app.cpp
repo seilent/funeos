@@ -35136,8 +35136,8 @@ const char* App::animating_term(bool pan) const
         return "home_press_.stale(now_) || home_items_.stale(now_)";
     if (alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ring_drawn_ || peek_enter_.end() > drawn_at_)
         return "alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ri...";
-    if ((qp_stale() || (peek_stale_ && qp_.retrying())) && !pan_drag_)
-        return "(qp_stale() || (peek_stale_ && qp_.retrying())) && !pan_drag_";
+    if ((qp_stale() || (peek_stale_ && qp_.retrying() && !peek_tried_)) && !pan_drag_)
+        return "(qp_stale() || (peek_stale_ && qp_.retrying() && !peek_tried_)) && !pan_drag_";
     for (const Item& it : items_)
         if (it.alpha.end() > drawn_at_)
             return "it.alpha.end() > drawn_at_";
@@ -35583,14 +35583,16 @@ Rect App::draw_home(int64_t now, Presenter& p)
     ring_drawn_ = ra;
     FrameHooks prep;
     fd::Shown sh = show(f, home_src_, p, now, prep, o);
-    if (sh == fd::Shown::None || sh == fd::Shown::Held)
+    if (sh == fd::Shown::Held)
+        return {};
+    peek_drawn_ = pa;
+    drawn_ = recs;
+    home_drawn_off_ = home_scroll_.pos();
+    if (sh == fd::Shown::None)
         return {};
     shown_home_ = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage;
     toast_tailed_ = true;
-    peek_drawn_ = pa;
     home_retry_ = home_retry_ || retry_;
-    drawn_ = recs;
-    home_drawn_off_ = home_scroll_.pos();
     full_ = false;
     return sh == fd::Shown::Cpu ? f.damage : Rect{};
 }

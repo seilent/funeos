@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Fri, 25 Dec 2026 09:20:00 +0900
+Subject: [PATCH] usb: chipidea: udc: complete a failed iso packet with no data
+
+Local change, no upstream commit.
+
+An isochronous packet that ended halted or with a data buffer error kept its
+request at the head of the queue, so no later packet of that endpoint
+completed. It now completes as one with a transaction error does. All three
+complete with no data, since a packet cut short can end inside an audio
+frame and shift every sample after it.
+---
+ drivers/usb/chipidea/udc.c |   15 ++++++++-------
+ 1 file changed, 8 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/usb/chipidea/udc.c b/drivers/usb/chipidea/udc.c
+--- a/drivers/usb/chipidea/udc.c
++++ b/drivers/usb/chipidea/udc.c
+@@ -584,19 +584,20 @@
+ 		actual -= remaining_length;
+
+ 		hwreq->req.status = tmptoken & TD_STATUS;
+-		if ((TD_STATUS_HALTED & hwreq->req.status)) {
++		if (is_isoc && (hwreq->req.status &
++				(TD_STATUS_HALTED | TD_STATUS_DT_ERR |
++				 TD_STATUS_TR_ERR))) {
++			hwreq->req.status = 0;
++			actual = 0;
++		} else if ((TD_STATUS_HALTED & hwreq->req.status)) {
+ 			hwreq->req.status = -EPIPE;
+ 			break;
+ 		} else if ((TD_STATUS_DT_ERR & hwreq->req.status)) {
+ 			hwreq->req.status = -EPROTO;
+ 			break;
+ 		} else if ((TD_STATUS_TR_ERR & hwreq->req.status)) {
+-			if (is_isoc) {
+-				hwreq->req.status = 0;
+-			} else {
+-				hwreq->req.status = -EILSEQ;
+-				break;
+-			}
++			hwreq->req.status = -EILSEQ;
++			break;
+ 		}
+
+ 		if (remaining_length && !is_isoc) {

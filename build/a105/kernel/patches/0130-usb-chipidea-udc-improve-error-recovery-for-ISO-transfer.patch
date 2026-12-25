@@ -1,0 +1,135 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xu Yang <xu.yang_2@nxp.com>
+Date: Thu, 26 Sep 2024 10:29:06 +0800
+Subject: [PATCH] usb: chipidea: udc: improve error recovery for ISO transfer
+
+Backport of three mainline commits, one series.
+
+commit 548f48b66c0c5d4b9795a55f304b7298cde2a025 upstream.
+
+usb: chipidea: udc: handle USB Error Interrupt if IOC not set
+
+As per USBSTS register description about UEI:
+
+  When completion of a USB transaction results in an error condition, this
+  bit is set by the Host/Device Controller. This bit is set along with the
+  USBINT bit, if the TD on which the error interrupt occurred also had its
+  interrupt on complete (IOC) bit set.
+
+UI is set only when IOC set. Add checking UEI to fix miss call
+isr_tr_complete_handler() when IOC have not set and transfer error happen.
+
+Acked-by: Peter Chen <peter.chen@kernel.com>
+Signed-off-by: Xu Yang <xu.yang_2@nxp.com>
+Link: https://lore.kernel.org/r/20240926022906.473319-1-xu.yang_2@nxp.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+commit b8c7f7e1884e701df977a315519739c98488345c upstream.
+
+usb: chipidea: udc: improve dTD link logic
+
+Currently, ATDTW semaphore is used to safety link new dTD to dQH. But this
+code has a bug when the endpoint is already in error before polling ATDTW
+or just met error during polling ATDTW. In that cases, ATDTW will never
+turn to 1 and the cpu will busy loop there.
+
+When the endpoint met error, ENDPTSTAT will be cleared by HW. Therefore,
+ENDPTSTAT should also be considered during this process. In case of
+endpoint error, the current dTD should not be pushed to the head of dQH
+since some dTDs may be still not executed. Therefore, the link logic is
+also improved accordingly.
+
+Signed-off-by: Xu Yang <xu.yang_2@nxp.com>
+Acked-by: Peter Chen <peter.chen@kernel.org>
+Link: https://lore.kernel.org/r/20240926022906.473319-2-xu.yang_2@nxp.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+commit 47263478251bc21d81cc813bdcbcbbcd6bdac167 upstream.
+
+usb: chipidea: udc: improve error recovery for ISO transfer
+
+Impove device mode ISO transfer error tolerant by reprime the corresponding
+endpoint.
+
+The recovery steps when error occurs:
+- Delete the error dTD from dQH and giveback request to user.
+- Do reprime if dQH is not empty.
+- Do prime when new dTD is queued if dQH is empty
+
+Acked-by: Peter Chen <peter.chen@kernel.org>
+Signed-off-by: Xu Yang <xu.yang_2@nxp.com>
+Link: https://lore.kernel.org/r/20240926022906.473319-3-xu.yang_2@nxp.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+[seilent: the three commits as one backport to 4.14.78, whose revision
+ test has no CI_REVISION_22.]
+---
+ drivers/usb/chipidea/udc.c |   24 ++++++++++++++++++------
+ 1 file changed, 18 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/usb/chipidea/udc.c b/drivers/usb/chipidea/udc.c
+--- a/drivers/usb/chipidea/udc.c
++++ b/drivers/usb/chipidea/udc.c
+@@ -489,10 +489,17 @@
+ 		do {
+ 			hw_write(ci, OP_USBCMD, USBCMD_ATDTW, USBCMD_ATDTW);
+ 			tmp_stat = hw_read(ci, OP_ENDPTSTAT, BIT(n));
+-		} while (!hw_read(ci, OP_USBCMD, USBCMD_ATDTW));
++		} while (!hw_read(ci, OP_USBCMD, USBCMD_ATDTW) && tmp_stat);
+ 		hw_write(ci, OP_USBCMD, USBCMD_ATDTW, 0);
+ 		if (tmp_stat)
+ 			goto done;
++
++		/* OP_ENDPTSTAT will be clear by HW when the endpoint met
++		 * err. This dTD don't push to dQH if current dTD point is
++		 * not the last one in previous request.
++		 */
++		if (hwep->qh.ptr->curr != cpu_to_le32(prevlastnode->dma))
++			goto done;
+ 	}
+ 
+ 	/*  QH configuration */
+@@ -553,6 +560,7 @@
+ 	unsigned remaining_length;
+ 	unsigned actual = hwreq->req.length;
+ 	struct ci_hdrc *ci = hwep->ci;
++	bool is_isoc = hwep->type == USB_ENDPOINT_XFER_ISOC;
+ 
+ 	if (hwreq->req.status != -EALREADY)
+ 		return -EINVAL;
+@@ -564,7 +572,7 @@
+ 		if ((TD_STATUS_ACTIVE & tmptoken) != 0) {
+ 			int n = hw_ep_bit(hwep->num, hwep->dir);
+ 
+-			if (ci->rev == CI_REVISION_24)
++			if (ci->rev == CI_REVISION_24 || is_isoc)
+ 				if (!hw_read(ci, OP_ENDPTSTAT, BIT(n)))
+ 					reprime_dtd(ci, hwep, node);
+ 			hwreq->req.status = -EALREADY;
+@@ -583,11 +591,15 @@
+ 			hwreq->req.status = -EPROTO;
+ 			break;
+ 		} else if ((TD_STATUS_TR_ERR & hwreq->req.status)) {
+-			hwreq->req.status = -EILSEQ;
+-			break;
++			if (is_isoc) {
++				hwreq->req.status = 0;
++			} else {
++				hwreq->req.status = -EILSEQ;
++				break;
++			}
+ 		}
+ 
+-		if (remaining_length) {
++		if (remaining_length && !is_isoc) {
+ 			if (hwep->dir == TX) {
+ 				hwreq->req.status = -EPROTO;
+ 				break;
+@@ -1914,7 +1926,7 @@
+ 			}
+ 		}
+ 
+-		if (USBi_UI  & intr)
++		if ((USBi_UI | USBi_UEI) & intr)
+ 			isr_tr_complete_handler(ci);
+ 
+ 		if ((USBi_SLI & intr) && !(ci->suspended)) {

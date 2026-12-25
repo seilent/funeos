@@ -126,6 +126,8 @@
 0127-Bluetooth-L2CAP-Fix-attempting-to-adjust-outgoing-MTU.patch
 0128-usb-gadget-import-f_uac2-and-u_audio-from-linux-6.1.194.patch
 0129-usb-gadget-u_audio-fit-the-6.1-import-to-4.14.patch
+0130-usb-chipidea-udc-improve-error-recovery-for-ISO-transfer.patch
+0131-usb-chipidea-udc-complete-a-failed-iso-packet-with-no-data.patch
 0132-usb-chipidea-udc-fix-DMA-and-SG-cleanup-in-_ep_nuke.patch
 0133-usb-chipidea-udc-unmap-a-dequeued-request-by-the-device-that-mapped-it.patch
 0136-usb-chipidea-udc-add-CI_HDRC_CONTROLLER_PULLUP_EVENT-event.patch

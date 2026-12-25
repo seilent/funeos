@@ -1178,7 +1178,7 @@ stage_inputs() {
     if package bt; then
         BOARD=$b FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
     fi
-    [[ -f $adbd/$arch/adbd ]] || die "no $adbd/$arch/adbd, run build/pkg/adbd/build.sh"
+    "$repo/build/pkg/adbd/build.sh" "$arch" || die "build/pkg/adbd/build.sh $arch failed"
     if package mtp; then
         [[ -f $mtp/$arch/umtprd ]] || die "no $mtp/$arch/umtprd, run BOARD=$b player/mtp/build.sh $arch"
     fi

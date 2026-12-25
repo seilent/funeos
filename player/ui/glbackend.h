@@ -1342,7 +1342,7 @@ private:
     std::vector<std::pair<uint16_t, uint32_t>> id_ops_;
     int snapped_ = 0;
     uint16_t hold_ids_[16] = {};
-    uint32_t hold_vers_[16] = {};
+    uint32_t hold_vers_[16] = {}, hold_in_[16] = {}, hold_skips_ = 0;
     int hold_rows_[16] = {}, hold_n_ = 0;
     std::vector<uint32_t> flats_, strip_col_;
     int64_t scratch_paint_ns_ = 0, scratch_copy_ns_ = 0;

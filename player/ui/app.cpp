@@ -63322,7 +63322,7 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
     bool held = piv_lseen_[0] == layer0_gen_ &&
                 backend_.held(gl::PaneA, gpu_key(gl::PaneA, gpu_pane_a_), piv_lver_[0]);
 #endif
-    uint32_t rows0 = alb_rows_, w70 = alb_w7n_, press0 = alb_pressn_;
+    uint32_t rows0 = alb_rows_, w70 = alb_w7n_, press0 = alb_pressn_, ver0 = piv_lver_[0];
     bool ok = album_window(ap, q, now, true);
     ok = album_w7(ap) && ok;
     ok = album_press(ap, q) && ok;
@@ -63369,6 +63369,16 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
     ShowOpts o;
     uint32_t nv = nav_band_ver(f);
     fd::Shown s = show(f, pivot_src_, p, now, hooks, o);
+    if (s == fd::Shown::Held && alb_start_ && log_info_on()) {
+        Rect b[DamageLog::kDepth];
+        int n = std::max(piv_log_[0].bands(ver0, piv_lver_[0], b, DamageLog::kDepth), 0), at = 0;
+        char where[160] = "";
+        for (int i = 0; i < n && at < (int)sizeof where - 24; i++)
+            at += snprintf(where + at, sizeof where - (size_t)at, " %d-%d", b[i].y0, b[i].y1);
+        log_info("funeos: album start waits: pane ver %u from %u, painted rows %u w7 %u press %u, text owed %d, at%s\n",
+                 piv_lver_[0], ver0, alb_rows_ - rows0, alb_w7n_ - w70, alb_pressn_ - press0, (int)alb_owed_text_,
+                 at ? where : " none");
+    }
     if (nv && (s == fd::Shown::Cpu || s == fd::Shown::Gpu))
         nav_post(nv);
     alb_due_ = s != fd::Shown::Cpu && backend_.due();

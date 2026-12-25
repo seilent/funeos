@@ -4634,6 +4634,9 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
         if (l && hold_n_ < 16 && std::find(hold_ids_, hold_ids_ + hold_n_, q.layer) == hold_ids_ + hold_n_) {
             hold_ids_[hold_n_] = q.layer;
             hold_vers_[hold_n_] = q.version;
+            int stride = 0;
+            hold_in_[hold_n_] = 0;
+            now(twins_->key(q.layer), &stride, false, nullptr, &hold_in_[hold_n_]);
             hold_rows_[hold_n_++] = l->rows;
         }
     };
@@ -5986,8 +5989,10 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
     Shown s = Shown::Cpu;
     cls_ = false;
     bool said = log_info_on(), was = run_.in_hold;
-    if (said)
+    if (said) {
         hold_n_ = 0;
+        hold_skips_ = table_.skips();
+    }
     if (p_ == &p && !(o.probe && probe_none(f, p, o.probe))) {
         in_run_ = true;
         snap_only_ = o.snap_only;
@@ -6023,11 +6028,14 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
         log_info("funeos: gl hold %s %s at %lld: miss op %d id %u layer %u why %u\n", hold ? "start" : "end",
                  run_.label, (long long)now, miss_.op, (unsigned)miss_.id, (unsigned)miss_.layer, (unsigned)miss_.why);
         for (int k = 0; k < hold_n_; k++)
-            if (const GpuLayer* l = twins_->twin(hold_ids_[k]))
+            if (const GpuLayer* l = twins_->twin(hold_ids_[k])) {
+                int key = twins_->key(hold_ids_[k]);
                 log_info("funeos: gl hold %s layer %u: op version %u, bound version %u rows %d of %d, %d before the "
-                         "frame\n",
+                         "frame, version %u in place before it, written to row %d, %u writes refused\n",
                          hold ? "start" : "end", (unsigned)hold_ids_[k], hold_vers_[k], l->ver, l->rows, l->t.h,
-                         hold_rows_[k]);
+                         hold_rows_[k], hold_in_[k], rows(key, gpu_key((uint16_t)key, *l), l->ver),
+                         table_.skips() - hold_skips_);
+            }
     }
     if (s == Shown::Held)
         return s;

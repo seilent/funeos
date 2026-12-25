@@ -3728,9 +3728,10 @@ uint64_t link_features(bool art, bool writer)
              1ull << f::srcMade | 1ull << f::lyricsExact;
     if (art && board::kCompanionCleared)
         m |= 1ull << f::artId;
-    if (board::no_image_install(board::kUpdateKind))
+    constexpr bool none = board::no_image_install(board::kUpdateKind);
+    if (none || (board::card_stage(board::kUpdateKind) && !writer))
         m &= ~(1ull << f::update | 1ull << f::updSig);
-    if (art && writer && !board::no_image_install(board::kUpdateKind))
+    if (art && writer && !none)
         m |= 1ull << f::updWant;
     if (art && board::kImageNotice)
         m |= 1ull << f::updNotice;

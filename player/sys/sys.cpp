@@ -1060,7 +1060,7 @@ bool Sys::update_check(const std::string& path)
         }
     }
     std::string at = path;
-    if (board::kUpdateKind == board::UpdateKind::InitUpt && at.empty())
+    if (board::staged_image(board::kUpdateKind) && at.empty())
         at = data_ + "/update/" + board::kUpdateFile;
     const UpdEnv* env = upd_env_;
     if constexpr (board::card_stage(board::kUpdateKind))

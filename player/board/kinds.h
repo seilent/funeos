@@ -18,7 +18,7 @@ enum class ColorScheme : uint8_t { Teal, Red };
 
 constexpr bool no_image_install(UpdateKind k)
 {
-    return k == UpdateKind::None || k == UpdateKind::NwRec || k == UpdateKind::RkRec;
+    return k == UpdateKind::None || k == UpdateKind::RkRec;
 }
 constexpr bool staged_image(UpdateKind k)
 {

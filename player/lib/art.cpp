@@ -3615,8 +3615,10 @@ UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, st
 
 void ArtService::upd_recover()
 {
-    if (board::no_image_install(board::kUpdateKind) || card_root_.empty() || upd_.active || upd_hold_.load() ||
-        copy_.on || upd_other() || upd_kept())
+    if (board::no_image_install(board::kUpdateKind) || board::kImageInstallSeq == UINT32_MAX || card_root_.empty() ||
+        upd_.active || upd_hold_.load() || copy_.on || upd_other() || upd_kept())
+        return;
+    if (board::card_stage(board::kUpdateKind) && !stage_ok())
         return;
     std::string base = upd_dir() + "/" + board::kUpdateFile;
     std::vector<uint8_t> inf, sigb;

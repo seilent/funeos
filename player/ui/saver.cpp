@@ -2596,6 +2596,7 @@ void Saver::lay(Lane& l)
     bool timed = sp.src == Src::Time || sp.src2 == Src::Time;
     std::string tm = timed ? time_text() : std::string();
     int pen64 = compose(l, tm, l.t);
+    read_marks(l);
     l.two = l.t.two;
     if (!l.t.g.empty() && sp.repeat) {
         int adv64 = sp.gap ? (l.t.ink1 - l.t.ink0) * 64 + to64(sp.gap) : pen64 + fonts_.width64(l.t.st, " ");
@@ -2966,7 +2967,7 @@ void Saver::begin(int scene, int64_t at, bool first, int64_t now)
             l.t0 = at + secs_ms(sp.in);
             l.out = scene_end();
             l.first = first;
-            l.across = to_px(sp.across);
+            l.across = slot_of(l);
             l.gone = sp.src == Src::Art && ar_.gone;
             ar_.lanes.push_back(std::move(l));
         }
@@ -3012,6 +3013,7 @@ void Saver::lay_scene(int64_t now)
     assign();
     for (Lane& l : ar_.lanes) {
         lay(l);
+        l.across = slot_of(l);
         l.skip = l.gone || (l.spec->src != Src::Art && l.t.g.empty());
         if (!l.skip)
             place(l);
@@ -3029,7 +3031,7 @@ void Saver::lay_again(int64_t now)
     ar_.words = want_words_;
     for (Lane& l : ar_.lanes) {
         l.t0 = ar_.scene_at + secs_ms(l.spec->in);
-        l.across = to_px(l.spec->across);
+        l.across = slot_of(l);
         l.span[0] = l.span[1] = Span{};
     }
     lay_scene(now);
@@ -3335,7 +3337,7 @@ void Saver::again()
 {
     for (Lane& l : ar_.lanes) {
         l.t0 = ar_.scene_at + secs_ms(l.spec->in);
-        l.across = to_px(l.spec->across);
+        l.across = slot_of(l);
         l.skip = l.gone || (l.spec->src != Src::Art && l.t.g.empty());
         if (!l.skip)
             place(l);
@@ -3472,9 +3474,9 @@ void Saver::arrange(int64_t from)
         const Spec& sp = *l.spec;
         if (from > -kNever) {
             l.t0 = std::max(ar_.scene_at + secs_ms(sp.in), from + 1);
-            l.across = to_px(sp.across);
             l.span[0] = l.span[1] = Span{};
             lay(l);
+            l.across = slot_of(l);
             l.skip = l.gone || (sp.src != Src::Art && l.t.g.empty());
             if (!l.skip)
                 place(l);
@@ -3543,7 +3545,7 @@ void Saver::arrange(int64_t from)
                 continue;
             l.t0 = std::max(ar_.scene_at + secs_ms(l.spec->in), from + 1);
             l.out = std::min(l.out, scene_end());
-            l.across = to_px(l.spec->across);
+            l.across = slot_of(l);
             l.block = Blocker{};
             l.skip = l.gone || (l.spec->src != Src::Art && l.t.g.empty());
             if (!l.skip)
@@ -3978,7 +3980,7 @@ void Saver::pack(int64_t from)
     auto text = [&](size_t i) { return ar_.lanes[i].spec->src != Src::Art; };
     auto moves = [&](size_t i) { return !ar_.lanes[i].skip && ar_.lanes[i].t0 > from; };
     for (size_t i = 0; i < n; i++) {
-        tn[i] = to_px(ar_.lanes[i].spec->across);
+        tn[i] = slot_of(ar_.lanes[i]);
         if (moves(i))
             ar_.lanes[i].across = tn[i] + ar_.lanes[i].walk;
     }
@@ -4792,6 +4794,66 @@ const Saver::Bare& Saver::bare_of(const Lane& l, size_t k) const
         }
     }
     return r;
+}
+
+bool Saver::over_mark(const Lane& l, size_t k) const
+{
+    const G& g = l.t.g[k];
+    const Bare& r = bare_of(l, k);
+    int px = l.t.st.px;
+    if (r.mark || (r.box.y0 - g.box.y0) * 10 > px)
+        return true;
+    int part = (int)k >= l.t.cut ? 1 : 0;
+    const std::string& s = src_ref(l, part);
+    const char *p = s.data() + std::min<size_t>(g.byte, s.size()), *e = s.data() + s.size();
+    if (p == e)
+        return false;
+    auto over = [](uint32_t c) {
+        return (bidi_mark(c) || c == 0xE33 || c == 0xEB3) && c != 0x3099 && c != 0x309A && !(c >= 0x20DD && c <= 0x20E4);
+    };
+    uint32_t c = utf8_next(p, e), b = nfd_base(c);
+    if (over(c))
+        return true;
+    if (p < e && k > 0 && (int)k != l.t.cut && l.t.g[k - 1].byte == g.byte && over(utf8_next(p, e)))
+        return true;
+    if (b == c)
+        return false;
+    uint64_t key = held_key(g.face, g.gid, px, 0, 8);
+    auto it = bares_.find(key);
+    if (it != bares_.end())
+        return it->second.mark;
+    std::string t;
+    utf8_put(t, b);
+    GlyphRun run = fonts_.run(part_style(*l.spec, part, cjk_), t, Dir::Auto);
+    float a0 = 0, a1 = 0, a2 = 0, a3 = 0, e0 = 0, e1 = 0, e2 = 0, e3 = 0;
+    bool high = !run.g.empty() && run.g[0].face != g.face &&
+                fonts_.ink_box(g.face, px, (int)g.gid, 0, kPhases, a0, a1, a2, a3) &&
+                fonts_.ink_box(run.g[0].face, px, (int)run.g[0].gid, 0, kPhases, e0, e1, e2, e3) &&
+                (e1 - a1) * 10 > (float)px;
+    bares_[key].mark = high;
+    return high;
+}
+
+void Saver::read_marks(Lane& l) const
+{
+    const Spec& sp = *l.spec;
+    l.marks = 0;
+    if (sp.angle || sp.top || sp.cap || sp.fixed)
+        return;
+    int edge = -rnd(to_px(sp.across));
+    if (l.t.top >= edge)
+        return;
+    for (size_t k = 0; k < l.t.g.size(); k++) {
+        const G& g = l.t.g[k];
+        if (!g.box.empty() && g.oy + g.box.y0 < std::min(edge, l.marks) && over_mark(l, k))
+            l.marks = g.oy + g.box.y0;
+    }
+}
+
+int64_t Saver::slot_of(const Lane& l) const
+{
+    int64_t a = to_px(l.spec->across), over = -(a + (int64_t)l.marks * kOne);
+    return l.marks < 0 && over > 0 ? a + (over + kOne - 1) / kOne * kOne : a;
 }
 
 Rect Saver::bare_box(const Lane& l, const std::vector<G>& v, size_t k) const

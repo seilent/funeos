@@ -911,6 +911,7 @@ private:
         int nofit_by = -1;
         uint8_t slots = 0, stuck = 0, rows = 0, bare = 0, small = 0, spent = 0, late = 0, fresh = 0, caps = 0, said = 0;
         int64_t walk = 0;
+        int marks = 0;
     };
     struct Arranged {
         std::vector<Lane> lanes;
@@ -1086,6 +1087,9 @@ private:
     bool ink_of(const Lane& l, const std::vector<G>& v, size_t k, bool bare, double small, Box& b) const;
     double small_of(const Lane& l, int k) const;
     const Bare& bare_of(const Lane& l, size_t k) const;
+    bool over_mark(const Lane& l, size_t k) const;
+    void read_marks(Lane& l) const;
+    int64_t slot_of(const Lane& l) const;
     Rect bare_box(const Lane& l, const std::vector<G>& v, size_t k) const;
     Rect small_box(const Lane& l, size_t k, bool bare, double small) const;
     bool out_wait(int y, bool& capped, bool say);

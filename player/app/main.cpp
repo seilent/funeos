@@ -9101,6 +9101,7 @@ std::string fonts_dir();
                                 {"acc", "Åter över ébène", "Élodie Åberg", "Östra ängar"},
                                 {"accmark", "åöä üåö äüå öäü", "Élodie Åberg", "Östra ängar"},
                                 {"th", "น้ำค้างแข็งบนทุ่งหญ้า", "ชายฝั่ง", "เราภูมิใจ"},
+                                {"vi", "Tết đổ", "Nến đổ", "Ghế đổ"},
                                 {"kana", "\u304B\u3099\u3063\u3053\u3046\u306E\u30AB\u3099\u30A4\u30C8\u3099",
                                  "\u307B\u309A\u3063\u3075\u309A\u3059",
                                  "\u30A6\u3099\u30A3\u30FC\u30CA\u30B9\u306E\u30CF\u309A\u30F3 "

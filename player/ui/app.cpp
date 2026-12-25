@@ -52086,7 +52086,9 @@ void App::over_put(int64_t& budget, const OverHooks& h)
 {
     int64_t cap = std::min(budget, kGpuUpTick), was = cap;
     bool first = h.led ? h.up : over_pass(false, cap), waits = over_card(over_) && over_moving_;
-    bool second = first && !waits && (h.led ? !h.paid : cap == was) && over_pass(true, cap);
+    int64_t part = over_card(over_) ? std::min(cap, backend_.up_part()) : cap, left = part;
+    bool second = first && !waits && (h.led ? !h.paid : cap == was) && over_pass(true, left);
+    cap -= part - left;
     over_owed_ = ((over_ == Over::PullDown || (over_card(over_) && !waits)) && first && !second) ||
                  (sheet_live_ && sheet_lag_ && !touch_down_ && !first) ||
                  (first && sheet_apart() && sheet_up_.ver != over_ver_);

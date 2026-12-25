@@ -993,6 +993,7 @@ public:
     static constexpr bool moves_tiles() { return true; }
     static constexpr bool page_over() { return board::kGlPageOver; }
     static constexpr int up_rows() { return (int)(kGpuUpTick / ((kPortraitW + 2) * (int64_t)sizeof(uint32_t))); }
+    static constexpr int64_t up_part() { return std::min(kGpuUpTick, kGpuUpRate); }
     static constexpr bool scales_levels() { return true; }
     bool drop_secret(uint16_t layer, uint32_t version);
     uint64_t run_seq() const { return run_.seq; }

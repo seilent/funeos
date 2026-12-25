@@ -67,7 +67,7 @@ static_assert(sizeof(RecHeader) == 56, "eqb sits in the record header padding");
 template <typename W>
 class PcmRingT {
 public:
-    explicit PcmRingT(uint32_t capacity = 1u << 20, bool now = true) : cap_(capacity)
+    explicit PcmRingT(uint32_t capacity, bool now = true) : cap_(capacity), lim_(capacity)
     {
         if (now)
             alloc();
@@ -92,7 +92,9 @@ public:
     }
 
     uint8_t* data() { return buf_; }
-    uint32_t capacity() const { return cap_; }
+    uint32_t size() const { return cap_; }
+    uint32_t capacity() const { return lim_.load(std::memory_order_relaxed); }
+    void set_limit(uint32_t n) { lim_.store(std::min(n, cap_), std::memory_order_relaxed); }
 
     static uint32_t record_size(uint32_t payload) { return (sizeof(RecHeader) + payload + 63u) & ~63u; }
 
@@ -107,7 +109,7 @@ public:
         uint32_t off = h % cap_;
         uint32_t contig = cap_ - off;
         if (contig < need) {
-            if (cap_ - used < contig + need)
+            if (used + contig + need > capacity())
                 return nullptr;
             RecHeader* pad = reinterpret_cast<RecHeader*>(buf_ + off);
             pad->kind = REC_PAD;
@@ -117,7 +119,7 @@ public:
             off = 0;
             used += contig;
         }
-        if (cap_ - used < need)
+        if (used + need > capacity())
             return nullptr;
         RecHeader* r = reinterpret_cast<RecHeader*>(buf_ + off);
         r->size = need;
@@ -141,7 +143,8 @@ public:
 
     bool has_room(uint32_t n) const
     {
-        return cap_ - (head_.load(std::memory_order_acquire) - tail_.load(std::memory_order_acquire)) >= n;
+        uint64_t used = head_.load(std::memory_order_acquire) - tail_.load(std::memory_order_acquire);
+        return used + n <= capacity();
     }
 
     bool has_data() const { return head_.load(std::memory_order_acquire) != tail_.load(std::memory_order_relaxed); }
@@ -260,6 +263,7 @@ private:
 
     uint8_t* buf_ = nullptr;
     uint32_t cap_;
+    std::atomic<uint32_t> lim_;
     W* data_w_ = nullptr;
     W* room_w_ = nullptr;
     std::atomic<uint32_t> need_{0};

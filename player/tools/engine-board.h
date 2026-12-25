@@ -57,5 +57,6 @@ constexpr int kVolumeIndexDb2[] = {-255};
 constexpr bool kVolumeRamp = true;
 constexpr WvCost kWvCost{-0.0014, 0.0047, {1.49, 7.85, 29.40}, 3.19, 58};
 constexpr uint32_t kApeExtraMax = 96000;
+constexpr uint32_t kRingBytes = 1048576;
 
 }

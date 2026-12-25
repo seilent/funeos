@@ -41,6 +41,8 @@ constexpr int kMixPriority = 5;
 constexpr double kPi = 3.14159265358979323846;
 constexpr uint32_t kXfadeEofMs = 5;
 constexpr int64_t kSinkCushionNs = 93000000;
+constexpr uint64_t kRingFillMs = 6000;
+constexpr uint64_t kRingFillMin = 1 << 20;
 constexpr uint64_t kStallMarkMs = 300;
 constexpr uint64_t kUnstallMs = 5000;
 constexpr int64_t kPrimeHead = 64 * 1024;
@@ -252,7 +254,7 @@ bool Engine::lock_image(bool lock)
         lock_range(p, "rt", __rt_start, __rt_end);
     size_t rt = p.bytes;
     dl_iterate_phdr(lock_writable, &p);
-    lock_range(p, "ring", ring_.data(), size_t(ring_.capacity()));
+    lock_range(p, "ring", ring_.data(), size_t(ring_.size()));
     lock_range(p, "work", work_, work_ + kMaxBlock * 2);
     lock_range(p, "out", outbuf_, outbuf_ + kMaxBlock * 2 * 4);
     lock_range(p, "hist", hist_, hist_ + kHistFrames * 2 * 4);
@@ -260,7 +262,7 @@ bool Engine::lock_image(bool lock)
     lock_range(p, "stats", stats_, stats_ + kMaxStreams);
     lock_range(p, "live in", live_in_, live_in_ + kMaxBlock * 2);
     if (live_locked_) {
-        lock_range(p, "live ring", live_ring_.data(), live_ring_.capacity());
+        lock_range(p, "live ring", live_ring_.data(), live_ring_.size());
         lock_range(p, "live resampler", live_rs_.coef(), live_rs_.coef_bytes());
         lock_range(p, "live resampler", live_rs_.buf(), live_rs_.buf_bytes());
         if constexpr (fd::board::kHybrid)
@@ -2014,6 +2016,7 @@ void Engine::decode_loop()
                 turn_at = ring_.head();
                 turn_from = ring_rate;
                 ring_bps_.store(uint32_t(std::min<uint64_t>(rb, UINT32_MAX)), std::memory_order_relaxed);
+                ring_.set_limit(uint32_t(std::clamp<uint64_t>(rb * kRingFillMs / 1000, kRingFillMin, ring_.size())));
             }
             ring_rate = rb;
         }
@@ -2263,7 +2266,7 @@ void Engine::decode_loop()
             live_rs_.alloc();
             live_ring_.alloc();
             LockPass p;
-            lock_range(p, "live ring", live_ring_.data(), live_ring_.capacity());
+            lock_range(p, "live ring", live_ring_.data(), live_ring_.size());
             lock_range(p, "live resampler", live_rs_.coef(), live_rs_.coef_bytes());
             lock_range(p, "live resampler", live_rs_.buf(), live_rs_.buf_bytes());
             if constexpr (fd::board::kHybrid) {

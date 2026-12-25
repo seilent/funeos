@@ -804,7 +804,7 @@ private:
     std::atomic<uint32_t> start_cost_{0};
     std::atomic<uint32_t> start_unit_us_{0};
     std::atomic<bool> start_up_{false};
-    PcmRing ring_;
+    PcmRing ring_{fd::board::kRingBytes};
     PcmRing live_ring_{1u << 20, false};
     ReadAhead ra_;
     ReadAhead xra_;

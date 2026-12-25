@@ -1184,8 +1184,6 @@ void LinkServer::card_prep(int64_t now)
         prep_due_ = prep_due_ || (page_ && prep_->code == proto::err::busy);
         if (!prep_->code)
             data_low_ = prep_->data_low;
-        else
-            map_gen_ = 0;
         drain_due_ = drain_due_ || (!prep_->code && prep_->more);
     }
     if (prep_ && prep_->ready())
@@ -1194,8 +1192,7 @@ void LinkServer::card_prep(int64_t now)
     if (page_ && prep_due_ && !prep_ && cards_->writable() && !app_.link_card_none() && !app_.link_card_busy() &&
         !app_.link_card_ro() && quiet && !cards_->cardfw_held() && !cards_->held() && cards_->key()) {
         prep_due_ = false;
-        prep_ = cards_->prep(snap);
-        map_gen_ = snap ? snap->gen() : 0;
+        prep_ = cards_->prep();
     }
     if (map_ && map_->ready() && map_->code)
         map_gen_ = 0;

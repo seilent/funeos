@@ -334,7 +334,10 @@ uint64_t Persist::push(Job j)
                 q = std::move(j);
                 return seq;
             }
-        q_.push_back(std::move(j));
+        auto at = q_.end();
+        while (j.songs == SongUse::Open && at != q_.begin() && std::prev(at)->songs == SongUse::None)
+            --at;
+        q_.insert(at, std::move(j));
     }
     cv_.notify_all();
     return seq;
@@ -496,7 +499,7 @@ uint64_t Persist::remove_batch(const std::string& root, std::vector<std::string>
         *rec = std::move(b);
         rec->done = true;
     };
-    uint64_t seq = call(root + "/", std::move(fn), std::move(failed));
+    uint64_t seq = call(root + "/", std::move(fn), std::move(failed), true, false, SongUse::Change);
     std::lock_guard<std::mutex> g(batch_mu_);
     batches_.emplace_back(seq, std::move(rec));
     return seq;
@@ -703,7 +706,7 @@ uint64_t Persist::call(std::function<void()> fn)
 }
 
 uint64_t Persist::call(const std::string& path, std::function<void()> fn, std::function<void()> failed, bool gated,
-                       bool card)
+                       bool card, SongUse songs)
 {
     Job j;
     j.path = path;
@@ -711,6 +714,7 @@ uint64_t Persist::call(const std::string& path, std::function<void()> fn, std::f
     j.failed = std::move(failed);
     j.ungated = !gated;
     j.card = card;
+    j.songs = songs;
     return push(std::move(j));
 }
 

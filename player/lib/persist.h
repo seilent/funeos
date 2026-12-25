@@ -27,6 +27,7 @@ using PersistFiles = std::vector<std::pair<std::string, std::vector<uint8_t>>>;
 constexpr int kBatchKept = -1;
 
 enum class MoveAt : uint8_t { Old, Tmp, New };
+enum class SongUse : uint8_t { None, Change, Open };
 
 struct PersistBatch {
     std::vector<int> errs, dirs;
@@ -58,7 +59,7 @@ public:
     void set_batch_hook(std::function<void(const char*, const std::string&)> f) { batch_hook_ = std::move(f); }
     uint64_t call(std::function<void()> fn);
     uint64_t call(const std::string& path, std::function<void()> fn, std::function<void()> failed,
-                  bool gated = true, bool card = false);
+                  bool gated = true, bool card = false, SongUse songs = SongUse::None);
     uint64_t write_new(const std::string& dir, const std::string& base, const std::string& ext, std::vector<uint8_t> data);
     uint64_t write_dir(const std::string& dir, const std::string& base, PersistFiles files);
     std::vector<PersistMade> take_made(const std::vector<uint64_t>& seqs);
@@ -84,6 +85,7 @@ private:
         bool unlink = false, made = false, tree = false, ungated = false, card = false;
         mode_t mode = 0644;
         WriteForm form = WriteForm::Replace;
+        SongUse songs = SongUse::None;
         std::function<void()> fn, failed;
         PersistFiles files;
         std::vector<uint8_t> data;

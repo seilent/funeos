@@ -21,6 +21,7 @@
 namespace fd {
 
 class Persist;
+enum class SongUse : uint8_t;
 class Snapshot;
 class WebStreams;
 struct WebPart;
@@ -263,7 +264,7 @@ public:
     std::shared_ptr<WebCardJob> op(WebOpReq q);
     std::shared_ptr<WebCardJob> follow(std::vector<WebMove> moved, std::vector<std::string> cached);
     std::shared_ptr<WebCardJob> plan(WebPlanReq q);
-    std::shared_ptr<WebCardJob> prep(std::shared_ptr<const Snapshot> snap);
+    std::shared_ptr<WebCardJob> prep();
     std::shared_ptr<WebCardJob> trash_list(uint32_t offset);
     std::shared_ptr<WebCardJob> empty(std::vector<uint32_t> ids, uint64_t key);
     std::shared_ptr<WebCardJob> sum();
@@ -313,7 +314,7 @@ public:
 private:
     WebCard card() const;
     uint64_t queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std::function<void()> fn,
-                   bool keyed = true, bool gated = true);
+                   bool keyed = true, bool gated = true, SongUse songs = SongUse());
     void close_fat(bool held);
 
     Persist* persist_;

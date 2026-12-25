@@ -986,7 +986,7 @@ void WebCards::forget(uint32_t peer)
 }
 
 uint64_t WebCards::queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std::function<void()> fn, bool keyed,
-                         bool gated)
+                         bool gated, SongUse songs)
 {
     if (c.root.empty() || !persist_) {
         job->fail(proto::err::noCard, "no card");
@@ -998,7 +998,7 @@ uint64_t WebCards::queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std:
     }
     Persist* p = persist_;
     auto failed = [p, job, gated] { job->fail(proto::err::busy, gated && !p->holding() ? "mtp" : "hold"); };
-    return persist_->call(c.web(), std::move(fn), std::move(failed), gated);
+    return persist_->call(c.web(), std::move(fn), std::move(failed), gated, false, songs);
 }
 
 namespace {
@@ -1013,6 +1013,14 @@ int open_root(WebCardOps& o, const WebCard& c, WebCardJob& job)
     if (fd < 0)
         job.fail(proto::err::noCard, "no card");
     return fd;
+}
+
+void walk_sums(Persist& p, const std::shared_ptr<WebCards::State>& st, const WebCard& c)
+{
+    p.call(c.web(), [st, c] {
+        if (c.same())
+            st->sums_for(c);
+    }, {}, false);
 }
 
 uint8_t walk_code(int err) { return err == ENOENT || err == ENOTDIR ? proto::err::notFound : proto::err::unknown; }
@@ -1036,6 +1044,7 @@ std::shared_ptr<WebCardJob> WebCards::list(const std::string& dir, uint32_t offs
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
+    map(snap);
     queue(c, job, [st, job, c, dir, offset, has_rev, rev, peer, snap] {
         namespace t = proto::tag::CARD_LIST_reply;
         namespace r = proto::tag::CardRow;
@@ -1117,6 +1126,9 @@ std::shared_ptr<WebCardJob> WebCards::storage(std::shared_ptr<const Snapshot> sn
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
+    map(snap);
+    if (persist_ && !c.root.empty())
+        walk_sums(*persist_, st, c);
     queue(c, job, [st, job, c, snap] {
         namespace t = proto::tag::STORAGE_GET_reply;
         namespace sp = proto::tag::StoragePart;
@@ -2829,7 +2841,7 @@ std::shared_ptr<WebOpenJob> WebCards::open_stream(const std::string& rel)
         job->fd = fd;
         job->size = (uint64_t)s.st_size;
         job->finish();
-    }, false, false);
+    }, false, false, SongUse::Open);
     return job;
 }
 
@@ -2867,7 +2879,7 @@ std::shared_ptr<WebCardJob> WebCards::op(WebOpReq q)
     queue(c, job, [st, job, c, q]() mutable {
         q.busy = st->busy(std::move(q.busy));
         run_op(*st, c, q, *job);
-    }, true, visible);
+    }, true, visible, SongUse::Change);
     return job;
 }
 
@@ -3046,12 +3058,12 @@ int sweep_parts(WebCards::State& st, WebCardOps& o, const WebCard& c, const Tras
 
 }
 
-std::shared_ptr<WebCardJob> WebCards::prep(std::shared_ptr<const Snapshot> snap)
+std::shared_ptr<WebCardJob> WebCards::prep()
 {
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, snap] {
+    queue(c, job, [st, job, c, p = persist_] {
         WebCardOps& o = *st->ops;
         if (web_cardfw_held(st->proc))
             return job->fail(proto::err::busy, "cardfw");
@@ -3082,15 +3094,14 @@ std::shared_ptr<WebCardJob> WebCards::prep(std::shared_ptr<const Snapshot> snap)
             fprintf(stderr, "funeos: web card prep: trash: %s\n", strerror(e));
             return job->fail(io_code(e), io_text(e));
         }
-        st->sums_for(c);
         st->publish(c.key);
-        st->map_for(snap.get());
         job->more = !st->gone_size.empty();
         struct statvfs dv {};
         if (!c.data.empty() && c.need && statvfs(c.data.c_str(), &dv) == 0) {
             uint64_t r = c.reserve ? c.reserve() : 0, need = c.need() - r;
             job->data_low = (uint64_t)dv.f_bavail * dv.f_frsize < 2 * need + r;
         }
+        walk_sums(*p, st, c);
         job->finish();
     });
     return job;
@@ -3734,7 +3745,7 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
         LinkWriter body;
         body.str(proto::tag::CARD_END_reply::path, part->path);
         job->finish(std::move(body));
-    });
+    }, true, true, SongUse::Change);
     return job;
 }
 

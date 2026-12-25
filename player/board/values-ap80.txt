@@ -330,8 +330,8 @@ trait kNvpSets {{"",0,""}}
 trait kRecoveryCardRw 1
 trait kUpdateProduct "name=ap80"
 trait kDeviceName "fune ap80"
-trait kPlayerPkg 0
-trait kPlayerFile ""
+trait kPlayerPkg 1
+trait kPlayerFile "ap80-player.fnpl"
 trait kPlayerKeepData 0
 trait kUsbMaker "fune"
 trait kSetupForm None
@@ -385,7 +385,7 @@ pred initupt 0
 pred m500 0
 pred net 0
 pred panelgamma 0
-pred pkg 0
+pred pkg 1
 pred reader 0
 pred rescue 0
 pred rk 0

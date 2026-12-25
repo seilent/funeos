@@ -409,6 +409,10 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
     saver:k:20000:3em saver:m:50000:qm4 saver:n:25000:3em saver:s1:35000:qj saver:q:60000)
 [[ $board == ap80 ]] && shot_list+=(settings:500:editkey:codec settings:500:bootlogo:row settings:500:bootlogo:original
     settings:500:editkey:bootlogo)
+[[ $board == ap80 ]] && shot_list+=(settings:500:package settings:500:package:rows settings:500:package:rows:bottom
+    settings:500:package:minor settings:500:package:empty settings:500:package:nocard settings:500:package:confirm
+    settings:500:package:result settings:500:package:prompt settings:500:package:quiet settings:500:builtin
+    settings:500:about:package settings:500:about:package:builtin)
 [[ $board == pb ]] && shot_list+=(t3c:2000 lypad:1000:0 lypad:1000:1 lypad:1000:3 lypad:1000:end apps:500
     apps:500:longname ringpress:0:home:held:282:30 ringpress:0:home:held:286:30 ringpress:0:home:held:250:62
     ringpress:0:home:held:250:65 qpfocus:1000 qpctx:1000 saver:e:5000:cjk saver:e:14000

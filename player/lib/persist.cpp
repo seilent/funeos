@@ -10,8 +10,10 @@
 #include <pthread.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
+#include "../core/logevent.h"
 #include "../core/plat.h"
 #include "m3u.h"
 #include "scan.h"
@@ -24,6 +26,13 @@ namespace {
 
 constexpr int kNameTries = 999;
 constexpr size_t kMadeKept = 64;
+
+int64_t now_ms()
+{
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
 
 std::string numbered(const std::string& base, int n) { return n > 1 ? base + " " + std::to_string(n) : base; }
 
@@ -323,6 +332,7 @@ uint64_t Persist::push(Job j)
     {
         std::lock_guard<std::mutex> l(mu_);
         seq = j.seq = next_++;
+        j.at = now_ms();
         if (under(j.path)) {
             fail(j);
             return seq;
@@ -331,6 +341,7 @@ uint64_t Persist::push(Job j)
             if (!j.fn && !q.fn && !j.made && !q.made && q.path == j.path) {
                 j.replaced = std::move(q.replaced);
                 j.replaced.push_back(q.seq);
+                j.at = q.at;
                 q = std::move(j);
                 return seq;
             }
@@ -740,12 +751,19 @@ void Persist::run()
         busy_ = j.path;
         busy_seq_ = j.seq;
         l.unlock();
+        int64_t from = now_ms(), held = 0;
+        auto begin = [&] {
+            int64_t t = now_ms();
+            bool open = card_begin_(bt_masked(j.path));
+            held = now_ms() - t;
+            return open;
+        };
         struct stat st;
         bool ok = true;
         PersistMade made{j.seq, "", 0};
         if (j.fn && !j.path.empty()) {
             bool gated = card_begin_ && !j.ungated && card_path(j.path);
-            if (gated && !card_begin_(bt_masked(j.path))) {
+            if (gated && !begin()) {
                 ok = gated = false;
                 fprintf(stderr, "funeos: persist %s waited for the computer's card writes\n",
                         bt_masked(j.path).c_str());
@@ -764,7 +782,7 @@ void Persist::run()
             bool gated = card_begin_ && !fail_made_.load();
             if (int e = fail_made_.load()) {
                 made.err = e;
-            } else if (gated && !card_begin_(bt_masked(j.path))) {
+            } else if (gated && !begin()) {
                 made.err = EBUSY;
                 gated = false;
                 fprintf(stderr, "funeos: persist %s waited for the computer's card writes\n",
@@ -804,6 +822,8 @@ void Persist::run()
             }
         }
         l.lock();
+        int64_t now = now_ms(), took = now - from - held, waited = from - j.at;
+        bool slow = took >= kSlowMs || (waited + held >= kSlowMs && now - slow_said_ >= kSlowGapMs);
         if (j.made) {
             if (gone_ && under(j.path)) {
                 made.name.clear();
@@ -822,6 +842,16 @@ void Persist::run()
         if (!held_.empty())
             ack_ = gen_.load();
         cv_.notify_all();
+        if (slow) {
+            slow_said_ = now;
+            size_t behind = q_.size();
+            l.unlock();
+            log_event("funeos: persist %s took %lld ms after %lld ms in the queue and %lld ms for the computer, "
+                      "%zu jobs behind it\n",
+                      j.path.empty() ? "(no path)" : bt_masked(j.path).c_str(), (long long)took, (long long)waited,
+                      (long long)held, behind);
+            l.lock();
+        }
     }
 }
 

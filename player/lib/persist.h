@@ -81,6 +81,7 @@ public:
     bool ending();
 
 private:
+    static constexpr int64_t kSlowMs = 1000, kSlowGapMs = 10000;
     struct Job {
         std::string path, tmp, keep, dir, base, ext;
         bool unlink = false, made = false, tree = false, ungated = false;
@@ -93,6 +94,7 @@ private:
         std::shared_ptr<const void> owner;
         std::vector<Segment> segs;
         uint64_t seq = 0;
+        int64_t at = 0;
         std::vector<uint64_t> replaced;
     };
     uint64_t push(Job j);
@@ -116,6 +118,7 @@ private:
     std::deque<Job> q_;
     std::string held_, busy_;
     uint64_t next_ = 1, busy_seq_ = 0;
+    int64_t slow_said_ = -kSlowGapMs;
     std::vector<uint64_t> failed_;
     std::vector<PersistMade> made_;
     std::vector<dev_t> rofs_;

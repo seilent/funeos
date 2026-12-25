@@ -483,6 +483,7 @@ constexpr bool gpu_kind_rows_fit()
 
 static_assert(gpu_kind_rows_fit(), "a class holds a buffer for every id row of one kind");
 
+static_assert(gpu_piece_rows(kClsScreen) <= kGlPieces, "the screen class's piece rows fit one layer's pieces");
 static_assert(gpu_piece_rows(kClsQph) <= kGlPieces && gpu_piece_rows(kClsQph) <= kGpuClassCounts[(size_t)kClsQph],
               "the quickplay level's piece rows each bind a buffer of their class and fit one layer's pieces");
 static_assert(gpu_piece_rows(kClsPanel) >= 2 && gpu_piece_rows(kClsPanel) <= kGlPieces &&
@@ -1160,7 +1161,9 @@ private:
     int id_key(uint16_t layer) const;
     bool id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, LayerRef& r, GpuKind& kind) const;
     int id_ask(uint16_t layer, const FrameSources& src, bool frame = false);
-    template <class Fn> bool rows_free(Fn&& of);
+    enum class Rows { None, Wait, Freed };
+    template <class Fn> Rows rows_free(Fn&& of, bool later, uint32_t done);
+    bool drawn_later(int key);
     int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces, bool tight = false,
                 bool frame = false);
     int piece_keys(uint16_t layer, int* keys) const;
@@ -1314,6 +1317,9 @@ private:
     uint64_t warm_aside_ = 0;
     bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false, busy_now_ = false;
     bool rows_wait_ = false, row_wait_ = false;
+    std::vector<uint16_t> later_;
+    const Frame* later_f_ = nullptr;
+    const FrameSources* later_src_ = nullptr;
     bool snap_only_ = false, snap_missed_ = false, snap_bar_ = false;
     bool parts_said_ = false;
     mutable bool fmt_said_ = false, stand_used_ = false, stand_on_ = false, stand_said_ = false;

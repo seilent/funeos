@@ -82,6 +82,7 @@ ratchet|retained|ui/frame.cpp|held_case|2
 ratchet|retained|ui/frame.h|FrameSources|2
 ratchet|retained|ui/frame.h|RetainedOps|1
 ratchet|retained|ui/glbackend.cpp|GlBackend::collect|2
+ratchet|retained|ui/glbackend.cpp|GlBackend::drawn_later|2
 ratchet|retained|ui/glbackend.cpp|GlBackend::group_source|2
 ratchet|retained|ui/glbackend.cpp|GlBackend::uploads|3
 ratchet|retained|ui/gllower.cpp|Lower|2

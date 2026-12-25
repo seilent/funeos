@@ -1169,18 +1169,46 @@ int GlBackend::id_ask(uint16_t layer, const FrameSources& src, bool frame)
     return k ? k : -1;
 }
 
-template <class Fn> bool GlBackend::rows_free(Fn&& of)
+bool GlBackend::drawn_later(int key)
 {
-    auto ours = [&](int k) { return std::find(cur_.begin(), cur_.end(), k) != cur_.end(); };
-    auto drop = [&](uint16_t k) { return k >= kGpuIdKey0 && of(k) && !ours(k); };
-    for (int k = kGpuIdKey0; k <= kGpuKeys; k++)
-        row_wait_ = row_wait_ || drop((uint16_t)k);
-    if (!row_wait_ || !p_->ready())
-        return false;
-    size_t n = posted_.size() + pins_.size();
+    const Frame* f = std::exchange(later_f_, nullptr);
+    for (int i = 0; f && i < f->n; i++) {
+        auto add = [&](const Op& o) {
+            int keys[kGlPieces], n = 0;
+            if (o.kind == OpKind::Quad || o.kind == OpKind::Strip)
+                n = layer_keys(o.layer, keys);
+            later_.insert(later_.end(), keys, keys + n);
+        };
+        RetainedOps ro;
+        if (!later_src_->retained(f->ops[i], ro))
+            add(f->ops[i]);
+        for (int k = 0; k < ro.n; k++)
+            add(ro.ops[k]);
+    }
+    return std::find(later_.begin(), later_.end(), key) != later_.end();
+}
+
+template <class Fn> GlBackend::Rows GlBackend::rows_free(Fn&& of, bool later, uint32_t done)
+{
+    bool any = false, busy = false;
+    auto theirs = [&](int k) {
+        return k >= kGpuIdKey0 && of(k) && std::find(cur_.begin(), cur_.end(), k) == cur_.end();
+    };
+    auto drop = [&](int k) { return theirs(k) && (later || !drawn_later(k)); };
+    for (int k = kGpuIdKey0; k <= kGpuKeys; k++) {
+        row_wait_ = row_wait_ || theirs(k);
+        if (!drop(k))
+            continue;
+        any = true;
+        busy = busy || (table_.bound(k) && table_.sampled(k, done));
+    }
+    if (!any)
+        return Rows::None;
+    if (!p_->ready())
+        return Rows::Wait;
+    size_t n = posted_.size();
     posted_.erase(std::remove_if(posted_.begin(), posted_.end(), drop), posted_.end());
-    pins_.erase(std::remove_if(pins_.begin(), pins_.end(), drop), pins_.end());
-    return posted_.size() + pins_.size() < n;
+    return posted_.size() < n ? Rows::Freed : busy ? Rows::Wait : Rows::None;
 }
 
 int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces, bool tight,
@@ -1248,11 +1276,11 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
     int best = 0;
     int64_t best_area = 0;
     bool best_vacant = false;
-    auto pick = [&](bool take) {
+    auto pick = [&](bool take, bool later) {
         for (int k = kGpuIdKey0; k <= kGpuKeys; k++) {
             uint16_t was = id_layers_[(size_t)(k - kGpuIdKey0)];
             bool vacant = !was;
-            if (k == have || !fits(k) || (!vacant && !take && in_sets(was)) ||
+            if (k == have || !fits(k) || (!vacant && (take ? !later && drawn_later(k) : in_sets(was))) ||
                 ((!vacant || table_.bound(k)) && !spare(k)))
                 continue;
             int64_t area = (int64_t)shape(k).w * shape(k).h;
@@ -1265,9 +1293,9 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
             }
         }
     };
-    pick(false);
+    pick(false, false);
     if (!best && frame && !kept) {
-        pick(true);
+        pick(true, false);
         if (best)
             log_info("funeos: gl rows short: layer %u takes key %d of warm layer %u\n", (unsigned)layer, best,
                      (unsigned)id_layers_[(size_t)(best - kGpuIdKey0)]);
@@ -1276,9 +1304,21 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
         return have;
     if (kept)
         id_layers_[(size_t)(have - kGpuIdKey0)] = 0;
-    if (!best && frame && rows_free([&](int k) { return k != have && fits(k); })) {
-        log_info("funeos: gl rows short: layer %u lets the rows of the frame before go\n", (unsigned)layer);
-        return id_make(layer, kind, w, h, bufs, cover, pieces, tight, true);
+    if (!best && frame) {
+        auto rows = [&](int k) { return k != have && fits(k); };
+        Rows r = rows_free(rows, false, done);
+        if (r == Rows::None) {
+            pick(true, true);
+            if (best)
+                log_info("funeos: gl rows short: layer %u takes key %d of layer %u, drawn later in the frame\n",
+                         (unsigned)layer, best, (unsigned)id_layers_[(size_t)(best - kGpuIdKey0)]);
+            else
+                r = rows_free(rows, true, done);
+        }
+        if (r == Rows::Freed) {
+            log_info("funeos: gl rows short: layer %u lets the rows of the frame before go\n", (unsigned)layer);
+            return id_make(layer, kind, w, h, bufs, cover, pieces, tight, true);
+        }
     }
     if (!best) {
         bool any = false;
@@ -1397,11 +1437,11 @@ int GlBackend::piece_make(uint16_t layer, GpuKind kind, int w, bool frame)
     n = got = piece_keys(layer, keys);
     if (n == need)
         return keys[0];
-    bool take = false;
+    bool take = false, later = false;
     auto spare = [&](int k) {
         uint16_t was = id_layers_[(size_t)(k - kGpuIdKey0)];
         return gpu_key_def(k).piece && gpu_key_def(k).cls == cls && was != layer &&
-               !(was && !take && in_sets(was)) &&
+               !(was && (take ? !later && drawn_later(k) : in_sets(was))) &&
                !keep(k) && !(table_.bound(k) && table_.sampled(k, done));
     };
     auto count = [&] {
@@ -1413,28 +1453,43 @@ int GlBackend::piece_make(uint16_t layer, GpuKind kind, int w, bool frame)
     auto theirs = [&](int k) {
         return gpu_key_def(k).piece && gpu_key_def(k).cls == cls && id_layers_[(size_t)(k - kGpuIdKey0)] != layer;
     };
+    auto let_go = [&] {
+        Rows r = rows_free(theirs, later, done);
+        while (r == Rows::Freed && !count())
+            r = rows_free(theirs, later, done);
+        return r;
+    };
     if (!count() && frame) {
+        const char* of = "a warm layer";
+        size_t posted = posted_.size();
         take = true;
-        bool warm = count();
-        if (!warm && rows_free(theirs))
-            count();
+        if (!count() && let_go() == Rows::None) {
+            of = "a layer drawn later in the frame";
+            later = true;
+            if (!count())
+                let_go();
+        } else if (posted_.size() < posted) {
+            of = "the frame before";
+        }
         if (got >= need)
-            log_info("funeos: gl rows short: layer %u takes the pieces of %s\n", (unsigned)layer,
-                     warm ? "a warm layer" : "the frame before");
+            log_info("funeos: gl rows short: layer %u takes the pieces of %s\n", (unsigned)layer, of);
     }
     if (got < need)
         return 0;
-    for (int k = kGpuIdKey0; k <= kGpuKeys && n < need; k++) {
-        if (!spare(k))
-            continue;
-        if (table_.bound(k))
-            evict(k);
-        id_layers_[(size_t)(k - kGpuIdKey0)] = layer;
-        paint_wipe(paint_[(size_t)k]);
-        paint_[(size_t)k] = PaintRec{};
-        master_[(size_t)k] = MasterRec{};
-        recs_[(size_t)k].left = recs_[(size_t)k].seen = 0;
-        n++;
+    for (bool last : {false, later}) {
+        later = last;
+        for (int k = kGpuIdKey0; k <= kGpuKeys && n < need; k++) {
+            if (!spare(k))
+                continue;
+            if (table_.bound(k))
+                evict(k);
+            id_layers_[(size_t)(k - kGpuIdKey0)] = layer;
+            paint_wipe(paint_[(size_t)k]);
+            paint_[(size_t)k] = PaintRec{};
+            master_[(size_t)k] = MasterRec{};
+            recs_[(size_t)k].left = recs_[(size_t)k].seen = 0;
+            n++;
+        }
     }
     return piece_keys(layer, keys) > 0 ? keys[0] : 0;
 }
@@ -4455,9 +4510,12 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
     cur_.clear();
     left_ask_.reset();
     no_key_ = rows_wait_ = false;
+    later_.clear();
     if (!open_)
         return;
     shrink();
+    later_f_ = &f;
+    later_src_ = &src;
     if (evict_)
         frame_++;
     dev_grow_ = dev_misfit_ > 0 && !dev_late_ && std::strcmp(f.label, "overlay") == 0;
@@ -4537,6 +4595,7 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
         }
     }
     dev_grow_ = false;
+    later_f_ = nullptr;
     stamp_++;
     for (uint16_t k : cur_) {
         recs_[k].seen = stamp_;

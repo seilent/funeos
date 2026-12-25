@@ -23,7 +23,7 @@ constexpr const char* kCommonsBase = "https://commons.wikimedia.org";
 constexpr const char* kDeezerBase = "https://api.deezer.com";
 constexpr const char* kCaaBase = "https://coverartarchive.org";
 constexpr const char* kArtMail = "github@seilent.net";
-constexpr const char* kDeezerEmpty = "d41d8cd98f00b204e9800998ecf8427e";
+constexpr const char* kDeezerEmpty[] = {"d41d8cd98f00b204e9800998ecf8427e", "e23066163f21176a822b54001ee648a2"};
 constexpr uint64_t kArtJsonCap = 512 * 1024;
 constexpr size_t kArtParse = 2 * kArtJsonCap;
 constexpr bool kArtBig = board::kBackdropW >= 720;
@@ -97,7 +97,9 @@ int art_side(const std::string& t) { return (int)std::clamp<int64_t>(jnum(t).l, 
 bool deezer_real(const std::string& u, const char* kind)
 {
     std::string k = std::string("/") + kind + "/";
-    return http_url(u) && u.find(k + "/") == std::string::npos && u.find(k + kDeezerEmpty + "/") == std::string::npos;
+    return http_url(u) && u.find(k + "/") == std::string::npos &&
+           std::none_of(std::begin(kDeezerEmpty), std::end(kDeezerEmpty),
+                        [&](const char* id) { return u.find(k + id + "/") != std::string::npos; });
 }
 
 FetchAsk json_ask(const std::string& url, const std::string& agent, const std::vector<std::string>& hosts)

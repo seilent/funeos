@@ -11,10 +11,11 @@ fix=$repo/build/pkg/exfatprogs-fsck-fix.patch
 fdp=$repo/build/pkg/exfatprogs-fsck-fd.patch
 nmp=$repo/build/pkg/exfatprogs-fsck-nomem.patch
 nap=$repo/build/pkg/exfatprogs-fsck-names.patch
+onp=$repo/build/pkg/exfatprogs-fsck-one.patch
 export SOURCE_DATE_EPOCH=1773100800
 
 if ! pkg_start exfatprogs "$sha" "$(sha256sum < "$patch")" "$(sha256sum < "$fix")" "$(sha256sum < "$fdp")" \
-    "$(sha256sum < "$nmp")" "$(sha256sum < "$nap")"; then
+    "$(sha256sum < "$nmp")" "$(sha256sum < "$nap")" "$(sha256sum < "$onp")"; then
     echo "$dst"
     exit 0
 fi
@@ -26,6 +27,7 @@ patch -p1 -s --no-backup-if-mismatch < "$fix" || { echo "$me: $fix does not appl
 patch -p1 -s --no-backup-if-mismatch < "$fdp" || { echo "$me: $fdp does not apply" >&2; exit 1; }
 patch -p1 -s --no-backup-if-mismatch < "$nmp" || { echo "$me: $nmp does not apply" >&2; exit 1; }
 patch -p1 -s --no-backup-if-mismatch < "$nap" || { echo "$me: $nap does not apply" >&2; exit 1; }
+patch -p1 -s --no-backup-if-mismatch < "$onp" || { echo "$me: $onp does not apply" >&2; exit 1; }
 ./configure --host="$tc_host" CC="$cc" AR="$bin/$tc_host-ar" RANLIB="$bin/$tc_host-ranlib" CFLAGS="$cflags" \
     LDFLAGS="-static -Wl,--gc-sections" --prefix=/usr > build.log 2>&1 ||
     { tail -n 30 build.log >&2; echo "$me: configure failed, $src/build.log" >&2; exit 1; }

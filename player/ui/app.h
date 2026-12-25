@@ -4930,6 +4930,8 @@ private:
     uint64_t peek_stamp(int64_t now);
     uint64_t menu_sig(int64_t now, bool glows = true);
     bool peek_holds(int64_t now);
+    void peek_try(bool cut, uint64_t sig, uint32_t lost);
+    bool peek_waits() const;
     bool menu_holds(int64_t now);
     void build_peek(int64_t now, const char* site);
     bool peek_banded();
@@ -7484,7 +7486,7 @@ private:
     struct SpriteRun {
         int stage = 0, row = 0, done = 0, rows = 0;
         uint64_t sig = 0;
-        uint32_t gen = 0;
+        uint32_t gen = 0, lost = 0;
         bool retry = false, owed = false;
         int64_t ns[4] = {}, top[4] = {}, was[4] = {};
     } peek_run_, menu_run_, qp_run_;
@@ -7516,6 +7518,8 @@ private:
     } fbands_;
     uint32_t peek_runs_ = 0, menu_runs_ = 0, qp_runs_ = 0;
     uint64_t peek_tried_ = 0;
+    uint32_t peek_lost_ = 0;
+    bool peek_short_ = false;
     int sprite_bands_ = -1;
     bool fitted_ = false, floored_ = false, still_said_ = false, sliced_ = false;
     int still_ = 0, undrawn_ = 0;

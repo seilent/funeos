@@ -858,6 +858,8 @@ void App::qp_dirty()
     qp_gen_++;
     qp_changed_at_ = now_;
     peek_stale_ = pan_stale_ = true;
+    peek_short_ = false;
+    peek_unknown_ = 0;
     front_dirty_ = true;
 }
 
@@ -1398,6 +1400,16 @@ uint64_t App::menu_sig(int64_t now, bool glows)
     return h ? h : 1;
 }
 
+void App::peek_try(bool cut, uint64_t sig, uint32_t lost)
+{
+    peek_short_ = cut;
+    peek_tried_ = cut ? sig : 0;
+    peek_lost_ = lost;
+}
+
+[[gnu::section(".saverstart.peek_waits")]]
+bool App::peek_waits() const { return peek_short_ && peek_lost_ == tiles_.lost(); }
+
 [[gnu::section(".saverstart.peek_holds")]]
 bool App::peek_holds(int64_t now)
 {
@@ -1441,7 +1453,7 @@ void App::build_peek(int64_t now, const char* site)
     peek_stale_ = qp_.retrying();
     uint64_t sig = peek_stamp(now);
     peek_sig_ = peek_stale_ ? 0 : sig;
-    peek_tried_ = peek_stale_ ? sig : 0;
+    peek_try(peek_stale_, sig, tiles_.lost());
     peek_drawn_ = -1;
     peek_builds_++;
     if (peek_unknown_)
@@ -1485,7 +1497,7 @@ void App::move_peek(int64_t now)
 void App::peek_live(int64_t now)
 {
     if (qp_front_ || !prefs().quickplay || !peek_stale_ ||
-        (!peek_run_.stage && (peek_holds(now) || (peek_tried_ && peek_stamp(now) == peek_tried_))))
+        (!peek_run_.stage && (peek_holds(now) || (peek_waits() && peek_stamp(now) == peek_tried_))))
         return;
     if (peek_banded()) {
         peek_slices(now, true);
@@ -1612,7 +1624,7 @@ bool App::sprite_due(int64_t now)
     }
     uint64_t sig = peek_stamp(now);
     if (!sig) {
-        if (home && !peek_unknown_) {
+        if (home && !peek_waits()) {
             peek_unknown_ = 1;
             peek_drawn_ = -1;
         }
@@ -1623,7 +1635,7 @@ bool App::sprite_due(int64_t now)
         peek_stale_ = false;
         return false;
     }
-    if (!peek_run_.stage && sig == peek_tried_)
+    if (!peek_run_.stage && peek_waits() && sig == peek_tried_)
         return false;
     bool gate = gate_room() <= 0;
     bool lent = board::kSaverGroundCut && (qp_loan_ || lent_mask_);
@@ -1670,10 +1682,10 @@ const char* App::peek_whole(int64_t now)
         return peek_builds_ || peek_runs_ ? "ensure dropped" : "ensure first";
     if (peek_fallback_)
         return "ensure fallback";
+    if (peek_waits() && peek_stamp(now) == peek_tried_)
+        return nullptr;
     if (peek_unknown_ == 1)
         return "ensure unknown";
-    if (peek_tried_ && peek_stamp(now) == peek_tried_)
-        return nullptr;
     if (!board::kMipPan || !prebuild_on_ || sprite_bands_ == 0)
         return "ensure off";
     if (gate_room() <= 0)
@@ -1728,6 +1740,7 @@ void App::peek_slices(int64_t now, bool all)
                     qpb_.ok = false;
                     qp_run_.stage = 0;
                     r.gen = qp_gen_;
+                    r.lost = tiles_.lost();
                 }
                 Rect b{0, r.row, kPortraitW, all ? kPortraitH : std::min(kPortraitH, r.row + band)};
                 bool ok = true;
@@ -1769,8 +1782,10 @@ void App::peek_slices(int64_t now, bool all)
                     qp_.set_retry(r.retry);
                     peek_stale_ = r.retry || (hold && (!sig || sig != r.sig || r.gen != qp_gen_));
                     peek_sig_ = r.retry ? 0 : r.sig;
-                    peek_tried_ = r.retry ? r.sig : 0;
+                    peek_try(r.retry, r.sig, r.lost);
                     peek_runs_++;
+                    if (peek_unknown_)
+                        peek_unknown_ = 2;
                     r.stage = r.rows = 0;
                     peek_decays_ = 0;
                     peek_fallback_ = false;
@@ -2477,6 +2492,7 @@ void App::qp_focus(bool front, int64_t now)
     qp_front_ = front;
     pan_.set(front ? kOne : 0);
     menu_stale_ = peek_stale_ = front_dirty_ = full_ = staled("qp_focus");
+    peek_short_ = false;
     peek_drawn_ = -1;
 }
 
@@ -2784,6 +2800,7 @@ void App::pan_stop(int64_t now)
         menu_stale_ = staled("pan_stop");
     } else {
         peek_stale_ = true;
+        peek_short_ = false;
         full_ = true;
         peek_drawn_ = -1;
     }
@@ -2802,8 +2819,10 @@ void App::pan_drop()
         menu_sig_ = 0;
     if (qp_front_)
         menu_stale_ = staled("pan_drop");
-    else
+    else {
         peek_stale_ = true;
+        peek_short_ = false;
+    }
 }
 
 void App::pan_end(bool commit, int64_t now)
@@ -3989,9 +4008,9 @@ void App::pan_finish(int64_t now)
 #ifdef FD_GL
             peek_gen_++;
 #endif
-            peek_stale_ = pan_stale_ || pan_front_;
+            peek_stale_ = pan_stale_ || pan_front_ || qp_.page_owes(qp_view_top(), kPortraitH);
             peek_sig_ = 0;
-            peek_tried_ = 0;
+            peek_try(false, 0, 0);
             peek_run_.stage = peek_run_.rows = 0;
             peek_held_ = false;
             peek_off_ = qp_.offset();
@@ -16756,6 +16775,7 @@ void App::lock_end()
     lock_.rest();
     lock_warm_set();
     menu_stale_ = peek_stale_ = staled("lock_end");
+    peek_short_ = false;
     saver_cover_drop();
     full_redraw("lock_end");
 }
@@ -36301,8 +36321,8 @@ const char* App::animating_term(bool pan) const
         return "home_press_.stale(now_) || home_items_.stale(now_)";
     if (alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ring_drawn_ || peek_enter_.end() > drawn_at_)
         return "alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ri...";
-    if ((qp_stale() || (peek_stale_ && qp_.retrying() && !peek_tried_)) && !pan_drag_)
-        return "(qp_stale() || (peek_stale_ && qp_.retrying() && !peek_tried_)) && !pan_drag_";
+    if (qp_stale() && !pan_drag_)
+        return "qp_stale() && !pan_drag_";
     for (const Item& it : items_)
         if (it.alpha.end() > drawn_at_)
             return "it.alpha.end() > drawn_at_";
@@ -65681,6 +65701,7 @@ void App::nav_layout()
     settings_.fit_bottom();
     drawn_.clear();
     menu_stale_ = peek_stale_ = staled("nav_layout");
+    peek_short_ = false;
     page_redraw("nav_layout");
 }
 

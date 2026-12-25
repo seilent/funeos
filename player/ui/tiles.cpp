@@ -830,6 +830,7 @@ bool TileCache::first(uint32_t track, int px)
         if (svc_)
             svc_->drop(pending_[i].src.id, first_px_);
         dropped_++;
+        lost_++;
         pending_.erase(i);
     }
     first_px_ = px;
@@ -888,6 +889,8 @@ const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, 
         pending_[i].ahead = false;
         svc_->request(s, px, alt, asking_);
     } else {
+        if (!pending_[i].in)
+            svc_->request(s, px, alt, asking_);
         pending_[i].pane = nullptr;
         pending_[i].in = true;
         if (asking_)
@@ -950,6 +953,7 @@ bool TileCache::pump()
                 if (st != panes_.end())
                     st->second.cancelled++;
                 any = any || p.in;
+                lost_ += !p.pane;
                 pending_.erase(i);
             }
             continue;

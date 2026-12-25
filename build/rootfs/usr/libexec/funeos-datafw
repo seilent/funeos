@@ -723,9 +723,7 @@ copy_logs() {
         "$d/cardfw.flashed"; do
         one "$f" "$p/${f##*/}" "$c" || return 1
     done
-    if [ -f "$d/crash.rec" ] && [ ! -L "$d/crash.rec" ]; then
-        cp "$d/crash.rec" "$p/crash.rec" || return 1
-    fi
+    one "$d/crash.rec" "$p/crash.rec" "$c" || return 1
     if real "$d/kcrash"; then
         mkdir "$p/kcrash" || return 1
         for f in "$d"/kcrash/*; do
@@ -739,7 +737,7 @@ copy_logs() {
     fi
     if [ ! -L "$d/settings.ini" ]; then
         s=$tw/s
-        ( umask 077 && ini drop secret "$d/settings.ini" > "$s" ) && masked "$s" "$p/settings.ini" ||
+        ( umask 077 && ini drop "secret unknown" "$d/settings.ini" > "$s" ) && masked "$s" "$p/settings.ini" ||
             { rm -f "$s"; return 1; }
         rm -f "$s"
     fi

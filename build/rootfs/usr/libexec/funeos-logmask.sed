@@ -25,6 +25,7 @@ s/\(needed for SSID \).*/\1xx/
 s/^\(Name=\).*/\1xx/
 s/^\(Key=\).*/\1xx/
 s/\(psk=\).*/\1xx/
+s/\(settings devName \).*/\1xx/
 s/\(web [a-z0-9 ]*from \)[0-9]*\.[0-9]*\.[0-9]*\.[0-9]*/\1xx/
 s/\(serialno=\)[^ ]*/\1xx/g
 s/\(SerialNumber: *\).*/\1xx/

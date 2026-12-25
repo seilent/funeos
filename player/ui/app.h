@@ -4629,7 +4629,7 @@ private:
     bool np_page_thumb_due() const;
     bool np_page_focus_due() const;
     bool np_page_due() const;
-    void np_page_step(Presenter& p);
+    void np_page_step();
     void np_page_lit(PageId id, int64_t at);
     void np_page_thumb(PageId id, int64_t at);
     void np_page_said(const StackEntry& e, bool press);
@@ -5992,7 +5992,8 @@ private:
     int page_accents(PageId id, Rect* out, Rect clip);
     static bool page_covers(PageId id);
 #ifdef FD_GL
-    void np_page_land(PageId id);
+    void np_page_land(PageId id, int rows);
+    void np_page_turn(bool busy);
     void np_page_focus(PageId id, int64_t at);
     void page_warm_set();
     void twin_key_note(const char* at, const PrepStamp& k);
@@ -6217,7 +6218,7 @@ private:
         NavBar::Look np_nav_look;
         NpForm np_form = NpForm::Page;
         NpLeave np_leave = NpLeave::Pane;
-        int np_slice = 0, np_slices = 2, np_per = 1, np_hinge = 0, np_eye = 0, np_in_eye = 0, np_in_d = 1,
+        int np_from = 0, np_slice = 0, np_slices = 2, np_per = 1, np_hinge = 0, np_eye = 0, np_in_eye = 0, np_in_d = 1,
             np_paned = 1, np_d = 1, np_pd = 1, np_peye = 0, np_cx = 0, np_qp_hinge = 0, np_qp_d = 1, np_qp_eye = 0,
             np_qp_cx = 0, np_peek_hinge = 0, np_peek_d = 1, np_peek_eye = 0, np_heye = 0;
         bool np_home_eye = false;
@@ -6401,9 +6402,9 @@ private:
     LayerBuf np_page_{1, 1};
     UnderKey np_page_held_;
     Rect np_page_band_, np_page_glyph_, np_page_drew_;
-    int64_t np_page_retry_at_ = -1;
+    int64_t np_page_retry_at_ = -1, np_page_from_ = -1;
     DamageLog under_log_;
-    bool np_page_on_ = false, np_under_on_ = false, np_ahead_ = false, np_ahead_on_ = false;
+    bool np_page_on_ = false, np_page_whole_ = false, np_under_on_ = false, np_ahead_ = false, np_ahead_on_ = false;
     uint32_t np_page_gen_ = 0, np_page_ground_ = tok::key_layer, entry_serial_ = 0, under_base_ = 0, under_shown_ = 0;
 #ifdef FD_GL
     Presenter* gpu_p_ = nullptr;

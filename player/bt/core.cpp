@@ -1826,11 +1826,12 @@ void BtCore::start(bool safe, int64_t now)
     }
     if (!enabled()) {
         m_.stopped = true;
-        port_.run({"stop"}, nullptr);
-        log_event("funeos: bluetooth stopped at start, %s\n", m_.radio ? "receiver out of scope" : "radio off");
+        if (port_.run({"stop"}, nullptr) == 0)
+            log_event("funeos: bluetooth stopped at start, %s\n", m_.radio ? "receiver out of scope" : "radio off");
         return;
     }
-    if (!port_.marked() && port_.run({"init"}, nullptr) != 0) {
+    bool was_up = port_.marked();
+    if (!was_up && port_.run({"init"}, nullptr) != 0) {
         fail(BtRow::Init, now);
         return;
     }
@@ -1839,6 +1840,8 @@ void BtCore::start(bool safe, int64_t now)
         return;
     }
     connected_ = true;
+    if (was_up && !hosted_)
+        adapter_deadline_ = now + kBtAdapterMs;
 }
 
 void BtCore::drop_stack(bool lost, const char* end)
@@ -2197,16 +2200,17 @@ void BtCore::teardown()
     stop_due_ = true;
 }
 
-void BtCore::finish_exit()
+bool BtCore::finish_exit()
 {
     if (!stop_due_)
-        return;
+        return false;
     stop_due_ = false;
-    port_.run({"stop"}, nullptr);
+    bool done = port_.run({"stop"}, nullptr) == 0;
     exiting_ = false;
     int n = 0;
     if (port_.queued_scope(n))
         scope(n);
+    return done;
 }
 
 void BtCore::on_bus_lost(int64_t now)
@@ -5897,8 +5901,8 @@ void BtCore::finish_suspend()
 {
     suspend_until_ = -1;
     drop_stack();
-    port_.run({"stop"}, nullptr);
-    log_event("funeos: bluetooth suspend, stack down\n");
+    if (port_.run({"stop"}, nullptr) == 0)
+        log_event("funeos: bluetooth suspend, stack down\n");
     suspended_ = true;
     redo_at_ = -1;
     fails_ = 0;

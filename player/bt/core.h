@@ -279,7 +279,7 @@ public:
     void phone_wake(int64_t now);
     void converge(int64_t now);
     bool stop_due() const { return stop_due_; }
-    void finish_exit();
+    bool finish_exit();
     bool take_ready(int64_t& since);
     bool enabled() const
     {

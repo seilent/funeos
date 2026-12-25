@@ -33,6 +33,7 @@ namespace {
 
 const int64_t kScanWindowMs = 60000;
 const int64_t kSniffDrainMs = 3000;
+const int64_t kStopEndMs = 10000;
 const int kSniffSends = 4;
 const uint8_t kModeSniff = 2;
 
@@ -215,20 +216,19 @@ int Bt::run(const std::vector<std::string>& args, std::string* out)
             out->clear();
         return 0;
     }
-    bool stop_verb = args[0] == "stop";
-    if (down_ && !stop_verb)
+    if (down_)
         return -1;
     std::vector<std::string> argv = {o_.shell, o_.tool};
     argv.insert(argv.end(), args.begin(), args.end());
     std::string got;
     bool cut = false;
-    int rc = spawn_for(argv, kSpawnNoBound, stop_verb ? nullptr : &down_, got, cut);
+    int rc = spawn_for(argv, kSpawnNoBound, &down_, got, cut, nullptr, args[0] == "stop" ? kStopEndMs : 0);
     if (out)
         *out = got;
     if (cut)
-        printf("funeos: bluetooth helper %s %s cut by the stop\n", o_.tool.c_str(), args[0].c_str());
-    else if (rc != 0 && args.size() == 1 && args[0] == "init")
-        printf("funeos: bluetooth helper %s init failed, exit %d\n", o_.tool.c_str(), rc);
+        printf("funeos: bluetooth helper %s %s ended at the player's quit\n", o_.tool.c_str(), args[0].c_str());
+    else if (rc != 0 && args.size() == 1)
+        printf("funeos: bluetooth helper %s %s failed, exit %d\n", o_.tool.c_str(), args[0].c_str(), rc);
     return rc;
 }
 
@@ -664,8 +664,8 @@ void Bt::loop()
         publish();
         if (core_.stop_due()) {
             int64_t t0 = bt_now_ms();
-            core_.finish_exit();
-            log_event("funeos: bluetooth stopped in %lld ms\n", (long long)(bt_now_ms() - t0));
+            if (core_.finish_exit())
+                log_event("funeos: bluetooth stopped in %lld ms\n", (long long)(bt_now_ms() - t0));
             core_.converge(bt_now_ms());
             publish();
         }

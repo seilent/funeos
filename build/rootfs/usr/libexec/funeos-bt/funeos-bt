@@ -628,6 +628,7 @@ cmd_init() {
 
 cmd_stop() {
     take "$wait" kill
+    trap '' TERM
     stop_body
     say "stopped"
     exit 0

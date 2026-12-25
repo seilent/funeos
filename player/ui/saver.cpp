@@ -17040,17 +17040,20 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 less[i] += shrunk(laid[i], gi);
             wide = std::max(wide, (laid[i].row->run.width64 + 63) / 64 - less[i]);
         }
-        bool mirror = hw && body_dir == Dir::Rtl;
+        const bool back = body_dir == Dir::Rtl, mirror = hw && back;
         for (size_t i = 0; i < laid.size(); i++) {
             const Row& r = laid[i];
             int x0 = hw ? hw : (wide - (r.row->run.width64 + 63) / 64 + less[i]) / 2, shift = 0,
                 drop = fx_round(fx_mul(lay->kana_drop, fx_int(r.st->px)));
+            const int right = wide - (r.row->run.width64 + 63) / 64 + less[i];
             if (mirror)
-                x0 = wide - (r.row->run.width64 + 63) / 64 + less[i];
-            if (lay->indent && !hw && !r.part)
-                x0 = (r.id - first) * fx_round(fx_mul(lay->indent, fx_int(st.px)));
+                x0 = right;
+            if (lay->indent && !hw && !r.part) {
+                int in = (r.id - first) * fx_round(fx_mul(lay->indent, fx_int(st.px)));
+                x0 = back ? right - in : in;
+            }
             if (int kx = lay->part[std::min<int>(l.part, lay->parts - 1)].anchor % 3; lay->flush && !hw && kx != kMvMid)
-                x0 = kx == kMvLeft ? 0 : wide - (r.row->run.width64 + 63) / 64 + less[i];
+                x0 = kx == kMvLeft && !back ? 0 : right;
             int zig = r.part ? 0 : fx_round(fx_mul(lay->zig, fx_int(r.st->px))) / 2, zn = 0, zo = 0;
             for (size_t gi = 0; gi < r.row->run.g.size(); gi++) {
                 const GlyphRun::G& q = r.row->run.g[gi];

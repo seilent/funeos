@@ -9846,10 +9846,18 @@ void App::lyrics_offset_changed()
         return;
     std::vector<LrcLine> was = std::move(lyrics_.lines);
     lyrics_loaded();
-    bool same = was.size() == lyrics_.lines.size() &&
-                std::equal(was.begin(), was.end(), lyrics_.lines.begin(),
-                           [](const LrcLine& a, const LrcLine& b) { return a.text == b.text; });
-    if (same)
+    auto cut = [](const std::vector<LrcWord>& a, const std::vector<LrcWord>& b) {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                          [](const LrcWord& x, const LrcWord& y) { return x.byte == y.byte; });
+    };
+    auto role = [&](const LrcRole& a, const LrcRole& b) {
+        return a.kind == b.kind && a.text == b.text && cut(a.words, b.words);
+    };
+    auto line = [&](const LrcLine& a, const LrcLine& b) {
+        return a.text == b.text && cut(a.words, b.words) &&
+               std::equal(a.roles.begin(), a.roles.end(), b.roles.begin(), b.roles.end(), role);
+    };
+    if (std::equal(was.begin(), was.end(), lyrics_.lines.begin(), lyrics_.lines.end(), line))
         np_.lyrics_retimed();
     else
         np_.lyrics_changed();

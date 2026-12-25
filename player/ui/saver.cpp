@@ -1271,6 +1271,14 @@ Rect mv_part_frame(const MvLook& k, uint8_t layout, const MvPart& at, Rect& win,
     wk = mv_window(k, layout, at, win);
     if (wk >= 2 && !lay.win_dy)
         f = mv_inner(win, wk);
+    if (wk == 4 && !f.empty()) {
+        int bar = 0;
+        for (uint16_t i = 0; i < k.n_events; i++)
+            if (const MvEvent& e = k.events[i];
+                e.kind == MvEvKind::Bars && e.group == MvEvGroup::Over && e.at == MvMark::TrackStart)
+                bar = std::max(bar, fx_round(fx_mul(e.side, fx_int(kPortraitW))));
+        (win.x0 > 0 ? f.x1 : f.x0) += win.x0 > 0 ? -bar : bar;
+    }
     if (!f.empty() && lay.own_y && at.anchor / 3 != kMvBottom) {
         int d = at.anchor / 3 == kMvTop ? f.y1 - py : std::min(py - f.y0, f.y1 - py);
         f.y0 = at.anchor / 3 == kMvTop ? py : py - d;

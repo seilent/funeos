@@ -10050,6 +10050,13 @@ bool App::list_home(int64_t now)
     return true;
 }
 
+void App::lyrics_offset_seen()
+{
+    uint64_t id = player_ && lyrics_.track == player_->track() ? offset_id(lyrics_.track) : 0;
+    if (id && lyric_live(id) != lyrics_.offset_ms)
+        lyrics_offset_changed();
+}
+
 void App::lyrics_offset_changed()
 {
     if (lyrics_.track == kNone || lyrics_.pending)
@@ -31787,6 +31794,7 @@ void App::np_moved(uint32_t t)
     if (lyr_hand_track_ == was)
         lyr_hand_track_ = t;
     np_.rows_changed();
+    lyrics_offset_seen();
 }
 
 void App::poll_player(int64_t now)
@@ -32468,8 +32476,12 @@ void App::tick_at(int64_t now)
         if (marks_)
             marks_->flush();
     }
-    if (marks_)
+    if (marks_) {
+        uint32_t was = marks_->offsets_rev();
         marks_->poll();
+        if (marks_->offsets_rev() != was)
+            lyrics_offset_seen();
+    }
     if (!style_on()) {
         if (over_ == Over::PullDown) {
             status_refresh(now);

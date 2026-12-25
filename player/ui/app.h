@@ -3678,6 +3678,7 @@ private:
     void lyrics_loaded();
     void lyrics_text();
     void lyrics_offset_changed();
+    void lyrics_offset_seen();
     int32_t lyric_live(uint64_t id) const;
     uint64_t lyrics_id() const;
     void open_lyrics_sheet(int64_t now);

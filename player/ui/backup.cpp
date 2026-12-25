@@ -199,7 +199,7 @@ void App::logs_done(const LogsDone& d, int64_t now)
                 head("data dir busy") || head("card writer lock held by") ? "try again in a minute"
                 : head("card free ") && has(", the logs need ")            ? "card full"
                 : ro && sys_ && sys_->card_checking()                      ? "checking the card"
-                : ro && sys_ && sys_->card_errors()                        ? "card has errors"
+                : ro && sys_ && sys_->card_errors()                        ? "repair the card on a computer"
                 : ro                                                       ? "card read only"
                                                                            : "");
 }

@@ -778,7 +778,7 @@ copy_full() {
         "$t/funeos-wifi.log" "$d/fatfix.log" "$d/fatfix.log.1" "$d/fatfix.out" "$t/funeos.fatck.out" \
         "$t/funeos.fatfix.out" "$d/sleep.log" "$t/funeos-pstore-state" "$t/funeos-rescue.key" "$d/dreboot" \
         "$d/ktext.rec" "$d/ktext.rec.1" "$d/ktext.rec.tmp" "$d/ktext.rec.tm2" "$d/taintreboot" "$d/crash.seen" "$d/shutdown.id" "$d/kstrike" \
-        "$d/fatcheck.vol" "$d/sd.writer" "$d/sd.close" \
+        "$d/fatcheck.vol" "$d/fatfix.pend" "$d/sd.writer" "$d/sd.close" \
         "$t/funeos.crashes" "$d/gpufail" "$t/gpuhung" "$t/funeos-gl.log" "$t/funeos-gl.log.1"; do
         one "$f" "$p/${f##*/}" "$c" || return 1
     done

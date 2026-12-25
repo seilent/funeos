@@ -51,8 +51,11 @@ const char* note_name(SdNote n)
     case SdNote::FormatFailed:
         return "formatting failed";
     case SdNote::ReadOnly:
+    case SdNote::ReadOnlyCheck:
         return "card read only";
     case SdNote::CheckErrors:
+    case SdNote::ErrorsCheck:
+    case SdNote::ErrorsComputer:
         return "card has errors";
     case SdNote::Checked:
         return "card checked";

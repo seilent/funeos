@@ -45,7 +45,10 @@ enum class SdNote {
     FormatUnfinished,
     StorageWaits,
     Ejected,
-    JoinOver
+    JoinOver,
+    ErrorsCheck,
+    ErrorsComputer,
+    ReadOnlyCheck
 };
 enum class DevMatch { Same, Different, Unknown };
 constexpr int kNotWritten = 0, kWriteSent = 1, kWritten = 2;
@@ -417,6 +420,7 @@ private:
     bool hw_ro() const;
     bool adopt_fix();
     bool pend_has(const FatVolume& v) const;
+    void pend_drop();
     bool fix_child(pid_t pid, std::string* cmd = nullptr) const;
     void adopt_done(SdJob& j, bool rw, bool mode, bool wp);
     void format_note(bool ok);

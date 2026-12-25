@@ -50,10 +50,13 @@ static_assert(fd::board::kMem.gate != fd::board::GateMode::Net ||
 static_assert(!fd::board::kMem.ledger || fd::board::kMem.ram_kb > 0, "a ledger board names its ram");
 
 #ifndef FD_BOARD_HEADER
+static_assert(fd::board::kMemFloorKb >= 0 && fd::board::kMemFloorKb < fd::board::kAheadFloorKb,
+              "covers and ahead reads stop before the player gives memory back or ends");
 namespace fd::board {
 constexpr bool kSwapKeys = kKeyPrev >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
 constexpr bool kFourthKey = kKeyPrev < 0 && kKeyPlay >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
 constexpr bool kFilterRow = *kCtlFilter || kNumidFilter > 0;
+constexpr bool kRoomByFree = kMemFloorKb > 0 && kMem.gate_total_kb >= 131072;
 namespace dflt {
 constexpr bool kMemfd = true;
 constexpr int kGlUpSpans = 0;

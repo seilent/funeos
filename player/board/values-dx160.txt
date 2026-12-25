@@ -244,9 +244,10 @@ trait kUsbRole ""
 trait kUsbComposite "/sys/class/android_usb/android0/state"
 trait kUsbMaxPowerByMode 0
 trait kMem {gate=Total,gate_total_kb=344064,gate_net_kb=144760,ledger=1,tiles=134217728,glyphs=21233664,glyphs_scaled=5308416,search=32,search_bytes=4194304,read_ahead=1048576,read_chunk=262144,prefetch=0,art_source=3937428,bt_art_source=791700,ram_kb=2006464,copies=25165824}
+trait kMemFloorKb 65536
 trait kMemPlay {plateau_kb=0,excursion_kb=0}
 trait kArtAhead 0
-trait kAheadFloorKb 9728
+trait kAheadFloorKb 67584
 trait kAheadSwitchKb 5888
 trait kAheadMarginKb 1024
 trait kCmaKb 0
@@ -385,6 +386,7 @@ trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 1
 trait kFourthKey 0
 trait kFilterRow 1
+trait kRoomByFree 1
 trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/S05adb"
 trait kAdbAtStart 0

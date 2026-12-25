@@ -1143,6 +1143,19 @@ size_t TileCache::yield(size_t want, const Image* keep, bool part, bool preloade
     return freed;
 }
 
+size_t TileCache::give_back()
+{
+    size_t was = bytes_;
+    std::vector<uint64_t> out;
+    for (uint64_t k : lru_)
+        if (evictable(k, map_.at(k)) && std::find(set_.begin(), set_.end(), k) == set_.end())
+            out.push_back(k);
+    for (uint64_t k : out)
+        drop(map_.find(k));
+    slot_settle();
+    return was - bytes_;
+}
+
 size_t TileCache::make_room(bool preloaded)
 {
     size_t c = charged() + (board::kMem.tiles - room());

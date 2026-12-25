@@ -16455,7 +16455,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     mk.stamp("fb", at_fb);
     mk.stamp("input", at_input);
     MemGate gate;
-    gate.start({"/proc/self", paths().run, paths().dev}, board::kMem.gate_total_kb);
+    gate.start({"/proc/self", "/proc/meminfo", paths().run, paths().dev}, board::kMem.gate_total_kb);
     if constexpr (board::kMem.ledger) {
         mem::start_line("/proc/meminfo");
 #if FD_DEVCTL
@@ -18694,7 +18694,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                         app.copies_beat();
                     if constexpr (board::kMem.ledger)
                         mem::g_rings.store(size_t(stream_pool.mapped()) * fa::kPoolChunk, std::memory_order_relaxed);
-                    if (gate.tick(clock_ms(MemGate::kClock), mk.healthy())) {
+                    GateStep mem_step = gate.tick(clock_ms(MemGate::kClock), mk.healthy());
+                    if (mem_step == GateStep::Low)
+                        app.memory_low(gate.avail_kb());
+                    if (mem_step == GateStep::Exit) {
                         gate_exit = true;
                         running = false;
                     }

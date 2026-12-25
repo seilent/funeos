@@ -42555,12 +42555,31 @@ void App::move_tables()
     }
 }
 
+void App::memory_low(long avail_kb)
+{
+    size_t was = tiles_.bytes(), freed = tiles_.give_back();
+    if (freed)
+        room_freed();
+    log_event("funeos: memory low, %ld kB available, %zu of %zu kB of covers given back\n", avail_kb, freed >> 10,
+              was >> 10);
+}
+
 long App::gate_room() const
 {
     if (!mem_probe_)
         return LONG_MAX;
     long used = mem_probe_();
     room_kb_ = used < 0 ? -1 : board::kMem.gate_total_kb - board::kAheadMarginKb - used;
+    if constexpr (board::kRoomByFree) {
+        if (now_ - room_avail_at_ >= kAheadReadMs || now_ < room_avail_at_) {
+            long anon = -1;
+            if (!ahead_mem_ || !ahead_mem_(anon, room_avail_))
+                room_avail_ = -1;
+            room_avail_at_ = now_;
+        }
+        if (room_avail_ >= 0)
+            room_kb_ = std::min(room_kb_, room_avail_ - board::kAheadFloorKb);
+    }
     room_used_kb_ = used;
     room_at_ = now_;
     return room_kb_;

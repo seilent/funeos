@@ -262,6 +262,7 @@ public:
     bool ahead_want(const std::vector<uint32_t>& tracks, int px);
     bool ahead_send(const std::vector<uint32_t>& tracks, int px, const std::function<bool(size_t)>& admit);
     size_t yield(size_t want, const Image* keep, bool part = false, bool preloaded = false);
+    size_t give_back();
     void ahead_suspend(bool on);
 #ifndef FD_ALSA
     bool shot_drop(uint32_t album, int px);

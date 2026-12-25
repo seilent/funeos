@@ -30,9 +30,14 @@ long wv_room(long own)
 {
     long anon = 0, swap = 0, live = fd::mem::anon_swap_kb("/proc/self", &anon, &swap) ? anon + swap : 0;
     const fd::board::MemPlay& play = fd::board::kMemPlay;
-    return fd::board::kMem.gate_total_kb -
-           std::max(live - long(g_wv_resident_kb.load()) - own, play.plateau_kb + play.excursion_kb) -
-           long(g_wv_need_kb.load());
+    long room = fd::board::kMem.gate_total_kb -
+                std::max(live - long(g_wv_resident_kb.load()) - own, play.plateau_kb + play.excursion_kb) -
+                long(g_wv_need_kb.load());
+    if constexpr (fd::board::kRoomByFree)
+        if (long avail = fd::mem::available_kb("/proc/meminfo"); avail >= 0)
+            room = std::min(room, avail - fd::board::kAheadFloorKb + long(g_wv_resident_kb.load()) + own -
+                                      long(g_wv_need_kb.load()));
+    return room;
 }
 
 uint32_t le16(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8; }

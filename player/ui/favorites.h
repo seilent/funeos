@@ -46,6 +46,7 @@ public:
     bool has(uint32_t track) const;
     long set(uint32_t track, bool on, LogBy by);
     bool drop(const std::vector<uint32_t>& tracks, LogBy by);
+    bool clear(LogBy by);
     bool add(const std::vector<uint32_t>& tracks, int& added, LogBy by);
     long remove_row(size_t row, uint32_t track, LogBy by);
     long move_row(size_t row, uint32_t track, int d, LogBy by);

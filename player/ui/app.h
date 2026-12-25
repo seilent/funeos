@@ -2481,7 +2481,7 @@ private:
         PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
         WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut,
-        ClearHistory, ScrobSignOut, ClearQueue,
+        ClearHistory, ScrobSignOut, ClearQueue, ClearFavs,
 #ifdef FD_IMAGE_NOTICE
         ImageNotice,
 #endif

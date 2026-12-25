@@ -202,6 +202,22 @@ bool Favorites::drop(const std::vector<uint32_t>& tracks, LogBy by)
     return true;
 }
 
+bool Favorites::clear(LogBy by)
+{
+    if (!editable())
+        return false;
+    for (size_t i = d_.doc.items.size(); i-- > 0;)
+        if (d_.doc.items[i].entry) {
+            size_t u = m3u_unit(d_.doc, i);
+            m3u_erase(d_.doc, i);
+            i = u;
+        }
+    d_.index();
+    save(by);
+    index();
+    return true;
+}
+
 bool Favorites::add(const std::vector<uint32_t>& tracks, int& added, LogBy by)
 {
     if (!editable() || !snap_)

@@ -12591,6 +12591,7 @@ bool App::confirm_dialog() const
     case DialogKind::Delete:
     case DialogKind::ClearHistory:
     case DialogKind::ClearQueue:
+    case DialogKind::ClearFavs:
     case DialogKind::Format:
     case DialogKind::Check:
     case DialogKind::Recovery:
@@ -12879,6 +12880,14 @@ void App::dialog_act(const std::string& item, int64_t now)
     if (dialog_ == DialogKind::Delete) {
         if (item == kYes && !list_refused(list_drop(sheet_.source, LogBy::Unit), "", now))
             show_lists(now);
+        return;
+    }
+    if (dialog_ == DialogKind::ClearFavs) {
+        if (item == kYes && favs_ && !list_refused(list_check(favs_->list().source), "", now) &&
+            favs_->clear(LogBy::Unit)) {
+            np_.favorite_changed();
+            show_lists(now);
+        }
         return;
     }
     if (dialog_ == DialogKind::ClearQueue) {
@@ -23965,6 +23974,8 @@ bool App::list_sheet(const Playlist* pl, SheetAsk& a) const
         a.verbs.push_back("move down");
     if (writable_list(pl->source))
         a.verbs.push_back("delete playlist");
+    if (favs_ && pl == &favs_->list() && (!pl->tracks.empty() || pl->skipped))
+        a.verbs.push_back("clear favorites");
     return true;
 }
 
@@ -26012,6 +26023,14 @@ void App::accept_menu(int64_t now, bool knob)
             over_moving_ = over_closing_ = false;
             full_redraw("accept_menu_8");
             open_list_rename(now);
+            return;
+        }
+        if (verb == "clear favorites" && favs_) {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw("accept_menu_10");
+            open_dialog(DialogKind::ClearFavs, "clear favorites?",
+                        {songs_label(favs_->list().tracks.size() + favs_->list().skipped), kYes, kNo}, 2, now, 1);
             return;
         }
         if (sheet_.np_row && verb == "clear now playing") {
@@ -54177,7 +54196,8 @@ void App::close_card_overlays(int64_t now)
     case Over::Dialog:
         close = dialog_ == DialogKind::Delete || dialog_ == DialogKind::DeleteSong ||
                 dialog_ == DialogKind::DeleteAlbum || dialog_ == DialogKind::ImportSettings ||
-                dialog_ == DialogKind::ClearHistory || dialog_ == DialogKind::ClearQueue;
+                dialog_ == DialogKind::ClearHistory || dialog_ == DialogKind::ClearQueue ||
+                dialog_ == DialogKind::ClearFavs;
         break;
     default:
         break;

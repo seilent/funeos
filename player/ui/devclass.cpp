@@ -34,6 +34,7 @@ const VerbCls kVerbs[] = {
     {"cancel download", kClsData | kClsNet},
     {"change password", kClsNet},
     {"clear data", kClsData},
+    {"clear favorites", kClsData},
     {"clear now playing", kClsData},
     {"delete", kClsData},
     {"delete account", kClsData},
@@ -382,6 +383,7 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
         return is(item, "keep playing") ? kClsVol | kClsAsk : dismiss(item, "pause");
     case K::ClearHistory:
     case K::ClearQueue:
+    case K::ClearFavs:
         return yes_no(item, kClsData);
 #ifdef FD_BOARD_A105
     case K::Restore:

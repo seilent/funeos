@@ -6112,8 +6112,11 @@ void App::svc_art_ready(const std::string& id, const std::string& ref)
         qp_dirty();
     }
     for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
-        if (pg->shows_art(id, ref))
+        if (pg->shows_art(id, ref)) {
             pg->invalidate();
+            if (over_ != Over::None)
+                turn_bump(TurnSite::Art);
+        }
 }
 
 const SvcView* App::svc_view(const std::string& id) const

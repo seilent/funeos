@@ -220,6 +220,7 @@ public:
     {
         if (v != codec_) {
             codec_ = v;
+            rev_++;
             dirty_ = true;
         }
     }
@@ -228,6 +229,7 @@ public:
     {
         if (on != audio_) {
             audio_ = on;
+            rev_++;
             dirty_ = true;
         }
     }
@@ -235,6 +237,7 @@ public:
     {
         if (on != hybrid_) {
             hybrid_ = on;
+            rev_++;
             dirty_ = true;
         }
     }

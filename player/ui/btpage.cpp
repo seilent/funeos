@@ -153,10 +153,7 @@ void BtPage::set_no_output(bool on, int64_t now)
     if (on == no_output_)
         return;
     no_output_ = on;
-    std::string was = state_;
     build(now);
-    if (state_ != was)
-        rev_++;
 }
 
 void BtPage::build(int64_t now)
@@ -203,8 +200,10 @@ void BtPage::build(int64_t now)
         state_ += ", " + codec;
     if (role_switch)
         state_.clear();
-    if (state_ != was)
+    if (state_ != was) {
+        rev_++;
         dirty_ = true;
+    }
     std::vector<HRow> v;
     HRow search;
     search.search = true;

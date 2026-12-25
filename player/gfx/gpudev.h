@@ -120,6 +120,12 @@ protected:
     inline void gpu_unshow();
     inline void gpu_show(int t);
     inline void gpu_times(PanDone& d, bool target) const;
+    void gpu_hand_at(int64_t shown)
+    {
+        hand_ = {shown - flip_post_ns_ - flip_gpu_ns_, flip_seq_};
+        hand_at_ = shown;
+        hand_idx_ = flip_idx_;
+    }
     inline void gpu_frame_begin();
     inline bool gpu_cpu_frame(Rect p);
     bool gpu_scoped() const { return gscope_; }
@@ -156,6 +162,11 @@ private:
     void gpu_done_store();
     void gpu_own_at(int i);
     int gpu_open_rows() const;
+    GpuHand gpu_hand(uint32_t idx) const
+    {
+        constexpr int64_t kHandAgeNs = 34000000;
+        return hand_at_ && idx - hand_idx_ <= 3 && now_ns() - hand_at_ <= kHandAgeNs ? hand_ : GpuHand{};
+    }
     void gpu_mixed(const char* what);
     bool gpu_kept(const GlClient& g) const;
     int ntgt() const { return ngb_; }
@@ -204,7 +215,9 @@ private:
     int64_t flip_ready_ns_ = -1, flip_post_ns_ = -1, flip_done_ns_ = -1, flip_sent_ns_ = -1;
     int64_t gready_last_ = 0;
     std::atomic<int64_t> gown_ns_{-1};
-    uint32_t flip_seq_ = 0;
+    uint32_t flip_seq_ = 0, flip_idx_ = 0, hand_idx_ = 0;
+    int64_t hand_at_ = 0;
+    GpuHand hand_;
     std::vector<PoolBuf> pool_;
     SlotTable* table_ = nullptr;
     std::vector<uint32_t> dropped_;

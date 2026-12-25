@@ -447,6 +447,8 @@ bool DrmPresenter::drm_done(const drm_event_vblank& v)
         PanDone d{pend_seq_, conv_ns_, t - flip_ns_, t};
 #ifdef FD_GL
         gpu_times(d, pend_buf_ >= 2);
+        if (pend_buf_ >= 2)
+            gpu_hand_at(t);
 #endif
         done_.push_back(d);
         cv_.notify_all();

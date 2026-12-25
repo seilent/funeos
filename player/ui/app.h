@@ -1326,6 +1326,7 @@ public:
     uint32_t np_ring_renders() const { return np_ring_renders_; }
     void set_leave_clock(std::function<int64_t()> c) { leave_clock_ = std::move(c); }
     void set_input_waiting(std::function<bool()> f) { input_waiting_ = std::move(f); }
+    void set_all_up(std::function<bool()> f) { all_up_ = std::move(f); }
     void set_key_down(std::function<void(bool)> f)
     {
         key_down_ = std::move(f);
@@ -5294,7 +5295,7 @@ private:
         bool on = true, whole = false, pd = false, cold = false;
     } leave_;
     std::function<int64_t()> leave_clock_;
-    std::function<bool()> input_waiting_;
+    std::function<bool()> input_waiting_, all_up_;
     std::function<void(bool)> key_down_;
     std::function<bool(const std::string&)> bt_held_;
     bool shown_gpu_ = false, glass_gpu_ = false;

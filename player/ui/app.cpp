@@ -37203,6 +37203,7 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     o.seq = frame_seq_;
     o.tick = tick_ns_;
     o.stop = finger_ ? nullptr : &input_waiting_;
+    o.quiet = over_ == Over::None && !finger_ && !move_.live() && all_up_ && all_up_();
     show_cpu_ = o.cpu;
 #ifndef FD_ALSA
     if (shot_show_)

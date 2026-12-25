@@ -12,6 +12,7 @@ namespace {
 
 constexpr std::pair<int, int> kStaleAll{0, INT32_MAX};
 constexpr int kDueRows = 240;
+constexpr int64_t kHandNs = 10000000;
 constexpr int64_t kTexelPs = 8500, kRowPs = std::max<int64_t>(board::kGlOpenRowNs, 1) * 1000;
 
 template <class B> int own_cols(const B& b) { return b.stacked && b.cols > 0 ? b.cols : b.w; }
@@ -893,6 +894,8 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 bool copied = u->dirty && (c.draws[d].dirty >> k & 1);
                 if (copied && u != own && (u->stacked || u->h >= kGpuCopyRows))
                     copy_say("whole", seq, *u, 0, u->h, true);
+                if (u == own || (copied && !u->stacked && u->h >= kGpuCopyRows))
+                    hand_from_ = seq;
                 if (copied)
                     stale_none(*u);
             }
@@ -943,8 +946,14 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
         word_step_ = np > 0 || word < kDueRows;
         if (share > 0)
             left = word_step_ ? 0 : std::max(left, share + kFixed);
-        bool more = !own && room, open = false;
+        bool more = !own && room, open = false, by_hand = false;
+        bool hand = screen_ && quiet_ && hand_.ns >= kHandNs && (int32_t)(hand_.seq - hand_from_) >= 0 && np == 0 &&
+                    word == kDueRows && !opened && share == 0;
         for (size_t s = 0; more && s < (screen_ ? 4 : 3) * slots_.size(); s++) {
+            if (s == 2 * slots_.size() && hand && left < board::kGlOwnAhead + kFixed) {
+                left = board::kGlOwnAhead + kFixed;
+                by_hand = true;
+            }
             Slot& sl = slots_[s % slots_.size()];
             bool first = s < slots_.size(), wholes = !first && s < 2 * slots_.size(), late = s >= 3 * slots_.size();
             if (!sl.on || !(sl.kind & (kSlotAhead | kSlotOpen)) || first != ((sl.kind & kSlotFirst) != 0) ||
@@ -982,6 +991,13 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                          : (sl.kind & (kSlotOpen | kSlotFirst | kSlotLate)) && b->whole && b->ahead >= b->rows)
                     b->dirty = false;
                 copy_say(late ? "late" : "ahead", seq, *b, a, e);
+                if (log_info_on() && log_frames_on())
+                    log_info("funeos: gl own slice seq %u key %d rows %d %d by %s, own room %d rows, in hand %.1f ms of "
+                             "seq %u\n",
+                             seq, b->slot, a, e, by_hand ? "time in hand" : "own time", open_rows_, hand_.ns / 1e6,
+                             hand_.seq);
+                hand = false;
+                hand_from_ = seq;
                 emit(*b, a, e, band ? b->w : b->cols);
                 open = (sl.kind & kSlotOpen) != 0;
                 left -= e - a + kFixed;
@@ -1123,6 +1139,7 @@ bool SlotTable::rest_copy(uint32_t seq, GlDraw& d, int slot, uint32_t layer, uin
     uint32_t id = at >= 0 ? owed_[(size_t)at] : 0;
     if (!pick && !id)
         return false;
+    hand_from_ = seq;
     id = pick ? pick->id : id;
     bool part = pick && (pick->kind & kSlotPart) && pick->by_row && pick->stale0 < pick->stale1;
     if (auto at = std::find(owed_.begin(), owed_.end(), id); at != owed_.end()) {

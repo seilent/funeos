@@ -429,6 +429,7 @@ void GpuDevice::gpu_flip()
     gst_[best] = GState::Flipping;
     flip_gpu_ns_ = gready_[best] - gpost_[best];
     flip_seq_ = gseq_[best];
+    flip_idx_ = gidx_[best];
     flip_ready_ns_ = at - gready_[best];
     flip_post_ns_ = gpost_[best];
     flip_done_ns_ = gdone_at_[best] >= gpost_[best] ? gdone_at_[best] - gpost_[best] : -1;
@@ -615,7 +616,7 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32
     gidx_[i] = idx;
     seq = s.scan_screen_seq();
     gpu_seq_ = seq;
-    table_->open_rows(gpu_open_rows(), true);
+    table_->open_rows(gpu_open_rows(), true, gpu_hand(idx));
     table_->commit(seq, c);
     if constexpr (Presenter::kScanCopy) {
         gpu_part_srcs(&c);

@@ -5483,6 +5483,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         pp.covers = pp.n && pp.screen;
         if (issue_on_)
             cmd_.flags |= kGlCmdIssue;
+        table_.quiet(o.quiet);
         GpuPost r = p.gpu_present(cmd_, pp, seq);
         if (issue_on_ && issue_go_ && r == GpuPost::Posted && --issue_np_ <= 0)
             issue_on_ = false;

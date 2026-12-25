@@ -97,6 +97,11 @@ constexpr uint8_t kSlotRest = 1, kSlotAhead = 2, kSlotOpen = 4, kSlotWatch = 8, 
 constexpr int kGpuCopyRows = 320, kGpuParts = 8;
 constexpr int kOwedEvery = 4;
 
+struct GpuHand {
+    int64_t ns = -1;
+    uint32_t seq = 0;
+};
+
 class SlotTable : SlotTail<board::kGlUpSpans> {
 public:
     void open(const std::vector<int>& slot_bufs, const std::vector<uint8_t>& kinds = {});
@@ -245,11 +250,13 @@ public:
         dues_ = std::min(n, (int)std::size(due_));
         std::copy_n(slots, dues_, due_);
     }
-    void open_rows(int rows, bool screen)
+    void open_rows(int rows, bool screen, GpuHand hand = {})
     {
         open_rows_ = rows;
         screen_ = screen;
+        hand_ = hand;
     }
+    void quiet(bool on) { quiet_ = on; }
     uint32_t commits() const { return commits_; }
     void redirty(const uint32_t* ids, size_t n);
     void spans(int slot, Rect dirty, const Rect* paid, int fold);
@@ -331,6 +338,9 @@ private:
     std::vector<uint32_t> last_, owed_;
     std::vector<std::pair<int, int>> stale_;
     bool owed_go_ = false, once_pane_ = false, once_stale_ = false, word_step_ = false, bands_ = false, screen_ = false;
+    bool quiet_ = false;
+    GpuHand hand_;
+    uint32_t hand_from_ = 0;
     int owed_rest_ = 0, owed_forced_ = 0, owed_skips_ = 0;
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
     uint32_t skips_ = 0, guard_ = 0, commits_ = 0;

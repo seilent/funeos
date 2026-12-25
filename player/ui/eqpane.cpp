@@ -915,7 +915,7 @@ void EqPane::start_bright(std::vector<Rect>& out) const
         }
 }
 
-bool EqPane::draw_start(Canvas& c, int64_t now) const
+bool EqPane::draw_start(Canvas& c) const
 {
     Rect clip = c.clip();
     bool ok = true;
@@ -1235,7 +1235,7 @@ bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
     bool ok = true;
     list_.settle_view();
     if (pose_ == Pose::Start && enter_at_ >= 0)
-        return draw_start(c, now);
+        return draw_start(c);
     bool end = pose_ == Pose::End;
     for (const Drawn& d : leave_)
         ok = (end || draw_leave(c, d, now)) && ok;

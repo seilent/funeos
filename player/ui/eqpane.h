@@ -260,7 +260,7 @@ private:
     void end_change();
     void land_change(int64_t now);
     int old_y(int row) const;
-    bool draw_start(Canvas& c, int64_t now) const;
+    bool draw_start(Canvas& c) const;
     bool draw_row(Canvas& c, int i, int top, int64_t now, bool focused);
     struct Geo {
         static constexpr int kLines = (int)(tok::textLines >> kFxBits);

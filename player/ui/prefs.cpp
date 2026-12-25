@@ -3,10 +3,14 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
+#include <unistd.h>
 
 #include "../board/board.h"
+#include "../core/logevent.h"
 #include "../lib/chglog.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
@@ -1083,9 +1087,9 @@ std::string fit_text(const std::string& text, const Prefs& was, const Prefs& now
         {"volumeStep", tok::settings_volumeSteps},        {"brightness", tok::settings_brightnessSteps},
         {"saverSeconds", tok::settings_saverSteps},       {"screenOffSeconds", tok::settings_screenOffSteps},
         {"idleShutdownMinutes", tok::settings_idleSteps}, {"crossfade", tok::settings_crossfadeSteps}};
-    std::map<std::string, std::string> before = ini_map(prefs_text(was)), changed;
     std::string written = prefs_text(now), out;
-    for (const auto& [k, v] : ini_map(written)) {
+    std::map<std::string, std::string> before = ini_map(prefs_text(was)), after = ini_map(written), changed;
+    for (const auto& [k, v] : after) {
         auto it = before.find(k);
         if (it == before.end() || it->second != v)
             changed[k] = v;
@@ -1098,6 +1102,8 @@ std::string fit_text(const std::string& text, const Prefs& was, const Prefs& now
         at = nl == std::string::npos ? text.size() : nl + 1;
         size_t eq = line.find('=');
         std::string k = eq == std::string::npos ? std::string() : trim(std::string_view(line).substr(0, eq));
+        if (before.count(k) && !after.count(k))
+            continue;
         auto c = changed.find(k);
         int n = 0;
         if (c != changed.end()) {
@@ -1203,19 +1209,90 @@ void PrefStore::attach(Persist* p, const std::string& dir)
     dir_ = dir;
 }
 
+PrefStore::Got PrefStore::take_text(bool tell)
+{
+    constexpr size_t cap = 1u << 16;
+    std::vector<uint8_t> in;
+    errno = 0;
+    if (read_file(path(), in, cap)) {
+        text_.assign(in.begin(), in.end());
+        return Got::Text;
+    }
+    int e = errno;
+    text_.clear();
+    if (e == ENOENT)
+        return Got::None;
+    if (tell)
+        fprintf(stderr, "funeos: settings.ini not read, nothing is written over it: %s\n",
+                e ? strerror(e) : "cut short or over 65536 bytes");
+    return Got::Failed;
+}
+
+PrefStore::Got PrefStore::count_read(Got got)
+{
+    std::string mark = dir_ + "/settings.failed", aside = dir_ + "/settings.unread",
+                boot = got == Got::Failed ? read_mark("/proc/sys/kernel/random/boot_id") : std::string();
+    if (!persist_)
+        return got;
+    if (got == Got::Failed && (::access(mark.c_str(), F_OK) != 0 || read_mark(mark) == boot)) {
+        write_atomic(mark, boot.data(), boot.size(), "", board::kDataMode);
+        return got;
+    }
+    if (got == Got::Failed) {
+        if (rename_sync(path().c_str(), aside.c_str()) != 0) {
+            fprintf(stderr, "funeos: settings.ini not moved to settings.unread: %s\n", strerror(errno));
+            return got;
+        }
+        log_event("funeos: settings.ini not read in two boots in a row, moved to settings.unread\n");
+        got = Got::None;
+    }
+    if (::unlink(mark.c_str()) == 0)
+        fsync_dir(dir_);
+    else if (errno != ENOENT)
+        fprintf(stderr, "funeos: settings.failed not removed: %s\n", strerror(errno));
+    return got;
+}
+
 void PrefStore::load()
 {
-    std::vector<uint8_t> in;
     read_ = PrefsRead{};
-    bool got = read_file(path(), in, 1u << 16);
-    text_ = got ? std::string(in.begin(), in.end()) : std::string();
-    p_ = got ? parse_prefs(text_, &read_) : Prefs{};
+    Got got = count_read(take_text(true));
+    told_ = false;
+    disk_ = got == Got::Failed ? Disk::Unread : Disk::Ours;
+    p_ = got == Got::Text ? parse_prefs(text_, &read_) : Prefs{};
     if (!read_.lyrics_form)
         p_.saver_lyrics_scene = false;
     if ((board::kAdbToggle || board::kAdbAtStart) && !settings_trusted(dir_))
         p_.usb_debug = usb_debug_default();
+    base_ = p_;
     dirty_ = false;
     rev_++;
+}
+
+bool PrefStore::under_text(std::string& out)
+{
+    if (disk_ == Disk::Unread) {
+        Got got = take_text(false);
+        if (got == Got::Failed) {
+            if (!told_)
+                fprintf(stderr, "funeos: settings.ini still not read, changes last until the player ends\n");
+            told_ = true;
+            return false;
+        }
+        count_read(got);
+        disk_ = got == Got::Text ? Disk::Under : Disk::Ours;
+        if (disk_ == Disk::Ours) {
+            out = prefs_text(p_);
+            return true;
+        }
+        log_event("funeos: settings.ini read now, this run's changes go on top, the rest counts from the next start\n");
+    }
+    out = fit_text(text_, base_, p_);
+    base_ = p_;
+    if (out == text_)
+        return false;
+    text_ = out;
+    return true;
 }
 
 int64_t PrefStore::delay() { return tok::settings_writeDelay >> kFxBits; }
@@ -1224,6 +1301,8 @@ void PrefStore::set(const Prefs& p, int64_t now)
 {
     if (p == p_)
         return;
+    if (disk_ == Disk::Unread && p.usb_debug != p_.usb_debug)
+        base_.usb_debug = p_.usb_debug;
     p_ = p;
     dirty_ = true;
     changed_ = now;
@@ -1234,6 +1313,11 @@ void PrefStore::fit(const Prefs& p)
 {
     if (p == p_)
         return;
+    if (disk_ != Disk::Ours) {
+        p_ = base_ = p;
+        rev_++;
+        return;
+    }
     std::string s = fit_text(text_, p_, p);
     p_ = p;
     rev_++;
@@ -1254,12 +1338,17 @@ bool PrefStore::tick(int64_t now)
 
 uint64_t PrefStore::flush()
 {
-    if (!dirty_)
+    bool owed = disk_ == Disk::Unread && !(p_ == base_);
+    if (!dirty_ && !owed)
         return 0;
     dirty_ = false;
     if (!persist_)
         return 0;
-    std::string s = prefs_text(p_);
+    std::string s;
+    if (disk_ == Disk::Ours)
+        s = prefs_text(p_);
+    else if (!under_text(s))
+        return 0;
     return persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()), "", board::kDataMode);
 }
 

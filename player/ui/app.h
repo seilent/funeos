@@ -7339,6 +7339,7 @@ private:
     std::function<void(const std::vector<std::string>&)> rescan_paths_;
     std::function<int(const char*, int)> root_access_;
     uint64_t debug_seq_ = 0;
+    bool debug_unsaved_ = false;
     int64_t rescan_at_ = -1;
     BtPage bt_page_;
     UsbDacPage usb_dac_page_;

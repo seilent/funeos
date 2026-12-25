@@ -17304,7 +17304,8 @@ void App::usb_debug_changed(bool on)
 {
     uint64_t seq = prefs_ ? prefs_->flush() : 0;
     debug_seq_ = 0;
-    if (on || !seq || !persist_) {
+    debug_unsaved_ = !on && prefs_ && prefs_->unread();
+    if (!debug_unsaved_ && (on || !seq || !persist_)) {
         if (sys_)
             sys_->set_usb_debug(on);
         return;
@@ -17314,10 +17315,11 @@ void App::usb_debug_changed(bool on)
 
 void App::debug_tick(int64_t now)
 {
-    if (!debug_seq_ || !persist_ || debug_seq_ >= persist_->done_below())
+    if (!debug_unsaved_ && (!debug_seq_ || !persist_ || debug_seq_ >= persist_->done_below()))
         return;
-    bool failed = !persist_->take_failed({debug_seq_}).empty();
+    bool failed = debug_unsaved_ || !persist_->take_failed({debug_seq_}).empty();
     debug_seq_ = 0;
+    debug_unsaved_ = false;
     if (failed) {
         fprintf(stderr, "funeos: usb debug off not saved\n");
         Prefs p = prefs();

@@ -308,17 +308,27 @@ public:
     void fit(const Prefs& p);
     bool tick(int64_t now);
     uint64_t flush();
+    bool unread() const { return disk_ == Disk::Unread; }
     int64_t due() const { return dirty_ ? changed_ + delay() : -1; }
     std::string path() const { return dir_ + "/settings.ini"; }
 
 private:
+    enum class Disk : uint8_t { Ours, Unread, Under };
+    enum class Got : uint8_t { Text, None, Failed };
+
     static int64_t delay();
+    Got take_text(bool tell);
+    Got count_read(Got got);
+    bool under_text(std::string& out);
 
     Persist* persist_ = nullptr;
     std::string dir_;
     Prefs p_;
+    Prefs base_;
     PrefsRead read_;
     std::string text_;
+    Disk disk_ = Disk::Ours;
+    bool told_ = false;
     bool dirty_ = false;
     int64_t changed_ = 0;
     uint32_t rev_ = 0;

@@ -885,9 +885,10 @@ public:
     void set_lyrics(const Lyrics* l) { lyrics_ = l; }
     void set_lyric_dir(Dir d, bool hidden)
     {
-        lyr_dir_ = d;
-        lyr_hidden_ = hidden;
+        (lyr_live_ ? live_dir_ : lyr_dir_) = d;
+        (lyr_live_ ? live_hidden_ : lyr_hidden_) = hidden;
     }
+    void keep_lyrics(Lyrics& l);
     void set_wrap_clock(std::function<int64_t()> c) { wrap_clock_ = std::move(c); }
     bool plain_wrapped() const { return lyrics_ && plain_track_ == lyrics_->track && plain_next_ >= lyrics_->plain.size(); }
     void set_lyrics_mode(bool on);
@@ -943,6 +944,7 @@ public:
         }
         mark(kSiteShotText);
     }
+    bool shows(uint32_t key) const { return !variant_ && shown_.key == key; }
     uint32_t shown_track() const { return variant_ && !web_src_ ? kNone : shown_.track; }
     const std::string& shown_next() const { return shown_.next; }
     const std::string& shown_later(int i) const { return shown_.later[(size_t)i]; }
@@ -1678,10 +1680,14 @@ private:
     const int* svc_heart_ = nullptr;
     const std::string* svc_path_ = nullptr;
     int heart_drawn_ = -1, focus_drawn_ = -1;
-    const Lyrics* lyrics_ = nullptr;
+    void show(Shown n);
+    bool lines_still() const { return lines_held_ || lyr_live_; }
+
+    const Lyrics *lyrics_ = nullptr, *lyr_live_ = nullptr;
+    Lyrics lyr_kept_;
     int shot_line_ = kNoLyrics;
-    Dir lyr_dir_ = Dir::Ltr;
-    bool lyr_hidden_ = false;
+    Dir lyr_dir_ = Dir::Ltr, live_dir_ = Dir::Ltr;
+    bool lyr_hidden_ = false, live_hidden_ = false;
     int line_shown_ = kNoLyrics, slide_from_ = kNoLyrics, slide_d_ = 0;
     bool lyrics_mode_ = false;
     Scroll plain_scroll_{ScrollKind::List};

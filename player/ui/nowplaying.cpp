@@ -325,11 +325,34 @@ void NowPlaying::next_changed()
     mark(kSiteNextChanged);
 }
 
+void NowPlaying::show(Shown n)
+{
+    shown_ = std::move(n);
+    if (!lyr_live_)
+        return;
+    lyrics_ = std::exchange(lyr_live_, nullptr);
+    lyr_dir_ = live_dir_;
+    lyr_hidden_ = live_hidden_;
+    lyr_kept_ = Lyrics();
+    lyrics_changed();
+}
+
+void NowPlaying::keep_lyrics(Lyrics& l)
+{
+    if (lyr_live_ || lyrics_ != &l || !lyrics_shown() || l.track == kNone || l.track != shown_.track ||
+        line_track_ != shown_.track || !player_ || player_->key() == shown_.key)
+        return;
+    lyr_kept_ = std::move(l);
+    lyr_live_ = std::exchange(lyrics_, &lyr_kept_);
+    live_dir_ = lyr_dir_;
+    live_hidden_ = lyr_hidden_;
+}
+
 void NowPlaying::sync(int64_t now)
 {
     Scope scope(Fit::Kept, "np");
     note_next();
-    shown_ = current();
+    show(current());
     drop_held_ = false;
     fit_ring();
     mark_ = has_lyrics();
@@ -349,7 +372,7 @@ void NowPlaying::track_changed(int64_t now)
     Shown n = current();
     drop_held_ = false;
     if (drag_.target != kNone && n.track == drag_.target) {
-        shown_ = n;
+        show(std::move(n));
         fit_ring();
         mark_ = has_lyrics();
         if (drag_.shown_at < 0)
@@ -368,7 +391,7 @@ void NowPlaying::track_changed(int64_t now)
         drag_.armed = drag_.live = false;
         drag_.start = drag_.next = drag_.prev = kNone;
     }
-    shown_ = n;
+    show(std::move(n));
     fit_ring();
     mark_ = has_lyrics();
     mark(kSiteTrackLyrics);
@@ -381,7 +404,7 @@ void NowPlaying::rows_changed()
         return;
     Shown n = current();
     if (n.key == shown_.key && !(n == shown_)) {
-        shown_ = n;
+        show(std::move(n));
         fit_ring();
         mark_ = has_lyrics();
         mark(kSiteRowsChanged);
@@ -751,6 +774,8 @@ int NowPlaying::lyric_index() const
 {
     if (shot_line_ != kNoLyrics && !variant_ && lyrics_ && !lyr_hidden_ && lyrics_->track == shown_.track)
         return shot_line_;
+    if (lyr_live_)
+        return shown_.track == line_track_ ? line_shown_ : kNoLyrics;
     if (variant_ || !player_ || !lyrics_ || lyr_hidden_ || shown_.track == kNone || lyrics_->track != shown_.track ||
         player_->track() != shown_.track)
         return kNoLyrics;
@@ -834,7 +859,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
         return k;
     if (k.view == 1) {
         k.line = (uint64_t)(uint32_t)lyric_index() << 32 | (m.line ? (uint64_t)(uint32_t)t : 0);
-        k.words_pos = at_key ? at_key->words_pos : song_ms_;
+        k.words_pos = at_key ? at_key->words_pos : lyr_live_ ? words_pos_ : song_ms_;
         k.words = words_seen(k.words_pos).key;
         return k;
     }
@@ -883,7 +908,8 @@ Rect NowPlaying::page_band(const PageKey& a, const PageKey& b)
 
 int64_t NowPlaying::line_due(int64_t pos, int64_t seen_at, int64_t now) const
 {
-    if (!lyrics_shown() || !player_ || !player_->playing() || player_->position_held() || lyric_index() == kNoLyrics)
+    if (!lyrics_shown() || lyr_live_ || !player_ || !player_->playing() || player_->position_held() ||
+        lyric_index() == kNoLyrics)
         return -1;
     return lrc_due(lyrics_->lines, pos, seen_at, now);
 }
@@ -1005,7 +1031,7 @@ void NowPlaying::follow_song(int64_t now)
 
 bool NowPlaying::words_moving(int64_t ahead) const
 {
-    if (!lyrics_shown() || lines_held_ || !player_ || !player_->playing() || player_->position_held())
+    if (!lyrics_shown() || lines_still() || !player_ || !player_->playing() || player_->position_held())
         return false;
     WordsSeen s = words_seen(song_ms_);
     return s.moving || s.next - song_ms_ < ahead;
@@ -1013,7 +1039,7 @@ bool NowPlaying::words_moving(int64_t ahead) const
 
 bool NowPlaying::words_moved() const
 {
-    return lyrics_shown() && shown_.track == line_track_ && !lines_held_ && player_ &&
+    return lyrics_shown() && shown_.track == line_track_ && !lines_still() && player_ &&
            words_seen(song_ms_).key != words_key_;
 }
 
@@ -1056,7 +1082,7 @@ Rect NowPlaying::words_rect(int64_t from, int64_t to)
 int64_t NowPlaying::lyric_due(int64_t pos, int64_t seen_at, int64_t now) const
 {
     int64_t due = line_due(pos, seen_at, now);
-    if (!lyrics_shown() || !player_ || !player_->playing() || player_->position_held())
+    if (!lyrics_shown() || lyr_live_ || !player_ || !player_->playing() || player_->position_held())
         return due;
     int64_t next = words_seen(pos).next;
     if (next == INT64_MAX)
@@ -1102,7 +1128,7 @@ void NowPlaying::step_lyrics(int64_t now)
 {
     if (slide_at_ >= 0 && now - slide_at_ >= slide_d_)
         slide_at_ = -1;
-    if (lines_held_)
+    if (lines_still())
         return;
     bool fresh = shown_.track != line_track_;
     int line = lyric_index();
@@ -1242,7 +1268,7 @@ NowPlaying::LyrView NowPlaying::lyric_view(int64_t now)
     forms_.clear();
     forms_line_ = kNoLyrics;
     plain_rows_.clear();
-    if (!lines_held_ && player_) {
+    if (!lines_still() && player_) {
         words_pos_ = song_ms_;
         words_key_ = words_seen(words_pos_).key;
     }
@@ -2259,7 +2285,7 @@ void NowPlaying::lyric_step(int64_t now)
     bool pending = lyrics_ && lyrics_->track == shown_.track && lyrics_->pending;
     bool fresh = shown_.track != line_track_, old = lyr_text_ != sheet_gen_;
     int line = lyric_index();
-    bool waits = (lyr_gate_ == LyrGate::Wait || lyr_gate_ == LyrGate::Pose) && !lines_held_ && !pending;
+    bool waits = (lyr_gate_ == LyrGate::Wait || lyr_gate_ == LyrGate::Pose) && !lines_still() && !pending;
     bool raster = std::exchange(lyr_raster_, false);
     if (plain_text()) {
         plain_step(waits && !raster, now);
@@ -2645,6 +2671,8 @@ void NowPlaying::wrap_plain()
 
 void NowPlaying::lyrics_changed()
 {
+    if (lyr_live_)
+        return;
     Scope scope(Fit::Kept, "np");
     plain_track_ = kNone;
     plain_down_ = plain_drag_ = plain_caught_ = false;
@@ -2660,6 +2688,8 @@ void NowPlaying::lyrics_changed()
 
 void NowPlaying::lyrics_retimed()
 {
+    if (lyr_live_)
+        return;
     Scope scope(Fit::Kept, "np");
     line_track_ = kNone;
     slide_at_ = -1;

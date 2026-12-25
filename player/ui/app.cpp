@@ -9387,6 +9387,7 @@ void App::want_lyrics()
     if (marks_)
         marks_->flush();
     lyr_save_at_ = -1;
+    np_.keep_lyrics(lyrics_);
     lyrics_ = Lyrics();
     lyrics_.track = t;
     lyr_dir_ = Dir::Ltr;
@@ -10303,8 +10304,9 @@ void App::lyrics_fade(int64_t now, bool key)
 
 bool App::lyrics_follow_due() const
 {
-    return phase_ == Phase::Np && !np_.variant() && lyr_hand_track_ == kNone && lyrics_read() && var_at_ < 0 &&
-           lyrics_hold_at_ < 0 && over_ == Over::None && !storage_ && (saver_.shown() || !saver_.visible(now_)) &&
+    return phase_ == Phase::Np && !np_.variant() && lyr_hand_track_ == kNone && lyrics_read() &&
+           np_.shown_track() == lyrics_.track && var_at_ < 0 && lyrics_hold_at_ < 0 && over_ == Over::None &&
+           !storage_ && (saver_.shown() || !saver_.visible(now_)) &&
            np_.lyrics_mode() != lyrics_target();
 }
 
@@ -31770,6 +31772,23 @@ void App::first_art()
         player_->let_tail();
 }
 
+void App::np_moved(uint32_t t)
+{
+    uint32_t was = np_.shown_track();
+    if (t == kNone || was == kNone || t == was || !np_.shows(player_->key()) || player_->paths_owed() ||
+        np_.slide_live() || np_.slide_busy())
+        return;
+    if (np_frozen()) {
+        np_owed_ = true;
+        return;
+    }
+    if (lyrics_.track == was)
+        lyrics_.track = t;
+    if (lyr_hand_track_ == was)
+        lyr_hand_track_ = t;
+    np_.rows_changed();
+}
+
 void App::poll_player(int64_t now)
 {
     if (!player_)
@@ -31817,6 +31836,8 @@ void App::poll_player(int64_t now)
         fire = !std::exchange(start_cut_, false);
     if (fire && !phone_track_)
         saver_start(now);
+    if (!changed)
+        np_moved(key);
     if (player_->remote_rev() != np_rows_) {
         np_rows_ = player_->remote_rev();
         if (!changed && phase_ == Phase::Np && holds()) {

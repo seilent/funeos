@@ -5080,6 +5080,7 @@ private:
     bool text_ready(const std::vector<WarmText>& l);
     void hold_text(TextHold& h, std::vector<WarmText> text, int64_t now);
     void hold_np(int64_t now);
+    void np_moved(uint32_t t);
     void post_holds();
     void hold_tick(int64_t now);
     void track_toast(int64_t now, const std::string& artist, const std::string& title, bool phone = false);

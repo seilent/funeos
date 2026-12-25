@@ -350,7 +350,7 @@ trait kGlAsBaseKb 33560
 trait kGlAsFloorKb 66328
 trait kGlNofile 64
 trait kGlLateNs 12000000
-trait kGlHungNs 1500000000
+trait kGlHungNs 60000000000
 trait kGlReapNs 1000000000
 trait kGlHelperNodes {"/dev/dri/card1","/dev/pvr_sync","/dev/ion"}
 trait kGlPlayerRefuse {"/dev/dri/card1"}

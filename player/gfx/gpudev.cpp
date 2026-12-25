@@ -276,8 +276,14 @@ void GpuDevice::gpu_service()
         } else if (up) {
             why = g.frame(mail[i].first, c);
         }
-        if (why != GlRefuse::None && why != GlRefuse::NotUp && why != GlRefuse::Send)
+        if (why == GlRefuse::Full || why == GlRefuse::Again) {
+            static int said = 0;
+            if (said < 64 && ++said)
+                fprintf(stderr, "funeos: gl frame %u not sent, %s, %zu in flight, drawn again\n",
+                        (unsigned)mail[i].first, gl_refuse_name(why), g.queued_frames());
+        } else if (why != GlRefuse::None && why != GlRefuse::NotUp && why != GlRefuse::Send) {
             gpu_refused(g, mail[i].first, c, why);
+        }
         if (why != GlRefuse::None) {
             lost.push_back(i);
             if (flat && c.target)

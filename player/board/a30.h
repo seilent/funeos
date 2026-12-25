@@ -196,7 +196,8 @@ constexpr int kVolumeFloorDb2 = -141;
 constexpr EqCost kEqCost{0.009, 0.0185, {10.7, 15.7, 30.5, 60.3}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
                           {10.4, 10.4, 10.4, 10.4, 10.4}, 60, 6.4};
 constexpr WvCost kWvCost{0, 0, {0, 0, 0}, 0, 0};
-constexpr uint32_t kApeExtraMax = 192000;
+constexpr uint32_t kApeExtraMax = 384000;
+constexpr uint32_t kApeInsaneMax = 0;
 constexpr uint32_t kRingBytes = 4194304;
 constexpr bool kPcmCleared = true;
 constexpr bool kUsbCleared = true;

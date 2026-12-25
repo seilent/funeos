@@ -6,6 +6,7 @@
 #include "../../board/board.h"
 #include "../../lib/flacseek.h"
 #include "decoder.h"
+#include "waker.h"
 
 extern "C" {
 #include "demac.h"
@@ -19,8 +20,9 @@ constexpr uint32_t kApeIn = 32 * 1024;
 constexpr uint32_t kApeBlocks = 1024;
 constexpr uint32_t kApeMaxFrames = 1u << 20;
 constexpr uint32_t kApeChunksPerRead = 16;
-constexpr uint32_t kApeMaxFrameBlocks = 73728 * 4;
+constexpr uint32_t kApeHoldBlocks = 73728 * 4;
 constexpr uint32_t kApeSlack = 16;
+constexpr double kApeAhead = 1.6;
 
 std::atomic<bool> g_ape_busy{false};
 
@@ -89,12 +91,16 @@ public:
             return false;
         }
         uint64_t load = uint64_t(ctx_.samplerate) * ctx_.channels;
-        if (!any_level_ && (level >= 5000 || (level >= 4000 && load > fd::board::kApeExtraMax))) {
+        uint64_t most = level >= 5000   ? fd::board::kApeInsaneMax
+                        : level >= 4000 ? fd::board::kApeExtraMax
+                                        : UINT64_MAX;
+        if (!any_level_ && load > most) {
             err = "ape level " + std::to_string(level) + " at " + std::to_string(ctx_.samplerate) +
                   " Hz is outside the decode budget";
             return false;
         }
-        if (!any_level_ && ctx_.blocksperframe > kApeMaxFrameBlocks) {
+        long_ = ctx_.blocksperframe > kApeHoldBlocks;
+        if (!any_level_ && long_ && (level < 5000 || !fd::board::kApeInsaneMax)) {
             err = "ape frame of " + std::to_string(ctx_.blocksperframe) + " blocks is over the hold";
             return false;
         }
@@ -135,7 +141,7 @@ public:
         in_.resize(kApeIn * 2);
         d0_.resize(kApeBlocks);
         d1_.resize(kApeBlocks);
-        hold_.resize(size_t(ctx_.blocksperframe) * ctx_.channels * fmt_.bytes);
+        hold_.resize(hold_size());
         crcbuf_.resize(size_t(kApeBlocks) * 2 * 3);
         if (!start(0, 0)) {
             err = "ape first frame";
@@ -193,8 +199,9 @@ private:
         refill();
         frame_ = f;
         left_ = 0;
-        head_ = cnt_ = ok_ = 0;
+        head_ = cnt_ = ok_ = part_ = 0;
         skip_ = skip;
+        seeked_ = true;
         failed_ = false;
         err_.clear();
         return true;
@@ -239,24 +246,49 @@ private:
             }
         crc_ = ape_updatecrc(crcbuf_.data(), int(p - crcbuf_.data()), crc_);
     }
+    size_t hold_size() const
+    {
+        return size_t(long_ ? kApeBlocks : ctx_.blocksperframe) * ctx_.channels * fmt_.bytes;
+    }
+    uint32_t frame_blocks(uint32_t f) const
+    {
+        return f == ctx_.totalframes - 1 ? ctx_.finalframeblocks : ctx_.blocksperframe;
+    }
     bool decode()
     {
         again_ = false;
+        if (long_)
+            head_ = cnt_ = 0;
+        from_ns_ = mono_ns();
+        bool ok = run();
+        spent_ns_ += mono_ns() - from_ns_;
+        return ok;
+    }
+    bool run()
+    {
         while (!failed_) {
             if (!left_) {
                 if (frame_ >= ctx_.totalframes)
                     return false;
                 if (frame_end(frame_) > size_)
                     return drop("ape truncated");
-                left_ = frame_ == ctx_.totalframes - 1 ? ctx_.finalframeblocks : ctx_.blocksperframe;
+                left_ = blocks_ = frame_blocks(frame_);
                 ctx_.currentframeblocks = int(left_);
+                spent_ns_ = 0;
+                from_ns_ = mono_ns();
                 int used = 0;
                 init_frame_decoder(&ctx_, in_.data(), &first_, &used);
                 consume(used);
                 cur_end_ = frame_end(frame_);
                 frame_++;
                 crc_ = ape_initcrc();
-                head_ = cnt_ = 0;
+                if (!part_) {
+                    head_ = cnt_ = 0;
+                    if (hold_.size() > hold_size()) {
+                        std::vector<uint8_t>().swap(hold_);
+                        hold_.resize(hold_size());
+                    }
+                }
             }
             if (chunks_ >= kApeChunksPerRead) {
                 again_ = true;
@@ -274,15 +306,37 @@ private:
             uint32_t from = std::min(skip_, n);
             skip_ -= from;
             store(from, n);
-            if (!left_) {
-                if (ape_finishcrc(crc_) != ctx_.CRC)
-                    return drop("ape frame crc");
-                ok_ = cnt_;
+            if (!left_ && ape_finishcrc(crc_) != ctx_.CRC)
+                return drop("ape frame crc");
+            if (long_ || !left_) {
+                if (!long_ && short_of_next())
+                    continue;
+                part_ = 0;
+                ok_ = cnt_ - head_;
                 if (ok_)
                     return true;
+            } else if (part_ && covers(part_, block_ns_ * left_)) {
+                ok_ = part_ - head_;
+                part_ = 0;
+                return true;
             }
         }
         return false;
+    }
+    bool covers(uint32_t frames, double cost_ns) const { return double(frames) * 1e9 / fmt_.rate >= cost_ns * kApeAhead; }
+    bool short_of_next()
+    {
+        bool first = seeked_;
+        seeked_ = false;
+        if (!first || ctx_.compressiontype < 4000 || frame_ >= ctx_.totalframes)
+            return false;
+        block_ns_ = double(spent_ns_ + mono_ns() - from_ns_) / blocks_;
+        uint32_t next = frame_blocks(frame_);
+        if (covers(cnt_, block_ns_ * next))
+            return false;
+        part_ = cnt_;
+        hold_.resize(std::max(hold_.size(), size_t(cnt_ + next) * ctx_.channels * fmt_.bytes));
+        return true;
     }
     void store(uint32_t from, uint32_t n)
     {
@@ -306,9 +360,10 @@ private:
     }
     bool drop(const char* why)
     {
-        cnt_ = ok_ = 0;
-        head_ = 0;
-        return fail(why);
+        fail(why);
+        ok_ = part_;
+        part_ = 0;
+        return ok_ > 0;
     }
 
     Source* src_ = nullptr;
@@ -318,8 +373,11 @@ private:
     std::vector<int32_t> d0_, d1_;
     uint64_t size_ = 0, audio_end_ = 0, base_ = 0, cur_end_ = 0;
     uint32_t fill_ = 0, frame_ = 0, left_ = 0, head_ = 0, cnt_ = 0, ok_ = 0, skip_ = 0, chunks_ = 0, crc_ = 0;
+    uint32_t part_ = 0, blocks_ = 0;
+    int64_t from_ns_ = 0, spent_ns_ = 0;
+    double block_ns_ = 0;
     int first_ = 3;
-    bool any_level_ = false, owner_ = false, failed_ = false, again_ = false;
+    bool any_level_ = false, long_ = false, seeked_ = false, owner_ = false, failed_ = false, again_ = false;
 };
 
 }

@@ -94,13 +94,13 @@ private:
         DevLk kind = DevLk::None;
         int fd = -1;
         char id[kDevIdMax] = {}, id2[kDevIdMax] = {};
-        char path[kDevPathMax] = {}, tpath[kDevPathMax] = {};
+        char path[kDevPathMax] = {}, tpath[kDevPathMax] = {}, kpath[kDevPathMax] = {};
         uint64_t sig = 0;
         uint64_t vals[kDevSigs] = {};
         int64_t at = 0, until = 0, post = -1;
         uint16_t allow = 0;
         int node = -1, code = -1, slot = -1, count = 1, steps = 0, keyh = -1;
-        int tnode = -1, tslot = -1, downs = 0;
+        int tnode = -1, tslot = -1, knode = -1, downs = 0;
         Ev tap = Ev::Play;
         const char* why = nullptr;
         bool hold = false, first = true, down = false, dead = false, pan = false, seen = false, pair = false,
@@ -114,6 +114,7 @@ private:
     void serve(int fd, char* line, int64_t now);
     void lease_ask(int fd, const char* const* w, size_t c, int64_t now);
     bool lease_el(int fd, const char* id, bool press, DevEl& e);
+    bool lease_key(int fd, int code, Lease& l, int& node, const std::string*& path);
     void answer(int fd, size_t n, bool keep = false);
     void say(int fd, const char* text, bool keep = false);
     size_t head(char* at, size_t room) const;
@@ -126,6 +127,7 @@ private:
     int vol_cap() const;
     int mine(const char* id, bool scope) const;
     const char* shown(const char* id) const;
+    bool has_key() const;
     bool lease_ev(const Event& e) const;
     bool foreign_ev(const Event& e) const;
     const char* pair_want() const;

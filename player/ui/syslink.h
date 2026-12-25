@@ -54,6 +54,7 @@ public:
     virtual bool usb_mtp_busy() const { return false; }
     virtual bool mtp_quiet() const { return true; }
     virtual uint32_t mtp_moving() const { return 0; }
+    virtual uint32_t mtp_area_moving() const { return 0; }
     virtual void mtp_list_written(const std::string&) {}
     virtual bool usb_switch_failed() const { return false; }
     virtual void keep_playing() = 0;
@@ -248,6 +249,7 @@ public:
     bool usb_mtp_busy() const override { return s_.usb_mtp_busy(); }
     bool mtp_quiet() const override { return s_.mtp_quiet(); }
     uint32_t mtp_moving() const override { return s_.mtp_moving(); }
+    uint32_t mtp_area_moving() const override { return s_.mtp_area_moving(); }
     void mtp_list_written(const std::string& path) override { s_.mtp_list_written(path); }
     bool usb_switch_failed() const override { return s_.usb_switch_failed(); }
     void keep_playing() override { s_.keep_playing(); }

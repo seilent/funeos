@@ -741,13 +741,14 @@ void ListDoc::index()
 bool ListDoc::there(const PathRec& rec) const
 {
     struct stat st;
-    return stat((gap_->root() + "/" + rec.path).c_str(), &st) == 0 && (int64_t)st.st_size == rec.size &&
-           (int64_t)st.st_mtime == rec.mtime;
+    return stat(media_path(gap_->root(), gap_->area_root(), rec.path).c_str(), &st) == 0 &&
+           (int64_t)st.st_size == rec.size && (int64_t)st.st_mtime == rec.mtime;
 }
 
 uint32_t ListDoc::since(const PathRec& rec) const
 {
-    return gap_ && gap_->waiting() && there(rec) ? gap_->waiting() : 0;
+    uint32_t n = gap_ ? gap_->waiting(area_rel(rec.path)) : 0;
+    return n && there(rec) ? n : 0;
 }
 
 size_t ListDoc::row_bytes(const PathRec& rec) const
@@ -764,7 +765,7 @@ std::string ListDoc::place(const PathRec& rec)
     if (there(rec))
         return rec.path;
     struct stat st;
-    if (stat((gap_->root() + "/" + to).c_str(), &st) != 0 || (int64_t)st.st_size != rec.size)
+    if (stat(media_path(gap_->root(), gap_->area_root(), to).c_str(), &st) != 0 || (int64_t)st.st_size != rec.size)
         return rec.path;
     alias_[m3u_fold(to)] = rec.path;
     return to;

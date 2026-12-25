@@ -32,12 +32,13 @@ public:
     void add(const M3uMove& m);
     bool go(std::string& rel, bool inside = false, size_t at = 0) const;
     size_t after(const std::string& list) const;
+    bool area() const { return area_; }
 
 private:
     using Froms = std::unordered_map<std::string, std::vector<uint32_t>>;
     bool walk(const Froms& from, std::string& rel, bool form, bool inside, size_t at) const;
 
-    bool fold_, wide_ = false;
+    bool fold_, area_ = false, wide_ = false;
     There there_;
     std::vector<std::string> to_;
     Froms from_, forms_;
@@ -46,18 +47,21 @@ private:
 
 class M3uMoves {
 public:
+    explicit M3uMoves(std::string area = {}) : area_root_(std::move(area)) {}
     void add(const std::string& root, const std::vector<M3uMove>& moved, bool fold);
     void clear();
     std::string now(std::string rel) const;
     const std::string& root() const { return root_; }
-    void wait(const std::string& root, uint32_t moves);
-    uint32_t waiting() const { return waiting_; }
+    const std::string& area_root() const { return area_root_; }
+    void wait(const std::string& root, uint32_t moves, uint32_t area);
+    uint32_t waiting(bool area) const { return area ? area_waiting_ : waiting_; }
 
 private:
-    std::string root_;
+    std::string root_, area_root_;
     std::vector<M3uMove> moves_;
     M3uRoute route_{{}, true};
-    uint32_t waiting_ = 0;
+    bool fold_ = true;
+    uint32_t waiting_ = 0, area_waiting_ = 0;
 };
 
 constexpr const char* kCueDirective = "#FUNEOS-CUE:";

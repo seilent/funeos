@@ -890,6 +890,8 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
             w.flag(t::webUsbSetup, true);
         if (hello_.logs)
             w.flag(t::logs, true);
+        if (hello_.web_internal)
+            w.flag(t::internal, true);
     }
     if (((hello_.features >> proto::feature::about) & 1) && app_bit(proto::feature::about))
         for (const LinkAboutLine& a : hello_.about)

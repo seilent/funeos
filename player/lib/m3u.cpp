@@ -49,6 +49,7 @@ void M3uRoute::add(const M3uMove& m)
         written_[m3u_fold(m.to)] = to_.size();
         return;
     }
+    area_ = area_ || area_rel(m.to);
     if (m.from != m.to)
         from_[fold_ ? m3u_fold(m.from) : m.from].push_back((uint32_t)to_.size());
     if (m.from != m.to && there_) {
@@ -115,8 +116,10 @@ size_t M3uRoute::after(const std::string& list) const
 void M3uMoves::add(const std::string& root, const std::vector<M3uMove>& moved, bool fold)
 {
     root_ = root;
-    if (moves_.empty())
-        route_ = M3uRoute({}, fold);
+    bool was_fold = fold_;
+    fold_ = fold || (fold_ && !moves_.empty());
+    if (moves_.empty() || fold_ != was_fold)
+        route_ = M3uRoute(moves_, fold_);
     size_t was = moves_.size();
     for (const M3uMove& m : moved)
         if (!m.from.empty()) {
@@ -127,14 +130,15 @@ void M3uMoves::add(const std::string& root, const std::vector<M3uMove>& moved, b
     if (moves_.size() <= std::max(kGapMoves, keep))
         return;
     moves_.erase(moves_.begin(), moves_.end() - (long)keep);
-    route_ = M3uRoute(moves_, fold);
+    route_ = M3uRoute(moves_, fold_);
 }
 
-void M3uMoves::wait(const std::string& root, uint32_t moves)
+void M3uMoves::wait(const std::string& root, uint32_t moves, uint32_t area)
 {
-    if (moves)
+    if (moves || area)
         root_ = root;
     waiting_ = moves;
+    area_waiting_ = area;
 }
 
 void M3uMoves::clear()
@@ -367,7 +371,8 @@ bool m3u_relink(M3u& m, const std::string& dir, const M3uRoute& route, size_t at
 {
     bool hit = false;
     for (M3uItem& it : m.items) {
-        if (!it.entry || !route.go(it.rel, false, std::max(at, (size_t)std::exchange(it.at, 0))))
+        if (!it.entry || area_rel(it.rel) != route.area() ||
+            !route.go(it.rel, false, std::max(at, (size_t)std::exchange(it.at, 0))))
             continue;
         std::string& t = it.text;
         size_t end = t.size();

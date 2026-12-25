@@ -86,6 +86,7 @@
 #include "../svc/ipc.h"
 #include "../svc/manager.h"
 #include "../svc/view.h"
+#include "../sys/userarea.h"
 #include "../web/cardfs.h"
 #include "../web/host.h"
 #endif
@@ -960,16 +961,16 @@ struct ShotWeb : WebSend {
     void forget_all(int64_t) override {}
     void drop_account(int64_t) override {}
     void save() override {}
-    WebAnswer empty_trash(const std::vector<uint32_t>&, uint64_t) override { return {}; }
+    WebAnswer empty_trash(const std::vector<uint64_t>&, uint64_t) override { return {}; }
     WebAnswer restore_all() override { return {}; }
-    std::vector<uint32_t> trash_ids(WebTrash& sum) override
+    std::vector<uint64_t> trash_ids(WebTrash& sum) override
     {
         sum = trash;
         return ids;
     }
     void remote(const WebRemote&, int64_t) override {}
     WebTrash trash;
-    std::vector<uint32_t> ids;
+    std::vector<uint64_t> ids;
 };
 
 WebModel shot_web(bool row, uint32_t gone, bool named = true)
@@ -17230,6 +17231,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     Persist persist;
     Ident ident;
     persist.set_card_root(dirs.root);
+    persist.set_area_root(board::kUserArea);
     if constexpr (board::kHosted)
         persist.set_wrote([&lib_watch, root = dirs.root + "/"](const std::string& f) {
             if (f.compare(0, root.size(), root) == 0)
@@ -18334,7 +18336,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     companion.set_scrob_sign(sign_web.get());
     std::unique_ptr<WebHost> web;
     WebModel web_model;
-    std::unique_ptr<WebCards> cards;
+    std::unique_ptr<WebCards> cards, area_cards;
     bool web_mark = false, web_mark_said = false;
     if (net && kWebUi) {
         cards = std::make_unique<WebCards>(&persist);
@@ -18357,6 +18359,23 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         companion.set_cards(cards.get());
         if (sys)
             companion.set_logs(&sys->log_stream());
+        if (*board::kUserArea && sys && sys->user_area() && scan_now) {
+            area_cards = std::make_unique<WebCards>(&persist);
+            area_cards->set_card([data = dirs.data] {
+                WebCard c;
+                c.area = true;
+                c.root = board::kUserArea;
+                c.dir = c.root + "/" + kCardDir;
+                c.need = [data] { return area_floor(data); };
+                return c;
+            });
+            area_cards->set_outer([&persist, &rd] { return persist.area_writes() + rd.mtp_events.load(); });
+            area_cards->set_moving([&sys] { return sys && sys->mtp_area_moving(); });
+            area_cards->card_key(hash64(board::kUserArea));
+            area_cards->set_build(hash64(FUNEOS_VERSION));
+            area_cards->share_map(*cards);
+            companion.set_area(area_cards.get());
+        }
         companion.set_web_rescan([&rd](const std::vector<std::string>& paths, bool all, const std::vector<LogBy>& by) {
             rd.web_paths(paths, all, by);
         });
@@ -18374,6 +18393,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         web_dev_spawn(dev_dir, wo.exe, wo.root);
         if (access((dev_dir + "/webparts").c_str(), F_OK) == 0) {
             cards->set_jail(kWebDevJail);
+            if (area_cards)
+                area_cards->set_jail(kWebDevJail);
             log_info("funeos: web card writes only under %s, the web dir in %s\n", kWebDevJail, kWebDevDir);
         }
 #endif
@@ -18411,6 +18432,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             return;
         if (sys && sys->mtp_moves(moves))
             companion.mtp_moved(moves);
+        moves.clear();
+        if (sys && sys->mtp_area_moves(moves)) {
+            companion.area_moved(moves, LogBy::Unknown, true);
+            sys->mtp_area_followed();
+        }
         companion.mtp_end();
     };
 #else
@@ -20203,7 +20229,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             std::vector<M3uMove> moves;
             if (sys->mtp_moves(moves) && !rd.safe)
                 companion.mtp_moved(moves);
-            app.mtp_moves_wait(companion.moves_waiting() + sys->mtp_moving());
+            moves.clear();
+            if (sys->mtp_area_moves(moves)) {
+                if (!rd.safe)
+                    companion.area_moved(moves, LogBy::Unknown, true);
+                sys->mtp_area_followed();
+            }
+            app.mtp_moves_wait(companion.moves_waiting() + sys->mtp_moving(),
+                               companion.area_waiting() + sys->mtp_area_moving());
             sys->set_netoff(!net || !net->up() || net->netoff());
             if (svc) {
                 svc->card_ready(sys->sd_state() == SdState::Mounted, sys->card_unfinished());

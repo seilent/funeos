@@ -18549,9 +18549,9 @@ void App::play_edge()
     audible_ = a;
 }
 
-LinkResult App::web_card_work(bool run_open)
+LinkResult App::web_card_work(bool run_open, bool area)
 {
-    if (!player_ || !player_->will_play())
+    if (!web_store_playing(area))
         return LinkResult();
     if (run_open)
         return LinkResult(proto::err::busy, "playing");
@@ -18563,6 +18563,11 @@ LinkResult App::web_card_work(bool run_open)
 }
 
 bool App::web_card_playing() const { return player_ && player_->will_play(); }
+
+bool App::web_store_playing(bool area) const
+{
+    return web_card_playing() && (*board::kUserArea && in_dir(board::kUserArea, player_->path())) == area;
+}
 
 LinkResult App::web_play_gate(bool& paused)
 {
@@ -18590,9 +18595,9 @@ void App::web_play_resume(const char* why)
 std::vector<std::string> App::web_busy() const
 {
     std::vector<std::string> out;
-    std::string p = player_ ? player_->path() : std::string(), head = root_ + "/";
-    if (!root_.empty() && p.size() > head.size() && p.compare(0, head.size(), head) == 0)
-        out.push_back(p.substr(head.size()));
+    std::string rel;
+    if (player_ && media_rel(root_, board::kUserArea, player_->path(), rel) && (!root_.empty() || area_rel(rel)))
+        out.push_back(std::move(rel));
     for (std::string& m : pled_.moving())
         out.push_back(std::move(m));
     return out;
@@ -18660,19 +18665,21 @@ static std::string joined(const std::vector<std::string>& parts)
     return v.empty() ? "none" : v;
 }
 
-bool App::web_card() const { return !link_card_none() && !link_card_busy(); }
+bool App::web_card() const { return web_m_.trash.area || (!link_card_none() && !link_card_busy()); }
 
 std::string App::web_trash_value() const
 {
-    if (link_card_none())
-        return "no card";
-    if (sys_ && sys_->card_unfinished())
-        return "format not finished";
-    if (sys_ && sys_->formatting())
-        return "formatting";
-    if (link_card_busy())
-        return "not ready";
     const WebTrash& t = web_m_.trash;
+    if (!t.area || (!link_card_none() && !t.entries && !t.gone)) {
+        if (link_card_none())
+            return "no card";
+        if (sys_ && sys_->card_unfinished())
+            return "format not finished";
+        if (sys_ && sys_->formatting())
+            return "formatting";
+        if (link_card_busy())
+            return "not ready";
+    }
     if (!t.read)
         return "not ready";
     std::vector<std::string> parts;
@@ -19166,7 +19173,7 @@ void App::open_web_empty(bool leave, int64_t now)
 {
     web_reopen_ = 0;
     WebTrash t;
-    std::vector<uint32_t> ids = web_send_->trash_ids(t);
+    std::vector<uint64_t> ids = web_send_->trash_ids(t);
     bool changed = !web_empty_ids_.empty() && (web_empty_ids_ != ids || web_empty_key_ != t.card);
     web_empty_ids_ = std::move(ids);
     web_empty_key_ = t.card;

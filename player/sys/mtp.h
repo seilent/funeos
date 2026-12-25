@@ -76,6 +76,9 @@ public:
     bool take_batch(int64_t now, std::vector<std::string>& paths, bool& all);
     bool take_moves(std::vector<M3uMove>& moves);
     uint32_t moving() const { return pairs_; }
+    bool take_area(int64_t now, std::vector<M3uMove>& moves);
+    void area_followed() { area_pairs_ = 0; }
+    uint32_t area_moving() const { return area_pairs_; }
     bool quiet(int64_t now) const;
     void list_written(const std::string& path);
     bool take_end(MtpEnd& e);
@@ -95,6 +98,8 @@ private:
     void batch(const std::string& path);
     void moved(const std::string& from, const std::string& to);
     void wrote(const std::string& path, bool gone);
+    static void refill(std::vector<M3uMove>& moves, std::set<size_t>& refilled, const std::string& rel, bool gone,
+                       bool fold);
     void read_lines(int64_t now);
     void close_fd();
     void sync_store();
@@ -126,10 +131,10 @@ private:
     bool exited_ = false, more_ = false, batch_all_ = false;
     MtpExit exit_;
     std::vector<std::string> batch_;
-    std::vector<M3uMove> moves_;
-    std::set<size_t> refilled_;
-    std::atomic<uint32_t> pairs_{0};
-    bool over_ = false;
+    std::vector<M3uMove> moves_, area_moves_;
+    std::set<size_t> refilled_, area_refilled_;
+    std::atomic<uint32_t> pairs_{0}, area_pairs_{0};
+    bool over_ = false, area_over_ = false;
     int64_t batch_first_ = -1, batch_last_ = -1, host_at_ = -1;
     bool touched_eq_ = false, touched_art_ = false, art_new_ = false;
     std::deque<MtpEnd> ends_;

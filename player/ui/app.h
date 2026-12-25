@@ -918,6 +918,7 @@ public:
     bool link_mtp() const { return sys_ && sys_->usb_mtp_busy(); }
     bool link_mtp_quiet() const { return !sys_ || sys_->mtp_quiet(); }
     bool link_mtp_moves() const { return sys_ && sys_->mtp_moving(); }
+    bool link_area_moves() const { return sys_ && sys_->mtp_area_moving(); }
     void link_mtp_list(const std::string& path)
     {
         if (sys_)
@@ -930,8 +931,9 @@ public:
         play_edge();
         return audible_gen_;
     }
-    LinkResult web_card_work(bool run_open);
+    LinkResult web_card_work(bool run_open, bool area);
     bool web_card_playing() const;
+    bool web_store_playing(bool area) const;
     int link_usb() const { return sys_ ? (int)sys_->usb_row() : -1; }
     bool link_usb_mtp() const { return sys_ && sys_->usb_row() == UsbMode::Mtp; }
     LinkResult web_play_gate(bool& paused);
@@ -940,7 +942,7 @@ public:
     void web_play_log(PlayEntry& e, int64_t boot) { write_play(e, boot, false); }
     std::vector<std::string> web_busy() const;
     std::vector<uint32_t> web_queue() const;
-    void mtp_moves_wait(uint32_t n) { web_gap_.wait(root_, n); }
+    void mtp_moves_wait(uint32_t n, uint32_t area) { web_gap_.wait(root_, n, area); }
     void mtp_lists_written(const std::vector<M3uMove>& moves);
     uint32_t web_relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused,
                         const std::map<std::string, uint32_t>& wrote)
@@ -7740,7 +7742,7 @@ private:
     std::vector<DelBatch> del_batches_;
     std::set<uint64_t> del_guard_;
     std::vector<std::pair<uint64_t, std::string>> del_fresh_, del_armed_;
-    M3uMoves web_gap_;
+    M3uMoves web_gap_{board::kUserArea};
     std::vector<LinkDel> link_dels_;
     std::vector<LinkPlay> link_plays_;
     std::vector<std::string> deleted_;
@@ -7780,7 +7782,7 @@ private:
     uint32_t web_opens_ = 0, web_asked_ = 0, web_target_ = 0, web_acts_ = 0;
     std::string web_logs_owed_;
     bool web_ask_wait_ = false, audible_ = false, web_usb_ = false, web_served_ = false, web_paged_ = false;
-    std::vector<uint32_t> web_empty_ids_;
+    std::vector<uint64_t> web_empty_ids_;
     uint64_t web_empty_key_ = 0;
     uint32_t web_empty_gen_ = 0, web_sheet_gone_ = 0;
     bool web_pop_ = false, web_back_ = false;

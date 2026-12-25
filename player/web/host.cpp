@@ -560,7 +560,7 @@ int64_t WebHost::next_at(int64_t now) const
 
 static WebTrash web_trash_of(const WebTrashSum& t)
 {
-    return {t.entries, t.files, t.gone, t.bytes, t.card, t.gen, t.read};
+    return {t.entries, t.files, t.gone, t.bytes, t.card, t.gen, t.read, t.area};
 }
 
 void WebHost::model(WebModel& m)
@@ -597,7 +597,7 @@ void WebHost::model(WebModel& m)
     m.data_low = link_.web_data_low();
     m.browsing = link_.web_browser(m.browser);
     m.now = link_.web_now();
-    m.trash = web_trash_of(link_.web_trash_head());
+    m.trash = web_trash_of(link_.web_trash_sum());
     m.trashed = link_.web_trashed();
     m.usb_made = link_.web_usb_made();
     m.usb_label = link_.web_usb_label();
@@ -641,7 +641,7 @@ void WebHost::forget_all(int64_t now) { link_.web_forget_all(now); }
 
 void WebHost::drop_account(int64_t now) { link_.web_drop_account(now); }
 
-WebAnswer WebHost::empty_trash(const std::vector<uint32_t>& ids, uint64_t card)
+WebAnswer WebHost::empty_trash(const std::vector<uint64_t>& ids, uint64_t card)
 {
     LinkResult r = link_.web_empty(ids, card);
     return {!r.code, r.code, r.text ? r.text : ""};
@@ -653,11 +653,11 @@ WebAnswer WebHost::restore_all()
     return {!r.code, r.code, r.text ? r.text : ""};
 }
 
-std::vector<uint32_t> WebHost::trash_ids(WebTrash& sum)
+std::vector<uint64_t> WebHost::trash_ids(WebTrash& sum)
 {
-    WebTrashSum t = link_.web_trash();
-    sum = web_trash_of(t);
-    return t.ids;
+    std::vector<uint64_t> ids;
+    sum = web_trash_of(link_.web_trash_sum(&ids));
+    return ids;
 }
 
 void WebHost::remote(const WebRemote& r, int64_t now)

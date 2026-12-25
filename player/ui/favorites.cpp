@@ -268,7 +268,8 @@ int Favorites::link(const std::vector<M3uMove>& moved, bool fold)
                    [this](const std::string& rel) { return m3u_there(media_path(root_, board::kUserArea, rel)); });
     bool hit = m3u_relink(doc, d_.dir, route, route.after(d_.list.source));
     for (M3uItem& it : d_.doc.items)
-        it.at = 0;
+        if (area_rel(it.rel) == route.area())
+            it.at = 0;
     if (!hit)
         return 0;
     bool any = false;

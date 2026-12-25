@@ -613,7 +613,8 @@ uint32_t PlaylistEdits::relink(const std::vector<M3uMove>& moved, bool fold, Log
         auto w = wrote.find(e.first);
         M3u doc = e.second.d.doc;
         for (M3uItem& it : e.second.d.doc.items)
-            it.at = 0;
+            if (area_rel(it.rel) == route.area())
+                it.at = 0;
         if (e.second.gone || (w != wrote.end() && w->second == e.second.crc) ||
             !m3u_relink(doc, e.second.d.dir, route, route.after(e.second.d.list.source)))
             continue;

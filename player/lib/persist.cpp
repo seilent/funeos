@@ -307,15 +307,22 @@ void Persist::hold(const std::string& prefix, HoldKind kind)
         ack_ = gen_.load();
 }
 
-bool Persist::card_job(const Job& j) const
+bool Persist::root_job(const Job& j, const std::string& r)
 {
-    const std::string& r = card_root_;
     for (const std::string& p : {j.path, j.dir.empty() ? std::string() : j.dir + "/" + j.base}) {
         if (!r.empty() && p.size() > r.size() && p.compare(0, r.size(), r) == 0 && p[r.size()] == '/' &&
             p.find("/.", r.size()) == std::string::npos)
             return true;
     }
     return false;
+}
+
+void Persist::count(const Job& j)
+{
+    if (root_job(j, card_root_))
+        card_writes_++;
+    if (root_job(j, area_root_))
+        area_writes_++;
 }
 
 bool Persist::card_path(const std::string& path) const
@@ -327,8 +334,7 @@ bool Persist::card_path(const std::string& path) const
 uint64_t Persist::push(Job j)
 {
     uint64_t seq;
-    if (card_job(j))
-        card_writes_++;
+    count(j);
     {
         std::lock_guard<std::mutex> l(mu_);
         seq = j.seq = next_++;
@@ -835,8 +841,7 @@ void Persist::run()
         } else if (!ok || (gone_ && under(j.path))) {
             fail(j);
         }
-        if (card_job(j))
-            card_writes_++;
+        count(j);
         busy_.clear();
         busy_seq_ = 0;
         if (!held_.empty())

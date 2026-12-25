@@ -70,6 +70,7 @@ WebCardOps& web_card_ops();
 bool web_split(const std::string& rel, std::vector<std::string>& parts);
 std::string web_join(const std::vector<std::string>& parts, size_t n);
 bool web_locked(const std::vector<std::string>& parts);
+bool web_area(const std::string& rel);
 bool web_alias_shape(const std::string& name);
 size_t web_units(const std::string& name);
 bool web_name_ok(const std::string& name, bool vfat);
@@ -109,12 +110,16 @@ private:
     uint32_t lists_ = 0;
 };
 
+struct WebShare {
+    uint64_t music = 0, books = 0;
+    uint32_t music_files = 0, book_files = 0;
+};
+
 struct WebPathMap {
     std::vector<std::pair<uint64_t, uint32_t>> v;
     std::vector<int64_t> added;
     std::vector<uint32_t> newest;
-    uint64_t music = 0, books = 0;
-    uint32_t music_files = 0, book_files = 0;
+    WebShare share[2];
     uint32_t gen = 0;
     uint32_t find(const std::string& rel) const;
 };
@@ -124,6 +129,7 @@ uint32_t web_track(const WebPathMap* m, const Snapshot* s, const std::string& re
 
 struct WebCard {
     std::string root, dir, id, data, jail;
+    bool area = false;
     uint64_t key = 0;
     uint32_t hold = 0;
     AppendKind append = AppendKind::Proven;
@@ -133,6 +139,9 @@ struct WebCard {
     std::string web_parent() const { return jail.empty() ? dir : root + "/" + jail; }
     const char* web_name() const { return jail.empty() ? kWebDir : kWebDevDir; }
     std::string web() const { return web_parent() + "/" + web_name(); }
+    bool foreign(const std::string& rel) const;
+    bool split(const std::string& rel, std::vector<std::string>& parts) const;
+    std::string join(const std::vector<std::string>& parts, size_t n) const;
     bool inside(const std::string& rel, bool self = false) const;
 };
 
@@ -222,6 +231,7 @@ struct WebTrashSum {
     std::vector<uint32_t> ids;
     bool read = false;
     uint32_t gen = 0;
+    bool area = false;
 };
 
 void web_put_le(std::vector<uint8_t>& v, uint64_t x, int n);
@@ -236,6 +246,11 @@ std::vector<uint8_t> web_slot_bytes(uint64_t seq, uint32_t counter, const std::v
                                     const std::vector<WebSeen>& seen = {});
 bool web_slot_parse(const uint8_t* p, size_t n, uint64_t& seq, uint32_t& counter, std::vector<WebTrashEntry>& out,
                     std::vector<WebSeen>* seen = nullptr);
+
+struct WebMaps {
+    std::mutex mu;
+    std::shared_ptr<const WebPathMap> map;
+};
 
 struct WebSums {
     uint64_t lyrics = 0, art = 0, parts = 0, trash = 0;
@@ -281,6 +296,7 @@ public:
                                            std::vector<std::string> named);
     void set_build(uint64_t build);
     void set_jail(std::string rel) { jail_ = std::move(rel); }
+    void share_map(const WebCards& o);
     std::shared_ptr<WebCardJob> map(std::shared_ptr<const Snapshot> snap);
     std::shared_ptr<const WebPathMap> path_map() const;
     std::shared_ptr<WebOpenJob> open_stream(const std::string& rel);

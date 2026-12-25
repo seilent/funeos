@@ -323,13 +323,16 @@ public:
     void open_web(int fd, const std::string& ip, int64_t now);
     void set_web(WebAuth* w);
     void set_cards(WebCards* c);
+    void set_area(WebCards* c) { area_ = c; }
     void set_web_rescan(std::function<void(const std::vector<std::string>&, bool, const std::vector<LogBy>&)> f)
     {
         web_rescan_ = std::move(f);
     }
     void mtp_moved(const std::vector<M3uMove>& moves);
+    void area_moved(const std::vector<M3uMove>& moves, LogBy by, bool trash);
     void mtp_end();
     uint32_t moves_waiting() const;
+    uint32_t area_waiting() const;
     void set_booked(std::function<uint64_t()> f) { booked_ = std::move(f); }
     void set_streams(WebStreams* s) { streams_ = s; }
     void set_logs(LogStream* s) { log_stream_ = s; }
@@ -351,10 +354,9 @@ public:
     WebNow web_now();
     void web_remote(const WebRemote& r, int64_t now);
     bool web_data_low() const { return data_low_; }
-    LinkResult web_empty(const std::vector<uint32_t>& ids, uint64_t key);
+    LinkResult web_empty(const std::vector<uint64_t>& ids, uint64_t key);
     LinkResult web_restore_all();
-    WebTrashSum web_trash() const;
-    WebTrashSum web_trash_head() const;
+    WebTrashSum web_trash_sum(std::vector<uint64_t>* ids = nullptr) const;
     bool web_trashed() const { return trashed_; }
     std::vector<WebChange> web_changes() const;
     void web_arm() { web_arm_ = true; }
@@ -545,24 +547,34 @@ private:
     bool web_swap(int64_t now);
     void web_wake(int64_t now);
     bool card_command(Peer& p, LinkCommand& c, int64_t now);
-    uint8_t card_gate(const char*& text) const;
+    WebCards* store(bool area) const { return area ? area_ : cards_; }
+    bool store_of(const LinkCommand& c, bool& area) const;
+    uint8_t card_gate(const char*& text, bool area = false) const;
     size_t card_queued(uint32_t gen) const;
     bool dry_held() const;
     bool card_moving() const;
-    LinkResult card_write(Peer& p, int64_t now, bool work = true);
-    LinkResult card_quiet(bool moved) const;
-    LinkResult card_change(Peer& p, int64_t now, bool work, bool moved);
+    LinkResult card_write(Peer& p, int64_t now, bool work, bool area);
+    LinkResult card_quiet(bool moved, bool area = false) const;
+    LinkResult card_change(Peer& p, int64_t now, bool work, bool moved, bool area);
     void quiet_poll(int64_t now);
     bool up_wait(Peer& p, const LinkCommand& c, int64_t now);
     void card_poll(int64_t now);
     void drain_tick(int64_t now);
     void card_prep(int64_t now);
+    void store_prep(bool area, int64_t now);
+    void store_sum(bool area);
+    bool card_on() const;
+    WebTrashSum store_trash(bool area, bool ids) const;
+    void trash_steps(bool area);
+    void trash_notes(int64_t now);
+    void area_lists(int64_t now);
+    void area_end();
     void mtp_follow(int64_t now);
     bool moves_due() const;
     void run_end();
     void run_changed(const std::vector<std::string>& changed, LogBy by);
-    std::shared_ptr<WebCardJob> restore_step();
-    std::shared_ptr<WebCardJob> empty_step();
+    std::shared_ptr<WebCardJob> restore_step(bool area);
+    std::shared_ptr<WebCardJob> empty_step(bool area);
     std::string web_label(const Peer& p) const;
     void web_closed(const Peer& p, int64_t now);
     bool upload_command(Peer& p, LinkCommand& c, int64_t now);
@@ -570,7 +582,7 @@ private:
     void data_cmd(Peer& p, const LinkCommand& c, int64_t now);
     void mark_cmd(Peer& p, LinkCommand& c, int64_t now);
     void end_cmd(Peer& p, LinkCommand& c, const std::string& sha);
-    void up_ops(Peer& p, LinkCommand& c, bool cancel, int64_t now);
+    void up_ops(Peer& p, LinkCommand& c, bool cancel, bool area, int64_t now);
     void up_data(uint64_t offset, std::string data);
     void up_poll(int64_t now);
     void up_watch(int64_t now);
@@ -1106,7 +1118,7 @@ private:
     struct CardWait {
         uint32_t gen = 0, run = 0, seen = 0;
         uint8_t op = 0;
-        bool unlisted = false;
+        bool unlisted = false, area = false;
         LogBy by = LogBy::Unknown;
         LinkCommand c;
         std::shared_ptr<WebCardJob> job;
@@ -1128,13 +1140,14 @@ private:
         uint64_t size = 0, next = 0, due = 0, key = 0, wrote = 0;
         int64_t last = 0;
         int usb = -1;
-        bool open = false, sealing = false, marking = false, held = false, usb_mtp = false;
+        bool open = false, sealing = false, marking = false, held = false, usb_mtp = false, area = false;
         std::shared_ptr<WebPart> part;
         std::optional<LinkCommand> end;
     };
     enum class UpStep : uint8_t { Check, Open, Data, Mark, End, Close, Cancel, Release };
     struct UpJob {
         UpStep step = UpStep::Check;
+        bool area = false;
         uint32_t gen = 0, id = 0;
         LinkCommand c;
         std::shared_ptr<WebCardJob> job;
@@ -1152,7 +1165,7 @@ private:
         uint64_t key = 0;
     };
     struct WebRun {
-        bool open = false, all = false, paused = false;
+        bool open = false, all = false, paused = false, work[2] = {};
         int64_t last = -1;
         uint32_t jobs = 0, id = 0, audible = 0, play = 0;
         std::vector<RunSess> sess;
@@ -1163,18 +1176,29 @@ private:
         std::vector<uint32_t> ids;
         uint64_t key = 0;
         uint32_t done = 0, failed = 0;
-        uint8_t why = 0;
+        uint8_t why = 0, code = 0;
+        std::string text;
+    };
+    static const TrashRun& trash_worst(const TrashRun& a, const TrashRun& b);
+    struct StoreJobs {
+        bool prep_due = false, drain_due = false;
+        std::shared_ptr<WebCardJob> prep, drain, sum, empty, restore;
+        TrashRun empty_run, restore_run;
+        std::optional<uint64_t> sum_for;
     };
     WebCards* cards_ = nullptr;
+    WebCards* area_ = nullptr;
+    StoreJobs store_[2];
     std::vector<CardWait> card_waits_;
     WebRun run_;
     uint32_t run_seq_ = 0, op_writes_ = 0;
     std::set<uint32_t> told_;
-    bool page_ = false, prep_due_ = false, data_low_ = false;
-    std::shared_ptr<WebCardJob> prep_, drain_, empty_, restore_, sum_, map_, follow_;
-    std::vector<M3uMove> moves_;
+    bool page_ = false, data_low_ = false;
+    std::shared_ptr<WebCardJob> map_, follow_, area_follow_;
+    std::vector<M3uMove> moves_, area_moves_;
+    LogBy area_by_ = LogBy::Unknown;
     uint64_t moves_key_ = 0, follow_key_ = 0, card_key_ = 0;
-    int64_t moves_at_ = 0;
+    int64_t moves_at_ = 0, area_at_ = 0;
     uint32_t map_gen_ = 0, added_gen_ = 0, web_rev_ = 0;
     struct WebWait {
         uint32_t gen = 0, holds = 0, handoff_ms = 0;
@@ -1205,9 +1229,7 @@ private:
     LogsPull logs_;
     uint32_t logs_ids_ = 0;
     int64_t logs_next_ = 0;
-    std::optional<uint64_t> sum_for_;
-    bool drain_due_ = false, trashed_ = false, copy_wait_ = false;
-    TrashRun restore_run_, empty_run_;
+    bool trashed_ = false, copy_wait_ = false, emptying_ = false, restoring_ = false;
     std::function<void(const std::vector<std::string>&, bool, const std::vector<LogBy>&)> web_rescan_;
     std::function<uint64_t()> booked_;
     std::unique_ptr<Upload> up_;

@@ -13,6 +13,7 @@ constexpr int64_t kWebPauseHoldMs = 30000;
 constexpr int64_t kWebSwapMs = 3000;
 constexpr int64_t kWebCapIdleMs = 60000;
 constexpr int64_t kWebTrashStillMs = 1000;
+constexpr uint64_t kWebTrashArea = 1ull << 32;
 constexpr int kWebLowBattery = 10;
 constexpr size_t kWebSlowIps = 3;
 
@@ -73,11 +74,11 @@ struct WebTrash {
     uint32_t entries = 0, files = 0, gone = 0;
     uint64_t bytes = 0, card = 0;
     uint32_t gen = 0;
-    bool read = false;
+    bool read = false, area = false;
     bool operator==(const WebTrash& o) const
     {
         return entries == o.entries && files == o.files && gone == o.gone && bytes == o.bytes && card == o.card &&
-               gen == o.gen && read == o.read;
+               gen == o.gen && read == o.read && area == o.area;
     }
 };
 
@@ -155,9 +156,9 @@ public:
     virtual void forget_all(int64_t now) = 0;
     virtual void drop_account(int64_t now) = 0;
     virtual void save() = 0;
-    virtual WebAnswer empty_trash(const std::vector<uint32_t>& ids, uint64_t card) = 0;
+    virtual WebAnswer empty_trash(const std::vector<uint64_t>& ids, uint64_t card) = 0;
     virtual WebAnswer restore_all() = 0;
-    virtual std::vector<uint32_t> trash_ids(WebTrash& sum) = 0;
+    virtual std::vector<uint64_t> trash_ids(WebTrash& sum) = 0;
     virtual void remote(const WebRemote& r, int64_t now) = 0;
 };
 

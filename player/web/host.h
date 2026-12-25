@@ -92,9 +92,9 @@ public:
     void forget_all(int64_t now) override;
     void drop_account(int64_t now) override;
     void save() override;
-    WebAnswer empty_trash(const std::vector<uint32_t>& ids, uint64_t card) override;
+    WebAnswer empty_trash(const std::vector<uint64_t>& ids, uint64_t card) override;
     WebAnswer restore_all() override;
-    std::vector<uint32_t> trash_ids(WebTrash& sum) override;
+    std::vector<uint64_t> trash_ids(WebTrash& sum) override;
     void remote(const WebRemote& r, int64_t now) override;
 
     bool stream_open(const std::string& id, int fd, uint64_t size, const std::string& ip,

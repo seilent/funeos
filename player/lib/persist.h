@@ -75,8 +75,10 @@ public:
     void gate(int jobs);
     void set_card_gate(std::function<bool(const std::string& who)> begin, std::function<void()> end);
     void set_card_root(const std::string& root) { card_root_ = root; }
+    void set_area_root(const std::string& root) { area_root_ = root; }
     void set_wrote(std::function<void(const std::string&)> f) { wrote_ = std::move(f); }
     uint64_t card_writes() const { return card_writes_.load(); }
+    uint32_t area_writes() const { return area_writes_.load(); }
     size_t queued();
     bool ending();
 
@@ -102,7 +104,8 @@ private:
     void fail(const Job& j);
     void run();
     bool under(const std::string& path) const;
-    bool card_job(const Job& j) const;
+    static bool root_job(const Job& j, const std::string& r);
+    void count(const Job& j);
     bool card_path(const std::string& path) const;
     bool stop_at(const std::string& path, const std::function<bool()>& card);
     void run_batch(const std::string& root, const std::vector<std::string>& paths,
@@ -129,8 +132,8 @@ private:
     std::atomic<bool> holding_{false};
     std::atomic<int> fail_made_{0};
     std::atomic<uint32_t> gen_{0}, ack_{0};
-    std::atomic<uint32_t> card_writes_{0};
-    std::string card_root_;
+    std::atomic<uint32_t> card_writes_{0}, area_writes_{0};
+    std::string card_root_, area_root_;
     std::function<void(const std::string&)> wrote_;
     std::function<void(const char*, const std::string&)> batch_hook_;
     std::mutex batch_mu_;

@@ -155,6 +155,10 @@ public:
     uint32_t mtp_seen() const { return mtp_seen_; }
     bool mtp_moves(std::vector<M3uMove>& moves) { return mtp_.take_moves(moves); }
     uint32_t mtp_moving() const { return mtp_.moving(); }
+    bool mtp_area_moves(std::vector<M3uMove>& moves) { return mtp_.take_area(ops_.now_ms(), moves); }
+    void mtp_area_followed() { mtp_.area_followed(); }
+    uint32_t mtp_area_moving() const { return mtp_.area_moving(); }
+    bool user_area() const { return mtp_.area(); }
     bool mtp_quiet() const { return mtp_.quiet(ops_.now_ms()); }
     void mtp_list_written(const std::string& path) { mtp_.list_written(path); }
     void set_mtp_hook(std::function<bool()> f) { usb_.set_mtp_hook(std::move(f)); }

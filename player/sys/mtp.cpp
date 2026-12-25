@@ -22,6 +22,7 @@
 #include "../core/logevent.h"
 #include "../core/memledger.h"
 #include "../lib/cards.h"
+#include "../lib/index.h"
 #include "../lib/util.h"
 #include "userarea.h"
 
@@ -488,7 +489,20 @@ void Mtp::batch(const std::string& path)
 
 void Mtp::moved(const std::string& from, const std::string& to)
 {
-    std::string mnt = board::kMount;
+    std::string mnt = board::kMount, a, b;
+    if (from != to && area_on_ && media_rel(mnt, board::kUserArea, from, a) && area_rel(a) &&
+        media_rel(mnt, board::kUserArea, to, b) && area_rel(b)) {
+        if (area_moves_.size() < kMovesMax) {
+            area_moves_.push_back({a, b, false});
+            area_pairs_++;
+            return;
+        }
+        if (!area_over_)
+            fprintf(stderr, "funeos: mtp more than %u moves at once on the user area, the later ones not followed\n",
+                    kMovesMax);
+        area_over_ = true;
+        return;
+    }
     if (from == to || !under(to, mnt) || (!from.empty() && !under(from, mnt)))
         return;
     if (!from.empty() && pairs_ >= kMovesMax) {
@@ -501,22 +515,30 @@ void Mtp::moved(const std::string& from, const std::string& to)
     pairs_ += !from.empty();
 }
 
-void Mtp::wrote(const std::string& path, bool gone)
+void Mtp::refill(std::vector<M3uMove>& moves, std::set<size_t>& refilled, const std::string& rel, bool gone,
+                 bool fold)
 {
-    std::string mnt = board::kMount;
-    if (!under(path, mnt))
-        return;
-    std::string rel = path.substr(mnt.size() + 1);
-    for (size_t i = moves_.size(); i-- > 0;) {
-        M3uMove& m = moves_[i];
-        if (m.from.empty() || strcasecmp((gone ? m.to : m.from).c_str(), rel.c_str()) != 0)
+    for (size_t i = moves.size(); i-- > 0;) {
+        M3uMove& m = moves[i];
+        const std::string& at = gone ? m.to : m.from;
+        if (m.from.empty() || (fold ? strcasecmp(at.c_str(), rel.c_str()) != 0 : at != rel))
             continue;
         if (!gone)
-            refilled_.insert(i);
-        else if (refilled_.count(i))
+            refilled.insert(i);
+        else if (refilled.count(i))
             m.to = m.from;
         break;
     }
+}
+
+void Mtp::wrote(const std::string& path, bool gone)
+{
+    std::string mnt = board::kMount, rel;
+    if (area_on_ && media_rel(mnt, board::kUserArea, path, rel) && area_rel(rel))
+        refill(area_moves_, area_refilled_, rel, gone, false);
+    if (!under(path, mnt))
+        return;
+    refill(moves_, refilled_, path.substr(mnt.size() + 1), gone, true);
     if (is_list(path))
         moved("", path);
 }
@@ -542,6 +564,17 @@ bool Mtp::take_moves(std::vector<M3uMove>& moves)
     refilled_.clear();
     pairs_ = 0;
     over_ = false;
+    return true;
+}
+
+bool Mtp::take_area(int64_t now, std::vector<M3uMove>& moves)
+{
+    if (area_moves_.empty() || !quiet(now))
+        return false;
+    moves.swap(area_moves_);
+    area_moves_.clear();
+    area_refilled_.clear();
+    area_over_ = false;
     return true;
 }
 
@@ -960,6 +993,8 @@ int64_t Mtp::next_at(int64_t now) const
         t = std::min(t, now + 50);
     if (pending())
         t = std::min(t, std::min(batch_last_ + kBatchQuietMs, batch_first_ + kBatchCapMs));
+    if (!area_moves_.empty() && !busy_ && fd_ >= 0)
+        t = std::min(t, host_at_ + kBatchQuietMs);
     return std::max(t, now);
 }
 

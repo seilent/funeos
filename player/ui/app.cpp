@@ -57490,9 +57490,36 @@ bool App::pane_arrive_key()
     return true;
 }
 
+int App::pivot_rest_pane() const
+{
+    if (phase_ != Phase::Page || stack_.empty() || move_.live() || style_on())
+        return -1;
+    App& a = const_cast<App&>(*this);
+    bool moves = false;
+    a.with_pivot_page(top(), [&](auto& pg) { moves = pg.pivot_motion().active(now_); });
+    for (int k = 0; k < 2 && !moves; k++) {
+        const PaneMark& mk = pane_mark_[k];
+        uint32_t gen = a.buf_gen(k ? a.content_ : a.layer_[0]);
+        if (!mk.on || mk.page != top() || mk.gen != gen || mk.over != over_seq_ || piv_lseen_[k] != gen)
+            continue;
+        int role = pivot_role(k ? kPivPaneC : kPivPaneL);
+        GpuLayer t;
+        t.gen = piv_lgen_[k];
+        uint32_t id = gpu_key((uint16_t)role, t);
+        if (!backend_.whole(role, id) && backend_.rows(role, id, piv_lver_[k]) < 0)
+            continue;
+        PaneMark want = a.pane_mark(mk.page);
+        if (mk.pivot == want.pivot && mk.version == want.version)
+            return k;
+    }
+    return -1;
+}
+
 int App::pivot_hold_pane() const
 {
-    if (!pdrag_ || phase_ != Phase::Page || stack_.empty() || top() != pdrag_id_)
+    if (!pdrag_)
+        return pivot_rest_pane();
+    if (phase_ != Phase::Page || stack_.empty() || top() != pdrag_id_)
         return -1;
     App& a = const_cast<App&>(*this);
     uint16_t leave = 0;

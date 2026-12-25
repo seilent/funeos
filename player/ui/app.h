@@ -6825,6 +6825,7 @@ private:
     void pivot_bind(const Frame& f, uint16_t in);
     void pane_bind(int k);
     bool pane_put(int k, int64_t& budget, bool named = false);
+    int pivot_rest_pane() const;
     int pivot_hold_pane() const;
     bool pivot_hold_lag() const;
     void pivot_hold_put(int64_t& budget);

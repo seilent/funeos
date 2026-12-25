@@ -1,0 +1,49 @@
+From: seilent <github@seilent.net>
+Date: Sat, 12 Dec 2026 08:13:59 +0900
+Subject: [PATCH] usb: dwc2: OUT token interrupt only while an isoc OUT endpoint is active
+
+DOEPMSK is shared by every OUT endpoint. Enabling an isochronous OUT
+endpoint, or running out of requests on one, set OUTTKNEPDISMSK, and
+only an OUT token on an isochronous OUT endpoint or a reinit of the
+core cleared it. A host that selected the streaming alternate setting
+and went back to alternate setting 0 before sending data left the mask
+set, so each OUT token the host sent to an OUT endpoint with no
+transfer armed raised an interrupt. Bursts of these lined up with
+dropouts in the device's own playback while it sat in USB audio mode
+with no stream. Disabling an isochronous OUT endpoint now clears the
+mask once no other isochronous OUT endpoint is active. Enabling one
+sets it as before.
+---
+--- a/drivers/usb/dwc2_new/gadget.c
++++ b/drivers/usb/dwc2_new/gadget.c
+@@ -3073,6 +3073,21 @@
+ 		dwc2_clear_bit(hsotg, DIEPMSK, DIEPMSK_NAKMSK);
+ }
+ 
++static void dwc2_gadget_clear_out_token_mask(struct dwc2_hsotg *hsotg)
++{
++	struct dwc2_hsotg_ep *hs_ep;
++	int idx;
++
++	for (idx = 1; idx < hsotg->num_of_eps; idx++) {
++		hs_ep = hsotg->eps_out[idx];
++		if (hs_ep && hs_ep->isochronous &&
++		    (dwc2_readl(hsotg, DOEPCTL(idx)) & DXEPCTL_USBACTEP))
++			return;
++	}
++
++	dwc2_clear_bit(hsotg, DOEPMSK, DOEPMSK_OUTTKNEPDISMSK);
++}
++
+ /**
+  * dwc2_gadget_handle_nak - handle NAK interrupt
+  * @hs_ep: The endpoint on which interrupt is asserted.
+@@ -4405,6 +4420,8 @@
+ 	dwc2_writel(hsotg, ctrl, epctrl_reg);
+ 	if (dir_in && hs_ep->isochronous)
+ 		dwc2_gadget_update_nak_mask(hsotg);
++	else if (hs_ep->isochronous)
++		dwc2_gadget_clear_out_token_mask(hsotg);
+ 
+ 	/* disable endpoint interrupts */
+ 	dwc2_hsotg_ctrl_epint(hsotg, hs_ep->index, hs_ep->dir_in, 0);

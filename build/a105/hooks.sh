@@ -594,6 +594,9 @@ hook_verify_extra() {
     grep -qx "web:x:$web:$web:web:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "web:x:$web:" "$t/rn/etc/group" &&
         grep -qx 'web:\*:0:0:99999:7:::' "$t/rn/etc/shadow" || die "no web $web user, group and locked shadow line"
     echo "fw-a105: usr/libexec/funeos-web/funeos-web 0:0 755, user and group web $web, its password locked"
+    grep -qx "dhcp:x:$dhcp:$dhcp:dhcp:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "dhcp:x:$dhcp:" "$t/rn/etc/group" &&
+        grep -qx 'dhcp:\*:0:0:99999:7:::' "$t/rn/etc/shadow" || die "no dhcp $dhcp user, group and locked shadow line"
+    echo "fw-a105: user and group dhcp $dhcp, its password locked"
     [[ $(grep -c . "$t/rn/etc/funeos/ab.conf") == 1 && $(cat "$t/rn/etc/funeos/ab.conf") == other=stock ]] ||
         die "etc/funeos/ab.conf is not the one line other=stock"
     echo "fw-a105: ab.conf other=stock"

@@ -33,7 +33,7 @@ namespace fd {
 
 namespace {
 
-constexpr size_t kUnitIdHex = 32;
+constexpr size_t kUnitIdHex = 32, kSocUidHex = 16;
 constexpr uint64_t kAddrSalts = 64;
 constexpr const char* kMask = "255.255.255.252";
 constexpr const char* kAliasMask = "255.255.255.255";
@@ -51,20 +51,21 @@ bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
 std::string id_of(const std::string& path, std::string& why)
 {
     std::string t = read_small(path);
-    size_t at = t.compare(0, 8, "CHIP_ID:") == 0 ? 0 : t.find("\nCHIP_ID:");
-    bool chip = at != std::string::npos;
-    if (t.empty() || (!chip && !*board::kUsbWebModule)) {
-        why = t.empty() ? "not read" : "no CHIP_ID line";
+    if (t.empty()) {
+        why = "not read";
         return "";
     }
+    size_t at = t.compare(0, 8, "CHIP_ID:") == 0 ? 0 : t.find("\nCHIP_ID:");
+    bool chip = at != std::string::npos, soc = !chip && !*board::kUsbWebModule;
     if (chip)
         at = t.find(':', at) + 1;
     std::string v = trim(chip ? t.substr(at, t.find('\n', at) - at) : t);
-    if (v.size() != kUnitIdHex)
-        why = "length " + std::to_string(v.size());
-    else if (v.find_first_not_of("0123456789abcdef") != std::string::npos)
-        why = "not lower case hex";
-    else if (v.find_first_not_of('0') == std::string::npos || v.find_first_not_of('f') == std::string::npos)
+    char f = soc ? 'F' : 'f';
+    if (v.size() != (soc ? kSocUidHex : kUnitIdHex))
+        why = (soc ? "no CHIP_ID line, length " : "length ") + std::to_string(v.size());
+    else if (v.find_first_not_of(soc ? "0123456789ABCDEF" : "0123456789abcdef") != std::string::npos)
+        why = soc ? "not upper case hex" : "not lower case hex";
+    else if (v.find_first_not_of('0') == std::string::npos || v.find_first_not_of(f) == std::string::npos)
         why = "blank";
     return why.empty() ? v : "";
 }

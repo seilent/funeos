@@ -129,17 +129,28 @@ Rect PullDown::damage(int64_t now) const
 
 Rect PullDown::dirty(int64_t now) const
 {
+    Rect parts[kDirty], d;
+    for (int i = 0, n = dirty(now, parts); i < n; i++)
+        d = d.unite(parts[i]);
+    return d;
+}
+
+int PullDown::dirty(int64_t, Rect* out) const
+{
     Scope scope(Fit::Kept, "pull");
     if (!shown_)
-        return {};
-    if (!drawn_ok_ || drawn_.gain.empty() != info_.gain.empty() || drawn_.np != info_.np ||
-        drawn_.artist != info_.artist || drawn_.title != info_.title)
-        return kScreen;
-    Rect d = drawn_.status == info_.status ? Rect{} : status_box();
+        return 0;
+    if (!drawn_ok_ || drawn_.gain.empty() != info_.gain.empty() || drawn_.np != info_.np) {
+        out[0] = kScreen;
+        return 1;
+    }
+    int n = 0;
+    if (!(drawn_.status == info_.status))
+        out[n++] = status_box();
     for (int i = 0; i < kItems; i++)
-        if (has(i) && value_changed(i))
-            d = d.unite(box_of(i));
-    return d;
+        if ((i == Track || has(i)) && value_changed(i))
+            out[n++] = box_of(i).intersect(kScreen);
+    return n;
 }
 
 Rect PullDown::lit_box(Fonts& f, int64_t now) const
@@ -331,6 +342,8 @@ bool PullDown::value_changed(int item) const
         return drawn_.brightness != info_.brightness;
     case Play:
         return drawn_.playing != info_.playing;
+    case Track:
+        return retitled(drawn_);
     default:
         return false;
     }

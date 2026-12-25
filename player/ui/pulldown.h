@@ -25,7 +25,7 @@ class PullDown {
 public:
     enum Item { Bluetooth, Wifi, Gain, Sleep, Dimmer, Brighter, Brightness, Prev, Play, Next, Track, kItems };
     enum LitFit { LitAll, LitOne, LitTwo };
-    static constexpr int kRects = kItems + 2 * (tok::nameLines >> kFxBits);
+    static constexpr int kRects = kItems + 2 * (tok::nameLines >> kFxBits), kDirty = kItems + 1;
 
     struct Info {
         bool bt_on = true, wifi_on = true;
@@ -82,6 +82,8 @@ public:
     int64_t press_due(int64_t now) const { return press_.due(now); }
     Rect damage(int64_t now) const;
     Rect dirty(int64_t now) const;
+    int dirty(int64_t now, Rect* out) const;
+    bool retitled(const Info& was) const { return was.artist != info_.artist || was.title != info_.title; }
     Rect lit_box(Fonts& f, int64_t now) const;
     bool lit_same(int64_t a, int64_t b) const;
     bool lit_lasts(int64_t now) const;

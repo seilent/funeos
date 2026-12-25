@@ -52370,18 +52370,20 @@ void App::pull_rest_take(const PullDown::Info& i, int64_t now)
     bool fresh = !open || ready != pull_ready_ || i.gain.empty() != was.gain.empty() || i.np != was.np;
     if (!fresh && i == was)
         return;
+    bool shape = fresh || i.artist != was.artist || i.title != was.title;
     if (!open)
         pull_rest_.open(now);
     pull_rest_.set(i, fonts_);
-    Rect d = fresh ? kScreen : pull_rest_.dirty(now);
+    Rect d[PullDown::kDirty] = {kScreen};
+    int n = fresh ? 1 : pull_rest_.dirty(now, d);
     pull_rest_.mark_drawn();
     pull_ready_ = ready;
-    if (d.empty())
+    if (!n)
         return;
     pull_gen_ += fresh;
-    pull_log_.add(pull_ver_, pull_ver_ + 1, d);
+    pull_log_.add(pull_ver_, pull_ver_ + 1, d, n);
     pull_ver_++;
-    if (same_rect(d, kScreen))
+    if (shape)
         pull_shape_ = pull_ver_;
 }
 
@@ -53706,7 +53708,10 @@ void App::draw_overlay(int64_t now, Presenter& p)
         bool own = true;
 #endif
         bool whole = over_dirty_ || !own || layer1_gen_ != over_gen_;
-        Rect d = whole ? kScreen : pull_.dirty(now), pg, lit = pull_.lit_dirty(now), at = pull_.lit_box(fonts_, now);
+        Rect parts[PullDown::kDirty] = {kScreen}, d, pg, lit = pull_.lit_dirty(now), at = pull_.lit_box(fonts_, now);
+        int np = whole ? 1 : pull_.dirty(now, parts);
+        for (int i = 0; i < np; i++)
+            d = d.unite(parts[i]);
         if (pull_.closing())
             at = at.unite(pull_lit_r_);
         Rect moved = same_rect(at, pull_lit_r_) ? Rect{} : at.unite(pull_lit_r_);
@@ -53728,12 +53733,13 @@ void App::draw_overlay(int64_t now, Presenter& p)
             if (whole)
                 menu_scratch();
             Canvas lc = layer_canvas(layer_[1]);
-            pull_.render(lc, fonts_, glyphs_, now, d);
+            for (int i = 0; i < np; i++)
+                pull_.render(lc, fonts_, glyphs_, now, parts[i]);
             fonts_.begin_frame(kGlyphCap);
             if (whole) {
                 over_whole();
             } else {
-                over_log_.add(over_ver_, over_ver_ + 1, d);
+                over_log_.add(over_ver_, over_ver_ + 1, parts, np);
                 over_ver_++;
             }
         }

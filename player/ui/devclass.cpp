@@ -51,6 +51,7 @@ const VerbCls kVerbs[] = {
     {"info", 0},
     {"lyrics offset", 0},
     {"move down", kClsData},
+    {"move to", kClsData},
     {"move up", kClsData},
     {"new playlist", kClsData},
     {"no password", kClsNet},
@@ -617,6 +618,7 @@ uint16_t DevTree::cls_kbd(int target)
         return kClsNet;
     case KbTarget::EqRename:
     case KbTarget::PlRename:
+    case KbTarget::MoveTo:
         return kClsData;
     case KbTarget::EqValue:
         return kClsVol;

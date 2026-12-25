@@ -3153,6 +3153,9 @@ private:
     ListEdit set_heart(uint32_t track, Heart to, LogBy by);
     void run_pick(int i, int64_t now);
     void run_entry_verb(const std::string& verb, int64_t now);
+    bool move_request(KbRequest& r);
+    void open_move_to(int64_t now);
+    void run_move_to(const std::string& text, int64_t now);
     void eq_changed(int64_t now);
     void apply_eq();
     void cap_jack(int64_t now);
@@ -7400,6 +7403,13 @@ private:
     uint64_t backup_seq_ = 0;
     EqPane::ERow eq_value_;
     int eq_value_out_ = 0;
+    struct MoveTo {
+        bool queue = false;
+        uint32_t key = 0, row = 0;
+        uint64_t track = 0;
+        std::string source;
+    };
+    MoveTo move_to_;
     std::vector<RowItem> row_items_;
     RowReturn row_return_;
     int row_lp_ = -1;

@@ -343,6 +343,19 @@ bool balance_parse(const std::string& s, int& halves)
     return true;
 }
 
+bool row_parse(const std::string& s, int last, int& row)
+{
+    row = 0;
+    for (char c : s) {
+        if (c < '0' || c > '9')
+            return false;
+        row = row * 10 + (c - '0');
+        if (row > last)
+            return false;
+    }
+    return row > 0;
+}
+
 constexpr HomeLay kHome = home_lay();
 
 constexpr bool kPanFront = board::kMipPan && std::is_same_v<LiveF, X888>;
@@ -23525,6 +23538,8 @@ bool App::sheet_find(SheetAsk& a)
             verbs.push_back("move up");
         if (i < n - 1)
             verbs.push_back("move down");
+        if (n > 2)
+            verbs.push_back("move to");
         verbs.push_back("remove");
         if (song)
             verbs.push_back("info");
@@ -23581,6 +23596,8 @@ bool App::sheet_find(SheetAsk& a)
                 verbs.push_back("move up");
             if ((int)row < n - 1)
                 verbs.push_back("move down");
+            if (n > 2)
+                verbs.push_back("move to");
         }
         verbs.push_back("info");
         if (lib->track(track).album < lib->albums())
@@ -25487,6 +25504,8 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
             find_artist_ = text;
         if (target == KbTarget::PlRename)
             run_list_rename(text, now);
+        if (target == KbTarget::MoveTo && edited)
+            run_move_to(text, now);
         if (target == KbTarget::EqValue && edited) {
             EqPane* q = eq_pane();
             EqField f = eq_value_.kind == EqPane::ERow::Sub ? eq_value_.field : EqField::Gain;
@@ -25921,6 +25940,13 @@ void App::accept_menu(int64_t now, bool knob)
             over_moving_ = over_closing_ = false;
             full_redraw("accept_menu_3");
             open_eq_value(now);
+            return;
+        }
+        if (verb == "move to") {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw("accept_menu_11");
+            open_move_to(now);
             return;
         }
         if (verb == "go to artist") {
@@ -26948,6 +26974,77 @@ void App::run_entry_verb(const std::string& verb, int64_t now)
         toast_.show(now, "removed from " + list_page_.name(), sheet_.title);
     ListView& l = list_page_.pane();
     if (d && list_page_.rows() > 0)
+        l.set_focus(std::clamp((int)to, 0, list_page_.rows() - 1), 0, now, true);
+    l.ensure_visible(now);
+}
+
+bool App::move_request(KbRequest& r)
+{
+    bool queue = sheet_.queue;
+    auto rows = [this, queue] { return queue ? (player_ ? (int)player_->slots() : 0) : list_page_.rows(); };
+    int n = rows();
+    if ((!queue && !sheet_.entry) || (int)sheet_.slot >= n)
+        return false;
+    r.target = KbTarget::MoveTo;
+    r.kind = KbKind::Number;
+    r.title = "move to";
+    r.initial = std::to_string(sheet_.slot + 1);
+    r.min = 1;
+    r.max = std::to_string(n).size();
+    r.validate = [rows](const std::string& s) {
+        int to = 0, last = rows();
+        return row_parse(s, last, to) ? std::string() : "1 to " + std::to_string(last);
+    };
+    return true;
+}
+
+void App::open_move_to(int64_t now)
+{
+    KbRequest r;
+    if (!move_request(r))
+        return;
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    move_to_ = MoveTo{};
+    move_to_.queue = sheet_.queue;
+    move_to_.row = sheet_.slot;
+    if (sheet_.queue) {
+        move_to_.key = player_->key_at(sheet_.slot);
+    } else {
+        if (!lib || sheet_.index >= lib->tracks())
+            return;
+        move_to_.track = lib->track(sheet_.index).id;
+        move_to_.source = sheet_.source;
+    }
+    open_keyboard(std::move(r), now);
+}
+
+void App::run_move_to(const std::string& text, int64_t now)
+{
+    int n = 0;
+    if (move_to_.queue) {
+        int slot = player_ ? player_->slot_of_key(move_to_.key) : -1;
+        if (slot < 0 || top() != PageId::Queue || !row_parse(text, (int)player_->slots(), n) ||
+            !player_->move_to((uint32_t)slot, (uint32_t)n - 1))
+            return;
+        ListView& l = queue_.pane();
+        l.set_focus(n - 1, 0, now, true);
+        queue_.sync(now);
+        l.ensure_visible(now);
+        poll_player(now);
+        return;
+    }
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (!lib || top() != PageId::List || list_page_.source() != move_to_.source ||
+        !row_parse(text, list_page_.rows(), n))
+        return;
+    uint32_t track = link_tracks(*lib, {move_to_.track})[0];
+    long to = 0;
+    if (list_refused(list_row(move_to_.source, move_to_.row, track, 0, true, to, LogBy::Unit, n - 1), list_page_.name(),
+                     now))
+        return;
+    show_lists(now);
+    ListView& l = list_page_.pane();
+    if (list_page_.rows() > 0)
         l.set_focus(std::clamp((int)to, 0, list_page_.rows() - 1), 0, now, true);
     l.ensure_visible(now);
 }
@@ -53314,6 +53411,8 @@ bool App::touch_keyboard(KbRequest& r, std::string& word)
         const std::string& verb = sheet_verbs_[(size_t)i];
         if (sheet_.eq && verb == "type value")
             return eq_value_request(eq_value_, eq_value_out_, r);
+        if (verb == "move to")
+            return move_request(r);
         return verb == "rename playlist" && card_ok() && list_rename_request(r);
     }
     if (over_ != Over::None || phase_ != Phase::Page || stack_.empty())

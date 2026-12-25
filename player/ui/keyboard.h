@@ -15,7 +15,7 @@ namespace fd {
 enum class KbDir : uint8_t { Tap, Left, Up, Right, Down };
 enum class KbPad : uint8_t { Up, Down, Left, Right, Accept, Back, Context, Start };
 enum class KbKind : uint8_t { Text, Password, Number };
-enum class KbTarget : uint8_t { DevEcho, WifiPassword, WifiSsid, EqRename, EqValue, Search, LyricsOffset, Balance, SvcSearch, BtPin, PlRename, FindTitle, FindArtist };
+enum class KbTarget : uint8_t { DevEcho, WifiPassword, WifiSsid, EqRename, EqValue, Search, LyricsOffset, Balance, SvcSearch, BtPin, PlRename, FindTitle, FindArtist, MoveTo };
 
 struct KbRequest {
     KbTarget target = KbTarget::DevEcho;

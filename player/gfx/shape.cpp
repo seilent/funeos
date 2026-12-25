@@ -213,6 +213,51 @@ bool stem_kana(uint32_t c)
            c == 0x308A;
 }
 
+bool adjective_cp(uint32_t c)
+{
+    static constexpr uint32_t k[] = {
+        0x4E38, 0x4F4E, 0x539A, 0x53E4, 0x56FA, 0x592A, 0x5BD2, 0x5E7C, 0x5E83, 0x5F31, 0x5F37, 0x6016, 0x60AA,
+        0x618E, 0x65E9, 0x6691, 0x6697, 0x6D45, 0x6DE1, 0x6DF1, 0x7121, 0x71B1, 0x72ED, 0x7518, 0x75DB, 0x767D,
+        0x77ED, 0x786C, 0x7D30, 0x826F, 0x82E5, 0x82E6, 0x84BC, 0x8584, 0x8CE2, 0x8D64, 0x8EFD, 0x8F9B, 0x8FD1,
+        0x901F, 0x9045, 0x9060, 0x9177, 0x91CD, 0x92ED, 0x9577, 0x9752, 0x9AD8, 0x9ED2};
+    return std::binary_search(std::begin(k), std::end(k), c);
+}
+
+bool helper_cp(uint32_t back, uint32_t prev, uint32_t c, uint32_t next)
+{
+    if (back == 0x3067 && prev == 0x3082)
+        return script_of(c) == Script::Hira && !particle_cp(c) && !(c >= 0x3089 && c <= 0x308D) && c != 0x306D &&
+               c != 0x3088 && c != 0x3055;
+    if (prev == 0x3066 ? (back == 0x3059 && c == 0x304D) || (c == 0x3044 && next == 0x306D)
+                       : prev != 0x3067 || (back != 0x3093 && back != 0x3044))
+        return false;
+    return c == 0x3042 || c == 0x3044 || c == 0x304A || c == 0x304D || c == 0x304F || c == 0x307B || c == 0x307F ||
+           c == 0x3086 || (c == 0x3057 && next == 0x307E);
+}
+
+bool noun_cp(uint32_t back, uint32_t prev, uint32_t c, uint32_t next, uint32_t then)
+{
+    const bool ends = prev == 0x3044 || prev == 0x305F || prev == 0x308B, na = prev == 0x306A;
+    if (c == 0x306A && next == 0x306E)
+        return prev != 0x3044 && prev != 0x306F && prev != 0x3093 && !na && (then == 0x306B || then == 0x3067);
+    if (c == 0x306E)
+        return ends && ((next == 0x306B && then != 0x304A) || (next == 0x3067 && then != 0x304D));
+    if (c == 0x307E && next == 0x307E)
+        return prev == 0x3060 || na ||
+               (ends && !(prev == 0x3044 && (script_of(back) == Script::Other || particle_cp(back))));
+    if (!ends && !na)
+        return false;
+    return (c == 0x3053 && next == 0x3068) || (c == 0x3082 && next == 0x306E) ||
+           (c == 0x3068 && next == 0x304D &&
+            (script_of(then) != Script::Hira || particle_cp(then) || then == 0x304B || then == 0x3055 ||
+             then == 0x3060 || then == 0x307E));
+}
+
+bool ga_stem_cp(uint32_t c)
+{
+    return c == 0x6CF3 || c == 0x7126 || c == 0x8EE2 || c == 0x9003 || c == 0x9A12;
+}
+
 bool polite_cp(uint32_t c) { return c == 0x304A || c == 0x3054; }
 
 bool prefix_cp(uint32_t before, uint32_t c)

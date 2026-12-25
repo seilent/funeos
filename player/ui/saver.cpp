@@ -518,7 +518,7 @@ bool mv_backed(const MvLayout& lay)
 
 constexpr int32_t kMvPairMs = 10;
 constexpr fx kMvApart = mv_fr(0.1), kMvLap = mv_fr(0.15);
-constexpr int kMvRubyRun = 16;
+constexpr int kMvRubyRun = 16, kMvFewInks = 24;
 
 MvLayout mv_entry(const MvLook& k, const MvLayout& ly, bool bare)
 {
@@ -909,6 +909,16 @@ bool mv_counted(uint32_t back, uint32_t prev, uint32_t c)
            (mv_digit(back) && mv_ka(prev) && c == 0x6708);
 }
 
+int mv_inks(std::string_view s)
+{
+    int n = 0;
+    for (const char *p = s.data(), *e = p + s.size(); p < e;) {
+        uint32_t c = utf8_next(p, e);
+        n += !blank_cp(c) && !mark_cp(c);
+    }
+    return n;
+}
+
 struct MvPast {
     uint32_t back = 0, prev = 0;
     bool name = false, count = false;
@@ -972,7 +982,7 @@ bool mv_glyph_cut(uint32_t prev, uint32_t c)
 
 enum class MvJoint : uint8_t { Word, Stem, Lead, Compound, Inside };
 
-uint32_t mv_after(const char* p, const char* e)
+uint32_t mv_after(const char*& p, const char* e)
 {
     uint32_t c = 0;
     while (p < e && (!c || mark_cp(c)))
@@ -982,25 +992,21 @@ uint32_t mv_after(const char* p, const char* e)
 
 bool mv_led(uint32_t c, const char* p, const char* e)
 {
-    auto next = [&] {
-        uint32_t v = mv_after(p, e);
-        while (p < e && mark_cp(utf8_next(p, e)))
-            continue;
-        return v;
-    };
     if (c == 0x3092)
         return true;
-    uint32_t n = next();
-    if ((c == 0x307E && n == 0x3067) || (c == 0x304B && n == 0x3089) || (c == 0x3060 && n == 0x3051) ||
-        (c == 0x3088 && n == 0x308A) || (c == 0x306A && n == 0x3069))
+    uint32_t n = mv_after(p, e);
+    if ((c == 0x307E && n == 0x3067) || (c == 0x304B && n == 0x3089) ||
+        (c == 0x3088 && n == 0x308A) || (c == 0x306A && n == 0x3069) ||
+        (c == 0x3060 && (n == 0x3051 || n == 0x3088 || n == 0x306D || n == 0x3063 || n == 0x304B)))
         return true;
-    n = particle_cp(c) && particle_cp(n) ? next() : n;
+    n = particle_cp(c) && particle_cp(n) ? mv_after(p, e) : n;
     return particle_cp(c) && (!n || blank_cp(n) || script_of(n) != Script::Hira);
 }
 
 MvJoint mv_joint(const MvPast& past, uint32_t c, const char* p, const char* e, int inks)
 {
-    const uint32_t prev = past.prev, next = mv_after(p, e);
+    const char* q = p;
+    const uint32_t prev = past.prev, next = mv_after(q, e), then = mv_after(q, e);
     const bool drawn = prev == 0x30FC || (past.back != 0x30FC && (prev == 0x301C || prev == 0xFF5E));
     Script a = script_of(past.back), b = drawn ? a : script_of(prev), d = script_of(c);
     bool kana = b == Script::Hira || b == Script::Kata, noun = a == Script::Han || a == Script::Kata,
@@ -1011,9 +1017,10 @@ MvJoint mv_joint(const MvPast& past, uint32_t c, const char* p, const char* e, i
         (b != Script::Latin && b != Script::Other && prefix_cp(prev, c) && script_of(next) == Script::Han))
         return MvJoint::Word;
     if (kana && b != d && (d == Script::Han || d == Script::Kata))
-        return polite_cp(prev)                                            ? MvJoint::Inside
-               : d == Script::Han && a == Script::Han && stem_kana(prev) ? MvJoint::Compound
-                                                                         : MvJoint::Word;
+        return polite_cp(prev) ? MvJoint::Inside
+               : d == Script::Han && a == Script::Han && stem_kana(prev) && !(prev == 0x3044 && adjective_cp(past.back))
+                   ? MvJoint::Compound
+                   : MvJoint::Word;
     if ((d == Script::Kata && b == Script::Han) ||
         (d == Script::Han && mv_small_ka(past.back) && prev == 0x6708 && !mv_span_cp(c)))
         return MvJoint::Stem;
@@ -1023,9 +1030,15 @@ MvJoint mv_joint(const MvPast& past, uint32_t c, const char* p, const char* e, i
         return MvJoint::Stem;
     if (b == Script::Hira)
         return noun && particle_cp(prev) && prev != 0x3084 && !particle_cp(c) && !(c >= 0x3089 && c <= 0x308D) &&
-                       !(prev == 0x3068 && verb)
+                       !(verb && (prev == 0x3068 || (prev == 0x304C && ga_stem_cp(past.back))))
                    ? MvJoint::Stem
+               : helper_cp(past.back, prev, c, next) || noun_cp(past.back, prev, c, next, then)
+                   ? MvJoint::Compound
                    : MvJoint::Inside;
+    if (c == 0x3060 && (prev == 0x4F55 || prev == 0x8AB0))
+        return MvJoint::Inside;
+    if (c == 0x306A && noun_cp(past.back, prev, c, next, then))
+        return MvJoint::Compound;
     return b == Script::Kata || mv_led(c, p, e) ? MvJoint::Lead : MvJoint::Inside;
 }
 
@@ -14294,9 +14307,9 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
             int64_t w = (int64_t)all.width64 + st.track64;
             return b && 100 * std::max(x_of(b), w - x_of(b)) <= most * w;
         };
-        auto level = [&](MvJoint j) { return even(ways.at[(int)j], j == MvJoint::Word ? 76 : 63); };
+        auto level = [&](MvJoint j) { return even(ways.at[(int)j], j == MvJoint::Lead ? 63 : 76); };
         const std::pair<MvJoint, int> order[] = {{MvJoint::Word, 63}, {MvJoint::Stem, 63}, {MvJoint::Word, 76},
-                                                 {MvJoint::Lead, 63}, {MvJoint::Compound, 63}};
+                                                 {MvJoint::Lead, 63}, {MvJoint::Compound, 63}, {MvJoint::Stem, 76}};
         auto halves = [&](uint32_t b) {
             out.clear();
             bool first = row(0, b);
@@ -14316,11 +14329,14 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
             }
             return mv_word(before) && (gap ? mv_word(after) : !opens(after));
         };
-        whole_word = rough && ranked && (level(MvJoint::Word) || level(MvJoint::Stem));
+        whole_word = rough && ranked &&
+                     std::any_of(std::begin(order), std::end(order), [&](const auto& q) { return level(q.first); });
         for (auto [j, most] : order)
             if (ranked && even(ways.at[(int)j], most) && halves(ways.at[(int)j]))
                 return true;
         if (ranked && even(ways.led, 75) && halves(ways.led))
+            return true;
+        if (ranked && level(MvJoint::Compound) && halves(ways.at[(int)MvJoint::Compound]))
             return true;
         if (!ranked && ways.led && !lv && turns(cut) && level(MvJoint::Word) && halves(ways.at[(int)MvJoint::Word]))
             return true;
@@ -14330,6 +14346,8 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
         out.clear();
         bool fit = !tight && row(0, cut);
         fit = fit && row(cut, (uint32_t)s.size());
+        if (fit && rough && *rough && ranked)
+            return false;
         if (fit)
             return how == MvSeam::Edge || (how == MvSeam::Run && spaced && mv_drawn_out(s, cut)) ||
                    (how <= MvSeam::Run && !(worded || bidi || (split && spaced)));
@@ -14498,14 +14516,16 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
     bool fit = greedy(joints);
     if (joints && !tight && out.size() > 2) {
         std::vector<MvRow> ranked = std::move(out);
-        bool held = fit;
+        bool held = fit, torn = loose;
         fit = greedy(false);
         if (ranked.size() <= out.size()) {
             out = std::move(ranked);
             fit = held;
+            loose = torn;
         }
     }
-    if (!loose || !whole_word || (!tight && out.size() != 2))
+    bool few = rough && joints && !lv && mv_inks(s) <= kMvFewInks;
+    if (!loose || (!few && (!whole_word || (!tight && out.size() != 2))))
         return fit;
     *rough = true;
     return false;
@@ -14600,6 +14620,8 @@ std::vector<Saver::MvTry> Saver::mv_ladder(const MvLook& look, const MvLayout& l
         out.push_back({z, g, capped, true});
     if (set != 2)
         out.push_back({tok::mvSub, g, false, true});
+    for (fx z = tok::mvSub - tok::mvStep / 2; set == 1 && 5 * z >= 4 * tok::mvSub; z -= tok::mvStep / 2)
+        out.push_back({z, g, false, false, true});
     return out;
 }
 
@@ -14823,7 +14845,7 @@ int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t 
     for (int set = kMvF != kOne ? 1 : 2; set <= 2; set++)
         for (const MvTry& c : mv_ladder(look, *fl, fl == lay ? l.kind : kind, latin, fl != lay && set == 2 ? 3 : set,
                                         lgc))
-            if (mv_px(c.z, c.g) > p0 && (c.capped || !capped))
+            if (!c.near && mv_px(c.z, c.g) > p0 && (c.capped || !capped))
                 up.push_back(c);
     std::stable_sort(up.begin(), up.end(), [](const MvTry& a, const MvTry& b) {
         return a.capped != b.capped ? a.capped : mv_px(a.z, a.g) > mv_px(b.z, b.g);
@@ -14922,7 +14944,7 @@ bool Saver::mv_home_fit(const MvLook& look, const MvLine& l, const Words& w, int
                 }
             for (int set = kMvF != kOne ? 1 : 2; found && set <= 2; set++)
                 for (const MvTry& c : mv_ladder(look, *lay, MvKind::Vert, latin, set, false))
-                    if (mv_px(c.z, c.g) > mv_px(f.r0.z, f.r0.g))
+                    if (!c.near && mv_px(c.z, c.g) > mv_px(f.r0.z, f.r0.g))
                         up.push_back(c);
             std::stable_sort(up.begin(), up.end(),
                              [](const MvTry& a, const MvTry& b) { return mv_px(a.z, a.g) > mv_px(b.z, b.g); });
@@ -15026,7 +15048,7 @@ bool Saver::mv_home_fit(const MvLook& look, const MvLine& l, const Words& w, int
     std::vector<MvTry> up;
     for (int set = kMvF != kOne ? 1 : 2; set <= 2; set++)
         for (const MvTry& c : mv_ladder(look, *lay, o.kind, latin, set, lgc))
-            if (mv_px(c.z, c.g) > mv_px(f.r0.z, kOne) && (c.capped || !f.r0.capped))
+            if (!c.near && mv_px(c.z, c.g) > mv_px(f.r0.z, kOne) && (c.capped || !f.r0.capped))
                 up.push_back(c);
     std::stable_sort(up.begin(), up.end(), [](const MvTry& a, const MvTry& b) {
         return a.capped != b.capped ? a.capped : mv_px(a.z, a.g) > mv_px(b.z, b.g);
@@ -15390,7 +15412,7 @@ void Saver::mv_blocks(const MvLook& look, std::vector<MvLine>& lines, const Word
         for (int set = kMvF != kOne ? 1 : 2; set <= 2; set++)
             for (const MvTry& c : mv_ladder(look, lay, h.layout != l.layout ? mv_kind(lay.form) : l.kind, latin,
                                             h.layout != l.layout && set == 2 ? 3 : set, lgc))
-                if (mv_px(c.z, c.g) > mv_px(h.r0.z, h.r0.g) && (c.capped || !h.r0.capped))
+                if (!c.near && mv_px(c.z, c.g) > mv_px(h.r0.z, h.r0.g) && (c.capped || !h.r0.capped))
                     up.push_back(c);
         std::stable_sort(up.begin(), up.end(), [](const MvTry& a, const MvTry& b) {
             return a.capped != b.capped ? a.capped : mv_px(a.z, a.g) > mv_px(b.z, b.g);
@@ -15516,7 +15538,8 @@ bool Saver::mv_lay(MvSlot& s, int phrase, int64_t lag)
         MvFit t;
         bool ok = mv_lay_at(c, phrase, lag, asked(MvAsk{&r0, set, true}), t);
         scanned += t.scanned;
-        if (ok && (!best.r0 || t.capped > up.capped || (t.capped == up.capped && t.px > up.px))) {
+        if (ok && !(t.torn && !r0.torn && 5 * r0.px >= 4 * t.px) &&
+            (!best.r0 || t.capped > up.capped || (t.capped == up.capped && t.px > up.px))) {
             best = asked(MvAsk{&r0, set, false, t.narrow, t.at});
             up = t;
         }
@@ -16430,7 +16453,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             return mv_word(prev) && (mv_word(c) || mv_tied(prev, c));
         });
     };
-    bool rough = false, *ask = nullptr;
+    bool rough = false, torn = false, *ask = nullptr;
     auto breaks = [&](int wide, std::vector<MvRow>& out, bool sp,
                       const std::function<int(const GlyphRun&, uint32_t)>& less, uint32_t from = 0) {
         int in = indent(), ends = lay->box.kind == MvBoxKind::Pill && !hw
@@ -16467,18 +16490,19 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         held = vert;
         cut = false;
         west = own_west;
+        torn = false;
         size_t soft = SIZE_MAX;
         int bk = 0, bn = 1;
         bool plain = false, taken = chain(*lay, bk, bn) && bk > 0;
         const fx floor = mv_least(*lay, latin);
         auto spent = [&](size_t k) {
             return k == tries.size() || 5 * mv_px(tries[k].z, zf) < 4 * mv_px(tries[soft].z, zf) ||
-                   (tries[k].z < floor && tries[soft].z >= floor);
+                   (!tries[k].near && tries[k].z < floor && tries[soft].z >= floor);
         };
         for (size_t k = 0; !held; k++) {
             if (soft != SIZE_MAX && !taken && spent(k)) {
                 k = soft;
-                taken = true;
+                taken = torn = true;
             }
             if (k == tries.size()) {
                 if (!last || tries.empty() || west || a.r0 || bal || !parted())
@@ -16486,11 +16510,13 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 west = true;
                 k = 0;
             }
+            if (tries[k].near && soft == SIZE_MAX && !taken && tries.size() > 1)
+                continue;
             if (cuts && miss(k, wide))
                 continue;
             chose = k;
             scanned++;
-            rough = false;
+            rough = soft != SIZE_MAX && !taken;
             ask = plain || taken ? nullptr : &rough;
             st.px = mv_px(tries[k].z, zf);
             st.track64 = flat(st.px, latin);
@@ -16551,7 +16577,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             if (plain) {
                 soft = held ? k : soft;
                 held = plain = false;
-            } else if (!held && rough && soft == SIZE_MAX) {
+            } else if (!held && rough && soft == SIZE_MAX && !(tries[k].capped && rows_max < 2) &&
+                       (rows.size() <= 3 || (int)rows.size() * row_pitch(st.px) + head_x(st.px) <= roof)) {
                 plain = true;
                 k--;
             }
@@ -16760,7 +16787,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     } else {
         bool wider = !vert && kind == MvKind::Small && across < roomw;
         lay_rows(across, !wider);
-        if (wider && (rows.size() > 2 || (!held && !bal && parted()))) {
+        if (wider && (rows.size() > 2 || torn || (!held && !bal && parted()))) {
             lay_rows(roomw, true);
             narrow = false;
         }
@@ -16791,6 +16818,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         f.vert = vert;
         f.at = (int)(vert ? used : chose);
         f.px = st.px;
+        f.torn = torn;
         f.capped = !vert && tries[chose].capped;
         f.narrow = narrow;
         f.scanned = scanned;
@@ -17360,6 +17388,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     f.narrow = narrow;
     f.px = st.px;
     f.at = (int)(vert ? used : chose);
+    f.torn = torn;
     f.rows = s.rows;
     f.west = west;
     f.g = zf;

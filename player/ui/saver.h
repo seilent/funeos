@@ -402,7 +402,7 @@ public:
     static std::vector<fx> mv_sizes(bool big, size_t& nbig, size_t& cols, fx g);
     struct MvTry {
         fx z = 0, g = kOne;
-        bool capped = false, column = false;
+        bool capped = false, column = false, near = false;
     };
     static std::vector<MvTry> mv_ladder(const MvLook& look, const MvLayout& lay, MvKind kind, bool latin, int set,
                                         bool lgc);
@@ -1420,7 +1420,7 @@ private:
     GlyphRun mv_dots(const TextStyle& st, std::string_view t, int width, std::string_view tail = {},
                      uint32_t* kept = nullptr, Dir d = Dir::Auto, int west64 = 0);
     struct MvFit {
-        bool vert = false, capped = false, narrow = true, west = false;
+        bool vert = false, capped = false, narrow = true, west = false, torn = false;
         int px = 0, at = -1, rows = 0;
         fx g = kOne;
         uint8_t layout = 0;

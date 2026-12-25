@@ -144,6 +144,11 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, Fram
             owed |= sc_.owed;
         }
         sc_.owed = owed;
+    } else if (!part && h.paint(c)) {
+        sc_.ink_on = sc_.inked.ok = false;
+        sc_.drop_scrim();
+        sc_.drop_mv();
+        ok_ = true;
     } else {
         ok_ = frame_draw(f, c, src, sc_);
     }

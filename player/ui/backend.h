@@ -59,6 +59,7 @@ enum class LateBy : uint8_t { Backdrop, Power };
 struct FrameHooks {
     virtual ~FrameHooks() = default;
     virtual void cpu() {}
+    virtual bool paint(Canvas&) { return false; }
     virtual int gpu(Presenter&) { return 1; }
     virtual bool begin(const Frame&, Presenter&) { return false; }
     virtual void bind(const Frame&, Presenter&) {}

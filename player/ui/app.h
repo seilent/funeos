@@ -4508,6 +4508,7 @@ private:
     const char* front_snap_term(int64_t now);
     void front_stamp(int64_t now, int64_t at);
     void front_marks(int64_t now);
+    bool front_rests(const Frame& f, int64_t now);
     void tile_glow_tick(int64_t now);
     void tile_glow_prewarm(int64_t now);
     bool tile_glow_rest_shape(int& item, GlowRec& g, std::vector<Rect>& holes) const;
@@ -7498,7 +7499,7 @@ private:
         int band = 0, wa = 0, done = 0, throws = 0, thrown = 0, restarts = 0;
         uint32_t gen = 0, seq = 0, blocked = 0;
         uint64_t sig = 0;
-        int64_t at = -1, dwell = -1, ns = 0, run = 0, worst = 0;
+        int64_t at = -1, dwell = -1, ns = 0, run = 0, worst = 0, retry = 0;
         bool owed = false, stale = false;
         std::vector<Rec> recs;
     } wbands_;
@@ -7517,9 +7518,10 @@ private:
         int band = 0, done = 0, throws = 0, thrown = 0;
         uint32_t gen = 0, blocked = 0;
         uint64_t sig = 0;
-        int64_t at = -1, dwell = -1, ns = 0, run = 0, worst = 0;
+        int64_t at = -1, dwell = -1, ns = 0, run = 0, worst = 0, retry = 0;
         bool owed = false;
     } fbands_;
+    bool warm_gave_up(int throws, int64_t retry, int64_t now);
     uint32_t peek_runs_ = 0, menu_runs_ = 0, qp_runs_ = 0;
     uint64_t peek_tried_ = 0;
     uint32_t peek_lost_ = 0;

@@ -955,6 +955,14 @@ constexpr int kPrebuildMs = kQuietMs;
 constexpr uint16_t kPanLayers[] = {kLayerMenu,  kLayerMenu1, kLayerPanRing, kLayerMark,
                                    kLayerMark1, kLayerQp0,   kLayerQp};
 constexpr int kPanPages = 2;
+constexpr int kWarmThrows = 2, kWarmRetries = 4;
+constexpr int64_t kWarmRetryMs = 1000;
+
+int64_t warm_retry_at(int throws, int64_t now)
+{
+    return now + (kWarmRetryMs << std::clamp(throws - kWarmThrows, 0, kWarmRetries - 1));
+}
+
 constexpr int64_t kLeaveBandNs = 2000000;
 constexpr size_t kLeaveOwes = 8;
 constexpr int kLeaveRetries = 3;
@@ -1359,7 +1367,7 @@ uint64_t App::front_sig_rest(int64_t now)
     Rect rr = home_ring_rect(home_view_px(), false);
     h = qp_terms(h);
     for (uint64_t v : {(uint64_t)pan_form_.menu, (uint64_t)front_menu_ver(), (uint64_t)pan_ring_gen_,
-                       (uint64_t)(int64_t)qp_.focus(),
+                       (uint64_t)(int64_t)(qp_.key_focus() ? qp_.focus() : -1),
                        (uint64_t)np_track(), (uint64_t)(int64_t)rr.x0, (uint64_t)(int64_t)rr.y0,
                        (uint64_t)(int64_t)rr.x1, (uint64_t)(int64_t)rr.y1,
                        (uint64_t)(int64_t)alpha256(peek_enter_.at(now))})
@@ -3248,6 +3256,19 @@ bool App::dwell_moved(int64_t& dwell) const
 
 bool App::touch_held() const { return finger_ || pan_drag_; }
 
+bool App::warm_gave_up(int throws, int64_t retry, int64_t now)
+{
+    if (throws < kWarmThrows)
+        return false;
+    if (!kLayerPrep || throws >= kWarmThrows + kWarmRetries)
+        return true;
+    if (now >= retry)
+        return false;
+    if (sprite_wake_ < 0 || retry < sprite_wake_)
+        sprite_wake_ = retry;
+    return true;
+}
+
 bool App::warm_bands_due(int64_t now)
 {
     if constexpr (!board::kMipPan)
@@ -3267,7 +3288,7 @@ bool App::warm_bands_due(int64_t now)
         w.blocked |= kWarmDue;
         return false;
     }
-    if (!w.band && !stage && w.throws >= 2) {
+    if (!w.band && !stage && warm_gave_up(w.throws, w.retry, now)) {
         w.blocked |= kWarmThrown;
         return false;
     }
@@ -3331,6 +3352,7 @@ void App::warm_bands(int64_t now)
             r.stage = 0;
             w.throws++;
             w.thrown++;
+            w.retry = warm_retry_at(w.throws, now);
         } else {
             menu_slices(now);
         }
@@ -3389,6 +3411,7 @@ void App::warm_bands(int64_t now)
     if (!kept) {
         w.throws++;
         w.thrown++;
+        w.retry = warm_retry_at(w.throws, now);
         log_info("funeos: menu warm thrown, %d in a row\n", w.throws);
         return;
     }
@@ -3425,7 +3448,7 @@ bool App::front_bands_due(int64_t now)
             return false;
         }
     }
-    if (!w.band && w.throws >= 2) {
+    if (!w.band && warm_gave_up(w.throws, w.retry, now)) {
         w.blocked |= kWarmThrown;
         return false;
     }
@@ -35147,6 +35170,7 @@ void App::front_bands(int64_t now)
     if (!kept) {
         w.throws++;
         w.thrown++;
+        w.retry = warm_retry_at(w.throws, now);
         log_info("funeos: front warm thrown, %d in a row\n", w.throws);
         return;
     }
@@ -36761,9 +36785,23 @@ Rect App::draw_home(int64_t now, Presenter& p)
         front_marks(now);
         tile_glow_tick(now);
         front_ops(f);
+        bool rests = front_rests(f, now);
+        int parts = f.n;
         tail_ops(f, now);
+        rests = rests && f.n == parts;
         uint32_t owe = fonts_.owed_epoch(), misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
-        FrameHooks h;
+        struct FrontRest : FrameHooks {
+            const Surface* s = nullptr;
+            bool paint(Canvas& c) override
+            {
+                if (!s || s->w != c.surface().w || s->h != c.surface().h)
+                    return false;
+                copy_surface(*s, c.surface());
+                return true;
+            }
+        } h;
+        Surface held = layer_[0].surface();
+        h.s = rests ? &held : nullptr;
         ShowOpts o;
         o.commit = true;
         o.late_warm = qp_.scrolling();
@@ -39037,6 +39075,17 @@ void App::front_stamp(int64_t now, int64_t at)
     uint64_t s = front_sig_rest(now);
     if (s && s == front_shown_.sig && (at == now || front_sig_rest(at) == s))
         front_snap_ = {layer0_gen_, s, true};
+}
+
+bool App::front_rests(const Frame& f, int64_t now)
+{
+    if (!kLayerPrep || !(f.flags & kFrameFull) || qp_.animating(now) || qp_.others_moving() || qp_pending_ ||
+        over_ != Over::None || front_snap_term(now) || buf_ground(layer_[0]) != f.ground)
+        return false;
+    for (int i = 0; i < f.n; i++)
+        if (f.ops[i].stand)
+            return false;
+    return true;
 }
 
 void App::front_marks(int64_t now)
@@ -49161,6 +49210,7 @@ bool App::np_slice(int64_t at, bool all)
         Owed o(fonts_, owed);
         band_begin(BandHome);
         if (front) {
+            tile_glow_tick(move_.t0());
             buf_ground(layer_[0]) = palette(ui_scheme()).bg;
             render_snapshot(layer_[0].surface(), move_.t0(), false, false, false);
         } else {

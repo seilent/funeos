@@ -48,6 +48,25 @@ template <class P> uint32_t takes_of(const P& p)
         return 0;
 }
 
+int64_t area(Rect r) { return r.empty() ? 0 : (int64_t)(r.x1 - r.x0) * (r.y1 - r.y0); }
+
+DamageList joined(DamageList l)
+{
+    for (bool hit = true; hit;) {
+        hit = false;
+        for (int i = 0; i < l.n && !hit; i++)
+            for (int j = i + 1; j < l.n && !hit; j++) {
+                Rect u = l.r[i].unite(l.r[j]);
+                hit = area(u) <= area(l.r[i]) + area(l.r[j]);
+                if (hit) {
+                    l.r[i] = u;
+                    l.r[j] = l.r[--l.n];
+                }
+            }
+    }
+    return l;
+}
+
 }
 
 Rect CpuBackend::diff(Frame& f, const FrameSources& src, Rect extra)
@@ -65,7 +84,8 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, Fram
 {
     bool part = !(f.flags & kFrameFull) && !f.damage.empty() && !whole(f.damage);
     bool apart = (f.flags & kFrameParts) && !(f.flags & kFrameFull) && p.keeps_last() && !f.parts.whole;
-    int n = apart && f.parts.n > 1 ? f.parts.n : 0;
+    DamageList parts = apart ? joined(f.parts) : DamageList{};
+    int n = parts.n > 1 ? parts.n : 0;
     if (!h.begin(f, p) && !n) {
         if (part || (f.flags & kFrameParts))
             p.begin_cover(f.damage);
@@ -98,7 +118,7 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, Fram
         std::bitset<Frame::kOps> owed;
         ok_ = true;
         for (int i = 0; i < n; i++) {
-            c.set_clip(f.parts.r[i]);
+            c.set_clip(parts.r[i]);
             ok_ = frame_draw(f, c, src, sc_) && ok_;
             owed |= sc_.owed;
         }

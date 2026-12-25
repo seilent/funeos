@@ -1,5 +1,5 @@
 import * as L from '../link.js';
-import { el, add, clear, place, icon, setIcon, noart } from './dom.js';
+import { el, add, clear, place, icon, setIcon, noart, zoom } from './dom.js';
 import { vlist, scrollbar, keyed } from './list.js';
 import * as themes from './themes.js';
 import { HEARTS } from '../music.js';
@@ -22,7 +22,19 @@ const COARSE_MS = 1000;
 const OFFSET_MAX = L.C.lyrOffsetMaxMs;
 const SYL_BYTES = 10;
 const FADE_MS = 100;
+const RISE_MS = [300, 600];
+const RISE_LEAD_MS = 80;
 const ROLES = ['translit', 'background', 'translation'];
+const SHOW_MS = 400;
+const GLIDE_MS = 800;
+const GLIDE_W = 10;
+const IN_MS = 500;
+const SLIDE_MS = 2750;
+const NEXT_IN_MS = 50;
+const LEAST_MS = 300;
+const BACK_MS = 250;
+const INK_PX = 2;
+const STILL = 0.85;
 
 function way(ms) {
   return Math.abs(ms) + ' ms' + (ms > 0 ? ' ahead' : ms < 0 ? ' behind' : '');
@@ -32,39 +44,102 @@ function lyrKey(s) {
   return s.track !== undefined ? s.track : s.phoneFile !== undefined ? 'p' + s.phoneFile : undefined;
 }
 
-function sylRow(box, text, words, ms) {
+function still() {
+  return !!globalThis.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function curve(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function timed(words) {
+  return words ? new DataView(words.buffer, words.byteOffset, words.byteLength) : null;
+}
+
+function cuts(text, words) {
   const n = words ? Math.floor(words.length / SYL_BYTES) : 0;
-  if (!n) {
-    box.textContent = text;
-    return [];
-  }
+  if (!n)
+    return { lead: text, syl: [] };
   const raw = new TextEncoder().encode(text);
   const cut = new TextDecoder();
-  const v = new DataView(words.buffer, words.byteOffset, words.byteLength);
+  const v = timed(words);
   const at = (i) => i < n ? v.getUint16(i * SYL_BYTES, true) & 0x7fff : raw.length;
-  if (at(0) > 0)
-    box.appendChild(document.createTextNode(cut.decode(raw.subarray(0, at(0)))));
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    const from = ms + v.getInt32(i * SYL_BYTES + 2, true);
-    const to = ms + v.getInt32(i * SYL_BYTES + 6, true);
-    const node = el('span', 'syl', cut.decode(raw.subarray(at(i), at(i + 1))));
-    if (to > from && to - from < FADE_MS)
-      node.style.transitionDuration = to - from + 'ms';
+  const syl = [];
+  for (let i = 0; i < n; i++)
+    syl.push(cut.decode(raw.subarray(at(i), at(i + 1))));
+  return { lead: cut.decode(raw.subarray(0, at(0))), syl };
+}
+
+function fill(box, c) {
+  if (c.lead)
+    box.appendChild(document.createTextNode(c.lead));
+  return c.syl.map((text) => {
+    const node = el('span', 'syl', text);
     box.appendChild(node);
-    out.push({ node, from, to, on: false });
-  }
-  return out;
+    return { node, from: 0, to: 0, on: false };
+  });
+}
+
+function retime(syl, words, ms) {
+  const v = timed(words);
+  syl.forEach((s, i) => {
+    s.from = ms + v.getInt32(i * SYL_BYTES + 2, true);
+    s.to = ms + v.getInt32(i * SYL_BYTES + 6, true);
+    s.node.style.transitionDuration = Math.min(RISE_MS[1], Math.max(RISE_MS[0], s.to - s.from)) + 'ms';
+  });
+}
+
+function roles(ln) {
+  const out = (ln.role || []).filter((r) => r.text && ROLES.includes(r.kind));
+  return out.sort((a, b) => ROLES.indexOf(a.kind) - ROLES.indexOf(b.kind));
+}
+
+function wordsOf(r) {
+  return r.kind === 'translation' ? null : r.words;
+}
+
+function shape(l) {
+  return JSON.stringify([l.kind, l.lines.map((ln) =>
+    [ln.text || '', cuts(ln.text || '', ln.words).syl, roles(ln).map((r) => [r.kind, r.text, cuts(r.text, wordsOf(r)).syl])])]);
 }
 
 function light(syl, pos) {
   for (const s of syl) {
-    const on = s.from <= pos;
+    const on = s.from - RISE_LEAD_MS <= pos;
     if (on !== s.on) {
       s.on = on;
       s.node.classList.toggle('on', on);
     }
   }
+}
+
+function alpha(o) {
+  return Number(getComputedStyle(o.box).opacity);
+}
+
+function fade(o, from, to, opts) {
+  if (o.fade)
+    o.fade.cancel();
+  o.fade = o.box.animate({ opacity: [from, to] }, opts);
+}
+
+function shut(o) {
+  for (const k of ['fade', 'slide', 'glide']) {
+    if (o[k])
+      o[k].cancel();
+    o[k] = null;
+  }
+  o.open = false;
+  o.gone = false;
+  o.until = 0;
+  o.box.classList.remove('open', 'out');
+  o.box.style.top = '';
+}
+
+function clearIn(need, gap0, gap1) {
+  if (gap0 >= need || gap1 <= need)
+    return 0;
+  return GLIDE_MS / GLIDE_W * ((GLIDE_W + 1) ** ((need - gap0) / (gap1 - gap0)) - 1);
 }
 
 export class NowPlaying {
@@ -75,6 +150,9 @@ export class NowPlaying {
     this.panel = 'list';
     this.queue = { rows: [], total: 0, asked: new Set(), rev: undefined };
     this.lyr = null;
+    this.lyrAsk = null;
+    this.shifts = 0;
+    this.showEnds = 0;
     this.rows = null;
     this.lyrFrame = 0;
     this.list = null;
@@ -92,7 +170,7 @@ export class NowPlaying {
     app.on('QUEUE', (b) => this.take(b));
     app.on('lost', () => {
       this.queue = { rows: [], total: 0, asked: new Set(), rev: undefined };
-      this.lyr = null;
+      this.lyr = this.lyrAsk = null;
       if (this.on()) {
         this.drawInfo({});
         this.drawPanel(false);
@@ -104,6 +182,12 @@ export class NowPlaying {
       this.look = l;
       this.paintFav();
       this.paintToggle();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || !this.on() || this.panel !== 'lyrics')
+        return;
+      this.showEnds = performance.now() + 1;
+      this.syncLyrics(true);
     });
   }
 
@@ -151,7 +235,7 @@ export class NowPlaying {
     const v = this.app.view();
     const web = this.app.browser();
     if (v.track !== this.shown || web !== this.web) {
-      this.lyr = null;
+      this.lyr = this.lyrAsk = null;
       this.drawInfo(v);
       if (this.panel === 'lyrics' || web !== this.web)
         this.drawPanel(false);
@@ -262,7 +346,7 @@ export class NowPlaying {
   }
 
   track() {
-    this.lyr = null;
+    this.lyr = this.lyrAsk = null;
     if (!this.on())
       return;
     this.drawInfo(this.app.view());
@@ -277,16 +361,11 @@ export class NowPlaying {
       return;
     this.paintFav();
     this.drawSleep();
-    const s = this.app.state || {};
     const l = this.lyr;
-    if (this.panel !== 'lyrics' || !l || !l.done)
+    if (this.panel !== 'lyrics' || !l)
       return;
-    const pushed = this.lyrState() !== this.lyrSig && !this.app.browser() && l.track === lyrKey(s);
-    if (pushed || (l.failed && performance.now() - l.asked >= RETRY_MS)) {
-      this.lyr = null;
+    if (this.lyrStale(l) && l.track === lyrKey(this.app.view()))
       this.lyrics();
-      return;
-    }
     this.syncLyrics();
   }
 
@@ -299,7 +378,9 @@ export class NowPlaying {
     clear(this.paneBox);
     this.list = null;
     this.lyrSync = null;
+    this.rows = null;
     clearInterval(this.syncT);
+    this.showEnds = show ? performance.now() + SHOW_MS : 0;
     this.web = this.app.browser();
     this.text.classList.toggle('cut', !!this.panel);
     if (!this.panel)
@@ -541,101 +622,165 @@ export class NowPlaying {
     if (track === undefined)
       return;
     const phoneFile = s.track === undefined ? s.phoneFile : undefined;
-    const old = this.lyr;
-    if (old && old.done && old.track === track && !this.app.browser() && this.lyrState() !== this.lyrSig)
-      this.lyr = null;
-    if (!this.lyr || this.lyr.track !== track) {
-      const l = { track, phone: phoneFile !== undefined, lines: [], kind: null, offsetMs: 0, want: 0, done: false,
-        failed: false, asked: performance.now() };
-      this.lyr = l;
-      this.lyrSig = this.lyrState();
-      let crc, full;
-      for (let restarts = 0; restarts < 3 && !l.done && this.lyr === l;) {
-        const body = l.phone ? { phoneFile, offset: l.lines.length } : { track, offset: l.lines.length };
-        if (crc !== undefined)
-          body.have = crc;
-        if (full !== undefined)
-          body.haveFull = full;
-        let r;
-        try {
-          r = await this.app.request('LYR_GET', body);
-        } catch (e) {
-          l.lines = [];
-          l.done = true;
-          l.failed = e.code !== L.E.notFound;
-          break;
-        }
-        if ((r.offset || 0) === 0) {
-          if (l.lines.length)
-            restarts++;
-          l.lines = [];
-          l.offsetMs = r.offsetMs || 0;
-          l.want = l.offsetMs;
-        }
-        if (r.crc !== undefined)
-          crc = r.crc;
-        if (r.crcFull !== undefined)
-          full = r.crcFull;
-        if (r.kind)
-          l.kind = r.kind;
-        l.lines.push(...(r.line || []));
-        if (!r.more || !(r.line || []).length)
-          l.done = true;
+    const old = this.lyr && this.lyr.track === track ? this.lyr : null;
+    this.lyr = old;
+    if (old && this.lyrSync && !this.lyrBody.firstChild)
+      this.drawLyrics(false);
+    const sig = this.lyrState();
+    if ((old && !this.lyrStale(old)) || (this.lyrAsk && this.lyrAsk.track === track && this.lyrAsk.sig === sig))
+      return;
+    const l = { track, sig, phone: phoneFile !== undefined, lines: [], kind: null, offsetMs: 0, want: 0, failed: false,
+      asked: performance.now() };
+    this.lyrAsk = l;
+    let crc, full;
+    let done = false;
+    for (let restarts = 0; restarts < 3 && !done && this.lyrAsk === l;) {
+      const body = l.phone ? { phoneFile, offset: l.lines.length } : { track, offset: l.lines.length };
+      if (crc !== undefined)
+        body.have = crc;
+      if (full !== undefined)
+        body.haveFull = full;
+      let r;
+      try {
+        r = await this.app.request('LYR_GET', body);
+      } catch (e) {
+        l.lines = [];
+        l.failed = e.code !== L.E.notFound;
+        done = true;
+        break;
       }
+      if ((r.offset || 0) === 0) {
+        if (l.lines.length)
+          restarts++;
+        l.lines = [];
+        l.offsetMs = r.offsetMs || 0;
+        l.want = l.offsetMs;
+      }
+      if (r.crc !== undefined)
+        crc = r.crc;
+      if (r.crcFull !== undefined)
+        full = r.crcFull;
+      if (r.kind)
+        l.kind = r.kind;
+      l.lines.push(...(r.line || []));
+      if (!r.more || !(r.line || []).length)
+        done = true;
     }
-    const l = this.lyr;
-    if (l && l.track === track && l.done && this.panel === 'lyrics' && this.on())
-      this.drawLyrics();
+    if (this.lyrAsk !== l)
+      return;
+    this.lyrAsk = null;
+    if (!done)
+      return;
+    if (l.failed && old && this.lyr === old) {
+      old.failed = true;
+      old.asked = l.asked;
+      old.sig = sig;
+      return;
+    }
+    const shown = this.panel === 'lyrics' && this.on() && !!this.lyrSync;
+    if (shown && old && this.lyr === old && old.lines.length && this.lyrBody.firstChild && shape(old) === shape(l)) {
+      this.adopt(old, l);
+      return;
+    }
+    this.lyr = l;
+    if (shown)
+      this.drawLyrics(!old || (!old.lines.length && l.lines.length > 0));
   }
 
-  drawLyrics() {
+  lyrStale(l) {
+    return (this.lyrState() !== l.sig && !this.app.browser()) || (l.failed && performance.now() - l.asked >= RETRY_MS);
+  }
+
+  adopt(old, l) {
+    l.at = old.at;
+    l.carry = old.carry;
+    l.pos = old.pos;
+    if (this.shifts)
+      l.want = old.want;
+    this.lyr = l;
+    if (l.kind === 'synced')
+      this.rows.forEach((row, i) => this.setTimes(row, l.lines[i]));
+    this.drawOffset();
+    this.syncLyrics(true);
+  }
+
+  drawLyrics(fresh) {
     const body = this.lyrBody;
     clear(body);
     const l = this.lyr;
     const rows = el('div', 'lyr');
+    this.opened = new Set();
+    this.glides = [];
     if (!l.lines.length)
       rows.appendChild(el('div', 'ly f-sb14 off', 'no lyrics'));
     this.rows = l.lines.map((ln) => {
-      const row = this.lyrRow(ln);
+      const row = this.lyrRow(ln, l.kind === 'synced');
       rows.appendChild(row.node);
       return row;
     });
     rows.classList.toggle('bysyl', this.rows.some((r) => r.syl.length));
     body.appendChild(rows);
+    this.lyrRows = rows;
     this.drawOffset();
-    l.at = -1;
+    l.at = null;
+    l.carry = null;
     this.syncLyrics();
     if (this.lyrSync)
       this.lyrSync();
     clearInterval(this.syncT);
     if (l.kind === 'synced')
       this.syncT = setInterval(() => this.syncLyrics(), SYNC_MS);
+    if (fresh && performance.now() >= this.showEnds && !still())
+      this.comeIn();
   }
 
-  lyrRow(ln) {
+  comeIn() {
+    this.lyrRows.animate({ opacity: [0, 1] }, { duration: IN_MS, easing: curve('--pop') });
+    this.lyrRows.animate({ translate: ['-20px 0', '0 0'] }, { duration: SLIDE_MS, easing: curve('--slide') });
+  }
+
+  lyrRow(ln, synced) {
     const node = el('div', 'ly f-sb14');
-    const ms = ln.ms || 0;
-    const main = el('div', 'line');
-    main.dir = 'auto';
-    const row = { node, syl: sylRow(main, ln.text || '', ln.words, ms), back: null };
-    node.appendChild(main);
-    const roles = (ln.role || []).filter((r) => r.text && ROLES.includes(r.kind));
-    roles.sort((a, b) => ROLES.indexOf(a.kind) - ROLES.indexOf(b.kind));
-    for (const r of roles) {
+    const line = el('div', 'line');
+    line.dir = 'auto';
+    node.appendChild(line);
+    const row = { node, syl: [], roles: [], back: null };
+    if (!synced) {
+      line.textContent = ln.text || '';
+      return row;
+    }
+    const c = cuts(ln.text || '', ln.words);
+    const rest = el('div', 'rest');
+    const sung = el('div', 'sung');
+    sung.setAttribute('aria-hidden', 'true');
+    add(line, rest, sung);
+    fill(rest, c);
+    row.main = fill(sung, c);
+    row.syl.push(...row.main);
+    for (const r of roles(ln)) {
       const box = el('div', 'role f-sb10');
       box.dir = 'auto';
-      const syl = sylRow(box, r.text, r.kind === 'translation' ? null : r.words, ms);
+      const syl = fill(box, cuts(r.text, wordsOf(r)));
+      const o = { box, syl, rest: syl.length ? 1 : STILL, open: false, gone: false, until: 0, fade: null, slide: null, glide: null };
       if (!syl.length)
         box.classList.add('still');
       node.appendChild(box);
-      if (r.kind === 'background' && syl.length) {
-        box.classList.add('back');
-        row.back = { box, syl, to: syl[syl.length - 1].to };
-      } else {
+      row.roles.push(o);
+      if (r.kind === 'background' && syl.length)
+        row.back = { o, syl, to: 0 };
+      else
         row.syl.push(...syl);
-      }
     }
+    this.setTimes(row, ln);
     return row;
+  }
+
+  setTimes(row, ln) {
+    const ms = ln.ms || 0;
+    retime(row.main, ln.words, ms);
+    roles(ln).forEach((r, i) => retime(row.roles[i].syl, wordsOf(r), ms));
+    if (row.back)
+      row.back.to = row.back.syl[row.back.syl.length - 1].to;
   }
 
   drawOffset() {
@@ -643,13 +788,18 @@ export class NowPlaying {
     const l = this.lyr;
     if (!box)
       return;
-    clear(box);
     const on = !!l && l.kind === 'synced' && !l.phone;
     if (this.lyrH !== undefined)
       place(this.lyrBody, 4, on ? 20 + ROW : 20, this.rowsW, on ? this.lyrH - ROW : this.lyrH);
+    if (on && box.contains(this.offValue)) {
+      this.offValue.textContent = way(l.want);
+      return;
+    }
+    clear(box);
     if (!on)
       return;
-    const val = add(el('div', 'v'), el('div', 'tt f-sb14', 'offset'), el('div', 'ta f-caps8', way(l.want)));
+    this.offValue = el('div', 'ta f-caps8', way(l.want));
+    const val = add(el('div', 'v'), el('div', 'tt f-sb14', 'offset'), this.offValue);
     const step = (d) => (e) => this.shift(d * (e.shiftKey ? COARSE_MS : STEP_MS));
     const less = el('button', 'btn f-b7 press', '-');
     less.setAttribute('aria-label', 'Lyrics ' + STEP_MS + ' ms behind');
@@ -670,23 +820,27 @@ export class NowPlaying {
     const was = l.want;
     l.want = ms;
     this.drawOffset();
-    this.syncLyrics();
+    this.syncLyrics(true);
+    let got = ms;
+    this.shifts++;
     try {
       const r = await this.app.request('LYR_OFFSET', { track: l.track, ms });
-      if (this.lyr === l && l.want === ms && r.ms !== undefined && r.ms !== ms)
-        l.want = r.ms;
+      if (r.ms !== undefined)
+        got = r.ms;
     } catch (e) {
       this.app.fail('lyrics offset', e);
-      if (this.lyr === l && l.want === ms)
-        l.want = was;
+      got = was;
     }
-    if (this.lyr === l) {
+    this.shifts--;
+    const cur = this.lyr;
+    if (cur && cur.track === l.track && cur.want === ms && got !== ms) {
+      cur.want = got;
       this.drawOffset();
-      this.syncLyrics();
+      this.syncLyrics(true);
     }
   }
 
-  syncLyrics() {
+  syncLyrics(force) {
     const l = this.lyr;
     if (!l || l.kind !== 'synced' || !this.lyrBody || !this.rows)
       return;
@@ -695,40 +849,178 @@ export class NowPlaying {
     for (let i = 0; i < l.lines.length; i++)
       if ((l.lines[i].ms || 0) <= pos)
         at = i;
+    if (!force && l.at !== null && at < l.at && (l.lines[l.at].ms || 0) - pos < BACK_MS)
+      at = l.at;
     const row = this.rows[at];
-    if (at !== l.at) {
-      const old = l.at < at && l.carry && l.carry.back.to > pos ? l.carry : null;
-      const prev = this.rows[at - 1];
-      l.at = at;
-      l.carry = prev && prev.back && prev.back.to > pos ? prev : null;
-      if (old)
-        old.back.box.classList.add('gone');
-      for (const r of this.rows) {
-        r.node.classList.toggle('now', r === row);
-        r.node.classList.toggle('carry', r === l.carry || r === old);
-      }
-      if (row)
-        this.lyrBody.scrollTop =
-          Math.max(0, row.node.offsetTop + row.node.offsetHeight / 2 - this.lyrBody.clientHeight / 2);
-    }
-    const c = l.carry && l.carry.back;
+    if (at !== l.at)
+      this.turn(l, at, pos, l.at === null || still() || document.hidden || performance.now() < this.showEnds);
     if (row) {
       light(row.syl, pos);
       if (row.back)
         light(row.back.syl, pos);
     }
+    const c = l.carry && l.carry.back;
     if (c) {
       light(c.syl, pos);
-      c.box.classList.toggle('gone', c.to <= pos);
+      const gone = c.to <= pos;
+      if (gone !== c.o.gone) {
+        c.o.gone = gone;
+        fade(c.o, alpha(c.o), gone ? 0 : c.o.rest, { duration: still() ? 0 : FADE_MS, fill: 'forwards' });
+      }
     }
     const next = this.rows[at + 1];
-    const lit = c || (row && (row.syl.length || row.back)) || (next && next.syl.length);
+    const lit = c || (row && (row.syl.length || row.back)) ||
+      (next && (next.syl.length || (l.lines[at + 1].ms || 0) - pos < 2 * SYNC_MS));
     if (lit && pos !== l.pos && !this.lyrFrame)
       this.lyrFrame = requestAnimationFrame(() => {
         this.lyrFrame = 0;
-        if (this.lyr === l && this.lyrBody.isConnected)
+        if (this.lyrBody.isConnected)
           this.syncLyrics();
       });
     l.pos = pos;
+  }
+
+  turn(l, at, pos, quiet) {
+    const row = this.rows[at];
+    const prev = this.rows[at - 1];
+    const left = this.rows[l.at];
+    const carry = prev && prev.back && prev.back.to > pos ? prev : null;
+    const want = new Set(row ? row.roles : []);
+    if (carry)
+      want.add(carry.back.o);
+    if (row) {
+      light(row.syl, pos);
+      if (row.back)
+        light(row.back.syl, pos);
+    }
+    if (carry)
+      light(carry.back.syl, pos);
+    const z = zoom();
+    const now = performance.now();
+    const spot = (n) => n.getBoundingClientRect();
+    const was = this.rows.map((r) => spot(r.node));
+    const kept = carry && carry.back.o.open && !carry.back.o.until && !carry.back.o.gone ? carry.back.o : null;
+    const keptWas = kept ? spot(kept.box) : null;
+    const out = [];
+    for (const o of this.opened)
+      if (!want.has(o) && !o.until)
+        out.push({ o, a: alpha(o), top: (spot(o.box).top - spot(o.box.parentNode).top) / z });
+    for (const g of this.glides)
+      g.cancel();
+    this.glides = [];
+    for (const { o, a, top } of out) {
+      if (quiet || a <= 0.05) {
+        this.close(o);
+        continue;
+      }
+      if (o.glide)
+        o.glide.cancel();
+      o.box.classList.add('out');
+      o.box.style.top = top + 'px';
+      o.until = now + FADE_MS;
+      fade(o, a, 0, { duration: FADE_MS, fill: 'forwards' });
+      const f = o.fade;
+      f.onfinish = () => {
+        if (o.fade === f)
+          this.close(o);
+      };
+    }
+    const fresh = new Map();
+    for (const o of want) {
+      if (o.open && !o.until && !o.gone)
+        continue;
+      fresh.set(o, o.open ? alpha(o) : null);
+      if (o.fade)
+        o.fade.cancel();
+      o.fade = null;
+      o.gone = false;
+      o.open = true;
+      o.until = 0;
+      o.box.classList.remove('out');
+      o.box.classList.add('open');
+      o.box.style.top = '';
+      this.opened.add(o);
+    }
+    this.rows.forEach((r) => {
+      r.node.classList.toggle('past', r === left);
+      r.node.classList.toggle('now', r === row);
+      r.node.classList.toggle('carry', r === carry);
+    });
+    if (quiet)
+      this.lyrRows.classList.add('snap');
+    const body = this.lyrBody;
+    body.scrollTop = row ? Math.max(0, row.node.offsetTop + row.node.offsetHeight / 2 - body.clientHeight / 2) : 0;
+    const is = this.rows.map((r) => spot(r.node));
+    const dist = (i) => (was[i].top - is[i].top) / z;
+    const jump = !quiet && Math.abs(dist(Math.max(at, 0))) > body.clientHeight;
+    l.at = at;
+    l.carry = carry;
+    if (quiet || jump) {
+      for (const o of [...this.opened])
+        if (!want.has(o))
+          this.close(o);
+      this.lyrRows.classList.add('snap');
+      void this.lyrRows.offsetWidth;
+      this.lyrRows.classList.remove('snap');
+      if (jump)
+        this.comeIn();
+      if (this.lyrSync)
+        this.lyrSync();
+      return;
+    }
+    let hold = 0;
+    for (const o of this.opened)
+      hold = Math.max(hold, o.until - now);
+    const view = spot(body);
+    const near = (r) => r.bottom > view.top - view.height && r.top < view.bottom + view.height;
+    const glide = { duration: GLIDE_MS, delay: hold, fill: 'backwards', easing: curve('--glide') };
+    const go = (node, d) => {
+      const g = node.animate({ translate: ['0 ' + d + 'px', '0 0'] }, glide);
+      this.glides.push(g);
+      return g;
+    };
+    this.rows.forEach((r, i) => {
+      if (Math.abs(dist(i)) >= 0.5 && (near(was[i]) || near(is[i])))
+        go(r.node, dist(i));
+    });
+    if (kept) {
+      const d = (keptWas.top - was[at - 1].top - spot(kept.box).top + spot(carry.node).top) / z;
+      if (Math.abs(d) >= 0.5)
+        kept.glide = go(kept.box, d);
+    }
+    if (this.glides.length)
+      this.glides[this.glides.length - 1].onfinish = () => {
+        if (this.lyrSync && body.isConnected)
+          this.lyrSync();
+      };
+    const pop = curve('--pop');
+    const slide = curve('--slide');
+    for (const i of [at - 1, at]) {
+      let last = -NEXT_IN_MS;
+      for (const o of this.rows[i] ? this.rows[i].roles : []) {
+        if (!fresh.has(o))
+          continue;
+        const need = o.box.offsetTop + o.box.offsetHeight - INK_PX;
+        const below = this.rows[i + 1];
+        const room = (tops) => ((below ? tops[i + 1].top : view.bottom) - tops[i].top) / z;
+        last = Math.max(last + NEXT_IN_MS, clearIn(need, room(was), room(is)));
+        const from = fresh.get(o);
+        const delay = hold + last;
+        if (from === null && i === at && below && (l.lines[at + 1].ms || 0) - pos - delay < LEAST_MS) {
+          fade(o, 0, 0, { duration: 0, fill: 'forwards' });
+          o.gone = true;
+          continue;
+        }
+        fade(o, from || 0, o.rest, { duration: IN_MS, delay, fill: 'backwards', easing: pop });
+        if (from === null)
+          o.slide = o.box.animate({ transform: ['translateX(-20px)', 'none'] },
+            { duration: SLIDE_MS, delay, fill: 'backwards', easing: slide });
+      }
+    }
+  }
+
+  close(o) {
+    shut(o);
+    this.opened.delete(o);
   }
 }

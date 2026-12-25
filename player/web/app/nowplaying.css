@@ -84,7 +84,7 @@
 .tracklist .tri { position: absolute; bottom: -8px; right: 179px; width: 22px; height: 8px; background: var(--np-tri); clip-path: polygon(3.75px 0, 18px 0, 10.75px 7.25px); }
 .tracklist .head { height: 60px; flex: none; display: flex; align-items: center; padding: 0 10px; white-space: nowrap; overflow: hidden; background: var(--np-list); color: var(--text); }
 .tracklist .body { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--np-list); }
-.lyrsc { position: absolute; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
+.lyrsc { position: absolute; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; overflow-anchor: none; }
 .lyrsc::-webkit-scrollbar { display: none; }
 .tlrow { position: absolute; left: 0; right: 0; height: 50px; display: flex; align-items: center; padding: 1px 0 3px 6px; cursor: pointer; }
 .tlrow:hover { background: var(--row-hover); }
@@ -130,22 +130,24 @@
 .lyoff .btn { min-width: 55px; padding: 0; }
 #frame[data-look="dark"] .lyoff .btn { min-width: 47px; }
 .lyr { padding: 1px 0 3px 23px; display: flex; flex-direction: column; gap: 5px; }
+.ly, .ly .line { position: relative; }
 .ly { color: var(--text); }
-.ly.now { color: var(--playing); }
 .ly.off { color: var(--text-soft); }
-.ly .role { display: none; }
-.lyr.bysyl .ly:not(.now) .line { opacity: .6; transition: opacity .1s linear, color .1s linear; }
-.ly .syl { transition: none; }
-.lyr.bysyl .ly:not(.now) .line .syl { transition: opacity .1s linear; }
-.ly.now .role, .ly.carry .role.back { display: block; }
+.ly .sung { position: absolute; inset: 0; color: var(--playing); opacity: 0; transition: opacity .5s linear; }
+.ly.now .sung { opacity: 1; transition: opacity .5s var(--pop); }
+.ly.now .rest { opacity: 0; transition: opacity 0s .5s; }
+.lyr.bysyl .rest { opacity: .6; transition: opacity .5s linear; }
+.lyr.bysyl .ly.now .rest { opacity: 0; transition: opacity .5s var(--pop); }
+.ly .role { display: none; color: var(--playing); }
+.ly .role.open { display: block; }
+.ly .role.out { position: absolute; left: 0; right: 0; }
 .ly .role.still { opacity: .85; }
-.ly.carry .role.back { color: var(--playing); transition: opacity .1s linear; }
-.ly.carry .role.back.gone { opacity: 0; }
-.ly.now .syl, .ly.carry .back .syl { opacity: .6; }
-.ly.now .syl.on, .ly.carry .back .syl.on { opacity: 1; transition: opacity .1s linear; }
+.sung .syl, .role .syl { opacity: .6; }
+.sung .syl.on, .role .syl.on { opacity: 1; }
+.ly.now .syl, .ly.past .syl, .ly.carry .role .syl { transition: opacity .3s var(--sine); }
+.lyr.snap .rest, .lyr.snap .sung, .lyr.snap .syl { transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
-  .ly.now .syl.on, .ly.carry .back .syl.on, .ly.carry .role.back { transition: none; }
-  .lyr.bysyl .ly:not(.now) .line, .lyr.bysyl .ly:not(.now) .line .syl { transition: none; }
+  .lyr .rest, .lyr .sung, .lyr .syl { transition: none !important; }
   .npart.show, .nptext.show .l, .tracklist.show { animation: none; }
   .cell, .cell .art, .cell .art.in, .wash .light i { transition: none; }
 }

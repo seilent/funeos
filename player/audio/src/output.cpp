@@ -5037,9 +5037,10 @@ void Engine::output_loop()
             continue;
         }
         bool want_live = (r->fmt.pad & kLiveFlag) != 0;
+        bool restage = fd::board::kHybrid && user_flush && !live && stage_for(r->fmt) != ratio;
         if (warm_due) {
             warm_due = false;
-            bool join = open && want_live == live && joinable(fmt, r->fmt);
+            bool join = open && want_live == live && joinable(fmt, r->fmt) && !restage;
             if (join)
                 arm_fade();
             if (open && debug_.load(std::memory_order_relaxed)) {
@@ -5051,7 +5052,7 @@ void Engine::output_loop()
         }
         if (open && lng && !joinable(fmt, r->fmt) && lp_drain())
             continue;
-        if (open && want_live == live && !live && !joinable(fmt, r->fmt)) {
+        if (open && want_live == live && !live && (!joinable(fmt, r->fmt) || restage)) {
             SinkInfo si = info;
             if constexpr (fd::board::kHybrid)
                 if (mx_.joined)

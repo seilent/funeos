@@ -16082,9 +16082,26 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     };
     auto breaks = [&](int wide, std::vector<MvRow>& out, bool sp,
                       const std::function<int(const GlyphRun&, uint32_t)>& less, uint32_t from = 0) {
-        int in = indent();
-        if (!in)
-            return mv_rows(st, body, wide, out, words, sp, less, from, body_dir, main, true, west_of());
+        int in = indent(), ends = lay->box.kind == MvBoxKind::Pill && !hw
+                                      ? wide - 2 * fx_round(fx_mul(lay->box.lead, fx_int(st.px)))
+                                      : wide;
+        auto past = [&](const MvRow& r) { return (r.run.width64 + 63) >> 6 > ends; };
+        if (!in) {
+            bool fits = mv_rows(st, body, wide, out, words, sp, less, from, body_dir, main, true, west_of());
+            if (!fits || ends == wide || std::none_of(out.begin(), out.end(), past))
+                return fits;
+            bool least = !a.r0 && chose + 1 >= tries.size();
+            if (!least && out.size() == 1)
+                return false;
+            std::vector<MvRow> inner;
+            bool held_in =
+                ends > 0 &&
+                mv_rows(st, body, ends, inner, words, sp, less, from, body_dir, main, true, west_of()) &&
+                inner.size() <= out.size() + 1 && inner.back().run.g.size() > 1;
+            if (held_in)
+                out = std::move(inner);
+            return held_in || least;
+        }
         std::function<int(const GlyphRun&, uint32_t)> steps = [&](const GlyphRun& r, uint32_t b) {
             int k = (int)std::count_if(out.begin(), out.end(), [&](const MvRow& o) { return o.b < b; });
             return (less ? less(r, b) : 0) - k * in;

@@ -3115,6 +3115,7 @@ private:
     void apply_lists(int64_t now);
     void new_list(int64_t now);
     void shift_list(const std::string& source, int d, int64_t now);
+    bool np_adds(SheetTarget& t) const;
     const char* np_list(SheetTarget& t) const;
     void np_unlist(int64_t now);
     void show_lists(int64_t now);

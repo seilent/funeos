@@ -23418,11 +23418,16 @@ bool App::sheet_find(SheetAsk& a)
         t.info = true;
         t.named = true;
         verbs = info_lines(*lib, track, a.path_row);
-        if (const char* verb = np_list(t)) {
+        std::vector<std::string> items;
+        if (np_adds(t))
+            items.push_back("add to playlist");
+        if (const char* verb = np_list(t))
+            items.push_back(verb);
+        if (!items.empty()) {
             t.info = false;
-            t.tail = 1;
-            verbs.insert(verbs.begin(), verb);
-            a.path_row += a.path_row >= 0;
+            t.tail = (int)items.size();
+            verbs.insert(verbs.begin(), items.begin(), items.end());
+            a.path_row += a.path_row >= 0 ? t.tail : 0;
         }
         return true;
     }
@@ -24030,6 +24035,20 @@ void App::open_sheet(int64_t now)
     sheet_menu(menu_, sheet_, sheet_verbs_, sheet_path_row_, now);
     begin_overlay(Over::Sheet, now);
     sheet_take(now);
+}
+
+bool App::np_adds(SheetTarget& t) const
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    uint32_t track = np_.shown_track();
+    if (!prefs().playlists || !lib || !player_ || player_->library() != lib || np_.variant())
+        return false;
+    if (track >= lib->tracks() || (books_on() && lib->track(track).kind) || deleting(track))
+        return false;
+    t.lists = true;
+    t.index = track;
+    t.tracks = {track};
+    return true;
 }
 
 const char* App::np_list(SheetTarget& t) const
@@ -27495,6 +27514,8 @@ void App::open_np_keys(int64_t now)
     if (!np_.variant()) {
         if (const char* fav = book ? nullptr : np_.fav_verb())
             sheet_verbs_.push_back(fav);
+        if (np_adds(sheet_))
+            sheet_verbs_.push_back("add to playlist");
         if (const char* out = local && !book ? np_list(sheet_) : nullptr)
             sheet_verbs_.push_back(out);
         sheet_verbs_.push_back("queue");
@@ -27521,6 +27542,11 @@ void App::np_key_verb(const std::string& verb, int64_t now)
     if (verb.rfind("shuffle ", 0) == 0) {
         np_.shuffle_key(now);
         close_overlay(now);
+        return;
+    }
+    if (verb == "add to playlist") {
+        sheet_.np_keys = false;
+        open_picker(now);
         return;
     }
     if (sheet_.np_list && (verb == "remove from playlist" || verb == "remove from favorites")) {

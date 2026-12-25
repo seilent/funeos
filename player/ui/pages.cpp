@@ -314,6 +314,10 @@ void ListPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
 {
     snap_ = s;
     rows_.s = std::move(s);
+    uint32_t n = snap_ ? snap_->tracks() : 0;
+    rows_.tracks.erase(std::remove_if(rows_.tracks.begin(), rows_.tracks.end(), [n](uint32_t t) { return t >= n; }),
+                       rows_.tracks.end());
+    shown_count_ = unreadable_ ? kListUnreadable : songs_label(rows_.tracks.size());
     list_.reset_model(&rows_, now);
     dirty_ = true;
 }

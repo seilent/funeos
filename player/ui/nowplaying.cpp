@@ -2092,11 +2092,30 @@ bool NowPlaying::lyric_ready(int from, int to, int64_t now)
                 break;
     bool ok = true;
     each([&](const LyricBlock& x) {
-        bool big = x.big || x.role;
-        int i = sheet_on(x.line, big);
-        ok = ok && i >= 0 && lyr_whole_[(big ? kSheets : 0) + i] == sheets_[big][i].ver;
+        ok = ok && sheet_whole(x.line, x.big || x.role);
     });
     return ok || sheet_full_;
+}
+
+bool NowPlaying::sheet_whole(int line, bool big) const
+{
+    int i = sheet_on(line, big);
+    return i >= 0 && lyr_whole_[(big ? kSheets : 0) + i] == sheets_[big][i].ver;
+}
+
+bool NowPlaying::sheets_spare(int64_t now) const
+{
+    if (sheet_full_ || lyr_wait_at_ >= 0 || !timed())
+        return false;
+    int64_t due = line_due(player_ ? player_->position_ms() : 0, now, now);
+    if (due < 0 || due - now > kSheetRushMs)
+        return true;
+    int count = (int)lyrics_->lines.size();
+    for (int b = 0; b < 2; b++)
+        if (int i = sheet_hi_[b] + 1; sheet_hi_[b] != kNoLyrics && i >= 0 && i < count &&
+                                      !lyrics_->lines[(size_t)i].text.empty() && !sheet_whole(i, b))
+            return false;
+    return true;
 }
 
 void NowPlaying::lyric_draws(int64_t now)
@@ -2285,7 +2304,7 @@ bool NowPlaying::lyric_stale() const
 void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead, int64_t now)
 {
     lyr_gate_ = gate;
-    sheet_more_ = false;
+    sheet_more_ = lyr_spare_ = false;
     for (int i = 0; i < kLyrSheets; i++)
         lyr_whole_[i] = whole >> i & 1 ? sheets_[i / kSheets][i % kSheets].ver : 0;
     plain_whole_ = whole >> kLyrSheets & 1 ? plain_.gen : 0;
@@ -2320,6 +2339,7 @@ void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead,
     if (none ? !shown || has_lyrics() : !timed() || line >= (int)lyrics_->lines.size())
         return;
     bool ready = lyric_ready(from, line, now);
+    lyr_spare_ = ready && sheets_spare(now);
     if (ready && ahead && slide_at_ < 0)
         for (int b = 0; b < 2; b++)
             if (sheet_hi_[b] != kNoLyrics &&

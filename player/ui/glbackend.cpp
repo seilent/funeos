@@ -1887,7 +1887,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                  i++) {
                 if (only && w.ids[i] != only)
                     continue;
-                bool lyr = end >= 0 && w.by == WarmBy::NpLyr;
+                bool lyr = (end >= 0 || lyr_slow_) && w.by == WarmBy::NpLyr;
                 if (w.miss[i] == pool_gen_ + 1 || (lyr && lyr_room_ <= 0) ||
                     (frame && end < 0 && lyr_after_ && w.by == WarmBy::NpLyr))
                     continue;

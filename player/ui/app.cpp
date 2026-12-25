@@ -39446,6 +39446,8 @@ void App::np_lyric_tick(int64_t now, bool behind)
     uint16_t ids[NowPlaying::kLyrSheets];
     int n = warm ? np_.lyric_sheets(ids, NowPlaying::kLyrSheets) : 0;
     backend_.lyric_window(backend_.tick_budget());
+    if (np_.lyric_slow())
+        backend_.lyric_slow();
     if (n == lyr_warm_n_ && std::equal(ids, ids + n, lyr_warm_))
         return;
     lyr_warm_n_ = n;
@@ -48644,7 +48646,7 @@ Rect App::np_show(int64_t now, Presenter& p)
         bool begin(const Frame& f, Presenter&) override { return !(f.flags & kFrameFull); }
         int warm(uint16_t* out, int cap) override
         {
-            int n = np->lyric_owed(out, cap), i = np->text_ahead();
+            int n = np->lyric_slow() ? 0 : np->lyric_owed(out, cap), i = np->text_ahead();
             if (i >= 0 && n < cap)
                 out[n++] = (uint16_t)(kNpText0 + i);
             return n;

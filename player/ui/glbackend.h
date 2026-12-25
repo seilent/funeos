@@ -862,6 +862,12 @@ public:
     {
         lyr_after_ = out && board::kGlUpSpans > 0;
         lyr_room_ = !out ? bytes : lyr_after_ ? tick_ : 0;
+        lyr_slow_ = false;
+    }
+    void lyric_slow()
+    {
+        lyr_room_ = std::min(lyr_room_, kGpuUpRate * kLyrPartUs / 1000);
+        lyr_slow_ = true;
     }
     int64_t twins_owed() const { return twins_owed_; }
     void set_paint_budget(int64_t bytes) { paint_tick_ = bytes; }
@@ -1303,6 +1309,7 @@ private:
     mutable QpSaid qp_said_[kQpPageIds];
     uint32_t stand_idle_ = 0, landed_ = 0;
     static constexpr uint32_t kStandTicks = 2;
+    static constexpr int64_t kLyrPartUs = 400;
     std::vector<std::pair<uint16_t, uint32_t>> id_ops_;
     int snapped_ = 0;
     uint16_t hold_ids_[16] = {};
@@ -1333,7 +1340,7 @@ private:
     uint32_t ups_at_ = 0;
     int64_t lower_at_ = 0;
     bool due_ = false, framed_ = false, rest_ = false, joint_ = false, rest_paint_ = false, scheme_hold_ = false;
-    bool scheme_held_ = false, drag_pass_ = false, lyr_after_ = false;
+    bool scheme_held_ = false, drag_pass_ = false, lyr_after_ = false, lyr_slow_ = false;
     int scheme_ticks_ = 0;
     Rect owed_;
     uint32_t probe_ = 0;

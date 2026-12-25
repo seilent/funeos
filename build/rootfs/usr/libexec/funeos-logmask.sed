@@ -22,6 +22,16 @@ s/\(Invalid SSID line '\).*/\1xx'./
 s/\(invalid quotation '\).*/\1xx'./
 s/\(Invalid configuration line '\).*/\1xx'./
 s/\(needed for SSID \).*/\1xx/
+s/\([^Bb_][Ss][Ss][Ii][Dd] *[:=] *\).*/\1xx/
+s/\([^Bb_][Ss][Ss][Ii][Dd].[0-9]*. *[:=] *\).*/\1xx/
+s/\([^Bb_][Ss][Ss][Ii][Dd] \).*\( auth \)/\1xx\2/
+s/\([^Bb_][Ss][Ss][Ii][Dd] is \).*/\1xx/
+s/\([^Bb_][Ss][Ss][Ii][Dd] \).*\( cache_id\)/\1xx\2/
+s/\(ssid wrong(Rcvd: \).*/\1xx/
+s/\(vdev_id [0-9]* ssid \).*/\1xx/
+s/\(:  SSID \).*/\1xx/
+s/\([^Bb_]with ssid \).*\( Ch freq\)/\1xx\2/
+s/\([^Bb_]SSID [0-9][0-9]*: \).*/\1xx/
 s/^\(Name=\).*/\1xx/
 s/^\(Key=\).*/\1xx/
 s/\(psk=\).*/\1xx/

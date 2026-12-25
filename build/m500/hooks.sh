@@ -239,9 +239,13 @@ hook_verify_extra() {
     grep -qxF "  \$B chown 0:$g /dev/kgsl-3d0" "$repo/build/m500/init/rel.sh" ||
         die "build/m500/init/rel.sh does not give /dev/kgsl-3d0 to group $g"
     [[ $(stat -c %a "$t/rn/usr/bin/funeos-gl") == 755 ]] || die "usr/bin/funeos-gl is not 755"
+    o=$("$repo/build/lib/trait.sh" "$b" kWebId)
+    [[ -n $o ]] && grep -qx "web:x:$o:$o:web:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "web:x:$o:" "$t/rn/etc/group" &&
+        grep -qx 'web:\*:0:0:99999:7:::' "$t/rn/etc/shadow" || die "no web ${o:-unread} user, group and locked shadow line"
+    [[ $(stat -c %a "$t/rn/usr/libexec/funeos-web/funeos-web") == 755 ]] || die "usr/libexec/funeos-web/funeos-web is not 755"
     v=$("$repo/build/lib/trait.sh" "$b" kGlVersion)
     [[ -n $v ]] && grep -qF -- "$v" < <(strings -a "$t/rn/usr/bin/funeos-gl") ||
         die "usr/bin/funeos-gl does not carry kGlVersion ${v:-unread}"
     echo "fw-m500: board m500, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey")," \
-        "$n codepage and iocharset words built into the kernel, gl at $g, usr/bin/funeos-gl 755 for driver $v"
+        "$n codepage and iocharset words built into the kernel, gl at $g, web at $o, usr/bin/funeos-gl 755 for driver $v"
 }

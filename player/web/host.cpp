@@ -290,6 +290,9 @@ void WebHost::start(const std::string& ip, const std::string& dev, const std::st
     s.limits = {{RLIMIT_AS, kWebHelperAs}, {RLIMIT_NPROC, 1}};
     s.nice = 10;
     s.oom = 500;
+#ifdef FD_BOARD_M500
+    s.no_net = true;
+#endif
     pid_t pid = ops_->spawn(s);
     int e = errno;
     ::close(exe);

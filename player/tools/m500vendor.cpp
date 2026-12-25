@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -6,12 +7,16 @@
 #include <fcntl.h>
 #include <iterator>
 #include <linux/dm-ioctl.h>
+#include <linux/qrtr.h>
+#include <poll.h>
 #include <string>
 #include <string_view>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <time.h>
 #include <unistd.h>
 #include <vector>
 
@@ -42,7 +47,17 @@ constexpr char kPlayerVendor[] = "/vendor";
 constexpr int kUnknown = 3;
 constexpr char kAcdb[] = "etc/acdbdata/bengal_idp";
 constexpr const char* kAcdbFiles[] = {"IDP_acdb_cal.acdb", "IDP_workspaceFileXml.qwsp"};
+constexpr const char* kWifiMods[] = {"wlan_firmware_service", "cnss_prealloc", "icnss2", "cnss_nl", "cfg80211", "qca_cld3_wlan"};
 constexpr off_t kFileCap = 64 << 20;
+constexpr uint32_t kWlanService = 0x45;
+constexpr uint32_t kModemNode = 0;
+constexpr uint16_t kNotifyMsg = 0x20, kReadyMsg = 0x21, kAboutMsg = 0x24, kBoardMsg = 0x25, kCalMsg = 0x26, kMemoryMsg = 0x2b;
+constexpr uint64_t kReadyBit = 2, kMemoryBit = 4;
+constexpr uint16_t kMalformed = 1;
+constexpr size_t kMsgHead = 7, kBoardPart = 6144;
+constexpr off_t kBoardCap = 256 << 10;
+constexpr uint32_t kClientId = 0x444d4f4e, kNoBoard = 0xff;
+constexpr int kWholeMs = 20000, kAnswerMs = 5000, kDeadS = 60;
 constexpr uint64_t kReserved = 4096;
 constexpr uint64_t kGeometrySize = 4096;
 constexpr uint32_t kGeometryMagic = 0x616c4467;
@@ -478,29 +493,361 @@ bool copy_one(const std::string& from, const std::string& to, mode_t mode, const
     return true;
 }
 
-int acdb(char slot, const std::string& dest)
+int copy_out(char slot, const std::string& part, const std::string& sub, const std::vector<std::string>& files,
+             const std::string& dest)
 {
     if (!fd::mkdirs(dest, 0700))
         return fail(err("make " + dest));
     Stage s;
     std::string why;
-    if (!stage_up(s, "funeos-m500vendor", std::string("vendor_") + slot, slot, "", MS_NOEXEC, why)) {
+    if (!stage_up(s, "funeos-m500vendor", part + slot, slot, "", MS_NOEXEC, why)) {
         undo(s);
         return fail(why);
     }
     bool ok = true;
-    for (const char* f : kAcdbFiles) {
+    for (const auto& f : files) {
         const char* said = nullptr;
         off_t size = 0;
-        if (!copy_one(s.mnt + "/" + kAcdb + "/" + f, dest + "/" + f, 0600, said, size, why)) {
+        if (!copy_one(s.mnt + "/" + sub + "/" + f, dest + "/" + f, 0600, said, size, why)) {
             ok = !fail(why);
             break;
         }
-        printf("%s %s %lld bytes\n", said, f, (long long)size);
+        printf("%s %s %lld bytes\n", said, f.c_str(), (long long)size);
     }
     if (!undo(s))
         return 1;
     return ok ? 0 : 1;
+}
+
+int acdb(char slot, const std::string& dest)
+{
+    return copy_out(slot, "vendor_", kAcdb, {std::begin(kAcdbFiles), std::end(kAcdbFiles)}, dest);
+}
+
+int wifi(char slot, const std::string& dest)
+{
+    std::vector<std::string> files;
+    for (const char* m : kWifiMods)
+        files.push_back(std::string(m) + ".ko");
+    return copy_out(slot, "vendor_dlkm_", "lib/modules", files, dest);
+}
+
+using Bytes = std::vector<uint8_t>;
+
+int64_t mono_ms()
+{
+    timespec t{};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+void add(Bytes& b, uint8_t type, const void* p, uint16_t n)
+{
+    size_t at = b.size();
+    b.resize(at + 3 + n);
+    b[at] = type;
+    memcpy(&b[at + 1], &n, 2);
+    if (n)
+        memcpy(&b[at + 3], p, n);
+}
+
+bool whole(const Bytes& b)
+{
+    size_t at = 0;
+    while (at < b.size()) {
+        uint16_t n = 0;
+        if (b.size() - at < 3)
+            return false;
+        memcpy(&n, &b[at + 1], 2);
+        if (b.size() - at - 3 < n)
+            return false;
+        at += 3 + (size_t)n;
+    }
+    return true;
+}
+
+bool field(const Bytes& b, uint8_t type, void* out, size_t want)
+{
+    for (size_t at = 0; at < b.size();) {
+        uint16_t n = 0;
+        memcpy(&n, &b[at + 1], 2);
+        if (b[at] == type) {
+            if (n != want)
+                return false;
+            memcpy(out, &b[at + 3], want);
+            return true;
+        }
+        at += 3 + (size_t)n;
+    }
+    return false;
+}
+
+struct Wlan {
+    int fd = -1;
+    sockaddr_qrtr to{};
+    uint16_t txn = 0;
+    int64_t until = 0;
+    bool ready = false, memory = false;
+    std::string why;
+    ~Wlan()
+    {
+        if (fd >= 0)
+            close(fd);
+    }
+};
+
+int take(Wlan& w, int64_t until, Bytes& b, sockaddr_qrtr& from)
+{
+    for (;;) {
+        int64_t left = until - mono_ms();
+        pollfd p{w.fd, POLLIN, 0};
+        int r = left > 0 ? poll(&p, 1, (int)left) : 0;
+        if (r == 0)
+            return 0;
+        if (r < 0 && errno == EINTR)
+            continue;
+        b.resize(16384);
+        socklen_t n = sizeof from;
+        from = {};
+        ssize_t got = r < 0 ? -1 : recvfrom(w.fd, b.data(), b.size(), MSG_DONTWAIT, (sockaddr*)&from, &n);
+        if (got < 0 && (errno == EINTR || errno == EAGAIN))
+            continue;
+        if (got < 0) {
+            w.why = err("read from the modem");
+            return -1;
+        }
+        if (n != sizeof from || from.sq_family != AF_QIPCRTR)
+            continue;
+        b.resize((size_t)got);
+        return 1;
+    }
+}
+
+bool reach(Wlan& w)
+{
+    w.fd = socket(AF_QIPCRTR, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    sockaddr_qrtr own{};
+    socklen_t n = sizeof own;
+    if (w.fd < 0 || getsockname(w.fd, (sockaddr*)&own, &n) != 0 || own.sq_family != AF_QIPCRTR) {
+        w.why = err("modem socket");
+        return false;
+    }
+    qrtr_ctrl_pkt c{};
+    c.cmd = QRTR_TYPE_NEW_LOOKUP;
+    c.server.service = kWlanService;
+    own.sq_port = QRTR_PORT_CTRL;
+    if (sendto(w.fd, &c, sizeof c, 0, (const sockaddr*)&own, sizeof own) != (ssize_t)sizeof c) {
+        w.why = err("service lookup");
+        return false;
+    }
+    Bytes b;
+    sockaddr_qrtr from{};
+    int r;
+    while ((r = take(w, w.until, b, from)) > 0) {
+        if (from.sq_port != QRTR_PORT_CTRL || from.sq_node != own.sq_node || b.size() < sizeof c)
+            continue;
+        memcpy(&c, b.data(), sizeof c);
+        if (c.cmd != QRTR_TYPE_NEW_SERVER || c.server.service != kWlanService || c.server.node != kModemNode)
+            continue;
+        w.to.sq_family = AF_QIPCRTR;
+        w.to.sq_node = c.server.node;
+        w.to.sq_port = c.server.port;
+        return true;
+    }
+    if (r == 0)
+        w.why = "the modem offers no wi-fi service";
+    return false;
+}
+
+int step(Wlan& w, int64_t until, uint16_t id, uint16_t txn, Bytes& body)
+{
+    for (;;) {
+        Bytes b;
+        sockaddr_qrtr from{};
+        int r = take(w, until, b, from);
+        if (r <= 0)
+            return r;
+        if (from.sq_node != w.to.sq_node || from.sq_port != w.to.sq_port || b.size() < kMsgHead)
+            continue;
+        uint16_t t = 0, m = 0, n = 0;
+        memcpy(&t, &b[1], 2);
+        memcpy(&m, &b[3], 2);
+        memcpy(&n, &b[5], 2);
+        uint8_t kind = b[0];
+        b.erase(b.begin(), b.begin() + kMsgHead);
+        if (n != b.size() || !whole(b))
+            continue;
+        if (kind == 4) {
+            w.ready |= m == kReadyMsg;
+            w.memory |= m == kMemoryMsg;
+            if (!id)
+                return 1;
+        } else if (kind == 2 && id && m == id && t == txn) {
+            body = std::move(b);
+            return 1;
+        }
+    }
+}
+
+bool ask(Wlan& w, uint16_t id, const Bytes& body, Bytes& out, const char* what, uint16_t passed = 0)
+{
+    Bytes b(kMsgHead);
+    uint16_t txn = ++w.txn, n = (uint16_t)body.size(), res[2] = {1, 0};
+    memcpy(&b[1], &txn, 2);
+    memcpy(&b[3], &id, 2);
+    memcpy(&b[5], &n, 2);
+    b.insert(b.end(), body.begin(), body.end());
+    if (sendto(w.fd, b.data(), b.size(), 0, (const sockaddr*)&w.to, sizeof w.to) != (ssize_t)b.size()) {
+        w.why = err(what);
+        return false;
+    }
+    int r = step(w, std::min(w.until, mono_ms() + kAnswerMs), id, txn, out);
+    if (r <= 0) {
+        w.why = r ? w.why : std::string(what) + ": no answer";
+        return false;
+    }
+    if (!field(out, 2, res, sizeof res)) {
+        w.why = std::string(what) + ": an answer with no result";
+        return false;
+    }
+    if (res[0] && !(passed && res[1] == passed)) {
+        w.why = std::string(what) + ": refused, error " + std::to_string(res[1]);
+        return false;
+    }
+    if (res[0])
+        printf("%s: error %u, passed over\n", what, res[1]);
+    return true;
+}
+
+bool heard(Wlan& w, const bool& flag, const char* what)
+{
+    Bytes none;
+    int r = 1;
+    while (!flag && (r = step(w, w.until, 0, 0, none)) > 0)
+        ;
+    if (!flag && r == 0)
+        w.why = std::string("the wi-fi firmware ") + what;
+    return flag;
+}
+
+std::string board_name(uint32_t id)
+{
+    char b[24];
+    if (id == kNoBoard)
+        return "bdwlan.bin";
+    snprintf(b, sizeof b, id < 0xff ? "bdwlan.b%02x" : "bdwlan.%03x", id);
+    return b;
+}
+
+bool board_file(const std::string& path, Bytes& b, std::string& why)
+{
+    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    struct stat st{};
+    bool ok = fd >= 0 && fstat(fd, &st) == 0;
+    if (!ok)
+        why = err(path);
+    else if (!S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > kBoardCap)
+        ok = false, why = path + ": " + std::to_string((long long)st.st_size) + " bytes, not a board file";
+    if (ok) {
+        b.resize((size_t)st.st_size);
+        ok = read_at(fd, 0, b.data(), b.size());
+        why = ok ? "" : err(path);
+    }
+    if (fd >= 0)
+        close(fd);
+    return ok;
+}
+
+bool board_id(Wlan& w, uint32_t& id)
+{
+    Bytes a;
+    if (!ask(w, kAboutMsg, {}, a, "about the chip"))
+        return false;
+    bool named = false, read = field(a, 0x11, &id, sizeof id);
+    printf("the modem's answer has");
+    for (size_t at = 0; at < a.size();) {
+        uint16_t n = 0;
+        memcpy(&n, &a[at + 1], 2);
+        named |= a[at] == 0x11;
+        printf(" %02x:%u", a[at], n);
+        at += 3 + (size_t)n;
+    }
+    printf("\n");
+    if (named && !read) {
+        w.why = "the modem's board number is not 4 bytes long";
+        return false;
+    }
+    if (named) {
+        printf("board 0x%x\n", id);
+    } else {
+        id = kNoBoard;
+        printf("no board number, the general file\n");
+    }
+    return true;
+}
+
+int board(const std::string& dir)
+{
+    alarm(kDeadS);
+    Wlan w;
+    Bytes q, a, f;
+    uint8_t one = 1, none = 0;
+    uint64_t state = 0;
+    uint32_t id = 0;
+    w.until = mono_ms() + kWholeMs;
+    if (!reach(w))
+        return fail(w.why);
+    if (dir.empty())
+        return board_id(w, id) ? 0 : fail(w.why);
+    add(q, 0x10, &one, 1);
+    add(q, 0x13, &one, 1);
+    add(q, 0x15, &kClientId, 4);
+    if (!ask(w, kNotifyMsg, q, a, "notices"))
+        return fail(w.why);
+    field(a, 0x10, &state, sizeof state);
+    if (state & kReadyBit) {
+        printf("the wi-fi firmware is ready already\n");
+        return 0;
+    }
+    w.memory |= (state & kMemoryBit) != 0;
+    if (!heard(w, w.memory, "has no memory yet") || !board_id(w, id))
+        return fail(w.why);
+    std::string name = board_name(id), why;
+    size_t dot = name.find('.');
+    for (char c : {'s', 't', 'u'})
+        if (access((dir + "/" + name.substr(0, dot) + c + name.substr(dot)).c_str(), F_OK) == 0)
+            return fail(name + " is there for more than one chip maker");
+    if (!board_file(dir + "/" + name, f, why))
+        return fail(why);
+    uint32_t total = (uint32_t)f.size(), part = 0, file = 0;
+    for (size_t at = 0; at < f.size(); part++) {
+        uint16_t n = (uint16_t)std::min(kBoardPart, f.size() - at);
+        uint8_t end = at + n == f.size();
+        Bytes d(2 + (size_t)n);
+        memcpy(d.data(), &n, 2);
+        memcpy(&d[2], &f[at], n);
+        q.clear();
+        add(q, 0x01, &one, 1);
+        add(q, 0x10, &file, 4);
+        add(q, 0x11, &total, 4);
+        add(q, 0x12, &part, 4);
+        add(q, 0x13, d.data(), (uint16_t)d.size());
+        add(q, 0x14, &end, 1);
+        add(q, 0x15, &none, 1);
+        if (!ask(w, kBoardMsg, q, a, "board file", end ? kMalformed : 0))
+            return fail(w.why);
+        at += n;
+    }
+    printf("%s sent, %u bytes in %u parts\n", name.c_str(), total, part);
+    q.clear();
+    add(q, 0x01, &none, 1);
+    if (!ask(w, kCalMsg, q, a, "calibration report"))
+        return fail(w.why);
+    int64_t t0 = mono_ms();
+    if (!heard(w, w.ready, "did not get ready"))
+        return fail(w.why);
+    printf("the wi-fi firmware is ready after %lld ms\n", (long long)(mono_ms() - t0));
+    return 0;
 }
 
 std::string hex_sum(const std::string& path)
@@ -630,13 +977,18 @@ int gl(char slot, const std::string& vendor, const std::string& libs)
 int usage()
 {
     fprintf(stderr, "usage: funeos-m500vendor acdb a|b DIR\n"
+                    "       funeos-m500vendor wifi a|b DIR\n"
                     "       funeos-m500vendor gl a|b VENDOR LIBS\n"
                     "       funeos-m500vendor check a|b\n"
+                    "       funeos-m500vendor board [DIR]\n"
                     "acdb:  the slot's vendor partition from super, mapped read only for the copy, gives\n"
                     "       %s/%s and %s into DIR, each rewritten only when its bytes differ\n"
+                    "wifi:  the same from the slot's vendor_dlkm partition, its Wi-Fi modules\n"
                     "gl:    mounts the slot's vendor partition read only at VENDOR, where the player sees it as %s,\n"
                     "       and fills LIBS with the GPU libraries, once each one is a known file\n"
                     "check: reads the same libraries and leaves nothing behind\n"
+                    "board: names the Wi-Fi board the modem reports; with DIR, sends the modem that board's file from DIR\n"
+                    "       and waits until its Wi-Fi firmware is ready\n"
                     "gl and check end 3 on a HiBy firmware whose libraries are not known\n",
             kAcdb, kAcdbFiles[0], kAcdbFiles[1], kPlayerVendor);
     return 2;
@@ -648,10 +1000,14 @@ int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IOLBF, 0);
     std::string_view verb = argc > 1 ? argv[1] : "", slot = argc > 2 ? argv[2] : "";
+    if (verb == "board" && (argc == 2 || (argc == 3 && argv[2][0] == '/')))
+        return board(argc == 3 ? argv[2] : "");
     if (slot != "a" && slot != "b")
         return usage();
     if (verb == "acdb" && argc == 4 && argv[3][0] == '/')
         return acdb(slot[0], argv[3]);
+    if (verb == "wifi" && argc == 4 && argv[3][0] == '/')
+        return wifi(slot[0], argv[3]);
     if (verb == "gl" && argc == 5 && argv[3][0] == '/' && argv[4][0] == '/')
         return gl(slot[0], argv[3], argv[4]);
     if (verb == "check" && argc == 3)

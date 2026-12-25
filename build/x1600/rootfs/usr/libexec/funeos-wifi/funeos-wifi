@@ -24,11 +24,13 @@ own=0
 board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 case $board in
     v1 | r1) hname=fune-$board bss_wpa=200 ;;
-    a105 | dx160 | a30 | a40 | a50) hname=fune-$board bss_wpa=1000 ;;
+    a105 | dx160 | a30 | a40 | a50 | m500) hname=fune-$board bss_wpa=1000 ;;
     *) hname= ;;
 esac
 aic=
 [ "$board" = r1 ] && [ -e "$r/tmp/funeos/funeos.aic8800" ] && aic=1
+qc=
+[ "$board" = m500 ] && qc=1
 wl=30b40000.mmc
 wlhost=$r/sys/devices/platform/$wl
 wldrv=$r/sys/bus/platform/drivers/sdhci-esdhc-imx
@@ -38,7 +40,11 @@ mtmods="compat cfg80211 mtk_wmt_wifi_soc wlan_mt"
 bind_secs=3
 load_secs=10
 node_secs=3
+modem_secs=15
 bcm=$r/lib/firmware/bcmdhd
+mss=$r/sys/class/remoteproc/remoteproc2
+qcmods="wlan_firmware_service cnss_prealloc icnss2 cnss_nl cfg80211"
+qckeep="modemst1 modemst2 fsc fsg persist"
 
 rotate() {
     local n
@@ -307,6 +313,121 @@ mt_down() {
     return 0
 }
 
+qc_loaded() {
+    grep -q "^$1 " "$r/proc/modules" 2> /dev/null
+}
+
+qc_helper() {
+    local n=$1
+    shift
+    pid_of "$n" > /dev/null && return 0
+    rotate "$run/$n.log"
+    setsid "$r/usr/bin/$n" "$@" 3>&- 9>&- < /dev/null >> "$run/$n.log" 2>&1 &
+    echo "$! $n" > "$run/$n.pid"
+    say "start $n $!"
+}
+
+qc_kept() {
+    local p d
+    for p in $qckeep; do
+        d=$(readlink "$r/dev/block/by-name/$p")
+        [ "$(cat "$r/sys/class/block/${d##*/}/ro" 2> /dev/null)" = 1 ] || return 1
+    done
+}
+
+qc_running() {
+    [ "$(cat "$mss/state" 2> /dev/null)" = running ]
+}
+
+qc_node() {
+    local d
+    [ -c "$r/dev/wlan" ] && return 0
+    for d in "$r"/sys/class/*/wlan; do
+        [ -e "$d/dev" ] && mknod -m 600 "$r/dev/wlan" c $(tr : ' ' < "$d/dev") && return 0
+    done
+    return 1
+}
+
+qc_fetch() {
+    local s
+    [ -n "$qc" ] || return 1
+    s=$(sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' "$r/proc/bootconfig")
+    "$r/usr/bin/funeos-m500vendor" wifi "$s" "$1" >> "$log" 2>&1
+}
+
+qc_board() {
+    [ -n "$qc" ] || return 1
+    "$r/usr/bin/funeos-m500vendor" board "$r/vendor/firmware_mnt/image" >> "$log" 2>&1
+}
+
+qc_uio() {
+    local u=$r/dev/uio0
+    [ -c "$u" ] || mknod -m 600 "$u" c $(tr : ' ' < "$r/sys/class/uio/uio0/dev") || { say "power: no $u"; return 1; }
+}
+
+qc_tftp_dir() {
+    local d=$r/tmp/funeos/tqftp
+    grep -q " /tmp/funeos/tqftp " "$r/proc/mounts" && return 0
+    mkdir -p "$d" && mount -t tmpfs -o size=4m,nr_inodes=256,mode=700,nosuid,nodev,noexec tmpfs "$d" ||
+        { say "power: no room of its own for the modem's files"; return 1; }
+}
+
+qc_files() {
+    local i=$r/proc/1/root m=$r/vendor/firmware_mnt p=$run/persist w
+    [ -e "$m/image/wlanmdsp.mbn" ] || mount --bind "$i/vendor/firmware_mnt" "$m" ||
+        { say "power: the modem partition is not under $m"; return 1; }
+    w=$i/lib/firmware/wlan/qca_cld
+    mkdir -p "$w" "$p" && cp "$r/vendor/etc/wifi/WCNSS_qcom_cfg.ini" "$w/" ||
+        { say "power: no WCNSS_qcom_cfg.ini"; return 1; }
+    if [ ! -s "$w/wlan_mac.bin" ] && mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$r/dev/block/by-name/persist" "$p"; then
+        [ -s "$p/wlan_mac.bin" ] && cp "$p/wlan_mac.bin" "$w/"
+        umount "$p" || say "power: persist not unmounted"
+    fi
+    [ -s "$w/wlan_mac.bin" ] || say "power: no wlan_mac.bin, the driver picks its address"
+}
+
+qc_up() {
+    local m e k=$r/tmp/funeos/wifimods
+    wl_netdev && { qc_board || { say "power: the wi-fi firmware did not start"; return 1; }; return 0; }
+    [ "$(cat "$mss/name" 2> /dev/null)" = 6080000.remoteproc-mss ] || { say "power: remoteproc2 is not the modem"; return 1; }
+    qc_uio || return 1
+    qc_helper rmtfs -r -P -o "$r/dev/block/by-name"
+    wait_for 3 qc_kept || { say "power: the modem's partitions are not read only: $(tail -n 1 "$run/rmtfs.log")"; return 1; }
+    qc_files && qc_tftp_dir || return 1
+    qc_helper tqftpserv
+    pid_of rmtfs > /dev/null && pid_of tqftpserv > /dev/null || { say "power: a modem helper ended"; return 1; }
+    if ! qc_loaded qca_cld3_wlan; then
+        qc_fetch "$k" || { rm -rf "$k"; say "power: no wi-fi modules from vendor_dlkm"; return 1; }
+        for m in $qcmods; do
+            qc_loaded $m && continue
+            e=$("$r/sbin/insmod" "$k/$m.ko" 2>&1) || { rm -rf "$k"; say "power: insmod $m failed: $e"; return 1; }
+        done
+    fi
+    if ! qc_running; then
+        echo enabled > "$mss/recovery" && [ "$(cat "$mss/recovery")" = enabled ] ||
+            { rm -rf "$k"; say "power: modem recovery not enabled"; return 1; }
+        echo start > "$mss/state" 2>> "$log"
+        wait_for $modem_secs qc_running || { rm -rf "$k"; say "power: the modem is $(cat "$mss/state")"; return 1; }
+        say "power: modem started"
+    fi
+    qc_board || { rm -rf "$k"; say "power: the wi-fi firmware did not start"; return 1; }
+    if ! qc_loaded qca_cld3_wlan; then
+        e=$("$r/sbin/insmod" "$k/qca_cld3_wlan.ko" 2>&1) || { rm -rf "$k"; say "power: insmod qca_cld3_wlan failed: $e"; return 1; }
+        rm -rf "$k"
+        say "power: qca_cld3_wlan loaded"
+    fi
+    wait_for $node_secs qc_node || { say "power: no wlan node"; return 1; }
+    echo ON > "$r/dev/wlan" 2>> "$log" || { say "power: ON to the wlan node failed"; return 1; }
+    wait_for $load_secs wl_netdev || { say "power: no wlan0"; return 1; }
+    return 0
+}
+
+qc_down() {
+    qc_loaded qca_cld3_wlan || return 0
+    say "power: the modem and its driver stay up, wlan0 down"
+    return 0
+}
+
 cmd_mod() {
     exec 9> "$run/mod.lock"
     flock 9
@@ -315,6 +436,8 @@ cmd_mod() {
         a105:down) mod_down ;;
         dx160:up) bcm_up ;;
         dx160:down) bcm_down ;;
+        m500:up) qc_up ;;
+        m500:down) qc_down ;;
         a30:up | a40:up | a50:up) mt_up ;;
         a30:down | a40:down | a50:down) mt_down ;;
         *) return 1 ;;
@@ -354,7 +477,7 @@ power() {
         aic_power "$1"
         return
     fi
-    [ $board = a105 ] || [ $board = dx160 ] || [ $board = a30 ] || [ $board = a40 ] || [ $board = a50 ] || return 0
+    [ $board = a105 ] || [ $board = dx160 ] || [ $board = a30 ] || [ $board = a40 ] || [ $board = a50 ] || [ $board = m500 ] || return 0
     setsid sh "$here/funeos-wifi" mod "$1" 3>&- < /dev/null >> "$log" 2>&1 &
     p=$!
     wait $p
@@ -497,6 +620,13 @@ cmd_status() {
     fi
     if [ $board = dx160 ]; then
         bcm_loaded && echo "bcmdhd loaded" || echo "bcmdhd unloaded"
+    fi
+    if [ $board = m500 ]; then
+        echo "modem $(cat "$mss/state" 2> /dev/null)"
+        for n in rmtfs tqftpserv; do
+            p=$(pid_of $n) && echo "$n $p" || echo "$n none"
+        done
+        qc_loaded qca_cld3_wlan && echo "qca_cld3_wlan loaded" || echo "qca_cld3_wlan unloaded"
     fi
     if [ $board = a30 ] || [ $board = a40 ] || [ $board = a50 ]; then
         for m in $mtmods; do

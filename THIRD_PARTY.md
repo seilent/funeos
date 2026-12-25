@@ -375,7 +375,7 @@ These parts of the images are not built here.
 - HiBy M500: the WCN3950 Wi-Fi firmware (`modem.*`, `wlanmdsp.mbn`, `bdwlan.*`), its settings (`WCNSS_qcom_cfg.ini`) and
   HiBy's Wi-Fi modules (`qca_cld3_wlan.ko`, `icnss2.ko`, `cfg80211.ko`, `cnss_nl.ko`, `cnss_prealloc.ko` and
   `wlan_firmware_service.ko`) are not in the image. They stay on the unit's own `modem`, `vendor` and `vendor_dlkm`
-  partitions, and funeos-wifi copies the modules to RAM when Wi-Fi is first turned on
+  partitions, and funeos-wifi copies the modules to RAM when Wi-Fi first starts
 - NW-A105: the Wi-Fi and QCA Bluetooth firmware stay on the unit's own vendor partition and load from
   `/vendor/firmware`; the image holds only two links to the Bluetooth files (`rampatch_tlv_3.2.tlv`,
   `nvm_tlv_3.2.bin`) in `/lib/firmware/qca/`

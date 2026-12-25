@@ -144,12 +144,12 @@ trait kRescueKey 164
 trait kRescueKeyDev "gpio-keys-hiby"
 trait kLogCopy Datafw
 trait kMsgDrm 1
-trait kHasWifi 0
+trait kHasWifi 1
 trait kRadioNoCoex 0
 trait kWifi24Only 0
-trait kWifiHelperMs 20000
-trait kAicWifiHelperMs 20000
-trait kWebPeers 0
+trait kWifiHelperMs 60000
+trait kAicWifiHelperMs 60000
+trait kWebPeers 4
 trait kSleep 0
 trait kScreenOffIdle 0
 trait kIdleNodes {dpidle="",cpulimit=""}
@@ -393,7 +393,7 @@ trait kGlOwnAhead 0
 trait kGlPageOver 0
 trait kFrameOps 103
 trait kGlProcAddr 0
-trait kWebId 0
+trait kWebId 1061
 trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 1
 trait kFourthKey 0
@@ -414,7 +414,7 @@ trait kReadRunsKb 0
 macro FD_DRM 1
 macro FD_FB_ROTATED -
 macro FD_GL 1
-macro FD_NET 0
+macro FD_NET 1
 macro FD_PIX16 -
 macro FD_PREFETCH -
 macro FD_READER -
@@ -436,7 +436,7 @@ pred gpufloor 1
 pred hosted 0
 pred initupt 1
 pred m500 1
-pred net 0
+pred net 1
 pred panelgamma 0
 pred pkg 1
 pred reader 0

@@ -3,6 +3,10 @@ PATH=/bin:/usr/bin:/sbin:/usr/sbin
 FUNEOS_DATA_DIR=/data/funeos
 export PATH FUNEOS_DATA_DIR
 mkdir -p /tmp/funeos /data/funeos
+if ! grep -q ' /run ' /proc/mounts; then
+    rm -rf /run/funeos-wifi
+    mount -t tmpfs -o mode=755,nodev,nosuid tmpfs /run && mkdir /run/lib || echo "m500 no tmpfs on /run" > /dev/kmsg
+fi
 mkdir -m 700 /dev/funeos-gl && mount -t tmpfs -o nosuid,nodev,noexec,size=445440k,mode=0700 funeos-gl /dev/funeos-gl ||
     echo "m500 no gl buffer tmpfs on /dev/funeos-gl" > /dev/kmsg
 exec /usr/bin/funeos.sh > /data/funeos/run.log 2>&1

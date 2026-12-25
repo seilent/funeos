@@ -3,6 +3,7 @@
 #include <climits>
 #include <cstring>
 #include <vector>
+#include "../../board/board.h"
 #include "../../lib/flacseek.h"
 #include "decoder.h"
 
@@ -88,7 +89,7 @@ public:
             return false;
         }
         uint64_t load = uint64_t(ctx_.samplerate) * ctx_.channels;
-        if (!any_level_ && (level >= 5000 || (level >= 4000 && load > 96000))) {
+        if (!any_level_ && (level >= 5000 || (level >= 4000 && load > fd::board::kApeExtraMax))) {
             err = "ape level " + std::to_string(level) + " at " + std::to_string(ctx_.samplerate) +
                   " Hz is outside the decode budget";
             return false;

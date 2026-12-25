@@ -42,6 +42,30 @@ Saver::Spec named(Saver::Spec s, const char* id)
     return s;
 }
 
+fx full_size(const Saver::Spec& sp) { return sp.full ? sp.full->size : sp.size; }
+
+Saver::Spec stepped(Saver::Spec s, fx high)
+{
+    s.high = high;
+    return s;
+}
+
+constexpr fx kMarkedSize = (fx)(0.82 * kOne), kStackedMarks = (fx)(0.95 * kOne);
+
+bool step_down(std::vector<Saver::Spec>& s)
+{
+    static std::vector<Saver::Spec> low;
+    low.reserve(s.size());
+    for (Saver::Spec& sp : s)
+        if (sp.high >= 0) {
+            low.push_back(sp);
+            low.back().size = fx_mul(sp.size, kMarkedSize);
+            low.back().full = &sp;
+            sp.low = &low.back();
+        }
+    return true;
+}
+
 #define FD_LANE(sc, id, ang, s1, s2, w1, w2, size, rep, look)                                                       \
     named(Saver::Spec{Saver::sc, ang, S::s1, S::s2, w1, w2, size, tok::motion_saver##id##Speed,                     \
                       tok::motion_saver##id##In, tok::saver##id##Across, tok::motion_saver##id##Whoosh, rep,        \
@@ -1675,7 +1699,7 @@ const std::string Saver::kNoText;
 
 const std::vector<Saver::Spec>& Saver::specs()
 {
-    static const std::vector<Spec> s = {
+    static std::vector<Spec> s = {
         FD_LANX(A, A1, -45, Artist, None, kSemi, kSemi, tok::saverGiant, false, Ease, 0, 0, 0, 0, 0, 0, 0,
                 tok::saverA1Shift, tok::motion_saverA1Entry),
         FD_LANX(A, A2, -45, Album, Artist, kReg, kReg, tok::saverRow, true, Plain, 0, 0, 0, 0, 0, 0, tok::saverA2Gap),
@@ -1704,8 +1728,9 @@ const std::vector<Saver::Spec>& Saver::specs()
         FD_LANX(D, D5, 45, Art, None, kSemi, kSemi, tok::saverTileD5, false, Plain, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 false, false, false, 0, 0, false, false, false, false, true),
         FD_LANE(D, D6, -45, Art, None, kSemi, kSemi, tok::saverTileD6, false, Plain),
-        FD_LANX(E, E1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Ease, 0, 0, 0, 0, 0, 0, 0,
-                tok::saverE1Shift, tok::motion_saverE1Entry, tok::motion_saverE1Fade),
+        stepped(FD_LANX(E, E1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Ease, 0, 0, 0, 0, 0, 0, 0,
+                        tok::saverE1Shift, tok::motion_saverE1Entry, tok::motion_saverE1Fade),
+                kStackedMarks),
         FD_LANX(E, E2, 0, Album, Title, kReg, kBold, tok::saverRowE, true, Plain, 0, 0, 0, 0, 0, tok::saverE2Period,
                 0, 0, 0, 0, 0, false, false, true, 0, 0, true),
         FD_LANX(E, E3, 0, Artist, None, kSemi, kSemi, tok::saverSmallE, true, Plain, 0, 0, 0, 2, 0, 0, tok::saverE3Gap),
@@ -1793,8 +1818,9 @@ const std::vector<Saver::Spec>& Saver::specs()
         FD_LANE(N, N4, 0, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
         FD_LANE(N, N5, 90, Title, None, kBold, kBold, tok::saverRowE, false, Plain),
         FD_LANE(N, N6, 90, Artist, None, kSemi, kSemi, tok::saverSmall, false, Plain),
-        FD_LANX(Q, Q1, 0, Time, Album, kSemi, kBold, tok::saverGiantDigits, true, Slide, 0, 0, 0, 0, 0, 0, 0,
-                tok::saverP1Shift, tok::motion_saverP1Entry),
+        stepped(FD_LANX(Q, Q1, 0, Time, Album, kSemi, kBold, tok::saverGiantDigits, true, Slide, 0, 0, 0, 0, 0, 0, 0,
+                        tok::saverP1Shift, tok::motion_saverP1Entry),
+                0),
         FD_LANE(Q, Q2, 0, Artist, None, kReg, kReg, tok::saverRowE, true, Plain),
         FD_LANE(Q, Q3, 0, Title, None, kSemi, kSemi, tok::saverSmall, false, Plain),
         FD_LANE(Q, Q4, 0, Art, None, kSemi, kSemi, tok::saverTileL, false, Plain),
@@ -1802,6 +1828,8 @@ const std::vector<Saver::Spec>& Saver::specs()
         FD_LANE(Q, Q6, 90, Artist, None, kSemi, kSemi, tok::saverSmall, false, Plain),
         FD_LANE(Q, Q7, 0, Art, None, kSemi, kSemi, tok::saverTileL, false, Plain),
     };
+    static const bool linked = step_down(s);
+    (void)linked;
     return s;
 }
 
@@ -2550,7 +2578,7 @@ void Saver::set_track(const std::string& title, const std::string& artist, const
             l.w[0] = l.w[1] = Verse{};
         if (word || uses(*l.spec)) {
             l.span[0] = l.span[1] = Span{};
-            lay(l);
+            lay_name(l);
             l.skip = l.skip || (l.spec->src != Src::Art && l.t.g.empty());
         }
     }
@@ -2617,6 +2645,20 @@ void Saver::lay(Lane& l)
     l.ahead_cut = next.cut;
     l.ahead = std::move(next.g);
     carry_break(l, copy, edge, start);
+}
+
+void Saver::lay_name(Lane& l)
+{
+    bool kept = (l.w[0].shaped && !l.w[0].laid) || (l.w[1].shaped && !l.w[1].laid);
+    if (l.spec->full && !kept)
+        l.spec = l.spec->full;
+    lay(l);
+    if (kept)
+        return;
+    if (!l.spec->low || !l.marks || -(int64_t)l.marks * kOne < (int64_t)l.spec->high * l.t.st.px)
+        return;
+    l.spec = l.spec->low;
+    lay(l);
 }
 
 void Saver::reshape(Lane& l, int part)
@@ -3012,7 +3054,7 @@ void Saver::lay_scene(int64_t now)
     ar_.read = true;
     assign();
     for (Lane& l : ar_.lanes) {
-        lay(l);
+        lay_name(l);
         l.across = slot_of(l);
         l.skip = l.gone || (l.spec->src != Src::Art && l.t.g.empty());
         if (!l.skip)
@@ -3475,7 +3517,7 @@ void Saver::arrange(int64_t from)
         if (from > -kNever) {
             l.t0 = std::max(ar_.scene_at + secs_ms(sp.in), from + 1);
             l.span[0] = l.span[1] = Span{};
-            lay(l);
+            lay_name(l);
             l.across = slot_of(l);
             l.skip = l.gone || (sp.src != Src::Art && l.t.g.empty());
             if (!l.skip)
@@ -3966,8 +4008,8 @@ int Saver::anchor() const
             continue;
         }
         const Spec& as = *ar_.lanes[(size_t)a].spec;
-        bool g = sp.size >= tok::saverGiantCjk, ag = as.size >= tok::saverGiantCjk;
-        if (diag ? !ag && (g || sp.size > as.size) : sp.size > as.size)
+        bool g = full_size(sp) >= tok::saverGiantCjk, ag = full_size(as) >= tok::saverGiantCjk;
+        if (diag ? !ag && (g || full_size(sp) > full_size(as)) : full_size(sp) > full_size(as))
             a = (int)i;
     }
     return a;
@@ -4007,7 +4049,7 @@ void Saver::pack(int64_t from)
         int64_t base = L.across - (L.spec->top ? (int64_t)L.t.top * kOne : 0);
         t = base + cap_top(L);
         b = base;
-        if (!text(i) || L.spec->size < tok::saverGiantCjk || !L.walk)
+        if (!text(i) || full_size(*L.spec) < tok::saverGiantCjk || !L.walk)
             return;
         auto past = [&](int64_t x) { return std::max<int64_t>(0, x); };
         b -= past(past(b - lim) - past(b - L.walk - lim));
@@ -4044,7 +4086,7 @@ int64_t Saver::cap_top(const Lane& l) const
 {
     if (l.spec->src == Src::Art)
         return (int64_t)l.t.top * kOne;
-    bool digits = l.spec->size == tok::saverDigits || l.spec->size == tok::saverGiantDigits;
+    bool digits = full_size(*l.spec) == tok::saverDigits || full_size(*l.spec) == tok::saverGiantDigits;
     TextStyle st = part_style(*l.spec, digits && l.spec->src2 == Src::Time ? 1 : 0, cjk_);
     GlyphRun h = fonts_.run(st, digits || l.spec->src == Src::Time ? "0" : "H", Dir::Auto);
     int y0 = 0, y1 = 0;
@@ -4102,7 +4144,7 @@ double Saver::guard_room(const Lane& l, double b0, double b1, int dir) const
         e1 = std::max(e1, p[i].second);
     }
     double t = (sp.angle == 90 ? -1 : 1) * l.walk / 65536.0, t0 = b0 - t, t1 = b1 - t;
-    bool giant = sp.src != Src::Art && sp.size >= tok::saverGiantCjk;
+    bool giant = sp.src != Src::Art && full_size(sp) >= tok::saverGiantCjk;
     auto cut = [&](double a, double b) { return std::max(0.0, e0 - a) + std::max(0.0, b - e1); };
     auto in = [&](double a, double b) { return std::max(0.0, std::min(b, e1) - std::max(a, e0)); };
     auto outer = [&](double a, double b) { return chord_at(p, a + b < e0 + e1 ? a : b); };
@@ -4285,7 +4327,7 @@ void Saver::walk(int64_t from)
             st = (size_t)a;
         else
             for (size_t i : on)
-                if (ar_.lanes[i].spec->size > ar_.lanes[st].spec->size)
+                if (full_size(*ar_.lanes[i].spec) > full_size(*ar_.lanes[st].spec))
                     st = i;
         std::vector<std::pair<size_t, size_t>> pairs;
         for (size_t x : on)
@@ -4840,7 +4882,7 @@ void Saver::read_marks(Lane& l) const
     l.marks = 0;
     if (sp.angle || sp.top || sp.cap || sp.fixed)
         return;
-    int edge = -rnd(to_px(sp.across));
+    int edge = sp.low ? 0 : -rnd(to_px(sp.across));
     if (l.t.top >= edge)
         return;
     for (size_t k = 0; k < l.t.g.size(); k++) {

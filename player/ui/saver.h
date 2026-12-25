@@ -76,6 +76,8 @@ public:
         fx split = 0, roll = 0;
         bool nominal = false, cells = false, fixed = false, cap = false, spaced = false;
         const char* id = "";
+        fx high = -1;
+        const Spec *low = nullptr, *full = nullptr;
     };
     struct Quad {
         Pt p[4];
@@ -1029,6 +1031,7 @@ private:
                         int sy, double& x0, double& x1, double& y0, double& y1, int& j0, int& j1);
     static bool ink_scan(const Rows& r, int j0, int j1, double x0, double x1);
     void lay(Lane& l);
+    void lay_name(Lane& l);
     void reshape(Lane& l, int part);
     bool pair_cells(const GlyphRun& pv, const GlyphRun& pp, const GlyphRun& run, uint32_t base, std::vector<int>& cell,
                     int& w64);

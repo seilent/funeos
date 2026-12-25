@@ -14936,7 +14936,7 @@ bool Saver::mv_home_fit(const MvLook& look, const MvLine& l, const Words& w, int
                 left = rule + (cols > 1 ? band : 0) + (subw ? subw + pitch[(size_t)p] - p : 0);
             ch = (lay->cols ? std::min(units, 5) : cols == 1 ? units : (units + 1) / 2) * adv - (adv - p);
             sl = !subs ? 0 : slen <= mv_fit(kPortraitH - 2 * m) ? slen : (subs + 1) / 2 * sadv - (sadv - sp);
-            cut = cols > 1 && !lay->cols ? 4 * p : 0;
+            cut = cols > 1 && !lay->cols ? std::max(4 * p, std::min(8 * p, units * adv * 26 / 100)) : 0;
             cw = left + mw + band + rule;
             ox = left + mw / 2;
             bool ok = ch <= cap && cw + (l.pair >= 0 ? colp : 0) <= mv_fit(kPortraitW - 2 * m) &&

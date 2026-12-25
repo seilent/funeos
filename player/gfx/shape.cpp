@@ -313,22 +313,31 @@ int column_break(const std::vector<VerticalUnit>& units, size_t k, int inked)
         return 9;
     if (polite_cp(a.c1) && (b.s0 == Script::Han || b.s0 == Script::Kata))
         return 8;
+    const uint32_t before = k > 1 && !units[k - 2].blank ? units[k - 2].c1 : 0;
+    auto letter = [&](size_t i) { return i < units.size() && !units[i].blank ? units[i].c0 : 0; };
     if (phrase(a.s1, b.s0))
-        return b.s0 == Script::Han && back == Script::Han && stem_kana(a.c1) ? 5 : 2;
+        return b.s0 == Script::Han && back == Script::Han && stem_kana(a.c1) &&
+                       !(a.c1 == 0x3044 && adjective_cp(before))
+                   ? 5
+                   : 2;
     bool kana = a.s1 == Script::Hira;
     if (kana && b.c0 >= 0x3089 && b.c0 <= 0x308D)
         return 8;
     if (a.c1 == 0x3092)
         return 2;
+    if ((kana || b.c0 == 0x306A) && noun_cp(before, a.c1, b.c0, letter(k + 1), letter(k + 2)))
+        return 5;
     if (kana && particle_cp(b.c0))
         return 10;
     if (b.s0 != Script::Hira)
         return 8;
     if (particle_cp(a.c1) && a.c1 != 0x3084 && back != Script::Hira && back != Script::Other) {
         bool verb = b.c0 == 0x3055 || b.c0 == 0x3057 || b.c0 == 0x3059 || b.c0 == 0x305B || b.c0 == 0x305D;
-        return a.c1 == 0x3068 && verb ? 8 : 2;
+        return verb && (a.c1 == 0x3068 || (a.c1 == 0x304C && ga_stem_cp(before))) ? 8 : 2;
     }
-    if (a.c1 == 0x3066 && inked >= 3 && b.c0 != 0x304F && b.c0 != 0x305F && b.c0 != 0x306A)
+    if ((a.c1 == 0x3066 && inked >= 3 && b.c0 != 0x304F && b.c0 != 0x305F && b.c0 != 0x306A &&
+         !(before == 0x3059 && b.c0 == 0x304D) && !(b.c0 == 0x3044 && letter(k + 1) == 0x306D)) ||
+        (inked >= 2 && helper_cp(before, a.c1, b.c0, letter(k + 1))))
         return 3;
     return 8;
 }
@@ -1459,16 +1468,20 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
     bool found = !ends.empty();
     if (!fit && max64 > 0 && span(0, units.size()) > max64) {
         int64_t best = INT64_MAX;
+        const int64_t whole = span(0, units.size());
+        int inked = 0;
         for (size_t k = 1; k < units.size(); k++) {
             const VerticalUnit &a = units[k - 1], &b = units[k];
+            inked += !a.blank;
             if ((!b.blank && sticks(b.c0)) || (!a.blank && opens(a.c1)))
                 continue;
             int64_t l1 = span(0, k), l2 = span(k, units.size()), most = std::max(l1, l2);
             if (!l1 || !l2)
                 continue;
-            bool free = a.blank || b.blank || closes(a.c1) || opens(b.c0);
-            int kind = free ? 0 : counted(units, k) ? 3 : phrase(a.s1, b.s0) ? 1 : 2;
-            int64_t cost = most + (int64_t)kind * 2 * em + (most > max64 ? (int64_t)1 << 40 : 0);
+            int kind = column_break(units, k, inked);
+            kind = kind < 0 ? 12 : kind == 8 && a.s1 == Script::Kata && b.s0 == Script::Hira ? 7 : kind;
+            int64_t cost = most + (int64_t)(kind + (100 * most > 76 * whole ? 6 : 0)) * em +
+                           (most > max64 ? (int64_t)1 << 40 : 0);
             if (cost < best) {
                 best = cost;
                 cut = k;

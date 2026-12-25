@@ -39666,6 +39666,8 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.key = app->buf_key(app->content_, mask_of(app->content_));
         r.fmt = LayerFmt::Masked;
         r.oy = t.at.y0;
+        r.gen = t.gen;
+        r.strip = true;
         return true;
     }
     if (id == kMvNpTicks || id == kMvNpStatus) {
@@ -48749,12 +48751,7 @@ struct App::NpCuts {
     Rect ring() const { return t8 ? m.np_ring : Rect{}; }
     Canvas canvas() const { return layer_canvas(a.content_); }
     void draw(Canvas& cv, Rect c, bool at8) const { a.np_cut_draw(cv, c, at8, m.t0); }
-    void strips_new() const
-    {
-#ifdef FD_GL
-        a.np_strip_gen_++;
-#endif
-    }
+    uint32_t strips_new() const { return ++a.np_strip_gen_; }
     void restore() const;
     std::unique_ptr<InkCols>& land_cols(FrameScratch& sc) const { return t8 ? sc.leave_cols : sc.ink_cols; }
     int land_buf() const { return t8 ? a.mv_.leave : a.mv_.arrive; }
@@ -48962,7 +48959,7 @@ template <class S> bool App::cut_strips(S& cs, const std::vector<InkRec>& rs, co
         all = from[k] == (int)k;
     if (all)
         return true;
-    cs.strips_new();
+    uint32_t gen = cs.strips_new();
     fonts_.begin_frame(-1);
     uint8_t* mask = mask_of(cs.layer);
     if ((!want.empty() && (!mask || mask_size(cs.layer) != pix_of(cs.layer).size())) ||
@@ -48995,6 +48992,8 @@ template <class S> bool App::cut_strips(S& cs, const std::vector<InkRec>& rs, co
             cs.strip = Layer(kPortraitW, rows - 1);
     }
     std::vector<MoveCtx::NpStrip> was = std::exchange(cs.strips, std::move(want));
+    for (size_t i = 0; i < cs.strips.size(); i++)
+        cs.strips[i].gen = place && src[i] >= 0 ? was[i].gen : gen;
     Surface s = cs.layer.surface(), d = cs.strip.surface(), o = old.surface();
     for (size_t i = 0; !place && i < cs.strips.size(); i++) {
         if (src[i] < 0)
@@ -49118,6 +49117,7 @@ void App::np_cuts_restore()
 {
     NpCuts cs = np_cuts(mv_.np_cut_t8, mv_);
     cuts_restore(cs);
+    strip_cols_land(backend_.scratch(), nullptr, 0);
 }
 
 template <class S> void App::cut_land_cols(S& cs, uint32_t was, int y0, int y1)
@@ -49139,6 +49139,41 @@ template <class S> void App::cut_land_cols(S& cs, uint32_t was, int y0, int y1)
         ink_cols_land(sc, cols, r, r.gen, bands.data(), (int)bands.size(), c.y0, c.y1);
     if (cs.t8)
         ink_cols_fill(sc, cols, r);
+#ifdef FD_GL
+    if (gpu_frames())
+        return;
+#endif
+    strips_land(cs);
+}
+
+template <class S> void App::strips_land(const S& cs)
+{
+    FrameScratch& sc = backend_.scratch();
+    std::vector<StripInk> strips(cs.strips.size());
+    prof::Scope pt(prof::MoveTable);
+    for (size_t i = 0; i < strips.size(); i++) {
+        StripInk& k = strips[i];
+        uint16_t id = (uint16_t)(cs.strip0() + i);
+        if (!move_src_.layer(id, k.l))
+            continue;
+        k.x0 = cs.strips[i].at.x0;
+        k.x1 = cs.strips[i].at.x1;
+        for (const MoveCtx::NpPiece& p : cs.pieces)
+            if (p.layer == id)
+                k.bands.push_back(p.src);
+    }
+    uint32_t b0 = sc.ink_builds;
+    sc.strip_cols = &strip_cols_;
+    strip_cols_land(sc, strips.data(), (int)strips.size());
+    if (strips.empty() || !log_frames_on())
+        return;
+    size_t ranges = 0, bytes = 0;
+    for (const std::unique_ptr<InkCols>& t : strip_cols_) {
+        ranges += t->bands.size();
+        bytes += t->bytes();
+    }
+    log_info("funeos: %s strip columns %zu of %zu strips, %zu ranges, %u built, %zu bytes\n", cs.kWhat,
+             strip_cols_.size(), strips.size(), ranges, sc.ink_builds - b0, bytes);
 }
 
 void App::np_land_cols(bool t8, uint32_t was, int y0, int y1)

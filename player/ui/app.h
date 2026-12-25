@@ -3923,6 +3923,7 @@ private:
     template <class S> void cuts_back(S& cs);
     template <class S> void cuts_restore(S& cs);
     template <class S> void cut_land_cols(S& cs, uint32_t was, int y0, int y1);
+    template <class S> void strips_land(const S& cs);
     void np_part_srcs(bool t8, Rect band = kScreen);
     void np_cut_draw(Canvas& cv, Rect c, bool t8, int64_t at);
     void np_cuts_restore();
@@ -6190,7 +6191,8 @@ private:
     int64_t home_show_ = -1, home_ask_ = -1;
     uint32_t layer0_ground_ = tok::key_layer, content_ground_ = tok::key_layer;
     bool movecheck_ = false, warptally_ = false, postpone_ = true;
-    uint32_t leave_cols_miss_ = 0;
+    uint32_t leave_cols_miss_ = 0, np_strip_gen_ = 0;
+    StripCols strip_cols_;
     int np_setup_ = 0;
     std::function<long()> mem_probe_;
     mutable long room_kb_ = 0, room_used_kb_ = -1, room_avail_ = -1;
@@ -6404,6 +6406,7 @@ private:
         struct NpStrip {
             Rect at;
             int row = 0, key = 0;
+            uint32_t gen = 0;
         };
         std::vector<NpPiece> np_pieces;
         std::vector<NpStrip> np_strips;
@@ -6605,7 +6608,7 @@ private:
     uint32_t leave_twin_ground_ = tok::key_layer;
     Buffer* shot_land_ = nullptr;
     int64_t shot_spare_ = -1;
-    uint32_t ring_gen_ = 0, ticks_gen_ = 0, status_gen_ = 0, np_strip_gen_ = 0;
+    uint32_t ring_gen_ = 0, ticks_gen_ = 0, status_gen_ = 0;
     std::unique_ptr<Frame> np_snap_fr_;
     mutable std::unique_ptr<Frame> np_ops_fr_, np_bare_fr_, np_apart_fr_;
     mutable int64_t np_ops_at_ = -1;

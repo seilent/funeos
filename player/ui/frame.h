@@ -194,14 +194,14 @@ struct LayerRef {
     LayerBind bind = LayerBind::None;
     bool over = false;
     uint8_t level = 0;
-    bool pieces = false, copy = false, stale_ok = false;
+    bool pieces = false, copy = false, stale_ok = false, strip = false;
     int band0 = 0, bands = 0;
     uint32_t band_ver[3] = {};
 };
 
 struct InkCols {
     struct Band {
-        int y0 = 0, y1 = 0;
+        int y0 = 0, y1 = 0, x0 = 0, x1 = 0;
         bool owed = true;
         std::vector<ColSpan> ink, solid, spans, runs;
         std::vector<uint8_t> nspan, nrun;
@@ -235,6 +235,14 @@ struct InkCols {
                  b.nspan.capacity() + b.nrun.capacity() + b.full.capacity() * sizeof(uint32_t);
         return n;
     }
+};
+
+using StripCols = std::vector<std::unique_ptr<InkCols>>;
+
+struct StripInk {
+    LayerRef l;
+    int x0 = 0, x1 = 0;
+    std::vector<Rect> bands;
 };
 
 struct RetainedOps {
@@ -505,6 +513,7 @@ struct FrameScratch {
     std::unique_ptr<CoverRows> mv_rows, mv_off;
     std::unique_ptr<FrameWalks> walks;
     std::unique_ptr<InkCols> ink_cols, leave_cols;
+    StripCols* strip_cols = nullptr;
     uint32_t ink_builds = 0, ink_frame = UINT32_MAX;
     bool extents = true, spans = true, runs = true;
     std::vector<TurnCol> rest, solid, leave_walk, leave_cur, part_base;
@@ -581,6 +590,7 @@ int ink_cols_land(FrameScratch& sc, const LayerRef& l, uint32_t was, const Rect*
 int ink_cols_land(FrameScratch& sc, std::unique_ptr<InkCols>& slot, const LayerRef& l, uint32_t was, const Rect* bands,
                   int n, int y0, int y1);
 int ink_cols_fill(FrameScratch& sc, std::unique_ptr<InkCols>& slot, const LayerRef& l);
+void strip_cols_land(FrameScratch& sc, const StripInk* strips, int n);
 int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1);
 bool ink_cols_leave_land(FrameScratch& sc, const LayerRef& l, uint32_t was, Rect r, const uint8_t* before = nullptr,
                          int* cols = nullptr);

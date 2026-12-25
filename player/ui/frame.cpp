@@ -693,9 +693,10 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
         }
         warp_part(l.s, l.ox, l.oy, masked ? l.mask : nullptr, l.key, s, t.s, c, cols, q.a, sc.work.data(), &runs);
         WarpTally& w = sc.warps;
-        if (masked && !l.gen) {
+        if (masked && (!l.gen || l.strip)) {
             w.strip += n.mask;
-            w.szero += n.zero;
+            w.szero += n.inside;
+            w.solid += n.solid;
         } else {
             w.copy += n.copy;
             w.mask += n.mask;
@@ -3877,6 +3878,8 @@ void FrameScratch::release()
     fresh.reset();
     std::vector<Table>().swap(tables);
     ink_cols.reset();
+    if (strip_cols)
+        strip_cols->clear();
     std::vector<std::pair<const void*, int>>().swap(stale);
     std::vector<uint8_t>().swap(row_cover);
     std::vector<uint8_t>().swap(row_fuse);
@@ -3956,6 +3959,15 @@ size_t ink_size(const FrameInk& t)
 {
     return t.first.size() * sizeof(int) + t.count.size() * sizeof(uint16_t) + t.runs.size() * sizeof(FrameInk::Run) +
            t.sp.size() * sizeof(FrameInk::W);
+}
+
+size_t cols_bytes(const FrameScratch& sc)
+{
+    size_t n = (sc.ink_cols ? sc.ink_cols->bytes() : 0) + (sc.leave_cols ? sc.leave_cols->bytes() : 0);
+    for (size_t i = 0; sc.strip_cols && i < sc.strip_cols->size(); i++)
+        if (const InkCols* t = (*sc.strip_cols)[i].get())
+            n += sizeof(InkCols) + t->bytes();
+    return n;
 }
 
 bool ink_same(const FrameInk& a, const FrameInk& b, int j)
@@ -4043,7 +4055,7 @@ int table_land(FrameScratch& sc, const LayerRef& l, uint32_t was, int y0, int y1
     } else {
         t.clear();
     }
-    size_t others = (sc.ink_cols ? sc.ink_cols->bytes() : 0) + (sc.leave_cols ? sc.leave_cols->bytes() : 0);
+    size_t others = cols_bytes(sc);
     for (const FrameScratch::Table& k : sc.tables) {
         if (&k != e && k.t)
             others += ink_size(*k.t);
@@ -4060,8 +4072,7 @@ int table_land(FrameScratch& sc, const LayerRef& l, uint32_t was, int y0, int y1
 
 size_t table_bytes(const FrameScratch& sc)
 {
-    size_t n = sc.tables.capacity() * sizeof(FrameScratch::Table) + (sc.ink_cols ? sc.ink_cols->bytes() : 0) +
-               (sc.leave_cols ? sc.leave_cols->bytes() : 0);
+    size_t n = sc.tables.capacity() * sizeof(FrameScratch::Table) + cols_bytes(sc);
     for (const FrameScratch::Table& e : sc.tables)
         n += (e.t ? e.t->bytes() : 0) + (e.g ? e.g->bytes() : 0);
     return n;
@@ -4072,11 +4083,13 @@ void table_drop(FrameScratch& sc)
     std::vector<FrameScratch::Table>().swap(sc.tables);
     sc.ink_cols.reset();
     sc.leave_cols.reset();
+    if (sc.strip_cols)
+        sc.strip_cols->clear();
 }
 
 InkGroups* groups_of(FrameScratch& sc, const LayerRef& l)
 {
-    if (!sc.groups || !l.gen || !l.s.px || !l.mask || l.fmt != LayerFmt::Masked)
+    if (!sc.groups || !l.gen || l.strip || !l.s.px || !l.mask || l.fmt != LayerFmt::Masked)
         return nullptr;
     FrameScratch::Table* e = nullptr;
     for (FrameScratch::Table& k : sc.tables)
@@ -4252,17 +4265,17 @@ void ink_band(InkCols::Band& b, const uint8_t* mask, int stride, int w, bool spa
     const uint8_t* q = rk.data();
     for (int y = b.y0; y < b.y1; y++) {
         const uint8_t* m = mask + (size_t)y * stride;
-        int x = 0;
-        for (; x < w && ((uintptr_t)(m + x) & 3); x++)
+        int x = b.x0;
+        for (; x < b.x1 && ((uintptr_t)(m + x) & 3); x++)
             put(x, m[x], y);
-        for (; x + 4 <= w; x += 4) {
+        for (; x + 4 <= b.x1; x += 4) {
             if (!*(const PixPair*)(m + x) && (o[x] & o[x + 1] & o[x + 2] & o[x + 3]) < 0 &&
                 (!runs || !(q[x] | q[x + 1] | q[x + 2] | q[x + 3])))
                 continue;
             for (int k = 0; k < 4; k++)
                 put(x + k, m[x + k], y);
         }
-        for (; x < w; x++)
+        for (; x < b.x1; x++)
             put(x, m[x], y);
     }
     for (int x = 0; runs && x < w; x++)
@@ -4297,7 +4310,7 @@ void key_band(InkCols::Band& b, const Surface& s, Pix key)
     b.ink.assign((size_t)s.w, ColSpan{});
     for (int y = b.y0; y < b.y1; y++) {
         const Pix* r = s.px + (size_t)y * s.stride;
-        for (int x = 0; x < s.w; x++) {
+        for (int x = b.x0; x < b.x1; x++) {
             if (r[x] == key)
                 continue;
             ColSpan& e = b.ink[(size_t)x];
@@ -4338,6 +4351,8 @@ const InkCols* ink_cols_in(FrameScratch& sc, std::unique_ptr<InkCols>& slot, con
                 continue;
             fresh.y0 = b.y0;
             fresh.y1 = b.y1;
+            fresh.x0 = b.x0;
+            fresh.x1 = b.x1;
             cols_band(t, fresh, l, open);
             sc.checked_rows += (uint32_t)(b.y1 - b.y0);
             if (fresh.ink == b.ink && fresh.solid == b.solid && fresh.spans == b.spans && fresh.nspan == b.nspan &&
@@ -4362,6 +4377,12 @@ const InkCols* ink_cols_of(FrameScratch& sc, const LayerRef& l, int y0, int y1)
 {
     if (!sc.extents || !l.gen || !l.s.px || (!l.mask && l.fmt != LayerFmt::Opaque))
         return nullptr;
+    if (l.strip) {
+        for (size_t i = 0; sc.strip_cols && i < sc.strip_cols->size(); i++)
+            if (const InkCols* t = ink_cols_in(sc, (*sc.strip_cols)[i], l, y0, y1))
+                return t;
+        return nullptr;
+    }
     if (const InkCols* t = ink_cols_in(sc, sc.ink_cols, l, y0, y1))
         return t;
     return ink_cols_in(sc, sc.leave_cols, l, 0, 0);
@@ -4413,6 +4434,7 @@ int ink_cols_land(FrameScratch& sc, std::unique_ptr<InkCols>& slot, const LayerR
             t.bands.emplace_back();
             t.bands.back().y0 = r.y0;
             t.bands.back().y1 = r.y1;
+            t.bands.back().x1 = l.s.w;
         }
     }
     t.gen = l.gen;
@@ -4439,6 +4461,37 @@ int ink_cols_fill(FrameScratch& sc, std::unique_ptr<InkCols>& slot, const LayerR
         n++;
     }
     return n;
+}
+
+void strip_cols_land(FrameScratch& sc, const StripInk* strips, int n)
+{
+    if (!sc.strip_cols)
+        return;
+    StripCols& held = *sc.strip_cols;
+    auto of = [](const std::unique_ptr<InkCols>& t, const LayerRef& l) { return t && t->matches(l, l.gen); };
+    held.erase(std::remove_if(held.begin(), held.end(),
+                              [&](const std::unique_ptr<InkCols>& t) {
+                                  return std::none_of(strips, strips + n,
+                                                      [&](const StripInk& k) { return of(t, k.l); });
+                              }),
+               held.end());
+    for (const StripInk* k = strips; k != strips + n; k++) {
+        auto t = std::find_if(held.begin(), held.end(),
+                              [&](const std::unique_ptr<InkCols>& h) { return of(h, k->l); });
+        if (t == held.end())
+            t = held.emplace(t);
+        ink_cols_land(sc, *t, k->l, k->l.gen, k->bands.data(), (int)k->bands.size(), 0, 0);
+        if (!*t) {
+            held.erase(t);
+            continue;
+        }
+        for (InkCols::Band& b : (*t)->bands)
+            if (b.owed) {
+                b.x0 = k->x0;
+                b.x1 = k->x1;
+            }
+        ink_cols_fill(sc, *t, k->l);
+    }
 }
 
 int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1)
@@ -4481,6 +4534,7 @@ int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1)
     InkCols::Band& b = t->bands.back();
     b.y0 = y0;
     b.y1 = y1;
+    b.x1 = l.s.w;
     std::vector<int16_t> open;
     ink_band(b, l.mask, l.s.stride, l.s.w, t->spans, t->runs, t->solid_rows, open);
     b.owed = false;
@@ -4509,6 +4563,7 @@ bool ink_cols_leave_land(FrameScratch& sc, const LayerRef& l, uint32_t was, Rect
         InkCols::Band fresh;
         fresh.y0 = b.y0;
         fresh.y1 = b.y1;
+        fresh.x1 = x1 - x0;
         std::vector<int16_t> open;
         ink_band(fresh, l.mask + x0, l.s.stride, x1 - x0, t->spans, t->runs, t->solid_rows, open);
         auto land = [x0](auto& to, const auto& from, size_t per) {

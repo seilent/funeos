@@ -361,14 +361,15 @@ void Quickplay::set_status(const std::string& s)
     layout();
 }
 
-fx Quickplay::section_height(int s) const
+pos64 Quickplay::section_height(int s) const
 {
     if (s == 1 && !built_.history)
         return 0;
     if (s == 0 && counts_[0] == 0)
         return hint_base() + hint_step() * std::max(0, (int)hint_.size() - 1);
     int rows = (counts_[s] + 1) / 2;
-    return tok::qpTileTop + (rows ? rows * kHome.qp_tile + (rows - 1) * tok::qpGutter : 0);
+    pos64 tiles = rows ? (pos64)rows * kHome.qp_tile + (pos64)(rows - 1) * tok::qpGutter : 0;
+    return tok::qpTileTop + tiles;
 }
 
 fx Quickplay::section_gap(int s) const
@@ -378,9 +379,9 @@ fx Quickplay::section_gap(int s) const
     return s == 0 && counts_[0] == 0 ? tok::qpHintGap : tok::qpSectionGap;
 }
 
-fx Quickplay::section_top(int s) const
+pos64 Quickplay::section_top(int s) const
 {
-    fx top = tok::qpBaseline;
+    pos64 top = tok::qpBaseline;
     if (s == kPlayingSection)
         return top;
     if (playing_)
@@ -403,19 +404,29 @@ int Quickplay::local(int i) const
     return i - first;
 }
 
-fx Quickplay::tile_top(int i) const
+pos64 Quickplay::tile_top(int i) const
 {
     Scope scope(Fit::Kept, "qp");
     if (tiles_v_[i].section == kPlayingSection)
         return section_top(kPlayingSection) + tok::qpPlayTop;
-    return section_top(tiles_v_[i].section) + tok::qpTileTop + (local(i) / 2) * (kHome.qp_tile + tok::qpGutter);
+    return section_top(tiles_v_[i].section) + tok::qpTileTop +
+           (pos64)(local(i) / 2) * (kHome.qp_tile + tok::qpGutter);
 }
 
 fx Quickplay::tile_x(int i) const { return kHome.qp_edge + (local(i) % 2) * (kHome.qp_tile + tok::qpGutter); }
 
+int Quickplay::tile_left(int i) const
+{
+    Scope scope(Fit::Kept, "qp");
+    return local(i) % 2 ? std_px(kHome.qp_w) - std_px(kHome.qp_tile) : px(tile_x(i));
+}
+
 fx Quickplay::tile_side(int i) const { return tiles_v_[i].section == kPlayingSection ? kPlayingArt : kHome.qp_tile; }
 
-fx Quickplay::playing_art() { return kPlayingArt; }
+int Quickplay::tile_px(int i) const
+{
+    return tiles_v_[i].section == kPlayingSection ? kPlayingPx : std_px(kHome.qp_tile);
+}
 
 bool Quickplay::art_tile(int i) const { return i >= 0 && i < (int)recs_.size() && recs_[(size_t)i].img != nullptr; }
 
@@ -457,8 +468,7 @@ GlowRec Quickplay::glow_rec(int item, int64_t now, std::vector<Rect>& holes) con
 
 pos64 Quickplay::content_limit() const
 {
-    fx content = section_top(2) + section_height(2) + tok::qpEndPad;
-    return (pos64)content - tok::canvasH;
+    return section_top(2) + section_height(2) + tok::qpEndPad - tok::canvasH;
 }
 
 void Quickplay::layout()
@@ -471,7 +481,7 @@ Rect Quickplay::tile_rect(int i, pos64 off) const
 {
     Scope scope(Fit::Kept, "qp");
     int view = px64(-off);
-    int x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view, side = std_px(tile_side(i));
+    int x = tile_left(i), y = px64(tile_top(i)) + view, side = tile_px(i);
     return {x, y, x + side, y + side};
 }
 
@@ -521,7 +531,7 @@ void Quickplay::look_up(bool active, bool hide_focus, pos64 off, int rows)
     recs_.assign((size_t)count(), QpRec{});
     int b = px(tok::focus_border), view = px64(-off);
     for (int i = 0; !waiting_ && i < count(); i++) {
-        int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view;
+        int side = tile_px(i), x = tile_left(i), y = px64(tile_top(i)) + view;
         if (y >= rows || y + side + b <= 0)
             continue;
         const QpTile& t = tiles_v_[i];
@@ -665,7 +675,7 @@ QpArt Quickplay::art_rec(int i, int y, int side, int r0, int r1, const Image* im
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
     for (uint64_t v : {(uint64_t)t.kind, (uint64_t)t.index, (uint64_t)t.album, (uint64_t)t.section, t.svc,
-                       (uint64_t)px(tile_x(i)), (uint64_t)(int64_t)y, (uint64_t)side})
+                       (uint64_t)tile_left(i), (uint64_t)(int64_t)y, (uint64_t)side})
         mix(v);
     for (unsigned char ch : t.service)
         mix(ch);
@@ -685,7 +695,7 @@ bool Quickplay::render_page(Canvas& c, int top, std::vector<QpArt>* arts)
     if (arts)
         arts->clear();
     for (int i = 0; !waiting_ && i < count(); i++) {
-        int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view;
+        int side = tile_px(i), x = tile_left(i), y = px64(tile_top(i)) + view;
         if (y >= band.y1 || y + side <= band.y0)
             continue;
         const QpTile& t = tiles_v_[i];
@@ -745,7 +755,7 @@ uint64_t Quickplay::page_stamp(int top, int rows) const
     auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
     mix(layout_gen_);
     for (int i = 0; !waiting_ && i < count(); i++) {
-        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        int side = tile_px(i), y = px64((pos64)tile_top(i)) - top;
         if (y >= rows || y + side <= 0)
             continue;
         const QpTile& t = tiles_v_[i];
@@ -778,7 +788,7 @@ void Quickplay::page_arts(int top, int rows, std::vector<QpArt>& out) const
     Scope scope(Fit::Kept, "qp");
     out.clear();
     for (int i = 0; !waiting_ && i < count(); i++) {
-        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        int side = tile_px(i), y = px64((pos64)tile_top(i)) - top;
         if (y >= rows || y + side <= 0)
             continue;
         const Image* img = nullptr;
@@ -795,7 +805,7 @@ void Quickplay::page_ask(int top, int rows)
     Scope scope(Fit::Kept, "qp");
     tiles_.quiet_begin();
     for (int i = 0; !waiting_ && i < count(); i++) {
-        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        int side = tile_px(i), y = px64((pos64)tile_top(i)) - top;
         if (y >= rows || y + side <= 0)
             continue;
         const Image* img = nullptr;
@@ -810,7 +820,7 @@ bool Quickplay::read_ahead(int top, int rows)
     Scope scope(Fit::Kept, "qp");
     for (int i = 0; !waiting_ && i < count(); i++) {
         const QpTile& t = tiles_v_[i];
-        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        int side = tile_px(i), y = px64((pos64)tile_top(i)) - top;
         if (y >= rows || y + side <= 0 || t.svc || !t.service.empty())
             continue;
         bool song = t.section == kPlayingSection || t.kind == Kind::Song;
@@ -824,7 +834,7 @@ bool Quickplay::page_owes(int top, int rows)
 {
     Scope scope(Fit::Kept, "qp");
     for (int i = 0; !waiting_ && i < count(); i++) {
-        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        int side = tile_px(i), y = px64((pos64)tile_top(i)) - top;
         if (y >= rows || y + side <= 0)
             continue;
         const Image* img = nullptr;
@@ -865,7 +875,7 @@ uint64_t Quickplay::stamp_at(int64_t now, int view, bool presses, int rows, pos6
     mix((uint64_t)off);
     int b = px(tok::focus_border);
     for (int i = 0; !waiting_ && i < count(); i++) {
-        int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view;
+        int side = tile_px(i), x = tile_left(i), y = px64(tile_top(i)) + view;
         if (y >= rows || y + side + b <= 0)
             continue;
         if (presses && (press_.look(i, now) != 0 || press_.ring(i, now) != 0))
@@ -938,7 +948,7 @@ size_t Quickplay::drop_stale_art()
         const Image* img = nullptr;
         uint64_t key = 0;
         tiles_.probe_begin();
-        art_of(t, std_px(tile_side(i)), img, key);
+        art_of(t, tile_px(i), img, key);
         uint32_t gen = tiles_.probe_end();
         if (img && gen && (gen == art_keep_.key || gen == art_keep_.pend))
             return n;
@@ -962,7 +972,7 @@ bool Quickplay::focus_span(pos64& top, pos64& bottom) const
     if (focus_ < 0 || focus_ >= count())
         return false;
     const QpTile& t = tiles_v_[focus_];
-    fx side = fx_div(fx_int(std_px(tile_side(focus_))), tok::u);
+    fx side = fx_div(fx_int(tile_px(focus_)), tok::u);
     fx b = fx_div(fx_int(std_px(tok::focus_border)), tok::u);
     top = tile_top(focus_) - b;
     bottom = top + side + 2 * b;
@@ -1227,7 +1237,7 @@ bool Quickplay::shows_art(const std::string& id, const std::string& ref) const
 bool Quickplay::tile_lands(int i, const TileCache::LandedList& l) const
 {
     const QpTile& t = tiles_v_[i];
-    int side = std_px(tile_side(i));
+    int side = tile_px(i);
     if (t.section == kPlayingSection) {
         int th = nearest_thumb(side);
         if (!t.service.empty())
@@ -1260,7 +1270,7 @@ bool Quickplay::page_lands(int top, int rows, const TileCache::LandedList& l) co
 {
     Scope scope(Fit::Kept, "qp");
     for (int i = 0; !waiting_ && i < count(); i++) {
-        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        int side = tile_px(i), y = px64((pos64)tile_top(i)) - top;
         if (y < rows && y + side > 0 && tile_lands(i, l))
             return true;
     }
@@ -1272,7 +1282,7 @@ bool Quickplay::page_shows_art(int top, int rows, const std::string& id, const s
     Scope scope(Fit::Kept, "qp");
     for (int i = 0; !waiting_ && !ref.empty() && i < count(); i++) {
         const QpTile& t = tiles_v_[i];
-        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        int side = tile_px(i), y = px64((pos64)tile_top(i)) - top;
         if (y < rows && y + side > 0 && (t.svc || t.section == kPlayingSection) && t.service == id && t.art == ref)
             return true;
     }

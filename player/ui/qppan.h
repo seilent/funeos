@@ -77,6 +77,8 @@ inline fx peek_tap_y()
 
 constexpr int qp_rows() { return kPortraitH; }
 
+constexpr int kPlayingPx = std_px(home_lay().qp_w) - std_px(home_lay().qp_edge);
+
 inline Projection menu_projection(fx p)
 {
     constexpr HomeLay l = home_lay();

@@ -214,7 +214,6 @@ public:
     bool key_focus() const { return key_focus_; }
     void key_up(int64_t now) { press_.key_up(now); }
     const PressSlots& presses() const { return press_; }
-    static fx playing_art();
     GlowRec glow_rec(int item, int64_t now, std::vector<Rect>& holes) const;
     GlowRec glow_at_rest(int item, std::vector<Rect>& holes) const;
     void glow_shapes(std::vector<GlowRec>& out) const;
@@ -267,12 +266,14 @@ public:
 
 private:
     bool tile_lands(int i, const TileCache::LandedList& l) const;
-    fx section_height(int s) const;
+    pos64 section_height(int s) const;
     fx section_gap(int s) const;
-    fx section_top(int s) const;
-    fx tile_top(int i) const;
+    pos64 section_top(int s) const;
+    pos64 tile_top(int i) const;
     fx tile_x(int i) const;
+    int tile_left(int i) const;
     fx tile_side(int i) const;
+    int tile_px(int i) const;
     int first_section() const;
     int local(int i) const;
     int hit(fx x, fx y) const;

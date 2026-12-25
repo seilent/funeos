@@ -4356,7 +4356,7 @@ std::string App::gpu_misfit(Fonts& fonts)
     bad = bad.empty() ? held("home subtitle", sw, item_sub_layer_h() + 2, GpuKind::Painted, 2, true) : bad;
     {
         Scope qp(Fit::Kept, "qp");
-        int side = px(Quickplay::playing_art()) + 2 * tile_glow_reach() + 2;
+        int side = kPlayingPx + 2 * tile_glow_reach() + 2;
         bad = bad.empty() ? held("tile glow", side, side, GpuKind::Painted, 2, true) : bad;
     }
     if (bad.empty()) {
@@ -4437,7 +4437,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsTile] = {unit(350), unit(350)};
     {
         Scope qp(Fit::Kept, "qp");
-        int side = px(Quickplay::playing_art()) + 2 * tile_glow_reach() + 2;
+        int side = kPlayingPx + 2 * tile_glow_reach() + 2;
         s[kClsTileGlow] = {side, side};
         s[kClsTileGlow].fold = fold ? 4 : 0;
     }

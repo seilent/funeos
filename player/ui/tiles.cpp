@@ -9,6 +9,7 @@
 #include "../core/log.h"
 #include "../lib/library.h"
 #include "../lib/util.h"
+#include "qppan.h"
 
 namespace fd {
 
@@ -59,7 +60,7 @@ constexpr uint32_t track_sizes()
     uint32_t w = 0;
     for (int i = 0; i < kThumbCount; i++)
         if (kThumbSizes[i] == std_px(kNpArt) || kThumbSizes[i] == std_px(tok::saverArt) ||
-            kThumbSizes[i] == std_px(kQpTile) || kThumbSizes[i] == nearest_thumb(std_px(kPlayingArt)))
+            kThumbSizes[i] == std_px(kQpTile) || kThumbSizes[i] == nearest_thumb(kPlayingPx))
             w |= 1u << i;
     return w;
 }

@@ -849,7 +849,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
         return k;
     if (k.view == 1) {
         k.line = (uint64_t)(uint32_t)lyric_index() << 32 | (m.line ? (uint64_t)(uint32_t)t : 0);
-        k.words_pos = at_key ? at_key->words_pos : player_ ? player_->position_ms() : 0;
+        k.words_pos = at_key ? at_key->words_pos : song_ms_;
         k.words = words_seen(k.words_pos).key;
         return k;
     }
@@ -985,19 +985,51 @@ NowPlaying::WordsSeen NowPlaying::words_seen(int64_t pos) const
     return s;
 }
 
+void NowPlaying::follow_song(int64_t now)
+{
+    if (!player_)
+        return;
+    int64_t pos = player_->position_ms(), dt = now - song_at_, off = song_ms_ - pos;
+    uint32_t track = player_->track();
+    bool same = track == song_track_, on = player_->playing() && !player_->position_held();
+    if (on && song_runs_ && same && dt >= 0 && dt <= kSongJumpMs && off <= kSongJumpMs && off >= -kSongJumpMs) {
+        song_part_ += dt * (int64_t)player_->applied_speed();
+        int64_t step = song_part_ / fa::kStretchUnity, ease = std::min(song_lead_, step / 8);
+        song_part_ %= fa::kStretchUnity;
+        song_lead_ -= ease;
+        song_ms_ = std::max(song_ms_, std::clamp(song_ms_ + step - ease, pos, pos + kSongAheadMs));
+        if (pos != song_pos_)
+            song_least_ = std::min(song_least_, song_ms_ - pos);
+        if (now >= song_turn_) {
+            song_lead_ = song_least_;
+            song_least_ = kSongAheadMs;
+            song_turn_ = now + kSongTurnMs;
+        }
+    } else {
+        if (!same || off < 0 || off > kSongAheadMs)
+            song_ms_ = pos;
+        song_part_ = song_lead_ = 0;
+        song_least_ = kSongAheadMs;
+        song_turn_ = now + kSongTurnMs;
+    }
+    song_runs_ = on;
+    song_track_ = track;
+    song_pos_ = pos;
+    song_at_ = now;
+}
+
 bool NowPlaying::words_moving(int64_t ahead) const
 {
     if (!lyrics_shown() || lines_held_ || !player_ || !player_->playing() || player_->position_held())
         return false;
-    int64_t pos = player_->position_ms();
-    WordsSeen s = words_seen(pos);
-    return s.moving || s.next - pos < ahead;
+    WordsSeen s = words_seen(song_ms_);
+    return s.moving || s.next - song_ms_ < ahead;
 }
 
 bool NowPlaying::words_moved() const
 {
     return lyrics_shown() && shown_.track == line_track_ && !lines_held_ && player_ &&
-           words_seen(player_->position_ms()).key != words_key_;
+           words_seen(song_ms_).key != words_key_;
 }
 
 Rect NowPlaying::words_rect(int64_t from, int64_t to)
@@ -1226,7 +1258,7 @@ NowPlaying::LyrView NowPlaying::lyric_view(int64_t now)
     forms_line_ = kNoLyrics;
     plain_rows_.clear();
     if (!lines_held_ && player_) {
-        words_pos_ = player_->position_ms();
+        words_pos_ = song_ms_;
         words_key_ = words_seen(words_pos_).key;
     }
     if (lyrics_ && lyrics_->track == shown_.track && lyrics_->pending)
@@ -4208,8 +4240,7 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         return kScreen;
     }
     if (!by_ops() && words_moved()) {
-        int64_t pos = player_->position_ms();
-        Rect r = words_rect(words_pos_, pos).intersect(kScreen);
+        Rect r = words_rect(words_pos_, song_ms_).intersect(kScreen);
         if (!r.empty()) {
             Rect bound = c.bound();
             render(c, now, false, true, 0, NpParts{}, r);
@@ -4217,8 +4248,8 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
             c.set_clip(kScreen);
             return r;
         }
-        words_pos_ = pos;
-        words_key_ = words_seen(pos).key;
+        words_pos_ = song_ms_;
+        words_key_ = words_seen(song_ms_).key;
     }
     Rect thumb, drew;
     if (thumb_step(now, thumb)) {

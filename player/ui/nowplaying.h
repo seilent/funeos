@@ -762,6 +762,7 @@ public:
         return lyr_moving(now) || plain_fade_.fading(now) || words_moving(kWordsRestMs);
     }
     bool words_moving(int64_t ahead = 0) const;
+    void follow_song(int64_t now);
     bool dim_moving(int64_t now) const
     {
         int64_t t = dim_back_ < 0 ? now : 2 * dim_back_ - now;
@@ -1600,6 +1601,11 @@ private:
     std::vector<std::vector<WordSeg>> segs_[kWraps];
     int64_t words_pos_ = 0;
     uint64_t words_key_ = 0;
+    static constexpr int64_t kSongAheadMs = 100, kSongJumpMs = 250, kSongTurnMs = 1000;
+    int64_t song_ms_ = 0, song_part_ = 0, song_pos_ = 0, song_at_ = 0;
+    int64_t song_lead_ = 0, song_least_ = 0, song_turn_ = 0;
+    uint32_t song_track_ = kNone;
+    bool song_runs_ = false;
     int forms_line_ = kNoLyrics;
     uint32_t wrap_track_ = kNone, wrap_shown_ = kNone;
     const SizeTable* wrap_size_ = nullptr;

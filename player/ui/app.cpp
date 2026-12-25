@@ -31186,6 +31186,7 @@ void App::tick_at(int64_t now)
         pos_seen_ = player_->position_ms();
         pos_seen_at_ = now;
     }
+    np_.follow_song(now);
     want_lyrics();
     if (!style_on() || lock_shown_ || lock_pending()) {
         backdrop_tick(now);

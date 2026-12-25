@@ -10,8 +10,10 @@
 #include <unordered_set>
 #include <utility>
 
+#include "../board/board.h"
 #include "../lib/chglog.h"
 #include "../lib/hidden.h"
+#include "../lib/index.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 
@@ -593,7 +595,8 @@ uint32_t PlaylistEdits::relink(const std::vector<M3uMove>& moved, bool fold, Log
                                const std::map<std::string, uint32_t>& wrote)
 {
     uint32_t n = 0;
-    M3uRoute route(moved, fold);
+    M3uRoute route(moved, fold,
+                   [this](const std::string& rel) { return m3u_there(media_path(root_, board::kUserArea, rel)); });
     std::vector<std::string> order = ordered_ ? order_ : read_list_order(root_);
     bool gone = false;
     for (std::string& source : order)

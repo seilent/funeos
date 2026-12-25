@@ -2297,7 +2297,7 @@ void OpRun::relink(int root)
 {
     if (job.moved.empty())
         return;
-    M3uRoute route(job.moved, job.fold);
+    M3uRoute route(job.moved, job.fold, [this](const std::string& rel) { return m3u_there(abs_of(c, rel)); });
     follow(route);
     lists(root, route);
 }

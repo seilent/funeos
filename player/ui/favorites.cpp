@@ -7,7 +7,9 @@
 #include <iterator>
 #include <utility>
 
+#include "../board/board.h"
 #include "../lib/art.h"
+#include "../lib/index.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 
@@ -262,7 +264,8 @@ long Favorites::move_to(size_t row, uint32_t track, size_t to, LogBy by)
 int Favorites::link(const std::vector<M3uMove>& moved, bool fold)
 {
     M3u doc = d_.doc;
-    M3uRoute route(moved, fold);
+    M3uRoute route(moved, fold,
+                   [this](const std::string& rel) { return m3u_there(media_path(root_, board::kUserArea, rel)); });
     bool hit = m3u_relink(doc, d_.dir, route, route.after(d_.list.source));
     for (M3uItem& it : d_.doc.items)
         it.at = 0;

@@ -15,7 +15,6 @@
 #include "scan.h"
 #include "section.h"
 #include "treefs.h"
-#include "uni.h"
 #include "util.h"
 
 namespace fd {
@@ -43,23 +42,6 @@ bool ends_with_ci(const char* s, const char* tail)
 bool ascii(const std::string& s)
 {
     return std::all_of(s.begin(), s.end(), [](char c) { return (unsigned char)c < 0x80; });
-}
-
-std::string name_key(const std::string& path)
-{
-    std::string f = m3u_fold(path);
-    if (ascii(f))
-        return f;
-    if (utf8_valid(f.data(), f.size()))
-        return uni_name(f);
-    std::string out;
-    for (size_t a = 0; a < f.size();) {
-        size_t b = std::min(f.find('/', a), f.size() - 1) + 1;
-        std::string part = f.substr(a, b - a);
-        out += utf8_valid(part.data(), part.size()) ? uni_name(part) : part;
-        a = b;
-    }
-    return out;
 }
 
 int fs_read(const TreeFs& fs, const std::string& path, std::vector<uint8_t>& out, size_t cap)
@@ -129,20 +111,20 @@ public:
         if (d.second) {
             Folder f;
             f.fdir = m3u_fold(dir);
-            f.ndir = name_key(dir);
+            f.ndir = m3u_name_key(dir);
             for (std::string up = dir; !up.empty();) {
                 size_t k = up.rfind('/');
                 up = k == std::string::npos ? "" : up.substr(0, k);
                 f.ups.push_back(up);
                 f.fups.push_back(m3u_fold(up));
-                f.nups.push_back(name_key(up));
+                f.nups.push_back(m3u_name_key(up));
             }
             folders_.push_back(std::move(f));
         }
         Want w;
         w.tail = tail;
         w.ftail = m3u_fold(tail);
-        w.ntail = name_key(tail);
+        w.ntail = m3u_name_key(tail);
         ascii_ = ascii_ && ascii(w.ntail);
         w.folder = d.first->second;
         base_[base_of(w.ntail)].push_back(wants_.size());
@@ -162,13 +144,13 @@ public:
     {
         for (const std::string& e : set) {
             if (e.empty() || e.back() != '/') {
-                std::string name = name_key(e);
+                std::string name = m3u_name_key(e);
                 if (const std::vector<size_t>* b = bucket(name))
                     offer(*b, e, name, kHeld);
                 continue;
             }
             for (size_t i = 0; i < wants_.size(); i++)
-                offer({i}, e + wants_[i].tail, name_key(e + wants_[i].tail), kHeld);
+                offer({i}, e + wants_[i].tail, m3u_name_key(e + wants_[i].tail), kHeld);
         }
     }
 
@@ -249,7 +231,7 @@ std::vector<std::string> name_set(const std::vector<std::string>& set)
 {
     std::vector<std::string> out;
     for (const std::string& e : set)
-        out.push_back(name_key(e));
+        out.push_back(m3u_name_key(e));
     std::sort(out.begin(), out.end());
     return out;
 }
@@ -385,7 +367,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
             }
             const uint32_t* n = nullptr;
             if (x == exact.end() && !held && f == folded.end() && !e.rel.empty()) {
-                std::string key = name_key(e.rel);
+                std::string key = m3u_name_key(e.rel);
                 if (!not_read_has(unread_name, key))
                     n = &named.emplace(key, kNone).first->second;
             }
@@ -399,7 +381,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
                  std::all_of(named.begin(), named.end(), [](const auto& n) { return ascii(n.first); });
     if (!(tails.empty() && named.empty()) && r2.open(data_dir + "/" + kPathsFile, s.head().paths_stamp))
         while (r2.next(rec, off)) {
-            std::string name = folds ? m3u_fold(rec.path) : name_key(rec.path);
+            std::string name = folds ? m3u_fold(rec.path) : m3u_name_key(rec.path);
             const std::vector<size_t>* b = tails.bucket(name);
             auto n = named.find(name);
             if (!b && n == named.end())
@@ -645,7 +627,7 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
             }
             fresh = fresh || !tried_.count(k) || (!tk.empty() && !tried_.count(tk));
             folded[k].push_back(i);
-            names.insert(name_key(k));
+            names.insert(m3u_name_key(k));
             if (!tk.empty()) {
                 auto& t = tailed[tk];
                 t.first = tail;
@@ -671,7 +653,7 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
         while (r.next(rec, off)) {
             auto f = folded.find(m3u_fold(rec.path));
             auto l = any_lost && m3u_can_lose(rec.path) ? folded.find(m3u_fold(m3u_lost(rec.path))) : folded.end();
-            std::string name = folds ? m3u_fold(rec.path) : name_key(rec.path);
+            std::string name = folds ? m3u_fold(rec.path) : m3u_name_key(rec.path);
             const std::vector<size_t>* b = tails.bucket(name);
             bool n = names.count(name) > 0;
             if (f == folded.end() && l == folded.end() && !b && !n)
@@ -703,7 +685,7 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
             tried_.insert(f.first);
             auto h = hit.find(f.first);
             if (h == hit.end()) {
-                std::string name = name_key(f.first);
+                std::string name = m3u_name_key(f.first);
                 h = named.find(name);
                 if (h == named.end() || not_read_has(unread_name, name))
                     continue;

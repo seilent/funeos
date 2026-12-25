@@ -1,12 +1,15 @@
 #include "m3u.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
 #include <string_view>
+#include <unistd.h>
 #include <utility>
 
 #include "index.h"
 #include "tags.h"
+#include "uni.h"
 #include "util.h"
 
 namespace fd {
@@ -25,11 +28,16 @@ std::string uri_path(const std::string& s)
     return pct_decode(rest);
 }
 
+bool ascii(const std::string& s)
+{
+    return std::all_of(s.begin(), s.end(), [](char c) { return (unsigned char)c < 0x80; });
+}
+
 constexpr size_t kGapMoves = 2048;
 
 }
 
-M3uRoute::M3uRoute(const std::vector<M3uMove>& moved, bool fold) : fold_(fold)
+M3uRoute::M3uRoute(const std::vector<M3uMove>& moved, bool fold, There there) : fold_(fold), there_(std::move(there))
 {
     for (const M3uMove& m : moved)
         add(m);
@@ -43,6 +51,11 @@ void M3uRoute::add(const M3uMove& m)
     }
     if (m.from != m.to)
         from_[fold_ ? m3u_fold(m.from) : m.from].push_back((uint32_t)to_.size());
+    if (m.from != m.to && there_) {
+        std::string key = m3u_name_key(m.from);
+        wide_ = wide_ || !ascii(key);
+        forms_[std::move(key)].push_back((uint32_t)to_.size());
+    }
     to_.push_back(m.to);
     auto w = written_.find(m3u_fold(m.from));
     size_t at = w == written_.end() ? 0 : w->second;
@@ -53,23 +66,26 @@ void M3uRoute::add(const M3uMove& m)
         written_[m3u_fold(m.to)] = at;
 }
 
-bool M3uRoute::go(std::string& rel, bool inside, size_t at) const
+bool M3uRoute::walk(const Froms& from, std::string& rel, bool form, bool inside, size_t at) const
 {
     bool hit = false;
     while (at < to_.size()) {
-        std::string was = fold_ ? m3u_fold(rel) : rel;
+        std::string was = form ? m3u_name_key(rel) : fold_ ? m3u_fold(rel) : rel;
+        if (form && std::count(was.begin(), was.end(), '/') != std::count(rel.begin(), rel.end(), '/'))
+            break;
         size_t next = to_.size(), cut = 0;
-        size_t n = inside ? was.rfind('/') : was.size();
+        size_t n = inside ? rel.rfind('/') : rel.size(), k = inside ? was.rfind('/') : was.size();
         while (n && n != std::string::npos) {
-            auto f = from_.find(was.substr(0, n));
-            if (f != from_.end()) {
+            auto f = from.find(was.substr(0, k));
+            if (f != from.end()) {
                 auto i = std::lower_bound(f->second.begin(), f->second.end(), (uint32_t)at);
                 if (i != f->second.end() && *i < next) {
                     next = *i;
                     cut = n;
                 }
             }
-            n = was.rfind('/', n - 1);
+            n = rel.rfind('/', n - 1);
+            k = k ? was.rfind('/', k - 1) : k;
         }
         if (next == to_.size())
             break;
@@ -78,6 +94,16 @@ bool M3uRoute::go(std::string& rel, bool inside, size_t at) const
         hit = true;
     }
     return hit;
+}
+
+bool M3uRoute::go(std::string& rel, bool inside, size_t at) const
+{
+    std::string form = rel;
+    bool hit = walk(from_, rel, false, inside, at);
+    if (!wide_ || ascii(form) || !walk(forms_, form, true, inside, at) || form == rel || there_(rel))
+        return hit;
+    rel = std::move(form);
+    return true;
 }
 
 size_t M3uRoute::after(const std::string& list) const
@@ -123,12 +149,34 @@ std::string M3uMoves::now(std::string rel) const
     return rel;
 }
 
+std::string m3u_name_key(const std::string& path)
+{
+    std::string f = m3u_fold(path);
+    if (ascii(f))
+        return f;
+    if (utf8_valid(f.data(), f.size()))
+        return uni_name(f);
+    std::string out;
+    for (size_t a = 0; a < f.size();) {
+        size_t b = std::min(f.find('/', a), f.size() - 1) + 1;
+        std::string part = f.substr(a, b - a);
+        out += utf8_valid(part.data(), part.size()) ? uni_name(part) : part;
+        a = b;
+    }
+    return out;
+}
+
 std::string m3u_fold(std::string s)
 {
     for (char& c : s)
         if (c >= 'A' && c <= 'Z')
             c = (char)(c - 'A' + 'a');
     return s;
+}
+
+bool m3u_there(const std::string& path)
+{
+    return access(path.c_str(), F_OK) == 0 || (errno != ENOENT && errno != ENOTDIR);
 }
 
 bool m3u_is_lost(const std::string& rel) { return rel.find("??") != std::string::npos; }

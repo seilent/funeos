@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -26,15 +27,20 @@ struct M3uMove {
 
 class M3uRoute {
 public:
-    M3uRoute(const std::vector<M3uMove>& moved, bool fold);
+    using There = std::function<bool(const std::string&)>;
+    M3uRoute(const std::vector<M3uMove>& moved, bool fold, There there = {});
     void add(const M3uMove& m);
     bool go(std::string& rel, bool inside = false, size_t at = 0) const;
     size_t after(const std::string& list) const;
 
 private:
-    bool fold_;
+    using Froms = std::unordered_map<std::string, std::vector<uint32_t>>;
+    bool walk(const Froms& from, std::string& rel, bool form, bool inside, size_t at) const;
+
+    bool fold_, wide_ = false;
+    There there_;
     std::vector<std::string> to_;
-    std::unordered_map<std::string, std::vector<uint32_t>> from_;
+    Froms from_, forms_;
     std::unordered_map<std::string, size_t> written_;
 };
 
@@ -57,6 +63,8 @@ private:
 constexpr const char* kCueDirective = "#FUNEOS-CUE:";
 
 std::string m3u_fold(std::string s);
+std::string m3u_name_key(const std::string& path);
+bool m3u_there(const std::string& path);
 bool m3u_is_lost(const std::string& rel);
 bool m3u_can_lose(const std::string& path);
 std::string m3u_lost(const std::string& path);

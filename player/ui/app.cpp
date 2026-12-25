@@ -643,6 +643,15 @@ void App::start(int64_t now)
     np_.set_mix_bands(board::kMixBands);
     np_.set_fold_room([this] { return cover_room(now_, "keep", 0, kFoldKeepKb, nullptr, false); });
     np_.set_freed([this] { room_freed(); });
+    np_.set_strip_under([this](int64_t now, const Image*& g, uint32_t& gen) {
+        if (!np_rest_on_ && !(saver_.shown() && saver_.np_shown(now)))
+            return false;
+        int a1 = 0, a2 = 0;
+        saver_.pair_a(now, a1, a2);
+        g = a2 >= 128 ? saver_.laid_frame() : a1 >= 128 ? saver_.laid_ground() : nullptr;
+        gen = saver_.ground_gen();
+        return true;
+    });
     saver_.set_freed([this] { room_freed(); });
     saver_.set_charge(tiles_.charge());
     saver_.set_room([this] {
@@ -15245,11 +15254,13 @@ bool App::np_rest(int64_t now)
     if (!np_rest_due(now))
         return false;
     np_mask(true);
+    np_rest_on_ = true;
     if (!np_whole() || np_src_at_ != saver_.start_at() || !np_src_status_ || mask_size(content_) == 0 ||
         np_.dirty() || np_.animating(now)) {
         np_src_ = 0;
         np_source(now, true, tok::color_black, true);
     }
+    np_rest_on_ = false;
     return true;
 }
 

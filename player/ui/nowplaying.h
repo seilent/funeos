@@ -712,6 +712,7 @@ public:
     void set_mix_bands(bool on) { mix_bands_ = on; }
     void set_fold_room(std::function<bool()> room) { fold_room_ = std::move(room); }
     void set_freed(std::function<void()> f) { freed_ = std::move(f); }
+    void set_strip_under(std::function<bool(int64_t, const Image*&, uint32_t&)> f) { strip_under_ = std::move(f); }
     bool prev_fold_held() const { return bd_prev_fold_ != nullptr; }
     bool mix_band_due() const { return band_.f != nullptr; }
     int64_t mix_band_t1() const { return band_.t1; }
@@ -1620,8 +1621,10 @@ private:
         }
     } status_seen_;
     StatusSeen status_live(int64_t now) const;
-    uint32_t strip_ground(int64_t at) const;
+    uint32_t strip_own(int64_t at) const;
     uint32_t strip_mean(const std::shared_ptr<const Image>& img) const;
+    uint32_t strip_avg(const Image& img) const;
+    uint32_t strip_under_mean(const Image* img, uint32_t gen) const;
     bool strip_dark(int64_t now) const;
     void status_seen_drawn();
     bool dark_drawn_ = false, scrimmed_ = false;
@@ -1631,10 +1634,17 @@ private:
     };
     mutable StripMean strip_means_[4];
     mutable int strip_mean_at_ = 0;
+    std::function<bool(int64_t, const Image*&, uint32_t&)> strip_under_;
+    struct StripUnder {
+        const Image* of = nullptr;
+        uint32_t gen = 0, rgb = 0;
+    };
+    mutable StripUnder strip_under_rgb_;
     void strip_forget()
     {
         for (StripMean& m : strip_means_)
             m.of.reset();
+        strip_under_rgb_ = {};
     }
     int strip_x0_ = -1;
     void strip_from(int x0)

@@ -2866,29 +2866,43 @@ NowPlaying::Backdrop NowPlaying::backdrop(int64_t at) const
 
 bool NowPlaying::backdrop_stale(int64_t now) const { return !(backdrop(now) == bd_drawn_); }
 
+uint32_t NowPlaying::strip_avg(const Image& img) const
+{
+    int y0 = px(kNpStatus.top), y1 = std::min(img.h, y0 + px(kNpStatus.height));
+    int x0 = strip_x0_ < 0 ? img.w / 2 : strip_x0_, x1 = std::min(img.w, px(canvas_w() - kNpStatus.right));
+    uint32_t r = 0, g = 0, b = 0, n = 0;
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x += 2, n++) {
+            uint32_t p = LiveF::unpack(img.at(x, y));
+            r += p >> 16 & 255;
+            g += p >> 8 & 255;
+            b += p & 255;
+        }
+    return n ? r / n << 16 | g / n << 8 | b / n : palette(dark_scheme()).bg;
+}
+
 uint32_t NowPlaying::strip_mean(const std::shared_ptr<const Image>& img) const
 {
     for (const StripMean& m : strip_means_)
         if (m.of.lock() == img)
             return m.rgb;
-    int y0 = px(kNpStatus.top), y1 = std::min(img->h, y0 + px(kNpStatus.height));
-    int x0 = strip_x0_ < 0 ? img->w / 2 : strip_x0_, x1 = std::min(img->w, px(canvas_w() - kNpStatus.right));
-    uint32_t r = 0, g = 0, b = 0, n = 0;
-    for (int y = y0; y < y1; y++)
-        for (int x = x0; x < x1; x += 2, n++) {
-            uint32_t p = LiveF::unpack(img->at(x, y));
-            r += p >> 16 & 255;
-            g += p >> 8 & 255;
-            b += p & 255;
-        }
     StripMean& m = strip_means_[strip_mean_at_];
     strip_mean_at_ = (strip_mean_at_ + 1) % (int)std::size(strip_means_);
     m.of = img;
-    m.rgb = n ? r / n << 16 | g / n << 8 | b / n : palette(dark_scheme()).bg;
+    m.rgb = strip_avg(*img);
     return m.rgb;
 }
 
-uint32_t NowPlaying::strip_ground(int64_t at) const
+uint32_t NowPlaying::strip_under_mean(const Image* img, uint32_t gen) const
+{
+    if (!img)
+        return palette(dark_scheme()).bg;
+    if (strip_under_rgb_.of != img || strip_under_rgb_.gen != gen)
+        strip_under_rgb_ = {img, gen, strip_avg(*img)};
+    return strip_under_rgb_.rgb;
+}
+
+uint32_t NowPlaying::strip_own(int64_t at) const
 {
     if (backdrop_waits())
         return palette(dark_scheme()).bg;
@@ -2908,12 +2922,15 @@ uint32_t NowPlaying::strip_ground(int64_t at) const
 
 bool NowPlaying::strip_dark(int64_t now) const
 {
-    uint32_t bg = palette(dark_scheme()).bg, rgb = strip_ground(now);
+    const Image* under = nullptr;
+    uint32_t gen = 0;
+    bool saver = strip_under_ && strip_under_(now, under, gen);
+    uint32_t bg = palette(dark_scheme()).bg, rgb = saver ? strip_under_mean(under, gen) : strip_own(now);
     if (rgb == bg)
         return false;
-    if (backdrop(now).dim * 2 >= rest_dim())
+    if (!saver && backdrop(now).dim * 2 >= rest_dim())
         rgb = blend_px(rgb, bg, rest_dim());
-    if (scrimmed_)
+    if (!saver && scrimmed_)
         rgb = blend_px(rgb, palette(dark_scheme()).black, alpha256(tok::scrim_overlay_alpha));
     if (rgb != strip_for_) {
         strip_for_ = rgb;
@@ -3119,7 +3136,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
         return;
     }
     Backdrop cur = backdrop(now);
-    uint32_t strip = strip_ground(now);
+    uint32_t strip = strip_own(now);
     int dim = cur.dim;
     cur.dim = 0;
     if (cur.a >= 256 && bd_) {
@@ -3221,7 +3238,7 @@ void NowPlaying::paint_band(int y1)
 void NowPlaying::mix_take(int64_t now)
 {
     ops_gen_++;
-    mix_strip_ = strip_ground(now);
+    mix_strip_ = strip_own(now);
     mix_record(band_.cur);
     MixBand b = std::move(band_);
     band_ = MixBand{};

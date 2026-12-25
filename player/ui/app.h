@@ -5731,6 +5731,7 @@ private:
     int64_t np_src_at_ = -1;
     int np_src_ = 0;
     bool np_src_status_ = false;
+    bool np_rest_on_ = false;
     uint32_t np_src_slices_ = 0, np_shifts_ = 0;
     DamageLog behind_log_;
     bool vol_cap_said_ = false, style_cap_said_ = false;

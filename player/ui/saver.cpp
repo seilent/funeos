@@ -13207,11 +13207,12 @@ void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::v
 
 void Saver::mv_end_covered(const MvSlot& m, int64_t pos, uint32_t mask)
 {
-    int64_t at = mv_time(m).from;
+    int64_t at = mv_time(m).show + m.lag;
     for (int x = 0; x < kMvSlots; x++)
         if (MvSlot& o = mv_slot_[x]; (m.covers & mask) >> x & 1 && o.phrase >= 0 && o.gen < m.gen) {
             MvTime t = mv_time(o);
-            int64_t end = std::max({at - mv_out(*o.plan, o.phrase), pos, t.show + o.lag + o.wait + o.reveal});
+            int64_t end = std::max({at - mv_out(*o.plan, o.phrase), pos,
+                                    t.show + o.lag + o.wait + (m.cuts >> x & 1 ? 0 : o.reveal)});
             if (t.off + t.out > at && end < t.off) {
                 o.cover_off = end;
                 o.cover_by = m.gen;
@@ -15269,6 +15270,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     std::vector<MvTry> tries = mv_ladder(look, *own, own == lay ? kind : mv_kind(own->form), latin,
                                          own != lay && a.set == 2 ? 3 : a.set, lgc);
     const MvSlot* prior = l.pair >= 0 && l.pair < phrase ? mv_find(l.pair) : nullptr;
+    prior = prior && prior->vert ? prior : nullptr;
     auto part_line = [&](int part) {
         for (int x = phrase - 1; part >= 0 && x >= l.part_first; x--)
             if (mv_plan_->lines[(size_t)x].part_first == l.part_first && mv_plan_->lines[(size_t)x].part == part)
@@ -17214,9 +17216,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         g[k].mid = (ubox[(size_t)unit[k]].x0 + ubox[(size_t)unit[k]].x1) / 2;
     s.grouped = grouped;
     s.widen = kind == MvKind::Small && s.grow > 0 && !still;
-    const MvSlot* mate = nullptr;
-    if (const MvSlot* o = l.pair >= 0 && l.pair < phrase ? mv_find(l.pair) : nullptr; o && !o->ink.empty())
-        mate = o;
+    const MvSlot* mate = prior && !prior->ink.empty() ? prior : nullptr;
     MvPose here = mv_pose(*mv_plan_, mv_takes(mv_plan_), l.ms);
     std::vector<uint32_t> view = mv_view(mv_map_, here);
     std::vector<int> subj;
@@ -17354,7 +17354,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     for (const MvGlyph& q : s.mate)
         text = text.unite(q.box);
     auto apart = [&](int x) { return off(text.x0 + x, text.x1 + x); };
-    bool couple = kind == MvKind::Lead && vert && l.pair >= 0;
+    bool couple = kind == MvKind::Lead && vert && (l.pair > phrase || mate);
     auto corner = [&](int x, int y) {
         Rect self{ink.x0 + x, ink.y0 + y, ink.x1 + x, ink.y1 + y}, seat;
         bool right = self.x0 + self.x1 > kPortraitW, walk = a.r0 && l.pair > phrase;
@@ -17821,6 +17821,44 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 cy1 = c.y0 + s.y + fx_round(fx_mul(bx.bottom, fx_int(c.y1 - c.y0)));
             if (!urow[u].second)
                 s.boxes.push_back({c.x0 + s.x - in_em(bx.lead), cy0, c.x1 + s.x + in_em(bx.tail), cy1});
+        }
+    }
+    bool plate = bx.kind == MvBoxKind::Bar || bx.kind == MvBoxKind::Under || bx.kind == MvBoxKind::Pill ||
+                 bx.kind == MvBoxKind::Cell || bx.kind == MvBoxKind::Disc;
+    Rect over = s.ink;
+    for (const Rect& r : s.boxes)
+        over = plate ? over.unite(r) : over;
+    auto hides = [&](const MvSlot& o) {
+        auto placed_at = [](const MvSlot& p, const Rect& r) {
+            return Rect{r.x0 + p.x, r.y0 + p.y, r.x1 + p.x, r.y1 + p.y};
+        };
+        auto on_plate = [&](const Rect& b, const Rect& r) {
+            if (bx.kind != MvBoxKind::Disc)
+                return !b.intersect(r).empty();
+            int cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, dx = std::max({0, r.x0 - cx, cx - r.x1}),
+                dy = std::max({0, r.y0 - cy, cy - r.y1}), rad = (b.x1 - b.x0) / 2;
+            return dx * dx + dy * dy < rad * rad;
+        };
+        return std::any_of(o.g.begin(), o.g.end(), [&](const MvGlyph& q) {
+            Rect r = placed_at(o, q.box);
+            return std::any_of(g.begin(), g.end(),
+                               [&](const MvGlyph& t) { return !placed_at(s, t.box).intersect(r).empty(); }) ||
+                   (plate && std::any_of(s.boxes.begin(), s.boxes.end(),
+                                         [&](const Rect& b) { return on_plate(b, r); }));
+        });
+    };
+    for (const MvSlot& o : mv_slot_) {
+        bool ours = o.plan == mv_plan_;
+        uint32_t bit = 1u << (&o - mv_slot_);
+        if (!o.plan || o.phrase < 0 || (ours && o.phrase >= phrase) || o.leave >= 0 || s.covers & bit ||
+            over.intersect(o.ink).empty() || mv_off_in(o.plan, o.phrase, o.lag) <= l.show + lag)
+            continue;
+        const MvLine& e = o.plan->lines[(size_t)o.phrase];
+        bool pair = o.phrase == l.pair && !(kind == MvKind::Vert && mate),
+             part = e.part_first == l.part_first && e.part < l.part;
+        if ((!ours || pair || part) && hides(o)) {
+            s.covers |= bit;
+            s.cuts |= ours ? bit : 0;
         }
     }
     Rect grid;
@@ -20089,6 +20127,12 @@ void Saver::mv_want(int64_t now)
                 mv_late_ms_ = std::max(mv_late_ms_, pos - at);
             }
             s.wait = pos - at;
+            if (s.cover_off >= 0) {
+                s.cover_off = -1;
+                for (const MvSlot& q : mv_slot_)
+                    if (q.gen == s.cover_by)
+                        mv_end_covered(q, pos, 1u << (&s - mv_slot_));
+            }
         }
         if (s.ready && s.in_at < 0 && pos >= at + s.wait) {
             if (s.wait > 0 && at + s.wait < stop) {

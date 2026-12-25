@@ -1297,7 +1297,7 @@ private:
         int bdx = 0, bdy = 0;
         int64_t cover_off = -1, leave_ms = -1;
         bool fall = false;
-        uint32_t drawn = 0, covers = 0, cover_by = 0;
+        uint32_t drawn = 0, covers = 0, cuts = 0, cover_by = 0;
         MvReach reach;
     };
     struct MvRules {

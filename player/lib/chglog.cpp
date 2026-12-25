@@ -1101,7 +1101,7 @@ struct ChgScope {
     LogState state = LogState::NotReady;
     std::unique_ptr<Log> log;
     std::shared_ptr<ChgRewrite> run;
-    Pend pend;
+    Pend pend, unfit;
 
     mode_t mode() const { return unit ? 0600 : 0644; }
     std::string pend_path() const { return dir + "/" + kLogPend; }
@@ -2113,6 +2113,8 @@ void ChgLog::open_io(const ScopeRef& s)
     Pend left;
     left.card = s->id;
     left.epoch = pd.epoch;
+    left.pos = pd.pos;
+    left.hwm = pd.hwm;
     uint64_t hi = ident_.hlc();
     for (size_t i = 0; i < pd.recs.size(); i++) {
         const auto& r = pd.recs[i];
@@ -2155,6 +2157,7 @@ void ChgLog::open_io(const ScopeRef& s)
         s->log = std::move(lg);
         s->state = LogState::Ok;
         s->compact_due = pd.epoch != 0;
+        s->unfit = pd;
         s->seen_pos = seen_at;
         if (refused_card_ == s->id)
             refused_ = 0;
@@ -2176,6 +2179,10 @@ void ChgLog::open_io(const ScopeRef& s)
     }
     if (!flush(s))
         return;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        s->unfit = left.recs.empty() ? Pend{} : left;
+    }
     compact(s);
     if (left.recs.empty()) {
         if (::unlink(s->pend_path().c_str()) == 0)
@@ -2333,7 +2340,11 @@ bool ChgLog::flush(const ScopeRef& s)
 
 bool ChgLog::to_pend(const ScopeRef& s)
 {
-    if (s->unit || !s->log || (!s->pend.epoch && !ident_.epoch(s->pend.epoch)))
+    if (s->unit || !s->log)
+        return false;
+    if (!s->pend.epoch && s->unfit.epoch)
+        s->pend = std::move(s->unfit);
+    if (!s->pend.epoch && !ident_.epoch(s->pend.epoch))
         return false;
     Log& lg = *s->log;
     std::vector<std::vector<uint8_t>> left(lg.tail.begin() + (ptrdiff_t)lg.written, lg.tail.end());
@@ -2343,8 +2354,15 @@ bool ChgLog::to_pend(const ScopeRef& s)
     s->ro = true;
     s->state = LogState::Pending;
     s->pend.card = s->id;
-    for (const auto& r : left)
-        pend_put(s, r.data() + 9, r.size() - kRecHead, r[8], false);
+    std::map<KindKey, Stamp> kept;
+    for (const auto& r : s->pend.recs)
+        kept[key_of(r)] = {take<uint64_t>(r.data() + 17), take<uint64_t>(r.data() + 25)};
+    for (const auto& r : left) {
+        auto it = kept.find(key_of(r));
+        if (it == kept.end() || !above(it->second.hlc, it->second.origin, take<uint64_t>(r.data() + 17),
+                                       take<uint64_t>(r.data() + 25)))
+            pend_put(s, r.data() + 9, r.size() - kRecHead, r[8], false);
+    }
     fprintf(stderr, "funeos: chglog: %s went read only, %zu entries kept in %s\n", s->root.c_str(), left.size(),
             s->pend_path().c_str());
     return true;

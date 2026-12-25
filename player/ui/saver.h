@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -718,7 +719,7 @@ private:
     struct Ink {
         double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
         int64_t on = 0, off = 0;
-        int copy = 0;
+        int copy = 0, g = -1;
     };
     struct Path {
         std::vector<Knot> run;
@@ -729,6 +730,31 @@ private:
         int dir = 1;
         bool live = false;
     };
+    struct Letter {
+        int copy = 0, g = -1;
+        std::vector<int64_t>* way = nullptr;
+        int fresh = 0;
+    };
+    enum Judge { kMeet, kCross, kTouch, kJudges };
+    struct Clash {
+        Judge by = kMeet;
+        int yc = 0, yg = -1, kc = 0, kg = -1;
+        int64_t at = -1, t0 = 0;
+        bool set() const { return at >= 0; }
+        bool same(const Clash& o) const { return yc == o.yc && yg == o.yg && kc == o.kc && kg == o.kg; }
+    };
+    struct Clashes {
+        static constexpr int kLanes = 8, kDeep = 3, kLeave = 4;
+        Clash last[kLanes][kLanes][kJudges][kDeep];
+        std::vector<int64_t> way[kLanes];
+        std::vector<std::pair<int, Clash>> leave[kLanes];
+    };
+    struct Still {
+        Path path;
+        Clash of;
+    };
+    using Stills = std::array<Still, Clashes::kDeep>;
+    struct Touch;
     struct Met {
         double hk = 1e18, kh = 1e18, sym = 1e18;
         int64_t at = -1;
@@ -1012,7 +1038,15 @@ private:
     void tile_wait(int y, int64_t now);
     void note_pair(int y, int k, char kind, double v);
     bool apart_ok(int y, const Need& n, Probe* pr) const;
-    void path_of(const Lane& l, Path& p, bool bare = false, double small = 0) const;
+    void path_of(const Lane& l, Path& p, bool bare = false, double small = 0, Letter* only = nullptr) const;
+    void letter_path(int i, int copy, int g, bool bare, double small, Path& p);
+    bool letters_meet(const Lane& y, const Path& py, const Lane& k, const Path& pk, bool along, int64_t a, int64_t b,
+                      int64_t lo, int64_t& at);
+    void keep_clash(int y, int k, const Clash& c);
+    int64_t clash_path(int y, const Need& n, Still* still);
+    int64_t clash_touch(int y, const Need& n);
+    bool clash_again(int y, const Need& n, Still* still, int64_t& at);
+    int leave_clash(int y);
     static void order(Path& p);
     std::shared_ptr<const Path> path_at(const Lane& l, bool bare = false, double small = 0) const;
     bool ink_of(const Lane& l, const std::vector<G>& v, size_t k, bool bare, double small, Box& b) const;
@@ -1042,6 +1076,8 @@ private:
     bool touches_ok(int y, const Need& n, Probe* pr = nullptr) const;
     std::vector<int64_t> verdict_key(int y, const Need& nd, bool window = true) const;
     bool base_touch(int y, const Need& n, Probe* pr = nullptr) const;
+    std::vector<Seg> touch_times(int y, const Need& n) const;
+    bool touch_at(const Touch& c, const Box& p, const Quad& qp, const Box& q, const Quad& qq, bool& shared) const;
     bool inked(const Lane& l, const Quad& q, const Box& b, double u0, double u1, double v0, double v1, int sx,
                int sy) const;
     const Rows& rows_of(const Lane& l, const G& g) const;
@@ -1068,8 +1104,8 @@ private:
     int anchor() const;
     bool boundary(const Lane& l, const std::vector<G>& g, int cut, int at, bool word) const;
     void boxes(const Lane& l, int64_t t, int angle, int64_t ox, int64_t oy, std::vector<Box>& out,
-               std::vector<Quad>& q) const;
-    void quads_of(const Lane& l, int64_t now, std::vector<Quad>& out) const;
+               std::vector<Quad>& q, const Letter* only = nullptr) const;
+    void quads_of(const Lane& l, int64_t now, std::vector<Quad>& out, const Letter* only = nullptr) const;
     void glyphs_of(const Lane& l, int c, const std::vector<G>& v, size_t& g0, size_t& g1) const;
     int draw(bool other);
     int draw_on(std::mt19937& rng, bool other) const;
@@ -1518,6 +1554,8 @@ private:
     mutable std::vector<std::pair<int64_t, double>> smalls_;
     mutable std::vector<Head> heads_;
     mutable std::map<std::vector<int64_t>, bool> verdicts_;
+    std::unique_ptr<Clashes> clashes_;
+    mutable Clash clash_;
     bool probe_ = false;
     uint32_t lay_gen_ = 0;
     std::function<Art()> art_;

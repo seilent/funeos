@@ -13125,6 +13125,557 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, 
     return o;
 }
 
+#ifndef FD_ALSA
+bool Saver::cut_strips(const std::vector<G>& g, size_t g0, size_t g1, int zoom, const StripBuffers& in,
+                       std::vector<Strip>& out)
+{
+    int price = 0;
+    for (const StripPlaces::Buffer& b : in)
+        price = std::max(price, b.w * b.h / kStripPrice);
+    struct Best {
+        int cost = INT32_MAX, n = 0;
+        size_t from = 0;
+        bool ink = false;
+        Strip s;
+    };
+    std::vector<Best> best(g1 - g0 + 1);
+    best[0].cost = 0;
+    auto take = [&](size_t i, size_t j, int cost, const Strip* s) {
+        const Best& a = best[i];
+        Best& b = best[j];
+        int c = a.cost + cost, n = a.n + (s ? 1 : 0);
+        if (c > b.cost || (c == b.cost && n >= b.n))
+            return;
+        b.cost = c;
+        b.n = n;
+        b.from = i;
+        b.ink = s != nullptr;
+        if (s)
+            b.s = *s;
+    };
+    for (size_t i = 0; g0 + i < g1; i++) {
+        if (best[i].cost == INT32_MAX)
+            continue;
+        if (g[g0 + i].box.empty()) {
+            take(i, i + 1, 0, nullptr);
+            continue;
+        }
+        Strip s;
+        s.g0 = g0 + i;
+        for (size_t j = i; g0 + j < g1; j++) {
+            const G& q = g[g0 + j];
+            if (q.box.empty())
+                continue;
+            Rect r{q.ox + q.box.x0, q.oy + q.box.y0, q.ox + q.box.x1, q.oy + q.box.y1};
+            s.ink = j == i ? r : s.ink.unite(r);
+            s.g1 = g0 + j + 1;
+            int d = zoom < 0 ? 1 : 0, m = zoom > 0 ? 2 : 1;
+            s.w = (((s.ink.x1 + d) >> d) - (s.ink.x0 >> d)) * m + 2;
+            s.h = (((s.ink.y1 + d) >> d) - (s.ink.y0 >> d)) * m + 2;
+            int longest = std::max(s.w, s.h);
+            bool tail = j > i && longest * kStripLong > in[0].w && longest > 2 * std::min(s.w, s.h);
+            if (tail || !StripPlaces::fits(in, s.w, s.h))
+                break;
+            take(i, j + 1, s.w * s.h + price, &s);
+        }
+    }
+    if (best.back().cost == INT32_MAX)
+        return false;
+    size_t at = out.size();
+    for (size_t i = best.size() - 1; i > 0; i = best[i].from)
+        if (best[i].ink)
+            out.push_back(best[i].s);
+    std::reverse(out.begin() + (std::ptrdiff_t)at, out.end());
+    return true;
+}
+
+bool Saver::lane_strips(StripLane& k, const StripBuffers& in) const
+{
+    const Lane& l = ar_.lanes[k.lane];
+    size_t n = l.t.g.size(), cut = std::min((size_t)l.t.cut, n);
+    size_t m = l.ahead.size(), mid = std::min((size_t)l.ahead_cut, m);
+    bool lead = l.spec->src == Src::Time;
+    StripSet& head = m && lead ? k.time : k.text;
+    StripSet& tail = m && !lead ? k.time : k.text;
+    k.text.g = k.time.g = &l.t.g;
+    k.next.g = &l.ahead;
+    auto all = [&](int zoom, int to) {
+        for (StripSet* s : {&k.text, &k.time, &k.next})
+            s->of[to].clear();
+        return cut_strips(l.t.g, 0, cut, zoom, in, head.of[to]) &&
+               cut_strips(l.t.g, cut, n, zoom, in, tail.of[to]) &&
+               cut_strips(l.ahead, lead ? 0 : mid, lead ? mid : m, zoom, in, k.next.of[to]);
+    };
+    k.half = !(l.t.st.px <= px(kStripTwice) && all(1, 0)) && !all(0, 0);
+    if (!all(-1, k.half ? 0 : 1))
+        return false;
+    for (StripSet* s : {&k.text, &k.time, &k.next}) {
+        s->kept.assign(s->of[0].size(), 0);
+        for (int i : {0, 1})
+            s->at[i].assign(s->of[i].size(), -1);
+    }
+    return true;
+}
+
+Saver::StripSpan Saver::strip_span(const Lane& l, int64_t a, int64_t b) const
+{
+    StripSpan s;
+    int a0, a1, b0, b1;
+    lane_copy_range(l, a, a0, a1);
+    lane_copy_range(l, b, b0, b1);
+    s.c0 = std::min(a0, b0);
+    s.c1 = std::max(a1, b1);
+    int64_t pa = along(l, a), pb = along(l, b);
+    s.lo = std::min(pa, pb);
+    s.hi = std::max(pa, pb);
+    return s;
+}
+
+int Saver::strip_copies(const Lane& l, const std::vector<G>& v, const Strip& p, const StripSpan& at) const
+{
+    int n = 0, s = l.spec->speed >= 0 ? 1 : -1;
+    for (int c = at.c0; c <= at.c1; c++) {
+        size_t g0, g1;
+        glyphs_of(l, c, v, g0, g1);
+        if (p.g0 < g0 || p.g1 > g1)
+            continue;
+        int64_t off = s * lane_copy_off(l, c);
+        n += at.lo + (p.ink.x0 - 1 - off) * kOne < l.umax && at.hi + (p.ink.x1 + 1 - off) * kOne > l.umin;
+    }
+    return n;
+}
+
+int Saver::strip_moment(const StripLane& k, StripSet& s, int64_t t)
+{
+    Lane& l = ar_.lanes[k.lane];
+    const std::vector<Strip>& whole = s.of[0];
+    const std::vector<Strip>& small = s.of[1];
+    bool in = on_path(l, t), out = t >= l.out;
+    int quads = 0;
+    for (int i : {0, 1})
+        s.on[i].assign(s.of[i].size(), 0);
+    if (l.skip || (out && !in) || (l.spec->off && t >= lane_off(l)))
+        return 0;
+    if (!out) {
+        int64_t a = std::max({t, l.t0, lane_on(l)}), b = std::min(t + kStripAheadMs, l.out);
+        if (a <= b) {
+            StripSpan soon = strip_span(l, a, b);
+            for (size_t i = 0; i < whole.size(); i++)
+                s.on[0][i] = strip_copies(l, *s.g, whole[i], soon) > 0;
+        }
+        s.kept = s.on[0];
+    }
+    if (!in)
+        return 0;
+    StripSpan here = strip_span(l, t, t);
+    int64_t keep = l.out;
+    l.out = std::min(keep, t);
+    StripSpan far = strip_span(l, t, l.out + ms(tok::motion_saverWhoosh));
+    l.out = keep;
+    for (size_t i = 0; i < whole.size(); i++) {
+        bool full = k.half || s.kept[i], more = strip_copies(l, *s.g, whole[i], far) > 0;
+        if (full || !out)
+            quads += strip_copies(l, *s.g, whole[i], here);
+        if (full && (k.half || out))
+            s.on[0][i] = s.on[0][i] || more;
+        for (size_t j = 0; !full && more && j < small.size(); j++)
+            if (small[j].g0 < whole[i].g1 && small[j].g1 > whole[i].g0 && strip_copies(l, *s.g, small[j], far))
+                s.on[1][j] = 1;
+    }
+    for (size_t j = 0; out && j < small.size(); j++)
+        if (s.on[1][j])
+            quads += strip_copies(l, *s.g, small[j], here);
+    return quads;
+}
+
+std::string Saver::scene_strips(const StripBuffers& in, int64_t pos, const std::string& sample, StripScene& out,
+                                SceneRow& r)
+{
+    struct Tile {
+        const Lane* l = nullptr;
+        int64_t on = 0;
+        size_t at = 0;
+        bool open = true;
+    };
+    std::vector<StripLane> ks;
+    std::vector<Tile> tiles;
+    int64_t from = ar_.scene_at, over = scene_end(), end = whoosh_end(), sec = pos / 1000;
+    out.v.clear();
+    out.end = over - from;
+    out.gone = end - from;
+    for (size_t i = 0; i < ar_.lanes.size(); i++) {
+        const Lane& l = ar_.lanes[i];
+        if (l.skip)
+            continue;
+        if (l.spec->src == Src::Art) {
+            int64_t own = from + secs_ms(l.spec->in), at = std::max(l.t0, lane_on(l)), on = std::min(at, own);
+            if (on >= over)
+                continue;
+            int w = px(l.spec->size), h = l.spec->tall ? px(l.spec->tall) : w;
+            bool placed = at < over && !l.nofit;
+            if (!placed && std::find(r.forced.begin(), r.forced.end(), l.spec->id) == r.forced.end())
+                r.forced.push_back(l.spec->id);
+            tiles.push_back({&l, on, out.v.size(), placed});
+            out.v.push_back({on - from - kStripAheadMs, out.gone, w + 2, h + 2, w, true, l.spec->id});
+            continue;
+        }
+        StripLane k;
+        k.lane = i;
+        if (!lane_strips(k, in)) {
+            char b[160];
+            snprintf(b, sizeof b, "scene lane %s of %s holds a glyph no buffer takes at half size", l.spec->id,
+                     sample.c_str());
+            return std::string(b);
+        }
+        if (k.half && std::find(r.half.begin(), r.half.end(), l.spec->id) == r.half.end())
+            r.half.push_back(l.spec->id);
+        ks.push_back(std::move(k));
+    }
+    auto hold = [&](const Lane& l, StripSet& s, int64_t t) {
+        for (int i : {0, 1})
+            for (size_t p = 0; p < s.at[i].size(); p++) {
+                int& at = s.at[i][p];
+                if (s.on[i][p] && at < 0) {
+                    const Strip& q = s.of[i][p];
+                    at = (int)out.v.size();
+                    out.v.push_back({t - from, out.gone, q.w, q.h, l.t.st.px, false, l.spec->id});
+                } else if (!s.on[i][p] && at >= 0) {
+                    out.v[(size_t)at].to = t - from;
+                    at = -1;
+                }
+            }
+    };
+    for (int64_t t = from; t < end; t = t < over ? std::min(t + kStripStepMs, over) : t + kStripWhooshMs) {
+        int64_t s = (pos + t - from) / 1000;
+        bool tick = s != std::exchange(sec, s);
+        int frame = kSceneQuads;
+        for (Tile& e : tiles)
+            if (e.open && t > e.on && !on_path(*e.l, t)) {
+                out.v[e.at].to = t - from;
+                e.open = false;
+            }
+        for (StripLane& k : ks) {
+            const Lane& l = ar_.lanes[k.lane];
+            if (tick && !l.ahead.empty()) {
+                for (int i : {0, 1})
+                    k.time.on[i].assign(k.time.at[i].size(), 0);
+                hold(l, k.time, t);
+                k.time = k.next;
+                for (int i : {0, 1})
+                    std::fill(k.next.at[i].begin(), k.next.at[i].end(), -1);
+                k.last = t >= l.out;
+            }
+            int quads = strip_moment(k, k.text, t) + strip_moment(k, k.time, t);
+            hold(l, k.text, t);
+            hold(l, k.time, t);
+            if (!k.last) {
+                strip_moment(k, k.next, t);
+                hold(l, k.next, t);
+            }
+            frame += quads;
+            if (quads > r.quads) {
+                r.quads = quads;
+                r.lane = l.spec->id;
+            }
+        }
+        r.frame = std::max(r.frame, frame);
+    }
+    size_t first = 0;
+    for (const StripPiece& p : out.v)
+        first += p.from == 0 && !p.tile ? 4 * (size_t)p.w * (size_t)p.h : 0;
+    r.first = std::max(r.first, first);
+    return std::string();
+}
+
+void Saver::strip_run(StripRun& r, const StripScene& a, const StripScene* b, int64_t lo, int64_t hi,
+                      const std::function<void(const StripPiece&, int64_t)>& lost)
+{
+    auto seq = [](int64_t t) { return (uint32_t)(t + 1000000); };
+    std::vector<StripEvent> es;
+    int64_t early = a.end - kStripEarlyMs, start = a.gone + ms(tok::motion_saverGapMin);
+    size_t first = 0;
+    for (int of : {0, 1}) {
+        const StripScene* s = of ? b : &a;
+        if (!s)
+            continue;
+        r.at[of].resize(s->v.size(), -1);
+        for (size_t i = 0; i < s->v.size(); i++) {
+            const StripPiece& p = s->v[i];
+            bool lead = p.from == 0 && !p.tile;
+            int64_t on = !of ? p.from : lead ? early : start + p.from, off = (of ? start : 0) + p.to;
+            if (on >= lo && on < hi) {
+                int64_t need = !lead ? on + kStripAheadMs : of ? start : on;
+                int64_t up = (4 * (int64_t)p.w * p.h / r.tick + 2) * kStripTickMs;
+                es.push_back({on, true, of, i, &p, std::max(on, need - up)});
+                if (!lead)
+                    r.sent.push_back({on, 4 * (size_t)p.w * (size_t)p.h});
+                else if (of)
+                    first += 4 * (size_t)p.w * (size_t)p.h;
+            }
+            if (off >= lo && off < hi)
+                es.push_back({off, false, of, i, &p, off});
+        }
+    }
+    size_t parts = (size_t)std::max<int64_t>(1, (start - early) / kStripWhooshMs);
+    for (size_t i = 0; first && i < parts; i++)
+        r.sent.push_back({early + (int64_t)i * kStripWhooshMs, first / parts});
+    std::stable_sort(es.begin(), es.end(), [](const StripEvent& x, const StripEvent& y) {
+        return x.at != y.at       ? x.at < y.at
+               : x.take != y.take ? y.take
+               : x.p->h != y.p->h ? x.p->h > y.p->h
+                                  : x.p->w > y.p->w;
+    });
+    auto put = [&](const StripEvent& e, int64_t now) {
+        int& at = r.at[e.of][e.i];
+        at = r.places.take(e.p->w, e.p->h, seq(now - kStripFreeMs));
+        if (at < 0)
+            return false;
+        r.pieces = std::max(r.pieces, ++r.n);
+        if (r.places.used() > r.held) {
+            r.held = r.places.used();
+            r.when = now;
+        }
+        return true;
+    };
+    std::vector<StripEvent>& wait = r.wait;
+    auto retry = [&](int64_t now) {
+        for (size_t i = 0; i < wait.size();) {
+            const StripEvent e = wait[i];
+            int64_t at = std::min(now, e.due);
+            bool ok = put(e, at);
+            if (!ok && now < e.due) {
+                i++;
+                continue;
+            }
+            r.late += ok;
+            if (!ok) {
+                r.lost++;
+                lost(*e.p, e.due);
+            }
+            wait.erase(wait.begin() + (std::ptrdiff_t)i);
+        }
+    };
+    for (const StripEvent& e : es) {
+        retry(e.at);
+        int& at = r.at[e.of][e.i];
+        if (!e.take) {
+            if (at < 0) {
+                wait.erase(std::remove_if(wait.begin(), wait.end(), [&](const StripEvent& w) { return w.p == e.p; }),
+                           wait.end());
+                continue;
+            }
+            r.places.shown(at, seq(e.at));
+            r.places.leave(at);
+            r.n--;
+            continue;
+        }
+        if (!put(e, e.at))
+            wait.push_back(e);
+    }
+    retry(hi == INT64_MAX ? INT64_MAX / 2 : hi);
+}
+
+size_t Saver::strip_send(std::vector<std::pair<int64_t, size_t>> sent)
+{
+    std::sort(sent.begin(), sent.end());
+    size_t most = 0, sum = 0, i = 0;
+    for (const auto& e : sent) {
+        sum += e.second;
+        while (sent[i].first <= e.first - kStripAheadMs)
+            sum -= sent[i++].second;
+        most = std::max(most, sum);
+    }
+    return most;
+}
+
+std::string Saver::scene_census(Fonts& fonts, const StripBuffers& buffers, int64_t tick, SceneCensus& out)
+{
+    struct Sample {
+        const char* tag;
+        const char* text[3];
+        bool hour, pair = false;
+    };
+    static constexpr Sample kSamples[] = {
+        {"one", {"I", "J", "L"}, false},
+        {"latin16", {"Harbor Night Sky", "The Copper Larks", "Slow River Songs"}, true, true},
+        {"latin40",
+         {"Somewhere Beyond The Harbor And The Moon", "Copper Lantern Orchestra From The Valley",
+          "Letters We Never Sent To The Quiet River"},
+         true},
+        {"accents", {"ẨN QUÉJA, ÅÑÔ", "ÇÕQ JÖRÐ, ỖNŠ", "ŽÀQ JÊŘ, ỮNÜ"}, false, true},
+        {"cjk9", {"静かな海の灯台まで", "銅色の提灯楽団一同", "川辺で書いた手紙集"}, false},
+        {"cjk20",
+         {"静かな海の灯台まで歩いた夜に見えた光の話", "銅色の提灯楽団と北の谷の小さな合唱隊一同",
+          "川辺で書いて誰にも送らなかった手紙の全集"},
+         true, true},
+        {"hangul", {"고요한 바다의 등대까지", "구리빛 등불 악단", "강가에서 쓴 편지들"}, false},
+        {"arabic", {"منارة البحر الهادئ", "فرقة الفانوس النحاسي", "رسائل من ضفة النهر"}, false},
+        {"hebrew", {"מגדלור הים השקט", "תזמורת הפנס", "מכתבים מגדת הנהר"}, false},
+        {"mixed", {"Harbor Night Sky", "銅色の提灯楽団一同", "Slow River Songs"}, false},
+    };
+    struct Verses {
+        const char* tag;
+        const char* line[6];
+        bool pair = false;
+    };
+    static constexpr Verses kVerses[] = {
+        {"verse18",
+         {"Hold the lamp for me", "Snow on the harbor", "Quiet as the moon", "Jump into the queue",
+          "We were never here", "Oh my copper lark"}},
+        {"verse45",
+         {"I walked along the harbor till the lamps were gone", "And every copper lark was singing out of tune",
+          "You left a letter folded underneath the door", "The river took the words before I read them all",
+          "Just quiet waves and jazz upon the radio", "We hum the oldest melody we never wrote"},
+         true},
+        {"verse90",
+         {"I walked along the harbor till the lamps were gone and every window on the hill was dark again",
+          "And every copper lark was singing out of tune beneath the bridge where nobody would ever go",
+          "You left a letter folded underneath the door the night the quiet river climbed the garden wall",
+          "The river took the words before I read them all and carried every one of them beyond the moon",
+          "Just quiet waves and jazz upon the radio and someone laughing in a room across the street",
+          "We hum the oldest melody we never wrote and swear that we remember who we were back then"}},
+        {"versecjk",
+         {"灯台の明かりが消えるまで歩いた", "銅色の雲雀が調子はずれに歌う", "扉の下に畳んだ手紙を残して",
+          "川は読む前に言葉を連れ去った", "静かな波とラジオの古いジャズ", "書いたことのない旋律を口ずさむ"}},
+        {"versehangul",
+         {"등대의 불빛이 꺼질 때까지 걸었네", "구리빛 종달새가 음정 없이 노래하고", "문 아래 접힌 편지를 남겨 두고",
+          "강물은 읽기도 전에 말을 데려갔지", "고요한 물결과 라디오의 재즈", "쓴 적 없는 노래를 흥얼거리네"}},
+        {"versearabic",
+         {"مشيت على الميناء حتى انطفأت المصابيح", "وكل قبرة نحاسية تغني خارج اللحن", "تركت رسالة مطوية تحت الباب",
+          "أخذ النهر الكلمات قبل أن أقرأها", "أمواج هادئة وموسيقى في المذياع", "ندندن أقدم لحن لم نكتبه قط"}},
+    };
+    static constexpr int64_t kPos[] = {299000, 3753000};
+    Scope scope(Fit::Kept, "saver");
+    out = SceneCensus{};
+    Saver v(fonts);
+    v.warming_ = true;
+    int64_t pos = -1;
+    v.pos_ = [&pos] { return pos; };
+    struct Kept {
+        std::string sample;
+        std::vector<StripScene> of;
+    };
+    std::vector<Kept> kept;
+    for (const StripPlaces::Buffer& b : buffers)
+        out.room += (size_t)b.w * (size_t)b.h;
+    auto told = [&](int scene, int next, const std::string& sample) {
+        return [&out, scene, next, sample](const StripPiece& p, int64_t at) {
+            for (const SceneLost& e : out.lost)
+                if (e.scene == scene && !strcmp(e.lane, p.lane))
+                    return;
+            if (out.lost.size() < kLostLines)
+                out.lost.push_back({scene, next, at, p.lane, p.px, p.w, p.h, sample});
+        };
+    };
+    auto note = [&](SceneRow& r, const StripRun& run, int lost, int late, int next, const std::string& sample) {
+        r.lost += lost;
+        r.late += late;
+        r.pieces = std::max(r.pieces, run.pieces);
+        r.send = std::max(r.send, strip_send(run.sent));
+        if (run.held > r.held) {
+            r.held = run.held;
+            r.at = run.when;
+            r.with = next;
+            r.sample = sample;
+        }
+        if (!run.lost)
+            out.clean = std::max(out.clean, run.held);
+    };
+    for (int scene = 0; scene < kTemplates; scene++) {
+        SceneRow& r = out.of[scene];
+        auto count = [&](const Sample& s, int hour, const char* tag, bool pair) {
+            pos = kPos[hour];
+            v.want_title_ = s.text[0];
+            v.want_artist_ = s.text[1];
+            v.want_album_ = s.text[2];
+            v.ar_.rng.seed(v.seed_);
+            v.begin(scene, 0, hour > 0, 0);
+            out.scenes++;
+            out.worded += v.ar_.worded;
+            std::string sample = tag + (" " + format_time(pos));
+            StripScene laid;
+            if (std::string bad = v.scene_strips(buffers, pos, sample, laid, r); !bad.empty())
+                return bad;
+            StripRun run{StripPlaces(buffers), tick};
+            strip_run(run, laid, nullptr, INT64_MIN, INT64_MAX, told(scene, -1, sample));
+            note(r, run, run.lost, run.late, -1, sample);
+            if (!pair)
+                return std::string();
+            auto k = std::find_if(kept.begin(), kept.end(), [&](const Kept& e) { return e.sample == sample; });
+            if (k == kept.end())
+                k = kept.insert(k, Kept{sample, std::vector<StripScene>(kTemplates)});
+            k->of[(size_t)scene] = std::move(laid);
+            return std::string();
+        };
+        for (const Sample& s : kSamples)
+            for (int hour = 0; hour <= (s.hour ? 1 : 0); hour++)
+                if (std::string bad = count(s, hour, s.tag, s.pair); !bad.empty())
+                    return bad;
+        for (const Verses& w : kVerses) {
+            auto t = std::make_shared<Words>();
+            for (const char* line : w.line) {
+                t->ms.push_back((int64_t)t->at.size() * 4000);
+                t->at.push_back((uint32_t)t->text.size());
+                t->text += line;
+            }
+            t->at.push_back((uint32_t)t->text.size());
+            v.want_words_ = std::move(t);
+            for (int hour : {0, 1})
+                if (std::string bad = count(kSamples[2], hour, w.tag, w.pair); !bad.empty())
+                    return bad;
+            v.want_words_ = nullptr;
+        }
+    }
+    for (const Kept& k : kept)
+        for (int scene = 0; scene < kTemplates; scene++) {
+            const StripScene& a = k.of[(size_t)scene];
+            int64_t early = a.end - kStripEarlyMs, stop = a.gone + ms(tok::motion_saverGapMin) + kStripPairMs;
+            StripRun alone{StripPlaces(buffers), tick};
+            strip_run(alone, a, nullptr, INT64_MIN, early, [](const StripPiece&, int64_t) {});
+            for (int next = 0; next < kTemplates; next++) {
+                if (next == scene)
+                    continue;
+                StripRun run = alone;
+                run.held = 0;
+                strip_run(run, a, &k.of[(size_t)next], early, stop, told(scene, next, k.sample));
+                int lost = run.lost - alone.lost;
+                note(out.of[scene], run, lost, run.late - alone.late, next, k.sample);
+                out.pairs++;
+                if (lost > out.pair.lost || (lost == out.pair.lost && run.held > out.pair.held)) {
+                    out.worst = scene;
+                    out.pair.with = next;
+                    out.pair.lost = lost;
+                    out.pair.held = run.held;
+                    out.pair.at = run.when;
+                    out.pair.sample = k.sample;
+                }
+            }
+        }
+    SceneRow& a = out.all;
+    for (int scene = 0; scene < kTemplates; scene++) {
+        const SceneRow& r = out.of[scene];
+        if (r.held > a.held) {
+            a.held = r.held;
+            a.at = r.at;
+            a.with = r.with;
+            a.sample = r.sample;
+        }
+        if (r.quads > a.quads) {
+            a.quads = r.quads;
+            a.lane = r.lane;
+        }
+        a.pieces = std::max(a.pieces, r.pieces);
+        a.frame = std::max(a.frame, r.frame);
+        a.send = std::max(a.send, r.send);
+        a.first = std::max(a.first, r.first);
+        a.lost += r.lost;
+        a.late += r.late;
+        a.half.insert(a.half.end(), r.half.begin(), r.half.end());
+    }
+    return std::string();
+}
+#endif
+
 void Saver::set_mv(bool on, bool known, int64_t now)
 {
     mv_want_ = on;

@@ -16786,6 +16786,53 @@ int run_pool()
             return 1;
         }
     }
+#ifndef FD_ALSA
+    constexpr int kGpuLaneQuads = 24;
+    using Buffer = StripPlaces::Buffer;
+    constexpr Buffer kWord = kPortraitW == 1080   ? Buffer{2518, 1293, 2518}
+                             : kPortraitW == 480 ? Buffer{1678, 862, 839}
+                                                 : Buffer{1678, 862, 1678};
+    Saver::StripBuffers bufs(kPortraitW == 480 || board::kGlOwnCopy ? 3 : 4, kWord);
+    if (board::kGlOwnCopy)
+        bufs.insert(bufs.end(), 3, Buffer{720, 1280, 720});
+    Saver::SceneCensus sc;
+    bad = Saver::scene_census(fonts, bufs, board::kGpuUpTick, sc);
+    if (!bad.empty()) {
+        fprintf(stderr, "funeos: gl %s\n", bad.c_str());
+        return 1;
+    }
+    auto fill = [&](size_t held) { return 100.0 * (double)held / (double)sc.room; };
+    auto pair = [](int scene, int next) {
+        return std::string(Saver::name(scene)) + (next < 0 ? std::string() : std::string("+") + Saver::name(next));
+    };
+    auto list = [](const std::vector<const char*>& ids) {
+        std::string s;
+        for (const char* id : ids)
+            s += (s.empty() ? "" : ",") + std::string(id);
+        return s.empty() ? std::string("none") : s;
+    };
+    auto census = [&](const std::string& name, const Saver::SceneRow& r, const std::string& tail) {
+        bool over = r.quads > kGpuLaneQuads || r.frame > board::kFrameOps;
+        fprintf(stderr,
+                "scene census %s held %zu fill %.1f at %lld ms %s with %s pieces %d quads %d %s frame %d send %zu first %zu "
+                "half %s forced %s late %d short %d%s%s\n",
+                name.c_str(), r.held, fill(r.held), (long long)r.at, r.sample.c_str(),
+                r.with < 0 ? "none" : Saver::name(r.with), r.pieces, r.quads, r.lane, r.frame, r.send, r.first,
+                list(r.half).c_str(), list(r.forced).c_str(), r.late, r.lost, tail.c_str(), over ? " over" : "");
+    };
+    for (int i = 0; i < Saver::kTemplates; i++)
+        census(Saver::name(i), sc.of[i], "");
+    char tail[320];
+    snprintf(tail, sizeof tail,
+             " worst %s fill %.1f at %lld ms %s short %d clean %.1f scenes %d worded %d pairs %d buffers %zu of %zu",
+             pair(sc.worst, sc.pair.with).c_str(), fill(sc.pair.held), (long long)sc.pair.at,
+             sc.pair.sample.c_str(), sc.pair.lost, fill(sc.clean), sc.scenes, sc.worded, sc.pairs, bufs.size(),
+             sc.room);
+    census("all", sc.all, tail);
+    for (const Saver::SceneLost& e : sc.lost)
+        fprintf(stderr, "scene census short %s at %lld ms %s lane %s px %d piece %dx%d\n",
+                pair(e.scene, e.next).c_str(), (long long)e.at, e.sample.c_str(), e.lane, e.px, e.w, e.h);
+#endif
     uint64_t kb = gpu_pool_bytes(cls, 3) >> 10, bound = (uint64_t)board::kGpuPoolKb;
     printf("pool %llu KiB bound %llu KiB\n", (unsigned long long)kb, (unsigned long long)bound);
     if (kb <= bound)

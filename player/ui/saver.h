@@ -25,6 +25,7 @@
 #include "frame.h"
 #include "mvlook.h"
 #include "nowplaying.h"
+#include "stripplaces.h"
 
 namespace fd {
 
@@ -501,6 +502,32 @@ public:
     bool mv_layer(uint16_t id, LayerRef& r) const;
     static int mv_w();
     static int mv_h();
+#ifndef FD_ALSA
+    using StripBuffers = std::vector<StripPlaces::Buffer>;
+    struct SceneRow {
+        size_t held = 0, send = 0, first = 0;
+        int pieces = 0, quads = 0, frame = 0, lost = 0, late = 0, with = -1;
+        int64_t at = 0;
+        std::string sample;
+        const char* lane = "";
+        std::vector<const char*> half, forced;
+    };
+    struct SceneLost {
+        int scene = 0, next = -1;
+        int64_t at = 0;
+        const char* lane = "";
+        int px = 0, w = 0, h = 0;
+        std::string sample;
+    };
+    struct SceneCensus {
+        SceneRow of[kTemplates], all, pair;
+        int worst = 0, scenes = 0, worded = 0, pairs = 0;
+        size_t room = 0, clean = 0;
+        std::vector<SceneLost> lost;
+    };
+    static std::string scene_census(Fonts& fonts, const StripBuffers& buffers, int64_t tick,
+                                    SceneCensus& out);
+#endif
     void set_seed(uint32_t s) { seed_ = s; }
     void set_freed(std::function<void()> f) { freed_ = std::move(f); }
     void set_charge(std::shared_ptr<std::atomic<uint32_t>> c) { charge_ = std::move(c); }
@@ -1148,6 +1175,72 @@ private:
                std::vector<Quad>& q, const Letter* only = nullptr) const;
     void quads_of(const Lane& l, int64_t now, std::vector<Quad>& out, const Letter* only = nullptr) const;
     void glyphs_of(const Lane& l, int c, const std::vector<G>& v, size_t& g0, size_t& g1) const;
+#ifndef FD_ALSA
+    static constexpr int kStripPrice = 150, kStripLong = 4, kSceneQuads = 6;
+    static constexpr size_t kLostLines = 12;
+    static constexpr fx kStripTwice = 52 * kOne;
+    static constexpr int64_t kStripAheadMs = 500, kStripStepMs = 100, kStripWhooshMs = 50, kStripFreeMs = 50,
+                             kStripEarlyMs = 400, kStripPairMs = 1000, kStripTickMs = 17;
+    struct Strip {
+        size_t g0 = 0, g1 = 0;
+        Rect ink;
+        int w = 0, h = 0;
+    };
+    struct StripSet {
+        const std::vector<G>* g = nullptr;
+        std::vector<Strip> of[2];
+        std::vector<int> at[2];
+        std::vector<uint8_t> on[2], kept;
+    };
+    struct StripLane {
+        size_t lane = 0;
+        StripSet text, time, next;
+        bool half = false, last = false;
+    };
+    struct StripSpan {
+        int c0 = 0, c1 = -1;
+        int64_t lo = 0, hi = 0;
+    };
+    struct StripPiece {
+        int64_t from = 0, to = 0;
+        int w = 0, h = 0, px = 0;
+        bool tile = false;
+        const char* lane = "";
+    };
+    struct StripScene {
+        std::vector<StripPiece> v;
+        int64_t end = 0, gone = 0;
+    };
+    struct StripEvent {
+        int64_t at = 0;
+        bool take = false;
+        int of = 0;
+        size_t i = 0;
+        const StripPiece* p = nullptr;
+        int64_t due = 0;
+    };
+    struct StripRun {
+        StripPlaces places;
+        int64_t tick = 1;
+        std::vector<StripEvent> wait;
+        std::vector<int> at[2];
+        std::vector<std::pair<int64_t, size_t>> sent;
+        size_t held = 0;
+        int64_t when = 0;
+        int n = 0, pieces = 0, lost = 0, late = 0;
+    };
+    static bool cut_strips(const std::vector<G>& g, size_t g0, size_t g1, int zoom, const StripBuffers& in,
+                           std::vector<Strip>& out);
+    bool lane_strips(StripLane& k, const StripBuffers& in) const;
+    StripSpan strip_span(const Lane& l, int64_t a, int64_t b) const;
+    int strip_copies(const Lane& l, const std::vector<G>& v, const Strip& p, const StripSpan& at) const;
+    int strip_moment(const StripLane& k, StripSet& s, int64_t t);
+    std::string scene_strips(const StripBuffers& in, int64_t pos, const std::string& sample, StripScene& out,
+                             SceneRow& r);
+    static void strip_run(StripRun& r, const StripScene& a, const StripScene* b, int64_t lo, int64_t hi,
+                          const std::function<void(const StripPiece&, int64_t)>& lost);
+    static size_t strip_send(std::vector<std::pair<int64_t, size_t>> sent);
+#endif
     int draw(bool other);
     int draw_on(std::mt19937& rng, bool other) const;
     void take_strings();

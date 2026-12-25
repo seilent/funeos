@@ -17,6 +17,9 @@ namespace fd {
 
 class Ident;
 class Persist;
+enum class ChgDone : uint8_t;
+struct ChgBuilt;
+struct ChgRewrite;
 struct ChgScope;
 
 constexpr const char* kLogDir = "log";
@@ -124,7 +127,14 @@ private:
     void schedule(const ScopeRef& s);
     void job(const ScopeRef& s, const std::string& path, std::function<void()> fn, std::function<void()> failed);
     bool flush(const ScopeRef& s);
-    bool compact(const ScopeRef& s);
+    void compact(const ScopeRef& s);
+    void next(const ScopeRef& s, const std::shared_ptr<ChgRewrite>& run);
+    void compact_job(const ScopeRef& s, const std::shared_ptr<ChgRewrite>& run);
+    void compacted(const ScopeRef& s, ChgRewrite& run, ChgBuilt& nb, size_t after);
+    void again(const ScopeRef& s, const ChgRewrite& run, const char* why, bool now);
+    void spoiled(const ScopeRef& s, const ChgRewrite& run, ChgDone r, ChgBuilt& nb, int err);
+    static void forsake(ChgScope& s);
+    bool rewriting(const ChgScope& s) const;
     void failed(const ScopeRef& s, int err);
     bool to_pend(const ScopeRef& s);
     void seen(const ScopeRef& s);

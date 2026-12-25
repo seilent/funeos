@@ -111,7 +111,7 @@ public:
     static const std::string kNoText;
     static constexpr int64_t kAskHoldMs = 3000;
     static constexpr int64_t kLayLeadMs = 500;
-    static constexpr int64_t kAskTickMs = 1000;
+    static constexpr int64_t kAskTickMs = 1000, kAskRestMs = 100;
     static constexpr int64_t kHeldTickMs = 16;
     static constexpr int64_t kWordSlackMs = 250;
     static constexpr int64_t kGridMs = 16;
@@ -1703,6 +1703,19 @@ private:
     std::function<Art()> art_;
     uint32_t slot_waits_ = 0, thumb_draws_ = 0, swaps_ = 0;
     uint64_t swap_room_ = 0;
+    struct AskKey {
+        int64_t scene = -1;
+        uint32_t lay = 0, lane = 0, art = 0;
+        size_t held = 0;
+
+        bool operator==(const AskKey& o) const
+        {
+            return scene == o.scene && lay == o.lay && lane == o.lane && art == o.art && held == o.held;
+        }
+    };
+    AskKey ask_key_;
+    int64_t asked_whole_ = -kAskRestMs;
+    bool ask_still(int64_t now) const;
     int64_t tile_hold_ = -1;
     std::vector<std::pair<const Spec*, std::shared_ptr<TileJob>>> early_;
     int64_t early_at_ = -1;

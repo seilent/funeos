@@ -8923,12 +8923,43 @@ void Saver::ask(int64_t now)
     if (!visible(now) || hiding())
         return;
     ar_.asked_at = now;
+    AskKey key{ar_.scene_at, lay_gen_, lane_gen_, art_gen_, window_.size()};
+    if (now >= asked_whole_ && now < asked_whole_ + kAskRestMs && key == ask_key_ && ask_still(now))
+        return;
     mark_++;
     fonts_.ahead_round();
     want_all(now);
     if (mv_on_)
         mv_want(now);
     prune(now);
+    ask_key_ = {ar_.scene_at, lay_gen_, lane_gen_, art_gen_, window_.size()};
+    bool whole = std::all_of(window_.begin(), window_.end(), [](const Held& h) { return h.ready; });
+    asked_whole_ = whole ? now : -kAskRestMs;
+}
+
+bool Saver::ask_still(int64_t now) const
+{
+    if (!shown_ || mv_on_ || mv_want_ || warming_ || keyed_ || cut_due_ >= 0 || start_at_ >= 0 || now < key_until_ ||
+        swap_room_ || !early_.empty() || now + kAskRestMs >= scene_end())
+        return false;
+    for (const Lane& l : ar_.lanes) {
+        if (l.skip)
+            continue;
+        int64_t lead = lane_on(l) - kLeadMs;
+        if (now + kAskRestMs >= l.out)
+            return false;
+        if (l.spec->src != Src::Art) {
+            if (asked_whole_ < lead && now >= lead)
+                return false;
+            continue;
+        }
+        if (l.took && l.job && !lane_in(l, now))
+            return false;
+        bool soon = now + kAskRestMs >= lead || held_for((size_t)(&l - ar_.lanes.data()));
+        if (l.art_wait || l.swap || (l.job ? !l.took : soon))
+            return false;
+    }
+    return true;
 }
 
 void Saver::want_all(int64_t now)

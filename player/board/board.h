@@ -69,6 +69,7 @@ constexpr int kGlOwnAhead = 0;
 constexpr bool kGlPageOver = false;
 constexpr size_t kTilesLow = 0;
 constexpr long kTilesFreeKb = 0;
+constexpr uint32_t kImageInstallSeq = 0;
 constexpr int kFrameOps = 96;
 constexpr long kGlBufKb = 0;
 constexpr SetupForm kSetupForm = SetupForm::None;

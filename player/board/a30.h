@@ -360,14 +360,17 @@ constexpr UpdateKind kUpdateKind = UpdateKind::NwRec;
 constexpr const char* kUpdateFile = "a50.upg";
 constexpr const char* kSignFile = "a50.upg";
 constexpr const char* kNvpSet = "a50";
+constexpr uint32_t kImageInstallSeq = UINT32_MAX;
 #elif defined(FD_BOARD_A40)
 constexpr const char* kUpdateFile = "a40.upg";
 constexpr const char* kSignFile = "a40.upg";
 constexpr const char* kNvpSet = "a40";
+constexpr uint32_t kImageInstallSeq = UINT32_MAX;
 #else
 constexpr const char* kUpdateFile = "a30.upg";
 constexpr const char* kSignFile = "a30.upg";
 constexpr const char* kNvpSet = "a30";
+constexpr uint32_t kImageInstallSeq = UINT32_MAX;
 #endif
 constexpr NvpSet kNvpSets[] = {
     {"a30", 0x220000, "fe5f7a1a05e842653c760a21a48aa2bb893b4738aafb10c539b36ba4e605b1d4"},

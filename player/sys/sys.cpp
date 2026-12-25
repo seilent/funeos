@@ -90,8 +90,6 @@ inline int stage_space(const std::string& dir, uint64_t& avail, uint64_t& total)
     return e;
 }
 
-constexpr uint32_t kCardImageSeq = UINT32_MAX;
-
 }
 
 Sys::Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, const std::string& data_dir,
@@ -1029,10 +1027,13 @@ void Sys::poll_update()
 
 std::string Sys::card_writer()
 {
-    if (board::kUpdateKind == board::UpdateKind::NwRec && fw_seq_ < kCardImageSeq)
-        return kCardImageSeq == UINT32_MAX ? "image installs on the unit are off"
-                                           : "image seq " + std::to_string(fw_seq_) + " is under the card install seq " +
-                                                 std::to_string(kCardImageSeq);
+    if constexpr (board::kImageInstallSeq > 0) {
+        if (fw_seq_ < board::kImageInstallSeq)
+            return board::kImageInstallSeq == UINT32_MAX ? "image installs on the unit are off"
+                                                         : "image seq " + std::to_string(fw_seq_) +
+                                                               " is under the image install seq " +
+                                                               std::to_string(board::kImageInstallSeq);
+    }
     return writer_.present() ? "" : "no writer";
 }
 

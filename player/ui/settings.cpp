@@ -2653,7 +2653,7 @@ void SettingsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     page_ground(c, kScreen, ui_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
-    bool moving = motion_.active(now) || chrome_.moving(now);
+    bool moving = motion_.active(now) || chrome_.repaints(now);
     c.set_clip(content_rect());
     if (motion_.active(now) && !rest_)
         draw_motion(c, now);

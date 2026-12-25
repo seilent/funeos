@@ -440,7 +440,7 @@ void UsbDacPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);
-    bool moving = motion_.active(now) || chrome_.moving(now);
+    bool moving = motion_.active(now) || chrome_.repaints(now);
     c.set_clip(content_rect());
     if (motion_.active(now) && !rest_)
         draw_motion(c, now);
@@ -614,7 +614,7 @@ Rect UsbDacPage::update(Canvas& c, int64_t now)
 {
     if (unavailable(now) != shown_unavailable_)
         build(now);
-    if (dirty_ || press_dirty_ || motion_.active(now) || chrome_.moving(now) || (pivot_ == Eq && eq_.dirty())) {
+    if (dirty_ || press_dirty_ || motion_.active(now) || chrome_.repaints(now) || (pivot_ == Eq && eq_.dirty())) {
         render(c, now, 0, false);
         return kScreen;
     }

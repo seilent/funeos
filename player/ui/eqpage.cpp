@@ -210,7 +210,7 @@ void EqPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     if (!bare && !chrome().draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);
-    bool moving = motion_.active(now) || chrome().moving(now);
+    bool moving = motion_.active(now) || chrome().repaints(now);
     c.set_clip(content_rect());
     if (motion_.active(now) && !rest_)
         draw_motion(c, now);

@@ -53,6 +53,8 @@ public:
     int from_slot_for(int i, int dir) const;
     int step(int d) const;
     bool moving(int64_t now) const;
+    void set_apart(bool on) { apart_ = on; }
+    bool repaints(int64_t now) const { return !apart_ && moving(now); }
     void land() { at_ = -1000000; }
     void shift(int64_t d) { at_ += d; }
     int header_w64() const { return header_w64_[(int)case_]; }
@@ -164,7 +166,7 @@ private:
     int active_ = 0, from_active_ = 0, from_slot_ = 0;
     int64_t at_ = -1000000, press_at_ = -1000000;
     int press_ = kNoPress;
-    bool up_ = false;
+    bool up_ = false, apart_ = false;
 };
 
 uint64_t stamp_mix(std::initializer_list<uint64_t> parts);

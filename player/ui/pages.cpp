@@ -794,7 +794,7 @@ void HistoryPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, boo
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);
-    bool moving = motion_.active(now) || chrome_.moving(now);
+    bool moving = motion_.active(now) || chrome_.repaints(now);
     Rect area = content_rect();
     c.set_clip(area);
     if (motion_.active(now) && !rest_)

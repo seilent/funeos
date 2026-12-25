@@ -1018,7 +1018,7 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);
-    bool moving = motion_.active(now) || chrome_.moving(now);
+    bool moving = motion_.active(now) || chrome_.repaints(now);
     if (!draw_name(c, 0))
         retry_ = true;
     {

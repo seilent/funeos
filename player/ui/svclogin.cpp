@@ -371,7 +371,7 @@ void SvcLoginPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bo
     drawn_left_ = count_left(now);
     drawn_shown_ = shown(now);
     drawn_at_ = now;
-    dirty_ = retry_ || chrome_.moving(now);
+    dirty_ = retry_ || chrome_.repaints(now);
 }
 
 DetailPage::Act SvcLoginPage::act(int64_t now)

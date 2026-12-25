@@ -1579,7 +1579,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
     drawn_off_ = pane().offset();
     c.set_clip(kScreen);
     drawn_at_ = now;
-    dirty_ = retry_ || motion_.active(now) || chrome_.moving(now);
+    dirty_ = retry_ || motion_.active(now) || chrome_.repaints(now);
 }
 
 void SvcPage::key_down(int64_t now)

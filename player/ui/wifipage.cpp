@@ -679,7 +679,7 @@ void WifiPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);
-    bool moving = motion_.active(now) || chrome_.moving(now);
+    bool moving = motion_.active(now) || chrome_.repaints(now);
     c.set_clip(content_rect());
     if (motion_.active(now) && !rest_)
         draw_motion(c, now);
@@ -735,7 +735,7 @@ bool WifiPage::held(int64_t now, HeldRows* out) const
 
 Rect WifiPage::update(Canvas& c, int64_t now)
 {
-    if (dirty_ || motion_.active(now) || chrome_.moving(now)) {
+    if (dirty_ || motion_.active(now) || chrome_.repaints(now)) {
         render(c, now, 0, false);
         return kScreen;
     }

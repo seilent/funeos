@@ -58629,6 +58629,8 @@ bool App::rows_frame(int64_t now, Presenter& p, Rect& d)
     for (int i = 0; i < n; i++)
         l.add(owed[i]);
     l.add(g.r);
+    if (const Chrome* ch = strip_at(id, now) != strip_at_ ? chrome_of(id) : nullptr)
+        l.add(ch->label_band());
     if (t != m.thumb)
         l.add(thumb_column(t, m.thumb));
     if (toast)
@@ -58661,6 +58663,7 @@ bool App::rows_frame(int64_t now, Presenter& p, Rect& d)
         press_chrome_drew();
     if (full)
         page_full_ = false;
+    strip_at_ = strip_at(id, now);
     rest_say_shown(v, now, "rows", false);
     rest_shown_ = v;
     list_shown_ = list_ver_;
@@ -59715,7 +59718,12 @@ Rect App::rest_take(PageId id, int64_t now)
     if (lead)
         Press::marks = &marks;
     tiles_.mute(true);
+    Chrome* ch = chrome_of(id);
+    if (ch)
+        ch->set_apart(true);
     Rect r = update_page(id, c, now);
+    if (ch)
+        ch->set_apart(false);
     tiles_.mute(false);
     Press::marks = was;
     Press::undo(marks);

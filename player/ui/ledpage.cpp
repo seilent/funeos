@@ -216,7 +216,7 @@ void LedPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     drawn_at_ = now;
     mark(now);
     press_dirty_ = false;
-    dirty_ = retry_ || chrome_.moving(now);
+    dirty_ = retry_ || chrome_.repaints(now);
 }
 
 bool LedPage::animating(int64_t now) const

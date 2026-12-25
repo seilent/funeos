@@ -350,7 +350,7 @@ void PairPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     draw_content(c, now);
     c.set_clip(kScreen);
     drawn_secs_ = bt_seconds(m_, now);
-    dirty_ = retry_ || chrome_.moving(now);
+    dirty_ = retry_ || chrome_.repaints(now);
 }
 
 Rect PairPage::count_rect() const
@@ -364,7 +364,7 @@ Rect PairPage::update(Canvas& c, int64_t now)
 {
     if (!dirty_ && !animating(now))
         return {};
-    if (dirty_ || retry_ || chrome_.moving(now) || chrome_.moving(now_) || word_of(count()) != word_of(shown_count_)) {
+    if (dirty_ || retry_ || chrome_.repaints(now) || chrome_.repaints(now_) || word_of(count()) != word_of(shown_count_)) {
         render(c, now, 0, false);
         return kScreen;
     }

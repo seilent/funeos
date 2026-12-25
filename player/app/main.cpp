@@ -19475,7 +19475,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                         svc->set_clock(net_clock.tls_now() * 1000, (uint8_t)net_clock.source(),
                                        net_clock.anchor_s());
 #endif
-                    if constexpr (mem::kChargeCopies)
+                    if constexpr (mem::kCountCopies)
                         app.copies_beat();
                     if constexpr (board::kMem.ledger)
                         mem::g_rings.store(size_t(stream_pool.mapped()) * fa::kPoolChunk, std::memory_order_relaxed);

@@ -41506,7 +41506,7 @@ bool App::home_check_live() const
 
 void App::copies_scan()
 {
-    if constexpr (mem::kChargeCopies) {
+    if constexpr (mem::kCountCopies) {
         size_t held = leave_twin_.held_bytes() + np_page_.held_bytes() + twin_free_.held_bytes() +
                       mem::block(twin_free_m_.capacity()) + over_scr_.held_bytes() +
                       mem::block(qp_band_px_.capacity() * sizeof(Pix)) + mem::block(qp_band_m_.capacity()) +
@@ -41542,6 +41542,11 @@ void App::copies_beat()
         copies_scan();
         if (still(now_) && tiles_.give_moved())
             copies_give();
+    } else if constexpr (mem::kCountCopies) {
+        if (mem::copies_due()) {
+            copies_scan();
+            mem::copies_line();
+        }
     }
 }
 

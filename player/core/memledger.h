@@ -18,7 +18,8 @@ enum class Count : int { TileHits, TileMisses, PendingFrames, Bursts, BurstBytes
 enum class Copy : int { Twins, Pages, Scratch, Kinds };
 
 constexpr int kSlots = 32;
-constexpr bool kChargeCopies = board::kMem.ledger && board::kBackend == board::BackendKind::Gl;
+constexpr bool kCountCopies = board::kBackend == board::BackendKind::Gl;
+constexpr bool kChargeCopies = board::kMem.ledger && kCountCopies;
 static_assert(kChargeCopies || board::kMem.copies == 0, "a copies reserve needs the copies charge");
 
 struct Slot {
@@ -266,6 +267,15 @@ inline void start_line(const char* meminfo)
 }
 
 inline bool ten_s_beat() { return ++g_beats % 5 == 0; }
+
+inline bool copies_due() { return ++g_beats % 30 == 0 && log_info_on(); }
+
+inline void copies_line()
+{
+    auto kb = [](Copy k) { return g_copies[(int)k].load(std::memory_order_relaxed) / 1024; };
+    log_info("funeos: mem copies: twins %zu kB, pages %zu kB, scratch %zu kB\n", kb(Copy::Twins), kb(Copy::Pages),
+             kb(Copy::Scratch));
+}
 
 inline void line(uint32_t reads)
 {

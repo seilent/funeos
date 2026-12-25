@@ -652,7 +652,7 @@ void App::start(int64_t now)
         int a1 = 0, a2 = 0;
         saver_.pair_a(now, a1, a2);
         g = a2 >= 128 ? saver_.laid_frame() : a1 >= 128 ? saver_.laid_ground() : nullptr;
-        gen = saver_.ground_gen();
+        gen = a2 >= 128 ? saver_.frame_gen() : saver_.ground_gen();
         return true;
     });
     saver_.set_freed([this] { room_freed(); });

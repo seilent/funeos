@@ -1,0 +1,24 @@
+From: Eric Dumazet <edumazet@google.com>
+Date: Sat, 15 Jun 2019 17:47:27 -0700
+Subject: [PATCH] tcp: enforce tcp_min_snd_mss in tcp_mtu_probing()
+
+The MSS search of MTU probing could end below net.ipv4.tcp_min_snd_mss.
+The search now stays at or above it.
+
+CVE: CVE-2019-11479
+Upstream: 967c05aee439e6e5d7d805e195b3a20ef5c433d6
+Taken from: linux-4.4.y f938ae0ce5ef7b693125b918509b941281afc957 (v4.4.182)
+Dropped: none
+Changes: none, the hunk at this tree's line numbers
+---
+diff --git a/net/ipv4/tcp_timer.c b/net/ipv4/tcp_timer.c
+--- a/net/ipv4/tcp_timer.c
++++ b/net/ipv4/tcp_timer.c
+@@ -117,6 +117,7 @@ static void tcp_mtu_probing(struct inet_
+ 			mss = tcp_mtu_to_mss(sk, icsk->icsk_mtup.search_low) >> 1;
+ 			mss = min(net->ipv4.sysctl_tcp_base_mss, mss);
+ 			mss = max(mss, 68 - tp->tcp_header_len);
++			mss = max(mss, net->ipv4.sysctl_tcp_min_snd_mss);
+ 			icsk->icsk_mtup.search_low = tcp_mss_to_mtu(sk, mss);
+ 			tcp_sync_mss(sk, icsk->icsk_pmtu_cookie);
+ 		}

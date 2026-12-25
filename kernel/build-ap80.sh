@@ -16,6 +16,10 @@ patches=(
     0015-ALSA-pcm-705600-Hz-as-on-the-vendor-kernel.patch
     0018-usb-gadget-uac-sa-safety.patch
     0027-usb-dwc2-new-ctrl-buff-holds-back-to-back-setups.patch
+    0119-tcp-limit-payload-size-of-sacked-skbs.patch
+    0120-tcp-tcp_fragment-should-apply-sane-memory-limits.patch
+    0121-tcp-add-tcp_min_snd_mss-sysctl.patch
+    0122-tcp-enforce-tcp_min_snd_mss-in-tcp_mtu_probing.patch
     v1-kbuild-gzip-n.patch
     ap80-dts.patch
     ap80-x1000-wdt.patch

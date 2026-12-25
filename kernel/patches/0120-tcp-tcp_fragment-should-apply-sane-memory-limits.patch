@@ -1,0 +1,104 @@
+From: Eric Dumazet <edumazet@google.com>
+Date: Sat, 15 Jun 2019 17:40:56 -0700
+Subject: [PATCH] tcp: tcp_fragment() should apply sane memory limits
+
+A peer could make the sender cut its retransmit queue into tiny skbs, each
+with the overhead of a full one. tcp_fragment now refuses a split once half
+of the memory the queue takes is more than the send buffer and two full
+size skbs, and counts it as TCPWqueueTooBig. The first and the last skb of
+the retransmit queue can always be split, so a socket with a small send
+buffer still sends after a loss.
+
+CVE: CVE-2019-11478
+Upstream: f070ef2ac66716357066b683fb0baf55f8191a2e,
+ b6653b3629e5b88202be3c9abc44713973f5c4b4 and
+ b617158dc096709d8600c53b6052144d12b89fab
+Taken from: linux-4.4.y ad472d3a9483abc155e1644ad740cd8c039b5170 (v4.4.182),
+ 46c7b5d6f2a51c355b29118814fbfbdb79c35656 (v4.4.184),
+ 5917ca48053447dac0e13c51ed7d4e2471a1cbc9 (v4.4.189) and
+ 1a48b39d1885a7a1fe92e96ada091b7b1ea6dd35 (v4.4.191)
+Dropped: upstream's comments above the limit, on the empty retransmit
+ queue and beside the new counter
+Changes: as one patch, the state the four commits end at: the second
+ and third loosen the first one's limit, and 1a48b39d1885, a fix for
+ the stable trees alone, keeps tcp_rtx_queue_tail off the skb before
+ the first when nothing waits for an acknowledgement
+---
+diff --git a/include/net/tcp.h b/include/net/tcp.h
+--- a/include/net/tcp.h
++++ b/include/net/tcp.h
+@@ -1522,6 +1522,26 @@ static inline void tcp_init_send_head(st
+ 	sk->sk_send_head = NULL;
+ }
+ 
++static inline struct sk_buff *tcp_rtx_queue_head(const struct sock *sk)
++{
++	struct sk_buff *skb = tcp_write_queue_head(sk);
++
++	if (skb == tcp_send_head(sk))
++		skb = NULL;
++
++	return skb;
++}
++
++static inline struct sk_buff *tcp_rtx_queue_tail(const struct sock *sk)
++{
++	struct sk_buff *skb = tcp_send_head(sk);
++
++	if (skb == tcp_write_queue_head(sk))
++		return NULL;
++
++	return skb ? tcp_write_queue_prev(sk, skb) : tcp_write_queue_tail(sk);
++}
++
+ static inline void __tcp_add_write_queue_tail(struct sock *sk, struct sk_buff *skb)
+ {
+ 	__skb_queue_tail(&sk->sk_write_queue, skb);
+diff --git a/include/uapi/linux/snmp.h b/include/uapi/linux/snmp.h
+--- a/include/uapi/linux/snmp.h
++++ b/include/uapi/linux/snmp.h
+@@ -280,6 +280,7 @@ enum
+ 	LINUX_MIB_TCPKEEPALIVE,			/* TCPKeepAlive */
+ 	LINUX_MIB_TCPMTUPFAIL,			/* TCPMTUPFail */
+ 	LINUX_MIB_TCPMTUPSUCCESS,		/* TCPMTUPSuccess */
++	LINUX_MIB_TCPWQUEUETOOBIG,
+ 	__LINUX_MIB_MAX
+ };
+ 
+diff --git a/net/ipv4/proc.c b/net/ipv4/proc.c
+--- a/net/ipv4/proc.c
++++ b/net/ipv4/proc.c
+@@ -302,6 +302,7 @@ static const struct snmp_mib snmp4_net_l
+ 	SNMP_MIB_ITEM("TCPKeepAlive", LINUX_MIB_TCPKEEPALIVE),
+ 	SNMP_MIB_ITEM("TCPMTUPFail", LINUX_MIB_TCPMTUPFAIL),
+ 	SNMP_MIB_ITEM("TCPMTUPSuccess", LINUX_MIB_TCPMTUPSUCCESS),
++	SNMP_MIB_ITEM("TCPWqueueTooBig", LINUX_MIB_TCPWQUEUETOOBIG),
+ 	SNMP_MIB_SENTINEL
+ };
+ 
+diff --git a/net/ipv4/tcp_output.c b/net/ipv4/tcp_output.c
+--- a/net/ipv4/tcp_output.c
++++ b/net/ipv4/tcp_output.c
+@@ -1139,6 +1139,7 @@ int tcp_fragment(struct sock *sk, struct
+ 	struct tcp_sock *tp = tcp_sk(sk);
+ 	struct sk_buff *buff;
+ 	int nsize, old_factor;
++	long limit;
+ 	int nlen;
+ 	u8 flags;
+ 
+@@ -1149,6 +1150,14 @@ int tcp_fragment(struct sock *sk, struct
+ 	if (nsize < 0)
+ 		nsize = 0;
+ 
++	limit = sk->sk_sndbuf + 2 * SKB_TRUESIZE(GSO_MAX_SIZE);
++	if (unlikely((sk->sk_wmem_queued >> 1) > limit &&
++		     skb != tcp_rtx_queue_head(sk) &&
++		     skb != tcp_rtx_queue_tail(sk))) {
++		NET_INC_STATS(sock_net(sk), LINUX_MIB_TCPWQUEUETOOBIG);
++		return -ENOMEM;
++	}
++
+ 	if (skb_unclone(skb, gfp))
+ 		return -ENOMEM;
+ 

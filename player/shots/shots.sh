@@ -273,6 +273,8 @@ shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
 [[ $board == v1 ]] && shot_list+=(btnp:1000:cases gswipe:48:nppair:@Lyrics_Busy:@Lyrics_Bright
     npalbum:1000:clear:@Köln_Köln_Köln_Köln npalbum:1000:cut:@Ģirģa_Ģirģa_Ģirģa_Ģirģa
     npalbum:1000:title:@Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ)
+[[ $board == ap80 ]] && shot_list+=(npalbum:1000:title:@Ễg_Ấy_Ễg_Ấy_Ễg_Ấy
+    npalbum:1000:titlenext:@Ễg_Ấy_Ễg_Ấy_Ễg_Ấy npalbum:1000:titlenav:@Ễg_Ấy_Ễg_Ấy_Ễg_Ấy)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:2500 bookpage:2500:long bookhist:1000 bookhist:500:sheet
     bookhist:500:sheet:qpoff)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:1000:rows bookpage:1000:long:rows bookhist:1000:sheet:end

@@ -3787,13 +3787,13 @@ int NowPlaying::column_top() const { return kLay.column ? px(slot_y(0)) - px(tok
 
 void NowPlaying::wake_bands(Rect* out) const
 {
-    int down = cover_shown() ? 0 : drop_ref(shown_).down, art = art_dy(), title = title_dy();
+    int down = cover_shown() ? 0 : drop_ref(shown_).down, art = art_dy();
     int e[kWakeBands + 1] = {0,
                              px(tok::npBackRingY + tok::npBackRing),
                              std::min(px(tok::npArtTop) + art + down, column_top()),
                              bar_rect().y1,
-                             px((tok::npProgressY + tok::npTimeBaseline + kTitleTop) / 2) + (under_dy() + title) / 2,
-                             px(tok::npTitleY + tok::npNextDrop / 3) + title + title_add(),
+                             title_split(tok::npProgressY + tok::npTimeBaseline),
+                             next_split(),
                              kLay.column ? kPortraitH : px(ring_y() - tok::npRing / 2 - tok::npRingStroke),
                              kPortraitH};
     for (int i = 1; i <= kWakeBands; i++)
@@ -3904,12 +3904,39 @@ int NowPlaying::drop_of(const Shown& t, Drop& d) const
     d.title_dy = push - cut;
     d.art = push;
     d.next_gap = fonts_.ascent(ns.px) + fonts_.descent(ns.px);
-    d.next_n = 0;
-    bool whole = true;
+    d.next_n = d.split = d.next_split = d.next_dy = 0;
+    d.over = false;
+    int nx64 = to64(tok::npTextX + tok::npNextIndent), next_dy = d.title_dy, tt = 0, tb = 0, ht = 0, hb = 0;
+    bool inked = (t.title.empty() || fonts_.ink_rows(run(ts, t.title, d.head[3], false), tt, tb)) &&
+                 fonts_.ho_band(time_role().style(), ht, hb);
+    int room = ty + tt - px(tok::npProgressY + time_base()) - hb - clear;
+    if (inked && room < 0 && !kLay.land) {
+        fx rings = kLay.column ? ring_y() + tok::npRing / 2 : ring_y() - tok::npRing / 2 - tok::npRingStroke;
+        int low = px(rings) - clear, want = -room;
+        int end = nl > 0 ? floor + fonts_.descent(ns.px) : ty + std::max(tb, fonts_.descent(ts.px));
+        int nudge = std::clamp(low - end, 0, want), shove = nudge, nt = 0, nb = 0;
+        if (nudge < want && nl > 0) {
+            wrap(ns, t.next, nx64, most, d.next_b[0]);
+            inked = fonts_.ink_rows(run(ns, t.next, d.next_b[0], false), nt, nb);
+            int top = px(next_base(0)) + nudge + nt;
+            if (inked)
+                shove = std::clamp((nt < nb ? top - clear : low) - ty - tb, nudge, want);
+            if (inked && nt < nb)
+                d.next_split = top + d.title_dy;
+        }
+        d.title_dy += shove;
+        next_dy += nudge;
+        d.next_dy = nudge;
+        floor += nudge;
+        room += shove;
+        d.split = shove ? ty + d.title_dy + tt - std::min(room, 0) : 0;
+        d.over = room < 0;
+    }
+    bool whole = inked || lyr;
     for (int k = 0, extra = 0; k < nl; k++) {
         TextBlock& b = d.next_b[k];
         const std::string& nt = k ? t.later[(size_t)k - 1] : t.next;
-        int nx64 = to64(tok::npTextX + tok::npNextIndent), first = px(next_base(k)) + d.title_dy + add[3] + extra;
+        int first = px(next_base(k)) + next_dy + add[3] + extra;
         wrap(ns, nt, nx64, most, b);
         whole = whole && b.complete;
         if (first + more(b) * d.next_gap > floor)
@@ -3995,11 +4022,6 @@ int NowPlaying::drop_of(const Shown& t, Drop& d) const
     }
     int low = ll + lb + dy, rest = drop - got - up - dy, mv = 0;
     if (low + rest + clear > under) {
-        int tt = 0, tb = 0, ht = 0, hb = 0;
-        if (!fonts_.ink_rows(run(ts, t.title, d.head[3], false), tt, tb) ||
-            !fonts_.ho_band(time_role().style(), ht, hb))
-            return -1;
-        int room = px(tok::npTitleY) + tt - px(tok::npProgressY + time_base()) - hb - clear;
         mv = std::max(0, std::min(low + rest + clear - under, room));
         dy += std::clamp(under + mv - clear - low, 0, rest);
     }
@@ -4041,6 +4063,24 @@ int NowPlaying::title_add() const
 {
     const Drop& d = screen_drop();
     return std::max(0, (int)d.head[3].lines.size() - 1) * d.gap[3];
+}
+
+int NowPlaying::title_split(fx times) const
+{
+    int at = screen_drop().split;
+    return at ? at : px((times + kTitleTop) / 2) + (under_dy() + title_dy()) / 2;
+}
+
+int NowPlaying::next_split() const
+{
+    int at = screen_drop().next_split;
+    return at ? at : px(tok::npTitleY + tok::npNextDrop / 3) + title_dy() + title_add();
+}
+
+fx NowPlaying::title_bottom() const
+{
+    Scope scope(Fit::Kept, "np");
+    return next_base(std::max(next_lines() - 1, 0)) + fx_div(fx_int(screen_drop().next_dy), ppu());
 }
 
 fx NowPlaying::cut_du() const
@@ -4094,7 +4134,7 @@ void NowPlaying::part_rects(Rect* out) const
         if (cb == 7 && (d.cut >> 1 || d.next_n == 0))
             cb = 8;
     }
-    int art = art_dy(), title = title_dy();
+    int art = art_dy();
     int top = px(tok::npArtistY) - fonts_.ascent(ap);
     if (variant_ || (!shown_.from.empty() && !lyrics_shown()))
         top = std::min(top, px(tok::npFromBaseline) - lift - fonts_.ascent(from_role().style().px));
@@ -4106,8 +4146,8 @@ void NowPlaying::part_rects(Rect* out) const
                std::min(px(tok::npArtTop) + art + (cover_shown() ? 0 : down), column_top()),
                bar.y0,
                bar.y1,
-               px((tok::npProgressY + time_base() + kTitleTop) / 2) + (under_dy() + title) / 2,
-               px(tok::npTitleY + tok::npNextDrop / 3) + title + title_add(),
+               title_split(tok::npProgressY + time_base()),
+               next_split(),
                kLay.column ? kPortraitH : px(ring_y() - tok::npRing / 2 - tok::npRingStroke),
                kPortraitH};
     constexpr int n = (int)(sizeof e / sizeof e[0]);
@@ -4334,6 +4374,15 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
     TextStyle ts = time_role().style();
     Rect band{0, bar_rect().y0, kPortraitW,
               px(tok::npProgressY + time_base()) + under_dy() + fonts_.descent(ts.px) + 1};
+    if (int at = screen_drop().split)
+        band.y1 = std::min(band.y1, at);
+    if (screen_drop().over) {
+        Rect bound = c.bound();
+        render(c, now, false, true, 0, NpParts{}, band);
+        c.set_bound(bound);
+        c.set_clip(kScreen);
+        return band;
+    }
     c.set_clip(band);
     paint_backdrop(c, bd_drawn_, band);
     draw_times(c, now);
@@ -4675,7 +4724,7 @@ int NowPlaying::ring_hit(fx x, fx y) const
         return -1;
     }
     fx lo = kRingX[0] - (kRingX[1] - kRingX[0]) / 2, hi = kRingX[2] + (kRingX[2] - kRingX[1]) / 2;
-    fx top = title_bottom(), bottom = 2 * ring_y() - top;
+    fx top = title_bottom(), bottom = 2 * ring_y() - next_base(std::max(next_lines() - 1, 0));
     if (bottom_band_)
         bottom = std::min(bottom, tok::canvasH - tok::gesture_bottom);
     if (x < lo || x >= hi || y < top || y >= bottom)
@@ -6125,7 +6174,8 @@ std::string NowPlaying::drop_key(const Shown& t) const
 std::string NowPlaying::drop_word(const Drop& d)
 {
     std::string w = std::to_string(std::max(0, d.drop));
-    for (int v : {d.lift, d.down, d.art, d.side, d.title_dy, d.next_n, d.cut, (int)d.album_cut})
+    for (int v : {d.lift, d.down, d.art, d.side, d.title_dy, d.next_n, d.next_n ? d.next_y[0] : 0, d.cut,
+                  (int)d.album_cut})
         w += ',' + std::to_string(v);
     auto block = [&w](const TextBlock& b) {
         w += ',' + std::to_string(b.lines.size()) + (b.complete ? '+' : '-');

@@ -67,7 +67,7 @@ struct NpLay {
     fx lyric_x, lyric_top, lyric_bottom, lyric_nav_bottom, lyric_cap, seek_x0, seek_x1, seek_bottom;
     fx mark_dx, mark_dy, mark_x, mark_y, mark_clip;
     int next_count, next_nav_count, mark_art;
-    bool column;
+    bool column, land;
 };
 
 constexpr NpLay np_lay()
@@ -92,6 +92,7 @@ constexpr NpLay np_lay()
     l.ring_y = land ? tok::npRingYLand : tok::npRingY;
     l.ring_nav_y = land ? tok::npRingYLand - tok::npRingY + tok::npRingNavY : tok::npRingNavY;
     l.column = tok::npRingColumn != 0;
+    l.land = land;
     l.ring_x[0] = l.column ? tok::npRingCx2 : land ? tok::npRingCx0Land : tok::npRingCx0;
     l.ring_x[1] = l.column ? tok::npRingCx2 : land ? tok::npRingCx1Land : tok::npRingCx1;
     l.ring_x[2] = land ? tok::npRingCx2Land : tok::npRingCx2;
@@ -1053,7 +1054,7 @@ public:
         x0 = i == 0 ? lo : i == 1 ? a : b;
         x1 = i == 0 ? a : i == 1 ? b : hi;
         y0 = title_bottom();
-        y1 = 2 * ring_y() - y0;
+        y1 = 2 * ring_y() - next_base(std::max(next_lines() - 1, 0));
         if (bottom_band_)
             y1 = std::min(y1, tok::canvasH - tok::gesture_bottom);
         return x0 < x1 && y0 < y1;
@@ -1087,7 +1088,7 @@ public:
     {
         x0 = np_lay().text_x;
         x1 = tok::canvasW - tok::edge;
-        y0 = np_lay().title_y - fx_mul(tok::capHeight, tok::type_npViewTitle_size);
+        y0 = np_lay().title_y - fx_mul(tok::capHeight, tok::type_npViewTitle_size) + title_du();
         y1 = title_bottom();
     }
     bool seek_area(fx& x0, fx& y0, fx& x1, fx& y1) const
@@ -1097,7 +1098,7 @@ public:
         x0 = np_lay().seek_x0;
         x1 = np_lay().seek_x1;
         y0 = np_lay().progress_y + art_du();
-        y1 = np_lay().seek_bottom;
+        y1 = np_lay().seek_bottom + title_du();
         return true;
     }
 #endif
@@ -1223,6 +1224,8 @@ private:
     int under_dy() const { return art_dy() - art_cut(); }
     int title_dy() const;
     int title_add() const;
+    int title_split(fx times) const;
+    int next_split() const;
     fx cut_du() const;
     fx title_du() const;
     const Image* fit_art(int slot, const Image* src, int side, uint64_t gen);
@@ -1246,7 +1249,7 @@ private:
     bool slot_took(fx x, fx y) const { return np_lay().column && (mark_down_ || ring_hit(x, y) >= 0); }
     int next_lines() const { return nav_ ? np_lay().next_nav_count : np_lay().next_count; }
     fx next_base(int i) const { return np_lay().next_y + i * np_lay().next_pitch; }
-    fx title_bottom() const { return next_base(std::max(next_lines() - 1, 0)); }
+    fx title_bottom() const;
     void note_next();
     void slide_lock();
     void slide_aim();
@@ -1829,8 +1832,8 @@ private:
         std::string artist, album, title, from, next;
         std::array<std::string, 2> later;
         int flags = -1, drop = 0, lift = 0, down = 0, art = 0, side = 0, title_dy = 0, next_n = 0, next_gap = 0,
-            cut = 0;
-        bool album_cut = false;
+            cut = 0, split = 0, next_split = 0, next_dy = 0;
+        bool album_cut = false, over = false;
         uint32_t laid = 0;
         TextBlock head[4];
         int base[4] = {}, gap[4] = {};

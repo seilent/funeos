@@ -623,7 +623,7 @@ int dx160check(const std::string& data, const Args& args)
         e = rk.read(rk_part("metadata")->start + 2, 2, keep_bytes, &sb);
     std::string key;
     if (e.ok()) {
-        std::string u = ext4_uuid(sb.data());
+        std::string u = fd::ext4_uuid(sb.data());
         key = u.empty() ? "" : kDX160Prefix + u;
         printf("key: %s\n", key.empty() ? "none, the metadata superblock gives no UUID" : key.c_str());
         e = rk.read(rk_part("boot")->start, rk_part("boot")->size, keep_bytes, &boot);

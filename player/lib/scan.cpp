@@ -2176,7 +2176,8 @@ void Scan::move_rule(const Snapshot& next, std::vector<uint32_t>& new_of)
         return;
     std::vector<File> gone = group(*old_, gone_t), added = group(next, added_t);
     auto key = [](const File& f, bool base) {
-        return std::to_string(f.size) + ":" + std::to_string(f.mtime) + ":" + (base ? base_of(f.path) : dir_of(f.path));
+        std::string p = m3u_lost(f.path);
+        return std::to_string(f.size) + ":" + std::to_string(f.mtime) + ":" + (base ? base_of(p) : dir_of(p));
     };
     for (bool base : {true, false}) {
         std::unordered_map<std::string, std::pair<int, size_t>> from, to;

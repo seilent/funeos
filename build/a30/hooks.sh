@@ -3,6 +3,7 @@ declare -A sonykey=([a50-1.02]=nw-a50 [a30-1.20]=nw-a30 [zx300-2.02]=nw-zx300 [a
 stockfiles=$here/stockfiles.txt
 kp=build/a30/kmod/${kpins##*/}
 btmods=(bluetooth.ko rfcomm.ko hci_vhci.ko)
+ourmods=(exfat.ko funeos-card.ko)
 wifimods=(compat.ko cfg80211.ko mtk_wmt_wifi_soc.ko wlan_mt.ko)
 package wifi || wifimods=()
 mapfile -t oots < <(awk '$1 == "rebuilt" && NF == 4 {print $2}' "$kpins")
@@ -233,7 +234,7 @@ hook_kernel() {
             local f n m
             [[ -f $kpins ]] || die "no $kp"
             a30_unpacked
-            for f in "${btmods[@]}" exfat.ko; do
+            for f in "${btmods[@]}" "${ourmods[@]}"; do
                 [[ -f $km/modules/$f ]] || die "no $km/modules/$f, run BOARD=$b build/a30/fw.sh kmod"
             done
             for f in "${wifimods[@]}"; do
@@ -312,7 +313,9 @@ hook_kernel() {
                     echo "$f ours $(md5sum < "$km/rebuilt/$f" | cut -c1-32)" >> "$dir/oot.txt"
                 fi
             done
-            add 644 "$km/modules/exfat.ko" lib/modules/exfat.ko kmod
+            for f in "${ourmods[@]}"; do
+                add 644 "$km/modules/$f" "lib/modules/$f" kmod
+            done
             echo "$b" | text 644 etc/funeos/board
             [[ $devroot == 0 ]] || echo funeos-devroot-image | text 644 etc/funeos/devroot
             hook_kernel boot "$dir/writer.files" "$dir/wrd" "$dir/writer.img" "$dir/recovery.img" "$dir/writer.log" \
@@ -647,8 +650,10 @@ hook_verify_extra() {
                 die "lib/modules/$f in the image is not the rebuild of $f where it differs from Sony's"
         fi
     done
-    cmp -s "$t/rn/lib/modules/exfat.ko" "$km/modules/exfat.ko" ||
-        die "lib/modules/exfat.ko in the image is not the build's $km/modules/exfat.ko"
+    for f in "${ourmods[@]}"; do
+        cmp -s "$t/rn/lib/modules/$f" "$km/modules/$f" ||
+            die "lib/modules/$f in the image is not the build's $km/modules/$f"
+    done
     for f in "${guarded[@]}" "${blobs[@]}"; do
         p=$(find "$t/rn" -name "$f" -printf '/%P\n')
         [[ -z $p ]] || die "${p%%$'\n'*} is in the image"
@@ -784,7 +789,7 @@ EOF
         "libMali_linux.so md5 $v, $n stock files at their build/a30/stockfiles.txt" \
         "sha256,$cm" \
         "$(awk '{print $1, $2}' "$dir/oot.txt" | paste -sd, | sed 's/,/, /g') as oot.txt names," \
-        "the build's exfat.ko in lib/modules," \
+        "the build's ${ourmods[*]} in lib/modules," \
         "the $kp load rows the insmod order of S10, wmt_loader, S12 and funeos-bt," \
         "no guarded script or firmware, every NEEDED and version of every dynamic ELF found in the image" \
         "(funeos-gl and libMali with LD_LIBRARY_PATH $("$repo/build/lib/trait.sh" "$b" kGlLibDir), the system/ files" \

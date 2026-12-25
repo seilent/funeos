@@ -41,7 +41,7 @@ start() {
     fi
     "$r/sbin/insmod" "$r/lib/modules/wm_key.ko" eint_num_key_wake=6 || say "wm_key.ko not loaded"
     "$r/sbin/insmod" "$r/lib/modules/cxd3778gf_dnc_core.ko" || say "cxd3778gf_dnc_core.ko not loaded"
-    "$r/sbin/insmod" "$r/lib/modules/icx_carddet.ko" || say "icx_carddet.ko not loaded"
+    "$r/sbin/insmod" "$r/lib/modules/funeos-card.ko" || say "funeos-card.ko not loaded"
     "$r/sbin/insmod" "$r/lib/modules/icx_usbconn.ko" || say "icx_usbconn.ko not loaded"
     "$r/sbin/insmod" "$r/lib/modules/icx_usbscsi.ko" || say "icx_usbscsi.ko not loaded"
     "$r/sbin/insmod" "$r/lib/modules/exfat.ko" || say "exfat.ko not loaded"

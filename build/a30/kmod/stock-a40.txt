@@ -5,6 +5,7 @@ off CONFIG_NFC_CXD22XX
 banner Linux version 3.10.26 (slave@azslave50) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Fri Oct 20 16:00:34 JST 2017
 port ovt 84942
 port tct 2880
+card zx300
 module cxd3778gf_dnc_core.ko 4a383bfe572ea2f745ecd0201d5aaeab
 module gspca_main.ko 807b8ddaf889fe39d42cbb36d72118d6
 module icx_carddet.ko d023fe2169ebd6d8faace204ad79fec5
@@ -30,7 +31,7 @@ load mtk_stp_bt_soc.ko wmt_loader
 load icx_nvp_emmc.ko S12_a30_mods
 load wm_key.ko S12_a30_mods
 load cxd3778gf_dnc_core.ko S12_a30_mods
-load icx_carddet.ko S12_a30_mods
+load funeos-card.ko S12_a30_mods
 load icx_usbconn.ko S12_a30_mods
 load icx_usbscsi.ko S12_a30_mods
 load exfat.ko S12_a30_mods

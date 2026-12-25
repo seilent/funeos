@@ -29,6 +29,10 @@ die() {
     exit 1
 }
 
+card=$(awk '$1 == "card" {print $2}' "$pins")
+[[ $(grep -c '^card ' "$pins") == 1 && $card =~ ^(a57|zx300)$ ]] ||
+    die "$pins holds no single 'card a57' or 'card zx300' row, the kernel tree funeos-card.ko builds against"
+
 pin() {
     awk -v k="$1" '$1 == k {print $3}' "$pins"
 }
@@ -58,6 +62,13 @@ fetch() {
     mv "$dst.part.$$" "$dst"
 }
 
+zx_source() {
+    if [[ ! -f $zx ]] || ! echo "$zx_sha  $zx" | sha256sum -c --status; then
+        fetch "$zx_url" "$zx"
+        echo "$zx_sha  $zx" | sha256sum -c --status || die "sha256 mismatch for $zx"
+    fi
+}
+
 sources() {
     local k m t s
     [[ -f $gpl ]] || fetch "$gpl_url" "$gpl"
@@ -69,6 +80,7 @@ sources() {
         mkdir -p "$out"
         echo "$id $gpl_sha" > "$out/.gpl"
     fi
+    [[ $card != zx300 ]] || zx_source
     while read -r k m t s; do
         [[ $k == rebuilt && -n ${s:-} ]] || continue
         [[ $t =~ ^[a-z0-9_]+\.tar\.gz$ && $s =~ ^[0-9a-f]{64}$ ]] ||
@@ -93,10 +105,7 @@ if [[ ${1:-} == source ]]; then
     (( $# == 2 )) && [[ -d $2 ]] || { echo "usage: build/a30/kmod/build.sh source DST" >&2; exit 2; }
     sources source
     cp "$gpl" "$2/nw-a57-linux-kernel-3.10.26.tar.gz"
-    if [[ ! -f $zx ]] || ! echo "$zx_sha  $zx" | sha256sum -c --status; then
-        fetch "$zx_url" "$zx"
-        echo "$zx_sha  $zx" | sha256sum -c --status || die "sha256 mismatch for $zx"
-    fi
+    zx_source
     cp "$zx" "$2/nw-zx300-linux-kernel-3.10.26.tar.gz"
     mapfile -t ts < <(awk '$1 == "rebuilt" && NF == 4 {print $3}' "$pins")
     for t in "${ts[@]}"; do
@@ -264,10 +273,12 @@ hash=$({
 log=$out/build.log
 wo=$out/wifi
 start=$(date +%s)
+zxv=()
+[[ $card != zx300 ]] || zxv=(-v "$zx:/zx.tar.gz:ro")
 if ! "${pm[@]}" run --rm -v "$here:/a30:ro" -v "$out:/out" -v "$gpl:/gpl.tar.gz:ro" -v "$icx:/icx:ro" \
-    -v "$xp:/a105:ro" -v "$tcd:/tc:ro" "$image" \
-    bash -c 'bash /a30/build-in.sh "$1" "$2" "$4" && { [[ $3 != wifi ]] || bash /a30/wifi-in.sh "$1" "$2"; }' bash \
-    "$(nproc)" "$gpl_sha" "$stage" "${pins##*/}" > "$log" 2>&1; then
+    -v "$xp:/a105:ro" -v "$tcd:/tc:ro" "${zxv[@]}" "$image" \
+    bash -c 'bash /a30/build-in.sh "$1" "$2" "$4" "$5" && { [[ $3 != wifi ]] || bash /a30/wifi-in.sh "$1" "$2"; }' bash \
+    "$(nproc)" "$gpl_sha" "$stage" "${pins##*/}" "$zx_sha" > "$log" 2>&1; then
     grep -E '^(kernel|wifi):' "$log" || true
     tail -n 30 "$log"
     die "build failed, log $log"
@@ -300,6 +311,7 @@ fi
     echo "tree $hash"
     echo "toolchain arm-eabi-4.8 $tc_rev content $tc_sum"
     echo "gpl $gpl_sha"
+    echo "card $card$([[ $card != zx300 ]] || echo " $zx_sha")"
     echo "stock bootimg $(pin bootimg) system $(pin system) config $(pin config)"
     echo "config $(md5sum < "$out/config" | cut -c1-32)"
     awk '$1 == "off" {print "off", $2}' "$pins"

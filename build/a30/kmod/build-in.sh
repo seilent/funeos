@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-jobs=$1 gpl_sha=$2
+jobs=$1 gpl_sha=$2 zx_sha=$4
 a=/a30
 pins=$a/$3
 o=/out
@@ -153,5 +153,43 @@ echo "kernel: make M=oot/exfat modules, fs/exfat of ${#ps[@]} build/a105/kernel/
 "${MK[@]}" -C "$src" M="$d" CONFIG_EXFAT_FS=m modules
 [[ -f $d/exfat.ko ]] || { echo "kernel: fs/exfat built no exfat.ko" >&2; exit 1; }
 arm-eabi-strip --strip-debug -o "$o/modules/exfat.ko" "$d/exfat.ko"
+card=$(awk '$1 == "card" {print $2}' "$pins")
+d=$o/oot/card
+mkdir -p "$d"
+cp "$a/card/Makefile" "$a/card/funeos-card.c" "$d/"
+case $card in
+    a57)
+        echo "kernel: make M=oot/card modules against the NW-A57 tree"
+        "${MK[@]}" -C "$src" M="$d" modules
+        ;;
+    zx300)
+        zs=$o/zsrc
+        if [[ $(cat "$zs/.funeos-zx" 2> /dev/null) != "$zx_sha" ]]; then
+            echo "kernel: extracting the NW-ZX300 tree"
+            rm -rf "${zs:?}"
+            mkdir -p "$zs"
+            tar --no-same-owner -xzf /zx.tar.gz -C "$zs"
+            echo "$zx_sha" > "$zs/.funeos-zx"
+        fi
+        cp "$o/stock/config" "$zs/.config"
+        "${MK[@]}" -C "$zs" olddefconfig > /dev/null
+        grep -E '^(# )?CONFIG_' "$o/stock/config" > "$o/zconfig-stock.txt"
+        grep -E '^(# )?CONFIG_' "$zs/.config" > "$o/zconfig-zx.txt"
+        { grep -v -x -F -f "$o/zconfig-zx.txt" "$o/zconfig-stock.txt" | sed 's/^/lost /' || true; } > "$o/zconfig-delta.txt"
+        { grep -v -x -F -f "$o/zconfig-stock.txt" "$o/zconfig-zx.txt" | grep -E '^CONFIG_' | sed 's/^/set /' || true; } >> "$o/zconfig-delta.txt"
+        [[ ! -s $o/zconfig-delta.txt ]] ||
+            { cat "$o/zconfig-delta.txt"; echo "kernel: the stock config does not stand as it is in the NW-ZX300 tree" >&2; exit 1; }
+        echo "kernel: config: the stock config stands in the NW-ZX300 tree, make modules_prepare"
+        "${MK[@]}" -C "$zs" -j"$jobs" modules_prepare
+        echo "kernel: make M=oot/card modules against the NW-ZX300 tree"
+        "${MK[@]}" -C "$zs" M="$d" FUNEOS_CARD_ZX300=y modules
+        ;;
+    *)
+        echo "kernel: ${pins##*/} names card '${card:-none}', want a57 or zx300" >&2
+        exit 1
+        ;;
+esac
+[[ -f $d/funeos-card.ko ]] || { echo "kernel: oot/card built no funeos-card.ko" >&2; exit 1; }
+arm-eabi-strip --strip-debug -o "$o/modules/funeos-card.ko" "$d/funeos-card.ko"
 echo "kernel: $(ls "$o/modules" | paste -sd' '), $n shipped modules rebuilt: $(ls "$o/rebuilt" | paste -sd' ')"
 echo "kernel: ok"

@@ -294,6 +294,8 @@ pos64 ListView::grown_top(int row) const
 
 int ListView::row_of(pos64 c) const
 {
+    if (pitch_ <= 0)
+        return -1;
     if (add_.empty() || c < 0)
         return (int)(c / pitch_);
     int lo = 0, hi = (int)pre_.size() - 1;
@@ -313,6 +315,8 @@ int ListView::row_of(pos64 c) const
 
 int ListView::row_from(pos64 c) const
 {
+    if (pitch_ <= 0)
+        return 0;
     if (add_.empty())
         return (int)((c + pitch_ - 1) / pitch_);
     int r = row_of(c);
@@ -832,7 +836,7 @@ int ListView::hit(fx x, fx y, int& col, bool& ring)
         return -1;
     pos64 c = (pos64)(y - top_) + scroll_.pos();
     int r = row_of(c);
-    if (c < 0 || r >= n)
+    if (c < 0 || r < 0 || r >= n)
         return -1;
     bool box, line;
     fx h = hit_h(r, box, line);

@@ -716,8 +716,11 @@ bool Engine::start_filled() const
 
 uint32_t Engine::ring_ms() const
 {
-    uint32_t bps = ring_bps_.load(std::memory_order_relaxed);
-    return bps ? uint32_t(uint64_t(ring_.used_bytes()) * 1000 / bps) : 0;
+    uint32_t bps = ring_bps_.load(std::memory_order_acquire), was = turn_bps_.load(std::memory_order_acquire);
+    uint32_t tail = ring_.tail(), used = ring_.head() - tail, old = 0;
+    if (was)
+        old = std::min(used, uint32_t(std::max(0, int32_t(turn_at_.load(std::memory_order_relaxed) - tail))));
+    return bps ? uint32_t((old ? uint64_t(old) * 1000 / was : 0) + uint64_t(used - old) * 1000 / bps) : 0;
 }
 
 int64_t Engine::rt_cpu() const
@@ -1276,7 +1279,7 @@ bool Engine::ring_raised() const
         return true;
     uint64_t chunk = PcmRing::record_size(kChunkBytes);
     uint64_t want = std::min<uint64_t>(uint64_t(bps) * up / 1000, ring_.capacity() - 2 * chunk);
-    return uint64_t(ring_.used_bytes()) + chunk >= want;
+    return uint64_t(ring_ms()) * bps / 1000 + chunk >= want;
 }
 
 uint32_t Engine::refill_mark(uint64_t rate, bool raised) const
@@ -2051,7 +2054,9 @@ void Engine::decode_loop()
             if (rb != ring_rate) {
                 turn_at = ring_.head();
                 turn_from = ring_rate;
-                ring_bps_.store(uint32_t(std::min<uint64_t>(rb, UINT32_MAX)), std::memory_order_relaxed);
+                turn_at_.store(turn_at, std::memory_order_relaxed);
+                turn_bps_.store(uint32_t(std::min<uint64_t>(ring_rate, UINT32_MAX)), std::memory_order_release);
+                ring_bps_.store(uint32_t(std::min<uint64_t>(rb, UINT32_MAX)), std::memory_order_release);
                 ring_.set_limit(uint32_t(std::clamp<uint64_t>(rb * kRingFillMs / 1000, kRingFillMin, ring_.size())));
             }
             ring_rate = rb;
@@ -2077,7 +2082,6 @@ void Engine::decode_loop()
             fn(*r);
         dec_w_.worked();
     };
-    auto ring_ms = [&]() -> uint64_t { return ring_rate ? uint64_t(ring_.used_bytes()) * 1000 / ring_rate : 0; };
     auto push_dec_out = [&](OutputCmd::Type t) {
         OutputCmd c{t, 0, 0, false, 0};
         while (!dec_out_.push(c) && !quit_)
@@ -3417,6 +3421,10 @@ void Engine::decode_loop()
         uint32_t mark = refill_mark(rate);
         uint32_t cap = ring_.capacity();
         bool turned = rate == ring_rate && ring_.passed(turn_at);
+        if (turned) {
+            turn_at = ring_.tail();
+            turn_bps_.store(0, std::memory_order_relaxed);
+        }
         uint64_t nice_rate = turned ? rate : std::max(rate, rate != ring_rate ? ring_rate : turn_from);
         uint32_t nice_mark = refill_mark(nice_rate);
         uint32_t high = pace.phase == StartPace::Phase::Off ? 0 : start_high(rate, speed);
@@ -3443,8 +3451,7 @@ void Engine::decode_loop()
         if (act.nice == 10)
             refill_t0 = 0;
         if (act.back || today) {
-            uint32_t left = act.back ? uint32_t(uint64_t(filled) * 1000 / rate)
-                                     : uint32_t(uint64_t(std::min(cap, ring_.used_bytes())) * 1000 / nice_rate);
+            uint32_t left = act.back ? uint32_t(uint64_t(filled) * 1000 / rate) : ring_ms();
             if (left < catchup_low_ms_.load())
                 catchup_low_ms_ = left;
             catchups_.fetch_add(1, std::memory_order_release);

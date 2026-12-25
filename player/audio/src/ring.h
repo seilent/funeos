@@ -152,7 +152,8 @@ public:
     void want_room(uint32_t n) { need_.store(n, std::memory_order_release); }
     uint32_t wanted() const { return need_.load(std::memory_order_relaxed); }
     uint32_t head() const { return head_.load(std::memory_order_relaxed); }
-    bool passed(uint32_t at) const { return int32_t(tail_.load(std::memory_order_acquire) - at) >= 0; }
+    uint32_t tail() const { return tail_.load(std::memory_order_acquire); }
+    bool passed(uint32_t at) const { return int32_t(tail() - at) >= 0; }
 
     uint32_t used_bytes() const
     {

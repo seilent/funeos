@@ -784,6 +784,8 @@ private:
     std::atomic<uint32_t> flush_sent_{0}, flush_took_{0};
     std::atomic<uint32_t> full_ms_{0};
     std::atomic<uint32_t> ring_bps_{0};
+    std::atomic<uint32_t> turn_at_{0};
+    std::atomic<uint32_t> turn_bps_{0};
     std::atomic<uint32_t> raise_ms_{0};
     uint32_t start_seq_ = 0;
     uint32_t start_push_ms_ = 0;

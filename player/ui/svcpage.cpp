@@ -1137,10 +1137,7 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
     TileText& tt = kept_tile_;
     if (!album_text(*r, top, tt))
         retry_ = true;
-    TextStyle ts = tt.ts;
     int tx = tt.x64 / 64;
-    const std::vector<std::string>& lines = tt.lines;
-    const std::vector<int>& ys = tt.ys;
     fx al = rings_.on ? tok::alpha_high : pane().row_alpha(row, now, tok::alpha_full, tok::alpha_high);
     Rect clip = tt.clip;
     fx pitch = tok::detailTitlePitch;
@@ -1149,7 +1146,7 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
     if (glow && !glow->draw(c, fonts_, glow_text(tt), tt.n, clip, {}, now))
         retry_ = true;
     for (size_t i = 0; i < tt.n; i++)
-        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, ys[i], alpha256(al), clip, {}, kWhite))
+        if (!draw_tile_line(c, tt, i, alpha256(al), kWhite))
             retry_ = true;
     int n = std::max<int>(1, (int)tt.n);
     TextStyle ws = role::detailSub.style();
@@ -1168,7 +1165,7 @@ bool SvcPage::album_text(const SvcRow& r, int top, TileText& t)
     t.reset();
     t.ts = role::detailTitle.style();
     int tx = px(tok::detailTextX), right = px(canvas_w() - tok::hubEdge);
-    t.n = wrap_text(t.lines, fonts_, t.ts, r.title, (right - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
+    wrap_tile(t, r.title, (right - tx) * 64);
     t.x64 = tx * 64;
     t.clip = Rect{tx, top, right, top + px(tok::detailRow)};
     t.hi = tok::alpha_full;

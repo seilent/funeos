@@ -195,8 +195,12 @@ int PullDown::track_inks(Fonts& f, Rect* out, Rect& text, bool& whole) const
             if (l.first >= l.second)
                 continue;
             bool inked = false;
-            out[n++] = line_ink_box(f, st[i], s[i]->substr(l.first, l.second - l.first), to64(tok::edge),
-                                    firsts[i] + (int)k * track_box_[i], &inked);
+            thread_local GlowText t;
+            t.st = st[i];
+            t.x64 = to64(tok::edge);
+            t.base = firsts[i] + (int)k * track_box_[i];
+            glow_line(t, *s[i], l.first, l.second);
+            out[n++] = line_ink_box(f, t, &inked);
             whole = whole && inked;
         }
     return n;
@@ -597,7 +601,7 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect
                 const std::pair<size_t, size_t>& l = track_b_[i].lines[k];
                 GlowText& gt = track_glow_[n++];
                 gt.st = *sts[i];
-                gt.s.assign(*ss[i], l.first, l.second - l.first);
+                glow_line(gt, *ss[i], l.first, l.second);
                 gt.x64 = to64(tok::edge);
                 gt.base = firsts[i] + (int)k * track_box_[i];
             }

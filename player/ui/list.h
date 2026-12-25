@@ -80,9 +80,12 @@ struct GlowText {
     TextStyle st;
     std::string s;
     int x64 = 0, base = 0;
+    size_t b = 0, e = 0;
 };
 
 void glow_text_room(std::vector<GlowText>& out, size_t n);
+void glow_line(GlowText& t, const std::string& s, size_t b, size_t e);
+void glow_run(GlyphRun& r, Fonts& f, const GlowText& t);
 void copy_glow_text(const std::vector<GlowText>& src, size_t n, std::vector<GlowText>& out);
 int grown_line_px();
 void reserve_press_glow();

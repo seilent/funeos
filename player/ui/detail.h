@@ -101,13 +101,15 @@ void draw_detail_ring(Canvas& c, GlyphCache& g, const char* glyph, int cx, int c
 
 struct TileText {
     TextStyle ts;
+    std::string name;
+    std::vector<std::pair<size_t, size_t>> rows;
     std::vector<std::string> lines;
     std::vector<int> ys;
     size_t n = 0;
     int x64 = 0;
     Rect clip;
     fx hi = 0, lo = 0;
-    bool steps = true, glows = true;
+    bool steps = true, glows = true, plain = true;
 
     void reset()
     {
@@ -116,7 +118,7 @@ struct TileText {
         x64 = 0;
         clip = {};
         hi = lo = 0;
-        steps = glows = true;
+        steps = glows = plain = true;
     }
 };
 
@@ -408,7 +410,9 @@ protected:
     Act list_touch(const Event& e, int64_t now, int& row);
     void draw_card_status(Canvas& c, const ListView& l);
     void draw_line(Canvas& c, pos64 top, const std::string& text, int view = 0);
+    void wrap_tile(TileText& t, std::string_view name, int w64);
     bool lift_tile(TileText& t, int top);
+    bool draw_tile_line(Canvas& c, const TileText& t, size_t i, int a, uint32_t rgb);
     const std::vector<GlowText>& glow_text(const TileText& t);
 
     void text_changed()

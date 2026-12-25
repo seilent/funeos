@@ -322,6 +322,7 @@ Rect list_primary_lines(Fonts& f, const Row& r, int top, bool ring, int left, st
 bool list_glow_text(Fonts& f, const Row& r, int top, bool ring, int left, GlowText& t, Rect& clip);
 size_t list_glow_lines(Fonts& f, const Row& r, int top, bool ring, int left, std::vector<GlowText>& t, Rect& clip);
 Rect line_ink_box(Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, bool* whole = nullptr);
+Rect line_ink_box(Fonts& f, const GlowText& t, bool* whole = nullptr);
 struct LineEdge {
     int up = 0, down = 0;
     bool whole = false;

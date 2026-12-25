@@ -1877,13 +1877,17 @@ bool Fonts::line_box(const TextStyle& st, const char* s, int x64, int baseline, 
     if (!runs_ || printable(s) || bidi_plain(s, Dir::Auto))
         return raster_box(st, s, x64, baseline, 0, box);
     run_into(*text_run_, st, s, Dir::Auto);
-    const GlyphRun& r = *text_run_;
+    return line_box(*text_run_, x64, baseline, box);
+}
+
+bool Fonts::line_box(const GlyphRun& r, int x64, int baseline, Rect& box)
+{
     if (r.is_plain)
         return raster_box(r.st, r.plain.c_str(), x64, baseline, 0, box);
     box = {};
     for (const GlyphRun::G& g : r.g) {
         Rect gb;
-        if (!glyph_box(g.face, st.px, (int)g.gid, gb))
+        if (!glyph_box(g.face, r.st.px, (int)g.gid, gb))
             return false;
         if (gb.empty())
             continue;

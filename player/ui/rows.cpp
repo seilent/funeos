@@ -845,7 +845,7 @@ void more_lines(Fonts& f, const Row& r, std::vector<GlowText>& t, size_t n)
         size_t b = 0, e = 0;
         row_part(r.lines, 0, (int)k, 0, r.primary.size(), b, e);
         t[k].st = t[0].st;
-        t[k].s.assign(r.primary, b, e - b);
+        glow_line(t[k], r.primary, b, e);
         t[k].x64 = t[0].x64;
         t[k].base = t[0].base + (int)k * gap;
     }
@@ -1160,7 +1160,7 @@ Rect list_primary_run(Fonts& f, const Row& r, int top, bool ring, int left, Glow
         accent_bold(t.st);
     size_t b = 0, e = 0;
     row_part(r.lines, 0, 0, 0, r.primary.size(), b, e);
-    t.s.assign(r.primary, b, e - b);
+    glow_line(t, r.primary, b, e);
     return Rect{t.x64 >> 6, top, primary_right, top + h + r.lines.add[0] + r.lines.add[1]};
 }
 
@@ -1197,6 +1197,23 @@ Rect line_ink_box(Fonts& f, const TextStyle& st, const std::string& s, int x64, 
     Rect box{x64 >> 6, base - f.ascent(p), (x64 + f.width64(st, s.c_str()) + 63) >> 6, base + f.descent(p)};
     Rect ink;
     bool inked = f.line_box(st, s.c_str(), x64, base, ink);
+    if (inked)
+        box = box.unite(ink);
+    if (whole)
+        *whole = inked;
+    return box;
+}
+
+Rect line_ink_box(Fonts& f, const GlowText& t, bool* whole)
+{
+    if (!t.e)
+        return line_ink_box(f, t.st, t.s, t.x64, t.base, whole);
+    thread_local GlyphRun run = reserved_run();
+    glow_run(run, f, t);
+    int p = f.cap_px(t.st, t.s);
+    Rect box{t.x64 >> 6, t.base - f.ascent(p), (t.x64 + run.width64 + 63) >> 6, t.base + f.descent(p)};
+    Rect ink;
+    bool inked = f.line_box(run, t.x64, t.base, ink);
     if (inked)
         box = box.unite(ink);
     if (whole)
@@ -1381,6 +1398,7 @@ void search_glow_text(Fonts& f, const std::string& query, int top, fx l, fx r, G
     Rect in{px(l) + w, top + w, px(r) - w, top + px(tok::searchBoxH) - w};
     t.st = search_box_role(query).style();
     t.s = query.empty() ? kSearchHint : query;
+    t.b = t.e = 0;
     t.x64 = to64(tok::hubEdge);
     t.base = search_box_base(f, top);
     clip = Rect{in.x0, in.y0, search_box_right(l, r), in.y1};
@@ -1725,7 +1743,7 @@ Rect settings_text_box(Fonts& f, const std::vector<GlowText>& t, Rect clip, cons
 {
     Rect u;
     for (const GlowText& l : t)
-        u = u.unite(box ? box(l) : line_ink_box(f, l.st, l.s, l.x64, l.base));
+        u = u.unite(box ? box(l) : line_ink_box(f, l));
     return u.intersect(clip);
 }
 

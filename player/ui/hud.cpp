@@ -2505,7 +2505,7 @@ bool Toast::glow_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit)
             const std::pair<size_t, size_t>& r = b_[i].lines[j];
             GlowText& t = glow_t_[k++];
             t.st = toast_role(typed_, i).style();
-            t.s.assign(s, r.first, r.second - r.first);
+            glow_line(t, s, r.first, r.second);
             t.x64 = x64;
             t.base = y + first_base(i) + (int)j * box_[i];
         }

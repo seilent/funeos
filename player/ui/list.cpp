@@ -69,6 +69,19 @@ void glow_text_room(std::vector<GlowText>& out, size_t n)
     }
 }
 
+void glow_line(GlowText& t, const std::string& s, size_t b, size_t e)
+{
+    bool own = (b == 0 && e == s.size()) || bidi_plain(s, Dir::Auto);
+    if (own)
+        t.s.assign(s, b, e - b);
+    else
+        t.s.assign(s);
+    t.b = own ? 0 : b;
+    t.e = own ? 0 : e;
+}
+
+void glow_run(GlyphRun& r, Fonts& f, const GlowText& t) { line_run(r, f, t.st, t.s, t.b, t.e); }
+
 void copy_glow_text(const std::vector<GlowText>& src, size_t n, std::vector<GlowText>& out)
 {
     glow_text_room(out, n);
@@ -1235,9 +1248,12 @@ PressGlow* ListView::glow(int row, int64_t now)
 static Rect glow_text_box(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z)
 {
     Rect box{};
+    thread_local GlyphRun run = reserved_run();
     for (size_t i = 0; i < n; i++) {
         const GlowText& l = t[i];
-        int w64 = f.width64(l.st, l.s.c_str());
+        if (l.e)
+            glow_run(run, f, l);
+        int w64 = l.e ? run.width64 : f.width64(l.st, l.s.c_str());
         Rect r{l.x64 >> 6, l.base - f.ascent(l.st.px), ((l.x64 + w64 + 63) >> 6) + 1, l.base + f.descent(l.st.px)};
         box = box.empty() ? r : Rect{std::min(box.x0, r.x0), std::min(box.y0, r.y0), std::max(box.x1, r.x1),
                                      std::max(box.y1, r.y1)};
@@ -1252,7 +1268,8 @@ static uint64_t glow_text_sig(const std::vector<GlowText>& t, size_t n, Rect cli
     for (size_t i = 0; i < n; i++) {
         const GlowText& l = t[i];
         for (uint64_t v : {hash64(l.s), (uint64_t)(l.x64 - clip.x0 * 64), (uint64_t)(l.base - clip.y0),
-                           (uint64_t)l.st.px, (uint64_t)l.st.weight, (uint64_t)l.st.track64, (uint64_t)l.st.tcase})
+                           (uint64_t)l.st.px, (uint64_t)l.st.weight, (uint64_t)l.st.track64, (uint64_t)l.st.tcase,
+                           (uint64_t)l.b, (uint64_t)l.e})
             mix(v);
     }
     int zx = z.on() ? z.x64 - clip.x0 * 64 : 0, zy = z.on() ? z.y64 - clip.y0 * 64 : 0;
@@ -1279,9 +1296,15 @@ bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect c
     bc.set_clip(Rect{zc.x0 - box.x0, zc.y0 - box.y0, zc.x1 - box.x0, zc.y1 - box.y0}.intersect(bc.clip()));
     Zoom bz{z.s, z.x64 - box.x0 * 64, z.y64 - box.y0 * 64};
     bool ok = true;
+    thread_local GlyphRun run = reserved_run();
     for (size_t i = 0; i < n; i++) {
         const GlowText& l = t[i];
-        ok = f.draw(bc, l.st, l.s.c_str(), l.x64 - box.x0 * 64, l.base - box.y0, kWhite, 256, bz) && ok;
+        int x64 = l.x64 - box.x0 * 64, y = l.base - box.y0;
+        if (l.e)
+            glow_run(run, f, l);
+        ok = (l.e ? f.draw(bc, run, x64, y, kWhite, 256, bz)
+                  : f.draw(bc, l.st, l.s.c_str(), x64, y, kWhite, 256, bz)) &&
+             ok;
     }
     Coverage &src = glow_src, &dil = glow_dil;
     src.w = b.w;

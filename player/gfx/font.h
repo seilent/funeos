@@ -293,6 +293,7 @@ public:
     void ink64(const TextStyle& st, const char* utf8, int& left64, int& right64);
     bool raster_box(const TextStyle& st, const char* utf8, int x64, int baseline, int from, Rect& box);
     bool line_box(const TextStyle& st, const char* utf8, int x64, int baseline, Rect& box);
+    bool line_box(const GlyphRun& r, int x64, int baseline, Rect& box);
     void ink_rows(const TextStyle& st, const char* utf8, int& top, int& bottom);
     bool ink_rows(const GlyphRun& r, int& top, int& bottom);
     bool ink_rows(const GlyphRun& r, int x64, int x0, int x1, int& top, int& bottom);

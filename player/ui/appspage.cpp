@@ -183,7 +183,7 @@ bool AppsPage::row_text(const AppsRow& r, int top, TileText& t)
     int tx = px(tok::detailTextX), right = px(canvas_w() - tok::hubEdge);
     int dot = fx_round(fx_mul(tok::capHeight, fx_int(t.ts.px)));
     t.x64 = (tx + dot) * 64 + fonts_.width64(t.ts, " ");
-    t.n = wrap_text(t.lines, fonts_, t.ts, r.name, right * 64 - t.x64, (size_t)(tok::detailTitleLines >> kFxBits));
+    wrap_tile(t, r.name, right * 64 - t.x64);
     t.clip = Rect{tx, top, right, top + px(tok::detailRow)};
     t.hi = tok::alpha_full;
     t.lo = tok::alpha_high;
@@ -252,8 +252,7 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     int dot = fx_round(fx_mul(tok::capHeight, fx_int(role::detailTitle.style().px)));
     int cap = fx_round(fx_mul(tok::capHeight, fx_int(ts.px)));
     int stroke = std::max(1, dot * px(tok::ringStrokeFocused) / px(tok::rowPlayRing));
-    int nx64 = tt.x64, right = tt.clip.x1;
-    const std::vector<std::string>& lines = tt.lines;
+    int right = tt.clip.x1;
     fx al = list_.row_alpha(row, now, tok::alpha_full, tok::alpha_high);
     Rect clip = tt.clip;
     fx pitch = tok::detailTitlePitch;
@@ -265,7 +264,7 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     if (glow && !glow->draw(c, fonts_, glow_text(tt), tt.n, clip, {}, now))
         retry_ = true;
     for (size_t i = 0; i < tt.n; i++)
-        if (!draw_clipped(c, fonts_, ts, lines[i], nx64, ys[i], alpha256(al), clip, {}, kWhite))
+        if (!draw_tile_line(c, tt, i, alpha256(al), kWhite))
             retry_ = true;
     if (r.word.empty())
         return;

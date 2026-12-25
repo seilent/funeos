@@ -60365,7 +60365,8 @@ Rect App::press_ink_box(const GlowText& t)
     uint64_t key = stamp_mix({hash64(t.s), (uint64_t)t.st.weight, (uint64_t)t.st.px, (uint64_t)(uint32_t)t.st.track64,
                               (uint64_t)t.st.tcase, (uint64_t)t.st.saver, (uint64_t)t.st.serif,
                               (uint64_t)(uint32_t)t.st.ink_cap, (uint64_t)(uint32_t)t.st.ink_x64,
-                              (uint64_t)(uint32_t)t.st.ink_room, (uint64_t)(uint32_t)t.x64, (uint64_t)(uint32_t)t.base});
+                              (uint64_t)(uint32_t)t.st.ink_room, (uint64_t)(uint32_t)t.x64, (uint64_t)(uint32_t)t.base,
+                              (uint64_t)t.b, (uint64_t)t.e});
     for (const InkBox& b : ink_boxes_)
         if (b.key == key && b.kept)
             return b.box;
@@ -60373,7 +60374,7 @@ Rect App::press_ink_box(const GlowText& t)
     ink_next_ = (ink_next_ + 1) % (int)(sizeof ink_boxes_ / sizeof ink_boxes_[0]);
     b.key = key;
     b.kept = true;
-    b.box = line_ink_box(fonts_, t.st, t.s, t.x64, t.base, &b.whole);
+    b.box = line_ink_box(fonts_, t, &b.whole);
     return b.box;
 }
 

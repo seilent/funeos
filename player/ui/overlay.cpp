@@ -708,9 +708,10 @@ void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh,
         if (glow_.key() != i)
             glow_.down(i, now);
         std::vector<GlowText> gt;
-        for (size_t k = hid(base, sbox, f.descent(s.px), tb.lines.size()); k < tb.lines.size(); k++)
-            gt.push_back({s, t.substr(tb.lines[k].first, tb.lines[k].second - tb.lines[k].first), edge64,
-                          base + (int)k * sbox});
+        for (size_t k = hid(base, sbox, f.descent(s.px), tb.lines.size()); k < tb.lines.size(); k++) {
+            gt.push_back({s, {}, edge64, base + (int)k * sbox});
+            glow_line(gt.back(), t, tb.lines[k].first, tb.lines[k].second);
+        }
         glow_.draw(c, f, gt, gt.size(), Rect{0, ct, clip_x, rt + rh}, {}, now);
     }
     if (swatch) {

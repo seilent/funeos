@@ -999,6 +999,7 @@ void Library::run()
                 lent = !so.partial && !so.writer_mark.empty() && lent_mark(so.writer_mark, mark0);
                 so.confirm = confirm_ && !so.partial && !lent && !so.reparse;
                 so.raw_fails = raw_fails_;
+                so.bad = &bad_;
                 if (so.partial) {
                     so.touched.swap(touched_);
                     std::sort(so.touched.begin(), so.touched.end());
@@ -1011,6 +1012,8 @@ void Library::run()
                 full_ = false;
             }
         }
+        if (job == Job::Card || job == Job::Mount)
+            bad_.clear();
         if (job == Job::Card) {
             cur.reset();
             cur = switch_to(req, gen);
@@ -1072,6 +1075,11 @@ void Library::run()
         std::shared_ptr<const Snapshot> next = scan_library(so, cur, persist_, &found_, st);
         if (st.raw_failed)
             raw_fails_ = st.raw_fails;
+        if (so.partial || st.status != ScanStatus::Done || !st.error.empty())
+            for (auto& b : bad_)
+                st.bad.insert(b);
+        bad_.swap(st.bad);
+        st.bad.clear();
         TagMoves tags;
         tags.swap(st.tags);
         if (next && next != cur && tag_moved) {

@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,6 +16,9 @@ namespace fd {
 class Persist;
 
 constexpr size_t kEqFilesMax = 512;
+
+using BadFiles = std::map<std::string, std::pair<int64_t, int64_t>>;
+constexpr size_t kBadMax = 4096;
 
 struct ScanOptions {
     std::string root;
@@ -44,6 +48,7 @@ struct ScanOptions {
     bool books = kBooksDefault;
     uint64_t drop_seq = 0;
     bool art_ids = false;
+    const BadFiles* bad = nullptr;
 };
 
 enum class ScanStatus { Done, CardOut, Failed };
@@ -95,6 +100,7 @@ struct ScanStats {
     long peak_anon_kb = 0;
     std::string error, not_read_first, unplayable_first;
     std::vector<std::string> not_read, playlists, eq_files;
+    BadFiles bad;
     std::vector<uint32_t> not_read_held;
     AlbumMoves moves;
     IdMoves ids, moved;

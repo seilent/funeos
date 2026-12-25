@@ -226,6 +226,7 @@ private:
     bool quit_ = false, want_ = false, held_ = false, full_ = false, confirm_ = false, reparse_ = false;
     bool artists_on_ = true, artists_want_ = false, remode_ = false;
     uint32_t raw_fails_ = 0;
+    BadFiles bad_;
     uint32_t rebuilding_ = 0;
     std::vector<std::string> touched_;
     LogHint touched_by_;

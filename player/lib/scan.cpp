@@ -1065,6 +1065,15 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     if (old && old->stamp == ((uint32_t)mtime ^ cue_stamp(p.cue_mtime, p.cue_size)) && old->size == (uint32_t)size &&
         !fills_artist(old->track) && !flac_reread(old->track, fmt, name))
         return reuse(p, old->track, st_.reused);
+    std::pair<int64_t, int64_t> stamp(mtime, size);
+    if (o_.bad && !o_.reparse) {
+        auto b = o_.bad->find(rel);
+        if (b != o_.bad->end() && b->second == stamp) {
+            st_.bad.insert(*b);
+            unread(rel, rel, EIO);
+            return true;
+        }
+    }
 
     Tags tags;
     bool ok = false;
@@ -1088,6 +1097,8 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
         TreeErr c = tree_class(err);
         if (c == TreeErr::Fail || c == TreeErr::Ours)
             r = {c, err};
+        if (err == EIO && st_.bad.size() < kBadMax)
+            st_.bad[rel] = stamp;
     }
     if (r.cls != TreeErr::Ok) {
         Act a = fault(r, rel);

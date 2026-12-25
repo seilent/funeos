@@ -619,6 +619,10 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
         boot_gate("folders");
         bool joined = s == join_;
         lists = load_playlists(joined ? dir_ : d, joined ? join_card_stamp_ : s->head().paths_stamp, set);
+        if (lists) {
+            const ScanOptions& so = s == area_ ? area_o_ : o_;
+            place_lists(set, read_list_order(so.root, so.fs));
+        }
         boot_gate("lists");
     }
     std::shared_ptr<const AlbumArtistList> al = s->tracks() ? artists_for(s) : nullptr;

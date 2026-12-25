@@ -372,7 +372,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
         set.lists.erase(std::remove_if(set.lists.begin(), set.lists.end(),
                                        [](const Playlist& pl) { return pl.tracks.empty() && !own_list(pl.source); }),
                         set.lists.end());
-    sort_lists(set);
+    place_lists(set, read_list_order(root, fs));
     return set;
 }
 
@@ -386,10 +386,58 @@ bool list_before(const std::string& name, const std::string& source, const std::
 void sort_lists(PlaylistSet& set)
 {
     std::sort(set.lists.begin(), set.lists.end(),
-              [](const Playlist& x, const Playlist& y) { return list_before(x.name, x.source, y.name, y.source); });
-    std::sort(set.unread.begin(), set.unread.end(), [](const UnreadList& x, const UnreadList& y) {
-        return list_before(x.name, x.source, y.name, y.source);
-    });
+              [](const Playlist& x, const Playlist& y) { return list_before(x, y); });
+    std::sort(set.unread.begin(), set.unread.end(),
+              [](const UnreadList& x, const UnreadList& y) { return list_before(x, y); });
+}
+
+void place_lists(PlaylistSet& set, std::vector<std::string> order)
+{
+    std::unordered_map<std::string, uint32_t> at;
+    for (const std::string& source : order)
+        at.emplace(m3u_fold(source), (uint32_t)at.size());
+    auto place = [&at](auto& lists) {
+        for (auto& l : lists) {
+            auto it = at.find(m3u_fold(l.source));
+            l.place = it == at.end() ? kNone : it->second;
+        }
+    };
+    place(set.lists);
+    place(set.unread);
+    set.order = std::move(order);
+    sort_lists(set);
+}
+
+std::vector<std::string> read_list_order(const std::string& root, const TreeFs* fs)
+{
+    std::vector<uint8_t> raw;
+    std::string path = root + "/" + kListOrderFile;
+    int st = fs ? fs_read(*fs, path, raw, kListReadMax) : read_or_tmp(path, raw, kListReadMax);
+    if (st < 0)
+        fprintf(stderr, "funeos: playlist order: %s\n", strerror(-st));
+    std::vector<std::string> order;
+    std::unordered_set<std::string> seen;
+    std::string text = st > 0 ? m3u_text(raw, true) : "";
+    for (size_t a = 0; a < text.size();) {
+        size_t b = std::min(text.find('\n', a), text.size());
+        std::string line = text.substr(a, b - a);
+        a = b + 1;
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (!line.empty() && seen.insert(m3u_fold(line)).second)
+            order.push_back(std::move(line));
+    }
+    return order;
+}
+
+std::vector<uint8_t> list_order_bytes(const std::vector<std::string>& order)
+{
+    std::vector<uint8_t> out;
+    for (const std::string& source : order) {
+        out.insert(out.end(), source.begin(), source.end());
+        out.push_back('\n');
+    }
+    return out;
 }
 
 std::vector<uint8_t> playlists_bytes(const PlaylistSet& set)

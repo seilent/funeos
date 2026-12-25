@@ -3092,6 +3092,7 @@ private:
     void mode_pause(PageId id);
     void apply_lists(int64_t now);
     void new_list(int64_t now);
+    void shift_list(const std::string& source, int d, int64_t now);
     void show_lists(int64_t now);
     void lists_count();
     void lists_sub();

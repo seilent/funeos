@@ -97,7 +97,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     settings:1200:pivot:screens:bottom:lyricsmv settings:1200:pivot:screens:bottom settings:500:editkey:lyricsstyle
     settings:500:editkey:nosynced settings:1200:pivot:screens:bottom:lyricsmv:navon
     settings:150:pivot:output settings:450:pivot:output settings:500:autobt playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
-    playlists:500:play playlists:500:make artist:2500:1:play
+    playlists:500:play playlists:500:make playlists:500:move artist:2500:1:play
     history:500 history:500:3 history:500:3:play history:500:empty history:500:empty:new history:150:t5 history:500:new history:500:new:play history:500:sheet
     hub:500:empty:artists hub:500:empty:albums hub:500:empty:songs hub:500:empty:genres hub:500:empty:folders hub:500:booksonly
     queue:500:empty

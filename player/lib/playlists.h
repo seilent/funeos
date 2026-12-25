@@ -17,11 +17,13 @@ struct Playlist {
     std::string name, source;
     uint32_t skipped = 0;
     std::vector<uint32_t> tracks;
+    uint32_t place = kNone;
 };
 
 struct UnreadList {
     std::string name, source;
     int err = 0;
+    uint32_t place = kNone;
 };
 
 struct PlaylistSet {
@@ -29,11 +31,13 @@ struct PlaylistSet {
     bool scanned = false;
     std::vector<Playlist> lists;
     std::vector<UnreadList> unread;
+    std::vector<std::string> order;
 };
 
 constexpr const char* kPlaylistsFile = "playlists.bin";
 constexpr const char* kFavoritesFile = "Playlists/favorites.m3u8";
 constexpr const char* kDislikedFile = ".funeos/disliked.m3u8";
+constexpr const char* kListOrderFile = ".funeos/listorder";
 constexpr size_t kListReadMax = 1048576;
 constexpr long kListFull = -2;
 constexpr const char* kLibraryOrigin = ":library";
@@ -56,7 +60,14 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
                             const std::vector<std::string>& not_read = {});
 bool list_before(const std::string& name, const std::string& source, const std::string& other_name,
                  const std::string& other_source);
+template <class A, class B> bool list_before(const A& x, const B& y)
+{
+    return x.place != y.place ? x.place < y.place : list_before(x.name, x.source, y.name, y.source);
+}
 void sort_lists(PlaylistSet& set);
+void place_lists(PlaylistSet& set, std::vector<std::string> order);
+std::vector<std::string> read_list_order(const std::string& root, const TreeFs* fs = nullptr);
+std::vector<uint8_t> list_order_bytes(const std::vector<std::string>& order);
 std::vector<uint8_t> playlists_bytes(const PlaylistSet& set);
 bool parse_playlists(const std::vector<uint8_t>& in, PlaylistSet& out);
 bool load_playlists(const std::string& data_dir, uint64_t stamp, PlaylistSet& out);

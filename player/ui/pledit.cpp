@@ -256,6 +256,8 @@ void PlaylistEdits::leave()
 {
     edits_.clear();
     waits_.clear();
+    order_.clear();
+    ordered_ = false;
     card_++;
     rev_++;
 }
@@ -285,7 +287,7 @@ void PlaylistEdits::reread()
 
 std::shared_ptr<const PlaylistSet> PlaylistEdits::merge(const std::shared_ptr<const PlaylistSet>& scanned) const
 {
-    if (edits_.empty())
+    if (edits_.empty() && !ordered_)
         return scanned;
     auto out = std::make_shared<PlaylistSet>();
     out->stamp = scanned ? scanned->stamp : snap_ ? snap_->head().paths_stamp : 0;
@@ -301,8 +303,73 @@ std::shared_ptr<const PlaylistSet> PlaylistEdits::merge(const std::shared_ptr<co
     for (const auto& e : edits_)
         if (!e.second.gone)
             out->lists.push_back(e.second.d.list);
-    sort_lists(*out);
+    place_lists(*out, ordered_ ? order_ : scanned ? scanned->order : std::vector<std::string>{});
     return out;
+}
+
+void PlaylistEdits::own_order(const PlaylistSet& shown)
+{
+    if (!ordered_)
+        order_ = shown.order;
+    ordered_ = true;
+    std::unordered_set<std::string> have;
+    for (const std::string& source : order_)
+        have.insert(m3u_fold(source));
+    size_t i = 0, k = 0;
+    while (i < shown.lists.size() || k < shown.unread.size()) {
+        bool list = k == shown.unread.size() ||
+                    (i < shown.lists.size() && list_before(shown.lists[i], shown.unread[k]));
+        const std::string& source = list ? shown.lists[i++].source : shown.unread[k++].source;
+        if (have.insert(m3u_fold(source)).second)
+            order_.push_back(source);
+    }
+}
+
+void PlaylistEdits::order_name(const std::string& from, const std::string& to)
+{
+    std::string f = m3u_fold(from), t = m3u_fold(to);
+    auto at = std::find_if(order_.begin(), order_.end(), [&f](const std::string& s) { return m3u_fold(s) == f; });
+    if (at == order_.end())
+        return;
+    *at = to;
+    size_t keep = (size_t)(at - order_.begin());
+    for (size_t i = order_.size(); i-- > 0;)
+        if (i != keep && m3u_fold(order_[i]) == t)
+            order_.erase(order_.begin() + (long)i);
+}
+
+void PlaylistEdits::save_order()
+{
+    rev_++;
+    if (persist_)
+        waits_.add(persist_->write(root_ + "/" + kListOrderFile, list_order_bytes(order_), "", 0644,
+                                   WriteForm::Synced),
+                   kListOrderFile);
+}
+
+bool PlaylistEdits::shift(const PlaylistSet& shown, const std::string& source, int d)
+{
+    own_order(shown);
+    std::unordered_set<std::string> rows;
+    for (const Playlist& p : shown.lists)
+        rows.insert(m3u_fold(p.source));
+    for (const UnreadList& u : shown.unread)
+        rows.insert(m3u_fold(u.source));
+    std::vector<size_t> at;
+    size_t me = SIZE_MAX;
+    for (size_t i = 0; i < order_.size(); i++) {
+        std::string k = m3u_fold(order_[i]);
+        if (!rows.erase(k))
+            continue;
+        if (k == m3u_fold(source))
+            me = at.size();
+        at.push_back(i);
+    }
+    if (me == SIZE_MAX || (d < 0 ? me == 0 : me + 1 >= at.size()))
+        return false;
+    std::swap(order_[at[me]], order_[at[d < 0 ? me - 1 : me + 1]]);
+    save_order();
+    return true;
 }
 
 void PlaylistEdits::init(Edit& e, const std::string& source) const
@@ -448,6 +515,14 @@ int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>&
             return -1;
         name = nm;
         save(edits_[m3u_fold(source)] = std::move(e), by);
+        if (shown && !shown->order.empty()) {
+            own_order(*shown);
+            order_.erase(std::remove_if(order_.begin(), order_.end(),
+                                        [&](const std::string& s) { return m3u_fold(s) == m3u_fold(source); }),
+                         order_.end());
+            order_.push_back(source);
+            save_order();
+        }
         return added;
     }
     return -2;
@@ -518,6 +593,15 @@ uint32_t PlaylistEdits::relink(const std::vector<M3uMove>& moved, bool fold, Log
 {
     uint32_t n = 0;
     M3uRoute route(moved, fold);
+    std::vector<std::string> order = ordered_ ? order_ : read_list_order(root_);
+    bool gone = false;
+    for (std::string& source : order)
+        gone = route.go(source) || gone;
+    if (gone) {
+        order_ = std::move(order);
+        ordered_ = true;
+        save_order();
+    }
     for (auto& e : edits_) {
         auto w = wrote.find(e.first);
         M3u doc = e.second.d.doc;
@@ -603,8 +687,8 @@ std::string PlaylistEdits::rename_refusal(const PlaylistSet* shown, const std::s
     return taken ? "name taken" : "";
 }
 
-int PlaylistEdits::rename(const std::string& source, const std::string& name, std::function<bool()> card,
-                          std::string& to, LogBy by)
+int PlaylistEdits::rename(const PlaylistSet* shown, const std::string& source, const std::string& name,
+                          std::function<bool()> card, std::string& to, LogBy by)
 {
     Edit* e = persist_ ? load(source) : nullptr;
     if (!e || e->moving)
@@ -625,6 +709,9 @@ int PlaylistEdits::rename(const std::string& source, const std::string& name, st
     }
     edits_[tk] = std::move(moved);
     moves_.push_back(std::move(m));
+    if (shown && !shown->order.empty())
+        own_order(*shown);
+    order_name(from, to);
     rev_++;
     return 1;
 }
@@ -674,7 +761,10 @@ std::vector<PlRenamed> PlaylistEdits::take_renamed()
             log_list(persist_, log_, root_ + "/" + m.from, m.from, d.logged, {}, true, m.by, m.from);
             log_list(persist_, log_, root_ + "/" + m.to, m.to, d.logged, {}, false, m.by, m.from);
             settle(d);
+            if (ordered_)
+                save_order();
         } else {
+            order_name(m.to, m.from);
             Edit back = std::move(d);
             edits_.erase(e);
             back.d.list.source = m.from;
@@ -703,6 +793,13 @@ std::vector<PlRenamed> PlaylistEdits::take_renamed()
 void PlaylistEdits::poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok)
 {
     for (const std::string& key : waits_.poll(persist_, card_id, card_gen, holding, card_ok && !holding && at_rest)) {
+        if (key == kListOrderFile) {
+            fprintf(stderr, "funeos: playlist order write failed, reread from the card\n");
+            order_ = read_list_order(root_);
+            ordered_ = true;
+            rev_++;
+            continue;
+        }
         auto it = edits_.find(key);
         if (it == edits_.end())
             continue;

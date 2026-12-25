@@ -79,7 +79,7 @@ void PlaylistRows::take(std::shared_ptr<const PlaylistSet> p)
     order_.reserve(l.size() + u.size());
     size_t i = 0, k = 0;
     while (i < l.size() || k < u.size())
-        if (k == u.size() || (i < l.size() && list_before(l[i].name, l[i].source, u[k].name, u[k].source)))
+        if (k == u.size() || (i < l.size() && list_before(l[i], u[k])))
             order_.push_back((int32_t)i++);
         else
             order_.push_back(-(int32_t)++k);

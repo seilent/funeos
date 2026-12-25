@@ -12468,7 +12468,7 @@ void App::run_list_rename(const std::string& name, int64_t now)
     }
     std::string id = list_rename_card_;
     std::function<std::string()> cid = sys_ ? sys_->card_cid() : nullptr;
-    if (pled_.rename(from, name, [id, cid] { return !cid || cid() == id; }, to, LogBy::Unit) < 0) {
+    if (pled_.rename(shown_lists_.get(), from, name, [id, cid] { return !cid || cid() == id; }, to, LogBy::Unit) < 0) {
         toast_.show(now, kPlaylistUnreadable, was);
         return;
     }
@@ -13340,6 +13340,14 @@ void App::new_list(int64_t now)
     show_lists(now);
     (page ? playlists_.pane() : hub_.pane()).ensure_visible(now);
     toast_.show(now, "playlist made", name);
+}
+
+void App::shift_list(const std::string& source, int d, int64_t now)
+{
+    if (!shown_lists_ || list_refused(list_check(""), "", now) || !pled_.shift(*shown_lists_, source, d))
+        return;
+    show_lists(now);
+    (top() == PageId::Playlists ? playlists_.pane() : hub_.pane()).ensure_visible(now);
 }
 
 void App::show_lists(int64_t now)
@@ -23637,6 +23645,21 @@ bool App::list_sheet(const Playlist* pl, SheetAsk& a) const
     a.verbs.push_back("open playlist");
     if (writable_list(pl->source) && !pled_.renaming(pl->source))
         a.verbs.push_back("rename playlist");
+    bool listed = false, up = false, down = false;
+    auto beside = [&](const auto& l) {
+        up = up || list_before(l, *pl);
+        down = down || list_before(*pl, l);
+    };
+    for (size_t i = 0; shown_lists_ && i < shown_lists_->lists.size(); i++) {
+        listed = listed || shown_lists_->lists[i].source == pl->source;
+        beside(shown_lists_->lists[i]);
+    }
+    for (size_t i = 0; shown_lists_ && i < shown_lists_->unread.size(); i++)
+        beside(shown_lists_->unread[i]);
+    if (listed && up)
+        a.verbs.push_back("move up");
+    if (listed && down)
+        a.verbs.push_back("move down");
     if (writable_list(pl->source))
         a.verbs.push_back("delete playlist");
     return true;
@@ -23786,6 +23809,10 @@ void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
     }
     if (sheet_.queue) {
         run_queue_verb(verb, sheet_.slot, now);
+        return;
+    }
+    if (sheet_.lists && (verb == "move up" || verb == "move down")) {
+        shift_list(sheet_.source, verb == "move up" ? -1 : 1, now);
         return;
     }
     std::vector<uint32_t> one = sheet_.tracks;

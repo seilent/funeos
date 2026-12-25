@@ -91,14 +91,15 @@ public:
     long move_row(const std::string& source, size_t row, uint32_t track, int d, LogBy by);
     long move_to(const std::string& source, size_t row, uint32_t track, size_t to, LogBy by);
     bool drop(const std::string& source, LogBy by, bool unlink_file = true);
+    bool shift(const PlaylistSet& shown, const std::string& source, int d);
     void set_card(const std::string& id, uint32_t gen) { waits_.set_card(id, gen); }
     void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
     bool pending() const { return waits_.pending(); }
     bool wake(bool drain) const { return waits_.wake(drain); }
     ListWaits& waits() { return waits_; }
     std::string rename_refusal(const PlaylistSet* shown, const std::string& source, const std::string& name) const;
-    int rename(const std::string& source, const std::string& name, std::function<bool()> card, std::string& to,
-               LogBy by);
+    int rename(const PlaylistSet* shown, const std::string& source, const std::string& name,
+               std::function<bool()> card, std::string& to, LogBy by);
     bool renaming() const { return !moves_.empty(); }
     bool renaming(const std::string& source) const;
     std::vector<std::string> moving() const;
@@ -126,6 +127,9 @@ private:
     uint64_t save(Edit& e, LogBy by);
     void unlink(const Edit& e);
     void settle(Edit& e);
+    void own_order(const PlaylistSet& shown);
+    void order_name(const std::string& from, const std::string& to);
+    void save_order();
 
     Persist* persist_ = nullptr;
     ChgLog* log_ = nullptr;
@@ -136,8 +140,9 @@ private:
     std::map<std::string, Edit> edits_;
     ListWaits waits_;
     std::vector<Move> moves_;
+    std::vector<std::string> order_;
     uint32_t rev_ = 1, card_ = 0;
-    bool reread_owed_ = false;
+    bool reread_owed_ = false, ordered_ = false;
 };
 
 }

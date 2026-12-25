@@ -772,7 +772,7 @@ LinkResult App::link_list_rename(const std::string& source, const std::string& n
     idle_from_ = std::max(idle_from_, now);
     std::string id = sys_ ? sys_->card_id() : "", was = shown->name;
     std::function<std::string()> cid = sys_ ? sys_->card_cid() : nullptr;
-    if (pled_.rename(source, name, [id, cid] { return !cid || cid() == id; }, to, by) < 0)
+    if (pled_.rename(shown_lists_.get(), source, name, [id, cid] { return !cid || cid() == id; }, to, by) < 0)
         return LinkResult(proto::err::busy, "playlist not readable");
     link_ren_to_ = to;
     link_ren_done_ = link_ren_ok_ = false;

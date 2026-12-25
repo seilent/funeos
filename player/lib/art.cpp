@@ -4777,9 +4777,10 @@ bool ArtService::fetch_job(LrcJob& j, LrcDone& d)
             return false;
         }
         bool had = tabs_.marks.get(lk, key, 0, m), miss = had && (m.flags & kMarkMiss);
-        uint8_t step = miss ? (uint8_t)std::min<int>(m.step + 1, kFetchStepLast) : 0;
+        uint8_t step = miss && !j.sure ? (uint8_t)std::min<int>(m.step + 1, kFetchStepLast) : 0;
+        uint8_t kept = !had ? 0 : (uint8_t)(j.sure ? m.flags & ~kMarkMiss : m.flags);
         if (rec)
-            tabs_.marks.put({key, 0, lk, 0, (uint8_t)((had ? m.flags : 0) | kMarkMiss), step, (uint16_t)today_},
+            tabs_.marks.put({key, 0, lk, 0, (uint8_t)(kept | (j.sure ? kMarkSure : kMarkMiss)), step, (uint16_t)today_},
                             today_);
         return false;
     }
@@ -4820,6 +4821,18 @@ void ArtService::fetch_recs(uint8_t lk, uint64_t key, uint32_t at, LrcDone& d)
         }
 }
 
+bool ArtService::unit_unsure(uint64_t key)
+{
+    const ArtistEntry *art = art_entry(key), *src = store_.source(key);
+    FetchRec m;
+    std::string deezer = std::string("unit:") + fetch_src_name(FetchSrc::Deezer);
+    auto loose = [&](const ArtistEntry* e) {
+        return !e || (unit_source(e->source) && (e->mbid.empty() || e->source == deezer));
+    };
+    return tabs_.on && (art || src) && loose(art) && loose(src) &&
+           !(tabs_.marks.get((uint8_t)FetchKind::Artist, key, 0, m) && (m.flags & kMarkSure));
+}
+
 void ArtService::ask_state(const FetchRec& a, uint32_t at, LrcDone& d)
 {
     int8_t h = 0;
@@ -4835,7 +4848,7 @@ void ArtService::ask_state(const FetchRec& a, uint32_t at, LrcDone& d)
         if (g != PushCode::Ok)
             h = g == PushCode::Busy ? -1 : 1;
         else if (store_.drawn(a.key).key || store_.source(a.key) || sb > 0 || ub > 0)
-            h = 1;
+            h = !sb && !ub && unit_unsure(a.key) ? 2 : 1;
         else
             h = ub < 0 || sb < 0 ? -1 : 0;
     }
@@ -5706,7 +5719,7 @@ void ArtService::import(const std::string& id, const std::string& ref, const std
 
 void ArtService::import_unit(const std::string& source, const std::string& ref, const std::string& name,
                              const std::string& mbid, const std::string& credit, const std::string& card,
-                             std::vector<uint8_t>&& bytes, std::vector<std::string> deny)
+                             std::vector<uint8_t>&& bytes, std::vector<std::string> deny, bool over)
 {
     PushJob j;
     j.kind = PushJob::UnitImport;
@@ -5718,6 +5731,7 @@ void ArtService::import_unit(const std::string& source, const std::string& ref, 
     j.head.credit = credit;
     j.bytes = std::move(bytes);
     j.deny = std::move(deny);
+    j.over = over;
     push(std::move(j));
 }
 
@@ -5853,7 +5867,7 @@ PushCode ArtService::import_job(PushJob& j)
     const ArtistEntry* src = store_.source(key);
     auto art = std::find_if(store_.entries().begin(), store_.entries().end(),
                             [&](const ArtistEntry& e) { return e.key == key; });
-    auto holds = [&](const std::string& s) { return s != j.head.source && (unit || !unit_source(s)); };
+    auto holds = [&](const std::string& s) { return s != j.head.source && ((unit && !j.over) || !unit_source(s)); };
     int ub = unit ? store_.unit_block(key) : 0;
     int sb = store_.svc_block(key);
     publish_read();

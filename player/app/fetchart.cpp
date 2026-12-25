@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <set>
 #include <utility>
 
 #include "../lib/util.h"
@@ -464,8 +465,9 @@ private:
     bool take_ = false;
 };
 
-std::string mb_pick(const std::vector<MbHit>& all, const std::string& name)
+std::string mb_pick(const std::vector<MbHit>& all, const std::string& name, bool& shared)
 {
+    size_t folds = 0;
     std::string want = names_fold(name);
     if (want.empty())
         return std::string();
@@ -480,6 +482,7 @@ std::string mb_pick(const std::vector<MbHit>& all, const std::string& name)
     size_t kanas = 0;
     for (const MbHit& h : all) {
         if (match(h, names_fold, want)) {
+            folds++;
             if (!folded)
                 folded = &h;
             if (!same && match(h, plain, bare))
@@ -498,9 +501,61 @@ std::string mb_pick(const std::vector<MbHit>& all, const std::string& name)
         if (names_fold(s) == want)
             top = &all[0];
     }
+    shared = folds > 1;
     const MbHit* r = same ? same : folded ? folded : top ? top : kanas == 1 ? kanaone : nullptr;
     return r ? mbid_of(r->id) : std::string();
 }
+
+struct MbSong {
+    std::string title, artist, id;
+};
+
+class MbSongJson : public ScrobJson {
+public:
+    MbSongJson() : ScrobJson(kArtJsonCap + 1) {}
+    std::vector<MbSong> songs;
+
+protected:
+    bool in_song() const { return path_.size() >= 3 && !arr_[0] && in(1, "recordings") && arr_[1] && !arr_[2]; }
+    bool in_artist() const
+    {
+        return path_.size() == 6 && in_song() && in(3, "artist-credit") && arr_[3] && !arr_[4] && in(5, "artist") &&
+               !arr_[5];
+    }
+    void open() override
+    {
+        if (path_.size() == 3 && in_song()) {
+            title_.clear();
+            from_ = songs.size();
+        }
+        if (in_artist()) {
+            take_ = songs.size() < 4 * kArtRows;
+            if (take_)
+                songs.push_back({title_, std::string(), std::string()});
+        }
+    }
+    void value(JsonTok t, const std::string& text) override
+    {
+        if (t != JsonTok::String || !in_song())
+            return;
+        if (path_.size() == 3 && key_ == "title") {
+            title_ = text;
+            for (size_t i = from_; i < songs.size(); i++)
+                songs[i].title = text;
+        }
+        if (!in_artist() || !take_)
+            return;
+        if (key_ == "id")
+            songs.back().id = text;
+        else if (key_ == "name")
+            songs.back().artist = text;
+    }
+
+private:
+    std::string title_;
+    size_t from_ = 0;
+    bool take_ = false;
+};
 
 class ArtChain : public FetchChain {
 public:
@@ -562,6 +617,13 @@ protected:
     bool sent_ = false;
 };
 
+bool song_match(const FetchItem& it, const std::string& song, const std::string& artist, const std::string& title)
+{
+    std::string want = lyric_artist_key(it.artist);
+    return !want.empty() && lyric_artist_key(artist) == want &&
+           lyric_artist_key(lyric_clean(title, artist).title) == lyric_artist_key(song);
+}
+
 class MbArtistChain : public ArtChain {
 public:
     MbArtistChain(const FetchItem& it, const std::string& agent) : ArtChain(it, agent, kMbHosts)
@@ -571,9 +633,17 @@ public:
     }
 
 protected:
-    enum class Step : uint8_t { Search, Artist, Done };
+    enum class Step : uint8_t { Search, Song, Artist, Done };
     bool ask(FetchAsk& out) override
     {
+        if (step_ == Step::Song) {
+            out = json(std::string(kMbBase) + "/recording/?query=" +
+                           api_enc("artist:\"" + lucene(trim(it_.artist)) + "\" AND recording:\"" +
+                                   lucene(it_.songs[0]) + "\"") +
+                           "&fmt=json&limit=10",
+                       kMbHosts);
+            return true;
+        }
         if (step_ == Step::Search && !names_fold(it_.artist).empty()) {
             out = json(std::string(kMbBase) + "/artist/?query=" + api_enc(lucene(trim(it_.artist))) +
                            "&fmt=json&limit=10",
@@ -586,7 +656,7 @@ protected:
         }
         return false;
     }
-    void miss() override { step_ = Step::Done; }
+    void miss() override { step_ = step_ == Step::Song ? Step::Artist : Step::Done; }
     FetchVerdict take(const std::string& body) override
     {
         if (step_ == Step::Search) {
@@ -596,11 +666,25 @@ protected:
                 return FetchVerdict::Failed;
             if (j.hits.empty())
                 return FetchVerdict::Empty;
-            std::string id = mb_pick(j.hits, it_.artist);
+            bool shared = false;
+            std::string id = mb_pick(j.hits, it_.artist, shared);
             if (id.empty())
                 return FetchVerdict::Rejected;
             it_.ids->mbid = id;
+            step_ = shared && !it_.songs.empty() ? Step::Song : Step::Artist;
+            return FetchVerdict::More;
+        }
+        if (step_ == Step::Song) {
+            MbSongJson j;
             step_ = Step::Artist;
+            if (!parse(j, body))
+                return FetchVerdict::More;
+            std::set<std::string> who;
+            for (const MbSong& s : j.songs)
+                if (std::string id = mbid_of(s.id); !id.empty() && song_match(it_, it_.songs[0], s.artist, s.title))
+                    who.insert(id);
+            if (who.size() == 1)
+                it_.ids->mbid = *who.begin();
             return FetchVerdict::More;
         }
         step_ = Step::Done;
@@ -1026,40 +1110,98 @@ public:
 protected:
     bool ask(FetchAsk& out) override
     {
-        if (asked_ || trim(it_.artist).empty())
+        std::string artist = trim(it_.artist);
+        if (artist.empty() || (asked_ && (!shared_ || song_ >= it_.songs.size())))
             return false;
+        std::string url = asked_ ? "/search?limit=10&q=" + api_enc(artist + " " + it_.songs[song_])
+                                 : "/search/artist?q=" + api_enc(artist);
         asked_ = true;
-        out = json(std::string(kDeezerBase) + "/search/artist?q=" + api_enc(trim(it_.artist)), kDeezerHosts);
+        out = json(std::string(kDeezerBase) + url, kDeezerHosts);
         return true;
     }
-    void miss() override {}
-    FetchVerdict take(const std::string& body) override
+    void miss() override
+    {
+        if (shared_)
+            next_song();
+    }
+    FetchVerdict take(const std::string& body) override { return shared_ ? take_song(body) : take_artist(body); }
+    std::vector<std::string> deny() const override { return kDeezerDeny; }
+
+private:
+    void add(const std::string& url)
+    {
+        if (deezer_real(url, "artist"))
+            cands_.push_back({url});
+    }
+    void next_song()
+    {
+        if (++song_ < it_.songs.size())
+            return;
+        shared_ = false;
+        song_ = it_.songs.size();
+        if (it_.check)
+            return;
+        for (const std::string& u : same_)
+            add(u);
+        cand_rank(cands_, false);
+    }
+    FetchVerdict take_artist(const std::string& body)
     {
         RowsJson j("data", {"name", "nb_fan", "picture_xl"});
         if (!parse(j, body) || j.error)
             return FetchVerdict::Failed;
         if (j.rows.empty())
             return FetchVerdict::Empty;
-        std::string want = names_fold(it_.artist), bare = trim(it_.artist);
+        std::string want = names_fold(it_.artist), bare = trim(it_.artist), key = lyric_artist_key(it_.artist);
         std::vector<const JsonRow*> hits;
-        for (const JsonRow& r : j.rows)
+        bool near = false;
+        for (const JsonRow& r : j.rows) {
             if (names_fold(r[0]) == want)
                 hits.push_back(&r);
+            near = near || (!key.empty() && lyric_artist_key(r[0]) == key);
+        }
         auto fans = [](const JsonRow* r) { return (*r)[1].empty() ? 0 : jnum((*r)[1]).l; };
         std::stable_sort(hits.begin(), hits.end(), [&](const JsonRow* a, const JsonRow* b) {
             bool ea = trim((*a)[0]) == bare, eb = trim((*b)[0]) == bare;
             return ea != eb ? ea : fans(a) > fans(b);
         });
         for (const JsonRow* r : hits)
-            if (deezer_real((*r)[2], "artist"))
-                cands_.push_back({(*r)[2]});
+            same_.push_back((*r)[2]);
+        shared_ = !it_.songs.empty() && (hits.size() > 1 || (hits.empty() && near));
+        if (shared_)
+            return FetchVerdict::More;
+        if (it_.check)
+            return FetchVerdict::Rejected;
+        for (const std::string& u : same_)
+            add(u);
         cand_rank(cands_, false);
         return cands_.empty() ? FetchVerdict::Rejected : FetchVerdict::More;
     }
-    std::vector<std::string> deny() const override { return kDeezerDeny; }
+    FetchVerdict take_song(const std::string& body)
+    {
+        RowsJson j("data", {"title", "artist.name", "artist.picture_xl", "artist.id"});
+        if (!parse(j, body) || j.error)
+            return FetchVerdict::Failed;
+        const JsonRow* one = nullptr;
+        bool many = false;
+        for (const JsonRow& r : j.rows)
+            if (song_match(it_, it_.songs[song_], r[1], r[0])) {
+                many = many || (one && (*one)[3] != r[3]);
+                one = &r;
+            }
+        if (one && !many) {
+            shared_ = false;
+            song_ = it_.songs.size();
+            add((*one)[2]);
+            return cands_.empty() ? FetchVerdict::Rejected : FetchVerdict::More;
+        }
+        next_song();
+        return shared_ || !cands_.empty() ? FetchVerdict::More : FetchVerdict::Rejected;
+    }
 
-private:
-    bool asked_ = false;
+    bool asked_ = false, shared_ = false;
+    size_t song_ = 0;
+    std::vector<std::string> same_;
 };
 
 bool cover_artist(const std::string& a, const std::string& want)

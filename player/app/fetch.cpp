@@ -594,6 +594,43 @@ void Fetch::Names::name(const Snapshot& s, uint32_t t, const LrcFlag& f)
     out.back().second = same ? std::shared_ptr<const FetchItem>(cur) : std::shared_ptr<const FetchItem>(other);
 }
 
+std::vector<std::string> Fetch::songs_of(uint32_t track, const std::string& artist) const
+{
+    std::vector<std::string> out;
+    if (!snap_ || track >= snap_->tracks())
+        return out;
+    const Snapshot& s = *snap_;
+    std::string name = lyric_artist_key(artist);
+    std::vector<std::string> keys{name, std::string()};
+    auto add = [&](uint32_t t) {
+        std::string title = lyric_clean(play_text(s.str(s.track(t).title)), artist).title;
+        std::string key = lyric_artist_key(title);
+        if (std::find(keys.begin(), keys.end(), key) != keys.end())
+            return;
+        keys.push_back(key);
+        out.push_back(title);
+    };
+    add(track);
+    for (uint32_t k = s.track(track).artist_first; k < s.track_artists_end(track); k++) {
+        uint32_t a = s.track_artist(k);
+        if (artist != s.str(s.artist(a).name))
+            continue;
+        uint32_t n = s.artist_music(a);
+        for (bool other : {true, false}) {
+            uint32_t looks = 0;
+            for (uint32_t i = 0; i < n && looks < kFetchSongWalk && out.size() < kFetchSongs; i++) {
+                uint32_t t = s.artist_track(s.artist(a).first + i);
+                if (other && s.track(t).album == s.track(track).album)
+                    continue;
+                add(t);
+                looks++;
+            }
+        }
+        break;
+    }
+    return out;
+}
+
 FetchItem Fetch::item(const Want& w) const
 {
     if (w.kind != FetchKind::Lyrics) {
@@ -604,6 +641,8 @@ FetchItem Fetch::item(const Want& w) const
         if (w.kind == FetchKind::Artist) {
             e.artist = w.name;
             e.mbid = w.mbid;
+            e.songs = songs_of(w.track, w.name);
+            e.check = w.check;
         } else if (snap_ && w.album < snap_->albums()) {
             const LibAlbum& a = snap_->album(w.album);
             e.album = play_text(snap_->str(a.title));
@@ -1089,7 +1128,13 @@ void Fetch::probe_done(const LrcDone& d)
         }
         w->ask_gap = kFetchPollMs;
         if (h > 0) {
-            w->done = true;
+            w->check = h == 2 && w->queue;
+            w->done = !w->check;
+            if (w->check) {
+                w->p = Probe();
+                w->probed = true;
+                want_gen_++;
+            }
             continue;
         }
         Probe p;
@@ -1428,7 +1473,8 @@ bool Fetch::prepare(Want& w, int64_t now)
             end_want(w);
             return false;
         }
-        while (w.src < srcs_.size() && !fetch_serves(*srcs_[w.src], w.kind, w.p.again))
+        while (w.src < srcs_.size() && (!fetch_serves(*srcs_[w.src], w.kind, w.p.again) ||
+                                        (w.check && srcs_[w.src]->src() != FetchSrc::Deezer)))
             w.src++;
         if (w.src >= srcs_.size()) {
             end_want(w);
@@ -1536,6 +1582,7 @@ void Fetch::got(int64_t now, NetDone& d)
     Gate& g = gate_of(*w);
     int st = d.resp.status;
     if (d.over_cap) {
+        w->failed = w->failed || w->check;
         w->has_a = false;
         return;
     }
@@ -1559,6 +1606,7 @@ void Fetch::got(int64_t now, NetDone& d)
         return;
     }
     g.fails = 0;
+    w->failed = w->failed || (w->check && !status_ok(st) && st != kStatusNotFound);
     if (!w->a.image)
         read_job(*w, st, std::move(sink->text));
     else if (status_ok(st))
@@ -1663,7 +1711,7 @@ void Fetch::put_image(Want& w, Body& body)
     }
     req_.import = true;
     o_.art->import_unit(std::string("unit:") + fetch_src_name(src), std::to_string(w.id), w.name, w.mbid, w.a.credit,
-                        card_, std::move(body.bytes), w.a.deny);
+                        card_, std::move(body.bytes), w.a.deny, w.check);
 }
 
 void Fetch::lrc_done(const LrcDone& d)
@@ -1745,6 +1793,10 @@ void Fetch::import_done(const ImportDone& d)
         w->chain.reset();
     } else if (w && d.code != PushCode::BadValue && d.code != PushCode::TooBig) {
         w->done = true;
+        if (d.code == PushCode::Ok || (d.code == PushCode::Refused && w->check)) {
+            w->check = true;
+            mark(*w);
+        }
     }
 }
 
@@ -1773,6 +1825,7 @@ void Fetch::mark(const Want& w)
     j.card = card_;
     j.wall = wall_;
     j.again = w.p.again;
+    j.sure = w.check;
     o_.art->lyrics(std::move(j));
 }
 

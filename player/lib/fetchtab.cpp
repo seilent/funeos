@@ -375,7 +375,7 @@ bool FetchTable::append()
 bool FetchTable::expired(const FetchRec& r, int today) const
 {
     if (form_ == Form::Mark)
-        return !(r.flags & kMarkEvicted) && !fetch_mark_live(r, today, false, false);
+        return !(r.flags & (kMarkEvicted | kMarkSure)) && !fetch_mark_live(r, today, false, false);
     return by_req_ && !fetch_req_live(r, today);
 }
 
@@ -448,7 +448,7 @@ bool FetchTable::merge(int today)
         bool ok = walk([&](const FetchRec& r) {
             if (expired(r, today))
                 old++;
-            else if (form_ == Form::Mark && (r.flags & kMarkEvicted))
+            else if (form_ == Form::Mark && (r.flags & (kMarkEvicted | kMarkSure)))
                 second++;
             else if (form_ == Form::Row)
                 days[std::clamp(today - (int)r.day, 0, kFetchRejectDays)]++;
@@ -487,7 +487,7 @@ bool FetchTable::merge(int today)
     bool read = walk([&](const FetchRec& r) {
         if (need && expired(r, today))
             return;
-        if (second && form_ == Form::Mark && (r.flags & kMarkEvicted)) {
+        if (second && form_ == Form::Mark && (r.flags & (kMarkEvicted | kMarkSure))) {
             second--;
             return;
         }

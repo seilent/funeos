@@ -169,6 +169,7 @@ struct PushJob {
     int64_t at = 0;
     bool hide = false;
     std::vector<std::string> deny;
+    bool over = false;
     LogBy by = LogBy::Phone;
     uint64_t install = 0;
 };
@@ -223,7 +224,8 @@ struct LrcJob {
     std::vector<int32_t> offsets;
     std::string text, data, card, rel;
     uint32_t raw = 0, crc = 0;
-    bool doc = false, check = false, fetch = false, ro = false, again = false, searched = false;
+    bool doc = false, check = false, fetch = false, ro = false, again = false, searched = false,
+         sure = false;
     FetchSrc src = FetchSrc::None;
     FetchKind item = FetchKind::Lyrics;
     uint64_t req = 0, key = 0;
@@ -613,7 +615,7 @@ public:
     bool take_import(ImportDone& out);
     void import_unit(const std::string& source, const std::string& ref, const std::string& name,
                      const std::string& mbid, const std::string& credit, const std::string& card,
-                     std::vector<uint8_t>&& bytes, std::vector<std::string> deny = {});
+                     std::vector<uint8_t>&& bytes, std::vector<std::string> deny = {}, bool over = false);
     bool pushing() const { return pushing_.load(); }
     bool block_svc(const std::string& name);
     bool block_phone(const std::string& name, uint32_t crc);
@@ -925,6 +927,7 @@ private:
     bool fetch_job(LrcJob& j, LrcDone& d);
     void fetch_recs(uint8_t kind, uint64_t key, uint32_t at, LrcDone& d);
     void ask_state(const FetchRec& a, uint32_t at, LrcDone& d);
+    bool unit_unsure(uint64_t key);
     bool store_room(StoreIndex& ix, StoreCut& c, uint64_t cap, uint64_t keep, uint64_t add, const Snapshot* s);
     int sets() const { return *board::kUserArea ? 2 : 1; }
     Stores& stores(bool area) { return st_[area && *board::kUserArea]; }

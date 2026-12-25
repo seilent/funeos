@@ -33,7 +33,7 @@ enum class FetchSrc : uint8_t {
     None = 0xFF
 };
 
-constexpr uint8_t kMarkEvicted = 1, kMarkMiss = 2;
+constexpr uint8_t kMarkEvicted = 1, kMarkMiss = 2, kMarkSure = 4;
 constexpr uint8_t kKeptRo = 1, kKeptSearched = 2;
 constexpr uint8_t kReqEmpty = 1, kReqPhone = 2, kReqRejected = 4, kReqInstrumental = 8;
 constexpr uint8_t kFetchGone = 0x80;

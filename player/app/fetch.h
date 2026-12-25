@@ -36,6 +36,7 @@ constexpr size_t kFetchWalk = 512;
 constexpr int kFetchTries = 4;
 constexpr int kStatusNotFound = 404;
 constexpr int64_t kFetchGapMs = 1000;
+constexpr uint32_t kFetchSongs = 2, kFetchSongWalk = 64;
 constexpr int64_t kFetchBackoffMs = 2000;
 constexpr int kFetchJitterPct = 30;
 constexpr int64_t kFetchRetryMaxS = 60;
@@ -61,9 +62,9 @@ struct FetchItem {
     FetchKind kind = FetchKind::Lyrics;
     uint64_t id = 0;
     std::string title, artist, album, isrc, mbid;
-    std::vector<std::string> artists;
+    std::vector<std::string> artists, songs;
     uint32_t dur_ms = 0, count = 0;
-    bool split = false, again = false;
+    bool split = false, again = false, check = false;
     std::string left, right, tails, device, core, clean_core;
     LyricClean clean;
     std::set<std::string> keys;
@@ -191,7 +192,7 @@ private:
         uint32_t track = kNone, album = kNone;
         FetchKind kind = FetchKind::Lyrics;
         bool queue = false, probed = false, done = false, failed = false, has_a = false, marked = false, toobig = false;
-        bool late = false;
+        bool late = false, check = false;
         Probe p;
         size_t src = 0;
         std::shared_ptr<FetchChain> chain;
@@ -246,6 +247,7 @@ private:
     uint8_t admits(const Want& w, const FetchFacts& f, int64_t now) const;
     Want* find(uint64_t id);
     FetchItem item(const Want& w) const;
+    std::vector<std::string> songs_of(uint32_t track, const std::string& artist) const;
     void read_list();
     void read_text(const std::string& t);
     void sent_load();

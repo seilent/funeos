@@ -234,6 +234,18 @@ bool stem_kana(uint32_t c)
            c == 0x308A;
 }
 
+bool counted(const std::vector<VerticalUnit>& units, size_t k)
+{
+    auto digit = [](uint32_t c) { return c >= '0' && c <= '9'; };
+    auto number = [&](const VerticalUnit& u) {
+        return !u.blank && digit(u.c1) && (digit(u.c0) || u.s0 != Script::Latin);
+    };
+    const VerticalUnit &a = units[k - 1], &b = units[k];
+    bool han = b.s0 == Script::Han, ka = b.c0 == 0x304B || b.c0 == 0x30AB || b.c0 == 0x3064;
+    return (number(a) && (han || ka)) || ((a.c1 == 0x30F5 || a.c1 == 0x30F6) && han) ||
+           (k > 1 && number(units[k - 2]) && (a.c1 == 0x304B || a.c1 == 0x30AB) && b.c0 == 0x6708);
+}
+
 int column_break(const std::vector<VerticalUnit>& units, size_t k, int inked)
 {
     const VerticalUnit &a = units[k - 1], &b = units[k];
@@ -243,6 +255,8 @@ int column_break(const std::vector<VerticalUnit>& units, size_t k, int inked)
     if (a.blank || b.blank || closes(a.c1) || opens(b.c0))
         return 0;
     Script back = k > 1 && !units[k - 2].blank ? units[k - 2].s1 : Script::Other;
+    if (counted(units, k))
+        return 9;
     if (phrase(a.s1, b.s0))
         return b.s0 == Script::Han && back == Script::Han && stem_kana(a.c1) ? 5 : 2;
     bool kana = a.s1 == Script::Hira;
@@ -1383,7 +1397,8 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
             int64_t l1 = span(0, k), l2 = span(k, units.size()), most = std::max(l1, l2);
             if (!l1 || !l2)
                 continue;
-            int kind = a.blank || b.blank || closes(a.c1) || opens(b.c0) ? 0 : phrase(a.s1, b.s0) ? 1 : 2;
+            bool free = a.blank || b.blank || closes(a.c1) || opens(b.c0);
+            int kind = free ? 0 : counted(units, k) ? 3 : phrase(a.s1, b.s0) ? 1 : 2;
             int64_t cost = most + (int64_t)kind * 2 * em + (most > max64 ? (int64_t)1 << 40 : 0);
             if (cost < best) {
                 best = cost;

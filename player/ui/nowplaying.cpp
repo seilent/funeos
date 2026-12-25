@@ -5797,6 +5797,19 @@ void NowPlaying::cover_ready(const std::string& id, const std::string& ref)
         }
 }
 
+void NowPlaying::covers_drop()
+{
+    for (int j = 0; j < kCovers; j++) {
+        Cover& c = cover_[j];
+        if (c.art || (!c.img && !c.tile))
+            continue;
+        c.img = c.tile = nullptr;
+        c.w = 0;
+        cover_ver_[j]++;
+        ops_gen_++;
+    }
+}
+
 int NowPlaying::art_slots(uint16_t* layer, uint32_t* ver, int cap) const
 {
     int n = 0;
@@ -6731,7 +6744,7 @@ void NowPlaying::see_held()
     HeldView& h = held_view_;
     if (!h.on || !h.land || h.seen)
         return;
-    if (h.cover >= 0 && !cover_[h.cover].img)
+    if (h.cover >= 0 && !cover_[h.cover].img && cover_ver_[h.cover] == h.cover_ver)
         h.cover = -1;
     h.seen = true;
     seen_view_ = std::move(h);

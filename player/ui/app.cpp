@@ -9402,6 +9402,7 @@ void App::lyrics_text()
 void App::card_back()
 {
     tiles_.reload();
+    np_.covers_drop();
     if (cover_asked_ && bd_src_)
         bd_src_->cover(CoverAsk{});
     cover_img_.reset();

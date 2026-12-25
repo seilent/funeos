@@ -305,6 +305,7 @@ public:
     enum class OpsMode : uint8_t { Shown, Covered, Bare, Held, Ground };
     void step(int64_t now);
     void cover_ahead(int64_t now, bool entering);
+    void covers_drop();
     void set_covers_ahead(bool on) { covers_ahead_ = on; }
     void set_rest_whole(bool whole);
     bool cover_owed() const;

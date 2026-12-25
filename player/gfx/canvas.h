@@ -122,6 +122,7 @@ template <class T> using ImageAlloc = std::conditional_t<board::kMem.ledger, Pag
 template <class F, class L> struct ImageT {
     using T = typename F::T;
     int w = 0, h = 0;
+    uint32_t id = 0;
     std::vector<T, ImageAlloc<T>> mem;
 
     size_t index(int x, int y) const { return L::index(w, h, x, y); }
@@ -181,9 +182,16 @@ struct InkTint {
     bool fill = false;
 };
 
+struct InkArt {
+    const void* img = nullptr;
+    uint32_t id = 0;
+    Rect r;
+};
+
 struct InkTints {
     uint32_t ink = 0xFFFFFF, ground = 0;
     std::vector<InkTint> v;
+    std::vector<InkArt> arts;
 
     bool solid(Rect r, uint32_t rgb);
     void tint(Rect r, uint32_t rgb);

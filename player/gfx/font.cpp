@@ -2257,6 +2257,10 @@ void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
             j.x = x;
             j.y = y;
         }
+        if (fresh_ && j.fresh != fresh_ && j.need == Need::Predicted) {
+            j.fresh = fresh_;
+            j.seq = seq_++;
+        }
     };
     bool found = false;
     if (busy_on_ && busy_.key == key) {
@@ -2313,6 +2317,7 @@ bool Fonts::push_job(uint64_t key, Need n, bool owed, bool kept, int x, int y)
     j.need = n;
     j.seq = seq_++;
     j.asked = frame_;
+    j.fresh = n == Need::Predicted ? fresh_ : 0;
     j.x = x;
     j.y = y;
     j.owed = owed;
@@ -2737,6 +2742,7 @@ int Fonts::pick(int64_t now, int64_t& until) const
         const Job& o = jobs_[(size_t)best];
         bool better = j.need != o.need                ? j.need < o.need
                       : j.need == Need::Visible ? (j.asked != o.asked ? j.asked > o.asked : j.seq > o.seq)
+                      : j.fresh != o.fresh      ? j.fresh > o.fresh
                                                 : j.seq < o.seq;
         if (better)
             best = (int)i;
@@ -2781,7 +2787,8 @@ void Fonts::run()
         int i = pick(now, until);
         if (!ahead_tasks_.empty() &&
             (i < 0 || jobs_[(size_t)i].need == Need::Warm ||
-             (jobs_[(size_t)i].need == Need::Predicted && ahead_tasks_.front().seq < jobs_[(size_t)i].seq))) {
+             (jobs_[(size_t)i].need == Need::Predicted && !jobs_[(size_t)i].fresh &&
+              ahead_tasks_.front().seq < jobs_[(size_t)i].seq))) {
             std::function<bool()> task = std::move(ahead_tasks_.front().task);
             uint32_t tpx = ahead_tasks_.front().px, tsrc = ahead_tasks_.front().src;
             ahead_tasks_.pop_front();

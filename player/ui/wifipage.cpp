@@ -666,7 +666,7 @@ uint64_t WifiPage::pane_version() const
 Thumb WifiPage::thumb(int64_t now)
 {
     Thumb t = thumb_of(list_);
-    fade_.track(t.on(), list_.moving(), now);
+    fade_.track(t, list_.moving(), now);
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }
 

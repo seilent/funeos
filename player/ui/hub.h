@@ -71,6 +71,7 @@ public:
 };
 
 std::string count_label(uint32_t n, const char* one, const char* many);
+void warm_ahead(ListView& v, TileCache& tiles, pos64 by, std::vector<WarmText>& out);
 
 constexpr int kPivots = 6;
 constexpr int kAlbumPivot = 0;
@@ -356,6 +357,7 @@ public:
 
     void sections(bool avail[kSectionCount]) const;
     int focus_section() const;
+    int section_of(int row) const;
     void jump(int section, int64_t now);
     void warm_jump(int section, std::vector<WarmText>& out);
     bool letter_pressed() const;

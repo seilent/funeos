@@ -84,6 +84,16 @@ public:
 
     void begin(fx finger, int64_t at);
     void drag(fx finger, int64_t at, int64_t v_finger = 0);
+    void begin_map(fx finger, int64_t at, pos64 room, pos64 track, pos64 floor = 0);
+    void remap(pos64 room, pos64 track);
+    void aside(bool on) { aside_ = on; }
+    void again()
+    {
+        if (map_held() && !line_)
+            follow(at_finger_);
+    }
+    bool mapped() const { return track_ > 0; }
+    bool map_held() const { return mapped() && held_; }
     void end_drag();
     void release(int64_t now, int64_t v_finger);
     void release(int64_t now, const Velocity& v);
@@ -125,8 +135,19 @@ private:
     pos64 glide_end() const;
     void halt();
     void drop_line() { line_ = let_ = false; }
+    void unmap()
+    {
+        track_ = 0;
+        aside_ = false;
+    }
     bool let_out() const { return kind_ == ScrollKind::List && let_ && outside(); }
-    pos64 place(fx finger) const { return start_pos_ - ((pos64)finger - start_finger_); }
+    pos64 place(fx finger) const
+    {
+        pos64 by = (pos64)finger - start_finger_;
+        return !track_  ? start_pos_ - by
+               : aside_ ? from_pos_
+                        : start_pos_ + by * (room_map_ / track_) + by * (room_map_ % track_) / track_;
+    }
     void follow(fx finger);
     void release(int64_t now, int64_t v_finger, int64_t clock);
     void lift_off(int64_t now, int64_t v_finger, pos64 owed = 0);
@@ -145,7 +166,9 @@ private:
     pos64 sink_ = 0, rem_ = 0, pull_ = -1, room_ = 0;
     int64_t back_at_ = 0, sink_in_ = 0;
     pos64 start_pos_ = 0;
-    fx start_finger_ = 0;
+    fx start_finger_ = 0, at_finger_ = 0, from_finger_ = 0;
+    pos64 room_map_ = 0, track_ = 0, from_pos_ = 0, floor_ = 0;
+    bool aside_ = false;
     Follow finger_;
     int64_t finger_v_ = 0;
     bool line_ = false, let_ = false;

@@ -967,8 +967,9 @@ fx SettingsPage::sub_alpha(int row, int64_t now) const
 
 fx SettingsPage::focus_mix(int row, int64_t now) const
 {
-    if (rest_)
+    if (rest_ && rest_fade_ < 0)
         return row == step_row_ ? (step_up_ ? kOne : 0) : row == rest_row_ ? kOne : 0;
+    now = rest_ ? rest_fade_ : now;
     if (row == focus_)
         return alpha_in_.at(now);
     if (row == prev_focus_)
@@ -2191,6 +2192,7 @@ void SettingsPage::cancel_touch()
 {
     down_ = drag_ = touch_header_ = false;
     down_row_ = -1;
+    edge_.drop();
     lit_.up();
     press_dirty_ = glow_.off() || press_dirty_;
     press_dirty_ = back_glow_.off() || press_dirty_;
@@ -2222,8 +2224,9 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         down_y_ = e.y;
         vel_.clear();
         vel_.add(e.ms, e.y);
+        edge_.press(e.x, e.y, editing_ ? ThumbMap{} : edge_map(), scroll_.pos(), fade_.at(now) > 0);
         touch_header_ = chrome_.header_hit(e.x, e.y);
-        down_row_ = e.y >= tok::page_contentTop && !caught
+        down_row_ = e.y >= tok::page_contentTop && !caught && !edge_.on_thumb()
                         ? row_at((pos64)(e.y - tok::page_contentTop) + scroll_.pos())
                         : -1;
         lit_.up();
@@ -2243,6 +2246,12 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             return Act::None;
         vel_.add(e.ms, e.y);
         if (drag_) {
+            if (edge_.on() && !edge_.follow(scroll_, edge_map(), e.x)) {
+                down_ = drag_ = false;
+                edge_.drop();
+                scroll_.end_drag();
+                return Act::None;
+            }
             scroll_.drag(e.y, e.ms);
             clamp_focus_to_view(now);
         } else if (!touch_tap(down_x_, down_y_, e.x, e.y)) {
@@ -2256,13 +2265,16 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             }
             drag_ = true;
             was_focus_ = -1;
-            scroll_.begin(e.y, e.ms);
+            if (!edge_.begin(scroll_, edge_map(), e.x, e.y, e.ms))
+                scroll_.begin(e.y, e.ms);
         }
         return Act::None;
     case Ev::TouchUp: {
         if (!down_)
             return Act::None;
         down_ = false;
+        bool lost = edge_.lost(scroll_);
+        edge_.drop();
         lit_.up();
         if (touch_tap(down_x_, down_y_, e.x, e.y))
             glow_.idle_up(now);
@@ -2271,7 +2283,10 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         vel_.add(e.ms, e.y);
         if (drag_) {
             drag_ = false;
-            scroll_.release(now, vel_);
+            if (lost)
+                scroll_.end_drag();
+            else
+                scroll_.release(now, vel_);
             return Act::None;
         }
         scroll_.end_drag();
@@ -2568,7 +2583,7 @@ void SettingsPage::draw_content(Canvas& c, int64_t now)
 Thumb SettingsPage::thumb(int64_t now)
 {
     Thumb t = thumb_of(scroll_, tok::page_contentTop, content_bottom());
-    fade_.track(t.on(), scroll_.moving() || drag_, now);
+    fade_.track(t, scroll_.moving() || drag_, now);
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }
 

@@ -215,6 +215,10 @@ type.jumpCell.size 26.2 u
 type.jumpCell.style Bold style
 type.jumpCell.case lower case
 type.jumpCell.alpha 1.0 alpha
+type.jumpLetter.size 120 u
+type.jumpLetter.style Light style
+type.jumpLetter.case lower case
+type.jumpLetter.alpha 1.0 alpha
 type.toastArtist.size 10 u
 type.toastArtist.style Bold style
 type.toastArtist.case upper case
@@ -623,6 +627,12 @@ scrollbar.min 25 u
 scrollbar.alpha 0.2 alpha
 scrollbar.hold 1500 ms
 scrollbar.fade 500 ms
+scrollbar.alphaDrag 0.8 alpha
+scrollbar.gain 3 ratio
+scrollbar.touch 54 u
+scrollbar.aside 150 u
+jumpLetter.hold 350 ms
+jumpLetter.fade 380 ms
 edge 16 u
 hubEdge 20 u
 homeTextX 70 u

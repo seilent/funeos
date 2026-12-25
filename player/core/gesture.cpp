@@ -24,16 +24,18 @@ Swipe swipe_of(int64_t dx, int64_t dy)
     return dx < 0 ? Swipe::Left : Swipe::Right;
 }
 
+bool steep(int64_t dx, int64_t dy) { return mag(dy) * 10 > mag(dx) * 14; }
+
 Swipe swipe_up_of(int64_t dx, int64_t dy)
 {
-    if (dy >= -(int64_t)std_u(tok::gesture_swipe) || mag(dy) * 10 <= mag(dx) * 14)
+    if (dy >= -(int64_t)std_u(tok::gesture_swipe) || !steep(dx, dy))
         return Swipe::None;
     return Swipe::Up;
 }
 
 Swipe swipe_down_of(int64_t dx, int64_t dy)
 {
-    if (dy <= (int64_t)std_u(tok::gesture_swipe) || mag(dy) * 10 <= mag(dx) * 14)
+    if (dy <= (int64_t)std_u(tok::gesture_swipe) || !steep(dx, dy))
         return Swipe::None;
     return Swipe::Down;
 }

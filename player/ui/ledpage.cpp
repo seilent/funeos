@@ -186,7 +186,7 @@ bool LedPage::draw_content(Canvas& c, int64_t now)
 Thumb LedPage::thumb(int64_t now)
 {
     Thumb t = thumb_of(list_);
-    fade_.track(t.on(), list_.moving(), now);
+    fade_.track(t, list_.moving(), now);
     return t.faded(fade_.at(now));
 }
 

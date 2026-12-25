@@ -164,6 +164,28 @@ int SlotTable::pick(const Slot& sl, uint32_t layer, uint32_t version, bool both,
     return -1;
 }
 
+bool SlotTable::adopt(int slot, uint32_t layer, uint32_t version, uint32_t done)
+{
+    if (!writable(slot) || slots_[slot - 1].n != 1 || slots_[slot - 1].pin >= 0 || sampled(slot, done))
+        return false;
+    Slot& sl = slots_[slot - 1];
+    Rec& b = sl.b[0];
+    b.owed = b.wait = Rect{};
+    b.layer = layer;
+    b.version = version;
+    b.whole = true;
+    b.prefix = b.dirty = false;
+    b.first = b.ahead = b.gx = 0;
+    b.gnd = 0;
+    b.rows = b.h;
+    b.cols = b.w;
+    stale_none(b);
+    sl.cur = 0;
+    sl.band = sl.pend = sl.writing = -1;
+    sl.named = false;
+    return true;
+}
+
 int SlotTable::target(int slot, uint32_t layer, uint32_t version, bool band, uint32_t done) const
 {
     return writable(slot) ? pick(slots_[slot - 1], layer, version, false, band, done, false) : -1;

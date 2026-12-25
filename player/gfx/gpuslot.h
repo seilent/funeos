@@ -168,6 +168,7 @@ public:
     }
     bool sampled(int slot, uint32_t done) const;
     bool id_busy(uint32_t id, uint32_t done) const;
+    bool adopt(int slot, uint32_t layer, uint32_t version, uint32_t done);
     bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
                const SlotDamage* d = nullptr, bool cells = false, bool range = false, bool copy = false,
                int64_t room = 0);

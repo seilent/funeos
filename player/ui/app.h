@@ -49,6 +49,7 @@
 #include "btstate.h"
 #include "hub.h"
 #include "albcol.h"
+#include "artplaces.h"
 #include "appspage.h"
 #include "backend.h"
 #include "busydots.h"
@@ -247,6 +248,7 @@ enum class OpFamily : uint8_t {
     MoveSubs,
     NpLyr,
     MoveWord,
+    ListInk,
     Count
 };
 
@@ -266,7 +268,8 @@ inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 
                                                        {294 + Frame::kOps, 21}, {315 + Frame::kOps, Frame::kOps},
                                                        {315 + 2 * Frame::kOps, 9}, {324 + 2 * Frame::kOps, 16},
                                                        {340 + 2 * Frame::kOps, NowPlaying::kLyrQuads},
-                                                       {340 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 22}};
+                                                       {340 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 22},
+                                                       {362 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 61}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
@@ -326,6 +329,8 @@ enum class LayerBlock : uint8_t {
     ListStep,
     SheetRows,
     ListInk,
+    ListArt,
+    JumpLetter,
     NpLyr,
     Count
 };
@@ -337,6 +342,7 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {274, 11}, {285, 8},  {293, 4},  {349, 12},
                                                             {kReadPage0, kReadPages}, {364, 2}, {424, 6},
                                                             {313, 20}, {333, 6},   {339, 1},  {kListInk, 1},
+                                                            {kListArt, kListArts}, {kJumpLetter, 1},
                                                             {kNpLyr0, kNpLyrs}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
@@ -3445,6 +3451,8 @@ private:
     int64_t seek_wake() const;
     bool pressed_item() const;
     bool touch_drag();
+    bool edge_drag();
+    bool edge_near();
     void key_ends_drag(const Event& e);
     void take_touch(bool np = true);
     void motion_begin(int64_t now, bool np = true);
@@ -6883,7 +6891,7 @@ private:
         int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
-        bool covers(uint16_t id) const override { return id == kListInk; }
+        bool covers(uint16_t id) const override { return id == kListInk || id == kJumpLetter; }
         Painted cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const override;
     };
     RestSrc rest_src_;
@@ -6906,7 +6914,7 @@ private:
         std::vector<std::pair<uint64_t, uint64_t>> cells, was;
     } rest_art_;
     bool rest_flat_ = false, rest_due_ = false, rest_wait_ = false, rest_warm_on_ = false, rest_switch_ = false;
-    bool rest_switch_on_ = false, rest_arrive_ = false, rest_warm_under_ = false, rest_warm_ring_ = false;
+    bool rest_switch_on_ = false, rest_arrive_ = false, rest_warm_under_ = false, rest_warm_lone_ = false;
     bool rest_pair_ = false;
     uint32_t rest_prev_ = 0, rest_said_ver_ = 0;
     Painted rest_said_ = Painted::Done;
@@ -7084,6 +7092,31 @@ private:
     int jump_holes(const ListGeom& g, uint32_t pv, int64_t now, Rect* h, bool& split);
     Painted list_content(uint32_t v, Canvas& c, int oy);
     Painted list_pic(uint32_t v, uint8_t* rows, int stride, Rect clip, int oy);
+    bool pic_stale(const ListGeom& g);
+    void pic_paint(const ListGeom& g);
+    bool pic_ink(Rect r) const;
+    void pic_send(const ListGeom& g, bool fresh);
+    void pic_ahead(const ListGeom& g);
+    void pic_ready(bool page);
+    bool pic_waits() const;
+    bool pic_owes() const;
+    bool pic_ops(Frame& f, const ListGeom& g);
+    void pic_shown();
+    void pic_off(bool all = false);
+    struct LetterLook {
+        uint32_t ver = 0;
+        int a = 0;
+        Rect r;
+    };
+    const char* edge_letter();
+    void letter_take(const ListGeom& g);
+    void glyphs_ahead(pos64 by);
+    void letter_tick(bool page, int64_t now);
+    LetterLook letter_look(int64_t now) const;
+    bool letter_due(int64_t now) const;
+    bool letter_moves(PageId id, int64_t now) const;
+    void letter_op(Frame& f, int64_t now);
+    Painted letter_draw(uint32_t v, Canvas* c, AlphaRows* o, int ox, int oy, int a);
     Painted list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide, int64_t at = -1);
     struct ListStep {
         int kind = 0, k = -1, a = 0;
@@ -7164,12 +7197,29 @@ private:
     };
     RestRowsAt rest_rows_;
     struct ListPic {
-        uint32_t ver = 0;
+        bool on = false, owed = false, lack = false, drawn = false, fading = false;
+        bool due = false, said = false;
+        int tries = 0;
+        uint32_t landed = 0;
+        uint32_t ver = 0, list = 0;
         int view = 0;
-        bool owed = false;
+        Rect r;
+        RestLook look;
+        uint64_t lone = 0;
         InkTints tints;
+        std::vector<uint8_t> cov;
+        std::vector<ArtStrip> strips;
+        std::vector<ArtPlace> at;
+        std::vector<Rect> white;
+        ArtPlaces places;
     };
     ListPic list_pic_;
+    JumpLetter letter_;
+    LetterLook letter_drawn_;
+    const char* letter_of_ = nullptr;
+    uint32_t letter_ver_ = 0;
+    int letter_x64_ = 0, letter_base_ = 0;
+    Rect letter_box_;
     enum class ListBy : uint8_t { None, List, Rect };
     struct ListFrom {
         ListBy by = ListBy::None;

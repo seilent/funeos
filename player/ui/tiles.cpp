@@ -1001,6 +1001,7 @@ bool TileCache::pump()
         e.seen = ahead ? 0 : frame_;
         e.path = r.path;
         e.img = std::move(r.img);
+        e.img.id = e.gen;
         e.lru = lru_.begin();
         map_.emplace(k, std::move(e));
         bytes_ += cost;
@@ -1634,6 +1635,7 @@ void TileCache::quiet(ArtResult& r)
     e.gen = ++entry_gen_;
     e.path = r.path;
     e.img = std::move(r.img);
+    e.img.id = e.gen;
     e.lru = std::prev(lru_.end());
     map_.emplace(r.key, std::move(e));
     bytes_ += cost;

@@ -147,6 +147,7 @@ void AppsPage::prepare()
             decode_art_mem((const uint8_t*)r.icon->data(), r.icon->size(), arena, th, &why) == ArtStatus::Ok &&
             th.px[0] > 0 && !th.mem[0].empty()) {
             thumb_image(th.mem[0].data(), th.px[0], ic.img);
+            ic.img.id = ++icon_ids_;
             ic.ok = true;
         } else {
             fprintf(stderr, "funeos: apps: %s icon not decoded: %s\n", r.id.c_str(), why.c_str());

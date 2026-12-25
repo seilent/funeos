@@ -716,6 +716,10 @@ public:
                const SlotDamage* d = nullptr, bool cells = false, bool copy = false, int64_t room = 0);
     void wrote(int key, Rect dirty, bool whole, int64_t bytes = 0, const Rect* paid = nullptr, int gx = 0,
                uint32_t gnd = 0, const Rect* owe = nullptr, const GpuRows& put = {});
+    bool cells_open(uint16_t layer, const FrameSources& src);
+    bool cells_put(uint16_t layer, Rect r, const InkArt* arts, size_t n);
+    uint32_t cells_done() const { return p_ ? p_->gpu_done_seq() : 0; }
+    uint32_t cells_last(uint16_t layer) const;
     int ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed, uint32_t layer,
                  uint32_t version, bool cols = false);
     int ink_owed(int key, uint32_t layer, uint32_t version) const;

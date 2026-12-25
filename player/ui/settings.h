@@ -14,6 +14,7 @@
 #include "prefs.h"
 #include "rows.h"
 #include "scrobrow.h"
+#include "size.h"
 
 namespace fd {
 
@@ -348,6 +349,7 @@ public:
     void set_lift(bool on) { lift_ = on; }
     int rest_row() const { return rest_row_; }
     void set_rest_row(int row) { rest_row_ = row; }
+    void set_rest_fade(int64_t at) { rest_fade_ = at; }
     void set_rest_step(int row, bool up, bool lit)
     {
         step_row_ = row;
@@ -365,6 +367,8 @@ public:
     void list_paint(Canvas& c, int64_t now) { draw_content(c, now); }
     Rect list_clip() const { return content_rect(); }
     bool dragging() const { return drag_; }
+    bool edge_dragging() const { return edge_.on(); }
+    bool edge_near() const { return down_ && edge_.near(); }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     int pivot() const { return pivot_; }
@@ -616,6 +620,7 @@ private:
     OutputGain gain_draft_ = OutputGain::High;
     int sleep_draft_ = 0;
     int boot_draft_ = 0, through_draft_ = 0;
+    ThumbMap edge_map() const { return thumb_map(scroll_, tok::page_contentTop, content_bottom()); }
     Scroll scroll_{ScrollKind::List};
     Velocity vel_;
     int focus_ = 0, prev_focus_ = -1;
@@ -624,6 +629,7 @@ private:
     int scrob_ = 0;
     Tween alpha_in_, alpha_out_;
     bool down_ = false, drag_ = false, touch_header_ = false;
+    EdgeDrag edge_;
     fx down_x_ = 0, down_y_ = 0;
     int down_row_ = -1;
     LitRow lit_;
@@ -633,6 +639,7 @@ private:
          paint_ = false;
     bool step_up_ = false, step_lit_ = false, scope_ = false;
     int rest_row_ = -1, step_row_ = -1;
+    int64_t rest_fade_ = -1;
     HeldRows rows_drawn_, rows_due_;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0, paint_lo_ = 0, paint_hi_ = 0;

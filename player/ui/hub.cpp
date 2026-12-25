@@ -68,6 +68,23 @@ std::string count_label(uint32_t n, const char* one, const char* many)
     return std::to_string(n) + " " + (n == 1 ? one : many);
 }
 
+void warm_ahead(ListView& v, TileCache& tiles, pos64 by, std::vector<WarmText>& out)
+{
+    int n = v.model() && v.pitch() > 0 ? v.model()->count() : 0;
+    pos64 at = std::clamp<pos64>(v.scroll().pos() + by, 0, v.scroll().base());
+    int lo = v.first_drawn(), hi = v.last_visible(), last = std::min(v.last_at(at), n - 1);
+    for (int r = std::max(v.first_at(at - v.above()), 0); r <= last; r++) {
+        if (r >= lo && r <= hi)
+            continue;
+        Row row;
+        v.model()->fill(r, row);
+        if (row.ncells)
+            warm_grid_row(row, tiles, out);
+        else
+            warm_list_row(row, out);
+    }
+}
+
 namespace {
 
 class Sectioned : public SectionModel {
@@ -1698,7 +1715,7 @@ Thumb Hub::thumb(int64_t now)
 {
     const ListView& pane = panes_[pivot_];
     Thumb t = hub_status_shown() || scan_shown() ? Thumb{} : thumb_of(pane);
-    fade_.track(t.on(), pane.moving(), now);
+    fade_.track(t, pane.moving(), now);
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }
 
@@ -1958,6 +1975,13 @@ int Hub::focus_section() const
     if (!m || m->count() == 0)
         return -1;
     return m->section_at(pane.focus_row(), pane.focus_col());
+}
+
+int Hub::section_of(int row) const
+{
+    const SectionModel* m = models_[pivot_].get();
+    int sec = m && row >= 0 && row < m->count() ? m->section_at(row, 0) : -1;
+    return sec >= 0 && m->has(sec) ? sec : -1;
 }
 
 bool Hub::selection(std::vector<uint32_t>& tracks, uint32_t& start) const

@@ -1193,7 +1193,7 @@ Thumb BtPage::thumb(int64_t now)
                         : pivot_ == Eq         ? &eq_.list()
                                                : nullptr;
     Thumb t = pivot_ == Eq ? eq_.thumb(now) : l ? thumb_of(*l) : Thumb{};
-    fade_.track(t.on(), l && l->moving(), now);
+    fade_.track(t, l && l->moving(), now);
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }
 

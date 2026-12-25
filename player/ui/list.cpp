@@ -357,6 +357,13 @@ int ListView::last_at(pos64 off) const
     return std::min(n - 1, row_of(end - 1));
 }
 
+int ListView::share_row() const
+{
+    pos64 room = std::max<pos64>(scroll_.base(), kOne), at = std::clamp<pos64>(scroll_.pos(), 0, room);
+    pos64 off = at + (pos64)(bottom_ - top_) * (at >> kFxBits) / (room >> kFxBits);
+    return std::min(first_at(off), (m_ ? m_->count() : 0) - 1);
+}
+
 int ListView::hold_row() const
 {
     if (!pitch_)
@@ -647,8 +654,9 @@ fx ListView::row_alpha(int row, int64_t now, fx focused, fx other) const
             s.pair_lo = other;
             break;
         }
-    if (rest_)
+    if (rest_ && rest_fade_ < 0)
         return row == step_row_ ? fx_lerp(other, focused, step_t_) : row == rest_row_ ? focused : other;
+    now = rest_ ? rest_fade_ : now;
     if (row == row_)
         return fx_lerp(other, focused, alpha_in_.at(now));
     if (row == prev_row_)
@@ -884,7 +892,8 @@ void ListView::press(fx x, fx y, int64_t at, int64_t now, int row)
     vel_.clear();
     vel_.add(at, y);
     down_row_ = was_row_ = -1;
-    if (caught)
+    edge_.press(x, y, thumb_map(*this), scroll_.pos() - collapse_, thumb_shown);
+    if (caught || edge_.on_thumb())
         return;
     int col = 0;
     bool ring = false;
@@ -920,6 +929,12 @@ void ListView::move_touch(fx x, fx y, int64_t at, int64_t now)
     if (!down_)
         return;
     vel_.add(at, y);
+    if (edge_.on() && !edge_.follow(scroll_, thumb_map(*this), x)) {
+        down_ = drag_ = false;
+        edge_.drop();
+        scroll_.end_drag();
+        return;
+    }
     if (drag_) {
         scroll_.drag(y, at);
         focus_after_scroll(now);
@@ -939,7 +954,8 @@ void ListView::move_touch(fx x, fx y, int64_t at, int64_t now)
     }
     drag_ = true;
     was_row_ = -1;
-    scroll_.begin(y, at);
+    if (!edge_.begin(scroll_, thumb_map(*this), x, y, at))
+        scroll_.begin(y, at);
 }
 
 bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& tap_col)
@@ -947,10 +963,15 @@ bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& t
     if (!down_)
         return false;
     down_ = false;
+    bool lost = edge_.lost(scroll_);
+    edge_.drop();
     vel_.add(at, y);
     if (drag_) {
         drag_ = false;
-        scroll_.release(now, vel_);
+        if (lost)
+            scroll_.end_drag();
+        else
+            scroll_.release(now, vel_);
         landed_ = -1;
         if (scroll_.flinging())
             fling_rest_ = first_at(scroll_.rest());

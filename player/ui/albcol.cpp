@@ -132,6 +132,12 @@ int AlbumColPage::focus_section() const
     return rows_.section(list_.focus_row());
 }
 
+int AlbumColPage::section_of(int row) const
+{
+    int sec = row >= 0 && row < rows_.count() ? rows_.section(row) : -1;
+    return sec >= 0 && rows_.has(sec) ? sec : -1;
+}
+
 void AlbumColPage::move_key(const AlbumMoves& moves)
 {
     for (const auto& m : moves)

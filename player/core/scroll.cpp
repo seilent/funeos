@@ -377,6 +377,7 @@ void Scroll::carry(pos64 by, pos64 aim, pos64 reach)
 {
     pos_ += by;
     start_pos_ += by;
+    from_pos_ += by;
     to_ += aim;
     from_ = anim_ && anim_c_ < kOne ? (pos_ * kOne - to_ * anim_c_) / (kOne - anim_c_) : from_ + by;
     glide_to_ += by;
@@ -407,6 +408,7 @@ void Scroll::halt()
     tail_left_ = 0;
     owed_ = 0;
     pull_ = -1;
+    unmap();
     drop_line();
 }
 
@@ -509,10 +511,34 @@ void Scroll::drag(fx finger, int64_t at, int64_t v_finger)
     }
 }
 
+void Scroll::begin_map(fx finger, int64_t at, pos64 room, pos64 track, pos64 floor)
+{
+    begin(finger, at);
+    from_pos_ = start_pos_ = pos_;
+    from_finger_ = at_finger_ = finger;
+    floor_ = floor;
+    room_map_ = room;
+    track_ = std::max<pos64>(track, 1);
+}
+
+void Scroll::remap(pos64 room, pos64 track)
+{
+    start_pos_ = aside_ ? from_pos_ : pos_;
+    start_finger_ = aside_ ? from_finger_ : at_finger_;
+    room_map_ = room;
+    track_ = std::max<pos64>(track, 1);
+}
+
 pos64 Scroll::aim() const { return line_ ? std::clamp<pos64>(place(finger_.newest()), 0, limit_) : pos_in(); }
 
 void Scroll::follow(fx finger)
 {
+    at_finger_ = finger;
+    if (mapped()) {
+        pos_ = std::max(std::min({place(finger), hi_, limit_}), std::max(lo_, floor_));
+        short_ = false;
+        return;
+    }
     pos64 room = drag_room();
     pos64 want = place(finger), p = std::clamp(want, lo_, hi_);
     short_ = p != want;
@@ -546,6 +572,7 @@ void Scroll::end_drag()
     if (!held_ && !let_out())
         return;
     drop_line();
+    unmap();
     let_go();
     unlift();
     if (!back_ && outside()) {
@@ -566,6 +593,14 @@ void Scroll::release(int64_t now, int64_t v_finger) { release(now, v_finger, now
 
 void Scroll::release(int64_t now, int64_t v_finger, int64_t clock)
 {
+    if (mapped()) {
+        held_ = false;
+        finger_v_ = 0;
+        let_ = line_;
+        if (!line_)
+            lift_off(now, 0);
+        return;
+    }
     pos64 owed = 0;
     if (line_) {
         fx to = finger_.newest();

@@ -427,7 +427,7 @@ Thumb UsbDacPage::thumb(int64_t now)
 {
     const ListView& l = eq_.list();
     Thumb t = pivot_ == Eq ? eq_.thumb(now) : Thumb{};
-    fade_.track(t.on(), pivot_ == Eq && l.moving(), now);
+    fade_.track(t, pivot_ == Eq && l.moving(), now);
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }
 

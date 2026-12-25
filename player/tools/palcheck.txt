@@ -25,7 +25,7 @@ ui/app.cpp|np_source(now, false, tok::color_black);|2
 ui/app.cpp|f.reset(tok::color_black, label, phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);|1
 ui/app.cpp|r.key = tok::color_black;|1
 ui/app.cpp|buf_ground(b) = tok::color_black;|1
-ui/app.cpp|o->rgb = kWhite;|19
+ui/app.cpp|o->rgb = kWhite;|20
 ui/app.cpp|o->rgb = press_cover(id) && !q.arc ? kWhite : 0;|1
 ui/app.cpp|o->rgb = press_cover(id) ? kWhite : 0;|1
 ui/app.cpp|o->rgb = s.kind == 1 ? kWhite : bg;|1
@@ -44,6 +44,9 @@ ui/app.cpp|px(top + tok::npTimeDrop) + oy, kWhite, alpha256(role::listCount.alph
 ui/app.cpp|fonts_.draw(c, role::listCount.style(), "scanning", to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,|1
 ui/app.cpp|lc.fill(kScreen, tok::color_bgElevated);|1
 ui/app.cpp|fonts_.draw(c, es, "close", x64, base, kWhite, a);|1
+ui/app.cpp|ink(r, kWhite);|1
+ui/app.cpp|bool ok = o ? fonts_.cover(*o, st, letter_of_, x64, base) : fonts_.draw(*c, st, letter_of_, x64, base, kWhite, a);|1
+ui/app.cpp|box(q.tints.arts[k].r, tok::color_tile);|1
 ui/app.cpp|np_.render(c, now, false, false, tok::color_black);|1
 ui/app.cpp|np_.render(wc, now, false, false, kWhite);|1
 ui/app.cpp|draw_centered(c, glyphs_.ring(size, stroke), cx, cy, kWhite, a);|1

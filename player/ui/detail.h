@@ -385,7 +385,7 @@ protected:
     virtual Thumb thumb(int64_t now)
     {
         Thumb t = status_.empty() ? thumb_of(pane()) : Thumb{};
-        fade_.track(t.on(), pane().moving(), now);
+        fade_.track(t, pane().moving(), now);
         return t.faded(fade_.at(now));
     }
     Thumb thumb_step(int64_t now)

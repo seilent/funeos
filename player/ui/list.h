@@ -10,6 +10,7 @@
 #include "../core/tween.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "scrollbar.h"
 
 namespace fd {
 
@@ -269,6 +270,8 @@ public:
     void move_touch(fx x, fx y, int64_t at, int64_t now);
     bool release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& tap_col);
     bool dragging() const { return drag_; }
+    bool edge_dragging() const { return edge_.on(); }
+    bool edge_near() const { return down_ && edge_.near(); }
     bool pressed() const { return down_; }
     int pressed_row() const { return down_ && !drag_ ? down_row_ : -1; }
     bool ring_down() const { return ring_down_; }
@@ -277,6 +280,7 @@ public:
     void cancel()
     {
         down_ = drag_ = false;
+        edge_.drop();
         down_row_ = -1;
         press_.drop();
         glow_.clear();
@@ -284,7 +288,7 @@ public:
         scroll_.end_drag();
     }
 
-    bool press_rows = false, first_docks = false, art_rows = false;
+    bool press_rows = false, first_docks = false, art_rows = false, thumb_shown = false;
     fx box_l = 0, box_r = 0, box_h = 0;
     bool box_row = false;
     int ring_x = 0, ring_y = 0, ring_r = 0;
@@ -386,6 +390,7 @@ public:
     fx above() const { return above_; }
     void set_above(fx a) { above_ = a; }
     int first_visible() const;
+    int share_row() const;
     int first_drawn() const;
     int last_visible() const;
     int first_at(pos64 off) const;
@@ -394,6 +399,7 @@ public:
     AskRows asks(bool bottom_first, bool above, int ahead, int budget) const;
     void log_fling(const char* name);
     fx row_alpha(int row, int64_t now, fx focused, fx other) const;
+    void set_rest_fade(int64_t at) { rest_fade_ = at; }
     fx row_flat(int row, fx a) const;
 
     Row& slot(int row);
@@ -450,6 +456,7 @@ private:
     int down_row_ = -1, down_col_ = 0;
     int was_row_ = -1, was_col_ = 0;
     bool ring_down_ = false;
+    EdgeDrag edge_;
     int fling_rest_ = -1, landed_ = -1;
     bool grabbed_ = false;
     Velocity vel_;
@@ -461,6 +468,7 @@ private:
     PressGlow glow_, back_glow_;
     bool glow_off_ = false, rest_ = false, paint_ = false;
     fx step_t_ = 0;
+    int64_t rest_fade_ = -1;
     int rest_row_ = -1, step_row_ = -1, rest_frow_ = -1, rest_fcol_ = 0, paint_view_ = 0;
     pos64 paint_lo_ = 0, paint_hi_ = 0;
     Fonts* fonts_ = nullptr;

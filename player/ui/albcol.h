@@ -55,6 +55,7 @@ public:
     void place(int row, int64_t now);
     void sections(bool avail[kSectionCount]) const;
     int focus_section() const;
+    int section_of(int row) const;
     bool row_target(Kind& k, uint32_t& index) const;
     bool art_rect(uint32_t album, Rect& r) const;
     uint32_t album_at(int row) const { return rows_.album(row); }

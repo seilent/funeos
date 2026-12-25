@@ -38,7 +38,7 @@ constexpr uint16_t kNavBand = 364, kNavGlyphs = 365;
 constexpr uint16_t kWord0 = 313, kWordIds = 20;
 constexpr uint16_t kLockSheet = 293, kLockPage = 294, kLockLyric0 = 295;
 constexpr uint16_t kReadPage0 = 361, kReadPages = 3;
-constexpr uint16_t kListInk = 437;
+constexpr uint16_t kListInk = 437, kListArt = 438, kListArts = 2, kJumpLetter = kListArt + kListArts;
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
@@ -94,7 +94,7 @@ struct ShowOpts {
     Rect extra;
     bool cpu_run_uploads = true;
     bool cpu = false, land = false, sole = false, snap_only = false, timed = false, spare = false;
-    bool late_warm = false, follows = false, quiet = false, quiet_late = false;
+    bool late_warm = false, follows = false, quiet = false, quiet_late = false, newest = false;
     uint32_t probe = 0;
     uint64_t seq = 0;
     int64_t lead = -1, tick = -1;
@@ -147,6 +147,10 @@ public:
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
     int rows_owed(uint16_t, uint32_t) const { return 0; }
     static constexpr uint32_t layer_held(uint16_t) { return 0; }
+    static constexpr bool cells_open(uint16_t, const FrameSources&) { return false; }
+    static constexpr bool cells_put(uint16_t, Rect, const InkArt*, size_t) { return false; }
+    static constexpr uint32_t cells_done() { return 0; }
+    static constexpr uint32_t cells_last(uint16_t) { return 0; }
     static constexpr bool stand_stalled() { return false; }
     static constexpr bool piece_bound(uint16_t) { return false; }
     static constexpr bool copy_owed(uint16_t, uint32_t) { return false; }

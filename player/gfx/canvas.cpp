@@ -223,7 +223,13 @@ void CanvasT<F, L>::vgradient(Rect r, uint32_t base, uint32_t over, int a_top, i
 template <class F, class L> void CanvasT<F, L>::blit(const ImageT<F, L>& img, int x, int y, int a)
 {
     Rect pr = Rect{x, y, x + img.w, y + img.h}.intersect(clip_);
-    if (pr.empty() || a <= 0 || tints_ || !inks(pr))
+    if (pr.empty() || a <= 0)
+        return;
+    if (tints_) {
+        tints_->arts.push_back({&img, img.id, Rect{x, y, x + img.w, y + img.h}});
+        return;
+    }
+    if (!inks(pr))
         return;
     int n = pr.x1 - pr.x0;
     for (int py = pr.y0; py < pr.y1; py++) {

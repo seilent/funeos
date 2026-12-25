@@ -8077,6 +8077,8 @@ const ThumbFade* App::page_fade(PageId id) const
 
 bool App::page_animating(PageId id, int64_t now, bool pan) const
 {
+    if (letter_moves(id, now))
+        return true;
     if (const ThumbFade* f = page_fade(id); f && f->fading(now))
         return true;
     switch (id) {
@@ -8146,6 +8148,8 @@ bool App::page_animating(PageId id, int64_t now, bool pan) const
 
 bool App::page_in_motion(PageId id, int64_t now) const
 {
+    if (letter_moves(id, now))
+        return true;
     if (const ThumbFade* f = page_fade(id); f && f->fading(now))
         return true;
     switch (id) {
@@ -24428,6 +24432,26 @@ bool App::touch_drag()
     return v && v->dragging();
 }
 
+bool App::edge_drag()
+{
+    if (phase_ != Phase::Page || stack_.empty() || over_ != Over::None)
+        return false;
+    if (top() == PageId::Settings)
+        return settings_.edge_dragging();
+    ListView* v = rest_list(top());
+    return v && v->edge_dragging();
+}
+
+bool App::edge_near()
+{
+    if (phase_ != Phase::Page || stack_.empty() || over_ != Over::None)
+        return false;
+    if (top() == PageId::Settings)
+        return settings_.edge_near();
+    ListView* v = rest_list(top());
+    return v && v->edge_near();
+}
+
 void App::key_ends_drag(const Event& e)
 {
     if (surface_key(e.kind) && !player_key(e) && touch_drag())
@@ -24437,6 +24461,7 @@ void App::key_ends_drag(const Event& e)
 void App::cancel_touch()
 {
     take_touch();
+    letter_.drop();
     swipe_.cancel();
     pan_end(false, now_);
     shared_touch_ = false;
@@ -30189,6 +30214,10 @@ void App::handle(Event e, int64_t now)
         lp_y_ = e.y;
         row_veto();
         row_ask_ = phase_ == Phase::Page && !storage_;
+        if (ListView* v = phase_ == Phase::Page && !stack_.empty() ? rest_list(top()) : nullptr) {
+            const ThumbFade* fade = page_fade(top());
+            v->thumb_shown = fade && fade->at(now) > 0;
+        }
     } else if (e.kind == Ev::TouchUp || (e.kind == Ev::TouchMove && !touch_tap(lp_x_, lp_y_, e.x, e.y))) {
         lp_armed_ = false;
     }
@@ -32913,6 +32942,8 @@ int64_t App::wake_step() const
         take(now_ + 1);
     if (!style_on())
         take(jump_wake());
+    if (list_pic_.due && touch_down_ && !off_)
+        take(now_ + 1);
     if (!off_ && backend_.warm_owed())
         take(now_ + 16);
     if (off_ && backend_.warm_owed(WarmBy::Lock))
@@ -33067,6 +33098,8 @@ int64_t App::wake_step() const
     if ((phase_ == Phase::Page || phase_ == Phase::Np) && over_ == Over::None && !off_)
         if (const ThumbFade* f = page_fade(top()))
             take(f->wake_at(now_));
+    if (page_gate())
+        take(letter_.wake_at(now_));
     if ((over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard) && !off_)
         take(menu_.thumb_fade().wake_at(now_));
     if (over_ == Over::Jump && !off_)
@@ -36132,6 +36165,8 @@ const char* App::animating_term(bool pan) const
     if (list_shown_ != list_ver_ && !list_rows_.empty() && page_gate() && !list_wait_ &&
         backend_.layer_whole(kPageList, list_ver_, list_rows_))
         return "list_shown_ != list_ver_ && !list_rows_.empty() && page_gate() && !...";
+    if (pic_waits())
+        return "pic_waits()";
     if (list_late_ && page_gate() && !page_full_)
         return "list_late_ && page_gate() && !page_full_";
     if (phase_ == Phase::Page || phase_ == Phase::Np) {
@@ -36701,7 +36736,8 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
     if constexpr (board::kStyleUi)
         if (layer_in(LayerBlock::Style, id))
             return &app.style_.src();
-    if (id == kRestPage || id == kRestGround || id == kPageList || id == kListInk || press_layer(id))
+    if (id == kRestPage || id == kRestGround || id == kPageList || id == kListInk || id == kJumpLetter || press_layer(id) ||
+        layer_in(LayerBlock::ListArt, id))
         return &app.rest_src_;
     if (layer_in(LayerBlock::Sys, id))
         return &app.sys_src_;
@@ -58008,6 +58044,8 @@ void App::page_bound()
         page_bound_->bound(page_bound_->pos(), page_bound_->pos());
         return;
     }
+    if (edge_drag())
+        rest_rows_drop(RestRows::SheetDrag);
     if (rest_rows_.who != RestRows::SheetDrag)
         return off();
     if (phase_ != Phase::Page || stack_.empty() || !rest_owns(top()) || !list_geom(top(), g)) {
@@ -58918,6 +58956,8 @@ void App::page_rest(int64_t now)
         TileCache::LandedList none;
         list_landed(&none);
     }
+    pic_ready(page);
+    letter_tick(page, now);
     if (list_wait_ && (!page || backend_.layer_whole(kRestPage, rest_ver_)))
         list_wait_ = false;
     if (list_look_due_ && !list_wait_ && !list_run_) {
@@ -59018,15 +59058,15 @@ void App::page_rest(int64_t now)
             sheet_ready_ = true;
         page_bound();
     }
-    bool ring = false;
+    bool drawn = (list_run_ && list_pic_.drawn) || (edge_drag() && list_pic_.on), lone = drawn;
     if constexpr (Backend::moves_tiles())
-        ring = sheet_ring() && !lift_kept() && !lift_homes();
-    if ((settled || covered) != rest_warm_on_ || covered != rest_warm_under_ || ring != rest_warm_ring_) {
-        rest_warm_ring_ = ring;
+        lone = lone || (sheet_ring() && !lift_kept() && !lift_homes());
+    if ((settled || covered) != rest_warm_on_ || covered != rest_warm_under_ || lone != rest_warm_lone_) {
+        rest_warm_lone_ = lone;
         rest_warm_on_ = settled || covered;
         rest_warm_under_ = covered;
         backend_.warm_layers(WarmBy::RestPage, settled ? fd::Warm::Rest : fd::Warm::Under, &rest_src_, ids,
-                             !rest_warm_on_ ? 0 : ring ? 1 : 2);
+                             !rest_warm_on_ ? 0 : lone ? 1 : 2);
     }
     early = early && settled;
     if (early || piv_early_on_)
@@ -59039,7 +59079,7 @@ void App::page_rest(int64_t now)
     for (int i = 0; drag && i < row_change_.owns; i++)
         dids[dn++] = press_id(row_change_.own[i].part);
     for (uint16_t l : ids)
-        if (drag)
+        if (drag && !(l == kPageList && drawn))
             dids[dn++] = l;
     if (drag != list_drag_on_ || dn != list_drag_n_ || !std::equal(dids, dids + dn, list_drag_ids_)) {
         list_drag_on_ = drag;
@@ -59131,6 +59171,9 @@ bool App::list_look_bump()
 
 void App::rest_bind(PageId id, size_t depth, uint64_t key)
 {
+    pic_off(true);
+    letter_.drop();
+    letter_drawn_ = {};
     rest_id_ = id;
     rest_depth_ = depth;
     rest_key_ = key;
@@ -59261,6 +59304,21 @@ bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
         e.once = true;
         return true;
     }
+    if (id == kJumpLetter) {
+        e.r = a.letter_box_;
+        e.version = a.letter_ver_;
+        e.gen = 1;
+        e.bind = PaintedBind::Twin;
+        e.fmt = PaintedFmt::Cover;
+        return a.letter_of_ != nullptr;
+    }
+    if (layer_in(LayerBlock::ListArt, id)) {
+        e.r = kScreen;
+        e.version = e.gen = 1;
+        e.bind = PaintedBind::Band;
+        e.part_copy = true;
+        return true;
+    }
     if (id != kRestPage || !a.rest_bound())
         return false;
     e.r = kScreen;
@@ -59293,6 +59351,11 @@ Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
         return p.press_content(id, v, c, ox, oy, a);
     if (id == kPageList)
         return ox || a < 256 ? Painted::Gone : p.list_content(v, c, oy);
+    if (id == kListInk)
+        return ox || v != p.list_pic_.ver ? Painted::Gone
+                                          : p.list_render(c, p.list_pic_.view + oy, p.list_pic_.look, -1, 0, -1);
+    if (id == kJumpLetter)
+        return p.letter_draw(v, &c, nullptr, ox, oy, a);
     auto page = [&] {
         PaintedExt e;
         if (id != kRestPage || !extent(id, e) || ox || a < 256)
@@ -59593,10 +59656,11 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
                     o->a = 256;
                 }
         bool rowed = steps && rows_run();
-        ListFrom from = rowed || (steps && list_timed_.lead >= 0) ? ListFrom{} : list_from(*list, qv);
+        bool stays = list_run_ && list_pic_.on && list_pic_.drawn;
+        ListFrom from = rowed || stays || (steps && list_timed_.lead >= 0) ? ListFrom{} : list_from(*list, qv);
         list_own_ = steps && list_run_ && (list_own_ || from.by == ListBy::List || list_timed_.lead >= 0);
         int y0 = l.y0 - list->view, y1 = l.y1 - list->view;
-        bool rect = from.by == ListBy::Rect;
+        bool rect = from.by == ListBy::Rect, pic = false;
         auto rows = [&](uint16_t oid, int a, int b) {
             if (Op* o = a < b ? f.add_rows(oid, list->view) : nullptr) {
                 o->layer = kPageList;
@@ -59623,13 +59687,20 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
             }
             rows(20, y0, from.y0);
             rows(kOpListTail, from.y1, y1);
+        } else if (from.by == ListBy::None && pic_ops(f, *list)) {
+            pic = true;
         } else {
             if (steps && list_timed_.way)
                 list_steer(f, kOpListSteer, *list, y0 - (list_timed_.way < 0 ? list->lead : 0),
                            y1 + (list_timed_.way > 0 ? list->lead : 0));
             rows(20, y0, y1);
+            if (list_run_ && edge_drag() && backend_.gpu_on() && !backend_.cpu_run())
+                pic_ahead(*list);
         }
-        if (steps)
+        list_pic_.drawn = pic;
+        if (!pic && !list_run_ && !list_wait_ && !edge_near())
+            pic_off();
+        if (steps && !pic)
             list_step_ops(f, *list, 60, kListStepOps, rest_flat_);
     }
     ListGeom lg;
@@ -59663,6 +59734,7 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
             }
         }
     }
+    letter_op(f, now);
     if (t.on())
         if (Op* o = f.add(OpKind::Fill, 2)) {
             o->src = t.r;
@@ -59711,12 +59783,14 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     bool moved = list && list_shown_ != list_ver_;
     bool owned = rest_prev_ && rest_shown_ <= rest_prev_ && rest_logged(rest_prev_, rest_ver_);
     bool swap = owned && backend_.layer_whole(kRestPage, rest_ver_), toast = rest_toast(now);
-    bool fading = fade && fade->fading(now);
+    bool pic = list && list_pic_.on && backend_.gpu_on() && !backend_.cpu_run(),
+         pic_due = pic && list_pic_.drawn && (pic_stale(g) || backend_.layer_whole(kPageList, list_ver_, list_rows_));
+    bool fading = (fade && fade->fading(now)) || letter_moves(id, now), letter = letter_due(now);
     DrawMark was;
     page_mark(id, was, false);
-    bool thumb_off = !fading && was.thumb.on() && !rest_thumb(id, now).on();
-    if (!fading && !rest_due_ && !page_full_ && !change && !toast && !press && !swap && !thumb_off &&
-        rest_shown_ == rest_ver_ && !moved && !nav_due(now))
+    bool thumb_off = !fading && was.thumb.on() && rest_thumb(id, now) != was.thumb;
+    if (!fading && !letter && !rest_due_ && !page_full_ && !change && !toast && !press && !swap && !thumb_off &&
+        rest_shown_ == rest_ver_ && !moved && !pic_due && !nav_due(now))
         return refuse();
     d = {};
     uint32_t qv = backend_.layer_whole(kRestPage, rest_ver_)             ? rest_ver_
@@ -59737,12 +59811,12 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     }
     if (runs)
         press_warm(press_list_ids_, press_list_n_);
-    if (!qv || lead || (list && list_from(g, qv).by == ListBy::None)) {
+    if (!qv || lead || (list && !pic && list_from(g, qv).by == ListBy::None)) {
         rest_wait_ = true;
         return true;
     }
     if (!rest_due_ && !page_full_ && qv == rest_shown_ && !moved && !toast_.visible(now) && !toast_drawn_ &&
-        !was.thumb.on() && !rest_thumb(id, now).on() && !press && !nav_due(now))
+        !was.thumb.on() && !rest_thumb(id, now).on() && !press && !pic_due && !letter && !nav_due(now))
         return true;
     DrawMark m;
     page_mark(id, m, false);
@@ -59761,12 +59835,14 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     for (int i = 0; i < n; i++)
         l.add(owed[i]);
     int ln = moved ? list_log_.bands(list_shown_, list_ver_, owed, DamageList::kMax) : 0;
-    if (ln < 0)
+    if (ln < 0 || pic_due)
         l.add(g.r);
     for (int i = 0; i < ln; i++)
         l.add(Rect{owed[i].x0, owed[i].y0 + g.view, owed[i].x1, owed[i].y1 + g.view}.intersect(g.r));
     if (list && !list_step_rect_.empty())
         l.add(list_step_rect_);
+    if (letter)
+        l.add(letter_look(now).r.unite(letter_drawn_.r));
     if (t != m.thumb)
         l.add(thumb_column(t, m.thumb));
     if (toast)
@@ -59810,8 +59886,12 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     }
     FrameHooks hooks;
     list_still_ = list;
-    fd::Shown s = show(f, rest_src_, p, now, hooks);
+    ShowOpts o;
+    o.newest = o.timed = list && list_pic_.drawn;
+    fd::Shown s = show(f, rest_src_, p, now, hooks, o);
     list_still_ = false;
+    if (o.newest && s == fd::Shown::Gpu)
+        pic_shown();
     rest_due_ = s != fd::Shown::Cpu && backend_.due();
     if (full && (s == fd::Shown::Cpu || s == fd::Shown::Gpu))
         page_full_ = false;
@@ -59819,6 +59899,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         page_full_ = true;
     if (s != fd::Shown::Cpu && s != fd::Shown::Gpu)
         return true;
+    letter_drawn_ = letter_look(now);
     toast_tailed_ = true;
     if (toast_on_)
         toast_drawn_rect_ = toast_.rect();
@@ -61163,27 +61244,377 @@ Painted App::list_content(uint32_t v, Canvas& c, int oy)
     return r;
 }
 
+constexpr int64_t kPicCoverNs = 4000000;
+constexpr int kPicTries = 16;
+constexpr uint16_t kLetterOp = 60;
+
+bool App::pic_stale(const ListGeom& g)
+{
+    const ListPic& q = list_pic_;
+    const ListView* v = rest_id_ == PageId::Settings ? nullptr : rest_list(rest_id_);
+    int row = v ? v->focus_row() : settings_.focus_row(), col = v ? v->focus_col() : 0;
+    return !q.ver || q.fading || q.list != list_ver_ || q.view != g.view || !same_rect(q.r, g.r) || q.look.row != row ||
+           q.look.col != col || pic_owes();
+}
+
+bool App::pic_owes() const
+{
+    const ListPic& q = list_pic_;
+    return (q.owed || q.lack) && (q.tries < kPicTries || q.landed != fonts_.landed());
+}
+
+void App::pic_paint(const ListGeom& g)
+{
+    ListPic& q = list_pic_;
+    ListView* v = rest_id_ == PageId::Settings ? nullptr : rest_list(rest_id_);
+    int row = v ? v->focus_row() : settings_.focus_row(), w = kPortraitW, h = g.r.y1 - g.r.y0;
+    bool same = q.list == list_ver_ && q.view == g.view && q.landed == fonts_.landed();
+    q.tries = same ? q.tries + 1 : 0;
+    q.landed = fonts_.landed();
+    q.ver++;
+    q.list = list_ver_;
+    q.view = g.view;
+    q.r = g.r;
+    q.look = {row, row, v ? v->focus_col() : 0};
+    q.fading = v ? v->focus_moving(now_) : settings_.focus_moving(now_);
+    v ? v->set_rest_fade(now_) : settings_.set_rest_fade(now_);
+    q.owed = q.lack = false;
+    q.tints.ground = palette(ui_scheme()).bg;
+    q.tints.v.clear();
+    q.tints.arts.clear();
+    q.cov.resize((size_t)w * h);
+    for (int y0 = 0, y1 = h - (g.top - g.r.y0); y0 < h; y0 = std::exchange(y1, h)) {
+        Surface s;
+        s.w = s.stride = w;
+        s.h = y1 - y0;
+        Canvas c(s, q.cov.data() + (size_t)y0 * w);
+        c.set_ink(&q.tints);
+        c.set_keyed(true);
+        c.ground(s.rect(), tok::key_layer);
+        size_t nv = q.tints.v.size(), na = q.tints.arts.size();
+        fonts_.set_fresh(true);
+        q.owed = list_render(c, g.view - g.r.y0 - y0, q.look, -1, 0, -1) != Painted::Done || q.owed;
+        fonts_.set_fresh(false);
+        int up = g.r.y0 - (g.top - y0);
+        for (size_t i = nv; i < q.tints.v.size(); i++) {
+            Rect& r = q.tints.v[i].r;
+            r = Rect{r.x0, r.y0 + up, r.x1, r.y1 + up}.intersect(g.r);
+        }
+        for (size_t i = na; i < q.tints.arts.size(); i++) {
+            q.tints.arts[i].r.y0 += up;
+            q.tints.arts[i].r.y1 += up;
+        }
+    }
+    v ? v->set_rest_fade(-1) : settings_.set_rest_fade(-1);
+    uint64_t list = v ? stamp_mix({(uint64_t)(uintptr_t)v, (uint64_t)v->gen()}) : settings_.gen() + 1ull;
+    art_strips(q.tints.arts, g.r, g.view, list, q.lone, q.strips);
+}
+
+bool App::pic_ink(Rect r) const
+{
+    const ListPic& q = list_pic_;
+    for (int y = r.y0; y < r.y1; y++) {
+        const uint8_t* at = q.cov.data() + (size_t)(y - q.r.y0) * kPortraitW;
+        if (std::any_of(at + r.x0, at + r.x1, [](uint8_t k) { return k != 0; }))
+            return true;
+    }
+    return false;
+}
+
+void App::pic_send(const ListGeom& g, bool fresh)
+{
+    ListPic& q = list_pic_;
+    int parts = 0, n = (int)q.strips.size();
+    while (n && parts < kListArts) {
+        uint16_t layer = (uint16_t)(kListArt + parts);
+        if (!backend_.layer_whole(layer, 1)) {
+            q.places.drop(parts);
+            if (!backend_.cells_open(layer, rest_src_)) {
+                if (!std::exchange(q.said, true))
+                    log_info("funeos: list covers: layer %d has no buffer\n", (int)layer);
+                break;
+            }
+        }
+        parts++;
+    }
+    for (int k = parts; k < kListArts && n; k++)
+        q.places.drop(k);
+    q.places.begin();
+    q.at.assign((size_t)n, ArtPlace{});
+    std::vector<int> due;
+    for (int i = 0; i < n; i++)
+        if (!q.places.have(q.strips[(size_t)i], false, q.at[(size_t)i]))
+            due.push_back(i);
+    int mid = (g.r.y0 + g.r.y1) / 2;
+    auto far = [&](int i) { return std::abs(q.strips[(size_t)i].y + q.strips[(size_t)i].h / 2 - mid); };
+    std::sort(due.begin(), due.end(), [&](int a, int b) { return far(a) < far(b); });
+    int64_t until = prof::mono_ns() + kPicCoverNs;
+    uint32_t done = backend_.cells_done();
+    for (int i : due) {
+        const ArtStrip& s = q.strips[(size_t)i];
+        ArtPlace& p = q.at[(size_t)i];
+        if (fresh && prof::mono_ns() < until && q.places.take(s, parts, kPortraitH, done, p)) {
+            if (backend_.cells_put((uint16_t)(kListArt + p.part), Rect{p.x0, p.y, p.x1, p.y + p.h},
+                                   q.tints.arts.data() + s.first, s.n))
+                continue;
+            q.places.undo();
+        }
+        q.lack = true;
+        if (!q.places.have(s, true, p))
+            p = ArtPlace{};
+    }
+}
+
+void App::pic_ahead(const ListGeom& g)
+{
+    if (!pic_stale(g))
+        return;
+    pic_paint(g);
+    pic_send(g, true);
+}
+
+void App::pic_ready(bool page)
+{
+    bool due = std::exchange(list_pic_.due, false);
+    if (!list_pic_.on && !(page && edge_near()))
+        return;
+    if (!page || !edge_near() || !backend_.gpu_on()) {
+        if (!page || (!list_pic_.drawn && !list_run_ && !list_wait_))
+            pic_off();
+        return;
+    }
+    list_pic_.on = true;
+    ListGeom g;
+    if (list_pic_.drawn || list_run_ || !page_gate() || !list_geom(top(), g))
+        return;
+    if (due)
+        pic_ahead(g);
+    list_pic_.due = pic_stale(g);
+}
+
+bool App::pic_waits() const
+{
+    return list_pic_.drawn && page_gate() && !list_wait_ &&
+           (pic_owes() ||
+            (!list_run_ && !list_rows_.empty() && backend_.layer_whole(kPageList, list_ver_, list_rows_)));
+}
+
+bool App::pic_ops(Frame& f, const ListGeom& g)
+{
+    ListPic& q = list_pic_;
+    if (!q.on || !backend_.gpu_on() || backend_.cpu_run())
+        return false;
+    bool fresh = pic_stale(g) || (!q.strips.empty() && !(backend_.layer_whole(kListArt, 1) &&
+                                                         backend_.layer_whole((uint16_t)(kListArt + 1), 1)));
+    if (fresh)
+        pic_paint(g);
+    pic_send(g, fresh);
+    const uint16_t first = op_ids(OpFamily::ListInk).first;
+    const int thumb = std_px(tok::rowThumb);
+    uint16_t id = first;
+    auto add = [&](OpKind k) { return id < first + kLetterOp ? f.add(k, id++) : nullptr; };
+    auto box = [&](Rect r, uint32_t rgb) {
+        if (Op* o = add(OpKind::Fill)) {
+            o->src = r;
+            o->clip = g.r;
+            o->rgb = rgb;
+            o->a = 256;
+        }
+    };
+    for (const InkTint& t : q.tints.v)
+        if (t.fill && !t.r.empty())
+            box(t.r, t.rgb);
+    for (size_t i = 0; i < q.strips.size(); i++) {
+        const ArtStrip& s = q.strips[i];
+        const ArtPlace& p = q.at[i];
+        for (size_t k = s.first; k < s.first + s.n && p.key != s.key && s.h > thumb; k++)
+            box(q.tints.arts[k].r, tok::color_tile);
+        if (p.x0 < p.x1)
+            if (Op* o = add(OpKind::Quad)) {
+                o->layer = (uint16_t)(kListArt + p.part);
+                o->version = 1;
+                o->src = Rect{p.x0, p.y, p.x1, p.y + p.h};
+                o->xf = Xform::at(0, fx_int(s.y - p.y));
+                o->clip = g.r;
+                o->a = 256;
+            }
+    }
+    auto ink = [&](Rect r, uint32_t rgb) {
+        if (Op* o = add(OpKind::Quad)) {
+            o->layer = kListInk;
+            o->version = q.ver;
+            o->src = r;
+            o->clip = g.r;
+            o->rgb = rgb;
+            o->a = 256;
+        }
+    };
+    q.white.assign(1, Rect{0, g.r.y0, kPortraitW, g.r.y1});
+    for (const InkTint& t : q.tints.v) {
+        if (t.fill || t.r.empty())
+            continue;
+        ink(t.r, t.rgb);
+        for (size_t i = q.white.size(); i-- > 0;) {
+            const Rect w = q.white[i], m = w.intersect(t.r);
+            if (m.empty())
+                continue;
+            q.white.erase(q.white.begin() + (ptrdiff_t)i);
+            for (Rect r : {Rect{w.x0, w.y0, w.x1, m.y0}, Rect{w.x0, m.y0, m.x0, m.y1}, Rect{m.x1, m.y0, w.x1, m.y1},
+                           Rect{w.x0, m.y1, w.x1, w.y1}})
+                if (!r.empty() && pic_ink(r))
+                    q.white.push_back(r);
+        }
+    }
+    for (const Rect& r : q.white)
+        ink(r, kWhite);
+    return true;
+}
+
+void App::pic_shown()
+{
+    for (int k = 0; k < kListArts; k++)
+        list_pic_.places.shown(k, backend_.cells_last((uint16_t)(kListArt + k)));
+}
+
+void App::pic_off(bool all)
+{
+    ListPic q;
+    q.ver = list_pic_.ver;
+    q.lone = list_pic_.lone;
+    if (all)
+        list_pic_.places.forget();
+    q.places = std::move(list_pic_.places);
+    list_pic_ = std::move(q);
+}
+
+const char* App::edge_letter()
+{
+    PageId id = top();
+    const ListView* v = rest_list(id);
+    if (!v || !v->model() || !(hub_page(id) || id == PageId::AlbumCol))
+        return nullptr;
+    int sec = hub_page(id) ? hub_at(id).section_of(v->share_row()) : albcol_.section_of(v->share_row());
+    return sec < 0 ? nullptr : section_letter(sec);
+}
+
+void App::glyphs_ahead(pos64 by)
+{
+    ListView* v = by && fonts_.worker() && edge_drag() && top() != PageId::Settings ? rest_list(top()) : nullptr;
+    if (!v)
+        return;
+    Scope scope(page_fit(top()), "list");
+    std::vector<WarmText> l;
+    warm_ahead(*v, tiles_, by, l);
+    fonts_.set_fresh(true);
+    for (const WarmText& w : l) {
+        if (std::all_of(w.s.begin(), w.s.end(), [](char c) { return (unsigned char)c < 0x80; }))
+            continue;
+        if (w.run)
+            fonts_.warm(w.st, std::string_view(w.s), w.dir, Need::Predicted, w.bucket);
+        else
+            fonts_.warm(w.st, w.s.c_str(), Need::Predicted, w.bucket);
+    }
+    fonts_.set_fresh(false);
+}
+
+void App::letter_take(const ListGeom& g)
+{
+    if (!edge_drag())
+        return;
+    const char* s = edge_letter();
+    if (!s)
+        return letter_.drop();
+    Scope scope(page_fit(top()), "letter");
+    TextStyle st = role::jumpLetter.style();
+    if (s != letter_.text() && fonts_.worker() && !fonts_.warm(st, s, Need::Visible))
+        s = letter_.text();
+    if (!s)
+        return;
+    letter_.hold(s);
+    int left = 0, right = 0, up = 0, down = 0;
+    fonts_.ink64(st, s, left, right);
+    fonts_.ink_rows(st, s, up, down);
+    int x64 = 32 * kPortraitW - (left + right) / 2, base = (g.r.y0 + g.r.y1 - up - down) / 2;
+    Rect box{((x64 + left) >> 6) - 1, base + up - 1, ((x64 + right + 63) >> 6) + 1, base + down + 1};
+    if (s == letter_of_ && same_rect(box, letter_box_))
+        return;
+    letter_of_ = s;
+    letter_box_ = box;
+    letter_x64_ = x64;
+    letter_base_ = base;
+    letter_ver_++;
+}
+
+void App::letter_tick(bool page, int64_t now)
+{
+    if (!letter_.text())
+        return;
+    if (!page || over_ != Over::None || move_.live() || (letter_.held() && !edge_drag() && touch_down_) ||
+        (letter_.fading(now) && alpha256(letter_.at(now)) <= 0 && letter_drawn_.a <= 0))
+        letter_.drop();
+    else if (letter_.held() && !edge_drag())
+        letter_.lift(now);
+}
+
+App::LetterLook App::letter_look(int64_t now) const
+{
+    int a = alpha256(fx_mul(letter_.at(now), role::jumpLetter.alpha));
+    return a > 0 ? LetterLook{letter_ver_, a, letter_box_} : LetterLook{};
+}
+
+bool App::letter_due(int64_t now) const
+{
+    LetterLook at = letter_look(now);
+    return at.a != letter_drawn_.a || at.ver != letter_drawn_.ver;
+}
+
+bool App::letter_moves(PageId id, int64_t now) const
+{
+    return id == rest_id_ && page_gate() && (letter_due(now) || (letter_.fading(now) && letter_drawn_.a > 0));
+}
+
+Painted App::letter_draw(uint32_t v, Canvas* c, AlphaRows* o, int ox, int oy, int a)
+{
+    if (v != letter_ver_ || !letter_of_)
+        return Painted::Gone;
+    Scope scope(page_fit(rest_id_), "letter");
+    TextStyle st = role::jumpLetter.style();
+    int x64 = letter_x64_ + 64 * ox, base = letter_base_ + oy;
+    bool ok = o ? fonts_.cover(*o, st, letter_of_, x64, base) : fonts_.draw(*c, st, letter_of_, x64, base, kWhite, a);
+    return ok ? Painted::Done : Painted::Owed;
+}
+
+void App::letter_op(Frame& f, int64_t now)
+{
+    LetterLook at = letter_look(now);
+    if (at.a <= 0)
+        return;
+    if (Op* o = f.add(OpKind::Quad, (uint16_t)(op_ids(OpFamily::ListInk).first + kLetterOp))) {
+        o->layer = kJumpLetter;
+        o->version = at.ver;
+        o->src = at.r;
+        o->rgb = kWhite;
+        o->a = at.a;
+    }
+}
+
 Painted App::list_pic(uint32_t v, uint8_t* rows, int stride, Rect clip, int oy)
 {
-    if (v != list_pic_.ver)
+    const ListPic& q = list_pic_;
+    if (v != q.ver || q.cov.empty())
         return Painted::Gone;
-    Surface s;
-    s.w = s.stride = stride;
-    s.h = clip.y1;
-    list_pic_.tints = {};
-    list_pic_.tints.ground = palette(ui_scheme()).bg;
-    Canvas c(s, rows);
-    c.set_ink(&list_pic_.tints);
-    c.set_keyed(true);
-    c.set_clip(clip);
-    Painted r = list_render(c, oy + list_pic_.view, list_run_ || list_wait_ ? list_look_ : rest_look_, -1, 0, -1);
-    list_pic_.owed = r == Painted::Owed;
-    return r == Painted::Gone ? r : Painted::Done;
+    for (int y = clip.y0; y < clip.y1; y++)
+        std::copy_n(q.cov.data() + (size_t)(y - oy - q.r.y0) * kPortraitW + clip.x0, clip.x1 - clip.x0,
+                    rows + (size_t)y * stride + clip.x0);
+    return Painted::Done;
 }
 
 Painted App::RestSrc::cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const
 {
-    return id == kListInk && !ox ? app->list_pic(v, rows, stride, clip, oy) : Painted::Gone;
+    AlphaRows o{rows, stride, clip};
+    return id == kJumpLetter       ? app->letter_draw(v, nullptr, &o, ox, oy, 256)
+           : id == kListInk && !ox ? app->list_pic(v, rows, stride, clip, oy)
+                                   : Painted::Gone;
 }
 
 Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide, int64_t at)
@@ -61844,6 +62275,8 @@ bool App::list_lacks(PageId id, bool steps)
     ListGeom g;
     if (!backend_.gpu_on() || !list_geom(id, g))
         return false;
+    if (list_pic_.on)
+        return !backend_.layer_whole(kRestPage, list_page_ver());
     auto up = [&](const ListStep& s) {
         return s.kind != 2 || backend_.layer_whole(press_id(s.k), press_part_[s.k].ver);
     };
@@ -61983,6 +62416,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         return false;
     }
     d = {};
+    letter_take(g);
     bool open = list_show_seq_ + 1 != frame_seq_ || list_open_seq_ + 1 == frame_seq_;
     if (q && !run && !open && list_lacks(id, true)) {
         q->stage_stood(now);
@@ -62021,12 +62455,14 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         list_run_ver_ = list_ver_;
         if (!list_look_due_)
             list_look_ = rest_look_;
+        list_pic_.on = list_pic_.on || edge_drag();
     }
     rest_wait_ = list_wait_ && !list_run_;
-    bool moved = m.off != off || list_due_ || list_timed_.lead >= 0 ||
+    bool moved = m.off != off || list_due_ || list_timed_.lead >= 0 || (list_pic_.drawn && pic_stale(g)) ||
                  (q && (list_shown_ != list_run_ver_ || !q->stage_fading(now))),
          full = page_full_, toast = rest_toast(now), press = press_stale();
-    if (!moved && !stepped && !rest_due_ && !full && t == m.thumb && !toast && !press &&
+    bool letter = letter_due(now);
+    if (!moved && !stepped && !letter && !rest_due_ && !full && t == m.thumb && !toast && !press &&
         list_rest_ver_ == rest_shown_ && !nav_due(now)) {
         tick_nones_ += !backend_.due() && !list_wait_;
         return true;
@@ -62058,6 +62494,8 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         l.add(g.r);
     if (stepped)
         l.add(steps.unite(list_step_rect_));
+    if (letter)
+        l.add(letter_look(now).r.unite(letter_drawn_.r));
     if (t != m.thumb)
         l.add(thumb_column(t, m.thumb));
     if (toast)
@@ -62075,10 +62513,14 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     }
     FrameHooks hooks;
     ShowOpts o;
-    o.timed = list_timed_.lead >= 0 || list_timed_.way;
+    o.newest = list_pic_.drawn;
+    o.timed = list_timed_.lead >= 0 || list_timed_.way || o.newest;
     o.lead = list_timed_.lead;
     list_show_seq_ = frame_seq_;
     fd::Shown s = show(f, rest_src_, p, now, hooks, o);
+    if (o.newest && s == fd::Shown::Gpu)
+        pic_shown();
+    glyphs_ahead(off - m.off);
     if (s == fd::Shown::Held && !run && open)
         list_open_seq_ = frame_seq_;
     rest_due_ = s != fd::Shown::Cpu && backend_.due();
@@ -62104,6 +62546,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     list_ran_ = list_run_;
     list_step_stamp_ = stamp;
     list_step_rect_ = steps;
+    letter_drawn_ = letter_look(now);
     toast_tailed_ = true;
     if (toast_on_)
         toast_drawn_rect_ = toast_.rect();
@@ -62731,6 +63174,8 @@ void App::swipe_watch(const Event& in, int64_t now)
     Scope scope(swipe_home_ ? Fit::Std : Fit::Page, "swipe");
     Event e = scoped(in);
     swipe_watched_ = true;
+    if (edge_drag())
+        swipe_.cancel();
     if (e.kind == Ev::TouchDown) {
         edge_try_ = false;
         edge_kept_ = edge_n_ = 0;

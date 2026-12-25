@@ -113,6 +113,7 @@ inline constexpr Role listLibSecondary = FD_ROLE(listLibSecondary, tok::tracking
 inline constexpr Role listSong = FD_ROLE(listSong, tok::tracking);
 inline constexpr Role listSongSub = FD_ROLE(listSongSub, tok::tracking);
 inline constexpr Role letterGlyph = FD_ROLE(letterGlyph, tok::tracking);
+inline constexpr Role jumpLetter = FD_ROLE(jumpLetter, tok::tracking);
 inline constexpr Role boxCaption = FD_ROLE(boxCaption, tok::tracking);
 inline constexpr Role boxCaptionLib = FD_ROLE(boxCaptionLib, tok::tracking);
 inline constexpr Role gridCaption = FD_ROLE(gridCaption, tok::tracking);

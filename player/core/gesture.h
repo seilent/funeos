@@ -13,6 +13,7 @@ bool touch_tap(fx x0, fx y0, fx x1, fx y1);
 enum class Swipe : uint8_t { None, Left, Right, Up, Down };
 
 Swipe swipe_of(int64_t dx, int64_t dy);
+bool steep(int64_t dx, int64_t dy);
 Swipe swipe_up_of(int64_t dx, int64_t dy);
 Swipe swipe_down_of(int64_t dx, int64_t dy);
 

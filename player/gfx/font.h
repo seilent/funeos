@@ -244,6 +244,7 @@ public:
     uint32_t landed() const { return landed_; }
     void set_need(Need n) { need_ = n; }
     void set_arm(bool on) { arm_ = on; }
+    void set_fresh(bool on) { fresh_ = on ? frame_ : 0; }
     bool warm(const TextStyle& st, const char* utf8, Need n, int bucket = 0);
     bool cached(const TextStyle& st, const char* utf8, int bucket = 0);
     void unhold(Need to = Need::Predicted);
@@ -501,7 +502,7 @@ private:
     struct Job {
         uint64_t key = 0;
         Need need = Need::Warm;
-        uint32_t seq = 0, asked = 0;
+        uint32_t seq = 0, asked = 0, fresh = 0;
         int x = -1, y = -1;
         bool owed = false, kept = false, dropped = false, arm = false;
     };
@@ -595,7 +596,7 @@ private:
     std::vector<int> band_faces_;
     Need need_ = Need::Visible;
     bool arm_ = false;
-    uint32_t frame_ = 1, mark_ = 1, owed_epoch_ = 0, landed_ = 0, rasters_ = 0;
+    uint32_t frame_ = 1, fresh_ = 0, mark_ = 1, owed_epoch_ = 0, landed_ = 0, rasters_ = 0;
     bool owed_in_ = false, face_in_ = false;
     std::vector<Rect> boxes_;
     std::vector<std::list<uint64_t>::iterator> drop_;

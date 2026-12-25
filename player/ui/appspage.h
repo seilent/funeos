@@ -69,6 +69,7 @@ private:
     ListView list_;
     int pick_ = -1;
     std::map<std::string, Icon> icons_;
+    uint32_t icon_ids_ = 1u << 31;
 };
 
 }

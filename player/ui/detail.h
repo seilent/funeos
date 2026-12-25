@@ -130,7 +130,8 @@ struct RingRow {
     int count = 0;
     bool lefts = true, on = false;
     int ring = 0, touch = -1;
-    Press press[3];
+    static constexpr int kRings = 3;
+    Press press[kRings];
 
     int cx(int i, int size) const { return lefts ? px(xs[i]) + size / 2 : px(xs[i]); }
     void box_x(int i, fx& x0, fx& x1) const;
@@ -269,6 +270,11 @@ public:
         (void)now;
         return false;
     }
+    virtual bool pane_moving(int64_t now) const
+    {
+        (void)now;
+        return false;
+    }
     virtual uint64_t row_art(int row)
     {
         (void)row;
@@ -339,13 +345,8 @@ public:
     const ThumbFade& thumb_fade() const { return fade_; }
     bool rest_busy(int64_t now)
     {
-        const ListView& p = pane();
-        bool press = p.focus_moving(now) || p.focus_moving(drawn_at_) || p.press_stale(now) ||
-                     p.press_stale(drawn_at_) || p.glow_live(now) || !presses_rest(now) || pressing(now) ||
-                     pressing(drawn_at_);
-        return p.moving() || page_moving(now) || (press && !press_served(now));
+        return pane().moving() || pane_moving(now);
     }
-    virtual bool press_served(int64_t now);
     bool content_due(int64_t now) const
     {
         (void)now;
@@ -477,6 +478,7 @@ public:
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
     bool page_moving(int64_t now) const override { return motion_.active(now) || chrome_.moving(now); }
+    bool pane_moving(int64_t now) const override { return motion_.active(now); }
     uint64_t row_art(int row) override;
     bool tile_rows() const override { return pivot_ == 0; }
     bool row_steps() const override { return !rings_.on; }
@@ -939,12 +941,10 @@ public:
     bool page_moving(int64_t now) const override { return chrome_.moving(now); }
     bool rest_busy(int64_t now)
     {
-        const ListView& p = pane();
-        bool press = p.focus_moving(now) || p.focus_moving(drawn_at_) || p.press_stale(now) ||
-                     p.press_stale(drawn_at_) || !p.presses().rest(now) || p.glow_live(now);
-        return p.scroll().moving() || p.dragging() || (press && !press_served(now));
+        (void)now;
+        return list_.scroll().moving() || list_.dragging();
     }
-    bool press_served(int64_t now) override;
+    bool status_shown() const { return !status_.empty(); }
     const std::string& shown_count() const { return shown_count_; }
     bool head_pressed() const { return head_touch_; }
     bool pressed_item() const override { return head_touch_ || DetailPage::pressed_item(); }

@@ -82,7 +82,7 @@ public:
     bool animating(int64_t now) const;
     bool rest_busy(int64_t now) const
     {
-        return motion_.active(now) || chrome().moving(now) || eq_pane().rest_busy(now, drawn_at_);
+        return motion_.active(now) || eq_pane().rest_busy(now, drawn_at_);
     }
     bool content_due(int64_t now) const
     {

@@ -1261,12 +1261,6 @@ Rect SvcPage::focus_box(int row, int col)
     return t.grow(px(tok::focus_border)).unite(cap);
 }
 
-bool SvcPage::press_served(int64_t now)
-{
-    const ListView& p = pane();
-    return rows_[pivot_].grid || p.presses_on_items(now, tile_rows());
-}
-
 void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
 {
     ListView& p = pane();

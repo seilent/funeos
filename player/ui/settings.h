@@ -420,9 +420,7 @@ public:
     }
     bool rest_busy(int64_t now) const
     {
-        bool press = press_stale(now) || focus_fading(now) || focus_fading(drawn_at_) || glow_.live(now) ||
-                     back_glow_.live(now) || lit_.on(lit_.row, now);
-        return scroll_.moving() || drag_ || motion_.active(now) || chrome_.moving(now) || (press && !press_served(now));
+        return scroll_.moving() || drag_ || motion_.active(now);
     }
     bool content_due(int64_t now) const
     {
@@ -432,7 +430,6 @@ public:
     Rect content_dirt() const;
     const HeldRows& rows_due() const { return rows_due_; }
     void rows_done() { rows_due_.clear(); }
-    bool press_served(int64_t now) const;
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool still(int64_t now) const;

@@ -46,7 +46,6 @@ public:
     {
         return press_dirty_ || glow_.moving(now) || back_glow_.moving(now) || lit_.on(lit_.row, now) != lit_drawn_;
     }
-    bool press_served(int64_t now) const;
     int focus_row() const { return list_.focus_row(); }
     bool focus_moving(int64_t now) const { return list_.focus_moving(now); }
     int prev_row() const { return list_.prev_row(); }

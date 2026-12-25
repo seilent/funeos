@@ -1784,19 +1784,10 @@ Rect Hub::update(Canvas& c, int64_t now)
     return area;
 }
 
-bool Hub::press_served(int64_t now)
-{
-    (void)now;
-    return !hub_status_shown() && !scan_shown();
-}
-
 bool Hub::rest_busy(int64_t now)
 {
     const ListView& pane = panes_[pivot_];
-    bool press = pane.focus_moving(now) || pane.focus_moving(drawn_at_) || pane.press_stale(now) ||
-                 pane.press_stale(drawn_at_) || !pane.presses().rest(now) || pane.glow_live(now);
-    return motion_.active(now) || chrome_.moving(now) || pane.scroll().moving() || pane.dragging() ||
-           (press && !press_served(now));
+    return motion_.active(now) || pane.scroll().moving() || pane.dragging();
 }
 
 void Hub::press_rows(int64_t now, HeldRows& out) const

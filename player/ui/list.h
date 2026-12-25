@@ -403,7 +403,6 @@ public:
     fx row_flat(int row, fx a) const;
 
     Row& slot(int row);
-    bool presses_on_items(int64_t now, bool all_items = false) const;
     void invalidate();
     void refill(int row);
     size_t slot_count() const { return slots_.size(); }

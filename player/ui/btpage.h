@@ -128,7 +128,6 @@ public:
     void press_rows(int64_t now, HeldRows& out);
     void timed_rows(HeldRows& out, int64_t now) const;
     bool press_stale(int64_t now) const { return press_dirty_ || glow_.moving(now) || back_glow_.moving(now); }
-    bool press_served(int64_t now) const;
     bool focus_moving(int64_t now) const { return !settings_mix_.done(now); }
     int focus_col() const { return 0; }
     int prev_row() const { return settings_prev_; }

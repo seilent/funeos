@@ -381,7 +381,7 @@ bool PairPage::content_due(int64_t now) const
 bool PairPage::rest_busy(int64_t now) const
 {
     int64_t pulse = ms_of(tok::motion_pulse_t4);
-    return chrome_.moving(now) || chrome_.moving(now_) || now - ring_pulse_ < pulse || now_ - ring_pulse_ < pulse;
+    return now - ring_pulse_ < pulse || now_ - ring_pulse_ < pulse;
 }
 
 int PairPage::press_ring(int64_t now, RingAt& at, fx& lit) const

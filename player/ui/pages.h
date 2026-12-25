@@ -195,6 +195,7 @@ public:
                 p.glow_at(k).clear();
     }
     bool page_moving(int64_t now) const override { return motion_.active(now) || chrome_.moving(now); }
+    bool pane_moving(int64_t now) const override { return motion_.active(now); }
     bool idle(int64_t now) const override { return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now); }
     bool still(int64_t now) const override
     {

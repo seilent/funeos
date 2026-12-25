@@ -224,7 +224,6 @@ public:
         DetailPage::hold_presses(now);
     }
     bool presses_rest(int64_t now) const override { return rings_.rest(now) && DetailPage::presses_rest(now); }
-    bool press_served(int64_t now) override;
     uint64_t row_art(int row) override;
     bool tile_rows() const override { return mode_ == Mode::Artist && pivot_ == 0; }
     bool row_steps() const override { return mode_ != Mode::Artist || !rings_.on; }
@@ -252,6 +251,7 @@ public:
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
     bool page_moving(int64_t now) const override { return motion_.active(now) || chrome_.moving(now); }
+    bool pane_moving(int64_t now) const override { return motion_.active(now); }
     bool idle(int64_t now) const override
     {
         return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now);

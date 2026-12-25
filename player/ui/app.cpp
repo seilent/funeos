@@ -57754,6 +57754,12 @@ void App::pivot_ops(Frame& f, PageId id, int64_t now)
     toast_ops(f, 4, 5, 6);
 }
 
+int App::strip_at(PageId id, int64_t now)
+{
+    const Chrome* ch = album_header(id) ? nullptr : chrome_of(id);
+    return ch ? ch->strip_shift(now) : 0;
+}
+
 bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
 {
     if (stack_.empty() || !pivot_scene(top()))
@@ -57823,6 +57829,8 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
             piv_hold_ = HoldNote{now, stood, frame_seq_, pg.pivot_motion().run(), id};
         });
     pivot_seen(id, now, s);
+    if (s == fd::Shown::Cpu || s == fd::Shown::Gpu)
+        strip_at_ = strip_at(id, now);
     if (t5_probe_.commit >= 0 && t5_probe_.shown < 2 && (s == fd::Shown::Cpu || s == fd::Shown::Gpu))
         t5_probe_.shown++;
     if (log_info_on()) {
@@ -58439,8 +58447,9 @@ void App::rows_ops(Frame& f, EqPane& q, const ListGeom& g, uint32_t qv, int64_t 
                 o->a = a[i];
             }
     }
-    if (!q.glow_live(now) || !press_parts(top(), now, qv))
+    if (!q.glow_live(now))
         return;
+    press_parts(top(), now, qv);
     for (int k = 0; k < kPressStepPart; k++) {
         const PressPart& p = press_part_[k];
         uint32_t ver = press_shown_ver(k);
@@ -59186,6 +59195,7 @@ void App::rest_bind(PageId id, size_t depth, uint64_t key)
     rest_depth_ = depth;
     rest_key_ = key;
     rest_gen_ = ++rest_gens_;
+    strip_at_ = 0;
     rest_log_.clear();
     rest_bump(kScreen, {}, false);
     list_log_.clear();
@@ -59601,9 +59611,7 @@ bool App::page_on(bool keys) const
 
 bool App::page_gate() const
 {
-    return page_on() && over_ == Over::None && !over_land_ &&
-           (press_from_ == PressFrom::None || press_from_ == PressFrom::Page ||
-            (press_from_ == PressFrom::Edge && prep_page_ == top()));
+    return page_on() && over_ == Over::None && !over_land_;
 }
 
 bool App::rest_draws(int64_t now) { return !rows_run() && page_gate() && !list_wait_ && !rest_moving(top(), now); }
@@ -59725,19 +59733,20 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
             o->a = alpha256(ch ? ch->header_look(now) : role::albumHeader.alpha);
         }
     if (ch) {
-        int layout = ch->active(), travel = strip_reach(*ch, layout, 0);
+        int layout = ch->active(), travel = strip_reach(*ch, layout, ch->moving(now) ? ch->from_slot() : 0);
+        int shift = ch->strip_shift(now);
         StripLabel ls[Chrome::kMaxLabels];
         int n = ch->strip_labels(layout, travel, ls, Chrome::kMaxLabels);
         for (int i = 0; i < n; i++) {
             const StripLabel& l = ls[i];
-            if (l.screen.x1 <= 0 || l.screen.x0 >= kPortraitW)
+            if (l.screen.x1 + shift <= 0 || l.screen.x0 + shift >= kPortraitW)
                 continue;
             int k = strip_slot(id, *ch, layout, travel, l.row);
             if (Op* o = f.add(OpKind::Quad, (uint16_t)(90 + i))) {
                 o->layer = kPivStrips[k];
                 o->version = piv_strip_[k].ver;
                 o->src = l.strip;
-                o->xf = Xform::at(fx_int(l.screen.x0 - l.strip.x0), fx_int(l.screen.y0 - l.strip.y0));
+                o->xf = Xform::at(fx_int(l.screen.x0 - l.strip.x0 + shift), fx_int(l.screen.y0 - l.strip.y0));
                 o->a = alpha256(ch->label_alpha(l.i, now));
             }
         }
@@ -59793,11 +59802,12 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     bool swap = owned && backend_.layer_whole(kRestPage, rest_ver_), toast = rest_toast(now);
     bool pic = list && list_pic_.on && backend_.gpu_on() && !backend_.cpu_run(),
          pic_due = pic && list_pic_.drawn && (pic_stale(g) || backend_.layer_whole(kPageList, list_ver_, list_rows_));
-    bool fading = (fade && fade->fading(now)) || letter_moves(id, now), letter = letter_due(now);
+    bool fading = (fade && fade->fading(now)) || letter_moves(id, now), letter = letter_due(now),
+         slid = strip_at(id, now) != strip_at_;
     DrawMark was;
     page_mark(id, was, false);
     bool thumb_off = !fading && was.thumb.on() && rest_thumb(id, now) != was.thumb;
-    if (!fading && !letter && !rest_due_ && !page_full_ && !change && !toast && !press && !swap && !thumb_off &&
+    if (!fading && !letter && !slid && !rest_due_ && !page_full_ && !change && !toast && !press && !swap && !thumb_off &&
         rest_shown_ == rest_ver_ && !moved && !pic_due && !nav_due(now))
         return refuse();
     d = {};
@@ -59807,10 +59817,8 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     bool runs = id == PageId::Album && alb_last_ && !alb_fault_ && press_from_ == PressFrom::None &&
                 (album_.moving(now) || alb_due_);
     press_hand_ = runs;
-    bool parts = press_parts(id, now, qv ? qv : rest_ver_);
+    press_parts(id, now, qv ? qv : rest_ver_);
     press_hand_ = false;
-    if (!parts)
-        return refuse();
     bool lead = id == PageId::Album && alb_last_ &&
                 (!qv || press_short_ || (runs && backend_.copy_owed(kRestPage, qv)));
     if (lead && runs) {
@@ -59824,7 +59832,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         return true;
     }
     if (!rest_due_ && !page_full_ && qv == rest_shown_ && !moved && !toast_.visible(now) && !toast_drawn_ &&
-        !was.thumb.on() && !rest_thumb(id, now).on() && !press && !pic_due && !letter && !nav_due(now))
+        !was.thumb.on() && !rest_thumb(id, now).on() && !press && !pic_due && !letter && !slid && !nav_due(now))
         return true;
     DrawMark m;
     page_mark(id, m, false);
@@ -59851,6 +59859,8 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         l.add(list_step_rect_);
     if (letter)
         l.add(letter_look(now).r.unite(letter_drawn_.r));
+    if (const Chrome* ch = slid ? chrome_of(id) : nullptr)
+        l.add(ch->label_band());
     if (t != m.thumb)
         l.add(thumb_column(t, m.thumb));
     if (toast)
@@ -59908,6 +59918,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     if (s != fd::Shown::Cpu && s != fd::Shown::Gpu)
         return true;
     letter_drawn_ = letter_look(now);
+    strip_at_ = strip_at(id, now);
     toast_tailed_ = true;
     if (toast_on_)
         toast_drawn_rect_ = toast_.rect();
@@ -60089,9 +60100,7 @@ int App::press_ring(PageId id, ListView* v, int count, int64_t now, const RestLo
                 at = albcol_.ring_at(r, r == named.row);
             else if (hr)
                 at = list_ring_at(row, v->row_px(r), r == named.row);
-            else if (d && !d->row_ring(r, r == named.row, at))
-                return -1;
-            if (col || hr || d) {
+            if (col || hr || (d && d->row_ring(r, r == named.row, at))) {
                 lit = l;
                 rr = r;
             }
@@ -60418,36 +60427,41 @@ template <class V> const SettingsParts& App::press_set_parts(V& s, int r)
     return e.p;
 }
 
-template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32_t qv, bool list)
+template <class V> void App::press_parts_on(PageId id, V* v, int64_t now, uint32_t qv, bool list)
 {
     PressPart* pp = press_part_;
-    bool used[kPressParts] = {};
+    bool used[kStepPart + 1] = {}, steps = !list && !rows_run(), spare = steps && !press_hand_;
     press_short_ = false;
     press_ring_ = {};
-    auto end = [&](bool ok) {
-        uint16_t ids[kPressParts];
+    auto end = [&] {
+        uint16_t ids[kPressParts + 1];
         int n = 0;
-        for (int k = 0; k < kPressParts; k++) {
-            if (!used[k])
+        auto take = [&](int k) {
+            if (!used[k]) {
                 pp[k].row = -1;
-            else if (pp[k].layer) {
-                ids[n++] = (uint16_t)(kPressHalo + k);
-                press_short_ = press_short_ || !backend_.layer_whole((uint16_t)(kPressHalo + k), pp[k].ver);
+            } else if (pp[k].layer) {
+                ids[n++] = press_id(k);
+                press_short_ = press_short_ || !backend_.layer_whole(press_id(k), pp[k].ver);
             }
-        }
+        };
+        for (int k = 0; k < kPressParts; k++)
+            take(k);
+        if (spare)
+            take(kStepPart);
         if (list || press_hand_) {
             std::copy(ids, ids + n, press_list_ids_);
             press_list_n_ = n;
         } else {
             press_warm(ids, n);
         }
-        return ok;
     };
     press_list_n_ = 0;
     if (!v && id != PageId::CompanionPair && id != PageId::Bt)
-        return end(true);
+        return end();
     Scope scope(page_fit(id), "press");
     Hub* hub = hub_page(id) ? &hub_at(id) : nullptr;
+    if ((hub && (hub->hub_status_shown() || hub->scan_shown())) || (id == PageId::Queue && queue_.status_shown()))
+        return end();
     Rect body = press_body(id);
     constexpr bool kRowView = !std::is_same_v<V, ListView>;
     ListGeom lg;
@@ -60456,7 +60470,7 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
         rows_on = rows_on && v == rest_list(id);
     int dy = !rows_on ? 0 : list ? lg.view : live_view(id);
     if (list && !rows_on)
-        return end(true);
+        return end();
     auto to_list = [&](Rect r) { return Rect{r.x0, r.y0 - dy, r.x1, r.y1 - dy}; };
     rest_flat_ = !page_gradient(id);
     int count = v ? press_count(*v) : 0;
@@ -60499,7 +60513,7 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
     DetailPage* det = hub ? nullptr : rest_detail(id);
     bool tiles = rows_on && det && det->tile_rows();
     auto weight = [](fx live, fx at) { return 256 - (int)(((int64_t)live * 256 + at / 2) / at); };
-    for (int i = 0; i < n && !list; i++) {
+    for (int i = 0; i < n && steps; i++) {
         int r = rows[i];
         PressRow pr;
         if (r >= count || !press_step_row(id, *v, r, now, named, body, pr))
@@ -60508,8 +60522,7 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
                      press_hide(id, r, pr.test, stamp_mix({(uint64_t)v->gen(), pr.what}), named);
         bool on_rows = tiles && !strip && !pr.lit;
         int k = take(kPressStepPart, kPressStepPart + kPressStepIds, r);
-        if (k < 0)
-            return end(false);
+        k = k < 0 ? kStepPart : k;
         fx to = pr.up ? pr.hi : pr.lo;
         int a = 0;
         if (!strip)
@@ -60600,8 +60613,8 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
         Rect pc;
         int pa = 0;
         PressGlow* gl = id == PageId::Bt && !list ? bt_page_.phone_glow(now, pn, pc, pa) : nullptr;
-        if (gl && halo(*gl, 2, bt_page_.phone_text(), pn, pc, body, pa) == -2)
-            return end(false);
+        if (gl)
+            halo(*gl, 2, bt_page_.phone_text(), pn, pc, body, pa);
         auto ring_layers = [&](int k0, const RingAt* a, const fx* l, int c, int row, bool rows, Rect cut) {
             for (int j = 0; j < 2; j++) {
                 int k = k0 + j, m = 0;
@@ -60622,9 +60635,6 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
                     }
                     if ((r = r.intersect(g.clip)).empty())
                         continue;
-                    for (int t = 0; t < m; t++)
-                        if (!rect[t].intersect(r).empty())
-                            return false;
                     ra[m] = g;
                     rect[m] = r;
                     alpha[m++] = alpha256(j ? fx_mul(l[i], tok::vol_discAlpha) : l[i]);
@@ -60636,8 +60646,6 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
                 }
                 if (!m)
                     continue;
-                if (used[k])
-                    return false;
                 PressPart& q = pp[k];
                 if (q.layer && q.ver && backend_.layer_whole((uint16_t)(kPressHalo + k), q.ver)) {
                     q.whole_ver = q.ver;
@@ -60660,13 +60668,10 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
                 }
                 q.layer = true;
             }
-            return true;
         };
         RingAt row, at[kPressRings];
         fx row_lit = 0, lit[kPressRings] = {};
         int rr = -1, n = press_ring(id, v, count, now, named, row, row_lit, rr, at, lit);
-        if (n < 0)
-            return end(false);
         if (rr >= 0) {
             Rect cut = body;
             if (rows_on && hub) {
@@ -60680,13 +60685,12 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
                 row.clip = row.clip.intersect(body);
             }
             int k = !hub && id != PageId::AlbumCol ? kPressOver - kPressHalo : kPressRingHalo - kPressHalo;
-            if (!ring_layers(k, &row, &row_lit, 1, rr, rows_on, cut))
-                return end(false);
+            ring_layers(k, &row, &row_lit, 1, rr, rows_on, cut);
         }
-        if (n > 0 && !list && !ring_layers(kPressRingHalo - kPressHalo, at, lit, n, 0, false, kScreen))
-            return end(false);
+        if (n > 0 && !list)
+            ring_layers(kPressRingHalo - kPressHalo, at, lit, n, 0, false, kScreen);
         if (!v)
-            return end(true);
+            return end();
         const PressSlots& ps = v->presses();
         bool holes = false;
         for (const PressSlots::Slot* sl : {&ps.on, &ps.back}) {
@@ -60731,23 +60735,22 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
             pp[k].cut = cut;
         }
     }
-    return end(true);
+    end();
 }
 
-bool App::press_parts(PageId id, int64_t now, uint32_t qv, bool list)
+void App::press_parts(PageId id, int64_t now, uint32_t qv, bool list)
 {
     parts_pass_++;
     if (id == PageId::Settings)
-        return press_parts_on(id, &settings_, now, qv, list);
-    bool ok = false;
-    bool done = with_row_page(id, [&](auto& v) { ok = press_parts_on(id, &v, now, qv, list); });
-    return done ? ok : press_parts_on(id, press_list(id), now, qv, list);
+        press_parts_on(id, &settings_, now, qv, list);
+    else if (!with_row_page(id, [&](auto& v) { press_parts_on(id, &v, now, qv, list); }))
+        press_parts_on(id, press_list(id), now, qv, list);
 }
 
 uint32_t App::press_shown_ver(int k) const
 {
     const PressPart& q = press_part_[k];
-    uint16_t id = (uint16_t)(kPressHalo + k);
+    uint16_t id = press_id(k);
     if (q.row < 0 || !q.layer || backend_.layer_whole(id, q.ver))
         return q.row < 0 ? 0 : q.ver;
     return q.arc && q.whole_ver && q.whole_geo == q.geo && backend_.layer_held(id) == q.whole_ver ? q.whole_ver : 0;
@@ -60755,7 +60758,7 @@ uint32_t App::press_shown_ver(int k) const
 
 void App::press_ops(Frame& f, int view, Rect clip) const
 {
-    static constexpr int kOrder[] = {2, 3, 4, 5, 6, 0, 1, 7, 8, 9, 10};
+    static constexpr int kOrder[] = {2, 3, 4, kStepPart, 5, 6, 0, 1, 7, 8, 9, 10};
     auto quad = [&](const PressPart& q, uint16_t op) {
         Op* o = q.rows ? f.add_rows(op, view) : f.add(OpKind::Quad, op);
         if (o && q.rows)
@@ -60764,7 +60767,7 @@ void App::press_ops(Frame& f, int view, Rect clip) const
     };
     for (int k : kOrder) {
         const PressPart& q = press_part_[k];
-        uint16_t id = (uint16_t)(kPressHalo + k);
+        uint16_t id = press_id(k);
         uint32_t ver = press_shown_ver(k);
         if (q.row < 0 || (q.layer && !ver))
             continue;
@@ -61012,7 +61015,7 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
         Canvas o = ox || oy ? origin_canvas(c, ox, oy) : c;
         return g.paint(o, fonts_, q.t, q.n, q.clip, {}, a) ? Painted::Done : Painted::Owed;
     }
-    if (id < kPressRingHalo) {
+    if (id < kPressRingHalo || k == kStepPart) {
         if (a < 256)
             return Painted::Gone;
         ListGeom lg;
@@ -61113,8 +61116,7 @@ bool App::list_busy(PageId id, int64_t now)
 {
     bool busy = false;
     with_pivot_page(id, [&](auto& pg) { busy = pg.pivot_motion().active(now); });
-    const Chrome* ch = album_header(id) ? nullptr : chrome_of(id);
-    return busy || (ch && ch->moving(now)) || (id == PageId::Bt && bt_page_.phone_lit(now));
+    return busy || (id == PageId::Bt && bt_page_.phone_lit(now));
 }
 
 bool App::lift_may(int64_t now, ListGeom& g)
@@ -61164,8 +61166,10 @@ bool App::jump_list(int64_t now)
         list_busy(id, now))
         return false;
     Rect rows = slid || jump_held_ ? Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view} : Rect{};
-    return backend_.paint_whole(rest_src_, kPageList, list_ver_, rows) && !list_look_due_ &&
-           list_steps(id, now, g, true) && list_steps_.size() <= (size_t)Keyboard::kFanOps;
+    if (!backend_.paint_whole(rest_src_, kPageList, list_ver_, rows) || list_look_due_)
+        return false;
+    list_steps(id, now, g);
+    return list_steps_.size() <= (size_t)Keyboard::kFanOps;
 }
 
 void App::jump_slide(int64_t now)
@@ -61228,9 +61232,9 @@ bool App::list_draws(int64_t now)
         return false;
     PageId id = top();
     ListGeom g;
-    if (!list_geom(id, g) || list_busy(id, now) || !list_steps(id, now, g, false))
+    if (!list_geom(id, g) || list_busy(id, now))
         return false;
-    return list_moving(id) || (list_wait_ && !touch_down_) || stage_runs();
+    return list_moving(id) || list_wait_ || stage_runs();
 }
 
 namespace {
@@ -61924,16 +61928,6 @@ int App::list_layer(int row, Rect rows, int view, const RestLook& look, uint64_t
     return k;
 }
 
-bool App::list_steps(PageId id, int64_t now, const ListGeom& g, bool build)
-{
-    if (build || list_check_at_ != now || list_check_id_ != id) {
-        list_check_ = list_scan(id, now, g, build);
-        list_check_at_ = now;
-        list_check_id_ = id;
-    }
-    return list_check_;
-}
-
 void App::row_late(int row, int id)
 {
     if (row_late_.row == row && id) {
@@ -61966,7 +61960,7 @@ int App::step_held(uint64_t key, const bool* used) const
 }
 
 template <class V>
-bool App::row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestLook& look, bool build, bool* used,
+void App::row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestLook& look, bool* used,
                     const StepRun& run)
 {
     constexpr Rect kUncut{0, -(1 << 20), kPortraitW, 1 << 20};
@@ -62016,23 +62010,14 @@ bool App::row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestL
             plays = plays && press_step_row(id, v, r, now, look, kUncut, pr, true);
         if (!plays)
             continue;
-        bool served;
-        if constexpr (kPlain)
-            served = id != PageId::Album || v.presses_on_items(now, true);
-        else
-            served = v.press_served(now);
-        if (!served)
-            return false;
         if (!pr.up && !pr.tq) {
-            for (int j = 0; j < pr.strips && build; j++) {
+            for (int j = 0; j < pr.strips; j++) {
                 int w = 256 - part(pr.slive[j], pr.sat[j]);
                 step(0, -1, w, pr.strip[j].intersect(band));
                 step(1, -1, box_fill(pr, w), pr.strip[j].intersect(band));
             }
             continue;
         }
-        if (m == kListSteps)
-            return false;
         uint64_t stamp = pr.ink;
         if constexpr (!kPlain)
             stamp = v.row_stamp(r);
@@ -62046,8 +62031,6 @@ bool App::row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestL
         for (int j = pr.titled ? 1 : 0; j < pr.strips; j++)
             u.key = stamp_mix({u.key, (uint64_t)(uint32_t)pr.sat[j]});
     }
-    if (!build)
-        return true;
     for (int i = 0; i < m; i++)
         if ((up[i].k = step_held(up[i].key, used)) >= 0)
             used[up[i].k] = true;
@@ -62102,34 +62085,31 @@ bool App::row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestL
             step(1, -1, box_fill(pr, 256 - a), pr.strip[j].intersect(u.band));
         }
     }
-    return true;
 }
 
-bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
+void App::list_steps(PageId id, int64_t now, const ListGeom& g)
 {
-    if (build)
-        list_steps_.clear();
-    bool set = id == PageId::Settings, gpu = backend_.gpu_on(), jump = over_ == Over::Jump;
+    list_steps_.clear();
+    bool set = id == PageId::Settings, jump = over_ == Over::Jump;
     ListView* v = set ? nullptr : rest_list(id);
     if (!set && (!v || !v->model()))
-        return true;
+        return;
     RestLook look = list_run_ || list_wait_ ? list_look_ : rest_look_;
-    bool used[kPartsAll] = {}, served = true;
-    StepRun run{!jump && (!list_run_ || !list_ran_), false, false};
-    if (build) {
-        DrawMark mark;
-        page_mark(id, mark, false);
-        run.still = !jump && mark.off == list_offset(id);
-    }
+    bool used[kPartsAll] = {};
+    DrawMark mark;
+    page_mark(id, mark, false);
+    StepRun run{!jump && (!list_run_ || !list_ran_), !jump && mark.off == list_offset(id), false};
     auto row_view = [&](auto& rv) {
         Scope scope(page_fit(id), "list");
-        run.fast = build && row_hops(rv.focus_row(), !list_run_);
-        served = row_steps(id, rv, now, g, look, build, used, run);
+        run.fast = row_hops(rv.focus_row(), !list_run_);
+        row_steps(id, rv, now, g, look, used, run);
     };
     if (set)
         row_view(settings_);
-    if (set || with_row_page(id, row_view))
-        return served && (!build || list_steps_end(id, now, g, used));
+    if (set || with_row_page(id, row_view)) {
+        list_steps_end(id, now, g, used);
+        return;
+    }
     RestLook live{v->focus_row(), v->focus_row(), v->focus_col()};
     bool col = id == PageId::AlbumCol;
     bool fading = col ? !jump && v->focus_moving(now) : jump_held_ || v->focus_moving(now);
@@ -62143,18 +62123,18 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
         look.rest = look.row = -1;
     bool moved = live.row != look.row || live.col != look.col || (!col && look.rest != live.row) || fading;
     Scope scope(page_fit(id), "list");
-    int count = v->model()->count(), rows[4] = {live.row, fading ? v->prev_row() : -1, held.rest, held.row};
+    int count = v->model()->count(), rows[kWholeRows] = {live.row, fading ? v->prev_row() : -1, held.rest, held.row};
     int b = px(tok::focus_border), n = 0;
-    run.fast = build && row_hops(live.row, !list_run_);
+    run.fast = row_hops(live.row, !list_run_);
     uint64_t base = stamp_mix({(uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
                                (uint64_t)accent_off(), (uint64_t)rest_gen_, (uint64_t)v->gen()});
     struct Whole {
         int row = -1, k = -1;
         Rect box, clip;
         uint64_t key = 0;
-    } whole[4];
+    } whole[kWholeRows];
     auto want = [&](int r, Rect box, Rect clip, uint64_t stamp) {
-        if (!build || clip.empty())
+        if (clip.empty())
             return;
         int top = v->row_px(r);
         bool on = r == live.row && !rings;
@@ -62168,7 +62148,7 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
             return;
         whole[n++] = {r, k, box, clip, key};
     };
-    for (int i = 0; i < 4 && moved; i++) {
+    for (int i = 0; i < kWholeRows && moved; i++) {
         int r = rows[i];
         if (r < 0 || r >= count || std::find(rows, rows + i, r) != rows + i ||
             v->row_rect(r, 0).intersect(g.r).empty())
@@ -62192,17 +62172,13 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
                     for (Rect q : {Rect{t[on].x0 - b, t[on].y0 - b, t[on].x1 + b, t[on].y0},
                                    Rect{t[on].x0 - b, t[on].y0, t[on].x0, t[on].y1},
                                    Rect{t[on].x1, t[on].y0, t[on].x1 + b, t[on].y1}})
-                        if (build && !q.intersect(clip).empty())
+                        if (!q.intersect(clip).empty())
                             list_steps_.push_back({on ? 1 : 0, -1, 256, q.intersect(clip)});
                 }
                 want(r, title, title.intersect(g.r), list_ver_);
                 continue;
             }
         }
-        bool still = flat || (row.kind == Row::Item && !query && !hub && id != PageId::Queue &&
-                              !(row.listed && row.pair_hi >= 0));
-        if (!gpu && still && fading && (nf || r == v->prev_row()) && !rings && !(dp && dp->tile_rows()))
-            return false;
         bool turned = list_rings_ && !rings && !nf && (r == held.rest || r == held.row);
         if (flat || rings || turned || focus_binary(row)) {
             if ((rings ? !lf && r != look.rest : same && !turned) || (row.kind == Row::Item && row.hide))
@@ -62224,20 +62200,20 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
                         (uint64_t)row.ring_toggle, (uint64_t)row.ring_on, (uint64_t)row.ring_bare,
                         dp ? dp->row_art(r) : 0}));
     }
-    if (!col && !row_steps(id, *v, now, g, look, build, used, run))
-        return false;
+    if (!col)
+        row_steps(id, *v, now, g, look, used, run);
     for (int i = 0; i < n; i++) {
         const Whole& w = whole[i];
         if (w.k >= 0)
             used[w.k] = false;
         int k = list_layer(w.row, w.box, g.view, live, w.key, base, used, -1);
-        if (k < 0 || !backend_.layer_whole(press_id(k), press_part_[k].ver))
+        if (!backend_.layer_whole(press_id(k), press_part_[k].ver))
             continue;
         list_steps_.push_back({0, -1, 256, w.clip});
         list_steps_.push_back({2, k, 256, w.clip});
     }
     Rect area = Hub::content_area(), strip = Rect{g.r.x0, g.r.y0, g.r.x1, area.y0}.intersect(g.r);
-    if (build && hub && !strip.empty()) {
+    if (hub && !strip.empty()) {
         list_steps_.push_back({0, -1, 256, strip});
         Rect t, line;
         if (hub->cell_rects(live.row, live.col, t, line) && t.y0 >= area.y0)
@@ -62246,10 +62222,10 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
                 if (!q.intersect(strip).empty())
                     list_steps_.push_back({1, -1, 256, q.intersect(strip)});
     }
-    return !build || list_steps_end(id, now, g, used);
+    list_steps_end(id, now, g, used);
 }
 
-bool App::list_steps_end(PageId id, int64_t now, const ListGeom& g, const bool* used, bool halo)
+void App::list_steps_end(PageId id, int64_t now, const ListGeom& g, const bool* used, bool halo)
 {
     uint16_t ids[kListSteps + kPressParts];
     int n = 0;
@@ -62258,8 +62234,7 @@ bool App::list_steps_end(PageId id, int64_t now, const ListGeom& g, const bool* 
             press_part_[k].row = -1;
         else
             ids[n++] = press_id(k);
-    if (!press_parts(id, now, rest_ver_, true))
-        return false;
+    press_parts(id, now, rest_ver_, true);
     static constexpr int kOrder[] = {5, 6, 0, 1, 7, 8, 9, 10};
     for (int k : kOrder) {
         const PressPart& q = press_part_[k];
@@ -62279,7 +62254,6 @@ bool App::list_steps_end(PageId id, int64_t now, const ListGeom& g, const bool* 
     for (int i = 0; i < press_list_n_; i++)
         ids[n++] = press_list_ids_[i];
     press_warm(ids, n);
-    return list_steps_.size() <= (size_t)kListStepOps;
 }
 
 bool App::lift_scan(PageId id, int64_t now, const ListGeom& g, bool frame)
@@ -62548,10 +62522,11 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         if (!list_look_due_)
             list_look_ = rest_look_;
     }
-    if (!list_geom(id, g) || !list_steps(id, now, g, true)) {
+    if (!list_geom(id, g)) {
         list_timed_.lead = -1;
         return false;
     }
+    list_steps(id, now, g);
     d = {};
     letter_take(g);
     bool open = list_show_seq_ + 1 != frame_seq_ || list_open_seq_ + 1 == frame_seq_;
@@ -62598,8 +62573,8 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     bool moved = m.off != off || list_due_ || list_timed_.lead >= 0 || (list_pic_.drawn && pic_stale(g)) ||
                  (q && (list_shown_ != list_run_ver_ || !q->stage_fading(now))),
          full = page_full_, toast = rest_toast(now), press = press_stale();
-    bool letter = letter_due(now);
-    if (!moved && !stepped && !letter && !rest_due_ && !full && t == m.thumb && !toast && !press &&
+    bool letter = letter_due(now), slid = strip_at(id, now) != strip_at_;
+    if (!moved && !stepped && !letter && !slid && !rest_due_ && !full && t == m.thumb && !toast && !press &&
         list_rest_ver_ == rest_shown_ && !nav_due(now)) {
         tick_nones_ += !backend_.due() && !list_wait_;
         return true;
@@ -62633,6 +62608,8 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         l.add(steps.unite(list_step_rect_));
     if (letter)
         l.add(letter_look(now).r.unite(letter_drawn_.r));
+    if (const Chrome* ch = slid ? chrome_of(id) : nullptr)
+        l.add(ch->label_band());
     if (t != m.thumb)
         l.add(thumb_column(t, m.thumb));
     if (toast)
@@ -62684,6 +62661,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     list_step_stamp_ = stamp;
     list_step_rect_ = steps;
     letter_drawn_ = letter_look(now);
+    strip_at_ = strip_at(id, now);
     toast_tailed_ = true;
     if (toast_on_)
         toast_drawn_rect_ = toast_.rect();
@@ -62893,7 +62871,7 @@ void App::album_steps(AlbumPage& ap, int64_t now, bool fresh)
 {
     list_steps_.clear();
     if (fresh)
-        alb_shown_ = alb_bare_ = false;
+        alb_shown_ = false;
     ListGeom g;
     if (!row_geom(PageId::Album, g))
         return;
@@ -62901,11 +62879,7 @@ void App::album_steps(AlbumPage& ap, int64_t now, bool fresh)
     StepRun run{!alb_shown_, alb_shown_ && alb_shown_off_ == ap.pane().offset(),
                 row_hops(ap.pane().focus_row(), fresh)};
     RestLook look{alb_mark_.rest, alb_mark_.rest, 0};
-    if (!row_steps(PageId::Album, ap.pane(), now, g, look, true, used, run)) {
-        list_steps_.clear();
-        if (!std::exchange(alb_bare_, true))
-            log_info("funeos: album run %u draws its rows without their steps\n", alb_run_);
-    }
+    row_steps(PageId::Album, ap.pane(), now, g, look, used, run);
     list_steps_end(PageId::Album, now, g, used, run.first || run.still);
 }
 
@@ -63201,8 +63175,7 @@ void App::album_land(int64_t now)
     }
     AlbumPage& ap = album_;
     bool prep = press_from_ != PressFrom::None;
-    if (!page_gate() || (prep ? ap.pane().moving() : ap.moving(now)) ||
-        (!ap.presses_rest(now) && !ap.press_served(now)))
+    if (!page_gate() || (prep ? ap.pane().moving() : ap.moving(now)))
         return;
     bool stale = rest_moving(PageId::Album, now);
     if (!prep && (alb_due_ || (stale && alb_tail_ == AlbTail::Moving)))

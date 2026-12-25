@@ -227,21 +227,8 @@ bool LedPage::animating(int64_t now) const
 
 bool LedPage::rest_busy(int64_t now) const
 {
-    bool press = press_stale(now) || list_.focus_moving(now) || list_.focus_moving(drawn_at_) || glow_.live(now) ||
-                 back_glow_.live(now) || lit_.on(lit_.row, now);
-    return list_.moving() || chrome_.moving(now) || (press && !press_served(now));
-}
-
-bool LedPage::press_served(int64_t now) const
-{
-    if (edit_ != Key::None)
-        return false;
-    int n = rows_.count();
-    for (int r : {list_.focus_row(), list_.focus_moving(now) ? list_.prev_row() : -1, glow_.key(), back_glow_.key(),
-                  lit_.on(lit_.row, now) ? lit_.row : -1})
-        if (r >= n)
-            return false;
-    return true;
+    (void)now;
+    return list_.moving();
 }
 
 uint64_t LedPage::row_stamp(int i) const

@@ -488,26 +488,8 @@ bool UsbDacPage::animating(int64_t now) const
 
 bool UsbDacPage::rest_busy(int64_t now) const
 {
-    if (pivot_ == Eq)
-        return shell_moving(now) || press_busy(now) || press_busy(drawn_at_) || glow_.live(now) ||
-               back_glow_.live(now) || lit_.on(lit_.row, now) ||
-               eq_.list().offset() != drawn_off_ || eq_.rest_busy(now, drawn_at_);
-    if (pivot_ == Host)
-        return in_motion(now) || glow_.moving(drawn_at_) || back_glow_.moving(drawn_at_) || glow_.live(now) ||
-               back_glow_.live(now) || lit_.on(lit_.row, now);
-    bool press = press_stale(now) || focus_fading(now) || focus_fading(drawn_at_) || glow_.live(now) ||
-                 back_glow_.live(now) || lit_.on(lit_.row, now);
-    return shell_moving(now) || (press && !press_served(now));
-}
-
-bool UsbDacPage::press_served(int64_t now) const
-{
-    int n = (int)rows_.size();
-    for (int r : {focus_, focus_fading(now) ? prev_focus_ : -1, rest_row_, glow_.key(), back_glow_.key(),
-                  lit_.on(lit_.row, now) ? lit_.row : -1})
-        if (r >= n)
-            return false;
-    return true;
+    return motion_.active(now) ||
+           (pivot_ == Eq && (eq_.list().offset() != drawn_off_ || eq_.rest_busy(now, drawn_at_)));
 }
 
 fx UsbDacPage::focus_mix(int row, int64_t now) const

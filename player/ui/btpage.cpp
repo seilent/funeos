@@ -1006,15 +1006,6 @@ void BtPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) con
                              Rect{0, top, to64(canvas_w() - tok::hubEdge) >> 6, top + h}.intersect(p.band), box);
 }
 
-bool BtPage::press_served(int64_t now) const
-{
-    int n = settings_rows();
-    for (int r : {settings_focus(), focus_moving(now) ? settings_prev_ : -1, rest_row_, glow_.key(), back_glow_.key()})
-        if (r >= n)
-            return false;
-    return true;
-}
-
 void BtPage::settings_touch(HeldRows& out, int64_t now) const
 {
     int pad = std::max(glow_.reach(), back_glow_.reach());
@@ -1290,21 +1281,14 @@ bool BtPage::idle(int64_t now) const
 bool BtPage::rest_busy(int64_t now)
 {
     int64_t pulse = ms_of(tok::motion_pulse_t4);
-    if (motion_.active(now) || chrome_.moving(now) || now - ring_pulse_ < pulse || drawn_at_ - ring_pulse_ < pulse)
+    if (motion_.active(now) || now - ring_pulse_ < pulse || drawn_at_ - ring_pulse_ < pulse)
         return true;
-    if (pivot_ == Settings) {
-        bool press = press_stale(now) || focus_moving(now) || focus_moving(drawn_at_) || glow_.live(now) ||
-                     back_glow_.live(now);
-        return press && !press_served(now);
-    }
-    if (pivot_ == Pairing)
+    if (pivot_ == Settings || pivot_ == Pairing)
         return false;
     ListView* l = press_list();
     if (!l)
         return eq_.list().offset() != drawn_off_ || eq_.rest_busy(now, drawn_at_);
-    bool press = l->focus_moving(now) || l->focus_moving(drawn_at_) || l->press_stale(now) ||
-                 l->press_stale(drawn_at_) || !l->presses().rest(now) || l->glow_live(now);
-    return l->moving() || l->offset() != drawn_off_ || (press && !l->presses_on_items(now));
+    return l->moving() || l->offset() != drawn_off_;
 }
 
 int BtPage::press_ring(int64_t now, RingAt& at, fx& lit) const

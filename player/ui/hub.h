@@ -240,7 +240,6 @@ public:
     bool animating(int64_t now) const;
     bool rest_busy(int64_t now);
     bool content_due(int64_t now) const { return dirty_ || retry_ || scan_stale(now); }
-    bool press_served(int64_t now);
     bool search_row(int r) const { return query_row(r); }
     void press_rows(int64_t now, HeldRows& out) const;
     Rect thumbs_rect(int row, bool cut = true);

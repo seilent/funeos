@@ -95,7 +95,6 @@ public:
     {
         return press_dirty_ || glow_.moving(now) || back_glow_.moving(now) || lit_.on(lit_.row, now) != lit_drawn_;
     }
-    bool press_served(int64_t now) const;
     bool focus_moving(int64_t now) const { return focus_fading(now); }
     int focus_col() const { return 0; }
     int prev_row() const { return prev_focus_; }

@@ -392,6 +392,10 @@ static_assert(layer_ids(LayerBlock::Press).first == kPressHalo && kPressStep == 
                   kPressRingHalo == kPressStep + kPressStepIds && kPressOver == kPressRingDisc + 1 &&
                   kPressCell == kPressOver + 2 && layer_ids(LayerBlock::Press).count == kPressParts,
               "the press layers fill the Press block: two halos, the steps, the ring parts, two over parts, two cells");
+static_assert(RingRow::kRings <= kPressRings, "a ring row's rings lit at once fit the ring layers");
+static_assert(2 * (int64_t)tok::vol_glowRing * std::max(tok::detailRing, tok::detailBlockRing) / tok::vol_ring <
+                  tok::detailRingGap,
+              "the press halos of two rings side by side do not meet");
 constexpr int kHomeRanks = 8;
 static_assert(2 * kHomeRanks <= layer_ids(LayerBlock::HomeItems).count,
               "every Home rank has its name and subtitle layers in the Home items block");
@@ -407,10 +411,24 @@ static_assert(layer_ids(LayerBlock::Lift).first == kLiftRow && layer_ids(LayerBl
               "the lift rows are the Lift block: a layer for each row in play (live, previous and two rest rows) "
               "and a whole one more for each of the two that fade");
 constexpr uint16_t kListStep = 333;
-constexpr int kListSteps = 6, kStepPart = kPressAll, kPartsAll = kPressAll + kListSteps, kListStepOps = 24;
+constexpr int kListSteps = 6, kStepPart = kPressAll, kPartsAll = kPressAll + kListSteps, kListStepOps = 30;
 static_assert(layer_ids(LayerBlock::ListStep).first == kListStep && layer_ids(LayerBlock::ListStep).count == kListSteps,
               "the list steps are the ListStep block: the live and previous rows' title and ring steps and the "
               "version's rest and focus rows");
+constexpr int kFadeRows = 2, kLitRows = 1, kEqHeads = 2, kWholeRows = 4, kRestSteps = kFadeRows + 1 + kLitRows;
+static_assert(kFadeRows + kLitRows + kEqHeads <= kListSteps && kFadeRows + kWholeRows <= kListSteps,
+              "a scroll has a step layer for each row that fades, is lit or is an EQ head, and for each fading row "
+              "and each row drawn whole");
+static_assert(kRestSteps <= kPressStepIds + 1,
+              "a page at rest has a step layer for the live, previous, resting and lit rows, the last one a list step");
+constexpr int kStepStrips = 3, kStepRowOps = 1 + kStepStrips, kGlowOps = 2, kListPartOps = 8, kCellOps = 2,
+              kFocusSides = 3;
+static_assert((kFadeRows + kLitRows + kEqHeads) * kStepRowOps + kStepStrips + kGlowOps <= kListStepOps,
+              "the draws of a settings or EQ list in a scroll");
+static_assert(kFadeRows * 3 + 2 + kWholeRows * 2 + 1 + kListPartOps <= kListStepOps,
+              "the draws of a list in a scroll: fading rows, the resting row, whole rows, the top strip, press parts");
+static_assert(kWholeRows * 2 + kFadeRows * kFocusSides + 1 + kFocusSides + kCellOps <= kListStepOps,
+              "the draws of a grid in a scroll: whole rows, the two focus boxes, the top strip, the cell glows");
 constexpr uint16_t press_id(int k)
 {
     return (uint16_t)(k < kPressParts ? kPressHalo + k
@@ -6688,7 +6706,7 @@ private:
     AlbumMark alb_mark_;
     AlbumBand alb_w7_, alb_press_;
     Rect alb_at_[(int)AlbumRaster::Count];
-    bool alb_shown_ = false, alb_bare_ = false;
+    bool alb_shown_ = false;
     pos64 alb_shown_off_ = 0;
     int64_t alb_halo_at_ = -1, alb_said_at_ = -1;
     int alb_h_ = 0, alb_v0_ = 0;
@@ -6913,6 +6931,8 @@ private:
         bool on = false;
         std::vector<std::pair<uint64_t, uint64_t>> cells, was;
     } rest_art_;
+    int strip_at_ = 0;
+    int strip_at(PageId id, int64_t now);
     bool rest_flat_ = false, rest_due_ = false, rest_wait_ = false, rest_warm_on_ = false, rest_switch_ = false;
     bool rest_switch_on_ = false, rest_arrive_ = false, rest_warm_under_ = false, rest_warm_lone_ = false;
     bool rest_pair_ = false;
@@ -6972,7 +6992,7 @@ private:
     std::vector<Pix> hide_px_;
     std::vector<uint8_t> hide_m_;
     uint16_t press_warm_ids_[kPressParts + kListSteps] = {};
-    uint16_t press_list_ids_[kPressParts] = {};
+    uint16_t press_list_ids_[kPressParts + 1] = {};
     int press_list_n_ = 0;
     int press_warm_n_ = 0;
     uint16_t lift_warm_ids_[kLiftRows] = {};
@@ -6992,8 +7012,8 @@ private:
     int press_ring(PageId id, ListView* v, int count, int64_t now, const RestLook& named, RingAt& row, fx& row_lit,
                    int& rr, RingAt* at, fx* lit);
     Rect press_ink_box(const GlowText& t);
-    bool press_parts(PageId id, int64_t now, uint32_t qv, bool list = false);
-    template <class V> bool press_parts_on(PageId id, V* v, int64_t now, uint32_t qv, bool list);
+    void press_parts(PageId id, int64_t now, uint32_t qv, bool list = false);
+    template <class V> void press_parts_on(PageId id, V* v, int64_t now, uint32_t qv, bool list);
     bool press_step_row(PageId id, ListView& v, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr,
                         bool drawn = true);
     Rect tile_title_rows(DetailPage& d, ListView& v, int r, int64_t now);
@@ -7136,15 +7156,14 @@ private:
     } row_late_;
     uint64_t list_step_stamp_ = 0;
     Rect list_step_rect_;
-    bool list_steps(PageId id, int64_t now, const ListGeom& g, bool build);
-    bool list_scan(PageId id, int64_t now, const ListGeom& g, bool build);
+    void list_steps(PageId id, int64_t now, const ListGeom& g);
     template <class V>
-    bool row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestLook& look, bool build, bool* used,
+    void row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestLook& look, bool* used,
                    const StepRun& run);
     void row_late(int row, int id);
     bool row_hops(int live, bool fresh);
     int step_held(uint64_t key, const bool* used) const;
-    bool list_steps_end(PageId id, int64_t now, const ListGeom& g, const bool* used, bool halo = false);
+    void list_steps_end(PageId id, int64_t now, const ListGeom& g, const bool* used, bool halo = false);
     int live_view(PageId id);
     bool lift_scan(PageId id, int64_t now, const ListGeom& g, bool frame);
     void list_step_ops(Frame& f, const ListGeom& g, uint16_t first, int cap, bool flat, uint16_t over = kPageList);
@@ -7182,9 +7201,6 @@ private:
     RestLook list_look_;
     uint32_t list_seq_ = 0;
     uint64_t list_show_seq_ = 0, list_open_seq_ = 0;
-    int64_t list_check_at_ = -1;
-    PageId list_check_id_ = PageId::Np;
-    bool list_check_ = false;
     bool list_own_ = false;
     bool list_run_ = false, list_ran_ = false, list_wait_ = false, list_cpu_ = false, list_drag_on_ = false,
          list_owe_ = false, list_rings_ = false;

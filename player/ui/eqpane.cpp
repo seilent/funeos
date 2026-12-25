@@ -1262,27 +1262,13 @@ bool EqPane::staging(int64_t at) const { return stage_at_ >= 0 && at - stage_at_
 
 bool EqPane::rest_busy(int64_t now, int64_t drawn_at) const
 {
-    bool press = press_stale(now) || list_.focus_moving(now) || list_.focus_moving(drawn_at) || glow_.live(now) ||
-                 back_glow_.live(now) || lit_.on(lit_.row, now);
-    return list_.moving() || (enter_at_ >= 0 && !enter_held_ && !served_) ||
-           staging(drawn_at) || (press && !press_served(now));
+    (void)now;
+    return list_.moving() || (enter_at_ >= 0 && !enter_held_ && !served_) || staging(drawn_at);
 }
 
 bool EqPane::stage_fading(int64_t now) const
 {
     return stage_at_ >= 0 && now - stage_at_ < ms_of(tok::motion_focusAlpha);
-}
-
-bool EqPane::press_served(int64_t now) const
-{
-    if (editing_ || enter_held_)
-        return false;
-    int n = (int)rows_.v.size();
-    for (int r : {list_.focus_row(), list_.focus_moving(now) ? list_.prev_row() : -1, glow_.key(), back_glow_.key(),
-                  lit_.on(lit_.row, now) ? lit_.row : -1})
-        if (r >= n)
-            return false;
-    return true;
 }
 
 bool EqPane::in_motion(int64_t now, int64_t drawn_at) const

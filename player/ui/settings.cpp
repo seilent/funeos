@@ -2428,17 +2428,6 @@ uint64_t SettingsPage::lift_stamp(int i) const
     return stamp_mix({stamps_[(size_t)i], (uint64_t)edited(rows_[(size_t)i])});
 }
 
-bool SettingsPage::press_served(int64_t now) const
-{
-    if (editing_)
-        return false;
-    for (int r : {focus_, focus_fading(now) ? prev_focus_ : -1, rest_row_, glow_.key(), back_glow_.key(),
-                  lit_.on(lit_.row, now) ? lit_.row : -1})
-        if (r >= (int)rows_.size())
-            return false;
-    return true;
-}
-
 void SettingsPage::touch_rows(HeldRows& out, int64_t now) const
 {
     int pad = std::max(glow_.reach(), back_glow_.reach());

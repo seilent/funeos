@@ -122,13 +122,12 @@ int RingRow::lit_row(int cy, int size, int focus, int64_t now, RingAt* at, fx* l
         any = any || press[i].lit(now) > 0;
     if (!any)
         return 0;
-    if (count > cap)
-        return -1;
-    for (int i = 0; i < count; i++) {
+    int n = std::min(count, cap);
+    for (int i = 0; i < n; i++) {
         at[i] = ring_at(i, cy, size, focus);
         lit[i] = press[i].lit(now);
     }
-    return count;
+    return n;
 }
 
 RingAt RingRow::ring_at(int i, int cy, int size, int focus) const
@@ -392,17 +391,6 @@ bool DetailPage::in_motion(int64_t now) const
     const ListView& p = pane();
     return p.moving() || p.animating(now) || p.animating(drawn_at_) || p.glow_moving(now) || pressing(now) ||
            page_moving(now);
-}
-
-bool DetailPage::press_served(int64_t now)
-{
-    ListView& p = pane();
-    int rr = p.ring_row();
-    RingAt at;
-    if ((rr >= 0 && p.row_lit(rr, now) > 0 && !row_ring(rr, false, at)) ||
-        (!presses_rest(now) && p.presses().rest(now) && ring_presses_rest(now)))
-        return false;
-    return p.presses_on_items(now, tile_rows());
 }
 
 bool DetailPage::still(int64_t now) const
@@ -2510,8 +2498,6 @@ void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cover
             retry_ = true;
     }
 }
-
-bool QueuePage::press_served(int64_t now) { return status_.empty() && DetailPage::press_served(now); }
 
 void QueuePage::draw_count(Canvas& c)
 {

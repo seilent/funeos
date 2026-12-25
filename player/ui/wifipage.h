@@ -78,12 +78,8 @@ public:
     bool animating(int64_t now) const;
     bool rest_busy(int64_t now)
     {
-        bool press = list_.focus_moving(now) || list_.focus_moving(drawn_at_) || list_.press_stale(now) ||
-                     list_.press_stale(drawn_at_) || !list_.presses().rest(now) || list_.glow_live(now);
-        return motion_.active(now) || chrome_.moving(now) || list_.moving() || list_.offset() != drawn_off_ ||
-               (press && !press_served(now));
+        return motion_.active(now) || list_.moving() || list_.offset() != drawn_off_;
     }
-    bool press_served(int64_t now) { return list_.presses_on_items(now); }
     Rect body() const { return content_rect(); }
     void rows_rest(int64_t now)
     {

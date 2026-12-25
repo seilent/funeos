@@ -37031,6 +37031,7 @@ bool App::gpu_land_skip(Presenter& p)
 void App::gpu_lost()
 {
     over_dirty_ = true;
+    lock_owe_ = kScreen;
 #ifdef FD_GL
     np_band_drop();
     GpuLayer& n = gpu_mv_[gl::Np - gl::MvB0];

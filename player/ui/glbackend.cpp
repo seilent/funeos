@@ -5172,6 +5172,8 @@ bool GlBackend::land_skip(Presenter& p, Land& land)
 void GlBackend::lost()
 {
     scheme_end();
+    if (board::kGlLoss == board::GlLoss::End && up())
+        return;
     if (run_.path == GpuPath::Gpu) {
         run_.path = GpuPath::Cpu;
         run_.lost = true;

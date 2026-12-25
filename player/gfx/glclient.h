@@ -36,7 +36,9 @@ struct GlConfig {
     bool drop = true, root_owned = true, debug = false, writer = false, slot_read = false, package = false;
     uint64_t as_bytes = kGlAsBytes, nofile = board::kGlNofile;
     int sock_buf = (int)kGlSockNeed;
-    int64_t init_ns = 2000000000, ack_ns = 500000000, late_ns = board::kGlLateNs, hung_ns = board::kGlHungNs;
+    static constexpr bool kEnds = board::kGlLoss == board::GlLoss::End;
+    int64_t init_ns = kEnds ? 10000000000 : 2000000000, ack_ns = kEnds ? board::kGlHungNs : 500000000;
+    int64_t late_ns = board::kGlLateNs, hung_ns = board::kGlHungNs;
     int64_t reap_ns = board::kGlReapNs, quiet_ns = 35000000000, decay_ns = 3600000000000, init_reap_ns = 30000000000;
     uint64_t decay_frames = 3600;
     int64_t (*clock)() = nullptr;

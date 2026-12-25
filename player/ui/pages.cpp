@@ -185,7 +185,7 @@ void PlaylistsPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool c
 {
     page_ground(c, content_rect(), ui_scheme());
     if (!status_.empty()) {
-        draw_card_status(c, (pos64)list_.top());
+        draw_card_status(c, list_);
         return;
     }
     list_.settle_view();
@@ -351,7 +351,7 @@ void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covere
     page_ground(c, content_rect(), ui_scheme());
     if (rows_.count() == 0) {
         if (ready_ && !unreadable_)
-            draw_line(c, (pos64)list_.top(), "nothing here");
+            draw_line(c, list_.top(), "nothing here", list_.paint_dy());
         return;
     }
     list_.settle_view();
@@ -745,12 +745,12 @@ void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cov
     ListView& p = pane();
     int n = p.model() ? p.model()->count() : 0;
     if (!status_.empty()) {
-        draw_card_status(c, (pos64)p.top());
+        draw_card_status(c, p);
         return;
     }
     if (n == 0) {
         if (ready_)
-            draw_line(c, (pos64)p.top(), pivot_ == 0 ? "nothing played yet" : "nothing here");
+            draw_line(c, p.top(), pivot_ == 0 ? "nothing played yet" : "nothing here", p.paint_dy());
         return;
     }
     p.settle_view();

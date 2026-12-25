@@ -430,9 +430,9 @@ void DetailPage::draw_line(Canvas& c, pos64 top, const std::string& text, int vi
         retry_ = true;
 }
 
-void DetailPage::draw_card_status(Canvas& c, pos64 top)
+void DetailPage::draw_card_status(Canvas& c, const ListView& l)
 {
-    draw_line(c, top, status_);
+    draw_line(c, l.top(), status_, l.paint_dy());
     if (card_step_.empty())
         return;
     TextStyle st = role::quickplayHint.style();
@@ -445,7 +445,8 @@ void DetailPage::draw_card_status(Canvas& c, pos64 top)
         step_px_ = st.px;
     }
     if (!draw_block(c, fonts_, st, card_step_, step_b_, to64(tok::hubEdge),
-                    px64(top + tok::qpHintDrop) + px(tok::qpHintPitch), px(tok::qpHintPitch), content_rect(), false,
+                    px64((pos64)l.top() + tok::qpHintDrop) + px(tok::qpHintPitch) + l.paint_dy(),
+                    px(tok::qpHintPitch), content_rect(), false,
                     kWhite, alpha256(role::quickplayHint.alpha)))
         retry_ = true;
 }
@@ -2450,12 +2451,12 @@ void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cover
     page_ground(c, content_rect(), dark_scheme());
     int n = rows_.count();
     if (!status_.empty()) {
-        draw_card_status(c, (pos64)list_.top());
+        draw_card_status(c, list_);
         return;
     }
     if (n == 0) {
         if (ready_)
-            draw_line(c, (pos64)list_.top(), "nothing here");
+            draw_line(c, list_.top(), "nothing here", list_.paint_dy());
         return;
     }
     list_.settle_view();

@@ -406,7 +406,7 @@ protected:
     }
     void draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, fx lit = 0);
     Act list_touch(const Event& e, int64_t now, int& row);
-    void draw_card_status(Canvas& c, pos64 top);
+    void draw_card_status(Canvas& c, const ListView& l);
     void draw_line(Canvas& c, pos64 top, const std::string& text, int view = 0);
     bool lift_tile(TileText& t, int top);
     const std::vector<GlowText>& glow_text(const TileText& t);

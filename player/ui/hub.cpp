@@ -1303,21 +1303,21 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
     c.set_clip(edge.intersect(keep));
     page_ground(c, edge, ui_scheme());
     c.set_clip(area.intersect(keep));
+    int hint = px64((pos64)tok::page_contentTop + tok::qpHintDrop) + panes_[pivot_].paint_dy();
     auto step = [&] {
         std::string s = next_step();
-        int base = px64((pos64)tok::page_contentTop + tok::qpHintDrop);
         if (!s.empty())
-            draw_hint(c, s, base + (int)hint_b_[0].lines.size() * px(tok::qpHintPitch), area, 1);
+            draw_hint(c, s, hint + (int)hint_b_[0].lines.size() * px(tok::qpHintPitch), area, 1);
     };
     if (hub_status_shown()) {
-        draw_hint(c, status_, px64((pos64)tok::page_contentTop + tok::qpHintDrop), area);
+        draw_hint(c, status_, hint, area);
         step();
         c.set_clip(keep);
         return;
     }
     const std::string& text = line(pivot_);
     if (!text.empty()) {
-        draw_hint(c, text, px64((pos64)tok::page_contentTop + tok::qpHintDrop), area);
+        draw_hint(c, text, hint, area);
         step();
         if (scan_shown() && !twin_) {
             found_drawn_ = found_;
@@ -1372,9 +1372,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
     if (set_ == HubSet::Search && hits_ && pane.model() && !scan_shown() && !hit_rows(pivot_)) {
         std::string word = std::string("no ") + chrome_.name(pivot_) + " found";
         draw_hint(c, word,
-                  boxed() ? px64(pane.row_h(0) + tok::qpHintDrop) + pane.view_px()
-                          : px64((pos64)tok::page_contentTop + tok::qpHintDrop),
-                  area);
+                  boxed() ? px64(pane.row_h(0) + tok::qpHintDrop) + pane.view_px() : hint, area);
     }
     c.set_clip(keep);
 }

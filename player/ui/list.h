@@ -362,6 +362,7 @@ public:
     }
     void end_paint() { paint_ = false; }
     bool painting() const { return paint_; }
+    int paint_dy() const { return paint_ ? paint_view_ - px64((pos64)top_ - scroll_.pos()) : 0; }
     pos64 row_top(int row) const { return add_.empty() || row <= 0 ? (pos64)row * pitch_ : grown_top(row); }
     pos64 row_h(int row) const { return pitch_ + (row >= 0 && (size_t)row < add_.size() ? add_[(size_t)row] : 0); }
     fx cell_h_at(int row) const { return cell_h ? cell_h + (fx)(row_h(row) - pitch_) : 0; }

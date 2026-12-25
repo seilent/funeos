@@ -46403,15 +46403,18 @@ void App::move_ops(Frame& f, int64_t at)
     bool under = !m.leave_parts.empty();
     if (under)
         tile();
-    bool line = !m.from_home && m.leave_bands == 0 && !m.leave_line.empty() &&
-                (!m.leave_parts.empty() || fx_mul(m.leave_s, v.at(Part::Leave, Prop::S, at)) == kOne);
+    bool homed = m.to_home && m.leave_bands > 0 && (v.kind() == MoveKind::T4h || m.leave_s == kOne);
+    bool line = !m.from_home && !m.leave_line.empty() &&
+                (homed || (m.leave_bands == 0 &&
+                           (!m.leave_parts.empty() || fx_mul(m.leave_s, v.at(Part::Leave, Prop::S, at)) == kOne)));
     if (!m.from_home && la > 0 && m.leave_bands > 0) {
         fx ls = v.at(Part::Leave, Prop::S, at), ly = v.at(Part::Leave, Prop::Y, at);
         fx lx = fx_int(fx_round(v.at(Part::Leave, Prop::X, at))) + fx_mul(kOne - ls, m.xa);
         fx ty = ly + fx_mul(kOne - ls, fx_int(m.leave_anchor));
         fx bs = fx_mul(m.leave_s, ls), bx = fx_mul(m.leave_s, lx) + m.leave_ox, by = fx_mul(m.leave_s, ty) + m.leave_oy;
         int a = alpha256(la);
-        bands(kMoveLeaveBand, pane_id(false), m.leave_bands, m.leave_lead, m.leave_y, m.leave_bar_x, bs, bx, by, a);
+        bands(kMoveLeaveBand, pane_id(false), m.leave_bands, m.leave_lead, m.leave_y, m.leave_bar_x, bs, bx, by, a,
+              line ? m.leave_line.y1 : 0);
         if (m.tail_on && m.tail_leave && bs != kOne)
             if (Op* o = f.add(OpKind::Quad, kMoveLeaveTail)) {
                 o->layer = kMvTail;
@@ -46471,7 +46474,8 @@ void App::move_ops(Frame& f, int64_t at)
             fx s = v.at(Part::LeavePivots, Prop::S, at), x = v.at(Part::LeavePivots, Prop::X, at),
                y = v.at(Part::LeavePivots, Prop::Y, at);
             if (s == kOne) {
-                place(o, kOne, fx_int(fx_round(x)) + m.leave_ox, fx_int(fx_round(y)) + m.leave_oy);
+                place(o, kOne, fx_int(fx_round(x)) + (homed ? 0 : m.leave_ox),
+                      fx_int(fx_round(y)) + (homed ? 0 : m.leave_oy));
             } else {
                 o->sample = part_sample();
                 zoom(o, s, v.at(Part::LeavePivots, Prop::PX, at), v.at(Part::LeavePivots, Prop::PY, at), y);
@@ -47046,6 +47050,8 @@ void App::move_retarget(int64_t now)
     m.tail_on = m.tail_leave = tail_on;
     if (arrive_on && m.leave_bands <= 0 && !m.leave_parts.empty())
         leave_tail();
+    if (!arrive_on)
+        m.leave_line = Rect{};
     m.arrive_ok = under_ok && !m.to_home;
     m.arrive_on = m.arrive_ok;
     if (m.arrive_ok)

@@ -31,6 +31,7 @@ upt=$work/out/a105$sfx.upt
 usage() {
     cat >&2 <<EOF
 usage: build/a105/fw.sh rootfs
+       build/a105/fw.sh inputs
        build/a105/fw.sh pack
        build/a105/fw.sh upt
        build/a105/fw.sh verify
@@ -51,6 +52,7 @@ unsigned, a tagged release (seq above 0) is signed by fw-sign.sh. pack also writ
 for icx1293_004: the six DTBs with the u32 property of build/a105/dtbo-004.txt (node path, name, value) added by
 fdtput.
 imglist prints the path of each file an image compare reads, relative to \$FUNEOS_WORK.
+inputs checks the files rootfs reads, with no image.
 EOF
     exit 2
 }

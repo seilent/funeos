@@ -20,6 +20,7 @@ boot_max=$(conf boot_max)
 usage() {
     cat >&2 <<EOF
 usage: build/dx160/fw.sh rootfs
+       build/dx160/fw.sh inputs
        build/dx160/fw.sh pack
        build/dx160/fw.sh upt
        build/dx160/fw.sh verify
@@ -67,6 +68,7 @@ with usbDebug=on and setupDone=off. rows FW BOOT prints the kernel.txt rows
 and the installer.txt ibasso row of a stock boot image of firmware FW. seq FILE prints the seq a dx160.upt carries, 0
 included, which build/sign/fw-sign.sh holds to the tag's.
 imglist prints the path of each file an image compare reads, relative to \$FUNEOS_WORK.
+inputs checks the files rootfs reads, with no image.
 EOF
     exit 2
 }

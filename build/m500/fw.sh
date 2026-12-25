@@ -19,6 +19,7 @@ kconfig=$kernel/config
 usage() {
     cat >&2 <<EOF
 usage: build/m500/fw.sh rootfs
+       build/m500/fw.sh inputs
        build/m500/fw.sh pack
        build/m500/fw.sh upt
        build/m500/fw.sh verify
@@ -43,6 +44,7 @@ every seq 0 build). build/sign/fw-sign.sh signs a tagged release (seq above 0). 
 init_boot.img against their inputs, rootfs.tgz against what rootfs staged, and m500.upt against all three.
 seq FILE prints the seq an m500.upt carries, 0 included, which build/sign/fw-sign.sh holds to the tag's.
 imglist prints the path of each file an image compare reads, relative to \$FUNEOS_WORK.
+inputs checks the files rootfs reads, with no image.
 EOF
     exit 2
 }

@@ -84,18 +84,73 @@ devctl_check() {
     done
 }
 
+sidecar_reader() {
+    case $1 in
+        a30 | a40 | a50) sr_tool=build/a30/upg.py sr_part=android ;;
+        dx160) sr_tool=build/dx160/upt.py sr_part=system ;;
+        m500) sr_tool=build/m500/upt.py sr_part=rootfs ;;
+        ap80) die "$2 is an ap80 image, a UBI system image with no reader" ;;
+        *) die "$2 is a Sidecar image of $1, a board with no reader for its system image" ;;
+    esac
+}
+
+sidecar_system() {
+    local e off size
+    sr_info=$(python3 -I "$1/$sr_tool" info "$2") || die "$sr_tool info refuses $2"
+    e=$(sed -n "s/^entry $sr_part offset \([0-9]*\) size \([0-9]*\) sha256 \([0-9a-f]*\)\$/\1 \2 \3/p" <<< "$sr_info")
+    read -r off size sr_sha <<< "$e"
+    [[ $off =~ ^[0-9]+$ && $size =~ ^[0-9]+$ && $sr_sha =~ ^[0-9a-f]{64}$ ]] || die "$sr_tool info names no $sr_part entry of $2"
+    [[ ! -e $3 && ! -L $3 ]] || die "$3 exists: read it, then remove it"
+    dd if="$2" of="$3" bs=1M iflag=skip_bytes,count_bytes skip="$off" count="$size" status=none ||
+        die "the $sr_part entry of $2 does not copy out"
+    [[ $(stat -c %s "$3") == "$size" && $(sha256sum < "$3" | cut -c1-64) == "$sr_sha" ]] ||
+        die "the $sr_part entry of $2 is not the $size bytes of sha256 $sr_sha its header names"
+}
+
+ext4_debugfs() {
+    local v d
+    v=$(sed -n 's/^ver=\([0-9.]*\)$/\1/p' "$1/build/pkg/e2fsprogs.sh")
+    d=${FUNEOS_CACHE:-$HOME/.cache/funeos}/e2fsprogs-host-$v
+    [[ -n $v && -x $d/debugfs ]] ||
+        die "no e2fsprogs host build at $d: run build/pkg/e2fsprogs.sh host first, the e2fs_host step of image.sh"
+    echo "$d/debugfs"
+}
+
+ext4_is() {
+    local o
+    o=$("$1" -R "stat $3" "$2" 2> "$2.err") || return 1
+    [[ -z $(grep -v '^debugfs ' "$2.err") ]] && grep -q "^Inode: *[0-9]* *Type: $4 " <<< "$o"
+}
+
+sidecar_id() {
+    local LC_ALL=C dbg k o v=()
+    sidecar_reader "$2" "$3"
+    if [[ $sr_part == rootfs ]]; then
+        o=$(python3 -I "$1/$sr_tool" id "$3" "$4" "$5") || die "$sr_tool id gives no rootfs entry of $3"
+        sed 's/^rootfs /system /' <<< "$o"
+        return 0
+    fi
+    dbg=$(ext4_debugfs "$1") || exit 1
+    sidecar_system "$1" "$3" "$5"
+    for k in /etc /etc/funeos; do
+        ext4_is "$dbg" "$5" "$k" directory || die "$k of $3 is no directory"
+    done
+    for k in board version seq build; do
+        ext4_is "$dbg" "$5" "/etc/funeos/$k" regular || die "/etc/funeos/$k of $3 is no regular file"
+        o=$("$dbg" -R "cat /etc/funeos/$k" "$5" 2> "$5.err") || die "debugfs refuses the $sr_part entry of $3"
+        [[ -z $(grep -v '^debugfs ' "$5.err") && ${#o} -le 64 && $o =~ ^[[:graph:]]+$ ]] ||
+            die "/etc/funeos/$k of $3 is not one printable value"
+        v+=("$k $o")
+    done
+    rm -f "${5:?}.err"
+    [[ ${v[2]} == "$(grep '^seq ' <<< "$sr_info")" ]] || die "$3 names $(grep '^seq ' <<< "$sr_info"), its etc/funeos/seq ${v[2]#* }"
+    printf '%s\n' "${v[@]}" "system $sr_sha"
+}
+
 image_devctl_check() (
     kind=$1 img=$2 root=$3 fw=$4
     case $kind in
-        Sidecar)
-            case $6 in
-                a30 | a40 | a50) rd=build/a30/upg.py part=android ;;
-                dx160) rd=build/dx160/upt.py part=system ;;
-                m500) rd=build/m500/upt.py part=rootfs ;;
-                ap80) die "$img is an ap80 image, a UBI system image with no reader for the dev control check" ;;
-                *) die "$img is a Sidecar image of $6, a board with no reader for the dev control check" ;;
-            esac
-            ;;
+        Sidecar) sidecar_reader "$6" "$img" ;;
         V1Ota | A105Ab) ;;
         *) die "$img is a $kind image, a kind with no read of its system image for the dev control check" ;;
     esac
@@ -115,8 +170,8 @@ image_devctl_check() (
     elif [[ $kind == A105Ab ]]; then
         python3 "$repo/build/sign/fwstate.py" upt-id --image "$img" --work "$d" --system "$d/rootfs" > /dev/null ||
             die "fwstate.py upt-id gives no system.img of $img"
-    elif [[ $part == rootfs ]]; then
-        python3 -I "$root/$rd" id "$img" "$d" "$d/rootfs.tgz" > /dev/null || die "$rd id gives no rootfs entry of $img"
+    elif [[ $sr_part == rootfs ]]; then
+        python3 -I "$root/$sr_tool" id "$img" "$d" "$d/rootfs.tgz" > /dev/null || die "$sr_tool id gives no rootfs entry of $img"
         mkdir "$d/rn" || die "cannot make $d/rn"
         tar -xzf "$d/rootfs.tgz" -C "$d/rn" ./usr/bin/funeos || die "the rootfs entry of $img does not unpack usr/bin/funeos"
         [[ -f $d/rn/usr/bin/funeos && ! -L $d/rn/usr/bin/funeos ]] || die "usr/bin/funeos of $img is no regular file"
@@ -124,36 +179,19 @@ image_devctl_check() (
         l=$(tar -tzf "$d/rootfs.tgz") || die "the rootfs entry of $img does not list"
         ! grep -qxF ./usr/bin/funeos-devctl <<< "$l" || die "$img packs usr/bin/funeos-devctl, the dev control client"
     else
-        v=$(sed -n 's/^ver=\([0-9.]*\)$/\1/p' "$root/build/pkg/e2fsprogs.sh")
-        e2h=${FUNEOS_CACHE:-$HOME/.cache/funeos}/e2fsprogs-host-$v
-        [[ -n $v && -x $e2h/debugfs ]] ||
-            die "no e2fsprogs host build at $e2h: run build/pkg/e2fsprogs.sh host first, the e2fs_host step of image.sh"
-        o=$(python3 -I "$root/$rd" info "$img") || die "$rd info refuses $img"
-        e=$(sed -n "s/^entry $part offset \([0-9]*\) size \([0-9]*\) sha256 \([0-9a-f]*\)\$/\1 \2 \3/p" <<< "$o")
-        read -r off size sha <<< "$e"
-        [[ $off =~ ^[0-9]+$ && $size =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{64}$ ]] ||
-            die "$rd info names no $part entry of $img"
-        dd if="$img" of="$d/system.img" bs=1M iflag=skip_bytes,count_bytes skip="$off" count="$size" status=none ||
-            die "the $part entry of $img does not copy out"
-        [[ $(stat -c %s "$d/system.img") == "$size" && $(sha256sum < "$d/system.img" | cut -c1-64) == "$sha" ]] ||
-            die "the $part entry of $img is not the $size bytes of sha256 $sha its header names"
+        dbg=$(ext4_debugfs "$root") || exit 1
+        sidecar_system "$root" "$img" "$d/system.img"
         for p in /usr /usr/bin; do
-            o=$("$e2h/debugfs" -R "stat $p" "$d/system.img" 2> "$d/err") ||
-                die "debugfs refuses the $part entry of $img"
-            [[ -z $(grep -v '^debugfs ' "$d/err") ]] && grep -q '^Inode: *[0-9]* *Type: directory ' <<< "$o" ||
-                die "$p of $img is no directory"
+            ext4_is "$dbg" "$d/system.img" "$p" directory || die "$p of $img is no directory"
         done
-        o=$("$e2h/debugfs" -R "stat /usr/bin/funeos" "$d/system.img" 2> "$d/err") ||
-            die "debugfs refuses the $part entry of $img"
-        [[ -z $(grep -v '^debugfs ' "$d/err") ]] && grep -q '^Inode: *[0-9]* *Type: regular ' <<< "$o" ||
-            die "usr/bin/funeos of $img is no regular file"
-        "$e2h/debugfs" -R "dump /usr/bin/funeos $d/funeos" "$d/system.img" > /dev/null 2> "$d/err" ||
-            die "debugfs refuses the $part entry of $img"
+        ext4_is "$dbg" "$d/system.img" /usr/bin/funeos regular || die "usr/bin/funeos of $img is no regular file"
+        "$dbg" -R "dump /usr/bin/funeos $d/funeos" "$d/system.img" > /dev/null 2> "$d/err" ||
+            die "debugfs refuses the $sr_part entry of $img"
         [[ -z $(grep -v '^debugfs ' "$d/err") && -f $d/funeos ]] ||
             die "usr/bin/funeos of $img does not dump: $(grep -v '^debugfs ' "$d/err" | sed -n 1,3p)"
         devctl_check "$d/funeos" "usr/bin/funeos of $img" 0
-        o=$("$e2h/debugfs" -R "stat /usr/bin/funeos-devctl" "$d/system.img" 2> "$d/err") ||
-            die "debugfs refuses the $part entry of $img"
+        o=$("$dbg" -R "stat /usr/bin/funeos-devctl" "$d/system.img" 2> "$d/err") ||
+            die "debugfs refuses the $sr_part entry of $img"
         [[ -z $(grep -v -e '^debugfs ' -e '^/usr/bin/funeos-devctl: File not found by ext2_lookup' "$d/err") ]] ||
             die "usr/bin/funeos-devctl of $img does not read: $(sed -n 1,3p "$d/err")"
         ! grep -q '^Inode:' <<< "$o" || die "$img packs usr/bin/funeos-devctl, the dev control client"

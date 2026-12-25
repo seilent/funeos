@@ -1255,6 +1255,10 @@ account() {
     esac
 }
 
+stage_image() {
+    "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
+}
+
 stage_rootfs() {
     local p d f a m tag path files tc lics n= size ver wr wf jail=
     hook_kernel check
@@ -1491,7 +1495,7 @@ stage_rootfs() {
         ext4_pack "$stage" "$dir/system.new" "$size" no yes
         [[ -z $jail ]] || ext4_mode "$dir/system.new" "/$jail" 040111
     else
-        "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
+        stage_image
         "${pm[@]}" run --rm --network none -v "$dir:/w" "$image" mksquashfs /w/stage /w/system.new -comp "$comp" -b "$block" \
             -noappend -no-xattrs -all-root -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" \
             ${jail:+-p "$jail m 111 0 0"} > /dev/null
@@ -1861,6 +1865,12 @@ image_main() {
     if [[ $kind == stage ]]; then
         case ${1:-} in
             rootfs) stage_rootfs ;;
+            inputs)
+                hook_kernel check
+                stage_inputs
+                [[ $fs != squashfs ]] || stage_image
+                echo "fw-$b: the stage inputs hold"
+                ;;
             pack) hook_kernel pack ;;
             upt) stage_inputs; hook_pack upt ;;
             verify) stage_verify ;;

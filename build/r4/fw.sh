@@ -23,6 +23,7 @@ kconfig=$dir/fw/$fw/config
 usage() {
     cat >&2 <<EOF
 usage: build/r4/fw.sh rootfs
+       build/r4/fw.sh inputs
        build/r4/fw.sh pack
        build/r4/fw.sh verify
        build/r4/fw.sh all
@@ -45,6 +46,7 @@ Android boot image v2 of the stock header's fields but ramdisk_size, cmdline and
 ramdisk, the recipe's cmdline_stock and cmdline_add, zero padded to boot_max. verify checks boot.img against the stock
 boot, the cuts and the ramdisk, the ramdisk against what rootfs staged, and the root.
 imglist prints the path of each file an image compare reads, relative to \$FUNEOS_WORK.
+inputs checks the files rootfs reads, with no image.
 EOF
     exit 2
 }

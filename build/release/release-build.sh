@@ -134,7 +134,7 @@ for i in "${!boards[@]}"; do
         A105Ab | Sidecar)
             step env BOARD="${boards[i]}" player/bt/build.sh all
             step env BOARD="${boards[i]}" player/mtp/build.sh "$board_arch"
-            ((player)) || step env BOARD="${boards[i]}" build/pkg/adbd/build.sh
+            step env BOARD="${boards[i]}" build/pkg/adbd/build.sh
             ;;
     esac
 done
@@ -163,6 +163,8 @@ for b in "${boards[@]}"; do
         step env BOARD="$b" "$board_image/fw.sh" all
     elif [[ -f $board_image/image.conf && $(awk '$1 == "base" {print $4}' "$board_image/image.conf") == scratch ]]; then
         step env BOARD="$b" "$board_image/fw.sh" unpack
+    elif [[ -f $board_image/image.conf && $(awk '$1 == "base" {print $2}' "$board_image/image.conf") == stage ]]; then
+        step env BOARD="$b" "$board_image/fw.sh" inputs
     fi
 done
 elfs=()

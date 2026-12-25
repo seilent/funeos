@@ -51,6 +51,7 @@ usage() {
     cat >&2 <<EOF
 usage: build/a30/fw.sh unpack
        build/a30/fw.sh kmod
+       build/a30/fw.sh inputs
        build/a30/fw.sh rootfs
        build/a30/fw.sh pack
        build/a30/fw.sh upt
@@ -76,8 +77,8 @@ the flag, all skips it, and info prints the build's build.txt and verified.txt. 
 and \$FUNEOS_WORK/out/<board>.upg. \$FUNEOS_A30_PREV names the previous release's <board>.upg, whose heads the new
 heads extend; a build of a seq above 0 needs it, or \$FUNEOS_A30_FIRST set to its version for the first release. all
 runs unpack, kmod, rootfs, pack, upt and verify. imglist prints the path of each file an image compare reads,
-relative to \$FUNEOS_WORK. seq UPG prints the seq an a30.upg, a40.upg or a50.upg carries, 0 included, which
-build/sign/fw-sign.sh holds to the tag's.
+relative to \$FUNEOS_WORK. inputs runs unpack and kmod and checks the files rootfs reads, with no image. seq UPG prints
+the seq an a30.upg, a40.upg or a50.upg carries, 0 included, which build/sign/fw-sign.sh holds to the tag's.
 EOF
     exit 2
 }
@@ -85,6 +86,11 @@ EOF
 case ${1:-} in
     unpack) a30_unpack ;;
     kmod) a30_kmod ;;
+    inputs)
+        a30_unpack
+        a30_kmod
+        image_main inputs
+        ;;
     info)
         shift
         a30_info "$@"

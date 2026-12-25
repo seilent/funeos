@@ -1299,10 +1299,10 @@ stage_player() {
                 [[ -n $line && $(awk '{print $7}' <<< "$line") == "$(sha "$kept/fw/$pv/pub/$iname")" ]] ||
                     die "$kept/fw/$pv/pub/$iname is not the FILESHA of its $pv $b ledger line"
                 ;;
-            A105Ab)
+            A105Ab | Sidecar)
                 tree=$run/tree-$b-$pv
-                [[ -d $tree ]] || { mkdir "$tree" && git -C "$gitco" archive "$(kind_board_rev "$gitco" "$b" "$pv")" build/sign |
-                    tar -x -C "$tree"; } || die "no build/sign in the git archive of $b $pv in $gitco"
+                [[ -d $tree ]] || { mkdir "$tree" && git -C "$gitco" archive "$(kind_board_rev "$gitco" "$b" "$pv")" build |
+                    tar -x -C "$tree"; } || die "no build in the git archive of $b $pv in $gitco"
                 python3 "$tree/build/sign/fwstate.py" check --image "$kept/fw/$pv/pub/$iname" \
                     --statement "$kept/fw/$pv/pub/$iname.sig" --board "$b" > /dev/null ||
                     die "$kept/fw/$pv/pub/$iname.sig does not check against $b $pv's own tables"
@@ -1314,8 +1314,14 @@ stage_player() {
                 inkeys "$ik" || die "the $pv $b image statement is key $ik, not a key line of $sitetxt"
                 [[ -n $line && $(awk '{print NF, $5}' <<< "$line") == "$kf_fields $(sha "$kept/fw/$pv/pub/$iname.sig")" ]] ||
                     die "$kept/fw/$pv/pub/$iname.sig is not the SIGSHA of its $pv $b ledger line"
-                fid=$(python3 "$repo/build/sign/fwstate.py" upt-id --image "$kept/fw/$pv/pub/$iname" --work "$run") ||
-                    die "no system.img id in $kept/fw/$pv/pub/$iname"
+                if [[ $klk == Sidecar ]]; then
+                    fid=$(sidecar_id "$tree" "$b" "$kept/fw/$pv/pub/$iname" "$run" "$run/system-$b.img") ||
+                        die "no id in the system entry of $kept/fw/$pv/pub/$iname"
+                    rm -f "${run:?}/system-$b.img"
+                else
+                    fid=$(python3 "$repo/build/sign/fwstate.py" upt-id --image "$kept/fw/$pv/pub/$iname" --work "$run") ||
+                        die "no system.img id in $kept/fw/$pv/pub/$iname"
+                fi
                 [[ $(awk '$1 == "seq" {print $2}' <<< "$fid") == "$(fwseq "$pv")" ]] ||
                     die "$kept/fw/$pv/pub/$iname system.img names seq $(awk '$1 == "seq" {print $2}' <<< "$fid"), not $pv's"
                 ;;

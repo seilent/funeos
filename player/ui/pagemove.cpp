@@ -57,8 +57,6 @@ constexpr Key kT4hDx[] = {{0, F(2.6)},  {17, F(5.3)}, {33, F(6.0)},  {50, F(6.6)
 constexpr Key kT4hFace[] = {{200, 0}, {283, F(1.0)}};
 
 constexpr int kT3RowWordIn = 100, kT3RowWordEnd = 434;
-constexpr Key kT3RowWordA[] = {{0, F(0.72)},   {17, F(0.87)},  {67, F(0.93)},  {133, F(0.93)},
-                               {167, F(0.99)}, {200, F(1.03)}, {267, F(1.04)}, {283, F(1.0)}};
 constexpr fx kT3RowWordDrop = F(46.4);
 constexpr Key kT3RowScale[] = {{17, F(0.235)},  {33, F(0.28)},   {50, F(0.325)},  {67, F(0.36)},   {83, F(0.405)},
                                {100, F(0.445)}, {117, F(0.49)},  {133, F(0.535)}, {150, F(0.575)}, {167, F(0.615)},
@@ -122,14 +120,15 @@ constexpr Key kT4RowWord[] = {{67, F(6.3)},   {83, F(5.5)},   {100, F(4.7)},  {1
                               {150, F(2.8)},  {167, F(2.36)}, {183, F(2.03)}, {200, F(1.73)}, {217, F(1.50)},
                               {233, F(1.31)}, {250, F(1.19)}, {267, F(1.09)}, {283, F(1.03)}, {300, F(1.0)}};
 constexpr int kT4RowWordOut = 316;
-constexpr Key kT4RowWordA[] = {{0, F(0.51)},  {17, F(0.42)},  {33, F(0.40)}, {50, F(0.36)},
-                               {200, F(0.33)}, {233, F(0.26)}, {300, F(0.25)}};
+constexpr Key kT4RowRowsA[] = {{kT4RowWordOut, 0}, {kT4RowWordOut, F(0.61)}, {333, F(0.68)}, {350, F(0.73)},
+                               {367, F(0.79)},     {383, F(0.84)},           {400, F(0.89)}, {434, F(0.93)},
+                               {467, F(0.97)},     {517, F(1.0)}};
 constexpr Key kT4RowZoom[] = {{200, F(1.18)},  {217, F(1.115)}, {233, F(1.088)},
                               {250, F(1.04)},  {267, F(1.007)}, {283, F(1.0)}};
 constexpr Key kT4RowZoomA[] = {{200, 0},         {217, F(0.04)}, {233, F(0.19)},
                                {250, F(0.46)},   {267, F(0.79)}, {283, F(0.95)}};
 constexpr fx kT4RowZoomX = F(0.36);
-constexpr int kT4RowHeader = 283, kT4RowIn = 300, kT4RowInLen = 167;
+constexpr int kT4RowHeader = 283;
 
 constexpr Key kT4PivLeave[] = {{0, F(1.0)},   {17, F(0.97)},  {33, F(0.87)},  {50, F(0.68)},  {67, F(0.60)},
                                {83, F(0.48)},  {100, F(0.35)}, {117, F(0.23)}, {133, F(0.15)}, {150, F(0.09)},
@@ -599,7 +598,7 @@ int PageMove::word_legs(WordLeg k, const MoveEnds& e, int delay)
                                lerp(mid, e.morph_y1, kT3RowBase[i + 1].v), delay + kT3RowBase[i].t,
                                kT3RowBase[i + 1].t - kT3RowBase[i].t, Curve::Linear});
             }
-            keys(Part::Word, Prop::A, kT3RowWordA, nkeys(kT3RowWordA), Curve::Linear, delay);
+            ramp(Part::Word, Prop::A, kOne, kOne, delay, kT3RowWordEnd, Curve::Linear);
             append(Leg{Part::Word, Prop::A, kOne, 0, delay + kT3RowWordEnd, 0, Curve::Linear});
             return delay + kT3RowWordEnd;
         } else {
@@ -637,9 +636,8 @@ int PageMove::word_legs(WordLeg k, const MoveEnds& e, int delay)
                     if (l)
                         l->curve = Curve::EaseOut;
             }
-            keys(Part::Word, Prop::A, kT4RowWordA, nkeys(kT4RowWordA), Curve::Linear, delay);
-            append(Leg{Part::Word, Prop::A, kT4RowWordA[nkeys(kT4RowWordA) - 1].v, 0, delay + kT4RowWordOut, 0,
-                       Curve::Linear});
+            ramp(Part::Word, Prop::A, kOne, kOne, delay, kT4RowWordOut, Curve::Linear);
+            append(Leg{Part::Word, Prop::A, kOne, 0, delay + kT4RowWordOut, 0, Curve::Linear});
             return delay + kT4RowWordOut;
         } else {
             int l = ms(tok::motion_morphPop);
@@ -1390,8 +1388,8 @@ void PageMove::row_pop(const MoveEnds& e, const MoveForms& f)
     else
         step(Part::Header, Prop::A, 0, kOne, kT4RowHeader);
     if (e.pivots)
-        ramp(Part::Pivots, Prop::A, 0, kOne, kT4RowIn, kT4RowInLen, Curve::EaseOut);
-    ramp(Part::Content, Prop::A, 0, kOne, kT4RowIn, kT4RowInLen, Curve::EaseOut);
+        keys(Part::Pivots, Prop::A, kT4RowRowsA, nkeys(kT4RowRowsA));
+    keys(Part::Content, Prop::A, kT4RowRowsA, nkeys(kT4RowRowsA));
     set(Part::Content, Prop::S, kOne);
 }
 

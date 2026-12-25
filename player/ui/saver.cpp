@@ -582,6 +582,21 @@ int mv_disc(double rx, double ry, int em, const MvBox& b)
                     (int)std::lround(2 * std::hypot(rx, ry)) + 2 * fx_round(fx_mul(b.lead, fx_int(em))));
 }
 
+int mv_mid_gap(const MvLayout& lay)
+{
+    return lay.part_mid ? fx_round(fx_mul(kMvApart, fx_int(mv_px(lay.size, kOne)))) : 0;
+}
+
+int mv_mid_at(const MvLayout& lay, const MvPart& q, int h)
+{
+    auto mul = [](fx v) { return fx_round(fx_mul(v, fx_int(kPortraitH))); };
+    int ay = mul(q.ay), edge = mul(q.stop), gap = mv_mid_gap(lay), mid = mul(lay.part_mid) - gap / 2;
+    if (!q.stop || !lay.part_mid)
+        return ay;
+    return q.anchor / 3 == kMvTop ? std::max(std::min(ay, mid - h), edge)
+                                  : std::min(std::max(ay, mid + gap + h), edge);
+}
+
 bool mv_duo(const MvLayout& ly) { return ly.box.kind == MvBoxKind::Disc && ly.parts == 2 && !ly.stack; }
 
 fx mv_pop_peak(const MvLayout& ly)
@@ -14781,12 +14796,8 @@ void Saver::mv_spot(const MvLook& look, const MvLine& l, const MvHome& f, bool m
         mirror ? lay.mirror : lay.part[lay.stack ? l.part % lay.parts : std::min<int>(l.part, lay.parts - 1)];
     auto mul = [](fx v, int u) { return fx_round(fx_mul(v, fx_int(u))); };
     int bar = box.kind == MvBoxKind::Bar && box.min_w ? mul(box.min_w, kPortraitH) : 0, kx = q.anchor % 3,
-        ky = q.anchor / 3, by = ky == kMvBottom ? k - (n - 1) : k, ay = mul(q.ay, kPortraitH);
+        ky = q.anchor / 3, by = ky == kMvBottom ? k - (n - 1) : k, ay = mv_mid_at(lay, q, f.h);
     bool sized = bar > 0 || box.kind == MvBoxKind::Disc || (box.kind == MvBoxKind::Pill && box.min_w);
-    if (q.stop && lay.part_mid) {
-        int mid = mul(lay.part_mid, kPortraitH), edge = mul(q.stop, kPortraitH);
-        ay = ky == kMvTop ? std::max(std::min(ay, mid - f.h), edge) : std::min(std::max(ay, mid + f.h), edge);
-    }
     at[0] = mul(q.ax, kPortraitW) + k * mul(lay.step_x, f.ex) + (k % 2) * mul(lay.part_dx, f.ex) -
             (sized ? f.ox : f.w * kx / 2);
     at[1] = ay + by * mul(lay.step_y, f.em) + (k & 1) * mul(lay.part_dy, f.em) -
@@ -17288,13 +17299,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 hy0 = sized ? (line.y0 + line.y1) / 2 - bar / 2 : (ink.y0 * (2 - ky) + ink.y1 * ky) / 2;
             int x = fx_round(fx_mul(q.ax, fx_int(kPortraitW))) + k * fx_round(fx_mul(lay->step_x, fx_int(ex))) +
                     (k % 2) * fx_round(fx_mul(lay->part_dx, fx_int(ex))) - hx0;
-            int ay = fx_round(fx_mul(q.ay, fx_int(kPortraitH)));
-            if (q.stop && lay->part_mid) {
-                int mid = fx_round(fx_mul(lay->part_mid, fx_int(kPortraitH))), h = ink.y1 - ink.y0,
-                    edge = fx_round(fx_mul(q.stop, fx_int(kPortraitH)));
-                ay = ky == kMvTop ? std::max(std::min(ay, mid - h), edge) : std::min(std::max(ay, mid + h), edge);
-            }
-            int y = ay + by * fx_round(fx_mul(lay->step_y, fx_int(ey))) +
+            int y = mv_mid_at(*lay, q, ink.y1 - ink.y0) + by * fx_round(fx_mul(lay->step_y, fx_int(ey))) +
                     (k & 1) * fx_round(fx_mul(lay->part_dy, fx_int(ey))) - hy0;
             Rect wq = win;
             if (int qk = lay == &mv_layout(look, l.layout) ? mv_window(look, l.layout, q, wq) : wk;
@@ -17865,7 +17870,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     Rect over = s.ink;
     for (const Rect& r : s.boxes)
         over = plate ? over.unite(r) : over;
-    auto hides = [&](const MvSlot& o) {
+    auto hides = [&](const MvSlot& o, int gap) {
         auto placed_at = [](const MvSlot& p, const Rect& r) {
             return Rect{r.x0 + p.x, r.y0 + p.y, r.x1 + p.x, r.y1 + p.y};
         };
@@ -17877,23 +17882,25 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             return dx * dx + dy * dy < rad * rad;
         };
         return std::any_of(o.g.begin(), o.g.end(), [&](const MvGlyph& q) {
-            Rect r = placed_at(o, q.box);
+            Rect r = placed_at(o, q.box), w{r.x0 - gap, r.y0 - gap, r.x1 + gap, r.y1 + gap};
             return std::any_of(g.begin(), g.end(),
-                               [&](const MvGlyph& t) { return !placed_at(s, t.box).intersect(r).empty(); }) ||
+                               [&](const MvGlyph& t) { return !placed_at(s, t.box).intersect(w).empty(); }) ||
                    (plate && std::any_of(s.boxes.begin(), s.boxes.end(),
                                          [&](const Rect& b) { return on_plate(b, r); }));
         });
     };
+    const int near = mv_mid_gap(*lay);
+    const Rect reach_of{over.x0 - near, over.y0 - near, over.x1 + near, over.y1 + near};
     for (const MvSlot& o : mv_slot_) {
         bool ours = o.plan == mv_plan_;
         uint32_t bit = 1u << (&o - mv_slot_);
         if (!o.plan || o.phrase < 0 || (ours && o.phrase >= phrase) || o.leave >= 0 || s.covers & bit ||
-            over.intersect(o.ink).empty() || mv_off_in(o.plan, o.phrase, o.lag) <= l.show + lag)
+            reach_of.intersect(o.ink).empty() || mv_off_in(o.plan, o.phrase, o.lag) <= l.show + lag)
             continue;
         const MvLine& e = o.plan->lines[(size_t)o.phrase];
         bool pair = o.phrase == l.pair && !(kind == MvKind::Vert && mate),
              part = e.part_first == l.part_first && e.part < l.part;
-        if ((!ours || pair || part) && hides(o)) {
+        if ((!ours || pair || part) && hides(o, part ? near : 0)) {
             s.covers |= bit;
             s.cuts |= ours ? bit : 0;
         }

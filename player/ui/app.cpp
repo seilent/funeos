@@ -950,6 +950,9 @@ constexpr bool kLayerPrep = !Backend::kWarm;
 constexpr int64_t kPowerPrepMs = 1000, kPowerSliceMs = 1500;
 constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
 constexpr int kPrebuildMs = kQuietMs;
+constexpr uint16_t kPanLayers[] = {kLayerMenu,  kLayerMenu1, kLayerPanRing, kLayerMark,
+                                   kLayerMark1, kLayerQp0,   kLayerQp};
+constexpr int kPanPages = 2;
 constexpr int64_t kLeaveBandNs = 2000000;
 constexpr size_t kLeaveOwes = 8;
 constexpr int kLeaveRetries = 3;
@@ -2545,6 +2548,24 @@ const char* App::pan_wait_owed(bool front, int64_t now, bool art)
     if (!why && !qp1_.built)
         why = "level";
     return why;
+}
+
+int App::pan_wait_wants(int64_t now)
+{
+    int n = (int)std::size(kPanLayers);
+    static_assert(sizeof pan_ids_ / sizeof *pan_ids_ == std::size(kPanLayers) + kPanPages);
+    std::copy_n(kPanLayers, n, pan_ids_);
+    bool level = pan_wait_owed(pan_wait_.front, now, false) != nullptr;
+    if (!pan_wait_.front)
+        return level ? n : 0;
+    uint16_t pages[kPanPages];
+    int want = qp_page_wants(pages, kPanPages);
+    for (int i = 0, sent = 0; i < want && !(level && sent); i++)
+        if (int p = qp_page_of(pages[i]); p >= 0 && !backend_.layer_whole(pages[i], qp_page_ver(p))) {
+            pan_ids_[n++] = pages[i];
+            sent++;
+        }
+    return n;
 }
 
 const char* App::pan_wait_why(bool front, int64_t now, bool art)
@@ -31924,6 +31945,8 @@ void App::tick_at(int64_t now)
         rt.drawing = finger_ || motion_term() != nullptr || (moving && undrawn_ < 2);
         rt.press = press;
         rt.pan_wait = pan_wait_.on;
+        rt.only_n = pan_wait_.on ? pan_wait_wants(now) : 0;
+        rt.only = rt.only_n ? pan_ids_ : nullptr;
         rt.home_hold = !style_on() && (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && undrawn_ >= 2;
         rt.finger = finger_;
         rt.np_touch = phase_ == Phase::Np && (touch_held() || np_.interacting(now));
@@ -44610,8 +44633,7 @@ void App::home_rest_warm()
     constexpr uint16_t kFirst[] = {kLayerHomeMark, kLayerHomeRing};
     constexpr uint16_t kLast[] = {kLayerHomeHalo, kLayerHomeDisc, kLayerGlow, (uint16_t)(kLayerGlow + 1)};
     constexpr int kItemIds = layer_ids(LayerBlock::HomeItems).count;
-    constexpr uint16_t kPan[] = {kLayerMenu, kLayerMenu1, kLayerPanRing, kLayerMark, kLayerMark1, kLayerQp0, kLayerQp};
-    uint16_t ids[std::size(kFirst) + kItemIds + 1 + std::size(kLast) + 2 + std::size(kPan)];
+    uint16_t ids[std::size(kFirst) + kItemIds + 1 + std::size(kLast) + 2 + std::size(kPanLayers)];
     int n = 0;
     if (on) {
         for (uint16_t id : kFirst)
@@ -44626,7 +44648,7 @@ void App::home_rest_warm()
                     ids[n++] = (uint16_t)(kLayerItem + 2 * home_rank(items_aside_[i].name) + part);
         if (phase_ == Phase::Home && prefs().quickplay) {
             ids[n++] = kLayerPeek;
-            for (uint16_t id : kPan)
+            for (uint16_t id : kPanLayers)
                 if (id != kLayerQp0 || !saver_.shown())
                     ids[n++] = id;
         }

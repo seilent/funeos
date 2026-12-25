@@ -4966,6 +4966,7 @@ private:
     void pan_drop();
     void pan_end(bool commit, int64_t now);
     const char* pan_wait_owed(bool front, int64_t now, bool art);
+    int pan_wait_wants(int64_t now);
     const char* pan_wait_why(bool front, int64_t now, bool art);
     void pan_wait_view(bool front, int64_t now);
     bool pan_wait(bool front, bool drag, fx x, int64_t now);
@@ -7461,6 +7462,7 @@ private:
     int lit_drawn_ = -1;
     uint64_t home_seq_ = 0;
     std::vector<uint16_t> home_warm_;
+    uint16_t pan_ids_[9] = {};
     std::vector<uint16_t> style_rest_ids_, style_move_ids_;
     bool home_retry_ = false, home_rest_ = false;
     uint8_t home_rows_owed_ = 0;

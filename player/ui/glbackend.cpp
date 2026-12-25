@@ -2002,7 +2002,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                                !(h && h->holds(w.by)) && i < w.ids.size() &&
                                budget > 0 && !warm_late(budget, 0, 0);
                  i++) {
-                if (only && w.ids[i] != only)
+                if ((only && w.ids[i] != only) || !passes(w.ids[i]))
                     continue;
                 bool lyr = (end >= 0 || lyr_slow_) && w.by == WarmBy::NpLyr;
                 if (w.miss[i] == pool_gen_ + 1 || (lyr && lyr_room_ <= 0) ||
@@ -2178,7 +2178,10 @@ void GlBackend::rest_step(const RestTick& tick)
     }
     rest_at_ = tick.now + kGpuAheadMs;
     drag_pass_ = drag;
+    pass_ = tick.only;
+    pass_n_ = tick.only_n;
     warm_rest(tick);
+    pass_ = nullptr;
     drag_pass_ = false;
 }
 
@@ -2197,7 +2200,7 @@ void GlBackend::warm_rest(const RestTick& tick)
     if constexpr (board::kGlUpSpans > 0)
         budget = std::min(budget, kGpuUpTick);
     int64_t cap = budget, up = 0;
-    stand_idle_ += budget > 0 && paint_tick_ > 0 && sets_owed(false);
+    stand_idle_ += !pass_ && budget > 0 && paint_tick_ > 0 && sets_owed(false);
     if (budget > 0) {
         bool was_joint = std::exchange(joint_, joint);
         bool was_paint = std::exchange(rest_paint_, !tick.finger && (!tick.moving || run_.in_hold));

@@ -82,6 +82,8 @@ struct RestTick {
     bool pan = false, moving = false, press = false, pan_wait = false, home_hold = false, finger = false,
          np_touch = false, down = false, input = false, held = false, direct = false, drawing = false,
          rest_wait = false, first = false;
+    const uint16_t* only = nullptr;
+    int only_n = 0;
 };
 
 struct AheadMark {

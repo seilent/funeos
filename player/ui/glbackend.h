@@ -1202,6 +1202,7 @@ private:
     int64_t named_bytes() const;
     template <class Fn> bool by_clock(int64_t row, Fn&& send, bool half = false);
     void warm_rest(const RestTick& tick);
+    bool passes(uint16_t id) const { return !pass_ || std::find(pass_, pass_ + pass_n_, id) != pass_ + pass_n_; }
     void warm_said();
     int sets_owed(bool landing = true) const;
     void warm_spans();
@@ -1369,6 +1370,8 @@ private:
     int64_t lower_at_ = 0;
     bool due_ = false, framed_ = false, rest_ = false, joint_ = false, rest_paint_ = false, scheme_hold_ = false;
     bool scheme_held_ = false, drag_pass_ = false, lyr_after_ = false, lyr_slow_ = false;
+    const uint16_t* pass_ = nullptr;
+    int pass_n_ = 0;
     int scheme_ticks_ = 0;
     Rect owed_;
     uint32_t probe_ = 0;

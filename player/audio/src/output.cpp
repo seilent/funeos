@@ -3687,7 +3687,7 @@ void Engine::output_loop()
             lp_xr = sink_->xruns();
             lp_started = false;
             lp_step_gap = 0;
-        } else if (xr || (lp_err && lp_last_hw < written)) {
+        } else if (xr || (lp_err && lp_last_hw + sink_->tail() < written)) {
             if (xr)
                 xrun_trace(TraceXrunDeep, mono);
             stuck_mark(xr ? StuckXrun : StuckPoll);
@@ -3706,7 +3706,7 @@ void Engine::output_loop()
         if constexpr (fd::board::kLpaIdleWake)
             span = Engine::clock_ns(CLOCK_BOOTTIME) - std::max(lp_start_boot, lp_step_boot) >
                    int64_t(info.buffer) * 1000000000 / std::max(1u, orate) + lp_nostep_ns;
-        if (lp_started && lp_last_hw < written && (awake - lp_ref_mono > lp_nostep_ns || span)) {
+        if (lp_started && lp_last_hw + sink_->tail() < written && (awake - lp_ref_mono > lp_nostep_ns || span)) {
             tr_cut = 0;
             uint64_t est = lp_est(), from = lp_from();
             uint64_t back = (est > from ? est - from : 0) * 1000 / std::max(1u, orate);
@@ -3779,8 +3779,10 @@ void Engine::output_loop()
             sink_->drain();
             return false;
         }
+        if (sink_->tail())
+            sink_->push_tail();
         update_position();
-        if (lp_last_hw < written) {
+        if (lp_last_hw + sink_->tail() < written) {
             lp_wait(false, false);
             return true;
         }

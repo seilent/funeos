@@ -38,6 +38,7 @@ public:
     bool prepare() override;
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
+    uint32_t tail() const override { return stage_.delay(); }
     bool flush() override;
     void stop() override;
     void time_start(StartCost* c) override

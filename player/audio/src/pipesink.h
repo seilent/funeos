@@ -175,6 +175,8 @@ public:
     }
     int poll_fd() const override { return cur_->poll_fd(); }
     int64_t deep_wait_ns(int64_t period_ns) override { return cur_->deep_wait_ns(period_ns); }
+    uint32_t tail() const override { return cur_->tail(); }
+    void push_tail() override { cur_->push_tail(); }
     bool broken() const override { return cur_->broken(); }
     int stream_state() const override { return cur_->stream_state(); }
     int last_errno() const override { return cur_->last_errno(); }

@@ -206,6 +206,8 @@ public:
     virtual uint32_t down_ratio(const PcmFormat&, uint32_t) { return 1; }
     virtual int poll_fd() const { return -1; }
     virtual int64_t deep_wait_ns(int64_t period_ns) { return period_ns; }
+    virtual uint32_t tail() const { return 0; }
+    virtual void push_tail() {}
     virtual bool broken() const { return false; }
     virtual int stream_state() const { return -1; }
     virtual int last_errno() const { return 0; }

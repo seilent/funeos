@@ -146,6 +146,8 @@ public:
     bool native_rate(const PcmFormat& f) const override { return Resampler::fits(f.rate, kRate, kStageCap); }
     int poll_fd() const override { return open_ ? efd_ : -1; }
     int64_t deep_wait_ns(int64_t period_ns) override;
+    uint32_t tail() const override { return stage_.delay(); }
+    void push_tail() override;
     bool broken() const override { return broken_; }
     int stream_state() const override { return open_ ? (started_ ? kStateRunning : kStatePrepared) : -1; }
     int last_errno() const override { return last_err_; }
@@ -687,6 +689,7 @@ int64_t AgmSink::deep_wait_ns(int64_t period_ns)
     uint64_t ahead = wpos_ > rpos_ ? wpos_ - rpos_ : 0;
     if (ahead <= mark_bytes_)
         return period_ns;
+    arm(true);
     return std::max(period_ns, int64_t((ahead - mark_bytes_) * 1000000000 / kByteRate));
 }
 
@@ -706,13 +709,22 @@ bool AgmSink::flush()
     return true;
 }
 
+void AgmSink::push_tail()
+{
+    if (!open_ || broken_)
+        return;
+    if (stage_.active())
+        stage_.flush(OutFormat::S16, put, this);
+    if (!started_ && wpos_ > rpos_)
+        start();
+}
+
 void AgmSink::drain()
 {
     if (!open_)
         return;
-    if (stage_.active())
-        stage_.flush(OutFormat::S16, put, this);
-    if (!started_ && wpos_ > rpos_ && !start())
+    push_tail();
+    if (!started_)
         return;
     long period_us = long(uint64_t(period_bytes_) * 1000000 / kByteRate);
     long limit_us = long(uint64_t(ring_bytes_) * 2000000 / kByteRate) + 200000;

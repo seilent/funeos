@@ -4611,7 +4611,9 @@ void App::gpu_ahead(Presenter& p)
             int64_t painted = backend_.painted(), pn = 0, cn = 0;
             backend_.take_scratch_ns(pn, cn);
             ahead_np_++;
-            np_fill(rest, rest);
+            np_fill(rest, rest, lyr_warm_n_ == 0);
+            if (backend_.stats().upload > sent)
+                backend_.lyric_wait();
             backend_.take_scratch_ns(pn, cn);
             if (log_frames_on() && backend_.painted() != painted)
                 log_info("funeos: np rest paint %lld B, paint %.2f ms, copy %.2f ms, fading %d\n",
@@ -4622,7 +4624,12 @@ void App::gpu_ahead(Presenter& p)
         if (np_.by_ops() && !np_pose_ && !off_ && var_at_ < 0 && keep_view_at_ < 0 && !np_stage_.snapped &&
             !np_.lyr_changing(now_))
             np_snap_step();
+        int64_t t0 = prof::mono_ns();
+        np_page_drew_ = {};
         np_page_step(p);
+        if (log_frames_on() && !np_page_drew_.empty())
+            log_info("funeos: np page step %.2f ms, rows %d to %d\n", (prof::mono_ns() - t0) / 1e6, np_page_drew_.y0,
+                     np_page_drew_.y1);
         return;
     }
     if (lock_shown_)
@@ -39857,7 +39864,7 @@ void App::np_open_ahead(bool on)
     }
 }
 
-void App::np_fill(int64_t& budget, int64_t allow)
+void App::np_fill(int64_t& budget, int64_t allow, bool sheets)
 {
     auto put = [&](const uint16_t* ids, int n) {
         if (n > 0)
@@ -39890,7 +39897,7 @@ void App::np_fill(int64_t& budget, int64_t allow)
         backend_.master_warm(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver(), budget);
         if (np_.stage_layer(0, bl, bv))
             backend_.master_warm(np_rest_src_, bl, bv, budget);
-        if (view)
+        if (view && sheets)
             put(lyr, np_.lyric_sheets(lyr, NowPlaying::kLyrSheets));
         np_.cover_ahead(now_, np_enter_ahead());
         uint16_t art[kNpArts];
@@ -42640,6 +42647,7 @@ void App::np_page_paint(PageId id, Rect r, int64_t at)
     r = r.intersect(kScreen);
     if (r.empty())
         return;
+    np_page_drew_ = np_page_drew_.unite(r);
     DrawMarks keep(*this);
     Canvas c = layer_canvas(np_page_);
     c.set_bound(r);

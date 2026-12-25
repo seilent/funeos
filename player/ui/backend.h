@@ -170,6 +170,7 @@ public:
     static constexpr int64_t tick_budget() { return 0; }
     static constexpr void lyric_window(int64_t, bool = false) {}
     static constexpr void lyric_slow() {}
+    static constexpr void lyric_wait() {}
     bool paint_whole(const FrameSources&, uint16_t layer, uint32_t version, Rect rows = {}) const
     {
         return layer_whole(layer, version, rows);

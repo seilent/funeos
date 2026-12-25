@@ -4571,7 +4571,7 @@ private:
     void np_pose_take();
     void np_pose_end();
     Rect np_pose_show(int64_t now, Presenter& p);
-    void np_fill(int64_t& budget, int64_t allow);
+    void np_fill(int64_t& budget, int64_t allow, bool sheets = true);
     void np_first_step(int64_t now);
     void gpu_pins();
     bool np_home_ready() const;
@@ -6350,7 +6350,7 @@ private:
     bool np_page_rows(PageId id, uint32_t serial, UnderKey& k, bool& built);
     LayerBuf np_page_{1, 1};
     UnderKey np_page_held_;
-    Rect np_page_band_, np_page_glyph_;
+    Rect np_page_band_, np_page_glyph_, np_page_drew_;
     int64_t np_page_retry_at_ = -1;
     DamageLog under_log_;
     bool np_page_on_ = false, np_under_on_ = false, np_ahead_ = false, np_ahead_on_ = false;

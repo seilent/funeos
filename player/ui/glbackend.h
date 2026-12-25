@@ -867,6 +867,11 @@ public:
         lyr_room_ = std::min(lyr_room_, kGpuUpRate * kLyrPartUs / 1000);
         lyr_slow_ = true;
     }
+    void lyric_wait()
+    {
+        lyr_room_ = 0;
+        lyr_slow_ = true;
+    }
     int64_t twins_owed() const { return twins_owed_; }
     void set_paint_budget(int64_t bytes) { paint_tick_ = bytes; }
     void joint(bool on) { joint_ = on; }

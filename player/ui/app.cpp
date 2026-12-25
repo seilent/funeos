@@ -39321,7 +39321,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         LayerBuf& b = app->under_buf();
         r.s = b.surface();
         r.mask = nullptr;
-        r.key = tok::key_layer;
+        r.key = palette(dark_scheme()).bg;
         r.fmt = LayerFmt::Opaque;
         r.keyed = false;
         r.bind = LayerBind::Live;

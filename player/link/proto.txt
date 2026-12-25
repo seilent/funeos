@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 57
+const minor 58
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -443,6 +443,7 @@ tag HELLO.reply 35 pkgWent PkgWent one
 tag HELLO.reply 36 updateFile str one
 tag HELLO.reply 37 playlistsOff bool one
 tag HELLO.reply 38 webUsbSetup bool one
+tag HELLO.reply 39 internal bool one
 tag HELLO.reply 40 logs bool one
 msg PING 0x02 both req
 msg BYE 0x03 dev push
@@ -980,6 +981,7 @@ msg DEV_NAME 0x5b app req
 tag DEV_NAME 1 name str one
 tag DEV_NAME.reply 1 name str one
 msg STORAGE_GET 0x5c app req
+tag STORAGE_GET 1 internal bool one
 tag STORAGE_GET.reply 1 totalMiB u32 one
 tag STORAGE_GET.reply 2 freeMiB u32 one
 tag STORAGE_GET.reply 3 part StoragePart list
@@ -995,6 +997,7 @@ tag CARD_LIST.reply 4 more bool one
 tag CARD_LIST.reply 5 entry CardRow list
 msg TRASH_LIST 0x5e app req
 tag TRASH_LIST 1 offset u32 one
+tag TRASH_LIST 2 internal bool one
 tag TRASH_LIST.reply 1 total u32 one
 tag TRASH_LIST.reply 2 more bool one
 tag TRASH_LIST.reply 3 entry TrashRow list
@@ -1005,6 +1008,7 @@ tag CARD_OP 3 to str one
 tag CARD_OP 4 rev u32 one
 tag CARD_OP 5 trash u32 list
 tag CARD_OP 6 upload u32 list
+tag CARD_OP 7 internal bool one
 tag CARD_OP.reply 1 done u32 one
 tag CARD_OP.reply 2 failed u32 one
 tag CARD_OP.reply 3 failedPath str list

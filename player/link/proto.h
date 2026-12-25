@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "57"},
+    {"minor", "58"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -607,6 +607,7 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 36, "updateFile", "str", Kind::Str, false},
     {"HELLO.reply", 37, "playlistsOff", "bool", Kind::Bool, false},
     {"HELLO.reply", 38, "webUsbSetup", "bool", Kind::Bool, false},
+    {"HELLO.reply", 39, "internal", "bool", Kind::Bool, false},
     {"HELLO.reply", 40, "logs", "bool", Kind::Bool, false},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
@@ -1075,6 +1076,7 @@ inline constexpr Tag kTags[] = {
     {"WEB_SEALED", 3, "mac", "bytes", Kind::Bytes, false},
     {"DEV_NAME", 1, "name", "str", Kind::Str, false},
     {"DEV_NAME.reply", 1, "name", "str", Kind::Str, false},
+    {"STORAGE_GET", 1, "internal", "bool", Kind::Bool, false},
     {"STORAGE_GET.reply", 1, "totalMiB", "u32", Kind::U32, false},
     {"STORAGE_GET.reply", 2, "freeMiB", "u32", Kind::U32, false},
     {"STORAGE_GET.reply", 3, "part", "StoragePart", Kind::Rec, true},
@@ -1088,6 +1090,7 @@ inline constexpr Tag kTags[] = {
     {"CARD_LIST.reply", 4, "more", "bool", Kind::Bool, false},
     {"CARD_LIST.reply", 5, "entry", "CardRow", Kind::Rec, true},
     {"TRASH_LIST", 1, "offset", "u32", Kind::U32, false},
+    {"TRASH_LIST", 2, "internal", "bool", Kind::Bool, false},
     {"TRASH_LIST.reply", 1, "total", "u32", Kind::U32, false},
     {"TRASH_LIST.reply", 2, "more", "bool", Kind::Bool, false},
     {"TRASH_LIST.reply", 3, "entry", "TrashRow", Kind::Rec, true},
@@ -1097,6 +1100,7 @@ inline constexpr Tag kTags[] = {
     {"CARD_OP", 4, "rev", "u32", Kind::U32, false},
     {"CARD_OP", 5, "trash", "u32", Kind::U32, true},
     {"CARD_OP", 6, "upload", "u32", Kind::U32, true},
+    {"CARD_OP", 7, "internal", "bool", Kind::Bool, false},
     {"CARD_OP.reply", 1, "done", "u32", Kind::U32, false},
     {"CARD_OP.reply", 2, "failed", "u32", Kind::U32, false},
     {"CARD_OP.reply", 3, "failedPath", "str", Kind::Str, true},
@@ -1449,12 +1453,12 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 884;
+inline constexpr int kTagCount = 888;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 57;
+inline constexpr int64_t minor = 58;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -2097,6 +2101,7 @@ inline constexpr uint8_t pkgWent = 35;
 inline constexpr uint8_t updateFile = 36;
 inline constexpr uint8_t playlistsOff = 37;
 inline constexpr uint8_t webUsbSetup = 38;
+inline constexpr uint8_t internal = 39;
 inline constexpr uint8_t logs = 40;
 }
 namespace BYE {
@@ -2758,6 +2763,9 @@ inline constexpr uint8_t name = 1;
 namespace DEV_NAME_reply {
 inline constexpr uint8_t name = 1;
 }
+namespace STORAGE_GET {
+inline constexpr uint8_t internal = 1;
+}
 namespace STORAGE_GET_reply {
 inline constexpr uint8_t totalMiB = 1;
 inline constexpr uint8_t freeMiB = 2;
@@ -2778,6 +2786,7 @@ inline constexpr uint8_t entry = 5;
 }
 namespace TRASH_LIST {
 inline constexpr uint8_t offset = 1;
+inline constexpr uint8_t internal = 2;
 }
 namespace TRASH_LIST_reply {
 inline constexpr uint8_t total = 1;
@@ -2791,6 +2800,7 @@ inline constexpr uint8_t to = 3;
 inline constexpr uint8_t rev = 4;
 inline constexpr uint8_t trash = 5;
 inline constexpr uint8_t upload = 6;
+inline constexpr uint8_t internal = 7;
 }
 namespace CARD_OP_reply {
 inline constexpr uint8_t done = 1;

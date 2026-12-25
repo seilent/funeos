@@ -268,8 +268,9 @@ constexpr const char* kUsbComposite = "";
 constexpr bool kUsbMaxPowerByMode = true;
 constexpr bool kSdManaged = true;
 constexpr SetupForm kSetupForm = SetupForm::Format;
-constexpr MemBudget kMem{GateMode::Total, 114688, 0, false, 2796202, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,
+constexpr MemBudget kMem{GateMode::Total, 262144, 0, false, 2796202, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,
                          791700, 467932};
+constexpr long kMemFloorKb = 8192;
 constexpr MemPlay kMemPlay{24280, 2800};
 constexpr ArtPin kArtPin{};
 constexpr int kThumbPx[] = {232, 148, 299, 112, 25, 130};

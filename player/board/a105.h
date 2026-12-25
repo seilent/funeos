@@ -258,11 +258,12 @@ constexpr long kCmaKb = 819200;
 constexpr MemBudget kMem =
     ram_budget({GateMode::Total, 0, 194560, true, 0, 0, 0, 32, 0, 1048576, 262144, 0, 3937428, 791700, 3979432}, kCmaKb,
                long(kStreamPoolChunks) * 64 + 2 * long(kStreamMoovKb) + 9085);
+constexpr long kMemFloorKb = 65536;
 constexpr MemPlay kMemPlay{0, 0};
 constexpr ArtPin kArtPin{};
 constexpr int kThumbPx[] = {348, 222, 458, 168, 38, 195};
 constexpr bool kArtAhead = false;
-constexpr long kAheadFloorKb = 9728;
+constexpr long kAheadFloorKb = 67584;
 constexpr long kAheadSwitchKb = 5888;
 constexpr long kAheadMarginKb = 1024;
 constexpr bool kReader = true;

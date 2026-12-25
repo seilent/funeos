@@ -59,7 +59,9 @@ void MemGate::start(const MemGatePaths& p, long gate_kb)
     if (!adj.empty() && adj != "0")
         fprintf(stderr, "funeos: oom_score_adj %s, not 0\n", adj.c_str());
 #if FD_DEVCTL
-    long dev = atol(trim(read_small(p_.dev_dir + "/anongate")).c_str());
+    if constexpr (board::kMemFloorKb > 0)
+        floor_kb_ = std::max(floor_kb_, atol(trim(read_small(p_.dev_dir + "/memfloor")).c_str()));
+    long dev = board::kMemFloorKb > 0 ? 0 : atol(trim(read_small(p_.dev_dir + "/anongate")).c_str());
     if (dev > 0) {
         gate_kb_ = dev;
         dev_ = true;
@@ -90,39 +92,61 @@ int PageIn::run(int cap)
     return got;
 }
 
-bool MemGate::tick(int64_t ms, bool healthy)
+void MemGate::end()
+{
+    write_atomic(p_.run_dir + "/funeos.memgate.exit", "", 0);
+    off_ = true;
+}
+
+GateStep MemGate::floor_step(long anon, long swap)
+{
+    avail_kb_ = mem::available_kb(p_.meminfo.c_str());
+    if (avail_kb_ < 0 || avail_kb_ >= floor_kb_) {
+        over_ = 0;
+        return GateStep::Ok;
+    }
+    if (++over_ < kOverReads)
+        return GateStep::Low;
+    crash::note("available " + std::to_string(avail_kb_) + " kB under " + std::to_string(floor_kb_) + " kB, anon " +
+                std::to_string(anon) + " kB swap " + std::to_string(swap) + " kB, exit");
+    end();
+    return GateStep::Exit;
+}
+
+GateStep MemGate::tick(int64_t ms, bool healthy)
 {
     if (off_ || !healthy || ++beats_ % kEvery != 0)
-        return false;
+        return GateStep::Ok;
     if (last_ >= 0 && ms - last_ > kGapMs)
         over_ = 0;
     last_ = ms;
     long anon = 0, swap = 0;
     if (!mem::anon_swap_kb(p_.proc, &anon, &swap)) {
         over_ = 0;
-        return false;
+        return GateStep::Ok;
     }
     ledger_read(p_.run_dir, anon, swap);
+    if constexpr (board::kMemFloorKb > 0)
+        return floor_step(anon, swap);
     long use = anon + swap, limit = gate_kb_;
     if constexpr (board::kMem.ledger)
         if (!dev_)
             use = mem::gate_use(anon, swap, mode, gate_kb_, net_kb, &limit);
     if (use <= limit) {
         over_ = 0;
-        return false;
+        return GateStep::Ok;
     }
     if (++over_ < kOverReads)
-        return false;
+        return GateStep::Ok;
     crash::note("anon " + std::to_string(anon) + " kB swap " + std::to_string(swap) + " kB over " +
                 std::to_string(board::kMem.ledger ? limit : gate_kb_) + " kB, exit" +
                 exit_line(anon, swap, use, limit, limit != gate_kb_));
-    write_atomic(p_.run_dir + "/funeos.memgate.exit", "", 0);
 #if FD_DEVCTL
     if (dev_)
         unlink((p_.dev_dir + "/anongate").c_str());
 #endif
-    off_ = true;
-    return true;
+    end();
+    return GateStep::Exit;
 }
 
 }

@@ -240,6 +240,7 @@ trait kUsbRole ""
 trait kUsbComposite ""
 trait kUsbMaxPowerByMode 0
 trait kMem {gate=Total,gate_total_kb=268288,gate_net_kb=96256,ledger=1,tiles=67108864,glyphs=9437184,glyphs_scaled=2359296,search=32,search_bytes=4194304,read_ahead=1048576,read_chunk=262144,prefetch=0,art_source=3937428,bt_art_source=791700,ram_kb=3008636,copies=0}
+trait kMemFloorKb 0
 trait kMemPlay {plateau_kb=0,excursion_kb=0}
 trait kArtAhead 0
 trait kAheadFloorKb 9728
@@ -337,6 +338,7 @@ trait kRecBusybox "/blockie/recovery/bin/busybox"
 trait kSwapKeys 0
 trait kFourthKey 0
 trait kFilterRow 0
+trait kRoomByFree 0
 trait kAdbToggle 0
 trait kAdbScript ""
 trait kAdbAtStart 0

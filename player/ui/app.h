@@ -661,6 +661,7 @@ public:
     bool postpone() const { return postpone_; }
     void set_mem_probe(std::function<long()> f) { mem_probe_ = std::move(f); }
     long gate_room() const;
+    void memory_low(long avail_kb);
     struct HudSrc : FrameSources {
         const App* app = nullptr;
         bool adjust = false;
@@ -6103,7 +6104,8 @@ private:
     uint32_t leave_cols_miss_ = 0;
     int np_setup_ = 0;
     std::function<long()> mem_probe_;
-    mutable long room_kb_ = 0, room_used_kb_ = -1;
+    mutable long room_kb_ = 0, room_used_kb_ = -1, room_avail_ = -1;
+    mutable int64_t room_avail_at_ = INT64_MIN / 2;
     mutable int64_t room_at_ = INT64_MIN;
     Retarget retarget_;
     int64_t leave_read_at_ = -1;

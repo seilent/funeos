@@ -9,7 +9,7 @@
 namespace fd {
 
 struct MemGatePaths {
-    std::string proc, run_dir, dev_dir;
+    std::string proc, meminfo, run_dir, dev_dir;
 };
 
 struct PageIn {
@@ -36,17 +36,23 @@ template <> struct GateModeSlot<true> {
     }
 };
 
+enum class GateStep { Ok, Low, Exit };
+
 class MemGate : public GateModeSlot<board::kMem.ledger> {
 public:
     static constexpr clockid_t kClock = board::kLpaSleep ? CLOCK_MONOTONIC : CLOCK_BOOTTIME;
 
     void start(const MemGatePaths& p, long gate_kb);
-    bool tick(int64_t ms, bool healthy);
+    GateStep tick(int64_t ms, bool healthy);
     long gate_kb() const { return gate_kb_; }
+    long avail_kb() const { return avail_kb_; }
 
 private:
     MemGatePaths p_;
-    long gate_kb_ = 0;
+    GateStep floor_step(long anon, long swap);
+    void end();
+
+    long gate_kb_ = 0, floor_kb_ = board::kMemFloorKb, avail_kb_ = -1;
     bool off_ = false, dev_ = false;
     int beats_ = 0, over_ = 0;
     int64_t last_ = -1;

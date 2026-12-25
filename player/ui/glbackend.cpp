@@ -3649,6 +3649,28 @@ void GlBackend::master_copy(const FrameSources& src, uint16_t layer, uint32_t ve
         rest_post(k, id, version);
 }
 
+bool GlBackend::master_copying(const FrameSources& src, uint16_t layer, uint32_t version) const
+{
+    uint32_t id = 0;
+    return kCopyClasses > 0 && master_copy_slot(src, layer, version, id) != 0;
+}
+
+void GlBackend::late_copies(const uint16_t* layers, int n)
+{
+    if constexpr (kCopyClasses > 0) {
+        for (int key : late_keys_)
+            table_.late_copy(key, false);
+        late_keys_ = {};
+        for (int i = 0; i < std::min(n, (int)late_keys_.size()); i++) {
+            late_keys_[(size_t)i] = master_key(layers[i]);
+            table_.late_copy(late_keys_[(size_t)i], true);
+        }
+    } else {
+        (void)layers;
+        (void)n;
+    }
+}
+
 bool GlBackend::pieces_owed(const FrameSources& src, uint16_t layer) const
 {
     int keys[kGlPieces], n = open_ && p_ && p_->gpu_up() && !p_->gpu_off() ? piece_keys(layer, keys) : 0;

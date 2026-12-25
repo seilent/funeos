@@ -32312,6 +32312,7 @@ bool screen_sized(uint64_t id, const Image* plain, const Image* folded, const Ba
 }
 
 constexpr int64_t kBdStageSayMs = 1000;
+constexpr int kBdCopyTicks = 8;
 
 std::shared_ptr<BdImage> bd_image(BackdropDone& d)
 {
@@ -32540,6 +32541,39 @@ bool App::bd_stage_owed() const
     return false;
 }
 
+bool App::bd_copy_owed() const
+{
+    uint16_t layer = 0;
+    uint32_t ver = 0;
+    for (int i : {0, 2})
+        if (np_.stage_layer(i, layer, ver) && backend_.master_copying(np_rest_src_, layer, ver))
+            return true;
+    return false;
+}
+
+bool App::bd_copy_wait()
+{
+    if (bd_copy_ticks_ >= kBdCopyTicks || !bd_copy_owed())
+        return false;
+    if (bd_copy_ticks_ < 0) {
+        uint16_t layers[2] = {};
+        uint32_t ver = 0;
+        int n = 0;
+        for (int i : {0, 2})
+            n += np_.stage_layer(i, layers[n], ver);
+        backend_.late_copies(layers, n);
+        bd_copy_ticks_ = 0;
+    }
+    bd_copy_ticks_++;
+    return true;
+}
+
+void App::bd_copy_end()
+{
+    if (std::exchange(bd_copy_ticks_, -1) >= 0)
+        backend_.late_copies(nullptr, 0);
+}
+
 void App::bd_key_of(const std::vector<std::string>& artists, uint64_t& want, uint32_t& crc) const
 {
     if (bd_away_)
@@ -32572,7 +32606,8 @@ void App::bd_hand(std::shared_ptr<BdImage> img, uint64_t key, uint32_t crc, bool
     if (img && !cut && at < 0 && bd_stage_on()) {
         np_.stage(0, img->plain);
         bd_keep_left();
-        if (!bd_stage_whole()) {
+        bd_copy_end();
+        if (!bd_stage_whole() || bd_copy_owed()) {
             bd_stage_.key = key;
             bd_stage_.crc = crc;
             bd_stage_.img = std::move(img);
@@ -32621,8 +32656,10 @@ void App::bd_keep_left()
 
 void App::bd_stage_tick(int64_t now)
 {
-    if (!bd_stage_.img)
+    if (!bd_stage_.img) {
+        bd_copy_end();
         return;
+    }
     bool whole = bd_stage_whole();
     bool cut = saver_.shown() || (board::kSaverGroundCut && lock_shown_);
     if (!whole && !cut && bd_stage_on()) {
@@ -32633,12 +32670,16 @@ void App::bd_stage_tick(int64_t now)
         }
         return;
     }
-    log_info("funeos: backdrop %016llx staged %lld ms until %s\n", (unsigned long long)bd_stage_.key,
-             (long long)(now - bd_stage_at_),
+    if (whole && !cut && bd_stage_on() && bd_copy_wait())
+        return;
+    log_info("funeos: backdrop %016llx staged %lld ms until %s, %d ticks for its copy%s\n",
+             (unsigned long long)bd_stage_.key, (long long)(now - bd_stage_at_),
              whole                                ? "resident"
              : cut                                ? "a cut"
              : np_gpu_ahead() || np_enter_ahead() ? "the lyrics"
-                                                  : "Now Playing left the GPU");
+                                                  : "Now Playing left the GPU",
+             std::max(bd_copy_ticks_, 0), whole && bd_copy_owed() ? ", still owed" : "");
+    bd_copy_end();
     std::shared_ptr<BdImage> img = std::move(bd_stage_.img);
     uint64_t key = bd_stage_.key;
     uint32_t crc = bd_stage_.crc;
@@ -32854,7 +32895,8 @@ void App::show_cover(std::shared_ptr<BdImage> img, uint64_t id, int64_t now)
     int64_t at = !cut && wake_.t0 >= 0 ? wake_end() : -1;
     if (img && !cut && at < 0 && bd_stage_on()) {
         np_.stage(0, img->plain);
-        if (!bd_stage_whole()) {
+        bd_copy_end();
+        if (!bd_stage_whole() || bd_copy_owed()) {
             bd_stage_ = {id, 0, std::move(img), true};
             bd_stage_at_ = now;
             bd_stage_said_ = false;

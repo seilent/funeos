@@ -92,7 +92,8 @@ struct GpuRows {
     int n = 0;
 };
 
-constexpr uint8_t kSlotRest = 1, kSlotAhead = 2, kSlotOpen = 4, kSlotWatch = 8, kSlotPart = 16, kSlotFirst = 32;
+constexpr uint8_t kSlotRest = 1, kSlotAhead = 2, kSlotOpen = 4, kSlotWatch = 8, kSlotPart = 16, kSlotFirst = 32,
+                  kSlotLate = 64;
 constexpr int kGpuCopyRows = 320, kGpuParts = 8;
 constexpr int kOwedEvery = 4;
 
@@ -217,6 +218,11 @@ public:
         if (slot >= 1 && slot <= (int)slots_.size())
             kind_set(slots_[slot - 1], kSlotAhead | kSlotPart | kSlotFirst, on);
     }
+    void late_copy(int slot, bool on)
+    {
+        if (slot >= 1 && slot <= (int)slots_.size())
+            kind_set(slots_[slot - 1], kSlotAhead | kSlotLate, on);
+    }
     bool first_copies(int slot) const
     {
         return slot >= 1 && slot <= (int)slots_.size() && (slots_[slot - 1].kind & kSlotFirst);
@@ -239,7 +245,11 @@ public:
         dues_ = std::min(n, (int)std::size(due_));
         std::copy_n(slots, dues_, due_);
     }
-    void open_rows(int rows) { open_rows_ = rows; }
+    void open_rows(int rows, bool screen)
+    {
+        open_rows_ = rows;
+        screen_ = screen;
+    }
     uint32_t commits() const { return commits_; }
     void redirty(const uint32_t* ids, size_t n);
     void spans(int slot, Rect dirty, const Rect* paid, int fold);
@@ -320,7 +330,7 @@ private:
     std::vector<Slot> slots_;
     std::vector<uint32_t> last_, owed_;
     std::vector<std::pair<int, int>> stale_;
-    bool owed_go_ = false, once_pane_ = false, once_stale_ = false, word_step_ = false, bands_ = false;
+    bool owed_go_ = false, once_pane_ = false, once_stale_ = false, word_step_ = false, bands_ = false, screen_ = false;
     int owed_rest_ = 0, owed_forced_ = 0, owed_skips_ = 0;
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
     uint32_t skips_ = 0, guard_ = 0, commits_ = 0;

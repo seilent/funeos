@@ -615,7 +615,7 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32
     gidx_[i] = idx;
     seq = s.scan_screen_seq();
     gpu_seq_ = seq;
-    table_->open_rows(gpu_open_rows());
+    table_->open_rows(gpu_open_rows(), true);
     table_->commit(seq, c);
     if constexpr (Presenter::kScanCopy) {
         gpu_part_srcs(&c);
@@ -686,7 +686,7 @@ GpuPost GpuDevice::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_
     }
     seq = s.scan_next_seq();
     flat_seq_ = seq;
-    table_->open_rows(gpu_open_rows());
+    table_->open_rows(gpu_open_rows(), false);
     table_->commit(seq, c);
     table_->flattened(slot, buf, c.damage);
     flat_.push_back(seq);

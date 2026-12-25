@@ -816,6 +816,8 @@ public:
     bool master_whole(const FrameSources& src, uint16_t layer, uint32_t version) const;
     bool master_owed(const FrameSources& src, uint16_t layer, uint32_t version) const;
     void master_copy(const FrameSources& src, uint16_t layer, uint32_t version);
+    bool master_copying(const FrameSources& src, uint16_t layer, uint32_t version) const;
+    void late_copies(const uint16_t* layers, int n);
     void master_pieces(const FrameSources& src, uint16_t layer, Rect at, int64_t& budget);
     bool pieces_owed(const FrameSources& src, uint16_t layer) const;
     void pieces_copy(uint16_t layer);
@@ -1293,6 +1295,7 @@ private:
     bool edge_ = false, edge_quiet_ = true, issue_on_ = false, issue_go_ = false;
     const char* edge_label_ = "";
     int edge_holds_ = 0, edge_copies_ = 0, issue_np_ = 0;
+    std::array<int, 2> late_keys_{};
     uint32_t edge_since_ = 0, run_from_ = 0;
     uint64_t warm_aside_ = 0;
     bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false, busy_now_ = false;

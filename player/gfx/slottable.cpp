@@ -944,10 +944,11 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
         if (share > 0)
             left = word_step_ ? 0 : std::max(left, share + kFixed);
         bool more = !own && room, open = false;
-        for (size_t s = 0; more && s < 3 * slots_.size(); s++) {
+        for (size_t s = 0; more && s < (screen_ ? 4 : 3) * slots_.size(); s++) {
             Slot& sl = slots_[s % slots_.size()];
-            bool first = s < slots_.size(), wholes = !first && s < 2 * slots_.size();
+            bool first = s < slots_.size(), wholes = !first && s < 2 * slots_.size(), late = s >= 3 * slots_.size();
             if (!sl.on || !(sl.kind & (kSlotAhead | kSlotOpen)) || first != ((sl.kind & kSlotFirst) != 0) ||
+                late != ((sl.kind & kSlotLate) != 0) ||
                 (open && !(sl.kind & kSlotOpen)) || ((pane || first) && opened && &sl != opened) ||
                 (left <= kFixed && !least) || (wholes && !(sl.kind & kSlotOpen)))
                 continue;
@@ -965,7 +966,8 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 if (a >= most || (band ? !pane : b->cols <= 0) ||
                     (first && !b->whole && most - a < board::kGlOwnAhead))
                     continue;
-                int fit = band ? (int)((left * board::kGlOpenRowNs - kPaneSpareNs) / kPaneRowNs) : left - kFixed;
+                int fit = band || late ? (int)((left * board::kGlOpenRowNs - kPaneSpareNs) / kPaneRowNs)
+                                       : left - kFixed;
                 fit = range ? std::max(fit, std::exchange(least, 0)) : fit;
                 if (fit <= 0)
                     continue;
@@ -977,9 +979,9 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 if (j != both)
                     b->last = seq;
                 if (band ? b->stale0 >= b->stale1
-                         : (sl.kind & (kSlotOpen | kSlotFirst)) && b->whole && b->ahead >= b->rows)
+                         : (sl.kind & (kSlotOpen | kSlotFirst | kSlotLate)) && b->whole && b->ahead >= b->rows)
                     b->dirty = false;
-                copy_say("ahead", seq, *b, a, e);
+                copy_say(late ? "late" : "ahead", seq, *b, a, e);
                 emit(*b, a, e, band ? b->w : b->cols);
                 open = (sl.kind & kSlotOpen) != 0;
                 left -= e - a + kFixed;

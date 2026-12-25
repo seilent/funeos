@@ -149,6 +149,8 @@ public:
     static constexpr int copy_rows(uint16_t, Rect = {}) { return 0; }
     static constexpr int copy_in(uint16_t, Rect) { return 0; }
     static constexpr bool master_whole(const FrameSources&, uint16_t, uint32_t) { return true; }
+    static constexpr bool master_copying(const FrameSources&, uint16_t, uint32_t) { return false; }
+    static constexpr void late_copies(const uint16_t*, int) {}
     static constexpr bool pin_view(uint16_t, uint32_t, const PaintedExt* = nullptr) { return false; }
     static constexpr void unpin_view() {}
     static constexpr bool rest_keep(uint16_t, uint32_t) { return false; }

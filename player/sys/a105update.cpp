@@ -472,7 +472,7 @@ std::string nwa_fit(const UpdEnv& env, const UptHeader& head)
 }
 
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
-                    const std::function<std::string()>& before, const UpdWriter* writer, bool older)
+                    const std::function<std::string(uint32_t)>& before, const UpdWriter* writer, bool older)
 {
     int fs = 0;
     if constexpr (kAb) {
@@ -614,7 +614,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     r.floor = floor;
     r.file = name;
     if (before) {
-        std::string w = before();
+        std::string w = before(h.seq);
         if (!w.empty())
             return w;
     }
@@ -2213,7 +2213,7 @@ std::string upd_recovery_install(const UpdEnv& env, const std::string& at, bool 
     int fs = ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
     why = upd_arm(
         e, RecKind::Update, file,
-        [&] {
+        [&](uint32_t) {
             AbError r = fs < 0 ? AbError::Slot : ab_write(env.misc, fs, AbEdit::Reset, env.io);
             return r == AbError::Ok ? std::string() : std::string("boot setting not saved");
         },

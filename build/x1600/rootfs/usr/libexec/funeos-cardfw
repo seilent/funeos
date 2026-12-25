@@ -1367,7 +1367,7 @@ rootfs_of() {
 }
 
 cmd_flash() {
-    local b=${1:-} p=${2:-} rel f n m w rc x= v bd= bl= sq= cf=no rs=no us= nok= a
+    local b=${1:-} p=${2:-} rel f n m w rc x= v bd= bl= sq= cf=no rs=no us= nok= a run
     [ $# -ge 2 ] && [ $# -le 4 ] || usage
     shift 2
     for a in "$@"; do
@@ -1454,14 +1454,6 @@ cmd_flash() {
     if [ -n "$nok" ]; then
         keeproot "$b" "$rel" || { say "$v not installed: $b.upt not kept"; return 1; }
     fi
-    for a in player player.new player.gone player.prev player.prev.next player.allow player.back; do
-        [ -e "$d/$a" ] || [ -L "$d/$a" ] || continue
-        rc=0
-        w=$("$r/usr/bin/funeos-plslot" remove flash) || rc=$?
-        say "funeos-plslot remove flash: $rc ${w:-}"
-        [ $rc = 0 ] || { say "$v not installed: the player update was not removed"; return 1; }
-        break
-    done
     [ -n "$nok" ] || cmd_mark "$b" "$bl" || return 1
     trap '' HUP INT TERM
     rm -f "${c:?}/$b.upt.sig"
@@ -1485,6 +1477,14 @@ cmd_flash() {
     fi
     x=$(md5of "$c/$b.upt")
     [ "$x" = "$m" ] || { say "$b.upt reads md5 ${x:-none} after the rename, want $m"; return 1; }
+    run=
+    read -r run 2> /dev/null < "$r/etc/funeos/build"
+    if [ "$bl" = "$run" ]; then
+        rc=0
+        w=$("$r/usr/bin/funeos-plslot" remove flash) || rc=$?
+        say "funeos-plslot remove flash: $rc ${w:-}"
+        [ $rc = 0 ] || { say "$v not installed: the player update was not removed"; return 1; }
+    fi
     cmd_boot Recovery || return 1
     say "$b.upt is $v, stock recovery flashes it at the next boot"
 }

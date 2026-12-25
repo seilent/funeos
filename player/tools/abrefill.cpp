@@ -273,7 +273,12 @@ int fail(const char* what, fd::AbError e)
     return 1;
 }
 
-std::string player_off() { return fd::upd_player_off("funeos-abrefill"); }
+constexpr uint32_t kForeignPinSeq = 5002000;
+
+std::string player_off(uint32_t image, uint32_t target)
+{
+    return target != image && target >= kForeignPinSeq ? std::string() : fd::upd_player_off("funeos-abrefill");
+}
 
 void show_sector(const uint8_t* s)
 {
@@ -380,9 +385,11 @@ int main(int argc, char** argv)
                 std::string kind = argv[i];
                 if ((kind != "update" && kind != "reflash") || (older && kind != "update"))
                     return usage();
+                std::function<std::string(uint32_t)> before;
+                if (off)
+                    before = [&env](uint32_t seq) { return player_off(env.own_seq, seq); };
                 std::string why = fd::upd_arm(env, kind == "update" ? fd::RecKind::Update : fd::RecKind::Reflash,
-                                              argv[i + 1], off ? player_off : std::function<std::string()>(),
-                                              nullptr, older);
+                                              argv[i + 1], before, nullptr, older);
                 if (!why.empty()) {
                     fprintf(stderr, "funeos-abrefill: arm refused: %s\n", why.c_str());
                     return 1;

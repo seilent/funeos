@@ -86,6 +86,7 @@ wd=$r/dev/watchdog
 wdn=0
 asd=$sd
 rnames="$board.upt update.upt"
+usame=
 [ $fam = x1600 ] || asd=$r/mnt/sd_0
 . "$r/usr/libexec/funeos-bounded.sh"
 card_host "$board"
@@ -1412,8 +1413,46 @@ on_term() {
     exit 0
 }
 
+upt_note() {
+    local h=$hung o=$t/funeos.uptid n f= k= w= q= rc=0
+    usame=yes
+    if ! grep -q " $asd " "$r/proc/mounts" 2> /dev/null; then
+        say "card not mounted, its image is taken as this build"
+        return 0
+    fi
+    for n in $rnames; do
+        [ -f "$asd/$n" ] || continue
+        k=$f
+        f=$asd/$n
+    done
+    if [ -z "$f" ]; then
+        usame=no
+        say "no image on the card"
+        return 0
+    fi
+    if [ -z "$k" ]; then
+        rm -f "$o"
+        bounded_for 20 setsid -- sh -c '"$@" > "$0"' "$o" "$r/usr/bin/funeos-fwsig" --list 0 "$f" || rc=$?
+        hung=$h
+        [ -n "$bleft" ] || read -r w 2> /dev/null < "$o"
+        rm -f "$o"
+        set -f
+        set -- $w
+        set +f
+        if [ $rc = 0 ] && [ -n "$build" ] && [ $# -ge 12 ] && [ "$4" = 1 ] && [ "$7" != "$build" ]; then
+            usame=no
+        elif [ $rc = 0 ] && [ $fam = ap80 ] && [ $# -ge 12 ] && [ "$1" = signed ] && [ "$4" = 0 ]; then
+            read -r q 2> /dev/null < "$r/etc/funeos/seq"
+            [ -z "$q" ] || [ "$5" = 0 ] || [ "$5" = "$q" ] || usame=no
+        fi
+    fi
+    say "${f##*/} on the card: $([ $usame = no ] && echo another build || echo "this build, or not read")"
+    return 0
+}
+
 recovery() {
-    local a b c rc=0 why= rk= lty lnode lrec rw=
+    local a b c rc=0 why= rk= lty lnode lrec rw= same=$usame
+    usame=
     if [ $fam = mt8590 ]; then
         rm -rf "$lock"
         dead_mark poweroff recovery
@@ -1444,11 +1483,6 @@ recovery() {
             crash_dead "recovery refused on card mmcblk0: $rw" "$rw" "stopped"
         fi
     fi
-    if slot player player.new player.gone player.prev player.prev.next player.allow player.back && ! plslot 30 remove flash; then
-        gate_back
-        plfail "player update not removed${pline:+: $pline}" "player update not removed"
-        return 1
-    fi
     if [ $fam = x1600 ] && ! "$r/usr/bin/bootmode.sh" Recovery >> "$log" 2>&1; then
         if rescue_ok; then
             resc=recovery rwhy=
@@ -1462,6 +1496,19 @@ recovery() {
         hold_say recovery "recovery held by dev/holdreboot at the reboot, boot mode set to recovery"
         cpend=
         return 2
+    fi
+    if slot player player.new player.gone player.prev player.prev.next player.allow player.back; then
+        [ -n "$same" ] || { upt_note; same=$usame usame=; }
+    else
+        same=no
+    fi
+    if [ $same = yes ] && ! plslot 30 remove flash; then
+        if [ $fam = x1600 ]; then
+            "$r/usr/bin/bootmode.sh" >> "$log" 2>&1 || say "bootmode.sh could not set the normal boot"
+        fi
+        gate_back
+        plfail "player update not removed${pline:+: $pline}" "player update not removed"
+        return 1
     fi
     if [ $fam != x1600 ] && [ -e "$r/proc/jz/reset/reset" ]; then
         card_unrw
@@ -3294,12 +3341,23 @@ data_on() {
     return 1
 }
 
+back_old() {
+    local f b x
+    [ -n "$build" ] && slot player.prev player.allow || return 1
+    for f in player.prev player.allow; do
+        b=
+        [ ! -f "$d/$f" ] || read -r b x 2> /dev/null < "$d/$f"
+        [ -z "$b" ] || [ "$b" = "$build" ] || return 0
+    done
+    return 1
+}
+
 data_setup() {
     local p dm rc glh glg
     [ "$dset" != "$d" ] || return 0
     dset=$d
     if data_stop && settle && mkdir -p "$d" &&
-        slot player.new player.gone player.job player.job.tmp player.result.tmp player.floor.tmp player.prev.next; then
+        { slot player.new player.gone player.job player.job.tmp player.result.tmp player.floor.tmp player.prev.next || back_old; }; then
         rc=0
         plslot 30 clean || rc=$?
         [ $rc = 0 ] || say "funeos-plslot clean exit $rc${pline:+, $pline}, the start goes on"
@@ -4358,10 +4416,12 @@ rexit() {
                     rrec exported
                     return 0
                 fi
+                case $fam in x1600 | ap80) upt_note ;; esac
                 runmount
                 gone_wait
                 put_n 0
                 if [ $fam = ap80 ] && ! recovery_gate menu; then
+                    usame=
                     [ "$e" != memory ] || put "$memx" 0
                     resc=recovery rwhy=
                     return 0

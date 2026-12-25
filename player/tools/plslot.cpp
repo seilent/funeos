@@ -891,6 +891,8 @@ bool result(const std::string& line)
            fd::write_atomic(data + "/player.result", s.data(), s.size(), data + "/player.result.tmp", 0600);
 }
 
+constexpr const char* kBackRecords[] = {"player.prev", "player.prev.next", "player.allow", "player.back"};
+
 int remove_locked(const std::string& why)
 {
     struct stat ds, ss;
@@ -936,14 +938,13 @@ int remove_verb(int argc, char** argv)
         return usage();
     bool flash = !strcmp(argv[2], "flash"), empty = none(slot) && none(slot + ".new") && none(slot + ".gone");
     bool recs = false;
-    const char* recn[] = {"player.prev", "player.prev.next", "player.allow", "player.back"};
-    for (const char* n : recn)
+    for (const char* n : kBackRecords)
         recs = recs || (flash && !none(data + "/" + n));
     if (empty && !recs)
         return done(kOk, "none");
     int rc = lock();
     std::string left;
-    for (const char* n : recn)
+    for (const char* n : kBackRecords)
         if (rc == kOk && recs && !rm_entry(n))
             left += (left.empty() ? "" : ", ") + std::string(n);
     if (!left.empty()) {
@@ -995,6 +996,13 @@ int clean_locked()
             ok = false;
         ok = rm_entry("player.job") && ok;
     }
+    Unit u = unit();
+    PrevLine p;
+    if (u.has_pin && allow_parse(line_of(data + "/player.allow"), p) && p.build != u.build)
+        ok = rm_entry("player.allow") && ok;
+    if (u.has_pin && prev_parse(line_of(data + "/player.prev"), p) && p.build != u.build)
+        for (const char* n : {"player.prev", "player.prev.next", "player.back"})
+            ok = rm_entry(n) && ok;
     return fd::fsync_dir(data) && ok ? kOk : kFile;
 }
 
@@ -1051,6 +1059,9 @@ int pick(int argc)
             rc = kBusy;
         if (rc == kOk)
             rc = remove_locked("pin");
+        for (const char* n : kBackRecords)
+            if (rc == kOk && !rm_entry(n))
+                note(std::string("pin removal: go back record left: ") + n);
         if (rc == kOk && !result("fune " + st.version + " removed: for fune " + st.pin_version))
             note("pin removal: no result written");
         unlock();

@@ -1107,10 +1107,11 @@ bool Sys::update_run()
         update_note(UpdateNote::Result, ("data copy, " + why).c_str(), info);
         return false;
     }
-    if (!set_run_note("funeos.older", upt_info_.sign == UptSign::Older ? "older" : "")) {
+    if (!set_run_note("funeos.older", upt_info_.sign == UptSign::Older ? "older" : "") ||
+        !set_run_note("funeos.armver", upt_info_.version)) {
         UptInfo info;
         info.other = upt_result_text("arm");
-        update_note(UpdateNote::Result, "older note not written", info);
+        update_note(UpdateNote::Result, "arm notes not written", info);
         return false;
     }
 #endif

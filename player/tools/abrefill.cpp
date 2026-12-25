@@ -24,7 +24,8 @@ int usage()
 {
     fprintf(stderr, "usage: funeos-abrefill [--misc DEV] [show|reset|unbootable|recovery|bootloader|clear|result|early|entry|"
                     "install-exit]\n"
-                    "       funeos-abrefill [--misc DEV] arm [--player-off] [--older] update|reflash FILE\n"
+                    "       funeos-abrefill [--misc DEV] arm [--player-off] [--older] [--version V] "
+                    "update|reflash FILE\n"
                     "       funeos-abrefill [--misc DEV] crash [package] [adb]\n"
                     "       funeos-abrefill md5 NAME [BYTES] | md5 disk OFFSET BYTES\n"
                     "       funeos-abrefill dump NAME MD5FILE | dump disk OFFSET BYTES MD5FILE\n"
@@ -331,6 +332,11 @@ int main(int argc, char** argv)
     i += off;
     bool older = op == "arm" && i < argc && strcmp(argv[i], "--older") == 0;
     i += older;
+    std::string version;
+    if (op == "arm" && i + 1 < argc && strcmp(argv[i], "--version") == 0) {
+        version = argv[i + 1];
+        i += 2;
+    }
     bool pkg = op == "crash" && i < argc && strcmp(argv[i], "package") == 0;
     bool adb = op == "crash" && i + pkg + 1 == argc && strcmp(argv[i + pkg], "adb") == 0;
     if (op == "arm" ? !update || i + 2 != argc : i + pkg + adb != argc)
@@ -388,6 +394,7 @@ int main(int argc, char** argv)
                 std::function<std::string(uint32_t)> before;
                 if (off)
                     before = [&env](uint32_t seq) { return player_off(env.own_seq, seq); };
+                env.version = version;
                 std::string why = fd::upd_arm(env, kind == "update" ? fd::RecKind::Update : fd::RecKind::Reflash,
                                               argv[i + 1], before, nullptr, older);
                 if (!why.empty()) {

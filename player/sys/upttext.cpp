@@ -39,7 +39,7 @@ std::string upt_arm_text(const std::string& why)
         return "installed firmware unknown, use a computer";
     if (why == "no file" || why.rfind("file not in ", 0) == 0)
         return f + " not found";
-    if (why.rfind("container: ", 0) == 0 || why.rfind("statement seq ", 0) == 0 ||
+    if (why.rfind("container: ", 0) == 0 || why.rfind("statement seq ", 0) == 0 || why == "another version" ||
         why.find(" above its partition") != std::string::npos)
         return f + " failed the check";
     if (why == "the player update was not removed")

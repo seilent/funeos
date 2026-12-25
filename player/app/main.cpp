@@ -16967,6 +16967,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         gpu_depth2 = FD_DEV_FLAG(dev, "depth2");
         up_probe = FD_DEV_FLAG(dev, "upprobe");
         bool third = gpu_depth2 || gl::depth2_any();
+        if (up_probe) {
+            uint64_t kb = gpu_pool_bytes(App::gpu_classes(true), third || Presenter::kScanCopy ? 3 : 2) >> 10;
+            up_probe = kb <= (uint64_t)board::kGpuPoolKb;
+            if (!up_probe)
+                fprintf(stderr,
+                        "funeos: dev/upprobe is off: with its %d buffers the gl pool is %llu KiB, its bound %ld KiB\n",
+                        kGpuProbeBufs, (unsigned long long)kb, board::kGpuPoolKb);
+        }
         GlConfig gc;
         gc.exe = access((dev + "/funeos-gl").c_str(), F_OK) == 0 ? dev + "/funeos-gl" : "/usr/bin/funeos-gl";
         if constexpr (board::kPlayerPkg) {

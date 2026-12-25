@@ -303,7 +303,7 @@ constexpr bool kExfatTreePass = false;
 constexpr bool kExfatUtf8Charset = false;
 constexpr const char* kMount = "/mnt/sd_0";
 constexpr const char* kMountRoot = "";
-constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro";
+constexpr const char* kVfatData = "codepage=936,iocharset=utf8,utf8,shortname=mixed,errors=remount-ro";
 constexpr const char* kCardGroup = "iocharset=utf8";
 constexpr const char* kCardMask = "";
 constexpr int kDataMode = 0644;

@@ -287,7 +287,7 @@ constexpr bool kExfatTreePass = true;
 constexpr bool kExfatUtf8Charset = false;
 constexpr const char* kMount = "/usr/data/mnt/sd_0";
 constexpr const char* kMountRoot = "";
-constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro,noatime,gid=1010,fmask=0007,dmask=0007";
+constexpr const char* kVfatData = "codepage=936,iocharset=utf8,utf8,shortname=mixed,errors=remount-ro,noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr const char* kCardGroup = "nodelayed_meta,noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr const char* kCardMask = "noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr int kDataMode = 0640;

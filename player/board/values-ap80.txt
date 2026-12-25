@@ -292,7 +292,7 @@ trait kExfatTreePass 0
 trait kExfatUtf8Charset 0
 trait kMount "/mnt/sd_0"
 trait kMountRoot ""
-trait kVfatData "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro"
+trait kVfatData "codepage=936,iocharset=utf8,utf8,shortname=mixed,errors=remount-ro"
 trait kCardGroup "iocharset=utf8"
 trait kCardMask ""
 trait kMtp 0

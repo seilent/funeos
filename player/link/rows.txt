@@ -43,7 +43,7 @@ display|led|led|choice|LED|off,low,mid,high|OFF,LOW,MID,HIGH||||boardOnly
 display|background|background|choice|BACKGROUND|gray,black|GRAY,BLACK||||boardOnly
 display|accentHue|accentHue|range|ACCENT|||0|350|10|
 display|accentOff|accentOff|toggle|ACCENT OFF|off,on|OFF,ON||||
-display|bootLogo|bootLogo|choice|BOOT LOGO|fune,picture|FUNE,PICTURE||||boardOnly
+display|bootLogo|bootLogo|choice|BOOT LOGO|fune,picture,original|FUNE,PICTURE,ORIGINAL||||boardOnly
 display|scale|-|info|SCALE||1.5||||readOnly
 display|batteryPercent|batteryPercent|toggle|BATTERY PERCENT|off,on|OFF,ON||||
 display|statusVolume|statusVolume|toggle|STATUS VOLUME|off,on|OFF,ON||||

@@ -330,6 +330,10 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             stayed = stayed || differs;
             continue;
         }
+        if (k == "bootLogo" && kv.second == "original" && !own_logo_there()) {
+            stayed = true;
+            continue;
+        }
         if (k == "bootLogo" && kv.second == "picture" && known[k] != "picture") {
             stayed = true;
             continue;

@@ -363,6 +363,18 @@ std::string exe_dir()
     return s == std::string::npos ? "." : p.substr(0, s);
 }
 
+std::string shot_own_logo(const std::string& data)
+{
+    std::string path = data + "/logo.own";
+    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+        if (ftruncate(fd, kOwnLogoBytes) != 0)
+            fprintf(stderr, "funeos: shot: %s: %s\n", path.c_str(), strerror(errno));
+        ::close(fd);
+    }
+    return path;
+}
+
 long rss_kb()
 {
     FILE* f = fopen("/proc/self/status", "r");
@@ -7648,6 +7660,8 @@ std::string fonts_dir();
                 shot_prefs.set(pr, 0);
                 app.set_prefs(&shot_prefs);
             }
+            if (which == "bootlogo" && board::kBootLogoOwn)
+                app.set_own_logo(shot_own_logo(dirs.data));
             bool parked = which == "scrobble" && f.size() > 4 && f[4] == "parked";
             if (parked)
                 acts.push_back({at - 100, [&app](int t) { app.set_scrob_parked(1, t); }});
@@ -7764,7 +7778,15 @@ std::string fonts_dir();
         } else if (how == "bootlogo") {
             std::string which = f.size() > 3 ? f[3] : "";
             std::string img = env("FUNEOS_SHOT_PICTURES", "");
-            if (which == "row") {
+            if (board::kBootLogoOwn)
+                app.set_own_logo(shot_own_logo(dirs.data));
+            if (which == "row" || (which == "original" && board::kBootLogoOwn)) {
+                if (which == "original") {
+                    Prefs pr = shot_prefs.get();
+                    pr.boot_logo = kBootOriginal;
+                    shot_prefs.set(pr, 0);
+                    app.set_prefs(&shot_prefs);
+                }
                 acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::BootLogo, t); }});
             } else if (which == "pictures" || which == "nopictures") {
                 std::vector<std::string> names;
@@ -17848,6 +17870,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         app.set_charge(sys->charge_available());
         app.set_speed_ok(sys->speed_ok());
     }
+    if (board::kBootLogoOwn)
+        app.set_own_logo(dirs.data + "/logo.own", [] {
+            if (spawn_wait({"/etc/init.d/S36_funeos_logo", "start"}) != 0)
+                fprintf(stderr, "funeos: boot logo write not started\n");
+        });
     if (host_power)
         app.set_powered(host_power->powered());
     app.eq_store().attach(&persist, dirs.data, dirs.root);

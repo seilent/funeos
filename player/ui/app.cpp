@@ -19590,6 +19590,7 @@ SettingsInfo App::settings_info() const
     i.web = web_send_ != nullptr;
     i.backups = !eqs_.backups().empty();
     i.boot_busy = boot_listing_ || boot_converting_;
+    i.boot_own = own_logo_there();
 #ifdef FD_BOARD_A105
     i.restorable = (bool)restore_;
 #endif

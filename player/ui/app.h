@@ -872,6 +872,11 @@ public:
                         bool web = false, LogBy by = LogBy::Unit);
     bool boot_logo_shown() const { return boot_preview_.w > 0; }
     bool boot_logo_valid() const { return boot_valid_; }
+    void set_own_logo(std::string path, std::function<void()> write = nullptr)
+    {
+        own_logo_ = std::move(path);
+        own_write_ = std::move(write);
+    }
     void boot_logo_preview(Image img, bool confirm, int64_t now);
     void boot_logo_pictures(std::vector<std::string> names, int64_t now);
     bool backup_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::ImportSettings; }
@@ -7558,6 +7563,9 @@ private:
     bool link_ren_done_ = false, link_ren_ok_ = false;
     Image boot_preview_, boot_ready_;
     std::vector<std::string> boot_names_;
+    std::string own_logo_;
+    bool own_logo_there() const;
+    std::function<void()> own_write_;
     bool boot_started_ = false, boot_valid_ = false, boot_listing_ = false, boot_converting_ = false, boot_pick_ = false,
          boot_down_ = false;
     uint64_t backup_seq_ = 0;

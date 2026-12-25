@@ -270,13 +270,15 @@ const std::vector<DataPath>& data_paths()
         {"model", K},
         {"player.floor", K},
         {"player.left", K},
+        {"logo.own", K},
+        {"logo.own.md5", K},
     };
     return paths;
 }
 
 const std::vector<const char*>& data_never()
 {
-    static const std::vector<const char*> never = {"*.tmp", ".complete", ".carried"};
+    static const std::vector<const char*> never = {"*.tmp", ".complete", ".carried", "logo.own.new"};
     return never;
 }
 

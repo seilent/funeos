@@ -112,7 +112,7 @@ std::string scrob_word(const ScrobRowView& v)
     return "";
 }
 const char* kOffKeyNames[] = {"all", "play only", "none"};
-const char* kBootLogoNames[] = {"fune", "picture"};
+const char* kBootLogoNames[] = {"fune", "picture", "original"};
 const char* kFourthKeyNames[] = {"play/pause", "previous"};
 const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kBackgroundNames[] = {"gray", "black"};
@@ -523,7 +523,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::Background, "background", kBackgroundNames[(int)prefs_.background], false);
     row(Key::Accent, "accent", "", false);
     out.back().swatch = true;
-    if (!host && board::kBootLogo)
+    if (!host && (board::kBootLogo || (board::kBootLogoOwn && info_.boot_own)))
         row(Key::BootLogo, "boot logo", info_.boot_busy ? "converting" : kBootLogoNames[prefs_.boot_logo], false);
     if (board::kScaleRow)
         row(Key::Scale, "scale", scale_text(), true);
@@ -1363,7 +1363,6 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::ChargeLimit:
     case Key::SwapKeys:
     case Key::FourthKey:
-    case Key::BootLogo:
     case Key::ColorScheme:
     case Key::Background:
     case Key::HoldScreen:
@@ -1405,6 +1404,8 @@ std::vector<int> SettingsPage::codes(Key k) const
         return {(int)OutputGain::High, (int)OutputGain::Mid, (int)OutputGain::Low};
     case Key::ChargeSpeed:
         return {500, 300};
+    case Key::BootLogo:
+        return {kBootFune, board::kBootLogoOwn ? kBootOriginal : kBootPicture};
     case Key::Width:
         return std::vector<int>(std::begin(kWidths), std::end(kWidths));
     case Key::Led:

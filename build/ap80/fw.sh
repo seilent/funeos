@@ -92,6 +92,8 @@ player_files() {
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/devctl" "$o/datatable" "${fonts[@]}"; do
         [[ -f $f ]] || die "no $f, run player/build.sh mips"
     done
+    grep -q "^ours=.*$(md5sum < "$repo/build/ap80/rootfs/etc/funeos/logo.raw" | cut -c1-32)" \
+        "$repo/build/ap80/rootfs/etc/init.d/S36_funeos_logo" || die "S36_funeos_logo's ours lacks the md5 of etc/funeos/logo.raw"
     release_keys "$o"
     hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
     devctl_check "$o/$arch/funeos" "$o/$arch/funeos" "$(cat "$o/devctl")"

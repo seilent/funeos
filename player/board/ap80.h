@@ -131,6 +131,7 @@ constexpr bool kQwerty = false;
 constexpr bool kScaleRow = true;
 constexpr bool kBackgroundRow = false;
 constexpr bool kBootLogo = false;
+constexpr bool kBootLogoOwn = true;
 constexpr bool kStyleUi = false;
 constexpr bool kStyleListed = false;
 constexpr bool kStyleTail = false;

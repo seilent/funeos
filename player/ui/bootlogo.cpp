@@ -1,3 +1,5 @@
+#include <sys/stat.h>
+
 #include "../board/board.h"
 #include "../lib/art.h"
 #include "../lib/bootlogo.h"
@@ -28,6 +30,14 @@ void App::apply_boot_logo(int was, int word)
         return;
     if (word == kBootFune)
         boot_post(BootJob::Clear);
+    if (own_write_ && persist_ && prefs_ && prefs_->flush())
+        persist_->call(own_write_);
+}
+
+bool App::own_logo_there() const
+{
+    struct stat st;
+    return !own_logo_.empty() && ::stat(own_logo_.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size == kOwnLogoBytes;
 }
 
 void App::boot_poll(int64_t now)

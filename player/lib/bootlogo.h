@@ -8,7 +8,8 @@ class Arena;
 enum class CoverCode;
 
 constexpr int kBootLogoQuality = 90;
-enum BootWord { kBootFune, kBootPicture };
+constexpr long kOwnLogoBytes = 692224;
+enum BootWord { kBootFune, kBootPicture, kBootOriginal };
 
 struct BootLogoState {
     bool valid = false, present = false;

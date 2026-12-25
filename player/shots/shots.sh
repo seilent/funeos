@@ -407,7 +407,8 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
 keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(saver:r:20000 saver:h:20000 saver:e:30000:3em
     saver:k:20000:3em saver:m:50000:qm4 saver:n:25000:3em saver:s1:35000:qj saver:q:60000)
-[[ $board == ap80 ]] && shot_list+=(settings:500:editkey:codec)
+[[ $board == ap80 ]] && shot_list+=(settings:500:editkey:codec settings:500:bootlogo:row settings:500:bootlogo:original
+    settings:500:editkey:bootlogo)
 [[ $board == pb ]] && shot_list+=(t3c:2000 lypad:1000:0 lypad:1000:1 lypad:1000:3 lypad:1000:end apps:500
     apps:500:longname ringpress:0:home:held:282:30 ringpress:0:home:held:286:30 ringpress:0:home:held:250:62
     ringpress:0:home:held:250:65 qpfocus:1000 qpctx:1000 saver:e:5000:cjk saver:e:14000

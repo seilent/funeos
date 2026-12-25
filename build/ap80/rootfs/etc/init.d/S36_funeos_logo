@@ -5,6 +5,8 @@ img=$r/etc/funeos/logo.raw
 len=692224
 pages=338
 fail=$r/data/funeos/logo.fail
+own=$r/data/funeos/logo.own
+ours=4df1ff77af6c1ef1350e6064426ca458
 
 say() {
     echo "funeos-logo: $*" 2> /dev/null >> "$r/dev/kmsg"
@@ -39,9 +41,74 @@ protect() {
     wp=
 }
 
+lock() {
+    i=0
+    [ -d "$r/tmp/funeos" ] || mkdir -p "$r/tmp/funeos"
+    command exec 8> "$r/tmp/funeos/funeos-logo.lock" || { say "lock not opened, logo left"; return 1; }
+    while :; do
+        rc=0
+        "$r/usr/bin/funeos-flock" -n 8 || rc=$?
+        [ $rc != 0 ] || return 0
+        [ $rc = 1 ] || { say "funeos-flock exit $rc, logo left"; return 1; }
+        i=$((i + 1))
+        [ $i -lt 60 ] || { say "another write still runs after 60 s, logo left"; return 1; }
+        sleep 1
+    done
+}
+
+pick() {
+    [ "$(sed -n 's/^bootLogo=//p' "$r/data/funeos/settings.ini" 2> /dev/null | tail -n 1)" = original ] || return
+    [ -f "$own" ] || return
+    if [ "$(wc -c < "$own")" = $len ] && [ "$(sum "$own")" = "$(cat "$own.md5" 2> /dev/null)" ]; then
+        img=$own
+    else
+        say "logo.own is damaged, not used"
+    fi
+}
+
+blank() {
+    od -An -v -tx1 -w2048 | awk '/[0-9a-e]/ {k++} END {print NR, NR - k}'
+}
+
+keep() {
+    [ ! -e "$own" ] || return 0
+    a=$(sum "$dev")
+    case " $ours $want " in
+        *" $a "*)
+            say "$n holds a funeOS logo, not kept"
+            return 0
+            ;;
+    esac
+    p=$(head -c $len "$dev" | blank)
+    x=$(count "$(ndump "$dev" 2048)" "ECC failed")
+    case $p in
+        "$pages 0") ;;
+        "$pages "*)
+            say "$n holds blank pages, not kept"
+            return 0
+            ;;
+        *)
+            say "$n does not read whole, logo left"
+            return 1
+            ;;
+    esac
+    [ "$x" = "$(count "$s" "ECC failed")" ] || { say "$n reads with ECC failed $x, logo left"; return 1; }
+    if head -c $len "$dev" > "$own.new" && sync && [ "$(wc -c < "$own.new")" = $len ] &&
+        [ "$(sum "$own.new")" = "$a" ] && echo "$a" > "$own.md5" && sync && [ "$(cat "$own.md5")" = "$a" ] &&
+        mv -f "$own.new" "$own" && sync; then
+        say "logo of $n kept"
+        return 0
+    fi
+    rm -f "$own.new"
+    say "logo of $n not copied, logo left"
+    return 1
+}
+
 write() {
     [ ! -e "$r/data/funeos/dev/nologo" ] || return
     [ -d "$r/data/funeos" ] || return
+    lock || return
+    pick
     [ "$(wc -c < "$img")" = $len ] || return
     n=$(sed -n 's/^\(mtd[0-9]*\): 00280000 00020000 "logo"$/\1/p' "$r/proc/mtd")
     [ "$(echo $n | wc -w)" = 1 ] || return
@@ -57,10 +124,12 @@ write() {
     mac=$(sed -n 's/.* bt_mac=\([^ ]*\).*/\1/p' "$r/proc/cmdline")
     [ "$(dd if="$dev" bs=4096 skip=576 count=1 2> /dev/null | head -c 12)" = "$mac" ] ||
         { give_up "block 18 of $n does not hold bt_mac"; return; }
+    keep || return
     tail=$(rest "$dev")
     set -- "$r"/sys/bus/platform/devices/jz-sfc*/sfc_write_protect
     [ $# = 1 ] && [ -f "$1" ] || { give_up "no single jz-sfc sfc_write_protect"; return; }
-    [ "$(cat "$1")" = protected ] || { give_up "sfc_write_protect does not read protected"; return; }
+    [ "$(cat "$1")" = protected ] || echo 1 > "$1"
+    [ "$(cat "$1")" = protected ] || { say "sfc_write_protect does not read protected, logo left"; return; }
     wp=$1
     trap protect EXIT
     trap 'exit 1' TERM INT HUP

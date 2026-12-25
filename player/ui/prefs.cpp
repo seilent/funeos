@@ -29,7 +29,7 @@ const char* kUsbModes[] = {"storage", "charge", "audio", "mtp", "prompt", "web"}
 static_assert(std::size(kUsbModes) == (size_t)UsbMode::Web + 1);
 const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
 const char* kOffKeys[] = {"all", "play", "none"};
-const char* kBootLogos[] = {"fune", "picture"};
+const char* kBootLogos[] = {"fune", "picture", "original"};
 const char* kHolds[] = {"screen", "keys", "both"};
 const char* kFourthKeys[] = {"play", "previous"};
 const char* kClocks[] = {"24h", "12h", "off"};
@@ -466,7 +466,7 @@ std::string prefs_text(const Prefs& p)
     kv("lockKnob", p.lock_knob ? "on" : "off");
     kv("powerMenu", p.power_menu ? "on" : "off");
     kv("screenOffKeys", kOffKeys[(int)p.off_keys]);
-    if (board::kBootLogo)
+    if (board::kBootLogo || board::kBootLogoOwn)
         kv("bootLogo", kBootLogos[p.boot_logo]);
     if (board::kHasHold)
         o += hold_lines(p.hold_set);
@@ -936,8 +936,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                     p.clock = (ClockMode)i;
         } else if (k == "bootLogo") {
             p.boot_logo = kBootFune;
-            for (int i = 0; i < 2; i++)
-                if (v == kBootLogos[i])
+            for (int i = 0; i < 3; i++)
+                if (v == kBootLogos[i] && i != (board::kBootLogoOwn ? kBootPicture : kBootOriginal))
                     p.boot_logo = i;
         } else if (k == "screenOffKeys") {
             for (int i = 0; i < 3; i++)

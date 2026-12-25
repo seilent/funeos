@@ -132,6 +132,7 @@ trait kQwerty 1
 trait kBackgroundRow 1
 trait kRtGrant 0
 trait kBootLogo 0
+trait kBootLogoOwn 0
 trait kStyleUi 0
 trait kStyleListed 0
 trait kStyleTail 0

@@ -1238,6 +1238,16 @@ link() {
     echo "./$p l 777 link $target" >> "$manifest"
 }
 
+gpu_floor_line() {
+    local n v
+    n=$("$repo/build/lib/trait.sh" "$b" kGpuFloorNode) || die "no kGpuFloorNode in the $b board facts"
+    [[ -n $n ]] || return 0
+    v=$("$repo/build/lib/trait.sh" "$b" kGpuFloorRestHz) || die "no kGpuFloorRestHz in the $b board facts"
+    [[ $n =~ ^/sys/class/devfreq/[A-Za-z0-9_-][A-Za-z0-9.,_-]*$ && $v =~ ^[1-9][0-9]*$ ]] ||
+        die "kGpuFloorNode '$n' and kGpuFloorRestHz '$v', want a devfreq node and its release frequency"
+    echo "$n $v"
+}
+
 text() {
     local mode=$1 p=$2 g=$dir/gen/$2
     mkdir -p "$(dirname "$g")"
@@ -1260,7 +1270,7 @@ stage_image() {
 }
 
 stage_rootfs() {
-    local p d f a m tag path files tc lics n= size ver wr wf jail=
+    local p d f a m tag path files tc lics n= size ver wr wf jail= gf
     hook_kernel check
     stage_inputs
     fall_check "$o/fallback"
@@ -1391,6 +1401,8 @@ stage_rootfs() {
         1) ;;
         *) die "no kExfatReadOnly in the $b board facts" ;;
     esac
+    gf=$(gpu_floor_line) || exit 1
+    [[ -z $gf ]] || echo "$gf" | text 644 etc/funeos/gpufloor
     md5sum < "$o/$arch/funeos" | cut -c1-32 | text 644 etc/funeos/build
     ver=$(version_of "$o/$arch/funeos") || exit 1
     echo "$ver" | text 644 etc/funeos/version
@@ -1583,7 +1595,7 @@ syntax() {
 }
 
 stage_verify() {
-    local bad f n blocks bsz uuid tops pre=squashfs-root extra rc lab=system.img mach=
+    local bad f n blocks bsz uuid tops pre=squashfs-root extra rc lab=system.img mach= gf
     t=$dir/verify
     hook_kernel check
     stage_inputs
@@ -1831,6 +1843,14 @@ EOF
     elif [[ -n $(conf bringup) ]]; then
         [[ ! -e $t/rn/$(conf bringup) ]] || die "/$(conf bringup) in a normal image"
         echo "fw-$b: no /$(conf bringup) (normal image)"
+    fi
+    gf=$(gpu_floor_line) || exit 1
+    if [[ -n $gf ]]; then
+        [[ $(cat "$t/rn/etc/funeos/gpufloor") == "$gf" && $(wc -l < "$t/rn/etc/funeos/gpufloor") == 1 ]] ||
+            die "etc/funeos/gpufloor is not the one line of kGpuFloorNode and kGpuFloorRestHz"
+        echo "fw-$b: gpufloor $gf"
+    else
+        [[ ! -e $t/rn/etc/funeos/gpufloor ]] || die "etc/funeos/gpufloor in the image, and the $b board facts name no node"
     fi
     hook_verify_extra
     python3 "$repo/build/lib/rootset.py" "$t/rn" - "$b" - "$dir/$b.files"

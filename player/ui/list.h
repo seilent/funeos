@@ -34,8 +34,11 @@ struct Cell {
 
 constexpr int kRowLines = (int)(tok::nameLines >> kFxBits);
 
+constexpr uint16_t kWholeLine = 0xFFFF;
+
 struct RowLines {
     uint16_t cut[2][std::max(1, 2 * (kRowLines - 1))] = {};
+    uint16_t end[2] = {kWholeLine, kWholeLine};
     uint8_t n[2] = {1, 1};
     int16_t add[2] = {};
 };

@@ -195,6 +195,8 @@ public:
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
     bool draw_name(Canvas& c, int dy, int dx = 0);
     int name_dy(int* top = nullptr) const;
+    std::string name_line() const;
+    std::string album_line(const Role& r, const std::string& s) const;
     int block_bands(Rect* out, int cap) const;
     Rect name_prev_{};
     Rect ring_band() const;

@@ -141,7 +141,7 @@ size_t block_n(const TextBlock& b) { return std::max<size_t>(1, b.lines.size());
 std::string_view block_line(const std::string& s, const TextBlock& b, size_t k)
 {
     std::string_view v = s;
-    return b.lines.size() < 2 ? v : v.substr(b.lines[k].first, b.lines[k].second - b.lines[k].first);
+    return b.lines.empty() ? v : v.substr(b.lines[k].first, b.lines[k].second - b.lines[k].first);
 }
 
 void block_rows(Fonts& f, const TextStyle& st, const std::string& s, const TextBlock& b, int& top, int& bottom)

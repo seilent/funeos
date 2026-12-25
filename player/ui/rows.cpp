@@ -809,7 +809,8 @@ namespace {
 
 bool row_part(const RowLines& l, int t, int k, size_t from, size_t size, size_t& b, size_t& e)
 {
-    size_t lb = k ? l.cut[t][2 * k - 1] : 0, le = k + 1 < l.n[t] ? l.cut[t][2 * k] : SIZE_MAX;
+    size_t lb = k ? l.cut[t][2 * k - 1] : 0;
+    size_t le = k + 1 < l.n[t] ? l.cut[t][2 * k] : l.end[t] == kWholeLine ? SIZE_MAX : l.end[t];
     b = std::clamp(lb, from, from + size) - from;
     e = std::max(std::clamp(le, from, from + size) - from, b);
     return e > b;
@@ -997,10 +998,12 @@ void list_row_lines(Fonts& f, const Row& r, RowLines& out)
     thread_local TextBlock b;
     std::pair<size_t, size_t> ln[kRowLines];
     size_t k = 0;
+    bool cut = false;
     auto take = [&](std::string_view s, const TextStyle& st, int w64, size_t from, size_t lines) {
         wrap_block(f, st, s, w64, {1, lines, Break::Greedy, 0, label}, b, 0);
         for (size_t i = 0; i < b.lines.size() && k < most; i++)
             ln[k++] = {from + b.lines[i].first, from + b.lines[i].second};
+        cut = !b.lines.empty() && b.lines.back().second < s.find_last_not_of(' ') + 1;
     };
     auto keep = [&](int t, const TextStyle& st) {
         out.n[t] = (uint8_t)std::max<size_t>(1, k);
@@ -1009,7 +1012,9 @@ void list_row_lines(Fonts& f, const Row& r, RowLines& out)
             out.cut[t][2 * i - 1] = (uint16_t)ln[i].first;
         }
         out.add[t] = (int16_t)((out.n[t] - 1) * (f.ascent(st.px) + f.descent(st.px)));
+        out.end[t] = cut ? (uint16_t)ln[k - 1].second : kWholeLine;
         k = 0;
+        cut = false;
     };
     if (label) {
         LabelAt l = label_at(f, r, 0);
@@ -1040,13 +1045,19 @@ void list_row_lines(Fonts& f, const Row& r, RowLines& out)
         size_t rest = joins && b.lines.size() > 1 ? b.lines[1].first : r.album.size();
         if (joins && rest < r.album.size() && rest == b.lines[0].second)
             joins = false;
-        if (k == most) {
-            ln[k - 1].second = at + r.album.size();
+        if (k == most && !cut) {
+            size_t end = r.album.find_last_not_of(' ') + 1, e = end;
+            if (room > 0 && bidi_first_rtl(r.album)) {
+                wrap_block(f, ss, r.album, room, {1, 1}, b, 0);
+                e = b.lines.empty() ? end : b.lines[0].second;
+            }
+            cut = e < end;
+            ln[k - 1].second = at + (cut ? e : r.album.size());
         } else if (joins) {
             ln[k - 1].second = at + (rest < r.album.size() ? b.lines[0].second : r.album.size());
             if (rest < r.album.size())
                 take(std::string_view(r.album).substr(rest), ss, right64 - x64, at + rest, most - k);
-        } else {
+        } else if (k < most) {
             take(r.album, ss, right64 - x64, at, most - k);
         }
     }
@@ -1423,10 +1434,12 @@ void warm_list_row(const Row& r, std::vector<WarmText>& out)
         warm_add(out, divider_role().style(), r.primary);
         return;
     }
+    RowLines l = r.lines;
+    l.end[0] = l.end[1] = kWholeLine;
     auto lines = [&](const TextStyle& st, const std::string& s, int t, size_t from) {
-        for (int k = 0; k < r.lines.n[t]; k++) {
+        for (int k = 0; k < l.n[t]; k++) {
             size_t b = 0, e = s.size();
-            if (r.lines.n[t] < 2 || row_part(r.lines, t, k, from, s.size(), b, e))
+            if (l.n[t] < 2 || row_part(l, t, k, from, s.size(), b, e))
                 warm_add(out, st, row_part_text(s, b, e));
         }
     };
@@ -1950,8 +1963,8 @@ bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& nam
         return pre.span64(*l, b, e, w) ? w : f.span64(ts, *l, b, e);
     };
     auto step = [&](size_t p, size_t end) { return cluster_next(*l, p, end); };
-    wrap_ranges(rows, l->text, rtl ? x64 - in.x0 * 64 : in.x1 * 64 - x64, (size_t)lines, std::cref(width),
-                std::cref(step));
+    int room64 = rtl ? x64 - in.x0 * 64 : in.x1 * 64 - x64;
+    wrap_ranges(rows, l->text, room64, (size_t)lines, std::cref(width), std::cref(step));
     Rect keep = c.clip();
     c.set_clip(in.intersect(keep));
     bool ok = l->complete;
@@ -1961,7 +1974,10 @@ bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& nam
     if (base.size() < n)
         base.resize(n);
     for (size_t i = 0; i < n; i++) {
-        f.run_into(runs[i], ts, *l, rows[i].first, i + 1 == n ? l->text.size() : rows[i].second);
+        size_t e = rows[i].second;
+        if (i + 1 == n)
+            e = fit_end(l->text, rows[i].first, e, room64, std::cref(width), std::cref(step), rtl);
+        f.run_into(runs[i], ts, *l, rows[i].first, e);
         base[i] = t.y1 - px(tok::boxInset + tok::boxCaptionBase + (fx)(n - 1 - i) * pitch);
     }
     ok = lift_lines(f, runs.data(), n, base.data(), x64, in, rtl) && ok;

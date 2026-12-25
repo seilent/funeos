@@ -35,6 +35,8 @@ std::vector<std::pair<size_t, size_t>> wrap_ranges(std::string_view s, int width
 void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s, int width64, size_t max_rows,
                  const std::function<int(size_t, size_t)>& width, const std::function<size_t(size_t, size_t)>& step,
                  bool path = false, bool gt = false, const std::function<bool(size_t)>& breaks = nullptr);
+size_t fit_end(std::string_view s, size_t b, size_t e, int width64, const std::function<int(size_t, size_t)>& width,
+               const std::function<size_t(size_t, size_t)>& step, bool right = false);
 size_t cluster_next(const TextLayout& l, size_t p, size_t end);
 bool unit_gap(std::string_view s, size_t space);
 std::vector<std::string> wrap_lines(Fonts& f, const TextStyle& st, const std::string& s, int width64, size_t max_lines);
@@ -48,6 +50,7 @@ size_t wrap_text(std::vector<std::string>& out, Fonts& f, const TextStyle& st, s
                  size_t max_lines);
 const std::vector<std::pair<size_t, size_t>>& kept_lines(Fonts& f, const TextStyle& st, std::string_view s, int width64,
                                                          size_t max_lines);
+std::string one_line(Fonts& f, const TextStyle& st, const std::string& s, int width64);
 void line_run(GlyphRun& out, Fonts& f, const TextStyle& st, std::string_view s, size_t b, size_t e, int keep = 1);
 void block_room(TextBlock& b, size_t n);
 bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,

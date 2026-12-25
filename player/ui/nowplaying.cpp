@@ -644,7 +644,7 @@ size_t NowPlaying::title_glow_text(const Shown& t, const Drop& d, int dy)
     for (size_t i = 0; i < n; i++) {
         GlowText& g = title_text_[i];
         g.st = glow_role(line).style();
-        if (b.lines.size() > 1)
+        if (!b.lines.empty())
             g.s.assign(s, b.lines[i].first, b.lines[i].second - b.lines[i].first);
         else
             g.s.assign(s);

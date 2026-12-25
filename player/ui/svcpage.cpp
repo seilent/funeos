@@ -1043,12 +1043,15 @@ void SvcPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
     if (mode_ != Mode::Album)
         return;
     Rect art;
+    std::string artist, album;
     {
         Scope scope(Fit::Std, "svc.block");
         int ax = px(tok::albumArtX), ay = px(tok::albumArtTop), side = std_px(tok::tileL);
         art = {ax, ay, ax + side, ay + side};
+        artist = album_line(role::npArtist, subtitle_);
+        album = album_line(role::npAlbum, title_);
     }
-    album_leave_bands(fonts_, subtitle_.c_str(), title_.c_str(), art, px(rows_top()), pane(), r, p);
+    album_leave_bands(fonts_, artist.c_str(), album.c_str(), art, px(rows_top()), pane(), r, p);
 }
 
 Rect SvcPage::act_press(Canvas& c, int64_t now)
@@ -1485,9 +1488,19 @@ uint64_t SvcPage::block_version() const
     return stamp_text(stamp_mix({(uint64_t)mode_, (uint64_t)ui_scheme()}), title_);
 }
 
+std::string SvcPage::album_line(const Role& r, const std::string& s) const
+{
+    return one_line(fonts_, r.style(), s, px(canvas_w() - tok::edge) * 64 - to64(tok::edge));
+}
+
+std::string SvcPage::name_line() const
+{
+    return one_line(fonts_, role::detailName.style(), title_, kPortraitW * 64 - to64(tok::hubEdge));
+}
+
 Rect SvcPage::name_band() const
 {
-    const LineEdge& e = name_edge_.at(fonts_, role::detailName.style(), title_.c_str());
+    const LineEdge& e = name_edge_.at(fonts_, role::detailName.style(), name_line().c_str());
     int nb = px(tok::detailNameBaseline) + std::max(0, name_dy());
     return Rect{0, nb - e.up - 1, kPortraitW, nb + e.down}.intersect(kScreen);
 }
@@ -1497,7 +1510,7 @@ bool SvcPage::draw_name(Canvas& c, int dy, int dx)
     if (mode_ != Mode::Artist)
         return true;
     int d = name_dy();
-    bool ok = draw_clipped(c, fonts_, role::detailName.style(), title_, to64(tok::hubEdge) + dx * 64,
+    bool ok = draw_clipped(c, fonts_, role::detailName.style(), name_line(), to64(tok::hubEdge) + dx * 64,
                            px(tok::detailNameBaseline) + std::max(0, d) + dy, alpha256(role::detailName.alpha),
                            {px(tok::hubEdge) + dx, 0, kPortraitW + dx, kPortraitH}, {}, kWhite);
     return ok && d >= 0;
@@ -1505,7 +1518,7 @@ bool SvcPage::draw_name(Canvas& c, int dy, int dx)
 
 int SvcPage::name_dy(int* top) const
 {
-    return mode_ == Mode::Artist ? name_drop(fonts_, chrome_, title_, top) : 0;
+    return mode_ == Mode::Artist ? name_drop(fonts_, chrome_, name_line(), top) : 0;
 }
 
 void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
@@ -1519,11 +1532,12 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
         {
             Scope scope(Fit::Std, "svc.block");
             Rect clip{px(tok::edge), 0, px(canvas_w() - tok::edge), kPortraitH};
+            std::string artist = album_line(role::npArtist, subtitle_), album = album_line(role::npAlbum, title_);
             bool drawn = bare || draw_album_header(c, fonts_);
-            drawn = draw_clipped(c, fonts_, role::npArtist.style(), subtitle_, to64(tok::edge), px(tok::npTextTop),
+            drawn = draw_clipped(c, fonts_, role::npArtist.style(), artist, to64(tok::edge), px(tok::npTextTop),
                                  alpha256(role::npArtist.alpha), clip, {}, kWhite) &&
                     drawn;
-            drawn = draw_clipped(c, fonts_, role::npAlbum.style(), title_, to64(tok::edge), px(tok::npAlbumBaseline),
+            drawn = draw_clipped(c, fonts_, role::npAlbum.style(), album, to64(tok::edge), px(tok::npAlbumBaseline),
                                  alpha256(role::npAlbum.alpha), clip, {}, kWhite) &&
                     drawn;
             if (!drawn)

@@ -242,11 +242,26 @@ void block_ranges(Ranges& out, std::vector<int>& wide, std::string_view s, int w
     wrap_ranges(out, s, width64, w.max_lines, width, step, w.path, w.gt);
     size_t end = s.find_last_not_of(' ') + 1;
     if (!out.empty() && out.size() >= w.max_lines && out.back().second < end)
-        out.back().second = end;
+        out.back().second = fit_end(s, out.back().first, out.back().second, width64, width, step);
     for (size_t k = 0; fill && k < out.size(); k++)
         wide.push_back(width(out[k].first, out[k].second));
 }
 
+}
+
+size_t fit_end(std::string_view s, size_t b, size_t e, int width64, const std::function<int(size_t, size_t)>& width,
+               const std::function<size_t(size_t, size_t)>& step, bool right)
+{
+    size_t end = s.find_last_not_of(' ') + 1;
+    if (e >= end || (!right && !bidi_first_rtl(s.substr(b))))
+        return end;
+    while (e < end) {
+        size_t q = step(e, end);
+        if (width(b, q) > width64)
+            break;
+        e = q;
+    }
+    return s.substr(0, e).find_last_not_of(' ') + 1;
 }
 
 bool unit_gap(std::string_view s, size_t space)
@@ -603,6 +618,14 @@ const std::vector<std::pair<size_t, size_t>>& kept_lines(Fonts& f, const TextSty
     old->used = tick;
     old->lines = b.lines;
     return old->lines;
+}
+
+std::string one_line(Fonts& f, const TextStyle& st, const std::string& s, int width64)
+{
+    if (!bidi_first_rtl(s))
+        return s;
+    const Ranges& rows = kept_lines(f, st, s, width64, 1);
+    return rows.empty() ? s : s.substr(rows[0].first, rows[0].second - rows[0].first);
 }
 
 void line_run(GlyphRun& out, Fonts& f, const TextStyle& st, std::string_view s, size_t b, size_t e, int keep)

@@ -198,7 +198,7 @@ struct PushDone {
     int64_t free = -1;
 };
 
-enum class FetchVerdict : uint8_t { More, Text, Empty, Rejected, Failed };
+enum class FetchVerdict : uint8_t { More, Text, Empty, Instrumental, Rejected, Failed };
 
 class FetchReader {
 public:

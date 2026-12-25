@@ -345,8 +345,9 @@ FetchVerdict LrclibChain::read(int status, const std::string& body, std::string&
         synced = j.has_synced && !j.instrumental && !lyric_blank(j.synced);
         bool plain = j.has_plain && !j.instrumental && !lyric_blank(j.plain);
         if (!synced && !plain) {
-            after(false, round_ == Round::First && j.instrumental);
-            return FetchVerdict::Empty;
+            bool ends = round_ == Round::First && j.instrumental;
+            after(false, ends);
+            return ends ? FetchVerdict::Instrumental : FetchVerdict::Empty;
         }
         t = std::move(synced ? j.synced : j.plain);
     }
@@ -725,7 +726,7 @@ FetchVerdict NeteaseChain::read(int status, const std::string& body, std::string
     }
     if (nolyric || (!uncollected && raw.find(kNeteaseInstrumental) != std::string::npos)) {
         phase_ = Phase::Done;
-        return FetchVerdict::Empty;
+        return FetchVerdict::Instrumental;
     }
     if (!uncollected && raw.size() > kLrcCap) {
         at_++;

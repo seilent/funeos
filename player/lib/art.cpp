@@ -4715,7 +4715,10 @@ bool ArtService::fetch_job(LrcJob& j, LrcDone& d)
         j.ro = ro;
         return true;
     }
-    uint8_t flags = d.read == FetchVerdict::Empty ? kReqEmpty : d.read == FetchVerdict::Rejected ? kReqRejected : 0;
+    uint8_t flags = d.read == FetchVerdict::Empty          ? kReqEmpty
+                    : d.read == FetchVerdict::Instrumental ? kReqEmpty | kReqInstrumental
+                    : d.read == FetchVerdict::Rejected     ? kReqRejected
+                                                           : 0;
     if (flags && j.req && rec)
         tabs_.reqs.put({key, j.req, lk, (uint8_t)j.src, flags, 0, (uint16_t)today_}, today_);
     return false;
@@ -5094,7 +5097,10 @@ void ArtService::skip_job(const LrcJob& j, LrcDone& d)
         r.flags = kReqEmpty | kReqPhone;
         if (!r.key)
             continue;
-        if (!tabs_.reqs.put(r, today_))
+        FetchRec had;
+        bool own = tabs_.reqs.get(r.kind, r.key, r.req, had) && (had.flags & kReqInstrumental) &&
+                   fetch_req_live(had, today_);
+        if (!own && !tabs_.reqs.put(r, today_))
             break;
         d.taken++;
     }

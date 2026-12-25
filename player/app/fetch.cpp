@@ -1455,8 +1455,12 @@ bool Fetch::prepare(Want& w, int64_t now)
         if (!url_parse(a.req.url, u) || !u.tls() || (!a.req.hosts.empty() && !url_in(u, a.req.hosts)))
             continue;
         uint64_t key = req_key(a.req);
-        if (std::any_of(w.p.reqs.begin(), w.p.reqs.end(), [key](const FetchRec& r) { return r.req == key; }))
+        auto had = std::find_if(w.p.reqs.begin(), w.p.reqs.end(), [key](const FetchRec& r) { return r.req == key; });
+        if (had != w.p.reqs.end()) {
+            if (had->flags & kReqInstrumental)
+                next_src(w);
             continue;
+        }
         w.a = std::move(a);
         w.a_key = key;
         w.a_host = s.gate(u.host);

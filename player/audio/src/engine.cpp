@@ -177,6 +177,24 @@ void xfade_mix(uint8_t* b, const uint8_t* a, uint32_t frames, const PcmFormat& f
     }
 }
 
+void Engine::mem_regions(const std::function<void(const std::string&, const void*, size_t)>& add)
+{
+    auto one = [&](const char* name, const void* p, size_t n) {
+        if (p && n)
+            add(name, p, n);
+    };
+    one("eng.ring", ring_.data(), ring_.size());
+    one("eng.ring.live", live_ring_.data(), live_ring_.size());
+    one("eng.ahead", ra_.buf(), ra_.cap());
+    one("eng.ahead.next", xra_.buf(), xra_.cap());
+    one("eng.hist", hist_, size_t(kHistFrames) * 2 * 4);
+    one("eng.hist.in", hist_in_, size_t(kHistFrames) * 2 * sizeof(*hist_in_));
+    one("eng.work", work_, size_t(kMaxBlock) * 2 * sizeof(*work_));
+    one("eng.out", outbuf_, size_t(kMaxBlock) * 2 * 4);
+    one("eng.live.in", live_in_, size_t(kMaxBlock) * 2 * sizeof(*live_in_));
+    one("eng.stats", stats_, size_t(kMaxStreams) * sizeof(*stats_));
+}
+
 Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
 {
     work_ = new int32_t[kMaxBlock * 2];

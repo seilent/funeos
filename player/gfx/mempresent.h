@@ -53,6 +53,11 @@ public:
     S last() const { return {}; }
     uint32_t frame_presents() const { return frame_presents_; }
     uint32_t fulls() const { return fulls_; }
+    template <class Add> void mem_regions(const Add& add) const
+    {
+        add("present.back", back_buf_.data(), back_buf_.capacity() * sizeof(uint32_t));
+        add("present.fb", mem_fb_.data(), mem_fb_.capacity() * sizeof(uint32_t));
+    }
 
     void present(Rect dirty)
     {

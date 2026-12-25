@@ -120,6 +120,7 @@ public:
     void set_show_lead(int ms) { inner_.set_show_lead(ms); }
     int64_t next_tick(int64_t, int64_t fallback) const { return fallback; }
     PresentMode mode() const { return inner_.mode(); }
+    template <class Add> void mem_regions(const Add& add) const { inner_.mem_regions(add); }
     uint32_t frame_presents() const { return inner_.frame_presents(); }
     uint32_t fulls() const { return inner_.fulls(); }
     uint32_t commits() const { return commits_; }

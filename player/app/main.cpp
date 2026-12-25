@@ -20669,9 +20669,17 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         if (memres.due()) {
             auto named = [&](std::vector<MemRegion>& v) {
+                auto add = [&](const std::string& n, const void* at, size_t len) {
+                    if (at && len)
+                        v.push_back({n, at, len});
+                };
                 app.mem_regions(v);
-                fonts.mem_regions([&](const std::string& n, const void* p, size_t len) { v.push_back({n, p, len}); });
+                fonts.mem_regions(add);
                 art.mem_regions(v);
+                p.mem_regions(add);
+                player.queue().mem_regions(add);
+                if (engine)
+                    engine->mem_regions(add);
             };
             for (const std::string& l : memres.pass(app.probe_rest() && in.all_up(), named, now_ns() / 1000000))
                 log_info("%s\n", l.c_str());

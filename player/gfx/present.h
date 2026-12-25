@@ -117,6 +117,12 @@ public:
     int64_t rest_at() const;
     bool take_pace(PaceFrame& f);
     std::string describe() const;
+    template <class Add> void mem_regions(const Add& add) const
+    {
+        add("present.back", back_buf_.data(), back_buf_.capacity() * sizeof(uint32_t));
+        add("present.band", band_.data(), band_.capacity() * sizeof(uint32_t));
+        add("present.fb", mem_fb_.data(), mem_fb_.capacity() * sizeof(uint32_t));
+    }
     int64_t show_at(int64_t now_ms, bool = true) const { return now_ms + show_lead_ms_; }
     int period_ms() const { return 16; }
     int64_t period_us() const { return te_t_ / 1000; }
@@ -314,6 +320,12 @@ public:
     PresentMode mode() const { return mode_; }
     bool kick() const { return kick_; }
     std::string describe() const;
+    template <class Add> void mem_regions(const Add& add) const
+    {
+        add("present.back", back_.data(), back_.capacity() * sizeof(uint16_t));
+        add("present.ram", ram_.data(), ram_.capacity() * sizeof(uint16_t));
+        add("present.rambuf", rambuf_.data(), rambuf_.capacity() * sizeof(uint16_t));
+    }
     bool flips() const { return two_; }
     void set_touch_mark(const std::string&) {}
     void begin_frame(int64_t, int64_t) {}
@@ -498,6 +510,7 @@ public:
     PresentMode mode() const { return mem_.mode(); }
     bool kick() const { return kick_; }
     std::string describe() const;
+    template <class Add> void mem_regions(const Add& add) const { mem_.mem_regions(add); }
     int64_t show_at(int64_t now_ms, bool learn = true) const { return mem_.show_at(now_ms, learn); }
     int period_ms() const { return mem_.period_ms(); }
     int64_t period_us() const { return period_ns_ > 0 ? period_ns_ / 1000 : 16667; }

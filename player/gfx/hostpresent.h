@@ -41,6 +41,11 @@ public:
     PresentMode mode() const { return wl_on_ ? wl_.mode() : drm_.mode(); }
     bool kick() const { return !wl_on_ && drm_.kick(); }
     std::string describe() const;
+    template <class Add> void mem_regions(const Add& add) const
+    {
+        drm_.mem_regions(add);
+        wl_.mem_regions(add);
+    }
     int64_t show_at(int64_t now_ms, bool learn = true) const
     {
         return wl_on_ ? wl_.show_at(now_ms) : drm_.show_at(now_ms, learn);

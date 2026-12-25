@@ -3,6 +3,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <pthread.h>
@@ -655,6 +656,7 @@ public:
     bool take_loud(LoudDone& d) { return loud_done_.pop(d); }
     size_t rt_bytes() const { return rt_bytes_; }
     size_t locked_bytes() const { return locked_bytes_; }
+    void mem_regions(const std::function<void(const std::string&, const void*, size_t)>& add);
 
 private:
     enum MixOp : int {

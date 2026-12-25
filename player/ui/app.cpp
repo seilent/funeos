@@ -35577,6 +35577,14 @@ void App::mem_regions(std::vector<MemRegion>& out) const
     if (const Image* o = np_.backdrop_old())
         mem_region(out, "bd.prev", o->mem);
     saver_.mem_regions(out);
+    for (const WordSet& w : words_)
+        for (const WordSet::Raster& r : w.r) {
+            mem_region(out, "words", r.cov);
+            mem_region(out, "words", r.color.buf.pix);
+            mem_region(out, "words", r.color.mask);
+            mem_region(out, "words", r.l1.v);
+            mem_region(out, "words", r.l1.m);
+        }
     const FrameScratch& sc = frame_scratch();
     for (const FrameScratch::Level& l : sc.lv) {
         mem_region(out, "scratch", l.px);

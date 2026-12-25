@@ -76,6 +76,7 @@ public:
     bool take_pace(PaceFrame&) { return false; }
     PresentMode mode() const { return mem_.mode(); }
     bool kick() const { return kick_; }
+    template <class Add> void mem_regions(const Add& add) const { mem_.mem_regions(add); }
     std::string describe() const
     {
         PresentMode m = mem_.mode();

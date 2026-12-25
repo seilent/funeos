@@ -59,6 +59,11 @@ public:
 
     uint32_t count() const { return uint32_t(entries_.size()); }
     size_t capacity() const { return entries_.capacity(); }
+    template <class Add> void mem_regions(const Add& add) const
+    {
+        add("queue", entries_.data(), entries_.capacity() * sizeof(Entry));
+        add("queue.order", order_.data(), order_.capacity() * sizeof(uint32_t));
+    }
     bool empty() const { return entries_.empty(); }
     bool shuffle() const { return shuffle_; }
     Repeat repeat() const { return repeat_; }

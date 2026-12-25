@@ -142,6 +142,8 @@ public:
     static std::atomic<int> inject_eio_at;
 
     bool ok() const { return buf_ != nullptr; }
+    const uint8_t* buf() const { return buf_; }
+    uint32_t cap() const { return cap_; }
     bool open_current(const std::string& path, bool carry = false);
     bool open_next(const std::string& path);
     void adopt_current(const std::string& path, std::shared_ptr<StreamSource> s);

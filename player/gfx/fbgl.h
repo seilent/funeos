@@ -36,6 +36,11 @@ public:
     PresentMode mode() const { return mem_.mode(); }
     bool kick() const { return kick_; }
     std::string describe() const;
+    template <class Add> void mem_regions(const Add& add) const
+    {
+        mem_.mem_regions(add);
+        add("present.read", rb_px_.data(), rb_px_.capacity() * sizeof(uint32_t));
+    }
     int64_t show_at(int64_t now_ms, bool learn = true) const;
     int period_ms() const { return mem_.period_ms(); }
     int64_t period_us() const { return board::kFbPeriodNs / 1000; }

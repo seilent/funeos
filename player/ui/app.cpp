@@ -9695,6 +9695,12 @@ void App::words_ops(Frame& f, Rect in, int alpha) const
         np_.lyric_ops(f, op_ids(OpFamily::Np).first, in, alpha);
 }
 
+bool App::over_moves() const
+{
+    return over_moving_ || (over_ == Over::Volume && vol_.moving(now_)) ||
+           (over_ == Over::Adjust && adj_hud_.moving(now_));
+}
+
 void App::page_np(int64_t now)
 {
     np_apart(false);
@@ -9706,7 +9712,9 @@ void App::page_np(int64_t now)
         np_.hold_backdrop(now);
     np_.slide_step(now);
     NowPlaying::PageKey k = np_.page_key(now);
-    if (!(k == page_np_)) {
+    bool fades = np_.apart() && over_moves() && np_.idle_moving(now) && k.track == page_np_.track &&
+                 k.view == page_np_.view;
+    if (!fades && !(k == page_np_)) {
         Rect r = np_.page_band(page_np_, k);
         page_t_ = now;
         page_log_.add(page_ver_, page_ver_ + 1, r);
@@ -49839,10 +49847,8 @@ bool App::under_stands() const
 
 bool App::under_due() const
 {
-    bool moves = over_moving_ || (over_ == Over::Volume && vol_.moving(now_)) ||
-                 (over_ == Over::Adjust && adj_hud_.moving(now_));
     return under_stands() && backend_.layer_whole(kOvPage, page_ver_) &&
-           (!moves || !backend_.copy_owed(kOvPage, page_ver_));
+           (!over_moves() || !backend_.copy_owed(kOvPage, page_ver_));
 }
 
 bool App::under_drop(const char* why, bool fades)
@@ -52589,7 +52595,9 @@ void App::vol_ops(int64_t now, Presenter& p)
     HudHooks h(*this, false);
     ShowOpts o;
     o.commit = true;
-    o.extra = std::exchange(words_dirty_, false) || page_full_ ? kScreen : Rect{};
+    constexpr int mx = kPortraitW / 2, my = kPortraitH / 2;
+    Rect mark = std::exchange(words_dirty_, false) ? Rect{mx, my, mx + 1, my + 1} : Rect{};
+    o.extra = page_full_ ? kScreen : mark;
     page_full_ = false;
     fd::Shown shown = show(over_fr_, hud_src(false), p, now, h, o);
     if (mini_ && shown != fd::Shown::Held)

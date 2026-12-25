@@ -3564,6 +3564,7 @@ private:
     void lyrics_step(int d, bool coarse, int64_t now);
     void open_lyrics_keyboard(int64_t now);
     KbRequest lyrics_request() const;
+    bool over_moves() const;
     void page_np(int64_t now);
     bool np_apart_due() const;
     void np_apart(bool open);

@@ -584,6 +584,22 @@ void Usb::poll()
     apply();
     feedback();
     sink();
+    Look l{state_, online_, was_bound_, current_};
+    steady_ = l == look_ ? std::min(steady_ + 1, kUsbSteady) : 0;
+    look_ = std::move(l);
+}
+
+bool Usb::at_rest(int online) const
+{
+    if (steady_ < kUsbSteady || online != online_ || !ev_.empty())
+        return false;
+    if (dialog_ || storage_waits_ || storage_held_ || answer_owed_)
+        return false;
+    if (watch_ || tries_ || lone_ || stuck_ms_ >= 0 || mtp_busy())
+        return false;
+    if (adb_pid_ > 0 || off_pending_ || off_retry_ || off_owed_ || debug_waits_ || mark_waits_ || want_debug_ != debug_)
+        return false;
+    return true;
 }
 
 UsbMode Usb::effective() const

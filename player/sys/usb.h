@@ -55,6 +55,7 @@ class Usb {
 public:
     Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops, Mtp* mtp = nullptr);
     void set_online(int v) { online_ = v; }
+    bool at_rest(int online) const;
     void poll();
     void mtp_poll();
     void mtp_quit(int64_t bound_ms);
@@ -159,6 +160,18 @@ private:
     bool ask_ = true;
     std::string state_;
     int gone_ = 0, online_ = -1;
+    struct Look {
+        std::string state;
+        int online = -1;
+        bool bound = false;
+        UsbMode mode = UsbMode::Storage;
+        bool operator==(const Look& o) const
+        {
+            return state == o.state && online == o.online && bound == o.bound && mode == o.mode;
+        }
+    } look_;
+    static constexpr int kUsbSteady = 5;
+    int steady_ = 0;
     bool dialog_ = false, charge_file_ = false, unplug_error_ = false, failed_ = false, row_set_ = false;
     bool fb_want_ = true, fb_failed_ = false;
     bool plugged_ = false, mtp_blocked_ = false, mtp_noted_ = false, switch_noted_ = false, switch_failed_ = false;

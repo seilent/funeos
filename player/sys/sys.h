@@ -91,7 +91,11 @@ public:
     void on_uevent();
     void tick(int64_t now_ms);
     int64_t next_at() const { return next_; }
-    void set_lit(bool on) { lit_ = on; }
+    void set_screen(bool lit, bool moving)
+    {
+        lit_ = lit;
+        moving_ = lit && moving;
+    }
     bool take(SysEvent& e);
 
     SdState sd_state() const { return sd_.state(); }
@@ -407,9 +411,11 @@ private:
     UeventSocket sock_;
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;
-    static constexpr int64_t kCheckMs = 1000;
+    static constexpr int64_t kCheckMs = 1000, kCheckWaitMs = 3000, kStirMs = 5000;
+    bool at_rest() const;
     int64_t next_ = 0, check_at_ = 0, usb_at_ = 0;
-    bool lit_ = true;
+    int64_t stirred_ = 0;
+    bool lit_ = true, moving_ = false;
     int polls_ = 0;
     uint32_t mtp_seen_ = 0;
     bool poweroff_ = false, recovery_ = false, power_wait_ = false, battery_off_ = false, cable_ = false;

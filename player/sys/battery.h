@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -40,6 +41,7 @@ public:
     void changed();
     bool land(int64_t now_ms);
     bool waiting() const { return hurry_; }
+    bool at_rest() const { return quiet_ == 0 && (ext_ || cap_ > std::max(15, lowbatt_)); }
     int capacity() const { return cap_; }
     int raw() const { return raw_; }
     bool charging() const { return status_charging(status_); }

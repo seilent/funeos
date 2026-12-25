@@ -530,9 +530,10 @@ void Sys::drain()
 
 void Sys::dispatch(const Uevent& e)
 {
-    if (e.subsystem == "block")
+    if (e.subsystem == "block") {
         sd_.uevent(e);
-    else if (e.subsystem == "power_supply") {
+        next_ = 0;
+    } else if (e.subsystem == "power_supply") {
         batt_.changed();
     } else if (e.subsystem == "platform" && !e.hold.empty()) {
         read_hold();
@@ -581,7 +582,8 @@ bool Sys::charge_cable()
 
 void Sys::on_uevent()
 {
-    next_ = 0;
+    if (next_ != 0)
+        next_ = -1;
     Uevent e;
     while (sock_.next(e))
         dispatch(e);
@@ -1159,8 +1161,20 @@ bool Sys::update_run()
     return true;
 }
 
+bool Sys::at_rest() const
+{
+    SdState s = sd_.state();
+    if ((s != SdState::Mounted && s != SdState::CardOut) || sd_.pending() || sd_.clearing() || sd_.card_run())
+        return false;
+    if (checking() || sd_.repairing() || formatting() || power_pending() || update_checking() || update_busy())
+        return false;
+    return batt_.at_rest() && usb_.at_rest(batt_.usb()) && !usb_.web_up();
+}
+
 void Sys::tick(int64_t now)
 {
+    if (next_ == 0)
+        stirred_ = now;
     poll_update();
     if (poweroff_)
         return;
@@ -1179,14 +1193,15 @@ void Sys::tick(int64_t now)
     if constexpr (board::kFormatK)
         keep_tick();
     usb_.mtp_poll();
-    bool card = now >= check_at_;
+    int64_t wait = moving_ && now - stirred_ >= kStirMs && at_rest() ? kCheckWaitMs : 0;
+    bool card = now >= check_at_ + wait;
     if (card) {
         check_at_ = now + kCheckMs;
         sd_.check();
         read_hold();
         mtp_card();
     }
-    if (now >= usb_at_ || (!lit_ && card)) {
+    if (now >= usb_at_ + wait || (!lit_ && card)) {
         usb_at_ = check_at_ - (lit_ ? kCheckMs / 2 : 0);
         while (usb_at_ - now < kCheckMs / 2)
             usb_at_ += kCheckMs;
@@ -1204,6 +1219,8 @@ void Sys::tick(int64_t now)
     next_ = std::min(check_at_, usb_at_);
     if (sd_.pending() || power_wait_ || usb_.mtp_waiting() || batt_.waiting())
         next_ = std::min(next_, now + 50);
+    if (next_ <= now)
+        next_ = now + 50;
     if (board::kMtp)
         next_ = std::min(next_, mtp_.next_at(now));
 }

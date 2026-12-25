@@ -124,3 +124,7 @@
 0125-Bluetooth-L2CAP-recheck-the-channel-s-connection-in-shutdown.patch
 0126-exfat-wait-for-direct-io-before-a-size-change.patch
 0127-Bluetooth-L2CAP-Fix-attempting-to-adjust-outgoing-MTU.patch
+0140-tcp-limit-payload-size-of-sacked-skbs.patch
+0141-tcp-tcp_fragment-should-apply-sane-memory-limits.patch
+0142-tcp-add-tcp_min_snd_mss-sysctl.patch
+0143-tcp-enforce-tcp_min_snd_mss-in-tcp_mtu_probing.patch

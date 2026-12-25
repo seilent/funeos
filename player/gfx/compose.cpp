@@ -5421,7 +5421,7 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
         o.next_a = o.xa;
         o.next_b = o.xb;
         o.next_ok = y + 1 < o.yb && affine_span(o.at, y + 1, o.back, o.next_a, o.next_b, o.next_u, o.next_v);
-        if (o.next_ok)
+        if (board::kWarpPrefetch && o.next_ok)
             affine_ahead(o.s, o.at, o.next_a, o.next_b, o.next_u, o.next_v, o.du, o.dv);
     };
     auto* g = c.ops.empty() ? nullptr : &c.ops[0];

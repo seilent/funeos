@@ -160,13 +160,26 @@ constexpr Key kT4PivZoomA[] = {{183, F(0.19)}, {199, F(0.28)}, {216, F(0.36)}, {
                                {266, F(0.69)}, {283, F(0.86)}, {299, F(0.96)}, {333, F(0.98)}, {349, F(1.0)}};
 constexpr int kT4PivHeader = 349, kT4PivCutIn = 299, kT4PivRowsIn = 332;
 constexpr Key kPivCut[] = {{0, 0}, {17, F(0.63)}, {33, F(0.97)}, {50, F(1.0)}};
-constexpr Key kT4PivPivots[] = {{300, 0}, {317, F(0.02)}, {333, F(0.79)}, {350, F(1.0)}};
 constexpr Key kT4PivRowsA[] = {{0, 0},           {17, F(0.06)},  {33, F(0.19)},  {50, F(0.30)},  {67, F(0.40)},
                                {83, F(0.52)},   {100, F(0.64)}, {117, F(0.73)}, {133, F(0.79)}, {150, F(0.86)},
                                {167, F(0.90)}, {183, F(0.95)}, {200, F(0.985)}, {217, F(1.0)}};
 constexpr Key kT4PivRowsS[] = {{17, F(1.035)},  {50, F(1.033)},  {67, F(1.028)},  {83, F(1.025)},
                                {100, F(1.020)}, {117, F(1.018)}, {133, F(1.015)}, {150, F(1.010)},
                                {167, F(1.008)}, {200, F(1.005)}, {233, F(1.003)}, {250, F(1.0)}};
+
+constexpr Key kT4mZoom[] = {{138, F(1.370)}, {154, F(1.317)}, {171, F(1.254)}, {188, F(1.193)}, {204, F(1.135)},
+                            {221, F(1.092)}, {238, F(1.049)}, {254, F(1.027)}, {271, F(1.008)}, {288, F(1.003)},
+                            {304, F(1.0)}};
+constexpr Key kT4mZoomA[] = {{138, F(0.11)}, {154, F(0.39)}, {171, F(0.60)}, {188, F(0.73)}, {204, F(0.78)},
+                             {221, F(0.86)}, {238, F(0.91)}, {254, F(0.94)}, {271, F(0.98)}, {288, F(0.98)},
+                             {304, F(1.0)}};
+constexpr int kT4mHeader = 304, kT4mCutIn = 288, kT3cBackIn = 321;
+constexpr Key kT3cBackA[] = {{0, 0}, {17, F(0.05)}, {33, F(0.13)}, {50, F(0.20)}, {67, F(0.26)}, {83, F(0.34)},
+                             {100, F(0.42)}, {117, F(0.48)}, {133, F(0.59)}, {150, F(0.67)}, {167, F(0.75)},
+                             {183, F(0.84)}, {200, F(0.91)}, {217, F(1.0)}};
+constexpr Key kT3cBackS[] = {{17, F(1.158)}, {33, F(1.135)}, {50, F(1.120)}, {67, F(1.105)}, {83, F(1.090)},
+                             {100, F(1.073)}, {117, F(1.060)}, {133, F(1.048)}, {150, F(1.038)}, {167, F(1.028)},
+                             {183, F(1.018)}, {200, F(1.013)}, {217, F(1.005)}, {233, F(1.003)}, {250, F(1.0)}};
 
 constexpr int kT3aIn = 83, kT3aLand = 450, kT3aFade = 100;
 constexpr fx kT3aRide = F(0.85);
@@ -712,12 +725,16 @@ void PageMove::pop_in(const MoveEnds& e, const MoveForms& f)
     clear(Part::Content);
     if (kind_ == MoveKind::T4m || kind_ == MoveKind::T4a) {
         set(Part::Content, Prop::S, kOne);
-        if (e.col_back)
-            ramp(Part::Content, Prop::A, 0, kOne, ms(tok::motion_t3cBackDelay), ms(tok::motion_t3cBack), Curve::Linear);
-        else if (f.content == ContentForm::Rest || f.content == ContentForm::Step)
+        if (e.col_back) {
+            keys(Part::Content, Prop::A, kT3cBackA, nkeys(kT3cBackA), Curve::Linear, kT3cBackIn);
+            keys(Part::Content, Prop::S, kT3cBackS, nkeys(kT3cBackS), Curve::Linear, kT3cBackIn);
+            set(Part::Content, Prop::PX, fx_mul(kT4GridX, e.sw));
+            set(Part::Content, Prop::PY, fx_mul(kT4GridY, e.sh));
+        } else if (f.content == ContentForm::Rest || f.content == ContentForm::Step) {
             step(Part::Content, Prop::A, 0, kOne, word);
-        else
+        } else {
             ramp(Part::Content, Prop::A, 0, kOne, word, ms(tok::motion_t4mFade), Curve::Linear);
+        }
         return;
     }
     if (f.content == ContentForm::Zoom)
@@ -1007,6 +1024,11 @@ void PageMove::page_in(const MoveEnds& e, const MoveForms& f)
         set(Part::Header, Prop::A, kOne);
     } else if (!e.zoom) {
         step(Part::Header, Prop::A, 0, kOne, hd);
+    } else if (kind_ == MoveKind::T4m) {
+        if (f.header_zoom)
+            zoom_legs(kT4mZoom, nkeys(kT4mZoom), kT4mZoomA, nkeys(kT4mZoomA), e.zoom_x, e.zoom_y, kT4mHeader);
+        else
+            step(Part::Header, Prop::A, 0, kOne, kT4mHeader);
     } else if (!f.header_zoom) {
         step(Part::Header, Prop::A, 0, kOne, hd + hl);
     } else {
@@ -1019,7 +1041,7 @@ void PageMove::page_in(const MoveEnds& e, const MoveForms& f)
     if (e.pivots) {
         int pd = ms(tok::motion_pivotDelay), pl = ms(tok::motion_pivotIn), pf = ms(tok::motion_pivotFade);
         if (kind_ == MoveKind::T4m) {
-            keys(Part::Pivots, Prop::A, kT4PivPivots, nkeys(kT4PivPivots));
+            keys(Part::Pivots, Prop::A, kPivCut, nkeys(kPivCut), Curve::Linear, kT4mCutIn);
         } else if (f.chrome_slide) {
             ramp(Part::Pivots, Prop::X, e.pivot_x, 0, pd, pl, Curve::EaseOut);
             ramp(Part::Pivots, Prop::Y, e.pivot_y, 0, pd, pl, Curve::EaseOut);

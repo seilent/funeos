@@ -278,7 +278,7 @@ const char* rescue_focus(const RescueArgs& a, bool start, bool held)
     if (entry != "crash" && entry != "memory")
         return "";
     if (rescue_board() == kRescueAp80)
-        return entry == "memory" ? "install" : "";
+        return !a.player.empty() ? "builtin" : entry == "memory" ? "install" : "";
     return "safe";
 }
 

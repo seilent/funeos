@@ -36,6 +36,8 @@ const std::vector<RescueRow> kTable = {
 
     {"start", "start fune", kRescueM500 | kRescueAp80, P::Top, S::Always, K::Exit, 0, P::None, nullptr, {}, 0, {},
      A::Row},
+    {"builtin", "built in player", kRescueAp80, P::Top, S::Player, K::Write, 0, P::None, kPlslot,
+     {"remove", "rescue"}, 30, {"use the built in player?"}, A::Row, "the player update will be removed"},
     {"repair", "repair storage", kRescueM500, P::Top, S::NoData, K::Write, 0, P::None, kM500Rec, {"repair"}, 300,
      {"repair storage?"}, A::Row, "checks the dap's storage and keeps its data"},
     {"install", "install m500.upt", kRescueM500, P::Top, S::Image, K::Write, 0, P::None, kM500Rec,
@@ -144,9 +146,10 @@ const std::vector<RescueRow> kTable = {
      {"restore this backup?"}, A::Row, nullptr, "EQ, balance and volume limits stay"},
     {"backupsback", "back", kRescueVR, P::Backups, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
-    {"more", "more", kRescueVR | kRescueA105 | kRescueNw, P::None, S::Always, K::More, 0, P::None, nullptr, {}, 0, {},
-     A::Row},
-    {"topback", "back", kRescueVR | kRescueNw, P::None, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
+    {"more", "more", kRescueVR | kRescueA105 | kRescueNw | kRescueAp80, P::None, S::Always, K::More, 0, P::None,
+     nullptr, {}, 0, {}, A::Row},
+    {"topback", "back", kRescueVR | kRescueNw | kRescueAp80, P::None, S::Always, K::Back, 0, P::Top, nullptr, {}, 0,
+     {}, A::Row},
 };
 
 }

@@ -391,6 +391,8 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     }
     v.player = a.entry == "package" || slot || (ask && strcmp(ask->id, "builtin") == 0) ||
                (head == "toast" && tail == "builtinfail");
+    if (v.player)
+        a.player = "v0.5.1";
     bool known = ask || tail == "keepold" || tail == "nocard" || tail == "carderrors" || tail == "cardunknown" ||
                  tail == "nodata" || tail == "on" || tail == "confirm";
     if (head == "top" && a.entry != "key" && !known && rescue_line(a).empty()) {

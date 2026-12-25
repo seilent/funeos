@@ -87,7 +87,7 @@ private:
     void end_live(bool pause_phone, const char* why, int64_t now, bool reopen = false, bool loud = false);
     int reopens_in(const std::string& path, int64_t now);
     void engine_ended(int64_t now, const char* trigger);
-    void stream_stopped(int64_t now);
+    void stream_stopped(int64_t now, bool played);
     std::string phone_of(const std::string& path) const;
     std::string status_of(const std::string& phone) const;
     bool pcm_running(const std::string& path) const;

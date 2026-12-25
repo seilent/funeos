@@ -9690,7 +9690,7 @@ void App::page_np(int64_t now)
         page_log_.add(page_ver_, page_ver_ + 1, r);
         page_ver_++;
         page_np_take(k);
-        if (over_ == Over::Sheet)
+        if (over_card(over_))
             over_show_ = true;
         else if (over_ != Over::PullDown)
             over_dirty_ = true;

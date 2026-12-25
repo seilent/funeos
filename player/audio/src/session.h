@@ -57,6 +57,7 @@ public:
     void park(uint32_t key);
     bool yielded() const { return yielded_; }
     bool ended() const { return ended_; }
+    void end_here();
     uint32_t took_live() const { return took_live_; }
     bool handle(const EngineEvent& ev);
     bool stale_started() const { return stale_started_; }

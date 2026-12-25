@@ -626,6 +626,7 @@ private:
     static bool runs(const std::vector<Held>& list, bool run = true);
     void push_start(uint32_t slot, bool paused, int64_t up, bool post, const Build* b = nullptr, uint32_t ms = 0);
     void requeue();
+    void removed(bool tail);
     void readopt();
     static void build(Build& b);
     static void arrange(Build& b);
@@ -837,7 +838,7 @@ private:
          line_live_ask_ = false, line_play_ = false, line_plug_ = false, lane_mute_ = false;
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
-    bool queue_saved_ = false, queue_gone_ = false;
+    bool queue_saved_ = false, queue_gone_ = false, cut_end_ = false;
     mutable uint32_t home_rev_ = ~0u, home_n_ = 0;
     mutable bool home_area_ = false, home_other_ = false;
     Home saved_home_ = Home::Card;

@@ -22,7 +22,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     sheet:500:playlists hold:300 hold:600 t13:120 t13:400
     t13x:80 t14:50:albums t14:100:albums t14:150:albums t14:500:albums t14:50:songs t14:100:songs t14:150:songs t14:500:songs t14x:60:albums t14x:120:albums t14x:60:songs t14x:120:songs np np:1000:4 np:7000:saveroff npartist:1000 nphour:1000 nptitle:1000 npswap:100
     npswap:250 gswipe:48:np fav:500 fav:500:tap fav:500:broken fav:500:off fav:500:card np:1000:1:low queue:150 queue:1500 queue:1500:@1 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
-    queue:500:head queue:500:count queue:500:headclear queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 vol:300 vol:3000 vol:300:home vol:300:tilt:200:60 vol:300:tiltup:200:60:250 usbdialog:150
+    queue:500:head queue:500:count queue:500:headclear queue:500:removed queue:500:removelast queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 vol:300 vol:3000 vol:300:home vol:300:tilt:200:60 vol:300:tiltup:200:60:250 usbdialog:150
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff storage:500:working storage:500:working:card
     mount:500:wait mount:500:repair mount:500:scannew mount:500:checkcard mount:500:scannew+vol mount:500:scannew:99999
     rescan:500 rescan:500:1 rescan:500:99999 rescan:500+vol rescan:500:end rescan:500:fail rescan:500:nocard rescan:500:rebuild settings:500:scanning settings:500:notread settings:500:scanfailed settings:500:errors settings:500:notread:50000 settings:500:notread:3:blur

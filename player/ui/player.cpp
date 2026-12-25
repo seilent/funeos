@@ -2311,10 +2311,11 @@ Commit Player::finish()
     if (b->arm_gen == arm_gen_)
         end_clear();
     uint32_t rev = std::max(b->rev, q_.rev() + 1);
-    if ((hit || session_.ended()) && stopped() && last_status_ == fa::Session::Status::Playing) {
+    bool cut = std::exchange(cut_end_, false);
+    if (!cut && (hit || session_.ended()) && stopped() && last_status_ == fa::Session::Status::Playing) {
         int row = q_.row_of_key(last_key_);
         book_end(session_.ended() ? track() : row >= 0 ? track_at(q_.slot_of((uint32_t)row)) : kNone);
-    } else {
+    } else if (!cut) {
         write_spot(-1, true);
     }
     if (b->kept >= 0)
@@ -2988,23 +2989,39 @@ bool Player::play_entry(uint32_t key, uint32_t ms, bool paused)
     return ok;
 }
 
+void Player::removed(bool tail)
+{
+    bool end = tail && !q_.empty() && q_.repeat() != fa::Repeat::All;
+    if (q_.empty())
+        queue_gone_ = true;
+    else if (tail && !end)
+        q_.select_slot(0);
+    if (eng_ && end) {
+        start_drop("end");
+        session_.end_here();
+        cut_end_ = true;
+    } else if (eng_) {
+        requeue();
+    } else if (end || q_.empty()) {
+        shown_ = fa::Session::Status::Stopped;
+    }
+    save_queue();
+    save_state();
+}
+
 bool Player::remove_at(uint32_t slot)
 {
     if (slot >= q_.count())
         return false;
     uint32_t row = q_.row_at(slot);
+    bool tail = !stopped() && slot == q_.current_slot() && slot + 1 == q_.count();
+    if (tail)
+        write_spot(-1, true);
     if (!q_.remove_slot(slot))
         return false;
-    if (q_.empty())
-        queue_gone_ = true;
     if (row < rows_.size())
         rows_.erase(rows_.begin() + row);
-    if (eng_)
-        requeue();
-    else if (q_.empty())
-        shown_ = fa::Session::Status::Stopped;
-    save_queue();
-    save_state();
+    removed(tail);
     return true;
 }
 
@@ -3035,6 +3052,11 @@ void Player::drop_tracks(const std::vector<uint32_t>& tracks, const std::vector<
         h.paths = paths;
         hold(std::move(h));
     }
+    bool tail = !stopped() && !q_.empty();
+    for (uint32_t s = q_.current_slot(); tail && s < q_.count(); s++)
+        tail = std::find(tracks.begin(), tracks.end(), track_at(s)) != tracks.end();
+    if (tail)
+        write_spot(-1, true);
     bool gone = false;
     for (uint32_t s = q_.count(); s-- > 0;) {
         if (std::find(tracks.begin(), tracks.end(), track_at(s)) == tracks.end())
@@ -3048,14 +3070,7 @@ void Player::drop_tracks(const std::vector<uint32_t>& tracks, const std::vector<
     }
     if (!gone)
         return;
-    if (q_.empty())
-        queue_gone_ = true;
-    if (eng_)
-        requeue();
-    else if (q_.empty())
-        shown_ = fa::Session::Status::Stopped;
-    save_queue();
-    save_state();
+    removed(tail);
 }
 
 void Player::clear()
@@ -4028,11 +4043,12 @@ bool Player::tick(int64_t now)
         log_event("funeos: %s\n", st == fa::Session::Status::Playing ? "playing" : st == fa::Session::Status::Paused ? "paused" : "stopped");
     bool hit = eng_ && !restored && st == fa::Session::Status::Stopped &&
                last_status_ == fa::Session::Status::Playing && !session_.ended() && session_.stop_hit();
+    bool cut = std::exchange(cut_end_, false);
     if (!restored && (st == fa::Session::Status::Playing || moved))
         idle_key_ = 0;
-    if (eng_ && moved && !restored && !hit)
+    if (eng_ && moved && !restored && !hit && !cut)
         write_spot(-1, false);
-    if (eng_ && !restored && st != last_status_ && last_status_ == fa::Session::Status::Playing) {
+    if (eng_ && !restored && !cut && st != last_status_ && last_status_ == fa::Session::Status::Playing) {
         int row = q_.row_of_key(left_key);
         if (st == fa::Session::Status::Stopped && session_.ended())
             book_end(track());
@@ -4086,6 +4102,7 @@ void Player::push_start(uint32_t slot, bool paused, int64_t up, bool post, const
     start_asked_ = key_at(slot);
     lost_key_ = 0;
     asking_ = true;
+    cut_end_ = false;
     held_fails_.clear();
     fail_reset();
     paused = paused || line_hold();

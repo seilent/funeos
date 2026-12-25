@@ -489,6 +489,14 @@ void Session::stop_all()
     start_pos_rate_ = 0;
 }
 
+void Session::end_here()
+{
+    guard();
+    stop_all();
+    cur_key_ = q_->empty() ? 0 : q_->key(q_->current_row());
+    ended_ = true;
+}
+
 bool Session::run_stops(uint32_t run, uint32_t key)
 {
     bool one = q_->repeat() == Repeat::One && key == cur_key_;

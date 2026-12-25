@@ -11338,8 +11338,9 @@ void App::run_queue_verb(const std::string& verb, uint32_t slot, int64_t now)
     if (!player_)
         return;
     ListView& l = queue_.pane();
+    bool gone = false;
     if (verb == "remove") {
-        player_->remove_at(slot);
+        gone = player_->remove_at(slot);
     } else if (verb == "play next") {
         uint32_t cur = player_->slot();
         if (player_->play_next_at(slot))
@@ -11352,6 +11353,8 @@ void App::run_queue_verb(const std::string& verb, uint32_t slot, int64_t now)
     queue_.sync(now);
     l.ensure_visible(now);
     poll_player(now);
+    if (gone)
+        toast_.show(now, "removed from now playing", sheet_.title);
 }
 
 void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
@@ -23499,16 +23502,31 @@ bool App::sheet_find(SheetAsk& a)
         if (i < 0 || i >= n)
             return false;
         int cur = (int)player_->slot();
-        verbs = {"remove"};
+        std::shared_ptr<const Snapshot> lib = player_->library();
+        uint32_t track = player_->track_at((uint32_t)i);
+        bool song = lib && track < lib->tracks();
+        bool ours = song && lib == hub_.library() && !(books_on() && lib->track(track).kind) && !deleting(track);
         if (i != cur && i != cur + 1)
             verbs.push_back("play next");
+        if (ours && prefs().playlists) {
+            verbs.push_back("add to playlist");
+            t.lists = true;
+        }
         if (i > 0)
             verbs.push_back("move up");
         if (i < n - 1)
             verbs.push_back("move down");
-        std::shared_ptr<const Snapshot> lib = player_->library();
-        if (lib && player_->track_at((uint32_t)i) < lib->tracks())
+        verbs.push_back("remove");
+        if (song)
             verbs.push_back("info");
+        if (ours) {
+            t.index = track;
+            t.tracks = {track};
+            if (lib->track(track).album < lib->albums())
+                verbs.push_back("go to album");
+            if (!go_targets(*lib, track).empty())
+                verbs.push_back("go to artist");
+        }
         t.title = queue_.pane().slot(i).primary;
         t.queue = true;
         t.named = true;
@@ -26907,6 +26925,8 @@ void App::run_entry_verb(const std::string& verb, int64_t now)
                      now))
         return;
     show_lists(now);
+    if (!d)
+        toast_.show(now, "removed from " + list_page_.name(), sheet_.title);
     ListView& l = list_page_.pane();
     if (d && list_page_.rows() > 0)
         l.set_focus(std::clamp((int)to, 0, list_page_.rows() - 1), 0, now, true);

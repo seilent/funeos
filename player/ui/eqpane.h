@@ -200,7 +200,7 @@ private:
         bool find(uint64_t key, int& row, int& col) const override;
     };
 
-    void build(int64_t now, uint64_t focus = 0);
+    void build(int64_t now, uint64_t focus = 0, bool held = false);
     bool other_stage(const ERow& r) const
     {
         return (r.kind == ERow::EarStage && output_ < kEqOutputs) ||

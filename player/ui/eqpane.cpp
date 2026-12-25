@@ -112,7 +112,7 @@ void EqPane::sync(int64_t now)
 bool EqPane::enter_build(int64_t now, bool held, bool land)
 {
     Was was = was_rows(now);
-    build(now);
+    build(now, 0, held);
     if (land) {
         list_.ensure_visible(now);
         list_.scroll().land();
@@ -137,7 +137,7 @@ void EqPane::reset(int64_t now)
     list_.scroll().set(0);
 }
 
-void EqPane::build(int64_t now, uint64_t focus)
+void EqPane::build(int64_t now, uint64_t focus, bool held)
 {
     std::vector<ERow> out;
     int p = output_, base = p % kEqOutputs, c = eq_correction_slot(base);
@@ -220,6 +220,8 @@ void EqPane::build(int64_t now, uint64_t focus)
     bool same = out.size() == rows_.v.size() &&
                 std::equal(out.begin(), out.end(), rows_.v.begin(),
                            [](const ERow& a, const ERow& b) { return row_key(a) == row_key(b); });
+    if (same && held && served_ && enter_at_ >= 0)
+        return;
     uint64_t lit = lit_.row >= 0 && lit_.row < was ? row_key(rows_.v[(size_t)lit_.row]) : 0;
     rows_.v = std::move(out);
     if (!same) {

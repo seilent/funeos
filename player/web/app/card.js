@@ -9,9 +9,36 @@ export const BUSY = {
   usb: 'usb mode changed',
 };
 
+const INTERNAL = {
+  'card full': 'internal storage full',
+  'card read only': 'internal storage read only',
+  'card error': 'internal storage error',
+  'no card': 'internal storage error',
+  'card busy': 'busy',
+  [BUSY.moves]: 'songs were renamed over USB: try again',
+  'the card changed: try again': 'internal storage changed: try again',
+  'bigger than the card': 'bigger than internal storage',
+  'a name the card does not take': 'a name internal storage does not take',
+  'a character the card does not take': 'a character internal storage does not take',
+  'its folder is not on the card': 'its folder is not on internal storage',
+  'the card copy does not match this file': 'the copy on internal storage does not match this file',
+};
+
+export function word(text, area) {
+  return (area && INTERNAL[text]) || text;
+}
+
 export function on(app) {
   const f = app.hello ? app.hello.features : undefined;
   return f !== undefined && ((BigInt(f) >> BigInt(L.F.cardFiles)) & 1n) === 1n;
+}
+
+export function both(app) {
+  return on(app) && app.hello.internal === true;
+}
+
+export function own(area) {
+  return area ? { internal: true } : {};
 }
 
 export async function list(app, dir) {
@@ -46,14 +73,14 @@ export async function list(app, dir) {
   }
 }
 
-export function storage(app) {
-  return app.request('STORAGE_GET', {});
+export function storage(app, area) {
+  return app.request('STORAGE_GET', own(area));
 }
 
-export async function trash(app) {
+export async function trash(app, area) {
   const rows = [];
   for (;;) {
-    const r = await app.request('TRASH_LIST', { offset: rows.length });
+    const r = await app.request('TRASH_LIST', Object.assign({ offset: rows.length }, own(area)));
     const got = r.entry || [];
     rows.push(...got);
     if (!r.more || !got.length)
@@ -120,7 +147,11 @@ export function plan(app, dir, bytes, files, dirs) {
   return app.request('CARD_PLAN', { dir, bytes, files, dirs });
 }
 
-export function why(e) {
+export function why(e, area) {
+  return word(cardWhy(e), area);
+}
+
+function cardWhy(e) {
   if (e.code === L.E.busy && BUSY[e.why])
     return BUSY[e.why];
   if (e.code === L.E.busy && e.why === 'in use')

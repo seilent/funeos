@@ -7,7 +7,9 @@ import { ROW, keyed, scrollbar, pair } from './list.js';
 import * as themes from './themes.js';
 import { walk, picked, entries, TooMany } from '../upload/walk.js';
 import { plan, musicDir } from '../upload/plan.js';
-import { fold, join, split, pathWhy, nameWhy, locked, depthWhy } from '../upload/names.js';
+import {
+  ROOTS, fold, join, split, pathWhy, nameWhy, locked, depthWhy, internal, rel, root,
+} from '../upload/names.js';
 import { PLAYING } from '../upload/run.js';
 import { SLEEPS, PLAYS } from '../player.js';
 import { clock } from './transport.js';
@@ -55,7 +57,10 @@ function battery(s) {
 }
 
 function link(text, fn) {
-  const l = el('span', 'link f-sb9', text);
+  return pressed(el('span', 'link f-sb9', text), fn);
+}
+
+function pressed(l, fn) {
   l.tabIndex = 0;
   l.onclick = fn;
   l.onkeydown = (e) => {
@@ -92,8 +97,9 @@ export class Device {
     this.sel = new Set();
     this.tsel = new Set();
     this.selDir = '';
-    this.store = null;
-    this.storing = null;
+    this.store = [null, null];
+    this.storing = [null, null];
+    this.pick = undefined;
     this.held = null;
     this.busy = false;
     this.seq = 0;
@@ -119,7 +125,8 @@ export class Device {
     app.on('lost', () => {
       this.sel.clear();
       this.tsel.clear();
-      this.store = this.storing = null;
+      this.store = [null, null];
+      this.storing = [null, null];
       this.held = null;
       this.revs = undefined;
       this.figs = undefined;
@@ -139,11 +146,12 @@ export class Device {
       }
     }
     const revs = s.libRev + ':' + s.snapRev;
+    const area = this.area();
     if (this.revs !== undefined && revs !== this.revs)
-      this.refresh('card', 'trash');
+      this.refresh('card', 'trash', ...(area ? ['summary'] : []));
     this.revs = revs;
     const figs = s.cardFreeMiB + ':' + s.cardTotalMiB;
-    if (this.figs !== undefined && figs !== this.figs)
+    if (this.figs !== undefined && figs !== this.figs && (!area || !this.figs.endsWith(':' + s.cardTotalMiB)))
       this.refresh('summary');
     this.figs = figs;
     if (this.batt && this.batt.isConnected)
@@ -194,6 +202,68 @@ export class Device {
     return c && c.page === 'device' ? c.args : {};
   }
 
+  area(args = this.args()) {
+    if (!card.both(this.app))
+      return false;
+    if (args.dir)
+      return internal(args.dir);
+    if (args.internal !== undefined)
+      return args.internal;
+    return this.pick === undefined ? (this.app.state || {}).card === 'out' : this.pick;
+  }
+
+  dir(args) {
+    return args.dir || root(this.area(args));
+  }
+
+  route(sub, area, dir) {
+    const args = { sub };
+    if (dir !== undefined)
+      args.dir = dir;
+    if (card.both(this.app))
+      args.internal = area;
+    return args;
+  }
+
+  settled(args) {
+    if (card.both(this.app) && (this.pick !== undefined || args.dir || args.internal !== undefined ||
+      (this.app.state || {}).card !== undefined))
+      this.pick = args.internal = this.area(args);
+  }
+
+  other(e) {
+    const args = this.args();
+    if (e.code !== L.E.noCard || !this.on() || !card.both(this.app) || args.internal !== undefined || this.area(args))
+      return false;
+    this.pick = args.internal = true;
+    this.redraw();
+    return true;
+  }
+
+  label() {
+    return card.both(this.app) ? 'files' : 'card files';
+  }
+
+  roots(area, deep) {
+    const box = el('div', 'crumbs f-sb9');
+    for (const at of [false, true]) {
+      const s = el('span', 'root ' + (at !== area ? 'go' : deep ? 'on go' : 'on'), ROOTS[Number(at)]);
+      if (at !== area) {
+        const sub = this.sub(this.args());
+        pressed(s, () => {
+          this.sel.clear();
+          this.tsel.clear();
+          this.app.shell.go('device', this.route(sub, at, sub === 'card' ? root(at) : undefined));
+        });
+      } else if (deep) {
+        pressed(s, () => this.cd(root(at)));
+        this.app.drag.target(s, this.dirTarget(root(at)));
+      }
+      box.appendChild(s);
+    }
+    return box;
+  }
+
   on() {
     const c = this.app.shell.cur;
     return !!this.host && !!c && c.page === 'device';
@@ -204,9 +274,10 @@ export class Device {
       accept: (c) => !!c.drag && c.drag.kind === 'files',
       drop: (c) => this.toTrash(c.drag.paths),
     });
-    const all = [['summary', 'summary'], ['card', 'card files'], ['trash', 'trash'], ['queue', 'browser queue']];
+    const all = [['summary', 'summary'], ['card', this.label()], ['trash', 'trash'], ['queue', 'browser queue']];
     return all.filter(([k]) => card.on(this.app) || k === 'summary' || k === 'queue').map(([k, label]) =>
-      [k, label, () => this.app.shell.go('device', { sub: k, dir: k === 'card' ? this.args().dir || '' : undefined }),
+      [k, label, () => this.app.shell.go('device',
+        this.route(k, this.area(), k === 'card' ? this.dir(this.args()) : undefined)),
         k === 'trash' ? trash : null]);
   }
 
@@ -228,6 +299,7 @@ export class Device {
 
   render(host, args, entering) {
     this.host = host;
+    this.settled(args);
     const dev = el('div', 'dev');
     host.appendChild(dev);
     this.box = dev;
@@ -256,7 +328,7 @@ export class Device {
     if (s === 'summary')
       this.summary(dev);
     else if (s === 'card')
-      this.files(dev, args.dir || '', entering);
+      this.files(dev, this.dir(args), entering);
     else if (s === 'trash')
       this.trash(dev, entering);
     else
@@ -316,8 +388,11 @@ export class Device {
       rows.push(['Battery', battery(s)]);
     rows.push(['Address', location.hostname]);
     const cardOn = card.on(this.app);
+    const both = card.both(this.app);
+    const area = this.area();
+    const totals = [['Card', ''], ['Internal storage', '']];
     if (cardOn)
-      rows.splice(2, 0, ['Card', '']);
+      rows.splice(2, 0, ...(both ? totals : totals.slice(0, 1)));
     main.appendChild(data);
     this.progBox = el('div', 'devprog');
     main.appendChild(this.progBox);
@@ -333,51 +408,74 @@ export class Device {
         add(data, el('div', 'k f-b9', k), cell);
       }
     };
-    const show = (st) => {
+    const total = (st, at) => {
       const fs = st.fs === 'vfat' ? 'FAT32' : st.fs === 'exfat' ? 'exFAT' : 'other';
-      rows[2][1] = mib(st.totalMiB) + ', ' + fs;
+      totals[Number(at)][1] = mib(st.totalMiB) + (at ? '' : ', ' + fs);
       put();
-      return this.gauge(st);
+    };
+    const show = (st) => {
+      total(st, area);
+      return this.gauge(st, area);
+    };
+    const lose = (at) => {
+      rows.splice(rows.indexOf(totals[Number(at)]), 1);
+      put();
     };
     if (!cardOn) {
       put();
       return;
     }
-    const slot = this.store ? show(this.store) : el('div', 'gauge wait');
-    if (!this.store)
+    const had = this.store[Number(area)];
+    const slot = had ? show(had) : el('div', 'gauge wait');
+    if (!had)
       put();
     main.insertBefore(slot, data);
     let st;
     const n = this.start();
+    if (both) {
+      main.insertBefore(this.roots(area), slot);
+      if (this.store[Number(!area)])
+        total(this.store[Number(!area)], !area);
+      this.stored(!area).then((o) => {
+        if (n !== this.seq)
+          return;
+        this.store[Number(!area)] = o;
+        total(o, !area);
+      }, () => {
+        if (n === this.seq)
+          lose(!area);
+      });
+    }
     try {
-      st = await this.stored();
+      st = await this.stored(area);
     } catch (e) {
-      if (n !== this.seq)
+      if (n !== this.seq || this.other(e))
         return;
-      rows.splice(2, 1);
-      put();
-      main.replaceChild(el('div', 'err f-sb10', 'storage: ' + card.why(e)), slot);
+      lose(area);
+      main.replaceChild(el('div', 'err f-sb10', 'storage: ' + card.why(e, area)), slot);
       this.loaded();
       return;
     }
     if (n !== this.seq)
       return;
-    this.store = st;
+    this.store[Number(area)] = st;
     main.replaceChild(show(st), slot);
     this.loaded();
   }
 
-  stored() {
-    if (!this.storing) {
-      const p = this.storing = card.storage(this.app).finally(() => {
-        if (this.storing === p)
-          this.storing = null;
+  stored(area) {
+    const at = Number(area);
+    const all = this.storing;
+    if (!all[at]) {
+      const p = all[at] = card.storage(this.app, area).finally(() => {
+        if (all[at] === p)
+          all[at] = null;
       });
     }
-    return this.storing;
+    return all[at];
   }
 
-  gauge(st) {
+  gauge(st, area) {
     const g = el('div', 'gauge');
     const bar = el('div', 'gbar');
     const read = el('div', 'gread');
@@ -400,12 +498,13 @@ export class Device {
       const s = el('div', 'gseg' + (k === 'other' ? ' other' : ''));
       s.style.width = (p.mib * 100) / total + '%';
       s.onmouseenter = () => focus(k);
-      s.onclick = () => this.openKind(k);
+      s.onclick = () => this.openKind(k, area);
       segs.set(k, s);
       bar.appendChild(s);
     }
     const u = this.app.uploads;
-    const pend = u.batch && ['running', 'paused', 'waiting'].includes(u.batch.state) ? u.left() / 1048576 : 0;
+    const pend = u.batch && u.area() === area && ['running', 'paused', 'waiting'].includes(u.batch.state) ?
+      u.left() / 1048576 : 0;
     if (pend * GAUGE_W >= total) {
       const s = el('div', 'gseg pred');
       s.style.width = (pend * 100) / total + '%';
@@ -427,26 +526,26 @@ export class Device {
     return g;
   }
 
-  async openKind(k) {
+  async openKind(k, area) {
     if (k === 'trash') {
-      this.app.shell.go('device', { sub: 'trash' });
+      this.app.shell.go('device', this.route('trash', area));
       return;
     }
-    let dir = '';
+    let dir = root(area);
     if (k === 'music' || k === 'books') {
-      let root;
+      let top;
       try {
-        root = await card.list(this.app, '');
+        top = await card.list(this.app, dir);
       } catch (e) {
-        this.app.fail('card files', { why: card.why(e) });
+        this.app.fail(this.label(), { why: card.why(e, area) });
         return;
       }
       const names = k === 'music' ? ['music'] : ['audiobooks', 'audio books'];
-      const hit = root.rows.find((r) => r.dir && !r.locked && names.includes(fold(r.name)));
-      dir = hit ? hit.name : '';
+      const hit = top.rows.find((r) => r.dir && !r.locked && names.includes(fold(r.name)));
+      dir = hit ? join(dir, hit.name) : dir;
     }
     if (this.on())
-      this.app.shell.go('device', { sub: 'card', dir });
+      this.app.shell.go('device', this.route('card', area, dir));
   }
 
   sheet(cols, rows, opt = {}) {
@@ -554,10 +653,13 @@ export class Device {
     add(tb, button('upload files', () => files.click()), button('upload folder', () => folder.click()), nf, rn, mv, tr,
       files, folder);
     dev.appendChild(tb);
-    const crumbs = el('div', 'crumbs f-sb9');
-    const parts = dir ? dir.split('/') : [];
-    for (let i = 0; i <= parts.length; i++) {
-      const path = parts.slice(0, i).join('/');
+    const both = card.both(app);
+    const area = this.area();
+    const at = both ? rel(dir) : dir;
+    const parts = at ? at.split('/') : [];
+    const crumbs = both ? this.roots(area, parts.length > 0) : el('div', 'crumbs f-sb9');
+    for (let i = both ? 1 : 0; i <= parts.length; i++) {
+      const path = join(root(area), ...parts.slice(0, i));
       if (i)
         crumbs.appendChild(el('span', 'sep', '>'));
       const s = el('span', i === parts.length ? 'on' : 'go', i ? parts[i - 1] : 'card');
@@ -574,24 +676,24 @@ export class Device {
     this.uq();
     const hold = el('div', 'sheetbox');
     dev.appendChild(hold);
-    if (!this.store)
-      this.stored().then((st) => {
-        this.store = st;
+    if (!this.store[Number(area)])
+      this.stored(area).then((st) => {
+        this.store[Number(area)] = st;
       }, () => {});
     let got;
     const n = this.start();
     try {
       got = await card.list(app, dir);
     } catch (e) {
-      if (n !== this.seq)
+      if (n !== this.seq || this.other(e))
         return;
-      hold.appendChild(el('div', 'err f-sb10', 'card files: ' + card.why(e)));
+      hold.appendChild(el('div', 'err f-sb10', this.label() + ': ' + card.why(e, area)));
       this.loaded();
       return;
     }
     if (n !== this.seq)
       return;
-    if (!this.on() || this.sub(this.args()) !== 'card' || (this.args().dir || '') !== dir) {
+    if (!this.on() || this.sub(this.args()) !== 'card' || this.dir(this.args()) !== dir) {
       this.loaded();
       return;
     }
@@ -663,8 +765,9 @@ export class Device {
     this.loaded();
   }
 
-  fs() {
-    return this.store ? this.store.fs : '';
+  fs(area) {
+    const st = this.store[Number(area)];
+    return st ? st.fs : '';
   }
 
   playFile(rows, r) {
@@ -673,8 +776,9 @@ export class Device {
   }
 
   named(dir, v) {
-    const vfat = this.fs() === 'vfat';
-    return nameWhy(v, vfat) || pathWhy(join(dir, v), vfat);
+    const area = internal(dir);
+    const vfat = this.fs(area) === 'vfat';
+    return card.word(nameWhy(v, vfat) || pathWhy(join(dir, v), vfat), area);
   }
 
   async one(kind, body) {
@@ -689,7 +793,7 @@ export class Device {
       }
       if (e.code === L.E.staleRev)
         this.refresh('card');
-      return card.why(e);
+      return card.why(e, internal(body.path[0]));
     }
     this.drawWork();
     return '';
@@ -734,7 +838,7 @@ export class Device {
     clear(box);
     if (u.busy()) {
       add(box, el('span', '', t.done + ' of ' + t.files + ' files uploaded.'),
-        link('show uploads', () => this.app.shell.go('device', { sub: 'card', dir: u.batch.target })));
+        link('show uploads', () => this.app.shell.go('device', this.route('card', u.area(), u.batch.target))));
       return;
     }
     if (!card.on(this.app))
@@ -746,14 +850,15 @@ export class Device {
 
   cd(path) {
     this.sel.clear();
-    this.app.shell.go('device', { sub: 'card', dir: path });
+    this.app.shell.go('device', this.route('card', internal(path), path));
   }
 
   dirTarget(dir, area) {
     return {
       area,
       accept: (c) => c.ext || (c.drag && c.drag.kind === 'files' &&
-        c.drag.paths.every((p) => p !== dir && !dir.startsWith(p + '/') && split(p)[0] !== dir)),
+        c.drag.paths.every((p) => internal(p) === internal(dir) && p !== dir && !dir.startsWith(p + '/') &&
+          split(p)[0] !== dir)),
       drop: (c) => {
         if (c.ext)
           this.dropped(c.e.dataTransfer, dir);
@@ -794,15 +899,16 @@ export class Device {
   }
 
   async toMusic(got) {
-    let root;
+    const area = this.area();
+    let top;
     try {
-      root = await card.list(this.app, '');
+      top = await card.list(this.app, root(area));
     } catch (e) {
-      this.app.fail('upload', { why: card.why(e) });
+      this.app.fail('upload', { why: card.why(e, area) });
       return;
     }
-    const m = musicDir(root.rows);
-    this.upload(m.name, got, m.make);
+    const m = musicDir(top.rows);
+    this.upload(join(root(area), m.name), got, m.make);
   }
 
   async upload(dir, got, make) {
@@ -817,11 +923,12 @@ export class Device {
       app.fail('upload', { why: 'an upload is running: wait for it, or cancel it' });
       return;
     }
+    const area = internal(dir);
     let st;
     try {
-      st = this.store = await this.stored();
+      st = this.store[Number(area)] = await this.stored(area);
     } catch (e) {
-      app.fail('upload', { why: card.why(e) });
+      app.fail('upload', { why: card.why(e, area) });
       return;
     }
     let r;
@@ -842,9 +949,11 @@ export class Device {
         ask: (f, to) => this.clash(f, to),
       });
     } catch (e) {
-      app.fail('upload', { why: card.why(e) });
+      app.fail('upload', { why: card.why(e, area) });
       return;
     }
+    for (const s of r.skipped)
+      s.why = card.word(s.why, area);
     if (!r.files.length && !r.mkdir.length) {
       this.note('nothing to upload' + (r.skipped.length ? ': ' + r.skipped.length + ' skipped' : ''));
       return;
@@ -856,14 +965,15 @@ export class Device {
     try {
       p = await card.plan(app, dir, bytes, r.files.length, r.mkdir.length);
     } catch (e) {
-      app.fail('upload', { why: card.why(e) });
+      app.fail('upload', { why: card.why(e, area) });
       return;
     }
     if (!p.ok) {
       const lines = [];
       const trash = (st.part || []).find((x) => x.kind === 'trash');
       if (p.shortfall)
-        lines.push('The card needs ' + card.size(p.shortfall) + ' more. The trash holds ' + mib(trash ? trash.mib : 0) +
+        lines.push((area ? 'Internal storage' : 'The card') + ' needs ' + card.size(p.shortfall) +
+          ' more. The trash holds ' + mib(trash ? trash.mib : 0) +
           '. Empty it on the device: Settings > connect > WEB UI > TRASH.');
       if (p.dataShortfall)
         lines.push('The device needs ' + card.size(p.dataShortfall) + ' more room for its library files.');
@@ -901,11 +1011,11 @@ export class Device {
           all = !all;
           apply.classList.toggle('on', all);
         };
-        const at = el('div', 'txt f-sb10', to);
+        const at = el('div', 'txt f-sb10', rel(to));
         at.dir = 'auto';
         add(box, el('div', 'head f-uc21', 'file exists'), at,
           el('div', 'note f-sb8', 'The new file is ' + card.size(f.size) +
-            '. Replace moves the one on the card to the trash.'), apply,
+            '. Replace moves the one on ' + (internal(to) ? ROOTS[1] : 'the card') + ' to the trash.'), apply,
           add(el('div', 'btns'), dlgButton('replace', () => pick('replace')),
             dlgButton('keep both', () => pick('keep')), dlgButton('skip', () => pick('skip'))));
       }, gone);
@@ -979,12 +1089,14 @@ export class Device {
   async pickDir(paths) {
     const app = this.app;
     const moving = new Set(paths);
-    let dir = '';
+    const area = internal(paths[0]);
+    const top = root(area);
+    let dir = top;
     let got;
     try {
       got = await card.list(app, dir);
     } catch (e) {
-      app.fail('move', { why: card.why(e) });
+      app.fail('move', { why: card.why(e, area) });
       return;
     }
     if (!this.on())
@@ -1006,7 +1118,7 @@ export class Device {
         try {
           next = await card.list(app, to);
         } catch (e) {
-          app.fail('move', { why: card.why(e) });
+          app.fail('move', { why: card.why(e, area) });
           return;
         }
         if (n !== seq)
@@ -1021,9 +1133,9 @@ export class Device {
         list.appendChild(b);
       };
       const fill = (rows) => {
-        at.textContent = dir || 'card';
+        at.textContent = rel(dir) || ROOTS[Number(area)];
         clear(list);
-        if (dir)
+        if (dir !== top)
           pick('..', split(dir)[0]);
         for (const r of rows)
           if (r.dir && !r.locked && !moving.has(join(dir, r.name)))
@@ -1039,7 +1151,7 @@ export class Device {
   }
 
   async move(paths, dir) {
-    if (locked(dir ? dir.split('/') : [])) {
+    if (locked(rel(dir) ? rel(dir).split('/') : [])) {
       this.app.fail('move', { why: 'a folder the device keeps for itself' });
       return;
     }
@@ -1055,29 +1167,34 @@ export class Device {
     return this.cardOp('move to trash', 'trash', {}, paths, this.listing && this.listing.rev);
   }
 
+  running() {
+    return card.both(this.app) ? 'another change is running' : 'another card change is running';
+  }
+
   async cardOp(what, kind, base, paths, rev) {
+    const area = internal(paths[0] || '');
     const deep = paths.map(depthWhy).find(Boolean);
     if (deep) {
       this.app.fail(what, { why: deep });
       return;
     }
     if (this.busy) {
-      this.app.fail(what, { why: 'another card change is running' });
+      this.app.fail(what, { why: this.running() });
       return;
     }
     this.busy = true;
     this.held = null;
     try {
       const r = await card.ops(this.app, kind, base, 'path', paths, rev);
-      this.opDone(what, r, base.to);
+      this.opDone(what, r, area, base.to);
     } catch (e) {
       if (e.all)
-        this.opDone(what, e.all, base.to);
+        this.opDone(what, e.all, area, base.to);
       const playing = e.code === L.E.busy && e.why === 'playing';
       if (playing && this.on())
         this.held = { what, kind, base, paths: e.rest.list, rev: e.rest.rev };
       else if (!playing)
-        this.app.fail(what, { why: card.why(e) });
+        this.app.fail(what, { why: card.why(e, area) });
     }
     this.busy = false;
     this.sel.clear();
@@ -1099,21 +1216,21 @@ export class Device {
     box.hidden = !box.firstChild;
   }
 
-  opDone(what, r, to) {
+  opDone(what, r, area, to) {
     if (!r || !r.failed)
       return;
     const why = r.failedWhy || [];
     const word = (p, w) => (w === 'intoSelf' && to !== undefined && split(p)[0] === to ? 'already in this folder'
-      : WHY[w]);
-    const paths = (r.failedPath || []).map((p, i) => (word(p, why[i]) ? p + ': ' + word(p, why[i]) : p));
+      : card.word(WHY[w], area));
+    const paths = (r.failedPath || []).map((p, i) => (word(p, why[i]) ? rel(p) + ': ' + word(p, why[i]) : rel(p)));
     this.info(what, [r.failed + (r.failed === 1 ? ' item' : ' items') + ' not done.'], paths);
   }
 
   async trash(dev, entering) {
     let rows = [];
     const tb = el('div', 'toolbar');
-    const rs = button('restore', () => this.restore(rows.filter((r) => this.tsel.has(r.id))));
-    const all = button('restore all', () => this.restore(rows.filter((r) => r.path)));
+    const rs = button('restore', () => this.restore(rows.filter((r) => this.tsel.has(r.id)), area));
+    const all = button('restore all', () => this.restore(rows.filter((r) => r.path), area));
     const sync = () => {
       rs.disabled = !this.tsel.size;
     };
@@ -1121,16 +1238,19 @@ export class Device {
     all.disabled = true;
     add(tb, rs, all);
     dev.appendChild(tb);
+    const area = this.area();
+    if (card.both(this.app))
+      dev.appendChild(this.roots(area));
     const hold = el('div', 'sheetbox');
     dev.appendChild(hold);
     let t;
     const n = this.start();
     try {
-      t = await card.trash(this.app);
+      t = await card.trash(this.app, area);
     } catch (e) {
-      if (n !== this.seq)
+      if (n !== this.seq || this.other(e))
         return;
-      hold.appendChild(el('div', 'err f-sb10', 'trash: ' + card.why(e)));
+      hold.appendChild(el('div', 'err f-sb10', 'trash: ' + card.why(e, area)));
       this.loaded();
       return;
     }
@@ -1159,10 +1279,10 @@ export class Device {
         return c;
       } },
       { fill: true, label: 'original path', bidi: true, cls: themes.form() === 'phone' ? 'f-sb14' : undefined,
-        get: (r) => r.path || 'unknown' },
+        get: (r) => (r.path ? rel(r.path) : 'unknown') },
       { w: 55, num: true, label: 'files', get: (r) => r.files || '' },
       { w: 85, num: true, label: 'size', get: (r) => card.size(r.size) },
-      { w: 85, get: (r) => (r.path ? button('restore', () => this.restore([r])) : '') },
+      { w: 85, get: (r) => (r.path ? button('restore', () => this.restore([r], area)) : '') },
     ];
     hold.appendChild(this.sheet(cols, rows.map((r) => ({
       item: r,
@@ -1185,26 +1305,26 @@ export class Device {
     this.loaded();
   }
 
-  async restore(rows) {
+  async restore(rows, area) {
     if (!rows.length)
       return;
     if (this.busy) {
-      this.app.fail('restore', { why: 'another card change is running' });
+      this.app.fail('restore', { why: this.running() });
       return;
     }
     this.busy = true;
     this.held = null;
     let playing = false;
     try {
-      this.restored(rows, await card.ops(this.app, 'restore', {}, 'trash', rows.map((r) => r.id)));
+      this.restored(rows, await card.ops(this.app, 'restore', card.own(area), 'trash', rows.map((r) => r.id)), area);
     } catch (e) {
       if (e.all)
-        this.restored(rows, e.all);
+        this.restored(rows, e.all, area);
       playing = e.code === L.E.busy && e.why === 'playing';
       if (playing)
         this.refusedPlaying = true;
       else
-        this.app.fail('restore', { why: card.why(e) });
+        this.app.fail('restore', { why: card.why(e, area) });
     }
     this.busy = false;
     if (!playing)
@@ -1212,16 +1332,17 @@ export class Device {
     this.redraw();
   }
 
-  restored(rows, rep) {
+  restored(rows, rep, area) {
     if (!rep.failed)
       return;
     if (rows.length > 1) {
-      this.opDone('restore', rep);
+      this.opDone('restore', rep, area);
       return;
     }
     const r = rows[0];
     const why = (rep.failedWhy || [])[0] || 'exists';
-    this.info('restore', [r.path + ': ' + (WHY[why] || 'not restored') + '. The item stays in the trash.']);
+    this.info('restore', [rel(r.path) + ': ' + (card.word(WHY[why], area) || 'not restored') +
+      '. The item stays in the trash.']);
   }
 
   queue(dev, entering) {
@@ -1406,13 +1527,14 @@ export class Device {
       box.appendChild(el('div', 'note f-z9' + (b.state === 'paused' ? ' err' : ''), b.why));
     if (!b.kept)
       box.appendChild(el('div', 'note f-z9', 'this upload stops if the page reloads'));
+    const where = u.area() ? ROOTS[1] : 'the card';
     if (b.left)
       box.appendChild(el('div', 'note f-z9', b.left === 1 ?
-        '1 unfinished upload stays on the card until the device clears it' :
-        b.left + ' unfinished uploads stay on the card until the device clears them'));
+        '1 unfinished upload stays on ' + where + ' until the device clears it' :
+        b.left + ' unfinished uploads stay on ' + where + ' until the device clears them'));
     if (b.dirsLeft)
-      box.appendChild(el('div', 'note f-z9', b.dirsLeft === 1 ? '1 new folder stays on the card' :
-        b.dirsLeft + ' new folders stay on the card'));
+      box.appendChild(el('div', 'note f-z9', b.dirsLeft === 1 ? '1 new folder stays on ' + where :
+        b.dirsLeft + ' new folders stay on ' + where));
     const rows = el('div', 'uqrows');
     const [big, small] = themes.form() === 'phone' ? ['f-sb14', 'f-caps8'] : ['f-sb10', 'f-z9'];
     for (const f of b.files) {
@@ -1427,7 +1549,7 @@ export class Device {
         acts.appendChild(link('retry', () => u.retry(f)));
       const sz = el('span', 'sz ' + small);
       const what = this.word(f, b);
-      const nm = el('span', 'nm ' + big, f.to);
+      const nm = el('span', 'nm ' + big, rel(f.to));
       nm.dir = 'auto';
       const st = el('span', 'st ' + small + (f.state === 'failed' ? ' err' : ''), what);
       st.title = what;

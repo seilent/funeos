@@ -42,6 +42,8 @@
 .toolbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 9px; }
 .crumbs { flex: none; display: flex; gap: 5px; margin-bottom: 4px; color: var(--text-soft); }
 .crumbs .on { color: var(--text); }
+.crumbs .root { flex: none; }
+.crumbs .root + .root { margin-left: 8px; }
 .crumbs .go { position: relative; cursor: pointer; }
 .crumbs .go::before { content: ""; position: absolute; left: -5px; right: -5px; top: -4px; bottom: -3px; }
 .crumbs .go:hover { color: var(--text); }

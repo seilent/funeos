@@ -2,7 +2,7 @@ import * as L from '../link.js';
 import { Sha256 } from '../crypto/sha256.js';
 import * as card from '../card.js';
 import * as Q from './queue.js';
-import { bothName, nameWhy, split, join } from './names.js';
+import { ROOTS, bothName, nameWhy, split, join, internal, rel } from './names.js';
 import { PLAYS } from '../player.js';
 
 const CHUNK = L.C.fileChunk;
@@ -25,6 +25,10 @@ const BUSY = Object.assign({}, card.BUSY, {
 });
 const WAITS = new Set(['upload running', 'preparing', 'mtp']);
 const LIVE = new Set(['queued', 'paused', 'active']);
+
+function place(target) {
+  return internal(target) ? [ROOTS[1], ...rel(target).split('/')].filter(Boolean).join(' > ') : target || ROOTS[0];
+}
 
 class Hasher {
   constructor(file, live, pos, h) {
@@ -78,6 +82,10 @@ export class Uploads {
     return () => this.ears.delete(fn);
   }
 
+  area() {
+    return !!this.batch && internal(this.batch.target);
+  }
+
   changed() {
     clearTimeout(this.movedT);
     this.movedT = 0;
@@ -120,7 +128,7 @@ export class Uploads {
       return;
     this.batch = {
       target: q.target, mkdir: q.mkdir, made: q.made, skipped: q.skipped, kept: true, worked: false, card: q.card,
-      vfat: !!q.vfat, state: 'stopped', why: 'drop or choose the folder again in ' + (q.target || 'card') + ' to go on',
+      vfat: !!q.vfat, state: 'stopped', why: 'drop or choose the folder again in ' + place(q.target) + ' to go on',
       gen: 0, gone: q.gone,
       files: q.files.map((f) => Object.assign({}, f, {
         got: f.good || 0, state: LIVE.has(f.state) ? 'queued' : f.state,
@@ -366,7 +374,7 @@ export class Uploads {
     }
     if (!on()) {
       if (f.state === 'cancelled') {
-        this.drop([r.id]);
+        this.drop([r.id], internal(f.to));
         return;
       }
       f.part = true;
@@ -536,12 +544,12 @@ export class Uploads {
     if (!id)
       return Promise.resolve();
     return this.hold(card.op(this.app, 'close', { upload: [id] })
-      .catch((e) => this.app.fail('upload', { why: card.why(e) })));
+      .catch((e) => this.app.fail('upload', { why: card.why(e, this.area()) })));
   }
 
-  drop(ids) {
-    return this.hold(card.op(this.app, 'cancel', { upload: ids })
-      .catch((e) => this.app.fail('cancel', { why: card.why(e) })));
+  drop(ids, area) {
+    return this.hold(card.op(this.app, 'cancel', Object.assign({ upload: ids }, card.own(area)))
+      .catch((e) => this.app.fail('cancel', { why: card.why(e, area) })));
   }
 
   async failOpen(f, why) {
@@ -599,7 +607,7 @@ export class Uploads {
     const b = this.batch;
     if (!b || f.state !== 'failed' || !f.file || !['done', 'running', 'paused', 'waiting'].includes(b.state))
       return;
-    if (f.why === UNVERIFIED || f.why === MISMATCH)
+    if (f.why === UNVERIFIED || f.why === card.word(MISMATCH, this.area()))
       f.restartNext = true;
     f.state = 'queued';
     f.why = '';
@@ -641,8 +649,9 @@ export class Uploads {
     }
     this.changed();
     if (ids.length || body.path) {
-      const r = await this.hold(card.ops(this.app, 'cancel', {}, 'path', body.path || [], undefined, { upload: ids })
-        .catch((e) => this.app.fail('cancel', { why: card.why(e) })));
+      const area = internal(b.target);
+      const r = await this.hold(card.ops(this.app, 'cancel', card.own(area), 'path', body.path || [], undefined,
+        { upload: ids }).catch((e) => this.app.fail('cancel', { why: card.why(e, area) })));
       const kept = r ? (r.failedWhy || []).filter((w) => w === 'notMade' || w === 'busy').length : 0;
       if (kept)
         b.dirsLeft = (b.dirsLeft || 0) + kept;
@@ -717,7 +726,9 @@ export class Uploads {
   }
 
   fullWhy() {
-    return 'card full: ' + card.size(this.left() + L.C.fileReserveBytes) + ' needed, empty the trash on the device';
+    const area = this.area();
+    return card.word('card full', area) + ': ' + card.size(this.left() + (area ? 0 : L.C.fileReserveBytes)) +
+      ' needed, empty the trash on the device';
   }
 
   halt(b, f, why, word) {
@@ -730,7 +741,7 @@ export class Uploads {
     if (b.state === 'cancelled' || b !== this.batch)
       return;
     b.state = word === 'playing' || WAITS.has(word) ? 'waiting' : 'paused';
-    b.why = why;
+    b.why = card.word(why, internal(b.target));
     b.word = word || '';
     b.pausing = false;
     b.gen++;
@@ -740,7 +751,7 @@ export class Uploads {
 
   fail(f, why) {
     f.state = 'failed';
-    f.why = why;
+    f.why = card.word(why, internal(f.to));
     f.id = undefined;
     this.save();
     this.changed();
@@ -825,7 +836,7 @@ export class Uploads {
       this.fail(f, e.code === E.exists ? 'already there' : e.code === E.crc ? MISMATCH : e.why || 'refused');
       return;
     }
-    this.halt(b, f, card.why(e));
+    this.halt(b, f, card.why(e, internal(b.target)));
   }
 
   state(s) {

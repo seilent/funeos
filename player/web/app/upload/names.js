@@ -3,12 +3,26 @@ import { marks } from '../bytes.js';
 export const DEPTH = 64;
 export const UNITS = 255;
 export const VFAT_MAX = 4294967295;
+export const AREA = ':internal';
+export const ROOTS = ['card', 'internal storage'];
 
 const ROOT_LOCKS = ['playlists', 'eq', 'backup', 'funeos-backup', 'funeos-logs', 'funeos-player', 'wifi.txt'];
 const ROOT_TAILS = ['.upt', '.sig', '.k', '.push', '.fnpl'];
 const ROOT_HEADS = ['v1.upt.', 'r1.upt.'];
 const JUNK = ['.ds_store', 'thumbs.db', 'desktop.ini'];
 const BAD = '"*:<>?\\|/';
+
+export function internal(path) {
+  return path === AREA || path.startsWith(AREA + '/');
+}
+
+export function rel(path) {
+  return internal(path) ? path.slice(AREA.length + 1) : path;
+}
+
+export function root(area) {
+  return area ? AREA : '';
+}
 
 export function fold(s) {
   return s.normalize('NFC').toLowerCase();
@@ -56,11 +70,11 @@ export function locked(parts) {
 }
 
 export function depthWhy(path) {
-  return path.split('/').length > DEPTH ? 'deeper than ' + DEPTH + ' folders' : '';
+  return rel(path).split('/').length > DEPTH ? 'deeper than ' + DEPTH + ' folders' : '';
 }
 
 export function pathWhy(path, vfat, size) {
-  const parts = path.split('/');
+  const parts = rel(path).split('/');
   const deep = depthWhy(path);
   if (deep)
     return deep;

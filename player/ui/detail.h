@@ -941,6 +941,13 @@ public:
     }
     bool press_served(int64_t now) override;
     const std::string& shown_count() const { return shown_count_; }
+    bool head_pressed() const { return head_touch_; }
+    bool pressed_item() const override { return head_touch_ || DetailPage::pressed_item(); }
+    void cancel_touch() override
+    {
+        head_touch_ = false;
+        DetailPage::cancel_touch();
+    }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
@@ -950,7 +957,9 @@ private:
     std::string count_text() const;
     void sum_left();
     void draw_count(Canvas& c);
+    bool head_hit(fx x, fx y) const;
 
+    bool head_touch_ = false;
     Chrome chrome_;
     QueueRows rows_;
     ListView list_;

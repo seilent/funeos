@@ -2481,7 +2481,7 @@ private:
         PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
         WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut,
-        ClearHistory, ScrobSignOut,
+        ClearHistory, ScrobSignOut, ClearQueue,
 #ifdef FD_IMAGE_NOTICE
         ImageNotice,
 #endif
@@ -2496,7 +2496,8 @@ private:
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
              album = false, np_keys = false, firmware = false, web = false, led = false, named = false, speed = false,
              np_book = false, np_speed = false, np_variant = false, np_shuffle = false, np_repeat = false,
-             format = false, read = false, lists = false, scrob = false, find = false, results = false, np_list = false;
+             format = false, read = false, lists = false, scrob = false, find = false, results = false, np_list = false,
+             np_row = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0, zone = 0, zone_country = -1;
@@ -3129,6 +3130,9 @@ private:
     bool list_unread(const Playlist* pl, const UnreadList* u, int64_t now);
     bool unread_hold(int64_t now);
     bool list_sheet(const Playlist* pl, SheetAsk& a) const;
+    bool np_row_sheet(SheetAsk& a) const;
+    bool queue_tracks(std::vector<uint32_t>& out) const;
+    void queue_clear(int64_t now);
     bool eq_sheet(SheetAsk& a);
     bool card_ok() const { return !storage_ && card_mounted(); }
     bool card_writable(int64_t now);
@@ -5275,6 +5279,7 @@ private:
     };
     NpGo np_go_;
     int np_line_hold_ = 0;
+    bool queue_head_hold_ = false;
     std::vector<Item> items_;
     std::vector<Item> items_aside_;
     Phase phase_ = Phase::HomeEnter;

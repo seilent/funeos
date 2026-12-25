@@ -489,9 +489,8 @@ LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tr
         break;
     }
     case q::clear:
-        play_drop(kLinkQueueCleared);
-        player_->clear();
-        break;
+        queue_clear(now);
+        return LinkResult();
     default:
         return LinkResult(proto::err::badValue);
     }

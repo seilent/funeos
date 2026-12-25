@@ -2532,6 +2532,7 @@ DetailPage::Act QueuePage::event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_list_ = e.y >= tok::queueRowsTop;
+        head_touch_ = !touch_list_ && head_hit(e.x, e.y);
         if (touch_list_) {
             int row;
             list_touch(e, now, row);
@@ -2546,7 +2547,7 @@ DetailPage::Act QueuePage::event(const Event& e, int64_t now)
     case Ev::TouchUp: {
         if (!touch_down_)
             return Act::None;
-        touch_down_ = false;
+        touch_down_ = head_touch_ = false;
         if (touch_list_) {
             touch_list_ = false;
             int row;
@@ -2560,6 +2561,15 @@ DetailPage::Act QueuePage::event(const Event& e, int64_t now)
     default:
         return Act::None;
     }
+}
+
+bool QueuePage::head_hit(fx x, fx y) const
+{
+    if (!status_.empty() || rows_.count() == 0)
+        return false;
+    int64_t x64 = (int64_t)to_px(x) >> 10, left = to64(tok::hubEdge);
+    return chrome_.header_hit(x, y) || (y >= kept_u(tok::headerBand) && x64 >= left &&
+                                        x64 < left + fonts_.width64(role::listCount.style(), shown_count_.c_str()));
 }
 
 }

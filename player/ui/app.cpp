@@ -12587,6 +12587,7 @@ bool App::confirm_dialog() const
     case DialogKind::DeleteAlbum:
     case DialogKind::Delete:
     case DialogKind::ClearHistory:
+    case DialogKind::ClearQueue:
     case DialogKind::Format:
     case DialogKind::Check:
     case DialogKind::Recovery:
@@ -12875,6 +12876,13 @@ void App::dialog_act(const std::string& item, int64_t now)
     if (dialog_ == DialogKind::Delete) {
         if (item == kYes && !list_refused(list_drop(sheet_.source, LogBy::Unit), "", now))
             show_lists(now);
+        return;
+    }
+    if (dialog_ == DialogKind::ClearQueue) {
+        if (item == kYes && link_card_busy())
+            toast_.show(now, kCardUnavailable, "");
+        else if (item == kYes && player_)
+            queue_clear(now);
         return;
     }
     if (dialog_ == DialogKind::ClearHistory) {
@@ -23484,6 +23492,8 @@ bool App::sheet_find(SheetAsk& a)
         return true;
     }
     if (top() == PageId::Queue) {
+        if (queue_head_hold_ || queue_.head_pressed())
+            return np_row_sheet(a);
         int n = player_ ? (int)player_->slots() : 0;
         int i = queue_.pane().focus_row();
         if (i < 0 || i >= n)
@@ -23563,7 +23573,7 @@ bool App::sheet_find(SheetAsk& a)
     uint32_t idx;
     Hub& hub = hub_at(top());
     if (top() == PageId::Hub && hub.pivot() == kListPivot)
-        return list_sheet(hub.focused_list(), a);
+        return hub.on_now_playing() ? np_row_sheet(a) : list_sheet(hub.focused_list(), a);
     if (top() == PageId::Hub && (hub.pivot() == kGenrePivot || hub.on_folder())) {
         uint32_t start = 0;
         if (!hub.selection(t.tracks, start))
@@ -23602,7 +23612,7 @@ bool App::sheet_find(SheetAsk& a)
             return false;
         }
     } else if (top() == PageId::Playlists) {
-        return list_sheet(playlists_.focused(), a);
+        return playlists_.on_now_playing() ? np_row_sheet(a) : list_sheet(playlists_.focused(), a);
     } else if (top() == PageId::History) {
         if (!history_.row_target(k, idx) || !library_sheet(k, idx, t))
             return false;
@@ -23938,6 +23948,54 @@ bool App::list_sheet(const Playlist* pl, SheetAsk& a) const
     if (writable_list(pl->source))
         a.verbs.push_back("delete playlist");
     return true;
+}
+
+bool App::np_row_sheet(SheetAsk& a) const
+{
+    if (!player_ || !player_->slots())
+        return false;
+    SheetTarget& t = a.t;
+    t.kind = Kind::Album;
+    t.title = "now playing";
+    t.np_row = true;
+    if (prefs().playlists && queue_tracks(t.tracks)) {
+        t.lists = true;
+        a.verbs.push_back("add to playlist");
+    }
+    a.verbs.push_back("clear now playing");
+    return true;
+}
+
+bool App::queue_tracks(std::vector<uint32_t>& out) const
+{
+    out.clear();
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (!lib || !player_ || player_->library() != lib)
+        return false;
+    for (uint32_t s = 0, n = player_->slots(); s < n; s++) {
+        uint32_t t = player_->track_at(s);
+        if (t < lib->tracks() && !(books_on() && lib->track(t).kind) && !deleting(t))
+            out.push_back(t);
+    }
+    return !out.empty();
+}
+
+void App::queue_clear(int64_t now)
+{
+    play_drop(kLinkQueueCleared);
+    if (held_play_) {
+        play_end(held_gen_, LinkResult(proto::err::refused, kLinkQueueCleared));
+        token_end(held_token_, LinkResult(proto::err::refused, kLinkQueueCleared));
+        np_none_ = np_none_ || np_pend_;
+        held_play_ = nullptr;
+    }
+    play_owed_ = 0;
+    track_toast_owed_ = track_toast_owed_ && track_owed_phone_;
+    player_->clear();
+    svc_fetch_ = SvcFetch();
+    poll_player(now);
+    queue_.sync(now);
+    np_.invalidate("queue_clear");
 }
 
 bool App::eq_sheet(SheetAsk& a)
@@ -24931,6 +24989,7 @@ void App::long_press(int64_t now)
         return;
     }
     np_line_hold_ = phase_ == Phase::Np ? np_.pressed_line() : 0;
+    queue_head_hold_ = phase_ == Phase::Page && top() == PageId::Queue && queue_.head_pressed();
     SheetTarget t;
     if (sheet_target(t)) {
         cancel_touch();
@@ -24939,6 +24998,7 @@ void App::long_press(int64_t now)
         open_sheet(now);
     }
     np_line_hold_ = 0;
+    queue_head_hold_ = false;
 }
 
 void App::open_jump(int64_t now)
@@ -25934,6 +25994,14 @@ void App::accept_menu(int64_t now, bool knob)
             over_moving_ = over_closing_ = false;
             full_redraw("accept_menu_8");
             open_list_rename(now);
+            return;
+        }
+        if (sheet_.np_row && verb == "clear now playing") {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw("accept_menu_9");
+            open_dialog(DialogKind::ClearQueue, "clear now playing?",
+                        {songs_label(player_ ? player_->slots() : 0), kYes, kNo}, 2, now, 1);
             return;
         }
         bool lib = !sheet_.art && !sheet_.wifi && !sheet_.queue;
@@ -54089,7 +54157,7 @@ void App::close_card_overlays(int64_t now)
     case Over::Dialog:
         close = dialog_ == DialogKind::Delete || dialog_ == DialogKind::DeleteSong ||
                 dialog_ == DialogKind::DeleteAlbum || dialog_ == DialogKind::ImportSettings ||
-                dialog_ == DialogKind::ClearHistory;
+                dialog_ == DialogKind::ClearHistory || dialog_ == DialogKind::ClearQueue;
         break;
     default:
         break;

@@ -7,6 +7,7 @@ etc/init.d/S80_bt_init
 etc/localtime
 etc/logo1.jpeg
 etc/logo2.jpeg
+etc/ntp.conf
 lib/firmware/bt_bcm/BCM4343A1_001.002.009.0077.0393.hcd
 lib/firmware/bt_bcm/BCM4343A1_001.002.009.0122.0482.hcd
 lib/firmware/bt_bcm/BCM4345C0_003.001.025.0140.0232.hcd
@@ -86,6 +87,7 @@ usr/bin/l2test
 usr/bin/memtester
 usr/bin/mpris-proxy
 usr/bin/ntfs-3g
+usr/bin/ntpdate
 usr/bin/pcregrep
 usr/bin/pcretest
 usr/bin/rctest
@@ -272,6 +274,7 @@ usr/sbin/flash_unlock
 usr/sbin/flashcp
 usr/sbin/mtd_debug
 usr/sbin/nandtest
+usr/sbin/ntpd
 usr/sbin/ubiblock
 usr/sbin/ubicrc32
 usr/sbin/ubiformat
@@ -284,5 +287,6 @@ usr/sbin/ubiupdatevol
 usr/sbin/wpa_cli
 usr/share/alsa/init
 usr/share/alsa/speaker-test
+usr/share/glib-2.0
 usr/share/web
 usr/share/zoneinfo

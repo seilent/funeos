@@ -35080,6 +35080,7 @@ namespace {
 
 constexpr const char kTermPress[] = "phase_ == Phase::Page || phase_ == Phase::Np: press_stale()";
 constexpr const char kTermPageMoving[] = "phase_ == Phase::Page || phase_ == Phase::Np: page_animating()";
+constexpr const char kTermToast[] = "page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_))";
 
 }
 
@@ -35179,7 +35180,7 @@ const char* App::animating_term(bool pan) const
         return t;
     bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
     if (page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
-        return "page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_))";
+        return kTermToast;
     if (np_strip_due(now_))
         return "np_strip_due(now_)";
     if (nav_due(now_))
@@ -50415,8 +50416,11 @@ void App::pull_snap_take(const char* owed)
         why += " pinned";
     if (!why.empty())
         log_info("funeos: pull snap absent%s\n", why.c_str());
-    if (owed || !why.empty())
+    if (owed || !why.empty()) {
+        if (uint32_t v = page_version(); v != page_ver_)
+            log_info("funeos: pull snap absent, an older copy stands, v %u for %u\n", v, page_ver_);
         return;
+    }
     if (np) {
         log_info("funeos: pull snap used np seq %u v %u at %u\n", np_snap_seq_, np_snap_ver_, page_ver_);
         page_t_ = now_;
@@ -50436,13 +50440,14 @@ const char* App::pull_snap_open(const char* owed, bool always)
 {
     PullSnap& s = pull_snap_;
     s.drawn = s.moved = false;
-    bool moves = owed == kTermPageMoving && backend_.gpu_on();
+    bool moves = (owed == kTermPageMoving || owed == kTermToast) && backend_.gpu_on();
+    bool toast = owed == kTermToast || (!owed && (toast_.visible(now_) || toast_drawn_));
     np_apart(true);
     if (phase_ == Phase::Np && (!owed || moves) && np_snap_now(false)) {
         s.moved = moves;
         owed = nullptr;
     }
-    bool tried = owed == kTermPress || (always && (!owed || owed == kTermPageMoving));
+    bool tried = owed == kTermPress || toast || (always && (!owed || owed == kTermPageMoving));
     if (!tried || phase_ != Phase::Page || !s.ok || !s.fr || !s.next || !s.fsrc)
         return owed;
     if (!s.cmp)

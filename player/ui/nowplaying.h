@@ -356,11 +356,17 @@ public:
     int np_gap_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const;
     Rect status_rect() const;
     Rect status_box() const;
-    void ops(Frame& f, OpsMode m, uint16_t first, int alpha = 256, bool glow = true, bool lines = true) const;
+    void ops(Frame& f, OpsMode m, uint16_t first, int alpha = 256, bool glow = true, bool lines = true,
+             bool strip = true) const;
     void lyric_ops(Frame& f, uint16_t first, Rect in = kScreen, int alpha = 256) const;
+    void strip_op(Frame& f, uint16_t id, Rect in, int alpha) const;
     void set_apart(bool on) { apart_ = on; }
     bool apart() const { return apart_; }
+    void set_strip_apart(bool on) { strip_apart_ = on; }
+    bool strip_apart() const { return strip_apart_; }
+    bool strip_turned(int64_t now) const;
     void skip_lines(bool on) { skip_lines_ = on; }
+    void skip_strip(bool on) { skip_strip_ = on; }
     bool np_layer(uint16_t id, LayerRef& r) const;
     bool np_extent(uint16_t id, PaintedExt& e) const;
     bool np_extent_at(uint16_t id, uint32_t v, PaintedExt& e) const;
@@ -423,13 +429,15 @@ public:
         static constexpr int kApart = 3;
         uint32_t track = 0xFFFFFFFFu;
         int view = -1;
+        bool strip_apart = false;
         uint64_t ticks = 0, ring = 0, status = 0, art = 0, line = 0, look = 0, slide = 0;
         uint64_t words = 0;
         int64_t words_pos = 0;
         bool operator==(const PageKey& o) const
         {
             return track == o.track && view == o.view && ticks == o.ticks && ring == o.ring && status == o.status &&
-                   art == o.art && line == o.line && look == o.look && slide == o.slide && words == o.words;
+                   art == o.art && line == o.line && look == o.look && slide == o.slide && words == o.words &&
+                   strip_apart == o.strip_apart;
         }
     };
     struct PageMoving {
@@ -1655,7 +1663,7 @@ private:
     int64_t fade_logged_[4] = {-1, -1, -1, -1};
     int64_t ground_ = -1;
     int64_t next_tick_ = -1;
-    bool lines_held_ = false, apart_ = false, skip_lines_ = false;
+    bool lines_held_ = false, apart_ = false, skip_lines_ = false, strip_apart_ = false, skip_strip_ = false;
     bool touch_down_ = false, mark_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
     Press press_[5];

@@ -9645,9 +9645,25 @@ bool App::np_apart_due() const
     return backend_.gpu_on() && over_ != Over::Keyboard && np_behind() && np_lyric_view() && (stays || lyrics_timed());
 }
 
+bool App::np_strip_apart_due() const
+{
+    return backend_.gpu_on() && over_ != Over::Keyboard && np_behind() && np_.by_ops();
+}
+
+void App::strip_seen()
+{
+    strip_shown_ver_ = np_.status_ver();
+    strip_shown_a_ = np_.status_alpha();
+}
+
 void App::np_apart(bool open)
 {
-    bool over = over_ != Over::None, on = (open || over) && np_apart_due();
+    bool over = open || over_ != Over::None, on = over && np_apart_due(), strip = over && np_strip_apart_due();
+    if (strip != np_.strip_apart()) {
+        strip_ver_ = page_np_.strip_apart != strip ? page_ver_ + 1 : 0;
+        np_.set_strip_apart(strip);
+        strip_seen();
+    }
     if (on == np_.apart())
         return;
     bool drawn = page_np_.view == NowPlaying::PageKey::kApart;
@@ -9657,6 +9673,8 @@ void App::np_apart(bool open)
 
 bool App::page_apart(uint32_t v) const { return (v >= words_ver_) == np_.apart(); }
 
+bool App::page_strip_apart(uint32_t v) const { return (v >= strip_ver_) == np_.strip_apart(); }
+
 void App::page_np_take(const NowPlaying::PageKey& k)
 {
     if (std::exchange(words_track_, k.track) != k.track)
@@ -9664,16 +9682,30 @@ void App::page_np_take(const NowPlaying::PageKey& k)
     page_np_ = k;
 }
 
-bool App::words_due() const
+bool App::np_under() const
 {
-    bool keys = over_ == Over::Keyboard && phase_ == Phase::Np && !lock_shown_ && !saver_.shown();
-    return (np_behind() || keys) && np_lyric_view() && page_apart(page_named_);
+    return np_behind() || (over_ == Over::Keyboard && phase_ == Phase::Np && !lock_shown_ && !saver_.shown());
 }
+
+bool App::words_due() const { return np_under() && np_lyric_view() && page_apart(page_named_); }
+
+bool App::strip_apart_due() const { return np_under() && np_.by_ops() && page_strip_apart(page_named_); }
 
 void App::words_ops(Frame& f, Rect in, int alpha) const
 {
     if (words_due())
         np_.lyric_ops(f, op_ids(OpFamily::Np).first, in, alpha);
+    if (strip_apart_due())
+        np_.strip_op(f, op_ids(OpFamily::Np).first, in, alpha);
+}
+
+void App::words_moved()
+{
+    words_dirty_ = true;
+    if (over_ == Over::Volume || over_ == Over::Adjust)
+        over_dirty_ = true;
+    else if (over_ != Over::PullDown)
+        over_show_ = true;
 }
 
 bool App::over_moves() const
@@ -9685,6 +9717,12 @@ bool App::over_moves() const
 void App::page_np(int64_t now)
 {
     np_apart(false);
+    if (np_.strip_apart()) {
+        np_.status_step(now);
+        if (np_.status_ver() != strip_shown_ver_ || np_.status_alpha() != strip_shown_a_)
+            words_moved();
+        strip_seen();
+    }
     if (!np_behind() || page_gen_ != page_screen()) {
         page_np_at_ = -1;
         return;
@@ -9693,9 +9731,7 @@ void App::page_np(int64_t now)
         np_.hold_backdrop(now);
     np_.slide_step(now);
     NowPlaying::PageKey k = np_.page_key(now);
-    bool fades = np_.apart() && (over_moves() || over_ == Over::Volume) && np_.idle_moving(now) &&
-                 k.track == page_np_.track && k.view == page_np_.view;
-    if (!fades && !(k == page_np_)) {
+    if (!(k == page_np_)) {
         Rect r = np_.page_band(page_np_, k);
         page_t_ = now;
         page_log_.add(page_ver_, page_ver_ + 1, r);
@@ -9706,13 +9742,8 @@ void App::page_np(int64_t now)
         else if (over_ != Over::PullDown)
             over_dirty_ = true;
     }
-    if (page_version() >= words_new_ && lyrics_.track == k.track && np_.lines_step(now)) {
-        words_dirty_ = true;
-        if (over_ == Over::Volume || over_ == Over::Adjust)
-            over_dirty_ = true;
-        else if (over_ != Over::PullDown)
-            over_show_ = true;
-    }
+    if (page_version() >= words_new_ && lyrics_.track == k.track && np_.lines_step(now))
+        words_moved();
     page_np_at_ = np_.page_due(pos_seen_, pos_seen_at_, now);
 }
 
@@ -39190,11 +39221,11 @@ const Frame& App::np_rest_ops() const
 
 const Frame& App::np_snap_ops(bool bare) const
 {
-    if (!bare && np_.apart()) {
+    if (!bare && np_.strip_apart()) {
         if (!np_apart_fr_)
             np_apart_fr_ = std::make_unique<Frame>();
         np_apart_fr_->reset(palette(dark_scheme()).bg, "np", (int)Phase::Np, (int)Over::None, 0);
-        np_.ops(*np_apart_fr_, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first, 256, true, false);
+        np_.ops(*np_apart_fr_, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first, 256, true, !np_.apart(), false);
         return *np_apart_fr_;
     }
     if (!bare)
@@ -39211,7 +39242,7 @@ bool App::np_snap_current(bool bare) const
         return false;
     const GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
     const Frame& f = np_snap_ops(bare);
-    uint32_t ver = bare || np_.apart() ? np_snap_ver(f) : np_ops_ver_;
+    uint32_t ver = bare || np_.strip_apart() ? np_snap_ver(f) : np_ops_ver_;
     return l.painted && l.rows >= l.t.h && l.stamp == np_snap_stamp(ver, bare) && !l.owed &&
            backend_.held(gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver);
 }
@@ -39330,7 +39361,7 @@ bool App::np_snap_step(bool leaving, bool bare)
         if (f.ops[i].kind == OpKind::Paint)
             return false;
     GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
-    uint32_t stamp = np_snap_stamp(bare || np_.apart() ? np_snap_ver(f) : np_ops_ver_, bare);
+    uint32_t stamp = np_snap_stamp(bare || np_.strip_apart() ? np_snap_ver(f) : np_ops_ver_, bare);
     bool base = np_snap_ok_ && np_snap_fr_ && l.painted && l.rows >= l.t.h && (l.stamp >> 1 & 7) == 4 &&
                 (l.stamp & 1u) == (stamp & 1u) && backend_.held(gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver) &&
                 np_band_owed_.empty();
@@ -50968,10 +50999,21 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         int scrim = alpha256(fx_mul(l.scrim, tok::motion_sheetScrim));
         Rect pr{0, b - h, kPortraitW, b}, vis{pr.x0, pr.y0, pr.x1, std::min(pr.y1, kPortraitH - dy)};
         if (Backend::moves_tiles() && !over_moving_ && a >= 256 && !lift_ops_ && lift_page_dy() <= 0 && !row_fades() &&
-            !words_due())
-            banded(kOverBandPage, &pr, 1, scrim);
-        else
+            !words_due()) {
+            Rect st = strip_apart_due() ? np_.status_box() : Rect{};
+            st = st.intersect({0, 0, kPortraitW, std::max(pr.y0, 0)});
+            const Rect holes[2] = {pr, st};
+            banded(kOverBandPage, holes, st.empty() ? 1 : 2, scrim);
+            if (!st.empty()) {
+                if (Op* o = quad(kOverBand, kOvPage, kScreen, Xform{}, 256))
+                    o->clip = st;
+                np_.strip_op(f, op_ids(OpFamily::Np).first, st, 256);
+                if (Op* o = scrim > 0 ? fill(kOverBand, kScreen, under, scrim) : nullptr)
+                    o->clip = st;
+            }
+        } else {
             page(scrim);
+        }
         Xform sx = Xform::at(0, fx_int(dy));
         over_panel_ = pr;
         over_need_ = vis.empty() ? 0 : vis.y1;
@@ -51012,7 +51054,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
                     }
                     part(quad(sheet_op(sn++), kOvPage, kScreen, Xform{}, pa), b1, kPortraitH);
                 }
-                if (f.n + np_.lyric_quads() + 8 <= Frame::kOps)
+                if (f.n + np_.lyric_quads() + 9 <= Frame::kOps)
                     words_ops(f, m, pa);
                 part(fill(sheet_op(sn++), kScreen, under, alpha256(in)), 0, kPortraitH);
             }
@@ -51669,6 +51711,10 @@ void App::page_warm_set()
     bool on = rest || (over_ != Over::None && !move_.live() && page_gen_ != kPageSaver);
     const uint16_t ids[] = {kOvPage};
     backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, ids, on ? 1 : 0);
+    const uint16_t strip[] = {kTailNpStatus};
+    bool apart = over_ != Over::None && np_.strip_apart();
+    if (std::exchange(strip_warm_on_, apart) || apart)
+        backend_.warm_layers(WarmBy::NpStatus, fd::Warm::Rest, &np_rest_src_, strip, apart ? 1 : 0);
     panel_latch();
 }
 
@@ -58216,8 +58262,10 @@ Painted App::page_content(uint32_t v, Canvas& c, int ox, int oy, int a)
     if (lifted)
         std::swap(*lift_, *page_lift_);
     np_.skip_lines(np_behind() && page_apart(v));
+    np_.skip_strip(np_behind() && page_strip_apart(v));
     render_snapshot(o, t, page_hide_, page_covered_, page_chrome_, false, true);
     np_.skip_lines(false);
+    np_.skip_strip(false);
     if (lifted)
         std::swap(*lift_, *page_lift_);
     fonts_.set_budget(cap, press);

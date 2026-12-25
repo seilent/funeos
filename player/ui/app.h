@@ -3585,10 +3585,24 @@ private:
     bool np_apart_due() const;
     void np_apart(bool open);
     bool page_apart(uint32_t v) const;
+    bool page_strip_apart(uint32_t v) const;
+    bool np_under() const;
     void page_np_take(const NowPlaying::PageKey& k);
     bool words_due() const;
     void words_ops(Frame& f, Rect in = kScreen, int alpha = 256) const;
-    bool page_np_due() const { return over_ != Over::None && page_np_at_ >= 0 && now_ >= page_np_at_; }
+    void words_moved();
+    bool np_strip_apart_due() const;
+    bool strip_apart_due() const;
+    void strip_seen();
+    bool strip_moved() const
+    {
+        return np_.strip_apart() && np_behind() &&
+               (np_.status_ver() != strip_shown_ver_ || np_.strip_turned(now_));
+    }
+    bool page_np_due() const
+    {
+        return over_ != Over::None && ((page_np_at_ >= 0 && now_ >= page_np_at_) || strip_moved());
+    }
     void page_home();
     bool page_model_owed();
     bool page_under_drawn(int64_t now) const;
@@ -5416,7 +5430,9 @@ private:
     DamageLog page_log_;
     NowPlaying::PageKey page_np_;
     uint32_t words_ver_ = 0, words_new_ = 0, words_track_ = kNone;
-    bool words_dirty_ = false;
+    uint32_t strip_ver_ = 0, strip_shown_ver_ = 0;
+    int strip_shown_a_ = 0;
+    bool words_dirty_ = false, strip_warm_on_ = false;
     int64_t page_t_ = -1, page_np_at_ = -1;
     std::optional<Scroll> page_lift_;
     bool page_secret_ = false, page_wipe_ = false, snap_secret_ = false, page_model_due_ = false;

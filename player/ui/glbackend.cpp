@@ -27,7 +27,8 @@ constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Ju
                                        "QpPages",  "Fan",      "BootLogo",   "Lock", "PageArrive", "PageDrag",
                                        "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav", "Lift",
                                        "HomeSubs", "MovePrep",  "WordRest",  "MoveWords", "AlbumArt", "Pull",
-                                       "PanPress", "KbAhead",   "Picker",    "OvRows",    "NpLyr",    "Power"};
+                                       "PanPress", "KbAhead",   "Picker",    "OvRows",    "NpLyr",    "NpStatus",
+                                       "Power"};
 static_assert(std::size(kWarmByName) == (size_t)WarmBy::Power + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait", "none, the drag set through the press",
                                       "finger"};

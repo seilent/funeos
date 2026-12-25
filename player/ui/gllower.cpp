@@ -959,9 +959,11 @@ struct Lower {
 
     bool words(int at) const
     {
-        for (int i = 1; i < at; i++)
-            if (f.ops[i].kind != OpKind::Quad || f.ops[i].layer < kNpLyr0 || f.ops[i].layer >= kNpLyr0 + kNpLyrs)
+        for (int i = 1; i < at; i++) {
+            int id = f.ops[i].layer;
+            if (f.ops[i].kind != OpKind::Quad || (id != kTailNpStatus && (id < kNpLyr0 || id >= kNpLyr0 + kNpLyrs)))
                 return false;
+        }
         return at > 1;
     }
 

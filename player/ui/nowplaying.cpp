@@ -771,7 +771,8 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
         return v + '\x1f' + std::to_string(px(tok::npTitleY)) + '\x1f' + s.from + '\x1f' + drop_word(dr) + '\x1f' +
                (variant_ ? '1' : '0');
     };
-    uint64_t idle = (uint32_t)idle_alpha(t);
+    k.strip_apart = strip_apart_;
+    uint64_t idle = strip_apart_ ? 0 : (uint32_t)idle_alpha(t);
     bool on[3] = {}, text[3] = {};
     const char* names[3] = {};
     ring_states(on, names, text);
@@ -797,6 +798,8 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
         k.status = mix(mix(mix(k.status, (uint32_t)st.wifi), (uint32_t)st.volume),
                        (st.bt ? 1 : 0) + (st.link ? 2 : 0) + (st.percent ? 4 : 0) + (st.dark ? 8 : 0));
     }
+    if (strip_apart_)
+        k.status = 0;
     std::string tk = d      ? view_key(hv ? hv->shown : kept_.shown, *d)
                      : held ? view_key(held_, drop_ref(held_))
                             : shown_key();
@@ -838,7 +841,7 @@ Rect NowPlaying::page_band(const PageKey& a, const PageKey& b)
         r = r.unite(ticks_rect());
     if (a.ring != b.ring)
         r = r.unite(p[kPartShuffle]).unite(p[kPartRings]);
-    if (a.status != b.status)
+    if (a.status != b.status || a.strip_apart != b.strip_apart)
         r = r.unite(status_rect());
     if (a.art != b.art || a.slide != b.slide) {
         Scope scope(Fit::Kept, "np");
@@ -3647,7 +3650,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         if (!skip_lines_)
             draw_lyrics(c, now);
         draw_rings(c, now, hide_focus);
-        draw_status_bar(c, now);
+        if (!skip_strip_)
+            draw_status_bar(c, now);
         if (!idle_fade_.done(now))
             mark(kSiteLyricsIdle);
         if (slide_at_ >= 0)
@@ -3740,7 +3744,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
                        dr.next_gap, next_a, text_clip);
     }
     draw_rings(c, now, hide_focus, hv ? &hv->rest : nullptr);
-    draw_status_bar(c, now, hv ? &hv->status : nullptr);
+    if (!skip_strip_)
+        draw_status_bar(c, now, hv ? &hv->status : nullptr);
     if (!idle_fade_.done(now))
         mark(kSiteEndIdle);
     if (backdrop_runs(now))
@@ -5372,6 +5377,21 @@ void NowPlaying::status_step(int64_t now, bool first)
     status_seen_ = std::move(live);
 }
 
+bool NowPlaying::strip_turned(int64_t now) const { return !(status_live(now) == status_seen_); }
+
+void NowPlaying::strip_op(Frame& f, uint16_t id, Rect in, int alpha) const
+{
+    Rect box = status_box(), clip = box.intersect(in);
+    int a = status_a_ * alpha >> 8;
+    if (Op* o = clip.empty() || a <= 0 ? nullptr : f.add(OpKind::Quad, id)) {
+        o->layer = kTailNpStatus;
+        o->version = status_ver();
+        o->src = box;
+        o->clip = clip;
+        o->a = a;
+    }
+}
+
 void NowPlaying::covers(int64_t now)
 {
     Scope scope(Fit::Kept, "np");
@@ -6029,7 +6049,7 @@ void NowPlaying::lyric_ops(Frame& f, uint16_t first, Rect in, int alpha) const
     }
 }
 
-void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow, bool lines) const
+void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow, bool lines, bool strip) const
 {
     Scope scope(Fit::Kept, "np");
     uint16_t id = first;
@@ -6146,7 +6166,7 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow, 
                 o->a = quad_dim_ ? rest_look_.ring[i].qa : 256;
             x0 = x1;
         }
-        if (Op* o = quad(kTailNpStatus, status_ver(), status_box()))
+        if (Op* o = strip ? quad(kTailNpStatus, status_ver(), status_box()) : nullptr)
             o->a = status_a_;
         leg();
     };

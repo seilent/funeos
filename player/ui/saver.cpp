@@ -17937,6 +17937,9 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         j->gap = bx.gap ? std::max(1, in_em(bx.gap)) : 0;
         j->hollow = bx.hollow;
         j->stroke = bx.line ? std::max(1, in_em(bx.line)) : 1;
+        double beside = std::clamp(b.x1 - b.x0 - (line.x1 - line.x0), 0, 2 * in_em(bx.lead)) / 2.0,
+               above = std::max(0, in_em(bx.w) - em) / 2.0;
+        j->corner = bx.kind == MvBoxKind::Pill ? (int)(beside + above + std::sqrt(2 * beside * above)) : 0;
     }
     if (lay->curve && lay->curve->n > 1 && !g.empty()) {
         const MvCurve& cv = *lay->curve;
@@ -20422,16 +20425,20 @@ void Saver::mv_build(MvAtlas& j)
             }
         copy(j.deco_at.x0, j.deco_at.y0, t, dw, dh);
     } else if (dw) {
-        double rad = (j.deco.y1 - j.deco.y0) / 2.0, r2 = rad + j.ring, cy = dm + rad;
-        double qa = dm + rad, qb = dw - dm - rad, run = std::max(0.0, qb - qa), half = M_PI * r2;
+        double rad = std::min(j.deco.x1 - j.deco.x0, j.deco.y1 - j.deco.y0) / 2.0;
+        rad = j.corner ? std::min<double>(rad, j.corner) : rad;
+        double r2 = rad + j.ring, half = M_PI * r2;
+        double qa = dm + rad, qb = dw - dm - rad, run = std::max(0.0, qb - qa);
+        double ra = dm + rad, rb = std::max(ra, dh - dm - rad), rise = rb - ra;
         std::vector<uint8_t> t((size_t)dw * dh);
         for (int yy = 0; yy < dh; yy++)
             for (int xx = 0; xx < dw; xx++) {
-                double sx = xx + 0.5, sy = yy + 0.5, qx = std::clamp(sx, qa, qb), d = std::hypot(sx - qx, sy - cy);
-                double p = sx < qa   ? 2 * run + half + std::atan2(qx - sx, sy - cy) * r2
-                           : sx > qb ? run + std::atan2(sx - qx, cy - sy) * r2
-                           : sy < cy ? sx - qa
-                                     : run + half + qb - sx;
+                double sx = xx + 0.5, sy = yy + 0.5, qx = std::clamp(sx, qa, std::max(qa, qb)),
+                       qy = std::clamp(sy, ra, rb), d = std::hypot(sx - qx, sy - qy);
+                double p = sx < qa              ? 2 * run + half + rise + std::atan2(qx - sx, sy - qy) * r2 + rb - qy
+                           : sx > qb            ? run + std::atan2(sx - qx, qy - sy) * r2 + qy - ra
+                           : sy < (ra + rb) / 2 ? sx - qa
+                                                 : run + half + rise + qb - sx;
                 double fill = j.hollow ? 0 : std::clamp(rad + 0.5 - d, 0.0, 1.0);
                 double edge = j.ring > 0 && std::fmod(p, j.dash + j.gap) < j.dash
                                   ? std::clamp(j.stroke / 2.0 + 0.5 - std::abs(d - r2), 0.0, 1.0)

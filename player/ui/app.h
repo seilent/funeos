@@ -5187,7 +5187,10 @@ private:
     bool pivot_frame(int64_t now, Presenter& p, Rect& d);
     void pivot_ops(Frame& f, PageId id, int64_t now);
     int album_ring_h(const AlbumPage& ap) const;
-    bool album_layout(AlbumPage& ap, int h);
+    void album_misfit(int w, int h);
+    void album_layout(AlbumPage& ap, int h);
+    Painted album_text(uint32_t v, Canvas& c, int ox, int oy, int a);
+    Painted album_text(uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy);
     bool album_paint(AlbumPage& ap, int y0, int y1, int64_t now, bool shown);
     bool album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool frame);
     bool album_looks(const AlbumPage& ap) const;
@@ -6712,7 +6715,7 @@ private:
     int alb_h_ = 0, alb_v0_ = 0;
     uint32_t alb_art_album_ = kNone;
     int alb_art_px_ = 0;
-    bool alb_art_shown_ = false, alb_live_ = false, alb_gpu_ = false, alb_start_ = false, alb_said_ = false;
+    bool alb_art_shown_ = false, alb_live_ = false, alb_gpu_ = false, alb_start_ = false;
     bool alb_owed_ = true, alb_lag_on_ = false, alb_due_ = false, alb_warm_on_ = false, alb_last_ = false;
     enum class AlbTail : uint8_t { None, Moving, Still } alb_tail_ = AlbTail::None;
     AlbumQuads alb_lag_q_;
@@ -6720,8 +6723,10 @@ private:
     uint32_t alb_run_ = 0, alb_rows_ = 0, alb_w7n_ = 0, alb_pressn_ = 0;
     uint64_t alb_rev_ = 0;
     int64_t alb_retry_at_ = -1;
-    int alb_fault_ = 0;
-    bool alb_owed_text_ = false;
+    bool alb_owed_text_ = false, alb_apart_ = false, alb_misfit_ = false;
+    uint64_t alb_text_key_ = 0;
+    uint32_t alb_text_ver_ = 0, alb_text_of_ = 0;
+    std::vector<uint8_t> alb_text_cov_;
     uint32_t alb_landed_ = 0;
     struct PaneAt {
         uint32_t gen = 0;
@@ -6969,6 +6974,7 @@ private:
     int strip_at(PageId id, int64_t now);
     bool rest_flat_ = false, rest_due_ = false, rest_wait_ = false, rest_warm_on_ = false, rest_switch_ = false;
     bool rest_switch_on_ = false, rest_arrive_ = false, rest_warm_under_ = false, rest_warm_lone_ = false;
+    bool rest_warm_text_ = false;
     bool rest_pair_ = false;
     uint32_t rest_prev_ = 0, rest_said_ver_ = 0;
     Painted rest_said_ = Painted::Done;

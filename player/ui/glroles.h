@@ -31,7 +31,6 @@ enum GpuFail : uint8_t {
     kFailSelf,
     kFailFlat,
     kFailScope,
-    kFailAlbum,
     kFailDrop,
     kFailNpRest,
     kGpuFails
@@ -39,8 +38,7 @@ enum GpuFail : uint8_t {
 
 inline constexpr const char* kGpuFailName[kGpuFails] = {"prep", "twins", "unready", "key", "part", "rects", "fold",
                                                         "refused", "hold", "stale", "cold", "cap", "pool", "table",
-                                                        "draws", "flatcap", "self", "flat", "scope", "album", "drop",
-                                                        "nprest"};
+                                                        "draws", "flatcap", "self", "flat", "scope", "drop", "nprest"};
 
 struct GpuPaths {
     uint32_t cap = 0, paint = 0, slot = 0, lost = 0, path = 0, hold = 0, stale = 0, begin50 = 0;

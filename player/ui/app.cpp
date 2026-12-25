@@ -42373,7 +42373,7 @@ void App::rows_first(int64_t now)
     auto waits = [&] {
         ListGeom g;
         uint32_t v = list_page_ver();
-        return !(alb_last_ && !alb_fault_) &&
+        return !alb_last_ &&
                (!backend_.layer_whole(kRestPage, v) || (list_geom(top(), g) && list_from(g, v).by == ListBy::None));
     };
     while (rest_draws(now) && waits() && !(input_waiting_ && input_waiting_()) && backend_.warm_drag(end)) {
@@ -57508,8 +57508,7 @@ bool App::album_rest(int64_t& budget)
     alb_lag_q_ = q;
     alb_lag_off_ = ap.pane().offset();
     alb_lag_on_ = true;
-    if (!album_layout(ap, album_ring_h(ap)))
-        return true;
+    album_layout(ap, album_ring_h(ap));
     bool ok = true;
     if (now_ >= alb_retry_at_) {
         ok = album_window(ap, q, now_, false);
@@ -59105,7 +59104,8 @@ void App::page_rest(int64_t now)
         moving = m.active(now);
         early = moving && m.run() == piv_early_run_;
     });
-    const uint16_t ids[] = {kRestPage, kPageList};
+    bool text = id == PageId::Album && alb_apart_;
+    const uint16_t ids[] = {kRestPage, text ? kListInk : kPageList};
     bool settled = page && screen && over_ == Over::None && !move_.live() && !touch_down_ && !kbd_.active() &&
                    !saver_.shown() && (!moving || early);
     rest_pair_ = settled && !moving && !list_run_ && !list_wait_ && !rows_run();
@@ -59122,8 +59122,10 @@ void App::page_rest(int64_t now)
          lone = drawn;
     if constexpr (Backend::moves_tiles())
         lone = lone || (sheet_ring() && !lift_kept() && !lift_homes());
-    if ((settled || covered) != rest_warm_on_ || covered != rest_warm_under_ || lone != rest_warm_lone_) {
+    if ((settled || covered) != rest_warm_on_ || covered != rest_warm_under_ || lone != rest_warm_lone_ ||
+        text != rest_warm_text_) {
         rest_warm_lone_ = lone;
+        rest_warm_text_ = text;
         rest_warm_on_ = settled || covered;
         rest_warm_under_ = covered;
         backend_.warm_layers(WarmBy::RestPage, settled ? fd::Warm::Rest : fd::Warm::Under, &rest_src_, ids,
@@ -59357,6 +59359,16 @@ bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
         e.part_copy = true;
         return true;
     }
+    if (id == kListInk && a.rest_id_ == PageId::Album) {
+        if (!a.rest_bound() || !a.alb_apart_)
+            return false;
+        e.r = a.alb_at_[(int)AlbumRaster::Lines];
+        e.version = a.alb_text_ver_;
+        e.gen = a.rest_gen_;
+        e.bind = PaintedBind::Twin;
+        e.fmt = PaintedFmt::Cover;
+        return !e.r.empty();
+    }
     if (id == kListInk) {
         ListGeom g;
         if (!a.rest_bound() || !app->list_geom(a.rest_id_, g))
@@ -59416,6 +59428,8 @@ Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
         return p.press_content(id, v, c, ox, oy, a);
     if (id == kPageList)
         return ox || a < 256 ? Painted::Gone : p.list_content(v, c, oy);
+    if (id == kListInk && p.rest_id_ == PageId::Album)
+        return p.album_text(v, c, ox, oy, a);
     if (id == kListInk)
         return ox || v != p.list_pic_.ver ? Painted::Gone
                                           : p.list_render(c, p.list_pic_.view + oy, p.list_pic_.look, -1, 0, -1);
@@ -59878,7 +59892,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     uint32_t qv = backend_.layer_whole(kRestPage, rest_ver_)             ? rest_ver_
                   : owned && backend_.layer_whole(kRestPage, rest_prev_) ? rest_prev_
                                                                          : 0;
-    bool runs = id == PageId::Album && alb_last_ && !alb_fault_ && (album_.moving(now) || alb_due_);
+    bool runs = id == PageId::Album && alb_last_ && (album_.moving(now) || alb_due_);
     press_hand_ = runs;
     press_parts(id, now, qv ? qv : rest_ver_);
     press_hand_ = false;
@@ -61863,6 +61877,8 @@ Painted App::list_pic(uint32_t v, uint8_t* rows, int stride, Rect clip, int oy)
 Painted App::RestSrc::cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const
 {
     AlphaRows o{rows, stride, clip};
+    if (id == kListInk && app->rest_id_ == PageId::Album)
+        return app->album_text(v, rows, stride, clip, ox, oy);
     return id == kJumpLetter       ? app->letter_draw(v, nullptr, &o, ox, oy, 256)
            : id == kListInk && !ox ? app->list_pic(v, rows, stride, clip, oy)
                                    : Painted::Gone;
@@ -62804,7 +62820,13 @@ int App::album_ring_h(const AlbumPage& ap) const
     return px(content_bottom()) - px64((pos64)l.top() - (pos64)l.collapse()) + kAlbRingSlack;
 }
 
-bool App::album_layout(AlbumPage& ap, int h)
+void App::album_misfit(int w, int h)
+{
+    if (!std::exchange(alb_misfit_, true))
+        fprintf(stderr, "funeos: album pane of %dx%d has no room for %dx%d\n", kPortraitW, kPortraitH, w, h);
+}
+
+void App::album_layout(AlbumPage& ap, int h)
 {
     int x = 0, band = 0, w = 0, rh = 0;
     for (int i = 0; i < (int)AlbumRaster::Lines; i++) {
@@ -62814,15 +62836,63 @@ bool App::album_layout(AlbumPage& ap, int h)
         band = std::max(band, rh);
     }
     ap.raster_size(AlbumRaster::Lines, w, rh);
-    alb_at_[(int)AlbumRaster::Lines] = Rect{0, h + band, w, h + band + rh};
+    alb_apart_ = h + band + rh > kPortraitH;
+    alb_at_[(int)AlbumRaster::Lines] = alb_apart_ ? Rect{0, 0, w, rh} : Rect{0, h + band, w, h + band + rh};
     alb_h_ = h;
-    bool fits = x <= kPortraitW && w <= kPortraitW && h + band + rh <= kPortraitH;
-    if (!fits && !alb_said_) {
-        alb_said_ = true;
-        fprintf(stderr, "funeos: album rasters %d px wide and %d rows below ring %d do not fit the pane storage\n", x,
-                band + rh, h);
+    if (x > kPortraitW || h + band > kPortraitH)
+        album_misfit(x, h + band);
+    uint64_t key = alb_apart_ ? stamp_mix({ap.raster_version(), (uint64_t)w, (uint64_t)rh}) : alb_text_key_;
+    if (key != alb_text_key_) {
+        alb_text_key_ = key;
+        alb_text_ver_++;
     }
-    return fits;
+}
+
+Painted App::album_text(uint32_t v, Canvas& c, int ox, int oy, int a)
+{
+    if (!alb_apart_ || v != alb_text_ver_ || a < 256)
+        return Painted::Gone;
+    const Rect& r = alb_at_[(int)AlbumRaster::Lines];
+    uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
+    int budget = fonts_.budget(), press = fonts_.press_budget();
+    fonts_.begin_frame(-1);
+    bool ok = album_.paint_raster(AlbumRaster::Lines, c, Rect{r.x0 + ox, r.y0 + oy, r.x1 + ox, r.y1 + oy});
+    fonts_.set_budget(budget, press);
+    return ok && fonts_.fallback_misses() == misses && fonts_.deferrals() == deferred ? Painted::Done : Painted::Owed;
+}
+
+Painted App::album_text(uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy)
+{
+    const Rect& r = alb_at_[(int)AlbumRaster::Lines];
+    int w = r.x1, h = r.y1;
+    if (!alb_apart_ || v != alb_text_ver_)
+        return Painted::Gone;
+    if (alb_text_of_ != v) {
+        alb_text_cov_.resize((size_t)w * h);
+        Surface s;
+        s.w = s.stride = w;
+        s.h = h;
+        Canvas c(s, alb_text_cov_.data());
+        InkTints tints;
+        tints.ground = palette(ui_scheme()).bg;
+        c.set_ink(&tints);
+        c.set_keyed(true);
+        c.ground(s.rect(), tok::key_layer);
+        Painted p = album_text(v, c, 0, 0, 256);
+        if (p == Painted::Gone)
+            return p;
+        alb_text_of_ = p == Painted::Done ? v : 0;
+    }
+    for (int y = clip.y0; y < clip.y1; y++) {
+        uint8_t* d = rows + (size_t)y * stride;
+        int x1 = std::clamp(w + ox, clip.x0, clip.x1);
+        if (y - oy < h)
+            std::copy_n(alb_text_cov_.data() + (size_t)(y - oy) * w + clip.x0 - ox, x1 - clip.x0, d + clip.x0);
+        else
+            x1 = clip.x0;
+        std::fill(d + x1, d + clip.x1, (uint8_t)0);
+    }
+    return alb_text_of_ == v ? Painted::Done : Painted::Owed;
 }
 
 bool App::album_paint(AlbumPage& ap, int y0, int y1, int64_t now, bool shown)
@@ -62847,8 +62917,10 @@ bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool fra
 {
     AlbumMark& m = alb_mark_;
     int v0 = std::max(0, q.rows_clip.y0 - q.pane_y), v1 = q.rows_clip.y1 - q.pane_y;
-    if (v1 - v0 > alb_h_)
+    if (v1 - v0 > alb_h_) {
+        album_misfit(kPortraitW, v1 - v0);
         return false;
+    }
     uint32_t rows0 = alb_rows_;
     uint64_t rv = ap.rows_base_version();
     uint32_t owed = fonts_.owed_epoch();
@@ -62932,6 +63004,8 @@ bool App::album_w7(AlbumPage& ap)
     Rect all;
     for (AlbumRaster r : {AlbumRaster::StrokeIdle, AlbumRaster::StrokeFocused, AlbumRaster::GlyphPlay,
                           AlbumRaster::GlyphPlus, AlbumRaster::GlyphShuffle, AlbumRaster::Lines}) {
+        if (r == AlbumRaster::Lines && alb_apart_)
+            continue;
         Rect at = alb_at_[(int)r];
         c.set_clip(at);
         c.fill(at, palette(ui_scheme()).bg);
@@ -63105,7 +63179,17 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
     if (ListGeom g; row_geom(PageId::Album, g))
         list_step_ops(f, g, 60, kListStepOps, true, 0);
     Rect la = alb_at_[(int)AlbumRaster::Lines];
-    quad(12, la, q.lines_x - la.x0, q.lines_y - la.y0, q.lines_clip, 256);
+    if (!alb_apart_) {
+        quad(12, la, q.lines_x - la.x0, q.lines_y - la.y0, q.lines_clip, 256);
+    } else if (Op* o = f.add(OpKind::Quad, 12)) {
+        o->layer = kListInk;
+        o->version = alb_text_ver_;
+        o->src = la;
+        o->xf = Xform::at(fx_int(q.lines_x - la.x0), fx_int(q.lines_y - la.y0));
+        o->clip = q.lines_clip;
+        o->rgb = kWhite;
+        o->a = 256;
+    }
     Rect ar = q.art;
     if (alb_art_shown_ && !ar.empty()) {
         uint32_t gen = 0;
@@ -63176,21 +63260,7 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
     ap.step(now);
     AlbumQuads q = ap.quads(now);
     int marks = 3;
-    auto fault = [&](int rule) {
-        if (alb_fault_ != rule)
-            album_lock_note(rule, marks, 0, now);
-#ifdef FD_GL
-        backend_.paths().failed[kFailAlbum]++;
-#endif
-        alb_fault_ = rule;
-        alb_live_ = alb_due_ = false;
-        alb_tail_ = AlbTail::None;
-        return false;
-    };
-    if (!album_layout(ap, album_ring_h(ap)))
-        return fault(15);
-    if (q.rows_clip.y1 - q.rows_clip.y0 > alb_h_)
-        return fault(16);
+    album_layout(ap, album_ring_h(ap));
     if (alb_owed_text_ && fonts_.landed() != alb_landed_)
         alb_owed_text_ = alb_mark_.on = alb_w7_.on = alb_press_.on = false;
     marks = album_marks(ap, !alb_live_ && alb_lag_on_ ? alb_lag_q_ : q);
@@ -63207,7 +63277,6 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
         alb_landed_ = fonts_.landed();
     }
     bool single = alb_rows_ == rows0 && alb_w7n_ == w70 && alb_pressn_ == press0 + 1;
-    alb_fault_ = 0;
     bool fresh = !alb_live_;
     if (fresh) {
         alb_run_++;

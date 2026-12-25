@@ -235,6 +235,7 @@ trait kUsbOnline "/sys/class/power_supply/usb/online"
 trait kAxpReg ""
 trait kAxpVoltage ""
 trait kExtNeedsCharging 1
+trait kTimedSaver 0
 trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kCardHost "mtk-msdc.1"

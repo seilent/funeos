@@ -212,6 +212,7 @@ constexpr const char* kBatterySupply = "/sys/class/power_supply/cw2015";
 constexpr const char* kAcOnline = "";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/mp2731-charger/online";
 constexpr bool kExtNeedsCharging = false;
+constexpr bool kTimedSaver = true;
 constexpr const char* kSetupDisk = "";
 constexpr const char* kAxpReg = "";
 constexpr int kKeyOffBoundMs = 10000;

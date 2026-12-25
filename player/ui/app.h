@@ -1138,6 +1138,7 @@ public:
     const FrameSources& band_source() const { return band_src_; }
     uint32_t rescan_number() const { return rescan_n_; }
     bool frame_held(int64_t now);
+    SaverMode saver_mode() const { return board::kTimedSaver ? prefs().saver_mode : SaverMode::Off; }
     const char* saver_block() const;
     const std::string& card_dir() const { return card_dir_; }
     void art_ready(bool full = false)

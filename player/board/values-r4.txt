@@ -233,6 +233,7 @@ trait kUsbOnline "/sys/class/power_supply/mp2731-charger/online"
 trait kAxpReg ""
 trait kAxpVoltage ""
 trait kExtNeedsCharging 0
+trait kTimedSaver 1
 trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kCardHost "4784000.sdhci"

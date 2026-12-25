@@ -234,6 +234,7 @@ trait kUsbOnline "/sys/class/power_supply/bq25898-charger/online"
 trait kAxpReg ""
 trait kAxpVoltage ""
 trait kExtNeedsCharging 0
+trait kTimedSaver 1
 trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kCardHost "30b50000.mmc"

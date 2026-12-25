@@ -526,7 +526,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
     row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);
     pv = Pivot::Screens;
-    row(Key::Saver, "saver", saver_mode_word(prefs_.saver_mode), held(Key::Saver));
+    if (board::kTimedSaver)
+        row(Key::Saver, "saver", saver_mode_word(prefs_.saver_mode), held(Key::Saver));
     if (!host)
         row(Key::ScreenLock, "lock screen", prefs_.screen_lock ? "on" : "off", false);
     row(Key::SaverLyricsScene, "saver lyrics", prefs_.saver_lyrics_scene ? "on" : "off", false);

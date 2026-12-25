@@ -7672,7 +7672,7 @@ void App::select(int64_t now)
     if (!press_take(id, focus_)) {
         int64_t at = prof::mono_ns();
         item_open(id, now);
-        open_ns_ = prof::mono_ns() - at;
+        open_ns_[(size_t)id] = prof::mono_ns() - at;
     }
     leave_home(id, now, true);
 }
@@ -44762,7 +44762,7 @@ void App::prep_tick(int64_t budget, bool after, bool force)
             return std::min(left, press_rows_);
         int64_t spare = budget - (prof::mono_ns() - t0);
         int n = spare <= 0 ? 0
-                : row_ns <= 0 ? (home_cpu ? 0 : kPortraitH / (late && !cpu ? 16 : 4))
+                : row_ns <= 0 ? kPortraitH / (home_cpu || (late && !cpu) ? 16 : 4)
                               : (int)std::min<int64_t>(spare / row_ns, kPortraitH);
         if (n <= 0) {
             if (forced || home_cpu || !force)
@@ -44945,7 +44945,9 @@ void App::prep_tick(int64_t budget, bool after, bool force)
 
 void App::press_home_tick(bool clock, int64_t t0, int64_t budget)
 {
-    auto fits = [&](int64_t ns) { return !clock || (ns > 0 && budget - (prof::mono_ns() - t0) >= ns); };
+    auto fits = [&](int64_t ns) {
+        return !clock || (budget - (prof::mono_ns() - t0) > ns && (ns > 0 || !input_waiting_ || !input_waiting_()));
+    };
     if constexpr (!board::kMoveMaskResident)
         if (mask_size(content_) == 0) {
             if (lent_mask_) {
@@ -44962,11 +44964,12 @@ void App::press_home_tick(bool clock, int64_t t0, int64_t budget)
             press_mask_ = true;
             press_steps_++;
         }
-    if (!fits(open_ns_))
+    int64_t& open_ns = open_ns_[(size_t)press_home_to_];
+    if (!fits(open_ns))
         return;
     int64_t at = prof::mono_ns();
     item_open(press_home_to_, now_);
-    open_ns_ = prof::mono_ns() - at;
+    open_ns = prof::mono_ns() - at;
     press_arm(press_home_to_, press_home_item_, true);
     if constexpr (board::kGlyphsAhead)
         chrome_warm(press_home_to_);

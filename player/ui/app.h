@@ -6111,7 +6111,7 @@ private:
     int press_zoom_ = -1;
     int press_home_ = 0, press_home_item_ = -1;
     PageId press_home_to_ = PageId::Hub;
-    int64_t press_home_at_ = 0, mask_ns_ = 0, open_ns_ = 0, frame_begin_ns_ = -1;
+    int64_t press_home_at_ = 0, mask_ns_ = 0, open_ns_[(size_t)PageId::FirstStart + 1] = {}, frame_begin_ns_ = -1;
     bool press_mask_ = false, press_home_on_ = true, prep_late_ = false;
     uint32_t press_steps_ = 0, press_takes_ = 0;
     bool press_words_ = true;

@@ -165,6 +165,10 @@ struct BusyBand {
 
 const char* phase_name(Phase p);
 
+struct QpRows {
+    int a = 0, z = 0;
+};
+
 struct PanForm {
     MipForm qp = MipForm::Bilinear, menu = MipForm::Bilinear;
     fx sw = kMipSwitch;
@@ -1082,7 +1086,6 @@ public:
     void shot_builtin_ask() { builtin_ask_ = true; }
     Surface shot_menu_layer() { return layer_[1].surface(); }
     const MipView& shot_pan_ring_view() const { return lr_.l0; }
-    const MipLevel& shot_qp_level() const { return qp1_; }
     int shot_qp_renders() const { return qp_renders_; }
     int shot_menu_renders() const { return menu_renders_; }
     void shot_menu_reuse(bool on) { menu_reuse_ = on; }
@@ -1090,7 +1093,6 @@ public:
     void shot_pan_cut(bool on) { pan_cut_on_ = on; }
     void shot_pan_ring(bool on) { pan_ring_on_ = on; }
     const std::vector<Rect>& shot_pan_tiles() const { return pan_tiles_; }
-    bool shot_qp_ready(bool active) const { return qp_ready(active); }
     void shot_apply_prefs(const Prefs& p, int64_t now)
     {
         apply_prefs(p, now, kPrefsApplied);
@@ -1148,9 +1150,6 @@ public:
     void shot_sprite_bands(int n) { sprite_bands_ = n; }
     int shot_qp_stage() const { return qp_run_.stage; }
     uint32_t qp_runs() const { return qp_runs_; }
-    bool shot_qpb_owed() const { return qpb_owed_; }
-    uint32_t shot_qpb_layout() const { return qpb_layout_; }
-    size_t shot_qpb_recs() const { return qpb_recs_.size(); }
     int64_t shot_sprite_wake() const { return sprite_wake_; }
     bool shot_bands_owed() const
     {
@@ -1883,7 +1882,7 @@ public:
     void set_background(bool on, int64_t now);
     bool background() const { return background_; }
     bool frames_hidden() const { return board::kHosted && background_ && !mini_; }
-    bool slices_owed() const { return peek_run_.stage || menu_run_.stage || qp_run_.stage; }
+    bool slices_owed() const { return peek_run_.stage || menu_run_.stage || (qp_run_.stage && qp_miss()); }
     bool home_enter_on() const { return phase_ == Phase::HomeEnter && (enter_wait_.on || home_entering(now_)); }
     bool enter_waiting() const { return phase_ == Phase::HomeEnter && enter_wait_.on; }
     void set_enter_reading(bool on) { enter_reading_ = on; }
@@ -4539,7 +4538,11 @@ private:
     void qp_paint_note(int p, uint32_t ver);
     int qp_art_match(int p, uint32_t ver) const;
     int qp_page_wants(uint16_t* ids, int cap) const;
+    void qp_redo_sync();
+    static constexpr uint8_t kQpLate = 4;
     void qp_page_owe(int p);
+    void qp_page_late(int p);
+    bool qp_page_due(int p);
     void qp_page_redo(int p);
     void qp_page_tick();
     uint64_t qp_ahead_key() const;
@@ -4610,7 +4613,7 @@ private:
     void front_snapped(int64_t at, const char* why, bool pixels);
     void pan_prep(int64_t now, fx t);
     bool menu_view(int level) const;
-    bool qp1_ready() const;
+    bool qp1_held() const;
     void pan_head(Frame& f);
     void pan_ops(Frame& f, int64_t now, fx t);
     struct QpPane {
@@ -5041,22 +5044,22 @@ private:
     void prebuild_menu(int64_t now);
     bool icon_due() const;
     void icon_step();
-    const char* qp_miss(bool active) const;
-    bool qp_art_moved(int64_t now);
-    bool qp_ready(bool active) const { return !qp_miss(active); }
+    const char* qp_miss() const;
     int64_t prebuild_at() const;
-    int qp_slices(int64_t now, bool active, const char* by, int ran = 0);
-    bool qp_level_band(bool active, Rect b, int& done);
+    int qp_slices(const char* by, int ran = 0);
+    uint32_t qp1_key() const;
+    bool qp1_fresh(int page) const;
+    bool qp1_owed(int top, QpRows& out) const;
+    bool qp1_fill(int top);
+    bool qp_view_owes(int top);
+    bool qp1_band(QpRows q, int top);
     void qp1_write(const Surface& s, const uint8_t* m, Rect band, int top);
-    uint64_t qp_run_key(bool active, const QpView& v, uint64_t art) const;
-#ifdef FD_GL
-    void qp_land_form(int64_t now);
-#endif
     bool preload_quiet(int64_t now) const;
     void pan_finish(int64_t now);
     void menu_level();
     void sprite_menu(const PanForm& f, Sprite& out);
-    void sprite_peek(const Surface& s, const uint8_t* m, const PanForm& f, Sprite& out);
+    MipLayer qp_sprite_src(int top, Projection& pr) const;
+    void sprite_peek(const PanForm& f, Sprite& out);
     const uint8_t* peek_mask(LayerBuf& b);
     uint32_t qp_key(const uint8_t* m) const { return m ? qp_ground_ : tok::key_layer; }
     uint32_t menu_key(const uint8_t* m) const { return m ? menu_ground_ : tok::key_layer; }
@@ -5102,9 +5105,8 @@ private:
     void pan_stop(int64_t now);
     void pan_drop();
     void pan_end(bool commit, int64_t now);
-    const char* pan_wait_owed(bool front, int64_t now, bool art);
-    int pan_wait_wants(int64_t now);
-    const char* pan_wait_why(bool front, int64_t now, bool art);
+    int pan_wait_wants();
+    const char* pan_wait_why() const;
     void pan_wait_view(bool front, int64_t now);
     bool pan_wait(bool front, bool drag, fx x, int64_t now);
     void pan_wait_tick(int64_t now);
@@ -5524,18 +5526,6 @@ private:
     std::vector<Pix> qp_band_px_;
     std::vector<uint8_t> qp_band_m_;
     std::unique_ptr<FrameScratch> pan_sc_;
-    struct QpBuilt {
-        bool ok = false, active = false;
-        uint32_t gen = 0;
-        QpView view;
-        uint64_t art = 0, rev = 0;
-    } qpb_;
-#ifdef FD_GL
-    QpBuilt qp_land_;
-#endif
-    std::vector<QpRec> qpb_recs_;
-    uint32_t qpb_layout_ = 0;
-    bool qpb_owed_ = true;
     struct FrontShown {
         uint64_t sig = 0;
         bool seen = false;
@@ -6153,7 +6143,6 @@ private:
     struct PanWait {
         bool on = false, front = false, drag = false;
         int64_t at = 0;
-        uint64_t art = 0, rev = 0;
         fx x = 0;
         int ticks = 0, bands = 0, pages = 0;
         uint64_t sent = 0;
@@ -7652,10 +7641,10 @@ private:
     uint64_t peek_sig_ = 0, menu_sig_ = 0;
     uint32_t peek_builds_ = 0, menu_builds_ = 0;
     struct SpriteRun {
-        int stage = 0, row = 0, done = 0, rows = 0;
+        int stage = 0, row = 0, rows = 0, view = 0, bands = 0;
         uint64_t sig = 0;
         uint32_t gen = 0, lost = 0;
-        bool retry = false, owed = false;
+        bool retry = false;
         int64_t ns[4] = {}, top[4] = {}, was[4] = {};
     } peek_run_, menu_run_, qp_run_;
     struct WarmBands {

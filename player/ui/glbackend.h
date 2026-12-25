@@ -808,6 +808,7 @@ public:
     bool whole(int key, uint32_t layer) const;
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
     bool layer_rows(uint16_t layer, uint32_t version, int y0, int y1) const;
+    static constexpr bool held_rows(uint16_t, uint32_t, int, int, WindowRows&) { return false; }
     int rows_owed(uint16_t layer, uint32_t version) const;
     bool rest_keep(uint16_t layer, uint32_t version) const { return gpu_ready() && layer_whole(layer, version); }
     uint32_t layer_held(uint16_t layer) const;

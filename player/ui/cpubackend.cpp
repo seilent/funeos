@@ -412,6 +412,17 @@ bool CpuBackend::layer_rows(uint16_t layer, uint32_t version, int y0, int y1) co
            (w->p0 >= w->p1 || w->p1 <= y0 || w->p0 >= y1);
 }
 
+bool CpuBackend::held_rows(uint16_t layer, uint32_t version, int y0, int y1, WindowRows& out) const
+{
+    const FrameScratch::Window* w = sc_.windows_on ? sc_.window(layer) : nullptr;
+    if (!w || y0 >= y1 || w->place != FrameScratch::kOwnPlace || w->opaque || !layer_rows(layer, version, y0, y1))
+        return false;
+    int width = w->r.x1 - w->r.x0;
+    size_t at = (size_t)(y0 - w->y0) * (size_t)width;
+    out = {w->px.data() + at, w->m.data() + at, w->r.x0, width, y1 - y0};
+    return true;
+}
+
 void CpuBackend::hold_windows(bool on)
 {
     sc_.windows_on = on;

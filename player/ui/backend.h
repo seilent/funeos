@@ -88,6 +88,12 @@ struct FrameHooks {
     virtual void fill(int64_t&) {}
 };
 
+struct WindowRows {
+    const Pix* px = nullptr;
+    const uint8_t* m = nullptr;
+    int x0 = 0, w = 0, n = 0;
+};
+
 struct RestTick {
     int64_t now = 0, spare = 0;
     uint32_t landed = 0;
@@ -160,6 +166,7 @@ public:
     static constexpr int64_t rest_spent() { return 0; }
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
     bool layer_rows(uint16_t layer, uint32_t version, int y0, int y1) const;
+    bool held_rows(uint16_t layer, uint32_t version, int y0, int y1, WindowRows& out) const;
     int rows_owed(uint16_t, uint32_t) const { return 0; }
     static constexpr uint32_t layer_held(uint16_t) { return 0; }
     static constexpr bool cells_open(uint16_t, const FrameSources&) { return false; }

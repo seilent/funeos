@@ -807,7 +807,7 @@ template <class F> void ring_alloc(MipRingT<F>& out, Rect r0, int n, bool covera
     out.cover = false;
 }
 
-template <class F> void ring_start(MipRingT<F>& out, uint32_t key, int ph, bool coverage)
+template <class F> void ring_start(MipRingT<F>& out, uint32_t key, bool coverage)
 {
     if (out.m.empty() == coverage) {
         size_t s = (size_t)out.w * out.h;
@@ -817,7 +817,6 @@ template <class F> void ring_start(MipRingT<F>& out, uint32_t key, int ph, bool 
         out.blocks.f.resize((size_t)out.blocks.w * out.blocks.h);
     }
     out.k = F::pack(key);
-    out.ph = ph;
     out.lo = out.hi = 0;
     out.built = false;
 }
@@ -1733,7 +1732,7 @@ using L16 = MipLayerT<R565>;
 template void mip_build<R565, Rows>(const S16&, const uint8_t*, Rect, uint32_t, MipLevelT<R565>&);
 template void mip_update<R565, Rows>(const S16&, const uint8_t*, Rect, MipLevelT<R565>&);
 template void ring_alloc<R565>(MipRingT<R565>&, Rect, int, bool);
-template void ring_start<R565>(MipRingT<R565>&, uint32_t, int, bool);
+template void ring_start<R565>(MipRingT<R565>&, uint32_t, bool);
 template void ring_update<R565, Rows>(const S16&, const uint8_t*, Rect, MipRingT<R565>&);
 template L16 ring_layer<R565>(const MipRingT<R565>&, const MipViewT<R565>&);
 template L16 mip_lift<R565>(L16, int);
@@ -1765,7 +1764,7 @@ using L32 = MipLayerT<X888>;
 template void mip_build<X888, Rows>(const S32&, const uint8_t*, Rect, uint32_t, MipLevelT<X888>&);
 template void mip_update<X888, Rows>(const S32&, const uint8_t*, Rect, MipLevelT<X888>&);
 template void ring_alloc<X888>(MipRingT<X888>&, Rect, int, bool);
-template void ring_start<X888>(MipRingT<X888>&, uint32_t, int, bool);
+template void ring_start<X888>(MipRingT<X888>&, uint32_t, bool);
 template void ring_update<X888, Rows>(const S32&, const uint8_t*, Rect, MipRingT<X888>&);
 template L32 ring_layer<X888>(const MipRingT<X888>&, const MipViewT<X888>&);
 template L32 mip_lift<X888>(L32, int);

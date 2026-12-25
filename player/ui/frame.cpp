@@ -766,12 +766,12 @@ MipLayer mip_up(const MipLayer& l, const Op& q, int level, Projection& pr)
     pr = q.xf.projection();
     if (!level)
         return l;
-    int eye = q.xf.eye;
+    int eye = q.xf.eye & ~1;
     MipLayer up = l;
     pr.y = (fx)((uint32_t)pr.y + (uint32_t)((int64_t)pr.scale * eye));
     up.l0.r = Rect{up.l0.r.x0, up.l0.r.y0 - eye, up.l0.r.x1, up.l0.r.y1 - eye};
     up.l0.src = Rect{up.l0.src.x0, up.l0.src.y0 - eye, up.l0.src.x1, up.l0.src.y1 - eye};
-    return mip_lift(up, eye / 2);
+    return mip_lift(up, eye >> 1);
 }
 
 #ifndef FD_RESCUE

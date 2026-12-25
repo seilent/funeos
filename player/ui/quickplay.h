@@ -17,7 +17,6 @@ namespace fd {
 
 struct QpView {
     pos64 pos = 0, limit = 0;
-    int focus = 0;
 };
 
 struct QpNow {
@@ -258,8 +257,7 @@ public:
         scroll_.stop();
     }
     pos64 visible_pos() const;
-    QpView view() const { return {scroll_.pos(), scroll_.limit(), key_focus_ ? focus_ : -1}; }
-    QpView pan_view() const { return {visible_pos(), scroll_.limit(), key_focus_ ? focus_ : -1}; }
+    QpView view() const { return {scroll_.pos(), scroll_.limit()}; }
     bool tracks(const QpTile& t, std::vector<uint32_t>& out) const;
     void ensure_visible(int64_t now, int ms);
     void hold_scroll() { scroll_.stop(); }

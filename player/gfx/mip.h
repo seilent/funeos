@@ -45,7 +45,7 @@ template <class F> struct MipLevelT {
 };
 
 template <class F> struct MipRingT : MipLevelT<F> {
-    int n = 0, lo = 0, hi = 0, ph = 0, e = 0;
+    int n = 0, lo = 0, hi = 0;
 };
 
 template <class F> struct MipViewT {
@@ -140,7 +140,7 @@ void mip_build(const uint8_t* cov, size_t stride, Rect r, uint32_t tint, MipLeve
 #endif
 void mip_blocks(const uint8_t* cov, size_t stride, Rect r, Rect dirty, MipBlocks& out);
 template <class F> void ring_alloc(MipRingT<F>& out, Rect r0, int n, bool coverage);
-template <class F> void ring_start(MipRingT<F>& out, uint32_t key, int ph, bool coverage);
+template <class F> void ring_start(MipRingT<F>& out, uint32_t key, bool coverage);
 template <class F = LiveF, class L = LiveL>
 void ring_update(const SurfaceT<F, L>& src, const uint8_t* mask, Rect band, MipRingT<MipT<F>>& out);
 template <class F> MipLayerT<F> ring_layer(const MipRingT<F>& l, const MipViewT<F>& l0);

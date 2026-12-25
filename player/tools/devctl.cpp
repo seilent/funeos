@@ -419,22 +419,23 @@ int ready(const Words& ids, std::vector<El>& els, const Opts& o)
 {
     for (int pass = 0;; pass++) {
         els.assign(ids.size(), El{});
-        bool still = true;
+        std::string moving;
         for (size_t i = 0; i < ids.size(); i++) {
             if (int k = rect(ids[i], els[i]))
                 return k;
             if (els[i].off)
                 return 0;
-            still = still && els[i].rest;
+            if (!els[i].rest && moving.empty())
+                moving = els[i].head;
         }
-        if (still || o.moving)
+        if (moving.empty() || o.moving)
             return 0;
         if (pass) {
             fprintf(stderr, "funeos-devctl: err moving\n");
             return 1;
         }
         std::string r;
-        if (int k = ask("wait rest 1000", 1000, r))
+        if (int k = ask("wait rest after " + moving + " 3000", 3000, r))
             return k;
     }
 }

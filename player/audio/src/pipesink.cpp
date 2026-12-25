@@ -116,6 +116,8 @@ void PipeSink::attach(const PipeTarget& t)
     next_ = t;
     attached_ = t.pcm >= 0;
     seq_.fetch_add(1, std::memory_order_release);
+    if (!used_)
+        apply();
 }
 
 void PipeSink::detach()
@@ -127,6 +129,22 @@ void PipeSink::take()
 {
     if (seq_.load(std::memory_order_acquire) == applied_ || !mu_.try_lock())
         return;
+    apply();
+    mu_.unlock();
+}
+
+void PipeSink::use(bool on)
+{
+    while (!mu_.try_lock())
+        sleep_us(200);
+    used_ = on;
+    if (seq_.load() != applied_)
+        apply();
+    mu_.unlock();
+}
+
+void PipeSink::apply()
+{
     if (open_ && cur_.pcm >= 0) {
         held_ = pipe_delay();
         holding_ = true;
@@ -136,7 +154,6 @@ void PipeSink::take()
     cur_ = next_;
     next_ = PipeTarget{};
     applied_ = seq_.load();
-    mu_.unlock();
     lost_ = false;
     lost_said_ = false;
     if (cur_.pcm >= 0) {
@@ -161,7 +178,15 @@ void PipeSink::command(const char* c)
 
 bool PipeSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest&)
 {
-    take();
+    use(true);
+    if (start(in, info))
+        return true;
+    use(false);
+    return false;
+}
+
+bool PipeSink::start(const PcmFormat& in, SinkInfo& info)
+{
     open_refused_ = false;
     if (cur_.pcm < 0 || !cur_.rate)
         return false;
@@ -370,7 +395,7 @@ void PipeSink::close()
     gone_ = false;
     unsent_ = 0;
     rs_.reset();
-    take();
+    use(false);
 }
 
 bool RouteSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)

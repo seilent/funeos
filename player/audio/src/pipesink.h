@@ -55,6 +55,9 @@ public:
 
 private:
     void take();
+    void use(bool on);
+    void apply();
+    bool start(const PcmFormat& in, SinkInfo& info);
     uint32_t pipe_delay();
     bool pipe_queued(int& n);
     void command(const char* c);
@@ -65,6 +68,7 @@ private:
     std::mutex mu_;
     std::atomic<uint32_t> seq_{0};
     PipeTarget next_;
+    bool used_ = false;
     uint32_t applied_ = 0;
     PipeTarget cur_;
     Resampler rs_{kRsCoefCap, false, false, true};

@@ -23,6 +23,7 @@
 #include "../core/memledger.h"
 #include "../lib/cards.h"
 #include "../lib/util.h"
+#include "userarea.h"
 
 namespace fd {
 
@@ -59,7 +60,7 @@ bool is_list(const std::string& path)
 
 }
 
-MtpPaths MtpPaths::at(const std::string& root, const std::string& run_dir)
+MtpPaths MtpPaths::at(const std::string& root, const std::string& run_dir, const std::string& data_dir)
 {
     MtpPaths p;
     p.root = root;
@@ -75,6 +76,7 @@ MtpPaths MtpPaths::at(const std::string& root, const std::string& run_dir)
     p.proc = root + "/proc";
     p.mount = root + board::kMount;
     p.area = *board::kUserArea ? root + board::kUserArea : "";
+    p.data = data_dir;
     p.node = root + "/dev/mtp_usb";
     p.node_sys = root + "/sys/class/misc/mtp_usb/dev";
     return p;
@@ -279,9 +281,12 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
     if (card_mounted_ && !card_ro_ && !holding_)
         sweep(card_dir);
     std::string mnt = board::kMount, area;
-    if (area_ok_)
+    if (area_ok_) {
+        floor_kib_ = area_floor(p_.data) >> 10;
         area = "storage \"" + std::string(board::kUserArea) + "\" \"Internal storage\" \"rw,part=" +
-               board::kUserArea + "/" + kCardDir + "/mtp\"\n";
+               board::kUserArea + "/" + kCardDir + "/mtp,floor=" + std::to_string(floor_kib_) + "\"\n";
+        log_event("funeos: mtp internal storage keeps %llu MB free\n", (unsigned long long)(floor_kib_ >> 10));
+    }
     char usbbuf[16];
     snprintf(usbbuf, sizeof usbbuf, "0x%x", board::kMtpUsbBuffer);
     std::string usb = node_mode() ? "usb_functionfs_mode 0x2\n"
@@ -550,6 +555,8 @@ void Mtp::line(const std::string& l, int64_t now)
         log_event("funeos: mtp part dir moved\n");
         return;
     }
+    if (l.compare(0, 6, "floor ") == 0)
+        return;
     if (l == "ro on" || l == "ro off") {
         ro_acked_ = l == "ro on";
         busy_after_ = -1;
@@ -902,7 +909,19 @@ bool Mtp::take_batch(int64_t now, std::vector<std::string>& paths, bool& all)
     all = batch_all_;
     batch_all_ = false;
     batch_first_ = batch_last_ = -1;
+    sync_floor();
     return true;
+}
+
+void Mtp::sync_floor()
+{
+    if (pid_ <= 0 || fd_ < 0 || !ready_ || !area_ok_)
+        return;
+    uint64_t kib = area_floor(p_.data) >> 10;
+    if ((kib > floor_kib_ ? kib - floor_kib_ : floor_kib_ - kib) < 1024)
+        return;
+    floor_kib_ = kib;
+    send(std::string("floor ") + board::kUserArea + " " + std::to_string(kib));
 }
 
 bool Mtp::take_art()

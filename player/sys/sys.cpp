@@ -94,7 +94,7 @@ inline int stage_space(const std::string& dir, uint64_t& avail, uint64_t& total)
 
 Sys::Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, const std::string& data_dir,
          SysOps& ops, SysReaders& r, ChargeOps* charge, SpeedOps* speed)
-    : r_(r), ops_(ops), sd_(SdPaths::at(root, run_dir, data_dir), ops, *this), mtp_(MtpPaths::at(root, run_dir), ops),
+    : r_(r), ops_(ops), sd_(SdPaths::at(root, run_dir, data_dir), ops, *this), mtp_(MtpPaths::at(root, run_dir, data_dir), ops),
       usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops, &mtp_), usbnet_(root, run_dir, ops),
       batt_(BatteryPaths::at(root, dev_dir)),
       axp_(root + board::kAxpReg, root + board::kAxpVoltage, data_dir + "/charge.mark", root + board::kCellVoltage),

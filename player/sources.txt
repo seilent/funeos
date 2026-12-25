@@ -100,6 +100,7 @@ lib sys/sleeprun.cpp
 lib sys/sys.cpp
 lib sys/charge.cpp
 lib sys/mtp.cpp
+lib sys/userarea.cpp
 lib sys/uac.cpp
 lib sys/uirt.cpp
 lib lib/folders.cpp

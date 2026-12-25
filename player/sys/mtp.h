@@ -20,8 +20,8 @@ constexpr size_t kBatchMax = 4096;
 constexpr uint32_t kMovesMax = 8192;
 
 struct MtpPaths {
-    std::string root, gadget, ffs, ffs_mount, mounts, dir, conf, pidfile, bin, meminfo, proc, mount, area, node, node_sys;
-    static MtpPaths at(const std::string& root, const std::string& run_dir);
+    std::string root, gadget, ffs, ffs_mount, mounts, dir, conf, pidfile, bin, meminfo, proc, mount, area, data, node, node_sys;
+    static MtpPaths at(const std::string& root, const std::string& run_dir, const std::string& data_dir);
 };
 
 struct MtpEnd {
@@ -98,6 +98,7 @@ private:
     void read_lines(int64_t now);
     void close_fd();
     void sync_store();
+    void sync_floor();
     std::vector<pid_t> uid_pids() const;
     bool on_card(pid_t pid) const;
     void kill_strays();
@@ -107,6 +108,7 @@ private:
     void sweep_at(int dfd) const;
 
     MtpPaths p_;
+    uint64_t floor_kib_ = 0;
     SysOps& ops_;
     CardGate gate_;
     pid_t pid_ = 0;

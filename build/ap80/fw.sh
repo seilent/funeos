@@ -66,6 +66,22 @@ EOF
     exit 2
 }
 
+fsck_files() {
+    local dst=$1 exf=$2 x id f
+    x=$("$repo/build/lib/trait.sh" ap80 kFsckExfat) || die "no kFsckExfat in the ap80 board facts"
+    id=$("$repo/build/lib/trait.sh" ap80 kFsckId) || die "no kFsckId in the ap80 board facts"
+    [[ $x == /usr/lib/funeos/fsck/fsck.exfat ]] || die "kFsckExfat '$x' in the ap80 board facts, fw-in.sh packs /usr/lib/funeos/fsck/fsck.exfat"
+    ((id > 0)) || die "kFsckId $id in the ap80 board facts, ${x#/} runs as an account with an id above 0"
+    for f in passwd group; do
+        awk -F: -v id="$id" '$1 == "fsck" || $3 == id {f = 1} END {exit f}' "$work/stock/rootfs/etc/$f" ||
+            die "id $id or the name fsck is taken in the stock /etc/$f"
+    done
+    install -D -m 775 "$exf/fsck.exfat" "$dst$x"
+    { cat "$work/stock/rootfs/etc/passwd"; echo "fsck:x:$id:$id:fsck:/:/bin/false"; } > "$dst/etc/passwd"
+    { cat "$work/stock/rootfs/etc/group"; echo "fsck:x:$id:"; } > "$dst/etc/group"
+    chmod 664 "$dst/etc/passwd" "$dst/etc/group"
+}
+
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$ovl/player fonts f ver exf
     face_set "$o/fonts"
@@ -88,6 +104,7 @@ player_files() {
     chmod 664 "$dst/etc/funeos/card.opts"
     exf=$("$repo/build/pkg/exfatprogs.sh" | tail -n 1) || die "build/pkg/exfatprogs.sh failed"
     install -D -m 775 "$exf/mkfs.exfat" "$dst/usr/sbin/mkfs.exfat"
+    fsck_files "$dst" "$exf"
     install -m 664 "$o/seq" "$dst/etc/funeos/seq"
     install -m 664 "$o/datatable" "$dst/etc/funeos/datatable"
     trust_class "$o" > "$dst/etc/funeos/trust"

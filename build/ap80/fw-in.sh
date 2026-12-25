@@ -7,6 +7,7 @@ b=ap80
 ovl=/work/overlay
 leb=126976
 max_lebs=480
+fsck_dir=/usr/lib/funeos/fsck
 iso_names=(SYSTEM.UBI UBOOT.BIN UIMAGE.BIN UPDATE.TXT VERSION.TXT _GITIGNO.)
 stage_names=(system.ubi uboot.bin uimage.bin update.txt version.txt .gitignore)
 
@@ -78,9 +79,11 @@ apply_overlay() {
             d=$d/$part
             [[ ! -L $d ]] || die "overlay path $p crosses symlink ${d#"$stage"}"
             if [[ ! -d $d ]]; then
+                mode=775
+                [[ ${d#"$stage"} == "$fsck_dir" ]] && mode=111
                 mkdir "$d"
-                chmod 775 "$d"
-                echo ".${d#"$stage"} d 775 $from" >> "$manifest"
+                chmod "$mode" "$d"
+                echo ".${d#"$stage"} d $mode $from" >> "$manifest"
             fi
         done
         [[ ! -L $stage/$p && ! -d $stage/$p ]] || die "overlay path $p replaces a symlink or directory"
@@ -90,12 +93,14 @@ apply_overlay() {
             echo "./$p l 777 $from" >> "$manifest"
         elif [[ -x $ovl/$from/$p ]]; then
             mode=775
-            [[ $p == usr/bin/funeos ]] && mode=755
+            [[ $p == usr/bin/funeos || /$p == "$fsck_dir"/* ]] && mode=755
             chmod "$mode" "$stage/$p"
             echo "./$p f $mode $from" >> "$manifest"
         else
-            chmod 664 "$stage/$p"
-            echo "./$p f 664 $from" >> "$manifest"
+            mode=664
+            [[ $p == etc/passwd || $p == etc/group ]] && mode=644
+            chmod "$mode" "$stage/$p"
+            echo "./$p f $mode $from" >> "$manifest"
         fi
     done < <(cd "$ovl/$from" && find . \( -type f -o -type l \) | LC_ALL=C sort)
 }
@@ -150,6 +155,21 @@ mdevseq_check() {
     first=$(printf '%s\n' "$h" "$s" | LC_ALL=C sort | sed -n 1p)
     [[ $first == "$s" && $s != "$h" ]] ||
         die "$s in etc/init.d of $2 makes /dev/mdev.seq after $h sets /sbin/mdev as the hotplug helper"
+}
+
+fsck_check() {
+    local root=$1 d=$1$fsck_dir x=$1$fsck_dir/fsck.exfat id
+    [[ $(stat -c '%u %g %a' "$d" "$x") == "0 0 111"$'\n'"0 0 755" ]] ||
+        die "$fsck_dir is not root 0111 with fsck.exfat root 0755 in $2"
+    [[ $(find "$d" -mindepth 1 -printf '%P\n') == fsck.exfat ]] || die "$fsck_dir holds more than fsck.exfat in $2"
+    cmp -s "$x" "$ovl/player$fsck_dir/fsck.exfat" || die "$fsck_dir/fsck.exfat of $2 is not the build/pkg/exfatprogs.sh one"
+    id=$(sed -n 's/^fsck:x:\([1-9][0-9]*\):\1:fsck:\/:\/bin\/false$/\1/p' "$root/etc/passwd")
+    [[ $id =~ ^[0-9]+$ ]] && grep -qx "fsck:x:$id:" "$root/etc/group" || die "no fsck user and group in $2"
+    [[ $(cat "$root/etc/passwd" "$root/etc/group" | awk -F: -v id="$id" '$3 == id' | wc -l) == 2 ]] ||
+        die "id $id is used more than once in /etc/passwd or /etc/group of $2"
+    [[ $(stat -c '%u %g %a' "$root/etc/passwd" "$root/etc/group") == "0 0 644"$'\n'"0 0 644" ]] ||
+        die "/etc/passwd and /etc/group are not root 0644 in $2"
+    echo "fw: ${fsck_dir#/}/fsck.exfat $(md5sum < "$x" | cut -c1-32), alone in its root 0111 folder, uid $id"
 }
 
 cmd_pack() {
@@ -283,6 +303,7 @@ cmd_verify() {
                 die "$n of the packed rootfs is not the build/rootfs one"
         done
         host_check "$tmp/rootfs"
+        fsck_check "$tmp/rootfs" "the packed $variant rootfs"
         cmp -s "$tmp/rootfs/etc/funeos/board" "$src/build/ap80/rootfs/etc/funeos/board" ||
             die "etc/funeos/board of the packed rootfs is not the build/ap80/rootfs one"
         cmp -s "$tmp/rootfs/etc/funeos/datatable" "${FUNEOS_PLAYER_OUT:-$src/player/out}/datatable" ||

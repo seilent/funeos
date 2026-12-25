@@ -4502,18 +4502,18 @@ launch() {
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_hardlinks"
+    for p in shmmax shmall msgmni msgmnb; do
+        echo 0 2> /dev/null > "$r/proc/sys/kernel/$p"
+    done
+    echo "0 0 0 0" 2> /dev/null > "$r/proc/sys/kernel/sem"
     if [ $fam != ap80 ]; then
         for p in kptr_restrict dmesg_restrict; do
             echo 1 2> /dev/null > "$r/proc/sys/kernel/$p"
-        done
-        for p in shmmax shmall msgmni msgmnb; do
-            echo 0 2> /dev/null > "$r/proc/sys/kernel/$p"
         done
         for p in all default; do
             echo 0 2> /dev/null > "$r/proc/sys/net/ipv4/conf/$p/accept_redirects"
         done
         echo 1 2> /dev/null > "$r/proc/sys/kernel/print-fatal-signals"
-        echo "0 0 0 0" 2> /dev/null > "$r/proc/sys/kernel/sem"
         [ -z "$r" ] && mount -o remount,hidepid=2 /proc 2> /dev/null
     fi
     trap '' USR1

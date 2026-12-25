@@ -160,9 +160,9 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `btmgmt` | GLib | 2.88.4 | LGPL-2.1-or-later | https://gitlab.gnome.org/GNOME/glib | `glib-2.88.4.tar.xz` |
 | `btmgmt` | GNU Readline | 8.3 | GPL-3.0-or-later | https://tiswww.case.edu/php/chet/readline/rltop.html | `readline-8.3.tar.gz` |
 | `btmgmt` | ncurses | 6.6 | X11-distribute-modifications-variant | https://invisible-island.net/ncurses/ | `ncurses-6.6.tar.gz` |
-| `mkfs.exfat` | exfatprogs, patched | 1.3.2 | GPL-2.0-or-later; the up-case table in `include/upcase_table.h` CC BY 4.0 | https://github.com/exfatprogs/exfatprogs | `exfatprogs-1.3.2.tar.xz` (built by `build/pkg/exfatprogs.sh` with `build/pkg/exfatprogs-fat-zero.patch`, `build/pkg/exfatprogs-fsck-fix.patch`, `build/pkg/exfatprogs-fsck-fd.patch`, `build/pkg/exfatprogs-fsck-nomem.patch`, `build/pkg/exfatprogs-fsck-names.patch`, `build/pkg/pkg.sh` and `player/objects.sh`) |
-| `dbus-daemon`, `hciattach`, `btmgmt`, `mkfs.exfat`, `funeos-psload` | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
-| `dbus-daemon`, `hciattach`, `btmgmt`, `mkfs.exfat`, `funeos-psload` | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
+| `mkfs.exfat`, `fsck.exfat` | exfatprogs, patched | 1.3.2 | GPL-2.0-or-later; the up-case table in `include/upcase_table.h` CC BY 4.0 | https://github.com/exfatprogs/exfatprogs | `exfatprogs-1.3.2.tar.xz` (built by `build/pkg/exfatprogs.sh` with `build/pkg/exfatprogs-fat-zero.patch`, `build/pkg/exfatprogs-fsck-fix.patch`, `build/pkg/exfatprogs-fsck-fd.patch`, `build/pkg/exfatprogs-fsck-nomem.patch`, `build/pkg/exfatprogs-fsck-names.patch`, `build/pkg/pkg.sh` and `player/objects.sh`) |
+| `dbus-daemon`, `hciattach`, `btmgmt`, `mkfs.exfat`, `fsck.exfat`, `funeos-psload` | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
+| `dbus-daemon`, `hciattach`, `btmgmt`, `mkfs.exfat`, `fsck.exfat`, `funeos-psload` | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
 ## Installer (`funeos-install`, `funeos-install.exe`)
 

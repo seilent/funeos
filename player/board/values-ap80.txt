@@ -315,9 +315,9 @@ trait kFormatK 0
 trait kFormatTable 1
 trait kRecoveryCard 0
 trait kMkfsExfat "/usr/sbin/mkfs.exfat"
-trait kFsckExfat ""
-trait kFsckId 0
-trait kFsckMemKb 0
+trait kFsckExfat "/usr/lib/funeos/fsck/fsck.exfat"
+trait kFsckId 1064
+trait kFsckMemKb 16384
 trait kUpdateKind Ap80Iso
 trait kUpdateFile "ap80.upt"
 trait kSignFile "ap80.upt"
@@ -376,7 +376,7 @@ pred bgal 0
 pred cpuboost 0
 pred drm_presenter 0
 pred dx160 0
-pred fsck 0
+pred fsck 1
 pred gl 0
 pred gpufloor 0
 pred hosted 0

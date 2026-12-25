@@ -134,6 +134,7 @@ bool particle_cp(uint32_t c);
 bool stem_kana(uint32_t c);
 bool polite_cp(uint32_t c);
 bool prefix_cp(uint32_t before, uint32_t c);
+uint32_t same_shape(uint32_t c);
 bool word_cp(uint32_t c);
 
 enum class Script : uint8_t { Other, Han, Hira, Kata, Latin };

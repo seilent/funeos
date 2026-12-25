@@ -220,6 +220,8 @@ bool prefix_cp(uint32_t before, uint32_t c)
     return c == 0x304A || (c == 0x3054 && before != 0x3093 && before != 0x304B && before != 0x307E);
 }
 
+uint32_t same_shape(uint32_t c) { return c == 0x2764 ? 0x2665 : 0; }
+
 bool word_cp(uint32_t c) { return !blank(c) && orient(c) == kTurn; }
 
 Script script_of(uint32_t c)
@@ -1299,6 +1301,9 @@ void Fonts::vertical_units(const TextStyle& st, std::string_view s, VertTurn tur
             }
             fis[k - i] = fi;
             gids[k - i] = gid;
+            uint32_t alike = same_shape(cp[k]);
+            if (alike && fi >= 0 && !stbtt_FindGlyphIndex(face(fi).info, (int)cp[k]))
+                cp[k] = alike;
         }
         for (size_t k = i; k < j;) {
             int fi = fis[k - i];

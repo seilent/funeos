@@ -946,6 +946,8 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged, bool 
         if (take(i))
             return true;
     }
+    if (uint32_t alike = same_shape(cp))
+        return resolve(w, alike, fi, gid, ranged, saver, serif);
     fi = prim_[p].state.load(std::memory_order_acquire) == 1 ? p : -1;
     gid = 0;
     return false;
@@ -1012,6 +1014,8 @@ bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged,
         if (t)
             return t > 0;
     }
+    if (uint32_t alike = same_shape(cp))
+        return resolve_ready(w, alike, fi, gid, ranged, saver, serif);
     fi = prim_[p].state.load(std::memory_order_acquire) == 1 ? p : -1;
     gid = 0;
     return true;
@@ -3053,7 +3057,8 @@ bool Fonts::covers(uint32_t cp) const
         if (f.ranged ? in_ranges(f, cp) && s != -1 : s == 1 && stbtt_FindGlyphIndex(f.info, (int)cp))
             return true;
     }
-    return false;
+    uint32_t alike = same_shape(cp);
+    return alike && covers(alike);
 }
 
 int Fonts::face_state(int i) const

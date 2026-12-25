@@ -256,7 +256,11 @@ public:
         screen_ = screen;
         hand_ = hand;
     }
-    void quiet(bool on) { quiet_ = on; }
+    void quiet(bool on, bool late)
+    {
+        quiet_ = on;
+        quiet_late_ = late;
+    }
     uint32_t commits() const { return commits_; }
     void redirty(const uint32_t* ids, size_t n);
     void spans(int slot, Rect dirty, const Rect* paid, int fold);
@@ -338,7 +342,7 @@ private:
     std::vector<uint32_t> last_, owed_;
     std::vector<std::pair<int, int>> stale_;
     bool owed_go_ = false, once_pane_ = false, once_stale_ = false, word_step_ = false, bands_ = false, screen_ = false;
-    bool quiet_ = false;
+    bool quiet_ = false, quiet_late_ = false;
     GpuHand hand_;
     uint32_t hand_from_ = 0;
     int owed_rest_ = 0, owed_forced_ = 0, owed_skips_ = 0;

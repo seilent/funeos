@@ -17446,6 +17446,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         return false;
     });
     app.set_all_up([&in] { return in.all_up(); });
+    app.set_power_since([&in] { return in.power_key_since(); });
     app.set_mem_probe([] { return anon_swap_kb(); });
     app.saver_walk(FD_DEV_FLAG(dev_dir, "saverorder"));
     app.saver_collide(FD_DEV_FLAG(dev_dir, "savercollide"));

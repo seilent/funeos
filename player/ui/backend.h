@@ -50,8 +50,10 @@ constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest,
 enum class WarmBy : uint8_t {
     HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag,
     OvPage, StyleRest, StyleMove, Read, JumpAhead, Nav, Lift, HomeSubs, MovePrep, WordRest, MoveWords, AlbumArt, Pull,
-    PanPress, KbAhead, Picker, OvRows, NpLyr
+    PanPress, KbAhead, Picker, OvRows, NpLyr, Power
 };
+
+enum class LateBy : uint8_t { Backdrop, Power };
 
 struct FrameHooks {
     virtual ~FrameHooks() = default;
@@ -91,7 +93,7 @@ struct ShowOpts {
     Rect extra;
     bool cpu_run_uploads = true;
     bool cpu = false, land = false, sole = false, snap_only = false, timed = false, spare = false;
-    bool late_warm = false, follows = false, quiet = false;
+    bool late_warm = false, follows = false, quiet = false, quiet_late = false;
     uint32_t probe = 0;
     uint64_t seq = 0;
     int64_t lead = -1, tick = -1;
@@ -150,7 +152,7 @@ public:
     static constexpr int copy_in(uint16_t, Rect) { return 0; }
     static constexpr bool master_whole(const FrameSources&, uint16_t, uint32_t) { return true; }
     static constexpr bool master_copying(const FrameSources&, uint16_t, uint32_t) { return false; }
-    static constexpr void late_copies(const uint16_t*, int) {}
+    static constexpr void late_copies(LateBy, const uint16_t*, int) {}
     static constexpr bool pin_view(uint16_t, uint32_t, const PaintedExt* = nullptr) { return false; }
     static constexpr void unpin_view() {}
     static constexpr bool rest_keep(uint16_t, uint32_t) { return false; }

@@ -27,8 +27,8 @@ constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Ju
                                        "QpPages",  "Fan",      "BootLogo",   "Lock", "PageArrive", "PageDrag",
                                        "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav", "Lift",
                                        "HomeSubs", "MovePrep",  "WordRest",  "MoveWords", "AlbumArt", "Pull",
-                                       "PanPress", "KbAhead",   "Picker",    "OvRows",    "NpLyr"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::NpLyr + 1, "a log name for every warm set tag");
+                                       "PanPress", "KbAhead",   "Picker",    "OvRows",    "NpLyr",    "Power"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::Power + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait", "none, the drag set through the press",
                                       "finger"};
 constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
@@ -3655,17 +3655,19 @@ bool GlBackend::master_copying(const FrameSources& src, uint16_t layer, uint32_t
     return kCopyClasses > 0 && master_copy_slot(src, layer, version, id) != 0;
 }
 
-void GlBackend::late_copies(const uint16_t* layers, int n)
+void GlBackend::late_copies(LateBy by, const uint16_t* layers, int n)
 {
     if constexpr (kCopyClasses > 0) {
-        for (int key : late_keys_)
+        std::array<int, 2>& keys = late_keys_[(size_t)by];
+        for (int key : keys)
             table_.late_copy(key, false);
-        late_keys_ = {};
-        for (int i = 0; i < std::min(n, (int)late_keys_.size()); i++) {
-            late_keys_[(size_t)i] = master_key(layers[i]);
-            table_.late_copy(late_keys_[(size_t)i], true);
+        keys = {};
+        for (int i = 0; i < std::min(n, (int)keys.size()); i++) {
+            keys[(size_t)i] = set_key(layers[i]);
+            table_.late_copy(keys[(size_t)i], true);
         }
     } else {
+        (void)by;
         (void)layers;
         (void)n;
     }
@@ -5483,7 +5485,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         pp.covers = pp.n && pp.screen;
         if (issue_on_)
             cmd_.flags |= kGlCmdIssue;
-        table_.quiet(o.quiet);
+        table_.quiet(o.quiet, o.quiet_late);
         GpuPost r = p.gpu_present(cmd_, pp, seq);
         if (issue_on_ && issue_go_ && r == GpuPost::Posted && --issue_np_ <= 0)
             issue_on_ = false;

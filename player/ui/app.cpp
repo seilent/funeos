@@ -894,6 +894,7 @@ constexpr int kArriveSlices = 4;
 constexpr int kMapRows = kPortraitH / 5;
 constexpr int64_t kMapRoomNs = 9000000;
 constexpr bool kLayerPrep = !Backend::kWarm;
+constexpr int64_t kPowerPrepMs = 1000, kPowerSliceMs = 1500;
 constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
 constexpr int kPrebuildMs = kQuietMs;
 constexpr int64_t kLeaveBandNs = 2000000;
@@ -4453,6 +4454,9 @@ void App::gpu_ahead_owe()
 int64_t App::gpu_ahead_wake() const
 {
     int64_t w = !style_on() && gpu_ahead_due_ && gpu_lag() ? std::max(gpu_ahead_at_, now_ + 1) : -1;
+    if (int64_t at = power_since_ ? power_since_() : -1;
+        at >= 0 && power_prep_.at != at && now_ - at < kPowerPrepMs && power_due(now_))
+        w = w < 0 ? at + kPowerPrepMs : std::min(w, at + kPowerPrepMs);
     if (!style_on() && twin_glyph_bands_ && !twin_owed_bands_ && twin_ready()) {
         int64_t at = std::max(twin_retry_at_, now_ + 1);
         w = w < 0 ? at : std::min(w, at);
@@ -12161,10 +12165,14 @@ void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> 
     begin_overlay(Over::Dialog, now);
 }
 
-void App::open_power_menu(int64_t now)
+bool App::power_menu_on() const
 {
-    if (board::kHosted || !page_settled() || over_ != Over::None)
-        return;
+    bool edit = settings_.editing() && settings_.edit_key() == SettingsPage::Key::PowerMenu;
+    return !menu_locked() && (edit ? settings_.original().power_menu : prefs().power_menu);
+}
+
+std::vector<std::string> App::power_items() const
+{
     std::vector<std::string> items = {"screen off", "suspend", "power off"};
     if (!suspend_offered())
         items.erase(items.begin() + 1);
@@ -12176,7 +12184,15 @@ void App::open_power_menu(int64_t now)
     if (reboot_offered())
         items.push_back("reboot");
 #endif
-    open_dialog(DialogKind::Power, "power", items, 0, now);
+    return items;
+}
+
+void App::open_power_menu(int64_t now)
+{
+    if (board::kHosted || !page_settled() || over_ != Over::None)
+        return;
+    open_dialog(DialogKind::Power, "power", power_items(), 0, now);
+    power_take(now);
 }
 
 bool App::suspend_offered() const { return board::kSleep && sleep_facts_.flag; }
@@ -29145,10 +29161,7 @@ void App::handle(Event e, int64_t now)
         return;
     if (touch && vol_drop(e))
         return;
-    if (e.kind == Ev::PowerHold && !board::kHosted &&
-        (menu_locked() ||
-         !(settings_.editing() && settings_.edit_key() == SettingsPage::Key::PowerMenu ? settings_.original().power_menu
-                                                                                        : prefs().power_menu))) {
+    if (e.kind == Ev::PowerHold && !board::kHosted && !power_menu_on()) {
         hold_power_off(e, now);
         return;
     }
@@ -31051,6 +31064,7 @@ void App::tick_at(int64_t now)
             }
         }
     }
+    power_warm(now);
     pull_warm(now);
     page_warm_set();
     picker_warm();
@@ -32568,7 +32582,7 @@ bool App::bd_copy_wait()
         int n = 0;
         for (int i : {0, 2})
             n += np_.stage_layer(i, layers[n], ver);
-        backend_.late_copies(layers, n);
+        backend_.late_copies(LateBy::Backdrop, layers, n);
         bd_copy_ticks_ = 0;
     }
     bd_copy_ticks_++;
@@ -32578,7 +32592,7 @@ bool App::bd_copy_wait()
 void App::bd_copy_end()
 {
     if (std::exchange(bd_copy_ticks_, -1) >= 0)
-        backend_.late_copies(nullptr, 0);
+        backend_.late_copies(LateBy::Backdrop, nullptr, 0);
 }
 
 void App::bd_key_of(const std::vector<std::string>& artists, uint64_t& want, uint32_t& crc) const
@@ -37211,7 +37225,9 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     o.seq = frame_seq_;
     o.tick = tick_ns_;
     o.stop = finger_ ? nullptr : &input_waiting_;
-    o.quiet = over_ == Over::None && !finger_ && !move_.live() && all_up_ && all_up_();
+    bool still = over_ == Over::None && !finger_ && !move_.live();
+    o.quiet = still && all_up_ && all_up_();
+    o.quiet_late = still && power_prep_.ready && now - power_prep_.at < kPowerSliceMs;
     show_cpu_ = o.cpu;
 #ifndef FD_ALSA
     if (shot_show_)
@@ -51660,6 +51676,8 @@ bool App::pull_owns() const { return over_ == Over::PullDown || over_ == Over::N
 
 uint16_t App::panel_id() const
 {
+    if (power_ready())
+        return kOvCoverId;
     bool pull = pull_owns();
     if ((!pull && (menu_master_ || layer1_gen_ != over_gen_)) || (pair_code_open() && pair_code_) ||
         (over_ == Over::Dialog && dialog_ == DialogKind::WebPair) || move_.live() || page_gen_ == kPageSaver ||
@@ -51760,6 +51778,88 @@ void App::pull_warm(int64_t now)
         pull_rest_take(over_ == Over::PullDown ? pull_.info() : pulldown_info(now), now);
     const uint16_t ids[] = {kOvLayerId};
     backend_.warm_layers(WarmBy::Pull, fd::Warm::Rest, &over_src_, ids, on ? 1 : 0);
+}
+
+bool App::power_due(int64_t now) const
+{
+    if (board::kHosted || style_on() || off_ || lock_shown_ || storage_ || finger_ || over_ != Over::None ||
+        pan_moving_ || pan_drag_ || move_.live() || !page_settled() || kbd_.active() || !backend_.gpu_on())
+        return false;
+    bool page = phase_ == Phase::Np || (phase_ == Phase::Page && !page_animating(top(), now, false));
+    return page && !saver_.shown() && !saver_.visible(now) && fonts_.faces_ready() && power_menu_on();
+}
+
+bool App::power_ready() const
+{
+    const PowerPrep& p = power_prep_;
+    return p.ready && over_ == Over::None && !menu_master_ && layer1_gen_ == p.gen && over_gen_ == p.gen &&
+           over_ver_ == p.ver;
+}
+
+void App::power_warm(int64_t now)
+{
+    PowerPrep& p = power_prep_;
+    int64_t at = power_since_ ? power_since_() : -1;
+    bool opens = p.taken && over_ == Over::Dialog && dialog_ == DialogKind::Power && over_moving_ && !over_closing_;
+    bool on = at >= 0 && now - at >= kPowerPrepMs && power_due(now);
+    if (p.ready && !opens && !(on && p.at == at && power_ready())) {
+        p.ready = false;
+        backend_.late_copies(LateBy::Power, nullptr, 0);
+        backend_.warm_layers(WarmBy::Power, fd::Warm::Rest, &over_src_, nullptr, 0);
+        log_info("funeos: power panel let go, %s\n", p.taken ? "the menu is open" : "not opened");
+    }
+    if (p.at >= 0 && !p.ready && p.at != at)
+        p = PowerPrep{};
+    if (on && p.at != at && now - at < kPowerSliceMs) {
+        p.at = at;
+        p.menu.set_frame(px(tok::statusTop + tok::statusHeight), px(surface_bottom()));
+        p.menu.open(Menu::Dialog, "power", power_items(), now);
+        p.menu.lead_parts({});
+        p.menu.list().set_focus(0, 0, now, false);
+        p.menu.press_apart(Backend::moves_tiles());
+        ensure_sprites(now);
+        uint32_t epoch = fonts_.owed_epoch();
+        {
+            prof::Scope pl(prof::Layer1);
+            fonts_.begin_frame(-1);
+            menu_scratch();
+            Canvas lc = layer_canvas(layer_[1]);
+            layer_bounds_ = p.menu.render(lc, fonts_, now, false);
+            fonts_.begin_frame(kGlyphCap);
+        }
+        over_whole();
+        over_preps_++;
+        p.gen = layer1_gen_;
+        p.ver = over_ver_;
+        p.ink = sheet_ink();
+        p.ready = fonts_.owed_epoch() == epoch && !p.menu.relayout_owed();
+        log_info("funeos: power panel made %lld ms into the hold, ready %d\n", (long long)(now - at), (int)p.ready);
+    }
+    if (!p.ready)
+        return;
+    const uint16_t ids[] = {kOvCoverId};
+    backend_.warm_layers(WarmBy::Power, fd::Warm::Rest, &over_src_, ids, 1);
+    backend_.late_copies(LateBy::Power, ids, on && now - at < kPowerSliceMs ? 1 : 0);
+}
+
+void App::power_take(int64_t now)
+{
+    PowerPrep& p = power_prep_;
+    if (p.at < 0)
+        return;
+    bool take = p.ready && !menu_master_ && layer1_gen_ == p.gen && over_gen_ == p.gen && over_ver_ == p.ver &&
+                menu_.same(p.menu) && menu_.focus() == p.menu.focus() && p.ink == sheet_ink();
+    log_info("funeos: power panel %s, whole %d\n", take ? "taken" : "drawn",
+             (int)(take && backend_.layer_whole(kOvCoverId, over_ver_)));
+    if (!take)
+        return;
+    menu_.take(p.menu, now);
+    over_stamp_ = (uint64_t)over_ << 32 | menu_.serial();
+    over_press_drawn_ = menu_.pressed();
+    over_focus_drawn_ = menu_.focus();
+    sheet_drawn();
+    over_dirty_ = false;
+    p.taken = true;
 }
 
 void App::pull_rest_take(const PullDown::Info& i, int64_t now)

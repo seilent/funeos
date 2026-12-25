@@ -947,10 +947,10 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
         if (share > 0)
             left = word_step_ ? 0 : std::max(left, share + kFixed);
         bool more = !own && room, open = false, by_hand = false;
-        bool hand = screen_ && quiet_ && hand_.ns >= kHandNs && (int32_t)(hand_.seq - hand_from_) >= 0 && np == 0 &&
-                    word == kDueRows && !opened && share == 0;
+        bool hand = screen_ && (quiet_ || quiet_late_) && hand_.ns >= kHandNs &&
+                    (int32_t)(hand_.seq - hand_from_) >= 0 && np == 0 && word == kDueRows && !opened && share == 0;
         for (size_t s = 0; more && s < (screen_ ? 4 : 3) * slots_.size(); s++) {
-            if (s == 2 * slots_.size() && hand && left < board::kGlOwnAhead + kFixed) {
+            if (s == (quiet_ ? 2 : 3) * slots_.size() && hand && left < board::kGlOwnAhead + kFixed) {
                 left = board::kGlOwnAhead + kFixed;
                 by_hand = true;
             }

@@ -59,7 +59,7 @@ allowset=(
     'raster ui/app.cpp App::shot_np_flatten 1'
     'raster ui/app.cpp App::shot_move_cpu 1'
     'board ui/tokens.h - 7'
-    'board ui/app.cpp App::open_power_menu 1'
+    'board ui/app.cpp App::power_items 1'
     'board ui/app.cpp App::reboot_offered 1'
     'board ui/app.cpp App::dialog_act 2'
     'board ui/app.cpp App::settings_info 2'

@@ -1327,6 +1327,7 @@ public:
     void set_leave_clock(std::function<int64_t()> c) { leave_clock_ = std::move(c); }
     void set_input_waiting(std::function<bool()> f) { input_waiting_ = std::move(f); }
     void set_all_up(std::function<bool()> f) { all_up_ = std::move(f); }
+    void set_power_since(std::function<int64_t()> f) { power_since_ = std::move(f); }
     void set_key_down(std::function<void(bool)> f)
     {
         key_down_ = std::move(f);
@@ -2519,6 +2520,13 @@ private:
         std::vector<WarmText> text;
         SheetInk ink;
     };
+    struct PowerPrep {
+        int64_t at = -1;
+        bool ready = false, taken = false;
+        uint32_t gen = 0, ver = 0;
+        Menu menu;
+        SheetInk ink;
+    };
     struct RowItem {
         SettingsPage::Key key = SettingsPage::Key::None;
         EqField field = EqField::Type;
@@ -2885,6 +2893,8 @@ private:
     void power_off_item(int64_t now);
     void power_suspend(int64_t now);
     void power_recovery();
+    bool power_menu_on() const;
+    std::vector<std::string> power_items() const;
     bool suspend_offered() const;
     bool rescue_offered() const;
 #ifdef FD_BOARD_A105
@@ -4456,6 +4466,10 @@ private:
     const DamageLog& panel_log(uint16_t id) const;
     bool pull_owns() const;
     void pull_warm(int64_t now);
+    bool power_due(int64_t now) const;
+    bool power_ready() const;
+    void power_warm(int64_t now);
+    void power_take(int64_t now);
     bool pull_rests() const { return pull_rest_.visible(now_); }
     void pull_rest_take(const PullDown::Info& i, int64_t now);
     Painted pull_paint(Canvas& o, Rect r);
@@ -4666,6 +4680,7 @@ private:
     static constexpr void np_pose_end() {}
     static constexpr void np_first_step(int64_t) {}
     static constexpr bool panel_draws() { return false; }
+    static constexpr void power_take(int64_t) {}
     const DamageLog& panel_log(uint16_t) const { return over_log_; }
     uint32_t pull_panel_ver(bool) const { return over_ver_; }
     static constexpr bool pull_same_shape(bool, uint32_t) { return true; }
@@ -5296,6 +5311,7 @@ private:
     } leave_;
     std::function<int64_t()> leave_clock_;
     std::function<bool()> input_waiting_, all_up_;
+    std::function<int64_t()> power_since_;
     std::function<void(bool)> key_down_;
     std::function<bool(const std::string&)> bt_held_;
     bool shown_gpu_ = false, glass_gpu_ = false;
@@ -5643,6 +5659,7 @@ private:
     bool idx_wait_ = false;
     SheetTarget sheet_;
     SheetPrep sheet_prep_;
+    PowerPrep power_prep_;
     std::vector<std::string> sheet_verbs_;
     int sheet_path_row_ = -1;
     int64_t lp_at_ = -1;

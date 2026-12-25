@@ -38,6 +38,7 @@ constexpr uint16_t kNavBand = 364, kNavGlyphs = 365;
 constexpr uint16_t kWord0 = 313, kWordIds = 20;
 constexpr uint16_t kLockSheet = 293, kLockPage = 294, kLockLyric0 = 295;
 constexpr uint16_t kReadPage0 = 361, kReadPages = 3;
+constexpr uint16_t kListInk = 437;
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 

@@ -85,6 +85,7 @@ enum GpuClass : int {
     kClsLitTwo,
     kClsPress,
     kClsNav,
+    kClsInk,
     kGpuClasses
 };
 
@@ -128,7 +129,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160, kGpuHalfBand = kGpuPageBand / 2;
 
-inline constexpr std::array<GpuKeyDef, 82> kGpuBaseDefs{{
+inline constexpr std::array<GpuKeyDef, 83> kGpuBaseDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsHomeSub, 2, false, GpuKind::Painted},
@@ -174,6 +175,7 @@ inline constexpr std::array<GpuKeyDef, 82> kGpuBaseDefs{{
     {kClsScreen, 2, false, GpuKind::Painted},   {kClsScreen, 2, false, GpuKind::Painted},
     {kClsStrip1, 1, false, GpuKind::Strip},     {kClsStrip0, 1, false, GpuKind::Strip},
     {kClsStrip0, 1, false, GpuKind::Strip},     {kClsPress, 2, false, GpuKind::Painted},
+    {kClsInk, 2, false, GpuKind::Painted, kListInk},
     {kClsNpFlat, 1, false, GpuKind::Group},
 }};
 inline constexpr std::array<GpuKeyDef, 3> kGpuStyleDefs{{
@@ -385,7 +387,7 @@ constexpr std::array<int, kGpuClassesAll> gpu_class_counts()
     std::array<int, kGpuClassesAll> n{};
     for (int c = 0, i = 0; c < kGpuClassesAll; c++)
         n[(size_t)c] = c == kClsCopy                       ? 1
-                       : c == kClsNav                      ? 2
+                       : c == kClsNav || c == kClsInk      ? 2
                        : c >= kClsStyArt                   ? board::kGpuCountsStyle[c - kClsStyArt]
                        : c == kClsTileGlow                 ? board::kGpuCountsTileGlow
                        : c == kClsHomeGlow                 ? board::kGpuCountsHomeGlow
@@ -421,12 +423,13 @@ constexpr int kGlFdBase = 5, kGlFdPerImage = 0;
 constexpr int kGpuPressClasses = kClsPress - kClsLitOne + 1;
 static_assert(sizeof board::kGpuCountsPress / sizeof board::kGpuCountsPress[0] == kGpuPressClasses,
               "a count per press box class, one box, two side by side and every box");
-static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 5 + kGpuPressClasses + kStyleClasses +
+static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 6 + kGpuPressClasses + kStyleClasses +
                       kCopyClasses ==
                   kGpuClassesAll,
               "a count per pool class, the tile glow's in kGpuCountsTileGlow, the home glow's in kGpuCountsHomeGlow, "
               "the home items' in kGpuCountsHomeItem and kGpuCountsHomeSub, the press boxes' in kGpuCountsPress, "
-              "the style tail's in kGpuCountsStyle, the nav glyphs' two and the rest copy target's one");
+              "the style tail's in kGpuCountsStyle, two each for the nav glyphs and the list ink, and the rest copy "
+              "target's one");
 static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
 
 constexpr int gpu_piece_rows(int cls)
@@ -1185,7 +1188,7 @@ private:
     void union_keys(std::vector<uint16_t>& out) const;
     int64_t warm_up(int64_t& budget, int64_t left, bool frame, int64_t end = -1, uint16_t only = 0,
                     const FrameHooks* h = nullptr);
-    bool warm_late(int64_t& budget, int64_t paint, int64_t copy) const;
+    bool warm_late(int64_t& budget, int64_t paint, int64_t copy, bool one = false) const;
     bool touched() const { return run_.in_hold && stop_ && *stop_ && (*stop_)(); }
     int64_t tick_left() const { return std::max<int64_t>(tick_own_ - (int64_t)(table_.upload() - tick_from_), 0); }
     int64_t named_bytes() const;
@@ -1333,7 +1336,12 @@ private:
     uint32_t hold_vers_[16] = {};
     int hold_rows_[16] = {}, hold_n_ = 0;
     std::vector<uint32_t> flats_, strip_col_;
-    int64_t scratch_paint_ns_ = 0, scratch_copy_ns_ = 0, band_ns_ = 0, band_b_ = 0, copy_ns_ = 0, copy_b_ = 0;
+    int64_t scratch_paint_ns_ = 0, scratch_copy_ns_ = 0;
+    struct TickRate {
+        int64_t ns = 0, b = 0;
+        int64_t of(int64_t n) const { return b ? ns * n / b : 0; }
+    };
+    TickRate paint_rate_[2], copy_rate_[2];
     int64_t warm_end_ = -1, named_end_ = -1, ahead_end_ = -1, show_tick_ = -1, tick_vbl_ = -1, owed_from_ = -1;
     int64_t tick_own_ = 0;
     uint64_t tick_from_ = 0;

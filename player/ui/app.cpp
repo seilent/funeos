@@ -4333,7 +4333,8 @@ std::string App::gpu_misfit(Fonts& fonts)
         for (int k = kGpuIdKey0; k <= kGpuKeys; k++) {
             GpuKeyDef d = gpu_key_def(k);
             const GpuSlotSize& r = cls[(size_t)d.cls];
-            if (d.kind == kind && !d.piece && (!bufs || d.bufs == bufs) && r.w >= w && r.h >= h && (cover || !r.fold))
+            if (d.kind == kind && !d.piece && !d.layer && (!bufs || d.bufs == bufs) && r.w >= w && r.h >= h &&
+                (cover || !r.fold))
                 return std::string();
         }
         char b[128];
@@ -4384,6 +4385,13 @@ const HudLayout& App::hud_layout(bool adjust)
 {
     static const HudLayout l[2] = {hud_vol_layout(), hud_adj_layout()};
     return l[adjust];
+}
+
+int App::list_tall()
+{
+    Scope scope(Fit::Page, "list");
+    return kPortraitH - std::min({std_px(tok::albcolTop), px(tok::page_contentTop), px(tok::queueRowsTop),
+                                  px(Hub::clip_top()) - px(tok::focus_border)});
 }
 
 std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fold)
@@ -4454,6 +4462,8 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsLitTwo] = lit(PullDown::LitTwo);
     s[kClsPress] = lit(PullDown::LitAll);
     s[kClsNav] = {(NavBar::kSlots + 1) * NavBar::cell() + 2, 2 * NavBar::cell() + 2};
+    s[kClsInk] = {kPortraitW + 2, list_tall() + 2};
+    s[kClsInk].fold = fold ? 4 : 0;
     for (int k = 0; k < 4; k++)
         s[(size_t)kClsHudStatic + k] = {hud_layout(k >= 2).atlas[k & 1].w, hud_layout(k >= 2).atlas[k & 1].h};
     int art = std_px(tok::npArt) + 2;
@@ -36691,7 +36701,7 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
     if constexpr (board::kStyleUi)
         if (layer_in(LayerBlock::Style, id))
             return &app.style_.src();
-    if (id == kRestPage || id == kRestGround || id == kPageList || press_layer(id))
+    if (id == kRestPage || id == kRestGround || id == kPageList || id == kListInk || press_layer(id))
         return &app.rest_src_;
     if (layer_in(LayerBlock::Sys, id))
         return &app.sys_src_;
@@ -59239,6 +59249,18 @@ bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
         e.part_copy = true;
         return true;
     }
+    if (id == kListInk) {
+        ListGeom g;
+        if (!a.rest_bound() || !app->list_geom(a.rest_id_, g))
+            return false;
+        e.r = Rect{0, g.r.y0, kPortraitW, g.r.y1};
+        e.version = a.list_pic_.ver;
+        e.gen = a.rest_gen_;
+        e.bind = PaintedBind::Twin;
+        e.fmt = PaintedFmt::Cover;
+        e.once = true;
+        return true;
+    }
     if (id != kRestPage || !a.rest_bound())
         return false;
     e.r = kScreen;
@@ -61139,6 +61161,29 @@ Painted App::list_content(uint32_t v, Canvas& c, int oy)
     if (q)
         q->set_pose(EqPane::Pose::Live);
     return r;
+}
+
+Painted App::list_pic(uint32_t v, uint8_t* rows, int stride, Rect clip, int oy)
+{
+    if (v != list_pic_.ver)
+        return Painted::Gone;
+    Surface s;
+    s.w = s.stride = stride;
+    s.h = clip.y1;
+    list_pic_.tints = {};
+    list_pic_.tints.ground = palette(ui_scheme()).bg;
+    Canvas c(s, rows);
+    c.set_ink(&list_pic_.tints);
+    c.set_keyed(true);
+    c.set_clip(clip);
+    Painted r = list_render(c, oy + list_pic_.view, list_run_ || list_wait_ ? list_look_ : rest_look_, -1, 0, -1);
+    list_pic_.owed = r == Painted::Owed;
+    return r == Painted::Gone ? r : Painted::Done;
+}
+
+Painted App::RestSrc::cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const
+{
+    return id == kListInk && !ox ? app->list_pic(v, rows, stride, clip, oy) : Painted::Gone;
 }
 
 Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide, int64_t at)

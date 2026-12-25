@@ -325,6 +325,7 @@ enum class LayerBlock : uint8_t {
     Word,
     ListStep,
     SheetRows,
+    ListInk,
     NpLyr,
     Count
 };
@@ -335,7 +336,8 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {382, 42}, {180, 8},  {188, 3},  {347, 2},
                                                             {274, 11}, {285, 8},  {293, 4},  {349, 12},
                                                             {kReadPage0, kReadPages}, {364, 2}, {424, 6},
-                                                            {313, 20}, {333, 6},   {339, 1},  {kNpLyr0, kNpLyrs}};
+                                                            {313, 20}, {333, 6},   {339, 1},  {kListInk, 1},
+                                                            {kNpLyr0, kNpLyrs}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -1920,6 +1922,7 @@ public:
     void gpu_lost();
 #ifdef FD_GL
     using GpuLayer = fd::GpuLayer;
+    static int list_tall();
     static std::vector<GpuSlotSize> gpu_classes(bool probe = false, const int* counts = kGpuClassCounts.data(),
                                                 bool fold = true);
     static std::string gpu_misfit(Fonts& fonts);
@@ -6880,6 +6883,8 @@ private:
         int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
+        bool covers(uint16_t id) const override { return id == kListInk; }
+        Painted cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const override;
     };
     RestSrc rest_src_;
     struct NavSrc : FrameSources {
@@ -7078,6 +7083,7 @@ private:
     bool jump_fits(int64_t now);
     int jump_holes(const ListGeom& g, uint32_t pv, int64_t now, Rect* h, bool& split);
     Painted list_content(uint32_t v, Canvas& c, int oy);
+    Painted list_pic(uint32_t v, uint8_t* rows, int stride, Rect clip, int oy);
     Painted list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide, int64_t at = -1);
     struct ListStep {
         int kind = 0, k = -1, a = 0;
@@ -7157,6 +7163,13 @@ private:
         Rect r;
     };
     RestRowsAt rest_rows_;
+    struct ListPic {
+        uint32_t ver = 0;
+        int view = 0;
+        bool owed = false;
+        InkTints tints;
+    };
+    ListPic list_pic_;
     enum class ListBy : uint8_t { None, List, Rect };
     struct ListFrom {
         ListBy by = ListBy::None;

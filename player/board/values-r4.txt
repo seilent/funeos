@@ -236,6 +236,7 @@ trait kAxpReg ""
 trait kAxpVoltage ""
 trait kExtNeedsCharging 0
 trait kBatteryGauge 1
+trait kTimedSaver 1
 trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kCardHost "4784000.sdhci"

@@ -13909,13 +13909,13 @@ bool App::saver_playing() const
 
 const char* App::saver_block() const
 {
-    bool charge = prefs().saver_mode == SaverMode::Charge;
+    bool charge = saver_mode() == SaverMode::Charge;
     bool usb_wait = !board::kHosted && prefs().usb_mode == UsbMode::Prompt && (usb_pending_ || now_ < usb_settle_at_);
     if (!player_)
         return "player";
     if (!saver_playing())
         return "not playing";
-    if (prefs().saver_mode == SaverMode::Off)
+    if (saver_mode() == SaverMode::Off)
         return "mode off";
     if (charge && !(sys_ ? sys_->powered() : host_powered_))
         return "not powered";
@@ -16392,8 +16392,8 @@ void App::lay_tick(int64_t now)
 
 bool App::ground_soon(int64_t now) const
 {
-    bool charge = prefs().saver_mode == SaverMode::Charge;
-    return saver_playing() && prefs().saver_mode != SaverMode::Off && (!charge || (sys_ && sys_->powered())) && !off_ &&
+    bool charge = saver_mode() == SaverMode::Charge;
+    return saver_playing() && saver_mode() != SaverMode::Off && (!charge || (sys_ && sys_->powered())) && !off_ &&
            !po_ && !storage_ && !lock_shown_ && phase_ == Phase::Np &&
            now >= saver_due() - kSaverGroundLeadMs;
 }
@@ -16403,7 +16403,7 @@ void App::ground_tick(int64_t now, bool show)
     if (!bd_src_)
         return;
     bool mv = saver_.shown() && saver_.mv();
-    bool at_show = (saver_.shown() && !mv) || show, live = at_show || prefs().saver_mode != SaverMode::Off;
+    bool at_show = (saver_.shown() && !mv) || show, live = at_show || saver_mode() != SaverMode::Off;
     bool on = board::kSaverGroundCut ? prefs().saver_blur && shown_photo() : saver_blur_ground();
     uint64_t id = !on || !live ? 0 : board::kSaverGroundCut ? shown_photo() : ground_photo();
     bool kept = board::kSaverGroundCut && (np_.handed() || (exit_live() && wake_ground_ && saver_.laid_ground()));
@@ -32764,7 +32764,7 @@ void App::tick_at(int64_t now)
     if (powered && !powered_was_)
         usb_settle_at_ = now + kUsbHostMs;
     if (!style_on()) {
-        if (saver_.shown() && !mv_session_ && prefs().saver_mode == SaverMode::Charge && !powered) {
+        if (saver_.shown() && !mv_session_ && saver_mode() == SaverMode::Charge && !powered) {
             if (powered_was_)
                 unplug_at_ = now;
             hide_saver(now, Hide::Fade);
@@ -32871,9 +32871,9 @@ void App::tick_at(int64_t now)
         }
     }
     if (!style_on()) {
-        if ((int)prefs().saver_mode != saver_mode_seen_) {
-            saver_mode_seen_ = (int)prefs().saver_mode;
-            if (prefs().saver_mode == SaverMode::Off && saver_.shown() && !mv_session_)
+        if ((int)saver_mode() != saver_mode_seen_) {
+            saver_mode_seen_ = (int)saver_mode();
+            if (saver_mode() == SaverMode::Off && saver_.shown() && !mv_session_)
                 hide_saver(now, Hide::Fade);
         }
         if (saver_.shown())
@@ -33377,10 +33377,10 @@ int64_t App::wake_step() const
         take(now_ + 1);
     if (!style_on() && np_variant_due() && !pan_moving_ && !pan_drag_)
         take(var_ask_at_ < 0 ? now_ + 1 : var_ask_at_ + kNpVarWaitMs);
-    if (!style_on() && saver_blur_ground() && prefs().saver_mode != SaverMode::Off && !ground_asked_ &&
+    if (!style_on() && saver_blur_ground() && saver_mode() != SaverMode::Off && !ground_asked_ &&
         ground_fail_ != ground_photo() && (ground_id_ != ground_photo() || ground_ref_.expired()))
         take(saver_due() - kSaverGroundLeadMs);
-    if (usb_settle_at_ > now_ && prefs().saver_mode == SaverMode::Charge)
+    if (usb_settle_at_ > now_ && saver_mode() == SaverMode::Charge)
         take(usb_settle_at_);
     if (saver_.shown() && !off_) {
         if (saver_.searching())

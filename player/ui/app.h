@@ -1215,6 +1215,7 @@ public:
     bool frame_gate(int64_t now) const;
     void frame_due(int64_t ms) { frame_due_ = ms; }
     int64_t saver_step() const;
+    SaverMode saver_mode() const { return board::kTimedSaver ? prefs().saver_mode : SaverMode::Off; }
     const char* saver_block() const;
     const std::string& card_dir() const { return card_dir_; }
     void art_ready(bool full = false)

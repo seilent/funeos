@@ -212,6 +212,7 @@ constexpr const char* kAcOnline = "";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/mtk-master-charger/online";
 constexpr bool kExtNeedsCharging = false;
 constexpr bool kBatteryGauge = true;
+constexpr bool kTimedSaver = true;
 constexpr const char* kSetupDisk = "";
 constexpr const char* kAxpReg = "";
 constexpr int kKeyOffBoundMs = 10000;

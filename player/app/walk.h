@@ -773,7 +773,7 @@ struct Walk {
         if (!acted) {
             if (app.phase() != Phase::Np || app.overlay() != Over::None)
                 return stop(now, "not on now playing");
-            if (app.prefs().saver_mode == SaverMode::Off)
+            if (app.saver_mode() == SaverMode::Off)
                 return skip(now, "the saver is off");
             acted = true;
             until = now + app.saver_after() + kSaverPastMs;
@@ -788,8 +788,8 @@ struct Walk {
     void wake(int64_t now)
     {
         if (!acted && !app.saver_shown() && !app.mv_session())
-            return app.prefs().saver_mode == SaverMode::Off ? skip(now, "the saver is off")
-                                                            : stop(now, "no saver to wake");
+            return app.saver_mode() == SaverMode::Off ? skip(now, "the saver is off")
+                                                      : stop(now, "no saver to wake");
         touch(now, T::Center, "wake");
     }
 

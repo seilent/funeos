@@ -452,7 +452,7 @@ struct Buf {
     void* img = nullptr;
     GLuint tex = 0, fbo = 0, own = 0, own_fbo = 0;
     GLint filter = GL_NEAREST, own_filter = GL_NEAREST;
-    bool owned = false;
+    bool owned = false, blank = false;
     uint32_t top = 0;
     std::vector<Buf> pics;
 };
@@ -1477,12 +1477,31 @@ Buf pic_make(Gpu& g, uint32_t w, uint32_t h)
     return t;
 }
 
+void pic_blank(Gpu& g, Buf& t, GLenum e)
+{
+    static const uint32_t none = 0;
+    say("word texture %ux%u gl 0x%x, the word is left out", t.w, t.h, e);
+    bind_unit(g, 0, t, t.filter, false);
+    g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)kBgra, 1, 1, 0, kBgra, GL_UNSIGNED_BYTE, &none);
+    drain(g.gl);
+    t.blank = true;
+}
+
+void spares_drop(Gpu& g)
+{
+    for (Buf& t : g.spare)
+        gl_drop(g, t);
+    g.spare.clear();
+}
+
 void pics_ready(Gpu& g)
 {
     for (const auto& r : kReady)
         g.spare.push_back(pic_make(g, (uint32_t)(r.across * gp::kPicW), (uint32_t)(r.down * gp::kPicH)));
-    if (GLenum e = drain(g.gl))
-        init_fail(gp::kErrGl, "word textures gl 0x%x", e);
+    if (GLenum e = drain(g.gl)) {
+        say("word textures gl 0x%x, none is kept ready", e);
+        spares_drop(g);
+    }
 }
 
 Buf& pic_for(Gpu& g, Buf& b, const Span& e)
@@ -1493,7 +1512,7 @@ Buf& pic_for(Gpu& g, Buf& b, const Span& e)
         g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)kBgra, 1, 1, 0, kBgra, GL_UNSIGNED_BYTE, nullptr);
     }
     auto at = std::find_if(b.pics.begin(), b.pics.end(), [&](const Buf& t) { return t.top == e.top; });
-    if (at != b.pics.end() && at->w == w && at->h == h)
+    if (at != b.pics.end() && at->w == w && at->h == h && !(at->blank && e.y0 == (int)e.top))
         return *at;
     auto ready = std::find_if(g.spare.begin(), g.spare.end(), [&](const Buf& t) { return t.w == w && t.h == h; });
     Buf t;
@@ -1501,7 +1520,16 @@ Buf& pic_for(Gpu& g, Buf& b, const Span& e)
         t = std::move(*ready);
         g.spare.erase(ready);
     } else {
+        if (GLenum was = drain(g.gl))
+            say("word texture: gl 0x%x was pending before it", was);
         t = pic_make(g, w, h);
+        if (drain(g.gl)) {
+            gl_drop(g, t);
+            spares_drop(g);
+            t = pic_make(g, w, h);
+            if (GLenum err = drain(g.gl))
+                pic_blank(g, t, err);
+        }
     }
     t.top = e.top;
     if (at == b.pics.end()) {
@@ -1509,6 +1537,10 @@ Buf& pic_for(Gpu& g, Buf& b, const Span& e)
         return b.pics.back();
     }
     std::swap(*at, t);
+    if (t.blank) {
+        gl_drop(g, t);
+        return *at;
+    }
     if (g.spare.size() == kSpares) {
         gl_drop(g, g.spare.front());
         g.spare.erase(g.spare.begin());
@@ -1693,19 +1725,25 @@ void gl_rebind(Gpu& g, Buf& b, const Span* s, int n, bool dirty = false)
         for (int i = 0; i < n; i++) {
             const Span& e = s[i];
             Buf& t = e.steps ? pic_for(g, b, e) : b;
+            if (t.blank)
+                continue;
             bind_unit(g, 0, t, t.filter, false);
             int rows = e.y1 - e.y0, cols = e.x1 - e.x0, at = e.y0 - (int)t.top;
             const uint32_t* src = (const uint32_t*)b.img + (size_t)e.y0 * b.w + e.x0;
             if (cols == (int)b.w) {
                 g.gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, at, cols, rows, kBgra, GL_UNSIGNED_BYTE, src);
-                continue;
+            } else {
+                pack.resize((size_t)cols * rows);
+                for (int y = 0; y < rows; y++)
+                    memcpy(pack.data() + (size_t)y * cols, src + (size_t)y * b.w, (size_t)cols * 4);
+                g.gl.TexSubImage2D(GL_TEXTURE_2D, 0, e.x0, at, cols, rows, kBgra, GL_UNSIGNED_BYTE, pack.data());
+                std::memset(pack.data(), 0, pack.size() * sizeof(uint32_t));
+                __asm__ volatile("" : : "r"(pack.data()) : "memory");
             }
-            pack.resize((size_t)cols * rows);
-            for (int y = 0; y < rows; y++)
-                memcpy(pack.data() + (size_t)y * cols, src + (size_t)y * b.w, (size_t)cols * 4);
-            g.gl.TexSubImage2D(GL_TEXTURE_2D, 0, e.x0, at, cols, rows, kBgra, GL_UNSIGNED_BYTE, pack.data());
-            std::memset(pack.data(), 0, pack.size() * sizeof(uint32_t));
-            __asm__ volatile("" : : "r"(pack.data()) : "memory");
+            if (GLenum err = e.steps ? drain(g.gl) : 0) {
+                spares_drop(g);
+                pic_blank(g, t, err);
+            }
         }
         return;
     }

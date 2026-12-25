@@ -21,3 +21,6 @@ v0.6.0.4 exFAT cards on the NW-A30, A40 and A50
 v0.6.0.5 Long song lists vanished while scrolling
 v0.6.0.5 NW-A30, A40, A50 playback, freeze fixes
 v0.6.0.5 HEADPHONE DETECT setting, ONLINE row fix
+v0.6.1 WEB UI over USB, EJECT CARD, exFAT check
+v0.6.1 Normalization, internet clock, QR login
+v0.6.1 A30, A40, A50 internal storage and MTP

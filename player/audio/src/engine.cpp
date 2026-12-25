@@ -1291,6 +1291,13 @@ uint32_t Engine::refill_mark(uint64_t rate, bool raised) const
     return uint32_t(std::clamp(cap - keep, lo, cap / 2));
 }
 
+uint32_t Engine::early_mark(uint32_t mark, uint64_t rate, int64_t need_ns) const
+{
+    uint64_t need = need_ns > 0 ? uint64_t(double(need_ns) * double(rate) / 1e9) : 0;
+    uint32_t cap = ring_.capacity();
+    return uint32_t(std::min<uint64_t>(mark, cap - std::min<uint64_t>(need, cap)));
+}
+
 uint32_t Engine::start_high(uint64_t rate, uint32_t speed) const
 {
     uint32_t mark = refill_mark(rate, false);
@@ -3455,7 +3462,9 @@ void Engine::decode_loop()
             continue;
         }
         bool batch = batch_on();
-        uint32_t need = std::max(batch && turned ? mark : 0u, ring_.room_need(rec * fb));
+        int64_t ahead_ns = int64_t(double(dec->next_ns()) * kDecodeAhead) -
+                           int64_t(uint64_t(dec->held()) * 1000000000 / f.rate * kStretchUnity / speed);
+        uint32_t need = std::max(batch && turned ? early_mark(mark, rate, ahead_ns) : 0u, ring_.room_need(rec * fb));
         if (!refill && !ring_.has_room(need)) {
             if (ra->pump())
                 dec_w_.worked();
@@ -3464,6 +3473,8 @@ void Engine::decode_loop()
             continue;
         }
         refill = true;
+        if (batch && slow_ok && nice == 10 && !dec->held() && dec->next_ns() > 0)
+            set_nice(-5);
         RecHeader* r = ring_.reserve(rec * fb);
         if (!r) {
             if (ra->pump()) {

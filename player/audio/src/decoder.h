@@ -10,6 +10,7 @@
 namespace fa {
 
 constexpr int64_t kReadAgain = -2;
+constexpr double kDecodeAhead = 1.6;
 constexpr uint32_t kMaxRate = 768000;
 constexpr uint32_t kTimedSlackMs = 10000;
 inline constexpr char kTimedChanged[] = "timed seek changed the stream";
@@ -30,6 +31,8 @@ public:
     virtual void fade_back() {}
     virtual bool route(bool, PipeCodec) { return true; }
     virtual double eq_load() const { return 0; }
+    virtual int64_t next_ns() const { return 0; }
+    virtual uint32_t held() const { return 0; }
     bool dsd() const { return dsd_; }
     uint8_t dsd_mode() const { return dsd_ ? mode_ : 0; }
     void set_mode(uint8_t mode) { mode_ = mode; }

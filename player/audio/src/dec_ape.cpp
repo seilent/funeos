@@ -22,7 +22,6 @@ constexpr uint32_t kApeMaxFrames = 1u << 20;
 constexpr uint32_t kApeChunksPerRead = 16;
 constexpr uint32_t kApeHoldBlocks = 73728 * 4;
 constexpr uint32_t kApeSlack = 16;
-constexpr double kApeAhead = 1.6;
 
 std::atomic<bool> g_ape_busy{false};
 
@@ -178,6 +177,12 @@ public:
         return start(f, uint32_t(frame - uint64_t(f) * ctx_.blocksperframe));
     }
 
+    int64_t next_ns() const override
+    {
+        return long_ ? 0 : int64_t(block_ns_ * (left_ ? left_ : ctx_.blocksperframe));
+    }
+    uint32_t held() const override { return ok_; }
+
 private:
     bool fail(const char* why)
     {
@@ -308,6 +313,8 @@ private:
             store(from, n);
             if (!left_ && ape_finishcrc(crc_) != ctx_.CRC)
                 return drop("ape frame crc");
+            if (!left_)
+                block_ns_ = double(spent_ns_ + mono_ns() - from_ns_) / blocks_;
             if (long_ || !left_) {
                 if (!long_ && short_of_next())
                     continue;
@@ -323,14 +330,13 @@ private:
         }
         return false;
     }
-    bool covers(uint32_t frames, double cost_ns) const { return double(frames) * 1e9 / fmt_.rate >= cost_ns * kApeAhead; }
+    bool covers(uint32_t frames, double cost_ns) const { return double(frames) * 1e9 / fmt_.rate >= cost_ns * kDecodeAhead; }
     bool short_of_next()
     {
         bool first = seeked_;
         seeked_ = false;
         if (!first || ctx_.compressiontype < 4000 || frame_ >= ctx_.totalframes)
             return false;
-        block_ns_ = double(spent_ns_ + mono_ns() - from_ns_) / blocks_;
         uint32_t next = frame_blocks(frame_);
         if (covers(cnt_, block_ns_ * next))
             return false;

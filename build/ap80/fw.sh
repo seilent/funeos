@@ -89,7 +89,14 @@ fsck_files() {
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$ovl/player fonts f ver exf
     face_set "$o/fonts"
-    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/devctl" "$o/datatable" "${fonts[@]}"; do
+    case $("$repo/build/lib/trait.sh" ap80 kPlayerPkg) in
+        0) ;;
+        1) tools+=(funeos-plslot) ;;
+        *) die "no kPlayerPkg in the ap80 board facts" ;;
+    esac
+    [[ $("$repo/build/lib/trait.sh" ap80 kPlayerKeepData) == 0 ]] ||
+        die "kPlayerKeepData of the ap80 board facts is not 0, the image has no etc/funeos/keepdata"
+    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/devctl" "$o/datatable" "$o/formats" "${fonts[@]}"; do
         [[ -f $f ]] || die "no $f, run player/build.sh mips"
     done
     grep -q "^ours=.*$(md5sum < "$repo/build/ap80/rootfs/etc/funeos/logo.raw" | cut -c1-32)" \
@@ -114,6 +121,7 @@ player_files() {
     fsck_files "$dst" "$exf"
     install -m 664 "$o/seq" "$dst/etc/funeos/seq"
     install -m 664 "$o/datatable" "$dst/etc/funeos/datatable"
+    install -m 664 "$o/formats" "$dst/etc/funeos/formats"
     trust_class "$o" > "$dst/etc/funeos/trust"
     chmod 664 "$dst/etc/funeos/trust"
     testkey_mark "$o" > "$dst/etc/funeos/testkey"

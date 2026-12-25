@@ -308,6 +308,20 @@ cmd_verify() {
             die "etc/funeos/board of the packed rootfs is not the build/ap80/rootfs one"
         cmp -s "$tmp/rootfs/etc/funeos/datatable" "${FUNEOS_PLAYER_OUT:-$src/player/out}/datatable" ||
             die "etc/funeos/datatable of the packed rootfs is not the player build's"
+        cmp -s "$tmp/rootfs/etc/funeos/formats" "${FUNEOS_PLAYER_OUT:-$src/player/out}/formats" ||
+            die "etc/funeos/formats of the packed rootfs is not the player build's"
+        [[ ! -e $tmp/rootfs/etc/funeos/keepdata && ! -L $tmp/rootfs/etc/funeos/keepdata ]] ||
+            die "etc/funeos/keepdata in the packed rootfs, the ap80 keeps the last update on the card"
+        case $("$src/build/lib/trait.sh" ap80 kPlayerPkg) in
+            0) ;;
+            1)
+                cmp -s "$tmp/rootfs/usr/bin/funeos-plslot" "${FUNEOS_PLAYER_OUT:-$src/player/out}/mips/funeos-plslot" ||
+                    die "usr/bin/funeos-plslot of the packed rootfs is not the player build's"
+                [[ -x $tmp/rootfs/usr/bin/funeos-plslot ]] ||
+                    die "usr/bin/funeos-plslot of the packed rootfs is not executable"
+                ;;
+            *) die "no kPlayerPkg in the ap80 board facts" ;;
+        esac
         cmp -s "$tmp/rootfs/usr/bin/funeos-rescue" "${FUNEOS_PLAYER_OUT:-$src/player/out}/mips/funeos-rescue" ||
             die "usr/bin/funeos-rescue of the packed rootfs is not the player build's"
         [[ -x $tmp/rootfs/usr/bin/funeos-rescue ]] || die "usr/bin/funeos-rescue of the packed rootfs is not executable"

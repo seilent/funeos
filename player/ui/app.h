@@ -6346,7 +6346,7 @@ private:
         int touch_part = -1;
         fx touch_s = kOne, touch_ox = 0, touch_oy = 0, touch_dx = 0, touch_dy = 0;
         static constexpr int kBands = 12;
-        bool rows = false, bands_drawn = false;
+        bool rows = false, waits = false, bands_drawn = false;
         int bands = 0, leave_bands = 0, band_lead = 0, leave_lead = 0;
         int band_y[kBands + 1] = {}, leave_y[kBands + 1] = {};
         fx xa = 0, ya = 0, leave_s = kOne, leave_ox = 0, leave_oy = 0;

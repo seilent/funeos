@@ -1609,11 +1609,16 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
         } else if (e.pivots) {
             step(Part::Pivots, Prop::A, 0, kOne, kT2PivA[nkeys(kT2PivA) - 1].t);
         }
-        if (e.rows) {
+        if (e.rows && !e.waits) {
             rows_in(e, f);
             break;
         }
         ramp(Part::Ground, Prop::A, 0, kOne, ms(tok::motion_t2GroundDelay), ms(tok::motion_t2Ground), Curve::Linear);
+        if (e.waits) {
+            keys(Part::Content, Prop::A, kT3PivContentA, nkeys(kT3PivContentA));
+            set(Part::Content, Prop::S, kOne);
+            break;
+        }
         int cd = ms(tok::motion_t2ContentDelay), cl = ms(tok::motion_t2Content);
         int ad = ms(tok::motion_t2FadeDelay), al = ms(tok::motion_t2Fade);
         if (f.content == ContentForm::Rest) {

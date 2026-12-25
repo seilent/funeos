@@ -155,7 +155,7 @@ struct MoveEnds {
     bool pivots = true;
     bool word = false;
     MorphKind morph_kind = MorphKind::None;
-    bool rows = false;
+    bool rows = false, waits = false;
     bool leave_rows = false, leave_parts = false;
     fx rows_dx = 0;
     NpForm np_form = NpForm::Page;

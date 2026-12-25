@@ -17,7 +17,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     album:6000:@0_Long_Album_Title_Clipped_At_The_Tile_Width:0:play:115:saveroff
     album:6000:@0_Long_Album_Title_Clipped_At_The_Tile_Width:0:play:215:saveroff
     artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge:0:songs albumx:500 fling:songs:150
-    fling:songs:900 thumbfade:2700 thumbfade:4800 t2:100 t2:300 t2:450 t2:600 t4:100 t4:200 t4:400 t12:150 t12:500 sheet:500:artist
+    fling:songs:900 thumbfade:2700 thumbfade:4800 t2:100 t2:300 t2:450 t2:600 t2:300:history t2:600:history t4:100 t4:200 t4:400 t12:150 t12:500 sheet:500:artist
     sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs sheet:500:genres
     sheet:500:playlists hold:300 hold:600 t13:120 t13:400
     t13x:80 t14:50:albums t14:100:albums t14:150:albums t14:500:albums t14:50:songs t14:100:songs t14:150:songs t14:500:songs t14x:60:albums t14x:120:albums t14x:60:songs t14x:120:songs np np:1000:4 np:7000:saveroff npartist:1000 nphour:1000 nptitle:1000 npswap:100

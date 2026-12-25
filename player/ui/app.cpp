@@ -46187,9 +46187,10 @@ void App::move_start(MoveKind k, int64_t now)
     if (!to_home) {
         bool grid = grid_page(to);
         e.rows = !grid;
+        e.waits = m.waits = k == MoveKind::T2 && e.word && e.pivots && !grid && to != PageId::Settings;
         e.plug = k == MoveKind::T2n && to == PageId::UsbDac;
         f.content = grid ? forms_.content : hub_page(to) ? forms_.hub_rows : forms_.page_rows;
-        m.rows = e.rows && f.content != ContentForm::Rest &&
+        m.rows = e.rows && !e.waits && f.content != ContentForm::Rest &&
                  (k == MoveKind::T2 || k == MoveKind::T2n || k == MoveKind::T3);
         Scope scope(page_fit(to), "move");
         e.rows_dx = to_px(std_u(tok::motion_rowsDx));
@@ -46324,7 +46325,8 @@ void App::move_start(MoveKind k, int64_t now)
         }
     }
     if constexpr (board::kMoveHeadRow)
-        if (!to_home && !np_move(k) && (m.rows || !m.arrive_line.empty() || (from_home && grid_page(to))))
+        if (!to_home && !np_move(k) &&
+            (m.rows || e.waits || !m.arrive_line.empty() || (from_home && grid_page(to))))
             headrow_render(to);
     kstep("reach");
     m.morph_end = now + move_.word_end();
@@ -46899,7 +46901,7 @@ void App::arrive_head()
 {
     MoveCtx& m = mv_;
     LayerBuf& b = move_buf(m.arrive);
-    bool grid = board::kMoveHeadRow && m.headrow_on && !m.arrive_opaque && grid_page(m.to);
+    bool grid = board::kMoveHeadRow && m.headrow_on && !m.arrive_opaque && (m.waits || grid_page(m.to));
     m.arrive_top = grid ? ink_top(b, m.headrow.surface().h + 2) : 0;
     m.arrive_top_gen = buf_gen(b);
 }

@@ -43,6 +43,14 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
     SettingsPage page(fonts);
     std::vector<LiveRow> out;
     for (const SettingsPage::Shown& s : page.listed(p, info)) {
+        if (s.key == K::Keyboard) {
+            out.push_back({(int)s.pivot, row_desc(K::KanaKeys, info.bt_role), "kana keys", p.kana_keys ? "on" : "off",
+                           K::KanaKeys});
+            if (kAccentKeys)
+                out.push_back({(int)s.pivot, row_desc(K::AccentKeys, info.bt_role), "accent keys",
+                               p.accent_keys ? "on" : "off", K::AccentKeys});
+            continue;
+        }
         RowDesc d = row_desc(s.key, info.bt_role);
         if (!d.id || s.key == K::UiStyle || s.key == K::ColorScheme)
             continue;

@@ -510,7 +510,6 @@ App::App(Fonts& fonts, TileCache& tiles)
     backend_.fade_reserve((size_t)kPortraitW * (size_t)(step_h + 1 + 2 * px(tok::focus_border)));
     hub_.set_genres(&genre_cache_);
     kbd_.set_qwerty(board::kQwerty);
-    kbd_.set_accents(kAccentKeys);
     read_src_.app = this;
     read_.set_give([this] { rt_give(); });
     qp_.set_art_room([this](size_t bytes) { return gate_room() >= (long)((bytes + 1023) / 1024); });
@@ -20455,7 +20454,8 @@ void App::row_accept(int64_t now)
         row_tick(now);
         return;
     }
-    if (sheet_.row && (SettingsPage::led_state_key(sheet_.row_key) || SettingsPage::hold_key(it.key))) {
+    if (sheet_.row && (SettingsPage::led_state_key(sheet_.row_key) || SettingsPage::hold_key(it.key) ||
+                       sheet_.row_key == SettingsPage::Key::Keyboard)) {
         open_led_form(it.key, now);
         return;
     }
@@ -24787,6 +24787,7 @@ void App::open_keyboard(KbRequest r, int64_t now, const std::string& word)
     saver_touch_ = false;
     begin_overlay(Over::Keyboard, now);
     kbd_.set_kana(prefs().kana_keys);
+    kbd_.set_accents(kAccentKeys && prefs().accent_keys);
     kbd_.open(std::move(r));
     kbd_.set_word(word);
     if (take)
@@ -52315,7 +52316,8 @@ std::string App::kb_key(const KbRequest& r, bool toast, fx bottom) const
            std::to_string((int)r.target) + ":" + std::to_string((int)r.kind) + ":" + std::to_string(r.min) + ":" +
            std::to_string(r.max) + ":" + std::to_string(r.decimals) + ":" + std::to_string(toast) + ":" +
            std::to_string(bottom) + ":" + std::to_string(ppu()) + ":" + std::to_string(accent(ui_scheme())) + ":" +
-           std::to_string(accent_off()) + ":" + std::to_string(scheme_gen()) + ":" + std::to_string(prefs().kana_keys);
+           std::to_string(accent_off()) + ":" + std::to_string(scheme_gen()) + ":" + std::to_string(prefs().kana_keys) +
+           ":" + std::to_string(prefs().accent_keys);
 }
 
 std::string App::search_open_word() const
@@ -52414,6 +52416,7 @@ void App::kbd_prepare(KbRequest r, const std::string& word, int64_t now)
     bool toast = toast_.visible(now);
     std::string key = kb_key(r, toast, bottom) + '\x1f' + word;
     kbd_.set_kana(prefs().kana_keys);
+    kbd_.set_accents(kAccentKeys && prefs().accent_keys);
     kbd_prep_ = kbd_;
     kbd_prep_.set_bottom(bottom, ppu());
     kbd_prep_.open(std::move(r));

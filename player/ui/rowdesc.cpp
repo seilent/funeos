@@ -326,6 +326,8 @@ RowDesc desc(K k, BtRole role)
         return words("gestures", kind::toggle, true, toggle, toggle_words);
     case K::KanaKeys:
         return words("kanaKeys", kind::toggle, true, toggle, toggle_words);
+    case K::AccentKeys:
+        return words("accentKeys", kind::toggle, true, toggle, toggle_words);
     case K::LockKnob:
         return words("lockKnob", kind::toggle, true, toggle, toggle_words);
     case K::PowerMenu:
@@ -470,6 +472,7 @@ bool web_row(K k)
     case K::NavButton:
     case K::Gestures:
     case K::KanaKeys:
+    case K::AccentKeys:
         return true;
     default:
         return false;

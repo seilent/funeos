@@ -7558,7 +7558,7 @@ std::string fonts_dir();
                 {"remote", K::Remote},           {"maxvolume", K::MaxVolume}, {"poweron", K::PowerOnVolume},
                 {"balance", K::Balance},         {"filter", K::Filter},       {"clock", K::ClockFormat},
                 {"percent", K::BatteryPercent},  {"statvol", K::StatusVolume}, {"quickplay", K::Quickplay}, {"brightness", K::Brightness},
-                {"artistphoto", K::ArtistPhoto}, {"npwhenidle", K::NpWhenIdle}, {"kanakeys", K::KanaKeys}, {"replaygain", K::Replaygain},
+                {"artistphoto", K::ArtistPhoto}, {"npwhenidle", K::NpWhenIdle}, {"replaygain", K::Replaygain},
                 {"normalization", K::Normalization},
                 {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"tube", K::Tube}, {"playthrough", K::PlayThrough},
                 {"resume", K::Resume},
@@ -7834,7 +7834,7 @@ std::string fonts_dir();
                 {"replaygain", K::Replaygain},   {"resume", K::Resume},
                 {"normalization", K::Normalization},
                 {"quickplay", K::Quickplay},
-                {"artistphoto", K::ArtistPhoto}, {"npwhenidle", K::NpWhenIdle}, {"kanakeys", K::KanaKeys}, {"lockknob", K::LockKnob}, {"offkeys", K::OffKeys},
+                {"artistphoto", K::ArtistPhoto}, {"npwhenidle", K::NpWhenIdle}, {"keyboard", K::Keyboard}, {"lockknob", K::LockKnob}, {"offkeys", K::OffKeys},
                 {"powermenu", K::PowerMenu},
                 {"usbmode", K::UsbMode},         {"phoneapp", K::Companion},    {"scrobble", K::Scrobble},
                 {"saver", K::Saver},             {"format", K::Format},
@@ -7901,11 +7901,11 @@ std::string fonts_dir();
             key(at + 500, Ev::KnobCw);
             key(at + 700, Ev::KnobSelect);
             at += 700;
-        } else if (how == "hold") {
+        } else if (how == "hold" || how == "keyboard") {
             std::string m = f.size() > 3 ? f[3] : "";
-            open(at, K::Hold);
+            open(at, how == "hold" ? K::Hold : K::Keyboard);
             at += 20;
-            int turns = m == "pick" ? 1 : m == "set" || m == "row" ? 4 : 0;
+            int turns = m == "pick" ? 1 : how == "keyboard" && m == "set" ? 2 : m == "set" || m == "row" ? 4 : 0;
             for (int i = 0; i < turns; i++) {
                 key(at + 600, Ev::KnobCw);
                 key(at + 720, Ev::KnobSelect);

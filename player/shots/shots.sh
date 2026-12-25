@@ -54,7 +54,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     settings:500:editkey:tube:2 settings:500:editkey:tube:3 settings:500:editkey:width settings:500:editkey:width:1
     settings:500:editkey:resume settings:500:editkey:resume:1 settings:500:editkey:artists settings:500:editkey:artists:1
     settings:500:editkey:clock:1 settings:500:editkey:percent:1
-    settings:500:editkey:quickplay:1 settings:500:editkey:artistphoto:1 settings:500:editkey:npwhenidle settings:500:editkey:kanakeys settings:500:editkey:brightness
+    settings:500:editkey:quickplay:1 settings:500:editkey:artistphoto:1 settings:500:editkey:npwhenidle settings:500:keyboard settings:500:keyboard:pick settings:500:keyboard:set settings:500:editkey:brightness
     settings:500:editkey:brightness:2
     settings:500:editkey:phoneapp
     settings:1200:scrobble settings:1200:scrobble:parked settings:500:editkey:scrobble settings:500:editkey:scrobble:1
@@ -378,7 +378,7 @@ fi
 sub_list=(settings:500:focus:priority settings:500:focus:gain settings:500:focus:dsdoutput settings:500:focus:crossfeed
     settings:500:focus:tube settings:500:focus:width settings:500:focus:replaygain settings:500:focus:normalization
     settings:500:focus:normalization:normal settings:500:focus:normalization:quiet settings:500:focus:resume
-    settings:500:focus:quickplay settings:500:focus:artistphoto settings:500:focus:npwhenidle settings:500:focus:kanakeys settings:500:focus:samplerate:nooutput
+    settings:500:focus:quickplay settings:500:focus:artistphoto settings:500:focus:npwhenidle settings:500:focus:keyboard settings:500:focus:samplerate:nooutput
     settings:500:focus:lockknob settings:500:focus:offkeys settings:500:focus:usbmode settings:500:focus:phoneapp
     settings:500:focus:scrobble settings:500:focus:format settings:500:focus:eareq:earlong
     settings:500:focus:eareq:earsplit settings:500:focus:eareq:earthree settings:500:focus:eq:eqone)

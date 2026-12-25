@@ -277,6 +277,8 @@ uint16_t DevTree::cls_setting(int key)
     case K::ColorScheme:
     case K::NpWhenIdle:
     case K::KanaKeys:
+    case K::AccentKeys:
+    case K::Keyboard:
     case K::Books:
     case K::Playlists:
     case K::History:

@@ -487,6 +487,7 @@ std::string prefs_text(const Prefs& p)
     kv("navButton", kNavButtonWords[(int)p.nav_button]);
     kv("gestures", p.gestures ? "on" : "off");
     kv("kanaKeys", p.kana_keys ? "on" : "off");
+    kv("accentKeys", p.accent_keys ? "on" : "off");
     kv("artists", kArtistsBy[(int)p.artists]);
     kv("playThrough", kPlayThrough[(int)p.play_through]);
     kv("resume", kResumes[(int)p.resume]);
@@ -890,6 +891,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "kanaKeys") {
             if (v == "on" || v == "off")
                 p.kana_keys = v == "on";
+        } else if (k == "accentKeys") {
+            if (v == "on" || v == "off")
+                p.accent_keys = v == "on";
         } else if (k == "led") {
             for (LedLevel l : {LedLevel::Off, LedLevel::Low, LedLevel::Mid, LedLevel::High})
                 if (*board::kLed && v == led_word(l))

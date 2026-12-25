@@ -12,6 +12,7 @@
 #include "../lib/util.h"
 #include "../sys/wall.h"
 #include "accent.h"
+#include "keyboard.h"
 #include "roles.h"
 #include "rowdesc.h"
 #include "size.h"
@@ -364,6 +365,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::NavButton:
     case Key::Gestures:
     case Key::KanaKeys:
+    case Key::AccentKeys:
     case Key::Artists:
     case Key::PlayThrough:
     case Key::Resume:
@@ -436,7 +438,9 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::NavButton, "nav button", nav_button_shown(prefs_.nav_button), false);
     }
     row(Key::Gestures, "gestures", prefs_.gestures ? "on" : "off", false);
-    row(Key::KanaKeys, "kana keys", prefs_.kana_keys ? "on" : "off", false);
+    bool kana = prefs_.kana_keys, accents = kAccentKeys && prefs_.accent_keys;
+    row(Key::Keyboard, "keyboard", kana && accents ? "kana, accents" : kana ? "kana" : accents ? "accents" : "none",
+        true);
     if (board::kSwapKeys)
         row(Key::SwapKeys, "swap prev/next", prefs_.swap_keys ? "on" : "off", false);
     if (board::kFourthKey)
@@ -1191,6 +1195,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::NavButton:
     case Key::Gestures:
     case Key::KanaKeys:
+    case Key::AccentKeys:
     case Key::LockKnob:
     case Key::PowerMenu:
     case Key::Remote:
@@ -1350,6 +1355,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::NavOrder:
     case Key::Gestures:
     case Key::KanaKeys:
+    case Key::AccentKeys:
     case Key::LockKnob:
     case Key::PowerMenu:
     case Key::Remote:
@@ -1555,6 +1561,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.gestures;
     case Key::KanaKeys:
         return p.kana_keys;
+    case Key::AccentKeys:
+        return p.accent_keys;
     case Key::LockKnob:
         return p.lock_knob;
     case Key::PowerMenu:
@@ -1759,6 +1767,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::KanaKeys:
         p.kana_keys = v != 0;
+        break;
+    case Key::AccentKeys:
+        p.accent_keys = v != 0;
         break;
     case Key::LockKnob:
         p.lock_knob = v != 0;
@@ -2065,6 +2076,11 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
         out.push_back({Key::SelectTime, "select time", clock_value(Key::SelectTime)});
         out.push_back({Key::Zone, "zone", clock_value(Key::Zone)});
         break;
+    case Key::Keyboard:
+        out.push_back({Key::KanaKeys, "kana keys", prefs_.kana_keys ? "on" : "off"});
+        if (kAccentKeys)
+            out.push_back({Key::AccentKeys, "accent keys", prefs_.accent_keys ? "on" : "off"});
+        break;
     case Key::Hold:
         out.push_back({Key::None, sub_of(opener), "", true, true});
         for (size_t i = 0; i < std::size(kHoldClasses); i++)
@@ -2096,7 +2112,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         begin_edit(now);
         return Act::None;
     }
-    if (r.key == Key::Folders || r.key == Key::About || r.key == Key::DateTime || r.key == Key::Hold)
+    if (r.key == Key::Folders || r.key == Key::About || r.key == Key::DateTime || r.key == Key::Hold ||
+        r.key == Key::Keyboard)
         return Act::RowSheet;
     if (r.key == Key::Eq)
         return Act::Eq;

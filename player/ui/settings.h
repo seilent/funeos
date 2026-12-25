@@ -284,6 +284,8 @@ public:
         HoldPlay,
         HoldSkip,
         HoldPower,
+        Keyboard,
+        AccentKeys,
         Count
     };
     enum class Pivot : uint8_t { General, Output, Effects, Library, Display, Screens, Power, Connect, System, Count };

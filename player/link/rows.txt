@@ -5,6 +5,7 @@ general|navOrder|navOrder|choice|NAV ORDER|backLeft,backRight|BACK LEFT,BACK RIG
 general|navButton|navButton|choice|NAV BUTTON|play,np,bt,next,shuffle,search,settings|PLAY/PAUSE,NOW PLAYING,BLUETOOTH,NEXT,SHUFFLE ALL,SEARCH,SETTINGS||||
 general|gestures|gestures|toggle|GESTURES|off,on|OFF,ON||||
 general|kanaKeys|kanaKeys|toggle|KANA KEYS|off,on|OFF,ON||||
+general|accentKeys|accentKeys|toggle|ACCENT KEYS|off,on|OFF,ON||||
 general|swapTrackKeys|swapTrackKeys|toggle|SWAP PREV/NEXT|off,on|OFF,ON||||boardOnly
 general|fourthKey|fourthKey|choice|FOURTH KEY|play,previous|PLAY/PAUSE,PREVIOUS||||boardOnly
 general|inlineRemote|inlineRemote|toggle|IN-LINE REMOTE|off,on|OFF,ON||||

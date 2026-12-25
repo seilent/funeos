@@ -55788,6 +55788,10 @@ bool App::PivotSrc::extent(uint16_t id, PaintedExt& e) const
 
 Painted App::PivotSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
 {
+    uint32_t misses = app->fonts_.fallback_misses();
+    auto painted = [&](bool done) {
+        return done && app->fonts_.fallback_misses() == misses ? Painted::Done : Painted::Owed;
+    };
     if (int h = piv_head(id); h >= 0) {
         const PivHead& s = app->piv_head_[h];
         if (!s.on || v != s.ver)
@@ -55795,17 +55799,15 @@ Painted App::PivotSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
         Scope scope(page_fit(s.page), "pivot");
         if (album_header(s.page)) {
             Rect b = Chrome::header_band();
-            return draw_clipped(c, app->fonts_, role::albumHeader.std_style(), app->album_word(s.page),
-                                ((std_to_px(tok::page_albumHeaderX) + 512) >> 10) + ox * 64,
-                                std_px(tok::page_headerBaseline) + oy, a,
-                                Rect{b.x0 + ox, b.y0 + oy, b.x1 + ox, b.y1 + oy}, {}, tok::color_pageHeader)
-                       ? Painted::Done
-                       : Painted::Owed;
+            return painted(draw_clipped(c, app->fonts_, role::albumHeader.std_style(), app->album_word(s.page),
+                                        ((std_to_px(tok::page_albumHeaderX) + 512) >> 10) + ox * 64,
+                                        std_px(tok::page_headerBaseline) + oy, a,
+                                        Rect{b.x0 + ox, b.y0 + oy, b.x1 + ox, b.y1 + oy}, {}, tok::color_pageHeader));
         }
         const Chrome* ch = app->chrome_of(s.page);
         if (!ch)
             return Painted::Gone;
-        return ch->paint_header(c, app->fonts_, ox, oy, a) ? Painted::Done : Painted::Owed;
+        return painted(ch->paint_header(c, app->fonts_, ox, oy, a));
     }
     int k = piv_slot(id);
     if (k < 0)
@@ -55815,7 +55817,7 @@ Painted App::PivotSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
     if (!ch || v != s.ver)
         return Painted::Gone;
     Scope scope(page_fit(s.page), "pivot");
-    return ch->paint_strip(c, app->fonts_, s.layout, s.travel, s.row, ox, oy, a) ? Painted::Done : Painted::Owed;
+    return painted(ch->paint_strip(c, app->fonts_, s.layout, s.travel, s.row, ox, oy, a));
 }
 
 int App::strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row)

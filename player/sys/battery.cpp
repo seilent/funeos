@@ -1,28 +1,63 @@
 #include "battery.h"
 
+#include <atomic>
+#include <cerrno>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <mutex>
 #include <unistd.h>
 
 #include "../board/board.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
-#include "../lib/util.h"
-#include "sd.h"
 
 namespace fd {
 
 namespace {
 
+constexpr size_t kBatteryStack = 65536;
+
+size_t text(const std::string& path, char* b, size_t n)
+{
+    b[0] = 0;
+    int fd = path.empty() ? -1 : ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return 0;
+    ssize_t r;
+    do
+        r = ::read(fd, b, n - 1);
+    while (r < 0 && errno == EINTR);
+    ::close(fd);
+    size_t e = r > 0 ? (size_t)r : 0;
+    while (e && (unsigned char)b[e - 1] <= ' ')
+        e--;
+    b[e] = 0;
+    return e;
+}
+
 int number(const std::string& path, int def)
 {
-    std::string s = trim(read_small(path));
-    if (s.empty() || s.find_first_not_of("0123456789") != std::string::npos || s.size() > 6)
+    char b[16];
+    size_t n = text(path, b, sizeof b);
+    if (!n || n > 6 || strspn(b, "0123456789") != n)
         return def;
-    return atoi(s.c_str());
+    return atoi(b);
 }
 
 }
+
+struct Battery::Shared {
+    BatteryPaths p;
+    std::mutex mu;
+    std::condition_variable cv;
+    std::atomic<uint32_t> done{0};
+    uint32_t want = 0;
+    bool all = false, out_all = false, busy = false, quit = false;
+    Facts out;
+};
 
 BatteryPaths BatteryPaths::at(const std::string& root, const std::string& dev_dir)
 {
@@ -44,28 +79,198 @@ BatteryPaths BatteryPaths::at(const std::string& root, const std::string& dev_di
     return p;
 }
 
-void Battery::read()
+Battery::~Battery()
 {
-    if (!p_.voltage.empty())
-        read_small(p_.voltage);
-    int c = number(access(p_.dev_capacity.c_str(), F_OK) == 0 ? p_.dev_capacity : p_.capacity, -1);
-    cap_ = c <= 100 ? c : -1;
-    status_ = trim(read_small(p_.status));
-    int ac = number(p_.ac, -1), usb = number(p_.usb, -1);
-    bool onbatt = access(p_.dev_onbatt.c_str(), F_OK) == 0;
-    ext_ = ext_power(ac, usb, onbatt, status_);
-    powered_ = !onbatt && (ac >= 0 || usb >= 0 ? ac == 1 || usb == 1 : status_ == "Charging") &&
+    if (!s_)
+        return;
+    bool busy;
+    {
+        std::lock_guard<std::mutex> l(s_->mu);
+        busy = s_->busy;
+        s_->quit = true;
+        s_->cv.notify_all();
+    }
+    if (busy)
+        pthread_detach(th_);
+    else
+        pthread_join(th_, nullptr);
+}
+
+void Battery::read_cable(const BatteryPaths& p, Facts& f)
+{
+    f.ac = number(p.ac, -1);
+    f.usb = number(p.usb, -1);
+}
+
+void Battery::read_level(const BatteryPaths& p, Facts& f)
+{
+    char b[16];
+    text(p.voltage, b, sizeof b);
+    int c = number(access(p.dev_capacity.c_str(), F_OK) == 0 ? p.dev_capacity : p.capacity, -1);
+    f.cap = c <= 100 ? c : -1;
+    text(p.status, f.status, sizeof f.status);
+    f.onbatt = access(p.dev_onbatt.c_str(), F_OK) == 0;
+    f.lowbatt = number(p.dev_lowbatt, 0);
+}
+
+void Battery::set(const Facts& f)
+{
+    cap_ = f.cap;
+    ac_ = f.ac;
+    usb_ = f.usb;
+    lowbatt_ = f.lowbatt;
+    status_ = f.status;
+    ext_ = ext_power(ac_, usb_, f.onbatt, status_);
+    powered_ = !f.onbatt && (ac_ >= 0 || usb_ >= 0 ? ac_ == 1 || usb_ == 1 : status_ == "Charging") &&
                (!board::kExtNeedsCharging || charging());
 }
 
-bool Battery::cable() const
+void Battery::read()
 {
-    return (!p_.ac.empty() && number(p_.ac, -1) != 0) || number(p_.usb, -1) != 0;
+    Facts f;
+    read_level(p_, f);
+    read_cable(p_, f);
+    set(f);
 }
 
-void Battery::poll(int64_t now)
+bool Battery::cable_now() const
 {
+    Facts f;
+    read_cable(p_, f);
+    return (!p_.ac.empty() && f.ac != 0) || f.usb != 0;
+}
+
+void Battery::start(int64_t now)
+{
+    start_ = now;
     read();
+    if (s_)
+        return;
+    auto s = std::make_shared<Shared>();
+    s->p = p_;
+    auto* arg = new std::shared_ptr<Shared>(s);
+    pthread_attr_t a;
+    int e = pthread_attr_init(&a);
+    if (!e) {
+        e = pthread_attr_setstacksize(&a, kBatteryStack);
+        if (!e)
+            e = pthread_create(&th_, &a, entry, arg);
+        pthread_attr_destroy(&a);
+    }
+    if (e) {
+        delete arg;
+        fprintf(stderr, "funeos: battery reader not started: %s\n", strerror(e));
+        return;
+    }
+    pthread_setname_np(th_, "fd-batt");
+    s_ = std::move(s);
+}
+
+void* Battery::entry(void* arg)
+{
+    auto* p = static_cast<std::shared_ptr<Shared>*>(arg);
+    std::shared_ptr<Shared> s = std::move(*p);
+    delete p;
+    run(*s);
+    return nullptr;
+}
+
+void Battery::run(Shared& s)
+{
+    std::unique_lock<std::mutex> l(s.mu);
+    for (;;) {
+        s.cv.wait(l, [&s] { return s.quit || s.want != s.done.load(std::memory_order_relaxed); });
+        if (s.quit)
+            return;
+        uint32_t want = s.want;
+        bool all = s.all;
+        s.all = false;
+        s.busy = true;
+        l.unlock();
+        Facts f;
+        if (all)
+            read_level(s.p, f);
+        read_cable(s.p, f);
+        l.lock();
+        s.busy = false;
+        if (all) {
+            s.out = f;
+            s.out_all = true;
+        } else {
+            s.out.ac = f.ac;
+            s.out.usb = f.usb;
+        }
+        s.done.store(want, std::memory_order_release);
+    }
+}
+
+void Battery::ask(bool all)
+{
+    want_++;
+    if (!s_)
+        return;
+    std::lock_guard<std::mutex> l(s_->mu);
+    s_->want = want_;
+    s_->all = s_->all || all;
+    s_->cv.notify_all();
+}
+
+void Battery::check(bool poll)
+{
+    if (want_ != seen_) {
+        hurry_ = false;
+        if (++quiet_ == kBatteryQuietChecks) {
+            set(Facts{});
+            low_n_ = 0;
+            fprintf(stderr, "funeos: battery gave no reading for %d s, its level is unknown\n", quiet_);
+        }
+    }
+    ask(poll);
+    if (poll && !poll_) {
+        poll_ = true;
+        poll_at_ = want_;
+    }
+}
+
+void Battery::changed()
+{
+    ask(true);
+    hurry_ = true;
+}
+
+bool Battery::land(int64_t now)
+{
+    if (!s_ || s_->done.load(std::memory_order_acquire) == seen_)
+        return false;
+    Facts f;
+    bool all;
+    {
+        std::lock_guard<std::mutex> l(s_->mu);
+        f = s_->out;
+        all = s_->out_all;
+        s_->out_all = false;
+        seen_ = s_->done.load(std::memory_order_relaxed);
+    }
+    if (quiet_ >= kBatteryQuietChecks)
+        log_event("funeos: battery reads again after %d s\n", quiet_);
+    quiet_ = 0;
+    if (seen_ == want_)
+        hurry_ = false;
+    if (!all) {
+        ac_ = f.ac;
+        usb_ = f.usb;
+        return true;
+    }
+    set(f);
+    if (poll_ && (int32_t)(seen_ - poll_at_) >= 0) {
+        poll_ = false;
+        count(now);
+    }
+    return true;
+}
+
+void Battery::count(int64_t now)
+{
     if (now - start_ < 30000)
         return;
     if (ext_ || cap_ < 0) {
@@ -80,7 +285,7 @@ void Battery::poll(int64_t now)
         ev_.push_back({BatteryEvent::Low, cap_});
         log_event("funeos: battery low %d %%\n", cap_);
     }
-    if (cap_ > number(p_.dev_lowbatt, 0)) {
+    if (cap_ > lowbatt_) {
         low_n_ = 0;
         return;
     }

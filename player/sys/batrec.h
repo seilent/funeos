@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <dirent.h>
 #include <functional>
+#include <memory>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -34,9 +35,11 @@ struct BatteryClock {
 
 class BatteryRecord {
 public:
-    BatteryRecord(std::string supply, std::function<void(std::string)> write, std::function<BatteryClock()> clock)
-        : supply_(std::move(supply)), write_(std::move(write)), clock_(std::move(clock))
+    BatteryRecord(std::string supply, std::function<void(std::function<std::string()>)> write,
+                  std::function<BatteryClock()> clock)
+        : files_(std::make_shared<Files>()), write_(std::move(write)), clock_(std::move(clock))
     {
+        files_->supply = std::move(supply);
     }
 
     bool due(int64_t now_ms) const { return !seen_ || now_ms >= check_; }
@@ -71,6 +74,11 @@ public:
     void mark(const char* why, const BatterySample& s) { write_(line(why, s, clock_())); }
 
 private:
+    struct Files {
+        std::string supply, mv, ma, temp;
+        bool found = false;
+    };
+
     static std::string scaled(const std::string& path, long long div, bool tenths, const char* unit)
     {
         std::string s = trim(read_small(path));
@@ -93,12 +101,12 @@ private:
         return b;
     }
 
-    std::string field(const char* name)
+    static std::string field(const std::string& supply, const char* name)
     {
-        std::string own = supply_ + "/" + name;
+        std::string own = supply + "/" + name;
         if (access(own.c_str(), R_OK) == 0)
             return own;
-        std::string dir = supply_.substr(0, supply_.rfind('/'));
+        std::string dir = supply.substr(0, supply.rfind('/'));
         std::vector<std::string> names;
         if (DIR* d = opendir(dir.c_str())) {
             while (dirent* e = readdir(d))
@@ -115,27 +123,32 @@ private:
         return own;
     }
 
-    std::string line(const char* why, const BatterySample& s, const BatteryClock& c)
+    static std::string reads(Files& f)
     {
-        if (!found_) {
-            found_ = true;
-            mv_ = field("voltage_now");
-            ma_ = field("current_now");
-            temp_ = field("temp");
+        if (!f.found) {
+            f.found = true;
+            f.mv = field(f.supply, "voltage_now");
+            f.ma = field(f.supply, "current_now");
+            f.temp = field(f.supply, "temp");
         }
-        std::string st = trim(read_small(supply_ + "/status"));
-        auto bit = [](bool on) { return on ? " 1" : " 0"; };
-        return std::to_string(c.wall) + " up " + secs(c.up_ms) + " awake " + secs(c.awake_ms) + " " + why + " " +
-               (s.capacity < 0 ? std::string("-") : std::to_string(s.capacity)) + "% " + (st.empty() ? "-" : st) +
-               " " + scaled(mv_, 1000, false, "mV") + " " + scaled(ma_, 1000, false, "mA") + " " +
-               scaled(temp_, 10, true, "C") + " ext" + bit(s.external) + " cable" + bit(s.cable) + " charging" +
-               bit(s.charging) + " screen" + bit(s.screen) + " play" + bit(s.playing) + " bt" + bit(s.bt) + " wifi" +
-               bit(s.wifi);
+        std::string st = trim(read_small(f.supply + "/status"));
+        return (st.empty() ? "-" : st) + " " + scaled(f.mv, 1000, false, "mV") + " " +
+               scaled(f.ma, 1000, false, "mA") + " " + scaled(f.temp, 10, true, "C");
     }
 
-    std::string supply_, mv_, ma_, temp_;
-    bool found_ = false;
-    std::function<void(std::string)> write_;
+    std::function<std::string()> line(const char* why, const BatterySample& s, const BatteryClock& c) const
+    {
+        auto bit = [](bool on) { return on ? " 1" : " 0"; };
+        std::string head = std::to_string(c.wall) + " up " + secs(c.up_ms) + " awake " + secs(c.awake_ms) + " " + why +
+                           " " + (s.capacity < 0 ? std::string("-") : std::to_string(s.capacity)) + "% ";
+        std::string tail = std::string(" ext") + bit(s.external) + " cable" + bit(s.cable) + " charging" +
+                           bit(s.charging) + " screen" + bit(s.screen) + " play" + bit(s.playing) + " bt" + bit(s.bt) +
+                           " wifi" + bit(s.wifi);
+        return [f = files_, head = std::move(head), tail = std::move(tail)] { return head + reads(*f) + tail; };
+    }
+
+    std::shared_ptr<Files> files_;
+    std::function<void(std::function<std::string()>)> write_;
     std::function<BatteryClock()> clock_;
     BatterySample last_;
     int64_t at_ = -1, check_ = 0, slept_ms_ = 0;

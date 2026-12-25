@@ -130,7 +130,6 @@ bool Sys::open() { return sock_.open(); }
 void Sys::start(int64_t now)
 {
     batt_.start(now);
-    batt_.poll(now);
     cable_ = cable();
     if (*board::kAxpReg)
         charge_.start(cable_);
@@ -529,9 +528,7 @@ void Sys::dispatch(const Uevent& e)
     if (e.subsystem == "block")
         sd_.uevent(e);
     else if (e.subsystem == "power_supply") {
-        batt_.read();
-        if (charge_.active() || charge_.marked())
-            charge_cable();
+        batt_.changed();
     } else if (e.subsystem == "platform" && !e.hold.empty()) {
         read_hold();
     } else if (board::kOutputPortUsb >= 0 && e.subsystem == "sound") {
@@ -1121,6 +1118,7 @@ void Sys::tick(int64_t now)
     poll_update();
     if (poweroff_)
         return;
+    bool changed = batt_.land(now) && (charge_.active() || charge_.marked()) && charge_cable();
     r_.poll();
     if (sd_.pending())
         sd_.poll();
@@ -1142,16 +1140,16 @@ void Sys::tick(int64_t now)
         mtp_card();
         usb_.poll();
         usbnet_.poll(usb_.web_up() && !netoff_);
-        bool changed = (charge_.active() || charge_.marked()) && charge_cable();
-        if (polls_++ % 5 == 0) {
-            batt_.poll(now);
-            if (!changed && ((charge_.active() && cable_) || charge_.marked()))
-                charge_.poll(cable_);
-        }
+        bool poll = polls_++ % 5 == 0;
+        batt_.check(poll);
+        changed = ((charge_.active() || charge_.marked()) && charge_cable()) || changed;
+        if (poll && !changed && ((charge_.active() && cable_) || charge_.marked()))
+            charge_.poll(cable_);
     }
     mtp_events(now);
     collect();
-    next_ = sd_.pending() || power_wait_ || usb_.mtp_waiting() ? std::min(check_at_, now + 50) : check_at_;
+    next_ = sd_.pending() || power_wait_ || usb_.mtp_waiting() || batt_.waiting() ? std::min(check_at_, now + 50)
+                                                                                  : check_at_;
     if (board::kMtp)
         next_ = std::min(next_, mtp_.next_at(now));
 }

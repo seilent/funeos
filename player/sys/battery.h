@@ -1,11 +1,15 @@
 #pragma once
 #include <cstdint>
 #include <deque>
+#include <memory>
+#include <pthread.h>
 #include <string>
 
 #include "../board/board.h"
 
 namespace fd {
+
+constexpr int kBatteryQuietChecks = 30;
 
 inline bool status_charging(const std::string& status) { return status == "Charging" || status == "Full"; }
 
@@ -27,24 +31,48 @@ struct BatteryEvent {
 class Battery {
 public:
     explicit Battery(const BatteryPaths& p) : p_(p) {}
-    void start(int64_t now_ms) { start_ = now_ms; }
+    ~Battery();
+    Battery(const Battery&) = delete;
+    Battery& operator=(const Battery&) = delete;
     void read();
-    void poll(int64_t now_ms);
+    void start(int64_t now_ms);
+    void check(bool poll);
+    void changed();
+    bool land(int64_t now_ms);
+    bool waiting() const { return hurry_; }
     int capacity() const { return cap_; }
     bool charging() const { return status_charging(status_); }
     bool charging_now() const { return status_ == "Charging"; }
     bool external() const { return ext_; }
     bool powered() const { return powered_; }
-    bool cable() const;
+    bool cable() const { return (!p_.ac.empty() && ac_ != 0) || usb_ != 0; }
+    bool cable_now() const;
     bool take(BatteryEvent& e);
 
 private:
+    struct Facts {
+        int cap = -1, ac = -1, usb = -1, lowbatt = 0;
+        bool onbatt = false;
+        char status[32] = {};
+    };
+    struct Shared;
+    static void read_cable(const BatteryPaths& p, Facts& f);
+    static void read_level(const BatteryPaths& p, Facts& f);
+    static void* entry(void* arg);
+    static void run(Shared& s);
+    void ask(bool all);
+    void set(const Facts& f);
+    void count(int64_t now);
+
     BatteryPaths p_;
+    std::shared_ptr<Shared> s_;
+    pthread_t th_{};
     std::deque<BatteryEvent> ev_;
     std::string status_;
     int64_t start_ = 0;
-    int cap_ = -1, flags_ = 0, low_n_ = 0;
-    bool ext_ = false, powered_ = false, fired_ = false;
+    uint32_t want_ = 0, seen_ = 0, poll_at_ = 0;
+    int cap_ = -1, ac_ = -1, usb_ = -1, lowbatt_ = 0, flags_ = 0, low_n_ = 0, quiet_ = 0;
+    bool ext_ = false, powered_ = false, fired_ = false, poll_ = false, hurry_ = false;
 };
 
 }

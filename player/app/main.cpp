@@ -16590,8 +16590,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if (sys)
         batrec = std::make_unique<BatteryRecord>(
             FD_DEV_ENV("FUNEOS_SYS_ROOT", "") + board::kBatterySupply,
-            [&persist, path = dirs.data + "/battery.log"](std::string l) {
-                persist.call([path, l] { capped_append(path, l, kBatteryLogCap, board::kDataMode); });
+            [&persist, path = dirs.data + "/battery.log"](std::function<std::string()> line) {
+                persist.call([path, line = std::move(line)] {
+                    capped_append(path, line(), kBatteryLogCap, board::kDataMode);
+                });
             },
             [io = RealSleepIo{}]() mutable { return BatteryClock{io.wall(), io.boot_ms(), io.mono_ms()}; });
     std::optional<HostPower> host_power;
@@ -17699,7 +17701,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         sleep_run = std::make_unique<SleepRun>(*sleeper, ports);
         sleep_loop = std::make_unique<SleepLoop>(
             app, *sleep_run, *sleeper, in, &companion, [] { return (int64_t)(now_ns() / 1000000); },
-            [&] { return sys->cable(); });
+            [&] { return sys->cable_now(); });
         if (sleep_run->event_fd() >= 0)
             watch(sleep_run->event_fd());
     }

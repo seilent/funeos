@@ -584,6 +584,17 @@ void AlsaSink::stop()
     stopped_ = true;
 }
 
+void AlsaSink::push_tail()
+{
+    unsigned int avail = 0;
+    timespec ts{};
+    if (!pcm_ || stopped_ || !stage_.active() || pcm_get_htimestamp(pcm_, &avail, &ts) != 0 || avail < kStageOut)
+        return;
+    stage_.flush(pcm_info_.format, put, this);
+    if (pcm_state(pcm_) == PCM_STATE_PREPARED)
+        pcm_start(pcm_);
+}
+
 void AlsaSink::drain()
 {
     if (!pcm_)

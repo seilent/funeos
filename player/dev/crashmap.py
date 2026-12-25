@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 
-HEAD = re.compile(r'^(exit|hang|stopkill) (\S+) at (\S+) up (\S+)(.*)$')
+HEAD = re.compile(r'^(exit|hang|stopkill|rescue) (\S+) at (\S+) up (\S+)(.*)$')
 SYM = re.compile(r'^\s+0x([0-9a-f]+)\s{2,}(?!0x|PROVIDE\b)(\S(?:.*\S)?)\s*$')
 INSEC = re.compile(r'^ (\.\S+)(\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+\S.*)?$')
 

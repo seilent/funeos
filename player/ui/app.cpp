@@ -61250,6 +61250,36 @@ Painted App::list_content(uint32_t v, Canvas& c, int oy)
 constexpr int64_t kPicCoverNs = 4000000;
 constexpr int kPicTries = 16;
 constexpr uint16_t kLetterOp = 60;
+constexpr int64_t kInkMergePx = 4096;
+
+namespace {
+
+uint64_t ink_word(const uint8_t* at)
+{
+    uint64_t w;
+    std::memcpy(&w, at, sizeof w);
+    return w;
+}
+
+int ink_first(const uint8_t* at, int x0, int x1)
+{
+    while (x0 + 8 <= x1 && !ink_word(at + x0))
+        x0 += 8;
+    while (x0 < x1 && !at[x0])
+        x0++;
+    return x0;
+}
+
+int ink_end(const uint8_t* at, int x0, int x1)
+{
+    while (x1 - 8 >= x0 && !ink_word(at + x1 - 8))
+        x1 -= 8;
+    while (x1 > x0 && !at[x1 - 1])
+        x1--;
+    return x1;
+}
+
+}
 
 bool App::pic_stale(const ListGeom& g)
 {
@@ -61322,6 +61352,35 @@ bool App::pic_ink(Rect r) const
             return true;
     }
     return false;
+}
+
+void App::pic_bands(Rect r, std::vector<Rect>& out) const
+{
+    const ListPic& q = list_pic_;
+    const size_t from = out.size();
+    auto area = [](Rect a) { return (int64_t)(a.x1 - a.x0) * (a.y1 - a.y0); };
+    Rect run;
+    auto put = [&] {
+        if (run.empty())
+            return;
+        Rect all = out.size() > from ? out.back().unite(run) : Rect{};
+        if (!all.empty() && area(all) - area(out.back()) - area(run) <= kInkMergePx)
+            out.back() = all;
+        else
+            out.push_back(run);
+        run = {};
+    };
+    for (int y = r.y0; y < r.y1; y++) {
+        const uint8_t* at = q.cov.data() + (size_t)(y - q.r.y0) * kPortraitW;
+        int x0 = ink_first(at, r.x0, r.x1);
+        if (x0 == r.x1) {
+            put();
+            continue;
+        }
+        int x1 = ink_end(at, x0, r.x1);
+        run = run.empty() ? Rect{x0, y, x1, y + 1} : Rect{std::min(run.x0, x0), run.y0, std::max(run.x1, x1), y + 1};
+    }
+    put();
 }
 
 void App::pic_send(const ListGeom& g, bool fresh)
@@ -61468,7 +61527,12 @@ bool App::pic_ops(Frame& f, const ListGeom& g)
                     q.white.push_back(r);
         }
     }
+    q.bands.clear();
     for (const Rect& r : q.white)
+        pic_bands(r, q.bands);
+    if (id + q.bands.size() > (size_t)(first + kLetterOp))
+        q.bands = q.white;
+    for (const Rect& r : q.bands)
         ink(r, kWhite);
     return true;
 }

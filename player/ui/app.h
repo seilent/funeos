@@ -7095,6 +7095,7 @@ private:
     bool pic_stale(const ListGeom& g);
     void pic_paint(const ListGeom& g);
     bool pic_ink(Rect r) const;
+    void pic_bands(Rect r, std::vector<Rect>& out) const;
     void pic_send(const ListGeom& g, bool fresh);
     void pic_ahead(const ListGeom& g);
     void pic_ready(bool page);
@@ -7210,7 +7211,7 @@ private:
         std::vector<uint8_t> cov;
         std::vector<ArtStrip> strips;
         std::vector<ArtPlace> at;
-        std::vector<Rect> white;
+        std::vector<Rect> white, bands;
         ArtPlaces places;
     };
     ListPic list_pic_;

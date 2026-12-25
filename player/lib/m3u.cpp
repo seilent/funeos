@@ -351,7 +351,7 @@ size_t m3u_insert(M3u& m, size_t before, const std::string& rel, const std::stri
     if (m.items.empty() && m.bom.empty())
         m.items.push_back({"#EXTM3U" + m.eol, "", false, 0xFFFFFFFFu});
     size_t at = m.items.size(), n = 0;
-    for (size_t i = 0; i < m.items.size(); i++)
+    for (size_t i = 0; before != SIZE_MAX && i < m.items.size(); i++)
         if (m.items[i].entry && n++ == before) {
             at = i;
             break;

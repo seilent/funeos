@@ -26821,9 +26821,11 @@ void App::run_pick(int i, int64_t now)
     std::string name = sheet_verbs_[(size_t)i];
     int n = 0;
     std::string src = pick_sources_[(size_t)i];
+    int64_t t0 = prof::mono_ns();
     if (list_refused(list_add(src, tracks, name, n, LogBy::Unit), src.empty() ? sheet_.title : name, now))
         return;
     show_lists(now);
+    log_info("funeos: add to playlist, %d of %zu songs, %.2f ms\n", n, tracks.size(), (prof::mono_ns() - t0) / 1e6);
     toast_.show(now, "added to " + name, sheet_.title);
 }
 

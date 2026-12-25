@@ -741,8 +741,8 @@ const char* exfat_tree_why(const std::string& opts, bool* utf8)
 bool exfat_tree_covered(const std::string& opts, const std::string& version)
 {
     std::string t = "," + opts + ",";
-    bool utf8 = true;
-    return !exfat_tree_why(opts, &utf8) && !utf8 && t.find(",namecase=0,") != std::string::npos &&
+    bool utf8 = false;
+    return !exfat_tree_why(opts, &utf8) && t.find(",namecase=0,") != std::string::npos &&
            t.find(",tz=UTC,") == std::string::npos && trim(version) == "FS Version 2.2.0-3arter97";
 }
 

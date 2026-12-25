@@ -496,24 +496,26 @@ private:
 constexpr uint32_t kExfatEnd = 0xFFFFFFF8u;
 constexpr size_t kExfatNameMax = 255;
 
-bool exfat_name(const uint16_t* u, int n, bool utf8, std::string& out)
+void exfat_name(const std::vector<uint16_t>& u, bool utf8, std::string& out, std::vector<uint16_t>& back)
 {
     out.clear();
-    for (int i = 0; i < n; i++) {
+    back.clear();
+    for (size_t i = 0; i < u.size(); i++) {
         uint32_t c = u[i];
         if (c >= 0xD800 && c < 0xE000) {
             if (!utf8) {
                 out += '_';
+                back.push_back(0x5F);
                 continue;
             }
-            if (c >= 0xDC00 || i + 1 >= n || u[i + 1] < 0xDC00 || u[i + 1] >= 0xE000)
-                return false;
-            i++;
+            if (c >= 0xDC00 || i + 1 >= u.size() || u[i + 1] < 0xDC00 || u[i + 1] >= 0xE000)
+                continue;
+            back.push_back(u[i++]);
             c = 0x10000 + ((c - 0xD800) << 10) + (uint32_t)(u[i] - 0xDC00);
         }
+        back.push_back(u[i]);
         put_utf8(out, c);
     }
-    return true;
 }
 
 int64_t exfat_mtime(uint32_t stamp, int tz)
@@ -1307,12 +1309,9 @@ private:
             }
             int n = set_read(at, end);
             bool dir = le16(e + 4) & 0x10;
-            bool units = n >= 3 && name_units(at, n, u);
-            bool named = units && exfat_name(u.data(), (int)u.size(), o_.utf8, name);
-            if (units && !named) {
-                fail("entry set");
-                return -1;
-            }
+            bool named = n >= 3 && name_units(at, n, u);
+            if (named)
+                exfat_name(u, o_.utf8, name, want);
             if (way) {
                 if (named)
                     cands.push_back({u, name, dir, le32(e + 52), e[33], le64(e + 40), le64(e + 56), le16(e + 36)});
@@ -1366,12 +1365,7 @@ private:
                 out_.dropped[kDropTwin]++;
                 continue;
             }
-            bool sur = false;
-            want.clear();
-            for (uint16_t x : u) {
-                sur = sur || (x >= 0xD800 && x < 0xE000 && !o_.utf8);
-                want.push_back(x >= 0xD800 && x < 0xE000 && !o_.utf8 ? 0x5F : x);
-            }
+            bool sur = want != u;
             size_t full = want.size();
             while (!want.empty() && want.back() == 0x2E)
                 want.pop_back();

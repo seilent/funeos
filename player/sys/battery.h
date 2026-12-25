@@ -41,6 +41,7 @@ public:
     bool land(int64_t now_ms);
     bool waiting() const { return hurry_; }
     int capacity() const { return cap_; }
+    int raw() const { return raw_; }
     bool charging() const { return status_charging(status_); }
     bool charging_now() const { return status_ == "Charging"; }
     bool external() const { return ext_; }
@@ -63,6 +64,7 @@ private:
     static void run(Shared& s);
     void ask(bool all);
     void set(const Facts& f);
+    int paced(int raw);
     void count(int64_t now);
 
     BatteryPaths p_;
@@ -70,9 +72,9 @@ private:
     pthread_t th_{};
     std::deque<BatteryEvent> ev_;
     std::string status_;
-    int64_t start_ = 0;
+    int64_t start_ = 0, paced_at_ = 0, level_at_ = 0;
     uint32_t want_ = 0, seen_ = 0, poll_at_ = 0;
-    int cap_ = -1, ac_ = -1, usb_ = -1, lowbatt_ = 0, flags_ = 0, low_n_ = 0, quiet_ = 0;
+    int cap_ = -1, raw_ = -1, ac_ = -1, usb_ = -1, lowbatt_ = 0, flags_ = 0, low_n_ = 0, quiet_ = 0;
     bool ext_ = false, powered_ = false, fired_ = false, poll_ = false, hurry_ = false;
 };
 

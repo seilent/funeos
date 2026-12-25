@@ -1,5 +1,6 @@
 #include "battery.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <condition_variable>
@@ -9,8 +10,10 @@
 #include <fcntl.h>
 #include <mutex>
 #include <unistd.h>
+#include <utility>
 
 #include "../board/board.h"
+#include "../core/clock.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
 
@@ -19,6 +22,8 @@ namespace fd {
 namespace {
 
 constexpr size_t kBatteryStack = 65536;
+constexpr int64_t kLevelStepMs = 60000, kLevelGapMs = 300000;
+constexpr int kLowLevel = 16;
 
 size_t text(const std::string& path, char* b, size_t n)
 {
@@ -113,13 +118,28 @@ void Battery::read_level(const BatteryPaths& p, Facts& f)
     f.lowbatt = number(p.dev_lowbatt, 0);
 }
 
+int Battery::paced(int raw)
+{
+    int64_t now = clock_ms(CLOCK_BOOTTIME);
+    bool up = charging(), gap = now - std::exchange(level_at_, now) >= kLevelGapMs;
+    bool as_read = raw < 0 || cap_ < 0 || gap || status_ == "Full" || (!up && std::min(raw, cap_) < kLowLevel);
+    if (as_read || (up ? raw <= cap_ : raw >= cap_)) {
+        paced_at_ = now;
+        return as_read ? raw : cap_;
+    }
+    int64_t n = (now - paced_at_) / kLevelStepMs;
+    paced_at_ += n * kLevelStepMs;
+    return up ? (int)std::min<int64_t>(raw, cap_ + n) : (int)std::max<int64_t>(raw, cap_ - n);
+}
+
 void Battery::set(const Facts& f)
 {
-    cap_ = f.cap;
+    raw_ = f.cap;
     ac_ = f.ac;
     usb_ = f.usb;
     lowbatt_ = f.lowbatt;
     status_ = f.status;
+    cap_ = board::kBatteryGauge ? raw_ : paced(raw_);
     ext_ = ext_power(ac_, usb_, f.onbatt, status_);
     powered_ = !f.onbatt && (ac_ >= 0 || usb_ >= 0 ? ac_ == 1 || usb_ == 1 : status_ == "Charging") &&
                (!board::kExtNeedsCharging || charging());

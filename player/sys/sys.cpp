@@ -620,7 +620,7 @@ void Sys::collect()
 
 bool Sys::battery_ok() const
 {
-    return batt_.capacity() >= update_battery_min() || charging() || batt_.external();
+    return batt_.raw() >= update_battery_min() || charging() || batt_.external();
 }
 
 void Sys::update_note(UpdateNote n, const char* why, const UptInfo& info)

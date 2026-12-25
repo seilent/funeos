@@ -3608,16 +3608,35 @@ void NowPlaying::warm_shown(std::vector<WarmText>& out) const
     }
 }
 
-void NowPlaying::warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmText>& out)
+void NowPlaying::warm_lyrics(const Lyrics& l, Dir d, int line, bool shown, std::vector<WarmText>& out)
 {
     Scope scope(Fit::Kept, "np");
-    for (size_t k = (size_t)std::max(line, 0); k < l.lines.size() && k < (size_t)std::max(line, 0) + 3; k++) {
-        Dir level = lyric_line_dir(l.lines[k].text, d);
-        warm_add(out, lyric_role(true).style(), l.lines[k].text, level);
-        warm_add(out, lyric_role(false).style(), l.lines[k].text, level);
-        for (const LrcRole& r : l.lines[k].roles)
-            warm_add(out, lyric_role(false).style(), r.text, lyric_line_dir(r.text, d));
+    const TextStyle small = lyric_role(false).style();
+    size_t at = (size_t)std::max(line, 0);
+    int room = (int)((kLay.lyric_bottom - kLay.lyric_top) / sz().npNextPitch);
+    for (size_t k = at; k < l.lines.size() && room > 0; k++) {
+        const LrcLine& x = l.lines[k];
+        Dir level = lyric_line_dir(x.text, d);
+        if (shown && k < at + 3)
+            warm_add(out, lyric_role(true).style(), x.text, level);
+        warm_add(out, small, x.text, level);
+        room -= !x.text.empty();
+        for (const LrcRole& r : x.roles) {
+            if (k >= at + 3)
+                break;
+            warm_add(out, small, r.text, lyric_line_dir(r.text, d));
+        }
     }
+    if (at > 0 && at <= l.lines.size()) {
+        const LrcLine& x = l.lines[at - 1];
+        warm_add(out, small, x.text, lyric_line_dir(x.text, d));
+        for (const LrcRole& r : x.roles)
+            if (r.kind == LrcRoleKind::Background)
+                warm_add(out, small, r.text, lyric_line_dir(r.text, d));
+    }
+    size_t rows = (size_t)((kLay.lyric_bottom - kLay.lyric_top) / sz().npAlbumPitch) + 1;
+    for (size_t k = 0; l.lines.empty() && k < std::min(rows, l.plain.size()); k++)
+        warm_add(out, sz().npPlainAlbum.style(), l.plain[k], lyric_line_dir(l.plain[k], d));
 }
 
 void NowPlaying::note_by(const char* site, bool full)

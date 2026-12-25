@@ -6535,6 +6535,7 @@ private:
     uint32_t warm_cur_ = kNone, warm_next_ = kNone, warm_build_ = kNone, warm_rev_ = 0, warm_lyr_track_ = kNone;
     uint32_t warm_tracks_ = 0;
     int warm_line_ = -2;
+    bool warm_lyr_shown_ = false;
     std::function<int64_t()> warm_clock_;
     MipRing qp1_;
     MipLevel menu1_, mark1_;

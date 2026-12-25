@@ -508,7 +508,7 @@ public:
     void warm(const std::string& artist, const std::string& album, const std::string& title,
               const std::vector<std::string>& next, std::vector<WarmText>& out) const;
     void warm_shown(std::vector<WarmText>& out) const;
-    static void warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmText>& out);
+    static void warm_lyrics(const Lyrics& l, Dir d, int line, bool shown, std::vector<WarmText>& out);
     void set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cut = false, int64_t at = -1);
     void set_folded(const BdImage* of, std::shared_ptr<const Image> f)
     {

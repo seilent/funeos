@@ -31065,20 +31065,24 @@ void App::warm_tick(int64_t now)
         warm_pd_.clear();
     }
     bool lyr = !phone_track_ && !web_track() && lyrics_.track == cur && !lyrics_.pending && !lyr_hidden_ &&
-               !lyrics_.lines.empty() && ((phase_ == Phase::Np && np_.lyrics_shown()) || lock_shown_);
+               !(lyrics_.lines.empty() && lyrics_.plain.empty()) &&
+               ((phase_ == Phase::Np && !np_.variant() && (np_.lyrics_shown() || !saver_.visible(now))) || lock_shown_);
     if (lyr) {
-        int line = lrc_at(lyrics_.lines, player_->position_ms());
-        if (line != warm_line_ || lyrics_.track != warm_lyr_track_ || lyrics_.lines.size() != warm_lyr_n_) {
+        bool shown = np_.lyrics_shown() || lyrics_target() || lock_shown_;
+        int line = lyrics_.lines.empty() ? -1 : lrc_at(lyrics_.lines, player_->position_ms());
+        if (line != warm_line_ || lyrics_.track != warm_lyr_track_ || lyrics_.lines.size() != warm_lyr_n_ ||
+            shown != warm_lyr_shown_) {
             warm_line_ = line;
+            warm_lyr_shown_ = shown;
             warm_lyr_track_ = lyrics_.track;
             warm_lyr_n_ = lyrics_.lines.size();
             std::vector<WarmText> l;
-            NowPlaying::warm_lyrics(lyrics_, lyr_dir_, line, l);
+            NowPlaying::warm_lyrics(lyrics_, lyr_dir_, line, shown, l);
             for (size_t k = (size_t)std::max(line, 0); lock_shown_ && k < lyrics_.lines.size() &&
                                                        k < (size_t)std::max(line, 0) + 3;
                  k++)
                 LockPage::warm_lyric(lyrics_.lines[k].text, lyric_line_dir(lyrics_.lines[k].text, lyr_dir_), l);
-            warm_list(std::move(l), Need::Predicted);
+            warm_list(std::move(l), shown ? Need::Predicted : Need::Warm);
         }
     }
 }

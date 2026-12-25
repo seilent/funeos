@@ -2204,8 +2204,11 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
 {
     if (!open_)
         return;
-    if constexpr (board::kGlUpSpans > 0)
+    if constexpr (board::kGlUpSpans > 0) {
+        if (gpu_stacked(key))
+            table_.picture(key, master_[(size_t)key].l.t.w, master_[(size_t)key].l.t.h);
         table_.spans(key, dirty, paid, gpu_fold_rows(shape(key)));
+    }
     GpuKind kind = gpu_key_def(key).kind;
     GpuDefer defer = in_run_ && key >= kGpuIdKey0 && kind == GpuKind::Master ? GpuDefer::Run : GpuDefer::None;
     uint32_t wl = 0, wv = 0;

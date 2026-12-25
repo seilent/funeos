@@ -170,7 +170,7 @@ void SlotTable::span_join(Rec& b, Rect r, uint8_t lanes)
 void SlotTable::span_add(Rec& b, Rect r, int fold)
 {
     uint8_t lanes = span_lanes(r, fold);
-    r = span_fold(r, fold).intersect(Rect{0, 0, b.w, fold ? fold + 2 : b.h});
+    r = span_fold(r, fold).intersect(Rect{0, 0, b.wide(), fold ? fold + 2 : b.pw ? b.ph : b.h});
     if (r.empty())
         return;
     span_join(b, Rect{r.x0 + b.ox, r.y0 + b.oy, r.x1 + b.ox, r.y1 + b.oy}, lanes);
@@ -198,14 +198,28 @@ void SlotTable::span_ring(int slot, int j)
     span_join(b, Rect{b.ox, b.oy, b.ox + b.w, b.oy + b.h}, 0xF);
 }
 
+void SlotTable::picture(int slot, int w, int h)
+{
+    for (int j = 0; bound(slot) && j < slots_[slot - 1].n; j++) {
+        Rec& b = slots_[slot - 1].b[j];
+        if (b.pw != w || b.ph != h)
+            span_clear(b);
+        b.pw = w;
+        b.ph = h;
+    }
+}
+
 void SlotTable::respan(const gp::Span* s, size_t n)
 {
     for (size_t i = 0; i < n; i++) {
         bool held = false;
         for (Slot& sl : slots_)
             for (int j = 0; j < sl.n; j++)
-                if (sl.b[j].id == s[i].id) {
-                    span_join(sl.b[j], Rect{s[i].x0, s[i].y0, s[i].x1, s[i].y1}, (uint8_t)s[i].lanes);
+                if (Rec& b = sl.b[j]; b.id == s[i].id) {
+                    Rect r{s[i].x0, s[i].y0, s[i].x1, s[i].y1};
+                    if (b.stacked)
+                        r = r.intersect(Rect{b.ox, b.oy, b.ox + b.pw, b.oy + b.ph});
+                    span_join(b, r, s[i].lanes);
                     held = true;
                 }
         if (!held)
@@ -235,7 +249,7 @@ int SlotTable::wipe_take(int room, int64_t& left)
         int take = row > 0 ? (int)std::min<int64_t>(w.y1 - w.y0, left / row) : 0;
         if (take <= 0)
             break;
-        tail_.s[tail_.n++] = gp::Span{w.id, w.y0, (uint16_t)(w.y0 + take), w.x0, w.x1, w.lanes};
+        tail_.s[tail_.n++] = gp::Span{w.id, w.y0, (uint16_t)(w.y0 + take), w.x0, w.x1, w.lanes, w.steps, w.top};
         left -= take * row;
         room--;
         n++;
@@ -266,9 +280,9 @@ void SlotTable::span_emit(const GlFrameCmd& c, uint32_t seq)
     int room = board::kGlUpSpans - ns - parts;
     int64_t own = 0;
     auto emit = [&](const Rec& r, Rect s, uint8_t lanes) {
-        s = span_wide(s, r.ox, r.w);
+        s = span_wide(s, r.ox, r.wide());
         own += (int64_t)(s.y1 - s.y0) * (s.x1 - s.x0) * (int64_t)sizeof(uint32_t);
-        t.s[t.n++] = gp::Span{r.id, (uint16_t)s.y0, (uint16_t)s.y1, (uint16_t)s.x0, (uint16_t)s.x1, lanes};
+        t.s[t.n++] = r.span(s, lanes);
     };
     for (int i = 0; i < ns; i++) {
         Rec& r = *src[i];
@@ -321,13 +335,12 @@ void SlotTable::span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, 
             std::copy(ln, ln + r.nsp, r.lanes);
             int sent = 0;
             for (; sent < r.nsp && left > 0 && room > 0; sent++) {
-                Rect s = span_wide(r.sp[sent], r.ox, r.w);
+                Rect s = span_wide(r.sp[sent], r.ox, r.wide());
                 int64_t row = (int64_t)(s.x1 - s.x0) * (int64_t)sizeof(uint32_t);
                 int take = (int)std::min<int64_t>(s.y1 - s.y0, left / row);
                 if (take <= 0)
                     break;
-                t.s[t.n++] = gp::Span{r.id, (uint16_t)s.y0, (uint16_t)(s.y0 + take), (uint16_t)s.x0, (uint16_t)s.x1,
-                                      r.lanes[sent]};
+                t.s[t.n++] = r.span(Rect{s.x0, s.y0, s.x1, s.y0 + take}, r.lanes[sent]);
                 r.last = seq;
                 left -= take * row;
                 room--;
@@ -368,7 +381,7 @@ int64_t SlotTable::span_left(int slot) const
     for (int j = 0; bound(slot) && j < slots_[slot - 1].n; j++) {
         const Rec& r = slots_[slot - 1].b[j];
         for (int k = 0; k < r.nsp; k++) {
-            Rect w = span_wide(r.sp[k], r.ox, r.w);
+            Rect w = span_wide(r.sp[k], r.ox, r.wide());
             n += (int64_t)(w.y1 - w.y0) * (w.x1 - w.x0) * (int64_t)sizeof(uint32_t);
         }
     }

@@ -11,7 +11,7 @@
 namespace fd::glproto {
 
 constexpr uint32_t kProtoCells = 20;
-constexpr uint32_t kProto = 22;
+constexpr uint32_t kProto = 23;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -108,10 +108,14 @@ inline uint32_t egl_fourcc(Role role, uint32_t fourcc)
     return role != Role::Layer && fourcc == DRM_FORMAT_XRGB8888 ? DRM_FORMAT_ARGB8888 : fourcc;
 }
 
+constexpr int kPicW = 336, kPicH = 96;
+constexpr uint8_t pic_steps(int w, int h) { return (uint8_t)((w + kPicW - 1) / kPicW | (h + kPicH - 1) / kPicH << 4); }
+
 struct Span {
     uint32_t id = 0;
     uint16_t y0 = 0, y1 = 0, x0 = 0, x1 = 0;
-    uint32_t lanes = 0xF;
+    uint8_t lanes = 0xF, steps = 0;
+    uint16_t top = 0;
 };
 
 template <int N> struct SpansT {
@@ -275,7 +279,9 @@ template <class InfoOf> bool spans_ok(const unsigned char* t, size_t bytes, Info
         memcpy(&s, t + sizeof n + i * sizeof s, sizeof s);
         BufInfo b = info_of(s.id);
         if (b.role != Role::Layer || s.y0 >= s.y1 || s.x0 >= s.x1 || s.y1 > b.h || s.x1 > b.w || !s.lanes ||
-            (s.lanes & ~0xFu))
+            (s.lanes & ~0xFu) || (!s.steps && s.top) ||
+            (s.steps && (!(s.steps & 15) || !(s.steps >> 4) || s.y0 < s.top || s.x1 > (s.steps & 15) * kPicW ||
+                         s.y1 - s.top > (s.steps >> 4) * kPicH)))
             return false;
     }
     return true;
@@ -299,7 +305,7 @@ template <class Out> bool rebinds(const GlFrameCmd& c, Out out)
     return any;
 }
 
-static_assert(kProto == 22 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
+static_assert(kProto == 23 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
                   sizeof(GlDraw) == 216 && offsetof(Hello, proto) == 4 && sizeof(Hello) == 84 &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
                   sizeof(Quit) == 4 && kFrameHead == 40 &&
@@ -309,7 +315,8 @@ static_assert(kProto == 22 && kGlMaxDraws == board::kFrameOps && kGlCells == 160
                   offsetof(SpanMsg, seq) == 4,
               "the wire layout: a layout change needs a kProto bump");
 static_assert(sizeof(Span) == 16 && offsetof(Span, y0) == 4 && offsetof(Span, y1) == 6 && offsetof(Span, x0) == 8 &&
-                  offsetof(Span, x1) == 10 && offsetof(Span, lanes) == 12 &&
+                  offsetof(Span, x1) == 10 && offsetof(Span, lanes) == 12 && offsetof(Span, steps) == 13 &&
+                  offsetof(Span, top) == 14 &&
                   kMsgMax == sizeof(Frame) + (board::kGlUpSpans > 0 ? spans_bytes((uint32_t)board::kGlUpSpans) : 0) &&
                   sizeof(SpanMsg) + kSpansMax <= kMsgMax,
               "the a30 frame tail of upload spans: a layout change needs a kProto bump");

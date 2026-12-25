@@ -229,6 +229,7 @@ public:
     void redirty(const uint32_t* ids, size_t n);
     void spans(int slot, Rect dirty, const Rect* paid, int fold);
     void respan(const glproto::Span* s, size_t n);
+    void picture(int slot, int w, int h);
     void wipe(int slot);
     void ahead(const uint16_t* keys, int n, int64_t cap);
     int64_t ahead_cap(int64_t cap);
@@ -253,8 +254,15 @@ private:
         uint32_t gnd = 0;
         Rect owed, wait;
         int ahead = 0, cols = 0, slot = 0, stale0 = 0, stale1 = 0;
+        int pw = 0, ph = 0;
         bool prefix = false, rung = false, by_row = true;
         uint8_t kind = 0;
+        int wide() const { return pw ? pw : w; }
+        glproto::Span span(Rect s, uint8_t l) const
+        {
+            return {id, (uint16_t)s.y0, (uint16_t)s.y1, (uint16_t)s.x0, (uint16_t)s.x1, l,
+                    pw ? glproto::pic_steps(pw, ph) : (uint8_t)0, (uint16_t)(pw ? oy : 0)};
+        }
     };
     struct Slot {
         Rec b[2];

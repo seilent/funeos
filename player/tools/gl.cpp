@@ -453,6 +453,8 @@ struct Buf {
     GLuint tex = 0, fbo = 0, own = 0, own_fbo = 0;
     GLint filter = GL_NEAREST, own_filter = GL_NEAREST;
     bool owned = false;
+    uint32_t top = 0;
+    std::vector<Buf> pics;
 };
 
 struct Span : gp::Span {
@@ -482,6 +484,7 @@ struct Gpu {
     Buf mixh;
     float lin_off = fd::kGlLinOff, tie = 0, vw = 0, vh = 0;
     std::map<uint32_t, Buf> bufs;
+    std::vector<Buf> spare;
     OwnSum sum;
     GLuint prog = 0, unit_tex[kUnits] = {};
     int blend_on = -1, unit = -1, group = -1;
@@ -780,6 +783,17 @@ void draw_cells(Gpu& g, const Prog& p, const GlDraw& d, const fd::GlCell* cells)
     g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, kQuad);
 }
 
+Buf& pic_at(Buf& b, int y)
+{
+    Buf* at = &b;
+    for (Buf& t : b.pics)
+        if (y >= (int)t.top && (at == &b || t.top > at->top))
+            at = &t;
+    return *at;
+}
+
+fd::GlRect lift(fd::GlRect r, uint32_t top) { return {r.x0, r.y0 - (int32_t)top, r.x1, r.y1 - (int32_t)top}; }
+
 void draw(Gpu& g, const GlDraw& d, const fd::GlCell* cells = nullptr)
 {
     const Prog& p = prog_of(g, d);
@@ -824,10 +838,11 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlCell* cells = nullptr)
             g.gl.Uniform4f(q.sel, lane == 0, lane == 1, lane == 2, lane == 3);
         }
         for (int k = 0; k < fd::gl_srcs(d.op); k++) {
-            Buf& b = g.bufs[d.src[k]];
+            Buf& own = g.bufs[d.src[k]];
+            Buf& b = pic_at(own, d.sub[k].y0);
             bind_unit(g, k, b, f);
             GLint st = k ? q.st1 : q.st0;
-            const fd::GlRect& sr = d.sub[k];
+            const fd::GlRect sr = lift(d.sub[k], b.top);
             if (!snap) {
                 sub_rect(g, st, b, sr);
             } else if (st >= 0) {
@@ -836,7 +851,8 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlCell* cells = nullptr)
                 g.gl.Uniform4f(st, (sr.x0 + lo[0] * w + bias) / (float)b.w, (sr.y0 + lo[1] * h + bias) / (float)b.h,
                                span[0] * w / (float)b.w, span[1] * h / (float)b.h);
             }
-            tap_rect(g, k ? q.c1 : q.c0, b, fd::gl_tap(d, k), d.filter == GlFilter::Linear || snap);
+            tap_rect(g, k ? q.c1 : q.c0, b, lift(fd::gl_tap(d, k), b.top),
+                     d.filter == GlFilter::Linear || snap || &b != &own);
         }
         if (q.ex >= 0)
             g.gl.Uniform4f(q.ex, d.gain / (float)fd::kGlAlphaOne, (float)d.lift, 0, 0);
@@ -1413,6 +1429,8 @@ void up(Gpu& g)
 
 void gl_drop(Gpu& g, Buf& b)
 {
+    for (Buf& t : b.pics)
+        gl_drop(g, t);
     if constexpr (kUp)
         if (b.img) {
             munmap(b.img, (size_t)b.w * b.h * 4);
@@ -1437,6 +1455,66 @@ void gl_drop(Gpu& g, Buf& b)
     if (b.img)
         g.egl.DestroyImageKHR(g.dpy, b.img);
     b = Buf{};
+}
+
+constexpr size_t kSpares = 8;
+constexpr struct {
+    int across, down;
+} kReady[] = {{1, 1}, {1, 2}, {2, 2}, {2, 3}, {3, 3}, {4, 3}};
+
+Buf pic_make(Gpu& g, uint32_t w, uint32_t h)
+{
+    Buf t;
+    t.w = w;
+    t.h = h;
+    g.gl.GenTextures(1, &t.tex);
+    bind_unit(g, 0, t, t.filter, false);
+    g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)kBgra, (GLsizei)w, (GLsizei)h, 0, kBgra, GL_UNSIGNED_BYTE, nullptr);
+    return t;
+}
+
+void pics_ready(Gpu& g)
+{
+    for (const auto& r : kReady)
+        g.spare.push_back(pic_make(g, (uint32_t)(r.across * gp::kPicW), (uint32_t)(r.down * gp::kPicH)));
+    if (GLenum e = drain(g.gl))
+        init_fail(gp::kErrGl, "word textures gl 0x%x", e);
+}
+
+Buf& pic_for(Gpu& g, Buf& b, const Span& e)
+{
+    uint32_t w = (uint32_t)(e.steps & 15) * gp::kPicW, h = (uint32_t)(e.steps >> 4) * gp::kPicH;
+    if (b.pics.empty()) {
+        bind_unit(g, 0, b, b.filter, false);
+        g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)kBgra, 1, 1, 0, kBgra, GL_UNSIGNED_BYTE, nullptr);
+    }
+    auto at = std::find_if(b.pics.begin(), b.pics.end(), [&](const Buf& t) { return t.top == e.top; });
+    if (at != b.pics.end() && at->w == w && at->h == h)
+        return *at;
+    auto ready = std::find_if(g.spare.begin(), g.spare.end(), [&](const Buf& t) { return t.w == w && t.h == h; });
+    Buf t;
+    if (ready != g.spare.end()) {
+        t = std::move(*ready);
+        g.spare.erase(ready);
+    } else {
+        t = pic_make(g, w, h);
+    }
+    t.top = e.top;
+    if (at == b.pics.end()) {
+        b.pics.push_back(std::move(t));
+        return b.pics.back();
+    }
+    std::swap(*at, t);
+    if (g.spare.size() == kSpares) {
+        gl_drop(g, g.spare.front());
+        g.spare.erase(g.spare.begin());
+    }
+    g.spare.push_back(std::move(t));
+    return *at;
 }
 
 bool fd_covers(int fd, const gp::Import& m)
@@ -1611,20 +1689,21 @@ void gl_rebind(Gpu& g, Buf& b, const Span* s, int n, bool dirty = false)
     if constexpr (kUp) {
         if (!b.img)
             return;
-        bind_unit(g, 0, b, b.filter, false);
         std::vector<uint32_t>& pack = win().pack;
         for (int i = 0; i < n; i++) {
             const Span& e = s[i];
-            int rows = e.y1 - e.y0, cols = e.x1 - e.x0;
+            Buf& t = e.steps ? pic_for(g, b, e) : b;
+            bind_unit(g, 0, t, t.filter, false);
+            int rows = e.y1 - e.y0, cols = e.x1 - e.x0, at = e.y0 - (int)t.top;
             const uint32_t* src = (const uint32_t*)b.img + (size_t)e.y0 * b.w + e.x0;
             if (cols == (int)b.w) {
-                g.gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, e.y0, cols, rows, kBgra, GL_UNSIGNED_BYTE, src);
+                g.gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, at, cols, rows, kBgra, GL_UNSIGNED_BYTE, src);
                 continue;
             }
             pack.resize((size_t)cols * rows);
             for (int y = 0; y < rows; y++)
                 memcpy(pack.data() + (size_t)y * cols, src + (size_t)y * b.w, (size_t)cols * 4);
-            g.gl.TexSubImage2D(GL_TEXTURE_2D, 0, e.x0, e.y0, cols, rows, kBgra, GL_UNSIGNED_BYTE, pack.data());
+            g.gl.TexSubImage2D(GL_TEXTURE_2D, 0, e.x0, at, cols, rows, kBgra, GL_UNSIGNED_BYTE, pack.data());
             std::memset(pack.data(), 0, pack.size() * sizeof(uint32_t));
             __asm__ volatile("" : : "r"(pack.data()) : "memory");
         }
@@ -2113,6 +2192,8 @@ int main()
     gl_preflight();
     static Gpu g;
     up(g);
+    if constexpr (kUp)
+        pics_ready(g);
     gp::Hello h;
     h.caps = gp::kCapNeed;
     h.max_tex = g.max_tex > 0 ? (uint32_t)g.max_tex : 0;

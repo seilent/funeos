@@ -2001,6 +2001,7 @@ recovery_gate() {
 }
 
 arm() {
+    local h=$hung
     if bounded_for 120 "$r/usr/bin/funeos-abrefill" arm --player-off ${4:+"$4"} ${5:+--version "$5"} "$1" \
         "$2"; then
         say "$3, $1${4:+ $4} armed from $2, reboot"
@@ -2008,6 +2009,12 @@ arm() {
         rm -rf "$lock"
         "$r/sbin/reboot"
         exit 0
+    fi
+    if [ -n "$bleft" ]; then
+        kill -9 "$bleft" 2> /dev/null
+        wait "$bleft" 2> /dev/null
+        hung=$h
+        bounded "$r/usr/bin/funeos-abrefill" clear || say "$3, the install record was not cleared"
     fi
     say "$3, $1 not armed from $2"
     return 1

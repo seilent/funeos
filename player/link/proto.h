@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "56"},
+    {"minor", "57"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -559,8 +559,9 @@ inline constexpr Msg kMsgs[] = {
     {"PKG_ABORT", 0x7e, "dev", "push"},
     {"LRC_DOC", 0x7f, "app", "req"},
     {"FETCH_SKIP", 0x80, "app", "req"},
+    {"LOGS_GET", 0x81, "app", "req"},
 };
-inline constexpr int kMsgCount = 102;
+inline constexpr int kMsgCount = 103;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -606,6 +607,7 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 36, "updateFile", "str", Kind::Str, false},
     {"HELLO.reply", 37, "playlistsOff", "bool", Kind::Bool, false},
     {"HELLO.reply", 38, "webUsbSetup", "bool", Kind::Bool, false},
+    {"HELLO.reply", 40, "logs", "bool", Kind::Bool, false},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
     {"BYE", 3, "minor", "u16", Kind::U16, false},
@@ -1247,6 +1249,12 @@ inline constexpr Tag kTags[] = {
     {"FETCH_SKIP.reply", 1, "taken", "u32", Kind::U32, false},
     {"FETCH_SKIP.reply", 2, "skip", "SkipRec", Kind::Rec, true},
     {"FETCH_SKIP.reply", 3, "more", "bool", Kind::Bool, false},
+    {"LOGS_GET", 1, "id", "u32", Kind::U32, false},
+    {"LOGS_GET", 2, "at", "u32", Kind::U32, false},
+    {"LOGS_GET.reply", 1, "id", "u32", Kind::U32, false},
+    {"LOGS_GET.reply", 2, "at", "u32", Kind::U32, false},
+    {"LOGS_GET.reply", 3, "data", "bytes", Kind::Bytes, false},
+    {"LOGS_GET.reply", 4, "last", "bool", Kind::Bool, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -1441,12 +1449,12 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 877;
+inline constexpr int kTagCount = 884;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 56;
+inline constexpr int64_t minor = 57;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1719,6 +1727,7 @@ inline constexpr uint8_t PKG_END = 0x7d;
 inline constexpr uint8_t PKG_ABORT = 0x7e;
 inline constexpr uint8_t LRC_DOC = 0x7f;
 inline constexpr uint8_t FETCH_SKIP = 0x80;
+inline constexpr uint8_t LOGS_GET = 0x81;
 }
 
 namespace val {
@@ -2088,6 +2097,7 @@ inline constexpr uint8_t pkgWent = 35;
 inline constexpr uint8_t updateFile = 36;
 inline constexpr uint8_t playlistsOff = 37;
 inline constexpr uint8_t webUsbSetup = 38;
+inline constexpr uint8_t logs = 40;
 }
 namespace BYE {
 inline constexpr uint8_t reason = 1;
@@ -3025,6 +3035,16 @@ namespace FETCH_SKIP_reply {
 inline constexpr uint8_t taken = 1;
 inline constexpr uint8_t skip = 2;
 inline constexpr uint8_t more = 3;
+}
+namespace LOGS_GET {
+inline constexpr uint8_t id = 1;
+inline constexpr uint8_t at = 2;
+}
+namespace LOGS_GET_reply {
+inline constexpr uint8_t id = 1;
+inline constexpr uint8_t at = 2;
+inline constexpr uint8_t data = 3;
+inline constexpr uint8_t last = 4;
 }
 namespace error {
 inline constexpr uint8_t code = 1;

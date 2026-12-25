@@ -105,6 +105,7 @@ inline LogBy link_by(LinkClass c)
 enum class LinkSlot : uint8_t { None, Rest, Saver };
 
 class App;
+class LogStream;
 class ArtService;
 class Snapshot;
 struct PlaylistSet;
@@ -331,9 +332,10 @@ public:
     uint32_t moves_waiting() const;
     void set_booked(std::function<uint64_t()> f) { booked_ = std::move(f); }
     void set_streams(WebStreams* s) { streams_ = s; }
+    void set_logs(LogStream* s) { log_stream_ = s; }
     void web_page(bool open);
     void carry_back(uint32_t gen, uint32_t play, PlayCarry c);
-    bool web_active() const { return run_.open || web_streaming(); }
+    bool web_active() const { return run_.open || web_streaming() || logs_.gen; }
     bool web_live(const WebPlay& w, int64_t now) const
     {
         return w.playing && now - w.seen < proto::webSampleMs * proto::deadIntervals;
@@ -822,6 +824,10 @@ private:
     void web_owed(WebPlay& w);
     void web_play_end(Peer& p, const LinkCommand& c);
     void web_waits(int64_t now);
+    void logs_get(Peer& p, LinkCommand& c, int64_t now);
+    bool logs_serve(Peer& p, const LinkCommand& c, int64_t now);
+    void logs_tick(int64_t now);
+    void logs_end(const char* why, int64_t now);
     void end_plays(const std::function<bool(const WebPlay&)>& which, const char* why, bool tell = true);
     void del_poll(int64_t now);
     LinkResult pl_edit(Peer& p, LinkCommand& c, int64_t now);
@@ -1189,6 +1195,16 @@ private:
     std::shared_ptr<WebNow> now_last_;
     int64_t now_last_at_ = 0;
     WebStreams* streams_ = nullptr;
+    struct LogsPull {
+        uint32_t gen = 0, id = 0, at = 0;
+        bool waits = false;
+        LinkCommand c;
+        int64_t drop_at = 0;
+    };
+    LogStream* log_stream_ = nullptr;
+    LogsPull logs_;
+    uint32_t logs_ids_ = 0;
+    int64_t logs_next_ = 0;
     std::optional<uint64_t> sum_for_;
     bool drain_due_ = false, trashed_ = false, copy_wait_ = false;
     TrashRun restore_run_, empty_run_;

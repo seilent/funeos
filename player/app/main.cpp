@@ -18355,6 +18355,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         cards->set_moving([&sys] { return sys && sys->mtp_moving(); });
         rd.set_web(cards.get());
         companion.set_cards(cards.get());
+        if (sys)
+            companion.set_logs(&sys->log_stream());
         companion.set_web_rescan([&rd](const std::vector<std::string>& paths, bool all, const std::vector<LogBy>& by) {
             rd.web_paths(paths, all, by);
         });

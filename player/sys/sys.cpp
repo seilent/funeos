@@ -690,7 +690,7 @@ bool Sys::logs_copy()
 {
     if (card_changing() || card_keeping() || sd_.state() != SdState::Mounted)
         return false;
-    return logs_.start();
+    return logs_.start(&stream_);
 }
 
 bool Sys::exists(const std::string& p)

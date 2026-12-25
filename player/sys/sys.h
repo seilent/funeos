@@ -8,6 +8,7 @@
 #include "battery.h"
 #include "charge.h"
 #include "kseed.h"
+#include "logstream.h"
 #include "sd.h"
 #include "uevent.h"
 #include "update.h"
@@ -270,7 +271,12 @@ public:
     bool pl_dark() const;
     bool logs_copy();
     bool logs_copying() const { return logs_.running(); }
-    void logs_stop() { logs_.stop(); }
+    LogStream& log_stream() { return stream_; }
+    void logs_stop()
+    {
+        logs_.stop();
+        stream_.stop();
+    }
     std::string run_note(const std::string& name) const;
     bool set_run_note(const std::string& name, const std::string& text);
     const std::string& fw_build() const { return fw_build_; }
@@ -432,6 +438,7 @@ private:
     PlWorker pl_;
     std::atomic<bool> copy_cancel_{false};
     ImageArmer arm_;
+    LogStream stream_;
     LogCopier logs_;
     std::string fw_build_, fw_version_, data_, run_;
     uint32_t fw_seq_ = 0;

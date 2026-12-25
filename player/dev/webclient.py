@@ -1796,6 +1796,30 @@ def cmd_run(p, a):
         link.close()
 
 
+def cmd_logs(p, a):
+    link = do_session(p, a)
+    r = Run(p, link, a.ip)
+    data, ident, pieces, last = b'', 0, 0, False
+    t0 = time.monotonic()
+    try:
+        while not last and not (a.pieces and pieces >= a.pieces):
+            f, code, t = r.call('LOGS_GET', [('id', ident), ('at', len(data))], True, p.num('svcReplyMs') / 1000)
+            if f is None:
+                raise LinkError('LOGS_GET %s at %d bytes, %d pieces' % (code, len(data), pieces))
+            if get(f, 'at', 0) != len(data) or (ident and get(f, 'id', 0) != ident):
+                raise LinkError('LOGS_GET out of order at %d bytes, %d pieces' % (len(data), pieces))
+            ident = get(f, 'id', 0)
+            data += get(f, 'data') or b''
+            last = bool(get(f, 'last', 0))
+            pieces += 1
+    finally:
+        link.close()
+    if last:
+        with open(a.out, 'wb') as z:
+            z.write(data)
+    say('logs %s bytes %d pieces %d ms %.0f' % (a.out if last else 'stopped', len(data), pieces, ms_since(t0)))
+
+
 def load_vectors(path):
     vecs = []
     at = {}
@@ -2104,7 +2128,7 @@ def main(argv):
     g.add_argument('ip')
     g.add_argument('path')
     g.add_argument('--wait', type=float, default=5)
-    for name in ('pair', 'account', 'login', 'state', 'run'):
+    for name in ('pair', 'account', 'login', 'state', 'run', 'logs'):
         s = sub.add_parser(name)
         s.add_argument('ip')
         s.add_argument('--label', default='webclient')
@@ -2112,13 +2136,16 @@ def main(argv):
             s.add_argument('--user', required=True)
         if name == 'account':
             s.add_argument('--iterations', type=int, default=0)
-        if name in ('login', 'state', 'run'):
+        if name in ('login', 'state', 'run', 'logs'):
             s.add_argument('--remember', action='store_true')
             s.add_argument('--token-file')
         if name == 'state':
             s.add_argument('--wait', type=float, default=15)
         if name == 'run':
             s.add_argument('steps', nargs='+')
+        if name == 'logs':
+            s.add_argument('out', nargs='?', default='funeos-logs.zip')
+            s.add_argument('--pieces', type=int, default=0)
     a = ap.parse_args(argv)
     p = Proto(PROTO)
     if a.selftest:
@@ -2131,7 +2158,8 @@ def main(argv):
     try:
         if a.verb == 'get':
             return cmd_get(p, a)
-        {'pair': cmd_pair, 'account': cmd_account, 'login': cmd_login, 'state': cmd_state, 'run': cmd_run}[a.verb](p, a)
+        {'pair': cmd_pair, 'account': cmd_account, 'login': cmd_login, 'state': cmd_state, 'run': cmd_run,
+         'logs': cmd_logs}[a.verb](p, a)
     except (LinkError, OSError) as e:
         print('webclient.py: %s %s: %s' % (a.verb, a.ip, e), file=sys.stderr)
         return 1

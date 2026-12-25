@@ -18,6 +18,8 @@ locked=0
 run=0
 left=0
 mark=0
+pipe=0
+sent=0
 part=
 w=
 v=
@@ -31,7 +33,7 @@ say() {
 usage() {
     cat >&2 << EOF
 usage: funeos-datafw journal [mark]
-       funeos-datafw backup DIR | logs DIR | restore TAR | takeold | reset device|user | factory | battery
+       funeos-datafw backup DIR | logs DIR|- | restore TAR | takeold | reset device|user | factory | battery
        funeos-datafw usbdebug on | set KEY VALUE
 EOF
     exit 1
@@ -199,7 +201,7 @@ sweep() {
     local g
     for g in "$dt"/funeos.gone.*; do
         real "$g" || continue
-        ( setsid -- nice -n 19 rm -rf "${g:?}" < /dev/null > /dev/null 2>&1 & )
+        ( setsid -- nice -n 19 rm -rf "${g:?}" < /dev/null > /dev/null 2>&1 3>&- & )
     done
 }
 
@@ -680,7 +682,14 @@ cmd_backup() {
 }
 
 masked() {
-    sed ${3:+-e "$3"} -f "$mk" "$1" > "$2"
+    sed ${3:+-e "$3"} -f "$mk" "$1" > "$2" && send "$2"
+}
+
+send() {
+    local n
+    [ $pipe = 1 ] || return 0
+    n=$(wc -c < "$1") && n=$((n)) && echo "file $n ${1#"$tw/o/"}" >&3 && cat "$1" >&3 && rm -f "$1" || return 1
+    sent=$((sent + 1))
 }
 
 capped() {
@@ -718,6 +727,7 @@ rec() {
 copy_logs() {
     local p=$1 c=$2 f k s u
     ( umask 077 && mkdir "$tw" ) || return 1
+    [ $pipe = 0 ] || mkdir "$p" || return 1
     for f in "$d/crash.log" "$d/crash.log.1" "$d/hang.log" "$d/hang.log.1" "$t/funeos.log" "$t/funeos.log.1" \
         "$t/funeos-boot" "$t/funeos-kernel-state" "$d/runs" "$d/crashnet" "$d/crashnet.build" \
         "$d/cardfw.flashed"; do
@@ -743,7 +753,7 @@ copy_logs() {
     fi
     if [ -f "$r/usr/libexec/funeos-cardfw" ]; then
         u=$tw/u
-        ( umask 077 && sh "$r/usr/libexec/funeos-cardfw" unit > "$u" 2>&1 )
+        ( umask 077 && sh "$r/usr/libexec/funeos-cardfw" unit > "$u" 2>&1 3>&- )
         masked "$u" "$p/unit.txt" || { rm -f "$u"; return 1; }
         rm -f "$u"
     fi
@@ -761,7 +771,7 @@ copy_logs() {
     ( umask 077 && "$r/bin/dmesg" < /dev/null > "$k" 2>&1 )
     capped "$k" "$p/dmesg.txt" "$c" || { rm -f "$k"; return 1; }
     rm -f "$k"
-    sync
+    [ $pipe = 1 ] || sync
 }
 
 copy_full() {
@@ -800,13 +810,23 @@ copy_full() {
     fi
     f=
     read -r f 2> /dev/null < "$r/proc/sys/kernel/tainted"
-    [ -z "$f" ] || printf '%s\n' "$f" > "$p/tainted" || return 1
-    sync
+    [ -z "$f" ] || { printf '%s\n' "$f" > "$p/tainted" && send "$p/tainted"; } || return 1
+    [ $pipe = 1 ] || sync
+}
+
+logs_out() {
+    pipe=1
+    copy_full "$tw/o" && echo "end $sent" >&3 || { say "logs not sent"; return 1; }
+    say "logs sent, $sent files"
 }
 
 cmd_logs() {
     local out=${1:-} x free m y o z= g p
     [ $# = 1 ] || usage
+    if [ "$out" = - ]; then
+        trap '' PIPE
+        true 2> /dev/null >&3 || { say "logs - has no fd 3"; return 1; }
+    fi
     [ -s "$mk" ] || { say "no log mask $mk"; return 1; }
     if ! awk '$2 == "/data" && ("," $4 ",") ~ /,ro,/ { f = 1 } END { exit !f }' "$pr/mounts" 2> /dev/null; then
         begin
@@ -816,7 +836,16 @@ cmd_logs() {
     run=0
     lk=$t/funeos-datafw-logs.lock
     lock || return 1
+    for g in "$t"/funeos-datafw.*.w; do
+        real "$g" || continue
+        p=${g#"$t/funeos-datafw."}
+        live "${p%.w}" || rm -rf "${g:?}"
+    done
     table_ok || return 1
+    if [ "$out" = - ]; then
+        logs_out
+        return
+    fi
     while read -r x m y o x; do
         [ "$m" = "${out%/*}" ] && z=$o
     done < "$pr/mounts"

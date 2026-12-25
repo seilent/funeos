@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 56
+const minor 57
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -443,6 +443,7 @@ tag HELLO.reply 35 pkgWent PkgWent one
 tag HELLO.reply 36 updateFile str one
 tag HELLO.reply 37 playlistsOff bool one
 tag HELLO.reply 38 webUsbSetup bool one
+tag HELLO.reply 40 logs bool one
 msg PING 0x02 both req
 msg BYE 0x03 dev push
 tag BYE 1 reason BYE_REASON one
@@ -1185,6 +1186,13 @@ tag FETCH_SKIP 6 album str list
 tag FETCH_SKIP.reply 1 taken u32 one
 tag FETCH_SKIP.reply 2 skip SkipRec list
 tag FETCH_SKIP.reply 3 more bool one
+msg LOGS_GET 0x81 app req
+tag LOGS_GET 1 id u32 one
+tag LOGS_GET 2 at u32 one
+tag LOGS_GET.reply 1 id u32 one
+tag LOGS_GET.reply 2 at u32 one
+tag LOGS_GET.reply 3 data bytes one
+tag LOGS_GET.reply 4 last bool one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list

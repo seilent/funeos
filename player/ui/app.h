@@ -914,6 +914,7 @@ public:
     }
     bool link_card_busy() const { return link_card_off() || (sys_ && sys_->card_run()); }
     bool link_card_none() const { return sys_ && sys_->card_out(); }
+    bool link_logs_copying() const { return sys_ && sys_->logs_copying(); }
     bool link_mtp() const { return sys_ && sys_->usb_mtp_busy(); }
     bool link_mtp_quiet() const { return !sys_ || sys_->mtp_quiet(); }
     bool link_mtp_moves() const { return sys_ && sys_->mtp_moving(); }
@@ -953,6 +954,7 @@ public:
     std::vector<std::string> web_lists_held() const { return pled_.held(); }
     uint32_t web_drop(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths);
     void web_changing(const std::string& label, int64_t now);
+    void web_logs(const std::string& label, int64_t now);
     void web_data_low(int64_t now);
     void web_lists_changed() { pled_.reread(); }
     const std::string& link_card_root() const { return root_; }
@@ -3072,6 +3074,8 @@ private:
     void export_settings(int64_t now);
     void copy_logs(int64_t now);
     void logs_done(const LogsDone& d, int64_t now);
+    bool logs_in_web() const;
+    std::string logs_way(const std::string& why) const;
     void apply_backup(const EqBackupRead& b, int64_t now);
     void boot_post(BootJob::Kind k, const std::string& path = "");
     void boot_poll(int64_t now);
@@ -7773,6 +7777,7 @@ private:
     std::vector<uint32_t> web_forget_;
     std::vector<std::string> web_values_;
     uint32_t web_opens_ = 0, web_asked_ = 0, web_target_ = 0, web_acts_ = 0;
+    std::string web_logs_owed_;
     bool web_ask_wait_ = false, audible_ = false, web_usb_ = false, web_served_ = false, web_paged_ = false;
     std::vector<uint32_t> web_empty_ids_;
     uint64_t web_empty_key_ = 0;

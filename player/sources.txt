@@ -114,6 +114,7 @@ lib ui/linklib.cpp
 lib sys/uaclink.cpp
 lib sys/uevent.cpp
 lib sys/update.cpp
+lib sys/logstream.cpp
 lib sys/isoread.cpp
 lib sys/uptread.cpp
 lib sys/fwlist.cpp

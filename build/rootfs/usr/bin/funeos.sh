@@ -2187,7 +2187,11 @@ crash_dead() {
     case $fam in
         x1600 | mt8590 | a105 | dx160 | ap80 | m500 | r4)
             [ -n "${dlogs:-}" ] || { dead_logs && dlogs=1; }
-            [ "${dlogs:-}" = 1 ] && lm="logs in funeos-logs on the card"
+            if [ "${dlogs:-}" = 1 ]; then
+                lm="logs in funeos-logs on the card"
+            elif [ -n "${dcard:-}" ] && [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; then
+                lm="after the next start, you can get the logs in WEB UI"
+            fi
             ;;
     esac
     { read -r a; read -r b; read -r c; } << EOF
@@ -2221,9 +2225,11 @@ dead_logs() {
         w="the card is not mounted read write"
     elif [ "$ty" != vfat ] && [ "$ty" != exfat ]; then
         w="the card is $ty, not vfat or exfat"
-    elif [ ! -s "$mk" ]; then
+    fi
+    dcard=${w:+1}
+    if [ -z "$w" ] && [ ! -s "$mk" ]; then
         w="no log mask"
-    elif [ $hung != 0 ]; then
+    elif [ -z "$w" ] && [ $hung != 0 ]; then
         w="a bounded call left running"
     fi
     if [ -z "$w" ] && ! bounded_for 60 sh "$r/usr/libexec/funeos-datafw" logs "$o"; then

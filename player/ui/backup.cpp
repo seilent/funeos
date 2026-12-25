@@ -15,6 +15,7 @@
 #include "app.h"
 #include "datatable.h"
 #include "rowdesc.h"
+#include "webmodel.h"
 
 namespace fd {
 
@@ -178,9 +179,27 @@ void App::export_settings(int64_t now)
     backup_seq_ = persist_->write_dir(root_ + "/Backup", name, std::move(files));
 }
 
+bool App::logs_in_web() const { return kWebUi && web_send_ && sys_ && sys_->logs_web(); }
+
+std::string App::logs_way(const std::string& why) const
+{
+    if (!logs_in_web())
+        return why;
+    if (prefs().wifi_radio || web_usb_on())
+        return why + ", get them in WEB UI";
+    return board::kUsbWeb ? "get them in WEB UI, over Wi-Fi or USB" : "turn on Wi-Fi and get them in WEB UI";
+}
+
 void App::copy_logs(int64_t now)
 {
-    if (!sys_ || !card_writable(now))
+    if (!sys_)
+        return;
+    std::string why = card_why() == CardWhy::Error && !sys_->card_ejected() ? "card has errors" : card_status();
+    if (!storage_ && !why.empty() && logs_in_web()) {
+        toast_.show(now, "logs not copied", logs_way(why));
+        return;
+    }
+    if (!card_writable(now))
         return;
     if (!sys_->logs_copy())
         toast_.show(now, "logs not copied", "try again in a minute");
@@ -200,8 +219,9 @@ void App::logs_done(const LogsDone& d, int64_t now)
                 head("data dir busy") || head("card writer lock held by") ? "try again in a minute"
                 : head("card free ") && has(", the logs need ")            ? "card full"
                 : ro && sys_ && sys_->card_checking()                      ? "checking the card"
-                : ro && sys_ && sys_->card_errors()                        ? "repair the card on a computer"
-                : ro                                                       ? "card read only"
+                : ro && sys_ && sys_->card_errors() && !logs_in_web()      ? "repair the card on a computer"
+                : ro && sys_ && sys_->card_errors()                        ? logs_way("card has errors")
+                : ro                                                       ? logs_way("card read only")
                                                                            : "");
 }
 

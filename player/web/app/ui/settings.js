@@ -10,6 +10,11 @@ const LFM_KEY = 32;
 const SCROB_ROWS = new Map([['signedOut', 'Signed out'], ['again', 'Refused'], ['signingIn', 'Signing in'],
   ['paused', 'Paused'], ['phoneInUse', 'On phone'], ['waiting', 'Waiting'], ['phoneUser', 'From the phone app']]);
 const NO_WIFI = 'The device needs Wi-Fi for this.';
+const LOGS_IN = 'Song names and file paths are in the logs. Pairings, logins and Wi-Fi passwords are left out.';
+const LOGS_OPEN = 'On a Wi-Fi you share with others, someone could read them during the download.';
+const LOGS_FAILED = 'The logs were not downloaded. You can try again in a minute.';
+const LOGS_BUSY = 'The logs are being copied already. You can try again in a minute.';
+const LOGS_KEEP_MS = 60000;
 
 const THEMES = [['system', 'follow system'], ['dark', 'dark'], ['light', 'light']];
 const GROUPS = [['software', 'software'], ['device', 'device']];
@@ -209,6 +214,7 @@ export class Settings {
     this.scrob = null;
     this.lfm = { want: false, asking: false, link: '', gen: 0, err: '' };
     this.lb = { busy: false, err: '', shown: false };
+    this.logs = { busy: false, done: false, mb: '', err: '' };
     if (this.lbInput)
       this.lbInput.value = '';
     this.drop();
@@ -264,6 +270,8 @@ export class Settings {
       device.push(['scrobbling', 'scrobbling']);
     if (this.app.hello && (this.app.hello.eqSlot || []).length)
       device.push(['eq', 'eq']);
+    if (this.app.hello && this.app.hello.logs)
+      device.push(['logs', 'logs']);
     return { software: [['theme', 'theme'], ...(themes.scaleAuto() ? [['general', 'general']] : [])], device };
   }
 
@@ -319,6 +327,8 @@ export class Settings {
         this.eq(body);
       else if (cur === 'scrobbling')
         this.scrobbling(body);
+      else if (cur === 'logs')
+        this.logsPane(body);
       else if (cur)
         this.form(body, this.pivots.find((p) => p && p.name === cur));
       else
@@ -800,6 +810,70 @@ export class Settings {
         box.appendChild(el('div', 'err f-sb10', err));
       body.appendChild(box);
     }
+  }
+
+  logsPane(body) {
+    const l = this.logs;
+    const box = add(el('div', 'srowbox'), el('div', 'sval f-sb10', LOGS_IN), el('div', 'sval f-sb10 sgap', LOGS_OPEN),
+      this.scrobButton('Download logs', 'logs:get', () => this.logsGet(), l.busy));
+    if (l.busy)
+      box.appendChild(el('div', 'sval f-sb10', 'Downloading, ' + l.mb + ' MB'));
+    else if (l.err)
+      box.appendChild(el('div', 'err f-sb10', l.err));
+    else if (l.done)
+      box.appendChild(el('div', 'sval f-sb10', 'Downloaded'));
+    body.appendChild(box);
+  }
+
+  async logsGet() {
+    const l = this.logs;
+    if (l.busy)
+      return;
+    const parts = [];
+    let id = 0;
+    let at = 0;
+    Object.assign(l, { busy: true, done: false, mb: '0.0', err: '' });
+    this.redraw();
+    try {
+      for (let last = false; !last;) {
+        const r = await this.app.request('LOGS_GET', { id, at });
+        if (l !== this.logs)
+          return;
+        if (r.at !== at || !r.id || (id && r.id !== id))
+          throw new Error('out of order');
+        const data = r.data ? r.data.slice() : new Uint8Array(0);
+        parts.push(data);
+        id = r.id;
+        at += data.length;
+        last = !!r.last;
+        const mb = (at / 1048576).toFixed(1);
+        if (mb !== l.mb) {
+          l.mb = mb;
+          if (this.shown === 'device:logs')
+            this.redraw();
+        }
+      }
+      this.logsSave(parts);
+      l.done = true;
+    } catch (e) {
+      l.err = e.code === L.E.busy ? LOGS_BUSY : LOGS_FAILED;
+    }
+    l.busy = false;
+    if (l === this.logs)
+      this.redraw();
+  }
+
+  logsSave(parts) {
+    const d = new Date();
+    const n = (v) => String(v).padStart(2, '0');
+    const a = el('a');
+    a.href = URL.createObjectURL(new Blob(parts, { type: 'application/zip' }));
+    a.download = 'funeos-logs-' + this.app.hello.board + '-' + d.getFullYear() + n(d.getMonth() + 1) + n(d.getDate()) +
+      '-' + n(d.getHours()) + n(d.getMinutes()) + n(d.getSeconds()) + '.zip';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), LOGS_KEEP_MS);
   }
 
   theme(body) {

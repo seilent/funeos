@@ -18914,6 +18914,15 @@ void App::web_changing(const std::string& label, int64_t now)
         toast_.show(now, "web ui", label.empty() ? "changing files" : label + " is changing files");
 }
 
+void App::web_logs(const std::string& label, int64_t now)
+{
+    std::string by = label.empty() ? "in browser" : label;
+    if (off_)
+        web_logs_owed_ = by;
+    else
+        toast_.show(now, "downloading logs", by);
+}
+
 void App::web_data_low(int64_t now)
 {
     if (!off_)
@@ -19747,7 +19756,7 @@ SettingsInfo App::settings_info() const
         i.usb_debug_held = sys_->usb_debug_held();
     }
     about_info(i);
-    i.logs = board::kLogCopy != board::LogCopy::None && i.sys && i.card;
+    i.logs = board::kLogCopy != board::LogCopy::None && i.sys && (i.card || (!storage_ && logs_in_web()));
     i.card_why = card_why();
     i.logs_busy = sys_ && sys_->logs_copying();
     i.usb_dac = usb_dac_on();
@@ -33053,6 +33062,9 @@ void App::tick_at(int64_t now)
 #endif
     if (pair_wait_ && !off_ && !po_ && over_ == Over::None && page_settled())
         open_pair_ask(now);
+    if (!web_logs_owed_.empty() && !off_ && !po_ && !storage_ && over_ == Over::None && page_settled() &&
+        !toast_.visible(now))
+        toast_.show(now, "logs downloaded", std::exchange(web_logs_owed_, std::string()));
     if constexpr (board::kReader)
         read_tick(now);
     find_tick(now);

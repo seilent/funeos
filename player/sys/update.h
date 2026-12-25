@@ -124,10 +124,16 @@ struct LogsDone {
     std::string line;
 };
 
+const char* logs_helper();
+bool logs_form(const char* form);
+std::string logs_line(const std::string& out);
+
+class LogStream;
+
 class LogCopier {
 public:
     ~LogCopier();
-    bool start();
+    bool start(LogStream* stream = nullptr);
     void cancel() { cancel_ = true; }
     void stop();
     bool running() const { return th_.joinable(); }

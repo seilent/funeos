@@ -33,6 +33,7 @@
 #include "imgchanges.h"
 #include "initupt.h"
 #include "isoread.h"
+#include "logstream.h"
 
 namespace fd {
 
@@ -283,20 +284,6 @@ UptCheck pl_check(const std::string& path, FwImage& m, const std::atomic<bool>* 
 constexpr char kDatafw[] = "/usr/libexec/funeos-datafw";
 constexpr char kCardfw[] = "/usr/libexec/funeos-cardfw";
 constexpr int64_t kPlFitMs = 5000, kPlBatteryMs = 10000, kLogsMs = 240000, kLogsTermMs = 5000;
-
-std::string logs_line(const std::string& out)
-{
-    std::vector<std::string> ls = lines(out);
-    for (size_t i = ls.size(); i-- > 0;) {
-        std::string l = trim(ls[i]);
-        for (const char* tag : {"cardfw: ", "datafw: "})
-            if (l.compare(0, strlen(tag), tag) == 0)
-                l = l.substr(strlen(tag));
-        if (!l.empty() && l.compare(0, 4, "end ") != 0 && l.compare(0, 8, "journal:") != 0)
-            return l;
-    }
-    return "";
-}
 
 bool pl_statement(const std::string& path, FwImage& m, sig::PlStatement& st, std::string& sha)
 {
@@ -946,6 +933,27 @@ bool PlWorker::take(PlDone& d)
     return true;
 }
 
+std::string logs_line(const std::string& out)
+{
+    std::vector<std::string> ls = lines(out);
+    for (size_t i = ls.size(); i-- > 0;) {
+        std::string l = trim(ls[i]);
+        for (const char* tag : {"cardfw: ", "datafw: "})
+            if (l.compare(0, strlen(tag), tag) == 0)
+                l = l.substr(strlen(tag));
+        if (!l.empty() && l.compare(0, 4, "end ") != 0 && l.compare(0, 8, "journal:") != 0)
+            return l;
+    }
+    return "";
+}
+
+const char* logs_helper() { return kDatafw; }
+
+bool logs_form(const char* form)
+{
+    return read_small(kDatafw).find(std::string("\n") + form) != std::string::npos;
+}
+
 LogCopier::~LogCopier() { stop(); }
 
 void LogCopier::stop()
@@ -955,15 +963,19 @@ void LogCopier::stop()
         th_.join();
 }
 
-bool LogCopier::start()
+bool LogCopier::start(LogStream* stream)
 {
     if (board::kLogCopy == board::LogCopy::None || th_.joinable())
         return false;
     done_ = false;
     cancel_ = false;
     done_logs_ = LogsDone{};
-    th_ = std::thread([this] {
+    if (stream)
+        stream->cancel();
+    th_ = std::thread([this, stream] {
         lower_priority(10, true);
+        if (stream)
+            stream->settle(cancel_);
         constexpr bool cardfw = board::kLogCopy == board::LogCopy::Cardfw;
         const char* helper = cardfw ? kCardfw : kDatafw;
         std::vector<std::string> argv = {kCardfw, "logs"};

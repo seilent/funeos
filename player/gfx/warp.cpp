@@ -455,6 +455,11 @@ void part_one(T* col, size_t ds, const TurnCol& k, int sy, int ey, const PartRow
         part_down(col + (size_t)ya * ds, ds, yb - ya, run_acc(k, ya), k.step, rows, k.src, px);
 }
 
+struct OverKnown {
+    Toward565 to;
+    void operator()(uint16_t& d, const PartRow<uint16_t>& r, int c) const { d = to(r.p[c]); }
+};
+
 template <class T, class W, class Z, class Px>
 void part_two(T* col, size_t ds, const TurnCol* k, int sy, int ey, const PartRow<T>* rows, W, Z, uint32_t& skipped,
               Px px)
@@ -479,7 +484,9 @@ void part_two(T* col, size_t ds, const TurnCol* k, int sy, int ey, const PartRow
         const PartRow<T>& v = rows[e1 >> kFxBits];
         e0 += s0;
         e1 += s1;
-        if constexpr (W::value) {
+        if constexpr (W::value && std::is_same_v<Px, OverKnown>) {
+            *(PixPair*)p = px.to.pair((uint32_t)u.p[c0] | (uint32_t)v.p[c1] << 16);
+        } else if constexpr (W::value) {
             if constexpr (Z::value)
                 if (!u.m[c0] && !v.m[c1]) {
                     skipped++;
@@ -739,6 +746,11 @@ void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, u
             return;
         }
 #endif
+        if constexpr (std::is_same_v<F, R565>)
+            if (runs && runs->under && a < 256) {
+                go(ls, n, OverKnown{toward565(F::pack(*runs->under), 32 - alpha5(a))}, std::false_type{});
+                return;
+            }
         with_opaque([&](auto px) { go(ls, n, px, std::false_type{}); });
     };
     auto masked = [&](const Lane* ls, int n) {

@@ -592,6 +592,11 @@ MapsForms maps_forms(FrameScratch& sc, const LayerRef& l, uint32_t ground)
     return fm;
 }
 
+bool ground_trims(const LayerRef& l, uint32_t ground)
+{
+    return !l.mask && !l.secret && LiveF::pack(l.key) == LiveF::pack(ground);
+}
+
 bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc, const Band* band,
                const ColSpan* skip, uint32_t ground, bool bare)
 {
@@ -648,9 +653,10 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
         runs.zeros = sc.zeros;
         runs.prefetch = sc.prefetch;
         runs.zero_pairs = sc.zero_pairs;
-        const InkCols* ink = masked ? ink_cols_of(sc, l, s.y0 - l.oy, s.y1 - l.oy)
-                             : bare ? ink_cols_of(sc, l)
-                                    : nullptr;
+        runs.under = bare ? &ground : nullptr;
+        const InkCols* ink = masked                            ? ink_cols_of(sc, l, s.y0 - l.oy, s.y1 - l.oy)
+                             : bare && ground_trims(l, ground) ? ink_cols_of(sc, l)
+                                                               : nullptr;
         const InkCols::Band* b = ink ? ink->band(s.y0 - l.oy, s.y1 - l.oy) : nullptr;
         bool owed = b && b->owed;
         if (owed)
@@ -1092,8 +1098,7 @@ const ColSpan* cover_of(const Frame& f, int i, const Op& q, const LayerRef& l, c
 bool bare_under(const Frame& f, int first, int i, const LayerRef& l)
 {
     const Op& q = f.ops[i];
-    if (!q.part || l.fmt != LayerFmt::Opaque || l.mask || l.secret ||
-        LiveF::pack(l.key) != LiveF::pack(f.ground))
+    if (!q.part || l.fmt != LayerFmt::Opaque)
         return false;
     Rect have{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h}, s = q.src.intersect(have);
     for (int j = first; j < i; j++) {

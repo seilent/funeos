@@ -2006,7 +2006,9 @@ bool SettingsPage::set_balance(int b, int64_t now)
     if (p == prefs_)
         return false;
     prefs_ = p;
+    scope_ = !dirty_;
     build(now);
+    scope_ = false;
     return true;
 }
 

@@ -28439,7 +28439,12 @@ void App::adjust_typed(int side, int64_t now)
     }
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
-    full_redraw("adjust_typed");
+    if (k == Adj::Balance) {
+        page_full_ = true;
+        backend_.full_redraw();
+    } else {
+        full_redraw("adjust_typed");
+    }
     if (k == Adj::Eq) {
         EqPane* q = eq_pane();
         int i = q ? q->list().focus_row() : -1;

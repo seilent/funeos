@@ -289,7 +289,7 @@ trait kVolumeRamp 0
 trait kPcmRateMin 0
 trait kPcmRateMax 0
 trait kInternalCardId ""
-trait kCompanionCleared 0
+trait kCompanionCleared 1
 trait kPcmRateGaps {0}
 trait kMixRateMax 192000
 trait kPcmRateList {0}

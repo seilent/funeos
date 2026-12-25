@@ -6373,6 +6373,12 @@ int64_t Saver::next_at() const
     return whoosh_end() + ar_.gap;
 }
 
+[[gnu::section(".saverstart.lay_waits")]]
+bool Saver::lay_waits(int64_t now) const
+{
+    return start_at_ >= 0 && hold_at_ >= 0 && now < out_at() - kLayLeadMs && ground_moving(now);
+}
+
 [[gnu::section(".saverstart.stage")]]
 Saver::Stage Saver::stage(int64_t now) const
 {
@@ -6421,7 +6427,7 @@ void Saver::step(int64_t now)
             mv_begin();
             return;
         }
-        if (hold_at_ >= 0 && !ilude_ && (now >= ask_from_ + kAskHoldMs || now >= next_at())) {
+        if (hold_at_ >= 0 && !ilude_ && ((now >= ask_from_ + kAskHoldMs && !lay_waits(now)) || now >= next_at())) {
             ilude_ = true;
             ilude_scene_ = true;
             after_change_ = false;
@@ -6446,7 +6452,7 @@ void Saver::step(int64_t now)
             ilude_scene_ = false;
             begin(draw(!std::exchange(after_change_, false)), at, false, now);
         }
-    if (!ar_.lanes.empty() && now < ar_.scene_at) {
+    if (!ar_.lanes.empty() && now < ar_.scene_at && !lay_waits(now)) {
         int64_t p = pos_at_ ? pos_at_(ar_.scene_at) : -1;
         if (want_words_ != ar_.words ||
             (ar_.words && std::abs(p - ar_.start_pos) > kWordSlackMs && start_line(*ar_.words, p) != ar_.start))
@@ -8513,6 +8519,8 @@ int64_t Saver::event_at(int64_t now) const
             take(out_at() + ms(tok::motion_saverFade));
             take(next_at());
             take(ask_from_ + kAskHoldMs);
+            if (now >= ask_from_ + kAskHoldMs && lay_waits(now))
+                take(now + kHeldTickMs);
         }
     } else {
         take(ar_.scene_at);

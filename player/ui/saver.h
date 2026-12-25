@@ -104,6 +104,7 @@ public:
     static const Spec kNoSpec;
     static const std::string kNoText;
     static constexpr int64_t kAskHoldMs = 3000;
+    static constexpr int64_t kLayLeadMs = 500;
     static constexpr int64_t kAskTickMs = 1000;
     static constexpr int64_t kHeldTickMs = 16;
     static constexpr int64_t kWordSlackMs = 250;
@@ -538,6 +539,7 @@ public:
     int64_t scene_end() const;
     int64_t whoosh_end() const;
     int64_t next_at() const;
+    bool lay_waits(int64_t now) const;
     int64_t start_at() const { return start_at_; }
     int64_t light_at() const { return light_at_; }
     int64_t out_at() const;

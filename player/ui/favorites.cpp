@@ -378,6 +378,12 @@ void Hearts::poll(const std::string& card_id, uint32_t card_gen, bool holding, b
     stuck_ = stuck_ || f || d;
 }
 
+bool Hearts::take_lost()
+{
+    bool f = favs_ && favs_->take_lost(), d = dislikes_ && dislikes_->take_lost();
+    return f || d;
+}
+
 void Hearts::set_library(std::shared_ptr<const Snapshot> s, const std::vector<std::string>& not_read)
 {
     if (!favs_)

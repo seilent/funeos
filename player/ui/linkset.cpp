@@ -723,7 +723,7 @@ LinkResult App::link_eq_preset(const LinkBody& b, int o, std::string& key, uint6
             return LinkResult(proto::err::staleRev);
         ListEdit w = card_write_check();
         if (w == ListEdit::ReadOnly)
-            return LinkResult(proto::err::readOnly, "card read only", "check it on a computer");
+            return LinkResult(proto::err::readOnly, "card read only", card_ro_sub());
         if (w == ListEdit::Ok)
             made = eqs_.export_preset(o);
         if (!made)

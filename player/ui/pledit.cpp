@@ -160,6 +160,7 @@ void ListWaits::clear()
     card_.clear();
     gen_ = 0;
     carded_ = false;
+    lost_ = ListLoss::None;
 }
 
 void ListWaits::add(uint64_t seq, const std::string& source, std::shared_ptr<ListWait::Errno> drop)
@@ -223,8 +224,10 @@ std::vector<std::string> ListWaits::poll(Persist* p, const std::string& card, ui
                 std::lock_guard<std::mutex> l(it->drop->mu);
                 fail = it->drop->err != 0;
             }
-            if (fail)
+            if (fail) {
                 failed_.insert(it->source);
+                lost_ = it->drop ? ListLoss::Delete : ListLoss::Save;
+            }
             it = waits_.erase(it);
         }
     }

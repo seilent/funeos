@@ -3202,6 +3202,7 @@ private:
     std::vector<std::string> info_lines(const Snapshot& lib, uint32_t track, int& path_row);
     void list_stamp();
     ListEdit card_write_check() const;
+    const char* card_ro_sub() const;
     ListEdit list_check(const std::string& src);
     ListEdit list_add(const std::string& src, const std::vector<uint32_t>& tracks, std::string& name, int& added,
                       LogBy by);

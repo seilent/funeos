@@ -6,6 +6,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../lib/logseam.h"
@@ -40,6 +41,8 @@ struct ListWait {
     std::shared_ptr<Errno> drop;
 };
 
+enum class ListLoss : uint8_t { None, Save, Delete };
+
 class ListWaits {
 public:
     void set_card(const std::string& id, uint32_t gen);
@@ -50,6 +53,7 @@ public:
     bool wake(bool drain) const { return !waits_.empty() || (drain && !failed_.empty()); }
     bool waiting(const std::string& source) const;
     void rekey(const std::string& from, const std::string& to);
+    ListLoss take_lost() { return std::exchange(lost_, ListLoss::None); }
     void set_hook(std::function<void()> f) { hook_ = std::move(f); }
 
 private:
@@ -59,6 +63,7 @@ private:
     std::string card_;
     uint32_t gen_ = 0;
     bool carded_ = false;
+    ListLoss lost_ = ListLoss::None;
 };
 
 struct PlRenamed {
@@ -94,6 +99,7 @@ public:
     bool shift(const PlaylistSet& shown, const std::string& source, int d);
     void set_card(const std::string& id, uint32_t gen) { waits_.set_card(id, gen); }
     void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
+    ListLoss take_lost() { return waits_.take_lost(); }
     bool pending() const { return waits_.pending(); }
     bool wake(bool drain) const { return waits_.wake(drain); }
     ListWaits& waits() { return waits_; }

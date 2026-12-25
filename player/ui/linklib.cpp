@@ -662,7 +662,7 @@ LinkResult App::link_favs_ready()
 
 namespace {
 
-LinkResult list_result(ListEdit w)
+LinkResult list_result(ListEdit w, const char* ro)
 {
     switch (w) {
     case ListEdit::Ok:
@@ -670,7 +670,7 @@ LinkResult list_result(ListEdit w)
     case ListEdit::Card:
         return LinkResult(proto::err::busy, kCardUnavailable);
     case ListEdit::ReadOnly:
-        return LinkResult(proto::err::readOnly, "card read only", "check it on a computer");
+        return LinkResult(proto::err::readOnly, "card read only", ro);
     case ListEdit::FavsUnreadable:
         return LinkResult(proto::err::busy, "favorites not readable");
     case ListEdit::DislikesUnreadable:
@@ -723,7 +723,7 @@ LinkResult App::link_list_edit(LinkListEdit& e, int64_t now, LogBy by)
                 e.made = l.source;
     e.added = (uint32_t)std::max(added, 0);
     e.to = (uint32_t)std::max(to, 0l);
-    return list_result(w);
+    return list_result(w, card_ro_sub());
 }
 
 LinkResult App::web_list_drop(const std::string& source, int64_t now, LogBy by)
@@ -733,7 +733,7 @@ LinkResult App::web_list_drop(const std::string& source, int64_t now, LogBy by)
         w = ListEdit::Failed;
     if (pled_.rev() != pled_rev_)
         show_lists(now);
-    return list_result(w);
+    return list_result(w, card_ro_sub());
 }
 
 void App::web_list_gone(const std::string& source)
@@ -753,7 +753,7 @@ LinkResult App::link_list_rename(const std::string& source, const std::string& n
     case ListEdit::Card:
         return LinkResult(proto::err::busy, kCardUnavailable);
     case ListEdit::ReadOnly:
-        return LinkResult(proto::err::readOnly, "card read only", "check it on a computer");
+        return LinkResult(proto::err::readOnly, "card read only", card_ro_sub());
     default:
         return LinkResult(proto::err::busy, "playlist not readable");
     }
@@ -867,7 +867,7 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now, LogBy by)
         Heart to = cmd == a::heart                      ? (Heart)c.body.u("heart")
                    : hearts_.of(t) == Heart::Favorite ? Heart::None
                                                       : Heart::Favorite;
-        return list_result(set_heart(t, to, by));
+        return list_result(set_heart(t, to, by), card_ro_sub());
     }
     }
     return LinkResult{proto::err::badValue};

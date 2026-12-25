@@ -58,6 +58,7 @@ public:
     size_t add_bytes(const std::vector<uint32_t>& tracks) const;
     void set_card(const std::string& id, uint32_t gen) { waits_.set_card(id, gen); }
     bool poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
+    bool take_lost() { return waits_.take_lost() != ListLoss::None; }
     bool pending() const { return waits_.pending(); }
     bool wake(bool drain) const { return waits_.wake(drain); }
     ListWaits& waits() { return waits_; }
@@ -116,6 +117,7 @@ public:
     void attach_card(const std::string& dir);
     void set_card(const std::string& id, uint32_t gen);
     void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
+    bool take_lost();
     bool pending() const { return favs_ && (favs_->pending() || dislikes_->pending()); }
     bool wake(bool drain) const { return favs_ && (favs_->wake(drain) || dislikes_->wake(drain)); }
     bool due() const

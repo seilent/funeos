@@ -27218,6 +27218,14 @@ ListEdit App::card_write_check() const
     return ListEdit::Ok;
 }
 
+const char* App::card_ro_sub() const
+{
+    return sys_ && sys_->card_checking()    ? "checking the card"
+           : sys_ && sys_->card_returning() ? "try again in a minute"
+           : sys_ && sys_->card_ro_check()  ? "check card in settings"
+                                            : "check it on a computer";
+}
+
 ListEdit App::list_check(const std::string& src)
 {
     if (ListEdit w = card_write_check(); w != ListEdit::Ok)
@@ -27309,7 +27317,7 @@ bool App::list_refused(ListEdit w, const std::string& name, int64_t now)
     if (w == ListEdit::Card)
         toast_.show(now, kCardUnavailable, "");
     else if (w == ListEdit::ReadOnly)
-        toast_.show(now, "card read only", "check it on a computer");
+        toast_.show(now, "card read only", card_ro_sub());
     else if (w == ListEdit::FavsUnreadable)
         toast_.show(now, kFavsUnreadable, "");
     else if (w == ListEdit::DislikesUnreadable)
@@ -32703,6 +32711,13 @@ void App::tick_at(int64_t now)
         bool hold = persist_ && persist_->holding(), rest = link_at_rest();
         pled_.poll(card, gen, hold, rest, card_ok());
         hearts_.poll(card, gen, hold, rest, card_ok());
+        ListLoss p = pled_.take_lost();
+        const char* lost = hearts_.take_lost()     ? "favorites not saved"
+                           : p == ListLoss::Save   ? "playlist not saved"
+                           : p == ListLoss::Delete ? "playlist not deleted"
+                                                   : nullptr;
+        if (lost)
+            toast_.show(now, lost, card_write_check() == ListEdit::ReadOnly ? card_ro_sub() : "");
     }
     if (hearts_.due()) {
         list_stamp();

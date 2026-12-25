@@ -5106,6 +5106,21 @@ void ArtService::skip_job(const LrcJob& j, LrcDone& d)
     }
     if (today_ < 0)
         return;
+    auto on_card = [](const std::string& path) {
+        struct stat st;
+        return stat(path.c_str(), &st) == 0 || errno != ENOENT;
+    };
+    auto stored = [&](const FetchRec& a, uint64_t key) {
+        if (a.kind == (uint8_t)FetchKind::Cover)
+            return on_card(cover_store_path(store_dir(false), key)) ||
+                   (sets() > 1 && on_card(cover_store_path(store_dir(true), key)));
+        if (a.kind != lk)
+            return true;
+        uint32_t t = (uint32_t)a.key;
+        PathRec pr;
+        return t < s->tracks() && s->path(t, pr) &&
+               on_card(lrc_store_path(store_dir(area_rel(pr.path)), track_key(pr.path, track_sub(s->track(t)))));
+    };
     std::vector<FetchRec> got;
     for (size_t i = 0; i < j.asks.size(); i++) {
         uint64_t k = key_of(j.asks[i]);
@@ -5123,7 +5138,8 @@ void ArtService::skip_job(const LrcJob& j, LrcDone& d)
             }
         }
         FetchRec row;
-        if (tabs_.kept.get(kind, k, 0, row) && !(row.flags & kKeptRo) && today_ - (int)row.day < kFetchSkipDays) {
+        if (tabs_.kept.get(kind, k, 0, row) && !(row.flags & kKeptRo) && today_ - (int)row.day < kFetchSkipDays &&
+            stored(j.asks[i], k)) {
             d.recs.push_back(row);
             d.of.push_back((uint32_t)i);
         }

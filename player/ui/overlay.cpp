@@ -316,14 +316,17 @@ void Menu::layout(Fonts& f)
         h_[u] = std::max(pitch + (tl - 1) * box(s), vh);
         tr_[u] = px(tok::edge) + (widest(row_b_[u]) >> 6) + 1;
         vt_[u] = (pitch - box(s)) / 2 + tl * box(s) + (u < gaps_.size() && gaps_[u] ? gap : 0);
-        if (u < subs_.size() && !subs_[u].empty() && i < lead_) {
+        if (u < subs_.size() && !subs_[u].empty() && (i < lead_ || form_ == Sheet)) {
             const std::string& sub = subs_[u];
+            int sub64 = i < lead_ ? room64 : slot64 - edge64;
             for (size_t at = 0; at <= sub.size();) {
                 size_t e = std::min(sub.find('\n', at), sub.size());
                 sub_b_[u].push_back({sub.substr(at, e - at), {}});
                 SubPart& p = sub_b_[u].back();
-                wrap_block(f, cs, p.text, room64, {1, text, Break::Even, room64, false, true}, p.b, 0);
+                wrap_block(f, cs, p.text, sub64, {1, text, Break::Even, sub64, false, true}, p.b, 0);
                 h_[u] += (int)p.b.lines.size() * box(cs);
+                if (i >= lead_)
+                    tr_[u] = std::max(tr_[u], px(tok::edge) + (widest(p.b) >> 6) + 1);
                 at = e + 1;
             }
         }
@@ -677,7 +680,7 @@ void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh,
     if (vx_[u] != INT_MIN) {
         const TextBlock& vb = val_b_[u];
         int box = f.ascent(vs.px) + f.descent(vs.px);
-        int vy = vb.lines.size() == 1 && row_b_[u].lines.size() > 1
+        int vy = vb.lines.size() == 1 && (row_b_[u].lines.size() > 1 || !sub_b_[u].empty())
                      ? base
                      : rt + ((h_[u] > pitch ? rh : pitch) - (int)vb.lines.size() * box) / 2 + f.ascent(vs.px);
         if (under_[u])
@@ -712,13 +715,14 @@ void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh,
         draw_block(c, f, s, t, tb, edge64, base, sbox, clip, false, i == mark_ ? accent(ui_scheme()) : kWhite,
                    ink.text, hid(base, sbox, f.descent(s.px), tb.lines.size()));
     }
-    if (sub_rows() && i < lead_) {
+    if (!sub_b_[u].empty()) {
         int sb = base + (std::max(1, (int)tb.lines.size()) - 1) * sbox + f.descent(s.px) + f.ascent(cs.px);
         if (under_[u])
             sb += (int)val_b_[u].lines.size() * (f.ascent(vs.px) + f.descent(vs.px));
         int cbox = f.ascent(cs.px) + f.descent(cs.px);
+        int a = alpha256(sz().listCount.alpha) * (i < lead_ ? 256 : ink.text) >> 8;
         for (const SubPart& p : sub_b_[u]) {
-            draw_block(c, f, cs, p.text, p.b, edge64, sb, cbox, clip, false, kWhite, alpha256(sz().listCount.alpha),
+            draw_block(c, f, cs, p.text, p.b, edge64, sb, cbox, clip, false, kWhite, a,
                        hid(sb, cbox, f.descent(cs.px), p.b.lines.size()));
             sb += (int)p.b.lines.size() * cbox;
         }

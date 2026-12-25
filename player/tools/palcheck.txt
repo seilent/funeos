@@ -118,6 +118,7 @@ ui/keyboard.cpp|accent(ui_scheme()), kWhite};|1
 ui/keyboard.cpp|c.fill(r, kWhite);|1
 ui/keyboard.cpp|drawn = centered(c, f, *ts, t, r, kWhite, 256) && drawn;|1
 ui/keyboard.cpp|c.fill(e, kWhite);|1
+ui/keyboard.cpp|drawn = centered(c, f, gs, utf8(forms_.ch[i]), {1, 1, 1 + w, 1 + h}, kWhite, 256) && drawn;|1
 ui/keyboard.cpp|plate(2, 1, sheet_.ring[l.place], px(pl.side), kWhite);|1
 ui/list.cpp|ok = f.draw(bc, l.st, l.s.c_str(), l.x64 - box.x0 * 64, l.base - box.y0, kWhite, 256, bz) && ok;|1
 ui/list.cpp|c.coverage(mask_.rot.data(), mask_.w, mask_.h, x_, y_, kWhite, a);|1

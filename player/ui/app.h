@@ -3682,6 +3682,7 @@ private:
     Keyboard* keypad();
     bool kbd_still() const { return over_ == Over::Keyboard && !over_moving_ && !over_closing_; }
     bool keys_whole() const;
+    bool fan_whole() const;
     uint32_t keys_version() const;
     Painted keys_content(uint32_t v, Canvas& c, int ox, int oy, int a);
     void kbd_snap(Canvas& c, int64_t now);
@@ -4030,7 +4031,7 @@ private:
     {
         return over_ == Over::Keyboard && (kbd_.fan_moving(now) || kbd_.fan_look(now).on != kbd_fan_ ||
                                            kbd_.fan_owed() || kbd_.fan_behind() ||
-                                           (!kbd_fan_ && keys_version() != keys_named_));
+                                           ((!kbd_fan_ || kbd_.forms_up(now)) && keys_version() != keys_named_));
     }
     void pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit = {});
     void pull_lit_draw(Rect at, int64_t now);

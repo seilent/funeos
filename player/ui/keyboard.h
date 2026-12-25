@@ -44,11 +44,18 @@ struct KbFan {
     int8_t home = 0;
 };
 
+struct KbForms {
+    static constexpr int kMax = 11;
+    int n = 0, cols = 1, dir = 1;
+    uint32_t ch[kMax] = {};
+    Rect cell[kMax], all, frame, ground[2];
+};
+
 struct KbFanLook {
     fx ground = 0, parts = 0, k = 0, size = 0, pop = 0;
     double rx = 0, ry = 0;
     int pick = -1, place = 0;
-    bool tap = false, rest = false, on = false;
+    bool tap = false, rest = false, on = false, forms = false;
 };
 
 KbDir kb_dir(fx dx, fx dy);
@@ -75,6 +82,7 @@ public:
     void set_live_done(bool on) { live_done_ = on; }
     void set_kana(bool on) { kana_on_ = on; }
     void set_qwerty(bool on) { qwerty_on_ = on; }
+    void set_accents(bool on) { accents_on_ = on; }
     void set_palette(const KbPalette* p);
     bool active() const { return open_; }
     const KbRequest& request() const { return req_; }
@@ -86,11 +94,13 @@ public:
     bool ready() const { return text_.size() >= req_.min && text_.size() <= req_.max; }
     Act event(const Event& e, int64_t now);
     Act pad(KbPad k, bool repeat, int64_t now);
-    bool tick(int64_t now);
-    int64_t wake_at() const
+    bool tick(int64_t now, bool whole = true);
+    int64_t wake_at(int64_t now = -1) const
     {
         int64_t p = pend_code_ >= 0 && !pend_held_ ? pend_until_ : -1;
-        return p < 0 || (rep_at_ >= 0 && rep_at_ < p) ? rep_at_ : p;
+        p = p < 0 || (rep_at_ >= 0 && rep_at_ < p) ? rep_at_ : p;
+        int64_t h = hold_wake(now);
+        return p < 0 || (h >= 0 && h < p) ? h : p;
     }
     void cancel_touch();
     void render(Canvas& c, Fonts& f, bool under = false, bool toast = false);
@@ -160,9 +170,13 @@ public:
     bool fan_ahead() const
     {
         int code = focus_code();
-        return fan_ == FanArmed || (driven_ && fan_ == FanOff && code >= 0 && code <= 9 && !number());
+        return hold_ == HoldReady || hold_ == HoldOpen || fan_ == FanArmed ||
+               (driven_ && fan_ == FanOff && code >= 0 && code <= 9 && !number());
     }
     const KbFan& fan_layout() const { return lay_; }
+    bool forms_ready() const { return hold_ == HoldReady; }
+    bool forms_up(int64_t now) const;
+    bool form_point(int i, fx& x, fx& y) const;
     bool fan_point(int code, KbDir d, fx& x, fx& y) const;
     KbFanLook fan_look(int64_t now) const;
     bool fan_moving(int64_t now) const;
@@ -175,12 +189,14 @@ public:
 private:
     fx bottom_ = tok::canvasH, lift_ = 0;
     fx canvas_w_ = tok::canvasW, canvas_h_ = tok::canvasH;
-    bool canvas_set_ = false, live_done_ = false, kana_on_ = false, qwerty_on_ = false, pal_on_ = false;
+    bool canvas_set_ = false, live_done_ = false, kana_on_ = false, qwerty_on_ = false, pal_on_ = false,
+         accents_on_ = false;
     KbPalette pal_{};
     struct Grid {
         fx x, y, kw, kh;
     };
     enum Fan { FanOff, FanArmed, FanTouch, FanKnob };
+    enum Hold { HoldOff, HoldReady, HoldOpen, HoldShut };
     struct FanCache {
         KbFan lay;
         fx w = 0, b = 0;
@@ -242,6 +258,16 @@ private:
     void draw_press(Canvas& c, Fonts& f);
     void fan_paint(Fonts& f);
     void prepare_fan(int code, fx x, fx y, bool cover);
+    void hold_stop();
+    bool hold_key(int code) const;
+    int64_t hold_wake(int64_t now) const;
+    bool hold_tick(int64_t now, bool whole);
+    bool prepare_forms();
+    int form_at(fx x, fx y) const;
+    void type_form();
+    Rect form_box(int i) const;
+    void forms_paint(Fonts& f);
+    void forms_ops(Frame& fr, const KbFanLook& l, uint16_t first, uint16_t layer) const;
 
     KbRequest req_;
     std::string text_, refusal_, word_;
@@ -266,6 +292,11 @@ private:
     };
     Tilt tilt_;
     int64_t fan_at_ = -1, pop_at_ = -1, close_at_ = -1;
+    Hold hold_ = HoldOff;
+    KbForms forms_;
+    int form_ = -1;
+    fx last_x_ = 0, last_y_ = 0, from_x_ = 0, from_y_ = 0;
+    int64_t rest_at_ = -1, forms_at_ = -1, shut_at_ = -1;
     int pend_code_ = -1;
     KbDir pend_d_ = KbDir::Tap;
     bool pend_upper_ = false, pend_held_ = false;
@@ -280,7 +311,8 @@ private:
     DamageLog keys_log_;
     uint32_t keys_seq_ = 0, edits_ = 0;
     bool keys_fresh_ = true;
-    bool knob_ = false, prep_cover_ = false, prep_ring_ = false, driven_ = false, close_blank_ = false, fan_owed_ = false;
+    bool knob_ = false, prep_cover_ = false, prep_ring_ = false, prep_forms_ = false, driven_ = false,
+         close_blank_ = false, fan_owed_ = false;
     int down_ = -2;
     fx down_x_ = 0, down_y_ = 0;
     int64_t rep_at_ = -1;

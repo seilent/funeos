@@ -70,6 +70,7 @@ ui/hud.cpp
 ui/hud.h
 ui/keyboard.cpp
 ui/keyboard.h
+ui/letterforms.h
 ui/list.cpp
 ui/list.h
 ui/navbar.cpp

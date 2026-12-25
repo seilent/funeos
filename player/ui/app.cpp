@@ -510,6 +510,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     backend_.fade_reserve((size_t)kPortraitW * (size_t)(step_h + 1 + 2 * px(tok::focus_border)));
     hub_.set_genres(&genre_cache_);
     kbd_.set_qwerty(board::kQwerty);
+    kbd_.set_accents(true);
     read_src_.app = this;
     read_.set_give([this] { rt_give(); });
     qp_.set_art_room([this](size_t bytes) { return gate_room() >= (long)((bytes + 1023) / 1024); });
@@ -31299,7 +31300,7 @@ void App::tick_at(int64_t now)
     seek_tick(now);
     if (player_ && vol_.lingering(now) && vol_.seek_count(player_->position_ms()))
         over_dirty_ = true;
-    if (over_ == Over::Keyboard && !off_ && kbd_.tick(now))
+    if (over_ == Over::Keyboard && !off_ && kbd_.tick(now, fan_whole()))
         over_dirty_ = true;
     search_tick(now);
     if (!style_on()) {
@@ -32278,7 +32279,7 @@ int64_t App::wake_step() const
     if ((over_ == Over::Volume || mini_) && player_ && player_->playing() && vol_.lingering(now_))
         take(now_ + 1000 - player_->position_ms() % 1000);
     if (over_ == Over::Keyboard) {
-        take(kbd_.wake_at());
+        take(kbd_.wake_at(now_));
         take(toast_.wake_at(now_));
     }
     if (np_lines_live())
@@ -49739,6 +49740,11 @@ Keyboard* App::keypad()
 
 bool App::keys_whole() const { return backend_.layer_whole(kOvKeys, kbd_.keys_seq()); }
 
+bool App::fan_whole() const
+{
+    return backend_.layer_whole(kOvFan, kbd_.fan_seq(0)) || backend_.warm_miss(kOvFan);
+}
+
 uint32_t App::keys_version() const
 {
     uint32_t v = kbd_.keys_seq();
@@ -50492,11 +50498,11 @@ void App::kbd_snap(Canvas& c, int64_t now)
     if (!l.on)
         return;
     kbd_.fan_prep(fonts_);
-    l.ground = kOne;
+    l.ground = l.forms ? l.ground : kOne;
     Frame f;
     f.reset(kbd_.ground(), "kbd", (int)phase_, (int)over_, kFrameFull);
     kbd_.fan_ops(f, l, kOverFan, kOvFan, kOvRing);
-    frame_draw(f, c, over_src_, backend_.scratch());
+    frame_draw_ops(f, 0, f.n, c, over_src_, backend_.scratch());
 }
 
 bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
@@ -50745,8 +50751,12 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     }
     if (over_ == Over::Keyboard && kbd_.fan())
         over_dirty_ = false;
-    if (over_ == Over::Keyboard && (kbd_.fan_behind() || kbd_.fan_owed()))
+    if (over_ == Over::Keyboard && (kbd_.fan_behind() || kbd_.fan_owed())) {
+        int64_t t0 = prof::mono_ns();
         kbd_.fan_prep(fonts_);
+        if (kbd_.forms_ready())
+            log_info("funeos: kbd accents drawn in %.2f ms\n", (double)(prof::mono_ns() - t0) / 1e6);
+    }
     if (over_ == Over::Keyboard)
         kbd_step();
     overlay_layer(now);
@@ -51017,7 +51027,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             }
         } else {
             page(sa);
-            if (kbd_fan_)
+            if (kbd_fan_ && !kbd_.forms_up(now))
                 fill(kOverPanel, Rect{0, 0, kPortraitW, b}, kbd_.ground(), 256);
             else if (ka > 0 || !kbd_hold_)
                 if (Op* o = quad(kOverPanel, kOvKeys, Rect{0, 0, kPortraitW, b}, Xform::at(0, fx_int(kdy)), ka))

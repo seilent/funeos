@@ -49,6 +49,7 @@
 #include "../ui/frame.h"
 #include "../ui/hud.h"
 #include "../ui/keyboard.h"
+#include "../ui/letterforms.h"
 #include "../ui/list.h"
 #include "../ui/navbar.h"
 #include "../ui/navkind.h"

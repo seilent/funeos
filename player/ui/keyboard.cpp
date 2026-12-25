@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <utility>
 
 #include "../core/curves.h"
 #include "../gfx/bidi.h"
@@ -12,6 +13,7 @@
 #include "accent.h"
 #include "frame.h"
 #include "hud.h"
+#include "letterforms.h"
 #include "roles.h"
 #include "rows.h"
 #include "size.h"
@@ -547,6 +549,8 @@ void Keyboard::drop_touch()
     down_ = kNoKey;
     rep_at_ = -1;
     reps_ = 0;
+    hold_ = HoldOff;
+    rest_at_ = -1;
 }
 
 bool Keyboard::commit_pending()
@@ -806,8 +810,8 @@ void Keyboard::prepare_fan(int code, fx x, fx y, bool cover)
     for (int i = 0; i < lay.n; i++)
         ch[i] = cased(kb_char(page_, code, lay.dir[i]));
     bool ringed = fan_ringed();
-    bool same = fan_serial_ && cover == prep_cover_ && ringed == prep_ring_ && tap == fan_tap_ && lay.n == lay_.n &&
-                lay.place[lay.home].side == lay_.place[lay_.home].side;
+    bool same = fan_serial_ && !prep_forms_ && cover == prep_cover_ && ringed == prep_ring_ && tap == fan_tap_ &&
+                lay.n == lay_.n && lay.place[lay.home].side == lay_.place[lay_.home].side;
     for (int i = 0; same && i < lay.n; i++)
         same = ch[i] == fan_ch_[i] && lay.place[lay.at[i]].side == lay_.place[lay_.at[i]].side;
     lay_ = lay;
@@ -816,6 +820,7 @@ void Keyboard::prepare_fan(int code, fx x, fx y, bool cover)
     fan_code_ = code;
     prep_cover_ = cover;
     prep_ring_ = ringed;
+    prep_forms_ = false;
     if (!same)
         fan_serial_++;
 }
@@ -889,6 +894,18 @@ bool Keyboard::closing(int64_t now) const
 KbFanLook Keyboard::fan_look(int64_t now) const
 {
     KbFanLook l;
+    if (forms_up(now)) {
+        bool shut = hold_ == HoldShut;
+        int64_t e = (shut ? shut_at_ : now) - forms_at_ + ms(tok::motion_volumeGroupLead);
+        l.on = l.forms = true;
+        l.k = curve(Curve::PowOut17, progress(e, ms(tok::motion_volumeGroup)));
+        l.size = tok::motion_volumeGroupScale + fx_mul(kOne - tok::motion_volumeGroupScale, l.k);
+        l.ground = shut ? kOne - progress(now - shut_at_, ms(tok::motion_volumeTouchClose)) : kOne;
+        l.parts = fx_mul(curve(Curve::CubicOut, progress(e, ms(tok::motion_volumeGroupFade))), l.ground);
+        l.pick = form_;
+        l.rest = !fan_moving(now);
+        return l;
+    }
     bool shut = closing(now);
     if (!fan() && !shut)
         return l;
@@ -919,6 +936,9 @@ KbFanLook Keyboard::fan_look(int64_t now) const
 
 bool Keyboard::fan_moving(int64_t now) const
 {
+    if (forms_up(now))
+        return hold_ == HoldShut || now - forms_at_ + ms(tok::motion_volumeGroupLead) <
+                                        std::max(ms(tok::motion_volumeGroup), ms(tok::motion_volumeGroupFade));
     if (closing(now))
         return true;
     if (!fan())
@@ -1087,6 +1107,12 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
     Scope scope(Fit::Kept, "kbd");
     Event e = scoped(in);
     bool knob = e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw || e.kind == Ev::KnobSelect || e.kind == Ev::KnobDouble;
+    if (knob && hold_ == HoldOpen) {
+        drop_touch();
+        return Act::Redraw;
+    }
+    if (knob)
+        hold_stop();
     if (knob && fan_ == FanTouch)
         return Act::None;
     bool was = knob && commit_pending();
@@ -1118,8 +1144,9 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
         drop_touch();
         driven_ = false;
         down_ = code;
-        down_x_ = e.x;
-        down_y_ = e.y;
+        down_x_ = last_x_ = e.x;
+        down_y_ = last_y_ = e.y;
+        rest_at_ = hold_key(code) ? now : -1;
         if (down_ >= 0)
             focus_on(down_);
         if (down_ >= 0 && down_ <= 9 && !number()) {
@@ -1132,6 +1159,12 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
         return down_ >= 0 || left ? Act::Redraw : Act::None;
     }
     case Ev::TouchMove: {
+        last_x_ = e.x;
+        last_y_ = e.y;
+        if (hold_ == HoldOpen) {
+            int to = form_at(e.x, e.y);
+            return std::exchange(form_, to) != to ? Act::Redraw : Act::None;
+        }
         bool off = kb_dir(e.x - down_x_, e.y - down_y_) != KbDir::Tap;
         if (down_ == Delete && off)
             rep_at_ = -1;
@@ -1140,6 +1173,8 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
             if (to == down_)
                 return Act::None;
             down_ = to;
+            hold_ = HoldOff;
+            rest_at_ = hold_key(to) ? now : -1;
             focus_on(to);
             return Act::Redraw;
         }
@@ -1158,9 +1193,20 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
         bool tap = kb_dir(e.x - down_x_, e.y - down_y_) == KbDir::Tap;
         bool repeated = reps_ > 0;
         Fan held = fan_;
+        if (hold_ == HoldOpen) {
+            form_ = form_at(e.x, e.y);
+            type_form();
+            hold_ = HoldShut;
+            shut_at_ = now;
+        } else {
+            hold_ = HoldOff;
+        }
+        rest_at_ = -1;
         down_ = kNoKey;
         rep_at_ = -1;
         reps_ = 0;
+        if (hold_ == HoldShut)
+            return Act::Redraw;
         if (held == FanArmed && !tap) {
             commit_pending();
             open_fan(FanTouch, now);
@@ -1215,6 +1261,11 @@ Keyboard::Act Keyboard::pad(KbPad k, bool repeat, int64_t now)
     Scope scope(Fit::Kept, "kbd");
     if (!open_ || fan_ == FanTouch)
         return Act::None;
+    if (hold_ == HoldOpen) {
+        drop_touch();
+        return Act::Redraw;
+    }
+    hold_stop();
     driven_ = true;
     bool dir = k == KbPad::Up || k == KbPad::Down || k == KbPad::Left || k == KbPad::Right;
     Act was = commit_pending() ? Act::Redraw : Act::None;
@@ -1300,7 +1351,7 @@ Keyboard::Act Keyboard::step_focus(KbPad k)
     return stop && focus_on(Toggle) ? Act::Redraw : Act::None;
 }
 
-bool Keyboard::tick(int64_t now)
+bool Keyboard::tick(int64_t now, bool whole)
 {
     Scope scope(Fit::Kept, "kbd");
     int code = focus_code();
@@ -1309,6 +1360,7 @@ bool Keyboard::tick(int64_t now)
         !number() && center(code, x, y))
         prepare_fan(code, x, y, false);
     bool due = pend_code_ >= 0 && !pend_held_ && now >= pend_until_ && commit_pending();
+    due = hold_tick(now, whole) || due;
     if (rep_at_ < 0 || now < rep_at_)
         return due;
     bool had = !text_.empty();
@@ -1504,6 +1556,263 @@ void Keyboard::draw_press(Canvas& c, Fonts& f)
     centered(c, f, gs, label(down_), r, p.pick_text, alpha256(tok::alpha_full));
 }
 
+static_assert(KbForms::kMax == kLetterFormsMax + 1, "a letter and all its forms fit the popup");
+static_assert(4 * tok::kb_fieldH + 3 * tok::qpGutter <= 2 * (2 * tok::kb_keyW + tok::qpGutter) &&
+                  2 * (3 * tok::kb_fieldH + 2 * tok::qpGutter) <= 3 * (2 * tok::kb_keyW + tok::qpGutter),
+              "the popup pictures fit the fan sheet, three rows of four cells at most");
+
+void Keyboard::hold_stop()
+{
+    rest_at_ = -1;
+    if (hold_ == HoldReady)
+        hold_ = HoldOff;
+}
+
+bool Keyboard::hold_key(int code) const
+{
+    return accents_on_ && code >= kChar && req_.kind == KbKind::Text && !secret_text() && qwerty() && !kana();
+}
+
+int64_t Keyboard::hold_wake(int64_t now) const
+{
+    int hold = ms(tok::input_keyHoldMs);
+    if (rest_at_ < 0 || hold_ >= HoldOpen)
+        return -1;
+    return hold_ == HoldReady ? std::max(rest_at_ + hold, now + 1) : rest_at_ + hold / 2;
+}
+
+bool Keyboard::hold_tick(int64_t now, bool whole)
+{
+    int hold = ms(tok::input_keyHoldMs);
+    if (!open_ || rest_at_ < 0 || hold_ >= HoldOpen)
+        return false;
+    if (hold_ == HoldOff && now >= rest_at_ + hold / 2) {
+        if (prepare_forms())
+            hold_ = HoldReady;
+        else
+            rest_at_ = -1;
+    }
+    if (hold_ != HoldReady || now < rest_at_ + hold || !whole || fan_owed_ || fan_behind())
+        return false;
+    hold_ = HoldOpen;
+    form_ = 0;
+    from_x_ = last_x_;
+    from_y_ = last_y_;
+    forms_at_ = now;
+    return true;
+}
+
+bool Keyboard::prepare_forms()
+{
+    Key key{}, cell{};
+    for (int i = 0; i < qkeys_n_; i++)
+        if (qkeys_[i].code == down_)
+            key = qkeys_[i];
+    if (key.w <= 0 || !press_cell(cell))
+        return false;
+    uint32_t c = (uint32_t)(down_ - kChar), more[kLetterFormsMax];
+    c = shift_ && letter(c) ? c - 'a' + 'A' : c;
+    int n = letter_forms(c, more) + 1;
+    if (n < 2)
+        return false;
+    KbForms s;
+    s.n = n;
+    s.ch[0] = c;
+    std::copy(more, more + n - 1, s.ch + 1);
+    fx hh = tok::kb_fieldH / 2, g = tok::qpGutter, step = tok::kb_fieldH + g;
+    s.dir = key.x + key.w / 2 <= canvas_w_ / 2 + kHalf ? 1 : -1;
+    int rows = (n + 3) / 4;
+    for (; rows <= 3; rows++) {
+        s.cols = (n + rows - 1) / rows;
+        fx end = cell.x + hh + s.dir * (s.cols - 1) * step;
+        if (s.cols == 1 || (end >= hh && end <= canvas_w_ - hh))
+            break;
+    }
+    if (rows > 3)
+        return false;
+    Rect r = px_rect(cell);
+    int w = r.x1 - r.x0, h = r.y1 - r.y0, gap = px(g);
+    for (int i = 0; i < n; i++) {
+        int x = px(cell.x + s.dir * (i % s.cols) * step), y = px(cell.y - i / s.cols * step);
+        s.cell[i] = {x, y, x + w, y + h};
+    }
+    s.frame = px_rect({cell.code, cell.x - g, cell.y - g, cell.w + 2 * g, cell.h + 2 * g});
+    s.all = s.cell[0].unite(s.cell[std::min(n, s.cols) - 1]).unite(s.cell[n - 1]);
+    int full = n / s.cols * s.cols;
+    s.ground[0] = s.cell[0].unite(s.cell[full - 1]).grow(gap);
+    if (full < n) {
+        s.ground[1] = s.cell[full].unite(s.cell[n - 1]).grow(gap);
+        s.ground[1].y1 = s.ground[0].y0;
+    }
+    bool same = prep_forms_ && fan_serial_ && s.n == forms_.n && std::equal(s.ch, s.ch + n, forms_.ch) &&
+                std::equal(s.cell, s.cell + n, forms_.cell, same_rect);
+    forms_ = s;
+    prep_forms_ = true;
+    if (!same)
+        fan_serial_++;
+    return true;
+}
+
+bool Keyboard::forms_up(int64_t now) const
+{
+    return hold_ == HoldOpen || (hold_ == HoldShut && now < shut_at_ + ms(tok::motion_volumeTouchClose));
+}
+
+bool Keyboard::form_point(int i, fx& x, fx& y) const
+{
+    if (hold_ != HoldOpen || i < 0 || i >= forms_.n)
+        return false;
+    fx step = tok::kb_fieldH + tok::qpGutter;
+    x = from_x_ + forms_.dir * (i % forms_.cols) * step;
+    y = from_y_ - i / forms_.cols * step;
+    return true;
+}
+
+int Keyboard::form_at(fx x, fx y) const
+{
+    int64_t step = tok::kb_fieldH + tok::qpGutter, near = step * step;
+    int best = -1;
+    for (int i = 0; i < forms_.n; i++) {
+        int64_t dx = (int64_t)x - from_x_ - forms_.dir * (i % forms_.cols) * step,
+                dy = (int64_t)y - from_y_ + i / forms_.cols * step, d = dx * dx + dy * dy;
+        if (d < near || (best < 0 && d == near)) {
+            best = i;
+            near = d;
+        }
+    }
+    return best;
+}
+
+void Keyboard::type_form()
+{
+    if (form_ < 0 || form_ >= forms_.n)
+        return;
+    std::string s = utf8(forms_.ch[form_]);
+    if (text_.size() + s.size() > req_.max)
+        return;
+    if (shift_ == 1 && letter((uint32_t)(down_ - kChar)))
+        shift_ = 0;
+    text_ += s;
+    edits_++;
+}
+
+Rect Keyboard::form_box(int i) const
+{
+    int w = forms_.all.x1 - forms_.all.x0 + 2, h = forms_.all.y1 - forms_.all.y0 + 2;
+    int cw = forms_.cell[0].x1 - forms_.cell[0].x0 + 2, ch = forms_.cell[0].y1 - forms_.cell[0].y0 + 2;
+    if (i < 2)
+        return {0, i * h, w, (i + 1) * h};
+    return {(i - 2) * cw, 2 * h, (i - 1) * cw, 2 * h + ch};
+}
+
+void Keyboard::forms_paint(Fonts& f)
+{
+    Surface v = fan_view(0);
+    std::vector<uint8_t>& out = fan_cov_[0];
+    bool fresh = out.size() != (size_t)v.w * v.h;
+    if (fresh)
+        out.assign((size_t)v.w * v.h, 0);
+    int q = fan_slot(0).x1, w = forms_.cell[0].x1 - forms_.cell[0].x0, h = forms_.cell[0].y1 - forms_.cell[0].y0;
+    if (fan_px_.w != q || fan_px_.h != q)
+        fan_px_ = Buffer(q, q);
+    Surface ps = fan_px_.surface();
+    std::vector<uint8_t>& cov = fan_tmp_;
+    cov.resize((size_t)ps.w * ps.h);
+    auto solid = [&](Rect r, uint8_t a) {
+        for (int y = r.y0; y < r.y1; y++)
+            for (int x = r.x0; x < r.x1; x++)
+                out[v.index(x, y)] = a;
+    };
+    TextStyle gs = role::letterGlyph.style();
+    gs.tcase = Case::Mixed;
+    uint32_t epoch = f.owed_epoch(), misses = f.fallback_misses();
+    bool drawn = true;
+    auto glyph = [&](int i, int x0, int y0) {
+        std::fill(cov.begin(), cov.end(), 0);
+        Canvas c(ps, cov.data());
+        drawn = centered(c, f, gs, utf8(forms_.ch[i]), {1, 1, 1 + w, 1 + h}, kWhite, 256) && drawn;
+        for (int y = 0; y < h + 2; y++)
+            for (int x = 0; x < w + 2; x++)
+                out[v.index(x0 + x, y0 + y)] = cov[ps.index(x, y)];
+    };
+    Rect box[4];
+    for (int k = 0; k < 4; k++) {
+        box[k] = form_box(k);
+        solid(box[k], 0);
+    }
+    for (int i = 1; i < forms_.n; i++) {
+        int x = forms_.cell[i].x0 - forms_.all.x0, y = forms_.cell[i].y0 - forms_.all.y0;
+        solid({x + 1, y + 1, x + 1 + w, y + 1 + h}, 255);
+        glyph(i, x, box[1].y0 + y);
+    }
+    solid(box[2].grow(-1), 255);
+    solid(box[2].grow(-1 - px(tok::letterTileBorderFocused)), 0);
+    glyph(0, box[3].x0, box[3].y0);
+    sheet_ = FanSheet{};
+    sheet_.serial = fan_serial_;
+    fan_owed_ = !drawn || f.owed_epoch() != epoch || f.fallback_misses() != misses;
+    if (fresh)
+        fan_log_[0].clear();
+    else
+        fan_log_[0].add(fan_seq_[0], fan_seq_[0] + 1, box, 4);
+    fan_seq_[0]++;
+}
+
+void Keyboard::forms_ops(Frame& fr, const KbFanLook& l, uint16_t first, uint16_t layer) const
+{
+    if (sheet_.serial != fan_serial_ || !prep_forms_ || forms_.n < 2)
+        return;
+    KbPalette p = colors();
+    bool ring = fan_ringed();
+    uint32_t lit = ring ? palette(ui_scheme()).bg : p.accent;
+    Rect home = forms_.cell[0], plates = form_box(0), frame = form_box(2);
+    fx cx = fx_int(home.x0 + home.x1) / 2, cy = fx_int(home.y0 + home.y1) / 2;
+    int group = alpha256(l.parts), whole = alpha256(l.ground);
+    auto fill = [&](int k, Rect r, uint32_t rgb, int a) {
+        if (Op* o = fr.add(OpKind::Fill, (uint16_t)(first + k))) {
+            o->src = r;
+            o->rgb = rgb;
+            o->a = a;
+            o->rest = l.rest;
+        }
+    };
+    auto quad = [&](int k, Rect src, int x, int y, fx scale, uint32_t rgb, int a) {
+        if (Op* o = fr.add(OpKind::Quad, (uint16_t)(first + k))) {
+            o->layer = layer;
+            o->version = fan_seq_[0];
+            o->src = src;
+            o->rgb = rgb;
+            o->a = a;
+            o->sample = scale == kOne ? Sample::Nearest : Sample::Linear;
+            o->rest = l.rest;
+            o->xf.scale = scale;
+            o->xf.x = cx + fx_mul(fx_int(x) - cx, scale);
+            o->xf.y = cy + fx_mul(fx_int(y) - cy, scale);
+        }
+    };
+    auto ex = [&](int x) { return fx_round(cx + fx_mul(fx_int(x) - cx, l.size)); };
+    auto ey = [&](int y) { return fx_round(cy + fx_mul(fx_int(y) - cy, l.size)); };
+    for (int k = 0; k < 2; k++)
+        if (Rect g = forms_.ground[k]; !g.empty())
+            fill(k, {ex(g.x0), ey(g.y0), ex(g.x1), ey(g.y1)}, p.ground, group);
+    int ox = forms_.all.x0 - 1, oy = forms_.all.y0 - 1;
+    quad(2, plates, ox, oy, l.size, p.key_pressed, group);
+    if (l.k != kOne)
+        fill(6, forms_.frame, p.ground, whole);
+    if (l.pick > 0) {
+        Rect c = forms_.cell[l.pick];
+        quad(3, Rect{c.x0 - ox, c.y0 - oy, c.x1 - ox, c.y1 - oy}.grow(1), ox, oy, l.size, lit, group);
+        if (ring)
+            quad(4, frame, c.x0 - 1 - frame.x0, c.y0 - 1 - frame.y0, l.size, p.key_text, group);
+    }
+    quad(5, form_box(1), ox, oy - plates.y1, l.size, p.key_text, group);
+    fill(7, home, l.pick == 0 ? lit : p.key_pressed, whole);
+    if (l.pick == 0 && ring)
+        quad(8, frame, home.x0 - 1 - frame.x0, home.y0 - 1 - frame.y0, kOne, p.key_text, whole);
+    Rect head = form_box(3);
+    quad(9, head, home.x0 - 1 - head.x0, home.y0 - 1 - head.y0, kOne, p.pick_text, whole);
+}
+
 Rect Keyboard::fan_slot(int i)
 {
     int q = std_px(2 * tok::kb_keyW + tok::qpGutter) + 2, c = std_px(tok::kb_fieldH) + 2;
@@ -1527,6 +1836,10 @@ void Keyboard::fan_paint(Fonts& f)
     Scope scope(Fit::Kept, "kbd");
     if (sheet_.serial == fan_serial_ && !fan_cov_[0].empty() && !fan_owed_)
         return;
+    if (prep_forms_) {
+        forms_paint(f);
+        return;
+    }
     bool fresh[2] = {};
     for (int k = 0; k < 1 + prep_ring_; k++) {
         Surface v = fan_view(k);
@@ -1631,6 +1944,10 @@ void Keyboard::fan_paint(Fonts& f)
 void Keyboard::fan_ops(Frame& fr, const KbFanLook& l, uint16_t first, uint16_t layer, uint16_t rings) const
 {
     Scope scope(Fit::Kept, "kbd");
+    if (l.on && l.forms) {
+        forms_ops(fr, l, first, layer);
+        return;
+    }
     if (!l.on || sheet_.serial != fan_serial_ || sheet_.q <= 0)
         return;
     KbPalette p = colors();

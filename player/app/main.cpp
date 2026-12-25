@@ -13787,6 +13787,43 @@ std::string fonts_dir();
                     at = flick(at, code, d, false);
                 }
             }
+            if (how == "hold" && fl.size() > 1) {
+                int want = KbLetters, code = 0, cell = 0;
+                KbDir d = KbDir::Tap;
+                char h = fl[1] == "ask" ? '?' : fl[1] == "bang" ? '!' : fl[1][0];
+                auto slide = [&](int t0, int dur, int from, int to, Ev k) {
+                    int n = std::max(1, dur / kStep);
+                    for (int i = 1; i <= n; i++)
+                        acts.push_back({t0 + i * dur / n, [&app, &kb, &broken, from, to, i, n, k](int t) {
+                                            fx x0, y0, x1, y1;
+                                            if (!kb.form_point(from, x0, y0) || !kb.form_point(to, x1, y1)) {
+                                                fprintf(stderr, "funeos: shot: the held key shows no cell %d\n", to);
+                                                broken = true;
+                                                return;
+                                            }
+                                            fx x = x0 + (x1 - x0) / n * i, y = y0 + (y1 - y0) / n * i;
+                                            app.event(std_event({k, t, i < n ? x : x1, i < n ? y : y1}), t);
+                                        }});
+                    cell = to;
+                };
+                if (kb.key_of((unsigned char)h, want, code, d)) {
+                    at = page_to(at, pg, want);
+                    if (h >= 'A' && h <= 'Z')
+                        at = flick(at, Keyboard::Shift, KbDir::Tap, true);
+                    at = flick(at, code, d, false) + (int)(tok::input_keyHoldMs >> kFxBits) - 60;
+                    slide(at + 2 * kStep, 0, 0, 0, Ev::TouchMove);
+                    for (size_t i = 2; i < fl.size(); i++)
+                        if (int to = atoi(fl[i].c_str()); to > 0) {
+                            bool quick = flag("quick");
+                            slide(at + (quick ? 2 * kStep : 400), quick ? 0 : 150, cell, to, Ev::TouchMove);
+                            at += quick ? 0 : 550;
+                        }
+                    if (flag("up")) {
+                        slide(at + 300, 0, cell, cell, Ev::TouchUp);
+                        at += 300;
+                    }
+                }
+            }
             if (how == "knob" || how == "knobpetal")
                 at = knob(at, 4);
             if (how == "knobrow2")

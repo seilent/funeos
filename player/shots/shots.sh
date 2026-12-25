@@ -210,6 +210,10 @@ if [[ $qwerty == 1 ]]; then
         kb:500:knob kb:500:knobrow2 kb:500:discard kb:500:paircode kb:500:usb kb:500:refused kb:500:row kb:500:devecho
         kb:500:press:q kb:500:press:p kb:500:press:a kb:500:press:l kb:500:press:z kb:500:press:m kb:500:press:at
         kb:500:press:q:lime
+        kb:500:hold:a kb:500:hold:e kb:500:hold:t kb:500:hold:n kb:500:hold:s kb:500:hold:g kb:500:hold:z kb:500:hold:o
+        kb:500:hold:l kb:500:hold:ask kb:500:hold:bang kb:500:hold:I kb:500:hold:S kb:500:hold:a:5 kb:500:hold:a:5:lime
+        kb:50:hold:a:5:quick kb:500:hold:a:5:up kb:50:hold:a kb:150:hold:a kb:500:hold:a:1:5:up
+        kb:500:hold:a:accentoff kb:500:hold:a:5:accentoff kb:50:hold:a:5:quick:accentoff kb:500:hold:a:1:5:up:accentoff
         kb:500:path:7:row kb:500:path:7:back kb:500:path:9:far kb:500:path:1:swap kb:500:path:2:c
         kb:300:cycle kb:500:cycle)
 fi

@@ -520,8 +520,20 @@ void ArtistPage::load(uint32_t artist)
     rows_up_ = false;
 }
 
-void ArtistPage::open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_t now)
+void ArtistPage::head(bool homed)
 {
+    if (homed_ == homed)
+        return;
+    homed_ = homed;
+    const Role& r = homed ? role::pageHeader : role::pivotActive;
+    chrome_.set_row_case(r.tcase);
+    chrome_.set_row_weight(r.weight);
+    chrome_.measure(fonts_, homed ? "music" : "artists", {"albums", "songs"});
+}
+
+void ArtistPage::open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_t now, bool homed)
+{
+    head(homed);
     snap_ = std::move(s);
     load(artist);
     if (lay_name())

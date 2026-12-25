@@ -134,7 +134,7 @@ enum class FirstStep : uint8_t { Welcome, Wifi, Date, Updates, Online, Home, Col
 
 struct StackEntry {
     PageId id = PageId::Hub;
-    bool from = false;
+    bool from = false, homed = false;
     PageId src = PageId::Hub;
     int pivot = -1;
     std::string word;
@@ -2731,6 +2731,10 @@ private:
     std::string search_word(const SearchHits& h) const;
     std::vector<uint32_t> go_targets(const Snapshot& lib, uint32_t track) const;
     void open_track_artists(int64_t now);
+    bool np_line(int line, Kind& k, uint32_t& idx) const;
+    void np_line_tap(int line, int64_t now);
+    void np_go(PageId to, uint32_t idx, int64_t now);
+    void np_go_tick(int64_t now);
     void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob);
     void open_queue(int64_t now);
     void open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now,
@@ -5263,6 +5267,14 @@ private:
     int64_t search_due_ = -1;
     bool search_kbd_ = false, search_push_ = false, search_clear_ = false;
     std::vector<uint32_t> go_artists_;
+    struct NpGo {
+        PageId to = PageId::Hub;
+        int item = -1;
+        uint64_t key = 0;
+        int64_t at = -1;
+    };
+    NpGo np_go_;
+    int np_line_hold_ = 0;
     std::vector<Item> items_;
     std::vector<Item> items_aside_;
     Phase phase_ = Phase::HomeEnter;

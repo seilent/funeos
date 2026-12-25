@@ -454,7 +454,9 @@ public:
     Rect name_band() const;
     void name_prev(Rect r) { name_prev_ = r; }
     void start();
-    void open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_t now);
+    void open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_t now, bool homed = false);
+    void head(bool homed);
+    bool homed() const { return homed_; }
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void set_artists(std::shared_ptr<const AlbumArtistList> l, int64_t now, bool reload = true);
     void release(int64_t now) override;
@@ -658,6 +660,7 @@ private:
     HeadLines name_;
     LineEdges name_edge_;
     Chrome chrome_;
+    bool homed_ = false;
     PivotMotion motion_;
     Surface scratch_;
     int from_pivot_ = 0;

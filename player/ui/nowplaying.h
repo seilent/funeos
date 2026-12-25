@@ -128,7 +128,21 @@ constexpr NpLay np_lay()
 
 class NowPlaying {
 public:
-    enum class Act { None, Back, Queue, Favorite, LyricsSheet, Lyrics, Controls, SkipBack, SkipAhead, Speed };
+    enum class Act {
+        None,
+        Back,
+        Queue,
+        Favorite,
+        LyricsSheet,
+        Lyrics,
+        Controls,
+        SkipBack,
+        SkipAhead,
+        Speed,
+        Artist,
+        Album
+    };
+    enum Line { kLineTitle, kLineArtist, kLineAlbum };
     enum WakeBand { kWakeTop, kWakeText, kWakeArt, kWakeTimes, kWakeTitle, kWakeNext, kWakeRings, kWakeBands };
     enum NpPart {
         kPartStatus,
@@ -1007,6 +1021,14 @@ public:
     bool title_focused() const { return title_focus_; }
     bool title_pressed() const;
     bool backdrop_pressed() const;
+    bool line_area(int line, fx& x0, fx& y0, fx& x1, fx& y1) const;
+    int line_at(fx x, fx y) const;
+    int pressed_line() const { return touch_down_ ? line_ : (int)kLineTitle; }
+    void set_lines(bool artist, bool album)
+    {
+        lines_[0] = artist;
+        lines_[1] = album;
+    }
     bool mark_pressed() const { return touch_down_ && mark_down_ && !seeking_ && mark_live_ && mark_shown(); }
     void hold_presses(int64_t now)
     {
@@ -1232,6 +1254,12 @@ private:
     void draw_lines(Canvas& c, const TextStyle& st, const std::string& s, const TextBlock& b, int x64, int base, int gap,
                     int a, Rect clip, bool cull = false);
     size_t title_glow_text(const Shown& t, const Drop& d, int dy);
+    bool glow_cut(const Drop& d) const;
+    static int glow_head(int line) { return line == kLineTitle ? 3 : line; }
+    static const Role& glow_role(int line)
+    {
+        return line == kLineArtist ? kArtistRole : line == kLineAlbum ? kAlbumRole : kTitleRole;
+    }
     const Shown& screen_text() const { return slide_held(slide_now_) ? held_ : shown_; }
     fx ring_y() const { return nav_ ? np_lay().ring_nav_y : np_lay().ring_y; }
     fx lyric_end() const { return nav_ ? np_lay().lyric_nav_bottom : np_lay().lyric_bottom; }
@@ -1713,7 +1741,9 @@ private:
     int64_t ground_ = -1;
     int64_t next_tick_ = -1;
     bool lines_held_ = false, apart_ = false, skip_lines_ = false, strip_apart_ = false, skip_strip_ = false;
-    bool touch_down_ = false, mark_down_ = false;
+    bool touch_down_ = false, mark_down_ = false, lines_[2] = {};
+    int line_ = kLineTitle;
+    uint32_t press_track_ = kNone;
     fx touch_x_ = 0, touch_y_ = 0;
     Press press_[5];
     PressGlow title_glow_;

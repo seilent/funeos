@@ -636,20 +636,28 @@ void NowPlaying::draw_lines(Canvas& c, const TextStyle& st, const std::string& s
 
 size_t NowPlaying::title_glow_text(const Shown& t, const Drop& d, int dy)
 {
-    const TextBlock& b = d.head[3];
+    int line = std::max(0, title_glow_.key()), h = glow_head(line);
+    const std::string& s = line == kLineArtist ? t.artist : line == kLineAlbum ? t.album_title : t.title;
+    const TextBlock& b = d.head[h];
     size_t n = std::max<size_t>(1, b.lines.size());
     glow_text_room(title_text_, n);
     for (size_t i = 0; i < n; i++) {
         GlowText& g = title_text_[i];
-        g.st = title_role().style();
+        g.st = glow_role(line).style();
         if (b.lines.size() > 1)
-            g.s.assign(t.title, b.lines[i].first, b.lines[i].second - b.lines[i].first);
+            g.s.assign(s, b.lines[i].first, b.lines[i].second - b.lines[i].first);
         else
-            g.s.assign(t.title);
+            g.s.assign(s);
         g.x64 = to64(tok::npTextX);
-        g.base = d.base[3] + (int)i * d.gap[3] + dy;
+        g.base = d.base[h] + (int)i * d.gap[h] + dy;
     }
     return n;
+}
+
+bool NowPlaying::glow_cut(const Drop& d) const
+{
+    int line = std::max(0, title_glow_.key());
+    return line == kLineTitle ? d.cut & 1 : line == kLineAlbum && d.album_cut;
 }
 
 const Image* NowPlaying::fit_art(int slot, const Image* src, int side, uint64_t gen)
@@ -3751,12 +3759,16 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     }
     TextStyle ts = title_role().style();
     {
-        Ink ink(c, InkRole::Plane, kPartTitle);
-        if (title_glow_.key() >= 0) {
+        int line = title_glow_.key();
+        Ink ink(c, InkRole::Plane, line == kLineArtist ? kPartArtist : line == kLineAlbum ? kPartAlbum : kPartTitle);
+        if (line >= 0) {
             size_t n = title_glow_text(t, dr, 0);
-            if (!title_glow_.draw(c, fonts_, title_text_, n, row_clip(text_clip, dr.cut & 1), {}, now))
+            if (!title_glow_.draw(c, fonts_, title_text_, n, row_clip(text_clip, glow_cut(dr)), {}, now))
                 mark(kSiteGlowDraw);
         }
+    }
+    {
+        Ink ink(c, InkRole::Plane, kPartTitle);
         draw_lines(c, ts, t.title, dr.head[3], to64(tok::npTextX), dr.base[3], dr.gap[3],
                    alpha256(title_role().alpha) * parts.title >> 8, row_clip(text_clip, dr.cut & 1));
     }
@@ -4978,10 +4990,34 @@ bool NowPlaying::title_pressed() const
            touch_y_ < title_bottom() && !slot_took(touch_x_, touch_y_);
 }
 
+bool NowPlaying::line_area(int line, fx& x0, fx& y0, fx& x1, fx& y1) const
+{
+    Scope scope(Fit::Kept, "np");
+    if (variant_ || lyrics_shown() || shown_.track == kNone)
+        return false;
+    Rect p[kParts];
+    part_rects(p);
+    const Rect& r = p[line == kLineArtist ? kPartArtist : kPartAlbum];
+    x0 = tok::npTextX;
+    x1 = tok::npTextRight;
+    y0 = fx_div(fx_int(r.y0), ppu());
+    y1 = fx_div(fx_int(r.y1), ppu());
+    return y1 > y0;
+}
+
+int NowPlaying::line_at(fx x, fx y) const
+{
+    fx x0, y0, x1, y1;
+    for (int line : {kLineArtist, kLineAlbum})
+        if (lines_[line - kLineArtist] && line_area(line, x0, y0, x1, y1) && x >= x0 && x < x1 && y >= y0 && y < y1)
+            return line;
+    return kLineTitle;
+}
+
 bool NowPlaying::backdrop_pressed() const
 {
     Scope scope(Fit::Kept, "np");
-    if (!touch_down_ || seeking_)
+    if (!touch_down_ || seeking_ || line_)
         return false;
     fx x = touch_x_, y = touch_y_;
     if (back_ring_hit(x, y, kNpBackRing))
@@ -5125,8 +5161,10 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
     Event e = scoped(in);
     if (e.kind != Ev::TouchMove && e.kind != Ev::TouchUp)
         touched(now);
-    if (e.kind == Ev::TouchDown)
+    if (e.kind == Ev::TouchDown) {
         knob_at_ = -1;
+        line_ = kLineTitle;
+    }
     if (seeking_ && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)) {
         seek_x_ = e.x;
         seek_dirty_ = true;
@@ -5172,8 +5210,11 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
         if (drag_.armed)
             slide_aim();
         press_down(e.x, e.y, now);
-        if (title_pressed()) {
-            title_glow_.down(0, now);
+        line_ = mark_down_ || back_ring_hit(e.x, e.y, kNpBackRing) || ring_hit(e.x, e.y) >= 0 ? kLineTitle
+                                                                                              : line_at(e.x, e.y);
+        press_track_ = shown_.track;
+        if (line_ || title_pressed()) {
+            title_glow_.down(line_, now);
             mark(kSiteEventGlow);
         }
         if (e.x >= tok::npTextX && e.x < tok::canvasW - tok::edge && e.y >= kTitleTop + title_du() &&
@@ -5251,6 +5292,8 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
             return Act::Queue;
         if (slid)
             return Act::None;
+        if (int line = std::exchange(line_, kLineTitle))
+            return press_track_ != shown_.track ? Act::None : line == kLineArtist ? Act::Artist : Act::Album;
         if (art_hit(x, y))
             return Act::Controls;
         return Act::None;
@@ -5402,8 +5445,9 @@ Rect NowPlaying::glow_ink_box() const
 {
     Scope scope(Fit::Kept, "np");
     const Drop& d = kept_.text >= 0 ? kept_.drop : drop_ref(text_held_ ? held_ : shown_);
-    int p = title_role().style().px, base = d.base[3];
-    int last = base + std::max(0, (int)d.head[3].lines.size() - 1) * d.gap[3];
+    int line = std::max(0, title_glow_.key()), h = glow_head(line);
+    int p = glow_role(line).style().px, base = d.base[h];
+    int last = base + std::max(0, (int)d.head[h].lines.size() - 1) * d.gap[h];
     int y0 = std::clamp(base - fonts_.ink_ascent(p) - kGlowPad, 0, kPortraitH);
     return Rect{0, y0, kPortraitW, std::min(kPortraitH, last + fonts_.ink_descent(p) + kGlowPad)};
 }
@@ -6805,7 +6849,7 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
         const Shown& t = h ? h->shown : kept_.text >= 0 ? kept_.shown : text_held_ ? held_ : shown_;
         const Drop& d = h ? h->drop : kept_.text >= 0 ? kept_.drop : drop_ref(t);
         size_t n = title_glow_text(t, d, oy);
-        if (!title_glow_.draw(c, fonts_, title_text_, n, row_clip(text_clip, d.cut & 1), {}, h ? h->at : rest_at_,
+        if (!title_glow_.draw(c, fonts_, title_text_, n, row_clip(text_clip, glow_cut(d)), {}, h ? h->at : rest_at_,
                               parts_.content))
             mark(kSiteContentGlow);
         break;

@@ -13226,6 +13226,47 @@ std::string fonts_dir();
             std_tap(at + 600, np_lay().ring_x[1], np_lay().slot_y[1]);
             end = at + 650 + num(1, 0);
         }
+#ifndef FD_ALSA
+    } else if (kind == "npline") {
+        std::string how = f.size() > 2 ? f[2] : "artist";
+        bool album = how.rfind("album", 0) == 0;
+        std::string act = how.substr(std::min(how.size(), strlen(album ? "album" : "artist")));
+        if ((!album && how.rfind("artist", 0) != 0) ||
+            (!act.empty() && act != "hold" && act != "go" && act != "back" && act != "key" && act != "many")) {
+            fprintf(stderr, "funeos: npline needs artist or album, alone or with hold, go, back, key or many\n");
+            broken = true;
+        }
+        int at = now_playing(kAlbumPivot, 1) + 1000;
+        if (act == "many") {
+            uint32_t t = 0, n = snap ? snap->tracks() : 0;
+            while (t < n && snap->track_artists_end(t) - snap->track(t).artist_first < 2)
+                t++;
+            if (t == n) {
+                fprintf(stderr, "funeos: no song with two artists\n");
+                broken = true;
+            } else {
+                acts.push_back({at, [&player, t](int) { player.play({t}, 0, PlayIntent::InOrder); }});
+            }
+            at += 1000;
+        }
+        fx x = tok::npTextX + fx_int(40), y = (album ? tok::npAlbumY : tok::npArtistY) - fx_int(6);
+        if (act.empty()) {
+            std_ev(at, Ev::TouchDown, x, y);
+        } else if (act == "hold") {
+            std_ev(at, Ev::TouchDown, x, y);
+            std_ev(at + 900, Ev::TouchUp, x, y);
+        } else {
+            std_tap(at, x, y);
+            at += 50;
+        }
+        if (act == "key")
+            key(at + 300, Ev::VolUp);
+        if (act == "back") {
+            at += 3000;
+            key(at, Ev::KnobDouble);
+        }
+        end = at + num(1, 1000);
+#endif
     } else if (kind.rfind("bt", 0) == 0) {
         app.set_bt(&shot_bt_send);
         int ms = num(1, 500);
@@ -15524,7 +15565,7 @@ std::string fonts_dir();
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "find:MS:vol|sheet|title|artist|loading|results|nothing|nonet|cardfull|failed[:DETENTS], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, npalbum:MS:clear|cut:@ALBUM, npalbum:MS:title|titlenext|titlenav:@TITLE, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
+                        "nptitle:MS, npswap:MS, npline:MS:artist|album[hold|go|back|key|many], npartist:MS, nphour:MS, npalbum:MS:clear|cut:@ALBUM, npalbum:MS:title|titlenext|titlenav:@TITLE, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubalbumslong|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings|playlists[:in]], t4n:MS, t4nback:MS[:artist|album][:key|in][:qpoff], t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], albcol:MS:@ALBUM, t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread], bookkeys:MS[:slow|:long|:rings][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "

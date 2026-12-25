@@ -566,7 +566,9 @@ shot_list+=("${lymode_list[@]}" "${lydim_list[@]}" "${lyfade_list[@]}"
     "${lycue_list[@]}" "${lyslide_list[@]}" "${lyoff_list[@]}")
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(find:1000:vol find:1000:vol:1 find:1000:sheet
     find:1000:sheet:1 find:1000:title find:1000:artist find:1000:loading find:1000:results find:1000:nothing
-    find:1000:nonet find:1000:cardfull find:1000:failed)
+    find:1000:nonet find:1000:cardfull find:1000:failed npline:1000:artist npline:1000:album npline:1500:artisthold
+    npline:1500:albumhold npline:1000:artistmany npline:900:artistgo npline:2500:artistgo npline:2500:albumgo
+    npline:1200:artistback npline:1500:artistkey)
 lybg_list=(lybg:1000:bright lybg:1000:busy lybg:1000:text lybg:1000:small lybg:1000:artist lybg:1000:none
     lybg:1000:tidal lybg:1000:off lybg:1000:bt lybg:40:t10 lybg:40:enter lybg:40:leave)
 [[ $board == v1 || $board == r1 ]] && shot_list+=("${lybg_list[@]}")

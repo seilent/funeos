@@ -497,3 +497,6 @@ pullpage v1,r1,a105,a30 pulldown-page pulldown:{-40+25}:page:accentoff pulldown:
 dragpress v1,r1 artistart-cancel rowpress:{0+22}:artistart:cancel:series:accentoff rowpress:1500:artistart:cancel:series:accentoff
 dragpress v1,r1 album-cancel rowpress:{0+22}:album:cancel:series:accentoff rowpress:1500:album:cancel:series:accentoff
 dragpress v1,r1 artistart-held rowpress:{0+22}:artistart:held:series:accentoff rowpress:1500:artistart:held:series:accentoff
+npgo v1,r1,a105 np-artist-go npline:{0+100}:artistgo:accentoff npline:{0+55}:artistback:accentoff npline:{0+12}:artist:accentoff
+npgo v1,r1,a105 np-album-go npline:{0+100}:albumgo:accentoff npline:{0+55}:albumback:accentoff npline:{0+12}:album:accentoff
+npgo v1,r1,a105 np-artist-home t4nback:{0+20}:artist:accentoff t4nback:{0+20}:artist:key:accentoff

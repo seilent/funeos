@@ -204,7 +204,7 @@ struct DevTree::Surf {
         SAct,
         SPart
     };
-    enum NpPart { NpTitle = NowPlaying::kMarkPress + 1, NpArt, NpSeek };
+    enum NpPart { NpTitle = NowPlaying::kMarkPress + 1, NpArt, NpSeek, NpLine };
     enum PagePart { PHeader, PRing, PArt, PHead, PSlide, PField, PRow, PPhone, PBlock, PMiddle, PPrev, PNext };
     enum PanKind { PanBand, PanContent, PanScreen, PanMenu };
     enum class Route { Off, Lock, Guard, Saver, Over, Storage, Home, Qp, Np, Page, None };
@@ -762,6 +762,11 @@ DevTree::Surf::Hit DevTree::Surf::np_hit(App& a, int64_t now, const Event& in)
     p.title_area(x0, y0, x1, y1);
     if (x >= x0 && x < x1 && y >= y0 && y < y1)
         return {SNp, NpTitle};
+    Kind k;
+    uint32_t idx;
+    for (int l : {NowPlaying::kLineArtist, NowPlaying::kLineAlbum})
+        if (a.np_line(l, k, idx) && p.line_area(l, x0, y0, x1, y1) && x >= x0 && x < x1 && y >= y0 && y < y1)
+            return {SNp, NpLine + l};
     return p.art_hit(x, y) ? Hit{SNp, NpArt} : Hit{};
 }
 
@@ -1881,6 +1886,15 @@ void DevTree::Surf::np()
     title.part("title");
     uint8_t tf = p.variant() || p.shown_track() == kNone ? kElNoPress : 0;
     emit(title, unit_rect(x0, y0, x1, y1), 0, tf, {SNp, NpTitle});
+    Kind k;
+    uint32_t idx;
+    for (int l : {NowPlaying::kLineArtist, NowPlaying::kLineAlbum}) {
+        if (!app.np_line(l, k, idx) || !p.line_area(l, x0, y0, x1, y1))
+            continue;
+        Id id("np");
+        id.part(l == NowPlaying::kLineArtist ? "artist" : "album");
+        emit(id, unit_rect(x0, y0, x1, y1), 0, 0, {SNp, NpLine + l});
+    }
     p.art_area(x0, y0, x1, y1);
     Id art("np");
     art.part("art");
@@ -1993,6 +2007,10 @@ bool DevTree::Surf::np_press(App& a, Id& id)
             id.part(ring_name(p, i));
             return true;
         }
+    if (int l = p.pressed_line()) {
+        id.part(l == NowPlaying::kLineArtist ? "artist" : "album");
+        return true;
+    }
     if (p.title_pressed()) {
         id.part("title");
         return true;

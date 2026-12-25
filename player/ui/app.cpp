@@ -904,7 +904,7 @@ constexpr size_t kLeaveOwes = 8;
 constexpr int kLeaveRetries = 3;
 constexpr int kMenuRects = 33;
 constexpr int kWholeDecays = 3;
-constexpr int64_t kNpVarWaitMs = 1000;
+constexpr int64_t kNpVarWaitMs = 1000, kGoRestMs = 59;
 constexpr int64_t kNpPhonePollMs = 1000;
 constexpr int kNpPageParts = 4;
 #ifdef FD_GL
@@ -8652,8 +8652,11 @@ void App::settle_phase()
     fonts_.settle_mark();
     bool closed = phase_ == Phase::NpExit;
     phase_ = stack_.empty() ? Phase::Home : top() == PageId::Np ? Phase::Np : Phase::Page;
-    if (closed && phase_ == Phase::Home)
+    if (closed && phase_ == Phase::Home) {
         peek_land_at_ = now_;
+        if (np_go_.item >= 0)
+            np_go_.at = phase_end_ + kGoRestMs;
+    }
     if (phase_ == Phase::Np)
         np_.touched(now_);
     else
@@ -8674,6 +8677,7 @@ void App::stack_root(PageId id)
 {
     StackEntry e{id};
     e.key = page_key(id);
+    e.homed = id == PageId::Artist && artist_.homed();
     e.serial = ++entry_serial_;
     stack_.assign(1, e);
 }
@@ -8762,7 +8766,7 @@ bool App::entry_found(const StackEntry& e, uint32_t& i) const
     i = kNone;
     if (e.id != PageId::Artist && e.id != PageId::Album)
         return true;
-    if (e.key == page_key(e.id))
+    if (e.key == page_key(e.id) && (e.id != PageId::Artist || e.homed == artist_.homed()))
         return e.id == PageId::Artist ? artist_.artist() != kNone : album_.album() != kNone;
     i = entry_index(e);
     return i != kNone;
@@ -8773,7 +8777,7 @@ void App::reopen_entry(const StackEntry& e, uint32_t i, int64_t now)
     if (i == kNone)
         return;
     if (e.id == PageId::Artist) {
-        artist_.open(hub_.library(), i, now);
+        artist_.open(hub_.library(), i, now, e.homed);
         artist_.restore(e.view_pivot, e.view_off, e.view_focus, now);
     } else {
         album_.open(hub_.library(), i, player_, now);
@@ -8788,6 +8792,7 @@ namespace {
 StackEntry unlinked(const StackEntry& o)
 {
     StackEntry e{o.id};
+    e.homed = o.homed;
     e.key = o.key;
     e.serial = o.serial;
     e.view_pivot = o.view_pivot;
@@ -23399,7 +23404,7 @@ bool App::sheet_find(SheetAsk& a)
             verbs.push_back("remove from history");
         return true;
     }
-    if (phase_ == Phase::Np) {
+    if (phase_ == Phase::Np && !np_line_hold_) {
         std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
         uint32_t track = np_.shown_track();
         if (player_ && remote_track(track)) {
@@ -23431,7 +23436,8 @@ bool App::sheet_find(SheetAsk& a)
         }
         return true;
     }
-    if (phase_ != Phase::Page)
+    bool line = phase_ == Phase::Np;
+    if (phase_ != Phase::Page && !line)
         return false;
     if (top() == PageId::Eq || (top() == PageId::Bt && bt_page_.pivot() == BtPage::Eq) ||
         (top() == PageId::UsbDac && usb_dac_page_.pivot() == UsbDacPage::Eq))
@@ -23572,7 +23578,10 @@ bool App::sheet_find(SheetAsk& a)
         }
         return true;
     }
-    if (hub_page(top())) {
+    if (line) {
+        if (!np_line(np_line_hold_, k, idx) || !library_sheet(k, idx, t))
+            return false;
+    } else if (hub_page(top())) {
         if (!hub.target(k, idx) || !library_sheet(k, idx, t))
             return false;
         if (k == Kind::Song) {
@@ -23636,7 +23645,7 @@ bool App::sheet_find(SheetAsk& a)
             verbs.push_back("open book");
         if (marks_ && prefs().quickplay)
             verbs.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
-        if (t.kind == Kind::Song || album_deletable(lib, t.index, t.tracks))
+        if (!line && (t.kind == Kind::Song || album_deletable(lib, t.index, t.tracks)))
             verbs.push_back("delete");
         return true;
     }
@@ -23661,7 +23670,7 @@ bool App::sheet_find(SheetAsk& a)
         if (top() == PageId::History && marks_)
             verbs.push_back("remove from history");
         verbs.push_back("delete");
-    } else if (t.album && album_deletable(lib, t.index, t.tracks)) {
+    } else if (!line && t.album && album_deletable(lib, t.index, t.tracks)) {
         verbs.push_back("delete");
     }
     return true;
@@ -24183,7 +24192,7 @@ bool App::pressed_item() const
     if (phase_ == Phase::Home)
         return qp_front_ && !touch_menu_ && qp_.pressed_tile();
     if (phase_ == Phase::Np)
-        return np_.title_pressed();
+        return np_.title_pressed() || np_.pressed_line();
     if (phase_ != Phase::Page)
         return false;
     switch (top()) {
@@ -24921,13 +24930,15 @@ void App::long_press(int64_t now)
         cancel_touch();
         return;
     }
+    np_line_hold_ = phase_ == Phase::Np ? np_.pressed_line() : 0;
     SheetTarget t;
-    if (!sheet_target(t))
-        return;
-    cancel_touch();
-    if (phase_ == Phase::Np)
-        np_.clear_title_focus();
-    open_sheet(now);
+    if (sheet_target(t)) {
+        cancel_touch();
+        if (phase_ == Phase::Np)
+            np_.clear_title_focus();
+        open_sheet(now);
+    }
+    np_line_hold_ = 0;
 }
 
 void App::open_jump(int64_t now)
@@ -25741,6 +25752,10 @@ void App::accept_menu(int64_t now, bool knob)
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
         full_redraw("accept_menu");
+        if (phase_ == Phase::Np) {
+            np_go(to, idx, now);
+            return;
+        }
         if (to == PageId::Artist && top() == to) {
             hold_leave(true);
             hold_next_ = true;
@@ -25986,6 +26001,100 @@ void App::open_track_artists(int64_t now)
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
     motion_begin(now);
+}
+
+bool App::np_line(int line, Kind& k, uint32_t& idx) const
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    uint32_t t = np_.shown_track();
+    if (line == NowPlaying::kLineTitle || !lib || !player_ || player_->library() != lib || t >= lib->tracks())
+        return false;
+    const LibTrack& at = lib->track(t);
+    if (line == NowPlaying::kLineAlbum) {
+        k = Kind::Album;
+        idx = at.album;
+        return at.album < lib->albums();
+    }
+    if (books_on() && at.kind)
+        return false;
+    k = Kind::Artist;
+    for (uint32_t i = at.artist_first; i < lib->track_artists_end(t); i++) {
+        idx = lib->track_artist(i);
+        if (artist_row(*lib, artist_list().get(), idx))
+            return true;
+    }
+    return false;
+}
+
+void App::np_line_tap(int line, int64_t now)
+{
+    Kind k;
+    uint32_t idx;
+    if (!np_line(line, k, idx))
+        return;
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    uint32_t t = np_.shown_track();
+    go_artists_.clear();
+    if (k == Kind::Artist)
+        for (uint32_t i = lib->track(t).artist_first; i < lib->track_artists_end(t); i++)
+            if (artist_row(*lib, artist_list().get(), lib->track_artist(i)))
+                go_artists_.push_back(lib->track_artist(i));
+    if (go_artists_.size() < 2) {
+        np_go(k == Kind::Artist ? PageId::Artist : PageId::Album, idx, now);
+        return;
+    }
+    sheet_ = SheetTarget{};
+    sheet_.index = t;
+    sheet_.title = lib->str(lib->track(t).title);
+    sheet_.named = sheet_.go_artist = true;
+    sheet_verbs_.clear();
+    for (uint32_t a : go_artists_)
+        sheet_verbs_.push_back(artist_name(*lib, a));
+    np_.cancel_touch();
+    np_.clear_title_focus();
+    sheet_menu(menu_, sheet_, sheet_verbs_, -1, now);
+    begin_overlay(Over::Sheet, now);
+}
+
+void App::np_go(PageId to, uint32_t idx, int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (!lib || phase_ != Phase::Np || over_ != Over::None)
+        return;
+    int item = home_word(to == PageId::Album && lib_book(lib.get(), idx) ? "books" : "music");
+    if (item < 0 || go_home_guard(now))
+        return;
+    press_drop(false);
+    uint64_t key = to == PageId::Artist ? artist_key(*lib, idx) : album_key(*lib, idx);
+    move_focus(item, now, false);
+    home_show(item);
+    go_home(now);
+    if (phase_ == Phase::NpExit)
+        np_go_ = {to, item, key, -1};
+}
+
+void App::np_go_tick(int64_t now)
+{
+    bool still = !move_.live() && page_settled();
+    if (still && artist_.homed() && !in_stack(PageId::Artist))
+        artist_.head(false);
+    if (np_go_.item < 0 || (np_go_.at < 0 && phase_ == Phase::NpExit))
+        return;
+    bool rest = np_go_.at >= 0 && still && phase_ == Phase::Home && focus_ == np_go_.item && over_ == Over::None &&
+                !storage_ && !off_ && !po_ && !lock_shown_ && !saver_.visible(now) && !qp_front_ && !pan_drag_;
+    if (rest && now < np_go_.at)
+        return;
+    NpGo go = std::exchange(np_go_, NpGo{});
+    StackEntry e{go.to};
+    e.key = go.key;
+    uint32_t idx = rest ? entry_index(e) : kNone;
+    if (idx == kNone)
+        return;
+    if (go.to == PageId::Artist)
+        artist_.open(hub_.library(), idx, now, true);
+    else
+        album_.open(hub_.library(), idx, player_, now);
+    leave_home(go.to, now, true);
 }
 
 void App::open_search(int64_t now)
@@ -28541,6 +28650,8 @@ void App::event_at(const Event& e, int64_t now)
         return;
     }
     fonts_.input();
+    if (e.kind != Ev::TouchMove && e.kind != Ev::TouchUp && !press_end(e.kind))
+        np_go_ = {};
     int64_t was = ev_ms_;
     ev_ms_ = e.ms;
     if (!held_replay_ && (e.kind == Ev::TouchDown || e.kind == Ev::TouchUp))
@@ -29837,6 +29948,11 @@ void App::handle(Event e, int64_t now)
         np_.set_mark_live(var_at_ < 0);
         np_.set_slide_ok(!dac_held());
         np_.set_bottom_band(nav_on() || gestures_on());
+        if (e.kind == Ev::TouchDown) {
+            Kind k;
+            uint32_t idx;
+            np_.set_lines(np_line(NowPlaying::kLineArtist, k, idx), np_line(NowPlaying::kLineAlbum, k, idx));
+        }
         NowPlaying::Act np_act = np_.event(e, now);
         switch (np_act) {
         case NowPlaying::Act::Back:
@@ -29863,6 +29979,10 @@ void App::handle(Event e, int64_t now)
             break;
         case NowPlaying::Act::Speed:
             open_speed_sheet(now);
+            break;
+        case NowPlaying::Act::Artist:
+        case NowPlaying::Act::Album:
+            np_line_tap(np_act == NowPlaying::Act::Artist ? NowPlaying::kLineArtist : NowPlaying::kLineAlbum, now);
             break;
         case NowPlaying::Act::None:
             break;
@@ -32265,6 +32385,7 @@ void App::tick_at(int64_t now)
     if constexpr (board::kReader)
         read_tick(now);
     find_tick(now);
+    np_go_tick(now);
     row_tick(now);
     if constexpr (board::kStyleUi)
         if (style_on() && band_hold_due(now))
@@ -32670,6 +32791,7 @@ int64_t App::wake_step() const
         take(hits_hub_.press_due(now_));
         take(books_hub_.press_due(now_));
         take(search_due_);
+        take(np_go_.at);
         if ((search_kbd_ || search_push_) && phase_ == Phase::Page && top() == PageId::Search && over_ == Over::None &&
             !storage_)
             take(now_ + 1);
@@ -44576,6 +44698,8 @@ Rect App::line_band(PageId id)
 
 bool App::row_case(PageId id, Case& c, Weight& w) const
 {
+    if (id == PageId::Artist && artist_.homed())
+        return false;
     for (const RowCase& r : kRowCases)
         if (r.id == id) {
             c = r.c;
@@ -45412,10 +45536,12 @@ void App::move_start(MoveKind k, int64_t now)
     if ((k == MoveKind::T2 || k == MoveKind::T3) && e.pivots && move_.has(Part::Pivots, Prop::S)) {
         int left = 0, right = 0;
         PageMove::pivrow_span(e, kPortraitW, left, right);
-        if (backend_.gpu_on() && !backend_.cpu_run())
+        if (backend_.gpu_on() && !backend_.cpu_run()) {
             m.pivrow_due = Rect{left, 0, right, 1};
-        else
+            m.arrive_line = line_band(to);
+        } else {
             pivrow_render(to, left, right);
+        }
     }
     if constexpr (board::kMoveHeadRow)
         if (!to_home && !np_move(k) && (m.rows || !m.arrive_line.empty() || (from_home && grid_page(to))))
@@ -46243,11 +46369,12 @@ void App::move_ops(Frame& f, int64_t at)
         }
     };
     auto zoom = [&](Op* o, fx s, fx px, fx py, fx dy) { place(o, s, px - fx_mul(px, s), py - fx_mul(py, s) + dy); };
-    auto bands = [&](uint16_t op, uint16_t layer, int n, int lead, const int* y, int x1, fx s, fx tx, fx ty, int a) {
+    auto bands = [&](uint16_t op, uint16_t layer, int n, int lead, const int* y, int x1, fx s, fx tx, fx ty, int a,
+                     int top = 0) {
         for (int i = 0; i < n; i++)
             if (Op* o = f.add(OpKind::Quad, (uint16_t)(op + i))) {
                 o->layer = layer;
-                o->src = Rect{0, y[i], i < lead ? kPortraitW : x1, y[i + 1]};
+                o->src = Rect{0, std::clamp(top, y[i], y[i + 1]), i < lead ? kPortraitW : x1, y[i + 1]};
                 o->a = a;
                 o->sample = s == kOne ? Sample::Nearest : Sample::Linear;
                 place(o, s, tx, ty);
@@ -46357,12 +46484,14 @@ void App::move_ops(Frame& f, int64_t at)
     fx rx = fx_int(fx_round(v.at(Part::Content, Prop::X, at))) + fx_mul(kOne - cs, m.xa), ry = fx_mul(kOne - cs, m.ya);
     bool pivrow = m.pivrow_on && v.has(Part::Pivots, Prop::S);
     fx pva = pivrow ? v.at(Part::Pivots, Prop::A, at) : 0;
+    bool named = v.kind() == MoveKind::T2 && !m.arrive_line.empty() && (pivrow || !m.pivrow_due.empty());
     mv_.bands_drawn = !m.to_home && m.arrive_on && ca > 0 && m.rows && m.bands > 0;
     if (m.thumb && !under)
         tile();
     if (m.bands_drawn) {
         int a = alpha256(ca);
-        bands(kMoveBand, pane_id(true), m.bands, m.band_lead, m.band_y, m.bar_x, cs, rx, ry, a);
+        bands(kMoveBand, pane_id(true), m.bands, m.band_lead, m.band_y, m.bar_x, cs, rx, ry, a,
+              named ? m.arrive_line.y1 : 0);
         if (m.tail_on && cs != kOne)
             if (Op* o = f.add(OpKind::Quad, kMoveTail)) {
                 o->layer = kMvTail;
@@ -46388,8 +46517,8 @@ void App::move_ops(Frame& f, int64_t at)
             } else if (cs != kOne && !m.page_image) {
                 o->sample = Sample::Linear;
             }
-            bool cut = pva > 0 && !m.arrive_line.empty() && !m.page_image && !m.rows && cs == kOne &&
-                       v.at(Part::Content, Prop::Y, at) == 0;
+            bool cut = named || (pva > 0 && !m.arrive_line.empty() && !m.page_image && !m.rows && cs == kOne &&
+                                 v.at(Part::Content, Prop::Y, at) == 0);
             o->layer = pane_id(true);
             o->src = cut ? Rect{0, m.arrive_line.y1, kPortraitW, kPortraitH} : kScreen;
             o->a = alpha256(ca);

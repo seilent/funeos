@@ -20283,7 +20283,8 @@ void App::begin_rows(const RowItem& focus, int64_t now)
 void App::update_start(int64_t now)
 {
     constexpr bool upt = board::card_image(board::kUpdateKind);
-    bool list = !fw_recovery_ && ((board::kUpdateKind == board::UpdateKind::V1Ota && board::kRescue) || upt);
+    bool list = !fw_recovery_ && ((board::kUpdateKind == board::UpdateKind::V1Ota && board::kRescue) ||
+                                  board::lists_image(board::kUpdateKind));
     std::string path = upt && fw_recovery_ ? fw_list_.recovery.path : "";
     fw_recovery_ = false;
     const char* guard = !sys_                   ? nullptr

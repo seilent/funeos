@@ -28,6 +28,7 @@ constexpr bool card_image(UpdateKind k)
 {
     return k == UpdateKind::A105Ab || k == UpdateKind::NwRec || k == UpdateKind::InitUpt || k == UpdateKind::RkRec;
 }
+constexpr bool lists_image(UpdateKind k) { return card_image(k) || k == UpdateKind::Ap80Iso; }
 constexpr bool a105_card(UpdateKind k)
 {
     return k == UpdateKind::A105Ab || k == UpdateKind::NwRec || k == UpdateKind::RkRec;

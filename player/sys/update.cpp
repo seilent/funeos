@@ -1100,20 +1100,22 @@ FwList fw_list(const std::string& card, const char* board, uint32_t floor, uint3
                FwClock now, const std::atomic<bool>* cancel, const char* old_key, const std::string& data)
 {
     FwList L;
-    if constexpr (board::card_image(board::kUpdateKind)) {
+    if constexpr (board::lists_image(board::kUpdateKind)) {
         FwWalk w = fw_walk(card, board, kFwEntries, kFwWalkMs, now, false);
         L.images = false;
         L.capped = w.capped;
         L.walk_timed = w.timed;
         std::vector<std::string> at = {card + "/" + board::kUpdateFile};
-        if (!data.empty())
+        if (board::kUpdateKind == board::UpdateKind::Ap80Iso)
+            at.push_back(card + "/" + board::kUpdateOther);
+        else if (!data.empty())
             at.push_back(data + "/" + board::kUpdateFile);
         struct stat st;
         for (const std::string& p : at) {
             if (L.recovery_row || lstat(p.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
                 continue;
             L.recovery.path = p;
-            L.recovery.name = board::kUpdateFile;
+            L.recovery.name = base_of(p);
             L.recovery.size = (int64_t)st.st_size;
             L.recovery.mtime = (int64_t)st.st_mtime;
             L.recovery_row = true;

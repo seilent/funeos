@@ -8540,7 +8540,8 @@ std::string fonts_dir();
                 fl = FwList{};
                 fl.busy = m == "busy";
             }
-            if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+            if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab ||
+                          board::kUpdateKind == board::UpdateKind::Ap80Iso) {
                 fl.images = false;
                 fl.recovery_row = m != "empty" && m != "busy" && m != "nocard";
                 fl.recovery.name = fl.recovery.path = board::kUpdateFile;

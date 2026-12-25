@@ -17836,6 +17836,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_books_by([&library](bool on) { library.set_books(on); });
     app.set_prefs(&prefs);
     app.set_first_start(first_start);
+    app.slice_saver();
     app.set_switch(&swstore);
     if constexpr (board::kHasHold)
         app.switch_pos(sw_held, start_ms);

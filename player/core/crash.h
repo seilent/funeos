@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "crashpath.h"
+#include "fiber.h"
 
 extern "C" char __etext[];
 
@@ -322,6 +323,8 @@ inline void record(int sig, siginfo_t* si, void* uc)
     o.put("\n");
     uint64_t sp = 0;
     bool has = regs(o, uc, sp);
+    if (has && Fiber::on_side((uintptr_t)sp))
+        o.put("side saver-lay\n");
     int ni = g_nimg.load(std::memory_order_acquire);
     for (int i = 0; i < ni; i++) {
         o.put("img ");
@@ -336,7 +339,7 @@ inline void record(int sig, siginfo_t* si, void* uc)
     Out t{g_tail, g_tail + sizeof g_tail};
     t.put("ret");
     uintptr_t hits[kMaxHits];
-    int n = has ? scan((uintptr_t)sp, hits, kMaxHits) : 0;
+    int n = has ? scan(Fiber::past_guard((uintptr_t)sp), hits, kMaxHits) : 0;
     for (int i = 0; i < n; i++) {
         t.put(" ");
         t.num(hits[i]);

@@ -11,6 +11,7 @@
 #include <tuple>
 #include <utility>
 
+#include "../core/fiber.h"
 #include "../core/log.h"
 #include "../core/prof.h"
 #include "../lib/util.h"
@@ -1527,11 +1528,230 @@ const char* Saver::name(int scene)
     return scene >= 0 && scene < kTemplates ? n[scene] : "";
 }
 
+struct Saver::Search {
+    Saver s;
+    Fiber turn;
+    int64_t at = -1, ready_at = -1, ns = 0, longest = 0;
+    int slices = 0, pin = -1, walk_at = 0;
+    size_t deep = 0;
+    uint32_t seed = 0, faces = 0;
+    uint8_t seams = 0;
+    bool walk = false, warm = false, again = false, done = false;
+    explicit Search(Fonts& f) : s(f) {}
+};
+
+Saver::Saver(Fonts& f) : fonts_(f) {}
+
+Saver::~Saver() = default;
+
+void Saver::look() const
+{
+    look_at_ = pair_steps_ + kLookSteps;
+    if (prof::mono_ns() >= slice_end_)
+        turn_->yield();
+}
+
+bool Saver::searching() const { return search_ && !search_->done; }
+
+bool Saver::start_moves() const { return search_ && search_->again; }
+
+void Saver::seek(int64_t at, std::function<void(Saver&)> f)
+{
+    search_ = std::make_unique<Search>(fonts_);
+    Search& q = *search_;
+    q.at = at;
+    q.pin = pin_;
+    q.walk = walk_;
+    q.walk_at = walk_at_;
+    q.seams = seams();
+    q.seed = seed_;
+    q.faces = fonts_.face_gen();
+    Saver& s = q.s;
+    s.want_title_ = want_title_;
+    s.want_artist_ = want_artist_;
+    s.want_album_ = want_album_;
+    s.want_bluetooth_ = want_bluetooth_;
+    s.want_words_ = want_words_;
+    s.pos_ = pos_;
+    s.pos_at_ = pos_at_;
+    s.run_ = run_;
+    s.art_ = art_;
+    s.art_gen_ = art_gen_;
+    seams_to(s);
+    s.pin_ = pin_;
+    s.walk_ = walk_;
+    s.walk_at_ = walk_at_;
+    s.warming_ = true;
+    s.ar_ = ar_;
+    for (Lane& l : s.ar_.lanes) {
+        l.job.reset();
+        l.swap.reset();
+    }
+    s.turn_ = &q.turn;
+    q.turn.start([&s, f = std::move(f)] { f(s); });
+}
+
+bool Saver::search_holds() const
+{
+    const Search& q = *search_;
+    const Saver& s = q.s;
+    return q.seed == seed_ && q.pin == pin_ && q.walk == walk_ && q.walk_at == walk_at_ && q.seams == seams() &&
+           q.faces == fonts_.face_gen() && s.want_title_ == want_title_ && s.want_artist_ == want_artist_ &&
+           s.want_album_ == want_album_ && s.want_bluetooth_ == want_bluetooth_ && s.want_words_ == want_words_;
+}
+
+void Saver::run(Search& q, int64_t ns)
+{
+    prof::Scope sec(prof::SaverArrange);
+    int64_t from = prof::mono_ns();
+    q.s.slice_end_ = ns < 0 ? INT64_MAX : from + ns;
+    bool ui = std::exchange(prof::tl_main, false);
+    q.turn.resume();
+    prof::tl_main = ui;
+    int64_t took = prof::mono_ns() - from;
+    q.ns += took;
+    q.longest = std::max(q.longest, took);
+    q.slices++;
+    q.done = !q.turn.live();
+    if (!q.done)
+        return;
+    q.deep = log_info_on() ? q.turn.depth() : 0;
+    q.turn.drop();
+    q.s.turn_ = nullptr;
+    q.s.look_at_ = INT64_MAX;
+}
+
+void Saver::drop_search(const char* why)
+{
+    if (!search_ || !log_info_on()) {
+        search_.reset();
+        return;
+    }
+    int slices = search_->slices;
+    int64_t spent = search_->ns, from = prof::mono_ns();
+    prof::Use a = prof::use_now();
+    search_.reset();
+    prof::Use b = prof::use_now();
+    log_info("funeos: saver lay dropped by %s after %d slices, %.1f ms, in %.2f ms, faults %ld minor %ld major\n", why,
+             slices, spent / 1e6, (prof::mono_ns() - from) / 1e6, b.minflt - a.minflt, b.majflt - a.majflt);
+}
+
+void Saver::search(int64_t now, bool moving)
+{
+    if (!search_)
+        return;
+    Scope scope(Fit::Kept, "saver");
+    if (!search_holds()) {
+        bool again = search_->again;
+        int64_t at = search_->at;
+        drop_search("text");
+        if (again)
+            seek_words(std::max(at, now));
+        return;
+    }
+    if (search_->done)
+        return;
+    moving = moving || std::any_of(ar_.lanes.begin(), ar_.lanes.end(), [&](const Lane& l) { return lane_in(l, now); });
+    run(*search_, moving ? kSliceMovingNs : kSliceStillNs);
+    if (!search_->done)
+        return;
+    search_->ready_at = now;
+    if (search_->warm)
+        warm_end();
+}
+
+void Saver::say_search(const Search& q, int64_t at) const
+{
+    bool late = q.ready_at > q.at;
+    log_info("funeos: saver lay %s%s steps %lld, slices %d, %.1f ms, longest slice %.1f ms, stack %zu, %s %lld ms\n",
+             name(q.s.ar_.scene), q.warm ? " ahead" : q.again ? " again" : "",
+             (long long)(q.s.laid_steps_ + q.s.pair_steps_), q.slices, q.ns / 1e6, q.longest / 1e6, q.deep,
+             late ? "late" : "ready before", (long long)(late ? at - q.at : at - q.ready_at));
+}
+
+void Saver::move_by(int64_t by)
+{
+    ar_.first_at += ar_.first_at == ar_.scene_at ? by : 0;
+    ar_.start_pos += ar_.read_run && ar_.start_pos >= 0 ? by : 0;
+    ar_.scene_at += by;
+    ar_.read_at += by;
+    for (Lane& l : ar_.lanes) {
+        l.t0 += by;
+        l.out += by;
+        l.on_from += l.on_from >= 0 ? by : 0;
+    }
+}
+
+bool Saver::next_scene(bool other, int64_t at, int64_t now)
+{
+    if (!sliced_) {
+        begin(draw(other), at, false, now);
+        return true;
+    }
+    if (search_ && search_->again)
+        drop_search("scene");
+    if (search_ && !search_->done)
+        return false;
+    if (search_ && take(std::max(at, now + kHeldTickMs), now))
+        return true;
+    at = std::max(at, now);
+    seek(at, [other, at](Saver& s) { s.begin(s.draw(other), at, false, at); });
+    return false;
+}
+
+bool Saver::take(int64_t at, int64_t now)
+{
+    std::unique_ptr<Search> q = std::move(search_);
+    Saver& s = q->s;
+    Art a = art_ ? art_() : Art{};
+    bool gone = a.cover == Cover::None || a.cover == Cover::Failed, art = !q->again && s.ar_.gone != gone;
+    if (art || !time_fits(s.ar_, at)) {
+        log_info("funeos: saver lay %s refused by %s\n", name(s.ar_.scene), art ? "art" : "time");
+        return false;
+    }
+    if (collide_)
+        collide_flush();
+    if (q->again)
+        for (size_t i = 0; i < ar_.lanes.size() && i < s.ar_.lanes.size(); i++) {
+            s.ar_.lanes[i].job = std::move(ar_.lanes[i].job);
+            s.ar_.lanes[i].swap = std::move(ar_.lanes[i].swap);
+        }
+    say_search(*q, at);
+    ar_ = std::move(s.ar_);
+    move_by(at - ar_.scene_at);
+    ar_.step_at = now;
+    pin_ = s.pin_;
+    rows_.clear();
+    bares_.clear();
+    smalls_.clear();
+    heads_.clear();
+    lane_gen_++;
+    skip_end_ = -1;
+    keyed_ = false;
+    if (!q->again)
+        early_tiles(a.id);
+    return true;
+}
+
+void Saver::drop_lead()
+{
+    lead_.reset();
+    drop_search("lead");
+}
+
 void Saver::show(int64_t now, int64_t at)
 {
     Scope scope(Fit::Kept, "saver");
     if (shown_)
         return;
+    if (search_ && search_->warm && search_->at == at && !mv_want_ && search_holds()) {
+        int64_t ns = search_->ns;
+        run(*search_, -1);
+        search_->ready_at = now;
+        log_info("funeos: saver lead rest %.1f ms in one go\n", (search_->ns - ns) / 1e6);
+        warm_end();
+    }
+    drop_search("start");
     std::unique_ptr<Lead> lead = std::move(lead_);
     say_warm(true);
     shown_ = true;
@@ -1597,39 +1817,39 @@ void Saver::go(int64_t now)
     fade_.run(now, fade_.from, kOne, ms(tok::motion_saverFade), Curve::Linear);
 }
 
-size_t Saver::warm(int64_t at)
+void Saver::warm(int64_t at)
 {
     Scope scope(Fit::Kept, "saver");
-    lead_.reset();
+    drop_lead();
     warm_keys_.clear();
     warm_ids_.clear();
     warm_open_ = false;
     if (!fonts_.worker() || visible(at) || mv_want_)
-        return 0;
+        return;
     warm_ns_ = prof::mono_ns();
     drop_window();
-    Saver s(fonts_);
-    s.want_title_ = want_title_;
-    s.want_artist_ = want_artist_;
-    s.want_album_ = want_album_;
-    s.want_bluetooth_ = want_bluetooth_;
-    s.want_words_ = want_words_;
-    s.pos_ = pos_;
-    s.pos_at_ = pos_at_;
-    s.run_ = run_;
-    s.art_ = art_;
-    s.art_gen_ = art_gen_;
-    seams_to(s);
-    s.pin_ = pin_;
-    s.walk_ = walk_;
-    s.walk_at_ = walk_at_;
-    s.warming_ = true;
-    s.ar_ = ar_;
-    s.ar_.rng.seed(seed_);
-    s.ar_.first_at = at + uniform(s.ar_.rng, tok::motion_saverWordDelayMin, tok::motion_saverWordDelayMax);
-    s.ar_.word_shapes = 0;
-    s.begin(s.draw(false), s.ar_.first_at, true, at);
-    lead_ = std::make_unique<Lead>(Lead{s.ar_, s.pin_, pin_, walk_at_, walk_, seams(), seed_, fonts_.face_gen(), at});
+    seek(at, [at, seed = seed_](Saver& s) {
+        s.ar_.rng.seed(seed);
+        s.ar_.first_at = at + uniform(s.ar_.rng, tok::motion_saverWordDelayMin, tok::motion_saverWordDelayMax);
+        s.ar_.word_shapes = 0;
+        s.begin(s.draw(false), s.ar_.first_at, true, at);
+    });
+    search_->warm = true;
+    if (sliced_)
+        return;
+    run(*search_, -1);
+    search_->ready_at = at;
+    warm_end();
+}
+
+void Saver::warm_end()
+{
+    int64_t ns = prof::mono_ns();
+    std::unique_ptr<Search> q = std::move(search_);
+    Saver& s = q->s;
+    int64_t at = q->at;
+    say_search(*q, std::max(at, q->ready_at));
+    lead_ = std::make_unique<Lead>(Lead{s.ar_, s.pin_, q->pin, q->walk_at, q->walk, q->seams, q->seed, q->faces, at});
     s.mark_++;
     s.want_all(at);
     std::stable_sort(s.warm_.begin(), s.warm_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -1652,7 +1872,9 @@ size_t Saver::warm(int64_t at)
     }
     reindex();
     warmed_ = !window_.empty();
-    return window_.size();
+    ns = prof::mono_ns() - ns;
+    log_info("funeos: saver warm %.2f ms, %zu keys, %zu B, %zu jobs queued, %.2f ms of it after the search\n",
+             (q->ns + ns) / 1e6, window_.size(), lead_bytes(), warm_keys_.size(), ns / 1e6);
 }
 
 void Saver::drop_warm(int64_t now)
@@ -1660,8 +1882,24 @@ void Saver::drop_warm(int64_t now)
     if (visible(now))
         return;
     drop_window();
-    lead_.reset();
+    drop_lead();
     warm_open_ = false;
+}
+
+bool Saver::grows(int64_t p, int64_t len)
+{
+    return p >= 0 && ((p < 600000 && p + len >= 600000) || (p < 3600000 && p + len >= 3600000));
+}
+
+bool Saver::time_fits(const Arranged& a, int64_t at) const
+{
+    int64_t p = mv_raw(at), len = secs_ms(length(a.scene));
+    size_t n = p < 0 ? 0 : format_time(p).size();
+    for (const Lane& l : a.lanes)
+        if ((l.spec->src == Src::Time || l.spec->src2 == Src::Time) &&
+            (l.time.size() != n || grows(p, len) != grows(a.read_p, len)))
+            return false;
+    return true;
 }
 
 bool Saver::lead_match(const Lead& d, int64_t at, int64_t& from) const
@@ -1677,11 +1915,9 @@ bool Saver::lead_match(const Lead& d, int64_t at, int64_t& from) const
         return false;
     std::string tm = p < 0 ? std::string() : format_time(p);
     int64_t len = secs_ms(length(d.ar.scene));
-    auto grow = [len](int64_t v) {
-        return v >= 0 && ((v < 600000 && v + len >= 600000) || (v < 3600000 && v + len >= 3600000));
-    };
     for (const Lane& l : d.ar.lanes)
-        if ((l.spec->src == Src::Time || l.spec->src2 == Src::Time) && (l.time != tm || grow(p) != grow(d.ar.read_p)))
+        if ((l.spec->src == Src::Time || l.spec->src2 == Src::Time) &&
+            (l.time != tm || grows(p, len) != grows(d.ar.read_p, len)))
             return false;
     return true;
 }
@@ -1725,6 +1961,7 @@ void Saver::hide(int64_t now)
         if (!lane_in(l, now))
             l.skip = true;
     early_.clear();
+    drop_search("hide");
     shown_ = false;
     hide_at_ = now;
     cut_due_ = key_until_ = -1;
@@ -1742,6 +1979,8 @@ bool Saver::lit(int64_t now) const
 void Saver::land()
 {
     Scope scope(Fit::Kept, "saver");
+    if (shown_)
+        drop_search("hide");
     shown_ = false;
     hide_at_ = -1;
     fade_.set(0);
@@ -1751,6 +1990,8 @@ void Saver::land()
 void Saver::land_lanes(int64_t now)
 {
     Scope scope(Fit::Kept, "saver");
+    if (shown_)
+        drop_search("hide");
     shown_ = false;
     fade_.set(0);
     release_lanes(now);
@@ -2413,10 +2654,12 @@ void Saver::begin(int scene, int64_t at, bool first, int64_t now)
     ar_.wdelay = 0;
     skip_end_ = -1;
     keyed_ = false;
-    Art a = art_ ? art_() : Art{};
-    ar_.gone = a.cover == Cover::None || a.cover == Cover::Failed;
-    int early = 0;
-    size_t bytes = 0;
+    uint64_t id = 0;
+    {
+        Art a = art_ ? art_() : Art{};
+        ar_.gone = a.cover == Cover::None || a.cover == Cover::Failed;
+        id = a.id;
+    }
     for (const Spec& sp : specs())
         if (sp.scene == scene) {
             Lane l;
@@ -2426,17 +2669,26 @@ void Saver::begin(int scene, int64_t at, bool first, int64_t now)
             l.first = first;
             l.across = to_px(sp.across);
             l.gone = sp.src == Src::Art && ar_.gone;
-            for (auto& e : early_)
-                if (e.first == &sp && !l.gone && early_id_ == a.id) {
-                    l.job = std::move(e.second);
-                    early++;
-                    bytes += l.job->bytes;
-                }
             ar_.lanes.push_back(std::move(l));
         }
-    early_.clear();
     lay_scene(now);
-    for (size_t i = 0; i < ar_.lanes.size() && !warming_; i++) {
+    if (!warming_)
+        early_tiles(id);
+}
+
+void Saver::early_tiles(uint64_t id)
+{
+    int early = 0;
+    size_t bytes = 0;
+    for (Lane& l : ar_.lanes)
+        for (auto& e : early_)
+            if (e.first == l.spec && !l.gone && early_id_ == id) {
+                l.job = std::move(e.second);
+                early++;
+                bytes += l.job->bytes;
+            }
+    early_.clear();
+    for (size_t i = 0; i < ar_.lanes.size(); i++) {
         Lane& l = ar_.lanes[i];
         if (l.spec->src != Src::Art || l.skip || l.job || !held_for(i))
             continue;
@@ -2464,6 +2716,8 @@ void Saver::lay_scene(int64_t now)
         l.skip = l.gone || (l.spec->src != Src::Art && l.t.g.empty());
         if (!l.skip)
             place(l);
+        if (turn_)
+            look();
     }
     arrange(-kNever);
     fit();
@@ -2471,7 +2725,7 @@ void Saver::lay_scene(int64_t now)
     say_short(-kNever);
 }
 
-void Saver::reword(int64_t now)
+void Saver::lay_again(int64_t now)
 {
     ar_.words = want_words_;
     for (Lane& l : ar_.lanes) {
@@ -2480,6 +2734,25 @@ void Saver::reword(int64_t now)
         l.span[0] = l.span[1] = Span{};
     }
     lay_scene(now);
+}
+
+void Saver::seek_words(int64_t at)
+{
+    seek(at, [at](Saver& s) {
+        s.move_by(at - s.ar_.scene_at);
+        s.lay_again(at);
+    });
+    search_->again = true;
+}
+
+void Saver::reword(int64_t now)
+{
+    if (sliced_) {
+        if (!search_)
+            seek_words(ar_.scene_at);
+        return;
+    }
+    lay_again(now);
     mark_++;
     want_all(now);
 }
@@ -2646,6 +2919,8 @@ void Saver::assign()
     std::string rest;
     int rest_line = -1;
     for (const Slot& sl : slots) {
+        if (turn_)
+            look();
         Lane& l = ar_.lanes[sl.lane];
         const Spec& sp = *l.spec;
         Verse& wd = l.w[sl.part];
@@ -2707,8 +2982,11 @@ void Saver::fit()
 {
     for (int pass = 0; pass < 7; pass++) {
         bool cut = false;
-        for (Lane& l : ar_.lanes)
+        for (Lane& l : ar_.lanes) {
+            if (turn_)
+                look();
             cut = piece_cut(l) || cut;
+        }
         if (!cut)
             break;
         again();
@@ -2859,9 +3137,11 @@ void Saver::arrange(int64_t from)
     paths_.clear();
     smalls_.clear();
     heads_.clear();
-    clashes_ = std::make_unique<Clashes>();
+    clashes_ = ar_.lanes.size() <= Clashes::kLanes ? std::make_unique<Clashes>() : nullptr;
     std::fill(std::begin(chain_), std::end(chain_), 0);
+    laid_steps_ += pair_steps_;
     pair_steps_ = 0;
+    look_at_ = turn_ ? 0 : INT64_MAX;
     pair_cap_ = kPairSteps;
     int64_t ns = prof::mono_ns(), now = ar_.step_at;
     plog_.clear();
@@ -4081,7 +4361,7 @@ std::shared_ptr<const Saver::Path> Saver::path_at(const Lane& l, bool bare, doub
         }
     std::shared_ptr<Path> p = std::make_shared<Path>();
     path_of(l, *p, bare, small);
-    pair_steps_ += (int64_t)(p->box.size() + p->run.size());
+    spend((int64_t)(p->box.size() + p->run.size()));
     if (paths_.size() >= 32)
         paths_.pop_back();
     paths_.insert(paths_.begin(), {std::move(k), p});
@@ -4445,7 +4725,7 @@ Saver::Met Saver::pair_met(const Lane& Y, const Path& y, const Path& k, double u
     std::sort(T.begin(), T.end());
     T.erase(std::remove_if(T.begin(), T.end(), [&](int64_t t) { return t < w0 || t > w1; }), T.end());
     T.erase(std::unique(T.begin(), T.end()), T.end());
-    pair_steps_ += (int64_t)T.size();
+    spend((int64_t)T.size());
     auto at = [](const Path& p, int64_t t, size_t& i) {
         while (i + 2 < p.run.size() && p.run[i + 1].t <= t)
             i++;
@@ -4461,14 +4741,14 @@ Saver::Met Saver::pair_met(const Lane& Y, const Path& y, const Path& k, double u
                    ? 1
                    : std::max(quant, std::abs(R[i + 1] - R[i]) / (double)(T[i + 1] - T[i]) * kGridMs);
     auto meet = [&](const Ink& a, const Ink& b) -> int64_t {
-        pair_steps_++;
+        spend(1);
         int64_t t0 = std::max({a.on, b.on, w0}), t1 = std::min({a.off, b.off, w1});
         if (t0 >= t1)
             return -1;
         double lo = a.u0 - b.u1 - need, hi = a.u1 - b.u0 + need;
         size_t i = (size_t)(std::upper_bound(T.begin(), T.end(), t0) - T.begin());
         for (i = i ? i - 1 : 0; i + 1 < T.size() && T[i] < t1; i++) {
-            pair_steps_++;
+            spend(1);
             int64_t ta = std::max(T[i], t0), tb = std::min(T[i + 1], t1);
             if (ta >= tb)
                 continue;
@@ -4517,7 +4797,7 @@ Saver::Met Saver::pair_met(const Lane& Y, const Path& y, const Path& k, double u
                     break;
                 }
                 if (!cm[(size_t)y.box[i].copy * ck + (size_t)k.box[j].copy]) {
-                    pair_steps_++;
+                    spend(1);
                     continue;
                 }
                 if (pair_steps_ >= pair_cap_) {
@@ -4551,7 +4831,7 @@ void Saver::letter_path(int i, int copy, int g, bool bare, double small, Path& p
 {
     Letter only{copy, g, &clashes_->way[i]};
     path_of(ar_.lanes[(size_t)i], p, bare, small, &only);
-    pair_steps_ += 1 + only.fresh;
+    spend(1 + only.fresh);
 }
 
 bool Saver::letters_meet(const Lane& Y, const Path& y, const Lane& K, const Path& k, bool along, int64_t a, int64_t b,
@@ -4632,7 +4912,7 @@ bool Saver::out_wait(int y, bool& capped, bool say)
             continue;
         }
         path_of(Y, py);
-        pair_steps_ += (int64_t)(py.box.size() + py.run.size());
+        spend((int64_t)(py.box.size() + py.run.size()));
         bool hasb = false, hass = false, sbare = false;
         double ssy = 0;
         ok = true;
@@ -4645,7 +4925,7 @@ bool Saver::out_wait(int y, bool& capped, bool say)
             if (sy > 0) {
                 if (!hass || sy != ssy || bare != sbare) {
                     path_of(Y, ps, bare, sy);
-                    pair_steps_ += (int64_t)(ps.box.size() + ps.run.size());
+                    spend((int64_t)(ps.box.size() + ps.run.size()));
                     hass = true;
                     ssy = sy;
                     sbare = bare;
@@ -4654,7 +4934,7 @@ bool Saver::out_wait(int y, bool& capped, bool say)
             } else if (bare) {
                 if (!hasb) {
                     path_of(Y, pb, true);
-                    pair_steps_ += (int64_t)(pb.box.size() + pb.run.size());
+                    spend((int64_t)(pb.box.size() + pb.run.size()));
                     hasb = true;
                 }
                 own = &pb;
@@ -5160,7 +5440,7 @@ bool Saver::base_touch(int y, const Need& nd, Probe* pr) const
                 boxes(K, t, Y.spec->angle, Y.ox, Y.oy, bk, qk);
                 within(by, hull(bk), iy);
                 within(bk, hull(by), ik);
-                pair_steps_ += (int64_t)(by.size() + bk.size() + iy.size() * ik.size());
+                spend((int64_t)(by.size() + bk.size() + iy.size() * ik.size()));
                 bool shared = false;
                 fail = t;
                 for (size_t i : iy)
@@ -5255,7 +5535,7 @@ double Saver::cross_least(const Lane& Y, const Path& y, const Lane& K, const Pat
                 T.push_back(n.t);
     std::sort(T.begin(), T.end());
     T.erase(std::unique(T.begin(), T.end()), T.end());
-    pair_steps_ += (int64_t)T.size();
+    spend((int64_t)T.size());
     auto pos = [](const Path& p, int64_t t, size_t& i) {
         while (i + 2 < p.run.size() && p.run[i + 1].t <= t)
             i++;
@@ -5275,7 +5555,7 @@ double Saver::cross_least(const Lane& Y, const Path& y, const Lane& K, const Pat
         MV[i] = wh ? 1 : std::abs(Q[i + 1] - Q[i]) / dt * kGridMs;
     }
     auto solve = [&](const Ink& a, const Ink& b) {
-        pair_steps_++;
+        spend(1);
         int64_t t0 = std::max({a.on, b.on, w0}), t1 = std::min({a.off, b.off, w1});
         if (t0 >= t1)
             return;
@@ -5286,7 +5566,7 @@ double Saver::cross_least(const Lane& Y, const Path& y, const Lane& K, const Pat
             return;
         size_t i = (size_t)(std::upper_bound(T.begin(), T.end(), t0) - T.begin());
         for (i = i ? i - 1 : 0; i + 1 < m && T[i] < t1; i++) {
-            pair_steps_++;
+            spend(1);
             int64_t ta = std::max(T[i], t0), tb = std::min(T[i + 1], t1);
             if (ta >= tb)
                 continue;
@@ -5465,11 +5745,12 @@ int64_t Saver::clash_touch(int y, const Need& nd)
     const Lane &Y = ar_.lanes[(size_t)y], &K = ar_.lanes[(size_t)nd.k];
     Touch c(Y, K, nd.kind);
     int64_t from = ar_.scene_at, end = std::min(Y.out, K.out) + kGridMs;
+    bool timed = false;
     std::vector<Seg> on;
     std::vector<Box> by, bk;
     std::vector<Quad> qy, qk;
     auto judged = [&](int64_t t) {
-        if (on.empty())
+        if (!std::exchange(timed, true))
             on = touch_times(y, nd);
         return std::any_of(on.begin(), on.end(), [&](const Seg& s) { return t >= s.a && t <= s.b; });
     };
@@ -5485,7 +5766,7 @@ int64_t Saver::clash_touch(int y, const Need& nd)
             was = t;
             boxes(Y, t, Y.spec->angle, Y.ox, Y.oy, by, qy, &ly);
             boxes(K, t, Y.spec->angle, Y.ox, Y.oy, bk, qk, &lk);
-            pair_steps_ += 1 + (int64_t)(by.size() + bk.size());
+            spend(1 + (int64_t)(by.size() + bk.size()));
             bool shared = false;
             if (by.empty() || bk.empty() || !touch_at(c, by[0], qy[0], bk[0], qk[0], shared) || !judged(t))
                 continue;
@@ -6666,12 +6947,15 @@ void Saver::step(int64_t now)
             return;
         }
         if (hold_at_ >= 0 && !ilude_ && ((now >= ask_from_ + kAskHoldMs && !lay_waits(now)) || now >= next_at())) {
-            ilude_ = true;
-            ilude_scene_ = true;
-            after_change_ = false;
-            begin(draw(false), next_at(), false, now);
-            mark_++;
-            want_all(now);
+            if (next_scene(false, next_at(), now)) {
+                ilude_ = true;
+                ilude_scene_ = true;
+                after_change_ = false;
+                mark_++;
+                want_all(now);
+            } else if (now >= next_at()) {
+                black_ += now + kHeldTickMs - next_at();
+            }
         }
         if (ilude_ && now >= next_at()) {
             start_at_ = -1;
@@ -6684,12 +6968,30 @@ void Saver::step(int64_t now)
         mv_begin();
         return;
     }
-    if (start_at_ < 0 && cut_due_ < 0)
+    if (start_at_ < 0 && cut_due_ < 0) {
         while (now >= whoosh_end()) {
             int64_t at = next_at();
+            if (!next_scene(!after_change_, at, now)) {
+                ar_.gap += now >= at ? now + kHeldTickMs - at : 0;
+                break;
+            }
             ilude_scene_ = false;
-            begin(draw(!std::exchange(after_change_, false)), at, false, now);
+            after_change_ = false;
         }
+        if (sliced_ && !search_ && !mv_want_ && now >= scene_end() - kSearchMs && now < whoosh_end())
+            next_scene(!after_change_, next_at(), now);
+    }
+    if (search_ && search_->again) {
+        if (now + kWordSlackMs / 2 >= ar_.scene_at)
+            move_by(now + 2 * kWordSlackMs - ar_.scene_at);
+        int64_t at = search_->at;
+        if (search_->done && take(std::max(at, now + kHeldTickMs), now)) {
+            mark_++;
+            want_all(now);
+        } else if (!search_) {
+            seek_words(std::max(at, now));
+        }
+    }
     if (!ar_.lanes.empty() && now < ar_.scene_at && !lay_waits(now)) {
         int64_t p = pos_at_ ? pos_at_(ar_.scene_at) : -1;
         if (want_words_ != ar_.words ||
@@ -6784,6 +7086,7 @@ void Saver::track_start(int64_t now, bool local)
         full_ = true;
         return;
     }
+    drop_search("song");
     Stage st = stage(now);
     switch (st) {
     case Stage::Scene:
@@ -6837,6 +7140,7 @@ void Saver::skip(int64_t now, int64_t window)
     full_ = true;
     if (mv_on_ || cut_due_ >= 0)
         return;
+    drop_search("key");
     switch (stage(now)) {
     case Stage::Scene:
         for (Lane& l : ar_.lanes)
@@ -7188,6 +7492,7 @@ void Saver::cut(int64_t now)
     ready_at_ = light_at_ = hold_at_ = -1;
     black_ = uniform(ar_.rng, tok::motion_saverNpBlackMin, tok::motion_saverNpBlackMax);
     after_change_ = true;
+    drop_search("song");
     clear_lanes();
     take_strings();
     drop_window();
@@ -8768,6 +9073,8 @@ int64_t Saver::event_at(int64_t now) const
         }
     } else {
         take(ar_.scene_at);
+        if (sliced_)
+            take(scene_end() - kSearchMs);
         take(scene_end());
         take(scene_end() + ms(tok::motion_saverWhoosh));
         take(whoosh_end());
@@ -12416,6 +12723,7 @@ void Saver::mv_begin()
     ilude_scene_ = false;
     start_at_ = cut_due_ = key_until_ = -1;
     after_change_ = false;
+    drop_search("video");
     if (collide_)
         collide_flush();
     ar_.lanes.clear();

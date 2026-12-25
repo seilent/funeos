@@ -28,6 +28,8 @@
 
 namespace fd {
 
+class Fiber;
+
 constexpr int kMvTextSide = 720, kMvSide = std::min(kPortraitW, kPortraitH);
 constexpr bool kMvCapped = kMvSide > kMvTextSide;
 
@@ -115,6 +117,7 @@ public:
     static constexpr int64_t kPairSteps = 400000;
     static constexpr double kSmallPart = 0.5;
     static constexpr int64_t kSkipSteps = 40000;
+    static constexpr int64_t kLookSteps = 64, kSearchMs = 2000, kSliceMovingNs = 4000000, kSliceStillNs = 12000000;
     static constexpr int kChains = 7;
     static constexpr int64_t secs_ms(fx s) { return ((int64_t)s * 1000 + kHalf) >> kFxBits; }
     static constexpr int kPhases = board::kSaverPhases;
@@ -122,21 +125,25 @@ public:
     static constexpr size_t kWarmQueued = 128;
     static_assert(kPhases > 0 && Fonts::kPhaseSteps % kPhases == 0, "a lane phase is a whole font phase step");
 
-    explicit Saver(Fonts& f) : fonts_(f) {}
+    explicit Saver(Fonts& f);
+    ~Saver();
     void show(int64_t now, int64_t at);
     void go(int64_t now);
-    size_t warm(int64_t at);
+    void warm(int64_t at);
     void drop_warm(int64_t now);
-    bool has_lead() const { return lead_ != nullptr; }
+    bool has_lead() const { return lead_ || search_; }
     bool lead_holds() const
     {
         int64_t from = -1;
-        return lead_ && lead_match(*lead_, lead_->at, from);
+        return search_ ? search_holds() : lead_ && lead_match(*lead_, lead_->at, from);
     }
-    void drop_lead() { lead_.reset(); }
+    void drop_lead();
+    void set_sliced(bool on) { sliced_ = on; }
+    bool searching() const;
+    bool start_moves() const;
+    void search(int64_t now, bool moving);
     size_t lead_bytes() const;
     void say_warm(bool scene);
-    size_t warm_jobs() const { return warm_keys_.size(); }
     void hide(int64_t now);
     bool lit(int64_t now) const;
     int64_t hide_at() const { return hide_at_; }
@@ -927,6 +934,26 @@ private:
         uint32_t seed = 0, faces = 0;
         int64_t at = -1;
     };
+    struct Search;
+    void seek(int64_t at, std::function<void(Saver&)> f);
+    void run(Search& q, int64_t ns);
+    bool search_holds() const;
+    void drop_search(const char* why);
+    void say_search(const Search& q, int64_t at) const;
+    void seek_words(int64_t at);
+    void warm_end();
+    bool next_scene(bool other, int64_t at, int64_t now);
+    bool take(int64_t at, int64_t now);
+    void move_by(int64_t by);
+    bool time_fits(const Arranged& a, int64_t at) const;
+    static bool grows(int64_t p, int64_t len);
+    void look() const;
+    void spend(int64_t n) const
+    {
+        pair_steps_ += n;
+        if (pair_steps_ >= look_at_)
+            look();
+    }
     bool lead_match(const Lead& d, int64_t at, int64_t& from) const;
     uint8_t seams() const { return (uint8_t)(trim_ | cjk_ << 1); }
     static size_t bytes_of(const Lane& l);
@@ -1004,6 +1031,7 @@ private:
     void place(Lane& l);
     void begin(int scene, int64_t at, bool first, int64_t now);
     void lay_scene(int64_t now);
+    void lay_again(int64_t now);
     int64_t pos_read() const { return ar_.read ? ar_.read_p : pos_ ? pos_() : -1; }
     void assign();
     int start_line(const Words& w, int64_t p) const;
@@ -1147,6 +1175,7 @@ private:
     void want_all(int64_t now);
     void want(Lane& l, int64_t now);
     void prune(int64_t now);
+    void early_tiles(uint64_t id);
     Cover make_tile(Lane& l);
     std::shared_ptr<TileJob> post_tile(const Spec& sp, const Image& src, std::shared_ptr<const Image> full);
     bool held_for(size_t i) const;
@@ -1517,6 +1546,11 @@ private:
     bool want_bluetooth_ = false;
     Arranged ar_;
     std::unique_ptr<Lead> lead_;
+    std::unique_ptr<Search> search_;
+    bool sliced_ = false;
+    Fiber* turn_ = nullptr;
+    int64_t slice_end_ = 0, laid_steps_ = 0;
+    mutable int64_t look_at_ = INT64_MAX;
     int nofit_ = 0;
     int64_t judge_lo_ = INT64_MIN, judge_hi_ = INT64_MAX;
     bool rewalk_ = false, settled_ = false, closes_ = false;

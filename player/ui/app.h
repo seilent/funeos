@@ -2240,6 +2240,7 @@ public:
     bool probe_rest() const { return !animating() && !saver_shown(); }
     bool np_buffers() const { return fade_alpha_bytes() != 0; }
     const Saver& saver() const { return saver_; }
+    void slice_saver() { saver_.set_sliced(true); }
     const void* content_mask_data();
     uint64_t shot_lay_key() const { return lay_key_; }
     uint64_t shot_want_photo() const { return want_photo(); }

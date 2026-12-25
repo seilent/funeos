@@ -251,6 +251,8 @@ def show(blk, forced):
             w = num(kv(rec, 'pc', k))
             if w is not None:
                 print('  %-3s 0x%x %s' % (k, w, where(w, rec, mp, gl)))
+        if 'side' in rec['lines']:
+            print('  stack of its own: %s' % ' '.join(rec['lines']['side'][1:]))
         for name, b, n in rec['img']:
             print('  img %s 0x%x 0x%x' % (name, b, n))
         for w in rec['ret']:

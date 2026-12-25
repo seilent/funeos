@@ -13872,7 +13872,7 @@ void App::saver_text()
     saver_.set_mv(mv, mv_known(), now_);
     if (was && !saver_.mv())
         saver_start(now_, false);
-    if (saver_.shown() && saver_.scene_at() != saver_logged_at_) {
+    if (saver_.shown() && saver_.scene_at() != saver_logged_at_ && !saver_.start_moves()) {
         saver_logged_at_ = saver_.scene_at();
         log_event("funeos: saver scene %s at %lld\n", Saver::name(saver_.scene()), (long long)saver_logged_at_);
         saver_run_line(now_);
@@ -32362,11 +32362,10 @@ void App::tick_at(int64_t now)
                 saver_text();
                 saver_lead_ = saver_lead();
                 saver_.set_seed((uint32_t)due);
-                int64_t a = prof::mono_ns();
-                size_t n = saver_.warm(due);
-                log_info("funeos: saver warm %.2f ms, %zu keys, %zu B, %zu jobs queued\n", (prof::mono_ns() - a) / 1e6, n,
-                         saver_.lead_bytes(), saver_.warm_jobs());
+                saver_.warm(due);
             }
+            if (saver_warm_ >= 0 && !saver_.visible(now))
+                saver_.search(now, rest_animating());
             if (saver_warm_ >= 0)
                 saver_.say_warm(false);
             const char* busy = saver_armed() && now >= due ? animating_term() : nullptr;
@@ -32434,6 +32433,7 @@ void App::tick_at(int64_t now)
             }
             saver_.set_art_gen(saver_art_gen());
             saver_swap_tick(now);
+            saver_.search(now, rest_animating());
             saver_.step(now);
             saver_.ask(now);
             if constexpr (board::kSaverGroundCut) {
@@ -32874,6 +32874,8 @@ int64_t App::wake_step() const
             take(saver_due() - kT16PrepMs);
         if (saver_warm_ != saver_due() && !rest_animating())
             take(std::max(now_ + 1, saver_due() - Saver::kLeadMs));
+        if (saver_.searching())
+            take(now_ + Saver::kHeldTickMs);
         take(rest_animating() ? saver_due() : std::max(now_ + 1, saver_due()));
     }
     if (turn_.at >= 0)
@@ -32894,6 +32896,8 @@ int64_t App::wake_step() const
     if (usb_settle_at_ > now_ && prefs().saver_mode == SaverMode::Charge)
         take(usb_settle_at_);
     if (saver_.shown() && !off_) {
+        if (saver_.searching())
+            take(now_ + Saver::kHeldTickMs);
         if ((over_ == Over::None || saver_behind()) && !saver_.stale(now_))
             take(saver_.wake_at(now_));
         else if (over_ != Over::None && !saver_behind())

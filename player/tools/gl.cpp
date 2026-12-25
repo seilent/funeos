@@ -1495,6 +1495,8 @@ Buf& pic_for(Gpu& g, Buf& b, const Span& e)
     auto at = std::find_if(b.pics.begin(), b.pics.end(), [&](const Buf& t) { return t.top == e.top; });
     if (at != b.pics.end() && at->w == w && at->h == h)
         return *at;
+    if (at == b.pics.end() && b.pics.size() >= 2)
+        bad("a third picture on one buffer", gp::kFrame, 0);
     auto ready = std::find_if(g.spare.begin(), g.spare.end(), [&](const Buf& t) { return t.w == w && t.h == h; });
     Buf t;
     if (ready != g.spare.end()) {
@@ -1692,6 +1694,8 @@ void gl_rebind(Gpu& g, Buf& b, const Span* s, int n, bool dirty = false)
         std::vector<uint32_t>& pack = win().pack;
         for (int i = 0; i < n; i++) {
             const Span& e = s[i];
+            if (!e.steps && !b.pics.empty())
+                bad("whole buffer rows on a buffer with pictures", gp::kFrame, 0);
             Buf& t = e.steps ? pic_for(g, b, e) : b;
             bind_unit(g, 0, t, t.filter, false);
             int rows = e.y1 - e.y0, cols = e.x1 - e.x0, at = e.y0 - (int)t.top;

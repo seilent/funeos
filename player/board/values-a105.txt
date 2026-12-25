@@ -263,6 +263,7 @@ trait kKernels {{gadget=Configfs,gadget_path="/sys/kernel/config/usb_gadget/fune
 trait kUacFeedback 0
 trait kUacKind Uac2
 trait kUacFunction "uac2.a"
+trait kUsbBtOutput 1
 trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite ""

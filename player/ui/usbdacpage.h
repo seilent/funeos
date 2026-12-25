@@ -83,7 +83,8 @@ public:
     Rect pane_area() const { return content_rect(); }
     void open(int64_t now);
     void set_state(const UsbDacState& s, int64_t rise, int64_t now);
-    void set_rows(const std::vector<SRow>& rows);
+    bool set_rows(const std::vector<SRow>& rows, int64_t now);
+    void to_host();
     Act event(const Event& e, int64_t now);
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
@@ -184,6 +185,7 @@ public:
     }
 
 private:
+    void measure();
     void build(int64_t now);
     bool unavailable(int64_t now) const;
     bool shell_busy(int64_t now) const;

@@ -267,6 +267,7 @@ constexpr bool kAdbAtStart = false;
 constexpr bool kUacFeedback = false;
 constexpr UacKind kUacKind = UacKind::Uac2;
 constexpr const char* kUacFunction = "uac2.a";
+constexpr bool kUsbBtOutput = true;
 constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";
 constexpr bool kUsbMaxPowerByMode = false;

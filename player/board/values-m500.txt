@@ -263,6 +263,7 @@ trait kKernels {{gadget=Configfs,gadget_path="/sys/kernel/config/usb_gadget/m500
 trait kUacFeedback 0
 trait kUacKind None
 trait kUacFunction ""
+trait kUsbBtOutput 0
 trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite ""

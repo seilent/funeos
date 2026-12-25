@@ -3579,7 +3579,7 @@ private:
     bool usb_pick_after_dac(UsbMode m, int64_t now);
     void usb_dac_edge(int64_t now);
     void usb_dac_act(UsbDacPage::Act a, int64_t now);
-    void usb_dac_rows();
+    void usb_dac_rows(int64_t now);
     void open_usb_dac_sheet(SettingsPage::Key k, int64_t now);
     void open_key_sheet(SettingsPage::Key k, const char* title, int64_t now);
     void led_rows();

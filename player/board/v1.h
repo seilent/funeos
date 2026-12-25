@@ -239,6 +239,7 @@ constexpr bool kAdbAtStart = false;
 constexpr bool kUacFeedback = true;
 constexpr UacKind kUacKind = UacKind::Vendor;
 constexpr const char* kUacFunction = "uac_sa.a";
+constexpr bool kUsbBtOutput = true;
 constexpr const char* kUsbRole = "/sys/devices/platform/tcs1421/tcs1421_cfg";
 constexpr const char* kUsbComposite = "";
 constexpr bool kUsbMaxPowerByMode = false;

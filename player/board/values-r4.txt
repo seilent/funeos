@@ -260,6 +260,7 @@ trait kKernels {{gadget=Configfs,gadget_path="",gadget_lun="",gadget_inquiry="",
 trait kUacFeedback 0
 trait kUacKind None
 trait kUacFunction ""
+trait kUsbBtOutput 0
 trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite ""

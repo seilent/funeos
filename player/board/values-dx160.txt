@@ -260,6 +260,7 @@ trait kKernels {{gadget=Configfs,gadget_path="/sys/kernel/config/usb_gadget/fune
 trait kUacFeedback 0
 trait kUacKind None
 trait kUacFunction ""
+trait kUsbBtOutput 0
 trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite "/sys/class/android_usb/android0/state"

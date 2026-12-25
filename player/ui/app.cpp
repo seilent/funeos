@@ -20493,7 +20493,7 @@ void App::usb_dac_take(int64_t now)
     }
     svc_fetch_ = SvcFetch();
     usb_dac_page_.open(now);
-    usb_dac_rows();
+    usb_dac_rows(now);
     usb_dac_page_.set_state(usb_dac_, -1, now);
     hide_saver(now, Hide::Land);
     if (phase_ == Phase::Home)
@@ -20761,7 +20761,7 @@ void App::usb_dac_edge(int64_t now)
         sys_->set_usb_mode(UsbMode::Audio);
 }
 
-void App::usb_dac_rows()
+void App::usb_dac_rows(int64_t now)
 {
     bool gain = board::kHasFullScale && player_ && player_->has_full_scale();
     const BtDevice* d = bt_connected(bt_);
@@ -20772,7 +20772,6 @@ void App::usb_dac_rows()
               (prefs().bt_radio ? 1 : 0);
     if (key == usb_dac_rows_key_)
         return;
-    usb_dac_rows_key_ = key;
     std::vector<UsbDacPage::SRow> r;
     using K = SettingsPage::Key;
     if (gain)
@@ -20785,7 +20784,19 @@ void App::usb_dac_rows()
         const char* v = nout && jack ? "no audio output" : usb_output_word(prefs(), headset);
         r.push_back({UsbDacPage::Act::Output, "output", v, row_desc(K::UsbOutput, bt_.role).words});
     }
-    usb_dac_page_.set_rows(r);
+    if (r.empty() && usb_dac_page_.pivot() == UsbDacPage::Settings) {
+        if (over_ == Over::Sheet) {
+            if (sheet_.value && settings_.edit_key() == K::UsbOutput)
+                close_value_sheet(true, false, now);
+            return;
+        }
+        if (phase_ == Phase::Page && top() == PageId::UsbDac && over_ == Over::None && page_settled() && !style_on())
+            switch_pivot_of(PageId::UsbDac, 1, now, true);
+        else
+            usb_dac_page_.to_host();
+    }
+    if (usb_dac_page_.set_rows(r, now))
+        usb_dac_rows_key_ = key;
 }
 
 void App::open_usb_dac_sheet(SettingsPage::Key k, int64_t now)
@@ -39203,7 +39214,7 @@ void App::tick_at(int64_t now, bool frame_only)
     if (first_open_ && shown(PageId::FirstStart) && first_state() != first_key_)
         first_rows(now);
     if (held(PageId::UsbDac)) {
-        usb_dac_rows();
+        usb_dac_rows(now);
         usb_dac_page_.set_state(usb_dac_, usb_dac_rise_, now);
         if (over_ == Over::Sheet && sheet_.value)
             settings_.set_info(settings_info(), now);

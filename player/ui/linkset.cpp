@@ -79,18 +79,19 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
         out.push_back({(int)s.pivot, std::move(d), s.title, s.value, s.key});
         if (s.key == K::Accent)
             out.push_back({(int)s.pivot, row_desc(K::AccentOff, info.bt_role), "accent off", p.accent_off ? "on" : "off"});
-        if (s.key == K::UsbMode && board::kUacFeedback && board::kUsbCleared) {
+        if (s.key != K::UsbMode || !board::kUsbCleared)
+            continue;
+        if (board::kUacFeedback)
             out.push_back({(int)s.pivot, row_desc(K::UsbFeedback, info.bt_role), "usb dac feedback",
                            p.usb_feedback ? "on" : "off"});
-            if (kUsbBtOutput) {
-                RowDesc o = row_desc(K::UsbOutput, info.bt_role);
-                bool bt = p.usb_output == UsbOutput::Bluetooth;
-                if (!info.headset && !bt) {
-                    o.values.pop_back();
-                    o.words.pop_back();
-                }
-                out.push_back({(int)s.pivot, std::move(o), "usb dac output", usb_output_word(p, info.headset)});
+        if (board::kUsbDac && kUsbBtOutput) {
+            RowDesc o = row_desc(K::UsbOutput, info.bt_role);
+            bool bt = p.usb_output == UsbOutput::Bluetooth;
+            if (!info.headset && !bt) {
+                o.values.pop_back();
+                o.words.pop_back();
             }
+            out.push_back({(int)s.pivot, std::move(o), "usb dac output", usb_output_word(p, info.headset)});
         }
     }
     if (!board::kBtCleared)

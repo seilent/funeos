@@ -5,6 +5,7 @@
 #include "../board/board.h"
 #include "../lib/util.h"
 #include "accent.h"
+#include "prefs.h"
 #include "roles.h"
 #include "size.h"
 
@@ -20,12 +21,18 @@ fx state_base() { return tok::page_contentTop + sz().btStateDrop; }
 
 }
 
-void UsbDacPage::start()
+void UsbDacPage::measure()
 {
     std::vector<const char*> pv = {"host", "eq"};
-    if (board::kUacFeedback)
+    if (board::kUacFeedback || (kUsbBtOutput && !rows_.empty()))
         pv.push_back("settings");
     chrome_.measure(fonts_, "usb dac", pv);
+    chrome_.set_active(pivot_);
+}
+
+void UsbDacPage::start()
+{
+    measure();
     eq_.set_stages(true);
     eq_.start();
     mix_.set(kOne);
@@ -93,12 +100,25 @@ void UsbDacPage::set_state(const UsbDacState& s, int64_t rise, int64_t now)
     build(now);
 }
 
-void UsbDacPage::set_rows(const std::vector<SRow>& rows)
+void UsbDacPage::to_host()
+{
+    cancel_touch();
+    land();
+    pivot_ = Host;
+    chrome_.set_active(Host);
+}
+
+bool UsbDacPage::set_rows(const std::vector<SRow>& rows, int64_t now)
 {
     if (rows == rows_)
-        return;
+        return true;
+    bool tabs = !board::kUacFeedback && kUsbBtOutput && rows.empty() != rows_.empty();
+    if (tabs && (motion_.active(now) || chrome_.moving(now)))
+        return false;
     Act keep = focus_act();
     rows_ = rows;
+    if (tabs)
+        measure();
     focus_ = 0;
     for (size_t i = 0; i < rows_.size(); i++)
         if (rows_[i].act == keep)
@@ -107,6 +127,7 @@ void UsbDacPage::set_rows(const std::vector<SRow>& rows)
     mix_.set(kOne);
     rev_++;
     dirty_ = true;
+    return true;
 }
 
 UsbDacPage::Act UsbDacPage::focus_act() const

@@ -2332,6 +2332,7 @@ void Saver::release_ground()
 {
     bool held = ground_ || whole_ || frame_ || spare_;
     gen_++;
+    frame_gen_++;
     ground_.reset();
     whole_.reset();
     frame_.reset();
@@ -2353,6 +2354,7 @@ void Saver::release_ground()
 void Saver::drop_ground()
 {
     gen_++;
+    frame_gen_++;
     if constexpr (board::kSaverGroundCut)
         spare_.reset();
     else if (ground_)
@@ -2398,6 +2400,7 @@ void Saver::own_ground(std::unique_ptr<Image> g)
     if (!g)
         return;
     gen_++;
+    frame_gen_++;
     builds_++;
     ground_ = std::move(g);
     whole_.reset();
@@ -7978,10 +7981,11 @@ void Saver::set_ground_frame(const std::shared_ptr<const Image>& f)
 void Saver::lay()
 {
     lay_n_ = -1;
-    gen_++;
     if (by_frame_) {
         std::shared_ptr<const Image> f = fsrc_.lock();
+        frame_gen_ += f != frame_;
         if (board::kSaverGroundCut || !(ground_ || whole_) || !sharp_ || !f) {
+            gen_++;
             ground_.reset();
             whole_.reset();
             spare_.reset();
@@ -7995,6 +7999,8 @@ void Saver::lay()
         }
         return;
     }
+    gen_++;
+    frame_gen_++;
     frame_.reset();
     if (by_whole_) {
         ground_.reset();
@@ -8023,6 +8029,7 @@ void Saver::lay_band(int64_t now)
         frame_.reset();
         ramp_from_.reset();
         gen_++;
+        frame_gen_++;
         ground_.reset();
         whole_ = std::move(f);
         sharp_ = true;
@@ -8070,6 +8077,7 @@ void Saver::lay_band(int64_t now)
     frame_.reset();
     ramp_from_.reset();
     gen_++;
+    frame_gen_++;
     ground_ = std::move(spare_);
     latched_ = src_;
     sharp_ = true;

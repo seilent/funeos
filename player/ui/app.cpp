@@ -14978,6 +14978,13 @@ void App::wake_ops(Frame& f, int64_t now)
     }
 }
 
+void App::saver_ground_name(Op& o, bool sharp) const
+{
+    bool one = saver_.laid_ground() == saver_.laid_frame();
+    o.layer = sharp ? kSvBackdrop : one ? kSvFrame : kSvGround;
+    o.version = sharp ? 0 : one ? saver_.frame_gen() : saver_.ground_gen();
+}
+
 void App::saver_ground_ops(Frame& f, int64_t now, int fv)
 {
     if (!saver_.laid_ground())
@@ -14987,13 +14994,14 @@ void App::saver_ground_ops(Frame& f, int64_t now, int fv)
     saver_.pair_a(now, a1, a2, fv);
     if (a1 > 0)
         if (Op* o = f.add(OpKind::Quad, sharp ? kSaverOpBackdrop : kSaverOpGround)) {
-            o->layer = sharp ? kSvBackdrop : kSvGround;
+            saver_ground_name(*o, sharp);
             o->src = kScreen;
             o->a = a1;
         }
     if ((pair || sharp) && a2 > 0)
         if (Op* o = f.add(OpKind::Quad, kSaverOpFrame)) {
             o->layer = kSvFrame;
+            o->version = saver_.frame_gen();
             o->src = kScreen;
             o->a = a2;
         }
@@ -15135,7 +15143,7 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
         r.gen = app->saver_.ground_gen();
         return image(app->saver_.laid_ground());
     case kSvFrame:
-        r.gen = app->saver_.ground_gen();
+        r.gen = app->saver_.frame_gen();
         return image(app->saver_.laid_frame());
     case kSvSaver:
         r.s = app->layer_[1].surface();
@@ -15526,6 +15534,7 @@ void App::t16_ops(Frame& f, int64_t at, const char* label)
         if (parts.ground_a > 0)
             if (Op* o = f.add(parts.ground ? OpKind::Quad : OpKind::Fill, kSaverOpFrame)) {
                 o->layer = parts.ground ? kSvFrame : 0;
+                o->version = parts.ground ? saver_.frame_gen() : 0;
                 o->src = o->bounds = kScreen;
                 o->rgb = palette(dark_scheme()).bg;
                 o->a = parts.ground_a;
@@ -15534,7 +15543,7 @@ void App::t16_ops(Frame& f, int64_t at, const char* label)
         int a = t16_photo_ ? 256 : 256 - parts.content;
         if (a > 0)
             if (Op* o = f.add(OpKind::Quad, kSaverOpGround)) {
-                o->layer = kSvGround;
+                saver_ground_name(*o, false);
                 o->src = kScreen;
                 o->a = a;
             }

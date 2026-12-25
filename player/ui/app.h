@@ -3382,6 +3382,7 @@ private:
     void saver_run_mark(int64_t now);
     void np_zoom_ops(Frame& f, const NpParts& q, int64_t e);
     void wake_ops(Frame& f, int64_t now);
+    void saver_ground_name(Op& o, bool sharp) const;
     void saver_ground_ops(Frame& f, int64_t now, int fv = -1);
     void wake_ground_ops(Frame& f, int64_t now);
     void wake_ground_end(int64_t now);

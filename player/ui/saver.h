@@ -169,6 +169,7 @@ public:
     const Image* ramp_image() const { return ramped() ? ramp_from_.get() : nullptr; }
     uint32_t ramp_gen() const { return ramp_gen_; }
     uint32_t ground_gen() const { return gen_; }
+    uint32_t frame_gen() const { return frame_gen_; }
     int64_t leg_from(int64_t now) const;
     bool ground_moving(int64_t now) const;
     bool lay_wanted(int64_t now) const;
@@ -1621,7 +1622,7 @@ private:
     bool src_set_ = false, by_frame_ = false, by_whole_ = false;
     std::unique_ptr<Image> ground_, spare_;
     std::shared_ptr<const Image> whole_, frame_, ramp_from_;
-    uint32_t ramp_gen_ = 0, gen_ = 0;
+    uint32_t ramp_gen_ = 0, gen_ = 0, frame_gen_ = 0;
     uint32_t builds_ = 0;
     enum class GLeg : uint8_t { None, Content, Landing };
     GLeg leg_ = GLeg::None;

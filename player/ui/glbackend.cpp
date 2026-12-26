@@ -5170,8 +5170,13 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
         GpuLayer* l = twins_->twin(ids[k]);
         if (!on[k] || l->rows >= l->t.h)
             continue;
+        int key = twins_->key(ids[k]);
         by_clock((int64_t)l->t.w * (int64_t)sizeof(uint32_t),
-                 [&](int64_t& part) { return upload(twins_->key(ids[k]), *l, part); });
+                 [&](int64_t& part) { return upload(key, *l, part); });
+        bool copied = edge_ && key == gl::MvB0 && !run_.in_hold && !run_.rest && run_.path == GpuPath::None;
+        if (int64_t left = (int64_t)(l->t.h - l->rows) * l->t.w * (int64_t)sizeof(uint32_t);
+            copied && left > 0 && l->avail >= l->t.h)
+            upload(key, *l, left);
         ups_.miss_key = 0;
     }
     if (clock)
@@ -5200,7 +5205,8 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
         }
         budget = tick_left();
     }
-    tick_over_ = clock && (int64_t)(table_.upload() - tick_from_) > std::max<int64_t>(tick_own_, 0);
+    tick_over_ = clock && ((int64_t)(table_.upload() - tick_from_) > std::max<int64_t>(tick_own_, 0) ||
+                           prof::mono_ns() >= named_end_);
     named_end_ = -1;
     h.after(p, budget);
     if constexpr (kCopyClasses > 0) {
@@ -5460,10 +5466,11 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     ups_.room = on_time_room(p);
     const int64_t at = prof::mono_ns(), end = post_end(at);
     const bool held = run_.in_hold && (!o.spare || start_held()),
+               opens = !run_.in_hold && !o.spare && !run_.rest && run_.path == GpuPath::None,
                own = o.timed && run_.path != GpuPath::Cpu &&
                      (o.lead >= 0 || o.newest || (run_.path == GpuPath::Gpu && run_.first));
     ups_.left_ns = end < 0 ? -1 : std::max<int64_t>(end - at, 0);
-    named_end_ = (held || own) && end > at ? end : -1;
+    named_end_ = (held || opens || own) && end > at ? end : -1;
     ahead_end_ = o.timed && o.lead < 0 ? at + ups_.room * 1000000 / kGpuUpRate - kGpuPostSlackNs : -1;
     if (ahead_end_ <= at)
         ahead_end_ = -1;

@@ -812,12 +812,13 @@ const std::string& Library::view_dir(const std::shared_ptr<const Snapshot>& s) c
 
 void Library::join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen)
 {
-    if (!card || !card->tracks() || !area_ || !area_->tracks() || dir_.empty() ||
-        (uint64_t)card->tracks() + area_->tracks() > kJoinMax)
+    bool due = card && card->tracks() && area_ && area_->tracks() && !dir_.empty() &&
+               (uint64_t)card->tracks() + area_->tracks() <= kJoinMax;
+    std::string jd = join_root_ + "/" + base_of(dir_), src = due ? join_sources(*card, *area_) : "";
+    if (!due || (join_ && join_dir_ == jd && join_src_ == src)) {
+        area_scanning_ = false;
         return;
-    std::string jd = join_root_ + "/" + base_of(dir_), src = join_sources(*card, *area_);
-    if (join_ && join_dir_ == jd && join_src_ == src)
-        return;
+    }
     JoinStats st;
     std::shared_ptr<const Snapshot> j = join_library(*card, *area_, jd, &cancel_, st);
     log_event("funeos: library join %s: %u tracks, %u albums, %u artists of %u card and %u internal tracks in %lld ms, "

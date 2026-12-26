@@ -91,13 +91,15 @@ bool BtLink::headset_absolute() const
 
 int32_t BtLink::gain(int64_t now) const
 {
+    int n = player_ ? player_->volume() : 0;
+    if (route_wait_ >= 0 || volume_percent(n) <= 0)
+        return 0;
     if (!headset_absolute())
-        return gain_q29(player_ ? player_->volume() : 0);
+        return gain_q29(n);
     std::string path = src_path_.empty() ? reattach_path_ : src_path_;
     bool ready = false;
     for (auto& c : m_.pcms)
         ready = ready || (c.path == path && c.volume_ready);
-    int n = player_ ? player_->volume() : 0;
     if (abs_pending_ || (abs_hold_until_ >= 0 && now < abs_hold_until_))
         return gain_q29(std::min(n, fa::kMaxVolume - kBtAbsHoldSteps));
     return ready ? (1 << 29) : gain_q29(n);
@@ -542,7 +544,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 reattach_until_ = -1;
                 full_range();
                 update_audio(now);
-                pipe_->set_gain(gain(now));
+                pipe_->set_gain(again ? gain(now) : 0);
                 pipe_->set_delay(pcm_delay_ = 0);
                 std::string codec;
                 for (auto& p : m_.pcms)
@@ -567,6 +569,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                     attach_route(now, "headset attached");
                 else
                     attach_route(now, nullptr);
+                pipe_->set_gain(gain(now));
                 last_volume_ = last_sent_ = -1;
                 log_event("funeos: bluetooth send %s, %s format 0x%04x, %u Hz%s\n", bt_masked(e.path).c_str(),
                           codec.empty() ? "unknown codec" : codec.c_str(), e.format, e.rate,

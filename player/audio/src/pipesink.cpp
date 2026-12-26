@@ -201,6 +201,7 @@ bool PipeSink::start(const PcmFormat& in, SinkInfo& info)
     info.period = kStep;
     info.buffer = kStep * 4;
     tpdf_.s = kPipeSeed;
+    gain_now_ = std::min(gain_now_, gain_.load());
     open_ = true;
     drained_ = false;
     bound_ = false;
@@ -210,6 +211,8 @@ bool PipeSink::start(const PcmFormat& in, SinkInfo& info)
 
 Tpdf* PipeSink::dither(int32_t gain, uint32_t frames)
 {
+    if (!gain)
+        return nullptr;
     if (cur_.format != PipeFormat::S16 || rs_.active() || gain != (1 << 29))
         return &tpdf_;
     int32_t low = 0;

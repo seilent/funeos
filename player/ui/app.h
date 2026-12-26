@@ -5861,6 +5861,7 @@ private:
     void web_cmd(WebCmd c, uint32_t seek_ms, int64_t now, bool on = false);
     void step_volume(int dir, int64_t now);
     int vol_pct() const;
+    bool vol_phone() const;
     int loud_level() const;
     bool vol_playing() const;
     uint32_t seen_track() const;
@@ -8947,7 +8948,8 @@ private:
     bool force_scope_ = false, rx_hold_seen_ = false, was_playing_ = false, output_sent_ = true;
     enum class RxDrop : uint8_t { None, Now, Left };
     RxDrop rx_drop_ = RxDrop::None;
-    bool link_held_ = false, page_seen_ = false, awake_told_ = false, rx_left_ = false;
+    bool link_held_ = false, page_seen_ = false, awake_told_ = false, rx_left_ = false,
+         vol_of_phone_ = false;
     int scope_sent_ = 0;
     BtPhone phone_, phone_view_, nudge_phone_;
     bool phone_track_ = false, flip_owed_ = false, flip_np_ = false, flip_hold_ = false;

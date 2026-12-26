@@ -3115,11 +3115,11 @@ int Player::curve_target(int num, int vol, int detents) const
     return p;
 }
 
-int Player::percent_after(int detents) const
+int Player::percent_after(int detents, bool phone) const
 {
-    if (!detents || volume_fixed())
-        return shown_percent();
-    int dir = detents > 0 ? 1 : -1, num = num_, vol = vol_;
+    if (!detents || (!phone && volume_fixed()))
+        return phone ? phone_number() : shown_percent();
+    int dir = detents > 0 ? 1 : -1, num = phone ? phone_number() : num_, vol = phone ? phone_level() : vol_;
     bool curve = board::kVolumeCurve && !headset();
     for (int i = 0; i < std::abs(detents); i++) {
         if (host_) {
@@ -3196,6 +3196,25 @@ void Player::set_phone_number(int p, int64_t now)
         push_phone();
     } else {
         (void)p;
+        (void)now;
+    }
+}
+
+void Player::step_phone(int detents, int64_t now)
+{
+    if constexpr (board::kHybrid) {
+        if (!detents)
+            return;
+        int vol = phone_level();
+        if (!board::kVolumeCurve) {
+            set_phone_volume(volume_step(vol, detents, step_pct_), now);
+            return;
+        }
+        int num = phone_number(), p = curve_target(num, vol, detents), v = scale_n(p, max_);
+        if ((detents > 0 ? v >= vol : v <= vol) && (v != vol || p != num))
+            set_phone_number(p, now);
+    } else {
+        (void)detents;
         (void)now;
     }
 }

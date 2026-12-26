@@ -285,10 +285,11 @@ public:
     void host_volume(int n);
     bool hosted_volume() const { return host_ != nullptr; }
     void step_volume(int detents, int64_t now);
-    int percent_after(int detents) const;
+    int percent_after(int detents, bool phone = false) const;
     void set_volume(int v, int64_t now, bool dac = false);
     void set_number(int p, int64_t now);
     void set_phone_number(int p, int64_t now);
+    void step_phone(int detents, int64_t now);
     void set_phone_volume(int n, int64_t now);
     void set_headset_volume(int n);
     void set_volume_step(int pct) { step_pct_ = pct; }

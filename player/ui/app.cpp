@@ -15851,7 +15851,7 @@ void App::vol_prep(int64_t now)
     if (!player_)
         return;
     vol_.set_blank(web_track() && web_now_.volume < 0);
-    const int64_t key[] = {vol_pct(),
+    const int64_t key[] = {vol_pct() | (int64_t)vol_phone() << 32,
                            web_track() ? -1 : player_->volume(),
                            web_track() ? kWebVolStep : player_->volume_step_pct(),
                            (int64_t)player_->track() | (int64_t)player_->remote_rev() << 32,
@@ -15863,11 +15863,12 @@ void App::vol_prep(int64_t now)
         std::copy(std::begin(key), std::end(key), vol_key_);
         int p = vol_pct();
         auto web = [&](int d) { return std::clamp(p + d * kWebVolStep, 0, 100); };
+        bool phone = vol_phone();
         if (web_track())
             vol_.set_near(web(-1), web(1), web(-2), web(2));
         else
-            vol_.set_near(player_->percent_after(-1), player_->percent_after(1), player_->percent_after(-2),
-                          player_->percent_after(2));
+            vol_.set_near(player_->percent_after(-1, phone), player_->percent_after(1, phone),
+                          player_->percent_after(-2, phone), player_->percent_after(2, phone));
     };
     if (vol_.visible(now)) {
         vol_owed_ = true;
@@ -21188,7 +21189,9 @@ void App::web_cmd(WebCmd c, uint32_t seek_ms, int64_t now, bool on)
 void App::step_volume(int dir, int64_t now)
 {
     if (!web_track()) {
-        if (player_)
+        if (vol_phone())
+            player_->step_phone(dir, now);
+        else if (player_)
             player_->step_volume(dir, now);
         return;
     }
@@ -21216,7 +21219,12 @@ int App::vol_pct() const
 {
     if (web_track())
         return web_vol_want_ >= 0 ? web_vol_want_ : std::max(0, web_now_.volume);
-    return player_ ? player_->shown_percent() : 0;
+    return vol_phone() ? player_->phone_number() : player_ ? player_->shown_percent() : 0;
+}
+
+bool App::vol_phone() const
+{
+    return player_ && player_->mix_scope() && phone_.active && !player_->playing() && !web_track();
 }
 
 bool App::vol_playing() const
@@ -33863,10 +33871,13 @@ void App::vol_touch(const Event& e, int64_t now)
             }
             break;
         }
-        int was = player_->shown_percent();
-        player_->set_number(vol_.number(), now);
-        vol_.took(player_->shown_percent());
-        if (player_->shown_percent() != was)
+        int was = vol_pct();
+        if (vol_phone())
+            player_->set_phone_number(vol_.number(), now);
+        else
+            player_->set_number(vol_.number(), now);
+        vol_.took(vol_pct());
+        if (vol_pct() != was)
             open_volume(now);
         else if (vol_.plate_moved())
             over_dirty_ = true;
@@ -39041,6 +39052,14 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     if (over_ == Over::Volume && player_ && vol_.playing() != vol_playing())
         over_dirty_ = true;
+    bool vol_up = over_ == Over::Volume && !vol_.closing(now);
+    if (bool phone = vol_phone(); phone != vol_of_phone_ && (!vol_up || page_settled() || po_)) {
+        vol_of_phone_ = phone;
+        if (vol_up) {
+            vol_.anchor(vol_pct());
+            open_volume(now);
+        }
+    }
     if (over_ == Over::Volume || mini_)
         if (int d = vol_.hold_due(now); d && !vol_glyph_hold(d, now))
             vol_.hold_refuse();
@@ -74275,11 +74294,14 @@ void App::bt_event(const BtEvent& e, int64_t now)
         return;
     }
     if (e.type == BtEvent::Volume) {
-        if (e.sink && player_ && player_->mix_scope())
+        bool phone = e.sink && vol_phone();
+        if (e.sink && player_ && player_->mix_scope() && !phone)
             return;
         int k = over_ == Over::Volume ? vol_.keep() : -1;
         if (k >= 0 && player_) {
-            if (player_->percent() != k)
+            if (phone && player_->phone_number() != k)
+                player_->set_phone_number(k, now);
+            else if (!phone && player_->percent() != k)
                 player_->set_number(k, now);
             return;
         }

@@ -5,6 +5,22 @@ s/xx_xx_xx_xx_[0-9A-Fa-f][0-9A-Fa-f]_[0-9A-Fa-f][0-9A-Fa-f]/xx_xx_xx_xx_xx_xx/g
 s/\([0-9A-Fa-f]*:\)[0-9A-Fa-f:]*[Ff][Ff]:[Ff][Ee][0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]*/\1xxxx/g
 s/phone:[0-9A-Fa-fx]\{8\}[0-9A-Fa-f]\{4\}/phone:xxxxxxxxxxxx/g
 s/eq-ear\/[0-9A-Fa-fx]\{8\}[0-9A-Fa-f]\{4\}/eq-ear\/xxxxxxxxxxxx/g
+s/\(specific SSID scan \).*/\1xx/
+s/\(SSID number [0-9]*: \).*/\1xx/
+s/\(PNO [a-z ]*not valid \).*/\1xx/
+s/\(PNO data len [0-9]* data \).*/\1xx/
+s/\(PNO len [0-9]* ssid \).*\(auth [0-9]\)/\1xx\2/
+s/\(Incorrect cmd \).*/\1xx/
+s/\(Sessionid [0-9]* ssid \).*\( subtype [0-9]\)/\1xx\2/
+s/\(for SSID \).*\( on channel\)/\1xx\2/
+s/\(Beacon with ssid \).*\( Ch [0-9]\)/\1xx\2/
+s/\( SSID \).*\(, CH in ProbeRsp\)/\1xx\2/
+s/\(Filtering for SSID \).*\( from scan\)/\1xx\2/
+s/\(hitelist: \).*/\1xx/
+s/\(network was found: \).*\( with rssi\)/\1xx\2/
+s/\(S[Ss][Ss][Ii][Dd] \).*/\1xx/
+s/\(Specific SSID.\).*/\1xx/
+s/\(Remove SSID.\).*/\1xx/
 s/\([Ss][Ss][Ii][Dd] "\).*"/\1xx"/
 s/\(ssid <\).*>/\1xx>/
 s/\(SSID is \).*/\1xx/

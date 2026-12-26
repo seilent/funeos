@@ -1,5 +1,5 @@
 insmod sa_sound_switch.ko \
-	sass_debounce_time=200 \
+	sass_debounce_time=200 sass_start_on=0 \
 	sass_headset_det_gpio=-1 sass_headset_en_level=1 \
 	sass_headset_adc_channel=1 sass_headset_adc_min=0 sass_headset_adc_max=3300 sass_headset_adc_range_state=1 \
 	sass_balance_det_gpio=-1 sass_balance_en_level=-1 \

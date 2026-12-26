@@ -101,6 +101,8 @@ static int g_sass_enable;
 
 static int sass_debounce_time = 200;
 module_param(sass_debounce_time, int, 0644);
+static int sass_start_on = 1;
+module_param(sass_start_on, int, 0444);
 SASS_OUTPUT(headset, -1);
 SASS_OUTPUT(balance, -1);
 SASS_OUTPUT(lineout, -1);
@@ -297,9 +299,11 @@ static int switch_probe(struct platform_device *pdev)
 
 	sw->debounce = msecs_to_jiffies(sass_debounce_time);
 	INIT_DELAYED_WORK(&sw->work, switch_work_schedule);
-	g_sass_enable = 1;
-	queue_delayed_work(system_wq, &sw->work, sw->debounce);
-	printk(KERN_INFO "sa_sound_switch: polling every %d ms\n", sass_debounce_time);
+	g_sass_enable = sass_start_on;
+	if (g_sass_enable)
+		queue_delayed_work(system_wq, &sw->work, sw->debounce);
+	printk(KERN_INFO "sa_sound_switch: polling every %d ms, %s\n", sass_debounce_time,
+	       g_sass_enable ? "on" : "off until enabled");
 	return 0;
 
 put:
@@ -343,7 +347,8 @@ static int switch_resume(struct device *dev)
 
 	printk(KERN_INFO "sa_sound_switch: resume\n");
 	adc_enable();
-	queue_delayed_work(system_wq, &sw->work, sw->debounce);
+	if (g_sass_enable)
+		queue_delayed_work(system_wq, &sw->work, sw->debounce);
 	return 0;
 }
 

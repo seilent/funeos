@@ -1,5 +1,6 @@
 module	parameter	value	note
 sa_sound_switch	sass_debounce_time	200	the stock loader
+sa_sound_switch	sass_start_on	0	ours: the player reads no jack on the V1
 sa_sound_switch	sass_headset_det_gpio	-1	the stock loader
 sa_sound_switch	sass_headset_en_level	1	the stock loader
 sa_sound_switch	sass_headset_adc_channel	1	the stock loader

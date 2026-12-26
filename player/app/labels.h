@@ -136,10 +136,11 @@ inline int state_fill(App& app, char* buf, size_t cap)
     }
     int n = snprintf(buf, cap,
                      "page %s phase %s overlay %s pivot %d settings %d screen %s saver %s qp %s web %s btpivot %s btwin "
-                     "%s btphone %s",
+                     "%s btphone %s%s",
                      app.page_name(), phase_name(app.phase()), over, app.hub().pivot(), app.settings_page().pivot(),
                      app.screen_on() ? "on" : "off", app.saver_shown() ? "on" : "off",
-                     app.quickplay_front() ? "front" : "rest", app.web_track() ? "on" : "off", bp, win, phone);
+                     app.quickplay_front() ? "front" : "rest", app.web_track() ? "on" : "off", bp, win, phone,
+                     app.usb_asked() ? " ask usb" : "");
     if (n < 0)
         return n;
     size_t at = (size_t)n < cap ? (size_t)n : cap;

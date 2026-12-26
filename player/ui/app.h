@@ -1188,6 +1188,7 @@ public:
     EqStore& eq_store() { return eqs_; }
     void set_playlists(std::shared_ptr<const PlaylistSet> p) { pending_lists_ = std::move(p); }
     Over overlay() const { return over_; }
+    bool usb_asked() const { return over_ == Over::Dialog && dialog_ == DialogKind::Usb && !over_closing_; }
     bool jump_listed() const { return jump_list_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
     bool sheet_moves() const { return over_ == Over::Sheet && menu_.moves(); }

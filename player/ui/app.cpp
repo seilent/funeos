@@ -66696,10 +66696,9 @@ void App::PivHooks::after(Presenter&, int64_t& budget)
     bool fed = enter;
     for (int i = 0; i < (album ? 1 : 2) && budget > 0; i++) {
         int k = first ^ i;
-        bool part = k && ready;
-        uint64_t was = part ? a.backend_.stats().upload : 0;
+        uint64_t was = a.backend_.stats().upload;
         bool done = a.pane_put(k, budget);
-        if ((done || (part && a.backend_.stats().upload > was)) && in == (k ? kPivPaneC : kPivPaneL))
+        if ((done || a.backend_.stats().upload > was) && in == (k ? kPivPaneC : kPivPaneL))
             fed = true;
     }
     if (ahead && fed)
@@ -67093,9 +67092,8 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
         bool enter = m.entering(now);
         hooks.rises = enter;
         hooks.enter = enter && piv_enter_run_ != m.run();
-        hooks.ready = m.in_ready();
         hooks.ahead = in != hooks.leave && m.switching(now) &&
-                      (enter ? hooks.enter : m.in_ready() || m.out_frames(now) > 1);
+                      (enter ? hooks.enter : piv_lead_run_ == m.run() && (m.in_ready() || m.out_frames(now) > 1));
         if (enter)
             piv_enter_run_ = m.run();
     });

@@ -50141,7 +50141,14 @@ bool App::word_build(WordSet& w, bool now)
         for (WordSet::Glyph& g : r.g) {
             if (g.got)
                 continue;
-            if (sync) {
+            const WordSet::Glyph* twin = nullptr;
+            for (const WordSet::Glyph* o = r.g.data(); o != &g && !twin; o++)
+                if (o->got && o->r.w > 0 && o->face == g.face && o->gid == g.gid)
+                    twin = o;
+            if (twin) {
+                g.r = twin->r;
+                g.got = true;
+            } else if (sync) {
                 g.r = fonts_.direct(g.face, r.px, (int)g.gid);
                 g.got = true;
             } else if (fonts_.take_direct(g.face, r.px, (int)g.gid, g.r)) {

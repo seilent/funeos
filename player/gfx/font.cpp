@@ -1480,10 +1480,13 @@ void Fonts::drop_direct(int fi, int px, int gid, int angle, int phase)
     uint64_t key = key_of(direct_bucket(angle, phase), fi, px, gid);
     std::lock_guard<std::mutex> lk(mu_);
     auto is = [key](const auto& v) { return v.key == key; };
+    size_t queued = jobs_.size();
     jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(), is), jobs_.end());
     direct_done_.erase(
         std::remove_if(direct_done_.begin(), direct_done_.end(), [key](const Done& d) { return d.job.key == key; }),
         direct_done_.end());
+    if (jobs_.size() != queued && !direct_done_.empty())
+        signal();
     if (busy_on_ && busy_.key == key)
         busy_.dropped = true;
 }
@@ -2975,9 +2978,13 @@ void Fonts::run()
             (direct ? direct_done_ : done_).push_back({busy_, std::move(g)});
         else if (!direct)
             explicit_bzero(g.rot.data(), g.rot.size());
+        bool more = direct && busy_.need == Need::Hold &&
+                    std::any_of(jobs_.begin(), jobs_.end(),
+                                [](const Job& j) { return j.need == Need::Hold && direct_key(j.key); });
         busy_on_ = busy_nice_ = false;
         done_cv_.notify_all();
-        signal();
+        if (!more)
+            signal();
     }
 }
 

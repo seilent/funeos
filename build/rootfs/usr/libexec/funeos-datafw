@@ -14,6 +14,7 @@ lk=$t/funeos-datafw.lock
 tab=$r/etc/funeos/datatable
 mk=$r/usr/libexec/funeos-logmask.sed
 tw=$t/funeos-datafw.$$.w
+mf=
 locked=0
 run=0
 left=0
@@ -687,8 +688,58 @@ cmd_backup() {
     say "backup $x"
 }
 
+mask_gate() {
+    awk '
+        BEGIN {
+            n = split("ssid|\002:\002|\002_\002|xx:xx|xx_xx|phone:|eq-ear|AVRCP: |nvalid |failed to parse|" \
+                "Name=|Key=|psk=|devName|web |serialno=|SerialNumber", w, "|")
+        }
+        {
+            p = $0
+            if (p !~ /^s\/.*\/g?$/) { bad = 1; exit }
+            q = p
+            gsub(/\\[().{}1-9]/, "", q)
+            gsub(/\\\//, "", q)
+            if (q ~ /\\/ || gsub(/\//, "/", q) != 3 || q ~ /\[\^?\]/ || q ~ /\[[^]]*\[/ || p ~ /\\\)\\\{[^1-9]/) {
+                bad = 1
+                exit
+            }
+            p = substr(p, 3)
+            gsub(/\\\//, "\001", p)
+            sub(/\/.*/, "", p)
+            if (p ~ /\\\)(\*|\\\?|\\\{0)/ || p ~ /\\\|/) { bad = 1; exit }
+            gsub(/\\[()]/, "", p)
+            gsub(/\[Ss\]\[Ss\]\[Ii\]\[Dd\]|SSID/, "ssid", p)
+            gsub(/\[0-9A-Fa-f\]/, "\002", p)
+            gsub(/\[[^]]*\]/, "\003", p)
+            ok = 0
+            for (i = 1; i <= n && !ok; i++) {
+                k = index(p, w[i])
+                if (!k) continue
+                c = substr(p, k + length(w[i]), 2)
+                ok = substr(c, 1, 1) != "*" && c != "\\{" && c != "\\?"
+            }
+            if (!ok) { bad = 1; exit }
+        }
+        END {
+            if (bad || !NR) exit 1
+            w[1] = "[Ss][Ss][Ii][Dd]"
+            w[2] = "[0-9A-Fa-f]:[0-9A-Fa-f]"
+            w[3] = "[0-9A-Fa-f]_[0-9A-Fa-f]"
+            for (i = 1; i <= n; i++) printf "%s%s", i == 1 ? "/" : "\\|", w[i]
+            print "/!b"
+        }' "$mk"
+}
+
+mask_quick() {
+    local x
+    ( umask 077 && mask_gate > "$tw/m" && cat "$mk" >> "$tw/m" ) || return 1
+    ( umask 077 && printf '%s\n' 00:11:22:33:44:55 'SSID is a' 'a psk=b' 'SerialNumber: c' > "$tw/q" ) || return 1
+    x=$(sed -f "$mk" "$tw/q") && [ -n "$x" ] && [ "$x" = "$(sed -f "$tw/m" "$tw/q")" ]
+}
+
 masked() {
-    sed ${3:+-e "$3"} -f "$mk" "$1" > "$2" && send "$2"
+    sed ${3:+-e "$3"} -f "$mf" "$1" > "$2" && send "$2"
 }
 
 send() {
@@ -733,6 +784,8 @@ rec() {
 copy_logs() {
     local p=$1 c=$2 f k s u
     ( umask 077 && mkdir "$tw" ) || return 1
+    mf=$mk
+    ! mask_quick || mf=$tw/m
     [ $pipe = 0 ] || mkdir "$p" || return 1
     for f in "$d/crash.log" "$d/crash.log.1" "$d/hang.log" "$d/hang.log.1" "$t/funeos.log" "$t/funeos.log.1" \
         "$t/funeos-boot" "$t/funeos-kernel-state" "$d/runs" "$d/crashnet" "$d/crashnet.build" \

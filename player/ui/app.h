@@ -3497,8 +3497,9 @@ private:
     bool sv_np_whole(uint16_t layer, uint32_t version) const;
     uint8_t sv_np_missing() const;
     void sv_np_tick(int64_t now);
+    void sv_np_copy(int64_t now);
     int sv_np_ids(uint16_t* ids) const;
-    void sv_np_put(int64_t& budget, int64_t allow);
+    void sv_np_put(int64_t& budget, int64_t allow, int64_t* room = nullptr);
     void sv_np_warm();
     void sv_np_see();
     bool sv_art(bool& none);
@@ -6047,6 +6048,7 @@ private:
     bool saver_held_ = false;
     uint16_t saver_pics_[2] = {};
     static constexpr int kSvIds = 12;
+    static constexpr int64_t kSvCopyMs = 4;
     uint16_t sv_warm_[kSvIds] = {}, sv_op_ = 0;
     int sv_warm_n_ = 0;
     uint8_t sv_seen_ = 0;

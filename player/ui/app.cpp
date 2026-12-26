@@ -5016,7 +5016,7 @@ void App::gpu_ahead(Presenter& p)
             int64_t painted = backend_.painted(), pn = 0, cn = 0;
             backend_.take_scratch_ns(pn, cn);
             ahead_np_++;
-            sv_np_put(rest, rest);
+            sv_np_put(rest, rest, timed ? &np_room_ : nullptr);
             np_fill(rest, rest, lyr_warm_n_ == 0, timed ? &np_room_ : nullptr);
             if (backend_.stats().upload > sent)
                 backend_.lyric_wait();
@@ -14393,8 +14393,10 @@ void App::saver_text()
     }
     bool was = saver_.mv();
     saver_.set_mv(mv, mv_known(), now_);
-    if (was && !saver_.mv())
+    if (was && !saver_.mv()) {
         saver_start(now_, false);
+        sv_fade_start(now_);
+    }
     if (saver_.shown() && saver_.scene_at() != saver_logged_at_ && !saver_.start_moves()) {
         saver_logged_at_ = saver_.scene_at();
         log_event("funeos: saver scene %s at %lld\n", Saver::name(saver_.scene()), (long long)saver_logged_at_);
@@ -15959,10 +15961,17 @@ int App::sv_np_ids(uint16_t* ids) const
     return n;
 }
 
-void App::sv_np_put(int64_t& budget, int64_t allow)
+void App::sv_np_put(int64_t& budget, int64_t allow, int64_t* room)
 {
     if (budget <= 0 || !sv_over() || phase_ != Phase::Np)
         return;
+    if (room) {
+        int64_t own = std::min(budget, *room), had = own;
+        sv_np_put(own, own);
+        budget -= had - own;
+        *room -= had - own;
+        return;
+    }
     np_.cover_ahead(now_, false);
     uint16_t ids[kSvIds], art[kNpArts], ground = 0;
     uint32_t ver[kNpArts], v = 0;
@@ -15987,6 +15996,47 @@ void App::sv_np_put(int64_t& budget, int64_t allow)
     for (int i = 0; i < NowPlaying::kStages; i++)
         if (np_.stage_layer(i, ground, v))
             backend_.master_warm(np_rest_src_, ground, v, budget);
+}
+
+void App::sv_np_copy(int64_t now)
+{
+    if (!sv_over() || phase_ != Phase::Np)
+        return;
+    bool wake = wake_.t0 >= 0;
+    Saver::Stage st = saver_.stage(now);
+    bool dark = !wake && (st == Saver::Stage::Cut || st == Saver::Stage::Gap || st == Saver::Stage::Black ||
+                          (st == Saver::Stage::In && now - saver_.light_at() < 2 * period_ms()));
+    if (!dark && !wake)
+        return;
+    bool sent = false;
+    auto copy = [&](uint16_t layer, uint32_t ver) {
+        if (sent || !backend_.master_whole(np_rest_src_, layer, ver) ||
+            !backend_.master_copying(np_rest_src_, layer, ver))
+            return;
+        sv_copy_ = true;
+        sent = backend_.master_copy(np_rest_src_, layer, ver, wake);
+    };
+    uint16_t layer = 0, art[kNpArts];
+    uint32_t ver = 0, vers[kNpArts];
+    if (dark && saver_.laid_ground()) {
+        ver = sv_laid_gen();
+        layer = saver_pic(ver, 0);
+        if (sv_pic_whole(ver) && backend_.master_copying(saver_src_, layer, ver)) {
+            sv_copy_ = true;
+            sent = backend_.master_copy(saver_src_, layer, ver, false);
+        }
+    }
+    if (dark)
+        for (int i = 0, n = np_.art_slots(art, vers, kNpArts); i < n; i++)
+            if (art[i] == kNpArt0 + np_.cover_on())
+                copy(art[i], vers[i]);
+    if (dark && (st == Saver::Stage::Cut || st == Saver::Stage::In))
+        return;
+    if (dark && np_.rest_key(layer, ver))
+        copy(layer, ver);
+    for (int i = 0; i < NowPlaying::kStages; i++)
+        if (np_.stage_layer(i, layer, ver))
+            copy(layer, ver);
 }
 
 void App::sv_np_warm()
@@ -34454,6 +34504,7 @@ void App::tick_at(int64_t now, bool frame_only)
             sv_np_tick(now);
         }
         saver_strips(now);
+        sv_np_copy(now);
     }
     if (lock_shown_) {
         lock_text();
@@ -34858,7 +34909,7 @@ int64_t App::wake_step() const
 #ifdef FD_GL
     take(gpu_ahead_wake());
     if (!off_ && sv_copy_)
-        take(now_ + 16);
+        take(now_ + (sv_over() ? kSvCopyMs : 16));
     if (!style_on() && (np_.kept() || keep_view_at_ >= 0))
         take(now_ + (saver_draws() ? kSaverAheadMs : 16));
     if (np_stage_due())

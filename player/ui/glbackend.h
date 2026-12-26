@@ -905,7 +905,7 @@ public:
     bool masters_owed(const FrameSources& src) const;
     bool master_whole(const FrameSources& src, uint16_t layer, uint32_t version) const;
     bool master_owed(const FrameSources& src, uint16_t layer, uint32_t version) const;
-    void master_copy(const FrameSources& src, uint16_t layer, uint32_t version, bool slim = false);
+    bool master_copy(const FrameSources& src, uint16_t layer, uint32_t version, bool slim = false);
     void warm_slim(bool on, bool go)
     {
         slim_on_ = on;

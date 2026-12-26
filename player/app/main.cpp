@@ -18619,6 +18619,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     int64_t carry_end = -1;
     std::string carry_ph;
 #endif
+    [[maybe_unused]] bool sv_shot_read = false;
 #if FD_DEVCTL
     if (drag.open_fifo(drag_path))
         watch(drag.fd);
@@ -18632,7 +18633,6 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     DevCtl devctl(app, in, dirs.run, dev_dir);
     int64_t sv_shot_from = -1;
     size_t sv_shot_n = 0;
-    [[maybe_unused]] bool sv_shot_read = false;
     auto saver_shots = [&](int64_t now) {
         static constexpr int64_t kAt[] = {0, 150, 400};
         int64_t from = app.saver_shown() ? app.saver_shown_at() : -1;
@@ -19474,7 +19474,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             md_done.insert(md_name);
             md_n = -1;
             if constexpr (Presenter::kScanCopy)
-                p.gpu_readback(false);
+                p.gpu_readback(sv_shot_read);
             if (std::all_of(md_want.begin(), md_want.end(), [&](const std::string& w) { return md_done.count(w) > 0; }))
                 fprintf(stderr, "funeos: motiondump done, %s/motiondump\n", dirs.run.c_str());
         }

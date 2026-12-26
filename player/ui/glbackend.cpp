@@ -3991,11 +3991,11 @@ bool GlBackend::master_owed(const FrameSources& src, uint16_t layer, uint32_t ve
     return !master_whole(src, layer, version) || master_copy_slot(src, layer, version, id) != 0;
 }
 
-void GlBackend::master_copy(const FrameSources& src, uint16_t layer, uint32_t version, bool slim)
+bool GlBackend::master_copy(const FrameSources& src, uint16_t layer, uint32_t version, bool slim)
 {
     uint32_t id = 0;
-    if (int k = master_copy_slot(src, layer, version, id))
-        rest_post(k, id, version, slim);
+    int k = master_copy_slot(src, layer, version, id);
+    return k && rest_post(k, id, version, slim);
 }
 
 bool GlBackend::master_copying(const FrameSources& src, uint16_t layer, uint32_t version) const

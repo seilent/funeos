@@ -3868,6 +3868,7 @@ private:
         }
     };
     static constexpr bool kSaverGpu = Backend::draws_saver();
+    static constexpr bool kMvGpu = false;
     struct SaverHooks : FrameHooks {
         App& a;
         explicit SaverHooks(App& app) : a(app) {}

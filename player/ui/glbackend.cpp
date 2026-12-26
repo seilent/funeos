@@ -18,6 +18,9 @@
 
 namespace fd {
 
+static_assert((board::kMvGroundMax + 1) / 2 + 1 <= kPortraitW,
+              "a half of the mv ground fits a buffer of the screen class");
+
 namespace {
 
 constexpr board::GlRoute gl_route(board::GlKey k) { return board::kGlRoutes[(int)k]; }

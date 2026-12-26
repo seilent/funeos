@@ -17705,6 +17705,8 @@ void App::wake_frame_ops(Frame& f, int64_t now)
     wake_ground_ops(f, now);
     if (wake_mv_)
         saver_.mv_rest_ops(f, now, wake_.t0, kMvOp);
+    if constexpr (kMvGpu)
+        saver_.mv_halve(f);
     wake_ops(f, now);
 }
 
@@ -19200,7 +19202,9 @@ void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail)
             o->a = 256 - a;
         }
     if (!card)
-        saver_.mv_ops(f, at, a, op, kMvOpEnd, tail);
+        saver_.mv_ops(f, at, a, op, kMvOpEnd, tail + (kMvGpu ? Saver::kMvHalves : 0));
+    if constexpr (kMvGpu)
+        saver_.mv_halve(f);
 }
 
 bool App::lock_pending() const { return off_ && lock_armed_ && lock_on() && !storage_; }

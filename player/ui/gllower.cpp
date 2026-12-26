@@ -1044,6 +1044,28 @@ struct Lower {
         }
     }
 
+    static bool seam(const Op& o, const GlSrc& src, const double* fw, int a, Rect& dc, GlRect& sub, GlRect& tap)
+    {
+        bool left = o.seam == Seam::Left;
+        if (!gl_padded(o, src))
+            (left ? sub.x1 : sub.x0) += left ? 1 : -1;
+        if (fw[1] == 0 && fw[3] == 0 && fw[6] == 0 && fw[7] == 0) {
+            dc = dc.intersect(mapped(fw, o.src, true));
+            return !dc.empty();
+        }
+        if (left && a == (int)kGlAlphaOne)
+            return true;
+        Op bare = o;
+        bare.sample = Sample::Nearest;
+        GlRect in = gl_sub(bare, src);
+        tap = sub;
+        if (left)
+            sub.x1 = in.x1;
+        else
+            sub.x0 = in.x0;
+        return sub.x1 > sub.x0;
+    }
+
     void leaf(int from, int at, const Op& o, const double* gm, fx dx, fx dy, int ga, Rect clip, Rect sclip)
     {
         if (o.a <= 0)
@@ -1146,7 +1168,7 @@ struct Lower {
             if (s.source(f.ops[k], joined) && joined.stale)
                 stale.set((size_t)k);
         }
-        GlRect sub;
+        GlRect sub, tap{};
         double fw[9];
         if (o.kind == OpKind::Strip && (cuts & kGlCutMix) && src.move && src.flat >= 0 && (uint32_t)src.flat == c.ground &&
             c.count == 0) {
@@ -1173,6 +1195,8 @@ struct Lower {
             if (sub.x1 <= sub.x0 || sub.y1 <= sub.y0)
                 return;
             mat3_mul(gm, qf, fw);
+            if (o.seam != Seam::None && !seam(o, src, fw, times(ga, o.a), dc, sub, tap))
+                return;
             int need = sub.y1, need0 = sub.y0;
             if (src.rows >= 0 && fw[1] == 0 && fw[3] == 0 && fw[6] == 0 && fw[7] == 0 && fw[8] == 1 && fw[4] > 0) {
                 Op v = o, u = o;
@@ -1268,6 +1292,7 @@ struct Lower {
             if (folds == 1) {
                 if (cells(o, src, sub, fw))
                     continue;
+                g->sub[1] = tap;
                 pane(src, sub);
                 fuse_over(c, tw, th, composed_at);
                 continue;

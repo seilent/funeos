@@ -22,6 +22,8 @@ enum class OpKind : uint8_t { Quad, Fill, Strip, Group, End, Paint };
 enum class Sample : uint8_t { Nearest, Linear };
 enum class Blend : uint8_t { Copy, Over, Ground };
 
+enum class Seam : uint8_t { None, Left, Right };
+
 struct Op {
     OpKind kind = OpKind::Fill;
     uint16_t id = 0;
@@ -46,6 +48,7 @@ struct Op {
     bool covers = false;
     bool cut = false;
     bool known = false;
+    Seam seam = Seam::None;
     int level = 0;
 
     bool same(const Op& o) const;

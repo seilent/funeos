@@ -269,8 +269,8 @@ public:
                               kMvSlots = kMvSlotMax, kMvBlur = kMvLine + kMvSlots, kMvMask = kMvBlur + 2,
                               kMvWord = kMvMask + 1, kMvGrey = kMvWord + 1, kMvPage = kMvGrey + 1,
                               kMvPages = kMvPageMax, kMvSpot = kMvPage + kMvPages, kMvGreyBlur = kMvSpot + 1,
-                              kMvAhead = kMvGreyBlur + 2, kMvWide = kMvAhead + 1, kMvNext = kMvWide + kMvSlots,
-                              kMvEnd = kMvNext + 1;
+                              kMvHalf = kMvGreyBlur + 2, kMvHalves = 2, kMvWide = kMvHalf + kMvHalves,
+                              kMvEnd = kMvWide + kMvSlots;
     static_assert(kMvEnd == kMvGround + 42, "the mv layer ids end at 423");
     static constexpr int kMvTail = 3;
     static constexpr int kMvLevels = (tok::mvBlurLevels >> kFxBits) > 2 ? tok::mvBlurLevels >> kFxBits : 2;
@@ -516,6 +516,7 @@ public:
     void mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end, int tail) const;
     void mv_lift_ops(Frame& f, int n, int w, int grey) const;
     void mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const;
+    void mv_halve(Frame& f) const;
     bool mv_layer(uint16_t id, LayerRef& r) const;
     static int mv_w();
     static int mv_h();

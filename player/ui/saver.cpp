@@ -23432,7 +23432,8 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
         r.gen = s.use_wide && s.wide ? s.gen | 0x80000000u : s.gen;
         return true;
     }
-    const Image* g = id == kMvGround || id == kMvShot ? mv_g_.get() : nullptr;
+    bool half = id >= kMvHalf && id < kMvHalf + kMvHalves;
+    const Image* g = id == kMvGround || id == kMvShot || half ? mv_g_.get() : nullptr;
     if (!g || g->w <= 0 || g->h <= 0 || g->mem.size() != (size_t)g->w * g->h)
         return false;
     Pix* px = const_cast<Pix*>(g->mem.data());
@@ -23441,7 +23442,15 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
     r.keyed = LiveF::pack(palette(dark_scheme()).bg) == LiveF::pack(tok::key_layer);
     r.fmt = LayerFmt::Opaque;
     r.gen = mv_gen_;
-    r.second = id == kMvShot;
+    r.second = id == kMvShot || half;
+    if (half) {
+        if (g->w < 2)
+            return false;
+        int cut = g->w / 2, x = id == kMvHalf ? 0 : cut - 1;
+        r.s = Surface{px + x, g->w, id == kMvHalf ? cut + 1 : g->w - x, g->h};
+        r.ox = x;
+        r.bind = LayerBind::Still;
+    }
     return true;
 }
 
@@ -25730,6 +25739,30 @@ void Saver::mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const
         o->sample = Sample::Linear;
     o->part = true;
     o->area = o->sample == Sample::Linear && mv_g_->w > mv_h();
+}
+
+void Saver::mv_halve(Frame& f) const
+{
+    auto wide = [](const Op& o) { return o.kind == OpKind::Quad && (o.layer == kMvGround || o.layer == kMvShot); };
+    if (f.n + (int)std::count_if(f.ops, f.ops + f.n, wide) > Frame::kOps) {
+        f.over_cap = true;
+        return;
+    }
+    for (int i = f.n - 1; i >= 0; i--) {
+        if (!wide(f.ops[i]))
+            continue;
+        std::copy_backward(f.ops + i, f.ops + f.n, f.ops + f.n + 1);
+        f.n++;
+        Op &l = f.ops[i], &r = f.ops[i + 1];
+        l.layer = kMvHalf;
+        r.layer = kMvHalf + 1;
+        l.version = r.version = mv_gen_;
+        l.src.x1 = r.src.x0 = l.src.x1 / 2;
+        l.seam = Seam::Left;
+        r.seam = Seam::Right;
+        if (l.blend == Blend::Copy && l.a < 256)
+            f.ground = l.rgb;
+    }
 }
 
 }

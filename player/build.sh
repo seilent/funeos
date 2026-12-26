@@ -877,7 +877,7 @@ rescue_src=("${took[@]}")
 src_set rescue_lib
 rescue_lib=("${took[@]}")
 rescue_cap=1933046
-rescue_own=(ui/frame.cpp)
+rescue_own=(gfx/canvas.cpp ui/accent.cpp ui/frame.cpp ui/rows.cpp)
 rescue_bin=0
 case $board in v1 | r1 | m500 | ap80 | a30 | a40 | a50) rescue_bin=1 ;; esac
 case $board in a30 | a40 | a50) rescue_own=("${rescue_src[@]}" "${rescue_lib[@]}") ;; esac

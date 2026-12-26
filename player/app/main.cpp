@@ -4882,6 +4882,12 @@ std::string fonts_dir();
         tiles.set_service(&art, dirs.root);
     std::string collide_lines;
     App app(fonts, tiles);
+#ifndef FD_ALSA
+    if (std::string form = env("FUNEOS_PAGE_FORM", "fill"); !app.shot_page_form(form)) {
+        fprintf(stderr, "funeos: FUNEOS_PAGE_FORM %s, want fill, odd, plain or late\n", form.c_str());
+        return 1;
+    }
+#endif
     app.set_presenter(&p);
     app.set_backdrops(&art);
     app.set_ahead(false);
@@ -16901,6 +16907,10 @@ std::string fonts_dir();
     if (kind == "album" && f.size() > 3 && std::find(f.begin() + 3, f.end(), "rowdrag") != f.end())
         printf("funeos: %s rowdrag walk_settled %d\n", screen.c_str(), app.walk_settled(end) ? 1 : 0);
 #ifndef FD_ALSA
+    int whole = 0, ranges = 0;
+    app.shot_page_ranges(whole, ranges);
+    if (ranges)
+        printf("funeos: %s page columns %d of %d ranges\n", screen.c_str(), whole, ranges);
     if (getenv("FUNEOS_PAGE_PARTS") && !app.shot_page_parts())
         return 1;
 #endif
@@ -18505,6 +18515,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_dev_keyboard(FD_DEV_FLAG(dev_dir, "kbd"));
     app.set_step_flag(FD_DEV_FLAG(dev_dir, "stepclock"));
     app.set_movecheck(FD_DEV_FLAG(dev_dir, "movecheck"));
+    app.set_late_slices(FD_DEV_FLAG(dev_dir, "lateslices"));
     app.set_warptally(FD_DEV_FLAG(dev_dir, "warptally"));
     st.all.set(FD_DEV_FLAG(dev_dir, "profall"));
     st.all.set_labels(log_info_on() ? FD_DEV_READ(dev_dir, "proflabels") : std::string());

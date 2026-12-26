@@ -611,6 +611,9 @@ int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1);
 bool ink_cols_leave_land(FrameScratch& sc, const LayerRef& l, uint32_t was, Rect r, const uint8_t* before = nullptr,
                          int* cols = nullptr);
 void ink_census(const LayerRef& l, Rect r, uint32_t* n);
+bool ink_full(const LayerRef& l, Rect r);
+void ink_scan(const LayerRef& l, Rect r, InkCols::Band& b);
+void ink_keep(InkCols::Band& b);
 
 Rect op_bounds(const Op& o);
 int frame_group_end(const Frame& f, int i, int i1);

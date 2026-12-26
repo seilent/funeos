@@ -156,7 +156,7 @@ template <class T> struct ArtKeep {
 
 enum class InkRole : uint8_t { Plane, Sub, Tile, Row, Own, Stray };
 
-#if defined(FD_ALSA) || defined(FD_RESCUE)
+#if defined(FD_RESCUE) || defined(FD_BOARD_PBREC)
 constexpr bool kPageParts = false;
 #else
 constexpr bool kPageParts = true;

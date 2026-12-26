@@ -1017,6 +1017,7 @@ constexpr int kWholeDecays = 3;
 constexpr int64_t kNpVarWaitMs = 1000, kGoRestMs = 59;
 constexpr int64_t kNpPhonePollMs = 1000;
 constexpr int kNpPageParts = 8;
+constexpr int kPgFramesAfter = 5;
 #ifdef FD_GL
 constexpr int kRestKeys = 13;
 constexpr int64_t kNpExitWaitMs = 1000;
@@ -32947,6 +32948,8 @@ void App::fonts_ready()
                 under_wrote(under_buf(), NavBar::band());
             }
         }
+    } else if (snap_owed_ && over_ == Over::None && phase_ == Phase::NpExit && mv_.np_pg) {
+        snap_owed_ = false;
     } else if (snap_owed_ && (over_ != Over::None || phase_ == Phase::NpEnter || phase_ == Phase::NpExit) &&
                !(saver_behind() && saver_.shown())) {
         if (over_ == Over::None)
@@ -41147,12 +41150,14 @@ void App::tail_ops(Frame& f, int64_t now)
 namespace {
 
 constexpr uint16_t kMvLeave = 32, kMvArrive = 33, kMvTile = 34, kMvStrip = 35, kMvPivRow = 36, kMvTail = 37,
-                   kMvNpRing = 50, kMvNpTicks = 51, kMvNpStatus = 52, kMvNpLeave = 60,
+                   kMvNpRing = 50, kMvNpTicks = 51, kMvNpStatus = 52, kMvPgGround = 54, kMvPgParts = 55,
+                   kMvNpLeave = 60,
                    kMvNpArrive = 61, kMvUnder = 62, kMvNpStrip = layer_ids(LayerBlock::NpStrip).first;
 constexpr uint16_t kMvHeadRow = 38;
 
 static_assert(layer_in(LayerBlock::Move, kMvLeave) && layer_in(LayerBlock::Move, kMvHeadRow) &&
-                  layer_in(LayerBlock::Move, kMvSubs) && layer_in(LayerBlock::Move, kMvUnder),
+                  layer_in(LayerBlock::Move, kMvSubs) && layer_in(LayerBlock::Move, kMvUnder) &&
+                  layer_in(LayerBlock::Move, kMvPgGround) && layer_in(LayerBlock::Move, kMvPgParts),
               "the move layer ids sit in the Move block");
 static_assert(kNpStrips <= layer_ids(LayerBlock::NpStrip).count, "the now playing strip ids fit their block");
 static_assert(op_ids(OpFamily::MoveHome).count == 5 + layer_ids(LayerBlock::HomeItems).count,
@@ -41259,6 +41264,36 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.keyed = false;
         r.bind = LayerBind::Live;
         r.gen = app->under_ver();
+        return true;
+    }
+    if (id == kMvPgParts) {
+        if (!m.np_pg)
+            return false;
+        LayerBuf& b = app->pg_buf();
+        r.s = b.surface();
+        r.mask = mask_of(b);
+        r.key = palette(dark_scheme()).bg;
+        r.fmt = LayerFmt::Masked;
+        r.gen = app->buf_gen(b);
+        r.landed = true;
+        r.secret = app->snap_secret_;
+        return true;
+    }
+    if (layer_in(LayerBlock::PgStrip, id)) {
+        PageTurn& g = app->page_turn_;
+        size_t i = (size_t)(id - kPgStrip0);
+        if (!m.np_pg || i >= g.strips.size())
+            return false;
+        const MoveCtx::NpStrip& t = g.strips[i];
+        Surface s = g.strip.surface();
+        r.s = Surface{s.row(t.row), s.stride, s.w, t.at.y1 - t.at.y0};
+        r.mask = g.strip.mask.data() + s.index(0, t.row);
+        r.key = palette(dark_scheme()).bg;
+        r.fmt = LayerFmt::Masked;
+        r.oy = t.at.y0;
+        r.gen = t.gen;
+        r.strip = r.landed = true;
+        r.secret = app->snap_secret_;
         return true;
     }
     if (id == kMvTail) {
@@ -41372,7 +41407,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
 
 bool App::MoveSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 {
-    if (id != kMvStrip)
+    if (id != kMvStrip && id != kMvPgGround)
         return false;
     rgb = page_row(ui_scheme(), row);
     a = 256;
@@ -50452,6 +50487,9 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         }
         if (!m.np_artist)
             page_bands(m.to, m.np_bands, m.np_legs);
+        m.np_pg = kPageDepth && m.to != PageId::Artist;
+        if (m.np_pg && mask_size(pg_buf()) != pix_of(pg_buf()).size())
+            mask_alloc(pg_buf());
     } else if (t8 && m.to_home) {
         home_bands(Part::NpUnder);
         m.arrive_opaque = false;
@@ -50570,6 +50608,45 @@ void App::page_bands(PageId id, std::vector<Rect>& r, std::vector<Part>& p)
     }
 }
 
+struct PageCuts {
+    const std::vector<Rect>& bands;
+
+    int cls(const InkRec& r) const { return (int)r.role << 8 | r.line; }
+    int band(Rect r) const
+    {
+        int i = 0;
+        while (i + 1 < (int)bands.size() && r.y0 >= bands[(size_t)i].y1)
+            i++;
+        return i;
+    }
+};
+
+struct App::PgCuts : PageCuts {
+    const InkRecs& recs;
+    const uint32_t& gen;
+    std::vector<MoveCtx::NpPiece>& pieces;
+    uint32_t& pieces_gen;
+    std::vector<MoveCtx::NpStrip>& strips;
+    std::vector<Rect>&cuts, &gaps;
+    bool &gen_said, &stray_said, &strips_said;
+    std::vector<int> lead;
+    static constexpr const char* kWhat = "page";
+    static constexpr InkRole kStray = InkRole::Row;
+    static constexpr bool kGaps = true;
+
+    void take(const InkRec& r, Rect b, std::vector<InkRec>& rs, Rect&) const
+    {
+        for (size_t i = 0; i < bands.size(); i++)
+            if (Rect in = b.intersect(bands[i]); !in.empty())
+                rs.push_back({in, r.role, r.part, (int)i});
+    }
+    bool skip(const InkRec&) const { return false; }
+    uint8_t piece_band(const InkRec& r) const { return (uint8_t)r.line; }
+    uint16_t pane() const { return kMvPgParts; }
+    uint16_t strip0() const { return kPgStrip0; }
+    Rect ring() const { return {}; }
+};
+
 struct App::NpCuts {
     App& a;
     bool t8;
@@ -50588,6 +50665,8 @@ struct App::NpCuts {
     bool &gen_said, &stray_said, &strips_said;
     MoveCtx& m;
     static constexpr const char* kWhat = "np";
+    static constexpr InkRole kStray = InkRole::Stray;
+    static constexpr bool kGaps = false;
     static constexpr int kStrips = kNpStrips, kRows = kNpStripRows;
 
     void take(const InkRec& r, Rect b, std::vector<InkRec>& rs, Rect&) const
@@ -50620,18 +50699,27 @@ App::NpCuts App::np_cuts(bool t8, MoveCtx& m)
             m.np_strips_said, m};
 }
 
+App::PgCuts App::pg_cuts()
+{
+    PageTurn& g = page_turn_;
+    return {{mv_.np_bands}, g.recs, layer0_gen_, g.pieces, g.pieces_gen, g.strips, g.cuts, g.gaps, g.gen_said,
+            g.stray_said, g.strips_said, {}};
+}
+
 template <class S> void App::cut_take(S& cs, std::vector<InkRec>& rs)
 {
     Rect stray;
     for (const InkRec& r : cs.recs.v) {
         Rect b = r.box.intersect(kScreen);
-        if (b.empty() || r.role == InkRole::Own)
+        if (b.empty())
             continue;
-        if (r.role == InkRole::Stray) {
+        if (r.role >= S::kStray) {
             if (stray.empty())
                 stray = b;
             continue;
         }
+        if (r.role == InkRole::Own)
+            continue;
         cs.take(r, b, rs, stray);
     }
     if (!stray.empty() && !std::exchange(cs.stray_said, true))
@@ -50684,9 +50772,11 @@ template <class S> void App::cut_parts(S& cs, Rect band)
     cs.pieces_gen = cs.gen;
     if (cs.recs.gen != cs.gen) {
         cs.strips.clear();
-        fonts_.begin_frame(-1);
-        cuts_back(cs);
-        fonts_.begin_frame(kGlyphCap);
+        if constexpr (!S::kGaps) {
+            fonts_.begin_frame(-1);
+            cuts_back(cs);
+            fonts_.begin_frame(kGlyphCap);
+        }
         if (!std::exchange(cs.gen_said, true))
             fprintf(stderr, "funeos: %s parts of move %u: the records are of gen %u, the layer is at %u\n", cs.kWhat,
                     mv_.seq, cs.recs.gen, cs.gen);
@@ -50729,6 +50819,14 @@ template <class S> void App::cut_parts(S& cs, Rect band)
             for (size_t i = 0; cut && i < cs.strips.size(); i++)
                 if (cs.strips[i].key == ((int)k << 16 | cls))
                     s = (int)i;
+            if constexpr (S::kGaps)
+                if (s < 0 || !cs.strips[(size_t)s].gen) {
+                    if (c.y0 > y)
+                        put({b.x0, y, b.x1, c.y0}, pane, r);
+                    cs.gaps.push_back({b.x0, c.y0, b.x1, c.y1});
+                    y = c.y1;
+                    continue;
+                }
             if (s < 0) {
                 lost = true;
                 continue;
@@ -50894,6 +50992,77 @@ template <class S> bool App::cut_strips(S& cs, const std::vector<InkRec>& rs, co
     return true;
 }
 
+bool App::cut_strips(PgCuts& cs, const std::vector<InkRec>& rs, const std::vector<Rect>& cuts, Rect band)
+{
+    PageTurn& g = page_turn_;
+    std::vector<MoveCtx::NpStrip> want;
+    for (size_t k = 0; k < cuts.size(); k++)
+        for (const InkRec& r : rs) {
+            int key = (int)k << 16 | cs.cls(r);
+            Rect in = r.box.intersect(cuts[k]);
+            if (in.empty())
+                continue;
+            Rect at{cuts[k].x0, in.y0, cuts[k].x1, in.y1};
+            auto t = std::find_if(want.begin(), want.end(), [&](const MoveCtx::NpStrip& w) { return w.key == key; });
+            if (t == want.end())
+                want.push_back({at, 0, key});
+            else
+                t->at = t->at.unite(at);
+        }
+    int rows = 0;
+    for (MoveCtx::NpStrip& t : want) {
+        t.row = rows;
+        rows += t.at.y1 - t.at.y0 + 1;
+    }
+    size_t all = want.size();
+    int all_rows = rows;
+    while (!want.empty() && ((int)want.size() > (int)kPgStrips || rows - 1 > kPortraitH)) {
+        int last = want.back().key >> 16;
+        while (!want.empty() && want.back().key >> 16 == last) {
+            rows = want.back().row;
+            want.pop_back();
+        }
+    }
+    if (want.size() < all && !std::exchange(cs.strips_said, true))
+        fprintf(stderr, "funeos: page strips of move %u: %zu strips over %d rows, the strip layer holds %d over %d\n",
+                mv_.seq, all, all_rows - 1, (int)kPgStrips, kPortraitH);
+    bool same = want.size() == g.strips.size();
+    for (size_t i = 0; same && i < want.size(); i++)
+        same = want[i].key == g.strips[i].key && same_rect(want[i].at, g.strips[i].at);
+    if (!same) {
+        std::vector<MoveCtx::NpStrip> was = std::exchange(g.strips, std::move(want));
+        Layer old(0, 0);
+        std::swap(old, g.strip);
+        if (!g.strips.empty())
+            g.strip = Layer(kPortraitW, rows - 1);
+        Surface o = old.surface(), d = g.strip.surface();
+        for (MoveCtx::NpStrip& t : g.strips) {
+            auto f = std::find_if(was.begin(), was.end(), [&](const MoveCtx::NpStrip& k) {
+                return k.gen && (k.key & 0xFFFF) == (t.key & 0xFFFF) && same_rect(k.at, t.at);
+            });
+            if (f == was.end())
+                continue;
+            int h = t.at.y1 - t.at.y0;
+            for (int y = 0; y < h; y++) {
+                std::copy_n(o.row(f->row + y), kPortraitW, d.row(t.row + y));
+                std::copy_n(old.mask.data() + o.index(0, f->row + y), kPortraitW,
+                            g.strip.mask.data() + d.index(0, t.row + y));
+            }
+            t.gen = ++pg_strip_gen_;
+            t.due = f->due;
+        }
+    }
+    cs.cuts = cuts;
+    for (MoveCtx::NpStrip& t : g.strips)
+        t.due = t.due || !t.at.intersect(band).empty();
+    for (size_t k = 0; !band.empty() && k < cuts.size(); k++)
+        if (std::any_of(g.strips.begin(), g.strips.end(), [&](const MoveCtx::NpStrip& t) {
+                return t.key >> 16 == (int)k && t.gen && t.due;
+            }))
+            pg_cut(k);
+    return true;
+}
+
 void App::np_cut_draw(Canvas& cv, Rect c, bool t8, int64_t at)
 {
     cv.set_bound(c);
@@ -50973,6 +51142,7 @@ void App::np_cuts_restore()
 {
     NpCuts cs = np_cuts(mv_.np_cut_t8, mv_);
     cuts_restore(cs);
+    pg_drop();
     strip_cols_land(backend_.scratch(), nullptr, 0);
 }
 
@@ -51018,6 +51188,7 @@ template <class S> void App::strips_land(const S& cs)
             if (p.layer == id)
                 k.bands.push_back(p.src);
     }
+    pg_strip_inks(strips);
     uint32_t b0 = sc.ink_builds;
     sc.strip_cols = &strip_cols_;
     strip_cols_land(sc, strips.data(), (int)strips.size());
@@ -51335,17 +51506,20 @@ bool App::np_slice(int64_t at, bool all)
         return true;
     }
 #ifndef FD_GL
-    if (!home && !rest && m.np_slice == 0 && np_out_area(at) * 2 > (int64_t)kPortraitW * kPortraitH)
+    if (!home && !rest && m.np_slice == 0 &&
+        (late_slices_ || np_out_area(at) * 2 > (int64_t)kPortraitW * kPortraitH))
         return true;
     if (home)
         peek_live(move_.t0());
     bool front = home && stack_.empty() && qp_front_;
     const char* snap = front ? front_snap_term(move_.t0()) : "home";
-    if (snap)
+    if (snap && !m.np_pg)
         layer0_gen_++;
     if (!home) {
         int left = m.np_slices - m.np_slice;
         int64_t frames = std::max<int64_t>(1, (due - e) / std::max<int64_t>(1, period_ns_ / 1000000));
+        if (m.np_pg && m.np_slice == 0 && !rest && frames > (left + m.np_per - 1) / m.np_per + kPgFramesAfter)
+            return true;
         np_paint_slices(rest ? left : std::max(m.np_per, (int)((left + frames - 1) / frames)));
         return true;
     }
@@ -51386,6 +51560,10 @@ void App::np_paint_slices(int n)
     if (n <= 0)
         return;
     int64_t r0 = prof::mono_ns();
+    if (m.np_pg && m.np_slice == 0) {
+        pg_drop();
+        pg_note(m.to);
+    }
     fonts_.begin_frame(-1);
     for (int i = 0; i < n; i++, m.np_slice++) {
         np_band(kPortraitH * m.np_slice / m.np_slices, kPortraitH * (m.np_slice + 1) / m.np_slices);
@@ -51398,6 +51576,8 @@ void App::np_paint_slices(int n)
         if (move_.kind() != MoveKind::T8) {
             np_part_srcs(false, {0, 0, kPortraitW, kPortraitH});
             np_land_cols(false, 0, 0, kPortraitH);
+        } else if (m.np_pg) {
+            pg_whole();
         }
     }
     np_slice_ns_ = (prof::mono_ns() - r0) / n;
@@ -51432,6 +51612,8 @@ void App::np_ahead()
     if (move_.kind() == MoveKind::T8) {
         if (m.to_home)
             np_home_ahead();
+        else if (m.np_pg)
+            pg_ahead();
         else
             np_page_ahead();
         return;
@@ -51538,6 +51720,10 @@ void App::np_band(int y0, int y1)
 {
     MoveCtx& m = mv_;
     Rect band{0, y0, kPortraitW, y1};
+    if (m.np_pg) {
+        page_copy_paint(pg_buf(), m.to, band, move_.t0());
+        return;
+    }
     bool page = move_.kind() == MoveKind::T8 && !m.to_home;
     LayerBuf& dst = page ? under_buf() : move_buf(m.arrive);
     if (&dst == &layer_[0])
@@ -51570,7 +51756,734 @@ void App::np_band(int y0, int y1)
         under_wrote(dst, band);
 }
 
+namespace {
+
+struct PageBox {
+    Rect box;
+    int cls = 0;
+    bool strip = false, full = false;
+    uint16_t layer = 0;
+};
+
+int64_t box_px(Rect r) { return (int64_t)(r.x1 - r.x0) * (r.y1 - r.y0); }
+
+void page_merge(std::vector<PageBox>& v, bool ground)
+{
+    auto goes = [](const PageBox& k, const PageBox& u) {
+        return !k.strip && k.cls == u.cls && rect_inside(k.box, u.box);
+    };
+    auto joins = [&](const PageBox& a, const PageBox& b, PageBox& u) {
+        if (a.strip || b.strip || a.cls != b.cls || a.box.y0 >= b.box.y1 || b.box.y0 >= a.box.y1)
+            return false;
+        u = a;
+        u.box = a.box.unite(b.box);
+        u.full = true;
+        int64_t px = 0;
+        for (const PageBox& k : v) {
+            if (k.box.intersect(u.box).empty())
+                continue;
+            if (!goes(k, u))
+                return false;
+            u.full = u.full && k.full;
+            px += box_px(k.box);
+        }
+        u.full = u.full && px == box_px(u.box);
+        return !ground || (box_px(u.box) * 4 <= (box_px(a.box) + box_px(b.box)) * 5 &&
+                           (u.full || (!a.full && !b.full)));
+    };
+    for (bool joined = true; joined;) {
+        joined = false;
+        for (size_t i = 0; i < v.size(); i++)
+            for (size_t j = i + 1; j < v.size();) {
+                PageBox u;
+                if (!joins(v[i], v[j], u)) {
+                    j++;
+                    continue;
+                }
+                v[i] = u;
+                for (size_t k = v.size(); k-- > 0;)
+                    if (k != i && goes(v[k], u)) {
+                        v.erase(v.begin() + (ptrdiff_t)k);
+                        i -= k < i;
+                    }
+                j = i + 1;
+                joined = true;
+            }
+    }
+}
+
+void ink_join(ColSpan& a, ColSpan b)
+{
+    if (b.y0 >= b.y1)
+        return;
+    a = a.y0 >= a.y1 ? b : ColSpan{std::min(a.y0, b.y0), std::max(a.y1, b.y1)};
+}
+
+void run_join(ColSpan& a, ColSpan b)
+{
+    if (b.y0 >= b.y1)
+        return;
+    if (a.y0 < a.y1 && b.y0 <= a.y1 && a.y0 <= b.y1)
+        a = ColSpan{std::min(a.y0, b.y0), std::max(a.y1, b.y1)};
+    else if (b.y1 - b.y0 > a.y1 - a.y0)
+        a = b;
+}
+
+ColSpan span_in(ColSpan k, int y0, int y1)
+{
+    int a = std::max<int>(k.y0, y0), b = std::min<int>(k.y1, y1);
+    return a < b ? ColSpan{(int16_t)a, (int16_t)b} : ColSpan{};
+}
+
+struct TurnedBox {
+    double x[4] = {0, kPortraitW, kPortraitW, 0}, y[4] = {0, 0, kPortraitH, kPortraitH};
+    Rect near = kScreen;
+    InkRole role = InkRole::Plane;
+};
+
+TurnedBox turned_box(const Xform& xf, Rect r, InkRole role)
+{
+    double m[9];
+    xf.forward(m);
+    const int px[] = {r.x0, r.x1, r.x1, r.x0}, py[] = {r.y0, r.y0, r.y1, r.y1};
+    TurnedBox screen, q;
+    screen.role = q.role = role;
+    for (int i = 0; i < 4; i++) {
+        double w = m[6] * px[i] + m[7] * py[i] + m[8];
+        if (!(w > 0))
+            return screen;
+        q.x[i] = (m[0] * px[i] + m[1] * py[i] + m[2]) / w;
+        q.y[i] = (m[3] * px[i] + m[4] * py[i] + m[5]) / w;
+    }
+    auto at = [](double v) { return (int)std::clamp(v, -1e6, 1e6); };
+    q.near = Rect{at(*std::min_element(q.x, q.x + 4)), at(*std::min_element(q.y, q.y + 4)),
+                  at(*std::max_element(q.x, q.x + 4)), at(*std::max_element(q.y, q.y + 4))}
+                 .grow(2);
+    return q;
+}
+
+bool boxes_apart(const TurnedBox& a, const TurnedBox& b)
+{
+    if (a.near.intersect(b.near).empty())
+        return true;
+    for (const TurnedBox* q : {&a, &b})
+        for (int i = 0; i < 4; i++) {
+            int j = (i + 1) % 4;
+            double nx = q->y[j] - q->y[i], ny = q->x[i] - q->x[j], gap = 2 * std::sqrt(nx * nx + ny * ny);
+            if (gap < 1e-6)
+                continue;
+            double lo[2] = {1e18, 1e18}, hi[2] = {-1e18, -1e18};
+            for (int k = 0; k < 4; k++) {
+                double u = nx * a.x[k] + ny * a.y[k], v = nx * b.x[k] + ny * b.y[k];
+                lo[0] = std::min(lo[0], u);
+                hi[0] = std::max(hi[0], u);
+                lo[1] = std::min(lo[1], v);
+                hi[1] = std::max(hi[1], v);
+            }
+            if (lo[0] > hi[1] + gap || lo[1] > hi[0] + gap)
+                return true;
+        }
+    return false;
+}
+
+}
+
+bool App::pg_lit() const { return page_gradient(mv_.to) && !accent_off(); }
+
+void App::page_draw(PageId id, Canvas& c, Rect rect, int64_t at)
+{
+    PageInk rest(c, InkRole::Plane, kPgRest, kLineTop);
+    {
+        DrawMarks keep(*this, true, id);
+        tiles_.upto(page_turn_.covers);
+        render_page(id, c, at, false, false, false);
+        tiles_.upto();
+    }
+    if (mv_.np_nav && !rect.intersect(NavBar::band()).empty()) {
+        c.set_clip(rect);
+        nav_paint(c, id, mv_.np_nav_look, 0);
+    }
+}
+
+void App::page_copy_paint(LayerBuf& b, PageId id, Rect rect, int64_t at)
+{
+    PageTurn& g = page_turn_;
+    layer0_back("the T8 page copy");
+    uint32_t was = buf_gen(b), key = palette(dark_scheme()).bg;
+    Canvas c = layer_canvas(b);
+    c.set_bound(rect);
+    c.set_clip(rect);
+    c.set_keyed(true, key);
+    buf_ground(b) = key;
+    c.ground(rect, key);
+    c.set_bare(true);
+    g.recs.clear(rect);
+    c.set_recs(&g.recs);
+    band_begin(BandPage);
+    page_draw(id, c, rect, at);
+    if (band_end())
+        mv_.np_glyph_r = mv_.np_glyph_r.unite(rect);
+    under_wrote(b, rect);
+    if (g.recs.gen == was)
+        g.recs.gen = buf_gen(b);
+    g.sliced = frame_begin_ns_;
+    page_cols(rect, was);
+}
+
+int64_t App::frame_spent() const
+{
+    return prof::mono_ns() - frame_begin_ns_ - (pres_ ? pres_->wait_ns() - frame_wait_ns_ : 0);
+}
+
+void App::pg_tally()
+{
+    PgTally& t = pg_tally_;
+    if (t.frame == frame_begin_ns_)
+        return;
+    t = PgTally{frame_begin_ns_, 0, t.spent + t.cuts, 0, 0};
+}
+
+int64_t App::pg_cost() const
+{
+    const PgTally& t = pg_tally_;
+    return std::max(frame_spent(), frame_work_ns_ - t.was + t.spent + t.cuts);
+}
+
+bool App::pg_room()
+{
+    pg_tally();
+    const PgTally& t = pg_tally_;
+    if (page_form_ != PageForm::Clock)
+        return !t.scans || page_form_ != PageForm::Late;
+    int64_t cap = (int64_t)board::kInkColsUs * 1000, budget = (int64_t)board::kFrameBudgetUs * 1000;
+    if (page_turn_.sliced == frame_begin_ns_ && (page_turn_.first < 0 || (budget && pg_cost() + cap > budget)))
+        return false;
+    if (budget && page_turn_.first < 0)
+        return pg_cost() + cap <= budget;
+    if (!t.scans)
+        return true;
+    if (budget)
+        cap = std::min(cap, budget - frame_spent() + t.spent);
+    return t.spent < cap;
+}
+
+bool App::pg_scan(PgInk& k)
+{
+    LayerRef l;
+    if (!move_src_.layer(kMvPgParts, l) || l.secret)
+        return false;
+    prof::Scope ps(prof::PageCols);
+    int64_t t0 = prof::mono_ns();
+    Rect box = k.rec.box, r{box.x0, k.y, box.x1, box.y1};
+    bool full = ink_full(l, r), first = k.y == box.y0;
+    size_t w = (size_t)(box.x1 - box.x0);
+    if (first) {
+        k.x0 = box.x0;
+        k.x1 = box.x1;
+        k.full = full;
+        k.ink.assign(full ? 0 : w, ColSpan{});
+        k.run = k.ink;
+    } else if (k.full && !(full && k.x0 == box.x0 && k.x1 == box.x1)) {
+        k.full = false;
+        k.ink.assign((size_t)(k.x1 - k.x0), ColSpan{(int16_t)box.y0, (int16_t)k.y});
+        k.run = k.ink;
+    }
+    if (!k.full) {
+        if (k.x0 != box.x0 || k.x1 != box.x1) {
+            for (std::vector<ColSpan>* v : {&k.ink, &k.run}) {
+                std::vector<ColSpan> to(w);
+                std::copy(v->begin(), v->end(), to.begin() + (ptrdiff_t)(k.x0 - box.x0));
+                v->swap(to);
+            }
+            k.x0 = box.x0;
+            k.x1 = box.x1;
+        }
+        const ColSpan rows{(int16_t)r.y0, (int16_t)r.y1};
+        InkCols::Band& b = pg_band_;
+        if (!full)
+            ink_scan(l, r, b);
+        for (size_t x = 0; x < w; x++) {
+            ink_join(k.ink[x], full ? rows : b.ink[x]);
+            run_join(k.run[x], full ? rows : b.solid.empty() ? ColSpan{} : b.solid[x]);
+        }
+    }
+    k.y = box.y1;
+    pg_tally_.spent += prof::mono_ns() - t0;
+    pg_tally_.scans++;
+    return true;
+}
+
+void App::page_cols(Rect rect, uint32_t was)
+{
+    PageTurn& g = page_turn_;
+    if (g.inks_gen != was)
+        g.inks.clear();
+    g.inks_gen = buf_gen(pg_buf());
+    g.inks.erase(std::remove_if(g.inks.begin(), g.inks.end(),
+                                [&](const PgInk& k) {
+                                    return std::none_of(g.recs.v.begin(), g.recs.v.end(),
+                                                        [&](const InkRec& r) { return r.same(k.rec); });
+                                }),
+                 g.inks.end());
+    for (const InkRec& r : g.recs.v) {
+        auto k = std::find_if(g.inks.begin(), g.inks.end(), [&](const PgInk& o) { return o.rec.same(r); });
+        if (k == g.inks.end()) {
+            g.inks.emplace_back();
+            g.inks.back().rec = r;
+            g.inks.back().y = r.box.y0;
+        } else if (!r.box.intersect(rect).empty()) {
+            if (rect.y0 < k->y || k->y <= k->rec.box.y0)
+                k->y = r.box.y0;
+            k->rec = r;
+        }
+    }
+    for (PgInk& k : g.inks)
+        if (k.owed() && !k.rec.box.intersect(rect).empty() && (!pg_room() || !pg_scan(k)))
+            break;
+}
+
+void App::pg_drop()
+{
+    PageTurn& g = page_turn_;
+    pg_said(true);
+    if (g.landed)
+        backend_.scratch().ink_cols.reset();
+    g = PageTurn{};
+    g.recs.gen = g.inks_gen = buf_gen(pg_buf());
+    g.covers = tiles_.newest();
+    pg_tally_ = PgTally{};
+}
+
+void App::pg_note(PageId id)
+{
+    PageTurn& g = page_turn_;
+    g.stamp = np_page_key(id);
+    g.line = hub_page(id) ? hash64(hub_at(id).status()) : 0;
+}
+
+bool App::pg_moved(PageId id)
+{
+    const PageTurn& g = page_turn_;
+    PrepStamp s = np_page_key(id);
+    s.warm.art = g.stamp.warm.art;
+    return !(s == g.stamp) || (hub_page(id) && hash64(hub_at(id).status()) != g.line);
+}
+
+void App::pg_again(size_t k)
+{
+    PageTurn& g = page_turn_;
+    Rect cut = g.cuts[k], rows{0, cut.y0, kPortraitW, cut.y1};
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (const std::vector<Rect>* v : {&mv_.np_cut, &g.cuts})
+            for (const Rect& b : *v) {
+                if (b.intersect(rows).empty() || (b.y0 >= rows.y0 && b.y1 <= rows.y1))
+                    continue;
+                rows.y0 = std::min(rows.y0, b.y0);
+                rows.y1 = std::max(rows.y1, b.y1);
+                grew = true;
+            }
+    }
+    fonts_.begin_frame(-1);
+    page_copy_paint(pg_buf(), mv_.to, rows, move_.t0());
+    fonts_.begin_frame(kGlyphCap);
+    for (size_t j = 0; j < g.cuts.size(); j++)
+        if (j != k && !g.cuts[j].intersect(rows).empty())
+            pg_cut(j);
+}
+
+void App::pg_whole()
+{
+    PageTurn& g = page_turn_;
+    pg_list(Rect{});
+    if (page_form_ == PageForm::Clock || page_form_ == PageForm::Late)
+        return;
+    for (size_t k = 0; k < g.cuts.size(); k++)
+        if (pg_cut_due(k))
+            pg_cut(k);
+    pg_list(Rect{});
+}
+
+void App::pg_list(Rect band)
+{
+    PageTurn& g = page_turn_;
+    {
+        prof::Scope ps(prof::PageList);
+        PgCuts cs = pg_cuts();
+        g.gaps.clear();
+        cut_parts(cs, band);
+        auto full = [&](const MoveCtx::NpPiece& p) {
+            if (std::none_of(g.inks.begin(), g.inks.end(), [&](const PgInk& k) {
+                    return k.full && !k.owed() && k.rec.role == p.role && rect_inside(p.src, k.rec.box);
+                }))
+                return false;
+            LayerRef l;
+            return p.layer == kMvPgParts ||
+                   (move_src_.layer(p.layer, l) &&
+                    ink_full(l, Rect{p.src.x0, p.src.y0 - l.oy, p.src.x1, p.src.y1 - l.oy}));
+        };
+        std::vector<PageBox> v;
+        for (const MoveCtx::NpPiece& p : g.pieces)
+            v.push_back({p.src, (int)p.role << 8 | p.band, p.layer != kMvPgParts, full(p), p.layer});
+        for (const Rect& k : g.gaps)
+            v.push_back({k, 0, true});
+        if (page_form_ != PageForm::Plain)
+            page_merge(v, pg_lit());
+        v.erase(std::remove_if(v.begin(), v.end(), [](const PageBox& k) { return !k.layer; }), v.end());
+        std::stable_sort(v.begin(), v.end(), [&](const PageBox& a, const PageBox& b) {
+            return mv_.np_z[a.cls >> 8] < mv_.np_z[b.cls >> 8];
+        });
+        g.parts.clear();
+        for (const PageBox& k : v)
+            g.parts.push_back({k.box, k.layer, (InkRole)(k.cls >> 8), (uint8_t)(k.cls & 255), k.full});
+    }
+    pg_land();
+    strips_land(np_cuts(true, mv_));
+    if (page_form_ != PageForm::Odd)
+        return;
+    int n = 0;
+    auto leave = [&n](InkCols& t) {
+        for (InkCols::Band& b : t.bands)
+            b.owed = n++ % 2 || b.owed;
+    };
+    if (InkCols* t = backend_.scratch().ink_cols.get())
+        leave(*t);
+    for (const std::unique_ptr<InkCols>& t : strip_cols_)
+        leave(*t);
+}
+
+void App::pg_land()
+{
+    PageTurn& g = page_turn_;
+    FrameScratch& sc = backend_.scratch();
+    LayerRef l;
+    g.lands.clear();
+    sc.ink_cols.reset();
+    if (page_form_ == PageForm::Plain || !move_src_.layer(kMvPgParts, l) || l.secret)
+        return;
+    for (size_t i = 0; i < g.parts.size(); i++)
+        if (g.parts[i].layer == kMvPgParts && !g.parts[i].full)
+            g.lands.push_back(i);
+    std::stable_sort(g.lands.begin(), g.lands.end(),
+                     [&](size_t a, size_t b) { return box_px(g.parts[a].src) > box_px(g.parts[b].src); });
+    size_t others = table_bytes(sc) + sizeof(InkCols), room = sc.table_cap > others ? sc.table_cap - others : 0,
+           fit = room / (sizeof(InkCols::Band) + 2 * (size_t)l.s.w * sizeof(ColSpan)), all = g.lands.size();
+    if (fit < all) {
+        if (!std::exchange(g.cap_said, true))
+            log_event("funeos: page columns of move %u: %zu of %zu parts are over the table cap and walked whole\n",
+                      mv_.seq, all - fit, all);
+        g.lands.resize(fit);
+    }
+    if (g.lands.empty())
+        return;
+    std::reverse(g.lands.begin(), g.lands.end());
+    auto t = std::make_unique<InkCols>();
+    t->px = l.s.px;
+    t->mask = l.mask;
+    t->w = l.s.w;
+    t->h = l.s.h;
+    t->stride = l.s.stride;
+    t->key = (uint32_t)LiveF::pack(l.key);
+    t->gen = l.gen;
+    t->bands.resize(g.lands.size());
+    for (size_t i = 0; i < g.lands.size(); i++) {
+        const Rect& r = g.parts[g.lands[i]].src;
+        InkCols::Band& b = t->bands[i];
+        b.y0 = r.y0;
+        b.y1 = r.y1;
+        b.x0 = r.x0;
+        b.x1 = r.x1;
+    }
+    sc.ink_cols = std::move(t);
+    g.landed = true;
+    pg_fill();
+}
+
+void App::pg_fill()
+{
+    PageTurn& g = page_turn_;
+    FrameScratch& sc = backend_.scratch();
+    LayerRef l;
+    if (!sc.ink_cols || !move_src_.layer(kMvPgParts, l) || !sc.ink_cols->matches(l, l.gen) ||
+        sc.ink_cols->bands.size() != g.lands.size())
+        return;
+    prof::Scope ps(prof::PageCols);
+    for (size_t i = 0; i < g.lands.size(); i++) {
+        InkCols::Band& b = sc.ink_cols->bands[i];
+        const PgPart& p = g.parts[g.lands[i]];
+        bool any = false, owed = false;
+        auto meets = [&](const PgInk& k) { return k.rec.role == p.role && !k.rec.box.intersect(p.src).empty(); };
+        for (const PgInk& k : g.inks)
+            if (meets(k)) {
+                any = true;
+                owed = owed || k.owed();
+            }
+        if (!b.owed || !any || owed)
+            continue;
+        b.ink.assign((size_t)l.s.w, ColSpan{});
+        b.solid.assign((size_t)l.s.w, ColSpan{});
+        for (const PgInk& k : g.inks) {
+            if (!meets(k))
+                continue;
+            Rect r = k.rec.box.intersect(p.src);
+            const ColSpan rows{(int16_t)r.y0, (int16_t)r.y1};
+            for (int x = r.x0; x < r.x1; x++) {
+                size_t at = (size_t)(x - k.x0);
+                ink_join(b.ink[(size_t)x], k.full ? rows : span_in(k.ink[at], r.y0, r.y1));
+                run_join(b.solid[(size_t)x], k.full ? rows : span_in(k.run[at], r.y0, r.y1));
+            }
+        }
+        ink_keep(b);
+        b.owed = false;
+        sc.ink_builds++;
+    }
+}
+
+void App::pg_strip_inks(std::vector<StripInk>& out)
+{
+    const PageTurn& g = page_turn_;
+    for (size_t i = 0; page_form_ != PageForm::Plain && i < g.strips.size(); i++) {
+        uint16_t id = (uint16_t)(kPgStrip0 + i);
+        StripInk k;
+        for (const PgPart& p : g.parts)
+            if (p.layer == id && !p.full)
+                k.bands.push_back(p.src);
+        if (k.bands.empty() || !move_src_.layer(id, k.l) || k.l.secret)
+            continue;
+        k.x0 = g.strips[i].at.x0;
+        k.x1 = g.strips[i].at.x1;
+        out.push_back(std::move(k));
+    }
+}
+
+bool App::pg_cut_due(size_t k) const
+{
+    const std::vector<MoveCtx::NpStrip>& v = page_turn_.strips;
+    return std::any_of(v.begin(), v.end(), [k](const MoveCtx::NpStrip& t) {
+        return t.key >> 16 == (int)k && (!t.gen || t.due);
+    });
+}
+
+bool App::pg_cut_fits()
+{
+    int64_t one = pg_tally_.cuts ? pg_cut_ns_ : (int64_t)board::kInkColsUs * 1000;
+    if (page_form_ != PageForm::Clock)
+        return page_form_ != PageForm::Late;
+    if (page_turn_.first < 0 && page_turn_.sliced == frame_begin_ns_)
+        return false;
+    int64_t spent = page_turn_.first >= 0 ? frame_spent() : pg_cost();
+    if (board::kFrameBudgetUs)
+        return spent + one <= (int64_t)board::kFrameBudgetUs * 1000;
+    return pg_tally_.cuts + one <= (int64_t)board::kInkColsUs * 1000;
+}
+
+void App::pg_cut(size_t k)
+{
+    prof::Scope ps(prof::PageCut);
+    PageTurn& g = page_turn_;
+    pg_tally();
+    int64_t t0 = prof::mono_ns();
+    uint32_t key = palette(dark_scheme()).bg;
+    fonts_.begin_frame(-1);
+    for (MoveCtx::NpStrip& t : g.strips) {
+        if (t.key >> 16 != (int)k)
+            continue;
+        Surface s = g.strip.surface();
+        s.y0 = t.at.y0 - t.row;
+        Canvas c(s, g.strip.mask.data());
+        c.set_bound(t.at);
+        c.set_clip(t.at);
+        c.set_keyed(true, key);
+        c.ground(t.at, key);
+        c.set_bare(true);
+        c.set_only((InkRole)(t.key >> 8 & 255), kAnyPart);
+        band_begin(BandPage);
+        page_draw(mv_.to, c, t.at, move_.t0());
+        if (band_end())
+            mv_.np_glyph_r = mv_.np_glyph_r.unite(Rect{0, t.at.y0, kPortraitW, t.at.y1});
+        t.gen = ++pg_strip_gen_;
+        t.due = false;
+    }
+    fonts_.begin_frame(kGlyphCap);
+    g.last_ms = now_ - move_.t0();
+    pg_cut_ns_ = prof::mono_ns() - t0;
+    pg_tally_.cuts += pg_cut_ns_;
+}
+
+void App::pg_ahead()
+{
+    PageTurn& g = page_turn_;
+    pg_tally();
+    bool ahead = page_form_ == PageForm::Clock && g.first < 0;
+    bool wait = ahead || g.sliced == frame_begin_ns_, cut = false, due = false, moved = false;
+    for (size_t k = 0; k < g.cuts.size() && !due; k++) {
+        if (!pg_cut_due(k))
+            continue;
+        due = (wait || cut) && !pg_cut_fits();
+        if (!due) {
+            moved = cut ? moved : pg_moved(mv_.to);
+            if (moved)
+                pg_again(k);
+            pg_cut(k);
+            cut = true;
+        }
+    }
+    if (cut)
+        pg_list(Rect{});
+    pg_said(false);
+    if (due)
+        return;
+    bool any = false, full = false;
+    for (;;) {
+        PgInk* most = nullptr;
+        for (PgInk& k : g.inks)
+            if (k.owed() && (!most || box_px(k.rec.box) > box_px(most->rec.box)))
+                most = &k;
+        if (!most || !pg_room() || !pg_scan(*most))
+            break;
+        any = true;
+        full = full || most->full;
+    }
+    if (full)
+        pg_list(Rect{});
+    else if (any)
+        pg_fill();
+}
+
+void App::pg_said(bool end)
+{
+    PageTurn& g = page_turn_;
+    if (!log_info_on() || g.said || g.first < 0 || g.strips.empty())
+        return;
+    bool due = std::any_of(g.strips.begin(), g.strips.end(), [](const MoveCtx::NpStrip& t) { return !t.gen; });
+    if (due && !end)
+        return;
+    g.said = true;
+    log_info("funeos: page strips of move %u: %d of %zu whole at first ink, the last at %lld ms\n", mv_.seq, g.first,
+             g.strips.size(), (long long)g.last_ms);
+}
+
+void App::pg_ops(Frame& f, int64_t at, const Xform& in, uint16_t& id)
+{
+    PageTurn& g = page_turn_;
+    const MoveCtx& m = mv_;
+    uint32_t gen = buf_gen(pg_buf());
+    if (g.pieces_gen != gen) {
+        if (!std::exchange(g.ops_said, true))
+            fprintf(stderr, "funeos: page of move %u: its parts are of gen %u, the copy is at %u\n", m.seq,
+                    g.pieces_gen, gen);
+        return;
+    }
+    std::vector<int> a(std::min(m.np_bands.size(), m.np_legs.size()));
+    for (size_t i = 0; i < a.size(); i++)
+        a[i] = alpha256(move_.at(m.np_legs[i], Prop::A, at));
+    if (std::none_of(a.begin(), a.end(), [](int v) { return v > 0; }))
+        return;
+    if (g.first < 0)
+        g.first = (int)std::count_if(g.strips.begin(), g.strips.end(),
+                                     [](const MoveCtx::NpStrip& t) { return t.gen != 0; });
+    const uint32_t key = palette(dark_scheme()).bg;
+    const bool lit = pg_lit(), turns = in.angle != 0 && page_form_ != PageForm::Plain,
+               alone = f.n == 0 && LiveF::pack(key) == LiveF::pack(f.ground);
+    auto ground = [&](Rect src, int alpha) {
+        if (Op* o = f.add(OpKind::Strip, id++)) {
+            o->layer = kMvPgGround;
+            o->src = src;
+            o->a = alpha;
+            o->xf = in;
+        }
+    };
+    if (lit && f.n) {
+        if (!std::exchange(g.ground_said, true))
+            fprintf(stderr, "funeos: page of move %u: %d ops lie under its ground, it is left out\n", m.seq, f.n);
+    } else if (lit && in.angle == 0) {
+        ground(kScreen, a.front());
+    } else if (lit) {
+        for (size_t i = 0, j = 1; i < a.size(); i = j++) {
+            while (j < a.size() && a[j] == a[i] && m.np_bands[j].y0 == m.np_bands[j - 1].y1)
+                j++;
+            if (a[i] > 0)
+                ground(Rect{0, m.np_bands[i].y0, kPortraitW, m.np_bands[j - 1].y1}, a[i]);
+        }
+    }
+    auto shown = [&a](const PgPart& p) { return p.band < a.size() && a[p.band] > 0; };
+    auto posed = [&](InkRole r) { return page_form_ == PageForm::Flat ? in : np_role_xf(in, r); };
+    std::vector<uint8_t> clear(g.parts.size());
+    if (turns && alone) {
+        prof::Scope ps(prof::PageClear);
+        std::vector<TurnedBox> before;
+        before.reserve(g.parts.size());
+        for (size_t i = 0; i < g.parts.size(); i++) {
+            const PgPart& p = g.parts[i];
+            if (!shown(p))
+                continue;
+            before.push_back(turned_box(posed(p.role), p.src, p.role));
+            const TurnedBox& box = before.back();
+            clear[i] = std::all_of(before.begin(), before.end(), [&](const TurnedBox& k) {
+                return k.role == p.role || boxes_apart(k, box);
+            });
+        }
+    }
+    for (size_t i = 0; i < g.parts.size(); i++) {
+        const PgPart& p = g.parts[i];
+        if (!shown(p))
+            continue;
+        Xform xf = posed(p.role);
+        Rect clip = xform_bounds(xf, p.src.grow(1)).grow(2).intersect(kScreen);
+        Op* o = clip.empty() ? nullptr : f.add(OpKind::Quad, id++);
+        if (!o)
+            continue;
+        o->layer = p.layer;
+        o->src = p.src;
+        o->a = a[p.band];
+        o->xf = xf;
+        o->part = true;
+        o->clip = clip;
+        o->copy = turns && (p.full || (clear[i] && !lit));
+        o->known = o->copy && clear[i];
+    }
 #ifndef FD_ALSA
+    const FrameScratch& sc = backend_.scratch();
+    auto count = [&](const InkCols& t) {
+        shot_ranges_ += (int)t.bands.size();
+        shot_ranges_whole_ += (int)std::count_if(t.bands.begin(), t.bands.end(),
+                                                 [](const InkCols::Band& b) { return !b.owed; });
+    };
+    shot_ranges_ = shot_ranges_whole_ = 0;
+    if (sc.ink_cols && g.landed)
+        count(*sc.ink_cols);
+    for (const std::unique_ptr<InkCols>& t : strip_cols_)
+        count(*t);
+#endif
+}
+
+#ifndef FD_ALSA
+bool App::shot_page_form(const std::string& how)
+{
+    static constexpr struct {
+        const char* name;
+        PageForm form;
+    } kForms[] = {{"fill", PageForm::Fill},
+                  {"odd", PageForm::Odd},
+                  {"plain", PageForm::Plain},
+                  {"late", PageForm::Late},
+                  {"flat", PageForm::Flat},
+                  {"clock", PageForm::Clock}};
+    for (const auto& k : kForms)
+        if (how == k.name) {
+            page_form_ = k.form;
+            late_slices_ = k.form == PageForm::Late;
+            return true;
+        }
+    return false;
+}
+
+void App::shot_page_ranges(int& whole, int& all) const
+{
+    whole = shot_ranges_whole_;
+    all = shot_ranges_;
+}
+
 void App::shot_np_band(Surface dst, int64_t at, Rect band, bool leave)
 {
     fonts_.begin_frame(-1);
@@ -51603,27 +52516,6 @@ constexpr const char* kPartNames[] = {"rest", "chrome", "title",  "ring",   "num
 constexpr const char* kRoleNames[] = {"plane", "sub", "tile", "row", "own", "stray"};
 static_assert(std::size(kPartNames) == kPgParts, "every page part has its word in the dump");
 
-struct PageCuts {
-    const std::vector<Rect>& bands;
-
-    int cls(const InkRec& r) const { return (int)r.role << 8 | r.line; }
-    int band(Rect r) const
-    {
-        int i = 0;
-        while (i + 1 < (int)bands.size() && r.y0 >= bands[(size_t)i].y1)
-            i++;
-        return i;
-    }
-};
-
-struct PageBox {
-    Rect box;
-    int cls = 0;
-    bool strip = false, full = false;
-};
-
-int64_t box_px(Rect r) { return (int64_t)(r.x1 - r.x0) * (r.y1 - r.y0); }
-
 bool box_full(const std::vector<uint8_t>& mask, const Surface& s, Rect r)
 {
     for (int y = r.y0; y < r.y1; y++)
@@ -51640,31 +52532,6 @@ bool box_plain(const Surface& s, Rect r, Pix v)
             if (s.px[s.index(x, y)] != v)
                 return false;
     return true;
-}
-
-void page_merge(std::vector<PageBox>& v, bool ground, const std::vector<uint8_t>& mask, const Surface& s)
-{
-    auto join = [&](const PageBox& a, const PageBox& b) {
-        if (a.strip || b.strip || a.cls != b.cls || a.box.y0 >= b.box.y1 || b.box.y0 >= a.box.y1)
-            return false;
-        PageBox u{a.box.unite(b.box), a.cls};
-        auto goes = [&u](const PageBox& k) { return !k.strip && k.cls == u.cls && rect_inside(k.box, u.box); };
-        for (const PageBox& k : v)
-            if (!goes(k) && !k.box.intersect(u.box).empty())
-                return false;
-        u.full = box_full(mask, s, u.box);
-        if (ground && (box_px(u.box) * 4 > (box_px(a.box) + box_px(b.box)) * 5 || ((a.full || b.full) && !u.full)))
-            return false;
-        v.erase(std::remove_if(v.begin(), v.end(), goes), v.end());
-        v.push_back(u);
-        return true;
-    };
-    for (bool joined = true; joined;) {
-        joined = false;
-        for (size_t i = 0; i < v.size() && !joined; i++)
-            for (size_t j = i + 1; j < v.size() && !joined; j++)
-                joined = join(v[i], v[j]);
-    }
 }
 
 struct TextInk {
@@ -51927,7 +52794,7 @@ bool App::shot_page_parts()
     }
     for (bool ground : {false, true}) {
         std::vector<PageBox> v = parts;
-        page_merge(v, ground, l.mask, s);
+        page_merge(v, ground);
         int full = 0, cols = 0;
         int64_t covered = 0;
         for (const PageBox& p : v) {
@@ -52080,6 +52947,8 @@ void App::np_glyph_tick()
         np_part_srcs(false, g);
         np_land_cols(false, was, g.y0, g.y1);
     }
+    if (m.np_pg && m.np_whole && !g.empty())
+        pg_list(g);
     if (m.np_glyph_r.empty() && m.np_glyph_q.empty())
         m.np_glyph_home = false;
     m.np_rebands++;
@@ -52330,6 +53199,10 @@ bool App::np_ops(Frame& f, int64_t at)
             peek(pane_id(true));
             quad(pane_id(true), kMoveNpPane, m.np_pane_src, in, v.at(Part::NpUnder, Prop::A, at), true);
             quad(pane_id(true), kMoveNpPane, m.np_reach, in, v.at(Part::NpUnder, Prop::A, at), true);
+            return true;
+        }
+        if (m.np_pg) {
+            pg_ops(f, at, in, id);
             return true;
         }
         if (m.to_home)
@@ -57627,6 +58500,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     }
     int64_t f0 = prof::mono_ns();
     frame_begin_ns_ = f0;
+    frame_wait_ns_ = p.wait_ns();
     frame_qp_ns_ = 0;
     if (slices_end_ >= 0) {
         tick_tail_ns_ = f0 - slices_end_;
@@ -57650,6 +58524,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
         frame_at(t, p);
         none_ticks_ += tick_nones_ && !tick_shown_;
         frame_ns_ = prof::mono_ns() - f0;
+        frame_work_ns_ = frame_ns_ - (p.wait_ns() - frame_wait_ns_);
         still_tick(p);
         home_rest_ = (style_on() && !zune_over()) || !animating();
 #ifdef FD_GL
@@ -57673,6 +58548,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     frame_at(t, p);
     none_ticks_ += tick_nones_ && !tick_shown_;
     frame_ns_ = prof::mono_ns() - f0;
+    frame_work_ns_ = frame_ns_ - (p.wait_ns() - frame_wait_ns_);
     still_tick(p);
     home_rest_ = (style_on() && !zune_over()) || !animating();
 #ifdef FD_GL

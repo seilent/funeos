@@ -263,7 +263,7 @@ const Image* TileCache::peek(uint32_t album, int px)
     if (!s)
         return nullptr;
     auto it = map_.find(key(*s, px));
-    return it != map_.end() && it->second.ok ? &it->second.img : nullptr;
+    return it != map_.end() && it->second.ok && !late(it->second) ? &it->second.img : nullptr;
 }
 
 uint32_t TileCache::entry_gen(uint32_t album, int px)
@@ -297,6 +297,11 @@ const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64
         return nullptr;
     uint64_t k = key(*s, px);
     auto it = map_.find(k);
+    if (it != map_.end() && late(it->second)) {
+        if (cover)
+            *cover = CoverTile::Wait;
+        return nullptr;
+    }
     if (it == map_.end()) {
         asks_.push_back({k, album, (uint32_t)asks_.size(), px, rank});
     } else {
@@ -330,7 +335,7 @@ const TileCache::Entry* TileCache::svc_entry(const std::string& id, const std::s
     if (tile)
         *tile = k;
     auto it = map_.find(k);
-    return it == map_.end() ? nullptr : &it->second;
+    return it == map_.end() || late(it->second) ? nullptr : &it->second;
 }
 
 CoverTile TileCache::service_cover(const std::string& id, const std::string& ref, int px, uint32_t* gen)
@@ -350,6 +355,8 @@ CoverTile TileCache::album_cover(uint32_t album, int px, uint32_t* gen)
     if (!s)
         return CoverTile::None;
     auto it = map_.find(key(*s, px));
+    if (it != map_.end() && late(it->second))
+        it = map_.end();
     if (gen)
         *gen = it == map_.end() ? 0 : it->second.gen;
     return it == map_.end() ? CoverTile::Wait : it->second.ok ? CoverTile::Ready : CoverTile::None;
@@ -803,6 +810,8 @@ CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile,
     } else {
         auto have = [&](const ArtSource& a, bool& failed) -> const Image* {
             auto e = map_.find(this->key(a, px));
+            if (e != map_.end() && late(e->second))
+                e = map_.end();
             failed = e != map_.end() && !e->second.ok;
             return e != map_.end() && e->second.ok ? &e->second.img : nullptr;
         };
@@ -813,9 +822,10 @@ CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile,
     }
     if (tile)
         return CoverTile::Ready;
-    bool wait = pending_.count(this->key(src, px)) ||
+    auto own = map_.find(this->key(src, px));
+    bool wait = pending_.count(this->key(src, px)) || (own != map_.end() && late(own->second)) ||
                 (album.kind != ArtKind::None && album_for(src, px) && pending_.count(this->key(album, px)));
-    return wait || (probe_ && map_.find(this->key(src, px)) == map_.end()) ? CoverTile::Wait : CoverTile::None;
+    return wait || (probe_ && own == map_.end()) ? CoverTile::Wait : CoverTile::None;
 }
 
 bool TileCache::first(uint32_t track, int px)
@@ -848,6 +858,11 @@ const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, 
 {
     uint64_t k = key(s, px);
     auto it = map_.find(k);
+    if (it != map_.end() && late(it->second)) {
+        if (failed)
+            *failed = false;
+        return nullptr;
+    }
     if (probe_) {
         if (failed)
             *failed = it != map_.end() && !it->second.ok;

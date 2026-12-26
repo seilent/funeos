@@ -4567,8 +4567,13 @@ void cols_band(const InkCols& t, InkCols::Band& b, const LayerRef& l, std::vecto
         key_band(b, l.s, (Pix)t.key);
 }
 
-bool solid_full(const InkCols::Band& b, const LayerRef& l)
+bool ink_holds(const InkCols::Band& b, const InkCols::Band& fresh, const LayerRef& l)
 {
+    for (size_t x = 0; x < fresh.ink.size(); x++) {
+        const ColSpan &k = fresh.ink[x], &h = b.ink[x];
+        if (k.y0 < k.y1 && (h.y0 > k.y0 || h.y1 < k.y1))
+            return false;
+    }
     for (size_t x = 0; x < b.solid.size(); x++)
         for (int y = b.solid[x].y0; y < b.solid[x].y1; y++)
             if (l.mask[(size_t)y * l.s.stride + x] != 255)
@@ -4602,8 +4607,8 @@ const InkCols* ink_cols_in(FrameScratch& sc, std::unique_ptr<InkCols>& slot, con
             fresh.x1 = b.x1;
             cols_band(t, fresh, l, open);
             sc.checked_rows += (uint32_t)(b.y1 - b.y0);
-            bool solid = l.landed ? solid_full(b, l) : fresh.solid == b.solid;
-            if (fresh.ink == b.ink && solid && fresh.spans == b.spans && fresh.nspan == b.nspan &&
+            bool ink = l.landed ? ink_holds(b, fresh, l) : fresh.ink == b.ink && fresh.solid == b.solid;
+            if (ink && fresh.spans == b.spans && fresh.nspan == b.nspan &&
                 fresh.runs == b.runs && fresh.nrun == b.nrun && fresh.full == b.full)
                 continue;
             bad += (uint32_t)(b.y1 - b.y0);
@@ -4861,6 +4866,46 @@ void ink_census(const LayerRef& l, Rect r, uint32_t* n)
     for (int c : count)
         if (c)
             n[std::min(c, kInkSpans + 1) - 1]++;
+}
+
+bool ink_full(const LayerRef& l, Rect r)
+{
+    for (int y = r.y0; y < r.y1; y++) {
+        const uint8_t *m = l.mask + (size_t)y * l.s.stride + r.x0, *e = m + (r.x1 - r.x0);
+        for (; m < e && ((uintptr_t)m & 3); m++)
+            if (*m != 255)
+                return false;
+        for (; e - m >= 4; m += 4)
+            if (*(const PixPair*)m != ~0u)
+                return false;
+        for (; m < e; m++)
+            if (*m != 255)
+                return false;
+    }
+    return true;
+}
+
+void ink_scan(const LayerRef& l, Rect r, InkCols::Band& b)
+{
+    std::vector<int16_t> open;
+    b.y0 = r.y0;
+    b.y1 = r.y1;
+    b.x0 = 0;
+    b.x1 = r.x1 - r.x0;
+    ink_band(b, l.mask + r.x0, l.s.stride, b.x1, false, false, 1, open);
+}
+
+void ink_keep(InkCols::Band& b)
+{
+    int keep = std::max(kSolidRows, (b.y1 - b.y0) / 2);
+    bool any = false;
+    for (ColSpan& k : b.solid) {
+        if (k.y1 - k.y0 < keep)
+            k = ColSpan{};
+        any = any || k.y0 < k.y1;
+    }
+    if (!any)
+        std::vector<ColSpan>().swap(b.solid);
 }
 
 void FrameScratch::drop_scrim()

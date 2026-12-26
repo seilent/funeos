@@ -136,6 +136,10 @@ enum Sec : uint8_t {
     SaverCompose,
     SaverCollide,
     PressGlow,
+    PageList,
+    PageClear,
+    PageCols,
+    PageCut,
     kSecs
 };
 
@@ -168,7 +172,8 @@ inline constexpr const char* kSecName[kSecs] = {"rest", "events", "page", "layer
                                                 "saver_ground", "saver_snap", "saver_text", "saver_feed", "saver_lay",
                                                 "saver_scene", "saver_ask", "saver_mv", "saver_slot", "saver_t16",
                                                 "saver_begin", "saver_arrange", "saver_lane_lay", "saver_compose",
-                                                "saver_collide", "press_glow"};
+                                                "saver_collide", "press_glow", "page_list", "page_clear", "page_cols",
+                                                "page_cut"};
 inline constexpr const char* kSrcName[kSrcs] = {"input", "timer", "art", "library", "link", "bt"};
 
 struct Faults {

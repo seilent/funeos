@@ -186,7 +186,7 @@ void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
     for (int i = 0; i < f.n; i++)
         if (sc_.owed[(size_t)i]) {
             const Op& o = f.ops[i];
-            Rect b = (o.kind == OpKind::Quad ? op_bounds(o) : o.src).intersect(o.clip).intersect(kScreen);
+            Rect b = op_bounds(o).intersect(o.clip).intersect(kScreen);
             if (!b.empty())
                 owed_ = owed_.empty() ? b : owed_.unite(b);
         }

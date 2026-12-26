@@ -309,6 +309,8 @@ static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps) && op_ids_apart(k
               "the op id blocks of one frame do not overlap and each fits the op cap");
 static_assert(Saver::kMvTail + 1 + VolumeHud::kParts < Frame::kOps, "the volume overlay ops leave the mv ground room");
 
+constexpr uint16_t kPgStrip0 = kJumpLetter + 1, kPgStrips = 24;
+
 enum class LayerBlock : uint8_t {
     Home,
     HomeItems,
@@ -340,6 +342,7 @@ enum class LayerBlock : uint8_t {
     ListArt,
     JumpLetter,
     NpLyr,
+    PgStrip,
     Count
 };
 
@@ -351,7 +354,7 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {kReadPage0, kReadPages}, {364, 2}, {424, 6},
                                                             {313, 20}, {333, 6},   {339, 1},  {kListInk, 1},
                                                             {kListArt, kListArts}, {kJumpLetter, 1},
-                                                            {kNpLyr0, kNpLyrs}};
+                                                            {kNpLyr0, kNpLyrs}, {kPgStrip0, kPgStrips}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -369,7 +372,10 @@ static_assert(op_ids(OpFamily::Setup).first == kSetupOpPage && op_ids(OpFamily::
 
 constexpr bool layer_in(LayerBlock b, uint16_t id) { return layer_ids(b).has(id); }
 
-constexpr bool move_block(uint16_t id) { return layer_in(LayerBlock::Move, id) || layer_in(LayerBlock::NpStrip, id); }
+constexpr bool move_block(uint16_t id)
+{
+    return layer_in(LayerBlock::Move, id) || layer_in(LayerBlock::NpStrip, id) || layer_in(LayerBlock::PgStrip, id);
+}
 
 constexpr bool layer_ids_apart()
 {
@@ -695,6 +701,7 @@ public:
         backend_.scratch().check = on;
     }
     bool movecheck() const { return movecheck_; }
+    void set_late_slices(bool on) { late_slices_ = on; }
     void set_warptally(bool on) { warptally_ = on; }
     bool warptally() const { return warptally_; }
     void set_postpone(bool on) { postpone_ = on; }
@@ -1950,6 +1957,8 @@ public:
     void shot_page_paint(Canvas& c);
 #ifndef FD_ALSA
     bool shot_page_parts();
+    bool shot_page_form(const std::string& how);
+    void shot_page_ranges(int& whole, int& all) const;
 #endif
     void shot_page_full() { page_full_ = true; }
     bool shot_page_full_owed() const { return page_full_; }
@@ -4024,10 +4033,12 @@ private:
     void np_ring_render();
     void page_bands(PageId id, std::vector<Rect>& r, std::vector<Part>& p);
     struct NpCuts;
+    struct PgCuts;
     template <class S> void cut_take(S& cs, std::vector<InkRec>& rs);
     template <class S> static void cut_build(const S& cs, std::vector<InkRec>& rs, std::vector<Rect>& cuts);
     template <class S> void cut_parts(S& cs, Rect band);
     template <class S> bool cut_strips(S& cs, const std::vector<InkRec>& rs, const std::vector<Rect>& cuts, Rect band);
+    bool cut_strips(PgCuts& cs, const std::vector<InkRec>& rs, const std::vector<Rect>& cuts, Rect band);
     template <class S> void cut_owe(S& cs, Rect c, bool t8);
     template <class S> void cuts_back(S& cs);
     template <class S> void cuts_restore(S& cs);
@@ -4038,6 +4049,33 @@ private:
     void np_cuts_restore();
     void np_land_cols(bool t8, uint32_t was, int y0, int y1);
     Xform np_role_xf(Xform xf, InkRole r) const;
+    struct PgInk;
+    PgCuts pg_cuts();
+    LayerBuf& pg_buf() { return layer_[0]; }
+    void page_copy_paint(LayerBuf& b, PageId id, Rect rect, int64_t at);
+    void page_draw(PageId id, Canvas& c, Rect rect, int64_t at);
+    void page_cols(Rect rect, uint32_t was);
+    bool pg_scan(PgInk& k);
+    int64_t pg_cost() const;
+    bool pg_room();
+    void pg_tally();
+    void pg_list(Rect band);
+    void pg_land();
+    void pg_fill();
+    void pg_whole();
+    void pg_strip_inks(std::vector<StripInk>& out);
+    bool pg_cut_due(size_t k) const;
+    bool pg_cut_fits();
+    void pg_cut(size_t k);
+    void pg_ahead();
+    void pg_ops(Frame& f, int64_t at, const Xform& in, uint16_t& id);
+    void pg_said(bool end);
+    void pg_drop();
+    void pg_note(PageId id);
+    bool pg_moved(PageId id);
+    void pg_again(size_t k);
+    bool pg_lit() const;
+    int64_t frame_spent() const;
     void np_home_render(Rect band);
     Rect home_sub_row(const Rec& r, const Item& it);
     int64_t np_out_area(int64_t at) const;
@@ -6353,6 +6391,7 @@ private:
     int64_t edge_since_ = -1, edge_wait_ = 0;
     uint32_t edge_rows_ = 0, pop_rows_ = 0;
     HeldRows edge_held_, edge_skip_;
+    int64_t frame_wait_ns_ = 0, frame_work_ns_ = 0;
     int64_t frame_ns_ = 0, move_ns_ = 0, period_ns_ = 16666667, press_row_ns_ = 0, prep_row_ns_ = 0, word_ns_ = 0;
     int64_t press_row_top_ = 0, press_row_was_ = 0, prep_row_top_ = 0, prep_row_was_ = 0;
     int press_zoom_ = -1;
@@ -6387,7 +6426,7 @@ private:
     int frames_page_ = -1;
     int64_t home_show_ = -1, home_ask_ = -1;
     uint32_t layer0_ground_ = tok::key_layer, content_ground_ = tok::key_layer;
-    bool movecheck_ = false, warptally_ = false, postpone_ = true;
+    bool movecheck_ = false, warptally_ = false, postpone_ = true, late_slices_ = false;
     uint32_t leave_cols_miss_ = 0, np_strip_gen_ = 0;
     StripCols strip_cols_;
     int np_setup_ = 0;
@@ -6606,6 +6645,7 @@ private:
             Rect at;
             int row = 0, key = 0;
             uint32_t gen = 0;
+            bool due = false;
         };
         std::vector<NpPiece> np_pieces;
         std::vector<NpStrip> np_strips;
@@ -6619,7 +6659,7 @@ private:
         bool np_said = false, np_cap_said = false, np_gen_said = false, np_stray_said = false, np_strips_said = false;
         std::vector<Rect> np_bands, np_lbands;
         std::vector<Part> np_legs, np_lparts;
-        bool np_artist = false;
+        bool np_artist = false, np_pg = false;
         bool subs_drawn = false;
         std::vector<Rect> sub_bands, sub_ink;
         uint32_t sub_gen = 0;
@@ -6674,6 +6714,54 @@ private:
     void leave_head(PageId from, const char* word, MoveCtx& m, MoveEnds& e);
     bool np_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
     NpCuts np_cuts(bool t8, MoveCtx& m);
+    enum class PageForm : uint8_t { Clock, Fill, Odd, Plain, Late, Flat };
+#ifdef FD_ALSA
+    static constexpr PageForm page_form_ = PageForm::Clock;
+#else
+    PageForm page_form_ = PageForm::Fill;
+    int shot_ranges_ = 0, shot_ranges_whole_ = 0;
+#endif
+    struct PgInk {
+        InkRec rec;
+        int y = 0, x0 = 0, x1 = 0;
+        bool full = false;
+        std::vector<ColSpan> ink, run;
+
+        bool owed() const { return y < rec.box.y1; }
+    };
+    struct PgPart {
+        Rect src;
+        uint16_t layer = 0;
+        InkRole role = InkRole::Plane;
+        uint8_t band = 0;
+        bool full = false;
+    };
+    struct PageTurn {
+        InkRecs recs;
+        std::vector<PgInk> inks;
+        std::vector<MoveCtx::NpPiece> pieces;
+        std::vector<MoveCtx::NpStrip> strips;
+        std::vector<Rect> cuts, gaps;
+        std::vector<PgPart> parts;
+        std::vector<size_t> lands;
+        Layer strip{0, 0};
+        uint32_t inks_gen = 0, pieces_gen = 0, covers = 0;
+        PrepStamp stamp;
+        uint64_t line = 0;
+        int64_t sliced = -1, last_ms = 0;
+        int first = -1;
+        bool landed = false, said = false, cap_said = false, gen_said = false, stray_said = false, strips_said = false,
+             ops_said = false, ground_said = false;
+    };
+    PageTurn page_turn_;
+    struct PgTally {
+        int64_t frame = -1, spent = 0, was = 0, cuts = 0;
+        int scans = 0;
+    };
+    PgTally pg_tally_;
+    InkCols::Band pg_band_;
+    int64_t pg_cut_ns_ = 0;
+    uint32_t pg_strip_gen_ = 0;
     void tile_retarget(PageMove& n);
     template <class F> void page_scrolls(PageId id, F&& f);
     void scroll_land_move(MoveCtx& m);

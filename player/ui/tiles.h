@@ -258,6 +258,8 @@ public:
     void quiet_end() { quiet_ = false; }
     void pin(uint32_t track);
     void keep_tile(const Image* img) { kept_tile_ = img; }
+    uint32_t newest() const { return entry_gen_; }
+    void upto(uint32_t gen = ~0u) { upto_ = gen; }
     const Image* kept_tile() const { return kept_tile_; }
     void ahead_set(const std::vector<uint32_t>& tracks, int px);
     bool ahead_want(const std::vector<uint32_t>& tracks, int px);
@@ -443,6 +445,7 @@ private:
     bool resolve(uint32_t track, ArtSource& src, ArtSource& alt);
     bool track_sources(uint32_t track, ArtSource& src, ArtSource& album);
     bool evictable(uint64_t k, const Entry& e) const;
+    bool late(const Entry& e) const { return e.gen > upto_; }
     void hold_album(uint32_t track, uint64_t own, int px, std::vector<std::pair<uint64_t, uint64_t>>& to);
     bool yields(uint64_t k, const Entry& e, const Image* keep, bool preloaded = false) const;
     bool ahead_room(size_t cost, bool evict);
@@ -496,7 +499,8 @@ private:
     int first_px_ = 0;
     LandedList landed_;
     bool asking_ = false, first_done_ = false, mute_ = false;
-    uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone, pre_stop_ = kNone, entry_gen_ = 0, probe_gen_ = 0, waits_ = 0;
+    uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone, pre_stop_ = kNone, entry_gen_ = 0, probe_gen_ = 0, waits_ = 0,
+             upto_ = ~0u;
     bool probe_ = false, probe_svc_ = false, quiet_ = false;
     int pre_gap_ = -1;
     bool pre_on_ = false, pre_said_ = false, pre_idle_ = false;

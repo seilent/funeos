@@ -15,6 +15,8 @@ static_assert(board::kBackend == board::BackendKind::Gl, "an FD_GL board draws t
 static_assert(board::kBackend == board::BackendKind::Cpu, "a board without FD_GL draws through the cpu backend");
 #endif
 
+constexpr bool kPageDepth = board::kBackend == board::BackendKind::Cpu;
+
 constexpr uint16_t kTailToast = 80, kTailToastGlow = 81, kTailNpTicks = 82, kTailNpStatus = 83, kTailNpShade = 84,
                    kTailNpBdRest = 85, kTailNpRest1 = 86,
                    kTailGroupProbe = 94, kTailProbe = 95;

@@ -44997,7 +44997,6 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     bool still = over_ == Over::None && !finger_ && !move_.live();
     o.quiet = still && all_up_ && all_up_();
     o.quiet_late = still && power_prep_.ready && now - power_prep_.at < kPowerSliceMs;
-    show_cpu_ = o.cpu;
 #ifndef FD_ALSA
     if (shot_show_)
         shot_show_(f, AppSrc(*this, ops), o.cpu);

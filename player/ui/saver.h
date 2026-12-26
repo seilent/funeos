@@ -79,6 +79,7 @@ public:
         const char* id = "";
         fx high = -1, marked = 0;
         const Spec *low = nullptr, *full = nullptr;
+        bool trails = false;
     };
     struct Quad {
         Pt p[4];
@@ -120,6 +121,8 @@ public:
     static constexpr int64_t kPairSteps = 400000;
     static constexpr double kSmallPart = 0.5;
     static constexpr int64_t kSkipSteps = 40000;
+    static constexpr fx kSideStep = 5 * kOne, kSideMost = 60 * kOne;
+    static constexpr int64_t kTrailTimeMs = 1000;
     static constexpr int64_t kLookSteps = 64, kLookToil = 8192, kSearchMs = 2000, kSliceMovingNs = 4000000,
                              kSliceStillNs = 12000000;
     static constexpr size_t kVerdictToil = 256, kCopyToil = 256, kLetterToil = 64;
@@ -990,6 +993,7 @@ private:
         int64_t walk = 0;
         int marks = 0;
         int64_t line = 0;
+        bool missed = false;
     };
     struct Arranged {
         std::vector<Lane> lanes;
@@ -1011,6 +1015,9 @@ private:
         int64_t asked_at = -1, first_at = -1;
         int64_t read_p = -1, read_at = 0;
         bool read = false, read_run = false;
+        bool finer = false;
+        int over = 0;
+        uint32_t late_caps = 0;
     };
     struct Lead {
         Arranged ar;
@@ -1021,6 +1028,7 @@ private:
         int64_t at = -1;
     };
     struct Search;
+    struct Enough {};
     void seek(int64_t at, std::function<void(Saver&)> f);
     void run(Search& q, int64_t ns);
     bool search_holds() const;
@@ -1127,6 +1135,12 @@ private:
     void begin(int scene, int64_t at, bool first, int64_t now);
     void lay_scene(int64_t now);
     void lay_again(int64_t now);
+    void lay_round();
+    void lay_finer();
+    void rewind();
+    void keep_best();
+    static bool lost(const Lane& l);
+    int unplaced() const;
     int64_t pos_read() const { return ar_.read ? ar_.read_p : pos_ ? pos_() : -1; }
     void assign();
     int start_line(const Words& w, int64_t p) const;
@@ -1154,6 +1168,7 @@ private:
     bool strip(const Lane& y, const Lane& k, double y0, double y1, double k0, double k1, Need& v) const;
     int64_t near_hold(int y, const std::vector<Need>& v, int64_t cap, bool& capped);
     void say_short(int64_t from);
+    void say_caps(int64_t from) const;
     bool short_by(size_t i, size_t j, int64_t from) const;
     bool nofit(size_t i, int64_t from, int& by) const;
     bool keeps(size_t x, size_t z, int64_t ax, int64_t az, int64_t from) const;
@@ -1226,6 +1241,9 @@ private:
     int64_t reach(const Lane& l, double target, bool strict, bool whoosh = false) const;
     int64_t bound(const Lane& l) const;
     int64_t hold_cap(const Lane& l, int64_t at) const;
+    bool trails(const Lane& l) const;
+    int64_t leave_at(const Lane& l) const;
+    int64_t start_room(const Lane& l) const;
     int64_t latest(const Lane& l) const;
     int anchor() const;
     bool boundary(const Lane& l, const std::vector<G>& g, int cut, int at, bool word) const;
@@ -1792,7 +1810,10 @@ private:
     std::unique_ptr<MvLayer> mv_layer_;
     bool sliced_ = false;
     Fiber* turn_ = nullptr;
-    int64_t slice_end_ = 0, slice_from_ = 0, laid_steps_ = 0;
+    int64_t slice_end_ = 0, slice_from_ = 0, laid_steps_ = 0, first_steps_ = 0;
+    std::unique_ptr<Arranged> best_;
+    int rounds_ = 0;
+    bool enough_ = false;
     mutable int64_t look_at_ = INT64_MAX, toil_ = 0;
     int nofit_ = 0;
     int64_t judge_lo_ = INT64_MIN, judge_hi_ = INT64_MAX;

@@ -11933,7 +11933,10 @@ void Saver::mv_cues(MvPlan& p)
                         last = &p.cues[q];
                 const MvLine& t = p.lines[(size_t)mv_tail(p.lines, (int)i)];
                 int64_t to = ev.shown ? shown_end(i) : t.ms + (ev.sung ? t.sung : t.hold) + ev.tail_ms;
-                if (last && l.ms + ev.offset_ms - last->to < mv_gap_ms(k)) {
+                bool other = ev.cut && ev.layout != kMvNone && last &&
+                             std::any_of(p.lines.begin() + last->line, p.lines.begin() + (std::ptrdiff_t)i,
+                                         [&](const MvLine& o) { return !o.blank && o.layout != ev.layout; });
+                if (last && !other && l.ms + ev.offset_ms - last->to < mv_gap_ms(k)) {
                     last->to = to;
                     continue;
                 }

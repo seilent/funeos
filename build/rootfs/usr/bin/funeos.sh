@@ -169,6 +169,7 @@ safe1=0
 webkeep=0
 dmarkfail=0
 pmf=0
+klon=0
 
 say() {
     local up x
@@ -236,6 +237,23 @@ pm_ship() {
         [ -r "$log" ] && command exec 4< "$log" && pmf=1
     fi
     return 0
+}
+
+klog_on() {
+    local k=$d/kcrash
+    [ $fam = m500 ] || return 0
+    if [ ! -e "$d/dev/log" ]; then
+        klon=0
+        return 0
+    fi
+    [ $klon = 0 ] || return 0
+    klon=1
+    if [ -L "$k" ] || ! mkdir -p "$k" || ! chmod 700 "$k"; then
+        say "kernel log not kept: no $k"
+        return 0
+    fi
+    ( setsid -- "$r/usr/bin/funeos-m500vendor" klog "$k" "$d/dev/log" "$t/funeos-klog.lock" \
+        < /dev/null >> "$log" 2>&1 3>&- 4>&- & )
 }
 
 dead_mark() {
@@ -3294,6 +3312,7 @@ watch() {
         poll
         rc=$?
         pm_ship
+        klog_on
         taint_check
         marks
         [ $asked = 1 ] || on_req

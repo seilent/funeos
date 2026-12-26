@@ -11,6 +11,7 @@
 #include <poll.h>
 #include <string>
 #include <string_view>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/socket.h>
@@ -974,6 +975,174 @@ int gl(char slot, const std::string& vendor, const std::string& libs)
     return 0;
 }
 
+constexpr unsigned kKlogSets = 3, kKlogParts = 4;
+constexpr size_t kKlogPart = 256 * 1024, kKlogHeld = 64 * 1024;
+constexpr int64_t kKlogEvery = 1000, kKlogUrgent = 100;
+
+struct Klog {
+    std::string dir, boot, held;
+    unsigned part = 0;
+    int fd = -1;
+    size_t at = 0;
+};
+
+std::string klog_path(const Klog& k, unsigned set, unsigned slot)
+{
+    return k.dir + "/klog" + std::to_string(set) + "." + std::to_string(slot);
+}
+
+bool klog_put(int fd, const char* p, size_t n, off_t at)
+{
+    while (n) {
+        ssize_t w = pwrite(fd, p, n, at);
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w <= 0)
+            return false;
+        p += w;
+        n -= (size_t)w;
+        at += w;
+    }
+    return true;
+}
+
+bool klog_next(Klog& k)
+{
+    if (k.fd >= 0)
+        close(k.fd);
+    k.part++;
+    std::string head = "klog boot " + k.boot + " part " + std::to_string(k.part) + "\n";
+    std::string fill = head + std::string(kKlogPart - head.size(), '\n');
+    k.fd = open(klog_path(k, 0, k.part % kKlogParts).c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC,
+                0600);
+    k.at = head.size();
+    return k.fd >= 0 && klog_put(k.fd, fill.data(), fill.size(), 0) && fsync(k.fd) == 0;
+}
+
+bool klog_flush(Klog& k)
+{
+    size_t from = 0;
+    while (from < k.held.size()) {
+        size_t n = k.held.size() - from, room = kKlogPart - k.at;
+        if (n > room) {
+            size_t cut = room ? k.held.rfind('\n', from + room - 1) : std::string::npos;
+            n = cut == std::string::npos || cut < from ? 0 : cut + 1 - from;
+        }
+        if (n && !klog_put(k.fd, k.held.data() + from, n, (off_t)k.at))
+            return false;
+        k.at += n;
+        from += n;
+        if (from < k.held.size() && (fdatasync(k.fd) != 0 || !klog_next(k)))
+            return false;
+    }
+    k.held.clear();
+    return fdatasync(k.fd) == 0;
+}
+
+bool klog_line(const char* rec, std::string& out)
+{
+    unsigned pri = 0;
+    unsigned long long us = 0;
+    const char* text = strchr(rec, ';');
+    if (!text || sscanf(rec, "%u,%*[^,],%llu", &pri, &us) != 2)
+        return false;
+    text++;
+    std::string_view line(text, strcspn(text, "\n"));
+    if (line.find("irq_count)-") != line.npos)
+        return false;
+    char head[64];
+    snprintf(head, sizeof head, "<%u>[%5llu.%06llu] ", pri, us / 1000000, us % 1000000);
+    out.append(head).append(line).append("\n");
+    return (pri & 7) <= 2;
+}
+
+void klog_sets(Klog& k)
+{
+    bool any = false;
+    for (unsigned i = 0; i < kKlogParts; i++) {
+        char head[128] = "", boot[64] = "";
+        unsigned part = 0;
+        int fd = open(klog_path(k, 0, i).c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        any = true;
+        ssize_t n = read(fd, head, sizeof head - 1);
+        close(fd);
+        if (n > 0 && sscanf(head, "klog boot %63s part %u", boot, &part) == 2 && k.boot == boot)
+            k.part = std::max(k.part, part);
+    }
+    if (!any || k.part)
+        return;
+    for (unsigned set = kKlogSets - 1; set > 0; set--)
+        for (unsigned i = 0; i < kKlogParts; i++) {
+            unlink(klog_path(k, set, i).c_str());
+            rename(klog_path(k, set - 1, i).c_str(), klog_path(k, set, i).c_str());
+        }
+}
+
+int64_t klog_ms()
+{
+    timespec t{};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+int klog(const char* dir, const char* flag, const char* lock)
+{
+    int lk = open(lock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (lk < 0)
+        return fail(err("open " + std::string(lock)));
+    if (flock(lk, LOCK_EX | LOCK_NB) != 0)
+        return 0;
+    Klog k;
+    k.dir = dir;
+    k.boot = fd::read_small("/proc/sys/kernel/random/boot_id");
+    k.boot.resize(std::min(k.boot.size(), k.boot.find_first_of(" \n")));
+    if (k.boot.empty())
+        return fail("klog: no boot id");
+    klog_sets(k);
+    int in = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (in < 0)
+        return fail(err("open /dev/kmsg"));
+    if (k.part)
+        lseek(in, 0, SEEK_END);
+    if (!klog_next(k))
+        return fail(err("write " + klog_path(k, 0, k.part % kKlogParts)));
+    int64_t last = klog_ms() - kKlogEvery;
+    bool urgent = false;
+    char rec[8193];
+    while (access(flag, F_OK) == 0) {
+        int64_t due = last + (urgent ? kKlogUrgent : kKlogEvery) - klog_ms();
+        pollfd p{in, POLLIN, 0};
+        if (poll(&p, 1, k.held.empty() ? -1 : (int)std::max<int64_t>(due, 0)) < 0 && errno != EINTR)
+            return fail(err("poll /dev/kmsg"));
+        while (k.held.size() < kKlogHeld) {
+            ssize_t n = read(in, rec, sizeof rec - 1);
+            if (n > 0) {
+                rec[n] = 0;
+                urgent |= klog_line(rec, k.held);
+            } else if (n < 0 && errno == EPIPE) {
+                k.held += "klog: lines lost here\n";
+            } else if (n < 0 && errno == EINTR) {
+                continue;
+            } else if (n < 0 && errno == EAGAIN) {
+                break;
+            } else {
+                return fail(err("read /dev/kmsg"));
+            }
+        }
+        int64_t now = klog_ms();
+        if (k.held.empty() || (k.held.size() < kKlogHeld && now - last < (urgent ? kKlogUrgent : kKlogEvery)))
+            continue;
+        if (!klog_flush(k))
+            return fail(err("write " + klog_path(k, 0, k.part % kKlogParts)));
+        last = now;
+        urgent = false;
+    }
+    klog_flush(k);
+    return 0;
+}
+
 int usage()
 {
     fprintf(stderr, "usage: funeos-m500vendor acdb a|b DIR\n"
@@ -981,6 +1150,7 @@ int usage()
                     "       funeos-m500vendor gl a|b VENDOR LIBS\n"
                     "       funeos-m500vendor check a|b\n"
                     "       funeos-m500vendor board [DIR]\n"
+                    "       funeos-m500vendor klog DIR FLAG LOCK\n"
                     "acdb:  the slot's vendor partition from super, mapped read only for the copy, gives\n"
                     "       %s/%s and %s into DIR, each rewritten only when its bytes differ\n"
                     "wifi:  the same from the slot's vendor_dlkm partition, its Wi-Fi modules\n"
@@ -989,6 +1159,7 @@ int usage()
                     "check: reads the same libraries and leaves nothing behind\n"
                     "board: names the Wi-Fi board the modem reports; with DIR, sends the modem that board's file from DIR\n"
                     "       and waits until its Wi-Fi firmware is ready\n"
+                    "klog:  keeps the kernel log in DIR while the file FLAG exists, one at a time by LOCK\n"
                     "gl and check end 3 on a HiBy firmware whose libraries are not known\n",
             kAcdb, kAcdbFiles[0], kAcdbFiles[1], kPlayerVendor);
     return 2;
@@ -1002,6 +1173,8 @@ int main(int argc, char** argv)
     std::string_view verb = argc > 1 ? argv[1] : "", slot = argc > 2 ? argv[2] : "";
     if (verb == "board" && (argc == 2 || (argc == 3 && argv[2][0] == '/')))
         return board(argc == 3 ? argv[2] : "");
+    if (verb == "klog" && argc == 5 && argv[2][0] == '/' && argv[3][0] == '/' && argv[4][0] == '/')
+        return klog(argv[2], argv[3], argv[4]);
     if (slot != "a" && slot != "b")
         return usage();
     if (verb == "acdb" && argc == 4 && argv[3][0] == '/')

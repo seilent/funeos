@@ -166,7 +166,7 @@ constexpr Depth kDepths[] = {{"pan", 1},      {"home", 1},      {"move", 1},    
                              {"np", 2},       {"list", 2},      {"pull", 2},     {"jump", 2},  {"kbd", 2},
                              {"turn", 2},     {"adjust", 2},    {"saver", 2},    {"t16", 2},   {"wake", 2},
                              {"saver-np", 2}, {"saverfade", 2}, {"vol-t16", 2},  {"vol-wake", 2},
-                             {"vol-page", 2}, {"vol-saver", 2}, {"saver-black", 2}};
+                             {"vol-page", 2}, {"vol-saver", 2}, {"saver-black", 2}, {"style", 2}};
 
 constexpr bool depth2_any()
 {

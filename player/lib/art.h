@@ -225,7 +225,7 @@ struct LrcJob {
     std::string text, data, card, rel;
     uint32_t raw = 0, crc = 0;
     bool doc = false, check = false, fetch = false, ro = false, again = false, searched = false,
-         sure = false;
+         sure = false, guess = false;
     FetchSrc src = FetchSrc::None;
     FetchKind item = FetchKind::Lyrics;
     uint64_t req = 0, key = 0;

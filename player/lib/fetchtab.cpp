@@ -64,6 +64,8 @@ bool pwrite_all(int fd, const void* p, size_t n, uint64_t at)
     return true;
 }
 
+bool ahead(const FetchRec& r, int today, bool guess) { return !guess && (int)r.day > today + 1; }
+
 }
 
 const char* fetch_src_name(FetchSrc s)
@@ -86,19 +88,22 @@ int fetch_day(int64_t wall_s)
     return (int)std::min<int64_t>((wall_s - kFetchEpochS) / 86400, 65535);
 }
 
-bool fetch_mark_live(const FetchRec& m, int today, bool library, bool play)
+bool fetch_mark_live(const FetchRec& m, int today, bool guess, bool library, bool play)
 {
     if (today < 0 || (library && (m.flags & kMarkEvicted)))
         return true;
-    if (!(m.flags & kMarkMiss))
+    if (!(m.flags & kMarkMiss) || ahead(m, today, guess))
         return false;
     int age = today - (int)m.day;
     return age < (play ? kFetchPlayDays : kFetchStepDays[std::min<int>(m.step, kFetchStepLast)]);
 }
 
-bool fetch_req_live(const FetchRec& r, int today)
+bool fetch_req_live(const FetchRec& r, int today, bool guess)
 {
-    return today < 0 || today - (int)r.day < ((r.flags & kReqRejected) ? kFetchRejectDays : kFetchSkipDays);
+    if (today < 0)
+        return true;
+    return !ahead(r, today, guess) &&
+           today - (int)r.day < ((r.flags & kReqRejected) ? kFetchRejectDays : kFetchSkipDays);
 }
 
 void FetchTable::encode(const FetchRec& r, uint8_t* b) const
@@ -375,8 +380,8 @@ bool FetchTable::append()
 bool FetchTable::expired(const FetchRec& r, int today) const
 {
     if (form_ == Form::Mark)
-        return !(r.flags & (kMarkEvicted | kMarkSure)) && !fetch_mark_live(r, today, false, false);
-    return by_req_ && !fetch_req_live(r, today);
+        return !(r.flags & (kMarkEvicted | kMarkSure)) && !fetch_mark_live(r, today, guess_, false, false);
+    return by_req_ && !fetch_req_live(r, today, guess_);
 }
 
 bool FetchTable::walk(const std::function<void(const FetchRec&)>& fn) const

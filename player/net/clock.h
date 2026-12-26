@@ -34,7 +34,7 @@ public:
     bool sntp_agrees() const;
     int64_t agreed_s() const;
     int64_t alone_s() const;
-    int64_t local_s(bool timed) const;
+    int64_t local_s(bool timed, bool& guess) const;
     int64_t wall_target(int64_t wall_s) const;
     bool sntp_off(int64_t wall_s) const;
     bool distrust();

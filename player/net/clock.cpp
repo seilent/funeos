@@ -249,10 +249,11 @@ int64_t NetClock::alone_s() const
     return anchor_.on ? -1 : sntp_s(false);
 }
 
-int64_t NetClock::local_s(bool timed) const
+int64_t NetClock::local_s(bool timed, bool& guess) const
 {
     std::lock_guard<std::mutex> l(mu_);
     int64_t u = sntp_s(true);
+    guess = !timed && u < 0;
     if (!zone_known_ || (timed && u < 0))
         return -1;
     return (u >= 0 ? u : floor_ + boot() / 1000) + zone_;

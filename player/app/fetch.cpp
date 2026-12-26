@@ -184,7 +184,7 @@ FetchFacts fetch_facts(const App& app, const LinkServer& link, const NetService*
 {
     FetchFacts f;
     f.s = scrob_facts(app, link, net, sys, now, ring);
-    int64_t wall = net ? net->clock().local_s(f.s.timed) : -1;
+    int64_t wall = net ? net->clock().local_s(f.s.timed, f.guess) : -1;
     if (wall >= 0) {
         f.s.wall = wall;
         f.s.timed = true;
@@ -491,7 +491,7 @@ bool Fetch::able(const Want& w, uint8_t bit, const FetchFacts& f, int64_t now) c
         return false;
     if (!w.queue && bit == kTakeRide && f.s.battery < kScrobBattery && !f.power)
         return false;
-    if (w.p.mark && fetch_mark_live(w.p.m, today_, !w.queue, play))
+    if (w.p.mark && fetch_mark_live(w.p.m, today_, guess_, !w.queue, play))
         return false;
     for (size_t i = w.src; i < srcs_.size(); i++) {
         if (!fetch_serves(*srcs_[i], w.kind, w.p.again))
@@ -939,7 +939,7 @@ void Fetch::window(const FetchFacts& f)
     }
     for (Want& w : win_) {
         bool lyr = w.kind == FetchKind::Lyrics;
-        bool missed = w.p.mark && fetch_mark_live(w.p.m, today_, true, false);
+        bool missed = w.p.mark && fetch_mark_live(w.p.m, today_, guess_, true, false);
         if (w.id && !w.done && (w.probed ? wanted(w) && !missed : !lyr)) {
             w.queue = false;
             if (!w.probed)
@@ -1073,6 +1073,7 @@ void Fetch::probe(int64_t now, const FetchFacts& f)
     j.asks = std::move(asks);
     j.card = card_;
     j.wall = wall_;
+    j.guess = guess_;
     if (hist) {
         j.ids = *f.history;
         probe_rev_ = f.history_rev;
@@ -1155,7 +1156,7 @@ void Fetch::probe_done(const LrcDone& d)
                 p.m = d.recs[k];
             }
         }
-        if (!w->queue && p.mark && fetch_mark_live(p.m, today_, true, false)) {
+        if (!w->queue && p.mark && fetch_mark_live(p.m, today_, guess_, true, false)) {
             w->done = true;
             continue;
         }
@@ -1192,7 +1193,8 @@ void Fetch::probe_done(const LrcDone& d)
             }
             continue;
         }
-        if (!fetch_wanted(p.have, p.from, p.again) || (p.mark && fetch_mark_live(p.m, today_, true, false)) || !snap_)
+        if (!fetch_wanted(p.have, p.from, p.again) ||
+            (p.mark && fetch_mark_live(p.m, today_, guess_, true, false)) || !snap_)
             continue;
         auto t = std::find_if(probe_t_.begin(), probe_t_.end(),
                               [&](uint32_t x) { return x < snap_->tracks() && snap_->track(x).id == fl.id; });
@@ -1214,9 +1216,10 @@ void Fetch::tick(int64_t now, const FetchFacts& f)
     now_ = now;
     wall_ = f.s.timed ? f.s.wall : 0;
     int today = f.s.timed ? fetch_day(f.s.wall) : -1;
-    if (today != today_)
+    if (today != today_ || f.guess != guess_)
         want_gen_++;
     today_ = today;
+    guess_ = f.guess;
     if (f.s.key != card_ || f.snap != snap_)
         reset(f);
     for (;;) {
@@ -1680,6 +1683,7 @@ void Fetch::read_job(Want& w, int status, std::string body)
     j.key = w.key;
     j.card = card_;
     j.wall = wall_;
+    j.guess = guess_;
     j.reader = w.chain;
     j.status = status;
     j.data = std::move(body);
@@ -1712,6 +1716,7 @@ void Fetch::put_image(Want& w, Body& body)
         j.key = w.key;
         j.card = card_;
         j.wall = wall_;
+        j.guess = guess_;
         j.data = std::move(body.text);
         j.req = w.a_key;
         j.src = src;
@@ -1834,6 +1839,7 @@ void Fetch::mark(const Want& w)
     j.key = w.key;
     j.card = card_;
     j.wall = wall_;
+    j.guess = guess_;
     j.again = w.p.again;
     j.sure = w.check;
     o_.art->lyrics(std::move(j));

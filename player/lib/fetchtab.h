@@ -47,8 +47,8 @@ struct FetchRec {
 const char* fetch_src_name(FetchSrc s);
 FetchSrc fetch_src_of(std::string_view name);
 int fetch_day(int64_t wall_s);
-bool fetch_mark_live(const FetchRec& m, int today, bool library, bool play);
-bool fetch_req_live(const FetchRec& r, int today);
+bool fetch_mark_live(const FetchRec& m, int today, bool guess, bool library, bool play);
+bool fetch_req_live(const FetchRec& r, int today, bool guess);
 
 class FetchTable {
 public:
@@ -66,6 +66,8 @@ public:
     bool put(const FetchRec& r, int today);
     void drop(uint8_t kind, uint64_t key, uint64_t req);
     void squeeze(int today);
+    void set_guess(bool on) { guess_ = on; }
+    bool expired(const FetchRec& r, int today) const;
     bool squeeze_due(int today) const
     {
         return full() && today >= 0 && !ro_ && !path_.empty() && (squeezed_ != today || freed_);
@@ -89,7 +91,6 @@ private:
     bool read_at(const Layer& l, uint32_t i, FetchRec& out) const;
     uint32_t lower(const Layer& l, uint8_t kind, uint64_t key, uint64_t req) const;
     bool find(uint8_t kind, uint64_t key, uint64_t req, FetchRec& out) const;
-    bool expired(const FetchRec& r, int today) const;
     bool walk(const std::function<void(const FetchRec&)>& fn) const;
     bool merge(int today);
     bool append();
@@ -106,7 +107,7 @@ private:
     size_t count_ = 0;
     int squeezed_ = -1;
     size_t freed_ = 0;
-    bool ro_ = false;
+    bool ro_ = false, guess_ = false;
 };
 
 struct FetchTabs {
@@ -121,6 +122,11 @@ struct FetchTabs {
     bool dirty() const { return marks.dirty() || kept.dirty() || reqs.dirty(); }
     bool read_only() const { return marks.read_only() || kept.read_only() || reqs.read_only(); }
     bool squeeze_due(int today) const { return marks.squeeze_due(today) || reqs.squeeze_due(today); }
+    void set_guess(bool on)
+    {
+        marks.set_guess(on);
+        reqs.set_guess(on);
+    }
     void squeeze(int today)
     {
         marks.squeeze(today);

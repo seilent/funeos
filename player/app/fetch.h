@@ -123,6 +123,7 @@ struct FetchFacts {
     uint32_t history_rev = 0;
     bool lyrics = false, screen = true, power = false, lpa_off = false, lpa_drop = false, phone_lyrics = false;
     bool playing = false, photos = false, artist_photo = false, phone_image = false;
+    bool guess = false;
 };
 
 FetchFacts fetch_facts(const App& app, const LinkServer& link, const NetService* net, const Sys* sys, int64_t now,
@@ -311,6 +312,7 @@ private:
     uint32_t art_i_[2] = {}, resets_ = 0;
     uint8_t art_kinds_ = 0;
     int today_ = -1;
+    bool guess_ = false;
     int64_t wall_ = 0, up_at_ = -1, ring_from_ = -1, tail_ = -1, wake_at_ = -1, wake_ask_ = -1, power_at_ = -1;
     int64_t saved_at_ = 0, wait_at_ = -1, now_ = 0;
     std::map<std::string, uint32_t> curs_;

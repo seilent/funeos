@@ -4557,8 +4557,10 @@ void ArtService::lrc_job(LrcJob& j)
     take_plays();
     if (!apart_)
         tag_take();
-    if (j.wall)
+    if (j.wall) {
         today_ = fetch_day(j.wall);
+        tabs_.set_guess(j.guess);
+    }
     if (j.kind == LrcJob::Skip) {
         skip_job(j, d);
         std::lock_guard<std::mutex> l(mu_);
@@ -4830,7 +4832,7 @@ void ArtService::fetch_recs(uint8_t lk, uint64_t key, uint32_t at, LrcDone& d)
     std::vector<FetchRec> got;
     tabs_.reqs.range(lk, key, got);
     for (const FetchRec& r : got)
-        if (fetch_req_live(r, today_)) {
+        if (!tabs_.reqs.expired(r, today_)) {
             d.recs.push_back(r);
             d.of.push_back(at);
         }
@@ -5205,7 +5207,7 @@ void ArtService::skip_job(const LrcJob& j, LrcDone& d)
             continue;
         FetchRec had;
         bool own = tabs_.reqs.get(r.kind, r.key, r.req, had) && (had.flags & kReqInstrumental) &&
-                   fetch_req_live(had, today_);
+                   !tabs_.reqs.expired(had, today_);
         if (!own && !tabs_.reqs.put(r, today_))
             break;
         d.taken++;
@@ -5238,7 +5240,7 @@ void ArtService::skip_job(const LrcJob& j, LrcDone& d)
         tabs_.reqs.range(kind, k, got);
         for (const FetchRec& r : got) {
             bool shared = (r.flags & kReqEmpty) && !(r.flags & (kReqPhone | kReqRejected));
-            if (shared && today_ - (int)r.day < kFetchSkipDays) {
+            if (shared && !tabs_.reqs.expired(r, today_)) {
                 d.recs.push_back(r);
                 d.of.push_back((uint32_t)i);
             }

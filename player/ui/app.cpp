@@ -3307,7 +3307,8 @@ bool App::prebuild_due(int64_t now) const
         return false;
     bool qp = !qp_.scrolling() && qp_miss();
     if (qp_front_)
-        return (!menu_stale_ && !menu_level_ok_) || qp || menu_warm_due() || front_copy_due();
+        return (!menu_stale_ && !menu_level_ok_) || qp || menu_warm_due() || front_copy_due() ||
+               front_spare_due();
     return !peek_stale_ && (menu_stale_ || menu_moved_ || qp || menu_warm_due());
 }
 
@@ -3334,6 +3335,48 @@ bool App::front_copy(int ran)
     if (n > 0)
         log_info("funeos: front copy %d bands %.2f ms, %s\n", n, (prof::mono_ns() - t0) / 1e6,
                  front_copy_due() ? "owed" : "done");
+    return n > 0;
+}
+
+size_t App::page_px() const
+{
+    Scope scope(Fit::Std, "home");
+    return (size_t)qp_.panel().x1 * (size_t)qp_page_rows(0);
+}
+
+bool App::front_spare_due() const
+{
+    if (!page_spare() || qp_.scrolling() || !backend_.spare_owes(page_px(), !spare_made_))
+        return false;
+    int first = 0, last = 0;
+    qp_span(qp_view_top(), first, last);
+    return first == last;
+}
+
+bool App::front_spare(int ran)
+{
+    size_t px = page_px();
+    if (!spare_made_) {
+        spare_made_ = true;
+        long room = gate_room();
+        if (room_at_ != now_ || room < (long)(px * (sizeof(Pix) + 1) / 1024)) {
+            if (mem_probe_)
+                log_info("funeos: front spare not made, room %ld kB\n", room);
+            return false;
+        }
+        backend_.spare_open(px);
+    }
+    int64_t t0 = prof::mono_ns();
+    int n = 0;
+    for (; front_spare_due() && sprite_fits(front_spare_ns_, n + ran); n++) {
+        int64_t a = prof::mono_ns();
+        backend_.spare_grow(px, px / 4 + 1);
+        front_spare_ns_ = prof::mono_ns() - a;
+    }
+    tick_ran_ += n;
+    if (n > 0)
+        log_info("funeos: front spare %d parts %.2f ms, %s\n", n, (prof::mono_ns() - t0) / 1e6,
+                 front_spare_due() ? "owed" : "done");
     return n > 0;
 }
 
@@ -3723,7 +3766,7 @@ bool App::prebuild_runs() const
         return true;
     if (menu_run_.stage)
         return false;
-    if (front_copy_due())
+    if (front_copy_due() || front_spare_due())
         return true;
     if constexpr (board::kSaverGroundCut) {
         const Image* l = qp_loan_.get();
@@ -3769,6 +3812,8 @@ void App::prebuild(int64_t now)
     home_glow_ = std::move(glow);
     home_back_glow_ = std::move(back);
     if (front_copy_due() && front_copy(ran))
+        return;
+    if (front_spare_due() && front_spare(ran))
         return;
     if (!menu_run_.stage && !peek_run_.stage && !qp_.scrolling() && qp_miss())
         qp(ran);
@@ -8807,6 +8852,7 @@ void App::style_switch(int64_t now)
             word_warm(WarmBy::MoveWords, fd::Warm::Move, move_words_, nullptr, 0);
             backend_.warm_layers(WarmBy::AlbumArt, fd::Warm::Rest, &pivot_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::Pane, fd::Warm::Under, &pivot_src_, nullptr, 0);
+            backend_.spare_windows(kQpPage0, 0);
             backend_.warm_layers(WarmBy::QpPages, fd::Warm::Rest, &home_src_, nullptr, 0);
             pan_press_warm(false);
             backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, nullptr, 0);
@@ -38866,6 +38912,14 @@ void App::qp_page_redo(int p)
     qp_vers_key_ = 0;
 }
 
+bool App::page_front() const
+{
+    return qp_front_ && phase_ == Phase::Home && over_ == Over::None && !pan_moving_ && !pan_drag_ && !off_ && !po_ &&
+           !saver_.shown() && saver_warm_ < 0 && !lock_shown_ && !storage_ && prefs().quickplay && qp_pages() > 1;
+}
+
+bool App::page_spare() const { return page_front() && (room_kb_ >= 0 || now_ - room_at_ >= kAheadReadMs); }
+
 void App::qp_page_tick()
 {
     const Scroll& s = qp_.scroll();
@@ -38935,6 +38989,8 @@ void App::qp_page_tick()
         }
     }
     bool on = phase_ == Phase::Home || qp_t8() || qp_settle_;
+    backend_.spare_windows(kQpPage0, page_spare() ? (int)kQpPageIds : 0);
+    spare_made_ = spare_made_ && page_front();
     if (on || qp_warm_on_) {
         uint16_t ids[kQpPageIds];
         int n = on ? qp_page_wants(ids, kQpPageIds) : 0;

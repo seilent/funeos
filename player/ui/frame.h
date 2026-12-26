@@ -441,7 +441,7 @@ struct FrameScratch {
         bool warm = false, shown = false, opaque = false, bands = false;
         uint32_t version = 0, gen = 0, epoch = 0, used = 0, drawn = 0;
         Rect r;
-        int y0 = 0, n = 0, p0 = 0, p1 = 0, o0 = 0, o1 = 0, tries = 0, gain = 0;
+        int y0 = 0, n = 0, p0 = 0, p1 = 0, o0 = 0, o1 = 0, tries = 0, gain = 0, f0 = 0, f1 = 0;
         size_t at = 0;
         std::vector<Pix> px;
         std::vector<uint8_t> m;
@@ -538,6 +538,10 @@ struct FrameScratch {
     FramePlane lent[kPlanes], comp_last;
     bool lent_ok[kPlanes] = {}, lent_written[kPlanes] = {}, lent_used[kPlanes] = {}, lent_refused[kPlanes] = {};
     std::vector<Window> windows;
+    std::vector<Pix> spare_px;
+    std::vector<uint8_t> spare_m;
+    uint16_t spare_from = 0;
+    int spare_n = 0;
     bool windows_on = true;
     uint32_t win_frame = 0, win_held = 0, win_moved = 0, win_gained = 0, win_repainted = 0, win_dropped = 0;
     uint32_t held_serial = 0, held_builds = 0, held_updates = 0, held_unlent = 0, held_refused = 0, held_unheld = 0,
@@ -578,6 +582,14 @@ struct FrameScratch {
     const Window* window(uint16_t layer) const;
     void window_drop(uint16_t layer);
     void windows_yield(int place);
+    bool spares(uint16_t layer) const { return layer >= spare_from && layer < spare_from + spare_n; }
+    void spare_windows(uint16_t from, int n);
+    bool spare_owes(size_t px, bool none) const
+    {
+        return spare_n > 0 && (spare_px.capacity() ? spare_px.capacity() >= px && spare_px.size() < px : none);
+    }
+    void spare_open(size_t px);
+    void spare_grow(size_t px, size_t part);
     size_t window_bytes() const;
 };
 

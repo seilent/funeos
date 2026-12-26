@@ -267,6 +267,15 @@ void CpuBackend::place()
         return;
     for (FrameScratch::Window& w : sc_.windows)
         w.warm = false;
+    if (sc_.spare_n > 0)
+        for (const WarmSet& s : sets_)
+            for (uint16_t id : s.ids) {
+                const FrameScratch::Window* w = sc_.window(id);
+                PaintedExt e;
+                if (w && w->place == FrameScratch::kOwnPlace && s.src->extent(id, e) && !e.r.empty() &&
+                    window_kind(e) && !window_own(e))
+                    sc_.window_drop(id);
+            }
     for (Warm owner : kWarmOrder)
         for (const WarmSet& s : sets_)
             for (size_t i = 0; s.owner == owner && i < s.ids.size(); i++)

@@ -4578,6 +4578,8 @@ private:
     bool qp_page_due(int p);
     void qp_page_redo(int p);
     void qp_page_tick();
+    bool page_front() const;
+    bool page_spare() const;
     uint64_t qp_ahead_key() const;
     bool qp_ahead_due() const;
     void qp_ahead_tick();
@@ -5081,6 +5083,9 @@ private:
     bool menu_warm_due() const;
     bool front_copy_due() const;
     bool front_copy(int ran);
+    size_t page_px() const;
+    bool front_spare_due() const;
+    bool front_spare(int ran);
     void menu_warm(int64_t now);
     uint32_t warm_blocks(int64_t now, bool np, bool page, int64_t cost);
     bool warm_bands_due(int64_t now);
@@ -6179,7 +6184,8 @@ private:
     int64_t pan_begun_ = -1;
     bool pan_half_ = false, pan_lag_ = false, peek_follow_ = false;
     int half_top_ = 0;
-    int64_t ahead_ns_ = 0, glide_end_ = -1, front_copy_ns_ = 0;
+    int64_t ahead_ns_ = 0, glide_end_ = -1, front_copy_ns_ = 0, front_spare_ns_ = 0;
+    bool spare_made_ = false;
     bool pan_list_ = false;
     bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
     struct QpNoted {

@@ -2524,6 +2524,36 @@ void owe_rows(FrameScratch::Window& w, int y0, int y1)
     w.p1 = owed ? std::max(w.p1, y1) : y1;
 }
 
+void foreign_clear(FrameScratch::Window& w, int y0, int y1)
+{
+    if (y0 >= y1)
+        return;
+    size_t width = (size_t)(w.r.x1 - w.r.x0), at = (size_t)(y0 - w.y0) * width, n = (size_t)(y1 - y0) * width;
+    std::fill_n(w.px.data() + at, n, Pix{});
+    if (!w.opaque)
+        std::fill_n(w.m.data() + at, n, 0);
+}
+
+void foreign_wrote(FrameScratch::Window& w, int y0, int y1)
+{
+    if (w.f0 >= w.f1)
+        return;
+    if (y0 > w.f0 && y1 < w.f1) {
+        foreign_clear(w, w.f0, y0);
+        foreign_clear(w, y1, w.f1);
+        w.f0 = w.f1 = 0;
+        return;
+    }
+    if (y0 <= w.f0)
+        w.f0 = std::max(w.f0, y1);
+    else
+        w.f1 = std::min(w.f1, y0);
+    if (w.f0 < w.f1) {
+        foreign_clear(w, w.f0, w.f0 + 1);
+        foreign_clear(w, w.f1 - 1, w.f1);
+    }
+}
+
 Pix* window_px(FrameScratch& sc, FrameScratch::Window& w)
 {
     return w.place == FrameScratch::kOwnPlace ? w.px.data() : static_cast<Pix*>(sc.lent[w.place].px) + w.at;
@@ -2556,6 +2586,8 @@ bool window_move(FrameScratch& sc, FrameScratch::Window& w, Rect s)
 {
     if (s.y1 - s.y0 > w.n)
         return false;
+    foreign_clear(w, w.f0, w.f1);
+    w.f0 = w.f1 = 0;
     int y0 = std::clamp(s.y0 < w.y0 ? s.y0 : s.y1 - w.n, w.r.y0, w.r.y1 - w.n);
     int k0 = std::max(y0, w.y0), k1 = std::min(y0, w.y0) + w.n, g0 = y0, g1 = y0 + w.n;
     if (k0 < k1) {
@@ -3646,6 +3678,17 @@ FrameScratch::Window* window_place(FrameScratch& sc, uint16_t layer, const Paint
     w.p1 = y0 + n;
     if (own) {
         w.place = FrameScratch::kOwnPlace;
+        if (sc.spares(layer) && sc.spare_px.capacity()) {
+            w.px.swap(sc.spare_px);
+            w.m.swap(sc.spare_m);
+            if (w.px.capacity() < need || (!e.opaque && w.m.capacity() < need)) {
+                std::vector<Pix>().swap(w.px);
+                std::vector<uint8_t>().swap(w.m);
+            } else {
+                w.f0 = y0;
+                w.f1 = y0 + n;
+            }
+        }
         w.px.resize(need);
         if (!e.opaque)
             w.m.resize(need);
@@ -3728,6 +3771,7 @@ Painted window_rows(FrameScratch& sc, FrameScratch::Window& w, const FrameSource
         w.p0 = y1;
     else
         w.p1 = y0;
+    foreign_wrote(w, y0, y1);
     if (w.p0 >= w.p1)
         band_next(w);
     window_wrote(sc, w);
@@ -3900,6 +3944,7 @@ void FrameScratch::release()
     }
     win_dropped += (uint32_t)windows.size();
     std::vector<Window>().swap(windows);
+    spare_windows(0, 0);
     held.reset();
     for (KeptRows& k : rows)
         k = {};
@@ -4804,6 +4849,12 @@ void FrameScratch::window_drop(uint16_t layer)
     auto at = std::find_if(windows.begin(), windows.end(), [&](const Window& w) { return w.layer == layer; });
     if (at == windows.end())
         return;
+    auto page = [&](const Window& w) { return w.place == kOwnPlace && spares(w.layer); };
+    if (page(*at) && std::count_if(windows.begin(), windows.end(), page) <= 2 &&
+        at->px.capacity() > spare_px.capacity()) {
+        spare_px.swap(at->px);
+        spare_m.swap(at->m);
+    }
     windows.erase(at);
     win_dropped++;
 }
@@ -4816,9 +4867,32 @@ void FrameScratch::windows_yield(int place)
     win_dropped += (uint32_t)(n - windows.size());
 }
 
+void FrameScratch::spare_windows(uint16_t from, int n)
+{
+    spare_from = from;
+    spare_n = n;
+    if (n > 0)
+        return;
+    std::vector<Pix>().swap(spare_px);
+    std::vector<uint8_t>().swap(spare_m);
+}
+
+void FrameScratch::spare_open(size_t px)
+{
+    spare_px.reserve(px);
+    spare_m.reserve(px);
+}
+
+void FrameScratch::spare_grow(size_t px, size_t part)
+{
+    size_t n = std::min(px, spare_px.size() + part);
+    spare_px.resize(n);
+    spare_m.resize(n);
+}
+
 size_t FrameScratch::window_bytes() const
 {
-    size_t n = windows.capacity() * sizeof(Window);
+    size_t n = windows.capacity() * sizeof(Window) + spare_px.capacity() * sizeof(Pix) + spare_m.capacity();
     for (const Window& w : windows)
         n += w.px.capacity() * sizeof(Pix) + w.m.capacity();
     return n;

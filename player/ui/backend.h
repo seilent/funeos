@@ -281,6 +281,10 @@ public:
             place();
     }
     void hold_windows(bool on);
+    void spare_windows(uint16_t from, int n) { sc_.spare_windows(from, n); }
+    bool spare_owes(size_t px, bool none) const { return sc_.spare_owes(px, none); }
+    void spare_open(size_t px) { sc_.spare_open(px); }
+    void spare_grow(size_t px, size_t part) { sc_.spare_grow(px, part); }
     bool copy_lacks(const Op& q, uint32_t ground, const FrameSources& src) const
     {
         return frame_copy_lacks(q, ground, src, sc_);

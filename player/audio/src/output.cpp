@@ -28,6 +28,7 @@ constexpr int64_t kPathWaitNs = 20000000, kPathPollNs = 1000000;
 constexpr int kUsbGoneMs = 500;
 constexpr uint32_t kKeepStepMs = 100, kKeepStepMaxMs = 1000;
 constexpr uint32_t kNosMaxRate = 352800;
+constexpr uint32_t kDrainLeft = 32768;
 constexpr int kVolTickMs = 20;
 constexpr uint32_t kLevelDues = 8;
 static_assert(!fd::board::kHybrid || fd::board::kVolumeRamp,
@@ -3698,6 +3699,11 @@ void Engine::output_loop()
         }
         fade_in_late();
         if constexpr (fd::board::kPcmDrainState) {
+            update_position();
+            if (sink_->stream_state() == kStateRunning && written > lp_est() + kDrainLeft + info.period) {
+                lp_wait(false, false);
+                return true;
+            }
             lpa_idle_set(false);
             sink_->drain();
             return false;

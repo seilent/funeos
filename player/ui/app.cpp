@@ -51288,7 +51288,7 @@ template <class S> void App::cut_land_cols(S& cs, uint32_t was, int y0, int y1)
             bands.push_back(p.src);
     FrameScratch& sc = backend_.scratch();
 #ifdef FD_GL
-    if (cs.t8 && gpu_frames())
+    if (cs.t8 && backend_.gpu_on() && !backend_.cpu_run())
         return;
 #endif
     std::unique_ptr<InkCols>& cols = cs.land_cols(sc);

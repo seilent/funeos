@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "../core/flow.h"
 #include "../core/unit.h"
 
 #ifdef _WIN32
@@ -31,6 +32,13 @@ bool same_text(const std::string& a, const char* b)
         if (lower(a[i]) != lower(b[i]))
             return false;
     return true;
+}
+
+bool same_compat(const std::string& got, const char* want)
+{
+    std::string tail = want + 4;
+    size_t at = got.size() < tail.size() ? 0 : got.size() - tail.size();
+    return at > 0 && (got[at - 1] == '\\' || got[at - 1] == '&') && same_text(got.substr(at), tail.c_str());
 }
 
 template <size_t N> bool in_list(const uint16_t (&ids)[N], uint16_t pid)
@@ -158,7 +166,7 @@ std::vector<DriverPkg> driver_plan(const std::vector<DriverDev>& driverless, con
         const char* c = compat_for(w.vid, w.pid);
         for (size_t i = 0; c && i < driverless.size(); i++) {
             const DriverDev& d = driverless[i];
-            if (!same_id(d, w) || (c != kMtkCompat && c != kRkCompat && !same_text(d.compatible, c)))
+            if (!same_id(d, w) || (c != kMtkCompat && c != kRkCompat && !same_compat(d.compatible, c)))
                 continue;
             add(out, d, (int)i);
             if (d.vid == kSonyVid && sony < 0)
@@ -186,6 +194,14 @@ std::vector<DriverPkg> driver_plan(const std::vector<DriverDev>& driverless, con
         d.pid = kMtkPid;
         d.compatible = kMtkCompat;
         d.desc = kA40Ships ? "NW-A30, NW-A40 and NW-A50 download mode" : "NW-A30 and NW-A50 download mode";
+        add(out, d, -1);
+    }
+    if (policy.stage_m500) {
+        DriverDev d;
+        d.vid = kGoogleVid;
+        d.pid = m500_guess::kFastbootPids[0];
+        d.compatible = kFastbootCompat;
+        d.desc = "M500 bootloader mode";
         add(out, d, -1);
     }
     if (policy.stage_rk) {
@@ -394,12 +410,16 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
     std::vector<DriverPkg> plan = driver_plan(devs, wanted, DriverPolicy());
     auto mtk = [](const auto& d) { return d.vid == kMtkVid; };
     auto rk = [](const auto& d) { return d.vid == kRockVid && d.pid == kRockLoaderPid; };
-    bool stage = std::any_of(wanted.begin(), wanted.end(), mtk) &&
-                 std::none_of(plan.begin(), plan.end(), [&](const DriverPkg& p) { return mtk(p.dev); });
-    bool stage_rk = std::any_of(wanted.begin(), wanted.end(), rk) &&
-                    std::none_of(plan.begin(), plan.end(), [&](const DriverPkg& p) { return rk(p.dev); });
+    auto m500 = [](const auto& d) {
+        return kM500Ships && d.vid == kGoogleVid && in_list(m500_guess::kFastbootPids, d.pid);
+    };
+    auto unplanned = [&](auto is) {
+        return std::any_of(wanted.begin(), wanted.end(), is) &&
+               std::none_of(plan.begin(), plan.end(), [&](const DriverPkg& p) { return is(p.dev); });
+    };
+    bool stage = unplanned(mtk), stage_rk = unplanned(rk), stage_m500 = unplanned(m500);
     std::string other, other_desc;
-    if ((plan.empty() && !wanted.empty()) || stage || stage_rk) {
+    if ((plan.empty() && !wanted.empty()) || stage || stage_rk || stage_m500) {
         wdi_device_info* all = nullptr;
         wdi_options_create_list la = {};
         la.list_all = TRUE;
@@ -425,10 +445,11 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
         }
         drain(w);
     }
-    if ((stage || stage_rk) && other.empty()) {
+    if ((stage || stage_rk || stage_m500) && other.empty()) {
         DriverPolicy policy;
         policy.stage_mtk = stage;
         policy.stage_rk = stage_rk;
+        policy.stage_m500 = stage_m500;
         plan = driver_plan(devs, wanted, policy);
     }
     std::string why, dir = plan.empty() ? "" : scratch(why);
@@ -550,6 +571,16 @@ std::string driver_service(uint16_t vid, uint16_t pid)
     }
     SetupDiDestroyDeviceInfoList(set);
     return out;
+}
+
+void driver_hooks(FlowIo& io)
+{
+    io.mtk_inf = [] { return driver_store_inf(kMtkInf); };
+    io.rk_inf = [] { return driver_store_inf(kRkInf); };
+    if (!kM500Ships)
+        return;
+    io.m500_inf = [] { return driver_store_inf(kM500Inf); };
+    io.m500_bare = [] { return driver_service(kGoogleVid, m500_guess::kFastbootPids[0]) == "none"; };
 }
 
 int drivers_main(const std::vector<std::string>& args, bool dll_dirs)

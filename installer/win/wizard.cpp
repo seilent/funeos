@@ -461,8 +461,7 @@ DWORD WINAPI work(void* lister)
     io.logs_dir = desktop_dir();
     io.release_say = rel.say;
     sony_sources(g->args.data, rel, env, log, io);
-    io.mtk_inf = [] { return driver_store_inf(kMtkInf); };
-    io.rk_inf = [] { return driver_store_inf(kRkInf); };
+    driver_hooks(io);
     Flow f(io);
     ui.attach(&f);
     FlowResult r = install ? f.install() : g->mode == "logs" ? f.logs() : f.restore(g->mode);

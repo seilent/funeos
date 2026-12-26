@@ -7,6 +7,8 @@
 
 namespace fd::inst {
 
+struct FlowIo;
+
 constexpr const char* kDriverGuid = "{99976949-2152-4273-AEE4-9B6B29ACF769}";
 constexpr const char* kDriversFlag = "--drivers";
 constexpr const char* kDriverDecline = "Installing the driver needs an administrator's password.";
@@ -56,6 +58,7 @@ constexpr const char* kMtkCompat = "USB\\VID_0E8D&PID_2000";
 constexpr const char* kMtkInf = "funeos-0e8d-2000.inf";
 constexpr const char* kRkCompat = "USB\\VID_2207&PID_330A";
 constexpr const char* kRkInf = "funeos-2207-330a.inf";
+constexpr const char* kM500Inf = "funeos-18d1-d00d.inf";
 constexpr unsigned kDriverWaitMs = 600000;
 
 struct DriverDev {
@@ -72,7 +75,7 @@ struct DriverPkg {
 };
 
 struct DriverPolicy {
-    bool stage_fastboot = false, stage_mtk = false, stage_rk = false;
+    bool stage_fastboot = false, stage_mtk = false, stage_rk = false, stage_m500 = false;
 };
 
 bool driver_dev(const UsbDevice& d, DriverDev& out);
@@ -87,6 +90,7 @@ std::string driver_other(const std::string& log);
 #ifdef _WIN32
 std::string driver_store_inf(const char* name);
 std::string driver_service(uint16_t vid, uint16_t pid);
+void driver_hooks(FlowIo& io);
 int drivers_main(const std::vector<std::string>& args, bool dll_dirs);
 bool drivers_pipe_write(const std::string& pipe, const std::string& text);
 bool drivers_elevate(void* owner, const DriverDev& dev, bool here, std::string& log, std::string& why,

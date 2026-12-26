@@ -758,8 +758,7 @@ int flow(const std::string& data, const Args& args)
     io.logs_dir = current_dir();
     sony_sources(data, rel, env, log, io);
 #ifdef _WIN32
-    io.mtk_inf = [] { return driver_store_inf(kMtkInf); };
-    io.rk_inf = [] { return driver_store_inf(kRkInf); };
+    driver_hooks(io);
 #endif
     Flow f(io);
     const std::string& word = args.words[0];

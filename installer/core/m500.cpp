@@ -269,6 +269,12 @@ Flow::Step Flow::m5_none(const Seen& s)
         return m5_boot(s);
     if (gate_ == Gate::Reconnect)
         return again(kPollMs);
+    Step w;
+    if (io_.m500_bare && io_.m500_bare() && !m5_driver(w)) {
+        if (m5_.left_at)
+            m5_.left_at = io_.clock.now_ms() + 1;
+        return w;
+    }
     if (m5_.left_at) {
         if (io_.clock.now_ms() + 1 - m5_.left_at < kWindowMs) {
             wait_line(kToLoader);
@@ -283,7 +289,6 @@ Flow::Step Flow::m5_none(const Seen& s)
         if (run_board() != Board::M500)
             return again();
     }
-    Step w;
     if (want_ == "install" && !m5_release(w))
         return w;
     show(s.others ? Gate::OtherBoard : Gate::M500Adb, {kDX160EitherAdb});
@@ -728,8 +733,29 @@ Flow::Step Flow::m5_android(const Seen& s)
     return m5_enter(a);
 }
 
+bool Flow::m5_driver(Step& w)
+{
+    if (!io_.m500_inf || !m5_.inf.empty())
+        return true;
+    m5_.inf = io_.m500_inf();
+    if (!m5_.inf.empty()) {
+        drop(Gate::Driver);
+        return true;
+    }
+    UsbDevice d;
+    d.vid = kGoogleVid;
+    d.pid = m500_guess::kFastbootPids[0];
+    d.ifaces.push_back({0, 0xff, 0x42, 0x03});
+    no_driver(d);
+    w = again(kPollMs);
+    return false;
+}
+
 Flow::Step Flow::m5_enter(Adb& a)
 {
+    Step w;
+    if (!m5_driver(w))
+        return w;
     if (!j_.has("to_fastboot") && !j_.add("to_fastboot"))
         return journal_failed();
     lock_owner_.clear();

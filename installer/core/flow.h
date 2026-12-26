@@ -124,7 +124,8 @@ struct FlowIo {
     std::function<bool(const std::string&, uint64_t&, std::string*)> free;
     A30Fetch fetch_sony[kSonyCount];
     std::function<std::string(M500Release&)> fetch_m500;
-    std::function<std::string()> mtk_inf, rk_inf;
+    std::function<std::string()> mtk_inf, rk_inf, m500_inf;
+    std::function<bool()> m500_bare;
     std::function<void(const std::string&)> release_say;
 
     bool sony_release() const
@@ -185,7 +186,7 @@ struct DxRun {
 
 struct M5Run {
     M500Release rel;
-    std::string model, slot, dir, fw, read_fw, inode, wait;
+    std::string model, slot, dir, fw, read_fw, inode, wait, inf;
     uint64_t left_at = 0, boot_at = 0;
     bool on = false, checked = false, props = false, bound = false, battery = false, fune = false, ours = false;
 };
@@ -549,6 +550,7 @@ private:
     bool m5_fb_ours(Fastboot& fb, const Seen& s, Step& w);
     bool m5_bind(const Seen& s, Step& w);
     void m5_mode(bool android);
+    bool m5_driver(Step& w);
     bool m5_asks(Adb* a, bool android, Step& w);
     bool m5_battery(Adb* a, bool android, Step& w);
     bool m5_restore_asks(Step& w);

@@ -65117,7 +65117,7 @@ void App::link_hold(int64_t now)
     bool page = bt_scope();
     if (page) {
         link_held_ = false;
-    } else if (page_seen_ && peer) {
+    } else if (page_seen_ && peer && !rx_left_) {
         link_held_ = true;
         if (board::kSleep && !awake_told_ && !off_) {
             awake_told_ = true;
@@ -65128,6 +65128,7 @@ void App::link_hold(int64_t now)
     }
     if (!d)
         awake_told_ = false;
+    rx_left_ = rx_left_ && page;
     page_seen_ = page;
 }
 
@@ -65198,7 +65199,7 @@ App::RxDo App::rx_ask_rows(bool take, LinkResult& r) const
     }
     bool rx = receiver_hold(), hp = bt_.role == BtRole::Headphones;
     if (!rx_ask_.on)
-        return rx || (bt_present_ && !hp && bt_entering()) ? RxDo::Leave : RxDo::Answer;
+        return receiver_link() || (bt_present_ && !hp && bt_entering()) ? RxDo::Leave : RxDo::Answer;
     const BtDevice* a = bt_audio_peer(bt_);
     const BtDevice* d = bt_device(bt_, rx_ask_.device);
     bool linked = false, linking = false;
@@ -65253,14 +65254,16 @@ void App::rx_ask_take(int64_t now)
         return;
     }
     if (d == RxDo::Leave || d == RxDo::Push) {
-        take_overlays(now);
-        if (off_) {
-            land_saver();
-        } else {
-            full_redraw("rx_ask_take");
-            hide_saver(now, Hide::Land);
+        if (d == RxDo::Push || held(PageId::Bt)) {
+            take_overlays(now);
+            if (off_) {
+                land_saver();
+            } else {
+                full_redraw("rx_ask_take");
+                hide_saver(now, Hide::Land);
+            }
+            np_free_at_ = std::max(np_free_at_, now);
         }
-        np_free_at_ = std::max(np_free_at_, now);
         if (d == RxDo::Leave)
             rx_ask_leave(now);
         else
@@ -65270,7 +65273,8 @@ void App::rx_ask_take(int64_t now)
     } else if (d == RxDo::Pick && !rx_ask_.switched) {
         rx_ask_pick(rx_ask_.device);
     }
-    rx_ask_end(r);
+    if (!rx_ask_.done)
+        rx_ask_end(r);
 }
 
 void App::rx_ask_end(const LinkResult& r)
@@ -65294,6 +65298,10 @@ void App::rx_ask_pick(const std::string& device)
 
 void App::rx_ask_leave(int64_t now)
 {
+    link_held_ = false;
+    rx_left_ = true;
+    if (!held(PageId::Bt))
+        bt_scope_edge(now);
     if constexpr (board::kStyleUi)
         if (style_on()) {
             if (style_.holds(PageId::Bt))
@@ -65334,7 +65342,7 @@ bool App::bt_entering() const
 
 void App::rx_role_back()
 {
-    if (!rx_held_ || (rx_ask_.gen && !rx_ask_.done) || receiver_hold() || bt_entering() || !bt_present_ || po_ ||
+    if (!rx_held_ || (rx_ask_.gen && !rx_ask_.done) || receiver_link() || bt_entering() || !bt_present_ || po_ ||
         bt_.role_asks < rx_posted_ || !bt_.up || bt_.switching)
         return;
     rx_held_ = false;

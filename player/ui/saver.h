@@ -1639,6 +1639,7 @@ private:
         bool spill = false;
         int scanned = 0, lack = 0, pin = -1;
         bool pin_rows = false;
+        int most = 0;
         fx z = 0;
         uint32_t brk[3] = {};
         uint8_t brks = 0;
@@ -1663,6 +1664,7 @@ private:
         const MvDisc* next = nullptr;
         int pin = -1;
         bool pin_rows = false;
+        int most = 0;
     };
     bool mv_lay(MvSlot& s, int phrase, int64_t lag = 0);
     void mv_pause(bool fresh = false) const;

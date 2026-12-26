@@ -614,6 +614,16 @@ int mv_disc(double rx, double ry, int em, const MvBox& b)
                     (int)std::lround(2 * std::hypot(rx, ry)) + 2 * fx_round(fx_mul(b.lead, fx_int(em))));
 }
 
+int mv_bar_over(const MvLook& look, uint8_t layout, const Rect& ink)
+{
+    int over = 0;
+    for (uint16_t e = 0; e < look.n_events; e++)
+        if (const MvEvent& ev = look.events[e]; ev.kind == MvEvKind::Bars && ev.held == layout)
+            over = std::max({over, fx_round(fx_mul(ev.top, fx_int(kPortraitH))) - ink.y0,
+                             ink.y1 - kPortraitH + fx_round(fx_mul(ev.bottom, fx_int(kPortraitH)))});
+    return over;
+}
+
 int mv_mid_gap(const MvLayout& lay)
 {
     return lay.part_mid ? fx_round(fx_mul(kMvApart, fx_int(mv_px(lay.size, kOne)))) : 0;
@@ -17178,6 +17188,7 @@ bool Saver::mv_lay(MvSlot& s, int phrase, int64_t lag)
     MvFit r0, up;
     MvDisc two;
     const MvDisc* next = nullptr;
+    int most = 0;
     const MvLine& l = mv_plan_->lines[(size_t)phrase];
     if (mv_duo(mv_layout(*mv_plan_->look, l.layout)) && l.part == 0)
         for (int x = phrase + 1; x <= l.part_last && x < (int)mv_plan_->lines.size(); x++)
@@ -17192,13 +17203,15 @@ bool Saver::mv_lay(MvSlot& s, int phrase, int64_t lag)
             }
     auto asked = [&](MvAsk q) {
         q.next = next;
+        q.most = most;
         return q;
     };
     if (!mv_lay_at(s, phrase, lag, asked(MvAsk{}), r0))
         return false;
+    bool fewer = false;
     auto kept = [&](const MvFit& f) {
         for (int k = 0; k < 4; k++)
-            if (r0.text[k] && (f.text[k] < r0.text[k] || f.part_px[k] < r0.part_px[k]))
+            if (r0.text[k] && (f.text[k] < r0.text[k] || (!fewer && f.part_px[k] < r0.part_px[k])))
                 return false;
         return true;
     };
@@ -17222,6 +17235,16 @@ bool Saver::mv_lay(MvSlot& s, int phrase, int64_t lag)
         q.pin_rows = r0.pin_rows;
         if (from_pre(q, t))
             r0 = t;
+    }
+    for (MvFit t; r0.most > 0; r0 = t) {
+        const int was = std::exchange(most, r0.most);
+        fewer = true;
+        bool clear = from_pre(asked(MvAsk{}), t);
+        fewer = false;
+        if (!clear) {
+            most = was;
+            break;
+        }
     }
     bool windowed = false;
     if (MvFit t; r0.spill && from_pre(asked(MvAsk{nullptr, 0, false, true, -1, r0.z}), t)) {
@@ -17412,6 +17435,12 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         if (tries.empty())
             return false;
     }
+    if (a.most > 0)
+        tries.erase(std::remove_if(tries.begin(), tries.end(),
+                                   [&](const MvTry& t) { return mv_px(t.z, t.g) > a.most; }),
+                    tries.end());
+    if (a.most > 0 && tries.empty())
+        return false;
     if (a.pin >= 0) {
         tries = a.pin < (int)tries.size() ? std::vector<MvTry>{tries[(size_t)a.pin]} : std::vector<MvTry>{};
         from = 0;
@@ -19830,6 +19859,11 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         }
     }
     s.ink = {ink.x0 + s.x, ink.y0 + s.y, ink.x1 + s.x, ink.y1 + s.y};
+    if (int over = mv_bar_over(look, (uint8_t)(lay - look.layouts), s.ink), h = ink.y1 - ink.y0; over > 0) {
+        if (a.r0)
+            return false;
+        f.most = (h - over) * st.px / h;
+    }
     s.glyphs = {bare.x0 + s.x, bare.y0 + s.y, bare.x1 + s.x, bare.y1 + s.y};
     if (a.r0 && mate && crosses(s.glyphs, mate->glyphs, std::max(st.px, mate->px)))
         return false;

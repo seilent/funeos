@@ -4539,7 +4539,9 @@ void App::draw_pan(int64_t now, Presenter& p)
     gpu_pan_masters(f);
 #endif
     PanHooks prep(*this);
-    fd::Shown sh = show(f, home_src_, p, now, prep);
+    ShowOpts o;
+    o.late_warm = true;
+    fd::Shown sh = show(f, home_src_, p, now, prep, o);
     bool held = sh == fd::Shown::Held;
 #ifdef FD_GL
     if (sh == fd::Shown::Gpu)
@@ -43330,7 +43332,6 @@ Rect App::draw_home(int64_t now, Presenter& p)
     drawn_at_ = now;
     home_scratch(now);
     Frame& f = backend_.next();
-    bool notice = toast_.in_motion(now);
     if (qp_front_) {
         bool moved = qp_.step(now);
         if (!front_dirty_ && !full_ && !moved && !qp_.animating(now)) {
@@ -43360,7 +43361,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
         h.s = rests ? &held : nullptr;
         ShowOpts o;
         o.commit = true;
-        o.late_warm = qp_.scrolling() || notice;
+        o.late_warm = true;
         fd::Shown sh = show(f, home_src_, p, now, h, o);
         if (sh == fd::Shown::Held) {
             front_dirty_ = true;
@@ -43398,7 +43399,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
     tail_ops(f, now);
     ShowOpts o;
     o.commit = true;
-    o.late_warm = notice;
+    o.late_warm = true;
     retry_ = watermark_owed_ = false;
     ring_drawn_ = ra;
     PanHooks prep(*this);

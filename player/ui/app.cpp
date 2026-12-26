@@ -32498,7 +32498,20 @@ void App::fonts_ready()
         if (std::exchange(read_owed_, false))
             read_.retry_chrome();
     vol_owed_ = vol_owed_ || over_ != Over::Volume;
+    uint32_t faces = fonts_.face_gen();
+    bool same = std::exchange(landed_faces_, faces) == faces;
+    bool still = same && list_run_ && !stack_.empty() && rest_owns(top()) && rest_shown_ == rest_ver_ &&
+                 backend_.layer_whole(kRestPage, rest_ver_);
+    DrawMark m, marked;
+    if (still)
+        page_mark(top(), m, false);
     page_redraw("fonts_ready");
+    if (still) {
+        page_mark(top(), marked, false);
+        page_mark(top(), m, true);
+        if (marked.dirty)
+            list_log_at(nullptr, 0, false);
+    }
 }
 
 void App::set_background(bool on, int64_t now)

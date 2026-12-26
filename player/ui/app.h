@@ -7433,6 +7433,7 @@ private:
     uint32_t list_seq_ = 0;
     uint64_t list_show_seq_ = 0, list_open_seq_ = 0;
     bool list_own_ = false;
+    uint32_t landed_faces_ = 0;
     bool list_run_ = false, list_ran_ = false, list_wait_ = false, list_cpu_ = false, list_drag_on_ = false,
          list_owe_ = false, list_rings_ = false;
     bool list_due_ = false, list_look_due_ = false, list_look_owe_ = false, list_still_ = false, rest_cuts_ = false;

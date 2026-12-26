@@ -16,6 +16,7 @@ namespace fd {
 constexpr size_t kDevRing = 256;
 constexpr size_t kDevSlots = 8;
 constexpr int64_t kDevReqMs = 1000;
+constexpr long kDevWifiMaxS = 43200;
 constexpr size_t kDevPathMax = 64;
 
 enum class DevRk : uint8_t {

@@ -67,6 +67,8 @@ int usage()
                     "       funeos-devctl wait KIND [after EPOCH:SEQ] MS\n"
                     "       funeos-devctl events after EPOCH:SEQ\n"
                     "       funeos-devctl quiet on MS | quiet off\n"
+                    "       funeos-devctl wifi hold S | wifi off\n"
+                    "         hold: Wi-Fi stays on for S seconds (1 to 43200), the player does not sleep meanwhile\n"
                     "       funeos-devctl tap ID [MS] | longpress ID [MS] | reveal ID\n"
                     "       funeos-devctl swipe FROM TO MS [STEPS] [--back] [--key play|prev|next|volup|voldown AT]\n"
                     "         --back: one touch goes to TO and straight back, MS and STEPS each way\n"

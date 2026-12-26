@@ -568,7 +568,9 @@ public:
     void saver_walk(bool on) { saver_.set_walk(on); }
 #if FD_DEVCTL
     void style_holdmark();
+    void hold_wifi(int64_t until) { wifi_until_ = until; }
 #endif
+    bool wifi_kept(int64_t now) const { return now < wifi_until_; }
     void saver_collide(bool on, std::function<void(const char*)> sink = {});
     bool saver_collide() const { return saver_.collide(); }
     static constexpr bool saver_collides() { return Backend::cpu_saver(); }
@@ -8869,6 +8871,7 @@ private:
     WifiSend* wifi_send_ = nullptr;
     std::string wifi_dev_;
     bool wifi_held_ = false, wifi_blocked_ = false, wifi_parked_ = false;
+    int64_t wifi_until_ = 0;
     std::function<void(bool)> net_hold_, net_page_;
     bool page_held_ = false;
     int64_t page_up_at_ = -1, page_tail_ = -1, page_give_at_ = -1, page_gave_ = -1;

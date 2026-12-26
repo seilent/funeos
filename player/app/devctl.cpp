@@ -927,6 +927,18 @@ void DevCtl::serve(int fd, char* line, int64_t now)
         app_.read_drop(now);
         return say(fd, "ok");
     }
+    if (!strcmp(w[0], "wifi")) {
+        long s = 0;
+        if (c == 3 && !strcmp(w[1], "hold") && num(w[2], 1, kDevWifiMaxS, s)) {
+            app_.hold_wifi(now + s * 1000);
+            return say(fd, "ok");
+        }
+        if (c == 2 && !strcmp(w[1], "off")) {
+            app_.hold_wifi(0);
+            return say(fd, "ok");
+        }
+        return say(fd, "err usage");
+    }
     if (!strcmp(w[0], "quiet")) {
         long ms = 0;
         if (c == 3 && !strcmp(w[1], "on") && num(w[2], 1, kDevWaitMaxMs, ms)) {

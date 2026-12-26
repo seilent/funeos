@@ -34363,7 +34363,7 @@ void App::power_tick(int64_t now)
     }
     if ((player_ && player_->playing() && !player_->output_waits()) || phone_.active || idle_hold_ || download_hold_ ||
         con_hold_ || hub_.scanning() || (link_ && (link_->web_active() || link_->latched())) ||
-        (sys_ && sys_->formatting()) || card)
+        (sys_ && sys_->formatting()) || card || wifi_kept(now))
         idle_from_ = now;
     if ((player_ && player_->playing()) || phone_.active || quiet_hold_ || con_hold_ || hub_.scanning() ||
         (link_ && (link_->web_active() || link_->latched())) ||
@@ -34530,6 +34530,8 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::Route;
     if (f.cable)
         return SleepBlock::Cable;
+    if (wifi_kept(now))
+        return SleepBlock::Wifi;
     const WifiModel& w = wifi_page_.model();
     if constexpr (board::kSleepParksWifi) {
         if (link_ && (link_->web_active() || link_->latched()))
@@ -39343,8 +39345,9 @@ void App::tick_at(int64_t now, bool frame_only)
                  player_->volume());
     }
     post_wifi_block();
-    bool wifi_hold = wifi_send_ && (held(PageId::Wifi) || (first_open_ && first_net_ && !style_on())) && !storage_ &&
-                     prefs().wifi_radio && !(off_ && now - off_at_ >= kSleepAfterMs);
+    bool wifi_page = (held(PageId::Wifi) || (first_open_ && first_net_ && !style_on())) &&
+                     !(off_ && now - off_at_ >= kSleepAfterMs);
+    bool wifi_hold = wifi_send_ && (wifi_page || wifi_kept(now)) && !storage_ && prefs().wifi_radio;
     if (wifi_hold != wifi_held_) {
         wifi_held_ = wifi_hold;
         WifiCommand c;
@@ -40423,7 +40426,9 @@ int64_t App::wake_step() const
         take(std::max(off_at_, sleep_from_) + kSleepAfterMs);
     if (off_ && pass_wait_)
         take(std::max(off_at_, last_input_) + kSleepAfterMs);
-    if (off_ && wifi_held_)
+    if (wifi_kept(now_))
+        take(wifi_until_);
+    else if (off_ && wifi_held_)
         take(off_at_ + kSleepAfterMs);
     if (off_)
         return w;

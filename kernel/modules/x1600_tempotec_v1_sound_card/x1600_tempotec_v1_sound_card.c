@@ -46,7 +46,7 @@ extern void aic_slave_flush(void);
 #define ROUTE_BALANCED		3
 #define ROUTE_SPDIF		4
 
-static int codec_board_ot;
+static int codec_board_ot = -1;
 static int current_samplerate;
 static int dop_en;
 static bool out_shutdown;
@@ -60,7 +60,7 @@ static int codec_board_ot_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem
 
 	if (mc->reg)
 		return -EINVAL;
-	ucontrol->value.integer.value[0] = codec_board_ot;
+	ucontrol->value.integer.value[0] = max(codec_board_ot, 0);
 	return 0;
 }
 
@@ -78,6 +78,17 @@ static void dac_off(void)
 	out_set(0);
 	msleep(20);
 	gpio_set_value(GPIO_DAC_PWR_EN, 0);
+}
+
+static void dac_quiet(void)
+{
+	if (!cs43198_hp_bracket(1))
+		return;
+	hbc3000_start();
+	cs43198_clk_start();
+	cs43198_hp_down();
+	hbc3000_stop();
+	cs43198_clk_stop();
 }
 
 static void dac_on(void)
@@ -100,7 +111,8 @@ static int route_on(int val)
 		dac_off();
 		hbc3000_set_spdif_mode(0);
 		ret = hbc3000_enable();
-		dac_on();
+		if (ret != -EIO)
+			dac_on();
 		break;
 	case ROUTE_SPDIF:
 		dac_off();
@@ -108,8 +120,9 @@ static int route_on(int val)
 		ret = hbc3000_enable();
 		break;
 	default:
+		dac_quiet();
 		dac_off();
-		hbc3000_set_spdif_mode(1);
+		hbc3000_set_spdif_mode(0);
 		hbc3000_disable();
 		break;
 	}
@@ -407,13 +420,7 @@ static void codec_board_shutdown(struct platform_device *pdev)
 {
 	mutex_lock(&out_lock);
 	out_shutdown = true;
-	if (cs43198_hp_bracket(out_shutdown)) {
-		hbc3000_start();
-		cs43198_clk_start();
-		cs43198_hp_down();
-		hbc3000_stop();
-		cs43198_clk_stop();
-	}
+	dac_quiet();
 	dac_off();
 	msleep(20);
 	mutex_unlock(&out_lock);

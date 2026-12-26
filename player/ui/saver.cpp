@@ -13994,9 +13994,16 @@ void Saver::set_strips(StripBuffers in)
         ground_wait(gen_);
     if (frame_)
         ground_wait(frame_gen_);
-    for (Lane& l : ar_.lanes)
+    for (Lane& l : ar_.lanes) {
+        if (l.job && !l.job->no) {
+            l.job.reset();
+            l.swap.reset();
+            l.took = false;
+            l.asked_at = -1;
+        }
         if (!l.t.g.empty())
             l.text_no = ++strip_names_;
+    }
 }
 
 void Saver::strips_open()

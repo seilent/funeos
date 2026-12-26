@@ -567,6 +567,7 @@ public:
     void saver_walk(bool on) { saver_.set_walk(on); }
     void saver_collide(bool on, std::function<void(const char*)> sink = {});
     bool saver_collide() const { return saver_.collide(); }
+    static constexpr bool saver_collides() { return Backend::cpu_saver(); }
     bool step_clock() const { return step_on_; }
     int64_t time_now() const { return now_; }
     Rect menu_rect() const

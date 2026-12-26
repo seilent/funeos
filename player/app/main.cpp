@@ -18606,7 +18606,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_power_since([&in] { return in.power_key_since(); });
     app.set_mem_probe([] { return anon_swap_kb(); });
     app.saver_walk(FD_DEV_FLAG(dev_dir, "saverorder"));
-    app.saver_collide(FD_DEV_FLAG(dev_dir, "savercollide"));
+    app.saver_collide(App::saver_collides() && FD_DEV_FLAG(dev_dir, "savercollide"));
 #if FD_DEVCTL
     DragFeed drag;
     std::string drag_path = dev_dir + "/drag";
@@ -19915,7 +19915,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                             app.set_movecheck(check);
                             printf("funeos: move table check %s\n", check ? "on" : "off");
                         }
-                        bool collide = access((dev_dir + "/savercollide").c_str(), F_OK) == 0;
+                        bool collide = App::saver_collides() && access((dev_dir + "/savercollide").c_str(), F_OK) == 0;
                         if (collide != app.saver_collide()) {
                             app.saver_collide(collide);
                             printf("funeos: saver collide %s\n", collide ? "on" : "off");

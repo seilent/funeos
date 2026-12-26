@@ -3199,7 +3199,10 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                     if (k == pl->v0)
                         cover_rows_affine(cr, lr.s, p, gk, h, q.rgb, q.a, tone_of(q, sc), smooth, lr.gen, q.area,
                                           grid);
-                    else if (!smooth || grid || affine_smooth(h, q.area))
+                    else if (grid && !toned(q) && same_rect(p, lr.s.rect()) && same_rect(q.clip.intersect(r), r) &&
+                             cover_rows_blend(cr, lr.s, h, q.a)) {
+                        continue;
+                    } else if (!smooth || grid || affine_smooth(h, q.area))
                         cover_rows_over(cr, lr.s, p, gk, h, q.a, tone_of(q, sc), smooth, q.area, grid);
                     else
                         cover_rows_hom(cr, lr.s, p, gk, h, q.a, !smooth, tone_of(q, sc));

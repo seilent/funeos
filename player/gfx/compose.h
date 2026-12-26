@@ -297,7 +297,7 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
         T v = 0;
         bool copy = false, motion = false, hold = false, dither = false, mix = false, smooth = false, fill = false,
              hom = false, affine = false, near = false, over = false, gather = false, take = false, put = false,
-             soft = false, grid = false;
+             soft = false, grid = false, blend = false;
         Rect at;
         HomographyFx hf{};
         double back[6] = {};
@@ -325,8 +325,16 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
         std::vector<T> out;
         std::vector<uint8_t> done;
     };
+    struct Blend {
+        SurfaceT<F, L> level{};
+        uint32_t wp = 0, wb = 0;
+        int from = 0, done = 0, tag[2] = {-1, -1}, lo[2] = {}, hi[2] = {};
+        std::vector<T> px;
+        std::vector<uint32_t> rows;
+    };
     SurfaceT<F, L> dst{};
     Rect r;
+    Blend blend;
     std::vector<Op> ops;
     std::vector<int> taps, spans, tags;
     std::vector<int16_t> tabs;
@@ -348,10 +356,13 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
                tabs.capacity() * sizeof(int16_t) + lanes.capacity() + kept.done.capacity() +
                (row.capacity() + held.capacity() + tmp.capacity() + kept.out.capacity()) * sizeof(T) +
                (lines.capacity() + kept.px.capacity()) * sizeof(uint32_t) + ln.capacity() * sizeof(const uint32_t*) +
-               us.capacity() * sizeof(int64_t);
+               us.capacity() * sizeof(int64_t) + blend.px.capacity() * sizeof(T) +
+               blend.rows.capacity() * sizeof(uint32_t);
     }
     void drop()
     {
+        std::vector<T>().swap(blend.px);
+        std::vector<uint32_t>().swap(blend.rows);
         std::vector<int>().swap(tags);
         std::vector<int>().swap(fine);
         std::vector<int>().swap(area);
@@ -381,6 +392,8 @@ template <class F = LiveF, class L = LiveL>
 void cover_rows_affine(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, const double* h,
                        uint32_t toward, int a256, const ToneT<F>* tone = nullptr, bool smooth = false,
                        uint32_t gen = 0, bool area = false, bool grid = false);
+template <class F = LiveF, class L = LiveL>
+bool cover_rows_blend(CoverRowsT<F, L>& c, const SurfaceT<F, L>& level, const double* h, int a256);
 template <class F = LiveF, class L = LiveL>
 void cover_rows_hom(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, const double* h, int a256,
                     bool nearest, const ToneT<F>* tone = nullptr);

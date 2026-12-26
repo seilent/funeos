@@ -2323,6 +2323,11 @@ void Engine::output_loop()
         return acked && mix_power_ok_.load(std::memory_order_relaxed);
     };
 
+    auto nos_old = [&]() {
+        return fd::board::kNosFilter >= 0 && nos_cur != nos_set && mixer_ && !dop && sink_->dac();
+    };
+    auto nos_due = [&](const PcmFormat& f) { return f.rate < kNosMaxRate && nos_old(); };
+
     auto dac_open = [&](const PcmFormat& f, SinkInfo& si, const SinkRequest& req = SinkRequest{}) {
         bool ph = ph_pre();
         int64_t pc = 0, pw = 0;
@@ -2387,8 +2392,7 @@ void Engine::output_loop()
         start_fill = on_dac;
         if (dac_route_.exchange(on_dac) != on_dac)
             dec_w_.wake(WakeCmd);
-        if (fd::board::kNosFilter >= 0 && nos_cur != nos_set && mixer_ && !dop && f.rate < kNosMaxRate && sink_->dac() &&
-            mix_sync(MixNos, nos_cur))
+        if (nos_old() && mix_sync(MixNos, nos_cur))
             nos_set = nos_cur;
         tpdf.s = kEngineSeed;
         if (dop && (!sink_->dac() || si.format == OutFormat::S16)) {
@@ -4641,7 +4645,7 @@ void Engine::output_loop()
             nos_moved = false;
             if constexpr (fd::board::kHybrid)
                 mx_route();
-            if (nos_cur != nos_set && mixer_ && open && sink_->dac() && !dop && fmt.rate < kNosMaxRate)
+            if (open && nos_due(fmt))
                 reroute();
         }
         if (void (*fn)() = drain_fn_.load(std::memory_order_relaxed))
@@ -4977,7 +4981,7 @@ void Engine::output_loop()
             bool kept_rate = !lng && (ratio.staged() || next.staged()) && o.rate == orate &&
                              std::max<uint32_t>(2, r->fmt.channels) == info.channels;
             bool unjoin = fd::board::kHybrid && mx_.joined && mx_heavy(r->fmt);
-            if (!dop && !(r->fmt.pad & kDopFlag) && !unjoin && lng == can_long(r->fmt) &&
+            if (!dop && !(r->fmt.pad & kDopFlag) && !unjoin && lng == can_long(r->fmt) && !nos_due(r->fmt) &&
                 (kept_rate || sink_->retune(o, si))) {
                 fmt = r->fmt;
                 memcpy(rec_eqb, r->eqb, sizeof rec_eqb);

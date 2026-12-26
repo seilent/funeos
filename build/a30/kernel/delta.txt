@@ -1,0 +1,7 @@
+init/version.o
+arch/arm/kernel/atags_parse.o
+kernel/configs.o
+usr/initramfs_data.o
+drivers/gpu/mali/mt8590/mali/mali/__malidrv_build_info.o
+drivers/gpu/mali/mt8590/mali/mali/linux/mali_kernel_linux.o
+arch/arm/boot/compressed/piggy.xzkern.o

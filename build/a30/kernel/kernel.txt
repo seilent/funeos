@@ -1,0 +1,17 @@
+a30 kpins stock.txt
+a30 initramfs 1564557664
+a30 mali Wed Jul 31 16:22:07 JST 2019
+a30 date Jul 31 2019
+a30 time 16:22:26
+a30 buildid ecc3d1bf88d6533fd3aa933c04d4d32565bef9b6
+a50 kpins stock-a50.txt
+a50 initramfs 1564557560
+a50 mali Wed Jul 31 16:20:22 JST 2019
+a50 date Jul 31 2019
+a50 time 16:20:43
+a50 buildid 19f2cbe2bd65580a5df2ca0c4d7e7e769c513ee8
+own version 1
+own stamp Sat Dec 26 00:00:00 UTC 2026
+own date Dec 26 2026
+own time 00:00:00
+own changes 468112a7e615

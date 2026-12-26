@@ -4,6 +4,7 @@ import sys
 
 MTK_MAGIC = 0x58881688
 MTK_RAMDISK = (b"ROOTFS", b"RECOVERY")
+RAM = {12: 0x80008000, 20: 0x84000000, 32: 0x80000100}
 
 
 def pad(n, p):
@@ -46,6 +47,19 @@ def mtk_split(blob, want):
     return blob[:512], blob[512:]
 
 
+def mtk_header(name, size):
+    return struct.pack("<II", MTK_MAGIC, size) + name.ljust(32, b"\0") + b"\xff" * 472
+
+
+def mtk_kernel(src, z):
+    head, own = mtk_split(src, b"KERNEL")
+    if mtk_header(b"KERNEL", len(own)) != head:
+        raise SystemExit("the stock KERNEL header is not the one mkboot.py writes")
+    if struct.unpack_from("<III", z, 0x24) != (0x016F2818, 0, len(z)):
+        raise SystemExit("not a zImage of %d bytes" % len(z))
+    return mtk_header(b"KERNEL", len(z)) + z
+
+
 def cpio_parse(data):
     out = []
     o = 0
@@ -73,7 +87,7 @@ def stock(path):
     return raw[:end]
 
 
-def own(src, rd, name):
+def own(src, rd, name, z=None):
     b = parse_boot(src)
     mtk_split(b["kernel"], b"KERNEL")
     mh, _ = mtk_split(b["ramdisk"], b"ROOTFS")
@@ -86,27 +100,45 @@ def own(src, rd, name):
     nmh[8:40] = name.ljust(32, b"\0")
     nrd = bytes(nmh) + rd
     hdr = bytearray(b["hdr"])
+    kern = b["kernel"]
+    if z is not None:
+        kern = mtk_kernel(kern, z)
+        struct.pack_into("<I", hdr, 8, len(kern))
+        for o, a in RAM.items():
+            struct.pack_into("<I", hdr, o, a)
     struct.pack_into("<I", hdr, 16, len(nrd))
     policy = "kept"
     if bytes(b["hdr"][576:596]) == boot_id(b["kernel"], b["ramdisk"], b["second"]):
-        hdr[576:608] = boot_id(b["kernel"], nrd, b["second"]) + b"\0" * 12
+        hdr[576:608] = boot_id(kern, nrd, b["second"]) + b"\0" * 12
         policy = "recomputed"
+    elif z is not None:
+        raise SystemExit("the stock boot's id is not the sum of its parts")
     img = bytes(hdr)
-    for part in (b["kernel"], nrd, b["second"]):
+    for part in (kern, nrd, b["second"]):
         img += part + b"\0" * (pad(len(part), b["ps"]) - len(part))
     return img, policy
 
 
-def check(src, rd, img, cap, name):
-    want, policy = own(src, rd, name)
+def check(src, rd, img, cap, name, z=None):
+    want, policy = own(src, rd, name, z)
     if img != want:
         raise SystemExit("boot.img does not rebuild byte equal from the stock boot and the ramdisk")
     a, b = parse_boot(src), parse_boot(img)
     ha, hb = a["hdr"], b["hdr"]
-    if ha[:16] != hb[:16] or ha[20:576] != hb[20:576] or ha[608:] != hb[608:]:
-        raise SystemExit("boot header changed outside ramdisk_size and id")
-    if a["kernel"] != b["kernel"] or a["second"] != b["second"] or b["end"] != len(img):
-        raise SystemExit("kernel, second or length is not the stock boot's")
+    free = {16} if z is None else {8, 16, *RAM}
+    if any(ha[o:o + 4] != hb[o:o + 4] for o in range(0, 576, 4) if o not in free) or ha[608:] != hb[608:]:
+        raise SystemExit("boot header changed outside %s and id" % ("ramdisk_size" if z is None else "the sizes, the RAM addresses"))
+    if z is not None:
+        if any(hb[64:576]) or any(hb[608:1632]):
+            raise SystemExit("the boot header holds a command line")
+        if any(struct.unpack_from("<I", hb, o)[0] != v for o, v in RAM.items()):
+            raise SystemExit("the boot header holds other RAM addresses")
+        if mtk_split(b["kernel"], b"KERNEL")[1] != z:
+            raise SystemExit("the kernel is not the zImage")
+    elif a["kernel"] != b["kernel"]:
+        raise SystemExit("kernel is not the stock boot's")
+    if a["second"] != b["second"] or b["end"] != len(img):
+        raise SystemExit("second or length is not the stock boot's")
     omh, _ = mtk_split(a["ramdisk"], b"ROOTFS")
     nmh, gz = mtk_split(b["ramdisk"], name)
     if omh[:4] != nmh[:4] or omh[40:] != nmh[40:] or gz != rd:
@@ -118,17 +150,25 @@ def check(src, rd, img, cap, name):
 
 def main():
     a = sys.argv[1:]
+    if a[:1] == ["kernel"] and len(a) == 3:
+        _, z = mtk_split(parse_boot(stock(a[1]))["kernel"], b"KERNEL")
+        open(a[2], "wb").write(z)
+        return
+    z = None
+    if (a[:1], len(a)) in ((["own"], 6), (["check"], 7)):
+        z = open(a.pop(), "rb").read()
     if a[:1] == ["own"] and len(a) == 5:
         src, rd, name = stock(a[1]), open(a[2], "rb").read(), a[4].encode()
-        img, policy = own(src, rd, name)
+        img, policy = own(src, rd, name, z)
         open(a[3], "wb").write(img)
     elif a[:1] == ["check"] and len(a) == 6 and a[4].isdigit():
         src, rd, img, name = stock(a[1]), open(a[2], "rb").read(), open(a[3], "rb").read(), a[5].encode()
-        policy = check(src, rd, img, int(a[4]), name)
+        policy = check(src, rd, img, int(a[4]), name, z)
     else:
-        raise SystemExit("usage: mkboot.py own <stock boot> <ramdisk.img> <out> ROOTFS|RECOVERY\n"
-                         "       mkboot.py check <stock boot> <ramdisk.img> <boot.img> <cap> ROOTFS|RECOVERY")
-    k = parse_boot(src)["kernel"]
+        raise SystemExit("usage: mkboot.py own <stock boot> <ramdisk.img> <out> ROOTFS|RECOVERY [zImage]\n"
+                         "       mkboot.py check <stock boot> <ramdisk.img> <boot.img> <cap> ROOTFS|RECOVERY [zImage]\n"
+                         "       mkboot.py kernel <stock boot> <zImage out>")
+    k = parse_boot(img)["kernel"]
     print("stock %d md5 %s" % (len(src), hashlib.md5(src).hexdigest()))
     print("kernel %d md5 %s" % (len(k), hashlib.md5(k).hexdigest()))
     named = "" if name == b"ROOTFS" else ", named " + name.decode()

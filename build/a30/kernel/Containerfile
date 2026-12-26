@@ -1,0 +1,9 @@
+FROM --platform=linux/amd64 docker.io/library/debian:bullseye@sha256:6f519a81440354a85eb592c5f32109ab80605f6b892455983a6f618bf87fabe9
+
+RUN echo 'deb http://snapshot.debian.org/archive/debian/20260815T000000Z bullseye main' > /etc/apt/sources.list && \
+    echo 'deb http://snapshot.debian.org/archive/debian-security/20260815T000000Z bullseye-security main' >> /etc/apt/sources.list && \
+    echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/snapshot
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends bc binutils gcc libc6-dev make patch python3 xz-utils && \
+    rm -rf /var/lib/apt/lists/*

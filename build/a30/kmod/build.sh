@@ -5,29 +5,19 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 out=${FUNEOS_A30_KERNEL_OUT:-$repo-a30-kernel-out}
-gpl=${FUNEOS_A30_GPL:-$cache/sony/linux-kernel-3.10.26.tar.gz}
-gpl_url=https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz
-gpl_sha=3aef2bdcc4ecd43ab9fed0f038fa384e2515c58851573908dc8b1743febb1609
 icx=$cache/sony/icx
 icx_url=https://prodgpl.blob.core.windows.net/download/Audio/NW-A57
 zx=$cache/sony/zx300/linux-kernel-3.10.26.tar.gz
 zx_url=https://prodgpl.blob.core.windows.net/download/Audio/NW-ZX300/linux-kernel-3.10.26.tar.gz
 zx_sha=9ca98ce647656fdc3d8da3d5fdfb9353ac6d230f47e5ff962d244fe060a03442
-tc=$cache/arm-eabi-4.8
-tc_rev=26e93f6af47f7bd3a9beb5c102a5f45e19bfa38a
-tc_url=https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-eabi-4.8/+archive/$tc_rev.tar.gz
-tc_sum=8f1c04726c628172380b7fe9fc423f1c5e4eb3fe87d85f0e3dd85cdc699c6f19
 v2e=$here/v2e.txt
 xp=$repo/build/a105/kernel/patches
 xpins=$here/exfat/a105.txt
+me=build/a30/kmod/build.sh
+. "$here/get.sh"
 pins=${FUNEOS_A30_KPINS:-$here/stock.txt}
 [[ -f $pins && $(dirname "$(realpath -e "$pins")") == "$(realpath -e "$here")" ]] ||
     { echo "build/a30/kmod/build.sh: pins file $pins, want a file of build/a30/kmod" >&2; exit 2; }
-
-die() {
-    echo "build/a30/kmod/build.sh: $*" >&2
-    exit 1
-}
 
 card=$(awk '$1 == "card" {print $2}' "$pins")
 [[ $(grep -c '^card ' "$pins") == 1 && $card =~ ^(a57|zx300)$ ]] ||
@@ -45,23 +35,6 @@ exfat_patches() {
     (cd "$repo/build" && find "${xp#"$repo/build/"}" -maxdepth 1 -type f -name '*-exfat-*.patch' | LC_ALL=C sort)
 }
 
-content_sum() {
-    (
-        cd "$1"
-        find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
-        find . -type l -printf '%p -> %l\n' | LC_ALL=C sort
-        find . -type f -perm -u+x | LC_ALL=C sort
-    ) | sha256sum | cut -c1-64
-}
-
-fetch() {
-    local url=$1 dst=$2
-    mkdir -p "$(dirname "$dst")"
-    curl -sSfL --retry 4 --connect-timeout 30 --max-time 1800 -o "$dst.part.$$" "$url" ||
-        { rm -f "$dst.part.$$"; die "$url not fetched"; }
-    mv "$dst.part.$$" "$dst"
-}
-
 zx_source() {
     if [[ ! -f $zx ]] || ! echo "$zx_sha  $zx" | sha256sum -c --status; then
         fetch "$zx_url" "$zx"
@@ -71,15 +44,7 @@ zx_source() {
 
 sources() {
     local k m t s
-    [[ -f $gpl ]] || fetch "$gpl_url" "$gpl"
-    id=$(stat -c '%s %Y' "$gpl")
-    if [[ ${1:-} == source ]]; then
-        echo "$gpl_sha  $gpl" | sha256sum -c --status || die "sha256 mismatch for $gpl"
-    elif [[ $(cat "$out/.gpl" 2> /dev/null) != "$id $gpl_sha" ]]; then
-        echo "$gpl_sha  $gpl" | sha256sum -c --status || die "sha256 mismatch for $gpl"
-        mkdir -p "$out"
-        echo "$id $gpl_sha" > "$out/.gpl"
-    fi
+    gpl_source "${1:-}"
     [[ $card != zx300 ]] || zx_source
     while read -r k m t s; do
         [[ $k == rebuilt && -n ${s:-} ]] || continue
@@ -130,18 +95,7 @@ mkdir -p "$out"
 exec 9> "$out/.lock"
 flock -n 9 || die "another build holds $out/.lock"
 
-tcd=$tc/$tc_rev
-if [[ ! -d $tcd || $(content_sum "$tcd") != "$tc_sum" ]]; then
-    a=$tc/arm-eabi-4.8-$tc_rev.tar.gz
-    [[ -f $a ]] || fetch "$tc_url" "$a"
-    x=$(mktemp -d "$tc/x.XXXXXX")
-    tar -C "$x" -xzf "$a"
-    got=$(content_sum "$x")
-    [[ $got == "$tc_sum" ]] || { rm -rf "${x:?}"; die "$a holds content $got, want $tc_sum; remove it to fetch it again"; }
-    rm -rf "${tcd:?}"
-    mv "$x" "$tcd"
-fi
-echo "build/a30/kmod/build.sh: toolchain $tcd content $tc_sum"
+toolchain
 
 sources
 
@@ -258,13 +212,7 @@ PY
 fi
 echo "build/a30/kmod/build.sh: stock $(cat "$st/banner")"
 
-image=funeos-kernel:$(sha256sum < "$repo/kernel/Containerfile" | cut -c1-12)
-pm=(podman)
-[[ -z ${FUNEOS_PODMAN_ROOT:-} ]] || pm+=(--root "$FUNEOS_PODMAN_ROOT/user" --runroot "$FUNEOS_PODMAN_ROOT/user-run")
-if ! "${pm[@]}" image exists "$image" 2> /dev/null; then
-    "${pm[@]}" build -q -t "$image" -f "$repo/kernel/Containerfile" "$repo/kernel" > "$out/image.log" 2>&1 ||
-        { tail -n 30 "$out/image.log"; die "podman build failed, log $out/image.log"; }
-fi
+container "$repo/kernel" funeos-kernel
 
 hash=$({
     (cd "$here" && find . -type f ! -name '*.pyc' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)

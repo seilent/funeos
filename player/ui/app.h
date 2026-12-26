@@ -5456,6 +5456,7 @@ private:
     void gpu_bind_twin(GpuLayer& l);
     void gpu_bind_arrive(GpuLayer& l, bool opaque);
     bool arrive_later() const;
+    bool arrive_unbegun() const;
     bool opens_late() const;
     bool window_open() const;
     bool hub_copy_late();

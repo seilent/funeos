@@ -1021,6 +1021,7 @@ constexpr int64_t kTouchNs = 1500000;
 constexpr int kMapRows = kPortraitH / 5;
 constexpr int64_t kMapRoomNs = 9000000;
 constexpr bool kLayerPrep = !Backend::kWarm;
+constexpr int kArriveUpSteps = kLayerPrep ? 0 : 16;
 constexpr int64_t kPowerPrepMs = 1000, kPowerSliceMs = 1500;
 constexpr int kStyleWaitPaint = 8;
 constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
@@ -47043,7 +47044,7 @@ void App::MoveHooks::fill(int64_t& budget)
     if (a.window_open())
         a.arrive_put(a.move_role(kMvArrive), *a.twins_.twin(kMvArrive), budget);
     a.arrive_send(budget, true);
-    a.mv_.sent_late = budget < was || a.window_open();
+    a.mv_.sent_late = budget < was || a.window_open() || a.arrive_unbegun();
     a.mv_.sent_skip = false;
 }
 
@@ -47123,6 +47124,8 @@ void App::np_t8_slices(int n)
         np_page_held_.n = -1;
     }
 }
+
+bool App::arrive_unbegun() const { return mv_.paint_late && !mv_.arrive_ok && mv_.slice <= 0; }
 
 bool App::arrive_later() const { return mv_.arrive && move_.at(Part::Content, Prop::A, mv_.shown) <= 0; }
 
@@ -47221,7 +47224,7 @@ bool App::pane_send(int role, GpuLayer& m, int64_t& budget, bool both)
 void App::arrive_send(int64_t& budget, bool copy)
 {
     GpuLayer& m = *twins_.twin(kMvArrive);
-    if (!m.painted && !mv_.arrive_ok && mv_.slice <= 0)
+    if ((!m.painted && !mv_.arrive_ok && mv_.slice <= 0) || (arrive_unbegun() && !mv_.resume))
         return;
     gpu_bind_arrive(m, mv_.arrive_opaque);
     pane_send(move_role(kMvArrive), m, budget,
@@ -53894,7 +53897,7 @@ void App::move_slice(int64_t at, bool all)
         return;
     bool waits = arrive_gates() && move_.held(Part::Content) && at < arrive_bound();
     WarmStamp warm = arrive_warm();
-    if (waits || (kLayerPrep && m.slice > 0 && !m.arrive_ok && at < move_.end_at()))
+    if (waits || (m.slice > 0 && !m.arrive_ok && at < move_.end_at()))
         warm.art = m.stamp.art;
     bool started = arrive_shows(at) || at >= move_.end_at();
     if (started)
@@ -53954,12 +53957,17 @@ void App::move_slice(int64_t at, bool all)
         m.slice = 0;
     }
     auto frames_left = [&] {
+        bool held = move_.held(Part::Content);
         int64_t n = (move_.paint_by() - at) / kArriveStepMs;
-        if (!m.reglyphed && !move_.held(Part::Content))
+        if (const Leg* c = move_.leg(Part::Content, Prop::A); !kLayerPrep && c && held && !arrive_gates())
+            n = std::min<int64_t>(n, (move_.t0() + c->delay - at) / kArriveStepMs - kArriveUpSteps);
+        else
+            n -= kArriveUpSteps;
+        if (!m.reglyphed && !held)
             n -= slices_of(m.to);
         return (int)std::clamp<int64_t>(n, 0, 64);
     };
-    if (kLayerPrep && !all && m.slice == 0) {
+    if (!all && m.slice == 0) {
         int own = slices_of(m.to), room = frames_left();
         if (!m.paint_late && !m.arrive_on && m.leave_parts.empty() && room > own) {
             m.paint_late = true;
@@ -54004,7 +54012,7 @@ void App::move_slice(int64_t at, bool all)
         fade->show(move_.swap_at());
     bool strips = kLayerPrep && n == kArriveStrips;
     int part = strips ? n / kArriveSlices : 1, stop = all ? n : std::min(n, m.slice + (strips ? 2 * part : 1));
-    if (kLayerPrep && m.slice > 0 && !m.arrive_on && at < move_.end_at() &&
+    if (!waits && m.slice > 0 && !m.arrive_on && at < move_.end_at() &&
         (all || (!strips && n > slices_of(m.to) && n - m.slice > frames_left())))
         stop = std::min(n, m.slice + 2 * part);
     int must = stop, most = stop;
@@ -54045,7 +54053,7 @@ void App::move_slice(int64_t at, bool all)
         bool again = m.glyphs && m.reglyphed;
         move_renders_ += !again;
         move_reglyphs_ += again;
-        if (kLayerPrep && log_info_on())
+        if (log_info_on())
             log_info("funeos: move %u %s page painted at +%lld ms, slices %d, due +%lld ms%s\n", m.seq,
                      kMoveKinds[(int)move_.kind()], (long long)(at - move_.t0()), n,
                      (long long)(move_.paint_by() - move_.t0()), again ? ", glyphs" : "");

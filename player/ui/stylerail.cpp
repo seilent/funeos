@@ -4224,14 +4224,19 @@ void Style::pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const
         uint32_t ground = pr > 0 ? key_mix(ro.toast, ro.accent, pr) : ro.toast;
         filled(id, t, in, ground, alpha);
         int top = y + (tall - th - ah) / 2, wb = top + ta0, sb = top + th + aa0 + sink;
+        fx part_a = fx_int(alpha) / 256;
+        uint32_t shown = key_mix(ro.rail, ro.key, part_a);
+        auto reads = [&](uint32_t rgb) { return key_contrast(key_mix(shown, rgb, part_a), shown); };
+        bool dark = alpha >= 256 || reads(ro.on_key) >= reads(ro.light);
+        auto lit_ink = [&](uint32_t faded) { return dark ? ro.on_key : faded; };
         const PullTile& run = pr_.tiles[i];
         PullWord is = tile_shown(i, now);
         bool rolls = runs(run.at, now, rms) && !tile_counts(i, now);
         int step = rolls ? to(0, ah, curve(Curve::Roll, fx_div(fx_int((int)(now - run.at)), fx_int(rms)))) : ah;
         for (int ink = 0; ink < 2; ink++) {
             Rect clip = ink ? in : out, line = clip.intersect({e, top + th, rx0, top + th + ah});
-            uint32_t wc = ink ? ro.on_key : key_ink(ro.light, ro.on_accent, pr, ground);
-            uint32_t sc = ink ? ro.on_key : key_ink(ro.toast_sub, ro.on_accent, pr, ground);
+            uint32_t wc = ink ? lit_ink(ro.light) : key_ink(ro.light, ro.on_accent, pr, ground);
+            uint32_t sc = ink ? lit_ink(ro.toast_sub) : key_ink(ro.toast_sub, ro.on_accent, pr, ground);
             int at = id + 2 + ink * kInkIds;
             cell(at, pull_word_[(int)pshow_.row[i]], x, wb, pull_word_base_, wc, alpha, clip, k);
             if (rolls)

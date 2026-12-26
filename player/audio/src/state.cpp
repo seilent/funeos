@@ -447,20 +447,24 @@ bool load_volume(const std::string& dir, int& volume, int& gain, int* number, in
     return true;
 }
 
-std::string encode_phone(int n)
+std::string encode_phone(int n, int gain)
 {
-    char buf[32];
-    snprintf(buf, sizeof buf, "{\"phoneVolume\":%d}\n", std::clamp(n, 0, 255));
+    char buf[64];
+    int k = snprintf(buf, sizeof buf, "{\"phoneVolume\":%d", std::clamp(n, 0, 255));
+    if (gain >= 0)
+        k += snprintf(buf + k, sizeof buf - size_t(k), ",\"gain\":%d", gain);
+    snprintf(buf + k, sizeof buf - size_t(k), "}\n");
     return buf;
 }
 
-bool load_phone(const std::string& dir, int& n)
+bool load_phone(const std::string& dir, int& n, int& gain)
 {
     std::string s;
     uint64_t v = 0;
     if (!read_all(dir + "/phone.json", s) || !find_number(s, "phoneVolume", v) || v > 255)
         return false;
     n = int(v);
+    gain = find_number(s, "gain", v) && (v == 0 || v == 1 || v == 3) ? int(v) : -1;
     return true;
 }
 

@@ -689,6 +689,7 @@ void Engine::output_loop()
     int vol_cur = -1;
     int vol_step = 1;
     int phone_set = -1;
+    bool phone_off = false;
     struct LevelDue {
         uint64_t at;
         int n;
@@ -1132,7 +1133,7 @@ void Engine::output_loop()
     };
 
     auto lv_top = [&]() {
-        if (phone_set < 0 || vol_set < 0)
+        if (phone_set < 0 || vol_set < 0 || dop)
             return vol_set;
         return std::min(std::max(vol_set, phone_set), dac_cap_.load());
     };
@@ -1239,6 +1240,15 @@ void Engine::output_loop()
             lv_due[kLevelDues - 1] = LevelDue{written, t};
         else
             lv_due[lv_dues++] = LevelDue{written, t};
+    };
+
+    auto lane_due = [&]() {
+        if (mx_.on || mx_.have)
+            return true;
+        uint32_t o = live_pend_.load();
+        if (!o && live_on_.load())
+            o = live_cur_.load();
+        return o && o == live_mix_tok_.load(std::memory_order_acquire);
     };
 
     uint32_t grace_id = 0;
@@ -4216,9 +4226,22 @@ void Engine::output_loop()
             live_drop(c.live_lo, c.live_hi);
         if (m.on)
             mx_end(true);
-        if (open && live) {
+        if (on_live) {
+            while (const RecHeader* h = live_ring_.peek()) {
+                if (int32_t(h->gen - c.lo) >= 0)
+                    break;
+                took(h, h->frames > consumed ? h->frames - consumed : 0);
+                live_ring_.release();
+                consumed = 0;
+            }
+            consumed = 0;
+            live_from = 0;
+            on_live = live_wait = false;
+        }
+        if (live) {
             fill = 0;
-            dac_close(false);
+            if (open)
+                dac_close(false);
             forget_stream();
         }
         m.on = m.wait = m.start = m.ramp_in = m.first = true;
@@ -4502,6 +4525,12 @@ void Engine::output_loop()
             }
         }
         auto vol_cmd = [](int w) { return OutputCmd{OutputCmd::Volume, 0, 0, (w & kVolNow) != 0, w & (kVolNow - 1)}; };
+        if constexpr (fd::board::kHybrid)
+            if (phone_off && !lane_due()) {
+                phone_off = false;
+                phone_set = -1;
+                lv_change();
+            }
         OutputCmd oc, next;
         bool owed = false;
         for (;;) {
@@ -4581,8 +4610,11 @@ void Engine::output_loop()
             }
             if (oc.type == OutputCmd::Phone) {
                 if constexpr (fd::board::kHybrid) {
-                    phone_set = oc.value;
-                    lv_change();
+                    phone_off = oc.value < 0 && lane_due();
+                    if (!phone_off) {
+                        phone_set = oc.value;
+                        lv_change();
+                    }
                 }
                 continue;
             }

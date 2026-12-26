@@ -6076,7 +6076,7 @@ void App::track_play()
         r.present = ph.player;
         r.active = ph.active;
         r.playing = ph.playing();
-        r.audible = s.audible;
+        r.audible = player_->mix_scope() ? player_->phone_level() > 0 && !player_->phone_muted() : s.audible;
         rx_plays_.sample(r);
     }
     for (PlayEntry& e : tracker_.take()) {
@@ -19689,6 +19689,11 @@ void App::set_prefs(PrefStore* p)
         artists_by_(prefs().artists == ArtistsBy::Album);
 }
 
+int App::loud_level() const
+{
+    return player_->mix_scope() ? std::max(player_->volume(), player_->phone_level()) : player_->volume();
+}
+
 void App::cap_jack(int64_t now)
 {
     if (!player_ || !eqs_.listed_once())
@@ -19711,7 +19716,7 @@ void App::cap_jack(int64_t now)
         return;
     eq_capped_key_ = pick;
     int safe = snap_volume(fa::kSafeVolume, 0);
-    if (player_->volume() <= safe || player_->hosted_volume())
+    if (loud_level() <= safe || player_->hosted_volume())
         return;
     player_->lower_volume_now(safe, now);
     toast_.show(now, kEqNotFound, kVolumeLowered);
@@ -19919,8 +19924,13 @@ void App::prefs_applied(const Prefs& old, const Prefs& p, int64_t now)
     bool lists = old.playlists, books = old.books;
     if (radio && !p.bt_radio)
         bt_radio_down(now);
-    if (board::kHybrid && old.bt_hybrid && !p.bt_hybrid)
+    if (board::kHybrid && !old.bt_hybrid && p.bt_hybrid && player_)
+        player_->phone_from_music(phone_.active, now);
+    if (board::kHybrid && old.bt_hybrid && !p.bt_hybrid) {
+        if (player_)
+            player_->music_from_phone(now);
         hybrid_off();
+    }
     if (p.jack_detect != old.jack_detect) {
         jack_detect_ = jack_reads_ && p.jack_detect;
         log_event("funeos: settings jackDetect %s\n", p.jack_detect ? "on" : "off");
@@ -38729,7 +38739,7 @@ void App::tick_at(int64_t now, bool frame_only)
         eq_waiting_ = false;
         eq_wait_over_ = true;
         int safe = snap_volume(fa::kSafeVolume, 0);
-        if (!bt_sending_ && !player_->hosted_volume() && player_->volume() > safe) {
+        if (!bt_sending_ && !player_->hosted_volume() && loud_level() > safe) {
             player_->lower_volume_now(safe, now);
             toast_.show(now, kEqNotFound, kVolumeLowered);
         }
@@ -65074,7 +65084,7 @@ void App::bt_scope_edge(int64_t now)
         mode_pause(PageId::Bt);
     rx_hold_seen_ = rx;
     if (player_)
-        player_->set_mix_scope(hybrid_on() && receiver_link());
+        player_->set_mix_scope(hybrid_on() && receiver_link(), receiver_link());
     if constexpr (board::kHybrid)
         np_from_line();
     int s = bt_scope() ? 1 : link_scope() ? 2 : 0;

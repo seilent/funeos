@@ -145,7 +145,8 @@ private:
     int back_n_ = -1;
     int jack_n_ = -1;
     bool bt_prev_ = false;
-    bool last_absolute_ = false, live_seen_ = false, live_shut_ = false, wired_ = false, blocked_ = false;
+    bool last_absolute_ = false, live_seen_ = false, live_shut_ = false, live_lane_ = false,
+         wired_ = false, blocked_ = false;
     uint32_t live_token_ = 0;
     uint32_t last_track_ = UINT32_MAX;
     BtTrack sent_;

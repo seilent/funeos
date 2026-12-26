@@ -5846,6 +5846,7 @@ private:
     void web_cmd(WebCmd c, uint32_t seek_ms, int64_t now, bool on = false);
     void step_volume(int dir, int64_t now);
     int vol_pct() const;
+    int loud_level() const;
     bool vol_playing() const;
     uint32_t seen_track() const;
     bool pivot_key(const Event& e, int64_t now, bool loop = true);

@@ -504,8 +504,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 send_delay(fa::live_plan(live_rate_, fa::live_at(lp, live_rate_, lp.period), fa::live_sink_frames(lp)));
             if (player_)
                 player_->line_live();
-            live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), lp,
-                                        player_ && player_->mix_scope());
+            live_lane_ = player_ && player_->mix_scope();
+            live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), lp, live_lane_);
             last_volume_ = last_sent_ = -1;
             log_event("funeos: bluetooth receive %s, format 0x%04x, %u Hz at %lld ms\n", bt_masked(e.path).c_str(),
                       e.format, e.rate, (long long)now);
@@ -871,6 +871,14 @@ void BtLink::poll(int64_t now)
     }
     if (!live_path_.empty() && player_ && player_->lane_ended(live_token_))
         end_live(true, "output lane ended", now, false, true);
+    if (!live_path_.empty() && !live_lane_ && player_ && player_->mix_scope() &&
+        engine_->live_owner() == live_token_) {
+        reopen_path_ = live_path_;
+        retries_ = 0;
+        retry_at_ = -1;
+        engine_->live_end(live_token_);
+        end_live(false, "mix phone audio on, reopen", now, true);
+    }
     if (jack_park_ >= 0 &&
         (live_path_.empty() || engine_->loss_word() != jack_word_ || engine_->live_owner() != live_token_))
         jack_park_ = -1;

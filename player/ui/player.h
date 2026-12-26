@@ -330,7 +330,7 @@ public:
     int64_t fill_hold() const { return fill_hold_; }
 #endif
     bool set_dop(bool on);
-    bool set_mix_scope(bool on);
+    bool set_mix_scope(bool on, bool stays);
     bool mix_scope() const { return board::kHybrid && mix_scope_; }
     bool set_dsd_output(DsdOutput o);
     void set_jack_output(JackOutput o);
@@ -341,6 +341,7 @@ public:
     int shown_percent() const { return volume_fixed() ? 100 : percent(); }
     bool line_asked() const { return line_ask_ && line_jack() && !playing() && (line_play_ || line_muted_); }
     bool take_line_ask() { return std::exchange(line_ask_, false); }
+    bool phone_muted() const { return lane_mute_ || line_muted(); }
     bool line_muted() const { return line_muted_ || line_plug_; }
     bool take_line_live()
     {
@@ -368,6 +369,8 @@ public:
     int dop_trim() const { return shot_dop_trim_ ? shot_dop_trim_ : eng_ && out_dop_ ? eng_->dop_stream_trim() : 0; }
     bool dac_playing() const;
     void lower_volume_now(int v, int64_t now);
+    void phone_from_music(bool heard, int64_t now);
+    void music_from_phone(int64_t now);
     uint32_t eq_applied() const { return eq_applied_; }
     bool eq_busy() const { return eq_busy_.load(); }
     bool eq_pending(int out);
@@ -663,6 +666,11 @@ private:
     Commit finish();
     void insert(const Held& a);
     bool apply_dop();
+    void push_volume();
+    void push_phone();
+    void set_phone_to(int n, int num);
+    void lower_phone(int n, int saved, int64_t now);
+    void lane_left();
     void push_live_gain();
     bool line_jack() const { return kJackOutputRow && line_ && !usb_ && (!eng_ || eng_->next_dac()); }
     bool line_hold();
@@ -813,7 +821,8 @@ private:
     int saved_vol_ = fa::kSafeVolume;
     int num_ = 0, saved_num_ = 0;
     int headset_vol_ = -1;
-    int phone_vol_ = -1, phone_num_ = 0, phone_wrote_ = -1;
+    int phone_vol_ = -1, phone_num_ = 0, phone_wrote_ = -1, phone_fs_ = -1, saved_phone_ = -1;
+    bool lane_follows_ = false;
     bool clamped_ = false;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);
     int max_ = fa::kMaxVolume;

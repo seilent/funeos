@@ -73,7 +73,7 @@ ui/app.cpp|o->rgb = tok::color_bgElevated;|1
 ui/app.cpp|fill(kOverThumb, hole, kWhite, alpha256(fx_div(ta, kOne - l.alpha + ta)));|1
 ui/app.cpp|f.reset(tok::color_black, "vol-mini", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);|1
 ui/app.cpp|f.reset(tok::color_black, "off", (int)phase_, (int)over_, kFrameFull);|1
-ui/app.cpp|sv_np_fr_->reset(tok::color_black, "saver-np", (int)phase_, (int)over_, 0);|1
+ui/app.cpp|sv_np_fr_->reset(tok::color_black, "saver-np", (int)phase_, (int)over_, 0);|2
 ui/app.cpp|f.reset(saver_.laid_ground() ? saver_.ground_under(now) : scene ? palette(dark_scheme()).bg : tok::color_black,|1
 ui/app.cpp|c.blend(Rect{0, px(NavBar::top()) + l.y, kPortraitW, kPortraitH + l.y}, tok::color_black,|1
 ui/app.cpp|drawn = (k < b.runs.size() ? fonts_.draw(c, b.runs[k], x64, y, kWhite, a)|1

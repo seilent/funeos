@@ -527,7 +527,7 @@ public:
     bool strip_copying(int& id, int& buffer, Rect& at) const;
     void strip_whole(int id, int64_t now);
     void strips_shown(uint32_t seq);
-    void scene_ops(Frame& f, int64_t now, uint16_t first, uint16_t end, uint16_t layer);
+    void scene_ops(Frame& f, int64_t now, uint16_t first, uint16_t end, uint16_t layer, int fade = 256);
     bool lane_quads(uint16_t id, RetainedOps& out) const;
     bool lane_paint(uint16_t id, Canvas& c);
     bool ground_waits() const { return waits_; }
@@ -737,6 +737,9 @@ public:
         return frame_ && f && !frame_.owner_before(f) && !f.owner_before(frame_);
     }
     const Image* laid_frame() const { return frame_.get(); }
+    const std::shared_ptr<const Image>& frame_ref() const { return frame_; }
+    uint32_t early_ground(const std::shared_ptr<const Image>& g);
+    bool runs(int64_t now) const;
     const Image* laid_ground() const { return ground_ ? ground_.get() : whole_ ? whole_.get() : frame_.get(); }
     bool holds() const
     {
@@ -1870,6 +1873,9 @@ private:
     int lay_n_ = -1;
     int64_t lay_at_ = -1, leg_at_ = -1, laid_at_ = -1;
     bool rise_ = false;
+    std::shared_ptr<const Image> soon_;
+    std::weak_ptr<const Image> soon_was_;
+    uint32_t soon_gen_ = 0;
     int64_t land_ms() const;
     std::weak_ptr<const Backdrop> lay_of_;
     Stage drawn_stage_ = Stage::Scene;

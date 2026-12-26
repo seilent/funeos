@@ -2026,6 +2026,9 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                 if ((only && w.ids[i] != only) || !passes(w.ids[i]))
                     continue;
                 bool lyr = (end >= 0 || lyr_slow_) && w.by == WarmBy::NpLyr;
+                bool slim = slim_on_ && (w.by == WarmBy::SaverText || w.by == WarmBy::SaverNp);
+                if (slim && (frame || slim_left_ <= 0))
+                    continue;
                 if (w.miss[i] == pool_gen_ + 1 || (lyr && lyr_room_ <= 0) ||
                     (frame && end < 0 && lyr_after_ && run_.path != GpuPath::Cpu && w.by == WarmBy::NpLyr))
                     continue;
@@ -2083,6 +2086,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                     bool part = share && kind != GpuKind::Scratch;
                     int64_t own = std::min(frame ? budget : std::min(budget, cap[pi % np]), lyr ? lyr_room_ : budget);
                     own = part ? std::min(own, rest_room_) : own;
+                    own = slim ? std::min(own, slim_left_) : own;
                     int64_t had = own, drew = painted_;
                     LayerRef l;
                     if (kind == GpuKind::Master) {
@@ -2117,6 +2121,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                             paint_twin(k, r, *w.src, own, allow);
                     }
                     budget -= had - own;
+                    slim_left_ -= slim ? had - own : 0;
                     lyr_room_ -= lyr ? had - own : 0;
                     rest_room_ -= share ? std::max(had - own, painted_ - drew) : 0;
                     cap[pi % np] -= had - own;
@@ -3858,7 +3863,7 @@ bool GlBackend::master_whole(const FrameSources& src, uint16_t layer, uint32_t v
     return held(key, gpu_key((uint16_t)key, master_[(size_t)key].l), version);
 }
 
-bool GlBackend::rest_post(int slot, uint32_t layer, uint32_t version)
+bool GlBackend::rest_post(int slot, uint32_t layer, uint32_t version, bool slim)
 {
     if constexpr (kCopyClasses > 0) {
         if (!p_ || !open_ || p_->gpu_off() || (posted_seq_ && (int32_t)(p_->gpu_done_seq() - posted_seq_) < 0) ||
@@ -3866,7 +3871,7 @@ bool GlBackend::rest_post(int slot, uint32_t layer, uint32_t version)
             return false;
         for (size_t i = 0; i < pool_.size(); i++)
             if (pool_cls_[i] == kClsCopy) {
-                if (!p_->gpu_rest_copy(pool_[i].id, slot, layer, version))
+                if (!p_->gpu_rest_copy(pool_[i].id, slot, layer, version, slim))
                     return false;
                 pass_note(p_->last_flat_seq(), "rest copy", slot);
                 return true;
@@ -3875,6 +3880,7 @@ bool GlBackend::rest_post(int slot, uint32_t layer, uint32_t version)
         (void)slot;
         (void)layer;
         (void)version;
+        (void)slim;
     }
     return false;
 }
@@ -3911,11 +3917,11 @@ bool GlBackend::master_owed(const FrameSources& src, uint16_t layer, uint32_t ve
     return !master_whole(src, layer, version) || master_copy_slot(src, layer, version, id) != 0;
 }
 
-void GlBackend::master_copy(const FrameSources& src, uint16_t layer, uint32_t version)
+void GlBackend::master_copy(const FrameSources& src, uint16_t layer, uint32_t version, bool slim)
 {
     uint32_t id = 0;
     if (int k = master_copy_slot(src, layer, version, id))
-        rest_post(k, id, version);
+        rest_post(k, id, version, slim);
 }
 
 bool GlBackend::master_copying(const FrameSources& src, uint16_t layer, uint32_t version) const

@@ -1197,10 +1197,10 @@ bool SlotTable::rest_ok(const Slot& sl, int j, bool packed)
            j != sl.band && b.h >= kGpuCopyRows;
 }
 
-template <class Slots> auto SlotTable::rest_pick(Slots& slots, int pass) -> decltype(&slots.front().b[0])
+template <class Slots> auto SlotTable::rest_pick(Slots& slots, int pass) const -> decltype(&slots.front().b[0])
 {
     for (auto& sl : slots)
-        for (int j = 0; j < sl.n; j++)
+        for (int j = 0; j < sl.n && &sl - &slots.front() != slim_ - 1; j++)
             if ((pass != 0 || j == sl.pend) && (pass != 2 || (sl.kind & kSlotAhead)) && rest_ok(sl, j))
                 return &sl.b[j];
     return nullptr;
@@ -1291,7 +1291,7 @@ bool SlotTable::rest_owed() const
            std::any_of(slots_.begin(), slots_.end(), rest_band) || !rects_.empty();
 }
 
-bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer, uint32_t version)
+bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer, uint32_t version, bool slim)
 {
     GlDraw& d = c.draws[0];
     c.count = 1;
@@ -1326,6 +1326,8 @@ bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer,
     }
     if (!pick && !id)
         return false;
+    if (slim && pick && std::find(owed_.begin(), owed_.end(), pick->id) != owed_.end())
+        return false;
     hand_from_ = seq;
     id = pick ? pick->id : id;
     bool part = pick && (pick->kind & kSlotPart) && pick->by_row && pick->stale0 < pick->stale1;
@@ -1356,6 +1358,24 @@ bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer,
         stale_keep(r);
         rect_drop(id);
         copy_say("owed", seq, r, 0, r.h);
+        return true;
+    }
+    if (slim && pick->by_row && pick->stale0 >= pick->stale1)
+        stale_add(*pick, 0, pick->h);
+    if (slim && (pick->packed || pick->by_row)) {
+        int a = pick->packed ? 0 : pick->stale0,
+            e = pick->packed ? pick->h : std::min(pick->stale1, a + std::max(board::kGlOwnAhead / 2, 1));
+        d.op = GlOp::Own;
+        d.sub[0] = GlRect{pick->ox, pick->oy + a, pick->ox + pick->w, pick->oy + e};
+        d.dirty = 0;
+        pick->last = seq;
+        if (pick->packed)
+            stale_none(*pick);
+        else
+            stale_cut(*pick, a, e);
+        pick->dirty = pick->stale0 < pick->stale1;
+        pick->ahead = pick->dirty ? pick->ahead : pick->rows;
+        copy_say("slice", seq, *pick, a, e);
         return true;
     }
     int y0 = part ? pick->stale0 : 0, y1 = part ? pick->stale1 : pick->h;

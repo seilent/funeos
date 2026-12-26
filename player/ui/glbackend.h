@@ -891,7 +891,13 @@ public:
     bool masters_owed(const FrameSources& src) const;
     bool master_whole(const FrameSources& src, uint16_t layer, uint32_t version) const;
     bool master_owed(const FrameSources& src, uint16_t layer, uint32_t version) const;
-    void master_copy(const FrameSources& src, uint16_t layer, uint32_t version);
+    void master_copy(const FrameSources& src, uint16_t layer, uint32_t version, bool slim = false);
+    void warm_slim(bool on, bool go)
+    {
+        slim_on_ = on;
+        slim_left_ = on && go ? kGpuUpRate : 0;
+    }
+    void copy_slim(uint16_t layer) { table_.copy_slim(layer ? set_key(layer) : 0); }
     bool master_copying(const FrameSources& src, uint16_t layer, uint32_t version) const;
     void late_copies(LateBy by, const uint16_t* layers, int n);
     void master_pieces(const FrameSources& src, uint16_t layer, Rect at, int64_t& budget);
@@ -1257,7 +1263,9 @@ private:
     int64_t id_owed() const;
     int master_key(uint16_t layer) const;
     int master_copy_slot(const FrameSources& src, uint16_t layer, uint32_t version, uint32_t& id) const;
-    bool rest_post(int slot, uint32_t layer, uint32_t version);
+    bool rest_post(int slot, uint32_t layer, uint32_t version, bool slim = false);
+    bool slim_on_ = false;
+    int64_t slim_left_ = 0;
     void edge_end(const char* why);
     uint16_t layer_of(int key) const;
     int set_key(uint16_t layer) const;

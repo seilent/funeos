@@ -3460,6 +3460,17 @@ private:
     bool sv_gpu() const;
     bool sv_over() const { return sv_gpu() && (saver_.visible(now_) || wake_.t0 >= 0); }
     bool sv_pic_whole(uint32_t gen) const;
+    bool sv_same() const;
+    bool sv_lower(int64_t now) const;
+    bool sv_mix(Frame& f, int a);
+    int sv_halves(uint16_t* ids) const;
+    bool sv_calm(int64_t now) const;
+    int sv_in_a(int a) const { return sv_in_ > 0 ? std::min(256, (a * (256 - sv_in_) >> 8) + sv_in_) : a; }
+    void sv_fade_ground(Frame& f, int64_t now, int p);
+    bool sv_fade_ready();
+    void sv_page_back(int64_t now);
+    std::shared_ptr<const Image> sv_ground_ahead() const;
+    bool saver_runs() const { return sv_gpu() && saver_.runs(now_); }
     uint8_t sv_np_part(uint16_t layer) const;
     bool sv_np_whole(uint16_t layer, uint32_t version) const;
     uint8_t sv_np_missing() const;
@@ -5896,7 +5907,7 @@ private:
     uint32_t saver_shows_ = 1;
     bool saver_held_ = false;
     uint16_t saver_pics_[2] = {};
-    static constexpr int kSvIds = 10;
+    static constexpr int kSvIds = 12;
     uint16_t sv_warm_[kSvIds] = {}, sv_op_ = 0;
     int sv_warm_n_ = 0;
     uint8_t sv_seen_ = 0;
@@ -5906,6 +5917,10 @@ private:
     uint8_t sv_np_drew_ = 0;
     int sv_text_on_ = -1, sv_art_on_ = -1;
     bool sv_np_late_ = false, sv_np_zoom_ = false;
+    uint32_t sv_early_ = 0;
+    int sv_in_ = 0;
+    bool sv_strip_ = true;
+    bool sv_copy_ = false, sv_fade_on_ = false, sv_page_owed_ = false;
     int64_t sv_wait_at_ = -1, sv_wait_ms_ = 0, sv_keep_at_ = -1;
     Rect sv_lit_;
     uint64_t sv_lit_show_ = 0, sv_lit_directs_ = 0;

@@ -214,7 +214,9 @@ public:
     void carry(int slot, uint32_t layer, uint32_t version, bool whole, int first, int rows);
     bool resolve(GlFrameCmd& c);
     void commit(uint32_t seq, GlFrameCmd& c);
-    bool rest_copy(uint32_t seq, GlFrameCmd& c, int slot = 0, uint32_t layer = 0, uint32_t version = 0);
+    bool rest_copy(uint32_t seq, GlFrameCmd& c, int slot = 0, uint32_t layer = 0, uint32_t version = 0,
+                   bool slim = false);
+    void copy_slim(int slot) { slim_ = slot; }
     bool rest_owed() const;
     void rest_bands(bool on) { bands_ = on; }
     bool copy_owed(int slot, uint32_t layer, uint32_t version) const { return copy_at(slot, layer, version) >= 0; }
@@ -336,7 +338,7 @@ private:
     void copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1, bool drawn = false);
     static bool rest_ok(const Slot& sl, int j, bool packed = false);
     static bool rest_band(const Slot& sl);
-    template <class Slots> static auto rest_pick(Slots& slots, int pass) -> decltype(&slots.front().b[0]);
+    template <class Slots> auto rest_pick(Slots& slots, int pass) const -> decltype(&slots.front().b[0]);
     int copy_at(int slot, uint32_t layer, uint32_t version) const;
     int owed_pick() const;
     static void kind_set(Slot& sl, uint8_t bits, bool on);
@@ -362,6 +364,7 @@ private:
     std::vector<GpuOwnRect> rects_;
     int rect_waits_ = 0;
     bool owed_go_ = false, once_pane_ = false, once_stale_ = false, word_step_ = false, bands_ = false, screen_ = false;
+    int slim_ = 0;
     bool quiet_ = false, quiet_late_ = false;
     GpuHand hand_;
     uint32_t hand_from_ = 0;

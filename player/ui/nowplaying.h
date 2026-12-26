@@ -311,7 +311,7 @@ public:
     bool cover_owed() const;
     void cover_ready(const std::string& id, const std::string& ref);
     int art_slots(uint16_t* layer, uint32_t* ver, int cap) const;
-    static constexpr int kStages = 3;
+    static constexpr int kStages = 4, kStageSaver = 3;
     static constexpr int64_t kSheetHoldMs = 500, kSheetRushMs = 400, kSheetLeadFrames = 2,
                              kSheetLayFrames = 6;
     enum class LyrGate : uint8_t { Ask, Pose, Wait, Force };
@@ -393,6 +393,10 @@ public:
     Rect status_rect() const;
     Rect back_rect() const;
     int cover_on() const;
+    const Image* ground_shown() const;
+    int ground_dim() const { return bd_ && bd_drawn_.a >= 256 && bd_drawn_.old_a <= 0 ? bd_drawn_.dim : -1; }
+    bool ground_plain(uint16_t& layer, uint32_t& ver) const;
+    bool ground_half(uint16_t& layer, uint32_t& ver) const;
     int kept_art() const { return art_keep_ >= 0 && cover_ver_[art_keep_] == art_keep_ver_ ? art_keep_ : -1; }
     void set_keep_cover(bool on);
     void land_cover();

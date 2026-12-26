@@ -6232,6 +6232,37 @@ Rect NowPlaying::back_rect() const
     return back_ring_clip(kNpBackRing).intersect(kScreen);
 }
 
+const Image* NowPlaying::ground_shown() const
+{
+    const Backdrop& b = bd_drawn_;
+    return bd_ && b.a >= 256 && b.old_a <= 0 && b.dim <= 0 ? bd_->plain.get() : nullptr;
+}
+
+bool NowPlaying::ground_plain(uint16_t& layer, uint32_t& ver) const
+{
+    if (!bd_ || !bd_->plain)
+        return false;
+    if (rest_bd() == bd_->plain && bd_->plain.get() == rest_bd_px_ && rest_ok()) {
+        layer = kTailNpBdRest;
+        ver = rest_bd_ver_;
+        return true;
+    }
+    int r = ring_of(bd_->plain);
+    layer = (uint16_t)(kNpBd0 + std::max(r, 0));
+    ver = r >= 0 ? bd_ring_ver_[r] : 0;
+    return r >= 0;
+}
+
+bool NowPlaying::ground_half(uint16_t& layer, uint32_t& ver) const
+{
+    int r = ground_shown() ? ring_of(bd_->plain) : -1;
+    if (r < 0)
+        return false;
+    layer = (uint16_t)(kNpBd0 + r);
+    ver = bd_ring_ver_[r];
+    return true;
+}
+
 int NowPlaying::cover_on() const
 {
     for (int j = 0; j < kCovers; j++)

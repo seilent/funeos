@@ -2161,6 +2161,7 @@ void Saver::show(int64_t now, int64_t at)
     {
         prof::Scope ps(prof::SaverLay);
         lay();
+        soon_.reset();
     }
     laid_at_ = now;
     full_ = true;
@@ -7417,6 +7418,8 @@ bool Saver::lay_waits(int64_t now, int64_t lead) const
 [[gnu::section(".saverstart.stage")]]
 Saver::Stage Saver::stage(int64_t now) const
 {
+    if (strips_on() && !shown_ && hide_at_ >= 0)
+        now = std::min(now, hide_at_);
     if (start_at_ >= 0) {
         if (light_at_ < 0 || now < light_at_)
             return Stage::Cut;
@@ -8243,7 +8246,7 @@ void Saver::lay()
         if (fresh && !alone && waits_)
             return;
         if (fresh)
-            frame_gen_ = ++pics_;
+            frame_gen_ = f && f == soon_was_.lock() ? soon_gen_ : ++pics_;
         if (alone) {
             gen_ = ++pics_;
             ground_.reset();
@@ -8273,8 +8276,16 @@ void Saver::lay()
         latched_ = wsrc_;
         sharp_ = false;
         builds_ += !!whole_;
+        if (whole_) {
+            gen_ = whole_ == soon_was_.lock() ? soon_gen_ : gen_;
+            ground_wait(gen_);
+        } else {
+            was_.reset();
+            waits_ = false;
+        }
         return;
     }
+    whole_.reset();
     ground_ = shaded(src_.lock(), ground_ ? std::move(ground_) : std::move(spare_));
     if (ground_) {
         ground_wait(gen_);
@@ -8297,12 +8308,14 @@ void Saver::lay_band(int64_t now)
         latched_ = wsrc_;
         if (!f)
             return;
+        ground_keep();
         frame_.reset();
         ramp_from_.reset();
         gen_ = ++pics_;
         frame_gen_ = ++pics_;
         ground_.reset();
         whole_ = std::move(f);
+        ground_wait(gen_);
         sharp_ = true;
         builds_++;
         laid_at_ = now;
@@ -8350,6 +8363,7 @@ void Saver::lay_band(int64_t now)
     ramp_from_.reset();
     gen_ = ++pics_;
     frame_gen_ = ++pics_;
+    whole_.reset();
     ground_ = std::move(spare_);
     ground_wait(gen_);
     latched_ = src_;
@@ -14059,7 +14073,7 @@ void Saver::lane_draw(size_t i, Pt pen, int a, int64_t now, uint16_t layer, uint
     }
 }
 
-void Saver::scene_ops(Frame& f, int64_t now, uint16_t first, uint16_t end, uint16_t layer)
+void Saver::scene_ops(Frame& f, int64_t now, uint16_t first, uint16_t end, uint16_t layer, int fade)
 {
     Scope scope(Fit::Kept, "saver");
     scene_now_ = now;
@@ -14079,6 +14093,7 @@ void Saver::scene_ops(Frame& f, int64_t now, uint16_t first, uint16_t end, uint1
             l.drawn_f = fine;
             l.drawn_a = a;
             l.drawn_r = pen.x == kNoPen ? Rect{} : band((int)i);
+            a = a * fade >> 8;
             if (pen.x == kNoPen || a <= 0 || !places_)
                 continue;
             size_t from = lane_q_.size();
@@ -14171,6 +14186,30 @@ void Saver::ground_in(int64_t now, bool rise)
     full_ = true;
 }
 
+uint32_t Saver::early_ground(const std::shared_ptr<const Image>& g)
+{
+    if (!strips_on() || shown_)
+        return 0;
+    if (g != soon_) {
+        soon_ = g;
+        if (g && soon_was_.lock() != g) {
+            soon_was_ = g;
+            soon_gen_ = ++pics_;
+        }
+        slots_[0] = g ? soon_gen_ : 0;
+        slots_[1] = 0;
+    }
+    return g ? soon_gen_ : 0;
+}
+
+bool Saver::runs(int64_t now) const
+{
+    if (mv_on_ || !visible(now))
+        return false;
+    return std::any_of(ar_.lanes.begin(), ar_.lanes.end(),
+                       [&](const Lane& l) { return !l.skip && lane_in(l, now); });
+}
+
 const Image* Saver::slot_image(int slot, uint32_t& gen) const
 {
     gen = slots_[slot];
@@ -14179,6 +14218,7 @@ const Image* Saver::slot_image(int slot, uint32_t& gen) const
            : ground_ && gen == gen_                ? ground_.get()
            : whole_ && gen == gen_                 ? whole_.get()
            : frame_ && gen == frame_gen_           ? frame_.get()
+           : soon_ && gen == soon_gen_             ? soon_.get()
                                                    : nullptr;
 }
 

@@ -191,6 +191,9 @@ public:
     static constexpr void ahead_put(const FrameSources&, uint16_t, int64_t&, int64_t) {}
     static constexpr bool page_take(const Frame&, const FrameSources&, uint32_t) { return false; }
     static constexpr void page_free() {}
+    static constexpr void master_copy(const FrameSources&, uint16_t, uint32_t, bool = false) {}
+    static constexpr void warm_slim(bool, bool) {}
+    static constexpr void copy_slim(uint16_t) {}
     static constexpr int64_t cells_most() { return 0; }
     static constexpr uint32_t cells_done() { return 0; }
     static constexpr uint32_t cells_last(uint16_t) { return 0; }

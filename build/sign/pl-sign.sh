@@ -44,6 +44,7 @@ traits() {
     else
         bk=-
     fi
+    uk=$("$td/build/lib/trait.sh" "$board" kUpdateKind) || die "board $board at $1 has no kUpdateKind"
     gl=0 glrows= glload= excl=(usr/bin/funeos) gldir=$board_arch
     [[ $board_arch != a32 ]] || gldir=a32g
     if [[ $bk == Gl ]]; then
@@ -63,6 +64,7 @@ pseq=$("$repo/build/sign/fwseq.sh" "$pin")
 pinrev=$(kind_board_rev "$gitdir" "$board" "$pin") || die "no refs/board/$board/$pin and no tag $pin in $gitdir (FUNEOS_SIGN_GIT)"
 st=("$repo/build/sign/fwstate.py")
 allowf=$repo/build/sign/helpers-allow.txt
+writersf=$repo/build/sign/writers.txt
 sha() { sha256sum < "$1" | cut -c1-64; }
 pd='' w='' td='' ssys='' rec='' pr='' elf='' hf=''
 wr=() wl=()
@@ -279,7 +281,9 @@ helpers() {
                     p=$hout${board_outdir#player/out}/$board_arch/$t
                     [[ -f $p && ! -L $p && -f $ht/rn/usr/bin/$t && ! -L $ht/rn/usr/bin/$t ]] ||
                         die "no $p or no usr/bin/$t in the rootfs of $pinf"
-                    if [[ $t == funeos-writer ]] && ! cmp -s "$p" "$ht/rn/usr/bin/$t" &&
+                    if [[ $t == funeos-writer && $uk == NwRec ]]; then
+                        cmp -s "$p" "$ht/rn/usr/bin/$t" || writer_listed "$(sha "$ht/rn/usr/bin/$t")"
+                    elif [[ $t == funeos-writer ]] && ! cmp -s "$p" "$ht/rn/usr/bin/$t" &&
                         ! { grep -q '^kWriterIface ' "$ht/rn/etc/funeos/formats" &&
                             grep -q '^kWriterIface ' "$hout${board_outdir#player/out}/formats"; }; then
                         die "usr/bin/$t of $a's build is not the one in the rootfs of $pin, which a player package leaves in" \
@@ -462,6 +466,20 @@ allow_read() {
         ((hpick == 0)) || [[ $bd != "$board" || $pv != "$pin" || $tv != "$hver" ]] || alw[$p]="$ps $bs $n"
     done < "$allowf"
 }
+writer_listed() {
+    local l n=0 f=0 bd v s x
+    [[ -f $writersf && ! -L $writersf ]] || die "no $writersf"
+    while IFS= read -r l || [[ -n $l ]]; do
+        n=$((n + 1))
+        bd= v= s= x=
+        read -r bd v s x <<< "$l"
+        [[ -z $x && $l == "$bd $v $s" && $bd =~ ^[a-z0-9]+$ && $v =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ &&
+            $s =~ ^[0-9a-f]{64}$ ]] || die "$writersf:$n is not a row of board, version and sha256"
+        [[ $bd != "$board" || $v != "$pin" || $s != "$1" ]] || f=1
+    done < "$writersf"
+    ((f)) || die "usr/bin/funeos-writer in the rootfs of $pin is sha256 $1, neither the one $a builds nor a $board $pin row of" \
+        "$writersf: it reads the install record this package writes at the next start, so read it, then add its row"
+}
 clog() {
     { printf '%s' "$1"; shift; printf ' %q' "$@"; echo; } >> "$pd/calls"
 }
@@ -633,6 +651,16 @@ if [[ -f $a/$board_outdir/gen/scrobkey_data.cpp ]]; then
 fi
 imagesh hooks_check "$elf" "$elf" || die "$elf fails hooks_check"
 devctl_check "$elf" "$elf" 0
+if [[ $uk == NwRec ]]; then
+    for m in "$a" "$b"; do
+        wd=$m/work/$board-fw
+        [[ -f $wd/recovery.img ]] &&
+            cmp -s "$wd/wrd/usr/bin/funeos-writer" "$m/$board_outdir/$board_arch/funeos-writer" ||
+            die "no $wd/recovery.img made of $m's funeos-writer, run BOARD=$board $board_image/fw.sh writer there"
+        python3 "$repo/player/tools/addwriter.py" check "$elf" "$wd/recovery.img" >&2 ||
+            die "$elf does not carry $wd/recovery.img, sha256 $(sha "$wd/recovery.img")"
+    done
+fi
 ver=$(imagesh tag_of "$elf")
 [[ $ver == "$tag" ]] || die "$elf carries the FUNEOS_VERSION tags ${ver//$'\n'/ }, want $tag alone"
 gs=

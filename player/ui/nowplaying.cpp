@@ -1120,13 +1120,17 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
         k.words = words_seen(k.words_pos).key;
         return k;
     }
-    Ticks s = hv ? hv->ticks : ticks_at(t);
-    int64_t pos = 0, dur = 0;
-    ticks_clock(t, pos, dur);
-    Rect bar = bar_rect();
-    int64_t q = fill_step(dur, std::max(1, bar.x1 - bar.x0));
-    k.ticks = mix(mix(h(s.left), h(s.rem)), (uint64_t)(s.fill / q));
-    k.ticks = mix(k.ticks, (uint64_t)(uint32_t)s.y * 4 + (s.on ? 2 : 0) + (s.wide ? 1 : 0));
+    if (at_key) {
+        k.ticks = at_key->ticks;
+    } else {
+        Ticks s = hv ? hv->ticks : ticks_at(t);
+        int64_t pos = 0, dur = 0;
+        ticks_clock(t, pos, dur);
+        Rect bar = bar_rect();
+        int64_t q = fill_step(dur, std::max(1, bar.x1 - bar.x0));
+        k.ticks = mix(mix(h(s.left), h(s.rem)), (uint64_t)(s.fill / q));
+        k.ticks = mix(k.ticks, (uint64_t)(uint32_t)s.y * 4 + (s.on ? 2 : 0) + (s.wide ? 1 : 0));
+    }
     k.art = mix(mix(tiles_.rev(), k.view == 2 ? art_gen_ : 0), at(m.art));
     k.art = mix(k.art, hv && hv->rest.glyph);
     k.art = mix(k.art, art_blank());

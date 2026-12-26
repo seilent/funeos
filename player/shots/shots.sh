@@ -264,6 +264,15 @@ shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin 
     settings:500:package:image3
     settings:500:package:image:norescue:turn settings:500:package:image:norescue:turn2
     settings:500:package:image:norescue:dragbody settings:500:package:image:norescue:dragnotes)
+[[ $board == v1 || $board == r1 || $board == ap80 || $board == a105 ]] && shot_list+=(
+    settings:500:package:prompt16:dragnotes settings:500:package:prompt16:dragend settings:500:package:prompt:dragend
+    settings:500:package:prompt16:dragpress settings:75:package:prompt16:dragclose)
+[[ $board == v1 ]] && shot_list+=(settings:500:package:image:norescue:dragboth
+    settings:500:package:image:norescue:cutselect settings:500:package:image:norescue:cuttap
+    settings:500:package:image:norescue:cutdrag)
+[[ $board == ap80 ]] && shot_list+=(settings:500:package:prompt:navon settings:500:package:prompt:navon:dragbody
+    settings:500:package:prompt:navon:dragboth)
+[[ $board == dx160 ]] && shot_list+=(settings:500:package:uptconfirm:16 settings:500:package:uptconfirm:16:dragnotes)
 [[ $board == v1 || $board == r1 ]] && for e in {0..20..2}; do shot_list+=("settings:500:package:devrow:$e"); done
 [[ $board == v1 ]] && shot_list+=(settings:500:package:imageunsigned:turn)
 [[ $board == a105 ]] && shot_list+=(settings:500:package settings:500:package:rows settings:500:package:rows:bottom
@@ -370,7 +379,7 @@ fi
 [[ $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(settings:500:wb:0:row settings:500:wb:3:row
     settings:500:wb:3:row:accentoff settings:500:wb:0 settings:500:wb:5 settings:500:wb:10
     settings:500:wb:5:navon settings:500:imagenotice settings:500:imagenotice:16 settings:500:imagenotice:16:scrolled
-    settings:500:imagenotice:long settings:500:imagenotice:row)
+    settings:500:imagenotice:16:dragnotes settings:500:imagenotice:long settings:500:imagenotice:row)
 [[ $board == a105 ]] && shot_list+=(settings:500:reboot:menuoff settings:500:suspend:jackin:menuoff:sleepflag)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:power:bottom
     settings:1200:pivot:power:bottom:menuoff settings:500:editkey:powermenu settings:500:editkey:powermenu:hold
@@ -1435,7 +1444,8 @@ nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:n
     home-trip=navbar:500:trip about=settings:500:about:full:navon)
 [[ $board != ap80 ]] && nav_list+=(bt=bt:500:phone:navon np-bt=navbar:1000:bt:navon)
 [[ $board == v1 ]] && nav_list+=(usbdac=usbdac:500:eq:navon about-drag=settings:500:about:full:drag:navon
-    power-five=navbar:500:power:navon:sleepflag:usbon power-five-last=navbar:500:powerlast:navon:sleepflag:usbon)
+    power-five=navbar:500:power:navon:sleepflag:usbon power-five-last=navbar:500:powerlast:navon:sleepflag:usbon
+    power-five-drag=navbar:500:power:drag:navon:sleepflag:usbon)
 if [[ $board != ap80 ]]; then
     for ms in $(seq 0 40 880); do
         nav_list+=("t2-$ms=t2:$ms:navon" "t4-$ms=t4:$ms:navon" "home-$ms=navbar:$ms:home:navon")

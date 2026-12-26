@@ -1385,7 +1385,8 @@ public:
     bool jump_listed() const { return jump_list_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
     bool line_only(int64_t now) const;
-    bool sheet_moves() const { return over_ == Over::Sheet && menu_.moves(); }
+    bool sheet_on() const { return (over_ == Over::Sheet || over_ == Over::Dialog) && menu_.scrolls(); }
+    bool sheet_moves() const { return sheet_on() && (menu_.moves() || menu_.turning()); }
     bool overlay_closing() const { return overlay_moving() && over_closing_; }
     bool overlay_unprompted() const { return rise_tag_ && bar_kind(); }
     struct System {
@@ -6404,7 +6405,8 @@ private:
     std::shared_ptr<const PlaylistSet> shown_lists_;
     uint32_t pled_rev_ = 0, list_favs_rev_ = 0, album_save_ = 0;
     std::vector<std::string> pick_sources_;
-    int touch_first_ = 0, touch_row_ = -1;
+    int touch_row_ = -1;
+    bool touch_stop_ = false;
     HistoryPage history_;
     EqPage eq_;
     EqStore eqs_;
@@ -6535,7 +6537,7 @@ private:
     bool rows_gone_ = false;
     bool sheet_apart() const
     {
-        return Backend::moves_tiles() && over_ == Over::Sheet && menu_.scrolls() && menu_.laid();
+        return Backend::moves_tiles() && sheet_on() && menu_.laid();
     }
     bool sheet_gpu() const { return backend_.gpu_on() && !backend_.cpu_run(); }
     bool sheet_ring() const;
@@ -6551,11 +6553,17 @@ private:
     bool sheet_stands();
     bool sheet_fresh();
     bool sheet_live();
+    bool sheet_part_owed() const
+    {
+        return menu_.on_notes() && sheet_up_.on && sheet_up_.ver != over_ver_ && sheet_up_.view == sheet_at_.view &&
+               sheet_up_.head == sheet_at_.head;
+    }
+    void sheet_turn();
     void sheet_bound();
     void sheet_lit(int64_t now);
     void sheet_shift(int64_t now);
     void sheet_steer(Frame& f, uint16_t id, int top, Rect clip) const;
-    void sheet_rows_ops(Frame& f, int dy, int& n, int64_t now, bool rest);
+    void sheet_rows_ops(Frame& f, int dy, int fade, int& n, int64_t now, bool rest);
     void sheet_press_op(Frame& f) const;
     Canvas pull_lit_canvas(Rect at);
     const BdImage* t16_bd_img_ = nullptr;

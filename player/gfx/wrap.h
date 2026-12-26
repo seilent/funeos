@@ -57,6 +57,6 @@ std::string one_line(Fonts& f, const TextStyle& st, const std::string& s, int wi
 void line_run(GlyphRun& out, Fonts& f, const TextStyle& st, std::string_view s, size_t b, size_t e);
 void block_room(TextBlock& b, size_t n);
 bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
-                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256, size_t from = 0);
+                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256);
 
 }

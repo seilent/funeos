@@ -688,13 +688,13 @@ void block_room(TextBlock& b, size_t n)
 }
 
 bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
-                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256, size_t from)
+                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256)
 {
     thread_local std::string probe;
     Rect keep = c.clip();
     c.set_clip(clip.intersect(keep));
     bool ok = b.complete;
-    for (size_t i = from; i < b.lines.size(); i++) {
+    for (size_t i = 0; i < b.lines.size(); i++) {
         int x = right ? x64 - b.width64[i] : x64, base = first_base + (int)i * gap;
         if (i < b.runs.size()) {
             ok = f.draw(c, b.runs[i], x, base, rgb, a256) && ok;

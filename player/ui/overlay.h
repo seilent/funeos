@@ -86,14 +86,12 @@ public:
         notes_ = std::move(lines);
         note_gaps_ = std::move(gaps);
         note_splits_ = std::move(splits);
-        notes_first_ = notes_max_ = 0;
+        np_.s.set(0);
         laid_ = false;
     }
-    bool has_notes() const { return !notes_.empty(); }
     const std::vector<std::string>& note_lines() const { return notes_; }
     const std::vector<bool>& note_gaps() const { return note_gaps_; }
-    int notes_first() const { return notes_first_; }
-    bool notes_to(int first);
+    bool notes_by(int delta);
     bool notes_hit(fx y) const;
     void lead_parts(std::vector<std::string> subs, bool mixed_subs = false)
     {
@@ -112,6 +110,7 @@ public:
     bool step(int delta, int64_t now, bool hold = false);
     bool reveal_focus();
     bool readable(int i) const;
+    bool bring(int i, int64_t now);
     ListView& list() { return list_; }
     int focus() const { return list_.focus_row(); }
     const std::string& title() const { return title_; }
@@ -159,20 +158,32 @@ public:
         first_ = at.first;
         free_ = true;
     }
-    bool at_top() const { return scrolls_ ? scroll_.aim() == 0 : first_ <= pin_; }
+    bool at_top() const { return top_of(grip()); }
+    bool at_top(fx y) const { return top_of(takes_notes(y) ? np_ : rp_); }
     void place(Fonts& f, int64_t now);
     bool scrolls() const { return scrolls_; }
     bool dragging() const { return touch_ == Touch::Drag; }
     bool edge_dragging() const { return dragging() && edge_.on(); }
-    bool gliding() const { return scroll_.moving(); }
-    bool pulls() const { return dragging() || scroll_.late(); }
-    bool moves() const { return pulls() || gliding(); }
-    bool held_back() const { return scroll_.held_back(); }
+    bool gliding() const { return rp_.s.moving() || np_.s.moving(); }
+    bool flinging() const { return rp_.s.flinging() || np_.s.flinging(); }
+    bool pulls() const { return dragging() || grip().s.late(); }
+    bool moves() const { return busy(live_notes_); }
+    bool on_notes() const { return live_notes_; }
+    bool both() const { return rp_.on && np_.on; }
+    bool turning() const { return grip_notes_ != live_notes_; }
+    void turn()
+    {
+        live_notes_ = grip_notes_;
+        grip().s.bound(INT64_MIN, INT64_MAX);
+    }
     int heading() const { return heading_; }
-    pos64 offset() const { return scroll_.pos(); }
-    int view_px() const { return px64(scroll_.pos()); }
-    int total_px() const { return total_; }
-    Rect window() const { return {0, win_y_, kPortraitW, win_y_ + win_h_}; }
+    pos64 offset() const { return live().s.pos(); }
+    int view_px() const { return live().view(); }
+    int goal_px() const { return live().s.animating() ? px64(live().s.target()) : view_px(); }
+    int total_px() const { return live().total(); }
+    Rect window() const { return live().window(); }
+    bool takes(fx y) const { return rp_.on || takes_notes(y); }
+    void settle();
     bool grab(fx x, fx y, int64_t at, int64_t now);
     bool drag(fx x, fx y, fx x0, fx y0, int64_t at, int64_t now);
     bool release(fx y, int64_t at, int64_t now, bool stop);
@@ -180,12 +191,14 @@ public:
     void halt()
     {
         touch_ = Touch::Up;
-        scroll_.freeze();
+        rp_.s.freeze();
+        np_.s.freeze();
     }
     bool advance(int64_t now);
     void bound(int y0, int y1);
-    void pin() { scroll_.bound(scroll_.pos(), scroll_.pos()); }
-    void give_up() { scroll_.give_up(); }
+    void pin() { grip().s.bound(grip().s.pos(), grip().s.pos()); }
+    void hold(int64_t now) { grip().s.hold(now); }
+    void give_up() { grip().s.give_up(); }
     void focus_row(int i, int64_t now)
     {
         list_.set_focus(i, 0, now, false);
@@ -224,8 +237,6 @@ public:
     Rect title_rect() const { return title_rect_; }
     int shown() const { return shown_; }
     int pinned() const { return pin_; }
-    int rows_in(int from, fx dy, bool notes) const;
-    void set_held(bool h) { held_ = h; }
     void press(int i)
     {
         press_ = line_row(i) ? -1 : i;
@@ -240,6 +251,7 @@ public:
     }
     int glow_key() const { return glow_.key(); }
     int pressed() const { return press_; }
+    int press_baked() const { return press_leaves() ? -1 : press_; }
     uint32_t serial() const { return serial_; }
     bool press_only(int64_t now) const { return !list_.animating(now) && !list_.animating(drawn_at_); }
     Rect row_rect(int i) const
@@ -249,17 +261,18 @@ public:
                 return r.second;
         return {};
     }
-    bool scroll_to(int first, int64_t now);
     int hit(fx y) const;
     bool lead_hit(fx y) const;
     bool title_hit(fx x, fx y) const;
 #if FD_DEVCTL
     int lead() const { return lead_; }
-    int notes_h() const { return notes_h_; }
+    Rect notes_rect() const { return np_.window(); }
     bool sliver(int i) const
     {
         Rect r = row_rect(i);
-        return scrolls_ && laid_ && i >= pin_ && !r.empty() && 2 * (r.y1 - r.y0) < row_h(i);
+        if (form_ == Dialog)
+            return laid_ && !line_row(i) && !readable(i);
+        return rp_.on && laid_ && i >= pin_ && !r.empty() && 2 * (r.y1 - r.y0) < row_h(i);
     }
 #endif
     bool animating(int64_t now) const
@@ -279,7 +292,7 @@ private:
     };
     struct NoteRow {
         size_t k;
-        int line, h, g;
+        int line, h;
     };
     struct Styles {
         TextStyle title, item, mixed, value, count;
@@ -293,6 +306,17 @@ private:
                                                                          : y.item;
     }
     enum class Touch : uint8_t { Up, Down, Drag, Off };
+    struct Pane {
+        Scroll s{ScrollKind::List};
+        std::vector<int> y, lines;
+        int top = 0, h = 0;
+        bool on = false;
+        int total() const { return y.empty() ? 0 : y.back(); }
+        int view() const { return px64(s.pos()); }
+        int view_in() const { return std::clamp(view(), 0, std::max(0, total() - h)); }
+        Rect window() const { return {0, top, kPortraitW, top + h}; }
+        const std::vector<int>& stops() const { return lines.empty() ? y : lines; }
+    };
     struct RowInk {
         int text = 256, value = 256;
         bool glow = false, ring = false;
@@ -301,15 +325,31 @@ private:
     int dialog_top() const;
     bool lay_owed(Fonts& f, int px) const { return !laid_ || lay_px_ != px || (!lay_ready_ && f.faces_ready()); }
     void layout(Fonts& f);
-    bool held() const { return held_ || (scrolls_ && moves()); }
+    Pane& grip() { return grip_notes_ ? np_ : rp_; }
+    const Pane& grip() const { return grip_notes_ ? np_ : rp_; }
+    Pane& live() { return live_notes_ ? np_ : rp_; }
+    const Pane& live() const { return live_notes_ ? np_ : rp_; }
+    bool takes_notes(fx y) const { return np_.on && (notes_hit(y) || (!rp_.on && row_at(y) >= 0)); }
+    bool top_of(const Pane& p) const { return p.on ? p.s.aim() == 0 : first_ <= pin_; }
+    bool busy(bool notes) const
+    {
+        const Pane& p = notes ? np_ : rp_;
+        return p.s.moving() || p.s.late() || (grip_notes_ == notes && dragging());
+    }
+    bool held() const { return rp_.on && busy(false); }
+    bool press_leaves() const { return apart_ && rp_.on && !live_notes_; }
     void place_view(bool fresh);
     void lay_rows();
-    bool scrolled(int was, int64_t now);
+    void lay_stops(Fonts& f, const Styles& y);
+    bool scrolled(const Pane& p, int was, int64_t now);
     void follow_focus(int64_t now);
     bool runs_on(int i);
-    bool row_by(int delta);
-    int row_top(int i) const { return win_y_ + y_[(size_t)(i - pin_)] - view_px(); }
-    int row_h(int i) const { return y_[(size_t)(i - pin_) + 1] - y_[(size_t)(i - pin_)]; }
+    int shows_at(int i, int off) const;
+    bool pane_to(Pane& p, int to);
+    bool pane_by(Pane& p, int delta);
+    bool body_by(int delta, bool line);
+    int row_top(int i) const { return rp_.top + rp_.y[(size_t)(i - pin_)] - rp_.view(); }
+    int row_h(int i) const { return rp_.y[(size_t)(i - pin_) + 1] - rp_.y[(size_t)(i - pin_)]; }
     int value_top(int i) const { return vt_[(size_t)i] - (h_[(size_t)i] - row_h(i)); }
     bool line_row(int i) const { return read_only_ || i < lead_ || i >= tail_; }
     bool swatch_row(int i) const { return i >= lead_ && (size_t)(i - lead_) < swatches_.size(); }
@@ -317,8 +357,8 @@ private:
     TextStyle value_style(const Styles& y, int i) const;
     fx line_alpha(int i) const;
     RowInk list_ink(int i, int a) const;
-    void draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh, int skip_px, const RowInk& ink,
-                  int64_t now);
+    void draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh, const RowInk& ink, int64_t now);
+    void draw_notes(Canvas& c, Fonts& f, const TextStyle& s, int top, int a);
     Form form_ = Dialog;
     bool read_only_ = false, mixed_title_ = false, value_ = false, wrap_ = false, mixed_subs_ = false;
     int mixed_row_ = -1, lead_ = 0, tail_ = INT_MAX, mark_ = -1, edit_ = -1;
@@ -326,14 +366,13 @@ private:
     std::vector<std::string> values_;
     std::vector<bool> mixed_, paths_, splits_, gaps_, note_gaps_, note_splits_;
     std::vector<std::string> subs_, notes_;
-    int notes_first_ = 0, notes_max_ = 0, notes_h_ = 0, notes_top_ = 0, fixed_h_ = 0;
-    bool laid_ = false, lay_ready_ = false, top_open_ = false, tail_hidden_ = false;
-    int skip_ = 0, skip_row_ = -1;
+    int fixed_h_ = 0, notes_gap_ = 0;
+    bool laid_ = false, lay_ready_ = false, top_open_ = false;
     int lay_px_ = 0, title_h_ = 0, pad_ = 0;
     TextBlock title_b_;
     std::vector<TextBlock> row_b_, val_b_, note_b_;
     std::vector<std::vector<SubPart>> sub_b_;
-    std::vector<int> h_, vx_, tr_, vt_, y_;
+    std::vector<int> h_, vx_, tr_, vt_;
     std::vector<bool> under_;
     std::vector<NoteRow> nr_;
     std::vector<uint32_t> swatches_;
@@ -348,17 +387,17 @@ private:
     int64_t drawn_at_ = -1;
     Thumb bar_, thumb_;
     ThumbFade fade_;
-    int drawn_first_ = 0, drawn_skip_ = 0;
-    int title_base_ = 0, skip_px_ = 0, win_y_ = 0, win_h_ = 0, total_ = 0, placed_focus_ = -1, heading_ = 1;
+    int drawn_first_ = 0;
+    int title_base_ = 0, placed_focus_ = -1, heading_ = 1;
     At want_;
     bool want_on_ = false, scrolls_ = false, apart_ = false, caught_ = false;
     Touch touch_ = Touch::Up;
     fx last_y_ = 0;
-    Scroll scroll_{ScrollKind::List};
+    Pane rp_, np_;
+    bool live_notes_ = false, grip_notes_ = false;
     EdgeDrag edge_;
     ThumbMap edge_map() const;
     Velocity vel_;
-    bool held_ = false;
     bool free_ = false, flow_ = false, relayout_ = false;
     bool title_shown_ = false, title_clip_ = false, whole_rows_ = false;
     int press_ = -1;

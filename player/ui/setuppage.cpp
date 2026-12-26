@@ -304,6 +304,8 @@ SetupPage::Act SetupPage::event(const Event& e, int64_t now)
             return Act::None;
         int i = menu_.hit(down_y_);
         if (i >= 0) {
+            if (menu_.bring(i, now))
+                return Act::None;
             menu_.list().set_focus(i, 0, now, false);
             panel_dirty_ = true;
             return accept(i - lead_, now);
@@ -412,7 +414,9 @@ Shown SetupPage::frame(int64_t now, Frame& f, Backend& b, Presenter& p, FrameHoo
     }
     page_dirty_ = false;
     faded_ = fade;
-    if (over_ != Over::None && (panel_dirty_ || menu_.animating(now) || menu_.thumb_fade().fading(now))) {
+    bool slid = over_ != Over::None && menu_.advance(now);
+    if (over_ != Over::None &&
+        (panel_dirty_ || slid || menu_.animating(now) || menu_.thumb_fade().fading(now))) {
         Canvas sc(mf_.scratch.surface());
         sc.set_clip(kScreen);
         sc.fill(kScreen, tok::color_black);
@@ -435,7 +439,8 @@ Shown SetupPage::frame(int64_t now, Frame& f, Backend& b, Presenter& p, FrameHoo
 bool SetupPage::animating(int64_t now) const
 {
     return dirty_ || faded_ || moving(now) || next_ != Over::None ||
-           (over_ != Over::None && (closing_ || menu_.animating(now) || menu_.thumb_fade().fading(now))) ||
+           (over_ != Over::None &&
+            (closing_ || menu_.gliding() || menu_.animating(now) || menu_.thumb_fade().fading(now))) ||
            toast_.moving(now) || !mix_.done(now);
 }
 

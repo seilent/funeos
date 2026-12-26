@@ -1290,11 +1290,10 @@ void DevTree::Surf::menu()
         if (e && !hide)
             set_text(*e, m.title());
     }
-    if (dialog && m.has_notes() && m.notes_h() > 0) {
-        int nt = px(tok::contentTop);
+    if (dialog && !m.notes_rect().empty()) {
         Id id(sc);
         id.part("notes");
-        emit(id, Rect{0, nt, kPortraitW, nt + m.notes_h()}, 0, kElNoPress, {SNotes});
+        emit(id, m.notes_rect(), 0, kElNoPress, {SNotes});
     }
     for (int i = 0; i < (int)items.size(); i++) {
         bool lead = i < m.lead();
@@ -1318,13 +1317,10 @@ void DevTree::Surf::menu()
         if (!r.empty())
             area = shown++ ? area.unite(r) : r;
     }
-    bool notes = dialog && m.has_notes() && m.notes_h() > 0;
-    if (notes) {
-        int nt = px(tok::contentTop);
-        Rect r{0, nt, kPortraitW, nt + m.notes_h()};
-        area = area.empty() ? r : area.unite(r);
-    }
-    if (area.empty() || (shown == (int)items.size() && !notes))
+    bool notes = dialog && !m.notes_rect().empty();
+    if (notes)
+        area = area.empty() ? m.notes_rect() : area.unite(m.notes_rect());
+    if (area.empty() || (shown == (int)items.size() && !notes && !m.scrolls()))
         return;
     Id id(sc);
     id.part("content");
@@ -2741,7 +2737,7 @@ int64_t DevTree::scroll(App& app, const char* scope)
     if (!strcmp(scope, "sheet") || !strncmp(scope, "dialog.", 7)) {
         if (a.over_ != Over::Sheet && a.over_ != Over::Dialog)
             return INT64_MIN;
-        return a.menu_.has_notes() ? a.menu_.notes_first() : a.menu_.scrolls() ? a.menu_.offset() : a.menu_.first();
+        return a.menu_.scrolls() ? a.menu_.offset() : a.menu_.first();
     }
     if (strncmp(scope, "page.", 5) || a.phase_ != Phase::Page || strcmp(scope + 5, a.page_name()))
         return INT64_MIN;

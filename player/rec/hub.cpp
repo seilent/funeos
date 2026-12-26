@@ -1055,6 +1055,8 @@ int HubPage::event(const Event& e, int64_t now)
             it = menu_.focus();
         } else if (tap) {
             it = menu_.hit(down_y_);
+            if (it >= 0 && menu_.bring(it, now))
+                return -1;
             if (it < 0 && !menu_.title_hit(down_x_, down_y_) && !menu_.lead_hit(down_y_))
                 close(now);
         }
@@ -1559,7 +1561,7 @@ void HubPage::frame(int64_t now, Presenter& p)
             page_base_ = !dirty_;
             under_draws_++;
         }
-        if (redo || !layer_ok_ || menu_.animating(now)) {
+        if (menu_.advance(now) || redo || !layer_ok_ || menu_.animating(now) || menu_.thumb_fade().fading(now)) {
             Canvas lc(layer_.surface());
             Rect clear = ink_.empty() ? lay().screen : ink_;
             lc.set_clip(clear);
@@ -1567,7 +1569,7 @@ void HubPage::frame(int64_t now, Presenter& p)
             lc.set_clip(lay().screen);
             bounds_ = menu_.render(lc, fonts_, now);
             if (ink_.empty())
-                ink_ = layer_ink();
+                ink_ = menu_.scrolls() ? bounds_.intersect(lay().screen) : layer_ink();
             layer_ok_ = !menu_.animating(now) && !dirty_;
             under_draws_++;
         }
@@ -1591,7 +1593,8 @@ bool HubPage::animating(int64_t now, bool dots) const
 {
     if (dark_)
         return black_;
-    return dirty_ || moving(now) || (over_ && (closing_ || menu_.animating(now))) || toast_.moving(now) ||
+    return dirty_ || moving(now) || toast_.moving(now) ||
+           (over_ && (closing_ || menu_.gliding() || menu_.animating(now) || menu_.thumb_fade().fading(now))) ||
            !mix_.done(now) || !sub_mix_.done(now) || ends(now) || motion_.active(now) || chrome_.moving(now) ||
            (frame_at_ >= 0 && (motion_.active(frame_at_) || chrome_.moving(frame_at_))) || glow_.moving(now) ||
            (flash_until_ >= 0 && now >= flash_until_) || scroll_.moving() || sub_scroll_.moving() || drag_ ||
@@ -1601,8 +1604,8 @@ bool HubPage::animating(int64_t now, bool dots) const
 
 int64_t HubPage::wake_at(int64_t now) const
 {
-    int64_t t = toast_.wake_at(now), b = band_at(now);
-    for (int64_t x : {b, flash_until_})
+    int64_t t = toast_.wake_at(now), b = band_at(now), m = over_ ? menu_.thumb_fade().wake_at(now) : -1;
+    for (int64_t x : {b, m, flash_until_})
         if (x >= 0 && (t < 0 || x < t))
             t = x;
     return t;

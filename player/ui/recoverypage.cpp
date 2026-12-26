@@ -371,7 +371,7 @@ RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
         int item = select ? menu_.focus() : tap ? menu_.hit(down_y_) : -1;
         if (tap && item < 0 && !menu_.title_hit(down_x_, down_y_))
             close(now);
-        if (item < 0)
+        if (item < 0 || (tap && menu_.bring(item, now)))
             return Act::None;
         picked_ = item;
         close(now);
@@ -392,6 +392,8 @@ RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
             item = menu_.focus();
         } else if (tap) {
             item = menu_.hit(down_y_);
+            if (item >= 0 && menu_.bring(item, now))
+                return Act::None;
             if (item < 0 && !menu_.title_hit(down_x_, down_y_) && !menu_.lead_hit(down_y_))
                 close(now);
         }
@@ -532,7 +534,8 @@ void RecoveryPage::frame(int64_t now, Presenter& p)
     }
     faded_ = fade;
     hidden_ = over_;
-    if (over_ && (dirty_ || menu_.animating(now) || menu_.thumb_fade().fading(now))) {
+    bool slid = over_ && menu_.advance(now);
+    if (over_ && (dirty_ || slid || menu_.animating(now) || menu_.thumb_fade().fading(now))) {
         Canvas sc(mf_.scratch.surface());
         sc.set_clip(kScreen);
         sc.fill(kScreen, tok::color_black);
@@ -551,8 +554,8 @@ void RecoveryPage::frame(int64_t now, Presenter& p)
 bool RecoveryPage::animating(int64_t now) const
 {
     return dirty_ || faded_ || b_.due() || moving(now) ||
-           (over_ && (closing_ || menu_.animating(now) || menu_.thumb_fade().fading(now))) || toast_.moving(now) ||
-           !mix_.done(now) || over_ != hidden_;
+           (over_ && (closing_ || menu_.gliding() || menu_.animating(now) || menu_.thumb_fade().fading(now))) ||
+           toast_.moving(now) || !mix_.done(now) || over_ != hidden_;
 }
 
 int64_t RecoveryPage::wake_at(int64_t now) const

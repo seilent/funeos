@@ -129,7 +129,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     subs_.clear();
     mixed_subs_ = false;
     notes_.clear();
-    notes_first_ = notes_max_ = notes_h_ = fixed_h_ = 0;
+    fixed_h_ = 0;
     swatches_.clear();
     pin_ = max_first_ = 0;
     mixed_title_ = mixed_title;
@@ -145,17 +145,17 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     fade_ = ThumbFade{};
     bar_ = thumb_ = Thumb{};
     drawn_first_ = -1;
-    held_ = false;
     free_ = flow_ = false;
     laid_ = false;
     top_open_ = true;
-    skip_ = 0;
-    skip_row_ = -1;
-    scroll_.set(0);
+    rp_.s.set(0);
+    np_.s.set(0);
+    np_.h = notes_gap_ = 0;
+    np_.on = live_notes_ = grip_notes_ = false;
+    scrolls_ = scrolls_ && f == Sheet;
     want_on_ = false;
     placed_focus_ = -1;
     touch_ = dragging() ? Touch::Off : touch_;
-    tail_hidden_ = false;
     press_ = -1;
     unglow_ = false;
     glow_.clear();
@@ -338,6 +338,8 @@ void Menu::layout(Fonts& f)
     note_b_.assign(notes_.size(), TextBlock{});
     nr_.clear();
     int nbox = box(ms), npad = (pitch - nbox) / 2;
+    np_.y.assign(1, 0);
+    np_.lines.clear();
     for (size_t k = 0; k < notes_.size(); k++) {
         int g = k < note_gaps_.size() && note_gaps_[k] ? gap : 0;
         bool comma = k < note_splits_.size() && note_splits_[k];
@@ -345,10 +347,14 @@ void Menu::layout(Fonts& f)
                    {1, text, comma ? Break::Even : Break::Greedy, comma ? room64 : 0, false, comma || kPathGt},
                    note_b_[k], 0);
         int nl = std::max(1, (int)note_b_[k].lines.size());
-        for (int l = 0; l < nl; l++)
-            nr_.push_back({k, l, nl == 1 ? pitch : l == 0 ? npad + nbox : l + 1 == nl ? pitch - npad : nbox,
-                           l == 0 ? g : 0});
+        for (int l = 0; l < nl; l++) {
+            nr_.push_back({k, l, nl == 1 ? pitch : l == 0 ? npad + nbox : l + 1 == nl ? pitch - npad : nbox});
+            int top = np_.total(), lead = top > 0 && l == 0 ? g : 0;
+            np_.lines.push_back(top > 0 && l == 0 ? top + lead + npad : top);
+            np_.y.push_back(top + lead + nr_.back().h);
+        }
     }
+    np_.lines.push_back(np_.total());
 }
 
 TextStyle Menu::value_style(const Styles& y, int i) const
@@ -368,8 +374,7 @@ void Menu::place(Fonts& f, int64_t now)
 {
     const Styles sty = styles();
     const TextStyle &ts = sty.title, &is = sty.item, &ms = sty.mixed;
-    bool relaid = lay_owed(f, is.px);
-    int skip_from = skip_;
+    bool relaid = lay_owed(f, is.px), opened = std::exchange(top_open_, false);
     if (relaid)
         layout(f);
     int pitch = px(sz().settingsPitch), edge = px(tok::edge);
@@ -382,40 +387,34 @@ void Menu::place(Fonts& f, int64_t now)
     const std::vector<int>& h = h_;
     int gap = fx_floor(is.px * tok::settingsSubPad);
     int nbox = f.ascent(ms.px) + f.descent(ms.px), npad = (pitch - nbox) / 2;
-    auto nrh = [&](size_t u, bool at_top) { return nr_[u].h + (!at_top ? nr_[u].g : nr_[u].line > 0 ? npad : 0); };
     int pin_h = 0;
     for (int i = 0; i < pin_ && i < n; i++)
         pin_h += h[(size_t)i];
     auto unpin = [&](int rh) { return pin_ > 0 && (rh - pin_h) / pitch < std::min(2, n - pin_); };
-    notes_h_ = 0;
-    notes_top_ = dialog_top() + drop;
+    int foot = pitch - npad - nbox, lines_h = 0;
+    np_.h = 0;
+    np_.top = dialog_top() + drop;
     if (form_ == Dialog && !nr_.empty()) {
-        int room = bottom_px_ - notes_top_, used = 0, last = (int)nr_.size();
+        int room = bottom_px_ - np_.top;
         for (int i = 0; i < n; i++)
             room -= h[(size_t)i];
         size_t fit = 0;
-        for (; fit < nr_.size() && notes_h_ + nrh(fit, fit == 0) <= room; fit++)
-            notes_h_ += nrh(fit, fit == 0);
+        while (fit < nr_.size() && np_.y[fit + 1] <= room)
+            fit++;
         bool least = fit == 0;
-        if (least)
-            notes_h_ = nrh(fit++, true);
+        fit += least;
+        np_.h = np_.y[fit];
+        lines_h = np_.h - (fit == nr_.size() || nr_[fit].line == 0 ? foot : 0);
         if (fit < nr_.size() && nr_[fit].line > 0) {
-            int pad = pitch - npad - nbox;
-            if (least && (read_only_ || unpin(bottom_px_ - notes_top_ - notes_h_)))
-                notes_h_ += pad;
-            else if (room > notes_h_)
-                notes_h_ += std::min(pad, room - notes_h_);
+            if (least && (read_only_ || unpin(bottom_px_ - np_.top - np_.h)))
+                np_.h += foot;
+            else if (room > np_.h)
+                np_.h += std::min(foot, room - np_.h);
         }
-        while (last > 0 && used + nrh((size_t)last - 1, true) <= notes_h_) {
-            last--;
-            used += nrh((size_t)last, false);
-        }
-        notes_max_ = notes_h_ > 0 ? std::min(last, (int)nr_.size() - 1) : 0;
-        notes_first_ = std::clamp(notes_first_, 0, notes_max_);
     }
+    np_.on = np_.h > 0 && np_.total() > np_.h;
     max_first_ = 0;
-    tail_hidden_ = false;
-    int skip_px = 0, skip_max = 0, flow_view = 0;
+    int skip_px = 0, view_h = 0;
     flow_ = false;
     bool varied = false;
     for (int i = 0; i < n; i++)
@@ -429,29 +428,27 @@ void Menu::place(Fonts& f, int64_t now)
         return f.ascent(s.px) + f.descent(s.px);
     };
     if (n > 0) {
-        auto head = [&] { return form_ == Sheet ? top_px_ + 2 * edge + title_h : notes_top_ + notes_h_; };
+        auto head = [&] { return form_ == Sheet ? top_px_ + 2 * edge + title_h : np_.top + np_.h; };
         int room_h = bottom_px_ - head();
         int lim = form_ == Sheet && varied && fixed_h_ > 0 ? std::min(fixed_h_, room_h) : room_h;
-        bool flow = read_only_, tall = false;
+        bool tall = false;
+        view_h = lim;
         if (!read_only_) {
             vis = std::clamp(pin_ + (room_h - pin_h) / pitch, std::min(n, pin_ + 1), n);
             if (unpin(room_h)) {
                 pin_ = 0;
                 pin_h = 0;
-                flow = flow_ = true;
+                flow_ = true;
             }
             for (int i = pin_; i < n; i++)
                 tall = tall || h[(size_t)i] > pitch;
         }
-        if (top_open_ && form_ == Dialog && flow_) {
+        if (opened && form_ == Dialog && flow_) {
             free_ = true;
             first_ = 0;
         }
-        if (!flow)
-            skip_ = 0;
-        if (flow) {
+        if (read_only_ || flow_) {
             int used = 0, last = n;
-            flow_view = lim;
             while (last > 0 && used + hh(last - 1, true) <= lim)
                 used += h[(size_t)--last];
             max_first_ = std::min(last, n - 1);
@@ -464,32 +461,19 @@ void Menu::place(Fonts& f, int64_t now)
                 int qmax = q >= 0 && q < lead_ ? std::max(0, (h[(size_t)q] - pitch) / qbox) : -1;
                 int need = qmax >= 0 ? (hh(q, true) + used - lim + qbox - 1) / qbox : -1;
                 if (first_ <= q && need >= 0 && need <= qmax) {
-                    skip_ = skip_row_ == q && skip_ <= qmax ? std::max(skip_, need) : need;
-                    first_ = skip_row_ = q;
+                    skip_px = need * qbox;
+                    first_ = q;
                 } else {
                     first_ = std::clamp(first_, std::min(from, fr), fr);
                 }
             }
             first_ = std::clamp(first_, 0, max_first_);
-            if (first_ != skip_row_ || first_ >= lead_)
-                skip_ = 0;
-            skip_row_ = first_;
-            if (first_ < lead_) {
-                size_t q = (size_t)first_;
-                int fbox = line_box(first_);
-                skip_max = std::max(0, (h[q] - pitch) / std::max(1, fbox));
-                if (skip_ > skip_max)
-                    skip_ = (hh(first_, true) - lim + fbox - 1) / std::max(1, fbox);
-                skip_ = std::clamp(skip_, 0, skip_max);
-                skip_px = skip_ * fbox;
-            }
             used = 0;
             vis = 0;
             while (first_ + vis < n && (vis == 0 || used + h[(size_t)(first_ + vis)] <= lim)) {
                 used += hh(first_ + vis, vis == 0) - (vis == 0 ? skip_px : 0);
                 vis++;
             }
-            tail_hidden_ = first_ < lead_ && skip_ < skip_max && hh(first_, true) - skip_px > lim;
         } else if (tall) {
             int room = lim - pin_h, used = 0, last = n, k = 0;
             while (last > pin_ && used + hh(last - 1, pin_ == 0) <= room)
@@ -518,14 +502,15 @@ void Menu::place(Fonts& f, int64_t now)
     } else {
         first_ = pin_;
     }
-    top_open_ = false;
     shown_ = vis;
     int rows_h = 0;
     for (int row = 0; row < vis; row++)
         rows_h += hh(row < pin_ ? row : first_ + row - pin_, pin_ == 0 && row == 0) - (row == 0 ? skip_px : 0);
     relayout_ = false;
-    bool more = form_ == Sheet && max_first_ > pin_;
-    if (more && varied) {
+    bool more = (form_ == Sheet || !read_only_) && max_first_ > pin_;
+    if (more && form_ == Dialog) {
+        rows_h = view_h;
+    } else if (more && varied) {
         relayout_ = fixed_h_ == 0;
         if (relayout_) {
             fixed_h_ = rows_h;
@@ -546,7 +531,7 @@ void Menu::place(Fonts& f, int64_t now)
         bounds_ = {0, y0, kPortraitW, bottom_px_};
     } else {
         title_base_ = px(tok::pivotBaseline);
-        top = notes_top_ + notes_h_;
+        top = np_.top + np_.h;
         bounds_ = {0, title_base_ - f.ascent(ts.px), kPortraitW, top + rows_h};
     }
     items_top_ = fx_div(fx_int(top), ppu());
@@ -559,91 +544,123 @@ void Menu::place(Fonts& f, int64_t now)
         title_rect_ = {edge, title_base_ - f.ascent(ts.px), std::min(edge + (wide >> 6), kPortraitW - edge),
                        title_base_ + title_h - tbox + f.descent(ts.px)};
     }
-    bool ran = scrolls_;
-    win_y_ = top + pin_h;
-    win_h_ = rows_h - pin_h;
-    total_ = 0;
-    y_.clear();
+    bool ran = rp_.on;
+    rp_.top = top + pin_h;
+    rp_.h = rows_h - pin_h;
+    rp_.y.clear();
     if (more) {
-        y_.push_back(0);
-        for (int i = pin_; i < n; i++) {
-            total_ += hh(i, i == 0);
-            y_.push_back(total_);
-        }
+        rp_.y.push_back(0);
+        for (int i = pin_; i < n; i++)
+            rp_.y.push_back(rp_.total() + hh(i, i == 0));
     }
-    scrolls_ = more && total_ > win_h_;
+    lay_stops(f, sty);
+    rp_.on = more && rp_.total() > rp_.h;
+    scrolls_ = rp_.on || np_.on;
+    notes_gap_ = both() ? np_.h - lines_h : 0;
+    np_.h -= notes_gap_;
+    if (opened || !live().on)
+        live_notes_ = np_.on;
+    if (opened || !grip().on)
+        grip_notes_ = live_notes_;
     int off_was = drawn_first_;
     bar_ = {};
     rows_.clear();
     ends_.clear();
-    if (scrolls_) {
-        relayout_ = tail_hidden_ = false;
-        skip_ = skip_px = 0;
+    if (pos64 lim = np_.on ? px_pos(np_.total() - np_.h) : 0; np_.s.limit() != lim)
+        np_.s.set_limit(lim);
+    if (rp_.on) {
+        relayout_ = false;
         place_view(relaid || !ran);
         lay_rows();
     } else {
-        scroll_.set_limit(0);
-        scroll_.set(0);
+        rp_.s.set_limit(0);
+        rp_.s.set(0);
         for (int row = 0, rt = top; row < vis; row++) {
             int i = row < pin_ ? row : first_ + row - pin_;
-            int rh = hh(i, pin_ == 0 && row == 0) - (row == 0 ? skip_px : 0);
+            int rh = hh(i, pin_ == 0 && row == 0);
             rows_.push_back({i, Rect{0, rt, kPortraitW, rt + rh}});
             ends_.push_back((row + 1) * sz().settingsPitch +
                             fx_div(fx_int(rt + rh - top - (row + 1) * pitch), ppu()));
             rt += rh;
         }
         if (max_first_ > pin_) {
-            int64_t total = 0, above = skip_px, most = 0;
+            int64_t total = 0, above = 0;
             for (int i = pin_; i < n; i++) {
                 total += h[(size_t)i];
                 above += i < first_ ? h[(size_t)i] : 0;
-                most += i < max_first_ ? h[(size_t)i] : 0;
             }
-            bar_ = thumb_of(top + pin_h, bottom_px_, flow_view > 0 ? flow_view : total - most, total, above);
+            bar_ = thumb_of(top + pin_h, bottom_px_, view_h, total, above);
         }
     }
     want_on_ = false;
-    skip_px_ = skip_px;
-    int at_now = scrolls_ ? std::max(view_px(), 0) : first_;
-    bool moved = off_was >= 0 && ran == scrolls_ &&
-                 (at_now != off_was || (!scrolls_ && (relaid ? skip_from : skip_) != drawn_skip_));
-    fade_.track(bar_, moved || held(), now);
+    int at_now = rp_.on ? std::max(rp_.view(), 0) : first_;
+    fade_.track(bar_, (off_was >= 0 && ran == rp_.on && at_now != off_was) || held(), now);
     if (!held())
         fade_.release(now);
     drawn_first_ = at_now;
-    drawn_skip_ = skip_;
     thumb_ = bar_.faded(fade_.at(now));
     drawn_at_ = now;
 }
 
+void Menu::lay_stops(Fonts& f, const Styles& y)
+{
+    rp_.lines.clear();
+    if (form_ != Dialog || rp_.y.empty())
+        return;
+    int pitch = px(sz().settingsPitch), gap = fx_floor(y.item.px * tok::settingsSubPad);
+    for (int i = pin_; i < model_.count(); i++) {
+        size_t u = (size_t)i;
+        const TextStyle& s = row_style(y, i);
+        int at = rp_.y[(size_t)(i - pin_)], sbox = f.ascent(s.px) + f.descent(s.px),
+            cbox = f.ascent(y.count.px) + f.descent(y.count.px);
+        rp_.lines.push_back(at);
+        if (i >= lead_)
+            continue;
+        at += (i > 0 && u < gaps_.size() && gaps_[u] ? gap : 0) + (pitch - sbox) / 2;
+        for (size_t k = 1; k < row_b_[u].lines.size(); k++)
+            rp_.lines.push_back(at += sbox);
+        at += sbox;
+        for (const SubPart& p : sub_b_[u])
+            for (size_t k = 0; k < p.b.lines.size(); k++, at += cbox)
+                rp_.lines.push_back(at);
+    }
+    rp_.lines.push_back(rp_.total());
+}
+
+int Menu::shows_at(int i, int off) const
+{
+    const std::vector<int>& at = rp_.stops();
+    int y0 = rp_.y[(size_t)(i - pin_)], y1 = rp_.y[(size_t)(i - pin_) + 1];
+    if (y0 < off)
+        return y0;
+    if (y1 <= off + rp_.h)
+        return off;
+    return std::min(*std::lower_bound(at.begin(), at.end(), y1 - rp_.h), y0);
+}
+
 void Menu::place_view(bool fresh)
 {
-    pos64 lim = px_pos(total_ - win_h_);
-    if (scroll_.limit() != lim)
-        scroll_.set_limit(lim);
-    int rows = (int)y_.size() - 1, fr = std::clamp(list_.focus_row() - pin_, 0, rows - 1);
+    pos64 lim = px_pos(rp_.total() - rp_.h);
+    if (rp_.s.limit() != lim)
+        rp_.s.set_limit(lim);
+    int rows = (int)rp_.y.size() - 1, fr = std::clamp(list_.focus_row(), pin_, pin_ + rows - 1);
     if (want_on_)
-        scroll_.set(px_pos(y_[(size_t)std::clamp(want_.first - pin_, 0, rows - 1)] + want_.sub));
-    if (!free_ && !read_only_ && !moves() && (fresh || want_on_ || list_.focus_row() != placed_focus_)) {
-        int off = px64(scroll_.pos_in()), y0 = y_[(size_t)fr], y1 = y_[(size_t)fr + 1], to = off;
-        if (y0 < off) {
-            to = y0;
-        } else if (y1 > off + win_h_) {
-            int from = fr;
-            while (from > 0 && y1 - y_[(size_t)from - 1] <= win_h_)
-                from--;
-            to = y_[(size_t)from];
-        }
+        rp_.s.set(px_pos(rp_.y[(size_t)std::clamp(want_.first - pin_, 0, rows - 1)] + want_.sub));
+    if (!free_ && !read_only_ && !busy(false) && (fresh || want_on_ || list_.focus_row() != placed_focus_)) {
+        int off = px64(rp_.s.pos_in()), to = shows_at(fr, off);
         if (to != off)
-            scroll_.set(px_pos(to));
+            rp_.s.set(px_pos(to));
     }
     placed_focus_ = list_.focus_row();
 }
 
 void Menu::lay_rows()
 {
-    int top = title_h_ + bounds_.y0 + px(tok::edge), n = model_.count(), off = view_px(), rt = top;
-    Rect win = window();
+    int n = model_.count(), top = rp_.top;
+    for (int i = 0; i < pin_; i++)
+        top -= h_[(size_t)i];
+    int rt = top;
+    Rect win = rp_.window();
     rows_.clear();
     ends_.clear();
     auto put = [&](int i, Rect r) {
@@ -665,11 +682,10 @@ void Menu::lay_rows()
     }
     first_ = std::max(first_, pin_);
     shown_ = (int)rows_.size();
-    bar_ = thumb_held(thumb_of(win_y_, bottom_px_, win_h_, total_, off), scroll_);
+    bar_ = thumb_held(thumb_of(rp_.top, bottom_px_, rp_.h, rp_.total(), rp_.view()), rp_.s);
 }
 
-void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh, int skip_px, const RowInk& ink,
-                    int64_t now)
+void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh, const RowInk& ink, int64_t now)
 {
     const TextStyle &vs = y.value, &cs = y.count, &s = row_style(y, i);
     Rect keep = c.clip();
@@ -677,14 +693,7 @@ void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh,
     size_t u = (size_t)i;
     int gap = fx_floor(y.item.px * tok::settingsSubPad), sbox = f.ascent(s.px) + f.descent(s.px);
     int g = rh == h_[u] && u < gaps_.size() && gaps_[u] ? gap : 0;
-    int base = rt - skip_px + g + (pitch - sbox) / 2 + f.ascent(s.px);
-    int ct = skip_px > 0 ? rt + g + (pitch - sbox) / 2 : rt;
-    auto hid = [&](int b0, int lbox, int desc, size_t n) {
-        size_t k = 0;
-        while (k < n && b0 + (int)k * lbox + desc <= ct)
-            k++;
-        return k;
-    };
+    int base = rt + g + (pitch - sbox) / 2 + f.ascent(s.px);
     int clip_x = kPortraitW - edge;
     if (vx_[u] != INT_MIN) {
         const TextBlock& vb = val_b_[u];
@@ -695,13 +704,12 @@ void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh,
         if (under_[u])
             vy = base + (std::max(1, (int)row_b_[u].lines.size()) - 1) * sbox + f.descent(s.px) + f.ascent(vs.px);
         draw_block(c, f, value_style(y, i), values_[u], vb, to64(canvas_w() - tok::edge), vy, box,
-                   Rect{edge, ct, kPortraitW, rt + rh}.intersect(keep), true,
-                   i == edit_ ? accent(ui_scheme()) : kWhite, ink.value,
-                   hid(vy, box, f.descent(vs.px), vb.lines.size()));
+                   Rect{edge, rt, kPortraitW, rt + rh}.intersect(keep), true,
+                   i == edit_ ? accent(ui_scheme()) : kWhite, ink.value);
         if (!under_[u])
             clip_x = (vx_[u] >> 6) - px(tok::gutter);
     }
-    Rect clip = Rect{0, ct, clip_x, rt + rh}.intersect(keep);
+    Rect clip = Rect{0, rt, clip_x, rt + rh}.intersect(keep);
     bool swatch = swatch_row(i);
     const TextBlock& tb = row_b_[u];
     const std::string& t = model_.items[u];
@@ -709,11 +717,11 @@ void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh,
         if (glow_.key() != i)
             glow_.down(i, now);
         std::vector<GlowText> gt;
-        for (size_t k = hid(base, sbox, f.descent(s.px), tb.lines.size()); k < tb.lines.size(); k++) {
+        for (size_t k = 0; k < tb.lines.size(); k++) {
             gt.push_back({s, {}, edge64, base + (int)k * sbox});
             glow_line(gt.back(), t, tb.lines[k].first, tb.lines[k].second);
         }
-        glow_.draw(c, f, gt, gt.size(), Rect{0, ct, clip_x, rt + rh}, {}, now);
+        glow_.draw(c, f, gt, gt.size(), Rect{0, rt, clip_x, rt + rh}, {}, now);
     }
     if (swatch) {
         int side = s.px, sx = edge, sy = rt + (pitch - side) / 2, b = px(tok::focus_border);
@@ -723,7 +731,7 @@ void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh,
             border(c, sq.grow(2 * b), b, kWhite, alpha256(tok::alpha_full));
     } else {
         draw_block(c, f, s, t, tb, edge64, base, sbox, clip, false, i == mark_ ? accent(ui_scheme()) : kWhite,
-                   ink.text, hid(base, sbox, f.descent(s.px), tb.lines.size()));
+                   ink.text);
     }
     if (!sub_b_[u].empty()) {
         int sb = base + (std::max(1, (int)tb.lines.size()) - 1) * sbox + f.descent(s.px) + f.ascent(cs.px);
@@ -732,10 +740,24 @@ void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh,
         int cbox = f.ascent(cs.px) + f.descent(cs.px);
         int a = alpha256(sz().listCount.alpha) * (i < lead_ ? 256 : ink.text) >> 8;
         for (const SubPart& p : sub_b_[u]) {
-            draw_block(c, f, cs, p.text, p.b, edge64, sb, cbox, clip, false, kWhite, a,
-                       hid(sb, cbox, f.descent(cs.px), p.b.lines.size()));
+            draw_block(c, f, cs, p.text, p.b, edge64, sb, cbox, clip, false, kWhite, a);
             sb += (int)p.b.lines.size() * cbox;
         }
+    }
+    c.set_clip(keep);
+}
+
+void Menu::draw_notes(Canvas& c, Fonts& f, const TextStyle& s, int top, int a)
+{
+    int nbox = f.ascent(s.px) + f.descent(s.px), npad = (px(sz().settingsPitch) - nbox) / 2;
+    Rect keep = c.clip(), in = Rect{0, top, kPortraitW - px(tok::edge), top + np_.total()}.intersect(keep);
+    c.set_clip(in);
+    for (size_t u = 0; u < nr_.size(); u++) {
+        if (top + np_.y[u + 1] + nbox <= in.y0 || top + np_.y[u] - nbox >= in.y1)
+            continue;
+        const NoteRow& r = nr_[u];
+        draw_line(c, f, s, notes_[r.k], note_b_[r.k], (size_t)r.line, to64(tok::edge),
+                  top + np_.y[u + 1] - r.h + (r.line > 0 ? 0 : npad) + f.ascent(s.px), kWhite, a);
     }
     c.set_clip(keep);
 }
@@ -751,7 +773,7 @@ Rect Menu::render_placed(Canvas& c, Fonts& f, int64_t now, bool thumb)
     const Styles sty = styles();
     const TextStyle &ts = sty.title, &ms = sty.mixed;
     Rect keep = c.clip();
-    int pitch = px(sz().settingsPitch), edge = px(tok::edge), edge64 = to64(tok::edge);
+    int edge = px(tok::edge), edge64 = to64(tok::edge);
     if (form_ == Sheet)
         c.fill(bounds_, tok::color_bgElevated);
     else
@@ -761,32 +783,19 @@ Rect Menu::render_placed(Canvas& c, Fonts& f, int64_t now, bool thumb)
         draw_block(c, f, ts, title_, title_b_, edge64, title_base_, f.ascent(ts.px) + f.descent(ts.px), clip, false,
                    kWhite, alpha256(role::dialogTitle.alpha));
     }
-    if (notes_h_ > 0) {
-        int nt = notes_top_, ny = nt, npad = (pitch - f.ascent(ms.px) - f.descent(ms.px)) / 2;
-        fx na = tok::type_dialogItem_alphaDim;
-        Rect clip = Rect{0, nt, kPortraitW - edge, nt + notes_h_}.intersect(keep);
-        c.set_clip(clip);
-        for (size_t u = (size_t)notes_first_; u < nr_.size(); u++) {
-            const NoteRow& r = nr_[u];
-            bool head = u == (size_t)notes_first_;
-            int uh = r.h + (!head ? r.g : r.line > 0 ? npad : 0);
-            if (!head && ny + uh > nt + notes_h_)
-                break;
-            int at = ny + uh - r.h;
-            draw_line(c, f, ms, notes_[r.k], note_b_[r.k], (size_t)r.line, edge64,
-                      at + (r.line > 0 ? 0 : npad) + f.ascent(ms.px), kWhite, alpha256(na));
-            ny += uh;
-        }
+    if (np_.h > 0) {
+        c.set_clip(np_.window().intersect(keep));
+        draw_notes(c, f, ms, np_.top - np_.view(), alpha256(tok::type_dialogItem_alphaDim));
         c.set_clip(keep);
     }
     for (size_t k = 0; k < rows_.size(); k++) {
         int i = rows_[k].first;
         Rect r = rows_[k].second;
-        bool line = line_row(i), part = scrolls_ && i >= pin_;
+        bool line = line_row(i), part = rp_.on && i >= pin_;
         if (r.intersect(keep).empty())
             continue;
         RowInk ink;
-        ink.glow = i == press_ && !(apart_ && scrolls_);
+        ink.glow = i == press_baked();
         ink.text = ink.glow ? 256
                             : alpha256(line ? line_alpha(i)
                                             : list_.row_alpha(i, now, tok::type_dialogItem_alpha,
@@ -796,9 +805,8 @@ Rect Menu::render_placed(Canvas& c, Fonts& f, int64_t now, bool thumb)
                                         : list_.row_alpha(i, now, tok::settingsValueFocused, tok::settingsValueDim));
         ink.ring = !read_only_ && i == list_.focus_row();
         if (part)
-            c.set_clip(window().intersect(keep));
-        draw_row(c, f, sty, i, part ? row_top(i) : r.y0, part ? row_h(i) : r.y1 - r.y0, k == 0 ? skip_px_ : 0, ink,
-                 now);
+            c.set_clip(rp_.window().intersect(keep));
+        draw_row(c, f, sty, i, part ? row_top(i) : r.y0, part ? row_h(i) : r.y1 - r.y0, ink, now);
         c.set_clip(keep);
     }
     if (thumb)
@@ -819,13 +827,17 @@ void Menu::render_list(Canvas& c, Fonts& f, int a)
 {
     const Styles sty = styles();
     Rect keep = c.clip();
-    for (int i = pin_; scrolls_ && i < model_.count(); i++) {
-        int y = y_[(size_t)(i - pin_)];
+    if (live_notes_) {
+        draw_notes(c, f, sty.mixed, 0, alpha256(tok::type_dialogItem_alphaDim) * a >> 8);
+        return;
+    }
+    for (int i = pin_; rp_.on && i < model_.count(); i++) {
+        int y = rp_.y[(size_t)(i - pin_)];
         Rect r = Rect{0, y, kPortraitW, y + row_h(i)}.intersect(keep);
         if (r.empty())
             continue;
         c.set_clip(r);
-        draw_row(c, f, sty, i, y, row_h(i), 0, list_ink(i, a), 0);
+        draw_row(c, f, sty, i, y, row_h(i), list_ink(i, a), 0);
         c.set_clip(keep);
     }
 }
@@ -833,14 +845,14 @@ void Menu::render_list(Canvas& c, Fonts& f, int a)
 Rect Menu::press_rect() const
 {
     int i = press_;
-    if (!scrolls_ || i < pin_ || i >= model_.count() || swatch_row(i))
+    if (!rp_.on || live_notes_ || i < pin_ || i >= model_.count() || swatch_row(i))
         return {};
     size_t u = (size_t)i;
     int reach = glow_.reach(), x1 = std::min(tr_[u] + reach, kPortraitW - px(tok::edge));
     if (vx_[u] != INT_MIN && !under_[u])
         x1 = std::min(x1, (vx_[u] >> 6) - px(tok::gutter));
     int y = row_top(i), h = under_[u] ? value_top(i) : row_h(i);
-    return Rect{std::max(0, px(tok::edge) - reach), y, x1, y + h}.intersect(window());
+    return Rect{std::max(0, px(tok::edge) - reach), y, x1, y + h}.intersect(rp_.window());
 }
 
 void Menu::render_press(Canvas& c, Fonts& f, int64_t now)
@@ -849,8 +861,11 @@ void Menu::render_press(Canvas& c, Fonts& f, int64_t now)
         return;
     RowInk ink;
     ink.glow = true;
-    c.fill(c.clip(), tok::color_bgElevated);
-    draw_row(c, f, styles(), press_, row_top(press_), row_h(press_), 0, ink, now);
+    if (form_ == Sheet)
+        c.fill(c.clip(), tok::color_bgElevated);
+    else
+        c.ground(c.clip(), tok::color_black);
+    draw_row(c, f, styles(), press_, row_top(press_), row_h(press_), ink, now);
 }
 
 uint64_t Menu::head_key() const
@@ -858,8 +873,16 @@ uint64_t Menu::head_key() const
     uint64_t h = hash64(title_);
     for (size_t i = 0; i < (size_t)pin_; i++)
         h = hash64(i < values_.size() ? values_[i] : "", hash64(model_.items[i], h));
-    for (int v : {pin_, win_y_, win_h_, bottom_px_, panel_h()})
-        h = (h ^ (uint64_t)v) * 1099511628211ull;
+    auto mix = [&h](int v) { h = (h ^ (uint64_t)v) * 1099511628211ull; };
+    for (int v : {pin_, rp_.top, rp_.h, bottom_px_, panel_h()})
+        mix(v);
+    if (form_ == Sheet)
+        return h;
+    const Pane& still = live_notes_ ? rp_ : np_;
+    for (const std::string& t : live_notes_ ? model_.items : notes_)
+        h = hash64(t, h);
+    for (int v : {(int)live_notes_, np_.top, np_.h, still.total(), still.view()})
+        mix(v);
     return h;
 }
 
@@ -876,7 +899,12 @@ void Menu::row_stamps(std::vector<RowStamp>& out) const
     auto style = [&](uint64_t h, const TextStyle& s) {
         return mix(mix(mix(mix(h, (uint64_t)s.px), (uint64_t)s.weight), (uint64_t)s.track64), (uint64_t)s.tcase);
     };
-    for (int i = pin_; scrolls_ && i < model_.count(); i++) {
+    for (size_t u = 0; live_notes_ && u < nr_.size(); u++) {
+        const NoteRow& r = nr_[u];
+        uint64_t h = style(mix(1469598103934665603ull, hash64(notes_[r.k])), sty.mixed);
+        out.push_back({mix(mix(h, (uint64_t)r.line), (uint64_t)lay_ready_), np_.y[u], np_.y[u + 1]});
+    }
+    for (int i = pin_; rp_.on && !live_notes_ && i < model_.count(); i++) {
         size_t u = (size_t)i;
         RowInk ink = list_ink(i, 256);
         uint64_t h = mix(1469598103934665603ull, hash64(model_.items[u]));
@@ -892,7 +920,7 @@ void Menu::row_stamps(std::vector<RowStamp>& out) const
             h = block(mix(h, hash64(p.text)), p.b);
         if (swatch_row(i))
             h = mix(h, swatches_[(size_t)(i - lead_)]);
-        out.push_back({h, y_[(size_t)(i - pin_)], y_[(size_t)(i - pin_) + 1]});
+        out.push_back({h, rp_.y[(size_t)(i - pin_)], rp_.y[(size_t)(i - pin_) + 1]});
     }
 }
 
@@ -940,9 +968,13 @@ int Menu::ink_spans(int y0, int y1, int64_t now, int baked, InkSpan* out, int ca
         fx a = list_.row_alpha(i, now, full, dim), was = i == baked ? full : dim;
         return alpha256(baked < 0 ? a : a >= was ? kOne : fx_div(a, was));
     };
-    for (int i = pin_; scrolls_ && i < model_.count(); i++) {
+    if (live_notes_) {
+        put(Rect{0, y0, kPortraitW, y1}, 256);
+        return n;
+    }
+    for (int i = pin_; rp_.on && i < model_.count(); i++) {
         size_t u = (size_t)i;
-        int a = y_[(size_t)(i - pin_)], b = y_[(size_t)(i - pin_) + 1];
+        int a = rp_.y[(size_t)(i - pin_)], b = rp_.y[(size_t)(i - pin_) + 1];
         if (b <= y0 || a >= y1)
             continue;
         bool still = line_row(i) || swatch_row(i);
@@ -967,7 +999,7 @@ int Menu::ink_spans(int y0, int y1, int64_t now, int baked, InkSpan* out, int ca
 Rect Menu::swatch_ring() const
 {
     int i = list_.focus_row();
-    if (!scrolls_ || read_only_ || i < pin_ || !swatch_row(i))
+    if (!rp_.on || read_only_ || i < pin_ || !swatch_row(i))
         return {};
     int pitch = px(sz().settingsPitch), side = row_style(styles(), i).px, x = px(tok::edge);
     int y = row_top(i) + (pitch - side) / 2;
@@ -976,24 +1008,30 @@ Rect Menu::swatch_ring() const
 
 Menu::At Menu::at() const
 {
-    if (!scrolls_)
+    if (!rp_.on)
         return {first_, 0, free_};
-    int k = std::clamp(first_ - pin_, 0, (int)y_.size() - 2);
-    return {first_, std::max(view_px(), 0) - y_[(size_t)k], free_};
+    int k = std::clamp(first_ - pin_, 0, (int)rp_.y.size() - 2);
+    return {first_, std::max(rp_.view(), 0) - rp_.y[(size_t)k], free_};
 }
 
 ThumbMap Menu::edge_map() const
 {
-    return scrolls_ ? thumb_map(px_pos(win_y_), px_pos(bottom_px_), px_pos(win_h_), px_pos(total_)) : ThumbMap{};
+    return rp_.on && !grip_notes_
+               ? thumb_map(px_pos(rp_.top), px_pos(bottom_px_), px_pos(rp_.h), px_pos(rp_.total()))
+               : ThumbMap{};
 }
 
 bool Menu::grab(fx x, fx y, int64_t at, int64_t now)
 {
-    int was = view_px();
-    caught_ = scroll_.grab(at);
-    if (laid_ && view_px() != was)
+    grip_notes_ = takes_notes(y);
+    Pane &p = grip(), &other = grip_notes_ ? rp_ : np_;
+    int was = rp_.view();
+    if (!other.s.returning())
+        other.s.stop();
+    caught_ = p.s.grab(at) && (!grip_notes_ || notes_hit(y));
+    if (laid_ && rp_.on && rp_.view() != was)
         lay_rows();
-    edge_.press(x, y, edge_map(), scroll_.pos(), fade_.at(now) > 0);
+    edge_.press(x, y, edge_map(), p.s.pos(), fade_.at(now) > 0);
     caught_ = caught_ || edge_.on_thumb();
     touch_ = Touch::Down;
     last_y_ = y;
@@ -1006,6 +1044,7 @@ bool Menu::drag(fx x, fx y, fx x0, fx y0, int64_t at, int64_t now)
 {
     if (!laid_ || touch_ == Touch::Up || touch_ == Touch::Off)
         return false;
+    Pane& p = grip();
     vel_.add(at, y);
     int way = y < last_y_ ? 1 : y > last_y_ ? -1 : heading_;
     heading_ = edge_.on() ? heading_ : way;
@@ -1017,45 +1056,46 @@ bool Menu::drag(fx x, fx y, fx x0, fx y0, int64_t at, int64_t now)
         touch_ = axis_of(dx, dy) == Axis::Horizontal ? Touch::Off : Touch::Drag;
         if (touch_ != Touch::Drag)
             return false;
-        edge_.press(x0, y0, edge_map(), scroll_.pos(), false);
-        if (edge_.begin(scroll_, edge_map(), x, y, at)) {
+        edge_.press(x0, y0, edge_map(), p.s.pos(), false);
+        if (edge_.begin(p.s, edge_map(), x, y, at)) {
             heading_ = y > y0 ? 1 : -1;
             lay_rows();
         } else {
-            scroll_.begin(y, at);
+            p.s.begin(y, at);
         }
         return true;
     }
-    if (edge_.on() && !edge_.follow(scroll_, edge_map(), x)) {
+    if (edge_.on() && !edge_.follow(p.s, edge_map(), x)) {
         touch_ = Touch::Off;
         edge_.drop();
-        scroll_.end_drag();
+        p.s.end_drag();
         return true;
     }
-    int was = view_px();
-    pos64 from = scroll_.pos();
-    scroll_.drag(y, at);
+    int was = p.view();
+    pos64 from = p.s.pos();
+    p.s.drag(y, at);
     if (edge_.on()) {
-        pos64 to = scroll_.map_aim(), by = to == scroll_.pos() ? to - from : to - scroll_.pos();
+        pos64 to = p.s.map_aim(), by = to == p.s.pos() ? to - from : to - p.s.pos();
         heading_ = by > 0 ? 1 : by < 0 ? -1 : heading_;
     }
-    return scrolled(was, now) || held_back();
+    return scrolled(p, was, now) || p.s.held_back();
 }
 
 bool Menu::release(fx y, int64_t at, int64_t now, bool stop)
 {
+    Pane& p = grip();
     Touch was = std::exchange(touch_, Touch::Up);
     bool caught = std::exchange(caught_, false);
-    bool edge = was == Touch::Drag && edge_.on(), lost = edge_.lost(scroll_);
+    bool edge = was == Touch::Drag && edge_.on(), lost = edge_.lost(p.s);
     edge_.drop();
     if (was == Touch::Drag) {
-        int px = view_px();
+        int px = p.view();
         vel_.add(at, y);
         if (stop || lost)
-            scroll_.end_drag();
+            p.s.end_drag();
         else
-            scroll_.release(now, vel_);
-        if (laid_ && (edge || view_px() != px))
+            p.s.release(now, vel_);
+        if (laid_ && !grip_notes_ && (edge || p.view() != px))
             lay_rows();
     }
     return caught || was == Touch::Drag || was == Touch::Off;
@@ -1065,8 +1105,8 @@ void Menu::drop_touch(int64_t now)
 {
     bool edge = edge_dragging();
     if (std::exchange(touch_, Touch::Up) == Touch::Drag)
-        scroll_.release(now, 0);
-    scroll_.give_up();
+        grip().s.release(now, 0);
+    grip().s.give_up();
     caught_ = false;
     edge_.drop();
     if (laid_ && edge)
@@ -1075,36 +1115,38 @@ void Menu::drop_touch(int64_t now)
 
 bool Menu::advance(int64_t now)
 {
-    if (laid_ && edge_dragging() && !scroll_.moving()) {
-        int was = view_px();
-        scroll_.again();
-        return scrolled(was, now);
+    Pane& p = live();
+    int was = p.view();
+    if (laid_ && !turning() && edge_dragging() && !p.s.moving()) {
+        p.s.again();
+        return scrolled(p, was, now);
     }
-    if (laid_ && scroll_.late()) {
-        int was = view_px();
-        heading_ = scroll_.late_by() < 0 ? -1 : 1;
-        scroll_.catch_up();
-        return scrolled(was, now) || !scroll_.late();
+    if (laid_ && p.s.late()) {
+        heading_ = p.s.late_by() < 0 ? -1 : 1;
+        p.s.catch_up();
+        return scrolled(p, was, now) || !p.s.late();
     }
-    if (!laid_ || !scroll_.moving())
+    if (!laid_ || !p.s.moving())
         return false;
-    if (int64_t v = scroll_.velocity())
+    if (int64_t v = p.s.velocity())
         heading_ = v > 0 ? 1 : -1;
-    int was = view_px();
-    scroll_.step(now);
-    return scrolled(was, now) || held_back() || !scroll_.moving();
+    p.s.step(now);
+    return scrolled(p, was, now) || p.s.held_back() || !p.s.moving();
 }
 
 void Menu::bound(int y0, int y1)
 {
-    pos64 lo = y0 <= 0 ? INT64_MIN : px_pos(y0), hi = y1 >= total_ ? INT64_MAX : px_pos(y1 - win_h_);
-    scroll_.bound(std::min(lo, scroll_.pos()), std::max(hi, scroll_.pos()));
+    Pane& p = live();
+    pos64 lo = y0 <= 0 ? INT64_MIN : px_pos(y0), hi = y1 >= p.total() ? INT64_MAX : px_pos(y1 - p.h);
+    p.s.bound(std::min(lo, p.s.pos()), std::max(hi, p.s.pos()));
 }
 
-bool Menu::scrolled(int was, int64_t now)
+bool Menu::scrolled(const Pane& p, int was, int64_t now)
 {
-    if (view_px() == was)
+    if (p.view() == was)
         return false;
+    if (&p == &np_)
+        return true;
     lay_rows();
     follow_focus(now);
     return true;
@@ -1112,10 +1154,11 @@ bool Menu::scrolled(int was, int64_t now)
 
 void Menu::follow_focus(int64_t now)
 {
-    int off = std::clamp(px64(scroll_.aim()), 0, total_ - win_h_), lo = -1, hi = -1;
+    int off = std::clamp(px64(rp_.s.animating() ? rp_.s.target() : rp_.s.aim()), 0, rp_.total() - rp_.h);
+    int lo = -1, hi = -1;
     for (int i = pin_; i < model_.count(); i++) {
         size_t k = (size_t)(i - pin_);
-        if (y_[k] < off || y_[k + 1] > off + win_h_)
+        if (rp_.y[k] < off || rp_.y[k + 1] > off + rp_.h)
             continue;
         lo = lo < 0 ? i : lo;
         hi = i;
@@ -1130,72 +1173,96 @@ void Menu::follow_focus(int64_t now)
     placed_focus_ = fr;
 }
 
-bool Menu::row_by(int delta)
+void Menu::settle()
 {
-    if (!laid_)
-        return false;
-    int off = std::clamp(view_px(), 0, total_ - win_h_), to = off;
-    int pitch = px(sz().settingsPitch), part = std::max(win_h_ - pitch, pitch);
-    for (int d = delta; d > 0; d--) {
-        auto it = std::upper_bound(y_.begin(), y_.end(), to);
-        int next = it == y_.end() ? total_ : *it;
-        to = next - to > win_h_ ? to + part : next;
+    for (Pane* p : {&rp_, &np_}) {
+        if (!p->s.late() && (!p->s.moving() || p->s.returning()))
+            continue;
+        int was = p->view();
+        p->s.stop();
+        if (p == &rp_ && laid_ && rp_.on && p->view() != was)
+            lay_rows();
     }
-    for (int d = delta; d < 0; d++) {
-        auto it = std::lower_bound(y_.begin(), y_.end(), to);
-        int prev = it == y_.begin() ? 0 : *(it - 1);
-        to = to - prev > win_h_ ? to - part : prev;
-    }
-    to = std::clamp(to, 0, total_ - win_h_);
+}
+
+bool Menu::pane_to(Pane& p, int to)
+{
+    int off = p.view_in();
+    to = std::clamp(to, 0, p.total() - p.h);
     if (to == off)
         return false;
-    scroll_.set(px_pos(to));
+    p.s.set(px_pos(to));
     heading_ = to > off ? 1 : -1;
+    if (&p == &np_)
+        return true;
     free_ = true;
     lay_rows();
     return true;
 }
 
-bool Menu::scroll_to(int first, int64_t now)
+bool Menu::pane_by(Pane& p, int delta)
 {
-    int n = model_.count();
-    if (scrolls_)
-        return row_by(first - first_);
-    if (shown_ >= n)
+    if (!laid_ || !p.on)
         return false;
-    first = std::clamp(first, pin_, std::max(pin_, max_first_));
-    if (first == first_)
+    const std::vector<int>& at = p.stops();
+    int to = p.view_in(), pitch = px(sz().settingsPitch), part = std::max(p.h - pitch, pitch);
+    bool parts = p.lines.empty();
+    for (int d = delta; d > 0; d--) {
+        auto it = std::upper_bound(at.begin(), at.end(), to);
+        int next = it == at.end() ? p.total() : *it;
+        to = parts && next - to > p.h ? to + part : next;
+    }
+    for (int d = delta; d < 0; d++) {
+        auto it = std::lower_bound(at.begin(), at.end(), to);
+        int prev = it == at.begin() ? 0 : *(it - 1);
+        to = parts && to - prev > p.h ? to - part : prev;
+    }
+    return pane_to(p, to);
+}
+
+bool Menu::body_by(int delta, bool line)
+{
+    if (!laid_ || !rp_.on)
         return false;
-    if (first < first_ && first < lead_) {
-        skip_ = INT_MAX;
-        skip_row_ = first;
-    }
-    first_ = first;
-    if (!swatches_.empty() || flow_ || first_ + shown_ - pin_ <= lead_ || first_ >= tail()) {
-        free_ = true;
-        return true;
-    }
-    int fr = std::clamp(list_.focus_row(), first_, std::min(first_ + shown_ - pin_, tail()) - 1);
-    if (fr != list_.focus_row())
-        list_.set_focus(fr, 0, now, false);
-    return true;
+    int off = rp_.view_in();
+    size_t k = (size_t)(std::upper_bound(rp_.y.begin(), rp_.y.end() - 1, off) - rp_.y.begin()) - 1;
+    if (line)
+        return pin_ + (int)k < lead_ && (delta > 0 ? rp_.y[k + 1] - off > rp_.h : off > rp_.y[k]) &&
+               pane_by(rp_, delta);
+    k -= off == rp_.y[k] && k > 0;
+    const std::vector<int>& at = rp_.stops();
+    return pane_to(rp_, std::min(off, *std::lower_bound(at.begin(), at.end(),
+                                                        std::max(rp_.y[k], rp_.y[k + 1] - rp_.h))));
 }
 
 bool Menu::readable(int i) const
 {
     if (!laid_ || row_rect(i).empty())
         return false;
-    return !scrolls_ || i < pin_ ||
-           (row_top(i) + pad_ >= win_y_ && row_top(i) + row_h(i) - pad_ <= win_y_ + win_h_);
+    return !rp_.on || i < pin_ ||
+           (row_top(i) + pad_ >= rp_.top && row_top(i) + row_h(i) - pad_ <= rp_.top + rp_.h);
+}
+
+bool Menu::bring(int i, int64_t now)
+{
+    if (form_ != Dialog || !laid_ || !rp_.on || i < pin_ || readable(i))
+        return false;
+    int off = rp_.view_in(), to = shows_at(i, off);
+    focus_row(i, now);
+    free_ = true;
+    rp_.s.animate(now, px_pos(to), ms_of(tok::motion_scroll), Curve::EaseIn);
+    heading_ = to > off ? 1 : -1;
+    return true;
 }
 
 bool Menu::reveal_focus()
 {
-    if (!free_ || !swatches_.empty() || readable(list_.focus_row()))
+    bool owed = form_ == Dialog && laid_ && !free_ && placed_focus_ != list_.focus_row();
+    if ((!free_ && !owed) || !swatches_.empty() || readable(list_.focus_row()))
         return false;
-    if (dragging())
+    if (owed || dragging())
         return true;
-    scroll_.stop();
+    rp_.s.stop();
     free_ = false;
     placed_focus_ = -1;
     return true;
@@ -1203,44 +1270,54 @@ bool Menu::reveal_focus()
 
 bool Menu::runs_on(int i)
 {
-    if (!scroll_.returning())
+    if (!rp_.s.returning())
         return false;
-    int off = px64(scroll_.target());
-    if (y_[(size_t)(i - pin_)] >= off && y_[(size_t)(i - pin_) + 1] <= off + win_h_)
+    int off = px64(rp_.s.target());
+    if (rp_.y[(size_t)(i - pin_)] >= off && rp_.y[(size_t)(i - pin_) + 1] <= off + rp_.h)
         return true;
-    scroll_.stop();
+    rp_.s.stop();
     return false;
+}
+
+bool Menu::notes_by(int delta)
+{
+    if (!np_.on || dragging() ||
+        (delta > 0 && (list_.focus_row() != model_.count() - 1 || !readable(list_.focus_row()))))
+        return false;
+    settle();
+    int was = np_.view();
+    np_.s.stop();
+    return pane_by(np_, delta) || np_.view() != was;
 }
 
 bool Menu::step(int delta, int64_t now, bool hold)
 {
     if (dragging())
         return false;
-    if (scroll_.late() || (gliding() && !scroll_.returning()))
-        scroll_.stop();
+    settle();
+    if (read_only_ && !rp_.on) {
+        int first = std::clamp(first_ + delta, 0, max_first_);
+        return std::exchange(first_, first) != first;
+    }
     if (read_only_)
-        return scroll_to(first_ + delta, now);
-    if (!hold && delta > 0 && tail_hidden_) {
-        skip_++;
+        return pane_by(rp_, delta);
+    bool body = form_ == Dialog && !hold;
+    if (body && (delta > 0 || free_ || list_.focus_row() <= lead_) && body_by(delta, true))
         return true;
-    }
-    if (!hold && delta < 0 && skip_ > 0 && (free_ || list_.focus_row() <= lead_)) {
-        skip_--;
-        free_ = true;
-        return true;
-    }
     int n = tail(), to = list_.focus_row() + delta;
     if (n < model_.count() && list_.focus_row() == n - 1) {
         if (delta > 0)
-            return scroll_to(first_ + delta, now);
-        bool cut = scrolls_ ? row_top(n - 1) < win_y_ : row_rect(n - 1).empty();
-        if (free_ && cut && scroll_to(first_ + delta, now))
+            return pane_by(rp_, delta);
+        bool cut = rp_.on && row_top(n - 1) + pad_ < rp_.top;
+        if (free_ && cut && pane_by(rp_, delta))
             return true;
     }
     bool above = lead_ > 0 && delta < 0 && !hold && to < lead_ && list_.focus_row() >= first_;
-    if (above && scroll_to(first_ + delta, now))
+    if (above && (body ? body_by(delta, false) : pane_by(rp_, delta)))
         return true;
-    if (reveal_focus())
+    if (above && body && np_.on && np_.view_in() > 0)
+        return false;
+    if (free_ && reveal_focus())
         return true;
     if (to >= lead_ && to < n) {
         bool moved = true;
@@ -1276,36 +1353,10 @@ bool Menu::title_hit(fx x, fx y) const
     return px_x >= title_rect_.x0 && px_x < title_rect_.x1 && px_y >= title_rect_.y0 && px_y < title_rect_.y1;
 }
 
-int Menu::rows_in(int from, fx dy, bool notes) const
-{
-    int n = notes ? (int)nr_.size() : (int)h_.size(), k = 0;
-    auto unit = [&](int r) {
-        size_t q = (size_t)r;
-        return fx_div(fx_int(notes ? nr_[q].h + nr_[q].g : h_[q]), ppu());
-    };
-    fx left = dy < 0 ? -dy : dy;
-    if (dy >= 0)
-        for (int i = std::max(from, 0); i < n && left >= unit(i); i++, k++)
-            left -= unit(i);
-    else
-        for (int i = std::min(from, n) - 1; i >= 0 && left >= unit(i); i--, k--)
-            left -= unit(i);
-    return k;
-}
-
-bool Menu::notes_to(int first)
-{
-    first = std::clamp(first, 0, notes_max_);
-    if (first == notes_first_)
-        return false;
-    notes_first_ = first;
-    return true;
-}
-
 bool Menu::notes_hit(fx y) const
 {
-    int py = fx_round(to_px(y)), nt = notes_top_;
-    return form_ == Dialog && notes_h_ > 0 && py >= nt && py < nt + notes_h_;
+    int py = fx_round(to_px(y));
+    return np_.h > 0 && py >= np_.top && py < np_.top + np_.h + notes_gap_;
 }
 
 int Menu::dialog_top() const { return px(tok::contentTop) - (room_ ? px(kRoomRise) : 0); }

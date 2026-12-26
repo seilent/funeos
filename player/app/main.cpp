@@ -6884,6 +6884,104 @@ std::string fonts_dir();
             broken = true;
         }
     };
+    auto pane_touch = [&](int at, bool notes, bool far, bool lift, int way = -1) {
+        acts.push_back({at, [&app, &broken, notes, far, lift, way](int t) {
+                            const Menu& u = app.menu();
+                            Rect r = u.row_rect(0);
+                            if (notes) {
+                                r.y0 = r.y1 = -1;
+                                for (int y = 0; y < kPortraitH; y++)
+                                    if (u.notes_hit(fx_div(fx_int(y), ppu()))) {
+                                        r.y0 = r.y0 < 0 ? y : r.y0;
+                                        r.y1 = y + 1;
+                                    }
+                            }
+                            if (app.overlay() != Over::Dialog || !u.scrolls() || r.y1 <= r.y0) {
+                                fprintf(stderr, "funeos: shot: the dialog has no %s to drag\n",
+                                        notes ? "change lines" : "rows");
+                                broken = true;
+                                return;
+                            }
+                            fx x = canvas_w() / 2, y = fx_div(fx_int((r.y0 + r.y1) / 2), ppu());
+                            app.event({Ev::TouchDown, t, x, y}, t);
+                            Rect w = u.window();
+                            int h = w.y1 - w.y0, d = far ? u.total_px() : std::min(h, u.total_px() - h) / 2;
+                            fx to = y + way * 2 * tok::touchSlop, end = to + way * fx_div(fx_int(d), ppu());
+                            app.event({Ev::TouchMove, t + 16, x, to}, t + 16);
+                            app.event({Ev::TouchMove, t + 32, x, end}, t + 32);
+                            app.event({Ev::TouchMove, t + 140, x, end}, t + 140);
+                            if (lift)
+                                app.event({Ev::TouchUp, t + 160, x, end}, t + 160);
+                        }});
+        at += far ? 1400 : 400;
+        acts.push_back({at - 50, [&app, &broken, far, way](int) {
+                            const Menu& u = app.menu();
+                            Rect w = u.window();
+                            int v = u.view_px(), end = u.total_px() - (w.y1 - w.y0);
+                            if (far ? v == (way > 0 ? 0 : end) : v > 0 && v < end)
+                                return;
+                            fprintf(stderr, "funeos: shot: the drag left the dialog at %d of %d px\n", v, end);
+                            broken = true;
+                        }});
+        return at;
+    };
+    auto pane_cut = [&](int at, bool tap) {
+        acts.push_back({at, [&app, &broken, tap](int t) {
+                            const Menu& u = app.menu();
+                            int no = (int)u.items().size() - 1;
+                            Rect r = u.row_rect(no);
+                            if (app.overlay() != Over::Dialog || r.empty() || u.readable(no) || u.focus() != no) {
+                                fprintf(stderr, "funeos: shot: the dialog has no cut, focused last button\n");
+                                broken = true;
+                                return;
+                            }
+                            fx x = canvas_w() / 2, y = fx_div(fx_int((r.y0 + r.y1) / 2), ppu());
+                            if (!tap) {
+                                app.event({Ev::KnobSelect, t}, t);
+                                return;
+                            }
+                            app.event({Ev::TouchDown, t, x, y}, t);
+                            app.event({Ev::TouchUp, t + 50, x, y}, t + 50);
+                        }});
+        acts.push_back({at + 400, [&app, &broken](int) {
+                            int no = (int)app.menu().items().size() - 1;
+                            if (app.overlay() == Over::Dialog && !app.overlay_closing() && app.menu().readable(no))
+                                return;
+                            fprintf(stderr, "funeos: shot: a cut last button answered or stayed cut\n");
+                            broken = true;
+                        }});
+        return at + 450;
+    };
+    auto pane_drag = [&](int at, const std::string& how) {
+        if (how == "cutselect" || how == "cuttap")
+            return pane_cut(at, how == "cuttap");
+        if (how == "cutdrag")
+            return pane_cut(pane_touch(pane_cut(at, false), false, true, true, 1), false);
+        if (how == "dragbody" || how == "dragnotes")
+            return pane_touch(at, how == "dragnotes", false, false);
+        if (how == "dragend")
+            return pane_touch(at, true, true, true);
+        if (how != "dragboth" && how != "dragpress" && how != "dragclose")
+            return at;
+        at = pane_touch(at, true, false, true);
+        if (how == "dragboth")
+            return pane_touch(at, false, false, false);
+        if (how == "dragclose") {
+            key(at, Ev::KnobDouble);
+            return at;
+        }
+        acts.push_back({at, [&app, &broken](int t) {
+                            int no = (int)app.menu().items().size() - 1;
+                            Rect r = app.menu().row_rect(no);
+                            fx y = fx_div(fx_int((r.y0 + r.y1) / 2), ppu());
+                            app.event({Ev::TouchDown, t, canvas_w() / 2, y}, t);
+                            if (app.menu().pressed() != no || app.menu().view_px() <= 0) {
+                                fprintf(stderr, "funeos: shot: the last button is not pressed over moved lines\n");
+                                broken = true;
+                            }
+                        }});
+        return at;
+    };
     auto focus_tile = [](Hub& h, int r, int c, int t) {
         ListView& pane = h.pane();
         pane.set_focus(r, c, t, false);
@@ -9905,6 +10003,8 @@ std::string fonts_dir();
                 key(at + 1120, Ev::KnobCw);
                 key(at + 1240, Ev::KnobCw);
                 at += 1240;
+            } else if (f.size() > 4) {
+                at = pane_drag(at + 1000, f[4]);
             }
 #endif
         } else if (how == "package" || how == "builtin") {
@@ -10052,35 +10152,8 @@ std::string fonts_dir();
                     key(at + 240, Ev::KnobCcw);
                     at += 240;
                 }
-                if (turns == "dragbody" || turns == "dragnotes") {
-                    bool notes = turns == "dragnotes";
-                    acts.push_back({at + 1000, [&app, &broken, notes](int t) {
-                                        const Menu& mn = app.menu();
-                                        Rect r = mn.row_rect(0);
-                                        int y0 = r.y0, y1 = r.y1;
-                                        if (notes) {
-                                            y0 = y1 = -1;
-                                            for (int py = 0; py < kPortraitH; py++)
-                                                if (mn.notes_hit(fx_div(fx_int(py), ppu()))) {
-                                                    y0 = y0 < 0 ? py : y0;
-                                                    y1 = py + 1;
-                                                }
-                                        }
-                                        fx x = canvas_w() / 2, y = fx_div(fx_int((y0 + y1) / 2), ppu());
-                                        if (app.overlay() != Over::Dialog || y1 <= y0 || mn.notes_hit(y) != notes ||
-                                            (!notes && !mn.lead_hit(y))) {
-                                            fprintf(stderr, "funeos: shot: the ask has no %s to drag\n",
-                                                    notes ? "change lines" : "body");
-                                            broken = true;
-                                            return;
-                                        }
-                                        fx d = fx_div(fx_int(y1 - y0), ppu());
-                                        app.event({Ev::TouchDown, t, x, y}, t);
-                                        app.event({Ev::TouchMove, t + 16, x, y - d}, t + 16);
-                                        app.event({Ev::TouchUp, t + 32, x, y - d}, t + 32);
-                                    }});
-                    at += 1000;
-                }
+                if (turns.compare(0, 4, "drag") == 0 || turns.compare(0, 3, "cut") == 0)
+                    at = pane_drag(at + 1000, turns);
             } else if (m == "notice") {
                 acts.push_back({at, [&shot_prefs](int t) {
                                     Prefs p = shot_prefs.get();
@@ -10120,17 +10193,20 @@ std::string fonts_dir();
                         {at, [&app](int t) { app.link_update_ready(t, false, board::kUpdateFile, "", "", 0); }});
                     at += 300;
                 }
-                acts.push_back({at, [&app](int t) {
+                std::string n = f.size() > 4 ? f[4] : "1";
+                acts.push_back({at, [&app, n](int t) {
                                     SysEvent e{SysEvent::UpdateReady};
                                     e.upt.name = board::kUpdateFile;
                                     e.upt.version = "v0.6.0";
                                     e.upt.sign = UptSign::Signed;
-                                    for (const FwChange& c : shot_news("1"))
+                                    for (const FwChange& c : shot_news(n))
                                         for (const std::string& l : c.lines)
-                                            e.upt.changes += e.upt.version + " " + l + "\n";
+                                            e.upt.changes += (n == "16" ? c.version : e.upt.version) + " " + l + "\n";
                                     app.sys_event(e, t);
                                 }});
                 at += 300;
+                if (f.size() > 5)
+                    at = pane_drag(at + 1000, f[5]);
             } else if (m == "low") {
                 acts.push_back({at, [&app](int t) { app.set_unit_low(true, t); }});
             } else if (m == "result") {
@@ -11809,6 +11885,8 @@ std::string fonts_dir();
                 for (int i = 0; i < 4; i++)
                     key(at + 600 + i * 120, Ev::KnobCw);
                 at += 1080;
+            } else if (f.size() > 3 && f[3] == "drag") {
+                at = pane_touch(at + 600, false, false, false);
             }
         } else if (what == "display" || what == "settings" || what == "trip" || what == "liveon") {
             at = knob(1000, 5) + 120;
@@ -13734,7 +13812,7 @@ std::string fonts_dir();
         if (file_turns || file_up)
             acts.push_back({to + 1800, [&app, &broken](int t) {
                                 int fi = app.menu().focus();
-                                if (app.overlay() != Over::Dialog || !app.menu().row_rect(fi).empty())
+                                if (app.overlay() != Over::Dialog || app.menu().readable(fi))
                                     return;
                                 app.event({Ev::KnobCcw, t}, t);
                                 if (app.overlay() != Over::Dialog || app.menu().focus() != fi) {
@@ -13748,7 +13826,7 @@ std::string fonts_dir();
                                 bool seen = app.overlay() == Over::Dialog;
                                 for (size_t i = 0; seen && i < d.size(); i++)
                                     if (d[i] == kYes || d[i] == kNo)
-                                        seen = !app.menu().row_rect((int)i).empty();
+                                        seen = app.menu().readable((int)i);
                                 app.event({Ev::KnobCcw, t}, t);
                                 int fi = app.menu().focus();
                                 if (!seen || fi < 0 || fi >= (int)d.size() || d[(size_t)fi] != kYes) {
@@ -19130,7 +19208,7 @@ std::string fonts_dir();
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], homeleave:MS[:drag[:X]|fling|rest|pull], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, hub:MS:booksonly, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS[:usb], "
-                        "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap|close]|focus:ROW[:earlong|earsplit|earthree|eqone|normal|quiet]|bgpick|led[:N[:sheet[:close]|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|favunread|favunreadoff|favunreadpick|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed][:ejected]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|imagenotice[:16[:scrolled]|long|row] (a30, a40, a50)|format[:confirm|unread|screen|done|fail]|recovery|powermenu|hold[:pick|set|row]|suspend[:jackin]|reboot], "
+                        "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap|close]|focus:ROW[:earlong|earsplit|earthree|eqone|normal|quiet]|bgpick|led[:N[:sheet[:close]|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|favunread|favunreadoff|favunreadpick|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed][:ejected]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|imagenotice[:16[:scrolled|dragnotes]|long|row] (a30, a40, a50)|format[:confirm|unread|screen|done|fail]|recovery|powermenu|hold[:pick|set|row]|suspend[:jackin]|reboot], "
                         "playlists:MS[:N|sheet|none|make|move|qsheet|qadd|qclear|qcleared|favclear|favcleared|npsheet|npremove|npadd|npadded|npsliver|play|unread|unreadopen|unreadrow|favunread], pledit:MS:pick|many|new|full|favfull|sheet|delete, plview:MS[:sheet|moved|fav|play|fav:play|favunread|empty|head:ja|ar|th|en|@TITLE (no play)|back], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag|headdrag[:aftertap|:bend]|listdrag[:aftertap|:bend]|ringback], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty|gone[:tap]|head|count|headclear|removed|removelast|tailgone|movemid|moveask|moverefused|moved], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp[:history]|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "

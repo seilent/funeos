@@ -982,6 +982,7 @@ public:
     int snap_step() const { return snap_.step; }
     GpuPost snap_post() const { return snap_.post; }
     uint32_t snap_seq() const { return snap_.seq; }
+    uint32_t last_post() const { return posted_seq_; }
     std::string snap_why() const
     {
         char b[200];
@@ -1053,7 +1054,6 @@ public:
     uint32_t serial_misses() const { return serial_misses_; }
     uint32_t evictions() const { return evictions_; }
     uint32_t resampled() const { return resampled_; }
-    uint32_t last_post() const { return posted_seq_; }
     bool posted_has(int key) const;
     bool warm_has(int key) const;
     void shot_evict(int key);

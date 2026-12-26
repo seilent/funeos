@@ -1461,6 +1461,7 @@ const std::vector<MotionCase>& motion_cases()
          {{600, {}, MotionAct::Fling}, {800, {}, kKey, Ev::Next}}},
         {"npnothing", 5000, {S::Np, 0, false, false, false, true}, {}},
         {"npphone", 1500, {S::Np, 1, true}, {}},
+        {"npphonenext", 6400, {S::Np, 1, true}, {}},
         {"npgrow", 2000, {S::Home, 1, true, false, false, false, false, 0, 110, true, true}, {{600, {H::Hero, 0}}}},
         {"npshrink", 2000, np110, {{600, {}, kEdge}}},
         {"npseek", 4000, np110,
@@ -2979,10 +2980,12 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
             BtPlayer pl;
             pl.path = ph + "/player0";
             pl.device = ph;
-            pl.title = has("long")    ? "A Song Title Long Enough To Clip At The Right Edge Of The Screen"
+            pl.title = has("second")  ? "Second Act"
+                       : has("long")  ? "A Song Title Long Enough To Clip At The Right Edge Of The Screen"
                        : has("cases") ? "Où ça brûle, señor, à Jönköpé"
                                       : "Wildfire Bend";
-            pl.artist = has("long")     ? "An Artist Name Long Enough To Clip At The Right Edge"
+            pl.artist = has("second")   ? "Paper Boats"
+                        : has("long")   ? "An Artist Name Long Enough To Clip At The Right Edge"
                         : has("notail") ? "Élan Ünal"
                         : has("plain")  ? "Mara Hollis"
                         : has("cases")  ? "Şengül Çağrı"
@@ -2994,7 +2997,7 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
             pl.shuffle = has("noshuffle") ? "" : has("shuffle") ? "alltracks" : "off";
             pl.repeat = has("norepeat") ? "" : has("repeat") ? "alltracks" : has("one") ? "singletrack" : "off";
             if (!has("nodur")) {
-                pl.track = 4;
+                pl.track = has("second") ? 5 : 4;
                 pl.tracks = 11;
                 pl.duration = 243000;
             }
@@ -18109,6 +18112,14 @@ std::string fonts_dir();
                                 (long long)in, (int)reload_lib(true));
                     };
                 }
+                if (name == "npphonenext")
+                    for (int i = 0; i < 3; i++)
+                        acts.push_back({end + 800 + 1600 * i, [&app, i](int t) {
+                                            std::vector<std::string> fl = {"active", i == 1 ? "first" : "second"};
+                                            if (i < 2)
+                                                fl.push_back("art");
+                                            shot_model(app, fl, t);
+                                        }});
                 if (name == "switchrx") {
                     app.set_bt(&shot_bt_send);
                     acts.push_back({0, [&app](int t) { shot_model(app, {"last"}, t); }});
@@ -19286,7 +19297,8 @@ std::string fonts_dir();
                         "npendalbum: the same to 2700, turns down at 2700, 2800 and 2900, a Play tap at 3000 (Go "
                         "to album) and an edge swipe at 4400, 6000 ms; npcellsongs: a fling at 600 and Next at "
                         "800, 2500 ms; npnothing, with nothing playing: no input, 5000 ms; npphone: no input, 1500 "
-                        "ms; npgrow: a tap on the hero at 600, 2000 ms; npshrink: an edge swipe at 600, 2000 ms; "
+                        "ms; npphonenext: the phone's next song at 800, its first again at 2400 and the next with no cover "
+                        "at 4000, 6400 ms; npgrow: a tap on the hero at 600, 2000 ms; npshrink: an edge swipe at 600, 2000 ms; "
                         "npseek and npseekprev: seekhold's and seekprev's keys; npmenu: playmenu's inputs; npvol: "
                         "the volume at raw 215, VOL+ at 600 and released at 700, 2000 ms; nphold: a key press "
                         "with hold on at 600, 2500 "

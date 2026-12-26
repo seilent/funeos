@@ -25122,7 +25122,8 @@ void App::style_feed(int64_t now)
         cur.pos_ms = cur.at = 0;
         cur.playing = cur.phone = cur.seek = false;
         cur.seek_key = style_seek_key_;
-        cur.phone_key = 0;
+        cur.phone_key = cur.phone_song = 0;
+        cur.phone_no = 0;
         cur.phone_art = nullptr;
         if (web) {
             cur.track = s.track;
@@ -25139,6 +25140,8 @@ void App::style_feed(int64_t now)
                                 ? TileCache::saver_key(art_.serial, art_.handle, art_.crc)
                                 : 0;
             cur.phone_art = art_.matches(phone_view_) ? &art_.np : nullptr;
+            cur.phone_song = hash64(phone_view_.title + '\n' + phone_view_.artist) | 1;
+            cur.phone_no = phone_view_.track;
             cur.pos_ms = phone_view_.position_ms(now);
             cur.at = now;
             cur.playing = phone_view_.playing();

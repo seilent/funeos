@@ -481,8 +481,10 @@ struct Now {
     int seek_key = -1;
     bool phone = false;
     std::string phone_name;
-    uint64_t phone_key = 0;
+    uint64_t phone_key = 0, phone_song = 0;
+    uint32_t phone_no = 0;
     const Image* phone_art = nullptr;
+    bool other_song(const Now& o) const { return track != o.track || phone_song != o.phone_song; }
 };
 
 struct Status {
@@ -1585,6 +1587,7 @@ private:
     };
     struct Keys {
         uint32_t track = kNone, album = kNone;
+        uint64_t phone_song = 0;
         bool playing = false;
         Status status;
         Home home;
@@ -1631,6 +1634,7 @@ private:
     struct SeekRun {
         int64_t at = -1, from = 0, pos = 0, fed = -1;
         uint32_t track = kNone;
+        uint64_t phone_song = 0;
         bool playing = false;
     };
     struct Count {

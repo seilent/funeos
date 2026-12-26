@@ -663,6 +663,7 @@ void Style::prepare(int64_t now)
     }
     const Now& nw = prov_on_ ? prov_ : now_;
     uint32_t track = nw.valid ? nw.track : kNone, album = nw.valid ? nw.album : kNone;
+    uint64_t phone_song = nw.valid ? nw.phone_song : 0;
     auto place_of_now = [&] {
         int64_t at = std::max<int64_t>(0, nw.pos_ms + (nw.playing && !nw.seek ? now - nw.at : 0));
         if (rd_.on)
@@ -672,7 +673,7 @@ void Style::prepare(int64_t now)
     bool told = false;
     if (!hero_due_.empty() && hero_shown())
         bump(hero, std::exchange(hero_due_, Rect{}));
-    if (track != shown_.track) {
+    if (track != shown_.track || phone_song != shown_.phone_song) {
         Screen top = stack_.back().screen;
         bool skip = !(tapped && track == prov_.track) && !prov_cut_;
         bool lined = f.screen == (int)Screen::Home || f.screen == (int)Screen::Np || rx_side(f);
@@ -730,6 +731,7 @@ void Style::prepare(int64_t now)
         if (!lined)
             title_bump(front_);
         shown_.track = track;
+        shown_.phone_song = phone_song;
         shared_gen_++;
         if (rx_side(f))
             bump(rows, kScreen);
@@ -7609,7 +7611,8 @@ void Style::cell_roles(int base, int* map, const uint32_t* ids, bool phone, uint
 void Style::seek_note(const Now& nw, int64_t at, int64_t now)
 {
     constexpr int64_t kJump = 1500, kFresh = 2000;
-    bool live = nw.valid && !nw.seek && !rd_.on, same = live && sk_.track == nw.track && sk_.fed >= 0;
+    bool live = nw.valid && !nw.seek && !rd_.on;
+    bool same = live && sk_.track == nw.track && sk_.phone_song == nw.phone_song && sk_.fed >= 0;
     int64_t due = sk_.pos + (sk_.playing ? now - sk_.fed : 0);
     if (same && now - sk_.fed < kFresh && std::abs(at - due) >= kJump && tm_.to < 0 && drawn_ && !busy()) {
         Count c = counting(now);
@@ -7621,6 +7624,7 @@ void Style::seek_note(const Now& nw, int64_t at, int64_t now)
         sk_.at = -1;
     }
     sk_.track = nw.track;
+    sk_.phone_song = nw.phone_song;
     sk_.pos = at;
     sk_.fed = now;
     sk_.playing = live && nw.playing;
@@ -7636,7 +7640,8 @@ void Style::track_ask(int to, int64_t now)
     }
     const Now &was = slots_[tm_.from].now, &is = slots_[to].now;
     tm_.to = to;
-    tm_.prev = !is.valid || (was.valid && is.track == was.prev);
+    bool phones = was.valid && was.phone && is.phone;
+    tm_.prev = !is.valid || (phones ? is.phone_no && is.phone_no < was.phone_no : was.valid && is.track == was.prev);
     tm_.said = false;
 }
 
@@ -7653,7 +7658,7 @@ void Style::track_land(int64_t now)
     if (next < 0)
         return;
     const Now &was = slots_[line_slot_].now, &is = slots_[next].now;
-    if (is.valid != was.valid || (is.valid && is.track != was.track))
+    if (is.valid != was.valid || (is.valid && is.other_song(was)))
         track_ask(next, now);
 }
 

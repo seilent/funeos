@@ -4973,7 +4973,7 @@ void App::gpu_ahead(Presenter& p)
         bool sends = backend_.stats().upload > sent || backend_.painted() != drew;
         uint32_t snap = np_snap_seq_;
         if (np_.by_ops() && !np_pose_ && !off_ && var_at_ < 0 && keep_view_at_ < 0 && !np_stage_.snapped &&
-            !np_.lyr_changing(now_) && !sv_over() && clear && !(timed && sends))
+            !np_stage_hold() && !np_.lyr_changing(now_) && !sv_over() && clear && !(timed && sends))
             np_snap_step();
         if (timed && np_snap_seq_ != snap) {
             np_room_ = 0;
@@ -43228,7 +43228,7 @@ bool App::np_rest_lag() const
     if (phase_ == Phase::Np)
         return nav_held_ || np_ops_owed() || (np_lyric_view() && np_keys_owed()) || bd_stage_owed() ||
                (!off_ &&
-                ((np_.by_ops() && !np_pose_ && !sv_over() && !np_.lyr_changing(now_) &&
+                ((np_.by_ops() && !np_pose_ && !sv_over() && !np_.lyr_changing(now_) && !np_stage_hold() &&
                   !np_snap_current(np_stage_.snapped)) ||
                  !np_band_owed_.empty()));
     if (off_ || !np_home_ready())

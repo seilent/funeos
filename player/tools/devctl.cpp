@@ -601,7 +601,7 @@ bool key_is(const Words& w, const char* name)
     return w.size() > i && w[i] == name;
 }
 
-int scan(std::string after, int64_t until_ns, const Look& look)
+int scan(std::string after, int64_t until_ns, const Look& look, const std::string& kind = {})
 {
     for (;;) {
         std::string r;
@@ -627,9 +627,18 @@ int scan(std::string after, int64_t until_ns, const Look& look)
         }
         if (more)
             continue;
-        if (mono_ns() >= until_ns)
+        int64_t now = mono_ns();
+        if (now >= until_ns)
             return 4;
-        nap_until(mono_ns() + kPollMs * kNsMs);
+        if (kind.empty()) {
+            nap_until(now + kPollMs * kNsMs);
+            continue;
+        }
+        long ms = (long)((until_ns - now + kNsMs - 1) / kNsMs);
+        if (int k = ask("wait " + kind + " after " + after + " " + std::to_string(ms), ms, r))
+            return k;
+        if (pre(body(r), "err "))
+            return failed(r);
     }
 }
 
@@ -1403,7 +1412,8 @@ int confirm_swipe(const std::string& mark, const std::string& id, double dx, dou
                                   return 0;
                               show(l);
                               return -1;
-                          }),
+                          },
+                          o.then),
                      o.then.empty() ? "scroll record of the swipe's scope" : "--then record", ms);
 }
 
@@ -1437,7 +1447,8 @@ int then(const Opts& o, const std::string& mark)
                                   return 0;
                               show(l);
                               return 1;
-                          }),
+                          },
+                          o.then),
                      "--then record", o.then_ms);
 }
 

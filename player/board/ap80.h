@@ -229,8 +229,17 @@ constexpr bool kTimedSaver = true;
 constexpr const char* kAxpReg = "";
 constexpr int kKeyOffBoundMs = 10000;
 constexpr const char* kAxpVoltage = "";
-constexpr const char* kCellVoltage = "";
-constexpr const char* kChargeCurrent = "";
+constexpr const char* kCellVoltage = "/sys/class/power_supply/battery/voltage_now";
+constexpr const char* kChargeCurrent = "/sys/class/power_supply/axp_battery/chgmillicur";
+constexpr const char* kAxp192Reg = "/sys/class/axppower/axpreg";
+constexpr const char* kChargeCare = kAxp192Reg;
+constexpr const char* kChargeCareOn = "4.10";
+constexpr const char* kChargeCareOff = "4.20";
+constexpr const char* kChargeCareStock = "4.20";
+constexpr const char* kChargerStatus = "/sys/class/axppower/axpregs";
+constexpr const char* kChargeLimitPref = "4100";
+constexpr const char* kChargeLimitWord = "4.10 v";
+constexpr int kChargeFastMa = 780, kChargeSlowMa = 450, kChargeUnit = 1;
 constexpr Kernel kKernels[] = {{Gadget::AndroidUsb, "/sys/class/android_usb/android0",
                                 "/sys/class/android_usb/android0/f_mass_storage/lun/file",
                                 "/sys/class/android_usb/android0/f_mass_storage/inquiry_string",

@@ -446,6 +446,8 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
     settings:500:hold settings:500:hold:pick settings:500:hold:set settings:500:hold:row)
 [[ $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(settings:1200:pivot:power:chargeon
     settings:500:editkey:chargelimit)
+[[ $board == ap80 ]] && shot_list+=(settings:1200:pivot:power:chargeon settings:500:editkey:chargelimit
+    settings:500:focus:chargespeed settings:500:focus:chargespeed:speed300 settings:500:editkey:chargespeed)
 [[ $board == a105 ]] && shot_list+=(settings:500:focus:swapkeys settings:500:editkey:swapkeys settings:500:about:gpuoff
     settings:1200:pivot:power:chargeon settings:500:editkey:chargelimit
     settings:500:focus:chargespeed settings:500:focus:chargespeed:speed300 settings:500:editkey:chargespeed

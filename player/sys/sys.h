@@ -423,7 +423,7 @@ private:
     Battery batt_;
     AxpOps axp_;
     Charge charge_;
-    FileSpeedOps speed_ops_;
+    BoardSpeedOps speed_ops_;
     ChargeSpeed speed_;
     ChargeCare care_;
     UeventSocket sock_;

@@ -23,6 +23,19 @@ const char* const kStrings[] = {"00\n", "01\n", "64\n", "6401\n", "6402\n", "640
 const char* const kSides[] = {"none", "held", "restart"};
 constexpr int kMarginMv = 4180, kReleaseMv = 4100, kLoweredMv = 4230, kCellMinMv = 2500, kCellMaxMv = 4600;
 constexpr int kRestPolls = 3, kUnread = -9, kBlindReads = 3;
+constexpr int kAxp192Charge = 0x33, kAxp192Volt = 0x60, kAxp192Volt420 = 0x40, kAxp192Charging = 0x40;
+constexpr int kAxp192DoneUv = 4050000;
+constexpr int kAxp192Ma[16] = {100, 190, 280, 360, 450, 550, 630, 700, 780, 880, 960, 1000, 1080, 1160, 1240, 1320};
+
+bool node_write(const std::string& path, const std::string& s)
+{
+    int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    bool ok = ::write(fd, s.data(), s.size()) == (ssize_t)s.size();
+    ::close(fd);
+    return ok;
+}
 
 std::string shown(int v, const char* f)
 {
@@ -91,6 +104,47 @@ bool axp_parse(const std::string& line, int reg, int* v)
         return false;
     *v = b;
     return true;
+}
+
+bool axp192_parse(const std::string& line, int reg, int* v)
+{
+    std::string s = line;
+    if (!s.empty() && s.back() == '\n')
+        s.pop_back();
+    size_t at = 4;
+    int a, b;
+    if (s.compare(0, 4, "REG[") != 0 || !hex2(s, at, a) || s.compare(at, 2, "]=") != 0)
+        return false;
+    at += 2;
+    if (!hex2(s, at, b) || at != s.size() || a != reg)
+        return false;
+    *v = b;
+    return true;
+}
+
+int axp192_read(const std::string& path, int reg)
+{
+    char sel[8];
+    snprintf(sel, sizeof sel, "%x\n", reg & 0xff);
+    int v = -1;
+    bool ok = node_write(path, sel) && axp192_parse(read_small(path), reg, &v);
+    node_write(path, "0\n");
+    return ok ? v : -1;
+}
+
+bool axp192_limit(const std::string& path, bool on)
+{
+    int r = axp192_read(path, kAxp192Charge);
+    if (r < 0)
+        return false;
+    int v = (r & ~kAxp192Volt) | (on ? 0 : kAxp192Volt420);
+    if ((v & kAxp192Volt) != 0 && (v & kAxp192Volt) != kAxp192Volt420)
+        return false;
+    char w[8];
+    snprintf(w, sizeof w, "%02x%02x\n", kAxp192Charge, v & 0xff);
+    bool ok = node_write(path, w);
+    node_write(path, "0\n");
+    return ok;
 }
 
 bool charge_mark_read(const std::string& path, std::string* side)
@@ -717,6 +771,14 @@ bool FileSpeedOps::put(const char* s)
     return ok;
 }
 
+int BoardSpeedOps::read()
+{
+    if constexpr (!*board::kAxp192Reg)
+        return FileSpeedOps::read();
+    int r = axp192_read(reg_, kAxp192Charge);
+    return r < 0 ? -1 : kAxp192Ma[r & 15];
+}
+
 void ChargeSpeed::start()
 {
     started_ = true;
@@ -726,7 +788,8 @@ void ChargeSpeed::start()
     }
     int r = ops_.read();
     if (r < 100 || r > 2000) {
-        fprintf(stderr, "funeos: charge speed unavailable, %s reads %d\n", board::kChargeCurrent, r);
+        fprintf(stderr, "funeos: charge speed unavailable, %s reads %d\n",
+                *board::kAxp192Reg ? board::kAxp192Reg : board::kChargeCurrent, r);
         return;
     }
     avail_ = true;
@@ -767,13 +830,13 @@ void ChargeSpeed::write(int ma)
 void ChargeCare::start()
 {
     started_ = true;
-    std::string v = trim(read_small(path_));
-    avail_ = v == board::kChargeCareStock || v == board::kChargeCareOn;
+    std::string v = word();
+    avail_ = v == board::kChargeCareStock || v == board::kChargeCareOn || (*board::kAxp192Reg && !v.empty());
     if (!avail_) {
         fprintf(stderr, "funeos: charge limit unavailable, %s reads '%s'\n", board::kChargeCare, v.c_str());
         return;
     }
-    if ((v == board::kChargeCareOn) != on_)
+    if (v != (on_ ? board::kChargeCareOn : board::kChargeCareStock))
         apply();
 }
 
@@ -786,21 +849,47 @@ void ChargeCare::set(bool on)
         apply();
 }
 
-void ChargeCare::poll() { full_ = avail_ && on_ && trim(read_small(status_)) == "Full"; }
+void ChargeCare::poll(bool cable)
+{
+    if constexpr (*board::kAxp192Reg != 0) {
+        std::string s = avail_ && on_ && cable ? read_small(status_) : "";
+        size_t at = s.find("REG[0x1]=0x");
+        int v = 0;
+        full_ = at != std::string::npos && hex2(s, at += 11, v) && !(v & kAxp192Charging) &&
+                atoi(read_small(cell_).c_str()) >= kAxp192DoneUv;
+    } else {
+        full_ = avail_ && on_ && trim(read_small(status_)) == "Full";
+    }
+}
+
+std::string ChargeCare::word()
+{
+    if constexpr (*board::kAxp192Reg != 0) {
+        int r = axp192_read(path_, kAxp192Charge);
+        if (r < 0)
+            return "";
+        int v = r & kAxp192Volt;
+        return v == 0 ? board::kChargeCareOn : v == kAxp192Volt420 ? board::kChargeCareStock : shown(r, "0x%02x");
+    }
+    return trim(read_small(path_));
+}
+
+bool ChargeCare::put(const std::string& w)
+{
+    if constexpr (*board::kAxp192Reg != 0)
+        return axp192_limit(path_, w == board::kChargeCareOn);
+    return node_write(path_, w);
+}
 
 void ChargeCare::apply()
 {
-    const std::string w = on_ ? board::kChargeCareOn : board::kChargeCareOff;
-    int fd = ::open(path_.c_str(), O_WRONLY | O_CLOEXEC);
-    bool ok = fd >= 0 && ::write(fd, w.data(), w.size()) == (ssize_t)w.size();
-    if (fd >= 0)
-        ::close(fd);
-    std::string v = trim(read_small(path_));
-    const char* word = on_ ? board::kChargeLimitWord : "off";
+    bool ok = put(on_ ? board::kChargeCareOn : board::kChargeCareOff);
+    std::string v = word();
+    const char* want = on_ ? board::kChargeLimitWord : "off";
     if (ok && v == (on_ ? board::kChargeCareOn : board::kChargeCareStock))
-        log_event("funeos: charge limit %s, the charger reads %s\n", word, v.c_str());
+        log_event("funeos: charge limit %s, the charger reads %s\n", want, v.c_str());
     else
-        fprintf(stderr, "funeos: charge limit %s not set, the charger reads '%s'\n", word, v.c_str());
+        fprintf(stderr, "funeos: charge limit %s not set, the charger reads '%s'\n", want, v.c_str());
 }
 
 }

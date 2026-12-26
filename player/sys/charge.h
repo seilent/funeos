@@ -43,6 +43,9 @@ const char* charge_string(const char* s);
 const char* charge_code_string(int code);
 int charge_param_code(int mv);
 bool axp_parse(const std::string& line, int reg, int* v);
+bool axp192_parse(const std::string& line, int reg, int* v);
+int axp192_read(const std::string& path, int reg);
+bool axp192_limit(const std::string& path, bool on);
 bool charge_mark_read(const std::string& path, std::string* side);
 bool charge_mark_write(const std::string& path, const char* side);
 bool charge_mark_clear(const std::string& path);
@@ -121,6 +124,15 @@ private:
     WriteFn write_;
 };
 
+class BoardSpeedOps : public FileSpeedOps {
+public:
+    BoardSpeedOps(const std::string& path, const std::string& reg) : FileSpeedOps(path), reg_(reg) {}
+    int read() override;
+
+private:
+    std::string reg_;
+};
+
 std::string speed_string(int ma);
 int speed_parse(const std::string& s);
 
@@ -141,17 +153,22 @@ private:
 
 class ChargeCare {
 public:
-    ChargeCare(const std::string& path, const std::string& status) : path_(path), status_(status) {}
+    ChargeCare(const std::string& path, const std::string& status, const std::string& cell)
+        : path_(path), status_(status), cell_(cell)
+    {
+    }
     void start();
     void set(bool on);
-    void poll();
+    void poll(bool cable);
     bool available() const { return avail_; }
     bool full() const { return full_; }
 
 private:
     void apply();
+    bool put(const std::string& w);
+    std::string word();
 
-    std::string path_, status_;
+    std::string path_, status_, cell_;
     bool started_ = false, avail_ = false, on_ = false, full_ = false;
 };
 

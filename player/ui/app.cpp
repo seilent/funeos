@@ -4865,7 +4865,7 @@ int64_t App::np_turn_room() const
 {
     if (!np_timed())
         return INT64_MAX;
-    if (np_.sheet_laid(now_) || (np_.lyric_waits() && backend_.warm_owed(WarmBy::NpLyr)))
+    if (np_.sheet_laid(now_) || np_.column_waits(now_) || (np_.lyric_waits() && backend_.warm_owed(WarmBy::NpLyr)))
         return 0;
     return backend_.up_part();
 }
@@ -14843,6 +14843,8 @@ void App::vol_prep(int64_t now)
     }
     vol_owed_ = vol_owed_ || moved;
     if (!(vol_owed_ || vol_retry_) || off_ || over_ == Over::Volume || !page_settled() || animating(false))
+        return;
+    if (np_late_holds() || np_.column_waits(now))
         return;
     if (!vol_owed_ && vol_.waits(fonts_))
         return;
@@ -34920,7 +34922,7 @@ int64_t App::wake_step() const
     if (over_ == Over::Volume)
         take(vol_.wake_at(now_));
     else if (!style_on() && vol_owed_ && player_ && !off_ && !vol_.visible(now_) && page_settled() && !animating(false))
-        take(now_ + 1);
+        take(now_ + (np_late_holds() || np_.column_waits(now_) ? 16 : 1));
     if constexpr (board::kStyleUi)
         if (style_on() && !zune_over())
             take(style_.wake_at(now_));

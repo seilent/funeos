@@ -2992,7 +2992,7 @@ void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead,
         int64_t due = line_due(player_ ? player_->position_ms() : 0, now, now);
         lyr_due_ = due >= 0 && due - now <= sheet_lead(tick);
     }
-    if (owed && lyr_spare_)
+    if ((owed && lyr_spare_) || (ready && ahead && !asks && lyr_wait_at_ >= 0))
         sheet_more_ = true;
     else if (ready && ahead && slide_at_ < 0 && !sheet_laid(sheet_turn_))
         for (int b = 0; b < 2; b++)

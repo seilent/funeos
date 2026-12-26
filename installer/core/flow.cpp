@@ -854,7 +854,7 @@ std::vector<std::string> Flow::offered() const
             on.push_back(kSonyBoards[i]->board);
     if (io_.release_dx160)
         on.push_back("dx160");
-    if (io_.release_m500)
+    if (io_.release_m500 || io_.fetch_m500)
         on.push_back("m500");
     return on;
 }
@@ -922,7 +922,7 @@ Seen Flow::look()
         s.state = unit_kind_name(p.kind);
         return s;
     }
-    if (run == Board::Any && board == Board::M500 && !io_.release_m500) {
+    if (run == Board::Any && board == Board::M500 && !io_.release_m500 && !io_.fetch_m500) {
         s.state = "none";
         s.others = p.others + 1;
         return s;

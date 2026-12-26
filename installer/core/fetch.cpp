@@ -55,7 +55,7 @@ struct Entry {
     uint32_t seq = 0;
     uint64_t size = 0, sig_size = 0;
     bool image = false, a105 = false;
-    FeedImage sony[kSonyCount];
+    FeedImage sony[kFeedCount];
 };
 
 struct Feed {
@@ -269,7 +269,7 @@ std::string entry_rules(const Node& n, bool dev, Entry& e, std::vector<uint64_t>
             e.sig_size = sig_size;
             e.sig_sha = sig_sha;
         }
-        const UptBoard* sony = sony_board(b->keys[i]);
+        const UptBoard* sony = b->keys[i] == kM500Board.board ? &kM500Board : sony_board(b->keys[i]);
         if (sony)
             e.sony[sony_index(*sony)] = {b->keys[i], e.version, sha, sig_sha, "", size, sig_size, e.seq};
     }
@@ -407,6 +407,8 @@ bool clear_pair(const std::string& dir)
     for (const UptBoard* b : kSonyBoards)
         if (sony_ships(*b))
             clear(*b);
+    if (kM500Ships)
+        clear(kM500Board);
     return gone;
 }
 
@@ -695,7 +697,7 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, 
     std::string why = read_feed(data, in, dev, feed, log), list = why, space;
     const Entry* e = why.empty() ? pick(feed, [](const Entry& x) { return x.a105; }) : nullptr;
     out.offered = pair && (e != nullptr || !list.empty());
-    for (size_t i = 0; i < kSonyCount; i++) {
+    for (size_t i = 0; i < kFeedCount; i++) {
         const Entry* best = why.empty() ? pick(feed, [i](const Entry& x) { return !x.sony[i].sha.empty(); }) : nullptr;
         if (best)
             sony.latest[i] = best->sony[i];
@@ -830,8 +832,11 @@ std::string sony_check(const std::string& data, const std::string& sha, const Up
     return why;
 }
 
-std::string sony_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, const UptBoard& b,
-                       const std::string& sha, A30Release& out, Log& log)
+namespace {
+
+std::string board_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, const UptBoard& b,
+                        const std::string& sha, Release& out,
+                        const std::function<std::string(const std::string&)>& check, Log& log)
 {
     const FeedImage* e = nullptr;
     const FeedImage& latest = feed.latest[sony_index(b)];
@@ -852,7 +857,7 @@ std::string sony_fetch(const std::string& data, const ReleaseIn& in, const SonyF
         return "the release list names an " + std::string(b.sig) + " of " + std::to_string(e->sig_size) + " bytes";
     std::string dir = release_folder(data, want), why;
     auto named = [&] {
-        why = sony_check(data, want, b, out);
+        why = check(want);
         if (why.empty() && e && (out.version != e->version || out.seq != e->seq))
             why = std::string(b.file) + " is signed as funeOS " + journal_shown(out.version) + " seq " +
                   std::to_string(out.seq) + ", not " + journal_shown(e->version) + " seq " + std::to_string(e->seq);
@@ -884,6 +889,26 @@ std::string sony_fetch(const std::string& data, const ReleaseIn& in, const SonyF
     if (why.empty())
         named();
     return why;
+}
+
+}
+
+std::string sony_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, const UptBoard& b,
+                       const std::string& sha, A30Release& out, Log& log)
+{
+    return board_fetch(data, in, feed, b, sha, out,
+                       [&](const std::string& want) { return sony_check(data, want, b, out); }, log);
+}
+
+std::string m500_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, M500Release& out, Log& log)
+{
+    return board_fetch(data, in, feed, kM500Board, "", out,
+                       [&](const std::string& want) {
+                           std::string why = release_check(release_folder(data, want), release_policy(), out);
+                           return why.empty() && out.sha_hex != want ? "m500.upt is not the file the release list names"
+                                                                     : why;
+                       },
+                       log);
 }
 
 bool sony_kept(const std::string& data, const std::string& sha, const UptBoard& b)

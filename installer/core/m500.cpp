@@ -295,16 +295,23 @@ bool Flow::m5_release(Step& w)
     if (m5_.checked)
         return true;
     const M500Release* head = io_.release_m500;
-    if (!head) {
+    if (!head && !io_.fetch_m500) {
         w = told(Outcome::Failed, "release", fill(kA30NoRelease, {kM500Board.file, io_.ui.release_folder()}),
                  state_name());
         return false;
     }
-    wait_line(std::string("Checking ") + kM500Board.file + ".");
-    std::string why = release_check(head->dir, release_policy(), m5_.rel);
+    std::string text = std::string("Checking ") + kM500Board.file + ".";
+    if (io_.release_say)
+        io_.release_say(text);
+    else
+        wait_line(text);
+    std::string why = head ? release_check(head->dir, release_policy(), m5_.rel) : io_.fetch_m500(m5_.rel);
     if (!why.empty()) {
         io_.log.line(why);
-        w = told(Outcome::Failed, "release", fill(kA30ReleaseBad, {head->upt, why, rerun_word()}), state_name());
+        w = told(Outcome::Failed, "release",
+                 head ? fill(kA30ReleaseBad, {head->upt, why, rerun_word()})
+                      : fill(kNotDownloaded, {why, io_.ui.retry(true)}),
+                 state_name());
         return false;
     }
     m5_.checked = true;

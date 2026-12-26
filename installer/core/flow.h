@@ -123,6 +123,7 @@ struct FlowIo {
     std::string logs_dir;
     std::function<bool(const std::string&, uint64_t&, std::string*)> free;
     A30Fetch fetch_sony[kSonyCount];
+    std::function<std::string(M500Release&)> fetch_m500;
     std::function<std::string()> mtk_inf, rk_inf;
     std::function<void(const std::string&)> release_say;
 

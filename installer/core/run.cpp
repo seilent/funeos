@@ -88,9 +88,10 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
             env.a105_why = in.dir.empty() ? a105_fetch(data, in, true, env.a105, env.feed, log)
                                           : a105_folder(data, in, env.a105, log);
         bool listed = false;
-        if (sony && in.dir.empty()) {
+        bool m500 = player_board(pick) == Board::M500;
+        if ((sony || m500) && in.dir.empty()) {
             env.a105_why = a105_fetch(data, in, false, env.a105, env.feed, log);
-            listed = !env.a105.cancelled && sony_on(data, env.feed, *sony);
+            listed = !env.a105.cancelled && sony && sony_on(data, env.feed, *sony);
         }
         if (env.a105.cancelled)
             return env.a105_why;
@@ -134,6 +135,10 @@ void sony_sources(const std::string& data, const ReleaseIn& in, RunEnv& env, Log
             return sony_fetch(data, in, env.feed, board, sha, out, log);
         };
     };
+    if (player_board(io.pick) == Board::M500)
+        io.fetch_m500 = [&data, &in, &env, &log](M500Release& out) {
+            return m500_fetch(data, in, env.feed, out, log);
+        };
     for (size_t i = 0; i < kSonyCount; i++)
         if (sony_ships(*kSonyBoards[i]) && io.pick == kSonyBoards[i]->board)
             io.fetch_sony[i] = source(*kSonyBoards[i]);

@@ -49999,7 +49999,7 @@ int App::word_want(const std::string& text, const TextStyle& in, uint32_t move, 
         resident = false;
         std::vector<uint32_t> other;
         for (const WordSet& w : words_)
-            if (w.move != move)
+            if (w.move != move && (move || w.move != row_warm_seq_))
                 other.push_back(w.move);
         for (uint32_t o : other)
             words_free(o);
@@ -50426,7 +50426,7 @@ void App::page_word_keep(int i)
         if (w.page && !w.move && !w.press && (old == words_.size() || w.seen < words_[old].seen))
             old = k;
     }
-    if (kept <= kPageWords || old == words_.size())
+    if (kept <= kPageWords + kChildWords || old == words_.size())
         return;
     word_drop(words_[old]);
     words_.erase(words_.begin() + (long)old);
@@ -50436,8 +50436,25 @@ void App::page_words()
 {
     page_words_seq_ = move_seq_;
     std::vector<uint64_t> live;
+    auto keep = [&](int i) {
+        if (i < 0)
+            return;
+        WordSet& w = words_[(size_t)i];
+        w.seen = ++word_seen_;
+        w.page = w.page || !w.resident;
+        w.resident = true;
+        live.push_back(w.born);
+    };
     for (size_t d = stack_.size(), n = 0; d-- > 0 && n < kPageWords; n++) {
         PageId id = stack_[d].id;
+        bool hub = hub_page(id);
+        if (hub || id == PageId::Artist || id == PageId::AlbumCol) {
+            uint32_t first = id == PageId::Artist ? artist_.album_at(0) : hub ? kNone : albcol_.album_at(0);
+            bool book = hub ? hub_at(id).set() == HubSet::Books : lib_book(hub_.library().get(), first);
+            keep(word_want(book ? "books" : "albums", role::albumHeader.std_style(), 0, false));
+        }
+        if (const char* aw = hub && hub_at(id).set() != HubSet::Books ? header_word(PageId::Artist) : nullptr)
+            keep(word_want(aw, header_style(PageId::Artist), 0, false));
         const char* hw = header_word(id);
         if (!hw || !*hw)
             continue;
@@ -50459,12 +50476,7 @@ void App::page_words()
                 i = (int)k;
         if (i < 0)
             i = word_want(text, st, 0, false, path);
-        if (i < 0)
-            continue;
-        WordSet& w = words_[(size_t)i];
-        w.page = w.page || !w.resident;
-        w.resident = true;
-        live.push_back(w.born);
+        keep(i);
     }
     auto gone = [&](const WordSet& w) {
         if (!w.page || w.move || w.press || std::find(live.begin(), live.end(), w.born) != live.end())
@@ -50484,9 +50496,9 @@ void App::words_tick()
         if (!w.ready && waits && !rest && animating(false)) {
             rest_skip_ = true;
         } else if (!w.ready && (w.move || w.hold || w.rest || !resident) && !(waits && rest)) {
-            resident = resident || !w.move;
             int64_t at = prof::mono_ns();
             word_build(w);
+            resident = resident || (!w.move && !w.ready);
             rest = rest || (waits && !w.ready);
             if (w.move)
                 word_ns_ = prof::mono_ns() - at;

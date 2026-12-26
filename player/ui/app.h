@@ -7021,7 +7021,7 @@ private:
     };
     static_assert(std::is_nothrow_move_constructible_v<WordSet>, "words_ growth keeps every set's rasters in place");
     static constexpr int kWordSlots = kWordIds / 2;
-    static constexpr size_t kPageWords = 4;
+    static constexpr size_t kPageWords = 4, kChildWords = 2;
     uint32_t page_words_seq_ = 0;
     static constexpr double kWordCutMargin = 4, kWordLevel0From = 31.0 / 64, kWordLevel1To = 33.0 / 64;
     static constexpr fx kWordRaster0From = kOne / 4;

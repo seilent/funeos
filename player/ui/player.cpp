@@ -43,7 +43,7 @@ namespace {
 constexpr uint32_t kUnresolved = 0xFFFFFFFEu;
 constexpr int64_t kRestartMs = 3000;
 constexpr int64_t kSaveEveryMs = 10000;
-constexpr int64_t kVolumeSaveMs = 500;
+constexpr int64_t kTouchSaveMs = 500;
 constexpr size_t kEdgesKept = 16;
 constexpr int kBuildNice = 10;
 constexpr uint32_t kHeadMin = 512;
@@ -486,7 +486,7 @@ void Player::lower_volume_now(int v, int64_t now)
         return;
     vol_ = v;
     clamped_ = false;
-    vol_changed_ = now;
+    touched_ = now;
     if (!headset())
         keep_number();
     if (eng_)
@@ -611,7 +611,7 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
     int lower = full_scale_n(eff) - full_scale_n(ref);
     if (board::kHasFullScale && (saved || fixed) && lower > 0) {
         v = std::max(0, snap(v) - lower);
-        vol_changed_ = now_;
+        touched_ = now_;
         fprintf(stderr, "funeos: volume lowered %d for gain %s (set at %s)\n", lower, gain_word((OutputGain)eff),
                 gain_word((OutputGain)ref));
     }
@@ -680,7 +680,7 @@ void Player::set_max_volume(int pct)
     if (phone_vol_ > volume_cap()) {
         phone_vol_ = volume_cap();
         phone_num_ = number_of(phone_vol_, phone_num_);
-        vol_changed_ = now_;
+        touched_ = now_;
         if (eng_ && mix_scope())
             eng_->set_phone_level(phone_vol_);
     }
@@ -724,7 +724,7 @@ void Player::set_full_scale(int value)
         }
     }
     fs_ = value;
-    vol_changed_ = now_;
+    touched_ = now_;
     if (eng_)
         eng_->set_full_scale(fs_);
 }
@@ -2822,6 +2822,7 @@ Skip Player::next()
             start_drop("new");
         if (line_stopped(true))
             return Skip::Moved;
+        touched_ = now_;
         return session_.next() ? Skip::Moved : Skip::Refused;
     }
     int s = q_.next_slot();
@@ -2887,6 +2888,7 @@ void Player::prev(PrevTo to)
         press_word_ = eng_->loss_word();
         fail_reset();
         edge(PlayEdge::Seek, current_key(), position_ms());
+        touched_ = now_;
         if (to == PrevTo::ByTime ? prev_restarts() : to == PrevTo::Restart) {
             session_.seek(0);
             return;
@@ -2949,7 +2951,7 @@ void Player::host_step(int n, bool up, int64_t now)
     num_ = n;
     vol_ = scale_n(n, max_);
     clamped_ = false;
-    vol_changed_ = now;
+    touched_ = now;
 }
 
 void Player::host_volume(int n)
@@ -2975,7 +2977,7 @@ void Player::step_volume(int detents, int64_t now)
         clamped_ = false;
         if (eng_)
             eng_->set_volume(vol_, true);
-        vol_changed_ = now;
+        touched_ = now;
         return;
     }
     if (!detents)
@@ -2986,7 +2988,7 @@ void Player::step_volume(int detents, int64_t now)
         return;
     num_ = p;
     clamped_ = false;
-    vol_changed_ = now;
+    touched_ = now;
     if (v == vol_)
         return;
     vol_ = v;
@@ -3055,7 +3057,7 @@ void Player::set_volume(int v, int64_t now, bool dac)
         keep_number();
     if (eng_)
         eng_->set_volume(vol_, true);
-    vol_changed_ = now;
+    touched_ = now;
 }
 
 void Player::set_number(int p, int64_t now)
@@ -3072,7 +3074,7 @@ void Player::set_number(int p, int64_t now)
     if (scaled)
         num_ = p;
     clamped_ = false;
-    vol_changed_ = now;
+    touched_ = now;
     if (v == vol_)
         return;
     vol_ = v;
@@ -3086,7 +3088,7 @@ void Player::set_phone_number(int p, int64_t now)
         p = std::clamp(p, 0, 100);
         int v = std::min(scale_n(p, board::kVolumeCurve ? max_ : fa::kMaxVolume), volume_cap());
         phone_num_ = board::kVolumeCurve ? p : volume_percent(v);
-        vol_changed_ = now;
+        touched_ = now;
         if (v == phone_vol_)
             return;
         phone_vol_ = v;
@@ -3102,7 +3104,7 @@ void Player::set_phone_volume(int n, int64_t now)
 {
     if constexpr (board::kHybrid) {
         int v = snap(std::min(n, volume_cap()));
-        vol_changed_ = now;
+        touched_ = now;
         if (v == phone_vol_)
             return;
         phone_vol_ = v;
@@ -3127,7 +3129,7 @@ void Player::set_headset_volume(int n)
     if (n == headset_vol_)
         return;
     headset_vol_ = n;
-    vol_changed_ = now_;
+    touched_ = now_;
 }
 
 int Player::slot_of_key(uint32_t key) const
@@ -3298,6 +3300,7 @@ bool Player::move_at(uint32_t slot, int dir)
     if (eng_)
         requeue();
     save_queue();
+    save_state();
     return true;
 }
 
@@ -3314,6 +3317,7 @@ bool Player::move_to(uint32_t slot, uint32_t to)
     if (eng_)
         requeue();
     save_queue();
+    save_state();
     return ok;
 }
 
@@ -3329,6 +3333,7 @@ bool Player::play_next_at(uint32_t slot)
     if (eng_)
         requeue();
     save_queue();
+    save_state();
     return true;
 }
 
@@ -3368,6 +3373,7 @@ void Player::seek_ms(int64_t ms, bool follow)
         return;
     edge(PlayEdge::Seek, current_key(), position_ms());
     session_.seek((uint64_t)std::max<int64_t>(0, ms) * rate / 1000, rate);
+    touched_ = now_;
     if (!follow)
         write_spot(std::max<int64_t>(0, ms), false);
 }
@@ -4278,7 +4284,7 @@ bool Player::tick(int64_t now)
         }
         save_state();
         last_save_ = now_;
-    } else if (vol_changed_ >= 0 && now - vol_changed_ >= kVolumeSaveMs) {
+    } else if (touched_ >= 0 && now - touched_ >= kTouchSaveMs) {
         save_state();
     }
     return changed;
@@ -4287,8 +4293,8 @@ bool Player::tick(int64_t now)
 int64_t Player::due() const
 {
     int64_t at = playing() ? last_save_ + kSaveEveryMs : -1;
-    if (vol_changed_ >= 0)
-        at = at < 0 ? vol_changed_ + kVolumeSaveMs : std::min(at, vol_changed_ + kVolumeSaveMs);
+    if (touched_ >= 0)
+        at = at < 0 ? touched_ + kTouchSaveMs : std::min(at, touched_ + kTouchSaveMs);
     if (art_seq_)
         at = at < 0 ? now_ + kArtDrainMs : std::min(at, now_ + kArtDrainMs);
     if (postponed())
@@ -4380,7 +4386,7 @@ bool Player::state_dirty() const
 {
     bool queue = eng_ && (q_.empty() ? queue_gone_ : (!queue_saved_ || q_.rev() != saved_rev_));
     int64_t at = due();
-    return queue || vol_changed_ >= 0 || (at >= 0 && now_ >= at);
+    return queue || touched_ >= 0 || (at >= 0 && now_ >= at);
 }
 
 void Player::save_now(bool wait)
@@ -4771,7 +4777,7 @@ void Player::save_state()
     if (save_hook_)
         save_hook_();
     last_save_ = now_ - kSaveEveryMs / 4;
-    vol_changed_ = -1;
+    touched_ = -1;
     if (!persist_ || !eng_ || paths_)
         return;
     if (rest_ && !resting())

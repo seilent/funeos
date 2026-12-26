@@ -917,7 +917,7 @@ private:
     bool restore_open_ = false;
     Resume resume_ = Resume::Position;
     fa::PlayState stash_, legacy_;
-    int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0, idle_at_ = 0;
+    int64_t now_ = 0, last_save_ = 0, touched_ = -1, idle_pos_ = 0, idle_at_ = 0;
     uint32_t lost_done_ = 0, press_word_ = 0, word_seq_ = 0;
     const char* paused_by_ = "start";
     uint32_t word_raw_[2] = {};

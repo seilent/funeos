@@ -59,6 +59,7 @@ const std::vector<DataKey>& data_keys()
         {"screenOffSeconds", D},
         {"idleShutdownMinutes", D},
         {"whenIdle", D},
+        {"whenIdleDefault", D},
         {"chargeLimit", D, true},
         {"chargeSpeed", D, true},
         {"lockKnob", D},

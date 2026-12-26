@@ -90,9 +90,10 @@ void SleepLoop::menu_entry(int64_t now, bool playing)
 
 void SleepLoop::pend(const SleepWake& w)
 {
-    bool other = w.end == SleepEnd::Aborted || (w.end == SleepEnd::Retry && !w.bt);
+    bool other = w.end == SleepEnd::Aborted || (w.end == SleepEnd::Retry && !w.bt) ||
+                 (w.end == SleepEnd::Jack && !w.play && w.slept_ms < kSleepShortMs);
     others_ = other ? others_ + 1 : 0;
-    if (w.end == SleepEnd::Rtc || others_ > kSleepFails)
+    if (w.end == SleepEnd::Rtc || w.end == SleepEnd::Other || others_ > kSleepFails)
         pending_ = false;
 }
 
@@ -143,9 +144,10 @@ SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
     } else if (run_.active()) {
         SleepWake w = run_.tick(now, app_.sleep_ready(now, menu_));
         int64_t t = clock_();
-        if ((w.end == SleepEnd::Other || w.end == SleepEnd::Key) && !w.play)
+        bool pass = kSleepKeysPass && w.end == SleepEnd::Other && !w.play;
+        if ((w.end == SleepEnd::Other || w.end == SleepEnd::Key) && !w.play && !pass)
             in_.after_wake(t);
-        else if (w.end == SleepEnd::Key || w.key)
+        else if (pass || w.end == SleepEnd::Key || w.key)
             in_.wait_key(t + kSleepKeyWaitMs);
         app_.sleep_woke(w, w.end == SleepEnd::Rtc && cable_(), timer_, t);
         if (w.end != SleepEnd::None) {

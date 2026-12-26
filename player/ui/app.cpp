@@ -34094,6 +34094,10 @@ void App::power_tick(int64_t now)
         (sys_ && (sys_->formatting() || sys_->exported() || sys_->usb_mtp_up())) || card || storage_ ||
         over_ != Over::None || kbd_.active())
         quiet_from_ = now;
+    bool busy = (player_ && player_->playing()) || bt_audio_connected();
+    if (off_ && busy_ && !busy)
+        sleep_from_ = now;
+    busy_ = busy;
     if (player_)
         player_->loud_gate(pass_gate(now, pass_wait_));
     int64_t idle_ms = (int64_t)idle_after_min() * 60000;
@@ -34170,7 +34174,7 @@ bool App::route_holds_sleep() const
 {
     const SleepFacts& f = sleep_facts_;
     bool lpa = board::kLpaSleep && player_ && player_->playing() && f.lpa_on;
-    return !board::kSleepWithRoute && !f.route_kept && !lpa && (f.route_up || f.jack_in);
+    return !board::kSleepWithRoute && !f.route_kept && !f.rested && !lpa && (f.route_up || f.jack_in);
 }
 
 int64_t App::sleep_alarm_ms(int64_t now, bool* timer) const
@@ -34228,7 +34232,7 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
     if (f.ride) {
         if (link_ && link_->working(now))
             return SleepBlock::Link;
-    } else if (bt_holds_sleep()) {
+    } else if (bt_holds_sleep() || (!menu && !lpa && bt_audio_connected())) {
         return SleepBlock::Bluetooth;
     }
     if (storage_ || (sys_ && (sys_->exported() || sys_->card_changing() || sys_->card_run())))
@@ -34297,8 +34301,15 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
     if (w.end == SleepEnd::None || w.end == SleepEnd::Aborted || w.end == SleepEnd::Retry)
         return;
     slept(w.slept_ms);
+    bt_short_ = !w.play && w.end == SleepEnd::Bt && w.slept_ms < kSleepShortMs ? bt_short_ + 1 : 0;
+    if (!w.play && (w.end == SleepEnd::Jack || bt_short_ >= kSleepFails))
+        sleep_from_ = now;
     if (w.end == SleepEnd::Bt || w.end == SleepEnd::Jack || (w.play && w.end != SleepEnd::Rtc))
         return;
+    if (kSleepKeysPass && w.end == SleepEnd::Other) {
+        sleep_from_ = now;
+        return;
+    }
     if (w.end == SleepEnd::Other || w.end == SleepEnd::Key) {
         finger_ = false;
         wake(now);

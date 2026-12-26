@@ -146,6 +146,7 @@ static_assert(!fd::board::kPcmRateMax || fd::board::kMixRateMax <= fd::board::kP
 static_assert(!fd::board::kBalanceSamples || (*fd::board::kCtlBalanceL == '\0' && *fd::board::kCtlBalanceR == '\0'),
               "a sample balance board has no balance controls");
 static_assert(!fd::board::kLpaSleep || fd::board::kLpaLong, "a play sleep board plays the long buffer");
+static_assert(!fd::board::kIdleSleep || fd::board::kSleep, "a board that sleeps by itself has the sleep");
 static_assert(!fd::board::kLpaIdleWake || fd::board::kLpaLong, "an idle wake board plays the long buffer");
 static_assert(!fd::board::kLpaShallowBytes || fd::board::kLpaLong, "a shallow floor board plays the long buffer");
 static_assert(fd::board::kLpaStartBytes <= fd::board::kLpaShallowBytes, "the least fill reaches the start");

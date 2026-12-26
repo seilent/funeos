@@ -313,16 +313,20 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     bool stayed = false;
     int on_line[kEqOutputs] = {-1, -1};
     std::vector<std::pair<std::string, std::string>> settings = backup_lines(file("settings.ini"));
-    bool marked = false;
+    bool marked = false, idle_marked = false;
     for (auto& kv : settings)
         if (kv.first == "backgroundDefault")
             marked = kv.second == "black";
+        else if (kv.first == "whenIdleDefault")
+            idle_marked = kv.second == "sleep";
     for (auto& kv : settings) {
         const std::string& k = kv.first;
         if (k == "volumeLaw" || k == "output" || k == "dre" || k == "lyricsMode" || k == "saverDelay" ||
             k == "saverLyrics" || k == "saverLyricsDefault" || k == "saverDrift" || k == "saverLyricsForm" ||
-            k == "usbDebug" || k == "backgroundDefault" || k == "autoUpdateNotice" || k == "setupDone" ||
+            k == "usbDebug" || k == "backgroundDefault" || k == "whenIdleDefault" || k == "autoUpdateNotice" ||
+            k == "setupDone" ||
             (k == "saverLyricsScene" && head["saverLyricsForm"] != "words") ||
+            (k == "whenIdle" && board::kIdleSleep && !idle_marked) ||
             data_key_is(k, DataTag::Secret) || listed(kRetiredKeys, std::size(kRetiredKeys), k) ||
             (k == "swapTrackKeys" && board::kFourthKey))
             continue;

@@ -408,7 +408,7 @@ SleepWake SleepRun::tick(int64_t now, SleepBlock gate)
                 return abort("count", EBUSY, false);
             return prime(now);
         }
-        if (mode_ == SleepMode::Idle && (!posted_ || reply_ == 1) && !p_.sink_open()) {
+        if (mode_ == SleepMode::Idle && (!posted_ || reply_ == 1) && !p_.sink_open() && !p_.rest_going()) {
             if (th_.joinable())
                 return abort("count", EBUSY, false);
             count_job(now);

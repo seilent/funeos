@@ -6543,7 +6543,7 @@ std::string fonts_dir();
     bool shot_lost = std::find(f.begin(), f.end(), "sleeplost") != f.end();
     if (shot_flag || shot_lost) {
         SleepFacts sf;
-        sf.flag = shot_flag;
+        sf.flag = board::kIdleSleep || shot_flag;
         sf.lost = shot_lost;
         app.set_sleep_facts(sf);
     }
@@ -8845,7 +8845,7 @@ std::string fonts_dir();
             key(1000, Ev::PowerHold);
             end = 1000 + ms;
             if (f.size() > 2 && f[2] == "usb") {
-                int at = knob(1800, 2 + (board::kSleep && shot_flag));
+                int at = knob(1800, 2 + (board::kSleep && (board::kIdleSleep || shot_flag)));
                 key(at, Ev::KnobSelect);
                 end = at + ms;
             }
@@ -20111,10 +20111,17 @@ struct RunPorts : SleepPorts {
     }
     void hold(bool on) override
     {
-        if (engine)
-            engine->hold_output(on, fa::Hold::Sleep);
+        if (!engine)
+            return;
+        engine->hold_output(on, fa::Hold::Sleep);
+        engine->rest_output(on);
     }
     bool sink_open() override { return engine && engine->sink_open(); }
+    bool rest_going() override
+    {
+        fa::OutRest r = engine ? engine->out_rest() : fa::OutRest::Refused;
+        return r == fa::OutRest::Up || r == fa::OutRest::Going;
+    }
     bool bt() override { return bt_ && bt_->up(); }
     void bt_post(bool suspend) override
     {
@@ -24038,7 +24045,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         if (sleep_run && running && !powered_off && !app.power_shown()) {
             if (nms >= sleep_flag_at) {
-                sf.flag = access(sleep_flag.c_str(), F_OK) == 0;
+                sf.flag = board::kIdleSleep || access(sleep_flag.c_str(), F_OK) == 0;
                 sleep_flag_at = nms + 5000;
             }
             sf.healthy = mk.healthy();
@@ -24053,6 +24060,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             sf.route_up = engine && engine->port_up();
             sf.jack_in = jack.state() == JackState::In;
             sf.route_kept = engine && engine->route_kept();
+            sf.rested = engine && engine->out_rest() == fa::OutRest::Rested;
             sleep_loop->step(nms, sf, player.playing());
         }
 #ifdef FD_BOARD_A105

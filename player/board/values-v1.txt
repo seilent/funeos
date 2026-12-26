@@ -154,6 +154,7 @@ trait kWifiHelperMs 10000
 trait kAicWifiHelperMs 25000
 trait kWebPeers 2
 trait kSleep 1
+trait kIdleSleep 0
 trait kScreenOffIdle 0
 trait kIdleNodes {dpidle="",cpulimit=""}
 trait kLateStage 1

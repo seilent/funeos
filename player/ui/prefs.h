@@ -108,7 +108,7 @@ struct Prefs {
     SaverMode saver_mode = SaverMode::On;
     int screen_off_s = (int)(tok::settings_screenOffDefault >> kFxBits);
     int idle_min = (int)(tok::settings_idleDefault >> kFxBits);
-    WhenIdle when_idle = WhenIdle::PowerOff;
+    WhenIdle when_idle = board::kIdleSleep ? WhenIdle::Sleep : WhenIdle::PowerOff;
     bool charge_limit = false;
     int charge_speed = board::kChargeFastMa;
     bool lock_knob = false;

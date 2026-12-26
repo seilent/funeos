@@ -475,6 +475,8 @@ std::string prefs_text(const Prefs& p)
     kv("idleShutdownMinutes", std::to_string(p.idle_min));
     if (board::kSleep)
         kv("whenIdle", p.when_idle == WhenIdle::Sleep ? "sleep" : "powerOff");
+    if (board::kIdleSleep)
+        kv("whenIdleDefault", "sleep");
     if (board::kChargeLimit)
         kv("chargeLimit", p.charge_limit ? board::kChargeLimitPref : "off");
     if (*board::kChargeCurrent)
@@ -746,7 +748,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     Prefs p;
     PrefsRead r;
     bool steps = false, has_max = false, has_power = false, has_scale = false, scale_last = false;
-    bool prompt_default = false, has_seconds = false, has_minor = false;
+    bool prompt_default = false, has_seconds = false, has_minor = false, idle_marked = false;
     int max_in = 0, power_in = 0, scale_in = 0, seconds_in = 0, hold_in = -1;
     size_t at = 0;
     while (at < text.size()) {
@@ -972,6 +974,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "whenIdle") {
             if (board::kSleep && (v == "sleep" || v == "powerOff"))
                 p.when_idle = v == "sleep" ? WhenIdle::Sleep : WhenIdle::PowerOff;
+        } else if (k == "whenIdleDefault") {
+            idle_marked = v == "sleep";
         } else if (k == "chargeLimit") {
             p.charge_limit = board::kChargeLimit && v == board::kChargeLimitPref;
         } else if (k == "chargeSpeed") {
@@ -1133,6 +1137,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     }
     if (!has_minor)
         p.auto_notice = false;
+    if (board::kIdleSleep && !idle_marked)
+        p.when_idle = WhenIdle::Sleep;
     if (!r.setup)
         p.setup_done = false;
     if (read)
@@ -1155,6 +1161,8 @@ std::string fit_text(const std::string& text, const Prefs& was, const Prefs& now
         if (it == before.end() || it->second != v)
             changed[k] = v;
     }
+    if (auto it = after.find("whenIdleDefault"); it != after.end() && changed.count("whenIdle"))
+        changed["whenIdleDefault"] = it->second;
     std::map<std::string, std::string> left = changed;
     size_t at = 0;
     while (at < text.size()) {

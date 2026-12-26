@@ -176,6 +176,7 @@ constexpr int kWifiHelperMs = 20000;
 constexpr int kAicWifiHelperMs = kWifiHelperMs;
 constexpr int kWebPeers = 2;
 constexpr bool kSleep = false;
+constexpr bool kIdleSleep = false;
 #define FD_SCREEN_OFF_IDLE 1
 constexpr bool kScreenOffIdle = true;
 constexpr IdleNodes kIdleNodes{"/sys/power/dpidle_state", "/sys/devices/system/cpu/cpufreq/hotplug/cpu_num_limit"};

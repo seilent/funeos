@@ -17,6 +17,7 @@ public:
     virtual void save() = 0;
     virtual void hold(bool on) = 0;
     virtual bool sink_open() = 0;
+    virtual bool rest_going() { return false; }
     virtual bool bt() = 0;
     virtual void bt_post(bool suspend) = 0;
     virtual void heartbeat() = 0;
@@ -85,6 +86,8 @@ constexpr int64_t kSleepWindMs = 5000;
 constexpr int64_t kSleepCountMs = 3000;
 constexpr int64_t kSleepBoundMarginS = 1;
 constexpr int kSleepFails = 3;
+constexpr int64_t kSleepShortMs = 5000;
+constexpr bool kSleepKeysPass = !board::kWakeIrqKey.empty();
 #ifdef FD_PREFETCH
 constexpr int64_t kSleepPrefetchMs = 10000;
 #endif

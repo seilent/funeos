@@ -177,10 +177,10 @@ struct PanForm {
 };
 
 struct SleepFacts {
-    bool flag = false, healthy = false, lost = false, disabled = false, cable = true, usb_audio = false;
+    bool flag = board::kIdleSleep, healthy = false, lost = false, disabled = false, cable = true, usb_audio = false;
     bool link_hold = false, ride = false, loud_hold = false;
     bool lpa_on = false, lpa_ready = false;
-    bool route_up = false, jack_in = false, route_kept = false;
+    bool route_up = false, jack_in = false, route_kept = false, rested = false;
     bool menu_wait = false, menu_pending = false, running = false;
     int64_t input_at = -1;
 };
@@ -6739,6 +6739,8 @@ private:
     uint32_t notice_owed_ = 0;
 #endif
     int64_t quiet_from_ = 0, pl_toast_at_ = 0;
+    bool busy_ = false;
+    int bt_short_ = 0;
     bool pl_start_ = true, pl_prompt_due_ = false, pl_ok_ = false, quiet_hold_ = false, pl_dark_ = false;
     bool pl_go_job_ = false, pl_arm_job_ = false;
     std::function<bool()> keepk_healthy_;

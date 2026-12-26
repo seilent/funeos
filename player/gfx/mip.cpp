@@ -351,7 +351,7 @@ template <class F> typename F::T ground_px(uint32_t g) { return F::pack(std::is_
 
 Rect texels_of(Rect p) { return {p.x0 >> 1, p.y0 >> 1, (p.x1 + 1) >> 1, (p.y1 + 1) >> 1}; }
 
-template <class F> bool has_l1(const MipLayerT<F>& l) { return l.l1.v || l.l1.m; }
+template <class F> bool has_l1(const MipLayerT<F>& l) { return l.l1.v || l.l1.m || l.l1.runs; }
 
 template <class F> const MipViewT<F>& view_for(const MipLayerT<F>& l, int level)
 {
@@ -1451,8 +1451,10 @@ int mip_tint(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Proje
         return -1;
     if (lv.runs && form == MipForm::Nearest && pr.angle == 0 && !mask)
         tint_runs(lv, dst, pr, a, o, sc);
-    else
+    else if (lv.m)
         tint_menu(lv, dst, pr, a, form, o, sc, mask);
+    else
+        return -1;
     return used(l, level);
 }
 

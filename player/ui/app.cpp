@@ -45409,6 +45409,12 @@ void App::word_compose(WordSet::Raster* rs)
             if (kLayerPrep && word_sample() == Sample::Nearest) {
                 r.r0 = mip_runs(r.cov.data(), (size_t)r.w, r.w, r.h);
                 r.r1 = mip_runs(r.l1.m.data(), (size_t)r.l1.w, r.l1.w, r.l1.h);
+                if (!r.r0.row.empty() && !r.r1.row.empty()) {
+                    std::vector<uint8_t>().swap(r.cov);
+                    std::vector<uint8_t>().swap(r.l1.m);
+                    r.l1.blocks = {};
+                    r.b0 = {};
+                }
             }
         }
     }

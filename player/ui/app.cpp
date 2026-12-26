@@ -53588,6 +53588,8 @@ void App::move_start(MoveKind k, int64_t now)
         move_.hold(Part::Word);
         move_.hold(Part::LeaveWord);
     }
+    m.words_in = false;
+    words_say(now);
     if (!to_home)
         chrome_warm(to);
     m.slices = slices_of(to);
@@ -53680,6 +53682,19 @@ bool App::words_ready() const
     return ready(m.word, m.word_st, m.morph ? m.morph_path : WordPath{}) &&
            ready(m.leave_word, m.leave_word_st, m.leave_path) &&
            (move_.kind() != MoveKind::T2 || ready(m.zoom, m.zoom_st, WordPath{}));
+}
+
+void App::words_say(int64_t at)
+{
+    if (mv_.words_in || !log_info_on())
+        return;
+    const std::string& zoom = mv_.zoom;
+    int i = zoom.empty() ? -1 : word_find(zoom, mv_.zoom_st, mv_.zoom_path);
+    if (!words_ready() || (i >= 0 && !words_[(size_t)i].ready))
+        return;
+    mv_.words_in = true;
+    log_info("funeos: move %u %s words in at +%lld ms\n", mv_.seq, kMoveKinds[(int)move_.kind()],
+             (long long)(at - move_.t0()));
 }
 
 void App::move_words(int64_t at)
@@ -59011,6 +59026,7 @@ void App::draw_move(int64_t at, Presenter& p)
     {
         prof::Scope pw(prof::MoveWords);
         words_tick();
+        words_say(at);
         move_words(at);
     }
     uint32_t g1 = fonts_.rasters();

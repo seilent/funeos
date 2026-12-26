@@ -4663,6 +4663,7 @@ private:
     int word_want(const std::string& text, const TextStyle& st, uint32_t move, bool resident,
                   const WordPath& path = {});
     void words_rest(int64_t now);
+    void words_say(int64_t at);
     void words_tick();
     void words_free(uint32_t move);
     bool rest_finds(int item, const TextStyle& zs, int& a, int& b) const;
@@ -7066,6 +7067,7 @@ private:
         TextStyle word_st, zoom_st, leave_word_st;
         bool morph = false, leave_sprite = false, arrive_sprite = false;
         WordPath morph_path, zoom_path, leave_path;
+        bool words_in = false;
         int morph_leave = -1, morph_arrive = -1;
         int64_t morph_end = 0;
         fx word_look = kOne;

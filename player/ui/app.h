@@ -3914,6 +3914,7 @@ private:
     void saver_tail(Frame& f, int64_t at);
     void saver_show(Frame& f, Presenter& p, int64_t now, bool gpu = kSaverGpu, Frame* plain = nullptr);
     bool mv_gpu() const { return kMvGpu && saver_.mv() && saver_.strips_on() && backend_.gpu_on(); }
+    bool mv_wake() const { return kMvGpu && wake_mv_ && sv_gpu(); }
     bool mv_page(bool mv) const
     {
         return kMvGpu && mv && saver_.strips_only() && backend_.gpu_on() && phase_ == Phase::Np && np_.by_ops();
@@ -3949,6 +3950,7 @@ private:
     uint8_t sv_np_part(uint16_t layer) const;
     bool sv_np_whole(uint16_t layer, uint32_t version) const;
     uint8_t sv_np_missing() const;
+    bool sv_np_owed(bool art, bool none) const;
     void sv_np_tick(int64_t now);
     void sv_np_copy(int64_t now);
     int sv_np_ids(uint16_t* ids) const;
@@ -6471,8 +6473,8 @@ private:
         Saver::Stage stage = Saver::Stage::Scene;
         NpParts from;
         fx from_scale = kOne, from_page = kOne;
-        int64_t from_at = -1;
-        bool blur = false;
+        int64_t from_at = -1, hid_at = -1;
+        bool blur = false, held = false;
         int ground_f = 256;
     };
     Wake wake_;

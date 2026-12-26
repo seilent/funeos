@@ -16085,7 +16085,7 @@ int64_t App::wake_end() const
         return std::max(wake_.zoom_at + zoom, wake_.from_at >= 0 ? wake_.from_at + ms(tok::motion_npWake) : -1);
     if (wake_.stage == Saver::Stage::Out)
         return wake_.t0 + ms(tok::motion_saverFade);
-    return wake_.t0 + zoom;
+    return (wake_.held ? wake_.hid_at + kHoldCapMs : wake_.t0) + zoom;
 }
 
 void App::wake_land()
@@ -16143,7 +16143,7 @@ bool App::wake_input(const Event& e)
         return false;
     if (saver_touch_ && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp))
         return false;
-    if (press_end(e.kind) || e.pressed() <= wake_.t0)
+    if (press_end(e.kind) || e.pressed() <= wake_.hid_at)
         return false;
     wake_land();
     return true;
@@ -16862,7 +16862,8 @@ void App::strips_posted(uint32_t seq)
 
 bool App::sv_gpu() const
 {
-    return kSaverGpu && saver_.strips_only() && backend_.gpu_on() && !saver_.mv() && !wake_mv_ && np_.by_ops();
+    return kSaverGpu && saver_.strips_only() && backend_.gpu_on() && (wake_mv_ ? kMvGpu : !saver_.mv()) &&
+           np_.by_ops();
 }
 
 bool App::sv_same() const
@@ -16963,6 +16964,11 @@ uint8_t App::sv_np_missing() const
         if (art[i] == kNpArt0 + on && !backend_.master_whole(np_rest_src_, art[i], ver[i]))
             miss |= kSvArt;
     return miss;
+}
+
+bool App::sv_np_owed(bool art, bool none) const
+{
+    return (sv_np_missing() & kSvNeed) || (art && !none && np_.cover_on() < 0);
 }
 
 int App::sv_np_ids(uint16_t* ids) const
@@ -17219,8 +17225,7 @@ void App::sv_np_ready(int64_t now)
     if (saver_.start_at() < 0 || saver_.light_at() >= 0)
         return;
     bool none = false, art = sv_art(none);
-    auto owed = [&] { return (sv_np_missing() & kSvNeed) || (art && !none && np_.cover_on() < 0); };
-    if (saver_.key_until() <= now && !np_hold_.on && owed()) {
+    if (saver_.key_until() <= now && !np_hold_.on && sv_np_owed(art, none)) {
         if (np_.dirty())
             np_.step(now);
         int64_t room = std::max<int64_t>(backend_.cells_rest(), 0), left = room;
@@ -17232,7 +17237,7 @@ void App::sv_np_ready(int64_t now)
             backend_.cells_post(true, ids, n);
     }
     sv_np_see();
-    bool wait = !art || np_hold_.on || owed();
+    bool wait = !art || np_hold_.on || sv_np_owed(art, none);
     if (bool late = wait || saver_.ground_due(); late && sv_wait_at_ < 0)
         sv_wait_at_ = now;
     else if (!late && sv_wait_at_ >= 0)
@@ -17741,15 +17746,27 @@ bool App::wake_prep(int64_t now)
 {
     if (wake_.t0 < 0)
         return false;
+    wake_.held = wake_.held && sv_gpu();
     if (phase_ != Phase::Np || move_.live() || lock_shown_ || now >= wake_end()) {
         wake_land();
         np_mask(false);
         return false;
     }
+    if (sv_gpu()) {
+        if (wake_.held) {
+            bool none = false, art = sv_art(none), wait = !art && saver_art().cover == Saver::Cover::Wait;
+            bool owed = wait || sv_np_owed(art, none);
+            wake_.held = owed && now - wake_.hid_at < kHoldCapMs;
+            if (wake_.held)
+                wake_.t0 = wake_.zoom_at = now;
+            else if (wake_.t0 > wake_.hid_at)
+                log_info("funeos: now playing waited %lld ms after static mv%s\n", (long long)(now - wake_.hid_at),
+                         owed ? ", a part is late" : "");
+        }
+        return true;
+    }
     Saver::Stage s = wake_.stage;
     bool held = s == Saver::Stage::In || s == Saver::Stage::Hold || s == Saver::Stage::Out;
-    if (sv_gpu())
-        return true;
     np_mask(true);
     if (!np_whole())
         np_source(now, held || now >= wake_.t0 + Saver::legs_first(), tok::key_layer);
@@ -17758,9 +17775,18 @@ bool App::wake_prep(int64_t now)
 
 void App::wake_frame_ops(Frame& f, int64_t now)
 {
-    wake_ground_ops(f, now);
-    if (wake_mv_)
-        saver_.mv_rest_ops(f, now, wake_.t0, kMvOp);
+    mv_ground_in();
+    const bool gpu = mv_wake(), bare = gpu && saver_.mv_ground_image() && !saver_.mv_ground_shown();
+    const int n = f.n;
+    if (!gpu)
+        wake_ground_ops(f, now);
+    else if (bare)
+        sv_ground_np(f, 256);
+    for (int i = n; bare && i < f.n; i++)
+        if (f.ops[i].kind == OpKind::Quad && !sv_np_whole(f.ops[i].layer, f.ops[i].version))
+            f.n = n;
+    if (wake_mv_ && !bare)
+        saver_.mv_rest_ops(f, now, wake_.hid_at, kMvOp);
     wake_ops(f, now);
 }
 
@@ -17773,7 +17799,8 @@ bool App::draw_wake(int64_t now, Presenter& p)
     f.damage = kScreen;
     wake_frame_ops(f, now);
     saver_tail(f, now);
-    saver_show(f, p, now, sv_gpu());
+    Frame& g = mv_wake() ? mv_sheet(f, now) : f;
+    saver_show(g, p, now, sv_gpu(), &g != &f ? &f : nullptr);
     return true;
 }
 
@@ -18166,7 +18193,7 @@ void App::hide_saver(int64_t now, Hide h)
     Wake w;
     int src = np_src_;
     if (h == Hide::Wake) {
-        w.t0 = w.zoom_at = now;
+        w.t0 = w.zoom_at = w.hid_at = now;
         w.stage = saver_.stage(now);
         w.light_at = saver_.light_at();
         w.out_at = saver_.out_at();
@@ -18235,6 +18262,9 @@ void App::hide_saver(int64_t now, Hide h)
     wake_mv_ = h == Hide::Wake && saver_.mv();
     if (wake_mv_)
         np_.backdrop_from(now);
+    w.held = mv_wake();
+    if (w.held)
+        sv_text_on_ = sv_art_on_ = -1;
     if (h == Hide::Fade) {
         saver_.hide(now);
         saver_cover_drop();
@@ -64224,7 +64254,7 @@ void App::vol_ops(int64_t now, Presenter& p)
     Rect mark = std::exchange(words_dirty_, false) ? Rect{mx, my, mx + 1, my + 1} : Rect{};
     o.extra = page_full_ ? kScreen : mark;
     page_full_ = false;
-    Frame& f = drew && mv_behind() ? mv_sheet(over_fr_, now) : over_fr_;
+    Frame& f = (drew && mv_behind()) || (saver_behind() && mv_wake()) ? mv_sheet(over_fr_, now) : over_fr_;
     o.plain = &f != &over_fr_ ? &over_fr_ : nullptr;
     fd::Shown shown = show(f, hud_src(false), p, now, h, o);
     if (mini_ && shown != fd::Shown::Held)

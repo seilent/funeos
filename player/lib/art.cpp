@@ -3731,14 +3731,12 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
         d.word = "older";
         return UpdCode::Older;
     }
-    if (j.minor) {
-        int fit = pl_fit(st.size + st.helper_size, cards_need(data_), &holding_);
-        if (holding_.load())
-            return UpdCode::Busy;
-        if (fit == 12) {
-            d.word = "space";
-            return UpdCode::NoSpace;
-        }
+    int fit = pl_fit(st.size + st.helper_size, cards_need(data_), &holding_);
+    if (holding_.load())
+        return UpdCode::Busy;
+    if (fit == 12) {
+        d.word = "space";
+        return UpdCode::NoSpace;
     }
     if (pkg_fly_ && hash != statement_hash(pkg_.sig))
         pkg_fly_ = false;

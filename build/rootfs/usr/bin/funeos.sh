@@ -2190,7 +2190,7 @@ crash_dead() {
             if [ "${dlogs:-}" = 1 ]; then
                 lm="logs in funeos-logs on the card"
             elif [ -n "${dcard:-}" ] && [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; then
-                lm="after the next start, you can get the logs in WEB UI"
+                lm="logs in WEB UI after the next start"
             fi
             ;;
     esac

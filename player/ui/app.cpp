@@ -6076,7 +6076,7 @@ void App::track_play()
     s.dur_ms = player_->duration_ms();
     s.playing = player_->playing();
     s.held = player_->position_held();
-    s.local = !phone_.active;
+    s.local = !phone_on();
     s.live = link_ && link_->live_peer(bt_.companion_phone);
     s.audible = player_->volume_fixed() ? !player_->line_muted() : player_->volume() > 0;
     for (const PlayEdge& e : edges) {
@@ -9665,6 +9665,8 @@ void App::style_swap(bool warm, int64_t now)
             page_redraw("style");
             land_saver();
             mv_end(now);
+            rx_want_ = rx_kept() && bt_.role == BtRole::Headphones;
+            rx_took_ = false;
             if (key_down_)
                 key_down_(style_on());
         } else {
@@ -10751,7 +10753,7 @@ void App::book_skip(int64_t ms, int64_t now)
 
 bool App::lyrics_sheet_ok() const
 {
-    return phase_ == Phase::Np && np_.lyrics_shown() && !phone_.active && player_ &&
+    return phase_ == Phase::Np && np_.lyrics_shown() && !phone_on() && player_ &&
            lyrics_.track == player_->track() && lyrics_id() == lyr_field_.id() && !lyr_hidden_ &&
            (lyrics_.pending || !lyrics_.src.empty());
 }
@@ -11087,7 +11089,7 @@ bool App::lyrics_key() const
 
 bool App::lyrics_read() const
 {
-    return !phone_.active && player_ && lyrics_.track != kNone && lyrics_.track == player_->track() && !lyrics_.pending;
+    return !phone_on() && player_ && lyrics_.track != kNone && lyrics_.track == player_->track() && !lyrics_.pending;
 }
 
 bool App::lyrics_timed() const
@@ -11151,7 +11153,7 @@ void App::mv_follow(int64_t now)
         lyr_other_ = false;
     if (mv_session_ && !saver_.shown())
         mv_session_ = false;
-    if (player_ && !phone_.active && (lyrics_.track != player_->track() || lyrics_.pending))
+    if (player_ && !phone_on() && (lyrics_.track != player_->track() || lyrics_.pending))
         return;
     bool up = mv_up();
     if (!up || !saver_.sliced() || unwind_.joinable())
@@ -11554,8 +11556,8 @@ void App::undo_lyrics_hold(int64_t at)
 
 int64_t App::saver_line_due() const
 {
-    if (!player_ || phone_.active || !player_->playing() || player_->position_held() || lyrics_.track != player_->track() ||
-        lyrics_.pending || lyr_hidden_ || lyrics_.lines.empty())
+    if (!player_ || phone_on() || !player_->playing() || player_->position_held() ||
+        lyrics_.track != player_->track() || lyrics_.pending || lyr_hidden_ || lyrics_.lines.empty())
         return -1;
     return lrc_due(lyrics_.lines, pos_seen_, pos_seen_at_, now_);
 }
@@ -12347,7 +12349,7 @@ void App::svc_lyrics_ready(const std::string& path)
 const Lyrics* App::link_lyrics(uint64_t id) const
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
-    if (phone_.active || !lib || lyrics_.pending || lyrics_.unread || lyrics_.track != player_->track() ||
+    if (phone_on() || !lib || lyrics_.pending || lyrics_.unread || lyrics_.track != player_->track() ||
         lyrics_.track >= lib->tracks() || lib->track(lyrics_.track).id != id)
         return nullptr;
     return &lyrics_;
@@ -14191,6 +14193,10 @@ void App::dialog_act(const std::string& item, int64_t now)
         if (item == "cancel")
             return;
         link_held_ = false;
+        if (style_on()) {
+            rx_keep(false, now);
+            rx_out_ = true;
+        }
         if (style_on() && held(PageId::Bt)) {
             style_bt_drop(again, now);
             return;
@@ -15118,7 +15124,7 @@ void App::mv_tick(int64_t now)
 
 bool App::saver_playing() const
 {
-    return player_ && (player_->playing() || phone_.active || (web_track() && web_now_.playing));
+    return player_ && (player_->playing() || phone_on() || (web_track() && web_now_.playing));
 }
 
 const char* App::saver_block() const
@@ -19748,6 +19754,14 @@ void App::draw_lock(int64_t now, Presenter& p)
     lock_post(p, now);
 }
 
+void App::rx_started()
+{
+    if (started_ || !rx_kept())
+        return;
+    rx_held_ = prefs().bt_role == BtRole::Headphones;
+    bt_.role = BtRole::Receiver;
+}
+
 void App::set_prefs(PrefStore* p)
 {
     prefs_ = p;
@@ -19777,6 +19791,7 @@ void App::set_prefs(PrefStore* p)
     apply_eq();
     nav_.set_order(prefs().nav_order);
     np_.set_nav(prefs().nav_bar);
+    rx_started();
     if (started_ && nav_bottom() != content_bottom())
         nav_layout();
     if (artists_by_)
@@ -20426,8 +20441,8 @@ void App::media_key(const Event& e, int64_t now)
     }
     if (over_ == Over::Guard)
         return;
-    bool own = !hybrid_on() && !phone_.active && own_np();
-    if (receiver_link() && phone_.player && !(player_ && player_->playing()) && !own) {
+    bool own = !hybrid_on() && !phone_on() && own_np();
+    if ((style_on() ? phone_front() : receiver_link()) && phone_.player && !(player_ && player_->playing()) && !own) {
         bt_post(BtCommand::Player, phone_.path, e.kind == Ev::MediaPause ? "Pause" : "Play");
         return;
     }
@@ -20930,7 +20945,7 @@ bool App::web_store_playing(bool area) const
 LinkResult App::web_play_gate(bool& paused)
 {
     paused = false;
-    if (phone_.active || dac_held())
+    if (phone_on() || dac_held())
         return LinkResult(proto::err::busy, "receiver");
     if (!player_ || !player_->will_play())
         return LinkResult();
@@ -20943,8 +20958,8 @@ LinkResult App::web_play_gate(bool& paused)
 
 void App::web_play_resume(const char* why)
 {
-    if (!player_ || player_->will_play() || link_play_busy() || phone_.active || dac_held() ||
-        (receiver_sole() && (!bt_scope() || web_mode_starts_ != mode_starts_)))
+    if (!player_ || player_->will_play() || link_play_busy() || phone_on() || dac_held() ||
+        (receiver_sole() && (style_on() || !bt_scope() || web_mode_starts_ != mode_starts_)))
         return;
     log_event("funeos: %s, the card player resumes\n", why);
     player_->resume();
@@ -21122,8 +21137,8 @@ void App::set_web_model(const WebModel& m, int64_t now)
 
 void App::np_from_line()
 {
-    bool phone = hybrid_on() && receiver_link() && phone_.active && !phone_.name.empty() && player_ &&
-                 player_->playing();
+    bool sounds = style_on() ? phone_plays() : phone_.active;
+    bool phone = hybrid_on() && receiver_link() && sounds && !phone_.name.empty() && player_ && player_->playing();
     std::string_view head = phone ? "playing with " : "", tail = phone ? phone_.name : web_line_;
     std::string_view cur = np_browser_;
     if (cur.size() == head.size() + tail.size() && cur.substr(0, head.size()) == head &&
@@ -24028,7 +24043,8 @@ void App::start_sleep(int minutes, int64_t now)
 
 bool App::end_track_ok() const
 {
-    return books_on() && player_ && !player_->empty() && !phone_track() && !receiver_sole() && !dac_held();
+    return books_on() && player_ && !player_->empty() && !phone_track() && !receiver_sole() &&
+           !(style_on() && phone_front()) && !dac_held();
 }
 
 bool App::apply_clock(int64_t now)
@@ -25633,9 +25649,9 @@ void App::style_key(const Event& e, int64_t now)
             return;
         bool plays = e.kind == Ev::Play && !dac_held() && !(style_draws() && over_ == Over::Dialog);
         if (plays)
-            style_.play_want(now + (web_track() || phone_.active ? kPlayFarMs : kPlayAnswerMs), now);
+            style_.play_want(now + (web_track() || phone_front() ? kPlayFarMs : kPlayAnswerMs), now);
         if (phone_key(e)) {
-            if (plays && !web_track() && !phone_.active)
+            if (plays && !web_track() && !phone_front())
                 style_.play_drop();
             if (own && (e.kind == Ev::PrevHold || e.kind == Ev::NextHold))
                 style_.release(key_of(e.kind), now);
@@ -25861,7 +25877,7 @@ void App::style_pull_feed(int64_t now)
                 p.dev.push_back({h.path, h.name, style::cased(h.state)});
         if (style_.pull_due() && prefs().bt_radio) {
             if constexpr (!board::kHosted)
-                p.dev.push_back({style::kPullRx, "Receiver", receiver_link() ? "On" : "Off"});
+                p.dev.push_back({style::kPullRx, "Receiver", rx_switched() ? "On" : "Off"});
             p.dev.push_back({style::kPullPair, "Pair a device", ""});
         }
         if (style_.power_set())
@@ -25983,12 +25999,14 @@ void App::style_pull_row(int64_t now)
     if constexpr (board::kStyleUi) {
         style::PullDev d = style_.pull_dev();
         int place = -1;
-        if (d.path == style::kPullRx)
-            place = BtPage::Phone;
-        else if (d.path == style::kPullPair)
+        if (d.path == style::kPullPair)
             place = board::kHosted || bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Pairing;
         log_info("funeos: style pull row at %lld, place %d\n", (long long)now, place);
         style_.pull_key(now);
+        if (d.path == style::kPullRx) {
+            rx_switch(!rx_switched(), now);
+            return;
+        }
         if (place >= 0) {
             style_drop(now);
             open_bt_page(now, place);
@@ -34093,7 +34111,7 @@ const char* App::pass_gate(int64_t now, bool& wait) const
         return "play";
     if (phone_.active)
         return "phone";
-    if (link_scope() && bt_.role == BtRole::Receiver)
+    if (rx_awake())
         return "bt scope";
     if (usb_audio_)
         return "usb audio";
@@ -34118,6 +34136,11 @@ const char* sleep_block_name(SleepBlock b)
                                         "alarm",     "check",  "refill",  "route",    "loudness", "input"};
     static_assert(sizeof names / sizeof *names == int(SleepBlock::Input) + 1, "sleep block names");
     return names[(int)b];
+}
+
+bool App::rx_awake() const
+{
+    return bt_.role == BtRole::Receiver && link_scope() && (!style_on() || bt_audio_peer(bt_));
 }
 
 bool App::bt_link_holds() const
@@ -34181,7 +34204,7 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::Refill;
     if (phone_.active)
         return SleepBlock::Phone;
-    if (link_scope() && bt_.role == BtRole::Receiver)
+    if (rx_awake())
         return SleepBlock::BtScope;
     if (f.link_hold)
         return SleepBlock::LinkHold;
@@ -35238,7 +35261,8 @@ void App::bt_ask_tick(int64_t now)
     if (!open && !bt_leave_wait_ && !bt_play_wait_)
         return;
     bool leave = bt_leave_stands();
-    bool play = phone_kept() && bt_play_lib_.lock() == hub_.library() && (!bt_play_card_ || player_->card_in());
+    bool kept = style_on() ? receiver_link() && bt_audio_peer(bt_) : phone_kept();
+    bool play = kept && bt_play_lib_.lock() == hub_.library() && (!bt_play_card_ || player_->card_in());
     bt_leave_wait_ = bt_leave_wait_ && leave;
     if (bt_play_wait_ && (!play || now - bt_play_at_ > kBtAskWaitMs)) {
         bt_play_wait_ = false;
@@ -39666,7 +39690,7 @@ void App::tick_at(int64_t now, bool frame_only)
         }
         input_depth_--;
     }
-    if (held_play_ && guard_.due(phone_.active, now)) {
+    if (held_play_ && guard_.due(phone_on(), now)) {
         std::function<void(int64_t)> f = std::move(held_play_);
         held_play_ = nullptr;
         if (np_pend_)
@@ -41075,7 +41099,7 @@ void App::ahead_tick(int64_t now)
     if (board::kArtAhead && ahead_on_) {
         if (sys_ && sys_->usb_mtp_busy())
             why = "mtp";
-        else if (bt_scope() || receiver_sole())
+        else if (style_on() ? phone_.active : bt_scope() || receiver_sole())
             why = "bt";
         else if (usb_dac_on())
             why = "usb dac page";
@@ -64461,7 +64485,7 @@ void App::apply_library(int64_t now)
     if (!delete_exits_.empty())
         delete_exits(std::exchange(delete_exits_, {}), now);
     if (play_owed_ && lib_gen_ >= play_owed_) {
-        bool owed = lib_gen_ == play_owed_ && !phone_.active && !phone_linked() && !dac_held();
+        bool owed = lib_gen_ == play_owed_ && !phone_on() && !phone_linked() && !dac_held();
         play_owed_ = 0;
         if (owed && card_queue_ok(Player::Act::Play) && !player_->playing())
             transport({Ev::Play, now}, now);
@@ -65295,7 +65319,27 @@ void App::set_bt(BtSend* s, bool page)
     bt_scope_edge(now_);
 }
 
-bool App::receiver_hold() const { return bt_present_ && bt_.role == BtRole::Receiver && bt_scope(); }
+bool App::receiver_hold() const
+{
+    return !style_on() && bt_present_ && bt_.role == BtRole::Receiver && bt_scope();
+}
+
+bool App::phone_plays() const
+{
+    bool card = player_ && player_->playing();
+    return receiver_link() && phone_.active && (phone_.playing() || !phone_.player) && (hybrid_on() || !card);
+}
+
+bool App::phone_front() const
+{
+    bool card = player_ && player_->playing();
+    return !card && (phone_plays() || (rx_front_ && receiver_link() && phone_.player));
+}
+
+bool App::phone_on() const
+{
+    return style_on() ? phone_plays() && !(player_ && player_->playing()) : phone_.active;
+}
 
 bool App::own_np() const
 {
@@ -65308,6 +65352,8 @@ bool App::own_np() const
 bool App::hold_phone() const
 {
     bool card = player_ && player_->playing();
+    if (style_on())
+        return phone_track() || (phone_front() && (hybrid_on() || !own_np()));
     if (hybrid_on())
         return phone_track() || (receiver_link() && !card);
     return phone_track() || (receiver_link() && !card && !own_np());
@@ -65315,8 +65361,10 @@ bool App::hold_phone() const
 
 bool App::phone_track() const
 {
-    bool view = phone_.player && !phone_.title.empty() && !(player_ && player_->playing()) &&
-                !(np_phase(phase_) && !np_.variant());
+    bool card = player_ && player_->playing();
+    if (style_on())
+        return !card && (phone_plays() || (phone_front() && !phone_.title.empty()));
+    bool view = phone_.player && !phone_.title.empty() && !card && !(np_phase(phase_) && !np_.variant());
     if (hybrid_on())
         return receiver_link() && ((phone_.active && !(player_ && !player_->empty())) || view);
     return phone_.active || (receiver_link() && view);
@@ -65329,20 +65377,24 @@ bool App::bt_scope() const
 
 void App::bt_scope_edge(int64_t now)
 {
+    rx_edges(now);
     link_hold(now);
+    rx_role_take(now);
     bool rx = receiver_hold();
     if (rx && !rx_hold_seen_ && !hybrid_on())
         mode_pause(PageId::Bt);
     rx_hold_seen_ = rx;
+    bool lane = receiver_link() && (!style_on() || bt_audio_peer(bt_));
     if (player_)
-        player_->set_mix_scope(hybrid_on() && receiver_link(), receiver_link());
+        player_->set_mix_scope(hybrid_on() && lane, lane);
     if constexpr (board::kHybrid)
         np_from_line();
-    int s = bt_scope() ? 1 : link_scope() ? 2 : 0;
+    bool page = bt_scope(), waits = style_on() && !force_scope_ && bt_.role == BtRole::Receiver;
+    int s = rx_standing() ? 1 : page ? (waits ? 3 : 1) : link_scope() ? 2 : 0;
     if (s == scope_sent_ || !bt_present_)
         return;
     scope_sent_ = s;
-    log_event("funeos: bluetooth scope %s posted\n", s == 1 ? "in" : s == 2 ? "link" : "out");
+    log_event("funeos: bluetooth scope %s posted\n", s == 1 ? "in" : s == 2 ? "link" : s == 3 ? "page" : "out");
     BtCommand c;
     c.type = BtCommand::Scope;
     c.n = s;
@@ -65352,7 +65404,7 @@ void App::bt_scope_edge(int64_t now)
     rx_pick_.clear();
     if ((s == 0 || (s == 2 && rx_ask_.on)) && rx_ask_.gen && !rx_ask_.done)
         rx_ask_end(rx_ask_.on ? LinkResult(proto::err::cancelled) : LinkResult());
-    if (s == 1)
+    if (s == 1 && !rx_want_)
         bt_want(true);
     take_bt(bt_, now);
 }
@@ -65365,19 +65417,116 @@ void App::link_hold(int64_t now)
     const BtDevice* d = bt_.role == BtRole::Receiver ? bt_audio_peer(bt_) : nullptr;
     bool peer = prefs().bt_radio && !dac_held() && d && d->path == bt_.last_phone;
     bool page = bt_scope(), up = page && (!page_seen_ || page_settled()), gone = page_seen_ && !page;
-    if (!peer || up)
+    if (!peer || up || style_on())
         link_held_ = false;
-    else if (gone && (hybrid_on() || style_on()) && !rx_left_)
+    else if (gone && hybrid_on() && !rx_left_)
         link_held_ = true;
     if (!page || up)
         rx_left_ = false;
-    if (board::kSleep && gone && link_held_ && !awake_told_ && !off_) {
+    bool away = style_on() ? peer && rx_standing() && !page : gone && link_held_;
+    if (board::kSleep && away && !awake_told_ && !off_) {
         awake_told_ = true;
         toast_.show(now, d->alias.empty() ? d->address : d->alias, "keeping the player on, shorter battery life");
     }
     if (!d)
         awake_told_ = false;
+    bool source = bt_.window == BtWindow::Source || bt_.pending == BtWindow::Source;
+    if (gone && rx_standing() && (source || bt_.window == BtWindow::Receiver || bt_.pending == BtWindow::Receiver))
+        bt_post(BtCommand::CloseWindow);
     page_seen_ = page;
+}
+
+void App::rx_keep(bool on, int64_t now)
+{
+    if (on == prefs().bt_receiver)
+        return;
+    log_event("funeos: settings btReceiver %s\n", on ? "on" : "off");
+    Prefs p = prefs();
+    p.bt_receiver = on;
+    apply_prefs(p, now);
+    settings_.set_prefs(p, now);
+}
+
+void App::rx_switch(bool on, int64_t now)
+{
+    if (!bt_present_) {
+        toast_.show(now, "bluetooth", "unavailable");
+        return;
+    }
+    if (on && ov_.has(PKey::BtRadio) && !prefs().bt_radio)
+        return;
+    const BtDevice* d = bt_.role == BtRole::Receiver ? bt_audio_peer(bt_) : nullptr;
+    rx_keep(on, now);
+    rx_out_ = !on && d;
+    rx_ring_by_ = on ? rx_ring_by_ : -1;
+    rx_want_ = on && (bt_.role == BtRole::Headphones || bt_.role_asks < rx_posted_);
+    rx_took_ = false;
+    if (on)
+        set_bt_radio(true, now);
+    else if (d && bt_scope())
+        bt_post(BtCommand::Disconnect, d->path);
+    bt_scope_edge(now);
+}
+
+void App::rx_edges(int64_t now)
+{
+    const BtDevice* d = bt_.role == BtRole::Receiver ? bt_audio_peer(bt_) : nullptr;
+    if (!d)
+        rx_out_ = false;
+    else if (style_on() && !rx_out_ && (rx_ring_by_ >= 0 || link_held_))
+        rx_keep(true, now);
+    bool ring = bt_.window == BtWindow::Receiver || bt_.pending == BtWindow::Receiver || !bt_.bonding.empty();
+    if (rx_ring_by_ >= 0 && ring)
+        rx_ring_by_ = now + kBtResolveMs;
+    if (!bt_scope() || now > rx_ring_by_)
+        rx_ring_by_ = -1;
+    if (bt_.role == BtRole::Headphones && !rx_want_ && bt_audio_peer(bt_))
+        rx_keep(false, now);
+    if (!d || (player_ && player_->playing()))
+        rx_front_ = false;
+    else if (phone_plays())
+        rx_front_ = true;
+}
+
+void App::rx_role_take(int64_t now)
+{
+    if (!rx_want_)
+        return;
+    bool asked = bt_.role_asks < rx_posted_;
+    if (!rx_kept() || (bt_.role == BtRole::Receiver && !asked)) {
+        rx_want_ = rx_took_ = false;
+        return;
+    }
+    if (asked || !rx_switched() || !bt_present_ || dac_held() || po_ || !bt_.up || bt_.switching)
+        return;
+    if (rx_took_) {
+        rx_want_ = rx_took_ = rx_held_ = false;
+        rx_keep(false, now);
+        toast_.show(now, "bluetooth", "busy, try again");
+        return;
+    }
+    log_event("funeos: bluetooth receiver role posted for the switch\n");
+    BtCommand c;
+    c.type = BtCommand::Role;
+    c.role = BtRole::Receiver;
+    tap_.post(c);
+    rx_posted_ = role_asks_;
+    rx_held_ = rx_took_ = true;
+    rx_said_ = false;
+}
+
+void App::rx_picked()
+{
+    if (!style_on())
+        return;
+    rx_keep(true, now_);
+    rx_out_ = false;
+    if (bt_.role == BtRole::Headphones || bt_.role_asks < rx_posted_) {
+        rx_want_ = rx_took_ = rx_held_ = true;
+        rx_posted_ = role_asks_;
+        rx_said_ = false;
+    }
+    bt_scope_edge(now_);
 }
 
 void App::hybrid_off()
@@ -65446,6 +65595,8 @@ App::RxDo App::rx_ask_rows(bool take, LinkResult& r) const
         return RxDo::Answer;
     }
     bool rx = receiver_link(), hp = bt_.role == BtRole::Headphones, sink = held(PageId::Bt);
+    if (style_on() && !rx_ask_.on)
+        return rx_switched() || (rx && bt_audio_peer(bt_)) ? RxDo::Leave : RxDo::Answer;
     for (const BtPcm& c : bt_.pcms)
         sink = sink || (c.transport == "A2DP-sink" && c.device == rx_ask_.device);
     if (!rx_ask_.on)
@@ -65468,11 +65619,11 @@ App::RxDo App::rx_ask_rows(bool take, LinkResult& r) const
         r = LinkResult(proto::err::busy);
     else if (rx && sink)
         return RxDo::Pick;
-    else if (hp && held(PageId::Bt))
+    else if (hp && held(PageId::Bt) && !style_on())
         r = LinkResult(proto::err::busy);
-    else if (hp && linked)
+    else if (hp && linked && !style_on())
         r = LinkResult(proto::err::refused, kLinkConnected);
-    else if (hp && (linking || !d || !bt_source(*d)))
+    else if (hp && ((linking && !style_on()) || !d || !bt_source(*d)))
         r = LinkResult(proto::err::busy);
     else if (hp)
         return RxDo::Switch;
@@ -65503,7 +65654,12 @@ void App::rx_ask_take(int64_t now)
         rx_said_ = false;
         return;
     }
-    if (d == RxDo::Leave || d == RxDo::Push) {
+    if (style_on() && (d == RxDo::Leave || d == RxDo::Push)) {
+        bt_ask_close(now);
+        rx_switch(d == RxDo::Push, now);
+        if (d == RxDo::Push && !rx_ask_.switched)
+            rx_ask_pick(rx_ask_.device);
+    } else if (d == RxDo::Leave || d == RxDo::Push) {
         bt_ask_close(now);
         if (d == RxDo::Push || held(PageId::Bt)) {
             take_overlays(now);
@@ -65540,7 +65696,7 @@ void App::rx_ask_end(const LinkResult& r)
 
 void App::rx_ask_pick(const std::string& device)
 {
-    if (!hybrid_on())
+    if (!hybrid_on() && !style_on())
         mode_pause(PageId::Bt);
     const BtDevice* d = bt_device(bt_, device);
     if (d && bt_source(*d))
@@ -65593,8 +65749,8 @@ bool App::bt_entering() const
 
 void App::rx_role_back()
 {
-    if (!rx_held_ || (rx_ask_.gen && !rx_ask_.done) || receiver_link() || bt_entering() || !bt_present_ || po_ ||
-        bt_.role_asks < rx_posted_ || !bt_.up || bt_.switching)
+    if (!rx_held_ || rx_kept() || (rx_ask_.gen && !rx_ask_.done) || receiver_link() || bt_entering() ||
+        !bt_present_ || po_ || bt_.role_asks < rx_posted_ || !bt_.up || bt_.switching)
         return;
     rx_held_ = false;
     if (bt_.role == BtRole::Headphones)
@@ -65756,10 +65912,18 @@ void App::BtTap::post(const BtCommand& c)
     if (app->phone_refuse(c))
         return;
     const BtDevice* d = bt_device(app->bt_, c.path);
-    if (c.type == BtCommand::Search || c.type == BtCommand::Pair || (c.type == BtCommand::Connect && d && bt_sink(*d)))
+    bool headset = c.type == BtCommand::Connect && d && bt_sink(*d);
+    if (c.type == BtCommand::Search || c.type == BtCommand::Pair || headset) {
         app->rx_held_ = false;
+        if (std::exchange(app->rx_want_, false))
+            app->rx_keep(false, app->now_);
+    }
     if (c.type == BtCommand::Role || c.type == BtCommand::PhoneSelect)
         app->role_asks_++;
+    if (c.type == BtCommand::PhoneSelect)
+        app->rx_picked();
+    if (c.type == BtCommand::Pairing)
+        app->rx_ring_by_ = app->now_ + kBtResolveMs;
     app->headset_tap(c);
     app->phone_sent(c);
     app->bt_send_->post(c);
@@ -65807,9 +65971,9 @@ void App::jack_edge(JackState s, int64_t now)
 void App::jack_pause()
 {
     bool both = hybrid_on() && receiver_link();
-    if (phone_.active)
+    if (both ? phone_.active : phone_on())
         bt_post(BtCommand::Player, "", "Pause");
-    if ((!phone_.active || both) && player_ && !bt_sending_ && !bt_holding_)
+    if ((!phone_on() || both) && player_ && !bt_sending_ && !bt_holding_)
         player_->pause("headset");
 }
 
@@ -65876,7 +66040,7 @@ void App::local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen, 
         if (player_ && held_gen_ && held_gen_ != gen && player_->building() == held_gen_)
             player_->supersede();
     }
-    if (hybrid_on() || guard_.request(phone_.active, now)) {
+    if (hybrid_on() || guard_.request(phone_on(), now)) {
         held_play_ = nullptr;
         f(now);
         return;
@@ -73694,8 +73858,10 @@ bool App::phone_key(const Event& e)
         return false;
     }
     bool card = player_ && player_->playing();
-    if (hybrid_on() && card)
+    if ((hybrid_on() && card) || (style_on() && !phone_front())) {
+        phone_swallow_ = false;
         return false;
+    }
     bool keys = receiver_link() && (hybrid_on() || (!card && !own_np()));
     bool rx = keys && !bt_.switching;
     if (!phone_.active && !(rx && phone_.player)) {
@@ -73954,7 +74120,12 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
         for (const BtDevice& o : bt_.devices)
             if (settled && !n.paired && o.paired && o.address == n.address)
                 eqs_.forget_headset(n.address, now);
+    bool rx = bt_.role == BtRole::Receiver;
     bt_ = m;
+    if (rx && bt_.role == BtRole::Headphones && rx_kept() && !rx_want_) {
+        rx_held_ = false;
+        rx_keep(false, now);
+    }
     if (!bt_.approved.empty() || bt_.window != BtWindow::Companion)
         pair_yes_ = false;
     eq_headset(now);
@@ -73963,10 +74134,13 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
     if (bt_.up)
         bt_lost_ = false;
     phone_ = bt_phone(bt_, link_scope());
-    if (phone_.active && !was.active) {
+    rx_edges(now);
+    bool heard = style_on() ? phone_plays() : phone_.active;
+    if (phone_.active && !was.active)
         phone_active_at_ = now;
+    if (heard && !rx_heard_)
         svc_fetch_ = SvcFetch();
-    }
+    rx_heard_ = heard;
     nudge(now);
     flip_edge(was, quiet && nudge_ == Nudge::Idle, now);
     BtPhone was_view = phone_view_;
@@ -73997,6 +74171,7 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
     bt_glyph_ = bt_connected(bt_, link_scope()) != nullptr;
     np_.set_switching(bt_.switching);
     bt_page_.set_visible(phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None);
+    bt_page_.set_quiet(style_on() && !phone_plays());
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
     pair_page_.set_model(bt_, bt_send_ != nullptr, bt_lost_, now);
     refresh_bt_sub(now);
@@ -74175,7 +74350,8 @@ void App::phone_art(BtArtEvent e)
         art_gave_.clear();
         art_none_.clear();
         art_busy_ = false;
-        if (!nudged_ && phone_.connected && phone_.status == "paused" && phone_.img.empty() && !phone_.title.empty()) {
+        if (!style_on() && !nudged_ && phone_.connected && phone_.status == "paused" && phone_.img.empty() &&
+            !phone_.title.empty()) {
             nudged_ = true;
             nudge_ = Nudge::Next;
             nudge_phone_ = phone_view_ = phone_;
@@ -74858,7 +75034,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     std::string key;
     if (cardlog_ && link_ && link_->card_linked() && link_card_key(key))
         s.card_log = cardlog_->newest(key);
-    s.receiver = receiver_link();
+    s.receiver = style_on() ? rx_switched() : receiver_link();
     bool phone = phone_track();
     const BtPhone& ph = phone_view_;
     s.source = phone ? proto::val::SOURCE::phone : proto::val::SOURCE::local;
@@ -75197,8 +75373,9 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
     if (c.type != m::TRANSPORT || !c.body.has("cmd"))
         return LinkResult(proto::err::badValue);
     uint64_t cmd = c.body.u("cmd");
-    bool to_phone = phone_.active && !(hybrid_on() && player_->playing());
-    if (receiver_link() && (hybrid_on() || !phone_.active) && !player_->playing()) {
+    bool to_phone = phone_on() && !(hybrid_on() && player_->playing());
+    bool rx = style_on() ? phone_front() : receiver_link();
+    if (rx && (hybrid_on() || !phone_on()) && !player_->playing()) {
         namespace tc = v::TRANSPORT_CMD;
         bool player = false, sink = false;
         const std::string& sel = bt_.last_phone.empty() ? phone_.path : bt_.last_phone;

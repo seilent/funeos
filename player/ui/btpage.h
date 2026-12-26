@@ -46,6 +46,7 @@ public:
     void set_send(BtSend* s) { send_ = s; }
     void set_eq(EqStore* s) { eqs_ = s; }
     void set_model(const BtModel& m, bool present, bool lost, int64_t now);
+    void set_quiet(bool on) { quiet_ = on; }
     static void warm_phone(const BtPhone& p, std::vector<WarmText>& out);
     void open(int pivot, int64_t now);
     void set_scratch(Surface s, Surface leave = {})
@@ -427,7 +428,7 @@ private:
     bool shown_switching_ = false, shown_down_ = false, rows_changed_ = true, visible_ = false;
     std::string shown_name_, shown_alias_;
     bool dirty_ = true, retry_ = false, jack_first_ = false, usb_first_ = false, no_output_ = false, twin_ = false,
-         rest_ = false;
+         quiet_ = false, rest_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     HeldRows rows_drawn_;

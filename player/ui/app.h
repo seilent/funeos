@@ -1345,13 +1345,23 @@ public:
     bool bt_scope() const;
     bool receiver_hold() const;
     bool hybrid_on() const { return board::kHybrid && prefs().bt_hybrid; }
-    bool link_scope() const { return bt_scope() || link_held_; }
+    bool link_scope() const { return bt_scope() || rx_standing() || link_held_; }
     bool receiver_link() const { return bt_present_ && bt_.role == BtRole::Receiver && link_scope(); }
-    bool receiver_sole() const { return !hybrid_on() && receiver_link(); }
+    bool receiver_sole() const { return !hybrid_on() && (style_on() ? phone_plays() : receiver_link()); }
+    bool rx_kept() const { return style_on() && prefs().bt_receiver; }
+    bool rx_switched() const { return rx_kept() && prefs().bt_radio; }
+    bool rx_standing() const
+    {
+        return bt_present_ && rx_switched() && !dac_held() && (rx_want_ || bt_.role == BtRole::Receiver);
+    }
+    void rx_switch(bool on, int64_t now);
+    bool phone_plays() const;
+    bool phone_front() const;
+    bool phone_on() const;
     bool phone_track() const;
     bool own_np() const;
     bool hold_phone() const;
-    bool web_track() const { return web_now_.play != 0 && !phone_.active && !dac_held(); }
+    bool web_track() const { return web_now_.play != 0 && !phone_on() && !dac_held(); }
     bool web_known() const;
     void force_bt_scope(bool on) { force_scope_ = on; }
     bool play_held() const { return (bool)held_play_; }
@@ -6032,6 +6042,12 @@ private:
     void rx_ask_leave(int64_t now);
     void rx_ask_enter(int64_t now);
     void rx_role_back();
+    void rx_role_take(int64_t now);
+    void rx_keep(bool on, int64_t now);
+    void rx_edges(int64_t now);
+    void rx_started();
+    void rx_picked();
+    bool rx_awake() const;
     bool bt_entering() const;
     void post_output();
     void post_wifi_block();
@@ -8948,6 +8964,8 @@ private:
     bool force_scope_ = false, rx_hold_seen_ = false, was_playing_ = false, output_sent_ = true;
     enum class RxDrop : uint8_t { None, Now, Left };
     RxDrop rx_drop_ = RxDrop::None;
+    bool rx_front_ = false, rx_out_ = false, rx_want_ = false, rx_took_ = false, rx_heard_ = false;
+    int64_t rx_ring_by_ = -1;
     bool link_held_ = false, page_seen_ = false, awake_told_ = false, rx_left_ = false,
          vol_of_phone_ = false;
     int scope_sent_ = 0;

@@ -2040,18 +2040,20 @@ bool BtCore::refused(const char* what, BtRole want) const
 
 void BtCore::scope(int n)
 {
-    bool live = n != 0, link = n == 2;
-    if (live == m_.live && link == m_.link)
+    bool live = n != 0, link = n == 2, page = n == 3, waited = page_;
+    if (live == m_.live && link == m_.link && page == page_)
         return;
     bool was = m_.live;
+    page_ = page;
+    entry_ = entry_ && !page;
     cut_due_ = was && link && !m_.link;
     m_.live = live;
     m_.link = link;
     dirty_ = true;
-    if (live != was) {
+    if (live != was || (waited && n == 1)) {
         if (live)
             phone_held_.clear();
-        entry_ = live && !link && m_.role == BtRole::Receiver;
+        entry_ = n == 1 && m_.role == BtRole::Receiver;
     }
     log_event("funeos: bluetooth scope %d\n", n);
 }
@@ -5790,6 +5792,8 @@ void BtCore::pcm_ready(BtPcm& c)
     if (!sink && (!c.selected || src_selecting(c.device)))
         return;
     key_once_.erase(c.device);
+    if (sink && c.device == phone_held_)
+        phone_held_.clear();
     BtEvent e;
     e.type = BtEvent::Ready;
     e.path = c.path;
@@ -5840,8 +5844,10 @@ void BtCore::release_pcm(const std::string& path, bool reopen, bool spent)
 
 void BtCore::ready_pcm(const std::string& path)
 {
-    if (BtPcm* c = pcm(path))
+    if (BtPcm* c = pcm(path)) {
+        c->released = c->released && c->transport != "A2DP-sink";
         pcm_ready(*c);
+    }
 }
 
 void BtCore::client_delay(const std::string& path, uint32_t tenth_ms)
@@ -5953,6 +5959,7 @@ void BtCore::resume(int64_t now)
         return;
     }
     connected_ = true;
+    entry_ = m_.role == BtRole::Receiver && m_.live && !m_.link && !page_;
     log_event("funeos: bluetooth resume, stack up\n");
 }
 

@@ -1131,6 +1131,7 @@ void SettingsPage::end_edit(bool revert, int64_t now)
         prefs_.bt_audio = keep.bt_audio;
         prefs_.bt_hybrid = keep.bt_hybrid;
         prefs_.bt_radio = keep.bt_radio;
+        prefs_.bt_receiver = keep.bt_receiver;
         prefs_.wifi_radio = keep.wifi_radio;
         prefs_.companion_phone = keep.companion_phone;
         prefs_.dev_name = keep.dev_name;

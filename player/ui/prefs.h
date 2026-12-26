@@ -176,6 +176,7 @@ struct Prefs {
     bool bt_audio = true;
     bool bt_hybrid = false;
     bool bt_radio = true;
+    bool bt_receiver = false;
     bool wifi_radio = true;
     std::string companion_phone, dev_name;
     Scrobble scrobble = Scrobble::On;
@@ -210,6 +211,7 @@ struct Prefs {
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume &&
                companion == o.companion && companion_phone == o.companion_phone && dev_name == o.dev_name &&
                bt_audio == o.bt_audio && bt_hybrid == o.bt_hybrid && bt_radio == o.bt_radio &&
+               bt_receiver == o.bt_receiver &&
                wifi_radio == o.wifi_radio && scrobble == o.scrobble &&
                streaming == o.streaming && books == o.books && playlists == o.playlists && history == o.history &&
                apps == o.apps && fetch_lyrics == o.fetch_lyrics && fetch_art == o.fetch_art &&

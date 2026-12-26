@@ -241,7 +241,7 @@ bool App::web_handoff(uint64_t track, uint32_t& ms) const
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint32_t t = player_ ? player_->track() : kNone;
-    if (!lib || phone_.active || t >= lib->tracks() || lib->track(t).id != track)
+    if (!lib || phone_on() || t >= lib->tracks() || lib->track(t).id != track)
         return false;
     ms = (uint32_t)std::max<int64_t>(0, player_->position_ms());
     return true;

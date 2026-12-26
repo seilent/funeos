@@ -184,7 +184,7 @@ void BtPage::build(int64_t now)
         state_ = "starting";
     else if (rx && no_output_ && (phone_.active || link))
         state_ = "no audio output";
-    else if (phone_.active)
+    else if (phone_.active && !quiet_)
         state_ = "playing";
     else if (link)
         state_ = "connected";

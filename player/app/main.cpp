@@ -21282,12 +21282,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         bo.con_seq = sig::running_seq();
         bo.companion_only = !board::kBtCleared;
         const Prefs& pp = boot_prefs;
-        bo.settings.role = pp.bt_role;
+        bool rx_kept = board::kStyleUi && pp.ui_style != style::UiStyle::Base && pp.bt_receiver;
+        bo.settings.role = rx_kept ? BtRole::Receiver : pp.bt_role;
         bo.settings.receiver_codec = pp.bt_codec;
         bo.settings.headphones_codec = pp.bt_codec_headphones;
         bo.settings.last_phone = bt_path(pp.bt_last_phone);
         bo.settings.last_phone_name = pp.bt_last_phone_name;
-        bo.settings.live = bt_scope;
+        bo.settings.live = bt_scope || rx_kept;
         bo.settings.output_bt =
             boot_output_bt(pp, jack_open || !jack_used() || jack.state() == JackState::In, jack_used());
         bo.settings.last_headset = bt_path(pp.bt_last_headset);
@@ -21295,7 +21296,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         bo.settings.companion = pp.companion;
         bo.settings.companion_phone = bt_path(pp.companion_phone);
         bo.settings.radio = pp.bt_radio;
-        bo.settings.volume = pp.bt_role == BtRole::Headphones ? player.headset_start() : player.volume();
+        bo.settings.volume = bo.settings.role == BtRole::Headphones ? player.headset_start() : player.volume();
         bo.settings.volume_cap = player.volume_cap();
         bo.settings.number = player.percent();
         bo.settings.ldac_sink = board::kLdacSink && !FD_DEV_FLAG(dev_dir, "noldac");
@@ -23437,6 +23438,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             bool ps = prof::src_begin(prof::Bt);
             bt_link.set_wired(app.bt_wired(), nms);
             bt_link.set_transport_blocked(app.dac_held());
+            bt_link.set_own_first(app.style_on());
             if (bt_cover) {
                 bt_cover->set_sink(bt_link.sink());
                 if (tiles.dropped() != bt_tile_drops) {

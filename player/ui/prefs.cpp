@@ -536,6 +536,8 @@ std::string prefs_text(const Prefs& p)
         kv("btHybrid", p.bt_hybrid ? "on" : "off");
     if (board::kBtCleared)
         kv("btRadio", p.bt_radio ? "on" : "off");
+    if (board::kStyleUi)
+        kv("btReceiver", p.bt_receiver ? "on" : "off");
     kv("digitalFilter", std::to_string(p.filter));
     if (board::kHasFullScale)
         kv("outputGain", gain_word(p.output_gain));
@@ -768,6 +770,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "btRadio") {
             if (board::kBtCleared)
                 p.bt_radio = v != "off";
+        } else if (k == "btReceiver") {
+            p.bt_receiver = board::kStyleUi && v == "on";
         } else if (k == "wifiRadio") {
             if (board::kHasWifi)
                 p.wifi_radio = v != "off";

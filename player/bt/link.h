@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <iterator>
+#include <map>
 #include <set>
 #include <string>
 #include <utility>
@@ -60,6 +61,7 @@ public:
     void dropped(int fd);
     void set_wired(bool wired, int64_t now);
     void set_transport_blocked(bool on) { blocked_ = on; }
+    void set_own_first(bool on) { own_first_ = on; }
     bool phone_active() const;
 
     bool receiving() const { return !live_path_.empty(); }
@@ -91,6 +93,8 @@ private:
     std::string phone_of(const std::string& path) const;
     std::string status_of(const std::string& phone) const;
     bool pcm_running(const std::string& path) const;
+    bool own_keeps(const std::string& phone) const;
+    void refused_check(int64_t now);
     bool src_pcm(const std::string& path) const;
     bool headset_absolute() const;
     int32_t gain(int64_t now) const;
@@ -125,6 +129,9 @@ private:
     };
     PhoneNote lost_, hold_;
     std::string refused_;
+    std::map<std::string, std::pair<std::string, int64_t>> said_;
+    int64_t own_at_ = -1;
+    bool own_first_ = false, own_was_ = false, own_kept_ = false;
     fa::PipeTarget kept_;
     int64_t reattach_until_ = -1, abs_hold_until_ = -1, paused_at_ = -1, retry_at_ = -1, route_wait_ = -1, gap_at_ = -1;
     int64_t jack_park_ = -1;

@@ -410,7 +410,15 @@ bool Flow::m5_fb_ours(Fastboot& fb, const Seen& s, Step& w)
         w = m5_stop("loader", fill(kM500NotLoader, {journal_shown(fb.probe_text())}));
         return false;
     }
-    FbReply r = fb.getvar("serialno");
+    FbReply r = fb.getvar("product");
+    if (!r.ok() || r.text != m500_guess::kLoaderProduct) {
+        std::string text = r.ok() ? "product " + r.text : fb_reply_text(r);
+        io_.log.line("m500 fastboot " + text);
+        w = r.ok() || r.status == FbStatus::Fail ? m5_stop("loader", fill(kM500NotLoader, {journal_shown(text)}))
+                                                 : m5_fb_fail(fb, "the product read", r);
+        return false;
+    }
+    r = fb.getvar("serialno");
     if (!r.ok() || r.text.empty()) {
         w = r.ok() ? fail("No serial number was read from the player's bootloader.")
                    : m5_fb_fail(fb, "the serial number read", r);

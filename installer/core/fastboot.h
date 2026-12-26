@@ -19,7 +19,7 @@ enum class FbProbe { Ours, Other, Silent, Desync };
 struct FbLoader {
     const char* board;
     const char* download_max;
-    bool serial_probe;
+    bool serial_probe, at_least;
 };
 
 extern const FbLoader kFbA105, kFbM500;

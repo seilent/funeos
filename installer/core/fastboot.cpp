@@ -56,7 +56,8 @@ const char* probe_name(FbProbe p)
 
 }
 
-const FbLoader kFbA105 = {"a105", "0x19000000", true}, kFbM500 = {"m500", m500_guess::kDownloadMax, false};
+const FbLoader kFbA105 = {"a105", "0x19000000", true, false},
+               kFbM500 = {"m500", m500_guess::kDownloadMin, false, true};
 
 const char* fb_status_name(FbStatus s)
 {
@@ -229,8 +230,12 @@ FbProbe Fastboot::check(const UsbDevice& d, const std::string& want, UsbError& e
         }
         if (by_serial && r.status == FbStatus::Fail && resent)
             return FbProbe::Other;
-        if (!by_serial && r.ok() && r.text == loader_->download_max)
+        uint64_t size = 0;
+        bool fits = loader_->at_least && fb_number(r.text, size) && size >= max_;
+        if (!by_serial && r.ok() && (fits || r.text == loader_->download_max)) {
+            max_ = std::max(max_, size);
             return FbProbe::Ours;
+        }
         if (resent)
             return bound ? FbProbe::Desync : FbProbe::Silent;
         resent = true;

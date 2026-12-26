@@ -125,6 +125,7 @@ public:
     static constexpr int64_t secs_ms(fx s) { return ((int64_t)s * 1000 + kHalf) >> kFxBits; }
     static constexpr int kPhases = board::kSaverPhases;
     static constexpr int64_t kLeadMs = 1500, kPageAheadMs = 1000;
+    static constexpr int64_t kMvSliceNs = 2000000, kMvNearNs = 4000000, kMvFreshNs = 300000, kMvNearMs = 500;
     static constexpr size_t kWarmQueued = 128;
     static_assert(kPhases > 0 && Fonts::kPhaseSteps % kPhases == 0, "a lane phase is a whole font phase step");
 
@@ -145,6 +146,7 @@ public:
     void drop_lead(const char* why = "lead");
     void set_sliced(bool on) { sliced_ = on; }
     bool sliced() const { return sliced_; }
+    bool laying() const { return mv_layer_ != nullptr; }
     bool searching() const;
     void reap_open();
     void reap_run();
@@ -1659,6 +1661,11 @@ private:
         bool pin_rows = false;
     };
     bool mv_lay(MvSlot& s, int phrase, int64_t lag = 0);
+    void mv_pause(bool fresh = false) const;
+    void mv_layer_start(int phrase, int64_t lag, MvSlot* to);
+    MvSlot* mv_layer_run(int64_t pos, int64_t ns);
+    void mv_layer_drop();
+    void mv_rule_in(const MvRules* r, const MvLine& l, int phrase, MvKind kind);
     bool mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit& f);
     struct MvLab {
         std::vector<uint8_t> lab;
@@ -1765,10 +1772,12 @@ private:
     std::unique_ptr<Lead> lead_;
     std::unique_ptr<Search> search_;
     struct Reap;
+    struct MvLayer;
     std::unique_ptr<Reap> reap_;
+    std::unique_ptr<MvLayer> mv_layer_;
     bool sliced_ = false;
     Fiber* turn_ = nullptr;
-    int64_t slice_end_ = 0, laid_steps_ = 0;
+    int64_t slice_end_ = 0, slice_from_ = 0, laid_steps_ = 0;
     mutable int64_t look_at_ = INT64_MAX;
     int nofit_ = 0;
     int64_t judge_lo_ = INT64_MIN, judge_hi_ = INT64_MAX;

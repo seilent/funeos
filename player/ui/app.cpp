@@ -10448,6 +10448,12 @@ void App::mv_follow(int64_t now)
     if (player_ && !phone_.active && (lyrics_.track != player_->track() || lyrics_.pending))
         return;
     bool up = mv_up();
+    if (!up || !saver_.sliced() || unwind_.joinable())
+        mv_unwind_at_ = -1;
+    else if (mv_unwind_at_ < 0)
+        mv_unwind_at_ = now + kMvUnwindMs;
+    else if (now >= mv_unwind_at_)
+        unwind_start();
     if (up && saver_.shown()) {
         mv_session_ = true;
     } else if (up && !off_ && !po_ && !saver_.visible(now)) {
@@ -34819,7 +34825,7 @@ int64_t App::wake_step() const
     if (usb_settle_at_ > now_ && saver_mode() == SaverMode::Charge)
         take(usb_settle_at_);
     if (saver_.shown() && !off_) {
-        if (saver_.searching())
+        if (saver_.searching() || saver_.laying())
             take(now_ + Saver::kHeldTickMs);
         if ((over_ == Over::None || saver_behind()) && !saver_.stale(now_))
             take(saver_step());

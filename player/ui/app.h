@@ -5902,6 +5902,8 @@ private:
     EqProfileI eq_sent_p_[kEqOutputs], eq_sent_c_[kEqOutputs];
     Saver saver_;
     std::thread unwind_;
+    static constexpr int64_t kMvUnwindMs = 3000;
+    int64_t mv_unwind_at_ = -1;
     int64_t t16_at_ = -1;
     int64_t saver_after_ms_ = (int64_t)(tok::settings_saverStart >> kFxBits) * 1000;
     int64_t saver_warm_ = -1, saver_asked_ = -1;

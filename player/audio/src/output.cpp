@@ -5075,6 +5075,7 @@ void Engine::output_loop()
             }
         }
         user_flush = false;
+        lp_end = false;
         if (!open && dac_gated()) {
             stop_keep_clock();
             sink_open_ = open;

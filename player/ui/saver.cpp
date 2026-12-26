@@ -7099,6 +7099,7 @@ void Saver::schedule(int64_t from)
     };
     auto text = [&](size_t i) { return ar_.lanes[i].spec->src != Src::Art; };
     auto started = [&](size_t i) { return ar_.lanes[i].t0 <= from; };
+    auto idle = [&](size_t i) { return from > -kNever && !text(i) && ar_.lanes[i].unfit; };
     auto pair = [&](size_t y, size_t k, int kind) {
         Need v;
         v.k = (int)k;
@@ -7158,7 +7159,7 @@ void Saver::schedule(int64_t from)
             hold((int)x, need[x], from);
         }
         for (size_t j = 0; j < mains.size() && !ar_.lanes[x].skip; j++)
-            if (!first[j]) {
+            if (!first[j] && !idle(x)) {
                 pair(mains[j], x, kP2);
                 hold((int)mains[j], need[mains[j]], from);
             }
@@ -7239,6 +7240,7 @@ void Saver::schedule(int64_t from)
         for (size_t x = 0; x < n; x++)
             for (size_t z = x + 1; z < n; z++) {
                 if (seen[x * n + z] || !live(x) || !live(z) || ar_.lanes[x].spec->angle != ar_.lanes[z].spec->angle ||
+                    (!text(x) && !text(z) && (idle(x) || idle(z))) ||
                     (started(x) && started(z)) || !(ca[x] < cb[z] && ca[z] < cb[x]))
                     continue;
                 bool xk = keeps(x, z, ca[x], ca[z], from);
@@ -7358,7 +7360,8 @@ void Saver::schedule(int64_t from)
         for (size_t x = 0; x < n; x++)
             for (size_t z = x + 1; z < n; z++) {
                 int64_t xa = 0, xb = 0, za = 0, zb = 0;
-                if (tried[x * n + z] || !live(x) || !live(z) || text(x) || text(z) || (started(x) && started(z)))
+                if (tried[x * n + z] || !live(x) || !live(z) || text(x) || text(z) || (started(x) && started(z)) ||
+                    idle(x) || idle(z))
                     continue;
                 window(ar_.lanes[x], xa, xb);
                 window(ar_.lanes[z], za, zb);
@@ -7989,7 +7992,8 @@ void Saver::tile_wait(int y, int64_t now)
             Need v;
             v.k = (int)k;
             v.kind = pair_kind(Y.spec->angle, K.spec->angle, true);
-            if ((int)k == y || K.skip || (K.spec->src != Src::Art && K.t.g.empty()))
+            if ((int)k == y || K.skip || (K.spec->src != Src::Art && K.t.g.empty()) ||
+                (K.spec->src == Src::Art && (K.unfit || (K.art_wait && K.nofit))))
                 continue;
             if (K.spec->src == Src::Art) {
                 Need t;

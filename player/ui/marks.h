@@ -68,7 +68,7 @@ public:
     void pin_book(uint64_t key, uint64_t name, bool on, LogBy by = LogBy::Unit);
     bool books_owed() const;
     void repin_books(const Snapshot& s, size_t cap, const std::vector<Pin>& dormant = {});
-    void move_albums(const AlbumMoves& moves);
+    void move_albums(const AlbumMoves& moves, const Snapshot& s);
     void move_ids(const IdMoves& moves);
     void rekey_books(const Snapshot& s, const Snapshot* was = nullptr, const std::vector<std::string>& not_read = {});
     const BookSpot* book(uint64_t key) const;

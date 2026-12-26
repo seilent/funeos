@@ -686,20 +686,35 @@ void Marks::drop_pin(Kind k, uint64_t key)
     save_pins();
 }
 
-void Marks::move_albums(const AlbumMoves& moves)
+void Marks::move_albums(const AlbumMoves& moves, const Snapshot& s)
 {
+    if (moves.empty())
+        return;
     bool moved = false, books = false;
-    for (const auto& m : moves) {
-        for (Pin& p : pins_)
-            if (p.kind == Kind::Album && p.key == m.first) {
-                p.key = m.second;
-                moved = true;
-            }
-        for (BookSpot& b : books_)
-            if (books_on() && b.key == m.first) {
-                b.key = m.second;
-                books = true;
-            }
+    std::unordered_set<uint64_t> keys;
+    auto end_of = [&](uint64_t key, bool book) {
+        for (const AlbumMove& m : moves)
+            if (key == m.first && (m.books || !book))
+                key = m.second;
+        return key;
+    };
+    for (Pin& p : pins_) {
+        const BookSpot* b = p.kind == Kind::Album ? find_book(p.key) : nullptr;
+        uint64_t to = p.kind == Kind::Album ? end_of(p.key, b && (b->flags & kBookPinned)) : p.key;
+        moved = moved || to != p.key;
+        p.key = to;
+    }
+    for (BookSpot& b : books_) {
+        uint64_t to = end_of(b.key, true);
+        if (to == b.key)
+            continue;
+        if (keys.empty())
+            for (uint32_t i = s.music_albums(); i < s.albums(); i++)
+                keys.insert(album_key(s, s.album_order(i)));
+        if (!keys.count(to))
+            continue;
+        b.key = to;
+        books = true;
     }
     if (books) {
         settle_books(books_);

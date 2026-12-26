@@ -56640,7 +56640,7 @@ void App::apply_library(int64_t now)
         player_->find_lost();
     }
     if (marks_) {
-        marks_->move_albums(pending_moves_);
+        marks_->move_albums(pending_moves_, *pending_);
         marks_->move_ids(pending_ids_);
         if (!pending_card_.gen || pending_card_.scanned)
             marks_->rekey_books(*pending_, was.get(), pending_not_read_);

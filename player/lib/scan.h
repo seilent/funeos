@@ -59,7 +59,12 @@ int art_rank(const char* n);
 int eq_file_kind(const char* name);
 std::string lib_room(const std::string& dir, uint64_t need);
 
-using AlbumMoves = std::vector<std::pair<uint64_t, uint64_t>>;
+struct AlbumMove {
+    uint64_t first = 0, second = 0;
+    bool books = false;
+};
+
+using AlbumMoves = std::vector<AlbumMove>;
 using IdMoves = std::vector<std::pair<uint64_t, uint64_t>>;
 
 constexpr uint8_t kTagLyric = 1, kTagArtist = 2;

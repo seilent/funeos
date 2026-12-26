@@ -156,7 +156,7 @@ constexpr bool kIdleSleep = false;
 constexpr bool kScreenOffIdle = false;
 constexpr IdleNodes kIdleNodes{"", ""};
 constexpr bool kLateStage = false;
-constexpr bool kLdacSink = false;
+constexpr bool kLdacSink = true;
 constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;
 constexpr bool kMixerStrict = false;
 constexpr bool kMixerReadback = true;

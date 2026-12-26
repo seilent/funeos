@@ -1398,6 +1398,25 @@ FrameScratch::CopySlot* slot_whole(FrameScratch& sc, const Op& q, const PaintedE
     return nullptr;
 }
 
+FrameScratch::CopySlot* slot_fresh(FrameScratch& sc, const Op& q, const PaintedExt& e, const Tgt& t,
+                                   const FrameSources& src)
+{
+    Rect d;
+    FrameScratch::CopySlot* cs = slot_whole(sc, q, e, t, src, d);
+    if (!cs || cs->key.version == e.version)
+        return cs;
+    Canvas c(surface_of(cs->px.data(), e.r.x1 - e.r.x0, e.r.y1 - e.r.y0));
+    c.set_clip(Rect{d.x0 - e.r.x0, d.y0 - e.r.y0, d.x1 - e.r.x0, d.y1 - e.r.y0});
+    if (!c.clip().empty() && src.content(q.layer, e.version, c, -e.r.x0, -e.r.y0, 256) != Painted::Done) {
+        cs->ok = false;
+        cs->whole = Rect{};
+        return nullptr;
+    }
+    cs->key.version = e.version;
+    cs->refills++;
+    return cs;
+}
+
 bool slot_scrim(const Frame& f, const Op& q, const PaintedExt& e, const Op& n, Tgt& t, Rect oc, Rect nc,
                 const FrameSources& src, FrameScratch& sc, const Plan* pl)
 {
@@ -1407,20 +1426,9 @@ bool slot_scrim(const Frame& f, const Op& q, const PaintedExt& e, const Op& n, T
     l.gen = e.gen;
     if (!scrim_fits(f, q, l, n, t, oc, nc, 0, 0, d))
         return false;
-    FrameScratch::CopySlot* cs = slot_whole(sc, q, e, t, src, d);
+    FrameScratch::CopySlot* cs = slot_fresh(sc, q, e, t, src);
     if (!cs)
         return false;
-    if (cs->key.version != e.version) {
-        Canvas c(surface_of(cs->px.data(), e.r.x1 - e.r.x0, e.r.y1 - e.r.y0));
-        c.set_clip(Rect{d.x0 - e.r.x0, d.y0 - e.r.y0, d.x1 - e.r.x0, d.y1 - e.r.y0});
-        if (!c.clip().empty() && src.content(q.layer, e.version, c, -e.r.x0, -e.r.y0, 256) != Painted::Done) {
-            cs->ok = false;
-            cs->whole = Rect{};
-            return false;
-        }
-        cs->key.version = e.version;
-        cs->refills++;
-    }
     l.s = surface_of(cs->px.data(), t.s.w, t.s.h);
     bool unlent = sc.windows_on && !sc.lent_ok[1];
     for (const FrameScratch::Window& w : sc.windows)
@@ -2955,6 +2963,17 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
         sc.copy_direct++;
         sc.inplace++;
         return src.content(q.layer, q.version, c, ox, oy, q.a);
+    }
+    if (FrameScratch::CopySlot* s = q.a >= 256 ? slot_fresh(sc, q, e, t, src) : nullptr) {
+        size_t hw = (size_t)(e.r.x1 - e.r.x0), at = (size_t)(cr.y0 - e.r.y0) * hw + (size_t)(cr.x0 - e.r.x0);
+        rect_rows(t.s, cr, [&](Pix* p, int w) {
+            std::copy_n(s->px.begin() + (std::ptrdiff_t)at, w, p);
+            at += hw;
+        });
+        s->used = sc.frames;
+        s->hits++;
+        src.kept(q.layer, q.version);
+        return Painted::Done;
     }
     FrameScratch::CopyKey k{q.layer, q.id, e.version, e.gen, e.epoch, q.a, 0, 0, cr};
     FrameScratch::CopySlot& cs = sc.copy_slot(q.layer, q.id);
@@ -5551,16 +5570,33 @@ bool window_seed(FrameScratch& sc, const Frame& f, const FrameSources& src, uint
                  const Surface& from)
 {
     PaintedExt e;
-    bool drawn = std::any_of(f.ops, f.ops + f.n,
-                             [&](const Op& o) { return o.kind == OpKind::Quad && o.layer == layer; });
-    if (!drawn || !sc.windows_on || sc.window(layer) || !from.px || from.w != kPortraitW || from.h != kPortraitH ||
+    const Op *end = f.ops + f.n, *o = std::find_if(f.ops, end, [&](const Op& q) {
+        return q.kind == OpKind::Quad && q.layer == layer;
+    });
+    if (o == end || !sc.windows_on || sc.window(layer) || !from.px || from.w != kPortraitW || from.h != kPortraitH ||
         !src.extent(layer, e) || !window_kind(e) || !e.opaque || e.secret || !same_rect(e.r, kScreen))
         return false;
     lend_check(f, src, sc);
     FrameScratch::Window* w = window_place(sc, layer, e, 0, kPortraitH, false, true);
-    if (!w)
+    if (!w && (!e.copy || !sc.copies))
         return false;
     prof::Scope pc(prof::Copy);
+    if (!w) {
+        FrameScratch::CopySlot& cs = sc.copy_slot(layer, o->id);
+        if (cs.secret)
+            sc.copy_wipe(cs);
+        cs.px.resize((size_t)kPortraitW * kPortraitH);
+        std::vector<Pix>().swap(cs.under);
+        std::vector<uint8_t>().swap(cs.m);
+        for (int y = 0; y < kPortraitH; y++)
+            copy_px(cs.px.data() + (size_t)y * kPortraitW, from.row(y), kPortraitW);
+        cs.key = FrameScratch::CopyKey{layer, o->id, version, e.gen, e.epoch, 256, 0, 0, kScreen};
+        cs.whole = kScreen;
+        cs.used = sc.frames;
+        cs.ok = true;
+        cs.owing = cs.secret = false;
+        return true;
+    }
     Surface to = surface_of(window_px(sc, *w), kPortraitW, kPortraitH);
     for (int y = 0; y < kPortraitH; y++)
         copy_px(to.row(y), from.row(y), kPortraitW);

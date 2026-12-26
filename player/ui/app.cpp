@@ -55111,9 +55111,10 @@ void App::page_keep_seed(const Frame& f, const FrameSources& src, const Presente
 {
     if (!std::exchange(page_keep_.seed, false))
         return;
-    bool ok = over_ != Over::None && page_keep_.draws == backend_.draws() &&
-              backend_.seed(f, AppSrc(*this, src), kOvPage, page_keep_.ver, p);
-    log_info("funeos: page kept %s: ver %u, %d parts\n", ok ? "yes" : "lost", page_keep_.ver, page_keep_.parts.n);
+    bool still = over_ != Over::None && page_keep_.draws == backend_.draws(),
+         ok = still && backend_.seed(f, AppSrc(*this, src), kOvPage, page_keep_.ver, p);
+    log_info("funeos: page kept %s: ver %u, %d parts%s\n", ok ? "yes" : "lost", page_keep_.ver, page_keep_.parts.n,
+             ok ? "" : still ? ", no room" : ", drawn since");
 }
 #else
 namespace {

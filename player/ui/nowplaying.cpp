@@ -357,7 +357,7 @@ void NowPlaying::show(Shown n)
 void NowPlaying::keep_lyrics(Lyrics& l)
 {
     if (lyr_live_ || lyrics_ != &l || !lyrics_shown() || l.track == kNone || l.track != shown_.track ||
-        line_track_ != shown_.track || !player_ || player_->key() == shown_.key)
+        (line_track_ != shown_.track && !l.pending) || !player_ || player_->key() == shown_.key)
         return;
     lyr_kept_ = std::move(l);
     lyr_live_ = std::exchange(lyrics_, &lyr_kept_);
@@ -2833,8 +2833,23 @@ void NowPlaying::lyric_step(int64_t now)
     bool pending = lyrics_ && lyrics_->track == shown_.track && lyrics_->pending;
     bool fresh = shown_.track != line_track_, old = lyr_text_ != sheet_gen_;
     int line = lyric_index();
-    bool waits = (lyr_gate_ == LyrGate::Wait || lyr_gate_ == LyrGate::Pose) && !lines_still() && !pending;
+    bool gated = (lyr_gate_ == LyrGate::Wait || lyr_gate_ == LyrGate::Pose) && !lines_still();
+    bool waits = gated && !pending;
     bool raster = std::exchange(lyr_raster_, false);
+    if (pending && gated && !raster && (plain_.live || !lyr_draws_.empty())) {
+        if (lyr_wait_at_ < 0)
+            lyr_wait_at_ = now;
+        lyr_wait_old_ = true;
+        slide_at_ = -1;
+        if (now - lyr_wait_at_ < kSheetHoldMs)
+            return;
+        log_info("funeos: lyrics wait out %lld ms\n", (long long)(now - lyr_wait_at_));
+        lyr_wait_at_ = -1;
+        ops_gen_++;
+        plain_.live = false;
+        lyr_draws_.clear();
+        sheet_marks();
+    }
     if (plain_text()) {
         plain_step(waits && !raster, now);
         return;
@@ -2935,11 +2950,21 @@ void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead,
     bool shown = lyrics_shown() && by_ops();
     if (!warm || !shown)
         lyr_wait_at_ = -1;
-    if (!warm || (lyrics_ && lyrics_->track == shown_.track && lyrics_->pending))
+    bool asks = gate == LyrGate::Ask || lines_held_;
+    if (!warm)
         return;
     Scope scope(Fit::Kept, "np");
+    if (lyrics_ && lyrics_->track == shown_.track && lyrics_->pending) {
+        bool over = lyr_wait_at_ >= 0 && now - lyr_wait_at_ >= kSheetHoldMs;
+        bool drawn = shown && (plain_.live || !lyr_draws_.empty());
+        if (asks && over)
+            lyr_wait_at_ = -1;
+        else if (!asks && (over || (lyr_wait_at_ < 0 && drawn)))
+            mark(kSiteLyricsSheet);
+        return;
+    }
     sheet_text();
-    bool same = shown && shown_.track == line_track_, asks = gate == LyrGate::Ask || lines_held_;
+    bool same = shown && shown_.track == line_track_;
     int line = lyric_index(), from = line;
     if (same && (asks || line == line_shown_)) {
         line = line_shown_;
@@ -3193,6 +3218,11 @@ void NowPlaying::wrap_plain()
                                  held_view_.ops.end());
         plain_.gen++;
         plain_.x1 = px(tok::canvasW - tok::edge);
+        if (plain_.live) {
+            ops_gen_++;
+            lyr_draws_.clear();
+            sheet_marks();
+        }
         plain_.live = plain_.full = false;
         plain_.cold = true;
         plain_.edge = PlainEdge{};

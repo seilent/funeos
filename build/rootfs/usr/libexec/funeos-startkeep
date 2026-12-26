@@ -1,0 +1,174 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+t=$r/tmp/funeos
+d=$r/data/funeos
+kc=$d/kcrash
+raw=$t/funeos-startkeep.raw.$$
+txt=$t/funeos-startkeep.txt.$$
+rec=none
+note=
+umask 077
+
+say() {
+    echo "funeos-startkeep: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
+flush() {
+    "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null > /dev/null 2>&1
+}
+
+put() {
+    echo "$2" > "$1.tmp" && mv -f "$1.tmp" "$1" && return 0
+    rm -f "$1.tmp"
+    return 1
+}
+
+facts() {
+    [ ! -L "$kc" ] && { [ -d "$kc" ] || mkdir "$kc"; } && chmod 700 "$kc" || return 1
+    id=
+    up=
+    read -r id < "$r/proc/sys/kernel/random/boot_id"
+    read -r up x < "$r/proc/uptime"
+    now=$(date +%s)
+    bat=$(tail -n 1 "$d/battery.log" 2> /dev/null | cut -c1-240)
+    [ -n "$id" ]
+}
+
+info() {
+    echo "kind $kind"
+    echo "time $now"
+    echo "boot $id"
+    echo "uptime $up"
+    echo "last end $end"
+    echo "reason $why"
+    echo "battery ${bat:-none}"
+}
+
+record() {
+    local n=0 f w=$kc/.tmp.$$
+    for f in "$kc"/k[0-9][0-9][0-9][0-9][0-9][0-9]; do
+        [ -d "$f" ] && n=$((1${f##*/k} - 1000000))
+    done
+    f=k$(printf '%06d' $((n + 1)))
+    if ! { mkdir "$w" && cp "$1" "$w/$2" && cmp -s "$1" "$w/$2" && info > "$w/info" && flush &&
+        mv "$w" "$kc/$f"; }; then
+        rm -rf "${kc:?}/.tmp.$$"
+        note="record not written"
+        return 1
+    fi
+    flush
+    rec=$f
+    set -- "$kc"/k[0-9][0-9][0-9][0-9][0-9][0-9]
+    while [ $# -gt 5 ]; do
+        rm -rf "${1:?}"
+        shift
+    done
+}
+
+line() {
+    { tail -n 199 "$kc/starts" 2> /dev/null
+      echo "time $now boot $id end $end kind $kind record $rec${note:+ ($note)} reason $why battery ${bat:-none}"
+    } > "$kc/starts.tmp" && mv -f "$kc/starts.tmp" "$kc/starts" || rm -f "$kc/starts.tmp"
+    flush
+    say "last end $end, kind $kind, record $rec${note:+, $note}"
+}
+
+plain() {
+    LC_ALL=C tr -c '\011\012\015\040-\176' "$1"
+}
+
+last() {
+    local c e
+    kind=reset
+    if [ $cut = 1 ]; then
+        note="kernel log not read, the last read did not end"
+        return
+    fi
+    if ! { true > "$kc/reading" && flush; }; then
+        rm -f "$kc/reading"
+        note="kernel log not read, no mark"
+        return
+    fi
+    head -c 8192 "$r/proc/last_kmsg" > "$raw"
+    rm -f "$kc/reading"
+    flush
+    if [ ! -s "$raw" ]; then
+        note="kernel log empty"
+        return
+    fi
+    {
+        head -c 7000 "$raw" | plain '?'
+        tail -c +7001 "$raw" | plain '\000' | tr '\000\012' '\012\000' | head -n 1 | tr -d '\012' | tr '\000' '\012'
+        echo
+    } > "$txt"
+    c=$(grep -n -e 'Internal error: ' -e 'Kernel panic' -e 'Nested panic' -e 'BUG: ' -e 'kernel BUG' "$txt" | tail -n 1)
+    e=$(grep -n -e 'Restarting system' -e 'Power down\.' "$txt" | tail -n 1)
+    c=${c%%:*}
+    e=${e%%:*}
+    if [ "${e:-0}" -gt "${c:-0}" ]; then
+        kind=restart
+        return
+    fi
+    [ -z "$c" ] || kind=crash
+    record "$txt" console-ramoops-0
+}
+
+start() {
+    local prev= a= b= x cut=0
+    rm -rf "${kc:?}"/.tmp.*
+    read -r prev < "$kc/boot"
+    [ "$prev" != "$id" ] || return 0
+    if [ -e "$kc/reading" ]; then
+        cut=1
+        rm -f "$kc/reading"
+        flush
+    fi
+    end=unclean
+    read -r a b < "$kc/off"
+    if [ -z "$prev" ]; then
+        end="not known"
+    elif [ "$a" = "$prev" ]; then
+        end="${b:-poweroff}"
+    else
+        a=
+        read -r a < "$d/shutdown.id"
+        [ "$a" != "$prev" ] || end=clean
+        b=
+        read -r a b x < "$d/dreboot"
+        [ "$b" != "$prev" ] || end="ended by the launcher, player hung"
+    fi
+    put "$kc/boot" "$id"
+    kind=start
+    why=none
+    for x in $(cat "$r/proc/cmdline"); do
+        case $x in
+            boot_reason=*) why=${x#*=} ;;
+            androidboot.bootreason=*) [ "$why" = none ] || why="$why ${x#*=}" ;;
+        esac
+    done
+    if [ -e "$r/proc/last_kmsg" ]; then
+        last
+    elif [ "${why%% *}" = 4 ]; then
+        note="no kernel log kept"
+    fi
+    line
+}
+
+oops() {
+    [ ! -e "$t/funeos.oopskept" ] || return 0
+    true > "$t/funeos.oopskept"
+    kind=oops
+    end="still running"
+    why=none
+    "$r/bin/dmesg" < /dev/null | tail -c 131072 > "$raw"
+    record "$raw" dmesg-ramoops-0
+    line
+}
+
+case "$1" in
+    start | oops) facts 2> /dev/null && "$1" 2> /dev/null ;;
+esac
+rm -f "$raw" "$txt"
+
+exit 0

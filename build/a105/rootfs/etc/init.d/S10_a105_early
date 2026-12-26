@@ -284,6 +284,7 @@ start() {
     "$r/sbin/hwclock" -s -u
     pick
     panic
+    "$r/usr/libexec/funeos-startkeep" start < /dev/null > /dev/null 2>&1 &
     wl_boot < /dev/null > /dev/null 2>&1 &
 }
 

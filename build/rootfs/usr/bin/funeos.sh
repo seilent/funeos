@@ -797,10 +797,19 @@ mt_off() {
     mt_down
 }
 
+off_keep() {
+    local b= w=
+    [ -d "$d/kcrash" ] || return 0
+    read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+    read -r w 2> /dev/null < "$t/funeos.deadend"
+    put "$d/kcrash/off" "${b:-none} ${w:-poweroff}"
+}
+
 mt_down() {
     lp_undo
     echo $blv 2> /dev/null > "$bl"
     say "power off"
+    bounded_for 5 off_keep || say "power off mark not written"
     bounded_for 5 sync
     "$r/sbin/poweroff" -n -f < /dev/null >> "$log" 2>&1
     say "power off failed, exit $?"
@@ -1019,13 +1028,18 @@ ktext_mark() {
 
 taint_check() {
     local tv
-    [ $fam = x1600 ] || return 0
+    [ $fam = x1600 ] || [ $fam = a105 ] || return 0
     [ "$tainted_seen" = 1 ] && return 0
     [ -r "$r/proc/sys/kernel/tainted" ] || return 0
     tv=$(cat "$r/proc/sys/kernel/tainted" 2> /dev/null)
     case $tv in ''|*[!0-9]*) return 0 ;; esac
     [ $((tv & 128)) -ne 0 ] || return 0
     tainted_seen=1
+    if [ $fam = a105 ]; then
+        say "kernel tainted $tv, kernel log to kcrash"
+        ( setsid -- "$r/usr/libexec/funeos-startkeep" oops < /dev/null > /dev/null 2>&1 3>&- & )
+        return 0
+    fi
     taint_reboot "$tv"
 }
 

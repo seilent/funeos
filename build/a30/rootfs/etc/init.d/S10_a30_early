@@ -67,6 +67,7 @@ start() {
     gl
     "$r/usr/libexec/funeos-data" early < /dev/null > /dev/null 2>&1
     update < /dev/null
+    "$r/usr/libexec/funeos-startkeep" start < /dev/null > /dev/null 2>&1 &
     wmt
 }
 

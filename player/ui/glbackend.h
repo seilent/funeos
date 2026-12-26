@@ -75,6 +75,7 @@ enum GpuClass : int {
     kClsNpMix,
     kClsNpSnap,
     kClsNpStrip,
+    kClsPgStrip,
     kClsTileGlow,
     kClsMvSubs,
     kClsHomeGlow,
@@ -128,7 +129,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160, kGpuHalfBand = kGpuPageBand / 2, kWindowRows = 16;
 
-inline constexpr std::array<GpuKeyDef, 81> kGpuBaseDefs{{
+inline constexpr std::array<GpuKeyDef, 82> kGpuBaseDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsHomeSub, 2, false, GpuKind::Painted},
@@ -173,6 +174,7 @@ inline constexpr std::array<GpuKeyDef, 81> kGpuBaseDefs{{
     {kClsStrip1, 1, false, GpuKind::Strip},     {kClsStrip0, 1, false, GpuKind::Strip},
     {kClsStrip0, 1, false, GpuKind::Strip},     {kClsPress, 2, false, GpuKind::Painted},
     {kClsInk, 2, false, GpuKind::Painted, kListInk},
+    {kClsPgStrip, 2, false, GpuKind::Master, kMvPgPack},
     {kClsNpFlat, 1, false, GpuKind::Group},
 }};
 inline constexpr std::array<GpuKeyDef, 3> kGpuStyleDefs{{

@@ -4051,7 +4051,29 @@ private:
     Xform np_role_xf(Xform xf, InkRole r) const;
     struct PgInk;
     PgCuts pg_cuts();
-    LayerBuf& pg_buf() { return layer_[0]; }
+    LayerBuf& pg_buf() { return kPageOwn ? pg_ : layer_[0]; }
+    bool pg_live() const { return kPageOwn ? pg_on_ : mv_.np_pg; }
+    bool pg_moves() const { return mv_.np_pg && (!kPageOwn || phase_ == Phase::NpExit); }
+    bool pg_nav(PageId id, NavBar::Look& l) const;
+    void pg_fit();
+    void pg_start(PageId id);
+    void pg_missed(Rect r);
+    void pg_wrote(LayerBuf& b, Rect r);
+    void pg_paint(Rect r);
+    bool pg_thumb_due() const;
+    Rect pg_thumb();
+    bool pg_lag() const;
+    void pg_rest(PageId id);
+    void pg_ready();
+    void pg_owe(Rect r)
+    {
+        if (pg_on_)
+            pg_owed_ = pg_owed_.unite(r);
+    }
+    bool pg_cuts_due() const;
+    bool pg_close();
+    void pg_free();
+    const DamageLog* move_log(uint16_t id) const;
     void page_copy_paint(LayerBuf& b, PageId id, Rect rect, int64_t at);
     void page_draw(PageId id, Canvas& c, Rect rect, int64_t at);
     void page_cols(Rect rect, uint32_t was);
@@ -6748,8 +6770,13 @@ private:
         uint32_t inks_gen = 0, pieces_gen = 0, covers = 0;
         PrepStamp stamp;
         uint64_t line = 0;
-        int64_t sliced = -1, last_ms = 0;
-        int first = -1;
+        int64_t sliced = -1, last_ms = 0, at = 0;
+        int first = -1, thumb = 0;
+        PageId id = PageId::Hub;
+        std::vector<Rect> bands;
+        Rect lit, fresh;
+        NavBar::Look look;
+        bool nav = false;
         bool landed = false, said = false, cap_said = false, gen_said = false, stray_said = false, strips_said = false,
              ops_said = false, ground_said = false;
     };
@@ -6855,8 +6882,12 @@ private:
     UnderKey np_page_held_;
     Rect np_page_band_, np_page_glyph_, np_page_drew_;
     int64_t np_page_retry_at_ = -1, np_page_from_ = -1;
-    DamageLog under_log_;
+    DamageLog under_log_, pg_log_, pg_strip_log_;
+    LayerBuf pg_{1, 1};
+    Rect pg_owed_;
+    uint32_t pg_gen_ = 0, pg_ground_ = tok::key_layer;
     bool np_page_on_ = false, np_page_whole_ = false, np_under_on_ = false, np_ahead_ = false, np_ahead_on_ = false;
+    bool pg_on_ = false, pg_warm_on_ = false;
     uint32_t np_page_gen_ = 0, np_page_ground_ = tok::key_layer, entry_serial_ = 0, under_base_ = 0, under_shown_ = 0;
 #ifdef FD_GL
     Presenter* gpu_p_ = nullptr;

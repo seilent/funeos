@@ -986,6 +986,15 @@ static_assert(tok::qpPeekScale >= kOne / 4 && tok::motion_quickplayScale >= kOne
 
 constexpr int kNpTicksRows = std::max(60, std_px(fx_div(fx_int(60), fx_int(3))) + 2);
 constexpr int kNpStrips = np_strip_parts(), kNpStripRows = np_strip_rows(), kNpRoleParts = 255;
+
+constexpr int pg_strip_rows()
+{
+    int seen = kPortraitH - std_px(tok::albcolTop), pitch = std_px(tok::albcolPitch);
+    int ring = std_px(tok::albcolRing) + 2, n = seen / pitch;
+    return 2 * (n * ring + std::min(ring, seen % pitch)) + 2 * (n + 2) - 1;
+}
+
+constexpr int kPgRows = kPageOwn ? pg_strip_rows() : kPortraitH;
 static_assert(NowPlaying::kParts <= 32 && NowPlaying::kParts < kNpRoleParts,
               "every now playing part has its bit in the ink filter, none is the role's");
 constexpr uint32_t kWarmQuiet = 1, kWarmDue = 2, kWarmMotion = 4, kWarmLyrics = 8, kWarmVariant = 16, kWarmOverlay = 32,
@@ -1016,14 +1025,13 @@ constexpr int kMenuRects = 33;
 constexpr int kWholeDecays = 3;
 constexpr int64_t kNpVarWaitMs = 1000, kGoRestMs = 59;
 constexpr int64_t kNpPhonePollMs = 1000;
-constexpr int kNpPageParts = 8;
+constexpr int kNpPageParts = 8, kNpOutSlices = 8;
 constexpr int kPgFramesAfter = 5;
 #ifdef FD_GL
 constexpr int kRestKeys = 13;
 constexpr int64_t kNpExitWaitMs = 1000;
 constexpr int64_t kNpLandWaitMs = 880;
 constexpr int64_t kNpPageWaitMs = 1000;
-constexpr int kNpOutSlices = 8;
 constexpr int64_t kTwinScanMs = 1000;
 constexpr int kGpuPrepHolds = 2;
 #endif
@@ -4683,6 +4691,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsNpSnap] = {gl::kScreenSlotW, gl::kScreenSlotH};
     s[kClsNpSnap].group = true;
     s[kClsNpStrip] = {gl::kScreenSlotW, kNpStripRows + 2};
+    s[kClsPgStrip] = {kPortraitW + 2, kPgRows + 2};
     if constexpr (board::kStyleTail) {
         static_assert(style::kArtW + 2 <= 1839 && style::kArtH + 2 <= 1839,
                       "the style atlas class has no side past the widest the A105 binds");
@@ -8862,6 +8871,7 @@ void App::style_switch(int64_t now)
             backend_.warm_layers(WarmBy::PageDrag, fd::Warm::Press, &rest_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::NpUnder, fd::Warm::Rest, &move_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::NpAhead, fd::Warm::Ahead, &move_src_, nullptr, 0);
+            backend_.warm_layers(WarmBy::UnderParts, fd::Warm::Under, &move_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::HomeSubs, fd::Warm::Rest, &move_src_, nullptr, 0);
             word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, nullptr, 0);
             word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, nullptr, 0);
@@ -8880,7 +8890,10 @@ void App::style_switch(int64_t now)
             press_warm(nullptr, 0);
             home_warm_.clear();
             qp_warm_on_ = rest_warm_on_ = rest_switch_on_ = rest_arrive_ = rest_warm_under_ = list_drag_on_ = false;
-            np_under_on_ = np_ahead_on_ = kbd_warmed_ = subs_warm_on_ = alb_warm_on_ = pane_warm_on_ = false;
+            if (kPageOwn)
+                pg_free();
+            pg_warm_on_ = np_under_on_ = np_ahead_on_ = kbd_warmed_ = subs_warm_on_ = alb_warm_on_ =
+                pane_warm_on_ = false;
             if (np_cold_pend_) {
                 np_cold_pend_ = np_cold_knob_ = np_cold_go_ = false;
                 np_cold_at_ = -1;
@@ -32943,6 +32956,7 @@ void App::fonts_ready()
         if (const StackEntry* served = np_served(); served && !np_page_glyph_.empty()) {
             Rect g = std::exchange(np_page_glyph_, Rect{});
             np_page_paint(served->id, g, now_);
+            pg_owe(g);
             if (mv_.np_nav && !g.intersect(NavBar::band()).empty()) {
                 np_leave_nav(phase_ == Phase::NpEnter ? mv_.from : mv_.to, mv_.np_nav_look);
                 under_wrote(under_buf(), NavBar::band());
@@ -36070,6 +36084,7 @@ void App::open_now_playing(int64_t now, bool knob)
             }
         } else {
             np_page_said(stack_.back(), !rest && !lone);
+            pg_on_ = pg_on_ && np_page_holds(stack_.back(), false) && page_focus(top()) == np_page_focus_;
             np_page_on_ = true;
             np_page_glyph_ = {};
             np_page_band_ = {};
@@ -41157,7 +41172,8 @@ constexpr uint16_t kMvHeadRow = 38;
 
 static_assert(layer_in(LayerBlock::Move, kMvLeave) && layer_in(LayerBlock::Move, kMvHeadRow) &&
                   layer_in(LayerBlock::Move, kMvSubs) && layer_in(LayerBlock::Move, kMvUnder) &&
-                  layer_in(LayerBlock::Move, kMvPgGround) && layer_in(LayerBlock::Move, kMvPgParts),
+                  layer_in(LayerBlock::Move, kMvPgGround) && layer_in(LayerBlock::Move, kMvPgParts) &&
+                  layer_in(LayerBlock::Move, kMvPgPack),
               "the move layer ids sit in the Move block");
 static_assert(kNpStrips <= layer_ids(LayerBlock::NpStrip).count, "the now playing strip ids fit their block");
 static_assert(op_ids(OpFamily::MoveHome).count == 5 + layer_ids(LayerBlock::HomeItems).count,
@@ -41267,7 +41283,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         return true;
     }
     if (id == kMvPgParts) {
-        if (!m.np_pg)
+        if (!app->pg_live())
             return false;
         LayerBuf& b = app->pg_buf();
         r.s = b.surface();
@@ -41275,14 +41291,28 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.key = palette(dark_scheme()).bg;
         r.fmt = LayerFmt::Masked;
         r.gen = app->buf_gen(b);
+        r.bind = LayerBind::Still;
         r.landed = true;
-        r.secret = app->snap_secret_;
+        r.secret = !kPageOwn && app->snap_secret_;
+        return true;
+    }
+    if (id == kMvPgPack) {
+        PageTurn& g = app->page_turn_;
+        if (!app->pg_live() || g.strips.empty() ||
+            std::any_of(g.strips.begin(), g.strips.end(), [](const MoveCtx::NpStrip& t) { return !t.gen; }))
+            return false;
+        r.s = g.strip.surface();
+        r.mask = g.strip.mask.data();
+        r.key = palette(dark_scheme()).bg;
+        r.fmt = LayerFmt::Masked;
+        r.bind = LayerBind::Live;
+        r.gen = app->pg_strip_gen_;
         return true;
     }
     if (layer_in(LayerBlock::PgStrip, id)) {
         PageTurn& g = app->page_turn_;
         size_t i = (size_t)(id - kPgStrip0);
-        if (!m.np_pg || i >= g.strips.size())
+        if (!app->pg_live() || i >= g.strips.size())
             return false;
         const MoveCtx::NpStrip& t = g.strips[i];
         Surface s = g.strip.surface();
@@ -41293,7 +41323,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.oy = t.at.y0;
         r.gen = t.gen;
         r.strip = r.landed = true;
-        r.secret = app->snap_secret_;
+        r.secret = !kPageOwn && app->snap_secret_;
         return true;
     }
     if (id == kMvTail) {
@@ -41424,14 +41454,24 @@ bool App::MoveSrc::extent(uint16_t id, PaintedExt& e) const
     return true;
 }
 
+const DamageLog* App::move_log(uint16_t id) const
+{
+    return id == kMvUnder     ? &under_log_
+           : id == kMvPgParts ? &pg_log_
+           : id == kMvPgPack  ? &pg_strip_log_
+                              : nullptr;
+}
+
 bool App::MoveSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
-    return id == kMvUnder && app->under_log_.span(v0, v1, r);
+    const DamageLog* log = app->move_log(id);
+    return log && log->span(v0, v1, r);
 }
 
 int App::MoveSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
 {
-    return id == kMvUnder ? app->under_log_.bands(v0, v1, out, cap, true) : -1;
+    const DamageLog* log = app->move_log(id);
+    return log ? log->bands(v0, v1, out, cap, true) : -1;
 }
 
 constexpr fx kPanAhead = kOne * 7 / 10;
@@ -41982,8 +42022,15 @@ void App::np_t8_slices(int n)
     MoveCtx& m = mv_;
     bool home = m.to_home;
     int64_t t0 = prof::mono_ns();
+    bool pg = kPageOwn && !home && m.to != PageId::Artist;
     if (home)
         layer0_gen_++;
+    if (pg && m.np_slice == 0) {
+        pg_fit();
+        pg_start(m.to);
+        pg_owed_ = {};
+        pg_on_ = true;
+    }
     fonts_.begin_frame(-1);
     for (int i = 0; i < n; i++, m.np_slice++) {
         Rect band{0, kPortraitH * m.np_slice / m.np_slices, kPortraitW, kPortraitH * (m.np_slice + 1) / m.np_slices};
@@ -42013,6 +42060,8 @@ void App::np_t8_slices(int n)
     move_renders_++;
     if (home)
         return;
+    if (pg)
+        pg_whole();
     under_base_ = under_ver();
     if (const StackEntry* served = np_served(); served && served->id == m.to) {
         np_page_hold(m.to, served->serial);
@@ -42609,7 +42658,7 @@ bool App::np_page_lag() const
     App& a = *const_cast<App*>(this);
     const StackEntry* e = np_served();
     return e && (!a.np_page_holds(*e, np) || (!np && np_page_due()) || !np_page_band_.empty() ||
-                 (!np_page_glyph_.empty() && now_ >= np_page_retry_at_));
+                 (!np_page_glyph_.empty() && now_ >= np_page_retry_at_) || pg_lag());
 }
 
 bool App::np_page_thumb_due() const
@@ -42681,8 +42730,11 @@ void App::np_page_focus(PageId id, int64_t at)
     }
     if (ns < 0)
         np_page_paint(id, kScreen, at);
-    for (int i = 0; i < ns; i++)
+    pg_owe(ns < 0 ? kScreen : Rect{});
+    for (int i = 0; i < ns; i++) {
         np_page_paint(id, rows[i], at);
+        pg_owe(rows[i]);
+    }
     np_page_focus_ = to;
 }
 
@@ -42746,6 +42798,7 @@ void App::np_page_step()
     if (!np_page_holds(*e, np) && !np_page_rows(id, e->serial, k, built)) {
         np_page_glyph_ = {};
         np_page_on_ = true;
+        pg_on_ = false;
         if (!np) {
             np_page_band_ = {};
             np_page_whole_ = false;
@@ -42766,10 +42819,14 @@ void App::np_page_step()
         np_page_thumb(id, now_);
     if (!np && np_page_focus_due())
         np_page_focus(id, now_);
-    if (!np_page_glyph_.empty() && now_ >= np_page_retry_at_)
+    if (!np_page_glyph_.empty() && now_ >= np_page_retry_at_) {
+        pg_owe(np_page_glyph_);
         np_page_band_ = np_page_band_.unite(std::exchange(np_page_glyph_, Rect{}));
+    }
     if (!np_page_band_.empty())
         np_page_land(id, kPortraitH / kNpPageParts);
+    else
+        pg_rest(id);
 }
 
 void App::gpu_pins()
@@ -43175,6 +43232,7 @@ void App::copies_scan()
 {
     if constexpr (mem::kCountCopies) {
         size_t held = leave_twin_.held_bytes() + np_page_.held_bytes() + twin_free_.held_bytes() +
+                      pg_.held_bytes() + page_turn_.strip.held_bytes() +
                       mem::block(twin_free_m_.capacity()) + over_scr_.held_bytes() +
                       mem::block(qp_band_px_.capacity() * sizeof(Pix)) + mem::block(qp_band_m_.capacity()) +
                       ring_.held_bytes() + mark_.held_bytes() + np_ring_.held_bytes() + np_ticks_.held_bytes() +
@@ -45679,6 +45737,8 @@ uint32_t& App::buf_gen(LayerBuf& b)
         return leave_page_gen_;
     if (&b == &np_page_)
         return np_page_gen_;
+    if (&b == &pg_)
+        return pg_gen_;
     return &b == &content_ ? content_gen_ : layer0_gen_;
 }
 
@@ -45900,11 +45960,14 @@ bool App::np_page_rows(PageId id, uint32_t serial, UnderKey& k, bool& built)
         }
         if (sum > 2 * kPortraitH / kNpPageParts) {
             np_page_band_ = owe.unite(all);
+            pg_owe(all);
             m = 0;
         }
     }
-    for (int i = 0; i < m; i++)
+    for (int i = 0; i < m; i++) {
         np_page_paint(id, rows[i], now_);
+        pg_owe(rows[i]);
+    }
     np_page_held_ = k;
     return true;
 }
@@ -45961,7 +46024,7 @@ bool App::np_over_page() const
 
 void App::np_under_warm()
 {
-    const uint16_t ids[] = {kMvUnder};
+    const uint16_t ids[] = {kMvUnder, kMvPgParts, kMvPgPack};
     bool screen = !off_ && !po_ && !storage_ && !lock_shown_ && !boot_logo_shown();
     bool page = phase_ == Phase::Page && !stack_.empty() && top() != PageId::Np && np_target() &&
                 over_ == Over::None && screen;
@@ -45976,6 +46039,17 @@ void App::np_under_warm()
     if (on != np_under_on_) {
         np_under_on_ = on;
         backend_.warm_layers(WarmBy::NpUnder, fd::Warm::Rest, &move_src_, ids, on ? 1 : 0);
+    }
+    if (kPageOwn && !move_.live() && pix_of(pg_).size() > 1 &&
+        (!served || served->id == PageId::Artist || !np_target()))
+        pg_free();
+    bool parts = kPageOwn && on && pg_on_ && (pg_warm_on_ || pg_owed_.empty());
+    if (parts && move_.live() && move_.kind() == MoveKind::T7)
+        parts = backend_.layer_whole(kMvPgParts, pg_gen_) &&
+                (page_turn_.strips.empty() || backend_.layer_whole(kMvPgPack, pg_strip_gen_));
+    if (parts != pg_warm_on_) {
+        pg_warm_on_ = parts;
+        backend_.warm_layers(WarmBy::UnderParts, fd::Warm::Under, &move_src_, ids + 1, parts ? 2 : 0);
     }
     if (np_ahead_ != np_ahead_on_) {
         np_ahead_on_ = np_ahead_;
@@ -45993,6 +46067,8 @@ uint32_t& App::buf_ground(LayerBuf& b)
         return leave_page_ground_;
     if (&b == &np_page_)
         return np_page_ground_;
+    if (&b == &pg_)
+        return pg_ground_;
     return &b == &content_ ? content_ground_ : layer0_ground_;
 }
 
@@ -50487,6 +50563,8 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         }
         if (!m.np_artist)
             page_bands(m.to, m.np_bands, m.np_legs);
+        if (kPageOwn && m.to != PageId::Artist)
+            pg_close();
         m.np_pg = kPageDepth && m.to != PageId::Artist;
         if (m.np_pg && mask_size(pg_buf()) != pix_of(pg_buf()).size())
             mask_alloc(pg_buf());
@@ -50702,7 +50780,7 @@ App::NpCuts App::np_cuts(bool t8, MoveCtx& m)
 App::PgCuts App::pg_cuts()
 {
     PageTurn& g = page_turn_;
-    return {{mv_.np_bands}, g.recs, layer0_gen_, g.pieces, g.pieces_gen, g.strips, g.cuts, g.gaps, g.gen_said,
+    return {{g.bands}, g.recs, buf_gen(pg_buf()), g.pieces, g.pieces_gen, g.strips, g.cuts, g.gaps, g.gen_said,
             g.stray_said, g.strips_said, {}};
 }
 
@@ -51016,7 +51094,7 @@ bool App::cut_strips(PgCuts& cs, const std::vector<InkRec>& rs, const std::vecto
     }
     size_t all = want.size();
     int all_rows = rows;
-    while (!want.empty() && ((int)want.size() > (int)kPgStrips || rows - 1 > kPortraitH)) {
+    while (!want.empty() && ((int)want.size() > (int)kPgStrips || rows - 1 > kPgRows)) {
         int last = want.back().key >> 16;
         while (!want.empty() && want.back().key >> 16 == last) {
             rows = want.back().row;
@@ -51025,7 +51103,7 @@ bool App::cut_strips(PgCuts& cs, const std::vector<InkRec>& rs, const std::vecto
     }
     if (want.size() < all && !std::exchange(cs.strips_said, true))
         fprintf(stderr, "funeos: page strips of move %u: %zu strips over %d rows, the strip layer holds %d over %d\n",
-                mv_.seq, all, all_rows - 1, (int)kPgStrips, kPortraitH);
+                mv_.seq, all, all_rows - 1, (int)kPgStrips, kPgRows);
     bool same = want.size() == g.strips.size();
     for (size_t i = 0; same && i < want.size(); i++)
         same = want[i].key == g.strips[i].key && same_rect(want[i].at, g.strips[i].at);
@@ -51035,6 +51113,8 @@ bool App::cut_strips(PgCuts& cs, const std::vector<InkRec>& rs, const std::vecto
         std::swap(old, g.strip);
         if (!g.strips.empty())
             g.strip = Layer(kPortraitW, rows - 1);
+        pg_strip_gen_++;
+        pg_strip_log_.clear();
         Surface o = old.surface(), d = g.strip.surface();
         for (MoveCtx::NpStrip& t : g.strips) {
             auto f = std::find_if(was.begin(), was.end(), [&](const MoveCtx::NpStrip& k) {
@@ -51142,7 +51222,10 @@ void App::np_cuts_restore()
 {
     NpCuts cs = np_cuts(mv_.np_cut_t8, mv_);
     cuts_restore(cs);
-    pg_drop();
+    if (kPageOwn)
+        pg_said(true);
+    else
+        pg_drop();
     strip_cols_land(backend_.scratch(), nullptr, 0);
 }
 
@@ -51560,10 +51643,8 @@ void App::np_paint_slices(int n)
     if (n <= 0)
         return;
     int64_t r0 = prof::mono_ns();
-    if (m.np_pg && m.np_slice == 0) {
-        pg_drop();
-        pg_note(m.to);
-    }
+    if (m.np_pg && m.np_slice == 0)
+        pg_start(m.to);
     fonts_.begin_frame(-1);
     for (int i = 0; i < n; i++, m.np_slice++) {
         np_band(kPortraitH * m.np_slice / m.np_slices, kPortraitH * (m.np_slice + 1) / m.np_slices);
@@ -51754,6 +51835,8 @@ void App::np_band(int y0, int y1)
         m.np_glyph_r = m.np_glyph_r.unite(band);
     if (page)
         under_wrote(dst, band);
+    if (page && pg_on_)
+        page_copy_paint(pg_buf(), m.to, band, move_.t0());
 }
 
 namespace {
@@ -51888,7 +51971,39 @@ bool boxes_apart(const TurnedBox& a, const TurnedBox& b)
 
 }
 
-bool App::pg_lit() const { return page_gradient(mv_.to) && !accent_off(); }
+bool App::pg_lit() const { return page_gradient(page_turn_.id) && !accent_off(); }
+
+bool App::pg_nav(PageId id, NavBar::Look& l) const
+{
+    if (pg_moves()) {
+        l = mv_.np_nav_look;
+        return mv_.np_nav;
+    }
+    if (!kPageOwn || !nav_on())
+        return false;
+    nav_rest_look(l, id);
+    return true;
+}
+
+void App::pg_missed(Rect r)
+{
+    if (pg_moves()) {
+        mv_.np_glyph_r = mv_.np_glyph_r.unite(r);
+        return;
+    }
+    np_page_glyph_ = np_page_glyph_.unite(r);
+    np_page_retry_at_ = now_ + kQuietMs;
+}
+
+void App::pg_wrote(LayerBuf& b, Rect r)
+{
+    if (&b != &pg_) {
+        under_wrote(b, r);
+        return;
+    }
+    uint32_t from = pg_gen_++;
+    pg_log_.add(from, pg_gen_, r);
+}
 
 void App::page_draw(PageId id, Canvas& c, Rect rect, int64_t at)
 {
@@ -51899,16 +52014,21 @@ void App::page_draw(PageId id, Canvas& c, Rect rect, int64_t at)
         render_page(id, c, at, false, false, false);
         tiles_.upto();
     }
-    if (mv_.np_nav && !rect.intersect(NavBar::band()).empty()) {
+    if (rect.intersect(NavBar::band()).empty())
+        return;
+    page_turn_.nav = pg_nav(id, page_turn_.look);
+    if (page_turn_.nav) {
         c.set_clip(rect);
-        nav_paint(c, id, mv_.np_nav_look, 0);
+        nav_paint(c, id, page_turn_.look, 0);
     }
 }
 
 void App::page_copy_paint(LayerBuf& b, PageId id, Rect rect, int64_t at)
 {
     PageTurn& g = page_turn_;
-    layer0_back("the T8 page copy");
+    if (&b == &layer_[0])
+        layer0_back("the T8 page copy");
+    g.at = at;
     uint32_t was = buf_gen(b), key = palette(dark_scheme()).bg;
     Canvas c = layer_canvas(b);
     c.set_bound(rect);
@@ -51922,8 +52042,8 @@ void App::page_copy_paint(LayerBuf& b, PageId id, Rect rect, int64_t at)
     band_begin(BandPage);
     page_draw(id, c, rect, at);
     if (band_end())
-        mv_.np_glyph_r = mv_.np_glyph_r.unite(rect);
-    under_wrote(b, rect);
+        pg_missed(rect);
+    pg_wrote(b, rect);
     if (g.recs.gen == was)
         g.recs.gen = buf_gen(b);
     g.sliced = frame_begin_ns_;
@@ -51951,6 +52071,8 @@ int64_t App::pg_cost() const
 
 bool App::pg_room()
 {
+    if (kPageOwn)
+        return true;
     pg_tally();
     const PgTally& t = pg_tally_;
     if (page_form_ != PageForm::Clock)
@@ -51977,6 +52099,13 @@ bool App::pg_scan(PgInk& k)
     Rect box = k.rec.box, r{box.x0, k.y, box.x1, box.y1};
     bool full = ink_full(l, r), first = k.y == box.y0;
     size_t w = (size_t)(box.x1 - box.x0);
+    if (kPageOwn) {
+        k.full = full && (first || (k.full && k.x0 == box.x0 && k.x1 == box.x1));
+        k.x0 = box.x0;
+        k.x1 = box.x1;
+        k.y = box.y1;
+        return true;
+    }
     if (first) {
         k.x0 = box.x0;
         k.x1 = box.x1;
@@ -52092,6 +52221,152 @@ void App::pg_again(size_t k)
             pg_cut(j);
 }
 
+void App::pg_fit()
+{
+    if (kPageOwn && pix_of(pg_).size() != pix_of(layer_[0]).size())
+        pg_ = LayerBuf{};
+    if (mask_size(pg_buf()) != pix_of(pg_buf()).size())
+        mask_alloc(pg_buf());
+}
+
+void App::pg_start(PageId id)
+{
+    PageTurn& g = page_turn_;
+    pg_drop();
+    pg_note(id);
+    g.id = id;
+    if (pg_moves()) {
+        g.bands = mv_.np_bands;
+        return;
+    }
+    std::vector<Part> legs;
+    page_bands(id, g.bands, legs);
+    pg_thumb();
+}
+
+bool App::pg_thumb_due() const
+{
+    const ThumbFade* fade = page_fade(page_turn_.id);
+    return page_turn_.thumb != thumb_key(page_turn_.id) && !(fade && fade->fading(now_));
+}
+
+Rect App::pg_thumb()
+{
+    PageTurn& g = page_turn_;
+    Rect was = std::exchange(g.lit, rest_thumb(g.id, now_).r);
+    g.thumb = thumb_key(g.id);
+    return was.unite(g.lit);
+}
+
+bool App::pg_lag() const
+{
+    const StackEntry* e = kPageOwn ? np_served() : nullptr;
+    if (!e || e->id == PageId::Artist || !np_page_band_.empty() || (top() != PageId::Np && !presses_rest(now_)))
+        return false;
+    return !pg_on_ || !pg_owed_.empty() || page_turn_.pieces_gen != pg_gen_ || pg_cuts_due() || pg_thumb_due();
+}
+
+void App::pg_paint(Rect r)
+{
+    PageTurn& g = page_turn_;
+    g.covers = tiles_.newest();
+    pg_note(g.id);
+    fonts_.begin_frame(-1);
+    page_copy_paint(pg_buf(), g.id, r, now_);
+    fonts_.begin_frame(kGlyphCap);
+    g.fresh = g.fresh.unite(r);
+    np_page_drew_ = np_page_drew_.unite(r);
+}
+
+void App::pg_rest(PageId id)
+{
+    if (!pg_lag())
+        return;
+    if (!pg_on_) {
+        pg_fit();
+        pg_start(id);
+        pg_owed_ = kScreen;
+        pg_on_ = true;
+    } else if (pg_thumb_due()) {
+        pg_owed_ = pg_owed_.unite(pg_thumb());
+    }
+    int rows = kPortraitH / kNpPageParts;
+    if (Rect r = std::exchange(pg_owed_, Rect{}); !r.empty()) {
+        if (r.y1 - r.y0 > rows) {
+            pg_owed_ = r;
+            pg_owed_.y0 = r.y1 = r.y0 + rows;
+        }
+        pg_paint(r);
+        return;
+    }
+    pg_ready();
+}
+
+bool App::pg_cuts_due() const
+{
+    for (size_t k = 0; k < page_turn_.cuts.size(); k++)
+        if (pg_cut_due(k))
+            return true;
+    return false;
+}
+
+void App::pg_ready()
+{
+    PageTurn& g = page_turn_;
+    if (g.pieces_gen != pg_gen_) {
+        pg_list(std::exchange(g.fresh, Rect{}));
+        return;
+    }
+    for (size_t k = 0; k < g.cuts.size(); k++)
+        if (pg_cut_due(k)) {
+            pg_cut(k);
+            pg_list(Rect{});
+            return;
+        }
+}
+
+bool App::pg_close()
+{
+    PageTurn& g = page_turn_;
+    MoveCtx& m = mv_;
+    const StackEntry* e = np_served();
+    bool held = pg_on_ && g.id == m.to && e && e->id == m.to && np_page_holds(*e, true) &&
+                std::equal(g.bands.begin(), g.bands.end(), m.np_bands.begin(), m.np_bands.end(), same_rect);
+    if (!held) {
+        pg_on_ = false;
+        m.np_from = 0;
+        return false;
+    }
+    if (Rect r = g.thumb != thumb_key(m.to) ? pg_thumb() : Rect{}; !r.empty())
+        pg_paint(r);
+    NavBar::Look look;
+    if (bool nav = pg_nav(m.to, look); nav != g.nav || (nav && look != g.look))
+        pg_paint(NavBar::band());
+    g.covers = tiles_.newest();
+    pg_note(m.to);
+    Rect owe = pg_owed_;
+    if (owe.y1 - owe.y0 > kPortraitH / kNpOutSlices) {
+        m.np_from = owe.y0 * kNpOutSlices / kPortraitH;
+        return false;
+    }
+    if (!owe.empty())
+        pg_paint(owe);
+    pg_owed_ = {};
+    if (g.pieces_gen != pg_gen_)
+        pg_ready();
+    return true;
+}
+
+void App::pg_free()
+{
+    static constexpr uint16_t ids[] = {kMvPgParts, kMvPgPack};
+    pg_drop();
+    pg_on_ = false;
+    pg_owed_ = {};
+    pg_ = LayerBuf{1, 1};
+    backend_.drop_layers(ids, 2);
+}
+
 void App::pg_whole()
 {
     PageTurn& g = page_turn_;
@@ -52130,13 +52405,18 @@ void App::pg_list(Rect band)
         if (page_form_ != PageForm::Plain)
             page_merge(v, pg_lit());
         v.erase(std::remove_if(v.begin(), v.end(), [](const PageBox& k) { return !k.layer; }), v.end());
-        std::stable_sort(v.begin(), v.end(), [&](const PageBox& a, const PageBox& b) {
-            return mv_.np_z[a.cls >> 8] < mv_.np_z[b.cls >> 8];
-        });
+        auto depth = [](const PageBox& k) {
+            InkRole r = (InkRole)(k.cls >> 8);
+            return r == InkRole::Tile ? tok::motion_depthTile : r == InkRole::Sub ? tok::motion_depthSub : 0;
+        };
+        std::stable_sort(v.begin(), v.end(),
+                         [&](const PageBox& a, const PageBox& b) { return depth(a) < depth(b); });
         g.parts.clear();
         for (const PageBox& k : v)
             g.parts.push_back({k.box, k.layer, (InkRole)(k.cls >> 8), (uint8_t)(k.cls & 255), k.full});
     }
+    if (kPageOwn)
+        return;
     pg_land();
     strips_land(np_cuts(true, mv_));
     if (page_form_ != PageForm::Odd)
@@ -52266,12 +52546,12 @@ bool App::pg_cut_due(size_t k) const
 
 bool App::pg_cut_fits()
 {
-    int64_t one = pg_tally_.cuts ? pg_cut_ns_ : (int64_t)board::kInkColsUs * 1000;
+    int64_t one = (kPageOwn || pg_tally_.cuts) && pg_cut_ns_ ? pg_cut_ns_ : (int64_t)board::kInkColsUs * 1000;
     if (page_form_ != PageForm::Clock)
         return page_form_ != PageForm::Late;
-    if (page_turn_.first < 0 && page_turn_.sliced == frame_begin_ns_)
+    if (!kPageOwn && page_turn_.first < 0 && page_turn_.sliced == frame_begin_ns_)
         return false;
-    int64_t spent = page_turn_.first >= 0 ? frame_spent() : pg_cost();
+    int64_t spent = kPageOwn || page_turn_.first >= 0 ? frame_spent() : pg_cost();
     if (board::kFrameBudgetUs)
         return spent + one <= (int64_t)board::kFrameBudgetUs * 1000;
     return pg_tally_.cuts + one <= (int64_t)board::kInkColsUs * 1000;
@@ -52283,7 +52563,8 @@ void App::pg_cut(size_t k)
     PageTurn& g = page_turn_;
     pg_tally();
     int64_t t0 = prof::mono_ns();
-    uint32_t key = palette(dark_scheme()).bg;
+    uint32_t key = palette(dark_scheme()).bg, was = pg_strip_gen_;
+    Rect wrote;
     fonts_.begin_frame(-1);
     for (MoveCtx::NpStrip& t : g.strips) {
         if (t.key >> 16 != (int)k)
@@ -52298,12 +52579,15 @@ void App::pg_cut(size_t k)
         c.set_bare(true);
         c.set_only((InkRole)(t.key >> 8 & 255), kAnyPart);
         band_begin(BandPage);
-        page_draw(mv_.to, c, t.at, move_.t0());
+        page_draw(g.id, c, t.at, g.at);
         if (band_end())
-            mv_.np_glyph_r = mv_.np_glyph_r.unite(Rect{0, t.at.y0, kPortraitW, t.at.y1});
+            pg_missed(Rect{0, t.at.y0, kPortraitW, t.at.y1});
         t.gen = ++pg_strip_gen_;
         t.due = false;
+        wrote = wrote.unite(Rect{t.at.x0, t.row, t.at.x1, t.row + t.at.y1 - t.at.y0});
     }
+    if (pg_strip_gen_ != was)
+        pg_strip_log_.add(was, pg_strip_gen_, wrote);
     fonts_.begin_frame(kGlyphCap);
     g.last_ms = now_ - move_.t0();
     pg_cut_ns_ = prof::mono_ns() - t0;
@@ -52314,7 +52598,7 @@ void App::pg_ahead()
 {
     PageTurn& g = page_turn_;
     pg_tally();
-    bool ahead = page_form_ == PageForm::Clock && g.first < 0;
+    bool ahead = !kPageOwn && page_form_ == PageForm::Clock && g.first < 0;
     bool wait = ahead || g.sliced == frame_begin_ns_, cut = false, due = false, moved = false;
     for (size_t k = 0; k < g.cuts.size() && !due; k++) {
         if (!pg_cut_due(k))
@@ -58581,6 +58865,7 @@ void App::album_spot(int64_t now)
         c.fill(r, palette(ui_scheme()).bg);
         render_snapshot(np_page_.surface(), now, false, false, false, false, r);
         under_wrote(np_page_, r);
+        pg_owe(r);
     }
 #else
     (void)now;

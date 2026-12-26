@@ -29,7 +29,7 @@ constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Ju
                                        "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav", "Lift",
                                        "HomeSubs", "MovePrep",  "WordRest",  "MoveWords", "AlbumArt", "Pull",
                                        "PanPress", "KbAhead",   "Picker",    "OvRows",    "NpLyr",    "NpStatus",
-                                       "Power",    "SaverText", "Pane",      "SaverNp"};
+                                       "UnderParts", "Power",    "SaverText", "Pane",      "SaverNp"};
 static_assert(std::size(kWarmByName) == (size_t)WarmBy::SaverNp + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait", "none, the drag set through the press",
                                       "finger"};
@@ -300,6 +300,11 @@ const void* layer_px(const LayerRef& r)
 {
     const MipView* v = mip_level(r);
     return !v ? (const void*)r.s.px : v->v ? (const void*)v->v : (const void*)v->m;
+}
+
+MipView master_view(const LayerRef& r)
+{
+    return mip_view(r.s, r.mask, r.s.rect(), r.mask ? r.key : tok::key_layer);
 }
 
 bool unbound(int key, const LayerRef& r) { return !gpu_key_def(key).layer && r.bind == LayerBind::None; }
@@ -1214,7 +1219,7 @@ int GlBackend::id_ask(uint16_t layer, const FrameSources& src, bool frame)
     int k = 0, grow = frame && dev_grow_ ? kPortraitW * 4 : 0;
     if (kind == GpuKind::Master) {
         const MipView* mv = mip_level(r);
-        GlPanTex t = gl_pan_geom(mv ? *mv : mip_view(r.s, r.mask, r.s.rect(), tok::key_layer));
+        GlPanTex t = gl_pan_geom(mv ? *mv : master_view(r));
         k = id_make(layer, kind, t.w + grow, t.h, r.bind == LayerBind::Live ? 2 : 1, mv && layer == kLayerPanRing,
                     r.pieces, false, frame);
         if (k > 0)
@@ -3543,7 +3548,7 @@ void GlBackend::master_fit(int key, const LayerRef& r, uint32_t version)
     m.prev_ver = m.ver;
     m.prev_lver = m.l.ver;
     const MipView* mv = mip_level(r);
-    m.l.v = mv ? *mv : mip_view(r.s, r.mask, r.s.rect(), tok::key_layer);
+    m.l.v = mv ? *mv : master_view(r);
     m.l.t = gl_pan_geom(m.l.v);
     if (gpu_half(key)) {
         m.l.t = GlPanTex{};
@@ -3573,7 +3578,7 @@ void GlBackend::master_sync(int key, const LayerRef& r, uint32_t version)
             m.l.gen += relabel;
         }
     } else {
-        MipView v = mv ? *mv : mip_view(r.s, r.mask, r.s.rect(), tok::key_layer);
+        MipView v = mv ? *mv : master_view(r);
         GlPanTex t = gl_pan_geom(v);
         bool relabel = !mv && m.known && opaque != m.l.opaque;
         if (!m.known || relabel || t.w != m.l.t.w || t.h != m.l.t.h || t.x0 != m.l.t.x0 || t.y0 != m.l.t.y0) {

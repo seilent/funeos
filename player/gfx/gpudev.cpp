@@ -883,14 +883,8 @@ void GpuDevice::gpu_split(GlFrameCmd& c, GlPostParts& parts, const Rect* up, int
         const GlDraw& g = c.draws[d];
         Rect cl = Rect{g.clip.x0, g.clip.y0, g.clip.x1, g.clip.y1}.intersect(all);
         int met = 0;
-        bool inside = cl.empty();
         for (int k = 0; k < un; k++)
-            if (!cl.intersect(up[k]).empty()) {
-                met++;
-                inside = inside || same_rect(cl.intersect(up[k]), cl);
-            }
-        if (g.op == GlOp::Mix && (g.mode & kGlMixHalf) && !inside)
-            return;
+            met += !cl.intersect(up[k]).empty();
         if (g.op == GlOp::Fill && g.src[0] == kGpuPartMark && met > 1)
             return;
         need += (uint32_t)met;

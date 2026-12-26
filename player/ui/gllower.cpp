@@ -348,7 +348,7 @@ void drop_covered(GlFrameCmd& c, float tw, float th)
                 gone[i] = true;
                 continue;
             }
-            if (!same(box, d) && !(g.op == GlOp::Mix && (g.mode & kGlMixHalf)))
+            if (!same(box, d))
                 g.clip = gl_of(box);
         }
         if (solid(g))
@@ -853,8 +853,7 @@ struct Lower {
             g->fmt = GlFmt::Opaque;
             g->blend = ga < (int)kGlAlphaOne ? GlBlend::Over : GlBlend::Copy;
             g->alpha = (uint32_t)ga;
-            g->filter = GlFilter::Nearest;
-            g->mode = step == 2 ? kGlMixHalf : 0;
+            g->filter = step == 2 ? GlFilter::Linear : GlFilter::Nearest;
             g->color = copy ? 0 : b.rgb & 0xFFFFFF;
             for (int k = 0; k < kGlSrcs; k++) {
                 int j = k < n ? k : 0;

@@ -11,7 +11,7 @@
 namespace fd::glproto {
 
 constexpr uint32_t kProtoCells = 20;
-constexpr uint32_t kProto = 25;
+constexpr uint32_t kProto = 29;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -235,11 +235,10 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of, const GlCell* cells 
         if (d.op == GlOp::Own && (d.dirty || d.clip.x0 || d.clip.y0 || d.clip.x1 || d.clip.y1))
             return false;
         if (d.op == GlOp::Mix) {
-            if ((d.fmt != GlFmt::Opaque && d.fmt != GlFmt::Premul) || d.scrim_k > kGlAlphaOne ||
-                (d.mode & ~kGlMixHalf) || d.rec)
+            if (d.fmt != GlFmt::Opaque || d.scrim_k > kGlAlphaOne || d.mode || d.rec)
                 return false;
             for (int k = 0; k < kGlSrcs; k++)
-                if (d.sa[k] > kGlAlphaOne || (d.sf[k] != GlFmt::Opaque && d.sf[k] != GlFmt::Premul))
+                if (d.sa[k] > kGlAlphaOne || d.sf[k] != GlFmt::Opaque)
                     return false;
         } else {
             for (int k = 0; k < kGlSrcs; k++)
@@ -322,7 +321,7 @@ template <class Out> bool rebinds(const GlFrameCmd& c, Out out)
     return any;
 }
 
-static_assert(kProto == 25 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
+static_assert(kProto == 29 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
                   sizeof(GlDraw) == 216 && offsetof(Hello, proto) == 4 && sizeof(Hello) == 84 &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
                   sizeof(Quit) == 4 && kFrameHead == 40 &&

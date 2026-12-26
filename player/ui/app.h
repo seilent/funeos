@@ -611,7 +611,7 @@ public:
     }
     const char* animating_term(bool pan = true) const;
     const char* motion_term(bool* idle = nullptr) const;
-    bool frames_cpu() const { return saver_.shown() && !sv_gpu(); }
+    bool frames_cpu() const { return saver_.shown() && !sv_gpu() && !mv_gpu(); }
     bool saver_panning() const { return animating() && !animating(false); }
     Phase phase() const { return phase_; }
     PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back().id; }

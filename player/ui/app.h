@@ -7149,7 +7149,7 @@ private:
         App& a;
         uint16_t leave = 0;
         uint16_t in = 0;
-        bool enter = false, ahead = false, ready = false;
+        bool enter = false, rises = false, ahead = false, ready = false;
         bool album = false;
         int64_t over = 0;
         explicit PivHooks(App& app) : a(app) {}
@@ -7170,6 +7170,7 @@ private:
     int pivot_hold_pane() const;
     bool pivot_hold_lag() const;
     void pivot_hold_put(int64_t& budget);
+    void list_copy();
     int64_t pane_prep(int k, int64_t budget);
     bool album_rest(int64_t& budget);
     bool album_lag() const;

@@ -1493,6 +1493,28 @@ void GlBackend::copy_stale(uint16_t layer, Rect drawn, int least)
     }
 }
 
+void GlBackend::copy_seen(uint16_t layer, Rect seen, int near, int least)
+{
+    if constexpr (kCopyClasses > 0) {
+        int keys[kGlPieces], n = layer_keys(layer, keys), best = 0, most = near;
+        for (int i = 0; i < n; i++) {
+            const PaintRec& r = paint_[(size_t)keys[i]];
+            int left = r.known && !r.e.r.intersect(seen).empty() ? table_.stale_rows(keys[i]) : 0;
+            if (left > most) {
+                best = keys[i];
+                most = left;
+            }
+        }
+        if (best)
+            table_.ahead_stale(best, least);
+    } else {
+        (void)layer;
+        (void)seen;
+        (void)near;
+        (void)least;
+    }
+}
+
 int GlBackend::piece_make(uint16_t layer, GpuKind kind, int w, bool frame)
 {
     uint32_t done = p_ ? p_->gpu_done_seq() : 0;

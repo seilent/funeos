@@ -61465,6 +61465,16 @@ bool App::PivHooks::holds(WarmBy by) const
     return album && (by == WarmBy::RestPage || by == WarmBy::PageDrag) && a.album_.pane().moving();
 }
 
+void App::list_copy()
+{
+    ListGeom g;
+    if (backend_.copy_rows(kPageList) <= kCopyNear || !list_geom(top(), g))
+        return;
+    Rect vis{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view};
+    if (backend_.layer_whole(kPageList, list_ver_, vis))
+        backend_.copy_seen(kPageList, vis, kCopyNear, 2 * kCopyNear);
+}
+
 void App::PivHooks::after(Presenter&, int64_t& budget)
 {
     constexpr int kCopyFrames = 6;
@@ -61495,6 +61505,8 @@ void App::PivHooks::after(Presenter&, int64_t& budget)
     }
     if (ahead && fed)
         in == kPivPaneL ? a.backend_.copy_ahead(in) : a.backend_.ahead_once(pivot_role(in), true);
+    else if (rises && !album)
+        a.list_copy();
     a.pivot_ahead(budget);
 }
 
@@ -61866,6 +61878,7 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
         hooks.leave = pane_layer(m.out().px);
         hooks.in = in;
         bool enter = m.entering(now);
+        hooks.rises = enter;
         hooks.enter = enter && piv_enter_run_ != m.run();
         hooks.ready = m.in_ready();
         hooks.ahead = in != hooks.leave && m.switching(now) &&
@@ -63157,7 +63170,7 @@ void App::page_rest(int64_t now)
     }
     early = early && settled;
     if (early || piv_early_on_)
-        backend_.ahead_open(ids, 2, early, false);
+        backend_.ahead_open(ids, early && !text ? 1 : 2, early, false);
     piv_early_on_ = early;
     bool drag = page && screen && (finger_ || rows_run()) && over_ == Over::None && !move_.live() && !kbd_.active() &&
                 !saver_.shown() && !moving;

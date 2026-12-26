@@ -43340,7 +43340,10 @@ const char* App::motion_term(bool* idle) const
     if (wake_.t0 >= 0)
         return "saver wake";
     if (saver_.visible(now_))
-        return saver_.moving(now_) ? "saver fade" : saver_.drifting(now_) ? "saver drift" : nullptr;
+        return saver_.moving(now_)                                                   ? "saver fade"
+               : saver_.turning(now_) || (saver_.np_shown(now_) && np_zooming(now_)) ? "saver change"
+               : saver_.drifting(now_)                                               ? "saver drift"
+                                                                                     : nullptr;
     if (lock_shown_)
         return (lock_.moving(now_) || lock_.committing() || lock_.offset(now_) != lock_.drawn_offset() ||
                 lock_.sheet_alpha(now_) != lock_.drawn_alpha())

@@ -10146,8 +10146,13 @@ bool Saver::changed(int64_t now) const
     Stage st = stage(now);
     bool dark = strips_on() && st == drawn_stage_ && (st == Stage::Gap || st == Stage::Black);
     return full_ || st != drawn_stage_ || ar_.scene != drawn_scene_ || (!dark && ar_.scene_at != drawn_scene_at_) ||
-           st == Stage::In || st == Stage::Out || (st == Stage::Whoosh && whooshing(now)) ||
-           (!waits_ && ground_moving(now));
+           (st == Stage::Whoosh && whooshing(now)) || turning(now);
+}
+
+bool Saver::turning(int64_t now) const
+{
+    Stage st = stage(now);
+    return !mv_on_ && (st == Stage::In || st == Stage::Out || (!waits_ && ground_moving(now)));
 }
 
 bool Saver::gate(int64_t now) const

@@ -189,6 +189,7 @@ public:
     uint32_t frame_gen() const { return frame_gen_; }
     int64_t leg_from(int64_t now) const;
     bool ground_moving(int64_t now) const;
+    bool turning(int64_t now) const;
     bool lay_wanted(int64_t now) const;
     void set_lay_room(bool ok) { lay_room_ = ok; }
     bool shown() const { return shown_; }

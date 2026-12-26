@@ -36175,7 +36175,7 @@ void App::open_now_playing(int64_t now, bool knob)
 #ifdef FD_GL
     np_open_ahead(true);
     if (!home)
-        up_probe(layer_[0], leave_ns, false);
+        up_probe(under_buf(), leave_ns, false);
     int64_t p3 = prof::mono_ns();
     log_info("funeos: np open %s, layer %.2f ms, delta %.2f ms, kept %d, move start %.2f ms\n", home ? "home" : "page",
              (p1 - p0) / 1e6, (p2 - p1) / 1e6, (int)kept, (p3 - p2) / 1e6);
@@ -50197,6 +50197,8 @@ Rect ink_box(const Surface& s, Rect r, Pix g, Rect cut)
     int x0 = r.x1, x1 = r.x0, y0 = r.y1, y1 = r.y0;
     for (int y = r.y0; y < r.y1; y++) {
         const Pix* row = s.row(y);
+        if (row[r.x0] == g && !std::memcmp(row + r.x0, row + r.x0 + 1, (size_t)(r.x1 - r.x0 - 1) * sizeof(Pix)))
+            continue;
         bool in = y >= cut.y0 && y < cut.y1;
         Rect segs[2] = {{r.x0, y, in ? std::min(r.x1, cut.x0) : r.x1, y + 1},
                         {in ? std::max(r.x0, cut.x1) : r.x1, y, r.x1, y + 1}};
@@ -50218,6 +50220,23 @@ Rect ink_box(const Surface& s, Rect r, Pix g, Rect cut)
 }
 
 }
+
+#ifndef FD_ALSA
+int App::shot_leave_lost()
+{
+    Surface s = under_buf().surface();
+    Pix g = LiveF::pack(palette(dark_scheme()).bg);
+    int lost = 0;
+    for (int y = 0; y < s.h; y++) {
+        const Pix* row = s.row(y);
+        for (int x = 0; x < s.w; x++)
+            lost += row[x] != g && std::none_of(mv_.np_lbands.begin(), mv_.np_lbands.end(), [&](const Rect& r) {
+                return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1;
+            });
+    }
+    return lost;
+}
+#endif
 
 bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
 {
@@ -50276,10 +50295,11 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
             std::vector<Rect> bands;
             std::vector<Part> parts;
             page_bands(from, bands, parts);
-            Surface ls = move_buf(m.leave).surface();
+            Surface ls = under_buf().surface();
             Pix g = LiveF::pack(palette(dark_scheme()).bg);
             for (size_t i = 0; i < bands.size() && i < parts.size(); i++) {
-                Rect box = ink_box(ls, bands[i], g, Rect{});
+                bool owed = np_page_on_ ? !np_page_glyph_.intersect(bands[i]).empty() : snap_owed_;
+                Rect box = owed ? bands[i] : ink_box(ls, bands[i], g, Rect{});
                 if (box.empty())
                     continue;
                 m.np_lbands.push_back(box);

@@ -10930,7 +10930,7 @@ std::string fonts_dir();
             fail(what);
             cut->jumped = true;
         };
-        frame_hook = [&app, cut, band, whole, turn, down, fail](int t) {
+        frame_hook = [&app, cut, band, whole, songs, turn, down, fail](int t) {
             if (t < down || cut->bad)
                 return;
             int y = band().y0;
@@ -10949,6 +10949,12 @@ std::string fonts_dir();
                 fail("the leaving list jumped");
                 cut->jumped = true;
             }
+#ifndef FD_ALSA
+            if (int lost = songs && !cut->moved ? app.shot_leave_lost() : 0) {
+                fprintf(stderr, "funeos: cuttap: %d px of the page are in no part that leaves\n", lost);
+                fail("the leaving page lost a part");
+            }
+#endif
             cut->moved = true;
             if (turn && !cut->turned && app.phase() == Phase::PageEnter) {
                 cut->turned = true;

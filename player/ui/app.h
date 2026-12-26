@@ -1743,6 +1743,7 @@ public:
         return d.n ? d.steps[(d.at - 1 + DamageLog::kDepth) % DamageLog::kDepth].r : Rect{};
     }
     const auto& shot_move_ctx() const { return mv_; }
+    int shot_leave_lost();
     uint64_t shot_frame_seq() const { return frame_seq_; }
     void shot_pan_menu_at(int64_t at, int64_t press_at);
     void shot_press_return(bool on) { press_return_on_ = on; }

@@ -230,9 +230,12 @@ void App::logs_done(const LogsDone& d, int64_t now)
                 : head("area free ") && has(", the logs need ")            ? "internal storage low"
                 : !d.card                                                  ? logs_way(logs_card())
                 : ro && sys_ && sys_->card_checking()                      ? "checking the card"
-                : ro && sys_ && sys_->card_errors() && !logs_in_web()      ? "repair the card on a computer"
-                : ro && sys_ && sys_->card_errors()                        ? logs_way("card has errors")
-                : ro                                                       ? logs_way("card read only")
+                : ro && sys_ && (sys_->card_returning() || sys_->card_rw()) ? "try again in a minute"
+                : ro && logs_in_web() && sys_->card_errors()               ? logs_way("card has errors")
+                : ro && logs_in_web()                                      ? logs_way("card read only")
+                : ro && sys_ && sys_->card_ro_check()                      ? "check card in settings"
+                : ro && sys_ && sys_->card_errors()                        ? "repair the card on a computer"
+                : ro                                                       ? "card read only"
                                                                            : "");
 }
 

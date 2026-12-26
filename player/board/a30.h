@@ -208,7 +208,7 @@ constexpr EqCost kEqCost{0.009, 0.0185, {10.7, 15.7, 30.5, 60.3}, {2.6, 4.3, 7.4
                           {10.4, 10.4, 10.4, 10.4, 10.4}, 80, 6.4};
 constexpr WvCost kWvCost{0, 0, {0, 0, 0}, 0, 0};
 constexpr uint32_t kApeExtraMax = 384000;
-constexpr uint32_t kApeInsaneMax = 0;
+constexpr uint32_t kApeInsaneMax = 96000;
 constexpr uint32_t kRingBytes = 4194304;
 constexpr bool kPcmCleared = true;
 constexpr bool kUsbCleared = true;

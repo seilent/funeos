@@ -423,6 +423,15 @@ bool CpuBackend::held_rows(uint16_t layer, uint32_t version, int y0, int y1, Win
     return true;
 }
 
+void CpuBackend::show_rows(const FrameSources& src, uint16_t layer, int y0, int y1)
+{
+    FrameScratch::Window* w = sc_.windows_on ? sc_.window(layer) : nullptr;
+    PaintedExt e;
+    if (w && src.extent(layer, e) && window_kind(e) && window_extent(sc_, *w, e) &&
+        window_need(sc_, *w, src, e, y0, y1) == Painted::Gone)
+        sc_.window_drop(layer);
+}
+
 void CpuBackend::hold_windows(bool on)
 {
     sc_.windows_on = on;

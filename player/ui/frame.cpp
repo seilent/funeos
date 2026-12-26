@@ -3746,6 +3746,13 @@ Painted window_paint(FrameScratch& sc, FrameScratch::Window& w, const FrameSourc
     return window_rows(sc, w, src, w.p0, rows >= w.p1 - w.p0 ? w.p1 : w.p0 + rows);
 }
 
+Painted window_need(FrameScratch& sc, FrameScratch::Window& w, const FrameSources& src, const PaintedExt& e, int y0,
+                    int y1)
+{
+    Rect s{e.r.x0, std::max(y0, w.y0), e.r.x1, std::min(y1, w.y0 + w.n)};
+    return s.empty() ? Painted::Done : window_show(sc, w, src, e.version, e.epoch, s, 0);
+}
+
 bool window_retry(FrameScratch::Window& w)
 {
     if (w.o0 >= w.o1 || w.tries >= kWindowTries)

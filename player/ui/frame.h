@@ -626,6 +626,8 @@ FrameScratch::Window* window_place(FrameScratch& sc, uint16_t layer, const Paint
                                    bool frame);
 Painted window_paint(FrameScratch& sc, FrameScratch::Window& w, const FrameSources& src, uint32_t version,
                      uint32_t epoch, int rows);
+Painted window_need(FrameScratch& sc, FrameScratch::Window& w, const FrameSources& src, const PaintedExt& e, int y0,
+                    int y1);
 bool window_retry(FrameScratch::Window& w);
 bool window_owes(const FrameScratch::Window& w);
 bool window_seed(FrameScratch& sc, const Frame& f, const FrameSources& src, uint16_t layer, uint32_t version,

@@ -4654,6 +4654,15 @@ private:
     void half_bands(int top, int least, int most);
     bool pan_fills(int64_t now);
     void pan_half(int64_t now);
+    void half_step(bool due, int frames, bool all = false);
+    bool peek_glides() const;
+    bool peek_right() const;
+    Rect peek_box() const;
+    void peek_moves();
+    void peek_follow(int64_t now);
+    int peek_ops(Op* out, int a);
+    bool draw_peek_live(Canvas& c, int a);
+    void half_op(Op& o, const Projection& pq, Sample s) const;
     bool menu_view(int level) const;
     bool qp1_held() const;
     void pan_head(Frame& f);
@@ -4665,6 +4674,7 @@ private:
         Xform xf;
     };
     int pan_panes(const Projection& pq, QpPane* out);
+    void pane_op(Op& o, const QpPane& p, Sample s) const;
     void pan_glow_ops(Frame& f, fx t);
     void pan_leave(int64_t now);
     bool pan_left() const;
@@ -6157,7 +6167,8 @@ private:
     bool front_dirty_ = true;
     int64_t pan_from_ = -1, pan_until_ = -1;
     int64_t pan_begun_ = -1;
-    bool pan_half_ = false, pan_lag_ = false;
+    bool pan_half_ = false, pan_lag_ = false, peek_follow_ = false;
+    int half_top_ = 0;
     bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
     struct QpNoted {
         int page = 0;

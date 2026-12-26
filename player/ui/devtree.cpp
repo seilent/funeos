@@ -2507,7 +2507,7 @@ bool DevTree::still(App& app, const char* scope, int64_t now)
     if (!strncmp(scope, "page.", 5))
         return a.phase_ == Phase::Page && a.page_idle(a.top(), now);
     if (is("home"))
-        return !a.home_scroll_.moving() && !a.home_drag_ && !a.home_moving(now);
+        return !a.home_scroll_.moving() && !a.home_drag_ && !a.home_moving(now) && !a.peek_glides();
     if (is("qp"))
         return !a.qp_.scrolling() && !a.qp_.tile_moving(now);
     if (is("np"))

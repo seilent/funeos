@@ -167,6 +167,7 @@ public:
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
     bool layer_rows(uint16_t layer, uint32_t version, int y0, int y1) const;
     bool held_rows(uint16_t layer, uint32_t version, int y0, int y1, WindowRows& out) const;
+    void show_rows(const FrameSources& src, uint16_t layer, int y0, int y1);
     int rows_owed(uint16_t, uint32_t) const { return 0; }
     static constexpr uint32_t layer_held(uint16_t) { return 0; }
     static constexpr bool cells_open(uint16_t, const FrameSources&) { return false; }

@@ -2372,7 +2372,10 @@ bool OpRun::relist_trash(const M3uRoute& route)
     bool any = false;
     for (WebTrashEntry& e : st.trash)
         for (size_t k = 0; e.card == c.key && !e.dir && k < e.paths.size(); k++) {
-            if (!writable_list(e.paths[k]) || fold_lower(dir_of(e.paths[k])) != "playlists")
+            std::string dir = dir_of(e.paths[k]);
+            if (area_rel(dir + "/"))
+                dir.erase(0, kAreaPrefixLen);
+            if (!writable_list(e.paths[k]) || fold_lower(dir) != "playlists")
                 continue;
             std::string file = c.web() + "/" + kWebTrashDir + "/" + std::to_string(e.seq);
             if (e.paths.size() > 1)
@@ -2450,7 +2453,7 @@ void OpRun::relink(int root)
 void OpRun::lists(int root, const M3uRoute& route)
 {
     std::vector<WebEntry> top;
-    if (c.area || !o.list(root, top))
+    if (!o.list(root, top))
         return;
     for (const WebEntry& t : top) {
         if (!t.dir || fold_lower(t.name) != "playlists")
@@ -2463,7 +2466,7 @@ void OpRun::lists(int root, const M3uRoute& route)
         if (!listed)
             continue;
         for (const WebEntry& f : files) {
-            std::string source = t.name + "/" + f.name, path = abs_of(c, source);
+            std::string source = (c.area ? kAreaPrefix : "") + t.name + "/" + f.name, path = abs_of(c, source);
             if (f.dir || !writable_list(source) ||
                 std::find(q.cached.begin(), q.cached.end(), m3u_fold(source)) != q.cached.end())
                 continue;

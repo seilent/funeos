@@ -649,6 +649,11 @@ int64_t LinkServer::poll_scan(bool any)
 
 bool LinkServer::card_cause() { return app_.link_card_busy() || (art_ && art_->holding()); }
 
+bool LinkServer::list_area(uint64_t op, const std::string& source, bool favorites) const
+{
+    return !favorites && (op == proto::val::PL_OP::create ? app_.link_lists_area() : area_rel(source));
+}
+
 bool LinkServer::play_cause() { return app_.link_play_busy() || (art_ && art_->holding()); }
 
 uint8_t LinkServer::card_err(const Peer& p) const
@@ -2208,6 +2213,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     bool drop = pl && lists_on_ && c.body.has("op") && c.body.u("op") == proto::val::PL_OP::drop;
     bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE || c.type == m::QP_PIN || pl ||
                     (c.type == m::QUEUE_OP && qcmd != proto::val::QUEUE_CMD::page);
+    bool area = pl && list_area(c.body.u("op"), c.body.str("source"), c.body.u("favorites") != 0);
     bool web = p.cls == LinkClass::web;
     bool heart = ((c.type == m::LIB_GET || idx) && c.body.u("view", 255) == proto::val::VIEW::disliked) ||
                  (c.type == m::ACTION && qcmd == proto::val::ACTION_CMD::heart);
@@ -2231,7 +2237,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         r = token;
     else if (c.type == m::LIB_DELETE && del_wait_)
         r = LinkResult(proto::err::busy, "delete waiting");
-    else if (card_cmd && (c.type == m::PLAY ? play_cause() : card_cause()))
+    else if (card_cmd && !area && (c.type == m::PLAY ? play_cause() : card_cause()))
         r = LinkResult(proto::err::busy, kCardUnavailable);
     else if (c.type == m::LIB_GET)
         r = lists_result(lib_get(p, c, now));
@@ -3011,7 +3017,7 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
 {
     namespace o = proto::val::PL_OP;
     namespace t = proto::tag::PL_EDIT_reply;
-    if (card_cause())
+    if (!list_area(q.op, q.source, q.favorites) && card_cause())
         return LinkResult(proto::err::busy, kCardUnavailable);
 #if FD_NET
     if (run_.jobs || dry_held())

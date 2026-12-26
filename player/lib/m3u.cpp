@@ -250,11 +250,14 @@ std::string m3u_rel(std::string line, const std::string& dir, const std::string&
     std::replace(line.begin(), line.end(), '\\', '/');
     if (line.empty())
         return "";
+    bool area = area_rel(dir + "/");
     if (line[0] == '/') {
         std::string r = root + "/";
-        return line.compare(0, r.size(), r) == 0 ? clean_rel(line.substr(r.size())) : "";
+        std::string in = line.compare(0, r.size(), r) == 0 ? clean_rel(line.substr(r.size())) : "";
+        return in.empty() || !area ? in : kAreaPrefix + in;
     }
-    return clean_rel(dir.empty() ? line : dir + "/" + line);
+    std::string rel = clean_rel(dir.empty() ? line : dir + "/" + line);
+    return area && !area_rel(rel) ? "" : rel;
 }
 
 std::string m3u_tail(const std::string& text)

@@ -122,6 +122,7 @@ enum class ListEdit : uint8_t {
     Ok,
     Card,
     ReadOnly,
+    AreaReadOnly,
     FavsUnreadable,
     DislikesUnreadable,
     Unreadable,
@@ -860,6 +861,7 @@ public:
     LinkResult link_svc_favorite(const std::string& id, uint64_t key, int want, int64_t now);
     std::string link_folder(const std::shared_ptr<const Snapshot>& lib, uint32_t t) const;
     void link_lists_current(int64_t now);
+    bool link_lists_area() const { return pled_.area(); }
     LinkResult link_favs_ready();
     LinkResult link_list_edit(LinkListEdit& e, int64_t now, LogBy by);
     LinkResult link_list_rename(const std::string& source, const std::string& name, std::string& to, bool& moving,
@@ -3215,6 +3217,7 @@ private:
     bool eq_sheet(SheetAsk& a);
     bool card_ok() const { return !storage_ && card_mounted(); }
     bool card_writable(int64_t now);
+    std::vector<uint32_t> sheet_songs() const;
     void open_picker(int64_t now);
     void open_info(int64_t now);
     static std::vector<std::string> info_text(const Snapshot& lib, uint32_t track, int& path_row,
@@ -3223,7 +3226,7 @@ private:
     void list_stamp();
     ListEdit card_write_check() const;
     const char* card_ro_sub() const;
-    ListEdit list_check(const std::string& src);
+    ListEdit list_check(const std::string& src, bool open = true);
     ListEdit list_add(const std::string& src, const std::vector<uint32_t>& tracks, std::string& name, int& added,
                       LogBy by);
     ListEdit list_row(const std::string& src, size_t row, uint32_t track, int d, bool exact, long& to, LogBy by,

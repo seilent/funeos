@@ -12964,7 +12964,8 @@ void App::open_list_rename(int64_t now)
 {
     KbRequest r;
     const Playlist* pl = list_rename_request(r);
-    if (!pl || !card_writable(now))
+    if (!pl || (area_rel(pl->source) ? list_refused(list_check(pl->source, false), pl->name, now)
+                                     : !card_writable(now)))
         return;
     list_rename_ = pl->source;
     list_rename_name_ = pl->name;
@@ -12992,7 +12993,10 @@ void App::run_list_rename(const std::string& name, int64_t now)
     std::string from = std::exchange(list_rename_, std::string()), was = list_rename_name_, to;
     if (name == was)
         return;
-    if (!card_ok() || (sys_ ? sys_->card_id() : "") != list_rename_card_) {
+    if (area_rel(from)) {
+        if (list_refused(list_check(from, false), was, now))
+            return;
+    } else if (!card_ok() || (sys_ ? sys_->card_id() : "") != list_rename_card_) {
         toast_.show(now, kCardUnavailable, "");
         return;
     }
@@ -13892,7 +13896,7 @@ void App::new_list(int64_t now)
     int added = 0;
     if (list_refused(list_add("", {}, name, added, LogBy::Unit), "", now))
         return;
-    std::string source = dir_of(kFavoritesFile) + "/" + name + ".m3u8";
+    std::string source = (pled_.area() ? kAreaPrefix : "") + dir_of(kFavoritesFile) + "/" + name + ".m3u8";
     bool page = top() == PageId::Playlists;
     if (page)
         playlists_.made(source);
@@ -28492,6 +28496,13 @@ void App::open_info(int64_t now)
     motion_begin(now);
 }
 
+std::vector<uint32_t> App::sheet_songs() const
+{
+    if (sheet_.startable && sheet_.kind == Kind::Song && sheet_.start < sheet_.tracks.size())
+        return {sheet_.tracks[sheet_.start]};
+    return sheet_.tracks;
+}
+
 void App::open_picker(int64_t now)
 {
     std::vector<std::string> items = {"new playlist"};
@@ -28500,10 +28511,11 @@ void App::open_picker(int64_t now)
         items.push_back(favs_->list().name);
         pick_sources_.push_back(favs_->list().source);
     }
+    bool in = pled_.internal(sheet_songs());
     if (shown_lists_)
         for (const Playlist& p : shown_lists_->lists)
-            if (writable_list(p.source) && p.source != sheet_.source) {
-                items.push_back(p.name);
+            if (writable_list(p.source) && p.source != sheet_.source && (in || !area_rel(p.source))) {
+                items.push_back(p.name + (list_twin(*shown_lists_, p.source, p.name) ? ", internal storage" : ""));
                 pick_sources_.push_back(p.source);
             }
     sheet_.pick = true;
@@ -28542,11 +28554,18 @@ const char* App::card_ro_sub() const
                                             : "check it on a computer";
 }
 
-ListEdit App::list_check(const std::string& src)
+ListEdit App::list_check(const std::string& src, bool open)
 {
-    if (ListEdit w = card_write_check(); w != ListEdit::Ok)
+    if (area_rel(src) || (src.empty() && pled_.area())) {
+        errno = 0;
+        if (::access(board::kUserArea, W_OK) != 0 && errno == EROFS)
+            return ListEdit::AreaReadOnly;
+    } else if (ListEdit w = card_write_check(); w != ListEdit::Ok) {
         return w;
+    }
     list_stamp();
+    if (!open)
+        return ListEdit::Ok;
     bool dislikes = dislikes_ && src == dislikes_->list().source;
     if (Favorites* f = dislikes ? dislikes_ : favs_ && src == favs_->list().source ? favs_ : nullptr) {
         if (f->unreadable()) {
@@ -28580,6 +28599,8 @@ ListEdit App::list_add(const std::string& src, const std::vector<uint32_t>& trac
             return ListEdit::FavsFull;
         return favs_->add(tracks, added, by) ? ListEdit::Ok : ListEdit::Card;
     }
+    if (area_rel(src) && !pled_.internal(tracks))
+        return ListEdit::NoSongs;
     if (pled_.bytes(src) + pled_.add_bytes(src, tracks) > kListReadMax)
         return ListEdit::Full;
     added = pled_.add(src, tracks, by);
@@ -28616,7 +28637,7 @@ ListEdit App::list_row(const std::string& src, size_t row, uint32_t track, int d
 
 ListEdit App::list_drop(const std::string& src, LogBy by)
 {
-    ListEdit w = list_check("");
+    ListEdit w = list_check(src, false);
     if (w != ListEdit::Ok)
         return w;
     if (!pled_.drop(src, by))
@@ -28634,6 +28655,8 @@ bool App::list_refused(ListEdit w, const std::string& name, int64_t now)
         toast_.show(now, kCardUnavailable, "");
     else if (w == ListEdit::ReadOnly)
         toast_.show(now, "card read only", card_ro_sub());
+    else if (w == ListEdit::AreaReadOnly)
+        toast_.show(now, "internal storage read only", "");
     else if (w == ListEdit::FavsUnreadable)
         toast_.show(now, kFavsUnreadable, "");
     else if (w == ListEdit::DislikesUnreadable)
@@ -28654,9 +28677,7 @@ void App::run_pick(int i, int64_t now)
     page_count(now, false, true);
     if (i < 0 || i >= (int)pick_sources_.size() || sheet_.tracks.empty())
         return;
-    std::vector<uint32_t> tracks = sheet_.tracks;
-    if (sheet_.startable && sheet_.kind == Kind::Song && sheet_.start < tracks.size())
-        tracks = {tracks[sheet_.start]};
+    std::vector<uint32_t> tracks = sheet_songs();
     std::string name = sheet_verbs_[(size_t)i];
     int n = 0;
     std::string src = pick_sources_[(size_t)i];
@@ -34167,12 +34188,14 @@ void App::tick_at(int64_t now)
         pled_.poll(card, gen, hold, rest, card_ok());
         hearts_.poll(card, gen, hold, rest, card_ok());
         ListLoss p = pled_.take_lost();
-        const char* lost = hearts_.take_lost()     ? "favorites not saved"
+        bool fav = hearts_.take_lost();
+        const char* lost = fav                     ? "favorites not saved"
                            : p == ListLoss::Save   ? "playlist not saved"
                            : p == ListLoss::Delete ? "playlist not deleted"
                                                    : nullptr;
         if (lost)
-            toast_.show(now, lost, card_write_check() == ListEdit::ReadOnly ? card_ro_sub() : "");
+            toast_.show(now, lost,
+                        (fav || !pled_.lost_area()) && card_write_check() == ListEdit::ReadOnly ? card_ro_sub() : "");
     }
     if (hearts_.due()) {
         list_stamp();
@@ -57769,7 +57792,7 @@ bool App::touch_keyboard(KbRequest& r, std::string& word)
             return eq_value_request(eq_value_, eq_value_out_, r);
         if (verb == "move to")
             return move_request(r);
-        return verb == "rename playlist" && card_ok() && list_rename_request(r);
+        return verb == "rename playlist" && (card_ok() || area_rel(sheet_.source)) && list_rename_request(r);
     }
     if (over_ != Over::None || phase_ != Phase::Page || stack_.empty())
         return false;

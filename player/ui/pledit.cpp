@@ -63,7 +63,7 @@ void list_logged(ListLog& st, std::vector<std::string> rows)
 void log_list(Persist* p, ChgLog* log, const std::string& path, const std::string& list, std::shared_ptr<ListLog> st,
               std::vector<std::string> now, bool gone, LogBy by, const std::string& from, uint32_t crc, uint64_t size)
 {
-    uint64_t card = log ? log->card() : 0;
+    uint64_t card = log && !area_rel(list) ? log->card() : 0;
     if (!card || !p || !st)
         return;
     {
@@ -155,8 +155,10 @@ void ListWaits::set_card(const std::string& id, uint32_t gen)
 
 void ListWaits::clear()
 {
-    waits_.clear();
-    failed_.clear();
+    waits_.erase(std::remove_if(waits_.begin(), waits_.end(), [](const ListWait& w) { return !area_rel(w.source); }),
+                 waits_.end());
+    for (auto it = failed_.begin(); it != failed_.end();)
+        it = area_rel(*it) ? std::next(it) : failed_.erase(it);
     card_.clear();
     gen_ = 0;
     carded_ = false;
@@ -175,6 +177,12 @@ void ListWaits::add(uint64_t seq, const std::string& source, std::shared_ptr<Lis
     waits_.push_back(std::move(w));
 }
 
+bool ListWaits::wake(bool drain) const
+{
+    return !waits_.empty() ||
+           std::any_of(failed_.begin(), failed_.end(), [drain](const std::string& s) { return drain || area_rel(s); });
+}
+
 bool ListWaits::waiting(const std::string& source) const
 {
     return std::any_of(waits_.begin(), waits_.end(), [&source](const ListWait& w) { return w.source == source; });
@@ -189,13 +197,16 @@ void ListWaits::rekey(const std::string& from, const std::string& to)
         failed_.insert(to);
 }
 
-std::vector<std::string> ListWaits::poll(Persist* p, const std::string& card, uint32_t gen, bool holding, bool ready)
+std::vector<std::string> ListWaits::poll(Persist* p, const std::string& card, uint32_t gen, bool holding, bool ready,
+                                         bool area)
 {
     std::vector<std::string> out;
     if (!pending())
         return out;
     bool lost = holding;
     for (ListWait& w : waits_) {
+        if (area_rel(w.source))
+            continue;
         if (!w.carded) {
             w.card = card;
             w.gen = gen;
@@ -205,7 +216,8 @@ std::vector<std::string> ListWaits::poll(Persist* p, const std::string& card, ui
     }
     if (lost)
         for (const ListWait& w : waits_)
-            failed_.insert(w.source);
+            if (!area_rel(w.source))
+                failed_.insert(w.source);
     if (p && !waits_.empty()) {
         uint64_t low = p->done_below();
         if (hook_)
@@ -227,15 +239,14 @@ std::vector<std::string> ListWaits::poll(Persist* p, const std::string& card, ui
             if (fail) {
                 failed_.insert(it->source);
                 lost_ = it->drop ? ListLoss::Delete : ListLoss::Save;
+                lost_area_ = area_rel(it->source);
             }
             it = waits_.erase(it);
         }
     }
-    if (!ready)
-        return out;
     for (auto it = failed_.begin(); it != failed_.end();) {
         const std::string& src = *it;
-        if (std::any_of(waits_.begin(), waits_.end(), [&src](const ListWait& w) { return w.source == src; })) {
+        if (!(area_rel(src) ? area : ready) || waiting(src)) {
             ++it;
             continue;
         }
@@ -252,6 +263,22 @@ void PlaylistEdits::attach(Persist* p, const std::string& root, const std::strin
     data_ = data_dir;
 }
 
+std::string PlaylistEdits::root_of(const std::string& source) const
+{
+    return area_rel(source) ? board::kUserArea : root_;
+}
+
+std::string PlaylistEdits::file_of(const std::string& source) const
+{
+    return media_path(root_, board::kUserArea, source);
+}
+
+bool PlaylistEdits::area() const { return *board::kUserArea && snap_ && area_rel(snap_->prefix()); }
+
+std::string PlaylistEdits::order_root() const { return area() ? board::kUserArea : root_; }
+
+bool PlaylistEdits::here(const Move& m) const { return m.card == card_ || area_rel(m.to); }
+
 void PlaylistEdits::attach_card(const std::string& dir)
 {
     data_ = dir;
@@ -260,7 +287,11 @@ void PlaylistEdits::attach_card(const std::string& dir)
 
 void PlaylistEdits::leave()
 {
-    edits_.clear();
+    if (ordered_ && area() &&
+        std::any_of(moves_.begin(), moves_.end(), [](const Move& m) { return area_rel(m.to); }))
+        save_order();
+    for (auto it = edits_.begin(); it != edits_.end();)
+        it = area_rel(it->second.d.list.source) ? std::next(it) : edits_.erase(it);
     waits_.clear();
     order_.clear();
     ordered_ = false;
@@ -272,6 +303,9 @@ void PlaylistEdits::set_library(std::shared_ptr<const Snapshot> s, std::vector<s
 {
     snap_ = std::move(s);
     not_read_ = std::move(not_read);
+    PathRec rec;
+    area_in_ = area() || (*board::kUserArea && snap_ && snap_->tracks() && snap_->path(snap_->tracks() - 1, rec) &&
+                          area_rel(rec.path));
     for (auto& e : edits_)
         if (!e.second.gone)
             e.second.d.resolve(snap_.get(), data_, not_read_);
@@ -307,7 +341,7 @@ std::shared_ptr<const PlaylistSet> PlaylistEdits::merge(const std::shared_ptr<co
                 out->unread.push_back(u);
     }
     for (const auto& e : edits_)
-        if (!e.second.gone)
+        if (!e.second.gone && (area_in_ || !area_rel(e.second.d.list.source)))
             out->lists.push_back(e.second.d.list);
     place_lists(*out, ordered_ ? order_ : scanned ? scanned->order : std::vector<std::string>{});
     return out;
@@ -348,9 +382,9 @@ void PlaylistEdits::save_order()
 {
     rev_++;
     if (persist_)
-        waits_.add(persist_->write(root_ + "/" + kListOrderFile, list_order_bytes(order_), "", 0644,
+        waits_.add(persist_->write(order_root() + "/" + kListOrderFile, list_order_bytes(order_), "", 0644,
                                    WriteForm::Synced),
-                   kListOrderFile);
+                   (area() ? kAreaPrefix : "") + std::string(kListOrderFile));
 }
 
 bool PlaylistEdits::shift(const PlaylistSet& shown, const std::string& source, int d)
@@ -392,7 +426,7 @@ bool PlaylistEdits::fill(Edit& e)
 {
     const std::string& source = e.d.list.source;
     std::vector<uint8_t> raw;
-    int status = read_or_tmp(root_ + "/" + source, raw, kListReadMax);
+    int status = read_or_tmp(file_of(source), raw, kListReadMax);
     if (status < 0) {
         fprintf(stderr, "funeos: playlist %s: %s\n", source.c_str(), strerror(-status));
         return false;
@@ -400,7 +434,7 @@ bool PlaylistEdits::fill(Edit& e)
     e.gone = status == 0;
     e.adopted = status == 2;
     e.crc = crc32(raw.data(), raw.size());
-    e.d.doc = status > 0 ? m3u_parse(raw, e.d.dir, root_) : M3u{};
+    e.d.doc = status > 0 ? m3u_parse(raw, e.d.dir, root_of(source)) : M3u{};
     e.d.resolve(snap_.get(), data_, not_read_);
     list_logged(*e.logged, m3u_rows(e.d.doc));
     return true;
@@ -432,7 +466,7 @@ uint64_t PlaylistEdits::save(Edit& e, LogBy by)
         e.dirty = true;
     if (!persist_ || e.moving)
         return 0;
-    std::string file = root_ + "/" + e.d.list.source;
+    std::string file = file_of(e.d.list.source);
     std::vector<uint8_t> bytes = m3u_bytes(e.d.doc);
     uint32_t crc = crc32(bytes.data(), bytes.size());
     uint64_t size = bytes.size();
@@ -475,6 +509,14 @@ size_t PlaylistEdits::add_bytes(const std::string& source, const std::vector<uin
     return e ? list_add_bytes(e->d, *snap_, tracks, false, false) : 0;
 }
 
+bool PlaylistEdits::internal(const std::vector<uint32_t>& tracks) const
+{
+    PathRec rec;
+    return *board::kUserArea && std::all_of(tracks.begin(), tracks.end(), [&](uint32_t t) {
+        return snap_ && t < snap_->tracks() && snap_->path(t, rec) && area_rel(rec.path);
+    });
+}
+
 int PlaylistEdits::add(const std::string& source, const std::vector<uint32_t>& tracks, LogBy by)
 {
     Edit* e = snap_ ? load(source) : nullptr;
@@ -494,20 +536,20 @@ int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>&
     if (!tracks.empty() && std::none_of(tracks.begin(), tracks.end(),
                                         [&](uint32_t t) { return t < snap_->tracks() && snap_->path(t, rec); }))
         return -1;
-    std::string dir = dir_of(kFavoritesFile);
+    std::string dir = (area() ? kAreaPrefix : "") + dir_of(kFavoritesFile);
     for (int n = 1; n < 10000; n++) {
         std::string nm = "playlist " + std::to_string(n), source = dir + "/" + nm + ".m3u8";
         auto it = edits_.find(m3u_fold(source));
         bool used = (it != edits_.end() && !it->second.gone) || waits_.waiting(m3u_fold(source));
         for (const Move& m : moves_)
-            used = used || (m.card == card_ && (m3u_fold(m.from) == m3u_fold(source) || m3u_fold(m.to) == m3u_fold(source)));
+            used = used || (here(m) && (m3u_fold(m.from) == m3u_fold(source) || m3u_fold(m.to) == m3u_fold(source)));
         if (shown)
             for (const Playlist& p : shown->lists)
                 used = used || m3u_fold(p.source) == m3u_fold(source) || m3u_fold(p.name) == m3u_fold(nm);
         if (shown)
             for (const UnreadList& u : shown->unread)
                 used = used || m3u_fold(u.source) == m3u_fold(source) || m3u_fold(u.name) == m3u_fold(nm);
-        if (used || taken(root_ + "/" + source) || taken(root_ + "/" + source + ".tmp"))
+        if (used || taken(file_of(source)) || taken(file_of(source) + ".tmp"))
             continue;
         Edit e;
         e.d.set_gap(gap_);
@@ -579,7 +621,7 @@ bool PlaylistEdits::drop(const std::string& source, LogBy by, bool unlink_file)
     if (!e.moving && unlink_file)
         unlink(e);
     if (!e.moving) {
-        log_list(persist_, log_, root_ + "/" + source, e.d.list.source, e.logged, {}, true, by);
+        log_list(persist_, log_, file_of(source), e.d.list.source, e.logged, {}, true, by);
     }
     return true;
 }
@@ -588,7 +630,7 @@ void PlaylistEdits::forget(const std::string& source)
 {
     auto it = edits_.find(m3u_fold(source));
     if (it == edits_.end() || it->second.moving || renaming(it->first) ||
-        (it->second.gone && access((root_ + "/" + it->second.d.list.source).c_str(), F_OK) != 0))
+        (it->second.gone && access(file_of(it->second.d.list.source).c_str(), F_OK) != 0))
         return;
     edits_.erase(it);
     rev_++;
@@ -600,7 +642,7 @@ uint32_t PlaylistEdits::relink(const std::vector<M3uMove>& moved, bool fold, Log
     uint32_t n = 0;
     M3uRoute route(moved, fold,
                    [this](const std::string& rel) { return m3u_there(media_path(root_, board::kUserArea, rel)); });
-    std::vector<std::string> order = ordered_ ? order_ : read_list_order(root_);
+    std::vector<std::string> order = ordered_ ? order_ : read_list_order(order_root());
     bool gone = false;
     for (std::string& source : order)
         gone = route.go(source) || gone;
@@ -643,7 +685,7 @@ void PlaylistEdits::unlink(const Edit& e)
 {
     if (!persist_)
         return;
-    std::string file = root_ + "/" + e.d.list.source;
+    std::string file = file_of(e.d.list.source);
     auto rec = std::make_shared<ListWait::Errno>();
     uint64_t seq = persist_->call(file, [rec, file] {
         int err = 0;
@@ -663,7 +705,7 @@ void PlaylistEdits::settle(Edit& e)
     bool dirty = std::exchange(e.dirty, false);
     if (e.gone) {
         unlink(e);
-        log_list(persist_, log_, root_ + "/" + e.d.list.source, e.d.list.source, e.logged, {}, true, e.by);
+        log_list(persist_, log_, file_of(e.d.list.source), e.d.list.source, e.logged, {}, true, e.by);
     } else if (dirty) {
         save(e, e.by);
     }
@@ -672,7 +714,7 @@ void PlaylistEdits::settle(Edit& e)
 std::string PlaylistEdits::rename_refusal(const PlaylistSet* shown, const std::string& source,
                                           const std::string& name) const
 {
-    std::string base = base_of(source), ext = base.substr(base.rfind('.')), dir = dir_of(root_ + "/" + source);
+    std::string base = base_of(source), ext = base.substr(base.rfind('.')), dir = dir_of(file_of(source));
     if (name == base.substr(0, base.rfind('.')))
         return "";
     if (!playlist_name_ok(name))
@@ -685,7 +727,8 @@ std::string PlaylistEdits::rename_refusal(const PlaylistSet* shown, const std::s
             if (m3u_fold(u.name) == m3u_fold(name))
                 return "name taken";
     }
-    if (m3u_fold(source.substr(0, source.size() - base.size())) == m3u_fold(dir_of(kFavoritesFile) + "/") &&
+    size_t top = area_rel(source) ? kAreaPrefixLen : 0;
+    if (m3u_fold(source.substr(top, source.size() - base.size() - top)) == m3u_fold(dir_of(kFavoritesFile) + "/") &&
         m3u_fold(name + ext) == m3u_fold(base_of(kFavoritesFile)))
         return "name taken";
     int fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -708,7 +751,11 @@ int PlaylistEdits::rename(const PlaylistSet* shown, const std::string& source, c
     moved.adopted = false;
     moved.d.list.source = to;
     moved.d.list.name = name;
-    m.seq = moved.moving = persist_->move_list(root_, from, to, std::move(card));
+    bool area = area_rel(from);
+    size_t top = area ? kAreaPrefixLen : 0;
+    if (area)
+        card = [] { return true; };
+    m.seq = moved.moving = persist_->move_list(root_of(from), from.substr(top), to.substr(top), std::move(card));
     std::string fk = m3u_fold(from), tk = m3u_fold(to);
     if (fk != tk) {
         Edit& tomb = edits_[fk] = Edit{};
@@ -728,7 +775,7 @@ std::vector<std::string> PlaylistEdits::moving() const
 {
     std::vector<std::string> out;
     for (const Move& m : moves_)
-        if (m.card == card_) {
+        if (here(m)) {
             out.push_back(m.from);
             out.push_back(m.to);
         }
@@ -739,7 +786,7 @@ bool PlaylistEdits::renaming(const std::string& source) const
 {
     std::string k = m3u_fold(source);
     return std::any_of(moves_.begin(), moves_.end(), [&](const Move& m) {
-        return m.card == card_ && (m3u_fold(m.from) == k || m3u_fold(m.to) == k);
+        return here(m) && (m3u_fold(m.from) == k || m3u_fold(m.to) == k);
     });
 }
 
@@ -755,7 +802,7 @@ std::vector<PlRenamed> PlaylistEdits::take_renamed()
         Move m = std::move(*it);
         it = moves_.erase(it);
         auto e = edits_.find(m3u_fold(m.to));
-        if (m.card != card_ || e == edits_.end() || e->second.moving != m.seq)
+        if (!here(m) || e == edits_.end() || e->second.moving != m.seq)
             continue;
         Edit& d = e->second;
         d.moving = 0;
@@ -766,8 +813,8 @@ std::vector<PlRenamed> PlaylistEdits::take_renamed()
             d.adopted = b.at == MoveAt::Tmp;
             if (left != at)
                 waits_.rekey(left, at);
-            log_list(persist_, log_, root_ + "/" + m.from, m.from, d.logged, {}, true, m.by, m.from);
-            log_list(persist_, log_, root_ + "/" + m.to, m.to, d.logged, {}, false, m.by, m.from);
+            log_list(persist_, log_, file_of(m.from), m.from, d.logged, {}, true, m.by, m.from);
+            log_list(persist_, log_, file_of(m.to), m.to, d.logged, {}, false, m.by, m.from);
             settle(d);
             if (ordered_)
                 save_order();
@@ -793,17 +840,21 @@ std::vector<PlRenamed> PlaylistEdits::take_renamed()
         rev_++;
         out.push_back(std::move(r));
     }
-    if (std::none_of(moves_.begin(), moves_.end(), [this](const Move& m) { return m.card == card_; }))
+    if (std::none_of(moves_.begin(), moves_.end(), [this](const Move& m) { return here(m); }))
         reread_owed_ = false;
     return out;
 }
 
 void PlaylistEdits::poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok)
 {
-    for (const std::string& key : waits_.poll(persist_, card_id, card_gen, holding, card_ok && !holding && at_rest)) {
-        if (key == kListOrderFile) {
-            fprintf(stderr, "funeos: playlist order write failed, reread from the card\n");
-            order_ = read_list_order(root_);
+    for (const std::string& key : waits_.poll(persist_, card_id, card_gen, holding, card_ok && !holding && at_rest,
+                                              at_rest)) {
+        bool in = area_rel(key);
+        if (key == (in ? kAreaPrefix : "") + std::string(kListOrderFile)) {
+            fprintf(stderr, "funeos: playlist order write failed%s\n", in == area() ? ", reread" : "");
+            if (in != area())
+                continue;
+            order_ = read_list_order(order_root());
             ordered_ = true;
             rev_++;
             continue;
@@ -815,7 +866,7 @@ void PlaylistEdits::poll(const std::string& card_id, uint32_t card_gen, bool hol
             reread_owed_ = true;
             continue;
         }
-        fprintf(stderr, "funeos: playlist write failed, reread from the card\n");
+        fprintf(stderr, "funeos: playlist write failed, reread from the %s\n", in ? "internal storage" : "card");
         if (!fill(it->second))
             edits_.erase(it);
         rev_++;

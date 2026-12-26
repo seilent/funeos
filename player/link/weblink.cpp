@@ -1075,8 +1075,8 @@ bool LinkServer::web_trash(Peer& p, LinkCommand& c, int64_t now)
             p.s->fail(c, r.code, r.text ? r.text : link_err_text(r.code), now);
         return true;
     };
-    bool area = false;
-    if (card_cause() && (!area_ || c.type != m::LIB_DELETE))
+    bool area = c.type == m::PL_EDIT && web_area(c.body.str("source"));
+    if (card_cause() && (!area_ || (c.type != m::LIB_DELETE && !area)))
         return fail(LinkResult(proto::err::busy, kCardUnavailable));
     if (card_queued(p.gen) >= kWebCardWaits)
         return fail(LinkResult(proto::err::busy, "busy"));
@@ -1118,6 +1118,8 @@ bool LinkServer::web_trash(Peer& p, LinkCommand& c, int64_t now)
             return fail(LinkResult(proto::err::staleRev));
         if (!writable_list(source))
             return fail(LinkResult(proto::err::refused));
+        if (!store(area))
+            return fail(LinkResult(proto::err::notFound));
         q.origin = WebOrigin::List;
         q.paths = {source};
     }
@@ -1127,7 +1129,7 @@ bool LinkServer::web_trash(Peer& p, LinkCommand& c, int64_t now)
         for (const std::string& b : busy)
             if (b == r || (b.size() > r.size() && b.compare(0, r.size(), r) == 0 && b[r.size()] == '/'))
                 return fail(LinkResult(proto::err::busy, "in use"));
-    if (c.type == m::PL_EDIT && card_moving())
+    if (c.type == m::PL_EDIT && !area && card_moving())
         return fail(LinkResult(proto::err::busy, "in use"));
     bool dry = dry_held() || (!run_.work[area] && app_.web_store_playing(area));
     if (LinkResult g = card_change(p, now, !dry, true, area); g.code)
@@ -1361,14 +1363,20 @@ void LinkServer::mtp_follow(int64_t now)
 
 void LinkServer::area_moved(const std::vector<M3uMove>& moves, LogBy by, bool trash)
 {
-    if (area_ && trash)
-        area_->follow(moves, {});
+    if (trash)
+        app_.mtp_lists_written(moves);
+    if (!pairs(moves))
+        return;
+    if (area_ && trash) {
+        area_own_.push_back(area_->follow(moves, app_.web_lists_held()));
+        wake();
+    }
     if (!cards_ || app_.link_card_none()) {
         uint32_t refused = 0;
         app_.web_relink(moves, false, by, refused, {});
         return;
     }
-    if (area_moves_.size() + moves.size() > kMovesMax) {
+    if (pairs(area_moves_) + pairs(moves) > kMovesMax) {
         fprintf(stderr, "funeos: more than %u internal moves wait for the card, the later ones not followed\n",
                 kMovesMax);
         return;
@@ -1381,6 +1389,16 @@ void LinkServer::area_moved(const std::vector<M3uMove>& moves, LogBy by, bool tr
 void LinkServer::area_lists(int64_t now)
 {
     uint32_t refused = 0;
+    while (!area_own_.empty() && area_own_.front()->ready()) {
+        std::shared_ptr<WebCardJob> job = std::move(area_own_.front());
+        area_own_.pop_front();
+        if (job->code)
+            fprintf(stderr, "funeos: internal moves, the lists on the internal storage not moved: %s\n",
+                    job->text.c_str());
+        else if (job->lists || job->failed)
+            log_event("funeos: internal moves: %u internal lists moved with them, %u not\n", job->lists, job->failed);
+        run_changed(job->changed, LogBy::Unknown);
+    }
     if (area_follow_ && area_follow_->ready()) {
         std::shared_ptr<WebCardJob> job = std::move(area_follow_);
         if (follow_failed(*job)) {
@@ -2866,8 +2884,8 @@ void LinkServer::web_wake(int64_t now)
         int64_t at = follow_ ? now + 50 : std::max(moves_at_, now + 1000);
         next_at_ = next_at_ < 0 ? at : std::min(next_at_, at);
     }
-    if (area_follow_ || !area_moves_.empty()) {
-        int64_t at = area_follow_ ? now + 50 : std::max(area_at_, now + 1000);
+    if (area_follow_ || !area_own_.empty() || !area_moves_.empty()) {
+        int64_t at = area_follow_ || !area_own_.empty() ? now + 50 : std::max(area_at_, now + 1000);
         next_at_ = next_at_ < 0 ? at : std::min(next_at_, at);
     }
     if (!web_)

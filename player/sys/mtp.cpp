@@ -492,7 +492,7 @@ void Mtp::moved(const std::string& from, const std::string& to)
     std::string mnt = board::kMount, a, b;
     if (from != to && area_on_ && media_rel(mnt, board::kUserArea, from, a) && area_rel(a) &&
         media_rel(mnt, board::kUserArea, to, b) && area_rel(b)) {
-        if (area_moves_.size() < kMovesMax) {
+        if (area_pairs_ < kMovesMax) {
             area_moves_.push_back({a, b, false});
             area_pairs_++;
             return;
@@ -534,8 +534,11 @@ void Mtp::refill(std::vector<M3uMove>& moves, std::set<size_t>& refilled, const 
 void Mtp::wrote(const std::string& path, bool gone)
 {
     std::string mnt = board::kMount, rel;
-    if (area_on_ && media_rel(mnt, board::kUserArea, path, rel) && area_rel(rel))
+    if (area_on_ && media_rel(mnt, board::kUserArea, path, rel) && area_rel(rel)) {
         refill(area_moves_, area_refilled_, rel, gone, false);
+        if (is_list(path))
+            area_moves_.push_back({"", rel, false});
+    }
     if (!under(path, mnt))
         return;
     refill(moves_, refilled_, path.substr(mnt.size() + 1), gone, true);

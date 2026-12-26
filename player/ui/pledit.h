@@ -48,12 +48,14 @@ public:
     void set_card(const std::string& id, uint32_t gen);
     void clear();
     void add(uint64_t seq, const std::string& source, std::shared_ptr<ListWait::Errno> drop = nullptr);
-    std::vector<std::string> poll(Persist* p, const std::string& card, uint32_t gen, bool holding, bool ready);
+    std::vector<std::string> poll(Persist* p, const std::string& card, uint32_t gen, bool holding, bool ready,
+                                  bool area = false);
     bool pending() const { return !waits_.empty() || !failed_.empty(); }
-    bool wake(bool drain) const { return !waits_.empty() || (drain && !failed_.empty()); }
+    bool wake(bool drain) const;
     bool waiting(const std::string& source) const;
     void rekey(const std::string& from, const std::string& to);
     ListLoss take_lost() { return std::exchange(lost_, ListLoss::None); }
+    bool lost_area() const { return lost_area_; }
     void set_hook(std::function<void()> f) { hook_ = std::move(f); }
 
 private:
@@ -62,7 +64,7 @@ private:
     std::set<std::string> failed_;
     std::string card_;
     uint32_t gen_ = 0;
-    bool carded_ = false;
+    bool carded_ = false, lost_area_ = false;
     ListLoss lost_ = ListLoss::None;
 };
 
@@ -91,6 +93,8 @@ public:
     size_t bytes(const std::string& source);
     size_t add_bytes(const std::string& source, const std::vector<uint32_t>& tracks);
     int add(const std::string& source, const std::vector<uint32_t>& tracks, LogBy by);
+    bool area() const;
+    bool internal(const std::vector<uint32_t>& tracks) const;
     int create(const PlaylistSet* shown, const std::vector<uint32_t>& tracks, std::string& name, LogBy by);
     long remove_row(const std::string& source, size_t row, uint32_t track, LogBy by);
     long move_row(const std::string& source, size_t row, uint32_t track, int d, LogBy by);
@@ -100,6 +104,7 @@ public:
     void set_card(const std::string& id, uint32_t gen) { waits_.set_card(id, gen); }
     void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
     ListLoss take_lost() { return waits_.take_lost(); }
+    bool lost_area() const { return waits_.lost_area(); }
     bool pending() const { return waits_.pending(); }
     bool wake(bool drain) const { return waits_.wake(drain); }
     ListWaits& waits() { return waits_; }
@@ -127,6 +132,10 @@ private:
         bool adopted = false;
         LogBy by = LogBy::Unknown;
     };
+    std::string root_of(const std::string& source) const;
+    std::string file_of(const std::string& source) const;
+    std::string order_root() const;
+    bool here(const Move& m) const;
     void init(Edit& e, const std::string& source) const;
     Edit* load(const std::string& source);
     bool fill(Edit& e);
@@ -148,7 +157,7 @@ private:
     std::vector<Move> moves_;
     std::vector<std::string> order_;
     uint32_t rev_ = 1, card_ = 0;
-    bool reread_owed_ = false, ordered_ = false;
+    bool reread_owed_ = false, ordered_ = false, area_in_ = false;
 };
 
 }

@@ -42,6 +42,8 @@ void PlaylistRows::fill(int row, Row& out) const
     out.secondary = bad    ? kListUnreadable
                     : bare ? "tap the heart on now playing"
                            : songs_label(p ? p->tracks.size() : 0);
+    if (src && !bad && set_ && list_twin(*set_, *src, out.primary))
+        out.secondary += ", internal storage";
     out.accent = src && player && !player->empty() && !player->origin().empty() &&
                  m3u_fold(*src) == m3u_fold(player->origin());
 }

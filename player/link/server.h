@@ -612,6 +612,7 @@ private:
     bool quiet() const;
     int64_t hold_until(int64_t now);
     bool card_cause();
+    bool list_area(uint64_t op, const std::string& source, bool favorites) const;
     bool play_cause();
     uint8_t card_err(const Peer& p) const;
     void card_state(Peer& p, int64_t now);
@@ -1195,6 +1196,7 @@ private:
     std::set<uint32_t> told_;
     bool page_ = false, data_low_ = false;
     std::shared_ptr<WebCardJob> map_, follow_, area_follow_;
+    std::deque<std::shared_ptr<WebCardJob>> area_own_;
     std::vector<M3uMove> moves_, area_moves_;
     LogBy area_by_ = LogBy::Unknown;
     uint64_t moves_key_ = 0, follow_key_ = 0, card_key_ = 0;

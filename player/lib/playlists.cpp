@@ -141,10 +141,10 @@ public:
         return b == base_.end() ? nullptr : &b->second;
     }
 
-    void hold(const std::vector<std::string>& set)
+    void hold(const std::vector<std::string>& set, bool area)
     {
         for (const std::string& e : set) {
-            if (area_rel(e))
+            if (area_rel(e) != area)
                 continue;
             if (e.empty() || e.back() != '/') {
                 std::string name = m3u_name_key(e);
@@ -398,7 +398,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
             if (n != named.end())
                 n->second = n->second == kNone || n->second == k ? k : kHeld;
         }
-    tails.hold(not_read);
+    tails.hold(not_read, false);
     for (size_t i = 0; i < set.lists.size(); i++) {
         Playlist& pl = set.lists[i];
         auto add = [&](uint32_t k, int cue) {
@@ -438,6 +438,13 @@ bool list_before(const std::string& name, const std::string& source, const std::
     std::string a = section_key(name, false).sort, b = section_key(other_name, false).sort;
     bool area = area_rel(source), other_area = area_rel(other_source);
     return a != b ? a < b : area != other_area ? other_area : source < other_source;
+}
+
+bool list_twin(const PlaylistSet& set, const std::string& source, const std::string& name)
+{
+    auto same = [&](const auto& l) { return l.source != source && m3u_fold(l.name) == m3u_fold(name); };
+    return area_rel(source) && (std::any_of(set.lists.begin(), set.lists.end(), same) ||
+                                std::any_of(set.unread.begin(), set.unread.end(), same));
 }
 
 void area_sources(PlaylistSet& set, const std::string& prefix)
@@ -569,7 +576,8 @@ bool load_playlists(const std::string& data_dir, uint64_t stamp, PlaylistSet& ou
 
 bool writable_list(const std::string& source)
 {
-    return !area_rel(source) && ends_with_ci(source.c_str(), ".m3u8") && m3u_fold(source) != m3u_fold(kFavoritesFile);
+    return ends_with_ci(source.c_str(), ".m3u8") &&
+           m3u_fold(area_rel(source) ? source.substr(kAreaPrefixLen) : source) != m3u_fold(kFavoritesFile);
 }
 
 void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const std::vector<std::string>& not_read)
@@ -651,7 +659,8 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
         }
     PathsReader r;
     uint32_t off;
-    int fd = snap && fresh && !data_dir.empty() ? fcntl(snap->paths_fd(), F_DUPFD_CLOEXEC, 0) : -1;
+    bool area = area_rel(dir + "/");
+    int fd = snap && fresh && (area || !data_dir.empty()) ? fcntl(snap->paths_fd(), F_DUPFD_CLOEXEC, 0) : -1;
     if (fd >= 0 && r.open(fd, stamp)) {
         fold_passes_++;
         std::vector<std::pair<uint32_t, uint32_t>> at(snap->tracks());
@@ -671,8 +680,8 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
             auto f = folded.find(m3u_fold(rec.path));
             auto l = any_lost && m3u_can_lose(rec.path) ? folded.find(m3u_fold(m3u_lost(rec.path))) : folded.end();
             std::string name = folds ? m3u_fold(rec.path) : m3u_name_key(rec.path);
-            const std::vector<size_t>* b = area_rel(rec.path) ? nullptr : tails.bucket(name);
-            bool n = names.count(name) > 0;
+            const std::vector<size_t>* b = area_rel(rec.path) != area ? nullptr : tails.bucket(name);
+            bool n = names.count(name) > 0 && (!area || area_rel(rec.path));
             if (f == folded.end() && l == folded.end() && !b && !n)
                 continue;
             auto a = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
@@ -696,7 +705,7 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
             if (!h.second && h.first->second.first != a->second)
                 h.first->second.first = kNone;
         }
-        tails.hold(not_read);
+        tails.hold(not_read, area);
         std::vector<std::string> unread_name = named.empty() ? std::vector<std::string>() : name_set(not_read);
         for (const auto& f : folded) {
             tried_.insert(f.first);

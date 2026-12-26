@@ -671,6 +671,8 @@ LinkResult list_result(ListEdit w, const char* ro)
         return LinkResult(proto::err::busy, kCardUnavailable);
     case ListEdit::ReadOnly:
         return LinkResult(proto::err::readOnly, "card read only", ro);
+    case ListEdit::AreaReadOnly:
+        return LinkResult(proto::err::readOnly, "internal storage read only");
     case ListEdit::FavsUnreadable:
         return LinkResult(proto::err::busy, "favorites not readable");
     case ListEdit::DislikesUnreadable:
@@ -728,7 +730,7 @@ LinkResult App::link_list_edit(LinkListEdit& e, int64_t now, LogBy by)
 
 LinkResult App::web_list_drop(const std::string& source, int64_t now, LogBy by)
 {
-    ListEdit w = list_check("");
+    ListEdit w = list_check(source, false);
     if (w == ListEdit::Ok && !pled_.drop(source, by, false))
         w = ListEdit::Failed;
     if (pled_.rev() != pled_rev_)
@@ -754,6 +756,8 @@ LinkResult App::link_list_rename(const std::string& source, const std::string& n
         return LinkResult(proto::err::busy, kCardUnavailable);
     case ListEdit::ReadOnly:
         return LinkResult(proto::err::readOnly, "card read only", card_ro_sub());
+    case ListEdit::AreaReadOnly:
+        return LinkResult(proto::err::readOnly, "internal storage read only");
     default:
         return LinkResult(proto::err::busy, "playlist not readable");
     }

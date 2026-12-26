@@ -233,6 +233,9 @@ struct LrcJob {
     std::vector<FetchRec> asks, gives;
     std::shared_ptr<FetchReader> reader;
     std::shared_ptr<FetchNamer> namer;
+    std::string seen;
+    size_t looks = 0;
+    bool walk_whole = false, walk_end = false, walk_lit = false, forget = false;
     int status = 0;
     std::vector<uint64_t> ids;
     LogBy by = LogBy::Phone;
@@ -265,6 +268,7 @@ struct LrcDone {
     uint32_t taken = 0;
     std::vector<uint32_t> hist;
     std::vector<int8_t> holds;
+    size_t went = 0;
     FetchVerdict read = FetchVerdict::More;
     std::vector<std::pair<uint64_t, bool>> gone;
 };
@@ -543,6 +547,7 @@ public:
     void set_append(AppendKind a) { append_ = a; }
     void set_writable(bool on);
     void set_screen(bool on);
+    void set_lit(bool on) { lit_ = on; }
     void set_ui_fifo(const std::atomic<bool>* f) { ui_fifo_.store(f, std::memory_order_release); }
     void enter_nice(bool on);
     int event_fd() const { return efd_; }
@@ -555,7 +560,7 @@ public:
     bool take_lyrics(LrcDone& out);
     uint32_t lyric_jobs() const { return lyric_jobs_.load(); }
     bool lyrics_idle() const { return lyric_done_.load() == lyric_jobs_.load(); }
-    LyricsFound lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside);
+    LyricsFound lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside, bool walk = false);
     LyricsFound lyrics_for(const TrackView& v, bool* sink = nullptr);
     void set_plays(std::vector<uint64_t> history, uint64_t playing, std::shared_ptr<const Snapshot> snap,
                    uint64_t lyric = 0);
@@ -948,6 +953,9 @@ private:
     bool fetch_job(LrcJob& j, LrcDone& d);
     void fetch_recs(uint8_t kind, uint64_t key, uint32_t at, LrcDone& d);
     void ask_state(const FetchRec& a, uint32_t at, LrcDone& d);
+    bool unsearched(uint64_t key);
+    bool walk_stop(const LrcJob& j, size_t looks);
+    bool seen_skip(uint32_t h, uint64_t key, const std::string& beside, bool guess);
     bool unit_unsure(uint64_t key);
     bool store_room(StoreIndex& ix, StoreCut& c, uint64_t cap, uint64_t keep, uint64_t add, const Snapshot* s);
     int sets() const { return *board::kUserArea ? 2 : 1; }
@@ -1167,6 +1175,8 @@ private:
     std::deque<LrcJob> lrcs_;
     std::deque<LrcDone> lrc_done_;
     FetchTabs tabs_;
+    LrcSeen seen_;
+    std::atomic<bool> lit_{true};
     int64_t tabs_at_ = -1;
     Stores st_[2];
     const std::string area_dir_ = *board::kUserArea ? std::string(board::kUserArea) + "/" + kCardDir : std::string();

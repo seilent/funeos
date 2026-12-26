@@ -30,7 +30,9 @@ constexpr int64_t kFetchWakeMs = 90000;
 constexpr int64_t kFetchAskMs = 60000;
 constexpr int64_t kFetchPowerMs = 30000;
 constexpr uint32_t kFetchAhead = 5;
-constexpr size_t kFetchProbe = 32;
+constexpr size_t kFetchProbe = 32, kFetchWalkLot = 512;
+constexpr bool kFetchWalkDark = !board::kLpaSleep && !board::kScreenOffIdle;
+constexpr int64_t kFetchWalkGapMs = 2000, kFetchWalkCableMs = 250;
 constexpr int kFetchTrackAsks = 15, kFetchArtistAsks = 25, kFetchAlbumAsks = 10;
 constexpr size_t kFetchWalk = 512;
 constexpr int kFetchTries = 4;
@@ -159,6 +161,7 @@ public:
     void lrc_done(const LrcDone& d);
     void import_done(const ImportDone& d);
     void save_now(int64_t now) { save(now, true); }
+    void forget_seen() { forget_ = true; }
 
 private:
     struct Inbox {
@@ -261,9 +264,14 @@ private:
     std::vector<Want> art_wants(uint32_t t, uint8_t kinds, bool lib);
     void window(const FetchFacts& f);
     void ask(Want& w, const FetchFacts& f, std::vector<FetchRec>& asks);
+    bool walk_ok(const FetchFacts& f) const
+    {
+        return f.power || f.screen || (f.playing && kFetchWalkDark);
+    }
     void art_sweep(const FetchFacts& f, uint8_t open, std::vector<FetchRec>& asks);
     void probe(int64_t now, const FetchFacts& f);
     void probe_done(const LrcDone& d);
+    void walk_back(size_t went);
     void takes(int64_t now, const FetchFacts& f);
     void step(int64_t now, const FetchFacts& f);
     bool prepare(Want& w, int64_t now);
@@ -303,12 +311,13 @@ private:
     std::vector<bool> probed_, album_seen_, artist_seen_;
     std::vector<Want> win_;
     std::deque<Want> lib_;
-    std::vector<uint32_t> probe_t_, hist_t_, win_t_;
+    std::vector<uint32_t> probe_t_, probe_pos_, hist_t_, win_t_;
     std::vector<uint64_t> slice_, probe_a_;
-    uint32_t probe_job_ = 0, job_ = 0, want_gen_ = 0, hist_rev_ = 0, sweep_i_ = 0, probe_i_ = 0, probe_rev_ = 0;
+    uint32_t probe_job_ = 0, job_ = 0, want_gen_ = 0, hist_rev_ = 0, sweep_i_ = 0, probe_rev_ = 0;
     uint64_t cur_id_ = 0, hand_ = 0;
-    int64_t probe_at_ = -1;
-    size_t sweep_h_ = 0, probe_h_ = 0, art_h_[2] = {};
+    int64_t probe_at_ = -1, walk_at_ = -1;
+    bool walk_whole_ = false, walk_wait_ = false, walk_hist_ = false, forget_ = false, forget_sent_ = false, power_ = false;
+    size_t sweep_h_ = 0, art_h_[2] = {}, walk_looked_ = 0, walk_known_ = 0;
     uint32_t art_i_[2] = {}, resets_ = 0;
     uint8_t art_kinds_ = 0;
     int today_ = -1;

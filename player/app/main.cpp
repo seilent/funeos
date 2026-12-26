@@ -21951,6 +21951,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         for (std::unique_ptr<FetchSource>& s : fetch_art(FUNEOS_VERSION))
             fetch->add(std::move(s));
         watch(fetch->event_fd());
+        app.set_rebuild([&library, w = fetch.get()] {
+            w->forget_seen();
+            return library.rebuild();
+        });
         FindOptions fio;
         fio.version = FUNEOS_VERSION;
         fio.net = net.get();

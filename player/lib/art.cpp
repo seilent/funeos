@@ -4421,7 +4421,7 @@ void ArtService::lrc_cut_log(uint64_t id)
                 (unsigned long long)id);
 }
 
-LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside)
+LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside, bool walk)
 {
     LyricsFound found;
     uint64_t id = t < s.tracks() ? s.track(t).id : 0;
@@ -4467,23 +4467,42 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
         return found;
     if (t >= s.tracks() || !s.path(t, pr))
         return found;
+    StoreIndex& ix = stores(area_rel(pr.path)).lrc;
+    std::string kept = lrc_store_path(store_dir(area_rel(pr.path)), pr.path);
+    uint64_t key = walk ? lrc_store_key(pr.path) : 0;
+    bool known = walk && ix.ready(), has = !known || ix.has(key);
+    if (known && has) {
+        LyricsFound was = found;
+        if (read_file(kept, b, kLrcCap) && take(b.data(), b.size(), LrcSource::Store)) {
+            lrc_prov(b.data(), b.size(), found.from, found.want);
+            if (found.from != FetchSrc::Netease || !unsearched(key))
+                return found;
+        }
+        found = std::move(was);
+    }
     std::string audio = media_path(card_root_, board::kUserArea, pr.path);
     int fd = ::open(audio.c_str(), O_RDONLY | O_CLOEXEC);
     struct stat st;
     std::vector<std::string> values;
     std::string isrc;
+    if (fd >= 0 && walk)
+        posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
+    int err = EIO;
     if (fd >= 0 && fstat(fd, &st) == 0)
-        values = read_lyrics(fd, (uint64_t)st.st_size, format_of(audio.c_str()), &isrc);
+        values = read_lyrics(fd, (uint64_t)st.st_size, format_of(audio.c_str()), &isrc, &err);
+    if (fd >= 0 && walk)
+        posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
     if (fd >= 0)
         ::close(fd);
     bool hit = false;
     for (size_t i = 0; i < values.size() && !hit; i++)
         hit = take((const uint8_t*)values[i].data(), values[i].size(), LrcSource::Tag);
-    if (!hit && read_file(lrc_store_path(store_dir(area_rel(pr.path)), pr.path), b, kLrcCap))
+    if (!hit && has && read_file(kept, b, kLrcCap))
         take(b.data(), b.size(), LrcSource::Store);
     if (found.source == LrcSource::Store)
         lrc_prov(b.data(), b.size(), found.from, found.want);
     found.isrc = std::move(isrc);
+    found.unread = err != 0;
     return found;
 }
 
@@ -4657,8 +4676,16 @@ void ArtService::lrc_job(LrcJob& j)
         for (uint32_t t : play_tracks(*s, j.ids))
             if (t != kNone)
                 d.hist.push_back(t);
-    bool late = false;
+    bool late = false, walk = j.looks > 0 && j.fetch && j.kind == LrcJob::Probe;
+    if (walk) {
+        seen_.open(j.seen, today_, mono_ns());
+        if (j.forget)
+            seen_.clear();
+    }
     for (size_t i = 0; i < j.tracks.size(); i++) {
+        if (walk && !late && walk_stop(j, d.flags.size()))
+            break;
+        d.went = i + 1;
         uint32_t t = j.tracks[i];
         if (!s || t >= s->tracks())
             continue;
@@ -4691,6 +4718,12 @@ void ArtService::lrc_job(LrcJob& j)
             d.code = LrcCode::Stale;
             continue;
         }
+        std::string beside = lrc_path(media_path(card_root_, board::kUserArea, pr.path));
+        StoreIndex& ix = stores(area_rel(rel)).lrc;
+        bool keep = walk && ix.ready();
+        uint32_t seen = keep ? LrcSeen::hash(pr, id, ix.size_of(key)) : 0;
+        if (keep && seen_skip(seen, key, beside, j.guess))
+            continue;
         LyricsFound f;
         auto cut = [&f, &tr](int64_t ms) {
             std::vector<LrcLine> l = lyrics_shift(f.lines, ms);
@@ -4736,16 +4769,18 @@ void ArtService::lrc_job(LrcJob& j)
         }
         if (write && d.code != LrcCode::Ok)
             continue;
-        f = lyrics_for(*s, t, lrc_path(media_path(card_root_, board::kUserArea, pr.path)));
+        f = lyrics_for(*s, t, beside, walk);
         std::vector<LrcLine> base = cut(0);
         LrcHave have = lrc_have(base, f.plain);
-        FetchRec row;
         bool again = j.fetch && have == LrcHave::Synced && f.source == LrcSource::Store &&
-                     f.from == FetchSrc::Netease && tabs_.kept.get((uint8_t)FetchKind::Lyrics, key, 0, row) &&
-                     !(row.flags & kKeptSearched);
+                     f.from == FetchSrc::Netease && unsearched(key);
+        if (keep && !f.unread)
+            seen_.put(seen, lrc_wanted(have, f.from, again)  ? LrcSeenAs::Open
+                            : f.source == LrcSource::Beside ? LrcSeenAs::Beside
+                                                             : LrcSeenAs::Own);
         d.flags.push_back({id, have, f.source == LrcSource::Store ? (int)lrc_level(f.lines) : -1, f.isrc, f.from,
                            f.want, again});
-        if (j.fetch && j.kind == LrcJob::Probe)
+        if (j.fetch && j.kind == LrcJob::Probe && (!walk || lrc_wanted(have, f.from, again)))
             fetch_recs((uint8_t)FetchKind::Lyrics, key, (uint32_t)d.flags.size() - 1, d);
         if (j.fetch && j.kind == LrcJob::Probe && j.namer)
             j.namer->name(*s, t, d.flags.back());
@@ -4754,6 +4789,9 @@ void ArtService::lrc_job(LrcJob& j)
             d.plain = std::move(f.plain);
         }
     }
+    bool walked = walk && !late && j.walk_end && d.went == j.tracks.size();
+    if (walk && !late && (walked || seen_.due(mono_ns())))
+        seen_.save(walked && j.walk_whole, today_, mono_ns());
     if (late) {
         d.code = LrcCode::Stale;
         d.flags.clear();
@@ -4848,6 +4886,29 @@ bool ArtService::unit_unsure(uint64_t key)
     };
     return tabs_.on && (art || src) && loose(art) && loose(src) &&
            !(tabs_.marks.get((uint8_t)FetchKind::Artist, key, 0, m) && (m.flags & kMarkSure));
+}
+
+bool ArtService::unsearched(uint64_t key)
+{
+    FetchRec row;
+    return tabs_.kept.get((uint8_t)FetchKind::Lyrics, key, 0, row) && !(row.flags & kKeptSearched);
+}
+
+bool ArtService::walk_stop(const LrcJob& j, size_t looks)
+{
+    return looks >= j.looks || holding_.load() || (j.walk_lit && !lit_.load());
+}
+
+bool ArtService::seen_skip(uint32_t h, uint64_t key, const std::string& beside, bool guess)
+{
+    LrcSeenAs as = seen_.get(h);
+    struct stat st;
+    if (as == LrcSeenAs::Beside)
+        return stat(beside.c_str(), &st) == 0 && st.st_size > 0;
+    FetchRec m;
+    return as == LrcSeenAs::Own ||
+           (as == LrcSeenAs::Open && tabs_.on && tabs_.marks.get((uint8_t)FetchKind::Lyrics, key, 0, m) &&
+            fetch_mark_live(m, today_, guess, true, false));
 }
 
 void ArtService::ask_state(const FetchRec& a, uint32_t at, LrcDone& d)
@@ -5453,6 +5514,7 @@ void ArtService::note_fill()
 
 void ArtService::fetch_close(bool flush)
 {
+    seen_.save(false, today_, mono_ns());
     if (flush && tabs_.on)
         tabs_.flush(today_);
     tabs_.close();

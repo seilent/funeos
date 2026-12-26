@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "index.h"
 #include "lrc.h"
 #include "util.h"
 
@@ -424,5 +425,147 @@ bool StoreIndex::orphan(size_t& from, uint64_t& key) const
 }
 
 std::string StoreIndex::path(uint64_t key) const { return root_ + store_file(key, suffix_); }
+
+namespace {
+
+constexpr char kSeenMagic[8] = {'F', 'D', 'L', 'S', 'E', 'E', 'N', '1'};
+constexpr const char* kSeenSuffix = ".seen";
+
+struct SeenHead {
+    char magic[8];
+    uint32_t n, crc;
+    int32_t day;
+    uint32_t zero;
+};
+
+void seen_prune(const std::string& dir)
+{
+    std::vector<std::pair<int64_t, std::string>> all;
+    DIR* d = opendir(dir.c_str());
+    while (dirent* e = d ? readdir(d) : nullptr) {
+        std::string n = e->d_name;
+        size_t k = strlen(kSeenSuffix);
+        struct stat st;
+        if (n.size() > k && n.compare(n.size() - k, k, kSeenSuffix) == 0 && stat((dir + "/" + n).c_str(), &st) == 0)
+            all.emplace_back((int64_t)st.st_mtime, n);
+    }
+    if (d)
+        closedir(d);
+    std::sort(all.begin(), all.end());
+    for (size_t i = 0; i + kLrcSeenFiles <= all.size(); i++)
+        ::unlink((dir + "/" + all[i].second).c_str());
+}
+
+}
+
+uint32_t LrcSeen::hash(const PathRec& r, uint64_t id, uint64_t store)
+{
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (uint64_t v : {id, (uint64_t)r.mtime, (uint64_t)r.size, (uint64_t)r.cue_mtime, (uint64_t)r.cue_size, store})
+        for (int i = 0; i < 64; i += 8)
+            h = (h ^ (v >> i & 0xFF)) * 0x100000001b3ull;
+    return (uint32_t)(h ^ h >> 32) & ~3u;
+}
+
+void LrcSeen::open(const std::string& path, int today, int64_t now_ns)
+{
+    if (path == path_)
+        return;
+    path_ = path;
+    saved_ns_ = now_ns;
+    set_.clear();
+    fresh_.clear();
+    used_.clear();
+    moved_ = false;
+    day_ = -1;
+    std::vector<uint8_t> b;
+    SeenHead h;
+    if (path.empty() || !read_file(path, b, sizeof h + kLrcSeenCap * 4) || b.size() < sizeof h)
+        return;
+    memcpy(&h, b.data(), sizeof h);
+    if (memcmp(h.magic, kSeenMagic, sizeof h.magic) != 0 || h.zero || b.size() != sizeof h + (size_t)h.n * 4 ||
+        crc32(b.data() + sizeof h, b.size() - sizeof h) != h.crc ||
+        (today >= 0 && h.day >= 0 && (today < h.day || today - h.day > kLrcSeenDays)))
+        return;
+    set_.resize(h.n);
+    if (h.n)
+        memcpy(set_.data(), b.data() + sizeof h, (size_t)h.n * 4);
+    if (!std::is_sorted(set_.begin(), set_.end()))
+        set_.clear();
+    used_.assign(set_.size(), false);
+    day_ = h.day;
+}
+
+void LrcSeen::clear()
+{
+    set_.clear();
+    fresh_.clear();
+    used_.clear();
+    moved_ = false;
+    day_ = -1;
+    if (!path_.empty())
+        ::unlink(path_.c_str());
+}
+
+LrcSeenAs LrcSeen::get(uint32_t h)
+{
+    auto it = std::lower_bound(set_.begin(), set_.end(), h);
+    if (it == set_.end() || (*it & ~3u) != h)
+        return LrcSeenAs::No;
+    used_[(size_t)(it - set_.begin())] = true;
+    return (LrcSeenAs)(*it & 3);
+}
+
+void LrcSeen::put(uint32_t h, LrcSeenAs as)
+{
+    auto it = std::lower_bound(set_.begin(), set_.end(), h);
+    if (it != set_.end() && (*it & ~3u) == h) {
+        moved_ = moved_ || (*it & 3) != (uint32_t)as;
+        *it = h | (uint32_t)as;
+    } else if (set_.size() + fresh_.size() < kLrcSeenCap) {
+        fresh_.push_back(h | (uint32_t)as);
+    }
+}
+
+void LrcSeen::save(bool whole, int today, int64_t now_ns)
+{
+    saved_ns_ = now_ns;
+    size_t live = (size_t)std::count(used_.begin(), used_.end(), true);
+    bool drop = whole && set_.size() - live > set_.size() / 8;
+    if (path_.empty() || (fresh_.empty() && !moved_ && !drop))
+        return;
+    std::vector<uint64_t> all;
+    all.reserve(set_.size() + fresh_.size());
+    for (size_t i = 0; i < set_.size(); i++)
+        if (!drop || used_[i])
+            all.push_back((uint64_t)set_[i] << 1 | (used_[i] ? 1 : 0));
+    for (uint32_t e : fresh_)
+        all.push_back((uint64_t)e << 1 | 1);
+    std::sort(all.begin(), all.end());
+    all.erase(std::unique(all.begin(), all.end(), [](uint64_t a, uint64_t b) { return a >> 3 == b >> 3; }), all.end());
+    std::vector<uint32_t> out(all.size());
+    used_.assign(all.size(), false);
+    for (size_t i = 0; i < all.size(); i++) {
+        out[i] = (uint32_t)(all[i] >> 1);
+        used_[i] = all[i] & 1;
+    }
+    if (day_ < 0)
+        day_ = today;
+    SeenHead h = {};
+    memcpy(h.magic, kSeenMagic, sizeof h.magic);
+    h.n = (uint32_t)out.size();
+    h.crc = crc32(out.data(), out.size() * 4);
+    h.day = day_;
+    std::string dir = path_.substr(0, path_.rfind('/'));
+    if (access(path_.c_str(), F_OK) != 0) {
+        mkdirs(dir);
+        seen_prune(dir);
+    }
+    if (!write_atomic(path_, std::vector<Segment>{{&h, sizeof h}, {out.data(), out.size() * 4}}, "", 0600))
+        fprintf(stderr, "funeos: lyrics seen list not written: %s\n", strerror(errno));
+    set_.swap(out);
+    fresh_.clear();
+    moved_ = false;
+}
 
 }

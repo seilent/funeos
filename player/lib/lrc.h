@@ -24,6 +24,13 @@ constexpr double kLrclibMatchS = 2.0;
 
 enum class LrcHave : uint8_t { None, Synced, Plain };
 enum class LrcSource : uint8_t { None, Beside, Tag, Store };
+
+inline bool lrc_wanted(LrcHave have, FetchSrc from, bool again)
+{
+    return again || have == LrcHave::None ||
+           (have == LrcHave::Plain && from != FetchSrc::None && from != FetchSrc::Hand);
+}
+
 enum class LrcRoleKind : uint8_t { Translit, Translation, Background };
 
 struct LrcWord {
@@ -79,7 +86,7 @@ struct LyricsFound {
     bool span = false;
     std::string isrc;
     FetchSrc from = FetchSrc::None;
-    bool want = false;
+    bool want = false, unread = false;
 };
 
 std::string lrc_path(const std::string& audio);

@@ -128,12 +128,6 @@ std::string idle_names(uint8_t m)
     return s.empty() ? "none" : s;
 }
 
-bool fetch_wanted(LrcHave have, FetchSrc from, bool again)
-{
-    return again || have == LrcHave::None ||
-           (have == LrcHave::Plain && from != FetchSrc::None && from != FetchSrc::Hand);
-}
-
 bool fetch_serves(const FetchSource& s, FetchKind k, bool again)
 {
     return s.kind() == k && (!again || s.src() == FetchSrc::Lrclib);
@@ -466,7 +460,7 @@ bool Fetch::lib_on(FetchKind k, const FetchFacts& f) const
 
 bool Fetch::wanted(const Want& w) const
 {
-    return w.kind != FetchKind::Lyrics || fetch_wanted(w.p.have, w.p.from, w.p.again);
+    return w.kind != FetchKind::Lyrics || lrc_wanted(w.p.have, w.p.from, w.p.again);
 }
 
 bool Fetch::unprobed(const Want& w, const FetchFacts& f) const
@@ -573,7 +567,7 @@ struct Fetch::Names : FetchNamer {
 void Fetch::Names::name(const Snapshot& s, uint32_t t, const LrcFlag& f)
 {
     out.emplace_back();
-    if (!fetch_wanted(f.have, f.from, f.again) || t >= s.tracks())
+    if (!lrc_wanted(f.have, f.from, f.again) || t >= s.tracks())
         return;
     const LibTrack& tr = s.track(t);
     auto cur = std::make_shared<FetchItem>();
@@ -798,9 +792,13 @@ bool Fetch::only(uint32_t t) const
 
 void Fetch::reset(const FetchFacts& f)
 {
-    if (f.s.key != card_) {
+    if (probe_job_ && lib_probe_)
+        walk_back(0);
+    if (f.s.key == card_) {
+        sweep_i_ = snap_ ? 0 : sweep_i_;
+    } else {
         if (!card_.empty()) {
-            curs_[card_] = sweep_i_;
+            curs_[card_] = sweep_end_ ? 0 : sweep_i_;
             curs_dirty_ = true;
         }
         card_ = f.s.key;
@@ -820,7 +818,9 @@ void Fetch::reset(const FetchFacts& f)
     hist_t_.clear();
     hist_rev_ = 0;
     sweep_h_ = 0;
-    sweep_end_ = false;
+    sweep_end_ = walk_whole_ = false;
+    walk_looked_ = walk_known_ = 0;
+    walk_at_ = -1;
     album_seen_.assign(snap_ ? snap_->albums() : 0, false);
     artist_seen_.assign(snap_ ? snap_->artists() : 0, false);
     probe_a_.clear();
@@ -951,6 +951,13 @@ void Fetch::window(const FetchFacts& f)
     want_gen_++;
 }
 
+static std::string seen_name(const std::string& card)
+{
+    char b[24];
+    snprintf(b, sizeof b, "%08x.seen", crc32(card.data(), card.size()));
+    return b;
+}
+
 void Fetch::ask(Want& w, const FetchFacts& f, std::vector<FetchRec>& asks)
 {
     if (w.kind == FetchKind::Lyrics || !unprobed(w, f) || w.asked || now_ < w.ask_at || asks.size() >= kFetchProbe)
@@ -1033,34 +1040,45 @@ void Fetch::probe(int64_t now, const FetchFacts& f)
         ask(w, f, asks);
     for (Want& w : lib_)
         ask(w, f, asks);
-    bool lt = ts.empty() && lib_on(FetchKind::Lyrics, f) && !sweep_end_ && lib_count(FetchKind::Lyrics) < kFetchProbe;
+    bool lt = ts.empty() && lib_on(FetchKind::Lyrics, f) && !sweep_end_ && lrc_ok_ && walk_ok(f) &&
+              lib_count(FetchKind::Lyrics) < kFetchProbe;
+    walk_wait_ = lt && now < walk_at_;
+    lt = lt && !walk_wait_;
     bool la = ts.empty() && asks.empty() && f.s.idle && open;
     if (ts.empty() && asks.empty() && !lt && !la)
         return;
     bool hist = (lt || la) && f.history && hist_rev_ != f.history_rev;
-    probe_h_ = sweep_h_;
-    probe_i_ = sweep_i_;
     lib_probe_ = lt && !hist;
     probe_hist_ = hist;
     if ((lt || la) && !hist)
         read_list();
     if (lib_probe_) {
-        auto add = [&](uint32_t t) {
-            if (t < probed_.size() && !probed_[t] && !snap_->track(t).kind && only(t))
-                ts.push_back(t);
+        probe_pos_.clear();
+        auto open = [&](uint32_t t) {
+            return t < probed_.size() && !probed_[t] && !snap_->track(t).kind && only(t);
         };
-        while (ts.size() < kFetchProbe && sweep_h_ < hist_t_.size())
-            add(hist_t_[sweep_h_++]);
-        while (ts.size() < kFetchProbe && sweep_i_ < snap_->music_tracks())
-            add(snap_->song_order(sweep_i_++));
-        if (sweep_h_ >= hist_t_.size() && sweep_i_ >= snap_->music_tracks())
+        auto add = [&](uint32_t t, size_t at) {
+            if (ts.size() >= kFetchWalkLot && open(t))
+                return false;
+            if (open(t)) {
+                ts.push_back(t);
+                probe_pos_.push_back((uint32_t)at);
+            }
+            return true;
+        };
+        walk_hist_ = sweep_h_ < hist_t_.size();
+        walk_whole_ = walk_whole_ || !sweep_i_;
+        while (walk_hist_ && sweep_h_ < hist_t_.size() && add(hist_t_[sweep_h_], sweep_h_))
+            sweep_h_++;
+        walk_hist_ = !ts.empty();
+        while (!walk_hist_ && sweep_i_ < snap_->tracks() && add(sweep_i_, sweep_i_))
+            sweep_i_++;
+        if (sweep_h_ >= hist_t_.size() && sweep_i_ >= snap_->tracks())
             sweep_end_ = true;
-        curs_[card_] = sweep_end_ ? 0 : sweep_i_;
-        curs_dirty_ = true;
     }
     if (la && !hist)
         art_sweep(f, open, asks);
-    if (ts.empty() && asks.empty() && !hist)
+    if (ts.empty() && asks.empty() && !hist && !(lib_probe_ && sweep_end_))
         return;
     for (uint32_t t : ts)
         probed_[t] = true;
@@ -1074,6 +1092,15 @@ void Fetch::probe(int64_t now, const FetchFacts& f)
     j.card = card_;
     j.wall = wall_;
     j.guess = guess_;
+    if (lib_probe_) {
+        j.seen = o_.dir + "/" + seen_name(card_);
+        j.looks = kFetchProbe;
+        j.walk_whole = walk_whole_;
+        j.walk_end = sweep_end_;
+        j.walk_lit = !f.power && !kFetchWalkDark;
+        j.forget = forget_sent_ = forget_;
+        forget_ = false;
+    }
     if (hist) {
         j.ids = *f.history;
         probe_rev_ = f.history_rev;
@@ -1085,6 +1112,20 @@ void Fetch::probe(int64_t now, const FetchFacts& f)
     probe_job_ = j.id;
     probe_t_ = std::move(ts);
     o_.art->lyrics(std::move(j));
+}
+
+void Fetch::walk_back(size_t went)
+{
+    if (went >= probe_t_.size() || went >= probe_pos_.size())
+        return;
+    for (size_t i = went; i < probe_t_.size(); i++)
+        if (probe_t_[i] < probed_.size())
+            probed_[probe_t_[i]] = false;
+    if (walk_hist_)
+        sweep_h_ = probe_pos_[went];
+    else
+        sweep_i_ = probe_pos_[went];
+    sweep_end_ = false;
 }
 
 void Fetch::probe_done(const LrcDone& d)
@@ -1107,11 +1148,20 @@ void Fetch::probe_done(const LrcDone& d)
                 w.asked = false;
         probe_back_ = true;
         if (lib_probe_) {
-            sweep_h_ = probe_h_;
-            sweep_i_ = probe_i_;
-            sweep_end_ = false;
+            walk_back(0);
+            forget_ = forget_ || forget_sent_;
         }
         return;
+    }
+    if (lib_probe_) {
+        walk_at_ = d.flags.empty() ? -1 : now_ + (power_ ? kFetchWalkCableMs : kFetchWalkGapMs);
+        walk_back(d.went);
+        curs_[card_] = sweep_end_ ? 0 : sweep_i_;
+        curs_dirty_ = true;
+        walk_looked_ += d.flags.size();
+        walk_known_ += std::min(d.went, probe_t_.size()) - std::min(d.flags.size(), d.went);
+        if (sweep_end_)
+            log_info("funeos: lyric walk done, %zu songs looked at, %zu known\n", walk_looked_, walk_known_);
     }
     if (probe_hist_) {
         hist_t_ = d.hist;
@@ -1193,7 +1243,7 @@ void Fetch::probe_done(const LrcDone& d)
             }
             continue;
         }
-        if (!fetch_wanted(p.have, p.from, p.again) ||
+        if (!lrc_wanted(p.have, p.from, p.again) ||
             (p.mark && fetch_mark_live(p.m, today_, guess_, true, false)) || !snap_)
             continue;
         auto t = std::find_if(probe_t_.begin(), probe_t_.end(),
@@ -1220,6 +1270,9 @@ void Fetch::tick(int64_t now, const FetchFacts& f)
         want_gen_++;
     today_ = today;
     guess_ = f.guess;
+    power_ = f.power;
+    if (o_.art)
+        o_.art->set_lit(f.screen);
     if (f.s.key != card_ || f.snap != snap_)
         reset(f);
     for (;;) {
@@ -1856,6 +1909,8 @@ int64_t Fetch::due(int64_t now) const
         at_most(now + kFetchPollMs);
     at_most(wait_at_);
     at_most(probe_at_);
+    if (walk_wait_)
+        at_most(walk_at_);
     for (const Take& t : takes_)
         if (t.waited)
             at_most(t.retake);

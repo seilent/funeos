@@ -2585,13 +2585,15 @@ void set_mp3_walk_cap(uint32_t bytes)
     g_walk_cap.store(bytes, std::memory_order_relaxed);
 }
 
-std::vector<std::string> read_lyrics(int fd, uint64_t size, Format fmt, std::string* isrc)
+std::vector<std::string> read_lyrics(int fd, uint64_t size, Format fmt, std::string* isrc, int* err)
 {
     Reader r{fd, size, true};
     Tags t;
     parse(r, fmt, t);
     if (isrc)
         *isrc = std::move(t.isrc);
+    if (err)
+        *err = r.err;
     return std::move(t.lyrics);
 }
 

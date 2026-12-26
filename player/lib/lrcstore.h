@@ -8,6 +8,8 @@
 
 namespace fd {
 
+struct PathRec;
+
 constexpr uint64_t kLrcStoreCap = 16u << 20, kCoverStoreCap = 64u << 20, kCoverMaxBytes = 4u << 20;
 constexpr size_t kStoreWalkStep = 128;
 constexpr uint32_t kStoreNoTrack = 0xFFFFFFFFu;
@@ -43,6 +45,34 @@ uint64_t cover_store_cap(uint32_t card_mib);
 std::string lrc_prov_line(FetchSrc src, bool ro);
 bool lrc_prov(const uint8_t* p, size_t n, FetchSrc& src, bool& ro);
 bool lrc_prov_strip(std::string& text);
+
+constexpr size_t kLrcSeenCap = 65536, kLrcSeenLot = 512, kLrcSeenFiles = 8;
+constexpr int kLrcSeenDays = 90;
+constexpr int64_t kLrcSeenSaveNs = 600000000000LL;
+
+enum class LrcSeenAs : uint8_t { No, Own, Beside, Open };
+
+class LrcSeen {
+public:
+    void open(const std::string& path, int today, int64_t now_ns);
+    void clear();
+    static uint32_t hash(const PathRec& r, uint64_t id, uint64_t store);
+    LrcSeenAs get(uint32_t h);
+    void put(uint32_t h, LrcSeenAs as);
+    bool due(int64_t now_ns) const
+    {
+        return fresh_.size() >= kLrcSeenLot || (!fresh_.empty() && now_ns - saved_ns_ >= kLrcSeenSaveNs);
+    }
+    void save(bool whole, int today, int64_t now_ns);
+
+private:
+    std::string path_;
+    std::vector<uint32_t> set_, fresh_;
+    std::vector<bool> used_;
+    bool moved_ = false;
+    int day_ = -1;
+    int64_t saved_ns_ = 0;
+};
 
 class StoreIndex {
 public:

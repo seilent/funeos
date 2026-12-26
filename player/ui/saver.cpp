@@ -1868,7 +1868,8 @@ const std::vector<Saver::Spec>& Saver::specs()
                 tok::saverF1Gap),
         FD_LANE(J, J4, -45, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
         FD_LANE(J, J5, -45, Title, Time, kSemi, kSemi, tok::saverSmall, false, Plain),
-        FD_LANE(J, J6, 45, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
+        fitted(trailing(FD_LANE(J, J6, 45, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain)),
+               {95, 90, 85, 80}),
         stepped(FD_LANX(L, L1, -45, Album, Time, kBold, kSemi, tok::saverGiantDigits, true, Ease, 0, 0, 0, 0, 0, 0,
                         tok::saverF1Gap, tok::saverA1Shift, tok::motion_saverA1Entry),
                 0),
@@ -4371,6 +4372,8 @@ int64_t Saver::start_room(const Lane& l) const
     int64_t cap = std::max<int64_t>(0, hold_cap(l, l.t0));
     if (!trails(l))
         return cap;
+    if (l.spec->src == Src::Art)
+        return std::max<int64_t>(0, hold_cap(l, l.t0) + leave_at(l) - scene_end());
     int64_t in = ar_.scene_at + secs_ms(l.spec->in);
     return std::max(cap, in + (l.spec->src == Src::Time ? kTrailTimeMs : (scene_end() - in) / 2) - l.t0);
 }
@@ -4582,7 +4585,9 @@ int64_t Saver::cross_move(int y, int64_t from, const std::function<int64_t()>& a
     ink_rel(Y, r0, r1);
     int top[2] = {(int)std::floor(guard_room(Y, n + r0, n + r1, -1) / q + 1e-9),
                   (int)std::floor(guard_room(Y, n + r0, n + r1, 1) / q + 1e-9)};
-    int64_t across = Y.across, walked = Y.walk, t0 = Y.t0, lim = std::min(pair_cap_, pair_steps_ + kSkipSteps);
+    int64_t across = Y.across, walked = Y.walk, t0 = Y.t0,
+            room = sp.src == Src::Art && trails(Y) && from == -kNever ? kGapSteps : kSkipSteps,
+            lim = std::min(pair_cap_, pair_steps_ + room);
     auto put = [&](int dir, int k) {
         int64_t da = (int64_t)std::llround(sg * dir * k * q * 65536);
         Y.across = across + da;
@@ -6927,16 +6932,24 @@ bool Saver::hold(int y, std::vector<Need>& v, int64_t from, bool probe)
                 seen[key] = ok;
             return ok;
         };
+        auto swept = [&](const Lane& K, int64_t a) {
+            double sp = std::abs(px_of(K.spec->speed)), wh = std::abs(px_of(K.spec->whoosh));
+            int64_t end = scene_end(), last = end + ms(tok::motion_saverWhoosh);
+            int64_t slow = std::max<int64_t>(0, end - a), fast = std::max<int64_t>(0, last - std::max(a, end));
+            return (int64_t)std::ceil(slow + fast * wh / sp);
+        };
         auto shift_for = [&](size_t j, int64_t d, int copy, Fix& f) {
             const Lane& K = ar_.lanes[(size_t)v[j].k];
             double sp = std::abs(px_of(K.spec->speed));
+            int64_t end = scene_end();
             std::vector<int64_t> dts{0};
             for (size_t c = (size_t)copy; c < ks[j].size(); c++)
                 for (const Seg& k : ks[j][c]) {
                     toil(ys[j].size());
+                    int64_t whole = trails(Y) ? swept(K, k.a) : -1;
                     for (const Seg& s : ys[j])
                         if (s.b + d > k.a)
-                            dts.push_back(s.b + d - k.a);
+                            dts.push_back(whole >= 0 && s.b + d > end ? whole : s.b + d - k.a);
                 }
             std::sort(dts.begin(), dts.end());
             dts.erase(std::unique(dts.begin(), dts.end()), dts.end());
@@ -7059,6 +7072,9 @@ bool Saver::hold(int y, std::vector<Need>& v, int64_t from, bool probe)
             ends(j, kall[j]);
             for (size_t c = 0; entry && c < ks[j].size(); c++)
                 ends(j, ks[j][c]);
+            for (const Seg& q : ys[j])
+                if (trails(Y) && v[j].kind != kTime && Y.out > q.a && Y.out - q.a <= cap)
+                    cand.push_back(Y.out - q.a);
         }
         std::sort(cand.begin(), cand.end());
         cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
@@ -7234,7 +7250,23 @@ bool Saver::hold(int y, std::vector<Need>& v, int64_t from, bool probe)
         int64_t walked = Y.walk;
         std::vector<Need> w;
         int64_t ms0 = pair_steps_;
+        bool gaps = tile && trails(Y) && from == -kNever;
+        std::vector<std::pair<int64_t, Blocker>> held0;
+        for (size_t o = 0; gaps && o < ar_.lanes.size(); o++)
+            held0.emplace_back(ar_.lanes[o].t0, ar_.lanes[o].block);
+        auto close_gaps = [&] {
+            for (size_t o = 0; gaps && o < ar_.lanes.size(); o++) {
+                Lane& O = ar_.lanes[o];
+                if ((int)o == y)
+                    continue;
+                O.t0 = held0[o].first;
+                O.block = held0[o].second;
+                if (O.brk_copy && O.brk_by == y)
+                    undo_break((int)o);
+            }
+        };
         int64_t e = cross_move(y, from, [&]() {
+            close_gaps();
             w.clear();
             for (size_t o = 0; o < ar_.lanes.size(); o++) {
                 const Lane& O = ar_.lanes[o];
@@ -7254,6 +7286,17 @@ bool Saver::hold(int y, std::vector<Need>& v, int64_t from, bool probe)
             Probe pr;
             int64_t c = start_room(Y);
             int64_t g = w.empty() ? 0 : settle(y, w, c, true, &pr, nullptr, true);
+            if (gaps && g != 0 && !pr.capped && pair_steps_ < pair_cap_) {
+                std::vector<Need> own = std::exchange(v, w);
+                int64_t was = std::exchange(cap, c);
+                m = v.size();
+                seen.clear();
+                g = way(g, g == kNever);
+                seen.clear();
+                v = std::move(own);
+                cap = was;
+                m = v.size();
+            }
             Y.capped = Y.capped || pr.capped;
             if (g == kNever || pr.capped)
                 return kNever;
@@ -7272,6 +7315,8 @@ bool Saver::hold(int y, std::vector<Need>& v, int64_t from, bool probe)
             return ok ? g : kNever;
         });
         chain_[kChainMove] += pair_steps_ - ms0;
+        if (e == kNever)
+            close_gaps();
         if (e != kNever) {
             std::vector<Need> keep;
             double y0 = 0, y1 = 0, yn = pen_n(Y);

@@ -122,7 +122,7 @@ public:
     static constexpr int kT16Floor = 12;
     static constexpr int64_t kPairSteps = 400000;
     static constexpr double kSmallPart = 0.5;
-    static constexpr int64_t kSkipSteps = 40000;
+    static constexpr int64_t kSkipSteps = 40000, kGapSteps = 60000;
     static constexpr fx kSideStep = 5 * kOne, kSideMost = 60 * kOne;
     static constexpr int64_t kTrailTimeMs = 1000, kFinerSteps = 120000;
     static constexpr int kFinerRounds = 5;

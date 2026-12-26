@@ -645,6 +645,13 @@ tree() {
         case $rel in */*) mkdir -p "$w/funeos/${rel%/*}" || exit 1 ;; esac
         ln "$d/$rel" "$w/funeos/$rel" || { say "$rel not linked"; exit 1; }
     done || return 1
+    if real "$d/internal/marks"; then
+        mkdir "$w/funeos/eq-marks" || return 1
+        for p in "$d"/internal/marks/*; do
+            [ -f "$p" ] && [ ! -L "$p" ] && [ "${p%.tmp}" = "$p" ] || continue
+            ln "$p" "$w/funeos/eq-marks/${p##*/}" || { say "internal/marks not linked"; return 1; }
+        done
+    fi
     if [ -f "$d/settings.ini" ]; then
         ini drop "secret keep unknown" "$d/settings.ini" > "$w/funeos/settings.ini" || return 1
     fi
@@ -1166,6 +1173,11 @@ keeploud() {
     keepvol "$1/state.json" "$2" || { say "state.json volume not kept$5"; return 1; }
 }
 
+marks_in() {
+    real "$1/internal" || { mkdir "$1/internal" && chmod "$(dmode "$d")" "$1/internal"; } || return 1
+    move "$w/marks" "$1/internal/marks"
+}
+
 cmd_restore() {
     local f=${1:-} m x need free b=
     [ $# = 1 ] || usage
@@ -1208,9 +1220,15 @@ cmd_restore() {
     chmod -R go-w,o-rwx "$w/x/funeos" && chmod -R ug-s "$w/x/funeos" || { say "stage modes not set"; return 1; }
     move "$w/x/funeos" "$n" || return 1
     rm -f "$n/.backup" "$n/.carried"
+    if real "$n/eq-marks"; then
+        move "$n/eq-marks" "$w/marks" || return 1
+    fi
     droplive "$n" || { say "the backup's EQ files not left out"; return 1; }
     quiesce || return 1
     carry "secret state keep live" || return 1
+    if real "$w/marks"; then
+        rm -rf "${n:?}/internal/marks" && marks_in "$n" || { say "the backup's internal marks not placed"; return 1; }
+    fi
     keeploud "$n" "$w" "user device" "secret keep unknown loud" || return 1
     sync
     swap || return 1
@@ -1259,7 +1277,15 @@ cmd_takeold() {
     done
     w=$dt/funeos.gone.$$.t
     none "$w" && ( umask 077 && mkdir "$w" ) || { say "work dir not made, the old copy not put back"; return 1; }
-    droplive "$o" || { say "the old copy's EQ files not left out, the old copy not put back"; return 1; }
+    if real "$o/internal/marks" && [ -z "$(ls -A "$d/internal/marks" 2> /dev/null)" ]; then
+        move "$o/internal/marks" "$w/marks" || return 1
+    fi
+    if ! droplive "$o"; then
+        ! real "$w/marks" || marks_in "$o"
+        say "the old copy's EQ files not left out, the old copy not put back"
+        return 1
+    fi
+    ! real "$w/marks" || marks_in "$o" || { say "internal marks not kept, the old copy not put back"; return 1; }
     carry live "$o" || { say "the EQ files not carried, the old copy not put back"; return 1; }
     keeploud "$o" "$w" "user device secret unknown" "keep loud" ", the old copy not put back" || return 1
     move "$d" "$a" || return 1
@@ -1285,7 +1311,7 @@ cmd_reset() {
         entries "$d" | classify | while IFS= read -r l; do
             split "$l"
             [ "$tag" = user ] || continue
-            case $p in settings.ini | eqear.ini | eq/ | eq-* | state.json | cards/* | playlog.bin* | cardlog.bin* | art/ | svc/events.bin) continue ;; esac
+            case $p in settings.ini | eqear.ini | eq/ | eq-* | state.json | cards/* | internal/marks/* | playlog.bin* | cardlog.bin* | art/ | svc/events.bin) continue ;; esac
             rm -rf "${d:?}/$rel" || exit 1
         done || { say "user files not removed"; return 1; }
         sync

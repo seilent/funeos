@@ -13,6 +13,7 @@
 #include "../core/ifaces.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
+#include "library.h"
 #include "scan.h"
 #include "section.h"
 #include "treefs.h"
@@ -22,7 +23,7 @@ namespace fd {
 
 namespace {
 
-constexpr uint32_t kHeld = kNone - 1;
+constexpr uint32_t kHeld = kNone - 1, kLookupSteps = 16;
 constexpr int kNameRank = INT32_MAX / 2;
 
 bool ends_with_ci(const char* s, const char* tail)
@@ -569,7 +570,8 @@ bool writable_list(const std::string& source)
            m3u_fold(area_rel(source) ? source.substr(kAreaPrefixLen) : source) != m3u_fold(kFavoritesFile);
 }
 
-void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const std::vector<std::string>& not_read)
+void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const std::vector<std::string>& not_read,
+                      const KeyTable* keys)
 {
     snap_ = snap;
     uint64_t stamp = snap ? snap->head().paths_stamp : 0;
@@ -595,12 +597,9 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
             want[hash64(key, salt)].push_back(i);
     }
     PathRec rec;
-    for (uint32_t t = 0; snap && !want.empty() && t < snap->tracks(); t++) {
-        auto it = want.find(snap->track(t).id);
-        if (it == want.end())
-            continue;
+    auto offer = [&](uint32_t t, const std::vector<size_t>& items) {
         bool read = false;
-        for (size_t i : it->second)
+        for (size_t i : items)
             if (doc.items[i].ref == kNone) {
                 if (!read && !snap->path(t, rec))
                     break;
@@ -608,6 +607,19 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
                 if (rec.path == known(doc.items[i]) && track_sub(snap->track(t)) == doc.items[i].cue)
                     doc.items[i].ref = t;
             }
+    };
+    if (snap && keys && want.size() < snap->tracks() / kLookupSteps) {
+        std::vector<std::pair<uint32_t, const std::vector<size_t>*>> hits;
+        for (const auto& w : want)
+            for (auto r = keys->tracks(*snap, w.first); r.first != r.second; ++r.first)
+                hits.push_back({*r.first, &w.second});
+        std::sort(hits.begin(), hits.end());
+        for (const auto& h : hits)
+            offer(h.first, *h.second);
+    } else {
+        for (uint32_t t = 0; snap && !want.empty() && t < snap->tracks(); t++)
+            if (auto it = want.find(snap->track(t).id); it != want.end())
+                offer(t, it->second);
     }
     auto pick = [snap](uint32_t first, int cue) {
         if (!cue || !track_sub(snap->track(first)))

@@ -10334,7 +10334,7 @@ void App::set_favorites(Favorites* favs, Favorites* dislikes)
     playlists_.set_favorites(favs);
     hub_.set_favorites(favs, now_);
     if (hub_.library())
-        hearts_.set_library(hub_.library(), {});
+        hearts_.set_library(hub_.library(), {}, keys_);
 }
 
 void App::want_lyrics()
@@ -64935,7 +64935,7 @@ void App::apply_library(int64_t now)
         player_->set_folders(hub_.folders());
     if ((marks_load || (marks_ && marks_->offsets_rev() != offsets)) && player_ && player_->track() == lyrics_.track)
         lyrics_offset_changed();
-    hearts_.set_library(pending_, pending_not_read_);
+    hearts_.set_library(pending_, pending_not_read_, keys_);
     pled_.set_library(pending_, pending_not_read_);
     pending_.reset();
     turn_bump(TurnSite::Library);

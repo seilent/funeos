@@ -38,7 +38,8 @@ public:
     uint32_t fold_passes() const { return d_.fold_passes(); }
     void reload();
     void loaded(int status, const std::vector<uint8_t>& raw, unsigned left);
-    void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
+    void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {},
+                     std::shared_ptr<const KeyTable> keys = nullptr);
     bool ready() const { return ready_ && waiting_ == 0; }
     bool editable() const { return ready() && !parked_; }
     bool failed() const { return failed_ && waiting_ == 0; }
@@ -83,6 +84,7 @@ private:
     ArtService* art_ = nullptr;
     std::string root_, data_;
     std::shared_ptr<const Snapshot> snap_;
+    std::shared_ptr<const KeyTable> keys_;
     std::vector<std::string> not_read_;
     ListDoc d_;
     std::vector<uint32_t> sorted_;
@@ -113,7 +115,8 @@ public:
     long set(uint32_t track, Heart to, LogBy by);
     bool ready() const { return favs_ && favs_->ready() && dislikes_->ready(); }
     uint32_t rev() const { return favs_ ? favs_->rev() + dislikes_->rev() : 0; }
-    void set_library(std::shared_ptr<const Snapshot> s, const std::vector<std::string>& not_read);
+    void set_library(std::shared_ptr<const Snapshot> s, const std::vector<std::string>& not_read,
+                     const std::shared_ptr<const KeyTable>& keys);
     void attach_card(const std::string& dir);
     void set_card(const std::string& id, uint32_t gen);
     void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);

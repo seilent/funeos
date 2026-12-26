@@ -10,6 +10,7 @@
 #include "../board/board.h"
 #include "../lib/art.h"
 #include "../lib/index.h"
+#include "../lib/library.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 
@@ -139,16 +140,18 @@ bool Favorites::poll(const std::string& card_id, uint32_t card_gen, bool holding
     return true;
 }
 
-void Favorites::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read)
+void Favorites::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read,
+                            std::shared_ptr<const KeyTable> keys)
 {
     snap_ = std::move(s);
+    keys_ = keys && keys->of(snap_) ? std::move(keys) : nullptr;
     not_read_ = std::move(not_read);
     resolve();
 }
 
 void Favorites::resolve()
 {
-    d_.resolve(snap_.get(), data_, not_read_);
+    d_.resolve(snap_.get(), data_, not_read_, keys_.get());
     index();
 }
 
@@ -385,12 +388,13 @@ bool Hearts::take_lost()
     return f || d;
 }
 
-void Hearts::set_library(std::shared_ptr<const Snapshot> s, const std::vector<std::string>& not_read)
+void Hearts::set_library(std::shared_ptr<const Snapshot> s, const std::vector<std::string>& not_read,
+                         const std::shared_ptr<const KeyTable>& keys)
 {
     if (!favs_)
         return;
-    favs_->set_library(s, not_read);
-    dislikes_->set_library(s, not_read);
+    favs_->set_library(s, not_read, keys);
+    dislikes_->set_library(s, not_read, keys);
     snap_ = std::move(s);
 }
 

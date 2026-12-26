@@ -12,6 +12,7 @@
 namespace fd {
 
 class TreeFs;
+struct KeyTable;
 
 struct Playlist {
     std::string name, source;
@@ -84,7 +85,8 @@ public:
     Playlist list;
     std::string dir;
     bool expand = false;
-    void resolve(const Snapshot* s, const std::string& data_dir, const std::vector<std::string>& not_read = {});
+    void resolve(const Snapshot* s, const std::string& data_dir, const std::vector<std::string>& not_read = {},
+                 const KeyTable* keys = nullptr);
     void index();
     uint32_t fold_passes() const { return fold_passes_; }
     int add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique);

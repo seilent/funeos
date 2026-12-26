@@ -775,6 +775,24 @@ void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> n
     pending_folders_ = std::move(folders);
 }
 
+void App::area_news(const AreaNews& n)
+{
+    if (marks_ && n.area)
+        marks_->move_unit(n.ids, n.albums, n.card_albums, *n.area);
+    if (player_)
+        player_->move_loud(n.ids);
+    pending_area_.insert(pending_area_.end(), n.albums.begin(), n.albums.end());
+    area_scanned_ = n.scanned;
+    area_not_read_ = n.not_read;
+    area_stamp_ = n.area ? n.area->head().paths_stamp : 0;
+    area_sure_ = false;
+    if (pending_ || !lib_area_ || lib_area_ != area_stamp_ || !area_scanned_)
+        return;
+    area_sure_ = area_not_read_.empty();
+    if (marks_)
+        marks_->rekey_unit(*hub_.library(), nullptr, area_not_read_);
+}
+
 void App::rebuild_quickplay()
 {
     qp_.set_hidden(!(phase_ == Phase::Home && qp_front_ && !move_.live()));
@@ -793,19 +811,28 @@ QpKeys App::qp_keys() const
     return k;
 }
 
+bool App::pin_sure(const Pin& p, bool card) const
+{
+    int in = marks_->pin_in(p.kind, p.key);
+    return (!(in & Marks::kInCard) || card) && (!(in & Marks::kInUnit) || area_sure_);
+}
+
 bool App::pin_room(Kind k, uint64_t key)
 {
     if (!marks_ || marks_->pinned(k, key) || marks_->pins().size() < kQpPinMax)
         return true;
-    if (!lib_scanned_)
+    if (!lib_scanned_ && !area_sure_)
         return false;
     const std::vector<Pin>& dormant = qp_lists().unresolved;
     bool keep_various = !artist_list();
     uint64_t various = hash64(kVariousArtists);
     for (const Pin& p : marks_->pins())
         if (!(keep_various && p.kind == Kind::Artist && p.key == various) &&
-            std::find(dormant.begin(), dormant.end(), p) != dormant.end()) {
+            pin_sure(p, lib_scanned_) && std::find(dormant.begin(), dormant.end(), p) != dormant.end()) {
             Pin old = p;
+            static const char* const kIn[] = {"library", "card", "internal storage", "card and internal storage"};
+            log_info("funeos: marks: hidden pin %d %016llx of the %s gives its place to a new one\n", (int)old.kind,
+                     (unsigned long long)old.key, kIn[marks_->pin_in(old.kind, old.key) & 3]);
             marks_->drop_pin(old.kind, old.key);
             return true;
         }
@@ -49976,14 +50003,14 @@ void App::albcol_hide_clear()
     books_hub_.hide_tile(kNone);
 }
 
-void App::albcol_remap()
+void App::albcol_remap(const AlbumMoves& moves)
 {
     std::shared_ptr<const Snapshot> old = hub_.library();
     for (StackEntry& e : stack_) {
         if (e.album == kNone)
             continue;
         uint64_t key = old && e.album < old->albums() ? album_key(*old, e.album) : 0;
-        for (const auto& mv : pending_moves_)
+        for (const auto& mv : moves)
             if (key == mv.first)
                 key = mv.second;
         e.album = kNone;
@@ -57224,7 +57251,21 @@ void App::apply_library(int64_t now)
         pending_moves_.clear();
         pending_ids_.clear();
     }
-    albcol_remap();
+    AlbumMoves moves = pending_moves_;
+    lib_area_ = pending_card_.area;
+    bool area = lib_area_ && lib_area_ == area_stamp_ && area_scanned_;
+    if (!pending_area_.empty()) {
+        std::unordered_set<uint64_t> held;
+        for (uint32_t i = 0; i < pending_->albums(); i++)
+            held.insert(album_key(*pending_, i));
+        for (const AlbumMove& m : pending_area_)
+            if (!held.count(m.first))
+                moves.push_back(m);
+        if (area)
+            pending_area_.clear();
+    }
+    area_sure_ = area && area_not_read_.empty();
+    albcol_remap(moves);
     warm_cur_ = warm_next_ = kNone;
     prewarmed_ = false;
     if (player_ && pending_card_.gen && pending_card_.dir != card_dir_)
@@ -57255,22 +57296,23 @@ void App::apply_library(int64_t now)
         artist_.release(now);
     for (StackEntry& e : stack_)
         if (e.id == PageId::Album)
-            for (const auto& m : pending_moves_)
+            for (const auto& m : moves)
                 if (e.key == m.first)
                     e.key = m.second;
     if (in_stack(PageId::Album)) {
-        album_.move_key(pending_moves_);
+        album_.move_key(moves);
         album_.set_library(pending_, now);
     } else {
         album_.release(now);
     }
     albcol_drop();
     if (in_stack(PageId::AlbumCol)) {
-        albcol_.move_key(pending_moves_);
+        albcol_.move_key(moves);
         albcol_.set_library(pending_, now);
     } else {
         albcol_.release(now);
     }
+    uint32_t offsets = marks_ ? marks_->offsets_rev() : 0;
     bool marks_load = false, other = pending_card_.gen && pending_card_.dir != card_dir_;
     if (marks_)
         marks_->set_library(pending_);
@@ -57312,15 +57354,19 @@ void App::apply_library(int64_t now)
         marks_->move_ids(pending_ids_);
         if (!pending_card_.gen || pending_card_.scanned)
             marks_->rekey_books(*pending_, other ? nullptr : was.get(), pending_not_read_);
+        if (area)
+            marks_->rekey_unit(*pending_, nullptr, area_not_read_);
         std::vector<Pin> dormant;
-        if ((!pending_card_.gen || pending_card_.scanned) && pending_->tracks() > 0 && pending_not_read_.empty() &&
-            marks_->pins().size() >= kQpPinMax && marks_->books_owed()) {
+        bool sure = (!pending_card_.gen || pending_card_.scanned) && pending_not_read_.empty();
+        if ((sure || area_sure_) && pending_->tracks() > 0 && marks_->pins().size() >= kQpPinMax &&
+            marks_->books_owed()) {
             QpResolved at;
             qp_resolve(pending_.get(), marks_, at);
             bool keep_various = !artist_list();
             uint64_t various = hash64(kVariousArtists);
             for (const Pin& p : marks_->pins())
-                if (at.index(p.kind, p.key) == kNone && !(keep_various && p.kind == Kind::Artist && p.key == various))
+                if (pin_sure(p, sure) && at.index(p.kind, p.key) == kNone &&
+                    !(keep_various && p.kind == Kind::Artist && p.key == various))
                     dormant.push_back(p);
         }
         marks_->repin_books(*pending_, kQpPinMax, dormant);
@@ -57335,7 +57381,7 @@ void App::apply_library(int64_t now)
     drop_art_ask();
     if (player_)
         player_->set_folders(hub_.folders());
-    if (marks_load && player_ && player_->track() == lyrics_.track)
+    if ((marks_load || (marks_ && marks_->offsets_rev() != offsets)) && player_ && player_->track() == lyrics_.track)
         lyrics_offset_changed();
     hearts_.set_library(pending_, pending_not_read_);
     pled_.set_library(pending_, pending_not_read_);

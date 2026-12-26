@@ -14,6 +14,7 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "../board/board.h"
 #include "../core/ifaces.h"
@@ -412,7 +413,7 @@ void Library::card(const CardReq& r)
         id_moves_.clear();
         held_moves_.clear();
         held_ids_.clear();
-        card_scanned_ = false;
+        card_scanned_ = card_read_ = false;
         not_read_.clear();
         last_not_read_.clear();
         last_held_.clear();
@@ -477,6 +478,15 @@ std::shared_ptr<const Snapshot> Library::take_area()
 {
     std::lock_guard<std::mutex> l(mu_);
     return std::exchange(area_done_, nullptr);
+}
+
+bool Library::take_area_news(AreaNews& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (!std::exchange(area_news_due_, false))
+        return false;
+    out = std::exchange(area_news_, AreaNews{});
+    return true;
 }
 
 std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std::shared_ptr<const Folders>* folders,
@@ -661,6 +671,8 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
 
 void Library::hand_moves()
 {
+    bool area = area_ && (ready_ == area_ || (ready_ == join_ && view_whole_));
+    ready_card_.area = area ? area_->head().paths_stamp : 0;
     if (!view_whole_)
         return;
     moves_.insert(moves_.end(), held_moves_.begin(), held_moves_.end());
@@ -856,6 +868,9 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
     bool fresh = next && next != area_;
     if (fresh)
         area_ = next;
+    std::unordered_set<uint64_t> held;
+    for (uint32_t a = 0; !st.moves.empty() && card && a < card->albums(); a++)
+        held.insert(album_key(*card, a));
     std::shared_ptr<const Snapshot> view = view_of(card);
     if (done)
         publish_lists(build_playlists(*next, so.data_dir, so.root, st.playlists, so.fs, st.not_read), gen, so.data_dir,
@@ -865,6 +880,17 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
         area_scanning_ = false;
         if (done && st.not_read.empty())
             area_done_ = area_;
+        if (next) {
+            for (const AlbumMove& m : st.moves)
+                if (m.own || (card_read_ && !held.count(m.first)))
+                    area_news_.card_albums.push_back(m);
+            area_news_.albums.insert(area_news_.albums.end(), st.moves.begin(), st.moves.end());
+            join_moves(area_news_.ids, st.ids);
+            area_news_.area = area_;
+            area_news_.scanned = done;
+            area_news_.not_read = st.not_read;
+            area_news_due_ = true;
+        }
         if (st.error == "cancelled") {
             area_want_ = true;
             if (so.partial && !area_full_)
@@ -874,7 +900,7 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
         }
     }
     cv_.notify_all();
-    if (done && st.not_read.empty())
+    if (next)
         signal_fd(efd_);
     if (view != was || (fresh && view == area_))
         publish(view ? view : Snapshot::empty(), gen, false, card != nullptr);
@@ -1199,6 +1225,7 @@ void Library::run()
                 not_read_n_ = not_read_count(st.not_read, held);
                 last_not_read_ = st.not_read;
                 last_held_ = std::move(held);
+                card_read_ = st.not_read.empty();
             }
             if (done && now_card && st.not_read.empty()) {
                 std::set_difference(based_.begin(), based_.end(), keys.keep.begin(), keys.keep.end(),

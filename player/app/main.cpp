@@ -19728,6 +19728,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 CardView cv;
                 std::shared_ptr<const Snapshot> snap =
                     library.take(&newest, &folders, &moves, &search, &cv, &ids, &not_read, &ktab, &artists);
+                if (AreaNews news; library.take_area_news(news))
+                    app.area_news(news);
                 if (snap && cv.gen == cv.latest) {
                     log_event("funeos: library snapshot %u tracks %u albums %u artists%s%s at %lld ms\n", snap->tracks(),
                               snap->albums(), snap->artists(), cv.dir.empty() ? "" : ", ", cv.dir.c_str(),

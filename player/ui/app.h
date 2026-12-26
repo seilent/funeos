@@ -1190,6 +1190,7 @@ public:
     pos64 home_offset() const { return home_scroll_.pos(); }
     void select(int64_t now);
     void back(int64_t now);
+    void area_news(const AreaNews& n);
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest = {},
                      std::shared_ptr<const Folders> folders = nullptr, const AlbumMoves& moves = {},
                      std::shared_ptr<const SearchIndex> search = nullptr, const CardView& card = {},
@@ -2695,6 +2696,7 @@ private:
     QpKeys qp_keys() const;
     const QpLists& qp_lists(bool link = false, bool full = false);
     bool pin_room(Kind k, uint64_t key);
+    bool pin_sure(const Pin& p, bool card) const;
     uint32_t recent_row(uint64_t id, std::string& origin);
     void svc_tick(int64_t now);
     void svc_open(const std::string& id, int64_t now);
@@ -6163,6 +6165,10 @@ private:
     AlbumMoves pending_moves_;
     IdMoves pending_ids_;
     std::string pending_moves_dir_;
+    AlbumMoves pending_area_;
+    std::vector<std::string> area_not_read_;
+    uint64_t area_stamp_ = 0, lib_area_ = 0;
+    bool area_scanned_ = false, area_sure_ = false;
     std::vector<std::string> pending_not_read_;
     std::shared_ptr<const KeyTable> keys_, pending_keys_;
     std::shared_ptr<const AlbumArtistList> artists_, pending_artists_;
@@ -6658,7 +6664,7 @@ private:
     bool albcol_cell(PageId id, uint32_t album, Rect& r);
     void albcol_hide(PageId id);
     void albcol_hide_clear();
-    void albcol_remap();
+    void albcol_remap(const AlbumMoves& moves);
     bool word_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
     void leave_head(PageId from, const char* word, MoveCtx& m, MoveEnds& e);
     bool np_ends(MoveKind k, MoveCtx& m, MoveEnds& e);

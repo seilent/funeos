@@ -61,7 +61,7 @@ std::string lib_room(const std::string& dir, uint64_t need);
 
 struct AlbumMove {
     uint64_t first = 0, second = 0;
-    bool books = false;
+    bool books = false, own = false;
 };
 
 using AlbumMoves = std::vector<AlbumMove>;

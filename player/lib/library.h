@@ -105,6 +105,15 @@ struct CardView {
     uint32_t gen = 0, latest = 0;
     std::string dir;
     bool scanned = false, adopted = false, indexed = false;
+    uint64_t area = 0;
+};
+
+struct AreaNews {
+    IdMoves ids;
+    AlbumMoves albums, card_albums;
+    std::shared_ptr<const Snapshot> area;
+    bool scanned = false;
+    std::vector<std::string> not_read;
 };
 
 enum class MountOutcome : uint8_t { None, Index };
@@ -166,6 +175,7 @@ public:
     std::shared_ptr<const std::vector<std::string>> take_eq_files();
     bool take_done(ArtistKeys& out);
     std::shared_ptr<const Snapshot> take_area();
+    bool take_area_news(AreaNews& out);
     bool scanning() const { return scanning_.load() || hashing_.load() || area_scanning_.load(); }
     bool join_over() const { return join_over_.load(); }
     int found() const { return found_.load(); }
@@ -254,6 +264,8 @@ private:
     std::atomic<bool> join_over_{false};
     bool area_on_ = false, area_want_ = false, area_full_ = false, view_whole_ = true, card_scanned_ = false;
     std::shared_ptr<const Snapshot> area_done_;
+    AreaNews area_news_;
+    bool area_news_due_ = false, card_read_ = false;
     std::vector<std::string> area_touched_;
     std::atomic<bool> area_cancel_{false};
     std::atomic<bool> area_scanning_{false};

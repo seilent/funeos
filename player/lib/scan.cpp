@@ -2239,7 +2239,9 @@ void Scan::album_moves(const Snapshot& next, const std::vector<uint32_t>& new_of
             uint32_t v = new_of[old_->album_track(oa.first + j)];
             if (v == kNone)
                 continue;
-            st_.moves.push_back({k, album_key(next, next.track(v & ~kReparsed).album), o_.books});
+            std::string_view scope = old_->str(oa.scope);
+            bool own = !scope.empty() && scope[0] == '/' && area_rel(scope.substr(1));
+            st_.moves.push_back({k, album_key(next, next.track(v & ~kReparsed).album), o_.books, own});
             break;
         }
     }

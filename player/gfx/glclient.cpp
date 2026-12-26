@@ -828,7 +828,8 @@ void GlClient::fail(GlFault f, const std::string& why)
     } else if (f == GlFault::Bad) {
         stats_.bad++;
     }
-    if (f == GlFault::Hung || (board::kGlLoss != board::GlLoss::End && f != GlFault::Refused))
+    if ((f == GlFault::Hung && !(cfg_.kEnds && stopping_)) ||
+        (board::kGlLoss != board::GlLoss::End && f != GlFault::Refused))
         mark_hung();
     const std::string books = cfg_.kEnds ? gone_work() + gone_memory() : "";
     sever(f == GlFault::Init ? cfg_.init_reap_ns : cfg_.reap_ns);
@@ -1468,8 +1469,80 @@ void GlClient::release(uint32_t seq)
         }
 }
 
+void GlClient::stop_end()
+{
+    constexpr int64_t kSettleNs = 2000000000, kQuitNs = 1000000000, kKillNs = 500000000;
+    if (std::exchange(stopping_, true)) {
+        reap_try();
+        return;
+    }
+    auto reap = [&](int64_t ns) {
+        const int64_t until = now() + ns;
+        while (!reap_try() && now() < until)
+            usleep(2000);
+        return reaped_;
+    };
+    if (state_ == GlState::Starting) {
+        state_ = GlState::Gone;
+        sever(cfg_.init_reap_ns);
+    }
+    const int64_t end = now() + kSettleNs;
+    auto owed = [&] {
+        return std::any_of(frames_.begin(), frames_.end(), [](const Pend& p) { return !(p.done && p.signaled); }) ||
+               std::any_of(imps_.begin(), imps_.end(),
+                           [](const auto& kv) { return !kv.second.acked || kv.second.forgetting; });
+    };
+    auto settle = [&] {
+        while (state_ == GlState::Up && owed() && now() < end)
+            pump(20);
+        return state_ == GlState::Up && !owed();
+    };
+    if (settle()) {
+        std::vector<uint32_t> ids;
+        for (const auto& kv : imps_)
+            ids.push_back(kv.first);
+        for (uint32_t id : ids)
+            forget(id);
+        settle();
+    }
+    if (state_ == GlState::Up && owed()) {
+        fault_ = GlFault::Hung;
+        why_ = "at the quit, frames or answers owed after " + std::to_string(kSettleNs / 1000000) + " ms";
+        state_ = GlState::Gone;
+        stats_.hung++;
+        const std::string books = gone_work() + gone_memory();
+        sever(cfg_.reap_ns);
+        gone_at_ = now();
+        reap(kKillNs);
+        gone_say(books);
+        return;
+    }
+    if (state_ == GlState::Up) {
+        gp::Quit q;
+        send(&q, sizeof q);
+    }
+    if (state_ == GlState::Up) {
+        close_fences();
+        frames_.clear();
+        ::close(sock_);
+        sock_ = -1;
+        state_ = GlState::Off;
+        live_ = false;
+        inflight_ = 0;
+    }
+    if (pid_ <= 0 || reap(kQuitNs))
+        return;
+    ::kill(pid_, SIGKILL);
+    if (!reap(kKillNs))
+        fprintf(stderr, "funeos: gl helper %d still there at the quit, left to the launcher\n", (int)pid_);
+}
+
 void GlClient::stop()
 {
+    if constexpr (board::kGlLoss == board::GlLoss::End) {
+        stop_end();
+        return;
+    }
     stopping_ = true;
     if (state_ == GlState::Starting) {
         state_ = GlState::Gone;

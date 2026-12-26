@@ -395,6 +395,8 @@ void GpuDevice::gpu_service()
                     tfull_[i] = false;
                 }
         gpu_done_store();
+        if constexpr (Presenter::kScanCopy)
+            screen = gpu_win_moves() || screen;
         if (screen && !gpu_gone_)
             gpu_bump();
         if (g.state() == GlState::Gone && !gpu_gone_)

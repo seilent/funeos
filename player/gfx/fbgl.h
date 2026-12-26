@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "../board/board.h"
@@ -151,6 +152,10 @@ public:
     }
     void scan_flipped() {}
     void scan_ready(int t, uint32_t seq);
+    bool win_moves()
+    {
+        return stuck_ && stuck_at_ != gpu_done_seq() && std::exchange(stuck_, false);
+    }
     void win_failed(int t)
     {
         lay_t_[t] = false;
@@ -190,7 +195,8 @@ private:
     static void* win_entry(void* self);
     void win_run();
     void win_lost(const char* why);
-    void win_scope(std::unique_lock<std::mutex>& lk);
+    template <class Ready> bool win_wait(std::unique_lock<std::mutex>& lk, const char* where, Ready ready);
+    bool win_scope(std::unique_lock<std::mutex>& lk);
     void win_frame(Rect portrait);
     void win_post();
     void win_settle(std::unique_lock<std::mutex>& lk);
@@ -228,6 +234,9 @@ private:
     int64_t convert_ns_ = 0;
     int64_t wait_ns_ = 0;
     uint32_t waits_ = 0;
+    bool stuck_ = false;
+    uint32_t stuck_at_ = 0;
+    int stuck_said_ = 0;
     std::vector<PanDone> done_;
     std::atomic<bool> lost_{false};
     std::atomic<uint32_t> pans_{0}, failed_{0};

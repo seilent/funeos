@@ -211,26 +211,47 @@ bool FbGlPresenter::claimable() const
     return gpu_claimable(false, 0);
 }
 
-void FbGlPresenter::win_scope(std::unique_lock<std::mutex>& lk)
+template <class Ready>
+bool FbGlPresenter::win_wait(std::unique_lock<std::mutex>& lk, const char* where, Ready ready)
 {
-    if (held_)
-        return;
-    int b = 1 - lay_last_;
-    int64_t t0 = mono_ns();
-    bool waited = false;
-    while (!lost_ && gpu_up() && !(claimable() && (int32_t)(lay_seq_[b] - gpu_done_seq()) <= 0)) {
+    constexpr int64_t kMostNs = 2000000000;
+    constexpr int kStuckLines = 8;
+    const int64_t t0 = mono_ns();
+    bool waited = false, done = ready();
+    while (!done && !(stuck_ && stuck_at_ == gpu_done_seq()) && mono_ns() - t0 < kMostNs) {
         waited = true;
         cv_.wait_for(lk, std::chrono::nanoseconds(board::kFbPeriodNs));
+        done = ready();
     }
     if (waited) {
         waits_++;
         wait_ns_ += mono_ns() - t0;
     }
+    if (!done && !(stuck_ && stuck_at_ == gpu_done_seq())) {
+        stuck_ = true;
+        stuck_at_ = gpu_done_seq();
+        if (stuck_said_ < kStuckLines && ++stuck_said_)
+            fprintf(stderr, "funeos: gl %s waited %lld ms for the gpu, done %u, %d in flight, goes on without it\n",
+                    where, (long long)((mono_ns() - t0) / 1000000), stuck_at_, gpu_in_flight());
+    }
+    return done;
+}
+
+bool FbGlPresenter::win_scope(std::unique_lock<std::mutex>& lk)
+{
+    if (held_)
+        return true;
+    int b = 1 - lay_last_;
+    if (!win_wait(lk, "cpu frame", [&] {
+            return lost_ || !gpu_up() || (claimable() && (int32_t)(lay_seq_[b] - gpu_done_seq()) <= 0);
+        }))
+        return false;
     cpu_seq_ = ++seq_;
     lay_b_ = lay_last_ = b;
     held_ = scope_;
     conv_ns_ = 0;
     rows_ = own_ = {};
+    return true;
 }
 
 void FbGlPresenter::win_frame(Rect p)
@@ -241,7 +262,10 @@ void FbGlPresenter::win_frame(Rect p)
     scan_owe(p);
     if (lost_ || dark_ || !gpu_up())
         return;
-    win_scope(lk);
+    if (!win_scope(lk)) {
+        failed_++;
+        return;
+    }
     int b = lay_b_;
     Rect r = owed_[b];
     owed_[b] = {};
@@ -314,17 +338,9 @@ void FbGlPresenter::win_part(const Rect* parts, const Rect* painted, int n)
     if (lost_ || dark_ || !gpu_up())
         return;
     int b = 1 - lay_last_;
-    int64_t t0 = mono_ns();
-    bool waited = false;
-    while (!lost_ && gpu_up() && (int32_t)(lay_seq_[b] - gpu_done_seq()) > 0) {
-        waited = true;
-        cv_.wait_for(lk, std::chrono::nanoseconds(board::kFbPeriodNs));
-    }
-    if (waited) {
-        waits_++;
-        wait_ns_ += mono_ns() - t0;
-    }
-    if (lost_ || !gpu_up())
+    bool got = win_wait(
+        lk, "frame part", [&] { return lost_ || !gpu_up() || (int32_t)(lay_seq_[b] - gpu_done_seq()) <= 0; });
+    if (!got || lost_ || !gpu_up())
         return;
     for (int k = 0; k < n; k++)
         part_rows_[k] = owed_[b].intersect(parts[k]);
@@ -382,16 +398,7 @@ void FbGlPresenter::win_part_posted(int t, uint32_t seq, uint32_t id, gp::Spans&
 
 void FbGlPresenter::win_settle(std::unique_lock<std::mutex>& lk)
 {
-    int64_t t0 = mono_ns();
-    bool waited = false;
-    while (dthread_ && !lost_ && gpu_busy()) {
-        waited = true;
-        cv_.wait_for(lk, std::chrono::nanoseconds(board::kFbPeriodNs));
-    }
-    if (waited) {
-        waits_++;
-        wait_ns_ += mono_ns() - t0;
-    }
+    win_wait(lk, "settle", [&] { return !dthread_ || lost_ || !gpu_busy(); });
 }
 
 FbGlPresenter::S FbGlPresenter::shown(uint32_t* seq) const
@@ -630,6 +637,8 @@ bool GpuDevice::gpu_win_done(GlClient& g)
         s.scan_ready(i, gseq_[i]);
     }
 }
+
+bool GpuDevice::gpu_win_moves() { return static_cast<Presenter&>(*this).win_moves(); }
 
 void GpuDevice::gpu_win_lost(const GlFrameCmd& c)
 {

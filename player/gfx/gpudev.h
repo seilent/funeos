@@ -231,6 +231,7 @@ private:
     bool gpu_win_import(GlClient& g);
     bool gpu_win_imported(const GlClient& g) const;
     bool gpu_win_done(GlClient& g);
+    bool gpu_win_moves();
     void gpu_win_lost(const GlFrameCmd& c);
     bool gpu_part_mask(GlFrameCmd* c);
     void gpu_part_srcs(GlFrameCmd* c);

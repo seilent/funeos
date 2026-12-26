@@ -19208,7 +19208,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     auto idle_facts = [&] {
         IdleFacts f;
         f.screen_on = app.screen_on();
-        f.dark = !lit;
+        f.dark = !lit && p.ready();
         f.boost = boost.on();
         f.radios = bt_up || app.wifi_busy();
         f.keys = in.deadline() >= 0 || app.seek_dir() != 0;

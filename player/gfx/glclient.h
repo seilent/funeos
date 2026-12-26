@@ -147,6 +147,7 @@ private:
     void fail(GlFault f, const std::string& why);
     void sever(int64_t reap);
     bool reap_try();
+    void stop_end();
     static std::string imp_words(uint32_t id, const Imp& i);
     std::string gone_work() const;
     std::string gone_memory() const;

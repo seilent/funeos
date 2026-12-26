@@ -117,6 +117,7 @@ public:
     const std::string& title() const { return title_; }
     const std::vector<std::string>& items() const { return model_.items; }
     Rect render(Canvas& c, Fonts& f, int64_t now, bool thumb = true);
+    Rect render_placed(Canvas& c, Fonts& f, int64_t now, bool thumb);
     void warm(Fonts& f, std::vector<WarmText>& out);
     bool same(const Menu& o) const
     {

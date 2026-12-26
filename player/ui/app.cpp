@@ -59580,7 +59580,8 @@ Toast::Place App::toast_place(int64_t now) const
 
 namespace {
 
-constexpr int kCopyNear = 128, kSheetCopy = 200, kPageCopy = 330, kArtCopy = 130;
+constexpr int kCopyNear = 128, kSheetCopy = 200, kPageCopy = 330, kArtCopy = 130, kPanelRows = 160;
+static_assert(kPanelRows % 16 == 0, "a band of a panel ends where np_diff ends a group of rows");
 constexpr uint16_t kOvPage = 64, kOvLayer = 65, kOvCover = 66, kOvGround = 67, kOvParts = 68, kOvLayerId = 69,
                    kOvCoverId = 70, kOvPress = 71, kOvPick = 72, kOvGridA = 73, kOvGridB = 74, kOvFan = 75, kOvRing = 76,
                    kOvKeys = 77, kOvSnap = 78, kOvPickText = 79;
@@ -61887,7 +61888,7 @@ void App::page_warm_set()
     if (rest) {
         page_form(true, true, true, false, {});
         if (over_scr_.buf.pix.empty())
-            over_scr_ = LayerBuf(kPortraitW, kPortraitH);
+            over_scr_ = LayerBuf(kPortraitW, kPanelRows);
     }
     bool on = rest || (over_ != Over::None && !style_draws() && !(style_shut_owed_ && style_on()) && !move_.live() &&
                        page_gen_ != kPageSaver);
@@ -66416,20 +66417,32 @@ bool App::panel_diffs() const
 void App::panel_take(int64_t now)
 {
     LayerBuf& l = layer_[1];
-    if (over_scr_.buf.pix.size() != l.buf.pix.size())
-        over_scr_ = LayerBuf(kPortraitW, kPortraitH);
-    layer_bounds_ = over_render(over_scr_, now);
-    Surface src = over_scr_.surface(), dst = l.surface();
+    if (over_scr_.buf.pix.empty())
+        over_scr_ = LayerBuf(kPortraitW, kPanelRows);
+    menu_.place(fonts_, now);
+    layer_bounds_ = menu_.bounds();
+    Rect all = menu_.form() == Menu::Sheet ? layer_bounds_.intersect(kScreen) : kScreen;
+    Surface src = over_scr_.surface(), part = src, dst = l.surface();
+    uint8_t* mask = over_scr_.mask.data();
     std::vector<Rect> rs;
-    np_diff(src, over_scr_.mask.data(), dst, l.mask.data(), 0,
-            menu_.form() == Menu::Sheet ? layer_bounds_.intersect(kScreen) : kScreen, rs);
-    for (const Rect& b : diff_bands(rs)) {
-        for (int y = b.y0; y < b.y1; y++) {
-            size_t at = (size_t)y * kPortraitW;
-            std::copy(src.row(y) + b.x0, src.row(y) + b.x1, dst.row(y) + b.x0);
-            std::copy(over_scr_.mask.begin() + (ptrdiff_t)(at + b.x0), over_scr_.mask.begin() + (ptrdiff_t)(at + b.x1),
-                      l.mask.begin() + (ptrdiff_t)(at + b.x0));
+    for (int y0 = all.y0; y0 < all.y1; y0 += kPanelRows) {
+        Rect rows{0, y0, kPortraitW, std::min(y0 + kPanelRows, all.y1)};
+        part.y0 = y0;
+        Canvas lc(part, mask);
+        lc.set_clip(rows);
+        menu_.render_placed(lc, fonts_, now, false);
+        size_t had = rs.size();
+        np_diff(dst, l.mask.data(), src, mask, y0, rows, rs);
+        for (size_t i = had; i < rs.size(); i++) {
+            const Rect& b = rs[i];
+            for (int y = b.y0; y < b.y1; y++) {
+                const uint8_t* m = mask + part.index(0, y);
+                std::copy(part.row(y) + b.x0, part.row(y) + b.x1, dst.row(y) + b.x0);
+                std::copy(m + b.x0, m + b.x1, l.mask.begin() + (ptrdiff_t)((size_t)y * kPortraitW + b.x0));
+            }
         }
+    }
+    for (const Rect& b : diff_bands(rs)) {
         over_log_.add(over_ver_, over_ver_ + 1, b);
         over_ver_++;
     }

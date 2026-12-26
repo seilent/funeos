@@ -743,6 +743,11 @@ void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh,
 Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
 {
     place(f, now);
+    return render_placed(c, f, now, thumb);
+}
+
+Rect Menu::render_placed(Canvas& c, Fonts& f, int64_t now, bool thumb)
+{
     const Styles sty = styles();
     const TextStyle &ts = sty.title, &ms = sty.mixed;
     Rect keep = c.clip();
@@ -778,7 +783,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         int i = rows_[k].first;
         Rect r = rows_[k].second;
         bool line = line_row(i), part = scrolls_ && i >= pin_;
-        if (scrolls_ && r.intersect(keep).empty())
+        if (r.intersect(keep).empty())
             continue;
         RowInk ink;
         ink.glow = i == press_ && !(apart_ && scrolls_);

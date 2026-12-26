@@ -16687,6 +16687,7 @@ void App::saver_strips(int64_t now)
         std::shared_ptr<const Image> g = lead ? sv_ground_ahead() : nullptr;
         uint32_t early = idle ? saver_.early_ground(g) : 0;
         sv_copy_ = false;
+        sv_pic_at_ = -1;
         if (std::exchange(saver_held_, false) || (sv_early_ && !early))
             backend_.cells_drop();
         if (early) {
@@ -16754,6 +16755,13 @@ void App::saver_strips(int64_t now)
     bool pics_in = saver_.ground_due() != 0;
     for (int slot : {0, 1})
         pics_in = pics_in && (!saver_.slot_image(slot, gen) || sv_pic_whole(gen));
+    const uint32_t due = saver_.ground_due();
+    sv_pic_at_ = !due || !pics_in ? -1 : sv_pic_at_ < 0 ? now : sv_pic_at_;
+    if (pics_in && saver_.stage(now) == Saver::Stage::Black && now - sv_pic_at_ < 2 * period_ms() &&
+        backend_.master_copying(saver_src_, saver_pic(due, 0), due)) {
+        sv_copy_ = true;
+        pics_in = backend_.master_copy(saver_src_, saver_pic(due, 0), due, false);
+    }
     if (pics_in) {
         bool same = sv_same();
         saver_.ground_in(now, sv_under_ && !same);

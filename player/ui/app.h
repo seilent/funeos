@@ -6549,6 +6549,7 @@ private:
     static constexpr int64_t kSvCopyMs = 4;
     uint16_t sv_warm_[kSvIds] = {}, sv_op_ = 0;
     int sv_warm_n_ = 0;
+    int64_t sv_pic_at_ = -1;
     uint8_t sv_seen_ = 0;
     int64_t sv_seen_at_ = -1, sv_flat_at_ = -1;
     bool sv_under_ = false, sv_flat_on_ = false, sv_owed_ = false, sv_t16_ = false;

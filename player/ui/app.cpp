@@ -15772,7 +15772,8 @@ void App::vol_prep(int64_t now)
         return;
     }
     vol_owed_ = vol_owed_ || moved;
-    if (!(vol_owed_ || vol_retry_) || off_ || over_ == Over::Volume || !page_settled() || animating(false))
+    if (!(vol_owed_ || vol_retry_) || off_ || over_ == Over::Volume || !page_settled() || touch_held() ||
+        animating(false))
         return;
     if (np_late_holds() || np_.column_waits(now))
         return;
@@ -39870,7 +39871,7 @@ int64_t App::wake_step() const
     if (over_ == Over::Volume)
         take(vol_.wake_at(now_));
     else if (!style_on() && (vol_owed_ || (fonts_.worker() && vol_retry_due())) && player_ && !off_ &&
-             !vol_.visible(now_) && page_settled() && !animating(false))
+             !vol_.visible(now_) && page_settled() && !touch_held() && !animating(false))
         take(now_ + (np_late_holds() || np_.column_waits(now_) ? 16 : 1));
     if constexpr (board::kStyleUi)
         if (style_on() && !zune_over())

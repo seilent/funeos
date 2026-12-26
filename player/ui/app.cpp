@@ -31799,11 +31799,17 @@ void App::warm_hub()
     std::vector<WarmText> l, letters;
     hub_.warm_playing(l);
     warm_list(std::move(l), Need::Warm, true);
-    PageId at = top() == PageId::Books ? PageId::Books : PageId::Hub;
+    PageId front = top(), at = front == PageId::Books ? PageId::Books : PageId::Hub;
+    if (front != at && front != PageId::Settings)
+        warm_idle_.push_back({{}, Need::Warm, true, -1, false, front, true});
+    else
+        front = at;
     for (PageId id : {at, at == PageId::Hub ? PageId::Books : PageId::Hub})
         if (id == PageId::Hub || books_on())
             for (int p : hub_at(id).warm_order())
                 warm_idle_.push_back({{}, Need::Warm, true, p, false, id});
+    for (int side : {1, -1})
+        warm_idle_.push_back({{}, Need::Warm, true, -1, false, front, true, side});
     JumpGrid::warm(letters);
     warm_list(std::move(letters), Need::Warm, true);
 }
@@ -31923,8 +31929,10 @@ void App::warm_tick(int64_t now)
     uint32_t cur = player_->track();
     bool frozen = np_frozen();
     if (!frozen && (cur != warm_cur_ || player_->queue_rev() != warm_rev_)) {
-        if (cur != warm_cur_)
+        if (cur != warm_cur_) {
             warm_track(cur, 1, Need::Predicted, false);
+            warm_hub();
+        }
         warm_cur_ = cur;
         warm_rev_ = player_->queue_rev();
         uint32_t next = player_->upcoming_track(1);
@@ -32025,9 +32033,17 @@ void App::warm_pass(std::deque<Warm>& q, bool idle)
         fonts_.set_arm(w.arm);
         fonts_.set_src(w.t.src);
         fonts_.set_spare(w.t.spare);
-        if (w.pivot >= 0) {
+        fonts_.set_keep(w.hub);
+        if (w.pivot >= 0 || w.rows) {
             std::vector<WarmText> l;
-            hub_at(w.page).warm_pivot(w.pivot, l);
+            Scope scope(page_fit(w.page), "list");
+            ListView* v = w.rows && (hub_page(w.page) || top() == w.page) ? rest_list(w.page) : nullptr;
+            if (w.pivot >= 0)
+                hub_at(w.page).warm_pivot(w.pivot, l);
+            else if (v && w.side)
+                warm_ahead(*v, tiles_, (pos64)w.side * (v->bottom() - v->top()), l);
+            else if (v)
+                warm_view(*v, tiles_, v->first_drawn(), v->last_visible(), l);
             for (size_t i = l.size(); i-- > 0;)
                 q.push_front({std::move(l[i]), w.need, true});
         } else if (w.t.run) {
@@ -32042,6 +32058,7 @@ void App::warm_pass(std::deque<Warm>& q, bool idle)
     fonts_.set_arm(false);
     fonts_.set_src(Fonts::SrcOther);
     fonts_.set_spare(false);
+    fonts_.set_keep(false);
     warm_pass_ns_ = std::max(warm_pass_ns_, d);
     if (!idle)
         warm_now_ns_ = std::max(warm_now_ns_, d);

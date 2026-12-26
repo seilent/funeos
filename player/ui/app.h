@@ -5170,6 +5170,8 @@ private:
         int pivot = -1;
         bool arm = false;
         PageId page = PageId::Hub;
+        bool rows = false;
+        int side = 0;
     };
     struct TextHold {
         bool on = false;

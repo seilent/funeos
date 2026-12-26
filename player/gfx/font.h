@@ -254,6 +254,7 @@ public:
     void set_need(Need n) { need_ = n; }
     void set_arm(bool on) { arm_ = on; }
     void set_spare(bool on) { spare_ = on; }
+    void set_keep(bool on) { keep_ = on; }
     void set_fresh(bool on) { fresh_ = on ? frame_ : 0; }
     bool warm(const TextStyle& st, const char* utf8, Need n, int bucket = 0);
     bool cached(const TextStyle& st, const char* utf8, int bucket = 0);
@@ -613,7 +614,7 @@ private:
     bool band_ = false;
     std::vector<int> band_faces_;
     Need need_ = Need::Visible;
-    bool arm_ = false, spare_ = false;
+    bool arm_ = false, spare_ = false, keep_ = false;
     uint32_t frame_ = 1, fresh_ = 0, mark_ = 1, owed_epoch_ = 0, landed_ = 0, rasters_ = 0;
     bool owed_in_ = false, face_in_ = false;
     std::vector<Rect> boxes_;

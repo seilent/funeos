@@ -1067,8 +1067,8 @@ bool Fonts::ready(Cache& c, uint64_t key)
     auto it = c.map.find(key);
     if (it == c.map.end())
         return false;
-    if (it->second.spare)
-        raise(c, it->second, spare_);
+    if (it->second.spare || keep_)
+        raise(c, it->second, it->second.spare && spare_);
     return true;
 }
 

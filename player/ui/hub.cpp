@@ -68,14 +68,10 @@ std::string count_label(uint32_t n, const char* one, const char* many)
     return std::to_string(n) + " " + (n == 1 ? one : many);
 }
 
-void warm_ahead(ListView& v, TileCache& tiles, pos64 by, std::vector<WarmText>& out)
+void warm_view(ListView& v, TileCache& tiles, int r0, int r1, std::vector<WarmText>& out)
 {
     int n = v.model() && v.pitch() > 0 ? v.model()->count() : 0;
-    pos64 at = std::clamp<pos64>(v.scroll().pos() + by, 0, v.scroll().base());
-    int lo = v.first_drawn(), hi = v.last_visible(), last = std::min(v.last_at(at), n - 1);
-    for (int r = std::max(v.first_at(at - v.above()), 0); r <= last; r++) {
-        if (r >= lo && r <= hi)
-            continue;
+    for (int r = std::max(r0, 0); r < n && r <= r1; r++) {
         Row row;
         v.model()->fill(r, row);
         if (row.ncells)
@@ -83,6 +79,14 @@ void warm_ahead(ListView& v, TileCache& tiles, pos64 by, std::vector<WarmText>& 
         else
             warm_list_row(row, out);
     }
+}
+
+void warm_ahead(ListView& v, TileCache& tiles, pos64 by, std::vector<WarmText>& out)
+{
+    pos64 at = std::clamp<pos64>(v.scroll().pos() + by, 0, v.scroll().base());
+    int lo = v.first_drawn(), hi = v.last_visible(), a = v.first_at(at - v.above()), b = v.last_at(at);
+    warm_view(v, tiles, a, std::min(b, lo - 1), out);
+    warm_view(v, tiles, std::max(a, hi + 1), b, out);
 }
 
 namespace {

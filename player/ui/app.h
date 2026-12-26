@@ -6393,6 +6393,7 @@ private:
     };
     WarmStamp warm_stamp() const;
     WarmStamp page_warm(PageId id) const;
+    WarmStamp arrive_warm() const;
     struct PrepStamp {
         WarmStamp warm;
         PageId page = PageId::Hub;

@@ -4092,6 +4092,18 @@ App::WarmStamp App::page_warm(PageId id) const
     return w;
 }
 
+App::WarmStamp App::arrive_warm() const
+{
+    const MoveCtx& m = mv_;
+    WarmStamp w = page_warm(m.to);
+    if (m.arrive_ok) {
+        w.track = m.stamp.track;
+        w.slot = m.stamp.slot;
+        w.playing = m.stamp.playing;
+    }
+    return w;
+}
+
 void App::pan_frame_project(int64_t now, fx t, const Surface& dst, LayerBuf& l0)
 {
     Scope scope(Fit::Std, "home");
@@ -48749,7 +48761,7 @@ void App::arrive_fade(int64_t at)
     ArriveUp u;
     bool whole = true;
     if (backend_.gpu_on() && !backend_.cpu_run()) {
-        WarmStamp warm = page_warm(m.to);
+        WarmStamp warm = arrive_warm();
         warm.art = m.stamp.art;
         u = arrive_up();
         whole = m.arrive_ok && m.stamp == warm && u.page;
@@ -48861,7 +48873,7 @@ void App::move_slice(int64_t at, bool all)
     if (m.swapped && m.swapped_at == at && !all)
         return;
     bool waits = arrive_gates() && move_.held(Part::Content) && at < arrive_bound();
-    WarmStamp warm = page_warm(m.to);
+    WarmStamp warm = arrive_warm();
     if (waits)
         warm.art = m.stamp.art;
     bool started = arrive_shows(at) || at >= move_.end_at();

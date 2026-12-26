@@ -20769,7 +20769,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     if (svc_track_key(svc_path, sid, skey))
                         svc->track_want(svc_path);
                 }
-                if (moved || player.queue_rev() != svc_qrev || marks.rev() != svc_mrev) {
+                if (player.queue_rev() != svc_qrev || marks.rev() != svc_mrev) {
                     svc_qrev = player.queue_rev();
                     svc_mrev = marks.rev();
                     svc_keep(*svc, player, marks);

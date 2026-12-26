@@ -21,6 +21,9 @@ constexpr int kDarkHue = token_index("accent.h0"), kLightHue = token_index("acce
 static_assert(kDarkHue >= 0 && kDarkHue + kHueCount <= tok::kTokenCount, "accent hue tokens");
 static_assert(kLightHue >= 0 && kLightHue + kHueCount <= tok::kTokenCount, "light accent hue tokens");
 
+constexpr bool gray(uint32_t c) { return (c & 0xFF) == (c >> 8 & 0xFF) && (c & 0xFF) == (c >> 16 & 0xFF); }
+static_assert(gray(tok::color_bg) && gray(tok::color_black), "a known part's tone adds one gray of the page ground");
+
 constexpr Palette make(Scheme s)
 {
     bool light = s == Scheme::Light;

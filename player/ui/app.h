@@ -4074,6 +4074,7 @@ private:
     bool pg_close();
     void pg_free();
     const DamageLog* move_log(uint16_t id) const;
+    int pg_pack_rows(uint32_t& v) const;
     void page_copy_paint(LayerBuf& b, PageId id, Rect rect, int64_t at);
     void page_draw(PageId id, Canvas& c, Rect rect, int64_t at);
     void page_cols(Rect rect, uint32_t was);
@@ -4084,7 +4085,7 @@ private:
     void pg_list(Rect band);
     void pg_land();
     void pg_fill();
-    void pg_whole();
+    void pg_whole(Rect band = {});
     void pg_strip_inks(std::vector<StripInk>& out);
     bool pg_cut_due(size_t k) const;
     bool pg_cut_fits();
@@ -4857,6 +4858,7 @@ private:
     void hud_atlas_say() const;
     int rest_keys(uint16_t* keys, int cap, Phase ph) const;
     int move_role(uint16_t id) const;
+    int pack_role(uint16_t id) const;
     void gpu_move_bind(const Frame& f, Presenter& p);
     bool np_pane_early();
     bool move_source(const Op& o, GlSrc& s) const;
@@ -6771,7 +6773,7 @@ private:
         PrepStamp stamp;
         uint64_t line = 0;
         int64_t sliced = -1, last_ms = 0, at = 0;
-        int first = -1, thumb = 0;
+        int first = -1, seen = 0, thumb = 0;
         PageId id = PageId::Hub;
         std::vector<Rect> bands;
         Rect lit, fresh;
@@ -6886,7 +6888,8 @@ private:
     LayerBuf pg_{1, 1};
     Rect pg_owed_;
     uint32_t pg_gen_ = 0, pg_ground_ = tok::key_layer;
-    bool np_page_on_ = false, np_page_whole_ = false, np_under_on_ = false, np_ahead_ = false, np_ahead_on_ = false;
+    bool np_page_on_ = false, np_page_whole_ = false, np_under_on_ = false, np_ahead_ = false;
+    int np_ahead_on_ = 0;
     bool pg_on_ = false, pg_warm_on_ = false;
     uint32_t np_page_gen_ = 0, np_page_ground_ = tok::key_layer, entry_serial_ = 0, under_base_ = 0, under_shown_ = 0;
 #ifdef FD_GL

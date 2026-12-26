@@ -15,7 +15,6 @@ static_assert(board::kBackend == board::BackendKind::Gl, "an FD_GL board draws t
 static_assert(board::kBackend == board::BackendKind::Cpu, "a board without FD_GL draws through the cpu backend");
 #endif
 
-constexpr bool kPageDepth = board::kBackend == board::BackendKind::Cpu;
 constexpr bool kPageOwn = board::kBackend == board::BackendKind::Gl;
 
 constexpr uint16_t kTailToast = 80, kTailToastGlow = 81, kTailNpTicks = 82, kTailNpStatus = 83, kTailNpShade = 84,
@@ -173,6 +172,7 @@ public:
     void show_rows(const FrameSources& src, uint16_t layer, int y0, int y1);
     int rows_owed(uint16_t, uint32_t) const { return 0; }
     static constexpr uint32_t layer_held(uint16_t) { return 0; }
+    static constexpr int pack_rows(uint16_t, uint32_t) { return 0; }
     static constexpr bool cells_open(uint16_t, const FrameSources&) { return false; }
     static constexpr bool cells_put(uint16_t, Rect, const InkArt*, size_t, bool) { return false; }
     template <class T> static constexpr int64_t cells_piece(uint16_t, Rect, bool, const CellPic<T>&, int, int&)

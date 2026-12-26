@@ -961,6 +961,11 @@ struct Lower {
             if (o.kind == OpKind::Quad)
                 while (i + 1 < i1 && joins(f.ops[i + 1], o))
                     o.src = o.src.unite(f.ops[++i].src);
+            if (o.known && o.a < 256) {
+                o.lift = ((int)(c.ground & 0xFF) * (256 - o.a) + 128) >> 8;
+                o.gain = o.a;
+                o.a = 256;
+            }
             GlSrc ls;
             bool lone = (cuts & kGlCutMix) && gm == kId && ga == (int)kGlAlphaOne && o.kind == OpKind::Quad &&
                         solid_op(o, ls);
@@ -1043,9 +1048,10 @@ struct Lower {
         Xform q = o.xf;
         q.x += dx;
         q.y += dy;
-        bool kernel = o.kind == OpKind::Quad && o.sample == Sample::Nearest && q.angle != 0;
+        bool strip_turn = o.kind == OpKind::Strip && o.xf.angle != 0;
+        bool kernel = strip_turn || (o.kind == OpKind::Quad && o.sample == Sample::Nearest && q.angle != 0);
         double qf[9] = {};
-        if (o.kind == OpKind::Quad) {
+        if (o.kind == OpKind::Quad || strip_turn) {
             q.forward(qf, kernel);
             if (std::all_of(qf, qf + 9, [](double v) { return v == 0; }))
                 return;
@@ -1100,13 +1106,20 @@ struct Lower {
             return;
         }
         if (o.kind == OpKind::Strip) {
-            Rect rr = shifted(o.src, dx, dy);
-            sub = GlRect{src.tx, src.ty, src.tx + 1, src.ty + std::min(rr.y1 - rr.y0, src.h)};
+            Rect rr = strip_turn ? o.src : shifted(o.src, dx, dy);
+            int row = strip_turn ? std::clamp(o.src.y0, 0, src.h) : 0;
+            sub = GlRect{src.tx, src.ty + row, src.tx + 1, src.ty + std::min(row + rr.y1 - rr.y0, src.h)};
             if (rr.empty() || sub.y1 <= sub.y0)
                 return;
+            double pose[9];
+            std::copy(gm, gm + 9, pose);
+            if (strip_turn) {
+                mat3_mul(gm, qf, pose);
+                kernel_picks(pose, q.swivel);
+            }
             double u[9] = {(double)(rr.x1 - rr.x0), 0, (double)rr.x0, 0, (double)(sub.y1 - sub.y0), (double)rr.y0, 0, 0,
                            1};
-            mat3_mul(gm, u, fw);
+            mat3_mul(pose, u, fw);
         } else {
             sub = gl_sub(o, src);
             if (sub.x1 <= sub.x0 || sub.y1 <= sub.y0)
@@ -1132,6 +1145,8 @@ struct Lower {
                 kernel_picks(fw, q.swivel);
         }
         int folds = src.fold > 0 ? 4 : 1;
+        if (o.known && src.fmt == GlFmt::Premul)
+            src.fmt = GlFmt::Opaque;
         if ((o.gain != 256 || o.lift || o.post_a) &&
             (o.kind != OpKind::Quad || src.fmt != GlFmt::Opaque || folds > 1)) {
             fail(GlLowered::Missing, from, o, 7);
@@ -1194,6 +1209,7 @@ struct Lower {
             if (o.kind == OpKind::Strip) {
                 gl_homography(g->m, fw, tw, th);
                 strip(src);
+                strip_at = strip_turn ? -1 : strip_at;
                 continue;
             }
             gl_quad(fw, src, cut, g->m, tw, th);

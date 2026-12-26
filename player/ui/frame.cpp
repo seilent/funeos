@@ -5315,7 +5315,15 @@ bool frame_draw_ops(const Frame& f, int i0, int i1, Canvas& c, const FrameSource
         return false;
     Tgt t{c.surface(), c.mask(), c.clip()};
     bool ok = true;
-    draw_range(f, i0, std::min(i1, f.n), t, 0, 0, kScreen, src, sc, 0, 0, -1, ok, nullptr);
+    int from = i0, end = std::min(i1, f.n);
+#ifndef FD_RESCUE
+    if (i0 == 0) {
+        from = std::min(turned_end(f, 0, t), end);
+        if (from > 0)
+            turned_ground(f, c, src, Plan{}, sc, 0, from, false);
+    }
+#endif
+    draw_range(f, from, end, t, 0, 0, kScreen, src, sc, 0, 0, -1, ok, nullptr);
     return ok;
 }
 

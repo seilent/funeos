@@ -3449,6 +3449,31 @@ bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
     return true;
 }
 
+int GlBackend::pack_rows(uint16_t layer, uint32_t version) const
+{
+    int key = id_key(layer);
+    if (!key || gpu_key_def(key).kind != GpuKind::Master || !master_[(size_t)key].known || master_[(size_t)key].l.over)
+        return 0;
+    const GpuLayer& l = master_[(size_t)key].l;
+    uint32_t id = gpu_key((uint16_t)key, l);
+    return held(key, id, version) ? l.t.h : std::max(rows(key, id, version), 0);
+}
+
+bool GlBackend::pack_source(uint16_t layer, const Op& o, GlSrc& s) const
+{
+    int key = id_key(layer), n = pack_rows(layer, o.version);
+    if (!key)
+        return false;
+    const GpuLayer& l = master_[(size_t)key].l;
+    s = GlSrc{(uint32_t)key, 0, 0, l.t.w, l.t.h, (double)l.t.x0, (double)l.t.y0, 1, GlFmt::Premul};
+    if (n > 0 && n < l.t.h) {
+        s.slot |= kGpuBandSrc;
+        s.rows = n;
+    }
+    s.hold = n <= 0;
+    return true;
+}
+
 bool GlBackend::mix_flatten(int key, MasterRec& m, uint32_t version)
 {
     GpuMix r;

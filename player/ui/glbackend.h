@@ -821,6 +821,9 @@ public:
     int rows_owed(uint16_t layer, uint32_t version) const;
     bool rest_keep(uint16_t layer, uint32_t version) const { return gpu_ready() && layer_whole(layer, version); }
     uint32_t layer_held(uint16_t layer) const;
+    int pack_key(uint16_t layer) const { return id_key(layer); }
+    int pack_rows(uint16_t layer, uint32_t version) const;
+    bool pack_source(uint16_t layer, const Op& o, GlSrc& s) const;
     bool piece_bound(uint16_t layer) const;
     bool stand_stalled() const { return stand_on_ && stand_idle_ >= kStandTicks; }
     bool pair_held(int key, uint32_t version) const;

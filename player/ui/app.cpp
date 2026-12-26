@@ -28457,6 +28457,8 @@ std::vector<std::string> App::info_text(const Snapshot& lib, uint32_t track, int
     path_row = -1;
     if (path.empty())
         return lines;
+    if (area_rel(path))
+        path.replace(0, kAreaPrefixLen - 1, "internal storage");
     std::string shown;
     for (size_t at = 0, slash; at <= path.size(); at = slash + 1) {
         slash = std::min(path.find('/', at), path.size());

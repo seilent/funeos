@@ -230,11 +230,14 @@ files() {
         phonetracks.bin; do
         echo "$f"
     done
+    for f in history.bin pins.bin books.bin lyroff.bin; do
+        echo "internal/marks/$f"
+    done
     for cd in "$D"/cards/*/; do
         [ -d "$cd" ] || continue
         c=${cd#"$D"/cards/}
         c=${c%/}
-        for f in queue.bin history.bin spot.json pins.bin books.bin lyroff.bin; do
+        for f in queue.bin history.bin spot.json pins.bin books.bin lyroff.bin order.bin; do
             echo "cards/$c/$f"
         done
     done
@@ -352,12 +355,20 @@ save() {
             echo "$f" >> "$S/absent"
         fi
     done
+    mkdir -p "$S/f/internal/marks"
+    for f in history.bin pins.bin books.bin lyroff.bin; do
+        if [ -e "$D/internal/marks/$f" ]; then
+            cp -p "$D/internal/marks/$f" "$S/f/internal/marks/$f" || return 1
+        else
+            echo "internal/marks/$f" >> "$S/absent"
+        fi
+    done
     for cd in "$D"/cards/*/; do
         [ -d "$cd" ] || continue
         c=${cd#"$D"/cards/}
         c=${c%/}
         mkdir -p "$S/f/cards/$c"
-        for f in queue.bin history.bin spot.json pins.bin books.bin lyroff.bin; do
+        for f in queue.bin history.bin spot.json pins.bin books.bin lyroff.bin order.bin; do
             if [ -e "$cd$f" ]; then
                 cp -p "$cd$f" "$S/f/cards/$c/$f" || return 1
             else
@@ -412,9 +423,9 @@ $r
 dtag() {
     case $1 in
     ident/unit | cards/*/chglog.seen) echo state ;;
-    svc/*.store* | svc/*.format* | svc/*.floor | svc/apps/* | apps/floor.bin | bt/companion.token* | bt/lib/* | bt/funecon.bonds | bt/pairing.pending | bt/pairing.ask | scrob/auth* | web/* | wifi* | settings.ini.pin | bootlogo.* | dev/funecon* | ident/* | cards/*/chglog.*) echo secret ;;
+    svc/*.store* | svc/*.format* | svc/*.floor | svc/apps/* | apps/floor.bin | bt/companion.token* | bt/lib/* | bt/funecon.bonds | bt/pairing.pending | bt/pairing.ask | scrob/auth* | web/* | wifi* | settings.ini.pin | bootlogo.* | dev/funecon* | ident/* | cards/*/chglog.* | cards/*/order.bin) echo secret ;;
     svc/uids.bin | cards/*/library.bin | cards/*/paths.bin | cards/*/playlists.bin) echo state ;;
-    settings.ini | eqear.ini | eq/* | eq-* | state.json | cards/*/queue.bin | cards/*/spot.json | cards/*/history.bin | cards/*/pins.bin | cards/*/lyroff.bin | cards/*/books.bin | cards/*/through.txt | cards/*/reads.bin | playlog.bin | playlog.bin.svc | cardlog.bin | cardlog.bin.svc | art/* | svc/*.prefs | svc/events.bin) echo user ;;
+    settings.ini | eqear.ini | eq/* | eq-* | state.json | cards/*/queue.bin | cards/*/spot.json | cards/*/history.bin | cards/*/pins.bin | cards/*/lyroff.bin | cards/*/books.bin | cards/*/through.txt | cards/*/reads.bin | internal/marks/* | playlog.bin | playlog.bin.svc | cardlog.bin | cardlog.bin.svc | art/* | svc/*.prefs | svc/events.bin) echo user ;;
     .funeos-dir | sdmnt-stray.* | setup/* | model) echo keep ;;
     *) echo state ;;
     esac
@@ -1278,7 +1289,7 @@ changed() {
 
 person() {
     case $1 in */history.bin) [ -e "$S/real" ] && return 1 ;; esac
-    case $1 in settings.ini | */pins.bin | */history.bin | */queue.bin | */books.bin | */lyroff.bin) return 0 ;; esac
+    case $1 in settings.ini | */pins.bin | */history.bin | */queue.bin | */books.bin | */lyroff.bin | */order.bin) return 0 ;; esac
     return 1
 }
 

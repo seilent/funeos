@@ -5761,7 +5761,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         return held();
     };
     auto refuse = [&](const char* why) {
-        if (std::exchange(refused_, why) != why)
+        if (std::exchange(refused_, why) != why && refused_said_ < kLeftSays && ++refused_said_)
             fprintf(stderr, "funeos: gl refused %s: %s, the frame is made again\n", run.label, why);
     };
     auto stall = [&] {
@@ -5910,8 +5910,10 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         GpuFail why = flat_fail_of(fw);
         paths_.failed[why]++;
         if constexpr (board::kGlLoss == board::GlLoss::End) {
-            if (fr == GpuPost::Gone && fw != GpuWhy::Down)
+            if (fr == GpuPost::Gone && fw != GpuWhy::Down) {
+                refuse(kGpuFailName[why]);
                 left_flat(f, kGpuFailName[why]);
+            }
             return stall();
         }
         paths_.hold++;

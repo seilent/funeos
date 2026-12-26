@@ -53194,7 +53194,7 @@ void App::pull_snap_post()
     if (!pull_snap_gate())
         return;
     int step = pull_snap_draw() ? 0 : backend_.snap_step();
-    s.due = step == 2 || step == 4;
+    s.due = step == 2 || (step == 4 && backend_.snap_post() != GpuPost::Gone);
     if (step && std::exchange(s.said, s.at) != s.at)
         pull_snap_say("after a frame", s.seq);
 }

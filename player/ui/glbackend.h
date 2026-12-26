@@ -1498,7 +1498,7 @@ private:
     const char *left_run_ = "", *refused_ = "";
     uint64_t left_form_ = 0;
     uint16_t misfits_[16] = {};
-    int left_at_ = 0, left_said_ = 0, left_asks_ = 0;
+    int left_at_ = 0, left_said_ = 0, left_asks_ = 0, refused_said_ = 0;
     static inline int dev_late_ = 0, dev_misfit_ = 0, dev_shade_ = 0, dev_end_ = 0;
     bool left_late_ = false, left_owed_ = false, misfit_ = false, dev_grow_ = false;
 };

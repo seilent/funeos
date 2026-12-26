@@ -28,6 +28,21 @@ struct MipBlocks {
     size_t held_bytes() const { return mem::block(f.capacity()); }
 };
 
+struct MipRuns {
+    struct Run {
+        uint16_t x0 = 0, f0 = 0, f1 = 0, x1 = 0;
+    };
+    std::vector<uint32_t> row, edge;
+    std::vector<Run> run;
+    std::vector<uint8_t> m;
+
+    size_t held_bytes() const
+    {
+        return mem::block(row.capacity() * sizeof(uint32_t)) + mem::block(edge.capacity() * sizeof(uint32_t)) +
+               mem::block(run.capacity() * sizeof(Run)) + mem::block(m.capacity());
+    }
+};
+
 template <class F> struct MipLevelT {
     using T = typename F::T;
     int ox = 0, oy = 0, w = 0, h = 0;
@@ -57,6 +72,7 @@ template <class F> struct MipViewT {
     Rect r, src;
     T k = 0, tint = 0;
     const MipBlocks* blocks = nullptr;
+    const MipRuns* runs = nullptr;
 };
 
 template <class F> struct MipLayerT {
@@ -108,6 +124,7 @@ struct MipScratch {
     std::vector<MipCol> cols;
     std::vector<MipRun> runs;
     std::vector<int> idx;
+    std::vector<int16_t> tap, first;
 
     MipScratch();
 };
@@ -139,6 +156,7 @@ MipViewT<X888> mip_view(const MipLevelT<X888>& l);
 void mip_build(const uint8_t* cov, size_t stride, Rect r, uint32_t tint, MipLevelT<X888>& out);
 #endif
 void mip_blocks(const uint8_t* cov, size_t stride, Rect r, Rect dirty, MipBlocks& out);
+MipRuns mip_runs(const uint8_t* cov, size_t stride, int w, int h);
 template <class F> void ring_alloc(MipRingT<F>& out, Rect r0, int n, bool coverage);
 template <class F> void ring_start(MipRingT<F>& out, uint32_t key, bool coverage);
 template <class F = LiveF, class L = LiveL>

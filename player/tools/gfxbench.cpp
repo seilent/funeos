@@ -3724,6 +3724,47 @@ bool zk_raster(const std::string& file, const char* text, int size, ZkWord& out)
     return true;
 }
 
+void zk_same(const char* name, const MipLayer& a, const MipLayer& b, Rect wr, Surface ds, MipScratch& sc)
+{
+    std::vector<Pix> ground((size_t)ds.w * ds.h), first(ground.size());
+    uint32_t r = 7;
+    for (size_t i = 0; i < ground.size(); i++) {
+        r = r * 1103515245 + 12345;
+        ground[i] = i % 5 ? LiveF::pack(tok::color_bg) : LiveF::pack(r >> 8 & 0xFFFFFF);
+    }
+    auto lay = [&](const std::vector<Pix>& v) {
+        for (int y = 0; y < ds.h; y++)
+            std::copy_n(v.begin() + (std::ptrdiff_t)y * ds.w, ds.w, ds.row(y));
+    };
+    int n = 0, bad = 0;
+    for (int step = 0; step < 240; step++) {
+        Projection pr;
+        pr.scale = (fx)(kOne * (0.2 + 0.0056 * step)) + step % 7;
+        pr.x = fx_int(step * 13 % 97 - 40) + (fx)(step * 977 % kOne);
+        pr.y = fx_int(step * 29 % 211 - 60) + (fx)(step * 3541 % kOne);
+        MipLayer la = a, lb = b;
+        if (step % 3 == 1)
+            for (MipLayer* l : {&la, &lb}) {
+                l->l0.r = l->l0.r.intersect(Rect{wr.x1 / 9 & ~1, wr.y0, wr.x1 * 5 / 7 & ~1, wr.y1});
+                l->l1.r = l->l1.r.intersect(Rect{(wr.x1 / 9 & ~1) / 2, l->l1.r.y0, (wr.x1 * 5 / 7 & ~1) / 2, l->l1.r.y1});
+            }
+        Rect clip = step % 4 == 2 ? Rect{kPortraitW / 5, kPortraitH / 9, kPortraitW * 3 / 4, kPortraitH / 2} : kScreen;
+        int lv = mip_pick(wr, pr, kMipSwitch), al = mip_alpha<LiveF>(step % 5 ? 20 + step % 230 : 256);
+        lay(ground);
+        mip_menu(la, ds, pr, al, MipForm::Nearest, lv, sc, kScreen, clip);
+        for (int y = 0; y < ds.h; y++)
+            std::copy_n(ds.row(y), ds.w, first.begin() + (std::ptrdiff_t)y * ds.w);
+        lay(ground);
+        mip_menu(lb, ds, pr, al, MipForm::Nearest, lv, sc, kScreen, clip);
+        bool same = true;
+        for (int y = 0; same && y < ds.h; y++)
+            same = std::equal(ds.row(y), ds.row(y) + ds.w, first.begin() + (std::ptrdiff_t)y * ds.w);
+        n++;
+        bad += !same;
+    }
+    printf("zk word header same %s: %d of %d draws differ\n", name, bad, n);
+}
+
 void zk_header(Surface ds, Canvas& dc, MipScratch& sc)
 {
     const char* env = getenv("FUNEOS_FONTS");
@@ -3736,7 +3777,8 @@ void zk_header(Surface ds, Canvas& dc, MipScratch& sc)
         int n;
     } words[] = {{"music", "selawkl.ttf", "music", fx_int(150), tok::page_headerX, kScreen, {1.0, 1.34}, 2},
                  {"albums", "selawkb.ttf", "ALBUMS", tok::type_albumHeader_size, tok::page_albumHeaderX,
-                  Rect{0, 0, kPortraitW, std_px(tok::pivotTop)}, {1.0, 1.34}, 2}};
+                  Rect{0, 0, kPortraitW, std_px(tok::pivotTop)}, {1.0, 1.34}, 2},
+                 {"settings", "selawkl.ttf", "settings", fx_int(150), tok::page_headerX, kScreen, {0.96, 1.0}, 2}};
     fx cx = to_px((fx)(92.4 * kOne)), cy = to_px((fx)(191.6 * kOne));
     for (const auto& w : words) {
         ZkWord wd;
@@ -3764,6 +3806,18 @@ void zk_header(Surface ds, Canvas& dc, MipScratch& sc)
         });
         MipLayer color{mip_view(word.surface(), word.mask.data(), wr, tok::key_layer, &c0), mip_view(c1)};
         MipLayer tint{mip_cover(wd.cov.data(), (size_t)wd.w, wr, 0xFFFFFF, &b0), mip_view(t1)};
+        MipRuns r0, r1;
+        snprintf(name, sizeof name, "zk word header build runs %s", w.name);
+        bench(name, wd.w * wd.h, [&] {
+            r0 = mip_runs(wd.cov.data(), (size_t)wd.w, wd.w, wd.h);
+            r1 = mip_runs(t1.m.data(), (size_t)t1.w, t1.w, t1.h);
+        });
+        printf("zk word header runs %s: %zu bytes, full %zu\n", w.name, r0.held_bytes() + r1.held_bytes(),
+               wd.cov.size() + t1.held_bytes());
+        MipLayer runs = tint;
+        runs.l0.runs = &r0;
+        runs.l1.runs = &r1;
+        zk_same(w.name, tint, runs, wr, ds, sc);
         fx rx = fx_int(px(w.pen) + wd.x0), ry = fx_int(px(tok::page_headerBaseline) + wd.y0);
         for (int k = 0; k < w.n; k++) {
             Projection pr;
@@ -3777,9 +3831,9 @@ void zk_header(Surface ds, Canvas& dc, MipScratch& sc)
             snprintf(name, sizeof name, "zk word header ground %s %.2f", w.name, w.scale[k]);
             int64_t g0 = bench(name, kPx, [&] { dc.ground(box, tok::color_bg); });
             for (int a : {256, (int)(0.27 * 256 + 0.5)})
-                for (const MipLayer* l : {&tint, &color}) {
-                    snprintf(name, sizeof name, "zk word header %s %s %.2f a%d", l == &tint ? "tint" : "color", w.name,
-                             w.scale[k], a);
+                for (const MipLayer* l : {&tint, &runs, &color}) {
+                    snprintf(name, sizeof name, "zk word header %s %s %.2f a%d",
+                             l == &tint ? "tint" : l == &runs ? "runs" : "color", w.name, w.scale[k], a);
                     int64_t t = bench(name, kPx, [&] {
                         dc.ground(box, tok::color_bg);
                         mip_menu(*l, ds, pr, mip_alpha<LiveF>(a), MipForm::Nearest, lv, sc, kScreen, w.clip);
@@ -7752,6 +7806,15 @@ int main(int argc, char** argv)
             cpu_clock();
             strip_note();
             zk_forms();
+            return 0;
+        }
+        if (!strcmp(argv[i], "zkword")) {
+            printf("gfxbench zkword %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
+            cpu_clock();
+            Buffer d;
+            Canvas dc(d.surface());
+            MipScratch sc;
+            zk_header(d.surface(), dc, sc);
             return 0;
         }
         if (!strcmp(argv[i], "bd")) {

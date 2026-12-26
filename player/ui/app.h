@@ -6493,6 +6493,7 @@ private:
             std::vector<uint8_t> cov;
             MipLevel l1;
             MipBlocks b0;
+            MipRuns r0, r1;
             Layer color{0, 0};
             MipLayer layer;
             int slot = -1;

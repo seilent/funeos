@@ -37129,6 +37129,12 @@ void App::mem_regions(std::vector<MemRegion>& out) const
             mem_region(out, "words", r.color.mask);
             mem_region(out, "words", r.l1.v);
             mem_region(out, "words", r.l1.m);
+            for (const MipRuns* k : {&r.r0, &r.r1}) {
+                mem_region(out, "words", k->row);
+                mem_region(out, "words", k->edge);
+                mem_region(out, "words", k->run);
+                mem_region(out, "words", k->m);
+            }
         }
     const FrameScratch& sc = frame_scratch();
     for (const FrameScratch::Level& l : sc.lv) {
@@ -43294,7 +43300,7 @@ void App::copies_scan()
             if (w.ready)
                 for (const WordSet::Raster& r : w.r)
                     held += mem::block(r.cov.capacity()) + r.color.held_bytes() + r.l1.held_bytes() +
-                            r.b0.held_bytes();
+                            r.b0.held_bytes() + r.r0.held_bytes() + r.r1.held_bytes();
         mem::copies_set(backend_.held_bytes(), held, backend_.scratch().bytes());
     }
 }
@@ -45200,6 +45206,10 @@ void App::word_compose(WordSet::Raster* rs)
         } else {
             mip_build(r.cov.data(), (size_t)r.w, area, kWhite, r.l1);
             mip_blocks(r.cov.data(), (size_t)r.w, area, area, r.b0);
+            if (kLayerPrep && word_sample() == Sample::Nearest) {
+                r.r0 = mip_runs(r.cov.data(), (size_t)r.w, r.w, r.h);
+                r.r1 = mip_runs(r.l1.m.data(), (size_t)r.l1.w, r.l1.w, r.l1.h);
+            }
         }
     }
     word_split(rs, gs);
@@ -45497,6 +45507,8 @@ const MipLayer* App::word_view(WordSet::Raster& r)
         r.layer = {mip_view(r.color.surface(), r.color.mask.data(), area, tok::key_layer, &r.b0), mip_view(r.l1)};
     else
         r.layer = {mip_cover(r.cov.data(), (size_t)r.w, area, kWhite, &r.b0), mip_view(r.l1)};
+    r.layer.l0.runs = r.r0.row.empty() ? nullptr : &r.r0;
+    r.layer.l1.runs = r.r1.row.empty() ? nullptr : &r.r1;
     return &r.layer;
 }
 

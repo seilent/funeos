@@ -1345,9 +1345,11 @@ public:
     bool bt_scope() const;
     bool receiver_hold() const;
     bool hybrid_on() const { return board::kHybrid && prefs().bt_hybrid; }
-    bool link_scope() const { return bt_scope() || (hybrid_on() && link_held_); }
+    bool link_scope() const { return bt_scope() || link_held_; }
     bool receiver_link() const { return bt_present_ && bt_.role == BtRole::Receiver && link_scope(); }
+    bool receiver_sole() const { return !hybrid_on() && receiver_link(); }
     bool phone_track() const;
+    bool own_np() const;
     bool hold_phone() const;
     bool web_track() const { return web_now_.play != 0 && !phone_.active && !dac_held(); }
     bool web_known() const;
@@ -2056,8 +2058,8 @@ public:
     void set_sys(SysLink* s) { sys_ = s; }
     bool usb_debug_to(bool on, int64_t now);
     void set_bt_radio(bool on, int64_t now);
-    enum class RadioTap : uint8_t { Absent, Refused, Guard, Toggled };
-    RadioTap bt_radio_tap(PageId mode, const std::function<void(RadioTap)>& close, int64_t now);
+    enum class RadioTap : uint8_t { Absent, Refused, Toggled };
+    RadioTap bt_radio_tap(const std::function<void(RadioTap)>& close, int64_t now);
     bool brightness_step(int dir, int64_t now);
     bool brightness_to(int pct, int64_t now);
     void set_wifi_radio(bool on, int64_t now);
@@ -2752,7 +2754,7 @@ private:
         PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
         WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut,
-        ClearHistory, ScrobSignOut, ClearQueue, ClearFavs,
+        ClearHistory, ScrobSignOut, ClearQueue, ClearFavs, BtLeave, BtPlay,
 #ifdef FD_IMAGE_NOTICE
         ImageNotice,
 #endif
@@ -2877,6 +2879,7 @@ private:
     void books_tick(int64_t now);
     void radio_tick(int64_t now);
     void feature_tick(int64_t now);
+    void drop_page(PageId id, int64_t now);
     void radio_leave(PageId id, bool on_top, int64_t now);
     void home_item(const char* name, const char* sub, bool on, int64_t now, const char* by);
     void home_item_done(int64_t now, const char* by);
@@ -3304,6 +3307,7 @@ private:
     void style_pull_hold(int64_t now);
     void style_shuffle(int64_t now);
     void style_seek(int64_t now);
+    void style_bt_drop(const std::function<void(int64_t)>& again, int64_t now);
     void style_next(int64_t now);
     void style_hold(int64_t now);
     bool style_verbs(style::Verbs& v);
@@ -3559,11 +3563,9 @@ private:
     void debug_tick(int64_t now);
     bool usb_audio_refused() const;
     bool bt_holds_dac() const;
-    bool guard_gated() const;
     bool enter_usb_dac(int64_t now);
     void usb_dac_take(int64_t now);
     void leave_usb_dac(int64_t now);
-    void usb_dac_note_drop(int64_t now);
     bool usb_pick_after_dac(UsbMode m, int64_t now);
     void usb_dac_edge(int64_t now);
     void usb_dac_act(UsbDacPage::Act a, int64_t now);
@@ -3599,16 +3601,27 @@ private:
     std::string web_card_value(std::string& head) const;
     void play_edge();
     enum class GuardGo : uint8_t {
-        Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Brightness, Search, Wifi, UsbDac, UsbAnswer, BtOff
+        Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Brightness, Search, Wifi, UsbDac, UsbAnswer
     };
-    void guard_toast(PageId id, int64_t now);
-    void open_guard(PageId mode, GuardGo go, int64_t now);
+    void guard_toast(int64_t now);
+    void open_guard(GuardGo go, int64_t now);
     void close_guard(int64_t now, bool motion);
     void guard_leave(PageId mode, GuardGo go, int64_t now);
     bool guard_note_up(int64_t now) const;
     void guard_event(const Event& e, int64_t now);
     bool guard_player_key(const Event& e, int64_t now);
     void refuse_usb_dac(int64_t now);
+    bool bt_leave_usb() const;
+    bool bt_leave_stands() const;
+    bool bt_asks() const;
+    bool bt_ask_due() const;
+    void bt_ask_tick(int64_t now);
+    void bt_ask_close(int64_t now);
+    bool phone_linked() const;
+    bool phone_kept() const;
+    void ask_room(int64_t now);
+    bool phone_starts(Ev k) const;
+    bool phone_ask(std::function<void(int64_t)> again, int64_t now);
     void leave_held(int64_t now);
     void note_held(int64_t now);
     void guard_go(PageId mode, GuardGo go, int64_t now);
@@ -5753,6 +5766,8 @@ private:
     void play_flush(int64_t now);
     int stack_last(PageId id) const;
     void play_refused(int64_t now);
+    void press_undo(int64_t now);
+    void queue_play(uint32_t key, TrackView warm, int64_t now, bool knob);
     void ink_arm();
     void ink_log(int64_t now, bool posted);
     bool qp_same(const QpTile& t) const;
@@ -6043,7 +6058,7 @@ private:
     bool exit_ready() const
     {
         return !off_ && !storage_ &&
-               ((phase_ == Phase::Page && guarded(top())) ||
+               ((phase_ == Phase::Page && top() == PageId::UsbDac) ||
                 (over_ == Over::Guard && (phase_ == Phase::Page || phase_ == Phase::Np)));
     }
     bool gate_shut(PageId id) const { return id != guard_pass_ && exit_gated(id); }
@@ -8930,6 +8945,8 @@ private:
     bool link_glyph_ = false;
     std::string link_name_;
     bool force_scope_ = false, rx_hold_seen_ = false, was_playing_ = false, output_sent_ = true;
+    enum class RxDrop : uint8_t { None, Now, Left };
+    RxDrop rx_drop_ = RxDrop::None;
     bool link_held_ = false, page_seen_ = false, awake_told_ = false, rx_left_ = false;
     int scope_sent_ = 0;
     BtPhone phone_, phone_view_, nudge_phone_;
@@ -9034,10 +9051,14 @@ private:
     int64_t guard_down_at_ = -1, note_down_at_ = -1;
     bool guard_skip_ = false, style_shut_owed_ = false;
     fx guard_x_ = 0, guard_y_ = 0, note_x_ = 0, note_y_ = 0;
-    PageId guard_page_ = PageId::Bt;
-    GuardGo guard_go_ = GuardGo::Leave, guard_note_go_ = GuardGo::Leave;
-    PageId guard_note_page_ = PageId::Bt;
+    GuardGo guard_go_ = GuardGo::Leave, guard_note_go_ = GuardGo::Leave, bt_leave_go_ = GuardGo::Leave;
     uint32_t guard_note_shows_ = 0;
+    bool bt_leave_wait_ = false, bt_play_wait_ = false;
+    static constexpr int64_t kBtAskWaitMs = 5000;
+    bool bt_play_card_ = false;
+    int64_t bt_play_at_ = 0;
+    std::weak_ptr<const Snapshot> bt_play_lib_;
+    std::function<void(int64_t)> bt_play_again_;
     PageId guard_pass_ = PageId::Hub;
     enum class SeekEdge : uint8_t { None, Landed, End };
     SeekRamp ramp_;

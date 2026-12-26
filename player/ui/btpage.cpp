@@ -476,13 +476,6 @@ bool BtPage::step(int64_t now)
     return pivot_ == Eq ? eq_.list().step(now) || moved : moved;
 }
 
-bool BtPage::header_pressed() const
-{
-    if (pivot_ == Eq)
-        return eq_.touch_held() && chrome_.header_hit(eq_.touch_x(), eq_.touch_y());
-    return touch_down_ && !touch_list_ && chrome_.header_hit(touch_x_, touch_y_);
-}
-
 void BtPage::to_top(int64_t now)
 {
     if ((pivot_ == Headphones && list_.to_top(now)) || (pivot_ == Phone && phones_list_.to_top(now)))

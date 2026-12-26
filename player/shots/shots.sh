@@ -136,7 +136,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     bt:450:pairing:t5 bt:500:phone:start bt:500:phone:start:long btsheet:500 btnp:1000 btnp:1000:nodur btnp:1000:art btnp:1000:artother
     btnp:1000:long btnp:1000:paused:shuffle:one btnp:1000:paused:nostream:art btvar:150:in btvar:450:in btvar:200:out
     btvar:600:out bttoast:150
-    bttoast:2000 linktoast:2000:up linktoast:2000:down btwrong:1000 btguard:500 btguard:500:headphones btguard:500:toast btguard:500:settings btguard:500:np
+    bttoast:2000 linktoast:2000:up linktoast:2000:down btwrong:1000 btguard:500 btguard:500:headphones btguard:500:long btguard:500:ask btguard:500:ask:long btguard:1500:kept btguard:500:settings btguard:500:np
     bteq:500 bteq:500:custom bteq:500:file bteq:500:band
     bteq:500:edit bteq:500:goff bteq:500:graphic bteq:150:t5 bteq:500:headphones bteq:500:headphones:edit
     bteq:500:headphones:band bteq:500:headphones:graphic bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type

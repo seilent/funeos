@@ -1066,6 +1066,10 @@ const char* DevTree::Surf::dialog_scope(App::DialogKind k)
         return "dialog.clearqueue";
     case K::ClearFavs:
         return "dialog.clearfavs";
+    case K::BtLeave:
+        return "dialog.btleave";
+    case K::BtPlay:
+        return "dialog.btplay";
 #ifdef FD_BOARD_A105
     case K::Restore:
         return "dialog.restore";

@@ -392,6 +392,10 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
     case K::ClearQueue:
     case K::ClearFavs:
         return yes_no(item, kClsData);
+    case K::BtLeave:
+        return is(item, "keep connected") || is(item, "disconnect") ? kClsBt | kClsAsk : dismiss(item, "cancel");
+    case K::BtPlay:
+        return is(item, "disconnect and play") ? kClsBt | kClsAsk : dismiss(item, "cancel");
 #ifdef FD_BOARD_A105
     case K::Restore:
         if (is(item, "erase and restore"))

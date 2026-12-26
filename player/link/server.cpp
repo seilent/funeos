@@ -2262,8 +2262,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     else if (c.type == m::QUEUE_OP && (c.body.u("cmd", 255) == proto::val::QUEUE_CMD::add ||
                                        c.body.u("cmd", 255) == proto::val::QUEUE_CMD::playNext))
         r = queue_add(p, c, now);
-    else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::playAt && app_.receiver_hold() &&
-             !app_.hybrid_on())
+    else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::playAt && app_.receiver_sole())
         r = LinkResult(proto::err::refused, kLinkReceiver);
     else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::playAt && app_.dac_held())
         r = LinkResult(proto::err::refused, kLinkUsbDac);
@@ -3179,7 +3178,7 @@ void LinkServer::bind_ask(Peer& p, LinkCommand& c, int64_t now)
 
 LinkResult LinkServer::play(const Peer& p, LinkCommand& c, int64_t now)
 {
-    if (app_.receiver_hold() && !app_.hybrid_on())
+    if (app_.receiver_sole())
         return LinkResult(proto::err::refused, kLinkReceiver);
     if (app_.dac_held())
         return LinkResult(proto::err::refused, kLinkUsbDac);

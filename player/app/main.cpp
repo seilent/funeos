@@ -15717,16 +15717,27 @@ std::string fonts_dir();
                                     }});
                 return at + 50;
             };
-            model(0, hp                  ? std::vector<std::string>{"headphones"}
-                     : how == "settings" ? std::vector<std::string>{"last"}
-                     : how == "np"       ? std::vector<std::string>{"active"}
-                                         : std::vector<std::string>{});
+            model(0, hp                      ? std::vector<std::string>{"headphones"}
+                     : how == "settings"     ? std::vector<std::string>{"last"}
+                     : how == "np"           ? std::vector<std::string>{"active"}
+                     : f.back() == "long"    ? std::vector<std::string>{"long"}
+                                             : std::vector<std::string>{});
             bt_row();
             acts.push_back({2400, [&app, hp](int t) { app.bt_page().open(hp ? BtPage::Headphones : BtPage::Phone, t); }});
-            if (how == "toast") {
-                acts.push_back({2600, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), fx_int(250)}, t); }});
-                key(2650, Ev::KnobDouble);
-                end = 2650 + ms;
+            if (how == "ask" || how == "kept") {
+                tap(2600, fx_int(40), fx_int(20));
+                key(3400, Ev::KnobSelect);
+                end = 3400 + ms;
+                if (how == "ask") {
+                    int at = 4800;
+                    for (int i = home_at("bluetooth"); i > 0; i--, at += 120)
+                        key(at, Ev::KnobCcw);
+                    key(at, Ev::KnobSelect);
+                    acts.push_back({at + 1400, [&app](int) { app.hub().set_pivot(kSongPivot); }});
+                    at = knob(at + 2400, 1) + 200;
+                    key(at, Ev::KnobSelect);
+                    end = at + ms;
+                }
             } else if (how == "settings") {
                 app.set_sys(&shot_sys);
                 int at = tile(pull(2600), PullDown::Brightness) + 1500;

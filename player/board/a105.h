@@ -176,7 +176,7 @@ constexpr int kVolumeIndexDb2[] = {
 constexpr bool kVolumeCurve = true;
 constexpr int kVolumeFloorDb2 = -141;
 constexpr EqCost kEqCost{0.0032, 0.0086, {7, 10.1, 17.6, 32.8}, {2.6, 4.3, 7.4, 9.7, 10.6}, {3.5, 3.6, 6.6, 11.8, 12.5},
-                          {1.4, 6.1, 7.4, 5.3, 4.7}, 60, 6.4};
+                          {1.4, 6.1, 7.4, 5.3, 4.7}, 80, 6.4};
 constexpr WvCost kWvCost{0, 0, {0, 0, 0}, 0, 0};
 constexpr uint32_t kApeExtraMax = 768000;
 constexpr uint32_t kApeInsaneMax = 192000;

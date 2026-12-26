@@ -40,6 +40,7 @@ uint8_t* mem = nullptr;
 stbtt_fontinfo font;
 int pages = 0;
 int screen_w = 0, screen_h = 0;
+bool rotated = fd::board::kFbRotated;
 
 constexpr int kChordKeys[] = {fd::board::kKeyPlay, fd::board::kKeyVolDown};
 static_assert(fd::board::kKeyPlay <= KEY_MAX && fd::board::kKeyVolDown <= KEY_MAX, "the chord keys fit the key bitmap");
@@ -56,7 +57,7 @@ void put(int page, int x, int y, int v)
         return;
     size_t bpp = var.bits_per_pixel / 8;
     uint8_t* p = mem + (size_t)page * var.yres * fix.line_length;
-    if (fd::board::kFbRotated)
+    if (rotated)
         p += ((size_t)(screen_w - 1 - x) * screen_h + y) * bpp;
     else
         p += (size_t)y * fix.line_length + (size_t)x * bpp;
@@ -144,6 +145,9 @@ int shoot(const char* path, int lines, char** text)
     fix.line_length = b::kScreenW * sizeof(fd::Pix);
     mem = (uint8_t*)buf.pix.data();
     pages = 1;
+    screen_w = b::kScreenW;
+    screen_h = b::kScreenH;
+    rotated = false;
     show(-1, lines, text);
     if (!fd::write_png(path, buf.surface())) {
         fprintf(stderr, "fbmsg: %s: %s\n", path, strerror(errno));

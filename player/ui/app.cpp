@@ -46077,7 +46077,10 @@ void App::home_rest_warm()
     backend_.warm_layers(WarmBy::HomeRest, fd::Warm::Rest, &home_src_, ids, n);
 }
 
-bool App::press_late() const { return prep_late_ && (kLayerPrep || press_from_ == PressFrom::Home); }
+bool App::press_late() const
+{
+    return prep_late_ && (kLayerPrep || press_from_ == PressFrom::Home || press_from_ == PressFrom::Page);
+}
 
 void App::prep_after(int64_t target, bool drew)
 {
@@ -46241,7 +46244,7 @@ void App::prep_tick(int64_t budget, bool after, bool force)
         twin_cpath_ = true;
         while (twin_next_ < twin_bands_.size()) {
             int want = rows(prep_row_ns_, kTwinBand);
-            if (want <= 0 || (any && want < kTwinBand))
+            if (want <= 0 || ((any || (late && prep_row_ns_ > 0)) && want < kTwinBand))
                 break;
             int b = twin_bands_[twin_next_++];
             Rect band{0, b * kTwinBand, kPortraitW, std::min(kPortraitH, (b + 1) * kTwinBand)};

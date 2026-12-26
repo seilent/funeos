@@ -47,6 +47,7 @@ constexpr const char* kProduct = "HiBy RS8II";
 constexpr uint16_t kInitPid = 0xd002, kInitBcd = 0x206;
 constexpr const char* kDownloadMin = "134217728";
 constexpr const char* kLoaderProduct = "khaje";
+constexpr uint64_t kPartSizes[] = {0x6000000, 0x800000};
 constexpr const char* kBrand = "HiBy";
 constexpr const char* kDevice = "M500_MIKU";
 constexpr const char* kFwProp = "ro.build.version.subversion";

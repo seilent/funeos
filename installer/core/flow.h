@@ -186,9 +186,10 @@ struct DxRun {
 
 struct M5Run {
     M500Release rel;
-    std::string model, slot, dir, fw, read_fw, inode, wait, inf;
+    std::string model, slot, read_fw, inode, wait, inf;
     uint64_t left_at = 0, boot_at = 0;
-    bool on = false, checked = false, props = false, bound = false, battery = false, fune = false, ours = false;
+    bool on = false, checked = false, props = false, bound = false, battery = false, fune = false;
+    bool home = false, wiped = false, staged = false;
 };
 
 struct Seen {
@@ -551,6 +552,14 @@ private:
     bool m5_bind(const Seen& s, Step& w);
     void m5_mode(bool android);
     bool m5_driver(Step& w);
+    bool m5_known(Adb& a, const Seen& s, Step& w);
+    std::string m5_reads(Fastboot& fb, const std::string& var);
+    bool m5_put_in(int slot) const;
+    bool m5_spent(Fastboot& fb, int slot);
+    bool m5_whole(Fastboot& fb, int slot);
+    int m5_signs(Fastboot& fb, int slot);
+    bool m5_home(Fastboot& fb, int slot, bool live, int& to, Step& w);
+    bool m5_slots(Fastboot& fb, int slot, int& to, Step& w);
     bool m5_asks(Adb* a, bool android, Step& w);
     bool m5_battery(Adb* a, bool android, Step& w);
     bool m5_restore_asks(Step& w);

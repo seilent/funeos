@@ -801,7 +801,7 @@ void Flow::opened()
 {
     drop(Gate::Busy);
     drop(Gate::Udev);
-    if (!dx_.staged || !dx_.inf.empty())
+    if ((!dx_.staged || !dx_.inf.empty()) && (!m5_.staged || !m5_.inf.empty()))
         drop(Gate::Driver);
 }
 

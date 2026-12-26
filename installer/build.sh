@@ -299,24 +299,11 @@ logmask_inc() {
     fi
 }
 
-m500_fw() {
-    local fw want
-    fw=$(sed -n 's/^fw \([^ ]*\) .*/\1/p' "$repo/build/m500/kernel.txt")
-    want=$(sed -n 's/^constexpr const char\* kInstallFw = "\([^"]*\)";$/\1/p' "$here/core/m500.cpp")
-    if [[ -z $fw || $fw != "$want" ]]; then
-        echo "installer: build/m500/kernel.txt fw '$fw' is not kInstallFw '$want' in installer/core/m500.cpp" >&2
-        return 1
-    fi
-}
-
 gen() {
     local dir=$1 all=1
     mkdir -p "$dir/gen"
     [[ ${dir##*/} != *-release ]] || all=0
     boards_inc "$dir/gen/boards.inc" "$all"
-    if grep -qxF 'FD_BUILD_BOARD("m500")' "$dir/gen/boards.inc"; then
-        m500_fw
-    fi
     python3 "$repo/player/sig/keys.py" "$repo/build/sign" "$dir/gen/keys.inc"
     python3 "$repo/player/sig/keys.py" --feed "$repo/build/sign" "$dir/gen/feedkeys.inc"
     { printf 'R"stock('; cat "$repo/build/a105/stock.txt"; printf ')stock"\n'; } > "$dir/gen/stock.inc.$$"

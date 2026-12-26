@@ -39018,7 +39018,7 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     post_wifi_block();
     bool wifi_hold = wifi_send_ && (held(PageId::Wifi) || (first_open_ && first_net_ && !style_on())) && !storage_ &&
-                     prefs().wifi_radio;
+                     prefs().wifi_radio && !(off_ && now - off_at_ >= kSleepAfterMs);
     if (wifi_hold != wifi_held_) {
         wifi_held_ = wifi_hold;
         WifiCommand c;
@@ -40095,6 +40095,8 @@ int64_t App::wake_step() const
         take(std::max(off_at_, sleep_from_) + kSleepAfterMs);
     if (off_ && pass_wait_)
         take(std::max(off_at_, last_input_) + kSleepAfterMs);
+    if (off_ && wifi_held_)
+        take(off_at_ + kSleepAfterMs);
     if (off_)
         return w;
     if (mount_shown() && over_ == Over::None && mount_band_.fill >= 0) {

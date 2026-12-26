@@ -50277,15 +50277,13 @@ void App::word_compose(WordSet::Raster* rs)
         r.cov.assign((size_t)r.w * r.h, 0);
         for (const WordSet::Glyph& g : r.g) {
             int x0 = r.pen + g.x + g.r.xoff, y0 = r.base + g.y + g.r.yoff;
-            for (int y = 0; y < g.r.h; y++)
-                for (int x = 0; x < g.r.w; x++) {
-                    int dx = x0 + x, dy = y0 + y;
-                    if (dx < 0 || dy < 0 || dx >= r.w || dy >= r.h)
-                        continue;
-                    int v = g.r.cov[LiveL::index(g.r.w, g.r.h, x, y)];
-                    uint8_t& d = r.cov[(size_t)dy * r.w + dx];
-                    d = union8(d, (uint8_t)v);
-                }
+            int xa = std::max(0, -x0), xb = std::min(g.r.w, r.w - x0);
+            for (int y = std::max(0, -y0); y < std::min(g.r.h, r.h - y0) && xa < xb; y++) {
+                uint8_t* d = r.cov.data() + (size_t)(y0 + y) * r.w + x0;
+                for (int x = xa; x < xb; x++)
+                    if (uint8_t v = g.r.cov[LiveL::index(g.r.w, g.r.h, x, y)])
+                        d[x] = union8(d[x], v);
+            }
         }
         gs[k] = std::move(r.g);
         r.g = {};
@@ -50301,16 +50299,19 @@ void App::word_compose(WordSet::Raster* rs)
             mip_blocks(s, r.color.mask.data(), area, tok::key_layer, area, r.b0);
         } else {
             mip_build(r.cov.data(), (size_t)r.w, area, kWhite, r.l1);
-            mip_blocks(r.cov.data(), (size_t)r.w, area, area, r.b0);
-            if (kLayerPrep && word_sample() == Sample::Nearest) {
+            bool runs = kLayerPrep && word_sample() == Sample::Nearest;
+            if (runs) {
                 r.r0 = mip_runs(r.cov.data(), (size_t)r.w, r.w, r.h);
                 r.r1 = mip_runs(r.l1.m.data(), (size_t)r.l1.w, r.l1.w, r.l1.h);
-                if (!r.r0.row.empty() && !r.r1.row.empty()) {
-                    std::vector<uint8_t>().swap(r.cov);
-                    std::vector<uint8_t>().swap(r.l1.m);
-                    r.l1.blocks = {};
-                    r.b0 = {};
-                }
+                runs = !r.r0.row.empty() && !r.r1.row.empty();
+            }
+            if (runs) {
+                std::vector<uint8_t>().swap(r.cov);
+                std::vector<uint8_t>().swap(r.l1.m);
+                r.l1.blocks = {};
+                r.b0 = {};
+            } else {
+                mip_blocks(r.cov.data(), (size_t)r.w, area, area, r.b0);
             }
         }
     }

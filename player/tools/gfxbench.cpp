@@ -3804,6 +3804,24 @@ void zk_header(Surface ds, Canvas& dc, MipScratch& sc)
             mip_build(wd.cov.data(), (size_t)wd.w, wr, 0xFFFFFF, t1);
             mip_blocks(wd.cov.data(), (size_t)wd.w, wr, wr, b0);
         });
+        int off = 0, all = 0;
+        for (Rect q : {wr, Rect{1, 1, wd.w - 1, wd.h - 1}, Rect{3, 2, wd.w - 4, wd.h - 3}, Rect{0, 1, wd.w - 2, wd.h},
+                       Rect{wd.w / 3, 5, wd.w / 3 + 1, wd.h - 5}, Rect{wd.w / 3 | 1, 4, (wd.w / 3 | 1) + 2, 5},
+                       Rect{7, 7, 24, 40}}) {
+            MipLevel h1;
+            mip_build(wd.cov.data(), (size_t)wd.w, q, 0xFFFFFF, h1);
+            auto at = [&](int x, int y) {
+                return x >= q.x0 && x < q.x1 && y >= q.y0 && y < q.y1 ? (int)wd.cov[(size_t)y * wd.w + x] : 0;
+            };
+            for (int j = 0; j < h1.h; j++)
+                for (int i = 0; i < h1.w; i++) {
+                    int x = 2 * (h1.ox + i), y = 2 * (h1.oy + j);
+                    off += h1.m[(size_t)j * h1.w + i] !=
+                           mean8(at(x, y), at(x + 1, y), at(x, y + 1), at(x + 1, y + 1));
+                    all++;
+                }
+        }
+        printf("zk word header half %s: %d of %d texels differ\n", w.name, off, all);
         MipLayer color{mip_view(word.surface(), word.mask.data(), wr, tok::key_layer, &c0), mip_view(c1)};
         MipLayer tint{mip_cover(wd.cov.data(), (size_t)wd.w, wr, 0xFFFFFF, &b0), mip_view(t1)};
         MipRuns r0, r1;

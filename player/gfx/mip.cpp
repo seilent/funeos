@@ -379,12 +379,39 @@ template <class F> void cover_build(const uint8_t* cov, size_t stride, Rect r, u
     out.cover = true;
     out.built = true;
     auto pm = [&](int x, int y) { return inside(r, x, y) ? (int)cov[(size_t)y * stride + x] : 0; };
-    for (int j = t.y0; j < t.y1; j++)
-        for (int i = t.x0; i < t.x1; i++) {
-            int x = 2 * i, y = 2 * j;
-            out.m[(size_t)(j - out.oy) * out.w + (i - out.ox)] =
-                mean8(pm(x, y), pm(x + 1, y), pm(x, y + 1), pm(x + 1, y + 1));
+    int ia = (r.x0 + 1) >> 1, ib = r.x1 >> 1;
+    for (int j = t.y0; j < t.y1; j++) {
+        int y = 2 * j;
+        uint8_t* m = out.m.data() + (size_t)(j - out.oy) * out.w;
+        auto edge = [&](int i) {
+            m[i - out.ox] = mean8(pm(2 * i, y), pm(2 * i + 1, y), pm(2 * i, y + 1), pm(2 * i + 1, y + 1));
+        };
+        bool whole = y >= r.y0 && y + 1 < r.y1;
+        int lo = whole ? std::clamp(ia, t.x0, t.x1) : t.x1, hi = whole ? std::clamp(ib, lo, t.x1) : t.x1;
+        for (int i = t.x0; i < lo; i++)
+            edge(i);
+        if (whole) {
+            const uint8_t* p = cov + (size_t)y * stride;
+            const uint8_t* q = p + stride;
+            for (int i = lo; i < hi;) {
+                int x = 2 * i;
+                if (i + 4 <= hi) {
+                    uint64_t a, b;
+                    std::memcpy(&a, p + x, 8);
+                    std::memcpy(&b, q + x, 8);
+                    if (!(a | b) || !~(a & b)) {
+                        std::memset(m + (i - out.ox), a ? 255 : 0, 4);
+                        i += 4;
+                        continue;
+                    }
+                }
+                m[i - out.ox] = mean8(p[x], p[x + 1], q[x], q[x + 1]);
+                i++;
+            }
         }
+        for (int i = hi; i < t.x1; i++)
+            edge(i);
+    }
     Rect g{out.ox, out.oy, out.ox + out.w, out.oy + out.h};
     flag_blocks(MaskPlane{out.m.data(), (size_t)out.w, out.ox, out.oy, g, t}, g, out.blocks);
 }

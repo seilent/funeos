@@ -39644,12 +39644,13 @@ int64_t App::wake_step() const
         take(now_ + 1);
     if (!style_on())
         take(jump_wake());
-    if constexpr (board::kHomeWordsRest && !board::kWordResident)
+    if constexpr (board::kHomeWordsRest)
         if (!style_on() && forms_.word_morph && !off_ && !saver_shown() && !lock_shown_ &&
             press_from_ == PressFrom::None && !move_.live()) {
             int64_t at = std::max(now_ + 16, last_input_ + kQuietMs);
             bool home = phase_ == Phase::Home && !pan_moving_ && !qp_front_;
-            bool page = (home || phase_ == Phase::Page) && page_words_seq_ != move_seq_ && page_settled();
+            bool page = !board::kWordResident && (home || phase_ == Phase::Page) && page_words_seq_ != move_seq_ &&
+                        page_settled();
             bool words = home && (rest_skip_ || (!rest_failed() && rest_missing()));
             if ((w < 0 || at < w) && (page || words))
                 take(at);
@@ -50007,11 +50008,11 @@ int App::word_want(const std::string& text, const TextStyle& in, uint32_t move, 
     if (resident) {
         size_t held = 0;
         for (const WordSet& w : words_)
-            held += w.resident;
+            held += w.resident && !w.rest;
         while (held >= kWordResidents) {
             size_t old = words_.size();
             for (size_t k = 0; k < words_.size(); k++)
-                if (words_[k].resident && !words_[k].move &&
+                if (words_[k].resident && !words_[k].rest && !words_[k].move &&
                     (old == words_.size() || words_[k].seen < words_[old].seen))
                     old = k;
             if (old == words_.size())
@@ -50361,12 +50362,12 @@ void App::words_rest(int64_t now)
         PageId hp = PageId::Hub;
         bool home = phase_ == Phase::Home && !pan_moving_ && !qp_front_ && now - focus_at_ >= kQuietMs &&
                     item_page(focus_, hp);
-        if (board::kWordResident && home) {
+        if (board::kWordResident && !board::kHomeWordsRest && home) {
             word_want(items_[focus_].name, header_style(hp), 0, true);
         } else if (kRestPair && phase_ == Phase::Page) {
             if (page_words_due(now))
                 page_words();
-        } else if (kRestPair && phase_ == Phase::Home && !pan_moving_ && !qp_front_) {
+        } else if (board::kHomeWordsRest && phase_ == Phase::Home && !pan_moving_ && !qp_front_) {
             if (page_words_due(now))
                 page_words();
             if (press_from_ == PressFrom::None && now - last_input_ >= kQuietMs && !animating(false) &&
@@ -50498,7 +50499,7 @@ void App::words_tick()
         } else if (!w.ready && (w.move || w.hold || w.rest || !resident) && !(waits && rest)) {
             int64_t at = prof::mono_ns();
             word_build(w);
-            resident = resident || (!w.move && !w.ready);
+            resident = resident || (!w.move && !w.rest && !w.ready);
             rest = rest || (waits && !w.ready);
             if (w.move)
                 word_ns_ = prof::mono_ns() - at;
@@ -50617,7 +50618,9 @@ void App::home_rest_all()
     rest_prune();
     TextStyle zs = home_zoom_style();
     bool asked = false, failed = false;
-    for (int item = 0; item < (int)items_.size() && !asked; item++) {
+    int count = (int)items_.size(), first = std::clamp(focus_, 0, std::max(0, count - 1));
+    for (int k = 0; k < count && !asked; k++) {
+        int item = (first + k) % count;
         PageId to = PageId::Hub;
         int have[2] = {-1, -1};
         if (!item_page(item, to) || !rest_finds(item, zs, have[0], have[1]) ||

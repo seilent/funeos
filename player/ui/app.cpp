@@ -980,7 +980,7 @@ constexpr int kMenuRects = 33;
 constexpr int kWholeDecays = 3;
 constexpr int64_t kNpVarWaitMs = 1000, kGoRestMs = 59;
 constexpr int64_t kNpPhonePollMs = 1000;
-constexpr int kNpPageParts = 4;
+constexpr int kNpPageParts = 8;
 #ifdef FD_GL
 constexpr int kRestKeys = 13;
 constexpr int64_t kNpExitWaitMs = 1000;
@@ -42026,7 +42026,7 @@ void App::np_page_step()
     if (!np_page_glyph_.empty() && now_ >= np_page_retry_at_)
         np_page_band_ = np_page_band_.unite(std::exchange(np_page_glyph_, Rect{}));
     if (!np_page_band_.empty())
-        np_page_land(id, kPortraitH / (animating() ? 2 * kNpPageParts : kNpPageParts));
+        np_page_land(id, kPortraitH / kNpPageParts);
 }
 
 void App::gpu_pins()
@@ -45134,7 +45134,7 @@ bool App::np_page_rows(PageId id, uint32_t serial, UnderKey& k, bool& built)
                 r.y1 = std::max(r.y0, owe.y0);
             sum += r.y1 - r.y0;
         }
-        if (sum > kPortraitH / kNpPageParts) {
+        if (sum > 2 * kPortraitH / kNpPageParts) {
             np_page_band_ = owe.unite(all);
             m = 0;
         }

@@ -58,6 +58,7 @@ private:
 
     std::deque<Token> tokens_;
     bool open_ = false, playing_ = false, last_playing_ = false;
+    bool loud_ = true, quiet_ = false, heard_ = false, sampled_ = false;
     uint32_t key_ = 0, stream_ = 0;
     int64_t pos_ = 0, dur_ = 0;
     SvcPlay cur_;

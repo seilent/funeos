@@ -69,6 +69,8 @@ void SvcPlays::start(const PlayEdge& e, const SvcPlayRow& row)
 {
     open_ = true;
     playing_ = last_playing_ = true;
+    quiet_ = sampled_ = false;
+    heard_ = loud_;
     key_ = e.key;
     stream_ = e.stream;
     pos_ = e.pos_ms;
@@ -84,7 +86,14 @@ void SvcPlays::start(const PlayEdge& e, const SvcPlayRow& row)
 
 void SvcPlays::finish(int64_t boot_ms, bool ended)
 {
-    int64_t end = ended && dur_ ? dur_ : last_playing_ && dur_ && dur_ - pos_ <= kSvcPlayEndMs ? dur_ : pos_;
+    if (!heard_) {
+        cur_ = SvcPlay();
+        open_ = false;
+        return;
+    }
+    int64_t end = pos_;
+    if (!quiet_ && dur_ && (ended || (last_playing_ && dur_ - pos_ <= kSvcPlayEndMs)))
+        end = dur_;
     cur_.end_boot = std::max(boot_ms, cur_.start_boot);
     cur_.end_ms = ms32(end);
     if (svc_play_id(cur_.play))
@@ -137,6 +146,7 @@ void SvcPlays::edge(const PlayEdge& e, const SvcPlayRow* row)
 
 void SvcPlays::sample(const PlaySample& s)
 {
+    loud_ = s.audible;
     if (!open_)
         return;
     if (!s.local || s.key != key_) {
@@ -145,13 +155,18 @@ void SvcPlays::sample(const PlaySample& s)
     }
     if (s.dur_ms > 0)
         dur_ = s.dur_ms;
-    if (!s.playing) {
+    bool was_quiet = quiet_;
+    quiet_ = s.playing ? !s.audible : quiet_;
+    heard_ = (heard_ && sampled_) || (s.playing && s.audible && !s.held);
+    sampled_ = true;
+    if (!s.playing || quiet_) {
         stop(s.boot_ms, s.pos_ms);
     } else if (!s.held && !playing_) {
         cur_.marks.push_back({s.boot_ms, ms32(s.pos_ms), true});
         playing_ = true;
     }
-    pos_ = s.pos_ms;
+    if (!quiet_ || !was_quiet)
+        pos_ = s.pos_ms;
     last_playing_ = s.playing;
 }
 

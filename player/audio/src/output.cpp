@@ -5069,7 +5069,8 @@ void Engine::output_loop()
             bool kept_rate = !lng && (ratio.staged() || next.staged()) && o.rate == orate &&
                              std::max<uint32_t>(2, r->fmt.channels) == info.channels;
             bool unjoin = fd::board::kHybrid && mx_.joined && mx_heavy(r->fmt);
-            if (!dop && !(r->fmt.pad & kDopFlag) && !unjoin && (kept_rate || sink_->retune(o, si))) {
+            if (!dop && !(r->fmt.pad & kDopFlag) && !unjoin && lng == can_long(r->fmt) &&
+                (kept_rate || sink_->retune(o, si))) {
                 fmt = r->fmt;
                 memcpy(rec_eqb, r->eqb, sizeof rec_eqb);
                 if constexpr (fd::board::kHybrid)

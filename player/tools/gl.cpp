@@ -922,6 +922,25 @@ void draw_cells(Gpu& g, const Prog& p, const GlDraw& d, const fd::GlCell* cells)
     corners(g, p, at, (GLsizei)(6 * n));
 }
 
+void draw_zoomed(Gpu& g, const GlDraw& d, const float* m, const fd::GlCell* cells, const fd::GlRect& r)
+{
+    const fd::GlRect& s = d.sub[0];
+    auto px = [&](int ax, int v, int from, int to) {
+        float at = m[ax ? 13 : 12] + m[ax ? 5 : 0] * (float)(v - from) / (float)(to - from);
+        return (int32_t)std::ceil((at + 1) * (ax ? g.vh : g.vw) / 2 - 0.5f);
+    };
+    for (const fd::GlCell *c = cells + fd::gl_cell_at(d), *end = c + fd::gl_cells(d); c < end; c++) {
+        fd::GlRect e{c->x0 > s.x0 ? std::max(r.x0, px(0, c->x0, s.x0, s.x1)) : r.x0,
+                     c->y0 > s.y0 ? std::max(r.y0, px(1, c->y0, s.y0, s.y1)) : r.y0,
+                     c->x1 < s.x1 ? std::min(r.x1, px(0, c->x1, s.x0, s.x1)) : r.x1,
+                     c->y1 < s.y1 ? std::min(r.y1, px(1, c->y1, s.y0, s.y1)) : r.y1};
+        if (e.x0 >= e.x1 || e.y0 >= e.y1)
+            continue;
+        scissor(g, e);
+        g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+}
+
 Buf& pic_at(Buf& b, int y)
 {
     Buf* at = &b;
@@ -933,7 +952,7 @@ Buf& pic_at(Buf& b, int y)
 
 fd::GlRect lift(fd::GlRect r, uint32_t top) { return {r.x0, r.y0 - (int32_t)top, r.x1, r.y1 - (int32_t)top}; }
 
-void draw(Gpu& g, const GlDraw& d, const fd::GlCell* cells = nullptr)
+void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r = {}, const fd::GlCell* cells = nullptr)
 {
     const Prog& p = prog_of(g, d);
     bool on = blend_of(d);
@@ -1007,7 +1026,9 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlCell* cells = nullptr)
     };
     setup(p);
     blend(g, on);
-    if (fd::gl_cells(d))
+    if (fd::gl_cells(d) && d.filter == GlFilter::Linear)
+        draw_zoomed(g, d, m, cells, r);
+    else if (fd::gl_cells(d))
         draw_cells(g, p, d, cells);
     else
         g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -1275,7 +1296,7 @@ void warm(Gpu& g)
     d.mode = fd::gl_cell_mode(0, 2);
     for (GlOp op : {GlOp::Quad, GlOp::ScrimMix}) {
         d.op = op;
-        draw(g, d, two);
+        draw(g, d, {}, two);
     }
     d.mode = 0;
     d.filter = GlFilter::Linear;
@@ -2409,7 +2430,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         if (d.op == GlOp::Mix)
             draw_mix(g, d, r);
         else
-            draw(g, d, gp::frame_cells(f));
+            draw(g, d, r, gp::frame_cells(f));
         draw_timed(g, i, at);
         if (issue)
             g.issue_us[i] = (float)(mono_us() - i_at);

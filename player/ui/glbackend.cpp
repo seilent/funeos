@@ -2632,7 +2632,7 @@ int GlBackend::ink_scan(int key, const MipView& v, std::initializer_list<const s
     for (size_t b = 0; b < bins; b++) {
         if (in[b] != kGlInkOwed)
             continue;
-        int r0 = top + (int)b * kGlInkRows, r1 = r0 + kGlInkRows;
+        int r0 = top + (int)b * kGlInkRows - 1, r1 = r0 + kGlInkRows + 2;
         bool owe = false;
         for (const std::vector<Rect>* list : owed)
             for (size_t i = 0; list && i < list->size() && !owe; i++)
@@ -2642,9 +2642,8 @@ int GlBackend::ink_scan(int key, const MipView& v, std::initializer_list<const s
         uint32_t ink = 0;
         for (int y = std::max(r0, v.r.y0); y < std::min(r1, v.r.y1) && ink != kGlInkAll; y++) {
             size_t a = (size_t)(y - v.oy) * v.stride + (size_t)(v.r.x0 - v.ox);
-            for (int x = 0, e = 0; x < w; x = e) {
-                int c = std::min((x + 1) / kGlInkW, kGlInkCols - 1);
-                e = c + 1 < kGlInkCols ? std::min(w, (c + 1) * kGlInkW - 1) : w;
+            for (int c = 0; c < kGlInkCols; c++) {
+                int x = std::max(c * kGlInkW - 2, 0), e = c + 1 < kGlInkCols ? std::min(w, (c + 1) * kGlInkW) : w;
                 if (ink >> c & 1)
                     continue;
                 uint32_t any = 0;
@@ -6122,9 +6121,13 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                             drawn += (int64_t)(q.x1 - q.x0) * (q.y1 - q.y0);
                 };
                 uint32_t cells = gl_cells(g);
-                int ox = (int)std::lround(x0) - g.sub[0].x0, oy = (int)std::lround(y0) - g.sub[0].y0;
+                float sx = (x1 - x0) / (float)std::max(g.sub[0].x1 - g.sub[0].x0, 1);
+                float sy = (y1 - y0) / (float)std::max(g.sub[0].y1 - g.sub[0].y0, 1);
+                auto px_at = [](float from, float s, int at) { return (int)std::lround(from + s * (float)at); };
                 for (const GlCell *k = cmd_.cells + gl_cell_at(g), *end = k + cells; k < end; k++)
-                    add(Rect{k->x0 + ox, k->y0 + oy, k->x1 + ox, k->y1 + oy}.intersect(c));
+                    add(Rect{px_at(x0, sx, k->x0 - g.sub[0].x0), px_at(y0, sy, k->y0 - g.sub[0].y0),
+                             px_at(x0, sx, k->x1 - g.sub[0].x0), px_at(y0, sy, k->y1 - g.sub[0].y0)}
+                            .intersect(c));
                 if (!cells)
                     add(c);
                 px += a;

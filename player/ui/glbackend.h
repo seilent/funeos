@@ -797,10 +797,10 @@ public:
     int ink_owed(int key, uint32_t layer, uint32_t version) const;
     void ink_owe(int key, Rect dirty)
     {
-        if (key <= 0 || key >= (int)ink_.size())
+        if (key <= 0 || key >= (int)ink_.size() || dirty.empty())
             return;
         std::vector<uint32_t>& in = ink_[(size_t)key];
-        for (int b = std::max(0, dirty.y0 / kGlInkRows); b < (int)in.size() && b * kGlInkRows < dirty.y1; b++)
+        for (int b = std::max(0, (dirty.y0 - 1) / kGlInkRows); b < (int)in.size() && b * kGlInkRows <= dirty.y1; b++)
             in[(size_t)b] = kGlInkOwed;
     }
     const uint32_t* ink(int key, int& bins) const;

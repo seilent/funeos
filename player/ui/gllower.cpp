@@ -128,6 +128,12 @@ bool solid(const GlDraw& g)
             (g.op == GlOp::Fill && (g.color >> 24) == 255));
 }
 
+float cell_scale(const GlDraw& g, float tw, float th)
+{
+    const GlRect& s = g.sub[0];
+    return std::fabs(g.m[0] * g.m[5]) * tw * th / (4.0f * (float)(s.x1 - s.x0) * (float)(s.y1 - s.y0));
+}
+
 uint32_t dim_color(const GlDraw& dim) { return (dim.alpha * 255 + 128) / 256 << 24 | (dim.color & 0xFFFFFF); }
 
 bool page_dim(GlFrameCmd& c, float tw, float th)
@@ -174,11 +180,11 @@ bool page_dim(GlFrameCmd& c, float tw, float th)
         if (!quad(g))
             return false;
         for (const GlCell *k = c.cells + gl_cell_at(g), *end = k + gl_cells(g); k < end; k++)
-            over += (float)(k->x1 - k->x0) * (float)(k->y1 - k->y0);
+            over += (float)(k->x1 - k->x0) * (float)(k->y1 - k->y0) * cell_scale(g, tw, th);
         if (!gl_cells(g))
             over += covers(g);
     }
-    if (over > tw * th)
+    if (over > tw * th + 1)
         return false;
     for (uint32_t i = 1; i + 1 < c.count; i++) {
         c.draws[i].op = GlOp::ScrimMix;
@@ -700,12 +706,25 @@ struct Lower {
         Rect ink[kInkCells];
         int n = 0, dx = (int)std::lround(fw[2]), dy = (int)std::lround(fw[5]);
         const double at1[9] = {1, 0, (double)dx, 0, 1, (double)dy, 0, 0, 1};
-        if (into || src.step != 1 || g.fmt != GlFmt::Premul || g.blend != GlBlend::Over ||
-            g.filter != GlFilter::Nearest || !std::equal(fw, fw + 9, at1))
+        if (into || src.step != 1 || g.fmt != GlFmt::Premul || g.blend != GlBlend::Over)
+            return false;
+        bool still = g.filter == GlFilter::Nearest && std::equal(fw, fw + 9, at1);
+        if (!still && (!(fw[0] > 0) || !(fw[4] > 0) || fw[1] != 0 || fw[3] != 0 || fw[6] != 0 || fw[7] != 0 ||
+                       fw[8] != 1 || g.filter != GlFilter::Linear))
             return false;
         int tx = src.tx - (int)src.x0, ty = src.ty - (int)src.y0;
-        Rect in = shifted(rect_of(g.clip), fx_int(tx - dx), fx_int(ty - dy)).intersect(rect_of(sub));
+        Rect in = rect_of(g.clip);
+        if (still) {
+            in = shifted(in, fx_int(tx - dx), fx_int(ty - dy));
+        } else {
+            auto low = [&](int v, int ax) { return (int)std::floor((v - fw[ax ? 5 : 2]) / fw[ax ? 4 : 0]) - 1; };
+            auto top = [&](int v, int ax) { return (int)std::ceil((v - fw[ax ? 5 : 2]) / fw[ax ? 4 : 0]) + 1; };
+            in = Rect{low(in.x0, 0) + tx, low(in.y0, 1) + ty, top(in.x1, 0) + tx, top(in.y1, 1) + ty};
+        }
+        in = in.intersect(rect_of(sub));
         bool own = !fs.rects(o.layer, rs, n);
+        if (!own && !still)
+            return false;
         if (own) {
             n = src.inked && src.ink && (cuts & kGlCutBands) ? ink_cells(src, sub, ink) : -1;
             if (n < 0)
@@ -733,8 +752,9 @@ struct Lower {
             return true;
         }
         GlDraw* p = c.count > 1 ? &c.draws[c.count - 2] : nullptr;
-        if (p && p->op == g.op && gl_cells(*p) && gl_cell_at(*p) + gl_cells(*p) == from && p->src[0] == g.src[0] &&
-            p->alpha == g.alpha && same(rect_of(p->sub[0]), rect_of(sub)) && std::equal(p->m, p->m + 16, g.m)) {
+        if (still && p && p->op == g.op && gl_cells(*p) && gl_cell_at(*p) + gl_cells(*p) == from &&
+            p->src[0] == g.src[0] && p->alpha == g.alpha && p->filter == g.filter &&
+            same(rect_of(p->sub[0]), rect_of(sub)) && std::equal(p->m, p->m + 16, g.m)) {
             from = gl_cell_at(*p);
             p->clip = gl_of(rect_of(p->clip).unite(rect_of(g.clip)));
             c.count--;

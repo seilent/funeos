@@ -174,8 +174,7 @@ inline bool cells_ok(const GlDraw& d, const GlCell* cells)
         return true;
     const GlRect &s = d.sub[0], &t = d.sub[1];
     uint32_t n = gl_cells(d);
-    if (!n || d.fmt != GlFmt::Premul || d.blend != GlBlend::Over || d.filter != GlFilter::Nearest ||
-        (t.x0 < t.x1 && t.y0 < t.y1) || !gl_upright(d.m))
+    if (!n || d.fmt != GlFmt::Premul || d.blend != GlBlend::Over || (t.x0 < t.x1 && t.y0 < t.y1) || !gl_upright(d.m))
         return false;
     int32_t y = 0;
     for (const GlCell *k = cells + gl_cell_at(d), *end = k + n; k < end; k++) {

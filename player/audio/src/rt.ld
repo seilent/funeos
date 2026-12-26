@@ -65,6 +65,7 @@ SECTIONS
         *(.text*._ZNK2fa4Sink4tailEv .text*._ZN2fa4Sink9push_tailEv)
         *(.text*._ZNK2fa4Sink8out_rateERKNS_9PcmFormatE)
         *(.text*._ZN2fa4Sink4stopEv)
+        *(.text*._ZN2fd3Md55blockEPKh* .text*._ZN2fd3Md56updateEPKv* .text*._ZN2fd3Md56digestEPh* .rodata*._ZN2fd3Md55kSineE*)
         */fa/width.o(.text._ZN2fa9width_run* .text._ZN2fa10width_coef* .text._ZN2fa13width_between* .text._ZN2fa10width_step*)
         */fa/tube.o(.text .text.* .rodata .rodata.*)
         *libc.a:calloc.lo(.text .text.* .rodata .rodata.*)

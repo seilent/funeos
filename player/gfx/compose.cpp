@@ -2016,6 +2016,27 @@ void premul565(const SurfaceT<R565, Rows>* under, const SurfaceT<R565, Rows>* ov
 }
 
 template <class F, class L>
+[[gnu::noinline]] void premul888_one(const SurfaceT<F, L>& layer, const uint8_t* alpha, const SurfaceT<F, L>& dst,
+                                     int a)
+{
+    int w = std::min(dst.w, layer.w), h = std::min(dst.h, layer.h);
+    for (int y = 0; y < h; y++) {
+        uint32_t* d = dst.row(y);
+        const uint32_t* s = layer.row(y);
+        const uint8_t* al = alpha + layer.row_at(y);
+        for (int x = 0; x < w;) {
+            if (!((uintptr_t)(al + x) & 3) && x + 4 <= w && !*(const PixPair*)(al + x)) {
+                x += 4;
+                continue;
+            }
+            if (int m = al[x])
+                d[x] = premul888(d[x], s[x], m, a);
+            x++;
+        }
+    }
+}
+
+template <class F, class L>
 void premul_impl(const SurfaceT<F, L>* under, const SurfaceT<F, L>* over, int mix_a, const SurfaceT<F, L>& layer,
                  const uint8_t* alpha, const SurfaceT<F, L>& dst, fx scale, int cx, int cy, int a, bool motion)
 {
@@ -2054,6 +2075,10 @@ void premul_impl(const SurfaceT<F, L>* under, const SurfaceT<F, L>* over, int mi
         else
             premul565<3>(under, over, mix_a, layer, alpha, dst, src_x.p, x0, x1, inv, cy, premul_on, a, ik);
     } else {
+        if (!under && premul_on && inv == kOne) {
+            premul888_one(layer, alpha, dst, a);
+            return;
+        }
         auto run = [&](auto mx) {
             for (int y = 0; y < dst.h; y++) {
                 T* row = dst.row(y);

@@ -259,6 +259,13 @@ public:
         dues_ = std::min(n, (int)std::size(due_));
         std::copy_n(slots, dues_, due_);
     }
+    void own_near(const uint16_t* slots, int n)
+    {
+        nears_ = 0;
+        for (int i = 0; i < n && nears_ < (int)std::size(near_); i++)
+            if (bound(slots[i]))
+                near_[nears_++] = slots[i];
+    }
     void open_rows(int rows, bool screen, GpuHand hand = {})
     {
         open_rows_ = rows;
@@ -301,7 +308,7 @@ private:
         int rows = 0, first = 0, gx = 0;
         uint32_t gnd = 0;
         Rect owed, wait;
-        int ahead = 0, cols = 0, slot = 0, stale0 = 0, stale1 = 0, done0 = 0, done1 = 0;
+        int ahead = 0, ink = 0, cols = 0, slot = 0, stale0 = 0, stale1 = 0, done0 = 0, done1 = 0;
         int pw = 0, ph = 0;
         bool prefix = false, rung = false, by_row = true;
         uint8_t kind = 0;
@@ -343,6 +350,11 @@ private:
     int owed_pick() const;
     static void kind_set(Slot& sl, uint8_t bits, bool on);
     static int stale_end(const Rec& b) { return b.whole ? b.stale1 : std::min(b.stale1, b.rows); }
+    static int copy_end(const Rec& b)
+    {
+        bool inks = b.whole && !(b.kind & (kSlotOpen | kSlotFirst | kSlotLate)) && b.ahead < b.ink;
+        return inks ? std::min(b.rows, b.ink) : b.rows;
+    }
     static void stale_add(Rec& b, int y0, int y1);
     static void stale_none(Rec& b);
     static void stale_cut(Rec& b, int y0, int y1);
@@ -373,8 +385,8 @@ private:
     uint32_t skips_ = 0, guard_ = 0, commits_ = 0;
     uint64_t upload_ = 0;
     int copy_lines_ = 0, open_rows_ = board::kGlOwnAhead, once_ = 0, once_rows_ = 0, once_least_ = 0;
-    uint16_t due_[4] = {};
-    int dues_ = 0, whole_lines_ = 0;
+    uint16_t due_[4] = {}, near_[8] = {};
+    int dues_ = 0, nears_ = 0, whole_lines_ = 0;
 };
 
 enum class GpuLand { Wait, Shown, Gone };

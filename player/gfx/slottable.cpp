@@ -183,7 +183,7 @@ bool SlotTable::adopt(int slot, uint32_t layer, uint32_t version, uint32_t done)
     b.prefix = b.dirty = false;
     b.first = b.ahead = b.gx = 0;
     b.gnd = 0;
-    b.rows = b.h;
+    b.rows = b.ink = b.h;
     b.cols = b.w;
     stale_none(b);
     rect_drop(b.id);
@@ -332,6 +332,8 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
             bool prefix = !sl.wrange && wait.empty() && (same ? b.prefix && dirty.y0 <= b.rows : dirty.y0 <= 0);
             b.ahead = !prefix || !same || dirty.x1 > b.cols ? 0 : std::min(b.ahead, dirty.y0);
             b.cols = same ? std::max(b.cols, dirty.x1) : dirty.x1;
+            bool fresh = !sl.wspan[j] && same_rect(sl.wbase[j], Rect{0, 0, b.w, b.h}) && !dirty.empty();
+            b.ink = same ? std::max(b.ink, dirty.y1) : fresh ? dirty.y1 : b.h;
             b.prefix = prefix;
             b.first = whole || !sl.wrange ? 0 : joined ? std::min(b.first, dirty.y0) : dirty.y0;
             if (whole)
@@ -363,8 +365,10 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
                     stale_add(b, at[i].y0, at[i].y1);
                 any = any || !at[i].empty();
             }
-            if (!any && bytes > 0)
+            if (!any && bytes > 0) {
                 stale_add(b, 0, b.h);
+                b.ink = b.h;
+            }
             b.wrote_at = commits_;
             if ((sl.kind & kSlotWatch) && log_frames_on()) {
                 timespec ts{};
@@ -850,7 +854,7 @@ void SlotTable::flat(int slot, int j, uint32_t seq, uint32_t layer, uint32_t ver
     Rec& b = slots_[slot - 1].b[j];
     b.layer = layer;
     b.version = version;
-    b.rows = b.h;
+    b.rows = b.ink = b.h;
     b.first = 0;
     b.owed = b.wait = {};
 }
@@ -866,7 +870,7 @@ void SlotTable::drop(int slot, int j)
     b.rows = b.first = 0;
     b.gx = 0;
     b.gnd = 0;
-    b.ahead = b.cols = 0;
+    b.ahead = b.ink = b.cols = 0;
     stale_add(b, 0, b.h);
     b.prefix = false;
     sl.band = sl.band == j ? -1 : sl.band;
@@ -928,6 +932,7 @@ void SlotTable::carry(int slot, uint32_t layer, uint32_t version, bool whole, in
     b.whole = whole;
     b.first = whole ? 0 : first;
     b.rows = whole ? b.h : rows;
+    b.ink = b.h;
     sl.cur = whole ? 0 : -1;
     sl.band = whole ? -1 : 0;
 }
@@ -989,7 +994,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
     commits_++;
     if constexpr (board::kGlUpSpans > 0)
         span_emit(c, seq);
-    int due = std::exchange(dues_, 0);
+    int due = std::exchange(dues_, 0), nears = std::exchange(nears_, 0);
     int once = std::exchange(once_, 0), share = std::exchange(once_rows_, 0);
     Slot* opened = bound(once) && !(slots_[once - 1].kind & kSlotOpen) ? &slots_[once - 1] : nullptr;
     bool pane = opened && once_pane_, stale = std::exchange(once_stale_, false);
@@ -1017,10 +1022,11 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 if (prefix) {
                     if (u == own || u->ahead >= u->rows)
                         continue;
-                    if (!own && room && u->cols > 0 && u->rows - u->ahead <= board::kGlOwnAhead) {
+                    if (int end = copy_end(*u); !own && room && u->cols > 0 && end - u->ahead <= board::kGlOwnAhead) {
                         own = u;
                         y0 = u->ahead;
-                        y1 = u->ahead = u->rows;
+                        y1 = end;
+                        u->ahead = u->rows;
                         copy_say("land", seq, *u, y0, y1);
                         continue;
                     }
@@ -1086,7 +1092,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
         if (own) {
             emit(*own, y0, y1, own->cols);
             if (own->cols >= own->w)
-                stale_cut(*own, y0, y1);
+                stale_cut(*own, y0, own->ahead);
         }
         for (int i = 0; i < np; i++) {
             emit(*parts[i].b, parts[i].y0, parts[i].y1, own_cols(*parts[i].b));
@@ -1123,13 +1129,17 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
         bool more = !own && room && !rect, open = false, by_hand = false;
         bool hand = screen_ && (quiet_ || quiet_late_) && hand_.ns >= kHandNs &&
                     (int32_t)(hand_.seq - hand_from_) >= 0 && np == 0 && word == kDueRows && !opened && share == 0;
-        for (size_t s = 0; more && s < (screen_ ? 4 : 3) * slots_.size(); s++) {
-            if (s == (quiet_ ? 2 : 3) * slots_.size() && hand && left < board::kGlOwnAhead + kFixed) {
+        const bool opens = std::any_of(slots_.begin(), slots_.end(),
+                                       [](const Slot& o) { return o.on && (o.kind & kSlotOpen); });
+        const size_t near = opens ? 0 : (size_t)nears, turn_n = near + slots_.size();
+        for (size_t s = 0; more && s < (screen_ ? 4 : 3) * turn_n; s++) {
+            if (s == (quiet_ ? 2 : 3) * turn_n && hand && left < board::kGlOwnAhead + kFixed) {
                 left = board::kGlOwnAhead + kFixed;
                 by_hand = true;
             }
-            Slot& sl = slots_[s % slots_.size()];
-            bool first = s < slots_.size(), wholes = !first && s < 2 * slots_.size(), late = s >= 3 * slots_.size();
+            const size_t at = s % turn_n;
+            Slot& sl = slots_[at < near ? near_[at] - 1u : at - near];
+            bool first = s < turn_n, wholes = !first && s < 2 * turn_n, late = s >= 3 * turn_n;
             if (!sl.on || !(sl.kind & (kSlotAhead | kSlotOpen)) || first != ((sl.kind & kSlotFirst) != 0) ||
                 late != ((sl.kind & kSlotLate) != 0) ||
                 (open && !(sl.kind & kSlotOpen)) || ((pane || first) && opened && &sl != opened) ||
@@ -1145,7 +1155,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 bool range = stale && &sl == opened, band = !b->prefix || range;
                 int run = b->done0 < b->done1 ? b->done0 : b->stale1;
                 int a = band ? b->stale0 : b->ahead;
-                int most = range ? std::min(stale_end(*b), run) : band ? run : b->rows;
+                int most = range ? std::min(stale_end(*b), run) : band ? run : copy_end(*b);
                 if (a >= most || (band ? !pane : b->cols <= 0) ||
                     (first && !b->whole && most - a < board::kGlOwnAhead))
                     continue;
@@ -1155,10 +1165,11 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 if (fit <= 0)
                     continue;
                 int e = std::min(most, a + std::min(fit, (range ? 2 : 1) * board::kGlOwnAhead));
+                int end = !band && e == most ? b->rows : e;
                 if (!band || (b->prefix && a <= b->ahead))
-                    b->ahead = std::max(e, band ? b->ahead : 0);
+                    b->ahead = std::max(end, band ? b->ahead : 0);
                 if (band || b->cols >= b->w)
-                    stale_cut(*b, a, e);
+                    stale_cut(*b, a, end);
                 if (j != both)
                     b->last = seq;
                 if (band ? b->stale0 >= b->stale1

@@ -1429,6 +1429,17 @@ int GlBackend::layer_keys(uint16_t layer, int* keys) const
     return n;
 }
 
+void GlBackend::near_copies()
+{
+    uint16_t keys[kNpLyrs];
+    int n = 0;
+    for (const WarmSet& w : sets_)
+        for (size_t i = 0; w.by == WarmBy::NpLyr && i < w.ids.size() && n < kNpLyrs; i++)
+            if (int k = id_key(w.ids[i]))
+                keys[n++] = (uint16_t)k;
+    table_.own_near(keys, n);
+}
+
 int GlBackend::copy_rows(uint16_t layer, Rect rows) const
 {
     int most = 0;
@@ -6034,6 +6045,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         if (issue_on_)
             cmd_.flags |= kGlCmdIssue;
         table_.quiet(o.quiet, o.quiet_late);
+        if constexpr (kCopyClasses > 0)
+            near_copies();
         GpuPost r = p.gpu_present(cmd_, pp, seq);
         if (issue_on_ && issue_go_ && r == GpuPost::Posted && --issue_np_ <= 0)
             issue_on_ = false;

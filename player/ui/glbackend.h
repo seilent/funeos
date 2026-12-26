@@ -1285,6 +1285,7 @@ private:
     void edge_end(const char* why);
     uint16_t layer_of(int key) const;
     int set_key(uint16_t layer) const;
+    void near_copies();
     bool in_sets(uint16_t layer) const;
     const WarmSet* first_set(uint16_t layer, const WarmSet* but) const;
     void union_keys(std::vector<uint16_t>& out) const;

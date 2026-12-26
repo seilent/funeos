@@ -23,6 +23,7 @@ struct UpdEnv {
     std::string ab_conf, cmdline;
     std::string data_dir = kUpdDataDir, model = kUpdModel, card_root;
     std::string run_dir = "/tmp/funeos", tmp_dir = "/tmp/funeos/update", version;
+    std::string start_reg = "/sys/devices/platform/mt-pmic/pmic_access";
     uint32_t own_seq = 0, image_seq = 0;
     bool test_ok = true, recovery = false;
     int battery_min = 30;
@@ -105,6 +106,7 @@ std::string part_prefix(const UpdEnv& env, const std::string& part, uint64_t n, 
                         const std::atomic<bool>* cancel = nullptr);
 bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha);
 bool charger_boot(const std::string& cmdline);
+std::string nwa_once(const UpdEnv& env, bool set);
 std::string upd_player_off(const char* tag);
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
                     const std::function<std::string(uint32_t)>& before = {}, const UpdWriter* writer = nullptr,

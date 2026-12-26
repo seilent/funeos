@@ -421,6 +421,28 @@ std::string nwa_tee(const UpdEnv& env, const UptHeader& h, const std::function<v
     return "";
 }
 
+std::string nwa_loader(const UpdEnv& env)
+{
+    static constexpr uint8_t kClears[] = {0x06, 0xf0, 0x30, 0x03, 0x10, 0x2b, 0x08, 0xbf, 0x4f, 0xf6,
+                                          0xef, 0x71, 0x08, 0xd0, 0x06, 0xf0, 0x40, 0x00, 0x80, 0xb2,
+                                          0x10, 0xb9, 0x0d, 0xb0, 0xbd, 0xe8, 0xf0, 0x8f, 0x4f, 0xf6,
+                                          0xbf, 0x71, 0x31, 0x40, 0x48, 0xf2, 0x2c, 0x00};
+    std::string dev = slot_part(env, "uboot", 0);
+    uint64_t n = dev.empty() ? 0 : part_bytes(env, dev);
+    int fd = n && n <= 4194304 ? ::open(dev.c_str(), O_RDONLY | O_CLOEXEC) : -1;
+    std::vector<uint8_t> b(fd >= 0 ? (size_t)n : 0);
+    size_t got = 0;
+    for (ssize_t r = 1; r > 0 && got < b.size(); got += r > 0 ? (size_t)r : 0)
+        r = pread(fd, b.data() + got, b.size() - got, (off_t)got);
+    if (fd >= 0)
+        close(fd);
+    if (b.empty() || got != b.size())
+        return "loader not read";
+    return std::search(b.begin(), b.end(), std::begin(kClears), std::end(kClears)) != b.end()
+               ? ""
+               : "layout: the loader does not clear the start bit";
+}
+
 std::string nwa_layout(const UpdEnv& env)
 {
     if constexpr (kRk)
@@ -433,7 +455,11 @@ std::string nwa_layout(const UpdEnv& env)
     bool boot = fd >= 0 && pread(fd, m, sizeof m, 0) == (ssize_t)sizeof m && memcmp(m, "ANDROID!", 8) == 0;
     if (fd >= 0)
         close(fd);
-    return boot ? "" : "layout: recovery does not read as a boot image";
+    if (!boot)
+        return "layout: recovery does not read as a boot image";
+    if constexpr (kNw)
+        return nwa_loader(env);
+    return "";
 }
 
 bool staged(const UpdEnv& env, const struct stat& st)
@@ -450,6 +476,85 @@ bool staged(const UpdEnv& env, const struct stat& st)
 
 }
 
+bool pmic_put(const UpdEnv& env, const std::string& s)
+{
+    int fd = ::open(env.start_reg.c_str(), O_WRONLY | O_CLOEXEC);
+    bool ok = fd >= 0 && write(fd, s.data(), s.size()) == (ssize_t)s.size();
+    if (fd >= 0)
+        close(fd);
+    return ok;
+}
+
+bool pmic_get(const UpdEnv& env, const char* at, uint32_t& v, std::string& raw)
+{
+    raw = pmic_put(env, std::string(at) + "\n") ? read_text(env.start_reg) : "";
+    if (raw.size() != 5 || raw.back() != '\n' || raw.find_first_not_of("0123456789ABCDEF") != 4)
+        return false;
+    raw.pop_back();
+    v = (uint32_t)strtoul(raw.c_str(), nullptr, 16);
+    return true;
+}
+
+bool start_get(const UpdEnv& env, uint32_t& v)
+{
+    std::string raw;
+    uint32_t key = 0;
+    return pmic_get(env, "8028", key, raw) && key == 0xa357 && pmic_get(env, "802c", v, raw) && v != key;
+}
+
+std::string nwa_form(const UpdEnv& env)
+{
+    struct Known {
+        const char* at;
+        uint32_t value;
+    };
+    std::string seen;
+    bool ok = false;
+    for (int i = 0; i < 3 && !ok; i++) {
+        if (i)
+            usleep(20000);
+        ok = true;
+        seen.clear();
+        for (const Known& k : {Known{"8028", 0xa357}, Known{"8036", 0x9136}, Known{"802c", UINT32_MAX}}) {
+            uint32_t v = 0;
+            std::string raw;
+            char back[12];
+            bool read = pmic_get(env, k.at, v, raw);
+            snprintf(back, sizeof back, "%04X", v);
+            ok = ok && read && raw == back && (k.value == UINT32_MAX || v == k.value);
+            seen += seen.empty() ? "" : ", ";
+            seen += std::string(k.at) + " '" + raw + "' as " + std::to_string(v) + " decimal";
+        }
+    }
+    fprintf(stderr, "funeos-update: start bits: %s%s\n", seen.c_str(), ok ? "" : ", not the known form");
+    return ok ? "" : "layout: start bits not in the known form";
+}
+
+std::string nwa_once(const UpdEnv& env, bool set)
+{
+    constexpr uint32_t kOnce = 0x10, kStarts = 0x2030;
+    if constexpr (!kNw)
+        return "";
+    uint32_t v = 0;
+    if (!start_get(env, v))
+        return "start bits not read";
+    const uint32_t want = set ? kOnce : 0;
+    for (int i = 0; (v & kStarts) != want && i < 3; i++) {
+        char s[16];
+        snprintf(s, sizeof s, "802c %x\n", (v & ~kStarts) | want);
+        if (!pmic_put(env, s) || !pmic_put(env, "803c 1\n"))
+            return "start bits not written";
+        usleep(100000);
+        if (!start_get(env, v))
+            return "start bits not read back";
+    }
+    if ((v & kStarts) == want)
+        return "";
+    char s[64];
+    snprintf(s, sizeof s, "start bits read 0x%04X, want 0x%04X", v & kStarts, want);
+    return s;
+}
+
 std::string nwa_running(const UpdEnv& env, const std::string& path, const UptHeader& head, uint64_t& seq,
                         const std::atomic<bool>* cancel)
 {
@@ -464,6 +569,8 @@ std::string nwa_running(const UpdEnv& env, const std::string& path, const UptHea
 std::string nwa_fit(const UpdEnv& env, const UptHeader& head)
 {
     std::string w = nwa_layout(env);
+    if (kNw && w.empty())
+        w = nwa_form(env);
     if (w.empty()) {
         std::string m = nwa_model(env);
         w = m.empty() ? nwa_tee(env, head, {}) : "model: " + m;
@@ -500,8 +607,22 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         return "file not in " + env.data_dir;
     } else {
         std::string w = nwa_layout(env);
-        if (!w.empty())
+        if (kNw && w.empty())
+            w = nwa_form(env);
+        if (kNw && w.empty())
+            w = nwa_once(env, false);
+        if (!w.empty()) {
+            uint8_t s[kMiscSector];
+            UpdRecord left;
+            if (kNw && sector_read(env.misc, s, env.io) == AbError::Ok && rec_decode(s, left) == RecRead::Mine &&
+                left.state == RecState::Armed) {
+                bcb_compose(s, BcbCommand::Clear);
+                AbError c = sector_write(env.misc, s, env.io);
+                if (c != AbError::Ok)
+                    w += std::string(", misc: ") + ab_error_name(c);
+            }
             return w;
+        }
     }
     std::string name = base_of(file);
     if (name.empty() || name.size() >= kRecFile)
@@ -644,10 +765,22 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         if (!kept && !part_put(writer->fd, 0, p9, writer->size, writer->sha, {}, env.io))
             return "recovery not written";
     }
-    if constexpr (kRk) {
+    if constexpr (kRk || kNw) {
         bcb_compose(s, BcbCommand::Clear, "", &r);
         e = sector_write(env.misc, s, env.io);
-        return e == AbError::Ok ? "" : std::string("misc: ") + ab_error_name(e);
+        if (e != AbError::Ok)
+            return std::string("misc: ") + ab_error_name(e);
+        std::string w = kNw ? nwa_once(env, true) : "";
+        if (!w.empty()) {
+            std::string left = nwa_once(env, false);
+            if (!left.empty())
+                w += ", undo: " + left;
+            bcb_compose(s, BcbCommand::Clear);
+            e = sector_write(env.misc, s, env.io);
+            if (e != AbError::Ok)
+                w += std::string(", misc: ") + ab_error_name(e);
+        }
+        return w;
     }
     bcb_compose(s, BcbCommand::Recovery, "", &r);
     e = sector_write(env.misc, s, env.io);
@@ -934,7 +1067,7 @@ private:
 bool Engine::put(BcbCommand c, const std::string& word, bool rec)
 {
     uint8_t s[kMiscSector];
-    if constexpr (kRk)
+    if (kRk || (kNw && r_.state == RecState::Armed))
         c = BcbCommand::Clear;
     bcb_compose(s, c, word, rec ? &r_ : nullptr);
     AbError e = sector_write(env_.misc, s, env_.io);
@@ -1118,9 +1251,9 @@ bool Engine::battery(UpdEnd& end)
                 "% or a charger");
         if (cap != shown) {
             show("waiting for charge", r_.state == RecState::Writing,
-                 inst                                    ? UpdKey::Back
-                 : kAb && r_.state == RecState::Armed ? UpdKey::Cancels
-                                                      : UpdKey::PowersOff,
+                 inst                                  ? UpdKey::Back
+                 : !kRk && r_.state == RecState::Armed ? UpdKey::Cancels
+                                                       : UpdKey::PowersOff,
                  cap);
             if (inst)
                 say("battery " + std::to_string(cap));
@@ -1134,7 +1267,7 @@ bool Engine::battery(UpdEnd& end)
                 end = refuse("battery under " + std::to_string(env_.battery_min) + "%");
                 return false;
             }
-            if ((kAb || kRk) && r_.state == RecState::Armed) {
+            if (r_.state == RecState::Armed) {
                 end = keep("battery");
                 return false;
             }

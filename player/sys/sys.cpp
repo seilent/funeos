@@ -1074,7 +1074,7 @@ bool Sys::update_check(const std::string& path)
     const UpdEnv* env = upd_env_;
     if constexpr (board::card_stage(board::kUpdateKind))
         env = stage_env(sd_.paths());
-    if (card_changing() || card_run() ||
+    if (card_changing() || card_run() || (board::card_stage(board::kUpdateKind) && arm_.arming()) ||
         !upt_.start(upt_root_, board::card_image(board::kUpdateKind) ? image_floor() : upt_floor_, env, at))
         return false;
     upt_want_ = at;

@@ -8,6 +8,7 @@ export PATH=/sbin:/usr/sbin:/bin:/usr/bin
 
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
+funeos-writer once
 mount -t tmpfs -o mode=0755,nosuid,noexec,size=1m tmpfs /dev
 mknod -m 600 /dev/console c 5 1
 mknod -m 666 /dev/null c 1 3

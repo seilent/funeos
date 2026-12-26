@@ -10,7 +10,7 @@ std::string upt_arm_text(const std::string& why)
 {
     if constexpr (board::kUpdateKind == board::UpdateKind::RkRec) {
         if (why.rfind("logo entry ", 0) == 0)
-            return "this update needs the computer installer";
+            return "install it from a computer";
     }
     if constexpr (board::card_stage(board::kUpdateKind)) {
         if (why.rfind("heads: ", 0) == 0) {
@@ -35,8 +35,12 @@ std::string upt_arm_text(const std::string& why)
         return f + " is older";
     if (why.rfind("model:", 0) == 0)
         return "model unknown, use a computer";
+    if (why.rfind("layout: the loader ", 0) == 0 || why.rfind("layout: start bits ", 0) == 0)
+        return "install it from a computer";
     if (why.rfind("layout: ", 0) == 0)
         return "installed firmware unknown, use a computer";
+    if (why.rfind("loader not read", 0) == 0)
+        return "installed firmware unreadable";
     if (why == "no file" || why.rfind("file not in ", 0) == 0)
         return f + " not found";
     if (why.rfind("container: ", 0) == 0 || why.rfind("statement seq ", 0) == 0 || why == "another version" ||
@@ -45,7 +49,7 @@ std::string upt_arm_text(const std::string& why)
     if (why == "the player update was not removed")
         return "player update not removed";
     if (why.rfind("tee entry ", 0) == 0 || why == "no writer")
-        return "this update needs the computer installer";
+        return "install it from a computer";
     return "it did not start";
 }
 
@@ -59,7 +63,7 @@ std::string upt_result_text(const std::string& word)
         if (word == "model")
             return "model unknown, use a computer";
         if (word == "tee")
-            return "this update needs the computer installer";
+            return "install it from a computer";
     }
     static const std::pair<const char*, const char*> words[] = {
         {"interrupted", "stopped before it began"},

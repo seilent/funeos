@@ -36,7 +36,7 @@ static_assert(fd::kWriterIface == 1 && fd::kRecVersion == 1);
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-writer run|early\n");
+    fprintf(stderr, "usage: funeos-writer run|early%s\n", kRk ? "" : "|once");
     return 64;
 }
 
@@ -185,11 +185,18 @@ int main(int argc, char** argv)
 {
     if (argc == 2 && strcmp(argv[1], "early") == 0)
         return early();
-    if (argc != 2 || strcmp(argv[1], "run") != 0)
+    bool once = !kRk && argc == 2 && strcmp(argv[1], "once") == 0;
+    if (!once && (argc != 2 || strcmp(argv[1], "run") != 0))
         return usage();
     if (getppid() != 1) {
         fprintf(stderr, "funeos-writer: run only from the writer ramdisk's /init\n");
         return 64;
+    }
+    if (once) {
+        std::string w = fd::nwa_once(fd::UpdEnv{}, false);
+        if (!w.empty())
+            say("funeos-writer: " + w);
+        return w.empty() ? 0 : 1;
     }
     fd::mkdirs(kRun);
     if constexpr (!kRk)
@@ -198,6 +205,11 @@ int main(int argc, char** argv)
     env.run_dir = kRun;
     env.tmp_dir = std::string(kRun) + "/update";
     env.battery_min = fd::update_battery_min();
+    if constexpr (!kRk) {
+        std::string w = fd::nwa_once(env, false);
+        if (!w.empty())
+            say("funeos-writer: " + w);
+    }
     std::vector<int> fds = keys();
     std::vector<std::string> shown;
     std::string data = std::string(kRun) + "/mnt-data";

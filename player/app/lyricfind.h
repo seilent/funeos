@@ -76,7 +76,7 @@ private:
     void send(int64_t now);
     void next(bool answered);
     void lose(FindState st);
-    void got(const NetDone& d);
+    void got(int64_t now, const NetDone& d);
     void take_hits();
     void put(const FindHit& h);
     LrcJob job(LrcJob::Kind k);
@@ -95,7 +95,7 @@ private:
     uint32_t track_ = kNone, job_ = 0, seq_ = 0;
     size_t at_ = 0;
     int64_t from_ = -1, up_at_ = -1, ring_from_ = -1, kept_ = -1;
-    bool held_ = false, kick_ = false, quiet_ = false, answered_ = false;
+    bool held_ = false, kick_ = false, quiet_ = false, answered_ = false, reasked_ = false;
 };
 
 }

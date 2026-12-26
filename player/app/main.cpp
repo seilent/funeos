@@ -18969,6 +18969,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     bool scrob_woke = false, fetch_woke = false, sign_woke = false, find_woke = false, scrob_viewed = false;
     int64_t scrob_next = 0, fetch_next = 0, sign_next = 0, find_next = 0;
     ScrobSignFacts sign_facts;
+    auto net_time_set = [&](int64_t at) {
+        int64_t ws = net_clock.wall_target((int64_t)time(nullptr));
+        if (ws >= 0)
+            app.sntp_clock(ws, playlog.zone_s(), at);
+        return ws >= 0;
+    };
     auto mtp_moves_end = [&]() {
         std::vector<M3uMove> moves;
         if (rd.safe)
@@ -20019,9 +20025,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     app.zone_tick(nms);
                     net_clock.set_zone(playlog.has_zone(), playlog.zone_s());
 #if FD_NET
-                    if (int64_t ws = net_clock.wall_target((int64_t)time(nullptr)); ws >= 0)
-                        app.sntp_clock(ws, playlog.zone_s(), nms);
-                    else if (playlog.has_zone() && net_clock.agreed_s() >= 0)
+                    if (!net_time_set(nms) && playlog.has_zone() && net_clock.agreed_s() >= 0)
                         app.clock_agreed();
                     if (svc)
                         svc->set_clock(net_clock.tls_now() * 1000, (uint8_t)net_clock.source(),
@@ -20669,6 +20673,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         companion.poll(nms);
 #if FD_NET
+        if (fetch_woke || find_woke)
+            net_time_set(nms);
         if (scrob && (scrob_woke || nms >= scrob_next)) {
             scrob_woke = false;
             bool ring = !engine || !player.playing() || engine->ring_raised();

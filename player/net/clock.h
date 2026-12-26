@@ -27,6 +27,7 @@ public:
     int64_t tls_now() const;
     int64_t utc_ms(ClockSource& src) const;
     bool tls_known() const;
+    bool wants_sntp() const;
     ClockSource source() const;
     bool agreed_once() const;
     int64_t anchor_s() const;
@@ -37,6 +38,8 @@ public:
     int64_t wall_target(int64_t wall_s) const;
     bool sntp_off(int64_t wall_s) const;
     bool distrust();
+    bool doubt();
+    void trust();
     int64_t floor_s() const { return floor_; }
 
     static constexpr int64_t kAgreeS = 300;
@@ -61,6 +64,7 @@ private:
     mutable std::mutex mu_;
     Mark anchor_, seen_, sntp_, boot_strap_;
     bool zone_known_ = false, sntp_agrees_ = false, distrusted_ = false, wall_bad_ = false, agreed_once_ = false;
+    bool cert_doubt_ = false, date_doubt_ = false;
     int32_t zone_ = 0;
     uint32_t link_ = 0, sntp_link_ = 0;
 };

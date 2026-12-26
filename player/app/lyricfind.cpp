@@ -83,6 +83,7 @@ void LyricFind::begin(Step s, FindState st)
     view_.state = st;
     view_.seq++;
     from_ = -1;
+    reasked_ = false;
     kick_ = true;
 }
 
@@ -223,7 +224,7 @@ void LyricFind::lose(FindState st)
         end(st);
 }
 
-void LyricFind::got(const NetDone& d)
+void LyricFind::got(int64_t now, const NetDone& d)
 {
     if (!req_ || d.id != req_)
         return;
@@ -231,6 +232,10 @@ void LyricFind::got(const NetDone& d)
     std::shared_ptr<Body> sink = std::move(sink_);
     log_info("funeos: lyric search answer %s http %d, %llu bytes\n", net_result_name(d.result), d.resp.status,
              (unsigned long long)d.bytes);
+    if (d.dated && !reasked_ && (!o_.net->clock().wants_sntp() || o_.net->time_waits(now - up_at_))) {
+        reasked_ = true;
+        return;
+    }
     if (d.result != NetResult::Ok || d.over_cap || !status_ok(d.resp.status)) {
         next(false);
         return;
@@ -298,7 +303,7 @@ void LyricFind::tick(int64_t now, const FindFacts& f)
             d = std::move(box_->done.front());
             box_->done.pop_front();
         }
-        got(d);
+        got(now, d);
     }
     if (f.up && up_at_ < 0)
         up_at_ = now;
@@ -347,7 +352,7 @@ void LyricFind::tick(int64_t now, const FindFacts& f)
         return;
     if (!f.ring && now - ring_from_ < kScrobRingWaitMs)
         return;
-    if (!o_.net->clock().tls_known() && now - up_at_ < o_.net->sntp_wait_ms())
+    if (o_.net->time_waits(now - up_at_))
         return;
     send(now);
 }

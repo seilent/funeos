@@ -148,6 +148,7 @@ struct NetService::Req {
     HttpResponse resp;
     std::string suite, version;
     bool resumed = false, over_cap = false, wrote = false, resend_refused = false, peer_closed = false;
+    bool dated = false;
     ~Req()
     {
         scrub(r.body);
@@ -430,6 +431,8 @@ int64_t NetService::sntp_wait_ms() const
 {
     return o_.sntp_ms + (o_.sntp_retry_ms.empty() ? 0 : o_.sntp_retry_ms.back() + o_.sntp_ms);
 }
+
+bool NetService::time_waits(int64_t up_ms) const { return clock_->wants_sntp() && up_ms < sntp_wait_ms(); }
 
 void NetService::reload()
 {
@@ -993,10 +996,17 @@ void NetService::handshake(Conn* c)
     if (io != TlsIo::Done) {
         char f[24];
         snprintf(f, sizeof f, " flags 0x%08x", c->t->flags());
-        if (c->anchor && !c->bootstrap && c->t->time_only() && clock_->distrust())
+        bool dates = !c->bootstrap && c->t->time_only(), dated = false;
+        if (dates && c->anchor && clock_->distrust()) {
             line("tls time refused by %s, back to the floor", c->host.c_str());
-        if (c->owner)
+        } else if (dates && clock_->doubt()) {
+            dated = true;
+            line("tls time refused by %s, wall clock in doubt", c->host.c_str());
+        }
+        if (c->owner) {
             c->owner->peer_closed = io == TlsIo::Closed && !c->t->flags();
+            c->owner->dated = dated;
+        }
         conn_fail(c, NetResult::TlsError,
                   "handshake " + (io == TlsIo::Closed ? std::string("closed") : tls_error_text(c->t->error())) + f);
         return;
@@ -1158,6 +1168,8 @@ bool NetService::on_head(Req* r)
     r->headed = true;
     const std::string *d = r->resp.header("date"), *age = r->resp.header("age");
     int64_t utc;
+    if (!r->r.bootstrap && r->c && r->c->t && !r->c->t->cleared() && !r->c->t->resumed())
+        clock_->trust();
     if (d && http_date(*d, utc) && r->c && r->c->t) {
         bool first = r->redirects == 0, sure = !r->r.bootstrap && !r->c->t->cleared(), fresh = !age || *age == "0";
         if (r->r.bootstrap && first)
@@ -1444,6 +1456,7 @@ void NetService::finish(Req* r, NetResult res, const std::string& why)
     d.wrote = r->wrote;
     d.resend_refused = r->resend_refused;
     d.peer_closed = r->peer_closed;
+    d.dated = r->dated;
     if (r->st == Req::St::Queued) {
         auto it = std::find(queue_.begin(), queue_.end(), r);
         if (it != queue_.end())

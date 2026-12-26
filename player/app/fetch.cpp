@@ -293,6 +293,7 @@ void Fetch::set_take(uint8_t bit, int64_t now, const FetchFacts& f)
         if (o_.raise)
             o_.raise(kScrobRingMs);
         linger_brought_ = false;
+        reasked_ = false;
     }
     if ((bit == kTakePlay || bit == kTakeCharge) && !f.s.up && o_.scrob)
         o_.scrob->radio_took(f.s.wall);
@@ -1423,7 +1424,7 @@ void Fetch::step(int64_t now, const FetchFacts& f)
         return;
     if (!f.s.ring && (ring_from_ < 0 || now - ring_from_ < kScrobRingWaitMs))
         return;
-    if (!o_.net->clock().tls_known() && (up_at_ < 0 || now - up_at_ < o_.net->sntp_wait_ms()))
+    if (o_.net->time_waits(up_at_ < 0 ? 0 : now - up_at_))
         return;
     read_list();
     bool push = o_.art->pushing();
@@ -1583,6 +1584,10 @@ void Fetch::got(int64_t now, NetDone& d)
     if (!w || !w->has_a || d.result == NetResult::Cancelled || d.result == NetResult::NoNetwork ||
         w->src >= srcs_.size())
         return;
+    if (d.dated && !reasked_ && (!o_.net->clock().wants_sntp() || o_.net->time_waits(now - up_at_))) {
+        reasked_ = true;
+        return;
+    }
     FetchSource& s = *srcs_[w->src];
     Gate& g = gate_of(*w);
     int st = d.resp.status;

@@ -53,8 +53,11 @@ bool NetClock::confirm(int64_t utc_s)
     std::lock_guard<std::mutex> l(mu_);
     if (anchor_.on || (seen_.on && sntp_agrees_))
         return false;
+    int64_t b = boot(), ms;
+    if (pick(b, ms) == ClockSource::Wall)
+        date_doubt_ = std::llabs(ms - utc_s * 1000) > kAgreeS * 1000;
     bool was = sntp_agrees_;
-    seen_ = {true, utc_s * 1000, boot()};
+    seen_ = {true, utc_s * 1000, b};
     agree(seen_);
     return sntp_agrees_ && !was;
 }
@@ -79,6 +82,7 @@ bool NetClock::sntp(int64_t utc_ms)
         return false;
     sntp_ = {true, utc_ms, boot()};
     sntp_link_ = link_;
+    cert_doubt_ = date_doubt_ = false;
     agree(anchor_.on ? anchor_ : seen_);
     return true;
 }
@@ -159,6 +163,14 @@ ClockSource NetClock::source() const
 
 bool NetClock::tls_known() const { return source() != ClockSource::Floor; }
 
+bool NetClock::wants_sntp() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    int64_t ms;
+    ClockSource s = pick(boot(), ms);
+    return s == ClockSource::Floor || (s == ClockSource::Wall && (cert_doubt_ || date_doubt_));
+}
+
 bool NetClock::agreed_once() const
 {
     std::lock_guard<std::mutex> l(mu_);
@@ -195,6 +207,22 @@ bool NetClock::distrust()
     sntp_agrees_ = false;
     boot_strap_ = Mark();
     return true;
+}
+
+bool NetClock::doubt()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    int64_t ms;
+    if (pick(boot(), ms) != ClockSource::Wall)
+        return false;
+    cert_doubt_ = true;
+    return true;
+}
+
+void NetClock::trust()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    cert_doubt_ = false;
 }
 
 int64_t NetClock::sntp_s(bool agreed) const

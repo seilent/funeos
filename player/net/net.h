@@ -76,6 +76,7 @@ struct NetDone {
     uint64_t bytes = 0;
     std::string error, suite, version;
     bool resumed = false, reused = false, over_cap = false, wrote = false, resend_refused = false, peer_closed = false;
+    bool dated = false;
 };
 using NetDoneFn = std::function<void(const NetDone&)>;
 
@@ -132,6 +133,7 @@ public:
     uint32_t holds() const;
     bool page() const;
     int64_t sntp_wait_ms() const;
+    bool time_waits(int64_t up_ms) const;
     NetStats stats() const;
     NetClock& clock() { return *clock_; }
     const NetClock& clock() const { return *clock_; }

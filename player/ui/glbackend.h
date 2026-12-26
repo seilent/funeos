@@ -816,6 +816,7 @@ public:
     static constexpr int cells_texts() { return kGpuTexts; }
     static constexpr int cells_widest(int w) { return board::kGlUpSpans > 0 && !board::kGlReadOut ? w / 2 : w; }
     int64_t cells_rest() const { return kGpuRestTick - ahead_used_; }
+    static constexpr int64_t open_tick() { return 4 * kGpuUpRate; }
     void cells_spent(int64_t bytes) { spend(bytes, Spend::Ahead); }
     void cells_drop() { warm_layers(WarmBy::SaverText, Warm::Rest, nullptr, nullptr, 0); }
     static constexpr bool draws_saver() { return !board::kGlReadOut; }

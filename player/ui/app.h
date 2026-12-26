@@ -3915,6 +3915,10 @@ private:
     void saver_show(Frame& f, Presenter& p, int64_t now, bool gpu = kSaverGpu, Frame* plain = nullptr);
     bool mv_gpu() const { return kMvGpu && saver_.mv() && saver_.strips_on() && backend_.gpu_on(); }
     bool mv_wake() const { return kMvGpu && wake_mv_ && sv_gpu(); }
+    bool mv_opens(int64_t now) const
+    {
+        return mv_gpu() && over_ == Over::None && saver_.shown() && saver_.moving(now) && saver_.mv_owes(now);
+    }
     bool mv_page(bool mv) const
     {
         return kMvGpu && mv && saver_.strips_only() && backend_.gpu_on() && phase_ == Phase::Np && np_.by_ops();

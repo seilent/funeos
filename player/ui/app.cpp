@@ -19262,15 +19262,19 @@ bool App::mv_waits(int64_t now)
     bool page = sv_fade_wait(now);
     if (!saver_.shown() || mv_wait_at_ < 0)
         return page && saver_.shown();
+    saver_.step(now);
+    saver_.mv_probe(now, Saver::kMvTail + Saver::kMvMore);
     auto owed = [&] { return saver_.mv_ground_image() && !saver_.mv_ground_shown(); };
+    int64_t room = std::max<int64_t>(backend_.cells_rest(), 0), left = room;
     if (owed()) {
-        int64_t room = std::max<int64_t>(backend_.cells_rest(), 0), left = room;
         for (int i = 0; i < Saver::kMvHalves; i++)
             backend_.master_warm(saver_src_, (uint16_t)(Saver::kMvHalf + i), saver_.mv_half_ver(), left);
-        backend_.cells_spent(room - left);
         mv_ground_in();
     }
     bool cover = owed() && now - mv_wait_at_ < kHoldCapMs;
+    if ((page || cover) && over_ == Over::None)
+        strips_put(left);
+    backend_.cells_spent(room - left);
     saver_.fade_hold(now);
     if (!page && !cover)
         mv_wait_at_ = -1;
@@ -38870,7 +38874,7 @@ void App::tick_at(int64_t now, bool frame_only)
     bool hold_rest = !style_on() && !pan_moving_ && !pan_drag_ &&
                      (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && !finger_ && !down_tick_ &&
                      undrawn_ >= 2 && backend_.holding() && !(input_waiting_ && input_waiting_());
-    backend_.hold_tick(hold_rest ? gpu_rest_tick_ : 0);
+    backend_.hold_tick(hold_rest ? gpu_rest_tick_ : mv_opens(now) ? Backend::open_tick() : 0);
     hold_take_ = hold_rest ? std::min(backend_.twins_owed(), gpu_rest_tick_) : 0;
     if (!pan_moving_ && !pan_drag_) {
         bool up = gpu_p_ && gpu_p_->gpu_up(), moving = rest_animating();

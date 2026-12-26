@@ -517,6 +517,7 @@ public:
     void mv_lift_ops(Frame& f, int n, int w, int grey) const;
     void mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const;
     void mv_probe(int64_t now, int tail);
+    bool mv_owes(int64_t now) const;
     void mv_sheet(const Frame& in, Frame& out, int64_t now, uint16_t layer);
     bool mv_layer(uint16_t id, LayerRef& r) const;
     static int mv_w();

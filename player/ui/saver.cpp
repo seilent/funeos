@@ -26008,6 +26008,13 @@ void Saver::mv_marks()
     }
 }
 
+bool Saver::mv_owes(int64_t now) const
+{
+    return std::any_of(strips_.begin(), strips_.end(), [&](const StripPic& p) {
+        return p.name.of == StripOf::Mv && !p.sent && p.due <= now + ms(tok::motion_saverFade);
+    });
+}
+
 void Saver::mv_probe(int64_t now, int tail)
 {
     if (!mv_on_ || !strips_on())

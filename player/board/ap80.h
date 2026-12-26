@@ -323,6 +323,7 @@ constexpr int kMtpId = 0;
 constexpr int kMtpUsbBuffer = 0x10000;
 constexpr const char* kUserArea = "";
 constexpr int kWebId = 0;
+constexpr bool kWebNoNet = false;
 constexpr const char* kWebRoot = "/usr/share/funeos";
 constexpr int kDhcpId = 0;
 constexpr const char* kUnitIdFile = "";

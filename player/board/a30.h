@@ -345,6 +345,7 @@ constexpr int kMtpUsbBuffer = 0x4000;
 constexpr const char* kUserArea = "/data/media";
 constexpr int kGlId = 1030;
 constexpr int kWebId = 1061;
+constexpr bool kWebNoNet = false;
 constexpr const char* kWebRoot = "/usr/libexec/funeos-web";
 constexpr int kDhcpId = 1062;
 constexpr const char* kUnitIdFile = "/sys/block/mmcblk0/device/cid";

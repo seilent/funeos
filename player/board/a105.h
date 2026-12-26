@@ -335,6 +335,7 @@ constexpr int kMtpUsbBuffer = 0x4000;
 constexpr const char* kUserArea = "/data/media";
 constexpr int kGlId = 1030;
 constexpr int kWebId = 1061;
+constexpr bool kWebNoNet = false;
 constexpr const char* kWebRoot = "/usr/share/funeos";
 constexpr int kDhcpId = 0;
 constexpr int kReadOpenId = 1063;

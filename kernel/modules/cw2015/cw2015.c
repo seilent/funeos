@@ -14,6 +14,7 @@
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/mutex.h>
+#include <linux/notifier.h>
 #include <linux/power_supply.h>
 #include <linux/slab.h>
 #include <linux/string.h>
@@ -38,6 +39,10 @@ extern struct i2c_client *i2c_register_device(struct i2c_board_info *info, int b
 
 #define SIZE_BATINFO		64
 
+#define POLL_MS			5000
+#define RETRY_MS		1000
+#define FULL_POLLS		(420 * 1000 / POLL_MS)
+
 #define HIGH_SOC_SHORT		0x80
 #define HIGH_SOC_MASK		0x7f
 
@@ -51,6 +56,7 @@ struct cw_battery {
 	struct delayed_work battery_delay_work;
 	struct cw_bat_platform_data *plat_data;
 	struct power_supply *rk_bat;
+	struct notifier_block psy_notif;
 	int charger_mode;
 	int capacity;
 	int voltage;
@@ -58,6 +64,7 @@ struct cw_battery {
 	int time_to_empty;
 	int change;
 	bool failing;
+	bool asleep;
 	bool over_100;
 };
 
@@ -272,7 +279,7 @@ static int cw_get_capacity(struct cw_battery *cw_bat, int *capacity)
 	if (cw_bat->charger_mode > 0 && real_soc >= 96) {
 		if (last_real_soc < real_soc) {
 			charging_time_loop = 0;
-		} else if (++charging_time_loop > 420) {
+		} else if (++charging_time_loop > FULL_POLLS) {
 			cw_capacity = max(real_soc, last_real_soc);
 			last_charger_high_soc = cw_capacity;
 			mark_no_charger_full = (u8)cw_capacity != 100;
@@ -503,7 +510,17 @@ static void cw_bat_work(struct work_struct *work)
 		cw_bat->change = 0;
 	}
 
-	queue_delayed_work(cw_bat->battery_workqueue, &cw_bat->battery_delay_work, msecs_to_jiffies(1000));
+	queue_delayed_work(cw_bat->battery_workqueue, &cw_bat->battery_delay_work,
+			   msecs_to_jiffies(ret < 0 ? RETRY_MS : POLL_MS));
+}
+
+static int cw_psy_event(struct notifier_block *nb, unsigned long event, void *data)
+{
+	struct cw_battery *cw_bat = container_of(nb, struct cw_battery, psy_notif);
+
+	if (event == PSY_EVENT_PROP_CHANGED && data != cw_bat->rk_bat && !READ_ONCE(cw_bat->asleep))
+		mod_delayed_work(cw_bat->battery_workqueue, &cw_bat->battery_delay_work, 0);
+	return NOTIFY_OK;
 }
 
 static int cw_battery_get_property(struct power_supply *psy, enum power_supply_property psp,
@@ -680,8 +697,17 @@ static int cw2015_probe(struct i2c_client *client, const struct i2c_device_id *i
 	}
 	INIT_DELAYED_WORK(&cw_bat->battery_delay_work, cw_bat_work);
 	queue_delayed_work(cw_bat->battery_workqueue, &cw_bat->battery_delay_work, msecs_to_jiffies(50));
+	cw_bat->psy_notif.notifier_call = cw_psy_event;
+	ret = power_supply_reg_notifier(&cw_bat->psy_notif);
+	if (ret) {
+		printk(KERN_ERR "cw2015: power supply notifier failed %d\n", ret);
+		goto err_work;
+	}
 	return 0;
 
+err_work:
+	cancel_delayed_work_sync(&cw_bat->battery_delay_work);
+	destroy_workqueue(cw_bat->battery_workqueue);
 err_group:
 	sysfs_remove_group(&client->dev.kobj, &sysfs_group);
 err_psy:
@@ -702,6 +728,7 @@ static int cw2015_remove(struct i2c_client *client)
 {
 	struct cw_battery *cw_bat = i2c_get_clientdata(client);
 
+	power_supply_unreg_notifier(&cw_bat->psy_notif);
 	cancel_delayed_work_sync(&cw_bat->battery_delay_work);
 	destroy_workqueue(cw_bat->battery_workqueue);
 	sysfs_remove_group(&client->dev.kobj, &sysfs_group);
@@ -718,6 +745,7 @@ static int cw_bat_suspend(struct device *dev)
 {
 	struct cw_battery *cw_bat = dev_get_drvdata(dev);
 
+	WRITE_ONCE(cw_bat->asleep, true);
 	cancel_delayed_work_sync(&cw_bat->battery_delay_work);
 	return 0;
 }
@@ -726,6 +754,7 @@ static int cw_bat_resume(struct device *dev)
 {
 	struct cw_battery *cw_bat = dev_get_drvdata(dev);
 
+	WRITE_ONCE(cw_bat->asleep, false);
 	queue_delayed_work(cw_bat->battery_workqueue, &cw_bat->battery_delay_work, 1);
 	return 0;
 }

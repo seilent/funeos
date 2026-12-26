@@ -37,6 +37,15 @@ typedef int32_t s32;
 #define I2C_BOARD_INFO(t, a) .type = t, .addr = a
 #define DEFINE_MUTEX(m) struct mutex m = { 0 }
 
+#define PSY_EVENT_PROP_CHANGED 0
+#define NOTIFY_OK 1
+#define READ_ONCE(x) (x)
+#define WRITE_ONCE(x, v) ((x) = (v))
+
+struct notifier_block {
+	int (*notifier_call)(struct notifier_block *nb, unsigned long event, void *data);
+};
+
 struct kernel_param_ops {
 	int none;
 };
@@ -191,7 +200,7 @@ static struct class *power_supply_class = &st_class;
 
 static char kmsg[32768];
 static size_t kmsg_n;
-static int clients, drivers, wqs, groups, psys, devm, refs, changed;
+static int clients, drivers, wqs, groups, psys, devm, refs, changed, notifiers;
 static int fail_client, fail_driver, fail_wq, fail_group, fail_psy, bus_down, config_sticks, bad_byte;
 static int profile_writes, mode_n;
 static u8 mode_log[256];
@@ -348,6 +357,22 @@ static bool queue_delayed_work(struct workqueue_struct *wq, struct delayed_work 
 	w->queued = 1;
 	w->delay = delay;
 	return true;
+}
+
+static bool mod_delayed_work(struct workqueue_struct *wq, struct delayed_work *w, unsigned long delay)
+{
+	return queue_delayed_work(wq, w, delay);
+}
+
+static int power_supply_reg_notifier(struct notifier_block *nb)
+{
+	notifiers++;
+	return 0;
+}
+
+static void power_supply_unreg_notifier(struct notifier_block *nb)
+{
+	notifiers--;
 }
 
 static bool cancel_delayed_work_sync(struct delayed_work *w)
@@ -558,7 +583,7 @@ static void reset(void)
 {
 	memset(kmsg, 0, sizeof(kmsg));
 	kmsg_n = 0;
-	clients = drivers = wqs = groups = psys = devm = refs = changed = 0;
+	clients = drivers = wqs = groups = psys = devm = refs = changed = notifiers = 0;
 	fail_client = fail_driver = fail_wq = fail_group = fail_psy = bus_down = bad_byte = 0;
 	config_sticks = 1;
 	profile_writes = mode_n = 0;
@@ -614,7 +639,7 @@ static bool modes(const char *want)
 
 static void released(const char *what)
 {
-	CHECK(!clients && !drivers && !wqs && !groups && !psys && !devm && !refs,
+	CHECK(!clients && !drivers && !wqs && !groups && !psys && !devm && !refs && !notifiers,
 	      "%s: clients %d drivers %d wqs %d groups %d psys %d devm %d refs %d", what, clients, drivers, wqs, groups,
 	      psys, devm, refs);
 	CHECK(!cw_lock.held, "%s: lock held", what);
@@ -647,7 +672,7 @@ static void load_fresh(void)
 	poll(1);
 	CHECK(prop(POWER_SUPPLY_PROP_CAPACITY) == 56 && changed == 1, "a new capacity: %d, %d changes",
 	      prop(POWER_SUPPLY_PROP_CAPACITY), changed);
-	CHECK(bat()->battery_delay_work.delay == 100, "polls every second");
+	CHECK(bat()->battery_delay_work.delay == 500, "polls every 5 s");
 	set_soc(55, 0);
 	poll(1);
 	CHECK(prop(POWER_SUPPLY_PROP_CAPACITY) == 56, "a step of one away from mid percent is kept");

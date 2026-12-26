@@ -96,6 +96,23 @@ aic8800() {
         kmsg "funeos.aic8800 not written"
 }
 
+picked() {
+    local n=0 up f e x st=
+    while [ $n -lt 150 ]; do
+        st=
+        while read -r up f e x; do
+            [ "$f" != sdio ] || st=$e
+        done 2> /dev/null < "$b"
+        case $st in
+            '') return 0 ;;
+            end) aic8800; return 0 ;;
+        esac
+        sleep 0.1
+        n=$((n + 1))
+    done
+    kmsg "the radio pick did not end in 15 s"
+}
+
 zone_read() {
     local l
     zrow=$1
@@ -225,6 +242,7 @@ if cd "$r/module_driver"; then
     [ -n "$aud" ] || audio_up
     put funeos.audio "$aud"
     [ -n "$aud" ] || rec audio done
+    [ -n "$soc" ] || picked
     while read -r stage f flag; do
         if [ "$stage" = boot ] && [ "$flag" = radio ]; then
             [ -n "$soc" ] || radio_boot "$f"

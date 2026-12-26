@@ -226,6 +226,8 @@ const std::vector<DataPath>& data_paths()
         {"crashnet", T},
         {"crashnet.build", T},
         {"kstrike", T},
+        {"socid", T},
+        {"startrec*", T},
         {"kcrash/", T},
         {"dreboot", T},
         {"shutdown.id", T},

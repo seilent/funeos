@@ -186,11 +186,13 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | Linux, Ingenic X1600 SDK v6.0 (`xImage`) | 4.4.94 | GPL-2.0-only; the up-case table in `fs/exfat/upcase.h` CC BY 4.0 | ftp://ftp.ingenic.com.cn/DevSupport/X1600/01_SW/06_kernel4.4.94_X1600-sdk_v6.0-20240606/ (user `ingenic_public`) | `ingenic-linux-kernel4.4.94-x1600-v6.0-20240606-kernel.tar.gz` (the SDK `kernel/kernel-4.4.94` tree) |
 | hiby-custom-kernel patches 0001 to 0018, `compare.py`, `soc_msc` (patched, off by default) | `2f44beb` | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` (`kernel/`: patches, configs, build scripts, and `kernel/dts/` with the device tree source the xImage was built from, decompiled from the stock V1 kernel) |
 | hiby-custom-kernel modules, patched: `soc_fb`, `sa_sound_hbc3000`, `codec_cs43198_dual`, `x1600_tempotec_v1_sound_card`, `soc_aic`, `sa_earpods_adc`, `sa_sound_switch`, `keyboard_adc`, `leds_sgm31324_add`, `cw2015`, `cst8xx_touch` | unpinned | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` |
-| funeOS kernel patches and module `v1_cpufreq` | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
+| funeOS kernel patches and modules `v1_cpufreq` and `radio_probe` | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
 | Linux commits, backported (patches 0038, `v1-kbuild-pound.patch`) | `2c935bc57221`, `9564a8cf422d` | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | `funeos-kernel-<tree hash>.tar.gz` |
 | Linux Bluetooth fixes, backported (patches 0030 to 0034, 0036, 0037, 0039 to 0070, 0072 to 0076, 0080 to 0083, 0087 to 0102, 0104 to 0109 and 0116, each commit named in its patch) | 108 commits | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | `funeos-kernel-<tree hash>.tar.gz` |
 | Linux 4.4.y and CIP Bluetooth fixes, backported (patches 0035, 0084) | `66db75c8cca3` (CIP linux-4.4.y-cip), `bfd9dcb36526` (linux-4.4.y) | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git, https://git.kernel.org/pub/scm/linux/kernel/git/cip/linux-cip.git | `funeos-kernel-<tree hash>.tar.gz` |
 | CellWise and Rockchip CW2015 driver, the base of `cw2015` | 4.4.94 | GPL-2.0-only | Ingenic SDK | `funeos-kernel-<tree hash>.tar.gz` |
+| AICSemi AIC8800 driver (`aic8800_bsp`, `aic8800_btlpm`, `aic8800_fdrv`), patched (`kernel/boards/r1/aic8800/`) | radxa-pkg `b6e136a9` (`5.0+git20260123.5f7be68d-11`) | GPL-2 (the archive's `debian/copyright`); the modules declare `MODULE_LICENSE("GPL")` | https://github.com/radxa-pkg/aic8800 | `aic8800-b6e136a9fe30a4babf0dde5ba9d02313e1c99c30.tar.gz` (sha256 `69200aa0bf268e480af6f6ba4fa472f5bf6869341062c32b627c8cd6f64f88b4`), `funeos-kernel-<tree hash>.tar.gz` |
+| AICSemi AIC8800D80 firmware (`/lib/firmware/aic8800D80/`) | radxa-pkg `b6e136a9` (`5.0+git20260123.5f7be68d-11`) | no license text; the archive's `debian/copyright` lists `src/*` as GPL-2 | https://github.com/radxa-pkg/aic8800 | `aic8800-b6e136a9fe30a4babf0dde5ba9d02313e1c99c30.tar.gz` |
 | `hbc3000.fw`, the stock HBC3000 FPGA configuration, cut at build from the stock V1 `sa_sound_hbc3000.ko` (`kernel/hbc3000fw.py`) | md5 `39b2664980a1cf0459ed3cce8c825db7` | no terms on record (binary only) | TempoTec V1 stock firmware | not attached |
 
 ## HiBy R1 Kernel (`r1.upt`)
@@ -345,7 +347,7 @@ These parts of the images are not built here.
 - V1 and R1: the stock `cywdhd.ko` (Broadcom DHD 1.363.125.19 with the vendor's Bluetooth power driver, modinfo
   `license=GPL and additional rights` and `license=GPL v2`), its failed load exit patched at build to unregister its
   Bluetooth power device and driver (`build/lib/cywdhdfix.py`), with no source offer
-- R1: the AIC8800D80 firmware from the AICSemi archive, with no license text
+- V1 and R1: the AIC8800D80 firmware from the AICSemi archive, with no license text
 - AP80: HiBy's stock 3.10 kernel and rootfs
 - HiBy M500: in `init_boot.img`, HiBy's own `init_boot` ramdisk kept whole under the funeOS init (its first stage init
   as `init.real`, its kernel modules and their load lists, `build/m500/init/mkcpio6.py`), and these HiBy kernel modules

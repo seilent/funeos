@@ -23,4 +23,5 @@ late soc_aic.sh audio
 late sa_sound_hbc3000.sh audio
 late codec_cs43198_dual.sh audio
 late x1600_tempotec_v1_sound_card.sh audio
+late aic8800_btlpm.sh aicradio
 late leds_sgm31324_add.sh

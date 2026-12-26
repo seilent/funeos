@@ -1,0 +1,55 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+t=$r/tmp/funeos
+d=$r/usr/data/funeos
+f=$d/startrec
+
+save() {
+    {
+        cat "$t/funeos-boot"
+        "$r/bin/dmesg" | tail -n 200
+    } > "$f.tmp" 2> /dev/null && mv -f "$f.tmp" "$f"
+}
+
+rescue() {
+    local p x
+    for p in $(pidof funeos-rescue); do
+        x=$(tr '\0' ' ' 2> /dev/null < "/proc/$p/cmdline")
+        case "$x" in
+            *" --rescue key "* | *" --rescue menu "*) rm -f "$f"; return 0 ;;
+            *" --rescue "*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+[ -d "$d" ] || exit 0
+if [ "$1" = mark ]; then
+    [ ! -s "$f" ] || mv -f "$f" "$f.failed"
+    save
+    exit 0
+fi
+n=0
+while [ ! -e "$t/funeos.home" ] && [ $n -lt 60 ]; do
+    ! rescue || exit 0
+    save
+    sleep 1
+    n=$((n + 1))
+done
+if [ -e "$t/funeos.home" ]; then
+    rm -f "$f"
+    [ -s "$f.failed" ] || exit 0
+fi
+n=0
+while [ $n -lt 24 ]; do
+    sleep 5
+    ! rescue || exit 0
+    if sh "$r/usr/libexec/funeos-cardfw" logs > /dev/null 2>&1; then
+        rm -f "$f.failed"
+        exit 0
+    fi
+    n=$((n + 1))
+done
+echo "funeos-startrec: the last start's record is not on the card yet" 2> /dev/null >> "$r/dev/kmsg"
+exit 0

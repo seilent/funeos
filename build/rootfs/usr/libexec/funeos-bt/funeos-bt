@@ -28,7 +28,7 @@ esac
 dname="fune $board"
 aic=
 kind=radio
-[ "$board" = r1 ] && [ -e "$t/funeos.aic8800" ] && aic=1 kind=aicradio
+[ -e "$t/funeos.aic8800" ] && aic=1 kind=aicradio
 if [ -n "$aic" ]; then
     for f in "$r"/sys/class/rfkill/rfkill*/name; do
         [ "$(cat "$f" 2>/dev/null)" = bluetooth ] && rfkill=${f%/name}/state && break
@@ -340,7 +340,9 @@ chip_dx160() {
 sdio_aic() {
     local v
     for v in "$r"/sys/bus/sdio/devices/*/vendor; do
-        [ "$(cat "$v" 2>/dev/null)" = 0xc8a1 ] && return 0
+        case $(cat "$v" 2>/dev/null) in
+            0xc8a1 | 0x5449) return 0 ;;
+        esac
     done
     return 1
 }

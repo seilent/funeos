@@ -1775,8 +1775,15 @@ void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const
     MipPartsT<MipT<F>> pane = mip_parts(qp, pq, qf, ql, qb);
     {
         prof::Scope ps(prof::MipQp);
-        for (int k = 0; k < pane.n; k++)
-            mip_qp(pane.l[k], dst, pq, qa, qf, ql, ground, sc, pane.r[k]);
+        Rect p = piece[0].empty() ? Rect{qb.x0, qb.y1, qb.x1, qb.y1} : piece[0];
+        Rect seen[4] = {{qb.x0, qb.y0, qb.x1, p.y0},
+                        {qb.x0, p.y0, p.x0, p.y1},
+                        {p.x1, p.y0, qb.x1, p.y1},
+                        {qb.x0, p.y1, qb.x1, qb.y1}};
+        for (Rect r : seen)
+            for (int k = 0; k < pane.n; k++)
+                if (Rect c = r.intersect(pane.r[k]); !c.empty())
+                    mip_qp(pane.l[k], dst, pq, qa, qf, ql, ground, sc, c);
     }
     typename F::T k = ground_px<F>(ground);
     {

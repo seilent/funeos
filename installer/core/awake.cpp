@@ -135,7 +135,7 @@ PcPower pc_power()
         if (e->d_name[0] == '.')
             continue;
         std::string dir = path_join(root, e->d_name);
-        if (first_line(path_join(dir, "type")) != "Battery")
+        if (first_line(path_join(dir, "type")) != "Battery" || first_line(path_join(dir, "scope")) == "Device")
             continue;
         std::string cap = first_line(path_join(dir, "capacity"));
         if (cap.empty() || cap.size() > 3 || cap.find_first_not_of("0123456789") != std::string::npos)

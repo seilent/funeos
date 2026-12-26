@@ -6095,6 +6095,7 @@ private:
     std::vector<uint32_t> newest_, pending_newest_;
     AlbumMoves pending_moves_;
     IdMoves pending_ids_;
+    std::string pending_moves_dir_;
     std::vector<std::string> pending_not_read_;
     std::shared_ptr<const KeyTable> keys_, pending_keys_;
     std::shared_ptr<const AlbumArtistList> artists_, pending_artists_;

@@ -760,6 +760,11 @@ void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> n
     pending_not_read_ = std::move(not_read);
     pending_keys_ = std::move(keys);
     pending_search_ = std::move(search);
+    if (pending_moves_dir_ != card.dir && (!moves.empty() || !ids.empty())) {
+        pending_moves_.clear();
+        pending_ids_.clear();
+        pending_moves_dir_ = card.dir;
+    }
     pending_moves_.insert(pending_moves_.end(), moves.begin(), moves.end());
     join_moves(pending_ids_, ids);
     pending_ = std::move(s);
@@ -56556,6 +56561,10 @@ void App::apply_library(int64_t now)
                 del_guard_.erase(d.first);
         del_armed_ = std::move(keep);
     }
+    if (pending_moves_dir_ != pending_card_.dir) {
+        pending_moves_.clear();
+        pending_ids_.clear();
+    }
     albcol_remap();
     warm_cur_ = warm_next_ = kNone;
     prewarmed_ = false;
@@ -56603,7 +56612,7 @@ void App::apply_library(int64_t now)
     } else {
         albcol_.release(now);
     }
-    bool marks_load = false;
+    bool marks_load = false, other = pending_card_.gen && pending_card_.dir != card_dir_;
     if (marks_)
         marks_->set_library(pending_);
     if (pending_card_.gen && (pending_card_.dir != card_dir_ || pending_card_.adopted)) {
@@ -56643,7 +56652,7 @@ void App::apply_library(int64_t now)
         marks_->move_albums(pending_moves_, *pending_);
         marks_->move_ids(pending_ids_);
         if (!pending_card_.gen || pending_card_.scanned)
-            marks_->rekey_books(*pending_, was.get(), pending_not_read_);
+            marks_->rekey_books(*pending_, other ? nullptr : was.get(), pending_not_read_);
         std::vector<Pin> dormant;
         if ((!pending_card_.gen || pending_card_.scanned) && pending_->tracks() > 0 && pending_not_read_.empty() &&
             marks_->pins().size() >= kQpPinMax && marks_->books_owed()) {

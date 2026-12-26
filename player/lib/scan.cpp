@@ -686,7 +686,7 @@ private:
     bool file(const std::string& rel, const char* name, int64_t mtime, int64_t size, uint32_t dir, const Sheet* sheet);
     bool add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t album_title, uint32_t album_artist_off,
              const std::vector<std::string>& artist_names);
-    bool reuse(Put& p, uint32_t j0, uint32_t& n);
+    bool reuse(Put& p, uint32_t j0, uint32_t& n, bool reread = false);
     TreeRes open_file(const std::string& abs, int& fd) const;
     bool root_answers() const;
     Act fault(TreeRes r, const std::string& rel);
@@ -760,7 +760,7 @@ private:
     std::vector<uint32_t> artist_names_, artist_keys_;
     std::vector<std::vector<std::pair<uint32_t, uint32_t>>> artist_spells_;
     std::vector<uint32_t> album_rows_;
-    bool rules_moved_ = false, rules_due_ = false;
+    bool rules_moved_ = false, rules_due_ = false, reread_owed_ = false;
     Pool artist_folds_;
     std::vector<uint32_t> artist_slots_;
     std::vector<uint32_t> artist_ord_input_;
@@ -933,10 +933,8 @@ bool Scan::fills_artist(uint32_t j) const
 
 bool Scan::flac_reread(uint32_t j, Format fmt, const char* name) const
 {
-    if (!rules_moved_ || fmt != Format::Flac)
-        return false;
     const LibTrack& ot = old_->track(j);
-    if (track_sub(ot))
+    if ((!rules_moved_ && !ot.reread) || fmt != Format::Flac || track_sub(ot))
         return false;
     if (ot.codec != (uint8_t)Codec::Flac || !ot.dur_ms)
         return true;
@@ -1007,13 +1005,14 @@ bool Scan::add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t alb
     return true;
 }
 
-bool Scan::reuse(Put& p, uint32_t j0, uint32_t& n)
+bool Scan::reuse(Put& p, uint32_t j0, uint32_t& n, bool reread)
 {
     uint32_t off = old_->track(j0).path;
     for (uint32_t j = j0; j < old_->tracks() && old_->track(j).path == off; j++) {
         const LibTrack& ot = old_->track(j);
         const LibAlbum& oa = old_->album(ot.album);
         LibTrack t = ot;
+        t.reread = reread;
         t.title = pool_.append(old_->str(ot.title));
         t.artist = pool_.add(old_->str(ot.artist));
         t.genre = pool_.add(old_->str(ot.genre));
@@ -1062,14 +1061,22 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     uint32_t old_version = old_ ? old_->head().version : 0;
     bool kept = old_version == 9 || old_version == kLibVersion || old_version == kLibReadVersion;
     const OldRec* old = kept && !fresh ? oldt_.find(key, key2, -1) : nullptr;
-    if (old && old->stamp == ((uint32_t)mtime ^ cue_stamp(p.cue_mtime, p.cue_size)) && old->size == (uint32_t)size &&
-        !fills_artist(old->track) && !flac_reread(old->track, fmt, name))
+    bool same = old && old->stamp == ((uint32_t)mtime ^ cue_stamp(p.cue_mtime, p.cue_size)) &&
+                old->size == (uint32_t)size && !fills_artist(old->track);
+    if (same && !flac_reread(old->track, fmt, name))
         return reuse(p, old->track, st_.reused);
+    auto keep = [&](int err) {
+        fprintf(stderr, "funeos: scan: %s: %s, its old record is kept\n", rel.c_str(), strerror(err));
+        reread_owed_ = true;
+        return reuse(p, old->track, st_.reused, true);
+    };
     std::pair<int64_t, int64_t> stamp(mtime, size);
     if (o_.bad && !o_.reparse) {
         auto b = o_.bad->find(rel);
         if (b != o_.bad->end() && b->second == stamp) {
             st_.bad.insert(*b);
+            if (same)
+                return keep(EIO);
             unread(rel, rel, EIO);
             return true;
         }
@@ -1102,6 +1109,8 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     }
     if (r.cls != TreeErr::Ok) {
         Act a = fault(r, rel);
+        if (a == Act::Unread && same)
+            return keep(r.err);
         if (a == Act::Unread)
             unread(rel, rel, r.err);
         return a != Act::Stop;
@@ -1562,7 +1571,7 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
     }
     if (!have_a_)
         return;
-    if (!st_.not_read.empty())
+    if (!st_.not_read.empty() || reread_owed_)
         return no("not read");
     if (!st_.error.empty())
         return no("error");
@@ -1632,7 +1641,7 @@ bool Scan::write_sum(TreeSum& t, Persist* persist)
 
 void Scan::write_rules(Persist* persist)
 {
-    if (o_.fs || o_.partial || !st_.error.empty() || !st_.not_read.empty() || (o_.cancel && o_.cancel->load()))
+    if (o_.fs || o_.partial || !st_.error.empty() || (o_.cancel && o_.cancel->load()))
         return;
     std::string id = std::string(scan_rules()).substr(0, 16);
     std::string path = o_.data_dir + "/" + kRulesFile;

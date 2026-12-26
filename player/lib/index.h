@@ -54,8 +54,8 @@ struct LibTrack {
     uint8_t depth, section, art_kind, codec, sub, flags;
     uint32_t artist_first;
     uint8_t channels;
-    uint8_t kind, sub_hi;
-    uint8_t pad[5];
+    uint8_t kind, sub_hi, reread;
+    uint8_t pad[4];
 };
 
 inline uint16_t track_sub(const LibTrack& t) { return (uint16_t)(t.sub | t.sub_hi << 8); }

@@ -845,6 +845,7 @@ void ChargeCare::set(bool on)
     if (on == on_)
         return;
     on_ = on;
+    low_at_ = 0;
     if (started_ && avail_)
         apply();
 }
@@ -874,19 +875,54 @@ std::string ChargeCare::word()
     return trim(read_small(path_));
 }
 
-bool ChargeCare::put(const std::string& w)
+void ChargeCare::follow(int64_t now, bool full, int mv)
 {
+    std::string first, last;
+    if (owed_ && put(on_, last)) {
+        owed_ = false;
+        log_event("funeos: charge limit %s, the charger reads %s\n", on_ ? board::kChargeLimitWord : "off",
+                  last.c_str());
+    }
+    if (!avail_ || !full || mv <= 0 || mv >= (on_ ? board::kRechargeCareMv : board::kRechargeMv)) {
+        low_at_ = 0;
+        return;
+    }
+    if (!low_at_)
+        low_at_ = now;
+    if (now - low_at_ < kLowMs) {
+        low_mv_ = mv;
+        return;
+    }
+    if (mv >= low_mv_ || (again_at_ && now - again_at_ < kAgainMs))
+        return;
+    low_at_ = 0;
+    again_at_ = now;
+    bool ok = put(!on_, first);
+    owed_ = !put(on_, last);
+    if (ok && !owed_)
+        log_event("funeos: charge starts again, full at %d mv\n", mv);
+    else
+        fprintf(stderr, "funeos: charge not started again at %d mv, the charger reads '%s' then '%s'\n", mv,
+                first.c_str(), last.c_str());
+}
+
+bool ChargeCare::put(bool on, std::string& got)
+{
+    bool ok;
     if constexpr (*board::kAxp192Reg != 0)
-        return axp192_limit(path_, w == board::kChargeCareOn);
-    return node_write(path_, w);
+        ok = axp192_limit(path_, on);
+    else
+        ok = node_write(path_, on ? board::kChargeCareOn : board::kChargeCareOff);
+    got = word();
+    return ok && got == (on ? board::kChargeCareOn : board::kChargeCareStock);
 }
 
 void ChargeCare::apply()
 {
-    bool ok = put(on_ ? board::kChargeCareOn : board::kChargeCareOff);
-    std::string v = word();
+    std::string v;
     const char* want = on_ ? board::kChargeLimitWord : "off";
-    if (ok && v == (on_ ? board::kChargeCareOn : board::kChargeCareStock))
+    owed_ = !put(on_, v);
+    if (!owed_)
         log_event("funeos: charge limit %s, the charger reads %s\n", want, v.c_str());
     else
         fprintf(stderr, "funeos: charge limit %s not set, the charger reads '%s'\n", want, v.c_str());

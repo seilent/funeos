@@ -1217,6 +1217,8 @@ void Sys::tick(int64_t now)
         batt_.check(poll);
         if (poll && *board::kChargerStatus)
             care_.poll(cable());
+        if (poll && board::kRechargeMv)
+            care_.follow(now, batt_.full() && cable(), batt_.cell_mv());
         changed = ((charge_.active() || charge_.marked()) && charge_cable()) || changed;
         if (poll && !changed && ((charge_.active() && cable_) || charge_.marked()))
             charge_.poll(cable_);

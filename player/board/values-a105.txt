@@ -262,6 +262,8 @@ trait kChargeCareOff "0"
 trait kChargeCareStock "4176000"
 trait kChargerStatus "/sys/class/power_supply/bq25898-charger/status"
 trait kAxp192Reg ""
+trait kRechargeMv 0
+trait kRechargeCareMv 0
 trait kChargeFastMa 960
 trait kChargeSlowMa 512
 trait kChargeUnit 1000

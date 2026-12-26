@@ -259,6 +259,8 @@ trait kChargeCareOff "4.20"
 trait kChargeCareStock "4.20"
 trait kChargerStatus "/sys/class/axppower/axpregs"
 trait kAxp192Reg "/sys/class/axppower/axpreg"
+trait kRechargeMv 0
+trait kRechargeCareMv 0
 trait kChargeFastMa 780
 trait kChargeSlowMa 450
 trait kChargeUnit 1

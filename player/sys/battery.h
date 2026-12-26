@@ -49,13 +49,15 @@ public:
     bool external() const { return ext_; }
     bool powered() const { return powered_; }
     int usb() const { return usb_; }
+    bool full() const { return status_ == "Full"; }
+    int cell_mv() const { return mv_; }
     bool cable() const { return (!p_.ac.empty() && ac_ != 0) || usb_ != 0; }
     bool cable_now() const;
     bool take(BatteryEvent& e);
 
 private:
     struct Facts {
-        int cap = -1, ac = -1, usb = -1, lowbatt = 0;
+        int cap = -1, ac = -1, usb = -1, lowbatt = 0, mv = 0;
         bool onbatt = false;
         char status[32] = {};
     };
@@ -76,7 +78,7 @@ private:
     std::string status_;
     int64_t start_ = 0, paced_at_ = 0, level_at_ = 0;
     uint32_t want_ = 0, seen_ = 0, poll_at_ = 0;
-    int cap_ = -1, raw_ = -1, ac_ = -1, usb_ = -1, lowbatt_ = 0, flags_ = 0, low_n_ = 0, quiet_ = 0;
+    int cap_ = -1, raw_ = -1, ac_ = -1, usb_ = -1, lowbatt_ = 0, flags_ = 0, low_n_ = 0, quiet_ = 0, mv_ = 0;
     bool ext_ = false, powered_ = false, fired_ = false, poll_ = false, hurry_ = false;
 };
 

@@ -68,7 +68,7 @@ BatteryPaths BatteryPaths::at(const std::string& root, const std::string& dev_di
 {
     BatteryPaths p;
     p.capacity = root + board::kBatterySupply + "/capacity";
-    if (board::kLpaSleep)
+    if (board::kLpaSleep || board::kRechargeMv)
         p.voltage = root + board::kBatterySupply + "/voltage_now";
     p.status = root + board::kBatterySupply + "/status";
     if (*board::kAcOnline)
@@ -111,6 +111,7 @@ void Battery::read_level(const BatteryPaths& p, Facts& f)
 {
     char b[16];
     text(p.voltage, b, sizeof b);
+    f.mv = atoi(b) / 1000;
     int c = number(access(p.dev_capacity.c_str(), F_OK) == 0 ? p.dev_capacity : p.capacity, -1);
     f.cap = c <= 100 ? c : -1;
     text(p.status, f.status, sizeof f.status);
@@ -138,6 +139,7 @@ void Battery::set(const Facts& f)
     ac_ = f.ac;
     usb_ = f.usb;
     lowbatt_ = f.lowbatt;
+    mv_ = f.mv;
     status_ = f.status;
     cap_ = board::kBatteryGauge ? raw_ : paced(raw_);
     ext_ = ext_power(ac_, usb_, f.onbatt, status_);

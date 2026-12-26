@@ -261,6 +261,8 @@ trait kChargeCareOff "fully"
 trait kChargeCareStock "fully"
 trait kChargerStatus ""
 trait kAxp192Reg ""
+trait kRechargeMv 4050
+trait kRechargeCareMv 4000
 trait kChargeFastMa 500
 trait kChargeSlowMa 300
 trait kChargeUnit 1

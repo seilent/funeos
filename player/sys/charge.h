@@ -160,15 +160,20 @@ public:
     void start();
     void set(bool on);
     void poll(bool cable);
+    void follow(int64_t now, bool full, int mv);
     bool available() const { return avail_; }
     bool full() const { return full_; }
 
 private:
+    static constexpr int64_t kLowMs = 60000, kAgainMs = 600000;
+    bool put(bool on, std::string& got);
     void apply();
-    bool put(const std::string& w);
     std::string word();
 
     std::string path_, status_, cell_;
+    int64_t low_at_ = 0, again_at_ = 0;
+    int low_mv_ = 0;
+    bool owed_ = false;
     bool started_ = false, avail_ = false, on_ = false, full_ = false;
 };
 

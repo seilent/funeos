@@ -271,6 +271,7 @@ constexpr const char* kChargeCare = "/sys/class/power_supply/battery/device/full
 constexpr const char* kChargeCareOn = "weakly";
 constexpr const char* kChargeCareOff = "fully";
 constexpr const char* kChargeCareStock = "fully";
+constexpr int kRechargeMv = 4050, kRechargeCareMv = 4000;
 constexpr const char* kChargeLimitPref = "4100";
 constexpr const char* kChargeLimitWord = "4.10 v";
 constexpr int kKeyOffBoundMs = 10000;

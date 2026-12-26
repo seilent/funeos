@@ -21357,6 +21357,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     std::unique_ptr<NetService> net;
 #endif
     std::unique_ptr<Wifi> wifi;
+    bool wifi_lit = true;
     WifiOptions wo;
     wo.txt = dirs.root + "/wifi.txt";
     wo.blocked = !boot_prefs.wifi_radio;
@@ -23785,6 +23786,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             dev_play.clear();
         if constexpr (board::kArtAskedFirst)
             art.set_screen(app.screen_on());
+        if (wifi && app.screen_on() != wifi_lit) {
+            wifi_lit = app.screen_on();
+            WifiCommand c;
+            c.type = WifiCommand::Screen;
+            c.n = wifi_lit;
+            wifi->post(c);
+        }
         prof::src_end(ps);
         ps = prof::src_begin(prof::Link);
         if (phone_hub) {

@@ -444,7 +444,7 @@ bool Wifi::attach()
     m_.up = true;
     m_.lost = false;
     pong_by_ = 0;
-    ping_at_ = wifi_now_ms() + o_.ping_ms;
+    ping_at_ = wifi_now_ms() + ping_wait();
     line("attached");
     m_.only24 = request("GET_CAPABILITY freq", r) && wpa_only_24(r);
     resync();
@@ -754,7 +754,7 @@ void Wifi::timers(int64_t now)
         fail_once();
     }
     if (attached_ && now >= ping_at_) {
-        ping_at_ = now + o_.ping_ms;
+        ping_at_ = now + ping_wait();
         if (send(ev_.fd, "PING", 4, 0) < 0) {
             line("PING send: %s", strerror(errno));
             fail_once();
@@ -934,6 +934,11 @@ void Wifi::command(const WifiCommand& c)
         break;
     case WifiCommand::Import:
         txt_ = true;
+        break;
+    case WifiCommand::Screen:
+        lit_ = c.n != 0;
+        if (lit_ && attached_ && !pong_by_)
+            ping_at_ = wifi_now_ms();
         break;
     }
 }

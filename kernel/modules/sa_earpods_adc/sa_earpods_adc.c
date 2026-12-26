@@ -396,8 +396,12 @@ static int fr_thread(void *arg)
 		want = ktime_add_us(at, d);
 		set_current_state(TASK_INTERRUPTIBLE);
 		if (!kthread_should_stop() && !READ_ONCE(p->stopping) && !READ_ONCE(p->suspending) &&
-		    atomic_read(&p->req) == (p->m.state != RS_OFF) && !atomic_read(&p->rearm))
-			schedule_hrtimeout_range(&want, 500 * NSEC_PER_USEC, HRTIMER_MODE_ABS);
+		    atomic_read(&p->req) == (p->m.state != RS_OFF) && !atomic_read(&p->rearm)) {
+			if (p->m.state == RS_OFF && !p->m.bias_on && !READ_ONCE(loop_test))
+				schedule();
+			else
+				schedule_hrtimeout_range(&want, 500 * NSEC_PER_USEC, HRTIMER_MODE_ABS);
+		}
 		__set_current_state(TASK_RUNNING);
 	}
 	return 0;

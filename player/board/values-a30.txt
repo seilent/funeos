@@ -254,7 +254,6 @@ trait kAxpReg ""
 trait kAxpVoltage ""
 trait kExtNeedsCharging 1
 trait kBatteryGauge 0
-trait kTimedSaver 0
 trait kChargeCare "/sys/class/power_supply/battery/device/fully_weakly"
 trait kChargeCareOn "weakly"
 trait kChargeCareOff "fully"

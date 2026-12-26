@@ -265,7 +265,6 @@ constexpr const char* kAcOnline = "/sys/class/power_supply/dc/online";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/usb/online";
 constexpr bool kExtNeedsCharging = true;
 constexpr bool kBatteryGauge = false;
-constexpr bool kTimedSaver = false;
 constexpr const char* kAxpReg = "";
 constexpr const char* kChargeCare = "/sys/class/power_supply/battery/device/fully_weakly";
 constexpr const char* kChargeCareOn = "weakly";

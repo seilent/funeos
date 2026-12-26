@@ -97,4 +97,37 @@ struct Blend565 {
     }
 };
 
+struct Blend888 {
+    uint32_t v, zero, lw = 0, lr;
+    int a;
+
+    Blend888(uint32_t c, int alpha) : v(c), zero(blend_px(0, c, alpha)), lr(zero), a(alpha) {}
+    uint32_t one(uint32_t p)
+    {
+        if (p != lw) {
+            lw = p;
+            lr = blend_px(p, v, a);
+        }
+        return lr;
+    }
+    [[gnu::noinline]] void span(uint32_t* d, const uint32_t* s, int n)
+    {
+        Blend888 k = *this;
+        bool skip = d == s && !k.zero;
+        int i = 0;
+        for (; i + 8 <= n; i += 8) {
+            __builtin_prefetch(s + i + 24);
+            const uint32_t* p = s + i;
+            if (skip && !(p[0] | p[1] | p[2] | p[3] | p[4] | p[5] | p[6] | p[7]))
+                continue;
+            for (int j = i; j < i + 8; j++)
+                d[j] = k.one(s[j]);
+        }
+        for (; i < n; i++)
+            d[i] = k.one(s[i]);
+        lw = k.lw;
+        lr = k.lr;
+    }
+};
+
 }

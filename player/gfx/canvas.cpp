@@ -186,6 +186,12 @@ template <class F, class L> void CanvasT<F, L>::blend(Rect r, uint32_t rgb, int 
                 k.span(s_.row(y) + (p.x0 - s_.x0), s_.row(y) + (p.x0 - s_.x0), p.x1 - p.x0);
             return;
         }
+    } else if (!mask_ && !tints_) {
+        Blend888 k(v, a);
+        Rect p = r.intersect(clip_);
+        for (int y = p.y0; p.x0 < p.x1 && y < p.y1; y++)
+            k.span(s_.row(y) + (p.x0 - s_.x0), s_.row(y) + (p.x0 - s_.x0), p.x1 - p.x0);
+        return;
     }
     Rect p = r.intersect(clip_);
     if (tints_) {

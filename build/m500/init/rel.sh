@@ -63,7 +63,11 @@ slotmark() {
 }
 modargs() {
   case "$1" in
-    msm_drm.ko) echo "dsi_display0=qcom,mdss_dsi_boe499_720p_video" ;;
+    msm_drm.ko)
+      PANEL=$($B sed -n 's/^.*msm_drm\.dsi_display0=\([^ ]*\).*$/\1/p' /proc/cmdline)
+      log "panel ${PANEL:-boe499, the bootloader named none}"
+      echo "dsi_display0=${PANEL:-qcom,mdss_dsi_boe499_720p_video}"
+      ;;
   esac
 }
 nodes() {
@@ -365,6 +369,13 @@ mods() {
     fi
   done < $1
 }
+msg() {
+  bounded_run 5 log /tmp/funeos/fbmsg.log true /usr/bin/funeos-fbmsg /usr/share/funeos/fonts/selawk.ttf "$@"
+}
+blank() {
+  Z=$($B dd if=$UDN bs=4096 count=256 2> /dev/null | $B sha256sum)
+  [ "${Z%% *}" = 30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58 ]
+}
 down() {
   $B sync
   $B reboot -f
@@ -392,7 +403,7 @@ windowhold() {
   WI=0
   WN=0
   S=
-  while { [ -e $UD/funeos/install-window ] || [ -e $UD/funeos/install-window.used ]; } && [ $WI -lt 900 ] &&
+  while { [ -e $UD/funeos/install-window ] || [ -e $UD/funeos/install-window.used ]; } && [ $WI -lt 120 ] &&
     [ $WN -lt 10 ]; do
     S=
     [ -n "$UDC" ] && read -r S 2> /dev/null < /sys/class/udc/$UDC/state
@@ -486,6 +497,8 @@ if [ -e $UDN ]; then
       [ "$M" = $MARK ] && ! unmark && log "userdata format mark beside funedata not cleared"
       ;;
     *)
+      [ "$M" = $MARK ] || ! blank || M=$MARK
+      [ "$M" = $MARK ] && msg "installing fune" "keep the cable in"
       if [ "$M" != $MARK ]; then
         log "userdata not funedata and not marked for a format: ${BL:-blkid found nothing}"
       elif MKE2FS_CONFIG=/usr/share/funeos/mke2fs.conf /usr/bin/mke2fs -q -F -t ext4 -b 4096 -L funedata -i 65536 \
@@ -536,6 +549,7 @@ if [ $UM = 1 ]; then
     : > $UD/funeos/install-window && $B sync
   fi
   if [ "$REQ" != key ] && [ -e $UD/funeos/update/apply ]; then
+    msg "installing fune" "keep the player on"
     while true; do
       $B rm -f $UD/funeos/update/result $UD/funeos/update/result.seen
       T0=
@@ -620,6 +634,8 @@ if [ $ADB = 1 ] && [ -n "$UDC" ]; then
   echo $UDC > $G/UDC
   log "bound $UDC"
 fi
+[ $RS = 0 ] && [ $FRESH = 0 ] && [ -e $UD/funeos/install-window ] &&
+  msg "install not finished" "connect to the computer" "and run the installer"
 while [ $RS = 0 ] && [ ! -e $UD/funeos/install-window ]; do
   log "no rootfs start and no install window, recovery menu"
   $REC run nostart
@@ -657,7 +673,10 @@ if [ -e /sys/kernel/boot_adsp/boot ]; then
 else
   log "adsp loader missing"
 fi
-[ $HOLD = 1 ] && windowhold
+if [ $HOLD = 1 ]; then
+  msg "starting fune" "keep the cable in"
+  windowhold
+fi
 if [ $RS = 1 ]; then
   pdstart
   acdb

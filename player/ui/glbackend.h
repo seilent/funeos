@@ -237,7 +237,7 @@ constexpr int gpu_text_key(uint16_t layer)
     return layer >= kSaverText && layer < kSaverText + kGpuTexts ? kGpuTextKey0 + (layer - kSaverText) : 0;
 }
 
-constexpr GpuKeyDef gpu_key_def(int key)
+constexpr GpuKeyDef gpu_key_row(int key)
 {
     if constexpr (!kGpuIdDefs.empty())
         if (key >= kGpuIdKey0 && key <= kGpuKeys)
@@ -336,6 +336,18 @@ constexpr GpuKeyDef gpu_key_def(int key)
     return {-1, 0, false};
 }
 
+constexpr std::array<GpuKeyDef, kGpuKeys + 1> gpu_key_rows()
+{
+    std::array<GpuKeyDef, kGpuKeys + 1> t{};
+    for (int k = 0; k <= kGpuKeys; k++)
+        t[(size_t)k] = gpu_key_row(k);
+    return t;
+}
+
+inline constexpr std::array<GpuKeyDef, kGpuKeys + 1> kGpuKeyRows = gpu_key_rows();
+
+constexpr const GpuKeyDef& gpu_key_def(int key) { return kGpuKeyRows[key > 0 && key <= kGpuKeys ? (size_t)key : 0]; }
+
 constexpr int snap_twin(int key) { return board::kGlUpSpans > 0 && key == gl::Np ? kGpuNpFlatKey : key; }
 
 inline void gpu_copy_class(std::vector<GpuSlotSize>& s)
@@ -363,32 +375,53 @@ inline void gpu_twin_classes(std::vector<GpuSlotSize>& s)
     }
 }
 
+constexpr size_t gpu_layer_top()
+{
+    size_t n = 0;
+    for (int k = 1; k <= kGpuLastKey; k++)
+        n = std::max(n, (size_t)gpu_key_def(k).layer + 1);
+    return n;
+}
+
+struct GpuLayerKeys {
+    std::array<uint8_t, gpu_layer_top()> painted{}, master{}, group{};
+};
+
+constexpr GpuLayerKeys gpu_layer_keys()
+{
+    GpuLayerKeys t;
+    for (int k = kGpuLastKey; k > 0; k--) {
+        const GpuKeyDef& d = gpu_key_def(k);
+        if (!d.layer)
+            continue;
+        if (d.kind == GpuKind::Painted || d.kind == GpuKind::Scratch || d.kind == GpuKind::Band)
+            t.painted[d.layer] = (uint8_t)k;
+        else if (d.kind == GpuKind::Master)
+            t.master[d.layer] = (uint8_t)k;
+        else if (d.kind == GpuKind::Group)
+            t.group[d.layer] = (uint8_t)k;
+    }
+    return t;
+}
+
+static_assert(kGpuLastKey < 256, "a named key fits a byte of the layer tables");
+inline constexpr GpuLayerKeys kGpuLayerKeys = gpu_layer_keys();
+
 constexpr int gpu_painted_key(uint16_t layer)
 {
-    for (int k = 1; layer && k <= kGpuLastKey; k++) {
-        GpuKeyDef d = gpu_key_def(k);
-        if ((d.kind == GpuKind::Painted || d.kind == GpuKind::Scratch || d.kind == GpuKind::Band) && d.layer == layer)
-            return k;
-    }
-    return 0;
+    return layer < kGpuLayerKeys.painted.size() ? kGpuLayerKeys.painted[layer] : 0;
 }
 
 constexpr uint32_t gpu_painted_id(int key, uint32_t gen) { return (uint32_t)key | gen << 16; }
 
 constexpr int gpu_master_key(uint16_t layer)
 {
-    for (int k = 1; layer && k <= kGpuLastKey; k++)
-        if (gpu_key_def(k).kind == GpuKind::Master && gpu_key_def(k).layer == layer)
-            return k;
-    return 0;
+    return layer < kGpuLayerKeys.master.size() ? kGpuLayerKeys.master[layer] : 0;
 }
 
 constexpr int gpu_group_key(uint16_t layer)
 {
-    for (int k = 1; layer && k <= kGpuLastKey; k++)
-        if (gpu_key_def(k).kind == GpuKind::Group && gpu_key_def(k).layer == layer)
-            return k;
-    return 0;
+    return layer < kGpuLayerKeys.group.size() ? kGpuLayerKeys.group[layer] : 0;
 }
 
 constexpr int gpu_class_need(int cls)

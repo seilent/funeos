@@ -182,6 +182,7 @@ struct SleepFacts {
     bool lpa_on = false, lpa_ready = false;
     bool route_up = false, jack_in = false, route_kept = false, rested = false;
     bool menu_wait = false, menu_pending = false, running = false;
+    bool display_down = false, net_busy = false;
     int64_t input_at = -1;
 };
 
@@ -797,6 +798,7 @@ public:
     WifiPage& wifi_page() { return wifi_page_; }
     void set_wifi(WifiSend* s);
     void set_wifi_dev(const std::string& d) { wifi_dev_ = d; }
+    void wifi_park(bool on);
     void wifi_model(const WifiModel& m, int64_t now);
     void set_net_hold(std::function<void(bool)> f) { net_hold_ = std::move(f); }
     void set_net_page(std::function<void(bool)> f) { net_page_ = std::move(f); }
@@ -8811,7 +8813,7 @@ private:
     std::map<uint32_t, int64_t> keys_sessions_;
     WifiSend* wifi_send_ = nullptr;
     std::string wifi_dev_;
-    bool wifi_held_ = false, wifi_blocked_ = false;
+    bool wifi_held_ = false, wifi_blocked_ = false, wifi_parked_ = false;
     std::function<void(bool)> net_hold_, net_page_;
     bool page_held_ = false;
     int64_t page_up_at_ = -1, page_tail_ = -1, page_give_at_ = -1, page_gave_ = -1;

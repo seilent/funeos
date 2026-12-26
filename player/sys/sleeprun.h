@@ -31,6 +31,13 @@ public:
     virtual int64_t lpa_bound_ms() { return -1; }
     virtual std::string lpa_note() { return ""; }
     virtual bool dirty() { return true; }
+    virtual void wifi_park(bool) {}
+    virtual bool wifi_gone() { return true; }
+    virtual bool settled() { return true; }
+    virtual int park() { return -1; }
+    virtual int let_go() { return -1; }
+    virtual void take_back() {}
+    virtual std::string holders() { return ""; }
 #ifdef FD_PREFETCH
     virtual bool prefetching() { return false; }
 #endif
@@ -69,10 +76,11 @@ enum class SleepBlock : uint8_t {
     Refill,
     Route,
     Loud,
+    Display,
     Input
 };
 
-enum class SleepStage : uint8_t { Idle, Winding, Counting };
+enum class SleepStage : uint8_t { Idle, Winding, Counting, Falling };
 enum class SleepEnd : uint8_t { None, Aborted, Rtc, Other, Retry, Key, Jack, Refill, Bt, Bound };
 enum class SleepMode : uint8_t { Idle, Play };
 
@@ -84,7 +92,8 @@ struct SleepWake {
 
 constexpr int64_t kSleepWindMs = 5000;
 constexpr int64_t kSleepCountMs = 3000;
-constexpr int64_t kSleepBoundMarginS = 1;
+constexpr int64_t kSleepWindAutoMs = 30000, kSleepSettleMs = 20000, kSleepFallMs = 45000, kSleepGainMs = 2000;
+constexpr int64_t kSleepBoundMarginS = 1, kSleepBackS = 15, kSleepRelockMs = 20000;
 constexpr int kSleepFails = 3;
 constexpr int64_t kSleepShortMs = 5000;
 constexpr bool kSleepKeysPass = !board::kWakeIrqKey.empty();
@@ -110,6 +119,8 @@ public:
     SleepMode mode() const { return mode_; }
     int64_t retry_at() const { return retry_at_; }
     void screen_on();
+    void let_up();
+    bool woken() { return stage_ == SleepStage::Falling && gain() >= kSleepGainMs; }
     bool start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode = SleepMode::Idle, bool ride = false);
     void bt_suspended(bool ok);
     SleepWake tick(int64_t now, SleepBlock gate);
@@ -125,7 +136,12 @@ private:
     const char* moved(const char* stage);
     const char* mem_why(int err);
     SleepEnd woke_end(bool jack, int64_t j0);
+    int set_alarm(int64_t now);
     SleepWake enter(int64_t now, const std::string& count);
+    SleepWake fall(int64_t now, bool settled);
+    SleepWake falling(int64_t now, SleepBlock gate);
+    SleepWake risen(int64_t slept);
+    int64_t gain() { return (s_.io().boot_ms() - s_.io().mono_ms()) - gain0_; }
     SleepWake prime(int64_t now);
     SleepWake enter_play(const std::string& count);
     bool jack_woke(int64_t before) { return before >= 0 && s_.jack_wakes() > before; }
@@ -144,12 +160,17 @@ private:
     int efd_ = -1;
     SleepStage stage_ = SleepStage::Idle;
     int64_t at_ = 0, alarm_at_ = -1, alarm_ = 0, user_ = 0, refill_ = 0, bound_ = 0, window_ = 0;
+    int64_t back_ = 0, rose_at_ = -1;
     SleepMode mode_ = SleepMode::Idle;
     bool play_primed_ = false, bt_held_ = false, sync_due_ = false, ride_ = false;
     int stage_n_ = 0, bt_n_ = 0;
     std::string tty_seen_;
     int64_t now_ = 0, retry_at_ = 0;
     void bt_release();
+    void wifi_release();
+    void rise();
+    bool wifi_held_ = false, parked_ = false, again_ = false;
+    int64_t gain0_ = 0;
     bool flag_ = false, posted_ = false, detached_ = false;
     int reply_ = -1, fails_ = 0;
     bool off_boot_ = false, off_screen_ = false;

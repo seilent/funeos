@@ -179,6 +179,13 @@ trait kApeInsaneMax 192000
 trait kRingBytes 8388608
 trait kPcmCleared 1
 trait kAudioAgm 1
+trait kSleepAuto 0
+trait kSleepParksWifi 0
+trait kSpmWake ""
+trait kSpmLines ""
+trait kSpmTimer ""
+trait kUsbRoleRead ""
+trait kUsbRoleSet ""
 trait kUsbCleared 1
 trait kAdbdKick 0
 trait kUsbDac 0

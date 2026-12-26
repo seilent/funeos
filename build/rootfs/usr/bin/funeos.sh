@@ -746,6 +746,7 @@ lp_found() {
 lp_quiet() {
     local p=$r/sys/power
     [ $fam = mt8590 ] || return 0
+    echo funeos-lp 2> /dev/null > "$p/wake_lock" || hold_say lp-hold "screen off idle undo: funeos-lp not taken"
     grep -q '^dpidle_mode=1' "$p/dpidle_state" 2> /dev/null &&
         { echo mode 0 2> /dev/null > "$p/dpidle_state" || hold_say lp-mode "screen off idle undo: mode 0 not written"; }
     return 0

@@ -72,12 +72,14 @@ void SleepLoop::held(int64_t now, SleepBlock b)
 void SleepLoop::menu_entry(int64_t now, bool playing)
 {
     SleepBlock b = app_.sleep_ready(now, true);
+    bool kept = board::kSleepAuto && (b == SleepBlock::Wait || b == SleepBlock::Display || b == SleepBlock::Wifi ||
+                                      b == SleepBlock::Scan);
     if (b == SleepBlock::None) {
         linked_ = false;
         if constexpr (!board::kBtRidesSleep)
             pending_ = false;
         start(now, true, playing);
-    } else if (b == SleepBlock::Copy || (pending_ && b == SleepBlock::Link)) {
+    } else if (b == SleepBlock::Copy || kept || (pending_ && b == SleepBlock::Link)) {
         if (!linked_)
             sleeper_.log(std::string("gate ") + sleep_block_name(b));
         linked_ = true;
@@ -140,6 +142,9 @@ SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
             start(now, false, playing);
         else if (app_.sleep_log_due(b))
             sleeper_.log(std::string("gate ") + sleep_block_name(b));
+        if (board::kSleepAuto && b != SleepBlock::None && b != SleepBlock::Wait && b != SleepBlock::Alarm &&
+            b != SleepBlock::Display && b != SleepBlock::Input)
+            run_.let_up();
         held(now, b);
     } else if (run_.active()) {
         SleepWake w = run_.tick(now, app_.sleep_ready(now, menu_));
@@ -151,6 +156,8 @@ SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
             in_.wait_key(t + kSleepKeyWaitMs);
         app_.sleep_woke(w, w.end == SleepEnd::Rtc && cable_(), timer_, t);
         if (w.end != SleepEnd::None) {
+            if (board::kSleepAuto && menu_ && (w.end == SleepEnd::Bound || w.end == SleepEnd::Jack))
+                pending_ = true;
             menu_ = false;
             if (pending_)
                 pend(w);

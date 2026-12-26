@@ -155,7 +155,7 @@ trait kWifi24Only 0
 trait kWifiHelperMs 20000
 trait kAicWifiHelperMs 20000
 trait kWebPeers 2
-trait kSleep 0
+trait kSleep 1
 trait kIdleSleep 0
 trait kScreenOffIdle 1
 trait kIdleNodes {dpidle="/sys/power/dpidle_state",cpulimit="/sys/devices/system/cpu/cpufreq/hotplug/cpu_num_limit"}
@@ -178,6 +178,13 @@ trait kApeInsaneMax 0
 trait kRingBytes 4194304
 trait kPcmCleared 1
 trait kAudioAgm 0
+trait kSleepAuto 1
+trait kSleepParksWifi 1
+trait kSpmWake "/sys/devices/platform/icx_pm_helper/spm_r12"
+trait kSpmLines "/sys/devices/platform/icx_pm_helper/eint_sta"
+trait kSpmTimer "/sys/module/mt_sleep/parameters/slp_pwake_time"
+trait kUsbRoleRead "/sys/class/switch/otg_state/state"
+trait kUsbRoleSet "/sys/devices/platform/mt_usb/mode"
 trait kUsbCleared 1
 trait kAdbdKick 1
 trait kUsbDac 0
@@ -205,7 +212,7 @@ trait kBtUart ""
 trait kWakeIrqRtc {}
 trait kWakeIrqBt {}
 trait kWakeIrqKey {}
-trait kSleepWithRoute 0
+trait kSleepWithRoute 1
 trait kLpaLong 1
 trait kLpaIdleWake 1
 trait kLpaBufferMs 20000

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <sys/eventfd.h>
 #include <unistd.h>
 
@@ -13,6 +14,9 @@
 namespace fd {
 
 namespace {
+
+constexpr uint32_t kSpmKey = 1u << 2;
+constexpr uint32_t kSpmQuiet = 1u << 0 | 1u << 6 | 1u << 10 | 1u << 21;
 
 const char* const kEndNames[] = {"none", "aborted", "rtc", "other", "retry", "key", "jack", "refill", "bt", "bound"};
 
@@ -50,13 +54,15 @@ void SleepRun::stop()
     }
     job_.reset();
     if (stage_ != SleepStage::Idle) {
-        if (stage_ == SleepStage::Counting && mode_ == SleepMode::Play)
+        if (stage_ == SleepStage::Falling || (stage_ == SleepStage::Counting && mode_ == SleepMode::Play))
             s_.log("abort stop 0");
+        rise();
         s_.disarm();
         p_.woke();
         finish();
     }
     bt_release();
+    wifi_release();
 }
 
 void SleepRun::bt_release()
@@ -66,6 +72,32 @@ void SleepRun::bt_release()
     bt_held_ = false;
 }
 
+void SleepRun::wifi_release()
+{
+    if (wifi_held_)
+        p_.wifi_park(false);
+    wifi_held_ = false;
+}
+
+void SleepRun::rise()
+{
+    if (!parked_)
+        return;
+    p_.take_back();
+    parked_ = false;
+    s_.usb_back();
+    p_.heartbeat();
+    p_.resumed();
+}
+
+void SleepRun::let_up()
+{
+    if (stage_ != SleepStage::Idle)
+        return;
+    bt_release();
+    wifi_release();
+}
+
 void SleepRun::screen_on()
 {
     off_screen_ = false;
@@ -73,8 +105,7 @@ void SleepRun::screen_on()
     play_primed_ = false;
     stage_n_ = bt_n_ = 0;
     retry_at_ = 0;
-    if (stage_ == SleepStage::Idle)
-        bt_release();
+    let_up();
 }
 
 void SleepRun::reap()
@@ -98,7 +129,7 @@ bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode, b
     stage_ = SleepStage::Winding;
     at_ = now;
     alarm_at_ = alarm_at;
-    alarm_ = user_ = refill_ = bound_ = 0;
+    alarm_ = user_ = refill_ = bound_ = back_ = 0;
     flag_ = flag;
     reply_ = -1;
     mode_ = mode;
@@ -117,6 +148,10 @@ bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode, b
     posted_ = !ride && !bt_held_ && p_.bt();
     if (posted_)
         p_.bt_post(true);
+    if (board::kSleepParksWifi && mode_ == SleepMode::Idle && !wifi_held_) {
+        wifi_held_ = true;
+        p_.wifi_park(true);
+    }
     log_event("funeos: sleep winding%s%s, alarm in %lld ms\n", mode_ == SleepMode::Play ? " while playing" : "",
               ride ? ", bluetooth up" : "", (long long)(alarm_at < 0 ? -1 : alarm_at - now));
     return true;
@@ -130,13 +165,15 @@ void SleepRun::bt_suspended(bool ok)
 
 void SleepRun::finish()
 {
-    if (posted_ && mode_ == SleepMode::Play && reply_ == 1)
+    if (posted_ && (mode_ == SleepMode::Play || again_) && reply_ == 1)
         bt_held_ = true;
     else if (posted_)
         p_.bt_post(false);
-    if (mode_ == SleepMode::Idle)
+    if (mode_ == SleepMode::Idle && !again_) {
         bt_release();
-    posted_ = false;
+        wifi_release();
+    }
+    posted_ = again_ = false;
     if (mode_ == SleepMode::Idle)
         p_.hold(false);
     stage_ = SleepStage::Idle;
@@ -146,6 +183,7 @@ SleepWake SleepRun::abort(const char* stage, int err, bool fail)
 {
     if (job_)
         job_->abort = true;
+    rise();
     s_.disarm();
     s_.log(std::string("abort ") + stage + " " + std::to_string(err));
     log_event("funeos: sleep abort %s %d\n", stage, err);
@@ -205,24 +243,33 @@ SleepEnd SleepRun::woke_end(bool jack, int64_t j0)
     return irq == WakeIrq::Bt ? SleepEnd::Bt : irq == WakeIrq::Other ? SleepEnd::Other : timed;
 }
 
+int SleepRun::set_alarm(int64_t now)
+{
+    int e = s_.disarm();
+    int64_t guard = s_.guard_s();
+    if (e || (alarm_at_ < 0 && guard <= 0))
+        return e;
+    int64_t wall = s_.epoch();
+    if (wall < 0)
+        return EIO;
+    if (alarm_at_ < 0) {
+        int64_t held = rose_at_ < 0 ? 0 : std::max<int64_t>(0, rose_at_ + kSleepRelockMs - now);
+        back_ = wall + guard + kSleepBackS + (held + 999) / 1000;
+        return s_.arm(back_);
+    }
+    alarm_ = wall + std::max<int64_t>(1, (alarm_at_ - now + 999) / 1000);
+    return s_.arm(alarm_);
+}
+
 SleepWake SleepRun::enter(int64_t now, const std::string& count)
 {
     if (p_.input_pending())
         return abort("input", 0, false);
     if (ride_ && p_.link_pending())
         return abort("link", 0, false);
-    int e = s_.disarm();
+    int e = set_alarm(now);
     if (e)
         return abort("alarm", e, false);
-    if (alarm_at_ >= 0) {
-        int64_t wall = s_.epoch();
-        if (wall < 0)
-            return abort("alarm", EIO, false);
-        alarm_ = wall + std::max<int64_t>(1, (alarm_at_ - now + 999) / 1000);
-        e = s_.arm(alarm_);
-        if (e)
-            return abort("alarm", e, false);
-    }
     SleepIo& io = s_.io();
     p_.heartbeat();
     io.sync();
@@ -251,6 +298,79 @@ SleepWake SleepRun::enter(int64_t now, const std::string& count)
     s_.returned();
     fails_ = bt_n_ = 0;
     retry_at_ = 0;
+    finish();
+    return {end, slept};
+}
+
+SleepWake SleepRun::fall(int64_t now, bool settled)
+{
+    if (p_.input_pending())
+        return abort("input", 0, false);
+    SleepIo& io = s_.io();
+    gain0_ = io.boot_ms() - io.mono_ms();
+    parked_ = true;
+    int e = p_.park();
+    if (e)
+        return abort("park", e, true);
+    e = set_alarm(now);
+    if (e)
+        return abort("alarm", e, true);
+    e = s_.guard(alarm_ > 0 ? alarm_ - s_.epoch() : 0);
+    if (e)
+        return abort("guard", e, true);
+    p_.heartbeat();
+    io.sync();
+    s_.log("enter boot " + std::to_string(io.boot_ms()) + " alarm " + std::to_string(alarm_) + " battery " +
+           std::to_string(p_.battery()) + " flag " + (flag_ ? "1" : "0") + " settled " + (settled ? "1" : "0") +
+           (back_ > 0 ? " back " + std::to_string(back_) : ""));
+    e = p_.let_go();
+    if (e)
+        return abort("unlock", e, true);
+    stage_ = SleepStage::Falling;
+    at_ = now;
+    return {};
+}
+
+SleepWake SleepRun::falling(int64_t now, SleepBlock gate)
+{
+    int64_t slept = gain();
+    if (slept >= kSleepGainMs)
+        return risen(slept);
+    if (gate != SleepBlock::None)
+        return abort(gate == SleepBlock::Input ? "input" : "fall", 0, false);
+    if (now - at_ < kSleepFallMs)
+        return {};
+    rise();
+    std::string who = p_.holders();
+    s_.log("held " + who);
+    log_event("funeos: sleep did not come in %lld ms, held by %s\n", (long long)(now - at_), who.c_str());
+    return abort("held", EBUSY, true);
+}
+
+SleepWake SleepRun::risen(int64_t slept)
+{
+    rise();
+    rose_at_ = now_;
+    int64_t at = s_.epoch();
+    uint32_t spm = s_.spm_wake();
+    bool key = p_.input_pending() || (spm & kSpmKey), jack = p_.woke();
+    SleepEnd end = key                          ? SleepEnd::Key
+                   : alarm_ > 0 && at >= alarm_ ? SleepEnd::Rtc
+                   : jack                       ? SleepEnd::Jack
+                   : spm && !(spm & ~kSpmQuiet) ? SleepEnd::Bound
+                                                : SleepEnd::Other;
+    const char* cls = kEndNames[int(end)];
+    s_.disarm();
+    char why[16];
+    snprintf(why, sizeof why, "%08x", spm);
+    std::string lines = s_.spm_lines();
+    s_.log("wake slept " + std::to_string(slept) + " cause " + cls + " spm " + why + " lines " + lines +
+           (back_ > 0 && at >= back_ ? " back" : ""));
+    log_event("funeos: sleep %lld ms, wake %s, spm %s, lines %s\n", (long long)slept, cls, why, lines.c_str());
+    s_.returned();
+    fails_ = bt_n_ = 0;
+    retry_at_ = 0;
+    again_ = end == SleepEnd::Bound || end == SleepEnd::Jack || end == SleepEnd::Rtc;
     finish();
     return {end, slept};
 }
@@ -389,6 +509,8 @@ SleepWake SleepRun::tick(int64_t now, SleepBlock gate)
     now_ = now;
     if (stage_ == SleepStage::Idle)
         return {};
+    if (stage_ == SleepStage::Falling)
+        return falling(now, gate);
     if (gate != SleepBlock::None) {
         const char* st = gate == SleepBlock::Link        ? "link"
                          : gate == SleepBlock::Input     ? "input"
@@ -407,6 +529,17 @@ SleepWake SleepRun::tick(int64_t now, SleepBlock gate)
             if (th_.joinable())
                 return abort("count", EBUSY, false);
             return prime(now);
+        }
+        if constexpr (board::kSleepAuto) {
+            bool gone = p_.wifi_gone();
+            if ((!posted_ || reply_ == 1) && !p_.sink_open() && !p_.rest_going() && gone) {
+                bool settled = p_.settled();
+                if (settled || now - at_ >= kSleepSettleMs)
+                    return fall(now, settled);
+            }
+            if (now - at_ >= kSleepWindAutoMs)
+                return abort(gone ? "wind" : "wifi", ETIMEDOUT, true);
+            return {};
         }
         if (mode_ == SleepMode::Idle && (!posted_ || reply_ == 1) && !p_.sink_open() && !p_.rest_going()) {
             if (th_.joinable())

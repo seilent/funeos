@@ -29,6 +29,7 @@ public:
     int64_t next_at() const { return own_ ? due_ : -1; }
     void tick(const IdleFacts& f, int64_t now);
     void stop();
+    bool busy() const;
 
 private:
     struct Clocks {
@@ -73,6 +74,12 @@ public:
     void drain(int64_t now);
     void starts();
     void stop();
+    bool down() const;
+    bool settled();
+    int park();
+    int let_go();
+    void take_back();
+    std::string holders();
 
 private:
     struct Shared;
@@ -89,18 +96,20 @@ private:
     void close_power();
     bool dma_blocks(bool on);
     void deep(bool on);
+    bool relock();
+    int64_t deeps();
 
     Sleeper s_;
     SleepIo& io_;
     GpuLeft gpu_;
-    std::string dpidle_, cpulimit_, state_file_, lock_, unlock_, fb_sleep_, fb_wake_;
+    std::string dpidle_, cpulimit_, state_file_, lock_, unlock_, fb_sleep_, fb_wake_, mounts_, debug_dir_, idles_;
     std::shared_ptr<Shared> sh_;
     std::thread fb_, on_;
     bool engaged_ = false, hold_ = false, done_ = false, tripped_ = false, broken_ = false,
-         deep_ = false;
+         deep_ = false, parked_ = false, loose_ = false, unsettled_ = true;
     int mode_ = 0, limit_ = 0, found_ = 0, power_fd_ = -1;
     uint32_t sleeps0_ = 0, wakes0_ = 0, steps0_ = 0, writes_ = 0, trips_ = 0, said_ = 0;
-    int64_t alarm_ = 0, due_ = -1, on_at_ = -1, rest_ = -1, rest0_ = 0, quiet_ = -1;
+    int64_t alarm_ = 0, due_ = -1, on_at_ = -1, rest_ = -1, rest0_ = 0, quiet_ = -1, deeps0_ = -1;
 };
 
 }

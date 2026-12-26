@@ -53,6 +53,13 @@ SleepPaths SleepPaths::at(const std::string& root, const std::string& data_dir)
         p.tty_wake = tty + "wakeup";
         p.tty_count = tty + "wakeup_count";
     }
+    p.spm_wake = root + board::kSpmWake;
+    p.spm_lines = root + board::kSpmLines;
+    p.spm_timer = root + board::kSpmTimer;
+    if (*board::kUsbRoleRead) {
+        p.usb_role = root + board::kUsbRoleRead;
+        p.usb_set = root + board::kUsbRoleSet;
+    }
     p.jack = *board::kJackWakeCount ? root + board::kJackWakeCount : "";
     return p;
 }
@@ -165,6 +172,35 @@ int64_t Sleeper::jack_wakes()
 int Sleeper::write_count(const std::string& count) { return io_.put(p_.count, trim(count)); }
 
 int Sleeper::enter() { return io_.put(p_.state, "mem"); }
+
+int Sleeper::guard(int64_t alarm_s)
+{
+    int64_t s = guard_s_ > 0 ? guard_s_ : alarm_s > 0 ? std::min(kSleepGuardS, alarm_s + kSleepGuardAfterS) : kSleepGuardS;
+    int e = io_.put(p_.spm_timer, std::to_string(s));
+    if (e)
+        return e;
+    int64_t back = 0;
+    return number(io_.get(p_.spm_timer), back) && back == s ? 0 : EIO;
+}
+
+uint32_t Sleeper::spm_wake() { return (uint32_t)strtoul(trim(io_.get(p_.spm_wake)).c_str(), nullptr, 0); }
+
+std::string Sleeper::spm_lines() { return trim(io_.get(p_.spm_lines)); }
+
+void Sleeper::usb_back()
+{
+    if (p_.usb_role.empty() || trim(io_.get(p_.usb_role)) != "1")
+        return;
+    int e = io_.put(p_.usb_set, "0");
+    if (!e)
+        e = io_.put(p_.usb_set, "1");
+    if (!e && trim(io_.get(p_.usb_role)) != "0")
+        e = EIO;
+    if (!e)
+        return;
+    log("usb host " + std::to_string(e));
+    log_event("funeos: usb stays in host mode after a sleep, error %d\n", e);
+}
 
 void Sleeper::mark_rtc()
 {

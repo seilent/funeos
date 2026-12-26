@@ -34148,7 +34148,8 @@ const char* sleep_block_name(SleepBlock b)
                                         "screen",    "wait",   "playing", "phone",    "btscope",  "linkhold",
                                         "bluetooth", "link",   "storage", "copy",     "format",   "usbaudio",
                                         "update",    "cable",  "wifi",    "scan",     "fade",     "keyboard",
-                                        "alarm",     "check",  "refill",  "route",    "loudness", "input"};
+                                        "alarm",     "check",  "refill",  "route",    "loudness", "display",
+                                        "input"};
     static_assert(sizeof names / sizeof *names == int(SleepBlock::Input) + 1, "sleep block names");
     return names[(int)b];
 }
@@ -34215,6 +34216,8 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::Wait;
     if (playing && !lpa)
         return SleepBlock::Playing;
+    if (board::kSleepAuto && !f.display_down)
+        return SleepBlock::Display;
     if (lpa && !f.lpa_ready)
         return SleepBlock::Refill;
     if (phone_.active)
@@ -34252,8 +34255,14 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
     if (f.cable)
         return SleepBlock::Cable;
     const WifiModel& w = wifi_page_.model();
-    if (w.up || w.starting)
+    if constexpr (board::kSleepParksWifi) {
+        if (link_ && (link_->web_active() || link_->latched()))
+            return SleepBlock::Link;
+        if (w.starting || w.join == WifiJoin::Connecting || f.net_busy || download_hold_)
+            return SleepBlock::Wifi;
+    } else if (w.up || w.starting) {
         return SleepBlock::Wifi;
+    }
     if (w.scan != WifiScan::Idle || hub_.scanning())
         return SleepBlock::Scan;
     if (sleep_off_at_ >= 0)
@@ -34284,6 +34293,8 @@ void App::slept(int64_t d)
         sleep_off_at_ -= d;
     idle_from_ -= d;
     last_input_ -= d;
+    if constexpr (board::kSleepAuto)
+        quiet_from_ -= d;
     if (np_return_at_ >= 0)
         np_return_at_ -= d;
     if (np_free_at_ >= 0)
@@ -34304,7 +34315,8 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
     bt_short_ = !w.play && w.end == SleepEnd::Bt && w.slept_ms < kSleepShortMs ? bt_short_ + 1 : 0;
     if (!w.play && (w.end == SleepEnd::Jack || bt_short_ >= kSleepFails))
         sleep_from_ = now;
-    if (w.end == SleepEnd::Bt || w.end == SleepEnd::Jack || (w.play && w.end != SleepEnd::Rtc))
+    if (w.end == SleepEnd::Bt || w.end == SleepEnd::Jack || w.end == SleepEnd::Bound ||
+        (w.play && w.end != SleepEnd::Rtc))
         return;
     if (kSleepKeysPass && w.end == SleepEnd::Other) {
         sleep_from_ = now;
@@ -65450,7 +65462,7 @@ void App::link_hold(int64_t now)
     if (!page || up)
         rx_left_ = false;
     bool away = style_on() ? peer && rx_standing() && !page : gone && link_held_;
-    if (board::kSleep && away && !awake_told_ && !off_) {
+    if (board::kSleep && (!board::kSleepAuto || sleep_facts_.flag) && away && !awake_told_ && !off_) {
         awake_told_ = true;
         toast_.show(now, d->alias.empty() ? d->address : d->alias, "keeping the player on, shorter battery life");
     }
@@ -65826,9 +65838,15 @@ void App::post_output()
     bt_send_->post(c);
 }
 
+void App::wifi_park(bool on)
+{
+    wifi_parked_ = on;
+    post_wifi_block();
+}
+
 void App::post_wifi_block()
 {
-    bool blocked = storage_ || !prefs().wifi_radio;
+    bool blocked = storage_ || !prefs().wifi_radio || wifi_parked_;
     if (!wifi_send_ || blocked == wifi_blocked_)
         return;
     wifi_blocked_ = blocked;

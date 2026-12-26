@@ -7,7 +7,8 @@
 namespace fd {
 
 struct SleepPaths {
-    std::string state, count, epoch, alarm, log, tty_wake, tty_count, wake_irq, irqs, jack;
+    std::string state, count, epoch, alarm, log, tty_wake, tty_count, wake_irq, irqs, jack, spm_wake, spm_lines, spm_timer,
+        usb_role, usb_set;
     static SleepPaths at(const std::string& root, const std::string& data_dir);
 };
 
@@ -37,6 +38,7 @@ enum class SleepLast : uint8_t { None, Lost, Battery };
 
 constexpr size_t kSleepLogCap = 64 * 1024;
 constexpr int kSleepBatteryDead = 5;
+constexpr int64_t kSleepGuardS = 21600, kSleepGuardAfterS = 60;
 
 bool capped_append(const std::string& path, const std::string& line, size_t cap, mode_t mode);
 
@@ -55,6 +57,12 @@ public:
     int64_t jack_wakes();
     int write_count(const std::string& count);
     int enter();
+    int guard(int64_t alarm_s);
+    void set_guard(int64_t s) { guard_s_ = s; }
+    int64_t guard_s() const { return guard_s_; }
+    uint32_t spm_wake();
+    std::string spm_lines();
+    void usb_back();
     void mark_rtc();
     WakeIrq wake_irq();
     bool tty_wake();
@@ -70,6 +78,7 @@ private:
     std::vector<int> irq_rtc_, irq_bt_, irq_key_, irq_nest_;
     int64_t rtc_n_ = -1, rtc0_ = -1;
     int rtc_cols_ = 0, cols0_ = 0;
+    int64_t guard_s_ = 0;
 };
 
 }

@@ -20179,6 +20179,26 @@ struct RunPorts : SleepPorts {
 #ifdef FD_PREFETCH
     bool prefetching() override { return fa::prefetch::busy(); }
 #endif
+    void wifi_park(bool on) override
+    {
+        if (on_park)
+            on_park(on);
+    }
+    bool wifi_gone() override { return wifi_dev.empty() || access(("/sys/class/net/" + wifi_dev).c_str(), F_OK) != 0; }
+#ifdef FD_SCREEN_OFF_IDLE
+    bool settled() override { return !low || low->settled(); }
+    int park() override { return low ? low->park() : ENODEV; }
+    int let_go() override { return low ? low->let_go() : ENODEV; }
+    void take_back() override
+    {
+        if (low)
+            low->take_back();
+    }
+    std::string holders() override { return low ? low->holders() : ""; }
+    LowPower* low = nullptr;
+#endif
+    std::string wifi_dev;
+    std::function<void(bool)> on_park;
     std::function<bool()> on_woke;
 };
 
@@ -22156,6 +22176,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     int64_t sleep_flag_at = 0;
     int64_t rest_ask_at = -1;
     [[maybe_unused]] bool rest_asked = false, rest_still = false;
+    bool sleep_lost = false;
     if (board::kSleep && sys) {
         ports.player = &player;
         ports.prefs = &prefs;
@@ -22166,6 +22187,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         ports.mk = &mk;
         ports.in = &in;
         ports.sys = sys.get();
+        ports.wifi_dev = wo.iface;
+        ports.on_park = [&app](bool on) { app.wifi_park(on); };
         ports.on_woke = [&] {
             bool changed = jack.reread();
             if (changed) {
@@ -22194,6 +22217,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (low->event_fd() >= 0)
             watch(low->event_fd());
         player.set_start_hook([&low] { low->starts(); });
+        ports.low = low.get();
     }
 #endif
     printf("funeos: start %s%s, debug log %s\n", kVersion, safe ? ", safe" : "", log_info_on() ? "on" : "off");
@@ -22322,8 +22346,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (scrob)
             scrob->start(now);
 #endif
-        if (sleeper && sleeper->check_last(sys->battery_capacity()) == SleepLast::Lost)
+        if (sleeper && sleeper->check_last(sys->battery_capacity()) == SleepLast::Lost) {
+            sleep_lost = true;
             printf("funeos: sleep: last sleep did not return\n");
+        }
     };
     bool home_done = false;
 
@@ -22967,6 +22993,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         nms = now / 1000000;
         app.wake_at(now);
 #ifdef FD_SCREEN_OFF_IDLE
+        if (sleep_run && sleep_run->woken() && running && !powered_off && !app.power_shown())
+            sleep_loop->step(nms, sf, player.playing());
         for (int i = 0; low && engine && i < n; i++)
             if (ev[i].data.fd == engine->event_fd()) {
                 uint64_t x;
@@ -24057,12 +24085,15 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         if (sleep_run && running && !powered_off && !app.power_shown()) {
             if (nms >= sleep_flag_at) {
-                sf.flag = board::kIdleSleep || access(sleep_flag.c_str(), F_OK) == 0;
+                bool dev = access(sleep_flag.c_str(), F_OK) == 0;
+                sf.flag = board::kIdleSleep || dev;
+                if (board::kSleepAuto)
+                    sleeper->set_guard(dev ? atoll(trim(FD_DEV_READ(dev_dir, "sleepguard")).c_str()) : 0);
                 sleep_flag_at = nms + 5000;
             }
             sf.healthy = mk.healthy();
             sf.lost = sleeper->lost();
-            sf.disabled = sleep_run->disabled();
+            sf.disabled = sleep_run->disabled() || (board::kSleepAuto && sleep_lost);
             sf.link_hold = bt_link.holding();
             sf.loud_hold = player.loud_hold();
             sf.usb_audio = uac.live() || sys->usb_audio();
@@ -24073,6 +24104,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             sf.jack_in = jack.state() == JackState::In;
             sf.route_kept = engine && engine->route_kept();
             sf.rested = engine && engine->out_rest() == fa::OutRest::Rested;
+#ifdef FD_SCREEN_OFF_IDLE
+            sf.display_down = low && low->down();
+#endif
+#if FD_NET
+            sf.net_busy = net && (net->holds() & (kNetHoldScrob | kNetHoldFetch | kNetHoldSign | kNetHoldFind | kNetHoldWeb));
+#endif
             sleep_loop->step(nms, sf, player.playing());
         }
 #ifdef FD_BOARD_A105

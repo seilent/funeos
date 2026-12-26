@@ -107,6 +107,13 @@ constexpr bool kFlipStampNow = false;
 constexpr int kVblankOffMs = 0;
 constexpr const char* kEmmcDisk = "";
 constexpr bool kAudioAgm = false;
+constexpr bool kSleepAuto = false;
+constexpr bool kSleepParksWifi = false;
+constexpr const char* kSpmWake = "";
+constexpr const char* kSpmLines = "";
+constexpr const char* kSpmTimer = "";
+constexpr const char* kUsbRoleRead = "";
+constexpr const char* kUsbRoleSet = "";
 }
 using namespace dflt;
 constexpr bool kChargeLimit = *kAxpReg || *board::kChargeCare;
@@ -157,6 +164,14 @@ static_assert(!fd::board::kScreenOffIdle || fd::board::kLpaRingBytes > 0,
               "the screen off idle bounds a ring its byte cap sizes");
 static_assert(!fd::board::kScreenOffIdle || (*fd::board::kIdleNodes.dpidle && *fd::board::kIdleNodes.cpulimit),
               "the screen off idle names its dpidle and cpu limit nodes");
+static_assert(!fd::board::kSleepAuto || (fd::board::kSleep && fd::board::kScreenOffIdle),
+              "a sleep the kernel takes by itself starts from the screen off idle");
+static_assert(!fd::board::kSleepParksWifi || fd::board::kSleepAuto,
+              "only the sleep the kernel takes by itself waits for the wi-fi to be gone");
+static_assert(!fd::board::kSleepAuto || (*fd::board::kSpmWake && *fd::board::kSpmTimer),
+              "a sleep the kernel takes by itself names its wake reason and its wake timer");
+static_assert((*fd::board::kUsbRoleRead != '\0') == (*fd::board::kUsbRoleSet != '\0'),
+              "a usb port a wake leaves as host names its role and the switch back");
 static_assert(!fd::board::kScreenOffIdle || !fd::board::kCpuBoost ||
                   (fd::board::kBoostMotionOnly && !fd::board::kBoostMovesOnly),
               "the screen off idle holds a boost that only motion raises");

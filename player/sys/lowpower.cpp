@@ -7,10 +7,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <functional>
 #include <sstream>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <vector>
 
 #include "../board/board.h"
 #include "../core/log.h"
@@ -62,6 +64,36 @@ int fd_write(int fd, const char* v)
 
 }
 
+namespace {
+
+int in_debugfs(const std::string& mounts, const std::string& dir, const std::function<int(const std::string&)>& f)
+{
+    auto leave = [&] {
+        umount2(dir.c_str(), MNT_DETACH);
+        rmdir(dir.c_str());
+    };
+    std::istringstream in(read_small(mounts));
+    std::string dev, at, type, rest;
+    while (in >> dev >> at >> type && std::getline(in, rest))
+        if (type == "debugfs") {
+            int e = f(at);
+            if (at == dir)
+                leave();
+            return e;
+        }
+    if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST)
+        return errno;
+    int e = 0;
+    if (mount("debugfs", dir.c_str(), "debugfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0700") != 0)
+        e = errno;
+    else
+        e = f(dir);
+    leave();
+    return e;
+}
+
+}
+
 struct GpuLeft::Clear {
     std::string mounts, dir;
     std::atomic<bool> off{true}, done{false};
@@ -83,32 +115,9 @@ struct GpuLeft::Clear {
         return e;
     }
 
-    void leave()
-    {
-        umount2(dir.c_str(), MNT_DETACH);
-        rmdir(dir.c_str());
-    }
-
     int run()
     {
-        std::istringstream in(read_small(mounts));
-        std::string dev, at, type, rest;
-        while (in >> dev >> at >> type && std::getline(in, rest))
-            if (type == "debugfs") {
-                int e = put(at);
-                if (at == dir)
-                    leave();
-                return e;
-            }
-        if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST)
-            return errno;
-        int e = 0;
-        if (mount("debugfs", dir.c_str(), "debugfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0700") != 0)
-            e = errno;
-        else
-            e = put(dir);
-        leave();
-        return e;
+        return in_debugfs(mounts, dir, [this](const std::string& at) { return put(at); });
     }
 };
 
@@ -130,6 +139,8 @@ void GpuLeft::stop()
     due_ = -1;
     ended_ = true;
 }
+
+bool GpuLeft::busy() const { return job_ && !job_->done.load(); }
 
 GpuLeft::Clocks GpuLeft::read()
 {
@@ -265,6 +276,9 @@ LowPower::LowPower(const SleepPaths& p, SleepIo& io, const std::string& root, co
     fb_sleep_ = root + "/sys/power/wait_for_fb_sleep";
     fb_wake_ = root + "/sys/power/wait_for_fb_wake";
     state_file_ = run + "/funeos.lowpower";
+    mounts_ = root + "/proc/mounts";
+    idles_ = root + "/sys/power/idle_state";
+    debug_dir_ = run + "/sleep-debug";
     found_ = number(io_.get(run + "/funeos.cpulimit"));
     if (!found_)
         found_ = number(io_.get(cpulimit_));
@@ -307,6 +321,7 @@ void LowPower::close_power()
 void LowPower::stop()
 {
     gpu_.stop();
+    relock();
     engaged_ = tripped_ = false;
     settle();
     save();
@@ -349,16 +364,114 @@ void LowPower::deep(bool on)
 {
     if (on != deep_ && dma_blocks(!on)) {
         deep_ = on;
+        deeps0_ = -1;
         log_event("funeos: screen off idle deep idle %s\n", on ? "on, nothing plays" : "off");
     }
     if (deep_)
         put(dpidle_, "1", kSaidDeep, "dpidle_state");
 }
 
+bool LowPower::down() const { return engaged_ && !broken_ && sh_->sleeps.load() != sleeps0_ && !gpu_.busy(); }
+
+int64_t LowPower::deeps()
+{
+    std::string all = io_.get(idles_);
+    size_t k = all.find("dpidle_cnt[0]=");
+    return k == std::string::npos ? -1 : strtoll(all.c_str() + k + 14, nullptr, 10);
+}
+
+bool LowPower::settled()
+{
+    if (!unsettled_)
+        return true;
+    if (!deep_)
+        return false;
+    int64_t n = deeps();
+    if (deeps0_ < 0)
+        deeps0_ = n;
+    unsettled_ = n <= deeps0_;
+    return !unsettled_;
+}
+
+bool LowPower::relock()
+{
+    bool was = loose_;
+    parked_ = loose_ = false;
+    return !was || put(lock_, kIdleLock, kSaidLock, "wake_lock");
+}
+
+int LowPower::park()
+{
+    if (!down() || parked_)
+        return EBUSY;
+    settle();
+    if (mode_ || alarm_)
+        return EIO;
+    parked_ = true;
+    save();
+    return 0;
+}
+
+int LowPower::let_go()
+{
+    if (!parked_)
+        return ECANCELED;
+    int e = io_.put(unlock_, kIdleLock);
+    loose_ = !e;
+    return e;
+}
+
+void LowPower::take_back()
+{
+    if (!parked_)
+        return;
+    bool held = relock();
+    if (held)
+        return;
+    broken_ = true;
+    if (engaged_)
+        release(io_.mono_ms());
+}
+
+std::string LowPower::holders()
+{
+    std::string out;
+    int e = in_debugfs(mounts_, debug_dir_, [&](const std::string& at) {
+        std::string l;
+        std::istringstream in(read_small(at + "/wakeup_sources"));
+        std::getline(in, l);
+        while (std::getline(in, l)) {
+            std::istringstream row(l);
+            std::vector<std::string> w;
+            for (std::string x; row >> x;)
+                w.push_back(x);
+            if (w.size() < 9 || w[w.size() - 5] == "0")
+                continue;
+            std::string name = w.size() == 9 ? "unnamed" : w[0];
+            for (size_t i = 1; i + 9 < w.size(); i++)
+                name += "_" + w[i];
+            if (name != kIdleLock)
+                out += (out.empty() ? "" : " ") + name;
+        }
+        std::istringstream st(read_small(at + "/suspend_stats"));
+        while (std::getline(st, l))
+            if (size_t k = l.find("last_failed_dev:"); k != std::string::npos) {
+                std::string dev = trim(l.substr(k + 16));
+                if (!dev.empty())
+                    out += (out.empty() ? "refused_by_" : " refused_by_") + dev;
+                break;
+            }
+        return 0;
+    });
+    return e ? std::string("unread: ") + strerror(e) : out.empty() ? "nothing" : out;
+}
+
 void LowPower::starts()
 {
+    take_back();
     deep(false);
     quiet_ = -1;
+    unsettled_ = true;
 }
 
 void LowPower::save()
@@ -372,10 +485,11 @@ void LowPower::save()
 
 void LowPower::idle(const IdleFacts& f, int64_t now)
 {
-    if (!engaged_)
+    if (!engaged_ || parked_)
         return;
     int m = !tripped_ && !f.screen_on && f.idle && !f.radios && !f.keys ? 1 : 0;
     bool rests = !m && !f.playing && !f.on && !f.open && !f.screen_on;
+    unsettled_ = unsettled_ || f.playing || f.on || f.open;
     if (!rests) {
         deep(false);
         quiet_ = -1;
@@ -527,6 +641,7 @@ void LowPower::settle()
 
 void LowPower::release(int64_t now)
 {
+    relock();
     engaged_ = tripped_ = false;
     settle();
     on_at_ = now;
@@ -589,7 +704,8 @@ void LowPower::drain(int64_t now)
 
 void LowPower::tick(const IdleFacts& f, int64_t now)
 {
-    gpu_.tick(f, now);
+    if (!parked_)
+        gpu_.tick(f, now);
     reap(now);
     if (f.screen_on) {
         done_ = false;
@@ -608,7 +724,7 @@ void LowPower::tick(const IdleFacts& f, int64_t now)
         rest_ = -1;
     else if (rest)
         rest_ = now + (now - rest0_ < kRestLongMs ? kRestAgainMs : kRestLongMs);
-    if (!engaged_)
+    if (!engaged_ || parked_)
         return;
     idle(f, now);
     if (due_ >= 0 && now >= due_)

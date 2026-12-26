@@ -908,6 +908,8 @@ bool mv_digit(uint32_t c) { return c >= '0' && c <= '9'; }
 
 bool mv_word(uint32_t c) { return mv_script(c) == 1 || mv_digit(c) || c == '\'' || c == 0x2019; }
 
+bool mv_sign(uint32_t c) { return c == '&' || c == '+' || c == '/' || c == 0xD7 || c == 0xFF06; }
+
 bool mv_inside(uint32_t prev, uint32_t c) { return mv_word(prev) && mv_word(c); }
 
 bool mv_small_ka(uint32_t c) { return c == 0x30F5 || c == 0x30F6; }
@@ -934,17 +936,18 @@ int mv_inks(std::string_view s)
 
 struct MvPast {
     uint32_t back = 0, prev = 0;
-    bool name = false, count = false;
+    bool name = false, count = false, dots = false;
 
     void step(uint32_t c)
     {
-        count = mv_counted(back, letter(), c);
+        count = mv_counted(back, letter(c), c);
+        dots = (c == '.' || c == 0x2026) && (dots || !prev || blank_cp(prev) || opens(prev));
         back = mv_ka(prev) && mv_counted(back, prev, c) ? 0x30F6 : prev;
         name = mv_digit(c) && (name || mv_script(prev) == 1);
         prev = c;
     }
 
-    uint32_t letter() const { return name ? 'x' : prev; }
+    uint32_t letter(uint32_t c) const { return name || (dots && mv_word(c)) ? 'x' : prev; }
 };
 
 constexpr uint32_t kMvMixed = 0x110000;
@@ -1111,7 +1114,7 @@ uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t fro
         c = mv_quote(c, prev, p, e, open);
         int64_t d = std::abs((int64_t)b * 2 - (int64_t)s.size());
         if (b > 0 && !blank_cp(c)) {
-            MvSeam seam = mv_seam(back, past.letter(), c, p, e);
+            MvSeam seam = mv_seam(back, past.letter(c), c, p, e);
             if (std::pair<int64_t, uint32_t>& q = at[(int)seam]; d < q.first)
                 q = {d, b};
             MvJoint j = ways && seam == MvSeam::Free ? mv_joint(past, c, p, e, inks) : MvJoint::Inside;
@@ -1119,7 +1122,7 @@ uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t fro
                 dist[(int)j] = d;
                 ways->at[(int)j] = b;
             }
-            bool edge = b >= from && mv_break(back, base, past.letter(), c, words, split, bidi);
+            bool edge = b >= from && mv_break(back, base, past.letter(c), c, words, split, bidi);
             if (edge && ways && mv_word(prev) && mv_led(c, p, e)) {
                 edge = false;
                 if (d < led) {
@@ -15895,8 +15898,9 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
         auto turns = [&](uint32_t b) {
             const char *y = s.data() + b, *z = s.data() + s.size();
             uint32_t before = 0, after = utf8_next(y, z);
-            bool gap = false;
-            for (uint32_t q = b; q > 0 && (!before || blank_cp(before));) {
+            bool gap = false, sign = false;
+            for (uint32_t q = b; q > 0 && (!before || blank_cp(before) || (gap && !sign && mv_sign(before)));) {
+                sign = sign || mv_sign(before);
                 do
                     q--;
                 while (q > 0 && ((unsigned char)s[q] & 0xC0) == 0x80);
@@ -15906,7 +15910,7 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
             }
             return mv_word(before) && (gap ? mv_word(after) : !opens(after));
         };
-        const bool spans = parted && even(own, 76);
+        const bool spans = parted && even(own, 76) && !(ways.led && !lv && turns(own) && level(MvJoint::Word));
         cut = spans ? own : cut;
         how = spans ? seam : how;
         const bool firm = spans || (halved && how == MvSeam::Edge &&
@@ -16017,7 +16021,7 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                     c = mv_quote(c, prev, p, e, open);
                     if (b > b0 && !blank_cp(c) && !mark_cp(c)) {
                         any.push_back(b);
-                        MvSeam t = mv_seam(back, past.letter(), c, p, e);
+                        MvSeam t = mv_seam(back, past.letter(c), c, p, e);
                         if (t != MvSeam::Count)
                             (t == MvSeam::Free ? kin : t == MvSeam::Run ? run : poor).push_back(b);
                         if (t == MvSeam::Free)
@@ -16026,7 +16030,7 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                             tail.push_back(b);
                         if (bidi && !from && mv_glyph_cut(prev, c))
                             inner.push_back(b);
-                        bool on = mv_break(back, script, past.letter(), c, words, split, bidi);
+                        bool on = mv_break(back, script, past.letter(c), c, words, split, bidi);
                         if (on && ranks && mv_word(prev) && mv_led(c, p, e)) {
                             led.push_back(b);
                             on = false;
@@ -18402,8 +18406,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             c = mv_quote(c, prev, p, e, open);
             if (b > 0 && ink && !mv_tied(prev, c)) {
                 MvJoint j = mv_joint(past, c, p, e, inks);
-                int t = mv_break(back, script, past.letter(), c, true, false, bidi)  ? 1
-                        : mv_break(back, script, past.letter(), c, true, true, bidi) ? 2 + (j == MvJoint::Compound)
+                int t = mv_break(back, script, past.letter(c), c, true, false, bidi)  ? 1
+                        : mv_break(back, script, past.letter(c), c, true, true, bidi) ? 2 + (j == MvJoint::Compound)
                         : width_cut(prev, c)                                         ? 3 + (j == MvJoint::Inside)
                                                                                      : 0;
                 if (t)

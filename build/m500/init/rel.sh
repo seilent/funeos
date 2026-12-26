@@ -103,7 +103,7 @@ cnodes() {
   for D in /sys/class/tty/ttyHS0 /sys/class/bt-dev/btpower /sys/class/dma_heap/qcom,system-uncached \
     /sys/class/dma_heap/system /sys/class/misc/ashmem /sys/class/audio-pkt/aud_pasthru_adsp \
     /sys/class/msm_audio_ion/msm_audio_ion /sys/class/msm_audio_ion_cma/msm_audio_ion_cma /sys/class/misc/device-mapper \
-    /sys/class/misc/cpu_dma_latency /sys/class/kgsl/kgsl-3d0; do
+    /sys/class/misc/cpu_dma_latency /sys/class/kgsl/kgsl-3d0 /sys/class/pmsg/pmsg0; do
     [ -e $D/dev ] || continue
     case "$D" in
       */dma_heap/*) T=/dev/dma_heap/${D##*/} ;;
@@ -189,7 +189,7 @@ trusted() {
     ?????w* | ????????w*) return 1 ;;
   esac
 }
-clock() {
+clockat() {
   F=$UD/funeos/clock.offset
   [ -f $F ] || return
   if ! trusted $UD/funeos || ! trusted $F; then
@@ -204,7 +204,136 @@ clock() {
       "" | *[!0-9]* | 0?* | ????????????*) log "clock not set: offset '$O', rtc '$S'"; return ;;
     esac
   done
-  $B date -s @$((S + O)) > /dev/null 2>&1 || log "clock not set to @$((S + O))"
+  echo $((S + O))
+}
+clock() {
+  T=$(clockat)
+  [ -n "$T" ] || return
+  $B date -s @$T > /dev/null 2>&1 || log "clock not set to @$T"
+}
+pmic() {
+  $B dmesg | $B sed -n "/PMIC@SID0.*ower-$1 reason/{s/.*PMIC@SID0:* *//;s/^Power-$1 reason: //;p;}" |
+    $B tail -n 1 | $B cut -c1-160
+}
+startkind() {
+  KIND=empty
+  SEEN=
+  for F in $PS/dmesg-ramoops-[0-9]*; do
+    [ -f $F ] || continue
+    SEEN=$($B cat $PS/dmesg-ramoops-[0-9]* | $B md5sum | $B cut -c1-32)
+    break
+  done
+  if [ -n "$SEEN" ] && [ "$SEEN" != "$($B cat $KC/seen 2> /dev/null)" ]; then
+    KIND=dump
+    if $B grep -q '^Panic#' $PS/dmesg-ramoops-[0-9]*; then
+      KIND=panic
+      $B grep -q 'soft lockup' $PS/dmesg-ramoops-[0-9]* && KIND=lockup
+    elif $B grep -q '^Oops#' $PS/dmesg-ramoops-[0-9]*; then
+      KIND=oops
+    elif $B grep -q '^\(Restart\|Halt\|Poweroff\|Shutdown\)#' $PS/dmesg-ramoops-[0-9]*; then
+      KIND=restart
+    fi
+    [ $KIND = restart ] || return
+  fi
+  for F in $PS/console-ramoops-[0-9]*; do
+    [ -f $F ] || continue
+    L=$($B tail -n 40 $F)
+    case "$L" in
+      *"reboot: Restarting system"* | *"reboot: Power down"* | *"reboot: System halted"*) KIND=restart ;;
+      *"sysrq: "*Resetting*) KIND=sysrq ;;
+      *) KIND=reset ;;
+    esac
+    return
+  done
+  [ $KIND = empty ] && [ -f $PS/pmsg-ramoops-0 ] && KIND=reset
+}
+startsave() {
+  L=
+  for F in $KC/k[0-9][0-9][0-9][0-9][0-9][0-9]; do
+    [ -d $F ] && L=${F##*/k}
+  done
+  N=k$(printf '%06d' $((1${L:-000000} - 999999)))
+  W=$KC/.tmp
+  $B rm -rf "${W:?}"
+  $B mkdir $W || return 1
+  DONE=
+  LEFT=
+  SZ=0
+  for F in $PS/dmesg-ramoops-[0-9]* $PS/console-ramoops-[0-9]* $PS/pmsg-ramoops-[0-9]*; do
+    [ -f $F ] || continue
+    if [ $SZ -ge 1572864 ]; then
+      LEFT="$LEFT ${F##*/}"
+      continue
+    fi
+    $B tail -c 524288 $F > $W/${F##*/} || return 1
+    [ "$($B tail -c 524288 $F | $B md5sum)" = "$($B md5sum < $W/${F##*/})" ] || return 1
+    SZ=$((SZ + $($B wc -c < $W/${F##*/})))
+    DONE="$DONE $F"
+  done
+  {
+    echo "kind $KIND" && echo "time ${T:-unset}" && echo "boot $ID" && echo "uptime $UP" && echo "on $ON" &&
+      echo "off $OFF" && echo "battery $BAT" && echo "left${LEFT:- none}"
+  } > $W/info || return 1
+  $B sync
+  $B mv $W $KC/$N && $B sync || return 1
+  RECN=$N
+  for F in $DONE; do
+    case $F in
+      */dmesg-*) $B rm -f $F ;;
+    esac
+  done
+  [ -z "$SEEN" ] || { echo "$SEEN" > $KC/seen.tmp && $B mv -f $KC/seen.tmp $KC/seen; }
+  set -- $KC/k[0-9][0-9][0-9][0-9][0-9][0-9]
+  while [ $# -gt 5 ]; do
+    $B rm -rf "${1:?}"
+    shift
+  done
+}
+startrec() {
+  umask 077
+  PS=/sys/fs/pstore
+  KC=$UD/funeos/kcrash
+  if [ -L $KC ] || ! $B mkdir -p $KC || ! $B chmod 700 $KC; then
+    log "start record not written: no $KC"
+    return
+  fi
+  T=$(clockat)
+  read -r ID < /proc/sys/kernel/random/boot_id
+  read -r UP X < /proc/uptime
+  ON=$(pmic on)
+  OFF=$(pmic off)
+  ON=${ON:-not in the kernel log}
+  OFF=${OFF:-not in the kernel log}
+  BAT=$($B tail -n 1 $UD/funeos/battery.log 2> /dev/null | $B cut -c1-240)
+  BAT=${BAT:-none}
+  RECN=none
+  startkind
+  case $KIND in
+    empty | restart) ;;
+    *)
+      if ! startsave; then
+        log "$KIND: start record not written"
+        $B rm -rf "${KC:?}/.tmp"
+      fi
+      ;;
+  esac
+  log "start kind $KIND, record $RECN, on $ON, off $OFF"
+  [ -f $KC/starts ] || : > $KC/starts
+  if $B tail -n 199 $KC/starts > $KC/starts.tmp &&
+    echo "time ${T:-unset} boot $ID kind $KIND record $RECN on $ON; off $OFF; battery $BAT" >> $KC/starts.tmp &&
+    $B mv -f $KC/starts.tmp $KC/starts; then
+    $B sync
+  else
+    log "start line not written to $KC/starts"
+    $B rm -f $KC/starts.tmp
+  fi
+}
+startwait() {
+  WI=0
+  while [ $WI -lt 5 ] && $B kill -0 $1 2> /dev/null; do
+    $B sleep 1
+    WI=$((WI + 1))
+  done
 }
 cpurest() {
   I=0
@@ -321,6 +450,9 @@ while [ $I -lt 60 ]; do
   I=$((I + 1))
   $B sleep 1
 done
+read -r ID < /proc/sys/kernel/random/boot_id
+log "start boot $ID"
+[ ! -c /dev/pmsg0 ] || echo "m500 start boot $ID" > /dev/pmsg0
 OUT=$($SLOT lock 2>&1) || log "partitions still writable: $OUT"
 nodeloop() {
   while true; do
@@ -387,6 +519,11 @@ fi
 if [ $UM = 1 ]; then
   $B mkdir -p -m 700 $UD/funeos/update
   $B chmod 700 $UD/funeos/update
+  startrec < /dev/null &
+  SR=$!
+  if [ -n "$REQ" ] || [ -e $UD/funeos/update/apply ]; then
+    startwait $SR
+  fi
   [ $FRESH = 1 ] && : > $UD/funeos/install-window && $B sync
   if [ "$REQ" != key ] && [ -e $UD/funeos/update/apply ]; then
     while true; do
@@ -419,6 +556,7 @@ while [ $UM = 0 ]; do
     UM=1
     $B mkdir -p -m 700 $UD/funeos/update
     $B chmod 700 $UD/funeos/update
+    startrec < /dev/null &
   fi
 done
 clock

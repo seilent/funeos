@@ -38987,6 +38987,13 @@ bool App::page_front() const
 
 bool App::page_spare() const { return page_front() && (room_kb_ >= 0 || now_ - room_at_ >= kAheadReadMs); }
 
+bool App::spare_moves() const
+{
+    return pan_moving_ || pan_drag_ || turning() || page_moving() || overlay_moving() || sheet_moves() ||
+           (over_ == Over::PullDown && pull_.moving(now_)) || (over_ == Over::Volume && vol_.moving(now_)) ||
+           (!home_left() && qp_.scroll().moving());
+}
+
 void App::qp_page_tick()
 {
     const Scroll& s = qp_.scroll();
@@ -39056,7 +39063,10 @@ void App::qp_page_tick()
         }
     }
     bool on = phase_ == Phase::Home || qp_t8() || qp_settle_;
-    backend_.spare_windows(kQpPage0, page_spare() ? (int)kQpPageIds : 0);
+    if (page_spare())
+        backend_.spare_windows(kQpPage0, (int)kQpPageIds);
+    else if (!spare_moves())
+        backend_.spare_windows(kQpPage0, 0);
     spare_made_ = spare_made_ && page_front();
     if (on || qp_warm_on_) {
         uint16_t ids[kQpPageIds];

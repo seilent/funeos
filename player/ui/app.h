@@ -4643,6 +4643,7 @@ private:
     void qp_page_tick();
     bool page_front() const;
     bool page_spare() const;
+    bool spare_moves() const;
     uint64_t qp_ahead_key() const;
     bool qp_ahead_due() const;
     void qp_ahead_tick();

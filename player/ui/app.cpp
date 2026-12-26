@@ -38274,11 +38274,19 @@ void App::tick(int64_t now, bool frame_only)
     step_begin(t);
 }
 
+bool App::np_fades(int64_t now) const
+{
+    return phase_ == Phase::Np && !off_ && !move_.live() && !style_on() && np_.backdrop_runs(now);
+}
+
 bool App::tick_light(int64_t now) const
 {
-    return move_.live() && now - whole_at_ < kTickWholeMs - period_ms() && over_ == Over::None && !mini_ && !off_ &&
-           !po_ && !storage_ && !lock_shown_ && !saver_.visible(now) && !style_on() && !finger_ && !touch_down_ &&
-           !holds_ && !held_play_ && !lp_armed_ && !np_pend_ && !np_wait_ && !np_commit_ &&
+    bool fade = np_fades(now) && !np_.lyrics_shown() && !lyrics_follow_due() && !mv_up() && var_at_ < 0 &&
+                wake_.t0 < 0 && !np_.interacting(now) && !np_.variant_due() && !ramp_.on() && !bd_stage_.img &&
+                hold_at_ < 0 && !saver_.searching();
+    return (move_.live() || fade) && now - whole_at_ < kTickWholeMs - period_ms() && over_ == Over::None && !mini_ &&
+           !off_ && !po_ && !storage_ && !lock_shown_ && !saver_.visible(now) && !style_on() && !finger_ &&
+           !touch_down_ && !holds_ && !held_play_ && !lp_armed_ && !np_pend_ && !np_wait_ && !np_commit_ &&
            !(player_ && player_->postponed());
 }
 
@@ -38599,8 +38607,14 @@ void App::tick_at(int64_t now, bool frame_only)
             }
     }
     bool light = frame_only && tick_light(now);
-    if (move_.live())
+    if (move_.live()) {
         mv_ticks_[light]++;
+    } else if (np_fades(now)) {
+        fade_ticks_[light]++;
+    } else if (fade_ticks_[0] || fade_ticks_[1]) {
+        log_info("funeos: fade ticks: light %u whole %u\n", fade_ticks_[1], fade_ticks_[0]);
+        fade_ticks_[0] = fade_ticks_[1] = 0;
+    }
     tick_owed_ = light;
     if (!light) {
         whole_at_ = now;
@@ -39572,7 +39586,7 @@ int64_t App::wake_step() const
             w = t;
     };
     if (tick_owed_)
-        take(std::max(now_ + 1, move_.live() ? whole_at_ + kTickWholeMs : 0));
+        take(std::max(now_ + 1, move_.live() || np_fades(now_) ? whole_at_ + kTickWholeMs : 0));
     if (player_ && player_->playing() && (!off_ || !player_->event_wakes()))
         take(now_ + ms(tok::motion_progress));
     if (player_)
@@ -54243,6 +54257,7 @@ void App::move_stop(bool next)
     log_info("funeos: move ticks %u %s: light %u whole %u\n", mv_.seq, kMoveKinds[(int)move_.kind()], mv_ticks_[1],
              mv_ticks_[0]);
     mv_ticks_[0] = mv_ticks_[1] = 0;
+    whole_at_ = 0;
     if (leave_read_at_ >= 0)
         leave_read("stop", now_);
     words_free(mv_.seq);

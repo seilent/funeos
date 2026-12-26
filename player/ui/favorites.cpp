@@ -8,6 +8,8 @@
 #include <utility>
 
 #include "../board/board.h"
+#include "../core/log.h"
+#include "../core/prof.h"
 #include "../lib/art.h"
 #include "../lib/index.h"
 #include "../lib/library.h"
@@ -151,8 +153,13 @@ void Favorites::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::
 
 void Favorites::resolve()
 {
+    int64_t t0 = prof::mono_ns();
+    uint32_t passes = d_.fold_passes();
     d_.resolve(snap_.get(), data_, not_read_, keys_.get());
     index();
+    log_info("funeos: %s matched, %zu songs, %u not found, in %lld us, path passes %u\n", d_.list.name.c_str(),
+             d_.list.tracks.size(), d_.list.skipped, (long long)((prof::mono_ns() - t0) / 1000),
+             d_.fold_passes() - passes);
 }
 
 void Favorites::index()

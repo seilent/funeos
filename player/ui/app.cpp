@@ -64777,6 +64777,11 @@ void App::close_card_overlays(int64_t now)
 void App::apply_library(int64_t now)
 {
     rt_give();
+    static const char* const kParts[] = {"player", "hub",   "pages",  "card",    "moves",
+                                         "marks",  "lists", "hearts", "recents", "quickplay"};
+    int64_t laps[std::size(kParts) + 1] = {prof::mono_ns()};
+    size_t lap = 0;
+    auto part = [&] { laps[++lap] = prof::mono_ns(); };
     std::shared_ptr<const Snapshot> was = hub_.library();
     if (!del_armed_.empty()) {
         std::unordered_set<uint64_t> armed, held;
@@ -64821,6 +64826,7 @@ void App::apply_library(int64_t now)
     pending_keys_.reset();
     if (player_)
         player_->set_library(pending_, pending_not_read_, keys_);
+    part();
     bool by_album = prefs().artists == ArtistsBy::Album;
     artists_ = by_album && pending_artists_ && pending_artists_->of(pending_) ? std::move(pending_artists_) : nullptr;
     pending_artists_.reset();
@@ -64833,6 +64839,7 @@ void App::apply_library(int64_t now)
     hub_.set_library(pending_, now, std::move(pending_folders_));
     if (books_on())
         books_hub_.set_library(pending_, now);
+    part();
     search_index_ = pending_search_ && pending_search_->of(pending_) ? std::move(pending_search_) : nullptr;
     pending_search_.reset();
     search_cache_.clear();
@@ -64863,6 +64870,7 @@ void App::apply_library(int64_t now)
     }
     uint32_t offsets = marks_ ? marks_->offsets_rev() : 0;
     bool marks_load = false, other = pending_card_.gen && pending_card_.dir != card_dir_;
+    part();
     if (marks_)
         marks_->set_library(pending_);
     if (pending_card_.gen && (pending_card_.dir != card_dir_ || pending_card_.adopted)) {
@@ -64894,6 +64902,7 @@ void App::apply_library(int64_t now)
     lib_gen_ = pending_card_.gen;
     lib_card_ = sys_ ? sys_->card_id() : "";
     lib_ready_ = !pending_card_.gen || pending_card_.indexed;
+    part();
     if (player_) {
         IdMoves ids = pending_ids_;
         if (area)
@@ -64902,6 +64911,7 @@ void App::apply_library(int64_t now)
         player_->find_lost();
         player_->follow_moves(ids);
     }
+    part();
     if (marks_) {
         marks_->move_albums(pending_moves_, *pending_);
         marks_->move_ids(pending_ids_);
@@ -64926,6 +64936,7 @@ void App::apply_library(int64_t now)
     }
     pending_moves_.clear();
     pending_ids_.clear();
+    part();
     queue_.set_library(pending_, now);
     playlists_.set_library(pending_, now);
     list_page_.set_library(pending_, now);
@@ -64937,14 +64948,24 @@ void App::apply_library(int64_t now)
         player_->set_folders(hub_.folders());
     if ((marks_load || (marks_ && marks_->offsets_rev() != offsets)) && player_ && player_->track() == lyrics_.track)
         lyrics_offset_changed();
+    part();
     hearts_.set_library(pending_, pending_not_read_, keys_);
     pled_.set_library(pending_, pending_not_read_);
+    part();
     pending_.reset();
     turn_bump(TurnSite::Library);
     newest_ = std::move(pending_newest_);
     lib_seq_++;
     history_.refresh(marks_, newest_, now, recent());
+    part();
     rebuild_quickplay();
+    part();
+    if (log_info_on()) {
+        std::string s;
+        for (size_t i = 0; i < lap; i++)
+            s += std::string(" ") + kParts[i] + " " + std::to_string((laps[i + 1] - laps[i]) / 1000);
+        log_info("funeos: library taken in %lld us:%s\n", (long long)((laps[lap] - laps[0]) / 1000), s.c_str());
+    }
     lib_scanned_ = hub_.library()->tracks() > 0 && (!pending_card_.gen || pending_card_.scanned) &&
                    pending_not_read_.empty();
     page_full_ = true;

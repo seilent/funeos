@@ -15981,7 +15981,8 @@ void App::sv_np_put(int64_t& budget, int64_t allow, int64_t* room)
         if (!part)
             continue;
         if (part != kSvArt) {
-            backend_.ahead_put(np_rest_src_, ids[i], budget, allow < 0 ? allow : budget);
+            if (part == kSvTicks || part == kSvStatus || np_key_owed(ids[i]))
+                backend_.ahead_put(np_rest_src_, ids[i], budget, allow < 0 ? allow : budget);
             continue;
         }
         for (int k = 0; k < arts; k++)

@@ -5083,6 +5083,7 @@ private:
     static constexpr bool np_exit_held(bool, int64_t&, int64_t, const char*) { return false; }
     static constexpr bool np_land_held(int64_t) { return false; }
     static constexpr bool np_ops_gate() { return false; }
+    static constexpr bool np_key_owed(uint16_t) { return false; }
     static constexpr bool np_lyrics_behind() { return false; }
     static constexpr void np_lyric_tick(int64_t, bool = false) {}
     static constexpr bool np_late_fills() { return false; }

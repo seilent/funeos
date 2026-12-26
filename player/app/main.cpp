@@ -24516,7 +24516,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             if (nms >= sleep_flag_at) {
                 bool dev = access(sleep_flag.c_str(), F_OK) == 0;
                 sf.flag = board::kIdleSleep || dev;
-                if (board::kSleepAuto)
+                if (!board::kIdleSleep)
                     sleeper->set_guard(dev ? atoll(trim(FD_DEV_READ(dev_dir, "sleepguard")).c_str()) : 0);
                 sleep_flag_at = nms + 5000;
             }

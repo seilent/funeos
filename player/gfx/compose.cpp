@@ -5124,7 +5124,7 @@ void blend_row(CoverRowsT<R565, L>& c, const typename CoverRowsT<R565, L>::Op& o
         return q;
     };
     const uint32_t *p = level(m), *n = m == near ? p : level(near);
-    const uint32_t wp = b.wp, wb = b.wb, half = 0x02000200u, round = 0x00401002u;
+    const uint32_t wp = b.wp, wb = b.wb, kb = b.k[2], kg = b.k[1], kr = b.k[0], round = 0x00401002u;
     const uint16_t* s = o.s.row(j);
     uint32_t v0 = 3 * p[i0] + n[i0], v1 = 3 * p[i0 + 1] + n[i0 + 1];
     for (int i = i0; i < i1; i++) {
@@ -5132,9 +5132,9 @@ void blend_row(CoverRowsT<R565, L>& c, const typename CoverRowsT<R565, L>::Op& o
         v0 = v1;
         v1 = v2;
         uint32_t f = *(const PixPair*)(s + 2 * i);
-        uint32_t bl = (f & 0x001F001Fu) * wp + ((x & 0x7F) | (z & 0x7F) << 16) * wb + half,
-                 rd = (f >> 11 & 0x001F001Fu) * wp + ((x >> 11 & 0x7F) | (z >> 11 & 0x7F) << 16) * wb + half,
-                 gr = (f >> 5 & 0x003F003Fu) * wp + ((x >> 21 & 0xFF) | (z >> 21 & 0xFF) << 16) * wb + half;
+        uint32_t bl = (f & 0x001F001Fu) * wp + ((x & 0x7F) | (z & 0x7F) << 16) * wb + kb,
+                 rd = (f >> 11 & 0x001F001Fu) * wp + ((x >> 11 & 0x7F) | (z >> 11 & 0x7F) << 16) * wb + kr,
+                 gr = (f >> 5 & 0x003F003Fu) * wp + ((x >> 21 & 0xFF) | (z >> 21 & 0xFF) << 16) * wb + kg;
         *(PixPair*)(d + 2 * i) = (bl >> 10 & 0x001F001Fu) | (gr >> 10 & 0x003F003Fu) << 5 |
                                  (rd >> 10 & 0x001F001Fu) << 11;
     }
@@ -5144,13 +5144,13 @@ template <class L>
 void level_row(CoverRowsT<R565, L>& c, const typename CoverRowsT<R565, L>::Op& o, int j, uint16_t* d, int ua, int ub)
 {
     auto& b = c.blend;
-    const uint32_t wp = b.wp, wb = 4 * b.wb, half = 0x02000200u;
+    const uint32_t wp = b.wp, wb = 4 * b.wb, kb = b.k[2], kg = b.k[1], kr = b.k[0];
     const uint16_t *s = o.s.row(j), *q = b.level.row(j);
     for (int i = ua; i < ub; i += 2) {
         uint32_t f = *(const PixPair*)(s + i), g = *(const PixPair*)(q + i);
-        uint32_t bl = (f & 0x001F001Fu) * wp + (g & 0x001F001Fu) * wb + half,
-                 rd = (f >> 11 & 0x001F001Fu) * wp + (g >> 11 & 0x001F001Fu) * wb + half,
-                 gr = (f >> 5 & 0x003F003Fu) * wp + (g >> 5 & 0x003F003Fu) * wb + half;
+        uint32_t bl = (f & 0x001F001Fu) * wp + (g & 0x001F001Fu) * wb + kb,
+                 rd = (f >> 11 & 0x001F001Fu) * wp + (g >> 11 & 0x001F001Fu) * wb + kr,
+                 gr = (f >> 5 & 0x003F003Fu) * wp + (g >> 5 & 0x003F003Fu) * wb + kg;
         *(PixPair*)(d + i) = (bl >> 10 & 0x001F001Fu) | (gr >> 10 & 0x003F003Fu) << 5 |
                              (rd >> 10 & 0x001F001Fu) << 11;
     }
@@ -5400,7 +5400,8 @@ void cover_rows_affine(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect sr
 }
 
 template <class F, class L>
-bool cover_rows_blend(CoverRowsT<F, L>& c, const SurfaceT<F, L>& level, const double* h, int a)
+bool cover_rows_blend(CoverRowsT<F, L>& c, const SurfaceT<F, L>& level, const double* h, int a, uint32_t veil,
+                      int veil_a)
 {
     if constexpr (!std::is_same_v<F, R565>) {
         return false;
@@ -5410,7 +5411,8 @@ bool cover_rows_blend(CoverRowsT<F, L>& c, const SurfaceT<F, L>& level, const do
             return false;
         auto& o = c.ops[0];
         const int f = o.grid ? 1 : 2;
-        const uint32_t wb = 8 * (uint32_t)alpha5(a);
+        const uint32_t v = R565::pack(veil), w = (uint32_t)std::clamp(veil_a, 0, 256),
+                       wb = (8 * (uint32_t)alpha5(a) * (256 - w) + 128) >> 8, k[3] = {v >> 11, v >> 5 & 63, v & 31};
         if (o.blend || (!o.grid && wb > kBlendShare) || !o.affine || o.over || o.smooth != o.grid || o.tone ||
             o.a < 256 || o.s.w != f * level.w || o.s.h != f * level.h || (o.s.w & 1) ||
             !same_rect(o.at, Rect{0, 0, o.s.w, o.s.h}) || o.back[4] <= 0 ||
@@ -5422,7 +5424,11 @@ bool cover_rows_blend(CoverRowsT<F, L>& c, const SurfaceT<F, L>& level, const do
         auto& b = c.blend;
         b.level = level;
         b.wb = wb;
-        b.wp = 4 * (256 - wb);
+        b.wp = 4 * (256 - w - wb);
+        for (int i = 0; i < 3; i++)
+            b.k[i] = (k[i] * 4 * w + 512) * 0x10001u;
+        b.veil = (uint16_t)v;
+        b.veil_a = (int)w;
         b.from = b.done = 0;
         b.tag[0] = b.tag[1] = -1;
         store_fit(b.px, (size_t)kBlendRows * (size_t)o.s.w);
@@ -5587,6 +5593,12 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
                g->xb < r.x1) {
         std::copy(c.dst.row(y) + r.x0, c.dst.row(y) + r.x1, row + r.x0);
     }
+    if constexpr (std::is_same_v<F, R565>)
+        if (g && g->blend && c.blend.veil_a) {
+            Blend565 k(c.blend.veil, c.blend.veil_a);
+            k.span(row + r.x0, row + r.x0, ga - r.x0);
+            k.span(row + gb, row + gb, r.x1 - gb);
+        }
     for (auto& o : c.ops) {
         if (y < o.ya || y >= o.yb)
             continue;
@@ -6154,7 +6166,8 @@ FD_COMPOSE_KEYED(R565, Rows)
     template void cover_rows_fill<F, L>(CoverRowsT<F, L>&, Rect, uint32_t, int);                                     \
     template void cover_rows_affine<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, const double*,        \
                                           uint32_t, int, const ToneT<F>*, bool, uint32_t, bool, bool);                \
-    template bool cover_rows_blend<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, const double*, int);               \
+    template bool cover_rows_blend<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, const double*, int, uint32_t,      \
+                                         int);                                                                        \
     template void cover_rows_hom<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, const double*, int,      \
                                        bool, const ToneT<F>*);                                                        \
     template void cover_rows_over<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, const double*, int,     \

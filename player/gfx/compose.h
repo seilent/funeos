@@ -327,8 +327,9 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
     };
     struct Blend {
         SurfaceT<F, L> level{};
-        uint32_t wp = 0, wb = 0;
-        int from = 0, done = 0, tag[2] = {-1, -1}, lo[2] = {}, hi[2] = {};
+        uint32_t wp = 0, wb = 0, k[3] = {};
+        T veil = 0;
+        int veil_a = 0, from = 0, done = 0, tag[2] = {-1, -1}, lo[2] = {}, hi[2] = {};
         std::vector<T> px;
         std::vector<uint32_t> rows;
     };
@@ -393,7 +394,8 @@ void cover_rows_affine(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect sr
                        uint32_t toward, int a256, const ToneT<F>* tone = nullptr, bool smooth = false,
                        uint32_t gen = 0, bool area = false, bool grid = false);
 template <class F = LiveF, class L = LiveL>
-bool cover_rows_blend(CoverRowsT<F, L>& c, const SurfaceT<F, L>& level, const double* h, int a256);
+bool cover_rows_blend(CoverRowsT<F, L>& c, const SurfaceT<F, L>& level, const double* h, int a256, uint32_t veil = 0,
+                      int veil_a256 = 0);
 template <class F = LiveF, class L = LiveL>
 void cover_rows_hom(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, const double* h, int a256,
                     bool nearest, const ToneT<F>* tone = nullptr);

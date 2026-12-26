@@ -1155,7 +1155,7 @@ struct Plan {
     BackdropProgram mix;
     Rect mix_r[kMixRects];
     int mix_n = -1;
-    int v0 = -1, v1 = -1, vf = -1, vb = -1;
+    int v0 = -1, v1 = -1, vf = -1, vb = -1, vs = -1;
     PanPair pan;
 };
 
@@ -2019,6 +2019,10 @@ void plan_mv(const Frame& f, const FrameSources& src, const bool* top, int first
     if (z.kind == OpKind::Fill && z.a > 0 && z.a < 256 && covers(z.src.intersect(z.clip.intersect(kScreen)), clip)) {
         pl.v1 = i - 1;
         pl.vf = i - 1;
+        for (pl.vs = pl.v1; pl.vs > pl.vb; pl.vs--)
+            if (const Op& o = f.ops[pl.vs - 1];
+                o.kind != OpKind::Fill && (!src.layer(o.layer, l) || !cover_quad(o, l)))
+                break;
     }
 }
 #endif
@@ -3175,10 +3179,15 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             CoverRows& cr = *sc.mv_rows;
             cr.keep = sc.mv_keep;
             cover_rows_begin(cr, t.s, r);
+            bool veil = false;
+            auto ink = [&](uint32_t rgb) {
+                const Op& v = f.ops[pl->vf >= 0 ? pl->vf : pl->v0];
+                return veil ? LiveF::unpack(LiveF::blend(LiveF::pack(rgb), LiveF::pack(v.rgb), v.a)) : rgb;
+            };
             for (int k = pl->vb; k < pl->v1; k++) {
                 const Op& q = f.ops[k];
                 if (q.kind == OpKind::Fill) {
-                    cover_rows_fill(cr, q.src.intersect(q.clip).intersect(r), q.rgb, q.a);
+                    cover_rows_fill(cr, q.src.intersect(q.clip).intersect(r), ink(q.rgb), q.a);
                     continue;
                 }
                 Rect gk = (q.xf.hom ? q.clip : geom(q)).intersect(r);
@@ -3196,11 +3205,13 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                 sc.mv_used = sc.mv_used || smooth;
                 double h[9];
                 if (q.xf.hom && affine_h(q, lr, h)) {
+                    const Op* v = pl->vf >= 0 && k + 1 >= pl->vs ? &f.ops[pl->vf] : nullptr;
                     if (k == pl->v0)
                         cover_rows_affine(cr, lr.s, p, gk, h, q.rgb, q.a, tone_of(q, sc), smooth, lr.gen, q.area,
                                           grid);
                     else if (grid && !toned(q) && same_rect(p, lr.s.rect()) && same_rect(q.clip.intersect(r), r) &&
-                             cover_rows_blend(cr, lr.s, h, q.a)) {
+                             cover_rows_blend(cr, lr.s, h, q.a, v ? v->rgb : 0, v ? v->a : 0)) {
+                        veil = v != nullptr;
                         continue;
                     } else if (!smooth || grid || affine_smooth(h, q.area))
                         cover_rows_over(cr, lr.s, p, gk, h, q.a, tone_of(q, sc), smooth, q.area, grid);
@@ -3212,10 +3223,10 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                 else if (mix_quad(q, lr))
                     cover_rows_mix(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.a, smooth, tone_of(q, sc), q.area);
                 else
-                    cover_rows_add(cr, lr.s, lr.mask, p, gk, q.xf.scale, tx, ty, q.rgb, q.a, !q.rest, lr.runs,
+                    cover_rows_add(cr, lr.s, lr.mask, p, gk, q.xf.scale, tx, ty, ink(q.rgb), q.a, !q.rest, lr.runs,
                                    lr.dither, smooth);
             }
-            const Op* fl = pl->vf >= 0 ? &f.ops[pl->vf] : nullptr;
+            const Op* fl = pl->vf >= 0 && !veil ? &f.ops[pl->vf] : nullptr;
             Rect fr = fl ? fl->src.intersect(fl->clip).intersect(r) : Rect{};
             Surface out{};
             int ke = pl->vf >= 0 ? pl->vf + 1 : pl->v1;

@@ -2,6 +2,8 @@
 #include <string>
 #include <sys/types.h>
 
+#include "../board/board.h"
+
 namespace fd {
 
 class ChargeOps {
@@ -119,7 +121,7 @@ private:
     WriteFn write_;
 };
 
-const char* speed_string(int ma);
+std::string speed_string(int ma);
 int speed_parse(const std::string& s);
 
 class ChargeSpeed {
@@ -133,22 +135,24 @@ private:
     void write(int ma);
 
     SpeedOps& ops_;
-    int pref_ = 500;
+    int pref_ = board::kChargeFastMa;
     bool started_ = false, avail_ = false;
 };
 
 class ChargeCare {
 public:
-    explicit ChargeCare(const std::string& path) : path_(path) {}
+    ChargeCare(const std::string& path, const std::string& status) : path_(path), status_(status) {}
     void start();
     void set(bool on);
+    void poll();
     bool available() const { return avail_; }
+    bool full() const { return full_; }
 
 private:
     void apply();
 
-    std::string path_;
-    bool started_ = false, avail_ = false, on_ = false;
+    std::string path_, status_;
+    bool started_ = false, avail_ = false, on_ = false, full_ = false;
 };
 
 }

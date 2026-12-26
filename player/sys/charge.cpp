@@ -20,7 +20,6 @@ namespace {
 
 const char* const kStrings[] = {"00\n", "01\n", "64\n", "6401\n", "6402\n", "6403\n", "6404\n", "6405\n",
                                 "18\n", "1808\n", "180a\n"};
-const char* const kSpeeds[] = {"500\n", "300\n"};
 const char* const kSides[] = {"none", "held", "restart"};
 constexpr int kMarginMv = 4180, kReleaseMv = 4100, kLoweredMv = 4230, kCellMinMv = 2500, kCellMaxMv = 4600;
 constexpr int kRestPolls = 3, kUnread = -9, kBlindReads = 3;
@@ -684,20 +683,19 @@ void Charge::failed(const char* s, const char* why)
     fprintf(stderr, "funeos: charge writes stopped after 3 failures\n");
 }
 
-const char* speed_string(int ma)
+std::string speed_string(int ma)
 {
-    for (const char* k : kSpeeds)
-        if (atoi(k) == ma)
-            return k;
-    return nullptr;
+    if (ma != board::kChargeFastMa && ma != board::kChargeSlowMa)
+        return "";
+    return std::to_string(ma * board::kChargeUnit) + "\n";
 }
 
 int speed_parse(const std::string& s)
 {
     std::string t = trim(s);
-    if (t.empty() || t.size() > 5 || t.find_first_not_of("0123456789") != std::string::npos)
+    if (t.empty() || t.size() > 7 || t.find_first_not_of("0123456789") != std::string::npos)
         return -1;
-    return atoi(t.c_str());
+    return atoi(t.c_str()) / board::kChargeUnit;
 }
 
 FileSpeedOps::FileSpeedOps(const std::string& path, WriteFn w) : path_(path), write_(w ? w : ::write) {}
@@ -708,17 +706,13 @@ int FileSpeedOps::read() { return speed_parse(read_small(path_)); }
 
 bool FileSpeedOps::put(const char* s)
 {
-    const char* k = nullptr;
-    for (const char* x : kSpeeds)
-        if (s && strcmp(s, x) == 0)
-            k = x;
-    if (!k)
+    if (!s || (speed_string(board::kChargeFastMa) != s && speed_string(board::kChargeSlowMa) != s))
         return false;
     int fd = ::open(path_.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC);
     if (fd < 0)
         return false;
-    size_t n = strlen(k);
-    bool ok = write_(fd, k, n) == (ssize_t)n;
+    size_t n = strlen(s);
+    bool ok = write_(fd, s, n) == (ssize_t)n;
     ::close(fd);
     return ok;
 }
@@ -727,12 +721,12 @@ void ChargeSpeed::start()
 {
     started_ = true;
     if (!ops_.exists()) {
-        log_event("funeos: charge speed unavailable, no constant_charge_current_max\n");
+        log_event("funeos: charge speed unavailable, no %s\n", board::kChargeCurrent);
         return;
     }
     int r = ops_.read();
     if (r < 100 || r > 2000) {
-        fprintf(stderr, "funeos: charge speed unavailable, constant_charge_current_max reads %d\n", r);
+        fprintf(stderr, "funeos: charge speed unavailable, %s reads %d\n", board::kChargeCurrent, r);
         return;
     }
     avail_ = true;
@@ -742,7 +736,7 @@ void ChargeSpeed::start()
 
 void ChargeSpeed::set(int ma)
 {
-    int v = ma == 300 ? 300 : 500;
+    int v = ma == board::kChargeSlowMa ? board::kChargeSlowMa : board::kChargeFastMa;
     if (v == pref_)
         return;
     pref_ = v;
@@ -752,12 +746,12 @@ void ChargeSpeed::set(int ma)
 
 void ChargeSpeed::write(int ma)
 {
-    const char* s = speed_string(ma);
-    if (!s)
+    std::string s = speed_string(ma);
+    if (s.empty())
         return;
     log_event("funeos: charge speed write %d\n", ma);
     const char* why = nullptr;
-    if (!ops_.put(s)) {
+    if (!ops_.put(s.c_str())) {
         why = "short write";
     } else {
         int r = ops_.read();
@@ -774,12 +768,12 @@ void ChargeCare::start()
 {
     started_ = true;
     std::string v = trim(read_small(path_));
-    avail_ = v == "fully" || v == "weakly";
+    avail_ = v == board::kChargeCareStock || v == board::kChargeCareOn;
     if (!avail_) {
-        fprintf(stderr, "funeos: charge limit unavailable, fully_weakly reads '%s'\n", v.c_str());
+        fprintf(stderr, "funeos: charge limit unavailable, %s reads '%s'\n", board::kChargeCare, v.c_str());
         return;
     }
-    if ((v == "weakly") != on_)
+    if ((v == board::kChargeCareOn) != on_)
         apply();
 }
 
@@ -792,19 +786,21 @@ void ChargeCare::set(bool on)
         apply();
 }
 
+void ChargeCare::poll() { full_ = avail_ && on_ && trim(read_small(status_)) == "Full"; }
+
 void ChargeCare::apply()
 {
-    const std::string w = on_ ? "weakly" : "fully";
+    const std::string w = on_ ? board::kChargeCareOn : board::kChargeCareOff;
     int fd = ::open(path_.c_str(), O_WRONLY | O_CLOEXEC);
     bool ok = fd >= 0 && ::write(fd, w.data(), w.size()) == (ssize_t)w.size();
     if (fd >= 0)
         ::close(fd);
     std::string v = trim(read_small(path_));
     const char* word = on_ ? board::kChargeLimitWord : "off";
-    if (ok && v == w)
-        log_event("funeos: charge limit %s, fully_weakly %s\n", word, w.c_str());
+    if (ok && v == (on_ ? board::kChargeCareOn : board::kChargeCareStock))
+        log_event("funeos: charge limit %s, the charger reads %s\n", word, v.c_str());
     else
-        fprintf(stderr, "funeos: charge limit %s not set, fully_weakly reads '%s'\n", word, v.c_str());
+        fprintf(stderr, "funeos: charge limit %s not set, the charger reads '%s'\n", word, v.c_str());
 }
 
 }

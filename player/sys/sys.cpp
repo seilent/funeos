@@ -102,7 +102,8 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
       batt_(BatteryPaths::at(root, dev_dir)),
       axp_(root + board::kAxpReg, root + board::kAxpVoltage, data_dir + "/charge.mark", root + board::kCellVoltage),
       charge_(charge ? *charge : axp_), speed_ops_(root + board::kChargeCurrent),
-      speed_(speed ? *speed : speed_ops_), care_(root + board::kChargeCare), upt_root_(root + board::kMount),
+      speed_(speed ? *speed : speed_ops_), care_(root + board::kChargeCare, root + board::kChargerStatus),
+      upt_root_(root + board::kMount),
       hold_path_(*board::kHoldSwitch ? root + board::kHoldSwitch : "")
 {
     usb_.set_hold([this] {
@@ -1213,6 +1214,8 @@ void Sys::tick(int64_t now)
         usbnet_.poll(usb_.web_up() && !netoff_);
         bool poll = polls_++ % 5 == 0;
         batt_.check(poll);
+        if (poll && *board::kChargerStatus)
+            care_.poll();
         changed = ((charge_.active() || charge_.marked()) && charge_cable()) || changed;
         if (poll && !changed && ((charge_.active() && cable_) || charge_.marked()))
             charge_.poll(cable_);

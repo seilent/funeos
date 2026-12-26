@@ -238,6 +238,13 @@ trait kExtNeedsCharging 0
 trait kBatteryGauge 1
 trait kTimedSaver 1
 trait kChargeCare ""
+trait kChargeCareOn ""
+trait kChargeCareOff ""
+trait kChargeCareStock ""
+trait kChargerStatus ""
+trait kChargeFastMa 500
+trait kChargeSlowMa 300
+trait kChargeUnit 1
 trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kCardHost ""

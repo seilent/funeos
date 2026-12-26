@@ -329,7 +329,7 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         if (ok && !more) {
             std::string v = trim(std::string_view(line).substr(eq + 1));
             if (k == "chargeSpeed" && v == "normal") {
-                v = "500";
+                v = std::to_string(board::kChargeFastMa);
                 line = k + "=" + v;
             }
             if (import && k == "scrobble" && v != "off") {

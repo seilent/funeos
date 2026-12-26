@@ -933,7 +933,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "chargeLimit") {
             p.charge_limit = board::kChargeLimit && v == board::kChargeLimitPref;
         } else if (k == "chargeSpeed") {
-            p.charge_speed = *board::kChargeCurrent && v == "300" ? 300 : 500;
+            p.charge_speed = *board::kChargeCurrent && v == std::to_string(board::kChargeSlowMa) ? board::kChargeSlowMa
+                                                                                                 : board::kChargeFastMa;
         } else if (k == "clock") {
             for (int i = 0; i < 3; i++)
                 if (v == kClocks[i])

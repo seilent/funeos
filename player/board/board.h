@@ -91,6 +91,13 @@ constexpr const char* kHoldSwDev = "";
 constexpr const char* kRescueKeyDev = kInputAdcKeys;
 constexpr bool kRescueMenu = false;
 constexpr const char* kChargeCare = "";
+constexpr const char* kChargeCareOn = "";
+constexpr const char* kChargeCareOff = "";
+constexpr const char* kChargeCareStock = "";
+constexpr const char* kChargerStatus = "";
+constexpr const char* kChargeLimitPref = "4200";
+constexpr const char* kChargeLimitWord = "4.20 v";
+constexpr int kChargeFastMa = 500, kChargeSlowMa = 300, kChargeUnit = 1;
 constexpr const char* kFbNode = "/dev/fb0";
 constexpr int kHoldSwCode = -1;
 constexpr int kHoldSwOn = 1;
@@ -101,8 +108,6 @@ constexpr bool kAudioAgm = false;
 }
 using namespace dflt;
 constexpr bool kChargeLimit = *kAxpReg || *board::kChargeCare;
-constexpr const char* kChargeLimitPref = *board::kChargeCare ? "4100" : "4200";
-constexpr const char* kChargeLimitWord = *board::kChargeCare ? "4.10 v" : "4.20 v";
 constexpr bool kHasHold = *kHoldSwitch || kHoldKey >= 0 || board::kHoldSwCode >= 0;
 constexpr bool kImageNotice =
     (kUpdateKind == UpdateKind::None || kUpdateKind == UpdateKind::NwRec) && *kUpdateFile != '\0';

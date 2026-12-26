@@ -1409,7 +1409,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Gain:
         return {(int)OutputGain::High, (int)OutputGain::Mid, (int)OutputGain::Low};
     case Key::ChargeSpeed:
-        return {500, 300};
+        return {board::kChargeFastMa, board::kChargeSlowMa};
     case Key::BootLogo:
         return {kBootFune, board::kBootLogoOwn ? kBootOriginal : kBootPicture};
     case Key::Width:
@@ -1813,7 +1813,7 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         p.charge_limit = v != 0;
         break;
     case Key::ChargeSpeed:
-        p.charge_speed = v == 300 ? 300 : 500;
+        p.charge_speed = v == board::kChargeSlowMa ? board::kChargeSlowMa : board::kChargeFastMa;
         break;
     case Key::SwapKeys:
         p.swap_keys = v != 0;

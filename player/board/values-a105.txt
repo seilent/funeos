@@ -238,9 +238,16 @@ trait kAxpVoltage ""
 trait kExtNeedsCharging 0
 trait kBatteryGauge 1
 trait kTimedSaver 1
-trait kChargeCare ""
+trait kChargeCare "/sys/bus/i2c/devices/0-006b/charge_voltage_limit"
+trait kChargeCareOn "4080000"
+trait kChargeCareOff "0"
+trait kChargeCareStock "4176000"
+trait kChargerStatus "/sys/class/power_supply/bq25898-charger/status"
+trait kChargeFastMa 960
+trait kChargeSlowMa 512
+trait kChargeUnit 1000
 trait kCellVoltage ""
-trait kChargeCurrent ""
+trait kChargeCurrent "/sys/bus/i2c/devices/0-006b/charge_current_limit"
 trait kCardHost "30b50000.mmc"
 trait kBlockDir "/dev"
 trait kCardNodesMdev 0
@@ -398,9 +405,9 @@ trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 1
 trait kFourthKey 0
 trait kFilterRow 0
-trait kChargeLimit 0
-trait kChargeLimitPref "4200"
-trait kChargeLimitWord "4.20 v"
+trait kChargeLimit 1
+trait kChargeLimitPref "4080"
+trait kChargeLimitWord "4.08 v"
 trait kRoomByFree 1
 trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/S05adb"

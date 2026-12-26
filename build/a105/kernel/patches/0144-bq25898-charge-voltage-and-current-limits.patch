@@ -1,0 +1,169 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sat, 26 Dec 2026 09:30:00 +0900
+Subject: [PATCH] bq25898: charge voltage and current limits from user space
+
+Two files beside the driver's own, charge_voltage_limit in uV and
+charge_current_limit in uA. A written value lowers the charge target the
+driver sets and checks, at every charger type, temperature and resume. A
+value above 4176000 uV or 960000 uA counts as that value, 0 takes the
+limit away, and one below 4000000 uV or 128000 uA is refused. Reading
+gives the value in use. A boot starts with no limit.
+
+Local change, no upstream commit.
+---
+ drivers/power/supply/bq25898_icx_charger.c |  100 +++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 100 insertions(+)
+
+diff --git a/drivers/power/supply/bq25898_icx_charger.c b/drivers/power/supply/bq25898_icx_charger.c
+--- a/drivers/power/supply/bq25898_icx_charger.c
++++ b/drivers/power/supply/bq25898_icx_charger.c
+@@ -592,6 +592,8 @@
+ 	struct regmap *rmap;
+ 	struct regmap_field	 *rmap_fields[F_FIELDS_NUM];
+ 	struct init_field_val	*init_data;
++	u8			ichg_limit;
++	u8			vreg_limit;
+ 
+ 	u8			reg14;
+ 
+@@ -1186,6 +1188,26 @@
+ }
+ 
+ 
++#define	CHARGE_LIMIT_ICHG_UA_MIN	(128000)
++#define	CHARGE_LIMIT_ICHG_UA_MAX	(960000)
++#define	CHARGE_LIMIT_VREG_UV_MIN	(4000000)
++#define	CHARGE_LIMIT_VREG_UV_MAX	(4176000)
++
++static u8 bq25898_charge_limit(struct bq25898_device *bq,
++	enum bq25898_fields field, u8 val)
++{
++	switch (field) {
++	case F_ICHG:
++	case F_ICHG_WARM:
++		return min(val, READ_ONCE(bq->ichg_limit));
++	case F_VREG:
++	case F_VREG_WARM:
++		return min(val, READ_ONCE(bq->vreg_limit));
++	default:
++		return val;
++	}
++}
++
+ static int bq25898_charge_config(struct bq25898_device *bq,
+ 	enum charge_config_index ccindex, bool ichg_down, bool vreg_down)
+ {	int	ret = 0;
+@@ -1295,6 +1317,7 @@
+ 			field_write = F_VREG;
+ 		}
+ 
++		val = bq25898_charge_limit(bq, field, val);
+ 		ret = bq25898_field_write(bq, field_write, val);
+ 		result = result ? result : ret;
+ next_field:
+@@ -1406,6 +1429,7 @@
+ 			field_read = F_VREG;
+ 		}
+ 
++		exp_val = bq25898_charge_limit(bq, field, exp_val);
+ 		ret = bq25898_field_read(bq, field_read);
+ 		if (ret < 0) {
+ 			result = false;
+@@ -4613,13 +4637,87 @@
+ 	bq25898_soft_warm_temp_high_store
+ 	);
+ 
++static ssize_t bq25898_charge_limit_show(struct bq25898_device *bq,
++	char *buf, enum bq25898_fields field)
++{
++	struct init_field_val	*init = bq->init_data;
++
++	while (init->field < F_FIELDS_NUM && init->field != field)
++		init++;
++	if (init->field != field)
++		return -ENOENT;
++	return scnprintf(buf, PAGE_SIZE, "%u\n",
++		bq25898_trans_to_val(
++			bq25898_charge_limit(bq, field, init->val), init->trans)
++	);
++}
++
++static ssize_t bq25898_charge_limit_store(struct bq25898_device *bq,
++	const char *buf, size_t size, u8 *limit, u32 lo, u32 hi,
++	enum bq25898_table_ids id)
++{
++	u32	value;
++	u8	idx = INVALID_REG_FIELD_VALUE;
++	int	ret;
++
++	ret = kstrtou32(buf, 10, &value);
++	if (ret != 0)
++		return ret;
++	if (value != 0) {
++		if (value < lo)
++			return -EINVAL;
++		idx = bq25898_trans_to_idx(min(value, hi), id);
++		if (idx == NOT_FOUND_INDEX)
++			return -EINVAL;
++	}
++	WRITE_ONCE(*limit, idx);
++	smp_mb__before_atomic();
++	set_bit(CHARGER_EVENT_SOFT_WARM, &(bq->charger_event));
++	bq25898_charger_thread_wake(bq);
++	return size;
++}
++
++static ssize_t charge_current_limit_show(struct device *dev,
++	struct device_attribute *attr, char *buf)
++{
++	return bq25898_charge_limit_show(dev_get_drvdata(dev), buf, F_ICHG);
++}
++
++static ssize_t charge_current_limit_store(struct device *dev,
++	struct device_attribute *attr, const char *buf, size_t size)
++{
++	struct bq25898_device	*bq = dev_get_drvdata(dev);
++
++	return bq25898_charge_limit_store(bq, buf, size, &(bq->ichg_limit),
++		CHARGE_LIMIT_ICHG_UA_MIN, CHARGE_LIMIT_ICHG_UA_MAX, TBL_ICHG);
++}
++
++static DEVICE_ATTR_RW(charge_current_limit);
++
++static ssize_t charge_voltage_limit_show(struct device *dev,
++	struct device_attribute *attr, char *buf)
++{
++	return bq25898_charge_limit_show(dev_get_drvdata(dev), buf, F_VREG);
++}
++
++static ssize_t charge_voltage_limit_store(struct device *dev,
++	struct device_attribute *attr, const char *buf, size_t size)
++{
++	struct bq25898_device	*bq = dev_get_drvdata(dev);
++
++	return bq25898_charge_limit_store(bq, buf, size, &(bq->vreg_limit),
++		CHARGE_LIMIT_VREG_UV_MIN, CHARGE_LIMIT_VREG_UV_MAX, TBL_VREG);
++}
+ 
++static DEVICE_ATTR_RW(charge_voltage_limit);
+ 
+ static struct attribute *bq25898_attributes[] = {
+ 	&dev_attr_diag_vbus_sink_current.attr,
+ 	&dev_attr_diag_temp.attr,
+ 	&dev_attr_soft_warm_temp_low.attr,
+ 	&dev_attr_soft_warm_temp_high.attr,
++	&dev_attr_charge_current_limit.attr,
++	&dev_attr_charge_voltage_limit.attr,
+ 	NULL,
+ };
+ 
+@@ -5675,6 +5773,8 @@
+ 		return -ENOMEM;
+ 	}
+ 	bq->init_data = init_data;
++	bq->ichg_limit = INVALID_REG_FIELD_VALUE;
++	bq->vreg_limit = INVALID_REG_FIELD_VALUE;
+ 	memcpy(init_data, bq25898_init_defaults, sizeof(bq25898_init_defaults));
+ 
+ 	bq->client = client;

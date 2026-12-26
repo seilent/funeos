@@ -281,7 +281,9 @@ RowDesc desc(K k, BtRole role)
         return d;
     }
     case K::ChargeSpeed: {
-        RowDesc d = words("chargeSpeed", kind::choice, true, {"500", "300"}, {"500 MA", "300 MA"});
+        RowDesc d = words("chargeSpeed", kind::choice, true,
+                          {std::to_string(board::kChargeFastMa), std::to_string(board::kChargeSlowMa)},
+                          {std::to_string(board::kChargeFastMa) + " MA", std::to_string(board::kChargeSlowMa) + " MA"});
         d.flags = {flag::boardOnly};
         return d;
     }

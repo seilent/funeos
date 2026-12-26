@@ -242,7 +242,15 @@ constexpr const char* kAxpReg = "";
 constexpr int kKeyOffBoundMs = 10000;
 constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
-constexpr const char* kChargeCurrent = "";
+constexpr const char* kChargeCurrent = "/sys/bus/i2c/devices/0-006b/charge_current_limit";
+constexpr const char* kChargeCare = "/sys/bus/i2c/devices/0-006b/charge_voltage_limit";
+constexpr const char* kChargeCareOn = "4080000";
+constexpr const char* kChargeCareOff = "0";
+constexpr const char* kChargeCareStock = "4176000";
+constexpr const char* kChargerStatus = "/sys/class/power_supply/bq25898-charger/status";
+constexpr const char* kChargeLimitPref = "4080";
+constexpr const char* kChargeLimitWord = "4.08 v";
+constexpr int kChargeFastMa = 960, kChargeSlowMa = 512, kChargeUnit = 1000;
 constexpr Kernel kKernels[] = {{Gadget::Configfs, "/sys/kernel/config/usb_gadget/funeos",
                                 "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file",
                                 "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/inquiry_string",

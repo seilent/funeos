@@ -323,7 +323,7 @@ public:
 private:
     enum class KPhase : uint8_t { None, Prep, Format, Start, Run };
 
-    bool charge_full() const { return charge_.done() && cable_ && cable(); }
+    bool charge_full() const { return ((charge_.done() && cable_) || care_.full()) && cable(); }
     void power_go()
     {
         if constexpr (board::card_stage(board::kUpdateKind)) {

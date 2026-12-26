@@ -240,6 +240,13 @@ trait kExtNeedsCharging 1
 trait kBatteryGauge 0
 trait kTimedSaver 0
 trait kChargeCare "/sys/class/power_supply/battery/device/fully_weakly"
+trait kChargeCareOn "weakly"
+trait kChargeCareOff "fully"
+trait kChargeCareStock "fully"
+trait kChargerStatus ""
+trait kChargeFastMa 500
+trait kChargeSlowMa 300
+trait kChargeUnit 1
 trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kCardHost "mtk-msdc.1"

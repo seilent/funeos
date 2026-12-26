@@ -352,7 +352,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             continue;
         }
         if (k == "chargeSpeed" && kv.second == "normal")
-            kv.second = "500";
+            kv.second = std::to_string(board::kChargeFastMa);
         if (k == "bootLogo" && kv.second == "stock")
             kv.second = "fune";
         bool differs = known[k] != kv.second;
@@ -360,7 +360,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         keep = keep || (loud_key(k) && differs);
         keep = keep || (k == "stereoWidth" && differs && known[k] != "off");
         keep = keep || (k == "chargeLimit" && differs && kv.second != board::kChargeLimitPref);
-        keep = keep || (k == "chargeSpeed" && differs && kv.second != "300");
+        keep = keep || (k == "chargeSpeed" && differs && kv.second != std::to_string(board::kChargeSlowMa));
         keep = keep || (k == "balance" && differs && louder_balance(known[k], kv.second));
         if (keep) {
             stayed = stayed || differs;

@@ -772,7 +772,7 @@ void DevCtl::watch_key(int64_t now, bool& down, bool& pending)
         return;
     int hold_ms, hold_long, dbl, key_hold, vol_hold, vol_repeat;
     Input::timing_ms(hold_ms, hold_long, dbl, key_hold, vol_hold, vol_repeat);
-    lease_.post = now + dbl + 200;
+    lease_.post = std::max(now + dbl, lease_.twice ? lease_.until : 0) + 200;
     if (lease_.fd >= 0)
         srv_.extend(lease_.fd, std::max(lease_.post, lease_.pair ? lease_.until : 0) + kDevReqMs);
 }

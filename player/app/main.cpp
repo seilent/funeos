@@ -10027,7 +10027,8 @@ std::string fonts_dir();
                                 }
                             }});
             at += 1000;
-        } else if ((how == "npsheet" || how == "npremove" || how == "npadd" || how == "npadded") && !hist) {
+        } else if ((how == "npsheet" || how == "npremove" || how == "npadd" || how == "npadded" || how == "npsliver") &&
+                   !hist) {
             at = knob(at, 4);
             acts.push_back({at, [&](int t) { app.open_sheet(t); }});
             key(at + 600, Ev::KnobSelect);
@@ -10040,7 +10041,45 @@ std::string fonts_dir();
                                     broken = true;
                                 }
                             }});
-            if (how != "npsheet") {
+            if (how == "npsliver") {
+                at += 600;
+                constexpr int kMoves = 8;
+                auto cut = std::make_shared<int>(0);
+                auto touch = [&app, &broken, cut](Ev k, int i, int t) {
+                    const Menu& u = app.menu();
+                    Rect w = u.window(), b = u.row_rect(1);
+                    if (app.overlay() != Over::Sheet || !u.scrolls()) {
+                        fprintf(stderr, "funeos: shot playlists: the title's sheet has no rows out of view\n");
+                        broken = true;
+                        return;
+                    }
+                    if (i < 0)
+                        *cut = b.y1 - w.y0 - (b.y1 - b.y0) / 8;
+                    fx x = canvas_w() / 2, y = fx_div(fx_int((w.y0 + 3 * w.y1) / 4), ppu()),
+                       to = y - 2 * tok::touchSlop, far = fx_div(fx_int(*cut), ppu());
+                    app.event({k, t, x, i < 0 ? y : to - far * i / kMoves}, t);
+                };
+                acts.push_back({at, [touch](int t) { touch(Ev::TouchDown, -1, t); }});
+                for (int i = 0; i <= kMoves; i++)
+                    acts.push_back({at + 16 * (i + 1), [touch, i](int t) { touch(Ev::TouchMove, i, t); }});
+                acts.push_back({at + 330, [touch](int t) { touch(Ev::TouchMove, kMoves, t); }});
+                acts.push_back({at + 350, [touch](int t) { touch(Ev::TouchUp, kMoves, t); }});
+                acts.push_back({at + 700, [&app, &broken](int) {
+                                    const Menu& u = app.menu();
+                                    if (u.focus() != 1 || u.row_rect(1).empty() || u.readable(1)) {
+                                        fprintf(stderr, "funeos: shot playlists: remove is not cut to a sliver\n");
+                                        broken = true;
+                                    }
+                                }});
+                key(at + 720, Ev::KnobSelect);
+                acts.push_back({at + 900, [&app, &broken](int) {
+                                    if (app.overlay() != Over::Sheet || !app.menu().readable(1)) {
+                                        fprintf(stderr, "funeos: shot playlists: select answered an unseen remove\n");
+                                        broken = true;
+                                    }
+                                }});
+                at += 900;
+            } else if (how != "npsheet") {
                 at += 600;
                 if (how == "npremove")
                     key(at - 100, Ev::KnobCw);
@@ -16330,7 +16369,7 @@ std::string fonts_dir();
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], homeleave:MS[:drag[:X]|fling|rest|pull], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, hub:MS:booksonly, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS[:usb], "
                         "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap|close]|focus:ROW[:earlong|earsplit|earthree|eqone|normal|quiet]|bgpick|led[:N[:sheet[:close]|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|favunread|favunreadoff|favunreadpick|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed][:ejected]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|imagenotice[:16[:scrolled]|long|row] (a30, a40, a50)|format[:confirm|unread|screen|done|fail]|recovery|powermenu|hold[:pick|set|row]|suspend[:jackin]|reboot], "
-                        "playlists:MS[:N|sheet|none|make|move|qsheet|qadd|qclear|qcleared|favclear|favcleared|npsheet|npremove|npadd|npadded|play|unread|unreadopen|unreadrow|favunread], pledit:MS:pick|many|new|full|favfull|sheet|delete, plview:MS[:sheet|moved|fav|play|fav:play|favunread|empty|head:ja|ar|th|en|@TITLE (no play)|back], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag|headdrag[:aftertap|:bend]|listdrag[:aftertap|:bend]|ringback], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
+                        "playlists:MS[:N|sheet|none|make|move|qsheet|qadd|qclear|qcleared|favclear|favcleared|npsheet|npremove|npadd|npadded|npsliver|play|unread|unreadopen|unreadrow|favunread], pledit:MS:pick|many|new|full|favfull|sheet|delete, plview:MS[:sheet|moved|fav|play|fav:play|favunread|empty|head:ja|ar|th|en|@TITLE (no play)|back], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag|headdrag[:aftertap|:bend]|listdrag[:aftertap|:bend]|ringback], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty|gone[:tap]|head|count|headclear|removed|removelast|tailgone|movemid|moveask|moverefused|moved], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp[:history]|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "find:MS:vol|sheet|title|artist|loading|results|nothing|nonet|cardfull|failed[:DETENTS], "

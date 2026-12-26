@@ -235,7 +235,7 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
     settings:500:editkey:bootlogo:2
     settings:500:bootlogo:pictures settings:500:bootlogo:nopictures settings:500:bootlogo:land
     settings:500:bootlogo:port settings:500:bootlogo:confirm settings:500:bootlogo:reset)
-[[ $board == v1 ]] && shot_list+=(vol:300:seek vol:300:full settings:500:about:full:drag)
+[[ $board == v1 ]] && shot_list+=(vol:300:seek vol:300:full settings:500:about:full:drag playlists:500:npsliver)
 shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin vol:300:lines:markstack
     vol:300:lines:stack vol:300:lines:caron vol:300:lines:plain vol:300:lines:cjk vol:300:lines:tallartist
     vol:300:lines:longmark vol:300:lines:kana vol:300:lines:kananfc vol:300:lines:wraptitle vol:300:lines:wrapartist

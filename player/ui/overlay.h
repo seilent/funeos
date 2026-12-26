@@ -107,6 +107,7 @@ public:
     const std::vector<uint32_t>& swatches() const { return swatches_; }
     bool step(int delta, int64_t now, bool hold = false);
     bool reveal_focus();
+    bool readable(int i) const;
     ListView& list() { return list_; }
     int focus() const { return list_.focus_row(); }
     const std::string& title() const { return title_; }
@@ -323,7 +324,7 @@ private:
     int notes_first_ = 0, notes_max_ = 0, notes_h_ = 0, notes_top_ = 0, fixed_h_ = 0;
     bool laid_ = false, lay_ready_ = false, top_open_ = false, tail_hidden_ = false;
     int skip_ = 0, skip_row_ = -1;
-    int lay_px_ = 0, title_h_ = 0;
+    int lay_px_ = 0, title_h_ = 0, pad_ = 0;
     TextBlock title_b_;
     std::vector<TextBlock> row_b_, val_b_, note_b_;
     std::vector<std::vector<SubPart>> sub_b_;

@@ -236,6 +236,7 @@ void Menu::layout(Fonts& f)
     };
     wrap_block(f, ts, title_, room64, {1, title_clip_ ? 1 : text}, title_b_, 0);
     title_h_ = (int)title_b_.lines.size() * box(ts);
+    pad_ = std::max(0, (pitch - box(is)) / 2);
     row_b_.assign((size_t)n, TextBlock{});
     val_b_.assign((size_t)n, TextBlock{});
     sub_b_.assign((size_t)n, std::vector<SubPart>{});
@@ -1175,12 +1176,21 @@ bool Menu::scroll_to(int first, int64_t now)
     return true;
 }
 
+bool Menu::readable(int i) const
+{
+    if (!laid_ || row_rect(i).empty())
+        return false;
+    return !scrolls_ || i < pin_ ||
+           (row_top(i) + pad_ >= win_y_ && row_top(i) + row_h(i) - pad_ <= win_y_ + win_h_);
+}
+
 bool Menu::reveal_focus()
 {
-    if (!free_ || !swatches_.empty() || !row_rect(list_.focus_row()).empty())
+    if (!free_ || !swatches_.empty() || readable(list_.focus_row()))
         return false;
-    if (!dragging())
-        scroll_.stop();
+    if (dragging())
+        return true;
+    scroll_.stop();
     free_ = false;
     placed_focus_ = -1;
     return true;

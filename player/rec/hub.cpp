@@ -1048,6 +1048,10 @@ int HubPage::event(const Event& e, int64_t now)
         }
         int it = -1;
         if (select) {
+            if (menu_.reveal_focus()) {
+                dirty_ = true;
+                return -1;
+            }
             it = menu_.focus();
         } else if (tap) {
             it = menu_.hit(down_y_);

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unordered_map>
 #include <utility>
@@ -636,7 +637,8 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
         }
     PathsReader r;
     uint32_t off;
-    if (snap && fresh && !data_dir.empty() && r.open(data_dir + "/" + kPathsFile, stamp)) {
+    int fd = snap && fresh && !data_dir.empty() ? fcntl(snap->paths_fd(), F_DUPFD_CLOEXEC, 0) : -1;
+    if (fd >= 0 && r.open(fd, stamp)) {
         fold_passes_++;
         std::vector<std::pair<uint32_t, uint32_t>> at(snap->tracks());
         for (uint32_t i = 0; i < snap->tracks(); i++)
@@ -651,10 +653,11 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
             wants[t.first] = tails.want(dir, t.second.first);
         bool folds = tails.ascii_only() && std::all_of(names.begin(), names.end(), ascii);
         while (r.next(rec, off)) {
+            rec.path.insert(0, snap->prefix());
             auto f = folded.find(m3u_fold(rec.path));
             auto l = any_lost && m3u_can_lose(rec.path) ? folded.find(m3u_fold(m3u_lost(rec.path))) : folded.end();
             std::string name = folds ? m3u_fold(rec.path) : m3u_name_key(rec.path);
-            const std::vector<size_t>* b = tails.bucket(name);
+            const std::vector<size_t>* b = area_rel(rec.path) ? nullptr : tails.bucket(name);
             bool n = names.count(name) > 0;
             if (f == folded.end() && l == folded.end() && !b && !n)
                 continue;

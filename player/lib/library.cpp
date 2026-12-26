@@ -591,7 +591,7 @@ void Library::publish_eq(std::vector<std::string> files, uint32_t gen)
     eq_gen_ = gen;
 }
 
-void Library::publish_lists(PlaylistSet set, uint32_t gen, const std::string& dir, bool show)
+void Library::publish_lists(PlaylistSet set, uint32_t gen, uint64_t stamp, const std::string& dir)
 {
     std::vector<uint8_t> b = playlists_bytes(set);
     std::string path = (dir.empty() ? o_.data_dir : dir) + "/" + kPlaylistsFile;
@@ -599,9 +599,12 @@ void Library::publish_lists(PlaylistSet set, uint32_t gen, const std::string& di
         persist_->write(path, std::move(b), "", board::kDataMode);
     else
         write_atomic(path, b.data(), b.size(), "", board::kDataMode);
+    if (area_on_)
+        found_lists_[!dir.empty()] = std::make_shared<const PlaylistSet>(set);
     std::lock_guard<std::mutex> l(mu_);
-    if (!show || gen != card_gen_)
+    if (!stamp || gen != card_gen_)
         return;
+    set.stamp = stamp;
     lists_ = std::make_shared<const PlaylistSet>(std::move(set));
     lists_gen_ = gen;
 }
@@ -631,8 +634,15 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
         fs = Folders::build(*s, d + "/" + kPathsFile);
         boot_gate("folders");
         bool joined = s == join_;
-        lists = load_playlists(joined ? dir_ : d, joined ? join_card_stamp_ : s->head().paths_stamp, set);
+        uint64_t stamp = joined ? join_card_stamp_ : s->head().paths_stamp;
+        const std::shared_ptr<const PlaylistSet>& found = found_lists_[s == area_];
+        lists = found && found->stamp == stamp;
+        if (lists)
+            set = *found;
+        else
+            lists = load_playlists(joined ? dir_ : d, stamp, set);
         if (lists) {
+            set.stamp = s->head().paths_stamp;
             const ScanOptions& so = s == area_ ? area_o_ : o_;
             place_lists(set, read_list_order(so.root, so.fs));
         }
@@ -806,7 +816,7 @@ std::shared_ptr<const Snapshot> Library::view_of(const std::shared_ptr<const Sna
         finish_pair(jd);
         join_ = Snapshot::load(jd, &err);
         join_src_ = join_ ? read_small(jd + "/" + kJoinSrcFile) : "";
-        join_card_stamp_ = card->head().paths_stamp;
+        join_card_stamp_ = join_src_ == join_sources(*card, *area_) ? card->head().paths_stamp : 0;
         if (join_)
             log_event("funeos: library %u joined tracks from %s\n", join_->tracks(), jd.c_str());
     }
@@ -873,8 +883,8 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
         held.insert(album_key(*card, a));
     std::shared_ptr<const Snapshot> view = view_of(card);
     if (done)
-        publish_lists(build_playlists(*next, so.data_dir, so.root, st.playlists, so.fs, st.not_read), gen, so.data_dir,
-                      view == area_);
+        publish_lists(build_playlists(*next, so.data_dir, so.root, st.playlists, so.fs, st.not_read), gen,
+                      view == area_ ? area_->head().paths_stamp : 0, so.data_dir);
     {
         std::lock_guard<std::mutex> l(mu_);
         area_scanning_ = false;
@@ -1061,6 +1071,7 @@ void Library::run()
         if (job == Job::Card || job == Job::Mount)
             bad_.clear();
         if (job == Job::Card) {
+            found_lists_[0].reset();
             cur.reset();
             cur = switch_to(req, gen);
             continue;
@@ -1185,8 +1196,10 @@ void Library::run()
             drop_mark(so.writer_mark, mark0);
         long long keys_ms = 0;
         if (done) {
-            publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists, o_.fs, st.not_read), gen, {},
-                          view == next);
+            uint64_t stamp = next->head().paths_stamp;
+            bool joined = view == join_ && join_card_stamp_ == stamp;
+            publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists, o_.fs, st.not_read), gen,
+                          view == next || joined ? view->head().paths_stamp : 0);
             publish_eq(st.eq_files, gen);
             auto t0 = std::chrono::steady_clock::now();
             keys = artist_keys(*next);

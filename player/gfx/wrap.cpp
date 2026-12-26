@@ -410,6 +410,8 @@ std::vector<std::pair<size_t, size_t>> wrap_ranges(std::string_view s, int width
     return out;
 }
 
+size_t letter_next(std::string_view s, size_t p, size_t end) { return plain_next(s, p, end); }
+
 size_t cluster_next(const TextLayout& l, size_t p, size_t end)
 {
     auto next = [&](size_t from) {

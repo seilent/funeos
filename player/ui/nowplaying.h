@@ -320,7 +320,7 @@ public:
     int lyric_quads() const { return (int)lyr_draws_.size(); }
     void lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead, int64_t now);
     void lyric_still() { sheet_more_ = false; }
-    bool lyric_slow() const { return lyr_spare_ && words_moving(kWordsRestMs); }
+    bool lyric_slow() const { return lyr_spare_ && words_moving(kWordsRestMs, true); }
     void set_lyric_late(bool on) { lyr_late_ = on; }
     bool lyric_late() const { return lyr_late_ && held_view_.on; }
     void lyric_behind(int64_t now);
@@ -811,7 +811,7 @@ public:
     {
         return lyr_moving(now) || plain_fade_.fading(now) || words_moving(kWordsRestMs);
     }
-    bool words_moving(int64_t ahead = 0) const;
+    bool words_moving(int64_t ahead = 0, bool letters = false) const;
     void follow_song(int64_t now);
     bool dim_moving(int64_t now) const
     {
@@ -1361,9 +1361,46 @@ private:
     void draw_face(Canvas& c, const char* text, int cx, int cy, int a);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     void draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int base, int a, Rect clip, int cap, int y0, int y1);
+    struct WordSeg {
+        uint16_t row = 0, word = 0;
+        int x0 = 0, x1 = 0;
+        int32_t at = 0, each = 1, rise_at = 0, move = 1;
+    };
+    struct WordGlow {
+        uint16_t row = 0;
+        int x0 = 0, x1 = 0;
+        int32_t at = 0, each = 1, rise_at = 0, move = 1, out = 0;
+        fx top = 0;
+    };
+    struct WordPlan {
+        std::vector<WordSeg> segs;
+        std::vector<WordGlow> glows;
+    };
+    struct WordTime {
+        int64_t at = 0, run = 1;
+        int32_t each = 1, move = 1, out = 0;
+        fx held = 0;
+    };
     struct WordSpan {
         int x0, x1, a;
+        fx dy;
     };
+    struct RowInk {
+        std::vector<uint8_t> m;
+        int x = 0, w = 0, up = 0, h = 0;
+        bool whole = false;
+    };
+    struct GlowInk {
+        Coverage m;
+        int x = 0, y = 0;
+        bool made = false;
+    };
+    struct WordInk {
+        int line = kNoLyrics, form = 0;
+        std::vector<RowInk> rows;
+        std::vector<GlowInk> glows;
+    };
+    fx rest_alpha() const;
     void row_spans(const Form& f, size_t row, const GlyphRun& r, Rect clip, std::vector<WordSpan>& out) const;
     void draw_words(Canvas& c, const Form& f, size_t row, const GlyphRun& r, int x64, int base, Rect clip, int cap,
                     int y0, int y1);
@@ -1372,8 +1409,8 @@ private:
     int64_t lyric_due(int64_t pos, int64_t seen_at, int64_t now) const;
     struct WordsSeen {
         uint64_t key = 0;
-        int64_t next = INT64_MAX;
-        bool moving = false;
+        int64_t next = INT64_MAX, next_letter = INT64_MAX;
+        bool moving = false, letters = false;
     };
     WordsSeen words_seen(int64_t pos) const;
     static constexpr int64_t kWordsRestMs = 500, kWordsPageMs = 12;
@@ -1418,24 +1455,43 @@ private:
     void lyric_draws(int64_t now);
     bool lyric_ready(int from, int to, int64_t now);
     bool lyric_stale() const;
-    struct WordSeg {
-        uint16_t row = 0, word = 0;
-        int x0 = 0, x1 = 0;
-    };
     static constexpr int kLyrRoles = 3, kWraps = 2 + kLyrRoles;
     static constexpr int kRowTurns = 1, kRoleClearDu = 4;
     static constexpr size_t kRoleRows = 2;
-    static constexpr int64_t kRiseLeadMs = 80, kRiseLeastMs = 300, kRiseMostMs = 600, kBackOutMs = 300;
+    static constexpr int64_t kWordLeadMs = 80, kWordLeastMs = 120, kWordSpreadMs = 1600, kLastWordMs = 500;
+    static constexpr int64_t kLetterLeastMs = 260, kLetterMostMs = 600, kLetterStepMs = 50, kSmallStepMs = 100;
+    static constexpr int64_t kHeldFromMs = 700, kHeldFullMs = 900, kGlowLeadMs = 200, kGlowOutMs = 700;
+    static constexpr int64_t kBackOutMs = 300;
+    static constexpr int kGlowCells = 4, kGlowCut = 2, kInkOver64 = 64;
+    static constexpr fx kWordRise = kOne * 22 / 10, kGlowGrow = kOne * 65 / 100;
+    static constexpr fx kGlowTop = kOne * 3 / 4, kGlowSmall = kOne * 6 / 10;
+    static constexpr fx kWordRest = kOne * 45 / 100;
     static int wrap_form(bool big, uint8_t role) { return role ? 1 + role : big; }
     static uint8_t role_of(LrcRoleKind k) { return (uint8_t)(1 + (int)k); }
     const std::vector<GlyphRun>& wrapped(int i, int form);
     const LrcRole* lyric_role_at(int i, uint8_t role) const;
     const std::vector<LrcWord>* form_words(int i, int form) const;
     static int64_t words_end(const std::vector<LrcWord>& words);
-    static int64_t rise_ms(const std::vector<LrcWord>& words, size_t i);
+    WordTime word_time(int line, int form, size_t i, int letters) const;
+    const WordPlan* word_plan(int line, int form) const;
+    static int word_rise(int form);
+    static fx word_dy(int64_t t, int64_t at, int32_t move, int form);
+    static std::pair<int64_t, int64_t> seg_span(const WordSeg& s);
+    static fx glow_level(const WordGlow& g, int64_t t);
+    static int glow_grow(int form, int cut);
+    static int glow_reach(int form, int cut);
     bool back_rides(int line) const;
     fx back_alpha(int line) const;
-    void word_segs(const std::vector<GlyphRun>& runs, const std::vector<LrcWord>& words, std::vector<WordSeg>& out);
+    void word_segs(int line, int form, const std::string& text, WordPlan& out);
+    WordInk& word_ink(int line, int form);
+    bool cover_row(RowInk& m, const GlyphRun& r);
+    std::pair<int, int> glow_span(const GlyphRun& r, const WordGlow& g) const;
+    static void blur_ink(Coverage& out, const RowInk& m, int x0, int x1, int form, int cut);
+    const RowInk& row_mask(WordInk& w, size_t row, const GlyphRun& r);
+    const GlowInk& glow_mask(WordInk& w, size_t i);
+    void ink_span(Canvas& c, const RowInk& m, const WordSpan& s, int base);
+    void draw_glows(Canvas& c);
+    void words_ahead();
     struct LyricBlock {
         int line;
         bool big;
@@ -1459,7 +1515,8 @@ private:
     struct LyrDraw {
         uint16_t layer = 0;
         uint32_t ver = 0;
-        int line = 0, x = 0, y = 0, a = 0;
+        int line = 0, x = 0, y = 0, a = 0, scale = 1;
+        fx part = 0;
         bool big = false;
         Rect src, clip;
     };
@@ -1473,9 +1530,17 @@ private:
         bool whole = true;
         int row = 0, rows = 0, base = 0, y0 = 0, y1 = 0;
     };
+    struct GlowCell {
+        int line = 0, form = 0, row = 0, x0 = 0, x1 = 0, x = 0, y = 0;
+        size_t at = 0;
+        Rect box;
+        GlyphRun run;
+        Coverage ink;
+    };
     struct Sheet {
         std::vector<SheetRow> rows;
         std::vector<SheetEntry> entries;
+        std::vector<GlowCell> cells;
         std::vector<Rect> rects;
         uint32_t ver = 0, text = 0;
         int w = 0, h = 0, next = 0;
@@ -1504,6 +1569,7 @@ private:
     bool sheet_add(Sheet& s, int line, uint8_t kind, const std::vector<GlyphRun>& runs, size_t n, fx pitch, fx mid,
                    bool rtl);
     bool sheet_roles(Sheet& s, int line, int& rows);
+    void sheet_glows(Sheet& s, int line);
     bool line_done(int line, bool big) const;
     bool sheet_ready(int line, bool big, int64_t now);
     int sheet_slot(bool big, int lo, int hi) const;
@@ -1717,7 +1783,10 @@ private:
     const SizeTable* plain_size_ = nullptr;
     std::vector<std::vector<GlyphRun>> wrap_[kWraps];
     std::vector<uint8_t> wrap_done_[kWraps];
-    std::vector<std::vector<WordSeg>> segs_[kWraps];
+    std::vector<WordPlan> segs_[kWraps];
+    std::vector<WordInk> inks_;
+    std::vector<LetterBox> letters_;
+    std::vector<uint8_t> mix_ink_;
     int64_t words_pos_ = 0;
     uint64_t words_key_ = 0;
     static constexpr int64_t kSongAheadMs = 100, kSongJumpMs = 250, kSongTurnMs = 1000;
@@ -1849,7 +1918,7 @@ private:
         fx col_bottom = 0;
         std::vector<std::vector<GlyphRun>> wrap[kWraps];
         std::vector<uint8_t> wrap_done[kWraps];
-        std::vector<std::vector<WordSeg>> segs[kWraps];
+        std::vector<WordPlan> segs[kWraps];
         int64_t words_pos = 0;
         uint64_t words_key = 0;
         int forms_line = kNoLyrics;

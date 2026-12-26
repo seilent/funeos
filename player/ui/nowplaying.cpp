@@ -57,6 +57,21 @@ const Role& lyric_role(bool big) { return big ? sz().npLyric : sz().npLyricNext;
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
+constexpr std::pair<uint32_t, uint32_t> kJoined[] = {{0x0600, 0x07FF}, {0x0840, 0x097F}, {0x0980, 0x09FF},
+                                                     {0x0A00, 0x0A7F}, {0x1800, 0x18AF}, {0xFB50, 0xFDFF},
+                                                     {0xFE70, 0xFEFE}};
+
+bool joins_letters(uint32_t c)
+{
+    return std::any_of(std::begin(kJoined), std::end(kJoined),
+                       [c](const auto& r) { return c >= r.first && c <= r.second; });
+}
+
+void white_ink(Canvas& c, const uint8_t* m, int w, int h, int x, int y, int a)
+{
+    c.coverage(m, w, h, x, y, kWhite, a);
+}
+
 const fx kRingX[3] = {kLay.ring_x[0], kLay.ring_x[1], kLay.ring_x[2]};
 
 void mark_center(int ax, int ay, int side, int slot, int& cx, int& cy)
@@ -720,31 +735,189 @@ void NowPlaying::draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int b
         mark(kSiteDrawRow);
 }
 
+fx NowPlaying::rest_alpha() const
+{
+    return lyrics_ && lyrics_->level ? kWordRest : sz().npLyricNext.alpha;
+}
+
 void NowPlaying::row_spans(const Form& f, size_t row, const GlyphRun& r, Rect clip, std::vector<WordSpan>& out) const
 {
     int form = wrap_form(f.big, f.role);
-    const std::vector<LrcWord>& words = *form_words(f.line, form);
     int x64 = lyr_dir_ == Dir::Rtl ? to64(tok::canvasW - tok::edge) - r.width64 : to64(tok::edge);
     int64_t t = words_pos_ - lyrics_->lines[(size_t)f.line].ms;
-    int x = clip.x0, a = alpha256(fx_mul(f.alpha, sz().npLyricNext.alpha));
+    WordSpan s{clip.x0, clip.x0, alpha256(fx_mul(f.alpha, rest_alpha())), fx_int(word_rise(form))};
     bool first = true;
     out.clear();
-    for (const WordSeg& s : segs_[form][(size_t)(f.line + 1)]) {
-        if (s.row != row)
+    for (const WordSeg& g : segs_[form][(size_t)(f.line + 1)].segs) {
+        if (g.row != row)
             continue;
-        const LrcWord& w = words[s.word];
-        fx up = curve(Curve::Sine, progress(t - (w.ms - kRiseLeadMs), (int)rise_ms(words, s.word)));
-        int k = alpha256(fx_mul(f.alpha, fx_lerp(sz().npLyricNext.alpha, kOne, up)));
-        int at = std::min(clip.x1, (x64 + s.x0 + 32) >> 6);
-        if (!first && k != a && at > x) {
-            out.push_back({x, at, a});
-            x = at;
+        fx up = curve(Curve::Sine, progress(t - g.at, g.each));
+        int a = alpha256(fx_mul(f.alpha, fx_lerp(rest_alpha(), kOne, up)));
+        fx dy = word_dy(t, g.rise_at, g.move, form);
+        int at = std::min(clip.x1, (x64 + g.x0 + 32) >> 6);
+        if (!first && (s.a != a || s.dy != dy) && at > s.x0) {
+            s.x1 = at;
+            out.push_back(s);
+            s.x0 = at;
         }
         first = false;
-        a = k;
+        s.a = a;
+        s.dy = dy;
     }
-    if (clip.x1 > x || out.empty())
-        out.push_back({x, clip.x1, a});
+    s.x1 = clip.x1;
+    if (s.x1 > s.x0 || out.empty())
+        out.push_back(s);
+}
+
+int NowPlaying::word_rise(int form) { return px(form > 1 ? kWordRise / 2 : kWordRise); }
+
+fx NowPlaying::word_dy(int64_t t, int64_t at, int32_t move, int form)
+{
+    fx rise = fx_int(word_rise(form));
+    return rise - fx_mul(rise, curve(Curve::CubicOut, progress(t - at, move)));
+}
+
+std::pair<int64_t, int64_t> NowPlaying::seg_span(const WordSeg& s)
+{
+    int64_t from = std::min(s.at, s.rise_at), to = std::max<int64_t>(s.at + s.each, s.rise_at + s.move);
+    return {from, to - from};
+}
+
+fx NowPlaying::glow_level(const WordGlow& g, int64_t t)
+{
+    fx up = curve(Curve::Sine, progress(t - g.at, g.each));
+    fx left = kOne - curve(Curve::Sine, progress(t - g.out, (int)kGlowOutMs));
+    return fx_mul(fx_mul(g.top, up), left);
+}
+
+int NowPlaying::glow_grow(int form, int cut) { return px((form > 1 ? kGlowGrow / 2 : kGlowGrow) / cut); }
+
+int NowPlaying::glow_reach(int form, int cut)
+{
+    fx blur = to_px(form > 1 ? kOne * 17 / 10 : kOne * 24 / 10) / cut;
+    int64_t want = 12 * (int64_t)fx_mul(blur, blur);
+    for (int reach = 1;; reach++) {
+        int64_t sum = 0;
+        for (int k = 0; k < 3; k++) {
+            int n = 2 * ((reach + 2 - k) / 3) + 1;
+            sum += n * n - 1;
+        }
+        if (sum * kOne >= want)
+            return reach;
+    }
+}
+
+NowPlaying::WordInk& NowPlaying::word_ink(int line, int form)
+{
+    size_t rows = wrap_[form][(size_t)(line + 1)].size(), glows = segs_[form][(size_t)(line + 1)].glows.size();
+    auto it = std::find_if(inks_.begin(), inks_.end(),
+                           [&](const WordInk& w) { return w.line == line && w.form == form; });
+    if (it == inks_.end()) {
+        inks_.emplace_back();
+        it = std::prev(inks_.end());
+        it->line = line;
+        it->form = form;
+    }
+    if (it->rows.size() != rows || it->glows.size() != glows) {
+        it->rows.assign(rows, {});
+        it->glows.assign(glows, {});
+    }
+    return *it;
+}
+
+bool NowPlaying::cover_row(RowInk& m, const GlyphRun& r)
+{
+    int x0 = px(tok::edge), right = px(tok::canvasW - tok::edge);
+    int x64 = lyr_dir_ == Dir::Rtl ? to64(tok::canvasW - tok::edge) - r.width64 : to64(tok::edge);
+    std::pair<int, int> ink = run_ink(r);
+    m.x = x0;
+    m.w = std::max(right, std::min(px(tok::scrollbar_x), right + ((r.ink_right64 + 63) >> 6))) - x0;
+    m.up = ink.first;
+    m.h = ink.first + ink.second;
+    m.m.assign((size_t)m.w * (size_t)m.h, 0);
+    AlphaRows o{m.m.data(), m.w, Rect{0, 0, m.w, m.h}};
+    m.whole = fonts_.cover(o, r, x64 - 64 * x0, m.up) && r.complete;
+    return m.whole;
+}
+
+const NowPlaying::RowInk& NowPlaying::row_mask(WordInk& w, size_t row, const GlyphRun& r)
+{
+    RowInk& m = w.rows[row];
+    if (!m.whole)
+        cover_row(m, r);
+    return m;
+}
+
+std::pair<int, int> NowPlaying::glow_span(const GlyphRun& r, const WordGlow& g) const
+{
+    int x64 = lyr_dir_ == Dir::Rtl ? to64(tok::canvasW - tok::edge) - r.width64 : to64(tok::edge);
+    int right = px(tok::canvasW - tok::edge);
+    right = std::max(right, std::min(px(tok::scrollbar_x), right + ((r.ink_right64 + 63) >> 6)));
+    return {std::max(px(tok::edge), (x64 + g.x0 + 32) >> 6), std::min(right, (x64 + g.x1 + 32) >> 6)};
+}
+
+void NowPlaying::blur_ink(Coverage& out, const RowInk& m, int x0, int x1, int form, int cut)
+{
+    int grow = glow_grow(form, cut), reach = glow_reach(form, cut), area = cut * cut;
+    Coverage src, wide;
+    src.w = (x1 - x0 + cut - 1) / cut + 2 * grow;
+    src.h = (m.h + cut - 1) / cut + 2 * grow;
+    src.rot.assign((size_t)src.w * (size_t)src.h, 0);
+    for (int y = grow; y < src.h - grow; y++)
+        for (int x = grow; x < src.w - grow; x++) {
+            int sum = 0;
+            for (int i = 0; i < area; i++) {
+                int sx = x0 + (x - grow) * cut + i % cut, sy = (y - grow) * cut + i / cut;
+                if (sx < x1 && sy < m.h)
+                    sum += m.m[(size_t)sy * (size_t)m.w + (size_t)(sx - m.x)];
+            }
+            src.rot[src.index(x, y)] = (uint8_t)(sum / area);
+        }
+    dilate_coverage(src, grow, wide);
+    glow_coverage(wide, reach, out, 0, reach);
+}
+
+const NowPlaying::GlowInk& NowPlaying::glow_mask(WordInk& w, size_t i)
+{
+    GlowInk& g = w.glows[i];
+    const WordGlow& s = segs_[w.form][(size_t)(w.line + 1)].glows[i];
+    const std::vector<GlyphRun>& runs = wrap_[w.form][(size_t)(w.line + 1)];
+    if (g.made || s.row >= runs.size())
+        return g;
+    const RowInk& m = row_mask(w, s.row, runs[s.row]);
+    if (!m.whole)
+        return g;
+    g.made = true;
+    auto [x0, x1] = glow_span(runs[s.row], s);
+    if (x1 <= x0)
+        return g;
+    int pad = glow_grow(w.form, 1) + glow_reach(w.form, 1);
+    blur_ink(g.m, m, x0, x1, w.form, 1);
+    g.x = x0 - pad;
+    g.y = -m.up - pad;
+    return g;
+}
+
+void NowPlaying::ink_span(Canvas& c, const RowInk& m, const WordSpan& s, int base)
+{
+    Rect cut = c.clip();
+    int a = s.a * parts_.content >> 8, part = (s.dy & (kOne - 1)) >> (kFxBits - 8), y = base - m.up + (s.dy >> kFxBits);
+    if (!part) {
+        white_ink(c, m.m.data(), m.w, m.h, m.x, y, a);
+        return;
+    }
+    int x0 = std::max({s.x0, m.x, cut.x0}), n = std::min({s.x1, m.x + m.w, cut.x1}) - x0;
+    if (n <= 0)
+        return;
+    mix_ink_.resize((size_t)n * (size_t)(m.h + 1));
+    for (int i = 0; i <= m.h; i++) {
+        const uint8_t* lower = i < m.h ? m.m.data() + (size_t)i * (size_t)m.w + (x0 - m.x) : nullptr;
+        const uint8_t* upper = i > 0 ? m.m.data() + (size_t)(i - 1) * (size_t)m.w + (x0 - m.x) : nullptr;
+        uint8_t* o = mix_ink_.data() + (size_t)i * (size_t)n;
+        for (int x = 0; x < n; x++)
+            o[x] = (uint8_t)(((lower ? lower[x] * (256 - part) : 0) + (upper ? upper[x] * part : 0)) >> 8);
+    }
+    white_ink(c, mix_ink_.data(), n, m.h + 1, x0, y, a);
 }
 
 void NowPlaying::draw_words(Canvas& c, const Form& f, size_t row, const GlyphRun& r, int x64, int base, Rect clip,
@@ -754,11 +927,83 @@ void NowPlaying::draw_words(Canvas& c, const Form& f, size_t row, const GlyphRun
     row_draws_.push_back({f.line, x64, r.width64, base, clip, r.is_plain, r.st.px, (r.ink_top64 + 63) >> 6,
                           (r.ink_bottom64 + 63) >> 6, y0, y1});
     row_spans(f, row, r, clip, spans_);
+    const RowInk& m = row_mask(word_ink(f.line, wrap_form(f.big, f.role)), row, r);
+    Rect keep = c.clip();
     bool ok = true;
-    for (const WordSpan& s : spans_)
-        ok = row_ink(c, r, x64, base, s.a, Rect{s.x0, clip.y0, s.x1, clip.y1}) && ok;
+    for (const WordSpan& s : spans_) {
+        Rect box = Rect{s.x0, clip.y0, s.x1, clip.y1}.intersect(keep);
+        if (!m.whole) {
+            ok = row_ink(c, r, x64, base + fx_round(s.dy), s.a, box) && ok;
+            continue;
+        }
+        c.set_clip(box);
+        if (!box.empty())
+            ink_span(c, m, s, base);
+        c.set_clip(keep);
+    }
     if (!ok)
         mark(kSiteDrawRow);
+}
+
+void NowPlaying::draw_glows(Canvas& c)
+{
+    for (const Form& f : forms_) {
+        int form = wrap_form(f.big, f.role);
+        const WordPlan* plan = word_plan(f.line, form);
+        if (!plan || plan->glows.empty())
+            continue;
+        int64_t t = words_pos_ - lyrics_->lines[(size_t)f.line].ms;
+        Ink ink(c, f.big ? InkRole::Plane : InkRole::Sub, kPartTitle, f.line);
+        for (size_t i = 0; i < plan->glows.size(); i++) {
+            const WordGlow& g = plan->glows[i];
+            int a = alpha256(fx_mul(f.alpha, glow_level(g, t))) * parts_.content >> 8;
+            if (a <= 0 || g.row >= f.rows)
+                continue;
+            const GlowInk& m = glow_mask(word_ink(f.line, form), i);
+            if (m.m.rot.empty())
+                continue;
+            int base = form_pen(f.rest, f.top, (fx)g.row * f.pitch + form_mid(f.pitch, f.big));
+            int y = base + m.y + fx_round(word_dy(t, g.rise_at, g.move, form));
+            white_ink(c, m.m.rot.data(), m.m.w, m.m.h, m.x, y, a);
+        }
+    }
+}
+
+void NowPlaying::words_ahead()
+{
+    if (line_shown_ < 0 || !lyrics_)
+        return;
+    int count = (int)lyrics_->lines.size(), next = line_shown_ + 1;
+    while (next < count && lyrics_->lines[(size_t)next].text.empty())
+        next++;
+    bool back = slide_at_ >= 0 || back_rides(line_shown_);
+    inks_.erase(std::remove_if(inks_.begin(), inks_.end(),
+                               [&](const WordInk& w) {
+                                   return w.line < line_shown_ - back || w.line > next;
+                               }),
+                inks_.end());
+    if (!player_ || !player_->playing())
+        return;
+    for (int form = 1; next < count && form < kWraps; form++) {
+        if (!form_words(next, form))
+            continue;
+        if (!wrap_done_[form][(size_t)(next + 1)]) {
+            wrapped(next, form);
+            return;
+        }
+        const std::vector<GlyphRun>& runs = wrapped(next, form);
+        WordInk& w = word_ink(next, form);
+        for (size_t i = 0; i < w.rows.size(); i++)
+            if (!w.rows[i].whole) {
+                row_mask(w, i, runs[i]);
+                return;
+            }
+        for (size_t i = 0; i < w.glows.size(); i++)
+            if (!w.glows[i].made) {
+                glow_mask(w, i);
+                return;
+            }
+    }
 }
 
 bool NowPlaying::row_ink(Canvas& c, const GlyphRun& r, int x64, int base, int a, Rect clip)
@@ -944,10 +1189,34 @@ int64_t NowPlaying::words_end(const std::vector<LrcWord>& words)
     return e;
 }
 
-int64_t NowPlaying::rise_ms(const std::vector<LrcWord>& words, size_t i)
+NowPlaying::WordTime NowPlaying::word_time(int line, int form, size_t i, int letters) const
 {
-    int64_t d = std::clamp<int64_t>(words[i].end - words[i].ms, kRiseLeastMs, kRiseMostMs);
-    return i + 2 < words.size() ? std::clamp<int64_t>(words[i + 2].ms - words[i].ms, 1, d) : d;
+    const std::vector<LrcWord>& w = *form_words(line, form);
+    const LrcLine& l = lyrics_->lines[(size_t)line];
+    bool back = form == wrap_form(false, role_of(LrcRoleKind::Background));
+    int64_t next = (size_t)line + 1 < lyrics_->lines.size() ? lyrics_->lines[(size_t)line + 1].ms - l.ms : INT32_MAX;
+    int64_t ms = w[i].ms, end = w[i].end, n = std::max(1, letters);
+    if (i + 1 == w.size() && end >= next && (form > 1 || l.end_ms < 0))
+        end = std::min(end, ms + kLastWordMs);
+    int64_t limit = i + 2 < w.size() ? w[i + 2].ms - ms : back ? INT32_MAX : next - ms;
+    limit = std::max<int64_t>(1, limit);
+    int64_t len = std::max(kWordLeastMs, end - ms);
+    WordTime t;
+    t.at = ms - kWordLeadMs;
+    t.run = std::min({len, kWordSpreadMs, limit});
+    int64_t each = std::clamp(t.run * 8 / (5 * n), kLetterLeastMs, kLetterMostMs);
+    each = std::min(each, std::max<int64_t>(1, (limit + kWordLeadMs - t.run * (n - 1) / n) * 4 / 5));
+    t.each = (int32_t)each;
+    t.move = (int32_t)(each * 5 / 4);
+    t.out = (int32_t)(end - kGlowLeadMs);
+    t.held = (fx)std::clamp<int64_t>((len - kHeldFromMs) * kOne / kHeldFullMs, 0, kOne);
+    return t;
+}
+
+const NowPlaying::WordPlan* NowPlaying::word_plan(int line, int form) const
+{
+    return form_words(line, form) && (size_t)(line + 1) < segs_[form].size() ? &segs_[form][(size_t)(line + 1)]
+                                                                            : nullptr;
 }
 
 bool NowPlaying::back_rides(int line) const
@@ -973,25 +1242,37 @@ NowPlaying::WordsSeen NowPlaying::words_seen(int64_t pos) const
         line_shown_ >= (int)lyrics_->lines.size())
         return s;
     uint64_t begun = 0, done = 0;
-    auto span = [&](int64_t from, int64_t len) {
-        if (pos < from)
+    auto span = [&](int64_t from, int64_t len, bool letters) {
+        if (pos < from) {
             s.next = std::min(s.next, from);
-        else if (pos < from + len)
+            if (letters)
+                s.next_letter = std::min(s.next_letter, from);
+        } else if (pos < from + len) {
             s.moving = true;
+            s.letters = s.letters || letters;
+        }
         begun += pos >= from;
         done += pos >= from + len;
     };
     auto rises = [&](int line, int form) {
-        const std::vector<LrcWord>* w = form_words(line, form);
-        for (size_t i = 0; w && i < w->size(); i++)
-            span(lyrics_->lines[(size_t)line].ms + (*w)[i].ms - kRiseLeadMs, rise_ms(*w, i));
-        return w;
+        const WordPlan* p = word_plan(line, form);
+        int64_t ms = p ? lyrics_->lines[(size_t)line].ms : 0;
+        for (size_t i = 0; p && i < p->segs.size(); i++) {
+            const WordSeg& g = p->segs[i];
+            auto [at, len] = seg_span(g);
+            span(ms + at, len, true);
+        }
+        for (size_t i = 0; p && i < p->glows.size(); i++)
+            span(ms + p->glows[i].out, kGlowOutMs, false);
     };
     for (int f = 1; f < kWraps; f++)
         rises(line_shown_, f);
-    if (back_rides(line_shown_))
-        if (const std::vector<LrcWord>* w = rises(line_shown_ - 1, wrap_form(false, role_of(LrcRoleKind::Background))))
-            span(lyrics_->lines[(size_t)line_shown_ - 1].ms + words_end(*w), kBackOutMs);
+    if (back_rides(line_shown_)) {
+        int form = wrap_form(false, role_of(LrcRoleKind::Background));
+        rises(line_shown_ - 1, form);
+        span(lyrics_->lines[(size_t)line_shown_ - 1].ms + words_end(*form_words(line_shown_ - 1, form)), kBackOutMs,
+             true);
+    }
     s.key = ((uint64_t)(uint32_t)line_shown_ << 32 | begun << 16 | done) + 1;
     if (s.moving)
         s.key = (s.key ^ (uint64_t)pos) * 1099511628211ull;
@@ -1031,12 +1312,12 @@ void NowPlaying::follow_song(int64_t now)
     song_at_ = now;
 }
 
-bool NowPlaying::words_moving(int64_t ahead) const
+bool NowPlaying::words_moving(int64_t ahead, bool letters) const
 {
     if (!lyrics_shown() || lines_still() || !player_ || !player_->playing() || player_->position_held())
         return false;
     WordsSeen s = words_seen(song_ms_);
-    return s.moving || s.next - song_ms_ < ahead;
+    return letters ? s.letters || s.next_letter - song_ms_ < ahead : s.moving || s.next - song_ms_ < ahead;
 }
 
 bool NowPlaying::words_moved() const
@@ -1052,30 +1333,42 @@ Rect NowPlaying::words_rect(int64_t from, int64_t to)
     int x64 = to64(tok::edge), right64 = to64(tok::canvasW - tok::edge), cap = px(tok::scrollbar_x);
     Rect out;
     for (const Form& f : forms_) {
-        int form = wrap_form(f.big, f.role);
-        const std::vector<LrcWord>* words = form_words(f.line, form);
-        if (!words)
+        int form = wrap_form(f.big, f.role), rise = word_rise(form);
+        const WordPlan* plan = word_plan(f.line, form);
+        if (!plan)
             continue;
-        int64_t ms = lyrics_->lines[(size_t)f.line].ms, end = ms + words_end(*words);
+        int64_t ms = lyrics_->lines[(size_t)f.line].ms, end = ms + words_end(*form_words(f.line, form));
         bool out_all = f.role && f.line < line_shown_ && to > end && from < end + kBackOutMs;
+        auto moved = [&](int64_t at, int64_t len) { return out_all || (to > ms + at && from < ms + at + len); };
         const std::vector<GlyphRun>& runs = wrapped(f.line, form);
-        const std::vector<WordSeg>& segs = segs_[form][(size_t)(f.line + 1)];
+        const std::vector<WordSeg>& segs = plan->segs;
+        auto base_of = [&](size_t row) {
+            return form_pen(f.rest, f.top, (fx)row * f.pitch + form_mid(f.pitch, f.big));
+        };
         for (size_t i = 0; i < segs.size(); i++) {
             const WordSeg& s = segs[i];
-            int64_t at = ms + (*words)[s.word].ms - kRiseLeadMs;
-            if (s.row >= f.rows || s.row >= runs.size() ||
-                !(out_all || (to > at && from < at + rise_ms(*words, s.word))))
+            auto [at, len] = seg_span(s);
+            if (s.row >= f.rows || s.row >= runs.size() || !moved(at, len))
                 continue;
             const GlyphRun& r = runs[s.row];
             std::pair<int, int> ink = run_ink(r);
-            int x = lyr_dir_ == Dir::Rtl ? right64 - r.width64 : x64;
-            int base = form_pen(f.rest, f.top, (fx)s.row * f.pitch + form_mid(f.pitch, f.big));
-            Rect k{(x + s.x0 + 32) >> 6, base - ink.first, (x + s.x1 + 32) >> 6, base + ink.second};
+            int x = lyr_dir_ == Dir::Rtl ? right64 - r.width64 : x64, base = base_of(s.row);
+            Rect k{(x + s.x0 + 32) >> 6, base - ink.first, (x + s.x1 + 32) >> 6, base + ink.second + rise};
             if (!i || segs[i - 1].row != s.row)
                 k.x0 = f.clip.x0;
             if (i + 1 == segs.size() || segs[i + 1].row != s.row)
                 k.x1 = std::max(f.clip.x1, std::min(cap, f.clip.x1 + ((r.ink_right64 + 63) >> 6)));
             out = out.unite(k.intersect(Rect{k.x0, f.clip.y0, k.x1, f.clip.y1}));
+        }
+        int reach = glow_grow(form, 1) + glow_reach(form, 1);
+        for (const WordGlow& g : plan->glows) {
+            if (g.row >= f.rows || g.row >= runs.size() || (!moved(g.at, g.each) && !moved(g.out, kGlowOutMs)))
+                continue;
+            const GlyphRun& r = runs[g.row];
+            std::pair<int, int> ink = run_ink(r);
+            int x = lyr_dir_ == Dir::Rtl ? right64 - r.width64 : x64, base = base_of(g.row);
+            out = out.unite(Rect{((x + g.x0 + 32) >> 6) - reach, base - ink.first - reach,
+                                 ((x + g.x1 + 32) >> 6) + reach, base + ink.second + rise + reach});
         }
     }
     return out;
@@ -1251,10 +1544,15 @@ void NowPlaying::draw_lyrics(Canvas& c, int64_t now)
 {
     LyrView v = lyric_layout(now);
     lyr_raster_ = lyr_raster_ || !twin_;
-    if (v == LyrView::Column)
+    if (v == LyrView::Column) {
         paint_column(c);
-    else if (v == LyrView::Plain)
+        if (kQuadDim)
+            inks_.clear();
+        else
+            words_ahead();
+    } else if (v == LyrView::Plain) {
         paint_plain(c);
+    }
 }
 
 NowPlaying::LyrView NowPlaying::lyric_layout(int64_t now)
@@ -1290,45 +1588,156 @@ NowPlaying::LyrView NowPlaying::lyric_view(int64_t now)
     bool slide = slide_at_ >= 0 && line >= 0;
     fx p = slide ? curve(Curve::ExpOut6, progress(now - slide_at_, slide_d_)) : kOne;
     column_layout(slide ? slide_from_ : line, line, p);
+    if (!lines_held_ && player_)
+        words_key_ = words_seen(words_pos_).key;
     forms_line_ = slide ? kNoLyrics : line;
     return LyrView::Column;
 }
 
-void NowPlaying::word_segs(const std::vector<GlyphRun>& runs, const std::vector<LrcWord>& words,
-                           std::vector<WordSeg>& out)
+void NowPlaying::word_segs(int line, int form, const std::string& text, WordPlan& out)
 {
-    out.clear();
+    struct Part {
+        uint32_t byte;
+        int x0, x1, left, right, i;
+        uint16_t word;
+    };
+    out.segs.clear();
+    out.glows.clear();
+    const std::vector<LrcWord>& words = *form_words(line, form);
+    const std::vector<GlyphRun>& runs = wrap_[form][(size_t)(line + 1)];
     std::vector<std::pair<uint32_t, uint16_t>> at(words.size());
     for (size_t i = 0; i < words.size(); i++)
         at[i] = {words[i].byte, (uint16_t)i};
     std::sort(at.begin(), at.end());
-    auto past = [&](size_t b) {
-        return std::upper_bound(at.begin(), at.end(), b, [](size_t v, const auto& x) { return v < x.first; });
-    };
     auto word = [&](size_t b) {
-        auto it = past(b);
+        auto it = std::upper_bound(at.begin(), at.end(), b, [](size_t v, const auto& x) { return v < x.first; });
         return it == at.begin() ? it->second : std::prev(it)->second;
     };
-    auto put = [&](size_t row, uint16_t w, int x0, int x1) {
-        if (!out.empty() && out.back().row == row && out.back().word == w)
-            out.back().x1 = x1;
-        else if (x1 > x0)
-            out.push_back({(uint16_t)row, w, x0, x1});
-    };
+    std::vector<std::vector<Part>> rows(runs.size());
+    std::vector<std::vector<uint32_t>> bytes(words.size());
+    std::vector<uint8_t> joined(words.size());
     for (size_t i = 0; i < runs.size(); i++) {
         const GlyphRun& r = runs[i];
-        for (size_t k = 0; k < r.g.size(); k++)
-            put(i, word(r.at + r.g[k].byte), r.g[k].x64, k + 1 < r.g.size() ? r.g[k + 1].x64 : r.width64);
-        if (!r.is_plain)
-            continue;
-        int x = 0;
-        uint16_t w = word(r.at);
-        for (auto it = past(r.at); it != at.end() && it->first < r.at + r.plain.size(); w = (it++)->second) {
-            int e = fonts_.width64(r.st, r.plain.substr(0, it->first - r.at).c_str());
-            put(i, w, x, e);
-            x = std::max(x, e);
+        std::vector<Part>& v = rows[i];
+        auto add = [&](uint32_t b, int x, int left, int right, bool same) {
+            if (same && !v.empty()) {
+                v.back().left = std::min(v.back().left, left);
+                v.back().right = std::max(v.back().right, right);
+                return;
+            }
+            v.push_back({b, x, x, left, right, 0, word(b)});
+        };
+        if (r.is_plain) {
+            fonts_.letters(r.st, r.plain.c_str(), letters_);
+            size_t end = 0;
+            for (const LetterBox& g : letters_) {
+                add(r.at + g.byte, g.x64, g.left64, g.right64, g.byte < end);
+                if (g.byte >= end)
+                    end = letter_next(r.plain, g.byte, r.plain.size());
+            }
+        } else {
+            for (const GlyphRun::G& g : r.g) {
+                int left = 0, right = 0, x = g.x64 + g.dx64;
+                fonts_.glyph_hbox(g.face, r.st.px, (int)g.gid, left, right);
+                add(r.at + g.byte, g.x64, x + left, x + right, !v.empty() && v.back().byte == r.at + g.byte);
+            }
         }
-        put(i, w, x, r.width64);
+        for (size_t k = 0; k < v.size(); k++) {
+            v[k].x1 = k + 1 < v.size() ? v[k + 1].x0 : r.width64;
+            if (v[k].right <= v[k].left)
+                continue;
+            bytes[v[k].word].push_back(v[k].byte);
+            if (v[k].byte < text.size()) {
+                const char* s = text.data() + v[k].byte;
+                joined[v[k].word] |= joins_letters(utf8_next(s, text.data() + text.size()));
+            }
+        }
+    }
+    std::vector<WordTime> times(words.size());
+    std::vector<int> group(words.size(), INT_MAX), count(words.size(), 1), lead(words.size());
+    for (size_t i = 0; i < words.size(); i++) {
+        std::vector<uint32_t>& b = bytes[i];
+        std::sort(b.begin(), b.end());
+        b.erase(std::unique(b.begin(), b.end()), b.end());
+        count[i] = joined[i] ? 1 : std::max(1, (int)b.size());
+        times[i] = word_time(line, form, i, count[i]);
+        int64_t step = (form > 1 ? kSmallStepMs : kLetterStepMs) * count[i];
+        if (!joined[i])
+            group[i] = (int)((step + times[i].run - 1) / times[i].run);
+        lead[i] = joined[i] && i > 0 && joined[i - 1] && words[i - 1].joins ? lead[i - 1] : (int)i;
+    }
+    std::vector<int> from;
+    for (size_t i = 0; i < runs.size(); i++) {
+        int last = 0, right = 0;
+        for (Part& p : rows[i]) {
+            const std::vector<uint32_t>& b = bytes[p.word];
+            const WordTime& t = times[p.word];
+            bool blank = p.right <= p.left;
+            p.i = blank || joined[p.word] ? 0 : (int)(std::lower_bound(b.begin(), b.end(), p.byte) - b.begin());
+            int g = p.i / group[p.word];
+            bool next = !out.segs.empty() && out.segs.back().row == i, same = next && out.segs.back().word == p.word;
+            bool meets = next && !blank && right - p.left > kInkOver64;
+            if (same && (blank || g == last || meets)) {
+                out.segs.back().x1 = p.x1;
+                from.back() = std::max(from.back(), blank ? -1 : 0);
+                right = std::max(right, p.right);
+                continue;
+            }
+            int k = g * std::min(group[p.word], count[p.word]);
+            const WordTime& up = times[(size_t)lead[p.word]];
+            WordSeg s;
+            s.row = (uint16_t)i;
+            s.word = p.word;
+            s.x0 = p.x0;
+            s.x1 = p.x1;
+            if (next && !blank)
+                s.x0 = out.segs.back().x1 = std::max(out.segs.back().x0, (right + p.left) / 2);
+            s.at = (int32_t)(t.at + t.run * k / count[p.word]);
+            s.each = t.each;
+            s.rise_at = joined[p.word] ? (int32_t)up.at : s.at;
+            s.move = joined[p.word] ? up.move : t.move;
+            if (meets) {
+                s.rise_at = out.segs.back().rise_at;
+                s.move = out.segs.back().move;
+            }
+            out.segs.push_back(s);
+            from.push_back(blank ? -1 : k);
+            last = g;
+            right = p.right;
+        }
+    }
+    int cell = -1;
+    uint16_t row = 0, of = 0;
+    for (size_t i = 0; i < out.segs.size(); i++) {
+        const WordSeg& s = out.segs[i];
+        const WordTime& t = times[s.word];
+        if (t.held <= 0 || from[i] < 0) {
+            cell = -1;
+            continue;
+        }
+        int cells = form > 1 ? 1 : std::min(kGlowCells, count[s.word]), k = from[i] * cells / count[s.word];
+        if (cell == k && row == s.row && of == s.word) {
+            WordGlow& g = out.glows.back();
+            int32_t end = std::max(g.at + g.each, s.at + s.each);
+            g.at = std::min(g.at, s.at);
+            g.each = end - g.at;
+            g.x1 = s.x1;
+            continue;
+        }
+        cell = k;
+        row = s.row;
+        of = s.word;
+        WordGlow g;
+        g.row = s.row;
+        g.x0 = s.x0;
+        g.x1 = s.x1;
+        g.at = s.at;
+        g.each = s.each;
+        g.rise_at = s.rise_at;
+        g.move = s.move;
+        g.out = t.out;
+        g.top = fx_mul(fx_mul(kGlowTop, t.held), form > 1 ? kGlowSmall : kOne);
+        out.glows.push_back(g);
     }
 }
 
@@ -1347,6 +1756,7 @@ const std::vector<GlyphRun>& NowPlaying::wrapped(int i, int form)
             v.assign(n, {});
         wrap_track_ = track;
         wrap_size_ = &s;
+        inks_.clear();
         wrap_shown_ = shown_.track;
     }
     if (i < 0 && !big && wrap_next_ != shown_.next) {
@@ -1371,8 +1781,12 @@ const std::vector<GlyphRun>& NowPlaying::wrapped(int i, int form)
                         to64(tok::canvasW - tok::edge - kLay.lyric_x), form < 2 ? SIZE_MAX : kRoleRows,
                         sung ? kRowTurns : INT_MAX);
         wrap_done_[form][k] = std::all_of(out.begin(), out.end(), [](const GlyphRun& r) { return r.complete; });
-        if (const std::vector<LrcWord>* w = form_words(i, form))
-            word_segs(out, *w, segs_[form][k]);
+        if (form_words(i, form)) {
+            word_segs(i, form, t, segs_[form][k]);
+            inks_.erase(std::remove_if(inks_.begin(), inks_.end(),
+                                       [&](const WordInk& w) { return w.line == i && w.form == form; }),
+                        inks_.end());
+        }
         wraps_++;
     }
     return out;
@@ -1417,7 +1831,7 @@ fx NowPlaying::lyric_blocks(int line, std::vector<LyricBlock>& out)
     bool more = next_index(probe) != -2;
     fx slot = top;
     if (prev_n && used + (fx)prev_n * np + (more ? np : 0) <= room) {
-        out.push_back({line - 1, false, slot, prev_n, np, tok::alpha_low});
+        out.push_back({line - 1, false, slot, prev_n, np, std::min<fx>(tok::alpha_low, rest_alpha())});
         slot += (fx)prev_n * np;
     }
     if (ride) {
@@ -1440,7 +1854,7 @@ fx NowPlaying::lyric_blocks(int line, std::vector<LyricBlock>& out)
         int k = next_index(i);
         if (k == -2)
             break;
-        LyricBlock b{k, false, slot, (int)wrapped(k, false).size(), np, s.npLyricNext.alpha};
+        LyricBlock b{k, false, slot, (int)wrapped(k, false).size(), np, rest_alpha()};
         out.push_back(b);
         int fit = std::min(b.rows, (int)((bottom - slot) / np));
         if (fit < b.rows)
@@ -1587,6 +2001,9 @@ void NowPlaying::column_layout(int from, int to, fx p)
     auto form = [&](const LyricBlock& k, fx top, fx alpha, Rect clip) {
         if (k.role == role_of(LrcRoleKind::Background))
             alpha = fx_mul(alpha, back_alpha(k.line));
+        int as = wrap_form(k.big, k.role);
+        if (form_words(k.line, as))
+            clip.y1 = std::min(room_y1, clip.y1 + word_rise(as));
         forms_.push_back({k.line, k.big, k.top, top, (int)rows(k), k.pitch, alpha, clip, k.role});
     };
     auto grow = [&](const LyricBlock& k, const ColumnDraw& d, int& y0, int& y1) {
@@ -1805,6 +2222,50 @@ bool NowPlaying::sheet_roles(Sheet& s, int line, int& rows)
     return true;
 }
 
+void NowPlaying::sheet_glows(Sheet& s, int line)
+{
+    int wide = px(tok::canvasW - tok::edge) - px(tok::edge), x = 0, y = s.h, end = s.h;
+    for (int form = 1; form < kWraps; form++) {
+        const WordPlan* plan = word_plan(line, form);
+        const std::vector<GlyphRun>& runs = wrap_[form][(size_t)(line + 1)];
+        int pad = glow_grow(form, kGlowCut) + glow_reach(form, kGlowCut);
+        for (size_t i = 0; plan && i < plan->glows.size(); i++) {
+            const WordGlow& g = plan->glows[i];
+            if (g.row >= runs.size())
+                continue;
+            const GlyphRun& r = runs[g.row];
+            auto [x0, x1] = glow_span(r, g);
+            if (x1 <= x0)
+                continue;
+            std::pair<int, int> ink = run_ink(r);
+            int w = (x1 - x0 + kGlowCut - 1) / kGlowCut + 2 * pad;
+            int h = (ink.first + ink.second + kGlowCut - 1) / kGlowCut + 2 * pad;
+            if (x + w + 2 > wide) {
+                x = 0;
+                y = end;
+            }
+            if (w + 2 > wide || y + h + 2 > kPortraitH)
+                return;
+            GlowCell c;
+            c.line = line;
+            c.form = form;
+            c.at = i;
+            c.row = g.row;
+            c.x0 = x0;
+            c.x1 = x1;
+            c.x = x0 - pad * kGlowCut;
+            c.y = -ink.first - pad * kGlowCut;
+            c.box = Rect{x + 1, y + 1, x + 1 + w, y + 1 + h};
+            c.run = r;
+            s.cells.push_back(std::move(c));
+            s.rects.push_back(Rect{x, y, x + w + 2, y + h + 2});
+            x += w + 2;
+            end = std::max(end, y + h + 2);
+            s.h = end;
+        }
+    }
+}
+
 bool NowPlaying::line_done(int line, bool big) const
 {
     size_t k = (size_t)(line + 1);
@@ -1930,7 +2391,7 @@ bool NowPlaying::sheet_build(bool big, int from, int lo, int hi, bool cut, bool 
         size_t n = std::min(runs.size(), most);
         if (!n)
             continue;
-        size_t had = t.entries.size(), rows_had = t.rows.size();
+        size_t had = t.entries.size(), rows_had = t.rows.size(), rects_had = t.rects.size();
         int w = t.w, h = t.h;
         if (!sheet_add(t, i, 0, runs, n, pitch, form_mid(pitch, big), lines && lyr_dir_ == Dir::Rtl))
             break;
@@ -1939,11 +2400,13 @@ bool NowPlaying::sheet_build(bool big, int from, int lo, int hi, bool cut, bool 
         if (big && lines && !sheet_roles(t, i, rows) && had) {
             t.entries.resize(had);
             t.rows.resize(rows_had);
-            t.rects.resize(rows_had);
+            t.rects.resize(rects_had);
             t.w = w;
             t.h = h;
             break;
         }
+        if (big && lines)
+            sheet_glows(t, i);
     }
     if (t.entries.empty())
         return false;
@@ -2041,6 +2504,23 @@ Painted NowPlaying::sheet_content(uint16_t id, uint32_t v, Canvas& c, int ox, in
                              Rect{ox, e.y0 + oy, ox + r.x1, e.y1 + oy}) &&
                      ok;
             }
+        }
+        RowInk m;
+        const GlowCell* was = nullptr;
+        for (GlowCell& g : sheets_[(id - kNpLyr0) / kSheets][(id - kNpLyr0) % kSheets].cells) {
+            if (g.box.y1 + oy <= cl.y0 || g.box.y0 + oy >= cl.y1)
+                continue;
+            if (g.ink.rot.empty()) {
+                bool same = was && was->line == g.line && was->form == g.form && was->row == g.row;
+                if (!same && !cover_row(m, g.run)) {
+                    was = nullptr;
+                    ok = false;
+                    continue;
+                }
+                was = &g;
+                blur_ink(g.ink, m, g.x0, g.x1, g.form, kGlowCut);
+            }
+            white_ink(c, g.ink.rot.data(), g.ink.w, g.ink.h, g.box.x0 + ox, g.box.y0 + oy, std::clamp(a, 0, 256));
         }
         return ok;
     });
@@ -2208,38 +2688,79 @@ void NowPlaying::lyric_draws(int64_t now)
         Rect clip = f.clip;
         for (int r = e.row; r < e.row + e.rows; r++)
             clip.x1 = std::max(clip.x1, x + s.rows[(size_t)r].x1);
-        Rect ink = clip.intersect(Rect{x, d.y + e.y0, x + s.w, d.y + e.y1});
-        auto put = [&](Rect r, int alpha) {
-            if (alpha <= 0 || r.intersect(ink).empty() || (int)lyr_draws_.size() >= kLyrQuads)
+        int y = d.y;
+        auto put = [&](Rect r, int alpha, fx dy) {
+            int down = dy >> kFxBits, part = dy & (kOne - 1), more = down + (part > 0);
+            r = Rect{r.x0, r.y0 + down, r.x1, r.y1 + more}.intersect(clip);
+            if (alpha <= 0 || r.intersect(Rect{x, y + e.y0 + down, x + s.w, y + e.y1 + more}).empty() ||
+                (int)lyr_draws_.size() >= kLyrQuads)
                 return;
+            d.y = y + down;
+            d.part = part;
             d.clip = r;
             d.a = alpha;
             lyr_draws_.push_back(d);
         };
         if (!form_words(f.line, wrap_form(f.big, f.role))) {
-            put(clip, alpha256(f.alpha));
+            put(clip, alpha256(f.alpha), 0);
             continue;
         }
         Rect rest = clip;
         int a = -1;
+        fx dy = 0;
         for (int r = 0; r < e.rows; r++) {
             row_spans(f, (size_t)r, s.rows[(size_t)(e.row + r)].run, clip, spans_);
             int y0 = r ? form_pen(f.rest, f.top, (fx)r * f.pitch) : clip.y0,
                 y1 = r + 1 < e.rows ? form_pen(f.rest, f.top, (fx)(r + 1) * f.pitch) : clip.y1;
             bool whole = spans_.size() == 1;
-            if (a >= 0 && (!whole || spans_[0].a != a)) {
-                put(Rect{rest.x0, rest.y0, rest.x1, std::min(y0, clip.y1)}, a);
+            if (a >= 0 && (!whole || spans_[0].a != a || spans_[0].dy != dy)) {
+                put(Rect{rest.x0, rest.y0, rest.x1, std::min(y0, clip.y1)}, a, dy);
                 a = -1;
             }
             if (whole && a < 0) {
                 a = spans_[0].a;
+                dy = spans_[0].dy;
                 rest.y0 = std::max(y0, clip.y0);
             }
             for (size_t j = 0; !whole && j < spans_.size(); j++)
-                put(Rect{spans_[j].x0, std::max(y0, clip.y0), spans_[j].x1, std::min(y1, clip.y1)}, spans_[j].a);
+                put(Rect{spans_[j].x0, std::max(y0, clip.y0), spans_[j].x1, std::min(y1, clip.y1)}, spans_[j].a,
+                    spans_[j].dy);
         }
         if (a >= 0)
-            put(rest, a);
+            put(rest, a, dy);
+    }
+    for (const Form& f : forms_) {
+        int form = wrap_form(f.big, f.role), i = f.rows > 0 && form ? sheet_on(f.line, true) : -1;
+        const WordPlan* plan = i < 0 ? nullptr : word_plan(f.line, form);
+        if (!plan || plan->glows.empty())
+            continue;
+        const Sheet& s = sheets_[1][i];
+        int64_t t = words_pos_ - lyrics_->lines[(size_t)f.line].ms;
+        for (const GlowCell& c : s.cells) {
+            if (c.line != f.line || c.form != form || c.at >= plan->glows.size() || c.row >= f.rows ||
+                (int)lyr_draws_.size() >= kLyrQuads)
+                continue;
+            const WordGlow& g = plan->glows[c.at];
+            fx dy = word_dy(t, g.rise_at, g.move, form);
+            LyrDraw d;
+            d.a = alpha256(fx_mul(f.alpha, glow_level(g, t)));
+            if (d.a <= 0)
+                continue;
+            int gy = form_pen(f.rest, f.top, (fx)c.row * f.pitch + form_mid(f.pitch, f.big)) + c.y + (dy >> kFxBits);
+            d.layer = (uint16_t)(kNpLyr0 + kSheets + i);
+            d.ver = s.ver;
+            d.line = f.line;
+            d.big = true;
+            d.src = c.box;
+            d.scale = kGlowCut;
+            d.part = dy & (kOne - 1);
+            d.x = c.x - c.box.x0 * kGlowCut;
+            d.y = gy - c.box.y0 * kGlowCut;
+            d.clip = Rect{c.x, gy, c.x + (c.box.x1 - c.box.x0) * kGlowCut,
+                          gy + (c.box.y1 - c.box.y0) * kGlowCut + 1}.intersect(kScreen);
+            if (!d.clip.empty())
+                lyr_draws_.push_back(d);
+        }
     }
     edge_draws();
     sheet_marks();
@@ -2361,7 +2882,8 @@ bool NowPlaying::lines_step(int64_t now)
     return !std::equal(was.begin(), was.end(), lyr_draws_.begin(), lyr_draws_.end(),
                        [](const LyrDraw& a, const LyrDraw& b) {
                            return a.layer == b.layer && a.ver == b.ver && a.x == b.x && a.y == b.y && a.a == b.a &&
-                                  same_rect(a.src, b.src) && same_rect(a.clip, b.clip);
+                                  a.part == b.part && a.scale == b.scale && same_rect(a.src, b.src) &&
+                                  same_rect(a.clip, b.clip);
                        });
 }
 
@@ -2601,6 +3123,7 @@ void NowPlaying::paint_column(Canvas& c)
                 draw_row(c, f.line, r, x, base, a8, f.clip, cap, y0, y1);
         }
     }
+    draw_glows(c);
 }
 
 pos64 NowPlaying::plain_limit() const
@@ -4648,6 +5171,7 @@ void NowPlaying::twin_end()
     if (!twin_)
         return;
     TwinKeep& k = *twin_;
+    inks_.clear();
     idle_fade_ = k.fade;
     parts_ = k.parts;
     if (k.dirty) {
@@ -6491,9 +7015,12 @@ void NowPlaying::lyric_ops(Frame& f, uint16_t first, Rect in, int alpha) const
             o->layer = d.layer;
             o->version = d.ver;
             o->src = d.src;
-            o->xf = Xform::at(fx_int(d.x), fx_int(d.y));
+            o->xf = Xform::at(fx_int(d.x), fx_int(d.y) + d.part);
+            o->xf.scale = d.scale * kOne;
             o->clip = clip;
             o->a = a;
+            if (d.part || d.scale > 1)
+                o->sample = Sample::Linear;
         }
     }
 }

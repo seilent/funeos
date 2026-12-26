@@ -1828,6 +1828,51 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
         right64 = pen;
 }
 
+void Fonts::letters(const TextStyle& st, const char* s, std::vector<LetterBox>& out)
+{
+    if (st.ink_cap)
+        return letters(capped(st, s), s, out);
+    out.clear();
+    if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto)) {
+        out.push_back({0, 0, 0, width64(st, s)});
+        return;
+    }
+    const char* from = s;
+    int pen = 0, prev_face = -1, prev_gid = 0;
+    uint32_t prev_cp = 0;
+    while (*s) {
+        uint32_t byte = (uint32_t)(s - from), cp = apply_case(next_cp(s), st.tcase);
+        if (bidi_ignorable(cp))
+            continue;
+        int fi, gid;
+        resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
+        if (fi < 0)
+            continue;
+        bool over = voiced(fi, prev_face, prev_cp, cp, s, gid);
+        prev_cp = cp;
+        if (over)
+            continue;
+        Face& f = face(fi);
+        int u = upem_at(f, st.px);
+        if (owner_of(fi) == owner_of(prev_face))
+            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
+        int adv, lsb;
+        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
+        if (u != f.upem_raw)
+            pen = round64(pen);
+        LetterBox l{byte, pen, pen, pen};
+        int x0, x1;
+        if (glyph_hbox(fi, st.px, gid, x0, x1)) {
+            l.left64 = pen + x0;
+            l.right64 = pen + x1;
+        }
+        out.push_back(l);
+        pen += (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
+        prev_face = fi;
+        prev_gid = gid;
+    }
+}
+
 bool Fonts::raster_box(const TextStyle& st, const char* s, int x64, int baseline, int from, Rect& box)
 {
     if (st.ink_cap)

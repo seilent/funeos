@@ -137,6 +137,7 @@ ui/navbar.cpp|draw_centered(c, g.glyph("searchRing", gs), cx, cy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph("searchHandle", gs), cx, cy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph(name, gs), cx, cy, kWhite, a);|1
 ui/nowplaying.cpp|c.blend({x, y, x + side, y + side}, tok::color_tile, a);|1
+ui/nowplaying.cpp|c.coverage(m, w, h, x, y, kWhite, a);|1
 ui/nowplaying.cpp|if (!c.clip().empty() && !fonts_.draw(c, st, s.c_str(), x64, base, kWhite, a * parts_.content >> 8))|1
 ui/nowplaying.cpp|if (!c.clip().empty() && !fonts_.draw(c, r, x64, base, kWhite, a * parts_.content >> 8))|1
 ui/nowplaying.cpp|draw_centered(c, glyphs_.ring(s, std::max(1, px(tok::npRingStroke)), press), cx, cy, kWhite, a);|1

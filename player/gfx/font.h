@@ -193,6 +193,11 @@ struct AlphaRows {
     Rect clip;
 };
 
+struct LetterBox {
+    uint32_t byte = 0;
+    int x64 = 0, left64 = 0, right64 = 0;
+};
+
 class Fonts {
 public:
     static constexpr uint64_t kCopyItem = 0xFFull << 56;
@@ -295,6 +300,7 @@ public:
     static int cap_x64(int x64, int p, int px) { return p < px ? (int)((int64_t)x64 * p / px) : x64; }
     int width64(const TextStyle& st, const char* utf8);
     void ink64(const TextStyle& st, const char* utf8, int& left64, int& right64);
+    void letters(const TextStyle& st, const char* utf8, std::vector<LetterBox>& out);
     bool raster_box(const TextStyle& st, const char* utf8, int x64, int baseline, int from, Rect& box);
     bool line_box(const TextStyle& st, const char* utf8, int x64, int baseline, Rect& box);
     bool line_box(const GlyphRun& r, int x64, int baseline, Rect& box);

@@ -867,7 +867,7 @@ void App::qp_dirty()
 {
     qp_gen_++;
     qp_changed_at_ = now_;
-    peek_stale_ = pan_stale_ = true;
+    peek_stale_ = pan_list_ = true;
     peek_short_ = false;
     peek_unknown_ = 0;
     front_dirty_ = true;
@@ -2034,8 +2034,7 @@ bool App::pan_layers(bool front, int64_t now)
     home_scroll_.set(home_scroll_.target());
     home_drag_ = false;
     home_press_.drop();
-    qp_.land();
-    qp_.halt();
+    qp_rest();
     if (front)
         qp_.ensure_visible(now, 0);
     half_top_ = qp_view_top();
@@ -2058,19 +2057,25 @@ bool App::pan_layers(bool front, int64_t now)
     if constexpr (board::kMipPan) {
         pan_front_ = front;
         pan_moved_ = false;
-        pan_tiles_.clear();
-        for (const QpRec& q : qp_.look_ahead(now, front, true))
-            if (q.shown)
-                pan_tiles_.push_back(q.r);
+        pan_look(now);
         pan_built_ = pan_end_built_ = false;
         bool moving = home_moving(held ? menu_at : now);
         pan_focus_ = menu_moved_ && menu_level_ok_ && !menu_stale_ && !home_entering(now) && moving;
-        pan_stale_ = qp_.animating(now) || (moving && !pan_focus_);
-        pan_why_ = qp_.animating(now) ? "startqp" : pan_stale_ ? "starthome" : nullptr;
+        pan_stale_ = moving && !pan_focus_;
+        pan_list_ = qp_.animating(now);
+        pan_why_ = pan_stale_ ? "starthome" : nullptr;
         pan_ring();
         pan_press_pick(front, now);
     }
     return true;
+}
+
+void App::pan_look(int64_t now)
+{
+    pan_tiles_.clear();
+    for (const QpRec& q : qp_.look_ahead(now, pan_front_, true))
+        if (q.shown)
+            pan_tiles_.push_back(q.r);
 }
 
 static MipView ring_view(const Surface& s, const uint8_t* mask, int x, int y)
@@ -2584,8 +2589,7 @@ void App::pan_wait_view(bool front, int64_t now)
     if (front && qp_rebuild_due())
         rebuild_quickplay();
     qp_.drop_key_focus();
-    qp_.land();
-    qp_.halt();
+    qp_rest();
     if (front)
         qp_.ensure_visible(now, 0);
 }
@@ -2614,19 +2618,57 @@ bool App::pan_wait(bool front, bool drag, fx x, int64_t now)
     return true;
 }
 
+const char* App::home_left() const
+{
+    return phase_ != Phase::Home || !stack_.empty() ? "page"
+           : over_ != Over::None                    ? "overlay"
+           : saver_.shown()                         ? "saver"
+           : lock_shown_                            ? "lock"
+           : off_ || po_                            ? "screen off"
+           : storage_                               ? "storage"
+           : !prefs().quickplay                     ? "quickplay off"
+                                                    : nullptr;
+}
+
+void App::qp_rest()
+{
+    if (qp_.dragging() || !qp_.scroll().moving()) {
+        qp_.land();
+        qp_.halt();
+    }
+}
+
+void App::qp_glide_tick()
+{
+    if (!kQpPans || !qp_.scroll().moving() || (phase_ == Phase::Home && qp_front_ && !pan_moving_ && !pan_drag_))
+        return;
+    if (const char* why = home_left())
+        qp_glide_stop(why);
+}
+
+void App::qp_glide_stop(const char* why)
+{
+    qp_.halt();
+    glide_end_ = now_;
+    log_info("funeos: qp glide stopped, %s\n", why);
+}
+
+bool App::qp_glide_step(int64_t now)
+{
+    if (!qp_.scroll().moving())
+        return false;
+    bool moved = qp_.step(now);
+    if (!qp_.scroll().moving())
+        glide_end_ = now;
+    return moved;
+}
+
 void App::pan_wait_tick(int64_t now)
 {
     PanWait& w = pan_wait_;
-    const char* stop = phase_ != Phase::Home || !stack_.empty() ? "page"
-                       : over_ != Over::None                    ? "overlay"
-                       : saver_.shown()                         ? "saver"
-                       : lock_shown_                            ? "lock"
-                       : off_ || po_                            ? "screen off"
-                       : storage_                               ? "storage"
-                       : !prefs().quickplay                     ? "quickplay off"
-                       : w.drag && !finger_                     ? "lift"
-                       : !qp_back()                             ? "loan"
-                                                                : nullptr;
+    const char* stop = home_left();
+    if (!stop)
+        stop = w.drag && !finger_ ? "lift" : !qp_back() ? "loan" : nullptr;
     if (stop) {
         pan_wait_drop(stop);
         return;
@@ -2702,9 +2744,7 @@ void App::pan_wait_drop(const char* why)
     if (!pan_wait_.on)
         return;
     log_info("funeos: pan hold %s dropped, %s\n", pan_wait_.front ? "in" : "out", why);
-    bool home = phase_ == Phase::Home && stack_.empty() && over_ == Over::None && !saver_.shown() && !lock_shown_ &&
-                !off_ && !po_ && !storage_ && prefs().quickplay;
-    if (!home && held_.size() > pan_wait_.held) {
+    if (home_left() && held_.size() > pan_wait_.held) {
         auto first = held_.begin() + (long)pan_wait_.held;
         bool touch = false;
         cut_starts_.clear();
@@ -2748,7 +2788,7 @@ fx App::pan_value(fx x) const
 
 bool App::pan_still(int64_t now) const
 {
-    if (!pan_drag_ || pan_moving_ || pan_drawn_ < 0 || pan_lag_)
+    if (!pan_drag_ || pan_moving_ || pan_drawn_ < 0 || pan_lag_ || qp_.scroll().moving())
         return false;
     if constexpr (Follow::kPeriod > 0)
         if (pan_finger_.at(now) != pan_finger_.newest() || pan_value(pan_finger_.newest()) != pan_drawn_)
@@ -3930,16 +3970,16 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
 void App::pan_finish(int64_t now)
 {
     if constexpr (board::kMipPan) {
-        bool was = pan_stale_, menu = menu_stale_;
+        bool was = pan_stale_, menu = menu_stale_, front = qp_front_, rest = false, glides = peek_glides();
         int64_t painted = pan_press_.painted;
         pan_press_end();
+        pan_list_ = pan_list_ || qp_.animating(now);
         const char* why = was && pan_why_                     ? pan_why_
                           : was                               ? "stale"
                           : pan_stale_ || menu_stale_ != menu ? "press"
-                          : qp_.animating(now)                ? "animating"
+                          : pan_list_ && !front               ? "list"
                                                               : nullptr;
-        pan_stale_ = pan_stale_ || qp_.animating(now);
-        bool front = qp_front_, rest = false;
+        peek_stale_ = peek_stale_ || (front && pan_list_);
         if (front && pan_focus_ && menu_moved_ && !pan_stale_ && !pan_end_built_) {
             if (home_moving(now))
                 pan_stale_ = true;
@@ -3947,7 +3987,8 @@ void App::pan_finish(int64_t now)
                 rest = menu_focus_levels(now) > 0;
         }
         bool keep = !pan_stale_ && (front ? !menu_stale_ && !menu_moved_ && menu_view(1)
-                                          : !peek_stale_ && !peek_sprite_.px.empty() && qp_.offset() == peek_off_);
+                                          : !glides && !pan_list_ && !peek_stale_ && !peek_sprite_.px.empty() &&
+                                                qp_.offset() == peek_off_);
         if (!why)
             why = keep                      ? "keep"
                   : pan_stale_              ? "home"
@@ -3957,7 +3998,7 @@ void App::pan_finish(int64_t now)
                   : peek_stale_             ? "peek"
                   : peek_sprite_.px.empty() ? "sprite"
                                             : "off";
-        if (!keep && !front && peek_holds(now)) {
+        if (!keep && !front && !glides && peek_holds(now)) {
             keep = true;
             peek_stale_ = false;
             log_info("funeos: sprite build peek pan kept\n");
@@ -4000,7 +4041,7 @@ void App::pan_finish(int64_t now)
             menu_stale_ = false;
             menu_sig_ = 0;
             menu_run_.stage = menu_run_.rows = 0;
-        } else if (!keep && peek_glides()) {
+        } else if (!keep && glides) {
             peek_moves();
         } else if (!keep) {
             Rect panel = pan_qp();
@@ -4022,7 +4063,7 @@ void App::pan_finish(int64_t now)
 #endif
             QpRows q;
             qp_note_end();
-            peek_stale_ = pan_stale_ || pan_front_ || qp1_owed(qp_view_top(), q) ||
+            peek_stale_ = pan_stale_ || pan_list_ || pan_front_ || qp1_owed(qp_view_top(), q) ||
                           qp_.page_owes(qp_view_top(), kPortraitH);
             peek_sig_ = 0;
             peek_try(false, 0, 0);
@@ -4031,7 +4072,8 @@ void App::pan_finish(int64_t now)
             peek_off_ = qp_.offset();
         }
         pan_moving_ = pan_end_built_ = pan_finishing_ = false;
-        qp_note_end();
+        if (!glides)
+            qp_note_end();
         qp_lands_apply();
         pan_press_warm(false);
         if (!backend_.scratch().windows_on)
@@ -4052,6 +4094,8 @@ void App::draw_pan(int64_t now, Presenter& p)
     }
     int64_t pt = pan_now(now);
     fx t = pan_.at(pt);
+    if (qp_glide_step(now) && pan_front_)
+        pan_look(now);
     if constexpr (board::kMipPan) {
         if (!pan_built_)
             pan_levels();
@@ -5385,15 +5429,14 @@ bool App::quickplay_touch(const Event& in, int64_t now)
         return true;
     case Ev::TouchDown: {
         touch_menu_ = menu_peek_hit(in);
+        touch_aside_ = kQpPans && e.x >= kHome.qp_w;
         bool calm = !qp_.others_moving() && qp_.presses().rest(now);
         if (touch_menu_ && qp_.key_focus())
             full_ = true;
         qp_.drop_key_focus();
         touch_x_ = e.x;
         touch_y_ = e.y;
-        if (touch_menu_) {
-            qp_.halt();
-        } else {
+        if (!touch_menu_ && !touch_aside_) {
             qp_veto();
             qp_.event(e, now);
             qp_ask_ = true;
@@ -5402,7 +5445,7 @@ bool App::quickplay_touch(const Event& in, int64_t now)
         return false;
     }
     case Ev::TouchMove:
-        if (!touch_menu_) {
+        if (!touch_menu_ && !touch_aside_) {
             qp_.event(e, now);
             input_quiet_ = qp_.slop_quiet();
             if (!qp_.pressed_tile())
@@ -5419,6 +5462,8 @@ bool App::quickplay_touch(const Event& in, int64_t now)
                 show_quickplay(false, now);
             return false;
         }
+        if (touch_aside_)
+            return false;
         if (qp_.event(e, now) == Quickplay::Act::Play)
             return true;
         qp_veto();
@@ -6660,6 +6705,7 @@ bool App::qp_stale() const
 bool App::qp_rebuild_due() const
 {
     return qp_stale() && over_ == Over::None && !pan_moving_ && !pan_drag_ && !pan_left() &&
+           !qp_.scroll().moving() && !(phase_ == Phase::Home && !qp_front_ && peek_follow_) &&
            (phase_ != Phase::Home || !qp_.pressed());
 }
 
@@ -25929,7 +25975,7 @@ void App::take_touch(bool np)
         mini_press_.drop();
         over_dirty_ = true;
     }
-    touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = toast_touch_ = false;
+    touch_down_ = touch_menu_ = touch_aside_ = lp_armed_ = exit_hold_ = toast_touch_ = false;
     menu_.set_held(false);
     over_slid_ = over_slid_ || sheet_grip_ || sheet_moves();
     menu_.drop_touch(now_);
@@ -33329,6 +33375,7 @@ void App::tick_at(int64_t now)
                                      backend_.layer_whole(kMvSubs, subs_gen_))) {
             np_cold_open(now);
         }
+        qp_glide_tick();
         qp_page_tick();
         album_land(now);
         if (page_gate() && !rest_moving(top(), now))
@@ -37786,8 +37833,8 @@ const char* App::animating_term(bool pan) const
         return "watermark_owed_";
     if (pan_moving_)
         return "pan_moving_";
-    if (pan_drag_ && (pan_line_ || pan_lag_ || pan_.at(now_) != pan_drawn_))
-        return "pan_drag_ && (pan_line_ || pan_lag_ || pan_.at(now_) != pan_drawn_)";
+    if (pan_drag_ && (pan_line_ || pan_lag_ || qp_.scroll().moving() || pan_.at(now_) != pan_drawn_))
+        return "pan_drag_ && (pan_line_ || pan_lag_ || qp_.scroll().moving() || pan...";
     if (home_scroll_.moving() || home_drag_)
         return "home_scroll_.moving() || home_drag_";
     bool land = landscape();
@@ -38638,13 +38685,14 @@ uint32_t App::qp_page_ver(int p) const
 
 bool App::qp_noting() const
 {
-    return qp_note_on_ && (pan_wait_.on || pan_held_ || pan_moving_ || pan_drag_ || pan_left()) &&
+    bool peek = phase_ == Phase::Home && !qp_front_ && peek_follow_;
+    return qp_note_on_ && (pan_wait_.on || pan_held_ || pan_moving_ || pan_drag_ || pan_left() || peek) &&
            qp_note_base_ == qp_base();
 }
 
 void App::qp_note()
 {
-    if (pan_held_ && qp_noting())
+    if ((pan_held_ || peek_follow_) && qp_noting())
         return;
     qp_note_.clear();
     qp_note_base_ = qp_base();
@@ -40644,7 +40692,7 @@ bool App::pan_fills(int64_t now)
 {
     if (qp_front_ || peek_glides() || qp1_short(qp_view_top()) <= kPanBands || peek_holds(now))
         return false;
-    return pan_stale_ || peek_stale_ || peek_sprite_.px.empty() || qp_.offset() != peek_off_;
+    return pan_stale_ || pan_list_ || peek_stale_ || peek_sprite_.px.empty() || qp_.offset() != peek_off_;
 }
 
 void App::half_bands(int top, int least, int most)
@@ -40659,6 +40707,22 @@ void App::half_bands(int top, int least, int most)
         dear = std::max(dear, at - was);
     }
     fonts_.begin_frame(kGlyphCap);
+    frame_qp_ns_ += at - t0;
+}
+
+void App::half_ahead(int top, int first, int last)
+{
+    constexpr int kStep = kQpBand / 2;
+    int64_t t0 = prof::mono_ns(), room = period_ns_ - move_ns_ - (frame_begin_ns_ - tick_from_) - frame_qp_ns_, at = t0;
+    for (int n = 0; n < kPortraitH / 8 && at - t0 + ahead_ns_ <= room; n += kStep) {
+        int y0 = qp_win_.dir < 0 ? top - n - kStep : top + kPortraitH + n;
+        for (int p = first; p <= last; p++)
+            backend_.show_rows(home_src_, qp_page_id(p), y0 - p * kPortraitH, y0 + kStep - p * kPortraitH);
+        int64_t was = std::exchange(at, prof::mono_ns());
+        ahead_ns_ = std::max(at - was, ahead_ns_ - ahead_ns_ / 8);
+    }
+    if (at == t0)
+        ahead_ns_ -= ahead_ns_ / 8;
     frame_qp_ns_ += at - t0;
 }
 
@@ -40687,6 +40751,8 @@ void App::half_step(bool due, int frames, bool all)
             if (!left)
                 qp_.set_retry(qp_run_.retry || qp_view_owes(top));
         }
+        if (due && !all && qp_.scroll().moving())
+            half_ahead(top, first, last);
         Rect at = moved_by(pan_qp(), top), sent = at.intersect(moved_by(at, was - top));
         pan_half_ = !left && way < kPortraitH / 2 && (due || !pan_moved_ || pan_half_) &&
                     backend_.pieces_rows(home_src_, kLayerQp, sent);
@@ -40733,13 +40799,20 @@ void App::peek_follow(int64_t now)
         return;
     if (prefs().quickplay && peek_glides()) {
         peek_moves();
-        qp_.step(now);
+        qp_glide_step(now);
     }
-    peek_follow_ = peek_follow_ && prefs().quickplay && !peek_right();
-    if (peek_follow_)
+    bool was = std::exchange(peek_follow_, peek_follow_ && prefs().quickplay && !peek_right());
+    if (peek_follow_) {
         half_step(true, 0);
-    else
-        pan_lag_ = false;
+        return;
+    }
+    pan_lag_ = false;
+    if (was) {
+        if (prefs().quickplay)
+            log_info("funeos: qp peek at rest %lld ms\n", (long long)(now - glide_end_));
+        qp_note_end();
+        qp_lands_apply();
+    }
 }
 
 int App::peek_ops(Op* out, int a)
@@ -41246,9 +41319,11 @@ constexpr fx kPanAhead = kOne * 7 / 10;
 void App::pan_leave(int64_t now)
 {
     bool live = pan_drag_ || pan_moving_, front = qp_front_;
+    if (qp_.scroll().moving() && (live || !front))
+        qp_glide_stop("page");
     fx t = live && pan_drawn_ >= 0 ? pan_drawn_ : front ? kOne : 0;
     bool moving = !live && !front && prefs().quickplay && !peek_right();
-    if (moving)
+    if (moving || (live && half_top_ != qp_view_top()))
         half_step(true, 1, true);
     if (!landscape() && (front || t > 0 || moving)) {
         fx column = kHome.peek_alpha + fx_mul(kOne - kHome.peek_alpha, t);

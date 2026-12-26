@@ -4652,6 +4652,7 @@ private:
     void pan_prep(int64_t now, fx t);
     int pan_half_frames(int64_t now) const;
     void half_bands(int top, int least, int most);
+    void half_ahead(int top, int first, int last);
     bool pan_fills(int64_t now);
     void pan_half(int64_t now);
     void half_step(bool due, int frames, bool all = false);
@@ -5164,6 +5165,12 @@ private:
     void pan_wait_view(bool front, int64_t now);
     bool pan_wait(bool front, bool drag, fx x, int64_t now);
     void pan_wait_tick(int64_t now);
+    const char* home_left() const;
+    void qp_rest();
+    void qp_glide_tick();
+    void qp_glide_stop(const char* why);
+    bool qp_glide_step(int64_t now);
+    void pan_look(int64_t now);
     void pan_wait_drop(const char* why);
     bool enter_waits(int64_t now);
     void enter_wait_tick(int64_t now);
@@ -6169,6 +6176,8 @@ private:
     int64_t pan_begun_ = -1;
     bool pan_half_ = false, pan_lag_ = false, peek_follow_ = false;
     int half_top_ = 0;
+    int64_t ahead_ns_ = 0, glide_end_ = -1;
+    bool pan_list_ = false;
     bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
     struct QpNoted {
         int page = 0;
@@ -7769,7 +7778,7 @@ private:
     int64_t peek_cost_was_ = 0;
     bool peek_fallback_ = false, stamp_off_ = false;
     int peek_unknown_ = 0;
-    bool touch_menu_ = false, land_qp_ = false;
+    bool touch_menu_ = false, touch_aside_ = false, land_qp_ = false;
     int battery_ = -1;
     std::string status_clock_;
     int64_t status_minute_ = INT64_MIN;

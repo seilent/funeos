@@ -21020,6 +21020,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             frame = late_frame;
             armed = !late_frame;
         }
+        if constexpr (board::kFbFlip)
+            if (!frame && !want_frame) {
+                uint64_t x;
+                want_frame = read(p.event_fd(), &x, sizeof x) > 0;
+            }
         bool anim = app.animating(), sliced = app.take_sliced(), entering = app.home_enter_on();
         library.boot_nice(entering ? 19 : anim || app.slices_owed() ? 5 : 0);
         library.boot_hold(entering && app.screen_on());

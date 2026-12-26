@@ -369,7 +369,7 @@ int mark(const std::string& slot, bool on)
             return fail("readback differs from what was written");
         printf("repaired %s\n", state.c_str());
     }
-    uint8_t want = on ? found | kSuccessful : (uint8_t)((found & ~(kSuccessful | kRetry)) | kRetryMax << 3);
+    uint8_t want = (uint8_t)((found & ~(kSuccessful | kRetry)) | kRetryMax << 3 | (on ? kSuccessful : 0));
     if (want == found) {
         printf(on ? "already successful\n" : "already not successful, retry 7\n");
         close(d.fd);
@@ -419,7 +419,8 @@ int usage()
                     "       funeos-m500slot clear a|b\n"
                     "lock: the modem's partitions and persist set read only until the next restart\n"
                     "show: boot_a and boot_b attribute bytes, after 'mark repairs ...' when a GPT copy needs a repair\n"
-                    "mark: the successful bit set in both GPT copies, after 'repaired ...' when one needed a repair\n"
+                    "mark: the successful bit and retry 7 set in both GPT copies, after 'repaired ...' when one\n"
+                    "      needed a repair\n"
                     "clear: the successful bit cleared and the retry count set to 7 the same way, so the next boots\n"
                     "       spend retries until a mark\n");
     return 2;

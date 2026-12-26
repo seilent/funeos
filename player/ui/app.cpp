@@ -38708,6 +38708,7 @@ void App::tick_at(int64_t now, bool frame_only)
     RestTick rt;
     rt.now = now;
     rt.pan = pan_moving_ || pan_drag_;
+    np_.follow_song(now);
 #ifdef FD_GL
     if (!style_on()) {
         np_.set_covers_ahead(np_gpu_ahead());
@@ -64749,6 +64750,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
 #endif
     period_ns_ = std::max<int64_t>(1, (int64_t)p.period_us()) * 1000;
     PivotMotion::set_period(period_ns_);
+    np_.set_seen(backend_.depth_on("np") * period_ns_ / 1000000);
     if (ink_owed_ && (phase_ == Phase::Np || (phase_ == Phase::NpEnter && move_.live() &&
                                               move_.at(Part::NpTitle, Prop::A, now) > 0 &&
                                               move_.at(Part::NpTimeL, Prop::A, now) > 0))) {

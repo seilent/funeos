@@ -1017,6 +1017,16 @@ bool NowPlaying::row_ink(Canvas& c, const GlyphRun& r, int x64, int base, int a,
     return ok;
 }
 
+int64_t NowPlaying::seen_ahead() const
+{
+    return seen_ms_ * (int64_t)player_->applied_speed() / fa::kStretchUnity;
+}
+
+int64_t NowPlaying::sung_ms() const
+{
+    return song_track_ == player_->track() ? sung_ms_ : player_->position_ms();
+}
+
 int NowPlaying::lyric_index() const
 {
     if (shot_line_ != kNoLyrics && !variant_ && lyrics_ && !lyr_hidden_ && lyrics_->track == shown_.track)
@@ -1028,7 +1038,7 @@ int NowPlaying::lyric_index() const
         return kNoLyrics;
     if (lyrics_->pending)
         return -1;
-    return lyrics_->lines.empty() ? kNoLyrics : lrc_at(lyrics_->lines, player_->position_ms());
+    return lyrics_->lines.empty() ? kNoLyrics : lrc_at(lyrics_->lines, sung_ms());
 }
 
 NowPlaying::PageMoving NowPlaying::page_moving(int64_t t) const
@@ -1106,7 +1116,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
         return k;
     if (k.view == 1) {
         k.line = (uint64_t)(uint32_t)lyric_index() << 32 | (m.line ? (uint64_t)(uint32_t)t : 0);
-        k.words_pos = at_key ? at_key->words_pos : lyr_live_ ? words_pos_ : song_ms_;
+        k.words_pos = at_key ? at_key->words_pos : lyr_live_ ? words_pos_ : sung_ms_;
         k.words = words_seen(k.words_pos).key;
         return k;
     }
@@ -1158,7 +1168,7 @@ int64_t NowPlaying::line_due(int64_t pos, int64_t seen_at, int64_t now) const
     if (!lyrics_shown() || lyr_live_ || !player_ || !player_->playing() || player_->position_held() ||
         lyric_index() == kNoLyrics)
         return -1;
-    return lrc_due(lyrics_->lines, pos, seen_at, now);
+    return lrc_due(lyrics_->lines, pos + seen_ahead(), seen_at, now);
 }
 
 const LrcRole* NowPlaying::lyric_role_at(int i, uint8_t role) const
@@ -1302,10 +1312,13 @@ void NowPlaying::follow_song(int64_t now)
     } else {
         if (!same || off < 0 || off > kSongAheadMs)
             song_ms_ = pos;
+        if (!same || off < -kSongAheadMs || off > kSongAheadMs)
+            sung_ms_ = pos;
         song_part_ = song_lead_ = 0;
         song_least_ = kSongAheadMs;
         song_turn_ = now + kSongTurnMs;
     }
+    sung_ms_ = std::max(sung_ms_, song_ms_ + (on ? seen_ahead() : 0));
     song_runs_ = on;
     song_track_ = track;
     song_pos_ = pos;
@@ -1316,14 +1329,14 @@ bool NowPlaying::words_moving(int64_t ahead, bool letters) const
 {
     if (!lyrics_shown() || lines_still() || !player_ || !player_->playing() || player_->position_held())
         return false;
-    WordsSeen s = words_seen(song_ms_);
-    return letters ? s.letters || s.next_letter - song_ms_ < ahead : s.moving || s.next - song_ms_ < ahead;
+    WordsSeen s = words_seen(sung_ms_);
+    return letters ? s.letters || s.next_letter - sung_ms_ < ahead : s.moving || s.next - sung_ms_ < ahead;
 }
 
 bool NowPlaying::words_moved() const
 {
     return lyrics_shown() && shown_.track == line_track_ && !lines_still() && player_ &&
-           words_seen(song_ms_).key != words_key_;
+           words_seen(sung_ms_).key != words_key_;
 }
 
 Rect NowPlaying::words_rect(int64_t from, int64_t to)
@@ -1379,6 +1392,7 @@ int64_t NowPlaying::lyric_due(int64_t pos, int64_t seen_at, int64_t now) const
     int64_t due = line_due(pos, seen_at, now);
     if (!lyrics_shown() || lyr_live_ || !player_ || !player_->playing() || player_->position_held())
         return due;
+    pos += seen_ahead();
     int64_t next = words_seen(pos).next;
     if (next == INT64_MAX)
         return due;
@@ -1394,7 +1408,7 @@ int64_t NowPlaying::slide_due(int64_t pos, int64_t seen_at, int64_t now) const
     if (due < 0 || lyrics_->pending || shown_.track != line_track_ || lyrics_->track != slide_track_ ||
         lyrics_->crc_full != slide_crc_)
         return -1;
-    int line = lrc_at(lyrics_->lines, pos) + 1;
+    int line = lrc_at(lyrics_->lines, pos + seen_ahead()) + 1;
     return line == line_shown_ + 1 && slide_len(line) >= ms(tok::motion_scroll) ? due : -1;
 }
 
@@ -1434,7 +1448,7 @@ void NowPlaying::step_lyrics(int64_t now)
                  lyrics_->crc_full == slide_crc_;
     if (drawn && line >= 0 && line == line_shown_ + 1) {
         const std::vector<LrcLine>& v = lyrics_->lines;
-        int64_t stamp = v[(size_t)line].ms, late = std::max<int64_t>(0, player_->position_ms() - stamp);
+        int64_t stamp = v[(size_t)line].ms, late = std::max<int64_t>(0, sung_ms() - stamp);
         int64_t d = slide_len(line);
         if (d - late >= ms(tok::motion_scroll)) {
             slide_from_ = line_shown_;
@@ -1569,7 +1583,7 @@ NowPlaying::LyrView NowPlaying::lyric_view(int64_t now)
     forms_line_ = kNoLyrics;
     plain_rows_.clear();
     if (!lines_still() && player_) {
-        words_pos_ = song_ms_;
+        words_pos_ = sung_ms_;
         words_key_ = words_seen(words_pos_).key;
     }
     if (lyrics_ && lyrics_->track == shown_.track && lyrics_->pending)
@@ -5025,7 +5039,7 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         return kScreen;
     }
     if (!by_ops() && words_moved()) {
-        Rect r = words_rect(words_pos_, song_ms_).intersect(kScreen);
+        Rect r = words_rect(words_pos_, sung_ms_).intersect(kScreen);
         if (!r.empty()) {
             Rect bound = c.bound();
             render(c, now, false, true, 0, NpParts{}, r);
@@ -5033,8 +5047,8 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
             c.set_clip(kScreen);
             return r;
         }
-        words_pos_ = song_ms_;
-        words_key_ = words_seen(song_ms_).key;
+        words_pos_ = sung_ms_;
+        words_key_ = words_seen(sung_ms_).key;
     }
     Rect thumb, drew;
     if (thumb_step(now, thumb)) {

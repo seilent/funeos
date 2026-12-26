@@ -145,6 +145,7 @@ public:
     static constexpr bool lands() { return false; }
     static constexpr bool cpu_run() { return true; }
     static constexpr bool gpu_on() { return false; }
+    static constexpr int depth_on(const char*) { return 1; }
     static constexpr bool holds_twins() { return false; }
     static constexpr bool composes_ground() { return false; }
     static constexpr bool paints_covers() { return false; }

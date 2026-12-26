@@ -1195,6 +1195,7 @@ public:
     bool framed() const { return framed_; }
     bool frames(uint64_t seq) const { return run_.path == GpuPath::Gpu && run_.seq + 1 >= seq; }
     int depth() const { return run_.path == GpuPath::Gpu ? gl::depth_of(run_.label) : 1; }
+    int depth_on(const char* label) const { return gpu_on() ? gl::depth_of(label) : 1; }
     const GlFrameCmd* cmd(int64_t& at, fx& t) const
     {
         at = cmd_at_;

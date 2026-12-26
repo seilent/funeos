@@ -826,6 +826,7 @@ public:
     }
     bool words_moving(int64_t ahead = 0, bool letters = false) const;
     void follow_song(int64_t now);
+    void set_seen(int64_t ms) { seen_ms_ = ms; }
     bool dim_moving(int64_t now) const
     {
         int64_t t = dim_back_ < 0 ? now : 2 * dim_back_ - now;
@@ -1417,6 +1418,8 @@ private:
     void row_spans(const Form& f, size_t row, const GlyphRun& r, Rect clip, std::vector<WordSpan>& out) const;
     void draw_words(Canvas& c, const Form& f, size_t row, const GlyphRun& r, int x64, int base, Rect clip, int cap,
                     int y0, int y1);
+    int64_t seen_ahead() const;
+    int64_t sung_ms() const;
     int lyric_index() const;
     int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;
     int64_t lyric_due(int64_t pos, int64_t seen_at, int64_t now) const;
@@ -1810,6 +1813,7 @@ private:
     int64_t words_pos_ = 0;
     uint64_t words_key_ = 0;
     static constexpr int64_t kSongAheadMs = 100, kSongJumpMs = 250, kSongTurnMs = 1000;
+    int64_t sung_ms_ = 0, seen_ms_ = 0;
     int64_t song_ms_ = 0, song_part_ = 0, song_pos_ = 0, song_at_ = 0;
     int64_t song_lead_ = 0, song_least_ = 0, song_turn_ = 0;
     uint32_t song_track_ = kNone;

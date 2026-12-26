@@ -491,6 +491,8 @@ struct Gpu {
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, strip, cover, ground, reground, unground, scrim, over, mix, mixn[3], mixin[3];
     std::vector<Prog> linked;
+    std::vector<std::pair<uint32_t, fd::GlRect>> after;
+    uint32_t after_err = 0;
     bool strip_on = true, snap_on = true, own_log = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_made = 0;
     int issue_slow = 0;
@@ -2291,6 +2293,40 @@ void tail_say(Gpu& g, const gp::Frame& f, size_t n, double recv, double issued)
         say("tail: %d frames logged, no more", kFrameLines);
 }
 
+void own_told(Gpu& g, const char* how, uint32_t seq, uint32_t id, const fd::GlRect& r)
+{
+    if (g.own_log && g.own_lines < kFrameLines && ++g.own_lines)
+        say("own %s seq %u id %u rect %d %d %d %d", how, seq, id, r.x0, r.y0, r.x1, r.y1);
+    if (g.own_log && g.sum.lines < kSumLines) {
+        g.sum.ahead++;
+        g.sum.ahead_bytes += (uint64_t)(r.x1 - r.x0) * (r.y1 - r.y0) * 4;
+    }
+}
+
+void own_after(Gpu& g, uint32_t seq)
+{
+    if (g.after.empty())
+        return;
+    for (const auto& [id, r] : g.after) {
+        auto at = g.bufs.find(id);
+        if (at == g.bufs.end() || !at->second.owned)
+            continue;
+        Buf& b = at->second;
+        gl_rebind(g, b, nullptr, 0, false);
+        if (!own_copy(g, b, b.own ? &r : nullptr)) {
+            say("own copy of layer %u after a frame failed, the helper ends", id);
+            _exit(6);
+        }
+        own_told(g, "after", seq, id, r);
+    }
+    g.after.clear();
+    g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    g.gl.Flush();
+    g.after_err = drain(g.gl);
+    if (g.after_err)
+        say("own copy after frame %u: gl 0x%x", seq, g.after_err);
+}
+
 void on_frame(Gpu& g, const gp::Frame& f, size_t n)
 {
     double recv = g.frame_time ? mono_us() : 0;
@@ -2353,7 +2389,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
             for (int k = 0; k < fd::gl_srcs(c.draws[i].op); k++) {
                 uint32_t id = c.draws[i].src[k];
                 Buf& b = g.bufs[id];
-                if (!b.owned || b.own)
+                if (!b.owned || b.own || (c.draws[i].op == GlOp::Own && c.draws[i].mode))
                     continue;
                 gl_rebind(g, b, nullptr, 0, false);
                 if (!own_copy(g, b)) {
@@ -2369,16 +2405,14 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
                 const GlDraw& d = c.draws[i];
                 if (d.op != GlOp::Own || !g.bufs[d.src[0]].owned)
                     continue;
+                if (d.mode) {
+                    g.after.push_back({d.src[0], d.sub[0]});
+                    continue;
+                }
                 Buf& b = g.bufs[d.src[0]];
                 gl_rebind(g, b, nullptr, 0, false);
                 own_copy(g, b, &d.sub[0]);
-                if (g.own_log && g.own_lines < kFrameLines && ++g.own_lines)
-                    say("own ahead seq %u id %u rect %d %d %d %d", f.seq, d.src[0], d.sub[0].x0, d.sub[0].y0,
-                        d.sub[0].x1, d.sub[0].y1);
-                if (sum) {
-                    g.sum.ahead++;
-                    g.sum.ahead_bytes += (uint64_t)(d.sub[0].x1 - d.sub[0].x0) * (d.sub[0].y1 - d.sub[0].y0) * 4;
-                }
+                own_told(g, "ahead", f.seq, d.src[0], d.sub[0]);
             }
         for (uint32_t id : fresh) {
             Buf& b = g.bufs[id];
@@ -2454,7 +2488,8 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     double end = g.frame_time ? mono_us() : 0;
     gp::Done d;
     d.seq = f.seq;
-    d.err = frame_err(g, c, taken(g, g_draw_fails));
+    uint32_t err = taken(g, g_draw_fails), after = std::exchange(g.after_err, 0u);
+    d.err = frame_err(g, c, err ? err : after);
     if (fence < 0 && !d.err)
         d.err = gp::kErrFence;
     d.flags = fence >= 0 ? gp::kDoneFence : 0;
@@ -2464,6 +2499,8 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     if (!sent)
         _exit(4);
     frame_say(g, f.seq, recv, issued, end);
+    if constexpr (fd::board::kGlOwnAhead > 0)
+        own_after(g, f.seq);
 }
 
 void on_spans(Gpu& g, const unsigned char* m, size_t n)

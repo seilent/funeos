@@ -247,7 +247,7 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of, const GlCell* cells 
             if (d.op == GlOp::ScrimOver &&
                 (d.fmt != GlFmt::Opaque || d.filter != GlFilter::Nearest || d.blend != GlBlend::Over))
                 return false;
-            if (d.scrim || d.scrim_k || (!gl_celled(d.op) && d.mode) ||
+            if (d.scrim || d.scrim_k || (!gl_celled(d.op) && d.mode > (d.op == GlOp::Own)) ||
                 (d.fmt == GlFmt::Reground || d.fmt == GlFmt::Unground ? d.rec >> 24 : d.rec))
                 return false;
         }

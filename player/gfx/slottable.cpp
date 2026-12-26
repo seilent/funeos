@@ -727,19 +727,20 @@ void SlotTable::rect_say(uint32_t seq, const Rec& b, Rect r) const
                  r.x1, r.y1, rects_.size());
 }
 
-void SlotTable::rect_send(uint32_t seq, GlFrameCmd& c, Rec& b, Rect r)
+void SlotTable::rect_send(uint32_t seq, GlFrameCmd& c, Rec& b, Rect r, bool after)
 {
     GlDraw& o = c.draws[c.count++];
     o = GlDraw{};
     o.op = GlOp::Own;
     o.src[0] = b.id;
     o.sub[0] = GlRect{b.ox + r.x0, b.oy + r.y0, b.ox + r.x1, b.oy + r.y1};
+    o.mode = after;
     b.last = seq;
     hand_from_ = seq;
     rect_say(seq, b, r);
 }
 
-bool SlotTable::rect_take(uint32_t seq, GlFrameCmd& c, int rows, bool late)
+bool SlotTable::rect_take(uint32_t seq, GlFrameCmd& c, int rows, bool late, bool after)
 {
     const uint32_t id = rects_.front().id;
     Rec* b = rect_buf(id);
@@ -750,7 +751,7 @@ bool SlotTable::rect_take(uint32_t seq, GlFrameCmd& c, int rows, bool late)
     if (std::find(owed_.begin(), owed_.end(), id) != owed_.end()) {
         if (!late || c.count >= kGlMaxDraws)
             return false;
-        rect_send(seq, c, *b, rects_.front().r);
+        rect_send(seq, c, *b, rects_.front().r, after);
         rect_drop(id);
         return true;
     }
@@ -767,7 +768,7 @@ bool SlotTable::rect_take(uint32_t seq, GlFrameCmd& c, int rows, bool late)
         const int fit = (int)std::clamp<int64_t>(left / row, 0, h);
         if (fit < std::min(h, late ? kRectRows : kRectSlice))
             break;
-        rect_send(seq, c, *b, Rect{r.x0, r.y0, r.x1, r.y0 + fit});
+        rect_send(seq, c, *b, Rect{r.x0, r.y0, r.x1, r.y0 + fit}, after);
         left -= row * fit;
         any = true;
         if (fit < h) {
@@ -798,13 +799,13 @@ bool SlotTable::rect_commit(uint32_t seq, GlFrameCmd& c, uint32_t draws, int use
             i++;
             continue;
         }
-        rect_send(seq, c, *b, rects_[i].r);
+        rect_send(seq, c, *b, rects_[i].r, false);
         rects_.erase(rects_.begin() + (std::ptrdiff_t)i);
         any = true;
     }
     if (!any && !busy && screen_ && !rects_.empty()) {
         const bool late = ++rect_waits_ > kRectWaits;
-        any = rect_take(seq, c, (late ? std::max(open_rows_, board::kGlOwnAhead) : open_rows_) - used, late);
+        any = rect_take(seq, c, (late ? std::max(open_rows_, board::kGlOwnAhead) : open_rows_) - used, late, true);
     }
     rect_waits_ = any ? 0 : rect_waits_;
     return any;
@@ -1332,7 +1333,7 @@ bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer,
     uint32_t id = at >= 0 ? owed_[(size_t)at] : 0;
     if (!pick && !id && !rects_.empty()) {
         c.count = 0;
-        if (!rect_take(seq, c, board::kGlOwnAhead, true))
+        if (!rect_take(seq, c, board::kGlOwnAhead, true, false))
             return false;
         rect_waits_ = 0;
         if (auto own = std::find(owed_.begin(), owed_.end(), d.src[0]); own != owed_.end()) {

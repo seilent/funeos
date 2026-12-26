@@ -367,8 +367,8 @@ private:
     void rect_add(const Rec& b, Rect r);
     void rect_drop(uint32_t id);
     void rect_say(uint32_t seq, const Rec& b, Rect r) const;
-    void rect_send(uint32_t seq, GlFrameCmd& c, Rec& b, Rect r);
-    bool rect_take(uint32_t seq, GlFrameCmd& c, int rows, bool late);
+    void rect_send(uint32_t seq, GlFrameCmd& c, Rec& b, Rect r, bool after);
+    bool rect_take(uint32_t seq, GlFrameCmd& c, int rows, bool late, bool after);
     bool rect_commit(uint32_t seq, GlFrameCmd& c, uint32_t draws, int used, bool busy);
 
     std::vector<Slot> slots_;

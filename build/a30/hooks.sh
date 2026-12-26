@@ -318,10 +318,13 @@ hook_kernel() {
             done
             echo "$b" | text 644 etc/funeos/board
             [[ $devroot == 0 ]] || echo funeos-devroot-image | text 644 etc/funeos/devroot
-            hook_kernel boot "$dir/writer.files" "$dir/wrd" "$dir/writer.img" "$dir/recovery.img" "$dir/writer.log" \
-                writer
+            hook_kernel writer
             add 644 "$dir/recovery.img" usr/libexec/funeos-writer/recovery.img build
             sha256sum < "$dir/recovery.img" | cut -c1-64 | text 644 etc/funeos/writer
+            ;;
+        writer)
+            hook_kernel boot "$dir/writer.files" "$dir/wrd" "$dir/writer.img" "$dir/recovery.img" "$dir/writer.log" \
+                writer
             ;;
         ramdisk_rows)
             local f g=$dir/rdgen${1:+-$1}
@@ -398,7 +401,7 @@ hook_kernel() {
             [[ -z $p ]] || die "${p% *} in the ${3##*/} ramdisk names ${p##* }"
             ;;
         verify)
-            local f p w tc
+            local p
             [[ -f $out/boot.img && -f $out/tz.img && -f $out/build.txt && -f $dir/ramdisk.img ]] ||
                 die "no $out/boot.img, tz.img or build.txt, run BOARD=$b build/a30/fw.sh pack"
             [[ -f $dir/recovery.img && -f $dir/writer.img && -f $dir/writer.files ]] ||
@@ -417,6 +420,10 @@ hook_kernel() {
             echo "fw-$b: boot.img the $kern boot but ramdisk_size and id, its ramdisk our early stage" \
                 "($([[ $devroot == 1 ]] && echo "dev root" || echo "the stamped android partition")), no adbd, S05adb," \
                 "player, guarded script$([[ $devroot == 1 ]] || echo " or dev root"); tz.img $tee 5.bin"
+            hook_kernel writer_check
+            ;;
+        writer_check)
+            local f p w tc
             hook_kernel ramdisk_check "$dir/writer.files" "$dir/writer.img" "$dir/recovery.img" RECOVERY
             p=$(python3 "$repo/build/lib/cpio.py" find "$dir/recovery.img" funeos-root) ||
                 die "the recovery.img ramdisk not read"

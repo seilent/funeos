@@ -395,12 +395,51 @@ std::string pl_back_dir(const std::string& card, const std::string& data)
 
 namespace {
 
-int writer_open(const std::string& root, std::string& want, uint64_t& size)
+constexpr char kOwnWriterMagic[] = "FNWRIMG1";
+constexpr char kSelf[] = "/proc/self/exe";
+
+bool image_player(const std::string& root)
+{
+    struct stat own, img;
+    return stat(kSelf, &own) == 0 && stat((root + "/usr/bin/funeos").c_str(), &img) == 0 && own.st_dev == img.st_dev &&
+           own.st_ino == img.st_ino;
+}
+
+int own_writer_open(std::string& want, uint64_t& at, uint64_t& size)
+{
+    constexpr size_t magic = sizeof kOwnWriterMagic - 1, sum = magic + 8, foot = sum + sig::kShaLen;
+    std::string mark = sig::trust_mark();
+    std::vector<uint8_t> tail(foot + mark.size());
+    struct stat st;
+    int fd = ::open(kSelf, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0 && fstat(fd, &st) == 0 && (uint64_t)st.st_size > tail.size()) {
+        uint64_t end = (uint64_t)st.st_size - tail.size();
+        if (read_at(fd, end, tail.data(), tail.size()) && memcmp(tail.data(), kOwnWriterMagic, magic) == 0 &&
+            memcmp(tail.data() + foot, mark.data(), mark.size()) == 0) {
+            size = le32(tail.data() + magic) | (uint64_t)le32(tail.data() + magic + 4) << 32;
+            if (size > 0 && size <= kWriterImageMax && size < end) {
+                at = end - size;
+                want = hex_str(tail.data() + sum, sig::kShaLen);
+                return fd;
+            }
+        }
+    }
+    if (fd >= 0)
+        ::close(fd);
+    fprintf(stderr, "funeos: this player carries no writer, no image installs with it\n");
+    return -1;
+}
+
+int writer_open(const std::string& root, std::string& want, uint64_t& at, uint64_t& size)
 {
 #if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
     if (!*board::kSignFile)
         return -1;
 #endif
+    if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
+        if (!image_player(root))
+            return own_writer_open(want, at, size);
+    }
     std::string sum = root + kWriterSum, img = root + kWriterImage;
     struct stat st;
     bool there = lstat(sum.c_str(), &st) == 0;
@@ -435,28 +474,29 @@ bool upd_writer(const std::string& root)
 {
     if constexpr (board::kUpdateKind == board::UpdateKind::RkRec)
         return rk_writer_ok(root);
-    uint64_t size = 0;
+    uint64_t at = 0, size = 0;
     uint8_t sha[sig::kShaLen];
-    int fd = upd_writer_same(root, size, sha);
+    int fd = upd_writer_same(root, at, size, sha);
     if (fd < 0)
         return false;
     ::close(fd);
     return true;
 }
 
-int upd_writer_same(const std::string& root, uint64_t& size, uint8_t* sha, std::string* fw)
+int upd_writer_same(const std::string& root, uint64_t& at, uint64_t& size, uint8_t* sha, std::string* fw)
 {
+    at = 0;
     if constexpr (board::kUpdateKind == board::UpdateKind::RkRec)
         return rk_writer(root, size, sha, fw);
     std::string want;
-    int fd = writer_open(root, want, size);
+    int fd = writer_open(root, want, at, size);
     if (fd < 0)
         return -1;
     sig::Sha256 h;
     std::vector<uint8_t> buf(64u << 10);
     uint64_t got = 0;
     while (got < size) {
-        ssize_t r = pread(fd, buf.data(), (size_t)std::min<uint64_t>(buf.size(), size - got), (off_t)got);
+        ssize_t r = pread(fd, buf.data(), (size_t)std::min<uint64_t>(buf.size(), size - got), (off_t)(at + got));
         if (r < 0 && errno == EINTR)
             continue;
         if (r <= 0)
@@ -466,11 +506,12 @@ int upd_writer_same(const std::string& root, uint64_t& size, uint8_t* sha, std::
     }
     h.end(sha);
     struct stat st;
-    bool kept = fstat(fd, &st) == 0 && (uint64_t)st.st_size == size;
+    bool kept = at || (fstat(fd, &st) == 0 && (uint64_t)st.st_size == size);
     if (got == size && kept && hex_str(sha, sig::kShaLen) == want)
         return fd;
     ::close(fd);
-    fprintf(stderr, "funeos: %s%s %s, no image install\n", root.c_str(), kWriterImage,
+    fprintf(stderr, "funeos: %s %s, no image install\n",
+            at ? "the writer this player carries" : (root + kWriterImage).c_str(),
             got != size ? "unreadable" : kept ? "differs from its sum" : "changed size while read");
     return -1;
 }
@@ -1377,7 +1418,7 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
                 UpdEnv e = env ? *env : upd_env();
                 e.image_seq = image_seq;
                 e.version = version;
-                w.fd = upd_writer_same(root, w.size, w.sha, &w.fw);
+                w.fd = upd_writer_same(root, w.at, w.size, w.sha, &w.fw);
                 why_ = w.fd < 0 ? "writer differs from its sum" : upd_arm(e, RecKind::Update, file, {}, &w, older);
                 if (w.fd >= 0)
                     ::close(w.fd);

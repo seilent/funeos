@@ -99,7 +99,7 @@ std::string pl_back_dir(const std::string& card, const std::string& data);
 constexpr char kWriterImage[] = "/usr/libexec/funeos-writer/recovery.img";
 constexpr uint64_t kWriterImageMax = 0x1000000;
 bool upd_writer(const std::string& root);
-int upd_writer_same(const std::string& root, uint64_t& size, uint8_t* sha, std::string* fw = nullptr);
+int upd_writer_same(const std::string& root, uint64_t& at, uint64_t& size, uint8_t* sha, std::string* fw = nullptr);
 
 class PlWorker {
 public:

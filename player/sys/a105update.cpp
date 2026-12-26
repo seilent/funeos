@@ -762,7 +762,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
             return "writer above its partition";
         uint8_t got[32];
         bool kept = part_sha(p9, writer->size, got, {}, env.io) && memcmp(got, writer->sha, 32) == 0;
-        if (!kept && !part_put(writer->fd, 0, p9, writer->size, writer->sha, {}, env.io))
+        if (!kept && !part_put(writer->fd, writer->at, p9, writer->size, writer->sha, {}, env.io))
             return "recovery not written";
     }
     if constexpr (kRk || kNw) {

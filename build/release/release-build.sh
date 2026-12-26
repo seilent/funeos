@@ -181,6 +181,9 @@ for b in "${boards[@]}"; do
     elif [[ -f $board_image/image.conf && -n $(awk '$1 == "unpack"' "$board_image/image.conf") ]]; then
         step env BOARD="$b" "$board_image/fw.sh" inputs
     fi
+    if ((player)) && [[ $("$repo/build/lib/trait.sh" "$b" kUpdateKind) == NwRec ]]; then
+        step env BOARD="$b" "$board_image/fw.sh" writer
+    fi
 done
 elfs=()
 for b in "${boards[@]}"; do

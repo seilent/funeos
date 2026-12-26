@@ -225,6 +225,8 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 
 ## Sony NW-A30 Series Kernel (`a30.upg`)
 
+`recovery.img` is also included in the player updates for the NW-A30, NW-A40 and NW-A50 series, with the kernel and source files listed for each series.
+
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | Linux, Sony's ZX300 2.02 kernel, as found (the zImage in `boot.img` and in `/usr/libexec/funeos-writer/recovery.img`) | 3.10.26 | GPL-2.0-only | https://prodgpl.blob.core.windows.net/download/Audio/NW-ZX300/linux-kernel-3.10.26.tar.gz (Sony's NW-ZX300 kernel source), https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (Sony's NW-A57 kernel source; `mtk_wmt_detect.ko`, `mtk_stp_wmt_soc.ko` and `mtk_stp_bt_soc.ko` rebuild from it with code and data equal to Sony's ZX300 2.02 ones) | `nw-zx300-linux-kernel-3.10.26.tar.gz` (sha256 `9ca98ce647656fdc3d8da3d5fdfb9353ac6d230f47e5ff962d244fe060a03442`), `nw-a57-linux-kernel-3.10.26.tar.gz` (sha256 `3aef2bdcc4ecd43ab9fed0f038fa384e2515c58851573908dc8b1743febb1609`) |

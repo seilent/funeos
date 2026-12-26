@@ -34,7 +34,7 @@ struct UpdEnv {
 
 struct UpdWriter {
     int fd = -1;
-    uint64_t size = 0;
+    uint64_t at = 0, size = 0;
     uint8_t sha[32] = {};
     std::string fw;
 };

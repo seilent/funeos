@@ -394,6 +394,48 @@ down() {
   $B sync
   $B reboot -f
 }
+gadget() {
+  [ -d $G ] && return
+  I=0
+  while [ $I -lt 30 ]; do
+    for U in /sys/class/udc/*; do
+      [ -e "$U" ] && UDC=${U##*/}
+    done
+    [ -n "$UDC" ] && break
+    I=$((I + 1))
+    $B sleep 1
+  done
+  log "udc=$UDC"
+  $B mkdir $G
+  echo 0x18d1 > $G/idVendor
+  echo 0xd002 > $G/idProduct
+  echo 0x206 > $G/bcdDevice
+  echo high-speed > $G/max_speed
+  $B mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ffs.adb
+  echo fune > $G/strings/0x409/manufacturer
+  echo "fune m500" > $G/strings/0x409/product
+  echo m500init > $G/strings/0x409/serialnumber
+  echo adb > $G/configs/c.1/strings/0x409/configuration
+  echo 1 > $G/os_desc/use
+  echo 0xcd > $G/os_desc/b_vendor_code
+  echo MSFT100 > $G/os_desc/qw_sign
+  $B ln -s $G/configs/c.1 $G/os_desc/c.1
+}
+adbon() {
+  gadget
+  [ -z "$AP" ] && [ -n "$UDC" ] || return 0
+  $B ln -s $G/functions/ffs.adb $G/configs/c.1/ffs.adb
+  $B mount -t functionfs adb /dev/usb-ffs/adb
+  /m500w/adbd < /dev/null > /dev/null 2>&1 &
+  AP=$!
+  $B sleep 1
+  echo $UDC > $G/UDC
+  log "adb open, bound $UDC"
+}
+menu() {
+  adbon
+  $REC run $1
+}
 adboff() {
   [ -n "$AP" ] || return 0
   echo "" > $G/UDC || log "udc unbind fail"
@@ -493,6 +535,8 @@ $B rm -f /tmp/funeos/funeos-rescue.key /tmp/funeos/funeos-rescue.done
 UM=0
 FRESH=0
 TREE=0
+AP=
+UDC=
 HL=
 REQ=
 UDN=/dev/block/by-name/userdata
@@ -612,9 +656,9 @@ if [ $UM = 1 ]; then
     esac
   fi
 fi
-[ -n "$REQ" ] && $REC run $REQ
+[ -n "$REQ" ] && menu $REQ
 while [ $UM = 0 ]; do
-  $REC run nostart
+  menu nostart
   if $B grep -q " $UD " /proc/mounts; then
     UM=1
     $B mkdir -p -m 700 $UD/funeos/update
@@ -638,41 +682,9 @@ elif [ $RS = 1 ]; then
 fi
 UDBG=0
 usbdebug && UDBG=1 && ADB=1
-AP=
-UDC=
-I=0
-while [ $I -lt 30 ]; do
-  for U in /sys/class/udc/*; do
-    [ -e "$U" ] && UDC=${U##*/}
-  done
-  [ -n "$UDC" ] && break
-  I=$((I + 1))
-  $B sleep 1
-done
-log "udc=$UDC adb=$ADB rootfs=$RS"
-$B mkdir $G
-echo 0x18d1 > $G/idVendor
-echo 0xd002 > $G/idProduct
-echo 0x206 > $G/bcdDevice
-echo high-speed > $G/max_speed
-$B mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ffs.adb
-echo fune > $G/strings/0x409/manufacturer
-echo "fune m500" > $G/strings/0x409/product
-echo m500init > $G/strings/0x409/serialnumber
-echo adb > $G/configs/c.1/strings/0x409/configuration
-echo 1 > $G/os_desc/use
-echo 0xcd > $G/os_desc/b_vendor_code
-echo MSFT100 > $G/os_desc/qw_sign
-$B ln -s $G/configs/c.1 $G/os_desc/c.1
-if [ $ADB = 1 ] && [ -n "$UDC" ]; then
-  $B ln -s $G/functions/ffs.adb $G/configs/c.1/ffs.adb
-  $B mount -t functionfs adb /dev/usb-ffs/adb
-  /m500w/adbd < /dev/null > /dev/null 2>&1 &
-  AP=$!
-  $B sleep 1
-  echo $UDC > $G/UDC
-  log "bound $UDC"
-fi
+log "adb=$ADB rootfs=$RS"
+gadget
+[ $ADB = 0 ] || adbon
 if [ $RS = 0 ] && [ $FRESH = 0 ] && [ -e $UD/funeos/install-window ]; then
   if [ $TREE = 1 ]; then
     msg "installing fune" "keep the cable in"
@@ -682,9 +694,10 @@ if [ $RS = 0 ] && [ $FRESH = 0 ] && [ -e $UD/funeos/install-window ]; then
 fi
 while [ $RS = 0 ] && [ ! -e $UD/funeos/install-window ]; do
   log "no rootfs start and no install window, recovery menu"
-  $REC run nostart
+  menu nostart
   [ -x $UD/rootfs/start ] && RS=1
 done
+[ $ADB = 1 ] || adboff
 hibyslot
 echo "$HS" > /tmp/funeos/m500hiby
 log "slot $SUF, hiby's $HS"

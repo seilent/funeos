@@ -50,6 +50,7 @@ keyboard_adc	adc_init_value	3300	the stock loader
 keyboard_adc	adc_channel	0	the stock loader
 keyboard_adc	adc_deviation	100	the stock loader
 keyboard_adc	adc_key_detectime	20	ours: the stock loader passes 100, a short release is lost
+keyboard_adc	adc_key_dark	40	ours: with the panel off and no press for 1 s
 keyboard_adc	debug	0	the stock loader
 keyboard_adc	key1_code	164	the stock loader
 keyboard_adc	key1_value	0	the stock loader

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0
 // Changed for funeOS by seilent, 2026
+#include <linux/fb.h>
 #include <linux/input.h>
 #include <linux/jiffies.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/mutex.h>
+#include <linux/notifier.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/workqueue.h>
@@ -16,6 +18,7 @@ extern int adc_read_channel_voltage(int channel);
 
 #define ADC_KEY_MAX	8
 #define ADC_KEY_CLICK	10
+#define ADC_KEY_AWAKE	1000
 
 struct adc_key_info {
 	int code;
@@ -28,6 +31,7 @@ struct adc_keys_data {
 	int adc_init_value;
 	int adc_deviation;
 	int adc_key_detectime;
+	int adc_key_dark;
 	struct adc_key_info *key_info;
 	int key_count;
 	unsigned int swapped;
@@ -37,6 +41,7 @@ struct adc_keys {
 	int channel;
 	bool opened;
 	bool failing;
+	bool dark;
 	struct input_dev *input;
 	struct adc_keys_data *pdata;
 	struct delayed_work work;
@@ -46,6 +51,8 @@ struct adc_keys {
 	bool click_pending;
 	int click_key;
 	unsigned long click_end;
+	unsigned long awake_end;
+	struct notifier_block fb_notif;
 };
 
 static struct adc_key_info adc_key_info[ADC_KEY_MAX] = {
@@ -56,6 +63,7 @@ static struct adc_keys_data data = {
 	.adc_init_value = 1800,
 	.adc_deviation = 50,
 	.adc_key_detectime = 100,
+	.adc_key_dark = 100,
 	.key_info = adc_key_info,
 };
 
@@ -126,6 +134,7 @@ module_param_named(adc_init_value, data.adc_init_value, int, 0644);
 module_param_named(adc_channel, adc_keys_dev.id, int, 0644);
 module_param_named(adc_deviation, data.adc_deviation, int, 0644);
 module_param_cb(adc_key_detectime, &adc_key_detectime_ops, &data.adc_key_detectime, 0644);
+module_param_cb(adc_key_dark, &adc_key_detectime_ops, &data.adc_key_dark, 0644);
 module_param(debug, int, 0644);
 
 static void adc_keys_report(struct input_dev *input, int code, int value)
@@ -187,6 +196,15 @@ static void adc_keys_sample(struct adc_keys *kb, int idx)
 	}
 }
 
+static int adc_keys_period(struct adc_keys *kb)
+{
+	struct adc_keys_data *pdata = kb->pdata;
+
+	if (!kb->dark || kb->click_pending || kb->last >= 0 || time_before(jiffies, kb->awake_end))
+		return pdata->adc_key_detectime;
+	return max(pdata->adc_key_detectime, pdata->adc_key_dark);
+}
+
 static void adc_keys_work(struct work_struct *work)
 {
 	struct adc_keys *kb = container_of(to_delayed_work(work), struct adc_keys, work);
@@ -202,9 +220,30 @@ static void adc_keys_work(struct work_struct *work)
 			printk(KERN_INFO KBUILD_MODNAME ": %d mV\n", mv);
 		mutex_lock(&kb->lock);
 		adc_keys_sample(kb, adc_key_index(kb->pdata, mv));
+		if (kb->last >= 0)
+			kb->awake_end = jiffies + msecs_to_jiffies(ADC_KEY_AWAKE);
 		mutex_unlock(&kb->lock);
 	}
-	queue_delayed_work(system_wq, &kb->work, msecs_to_jiffies(kb->pdata->adc_key_detectime));
+	queue_delayed_work(system_wq, &kb->work, msecs_to_jiffies(adc_keys_period(kb)));
+}
+
+static int adc_keys_fb_event(struct notifier_block *nb, unsigned long event, void *data)
+{
+	struct adc_keys *kb = container_of(nb, struct adc_keys, fb_notif);
+	struct fb_event *ev = data;
+	int blank;
+
+	if (event != FB_EVENT_BLANK)
+		return 0;
+	blank = *(int *)ev->data;
+	if (blank != FB_BLANK_UNBLANK && blank != FB_BLANK_POWERDOWN)
+		return 0;
+	mutex_lock(&kb->lock);
+	kb->dark = blank == FB_BLANK_POWERDOWN;
+	if (!kb->dark && kb->opened)
+		mod_delayed_work(system_wq, &kb->work, 0);
+	mutex_unlock(&kb->lock);
+	return 0;
 }
 
 static int adc_keys_open(struct input_dev *input)
@@ -216,8 +255,11 @@ static int adc_keys_open(struct input_dev *input)
 		printk(KERN_ERR KBUILD_MODNAME ": adc enable failed %d\n", ret);
 		return ret;
 	}
+	mutex_lock(&kb->lock);
 	kb->opened = true;
+	kb->awake_end = jiffies;
 	queue_delayed_work(system_wq, &kb->work, 0);
+	mutex_unlock(&kb->lock);
 	return 0;
 }
 
@@ -231,7 +273,9 @@ static void adc_keys_close(struct input_dev *input)
 {
 	struct adc_keys *kb = input_get_drvdata(input);
 
+	mutex_lock(&kb->lock);
 	kb->opened = false;
+	mutex_unlock(&kb->lock);
 	adc_keys_stop(kb);
 	mutex_lock(&kb->lock);
 	adc_keys_release(kb);
@@ -380,6 +424,16 @@ static int adc_keys_probe(struct platform_device *pdev)
 			return ret;
 		}
 	}
+	kb->fb_notif.notifier_call = adc_keys_fb_event;
+	ret = fb_register_client(&kb->fb_notif);
+	if (ret) {
+		printk(KERN_ERR KBUILD_MODNAME ": fb notifier failed %d\n", ret);
+		if (ADC_KEY_CONFIG)
+			device_remove_file(&pdev->dev, &dev_attr_key_config);
+		input_unregister_device(input);
+		kfree(kb);
+		return ret;
+	}
 	printk(KERN_INFO KBUILD_MODNAME ": %d keys on adc channel %d\n", pdata->key_count, kb->channel);
 	return 0;
 }
@@ -388,6 +442,7 @@ static int adc_keys_remove(struct platform_device *pdev)
 {
 	struct adc_keys *kb = platform_get_drvdata(pdev);
 
+	fb_unregister_client(&kb->fb_notif);
 	if (ADC_KEY_CONFIG)
 		device_remove_file(&pdev->dev, &dev_attr_key_config);
 	input_unregister_device(kb->input);

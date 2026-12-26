@@ -3,6 +3,7 @@ insmod keyboard_adc.ko \
 	adc_channel=0 \
 	adc_deviation=100 \
 	adc_key_detectime=20 \
+	adc_key_dark=40 \
 	debug=0 \
 	key1_code=164 key1_value=0 \
 	key2_code=163 key2_value=2200 \

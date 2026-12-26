@@ -50,6 +50,7 @@ keyboard_adc_multifunc	adc_init_value	3300	the stock loader
 keyboard_adc_multifunc	adc_channel	0	the stock loader
 keyboard_adc_multifunc	adc_deviation	100	the stock loader
 keyboard_adc_multifunc	adc_key_detectime	20	ours: 20 ms poll
+keyboard_adc_multifunc	adc_key_dark	40	ours: with the panel off and no press for 1 s
 keyboard_adc_multifunc	debug	0	the stock loader
 keyboard_adc_multifunc	key1_code	164	the stock loader
 keyboard_adc_multifunc	key1_reuse_code	165	the stock loader

@@ -136,12 +136,26 @@ static void *system_wq = &st_wq;
 static unsigned long jiffies;
 
 #define time_after_eq(a, b) ((long)((a) - (b)) >= 0)
+#define time_before(a, b) ((long)((a) - (b)) < 0)
+#define max(a, b) ((a) > (b) ? (a) : (b))
+#define FB_EVENT_BLANK 0x09
+#define FB_BLANK_UNBLANK 0
+#define FB_BLANK_POWERDOWN 4
+
+struct notifier_block {
+	int (*notifier_call)(struct notifier_block *nb, unsigned long event, void *data);
+};
+
+struct fb_event {
+	void *info;
+	void *data;
+};
 
 static char kmsg[16384];
 static size_t kmsg_n;
 static char events[4096];
 static size_t events_n;
-static int allocs, inputs, files, devices, adcs, overruns;
+static int allocs, inputs, files, devices, adcs, overruns, clients;
 static int fail_alloc, fail_input, fail_file, fail_adc;
 static int adc_mv;
 static struct platform_device *registered, *bound_dev;
@@ -232,6 +246,23 @@ static bool queue_delayed_work(void *wq, struct delayed_work *w, unsigned long d
 	w->queued = 1;
 	w->delay = delay;
 	return true;
+}
+
+static bool mod_delayed_work(void *wq, struct delayed_work *w, unsigned long delay)
+{
+	return queue_delayed_work(wq, w, delay);
+}
+
+static int fb_register_client(struct notifier_block *nb)
+{
+	clients++;
+	return 0;
+}
+
+static int fb_unregister_client(struct notifier_block *nb)
+{
+	clients--;
+	return 0;
 }
 
 static bool cancel_delayed_work_sync(struct delayed_work *w)
@@ -446,7 +477,7 @@ static void reset(void)
 	kmsg_n = 0;
 	memset(events, 0, sizeof(events));
 	events_n = 0;
-	allocs = inputs = files = devices = adcs = overruns = 0;
+	allocs = inputs = files = devices = adcs = overruns = clients = 0;
 	fail_alloc = fail_input = fail_file = fail_adc = 0;
 	adc_mv = 3300;
 	jiffies = 1000;
@@ -516,7 +547,7 @@ static void released(const char *what)
 {
 	CHECK(!allocs && !inputs && !files && !devices && !adcs, "%s: allocs %d inputs %d files %d devices %d adcs %d",
 	      what, allocs, inputs, files, devices, adcs);
-	CHECK(!bound_dev && !input_reg, "%s: still bound", what);
+	CHECK(!bound_dev && !input_reg && !clients, "%s: still bound", what);
 	CHECK(!overruns, "%s: %d bytes written past an allocation", what, overruns);
 }
 

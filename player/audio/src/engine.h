@@ -728,7 +728,7 @@ private:
     uint32_t refill_mark(uint64_t rate, bool raised = true) const;
     uint32_t early_mark(uint32_t mark, uint64_t rate, int64_t need_ns) const;
     uint32_t start_high(uint64_t rate, uint32_t speed = kStretchUnity) const;
-    bool batch_on() const { return screen_off_.load() && dac_route_.load(); }
+    bool batch_on() const { return screen_off_.load(); }
     uint64_t lpa_ms() const
     {
         LpaSample s;

@@ -9660,7 +9660,7 @@ bool Saver::changed(int64_t now) const
 
 bool Saver::gate(int64_t now) const
 {
-    return half_ && shown_ && !full_ && !mv_wide_ && !np_shown(now) && !moving(now);
+    return shown_ && !full_ && !mv_wide_ && !np_shown(now) && !moving(now);
 }
 
 bool Saver::whooshing(int64_t now) const
@@ -9716,6 +9716,12 @@ Rect Saver::damage(int64_t now) const
 
 int64_t Saver::wake_at(int64_t now) const
 {
+    int64_t w = wait_at(now), d = drift_at(now);
+    return w < 0 || (d >= 0 && d < w) ? d : w;
+}
+
+int64_t Saver::wait_at(int64_t now) const
+{
     Scope scope(Fit::Kept, "saver");
     int64_t w = event_at(now);
     auto take = [&](int64_t t) {
@@ -9724,7 +9730,6 @@ int64_t Saver::wake_at(int64_t now) const
     };
     bool timed = false;
     for (const Lane& l : ar_.lanes) {
-        take(step_at(l, now));
         timed = timed || (!l.time.empty() && lane_in(l, now));
         if (l.art_wait && !l.skip) {
             if (!l.job && l.asked_at >= 0)
@@ -9739,6 +9744,18 @@ int64_t Saver::wake_at(int64_t now) const
     int64_t p = timed && pos_ ? pos_() : -1;
     if (p >= 0)
         take(now + 1000 - p % 1000);
+    return w;
+}
+
+int64_t Saver::drift_at(int64_t now) const
+{
+    Scope scope(Fit::Kept, "saver");
+    int64_t w = -1;
+    for (const Lane& l : ar_.lanes) {
+        int64_t t = step_at(l, now);
+        if (t > now && (w < 0 || t < w))
+            w = t;
+    }
     return w;
 }
 

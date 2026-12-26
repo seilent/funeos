@@ -24898,17 +24898,27 @@ bool App::saver_draws() const
 {
     if (!saver_.visible(now_) || over_ != Over::None)
         return false;
-    int64_t at = saver_step();
+    int64_t at = saver_.wake_at(now_);
     return saver_.mv() || (at >= 0 && at - now_ <= kSaverDrawMs);
 }
 
 int64_t App::saver_step() const
 {
-    int64_t at = saver_.wake_at(now_);
-    return at >= 0 ? std::max(at, frame_due_) : at;
+    int64_t w = saver_.wait_at(now_), d = saver_.drift_at(now_);
+    w = w >= 0 ? std::max(w, frame_tick_) : w;
+    d = d >= 0 ? std::max(d, frame_due_) : d;
+    return w < 0 || (d >= 0 && d < w) ? d : w;
 }
 
-bool App::frame_gate(int64_t now) const
+int64_t App::saver_next() const
+{
+    if (off_ || saver_.mv() || !saver_calm(now_))
+        return -1;
+    int64_t at = saver_.drift_at(now_);
+    return at >= 0 && at - now_ <= kSaverDrawMs ? at - step_skew_ : -1;
+}
+
+bool App::saver_calm(int64_t now) const
 {
     return saver_.gate(now) && over_ == Over::None && wake_.t0 < 0 && !saver_np_stale(now) && !toast_.moving(now) &&
            toast_drawn_ == toast_.visible(now);

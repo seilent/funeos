@@ -609,9 +609,13 @@ public:
     Rect damage(int64_t now) const;
     bool stale(int64_t now, bool pan = true) const;
     bool gate(int64_t now) const;
+    bool half() const { return half_; }
+    bool changing(int64_t now) const;
     bool drifting(int64_t now) const;
     int64_t wake_at(int64_t now) const;
+    int64_t wait_at(int64_t now) const;
     int64_t event_at(int64_t now) const;
+    int64_t drift_at(int64_t now) const;
     void invalidate() { full_ = true; }
     Stage stage(int64_t now) const;
     int scene() const { return ar_.scene; }

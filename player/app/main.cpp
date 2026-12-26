@@ -19440,7 +19440,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
     constexpr int64_t kHalfLeadNs = 1000000;
     int64_t half_due = 0, shown_ns = 0;
-    bool half_armed = false;
+    bool half_armed = false, step_armed = false, step_late = false;
+    int64_t step_due = -1, tick_due = -1;
     auto half_wait = [&](int64_t now) { return half_due > now + kHalfLeadNs && app.frame_gate(now / 1000000); };
     auto half_vbl = [&]([[maybe_unused]] int64_t start) -> int64_t {
 #ifdef FD_GL
@@ -19457,31 +19458,39 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             return vbl + per + kHalfLeadNs;
         return (half_due > 0 && start - half_due < per ? half_due : start) + 2 * per;
     };
-    auto arm = [&](int64_t now) {
+    auto arm = [&](int64_t now, int64_t step) {
         bool half = half_wait(now);
-        if (armed && half_armed == half)
+        if (armed && half_armed == half && (!step_late || step >= step_due))
             return;
         if (half_armed)
             frame_target = shown_ns;
+        else if (armed && step_late)
+            frame_target = tick_due - kFrameNs;
         armed = false;
         half_armed = half;
+        step_armed = step > 0 && !half;
+        step_due = step;
+        tick_due = std::max(frame_target + kFrameNs, now);
+        int64_t at = step_armed ? std::max(now, step) : now;
 #ifdef FD_FB_ROTATED
-        if (p.first_rested(now))
+        if (p.first_rested(at))
             p.coming(stats_label(app, now / 1000000) == "home");
 #endif
-        int64_t t = half ? half_due : p.next_tick(now, std::max(frame_target + kFrameNs, now));
+        int64_t t = half ? half_due : p.next_tick(at, std::max(tick_due, at));
 #ifdef FD_GL
         if constexpr (!Presenter::kScanCopy) {
             if (app.gpu_frames() && !half) {
                 p.gpu_depth(run_depth());
-                if (!p.claim()) {
+                if (at == now && !p.claim()) {
                     want_frame = true;
                     return;
                 }
-                t = now;
+                tick_due = now;
+                t = at;
             }
         }
 #endif
+        step_late = step_armed && step > tick_due;
         itimerspec its{};
         its.it_value.tv_sec = t / 1000000000;
         its.it_value.tv_nsec = t % 1000000000;
@@ -19489,7 +19498,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         frame_target = t;
         armed = true;
     };
-    arm(t0);
+    arm(t0, -1);
     Boost boost;
 #ifdef FD_ALSA
     if constexpr (board::kCpuBoost) {
@@ -21244,6 +21253,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             lit = true;
         } else if (still) {
             want_frame = false;
+            if (frame && !anim && step_armed)
+                frame_target = tick_due - kFrameNs;
             prof::idle();
         } else if ((frame || want_frame) && half_wait(now_ns())) {
             want_frame = false;
@@ -21258,7 +21269,6 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             int64_t vbl = half_vbl(shown_ns);
             draw_frame(frame ? frame_target : -1, false);
             half_due = app.frame_gate(now_ns() / 1000000) ? half_from(shown_ns, vbl) : 0;
-            app.frame_due(half_due > 0 ? half_due / 1000000 + 2 : -1);
         } else {
             prof::ev_open();
         }
@@ -21343,8 +21353,19 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #else
         bool ask = app.animating() && !app.frames_hidden();
 #endif
-        if ((ask || (half_due > 0 && !app.frames_hidden() && half_wait(now_ns()))) && !p.pacing() && !frame_wait)
-            arm(now_ns());
+        int64_t step = ask || app.frames_hidden() ? -1 : app.saver_next() * 1000000;
+#ifdef FD_SCREEN_OFF_IDLE
+        if (low && low->hold())
+            step = -1;
+#endif
+        bool pacing = p.pacing();
+        if ((ask || step > 0 || (half_due > 0 && !app.frames_hidden() && half_wait(now_ns()))) && !pacing &&
+            !frame_wait)
+            arm(now_ns(), step);
+        int64_t hold = armed                 ? frame_target / 1000000 + 2
+                       : want_frame || pacing ? now_ns() / 1000000 + 2 * std::max(1, p.period_ms())
+                                              : -1;
+        app.frame_due(hold, armed && step_late ? tick_due / 1000000 + 2 : hold);
         int64_t due = armed ? frame_target : -1;
 #ifdef FD_GL
         if (!Presenter::kScanCopy && app.gpu_frames())

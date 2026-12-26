@@ -1225,8 +1225,14 @@ public:
     const FrameSources& band_source() const { return band_src_; }
     uint32_t rescan_number() const { return rescan_n_; }
     bool frame_held(int64_t now);
-    bool frame_gate(int64_t now) const;
-    void frame_due(int64_t ms) { frame_due_ = ms; }
+    bool frame_gate(int64_t now) const { return saver_.half() && saver_calm(now); }
+    bool saver_calm(int64_t now) const;
+    int64_t saver_next() const;
+    void frame_due(int64_t step, int64_t other)
+    {
+        frame_due_ = step;
+        frame_tick_ = other;
+    }
     int64_t saver_step() const;
     bool saver_draws() const;
     SaverMode saver_mode() const { return board::kTimedSaver ? prefs().saver_mode : SaverMode::Off; }
@@ -7928,7 +7934,7 @@ private:
     uint32_t peek_runs_ = 0, menu_runs_ = 0, qp_runs_ = 0;
     uint64_t peek_tried_ = 0;
     uint32_t peek_lost_ = 0;
-    int64_t frame_due_ = -1;
+    int64_t frame_due_ = -1, frame_tick_ = -1;
     bool peek_short_ = false;
     int sprite_bands_ = -1;
     bool fitted_ = false, floored_ = false, still_said_ = false, sliced_ = false;

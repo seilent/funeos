@@ -223,7 +223,7 @@ bool slot_live(const std::string& data, const std::string& was)
 
 std::string rescue_line(const RescueArgs& a)
 {
-    bool safe = (rescue_board() & (kRescueVR | kRescueNw)) != 0;
+    bool safe = (rescue_board() & kRescueMenu) != 0;
     if (a.entry == "crash")
         return !a.why.empty() ? "crashed 3 times, " + a.why
                : safe         ? "crashed 3 times. try safe mode"
@@ -277,8 +277,6 @@ const char* rescue_focus(const RescueArgs& a, bool start, bool held)
         return "builtin";
     if (entry != "crash" && entry != "memory")
         return "";
-    if (rescue_board() == kRescueAp80)
-        return !a.player.empty() ? "builtin" : entry == "memory" ? "install" : "";
     return "safe";
 }
 

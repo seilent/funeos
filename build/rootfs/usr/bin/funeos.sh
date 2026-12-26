@@ -1319,7 +1319,7 @@ marks() {
         rm -f "$net"
         [ "$board" = ap80 ] && grep -qw boot "$r/proc/jz/reset/reset" 2> /dev/null &&
             { echo boot 2> /dev/null > "$r/proc/jz/reset/reset" || say "boot not written to /proc/jz/reset/reset"; }
-        [ $fam = ap80 ] && rm -f "$d/crashnet.build"
+        [ $fam = ap80 ] && [ "$mode" != safe ] && rm -f "$d/crashnet.build"
         gl_fam && rm -f "$gls" "$glb"
         true > "$t/funeos.n0"
         say healthy
@@ -3512,7 +3512,7 @@ settle() {
     local rc=0
     jrun || rc=$?
     [ $rc = 0 ] && return 0
-    if rescue_ok && { [ $rc != 2 ] || [ $fam != ap80 ]; }; then
+    if rescue_ok; then
         [ -n "$resc" ] || resc=journal
         say "data dir not settled, journal rc $rc, rescue"
         return 1
@@ -4420,6 +4420,7 @@ rexit() {
                             rm -f "$gls" "$glb"
                         fi
                         ;;
+                    *) [ $fam != ap80 ] || put_n 0 || say "rescue exit $status, n not reset" ;;
                 esac
                 slot_reset
                 safe1=0

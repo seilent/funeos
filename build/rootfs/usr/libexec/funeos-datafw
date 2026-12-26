@@ -1545,8 +1545,8 @@ case $v in
     takeold | reset | usbdebug) ;;
     backup | logs | restore | factory | set)
         case $v:$board in
-            "$v":v1 | "$v":r1 | "$v":a105 | "$v":a30 | "$v":a40 | "$v":a50) ;;
-            logs:dx160 | logs:ap80 | logs:m500 | logs:r4) ;;
+            "$v":v1 | "$v":r1 | "$v":a105 | "$v":a30 | "$v":a40 | "$v":a50 | "$v":ap80) ;;
+            logs:dx160 | logs:m500 | logs:r4) ;;
             *)
                 if [ -e "$r/etc/funeos/board" ]; then say "board file says '$board'"; else say "no board file"; fi
                 exit 1

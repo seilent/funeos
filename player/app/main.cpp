@@ -21840,7 +21840,6 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
 #ifdef FD_BOARD_A105
     bool restore_req = false, gpt_carded = false;
-    std::atomic<bool> gpt_again{false};
     if (restorable)
         app.set_restore([&restore_req] { return restore_req = setup_battery_ok(); });
     BootRequest boot_req([](BootTarget t) { return boot_target(t); });
@@ -23637,11 +23636,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         app.drain(nms);
 #ifdef FD_BOARD_A105
-        if (gpt_again.load() && !card_up.load()) {
-            gpt_again = false;
+        if (!card_up.load())
             gpt_carded = false;
-        }
-        if (!gpt_carded && card_up.load() && !disk_id.empty()) {
+        else if (!gpt_carded && !disk_id.empty()) {
             gpt_carded = true;
             std::string dst = dirs.root + "/" + kCardDir + "/a105-gpt/" + disk_id;
             persist.call(dst, [&persist, dst, src = dirs.data + "/setup"] {
@@ -23679,7 +23676,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 if (!kept.empty())
                     fprintf(stderr, "funeos: %s holds another table than the unit's original (%s), left as is\n",
                             dst.c_str(), kept.c_str());
-            }, [&gpt_again] { gpt_again = true; }, false);
+            }, {}, false);
         }
 #endif
 #if FD_DEVCTL

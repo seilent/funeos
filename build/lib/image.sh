@@ -77,6 +77,12 @@ if [[ $kind == stock ]]; then
     read -r compat compat_md5 <<< "$(conf ota_compat)"
     [[ -z $compat || ($compat_md5 =~ ^[0-9a-f]{32}$ && $(printf '%s\n' "$compat" | md5sum | cut -c1-32) == "$compat_md5") ]] ||
         die "$recipe ota_compat is not LINE MD5, MD5 the md5 of the line and its newline"
+    otarel=$(conf ota_release | tr ' ' '\n')
+    [[ -z $otarel || $otarel =~ ^product=[a-z0-9]+$'\n'version=[0-9]+(\.[0-9]+)*$ ]] || die "$recipe ota_release is not product=NAME version=N.N"
+    read -r -a otahooks <<< "$(conf ota_hooks)"
+    for x in "${otahooks[@]}"; do
+        [[ $x =~ ^[a-z][a-z_.]*:(444|555)$ ]] || die "$recipe ota_hooks $x is not NAME:444 or NAME:555"
+    done
     read -r -a execs <<< "$(conf exec)"
     read -r -a fallnames <<< "$(conf fallback)"
 elif [[ $kind == stage ]]; then
@@ -477,6 +483,26 @@ fit() {
     (( mtd2 - room - $1 >= warn )) || echo "fw-$b: warn: $((mtd2 - room - $1)) bytes left after the bad block room, under $warn"
 }
 
+ota_hook() { printf '#!/bin/sh\n:\n'; }
+
+ota_added() {
+    printf '%s\n' ./funeos.id ./funeos.changes
+    [[ -z $compat ]] || echo ./ota_v0/ota_compatibility.in
+    [[ -z $otarel ]] || echo ./ota_v0/ota_release.in
+    ((${#otahooks[@]} == 0)) || printf './%s\n' "${otahooks[@]%:*}"
+}
+
+ota_added_check() {
+    local x f
+    f=$1/ota_v0/ota_release.in
+    [[ -z $otarel || ! -e $f ]] || cmp -s <(printf '%s\n' "$otarel") "$f" || die "$2 ota_v0/ota_release.in is not the ota_release line of $recipe"
+    for x in "${otahooks[@]}"; do
+        f=$1/${x%:*}
+        [[ ! -e $f ]] || { cmp -s <(ota_hook) "$f" && [[ $(stat -c %a "$f") == "${x#*:}" ]]; } ||
+            die "$2 ${x%:*} is not the empty script of mode ${x#*:}"
+    done
+}
+
 cmd_pack() {
     local stage=$dir/stage iso=$dir/isotree p t from base src d part parts mode ck
     ck=$("$repo/build/lib/trait.sh" "$b" kFsckExfat) || die "no kFsckExfat in the $b board facts"
@@ -570,6 +596,11 @@ cmd_pack() {
     cp "$u/iso/ota_v0/ota_v0.ok" "$iso/ota_v0/ota_v0.ok"
     cp "$u/iso/ota_config.in" "$iso/ota_config.in"
     [[ -z $compat ]] || printf '%s\n' "$compat" > "$iso/ota_v0/ota_compatibility.in"
+    [[ -z $otarel ]] || printf '%s\n' "$otarel" > "$iso/ota_v0/ota_release.in"
+    for p in "${otahooks[@]}"; do
+        ota_hook > "$iso/${p%:*}"
+        chmod "${p#*:}" "$iso/${p%:*}"
+    done
     id_root "$stage" > "$iso/funeos.id"
     sudo -n cat "$stage/etc/funeos/changes" | tee "$iso/funeos.changes" > /dev/null ||
         die "no etc/funeos/changes in $stage"
@@ -650,12 +681,11 @@ cmd_verify() {
     else
         [[ ! -e $t/iso/ota_v0/ota_compatibility.in ]] || die "ota_v0/ota_compatibility.in in the image, $recipe has no ota_compat line"
     fi
+    ota_added_check "$t/iso" "$out"
     diff <({
         files "$u/iso"
-        echo ./funeos.id
-        echo ./funeos.changes
-        [[ -z $compat ]] || echo ./ota_v0/ota_compatibility.in
-    } | LC_ALL=C sort -u) <(files "$t/iso") || die "iso file set differs from stock, funeos.id and funeos.changes"
+        ota_added
+    } | LC_ALL=C sort -u) <(files "$t/iso") || die "iso file set differs from stock and $(ota_added | tr '\n' ' ')"
     cmp -s "$u/iso/ota_config.in" "$t/iso/ota_config.in" && cmp -s "$u/iso/ota_v0/ota_v0.ok" "$t/iso/ota_v0/ota_v0.ok" ||
         die "ota_config.in or ota_v0.ok differs from stock"
     mask() {
@@ -663,7 +693,7 @@ cmd_verify() {
     }
     diff <(mask "$u/iso/ota_v0/ota_update.in") <(mask "$t/iso/ota_v0/ota_update.in") ||
         die "ota_update.in differs from stock beyond the rootfs and kernel size and md5"
-    echo "fw-$b: iso file set as stock with funeos.id, funeos.changes${compat:+ and ota_v0/ota_compatibility.in}," \
+    echo "fw-$b: iso file set as stock with $(ota_added | tr '\n' ' ')and" \
         "ota_config.in, ota_v0.ok and ota_update.in as stock"
     walk "$t/iso/ota_v0" xImage "$t/xImage"
     walk "$t/iso/ota_v0" rootfs.squashfs "$t/rootfs.squashfs"
@@ -971,9 +1001,9 @@ cmd_info() {
         cmp -s <(printf '%s\n' "$compat") "$it/iso/ota_v0/ota_compatibility.in" ||
             die "info: $img ota_v0/ota_compatibility.in is not the ota_compat line of $recipe"
     fi
-    diff <(files "$u/iso" | grep -vxF ./ota_v0/ota_compatibility.in) \
-        <(files "$it/iso" | grep -vxF -e ./funeos.id -e ./funeos.changes -e ./ota_v0/ota_compatibility.in) \
-        > /dev/null || die "info: $img iso file set differs from stock, funeos.id and funeos.changes"
+    ota_added_check "$it/iso" "info: $img"
+    diff <(files "$u/iso" | grep -vxF -f <(ota_added)) <(files "$it/iso" | grep -vxF -f <(ota_added)) \
+        > /dev/null || die "info: $img iso file set differs from stock and $(ota_added | tr '\n' ' ')"
     cmp -s "$u/iso/ota_config.in" "$it/iso/ota_config.in" && cmp -s "$u/iso/ota_v0/ota_v0.ok" "$it/iso/ota_v0/ota_v0.ok" ||
         die "info: $img ota_config.in or ota_v0.ok differs from stock"
     mask() { sed -E '/^img_name=(rootfs|xImage)/,/^$/ s/^img_(size|md5)=.*/img_\1=X/' "$1"; }

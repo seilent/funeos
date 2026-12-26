@@ -1628,7 +1628,7 @@ private:
     GlyphRun mv_dots(const TextStyle& st, std::string_view t, int width, std::string_view tail = {},
                      uint32_t* kept = nullptr, Dir d = Dir::Auto, int west64 = 0);
     struct MvFit {
-        bool vert = false, capped = false, narrow = true, west = false, torn = false;
+        bool vert = false, capped = false, narrow = true, west = false, close = false, torn = false;
         int px = 0, at = -1, rows = 0;
         fx g = kOne;
         uint8_t layout = 0;

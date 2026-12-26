@@ -18050,7 +18050,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             hrun.width64 -= hs.px * 32;
         }
         hw = ((hrun.width64 + 63) >> 6) + fx_round(fx_mul(lay->lead_gap, fx_int(hs.px)));
-        if (!cjk_cp(first) && 2 * hw > width) {
+        if ((a.r0 && a.r0->cut[3]) || (!cjk_cp(first) && 2 * hw > width)) {
             hrun = {};
             hw = 0;
             body = main;
@@ -18169,11 +18169,12 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         return Foot{rw + hw, h0, (rw + hw + 1) / 2, h0 - hm / 2, -((rw + hw) / 2), -(hm / 2)};
     };
     auto indent = [&] { return lay->indent && !hw ? fx_round(fx_mul(lay->indent, fx_int(st.px))) : 0; };
-    const bool own_west = !latin && (lay->pitch < kOne || (a.r0 && a.r0->west));
-    bool west = own_west;
-    auto west_of = [&] { return west ? flat(st.px, true) - flat(st.px, false) : 0; };
+    const bool own_west = !latin && (lay->pitch < kOne || (a.r0 && a.r0->west)), own_close = a.r0 && a.r0->close;
+    bool west = own_west, close = own_close;
+    auto track_of = [&](int p, bool lat) { return close && lat ? std::min(0, flat(p, true)) : flat(p, lat); };
+    auto west_of = [&] { return west ? track_of(st.px, true) - flat(st.px, false) : 0; };
     auto parted = [&] {
-        return lay->pitch && !latin && std::any_of(rows.begin(), rows.end(), [&](const MvRow& r) {
+        return look.engine && std::any_of(rows.begin(), rows.end(), [&](const MvRow& r) {
             uint32_t q = r.b;
             if (!q || q >= body.size())
                 return false;
@@ -18221,6 +18222,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         held = vert;
         cut = false;
         west = own_west;
+        close = own_close;
         torn = false;
         size_t soft = SIZE_MAX;
         int bk = 0, bn = 1;
@@ -18237,9 +18239,24 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 taken = torn = true;
             }
             if (k == tries.size()) {
-                if (!last || tries.empty() || west || a.r0 || bal || !parted())
+                const bool spread = !west && !latin && lay->pitch, tighter = !close && flat(st.px, true) > 0;
+                if (!last || tries.empty() || a.r0 || bal || !parted() || (!spread && !tighter && !hw))
                     break;
-                west = true;
+                west = !latin && lay->pitch;
+                close = !spread;
+                if (!spread && !tighter) {
+                    const std::string_view after = std::exchange(body, main);
+                    const int beside = std::exchange(hw, 0);
+                    std::vector<MvRow> alone;
+                    if (!breaks(wide, alone, lay->split, none)) {
+                        body = after;
+                        hw = beside;
+                        break;
+                    }
+                    hrun = {};
+                    lead_cut = true;
+                    close = own_close;
+                }
                 k = 0;
             }
             if (tries[k].near && soft == SIZE_MAX && !taken && tries.size() > 1)
@@ -18251,7 +18268,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             rough = soft != SIZE_MAX && !taken;
             ask = plain || taken ? nullptr : &rough;
             st.px = mv_px(tries[k].z, zf);
-            st.track64 = flat(st.px, latin);
+            st.track64 = track_of(st.px, latin);
             int tall = INT32_MAX;
             bool drawn = false;
             const auto& sh = lay->kana && ja && (lay->split || (a.r0 && shrinks)) ? shrink : none;
@@ -18513,13 +18530,15 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         split_tier = (int8_t)won;
     }
     bool narrow = true;
-    if (a.only >= 0 && !a.narrow) {
+    const bool small = kind == MvKind::Small;
+    if (a.only >= 0 ? !a.narrow : !small && a.r0 && !a.r0->narrow) {
         lay_rows(roomw, true);
         narrow = false;
     } else {
-        bool wider = !vert && kind == MvKind::Small && across < roomw;
-        lay_rows(across, !wider);
-        if (wider && (rows.size() > 2 || torn || (!held && !bal && parted()))) {
+        const bool wider = !vert && across < roomw && (small || !a.r0), grown = small && wider;
+        lay_rows(across, !grown);
+        if ((grown && (rows.size() > 2 || torn)) ||
+            (wider && lay->box.kind != MvBoxKind::Disc && !held && !bal && parted())) {
             lay_rows(roomw, true);
             narrow = false;
         }
@@ -19125,6 +19144,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     f.torn = torn;
     f.rows = s.rows;
     f.west = west;
+    f.close = close;
     f.g = zf;
     f.layout = (uint8_t)(lay - look.layouts);
     for (const MvRow& r : rows)

@@ -831,9 +831,9 @@ bool draw_row_part(Canvas& c, Fonts& f, const TextStyle& st, const std::string& 
                    size_t from, int x64, int base, int a, Rect clip, uint32_t rgb)
 {
     size_t b = 0, e = s.size();
-    if (l.n[t] > 1 && !row_part(l, t, k, from, s.size(), b, e))
+    if (!row_part(l, t, k, from, s.size(), b, e))
         return true;
-    if (l.n[t] < 2 || bidi_plain(s, Dir::Auto))
+    if ((l.n[t] < 2 && e == s.size()) || bidi_plain(s, Dir::Auto))
         return draw_clipped(c, f, st, row_part_text(s, b, e), x64, base, a, clip, {}, rgb);
     thread_local GlyphRun run;
     line_run(run, f, st, s, b, e);
@@ -865,56 +865,41 @@ struct CaptionLay {
     std::vector<GlyphRun> runs;
     std::vector<int> ys;
     size_t titles = 0, n = 0;
-    int grow = 0;
     bool ok = true;
 };
 
-constexpr fx caption_part(size_t titles, size_t n)
+void caption_lay(Fonts& f, const Cell& cell, Rect t, CaptionLay& o)
 {
-    bool alike = tok::type_gridCaption_alphaName == tok::type_gridCaption_alpha;
-    return alike && titles && n > titles && n > 2 ? tok::tileCaptionPitch / 3 : 0;
-}
-
-int caption_grow(size_t n, fx part)
-{
-    fx two = tok::tileCaptionDrop + tok::tileCaptionPitch;
-    return n > 2 ? px(two + (fx)(n - 2) * tok::tileCaptionPitch + part) - px(two) : 0;
-}
-
-void caption_lay(Fonts& f, const Cell& cell, Rect t, bool keep, CaptionLay& o)
-{
-    thread_local TextBlock b;
     int w64 = (t.x1 - t.x0) * 64;
     o.n = 0;
     auto add = [&](const TextStyle& st, const std::string& s) {
-        if (!keep)
-            wrap_block(f, st, s, w64, {1, (size_t)kRowLines}, b, 0);
-        for (const std::pair<size_t, size_t>& r : keep ? kept_lines(f, st, s, w64, (size_t)kRowLines) : b.lines) {
+        for (const std::pair<size_t, size_t>& r : kept_lines(f, st, s, w64, 1)) {
             grow_runs(o.runs, o.n + 1);
-            line_run(o.runs[o.n++], f, st, s, r.first, r.second, keep);
+            line_run(o.runs[o.n++], f, st, s, r.first, r.second);
         }
     };
     add(title_style(cell), cell.title);
     o.titles = o.n;
     size_t first = o.n ? 0 : 1;
     add(role::gridCaption.style(), cell.sub);
-    fx part = caption_part(o.titles, o.n);
     if (o.ys.size() < o.n)
         o.ys.resize(o.n);
     for (size_t i = 0; i < o.n; i++)
-        o.ys[i] = t.y1 + px(tok::tileCaptionDrop + (fx)(first + i) * tok::tileCaptionPitch + (i < o.titles ? 0 : part));
-    o.grow = caption_grow(first + o.n, part);
-    o.ok = true;
-    if (!o.n)
-        return;
-    int top = o.ys[0];
+        o.ys[i] = t.y1 + px(tok::tileCaptionDrop + (fx)(first + i) * tok::tileCaptionPitch);
     o.ok = lift_lines(f, o.runs.data(), o.n, o.ys.data(), t.x0 * 64, t);
-    if (first + o.n < 3)
+    int top = 0, low = 0, end = 0;
+    if (!o.n || !f.ink_rows(o.runs[0], t.x0 * 64, t.x0, t.x1, top, low) ||
+        !f.ink_rows(o.runs[o.n - 1], t.x0 * 64, t.x0, t.x1, low, end)) {
+        o.ok = o.ok && !o.n;
         return;
-    int drop = top - o.ys[0];
+    }
+    int short_of = t.y1 - o.ys[0] - top, frame = px(tok::focus_border);
+    int room = std::max(0, t.y1 + px(tok::tileCaptionBand) - o.ys[o.n - 1] - end);
+    if (short_of <= 0)
+        return;
+    int down = std::min(short_of + frame, room);
     for (size_t i = 0; i < o.n; i++)
-        o.ys[i] += drop;
-    o.grow += drop;
+        o.ys[i] += i ? down : std::max(down, short_of);
 }
 
 struct LabelAt {
@@ -937,48 +922,20 @@ LabelAt label_at(Fonts& f, const Row& r, int top)
 
 }
 
-int caption_most()
-{
-    constexpr size_t kMost = 2 * (size_t)kRowLines;
-    return caption_grow(kMost, caption_part(1, kMost)) + (int)(kMost - 1) * px(tok::tileCaptionPitch);
-}
-
 int caption_base(Fonts& f, const Cell& cell, Rect t)
 {
     thread_local CaptionLay l;
-    caption_lay(f, cell, t, true, l);
-    return l.titles ? l.ys[l.titles - 1] : t.y1 + px(tok::tileCaptionDrop);
-}
-
-void grid_row_lines(Fonts& f, const Row& r, fx tile, RowLines& out)
-{
-    out = {};
-    Scope scope(Fit::Std, "grid.lines");
-    thread_local TextBlock b;
-    thread_local CaptionLay l;
-    WrapSpec spec{1, (size_t)kRowLines};
-    int side = std_px(tile), grow = 0;
-    for (int i = 0; i < r.ncells; i++)
-        if (const Cell& cell = r.cells[i]; !cell.letter) {
-            wrap_block(f, title_style(cell), cell.title, side * 64, spec, b, 0);
-            size_t k = std::max<size_t>(1, b.lines.size());
-            wrap_block(f, role::gridCaption.style(), cell.sub, side * 64, spec, b, 0);
-            if (k + b.lines.size() < 3)
-                continue;
-            caption_lay(f, cell, {0, 0, side, side}, false, l);
-            grow = std::max(grow, l.grow);
-        }
-    out.add[0] = (int16_t)grow;
+    caption_lay(f, cell, t, l);
+    return l.titles ? l.ys[0] : t.y1 + px(tok::tileCaptionDrop);
 }
 
 bool draw_caption(Canvas& c, Fonts& f, const Cell& cell, Rect t, bool focused)
 {
     thread_local CaptionLay l;
-    int band = px(tok::tileCaptionBand);
-    if (Rect{t.x0, t.y1, t.x1, t.y1 + 2 * band + caption_most()}.intersect(c.clip()).empty())
+    Rect cap{t.x0, t.y1, t.x1, t.y1 + px(tok::tileCaptionBand)};
+    if (cap.intersect(c.clip()).empty())
         return true;
-    caption_lay(f, cell, t, true, l);
-    Rect cap{t.x0, t.y1, t.x1, t.y1 + band + l.grow};
+    caption_lay(f, cell, t, l);
     bool ok = l.ok;
     int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : tok::type_gridCaption_alphaName);
     int sa = alpha256(role::gridCaption.alpha);
@@ -991,12 +948,12 @@ bool draw_caption(Canvas& c, Fonts& f, const Cell& cell, Rect t, bool focused)
     return ok;
 }
 
-void list_row_lines(Fonts& f, const Row& r, RowLines& out)
+void list_row_lines(Fonts& f, const Row& r, RowLines& out, size_t most)
 {
     out = {};
-    size_t most = (size_t)kRowLines, at = r.secondary.size() + 1;
+    size_t at = r.secondary.size() + 1;
     bool label = r.kind == Row::Label;
-    if ((r.kind != Row::Item && !label) || most < 2 || r.primary.size() + at + r.album.size() >= 0xFFFF)
+    if ((r.kind != Row::Item && !label) || r.primary.size() + at + r.album.size() >= 0xFFFF)
         return;
     thread_local TextBlock b;
     std::pair<size_t, size_t> ln[kRowLines];
@@ -1066,6 +1023,8 @@ void list_row_lines(Fonts& f, const Row& r, RowLines& out)
     }
     keep(1, ss);
 }
+
+void track_row_line(Fonts& f, int, const Row& r, RowLines& out) { list_row_lines(f, r, out, 1); }
 
 void fit_label_path(Fonts& f, Row& r)
 {
@@ -1946,28 +1905,6 @@ int mark_drop(Fonts& f, const TextStyle& ts, const std::string& s, int x64, Rect
     if (top)
         *top = base + drop + t;
     return drop;
-}
-
-bool HeadLines::lay(Fonts& f, const TextStyle& st, std::string_view s, int width64)
-{
-    bool now_ready = f.faces_ready();
-    if (s != text || st.px != px || width64 != w64 || (now_ready && !ready) || !b.complete) {
-        text.assign(s);
-        px = st.px;
-        w64 = width64;
-        ready = now_ready;
-        wrap_block(f, st, text, width64, {1, (size_t)(tok::nameLines >> kFxBits)}, b);
-        first = b.lines.empty() ? text : text.substr(b.lines[0].first, b.lines[0].second - b.lines[0].first);
-    }
-    int was = grow;
-    grow = (std::max(1, (int)b.lines.size()) - 1) * (f.ascent(st.px) + f.descent(st.px));
-    return grow != was;
-}
-
-bool HeadLines::draw(Canvas& c, Fonts& f, const TextStyle& st, int x64, int base, int a, Rect clip) const
-{
-    return clip.intersect(c.clip()).empty() ||
-           draw_block(c, f, st, text, b, x64, base, f.ascent(st.px) + f.descent(st.px), clip, false, kWhite, a);
 }
 
 bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& name, Rect t, int lines)

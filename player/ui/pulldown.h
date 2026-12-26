@@ -25,7 +25,7 @@ class PullDown {
 public:
     enum Item { Bluetooth, Wifi, Gain, Sleep, Dimmer, Brighter, Brightness, Prev, Play, Next, Track, kItems };
     enum LitFit { LitAll, LitOne, LitTwo };
-    static constexpr int kRects = kItems + 2 * (tok::nameLines >> kFxBits), kDirty = kItems + 1;
+    static constexpr int kRects = kItems + 2, kDirty = kItems + 1;
 
     struct Info {
         bool bt_on = true, wifi_on = true;
@@ -46,7 +46,7 @@ public:
         }
     };
 
-    PullDown();
+    PullDown() { glow_text_room(track_glow_, 2); }
     void open(int64_t now);
     void close(int64_t now);
     void later(int64_t d)
@@ -61,7 +61,7 @@ public:
         glow_.clear();
         back_glow_.clear();
     }
-    void set(const Info& i, Fonts& f);
+    void set(const Info& i) { info_ = i; }
     const Info& info() const { return info_; }
     bool visible(int64_t now) const { return shown_ && (fade_at_ < 0 || now < fade_at_ + panel_close_ms()); }
     bool closing() const { return fade_at_ >= 0; }
@@ -113,9 +113,8 @@ private:
     fx grid_top() const;
     fx ring_y() const;
     fx track_top() const;
-    void lay_track(Fonts& f) const;
     Rect exit_box(Fonts& f, int& x64, int& base) const;
-    void track_firsts(Fonts& f, int& tfirst, int& afirst, Rect& text) const;
+    void track_texts(Fonts& f, GlowText (&t)[2], Rect& text) const;
     int track_inks(Fonts& f, Rect* out, Rect& text, bool& whole) const;
     Rect track_lit(Fonts& f) const;
     PressGlow* glow_of(int item, fx lit, int64_t now);
@@ -129,10 +128,6 @@ private:
     bool drawn_ok_ = false;
     fx drawn_lit_[kItems] = {};
     int inset_ = 0;
-    mutable TextBlock track_b_[2];
-    mutable std::string track_s_[2];
-    mutable int track_px_[2] = {}, track_box_[2] = {}, track_lines_[2] = {1, 1}, track_room64_ = 0;
-    mutable bool track_set_ = false, track_ready_ = false, track_ok_ = false;
     std::vector<GlowText> track_glow_;
     PressSlots press_;
     PressGlow glow_, back_glow_;

@@ -1127,11 +1127,11 @@ void Fonts::run_into(GlyphRun& r, const TextStyle& st, std::string_view s, Dir d
     run_into(r, st, *l, 0, l->text.size());
 }
 
-void Fonts::run_into(GlyphRun& r, const TextStyle& st, std::string_view s, size_t b, size_t e, Dir d, int keep)
+void Fonts::run_into(GlyphRun& r, const TextStyle& st, std::string_view s, size_t b, size_t e, Dir d)
 {
     if (st.ink_cap)
-        return run_into(r, capped(st, s), s, b, e, d, keep);
-    std::shared_ptr<const TextLayout> l = find_layout(st, s, d, band_, keep);
+        return run_into(r, capped(st, s), s, b, e, d);
+    std::shared_ptr<const TextLayout> l = find_layout(st, s, d, band_, 1);
     run_into(r, st, *l, b, std::min(e, l->text.size()));
 }
 

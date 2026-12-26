@@ -510,7 +510,7 @@ private:
         int win = -1, end = -1;
         bool waits = false;
         mutable Boxes lines;
-        mutable int info = -1, ink_row[2] = {-1, -1}, ink_x[2] = {};
+        mutable int ink_row[2] = {-1, -1}, ink_x[2] = {};
     };
     struct Item {
         std::string title, sub, value, number, time;
@@ -571,14 +571,13 @@ private:
     int track_title_x(const Side& sd) const;
     bool header(const Side& sd, std::string& word, std::string& count) const;
     void ring_find(Side& sd);
-    int info_base(const Side& sd) const;
     bool album_text(const Side& sd, std::string& title, std::string& artist, std::string& third) const;
     Rect line_box(int x0, int x1, int base, int px, int line) const;
-    void hero_title(const std::string& title, std::vector<std::string>& lines) const;
+    std::string hero_title(const std::string& s) const;
     std::string hero_sub(const std::string& s) const;
     int np_line(const TextStyle& st, const std::string& s, std::string& out) const;
-    int hero_boxes(const std::string& title, const std::string& artist, const std::string& third, bool each,
-                   Rect* out, int* ink = nullptr) const;
+    int hero_boxes(const std::string& title, const std::string& artist, const std::string& third, Rect* out,
+                   int* ink = nullptr) const;
     int np_boxes(const Slot& sl, Rect* out, int& row, int* ink = nullptr) const;
     int track_boxes(const Slot& sl, bool on_np, Rect* out, int& row, int* ink = nullptr) const;
     int page_boxes(const Side& sd, Rect* out, int* ink = nullptr) const;
@@ -690,7 +689,7 @@ private:
     void want(int cell, uint32_t id, bool track, uint64_t key = 0);
     void want_card(int cell);
     void write_cells();
-    void fit(const TextStyle& st, const std::string& s, int w64, size_t lines, std::vector<std::string>& out) const;
+    std::string fit(const TextStyle& st, const std::string& s, int w64) const;
     int draw_line(Canvas& c, const TextStyle& st, const std::string& s, int x, int base, uint32_t rgb,
                   bool right) const;
     int digit_w64(const TextStyle& st) const;

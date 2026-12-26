@@ -15,7 +15,6 @@ namespace {
 constexpr int ms(fx t) { return t >> kFxBits; }
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int kCols = 4;
-constexpr size_t kNameLines = (size_t)(tok::nameLines >> kFxBits);
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
@@ -76,8 +75,6 @@ PanelLook panel_close(int64_t e, PanelLook from)
     return {from.dy + (fx)((int64_t)tok::motion_panelOutSpeed * run / 1000), fx_mul(from.alpha, kOne - fade)};
 }
 
-PullDown::PullDown() { glow_text_room(track_glow_, 2 * kNameLines); }
-
 void PullDown::open(int64_t now)
 {
     in_from_ = visible(now) ? look(now) : panel_hidden();
@@ -86,13 +83,6 @@ void PullDown::open(int64_t now)
     shown_ = true;
     drawn_ok_ = false;
     press_.reset();
-}
-
-void PullDown::set(const Info& i, Fonts& f)
-{
-    Scope scope(Fit::Kept, "pull");
-    info_ = i;
-    lay_track(f);
 }
 
 void PullDown::close(int64_t now)
@@ -183,32 +173,23 @@ bool PullDown::lit_lasts(int64_t now) const
 
 int PullDown::track_inks(Fonts& f, Rect* out, Rect& text, bool& whole) const
 {
-    int firsts[2] = {};
-    track_firsts(f, firsts[0], firsts[1], text);
-    const TextStyle st[2] = {track_title().style(), track_artist().style()};
-    const std::string* s[2] = {&info_.title, &info_.artist};
+    GlowText t[2];
+    track_texts(f, t, text);
     int n = 0;
     whole = true;
-    for (int i : {1, 0})
-        for (size_t k = 0; k < track_b_[i].lines.size() && k < kNameLines; k++) {
-            const std::pair<size_t, size_t>& l = track_b_[i].lines[k];
-            if (l.first >= l.second)
-                continue;
-            bool inked = false;
-            thread_local GlowText t;
-            t.st = st[i];
-            t.x64 = to64(tok::edge);
-            t.base = firsts[i] + (int)k * track_box_[i];
-            glow_line(t, *s[i], l.first, l.second);
-            out[n++] = line_ink_box(f, t, &inked);
-            whole = whole && inked;
-        }
+    for (int i : {1, 0}) {
+        if (t[i].s.empty())
+            continue;
+        bool inked = false;
+        out[n++] = line_ink_box(f, t[i], &inked);
+        whole = whole && inked;
+    }
     return n;
 }
 
 Rect PullDown::track_lit(Fonts& f) const
 {
-    Rect lines[2 * kNameLines], text, u;
+    Rect lines[2], text, u;
     bool whole = false;
     int n = track_inks(f, lines, text, whole);
     for (int i = 0; i < n; i++)
@@ -270,28 +251,26 @@ int PullDown::item_rects(Fonts& f, GlyphCache& g, Rect* out) const
         put(cv.w > 0 ? Rect{x0, y0, x0 + cv.w, y0 + cv.h}.grow(1) : box_of(i));
     }
     put(cell(Play).grow(1));
-    Rect lines[2 * kNameLines], text;
+    Rect lines[2], text;
     bool whole = false;
     int nl = track_inks(f, lines, text, whole);
-    if (whole && track_b_[0].runs.empty() && track_b_[1].runs.empty()) {
+    if (whole && bidi_plain(info_.title, Dir::Auto) && bidi_plain(info_.artist, Dir::Auto)) {
         for (int i = 0; i < nl; i++)
             put(lines[i].intersect(text));
         return n;
     }
-    int firsts[2] = {};
-    track_firsts(f, firsts[0], firsts[1], text);
-    const TextStyle st[2] = {track_title().style(), track_artist().style()};
+    GlowText t[2];
+    track_texts(f, t, text);
     Rect u;
     int above = 0, below = 0;
-    for (int i : {1, 0})
-        for (size_t k = 0; k < track_b_[i].lines.size(); k++) {
-            if (track_b_[i].lines[k].first >= track_b_[i].lines[k].second)
-                continue;
-            int b = firsts[i] + (int)k * track_box_[i];
-            above = u.empty() ? track_box_[i] : above;
-            below = track_box_[i];
-            u = u.unite(Rect{text.x0, b - f.ascent(st[i].px), text.x1, b + f.descent(st[i].px)});
-        }
+    for (int i : {1, 0}) {
+        if (t[i].s.empty())
+            continue;
+        int up = f.ascent(t[i].st.px), down = f.descent(t[i].st.px);
+        above = u.empty() ? up + down : above;
+        below = up + down;
+        u = u.unite(Rect{text.x0, t[i].base - up, text.x1, t[i].base + down});
+    }
     if (!u.empty())
         put(Rect{u.x0, u.y0 - above, u.x1, u.y1 + below}.intersect(text));
     return n;
@@ -387,30 +366,6 @@ fx PullDown::ring_y() const { return canvas_h() - tok::overlayBottomMargin - tok
 
 fx PullDown::track_top() const { return grid_top() + 2 * tok::kb_keyW + tok::qpGutter; }
 
-void PullDown::lay_track(Fonts& f) const
-{
-    const TextStyle st[2] = {track_title().style(), track_artist().style()};
-    const std::string* s[2] = {&info_.title, &info_.artist};
-    int room64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
-    bool ready = f.faces_ready();
-    if (track_set_ && track_ok_ && track_ready_ == ready && track_room64_ == room64 && track_px_[0] == st[0].px &&
-        track_px_[1] == st[1].px && track_s_[0] == info_.title && track_s_[1] == info_.artist)
-        return;
-    bool ok = true;
-    for (int i = 0; i < 2; i++) {
-        wrap_block(f, st[i], *s[i], room64, {1, kNameLines}, track_b_[i]);
-        track_box_[i] = f.ascent(st[i].px) + f.descent(st[i].px);
-        track_lines_[i] = std::max(1, (int)track_b_[i].lines.size());
-        track_px_[i] = st[i].px;
-        track_s_[i] = *s[i];
-        ok = ok && track_b_[i].complete;
-    }
-    track_room64_ = room64;
-    track_ready_ = ready;
-    track_ok_ = ok;
-    track_set_ = true;
-}
-
 Rect PullDown::exit_box(Fonts& f, int& x64, int& base) const
 {
     TextStyle ls = role::overlayLabel.style();
@@ -420,12 +375,18 @@ Rect PullDown::exit_box(Fonts& f, int& x64, int& base) const
     return label.grow(2);
 }
 
-void PullDown::track_firsts(Fonts& f, int& tfirst, int& afirst, Rect& text) const
+void PullDown::track_texts(Fonts& f, GlowText (&t)[2], Rect& text) const
 {
-    lay_track(f);
-    int tb = px(ring_y() - tok::overlayRing / 2 - tok::gutter) - f.descent(track_title().style().px);
-    tfirst = tb - (track_lines_[0] - 1) * track_box_[0];
-    afirst = tfirst - px(tok::overlayTextPitch) - (track_lines_[1] - 1) * track_box_[1];
+    const TextStyle st[2] = {track_title().style(), track_artist().style()};
+    const std::string* s[2] = {&info_.title, &info_.artist};
+    int room64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
+    int base = px(ring_y() - tok::overlayRing / 2 - tok::gutter) - f.descent(st[0].px);
+    for (int i = 0; i < 2; i++) {
+        t[i].st = st[i];
+        t[i].s = one_line(f, st[i], *s[i], room64);
+        t[i].x64 = to64(tok::edge);
+        t[i].base = base - i * px(tok::overlayTextPitch);
+    }
     text = Rect{px(tok::edge), px(track_top()), px(canvas_w() - tok::edge), kPortraitH};
 }
 
@@ -449,10 +410,7 @@ Rect PullDown::cell(int item) const
         return value_box();
     case Track: {
         fx y1 = ring_y() - tok::overlayRing / 2 - tok::gutter;
-        Rect r = box(tok::edge, y1 - tok::overlayTextPitch - role::toastTitle.size, canvas_w() - tok::edge, y1);
-        int more = (track_lines_[0] - 1) * track_box_[0] + (track_lines_[1] - 1) * track_box_[1];
-        r.y0 = std::max(r.y0 - more, px(track_top()));
-        return r;
+        return box(tok::edge, y1 - tok::overlayTextPitch - role::toastTitle.size, canvas_w() - tok::edge, y1);
     }
     default: {
         fx cx = canvas_w() / 2 + (item - Play) * tok::overlayGlyphOffset, r = tok::overlayRing / 2;
@@ -584,33 +542,20 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect
     }
     if (!clip(c, box_of(Track), d))
         return;
-    TextStyle ts = track_title().style(), as = track_artist().style();
-    int tfirst = 0, afirst = 0;
+    GlowText t[2];
     Rect text;
-    track_firsts(f, tfirst, afirst, text);
+    track_texts(f, t, text);
     fx tl = press ? press_.look(Track, now) : 0;
     PressGlow* tg = press ? glow_of(Track, tl, now) : nullptr;
     if (tg) {
-        const TextStyle* sts[2] = {&ts, &as};
-        const std::string* ss[2] = {&info_.title, &info_.artist};
-        const int firsts[2] = {tfirst, afirst};
         size_t n = 0;
-        glow_text_room(track_glow_, track_b_[0].lines.size() + track_b_[1].lines.size());
-        for (int i = 0; i < 2; i++)
-            for (size_t k = 0; k < track_b_[i].lines.size(); k++) {
-                const std::pair<size_t, size_t>& l = track_b_[i].lines[k];
-                GlowText& gt = track_glow_[n++];
-                gt.st = *sts[i];
-                glow_line(gt, *ss[i], l.first, l.second);
-                gt.x64 = to64(tok::edge);
-                gt.base = firsts[i] + (int)k * track_box_[i];
-            }
+        for (const GlowText& l : t)
+            if (!l.s.empty())
+                track_glow_[n++] = l;
         tg->draw(c, f, track_glow_, n, text, {}, 0);
     }
-    draw_block(c, f, ts, info_.title, track_b_[0], to64(tok::edge), tfirst, track_box_[0], text, false, kWhite,
-               alpha256(track_title().alpha));
-    draw_block(c, f, as, info_.artist, track_b_[1], to64(tok::edge), afirst, track_box_[1], text, false, kWhite,
-               alpha256(track_artist().alpha));
+    draw_clipped(c, f, t[0].st, t[0].s, t[0].x64, t[0].base, alpha256(track_title().alpha), text, {}, kWhite);
+    draw_clipped(c, f, t[1].st, t[1].s, t[1].x64, t[1].base, alpha256(track_artist().alpha), text, {}, kWhite);
 }
 
 void PullDown::warm_track(const std::string& artist, const std::string& title, bool buckets, std::vector<WarmText>& out)

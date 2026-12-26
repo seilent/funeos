@@ -417,12 +417,7 @@ void SvcPage::fresh_pane(int p)
     panes_[p] = ListView();
     if (mode_ == Mode::Artist && p == 0)
         return;
-    panes_[p].set_fonts(&fonts_, [](Fonts& f, int, const Row& r, RowLines& l) {
-        if (r.kind == Row::Grid)
-            grid_row_lines(f, r, tok::gridTile, l);
-        else
-            list_row_lines(f, r, l);
-    });
+    panes_[p].set_fonts(&fonts_, mode_ == Mode::Album ? RowMeasure(track_row_line) : RowMeasure());
 }
 
 SvcFeed& SvcPage::cur() { return levels_[mode_ == Mode::Artist ? 0 : (size_t)pivot_].back().feed; }
@@ -1262,7 +1257,7 @@ Rect SvcPage::focus_box(int row, int col)
     Scope scope(Fit::Std, "svc.grid");
     int tile = std_px(tok::gridTile);
     Rect t{x, top, x + tile, top + tile};
-    Rect cap{x, t.y1, t.x1, t.y1 + px(tok::tileCaptionBand) + p.slot(row).lines.add[0]};
+    Rect cap{x, t.y1, t.x1, t.y1 + px(tok::tileCaptionBand)};
     return t.grow(px(tok::focus_border)).unite(cap);
 }
 

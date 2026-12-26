@@ -77,7 +77,6 @@ constexpr const char* kOsName = "fune";
 constexpr const char* kHomeOrder[] = {"music",     "books",   "streaming", "bluetooth",
                                      "playlists", "history", "apps",      "settings"};
 static_assert(sizeof kHomeOrder / sizeof kHomeOrder[0] == kHomeRanks, "every Home order name has its rank");
-constexpr int kSubLines = (int)(sizeof kHomeOrder / sizeof kHomeOrder[0]) * (int)(tok::nameLines >> kFxBits);
 constexpr const char* kMusicSub = "albums artists playlists songs genres";
 constexpr const char* kMusicSubNoLists = "albums artists songs genres";
 constexpr const char* kHistorySub = "recent new";
@@ -369,6 +368,9 @@ bool row_parse(const std::string& s, int last, int& row)
 
 constexpr HomeLay kHome = home_lay();
 
+[[gnu::section(".saverstart.item_baseline")]]
+fx item_baseline(int i) { return kHome.first + i * kHome.pitch; }
+
 constexpr bool kPanFront = board::kMipPan && std::is_same_v<LiveF, X888>;
 constexpr bool kQpPans = board::kMipPan && !landscape();
 
@@ -530,7 +532,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     press_text_.ys.reserve((size_t)(tok::detailTitleLines >> kFxBits));
     press_glow_.reserve((size_t)(tok::detailTitleLines >> kFxBits));
     reserve_press_glow();
-    int step_h = std::max({px(tok::detailRow), px(tok::albcolPitch), px(grid_lay().pitch) + caption_most(),
+    int step_h = std::max({px(tok::detailRow), px(tok::albcolPitch), px(grid_lay().pitch),
                            px(tok::rowCollection) + 2 * (kRowLines - 1) * grown_line_px(), px(tok::rowSong),
                            px(sz().rowHeight), px(sz().settingsPitch)});
     backend_.fade_reserve((size_t)kPortraitW * (size_t)(step_h + 1 + 2 * px(tok::focus_border)));
@@ -4253,17 +4255,6 @@ int item_layer_h(const Role& r) { return 2 * (text_px(r.size) + item_pad()); }
 
 int item_pen_y(const Role& r) { return text_px(r.size) + item_pad(); }
 
-int hud_text_h(const Role& r)
-{
-    int p = r.style().px;
-    return p + p / 4 + 2;
-}
-
-int item_sub_layer_h()
-{
-    return item_layer_h(role::homeSubtitle) + ((tok::nameLines >> kFxBits) - 1) * hud_text_h(role::homeSubtitle);
-}
-
 constexpr int kFocusCols = 256, kPartFocus = -3;
 
 }
@@ -4272,6 +4263,12 @@ constexpr int kFocusCols = 256, kPartFocus = -3;
 namespace {
 
 constexpr uint32_t hud_layer(int key) { return (uint32_t)key | 1u << 16; }
+
+int hud_text_h(const Role& r)
+{
+    int p = r.style().px;
+    return p + p / 4 + 2;
+}
 
 int hud_digits_h(const Role& r)
 {
@@ -4282,8 +4279,7 @@ int hud_digits_h(const Role& r)
 int hud_line_h(const Role& r)
 {
     int p = r.style().px;
-    return (kHudInkTopMille * p + 999) / 1000 + (kHudInkBottomMille * p + 999) / 1000 +
-           (int)((tok::nameLines >> kFxBits) - 1) * hud_text_h(r);
+    return (kHudInkTopMille * p + 999) / 1000 + (kHudInkBottomMille * p + 999) / 1000;
 }
 
 constexpr int kHudCellDepth = 2;
@@ -4467,7 +4463,7 @@ std::string App::home_canvas_line()
 {
     int x1 = kPortraitW - (to64(kHome.text_x) >> 6);
     int nw = x1 + item_pad(), nh = item_layer_h(role::homeItem);
-    int sw = x1 - (to64(tok::homeSubtitleX) >> 6) + item_pad(), sh = item_sub_layer_h();
+    int sw = x1 - (to64(tok::homeSubtitleX) >> 6) + item_pad(), sh = item_layer_h(role::homeSubtitle);
     int64_t bytes = (int64_t)kHomeRanks * ((int64_t)nw * nh + (int64_t)sw * sh);
     char b[160];
     std::snprintf(b, sizeof b, "home item canvases %d of %dx%d and %d of %dx%d at 1 byte a pixel, %lld KiB", kHomeRanks,
@@ -4537,7 +4533,8 @@ std::string App::gpu_misfit(Fonts& fonts)
     bad = bad.empty() ? held("home glow", gw, item_layer_h(role::homeItem) + 2, GpuKind::Painted, 2, true) : bad;
     bad = bad.empty() ? held("home item", gw, item_layer_h(role::homeItem) + 2, GpuKind::Painted, 2, true) : bad;
     int sw = kPortraitW - (to64(kHome.text_x) >> 6) - (to64(tok::homeSubtitleX) >> 6) + item_pad() + 2;
-    bad = bad.empty() ? held("home subtitle", sw, item_sub_layer_h() + 2, GpuKind::Painted, 2, true) : bad;
+    int sh = item_layer_h(role::homeSubtitle) + 2;
+    bad = bad.empty() ? held("home subtitle", sw, sh, GpuKind::Painted, 2, true) : bad;
     {
         Scope qp(Fit::Kept, "qp");
         int side = kPlayingPx + 2 * tile_glow_reach() + 2;
@@ -4599,8 +4596,8 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsGlow] = {kPortraitW + 2, h0 + 2};
     s[kClsHomeGlow] = {kPortraitW + 2, h0 + 2};
     s[kClsHomeItem] = {kPortraitW + 2, h0 + 2};
-    s[kClsSub] = {kPortraitW + 2, item_sub_layer_h() + 2};
-    s[kClsHomeSub] = {kPortraitW + 2, item_sub_layer_h() + 2};
+    s[kClsSub] = {kPortraitW + 2, item_layer_h(role::homeSubtitle) + 2};
+    s[kClsHomeSub] = {kPortraitW + 2, item_layer_h(role::homeSubtitle) + 2};
     s[kClsWord] = {word_slot().x1, word_slot().y1 + word_slot(1).y1};
     s[kClsWord].top = word_slot().y1;
     s[kClsHead] = {gl::kScreenSlotW, std_px(tok::pivotTop) + 2};
@@ -4636,7 +4633,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsStrip0] = {3, gl::kScreenSlotH};
     s[kClsStrip1] = {3, gl::kScreenSlotH};
     s[kClsRowTail] = {gl::kScreenSlotW, gl::kTailRows + 2};
-    s[kClsMvSubs] = {kPortraitW * 3 / 2 + 2, kSubLines * (item_layer_h(role::homeSubtitle) + 2) + 2};
+    s[kClsMvSubs] = {kPortraitW * 3 / 2 + 2, kHomeRanks * (item_layer_h(role::homeSubtitle) + 2) + 2};
     auto lit = [](PullDown::LitFit f) {
         Rect r = PullDown::lit_reach(f);
         return GpuSlotSize{r.x1 + 2, r.y1 + 2};
@@ -5961,36 +5958,25 @@ pos64 App::home_view() const
     return (pos64)kHome.mark_y - tok::homeWatermarkGap - kHome.first + kHome.pitch;
 }
 
-[[gnu::section(".saverstart.item_baseline")]]
-fx App::item_baseline(int i) const
-{
-    fx y = kHome.first + i * kHome.pitch;
-    int m = std::min(i, (int)items_.size());
-    if (m > 0)
-        y += items_[(size_t)m - 1].above + items_[(size_t)m - 1].extra;
-    return y;
-}
-
 [[gnu::section(".saverstart.watermark_baseline")]]
 fx App::watermark_baseline() const
 {
-    return std::max(kHome.mark_y, item_baseline((int)items_.size()) - kHome.pitch + tok::homeWatermarkGap);
+    return std::max(kHome.mark_y, item_baseline((int)items_.size() - 1) + tok::homeWatermarkGap);
 }
 
 void App::home_limit()
 {
-    pos64 limit = (pos64)(item_baseline((int)items_.size()) - kHome.first) - home_view();
+    pos64 limit = (pos64)items_.size() * kHome.pitch - home_view();
     home_scroll_.set_limit(limit < kOne ? 0 : limit);
 }
 
 pos64 App::home_want(int item) const
 {
-    pos64 top = item_baseline(item) - kHome.first, end = item_baseline(item + 1) - kHome.first;
-    pos64 off = home_scroll_.target(), want = off;
+    pos64 top = (pos64)item * kHome.pitch, off = home_scroll_.target(), want = off;
     if (top < off)
         want = top;
-    else if (end > off + home_view())
-        want = end - home_view();
+    else if (top + kHome.pitch > off + home_view())
+        want = top + kHome.pitch - home_view();
     return want;
 }
 
@@ -6013,16 +5999,12 @@ void App::home_show(int item)
 
 void App::home_focus_after_scroll(int64_t now)
 {
-    auto at = [&](int i) { return (pos64)(item_baseline(i) - kHome.first); };
-    pos64 off = home_scroll_.aim(), end = off + home_view(), top = at(focus_);
-    if (top >= off && at(focus_ + 1) <= end)
+    pos64 off = home_scroll_.aim(), end = off + home_view(), top = (pos64)focus_ * kHome.pitch;
+    if (top >= off && top + kHome.pitch <= end)
         return;
-    int n = (int)items_.size(), first = 0;
-    while (first + 1 < n && at(first) < off)
-        first++;
-    int last = first;
-    while (last + 1 < n && at(last + 2) <= end)
-        last++;
+    int n = (int)items_.size();
+    int first = std::clamp((int)((off + kHome.pitch - 1) / kHome.pitch), 0, n - 1);
+    int last = std::clamp((int)(end / kHome.pitch) - 1, first, n - 1);
     move_focus(top < off ? first : last, now, false);
 }
 
@@ -11937,7 +11919,7 @@ int App::home_hit(const Event& in) const
         return -1;
     for (size_t i = 0; i < items_.size(); i++) {
         fx top = item_baseline((int)i) - tok::homeBarTop - off;
-        if (y >= top && y < item_baseline((int)i + 1) - tok::homeBarTop - off)
+        if (y >= top && y < top + kHome.pitch)
             return (int)i;
     }
     return -1;
@@ -11960,15 +11942,14 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
         if (!home || index < 0 || index >= (int)items_.size())
             return false;
         fx band = item_baseline(index) - tok::homeBarTop - home_off();
-        fx h = item_baseline(index + 1) - item_baseline(index);
-        y = std::clamp(band + h / 2, -reach, reach);
-        return band >= 0 && band + h <= bottom && home_hit({Ev::TouchDown, now_, x, y}) == index;
+        y = std::clamp(band + kHome.pitch / 2, -reach, reach);
+        return band >= 0 && band + kHome.pitch <= bottom && home_hit({Ev::TouchDown, now_, x, y}) == index;
     }
     case WalkTarget::Row: {
         const ListModel* m = lv ? lv->model() : nullptr;
         if (!m || index < 0 || index >= m->count())
             return false;
-        pos64 h = lv->cell_h ? lv->cell_h_at(index) : lv->row_h(index);
+        pos64 h = lv->cell_h ? lv->cell_h : lv->row_h(index);
         pos64 row = (pos64)lv->top() + lv->row_top(index) - lv->offset();
         y = (fx)std::clamp<pos64>(row + h / 2, -reach, reach);
         return row >= (pos64)lv->top() - lv->lift() && row + h <= lv->bottom() && lv->row_at(y) == index;
@@ -32323,10 +32304,10 @@ void App::home_measure(int64_t now)
     }
     bool dropped = false;
     for (Item& it : items_) {
-        fx was = it.drop, more = it.extra;
-        std::vector<std::pair<size_t, size_t>> cut = it.sub_b.lines;
+        fx was = it.drop;
+        std::string line = it.line;
         item_measure(it);
-        dropped = dropped || it.drop != was || it.extra != more || it.sub_b.lines != cut;
+        dropped = dropped || it.drop != was || it.line != line;
     }
     for (Item& it : items_aside_)
         item_measure(it);
@@ -33934,7 +33915,7 @@ void App::tick_at(int64_t now)
                 hold_posted_ = false;
             }
             if (!(i == pull_.info())) {
-                pull_.set(i, fonts_);
+                pull_.set(i);
                 pull_rest_take(pull_.info(), now);
             }
         }
@@ -37107,7 +37088,7 @@ void App::open_pulldown(int64_t now)
     }
     if (!pull_rests())
         status_refresh(now);
-    pull_.set(pulldown_info(now), fonts_);
+    pull_.set(pulldown_info(now));
     pull_.open(now);
     pull_drawn_ = {-kOne, -kOne};
 #ifdef FD_GL
@@ -38007,22 +37988,14 @@ void App::item_measure(Item& it)
 {
     Scope scope(Fit::Std, "home");
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
-    int room64 = to64(canvas_w()) - to64(kHome.text_x + tok::homeSubtitleX);
-    wrap_block(fonts_, ss, it.sub, room64, {1, (size_t)(tok::nameLines >> kFxBits)}, it.sub_b, 0);
-    size_t n = it.sub_b.lines.size();
+    it.line = one_line(fonts_, ss, it.sub, to64(canvas_w()) - to64(kHome.text_x + tok::homeSubtitleX));
     it.name_w64 = fonts_.width64(ts, it.name);
-    it.sub_w64 = 0;
-    for (int w : it.sub_b.width64)
-        it.sub_w64 = std::max(it.sub_w64, w);
-    it.sub_gap = fonts_.ascent(ss.px) + fonts_.descent(ss.px);
-    it.sub_more = n > 1 ? (int)(n - 1) * it.sub_gap : 0;
-    it.extra = fx_div(fx_int(it.sub_more), ppu());
+    it.sub_w64 = fonts_.width64(ss, it.line.c_str());
     it.drop = tok::homeSubtitleDrop;
-    if (*it.sub && n) {
-        std::string line(it.sub + it.sub_b.lines[0].first, it.sub + it.sub_b.lines[0].second);
+    if (*it.sub) {
         int left = 0, right = 0, top = 0, bottom = 0;
-        fonts_.ink64(ss, line.c_str(), left, right);
-        fonts_.ink_rows(ss, line.c_str(), top, bottom);
+        fonts_.ink64(ss, it.line.c_str(), left, right);
+        fonts_.ink_rows(ss, it.line.c_str(), top, bottom);
         int x0 = to64(tok::homeSubtitleX) + left, x1 = to64(tok::homeSubtitleX) + right;
         int y0 = item_sub_drop(it) + top;
         GlyphRun run = fonts_.run(ts, it.name, Dir::Auto);
@@ -38038,7 +38011,6 @@ void App::item_measure(Item& it)
         }
     }
     item_versions();
-    home_limit();
 }
 
 [[gnu::section(".saverstart.item_sub_drop")]]
@@ -38052,7 +38024,7 @@ Rect App::item_rect(const Item& it, int x64, int base) const
 {
     Scope scope(Fit::Std, "home");
     int ip = text_px(role::homeItem.size), low = it.edge.at(fonts_, role::homeSubtitle.style(), it.sub).down - 1;
-    int sub_base = base + item_sub_drop(it) + it.sub_more;
+    int sub_base = base + item_sub_drop(it);
     int x = x64 >> 6;
     int reach = home_glow_reach();
     int w = std::max(it.name_w64 + 64 * reach, to64(tok::homeSubtitleX) + it.sub_w64) >> 6;
@@ -38155,8 +38127,8 @@ bool App::item_part(Canvas* c, AlphaRows* o, const Item& it, int part, int x64, 
     if (part) {
         TextStyle ss = role::homeSubtitle.style();
         int sx = x64 + to64(tok::homeSubtitleX), sy = base + item_sub_drop(it);
-        return c ? draw_block(*c, fonts_, ss, it.sub, it.sub_b, sx, sy, it.sub_gap, c->clip(), false, kWhite, a)
-                 : cover_block(*o, fonts_, ss, it.sub, it.sub_b, sx, sy, it.sub_gap, o->clip, false);
+        return c ? fonts_.draw(*c, ss, it.line.c_str(), sx, sy, kWhite, a)
+                 : fonts_.cover(*o, ss, it.line.c_str(), sx, sy);
     }
     return c ? fonts_.draw(*c, role::homeItem.style(), it.name, x64, base, kWhite, a)
              : fonts_.cover(*o, role::homeItem.style(), it.name, x64, base);
@@ -39250,7 +39222,7 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
         if (!*it.sub)
             return false;
         int sy = a.item_sub_drop(it) - item_pen_y(role::homeSubtitle);
-        e.r = Rect{(to64(tok::homeSubtitleX) >> 6) - item_pad(), sy, x1, sy + item_sub_layer_h()};
+        e.r = Rect{(to64(tok::homeSubtitleX) >> 6) - item_pad(), sy, x1, sy + item_layer_h(role::homeSubtitle)};
     } else {
         e.r = name;
     }
@@ -40112,19 +40084,12 @@ void App::item_versions()
 {
     size_t n = items_.size();
     item_key_.resize(n);
-    fx above = 0;
-    for (Item& it : items_) {
-        it.above = above;
-        above += it.extra;
-    }
     uint32_t ranks = 0;
     auto keyed = [&](const Item& it) {
         int r = home_rank(it.name);
         bool fresh = !((item_ranks_ >> r) & 1);
         ranks |= 1u << r;
-        uint64_t cut = it.sub_b.lines.empty() ? 0 : it.sub_b.lines[0].second;
-        uint64_t look = (uint64_t)(uint32_t)it.drop | cut << 32, more = (uint64_t)it.sub_more;
-        uint64_t name = hash64(it.name), sub = hash64(it.name, hash64(it.sub, look) ^ more);
+        uint64_t name = hash64(it.name), sub = hash64(it.name, hash64(it.line, (uint64_t)(uint32_t)it.drop));
         if (fresh || name != name_key_[r]) {
             name_key_[r] = name;
             item_bump(r, 0);
@@ -41161,7 +41126,7 @@ static_assert(op_ids(OpFamily::MoveHome).count == 5 + layer_ids(LayerBlock::Home
               "the move home ops hold the peek, the mark, the ring parts and every item layer");
 static_assert(2 * (sizeof kHomeOrder / sizeof kHomeOrder[0]) <= layer_ids(LayerBlock::HomeItems).count,
               "every Home item name has its name and subtitle layers in the Home items block");
-static_assert(kSubLines <= op_ids(OpFamily::MoveSubs).count, "every Home subtitle line has its T7 strip op id");
+static_assert(kHomeRanks <= op_ids(OpFamily::MoveSubs).count, "every Home subtitle line has its T7 strip op id");
 
 bool np_layered(int part)
 {
@@ -45478,8 +45443,7 @@ int App::slot_unit(int l) { return std::max(l, std_px(fx_div(fx_int(l), fx_int(3
 int App::pivrow_rows()
 {
     Scope scope(page_fit(PageId::Artist), "move");
-    int grow = ((tok::nameLines >> kFxBits) - 1) * hud_text_h(role::detailName);
-    return std::max(slot_unit(124), std_px(fx_div(fx_int(124), fx_int(3))) + grow);
+    return slot_unit(124) + role::detailName.style().px / 4;
 }
 
 int App::word_set(int g) const
@@ -45761,7 +45725,7 @@ void App::np_page_stamps(PageId id, UnderKey& k)
         uint32_t album = album_.album(), grid = 0, large = 0;
         CoverTile g = tiles_.album_cover(album, std_px(kGridTile), &grid);
         CoverTile l = tiles_.album_cover(album, std_px(tok::tileL), &large);
-        k.frame = stamp_mix({k.frame, album, (uint64_t)g, grid, (uint64_t)l, large, (uint64_t)album_.head_u()});
+        k.frame = stamp_mix({k.frame, album, (uint64_t)g, grid, (uint64_t)l, large});
     }
     if (k.count <= 0 || last - k.first + 1 > kUnderRows)
         return;
@@ -47280,8 +47244,7 @@ Rect App::line_band(PageId id)
         return {};
     Scope scope(page_fit(id), "move");
     int drop = std::max(0, id == PageId::Artist ? artist_.name_dy() : svc_artist_.name_dy());
-    int grow = id == PageId::Artist ? artist_.name_grow() : 0;
-    int least = px(tok::detailNameBaseline) + drop + grow + fonts_.descent(role::detailName.style().px) + 1;
+    int least = px(tok::detailNameBaseline) + drop + fonts_.descent(role::detailName.style().px) + 1;
     int top = px(tok::pivotTop), most = std::max(least, top + pivrow_rows() - 2);
     Rect name = id == PageId::Artist ? artist_.name_band() : svc_artist_.name_band();
     return Rect{0, top, kPortraitW, std::min(name.y1, most)};
@@ -48624,15 +48587,9 @@ void App::turn_sub_bands(int64_t at)
 void App::home_sub_lines(const std::vector<Rec>& recs, std::vector<size_t>& out)
 {
     out.clear();
-    size_t rows = 0;
-    for (size_t i = 0; i < recs.size() && i < items_.size(); i++) {
-        if (items_[i].sub_w64 <= 0 || home_sub_row(recs[i], items_[i]).empty())
-            continue;
-        rows += items_[i].sub_b.lines.size();
-        if (rows > (size_t)kSubLines)
-            break;
-        out.push_back(i);
-    }
+    for (size_t i = 0; i < recs.size() && i < items_.size() && out.size() < (size_t)kHomeRanks; i++)
+        if (items_[i].sub_w64 > 0 && !home_sub_row(recs[i], items_[i]).empty())
+            out.push_back(i);
 }
 
 bool App::home_sub_strip(int64_t at)
@@ -48642,10 +48599,6 @@ bool App::home_sub_strip(int64_t at)
     home_recs(at, recs);
     std::vector<size_t> lines;
     home_sub_lines(recs, lines);
-    std::vector<std::pair<size_t, size_t>> rows;
-    for (size_t i : lines)
-        for (size_t k = 0; k < items_[i].sub_b.lines.size(); k++)
-            rows.push_back({i, k});
     TextStyle ss = role::homeSubtitle.style();
     int x64 = to64(tok::homeTextX) + to64(tok::homeSubtitleX), asc = 0, low = 0;
     for (size_t i : lines) {
@@ -48655,10 +48608,10 @@ bool App::home_sub_strip(int64_t at)
     }
     int row = std::min(asc + low, item_layer_h(role::homeSubtitle));
     int w = kPortraitW;
-    for (auto [i, k] : rows)
-        w = std::max(w, (x64 + items_[i].sub_b.width64[k] + 63) / 64 + 2);
+    for (size_t i : lines)
+        w = std::max(w, (x64 + items_[i].sub_w64 + 63) / 64 + 2);
     w = std::min(w, kPortraitW * 3 / 2);
-    int h = row * (int)rows.size();
+    int h = row * (int)lines.size();
     sub_homes_.clear();
     if (h <= 0) {
         sub_srcs_.clear();
@@ -48669,18 +48622,14 @@ bool App::home_sub_strip(int64_t at)
     auto mix = [&](uint64_t v) { key = (key ^ v) * 1099511628211ull; };
     for (int v : {(int)ss.weight, ss.px, ss.track64, (int)ss.tcase, w, asc, row, x64})
         mix((uint64_t)(int64_t)v);
-    std::vector<std::string> text(rows.size());
-    for (size_t r = 0; r < rows.size(); r++) {
-        auto [i, k] = rows[r];
+    for (size_t i : lines) {
         const Item& it = items_[i];
-        int drop = item_sub_drop(it), base = recs[i].base + drop + (int)k * it.sub_gap;
+        int drop = item_sub_drop(it), base = recs[i].base + drop;
         sub_homes_.push_back(Rect{0, base - asc, w, base - asc + row});
-        text[r].assign(it.sub + it.sub_b.lines[k].first, it.sub + it.sub_b.lines[k].second);
         mix(i);
-        mix(k);
         mix((uint64_t)(int64_t)drop);
         mix((uint64_t)(int64_t)recs[i].v);
-        for (unsigned char ch : text[r])
+        for (unsigned char ch : it.line)
             mix(ch);
         mix(0x100);
     }
@@ -48695,25 +48644,19 @@ bool App::home_sub_strip(int64_t at)
     int budget = fonts_.budget(), press = fonts_.press_budget();
     fonts_.begin_frame(-1);
     bool drawn = true;
-    for (size_t r = 0; r < rows.size(); r++) {
-        auto [i, k] = rows[r];
-        const TextBlock& b = items_[i].sub_b;
+    for (size_t r = 0; r < lines.size(); r++) {
         Rect s{0, row * (int)r, w, row * (int)(r + 1)};
         c.set_bound(s);
         c.set_clip(s);
-        int y = s.y0 + asc, a = recs[i].v;
-        drawn = (k < b.runs.size() ? fonts_.draw(c, b.runs[k], x64, y, kWhite, a)
-                                   : fonts_.draw(c, ss, text[r].c_str(), x64, y, kWhite, a)) &&
-                drawn;
+        drawn = fonts_.draw(c, ss, items_[lines[r]].line.c_str(), x64, s.y0 + asc, kWhite, recs[lines[r]].v) && drawn;
     }
     fonts_.set_budget(budget, press);
     subs_owed_ = !drawn || fonts_.owed_epoch() != epoch || fonts_.deferrals() != deferred;
     sub_srcs_.clear();
-    for (size_t r = 0; r < rows.size(); r++) {
+    for (size_t r = 0; r < lines.size(); r++) {
         int y0 = row * (int)r;
         Rect ink{0, y0, w, y0 + row};
-        if (rows[r].second >= items_[rows[r].first].sub_b.runs.size() &&
-            !fonts_.line_box(ss, text[r].c_str(), x64, y0 + asc, ink)) {
+        if (!fonts_.line_box(ss, items_[lines[r]].line.c_str(), x64, y0 + asc, ink)) {
             subs_owed_ = true;
             ink = Rect{0, y0, w, y0 + row};
         }
@@ -50453,7 +50396,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         if (m.to == PageId::Album) {
             int top = n > 0 ? std::clamp(y[0], hy, kPortraitH) : kPortraitH;
             int art = std::clamp(album_.art_rect().y0, hy, top);
-            int mid = std::clamp((px(tok::npTextTop) + px(tok::npAlbumBaseline)) / 2 + album_.artist_grow(), hy, art);
+            int mid = std::clamp((px(tok::npTextTop) + px(tok::npAlbumBaseline)) / 2, hy, art);
             m.np_cut.push_back({0, hy, kPortraitW, mid});
             m.np_cut.push_back({0, mid, kPortraitW, art});
         }
@@ -50501,7 +50444,7 @@ void App::page_bands(PageId id, std::vector<Rect>& r, std::vector<Part>& p)
     band(0, hy, Part::NpUHeader);
     if (id == PageId::Album) {
         int art = std::clamp(album_.art_rect().y0, hy, top);
-        int mid = std::clamp((px(tok::npTextTop) + px(tok::npAlbumBaseline)) / 2 + album_.artist_grow(), hy, art);
+        int mid = std::clamp((px(tok::npTextTop) + px(tok::npAlbumBaseline)) / 2, hy, art);
         band(hy, mid, Part::NpUArtist);
         band(mid, art, Part::NpUHeader);
         head = art;
@@ -52149,7 +52092,7 @@ Rect App::home_sub_row(const Rec& r, const Item& it)
     Scope scope(Fit::Std, "home");
     const LineEdge& e = it.edge.at(fonts_, role::homeSubtitle.style(), it.sub);
     int base = r.base + item_sub_drop(it);
-    return Rect{0, base - e.up, kPortraitW, base + it.sub_more + e.down}.intersect(kScreen);
+    return Rect{0, base - e.up, kPortraitW, base + e.down}.intersect(kScreen);
 }
 
 [[gnu::section(".saverstart.np_home_render")]]
@@ -55650,7 +55593,7 @@ void App::pull_rest_take(const PullDown::Info& i, int64_t now)
     bool shape = fresh || i.artist != was.artist || i.title != was.title;
     if (!open)
         pull_rest_.open(now);
-    pull_rest_.set(i, fonts_);
+    pull_rest_.set(i);
     Rect d[PullDown::kDirty] = {kScreen};
     int n = fresh ? 1 : pull_rest_.dirty(now, d);
     pull_rest_.mark_drawn();
@@ -56393,7 +56336,7 @@ void App::pull_layer_prep(int64_t now)
         return;
     PullDown pd = pull_;
     status_refresh(now);
-    pd.set(pulldown_info(now), fonts_);
+    pd.set(pulldown_info(now));
     pd.open(now);
     uint32_t epoch = fonts_.owed_epoch();
     {

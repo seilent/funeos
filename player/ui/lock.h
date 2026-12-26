@@ -19,7 +19,7 @@ namespace fd {
 
 class LockPage {
 public:
-    LockPage(Fonts& f, TileCache& t, GlyphCache& g);
+    LockPage(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
     void show(int64_t now, bool whole = true);
     void set_phone_art(const PhoneArt* a, const BtPhone* p)
     {
@@ -53,7 +53,7 @@ public:
     Rect lyric_rect() const;
     int lyric_slot(int64_t now) const;
     int lyric_a(int64_t now) const;
-    uint32_t lyric_ver(int slot) const;
+    uint32_t lyric_ver(int slot) const { return line_ver_[slot]; }
     bool lyric_on(int slot) const { return !line_[slot].s.empty(); }
     bool lyric_paint(Canvas& c, int slot, int ox, int oy, int a);
     static void warm(const std::string& title, const std::string& artist, const std::string& album,
@@ -86,8 +86,6 @@ private:
         GlyphRun run;
     };
     void lay(Line& l);
-    void lay_text() const;
-    void firsts(int (&first)[3]) const;
     fx lyric_alpha(int64_t now) const;
     void ground(Canvas& c, Rect r);
 
@@ -108,11 +106,6 @@ private:
     bool full_ = true, text_dirty_ = false, art_dirty_ = false, art_owed_ = false;
     bool retry_ = false;
     uint32_t text_gen_ = 0;
-    mutable TextBlock text_b_[3];
-    mutable int lay_px_[3] = {}, box_[3] = {}, lines_[3] = {1, 1, 1}, room64_ = 0, lift_ = 0;
-    mutable uint32_t lay_gen_ = 0, lift_gen_ = 0;
-    mutable bool lay_set_ = false, lay_ready_ = false, lay_ok_ = false;
-    int drawn_lift_ = 0;
     bool drag_ = false, commit_ = false;
     int64_t commit_at_ = 0;
     fx off_ = 0, base_ = 0, py0_ = 0, x0_ = 0, y0_ = 0;

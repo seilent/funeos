@@ -737,8 +737,6 @@ albcolRingInset 20.7 u
 albcolRingDrop 22.5 u
 albcolTextGap 6 u
 albcolTitleTop 26.9 u
-albcolTitlePitch 19.6 u
-albcolTitleLines 2 count
 albcolArtistPitch 15 u
 albcolTrackDrop 12 u
 albcolTrackPitch 12 u

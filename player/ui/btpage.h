@@ -41,7 +41,7 @@ public:
         bool operator!=(const HRow& o) const { return !(*this == o); }
     };
 
-    BtPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g), eq_(f) { glow_text_room(phone_text_, kRowLines); }
+    BtPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g), eq_(f) { glow_text_room(phone_text_, 1); }
     void start();
     void set_send(BtSend* s) { send_ = s; }
     void set_eq(EqStore* s) { eqs_ = s; }
@@ -355,9 +355,6 @@ private:
     const char* row_sub(int i) const;
     void lay() const;
     const Row& phone_laid() const;
-    void lay_name();
-    fx state_base() const;
-    fx row_top() const;
     fx settings_mix(int row, int64_t now) const;
     void settings_touch(HeldRows& out, int64_t now) const;
     void phone_touch(HeldRows& out, int64_t now) const;
@@ -394,7 +391,6 @@ private:
     mutable uint64_t laid_key_ = 0, phone_key_ = 0;
     mutable bool laid_ = false;
     mutable Row phone_row_;
-    HeadLines name_l_;
     Tween settings_mix_;
     Rows rows_, phones_;
     ListView list_, phones_list_;

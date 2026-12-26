@@ -630,7 +630,7 @@ std::string one_line(Fonts& f, const TextStyle& st, const std::string& s, int wi
     return rows.empty() ? s : s.substr(rows[0].first, rows[0].second - rows[0].first);
 }
 
-void line_run(GlyphRun& out, Fonts& f, const TextStyle& st, std::string_view s, size_t b, size_t e, int keep)
+void line_run(GlyphRun& out, Fonts& f, const TextStyle& st, std::string_view s, size_t b, size_t e)
 {
     size_t at = 0;
     while (s.size() > kBidiParaMax) {
@@ -643,7 +643,7 @@ void line_run(GlyphRun& out, Fonts& f, const TextStyle& st, std::string_view s, 
         at += skip;
         s.remove_prefix(skip);
     }
-    f.run_into(out, st, s, b - at, e - at, Dir::Auto, keep);
+    f.run_into(out, st, s, b - at, e - at, Dir::Auto);
 }
 
 size_t wrap_text(std::vector<std::string>& out, Fonts& f, const TextStyle& st, std::string_view s, int width64,
@@ -666,45 +666,24 @@ void block_room(TextBlock& b, size_t n)
     b.runs.reserve(n);
 }
 
-template <class Line>
-static bool block_lines(std::string_view s, const TextBlock& b, int x64, int first_base, int gap, bool right,
-                        size_t from, Line line)
+bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
+                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256, size_t from)
 {
     thread_local std::string probe;
+    Rect keep = c.clip();
+    c.set_clip(clip.intersect(keep));
     bool ok = b.complete;
     for (size_t i = from; i < b.lines.size(); i++) {
         int x = right ? x64 - b.width64[i] : x64, base = first_base + (int)i * gap;
         if (i < b.runs.size()) {
-            ok = line(&b.runs[i], nullptr, x, base) && ok;
+            ok = f.draw(c, b.runs[i], x, base, rgb, a256) && ok;
             continue;
         }
         probe.assign(s.substr(b.lines[i].first, b.lines[i].second - b.lines[i].first));
-        ok = line(nullptr, probe.c_str(), x, base) && ok;
+        ok = f.draw(c, st, probe.c_str(), x, base, rgb, a256) && ok;
     }
-    return ok;
-}
-
-bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
-                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256, size_t from)
-{
-    Rect keep = c.clip();
-    c.set_clip(clip.intersect(keep));
-    auto line = [&](const GlyphRun* r, const char* t, int x, int base) {
-        return r ? f.draw(c, *r, x, base, rgb, a256) : f.draw(c, st, t, x, base, rgb, a256);
-    };
-    bool ok = block_lines(s, b, x64, first_base, gap, right, from, line);
     c.set_clip(keep);
     return ok;
-}
-
-bool cover_block(AlphaRows& o, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
-                 int first_base, int gap, Rect clip, bool right, size_t from)
-{
-    AlphaRows in{o.rows, o.stride, clip.intersect(o.clip)};
-    auto line = [&](const GlyphRun* r, const char* t, int x, int base) {
-        return r ? f.cover(in, *r, x, base) : f.cover(in, st, t, x, base);
-    };
-    return block_lines(s, b, x64, first_base, gap, right, from, line);
 }
 
 }

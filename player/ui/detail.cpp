@@ -505,8 +505,8 @@ void ArtistPage::start()
 {
     chrome_.measure(fonts_, "artists", {"albums", "songs"});
     panes_[1].set_fonts(&fonts_);
-    panes_[0].attach(&albums_, kept_u(tok::detailRow), rows_top_u(), content_bottom());
-    panes_[1].attach(&songs_, tok::rowSong, rows_top_u(), content_bottom());
+    panes_[0].attach(&albums_, kept_u(tok::detailRow), kept_u(tok::detailRowsTop), content_bottom());
+    panes_[1].attach(&songs_, tok::rowSong, kept_u(tok::detailRowsTop), content_bottom());
     panes_[0].press_rows = panes_[1].press_rows = true;
     panes_[0].art_rows = true;
     albums_.lit = &lit_;
@@ -545,8 +545,6 @@ void ArtistPage::open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_
     head(homed);
     snap_ = std::move(s);
     load(artist);
-    if (lay_name())
-        retop(now);
     lit_.update(songs_.player, snap_, nullptr);
     for (int i = 0; i < 2; i++) {
         panes_[i].reset_model(i ? (const ListModel*)&songs_ : &albums_, now, 0);
@@ -571,8 +569,6 @@ void ArtistPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
     snap_ = std::move(s);
     uint32_t found = snap_ ? artist_of_key(*snap_, list_ && list_->of(snap_) ? list_.get() : nullptr, key_) : kNone;
     load(found);
-    if (lay_name())
-        retop(now);
     lit_.update(songs_.player, snap_, nullptr);
     for (int i = 0; i < 2; i++)
         panes_[i].reset_model(i ? (const ListModel*)&songs_ : &albums_, now, keys[i]);
@@ -600,32 +596,6 @@ void ArtistPage::release(int64_t now)
     key_ = 0;
     for (int i = 0; i < 2; i++)
         panes_[i].reset_model(i ? (const ListModel*)&songs_ : &albums_, now, 0);
-}
-
-bool ArtistPage::lay_name()
-{
-    return name_.lay(fonts_, role::detailName.style(), snap_ ? artist_name(*snap_, artist_) : "",
-                     kPortraitW * 64 - to64(tok::hubEdge));
-}
-
-void ArtistPage::retop(int64_t now)
-{
-    for (ListView& p : panes_) {
-        const ListModel* m = p.model();
-        uint64_t key = p.focus_key();
-        pos64 off = p.offset();
-        p.attach(m, p.pitch(), rows_top_u(), p.bottom());
-        p.reset_model(m, now, key);
-        p.scroll().set(std::clamp<pos64>(off, 0, p.scroll().limit()));
-    }
-    dirty_ = true;
-}
-
-bool ArtistPage::step(int64_t now)
-{
-    if (lay_name())
-        retop(now);
-    return DetailPage::step(now);
 }
 
 void ArtistPage::switch_pivot(int p, int64_t now, int dir)
@@ -805,7 +775,7 @@ void ArtistPage::restore(int pivot, pos64 off, int focus, int64_t now)
 
 Rect ArtistPage::content_rect() const
 {
-    return {std_px(kArtist.list_x), std_px(kArtist.rows_top) + name_.grow, kPortraitW, px(content_bottom())};
+    return {std_px(kArtist.list_x), std_px(kArtist.rows_top), kPortraitW, px(content_bottom())};
 }
 
 void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank,
@@ -918,7 +888,7 @@ int ArtistPage::ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap)
 {
     Scope scope(Fit::Std, "artist.block");
     int ring = px(tok::detailBlockRing);
-    return rings_.lit_row(ring_top() + ring / 2, ring, focus, now, at, lit, cap);
+    return rings_.lit_row(px(tok::detailRingTop) + ring / 2, ring, focus, now, at, lit, cap);
 }
 
 bool ArtistPage::row_ring(int row, bool focused, RingAt& at)
@@ -1028,7 +998,7 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool
         Scope scope(Fit::Std, "artist.block");
         draw_rings(c, now, hide_focus);
         if (!fonts_.draw(c, role::detailLabel.style(), "in collection", to64(tok::hubEdge),
-                         px(tok::detailLabelBaseline) + name_.grow, kWhite, alpha256(role::detailLabel.alpha)))
+                         px(tok::detailLabelBaseline), kWhite, alpha256(role::detailLabel.alpha)))
             retry_ = true;
     }
     Rect area = content_rect();
@@ -1049,42 +1019,49 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool
     dirty_ = retry_ || moving;
 }
 
+std::string ArtistPage::name_line() const
+{
+    return one_line(fonts_, role::detailName.style(), snap_ ? artist_name(*snap_, artist_) : "",
+                    kPortraitW * 64 - to64(tok::hubEdge));
+}
+
 Rect ArtistPage::name_band() const
 {
-    const LineEdge& e = name_edge_.at(fonts_, role::detailName.style(), name_.text.c_str());
+    const LineEdge& e = name_edge_.at(fonts_, role::detailName.style(), name_line().c_str());
     int nb = px(tok::detailNameBaseline) + std::max(0, name_dy());
-    return Rect{0, nb - e.up - 1, kPortraitW, nb + name_.grow + e.down}.intersect(kScreen);
+    return Rect{0, nb - e.up - 1, kPortraitW, nb + e.down}.intersect(kScreen);
 }
 
 bool ArtistPage::draw_name(Canvas& c, int dy, int dx)
 {
     int d = name_dy();
-    bool ok = name_.draw(c, fonts_, role::detailName.style(), to64(tok::hubEdge) + dx * 64,
-                         px(tok::detailNameBaseline) + std::max(0, d) + dy, alpha256(role::detailName.alpha),
-                         {px(tok::hubEdge) + dx, 0, kPortraitW + dx, kPortraitH});
+    bool ok = draw_clipped(c, fonts_, role::detailName.style(), name_line(), to64(tok::hubEdge) + dx * 64,
+                           px(tok::detailNameBaseline) + std::max(0, d) + dy, alpha256(role::detailName.alpha),
+                           {px(tok::hubEdge) + dx, 0, kPortraitW + dx, kPortraitH}, {}, kWhite);
     return ok && d >= 0;
 }
 
-int ArtistPage::name_dy(int* top) const { return name_drop(fonts_, chrome_, name_.first, top); }
+int ArtistPage::name_dy(int* top) const { return name_drop(fonts_, chrome_, name_line(), top); }
 
 void ArtistPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
 {
     Scope scope(Fit::Std, "artist.block");
     int ring = px(tok::detailBlockRing);
-    rings_.draw(c, glyphs_, ring_top() + ring / 2, ring, rings_.on && !hide_focus ? rings_.ring : -1, now, !rest_);
+    rings_.draw(c, glyphs_, px(tok::detailRingTop) + ring / 2, ring, rings_.on && !hide_focus ? rings_.ring : -1, now,
+                !rest_);
 }
 
 void ArtistPage::block_rings(Canvas& c, int dy, bool focused)
 {
     Scope scope(Fit::Std, "artist.block");
     int ring = px(tok::detailBlockRing);
-    rings_.draw(c, glyphs_, ring_top() + ring / 2 + dy, ring, focused ? rings_.ring : -1, 0, false);
+    rings_.draw(c, glyphs_, px(tok::detailRingTop) + ring / 2 + dy, ring, focused ? rings_.ring : -1, 0, false);
 }
 
 Rect ArtistPage::ring_band() const
 {
     Scope scope(Fit::Std, "artist.block");
-    int top = ring_top();
+    int top = px(tok::detailRingTop);
     return Rect{0, top, kPortraitW, top + px(tok::detailBlockRing) + 2};
 }
 
@@ -1099,7 +1076,7 @@ int ArtistPage::block_bands(Rect* out, int cap) const
     put(name_band().unite(name_prev_));
     put(ring_band());
     Scope scope(Fit::Std, "artist.block");
-    int lp = role::detailLabel.style().px, lb = px(tok::detailLabelBaseline) + name_.grow;
+    int lp = role::detailLabel.style().px, lb = px(tok::detailLabelBaseline);
     put(Rect{0, lb - fonts_.ascent(lp) - 1, kPortraitW, lb + fonts_.descent(lp) + 1});
     return n;
 }
@@ -1126,7 +1103,7 @@ bool ArtistPage::block_draw(Canvas& c, bool focused)
         block_rings(c, 0, false);
         Scope scope(Fit::Std, "artist.block");
         ok = fonts_.draw(c, role::detailLabel.style(), "in collection", to64(tok::hubEdge),
-                         px(tok::detailLabelBaseline) + name_.grow, kWhite, alpha256(role::detailLabel.alpha)) &&
+                         px(tok::detailLabelBaseline), kWhite, alpha256(role::detailLabel.alpha)) &&
              ok;
     }
     c.set_clip(keep);
@@ -1136,13 +1113,13 @@ bool ArtistPage::block_draw(Canvas& c, bool focused)
 uint64_t ArtistPage::block_version() const
 {
     std::string name = snap_ ? artist_name(*snap_, artist_) : "";
-    return stamp_text(stamp_mix({(uint64_t)ui_scheme(), (uint64_t)name_.grow}), name);
+    return stamp_text(stamp_mix({(uint64_t)ui_scheme()}), name);
 }
 
 Rect ArtistPage::ring_area() const
 {
     Scope scope(Fit::Std, "artist.block");
-    int top = ring_top(), h = ring_halo(px(tok::detailBlockRing)) + 1;
+    int top = px(tok::detailRingTop), h = ring_halo(px(tok::detailBlockRing)) + 1;
     return Rect{0, top - h, kPortraitW, top + px(tok::detailBlockRing) + h};
 }
 
@@ -1161,8 +1138,7 @@ void ArtistPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
 {
     int top = -1;
     name_dy(&top);
-    detail_leave_bands(std_px(tok::detailRowsTop) + name_.grow, top, pane(), rings_.on ? rings_.ring : -1, !rings_.on,
-                       r, p, name_.grow);
+    detail_leave_bands(std_px(tok::detailRowsTop), top, pane(), rings_.on ? rings_.ring : -1, !rings_.on, r, p);
 }
 
 Rect ArtistPage::act_press(Canvas& c, int64_t now)
@@ -1261,7 +1237,7 @@ bool ArtistPage::album_art_rect(int row, Rect& r) const
     int top = p.row_px(row);
     int side = std_px(tok::tileL), x = std_px(tok::hubEdge + kArtist.list_x);
     r = {x, top, x + side, top + side};
-    return top >= std_px(kArtist.rows_top) + name_.grow && r.y1 <= px(content_bottom());
+    return top >= std_px(kArtist.rows_top) && r.y1 <= px(content_bottom());
 }
 
 bool ArtistPage::row_target(Kind& k, uint32_t& index) const
@@ -1378,10 +1354,10 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        touch_list_ = e.y >= rows_top_u();
+        touch_list_ = e.y >= kept_u(tok::detailRowsTop);
         was_on_ = rings_.on;
         was_ring_ = rings_.ring;
-        rings_.touch = rings_.hit(e.x, e.y - grow_u());
+        rings_.touch = rings_.hit(e.x, e.y);
         if (rings_.touch >= 0) {
             rings_.on = true;
             rings_.ring = rings_.touch;
@@ -1539,30 +1515,21 @@ Rect AlbumPage::spot_tick()
 void AlbumPage::attach_rows(bool force)
 {
     fx band = has_rings() ? tok::detailBlockRing + tok::albumRowsGap : 0;
-    fx top = kept_u(tok::albumRowsTop + band) + (fx)head_u(), collapse = kept_u(kShrink + kDock + band);
+    fx top = kept_u(tok::albumRowsTop + band), collapse = kept_u(kShrink + kDock + band);
     if (force || top != list_.top() || collapse != list_.collapse())
         list_.attach(&rows_, sz().rowHeight, top, content_bottom(), collapse);
     list_.first_docks = band > 0;
 }
 
-bool AlbumPage::lay_head()
+std::string AlbumPage::head_line(bool title) const
 {
-    bool on = snap_ && album_ < snap_->albums();
-    int w64 = px(canvas_w() - tok::edge) * 64 -
-              to64(kAlbum.docks ? tok::albumArtX + tok::tileS + tok::tileLGutter : kAlbum.text_x);
-    bool a = artist_l_.lay(fonts_, role::npArtist.style(), on ? snap_->str(snap_->album(album_).artist) : "", w64);
-    bool t = title_l_.lay(fonts_, role::npAlbum.style(), on ? snap_->str(snap_->album(album_).title) : "", w64);
-    return a || t;
-}
-
-void AlbumPage::retop(int64_t now)
-{
-    uint64_t key = list_.focus_key();
-    pos64 off = list_.offset();
-    attach_rows(false);
-    list_.reset_model(&rows_, now, key);
-    list_.scroll().set(std::clamp<pos64>(off, 0, list_.scroll().limit()));
-    dirty_ = true;
+    if (!snap_ || album_ >= snap_->albums())
+        return {};
+    const LibAlbum& a = snap_->album(album_);
+    Scope scope(Fit::Std, "album.block");
+    int room64 = px(canvas_w() - tok::edge) * 64 - to64(kAlbum.docks ? kDockX : kAlbum.text_x);
+    return one_line(fonts_, (title ? role::npAlbum : role::npArtist).style(), snap_->str(title ? a.title : a.artist),
+                    room64);
 }
 
 void AlbumPage::open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now, uint32_t track)
@@ -1570,7 +1537,6 @@ void AlbumPage::open(std::shared_ptr<const Snapshot> s, uint32_t album, const Pl
     snap_ = std::move(s);
     rows_.player = p;
     load(album);
-    lay_head();
     attach_rows(false);
     touch_down_ = touch_list_ = key_held_ = false;
     rings_.drop();
@@ -1609,7 +1575,6 @@ void AlbumPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
             break;
         }
     load(found);
-    lay_head();
     attach_rows(false);
     list_.reset_model(&rows_, now, key);
     if (!has_rings())
@@ -1629,8 +1594,7 @@ void AlbumPage::release(int64_t now)
 pos64 AlbumPage::text_rise() const
 {
     fx descent = fx_div(fx_int(fonts_.descent(role::npAlbum.std_style().px)), ppu());
-    pos64 rise = std::max<pos64>(1, (pos64)kept_u(tok::albumArtTop - tok::npAlbumBaseline) - descent);
-    return std::max<pos64>(1, rise * kept_u(kDock) / (kept_u(kDock) + head_u()));
+    return std::max<pos64>(1, (pos64)kept_u(tok::albumArtTop - tok::npAlbumBaseline) - descent);
 }
 
 pos64 AlbumPage::text_x() const
@@ -1639,7 +1603,7 @@ pos64 AlbumPage::text_x() const
         return kept_u(kAlbum.text_x);
     pos64 end = text_rise();
     return (pos64)kept_u(tok::edge) +
-           (pos64)kept_u(tok::albumArtX + tok::tileS + tok::tileLGutter - tok::edge) * std::min(dock(), end) / end;
+           (pos64)kept_u(kDockX - tok::edge) * std::min(dock(), end) / end;
 }
 
 int AlbumPage::art_side_px() const { return px64(art_top() + art_side()) - px64(art_top()); }
@@ -1659,15 +1623,16 @@ void AlbumPage::draw_header(Canvas& c)
     int x64 = to64((fx)text_x()), x = px64(text_x());
     text_drawn_ = x64;
     Scope scope(Fit::Std, "album.block");
-    if (!snap_ || album_ >= snap_->albums() ||
-        c.clip().y0 >= px(kAlbum.title_y) + artist_l_.grow + title_l_.grow + fonts_.descent(role::npAlbum.style().px))
+    int px_album = role::npAlbum.style().px;
+    if (c.clip().y0 >= px(kAlbum.title_y) + fonts_.descent(px_album) + px_album / 12)
         return;
+    std::string artist = head_line(false), album = head_line(true);
     Rect clip{x, 0, px(canvas_w() - tok::edge), kPortraitH};
     PageInk ink(c, InkRole::Plane, kPgTitle);
-    if (!artist_l_.draw(c, fonts_, role::npArtist.style(), x64, px(tok::npTextTop), alpha256(role::npArtist.alpha),
-                        clip) ||
-        !title_l_.draw(c, fonts_, role::npAlbum.style(), x64, px(tok::npAlbumBaseline) + artist_l_.grow,
-                       alpha256(role::npAlbum.alpha), clip))
+    if (!draw_clipped(c, fonts_, role::npArtist.style(), artist, x64, px(tok::npTextTop),
+                      alpha256(role::npArtist.alpha), clip, {}, kWhite) ||
+        !draw_clipped(c, fonts_, role::npAlbum.style(), album, x64, px(tok::npAlbumBaseline),
+                      alpha256(role::npAlbum.alpha), clip, {}, kWhite))
         retry_ = true;
 }
 
@@ -1755,11 +1720,8 @@ bool AlbumPage::head_hit(fx x, fx y) const
 
 void AlbumPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
 {
-    const std::string& a = artist_l_.text;
-    const std::vector<std::pair<size_t, size_t>>& al = artist_l_.b.lines;
-    std::string last = al.empty() ? a : a.substr(al.back().first, al.back().second - al.back().first);
-    album_leave_bands(fonts_, last.c_str(), title_l_.first.c_str(), art_rect(), px64(rows_top()), list_, r, p,
-                      artist_grow());
+    album_leave_bands(fonts_, head_line(false).c_str(), head_line(true).c_str(), art_rect(), px64(rows_top()), list_,
+                      r, p);
 }
 
 namespace {
@@ -1800,7 +1762,7 @@ int name_drop(Fonts& f, const Chrome& ch, const std::string& name, int* top)
 }
 
 void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art, int rows, const ListView& list,
-                       std::vector<Rect>& r, std::vector<Part>& p, int grow)
+                       std::vector<Rect>& r, std::vector<Part>& p)
 {
     int hy = std::min(std_px(tok::pivotTop), kPortraitH), bottom = std::min(px(content_bottom()), kPortraitH), mid = 0;
     {
@@ -1808,7 +1770,7 @@ void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art
         int at = 0, ab = 0, lt = 0, lb = 0;
         f.ink_rows(role::npArtist.style(), artist, at, ab);
         f.ink_rows(role::npAlbum.style(), album, lt, lb);
-        int low = px(tok::npTextTop) + grow + ab, high = px(tok::npAlbumBaseline) + grow + lt;
+        int low = px(tok::npTextTop) + ab, high = px(tok::npAlbumBaseline) + lt;
         mid = std::clamp((low + high + 1) / 2, hy, kPortraitH);
     }
     leave_band({art.y0 < mid ? art.x1 : 0, hy, kPortraitW, mid}, Part::NpLArtist, r, p);
@@ -1820,7 +1782,7 @@ void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art
 }
 
 void detail_leave_bands(int rows, int name_top, const ListView& list, int press_ring, bool press_row,
-                        std::vector<Rect>& r, std::vector<Part>& p, int grow)
+                        std::vector<Rect>& r, std::vector<Part>& p)
 {
     int bottom = std::min(px(content_bottom()), kPortraitH), head = px(tok::pivotTop);
     fx cap_top = tok::detailNameBaseline - fx_mul(tok::capHeight, tok::type_detailName_size);
@@ -1829,7 +1791,7 @@ void detail_leave_bands(int rows, int name_top, const ListView& list, int press_
         Scope scope(Fit::Std, "artist.block");
         ring = px(tok::detailBlockRing);
         halo = ring_halo(ring) + 1;
-        top = px(tok::detailRingTop) + grow;
+        top = px(tok::detailRingTop);
         for (int i = 0; i < 3; i++)
             cx[i] = px(kArtistRingX[i]) + ring / 2;
     }
@@ -1946,7 +1908,19 @@ int AlbumPage::lines_top() const
 int AlbumPage::lines_bottom() const
 {
     Scope scope(Fit::Std, "album.block");
-    return px(tok::npAlbumBaseline) + artist_l_.grow + title_l_.grow + fonts_.descent(role::npAlbum.style().px);
+    return px(tok::npAlbumBaseline) + fonts_.descent(role::npAlbum.style().px);
+}
+
+int AlbumPage::raster_top() const
+{
+    Scope scope(Fit::Std, "album.block");
+    return lines_top() - role::npArtist.style().px / 6;
+}
+
+int AlbumPage::raster_bottom() const
+{
+    Scope scope(Fit::Std, "album.block");
+    return lines_bottom() + role::npAlbum.style().px / 12;
 }
 
 void AlbumPage::raster_size(AlbumRaster r, int& w, int& h)
@@ -1971,7 +1945,7 @@ void AlbumPage::raster_size(AlbumRaster r, int& w, int& h)
         break;
     default:
         w = px(canvas_w() - tok::edge) - px(tok::edge);
-        h = lines_bottom() - lines_top();
+        h = raster_bottom() - raster_top();
         return;
     }
     w = cv->w;
@@ -1982,7 +1956,12 @@ bool AlbumPage::paint_raster(AlbumRaster r, Canvas& c, Rect at, int ring, bool f
 {
     Rect keep = c.clip();
     c.set_clip(at.intersect(keep));
-    int top = lines_top();
+    int top = raster_top();
+    std::string artist, album;
+    if (r == AlbumRaster::Lines) {
+        artist = head_line(false);
+        album = head_line(true);
+    }
     Scope scope(Fit::Std, "album.block");
     int d = px(tok::detailBlockRing), cx = at.x0 + (at.x1 - at.x0) / 2, cy = at.y0 + (at.y1 - at.y0) / 2;
     bool ok = true;
@@ -2005,12 +1984,10 @@ bool AlbumPage::paint_raster(AlbumRaster r, Canvas& c, Rect at, int ring, bool f
             draw_detail_ring(c, glyphs_, kAlbumRingGlyphs[ring], cx, cy, d, focused, kOne);
         break;
     default:
-        if (snap_ && album_ < snap_->albums())
-            ok = artist_l_.draw(c, fonts_, role::npArtist.style(), at.x0 * 64, at.y0 + px(tok::npTextTop) - top,
-                                alpha256(role::npArtist.alpha), at) &&
-                 title_l_.draw(c, fonts_, role::npAlbum.style(), at.x0 * 64,
-                               at.y0 + px(tok::npAlbumBaseline) + artist_l_.grow - top, alpha256(role::npAlbum.alpha),
-                               at);
+        ok = draw_clipped(c, fonts_, role::npArtist.style(), artist, at.x0 * 64, at.y0 + px(tok::npTextTop) - top,
+                          alpha256(role::npArtist.alpha), at, {}, kWhite) &&
+             draw_clipped(c, fonts_, role::npAlbum.style(), album, at.x0 * 64, at.y0 + px(tok::npAlbumBaseline) - top,
+                          alpha256(role::npAlbum.alpha), at, {}, kWhite);
         break;
     }
     c.set_clip(keep);
@@ -2033,11 +2010,11 @@ AlbumQuads AlbumPage::quads(int64_t now, bool hide_focus, bool covered)
     const Image* img = art_tile(shown);
     q.art_tile = img ? img->w : 0;
     q.lines_x = to64((fx)text_x()) >> 6;
-    q.lines_y = lines_top();
+    q.lines_y = raster_top();
     Scope scope(Fit::Std, "album.block");
     int d = px(tok::detailBlockRing);
     q.ring_cy = top + d / 2;
-    q.lines_clip = {tx, 0, px(canvas_w() - tok::edge), lines_bottom()};
+    q.lines_clip = {tx, 0, px(canvas_w() - tok::edge), raster_bottom()};
     for (int i = 0; i < rings_.count; i++) {
         q.ring_cx[i] = rings_.cx(i, d);
         q.glyph_a[i] = alpha256(q.focused == i ? tok::alpha_full : tok::alpha_mid) * q.ring_a >> 8;
@@ -2124,11 +2101,8 @@ bool AlbumPage::moving(int64_t now) const
 
 uint64_t AlbumPage::raster_version() const
 {
-    bool on = snap_ && album_ < snap_->albums();
-    const LibAlbum* a = on ? &snap_->album(album_) : nullptr;
-    uint64_t text = a ? hash64_join(snap_->str(a->artist), '\n', snap_->str(a->title)) : 0;
-    return stamp_mix({(uint64_t)ui_scheme(), (uint64_t)fonts_.owed_epoch(), text, (uint64_t)artist_l_.grow,
-                      (uint64_t)title_l_.grow});
+    return stamp_mix({(uint64_t)ui_scheme(), (uint64_t)fonts_.owed_epoch(),
+                      hash64_join(head_line(false), '\n', head_line(true))});
 }
 
 uint64_t AlbumPage::press_version(int ring, bool focused) const
@@ -2149,8 +2123,6 @@ void AlbumPage::fade_focus()
 bool AlbumPage::step(int64_t now)
 {
     head_sheet_ = false;
-    if (lay_head())
-        retop(now);
     bool moved = list_.step(now);
     fade_focus();
     return moved;

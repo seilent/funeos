@@ -87,10 +87,8 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
                        const std::string& h, int sweep, fx scale, fx lit)
 {
     Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
-    name_l_.lay(fonts, role::npArtist.style(), name, px(canvas_w() - tok::hubEdge) * 64 - to64(tok::hubEdge));
-    int g = name_l_.grow;
-    int drop =
-        mark_drop(fonts, role::npArtist.style(), name_l_.first, to64(tok::hubEdge), clip, px(kPairNameBase), clip.y0);
+    std::string line = one_line(fonts, role::npArtist.style(), name, clip.x1 * 64 - to64(tok::hubEdge));
+    int drop = mark_drop(fonts, role::npArtist.style(), line, to64(tok::hubEdge), clip, px(kPairNameBase), clip.y0);
     int nb = px(kPairNameBase) + std::max(0, drop);
     auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
         Rect keep = c.clip();
@@ -100,20 +98,18 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
         return ok;
     };
     PageInk title(c, InkRole::Plane, kPgTitle);
-    bool ok = name_l_.draw(c, fonts, role::npArtist.style(), to64(tok::hubEdge), nb, alpha256(role::npArtist.alpha),
-                           clip) &&
-              drop >= 0;
+    bool ok = text(role::npArtist.style(), line, to64(tok::hubEdge), nb, alpha256(role::npArtist.alpha)) && drop >= 0;
     PageInk under(c, InkRole::Sub, kPgSub);
-    int sb = px(tok::page_contentTop + sz().btStateDrop) + g;
+    int sb = px(tok::page_contentTop + sz().btStateDrop);
     if (!state.empty())
         ok = text(sz().listCount.style(), state, to64(tok::hubEdge), sb, alpha256(sz().listCount.alpha)) && ok;
     int base = px(tok::backRing), stroke = px(tok::ringStrokeFocused);
     int d = fx_round(base * scale);
-    int cx = px(canvas_w() / 2), cy = px(kPairRingY) + g;
-    int above = state.empty() ? nb + g + fonts.descent(role::npArtist.style().px)
+    int cx = px(canvas_w() / 2), cy = px(kPairRingY);
+    int above = state.empty() ? nb + fonts.descent(role::npArtist.style().px)
                               : sb + fonts.descent(sz().listCount.style().px);
     TextStyle st = role::listCount.style();
-    auto line_base = [&](size_t i) { return px(kPairHintBase + (fx)i * tok::qpHintPitch) + g; };
+    auto line_base = [&](size_t i) { return px(kPairHintBase + (fx)i * tok::qpHintPitch); };
     if (h != hint_for_) {
         hint_for_ = h;
         hint_lines_ = pair_hint_lines(fonts, st, h);

@@ -1777,9 +1777,15 @@ const std::vector<GlyphRun>& NowPlaying::wrapped(int i, int form)
                                           : kNoText;
         TextStyle st = lyric_role(big).style();
         bool sung = i >= 0 && (form < 2 ? !lyrics_->lines[(size_t)i].words.empty() : role && !role->words.empty());
-        out = wrap_runs(fonts_, st, t, i < 0 ? Dir::Auto : lyric_line_dir(t, lyr_dir_),
-                        to64(tok::canvasW - tok::edge - kLay.lyric_x), form < 2 ? SIZE_MAX : kRoleRows,
-                        sung ? kRowTurns : INT_MAX);
+        if (i < 0) {
+            out = wrap_runs(fonts_, st, one_line(fonts_, st, t, to64(kLay.text_right - kLay.lyric_x)), Dir::Auto,
+                            INT_MAX, 1);
+            for (GlyphRun& r : out)
+                r.ink_right64 = 0;
+        } else {
+            out = wrap_runs(fonts_, st, t, lyric_line_dir(t, lyr_dir_), to64(tok::canvasW - tok::edge - kLay.lyric_x),
+                            form < 2 ? SIZE_MAX : kRoleRows, sung ? kRowTurns : INT_MAX);
+        }
         wrap_done_[form][k] = std::all_of(out.begin(), out.end(), [](const GlyphRun& r) { return r.complete; });
         if (form_words(i, form)) {
             word_segs(i, form, t, segs_[form][k]);
@@ -2052,7 +2058,7 @@ void NowPlaying::column_layout(int from, int to, fx p)
             grow(*fo, d, y0, y1);
         if (fn && shown(an))
             grow(*fn, d, y0, y1);
-        Rect clip{px(tok::edge), y0, px(tok::canvasW - tok::edge), y1};
+        Rect clip{px(tok::edge), y0, px(line < 0 ? kLay.text_right : tok::canvasW - tok::edge), y1};
         if (fo && shown(ao)) {
             form(*fo, d.top, ao, clip);
             col_rows_.push_back({line, y0, y1, d.top, d.h, ao, an, change, 1});
@@ -2148,7 +2154,8 @@ bool NowPlaying::sheet_add(Sheet& s, int line, uint8_t kind, const std::vector<G
                            fx mid, bool rtl)
 {
     auto drop = [&](size_t i) { return px((fx)i * pitch + mid) - px(mid); };
-    int edge = px(tok::edge), right = px(tok::canvasW - tok::edge), cap = px(tok::scrollbar_x);
+    int edge = px(tok::edge), right = px(line < 0 ? kLay.text_right : tok::canvasW - tok::edge);
+    int cap = px(tok::scrollbar_x);
     int left64 = to64(tok::edge) - 64 * edge, right64 = to64(tok::canvasW - tok::edge) - 64 * edge;
     std::vector<std::pair<int, int>> ink(n);
     for (size_t i = 0; i < n; i++)

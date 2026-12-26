@@ -54,7 +54,7 @@ ui/app.cpp|draw_centered(c, glyphs_.glyph(names[k - s], n.glyph), cx, cy, kWhite
 ui/app.cpp|draw_centered(c, glyphs_.glow(names[k - s], n.glyph, n.dilate, n.grow), cx, cy + n.cell, kWhite, a);|1
 ui/app.cpp|return fonts_.draw(c, role::watermark.style(), kOsName, x64, base, kWhite, a);|1
 ui/app.cpp|return c ? fonts_.draw(*c, role::homeItem.style(), it.name, x64, base, kWhite, a)|1
-ui/app.cpp|return c ? draw_block(*c, fonts_, ss, it.sub, it.sub_b, sx, sy, it.sub_gap, c->clip(), false, kWhite, a)|1
+ui/app.cpp|return c ? fonts_.draw(*c, ss, it.line.c_str(), sx, sy, kWhite, a)|1
 ui/app.cpp|c.coverage(m.m.data(), m.w, m.h, er.x0 + m.x + ox, er.y0 + m.y + oy, kWhite, a, tab);|1
 ui/app.cpp|int e = even_alpha<LiveF>(LiveF::pack(kWhite), a);|1
 ui/app.cpp|Rect{b.x0 + ox, b.y0 + oy, b.x1 + ox, b.y1 + oy}, {}, tok::color_pageHeader));|1
@@ -77,8 +77,7 @@ ui/app.cpp|f.reset(tok::color_black, "off", (int)phase_, (int)over_, kFrameFull)
 ui/app.cpp|sv_np_fr_->reset(tok::color_black, "saver-np", (int)phase_, (int)over_, 0);|2
 ui/app.cpp|f.reset(saver_.laid_ground() ? saver_.ground_under(now) : scene ? palette(dark_scheme()).bg : tok::color_black,|1
 ui/app.cpp|c.blend(Rect{0, px(NavBar::top()) + l.y, kPortraitW, kPortraitH + l.y}, tok::color_black,|1
-ui/app.cpp|drawn = (k < b.runs.size() ? fonts_.draw(c, b.runs[k], x64, y, kWhite, a)|1
-ui/app.cpp|: fonts_.draw(c, ss, text[r].c_str(), x64, y, kWhite, a)) &&|1
+ui/app.cpp|drawn = fonts_.draw(c, ss, items_[lines[r]].line.c_str(), x64, s.y0 + asc, kWhite, recs[lines[r]].v) && drawn;|1
 ui/appspage.cpp|draw_centered(c, glyphs_.ring(dot, stroke), tx + dot / 2, base - (cap + 1) / 2, kWhite, alpha256(tok::alpha_full));|1
 ui/appspage.cpp|if (!draw_tile_line(c, tt, i, alpha256(al), kWhite))|1
 ui/appspage.cpp|{tx, top, right, top + px(tok::detailRow)}, {}, kWhite))|1
@@ -92,10 +91,15 @@ ui/detail.cpp|draw_centered(c, g.ring(size, stroke), cx, cy, kWhite, a);|1
 ui/detail.cpp|draw_centered(c, g.glyph(glyph, size / 2), cx, cy, kWhite, a);|1
 ui/detail.cpp|if (!draw_tile_line(c, tt, i, lit ? 256 : alpha256(al), lit ? accent(ui_scheme()) : kWhite))|1
 ui/detail.cpp|alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}, {}, kWhite))|1
-ui/detail.cpp|px(tok::detailLabelBaseline) + name_.grow, kWhite, alpha256(role::detailLabel.alpha)))|1
+ui/detail.cpp|px(tok::detailLabelBaseline), kWhite, alpha256(role::detailLabel.alpha)))|1
+ui/detail.cpp|{px(tok::hubEdge) + dx, 0, kPortraitW + dx, kPortraitH}, {}, kWhite);|1
+ui/detail.cpp|alpha256(role::npArtist.alpha), clip, {}, kWhite) |||1
+ui/detail.cpp|alpha256(role::npAlbum.alpha), clip, {}, kWhite))|1
 ui/detail.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
 ui/detail.cpp|kWhite, alpha256(role::listCount.alpha)))|1
-ui/detail.cpp|px(tok::detailLabelBaseline) + name_.grow, kWhite, alpha256(role::detailLabel.alpha)) &&|1
+ui/detail.cpp|px(tok::detailLabelBaseline), kWhite, alpha256(role::detailLabel.alpha)) &&|1
+ui/detail.cpp|alpha256(role::npArtist.alpha), at, {}, kWhite) &&|1
+ui/detail.cpp|alpha256(role::npAlbum.alpha), at, {}, kWhite);|1
 ui/detail.cpp|draw_centered(c, glyphs_.ring(d, px(f ? tok::ringStrokeFocused : tok::ringStrokeIdle)), cx, cy, kWhite,|1
 ui/detail.cpp|draw_centered(c, glyphs_.glyph(kAlbumRingGlyphs[(int)r - (int)AlbumRaster::GlyphPlay], d / 2), cx, cy, kWhite,|1
 ui/eqpane.cpp|ok = fonts_.draw(c, g.ts, g.tl[l].c_str(), g.x64, g.tbase + (int)l * g.tpitch, kWhite, alpha256(ta)) && ok;|1
@@ -106,7 +110,7 @@ ui/glbackend.cpp|mip_build(r.s, nullptr, Rect{0, 2 * s0, r.s.w, 2 * s1}, tok::ke
 ui/hub.cpp|if (!draw_block(c, fonts_, st, s, hint_b_[k], to64(tok::hubEdge), base, px(tok::qpHintPitch), clip, false, kWhite,|1
 ui/hub.cpp|alpha256(letter_role().alpha), t, {}, kWhite);|1
 ui/hud.cpp|false, kWhite, mul_a(a, r.alpha));|1
-ui/hud.cpp|ok = f.draw(c, st, line.c_str(), x64, base + (int)k * line_gap(f, st.px), kWhite, 256) && ok;|1
+ui/hud.cpp|return f.draw(c, st, s.c_str(), to64(tok::vol_textX), up, kWhite, 256) && f.owed_epoch() == asked;|1
 ui/hud.cpp|build_part(i, r, [&](Canvas& c) { draw_centered(c, cv, cx - r.x0, cy - r.y0, kWhite, 256); });|1
 ui/hud.cpp|build_part(i, r, [&](Canvas& c) { owed = !f.draw(c, st, s.c_str(), x64 - r.x0 * 64, base - r.y0, kWhite, 256); });|1
 ui/hud.cpp|o->rgb = tok::color_black;|1
@@ -132,8 +136,8 @@ ui/list.cpp|c.coverage(mask_.rot.data(), mask_.w, mask_.h, x_, y_, kWhite, a);|1
 ui/lock.cpp|px(tok::saverClockBaseline), kWhite, alpha256(role::saverClock.alpha));|1
 ui/lock.cpp|draw_centered(c, glyphs_.glyph("bluetooth", px(tok::lockBtGlyph)), ax + side / 2, ay + side / 2, kWhite,|1
 ui/lock.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
-ui/lock.cpp|ok = draw_block(c, fonts_, st[i], *s[i], text_b_[i], x64, first[i], box_[i], c.clip(), false, kWhite,|1
-ui/lock.cpp|px(tok::lockLyricBaseline) - lift_ + oy, kWhite, a);|1
+ui/lock.cpp|ok = fonts_.draw(c, st[i], one_line(fonts_, st[i], *s[i], room64).c_str(), x64, base[i], kWhite, al[i]) &&|1
+ui/lock.cpp|px(tok::lockLyricBaseline) + oy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph("searchRing", gs), cx, cy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph("searchHandle", gs), cx, cy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph(name, gs), cx, cy, kWhite, a);|1
@@ -183,8 +187,8 @@ ui/pulldown.cpp|draw_centered(c, g.glyph(n, gpx), cx, cy, kWhite, alpha256(on ? 
 ui/pulldown.cpp|draw_centered(c, g.glyph(n, gpx), gx, ry, kWhite, 256);|1
 ui/pulldown.cpp|draw_centered(c, g.ring(ring, stroke), cx, ry, kWhite, 256);|1
 ui/pulldown.cpp|draw_centered(c, g.glyph(info_.playing ? "pause" : "play", ring / 2), cx, ry, kWhite, 256);|1
-ui/pulldown.cpp|draw_block(c, f, ts, info_.title, track_b_[0], to64(tok::edge), tfirst, track_box_[0], text, false, kWhite,|1
-ui/pulldown.cpp|draw_block(c, f, as, info_.artist, track_b_[1], to64(tok::edge), afirst, track_box_[1], text, false, kWhite,|1
+ui/pulldown.cpp|draw_clipped(c, f, t[0].st, t[0].s, t[0].x64, t[0].base, alpha256(track_title().alpha), text, {}, kWhite);|1
+ui/pulldown.cpp|draw_clipped(c, f, t[1].st, t[1].s, t[1].x64, t[1].base, alpha256(track_artist().alpha), text, {}, kWhite);|1
 ui/pulldown.cpp|f.draw(c, ls, "exit", ex, eb, kWhite, alpha256(tok::overlayDim));|1
 ui/pulldown.cpp|s.volume, kNpStatus, s.link, kWhite);|1
 ui/pulldown.cpp|c.fill_aa(Rect64::of(v, Zoom{}), tok::color_tile, 256);|1
@@ -223,7 +227,6 @@ ui/rows.cpp|return draw_clipped(c, f, t.st, t.s, t.x64, t.base, alpha256(alpha),
 ui/rows.cpp|clip, {}, kWhite) &&|1
 ui/rows.cpp|draw_centered(c, g.glyph(n, size, scale), cx, cy, kWhite, a);|1
 ui/rows.cpp|ok = draw_clipped(c, f, ts, lines[l], to64(tok::hubEdge), base + (int)l * pitch, a256, clip, {}, kWhite) && ok;|1
-ui/rows.cpp|draw_block(c, f, st, text, b, x64, base, f.ascent(st.px) + f.descent(st.px), clip, false, kWhite, a);|1
 ui/rows.cpp|edit ? accent(ui_scheme()) : kWhite, alpha256(edit ? kOne : va), clip_x, true, h, edit,|1
 ui/rows.cpp|c.fill(t, tok::color_tile);|2
 ui/rows.cpp|c.fill_aa(Rect64::of(t.grow(b), z), kWhite, 256);|1

@@ -23,24 +23,6 @@ constexpr int kGlyphBox = 32, kGlyphInk = 22;
 constexpr fx kGlyphScale = (fx)((int64_t)kOne * kGlyphBox / kGlyphInk);
 constexpr const char* kPlayInkCentred = "M 7 5 L 25 16 L 7 27 Z";
 constexpr const char* kEllipsis = "\xE2\x80\xA6";
-constexpr const char* kBreaks = " -";
-constexpr const char* kWideSpace = "\xE3\x80\x80";
-struct ScriptRange {
-    uint32_t lo, hi;
-    uint8_t script;
-};
-constexpr uint8_t kOther = (uint8_t)Script::Other, kLatin = (uint8_t)Script::Latin, kDigits = UINT8_MAX;
-constexpr ScriptRange kFitScripts[] = {{'0', '9', kDigits}, {0xFF10, 0xFF19, kDigits}, {0xFF21, 0xFF3A, kLatin},
-                                       {0xFF41, 0xFF5A, kLatin}};
-constexpr uint32_t kFollows[] = {0x30FB, 0x30FC, 0xFF70};
-constexpr uint32_t kNoLineStart[] = {0xBB, 0x203A, 0xFF9E, 0xFF9F};
-constexpr uint32_t kNoLineEnd[] = {0xAB, 0x201A, 0x201E, 0x2039};
-
-template <size_t N>
-bool in_set(const uint32_t (&set)[N], uint32_t c)
-{
-    return std::find(std::begin(set), std::end(set), c) != std::end(set);
-}
 constexpr int kTimesTop = px_of(tok::rail_homeProgressY) + px_of(tok::rail_homeProgressH) - px_of(tok::rail_homeCoverY);
 constexpr int kNpTimesTop = px_of(tok::rail_npProgressY) + px_of(tok::rail_npProgressH) - kNpLinesTop;
 static_assert(px_of(tok::rail_artPitch) > 0 && px_of(tok::rail_trackPitch) > 0 && px_of(tok::rail_textPitch) > 0,
@@ -913,7 +895,7 @@ bool Style::key(int side, const Entry& e)
     sd.page = e.page;
     sd.lib = lib;
     sd.lines = Boxes{};
-    sd.info = sd.ink_row[0] = sd.ink_row[1] = -1;
+    sd.ink_row[0] = sd.ink_row[1] = -1;
     sd.artist_albums.clear();
     if (e.screen == Screen::ArtistAlbums && lib_.snap && artist_row(*lib_.snap, lib_.artists.get(), e.item))
         sd.artist_albums = artist_albums(*lib_.snap, lib_.artists.get(), e.item);
@@ -2707,11 +2689,10 @@ Painted Style::StyleSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int
     return owed ? Painted::Owed : Painted::Done;
 }
 
-void Style::fit(const TextStyle& st, const std::string& s, int w64, size_t lines, std::vector<std::string>& out) const
+std::string Style::fit(const TextStyle& st, const std::string& s, int w64) const
 {
-    out.clear();
-    if (s.empty() || !lines)
-        return;
+    if (s.empty())
+        return {};
     std::shared_ptr<const TextLayout> l = fonts_.layout(st, s, Dir::Auto);
     std::string probe;
     auto width = [&](size_t b, size_t e) {
@@ -2720,69 +2701,12 @@ void Style::fit(const TextStyle& st, const std::string& s, int w64, size_t lines
     };
     auto step = [&](size_t p, size_t end) { return cluster_next(*l, p, end); };
     std::vector<std::pair<size_t, size_t>> rows;
-    wrap_ranges(rows, s, w64, lines + 1, width, step);
-    size_t split = 0;
-    bool unbroken = s.find_first_of(kBreaks) == std::string::npos && s.find(kWideSpace) == std::string::npos;
-    int total = lines >= 2 && rows.size() >= 2 && unbroken ? width(0, s.size()) : 0;
-    if (total && total <= 2 * w64) {
-        auto script = [](uint32_t c, uint8_t was) {
-            if (in_set(kFollows, c))
-                return was;
-            for (const ScriptRange& r : kFitScripts)
-                if (c >= r.lo && c <= r.hi)
-                    return r.script;
-            return (uint8_t)script_of(c);
-        };
-        const char* end = s.data() + s.size();
-        const char* q = s.data();
-        uint32_t prev = utf8_next(q, end);
-        uint8_t was = script(prev, kOther);
-        size_t half = 0;
-        int split_d = 0, half_d = 0;
-        for (size_t p = step(0, s.size()); p < s.size(); p = step(p, s.size())) {
-            q = s.data() + p;
-            uint32_t c = utf8_next(q, end);
-            uint8_t k = script(c, was);
-            int left = width(0, p), d = std::max(2 * left - total, total - 2 * left);
-            if (left <= w64 && width(p, s.size()) <= w64 && !sticks(c) && !in_set(kNoLineStart, c) && !opens(prev) &&
-                !in_set(kNoLineEnd, prev)) {
-                if (!half || d < half_d) {
-                    half = p;
-                    half_d = d;
-                }
-                if (k != was && (!split || d < split_d)) {
-                    split = p;
-                    split_d = d;
-                }
-            }
-            was = k;
-            prev = c;
-        }
-        split = split ? split : half;
-    }
-    if (split) {
-        rows.assign({{0, split}, {split, s.size()}});
-    } else if (rows.size() == 2 && lines >= 2) {
-        int lo = w64 / 2, hi = w64;
-        std::vector<std::pair<size_t, size_t>> probe_rows;
-        while (lo < hi) {
-            int mid = (lo + hi) / 2;
-            wrap_ranges(probe_rows, s, mid, 3, width, step);
-            if (probe_rows.size() <= 2)
-                hi = mid;
-            else
-                lo = mid + 1;
-        }
-        wrap_ranges(rows, s, hi, 3, width, step);
-    }
-    if (rows.size() <= lines) {
-        for (const std::pair<size_t, size_t>& r : rows)
-            out.push_back(s.substr(r.first, r.second - r.first));
-        return;
-    }
-    for (size_t i = 0; i + 1 < lines; i++)
-        out.push_back(s.substr(rows[i].first, rows[i].second - rows[i].first));
-    size_t b = rows[lines - 1].first, cut = b;
+    wrap_ranges(rows, s, w64, 2, width, step);
+    if (rows.empty())
+        return {};
+    size_t b = rows[0].first, cut = b;
+    if (rows.size() == 1)
+        return s.substr(b, rows[0].second - b);
     int room = w64 - fonts_.width64(st, kEllipsis);
     for (size_t p = b; p < s.size();) {
         size_t q = step(p, s.size());
@@ -2793,7 +2717,7 @@ void Style::fit(const TextStyle& st, const std::string& s, int w64, size_t lines
     }
     while (cut > b && s[cut - 1] == ' ')
         cut--;
-    out.push_back(s.substr(b, cut - b) + kEllipsis);
+    return s.substr(b, cut - b) + kEllipsis;
 }
 
 int Style::draw_line(Canvas& c, const TextStyle& st, const std::string& s, int x, int base, uint32_t rgb,

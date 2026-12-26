@@ -1,4 +1,4 @@
-shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qp:1000:full:0:play qpx:200 qpx:1000 qpx:1000:full:6 saverwake:500:home:photo qpswipe:500 qpswipe:500:low qpswipe:500:band homeleave:32:drag homeleave:32:fling homeleave:32:rest homeleave:32:pull heldask:500:pair heldask:500:pairmove heldask:500:usb hub hub:albums
+shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qp:1000:full:0:play qpx:200 qpx:1000 qpx:1000:full:6 saverwake:500:home:photo qpswipe:500 qpswipe:500:low qpswipe:500:band homeleave:32:drag homeleave:32:fling homeleave:32:rest homeleave:32:pull heldask:500:pair heldask:500:pairmove heldask:500:usb hub hub:albums
     hub:songs hub:songs:9 hub:songs:9:play hub:albums:5 hub:genres hub:genres:2 hub:playlists hub:playlists:1 hub:folders hub:folders:3
     hub:artists:play hub:artists:trackartist hub:albums:play hub:genres:play hub:playlists:play hub:folders:play
     folders:500:flac folders:500:flac:2 folders:500:flac:2:play folders:500:flac+live folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus
@@ -238,7 +238,7 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
 shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin vol:300:lines:markstack
     vol:300:lines:stack vol:300:lines:caron vol:300:lines:plain vol:300:lines:cjk vol:300:lines:tallartist
     vol:300:lines:longmark vol:300:lines:kana vol:300:lines:kananfc vol:300:lines:wraptitle vol:300:lines:wrapartist
-    vol:300:lines:wrapboth vol:300:lines:wrappast)
+    vol:300:lines:wrapboth)
 [[ $board == v1 ]] && shot_list+=(settings:500:about:adboff)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package settings:500:package:pin
     settings:500:package:confirm settings:500:package:result settings:500:package:low settings:500:about:package
@@ -392,7 +392,7 @@ sub_list=(settings:500:focus:priority settings:500:focus:gain settings:500:focus
     settings:500:focus:scrobble settings:500:focus:format settings:500:focus:eareq:earlong
     settings:500:focus:eareq:earsplit settings:500:focus:eareq:earthree settings:500:focus:eq:eqone)
 shot_list+=("${sub_list[@]}")
-lock_list=(lock:500 lock:500:drag:120 lock:500:commit:250 lock:500:spring:250 lock:500:wrap lock:500:wrappast)
+lock_list=(lock:500 lock:500:drag:120 lock:500:commit:250 lock:500:spring:250 lock:500:wrap)
 shot_list+=("${lock_list[@]}")
 shot_list+=(settings:1200:pivot:screens:saveroff settings:1200:pivot:power:off10 btpair:12000:open:off10
     settings:500:focus:playthrough settings:500:editkey:saver:1:saveroff settings:500:editkey:screenoff:1:off10)
@@ -620,7 +620,7 @@ pd_items=(bt sleep dim bright brightness prev play next track)
 pd_list=(pulldown:40:full pulldown:100 pulldown:100:full pulldown:100:white pulldown:500:full pulldown:500:white
     pulldown:500:close:white
     pulldown:500:home:full pulldown:500:home:vol pulldown:500:home:low pulldown:500:home:clockoff
-    pulldown:500 pulldown:500:wrap pulldown:500:wrappast pulldown:500:home pulldown:500:sleep
+    pulldown:500 pulldown:500:wrap pulldown:500:home pulldown:500:sleep
     pulldown:500:sleep999 pulldown:500:btoff pulldown:500:tap:bt
     pulldown:500:hometap:bt pulldown:500:hometap:bt:btoff pulldown:500:hometap:bt:1000 pulldown:500:hold:bt
     pulldown:500:hold:bt:btoff pulldown:500:guard:bt)

@@ -1556,10 +1556,10 @@ void DevTree::Surf::own(const char* sc)
             rings(sc, p.ring_row(), edge64(y0), edge64(y1), cls);
     } else if (pg == PageId::Artist || (pg == PageId::SvcArtist && a.svc_artist_.shown())) {
         const RingRow& r = pg == PageId::Artist ? a.artist_.ring_row() : a.svc_artist_.ring_row();
-        fx y0, y1, d = pg == PageId::Artist ? to_std(a.artist_.ring_dy()) : 0;
+        fx y0, y1;
         r.box_y(y0, y1);
         Scope std_scope(Fit::Std, "devtree.rings");
-        rings(sc, r, edge_px(y0 + d), edge_px(y1 + d), cls);
+        rings(sc, r, edge_px(y0), edge_px(y1), cls);
     } else if (pg == PageId::Wb) {
         Rect band = a.wb_band();
         Id slide(sc);

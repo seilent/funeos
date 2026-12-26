@@ -4,7 +4,7 @@ class 2 362x642 alloc 368x642 bufs 2 buffer 946176
 class 3 1088x88 alloc 1088x88 bufs 2 buffer 385024
 class 4 722x274 alloc 736x274 bufs 3 buffer 806912
 class 5 722x274 alloc 736x274 bufs 4 buffer 806912
-class 6 722x125 alloc 736x125 bufs 0 buffer 368640
+class 6 722x90 alloc 736x90 bufs 0 buffer 266240
 class 7 1680x864 alloc 1680x864 bufs 4 buffer 5808128
 class 8 722x191 alloc 736x191 bufs 2 buffer 565248
 class 9 1442x96 alloc 1456x96 bufs 6 buffer 561152
@@ -16,14 +16,14 @@ class 14 208x208 alloc 208x208 bufs 2 buffer 176128
 class 15 722x62 alloc 736x62 bufs 4 buffer 184320
 class 16 722x59 alloc 736x59 bufs 4 buffer 176128
 class 17 350x350 alloc 352x350 bufs 2 buffer 495616
-class 18 1544x174 alloc 1552x174 bufs 2 buffer 1081344
+class 18 1544x133 alloc 1552x133 bufs 2 buffer 827392
 class 19 3x1282 alloc 16x1282 bufs 2 buffer 86016
 class 20 3x1282 alloc 16x1282 bufs 2 buffer 86016
 class 21 722x102 alloc 736x102 bufs 2 buffer 303104
 class 22 722x298 alloc 736x77 bufs 2 buffer 229376
 class 23 722x1282 alloc 736x1282 bufs 0 buffer 3776512
 class 24 448x307 alloc 448x307 bufs 1 buffer 552960
-class 25 832x941 alloc 832x941 bufs 1 buffer 3133440
+class 25 832x745 alloc 832x745 bufs 1 buffer 2482176
 class 26 736x64 alloc 736x64 bufs 1 buffer 188416
 class 27 736x308 alloc 736x308 bufs 1 buffer 909312
 class 28 460x460 alloc 464x460 bufs 3 buffer 856064
@@ -33,10 +33,10 @@ class 31 360x640 alloc 368x640 bufs 2 buffer 942080
 class 32 722x1282 alloc 736x1282 bufs 1 buffer 3776512
 class 33 722x1839 alloc 736x1839 bufs 2 buffer 5414912
 class 34 525x525 alloc 528x134 bufs 4 buffer 286720
-class 35 1082x1442 alloc 1088x1442 bufs 1 buffer 6279168
+class 35 1082x722 alloc 1088x722 bufs 1 buffer 3145728
 class 36 722x274 alloc 736x71 bufs 4 buffer 212992
 class 37 722x274 alloc 736x71 bufs 16 buffer 212992
-class 38 722x125 alloc 736x34 bufs 16 buffer 102400
+class 38 722x90 alloc 736x25 bufs 16 buffer 73728
 class 39 212x212 alloc 224x212 bufs 2 buffer 192512
 class 40 311x154 alloc 320x154 bufs 2 buffer 200704
 class 41 646x609 alloc 656x609 bufs 2 buffer 1601536
@@ -45,5 +45,5 @@ class 43 722x983 alloc 736x248 bufs 2 buffer 733184
 class 44 722x1282 alloc 736x1282 bufs 1 buffer 3776512
 class 45 64x64 alloc 64x64 bufs 1 buffer 16384
 targets 3 720x1280 buffer 3686400
-home item canvases 8 of 581x272 and 8 of 548x123 at 1 byte a pixel, 1762 KiB
-pool 191984 KiB bound 262144 KiB
+home item canvases 8 of 581x272 and 8 of 548x88 at 1 byte a pixel, 1612 KiB
+pool 187344 KiB bound 262144 KiB

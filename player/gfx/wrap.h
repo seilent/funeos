@@ -52,11 +52,9 @@ size_t wrap_text(std::vector<std::string>& out, Fonts& f, const TextStyle& st, s
 const std::vector<std::pair<size_t, size_t>>& kept_lines(Fonts& f, const TextStyle& st, std::string_view s, int width64,
                                                          size_t max_lines);
 std::string one_line(Fonts& f, const TextStyle& st, const std::string& s, int width64);
-void line_run(GlyphRun& out, Fonts& f, const TextStyle& st, std::string_view s, size_t b, size_t e, int keep = 1);
+void line_run(GlyphRun& out, Fonts& f, const TextStyle& st, std::string_view s, size_t b, size_t e);
 void block_room(TextBlock& b, size_t n);
 bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
                 int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256, size_t from = 0);
-bool cover_block(AlphaRows& o, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
-                 int first_base, int gap, Rect clip, bool right, size_t from = 0);
 
 }

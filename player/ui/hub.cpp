@@ -628,12 +628,7 @@ Hub::Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set, bool box)
 {
     line_.reserve(kRunReserve);
     for (ListView& p : panes_)
-        p.set_fonts(&fonts_, [](Fonts& fo, int, const Row& r, RowLines& l) {
-            if (r.kind == Row::Grid)
-                grid_row_lines(fo, r, kGrid.tile, l);
-            else
-                list_row_lines(fo, r, l);
-        });
+        p.set_fonts(&fonts_);
 }
 
 Hub::~Hub() = default;
@@ -1447,7 +1442,7 @@ bool Hub::cell_rects(int row, int col, Rect& tile, Rect& title)
     tile = Rect{x, top, x + side, top + side};
     title = Rect{0, top + side, kPortraitW,
                  std::min(caption_base(fonts_, r.cells[col], tile) + down,
-                          top + side + px(tok::tileCaptionBand) + r.lines.add[0])};
+                          top + side + px(tok::tileCaptionBand))};
     return true;
 }
 
@@ -1893,7 +1888,7 @@ Rect Hub::focus_box(int row, int col)
         Scope scope(Fit::Std, "hub.grid");
         int x = px(pane.cell_x[(size_t)col]), tile = std_px(kGrid.tile);
         Rect t{x, top, x + tile, top + tile};
-        Rect cap{x, t.y1, t.x1, t.y1 + px(tok::tileCaptionBand) + r.lines.add[0]};
+        Rect cap{x, t.y1, t.x1, t.y1 + px(tok::tileCaptionBand)};
         return r.cells[col].letter ? t : t.grow(px(tok::focus_border)).unite(cap);
     }
     if (r.kind == Row::Divider)

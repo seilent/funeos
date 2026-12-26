@@ -276,42 +276,27 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
         return;
     TextStyle ts = role::albcolTitle.style(), as = role::albcolArtist.style(), ks = role::sectionLabel.style();
     int w64 = (right - tx) * 64;
-    auto box = [&](const TextStyle& s) { return fonts_.ascent(s.px) + fonts_.descent(s.px); };
     size_t nr = 0;
-    auto put = [&](const TextStyle& s, std::string_view text, const std::pair<size_t, size_t>& r, int y) {
-        grow_runs(lift_runs_, nr + 1);
-        if (lift_ys_.size() <= nr)
-            lift_ys_.resize(nr + 1);
-        lift_ys_[nr] = y;
-        line_run(lift_runs_[nr++], fonts_, s, text, r.first, r.second);
+    auto put = [&](const TextStyle& s, std::string_view text, int y) {
+        for (const auto& r : kept_lines(fonts_, s, text, w64, 1)) {
+            grow_runs(lift_runs_, nr + 1);
+            if (lift_ys_.size() <= nr)
+                lift_ys_.resize(nr + 1);
+            lift_ys_[nr] = y;
+            line_run(lift_runs_[nr++], fonts_, s, text, r.first, r.second);
+        }
     };
     int base = top + px(tok::albcolTitleTop + fx_mul(tok::capHeight, tok::type_albcolTitle_size));
-    for (const auto& r : kept_lines(fonts_, ts, cell.title, w64, (size_t)(tok::albcolTitleLines >> kFxBits)))
-        put(ts, cell.title, r, base + px((fx)nr * tok::albcolTitlePitch));
+    put(ts, cell.title, base);
     size_t nl = nr;
-    int line = base + px((fx)(std::max<int>(1, (int)nl) - 1) * tok::albcolTitlePitch + tok::albcolArtistPitch);
-    for (const auto& r : kept_lines(fonts_, as, cell.sub, w64, (size_t)kRowLines))
-        put(as, cell.sub, r, line + (int)(nr - nl) * box(as));
+    int line = base + px(tok::albcolArtistPitch);
+    put(as, cell.sub, line);
     size_t na = nr;
     const LibAlbum& a = snap_->album(cell.album);
     int tail = tok::albcolTrackTail ? fonts_.descent(ks.px) : 0;
-    int step = px(tok::albcolTrackPitch), apart = px(tok::albcolTrackPitch * 4 / 3), bottom = top + side - tail;
-    int y = line + std::max(0, (int)(na - nl) - 1) * box(as) + px(tok::albcolTrackDrop);
-    bool tall = false;
-    for (uint32_t k = 0; k < a.count && y <= bottom; k++) {
-        std::string_view name = snap_->str(snap_->track(snap_->album_track(a.first + k)).title);
-        const auto& rows = kept_lines(fonts_, ks, name, w64, (size_t)kRowLines);
-        bool more = rows.size() > 1;
-        if (k)
-            y += tall || more ? apart : step;
-        int last = y + (more ? (int)rows.size() - 1 : 0) * step;
-        if (last > bottom && k)
-            break;
-        for (size_t i = 0; i < rows.size() && y + (int)i * step <= bottom; i++)
-            put(ks, name, rows[i], y + (int)i * step);
-        y = last;
-        tall = more;
-    }
+    int y = line + px(tok::albcolTrackDrop), bottom = top + side - tail;
+    for (uint32_t k = 0; k < a.count && y <= bottom; k++, y += px(tok::albcolTrackPitch))
+        put(ks, snap_->str(snap_->track(snap_->album_track(a.first + k)).title), y);
     if (!lift_lines(fonts_, lift_runs_.data(), nr, lift_ys_.data(), tx * 64, clip))
         retry_ = true;
     int ta = alpha256(role::albcolTitle.alpha), aa = alpha256(role::albcolArtist.alpha);

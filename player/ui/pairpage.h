@@ -30,12 +30,10 @@ public:
     Rect ring_rect() const;
     RingAt press_ring() const;
     void ring_picture(Canvas& c, GlyphCache& glyphs, int sweep, int cx, int cy);
-    int ring_dy() const { return name_l_.grow - lift_; }
-    int name_grow() const { return name_l_.grow; }
+    int ring_dy() const { return -lift_; }
 
 private:
     const Coverage& arc_of(int sweep);
-    HeadLines name_l_;
     int lift_ = 0;
     std::vector<std::string> hint_lines_;
     std::string hint_for_;

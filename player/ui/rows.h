@@ -313,10 +313,9 @@ struct RingAt {
 };
 RingAt list_ring_at(const Row& r, int top, bool focused, int left = 0);
 int caption_base(Fonts& f, const Cell& cell, Rect t);
-int caption_most();
-void grid_row_lines(Fonts& f, const Row& r, fx tile, RowLines& out);
 bool draw_caption(Canvas& c, Fonts& f, const Cell& cell, Rect t, bool focused);
-void list_row_lines(Fonts& f, const Row& r, RowLines& out);
+void list_row_lines(Fonts& f, const Row& r, RowLines& out, size_t most = (size_t)kRowLines);
+void track_row_line(Fonts& f, int row, const Row& r, RowLines& out);
 void fit_label_path(Fonts& f, Row& r);
 bool draw_label_row(Canvas& c, Fonts& f, const Row& r, int top);
 Rect list_primary_run(Fonts& f, const Row& r, int top, bool ring, int left, GlowText& t);
@@ -422,15 +421,6 @@ bool lift_lines(Fonts& f, const std::vector<GlyphRun>& runs, std::vector<int>& b
                 bool rtl = false);
 int mark_drop(Fonts& f, const TextStyle& ts, const std::string& s, int x64, Rect clip, int base, int above,
               int* top = nullptr);
-struct HeadLines {
-    std::string text, first;
-    TextBlock b;
-    int px = 0, w64 = 0, grow = 0;
-    bool ready = false;
-
-    bool lay(Fonts& f, const TextStyle& st, std::string_view s, int width64);
-    bool draw(Canvas& c, Fonts& f, const TextStyle& st, int x64, int base, int a, Rect clip) const;
-};
 bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& name, Rect t, int lines);
 struct GlowRec {
     Rect r;

@@ -873,7 +873,7 @@ const QpLists& App::qp_lists(bool link, bool full)
     std::shared_ptr<const AlbumArtistList> al = artist_list();
     int walked = 0;
     if (a) {
-        walked = qp_resolve(s.get(), marks_, qp_res_, al.get());
+        walked = qp_resolve(s.get(), marks_, qp_res_, al.get(), keys_ && keys_->of(s) ? keys_.get() : nullptr);
         qp_res_keys_ = k;
         qp_res_ok_ = true;
     }
@@ -64912,7 +64912,7 @@ void App::apply_library(int64_t now)
         if ((sure || area_sure_) && pending_->tracks() > 0 && marks_->pins().size() >= kQpPinMax &&
             marks_->books_owed()) {
             QpResolved at;
-            qp_resolve(pending_.get(), marks_, at);
+            qp_resolve(pending_.get(), marks_, at, nullptr, keys_.get());
             bool keep_various = !artist_list();
             uint64_t various = hash64(kVariousArtists);
             for (const Pin& p : marks_->pins())

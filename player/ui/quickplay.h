@@ -87,7 +87,8 @@ struct QpLists {
     std::vector<Pin> unresolved;
 };
 
-int qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out, const AlbumArtistList* list = nullptr);
+int qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out, const AlbumArtistList* list = nullptr,
+               const KeyTable* keys = nullptr);
 void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved& r,
              const std::vector<uint32_t>& newest, const SvcRecent& svc, QpLists& out, size_t rows = 0,
              bool history = true);

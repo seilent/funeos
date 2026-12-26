@@ -40,8 +40,14 @@ QpPlace place(const Snapshot& s, Kind k, uint64_t key, uint32_t index)
     return {key, index, book ? s.track(index).album : kNone};
 }
 
-void walk(const Snapshot& s, Kind k, bool various, std::vector<QpPlace>& v)
+void walk(const Snapshot& s, Kind k, bool various, std::vector<QpPlace>& v, const KeyTable* keys)
 {
+    if (k == Kind::Song && keys) {
+        for (QpPlace& p : v)
+            if (auto r = keys->tracks(s, p.key); r.first != r.second)
+                p = place(s, k, p.key, r.second[-1]);
+        return;
+    }
     auto set = [&](uint64_t key, uint32_t index, bool over) {
         auto it = std::lower_bound(v.begin(), v.end(), key, before);
         if (it != v.end() && it->key == key && (over || it->index == kNone))
@@ -49,7 +55,7 @@ void walk(const Snapshot& s, Kind k, bool various, std::vector<QpPlace>& v)
     };
     uint32_t n = k == Kind::Song ? s.tracks() : k == Kind::Album ? s.albums() : s.artists();
     for (uint32_t i = 0; i < n; i++)
-        set(mark_key(s, k, i), i, true);
+        set(k == Kind::Album && keys ? keys->albums[i] : mark_key(s, k, i), i, true);
     if (k == Kind::Artist && various)
         set(artist_key(s, kVariousRow), kVariousRow, false);
 }
@@ -79,7 +85,7 @@ void QpResolved::found(const Snapshot* s, Kind k, uint64_t key, uint32_t index)
         v.insert(it, place(*s, k, key, index));
 }
 
-int qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out, const AlbumArtistList* list)
+int qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out, const AlbumArtistList* list, const KeyTable* keys)
 {
     uint32_t gen = s ? s->gen() : 0;
     bool various = list && list->various != kNone;
@@ -116,7 +122,7 @@ int qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out, const AlbumAr
                 owed = true;
         }
         if (owed) {
-            walk(*s, (Kind)k, various, v);
+            walk(*s, (Kind)k, various, v, keys);
             walked |= 1 << k;
         }
         out.places[k] = std::move(v);

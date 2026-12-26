@@ -373,6 +373,7 @@ fx item_baseline(int i) { return kHome.first + i * kHome.pitch; }
 
 constexpr bool kPanFront = board::kMipPan && std::is_same_v<LiveF, X888>;
 constexpr bool kQpPans = board::kMipPan && !landscape();
+constexpr bool kMenuBlocks = Backend::draws_blocks();
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
@@ -571,6 +572,7 @@ App::App(Fonts& fonts, TileCache& tiles)
 #ifdef FD_GL
     twins_.app = this;
     backend_.set_twins(twins_);
+    menu_scratch();
 #endif
     items_ = {{"music", kMusicSub}};
     if (board::kBtCleared)
@@ -1013,7 +1015,7 @@ constexpr bool kLayerPrep = !Backend::kWarm;
 constexpr int64_t kPowerPrepMs = 1000, kPowerSliceMs = 1500;
 constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
 constexpr int kPrebuildMs = kQuietMs;
-constexpr uint16_t kPanLayers[] = {kLayerMenu, kLayerMenu1, kLayerPanRing, kLayerMark, kLayerMark1, kLayerQp};
+constexpr uint16_t kPanLayers[] = {kLayerPanRing, kLayerMark, kLayerMark1, kLayerMenu, kLayerMenu1, kLayerQp};
 constexpr int kPanPages = 2;
 constexpr int kWarmThrows = 2, kWarmRetries = 4;
 constexpr int64_t kWarmRetryMs = 1000;
@@ -1133,6 +1135,14 @@ bool App::home_moving(int64_t now) const
         if (now < it.alpha.end())
             return true;
     return false;
+}
+
+void App::menu_blocks(Rect dirty)
+{
+    if constexpr (kMenuBlocks) {
+        const uint8_t* m = mask_of(layer_[1]);
+        mip_blocks(layer_[1].surface(), m, kScreen, menu_key(m), dirty, menu0_);
+    }
 }
 
 void App::menu_level()
@@ -1302,10 +1312,8 @@ void App::menu_hold_render(int64_t now, int64_t look)
     fonts_.begin_frame(-1);
     render_menu_layer(now, 0, -1, look);
     menu_level();
-    if constexpr (board::kMipPan && !kPanFront) {
-        uint8_t* m = mask_of(layer_[1]);
-        mip_blocks(layer_[1].surface(), m, kScreen, menu_key(m), kScreen, menu0_);
-    }
+    if constexpr (board::kMipPan && !kPanFront)
+        menu_blocks(kScreen);
     menu_whole_ = true;
     menu_whole_gen_ = layer1_gen_;
     menu_whole_sig_ = menu_sig(look, false);
@@ -1324,7 +1332,7 @@ void App::menu_level_rects()
     for (Rect r : menu_rs_) {
         mip_update(layer_[1].surface(), mm, r, menu1_);
         if constexpr (board::kMipPan && !kPanFront)
-            mip_blocks(layer_[1].surface(), mm, kScreen, menu_key(mm), r, menu0_);
+            menu_blocks(r);
     }
     menu1_touch(menu_rs_.data(), (int)menu_rs_.size());
 }
@@ -1982,7 +1990,7 @@ int App::menu_slices(int64_t now, bool drawn)
         for (; r.stage && sprite_fits(admit(r.stage - 1), n); n++) {
             int k = r.stage - 1;
             int64_t a = prof::mono_ns();
-            if (level_bands(menu1_, menu_band_, ms, mm, menu_key(mm), &menu0_, false)) {
+            if (level_bands(menu1_, menu_band_, ms, mm, menu_key(mm), kMenuBlocks ? &menu0_ : nullptr, false)) {
                 menu1_gen_++;
                 menu_stale_ = false;
                 menu_level_ok_ = true;
@@ -2348,7 +2356,7 @@ void App::pan_press(int64_t now)
         Surface s = l.surface();
         uint8_t* m = mask_of(l);
         mip_update(s, m, box, menu1_);
-        mip_blocks(s, m, kScreen, menu_key(m), box, menu0_);
+        menu_blocks(box);
         menu1_touch(&box, 1);
         lm_.l1 = mip_view(menu1_);
     }
@@ -2378,7 +2386,7 @@ void App::shot_pan_menu_at(int64_t at, int64_t press_at)
         uint8_t* mm = mask_of(layer_[1]);
         mip_build(ms, mm, kScreen, menu_key(mm), menu1_);
         menu1_gen_++;
-        mip_blocks(ms, mm, kScreen, menu_key(mm), kScreen, menu0_);
+        menu_blocks(kScreen);
         menu_band_ = menu1_.r.y1;
         menu_level_ok_ = false;
         lm_ = {mip_view(ms, mm, kScreen, menu_key(mm), &menu0_), mip_view(menu1_)};
@@ -2635,6 +2643,12 @@ const char* App::pan_wait_why() const
         (backend_.master_owed(home_src_, kLayerMenu, layer1_gen_) ||
          (pan_wait_.front && backend_.master_owed(home_src_, kLayerMenu1, menu1_gen_))))
         why = "menu";
+    auto unsent = [this](uint16_t id, uint32_t ver) {
+        return backend_.master_owed(home_src_, id, ver) && !backend_.master_copying(home_src_, id, ver);
+    };
+    if (!why && pan_wait_.on && pan_wait_.front &&
+        (unsent(kLayerMark, mark_gen_) || unsent(kLayerMark1, mark_gen_) || unsent(kLayerPanRing, pan_ring_gen_)))
+        why = "mark";
 #endif
     return why;
 }
@@ -2757,8 +2771,17 @@ void App::pan_wait_tick(int64_t now)
     if (why) {
 #ifdef FD_GL
         uint64_t sent = backend_.stats().upload;
+        int64_t left = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
+        if (w.front) {
+            fonts_.begin_frame(-1);
+            pan_ring();
+            pan_mark();
+            fonts_.begin_frame(kGlyphCap);
+            backend_.master_warm(home_src_, kLayerMark, mark_gen_, left);
+            backend_.master_warm(home_src_, kLayerMark1, mark_gen_, left);
+            backend_.master_warm(home_src_, kLayerPanRing, pan_ring_gen_, left);
+        }
         if (w.menu && !*menu_refusal()) {
-            int64_t left = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
             backend_.master_warm(home_src_, kLayerMenu, layer1_gen_, left);
             backend_.master_copy(home_src_, kLayerMenu, layer1_gen_);
             if (w.front) {
@@ -2974,7 +2997,7 @@ Rect App::pan_watermark(fx t)
             uint8_t* mm = mask_of(layer_[1]);
             mip_update(ms, mm, wr, menu1_);
             menu1_gen_++;
-            mip_blocks(ms, mm, kScreen, menu_key(mm), wr, menu0_);
+            menu_blocks(wr);
             lm_.l1 = mip_view(menu1_);
         }
     }
@@ -3066,7 +3089,7 @@ void App::pan_levels()
                     menu_moved_ = 0;
             }
             if constexpr (kPanFront) {
-                mip_blocks(ms, mm, kScreen, menu_key(mm), kScreen, menu0_);
+                menu_blocks(kScreen);
                 lm_ = {mip_view(ms, mm, kScreen, menu_key(mm), &menu0_), mip_view(menu1_)};
             } else {
                 lm_ = {mip_view(ms, mm, kScreen, menu_key(mm)), mip_view(menu1_)};
@@ -3074,7 +3097,7 @@ void App::pan_levels()
         } else {
             mip_build(ms, mm, kScreen, menu_key(mm), menu1_);
             menu1_gen_++;
-            mip_blocks(ms, mm, kScreen, menu_key(mm), kScreen, menu0_);
+            menu_blocks(kScreen);
             menu_band_ = menu1_.r.y1;
             menu_level_ok_ = !pan_stale_ && !pan_focus_;
             if (menu_level_ok_)
@@ -3119,7 +3142,7 @@ int App::menu_focus_levels(int64_t render_at, Rect* out)
         }
         for (int k = 0; k < n; k++) {
             mip_update(ms, mm, rs[k], menu1_);
-            mip_blocks(ms, mm, kScreen, menu_key(mm), rs[k], menu0_);
+            menu_blocks(rs[k]);
         }
         if (render_at >= 0 || !focus_ahead_)
             menu1_touch(rs, n);
@@ -3136,7 +3159,8 @@ void App::menu_bands(bool all, int bands)
             return;
         Surface ms = layer_[1].surface();
         uint8_t* mm = mask_of(layer_[1]);
-        bool done = level_bands(menu1_, menu_band_, ms, mm, menu_key(mm), kPanFront ? nullptr : &menu0_, all, bands);
+        MipBlocks* b0 = kMenuBlocks && !kPanFront ? &menu0_ : nullptr;
+        bool done = level_bands(menu1_, menu_band_, ms, mm, menu_key(mm), b0, all, bands);
         lm_.l1 = mip_view(menu1_);
         if (done) {
             menu1_gen_++;
@@ -3966,7 +3990,7 @@ void App::prebuild_menu(int64_t now)
             front_dirty_ = true;
         {
             prof::Scope pb(prof::MipBuild);
-            mip_blocks(layer_[1].surface(), mask_of(layer_[1]), kScreen, menu_key(mask_of(layer_[1])), kScreen, menu0_);
+            menu_blocks(kScreen);
         }
         menu_stale_ = false;
         menu_level_ok_ = true;
@@ -4157,7 +4181,7 @@ void App::pan_finish(int64_t now)
                 prof::Scope pb(prof::MipBuild);
                 mip_build(s, m, kScreen, menu_key(m), menu1_);
                 menu1_gen_++;
-                mip_blocks(s, m, kScreen, menu_key(m), kScreen, menu0_);
+                menu_blocks(kScreen);
                 menu_band_ = menu1_.r.y1;
                 menu_level_ok_ = !home_moving(now);
                 if (menu_level_ok_)

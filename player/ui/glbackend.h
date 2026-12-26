@@ -1101,6 +1101,7 @@ public:
     static constexpr bool composes_ground() { return true; }
     static constexpr bool paints_covers() { return true; }
     static constexpr bool reads_bands() { return true; }
+    static constexpr bool draws_blocks() { return false; }
     static constexpr bool moves_tiles() { return true; }
     static constexpr bool page_over() { return board::kGlPageOver; }
     static constexpr int up_rows() { return (int)(kGpuUpTick / ((kPortraitW + 2) * (int64_t)sizeof(uint32_t))); }

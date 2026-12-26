@@ -146,6 +146,7 @@ public:
     static constexpr bool composes_ground() { return false; }
     static constexpr bool paints_covers() { return false; }
     static constexpr bool reads_bands() { return false; }
+    static constexpr bool draws_blocks() { return true; }
     static constexpr bool moves_tiles() { return false; }
     static constexpr bool page_over() { return false; }
     static constexpr int up_rows() { return 0; }

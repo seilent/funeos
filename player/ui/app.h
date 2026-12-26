@@ -5196,6 +5196,7 @@ private:
     void qp1_write(const Surface& s, const uint8_t* m, Rect band, int top);
     bool preload_quiet(int64_t now) const;
     void pan_finish(int64_t now);
+    void menu_blocks(Rect dirty);
     void menu_level();
     void sprite_menu(const PanForm& f, Sprite& out);
     MipLayer qp_sprite_src(int top, Projection& pr) const;

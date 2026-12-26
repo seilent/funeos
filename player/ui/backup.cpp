@@ -194,6 +194,8 @@ std::string App::logs_card() const
 {
     if (!sys_ || storage_)
         return std::string();
+    if (card_why() == CardWhy::Unfinished)
+        return "card not ready";
     return card_why() == CardWhy::Error && !sys_->card_ejected() ? "card has errors" : card_status();
 }
 

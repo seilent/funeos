@@ -124,6 +124,8 @@ inline const char* lost_why_name(uint32_t why)
 
 bool seq_after(uint32_t a, uint32_t b);
 
+enum class OutRest : uint8_t { Up, Going, Rested, Refused };
+
 struct LpaSample {
     bool on = false, full = false, fresh = false, bound_on = false;
     uint32_t rate = 0, steps = 0, period = 0;
@@ -597,6 +599,8 @@ public:
     bool sink_open() const { return out_ack_.load() != out_req_ || sink_open_.load(); }
     bool dac_route() const { return dac_route_.load(); }
     bool port_up() const { return port_up_.load(std::memory_order_relaxed); }
+    void rest_output(bool) {}
+    OutRest out_rest() const { return OutRest::Refused; }
     bool route_kept() const { return mixer_ && mixer_->route_kept(); }
     uint32_t rerenders() const { return rerenders_.load(); }
     uint32_t flushes() const { return flushes_.load(std::memory_order_acquire); }

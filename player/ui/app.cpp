@@ -59114,7 +59114,7 @@ Rect App::page_direct(int64_t now, Presenter& p)
         press_drawn_c_ = press_chrome_;
         press_drawn_ = part;
     }
-    if (page_full_)
+    if (page_full_ || (top() == PageId::Np && np_.stale(now)))
         p.begin_full();
     Canvas c(p.draw_target());
     if (page_full_) {
@@ -59196,7 +59196,7 @@ Rect App::np_show(int64_t now, Presenter& p)
     struct NpHooks : FrameHooks {
         const NowPlaying* np = nullptr;
         App* a = nullptr;
-        bool begin(const Frame& f, Presenter&) override { return !(f.flags & kFrameFull); }
+        bool begin(const Frame& f, Presenter&) override { return !(f.flags & kFrameFull) && !whole(f.damage); }
         int warm(uint16_t* out, int cap) override
         {
             int n = np->lyric_owed(out, cap), i = np->text_ahead();

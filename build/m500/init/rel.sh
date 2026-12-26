@@ -555,6 +555,20 @@ read -r ID < /proc/sys/kernel/random/boot_id
 log "start boot $ID"
 [ ! -c /dev/pmsg0 ] || echo "m500 start boot $ID" > /dev/pmsg0
 OUT=$($SLOT lock 2>&1) || log "partitions still writable: $OUT"
+touchrest() {
+  TG=/sys/bus/i2c/devices/1-005d/gesture_enable
+  I=0
+  while [ ! -e $TG ] && [ $I -lt 30 ]; do
+    $B sleep 1
+    I=$((I + 1))
+  done
+  if echo disable > $TG; then
+    log "touch gesture mode off after $I s"
+  else
+    log "touch gesture mode NOT off after $I s, touch can end when wi-fi comes on in the dark"
+  fi
+}
+touchrest < /dev/null &
 nodeloop() {
   while true; do
     $B sleep 5

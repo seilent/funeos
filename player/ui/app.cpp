@@ -38257,8 +38257,9 @@ bool App::home_mask_draw(Canvas& c, const Item& it, int k, uint32_t v, Rect er, 
     uint32_t aa_of[256];
     const uint32_t* tab = nullptr;
     if (std::is_same_v<LiveF, R565> && !c.mask()) {
+        int e = even_alpha<LiveF>(LiveF::pack(kWhite), a);
         for (int q = 0; q < 256; q++)
-            aa_of[q] = (uint32_t)((q + 1) * a >> 8);
+            aa_of[q] = (uint32_t)((q + 1) * e >> 8);
         tab = aa_of;
     }
     c.coverage(m.m.data(), m.w, m.h, er.x0 + m.x + ox, er.y0 + m.y + oy, kWhite, a, tab);

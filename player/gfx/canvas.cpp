@@ -257,9 +257,10 @@ template <class F, class L>
 void CanvasT<F, L>::coverage(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a, const uint32_t* aa_of)
 {
     Rect pr = Rect{x, y, x + w, y + h}.intersect(clip_);
+    T v = F::pack(rgb);
+    a = even_alpha<F>(v, a);
     if (pr.empty() || a <= 0 || !inks(pr))
         return;
-    T v = F::pack(rgb);
     auto put = [&](auto& store, T& d, size_t i, int c) {
         int aa = (c + 1) * a >> 8;
         d = aa >= 256 ? v : F::blend(d, v, aa);
@@ -318,6 +319,8 @@ void CanvasT<F, L>::coverage(const uint8_t* cov, int w, int h, int x, int y, uin
 template <class F, class L>
 void CanvasT<F, L>::spans(const uint8_t* rows, int h, int x, int y, uint32_t rgb, int a)
 {
+    T v = F::pack(rgb);
+    a = even_alpha<F>(v, a);
     if (a <= 0 || y >= clip_.y1 || y + h <= clip_.y0)
         return;
     if (recs_ || only_ >= 0 || tints_) {
@@ -333,7 +336,6 @@ void CanvasT<F, L>::spans(const uint8_t* rows, int h, int x, int y, uint32_t rgb
         if (tints_)
             tints_->tint(box.intersect(clip_), rgb);
     }
-    T v = F::pack(rgb);
     const ptrdiff_t step = (ptrdiff_t)s_.index(clip_.x0 + 1, clip_.y0) - (ptrdiff_t)s_.index(clip_.x0, clip_.y0);
     glyph_mask(a, [&](auto store) {
         const uint8_t* run = rows + (size_t)h * 4;
@@ -715,9 +717,10 @@ template <class F, class L>
 void CanvasT<F, L>::coverage_turn(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a)
 {
     Rect pr = Rect{x, y, x + h, y + w}.intersect(clip_);
+    T v = F::pack(rgb);
+    a = even_alpha<F>(v, a);
     if (pr.empty() || a <= 0 || !inks(pr))
         return;
-    T v = F::pack(rgb);
     if (tints_)
         tints_->tint(pr, rgb);
     glyph_mask(a, [&](auto store) {

@@ -1259,12 +1259,14 @@ int mip_tint(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Proje
              int level, MipScratch& sc, Rect clip, uint8_t* mask)
 {
     static_assert(std::is_same_v<L, Rows>, "mip levels are rows");
+    const MipViewT<F>& lv = view_for(l, level);
+    a = even_alpha<F>(lv.tint, a);
     if (a <= 0 || pr.scale < kMipMinScale)
         return -1;
     Rect o = projected_bounds(l.l0.src, pr).intersect(dst.rect()).intersect(clip);
     if (o.empty())
         return -1;
-    tint_menu(view_for(l, level), dst, pr, a, form, o, sc, mask);
+    tint_menu(lv, dst, pr, a, form, o, sc, mask);
     return used(l, level);
 }
 

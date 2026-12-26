@@ -1624,8 +1624,9 @@ bool Fonts::blend_puts(Canvas& c, uint32_t rgb, int a)
     uint32_t aa_of[256];
     const uint32_t* tab = nullptr;
     if (std::is_same_v<LiveF, R565> && !c.mask()) {
+        int k = even_alpha<LiveF>(LiveF::pack(rgb), a);
         for (int v = 0; v < 256; v++)
-            aa_of[v] = (uint32_t)((v + 1) * a >> 8);
+            aa_of[v] = (uint32_t)((v + 1) * k >> 8);
         tab = aa_of;
     }
     auto box = [&](size_t k) {

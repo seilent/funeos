@@ -290,6 +290,44 @@ template <class F> inline typename F::T shade_px(uint32_t v, uint32_t bg, int a,
         return F::pack(blend_px(v, bg, a));
 }
 
+constexpr bool even_over(int a, int r, int g)
+{
+    int x = (31 * a + r * (256 - a) + 128) >> 8, y = (63 * a + g * (256 - a) + 128) >> 8;
+    int d = (x << 3 | x >> 2) - (y << 2 | y >> 4);
+    return d >= -3 && d <= 3;
+}
+
+struct EvenAlpha {
+    int16_t v[257];
+};
+
+constexpr EvenAlpha make_even_alpha()
+{
+    constexpr int kGrayR = pack565(0x111111) >> 11, kGrayG = pack565(0x111111) >> 5 & 63;
+    EvenAlpha t{};
+    for (int a = 0; a <= 256; a++)
+        for (int d = 0, hit = 0; !hit; d++)
+            for (int k = a - d; k <= a + d && !hit; k += d ? 2 * d : 1)
+                if (k >= 0 && k <= 256 && even_over(k, 0, 0) && even_over(k, kGrayR, kGrayG)) {
+                    t.v[a] = (int16_t)k;
+                    hit = 1;
+                }
+    return t;
+}
+
+inline constexpr EvenAlpha kEvenAlpha = make_even_alpha();
+
+template <class F> constexpr int even_alpha(typename F::T v, int a)
+{
+    if constexpr (std::is_same_v<F, R565>) {
+        if (a > 0 && a < 256 && v == 0xFFFF)
+            return kEvenAlpha.v[a];
+        if (a > 0 && a < 256 && v == 0)
+            return 256 - kEvenAlpha.v[256 - a];
+    }
+    return a;
+}
+
 struct Rot {
     static constexpr size_t index(int w, int h, int x, int y) { return (size_t)(w - 1 - x) * h + y; }
 };

@@ -1634,11 +1634,11 @@ uint64_t Hub::pane_stamp()
     return stamp_mix({pane.gen(), (uint64_t)pivot_, (uint64_t)pane.offset(), art, (uint64_t)scheme_gen()});
 }
 
-void Hub::land()
+void Hub::land(bool kept)
 {
     motion_.end();
     chrome_.land();
-    dirty_ = true;
+    dirty_ = dirty_ || !kept;
 }
 
 void Hub::pivot_band(int64_t now)
@@ -2151,7 +2151,7 @@ bool Hub::pad(PadKey k, int64_t now)
 Hub::Act Hub::event(const Event& e, int64_t now)
 {
     if (motion_.lands(e, now))
-        land();
+        land(motion_.kept());
     if (motion_.active(now)) {
         touch_content_ = false;
         touch_x_ = touch_y_ = INT32_MIN / 2;

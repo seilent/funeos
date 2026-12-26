@@ -197,12 +197,12 @@ void UsbDacPage::lay() const
     settings_tops(heights_, tops_);
 }
 
-void UsbDacPage::land()
+void UsbDacPage::land(bool kept)
 {
     motion_.end();
     chrome_.land();
     eq_.land();
-    dirty_ = true;
+    dirty_ = dirty_ || !kept;
 }
 
 void UsbDacPage::key_down(int64_t now)
@@ -674,7 +674,7 @@ UsbDacPage::Act UsbDacPage::eq_event(const Event& e, int64_t now)
 UsbDacPage::Act UsbDacPage::event(const Event& e, int64_t now)
 {
     if (motion_.lands(e, now))
-        land();
+        land(motion_.kept());
     if (motion_.active(now)) {
         touch_down_ = false;
         eq_.drop_touch();

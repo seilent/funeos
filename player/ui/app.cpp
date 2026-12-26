@@ -65674,7 +65674,9 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now, bool loop)
     default:
         return false;
     }
-    if (rest_admits(id) && !stack_.empty() && id == top()) {
+    bool went = false;
+    with_pivot_page(id, [&](auto& pg) { went = pg.pivot() != leave.pivot; });
+    if (went && rest_admits(id) && !stack_.empty() && id == top()) {
         list_run_ = list_own_ = list_wait_ = list_look_due_ = list_look_owe_ = false;
         glide_end();
         rest_drew(kScreen, true);

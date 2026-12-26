@@ -601,7 +601,7 @@ void PivotMotion::begin(int64_t now, int dir, fx from)
     dir_ = dir;
     from_ = from;
     off_ = 0;
-    drag_ = in_ready_ = in_final_ = out_ready_ = served_ = false;
+    drag_ = in_ready_ = in_final_ = out_ready_ = served_ = kept_ = false;
     in_done_ = 0;
 }
 
@@ -619,7 +619,7 @@ void PivotMotion::end()
 {
     at_ = back_ = -1;
     off_ = from_ = 0;
-    drag_ = in_ready_ = in_final_ = out_ready_ = served_ = false;
+    drag_ = in_ready_ = in_final_ = out_ready_ = served_ = kept_ = false;
     in_done_ = 0;
     drop_pane_rows();
 }

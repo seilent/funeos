@@ -496,7 +496,7 @@ public:
     void set_pivot(int p);
     void restore(int pivot, pos64 off, int focus, int64_t now);
     void switch_pivot(int p, int64_t now, int dir = 0);
-    void land();
+    void land(bool kept = false);
     void leave_tiles()
     {
         for (ListView& p : panes_)

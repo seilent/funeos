@@ -55,11 +55,11 @@ bool EqPage::cancel(int64_t now)
     return any;
 }
 
-void EqPage::land()
+void EqPage::land(bool kept)
 {
     motion_.end();
     chrome().land();
-    dirty_ = true;
+    dirty_ = dirty_ || !kept;
 }
 
 void EqPage::switch_pivot(int p, int64_t now, int dir)
@@ -292,7 +292,7 @@ EqPage::Act EqPage::event(const Event& e, int64_t now)
 {
     EqPane& q = eq_pane();
     if (motion_.lands(e, now))
-        land();
+        land(motion_.kept());
     if (motion_.active(now)) {
         q.drop_touch();
         return Act::None;

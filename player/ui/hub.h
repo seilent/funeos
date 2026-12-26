@@ -197,7 +197,7 @@ public:
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_area(); }
     void to_top(int64_t now);
-    void land();
+    void land(bool kept = false);
     bool switching(int64_t now) const { return motion_.active(now); }
     void set_scan(bool scanning, int found);
     void set_status(const std::string& s, const std::string& step)
@@ -313,7 +313,7 @@ public:
     void key_down(int64_t now)
     {
         if (motion_.active(now))
-            land();
+            land(motion_.kept());
         if (!scan_shown())
             panes_[pivot_].key_down(now);
     }

@@ -389,7 +389,7 @@ public:
     static uint32_t held_bit(Key k);
     void switch_pivot(int p, int64_t now, int dir = 0);
     void to_top(int64_t now);
-    void land();
+    void land(bool kept = false);
     const Prefs& prefs() const { return prefs_; }
     Prefs merge(const Prefs& to);
     const Prefs& original() const { return original_; }

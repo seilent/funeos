@@ -112,7 +112,7 @@ public:
     void key_down(int64_t now)
     {
         if (motion_.active(now))
-            land();
+            land(motion_.kept());
         list_.key_down(now);
     }
     void key_up(int64_t now) { list_.key_up(now); }
@@ -120,7 +120,7 @@ public:
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
     void invalidate() { dirty_ = true; }
-    void land();
+    void land(bool kept = false);
     int pivot() const { return pivot_; }
     void switch_pivot(int p, int64_t now, int dir = 0);
     bool starting() const { return !m_.up && !m_.lost; }

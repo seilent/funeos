@@ -208,7 +208,7 @@ public:
     int pivot() const { return pivot_; }
     void set_pivot(int p);
     void switch_pivot(int p, int64_t now, int dir = 0);
-    void land();
+    void land(bool kept = false);
     void set_scratch(Surface s, Surface leave = {})
     {
         scratch_ = s;

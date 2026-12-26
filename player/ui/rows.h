@@ -217,8 +217,10 @@ public:
     }
     void drag(fx dx)
     {
-        if (!drag_)
+        if (!drag_) {
             run_ = next_run();
+            kept_ = false;
+        }
         drag_ = true;
         at_ = back_ = -1;
         off_ = dx;
@@ -245,12 +247,17 @@ public:
     void band_done(Rect band, Rect area, bool ok);
     bool in_ready() const { return in_ready_; }
     void serve() { served_ = true; }
-    bool take_serve() { return std::exchange(served_, false); }
+    bool take_serve()
+    {
+        kept_ = kept_ || served_;
+        return std::exchange(served_, false);
+    }
+    bool kept() const { return kept_; }
     int64_t out_frames(int64_t now) const;
     void restage()
     {
         in_done_ = 0;
-        in_ready_ = in_final_ = false;
+        in_ready_ = in_final_ = kept_ = false;
         wrote(true);
     }
     fx alpha(int64_t now) const;
@@ -298,7 +305,7 @@ private:
     uint32_t in_ser_ = 0, out_ser_ = 0, run_ = 0, out_planes_ = 0;
     mutable uint32_t band_rows_ = 0, ground_rows_ = 0, extent_scans_ = 0;
     bool drag_ = false, in_ready_ = false, in_final_ = false, out_ready_ = false, plain_ = false,
-         served_ = false;
+         served_ = false, kept_ = false;
 };
 
 int row_title_x64(Fonts& f, const Row& r, bool ring);

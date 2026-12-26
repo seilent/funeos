@@ -679,11 +679,11 @@ uint64_t HistoryPage::pane_stamp() const
     return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)p.offset(), (uint64_t)scheme_gen()});
 }
 
-void HistoryPage::land()
+void HistoryPage::land(bool kept)
 {
     motion_.end();
     chrome_.land();
-    dirty_ = true;
+    dirty_ = dirty_ || !kept;
 }
 
 void HistoryPage::set_pivot(int p)
@@ -874,7 +874,7 @@ bool HistoryPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) cons
 DetailPage::Act HistoryPage::event(const Event& e, int64_t now)
 {
     if (motion_.lands(e, now))
-        land();
+        land(motion_.kept());
     if (motion_.active(now)) {
         touch_list_ = touch_down_ = false;
         return Act::None;

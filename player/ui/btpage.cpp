@@ -448,12 +448,12 @@ void BtPage::unpress_focus(int64_t now)
     eq_.list().unpress_focus(now);
 }
 
-void BtPage::land()
+void BtPage::land(bool kept)
 {
     motion_.end();
     chrome_.land();
     eq_.land();
-    dirty_ = true;
+    dirty_ = dirty_ || !kept;
 }
 
 void BtPage::cancel_touch()
@@ -1394,7 +1394,7 @@ bool BtPage::animating(int64_t now) const
 void BtPage::key_down(int64_t now)
 {
     if (motion_.active(now))
-        land();
+        land(motion_.kept());
     if (m_.switching || starting())
         return;
     if (pivot_ == Pairing)
@@ -1598,7 +1598,7 @@ BtPage::Act BtPage::eq_event(const Event& e, int64_t now)
 BtPage::Act BtPage::event(const Event& e, int64_t now)
 {
     if (motion_.lands(e, now))
-        land();
+        land(motion_.kept());
     if (motion_.active(now)) {
         touch_list_ = touch_down_ = false;
         eq_.drop_touch();

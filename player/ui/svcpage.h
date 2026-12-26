@@ -130,11 +130,11 @@ public:
     int pivot() const { return pivot_; }
     int pivots() const { return chrome_.pivots(); }
     void switch_pivot(int p, int64_t now, int dir = 0);
-    void land()
+    void land(bool kept = false)
     {
         motion_.end();
         chrome_.land();
-        dirty_ = true;
+        dirty_ = dirty_ || !kept;
     }
     void set_scratch(Surface s, Surface leave = {})
     {

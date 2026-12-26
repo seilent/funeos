@@ -147,7 +147,7 @@ public:
         int64_t a = glow_.due(now), b = eq_.press_due(now);
         return a < 0 ? b : b < 0 || a < b ? a : b;
     }
-    void land();
+    void land(bool kept = false);
     void invalidate() { dirty_ = true; }
     int pivot() const { return pivot_; }
     int pivots() const { return chrome_.pivots(); }

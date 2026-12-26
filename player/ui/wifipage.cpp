@@ -309,11 +309,11 @@ bool WifiPage::pressed_item() const
     return r >= 0 && r < rows_.count() && !rows_.v[(size_t)r].scan && !rows_.v[(size_t)r].other;
 }
 
-void WifiPage::land()
+void WifiPage::land(bool kept)
 {
     motion_.end();
     chrome_.land();
-    dirty_ = true;
+    dirty_ = dirty_ || !kept;
 }
 
 void WifiPage::cancel_touch()
@@ -789,7 +789,7 @@ Rect WifiPage::update(Canvas& c, int64_t now)
 WifiPage::Act WifiPage::event(const Event& e, int64_t now)
 {
     if (motion_.lands(e, now))
-        land();
+        land(motion_.kept());
     if (motion_.active(now)) {
         touch_list_ = touch_down_ = false;
         return Act::None;

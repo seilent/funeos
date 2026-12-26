@@ -676,11 +676,11 @@ uint64_t ArtistPage::pane_stamp()
     return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)p.offset(), art, (uint64_t)scheme_gen()});
 }
 
-void ArtistPage::land()
+void ArtistPage::land(bool kept)
 {
     motion_.end();
     chrome_.land();
-    dirty_ = true;
+    dirty_ = dirty_ || !kept;
 }
 
 void ArtistPage::pivot_band(int64_t now)
@@ -1193,7 +1193,7 @@ int64_t ArtistPage::press_due(int64_t now) const { return rings_.due(now, Detail
 void ArtistPage::key_down(int64_t now)
 {
     if (motion_.active(now))
-        land();
+        land(motion_.kept());
     key_held_ = true;
     if (rings_.on)
         rings_.press[rings_.ring].down(now);
@@ -1299,7 +1299,7 @@ void ArtistPage::ring_spot(int& x, int& y, int& r) const
 DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
 {
     if (motion_.lands(e, now))
-        land();
+        land(motion_.kept());
     if (motion_.active(now)) {
         touch_list_ = touch_down_ = false;
         rings_.touch = -1;

@@ -870,11 +870,12 @@ void SettingsPage::show_pivot(int p, int64_t now)
     whole_due();
 }
 
-void SettingsPage::land()
+void SettingsPage::land(bool kept)
 {
     motion_.end();
     chrome_.land();
-    whole_due();
+    if (!kept)
+        whole_due();
 }
 
 void SettingsPage::to_top(int64_t now)
@@ -2258,7 +2259,7 @@ void SettingsPage::cancel_touch()
 SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
 {
     if (motion_.lands(e, now))
-        land();
+        land(motion_.kept());
     if (motion_.active(now)) {
         cancel_touch();
         return Act::None;

@@ -99,7 +99,7 @@ public:
     bool pressed_item() const { return eq_pane().pressed_item(); }
     void cancel_touch();
     void invalidate() { dirty_ = true; }
-    void land();
+    void land(bool kept = false);
     bool editing() const { return eq_pane().editing(); }
     bool stale() const { return panes_[0].stale() || panes_[1].stale(); }
     int pivot() const { return pivot_; }

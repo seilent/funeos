@@ -1589,7 +1589,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
 void SvcPage::key_down(int64_t now)
 {
     if (motion_.active(now))
-        land();
+        land(motion_.kept());
     key_held_ = true;
     if (mode_ == Mode::Artist && rings_.on)
         rings_.press[rings_.ring].down(now);
@@ -1609,7 +1609,7 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
     if (!shown())
         return Act::None;
     if (motion_.lands(e, now))
-        land();
+        land(motion_.kept());
     if (motion_.active(now))
         return Act::None;
     ListView& p = pane();

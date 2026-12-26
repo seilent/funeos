@@ -1004,6 +1004,7 @@ static_assert(NowPlaying::kParts <= 32 && NowPlaying::kParts < kNpRoleParts,
 constexpr uint32_t kWarmQuiet = 1, kWarmDue = 2, kWarmMotion = 4, kWarmLyrics = 8, kWarmVariant = 16, kWarmOverlay = 32,
                    kWarmFinger = 64, kWarmSaver = 128, kWarmFit = 256, kWarmThrown = 512;
 constexpr int kWarmGlyphs = 4;
+constexpr int kVolTries = 12;
 constexpr int kArriveStepMs = 17;
 constexpr int kArriveSlices = 4;
 constexpr int kMapRows = kPortraitH / 5;
@@ -14816,6 +14817,12 @@ bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first)
     return false;
 }
 
+bool App::vol_retry_due() const
+{
+    return vol_retry_ && !vol_.waits(fonts_) &&
+           (!fonts_.worker() || (vol_tries_ < kVolTries && !fonts_.fetching()));
+}
+
 void App::vol_prep(int64_t now)
 {
     if (adj_hud_.shown())
@@ -14854,8 +14861,9 @@ void App::vol_prep(int64_t now)
         return;
     if (np_late_holds() || np_.column_waits(now))
         return;
-    if (!vol_owed_ && vol_.waits(fonts_))
+    if (!vol_owed_ && !vol_retry_due())
         return;
+    vol_tries_ = vol_owed_ ? 0 : vol_tries_ + (fonts_.warm_queued() ? 0 : 1);
     vol_owed_ = false;
     near();
     std::string artist, title;
@@ -14869,8 +14877,12 @@ void App::vol_prep(int64_t now)
     int budget = fonts_.budget(), press = fonts_.press_budget();
     if (fonts_.worker())
         fonts_.set_budget(0, 0);
+    fonts_.set_need(Need::Predicted);
     vol_.prepare(fonts_, glyphs_, pct, vol_playing(), artist, title, now, 1);
+    fonts_.set_need(Need::Visible);
     fonts_.set_budget(budget, press);
+    if (!vol_.waits(fonts_))
+        vol_tries_ = 0;
     vol_retry_ = !vol_.prepared(pct, artist, title, faces);
 }
 
@@ -34943,7 +34955,8 @@ int64_t App::wake_step() const
             take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
     if (over_ == Over::Volume)
         take(vol_.wake_at(now_));
-    else if (!style_on() && vol_owed_ && player_ && !off_ && !vol_.visible(now_) && page_settled() && !animating(false))
+    else if (!style_on() && (vol_owed_ || (fonts_.worker() && vol_retry_due())) && player_ && !off_ &&
+             !vol_.visible(now_) && page_settled() && !animating(false))
         take(now_ + (np_late_holds() || np_.column_waits(now_) ? 16 : 1));
     if constexpr (board::kStyleUi)
         if (style_on() && !zune_over())

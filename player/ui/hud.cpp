@@ -147,8 +147,9 @@ bool line_ink(Fonts& f, const TextStyle& st, const std::string& s, Buffer& buf, 
     Surface v = buf.surface();
     v.h = h;
     Canvas c(v, m.data());
-    uint32_t asked = f.owed_epoch();
-    return f.draw(c, st, s.c_str(), to64(tok::vol_textX), up, kWhite, 256) && f.owed_epoch() == asked;
+    uint32_t asked = f.owed_epoch(), misses = f.fallback_misses();
+    return f.draw(c, st, s.c_str(), to64(tok::vol_textX), up, kWhite, 256) && f.owed_epoch() == asked &&
+           f.fallback_misses() == misses;
 }
 
 void ink_rows_in(const std::vector<uint8_t>& m, const Surface& v, int x0, int x1, int& top, int& bottom)
@@ -1067,9 +1068,9 @@ void VolumeHud::build_text(int i, Fonts& f, const TextStyle& st, const std::stri
 {
     Rect r = s.empty() ? Rect{} : ink_box(f, st, s, x64, base).intersect(keep);
     bool owed = false;
-    uint32_t asked = f.owed_epoch();
+    uint32_t asked = f.owed_epoch(), misses = f.fallback_misses();
     build_part(i, r, [&](Canvas& c) { owed = !f.draw(c, st, s.c_str(), x64 - r.x0 * 64, base - r.y0, kWhite, 256); });
-    part_[i].owed = owed || f.owed_epoch() != asked;
+    part_[i].owed = owed || f.owed_epoch() != asked || f.fallback_misses() != misses;
 }
 
 void VolumeHud::build_glow_word(int i, Fonts& f, const char* word, int x64, int base)
@@ -1078,12 +1079,13 @@ void VolumeHud::build_glow_word(int i, Fonts& f, const char* word, int x64, int 
     int grow = px(tok::pressGlow + tok::pressGlowDilate) + 2;
     Rect r = ink_box(f, es, word, x64, base).grow(grow).intersect(kScreen);
     bool owed = false;
+    uint32_t misses = f.fallback_misses();
     build_part(i, r, [&](Canvas& c) {
         PressGlow pg;
         pg.follow(0, kOne, true);
         owed = !pg.draw(c, f, {{es, word, x64 - r.x0 * 64, base - r.y0}}, 1, c.clip(), {}, ms(tok::motion_pressGlow));
     });
-    part_[i].owed = owed;
+    part_[i].owed = owed || f.fallback_misses() != misses;
 }
 
 void VolumeHud::line_bases(Fonts& f, int& artist, int& title)

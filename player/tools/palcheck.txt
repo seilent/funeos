@@ -110,7 +110,7 @@ ui/glbackend.cpp|mip_build(r.s, nullptr, Rect{0, 2 * s0, r.s.w, 2 * s1}, tok::ke
 ui/hub.cpp|if (!draw_block(c, fonts_, st, s, hint_b_[k], to64(tok::hubEdge), base, px(tok::qpHintPitch), clip, false, kWhite,|1
 ui/hub.cpp|alpha256(letter_role().alpha), t, {}, kWhite);|1
 ui/hud.cpp|false, kWhite, mul_a(a, r.alpha));|1
-ui/hud.cpp|return f.draw(c, st, s.c_str(), to64(tok::vol_textX), up, kWhite, 256) && f.owed_epoch() == asked;|1
+ui/hud.cpp|return f.draw(c, st, s.c_str(), to64(tok::vol_textX), up, kWhite, 256) && f.owed_epoch() == asked &&|1
 ui/hud.cpp|build_part(i, r, [&](Canvas& c) { draw_centered(c, cv, cx - r.x0, cy - r.y0, kWhite, 256); });|1
 ui/hud.cpp|build_part(i, r, [&](Canvas& c) { owed = !f.draw(c, st, s.c_str(), x64 - r.x0 * 64, base - r.y0, kWhite, 256); });|1
 ui/hud.cpp|o->rgb = tok::color_black;|1

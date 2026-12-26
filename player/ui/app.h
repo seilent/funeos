@@ -3512,6 +3512,7 @@ private:
     bool saver_np_ops(Frame& f, int64_t now);
     bool saver_np_frame(int64_t now, Presenter& p);
     void saver_np_draw(Canvas& c, const Frame& f);
+    bool vol_retry_due() const;
     void vol_prep(int64_t now);
     bool vol_track(int64_t now);
     void hud_page(Frame& f, const char* label, uint16_t first);
@@ -8447,7 +8448,7 @@ private:
     int nav_rep_ = 0, nav_rep_bit_ = 0;
     int64_t nav_rep_at_ = -1, nav_rep_press_ = -1;
     int64_t motion_at_ = -1, ev_ms_ = -1;
-    int motion_seq_ = 0, held_seq_ = 0, touch_seq_ = 0;
+    int motion_seq_ = 0, held_seq_ = 0, touch_seq_ = 0, vol_tries_ = 0;
     bool turn_motion_ = false, land_glyphs_ = false, vol_due_ = false, vol_owed_ = false, vol_retry_ = false,
          finger_ = false;
     int64_t vol_key_[7] = {-1, -1, -1, -1, -1, -1, -1};

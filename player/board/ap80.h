@@ -285,6 +285,7 @@ constexpr bool kMoveGroundCut = true;
 constexpr bool kGroundInked = true;
 constexpr bool kFuseRows = false;
 constexpr bool kKeyPressWords = true;
+constexpr bool kHomeWordsRest = true;
 constexpr bool kMoveHeadRow = true;
 constexpr int kSaverPhases = 4;
 constexpr int kSaverSlotLeadMs = 0;

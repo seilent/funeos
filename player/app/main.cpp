@@ -19730,8 +19730,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         if (secs > 0)
             limit(start_ms + secs * 1000);
-        if (app.wake_at() >= 0)
-            limit(app.wake_at());
+        if (int64_t at = app.wake_at(); at >= 0)
+            limit(at);
         if (jack_open && jack_open_at >= 0)
             limit(jack_open_at);
         if (host_power)

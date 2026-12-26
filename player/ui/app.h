@@ -6858,6 +6858,7 @@ private:
     InkRecs content_recs_;
     std::vector<WordSet> words_;
     uint32_t rest_seq_ = 0, rest_face_gen_ = 0;
+    bool rest_skip_ = false;
     bool rest_fail_ = false;
     int word_ids_most_ = 0, word_sets_most_ = 0, word_slots_most_ = 0;
     uint64_t word_slot_drawn_[kWordSlots] = {};

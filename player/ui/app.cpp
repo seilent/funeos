@@ -34833,6 +34833,13 @@ int64_t App::wake_step() const
         take(now_ + 1);
     if (!style_on())
         take(jump_wake());
+    if constexpr (board::kHomeWordsRest && !board::kWordResident)
+        if (!style_on() && forms_.word_morph && phase_ == Phase::Home && !pan_moving_ && !qp_front_ && !off_ &&
+            !saver_shown() && !lock_shown_ && press_from_ == PressFrom::None && !move_.live()) {
+            int64_t at = std::max(now_ + 16, last_input_ + kQuietMs);
+            if ((w < 0 || at < w) && (rest_skip_ || (!rest_failed() && rest_missing())))
+                take(at);
+        }
     if (list_pic_.due && touch_down_ && !off_)
         take(now_ + 1);
     if (!off_ && backend_.warm_owed())
@@ -45459,7 +45466,7 @@ void App::words_rest(int64_t now)
         row_warm_seq_ = 0;
         row_warm_up_ = false;
     }
-    constexpr bool kRestPair = board::kKeyPressWords && !board::kWordResident;
+    constexpr bool kRestPair = board::kHomeWordsRest && !board::kWordResident;
     if ((board::kWordResident || kRestPair) && forms_.word_morph && !move_.live()) {
         PageId hp = PageId::Hub;
         bool home = phase_ == Phase::Home && !pan_moving_ && !qp_front_ && now - focus_at_ >= kQuietMs &&
@@ -45506,15 +45513,21 @@ void App::words_rest(int64_t now)
 
 void App::words_tick()
 {
-    bool resident = false;
-    for (WordSet& w : words_)
-        if (!w.ready && (w.move || w.rest || !resident) && !(w.rest && !w.hold && animating(false))) {
+    bool resident = false, rest = false;
+    rest_skip_ = false;
+    for (WordSet& w : words_) {
+        bool waits = w.rest && !w.hold;
+        if (!w.ready && waits && !rest && animating(false)) {
+            rest_skip_ = true;
+        } else if (!w.ready && (w.move || w.rest || !resident) && !(waits && rest)) {
             resident = resident || !w.move;
             int64_t at = prof::mono_ns();
             word_build(w);
+            rest = rest || (waits && !w.ready);
             if (w.move)
                 word_ns_ = prof::mono_ns() - at;
         }
+    }
 }
 
 void App::word_drop(const WordSet& w)
@@ -45626,18 +45639,22 @@ bool App::rest_want(const char* name, const TextStyle& st)
 void App::home_rest_all()
 {
     rest_prune();
-    rest_fail_ = false;
     TextStyle zs = home_zoom_style();
-    for (int item = 0; item < (int)items_.size(); item++) {
+    bool asked = false, failed = false;
+    for (int item = 0; item < (int)items_.size() && !asked; item++) {
         PageId to = PageId::Hub;
-        if (!item_page(item, to))
+        int have[2] = {-1, -1};
+        if (!item_page(item, to) || !rest_finds(item, zs, have[0], have[1]) ||
+            (have[0] >= 0 && have[1] >= 0 && words_[(size_t)have[0]].rest && words_[(size_t)have[1]].rest))
             continue;
         if constexpr (board::kMoveHeadRow)
             chrome_warm(to);
         bool a = rest_want(items_[(size_t)item].name, header_style(to));
         bool b = rest_want(items_[(size_t)item].name, zs);
-        rest_fail_ = rest_fail_ || !a || !b;
+        asked = a && b;
+        failed = failed || !asked;
     }
+    rest_fail_ = failed && !asked;
     rest_seq_ = move_seq_;
     rest_face_gen_ = fonts_.face_gen();
     words_tick();
@@ -46823,6 +46840,7 @@ void App::home_press_words(int item, PageId to, int64_t now)
     press_zoom_ = item;
     if (h >= 0 && words_[(size_t)h].rest) {
         word_want(items_[(size_t)item].name, home_zoom_style(), row_warm_seq_, false);
+        words_tick();
         press_zoom_ = -1;
     }
     press_zoom_at_ = now;

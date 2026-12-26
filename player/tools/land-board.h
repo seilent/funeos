@@ -17,6 +17,7 @@ constexpr bool kGroundInked = false;
 constexpr bool kFuseRows = true;
 constexpr int kFrameOps = 96;
 constexpr bool kKeyPressWords = false;
+constexpr bool kHomeWordsRest = false;
 constexpr bool kMoveHeadRow = false;
 constexpr int kNpStartMs = 120;
 constexpr int kFlingTailPx = 0;

@@ -3297,8 +3297,11 @@ private:
     void style_play_req(PlayReq req, uint32_t track, int64_t now, style::SetRef from = {});
     bool style_page_set(style::Verbs& v) const;
     static std::string style_more_word(const std::string& verb);
-    bool style_more_ask(const style::Verbs& v, bool own, SheetAsk& a);
-    bool style_more(const style::Verbs& v, bool own, int64_t now);
+    bool style_more_ask(const style::Verbs& v, bool own, bool row, SheetAsk& a);
+    uint32_t style_go_album(const style::Verbs& v) const;
+    uint32_t style_go_artist(const style::Verbs& v) const;
+    bool style_fold_keys(const Event& e, int key, int64_t now);
+    bool style_more(const style::Verbs& v, bool own, int64_t now, bool row = false);
     bool style_more_page(int64_t now);
     void style_more_show(int64_t now);
     bool style_more_act(const std::string& verb, int64_t now);
@@ -8399,6 +8402,7 @@ private:
     style::Verbs more_;
     std::vector<std::string> more_verbs_;
     bool more_own_ = false, more_leave_ = false;
+    style::Verb more_go_ = style::Verb::More;
     uint32_t style_seq_ = 0, style_shut_seq_ = 0, style_layouts_ = 0, style_balance_seq_ = 0;
     std::string style_set_lead_;
     bool style_mv_ = false;
@@ -8410,7 +8414,8 @@ private:
     int style_eq_col_ = -1, style_eq_out_ = -1;
     bool style_eq_drag_ = false;
     uint32_t style_take_ = 0, style_mark_shows_ = 0;
-    int style_mark_key_ = -1, style_owed_key_ = -1, style_held_key_ = -1, style_seek_key_ = -1;
+    int style_mark_key_ = -1, style_owed_key_ = -1, style_held_key_ = -1, style_seek_key_ = -1,
+        style_fold_key_ = -1;
     bool style_play_up_ = false;
     uint32_t style_held_gen_ = 0;
     bool style_raw_ = false, style_form_on_ = false;

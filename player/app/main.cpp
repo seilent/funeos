@@ -1374,30 +1374,38 @@ const std::vector<MotionCase>& motion_cases()
          join({{set_open}, vol_up(5400),
                {{9800, {}, kKey, Ev::Next}, {12200, {}, kRaw, Ev::PlayDown}, {12600, {}, kRaw, Ev::PlayHold},
                 motion_path(14600, 300, 640, 300, 640, 0), {16000, {H::Row, 0}}, {18600, {}, kEdge}}})},
-        {"rowfold", 4000, {S::Albums, 0},
-         {row1, motion_press(2000, {H::Verb, 4}, 200), motion_press(3000, {H::Row, 0}, 100)}},
+        {"rowfold", 5600, {S::Albums, 0},
+         {row1, motion_press(2000, {H::Verb, 4}, 200), motion_press(4000, {H::Row, 0}, 100)}},
         {"rowfoldplay", 4000, {S::Albums, 0}, {row1, vtap(2000, 0)}},
-        {"rowfoldshuffle", 4000, {S::Albums, 0}, {row1, vtap(2000, 3)}},
+        {"rowfoldshuffle", 4000, {S::Albums, 0}, {row1, vtap(2000, 1)}},
         {"rowfoldlow", 6000, {S::Albums, 0}, {motion_press(600, {H::Row, 6}, 600)}},
+        {"rowfoldlowmore", 5600, {S::Albums, 0},
+         {motion_press(600, {H::Row, 6}, 600), vtap(2000, 4), {4000, {}, kEdge}}},
+        {"rowfoldphoto", 5600, {S::ArtistAlbums, 0},
+         {motion_press(600, {H::Row, 0}, 600), vtap(2000, 4), {4000, {}, kEdge}}},
         {"rowfoldmid", 3500, {S::Albums, 0, false, false, false, false, false, 140},
          {motion_press(600, {H::Row, 4}, 600), motion_press(2500, {H::Row, 1}, 100)}},
         {"rowfoldplaylist", 3500, {S::Playlist, 0},
          {motion_press(600, {H::Row, 4}, 600), motion_press(2500, {H::Header, 0}, 100)}},
-        {"rowfoldsong", 4000, {S::Songs, 0}, {motion_press(600, {H::Row, 2}, 600), vtap(2000, 2)}},
-        {"rowfoldartist", 4000, {S::Songs, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 3)}},
-        {"rowfoldadd", 6000, {S::Songs, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 0)}},
+        {"rowfoldsong", 6000, {S::Songs, 0}, {motion_press(600, {H::Row, 2}, 600), vtap(2000, 2)}},
+        {"rowfoldartist", 6000, {S::Songs, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 2)}},
+        {"rowfoldadd", 6000, {S::Songs, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 1)}},
         {"rowfoldgenre", 4000, {S::Genres, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 0)}},
         {"rowfoldbook", 4000, {S::Audiobooks, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 0)}},
-        {"rowfoldover", 4000, {S::Audiobooks, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 1)}},
+        {"rowfoldover", 6000, {S::Audiobooks, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 3)}},
         {"bookplace", 3600, {S::Audiobooks, 0}, {{600, {H::Row, 0}}, {2200, {}, kEdge}}},
-        {"rowfoldchapter", 5000, {S::Audiobooks, 0},
-         {{600, {H::Row, 0}}, motion_press(2000, {H::Row, 0}, 600), motion_press(3400, {H::Verb, 2}, 200)}},
-        {"rowfoldalbumtext", 4000, {S::Playlist, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 2)}},
+        {"rowfoldchapter", 7000, {S::Audiobooks, 0},
+         {{600, {H::Row, 0}},
+          motion_press(2000, {H::Row, 0}, 600),
+          motion_press(3400, {H::Verb, 2}, 200),
+          {5400, {}, kEdge}}},
+        {"rowfoldalbumtext", 6000, {S::Playlist, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 2)}},
         {"rowfoldrecent", 4000, {S::Home, 1, true},
          {motion_press(600, {H::Recent, 1}, 600), motion_path(3000, 340, 240, 340, 240, 0)}},
         {"rowfoldrecentend", 4800, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 600)}},
         {"rowfoldrecentclear", 3600, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 600)}},
-        {"rowfoldrecentartist", 4000, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 600), vtap(2000, 3)}},
+        {"rowfoldrecentartist", 6000, {S::Home, 1, true},
+         {motion_press(600, {H::Recent, 1}, 600), vtap(2000, 4), {4000, {}, kEdge}}},
         {"rowfoldrecentmid", 3000, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 800)}},
         {"rowfoldrecentlow", 6000, {S::Home, 1, true},
          {{600, {}, MotionAct::Drag, Ev::Play, -480},
@@ -1409,12 +1417,26 @@ const std::vector<MotionCase>& motion_cases()
          {motion_press(600, {H::Row, 2}, 600), {2000, {}, MotionAct::Drag, Ev::Play, -400}}},
         {"rowfoldlists", 3000, {S::Playlists, 0}, {row1}},
         vol,
-        {"rowfoldpinlate", 6500, {S::Albums, 0}, {row1, motion_press(5260, {H::Verb, 4}, 200)}},
+        {"rowfoldpinlate", 9000, {S::Albums, 0}, {row1, motion_press(5260, {H::Verb, 4}, 200)}},
         {"rowfoldoff", 3500, {S::Albums, 0}, {row1, motion_press(2000, {H::Verb, 1}, 0, 100, 200, 12)}},
-        {"rowfoldtabmove", 5000, {S::Albums, 0}, {row1, vtap(2000, 4), vtap(2200, 1)}},
         {"rowfoldplaykey", 4000, {S::Albums, 1, true},
          {row1, {2000, {}, kRaw, Ev::PlayDown}, {2400, {}, kRaw, Ev::PlayHold}}},
-        {"rowfoldkey", 4000, {S::Albums, 1, true}, {row1, {2000, {}, kKey, Ev::Next}}},
+        {"rowfoldkey", 6500, {S::Albums, 1, true},
+         {row1,
+          {2000, {}, kRaw, Ev::NextDown},
+          {2080, {}, kRaw, Ev::Next},
+          {2600, {}, kRaw, Ev::NextDown},
+          {2680, {}, kRaw, Ev::Next},
+          {3200, {}, kRaw, Ev::PrevDown},
+          {3280, {}, kRaw, Ev::Prev},
+          {3800, {}, kRaw, Ev::PrevDown},
+          {3880, {}, kRaw, Ev::Prev},
+          {4600, {}, kRaw, Ev::PlayDown},
+          {4680, {}, kRaw, Ev::PlayUp},
+          {4680, {}, kRaw, Ev::Play}}},
+        {"rowfoldqueue", 7600, np110,
+         {motion_press(600, {H::Next, 1}, 600), vtap(2000, 4), {4000, {}, kEdge}, vtap(5600, 3)}},
+        {"rowfoldqueuego", 6000, np110, {motion_press(600, {H::Next, 1}, 600), vtap(2000, 4)}},
         {"rowfoldflip", 4000, {S::Albums, 0}, {row1, flip(0, false), flip(2000, true)}},
         {"rowfolddrag", 2000, {S::Albums, 0}, {motion_path(600, 360, 1180, 360, 780, 25)}},
         {"rowfoldnone", 3000, {S::Music, 0}, {motion_press(600, {H::Row, 0}, 600)}},
@@ -1474,7 +1496,7 @@ const std::vector<MotionCase>& motion_cases()
                {motion_path(3200, 300, 640, 300, 640, 0)}})},
         {"npvol", 2000, np110_loud, {{600, {}, kKey, Ev::VolUp}, {700, {}, kKey, Ev::VolUpRelease}}},
         {"nphold", 2500, np110, {{600, {}, kKey, Ev::HoldLocked}}},
-        {"nprowhold", 3000, np110, {motion_press(600, {H::Next, 1}, 600), vtap(1400, 0)}},
+        {"nprowhold", 3000, np110, {motion_press(600, {H::Next, 1}, 600), vtap(1400, 3)}},
         {"pullnp", 4200, {S::Np, 1, true},
          join({{pull}, play_tap(1800), turn(2400, true), play_tap(2800), {motion_path(3400, 100, 900, 100, 900, 0)}})},
         {"pullhome", 3800, {S::Home, 1, true},
@@ -17929,6 +17951,16 @@ std::string fonts_dir();
                 }
                 if (name == "rowfoldrecentclear")
                     acts.push_back({end + 2000, [&marks](int) { marks.clear(); }});
+                if (name == "rowfoldsong" || name == "rowfoldqueuego")
+                    pick_tap(end + 3600, "go to album");
+                if (name == "rowfoldartist")
+                    pick_tap(end + 3600, "go to artist");
+                if (name == "rowfoldover")
+                    pick_tap(end + 3600, "start over");
+                if (name == "rowfoldalbumtext")
+                    pick_tap(end + 3600, "delete");
+                if (name == "rowfoldpinlate")
+                    pick_tap(end + 6800, "pin to quickplay");
                 if (name == "rowfoldlists")
                     acts.push_back({end + 1600, [&app](int) {
                                         std::shared_ptr<const PlaylistSet> ls = app.link_lists();
@@ -19298,8 +19330,9 @@ std::string fonts_dir();
                         "npendalbum: the same to 2700, turns down at 2700, 2800 and 2900, a Play tap at 3000 (Go "
                         "to album) and an edge swipe at 4400, 6000 ms; npcellsongs: a fling at 600 and Next at "
                         "800, 2500 ms; npnothing, with nothing playing: no input, 5000 ms; npphone: no input, 1500 "
-                        "ms; npphonenext: the phone's next song at 800, its first again at 2400 and the next with no cover "
-                        "at 4000, 6400 ms; npgrow: a tap on the hero at 600, 2000 ms; npshrink: an edge swipe at 600, 2000 ms; "
+                        "ms; npphonenext: the phone's next song at 800, its first again at 2400 and the next with no "
+                        "cover at 4000, 6400 ms; npgrow: a tap on the hero at 600, 2000 ms; npshrink: an edge swipe at "
+                         "600, 2000 ms; "
                         "npseek and npseekprev: seekhold's and seekprev's keys; npmenu: playmenu's inputs; npvol: "
                         "the volume at raw 215, VOL+ at 600 and released at 700, 2000 ms; nphold: a key press "
                         "with hold on at 600, 2500 "

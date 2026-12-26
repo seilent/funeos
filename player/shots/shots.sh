@@ -1060,6 +1060,8 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     rowfoldplay=style:albums:1000:0:moves:rowfoldplay:still:accentoff:$hold_scheme
     rowfoldshuffle=style:albums:1000:0:moves:rowfoldshuffle:still:accentoff:$hold_scheme
     rowfoldlow=style:albums:1000:0:moves:rowfoldlow:still:accentoff:$hold_scheme
+    rowfoldlowmore=style:albums:1000:0:moves:rowfoldlowmore:still:accentoff:$hold_scheme
+    rowfoldphoto=style:artist:1000:0:photos:moves:rowfoldphoto:still:accentoff:$hold_scheme
     rowfoldmid=style:albums:1000:0:scroll140:moves:rowfoldmid:still:accentoff:$hold_scheme
     rowfoldplaylist=style:playlist:1000:0:moves:rowfoldplaylist:still:accentoff:$hold_scheme
     rowfoldsong=style:songs:1000:0:moves:rowfoldsong:still:accentoff:$hold_scheme
@@ -1083,9 +1085,10 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     rowfoldlists=style:playlists:1000:0:moves:rowfoldlists:still:accentoff:$hold_scheme
     rowfoldpinlate=style:albums:1000:0:moves:rowfoldpinlate:still:accentoff:$hold_scheme
     rowfoldoff=style:albums:1000:0:moves:rowfoldoff:still:accentoff:$hold_scheme
-    rowfoldtabmove=style:albums:1000:0:moves:rowfoldtabmove:still:accentoff:$hold_scheme
     rowfoldplaykey=style:albums:1000:1:play:moves:rowfoldplaykey:still:accentoff:$hold_scheme
     rowfoldkey=style:albums:1000:1:play:moves:rowfoldkey:still:accentoff:$hold_scheme
+    rowfoldqueue=style:np:1000:1:play:pos110:clock:upnext:moves:rowfoldqueue:still:accentoff:$hold_scheme
+    rowfoldqueuego=style:np:1000:1:play:pos110:clock:upnext:moves:rowfoldqueuego:still:accentoff:$hold_scheme
     rowfoldflip=style:albums:1000:0:moves:rowfoldflip:still:accentoff:$flip_look
     rowfolddrag=style:albums:1000:0:moves:rowfolddrag:still:accentoff:$hold_scheme
     rowfoldnone=style:music:1000:0:moves:rowfoldnone:still:accentoff:$hold_scheme)

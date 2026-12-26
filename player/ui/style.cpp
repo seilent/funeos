@@ -351,7 +351,7 @@ void Style::make_canvas()
     ahead_ = 0;
     write_marks();
     digits_ = digits_failed_ = digits_said_ = letters_ = letters_failed_ = letters_said_ = false;
-    words_ = words_failed_ = words_said_ = verbs_ = verbs_failed_ = verbs_said_ = false;
+    words_ = words_failed_ = words_said_ = false;
     home_words_ = home_words_failed_ = home_words_said_ = false;
     pulls_ = pulls_failed_ = pulls_said_ = false;
     mem_note();
@@ -384,8 +384,6 @@ bool Style::make_ahead()
         write_words();
     else if (!home_words_ && !home_words_failed_)
         write_home_words();
-    else if (!verbs_ && !verbs_failed_)
-        write_verbs();
     else if (!pulls_ && !pulls_failed_)
         write_pull();
     else
@@ -573,8 +571,6 @@ void Style::prepare(int64_t now)
         write_words();
     if (!home_words_ && (!home_words_failed_ || fonts_.plain_rev() != home_words_rev_) && !fonts_.owes())
         write_home_words();
-    if (!verbs_ && (!verbs_failed_ || fonts_.plain_rev() != verbs_rev_) && !fonts_.owes())
-        write_verbs();
     if (!pulls_ && (!pulls_failed_ || fonts_.plain_rev() != pulls_rev_) && !fonts_.owes())
         write_pull();
     if (pl_owed_ && !fonts_.owes()) {
@@ -1202,16 +1198,6 @@ void Style::prepare(int64_t now)
     dip_step(now);
     press_step(now);
     ctl_step(now);
-    if (ask_at_ >= 0 && (!down_ || busy() || ask_.side != front_)) {
-        hold_clear();
-    } else if (ask_at_ >= 0 && verbs_whole(ask_)) {
-        Verbs v = ask_;
-        hold_clear();
-        fold_start(v, now);
-    } else if (ask_at_ >= 0 && now - ask_at_ > kMoveWaitMs) {
-        log_info("funeos: style move rowfold dropped %lld\n", (long long)(now - ask_at_));
-        hold_clear();
-    }
     fold_step(now);
 #if FD_DEVCTL
     mark_step(now);
@@ -2586,6 +2572,14 @@ void Style::press_back(int64_t now)
     }
 }
 
+void Style::press_thin(bool on)
+{
+    if (press_.thin == on || press_.painted < 0 || press_.turns)
+        return;
+    press_.thin = on;
+    bump_slot(kPressSlot);
+}
+
 void Style::press_free(int64_t now)
 {
     if (!press_.keep)
@@ -3246,7 +3240,7 @@ bool Style::key(int side, const Entry& e)
         sd.sign = e.shared && e.page == PageId::SvcLogin ? sgn_ : nullptr;
         sd.hot = false;
     }
-    if (side == front_ && (hold_at_ >= 0 || ask_at_ >= 0))
+    if (side == front_ && hold_at_ >= 0)
         hold_clear();
     if (fold_side(side) && !page) {
         log_info("funeos: style move rowfold ended at %lld, the lib changed\n", (long long)frame_now_);
@@ -3890,7 +3884,7 @@ void Style::recent_ask(int64_t now)
             shown_.home.songs[i].top = home_.songs[i].top;
         return;
     }
-    if ((hold_at_ >= 0 && home_cover(hold_t_.hit)) || (ask_at_ >= 0 && home_cover(ask_.held.hit)))
+    if (hold_at_ >= 0 && home_cover(hold_t_.hit))
         hold_clear();
     if (fold_home())
         fold_close(now);
@@ -5121,8 +5115,8 @@ void Style::open_play(uint32_t id, int64_t now, uint32_t track)
         Rect cover = prov_on_ && fold_cover(prov_.album) ? fold_art() : Rect{}, b;
         if (!cover.empty())
             push_move(Screen::Np, kNone, now, cover, false, Hit::None);
-        else if (verb_band(now, b))
-            push_move(Screen::Np, kNone, now, fold_map(b, now), false, Hit::None, true);
+        else if (verb_box(now, b))
+            push_move(Screen::Np, kNone, now, b, false, Hit::None, true);
         if (!busy())
             return;
         fold_.g0 = g;
@@ -7091,8 +7085,10 @@ void Style::write_marks()
     for (int y = kSolidInk.y0; y < kSolidInk.y1; y++)
         for (int x = kSolidInk.x0; x < kSolidInk.x1; x++)
             put(x, y, 255);
-    constexpr const char* kCtlGlyph[] = {"play", "shuffle", "queueNext", "queueAdd", "more", "pause"};
-    static_assert(sizeof kCtlGlyph / sizeof kCtlGlyph[0] == (size_t)kCtlCells, "each control has its glyph");
+    constexpr const char* kCtlGlyph[] = {"play", "shuffle", "queueNext", "queueAdd", "more",
+                                         "pause", "up", "down", "cross"};
+    static_assert(sizeof kCtlGlyph / sizeof kCtlGlyph[0] == (size_t)kCtlCells,
+                  "each control and each row action has its glyph");
     for (int i = 0; i < kCtlCells; i++) {
         Coverage cv, list;
         glyph_coverage(kCtlGlyph[i], kCtlSide, cv);

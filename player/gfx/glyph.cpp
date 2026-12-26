@@ -51,6 +51,8 @@ const GlyphPath kGlyphs[] = {
     {"queueNext", true, "M 2 2 L 13 8.5 L 2 15 Z"},
     {"queueNextList", false, "M 17 8.5 H 30 M 2 19.5 H 30 M 2 27.5 H 30"},
     {"queueAdd", false, "M 2 4.5 H 30 M 2 12.5 H 30 M 2 23.5 H 14 M 24 17 V 30 M 17.5 23.5 H 30.5"},
+    {"up", false, "M 16 28 V 5 M 7 14 L 16 5 L 25 14"},
+    {"down", false, "M 16 4 V 27 M 7 18 L 16 27 L 25 18"},
     {"more", true, "M 3 13.5 H 8 V 18.5 H 3 Z M 13.5 13.5 H 18.5 V 18.5 H 13.5 Z M 24 13.5 H 29 V 18.5 H 24 Z"},
     {"plus", false, "M 16 4 V 28 M 4 16 H 28"},
     {"minus", false, "M 4 16 H 28"},

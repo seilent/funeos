@@ -922,16 +922,14 @@ struct DevTook {
 using DevSee = std::function<void(const DevSpot&)>;
 #endif
 
-enum class Verb : uint8_t { Play, Next, Add, Shuffle, Over, Album, Artist, Pin, Unpin, Remove, Up, Down };
-constexpr int kVerbRows = 5, kVerbWords = (int)Verb::Down + 1, kVerbLines = 2;
-constexpr int kVerbY = kMarkH - kVerbLines * kTextSlotH,
-              kVerbBase = px_of(tok::rail_textBaseline) - kTextSlotDy;
+enum class Verb : uint8_t { Play, Next, Add, Shuffle, Over, Album, Artist, Pin, Unpin, Remove, Up, Down, More };
+constexpr int kVerbRows = 5, kVerbLines = 2, kVerbY = kMarkH - kVerbLines * kTextSlotH;
 constexpr uint16_t kOpVerbs = 32;
-static_assert(kVerbY >= kIconY + kOnSide && kVerbY >= word_rect(0).y1 && kVerbBase > 0 && kVerbBase < kTextSlotH,
-              "the action word rows sit in StyMark under the icon and word row, each line inside its row");
+static_assert(kVerbY >= kIconY + kOnSide && kVerbY >= word_rect(0).y1,
+              "the action icons' two rows sit in StyMark under the icon and word row");
 static_assert(kPullY >= word_rect(0).y1 && kPullY >= kIconY + kOnSide && kPullMarkY1 <= kVerbY &&
                   kPullMarkY1 - kPullY == 104,
-              "the pull's three word rows sit in StyMark under the icon and word row and above the action word rows, "
+              "the pull's three word rows sit in StyMark under the icon and word row and above the action icons, "
               "kMarkH grown by their 104 px");
 static_assert(all_inside(number_rect, kDigitCells, kMarkW, kMarkH) && all_apart(number_rect, kDigitCells) &&
                   number_rect(0).y0 >= kPullMarkY1 && number_rect(0).y1 <= kVerbY,
@@ -947,15 +945,16 @@ static_assert(!board::kStyleUi || (kBatteryCell.y1 <= kPullY && kBatteryCell.x1 
                                    kBatteryCell.y0 >= home_word_rect(0).y1),
               "the quick menu's battery sits in StyMark under Home's labels, above the pull's words");
 static_assert(kNumberY + kPullWordH <= kVerbY && time_rect(kTimeSlash).x1 < kMarkW,
-              "the power set's last words sit in StyMark right of a running time's cells, above the action word rows");
+              "the power set's last words sit in StyMark right of a running time's cells, above the action icons");
 
 constexpr int kCtlPlay = 0, kCtlShuffle = 1, kCtlNext = 2, kCtlAdd = 3, kCtlMore = 4, kCtls = 5, kCtlPause = 5,
-              kCtlCells = 6, kCtlSide = 32, kCtlH = px_of(tok::rail_textPitch), kCtlX = kMarkW - kCtlCells * kCtlSide,
+              kCtlUp = 6, kCtlDown = 7, kCtlRemove = 8, kCtlCells = 9, kCtlSide = 32,
+              kCtlH = px_of(tok::rail_textPitch), kCtlX = kMarkW - kCtlCells * kCtlSide,
               kCtlY = kVerbY + (kVerbLines - 1) * kTextSlotH;
 
 constexpr Rect ctl_rect(int i) { return square(kCtlX + i * kCtlSide, kCtlY + (kTextSlotH - kCtlSide) / 2, kCtlSide); }
 
-constexpr int kMarkParts = 19;
+constexpr int kMarkParts = 17;
 constexpr Rect mark_part(int i)
 {
     constexpr Rect kPart[] = {
@@ -975,8 +974,6 @@ constexpr Rect mark_part(int i)
         {0, kNumberY, number_rect(kDigitCells - 1).x1, kNumberY + kNumberH},
         {time_rect(0).x0, kNumberY, time_rect(kTimeSlash).x1, kNumberY + kTimeH},
         {time_rect(kTimeSlash).x1, kNumberY, kMarkW, kNumberY + kPullWordH},
-        {0, kVerbY, kMarkW, kCtlY},
-        {0, kCtlY, kCtlX, kMarkH},
         {kCtlX, kCtlY, kMarkW, kMarkH},
     };
     static_assert(sizeof kPart / sizeof kPart[0] == (size_t)kMarkParts, "every part of StyMark is listed");
@@ -987,8 +984,8 @@ static_assert(!board::kStyleUi || (all_inside(mark_part, kMarkParts, kMarkW, kMa
               "StyMark's parts lie apart: the rail glyphs, the volume digits, the scrub letters, the play menu's "
               "icons and on squares, Home's labels, the quick menu's battery, the hold words, its words with the "
               "power set's first ones, its states, the running values' digits, a time's digits with their colon, its "
-              "brightness steps, the open rail's digits, the running times, the power set's last words, the action "
-              "words and a page's controls");
+              "brightness steps, the open rail's digits, the running times, the power set's last words and the "
+              "icons of a page's and a row's actions");
 static_assert(!board::kStyleUi || px_of(tok::rail_menuNumber) <= kNumberW,
               "an open rail volume digit's cell is as wide as its size");
 
@@ -1003,6 +1000,7 @@ struct Verbs {
     pos64 scroll = 0;
     int n = 0;
     Verb verb[kVerbRows] = {};
+    bool pins = false, pinned = false;
 };
 
 struct SetRef {
@@ -1249,10 +1247,15 @@ public:
     bool hold_due(int64_t now) const { return hold_at_ >= 0 && now >= hold_at_; }
     bool hold_take(bool live, int64_t now, Verbs& out);
     void fold_open(const Verbs& v, int64_t now);
-    void fold_set(const Verbs& v, int64_t now);
     void fold_close(int64_t now);
     void fold_key(int64_t now);
+    bool fold_turn(int by, int64_t now);
+    bool fold_pick(int64_t now);
+    bool fold_hand() const { return fold_keyed() && verb_.n >= 0 && verb_.out < 0; }
+    void fold_leads();
+    void fold_back();
     const Verbs& verbs() const { return fold_.v; }
+    int verb_lit() const;
     int verb_row() const { return verb_act_; }
     void verb_album(uint32_t album, int64_t now);
     void verb_artist(uint32_t artist, int64_t now);
@@ -1910,7 +1913,7 @@ private:
         int row = -1, side = -1, old = -1, painted = -1, wait = -1, l0 = 0, lo = 0, top0 = 0, bottom0 = 0;
         int64_t at = -1, lift = -1, out = -1, move = -1, wait_at = -1;
         uint32_t ver = 0;
-        bool carry = false, whole = false, next = false, keep = false, opens = false, turns = false;
+        bool carry = false, whole = false, next = false, keep = false, opens = false, turns = false, thin = false;
         uint64_t turn_id = 0;
         std::string turn_on, turn_off;
     };
@@ -1920,13 +1923,19 @@ private:
         fx from = kOne;
         bool keep = false, open = false;
     };
+    struct VerbRun {
+        int n = -1, old = -1;
+        int64_t at = -1, out = -1, down = -1, old_at = -1;
+        fx from = kOne, old_from = 0;
+        bool keep = false, open = false;
+    };
     enum class FoldDown : uint8_t { None, Hold, Touch };
     struct RowFold {
         Verbs v;
         int64_t at = -1, out = -1, lift = -1;
         int edge = 0, h = 0, cut = 0, b0 = 0, b1 = 0;
         fx g0 = 0;
-        bool on = false, below = true, stay = false;
+        bool on = false, below = true, stay = false, more = false, back = false, leads = false;
     };
     static constexpr int kPicks = 4, kSeekParts = 6;
     struct BandEdge {
@@ -2689,7 +2698,7 @@ private:
     bool covers_calm() const { return !rm_.on && !pm_.on; }
     bool pins_calm() const
     {
-        return !busy() && tm_.to < 0 && !rm_.on && !pr_.on && !fold_.on && ask_at_ < 0;
+        return !busy() && tm_.to < 0 && !rm_.on && !pr_.on && !fold_.on;
     }
     void pins_ask(int64_t now);
     void pins_join();
@@ -3068,12 +3077,9 @@ private:
     void menu_head_ops(Frame& f, uint16_t first, const Side& sd, int64_t now) const;
     void hold_clear()
     {
-        hold_at_ = ask_at_ = mp_.due = -1;
-        ask_.n = 0;
+        hold_at_ = mp_.due = -1;
     }
     void hold_arm(Target t, int64_t now);
-    void write_verbs();
-    bool verbs_whole(const Verbs& v) const;
     void fold_start(const Verbs& v, int64_t now);
     void fold_drop();
     void fold_step(int64_t now);
@@ -3085,8 +3091,21 @@ private:
                fold_.v.held.n == row && !art_list(sides_[side]);
     }
     void press_free(int64_t now);
+    void press_thin(bool on);
     bool fold_home() const { return fold_.on && home_cover(fold_.v.held.hit); }
     bool fold_closing() const { return fold_.on && fold_.out >= 0; }
+    bool fold_keyed() const
+    {
+        return fold_.on && fold_.out < 0 && !fold_.stay && !fold_.more && fold_down_ == FoldDown::None;
+    }
+    void fold_freed();
+    int fold_lift(int64_t now) const;
+    int verb_slot(int i) const;
+    int verb_cell(int i) const;
+    bool verb_box(int64_t now, Rect& b) const;
+    fx verb_hot(int i, int64_t now) const;
+    void ctl_sign(Frame& f, uint16_t box, uint16_t id, Rect at, int cell, uint32_t rgb, fx hot, Rect row, int d) const;
+    int ctl_at(int side, int i, int64_t now) const;
     bool fold_moving(int64_t now) const;
     int64_t fold_due() const;
     fx fold_g(int64_t now) const;
@@ -3096,7 +3115,7 @@ private:
     int fold_dy(int side, int row, int64_t now) const;
     int fold_hs(const Side& sd, Rect r) const;
     int hero_dy(const Side& sd) const;
-    int fold_top(int i, int64_t now) const;
+    int fold_top(int64_t now) const;
     Rect fold_map(Rect r, int64_t now) const;
     Rect fold_row(int i, int64_t now) const;
     int fold_at(int x, int y, int64_t now) const;
@@ -3104,12 +3123,10 @@ private:
     bool fold_cover(uint32_t album) const;
     Act fold_event(const Event& e, int64_t now);
     void fold_ops(Frame& f, uint16_t first, int side, Rect view, int64_t now) const;
-    int verb_left(int64_t now) const;
-    bool verb_band(int64_t now, Rect& band) const;
-    void verb_press(int row, int64_t now);
+    void verb_press(int i, int64_t now);
+    void verb_take(int i, int64_t now);
     void verb_out(int64_t now);
     void verb_step(int64_t now);
-    void verb_copy(Frame& f, uint16_t id, int top, Rect clip, int a) const;
     void bump_slot(Rect r);
 #if FD_DEVCTL
     void mark_step(int64_t now);
@@ -3402,17 +3419,13 @@ private:
     Press press_;
     Dip dip_;
     mutable Rect press_drawn_;
-    Press verb_;
+    VerbRun verb_;
     mutable Rect verb_drawn_;
     RowFold fold_;
-    Verbs ask_;
     Target hold_t_;
     FoldDown fold_down_ = FoldDown::None;
-    int64_t hold_at_ = -1, ask_at_ = -1, down_at_ = -1, fold_from_ = -1;
+    int64_t hold_at_ = -1, down_at_ = -1, fold_from_ = -1;
     int verb_act_ = -1;
-    Rect verb_cell_[kVerbWords];
-    bool verbs_ = false, verbs_failed_ = false, verbs_said_ = false;
-    uint32_t verbs_rev_ = 0;
     mutable int press_x_ = -1;
     mutable bool sq_rings_ = false, scaled_ = false, pushes_ = false;
     bool tap_ok_ = true;
@@ -3770,10 +3783,15 @@ struct NoStyle {
     bool hold_due(int64_t now) const;
     bool hold_take(bool live, int64_t now, Verbs& out);
     void fold_open(const Verbs& v, int64_t now);
-    void fold_set(const Verbs& v, int64_t now);
     void fold_close(int64_t now);
     void fold_key(int64_t now);
+    bool fold_turn(int by, int64_t now);
+    bool fold_pick(int64_t now);
+    bool fold_hand() const;
+    void fold_leads();
+    void fold_back();
     const Verbs& verbs() const;
+    int verb_lit() const;
     int verb_row() const;
     void verb_album(uint32_t album, int64_t now);
     void verb_artist(uint32_t artist, int64_t now);

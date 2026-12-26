@@ -25774,8 +25774,8 @@ void App::style_key(const Event& e, int64_t now)
                 break;
             }
         }
-        if (own && (e.kind == Ev::PrevDown || e.kind == Ev::NextDown || e.kind == Ev::PlayDown))
-            style_.fold_key(now);
+        if (own && style_fold_keys(e, key_of(e.kind), now))
+            return;
         bool menu = style_.menu_keys(now);
         if (own && style_.pull_keys(now) && style_pull_key(e, key_of(e.kind), now))
             return;
@@ -25934,6 +25934,48 @@ void App::style_key(const Event& e, int64_t now)
         default:
             return;
         }
+    }
+}
+
+bool App::style_fold_keys(const Event& e, int key, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        switch (e.kind) {
+        case Ev::PrevDown:
+        case Ev::NextDown:
+            if (!style_.fold_turn(e.kind == Ev::NextDown ? 1 : -1, now)) {
+                style_.fold_key(now);
+                return false;
+            }
+            style_fold_key_ = key;
+            return true;
+        case Ev::PrevHold:
+        case Ev::NextHold:
+            return style_fold_key_ == key;
+        case Ev::Prev:
+        case Ev::Next:
+        case Ev::PrevHoldEnd:
+        case Ev::NextHoldEnd:
+            return style_fold_key_ == key && std::exchange(style_fold_key_, -1) == key;
+        case Ev::PlayDown:
+            if (style_.fold_hand())
+                return true;
+            style_.fold_key(now);
+            return false;
+        case Ev::PlayHold:
+            style_.fold_key(now);
+            return false;
+        case Ev::PlayUp:
+            if (!style_.fold_pick(now))
+                return false;
+            style_verb_act(now);
+            style_play_up_ = true;
+            return true;
+        default:
+            return false;
+        }
+    } else {
+        return false;
     }
 }
 
@@ -27264,6 +27306,7 @@ void App::style_back(int64_t now)
 {
     if constexpr (board::kStyleUi) {
         PageId id = style_.page_top();
+        style_.fold_back();
         if (style_sheet() && sheet_live(over_seq_) && sheet_.more && sheet_.pick) {
             sheet_.pick = false;
             sheet_verbs_ = more_verbs_;
@@ -28616,25 +28659,14 @@ void App::style_next(int64_t now)
 namespace {
 
 using VerbK = style::Verb;
-constexpr VerbK kAlbumVerbs[] = {VerbK::Play, VerbK::Next, VerbK::Add, VerbK::Shuffle, VerbK::Pin};
-constexpr VerbK kGroupVerbs[] = {VerbK::Play, VerbK::Next, VerbK::Add, VerbK::Shuffle};
-constexpr VerbK kSongVerbs[] = {VerbK::Next, VerbK::Add, VerbK::Album, VerbK::Artist, VerbK::Pin};
-constexpr VerbK kBookVerbs[] = {VerbK::Play, VerbK::Over, VerbK::Next, VerbK::Add, VerbK::Pin};
-constexpr VerbK kChapterVerbs[] = {VerbK::Next, VerbK::Add, VerbK::Pin};
-constexpr VerbK kQueueVerbs[] = {VerbK::Remove, VerbK::Next, VerbK::Up, VerbK::Down};
-static_assert(std::size(kQueueVerbs) <= (size_t)style::kVerbRows, "an up next row's actions fit the cap");
-static_assert(std::size(kAlbumVerbs) <= (size_t)style::kVerbRows &&
-                  kAlbumVerbs[std::size(kAlbumVerbs) - 1] == VerbK::Pin,
-              "an album's and an artist's actions fit the cap, Pin last");
-static_assert(std::size(kGroupVerbs) <= (size_t)style::kVerbRows,
-              "a genre's, a folder's and a playlist's actions fit the cap");
-static_assert(std::size(kSongVerbs) <= (size_t)style::kVerbRows && kSongVerbs[std::size(kSongVerbs) - 1] == VerbK::Pin,
-              "a song's actions fit the cap, Pin last");
-static_assert(std::size(kBookVerbs) <= (size_t)style::kVerbRows && kBookVerbs[std::size(kBookVerbs) - 1] == VerbK::Pin,
-              "a book's actions fit the cap, Pin last");
-static_assert(std::size(kChapterVerbs) <= (size_t)style::kVerbRows &&
-                  kChapterVerbs[std::size(kChapterVerbs) - 1] == VerbK::Pin,
-              "a chapter's actions fit the cap, Pin last");
+constexpr VerbK kSetVerbs[] = {VerbK::Play, VerbK::Shuffle, VerbK::Next, VerbK::Add, VerbK::More};
+constexpr VerbK kBookVerbs[] = {VerbK::Play, VerbK::Next, VerbK::Add, VerbK::More};
+constexpr VerbK kSongVerbs[] = {VerbK::Next, VerbK::Add, VerbK::More};
+constexpr VerbK kQueueVerbs[] = {VerbK::Next, VerbK::Up, VerbK::Down, VerbK::Remove, VerbK::More};
+static_assert(std::size(kSetVerbs) <= (size_t)style::kVerbRows && std::size(kBookVerbs) <= (size_t)style::kVerbRows &&
+                  std::size(kSongVerbs) <= (size_t)style::kVerbRows &&
+                  std::size(kQueueVerbs) <= (size_t)style::kVerbRows,
+              "a held row's icons fit its row");
 
 }
 
@@ -28765,16 +28797,12 @@ bool App::style_verbs(style::Verbs& v)
     };
     if (v.screen == style::Screen::Np && v.held.hit == style::Hit::Next)
         take(kQueueVerbs);
-    else if (v.thing == T::Album || v.thing == T::Artist)
-        take(kAlbumVerbs);
-    else if (v.thing == T::Genre || v.thing == T::Folder || v.thing == T::List)
-        take(kGroupVerbs);
-    else if (v.thing == T::Song)
+    else if (v.thing == T::Song || v.thing == T::Chapter)
         take(kSongVerbs);
     else if (v.thing == T::Book)
         take(kBookVerbs);
-    else if (v.thing == T::Chapter)
-        take(kChapterVerbs);
+    else
+        take(kSetVerbs);
     uint32_t book = v.thing == T::Chapter ? lib->track(v.id).album : v.id;
     auto pinned = [&] {
         if (v.thing == T::Book || v.thing == T::Chapter)
@@ -28782,21 +28810,36 @@ bool App::style_verbs(style::Verbs& v)
         Kind k = v.thing == T::Album ? Kind::Album : v.thing == T::Artist ? Kind::Artist : Kind::Song;
         return marks_->pinned(k, mark_key(*lib, k, v.id));
     };
-    for (size_t i = 0; i < count && v.n < style::kVerbRows; i++) {
-        VerbK k = set[i];
-        if (k == VerbK::Pin && !marks_)
-            continue;
-        if (k == VerbK::Album && (lib->track(v.id).album >= lib->albums() ||
-                                  (v.screen == style::Screen::Album && v.item == lib->track(v.id).album)))
-            continue;
-        if (k == VerbK::Artist) {
-            std::vector<uint32_t> who = go_targets(*lib, v.id);
-            if (who.size() != 1 || (v.screen == style::Screen::ArtistAlbums && v.item == who[0]))
-                continue;
-        }
-        v.verb[v.n++] = k == VerbK::Pin && pinned() ? VerbK::Unpin : k;
+    std::copy(set, set + count, v.verb);
+    v.n = (int)count;
+    v.pins = marks_ && v.thing != T::Genre && v.thing != T::Folder && v.thing != T::List;
+    v.pinned = v.pins && pinned();
+    return true;
+}
+
+uint32_t App::style_go_album(const style::Verbs& v) const
+{
+    const Snapshot* s = v.lib.snap.get();
+    if (!s || v.thing != style::Thing::Song || v.id >= s->tracks())
+        return kNone;
+    uint32_t album = s->track(v.id).album;
+    return album < s->albums() && (v.screen != style::Screen::Album || v.item != album) ? album : kNone;
+}
+
+uint32_t App::style_go_artist(const style::Verbs& v) const
+{
+    const Snapshot* s = v.lib.snap.get();
+    if (!s || (v.thing != style::Thing::Song && v.thing != style::Thing::Album))
+        return kNone;
+    std::string origin;
+    uint32_t at = kNone;
+    for (uint32_t track : style_verb_tracks(v, origin)) {
+        std::vector<uint32_t> who = go_targets(*s, track);
+        if (who.size() != 1 || (at != kNone && who[0] != at))
+            return kNone;
+        at = who[0];
     }
-    return v.n > 0;
+    return v.screen == style::Screen::ArtistAlbums && v.item == at ? kNone : at;
 }
 
 bool App::style_verb_play(const style::Verbs& v, VerbK k, int64_t now)
@@ -28860,7 +28903,7 @@ std::string App::style_more_word(const std::string& verb)
     return verb;
 }
 
-bool App::style_more_ask(const style::Verbs& v, bool own, SheetAsk& a)
+bool App::style_more_ask(const style::Verbs& v, bool own, bool row, SheetAsk& a)
 {
     using T = style::Thing;
     std::shared_ptr<const Snapshot> lib = hub_.library();
@@ -28902,17 +28945,20 @@ bool App::style_more_ask(const style::Verbs& v, bool own, SheetAsk& a)
         t.tracks = tracks;
     if (v.thing == T::Book)
         a.verbs.push_back("start over");
-    if (!tracks.empty() && !own) {
+    if (!tracks.empty() && !own && !row) {
         a.verbs.push_back("play next");
         a.verbs.push_back("add to now playing");
     }
+    if (row && style_go_album(v) != kNone)
+        a.verbs.push_back("go to album");
+    if (row && style_go_artist(v) != kNone)
+        a.verbs.push_back("go to artist");
     if (!book && !tracks.empty() && prefs().playlists) {
         a.verbs.push_back("add to playlist");
         t.lists = true;
     }
-    for (int i = 0; i < v.n; i++)
-        if (v.verb[i] == VerbK::Pin || v.verb[i] == VerbK::Unpin)
-            a.verbs.push_back(v.verb[i] == VerbK::Pin ? "pin to quickplay" : "unpin from quickplay");
+    if (v.pins)
+        a.verbs.push_back(v.pinned ? "unpin from quickplay" : "pin to quickplay");
     if (v.thing == T::List && writable_list(origin)) {
         if (!pled_.renaming(origin))
             a.verbs.push_back("rename playlist");
@@ -28925,14 +28971,14 @@ bool App::style_more_ask(const style::Verbs& v, bool own, SheetAsk& a)
     return true;
 }
 
-bool App::style_more(const style::Verbs& at, bool own, int64_t now)
+bool App::style_more(const style::Verbs& at, bool own, int64_t now, bool row)
 {
     if constexpr (board::kStyleUi) {
         style::Verbs v = at;
         SheetAsk a;
         if (!style_on() || over_ != Over::None || kbd_.active() || storage_ || off_ || !page_settled() ||
             (!style_verbs(v) && (v.thing != style::Thing::List || !style_verbs_live(v))) ||
-            !style_more_ask(v, own, a) || a.verbs.empty()) {
+            !style_more_ask(v, own, row, a) || a.verbs.empty()) {
             log_info("funeos: style more refused thing %d over %d at %lld\n", (int)at.thing, (int)over_,
                      (long long)now);
             return false;
@@ -28940,6 +28986,7 @@ bool App::style_more(const style::Verbs& at, bool own, int64_t now)
         more_ = std::move(v);
         more_own_ = own;
         more_leave_ = false;
+        more_go_ = VerbK::More;
         sheet_ = std::move(a.t);
         sheet_.more = true;
         sheet_verbs_ = more_verbs_ = std::move(a.verbs);
@@ -28992,6 +29039,13 @@ bool App::style_more_act(const std::string& verb, int64_t now)
         style_verb_play(more_, VerbK::Over, now);
         return true;
     }
+    if (verb == "go to album" || verb == "go to artist") {
+        more_go_ = verb == "go to album" ? VerbK::Album : VerbK::Artist;
+        if constexpr (board::kStyleUi)
+            style_.fold_leads();
+        close_overlay(now);
+        return true;
+    }
     return false;
 }
 
@@ -29000,8 +29054,18 @@ void App::style_more_step(int64_t now)
     if constexpr (board::kStyleUi) {
         if (over_ != Over::None || kbd_.active() || more_.thing == style::Thing::None)
             return;
-        if (more_leave_ && (style_.pull_up() || !style_.settled(now)))
+        bool goes = more_go_ != VerbK::More;
+        if ((more_leave_ || goes) && (style_.pull_up() || !style_.settled(now)))
             return;
+        if (goes && style_verbs_live(more_)) {
+            uint32_t to = more_go_ == VerbK::Album ? style_go_album(more_) : style_go_artist(more_);
+            log_info("funeos: style more goes %d to %u at %lld\n", (int)more_go_, (unsigned)to, (long long)now);
+            if (to != kNone && more_go_ == VerbK::Album)
+                style_.verb_album(to, now);
+            else if (to != kNone)
+                style_.verb_artist(to, now);
+        }
+        more_go_ = VerbK::More;
         if (more_leave_ && style_.page() == more_.screen && style_.page_item() == more_.item)
             style_left(style_.leave(now), now);
         more_leave_ = sheet_.more = false;
@@ -29021,6 +29085,11 @@ void App::style_verb_act(int64_t now)
             return;
         }
         VerbK k = v.verb[row];
+        if (k == VerbK::More) {
+            if (!style_more(v, false, now, true))
+                style_.fold_close(now);
+            return;
+        }
         if (v.screen == style::Screen::Np && v.held.hit == style::Hit::Next) {
             std::vector<uint32_t> up = player_ ? player_->queue().upcoming(v.item + 1) : std::vector<uint32_t>{};
             uint32_t slot = up.size() > v.item ? up[v.item] : kNone;
@@ -29043,20 +29112,14 @@ void App::style_verb_act(int64_t now)
         if (k == VerbK::Next || k == VerbK::Add) {
             add_tracks(tracks, k == VerbK::Next, now, origin);
             style_.fold_close(now);
-        } else if (k == VerbK::Play || k == VerbK::Shuffle || k == VerbK::Over) {
+        } else if (k == VerbK::Play && style_.verb_lit() == style::kCtlPlay) {
+            Event t;
+            t.kind = Ev::Play;
+            t.ms = now;
+            transport_core(t, now);
+            style_.fold_close(now);
+        } else if (k == VerbK::Play || k == VerbK::Shuffle) {
             style_verb_play(v, k, now);
-        } else if (k == VerbK::Pin || k == VerbK::Unpin) {
-            if (!style_verb_pin(v, k == VerbK::Pin))
-                log_info("funeos: style move rowfold pin refused, quickplay full\n");
-            style::Verbs w = style_.verbs();
-            if (style_verbs(w))
-                style_.fold_set(w, now);
-        } else if (k == VerbK::Album) {
-            style_.verb_album(lib->track(v.id).album, now);
-        } else if (k == VerbK::Artist) {
-            std::vector<uint32_t> go = go_targets(*lib, v.id);
-            if (go.size() == 1)
-                style_.verb_artist(go[0], now);
         }
     }
 }

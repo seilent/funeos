@@ -1,8 +1,6 @@
 #include "style.h"
 
 #include <algorithm>
-#include <cstdio>
-#include <iterator>
 
 #include "../core/curves.h"
 #include "../core/gesture.h"
@@ -13,60 +11,11 @@ namespace fd::style {
 
 namespace {
 
-constexpr const char* kVerbWord[] = {"Play",        "Play next",    "Add to queue", "Shuffle", "Start over",
-                                     "Go to album", "Go to artist", "Pin",          "Unpin",   "Remove",
-                                     "Move up",     "Move down"};
-static_assert(std::size(kVerbWord) == (size_t)kVerbWords, "every action has its word, in the Verb order");
-constexpr TextStyle kVerbText{Weight::StyleSemiBold, px_of(tok::rail_textTitle)};
-
 fx eased(Curve c, int64_t t, int ms)
 {
     return std::clamp<fx>(curve(c, fx_div(fx_int((int)std::clamp<int64_t>(t, 0, ms)), fx_int(ms))), 0, kOne);
 }
 
-}
-
-void Style::write_verbs()
-{
-    uint32_t epoch = fonts_.owed_epoch(), deferred = fonts_.deferrals();
-    bool ok = true, fits = true;
-    int x = 0, line = 0;
-    Surface m = mark_.surface();
-    for (int i = 0; i < kVerbWords; i++) {
-        int w = ((fonts_.width64(kVerbText, kVerbWord[i]) + 63) / 64 + 15) / 16 * 16;
-        if (x + w > (line + 1 < kVerbLines ? kMarkW : kCtlX)) {
-            x = 0;
-            line++;
-        }
-        verb_cell_[i] = {};
-        if (line >= kVerbLines || w > kMarkW) {
-            fits = false;
-            continue;
-        }
-        Rect r{x, kVerbY + line * kTextSlotH, x + w, kVerbY + (line + 1) * kTextSlotH};
-        x += w;
-        Buffer scratch(w, kTextSlotH);
-        Canvas c(scratch.surface());
-        c.fill({0, 0, w, kTextSlotH}, 0);
-        ok = fonts_.draw(c, kVerbText, kVerbWord[i], 0, kVerbBase, 0xffffff, 256) && ok;
-        Surface s = scratch.surface();
-        for (int y = 0; y < kTextSlotH; y++)
-            for (int px = 0; px < w; px++)
-                m.at(r.x0 + px, r.y0 + y) = LiveF::pack((LiveF::unpack(s.at(px, y)) >> 8 & 255) << 8);
-        verb_cell_[i] = r;
-    }
-    verbs_ = ok && fits && fonts_.owed_epoch() == epoch;
-    if (!verbs_) {
-        verbs_failed_ = !fits || (!fonts_.owes() && fonts_.deferrals() == deferred);
-        verbs_rev_ = fonts_.plain_rev();
-        if (verbs_failed_ && !std::exchange(verbs_said_, true))
-            fprintf(stderr, "funeos: style action words not drawn, %s\n", fits ? "no glyph owed" : "past their rows");
-        return;
-    }
-    mark_gen_++;
-    seq_++;
-    log_info("funeos: style marks action words written, %d of %d rows, the last to x %d of %d\n", line + 1,
-             kVerbLines, x, kCtlX);
 }
 
 void Style::set_ctl(const CtlFeed& c)
@@ -122,13 +71,16 @@ int Style::ctl_lit(const Side& sd) const
 
 int Style::ctl_x(int side, int i, int64_t now) const
 {
+    return ctl_at(side, sides_[side].screen == (int)Screen::Songs ? 0 : i, now);
+}
+
+int Style::ctl_at(int side, int i, int64_t now) const
+{
     int x0 = px_of(tok::rail_contentX0), x1 = edge_of(sides_[side]);
     if (int d = pull_pose(side, now).d; d > 0)
         x1 = std::min(x1, px_of(tok::rail_contentX1) - d);
     else if (side == sq_src_ && menu_g(now) > 0)
         x1 = std::min(x1, sq_x(px_of(tok::rail_contentX1), squeeze_k(now)));
-    if (sides_[side].screen == (int)Screen::Songs)
-        i = 0;
     return x0 + (x1 - kCtlSide - x0) * i / (kCtls - 1);
 }
 
@@ -199,27 +151,11 @@ void Style::hold_arm(Target t, int64_t now)
     hold_t_ = t;
 }
 
-bool Style::verbs_whole(const Verbs& v) const
-{
-    if (!verbs_)
-        return false;
-    for (int i = 0; i < v.n; i++)
-        if (verb_cell_[(int)v.verb[i]].empty())
-            return false;
-    return true;
-}
-
 void Style::fold_open(const Verbs& v, int64_t now)
 {
     if (v.n <= 0 || v.n > kVerbRows || v.side != front_ || busy() || fold_.on || !down_)
         return;
-    if (verbs_whole(v)) {
-        fold_start(v, now);
-        return;
-    }
-    ask_ = v;
-    ask_at_ = now;
-    log_info("funeos: style move rowfold waits for its words at %lld\n", (long long)now);
+    fold_start(v, now);
 }
 
 void Style::fold_start(const Verbs& v, int64_t now)
@@ -228,7 +164,7 @@ void Style::fold_start(const Verbs& v, int64_t now)
     bool cover = home_cover(v.held.hit), home = cover && v.held.hit != Hit::Heard, np = v.held.hit == Hit::Next;
     int head = px_of(tok::rail_statusH);
     int top = home ? std::clamp(home_edge(sd), head, px_of(tok::rail_homeItemsTop)) : np ? head : list_top(sd);
-    int h = v.n * px_of(tok::rail_textPitch);
+    int h = kCtlH;
     int below = kScreen.y1 - v.drawn.y1, above = v.drawn.y0 - top;
     fold_ = RowFold{};
     fold_.v = v;
@@ -243,7 +179,7 @@ void Style::fold_start(const Verbs& v, int64_t now)
         fold_.b0 = a.y0;
         fold_.b1 = a.y1;
     }
-    verb_ = Press{};
+    verb_ = VerbRun{};
     verb_act_ = -1;
     fold_down_ = FoldDown::Hold;
     fold_from_ = now;
@@ -251,18 +187,8 @@ void Style::fold_start(const Verbs& v, int64_t now)
     drag_.reset();
     scrub_arm_ = band_low_ = tap_ok_ = false;
     seq_++;
-    log_info("funeos: style move rowfold open %d rows %s edge %d cut %d at %lld\n", v.n,
+    log_info("funeos: style move rowfold open %d icons %s edge %d cut %d at %lld\n", v.n,
              fold_.below ? "below" : "above", fold_.edge, fold_.cut, (long long)now);
-}
-
-void Style::fold_set(const Verbs& v, int64_t now)
-{
-    if (!fold_.on || v.side != fold_.v.side || v.n != fold_.v.n)
-        return;
-    std::copy(v.verb, v.verb + kVerbRows, fold_.v.verb);
-    if (fold_down_ == FoldDown::None && fold_.out < 0)
-        fold_.lift = now;
-    seq_++;
 }
 
 void Style::fold_close(int64_t now)
@@ -283,6 +209,8 @@ void Style::fold_close(int64_t now)
 
 void Style::fold_key(int64_t now)
 {
+    if (fold_.more)
+        return;
     if (fold_.on && fold_.out < 0)
         log_info("funeos: style move rowfold key at %lld\n", (long long)now);
     fold_close(now);
@@ -290,10 +218,10 @@ void Style::fold_key(int64_t now)
 
 void Style::fold_drop()
 {
-    if (fold_.on || verb_.row >= 0)
+    if (fold_.on || verb_.n >= 0)
         seq_++;
     fold_ = RowFold{};
-    verb_ = Press{};
+    verb_ = VerbRun{};
     fold_down_ = FoldDown::None;
     verb_act_ = -1;
 }
@@ -313,6 +241,8 @@ void Style::fold_step(int64_t now)
         fold_close(due);
     }
     verb_step(now);
+    if (fold_.more && !pr_.on && !fold_.leads && !verb_.keep)
+        fold_freed();
     if (fold_.out >= 0 && now >= fold_.out + ms_of(tok::rail_panelMs))
         fold_end(now);
 }
@@ -321,21 +251,19 @@ int64_t Style::fold_due() const
 {
     if (!fold_.on)
         return sheet_.due;
-    if (fold_.out >= 0 || fold_.stay || fold_down_ != FoldDown::None)
+    if (fold_.out >= 0 || fold_.stay || fold_.more || fold_down_ != FoldDown::None)
         return -1;
     return std::max(fold_.at + ms_of(tok::rail_panelMs), fold_.lift) + ms_of(tok::rail_menuHold);
 }
 
 bool Style::fold_moving(int64_t now) const
 {
-    if (ask_at_ >= 0)
-        return true;
     if (!fold_.on)
         return false;
     bool fold = (!fold_.stay && runs(fold_.at, now, ms_of(tok::rail_panelMs))) || fold_.out >= 0;
-    return fold || (verb_.row >= 0 && (runs(verb_.at, now, ms_of(tok::rail_answerMs)) ||
-                                       runs(verb_.move, now, ms_of(tok::rail_answerMs)) || verb_.out >= 0 ||
-                                       verb_.lift >= 0));
+    return fold || verb_.old >= 0 ||
+           (verb_.n >= 0 && (runs(verb_.at, now, ms_of(tok::rail_answerMs)) || verb_.out >= 0 ||
+                             (verb_.keep && !verb_.open)));
 }
 
 fx Style::fold_g(int64_t now) const
@@ -357,21 +285,37 @@ int Style::fold_cut(int64_t now) const { return fx_round(fx_mul(fx_int(fold_.cut
 int Style::fold_edge(int64_t now) const
 {
     int s = fold_cut(now);
-    return fold_.edge + (fold_.below ? -s : s);
+    return fold_.edge + (fold_.below ? -s : s) + fold_lift(now);
+}
+
+int Style::fold_lift(int64_t now) const
+{
+    int side = fold_.v.side;
+    PullPose p = pull_pose(side, now);
+    if (!p.d)
+        return 0;
+    const Side& sd = sides_[side];
+    if (sd.screen == (int)Screen::Np) {
+        int y = next_row(fold_.v.held.n).y0 + fold_dy(side, fold_.v.held.n, now);
+        return next_y(y, p) - y;
+    }
+    if (sd.screen != (int)Screen::Home)
+        return -face_pull(sd);
+    int y = fold_.below ? fold_.b1 : fold_.b0;
+    return home_place(sd, y, home_pose(p)) - y + px64(sd.scroll);
 }
 
 int Style::fold_dy(int side, int row, int64_t now) const
 {
-    if (int d = face_pull(sides_[side]); d > 0)
-        return -d;
+    int d = face_pull(sides_[side]);
     if (!fold_side(side))
-        return 0;
+        return -d;
     if (const Side& sd = sides_[side]; fold_home())
         return heard_side(sd) ? -fold_hs(sd, {kScreen.x0, row_top(sd, row), kScreen.x1, row_top(sd, row + 1)}) : 0;
     int k = fold_.v.held.n, s = fold_cut(now), h = fold_grown(now);
     if (fold_.below)
-        return row > k ? h - s : -s;
-    return row < k ? s - h : s;
+        return (row > k ? h - s : -s) - d;
+    return (row < k ? s - h : s) - d;
 }
 
 int Style::fold_hs(const Side& sd, Rect r) const
@@ -386,11 +330,7 @@ int Style::fold_hs(const Side& sd, Rect r) const
 
 int Style::hero_dy(const Side&) const { return 0; }
 
-int Style::fold_top(int i, int64_t now) const
-{
-    int p = px_of(tok::rail_textPitch), e = fold_edge(now);
-    return fold_.below ? e + i * p : e - (fold_.v.n - i) * p;
-}
+int Style::fold_top(int64_t now) const { return fold_edge(now) - (fold_.below ? 0 : kCtlH); }
 
 Rect Style::fold_map(Rect r, int64_t now) const
 {
@@ -402,13 +342,15 @@ Rect Style::fold_map(Rect r, int64_t now) const
 
 Rect Style::fold_row(int i, int64_t now) const
 {
-    int y = fold_top(i, now);
-    return fold_map({kScreen.x0, y, px_of(tok::rail_x0), y + px_of(tok::rail_textPitch)}, now);
+    int side = fold_.v.side, y = fold_top(now), slot = verb_slot(i), x = ctl_at(side, slot, now) + kCtlSide / 2;
+    int half = (ctl_at(side, kCtlMore, now) - ctl_at(side, 0, now)) / (kCtls - 1) / 2;
+    return fold_map({slot ? x - half : kScreen.x0, y, slot == kCtlMore ? px_of(tok::rail_x0) : x + half, y + kCtlH},
+                    now);
 }
 
 int Style::fold_at(int x, int y, int64_t now) const
 {
-    for (int i = 0; fold_.on && !fold_.stay && !fold_closing() && i < fold_.v.n; i++) {
+    for (int i = 0; fold_.on && !fold_.stay && !fold_.more && !fold_closing() && i < fold_.v.n; i++) {
         Rect r = fold_row(i, now);
         if (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)
             return i;
@@ -437,6 +379,8 @@ Rect Style::fold_art() const
 Act Style::fold_event(const Event& e, int64_t now)
 {
     if (e.kind == Ev::TouchDown) {
+        if (fold_.more)
+            return Act::None;
         fold_down_ = FoldDown::Touch;
         fold_from_ = now;
         Event p = std_event(e);
@@ -466,135 +410,181 @@ Act Style::fold_event(const Event& e, int64_t now)
     int i = fold_at(p.px_x >> kFxBits, p.px_y >> kFxBits, now);
     if (tap)
         dev_tap(now);
-    if (tap && i >= 0 && i == verb_.row && verb_.out < 0 && verb_.at >= fold_from_) {
-        verb_.lift = now;
-        verb_act_ = i;
-        log_info("funeos: style move rowfold act %d at %lld\n", i, (long long)now);
+    if (tap && i >= 0 && i == verb_.n && verb_.out < 0 && verb_.down >= fold_from_) {
+        verb_take(i, now);
         return Act::Verb;
     }
     fold_close(now);
     return Act::None;
 }
 
-int Style::verb_left(int64_t now) const
+int Style::verb_cell(int i) const
 {
-    auto ease = [](int from, int to, int64_t t, int ms) {
-        return fx_round(fx_lerp(fx_int(from), fx_int(to), eased(Curve::Soft, t, ms)));
-    };
+    switch (fold_.v.verb[i]) {
+    case Verb::Play:
+        return kCtlPlay;
+    case Verb::Shuffle:
+        return kCtlShuffle;
+    case Verb::Next:
+        return kCtlNext;
+    case Verb::Add:
+        return kCtlAdd;
+    case Verb::More:
+        return kCtlMore;
+    case Verb::Up:
+        return kCtlUp;
+    case Verb::Down:
+        return kCtlDown;
+    case Verb::Remove:
+        return kCtlRemove;
+    default:
+        return -1;
+    }
+}
+
+int Style::verb_slot(int i) const { return fold_.v.verb[0] == Verb::Play ? verb_cell(i) : i; }
+
+int Style::verb_lit() const
+{
+    Thing t = fold_.v.thing;
+    if (!fold_.on || t == Thing::Song || t == Thing::Chapter || ctl_feed_.from.thing != t ||
+        !(set_ref(t, fold_.v.id) == ctl_feed_.from))
+        return -1;
+    return ctl_feed_.shuffle && t != Thing::Book ? kCtlShuffle : kCtlPlay;
+}
+
+bool Style::verb_box(int64_t now, Rect& b) const
+{
+    b = fold_.on && verb_act_ >= 0 && verb_act_ < fold_.v.n ? fold_row(verb_act_, now) : Rect{};
+    return !b.empty();
+}
+
+fx Style::verb_hot(int i, int64_t now) const
+{
+    int ms = ms_of(tok::rail_answerMs);
+    if (i == verb_.old && i != verb_.n)
+        return fx_mul(verb_.old_from, kOne - eased(Curve::Soft, now - verb_.old_at, ms));
+    if (i != verb_.n || now < verb_.at)
+        return 0;
     if (verb_.out >= 0 && now >= verb_.out)
-        return ease(verb_.lo, px_of(tok::rail_x0), now - verb_.out, ms_of(tok::rail_answerMs));
-    return ease(verb_.l0, px_of(tok::rail_focusX), now - verb_.at, ms_of(tok::rail_answerMs));
+        return fx_mul(verb_.from, kOne - eased(Curve::Soft, now - verb_.out, ms));
+    return eased(Curve::Soft, now - verb_.at, ms);
 }
 
-bool Style::verb_band(int64_t now, Rect& band) const
+void Style::verb_press(int i, int64_t now)
 {
-    if (!fold_.on || verb_.row < 0 || verb_.row >= fold_.v.n)
-        return false;
-    int inset = px_of(tok::rail_focusInset), e = fold_edge(now), tmove = ms_of(tok::rail_answerMs);
-    int y0 = fold_top(verb_.row, now) + inset, y1 = y0 + px_of(tok::rail_textPitch) - 2 * inset;
-    if (runs(verb_.move, now, tmove)) {
-        fx q = eased(Curve::Sweep, now - verb_.move, tmove);
-        y0 = fx_round(fx_lerp(fx_int(e + verb_.top0), fx_int(y0), q));
-        y1 = fx_round(fx_lerp(fx_int(e + verb_.bottom0), fx_int(y1), q));
-    }
-    band = {verb_left(now), y0, px_of(tok::rail_x0), y1};
-    return band.x0 < band.x1 && band.y0 < band.y1;
-}
-
-void Style::verb_press(int row, int64_t now)
-{
-    Rect b;
-    if (verb_.row >= 0 && verb_.out >= 0 && verb_band(now, b)) {
-        int e = fold_edge(now);
-        verb_.old = verb_.row;
-        verb_.move = now;
-        verb_.top0 = b.y0 - e;
-        verb_.bottom0 = b.y1 - e;
-        verb_.l0 = b.x0;
-    } else {
-        verb_ = Press{};
-        verb_.l0 = px_of(tok::rail_x0);
-    }
-    verb_.row = row;
-    verb_.side = fold_.v.side;
-    verb_.at = now;
-    verb_.lift = verb_.out = -1;
     seq_++;
+    if (i == verb_.n && verb_.out < 0) {
+        verb_.down = now;
+        return;
+    }
+    VerbRun was = verb_;
+    fx hot = was.n >= 0 && was.n != i ? verb_hot(was.n, now) : 0;
+    verb_ = VerbRun{};
+    verb_.n = i;
+    verb_.at = verb_.down = now;
+    if (hot > 0) {
+        verb_.old = was.n;
+        verb_.old_from = hot;
+        verb_.old_at = now;
+    }
 }
 
 void Style::verb_out(int64_t now)
 {
-    if (verb_.row < 0 || verb_.out >= 0)
+    if (verb_.n < 0 || verb_.out >= 0)
         return;
-    verb_.lo = verb_left(now);
+    verb_.from = verb_hot(verb_.n, now);
     verb_.out = now;
+    verb_.keep = false;
     seq_++;
 }
 
 void Style::verb_step(int64_t now)
 {
-    if (verb_.row < 0)
-        return;
-    if (verb_.lift >= 0 && verb_.out < 0) {
-        verb_.lo = verb_left(verb_.lift);
-        verb_.out = verb_.lift;
+    int ms = ms_of(tok::rail_answerMs);
+    if (verb_.n >= 0 && verb_.keep) {
+        bool open = view_.open && !view_.closing && view_.rail && view_.acts;
+        verb_.open = verb_.open || open;
+        if (!open && (verb_.open || now - verb_.down >= kMoveWaitMs))
+            verb_out(now);
+    }
+    if (verb_.old >= 0 && now >= verb_.old_at + ms) {
+        verb_.old = -1;
         seq_++;
     }
-    if (verb_.out >= 0 && now - verb_.out >= ms_of(tok::rail_answerMs)) {
-        verb_ = Press{};
+    if (verb_.n >= 0 && verb_.out >= 0 && now >= verb_.out + ms) {
+        verb_ = VerbRun{};
         seq_++;
     }
 }
 
-void Style::verb_copy(Frame& f, uint16_t id, int top, Rect clip, int a) const
+bool Style::fold_turn(int by, int64_t now)
 {
-    int row = verb_.row;
-    if (row < 0 || row >= fold_.v.n || clip.empty() || a <= 0)
+    if (!fold_keyed())
+        return false;
+    int last = fold_.v.n - 1, i = fold_hand() ? std::clamp(verb_.n + by, 0, last) : by > 0 ? 0 : last;
+    if (!fold_hand() || i != verb_.n)
+        verb_press(i, now);
+    fold_.lift = now;
+    log_info("funeos: style move rowfold hand %d at %lld\n", i, (long long)now);
+    return true;
+}
+
+bool Style::fold_pick(int64_t now)
+{
+    if (!fold_hand())
+        return false;
+    fold_.lift = now;
+    verb_take(verb_.n, now);
+    return true;
+}
+
+void Style::verb_take(int i, int64_t now)
+{
+    verb_act_ = i;
+    verb_.down = now;
+    if (fold_.v.verb[i] == Verb::More)
+        fold_.more = verb_.keep = true;
+    else
+        verb_out(now);
+    log_info("funeos: style move rowfold act %d at %lld\n", i, (long long)now);
+}
+
+void Style::fold_leads() { fold_.leads = fold_.more; }
+
+void Style::fold_back() { fold_.back = fold_.more; }
+
+void Style::fold_freed()
+{
+    if (!fold_.more)
         return;
-    Rect c = verb_cell_[(int)fold_.v.verb[row]];
-    Op* o = c.empty() ? nullptr : f.add(OpKind::Quad, id);
-    if (!o)
-        return;
-    o->layer = kStyMark;
-    o->version = mark_gen_;
-    o->src = c;
-    o->xf = Xform::at(fx_int(px_of(tok::rail_contentX0) - c.x0), fx_int(top + kTextSlotDy - c.y0));
-    o->rgb = roles_.on_key;
-    o->clip = clip;
-    o->a = a;
+    press_thin(false);
+    fold_.more = fold_.back = fold_.leads = false;
+    fold_.lift = frame_now_;
 }
 
 void Style::fold_ops(Frame& f, uint16_t first, int side, Rect view, int64_t now) const
 {
-    fx g = fold_g(now);
-    if (!fold_side(side) || g <= 0 || view.empty())
+    if (!fold_side(side) || fold_g(now) <= 0 || view.empty())
         return;
     Op* grp = f.add(OpKind::Group, (uint16_t)(first + kOpVerbs));
     if (!grp)
         return;
-    int foot = fold_top(fold_.v.n - 1, now) + px_of(tok::rail_textPitch);
-    grp->clip = view.intersect(fold_map({kScreen.x0, fold_top(0, now), px_of(tok::rail_x0), foot}, now));
-    int x0 = px_of(tok::rail_contentX0);
-    for (int i = 0; i < fold_.v.n; i++) {
-        Rect c = verb_cell_[(int)fold_.v.verb[i]];
-        Op* o = c.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(first + i));
-        if (!o)
+    int top = fold_top(now), y = top + (kCtlH - kCtlSide) / 2, lit = verb_lit();
+    Rect row = view.intersect(fold_map({kScreen.x0, top, px_of(tok::rail_x0), top + kCtlH}, now));
+    grp->clip = row;
+    for (int i = 0; !row.empty() && i < fold_.v.n; i++) {
+        int cell = verb_cell(i), d = cell == kCtlMore && fold_.more ? pull_pose(side, now).d : 0;
+        if (cell < 0)
             continue;
-        o->layer = kStyMark;
-        o->version = mark_gen_;
-        o->src = c;
-        o->xf = Xform::at(fx_int(x0 - c.x0), fx_int(fold_top(i, now) + kTextSlotDy - c.y0));
-        o->rgb = roles_.light;
-    }
-    Rect b;
-    if (verb_band(now, b)) {
-        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kVerbRows))) {
-            o->src = b;
-            o->rgb = roles_.key;
-            verb_drawn_ = b.intersect(grp->clip);
-        }
-        verb_copy(f, (uint16_t)(first + kVerbRows + 1), fold_top(verb_.row, now), {b.x0, kScreen.y0, b.x1, kScreen.y1},
-                  256);
+        Rect at = square(ctl_at(side, verb_slot(i), now), y, kCtlSide);
+        fx hot = verb_hot(i, now);
+        if (hot > 0)
+            verb_drawn_ = at.grow(kCtlSide / 2).intersect(row);
+        ctl_sign(f, (uint16_t)(first + kVerbRows + (i == verb_.old)), (uint16_t)(first + i), at,
+                 cell == kCtlPlay && lit == cell && ctl_feed_.playing ? kCtlPause : cell,
+                 lit == cell ? roles_.key : roles_.light, hot, row, d);
     }
     f.add(OpKind::End, 0);
 }
@@ -608,8 +598,8 @@ void Style::verb_album(uint32_t album, int64_t now)
     Rect cover = fold_art(), b;
     if (!cover.empty())
         push_move(Screen::Album, album, now, cover, false);
-    else if (verb_band(now, b))
-        push_move(Screen::Album, album, now, fold_map(b, now), false, Hit::None, true);
+    else if (verb_box(now, b))
+        push_move(Screen::Album, album, now, b, false, Hit::None, true);
     else
         open(Screen::Album, album, now);
     if (!busy())

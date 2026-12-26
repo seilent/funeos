@@ -2127,7 +2127,7 @@ void Style::pull_begin(int64_t now, bool eases)
     hold_clear();
     if (!eases || press_.row < 0 || now < press_.at) {
         press_drop();
-    } else if (press_.out < 0) {
+    } else if (press_.out < 0 && !fold_held(press_.side, press_.row)) {
         press_.lo = press_left(now);
         press_.out = now;
         press_.wait = -1;
@@ -2411,6 +2411,7 @@ void Style::pull_drop()
     if (owned) {
         wh_ = Wheel{};
         narrow_drop();
+        fold_freed();
     }
     pull_long_ = false;
     seq_++;
@@ -2418,6 +2419,7 @@ void Style::pull_drop()
 
 void Style::pull_end()
 {
+    fold_freed();
     pr_ = PullRun{};
     wh_ = Wheel{};
     pull_long_ = false;
@@ -2441,6 +2443,7 @@ void Style::pull_side(int64_t now)
         return;
     pr_.fit = fit;
     pr_.fit_key = pl_[std::max(narrow_, 0)].keyed;
+    press_thin(fit);
     seq_++;
 }
 
@@ -3265,6 +3268,7 @@ void Style::quest_take(bool unseen)
     if (qu_.value)
         nq_ = Quest{};
     qlast_ = qu_.seq;
+    fold_.back = false;
     Pl& p = pl_[kPlD];
     if (!pr_.laid) {
         head_[0] = pull_.head;
@@ -3295,7 +3299,8 @@ void Style::quest_step(int64_t now)
     }
     if (!quest_next() || !drawn_)
         return;
-    if (busy() || menu_up(now) || fold_.on || bshow_.on || col_open() || col_.from >= 0) {
+    bool folds = fold_.on && !(fold_.more && view_.acts);
+    if (busy() || menu_up(now) || folds || bshow_.on || col_open() || col_.from >= 0) {
         if (!sw_.on)
             rush(now);
         menu_out(now);
@@ -3359,6 +3364,8 @@ void Style::quest_run(int64_t now)
         if (value && viewing() && view_.open && !view_.closing && !view_.rail && view_.seq == vent_.key &&
             pr_.close < 0)
             view_relay();
+        if (fold_.more && !fold_.leads && !fold_.back)
+            fold_close(now);
         pull_shut(0, now);
         if (!pr_.on) {
             view_out_ = seq;
@@ -6838,39 +6845,46 @@ void Style::ctl_ops(Frame& f, uint16_t first, int side, Rect view, int64_t now) 
         if (!(mask >> i & 1))
             continue;
         int x = ctl_x(side, i, now), cell = i == kCtlPlay && lit == i && ctl_feed_.playing ? kCtlPause : i;
-        Rect at = square(x, y + pad, kCtlSide), m = ctl_rect(cell);
-        fx hot = ctl_hot(side, i, now);
-        Op box, sign;
-        box.kind = OpKind::Fill;
-        box.id = first;
-        box.src = at.grow(kCtlSide / 2);
-        box.rgb = roles_.accent;
-        box.a = fx_round(fx_mul(fx_int(256), hot));
-        sign.kind = OpKind::Quad;
-        sign.id = (uint16_t)(first + 1 + i);
-        sign.layer = kStyMark;
-        sign.version = mark_gen_;
-        sign.src = m;
-        sign.xf = Xform::at(fx_int(at.x0 - m.x0), fx_int(at.y0 - m.y0));
-        sign.rgb = key_mix(lit == i ? roles_.key : roles_.light, roles_.on_accent, hot);
-        box.clip = sign.clip = row;
-        if (int d = i == kCtlMore && rail_names(side) ? pull_pose(side, now).d : 0; d > 0) {
-            Rect cut = row;
-            cut.x1 -= d;
-            Tilt t = tilt_of(rail_part(d, 0, kNameOut, cut.x1), cut.x1);
-            if (cut.x1 - box.src.x0 > t.slide && hot > 0)
-                tilt_fill(f, box, box.src, t, true, cut);
-            if (cut.x1 - at.x0 > t.slide)
-                tilt_quad(f, sign, t, true, cut);
-            continue;
-        }
-        if (hot > 0)
-            if (Op* o = f.add(OpKind::Fill, box.id))
-                *o = box;
-        if (Op* o = f.add(OpKind::Quad, sign.id))
-            *o = sign;
+        ctl_sign(f, first, (uint16_t)(first + 1 + i), square(x, y + pad, kCtlSide), cell,
+                 lit == i ? roles_.key : roles_.light, ctl_hot(side, i, now), row,
+                 i == kCtlMore && rail_names(side) ? pull_pose(side, now).d : 0);
     }
     f.add(OpKind::End, 0);
+}
+
+void Style::ctl_sign(Frame& f, uint16_t box, uint16_t id, Rect at, int cell, uint32_t rgb, fx hot, Rect row,
+                     int d) const
+{
+    Rect m = ctl_rect(cell);
+    Op ground, sign;
+    ground.kind = OpKind::Fill;
+    ground.id = box;
+    ground.src = at.grow(kCtlSide / 2);
+    ground.rgb = roles_.accent;
+    ground.a = fx_round(fx_mul(fx_int(256), hot));
+    sign.kind = OpKind::Quad;
+    sign.id = id;
+    sign.layer = kStyMark;
+    sign.version = mark_gen_;
+    sign.src = m;
+    sign.xf = Xform::at(fx_int(at.x0 - m.x0), fx_int(at.y0 - m.y0));
+    sign.rgb = key_mix(rgb, roles_.on_accent, hot);
+    ground.clip = sign.clip = row;
+    if (d > 0) {
+        Rect cut = row;
+        cut.x1 -= d;
+        Tilt t = tilt_of(rail_part(d, 0, kNameOut, cut.x1), cut.x1);
+        if (cut.x1 - ground.src.x0 > t.slide && hot > 0)
+            tilt_fill(f, ground, ground.src, t, true, cut);
+        if (cut.x1 - at.x0 > t.slide)
+            tilt_quad(f, sign, t, true, cut);
+        return;
+    }
+    if (hot > 0)
+        if (Op* o = f.add(OpKind::Fill, ground.id))
+            *o = ground;
+    if (Op* o = f.add(OpKind::Quad, sign.id))
+        *o = sign;
 }
 
 bool Style::pre_on() const { return bshow_.on; }
@@ -10804,9 +10818,9 @@ int Style::line_set(int side, bool band, Rect* b, int* ink, bool* arts, int n, i
             }
         }
         for (int i = 0; fold_side(side) && i < fold_.v.n; i++) {
-            Rect c = verb_cell_[(int)fold_.v.verb[i]];
-            t[0] = tr[0] = fold_row(i, frame_now_);
-            e[0] = px_of(tok::rail_contentX0) + c.x1 - c.x0;
+            int x = ctl_at(side, verb_slot(i), frame_now_);
+            t[0] = tr[0] = Rect{x, kScreen.y0, x + kCtlSide, kScreen.y1}.intersect(fold_row(i, frame_now_));
+            e[0] = x + kCtlSide;
             add(1);
         }
         if (!art_list(sd) && !text_list(sd))
@@ -11986,7 +12000,7 @@ void Style::paint_press(Canvas& c) const
 {
     if (press_.painted < 0 || c.clip().intersect(kPressSlot).empty())
         return;
-    const Side& sd = sides_[press_.side];
+    const Side& sd = sides_[press_.thin && narrow_ >= 0 ? narrow_ : press_.side];
     int dx = kPressSlot.x0 - px_of(tok::rail_contentX0);
     if (sd.screen == (int)Screen::Np) {
         const Slot& sl = slots_[press_set()];
@@ -12614,6 +12628,8 @@ uint16_t Style::dev_cls(const Side& sd, const Target& t, int& sheet) const
         return DevTree::cls_sheet("move up");
     case Verb::Down:
         return DevTree::cls_sheet("move down");
+    case Verb::More:
+        return 0;
     }
     return kClsUnclassed;
 }
@@ -12809,7 +12825,7 @@ void Style::dev_walk(bool off, int64_t now, F&& f) const
         return;
     }
     if (fold_.on) {
-        for (int i = 0; !fold_.stay && !fold_closing() && i < fold_.v.n; i++)
+        for (int i = 0; !fold_.stay && !fold_.more && !fold_closing() && i < fold_.v.n; i++)
             page({Hit::Verb, i}, fold_row(i, now).intersect(kScreen), fold_row(i, now), true);
         zone(DevZone::Out, kScreen, true);
         return;

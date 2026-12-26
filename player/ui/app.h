@@ -221,7 +221,7 @@ constexpr int64_t kNpStartBound = 336;
 constexpr int64_t kStartPostponeSlackMs = 100;
 constexpr int64_t kArtHoldMs = 587;
 constexpr int64_t kAheadReadMs = 1000;
-constexpr int64_t kSaverGroundLeadMs = 1000;
+constexpr int64_t kSaverGroundLeadMs = 1000, kSaverDrawMs = 40, kSaverAheadMs = 250;
 constexpr int64_t kNpReturnMs = (int64_t)(tok::settings_npReturn >> kFxBits) * 1000;
 constexpr int64_t kAheadBackoffMs = 32000;
 constexpr long kAheadLogStepKb = 1024;
@@ -1223,6 +1223,7 @@ public:
     bool frame_gate(int64_t now) const;
     void frame_due(int64_t ms) { frame_due_ = ms; }
     int64_t saver_step() const;
+    bool saver_draws() const;
     SaverMode saver_mode() const { return board::kTimedSaver ? prefs().saver_mode : SaverMode::Off; }
     const char* saver_block() const;
     const std::string& card_dir() const { return card_dir_; }

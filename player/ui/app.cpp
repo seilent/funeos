@@ -4742,20 +4742,21 @@ void App::gpu_ahead_owe()
 
 int64_t App::gpu_ahead_wake() const
 {
-    int64_t w = !style_on() && gpu_ahead_due_ && gpu_lag() ? std::max(gpu_ahead_at_, now_ + 1) : -1;
+    bool pan = pan_moving_ || pan_drag_;
+    int64_t w = !style_on() && !pan && gpu_ahead_due_ && gpu_lag() ? std::max(gpu_ahead_at_, now_ + 1) : -1;
     if (int64_t at = power_since_ ? power_since_() : -1;
         at >= 0 && power_prep_.at != at && now_ - at < kPowerPrepMs && power_due(now_))
         w = w < 0 ? at + kPowerPrepMs : std::min(w, at + kPowerPrepMs);
     if (!style_on() && twin_glyph_bands_ && !twin_owed_bands_ && twin_ready()) {
-        int64_t at = std::max(twin_retry_at_, now_ + 1);
+        int64_t at = std::max({twin_retry_at_, gpu_ahead_at_, now_ + 1});
         w = w < 0 ? at : std::min(w, at);
     }
     if (!style_on() && twin_ready() && twin_scan_wait(top())) {
         int64_t at = twin_scan_at_ + kTwinScanMs;
         w = w < 0 ? at : std::min(w, at);
     }
-    if (!style_on() && !np_page_glyph_.empty() && np_page_ready() && (top() == PageId::Np || twin_rest_done_)) {
-        int64_t at = std::max(np_page_retry_at_, now_ + 1);
+    if (!style_on() && !pan && !np_page_glyph_.empty() && np_page_ready() && (top() == PageId::Np || twin_rest_done_)) {
+        int64_t at = std::max({np_page_retry_at_, gpu_ahead_at_, now_ + 1});
         w = w < 0 ? at : std::min(w, at);
     }
     return w;
@@ -24831,6 +24832,14 @@ bool App::run_screen() const
     return storage_ || (r.stalled && ui_still()) || r.step == RunStep::Repair || card_answer() == CardAnswer::No;
 }
 
+bool App::saver_draws() const
+{
+    if (!saver_.visible(now_) || over_ != Over::None)
+        return false;
+    int64_t at = saver_step();
+    return saver_.mv() || (at >= 0 && at - now_ <= kSaverDrawMs);
+}
+
 int64_t App::saver_step() const
 {
     int64_t at = saver_.wake_at(now_);
@@ -33593,6 +33602,8 @@ void App::tick_at(int64_t now)
             tick_lag_ = lag;
             tick_stale_ = log_info_on() && backend_.warm_owed();
             tick_ahead_ = false;
+            int64_t gap = saver_draws() ? kSaverAheadMs : kGpuAheadMs;
+            gpu_ahead_at_ = std::min(gpu_ahead_at_, now + gap);
             if (lag && (run || press) && !pan_wait_.on) {
                 gpu_ahead_at_ = std::max(gpu_ahead_at_, now + kGpuAheadMs);
             } else if (!first && lag && (pan_wait_.on || (now >= gpu_ahead_at_ && !down_tick_))) {
@@ -33617,8 +33628,10 @@ void App::tick_at(int64_t now)
                 ahead_cap_ = -1;
                 backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Ahead);
                 ahead_tskips_ += backend_.table_skips() != skips;
-                gpu_ahead_at_ = now + kGpuAheadMs;
+                gpu_ahead_at_ = now + gap;
                 lag = gpu_lag();
+            } else if (lag && now >= gpu_ahead_at_) {
+                gpu_ahead_at_ = now + gap;
             }
         }
         if (down_tick_ && !rest_animating())
@@ -34691,7 +34704,7 @@ int64_t App::wake_step() const
     if (list_pic_.due && touch_down_ && !off_)
         take(now_ + 1);
     if (!off_ && backend_.warm_owed())
-        take(now_ + 16);
+        take(now_ + (saver_draws() ? kSaverAheadMs : 16));
     if (off_ && backend_.warm_owed(WarmBy::Lock))
         take(now_ + 16);
     if (!style_on()) {
@@ -34708,7 +34721,7 @@ int64_t App::wake_step() const
     if (!off_ && sv_copy_)
         take(now_ + 16);
     if (!style_on() && (np_.kept() || keep_view_at_ >= 0))
-        take(now_ + 16);
+        take(now_ + (saver_draws() ? kSaverAheadMs : 16));
     if (np_stage_due())
         take(now_ + 1);
 #endif

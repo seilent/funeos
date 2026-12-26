@@ -730,6 +730,8 @@ public:
     FrameScratch& scratch() { return cpu_.scratch(); }
     const FrameScratch& scratch() const { return cpu_.scratch(); }
     static constexpr void fade_reserve(size_t) {}
+    static constexpr bool copy_lacks(const Op&, uint32_t, const FrameSources&) { return false; }
+    static constexpr void copy_step(const Op&, uint32_t, const FrameSources&, int) {}
     static void take_screen(Presenter&, Rect, const Surface&, int, int) {}
     bool ok() const { return cpu_.ok(); }
     void uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget, int64_t cap, FrameHooks& h,

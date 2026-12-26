@@ -416,6 +416,7 @@ struct FrameScratch {
         std::vector<uint8_t> m;
         Rect whole;
         uint32_t used = 0, builds = 0, refills = 0, redraws = 0, hits = 0;
+        int rows = 0;
         bool ok = false, owing = false, secret = false;
     };
     struct Table {
@@ -608,6 +609,8 @@ bool frame_level_bake(const Op* q, int n, Canvas& c, const FrameSources& src, Fr
 bool frame_draw_ops(const Frame& f, int i0, int i1, Canvas& c, const FrameSources& src, FrameScratch& sc);
 int frame_warm_rows(const Frame& f, const FrameSources& src, FrameScratch& sc);
 int frame_warm_paths(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc, bool store);
+bool frame_copy_lacks(const Op& q, uint32_t ground, const FrameSources& src, const FrameScratch& sc);
+void frame_copy_step(const Op& q, uint32_t ground, const FrameSources& src, FrameScratch& sc, int rows);
 bool frame_group_keyed(const Op& o);
 Rect frame_group_area(const Frame& f, int i, int end);
 void frame_group_copy(const Frame& f, int i, int end, const FrameSources& src, GroupCopy& out);

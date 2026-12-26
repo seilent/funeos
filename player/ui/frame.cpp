@@ -820,6 +820,64 @@ bool swivel_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c)
 
 bool flat_xf(const Xform& xf) { return xf.angle == 0 && !xf.swivel && !xf.hom; }
 
+struct MipDrawn {
+    MipLayer ink;
+    Projection pr, sp;
+    Rect r;
+    int a = 0;
+    MipForm form = MipForm::Bilinear;
+    bool keeps = false;
+};
+
+bool mip_drawn(const Op& q, const LayerRef& l, Rect target, MipDrawn& m)
+{
+    m.ink = *l.mip;
+    m.ink.l0.src = m.ink.l0.src.intersect(q.src);
+    if (m.ink.l0.src.empty())
+        return false;
+    m.pr = m.sp = q.xf.projection();
+    m.a = mip_alpha<LiveF>(std::min(q.a, 256));
+    m.form = q.sample == Sample::Nearest ? MipForm::Nearest : MipForm::Bilinear;
+    m.r = projected_bounds(m.ink.l0.src, m.pr).intersect(target);
+    m.sp.x -= fx_int(m.r.x0);
+    bool near = m.form == MipForm::Nearest;
+    m.keeps = l.copy && l.gen && m.a > 0 && m.pr.scale >= kMipMinScale && !m.r.empty() &&
+              mip_keep_mask<LiveF>(m.sp, near) == mip_keep_mask<LiveF>(m.pr, near);
+    return true;
+}
+
+FrameScratch::CopyKey mip_key(const Op& q, const LayerRef& l, Pix g)
+{
+    return {q.layer, q.id, q.version, l.gen, 0, q.a, 0, 0, q.src, l.mip, l.key, q.xf, q.level, q.sample, q.blend,
+            (uint32_t)g};
+}
+
+void mip_slot_open(FrameScratch::CopySlot& s, const FrameScratch::CopyKey& k, Rect r, uint32_t frame)
+{
+    s.used = frame;
+    s.key = k;
+    s.whole = r;
+    s.rows = 0;
+    s.ok = false;
+}
+
+void mip_slot_rows(FrameScratch::CopySlot& s, const MipDrawn& m, int level, Pix g, MipScratch& ms, int rows)
+{
+    int rw = m.r.x1 - m.r.x0, rh = m.r.y1 - m.r.y0;
+    if (s.ok || !s.rows || !same_rect(s.whole, m.r)) {
+        s.whole = m.r;
+        s.rows = 0;
+        s.m.clear();
+        s.under.clear();
+        s.px.assign((size_t)rw * (size_t)rh, g);
+    }
+    int y0 = m.r.y0 + s.rows, y1 = std::min(m.r.y1, y0 + rows);
+    Surface ss{s.px.data(), rw, rw, rh, 0, m.r.y0};
+    mip_menu(m.ink, ss, m.sp, m.a, m.form, level, ms, shift(kScreen, fx_int(-m.r.x0), 0), Rect{0, y0, rw, y1});
+    s.rows = y1 - m.r.y0;
+    s.ok = y1 == m.r.y1;
+}
+
 bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t, Rect clip, FrameScratch& sc,
               const Band* band = nullptr, const ColSpan* skip = nullptr, bool bare = false)
 {
@@ -886,80 +944,54 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     ) {
         if (!l.mip || xf.swivel || xf.eye || xf.d <= 0 || (xf.angle != 0 && xf.camera() != xf.hinge) || xf.z)
             return false;
-        MipLayer ink = *l.mip;
-        ink.l0.src = ink.l0.src.intersect(q.src);
-        if (ink.l0.src.empty())
+        MipDrawn m;
+        if (!mip_drawn(q, l, t.s.rect(), m))
             return true;
         if (!sc.mip)
             sc.mip = std::make_unique<MipScratch>();
         prof::Scope ps(prof::FrameMip);
-        Projection pr = xf.projection();
-        int a = mip_alpha<LiveF>(std::min(q.a, 256));
-        MipForm form = q.sample == Sample::Nearest ? MipForm::Nearest : MipForm::Bilinear;
-        Rect r = projected_bounds(ink.l0.src, pr).intersect(t.s.rect()), d = r.intersect(c);
-        Projection sp = pr;
-        sp.x -= fx_int(r.x0);
-        bool near = form == MipForm::Nearest;
-        if (sc.mip_keep && sc.copies && l.copy && l.gen && !t.m && a > 0 && pr.scale >= kMipMinScale && !d.empty() &&
-            mip_keep_mask<LiveF>(sp, near) == mip_keep_mask<LiveF>(pr, near)) {
+        Rect r = m.r, d = r.intersect(c);
+        if (sc.mip_keep && sc.copies && m.keeps && !t.m && !d.empty()) {
             Pix g = LiveF::pack(f.ground);
-            FrameScratch::CopyKey k{q.layer, q.id, q.version, l.gen, 0, q.a, 0, 0, q.src, l.mip, l.key, xf, q.level,
-                                    q.sample, q.blend, (uint32_t)g};
+            FrameScratch::CopyKey k = mip_key(q, l, g);
             FrameScratch::CopySlot* cs = nullptr;
             for (FrameScratch::CopySlot& s : sc.copy_slots)
                 if (s.key.layer == q.layer && s.key.op == q.id)
                     cs = &s;
             if (!cs || !(cs->key == k)) {
-                FrameScratch::CopySlot& s = sc.copy_slot(q.layer, q.id);
-                s.used = sc.frames;
-                s.key = k;
-                s.whole = r;
-                s.ok = false;
+                mip_slot_open(sc.copy_slot(q.layer, q.id), k, r, sc.frames);
             } else {
                 bool ground = true;
                 rect_rows(t.s, d, [&](Pix* p, int w) {
                     ground = ground && std::all_of(p, p + w, [g](Pix v) { return v == g; });
                 });
-                Rect kr = cs->whole;
-                if (ground && cs->ok && same_rect(kr.intersect(d), d)) {
+                if (ground) {
+                    bool hit = cs->ok && same_rect(cs->whole.intersect(d), d);
+                    if (hit) {
+                        cs->hits++;
+                        sc.mip_hits++;
+                    } else {
+                        (cs->ok ? sc.mip_redraws : sc.mip_builds)++;
+                        (cs->ok ? cs->redraws : cs->builds)++;
+                        sc.mip_inplace++;
+                        mip_slot_rows(*cs, m, q.level, g, *sc.mip, r.y1 - r.y0);
+                    }
+                    cs->used = sc.frames;
+                    Rect kr = cs->whole;
                     size_t kw = (size_t)(kr.x1 - kr.x0), at = (size_t)(d.y0 - kr.y0) * kw + (size_t)(d.x0 - kr.x0);
                     rect_rows(t.s, d, [&](Pix* p, int w) {
                         std::copy_n(cs->px.begin() + (std::ptrdiff_t)at, w, p);
                         at += kw;
                     });
-                    cs->used = sc.frames;
-                    cs->hits++;
-                    sc.mip_hits++;
-                    return true;
-                }
-                if (ground) {
-                    size_t rw = (size_t)(r.x1 - r.x0), n = rw * (size_t)(r.y1 - r.y0);
-                    (cs->ok ? sc.mip_redraws : sc.mip_builds)++;
-                    (cs->ok ? cs->redraws : cs->builds)++;
-                    cs->used = sc.frames;
-                    cs->whole = r;
-                    cs->m.clear();
-                    cs->under.clear();
-                    cs->px.assign(n, g);
-                    Surface ss{cs->px.data(), (int)rw, (int)rw, r.y1 - r.y0, 0, r.y0};
-                    sc.mip_inplace++;
-                    mip_menu(ink, ss, sp, a, form, q.level, *sc.mip, shift(kScreen, fx_int(-r.x0), 0),
-                             Rect{0, r.y0, (int)rw, r.y1});
-                    size_t at = (size_t)(d.y0 - r.y0) * rw + (size_t)(d.x0 - r.x0);
-                    rect_rows(t.s, d, [&](Pix* p, int w) {
-                        std::copy_n(cs->px.begin() + (std::ptrdiff_t)at, w, p);
-                        at += rw;
-                    });
-                    cs->ok = true;
                     return true;
                 }
             }
         }
         sc.mip_inplace++;
-        if (ink.l0.v)
-            mip_menu(ink, t.s, pr, a, form, q.level, *sc.mip, kScreen, c, t.m);
+        if (m.ink.l0.v)
+            mip_menu(m.ink, t.s, m.pr, m.a, m.form, q.level, *sc.mip, kScreen, c, t.m);
         else
-            mip_tint(ink, t.s, pr, std::min(q.a, 256), form, q.level, *sc.mip, c, t.m);
+            mip_tint(m.ink, t.s, m.pr, std::min(q.a, 256), m.form, q.level, *sc.mip, c, t.m);
         return true;
     }
     if (l.fmt == LayerFmt::Masked && l.mask && xf.angle == 0 && xf.scale > 0 && q.sample == Sample::Nearest
@@ -4662,6 +4694,7 @@ FrameScratch::CopySlot& FrameScratch::copy_slot(uint16_t layer, uint16_t op, boo
     pick->key.layer = layer;
     pick->key.op = op;
     pick->ok = pick->owing = pick->secret = false;
+    pick->rows = 0;
     pick->whole = Rect{};
     pick->builds = pick->refills = pick->redraws = pick->hits = 0;
     return *pick;
@@ -5040,6 +5073,44 @@ int frame_warm_rows(const Frame& f, const FrameSources& src, FrameScratch& sc)
         }
     }
     return n;
+}
+
+namespace {
+
+bool copy_drawn(const Op& q, const FrameSources& src, const FrameScratch& sc, LayerRef& l, MipDrawn& m)
+{
+    return sc.copies && src.layer(q.layer, l) && l.fmt == LayerFmt::Mip && l.mip && mip_drawn(q, l, kScreen, m) &&
+           m.keeps;
+}
+
+}
+
+bool frame_copy_lacks(const Op& q, uint32_t ground, const FrameSources& src, const FrameScratch& sc)
+{
+    LayerRef l;
+    MipDrawn m;
+    if (!copy_drawn(q, src, sc, l, m))
+        return false;
+    FrameScratch::CopyKey k = mip_key(q, l, LiveF::pack(ground));
+    return std::none_of(std::begin(sc.copy_slots), std::end(sc.copy_slots),
+                        [&](const FrameScratch::CopySlot& s) { return s.ok && s.key == k; });
+}
+
+void frame_copy_step(const Op& q, uint32_t ground, const FrameSources& src, FrameScratch& sc, int rows)
+{
+    LayerRef l;
+    MipDrawn m;
+    if (!copy_drawn(q, src, sc, l, m))
+        return;
+    if (!sc.mip)
+        sc.mip = std::make_unique<MipScratch>();
+    Pix g = LiveF::pack(ground);
+    FrameScratch::CopyKey k = mip_key(q, l, g);
+    FrameScratch::CopySlot& s = sc.copy_slot(q.layer, q.id);
+    if (!(s.key == k))
+        mip_slot_open(s, k, m.r, sc.frames);
+    s.used = sc.frames;
+    mip_slot_rows(s, m, q.level, g, *sc.mip, rows);
 }
 
 int frame_warm_paths(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc, bool store)

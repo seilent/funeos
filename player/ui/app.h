@@ -4634,6 +4634,7 @@ private:
     const char* home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int cap);
     bool home_snap(Canvas& c, int64_t now, const std::vector<Rec>& recs);
     void tail_ops(Frame& f, int64_t now);
+    bool front_menu_op(Op& o) const;
     void front_ops(Frame& f);
     void front_build(Frame& f, int64_t at, uint32_t ground, bool hide_focus, bool presses, bool screen);
     uint64_t front_sig_rest(int64_t now);
@@ -5078,6 +5079,8 @@ private:
     bool menu_due() const;
     bool menu_wait() const;
     bool menu_warm_due() const;
+    bool front_copy_due() const;
+    bool front_copy(int ran);
     void menu_warm(int64_t now);
     uint32_t warm_blocks(int64_t now, bool np, bool page, int64_t cost);
     bool warm_bands_due(int64_t now);
@@ -6176,7 +6179,7 @@ private:
     int64_t pan_begun_ = -1;
     bool pan_half_ = false, pan_lag_ = false, peek_follow_ = false;
     int half_top_ = 0;
-    int64_t ahead_ns_ = 0, glide_end_ = -1;
+    int64_t ahead_ns_ = 0, glide_end_ = -1, front_copy_ns_ = 0;
     bool pan_list_ = false;
     bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
     struct QpNoted {

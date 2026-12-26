@@ -3307,8 +3307,34 @@ bool App::prebuild_due(int64_t now) const
         return false;
     bool qp = !qp_.scrolling() && qp_miss();
     if (qp_front_)
-        return (!menu_stale_ && !menu_level_ok_) || qp || menu_warm_due();
+        return (!menu_stale_ && !menu_level_ok_) || qp || menu_warm_due() || front_copy_due();
     return !peek_stale_ && (menu_stale_ || menu_moved_ || qp || menu_warm_due());
+}
+
+bool App::front_copy_due() const
+{
+    Scope scope(Fit::Std, "home");
+    Op o;
+    return qp_front_ && !menu_stale_ && !qp_.scrolling() && front_menu_op(o) &&
+           backend_.copy_lacks(o, palette(ui_scheme()).bg, home_src_);
+}
+
+bool App::front_copy(int ran)
+{
+    Scope scope(Fit::Std, "home");
+    Op o;
+    int64_t t0 = prof::mono_ns();
+    int n = 0;
+    for (; front_menu_op(o) && front_copy_due() && sprite_fits(front_copy_ns_, n + ran); n++) {
+        int64_t a = prof::mono_ns();
+        backend_.copy_step(o, palette(ui_scheme()).bg, home_src_, kQpBand);
+        front_copy_ns_ = prof::mono_ns() - a;
+    }
+    tick_ran_ += n;
+    if (n > 0)
+        log_info("funeos: front copy %d bands %.2f ms, %s\n", n, (prof::mono_ns() - t0) / 1e6,
+                 front_copy_due() ? "owed" : "done");
+    return n > 0;
 }
 
 bool App::menu_warm_due() const
@@ -3697,6 +3723,8 @@ bool App::prebuild_runs() const
         return true;
     if (menu_run_.stage)
         return false;
+    if (front_copy_due())
+        return true;
     if constexpr (board::kSaverGroundCut) {
         const Image* l = qp_loan_.get();
         if (lent_mask_ || (l && (copy_src_ == qp_loan_ || copy_dst_ == qp_loan_ || qp_loan_.use_count() > 1 ||
@@ -3740,6 +3768,8 @@ void App::prebuild(int64_t now)
     }
     home_glow_ = std::move(glow);
     home_back_glow_ = std::move(back);
+    if (front_copy_due() && front_copy(ran))
+        return;
     if (!menu_run_.stage && !peek_run_.stage && !qp_.scrolling() && qp_miss())
         qp(ran);
 }
@@ -40365,6 +40395,24 @@ void App::shot_page_mask(std::vector<uint8_t>& out)
 }
 #endif
 
+bool App::front_menu_op(Op& o) const
+{
+    int lm = mip_pick(kScreen, menu_projection(kOne), pan_form_.sw);
+    if (!menu_view(lm))
+        return false;
+    o.kind = OpKind::Quad;
+    o.id = kOpMenu;
+    o.layer = lm ? kLayerMenu1 : kLayerMenu;
+    o.src = kScreen;
+    o.xf = Xform::of(menu_projection(kOne));
+    o.a = alpha256(tok::motion_quickplayAlpha);
+    o.sample = op_sample(pan_form_.menu);
+    o.level = lm;
+    o.version = front_menu_ver();
+    o.bounds = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
+    return true;
+}
+
 void App::front_ops(Frame& f) { front_build(f, now_, palette(ui_scheme()).bg, false, true, true); }
 
 void App::front_build(Frame& f, int64_t at, uint32_t ground, bool hide_focus, bool presses, bool screen)
@@ -40373,18 +40421,10 @@ void App::front_build(Frame& f, int64_t at, uint32_t ground, bool hide_focus, bo
     bool art = qp_art_latch();
     f.reset(ground, "home", (int)Phase::Home, (int)Over::None,
             kFrameFront | kFrameParts | (full_ ? kFrameFull : 0u) | (art ? kFrameRest : 0u));
-    int lm = mip_pick(kScreen, menu_projection(kOne), pan_form_.sw);
-    if (menu_view(lm))
-        if (Op* o = f.add(OpKind::Quad, kOpMenu)) {
-            o->layer = lm ? kLayerMenu1 : kLayerMenu;
-            o->src = kScreen;
-            o->xf = Xform::of(menu_projection(kOne));
-            o->a = alpha256(tok::motion_quickplayAlpha);
-            o->sample = op_sample(pan_form_.menu);
-            o->level = lm;
-            o->version = front_menu_ver();
-            o->bounds = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
-        }
+    Op menu;
+    if (front_menu_op(menu))
+        if (Op* o = f.add(OpKind::Quad, kOpMenu))
+            *o = menu;
     Rect rr = home_ring_rect(home_view_px(), false);
     if (!rr.intersect(kScreen).empty() && lr_.l0.v)
         if (Op* o = f.add(OpKind::Quad, kOpRing)) {

@@ -281,6 +281,14 @@ public:
             place();
     }
     void hold_windows(bool on);
+    bool copy_lacks(const Op& q, uint32_t ground, const FrameSources& src) const
+    {
+        return frame_copy_lacks(q, ground, src, sc_);
+    }
+    void copy_step(const Op& q, uint32_t ground, const FrameSources& src, int rows)
+    {
+        frame_copy_step(q, ground, src, sc_, rows);
+    }
     void shows_own(bool on) { shows_own_ = on; }
     uint32_t draws() const { return draws_; }
     Frame& spare()

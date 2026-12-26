@@ -327,6 +327,10 @@ qc_helper() {
     say "start $n $!"
 }
 
+qc_alive() {
+    pid_of "$1" > /dev/null
+}
+
 qc_kept() {
     local p d
     for p in $qckeep; do
@@ -395,7 +399,7 @@ qc_up() {
     wait_for 3 qc_kept || { say "power: the modem's partitions are not read only: $(tail -n 1 "$run/rmtfs.log")"; return 1; }
     qc_files && qc_tftp_dir || return 1
     qc_helper tqftpserv
-    pid_of rmtfs > /dev/null && pid_of tqftpserv > /dev/null || { say "power: a modem helper ended"; return 1; }
+    wait_for 2 qc_alive tqftpserv && qc_alive rmtfs || { say "power: a modem helper ended"; return 1; }
     if ! qc_loaded qca_cld3_wlan; then
         qc_fetch "$k" || { rm -rf "$k"; say "power: no wi-fi modules from vendor_dlkm"; return 1; }
         for m in $qcmods; do

@@ -41926,8 +41926,8 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     bool waits = pane && a.arrive_gates() && (!shown || a.move_.held(Part::Content));
     auto ahead = [&](int64_t was) {
         const GpuLayer& m = *a.twins_.twin(kMvArrive);
-        if (m.painted && !m.over && m.stamp == a.arrive_stamp(a.mv_.arrive_opaque) &&
-            (waits || (shown && m.rows >= m.t.h && slack == was)))
+        if (m.painted && !m.over && m.rows > 0 && m.stamp == a.arrive_stamp(a.mv_.arrive_opaque) &&
+            (waits || (later && !a.move_.reversed()) || (shown && m.rows >= m.t.h && slack == was)))
             a.backend_.ahead_once(roles[0], m.rows < m.t.h, waits ? kPortraitH / kArriveSlices + 2 : 0);
     };
     if (later && a.mv_.page_wait_at >= 0 && !a.mv_.page_fades && !a.window_next())
@@ -61487,7 +61487,10 @@ void App::PivHooks::after(Presenter&, int64_t& budget)
     bool fed = enter;
     for (int i = 0; i < (album ? 1 : 2) && budget > 0; i++) {
         int k = first ^ i;
-        if (a.pane_put(k, budget) && in == (k ? kPivPaneC : kPivPaneL))
+        bool part = k && ready;
+        uint64_t was = part ? a.backend_.stats().upload : 0;
+        bool done = a.pane_put(k, budget);
+        if ((done || (part && a.backend_.stats().upload > was)) && in == (k ? kPivPaneC : kPivPaneL))
             fed = true;
     }
     if (ahead && fed)
@@ -61864,6 +61867,7 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
         hooks.in = in;
         bool enter = m.entering(now);
         hooks.enter = enter && piv_enter_run_ != m.run();
+        hooks.ready = m.in_ready();
         hooks.ahead = in != hooks.leave && m.switching(now) &&
                       (enter ? hooks.enter : m.in_ready() || m.out_frames(now) > 1);
         if (enter)

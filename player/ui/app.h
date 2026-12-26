@@ -7149,7 +7149,7 @@ private:
         App& a;
         uint16_t leave = 0;
         uint16_t in = 0;
-        bool enter = false, ahead = false;
+        bool enter = false, ahead = false, ready = false;
         bool album = false;
         int64_t over = 0;
         explicit PivHooks(App& app) : a(app) {}

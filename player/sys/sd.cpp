@@ -3194,10 +3194,12 @@ bool SdMachine::card_ro_check() const
 {
     if (hw_ro() || exfat_ro(mount_type_) || !checkable())
         return false;
-    if (!errors_held())
+    if (!have_vol_)
         return true;
     FatRecord r = fat_record(record_line());
-    return !r.torn && (r.fix || (pend_has(vol_) && (r.fixfail < 2 || vol_.fs == "exfat")));
+    if (pend_has(vol_))
+        return !r.torn && (r.fixfail < 2 || vol_.scale >= 2 || vol_.fs == "exfat");
+    return r.cls != "errors" || r.fix;
 }
 
 bool SdMachine::known_single() const
@@ -4290,7 +4292,7 @@ void SdMachine::check_end(char stopped)
             begin_release(SdThen::Check);
             return;
         }
-        check_note(fix && !forced ? SdNote::ErrorsCheck : SdNote::ErrorsComputer, forced);
+        check_note(fix && (!forced || !hooks_.power_ok()) ? SdNote::ErrorsCheck : SdNote::ErrorsComputer, forced);
         return;
     case kFatNotChecked: {
         fprintf(stderr, "funeos: sd check not done: %s%s%s\n", why.c_str(), found.empty() ? "" : ", ", found.c_str());

@@ -3363,6 +3363,43 @@ void turned_ground(const Frame& f, Canvas& c, const FrameSources& src, const Pla
 }
 #endif
 
+constexpr int kDimBetween = 8;
+
+int dim_after(const Frame& f, int i, int i1, const Tgt& t, fx dx, fx dy, Rect clip, const Plan* pl, Rect& mid)
+{
+    Rect r = clip.intersect(t.clip).intersect(t.s.rect());
+    int j = i + 1;
+    mid = Rect{};
+    for (; j < i1; j++) {
+        const Op& o = f.ops[j];
+        if ((o.kind != OpKind::Quad && o.kind != OpKind::Fill) || o.over_of || j - i > kDimBetween)
+            return -1;
+        Rect b = shift(op_bounds(o), dx, dy).intersect(r);
+        if (o.kind == OpKind::Fill && !o.layer && same_rect(b, r))
+            break;
+        mid = mid.unite(b);
+    }
+    if (t.m || r.empty() || j == i + 1 || j >= i1 || (mid.y1 - mid.y0) * 2 > r.y1 - r.y0)
+        return -1;
+    if (pl) {
+        for (int k : {pl->l0, pl->b0, pl->k0, pl->m0, pl->q0, pl->v0})
+            if (k > i && k <= j)
+                return -1;
+        for (int k = 0; k < pl->nw; k++)
+            if (pl->w[k] > i && pl->w[k] <= j)
+                return -1;
+    }
+    return j;
+}
+
+bool page_kept(FrameScratch& sc, const Op& q, const PaintedExt& e, const Tgt& t, const FrameSources& src)
+{
+    if (const FrameScratch::Window* w = sc.windows_on ? sc.window(q.layer) : nullptr)
+        return w->n == t.s.h;
+    Rect d;
+    return slot_whole(sc, q, e, t, src, d) != nullptr;
+}
+
 void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip, const FrameSources& src,
                 FrameScratch& sc, size_t used, int level, int first, bool& ok, const Plan* pl)
 {
@@ -3591,6 +3628,35 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             q.xf.x += dx;
             q.xf.y += dy;
             if (!src.layer(o.layer, lr)) {
+                Rect mid;
+                int dim = i == first ? dim_after(f, i, i1, t, dx, dy, clip, pl, mid) : -1;
+                if (dim > 0 && src.extent_at(o.layer, o.version, e) && page_kept(sc, q, e, t, src)) {
+                    Op n = f.ops[dim];
+                    n.src = shift(n.src, dx, dy);
+                    Rect nc = shift(n.clip, dx, dy).intersect(clip);
+                    for (Rect b : {Rect{kNoClip.x0, kNoClip.y0, kNoClip.x1, mid.y0},
+                                   Rect{kNoClip.x0, mid.y1, kNoClip.x1, kNoClip.y1}}) {
+                        if (oc.intersect(b).intersect(t.clip).intersect(t.s.rect()).empty())
+                            continue;
+                        prof::Scope pp(prof::FramePainted);
+                        bool fused = false;
+                        Painted p = painted_quad(f, true, q, e, t, oc.intersect(b), src, sc, &n, nc.intersect(b), pl,
+                                                 fused);
+                        ok = ok && p == Painted::Done;
+                        if (p == Painted::Owed)
+                            sc.owed.set((size_t)i);
+                        if (fused)
+                            continue;
+                        Canvas c(t.s, t.m);
+                        c.set_clip(nc.intersect(b).intersect(t.clip));
+                        c.blend(n.src, n.rgb, n.a);
+                    }
+                    draw_range(f, i, dim + 1, t, dx, dy,
+                               clip.intersect(Rect{kNoClip.x0, mid.y0, kNoClip.x1, mid.y1}), src, sc, used, level, -1,
+                               ok, nullptr);
+                    i = dim;
+                    continue;
+                }
                 prof::Scope pp(prof::FramePainted);
                 bool fused = false, next = i == first && i + 1 < i1;
                 Op n = next ? f.ops[i + 1] : Op{};

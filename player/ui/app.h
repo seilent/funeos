@@ -4796,6 +4796,7 @@ private:
     bool home_check_live() const;
     bool np_ops_owed() const;
     bool np_keys_owed() const;
+    bool np_art_owed() const;
     bool np_key_owed(uint16_t id) const;
     bool np_lyric_owed() const;
     uint32_t np_sheets_whole() const;
@@ -4819,7 +4820,28 @@ private:
     void np_pose_take();
     void np_pose_end();
     Rect np_pose_show(int64_t now, Presenter& p);
-    void np_fill(int64_t& budget, int64_t allow, bool sheets = true);
+    void np_fill(int64_t& budget, int64_t allow, bool sheets = true, int64_t* room = nullptr);
+    bool np_nav() const;
+    bool np_rest_owed() const;
+    bool np_timed() const;
+    int64_t np_turn_room() const;
+    bool np_late_fills() const
+    {
+        return np_room_ > 0 && np_room_ != INT64_MAX && (np_rest_owed() || np_keys_owed());
+    }
+    bool np_late_sized() const { return np_room_ != INT64_MAX; }
+    bool np_late_holds() const { return np_room_ <= 0; }
+    void np_late_fill(int64_t& budget) { np_fill(budget, budget, false); }
+    void lyric_start_said(int64_t now);
+    int64_t np_room_ = INT64_MAX, np_rest_from_ = -1;
+    uint32_t np_rest_track_ = UINT32_MAX;
+    bool np_rest_late_ = false;
+    struct LyrStart {
+        uint32_t track = UINT32_MAX, ver = 0, post = 0;
+        int64_t at = -1, pos = 0, rest = 0, early = 0, turn[3] = {}, sum[3] = {}, most[3] = {};
+        int first = 0, sheets = 0, turns = 0;
+    };
+    LyrStart lyr_start_;
     void np_first_step(int64_t now);
     void gpu_pins();
     bool np_home_ready() const;
@@ -4911,6 +4933,10 @@ private:
     static constexpr bool np_ops_gate() { return false; }
     static constexpr bool np_lyrics_behind() { return false; }
     static constexpr void np_lyric_tick(int64_t, bool = false) {}
+    static constexpr bool np_late_fills() { return false; }
+    static constexpr bool np_late_sized() { return false; }
+    static constexpr bool np_late_holds() { return false; }
+    static constexpr void np_late_fill(int64_t&) {}
     static constexpr void np_pose_take() {}
     static constexpr void np_pose_end() {}
     static constexpr void np_first_step(int64_t) {}

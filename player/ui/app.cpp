@@ -4740,6 +4740,70 @@ int64_t App::ahead_left(uint64_t sent) const
     return ahead_cap_ - (int64_t)(backend_.stats().upload - ahead_sent_) - (backend_.painted() - ahead_painted_);
 }
 
+bool App::np_nav() const { return nav_held_ && phase_ == Phase::Np; }
+
+bool App::np_rest_owed() const { return np_lyric_owed() || np_art_owed() || bd_stage_owed(); }
+
+bool App::np_timed() const
+{
+    return phase_ == Phase::Np && !np_nav() && !np_pose_ && !np_exit_pend() && np_lyric_view() && lyrics_timed() &&
+           var_at_ < 0 && !lyr_fade_;
+}
+
+int64_t App::np_turn_room() const
+{
+    if (!np_timed())
+        return INT64_MAX;
+    if (np_.sheet_laid(now_) || (np_.lyric_waits() && backend_.warm_owed(WarmBy::NpLyr)))
+        return 0;
+    return backend_.up_part();
+}
+
+void App::lyric_start_said(int64_t now)
+{
+    LyrStart& s = lyr_start_;
+    int64_t turn[3] = {s.turn[0], s.turn[1], backend_.rest_ns() - s.rest};
+    std::fill(std::begin(s.turn), std::end(s.turn), 0);
+    s.rest = backend_.rest_ns();
+    if (!log_frames_on())
+        return;
+    uint32_t ver = np_.sheet_ver(), track = np_.shown_track();
+    int laid = (int)(ver - s.ver);
+    int64_t pos = player_ ? player_->position_ms() : 0;
+    bool view = phase_ == Phase::Np && np_lyric_view() && lyrics_timed();
+    if (view && (track != s.track || pos + 500 < s.pos)) {
+        s.track = track;
+        s.at = now;
+        s.turns = s.sheets = 0;
+        s.post = backend_.last_post();
+        s.early = backend_.lyric_early();
+        s.first = laid;
+        turn[2] = 0;
+        std::fill(std::begin(s.sum), std::end(s.sum), 0);
+        std::fill(std::begin(s.most), std::end(s.most), 0);
+    }
+    s.ver = ver;
+    s.pos = pos;
+    if (s.at < 0)
+        return;
+    s.turns++;
+    s.sheets += laid;
+    for (int i = 0; i < 3; i++) {
+        s.sum[i] += turn[i];
+        s.most[i] = std::max(s.most[i], turn[i]);
+    }
+    bool whole = s.turns > 1 && !laid && !np_.sheet_more() && !backend_.warm_owed(WarmBy::NpLyr);
+    if (view && !whole)
+        return;
+    if (view)
+        log_info("funeos: lyrics start: %d sheets in the first turn, %d in %d turns, post seq +%d, %lld ms; "
+                 "lay %.2f max %.2f ms, ahead %.2f max %.2f ms, rest %.2f max %.2f ms, undrawn before post %lld B\n",
+                 s.first, s.sheets, s.turns, (int)(backend_.last_post() - s.post), (long long)(now - s.at),
+                 s.sum[0] / 1e6, s.most[0] / 1e6, s.sum[1] / 1e6, s.most[1] / 1e6, s.sum[2] / 1e6, s.most[2] / 1e6,
+                 (long long)(backend_.lyric_early() - s.early));
+    s.at = -1;
+}
+
 void App::gpu_ahead(Presenter& p)
 {
     if (nav_held_ && phase_ == Phase::Np && nav_ready()) {
@@ -4773,13 +4837,15 @@ void App::gpu_ahead(Presenter& p)
         uint64_t sent = backend_.stats().upload;
         int64_t drew = backend_.painted();
         int64_t rest = ahead_left(sent);
-        if (rest > 0 && (over_ == Over::None || (np_pose_ && page_whole(page_ver_))) &&
+        bool timed = np_room_ != INT64_MAX;
+        bool clear = !timed || (np_room_ > 0 && (np_rest_late_ || !np_rest_owed()) && !backend_.warm_owed());
+        if (rest > 0 && np_room_ > 0 && (over_ == Over::None || (np_pose_ && page_whole(page_ver_))) &&
             (np_.by_ops() || np_exit_pend())) {
             int64_t painted = backend_.painted(), pn = 0, cn = 0;
             backend_.take_scratch_ns(pn, cn);
             ahead_np_++;
             sv_np_put(rest, rest);
-            np_fill(rest, rest, lyr_warm_n_ == 0);
+            np_fill(rest, rest, lyr_warm_n_ == 0, timed ? &np_room_ : nullptr);
             if (backend_.stats().upload > sent)
                 backend_.lyric_wait();
             backend_.take_scratch_ns(pn, cn);
@@ -4789,9 +4855,15 @@ void App::gpu_ahead(Presenter& p)
         }
         if (np_pose_ && over_ != Over::None && !np_land_held(now_))
             np_pose_end();
+        bool sends = backend_.stats().upload > sent || backend_.painted() != drew;
+        uint32_t snap = np_snap_seq_;
         if (np_.by_ops() && !np_pose_ && !off_ && var_at_ < 0 && keep_view_at_ < 0 && !np_stage_.snapped &&
-            !np_.lyr_changing(now_) && !sv_over())
+            !np_.lyr_changing(now_) && !sv_over() && clear && !(timed && sends))
             np_snap_step();
+        if (timed && np_snap_seq_ != snap) {
+            np_room_ = 0;
+            return;
+        }
         np_page_turn(backend_.stats().upload > sent || backend_.painted() != drew);
         return;
     }
@@ -32955,6 +33027,7 @@ void App::tick_at(int64_t now)
         np_.set_rest_whole(backend_.master_whole(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver()));
         np_.set_keep(np_ops_gate() && phase_ == Phase::Np);
         np_lyric_tick(now);
+        np_room_ = np_turn_room();
         if (off_ || phase_ != Phase::Np || over_ != Over::None || saver_.visible(now) || np_.lyrics_shown() || !gpu_p_ ||
             !gpu_p_->gpu_up())
             np_.forget_view();
@@ -33036,7 +33109,9 @@ void App::tick_at(int64_t now)
                 backend_.joint(ahead_cap_ >= 0);
                 backend_.rest_paint(!finger_ && (!animating() || backend_.holding()));
                 ahead_in_ = true;
+                int64_t ahead_from = prof::mono_ns();
                 gpu_ahead(*gpu_p_);
+                lyr_start_.turn[1] += prof::mono_ns() - ahead_from;
                 ahead_in_ = false;
                 backend_.rest_paint(false);
                 backend_.joint(false);
@@ -33074,6 +33149,8 @@ void App::tick_at(int64_t now)
     sheet_warm();
     pull_snap_post();
     np_stage_tick();
+    backend_.rest_room(np_room_);
+    lyric_start_said(now);
 #endif
     if (!style_on()) {
         if (knob_at_ >= 0 && now - knob_at_ >= ms(tok::motion_idle))
@@ -41836,6 +41913,8 @@ void App::np_page_turn(bool busy)
     }
     if (np_page_from_ < 0)
         np_page_from_ = now_;
+    if (np_room_ <= 0)
+        return;
     if (busy && (now_ - np_page_from_ < kNpPageWaitMs || touch_held() || np_.interacting(now_)))
         return;
     int64_t t0 = prof::mono_ns();
@@ -41959,7 +42038,7 @@ void App::gpu_pins()
     backend_.pin(keys, po_ || storage_ ? 0 : n);
 }
 
-bool App::np_keys_owed() const
+bool App::np_art_owed() const
 {
     if (backend_.masters_owed(np_rest_src_) || np_.cover_owed())
         return true;
@@ -41968,6 +42047,13 @@ bool App::np_keys_owed() const
     for (int i = 0, n = np_.art_slots(art, ver, kNpArts); i < n; i++)
         if (!backend_.master_whole(np_rest_src_, art[i], ver[i]))
             return true;
+    return false;
+}
+
+bool App::np_keys_owed() const
+{
+    if (np_art_owed())
+        return true;
     for (uint16_t id : kNpRestLayers)
         if (np_key_owed(id))
             return true;
@@ -42021,14 +42107,24 @@ void App::np_lyric_tick(int64_t now, bool behind)
     bool ahead = !np_.lyrics_mode() && !np_.variant() && lyrics_timed() && lyrics_target();
     bool warm = backend_.gpu_on() && clear && (np || open) && (!over || over_shut(now)) && (np_lyric_view() || ahead);
     bool cpu = !backend_.gpu_on() || (backend_.cpu_run() && backend_.run_seq() != 0);
+    bool timed = np_timed(), rest = timed && np_rest_owed();
+    uint32_t track = np_.shown_track();
+    if (!rest || track != np_rest_track_)
+        np_rest_from_ = -1;
+    if (rest && np_rest_from_ < 0)
+        np_rest_from_ = now;
+    np_rest_track_ = track;
+    np_rest_late_ = rest && now - np_rest_from_ >= kNpPageWaitMs;
+    int64_t lay_from = prof::mono_ns();
     np_.lyric_tick(!np || !clear || over || (var_at_ >= 0 && var_in_at_ < 0) ? Gate::Ask
                    : cpu                                 ? Gate::Force
                    : np_pose_                            ? Gate::Pose
                                                          : Gate::Wait,
-                   np_sheets_whole(), warm, np, now);
+                   np_sheets_whole(), warm, np, rest && !np_rest_late_, backend_.tick_budget(), now);
+    lyr_start_.turn[0] += prof::mono_ns() - lay_from;
     uint16_t ids[NowPlaying::kLyrSheets];
     int n = warm ? np_.lyric_sheets(ids, NowPlaying::kLyrSheets) : 0;
-    backend_.lyric_window(backend_.tick_budget());
+    backend_.lyric_window(backend_.tick_budget(), timed);
     if (np_.lyric_slow())
         backend_.lyric_slow();
     if (n == lyr_warm_n_ && std::equal(ids, ids + n, lyr_warm_))
@@ -42159,16 +42255,30 @@ void App::np_open_ahead(bool on)
     }
 }
 
-void App::np_fill(int64_t& budget, int64_t allow, bool sheets)
+void App::np_fill(int64_t& budget, int64_t allow, bool sheets, int64_t* room)
 {
     auto put = [&](const uint16_t* ids, int n) {
-        if (n > 0)
+        if (n > 0 && !room)
             backend_.paint_ahead(np_rest_src_, ids, n, budget, allow);
+        for (int i = 0; i < n && room; i++)
+            backend_.paint_share(np_rest_src_, ids[i], budget, allow, *room);
+    };
+    auto share = [&](auto&& send) {
+        int64_t own = room ? std::min(budget, *room) : budget, was = own;
+        if (room && own <= 0)
+            return;
+        send(own);
+        budget -= was - own;
+        if (room)
+            *room -= was - own;
+    };
+    auto master = [&](uint16_t layer, uint32_t ver) {
+        share([&](int64_t& own) { backend_.master_warm(np_rest_src_, layer, ver, own); });
     };
     uint16_t lyr[NowPlaying::kLyrSheets];
     uint32_t lv[NowPlaying::kLyrSheets];
     int nl = np_.lyric_keys(lyr, lv, NowPlaying::kLyrSheets);
-    if (nav_held_ && phase_ == Phase::Np) {
+    if (np_nav()) {
         static constexpr uint16_t kShownKeys[] = {kNpGlow, kTailNpTicks, kTailNpStatus};
         backend_.masters_ahead(np_rest_src_, budget);
         put(lyr, nl);
@@ -42186,23 +42296,23 @@ void App::np_fill(int64_t& budget, int64_t allow, bool sheets)
             uint16_t keys[] = {np_.rest_layer(), kTailNpStatus};
             put(lyr, nl);
             if (np_.rest_key(bl, bv))
-                backend_.master_warm(np_rest_src_, bl, bv, budget);
+                master(bl, bv);
             put(keys, 2);
         }
-        backend_.master_warm(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver(), budget);
+        master(kTailNpBdRest, np_.rest_bd_ver());
         if (np_.stage_layer(0, bl, bv))
-            backend_.master_warm(np_rest_src_, bl, bv, budget);
+            master(bl, bv);
         if (view && sheets)
             put(lyr, np_.lyric_sheets(lyr, NowPlaying::kLyrSheets));
         np_.cover_ahead(now_, np_enter_ahead());
         uint16_t art[kNpArts];
         uint32_t ver[kNpArts];
         for (int i = 0, n = np_.art_slots(art, ver, kNpArts); i < n; i++)
-            backend_.master_warm(np_rest_src_, art[i], ver[i], budget);
+            master(art[i], ver[i]);
         for (int i = 1; i < NowPlaying::kStages; i++)
             if (np_.stage_layer(i, bl, bv))
-                backend_.master_warm(np_rest_src_, bl, bv, budget);
-        backend_.masters_ahead(np_rest_src_, budget);
+                master(bl, bv);
+        share([&](int64_t& own) { backend_.masters_ahead(np_rest_src_, own); });
         put(kNpRestLayers, (int)std::size(kNpRestLayers));
     }
 }
@@ -51949,16 +52059,22 @@ Rect App::np_show(int64_t now, Presenter& p)
     backend_.direct(toast_owed_);
     struct NpHooks : FrameHooks {
         const NowPlaying* np = nullptr;
+        App* a = nullptr;
         bool begin(const Frame& f, Presenter&) override { return !(f.flags & kFrameFull); }
         int warm(uint16_t* out, int cap) override
         {
-            int n = np->lyric_slow() ? 0 : np->lyric_owed(out, cap), i = np->text_ahead();
+            int n = np->lyric_owed(out, cap), i = np->text_ahead();
             if (i >= 0 && n < cap)
                 out[n++] = (uint16_t)(kNpText0 + i);
             return n;
         }
+        bool fills() const override { return a->np_late_fills(); }
+        bool sized() const override { return a->np_late_sized(); }
+        bool holds(WarmBy by) const override { return by != WarmBy::NpLyr && a->np_late_holds(); }
+        void fill(int64_t& budget) override { a->np_late_fill(budget); }
     } h;
     h.np = &np_;
+    h.a = this;
     ShowOpts o;
     o.commit = true;
     o.extra = page_full_ ? kScreen : Rect{};

@@ -126,7 +126,7 @@ struct GpuKeyDef {
 };
 
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
-constexpr int kGpuPageBand = 160, kGpuHalfBand = kGpuPageBand / 2;
+constexpr int kGpuPageBand = 160, kGpuHalfBand = kGpuPageBand / 2, kWindowRows = 16;
 
 inline constexpr std::array<GpuKeyDef, 81> kGpuBaseDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
@@ -821,6 +821,7 @@ public:
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
     static constexpr bool rest_warm() { return true; }
     void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget, int64_t allowance = -1);
+    void paint_share(const FrameSources& src, uint16_t layer, int64_t& budget, int64_t allowance, int64_t& room);
     int64_t paint_unspent(const FrameSources& src, const uint16_t* layers, int n, bool still);
     AheadMark ahead_mark() const { return {ahead_used_, stats().upload}; }
     void paint_since(const FrameSources& src, const uint16_t* layers, int n, const AheadMark& m,
@@ -930,10 +931,10 @@ public:
     enum class Spend { Other, Ahead, Prep, Press };
     void set_tick_budget(int64_t bytes) { tick_ = bytes; }
     void hold_tick(int64_t bytes) { hold_tick_ = bytes; }
-    void lyric_window(int64_t bytes, bool out = false)
+    void lyric_window(int64_t bytes, bool after = false)
     {
-        lyr_after_ = out && board::kGlUpSpans > 0;
-        lyr_room_ = !out ? bytes : lyr_after_ ? tick_ : 0;
+        lyr_after_ = after;
+        lyr_room_ = after ? std::min(bytes, tick_) : bytes;
         lyr_slow_ = false;
     }
     void lyric_slow()
@@ -946,6 +947,9 @@ public:
         lyr_room_ = 0;
         lyr_slow_ = true;
     }
+    void rest_room(int64_t bytes) { rest_room_ = bytes; }
+    int64_t rest_ns() const { return rest_ns_; }
+    int64_t lyric_early() const { return lyr_early_; }
     int64_t twins_owed() const { return twins_owed_; }
     void set_paint_budget(int64_t bytes) { paint_tick_ = bytes; }
     void joint(bool on) { joint_ = on; }
@@ -1260,6 +1264,7 @@ private:
     void union_keys(std::vector<uint16_t>& out) const;
     int64_t warm_up(int64_t& budget, int64_t left, bool frame, int64_t end = -1, uint16_t only = 0,
                     const FrameHooks* h = nullptr);
+    int64_t window_part(int64_t most, int64_t row) const;
     bool warm_late(int64_t& budget, int64_t paint, int64_t copy, bool one = false) const;
     bool touched() const { return run_.in_hold && stop_ && *stop_ && (*stop_)(); }
     int64_t tick_left() const { return std::max<int64_t>(tick_own_ - (int64_t)(table_.upload() - tick_from_), 0); }
@@ -1427,13 +1432,14 @@ private:
     GlFrameCmd cmd_;
     int64_t cmd_at_ = -1;
     fx cmd_t_ = 0;
-    int64_t tick_ = kGpuUpTick, ahead_used_ = 0, spent_[4] = {}, hold_tick_ = 0, twins_owed_ = 0, lyr_room_ = 0;
+    int64_t tick_ = kGpuUpTick, ahead_used_ = 0, spent_[4] = {}, hold_tick_ = 0, twins_owed_ = 0, lyr_room_ = 0,
+            rest_room_ = INT64_MAX, rest_ns_ = 0, lyr_early_ = 0;
     GlUps ups_;
     GpuUps ups_ring_[8];
     uint32_t ups_at_ = 0;
     int64_t lower_at_ = 0;
     bool due_ = false, framed_ = false, rest_ = false, joint_ = false, rest_paint_ = false, scheme_hold_ = false;
-    bool scheme_held_ = false, drag_pass_ = false, lyr_after_ = false, lyr_slow_ = false;
+    bool scheme_held_ = false, drag_pass_ = false, lyr_after_ = false, lyr_slow_ = false, sized_ = false;
     const uint16_t* pass_ = nullptr;
     int pass_n_ = 0;
     bool pass_still_ = false;

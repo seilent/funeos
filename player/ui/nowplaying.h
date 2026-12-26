@@ -312,14 +312,19 @@ public:
     void cover_ready(const std::string& id, const std::string& ref);
     int art_slots(uint16_t* layer, uint32_t* ver, int cap) const;
     static constexpr int kStages = 3;
-    static constexpr int64_t kSheetHoldMs = 500, kSheetRushMs = 400;
+    static constexpr int64_t kSheetHoldMs = 500, kSheetRushMs = 400, kSheetLeadFrames = 2,
+                             kSheetLayFrames = 6;
     enum class LyrGate : uint8_t { Ask, Pose, Wait, Force };
     static constexpr int kSheets = 3, kLyrSheets = 2 * kSheets, kLyrLines = 26, kViewOps = 12, kTailOps = 3;
     static constexpr int kLyrOps = 8 + 1 + 1 + 4;
     static constexpr int kColumnLines = 20, kLyrQuads = kColumnLines + 7 + 6 * 7, kLyrQuadAt = 300 + 2 * Frame::kOps;
     int lyric_quads() const { return (int)lyr_draws_.size(); }
-    void lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead, int64_t now);
+    void lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead, bool owed, int64_t tick, int64_t now);
     void lyric_still() { sheet_more_ = false; }
+    bool sheet_laid(int64_t now) const { return sheet_laid_at_ == now; }
+    bool lyric_waits() const { return !lyr_spare_; }
+    bool sheet_more() const { return sheet_more_; }
+    uint32_t sheet_ver() const { return sheet_ver_; }
     bool lyric_slow() const { return lyr_spare_ && words_moving(kWordsRestMs, true); }
     void set_lyric_late(bool on) { lyr_late_ = on; }
     bool lyric_late() const { return lyr_late_ && held_view_.on; }
@@ -1561,7 +1566,8 @@ private:
     int sheet_of(int line, bool big, int* entry = nullptr) const;
     int sheet_on(int line, bool big, int* entry = nullptr) const;
     bool sheet_whole(int line, bool big) const;
-    bool sheets_spare(int64_t now) const;
+    bool sheets_spare(int64_t now, int64_t tick) const;
+    int64_t sheet_lead(int64_t tick) const;
     void sheet_marks();
     bool sheets_want(bool big, int lo, int hi, bool ahead, bool force, int64_t now);
     bool timed() const;
@@ -1816,8 +1822,8 @@ private:
     SheetText sheet_text_;
     uint32_t sheet_ver_ = 0, sheet_gen_ = 1, lyrics_rev_ = 0;
     uint8_t sheet_used_[2] = {};
-    int64_t sheet_ask_at_[2] = {-1, -1};
-    bool sheet_full_ = false, sheet_more_ = false, lyr_spare_ = false;
+    int64_t sheet_ask_at_[2] = {-1, -1}, sheet_laid_at_ = -1, sheet_turn_ = 0;
+    bool sheet_full_ = false, sheet_more_ = false, lyr_spare_ = false, lyr_due_ = false;
     int sheet_lo_[2] = {}, sheet_hi_[2] = {kNoLyrics, kNoLyrics};
     std::vector<LyrDraw> lyr_draws_;
     std::vector<WordSpan> spans_;

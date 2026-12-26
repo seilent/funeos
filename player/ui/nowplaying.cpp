@@ -2418,6 +2418,7 @@ bool NowPlaying::sheet_build(bool big, int from, int lo, int hi, bool cut, bool 
     log_info("lyrics: sheet %d v %u, lines %d to %d, %zu rows, %d px\n", kNpLyr0 + (big ? kSheets : 0) + slot, t.ver,
              t.entries.front().line, t.entries.back().line, t.rows.size(), t.h);
     sheets_[big][slot] = std::move(t);
+    sheet_laid_at_ = sheet_turn_;
     return true;
 }
 
@@ -2613,10 +2614,12 @@ bool NowPlaying::lyric_ready(int from, int to, int64_t now)
         sheet_hi_[1] = to;
     }
     sheet_full_ = false;
-    for (int b = 0; b < 2; b++)
-        for (int k = 0; k < kSheets && sheet_hi_[b] != kNoLyrics; k++)
+    bool slow = lyr_wait_at_ >= 0 && now - lyr_wait_at_ >= kSheetHoldMs / 2;
+    for (int b : {1, 0})
+        for (int k = 0; k < kSheets && sheet_hi_[b] != kNoLyrics && (slow || !sheet_laid(sheet_turn_)); k++)
             if (!sheets_want(b, sheet_lo_[b], sheet_hi_[b], false, false, now))
                 break;
+    sheet_more_ = sheet_more_ || sheet_laid(sheet_turn_);
     bool ok = true;
     each([&](const LyricBlock& x) {
         ok = ok && sheet_whole(x.line, x.big || x.role);
@@ -2630,12 +2633,12 @@ bool NowPlaying::sheet_whole(int line, bool big) const
     return i >= 0 && lyr_whole_[(big ? kSheets : 0) + i] == sheets_[big][i].ver;
 }
 
-bool NowPlaying::sheets_spare(int64_t now) const
+bool NowPlaying::sheets_spare(int64_t now, int64_t tick) const
 {
     if (sheet_full_ || lyr_wait_at_ >= 0 || !timed())
         return false;
     int64_t due = line_due(player_ ? player_->position_ms() : 0, now, now);
-    if (due < 0 || due - now > kSheetRushMs)
+    if (due < 0 || due - now > std::max(kSheetRushMs, sheet_lead(tick) + kSheetLayFrames * kFrameNs / 1000000))
         return true;
     int count = (int)lyrics_->lines.size();
     for (int b = 0; b < 2; b++)
@@ -2643,6 +2646,21 @@ bool NowPlaying::sheets_spare(int64_t now) const
                                       !lyrics_->lines[(size_t)i].text.empty() && !sheet_whole(i, b))
             return false;
     return true;
+}
+
+int64_t NowPlaying::sheet_lead(int64_t tick) const
+{
+    int64_t bytes = 0;
+    int count = (int)lyrics_->lines.size();
+    for (int b = 0; b < 2; b++) {
+        int line = sheet_hi_[b] + 1;
+        if (sheet_hi_[b] == kNoLyrics || line >= count || lyrics_->lines[(size_t)line].text.empty() ||
+            sheet_whole(line, b))
+            continue;
+        int i = sheet_on(line, b), w = i < 0 ? kPortraitW : sheets_[b][i].w, h = i < 0 ? kPortraitH : sheets_[b][i].h;
+        bytes += (int64_t)(w + 2) * (h + 2) * (int64_t)sizeof(uint32_t);
+    }
+    return (bytes / std::max<int64_t>(tick, 1) + 1 + kSheetLeadFrames) * kFrameNs / 1000000;
 }
 
 void NowPlaying::lyric_draws(int64_t now)
@@ -2897,10 +2915,12 @@ bool NowPlaying::lyric_stale() const
     });
 }
 
-void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead, int64_t now)
+void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead, bool owed, int64_t tick,
+                            int64_t now)
 {
     lyr_gate_ = gate;
-    sheet_more_ = lyr_spare_ = false;
+    sheet_more_ = lyr_spare_ = lyr_due_ = false;
+    sheet_turn_ = now;
     for (int i = 0; i < kLyrSheets; i++)
         lyr_whole_[i] = whole >> i & 1 ? sheets_[i / kSheets][i % kSheets].ver : 0;
     plain_whole_ = whole >> kLyrSheets & 1 ? plain_.gen : 0;
@@ -2935,11 +2955,17 @@ void NowPlaying::lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead,
     if (none ? !shown || has_lyrics() : !timed() || line >= (int)lyrics_->lines.size())
         return;
     bool ready = lyric_ready(from, line, now);
-    lyr_spare_ = ready && sheets_spare(now);
-    if (ready && ahead && slide_at_ < 0)
+    lyr_spare_ = ready && sheets_spare(now, tick);
+    if (ready && !lyr_spare_) {
+        int64_t due = line_due(player_ ? player_->position_ms() : 0, now, now);
+        lyr_due_ = due >= 0 && due - now <= sheet_lead(tick);
+    }
+    if (owed && lyr_spare_)
+        sheet_more_ = true;
+    else if (ready && ahead && slide_at_ < 0 && !sheet_laid(sheet_turn_))
         for (int b = 0; b < 2; b++)
             if (sheet_hi_[b] != kNoLyrics &&
-                sheets_want(b, sheet_lo_[b], sheet_hi_[b] + kSheetLines, true, false, now)) {
+                sheets_want(b, sheet_lo_[b], sheet_hi_[b] + (owed ? 1 : kSheetLines), !owed, false, now)) {
                 sheet_more_ = true;
                 break;
             }
@@ -2999,9 +3025,16 @@ int NowPlaying::lyric_owed(uint16_t* id, int cap) const
 {
     uint16_t all[kLyrSheets];
     int n = 0;
+    auto waits = [&](uint16_t layer, const Sheet& s) {
+        int b = (layer - kNpLyr0) / kSheets, lo = sheet_lo_[b], hi = sheet_hi_[b] + lyr_due_;
+        return s.text != sheet_gen_ || !timed() || sheet_hi_[b] == kNoLyrics ||
+               std::any_of(s.entries.begin(), s.entries.end(),
+                           [&](const SheetEntry& e) { return e.line >= lo && e.line <= hi; }) ||
+               std::any_of(lyr_draws_.begin(), lyr_draws_.end(), [&](const LyrDraw& d) { return d.layer == layer; });
+    };
     for (int i = 0, k = lyrics_shown() ? lyric_sheets(all, kLyrSheets) : 0; i < k && n < cap; i++)
-        if (const Sheet* s = sheet_at(all[i]);
-            s ? lyr_whole_[all[i] - kNpLyr0] != s->ver : all[i] == kPlainLayer && plain_whole_ != plain_.gen)
+        if (const Sheet* s = sheet_at(all[i]); (!s || waits(all[i], *s)) &&
+            (s ? lyr_whole_[all[i] - kNpLyr0] != s->ver : all[i] == kPlainLayer && plain_whole_ != plain_.gen))
             id[n++] = all[i];
     return n;
 }

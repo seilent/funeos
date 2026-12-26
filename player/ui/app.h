@@ -3984,7 +3984,7 @@ private:
     int64_t arrive_bound() const;
     bool arrive_release(int64_t at);
     void arrive_fade(int64_t at);
-    void move_stop();
+    void move_stop(bool next = false);
     void move_drop_held();
     void draw_move(int64_t at, Presenter& p);
     void move_ops(Frame& f, int64_t at);
@@ -6672,6 +6672,7 @@ private:
     void tile_retarget(PageMove& n);
     template <class F> void page_scrolls(PageId id, F&& f);
     void scroll_land_move(MoveCtx& m);
+    void scroll_unpark(bool next);
     MoveSrc move_src_;
     Frame move_fr_;
     bool move_ok_ = true, move_held_ = false, retargeting_ = false, retarget_still_ = false, prewarmed_ = false;

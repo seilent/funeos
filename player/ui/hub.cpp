@@ -910,7 +910,7 @@ bool Hub::enter(int64_t now)
         return false;
     ListView& pane = panes_[kFolderPivot];
     auto* m = static_cast<const FolderModel*>(models_[kFolderPivot].get());
-    levels_.push_back({pane.row_top(pane.focus_row()) - pane.offset(), pane.focus_key()});
+    levels_.push_back({pane.row_top(pane.focus_row()) - pane.scroll().target(), pane.focus_key()});
     show_folder(m->folder_at(pane.focus_row()), kNone, now);
     return true;
 }

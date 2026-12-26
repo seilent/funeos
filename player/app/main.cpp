@@ -5349,6 +5349,15 @@ std::string fonts_dir();
         if (pivot != kAlbumPivot)
             acts.push_back({2400, [&app, pivot](int) { app.hub().set_pivot(pivot); }});
     };
+    auto covers_in = [&](int at) {
+        acts.push_back({at, [&](int) {
+                            for (int i = 0; i < 500 && tiles.pending(); i++) {
+                                usleep(10000);
+                                if (tiles.pump())
+                                    app.art_ready();
+                            }
+                        }});
+    };
     auto knob = [&](int at, int n) {
         for (int i = 0; i < n; i++)
             acts.push_back({at + i * 120, [&](int t) { app.event({Ev::KnobCw, t}, t); }});
@@ -10735,13 +10744,7 @@ std::string fonts_dir();
         bool grid = kind == "t3m" || kind == "t4m" || kind == "t4mtile";
         enter_hub(grid ? kAlbumPivot : kArtistPivot);
         if (grid)
-            acts.push_back({2500, [&](int) {
-                                for (int i = 0; i < 500 && tiles.pending(); i++) {
-                                    usleep(10000);
-                                    if (tiles.pump())
-                                        app.art_ready();
-                                }
-                            }});
+            covers_in(2500);
         int at = knob(2600, f.size() > 2 && isdigit((unsigned char)f[2][0]) ? num(2, 1) : 1);
         key(at + 200, Ev::KnobSelect);
         at += 200;
@@ -10827,6 +10830,153 @@ std::string fonts_dir();
         pts.insert(pts.end(), 8, {120, 170});
         drag(2900, 120, 250, pts);
         end = num(1, 0);
+    } else if (kind == "cuttap") {
+        std::string on = f.size() > 2 ? f[2] : "";
+        bool back = std::find(f.begin(), f.end(), "back") != f.end();
+        bool turn = std::find(f.begin(), f.end(), "turn") != f.end();
+        bool songs = on == "songs", low = on == "albumsbottom", grid = low || on == "albums", rows = on == "settings";
+        if ((!songs && !grid && !rows && on != "artists") || (turn && (back || songs))) {
+            fprintf(stderr, "funeos: cuttap:MS:songs|albums|albumsbottom|artists|settings[:back|:turn], songs opens now "
+                            "playing and takes no turn\n");
+            return 2;
+        }
+        struct Cut {
+            int row = -1, y = 0;
+            fx x = 0, touch = 0;
+            bool moved = false, turned = false, over = false, jumped = false, came = false, bad = false;
+        };
+        auto cut = std::make_shared<Cut>();
+        auto fail = [&broken, asked](const char* what) {
+            fprintf(stderr, "funeos: %s: %s\n", asked.c_str(), what);
+            broken = true;
+        };
+        auto band = [&app, cut, rows] {
+            const ListView& l = app.hub().pane();
+            return rows ? app.settings_page().band_rect(cut->row)
+                        : Rect{0, l.row_px(cut->row), kPortraitW, l.row_px(cut->row + 1)};
+        };
+        auto view = [&app, rows] {
+            const ListView& l = app.hub().pane();
+            return Rect{0, px(rows ? tok::page_contentTop : l.top()), kPortraitW,
+                        px(rows ? content_bottom() : l.bottom())};
+        };
+        int at = 2600;
+        if (rows) {
+            at = knob(1000, 5) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            acts.push_back({at, [&app, cut](int t) {
+                                SettingsPage& pg = app.settings_page();
+                                for (SettingsPage::Key k : {SettingsPage::Key::Eq, SettingsPage::Key::EarEq}) {
+                                    if (cut->row >= 0 || !pg.focus_on(k, t))
+                                        continue;
+                                    int r = pg.focus_row();
+                                    pos64 off = (pos64)pg.row_top(r) + pg.row_height(r) / 2;
+                                    if (off > pg.scroll().limit())
+                                        continue;
+                                    pg.scroll().set(off);
+                                    cut->row = r;
+                                }
+                                cut->x = canvas_w() / 2;
+                            }});
+        } else {
+            enter_hub(songs ? kSongPivot : grid ? kAlbumPivot : kArtistPivot);
+            if (grid)
+                covers_in(2500);
+            acts.push_back({at, [&app, cut, grid, low](int) {
+                                ListView& l = app.hub().pane();
+                                int n = l.model() ? l.model()->count() : 0;
+                                for (int r = 1; r < n && cut->row < 0; r++) {
+                                    Row row;
+                                    l.model()->fill(r, row);
+                                    int c = row.ncells - 1;
+                                    while (c >= 0 && row.cells[c].letter)
+                                        c--;
+                                    pos64 half = l.row_h(r) / 2, view = l.bottom() - l.top();
+                                    pos64 off = l.row_top(r) + half - (low ? view : 0);
+                                    if ((grid ? c < 0 : row.kind != Row::Item) || off <= 0 || off > l.scroll().limit())
+                                        continue;
+                                    cut->row = r;
+                                    cut->x = grid ? l.cell_x[(size_t)c] + kept_u(l.cell_w) / 2 : canvas_w() / 2;
+                                    l.set_view(off);
+                                    app.hub().invalidate();
+                                }
+                            }});
+            if (grid)
+                covers_in(at + 200);
+        }
+        int down = at + 1400, up = down + 50;
+        acts.push_back({down, [&app, cut, band, view, low, fail](int t) {
+                            Rect r = band(), v = view();
+                            int gone = low ? r.y1 - v.y1 : v.y0 - r.y0, h = r.y1 - r.y0;
+                            if (cut->row < 0 || gone < 2 || gone > h - 2) {
+                                fail("no row is cut before the tap");
+                                cut->bad = true;
+                                return;
+                            }
+                            cut->y = r.y0;
+                            cut->touch = fx_div(fx_int(low ? r.y0 + h / 4 : r.y1 - h / 4), ppu());
+                            app.event({Ev::TouchDown, t, cut->x, cut->touch}, t);
+                        }});
+        acts.push_back({up, [&app, cut](int t) {
+                            if (!cut->bad)
+                                app.event({Ev::TouchUp, t, cut->x, cut->touch}, t);
+                        }});
+        auto whole = [cut, band, view, fail](const char* what) {
+            Rect r = band(), v = view();
+            if (cut->jumped || (r.y0 >= v.y0 - 1 && r.y1 <= v.y1 + 1))
+                return;
+            fprintf(stderr, "funeos: cuttap: the row is at y %d to %d, the list at %d to %d\n", r.y0, r.y1, v.y0, v.y1);
+            fail(what);
+            cut->jumped = true;
+        };
+        frame_hook = [&app, cut, band, whole, turn, down, fail](int t) {
+            if (t < down || cut->bad)
+                return;
+            int y = band().y0;
+            if (!app.page_moving()) {
+                cut->over = cut->moved;
+                cut->y = cut->over ? cut->y : y;
+                return;
+            }
+            if (cut->over) {
+                cut->came = true;
+                whole("the row is cut in the move back");
+                return;
+            }
+            if (y != cut->y && !cut->jumped) {
+                fprintf(stderr, "funeos: cuttap: the row stood at y %d and is at %d in the move\n", cut->y, y);
+                fail("the leaving list jumped");
+                cut->jumped = true;
+            }
+            cut->moved = true;
+            if (turn && !cut->turned && app.phase() == Phase::PageEnter) {
+                cut->turned = true;
+                app.event({Ev::KnobDouble, t}, t);
+                cut->came = app.page_moving() && app.phase() == Phase::PageExit;
+            }
+        };
+        end = up + num(1, 0);
+        if (back) {
+            acts.push_back({up + 2000, [&app](int t) { app.back(t); }});
+            end += 2000;
+        }
+        acts.push_back({end, [&app, cut, whole, back, turn, rows, fail](int) {
+                            const Scroll& s = rows ? app.settings_page().scroll() : app.hub().pane().scroll();
+                            if (cut->bad)
+                                return;
+                            if (!cut->moved && !app.page_moving())
+                                fail("the tap opened no page");
+                            if (!back && !turn)
+                                return;
+                            if (!cut->came)
+                                fail(turn ? "the back did not turn the move" : "the back started no move");
+                            if (app.phase() != Phase::Page || app.page_moving() || s.moving())
+                                fail("the page is not at rest after the back");
+                            if (app.top() != (rows ? PageId::Settings : PageId::Hub))
+                                fail("the back did not end on the first page");
+                            whole("the row is still cut after the back");
+                        }});
     } else if (kind == "fling") {
         std::string on = f.size() > 1 ? f[1] : "";
         int speed = num(3, 2000), from = num(4, speed), gap = num(5, f.size() > 3 ? kStep : 10);
@@ -16051,7 +16201,7 @@ std::string fonts_dir();
                         "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npline:MS:artist|album[hold|go|back|key|many], npartist:MS, nphour:MS, npalbum:MS:clear|cut:@ALBUM, npalbum:MS:title|titlenext|titlenav:@TITLE, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubalbumslong|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE[:glyph]], seek:MS[:X], t2:MS[:history|bluetooth], t2n:MS, t4:MS[:settings|N][:againMS], t4h:MS[:settings|playlists[:in]], t4n:MS, t4nback:MS[:artist|album][:key|in][:qpoff], t3:MS[:settings|N], t3m:MS, t4m:MS[:againMS], t4mtile:MS, "
-                        "t3c:MS[:back], albcol:MS:@ALBUM, t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
+                        "t3c:MS[:back], albcol:MS:@ALBUM, t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, cuttap:MS:songs|albums|albumsbottom|artists|settings[:back|:turn] (a tap on a row cut at the list's top, or bottom; back and turn want an MS that ends at rest), ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread|menu (v1)|menupick (v1)|menuold (v1)], bookkeys:MS[:slow|:long|:rings][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo][:late[:turn|:swap|:vol]], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "

@@ -121,7 +121,9 @@ public:
     bool grab(int64_t at);
     bool land();
     void park();
-    void unpark(bool shown);
+    void unpark(bool shown, int64_t now);
+    bool parked() const { return parked_; }
+    bool owes() const { return owes_; }
 
     bool flinging() const { return fling_; }
     bool following() const { return line_; }
@@ -131,7 +133,7 @@ public:
     bool to_end() const { return dropping_ && drop_end_; }
     int64_t velocity() const { return v_; }
     pos64 aim() const;
-    pos64 target() const { return anim_ ? to_ : back_ ? end() : pos_; }
+    pos64 target() const { return anim_ || owes_ ? to_ : back_ ? end() : pos_; }
     pos64 rest() const { return fling_ ? (glide_to_ < 0 ? 0 : glide_to_ > limit_ ? limit_ : glide_to_) : target(); }
 
 private:
@@ -170,7 +172,7 @@ private:
 
     ScrollKind kind_;
     ScrollEdge edge_;
-    bool back_ = false, held_ = false, past_ = false, short_ = false;
+    bool back_ = false, held_ = false, past_ = false, short_ = false, parked_ = false, owes_ = false;
     pos64 lo_ = INT64_MIN, hi_ = INT64_MAX;
     pos64 pos_ = 0, limit_ = 0, base_ = 0, reach_ = 0, rest_ = 0, fit_at_ = -1;
     bool dropping_ = false, drop_end_ = false, home_ = false, outside_ = false;

@@ -255,6 +255,8 @@ void Scroll::set_limit(pos64 limit)
 {
     base_ = std::max<pos64>(0, limit);
     limit_ = std::max(base_, reach_);
+    if (owes_)
+        to_ = std::min(to_, limit_);
     pos64 room = room_past();
     pos_ = std::clamp<pos64>(pos_, -room, limit_ + room);
     if (!back_ || (kind_ == ScrollKind::List && pos_ - end() == rem_))
@@ -362,7 +364,7 @@ void Scroll::fit(pos64 limit, pos64 lo, pos64 hi)
 
 bool Scroll::shift(pos64 by)
 {
-    if (!anim_ && !fling_)
+    if (!anim_ && !fling_ && !owes_)
         return false;
     pos_ += by;
     from_ += by;
@@ -402,7 +404,7 @@ void Scroll::halt()
 {
     back_ = held_ = past_ = short_ = false;
     fling_ = from_move_ = false;
-    anim_ = wait_ = false;
+    anim_ = wait_ = parked_ = owes_ = false;
     v_ = 0;
     coast_ms_ = ease_ms_ = 0;
     tail_left_ = 0;
@@ -448,12 +450,12 @@ bool Scroll::grab(int64_t at)
 bool Scroll::land()
 {
     drop_line();
-    if (!anim_ && !back_)
+    if (!anim_ && !back_ && !owes_)
         return false;
     pos64 was = pos_;
-    if (anim_)
+    if (anim_ || owes_)
         pos_ = to_;
-    anim_ = false;
+    anim_ = owes_ = false;
     if (back_)
         pos_ = end();
     back_ = false;
@@ -463,20 +465,30 @@ bool Scroll::land()
 
 void Scroll::park()
 {
-    if (back_ && kind_ == ScrollKind::List)
+    if (parked_)
+        return;
+    bool owes = anim_ && !reach_;
+    if (owes || (back_ && kind_ == ScrollKind::List))
         halt();
     else
         land();
+    parked_ = true;
+    owes_ = owes;
 }
 
-void Scroll::unpark(bool shown)
+void Scroll::unpark(bool shown, int64_t now)
 {
-    if (!outside() || anim_ || back_ || held_)
+    bool owes = std::exchange(owes_, false);
+    if (!std::exchange(parked_, false) || anim_ || back_ || held_)
         return;
-    if (shown)
+    if (owes && shown) {
+        animate(now, to_, anim_ms_, curve_);
+        wait_ = anim_;
+    } else if (shown && outside()) {
         start_back(outside(), kNoTime, 0);
-    else
-        write(pos_);
+    } else {
+        write(owes ? to_ : pos_);
+    }
 }
 
 pos64 Scroll::outside() const { return pos_ < 0 ? pos_ : pos_ > limit_ ? pos_ - limit_ : 0; }

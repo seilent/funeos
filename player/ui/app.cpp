@@ -6017,7 +6017,7 @@ void App::home_into(int64_t now)
 void App::home_show(int item)
 {
     pos64 want = home_want(item);
-    if (want == home_scroll_.pos() && want == home_scroll_.target())
+    if (want == home_scroll_.target() && (want == home_scroll_.pos() || home_scroll_.owes()))
         return;
     home_scroll_.set(want);
     drawn_.clear();
@@ -9040,10 +9040,10 @@ void App::stack_view()
     StackEntry& c = stack_.back();
     if (c.id == PageId::Artist) {
         c.view_pivot = artist_.pivot();
-        c.view_off = artist_.pane().offset();
+        c.view_off = artist_.pane().scroll().target();
         c.view_focus = artist_.on_rings() ? -1 : artist_.pane().focus_row();
     } else if (c.id == PageId::Album) {
-        c.view_off = album_.pane().offset();
+        c.view_off = album_.pane().scroll().target();
         c.view_focus = album_.on_rings() ? -1 : album_.pane().focus_row();
     }
 }
@@ -47889,9 +47889,28 @@ template <class F> void App::page_scrolls(PageId id, F&& f)
 
 void App::scroll_land_move(MoveCtx& m)
 {
-    home_scroll_.land();
+    if (m.from_home)
+        home_scroll_.park();
+    else if (!m.to_home || !home_scroll_.parked())
+        home_scroll_.land();
+    bool same = !m.to_home && m.to == m.from;
     if (!m.from_home)
-        page_scrolls(m.from, [](Scroll& s) { s.park(); });
+        page_scrolls(m.from, [same](Scroll& s) { same ? (void)s.land() : s.park(); });
+}
+
+void App::scroll_unpark(bool next)
+{
+    const MoveCtx& m = mv_;
+    bool np = phase_ == Phase::NpEnter, page = !next && (np || !stack_.empty());
+    PageId up = np ? PageId::Np : top();
+    if (!next || (!m.from_home && !m.to_home))
+        home_scroll_.unpark(!next && !page, now_);
+    for (int i = 0; i <= (int)PageId::FirstStart; i++) {
+        PageId id = (PageId)i;
+        if (next && ((!m.from_home && id == m.from) || (!m.to_home && id == m.to)))
+            continue;
+        page_scrolls(id, [&](Scroll& s) { s.unpark(page && id == up, now_); });
+    }
 }
 
 void App::move_start(MoveKind k, int64_t now)
@@ -47903,7 +47922,7 @@ void App::move_start(MoveKind k, int64_t now)
         nav_apply(false);
 #endif
     if (move_.live())
-        move_stop();
+        move_stop(true);
     if (!np_move(k))
         word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, nullptr, 0);
     if (mv_.to_home && !np_move(k)) {
@@ -48881,7 +48900,7 @@ void App::leave_read(const char* where, int64_t at)
              (long long)at, used, (long long)((prof::mono_ns() - t0) / 1000));
 }
 
-void App::move_stop()
+void App::move_stop(bool next)
 {
     if (!move_.live())
         return;
@@ -48895,10 +48914,7 @@ void App::move_stop()
         leave_read("stop", now_);
     words_free(mv_.seq);
     move_.stop();
-    if (!mv_.from_home) {
-        bool shown = !stack_.empty() && top() == mv_.from;
-        page_scrolls(mv_.from, [shown](Scroll& s) { s.unpark(shown); });
-    }
+    scroll_unpark(next);
     backend_.warm_layers(WarmBy::PageArrive, fd::Warm::Ahead, &rest_src_, nullptr, 0);
     word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, nullptr, 0);
     word_warm(WarmBy::MoveWords, fd::Warm::Move, move_words_, nullptr, 0);

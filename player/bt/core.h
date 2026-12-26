@@ -37,6 +37,8 @@ constexpr int64_t kBtSinkGapMs = 300;
 constexpr int64_t kBtEchoMs = 1500;
 constexpr int kBtSettleV = 8;
 constexpr int kBtPickupV = 13;
+constexpr int kBtTakenV = 4;
+constexpr int kBtHeldWrites = 2;
 constexpr int64_t kBtPositionMs = 1000;
 constexpr int64_t kBtDisconnectMs = 2500;
 constexpr int64_t kBtArtGateMs = 1000;
@@ -391,8 +393,9 @@ private:
     struct Write {
         uint32_t id = 0;
         int64_t at = -1000000, gap = kBtVolumeGapMs;
-        int pending = -1, sent = -1, written = -1, held = -1;
-        bool settle = false, arm = false, armed = false, retry = false, retried = false, picked = false;
+        int pending = -1, sent = -1, written = -1, held = -1, stored = -1, holds = 0;
+        bool settle = false, arm = false, armed = false, retry = false, retried = false, picked = false,
+             met = false;
         bool knob = false, knob_sent = false, heard = false;
         std::vector<uint8_t> last;
         std::vector<std::pair<int64_t, int>> owed;
@@ -570,6 +573,7 @@ private:
     bool initial_echo(const BtPcm& c, const std::vector<uint8_t>& v, int64_t now);
     int pcm_v(const BtPcm& c, int n) const;
     int64_t window_end(const BtPcm& c) const;
+    bool answers(const BtPcm& c, int64_t at) const;
     void finish_suspend();
     const BtPcm* sink_of(const std::string& dev) const;
     RxMem& rx_mem(const BtDevice& d);

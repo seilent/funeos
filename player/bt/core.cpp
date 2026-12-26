@@ -5026,6 +5026,14 @@ int64_t BtCore::window_end(const BtPcm& c) const
     return end;
 }
 
+bool BtCore::answers(const BtPcm& c, int64_t at) const
+{
+    for (auto& d : m_.devices)
+        if (d.path == c.device)
+            return d.avrcp && at >= d.avrcp_at;
+    return false;
+}
+
 int BtCore::to_n(int v, int cap)
 {
     v = std::clamp(v, 0, 127);
@@ -5089,7 +5097,9 @@ bool BtCore::initial_echo(const BtPcm& c, const std::vector<uint8_t>& v, int64_t
     w.last = v;
     w.written = want;
     w.settle = true;
-    w.picked = false;
+    w.picked = w.met = false;
+    w.held = w.stored = -1;
+    w.holds = 0;
     w.heard = false;
     if (want == pcm_v(c, pcm_level(c)) || (c.transport == "A2DP-sink" && sink_gated())) {
         w.at = now;
@@ -5191,15 +5201,28 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
     if (source && !settled && first && now < window_end(c) && n > m_.volume)
         return;
     w.last = v;
-    if (settled)
+    bool fresh = !source && w.stored < 0;
+    if (fresh)
+        w.stored = peak;
+    int ours = pcm_v(c, pcm_level(c));
+    if (settled) {
+        w.met = w.met || (std::abs(peak - ours) <= kBtTakenV && answers(c, w.at));
         return;
+    }
     bool hold = false;
     if (!source && !w.picked) {
-        hold = std::abs(peak - pcm_v(c, pcm_level(c))) > kBtPickupV;
-        if (hold && inside && peak == w.held)
+        bool up = peak > ours, far = std::abs(peak - ours) > kBtPickupV, early = now < window_end(c);
+        bool step = far && w.met && w.held > ours && w.held - ours <= kBtPickupV && peak > w.held &&
+                    peak - w.held <= kBtPickupV;
+        hold = (far && !step) || (up && !w.met && (early || fresh || peak == w.stored));
+        if (peak == w.held && now - w.at < kBtVolumeSettleMs)
             return;
+        w.holds = hold && peak == w.held ? w.holds + 1 : 0;
         w.held = hold ? peak : -1;
-        w.picked = !hold;
+        w.met = w.met || !early;
+        w.picked = !hold && w.met;
+        if (w.holds >= kBtHeldWrites)
+            return;
     }
     if (hold) {
         w.pending = pcm_level(c);

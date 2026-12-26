@@ -345,6 +345,8 @@ const TileCache::Entry* TileCache::svc_entry(const std::string& id, const std::s
     if (tile)
         *tile = k;
     auto it = map_.find(k);
+    if (showing_ && it != map_.end())
+        see(it->second);
     return it == map_.end() || late(it->second) ? nullptr : &it->second;
 }
 
@@ -365,6 +367,8 @@ CoverTile TileCache::album_cover(uint32_t album, int px, uint32_t* gen)
     if (!s)
         return CoverTile::None;
     auto it = map_.find(key(*s, px));
+    if (showing_ && it != map_.end())
+        see(it->second);
     if (it != map_.end() && late(it->second))
         it = map_.end();
     if (gen)
@@ -664,9 +668,9 @@ bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px,
 {
     SvcArtFile f;
     probe_svc_ = probe_svc_ || probe_;
-    SvcArtState st = !svc_art_ || ref.empty() ? SvcArtState::Missed
-                     : probe_ || quiet_       ? svc_art_->peek(id, ref, f)
-                                              : svc_art_->cover(id, ref, prio, frame_, f);
+    SvcArtState st = !svc_art_ || ref.empty()       ? SvcArtState::Missed
+                     : probe_ || quiet_ || showing_ ? svc_art_->peek(id, ref, f)
+                                                    : svc_art_->cover(id, ref, prio, frame_, f);
     if (state)
         *state = st;
     if (st != SvcArtState::Ready)
@@ -682,7 +686,7 @@ bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px,
         if (kThumbSizes[i] == px)
             out.want |= 1u << i;
     out.thumbs = false;
-    if (probe_)
+    if (probe_ || showing_)
         return true;
     if (svc_refs_.size() >= std::max(kRefSweep * 4, svc_sweep_at_)) {
         std::unordered_set<uint64_t> busy;
@@ -927,12 +931,14 @@ const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, 
 {
     uint64_t k = key(s, px);
     auto it = map_.find(k);
+    if (showing_ && it != map_.end())
+        see(it->second);
     if (it != map_.end() && late(it->second)) {
         if (failed)
             *failed = false;
         return nullptr;
     }
-    if (probe_) {
+    if (probe_ || showing_) {
         if (failed)
             *failed = it != map_.end() && !it->second.ok;
         if (it == map_.end() || !it->second.ok)
@@ -1278,6 +1284,12 @@ size_t TileCache::yield(size_t want, const Image* keep, bool part, bool preloade
     return freed;
 }
 
+void TileCache::see(Entry& e)
+{
+    lru_.splice(lru_.begin(), lru_, e.lru);
+    e.seen = frame_;
+}
+
 size_t TileCache::give_back()
 {
     size_t was = bytes_;
@@ -1296,7 +1308,7 @@ size_t TileCache::fit(long spare_kb)
     long over = spare_kb > 0 ? std::max(0L, spare_kb - kFitGapKb) : spare_kb;
     long long want = (long long)bytes_ + (long long)over * 1024;
     cap_ = (size_t)std::clamp<long long>(want, board::kTilesLow, board::kMem.tiles);
-    return shed(bytes_ - std::min(bytes_, cap_), nullptr);
+    return bytes_ - std::min(bytes_, cap_);
 }
 
 size_t TileCache::shed(size_t want, const Image* keep)

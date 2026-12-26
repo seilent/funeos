@@ -256,6 +256,10 @@ public:
         if (svc_art_)
             svc_art_->shown(frame_);
     }
+    void showing(bool on) { showing_ = on; }
+    uint64_t mark() const { return mark_; }
+    void mark_now() { mark_ = frame_; }
+    void mark_back(uint64_t was) { mark_ = was; }
     bool service_idle() const { return !svc_ || svc_->visible_idle(); }
     bool ahead_running() const { return svc_ && svc_->ahead_running(); }
     bool ahead_stopping() const { return svc_ && svc_->ahead_stopping(); }
@@ -486,6 +490,7 @@ private:
     bool resolve(uint32_t track, ArtSource& src, ArtSource& alt);
     bool track_sources(uint32_t track, ArtSource& src, ArtSource& album);
     bool evictable(uint64_t k, const Entry& e) const;
+    void see(Entry& e);
     bool late(const Entry& e) const { return e.gen > upto_; }
     void hold_album(uint32_t track, uint64_t own, int px, std::vector<std::pair<uint64_t, uint64_t>>& to);
     bool yields(uint64_t k, const Entry& e, const Image* keep, bool preloaded = false) const;
@@ -547,7 +552,7 @@ private:
     bool asking_ = false, first_done_ = false, mute_ = false;
     uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone, pre_stop_ = kNone, entry_gen_ = 0, probe_gen_ = 0, waits_ = 0,
              upto_ = ~0u;
-    bool probe_ = false, probe_svc_ = false, quiet_ = false;
+    bool probe_ = false, probe_svc_ = false, quiet_ = false, showing_ = false;
     int pre_gap_ = -1;
     bool pre_on_ = false, pre_said_ = false, pre_idle_ = false;
     std::vector<WaitTile>* wait_sink_ = nullptr;

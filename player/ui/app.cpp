@@ -40761,7 +40761,7 @@ bool App::cover_room(int64_t now, const char* what, uint64_t id, long need, cons
         read();
     if (yield && fresh && floor_ok() && !anon_ok()) {
         long want = cover_anon_ + copy + need - limit;
-        size_t freed = tiles_.yield((size_t)want << 10, tile);
+        size_t freed = covers_free([&] { return tiles_.yield((size_t)want << 10, tile); });
         if (freed) {
             room_freed();
             read();
@@ -40777,7 +40777,7 @@ bool App::cover_room(int64_t now, const char* what, uint64_t id, long need, cons
             low_at_ = -1;
             long want = board::kAheadFloorKb + copy + need + (long)(kArtArena >> 10) - cover_avail_;
             size_t spare = tiles_.bytes() - std::min(tiles_.bytes(), board::kTilesLow);
-            if (size_t freed = tiles_.shed(std::min((size_t)want << 10, spare), tile)) {
+            if (size_t freed = covers_free([&] { return tiles_.shed(std::min((size_t)want << 10, spare), tile); })) {
                 tiles_.hold_cap();
                 room_freed();
                 read();
@@ -51818,9 +51818,31 @@ void App::move_map_ahead(int64_t at)
         log_info("funeos: move %u map ahead, %d rows\n", m.seq, kMapRows - left);
 }
 
+void App::covers_shown()
+{
+    if (!backend_.gpu_on() || !page_settled() || style_on() || over_ != Over::None || move_.live() || finger_ ||
+        (!saver_.visible(now_) && animating(false)) || (phase_ == Phase::Np && np_.shown_track() != ahead_pin_))
+        return;
+    tiles_.showing(true);
+    if (phase_ == Phase::Home) {
+        int first = 0, last = 0;
+        qp_span(qp_view_top(), first, last);
+        for (int p = first; p <= last; p++)
+            qp_.page_stamp(p * kPortraitH, qp_page_rows(p));
+    } else if (phase_ == Phase::Np) {
+        np_.covers_seen();
+    } else if (const ArtCells* cells = page_art(top())) {
+        uint32_t gen = 0;
+        for (const ArtCell& c : *cells)
+            cell_cover(top(), c, gen);
+    }
+    tiles_.showing(false);
+    tiles_.mark_now();
+}
+
 void App::memory_low(long avail_kb)
 {
-    size_t was = tiles_.bytes(), freed = tiles_.give_back();
+    size_t was = tiles_.bytes(), freed = covers_free([&] { return tiles_.give_back(); });
     if (freed)
         room_freed();
     log_event("funeos: memory low, %ld kB available, %zu of %zu kB of covers given back\n", avail_kb, freed >> 10,
@@ -51829,7 +51851,8 @@ void App::memory_low(long avail_kb)
 
 void App::covers_fit(long avail_kb, long line_kb)
 {
-    size_t was = tiles_.cap(), freed = tiles_.fit(avail_kb - line_kb);
+    size_t was = tiles_.cap(), over = tiles_.fit(avail_kb - line_kb),
+           freed = over ? covers_free([&] { return tiles_.shed(over, nullptr); }) : 0;
     if (freed) {
         room_freed();
         log_event("funeos: covers fit, %ld kB available, %zu kB of covers given back, %zu kB kept\n", avail_kb,

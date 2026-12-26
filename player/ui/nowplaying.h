@@ -306,6 +306,7 @@ public:
     void step(int64_t now);
     void cover_ahead(int64_t now, bool entering);
     bool near_stale() const;
+    void covers_seen();
     void covers_drop();
     void set_covers_ahead(bool on) { covers_ahead_ = on; }
     void set_rest_whole(bool whole);

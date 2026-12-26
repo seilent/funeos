@@ -6519,6 +6519,14 @@ void NowPlaying::covers(int64_t now)
     }
 }
 
+void NowPlaying::covers_seen()
+{
+    Scope scope(Fit::Kept, "np");
+    for (const Cover& c : cover_)
+        if (c.track != kNone)
+            tiles_.track(c.track, std_px(tok::npArt));
+}
+
 void NowPlaying::cover_ahead(int64_t now, bool entering)
 {
     bool due = covers_ahead_ || (entering && std::any_of(std::begin(cover_), std::end(cover_), [&](const Cover& c) {

@@ -737,6 +737,15 @@ public:
     long gate_room() const;
     void memory_low(long avail_kb);
     void covers_fit(long avail_kb, long line_kb);
+    void covers_shown();
+    template <class F> size_t covers_free(F&& f)
+    {
+        uint64_t was = tiles_.mark();
+        covers_shown();
+        size_t n = f();
+        tiles_.mark_back(was);
+        return n;
+    }
     struct HudSrc : FrameSources {
         const App* app = nullptr;
         bool adjust = false;

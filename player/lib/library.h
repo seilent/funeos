@@ -77,6 +77,7 @@ struct KeyTable {
     std::weak_ptr<const Snapshot> snap;
     std::vector<uint64_t> albums;
     std::vector<uint32_t> ids;
+    std::shared_ptr<const GenreList> genres;
 
     bool of(const std::shared_ptr<const Snapshot>& s) const { return s && snap.lock() == s; }
     std::pair<const uint32_t*, const uint32_t*> tracks(const Snapshot& s, uint64_t id) const
@@ -92,11 +93,12 @@ struct KeyTable {
     uint32_t track(const Snapshot& s, uint64_t id) const;
 };
 
-std::shared_ptr<const KeyTable> key_table(const std::shared_ptr<const Snapshot>& s);
+std::shared_ptr<KeyTable> key_table(const std::shared_ptr<const Snapshot>& s);
 
 class GenreCache {
 public:
     std::shared_ptr<const GenreList> get(const std::shared_ptr<const Snapshot>& s);
+    void set(std::shared_ptr<const GenreList> l) { list_ = std::move(l); }
     std::shared_ptr<const GenreList> peek(const std::shared_ptr<const Snapshot>& s) const
     {
         return s && list_ && list_->snap.lock() == s ? list_ : nullptr;

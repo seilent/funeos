@@ -700,8 +700,10 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
     boot_gate("publish");
     std::vector<uint32_t> nw;
     std::shared_ptr<const Folders> fs;
-    std::shared_ptr<const KeyTable> ks = key_table(s);
+    std::shared_ptr<KeyTable> ks = key_table(s);
     boot_gate("keys");
+    ks->genres = genre_list(s);
+    boot_gate("genres");
     PlaylistSet set;
     bool lists = false;
     std::vector<std::string> eq;
@@ -1282,13 +1284,14 @@ void Library::run()
         std::shared_ptr<const Snapshot> view = next ? view_of(next) : nullptr;
         std::vector<uint32_t> nw;
         std::shared_ptr<const Folders> fs;
-        std::shared_ptr<const KeyTable> ks;
+        std::shared_ptr<KeyTable> ks;
         std::shared_ptr<const AlbumArtistList> al;
         if (fresh) {
             const std::string& vd = view == next ? o_.data_dir : view_dir(view);
             nw = newest_albums(*view, vd, kNewest);
             fs = Folders::build(*view, vd + "/" + kPathsFile);
             ks = key_table(view);
+            ks->genres = genre_list(view);
             al = artists_for(view);
         }
         ArtistKeys keys;
@@ -1529,7 +1532,8 @@ bool Library::publish_ids(const std::shared_ptr<const Snapshot>& ids, uint32_t g
     }
     std::vector<uint32_t> nw = newest_albums(*ids, o_.data_dir, kNewest);
     std::shared_ptr<const Folders> fs = Folders::build(*ids, o_.data_dir + "/" + kPathsFile);
-    std::shared_ptr<const KeyTable> ks = key_table(ids);
+    std::shared_ptr<KeyTable> ks = key_table(ids);
+    ks->genres = genre_list(ids);
     std::shared_ptr<const AlbumArtistList> al = artists_for(ids);
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -1746,7 +1750,7 @@ uint32_t KeyTable::track(const Snapshot& s, uint64_t id) const
     return r.first != r.second ? *r.first : kNone;
 }
 
-std::shared_ptr<const KeyTable> key_table(const std::shared_ptr<const Snapshot>& s)
+std::shared_ptr<KeyTable> key_table(const std::shared_ptr<const Snapshot>& s)
 {
     auto k = std::make_shared<KeyTable>();
     k->snap = s;

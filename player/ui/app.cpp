@@ -64828,6 +64828,8 @@ void App::apply_library(int64_t now)
     search_hub_.set_artists(artists_, now, false);
     hits_hub_.set_artists(artists_, now, false);
     artist_.set_artists(artists_, now, false);
+    if (keys_)
+        genre_cache_.set(keys_->genres);
     hub_.set_library(pending_, now, std::move(pending_folders_));
     if (books_on())
         books_hub_.set_library(pending_, now);

@@ -35,10 +35,18 @@ struct Map {
     {
     }
 
+    int64_t left(int x) const { return ((((int64_t)x << kFxBits) + kHalf - pr.x) * inv) >> kFxBits; }
+
+    int64_t flat(int64_t xl) const
+    {
+        constexpr int64_t kUnit = (int64_t)1 << (kMipBits - kFxBits);
+        return ((int64_t)pr.hinge << kFxBits) + (xl - ((int64_t)pr.hinge << kMipBits)) / kUnit;
+    }
+
     Col col(int x) const
     {
         Col k;
-        int64_t xl = ((((int64_t)x << kFxBits) + kHalf - pr.x) * inv) >> kFxBits;
+        int64_t xl = left(x);
         int64_t xp = xl - ((int64_t)pr.hinge << kMipBits);
         int64_t den = ((int64_t)c << (kMipBits - kFxBits)) - ((xp * sn) >> kFxBits) / pr.d;
         if (den <= 0)
@@ -390,8 +398,8 @@ uint16_t tint_px(uint16_t d, uint16_t v, int m, int a)
 #ifdef FD_MIP_X888
 uint32_t tint_px(uint32_t d, uint32_t v, int m, int a)
 {
-    if (m == 255 && a == 256)
-        return v;
+    if (m == 255)
+        return a == 256 ? v : blend_px(d, v, a);
     uint32_t q = 0;
     for (int sh = 0; sh < 24; sh += 8) {
         int dc = (int)(d >> sh & 255), t = ((int)(v >> sh & 255) - dc) * m;
@@ -574,6 +582,73 @@ template <class F> void cover_at(uint8_t* mask, std::ptrdiff_t i, int a, int m)
     mask[i] = cover8(mask[i], (a256 * m + 127) / 255);
 }
 
+constexpr int kTintTable = 4096;
+
+template <class F, class L>
+void tint_flat(const MipViewT<F>& lv, const SurfaceT<F, L>& dst, const Projection& pr, int a, Rect o, MipScratch& sc,
+               uint8_t* mask)
+{
+    using T = typename F::T;
+    const int sh = lv.shift, w = o.x1 - o.x0;
+    Map map(pr);
+    sc.idx.resize((size_t)w);
+    int* ci = sc.idx.data();
+    int la = o.x1, lb = o.x0;
+    int64_t xl = map.left(o.x0);
+    for (int x = o.x0; x < o.x1; x++, xl += map.inv) {
+        int i = near_x(map.flat(xl), sh);
+        if (i < lv.r.x0 || i >= lv.r.x1)
+            continue;
+        ci[x - o.x0] = i - lv.ox;
+        la = std::min(la, x);
+        lb = x + 1;
+    }
+    if (la >= lb)
+        return;
+    const T v = lv.tint, g = dst.row(o.y0)[o.x0];
+    const bool fill = a >= 256, table = (int64_t)w * (o.y1 - o.y0) >= kTintTable;
+    T tab[256];
+    bool made = false;
+    auto over = [&](T q, int m) {
+        if (!table || q != g)
+            return tint_px(q, v, m, a);
+        if (!made)
+            for (int k = 0; k < 256; k++)
+                tab[k] = tint_px(g, v, k, a);
+        made = true;
+        return tab[m];
+    };
+    MipAcc s = acc(map.row(o.y0, map.inv));
+    const MipAcc inc = (MipAcc)map.inv;
+    for (int y = o.y0; y < o.y1; y++, s += inc) {
+        int j = near_a(s, sh);
+        if (j < lv.r.y0 || j >= lv.r.y1)
+            continue;
+        T* d = dst.row(y);
+        uint8_t* u = mask ? mask + (d - dst.px) : nullptr;
+        const uint8_t *p = lv.m + (size_t)(j - lv.oy) * lv.stride, *fr = block_row(lv, j);
+        for (int x = la; x < lb;) {
+            int xe = std::min(x + 16, lb);
+            int b0 = ci[x - o.x0] >> kMipBlockBits, b1 = ci[xe - 1 - o.x0] >> kMipBlockBits;
+            if (fill && span_all(lv, fr, nullptr, b0, b1, kMipFull)) {
+                fill_row(d + x, v, xe - x);
+                if (u)
+                    std::fill_n(u + x, xe - x, uint8_t{255});
+            } else if (!span_all(lv, fr, nullptr, b0, b1, kMipEmpty)) {
+                for (int xx = x; xx < xe; xx++) {
+                    int m = p[ci[xx - o.x0]];
+                    if (!m)
+                        continue;
+                    d[xx] = over(d[xx], m);
+                    if (u)
+                        u[xx] = cover8(u[xx], (a * m + 127) / 255);
+                }
+            }
+            x = xe;
+        }
+    }
+}
+
 template <class F, class L>
 void tint_menu(const MipViewT<F>& lv, const SurfaceT<F, L>& dst, const Projection& pr, int a, MipForm form, Rect o,
                MipScratch& sc, uint8_t* mask)
@@ -581,6 +656,10 @@ void tint_menu(const MipViewT<F>& lv, const SurfaceT<F, L>& dst, const Projectio
     using T = typename F::T;
     int w = o.x1 - o.x0, sh = lv.shift;
     bool near = form == MipForm::Nearest;
+    if (near && pr.angle == 0) {
+        tint_flat(lv, dst, pr, a, o, sc, mask);
+        return;
+    }
     Map map(pr);
     sc.cols.resize((size_t)w);
     int la = o.x1, lb = o.x0;

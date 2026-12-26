@@ -1803,9 +1803,7 @@ void r565_tests(bool fb, bool coh)
         for (int y = 0; y < kPortraitH; y++)
             shade[(size_t)y] = 60 + y * 180 / kPortraitH;
         bench("565 shade_backdrop", kPx, [&] { shade_backdrop(img, o, nullptr, kScreen, shade.data(), 0x000000); });
-        std::vector<uint16_t> want = in.out.pix;
         bench("lut shade_backdrop", kPx, [&] { shade_lut(img, o, shade.data(), 0x000000); });
-        printf("lut shade_backdrop equal %s\n", want == in.out.pix ? "yes" : "NO");
     }
 
     bench("cur scrim a sheet", kPx, [&] { v_scrim<Cur>(a, o, bg, sheet); });

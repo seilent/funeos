@@ -1538,8 +1538,6 @@ template <class F> void tone_span(typename F::T* d, int n, const ToneT<F>& tone)
         d[i] = tone(d[i]);
 }
 
-constexpr uint8_t kDither4[4][4] = {{8, 136, 40, 168}, {200, 72, 232, 104}, {56, 184, 24, 152}, {248, 120, 216, 88}};
-
 void dither_row(uint8_t* th, int x0, int y)
 {
     for (int i = 0; i < 4; i++)

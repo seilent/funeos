@@ -76,13 +76,17 @@ void page_ground(Canvas& c, Rect r, Scheme s, int oy)
     c.vgradient(r, palette(s).bg, accent(s), g_off ? 0 : alpha256(tok::pageSurface_alphaTop), 0, oy, kPortraitH + oy);
 }
 
-Pix page_ground_row(const Canvas& c, Scheme s, int y)
+uint32_t page_row(Scheme s, int y)
 {
     uint32_t bg = palette(s).bg;
-    if (c.keyed())
-        return LiveF::pack(c.key_ground());
-    int a = g_off ? 0 : alpha256(tok::pageSurface_alphaTop), span = std::max(1, kPortraitH);
-    return LiveF::pack(blend_px(bg, accent(s), a - a * std::clamp(y, 0, span) / span));
+    int top = g_off ? 0 : alpha256(tok::pageSurface_alphaTop), span = std::max(1, kPortraitH);
+    int a = top - top * std::clamp(y, 0, span) / span;
+    return a ? LiveF::unpack(pack_row<LiveF>(blend_px(bg, accent(s), a), y)) : bg;
+}
+
+Pix page_ground_row(const Canvas& c, Scheme s, int y)
+{
+    return LiveF::pack(c.keyed() ? c.key_ground() : page_row(s, y));
 }
 
 uint32_t flat_ground(const Canvas& c, Scheme s) { return c.keyed() ? c.key_ground() : palette(s).bg; }

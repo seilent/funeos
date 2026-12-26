@@ -319,7 +319,7 @@ void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<R565, Rows>& d
         uint16_t* d = dst.row(y) + p.x0;
         int a = shade[y];
         for (int i = 0; i < n; i++)
-            d[i] = pack565(blend_px(s[i], bg, a));
+            d[i] = shade_px<R565>(s[i], bg, a, p.x0 + i, y);
         if (mask)
             std::fill_n(mask + dst.index(p.x0, y), n, (uint8_t)255);
     }
@@ -338,7 +338,7 @@ void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<R565, Rows>& d
         uint16_t* d = dst.row(y) + p.x0;
         int k = shade[y];
         for (int i = 0; i < n; i++)
-            d[i] = blend565(d[i], pack565(blend_px(s[i], bg, k)), a);
+            d[i] = blend565(d[i], shade_px<R565>(s[i], bg, k, p.x0 + i, y), a);
     }
 }
 

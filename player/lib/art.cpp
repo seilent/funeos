@@ -1135,7 +1135,7 @@ struct GroundSink {
         int a = s.shade[y];
         for (int x = 0; x < f.w; x++) {
             uint32_t v = (uint32_t)rgb[x * 3] << 16 | (uint32_t)rgb[x * 3 + 1] << 8 | rgb[x * 3 + 2];
-            f.mem[f.index(x, y)] = LiveF::pack(blend_px(v, s.bg, a));
+            f.mem[f.index(x, y)] = shade_px<LiveF>(v, s.bg, a, x, y);
         }
     }
 };
@@ -1259,7 +1259,7 @@ void shade_frame(const Backdrop& s, Image& out, const int* shade, uint32_t bg)
     for (int y = 0; y < s.h; y++) {
         int a = shade[y];
         for (int x = 0; x < s.w; x++)
-            out.mem[out.index(x, y)] = LiveF::pack(blend_px(s.mem[s.index(x, y)], bg, a));
+            out.mem[out.index(x, y)] = shade_px<LiveF>(s.mem[s.index(x, y)], bg, a, x, y);
     }
 }
 
@@ -1817,7 +1817,7 @@ ArtStatus ArtService::decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Im
         [&](int y, const uint32_t* px) {
             int a = shade[y];
             for (int x = 0; x < w; x++)
-                rows->mem[rows->index(x, y)] = LiveF::pack(blend_px(px[x], bg, a));
+                rows->mem[rows->index(x, y)] = shade_px<LiveF>(px[x], bg, a, x, y);
             return true;
         },
         why);
@@ -7970,7 +7970,7 @@ void ArtService::fold_job(FoldAsk& a)
                 [&](int y, const uint32_t* px) {
                     int k = fold[y];
                     for (int x = 0; x < w; x++)
-                        f->mem[f->index(x, y)] = LiveF::pack(blend_px(px[x], bg, k));
+                        f->mem[f->index(x, y)] = shade_px<LiveF>(px[x], bg, k, x, y);
                     return true;
                 },
                 false, heap);
@@ -8181,7 +8181,7 @@ void ArtService::lay_job(LayAsk& a)
                     return false;
                 int sh = a.shade[y];
                 for (int x = 0; x < kPortraitW; x++)
-                    img->mem[img->index(x, y)] = LiveF::pack(blend_px(px[x], a.bg, sh));
+                    img->mem[img->index(x, y)] = shade_px<LiveF>(px[x], a.bg, sh, x, y);
                 return true;
             },
             true, heap);

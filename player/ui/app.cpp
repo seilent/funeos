@@ -23019,8 +23019,6 @@ constexpr uint16_t kOpBandGround = 1, kOpBandTrack = 2, kOpBandFill = 3, kOpBand
 static_assert(layer_in(LayerBlock::Band, kBandStrip) && layer_in(LayerBlock::Band, kBandDots),
               "the band layer ids sit in the Band block");
 
-int gradient_a(int y);
-
 }
 
 Rect App::draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandStep& s, fx top, bool whole)
@@ -23115,7 +23113,7 @@ bool App::BandSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 {
     if (id != kBandStrip)
         return false;
-    rgb = blend_px(palette(ui_scheme()).bg, accent(ui_scheme()), gradient_a(y0 + row));
+    rgb = page_row(ui_scheme(), y0 + row);
     a = 256;
     return true;
 }
@@ -23179,7 +23177,7 @@ bool App::SysSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 {
     if (id != kSysGround)
         return false;
-    rgb = blend_px(palette(ui_scheme()).bg, accent(ui_scheme()), gradient_a(row));
+    rgb = page_row(ui_scheme(), row);
     a = 256;
     return true;
 }
@@ -23245,10 +23243,9 @@ void App::sys_step(int64_t now)
         sys_row_ver_++;
     }
     if (fresh || !sys_ground_ver_) {
-        uint32_t bg = palette(ui_scheme()).bg, ac = accent(ui_scheme());
         Canvas c(sys_ground_.surface());
         for (int y = 0; y < kPortraitH; y++)
-            c.fill({0, y, 1, y + 1}, blend_px(bg, ac, gradient_a(y)));
+            c.fill({0, y, 1, y + 1}, page_row(ui_scheme(), y));
         sys_ground_ver_++;
     }
 }
@@ -41231,13 +41228,6 @@ std::string fold_word(std::string s)
     return s;
 }
 
-int gradient_a(int y)
-{
-    int top = accent_off() ? 0 : alpha256(tok::pageSurface_alphaTop), span = std::max(1, kPortraitH);
-    int t = std::clamp(y, 0, span);
-    return top + (0 - top) * t / span;
-}
-
 }
 
 bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
@@ -41385,7 +41375,7 @@ bool App::MoveSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 {
     if (id != kMvStrip)
         return false;
-    rgb = blend_px(palette(ui_scheme()).bg, accent(ui_scheme()), gradient_a(row));
+    rgb = page_row(ui_scheme(), row);
     a = 256;
     return true;
 }
@@ -60300,8 +60290,7 @@ bool App::PivotSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 {
     if (id != kPivGround)
         return false;
-    uint32_t bg = palette(ui_scheme()).bg;
-    rgb = app->piv_flat_ ? bg : blend_px(bg, accent(ui_scheme()), gradient_a(row));
+    rgb = app->piv_flat_ ? palette(ui_scheme()).bg : page_row(ui_scheme(), row);
     a = 256;
     return true;
 }
@@ -62019,8 +62008,7 @@ bool App::RestSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 {
     if (id != kRestGround)
         return false;
-    uint32_t bg = palette(ui_scheme()).bg;
-    rgb = app->rest_flat_ ? bg : blend_px(bg, accent(ui_scheme()), gradient_a(row));
+    rgb = app->rest_flat_ ? palette(ui_scheme()).bg : page_row(ui_scheme(), row);
     a = 256;
     return true;
 }

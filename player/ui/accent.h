@@ -17,6 +17,7 @@ void set_accent_hue(int hue);
 bool accent_off();
 void set_accent_off(bool off);
 void page_ground(Canvas& c, Rect r, Scheme s, int oy = 0);
+uint32_t page_row(Scheme s, int y);
 Pix page_ground_row(const Canvas& c, Scheme s, int y);
 uint32_t flat_ground(const Canvas& c, Scheme s);
 void page_fill(Canvas& c, Rect r);

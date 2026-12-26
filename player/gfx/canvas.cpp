@@ -218,7 +218,7 @@ void CanvasT<F, L>::vgradient(Rect r, uint32_t base, uint32_t over, int a_top, i
     auto color = [&](int y) {
         int t = std::clamp(y - y_top, 0, span);
         int a = a_top + (a_bottom - a_top) * t / span;
-        return F::pack(blend_px(base, over, a));
+        return a ? pack_row<F>(blend_px(base, over, a), y - y_top) : F::pack(base);
     };
     for (int y = p.y0; y < p.y1; y++) {
         fill_px(s_.row(y) + (p.x0 - s_.x0), color(y), p.x1 - p.x0);

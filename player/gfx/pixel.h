@@ -46,6 +46,15 @@ constexpr uint16_t pack565(uint32_t c)
     return (uint16_t)(kPack565.r[c >> 16 & 0xFF] | kPack565.g[c >> 8 & 0xFF] | kPack565.b[c & 0xFF]);
 }
 
+constexpr uint8_t kDither4[4][4] = {{8, 136, 40, 168}, {200, 72, 232, 104}, {56, 184, 24, 152}, {248, 120, 216, 88}};
+
+constexpr uint16_t pack565_at(uint32_t c, uint32_t th)
+{
+    uint32_t r = ((c >> 16 & 0xFF) * 31 + th) * 32897u >> 23, g = ((c >> 8 & 0xFF) * 63 + th) * 32897u >> 23,
+             b = ((c & 0xFF) * 31 + th) * 32897u >> 23;
+    return (uint16_t)(r << 11 | g << 5 | b);
+}
+
 constexpr uint32_t unpack565(uint16_t p)
 {
     uint32_t r = p >> 11, g = p >> 5 & 63, b = p & 31;
@@ -263,6 +272,23 @@ struct R565 {
     static constexpr uint32_t unpack(T p) { return unpack565(p); }
     static T blend(T d, T s, int a) { return blend565(d, s, a); }
 };
+
+template <class F> constexpr typename F::T pack_row(uint32_t rgb, int y)
+{
+    constexpr uint8_t kRow[4] = {32, 160, 96, 224};
+    if constexpr (std::is_same_v<F, R565>)
+        return pack565_at(rgb, kRow[y & 3]);
+    else
+        return F::pack(rgb);
+}
+
+template <class F> inline typename F::T shade_px(uint32_t v, uint32_t bg, int a, int x, int y)
+{
+    if constexpr (std::is_same_v<F, R565>)
+        return a >= 256 ? pack565(bg) : pack565_at(blend_px(v, bg, a), kDither4[y & 3][x & 3]);
+    else
+        return F::pack(blend_px(v, bg, a));
+}
 
 struct Rot {
     static constexpr size_t index(int w, int h, int x, int y) { return (size_t)(w - 1 - x) * h + y; }

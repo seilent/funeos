@@ -15804,6 +15804,10 @@ bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first)
         f.reset(wake_under(now), "vol-wake", (int)phase_, (int)over_, kFrameFull);
         f.damage = kScreen;
         wake_frame_ops(f, now);
+    } else if (mv_behind() && mv_waits(now)) {
+        f.reset(bg, "vol-page", (int)phase_, (int)over_, kFrameFull);
+        f.damage = kScreen;
+        np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
     } else if (mv_behind()) {
         int a = saver_.moving(now) ? alpha256(saver_.progress(now)) : 256;
         f.reset(bg, "vol-mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
@@ -16678,6 +16682,8 @@ void App::saver_strips(int64_t now)
         if (!saver_.strips_on() && backend_.gpu_on() && saver_.visible(now)) {
             saver_form();
             sv_under_ = sv_gpu() && saver_.laid_ground() && saver_.ground_due() != 0;
+            if (kMvGpu)
+                sv_flat_drop();
             sv_fade_start(now);
         }
     if (saver_.strips_on() && !backend_.gpu_on())
@@ -16988,7 +16994,7 @@ int App::sv_np_ids(uint16_t* ids) const
 
 void App::sv_np_put(int64_t& budget, int64_t allow, int64_t* room)
 {
-    if (budget <= 0 || !sv_over() || phase_ != Phase::Np)
+    if (budget <= 0 || !sv_np_loads() || phase_ != Phase::Np)
         return;
     if (room) {
         int64_t own = std::min(budget, *room), had = own;
@@ -17494,6 +17500,8 @@ bool App::sv_flat_take(int64_t now)
     int64_t room = std::max<int64_t>(backend_.cells_rest(), 0), left = room;
     sv_np_put(left, left);
     backend_.cells_spent(room - left);
+    if (mv_page(saver_.mv()))
+        sv_np_land(now);
     if (np_.kept_text() || np_.kept_art() >= 0)
         return false;
     if (!sv_np_fr_)
@@ -17528,25 +17536,28 @@ void App::sv_flat_drop()
     if (std::exchange(sv_flat_on_, false))
         backend_.page_free();
     sv_fade_on_ = false;
-    sv_flat_at_ = -1;
+    sv_flat_at_ = mv_wait_at_ = -1;
 }
 
 void App::sv_fade_start(int64_t now)
 {
-    if (sv_gpu() && (sv_flat_on_ || sv_fade_on_) && saver_.moving(now))
+    const bool mv = mv_page(saver_.mv()), gpu = mv || sv_gpu();
+    if (gpu && (sv_flat_on_ || sv_fade_on_) && saver_.moving(now))
         return;
     sv_flat_drop();
-    if (!sv_gpu() || !saver_.moving(now) || t16_at_ >= 0)
+    if (!gpu || !saver_.moving(now) || t16_at_ >= 0)
         return;
-    if (var_at_ < 0 && !np_.view_held() && !np_.lyrics_shown() && phase_ == Phase::Np) {
+    if (!mv && var_at_ < 0 && !np_.view_held() && !np_.lyrics_shown() && phase_ == Phase::Np) {
         if (np_.dirty() || np_.animating(now, true))
             np_.step(now);
         sv_fade_on_ = true;
         sv_flat_at_ = sv_fade_ready() ? -1 : now;
         return;
     }
-    sv_page_back(now);
+    if (!mv || Backend::cpu_saver())
+        sv_page_back(now);
     sv_flat_at_ = now;
+    mv_wait_at_ = mv && saver_.shown() ? now : -1;
     if (sv_flat_take(now))
         sv_flat_at_ = -1;
 }
@@ -17886,7 +17897,8 @@ void App::show_saver(int64_t now, uint32_t seed, int64_t at)
     {
         prof::Scope ps(prof::SaverSnap);
         saver_form();
-        sv_page_owed_ = !drop && sv_gpu() && !saver_mv_due() && over_ == Over::None;
+        const bool mv = saver_mv_due();
+        sv_page_owed_ = !drop && (mv ? mv_page(mv) : sv_gpu()) && over_ == Over::None;
         if (drop || sv_page_owed_)
             snapshot_state(now);
         else
@@ -18147,6 +18159,8 @@ void App::hide_saver(int64_t now, Hide h)
     saver_run_line(now);
     saver_run_at_ = -1;
     np_.unidle(now);
+    if (mv_page(saver_.mv()) && saver_.moving(now) && saver_.progress(now) <= 0)
+        h = Hide::Land;
     if (h == Hide::Wake && (phase_ != Phase::Np || lock_shown_ || np_.lyrics_mode()))
         h = Hide::Fade;
     Wake w;
@@ -18242,7 +18256,7 @@ void App::hide_saver(int64_t now, Hide h)
     if (pair_due_)
         pair_lit_ = now;
     if (h == Hide::Fade) {
-        sv_page_owed_ = sv_gpu() && over_ == Over::None;
+        sv_page_owed_ = (sv_gpu() || mv_page(saver_.mv())) && over_ == Over::None;
         if (sv_page_owed_)
             snapshot_state(now);
         else
@@ -19211,8 +19225,32 @@ void App::draw_saver(int64_t now, Presenter& p)
     saver_black(now);
 }
 
+bool App::mv_waits(int64_t now)
+{
+    if (!saver_.moving(now) || !mv_page(saver_.mv()))
+        return false;
+    bool page = sv_fade_wait(now);
+    if (!saver_.shown() || mv_wait_at_ < 0)
+        return page && saver_.shown();
+    auto owed = [&] { return saver_.mv_ground_image() && !saver_.mv_ground_shown(); };
+    if (owed()) {
+        int64_t room = std::max<int64_t>(backend_.cells_rest(), 0), left = room;
+        for (int i = 0; i < Saver::kMvHalves; i++)
+            backend_.master_warm(saver_src_, (uint16_t)(Saver::kMvHalf + i), saver_.mv_half_ver(), left);
+        backend_.cells_spent(room - left);
+        mv_ground_in();
+    }
+    bool cover = owed() && now - mv_wait_at_ < kHoldCapMs;
+    saver_.fade_hold(now);
+    if (!page && !cover)
+        mv_wait_at_ = -1;
+    return page || cover;
+}
+
 void App::draw_mv(int64_t now, Presenter& p)
 {
+    if (mv_waits(now))
+        return;
     saver_.step(now);
     int a = saver_.moving(now) ? alpha256(saver_.progress(now)) : 256;
     Frame& f = saver_fr_;
@@ -19241,14 +19279,17 @@ void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail)
     if (a < 256)
         op = saver_.mv_open_ops(f, at, op, kMvOpEnd);
     bool card = op != ground;
-    if (a < 256)
-        sv_page_back(now_);
-    if (a < 256)
+    const bool page = a < 256 && (sv_flat_on_ || Backend::cpu_saver() || !mv_gpu());
+    if (page) {
+        if (!sv_flat_on_ || Backend::cpu_saver())
+            sv_page_back(now_);
         if (Op* o = f.add(OpKind::Quad, kSaverOpPage)) {
             o->layer = kSvPage;
+            o->version = sv_flat_on_ ? sv_flat_ver_ : 0;
             o->src = kScreen;
             o->a = 256 - a;
         }
+    }
     if (!card)
         saver_.mv_ops(f, at, a, op, kMvOpEnd, tail);
 }
@@ -38779,7 +38820,7 @@ void App::tick_at(int64_t now, bool frame_only)
             }
             np_drop_view();
         }
-        if (np_.kept() && !sv_over()) {
+        if (np_.kept() && !sv_np_loads()) {
             PaintedExt e;
             uint16_t text = (uint16_t)(kNpText0 + np_.text_slot());
             bool text_whole = np_.np_extent(text, e) && backend_.layer_whole(text, e.version);

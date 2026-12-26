@@ -3913,6 +3913,11 @@ private:
     void saver_tail(Frame& f, int64_t at);
     void saver_show(Frame& f, Presenter& p, int64_t now, bool gpu = kSaverGpu, Frame* plain = nullptr);
     bool mv_gpu() const { return kMvGpu && saver_.mv() && saver_.strips_on() && backend_.gpu_on(); }
+    bool mv_page(bool mv) const
+    {
+        return kMvGpu && mv && saver_.strips_only() && backend_.gpu_on() && phase_ == Phase::Np && np_.by_ops();
+    }
+    bool mv_waits(int64_t now);
     void mv_halves_early(bool idle);
     void mv_ground_in();
     Frame& mv_sheet(Frame& f, int64_t now);
@@ -3927,6 +3932,7 @@ private:
     static constexpr uint8_t kSvNeed = kSvText | kSvArt | kSvTicks | kSvRest, kSvAll = 63;
     bool sv_gpu() const;
     bool sv_over() const { return sv_gpu() && (saver_.visible(now_) || wake_.t0 >= 0); }
+    bool sv_np_loads() const { return sv_over() || (sv_flat_at_ >= 0 && mv_page(saver_.mv())); }
     bool sv_pic_whole(uint32_t gen) const;
     bool sv_same() const;
     bool sv_lower(int64_t now) const;
@@ -6564,6 +6570,7 @@ private:
     int sv_text_on_ = -1, sv_art_on_ = -1;
     bool sv_np_late_ = false, sv_np_zoom_ = false;
     uint32_t sv_early_ = 0, mv_early_ = 0;
+    int64_t mv_wait_at_ = -1;
     int sv_in_ = 0;
     bool sv_strip_ = true;
     bool sv_copy_ = false, sv_fade_on_ = false, sv_page_owed_ = false;

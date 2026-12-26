@@ -2496,6 +2496,8 @@ void Saver::fade_hold(int64_t now)
     if (fade_.done(now) && !shown_ && hide_at_ < 0)
         return;
     if (shown_) {
+        mv_open_at_ = -1;
+        mv_up_at_ = mv_in_ && mv_dip_at_ < 0 ? -1 : mv_up_at_;
         go(now);
         return;
     }

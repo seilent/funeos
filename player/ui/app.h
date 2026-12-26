@@ -6654,6 +6654,7 @@ private:
     void band_leave(MoveCtx& m);
     void part_leave(MoveCtx& m);
     MoveKind push_kind(PageId from, PageId to, MoveCtx& req, int64_t now);
+    bool grid_flies(PageId from, PageId to, Rect& tile, fx& press, int64_t now);
     MoveKind pop_kind(PageId from, PageId to, const StackEntry& e);
     MoveKind albcol_push_kind(PageId from, PageId to, MoveCtx& req, int64_t now);
     MoveKind albcol_pop_kind(PageId from, PageId to, const StackEntry& e);

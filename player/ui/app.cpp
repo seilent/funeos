@@ -8646,19 +8646,25 @@ MoveKind App::push_kind(PageId from, PageId to, MoveCtx& req, int64_t now)
 {
     if (MoveKind k = albcol_push_kind(from, to, req, now); k != MoveKind::None)
         return k;
-    if (to != PageId::Album || !hub_page(from) || hub_at(from).pivot() != hub_at(from).album_pivot())
-        return MoveKind::T3;
-    uint32_t album = kNone;
     fx press = kOne;
-    Scope scope(page_fit(from), "move");
-    if (!hub_at(from).grid_tile(req.tile_rect, album, press, now) || req.tile_rect.y0 < px(Hub::clip_top()))
+    if (!grid_flies(from, to, req.tile_rect, press, now))
         return MoveKind::T3;
+    Scope scope(page_fit(from), "move");
     int side = req.tile_rect.x1 - req.tile_rect.x0;
     int cx = req.tile_rect.x0 + side / 2, cy = (req.tile_rect.y0 + req.tile_rect.y1) / 2;
     side = fx_round(fx_mul(fx_int(side), press));
     req.tile_rect = Rect{cx - side / 2, cy - side / 2, cx - side / 2 + side, cy - side / 2 + side};
     move_tile_art(req);
     return MoveKind::T3m;
+}
+
+bool App::grid_flies(PageId from, PageId to, Rect& tile, fx& press, int64_t now)
+{
+    if (to != PageId::Album || !hub_page(from) || hub_at(from).pivot() != hub_at(from).album_pivot())
+        return false;
+    uint32_t album = kNone;
+    Scope scope(page_fit(from), "move");
+    return hub_at(from).grid_tile(tile, album, press, now) && tile.y0 >= px(Hub::clip_top());
 }
 
 MoveKind App::pop_kind(PageId from, PageId to, const StackEntry& e)
@@ -46445,7 +46451,8 @@ void App::move_prepare(int item, int row, int64_t now)
             if (!in_stack(to)) {
                 album_.open(lib, a, player_, now);
                 press_arm(to, key, id != PageId::Artist || cover);
-                press_.hide_art = id == PageId::AlbumCol || cover;
+                Rect cell;
+                press_.hide_art = (id == PageId::AlbumCol || cover) && albcol_cell(id, a, cell);
             }
     } else if (id == PageId::Settings) {
         SettingsPage::Key k = settings_.key_at(row);
@@ -46559,7 +46566,9 @@ void App::move_prepare(int item, int row, int64_t now)
                 else
                     album_.open(hub_at(id).library(), idx, player_, now);
                 press_arm(to, key, true);
-                press_.hide_art = to == PageId::Album && grid;
+                Rect tile;
+                fx press = kOne;
+                press_.hide_art = grid_flies(id, to, tile, press, now);
             }
         Rect th;
         uint32_t album = kNone;

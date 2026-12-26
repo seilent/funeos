@@ -628,6 +628,9 @@ const char* const kM500EitherAdb =
     "In funeOS: Settings > connect > USB DEBUGGING: ON, then restart the player. In Android: Settings > System > "
     "Developer options > USB debugging. If Developer options is not there, open Settings > About device and tap "
     "Firmware Version until the player says you are a developer";
+const char* const kM500NextKey =
+    ". If the player does not start: hold the power button until the screen goes dark. Then hold Next and press power, "
+    "and keep holding Next until FastBoot Mode shows";
 const char* const kM500StartedRestart =
     "funeOS {0} is installed on the player. The player is restarting, then funeOS starts.";
 const char* const kM500LostWriting = "The connection to the player was lost while writing. Connect it again, then run "

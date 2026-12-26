@@ -227,8 +227,26 @@ Flow::Step Flow::m5_none(const Seen& s)
     }
     if (want_ == "install" && !m5_release(w))
         return w;
-    show(s.others ? Gate::OtherBoard : Gate::M500Adb, {kM500EitherAdb});
+    show(s.others ? Gate::OtherBoard : Gate::M500Adb,
+         {std::string(kM500EitherAdb) + (want_ == "m500-restore" || m5_before() ? kM500NextKey : "")});
     return again();
+}
+
+bool Flow::m5_before()
+{
+    if (m5_.before >= 0)
+        return m5_.before > 0;
+    std::vector<std::string> units;
+    m5_.before = 0;
+    unit_serials(io_.data, units, nullptr);
+    for (const std::string& u : units) {
+        std::string path = path_join(unit_dir(io_.data, u), kJournalFile), why;
+        Journal old;
+        if (u.rfind(kM500Prefix, 0) == 0 && unit_key_ok(u) && file_exists(path) && !is_link(path) &&
+            old.open(path, why, false) && slots_of(old).put >= 0)
+            m5_.before = 1;
+    }
+    return m5_.before > 0;
 }
 
 bool Flow::m5_release(Step& w)

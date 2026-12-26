@@ -190,6 +190,7 @@ struct M5Run {
     uint64_t left_at = 0, boot_at = 0;
     bool on = false, checked = false, props = false, bound = false, battery = false, fune = false;
     bool home = false, wiped = false, staged = false;
+    int before = -1;
 };
 
 struct Seen {
@@ -530,6 +531,7 @@ private:
 
     Step m500_step(const Seen& s);
     Step m5_none(const Seen& s);
+    bool m5_before();
     Step m5_android(const Seen& s);
     Step m5_fastboot(const Seen& s);
     Step m5_init(const Seen& s);

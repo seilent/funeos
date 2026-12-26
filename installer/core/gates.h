@@ -333,6 +333,7 @@ extern const char* const kDX160Restoring;
 extern const char* const kDX160StateIbasso;
 extern const char* const kM500FuneosAdb;
 extern const char* const kM500EitherAdb;
+extern const char* const kM500NextKey;
 extern const char* const kM500StartedRestart;
 extern const char* const kM500LostWriting;
 extern const char* const kM500Locked;

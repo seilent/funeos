@@ -17,6 +17,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include "../board/board.h"
@@ -110,9 +111,17 @@ bool unix_sockets_only()
 
 struct OwnJail {
     char elf[PATH_MAX];
-    char at[NAME_MAX + 2];
+    char at[NAME_MAX + 6];
     struct stat root;
+    struct stat prog;
+    char bin_opts[48];
+    char var_opts[80];
 };
+
+bool plain_name(const std::string& n)
+{
+    return !n.empty() && n != "." && n != ".." && n.find('/') == std::string::npos && n.size() <= NAME_MAX;
+}
 
 bool own_jail_names(const SvcSpawn& s, OwnJail& j)
 {
@@ -122,8 +131,7 @@ bool own_jail_names(const SvcSpawn& s, OwnJail& j)
         errno = ENOEXEC;
         return false;
     };
-    if (s.name.empty() || s.name == "." || s.name == ".." || s.name.find('/') != std::string::npos ||
-        s.name.size() + 2 > sizeof j.at)
+    if (!plain_name(s.name))
         return refuse("no name for its program in the jail");
     snprintf(j.at, sizeof j.at, "/%s", s.name.c_str());
     char fd[32];
@@ -138,6 +146,14 @@ bool own_jail_names(const SvcSpawn& s, OwnJail& j)
         return refuse("the player file was replaced, so this helper starts only after the next player start");
     j.elf[n] = '\0';
     return true;
+}
+
+void old_root_out()
+{
+    int old = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (old < 0 || syscall(SYS_pivot_root, ".", ".") != 0 || fchdir(old) != 0 || umount2(".", MNT_DETACH) != 0 ||
+        chdir("/") != 0 || ::close(old) != 0)
+        child_exit(147, "jail old root");
 }
 
 void own_jail_enter(const SvcSpawn& s, OwnJail& j)
@@ -161,6 +177,81 @@ void own_jail_enter(const SvcSpawn& s, OwnJail& j)
         child_exit(135, "jail bind read only");
     if (mount(nullptr, ".", nullptr, MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, nullptr) != 0)
         child_exit(136, "jail tmpfs read only");
+    old_root_out();
+}
+
+bool copy_jail_names(const SvcSpawn& s, OwnJail& j)
+{
+    struct stat st;
+    if (fstat(s.exe, &st) != 0)
+        return false;
+    if (!plain_name(s.name) || !plain_name(s.conf_name) || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        s.ambient.empty() || !s.drop || !s.uid || !s.gid) {
+        errno = EINVAL;
+        return false;
+    }
+    snprintf(j.at, sizeof j.at, "/bin/%s", s.name.c_str());
+    snprintf(j.bin_opts, sizeof j.bin_opts, "size=%lldk,mode=0111", (long long)(st.st_size / 1024 + 8));
+    snprintf(j.var_opts, sizeof j.var_opts, "size=64k,nr_inodes=16,mode=0700,uid=%u,gid=%u", (unsigned)s.uid,
+             (unsigned)s.gid);
+    return true;
+}
+
+bool copy_all(int from, int to)
+{
+    static char b[16384];
+    for (off_t at = 0;;) {
+        ssize_t n = pread(from, b, sizeof b, at);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return n == 0;
+        for (ssize_t w = 0, k; w < n; w += k)
+            if ((k = write(to, b + w, (size_t)(n - w))) <= 0)
+                return false;
+        at += n;
+    }
+}
+
+void copy_jail_enter(const SvcSpawn& s, OwnJail& j, int exe, uint32_t caps)
+{
+    constexpr unsigned long kFixed = MS_NODEV | MS_NOSUID | MS_NOEXEC;
+    const char* prog = j.at + 1;
+    if (unshare(CLONE_NEWNS) != 0)
+        child_exit(128, "jail unshare");
+    if (mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) != 0)
+        child_exit(129, "jail private");
+    if (mount("tmpfs", s.root.c_str(), "tmpfs", kFixed, "size=16k,mode=0555") != 0)
+        child_exit(130, "jail tmpfs");
+    if (chdir(s.root.c_str()) != 0)
+        child_exit(131, "jail chdir");
+    if (stat(".", &j.root) != 0)
+        child_exit(132, "jail stat");
+    int f = ::open(s.conf_name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0400);
+    if (f < 0 || write(f, s.conf.data(), s.conf.size()) != (ssize_t)s.conf.size() || fchmod(f, 0444) != 0 ||
+        ::close(f) != 0)
+        child_exit(139, "jail conf");
+    if (mkdir("bin", 0111) != 0 || mkdir("var", 0111) != 0)
+        child_exit(140, "jail dirs");
+    if (mount("tmpfs", "bin", "tmpfs", MS_NODEV, j.bin_opts) != 0)
+        child_exit(141, "jail program tmpfs");
+    f = ::open(prog, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0500);
+    if (f < 0 || !copy_all(exe, f) || fchmod(f, 0555) != 0)
+        child_exit(142, "jail program copy");
+    vfs_cap_data v = {};
+    v.magic_etc = VFS_CAP_REVISION_2 | VFS_CAP_FLAGS_EFFECTIVE;
+    v.data[0].inheritable = caps;
+    if (fsetxattr(f, "security.capability", &v, sizeof v, 0) != 0)
+        child_exit(143, "jail program capabilities");
+    if (fstat(f, &j.prog) != 0 || ::close(f) != 0)
+        child_exit(144, "jail program stat");
+    if (mount(nullptr, "bin", nullptr, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NODEV, nullptr) != 0)
+        child_exit(145, "jail program read only");
+    if (mount("tmpfs", "var", "tmpfs", kFixed, j.var_opts) != 0)
+        child_exit(146, "jail var");
+    if (mount(nullptr, ".", nullptr, MS_REMOUNT | MS_BIND | MS_RDONLY | kFixed, nullptr) != 0)
+        child_exit(136, "jail tmpfs read only");
+    old_root_out();
 }
 
 }
@@ -203,8 +294,13 @@ pid_t svc_spawn(const SvcSpawn& s)
     gid_t gid = s.gid;
     OwnJail jail{};
     bool own_jail = !board::kExecveat && !s.root.empty() && s.path.empty();
+    bool copy = own_jail && s.copy;
+    if (s.copy && !copy) {
+        errno = EINVAL;
+        return -1;
+    }
     if constexpr (!board::kExecveat)
-        if (own_jail && !own_jail_names(s, jail))
+        if (own_jail && !(copy ? copy_jail_names(s, jail) : own_jail_names(s, jail)))
             return -1;
     pid_t parent = getpid();
     pid_t pid = fork();
@@ -244,12 +340,15 @@ pid_t svc_spawn(const SvcSpawn& s)
     int cur = getpriority(PRIO_PROCESS, 0);
     if ((errno || cur < s.nice) && setpriority(PRIO_PROCESS, 0, s.nice) != 0)
         child_exit(113, "setpriority");
+    if constexpr (!board::kExecveat) {
+        if (copy)
+            copy_jail_enter(s, jail, exe, cap_d[0].inheritable);
+        else if (own_jail)
+            own_jail_enter(s, jail);
+    }
     for (const Lim& l : lims)
         if (syscall(SYS_prlimit64, 0, l.res, l.v, nullptr) != 0)
             child_exit(114, "prlimit");
-    if constexpr (!board::kExecveat)
-        if (own_jail)
-            own_jail_enter(s, jail);
     if (!s.root.empty() && chroot(own_jail ? "." : s.root.c_str()) != 0)
         child_exit(118, "chroot");
     if (!s.root.empty() && chdir("/") != 0)
@@ -293,7 +392,7 @@ pid_t svc_spawn(const SvcSpawn& s)
     if (caps && syscall(SYS_capset, &cap_h, cap_d) != 0)
         child_exit(125, "capset");
     for (int k : s.ambient)
-        if (prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, (unsigned long)k, 0, 0) != 0)
+        if (!copy && prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, (unsigned long)k, 0, 0) != 0)
             child_exit(126, "ambient");
     errno = 0;
     if (s.pdeath && (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent))
@@ -312,14 +411,14 @@ pid_t svc_spawn(const SvcSpawn& s)
         syscall(SYS_execveat, exe, "", argv.data(), envp.data(), AT_EMPTY_PATH);
         child_exit(127, "execveat");
     } else {
-        struct stat r, p, f;
+        struct stat r, p, f = jail.prog;
         const char* path = own_jail ? jail.at : s.path.c_str();
         errno = 0;
         if (lstat("/", &r) != 0 || r.st_uid != 0 || (r.st_mode & (S_IWGRP | S_IWOTH)))
             child_exit(123, "jail root");
         if (own_jail && (r.st_dev != jail.root.st_dev || r.st_ino != jail.root.st_ino))
             child_exit(137, "jail own root");
-        if (lstat(path, &p) != 0 || fstat(exe, &f) != 0 || !S_ISREG(p.st_mode) || p.st_dev != f.st_dev ||
+        if (lstat(path, &p) != 0 || (!copy && fstat(exe, &f) != 0) || !S_ISREG(p.st_mode) || p.st_dev != f.st_dev ||
             p.st_ino != f.st_ino)
             child_exit(122, "exe identity");
         execve(path, argv.data(), envp.data());

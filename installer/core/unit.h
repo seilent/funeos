@@ -47,7 +47,7 @@ constexpr uint16_t kInitPid = 0xd002, kInitBcd = 0x206;
 constexpr const char* kDownloadMax = "804481024";
 constexpr const char* kBrand = "HiBy";
 constexpr const char* kDevice = "M500_MIKU";
-constexpr const char* kFwProp = "ro.build.display.id";
+constexpr const char* kFwProp = "ro.build.version.subversion";
 constexpr const char* kPartSha = "head -c {0} /dev/block/by-name/{1} | sha256sum";
 }
 

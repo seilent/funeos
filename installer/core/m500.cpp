@@ -20,7 +20,7 @@ constexpr size_t kChunk = 4 * kSyncDataMax;
 constexpr const char* kUserdata = "userdata";
 constexpr char kFormatMark[] = "funeos-userdata-format-1";
 constexpr size_t kFormatMarkLen = 4096;
-constexpr const char* kInstallFw = "1.40";
+constexpr const char* kInstallFw = "1.41";
 const char* const kParts[] = {"boot", "init_boot"};
 const char* const kEntries[] = {"boot", "initboot"};
 const char* const kProps[] = {"ro.product.brand", "ro.product.device", "ro.serialno", "ro.boot.slot_suffix",
@@ -36,7 +36,7 @@ struct StockRow {
 const StockRow kStock[] = {
     {"1.10", 100663296, 8388608, "5e6c3007c9b3190ee3a41355eee5af94de9a8535ea3234d21dd9e20cbb6d3f80",
      "93772f4cc558903417ac0a80c7092ca5f023bf91a5a25e8acb077066bf7286a9"},
-    {"1.40", 100663296, 8388608, "8aecf040936c1222b2d032ed0cd953c6fdaf0512a1955553452b7f44c850aed6",
+    {"1.41", 100663296, 8388608, "8aecf040936c1222b2d032ed0cd953c6fdaf0512a1955553452b7f44c850aed6",
      "41de0c8b86a0fe698ee31cb8cd22d2e60742c1acaf12b75f1cbe2825ac15d5f0"}};
 
 bool row_set(const StockRow& r) { return strlen(r.boot_sha) == 64 && strlen(r.init_sha) == 64; }

@@ -3433,7 +3433,8 @@ private:
         explicit SaverHooks(App& app) : a(app) {}
         void after(Presenter&, int64_t& budget) override
         {
-            a.strips_put(budget);
+            if (a.t16_at_ < 0 || !a.saver_.moving(a.now_))
+                a.strips_put(budget);
             a.sv_np_put(budget, -1);
         }
         void posted(uint32_t seq) override { a.strips_posted(seq); }

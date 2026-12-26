@@ -478,17 +478,17 @@ template <class Fn, class T> struct Memo {
     }
 };
 
-uint32_t rb_of(uint32_t t) { return t >> 11 | (t & 31) << 16; }
+uint32_t rb_of(uint32_t t) { return (t & 0x3FF) | (t & 0x1FF800) << 5; }
 
 uint16_t bil_rows(const uint16_t* p0, const uint16_t* p1, int i, int fx5, int fy5)
 {
-    uint32_t wx0 = 32 - fx5, wx1 = fx5, wy0 = 32 - fy5, wy1 = fy5;
-    uint32_t a = p0[i], b = p0[i + 1], c = p1[i], d = p1[i + 1];
-    uint32_t top = rb_of(a) * wx0 + rb_of(b) * wx1, bot = rb_of(c) * wx0 + rb_of(d) * wx1;
-    uint32_t x = top * wy0 + bot * wy1 + (512u | 512u << 16);
-    uint32_t gt = (a >> 5 & 63) * wx0 + (b >> 5 & 63) * wx1, gb = (c >> 5 & 63) * wx0 + (d >> 5 & 63) * wx1;
-    uint32_t g = (gt * wy0 + gb * wy1 + 512) >> 10;
-    return (uint16_t)((x >> 10 & 63) << 11 | g << 5 | x >> 26);
+    uint32_t wx = (uint32_t)fx5, wy = (uint32_t)fy5;
+    uint32_t a = spread565(p0[i]), c = spread565(p1[i]);
+    uint32_t top = (a << 5) + (spread565(p0[i + 1]) - a) * wx, bot = (c << 5) + (spread565(p1[i + 1]) - c) * wx;
+    uint32_t x = rb_of(top), g = top >> 21;
+    x = (x << 5) + (rb_of(bot) - x) * wy + (512u | 512u << 16);
+    g = (g << 5) + ((bot >> 21) - g) * wy + 512;
+    return (uint16_t)(x >> 26 << 11 | g >> 10 << 5 | (x >> 10 & 31));
 }
 
 #ifdef FD_MIP_X888

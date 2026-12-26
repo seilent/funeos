@@ -5000,7 +5000,7 @@ void SvcManager::writer_loop()
             pf.push_back({ev ? p.first->data->fd() : -1, ev, 0});
             pf.push_back({p.first->ctl->want_write() ? p.first->ctl->fd() : -1, POLLOUT, 0});
         }
-        int n = ::poll(pf.data(), (nfds_t)pf.size(), more ? 0 : 1000);
+        int n = ::poll(pf.data(), (nfds_t)pf.size(), more ? 0 : live.empty() ? -1 : 1000);
         if (n < 0 && errno != EINTR)
             usleep(10000);
         drain(wake_);

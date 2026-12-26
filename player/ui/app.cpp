@@ -29103,8 +29103,10 @@ void App::style_verb_act(int64_t now)
             log_info("funeos: style queue act %d row %u slot %u track %u %s at %lld\n", (int)k, (unsigned)v.item,
                      (unsigned)slot, (unsigned)v.id, ok ? "done" : "refused", (long long)now);
             style_.fold_close(now);
-            if (ok)
+            if (ok) {
+                style_.rows_hand(v.id);
                 poll_player(now);
+            }
             return;
         }
         std::string origin;

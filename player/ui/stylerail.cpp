@@ -1286,7 +1286,7 @@ constexpr int kPullSide = kPullX1 - px_of(tok::rail_contentX0);
 constexpr fx kHeroPart = kOne / 100 * 55;
 constexpr int kHeroUnder = px_of(tok::rail_homeArtistBaseline) + px_of(tok::rail_homeSubLine) + kPullSide +
                            px_of(tok::rail_timesGap);
-constexpr int kNameOut = 200, kNameGap = 20;
+constexpr int kTimeOut = 120, kNameOut = 200, kNameGap = 20;
 constexpr int kPullLeast = 60, kPullPace = 20, kBedTap = 200, kPullCatch = 64, kPullTick = 16;
 constexpr int kPowerMs = ms_of(tok::input_knobHoldLongMs) - ms_of(tok::input_knobHoldMs),
               kPowerLag = 2 * ms_of(tok::rail_stripLag), kPowerLate = ms_of(tok::input_knobHoldMs);
@@ -5957,13 +5957,77 @@ int64_t Style::swap_end(int k) const
         int p = k + tm_.shift;
         bool both = p >= 0 && p < set_rows(a.now) && k < set_rows(b.now);
         bool holds = both && same_row(a.now, p, b.now, k);
+        if (!tm_.shift)
+            return holds ? -1 : tm_.at + gap + rp_.end;
         return holds || (tm_.shift && !both) ? -1 : tm_.at + gap * (kNpQuads + k) + ms;
     }
     if (rv_.at < 0 || rv_.to < 0)
         return -1;
     const Slot &a = slots_[line_slot_], &b = slots_[rv_.to];
     bool holds = k < set_rows(a.now) && k < set_rows(b.now) && same_row(a.now, k, b.now, k);
-    return holds ? -1 : rv_.at + gap * k + ms;
+    return holds ? -1 : rv_.end;
+}
+
+const Style::RowsPlan* Style::plan_at(int64_t now, int64_t& t) const
+{
+    if (rv_.at >= 0 && rv_.to >= 0) {
+        t = rows_t(now);
+        return &rp_;
+    }
+    t = std::min(now, tm_.end) - tm_.at - ms_of(tok::rail_swapGap);
+    return tm_.at >= 0 && !tm_.shift ? &rp_ : nullptr;
+}
+
+bool Style::plan_time(int k, bool carried, int64_t now, int& x, fx& p, bool& late) const
+{
+    int64_t t = 0;
+    const RowsPlan* r = plan_at(now, t);
+    int ms = ms_of(tok::rail_answerMs);
+    x = 0;
+    if (!r || k >= r->n || r->to[k] == k)
+        return true;
+    auto part = [&](int64_t from) { return soft(std::clamp<int64_t>(t - from, 0, ms), ms); };
+    bool leaves = r->to[k] == kRowAway, comes = r->from[k] == kRowAway;
+    if (leaves && comes && carried)
+        return false;
+    if (comes && (!leaves || t < r->new_at[k])) {
+        int from = leaves ? r->old_at[k] : 0;
+        x = fx_round(fx_mul(fx_int(kTimeOut), part(from)));
+        p = 0;
+        late = false;
+        return t < from + ms;
+    }
+    int from = comes ? r->new_at[k] : r->back;
+    if (!leaves)
+        return true;
+    x = fx_round(fx_mul(fx_int(kTimeOut), kOne - part(from)));
+    p = kOne;
+    late = true;
+    return t >= from;
+}
+
+void Style::lean_ops(Frame& f, int from, int d, Rect cut) const
+{
+    constexpr int kMost = 8;
+    int n = std::min(f.n - from, kMost);
+    if (d <= 0 || n <= 0)
+        return;
+    Op was[kMost];
+    std::copy(f.ops + from, f.ops + from + n, was);
+    f.n = from;
+    if (d >= cut.x1)
+        return;
+    Tilt t = tilt_of(d, cut.x1);
+    for (int i = 0; i < n; i++) {
+        Op& o = was[i];
+        Rect at = o.kind == OpKind::Quad ? xform_bounds(o.xf, o.src) : o.src, r = at.intersect(o.clip).intersect(cut);
+        if (r.empty() || cut.x1 - r.x0 <= t.slide)
+            continue;
+        if (o.kind == OpKind::Fill)
+            tilt_fill(f, o, r, t, true, cut);
+        else if (same_rect(r, at) || trim_src(o, r, 0))
+            tilt_quad(f, o, t, true, cut);
+    }
 }
 
 Rect Style::next_drawn(int k, int64_t now) const
@@ -6039,7 +6103,7 @@ void Style::next_ops(Frame& f, uint16_t first, int side, int64_t now) const
     static_assert(3 * kLineRoles <= kNextIds, "a track change's lines take the ids before the rows' in their Group");
     const Side& sd = sides_[side];
     PullPose pose = pull_pose(side, now);
-    int rx0 = px_of(tok::rail_x0), gap = ms_of(tok::rail_swapGap), ms = ms_of(tok::rail_pageMs), d = pose.d;
+    int rx0 = px_of(tok::rail_x0), ms = ms_of(tok::rail_pageMs), d = pose.d;
     int small = kNextSide * (kNpSide - d) / kNpSide, tdx = small - kNextSide, room = d ? px_of(tok::rail_timesGap) : 0;
     int tx = px_of(tok::rail_nextTextX) + tdx, x1 = px_of(tok::rail_contentX1) - d;
     Rect clip{kScreen.x0, std::max(kNextTop - d + fold_dy(side, -1, now), px_of(tok::rail_statusH)), d ? x1 : rx0,
@@ -6048,7 +6112,12 @@ void Style::next_ops(Frame& f, uint16_t first, int side, int64_t now) const
     Op* g = f.add(OpKind::Group, (uint16_t)(first + kOpNpRows));
     if (!g)
         return;
+    int64_t pt = 0;
+    const RowsPlan* plan = plan_at(now, pt);
+    int hinge = open_left(now);
     g->clip = lines ? Rect{kScreen.x0, kScreen.y0, rx0, clip.y1} : clip;
+    if (plan)
+        g->clip.x1 = std::max(g->clip.x1, hinge);
     uint16_t id = (uint16_t)(first + kNextIds), layer = (uint16_t)(kStyL0 + side);
     bool text = !sd.narrow;
     Count count = text ? counting(now) : Count{};
@@ -6103,6 +6172,39 @@ void Style::next_ops(Frame& f, uint16_t first, int side, int64_t now) const
             part(b, k, y, pb[i], i, p, true);
         }
     };
+    auto leans = [&](int set, int k, int wide, int lean) {
+        int y = next_y(wide, pose), tw = d ? next_time_w(slots_[set], k) : 0, n0 = f.n;
+        Rect row{kScreen.x0, y, std::max(clip.x1, hinge), y + kNextRowH};
+        row = row.intersect({kScreen.x0, clip.y0, row.x1, clip.y1});
+        if (lean >= hinge || row.empty())
+            return;
+        next_row_ops(f, id, layer, set, k, y, row, false, 256, 0, small);
+        if (text) {
+            Rect left = tw > 0 ? row.intersect({kScreen.x0, y, x1 - tw - room, y + kNextRowH}) : row;
+            next_row_ops(f, id, layer, set, k, y, left, true, 256, row_song(slots_[set].now, k) ? tdx : 0);
+        }
+        if (text && tw > 0)
+            next_row_ops(f, id, layer, set, k, y, row.intersect({x1 - tw, y, x1, y + kNextRowH}), true, 256, -d);
+        lean_ops(f, n0, lean, {kScreen.x0, clip.y0, hinge, clip.y1});
+    };
+    auto place = [&](int k) { return next_row(k).y0 + (tm_.at < 0 ? fold_dy(side, k, now) : 0); };
+    auto planned = [&](int a, int b) {
+        int in = ms_of(tok::rail_panelMs);
+        auto share = [&](int at, int len) { return soft(std::clamp<int64_t>(pt - at, 0, len), len); };
+        for (int k = 0; k < plan->n; k++) {
+            int j = plan->to[k];
+            fx p = share(plan->old_at[k], plan->old_ms[k]);
+            if (j == kRowAway)
+                leans(a, k, place(k), fx_round(fx_mul(fx_int(hinge), p)));
+            else if (j >= 0)
+                rest(b, j, fx_round(fx_lerp(fx_int(place(k)), fx_int(place(j)), p)), std::min(j, k), std::max(j, k));
+        }
+        for (int j = 0; j < plan->n; j++)
+            if (plan->from[j] == kRowAway)
+                leans(b, j, place(j), fx_round(fx_mul(fx_int(hinge), kOne - share(plan->new_at[j], in))));
+        for (int k = plan->n; k < set_rows(slots_[b].now); k++)
+            rest(b, k, place(k), k, k);
+    };
     int64_t t = tm_.at >= 0 ? std::min(now, tm_.end) - tm_.at : 0;
     int strip = ms_of(tok::rail_pageMs), lag = ms_of(tok::rail_stripLag), dy = 0;
     if (tm_.at >= 0 && tm_.shift)
@@ -6125,7 +6227,7 @@ void Style::next_ops(Frame& f, uint16_t first, int side, int64_t now) const
     }
     if (tm_.at >= 0 && text) {
         const Slot &a = slots_[tm_.from], &b = slots_[tm_.to];
-        int na = set_rows(a.now), nb = set_rows(b.now), s = tm_.shift, from = kNpQuads * gap;
+        int na = set_rows(a.now), nb = set_rows(b.now), s = tm_.shift;
         if (s) {
             for (int p = 0; p < na; p++) {
                 int y = next_row(p).y0 + dy, j = p - s;
@@ -6140,24 +6242,10 @@ void Style::next_ops(Frame& f, uint16_t first, int side, int64_t now) const
                     rest(tm_.to, j, next_row(p).y0 + dy, std::min(p, j), std::max(p, j));
             }
         } else {
-            for (int k = 0; k < std::max(na, nb); k++) {
-                int y = next_row(k).y0;
-                if (k < na && k < nb && same_row(a.now, k, b.now, k))
-                    rest(tm_.from, k, y, k, k);
-                else
-                    swap(tm_.from, k, tm_.to, k, y, t, from + gap * k);
-            }
+            planned(tm_.from, tm_.to);
         }
     } else if (rv_.at >= 0 && rv_.to >= 0) {
-        int64_t rt = now - rv_.at;
-        const Slot &a = slots_[line_slot_], &b = slots_[rv_.to];
-        for (int k = 0, na = set_rows(a.now), nb = set_rows(b.now); k < std::max(na, nb); k++) {
-            int y = next_row(k).y0 + fold_dy(side, k, now);
-            if (k < na && k < nb && same_row(a.now, k, b.now, k))
-                rest(rv_.to, k, y, k, k);
-            else
-                swap(line_slot_, k, rv_.to, k, y, rt, gap * k);
-        }
+        planned(line_slot_, rv_.to);
     } else if (tm_.at < 0) {
         for (int k = 0, n = set_rows(slots_[line_slot_].now); k < n; k++)
             rest(line_slot_, k, next_row(k).y0 + fold_dy(side, k, now), k, k);
@@ -6211,7 +6299,7 @@ Style::Count Style::counting(int64_t now) const
     if (tm_.at >= 0)
         return run(tm_.from, tm_.to, slots_[tm_.from].second, tm_.at);
     if (rv_.at >= 0 && rv_.to >= 0)
-        return run(line_slot_, rv_.to, slots_[line_slot_].second, rv_.at);
+        return run(line_slot_, rv_.to, slots_[line_slot_].second, now - rows_t(now));
     return seek_runs(now) ? run(line_slot_, line_slot_, sk_.from, sk_.at) : Count{};
 }
 
@@ -6279,23 +6367,26 @@ void Style::next_times(Frame& f, uint16_t& id, int side, const Count& c, Rect cl
         int64_t from = k < set_rows(sa.now) ? next_secs(sa, k, c.second) : -1;
         int64_t to = k < set_rows(sb.now) ? next_secs(sb, k, sb.second) : -1;
         bool both = from >= 0 && to >= 0;
-        if (!both && (c.half ? to : from) < 0)
+        int slip = 0;
+        fx p = c.p;
+        bool late = c.half;
+        if (!plan_time(k, !menu_d(now), now, slip, p, late) || (!both && (late ? to : from) < 0))
             continue;
-        std::string s = next_text(both ? count_at(from, to, c.p) : c.half ? to : from);
+        std::string s = next_text(both ? count_at(from, to, p) : late ? to : from);
         std::string last = to >= 0 ? next_text(to) : std::string();
         int base = y + px_of(tok::rail_nextTitleBaseline);
         size_t same = 0;
         while (same < std::min(s.size(), last.size()) && s[same] == last[same])
             same++;
-        if (c.a != c.b && last.size() == s.size() && same > 0) {
+        if (c.a != c.b && last.size() == s.size() && same > 0 && !slip) {
             int cut = x1 - (times_w64(std::string_view(s).substr(same)) + 63) / 64;
             Rect head = line.intersect({x1 - next_time_w(sb, k), y, cut, y + kNextRowH});
             next_row_ops(f, id, (uint16_t)(kStyL0 + side), c.b, k, y, head, true, 256, -d);
             count_ops(f, id, s.substr(same), x1, base, true, line, roles_.text2);
         } else {
-            count_ops(f, id, s, x1, base, true, line, roles_.text2);
+            count_ops(f, id, s, x1 + slip, base, true, line, roles_.text2);
         }
-        count_ops(f, id, s, x1, base, true, on, rgb, a);
+        count_ops(f, id, s, x1 + slip, base, true, on, rgb, a);
     }
 }
 
@@ -6444,33 +6535,31 @@ void Style::narrow_rows_ops(Frame& f, uint16_t first, uint16_t layer, int a, int
         quad(id, {kScreen.x0, r.y0, rx0, r.y1}, kNextTop - r.y0, clip);
         return;
     }
-    int64_t t = now - rv_.at;
-    int ms = ms_of(tok::rail_pageMs), gap = ms_of(tok::rail_swapGap);
+    int64_t t = rows_t(now);
+    int in = ms_of(tok::rail_panelMs), hinge = open_left(now);
     const Slot &sa = slots_[line_slot_], &sb = slots_[rv_.to];
-    for (int k = 0, na = set_rows(sa.now), nb = set_rows(sb.now); k < std::min(std::max(na, nb), kNextRest); k++) {
-        int y = next_row(k).y0;
-        if (k < na && k < nb && same_row(sa.now, k, sb.now, k)) {
-            still(1 - nshow_, sb, k);
-            continue;
-        }
-        Rect ba[4], bb[4];
-        next_parts(sa, k, y, ba, tx, edge_of(sd));
-        next_parts(sb, k, y, bb, tx, edge_of(sd));
-        fx p = soft(std::clamp<int64_t>(t - gap * k, 0, ms), ms);
-        auto ride = [&](const Slot& sl, Rect* b, int i) {
-            int x = i < 3 && row_song(sl.now, k) ? dx : 0;
-            b[i].x0 += x;
-            b[i].x1 = x && !b[3].empty() ? std::min(b[i].x1 + x, b[3].x0) : b[i].x1 + x;
-            return x;
-        };
-        for (int i = 1; i < (bare ? 3 : 4); i++) {
-            if (!ba[i].empty())
-                if (int x = ride(sa, ba, i); !ba[i].empty())
-                    row(nshow_, k, y - fx_round(fx_mul(fx_int(ba[i].y1 - ba[i].y0), p)), ba[i], x);
-            if (!bb[i].empty())
-                if (int x = ride(sb, bb, i); !bb[i].empty())
-                    row(1 - nshow_, k, y + fx_round(fx_mul(fx_int(bb[i].y1 - bb[i].y0), kOne - p)), bb[i], x);
-        }
+    auto ride = [&](int region, const Slot& sl, int k, int y, fx lean) {
+        int n0 = f.n, off = fx_round(fx_mul(fx_int(hinge), lean)), cut = rx0;
+        Rect r = narrow_rows(region), b[4], src{kScreen.x0, r.y0 + k * kNextRowH, rx0, r.y0 + (k + 1) * kNextRowH};
+        bool song = (dx || bare) && row_song(sl.now, k);
+        next_parts(sl, k, y, b, tx, edge_of(sd));
+        if (song && !b[3].empty())
+            cut = b[3].x0;
+        quad(id++, src, y - src.y0, Rect{kScreen.x0, y, cut, y + kNextRowH}.intersect(clip), song ? dx : 0);
+        if (cut < rx0 && !bare)
+            quad(id++, src, y - src.y0, Rect{cut, y, rx0, y + kNextRowH}.intersect(clip));
+        lean_ops(f, n0, off, {kScreen.x0, clip.y0, hinge, clip.y1});
+    };
+    auto share = [&](int at, int len) { return soft(std::clamp<int64_t>(t - at, 0, len), len); };
+    for (int k = 0; k < std::min(rp_.n, kNextRest); k++) {
+        int j = rp_.to[k], y = next_row(k).y0;
+        fx p = share(rp_.old_at[k], rp_.old_ms[k]);
+        if (j == kRowAway)
+            ride(nshow_, sa, k, y, p);
+        else if (j >= 0)
+            ride(1 - nshow_, sb, j, fx_round(fx_lerp(fx_int(y), fx_int(next_row(j).y0), p)), 0);
+        if (rp_.from[k] == kRowAway)
+            ride(1 - nshow_, sb, k, y, kOne - share(rp_.new_at[k], in));
     }
 }
 

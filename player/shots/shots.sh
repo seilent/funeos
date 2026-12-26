@@ -1132,7 +1132,12 @@ stylemotion_list+=(npspace=style:np:1000:1:play:pos110:clock:upnext:moves:npspac
     npmenu=style:np:1000:1:play:pos110:clock:upnext:moves:npmenu:still:accentoff:$hold_scheme
     npvol=style:np:1000:1:play:pos110:clock:upnext:moves:npvol:still:accentoff:$hold_scheme
     nphold=style:np:1000:1:play:pos110:clock:upnext:moves:nphold:still:accentoff:$hold_scheme
-    nprowhold=style:np:1000:1:play:pos110:clock:upnext:moves:nprowhold:still:accentoff:$hold_scheme)
+    nprowhold=style:np:1000:1:play:pos110:clock:upnext:moves:nprowhold:still:accentoff:$hold_scheme
+    rowsnext=style:np:1000:1:play:pos110:clock:upnext:moves:rowsnext:still:accentoff:$hold_scheme
+    rowsmove=style:np:1000:1:play:pos110:clock:upnext:moves:rowsmove:still:accentoff:$hold_scheme
+    rowstwice=style:np:1000:1:play:pos110:clock:upnext:moves:rowstwice:still:accentoff:$hold_scheme
+    rowsadd=style:np:1000:1:play:pos110:clock:upnext:moves:rowsadd:still:accentoff:$hold_scheme
+    rowselse=style:np:1000:1:play:pos110:clock:upnext:moves:rowselse:still:accentoff:$hold_scheme)
 [[ $board == m500 ]] &&
     stylemotion_list+=(npdynspace=style:np:1000:1:play:pos110:clock:upnext:moves:npspace:still:accentoff:dynamic:teal
         npdynnext=style:np:1000:1:play:pos110:clock:upnext:moves:npnext:still:accentoff:dynamic:teal)

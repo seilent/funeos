@@ -1257,6 +1257,7 @@ public:
     const Verbs& verbs() const { return fold_.v; }
     int verb_lit() const;
     int verb_row() const { return verb_act_; }
+    void rows_hand(uint32_t track) { row_hand_ = track; }
     void verb_album(uint32_t album, int64_t now);
     void verb_artist(uint32_t artist, int64_t now);
     void press(int key, int64_t now);
@@ -1633,7 +1634,13 @@ private:
     struct RowsMove {
         int64_t asked = -1, at = -1, end = -1;
         int to = -1, next = -1;
+        int64_t hurry = -1;
         bool said = false, narrow = false;
+    };
+    static constexpr int kRowAway = -1, kRowNone = -2;
+    struct RowsPlan {
+        int n = 0, back = 0, end = 0;
+        int to[kNextRows], from[kNextRows], old_at[kNextRows], old_ms[kNextRows], new_at[kNextRows];
     };
     struct SeekRun {
         int64_t at = -1, from = 0, pos = 0, fed = -1;
@@ -3226,6 +3233,12 @@ private:
     }
     bool press_waits() const { return tm_.at >= 0 && press_.lift > tm_.at; }
     int press_set() const { return press_.carry && tm_.at >= 0 && !press_waits() ? tm_.from : next_set(); }
+    void rows_plan(const Now& a, const Now& b, int n);
+    const RowsPlan* plan_at(int64_t now, int64_t& t) const;
+    bool plan_time(int k, bool carried, int64_t now, int& x, fx& p, bool& late) const;
+    void rows_hurry(int64_t now);
+    int64_t rows_t(int64_t now) const;
+    void lean_ops(Frame& f, int from, int d, Rect cut) const;
     void rows_ask(const Now& nw, int64_t now);
     void rows_step(int64_t now);
     void rows_land(int64_t now);
@@ -3516,6 +3529,8 @@ private:
     bool rx_lines_ = false;
     TrackMove tm_;
     RowsMove rv_;
+    RowsPlan rp_;
+    uint32_t row_hand_ = kNone;
     RailDrag rd_;
     SeekRun sk_;
     Target next_t_;
@@ -3793,6 +3808,7 @@ struct NoStyle {
     const Verbs& verbs() const;
     int verb_lit() const;
     int verb_row() const;
+    void rows_hand(uint32_t track);
     void verb_album(uint32_t album, int64_t now);
     void verb_artist(uint32_t artist, int64_t now);
     void play_failed(uint32_t id);

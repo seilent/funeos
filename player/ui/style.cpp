@@ -698,6 +698,7 @@ void Style::prepare(int64_t now)
                 log_info("funeos: style move track next %d at %lld\n", to, (long long)now);
             } else if (rv_.to >= 0) {
                 rv_.next = to;
+                rows_hurry(now);
                 log_info("funeos: style move track waits for the rows at %lld\n", (long long)now);
             } else {
                 track_ask(to, now);
@@ -819,6 +820,8 @@ void Style::prepare(int64_t now)
     bool sets = !same_rows(shown_.now, nw), moves = sets && rows_moved(shown_.now, nw);
     bool np_up = sides_[front_].screen == (int)Screen::Np, calm = tm_.to < 0 && rv_.to < 0;
     bool held = moves && ((tm_.at >= 0 && tm_.next < 0) || rv_.at >= 0 || (np_up && calm && (busy() || rd_.on)));
+    if (moves && rv_.at >= 0)
+        rows_hurry(now);
     auto keep_rows = [](Now& to, const Now& from) {
         std::copy(std::begin(from.ahead), std::end(from.ahead), std::begin(to.ahead));
         to.next_n = from.next_n;
@@ -1055,8 +1058,9 @@ void Style::prepare(int64_t now)
             tm_.key = tint_to_.key;
             LinePart was[kLineRoles], is[kLineRoles];
             LineWipe wipe[kLineRoles];
-            int gaps = kNpLines + std::min(std::max(na, nb), seen) - 1;
-            int queue = on_np && !tm_.shift ? ms_of(tok::rail_swapGap) * gaps + ms_of(tok::rail_pageMs) : 0;
+            if (!tm_.shift)
+                rows_plan(fn, tn, std::min(std::max(na, nb), seen));
+            int queue = on_np && !tm_.shift ? ms_of(tok::rail_swapGap) + rp_.end : 0;
             int card = pr_.on ? (kLineRoles - 1) * ms_of(tok::rail_swapGap) + ms_of(tok::rail_wipeMs) : 0;
             tm_.end = now + std::max({ms_of(tok::rail_pageMs) + ms_of(tok::rail_stripLag), queue, card,
                                       line_wipes(on_np, was, is, wipe)});
@@ -7967,6 +7971,100 @@ void Style::rows_ask(const Now& nw, int64_t now)
     log_info("funeos: style move rows asked %d to %d at %lld\n", line_slot_, spare, (long long)now);
 }
 
+void Style::rows_plan(const Now& a, const Now& b, int n)
+{
+    constexpr int kUp = 80, kSpread = 40, kGone = 240, kFresh = 220;
+    int slide = ms_of(tok::rail_panelMs), gap = ms_of(tok::rail_swapGap);
+    int na = set_rows(a), nb = set_rows(b), pair[kNextRows], best = 0, most = -1;
+    uint32_t hand = std::exchange(row_hand_, kNone);
+    bool used[kNextRows] = {};
+    for (int k = 0; k < kNextRows; k++) {
+        pair[k] = kRowNone;
+        for (int j = 0; k < na && pair[k] < 0 && j < nb; j++)
+            if (!used[j] && same_row(a, k, b, j)) {
+                pair[k] = j;
+                used[j] = true;
+            }
+    }
+    for (int set = 0; set < 1 << kNextRows; set++) {
+        int last = -1, count = 0;
+        for (int k = 0; k < kNextRows && count >= 0; k++) {
+            if (!(set >> k & 1))
+                continue;
+            bool holds = pair[k] > last && !(hand != kNone && row_song(a, k) && a.ahead[k].track == hand);
+            last = pair[k];
+            count = holds ? count + 1 : -1;
+        }
+        if (count > most) {
+            most = count;
+            best = set;
+        }
+    }
+    RowsPlan& p = rp_ = RowsPlan{};
+    p.n = n;
+    int left = n, into = -1, sum = 0, slid = 0;
+    for (int k = 0; k < kNextRows; k++) {
+        p.from[k] = k < n && k < nb ? kRowAway : kRowNone;
+        p.old_at[k] = p.new_at[k] = 0;
+        p.old_ms[k] = slide;
+    }
+    for (int k = 0; k < kNextRows; k++) {
+        bool stays = best >> k & 1;
+        p.to[k] = k >= n || k >= na ? kRowNone : stays && pair[k] < n ? pair[k] : kRowAway;
+        if (p.to[k] >= 0)
+            p.from[p.to[k]] = k;
+        if (p.to[k] >= 0 && p.to[k] != k) {
+            sum += p.to[k] - k;
+            slid++;
+        }
+        if (k < n && k < na && !stays && left == n) {
+            left = k;
+            into = pair[k] >= 0 && pair[k] < n ? pair[k] : -1;
+        }
+    }
+    bool moved = into >= 0, adds = slid && !moved && sum > 0;
+    int far = moved ? std::abs(into - left) : n - 1 - left, turn = 0, came = 0;
+    p.back = adds    ? kFresh
+             : !slid ? kGone
+                     : std::max(kUp + 100 + gap * std::max(0, far - 1), moved ? kGone : 0);
+    for (int k = 0; k < n; k++) {
+        bool rests = p.to[k] == k;
+        int order = moved && into < left ? left - k - 1 : k - left - 1;
+        if (!slid && !rests) {
+            p.old_at[k] = gap * turn;
+            p.old_ms[k] = kGone;
+            p.new_at[k] = gap * turn++ + kGone;
+        } else if (adds) {
+            p.old_at[k] = kSpread * (n - 1 - k);
+            p.old_ms[k] = p.to[k] < 0 ? kGone : slide;
+        } else if (!rests && k != left) {
+            p.old_at[k] = kUp + gap * std::max(0, order);
+        } else if (moved) {
+            p.old_ms[k] = kGone;
+        }
+        if (slid && p.from[k] == kRowAway)
+            p.new_at[k] = p.back + gap * came++;
+        if (p.to[k] != kRowNone && !rests)
+            p.end = std::max(p.end, p.old_at[k] + p.old_ms[k]);
+        if (p.from[k] == kRowAway)
+            p.end = std::max(p.end, p.new_at[k] + slide);
+    }
+}
+
+void Style::rows_hurry(int64_t now)
+{
+    if (rv_.at < 0 || rv_.hurry >= 0 || now >= rv_.end)
+        return;
+    rv_.hurry = now;
+    rv_.end = now + (rv_.end - now + 2) / 3;
+    log_info("funeos: style move rows hurry at %lld end %lld\n", (long long)now, (long long)rv_.end);
+}
+
+int64_t Style::rows_t(int64_t now) const
+{
+    return rv_.hurry < 0 || now <= rv_.hurry ? now - rv_.at : rv_.hurry - rv_.at + 3 * (now - rv_.hurry);
+}
+
 void Style::rows_step(int64_t now)
 {
     if (rv_.to < 0)
@@ -7988,8 +8086,8 @@ void Style::rows_step(int64_t now)
         int n = std::min(std::max(set_rows(slots_[line_slot_].now), set_rows(slots_[rv_.to].now)),
                          pull_due() ? kNextRows : kNextRest);
         rv_.at = now;
-        rv_.end = now + std::max(ms_of(tok::rail_swapGap) * std::max(n - 1, 0) + ms_of(tok::rail_pageMs),
-                                 ms_of(tok::rail_pageMs) + ms_of(tok::rail_stripLag));
+        rows_plan(slots_[line_slot_].now, slots_[rv_.to].now, n);
+        rv_.end = now + std::max(rp_.end, ms_of(tok::rail_pageMs) + ms_of(tok::rail_stripLag));
         if (np_pressed())
             press_paint();
         seq_++;

@@ -1497,6 +1497,12 @@ const std::vector<MotionCase>& motion_cases()
         {"npvol", 2000, np110_loud, {{600, {}, kKey, Ev::VolUp}, {700, {}, kKey, Ev::VolUpRelease}}},
         {"nphold", 2500, np110, {{600, {}, kKey, Ev::HoldLocked}}},
         {"nprowhold", 3000, np110, {motion_press(600, {H::Next, 1}, 600), vtap(1400, 3)}},
+        {"rowsnext", 3000, np110, {motion_press(600, {H::Next, 2}, 600), vtap(1400, 0)}},
+        {"rowsmove", 6000, np110,
+         {motion_press(600, {H::Next, 1}, 600), vtap(1400, 1), motion_press(3200, {H::Next, 0}, 600), vtap(4000, 2)}},
+        {"rowstwice", 3500, np110, {}},
+        {"rowsadd", 5000, np110, {}},
+        {"rowselse", 3500, np110, {}},
         {"pullnp", 4200, {S::Np, 1, true},
          join({{pull}, play_tap(1800), turn(2400, true), play_tap(2800), {motion_path(3400, 100, 900, 100, 900, 0)}})},
         {"pullhome", 3800, {S::Home, 1, true},
@@ -17961,6 +17967,29 @@ std::string fonts_dir();
                     pick_tap(end + 3600, "delete");
                 if (name == "rowfoldpinlate")
                     pick_tap(end + 6800, "pin to quickplay");
+                if (name == "rowstwice")
+                    for (int at : {600, 800})
+                        acts.push_back({end + at, [&player](int) {
+                                            std::vector<uint32_t> up = player.queue().upcoming(2);
+                                            if (up.size() > 1)
+                                                player.remove_at(up[1]);
+                                        }});
+                if (name == "rowsadd")
+                    for (int n : {1, 2})
+                        acts.push_back({end + (n == 1 ? 600 : 2600), [&player, n](int) {
+                                            uint32_t last = player.library() ? player.library()->tracks() : 0;
+                                            std::vector<uint32_t> add;
+                                            for (int i = 0; i < n && last > 8; i++)
+                                                add.push_back(last - (uint32_t)(n * 2 + i));
+                                            player.add(add, true, std::string());
+                                        }});
+                if (name == "rowselse")
+                    acts.push_back({end + 600, [&player](int) {
+                                        uint32_t last = player.library() ? player.library()->tracks() : 0;
+                                        if (last > 8)
+                                            player.play({last - 6, last - 5, last - 4, last - 3, last - 2}, 0,
+                                                        PlayIntent::InOrder);
+                                    }});
                 if (name == "rowfoldlists")
                     acts.push_back({end + 1600, [&app](int) {
                                         std::shared_ptr<const PlaylistSet> ls = app.link_lists();
@@ -19332,12 +19361,15 @@ std::string fonts_dir();
                         "800, 2500 ms; npnothing, with nothing playing: no input, 5000 ms; npphone: no input, 1500 "
                         "ms; npphonenext: the phone's next song at 800, its first again at 2400 and the next with no "
                         "cover at 4000, 6400 ms; npgrow: a tap on the hero at 600, 2000 ms; npshrink: an edge swipe at "
-                         "600, 2000 ms; "
+                        "600, 2000 ms; "
                         "npseek and npseekprev: seekhold's and seekprev's keys; npmenu: playmenu's inputs; npvol: "
                         "the volume at raw 215, VOL+ at 600 and released at 700, 2000 ms; nphold: a key press "
                         "with hold on at 600, 2500 "
-                        "ms; nprowhold: up next row 2 touched at 600 and lifted at 1200, its first action tapped "
-                        "at 1400, 3000 ms; "
+                        "ms; nprowhold: up next row 2 touched at 600 and lifted at 1200, its fourth icon (Remove) "
+                        "tapped at 1400, 3000 ms; rowsnext: next row 3's Play next at 1400, 3000 ms; rowsmove: "
+                        "row 2's Move up at 1400 and row 1's Move down at 4000, 6000 ms; rowstwice: row 2 removed "
+                        "at 600 and at 800, 3500 ms; rowsadd: one song added next at 600, two at 2600, 5000 ms; "
+                        "rowselse: another list played at 600, 3500 ms; "
                         "a Settings step below is the tap that the app's own style rows report: a pivot step scrolls "
                         "Settings to the named row's section, a row step taps the named row, a pick the choice of "
                         "the named word or, with no word, the first not marked; the next twelve open Settings from "

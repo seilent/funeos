@@ -33888,6 +33888,8 @@ void App::tick_at(int64_t now, bool frame_only)
             bd_warm();
         else if (mix_bands_due(now))
             mix_bands(now);
+        else if (over_ == Over::None && toast_.in_motion(now) && !move_.live() && !off_)
+            sprite_wake_ = now + 16;
         else if (prebuild_due(now) && now >= prebuild_at() && !menu_wait()) {
             sprite_wake_ = -1;
             prebuild(now);
@@ -38511,6 +38513,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
     drawn_at_ = now;
     home_scratch(now);
     Frame& f = backend_.next();
+    bool notice = toast_.in_motion(now);
     if (qp_front_) {
         bool moved = qp_.step(now);
         if (!front_dirty_ && !full_ && !moved && !qp_.animating(now)) {
@@ -38540,7 +38543,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
         h.s = rests ? &held : nullptr;
         ShowOpts o;
         o.commit = true;
-        o.late_warm = qp_.scrolling();
+        o.late_warm = qp_.scrolling() || notice;
         fd::Shown sh = show(f, home_src_, p, now, h, o);
         if (sh == fd::Shown::Held) {
             front_dirty_ = true;
@@ -38578,6 +38581,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
     tail_ops(f, now);
     ShowOpts o;
     o.commit = true;
+    o.late_warm = notice;
     retry_ = watermark_owed_ = false;
     ring_drawn_ = ra;
     PanHooks prep(*this);
@@ -59492,7 +59496,7 @@ void App::frame_at(int64_t now, Presenter& p)
         rebuild_quickplay();
 #ifdef FD_GL
     if (qp_front_ && !pan_wait_.on && prebuild_rest(now) && gpu_p_ && gpu_p_->gpu_up() &&
-        !menu_run_.stage && !peek_run_.stage && !qp_.scrolling() && qp_miss()) {
+        !menu_run_.stage && !peek_run_.stage && !qp_.scrolling() && !toast_.in_motion(now) && qp_miss()) {
         int cap = fonts_.budget(), press = fonts_.press_budget();
         uint64_t sent = backend_.stats().upload;
         int64_t q0 = prof::mono_ns();

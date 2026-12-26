@@ -79,7 +79,8 @@ public:
     void attach_card(const std::string& dir);
     void set_log(ChgLog* l) { log_ = l; }
     void set_gap(const M3uMoves* m) { gap_ = m; }
-    void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
+    void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {},
+                     std::shared_ptr<const KeyTable> keys = nullptr);
     void reread();
     void leave();
     uint32_t relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused,
@@ -151,6 +152,7 @@ private:
     const M3uMoves* gap_ = nullptr;
     std::string root_, data_;
     std::shared_ptr<const Snapshot> snap_;
+    std::shared_ptr<const KeyTable> keys_;
     std::vector<std::string> not_read_;
     std::map<std::string, Edit> edits_;
     ListWaits waits_;

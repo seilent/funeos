@@ -14,6 +14,7 @@
 #include "../lib/chglog.h"
 #include "../lib/hidden.h"
 #include "../lib/index.h"
+#include "../lib/library.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 
@@ -299,16 +300,18 @@ void PlaylistEdits::leave()
     rev_++;
 }
 
-void PlaylistEdits::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read)
+void PlaylistEdits::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read,
+                                std::shared_ptr<const KeyTable> keys)
 {
     snap_ = std::move(s);
+    keys_ = keys && keys->of(snap_) ? std::move(keys) : nullptr;
     not_read_ = std::move(not_read);
     PathRec rec;
     area_in_ = area() || (*board::kUserArea && snap_ && snap_->tracks() && snap_->path(snap_->tracks() - 1, rec) &&
                           area_rel(rec.path));
     for (auto& e : edits_)
         if (!e.second.gone)
-            e.second.d.resolve(snap_.get(), data_, not_read_);
+            e.second.d.resolve(snap_.get(), data_, not_read_, keys_.get());
     if (!edits_.empty())
         rev_++;
 }
@@ -435,7 +438,7 @@ bool PlaylistEdits::fill(Edit& e)
     e.adopted = status == 2;
     e.crc = crc32(raw.data(), raw.size());
     e.d.doc = status > 0 ? m3u_parse(raw, e.d.dir, root_of(source)) : M3u{};
-    e.d.resolve(snap_.get(), data_, not_read_);
+    e.d.resolve(snap_.get(), data_, not_read_, keys_.get());
     list_logged(*e.logged, m3u_rows(e.d.doc));
     return true;
 }
@@ -666,7 +669,7 @@ uint32_t PlaylistEdits::relink(const std::vector<M3uMove>& moved, bool fold, Log
             continue;
         }
         e.second.d.take(std::move(doc));
-        e.second.d.resolve(snap_.get(), data_, not_read_);
+        e.second.d.resolve(snap_.get(), data_, not_read_, keys_.get());
         save(e.second, by);
         n++;
     }

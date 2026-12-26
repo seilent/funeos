@@ -64950,7 +64950,7 @@ void App::apply_library(int64_t now)
         lyrics_offset_changed();
     part();
     hearts_.set_library(pending_, pending_not_read_, keys_);
-    pled_.set_library(pending_, pending_not_read_);
+    pled_.set_library(pending_, pending_not_read_, keys_);
     part();
     pending_.reset();
     turn_bump(TurnSite::Library);

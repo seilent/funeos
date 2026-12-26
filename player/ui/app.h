@@ -4663,7 +4663,10 @@ private:
     int word_want(const std::string& text, const TextStyle& st, uint32_t move, bool resident,
                   const WordPath& path = {});
     void words_rest(int64_t now);
+    bool page_words_due(int64_t now) const;
+    void page_words();
     void words_say(int64_t at);
+    void page_word_keep(int i);
     void words_tick();
     void words_free(uint32_t move);
     bool rest_finds(int item, const TextStyle& zs, int& a, int& b) const;
@@ -7008,7 +7011,7 @@ private:
         std::string text;
         TextStyle st;
         uint32_t move = 0, press = 0;
-        bool resident = false, rest = false, ready = false, hold = false, trim = false;
+        bool resident = false, rest = false, page = false, ready = false, hold = false, trim = false;
         int reach = 0, reach_gap = 0, gaps = 0;
         fx left = 0;
         uint64_t seen = 0, born = 0;
@@ -7018,6 +7021,8 @@ private:
     };
     static_assert(std::is_nothrow_move_constructible_v<WordSet>, "words_ growth keeps every set's rasters in place");
     static constexpr int kWordSlots = kWordIds / 2;
+    static constexpr size_t kPageWords = 4;
+    uint32_t page_words_seq_ = 0;
     static constexpr double kWordCutMargin = 4, kWordLevel0From = 31.0 / 64, kWordLevel1To = 33.0 / 64;
     static constexpr fx kWordRaster0From = kOne / 4;
     static constexpr int kWordParts = 12, kWordGapsSeen = 40, kMoveOpsMost = 32 + 2 * (Chrome::kMaxLabels + 1);

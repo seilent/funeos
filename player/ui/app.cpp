@@ -13816,6 +13816,7 @@ void App::repoint_list(const std::string& from, const std::string& to, const std
         marks_->set_through(to);
     if (in_stack(PageId::List) && m3u_fold(list_page_.source()) == m3u_fold(from))
         list_page_.rename(to, name);
+    page_words_seq_ = move_seq_ - 1;
     hub_.follow_list(from, to);
     if (in_stack(PageId::Playlists))
         playlists_.follow(from, to);
@@ -39644,10 +39645,13 @@ int64_t App::wake_step() const
     if (!style_on())
         take(jump_wake());
     if constexpr (board::kHomeWordsRest && !board::kWordResident)
-        if (!style_on() && forms_.word_morph && phase_ == Phase::Home && !pan_moving_ && !qp_front_ && !off_ &&
-            !saver_shown() && !lock_shown_ && press_from_ == PressFrom::None && !move_.live()) {
+        if (!style_on() && forms_.word_morph && !off_ && !saver_shown() && !lock_shown_ &&
+            press_from_ == PressFrom::None && !move_.live()) {
             int64_t at = std::max(now_ + 16, last_input_ + kQuietMs);
-            if ((w < 0 || at < w) && (rest_skip_ || (!rest_failed() && rest_missing())))
+            bool home = phase_ == Phase::Home && !pan_moving_ && !qp_front_;
+            bool page = (home || phase_ == Phase::Page) && page_words_seq_ != move_seq_ && page_settled();
+            bool words = home && (rest_skip_ || (!rest_failed() && rest_missing()));
+            if ((w < 0 || at < w) && (page || words))
                 take(at);
         }
     if (list_pic_.due && touch_down_ && !off_)
@@ -50351,7 +50355,12 @@ void App::words_rest(int64_t now)
                     item_page(focus_, hp);
         if (board::kWordResident && home) {
             word_want(items_[focus_].name, header_style(hp), 0, true);
+        } else if (kRestPair && phase_ == Phase::Page) {
+            if (page_words_due(now))
+                page_words();
         } else if (kRestPair && phase_ == Phase::Home && !pan_moving_ && !qp_front_) {
+            if (page_words_due(now))
+                page_words();
             if (press_from_ == PressFrom::None && now - last_input_ >= kQuietMs && !animating(false) &&
                 !rest_failed() && rest_missing())
                 home_rest_all();
@@ -50389,6 +50398,75 @@ void App::words_rest(int64_t now)
     words_tick();
 }
 
+bool App::page_words_due(int64_t now) const
+{
+    return board::kHomeWordsRest && !board::kWordResident && forms_.word_morph && page_words_seq_ != move_seq_ &&
+           !move_.live() && page_settled() && press_from_ == PressFrom::None &&
+           now - last_input_ >= kQuietMs && !animating(false);
+}
+
+void App::page_word_keep(int i)
+{
+    WordSet& set = words_[(size_t)i];
+    if (set.resident || set.path.on)
+        return;
+    set.page = set.resident = set.hold = true;
+    size_t kept = 0, old = words_.size();
+    for (size_t k = 0; k < words_.size(); k++) {
+        const WordSet& w = words_[k];
+        kept += w.page;
+        if (w.page && !w.move && !w.press && (old == words_.size() || w.seen < words_[old].seen))
+            old = k;
+    }
+    if (kept <= kPageWords || old == words_.size())
+        return;
+    word_drop(words_[old]);
+    words_.erase(words_.begin() + (long)old);
+}
+
+void App::page_words()
+{
+    page_words_seq_ = move_seq_;
+    std::vector<uint64_t> live;
+    for (size_t d = stack_.size(), n = 0; d-- > 0 && n < kPageWords; n++) {
+        PageId id = stack_[d].id;
+        const char* hw = header_word(id);
+        if (!hw || !*hw)
+            continue;
+        std::string text = hw;
+        TextStyle st = header_style(id);
+        WordPath path;
+        MorphSide a, b;
+        if (n == 0 && d > 0 && morph_pair(id, stack_[d - 1].id, false, a, b, path, &stack_[d])) {
+            text = a.text;
+            st = a.st;
+        } else {
+            fx x = 0, y = 0;
+            header_rest(id, x, y);
+            path = rest_path(x);
+        }
+        int i = word_find(text, st, path);
+        for (size_t k = 0; k < words_.size() && i < 0 && n > 0; k++)
+            if (words_[k].page && words_[k].text == text)
+                i = (int)k;
+        if (i < 0)
+            i = word_want(text, st, 0, false, path);
+        if (i < 0)
+            continue;
+        WordSet& w = words_[(size_t)i];
+        w.page = w.page || !w.resident;
+        w.resident = true;
+        live.push_back(w.born);
+    }
+    auto gone = [&](const WordSet& w) {
+        if (!w.page || w.move || w.press || std::find(live.begin(), live.end(), w.born) != live.end())
+            return false;
+        word_drop(w);
+        return true;
+    };
+    words_.erase(std::remove_if(words_.begin(), words_.end(), gone), words_.end());
+}
+
 void App::words_tick()
 {
     bool resident = false, rest = false;
@@ -50397,7 +50475,7 @@ void App::words_tick()
         bool waits = w.rest && !w.hold;
         if (!w.ready && waits && !rest && animating(false)) {
             rest_skip_ = true;
-        } else if (!w.ready && (w.move || w.rest || !resident) && !(waits && rest)) {
+        } else if (!w.ready && (w.move || w.hold || w.rest || !resident) && !(waits && rest)) {
             resident = resident || !w.move;
             int64_t at = prof::mono_ns();
             word_build(w);
@@ -52075,6 +52153,8 @@ void App::pull_prepare(int item, int64_t now)
                 settings_.open(prefs(), settings_info(), now);
             press_arm(to, (int)to, true);
         }
+    if (const char* hw = style_on() ? nullptr : header_word(to))
+        press_words(to, to, hw, header_style(to), false);
     gpu_move_prep(to, (int)to, now);
 }
 
@@ -53495,7 +53575,10 @@ void App::move_start(MoveKind k, int64_t now)
                     word_build(words_[(size_t)i], true);
             }
             m.morph_path = path;
-            word_want(m.word, m.word_st, id, false, m.morph_path);
+            int wi = word_want(m.word, m.word_st, id, false, m.morph_path);
+            if (board::kHomeWordsRest && !board::kWordResident && push && wi >= 0 &&
+                b.kind == MorphSide::Kind::Header)
+                page_word_keep(wi);
             if (push && (rows || a.kind == MorphSide::Kind::Pivot)) {
                 const char* hw = header_word(from);
                 if (hw && *hw && (rows || std::string(hw) != m.word))

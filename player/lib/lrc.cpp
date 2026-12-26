@@ -403,6 +403,12 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::stri
             if (k != LrcRoleKind::Background)
                 continue;
             LrcRole& g = made[r.main];
+            if (syls.size() > 1 && syls[0].ms < 0) {
+                int32_t from = 0;
+                for (const LrcWord& w : g.words)
+                    from = std::max({from, w.ms, w.end});
+                x.words[0].ms = std::min(from, x.words[1].ms);
+            }
             if (!g.words.empty()) {
                 auto last = std::max_element(g.words.begin(), g.words.end(),
                                              [](const LrcWord& u, const LrcWord& v) { return u.byte < v.byte; });

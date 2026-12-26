@@ -40841,7 +40841,9 @@ void App::pan_prep(int64_t now, fx t)
 
 int App::pan_half_frames(int64_t now) const
 {
-    auto small = [&](int64_t at) { return mip_pick(pan_qp(), qp_projection(pan_.at(at)), pan_form_.sw) > 0; };
+    auto small = [&](int64_t at) {
+        return (int64_t)qp_projection(pan_.at(at)).scale * pan_form_.sw <= (int64_t)kOne * kOne;
+    };
     bool in = small(now);
     for (int n = 1;; n++)
         if (int64_t at = now + n * period_ns_ / 1000000; at >= pan_.end() || (!in && small(at)))

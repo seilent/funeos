@@ -106,6 +106,7 @@ struct FrameRun {
     uint32_t gen, num, n, ivn, wn, pending, period_us, first_tick, last_tick;
     int64_t last_add, last_end, begin_us;
     uint32_t work_max, iv_max, w_max, late, late20, late_run, late_now, idle, idle_max, last_idle;
+    uint32_t all_n, all_late, all_max;
     uint32_t held, hold_run, hold_now, gpuf, cpuf, to_cpu, to_gpu, stale, mixed, shift, fault, begin50, arrivemiss;
     uint32_t leave_max, warmmiss, none, last_none, spans, gaps, inked, inked_of, inplace, cpu_hold;
     WinTally win;
@@ -321,8 +322,13 @@ struct FrameRing {
     bool interval(FrameRun& r, FrameRec* f, int64_t at, uint32_t gen, uint32_t ngen, int64_t input)
     {
         bool none = false;
+        uint32_t iv = r.last_end >= 0 ? us_of(at - r.last_end) : 0;
+        if (r.last_end >= 0) {
+            r.all_n++;
+            r.all_late += is_late(r, iv);
+            r.all_max = std::max(r.all_max, iv);
+        }
         if (r.last_end >= 0 && at - r.last_end < kGapNs) {
-            uint32_t iv = us_of(at - r.last_end);
             if (input >= 0 ? input > r.last_end : gen != r.last_idle) {
                 r.idle++;
                 r.idle_max = std::max(r.idle_max, iv);
@@ -343,13 +349,17 @@ struct FrameRing {
         return none;
     }
 
+    static bool is_late(const FrameRun& r, uint32_t iv)
+    {
+        return (uint64_t)iv * 2 > (uint64_t)(r.period_us ? r.period_us : kDefaultPeriodUs) * 3;
+    }
+
     void late_of(FrameRun& r, uint32_t iv)
     {
         r.ivn++;
         r.bins[1][bin(iv)]++;
         r.iv_max = std::max(r.iv_max, iv);
-        uint32_t p = r.period_us ? r.period_us : kDefaultPeriodUs;
-        bool late = (uint64_t)iv * 2 > (uint64_t)p * 3;
+        bool late = is_late(r, iv);
         r.late += late;
         r.late_now = late ? r.late_now + 1 : 0;
         r.late_run = std::max(r.late_run, r.late_now);
@@ -704,6 +714,10 @@ struct FrameRing {
                               r.win.held, r.win.moved, r.win.gained, r.win.repainted, r.win.dropped);
             k += wn < 0 ? 0 : (size_t)wn >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : wn;
         }
+        ms(im, sizeof im, r.all_max);
+        int an = snprintf(b + k, n - (size_t)k, ", all intervals %u, all late %u, all max %s ms", r.all_n, r.all_late,
+                          im);
+        k += an < 0 ? 0 : (size_t)an >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : an;
         if (budget_us) {
             int v = snprintf(b + k, n - (size_t)k, ", %s", pass(r) ? "pass" : "fail");
             k += v < 0 ? 0 : (size_t)v >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : v;
@@ -757,7 +771,7 @@ struct FrameRing {
             bool move = r.motion != kMoveNone;
             if (r.state != kEnded || (r.pending && now - r.last_add < kGapNs))
                 continue;
-            char b[1024];
+            char b[1280];
             line(r, b, sizeof b);
             if (sink)
                 sink(b);

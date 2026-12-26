@@ -80,6 +80,8 @@ public:
         fx high = -1, marked = 0;
         const Spec *low = nullptr, *full = nullptr;
         bool trails = false;
+        uint8_t rungs[4] = {};
+        const Spec* sizes = nullptr;
     };
     struct Quad {
         Pt p[4];
@@ -122,7 +124,8 @@ public:
     static constexpr double kSmallPart = 0.5;
     static constexpr int64_t kSkipSteps = 40000;
     static constexpr fx kSideStep = 5 * kOne, kSideMost = 60 * kOne;
-    static constexpr int64_t kTrailTimeMs = 1000;
+    static constexpr int64_t kTrailTimeMs = 1000, kFinerSteps = 120000;
+    static constexpr int kFinerRounds = 5;
     static constexpr int64_t kLookSteps = 64, kLookToil = 8192, kSearchMs = 2000, kSliceMovingNs = 4000000,
                              kSliceStillNs = 12000000;
     static constexpr size_t kVerdictToil = 256, kCopyToil = 256, kLetterToil = 64;
@@ -994,6 +997,8 @@ private:
         int marks = 0;
         int64_t line = 0;
         bool missed = false;
+        uint8_t rung = 0;
+        const Spec* sized = nullptr;
     };
     struct Arranged {
         std::vector<Lane> lanes;
@@ -1141,6 +1146,9 @@ private:
     void keep_best();
     static bool lost(const Lane& l);
     int unplaced() const;
+    static const Spec* own_spec(const Lane& l);
+    int giant_of(size_t y, bool row) const;
+    bool smaller_lanes();
     int64_t pos_read() const { return ar_.read ? ar_.read_p : pos_ ? pos_() : -1; }
     void assign();
     int start_line(const Words& w, int64_t p) const;

@@ -61,17 +61,42 @@ Saver::Spec stepped(Saver::Spec s, fx high, fx marked = kMarkedSize)
     return s;
 }
 
+constexpr uint8_t kGiantRung = 1;
+
+Saver::Spec fitted(Saver::Spec s, std::initializer_list<uint8_t> rungs)
+{
+    std::copy(rungs.begin(), rungs.end(), s.rungs);
+    return s;
+}
+
 bool step_down(std::vector<Saver::Spec>& s)
 {
     static std::vector<Saver::Spec> low;
-    low.reserve(s.size());
-    for (Saver::Spec& sp : s)
+    size_t n = 0;
+    for (const Saver::Spec& sp : s) {
+        n += sp.high >= 0;
+        for (uint8_t c : sp.rungs)
+            n += c > kGiantRung;
+    }
+    low.reserve(n);
+    for (Saver::Spec& sp : s) {
         if (sp.high >= 0) {
             low.push_back(sp);
             low.back().size = fx_mul(sp.size, sp.marked);
             low.back().full = &sp;
             sp.low = &low.back();
         }
+        for (uint8_t c : sp.rungs) {
+            if (c <= kGiantRung)
+                continue;
+            low.push_back(sp);
+            low.back().size = (fx)((int64_t)sp.size * c / 100);
+            low.back().tall = (fx)((int64_t)sp.tall * c / 100);
+            low.back().low = nullptr;
+            low.back().full = &sp;
+            sp.sizes = sp.sizes ? sp.sizes : &low.back();
+        }
+    }
     return true;
 }
 
@@ -1737,15 +1762,21 @@ const std::string Saver::kNoText;
 const std::vector<Saver::Spec>& Saver::specs()
 {
     static std::vector<Spec> s = {
-        FD_LANX(A, A1, -45, Artist, None, kSemi, kSemi, tok::saverGiant, false, Ease, 0, 0, 0, 0, 0, 0, 0,
-                tok::saverA1Shift, tok::motion_saverA1Entry),
-        FD_LANX(A, A2, -45, Album, Artist, kReg, kReg, tok::saverRow, true, Plain, 0, 0, 0, 0, 0, 0, tok::saverA2Gap),
-        FD_LANX(A, A3, -45, Album, Time, kSemi, kSemi, tok::saverSmall, true, Plain, 0, 0, 0, 5, 0, 0, tok::saverA3Gap,
-                0, 0, 0, 0, false, false, false, tok::saverA3Split),
-        FD_LANE(A, A4, -45, Title, None, kSemi, kSemi, tok::saverSmall, false, Plain),
+        stepped(FD_LANX(A, A1, -45, Artist, None, kSemi, kSemi, tok::saverGiant, false, Ease, 0, 0, 0, 0, 0, 0, 0,
+                        tok::saverA1Shift, tok::motion_saverA1Entry),
+                0),
+        fitted(FD_LANX(A, A2, -45, Album, Artist, kReg, kReg, tok::saverRow, true, Plain, 0, 0, 0, 0, 0, 0,
+                       tok::saverA2Gap),
+               {kGiantRung}),
+        fitted(FD_LANX(A, A3, -45, Album, Time, kSemi, kSemi, tok::saverSmall, true, Plain, 0, 0, 0, 5, 0, 0,
+                       tok::saverA3Gap, 0, 0, 0, 0, false, false, false, tok::saverA3Split),
+               {kGiantRung}),
+        fitted(FD_LANE(A, A4, -45, Title, None, kSemi, kSemi, tok::saverSmall, false, Plain), {kGiantRung}),
         FD_LANE(A, A5, -45, Art, None, kSemi, kSemi, tok::saverTileA5, false, Plain),
-        trailing(FD_LANE(A, A6, 45, Time, None, kSemi, kSemi, tok::saverDigits, false, Plain)),
-        trailing(FD_LANE(A, A7, 45, Title, None, kBold, kBold, tok::saverRow, false, Plain)),
+        fitted(trailing(FD_LANE(A, A6, 45, Time, None, kSemi, kSemi, tok::saverDigits, false, Plain)),
+               {85, kGiantRung, 80}),
+        fitted(trailing(FD_LANE(A, A7, 45, Title, None, kBold, kBold, tok::saverRow, false, Plain)),
+               {kGiantRung, 85}),
         FD_LANE(A, A8, 45, Time, None, kSemi, kSemi, tok::saverDigits, false, Plain),
         FD_LANE(B, B1, 45, Title, None, kSemi, kSemi, tok::saverB1Size, false, Plain),
         FD_LANE(B, B2, 45, Artist, Album, kReg, kReg, tok::saverRow, true, Plain),
@@ -1768,14 +1799,16 @@ const std::vector<Saver::Spec>& Saver::specs()
         stepped(FD_LANX(E, E1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Ease, 0, 0, 0, 0, 0, 0, 0,
                         tok::saverE1Shift, tok::motion_saverE1Entry, tok::motion_saverE1Fade),
                 kStackedMarks),
-        FD_LANX(E, E2, 0, Album, Title, kReg, kBold, tok::saverRowE, true, Plain, 0, 0, 0, 0, 0, tok::saverE2Period,
-                0, 0, 0, 0, 0, false, false, true, 0, 0, true),
+        fitted(FD_LANX(E, E2, 0, Album, Title, kReg, kBold, tok::saverRowE, true, Plain, 0, 0, 0, 0, 0,
+                       tok::saverE2Period, 0, 0, 0, 0, 0, false, false, true, 0, 0, true),
+               {kGiantRung, 95, 90, 85}),
         FD_LANX(E, E3, 0, Artist, None, kSemi, kSemi, tok::saverSmallE, true, Plain, 0, 0, 0, 2, 0, 0, tok::saverE3Gap),
-        named(Spec{E, 0, S::Title, S::Time, role::saverFourth.weight, kBold, tok::type_saverFourth_size,
-                   tok::motion_saverE4Speed, tok::motion_saverE4In, tok::saverFourthBaseline,
-                   tok::motion_saverE4Whoosh, true, Look::Plain, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false, false,
-                   0, 0, false, false, true},
-              "E4"),
+        fitted(named(Spec{E, 0, S::Title, S::Time, role::saverFourth.weight, kBold, tok::type_saverFourth_size,
+                          tok::motion_saverE4Speed, tok::motion_saverE4In, tok::saverFourthBaseline,
+                          tok::motion_saverE4Whoosh, true, Look::Plain, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false,
+                          false, 0, 0, false, false, true},
+                     "E4"),
+               {kGiantRung, 95, 90, 85}),
         named(Spec{E, 0, S::Art, S::None, kSemi, kSemi, tok::saverTileE5, tok::motion_saverE5Speed,
                    tok::motion_saverE5In, tok::saverE5Across, tok::motion_saverE5Whoosh, false, Look::Plain,
                    tok::motion_saverE5On, tok::motion_saverE5Off, tok::saverTileE5Tall},
@@ -1797,7 +1830,7 @@ const std::vector<Saver::Spec>& Saver::specs()
         FD_LANE(H, H5, 0, Artist, None, kBold, kBold, tok::saverLargeBlack, true, Plain),
         FD_LANX(H, H6, 0, Album, Title, kReg, kReg, tok::saverRowE, true, Plain, 0, 0, 0, 0, 0, 0, tok::saverH6Gap,
                 0, 0, 0, 0, false, false, false, tok::saverH6Split),
-        FD_LANE(H, H7, 0, Art, None, kSemi, kSemi, tok::saverTileH7, false, Plain),
+        fitted(FD_LANE(H, H7, 0, Art, None, kSemi, kSemi, tok::saverTileH7, false, Plain), {95, 90, 85, 80}),
         FD_LANX(H, H8, 0, Title, Time, kSemi, kSemi, tok::saverSmall, true, Plain, 0, 0, 0, 5),
         FD_LANE(S1, S1, 90, Title, None, kBold, kBold, tok::saverS1Size, false, Plain),
         FD_LANE(S1, S2, 90, Artist, None, kSemi, kSemi, tok::saverSmall, false, Plain),
@@ -1836,12 +1869,13 @@ const std::vector<Saver::Spec>& Saver::specs()
         FD_LANE(J, J4, -45, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
         FD_LANE(J, J5, -45, Title, Time, kSemi, kSemi, tok::saverSmall, false, Plain),
         FD_LANE(J, J6, 45, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
-        FD_LANX(L, L1, -45, Album, Time, kBold, kSemi, tok::saverGiantDigits, true, Ease, 0, 0, 0, 0, 0, 0,
-                tok::saverF1Gap, tok::saverA1Shift, tok::motion_saverA1Entry),
-        FD_LANE(L, L2, -45, Artist, Title, kReg, kReg, tok::saverRow, true, Plain),
+        stepped(FD_LANX(L, L1, -45, Album, Time, kBold, kSemi, tok::saverGiantDigits, true, Ease, 0, 0, 0, 0, 0, 0,
+                        tok::saverF1Gap, tok::saverA1Shift, tok::motion_saverA1Entry),
+                0),
+        fitted(FD_LANE(L, L2, -45, Artist, Title, kReg, kReg, tok::saverRow, true, Plain), {kGiantRung}),
         FD_LANE(L, L3, -45, Album, None, kSemi, kSemi, tok::saverSmall, false, Plain),
         FD_LANE(L, L4, -45, Title, None, kSemi, kSemi, tok::saverLarge, true, Plain),
-        FD_LANE(L, L5, 45, Art, None, kSemi, kSemi, tok::saverTileS, false, Plain),
+        fitted(FD_LANE(L, L5, 45, Art, None, kSemi, kSemi, tok::saverTileS, false, Plain), {85, 80}),
         FD_LANX(M, M1, 0, Time, Album, kSemi, kBold, tok::saverGiantDigits, true, Ease, 0, 0, 0, 0, 0, 0, 0,
                 tok::saverE1Shift, tok::motion_saverE1Entry),
         FD_LANE(M, M2, 0, Title, None, kBold, kBold, tok::saverRowE, true, Plain),
@@ -1849,11 +1883,12 @@ const std::vector<Saver::Spec>& Saver::specs()
         FD_LANE(M, M4, 0, Album, None, kSemi, kSemi, tok::saverSmall, false, Plain),
         FD_LANE(M, M5, 0, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
         FD_LANE(M, M6, 0, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
-        FD_LANX(N, N1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Ease, 0, 0, 0, 0, 0, 0, 0,
-                tok::saverE1Shift, tok::motion_saverE1Entry),
-        FD_LANE(N, N2, 0, Album, None, kReg, kReg, tok::saverRowE, true, Plain),
-        FD_LANE(N, N3, 0, Title, Time, kSemi, kSemi, tok::saverSmall, false, Plain),
-        FD_LANE(N, N4, 0, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
+        fitted(FD_LANX(N, N1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Ease, 0, 0, 0, 0, 0, 0, 0,
+                       tok::saverE1Shift, tok::motion_saverE1Entry),
+               {95}),
+        fitted(FD_LANE(N, N2, 0, Album, None, kReg, kReg, tok::saverRowE, true, Plain), {95}),
+        fitted(FD_LANE(N, N3, 0, Title, Time, kSemi, kSemi, tok::saverSmall, false, Plain), {95}),
+        fitted(FD_LANE(N, N4, 0, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain), {90}),
         FD_LANE(N, N5, 90, Title, None, kBold, kBold, tok::saverRowE, false, Plain),
         FD_LANE(N, N6, 90, Artist, None, kSemi, kSemi, tok::saverSmall, false, Plain),
         stepped(FD_LANX(Q, Q1, 0, Time, Album, kSemi, kBold, tok::saverGiantDigits, true, Slide, 0, 0, 0, 0, 0, 0, 0,
@@ -2108,8 +2143,10 @@ void Saver::say_search(const Search& q, int64_t at) const
         if (!l.missed)
             continue;
         char one[96];
-        snprintf(one, sizeof one, ", %s %s %.1f u", l.spec->id, lost(l) ? "none" : "finer",
-                 (l.across - to_px(l.spec->across)) / 65536.0 / px_of(kOne));
+        snprintf(one, sizeof one, ", %s %s %.1f u %d %%", l.spec->id,
+                 lost(l) ? "none" : l.sized ? "size" : l.rung ? "giant" : "finer",
+                 (l.across - to_px(l.spec->across)) / 65536.0 / px_of(kOne),
+                 (int)std::lround(100.0 * l.spec->size / full_size(*l.spec)));
         how += one;
     }
     const char* kind = !q.done ? " due" : q.warm ? " ahead" : q.again ? " again" : "";
@@ -2171,8 +2208,13 @@ bool Saver::take(int64_t at, int64_t now)
     }
     if (collide_)
         collide_flush();
+    bool freed = false;
     if (again)
         for (size_t i = 0; i < ar_.lanes.size() && i < laid.lanes.size(); i++) {
+            if (laid.lanes[i].spec != ar_.lanes[i].spec) {
+                freed = freed || ar_.lanes[i].swap;
+                continue;
+            }
             laid.lanes[i].job = std::move(ar_.lanes[i].job);
             laid.lanes[i].swap = std::move(ar_.lanes[i].swap);
         }
@@ -2196,6 +2238,8 @@ bool Saver::take(int64_t at, int64_t now)
     keyed_ = false;
     if (!again)
         early_tiles(a.id);
+    if (freed && freed_)
+        freed_();
     return true;
 }
 
@@ -2836,6 +2880,11 @@ void Saver::lay(Lane& l)
     carry_break(l, copy, edge, start);
 }
 
+const Saver::Spec* Saver::own_spec(const Lane& l)
+{
+    return l.sized ? l.sized : l.spec->full ? l.spec->full : l.spec;
+}
+
 void Saver::lay_name(Lane& l)
 {
     bool kept = (l.w[0].shaped && !l.w[0].laid) || (l.w[1].shaped && !l.w[1].laid);
@@ -2843,8 +2892,8 @@ void Saver::lay_name(Lane& l)
     Text was;
     if (strips_on() && l.spec->full)
         was = l.t;
-    if (l.spec->full && !kept)
-        l.spec = l.spec->full;
+    if (!kept)
+        l.spec = own_spec(l);
     lay(l);
     if (kept)
         return;
@@ -3251,6 +3300,11 @@ void Saver::lay_scene(int64_t now)
     ar_.read_run = run_ && run_();
     ar_.read = true;
     ar_.finer = false;
+    for (Lane& l : ar_.lanes) {
+        l.sized = nullptr;
+        l.rung = 0;
+        l.spec = own_spec(l);
+    }
     lay_round();
     first_steps_ = laid_steps_ + pair_steps_;
     rounds_ = 0;
@@ -3286,6 +3340,7 @@ int Saver::unplaced() const { return (int)std::count_if(ar_.lanes.begin(), ar_.l
 void Saver::rewind()
 {
     for (Lane& l : ar_.lanes) {
+        l.spec = own_spec(l);
         l.t0 = ar_.scene_at + secs_ms(l.spec->in);
         l.across = slot_of(l);
         l.span[0] = l.span[1] = Span{};
@@ -3305,10 +3360,18 @@ void Saver::lay_finer()
     keep_best();
     ar_.finer = true;
     try {
-        rewind();
-        lay_round();
-        rounds_++;
-        best = unplaced() < left;
+        do {
+            best = false;
+            rewind();
+            lay_round();
+            rounds_++;
+            int now = unplaced();
+            best = now < left;
+            left = std::min(left, now);
+            if (best && left)
+                keep_best();
+        } while (left && !enough_ && rounds_ < kFinerRounds &&
+                 laid_steps_ + pair_steps_ - first_steps_ < kFinerSteps && smaller_lanes());
     } catch (const Enough&) {
         probe_ = false;
         pair_cap_ = judge_hi_ = INT64_MAX;
@@ -3326,11 +3389,62 @@ void Saver::lay_finer()
     best_.reset();
 }
 
+int Saver::giant_of(size_t y, bool row) const
+{
+    const Spec& sp = *ar_.lanes[y].spec;
+    int g = -1;
+    for (size_t k = 0; k < ar_.lanes.size(); k++) {
+        const Lane& l = ar_.lanes[k];
+        const Spec& own = l.spec->full ? *l.spec->full : *l.spec;
+        if (k == y || l.skip || !own.low || own.size < tok::saverGiantDigits || (own.angle == sp.angle) != row)
+            continue;
+        g = g < 0 || own.size > full_size(*ar_.lanes[(size_t)g].spec) ? (int)k : g;
+    }
+    return g;
+}
+
+bool Saver::smaller_lanes()
+{
+    bool any = false;
+    for (size_t y = 0; y < ar_.lanes.size(); y++) {
+        Lane& l = ar_.lanes[y];
+        const Spec& own = l.spec->full ? *l.spec->full : *l.spec;
+        bool more = l.missed && lost(l);
+        while (more && l.rung < std::size(own.rungs) && own.rungs[l.rung]) {
+            uint8_t c = own.rungs[l.rung++];
+            if (c > kGiantRung) {
+                l.sized = own.sizes + std::count_if(own.rungs, own.rungs + l.rung - 1,
+                                                    [](uint8_t p) { return p > kGiantRung; });
+                more = false;
+            } else if (int g = giant_of(y, !l.unfit && !l.capped); g >= 0 && !ar_.lanes[(size_t)g].spec->full) {
+                ar_.lanes[(size_t)g].sized = ar_.lanes[(size_t)g].spec->low;
+                more = false;
+            }
+            any = any || !more;
+        }
+    }
+    return any;
+}
+
 void Saver::lay_again(int64_t now)
 {
     ar_.words = want_words_;
+    std::vector<const Spec*> was;
+    for (const Lane& l : ar_.lanes)
+        was.push_back(l.spec);
     rewind();
     lay_scene(now);
+    bool freed = false;
+    for (size_t i = 0; i < was.size(); i++) {
+        Lane& l = ar_.lanes[i];
+        if (l.spec == was[i])
+            continue;
+        freed = freed || l.swap;
+        l.job.reset();
+        l.swap.reset();
+    }
+    if (freed && freed_)
+        freed_();
 }
 
 void Saver::seek_words(int64_t at)

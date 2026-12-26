@@ -5356,7 +5356,8 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     stop_ = o.stop;
     run_.uploads = true;
     if (o.cpu_run_uploads || run_.path != GpuPath::Cpu)
-        uploads(f, src, p, budget, cap, h, o.late_warm && kOpenAfterPost && run_.path != GpuPath::Cpu);
+        uploads(f, src, p, budget, cap, h,
+                o.late_warm && !(o.late_floor && window_dry_) && kOpenAfterPost && run_.path != GpuPath::Cpu);
     else
         ups_.warm = warm_up(cap, paint_tick_, true);
     why_ = 3;
@@ -6183,6 +6184,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             }
             say_sent(run.label);
             h.posted(seq);
+            window_dry_ = false;
             bool ahead_rows = o.timed && o.lead < 0;
             if (bool fills = h.fills(); fills || ahead_rows || warm_owed()) {
                 int64_t t0 = prof::mono_ns(), until = post_end(t0);
@@ -6225,6 +6227,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                     warm_up(b, b, true, until, 0, &h);
                 sized_ = false;
                 int64_t up = (int64_t)(table_.upload() - from);
+                window_dry_ = up == 0 && warm_owed();
                 GpuUps& u = ups_ring_[(ups_at_ - 1) % std::size(ups_ring_)];
                 if (up > 0 && seq && log_info_on() && u.seq == seq) {
                     u.post = up;

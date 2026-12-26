@@ -61589,7 +61589,7 @@ void App::pivot_ahead(int64_t& budget)
     int fslots[] = {-1, 1};
     int nnb = nbs[0] == nbs[1] ? 1 : 2;
     for (int j = 0; j < nnb; j++) {
-        if (move != rest)
+        if (move != rest || (kOpenAfterPost && piv_early_on_ && backend_.warm_owed(WarmBy::RestPage)))
             break;
         if (pivot_target(id, nbs[j], fslots[j]) < 0)
             continue;
@@ -62094,6 +62094,7 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
         if (enter)
             piv_enter_run_ = m.run();
     });
+    o.late_warm = o.late_floor = hooks.rises;
     pivot_bind(f, in);
 #else
     FrameHooks hooks;

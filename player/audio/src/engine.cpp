@@ -953,7 +953,7 @@ void Engine::mute_line(bool on)
 
 void Engine::set_balance(int half_db)
 {
-    balance_want_ = half_db;
+    want_out(balance_want_, half_db);
     mix_w_.wake(WakePrefs);
 }
 

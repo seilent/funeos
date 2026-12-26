@@ -445,9 +445,9 @@ public:
         req_period_ = req.period;
         req_count_ = req.count;
     }
-    void set_crossfeed(int preset) { xfeed_want_ = preset >= 0 && preset <= kXfeedPresets ? preset : 0; }
-    void set_width(int percent) { width_want_ = percent >= 0 && percent <= kWidthMax ? percent : kWidthOff; }
-    void set_tube(int drive) { tube_want_ = drive >= 0 && drive <= kTubeDrives ? drive : 0; }
+    void set_crossfeed(int preset) { want_out(xfeed_want_, preset >= 0 && preset <= kXfeedPresets ? preset : 0); }
+    void set_width(int percent) { want_out(width_want_, percent >= 0 && percent <= kWidthMax ? percent : kWidthOff); }
+    void set_tube(int drive) { want_out(tube_want_, drive >= 0 && drive <= kTubeDrives ? drive : 0); }
     bool start(int rt_priority);
     void stop();
     void defer_start()
@@ -765,6 +765,11 @@ private:
     {
         if (need.exchange(key, std::memory_order_relaxed) != key)
             note_event();
+    }
+    void want_out(std::atomic<int>& want, int v)
+    {
+        if (want.exchange(v) != v)
+            out_w_.wake(WakeCmd);
     }
     void free_retired();
     bool lock_image(bool lock);

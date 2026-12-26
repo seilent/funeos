@@ -30,6 +30,8 @@ constexpr uint32_t kKeepStepMs = 100, kKeepStepMaxMs = 1000;
 constexpr uint32_t kNosMaxRate = 352800;
 constexpr uint32_t kDrainLeft = 32768;
 constexpr int kVolTickMs = 20;
+constexpr int64_t kLpQuietNs = 1000000000;
+static_assert(!fd::board::kLpaLong || kLpQuietNs < int64_t(fd::board::kLpaNoStepMs) * 1000000);
 constexpr uint32_t kLevelDues = 8;
 static_assert(!fd::board::kHybrid || fd::board::kVolumeRamp,
               "two levels write N in one step, so a board that mixes needs a codec that ramps its own volume writes");
@@ -1784,6 +1786,22 @@ void Engine::output_loop()
         return over;
     };
 
+    auto lp_quiet_ns = [&](int64_t ns, int64_t period) {
+        ns = std::max(ns, kLpQuietNs);
+        if (!nb)
+            return ns;
+        uint64_t est = lp_est();
+        int64_t to = bounds[0].pos > est ? int64_t((bounds[0].pos - est) * 1000000000 / std::max(1u, orate)) : 0;
+        return std::min(ns, std::max(period, to));
+    };
+
+    auto lp_dsp_due = [&]() {
+        return xfeed_want_.load(std::memory_order_relaxed) != xf_seen ||
+               width_want_.load(std::memory_order_relaxed) != wd_seen ||
+               tube_want_.load(std::memory_order_relaxed) != tb_seen ||
+               (fd::board::kBalanceSamples && gain_on && balance_want_.load(std::memory_order_relaxed) != bl_seen);
+    };
+
     auto lp_wait = [&](bool on_fd, bool on_change, bool full = false) {
         sink_open_ = open;
         if constexpr (fd::board::kLpaLong)
@@ -1795,12 +1813,17 @@ void Engine::output_loop()
             lp_step_gap = 0;
         }
         bool use_fd = on_fd && lp_target() >= info.buffer;
+        uint32_t grace = jack_grace_.load(std::memory_order_acquire);
         int64_t ns = lp_period_ns();
         if (lp_ramp)
             ns = int64_t(kVolTickMs) * 1000000;
-        else if (use_fd)
+        else if (use_fd) {
+            int64_t period = ns;
             ns = sink_->deep_wait_ns(ns);
-        else if (on_fd && !use_fd && lp_steps) {
+            if (!fd::board::kLpaSleep && full && lp_steps && !fade_at && !first_due && !grace && !start_wait_.on &&
+                !start_wait_.held)
+                ns = lp_quiet_ns(ns, period);
+        } else if (on_fd && lp_steps) {
             ns = lpa_refill_wait_ns(Engine::clock_ns(CLOCK_BOOTTIME), lp_step_boot, std::max(ns, lp_step_gap));
             uint64_t est = lp_est();
             if (nb && bounds[0].pos > est) {
@@ -1814,7 +1837,8 @@ void Engine::output_loop()
         auto ready = [&]() {
             bool jack = jack_out_.load(std::memory_order_acquire) ||
                         (!fd::board::kJackDetectMs && jack_grace_.load(std::memory_order_acquire));
-            return cmd_ready() || (on_change && want_long() != deep) || (jack && open && sink_->dac());
+            return cmd_ready() || (on_change && want_long() != deep) || (jack && open && sink_->dac()) ||
+                   (full && (lp_dsp_due() || jack_grace_.load(std::memory_order_acquire) != grace));
         };
         lpa_idle_set(full && use_fd && deep && !lp_ramp && !lp_end && !jack_grace_.load(std::memory_order_acquire) &&
                      !ready());

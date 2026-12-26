@@ -10977,6 +10977,102 @@ std::string fonts_dir();
                                 fail("the back did not end on the first page");
                             whole("the row is still cut after the back");
                         }});
+    } else if (kind == "thumbland") {
+#ifdef FD_ALSA
+        fprintf(stderr, "funeos: thumbland runs on a host build\n");
+        return 2;
+#else
+        struct Fly {
+            uint32_t album = kNone, small = 0;
+            fx x = 0, y = 0;
+            bool flew = false, landed = false, wrong = false;
+        };
+        auto fly = std::make_shared<Fly>();
+        auto fail = [&broken, asked](const char* what) {
+            fprintf(stderr, "funeos: %s: %s\n", asked.c_str(), what);
+            broken = true;
+        };
+        int large = std_px(tok::tileL), small = std_px(tok::rowThumb);
+        enter_hub(kAlbumPivot);
+        covers_in(2500);
+        acts.push_back({2600, [&app, &tiles, fail, focus_tile](int t) {
+                            ListView& l = app.hub().pane();
+                            for (int r = l.first_visible(); r <= l.last_visible(); r++) {
+                                const Row& row = l.slot(r);
+                                for (int c = 0; c < row.ncells; c++)
+                                    if (!row.cells[c].letter && tiles.peek(row.cells[c].album, std_px(kGridTile))) {
+                                        focus_tile(app.hub(), r, c, t);
+                                        return;
+                                    }
+                            }
+                            fail("no album on the screen has a cover");
+                        }});
+        key(2800, Ev::KnobSelect);
+        covers_in(4000);
+        acts.push_back({4600, [&app](int t) { app.back(t); }});
+        acts.push_back({6200, [&app](int) { app.hub().set_pivot(kArtistPivot); }});
+        covers_in(6600);
+        int down = 7600, up = down + 50;
+        acts.push_back({down, [&app, &tiles, fly, fail, large, small](int t) {
+                            ListView& l = app.hub().pane();
+                            uint32_t last = app.album_page().album(), album = kNone;
+                            if (!tiles.peek(last, large))
+                                fail("the album opened first has no large cover");
+                            for (int r = l.first_visible(); r <= l.last_visible() && fly->album == kNone; r++) {
+                                Rect at;
+                                if (!app.hub().row_thumb(r, at, album) || album == last || !tiles.peek(album, small))
+                                    continue;
+                                fly->album = album;
+                                fly->x = canvas_w() / 2;
+                                fly->y = fx_div(fx_int((l.row_px(r) + l.row_px(r + 1)) / 2), ppu());
+                            }
+                            if (fly->album == kNone)
+                                fail("no artist on the screen shows the cover of another album");
+                            else
+                                app.event({Ev::TouchDown, t, fly->x, fly->y}, t);
+                        }});
+        acts.push_back({up, [&app, &tiles, fly, large, small](int t) {
+                            if (fly->album == kNone)
+                                return;
+                            tiles.shot_drop(fly->album, large);
+                            fly->small = tiles.entry_gen(fly->album, small);
+                            app.event({Ev::TouchUp, t, fly->x, fly->y}, t);
+                        }});
+        acts.push_back({up + 60, [&app, &tiles, fly, fail, large](int) {
+                            if (fly->album == kNone)
+                                return;
+                            for (int i = 0; i < 500 && !tiles.get(fly->album, large); i++) {
+                                usleep(10000);
+                                tiles.pump();
+                            }
+                            if (!tiles.entry_gen(fly->album, large))
+                                fail("the large cover did not land");
+                            app.art_ready();
+                        }});
+        frame_hook = [&app, &tiles, fly, fail, large](int) {
+            const auto& m = app.shot_move_ctx();
+            if (fly->album == kNone || fly->wrong || !app.page_moving() || !m.thumb || !m.tile_on)
+                return;
+            fly->flew = true;
+            uint32_t big = tiles.entry_gen(fly->album, large);
+            fly->landed = fly->landed || (big && m.tile.id == big);
+            fly->wrong = m.tile_album != fly->album || !m.tile.id || (m.tile.id != big && m.tile.id != fly->small);
+            if (!fly->wrong)
+                return;
+            fprintf(stderr, "funeos: thumbland: album %u flies with picture %u, %d px, its own are %u and %u\n",
+                    fly->album, m.tile.id, m.tile.w, fly->small, big);
+            fail("the cover that flies is not the one of the artist");
+        };
+        end = up + num(1, 0);
+        acts.push_back({end, [fly, fail](int) {
+                            if (fly->album == kNone || fly->wrong)
+                                return;
+                            if (!fly->flew)
+                                fail("the tap flew no cover");
+                            else if (!fly->landed)
+                                fail("the large cover never flew");
+                        }});
+#endif
     } else if (kind == "fling") {
         std::string on = f.size() > 1 ? f[1] : "";
         int speed = num(3, 2000), from = num(4, speed), gap = num(5, f.size() > 3 ? kStep : 10);
@@ -16201,7 +16297,7 @@ std::string fonts_dir();
                         "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npline:MS:artist|album[hold|go|back|key|many], npartist:MS, nphour:MS, npalbum:MS:clear|cut:@ALBUM, npalbum:MS:title|titlenext|titlenav:@TITLE, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubalbumslong|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE[:glyph]], seek:MS[:X], t2:MS[:history|bluetooth], t2n:MS, t4:MS[:settings|N][:againMS], t4h:MS[:settings|playlists[:in]], t4n:MS, t4nback:MS[:artist|album][:key|in][:qpoff], t3:MS[:settings|N], t3m:MS, t4m:MS[:againMS], t4mtile:MS, "
-                        "t3c:MS[:back], albcol:MS:@ALBUM, t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, cuttap:MS:songs|albums|albumsbottom|artists|settings[:back|:turn] (a tap on a row cut at the list's top, or bottom; back and turn want an MS that ends at rest), ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
+                        "t3c:MS[:back], albcol:MS:@ALBUM, t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, thumbland:MS (an artist opened by a tap, its large cover lands in the move), cuttap:MS:songs|albums|albumsbottom|artists|settings[:back|:turn] (a tap on a row cut at the list's top, or bottom; back and turn want an MS that ends at rest), ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread|menu (v1)|menupick (v1)|menuold (v1)], bookkeys:MS[:slow|:long|:rings][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo][:late[:turn|:swap|:vol]], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "

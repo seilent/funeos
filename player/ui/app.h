@@ -4932,6 +4932,7 @@ private:
     bool tile_waits();
     MipView tile_view();
     bool mv_bind(GpuLayer& l, int role, uint32_t stamp);
+    void tile_bind();
     void tile_send(int64_t& budget);
     bool pane_send(int role, GpuLayer& m, int64_t& budget, bool both);
     void arrive_send(int64_t& budget, bool copy);
@@ -6541,8 +6542,7 @@ private:
         Rect tile_rect;
         Image tile;
         std::vector<uint8_t> tile_mask;
-        bool tile_on = false, tile_rest = false, tile_owed = false;
-        int tile_px = 0;
+        bool tile_on = false, tile_rest = false, tile_owed = false, tile_row = false;
         uint32_t tile_album = kNone;
         WarmStamp stamp, leave_stamp;
         PrepStamp resume_at;
@@ -6649,6 +6649,7 @@ private:
     PageMove move_;
     MoveForms forms_ = MoveForms::board();
     MoveCtx mv_;
+    uint32_t tile_album(const MoveCtx& m) const;
     void move_tile_art(MoveCtx& m);
     void tile_now();
     void tile_landed();
@@ -6805,7 +6806,7 @@ private:
     LayerBuf leave_twin_;
     int np_page_focus_ = -1, np_page_thumb_ = -1;
     Rect np_page_lit_;
-    uint32_t tile_gen_ = 0;
+    uint32_t tile_said_ = 0;
     uint32_t leave_twin_ground_ = tok::key_layer;
     Buffer* shot_land_ = nullptr;
     int64_t shot_spare_ = -1;

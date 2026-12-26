@@ -911,6 +911,7 @@ public:
     bool pieces_rows(const FrameSources& src, uint16_t layer, Rect at) const;
     int rows(int key, uint32_t layer, uint32_t version, int* first = nullptr) const;
     bool bound(int key) const { return open_ && table_.bound(key); }
+    uint32_t key_serial(int key) const { return key > 0 && key < (int)recs_.size() ? recs_[(size_t)key].serial : 0; }
     int buf_key(uint32_t id) const;
     void warm(Warm owner, const uint16_t* keys, int n);
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
@@ -1056,7 +1057,6 @@ public:
     void wedge(int frames) { wedge_ = frames; }
     void set_cut(int cuts) { cut_ = cuts; }
     bool buf(uint32_t id, uint32_t& layer, uint32_t& version) const;
-    uint32_t key_serial(int key) const { return key > 0 && key < (int)recs_.size() ? recs_[(size_t)key].serial : 0; }
     uint32_t serial_misses() const { return serial_misses_; }
     uint32_t evictions() const { return evictions_; }
     uint32_t resampled() const { return resampled_; }

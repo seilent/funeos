@@ -535,7 +535,7 @@ log_copy=$("$repo/build/lib/trait.sh" "$board" kLogCopy) || { echo "build.sh: no
 [[ $board == v1 || $board == r1 || $board == ap80 || $board == a105 || $board == dx160 || $board == a30 ]] &&
     shot_list+=(cuttap:0:songs cuttap:60:songs cuttap:1000:songs:back cuttap:0:albums cuttap:60:albums
     cuttap:1000:albums:back cuttap:60:albumsbottom cuttap:1000:albumsbottom:back cuttap:0:artists cuttap:60:artists
-    cuttap:1000:artists:back cuttap:1500:artists:turn)
+    cuttap:1000:artists:back cuttap:1500:artists:turn thumbland:150 thumbland:1000)
 [[ $board == v1 || $board == r1 || $board == ap80 ]] && shot_list+=(cuttap:60:settings cuttap:1000:settings:back
     cuttap:1500:settings:turn)
 [[ $board == a105 || $board == dx160 || $board == a30 ]] &&

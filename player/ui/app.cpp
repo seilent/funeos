@@ -41617,11 +41617,13 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
         if (!role || ok != OpKind::Quad)
             return;
         GpuLayer& l = gpu_mv_[role - gl::MvB0];
-        uint32_t stamp = tile_gen_;
+        uint32_t stamp = 0;
         l.avail = 1 << 30;
         if (role == gl::Tile) {
-            l.v = tile_view();
-        } else if (role == gl::PivRow) {
+            tile_bind();
+            return;
+        }
+        if (role == gl::PivRow) {
             if (!mv_.pivrow_on || mv_.pivrow.buf.pix.empty()) {
                 l.painted = false;
                 return;
@@ -42010,7 +42012,7 @@ bool App::window_next() const
 bool App::tile_waits()
 {
     const GpuLayer& l = *twins_.twin(kMvTile);
-    return window_next() && !mv_.tile_rest && l.painted && l.stamp == tile_gen_ && l.rows >= l.t.h;
+    return window_next() && !mv_.tile_rest && l.painted && l.stamp == mv_.tile.id && l.rows >= l.t.h;
 }
 
 MipView App::tile_view()
@@ -42031,6 +42033,22 @@ bool App::mv_bind(GpuLayer& l, int role, uint32_t stamp)
     return true;
 }
 
+void App::tile_bind()
+{
+    const MoveCtx& m = mv_;
+    int role = move_role(kMvTile);
+    GpuLayer& l = *twins_.twin(kMvTile);
+    l.v = tile_view();
+    bool gone = l.rows > 0 && (!backend_.bound(role) || l.serial != backend_.key_serial(role));
+    if (gone)
+        l.painted = false;
+    bool fresh = mv_bind(l, role, m.tile.id);
+    if ((fresh || tile_said_ != m.seq) && log_info_on())
+        log_info("funeos: gl cover move %u: album %u picture %u, %d px, version %u %s, rows %d\n", m.seq, tile_album(m),
+                 m.tile.id, m.tile.w, l.ver, gone ? "again" : fresh ? "new" : "kept", l.rows);
+    tile_said_ = m.seq;
+}
+
 void App::tile_send(int64_t& budget)
 {
     int role = move_role(kMvTile);
@@ -42038,10 +42056,8 @@ void App::tile_send(int64_t& budget)
     if (!mv_.tile_owed || budget < (int64_t)s.w * s.h * (int64_t)sizeof(uint32_t))
         return;
     tile_now();
-    GpuLayer& l = *twins_.twin(kMvTile);
-    l.v = tile_view();
-    mv_bind(l, role, tile_gen_);
-    pane_send(role, l, budget, false);
+    tile_bind();
+    pane_send(role, *twins_.twin(kMvTile), budget, false);
 }
 
 bool App::pane_send(int role, GpuLayer& m, int64_t& budget, bool both)
@@ -47977,7 +47993,6 @@ void App::move_start(MoveKind k, int64_t now)
     m.tile_rect = req.tile_rect;
     m.tile = std::move(req.tile);
     m.tile_on = req.tile_on;
-    m.tile_px = req.tile_px;
     m.tile_album = req.tile_album;
     if (np_move(k)) {
         m.np_nav = req.np_nav;
@@ -48130,11 +48145,9 @@ void App::move_start(MoveKind k, int64_t now)
                         img = nullptr;
                 }
                 if (img) {
-                    e.thumb = m.thumb = m.tile_on = true;
-                    m.tile = *img;
-                    m.tile_px = img->w;
-                    m.tile_mask.assign(m.tile.mem.size(), 255);
+                    e.thumb = m.thumb = m.tile_row = true;
                     m.tile_album = album;
+                    move_tile_art(m);
                     m.tile_rect = th;
                     e.tile_s0 = fx_int(th.x1 - th.x0);
                     e.tile_x0 = fx_int(th.x0 + th.x1) / 2;
@@ -49681,7 +49694,8 @@ void App::move_retarget(int64_t now)
     fx zoom_pen = mv_.zoom_pen, zoom_base = mv_.zoom_base;
     Image tile_img = std::move(mv_.tile);
     std::vector<uint8_t> tile_mask = std::move(mv_.tile_mask);
-    bool tile_rest = mv_.tile_rest;
+    bool tile_rest = mv_.tile_rest, tile_row = mv_.tile_row;
+    uint32_t tile_from = mv_.tile_album;
     uint32_t next = move_seq_ + 1;
     bool homes = zoomed && stack_.size() == 1 && home_word(zoom.c_str()) >= 0;
     for (WordSet& w : words_)
@@ -49854,8 +49868,12 @@ void App::move_retarget(int64_t now)
     m.tile_live = tile;
     m.tile_img = std::move(tile_img);
     m.tile_keep = std::move(tile_mask);
-    if (tile)
+    if (tile) {
         m.tile_rest = tile_rest;
+        m.tile_row = tile_row;
+        if (tile_row)
+            m.tile_album = tile_from;
+    }
     m.tile_s = tile_s;
     m.tile_x = tile_x;
     m.tile_y = tile_y;
@@ -50087,16 +50105,18 @@ void App::tile_landed()
     tile_now();
 }
 
+uint32_t App::tile_album(const MoveCtx& m) const { return m.tile_row ? m.tile_album : album_.album(); }
+
 void App::move_tile_art(MoveCtx& m)
 {
     int grid = std_px(kGridTile);
-    const Image* img = album_.art_image();
+    const Image* img = m.tile_row ? tiles_.peek(m.tile_album, std_px(tok::tileL)) : album_.art_image();
     if (!img)
-        img = tiles_.peek(album_.album(), grid);
-    if (img && img->w > m.tile_px) {
+        img = tiles_.peek(tile_album(m), m.tile_row ? std_px(tok::rowThumb) : grid);
+    if (img && img->w > (m.tile_on && m.tile.id ? m.tile.w : 0)) {
         m.tile = *img;
-        m.tile_px = img->w;
     } else if (!m.tile_on) {
+        m.tile.id = 0;
         m.tile.w = m.tile.h = grid;
         m.tile.mem.assign((size_t)grid * grid, LiveF::pack(tok::color_tile));
     } else {
@@ -50104,9 +50124,6 @@ void App::move_tile_art(MoveCtx& m)
     }
     m.tile_mask.assign(m.tile.mem.size(), 255);
     m.tile_on = true;
-#ifdef FD_GL
-    tile_gen_++;
-#endif
 }
 
 void App::move_touch_down(const Event& e)

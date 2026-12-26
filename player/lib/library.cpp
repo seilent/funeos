@@ -591,22 +591,61 @@ void Library::publish_eq(std::vector<std::string> files, uint32_t gen)
     eq_gen_ = gen;
 }
 
-void Library::publish_lists(PlaylistSet set, uint32_t gen, uint64_t stamp, const std::string& dir)
+void Library::publish_lists(PlaylistSet set, uint32_t gen, const std::shared_ptr<const Snapshot>& view, bool area)
 {
+    if (area) {
+        area_sources(set, area_o_.rel_prefix);
+        place_lists(set, std::move(set.order));
+    }
     std::vector<uint8_t> b = playlists_bytes(set);
-    std::string path = (dir.empty() ? o_.data_dir : dir) + "/" + kPlaylistsFile;
+    std::string path = (area ? area_o_ : o_).data_dir + "/" + kPlaylistsFile;
     if (persist_)
         persist_->write(path, std::move(b), "", board::kDataMode);
     else
         write_atomic(path, b.data(), b.size(), "", board::kDataMode);
     if (area_on_)
-        found_lists_[!dir.empty()] = std::make_shared<const PlaylistSet>(set);
-    std::lock_guard<std::mutex> l(mu_);
-    if (!stamp || gen != card_gen_)
+        found_lists_[area] = std::make_shared<const PlaylistSet>(set);
+    if (!view || (view == join_ && join_due_) ||
+        (set.stamp != view->head().paths_stamp && (view != join_ || !view_lists(view, set))))
         return;
-    set.stamp = stamp;
+    std::lock_guard<std::mutex> l(mu_);
+    if (gen != card_gen_)
+        return;
     lists_ = std::make_shared<const PlaylistSet>(std::move(set));
     lists_gen_ = gen;
+}
+
+bool Library::store_lists(bool area, uint64_t stamp, PlaylistSet& out) const
+{
+    const std::shared_ptr<const PlaylistSet>& found = found_lists_[area];
+    if (found && found->stamp == stamp)
+        out = *found;
+    else if (!stamp || !load_playlists(area ? area_o_.data_dir : o_.data_dir, stamp, out))
+        return false;
+    else if (area)
+        area_sources(out, area_o_.rel_prefix);
+    return true;
+}
+
+bool Library::view_lists(const std::shared_ptr<const Snapshot>& s, PlaylistSet& out) const
+{
+    bool joined = s == join_, area = s == area_;
+    if (!store_lists(area, joined ? join_card_stamp_ : s->head().paths_stamp, out))
+        return false;
+    PlaylistSet in;
+    if (joined && store_lists(true, join_area_stamp_, in)) {
+        for (Playlist& p : in.lists) {
+            for (uint32_t& t : p.tracks)
+                t += join_base_;
+            out.lists.push_back(std::move(p));
+        }
+        out.unread.insert(out.unread.end(), in.unread.begin(), in.unread.end());
+        out.scanned = out.scanned && in.scanned;
+    }
+    out.stamp = s->head().paths_stamp;
+    const ScanOptions& so = area ? area_o_ : o_;
+    place_lists(out, read_list_order(so.root, so.fs));
+    return true;
 }
 
 ScanStats Library::last() const
@@ -633,19 +672,7 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
         boot_gate("newest");
         fs = Folders::build(*s, d + "/" + kPathsFile);
         boot_gate("folders");
-        bool joined = s == join_;
-        uint64_t stamp = joined ? join_card_stamp_ : s->head().paths_stamp;
-        const std::shared_ptr<const PlaylistSet>& found = found_lists_[s == area_];
-        lists = found && found->stamp == stamp;
-        if (lists)
-            set = *found;
-        else
-            lists = load_playlists(joined ? dir_ : d, stamp, set);
-        if (lists) {
-            set.stamp = s->head().paths_stamp;
-            const ScanOptions& so = s == area_ ? area_o_ : o_;
-            place_lists(set, read_list_order(so.root, so.fs));
-        }
+        lists = view_lists(s, set);
         boot_gate("lists");
     }
     std::shared_ptr<const AlbumArtistList> al = s->tracks() ? artists_for(s) : nullptr;
@@ -826,7 +853,9 @@ std::shared_ptr<const Snapshot> Library::view_of(const std::shared_ptr<const Sna
         finish_pair(jd);
         join_ = Snapshot::load(jd, &err);
         join_src_ = join_ ? read_small(jd + "/" + kJoinSrcFile) : "";
-        join_card_stamp_ = join_src_ == join_sources(*card, *area_) ? card->head().paths_stamp : 0;
+        join_card_stamp_ = join_area_stamp_ = 0;
+        if (join_src_ == join_sources(*card, *area_))
+            join_of(*card);
         if (join_)
             log_event("funeos: library %u joined tracks from %s\n", join_->tracks(), jd.c_str());
     }
@@ -840,6 +869,13 @@ std::shared_ptr<const Snapshot> Library::view_of(const std::shared_ptr<const Sna
 const std::string& Library::view_dir(const std::shared_ptr<const Snapshot>& s) const
 {
     return s && s == area_ ? area_o_.data_dir : s && s == join_ ? join_dir_ : dir_;
+}
+
+void Library::join_of(const Snapshot& card)
+{
+    join_card_stamp_ = card.head().paths_stamp;
+    join_area_stamp_ = area_->head().paths_stamp;
+    join_base_ = card.tracks();
 }
 
 void Library::join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen)
@@ -867,7 +903,7 @@ void Library::join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen
     join_ = j;
     join_dir_ = jd;
     join_src_ = src;
-    join_card_stamp_ = card->head().paths_stamp;
+    join_of(*card);
     view_whole_ = true;
     publish(j, gen, false, true);
 }
@@ -893,8 +929,7 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
         held.insert(album_key(*card, a));
     std::shared_ptr<const Snapshot> view = view_of(card);
     if (done)
-        publish_lists(build_playlists(*next, so.data_dir, so.root, st.playlists, so.fs, st.not_read), gen,
-                      view == area_ ? area_->head().paths_stamp : 0, so.data_dir);
+        publish_lists(build_playlists(*next, so.data_dir, so.root, st.playlists, so.fs, st.not_read), gen, view, true);
     bool told = false;
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -1219,10 +1254,7 @@ void Library::run()
             drop_mark(so.writer_mark, mark0);
         long long keys_ms = 0;
         if (done) {
-            uint64_t stamp = next->head().paths_stamp;
-            bool joined = view == join_ && join_card_stamp_ == stamp;
-            publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists, o_.fs, st.not_read), gen,
-                          view == next || joined ? view->head().paths_stamp : 0);
+            publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists, o_.fs, st.not_read), gen, view);
             publish_eq(st.eq_files, gen);
             auto t0 = std::chrono::steady_clock::now();
             keys = artist_keys(*next);

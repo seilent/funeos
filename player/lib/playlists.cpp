@@ -436,7 +436,19 @@ bool list_before(const std::string& name, const std::string& source, const std::
                  const std::string& other_source)
 {
     std::string a = section_key(name, false).sort, b = section_key(other_name, false).sort;
-    return a != b ? a < b : source < other_source;
+    bool area = area_rel(source), other_area = area_rel(other_source);
+    return a != b ? a < b : area != other_area ? other_area : source < other_source;
+}
+
+void area_sources(PlaylistSet& set, const std::string& prefix)
+{
+    auto put = [&prefix](auto& lists) {
+        for (auto& l : lists)
+            if (!area_rel(l.source))
+                l.source.insert(0, prefix);
+    };
+    put(set.lists);
+    put(set.unread);
 }
 
 void sort_lists(PlaylistSet& set)
@@ -557,7 +569,7 @@ bool load_playlists(const std::string& data_dir, uint64_t stamp, PlaylistSet& ou
 
 bool writable_list(const std::string& source)
 {
-    return ends_with_ci(source.c_str(), ".m3u8") && m3u_fold(source) != m3u_fold(kFavoritesFile);
+    return !area_rel(source) && ends_with_ci(source.c_str(), ".m3u8") && m3u_fold(source) != m3u_fold(kFavoritesFile);
 }
 
 void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const std::vector<std::string>& not_read)

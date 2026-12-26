@@ -194,9 +194,12 @@ private:
     const std::string& view_dir(const std::shared_ptr<const Snapshot>& s) const;
     void area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t gen, ScanOptions so);
     void join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen);
+    void join_of(const Snapshot& card);
     void hand_moves();
     std::vector<std::string> all_not_read() const;
-    void publish_lists(PlaylistSet set, uint32_t gen, uint64_t stamp, const std::string& dir = {});
+    void publish_lists(PlaylistSet set, uint32_t gen, const std::shared_ptr<const Snapshot>& view, bool area = false);
+    bool store_lists(bool area, uint64_t stamp, PlaylistSet& out) const;
+    bool view_lists(const std::shared_ptr<const Snapshot>& s, PlaylistSet& out) const;
     void publish_eq(std::vector<std::string> files, uint32_t gen);
     void publish_index(const std::shared_ptr<const Snapshot>& s);
     void art_ids(std::shared_ptr<const Snapshot>& cur, uint32_t gen);
@@ -260,7 +263,8 @@ private:
     ScanOptions area_o_;
     std::shared_ptr<const Snapshot> area_, join_;
     std::string join_root_, join_dir_, join_src_;
-    uint64_t join_card_stamp_ = 0;
+    uint64_t join_card_stamp_ = 0, join_area_stamp_ = 0;
+    uint32_t join_base_ = 0;
     std::atomic<bool> join_due_{false};
     std::atomic<bool> join_over_{false};
     bool area_on_ = false, area_want_ = false, area_full_ = false, view_whole_ = true, card_scanned_ = false;

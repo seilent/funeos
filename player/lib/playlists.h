@@ -66,6 +66,7 @@ template <class A, class B> bool list_before(const A& x, const B& y)
 }
 void sort_lists(PlaylistSet& set);
 void place_lists(PlaylistSet& set, std::vector<std::string> order);
+void area_sources(PlaylistSet& set, const std::string& prefix);
 std::vector<std::string> read_list_order(const std::string& root, const TreeFs* fs = nullptr);
 std::vector<uint8_t> list_order_bytes(const std::vector<std::string>& order);
 std::vector<uint8_t> playlists_bytes(const PlaylistSet& set);

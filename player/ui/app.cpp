@@ -17029,6 +17029,8 @@ void App::sv_np_tick(int64_t now)
     if (!sv_over()) {
         sv_np_warm();
         sv_fade_on_ = false;
+        if (sv_flat_on_ && !saver_.moving(now))
+            sv_flat_drop();
         if (kSaverGpu) {
             np_.next_ahead(false);
             np_.set_keep_cover(false);

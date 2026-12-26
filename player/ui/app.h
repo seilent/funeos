@@ -3911,7 +3911,8 @@ private:
     void wake_ground_ops(Frame& f, int64_t now);
     void wake_ground_end(int64_t now);
     void saver_tail(Frame& f, int64_t at);
-    void saver_show(Frame& f, Presenter& p, int64_t now, bool gpu = kSaverGpu);
+    void saver_show(Frame& f, Presenter& p, int64_t now, bool gpu = kSaverGpu, Frame* plain = nullptr);
+    bool mv_gpu() const { return kMvGpu && saver_.mv() && saver_.strips_on() && backend_.gpu_on(); }
     void saver_black(int64_t now);
     int64_t sv_waited(int64_t now) const;
     void saver_form();
@@ -6480,6 +6481,7 @@ private:
     const char* ground_word_ = "bg";
     SaverSrc saver_src_;
     Frame saver_fr_;
+    std::unique_ptr<Frame> mv_fr_;
     int64_t np_out_at_ = -1, t16_prep_at_ = -1, saver_run_at_ = -1, np_still_at_ = -1;
     bool np_was_still_ = true;
     uint64_t t16_prep_key_ = 0;

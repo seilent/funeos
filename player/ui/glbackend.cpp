@@ -2563,7 +2563,7 @@ void cell_ink(uint32_t* d, const Pix* px, std::ptrdiff_t step, int n)
 }
 
 template <class T>
-int64_t GlBackend::cells_piece(uint16_t layer, Rect at, bool turned, const CellPic<T>& pic, int y0, int& y1)
+int64_t GlBackend::cells_piece(uint16_t layer, Rect at, bool turned, const CellPic<T>& pic, int y0, int& y1, bool edge)
 {
     static_assert(std::is_same_v<Pix, uint32_t>, "a cover's pixels go to the gpu as they are");
     int k = id_key(layer), w = at.x1 - at.x0, h = at.y1 - at.y0;
@@ -2584,6 +2584,15 @@ int64_t GlBackend::cells_piece(uint16_t layer, Rect at, bool turned, const CellP
     for (int y = from; y < to; y++) {
         uint32_t* d = wr.px[0] + (size_t)(put.y0 + y - from) * (size_t)wr.stride + put.x0;
         int row = y - kPieceEdge;
+        if (edge && !turned) {
+            const T* line = pic.px + (std::ptrdiff_t)std::clamp(row, 0, ph - 1) * pic.stride;
+            uint32_t side[2];
+            cell_ink(side, line, pw - 1, 2);
+            std::fill_n(d, kPieceEdge, side[0]);
+            cell_ink(d + kPieceEdge, line, 1, pw);
+            std::fill_n(d + kPieceEdge + pw, w - kPieceEdge - pw, side[1]);
+            continue;
+        }
         if (row < 0 || row >= ph) {
             std::fill_n(d, w, 0u);
             continue;
@@ -2602,8 +2611,8 @@ int64_t GlBackend::cells_piece(uint16_t layer, Rect at, bool turned, const CellP
     return bytes;
 }
 
-template int64_t GlBackend::cells_piece(uint16_t, Rect, bool, const CellPic<uint8_t>&, int, int&);
-template int64_t GlBackend::cells_piece(uint16_t, Rect, bool, const CellPic<Pix>&, int, int&);
+template int64_t GlBackend::cells_piece(uint16_t, Rect, bool, const CellPic<uint8_t>&, int, int&, bool);
+template int64_t GlBackend::cells_piece(uint16_t, Rect, bool, const CellPic<Pix>&, int, int&, bool);
 
 bool GlBackend::cells_extent(uint16_t layer, PaintedExt& e) const
 {
@@ -3508,8 +3517,9 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
     const HoldRec* h = hold_of(key, o.version);
     const PaintedExt& e = h ? h->e : r.e;
     Rect v = e.r;
-    s = GlSrc{(uint32_t)key, 0, 0, v.x1 - v.x0 + 2, v.y1 - v.y0 + 2, (double)v.x0 - 1, (double)v.y0 - 1, 1,
-              e.fmt == PaintedFmt::Cover || o.cut ? GlFmt::Cover : e.opaque ? GlFmt::Opaque : GlFmt::Premul};
+    s = GlSrc{(uint32_t)key, 0, 0, v.x1 - v.x0 + 2, v.y1 - v.y0 + 2, v.x0 - 1.0 - o.ox, v.y0 - 1.0 - o.oy, 1,
+              e.fmt == PaintedFmt::Cover || o.cut ? GlFmt::Cover : e.opaque || o.solid ? GlFmt::Opaque : GlFmt::Premul};
+    s.luma = o.luma;
     uint32_t id = gpu_painted_id(key, e.gen);
     Draw d = draw_of(key, o.version, o.stand);
     static_assert(std::size(kDrawNames) == (size_t)Draw::Hold + 1, "a log name for every draw kind");
@@ -3623,6 +3633,7 @@ bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
     }
     s.stale = stale;
     s.move = m.move;
+    s.luma = o.luma;
     if (!l.opaque && !stale)
         s.ink = ink(key, s.bins);
     return true;
@@ -6551,15 +6562,16 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
             tally(Cls::Down);
     }
     Rect drawn = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage;
+    Frame& d = s == Shown::Cpu && o.plain ? *o.plain : f;
     if (s == Shown::Cpu) {
         if (!o.commit)
-            cpu_.owe(f);
-        drawn = cpu_.cpu(f, src, p, h, o.sole);
+            cpu_.owe(d);
+        drawn = cpu_.cpu(d, src, p, h, o.sole);
         posted_.clear();
         posted_seq_ = 0;
         supersede(drawn);
     }
-    cpu_.shown(f, o.commit, drawn);
+    cpu_.shown(d, o.commit, drawn);
     return s;
 }
 

@@ -29,14 +29,14 @@ public:
         return std::any_of(buffers.begin(), buffers.end(),
                            [&](const Buffer& b) { return lies(b, w, h) || lies(b, h, w); });
     }
-    int take(int w, int h, uint32_t done)
+    int take(int w, int h, uint32_t done, bool turn = true)
     {
         sweep(done);
         Best best;
         bool giant = (int64_t)w * h * kGiant > most_;
         for (size_t j = 0; j < buffers_.size() && best.at.buffer < 0; j++)
             for (bool turned : {false, true})
-                if (!turned || w != h)
+                if (!turned || (turn && w != h))
                     look((int)(giant ? j : buffers_.size() - 1 - j), turned ? h : w, turned ? w : h, turned, best);
         if (best.at.buffer < 0)
             return -1;

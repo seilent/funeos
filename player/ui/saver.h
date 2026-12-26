@@ -272,7 +272,7 @@ public:
                               kMvHalf = kMvGreyBlur + 2, kMvHalves = 2, kMvWide = kMvHalf + kMvHalves,
                               kMvEnd = kMvWide + kMvSlots;
     static_assert(kMvEnd == kMvGround + 42, "the mv layer ids end at 423");
-    static constexpr int kMvTail = 3;
+    static constexpr int kMvTail = 3, kMvMore = 12;
     static constexpr int kMvLevels = (tok::mvBlurLevels >> kFxBits) > 2 ? tok::mvBlurLevels >> kFxBits : 2;
     static constexpr double kMvArcSag = 0.0635, kMvRuby = 0.23;
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
@@ -516,15 +516,16 @@ public:
     void mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end, int tail) const;
     void mv_lift_ops(Frame& f, int n, int w, int grey) const;
     void mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const;
-    void mv_halve(Frame& f) const;
+    void mv_probe(int64_t now, int tail);
+    void mv_sheet(const Frame& in, Frame& out, int64_t now, uint16_t layer);
     bool mv_layer(uint16_t id, LayerRef& r) const;
     static int mv_w();
     static int mv_h();
     using StripBuffers = std::vector<StripPlaces::Buffer>;
     struct StripSlice {
-        int id = -1, buffer = 0, w = 0, h = 0, y0 = 0;
+        int id = -1, buffer = 0, w = 0, h = 0, y0 = 0, stride = 0;
         Rect at;
-        bool turned = false;
+        bool turned = false, edge = false;
         const uint8_t* cov = nullptr;
         const Pix* px = nullptr;
     };
@@ -1297,7 +1298,7 @@ private:
     StripSpan strip_span(const Lane& l, int64_t a, int64_t b) const;
     int strip_copies(const Lane& l, const std::vector<G>& v, const Strip& p, const StripSpan& at) const;
     int strip_moment(const StripLane& k, StripSet& s, int64_t t);
-    enum class StripOf : uint8_t { Text, Time, Tile };
+    enum class StripOf : uint8_t { Text, Time, Tile, Mv };
     struct StripName {
         uint64_t what = 0;
         uint32_t serial = 0;
@@ -1330,6 +1331,13 @@ private:
         int w = 0, h = 0, place = -1, row = 0;
         bool posted = false, sent = false, whole = false, drawn = false;
         int64_t due = 0;
+        std::shared_ptr<const void> keep;
+        const uint8_t* cov = nullptr;
+        const Pix* px = nullptr;
+        int stride = 0;
+        int64_t last = 0;
+        int64_t next = 0, missed = -1;
+        bool stays = false;
     };
     struct StripView {
         uint32_t serial = 0, no = 0;
@@ -1638,6 +1646,40 @@ private:
                       int tail) const;
     void mv_blur_start(const MvLook& k);
     static void mv_blur_build(MvBlur& j);
+    struct MvPic {
+        std::shared_ptr<const void> keep;
+        const MvAtlas* atlas = nullptr;
+        const uint8_t* cov = nullptr;
+        const Pix* px = nullptr;
+        int w = 0, h = 0, stride = 0;
+        bool grey = false;
+        const void* at() const { return cov ? (const void*)cov : (const void*)px; }
+    };
+    struct MvBand {
+        Rect drawn, kept;
+    };
+    struct MvOwn {
+        std::weak_ptr<const void> keep;
+        const void* at = nullptr;
+        uint32_t no = 0;
+        std::vector<MvBand> bands;
+    };
+    static constexpr int kMvSweepMs = 50, kMvSweeps = (int)(kLeadMs / kMvSweepMs), kMvProbes = 3;
+    std::vector<MvOwn> mv_own_;
+    std::unique_ptr<Frame> mv_probe_;
+    static constexpr int64_t kMvStayMs = 100, kMvLeftMs = 400;
+    int64_t mv_ran_ = 0, mv_ran_at_ = 0;
+    uint32_t mv_ran_gen_ = 0;
+    int mv_sweep_ = 0, mv_sweep_at_ = 0;
+    bool mv_probing_ = false;
+    bool mv_blur_in() const;
+    const MvSlot* mv_slot_of(uint16_t id) const;
+    bool mv_pic(uint16_t id, MvPic& p) const;
+    std::vector<MvBand> mv_cuts(const MvPic& p) const;
+    const MvOwn& mv_own(const MvPic& p);
+    StripPic& mv_piece(const MvPic& p, const MvOwn& own, size_t band, int64_t at);
+    void mv_note(const Op& o, int64_t at);
+    void mv_marks();
     struct MvFx {
         int ew = 0, eh = 0, lw = 0, lh = 0, gw = 0, gh = 0;
         std::vector<uint8_t> edge, leak, grain;

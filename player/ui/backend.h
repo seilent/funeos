@@ -124,6 +124,7 @@ struct ShowOpts {
     uint64_t seq = 0;
     int64_t lead = -1, tick = -1;
     const std::function<bool()>* stop = nullptr;
+    Frame* plain = nullptr;
 };
 
 template <class P, class = void> inline constexpr bool kRowsOut = false;
@@ -181,7 +182,8 @@ public:
     static constexpr int pack_rows(uint16_t, uint32_t) { return 0; }
     static constexpr bool cells_open(uint16_t, const FrameSources&) { return false; }
     static constexpr bool cells_put(uint16_t, Rect, const InkArt*, size_t, bool) { return false; }
-    template <class T> static constexpr int64_t cells_piece(uint16_t, Rect, bool, const CellPic<T>&, int, int&)
+    template <class T>
+    static constexpr int64_t cells_piece(uint16_t, Rect, bool, const CellPic<T>&, int, int&, bool = false)
     {
         return 0;
     }

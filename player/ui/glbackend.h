@@ -806,7 +806,8 @@ public:
     bool cells_open(uint16_t layer, const FrameSources& src);
     bool cells_put(uint16_t layer, Rect r, const InkArt* arts, size_t n, bool half);
     template <class T>
-    int64_t cells_piece(uint16_t layer, Rect at, bool turned, const CellPic<T>& pic, int y0, int& y1);
+    int64_t cells_piece(uint16_t layer, Rect at, bool turned, const CellPic<T>& pic, int y0, int& y1,
+                        bool edge = false);
     bool cells_extent(uint16_t layer, PaintedExt& e) const;
     bool cells_copied(uint16_t layer, Rect at) const;
     bool cells_idle() const;

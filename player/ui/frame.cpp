@@ -4098,7 +4098,8 @@ bool Op::same(const Op& o) const
            rgb == o.rgb && gain == o.gain && lift == o.lift && post_a == o.post_a && post_v == o.post_v &&
            frozen == o.frozen && part == o.part && rest == o.rest && join == o.join && copy == o.copy &&
            known == o.known && covers == o.covers && cut == o.cut && level == o.level && area == o.area &&
-           over_of == o.over_of && stand == o.stand && seam == o.seam;
+           over_of == o.over_of && stand == o.stand && seam == o.seam &&
+           solid == o.solid && luma == o.luma && inner == o.inner && ox == o.ox && oy == o.oy;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }
@@ -5757,6 +5758,13 @@ void hash_op(Fnv& h, const Op& o, bool member, int depth)
         h.put(o.cut);
     if (o.seam != Seam::None)
         h.put(o.seam);
+    if (o.solid || o.luma || o.inner || o.ox || o.oy) {
+        h.put(o.solid);
+        h.put(o.luma);
+        h.put(o.inner);
+        h.put(o.ox);
+        h.put(o.oy);
+    }
     if (o.over_of)
         h.put(o.over_of);
     h.put(member ? o.version : 0u);

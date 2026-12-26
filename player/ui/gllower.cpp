@@ -75,7 +75,8 @@ bool joins(const Op& n, const Op& o)
     if (n.kind != OpKind::Quad || n.layer != o.layer || n.level != o.level || n.xf != o.xf || n.a != o.a ||
         n.sample != o.sample || n.blend != o.blend || n.frozen != o.frozen || n.gain != o.gain || n.lift != o.lift ||
         n.post_a != o.post_a || n.post_v != o.post_v || n.copy != o.copy || n.known != o.known ||
-        !same(n.clip, o.clip))
+        n.ox != o.ox || n.oy != o.oy || n.luma != o.luma || n.solid != o.solid || n.cut != o.cut ||
+        (n.cut && n.rgb != o.rgb) || !same(n.clip, o.clip))
         return false;
     Rect a = o.src, b = n.src;
     return (a.y0 == b.y0 && a.y1 == b.y1 && (a.x1 == b.x0 || b.x1 == a.x0)) ||
@@ -1017,8 +1018,10 @@ struct Lower {
             }
             int from = i;
             if (o.kind == OpKind::Quad)
-                while (i + 1 < i1 && joins(f.ops[i + 1], o))
+                while (i + 1 < i1 && joins(f.ops[i + 1], o)) {
                     o.src = o.src.unite(f.ops[++i].src);
+                    o.inner &= f.ops[i].inner;
+                }
             if (o.known && o.a < 256) {
                 o.lift = ((int)(c.ground & 0xFF) * (256 - o.a) + 128) >> 8;
                 o.gain = o.a;
@@ -1192,6 +1195,9 @@ struct Lower {
             mat3_mul(pose, u, fw);
         } else {
             sub = gl_sub(o, src);
+            if (o.inner && gl_padded(o, src))
+                sub = GlRect{sub.x0 + (o.inner & 1), sub.y0 + (o.inner >> 1 & 1), sub.x1 - (o.inner >> 2 & 1),
+                             sub.y1 - (o.inner >> 3 & 1)};
             if (sub.x1 <= sub.x0 || sub.y1 <= sub.y0)
                 return;
             mat3_mul(gm, qf, fw);

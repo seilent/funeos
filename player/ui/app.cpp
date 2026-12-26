@@ -16621,15 +16621,16 @@ Painted App::ToastSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
     return done ? Painted::Done : Painted::Owed;
 }
 
-void App::saver_show(Frame& f, Presenter& p, int64_t now, bool gpu)
+void App::saver_show(Frame& f, Presenter& p, int64_t now, bool gpu, Frame* plain)
 {
     toast_drawn_ = toast_.visible(now);
-    FrameHooks plain;
+    FrameHooks none;
     SaverHooks puts(*this);
-    FrameHooks& h = gpu ? static_cast<FrameHooks&>(puts) : plain;
+    FrameHooks& h = gpu ? static_cast<FrameHooks&>(puts) : none;
     ShowOpts o;
     o.probe = gpu ? 0 : saver_shows_;
     o.sole = true;
+    o.plain = plain;
     fd::Shown s = show(f, saver_src_, p, now, h, o);
     sv_owed_ = gpu && (s == fd::Shown::Held || s == fd::Shown::None);
     if (s == fd::Shown::Cpu)
@@ -16680,7 +16681,8 @@ void App::saver_strips(int64_t now)
         }
     if (saver_.strips_on() && !backend_.gpu_on())
         saver_.set_strips({});
-    if (!saver_.strips_on() || saver_.mv() || !saver_.visible(now)) {
+    const bool mv = saver_.mv();
+    if (!saver_.strips_on() || (mv && !kMvGpu) || !saver_.visible(now)) {
         bool idle = !saver_.visible(now) && wake_.t0 < 0;
         bool lead = idle && saver_.strips_only() && backend_.gpu_on() && saver_.has_lead() && saver_armed() &&
                     !saver_mv_due() && phase_ == Phase::Np;
@@ -16727,8 +16729,8 @@ void App::saver_strips(int64_t now)
     int n = 0;
     uint32_t gen = 0;
     for (int slot : {0, 1})
-        if (saver_.slot_image(slot, gen))
-            pics[n++] = slot ? kSvFrame : kSvGround;
+        if (mv ? saver_.mv_ground_image() != nullptr : saver_.slot_image(slot, gen) != nullptr)
+            pics[n++] = mv ? (uint16_t)(Saver::kMvHalf + slot) : slot ? kSvFrame : kSvGround;
     bool fresh = !std::exchange(saver_held_, true);
     if (fresh) {
         words_lend();
@@ -16790,9 +16792,10 @@ void App::strips_put(int64_t& budget)
             return;
         int y1 = s.y0 + (int)std::min<int64_t>(rows, s.at.y1 - s.at.y0);
         uint16_t layer = (uint16_t)(kSaverText + s.buffer);
-        int64_t sent = s.cov ? backend_.cells_piece(layer, s.at, s.turned, CellPic<uint8_t>{s.cov, s.w, s.h, s.w},
+        int64_t sent = s.cov ? backend_.cells_piece(layer, s.at, s.turned, CellPic<uint8_t>{s.cov, s.w, s.h, s.stride},
                                                     s.y0, y1)
-                             : backend_.cells_piece(layer, s.at, s.turned, CellPic<Pix>{s.px, s.w, s.h, s.w}, s.y0, y1);
+                             : backend_.cells_piece(layer, s.at, s.turned, CellPic<Pix>{s.px, s.w, s.h, s.stride}, s.y0,
+                                                    y1, s.edge);
         if (sent <= 0)
             return;
         budget -= sent;
@@ -17705,8 +17708,6 @@ void App::wake_frame_ops(Frame& f, int64_t now)
     wake_ground_ops(f, now);
     if (wake_mv_)
         saver_.mv_rest_ops(f, now, wake_.t0, kMvOp);
-    if constexpr (kMvGpu)
-        saver_.mv_halve(f);
     wake_ops(f, now);
 }
 
@@ -19175,9 +19176,17 @@ void App::draw_mv(int64_t now, Presenter& p)
     Frame& f = saver_fr_;
     f.reset(palette(dark_scheme()).bg, "mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
+    const bool gpu = mv_gpu();
+    if (gpu)
+        saver_.mv_probe(p.show_at(now), Saver::kMvTail + Saver::kMvMore);
     mv_frame_ops(f, p.show_at(now), a, Saver::kMvTail);
     saver_tail(f, now);
-    saver_show(f, p, now, false);
+    if (gpu) {
+        if (!mv_fr_)
+            mv_fr_ = std::make_unique<Frame>();
+        saver_.mv_sheet(f, *mv_fr_, now, kSaverText);
+    }
+    saver_show(gpu ? *mv_fr_ : f, p, now, gpu, gpu ? &f : nullptr);
     saver_.drew(now);
 }
 
@@ -19202,9 +19211,7 @@ void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail)
             o->a = 256 - a;
         }
     if (!card)
-        saver_.mv_ops(f, at, a, op, kMvOpEnd, tail + (kMvGpu ? Saver::kMvHalves : 0));
-    if constexpr (kMvGpu)
-        saver_.mv_halve(f);
+        saver_.mv_ops(f, at, a, op, kMvOpEnd, tail + (kMvGpu ? Saver::kMvMore : 0));
 }
 
 bool App::lock_pending() const { return off_ && lock_armed_ && lock_on() && !storage_; }

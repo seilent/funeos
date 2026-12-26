@@ -2286,6 +2286,7 @@ void Saver::show(int64_t now, int64_t at)
     }
     mv_on_ = false;
     mv_scratch_.reset();
+    mv_probe_.reset();
     {
         prof::Scope ps(prof::SaverLay);
         lay();
@@ -14374,6 +14375,9 @@ void Saver::strip_leave(StripPic& p)
 {
     if (p.place >= 0 && places_)
         places_->leave(p.place);
+    if (p.missed >= 0 && !p.whole)
+        log_info("funeos: mv picture %u.%d %dx%d never on screen\n", p.name.serial, (int)p.name.at, p.w, p.h);
+    p.missed = -1;
     p.place = -1;
     p.row = 0;
     p.sent = p.whole = false;
@@ -14388,6 +14392,7 @@ void Saver::strips_drop()
     next_views_.clear();
     lane_ops_.clear();
     lane_q_.clear();
+    mv_own_.clear();
     strips_ok_ = 0;
 }
 
@@ -14397,6 +14402,8 @@ void Saver::strips_step(int64_t now, uint32_t done)
         return;
     Scope scope(Fit::Kept, "saver");
     strips_mark_++;
+    if (mv_on_)
+        mv_marks();
     if (visible(now) && !ar_.lanes.empty()) {
         strips_short_ = strips_want(*this, views_, std::max(now, ar_.scene_at));
         strips_ok_ = strips_short_ ? 0 : ar_.serial;
@@ -14424,7 +14431,8 @@ void Saver::strips_step(int64_t now, uint32_t done)
     for (StripPic& p : strips_) {
         if (places_ && p.place < 0)
             p.place = places_->take(std::max(p.w + 2 * StripPlaces::kEdge, StripPlaces::kLeast),
-                                    std::max(p.h + 2 * StripPlaces::kEdge, StripPlaces::kLeast), done);
+                                    std::max(p.h + 2 * StripPlaces::kEdge, StripPlaces::kLeast), done,
+                                    p.name.of != StripOf::Mv);
         if (p.posted || busy >= kStripJobs)
             continue;
         p.posted = true;
@@ -14478,7 +14486,13 @@ bool Saver::strip_next(StripSlice& s) const
         s.w = p.w;
         s.h = p.h;
         s.y0 = p.row;
-        if (p.tile)
+        s.stride = p.w;
+        if (p.name.of == StripOf::Mv) {
+            s.cov = p.cov;
+            s.px = p.px;
+            s.stride = p.stride;
+            s.edge = p.px != nullptr;
+        } else if (p.tile)
             s.px = (p.tile->angle ? p.tile->flat : p.tile->tile[0]).mem.data();
         else
             s.cov = p.job->cov.data();
@@ -14511,7 +14525,11 @@ void Saver::strip_whole(int id, int64_t now)
 {
     StripPic& p = strips_[(size_t)id];
     p.whole = true;
-    full_ = full_ || p.due <= now;
+    full_ = full_ || p.due <= now || (p.keep && p.keep == mv_blur_);
+    if (p.missed >= 0)
+        log_info("funeos: mv picture %u.%d %dx%d on screen %lld ms late\n", p.name.serial, (int)p.name.at, p.w, p.h,
+                 (long long)(now - p.missed));
+    p.missed = -1;
 }
 
 void Saver::strips_shown(uint32_t seq)
@@ -15196,6 +15214,8 @@ void Saver::set_mv(bool on, bool known, int64_t now)
     ar_.scene_at = now;
     early_.clear();
     mv_drop();
+    strips_drop();
+    mv_probe_.reset();
     mv_scratch_.reset();
     mv_text_drop();
     std::vector<uint8_t>().swap(mv_rule_cov_);
@@ -20869,7 +20889,7 @@ void Saver::mv_art_tones(const MvLook& k)
 
 uint32_t Saver::mv_art_rgb(uint32_t rgb, bool rim, const MvLook* look) const
 {
-    bool counted = mv_g_ && mv_read_seen_;
+    bool counted = mv_g_ && mv_read_seen_ && !mv_probing_;
     if (rim) {
         if (mv_read_.ok)
             return mv_read_.page;
@@ -23327,6 +23347,20 @@ Xform Saver::mv_rest() const
     return xf;
 }
 
+const Saver::MvSlot* Saver::mv_slot_of(uint16_t id) const
+{
+    if (id >= kMvPage && id < kMvPage + kMvPages) {
+        const MvSlot& b = mv_page_[id - kMvPage];
+        return b.live >= 0 && (size_t)b.live < b.turned.size() ? &b.turned[(size_t)b.live] : &b;
+    }
+    return id == kMvWord                                ? &mv_word_
+           : id == kMvCard                              ? &mv_card_
+           : id == kMvCardOld                           ? &mv_card_old_
+           : id == kMvWide                              ? &mv_ahead_
+           : id >= kMvLine && id < kMvLine + kMvSlots ? &mv_slot_[id - kMvLine]
+                                                        : nullptr;
+}
+
 bool Saver::mv_layer(uint16_t id, LayerRef& r) const
 {
     if (id == kMvMask) {
@@ -23411,15 +23445,8 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
         r.gen = 1;
         return true;
     }
-    if ((id >= kMvLine && id < kMvLine + kMvSlots) || (id >= kMvPage && id < kMvPage + kMvPages) || id == kMvCard ||
-        id == kMvCardOld || id == kMvWord) {
-        const MvSlot& b = id >= kMvPage && id < kMvPage + kMvPages ? mv_page_[id - kMvPage] : mv_word_;
-        const MvSlot& s = id >= kMvPage && id < kMvPage + kMvPages
-                              ? (b.live >= 0 && (size_t)b.live < b.turned.size() ? b.turned[(size_t)b.live] : b)
-                          : id == kMvWord                         ? mv_word_
-                          : id == kMvCard                         ? mv_card_
-                          : id == kMvCardOld                      ? mv_card_old_
-                                                                  : mv_slot_[id - kMvLine];
+    if (const MvSlot* of = mv_slot_of(id)) {
+        const MvSlot& s = *of;
         const std::shared_ptr<MvAtlas>& a = s.use_wide && s.wide ? s.wide : s.job;
         const MvAtlas* j = a && a->done.load(std::memory_order_acquire) ? a.get() : nullptr;
         if (!j || j->cov.empty())
@@ -24127,7 +24154,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
     mv_drop_ += mode < 3 && moving > 0;
     if (small && !going && room < 2 * moving) {
         mv_drop_++;
-        if (!mv_whole_said_) {
+        if (!mv_whole_said_ && !mv_probing_) {
             mv_whole_said_ = true;
             fprintf(stderr, "funeos: mv: %d ops for %d moving glyphs, a line drawn whole with no glyph motion\n", room,
                     moving);
@@ -24136,7 +24163,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         qd.add({0, 0, j->lw, j->lh}, tx, ty, kOne, ink, la);
         return;
     }
-    if (moving > 0 && mode < mv_cut_said_) {
+    if (moving > 0 && mode < mv_cut_said_ && !mv_probing_) {
         mv_cut_said_ = mode;
         fprintf(stderr, "funeos: mv: %d ops for %d moving glyphs, %s dropped\n", room, moving,
                 mode == 1 ? "glyph halos and blur crossfades" : "glyph halos");
@@ -24355,7 +24382,7 @@ void Saver::mv_line_ops(Frame& f, const MvSlot& s, int64_t pos, int64_t now, int
     }
     int room = std::min<int>(end - op, Frame::kOps - f.n - tail), op0 = op;
     mv_line_draw<false>(f, s, pos, now, a, op, end, tail);
-    if (op - op0 > s.ops_peak) {
+    if (op - op0 > s.ops_peak && !mv_probing_) {
         s.ops_peak = op - op0;
         s.ops_room = room;
     }
@@ -25128,18 +25155,17 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
     o->gain = e.gain;
     o->lift = e.lift;
     const MvBlur* bl = mv_blur_ && mv_blur_->done.load(std::memory_order_acquire) ? mv_blur_.get() : nullptr;
+    const bool blurs = bl && !bl->lv[1].empty() && mv_blur_in();
     double b = 0;
     auto pull = [&](const MvCue& c, const MvEvent& ce) { b = std::max(b, 2 * mv_pull_level(ce, c.from, c.fade, pos)); };
-    for (uint16_t ev = 0; pp && bl && !bl->lv[1].empty() && ev < pp->look->n_events; ev++)
+    for (uint16_t ev = 0; pp && blurs && ev < pp->look->n_events; ev++)
         for (uint32_t x = pp->live_at(ev, pos);
              pp->look->events[ev].kind == MvEvKind::Blur && x < pp->cue_at(ev + 1) &&
              pp->cues[pp->ev_cue[x]].from <= pos;
              x++)
             if (const MvCue& c = pp->cues[pp->ev_cue[x]]; pos < c.to)
                 pull(c, pp->look->events[ev]);
-    for (size_t x = 0; pp && bl && !bl->lv[1].empty() && mv_pages_ && mv_pages_->look == pp->look &&
-                       x < mv_pages_->cues.size();
-         x++)
+    for (size_t x = 0; pp && blurs && mv_pages_ && mv_pages_->look == pp->look && x < mv_pages_->cues.size(); x++)
         if (const MvCue& c = mv_pages_->cues[x];
             pp->look->events[c.ev].kind == MvEvKind::Blur && c.from <= pos && pos < c.to)
             pull(c, pp->look->events[c.ev]);
@@ -25741,27 +25767,316 @@ void Saver::mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const
     o->area = o->sample == Sample::Linear && mv_g_->w > mv_h();
 }
 
-void Saver::mv_halve(Frame& f) const
+bool Saver::mv_pic(uint16_t id, MvPic& p) const
 {
-    auto wide = [](const Op& o) { return o.kind == OpKind::Quad && (o.layer == kMvGround || o.layer == kMvShot); };
-    if (f.n + (int)std::count_if(f.ops, f.ops + f.n, wide) > Frame::kOps) {
-        f.over_cap = true;
-        return;
+    LayerRef r;
+    p.grey = id == kMvGreyBlur || id == kMvGreyBlur + 1;
+    if (p.grey)
+        id = (uint16_t)(id - kMvGreyBlur + kMvBlur);
+    const MvSlot* s = mv_slot_of(id);
+    if (s)
+        p.keep = s->use_wide && s->wide ? s->wide : s->job;
+    else if (id == kMvBlur || id == kMvBlur + 1)
+        p.keep = mv_blur_;
+    else if (id == kMvMask || id == kMvSpot)
+        p.keep = mv_sprites_;
+    else if (id == kMvEdge || id == kMvLeak || id == kMvGrain)
+        p.keep = mv_fx_;
+    else if (id != kMvRule)
+        return false;
+    if (!mv_layer(id, r))
+        return false;
+    p.atlas = s ? static_cast<const MvAtlas*>(p.keep.get()) : nullptr;
+    p.cov = r.mask;
+    p.px = r.mask ? nullptr : r.s.px;
+    p.w = r.s.w;
+    p.h = r.s.h;
+    p.stride = r.s.stride;
+    return true;
+}
+
+std::vector<Saver::MvBand> Saver::mv_cuts(const MvPic& p) const
+{
+    std::vector<Rect> v{{0, 0, p.w, p.h}};
+    std::vector<MvBand> out;
+    if (const MvAtlas* j = p.atlas) {
+        v = {{0, 0, j->lw, j->lh}, {0, j->lh, j->lw, 2 * j->lh}};
+        size_t first = v.size();
+        auto row = [&](const Rect& c) {
+            auto at = std::find_if(v.begin() + (std::ptrdiff_t)first, v.end(),
+                                   [&](const Rect& r) { return r.y0 == c.y0; });
+            if (at != v.end())
+                *at = at->unite(c);
+            else if (!c.empty())
+                v.push_back(c);
+        };
+        for (int lv = 1; lv < kMvLevels; lv++) {
+            row(j->whole[lv]);
+            for (const Rect& c : j->cell[lv])
+                row(c);
+        }
+        for (const Rect& c : j->hcell)
+            row(c);
+        row(j->deco_at);
+        for (const Rect& c : j->curve_at)
+            row(c);
     }
-    for (int i = f.n - 1; i >= 0; i--) {
-        if (!wide(f.ops[i]))
+    int across = std::numeric_limits<int>::max(), down = across;
+    for (const StripPlaces::Buffer& b : strips_in_) {
+        across = std::min({across, b.w - 2 * StripPlaces::kEdge - 2, b.widest - 2 * StripPlaces::kEdge - 2});
+        down = std::min(down, b.h - 2 * StripPlaces::kEdge - 2);
+    }
+    auto bare = [&](const Rect& r, bool wide, int at) {
+        for (int k = wide ? r.y0 : r.x0; p.cov && k < (wide ? r.y1 : r.x1); k++)
+            if (p.cov[(size_t)(wide ? k : at) * p.stride + (wide ? at : k)])
+                return false;
+        return true;
+    };
+    for (; !v.empty(); v.pop_back()) {
+        const Rect whole = v.back();
+        std::vector<Rect> parts{whole};
+        for (bool wide : {true, false}) {
+            const int most = wide ? across : down;
+            std::vector<Rect> cut;
+            for (Rect r : parts) {
+                const int end = wide ? r.x1 : r.y1;
+                int& from = wide ? r.x0 : r.y0;
+                for (int n = (end - from - 1) / most + 1; n > 1; n--) {
+                    const int mid = from + (end - from) / n, least = end - (n - 1) * most, last = from + most;
+                    int at = mid;
+                    for (int d = 0; d < mid - from; d++) {
+                        int near = d & 1 ? mid - (d + 1) / 2 : mid + d / 2;
+                        if (near >= least && near <= last && bare(r, wide, near) && bare(r, wide, near - 1)) {
+                            at = near;
+                            break;
+                        }
+                    }
+                    Rect c = r;
+                    (wide ? c.x1 : c.y1) = at;
+                    cut.push_back(c);
+                    from = at;
+                }
+                cut.push_back(r);
+            }
+            parts.swap(cut);
+        }
+        for (const Rect& r : parts)
+            if (!r.empty())
+                out.push_back({r, r.grow(1).intersect(whole)});
+    }
+    return out;
+}
+
+const Saver::MvOwn& Saver::mv_own(const MvPic& p)
+{
+    for (const MvOwn& o : mv_own_)
+        if (o.at == p.at() && !o.keep.owner_before(p.keep) && !p.keep.owner_before(o.keep))
+            return o;
+    mv_own_.erase(std::remove_if(mv_own_.begin(), mv_own_.end(),
+                                 [](const MvOwn& o) {
+                                     return o.keep.expired() && (o.keep.owner_before(std::shared_ptr<const void>()) ||
+                                                                 std::shared_ptr<const void>().owner_before(o.keep));
+                                 }),
+                  mv_own_.end());
+    mv_own_.push_back({p.keep, p.at(), ++strip_names_, mv_cuts(p)});
+    return mv_own_.back();
+}
+
+Saver::StripPic& Saver::mv_piece(const MvPic& p, const MvOwn& own, size_t band, int64_t at)
+{
+    StripName n;
+    n.serial = own.no;
+    n.at = (uint16_t)band;
+    n.of = StripOf::Mv;
+    StripPic* s = strip_find(n);
+    if (!s) {
+        const Rect& r = own.bands[band].kept;
+        strips_.emplace_back();
+        s = &strips_.back();
+        s->name = n;
+        s->no = ++strip_names_;
+        s->w = r.x1 - r.x0;
+        s->h = r.y1 - r.y0;
+        s->due = s->next = kNever;
+        s->posted = true;
+        s->keep = p.keep;
+        s->stays = !p.atlas;
+        s->stride = p.stride;
+        size_t off = (size_t)r.y0 * p.stride + r.x0;
+        s->cov = p.cov ? p.cov + off : nullptr;
+        s->px = p.px ? p.px + off : nullptr;
+    }
+    s->due = std::min(s->due, at);
+    s->next = std::min(s->next, at);
+    if (at != kNever)
+        s->last = std::max(s->last, mv_ran_ + at - mv_ran_at_);
+    return *s;
+}
+
+void Saver::mv_note(const Op& o, int64_t at)
+{
+    MvPic p;
+    if (o.kind != OpKind::Quad || !mv_pic(o.layer, p))
+        return;
+    const MvOwn& own = mv_own(p);
+    for (size_t k = 0; k < own.bands.size(); k++)
+        if (!own.bands[k].drawn.intersect(o.src).empty())
+            mv_piece(p, own, k, at);
+    for (uint16_t id : {kMvBlur, (uint16_t)(kMvBlur + 1)})
+        if (p.keep && p.keep == mv_blur_ && mv_pic(id, p))
+            mv_piece(p, mv_own(p), 0, at);
+}
+
+bool Saver::mv_blur_in() const
+{
+    if (!mv_probe_ || mv_probing_ || !strips_on())
+        return true;
+    int whole = 0;
+    for (const StripPic& p : strips_)
+        whole += p.keep && p.keep == mv_blur_ && p.whole;
+    return whole == !mv_blur_->lv[0].empty() + !mv_blur_->lv[1].empty();
+}
+
+void Saver::mv_marks()
+{
+    MvPic q;
+    for (uint16_t id : {kMvBlur, (uint16_t)(kMvBlur + 1)})
+        if (mv_probe_ && mv_pic(id, q))
+            mv_piece(q, mv_own(q), 0, kNever);
+    for (StripPic& p : strips_) {
+        if (p.name.of != StripOf::Mv)
             continue;
-        std::copy_backward(f.ops + i, f.ops + f.n, f.ops + f.n + 1);
-        f.n++;
-        Op &l = f.ops[i], &r = f.ops[i + 1];
-        l.layer = kMvHalf;
-        r.layer = kMvHalf + 1;
-        l.version = r.version = mv_gen_;
-        l.src.x1 = r.src.x0 = l.src.x1 / 2;
-        l.seam = Seam::Left;
-        r.seam = Seam::Right;
-        if (l.blend == Blend::Copy && l.a < 256)
-            f.ground = l.rgb;
+        bool lives = p.keep ? p.keep == mv_blur_ || p.keep == mv_sprites_ || p.keep == mv_fx_ : !mv_rule_cov_.empty();
+        if ((p.stays && lives) || mv_ran_ <= p.last + kMvStayMs)
+            p.mark = strips_mark_;
+    }
+}
+
+void Saver::mv_probe(int64_t now, int tail)
+{
+    if (!mv_on_ || !strips_on())
+        return;
+    if (!mv_probe_)
+        mv_probe_ = std::make_unique<Frame>();
+    if (mv_clk_at_ < 0)
+        return;
+    Frame& f = *mv_probe_;
+    constexpr uint16_t end = 4 * Frame::kOps;
+    const uint32_t drop = mv_drop_, fx_drop = mv_fx_drop_;
+    const int peak = mv_ops_peak_, least = mv_ops_least_;
+    const int64_t top = std::exchange(mv_clk_top_, INT64_MAX / 4);
+    const bool run = std::exchange(mv_clk_run_, true);
+    auto marks = [&](int64_t t) {
+        for (int i = 0; i < f.n; i++)
+            mv_note(f.ops[i], t);
+    };
+    mv_ran_ += std::clamp<int64_t>(now - mv_ran_at_, 0, kMvStayMs);
+    mv_ran_at_ = now;
+    if (const uint32_t gen = mv_seeks_ + mv_plan_gen_; std::exchange(mv_ran_gen_, gen) != gen) {
+        mv_sweep_at_ = 0;
+        for (StripPic& p : strips_) {
+            p.last = std::min(p.last, mv_ran_ + kMvLeftMs);
+            p.due = p.next = kNever;
+        }
+    }
+    mv_ahead_.base = (int8_t)(kMvWide - kMvLine);
+    mv_probing_ = true;
+    for (int k = 0; k < kMvProbes; k++) {
+        if (++mv_sweep_at_ > kMvSweeps) {
+            mv_sweep_at_ = 1;
+            mv_sweep_ = (mv_sweep_ + 1) % kMvProbes;
+            for (StripPic& p : strips_)
+                if (int64_t next = std::exchange(p.next, kNever); next != kNever || p.due < now)
+                    p.due = next;
+        }
+        int64_t t = now + mv_sweep_at_ * kMvSweepMs;
+        t -= (t - mv_sweep_ * kMvSweepMs / kMvProbes) % kMvSweepMs;
+        f.reset(0, "mv-ahead", 0, 0, kFrameFull);
+        mv_ops(f, t, 256, mv_ground_ops(f, t, 0, end), end, tail);
+        marks(t);
+        if (mv_ahead_.phrase < 0)
+            continue;
+        f.reset(0, "mv-ahead", 0, 0, kFrameFull);
+        uint16_t op = 0;
+        mv_line_ops(f, mv_ahead_, mv_pos(t), t, 256, op, end, tail);
+        marks(t);
+    }
+    mv_probing_ = false;
+    mv_ahead_.base = -1;
+    mv_clk_top_ = top;
+    mv_clk_run_ = run;
+    mv_drop_ = drop;
+    mv_fx_drop_ = fx_drop;
+    mv_ops_peak_ = peak;
+    mv_ops_least_ = least;
+}
+
+void Saver::mv_sheet(const Frame& in, Frame& out, int64_t now, uint16_t layer)
+{
+    out = in;
+    out.n = 0;
+    auto add = [&](const Op& o) -> Op* {
+        if (out.n >= Frame::kOps) {
+            out.over_cap = true;
+            return nullptr;
+        }
+        Op& q = out.ops[out.n++];
+        q = o;
+        for (int k = 0; o.xf.hom && k < Frame::kHoms; k++)
+            if (o.xf.hom == in.homs + k)
+                q.xf.hom = out.homs + k;
+        return &q;
+    };
+    for (StripPic& p : strips_)
+        p.drawn = false;
+    for (int i = 0; i < in.n; i++) {
+        const Op& o = in.ops[i];
+        bool grey = o.layer == kMvGrey && mv_g_ && o.src.x1 == mv_g_->w;
+        if (o.kind == OpKind::Quad && (o.layer == kMvGround || o.layer == kMvShot || grey)) {
+            for (Seam side : {Seam::Left, Seam::Right})
+                if (Op* q = add(o)) {
+                    bool left = side == Seam::Left;
+                    q->layer = (uint16_t)(kMvHalf + !left);
+                    q->version = mv_gen_;
+                    (left ? q->src.x1 : q->src.x0) = o.src.x1 / 2;
+                    q->seam = side;
+                    q->luma = grey;
+                }
+            if (o.blend == Blend::Copy && o.a < 256)
+                out.ground = o.rgb;
+            continue;
+        }
+        MvPic p;
+        if (o.kind != OpKind::Quad || !mv_pic(o.layer, p) || !places_) {
+            add(o);
+            continue;
+        }
+        const MvOwn& own = mv_own(p);
+        for (size_t k = 0; k < own.bands.size(); k++) {
+            const Rect& b = own.bands[k].kept;
+            Rect part = own.bands[k].drawn.intersect(o.src);
+            if (part.empty())
+                continue;
+            StripPic& s = mv_piece(p, own, k, now);
+            if (!s.whole) {
+                s.missed = s.missed < 0 ? now : s.missed;
+                continue;
+            }
+            const StripPlaces::Place& at = places_->at(s.place);
+            if (Op* q = add(o)) {
+                q->layer = (uint16_t)(layer + at.buffer);
+                q->version = 1;
+                q->src = part;
+                q->ox = at.x + StripPlaces::kEdge - b.x0;
+                q->oy = at.y + StripPlaces::kEdge - b.y0;
+                q->cut = p.cov != nullptr;
+                q->solid = !p.cov;
+                q->luma = p.grey;
+                q->inner = (uint8_t)((part.x0 > b.x0) | (part.y0 > b.y0) << 1 | (part.x1 < b.x1) << 2 |
+                                     (part.y1 < b.y1) << 3);
+                s.drawn = true;
+            }
+        }
     }
 }
 

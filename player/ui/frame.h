@@ -49,7 +49,10 @@ struct Op {
     bool cut = false;
     bool known = false;
     Seam seam = Seam::None;
+    bool solid = false, luma = false;
+    uint8_t inner = 0;
     int level = 0;
+    int ox = 0, oy = 0;
 
     bool same(const Op& o) const;
 };

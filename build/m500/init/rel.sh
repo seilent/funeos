@@ -590,12 +590,17 @@ log "udc=$UDC adb=$ADB rootfs=$RS"
 $B mkdir $G
 echo 0x18d1 > $G/idVendor
 echo 0xd002 > $G/idProduct
+echo 0x206 > $G/bcdDevice
 echo high-speed > $G/max_speed
 $B mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ffs.adb
 echo fune > $G/strings/0x409/manufacturer
 echo "fune m500" > $G/strings/0x409/product
 echo m500init > $G/strings/0x409/serialnumber
 echo adb > $G/configs/c.1/strings/0x409/configuration
+echo 1 > $G/os_desc/use
+echo 0xcd > $G/os_desc/b_vendor_code
+echo MSFT100 > $G/os_desc/qw_sign
+$B ln -s $G/configs/c.1 $G/os_desc/c.1
 if [ $ADB = 1 ] && [ -n "$UDC" ]; then
   $B ln -s $G/functions/ffs.adb $G/configs/c.1/ffs.adb
   $B mount -t functionfs adb /dev/usb-ffs/adb

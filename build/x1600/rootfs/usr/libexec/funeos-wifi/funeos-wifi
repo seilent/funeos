@@ -356,7 +356,8 @@ qc_node() {
 qc_fetch() {
     local s
     [ -n "$qc" ] || return 1
-    s=$(sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' "$r/proc/bootconfig")
+    s=$(cat "$r/tmp/funeos/m500hiby" 2> /dev/null)
+    [ -n "$s" ] || s=$(sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' "$r/proc/bootconfig")
     "$r/usr/bin/funeos-m500vendor" wifi "$s" "$1" >> "$log" 2>&1
 }
 

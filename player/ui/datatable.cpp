@@ -209,6 +209,7 @@ const std::vector<DataPath>& data_paths()
         {"bt/BT_Addr", K},
         {"bt/bt_macaddr.txt", K},
         {"bt/machine-id", K},
+        {"hiby.slot", K},
         {"scrob/auth*", S},
         {"web/", S},
         {"ident/", S},

@@ -505,7 +505,8 @@ chip_m500() {
     local s fw=$run/fw src=$run/m500fw per=$run/m500persist stock=$run/cmnv13s.stock a d e b v p x rc
     local args="-B $r/dev/ttyHS0 -P qca -S 115200"
     conf "$dname"
-    s=$(sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' "$r/proc/bootconfig" 2> /dev/null)
+    s=$(cat "$r/tmp/funeos/m500hiby" 2> /dev/null)
+    [ -n "$s" ] || s=$(sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' "$r/proc/bootconfig" 2> /dev/null)
     [ -n "$s" ] || failed "no slot suffix in /proc/bootconfig"
     rm -rf "${fw:?}"
     mkdir -p "$fw/qca" "$src" "$per" || failed "$fw, $src or $per not made"

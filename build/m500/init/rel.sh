@@ -149,7 +149,7 @@ acdb() {
     alog "acdb copy not run: no $V"
     return
   fi
-  bounded_run 30 alog /tmp/funeos/acdb.log true $V acdb $SUF /tmp/funeos/acdb/bengal_idp
+  bounded_run 30 alog /tmp/funeos/acdb.log true $V acdb $HS /tmp/funeos/acdb/bengal_idp
   alog "acdb copy rc $?: $($B tr '\n' ' ' < /tmp/funeos/acdb.log)"
 }
 gpu() {
@@ -163,7 +163,7 @@ gpu() {
     return
   fi
   $B mkdir -p $UD/rootfs/vendor
-  bounded_run 30 log /tmp/funeos/gpu.log true $V gl $SUF $UD/rootfs/vendor /dev/funeos-gllib
+  bounded_run 30 log /tmp/funeos/gpu.log true $V gl $HS $UD/rootfs/vendor /dev/funeos-gllib
   RC=$?
   log "gpu libraries rc $RC: $($B tail -n 1 /tmp/funeos/gpu.log)"
   [ $RC = 0 ] || return
@@ -467,13 +467,20 @@ KEY=0
 $B rm -f /tmp/funeos/funeos-rescue.key /tmp/funeos/funeos-rescue.done
 UM=0
 FRESH=0
+HL=
 REQ=
 UDN=/dev/block/by-name/userdata
 MARK=funeos-userdata-format-1
 $B mkdir -p $UD /tmp/funeos
 if [ -e $UDN ]; then
   BL=$($B blkid $UDN)
-  M=$($B dd if=$UDN bs=24 count=1 2> /dev/null)
+  M=$($B dd if=$UDN bs=26 count=1 2> /dev/null)
+  case "$M" in
+    "$MARK "[ab]) HL=${M#"$MARK "} ;;
+  esac
+  case "$M" in
+    $MARK*) M=$MARK ;;
+  esac
   case "$BL" in
     *'LABEL="funedata"'*'TYPE="ext'*)
       [ "$M" = $MARK ] && ! unmark && log "userdata format mark beside funedata not cleared"
@@ -524,7 +531,10 @@ if [ $UM = 1 ]; then
   if [ -n "$REQ" ] || [ -e $UD/funeos/update/apply ]; then
     startwait $SR
   fi
-  [ $FRESH = 1 ] && : > $UD/funeos/install-window && $B sync
+  if [ $FRESH = 1 ]; then
+    [ -n "$HL" ] && echo $HL > $UD/funeos/hiby.slot
+    : > $UD/funeos/install-window && $B sync
+  fi
   if [ "$REQ" != key ] && [ -e $UD/funeos/update/apply ]; then
     while true; do
       $B rm -f $UD/funeos/update/result $UD/funeos/update/result.seen
@@ -616,6 +626,16 @@ while [ $RS = 0 ] && [ ! -e $UD/funeos/install-window ]; do
   [ -x $UD/rootfs/start ] && RS=1
 done
 SUF=$($B sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' /proc/bootconfig)
+HS=
+if [ -f $UD/funeos/hiby.slot ] && trusted $UD/funeos && trusted $UD/funeos/hiby.slot; then
+  read -r HS < $UD/funeos/hiby.slot
+fi
+case "$HS" in
+  a | b) ;;
+  *) HS=$SUF ;;
+esac
+echo "$HS" > /tmp/funeos/m500hiby
+log "slot $SUF, hiby's $HS"
 if [ -e /sys/module/msm_poweroff/parameters/download_mode ]; then
   echo 0 > /sys/module/msm_poweroff/parameters/download_mode || log "download mode off fail"
 else
@@ -626,7 +646,7 @@ cnodes
 while read S D T O; do
   [ -n "$S" ] || continue
   $B mkdir -p $D
-  $B mount -t $T -o ${O:-ro} /dev/block/by-name/${S}_$SUF $D || log "mount fail ${S}_$SUF"
+  $B mount -t $T -o ${O:-ro} /dev/block/by-name/${S}_$HS $D || log "mount fail ${S}_$HS"
 done < /m500w/mounts.list
 $B mkdir -p /lib/firmware
 for F in /vendor/firmware_mnt/image/*; do

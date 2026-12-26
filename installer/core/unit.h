@@ -42,7 +42,8 @@ constexpr const char* kM500Battery = "/sys/class/power_supply/cw2015/capacity";
 
 namespace m500_guess {
 constexpr uint16_t kFastbootPids[] = {0xd00d};
-constexpr uint16_t kAdbPids[] = {0x4e11};
+constexpr uint16_t kAdbPids[] = {0x4e11}, kMtpAdbPids[] = {0x4ee2, 0x4ee6};
+constexpr const char* kProduct = "HiBy RS8II";
 constexpr uint16_t kInitPid = 0xd002, kInitBcd = 0x206;
 constexpr const char* kDownloadMax = "804481024";
 constexpr const char* kBrand = "HiBy";

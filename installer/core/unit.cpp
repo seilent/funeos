@@ -555,7 +555,9 @@ UnitKind unit_kind(const UsbDevice& d)
         return UnitKind::M500Init;
     if (kM500Ships && d.vid == kGoogleVid && listed(m500_guess::kFastbootPids, d.pid) && d.iface(0xff, 0x42, 0x03))
         return UnitKind::M500Fastboot;
-    if (kM500Ships && d.vid == kGoogleVid && listed(m500_guess::kAdbPids, d.pid) && adb)
+    if (kM500Ships && d.vid == kGoogleVid && adb &&
+        (listed(m500_guess::kAdbPids, d.pid) ||
+         (listed(m500_guess::kMtpAdbPids, d.pid) && d.product == m500_guess::kProduct)))
         return UnitKind::M500Android;
     if (d.vid == kSonyVid)
         return !a105_ids(d) ? UnitKind::None : adb ? UnitKind::StockAdb : UnitKind::StockMtp;
@@ -706,6 +708,7 @@ std::string udev_command()
     }
     if (kM500Ships) {
         adb_ids("18d1", m500_guess::kAdbPids);
+        adb_ids("18d1", m500_guess::kMtpAdbPids);
         for (uint16_t p : m500_guess::kFastbootPids) {
             char h[8];
             snprintf(h, sizeof h, "%04x", p);

@@ -52,9 +52,15 @@ bool wanted(uint16_t vid)
     return vid == 0x054c || vid == 0x18d1 || vid == 0x0525 || vid == kMtkVid || vid == kRockVid || vid == kAudioVid;
 }
 
+bool m500_mtp(const libusb_device_descriptor& dd)
+{
+    const uint16_t* end = std::end(m500_guess::kMtpAdbPids);
+    return dd.idVendor == kGoogleVid && std::find(std::begin(m500_guess::kMtpAdbPids), end, dd.idProduct) != end;
+}
+
 bool strings_id(const libusb_device_descriptor& dd)
 {
-    return dd.idVendor == kRockVid || (dd.idVendor == kGoogleVid && dd.idProduct == kRecoveryPid) ||
+    return dd.idVendor == kRockVid || m500_mtp(dd) || (dd.idVendor == kGoogleVid && dd.idProduct == kRecoveryPid) ||
            (dd.idVendor == kAudioVid && dd.idProduct == kAudioPid);
 }
 
@@ -217,8 +223,11 @@ public:
 #ifdef _WIN32
             const uint16_t* mtp = std::find(std::begin(kDX160MtpPids), std::end(kDX160MtpPids), dd.idProduct);
             bool audio = dd.idVendor == kAudioVid && dd.idProduct == kAudioPid;
-            if (u.product.empty() && ((dd.idVendor == kRockVid && mtp != std::end(kDX160MtpPids)) || audio))
+            bool rock = dd.idVendor == kRockVid && mtp != std::end(kDX160MtpPids);
+            if (u.product.empty() && (rock || audio))
                 u.product = bus_desc(dd);
+            if (u.product.empty() && m500_mtp(dd) && bus_desc(dd) == m500_guess::kProduct)
+                u.product = m500_guess::kProduct;
 #endif
             out.push_back(u);
         }

@@ -1211,6 +1211,7 @@ void Style::prepare(int64_t now)
     menu_step(now);
     pull_step(now);
     vol_step(now);
+    cover_late(now);
     if (pick_ask())
         return;
     bool on_np = stack_.back().screen == Screen::Np;
@@ -4563,7 +4564,7 @@ const char* Style::motion_term(int64_t now, bool shown, bool* idle) const
     bool follows = sw_.on && (sw_.at >= 0 || sw_.asked >= 0 || (sw_.goal >= 0 && !sw_.seen) ||
                               runs(sw_.moved, now, kSwipeStill));
     if ((running() && !sw_.on && now < move_.end) || follows || (tm_.at >= 0 && now < tm_.end) ||
-        (rv_.at >= 0 && now < rv_.end) || form || recent_moving(now) || pins_moving(now))
+        (rv_.at >= 0 && now < rv_.end) || cover_runs(now) || form || recent_moving(now) || pins_moving(now))
         return "style move";
     if (runs(turn_at_, now, px_of(tok::rail_answerMs)) || runs(veil_at_, now, px_of(tok::rail_panelMs)) ||
         runs(mark_at_, now, ms_of(tok::rail_pageMs)) || answering(now) || scroll_.moving() || press_moving(now) ||
@@ -7969,6 +7970,58 @@ void Style::rows_ask(const Now& nw, int64_t now)
     slot_mark(spare, kSlotAll);
     seq_++;
     log_info("funeos: style move rows asked %d to %d at %lld\n", line_slot_, spare, (long long)now);
+}
+
+bool Style::cover_runs(int64_t now) const
+{
+    return runs(cl_.at, now, ms_of(tok::rail_pageMs) + ms_of(tok::rail_stripLag));
+}
+
+Style::Look Style::cover_look() const
+{
+    const Now& n = shown_.now;
+    if (!n.valid || nine_on())
+        return Look::Cover;
+    if (n.phone && !n.phone_key)
+        return Look::Square;
+    return cells_[np_cell_[0]].lost || cell_shows(np_cell_[0]) ? Look::Cover : Look::Card;
+}
+
+void Style::cover_late(int64_t now)
+{
+    if (!drawn_ || busy() || sides_[front_].screen != (int)Screen::Np) {
+        cl_ = CoverLate{};
+        return;
+    }
+    if (tm_.to >= 0 && tm_.at < 0)
+        return;
+    const Now& n = shown_.now;
+    uint64_t song = n.phone ? n.phone_song : n.track;
+    Look is = cover_look();
+    if (!cl_.known || cl_.song != song) {
+        cl_ = CoverLate{};
+        cl_.known = true;
+        cl_.song = song;
+        cl_.look = is;
+        return;
+    }
+    if (tm_.at >= 0)
+        return;
+    if (cl_.at >= 0) {
+        if (!cover_runs(now)) {
+            cl_.at = -1;
+            cl_.look = is;
+        }
+        seq_++;
+    } else if (is == Look::Cover && cl_.look != Look::Cover && cells_[np_cell_[0]].lost) {
+        cl_.look = is;
+    } else if (is == Look::Cover && cl_.look != Look::Cover) {
+        cl_.at = now;
+        seq_++;
+        log_info("funeos: style move cover late from %d at %lld\n", (int)cl_.look, (long long)now);
+    } else if (is == Look::Square || (is == Look::Card && cl_.look == Look::Cover)) {
+        cl_.look = is;
+    }
 }
 
 void Style::rows_plan(const Now& a, const Now& b, int n)

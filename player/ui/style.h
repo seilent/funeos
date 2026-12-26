@@ -1640,6 +1640,13 @@ private:
         bool said = false, narrow = false;
     };
     static constexpr int kRowAway = -1, kRowNone = -2;
+    enum class Look : uint8_t { Cover, Card, Square };
+    struct CoverLate {
+        int64_t at = -1;
+        uint64_t song = 0;
+        Look look = Look::Cover;
+        bool known = false;
+    };
     struct RowsPlan {
         int n = 0, back = 0, end = 0;
         int to[kNextRows], from[kNextRows], old_at[kNextRows], old_ms[kNextRows], new_at[kNextRows];
@@ -3382,6 +3389,11 @@ private:
     void track_lines(Frame& f, uint16_t first, uint16_t times, int64_t now) const;
     void track_cover(Frame& f, uint16_t first, int cell, Rect art, Rect view, int64_t now) const;
     bool track_squares() const;
+    Look cover_look() const;
+    void cover_late(int64_t now);
+    bool cover_runs(int64_t now) const;
+    static Rect strip_cut(Rect art, int64_t t, bool prev);
+    void strip_key(Frame& f, uint16_t first, Rect art, Rect view, int64_t t, bool prev, uint32_t rgb) const;
     void paint_page(Canvas& c, const Side& sd) const;
     void paint_status(Canvas& c, int right = px_of(tok::rail_contentX1)) const;
     Rect battery_box(int right = px_of(tok::rail_contentX1)) const;
@@ -3535,6 +3547,7 @@ private:
     TrackMove tm_;
     RowsMove rv_;
     RowsPlan rp_;
+    CoverLate cl_;
     uint32_t row_hand_ = kNone;
     RailDrag rd_;
     SeekRun sk_;

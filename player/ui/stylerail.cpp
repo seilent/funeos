@@ -5986,11 +5986,30 @@ void Style::np_cover(Frame& f, uint16_t first, int side, int64_t now, bool stand
         return;
     }
     bool under = pull_track(side) && now - tm_.at >= ms_of(tok::rail_pageMs) && !track_squares() &&
-                 !cells_[np_cell_[0]].lost;
-    if ((phone || rx) && !(phone && shown_.now.phone_key))
+                 !cells_[np_cell_[0]].lost, tracks = !rx && tm_.to >= 0;
+    const Now& was = slots_[tm_.from].now;
+    Look look = (phone || rx) && !(phone && shown_.now.phone_key) ? Look::Square : Look::Cover;
+    if (tracks)
+        look = was.valid && was.phone && !was.phone_key ? Look::Square : Look::Cover;
+    else if (!rx && side == front_ && !running() && cl_.known)
+        look = cl_.look;
+    if (look == Look::Square && !under) {
         square_ops(f, (uint16_t)(first + kOpNpCell), (uint16_t)(first + kOpNpName), art, side, view, -d / 2);
-    else if (!under)
-        cell_ops(f, (uint16_t)(first + kOpNpCell), tm_.to >= 0 ? tm_.np_from : np_cell_[0], art, view, 256);
+    } else if (look == Look::Card) {
+        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpNpCell))) {
+            o->src = art;
+            o->rgb = roles_.card;
+            o->clip = view;
+        }
+    } else if (!under) {
+        cell_ops(f, (uint16_t)(first + kOpNpCell), tracks ? tm_.np_from : np_cell_[0], art, view, 256);
+    }
+    if (!tracks && look != Look::Cover && cover_runs(now) && side == front_) {
+        int64_t t = now - cl_.at;
+        strip_key(f, first, art, view, t, false, roles_.key);
+        if (Rect c = strip_cut(art, t - ms_of(tok::rail_stripLag), false); !c.empty())
+            cell_ops(f, (uint16_t)(first + kOpStripCover), np_cell_[0], art, c.intersect(view), 256);
+    }
     bool growing = running() && move_.pic && side == move_.to;
     bool leaving = running() && move_.pic && side == move_.from && flight_veiled();
     if (int a = growing || leaving || under || (rx && !phone) ? 0 : veil(now))
@@ -6630,7 +6649,28 @@ void Style::narrow_rows_ops(Frame& f, uint16_t first, uint16_t layer, int a, int
 bool Style::track_squares() const
 {
     const Now &was = slots_[tm_.from].now, &is = slots_[tm_.to].now;
-    return (was.phone && !was.phone_key) || (is.phone && !is.phone_key);
+    bool a = was.phone && !was.phone_key, b = is.phone && !is.phone_key;
+    return sides_[front_].screen == (int)Screen::Np ? a && (b || cl_.look == Look::Square) : a || b;
+}
+
+Rect Style::strip_cut(Rect art, int64_t t, bool prev)
+{
+    int side = art.x1 - art.x0, w = t <= 0 ? 0 : fx_round(fx_mul(fx_int(side), soft(t, ms_of(tok::rail_pageMs))));
+    if (w <= 0)
+        return {};
+    return prev ? Rect{art.x1 - w, art.y0, art.x1, art.y1} : Rect{art.x0, art.y0, art.x0 + w, art.y1};
+}
+
+void Style::strip_key(Frame& f, uint16_t first, Rect art, Rect view, int64_t t, bool prev, uint32_t rgb) const
+{
+    Rect c = strip_cut(art, t, prev);
+    if (c.empty() || t >= ms_of(tok::rail_pageMs) + ms_of(tok::rail_stripLag))
+        return;
+    if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpStrip))) {
+        o->src = c;
+        o->rgb = rgb;
+        o->clip = view;
+    }
 }
 
 void Style::track_ops(Frame& f, uint16_t first, int64_t now) const
@@ -6654,29 +6694,30 @@ void Style::track_cover(Frame& f, uint16_t first, int cell, Rect art, Rect view,
 {
     const Roles& r = roles_;
     int64_t t = std::min(now, tm_.end) - tm_.at;
-    int x0 = art.x0, y0 = art.y0, side = art.x1 - art.x0;
-    int strip = px_of(tok::rail_pageMs), lag = px_of(tok::rail_stripLag);
     const Slot& is = slots_[tm_.to];
-    auto wipe = [&](int64_t at) {
-        return fx_round(fx_mul(fx_int(side), curve(Curve::Soft, fx_div(fx_int((int)at), fx_int(strip)))));
-    };
-    auto cut = [&](int w) {
-        return tm_.prev ? Rect{x0 + side - w, y0, x0 + side, y0 + side} : Rect{x0, y0, x0 + w, y0 + side};
-    };
-    bool squares = track_squares();
-    int wk = wipe(t), wc = wipe(t - lag);
-    if (!squares && t < strip + lag && wk > 0)
-        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpStrip))) {
-            o->src = cut(wk);
-            o->rgb = tm_.key;
+    if (track_squares())
+        return;
+    bool own = sides_[front_].screen == (int)Screen::Np && cl_.known;
+    Rect c = strip_cut(art, t - ms_of(tok::rail_stripLag), tm_.prev), in = c.intersect(view);
+    strip_key(f, first, art, view, t, tm_.prev, tm_.key);
+    if (c.empty())
+        return;
+    if (own && cl_.look == Look::Square) {
+        square_ops(f, (uint16_t)(first + kOpStripCover), (uint16_t)(first + kOpNpName), art, front_, in,
+                   -pull_pose(front_, now).d / 2);
+    } else if (own && cl_.look == Look::Card) {
+        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpStripCover))) {
+            o->src = c;
+            o->rgb = r.card;
             o->clip = view;
         }
-    if (!squares && wc > 0)
-        cell_ops(f, (uint16_t)(first + kOpStripCover), cell, square(x0, y0, side), cut(wc).intersect(view), 256);
-    if (!squares && wc > 0 && is.now.valid)
+    } else {
+        cell_ops(f, (uint16_t)(first + kOpStripCover), cell, art, in, 256);
+    }
+    if (is.now.valid)
         if (int a = veil(now))
             if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpStripVeil))) {
-                o->src = cut(wc);
+                o->src = c;
                 o->rgb = r.dark;
                 o->a = a;
                 o->clip = view;
@@ -12190,7 +12231,8 @@ void Style::paint_name(Canvas& c, const Side& sd) const
     const Now& n = sd.screen == (int)Screen::Home ? *hero_src().now : shown_.now;
     Rect s = text_slot(0);
     bool rx = rx_side(sd);
-    if ((!rx && (!n.phone || n.phone_key)) || c.clip().intersect(s).empty())
+    bool late = sd.screen == (int)Screen::Np && n.phone && cl_.look == Look::Square;
+    if ((!rx && !late && (!n.phone || n.phone_key)) || c.clip().intersect(s).empty())
         return;
     TextStyle sub{Weight::StyleRegular, px_of(tok::rail_artSub)};
     int side = rx || sd.screen == (int)Screen::Np ? kNpSide : kHeroSide;

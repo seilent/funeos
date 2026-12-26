@@ -1126,6 +1126,7 @@ stylemotion_list+=(npspace=style:np:1000:1:play:pos110:clock:upnext:moves:npspac
     npcellsongs=style:songs:1000:1:play:pos110:clock:upnext:moves:npcellsongs:still:accentoff:$hold_scheme
     npnothing=style:np:1000:0:none:moves:npnothing:accentoff:$hold_scheme
     npphone=style:np:1000:0:none:phone:art:moves:npphone:still:accentoff:$hold_scheme
+    npphonelate=style:np:1000:0:none:phone:art:moves:npphonelate:still:accentoff:black:$hold_scheme
     npphonenext=style:np:1000:0:none:phone:art:moves:npphonenext:still:accentoff:black:$hold_scheme
     npgrow=style:home:1000:1:play:pos110:clock:upnext:moves:npgrow:still:accentoff:$hold_scheme
     npshrink=style:np:1000:1:play:pos110:clock:upnext:moves:npshrink:still:accentoff:$hold_scheme

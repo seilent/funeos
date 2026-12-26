@@ -17957,16 +17957,6 @@ std::string fonts_dir();
                 }
                 if (name == "rowfoldrecentclear")
                     acts.push_back({end + 2000, [&marks](int) { marks.clear(); }});
-                if (name == "rowfoldsong" || name == "rowfoldqueuego")
-                    pick_tap(end + 3600, "go to album");
-                if (name == "rowfoldartist")
-                    pick_tap(end + 3600, "go to artist");
-                if (name == "rowfoldover")
-                    pick_tap(end + 3600, "start over");
-                if (name == "rowfoldalbumtext")
-                    pick_tap(end + 3600, "delete");
-                if (name == "rowfoldpinlate")
-                    pick_tap(end + 6800, "pin to quickplay");
                 if (name == "rowstwice")
                     for (int at : {600, 800})
                         acts.push_back({end + at, [&player](int) {
@@ -18234,6 +18224,16 @@ std::string fonts_dir();
                         },
                         "choice row");
                 };
+                if (name == "rowfoldsong" || name == "rowfoldqueuego")
+                    pick_tap(end + 3600, "go to album");
+                if (name == "rowfoldartist")
+                    pick_tap(end + 3600, "go to artist");
+                if (name == "rowfoldover")
+                    pick_tap(end + 3600, "start over");
+                if (name == "rowfoldalbumtext")
+                    pick_tap(end + 3600, "delete");
+                if (name == "rowfoldpinlate")
+                    pick_tap(end + 6800, "pin to quickplay");
                 auto card_pictures = [&dirs] {
                     std::string dir = dirs.root + "/Pictures/";
                     bool ok = access((dir + kShotCardPicture).c_str(), R_OK) == 0;

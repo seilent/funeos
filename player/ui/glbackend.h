@@ -802,7 +802,7 @@ public:
     int64_t cells_rest() const { return kGpuRestTick - ahead_used_; }
     void cells_spent(int64_t bytes) { spend(bytes, Spend::Ahead); }
     void cells_drop() { warm_layers(WarmBy::SaverText, Warm::Rest, nullptr, nullptr, 0); }
-    static constexpr bool draws_saver() { return true; }
+    static constexpr bool draws_saver() { return !board::kGlReadOut; }
     void ahead_put(const FrameSources& src, uint16_t layer, int64_t& budget, int64_t allowance)
     {
         paint_ahead(src, &layer, 1, budget, allowance);

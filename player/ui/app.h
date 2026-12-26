@@ -3427,7 +3427,7 @@ private:
             return o.layer == kSaverText && app->saver_.lane_paint(o.id, c);
         }
     };
-    static constexpr bool kSaverGpu = false;
+    static constexpr bool kSaverGpu = Backend::draws_saver();
     struct SaverHooks : FrameHooks {
         App& a;
         explicit SaverHooks(App& app) : a(app) {}

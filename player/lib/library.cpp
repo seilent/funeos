@@ -632,7 +632,7 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
             return false;
         ready_ = s;
         ready_card_ = CardView{gen, gen, dir_, false, adopted, indexed};
-        not_read_.clear();
+        not_read_ = last_not_read_;
         newest_.swap(nw);
         folders_ = std::move(fs);
         keys_ = std::move(ks);

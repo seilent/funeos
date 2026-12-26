@@ -1126,7 +1126,13 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                                       share > 0 || opened || !room);
         if (share > 0)
             left = word_step_ ? 0 : std::max(left, share + kFixed);
-        bool more = !own && room && !rect, open = false, by_hand = false;
+        constexpr int64_t kSliceNs = 3000000;
+        constexpr int kTightFrames = 3;
+        bool tight = opened && !stale && share == 0 && spare_ < kSliceNs && tight_ < kTightFrames;
+        tight_ = tight ? tight_ + 1 : 0;
+        if (tight && log_info_on() && log_frames_on())
+            log_info("funeos: gl own wait seq %u key %d, room %.1f ms\n", seq, once, spare_ / 1e6);
+        bool more = !own && room && !rect && !tight, open = false, by_hand = false;
         bool hand = screen_ && (quiet_ || quiet_late_) && hand_.ns >= kHandNs &&
                     (int32_t)(hand_.seq - hand_from_) >= 0 && np == 0 && word == kDueRows && !opened && share == 0;
         const bool opens = std::any_of(slots_.begin(), slots_.end(),

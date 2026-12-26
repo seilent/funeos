@@ -266,11 +266,12 @@ public:
             if (bound(slots[i]))
                 near_[nears_++] = slots[i];
     }
-    void open_rows(int rows, bool screen, GpuHand hand = {})
+    void open_rows(int rows, bool screen, GpuHand hand = {}, int64_t spare = INT64_MAX)
     {
         open_rows_ = rows;
         screen_ = screen;
         hand_ = hand;
+        spare_ = spare;
     }
     void quiet(bool on, bool late)
     {
@@ -380,6 +381,8 @@ private:
     bool quiet_ = false, quiet_late_ = false;
     GpuHand hand_;
     uint32_t hand_from_ = 0;
+    int64_t spare_ = INT64_MAX;
+    int tight_ = 0;
     int owed_rest_ = 0, owed_forced_ = 0, owed_skips_ = 0;
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
     uint32_t skips_ = 0, guard_ = 0, commits_ = 0;

@@ -194,6 +194,7 @@ private:
     void gpu_done_store();
     void gpu_own_at(int i);
     int gpu_open_rows() const;
+    int64_t gpu_spare() const;
     GpuHand gpu_hand(uint32_t idx) const
     {
         constexpr int64_t kHandAgeNs = 34000000;

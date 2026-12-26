@@ -533,6 +533,15 @@ int GpuDevice::gpu_open_rows() const
     return (int)std::max<int64_t>((board::kGlOpenSpanNs - own) / std::max<int64_t>(board::kGlOpenRowNs, 1), 0);
 }
 
+int64_t GpuDevice::gpu_spare() const
+{
+    const Presenter& s = static_cast<const Presenter&>(*this);
+    int64_t own = gown_ns_.load(std::memory_order_relaxed), period = s.scan_period_ns(), now = now_ns();
+    if (own < 0 || s.scan_vbl_ns() <= 0 || period <= 0)
+        return INT64_MAX;
+    return std::min(due_at(now) - now, period) - own;
+}
+
 void GpuDevice::gpu_bump()
 {
     lost_gen_.fetch_add(1, std::memory_order_release);
@@ -712,7 +721,7 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32
     gidx_[i] = idx;
     seq = s.scan_screen_seq();
     gpu_seq_ = seq;
-    table_->open_rows(gpu_open_rows(), true, gpu_hand(idx));
+    table_->open_rows(gpu_open_rows(), true, gpu_hand(idx), gpu_spare());
     table_->commit(seq, c);
     if constexpr (Presenter::kScanCopy) {
         gpu_part_srcs(&c);

@@ -34,6 +34,7 @@ constexpr int64_t kNsMs = 1000000;
 constexpr long kTapMs = 60;
 constexpr long kKeyMs = 60;
 constexpr long kSteps = 6;
+constexpr long kMoveMs = fd::board::kTouchReportMs > 0 ? fd::board::kTouchReportMs : 10;
 constexpr long kRevealMs = 400, kRevealSteps = 8, kRevealStill = 150;
 constexpr long kConfirmMs = 1000;
 constexpr long kEndWaitMs = 800;
@@ -44,7 +45,6 @@ constexpr long kCutWaitMs = 50;
 constexpr long kGestMaxMs = fd::kDevWaitMaxMs - 1000;
 constexpr long kGapMaxMs = 100;
 constexpr long kAgainMaxMs = 500;
-constexpr long kDragStepMs = 16;
 constexpr size_t kDragLegs = 6;
 constexpr long kPollMs = 20;
 
@@ -1094,7 +1094,7 @@ int touch(const char* kind, const El& e, const Opts& o, const Spot& a, const Spo
         const Spot* from = &a;
         for (size_t j = 0; !k && path && j < path->size(); j++) {
             const Leg& leg = (*path)[j];
-            long n = std::max(1L, leg.ms / kDragStepMs);
+            long n = std::max(1L, leg.ms / kMoveMs);
             for (long i = 1; !k && i <= n; i++)
                 k = step(*from, leg.to, (double)i / n, from_ns + leg.ms * kNsMs * i / n);
             from_ns += (leg.ms + leg.hold) * kNsMs;
@@ -1686,14 +1686,17 @@ int run(const std::string& verb, const Opts& o, std::string& mark)
         printf("gap %ld sent %.1f\n", ms, sent);
         return 0;
     }
-    long steps = kSteps;
+    long steps = 0;
     if (p.size() < 3 || p.size() > (verb == "swipe" ? 4u : 3u) || !num(p[2], 1, fd::kDevWaitMaxMs, ms) ||
         (p.size() == 4 && !num(p[3], 1, 100, steps)))
         return usage();
     Pt a, b;
     if (!point(p[0], a) || !point(p[1], b))
         return usage();
-    long still = verb == "swipe" ? ms / steps : 0, total = ms * (o.back ? 2 : 1) + still;
+    long still = verb == "swipe" ? ms / (steps ? steps : kSteps) : 0;
+    if (!steps)
+        steps = std::max(kSteps, (ms + kMoveMs / 2) / kMoveMs);
+    long total = ms * (o.back ? 2 : 1) + still;
     if (int k = over(total))
         return k;
     if (!o.key.empty() && o.key_at + kKeyMs > total) {

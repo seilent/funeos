@@ -3868,7 +3868,8 @@ private:
         }
     };
     static constexpr bool kSaverGpu = Backend::draws_saver();
-    static constexpr bool kMvGpu = false;
+    static constexpr bool kMvGpu = board::kMvGpu;
+    static_assert(!kMvGpu || kSaverGpu, "static mv's text is drawn from the saver's text buffers");
     struct SaverHooks : FrameHooks {
         App& a;
         explicit SaverHooks(App& app) : a(app) {}

@@ -123,6 +123,7 @@ trait kGpuFloorHz 785000000
 trait kGpuFloorRestHz 320000000
 trait kRowsOut 0
 trait kMvSmooth 1
+trait kMvGpu 0
 trait kMvGroundMax 1280
 trait kUiRt 0
 trait kOutPace 0

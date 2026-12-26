@@ -40,7 +40,7 @@ const char* apps_error_word(const std::string& code)
     } kWords[] = {{"signature", "bad signature"},
                   {"statement", "bad signature"},
                   {"older", "older than installed"},
-                  {"no room", "no room"},
+                  {"no room", "not enough room on the dap"},
                   {"board", "not for this model"},
                   {"fit", "app update needed"},
                   {"busy", "app busy"},

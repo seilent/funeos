@@ -228,7 +228,7 @@ constexpr uint32_t kLpaShallowBytes = 393216, kLpaStartBytes = 139264;
 constexpr bool kPcmDrainState = true;
 constexpr bool kDop = false;
 constexpr unsigned kDopMaxRate = 0;
-constexpr bool kStartPace = false;
+constexpr bool kStartPace = true;
 constexpr bool kStartPostpone = false;
 constexpr int kStartCostPct = 8;
 constexpr uint32_t kHistFrames = 32768;

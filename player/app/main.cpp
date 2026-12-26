@@ -13954,6 +13954,23 @@ std::string fonts_dir();
                                 broken = true;
                             }
                         }});
+    } else if (kind == "npink") {
+        static const std::map<std::string, std::pair<const char*, const char*>> kInk = {
+            {"cedilla", {"ÇÇÇ JÇJÇ ÇÇ", "ÉÉÉ ÅÉÅÉ ÉÉ"}},   {"j", {"JJJ JAJ JQJ", "ÉÉÉ ÅÅÅ ÖÖÖ"}},
+            {"cyrillic", {"ЩЩЩ ЦЩЦ ДД", "ЙЙЙ ЁЙЁ ЙЙ"}},     {"thai", {"ญู ฐู กู ฎุ ญุ", "ปี้ ที่ ปั้น ฟ้ำ"}},
+            {"viet", {"ỌỌỌ ỊỊỊ ẠẠẠ", "ẾẾẾ ỔỔỔ ẨẨẨ"}}, {"plain", {"HHH HHH HHH", "HHH HHH HHH"}}};
+        auto it = kInk.find(f.size() > 2 ? f[2] : "");
+        if (it == kInk.end()) {
+            fprintf(stderr, "funeos: npink wants cedilla, j, cyrillic, thai, viet or plain\n");
+            return 2;
+        }
+        int at = now_playing(kAlbumPivot, 1) + 1000;
+        acts.push_back({at, [&app, it](int) {
+                            NowPlaying& np = app.shot_now_playing();
+                            np.shot_view(it->second.first, 0);
+                            np.shot_album(it->second.second);
+                        }});
+        end = at + num(1, 1000);
 #endif
     } else if (kind == "npone") {
         int at = now_playing(kAlbumPivot, 1) + 1000;
@@ -16318,7 +16335,7 @@ std::string fonts_dir();
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "find:MS:vol|sheet|title|artist|loading|results|nothing|nonet|cardfull|failed[:DETENTS], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, npline:MS:artist|album[hold|go|back|key|many], npartist:MS, nphour:MS, npalbum:MS:clear|cut:@ALBUM, npalbum:MS:title|titlenext|titlenav:@TITLE, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
+                        "nptitle:MS, npswap:MS, npline:MS:artist|album[hold|go|back|key|many], npartist:MS, nphour:MS, npalbum:MS:clear|cut:@ALBUM, npalbum:MS:title|titlenext|titlenav:@TITLE, npink:MS:cedilla|j|cyrillic|thai|viet|plain, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubalbumslong|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE[:glyph]], seek:MS[:X], t2:MS[:history|bluetooth], t2n:MS, t4:MS[:settings|N][:againMS], t4h:MS[:settings|playlists[:in]], t4n:MS, t4nback:MS[:artist|album][:key|in][:qpoff], t3:MS[:settings|N], t3m:MS, t4m:MS[:againMS], t4mtile:MS, "
                         "t3c:MS[:back], albcol:MS:@ALBUM[:npback], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, thumbland:MS (an artist opened by a tap, its large cover lands in the move), cuttap:MS:songs|albums|albumsbottom|artists|settings[:back|:turn] (a tap on a row cut at the list's top, or bottom; back and turn want an MS that ends at rest), ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread|menu (v1)|menupick (v1)|menuold (v1)], bookkeys:MS[:slow|:long|:rings][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "

@@ -4655,8 +4655,8 @@ int NowPlaying::drop_of(const Shown& t, Drop& d) const
                 d.cut |= 1;
     }
     GlyphRun from_top, from_low;
+    int ft = 0, fb = 0;
     if (!t.from.empty()) {
-        int ft = 0, fb = 0;
         from_top = run(fs, t.from, d.head[0], false);
         from_low = d.head[0].lines.size() > 1 ? run(fs, t.from, d.head[0], true) : from_top;
         if (!fonts_.ink_rows(from_low, fx64, clip.x0, clip.x1, ft, fb))
@@ -4671,14 +4671,19 @@ int NowPlaying::drop_of(const Shown& t, Drop& d) const
     }
     GlyphRun lr = run(ls, t.album_title, d.head[2], false);
     GlyphRun low_run = d.head[2].lines.size() > 1 ? run(ls, t.album_title, d.head[2], true) : lr;
-    if (drop > 0) {
+    GlyphRun ar = run(as, t.artist, d.head[1], true);
+    int ab0 = ay0 + add[1], at = 0, ab = 0, lt0 = 0, lb0 = 0;
+    bool named = !t.artist.empty();
+    if (named &&
+        (!fonts_.ink_rows(ar, x64, clip.x0, clip.x1, at, ab) || !fonts_.ink_rows(lr, x64, clip.x0, clip.x1, lt0, lb0)))
+        return -1;
+    if (named && ab0 + ab + drop + clear > ly0 + lt0) {
         int gap = drop + clear;
-        if (!fonts_.ink_gap(run(as, t.artist, d.head[1], true), x64, ay0 + add[1], lr, x64, ly0, clip.x0, clip.x1,
-                            gap))
+        if (!fonts_.ink_gap(ar, x64, ab0, lr, x64, ly0, clip.x0, clip.x1, gap))
             return -1;
-        got = std::max(0, gap - clear);
+        got = gap - clear;
     }
-    int ax = px(tok::npArtX), ay = px(tok::npArtTop) + push, lt = 0, lb = 0, up = 0, dy = 0;
+    int ax = px(tok::npArtX), ay = px(tok::npArtTop) + push, lt = 0, lb = 0, up = 0, dy = 0, own = 0;
     int under = cover_shown() ? ay : ay + d.side / 2 - bt_glyph_px(d.side) / 2, ll = ly0 + add[2];
     if (!fonts_.ink_rows(low_run, x64, ax, ax + d.side, lt, lb))
         return -1;
@@ -4690,12 +4695,15 @@ int NowPlaying::drop_of(const Shown& t, Drop& d) const
             rx0 = px(tok::npBackRingX);
             rx1 = px(tok::npBackRingX + tok::npBackRing);
         }
-        if (!fonts_.ink_rows(from_top, fx64, rx0, rx1, rt, rb))
+        bool from = !t.from.empty();
+        if (!fonts_.ink_rows(from ? from_top : ar, from ? fx64 : x64, rx0, rx1, rt, rb))
             return -1;
-        up = std::clamp(fy + rt - ring - clear, 0, drop - got);
-        dy = std::clamp(under - ll - lb - clear, 0, drop - got - up);
+        int first = from ? fy : ay0, room_up = rt < rb || from ? first + rt - ring - clear : INT_MAX;
+        own = std::clamp(from ? ab0 + at - fy - add[0] - fb - clear : room_up, 0, std::max(0, -got));
+        up = from ? std::clamp(room_up, 0, drop - got - own) : 0;
+        dy = std::clamp(under - ll - lb - clear, 0, drop - got - own - up);
     }
-    int low = ll + lb + dy, rest = drop - got - up - dy, mv = 0;
+    int low = ll + lb + dy, rest = drop - got - own - up - dy, mv = 0;
     if (low + rest + clear > under) {
         mv = std::max(0, std::min(low + rest + clear - under, room));
         dy += std::clamp(under + mv - clear - low, 0, rest);
@@ -4712,7 +4720,7 @@ int NowPlaying::drop_of(const Shown& t, Drop& d) const
     d.base[0] = fy - up;
     d.base[1] = ay0 + got + dy;
     d.base[2] = ly0 + dy;
-    return got + dy;
+    return std::max(0, got + dy);
 }
 
 int NowPlaying::art_dy() const { return kept_.text >= 0 ? kept_.drop.art : text_art(); }
@@ -4798,11 +4806,12 @@ void NowPlaying::part_rects(Rect* out) const
 {
     Scope scope(Fit::Kept, "np");
     int ap = artist_role().style().px, lp = album_role().style().px;
-    int lift = 0, down = 0, low = 0, album = 0, cb = 6;
+    int lift = 0, down = 0, low = 0, album = 0, rise = 0, cb = 6;
     {
         const Drop& d = drop_ref(shown_);
         lift = d.lift;
         down = d.down;
+        rise = d.base[1];
         low = d.base[1] + std::max(0, (int)d.head[1].lines.size() - 1) * d.gap[1];
         album = d.base[2];
         cb = (d.cut & 1) ? 7 : 6;
@@ -4810,7 +4819,7 @@ void NowPlaying::part_rects(Rect* out) const
             cb = 8;
     }
     int art = art_dy();
-    int top = px(tok::npArtistY) - fonts_.ascent(ap);
+    int top = std::min(px(tok::npArtistY), rise) - fonts_.ascent(ap);
     if (variant_ || (!shown_.from.empty() && !lyrics_shown()))
         top = std::min(top, px(tok::npFromBaseline) - lift - fonts_.ascent(from_role().style().px));
     int mid = (low + fonts_.descent(ap) + album - fonts_.ascent(lp) + 1) / 2;
@@ -7087,7 +7096,7 @@ std::string NowPlaying::drop_key(const Shown& t) const
 std::string NowPlaying::drop_word(const Drop& d)
 {
     std::string w = std::to_string(std::max(0, d.drop));
-    for (int v : {d.lift, d.down, d.art, d.side, d.title_dy, d.next_n, d.next_n ? d.next_y[0] : 0, d.cut,
+    for (int v : {d.base[1], d.lift, d.down, d.art, d.side, d.title_dy, d.next_n, d.next_n ? d.next_y[0] : 0, d.cut,
                   (int)d.album_cut})
         w += ',' + std::to_string(v);
     auto block = [&w](const TextBlock& b) {

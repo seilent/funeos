@@ -110,6 +110,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     eqkbd:500:sheet eqkbd:500:preamp eqkbd:500:freq
     eqkbd:500:numtap eqkbd:500:numearly eqkbd:500:freqtyped eqkbd:500:gain eqkbd:500:q eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide
     saver:200 saver:500 saver:4000 saver:9000 saver:4000:photo saver:4000:cjk saver:4000:accent
+    npink:1000:cedilla npink:1000:j npink:1000:cyrillic npink:1000:thai npink:1000:viet npink:1000:plain
     saver:k:83400:vi saver:k:83400:acc saver:p:66100:vi saver:p:66100:acc saver:s1:30000:vi saver:h:66400:vi
     saver:e:83000:vi saver:q:82500:vi saver:q:82500:acc
     saver:4000:kana saver:4000:kananfc saver:4000:qj saver:a:5000 saver:b:5000 saver:d:5000 saver:e:5000 saver:f:5000 saver:h:5000 saver:s1:5000

@@ -1242,7 +1242,7 @@ inline constexpr Token kTokens[] = {
     {"motion.flingMaxStep", "33", "ms", 2162688},
     {"motion.listFlingRetention", "0.861", "ratio", 56426},
     {"motion.qpFlingRetention", "0.972", "ratio", 63701},
-    {"motion.qpFlingStop", "50", "u_per_s", 3276800},
+    {"motion.qpFlingStop", "33", "u_per_s", 2162688},
     {"motion.qpFlingScale", "0.81", "ratio", 53084},
     {"motion.listFlingStop", "106", "u_per_s", 6946816},
     {"motion.listFlingKnee", "982", "u_per_s", 64356352},

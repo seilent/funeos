@@ -436,7 +436,7 @@ bool Scroll::grab(int64_t at)
                (back_at_ != kNoTime && at * kOne < back_at_ + sink_in_);
     }
     const int64_t* keep = tab(kind_).keep;
-    int64_t v = abs64(v_), min = std_u(tok::flingMin);
+    int64_t v = abs64(v_), min = kind_ == ScrollKind::Quickplay ? stop_of(kind_) : std_u(tok::flingMin);
     bool fast = fling_ && (at < last_ ? v >= decay(keep, min, last_ - at) : decay(keep, v, at - last_) >= min);
     if (anim_ && !wait_)
         pos_ = to_;

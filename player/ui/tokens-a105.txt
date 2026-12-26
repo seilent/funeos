@@ -1229,7 +1229,7 @@ motion.flingWindow 33 ms
 motion.flingMaxStep 33 ms
 motion.listFlingRetention 0.861 ratio
 motion.qpFlingRetention 0.972 ratio
-motion.qpFlingStop 50 u_per_s
+motion.qpFlingStop 33 u_per_s
 motion.qpFlingScale 0.81 ratio
 motion.listFlingStop 106 u_per_s
 motion.listFlingKnee 982 u_per_s

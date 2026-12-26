@@ -129,6 +129,7 @@ struct GlPostParts {
     GlRect united;
     int target = -1;
     int64_t ground = 0;
+    const char* label = "";
 };
 
 constexpr int gl_srcs(GlOp op)

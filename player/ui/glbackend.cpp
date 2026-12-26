@@ -6005,6 +6005,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             pp.n = 0;
         pp.screen = gl_solid_covers(cmd_, kScreen, kPortraitW, kPortraitH);
         pp.covers = pp.n && pp.screen;
+        pp.label = run.label;
         if (issue_on_)
             cmd_.flags |= kGlCmdIssue;
         table_.quiet(o.quiet, o.quiet_late);

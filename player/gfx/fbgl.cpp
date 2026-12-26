@@ -770,7 +770,7 @@ GpuPost GpuDevice::gpu_win_post(int b, Rect rows, Rect own, uint32_t seq, int& t
     gpost_[i] = now_ns();
     gpu_done_store();
     gpu_win_mark(&c, seq);
-    mail_.push_back({seq, c});
+    gpu_mail(seq, c, "cpu frame");
     tails_.emplace_back();
     gp::Spans& to = tails_.back();
     to.n = 0;

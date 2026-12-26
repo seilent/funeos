@@ -53,7 +53,7 @@ enum Err : uint32_t {
     kErrBase = 9,
 };
 
-constexpr uint32_t kNoMemory = 0x505;
+constexpr uint32_t kNoMemory = 0x505, kLost = 0x507;
 
 constexpr bool err_again(uint32_t e) { return (e >= 0x500 && e <= 0x506) || e == kErrCopy || e == kErrBase; }
 

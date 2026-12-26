@@ -136,6 +136,8 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
         return;
     }
     mail_.reserve(kGlInFlight);
+    names_.reserve(kGlInFlight);
+    names_out_.reserve(kGlInFlight);
     mail_out_.reserve(kGlInFlight);
     if constexpr (board::kGlUpSpans > 0)
         gpu_spans_open();
@@ -234,10 +236,12 @@ void GpuDevice::gpu_service()
     g.service();
     std::vector<std::pair<uint32_t, GlFrameCmd>>& mail = mail_out_;
     mail.clear();
+    names_out_.clear();
     bool imports = false;
     {
         auto lk = s.scan_lock();
         mail.swap(mail_);
+        names_out_.swap(names_);
         if constexpr (board::kGlUpSpans > 0)
             gpu_spans_swap();
         flat_out_ = flat_;
@@ -281,6 +285,7 @@ void GpuDevice::gpu_service()
             why = GlRefuse::Bad;
         }
 #endif
+        g.named(names_out_[i]);
         if constexpr (board::kGlUpSpans > 0) {
             gpu_spans_next(g, i);
             if (up)
@@ -581,6 +586,7 @@ void GpuDevice::gpu_retire()
     gpu_up_ = false;
     gpu_offed_.store(true, std::memory_order_release);
     mail_.clear();
+    names_.clear();
     if constexpr (board::kGlUpSpans > 0)
         gpu_spans_drop();
     flat_.clear();
@@ -717,7 +723,7 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32
     gpost_[i] = now_ns();
     gscope_ = s.scan_scope();
     gafter_ = true;
-    mail_.push_back({seq, c});
+    gpu_mail(seq, c, parts.label);
     if constexpr (board::kGlUpSpans > 0)
         gpu_spans_post();
     if constexpr (Presenter::kScanCopy)
@@ -785,7 +791,7 @@ GpuPost GpuDevice::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_
     table_->flattened(slot, buf, c.damage);
     flat_.push_back(seq);
     gpu_done_store();
-    mail_.push_back({seq, c});
+    gpu_mail(seq, c, "flatten");
     if constexpr (board::kGlUpSpans > 0)
         gpu_spans_post();
     gstats_.flats++;
@@ -812,7 +818,7 @@ bool GpuDevice::gpu_rest_copy(uint32_t target, int slot, uint32_t layer, uint32_
     flat_seq_ = seq;
     flat_.push_back(seq);
     gpu_done_store();
-    mail_.push_back({seq, c});
+    gpu_mail(seq, c, "rest copy");
     gstats_.flats++;
     s.scan_wake();
     return true;
@@ -843,7 +849,7 @@ GpuPost GpuDevice::gpu_spans_only(uint32_t& seq)
         seq = next;
         flat_.push_back(seq);
         gpu_done_store();
-        mail_.push_back({seq, GlFrameCmd{}});
+        gpu_mail(seq, GlFrameCmd{}, "rows");
         gpu_spans_post();
         s.scan_wake();
         return GpuPost::Posted;

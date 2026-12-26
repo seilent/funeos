@@ -267,6 +267,12 @@ private:
     std::unique_ptr<GlClient> gl_;
     std::atomic<GlClient*> glp_{nullptr};
     std::vector<std::pair<uint32_t, GlFrameCmd>> mail_, mail_out_;
+    std::vector<const char*> names_, names_out_;
+    void gpu_mail(uint32_t seq, const GlFrameCmd& c, const char* name)
+    {
+        mail_.push_back({seq, c});
+        names_.push_back(name);
+    }
     std::vector<uint32_t> flat_, flat_out_, flat_bad_, flat_lost_;
     Refused refused_[3];
 #ifndef FD_ALSA

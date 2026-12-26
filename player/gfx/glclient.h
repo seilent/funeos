@@ -91,6 +91,7 @@ public:
     bool forget(uint32_t id);
     GlRefuse frame(uint32_t seq, const GlFrameCmd& cmd);
     GlRefuse spans(uint32_t seq);
+    void named(const char* name) { next_name_ = name; }
     bool pend_ready();
     size_t queued_frames() const { return frames_.size(); }
     void set_tail(const glproto::Spans* t);
@@ -137,12 +138,20 @@ private:
         int fence = -1;
         int64_t late_at = 0, hung_at = 0, done_at = -1, sent_at = -1;
         uint32_t err = 0, target = 0, draws = 0;
+        const char* name = "";
+        int64_t at = 0;
     };
 
     int64_t now() const;
     bool refuse(const std::string& why, const char* mark = "helper");
     void fail(GlFault f, const std::string& why);
     void sever(int64_t reap);
+    bool reap_try();
+    static std::string imp_words(uint32_t id, const Imp& i);
+    std::string gone_work() const;
+    std::string gone_memory() const;
+    std::string gone_exit() const;
+    void gone_say(const std::string& books);
     void mark_hung();
     bool write_pend();
     std::string exempt(const std::string& id) const;
@@ -170,7 +179,12 @@ private:
     int sock_ = -1, send_errno_ = 0, fence_lines_ = 0;
     pid_t pid_ = -1;
     bool reaped_ = true, hung_written_ = false, pend_on_ = false, pend_flush_ = false, decayed_ = false,
-         fence_named_ = false, was_up_ = false;
+         fence_named_ = false, was_up_ = false, closed_ = false, stopping_ = false, gone_open_ = false,
+         gone_keep_ = false;
+    int exit_ = 0;
+    int64_t gone_at_ = 0;
+    const char* next_name_ = "";
+    Pend sent_, done_;
     const char* mark_ = nullptr;
     uint32_t caps_ = 0;
     int64_t init_at_ = 0, started_at_ = 0, reap_until_ = 0, reap_win_ = 0;

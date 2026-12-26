@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cstdint>
@@ -43,7 +44,10 @@ constexpr int kMaxHits = 32;
 constexpr int kMaxImages = 8;
 constexpr size_t kHelperCopy = 4096;
 constexpr size_t kHungCap = 1024;
-constexpr size_t kHelperCap = 4096 + kHungCap;
+constexpr size_t kGoneCap = 1792;
+constexpr size_t kEndCap = 256;
+constexpr size_t kHelperCap = 4096 + kHungCap + kGoneCap + kEndCap;
+static_assert(kHelperCap <= 8192, "the launcher copies the first 8192 bytes of a crash record");
 
 struct Image {
     uintptr_t base = 0;
@@ -414,6 +418,21 @@ inline void note(const std::string& why)
     if (g_fd < 0 || g_fd == 2)
         return;
     write_all(g_fd, line.data() + 8, line.size() - 8);
+    fdatasync(g_fd);
+}
+
+inline void lines(const std::string& s, bool keep)
+{
+    std::string all;
+    for (size_t at = 0; at < s.size();) {
+        size_t e = std::min(s.find('\n', at), s.size());
+        all += "funeos: " + s.substr(at, e - at) + "\n";
+        at = e + 1;
+    }
+    write_all(2, all.data(), all.size());
+    if (!keep || g_fd < 0 || g_fd == 2)
+        return;
+    write_all(g_fd, s.data(), s.size());
     fdatasync(g_fd);
 }
 

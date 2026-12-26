@@ -1,6 +1,7 @@
 #include "glclient.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <climits>
@@ -22,6 +23,7 @@
 
 #include "../core/crash.h"
 #include "../core/log.h"
+#include "../core/memledger.h"
 #include "../lib/util.h"
 #include "../svc/spawn.h"
 
@@ -258,6 +260,97 @@ std::vector<std::string> lines_of(const std::string& path)
         size_t e = s.find('\n', at);
         out.push_back(s.substr(at, e == std::string::npos ? std::string::npos : e - at));
         at = e == std::string::npos ? s.size() : e + 1;
+    }
+    return out;
+}
+
+constexpr int kReapStepMs = 5, kReapSteps = 20;
+
+const char* exit_word(int code)
+{
+    switch (code) {
+    case 0:
+        return "a clean end";
+    case 1:
+        return "its start failed";
+    case 2:
+        return "not started by the player";
+    case 3:
+        return "a message it did not take";
+    case 4:
+        return "its answer was not sent";
+    case 5:
+        return "a fence wait failed";
+    case 6:
+        return "a copy of a picture failed";
+    }
+    return code >= 108 && code <= 138 ? "a step of its spawn" : "no known code";
+}
+
+const char* done_word(uint32_t err)
+{
+    return err == gp::kLost       ? " (context lost)"
+           : err == gp::kErrFence ? " (no fence)"
+           : err == gp::kErrEgl   ? " (swap failed)"
+                                  : "";
+}
+
+const char* role_name(gp::Role r)
+{
+    return r == gp::Role::Target ? "target" : r == gp::Role::Group ? "group" : r == gp::Role::Dump ? "dump" : "layer";
+}
+
+std::string log_word(const std::string& w)
+{
+    size_t s = w.find('/');
+    bool ratio = s != std::string::npos && s > 0 && s == w.rfind('/') && isdigit((unsigned char)w[s - 1]);
+    if (s != std::string::npos && !ratio)
+        return "(path)";
+    size_t run = 0;
+    bool alpha = false, zero_x = false;
+    for (size_t i = 0; i <= w.size(); i++) {
+        if (i < w.size() && isxdigit((unsigned char)w[i])) {
+            zero_x = run ? zero_x : i >= 2 && (w[i - 1] == 'x' || w[i - 1] == 'X') && w[i - 2] == '0';
+            alpha = alpha || !isdigit((unsigned char)w[i]);
+            run++;
+            continue;
+        }
+        if (run > 4 && (zero_x || (run > 6 && alpha)))
+            return "(hex)";
+        run = 0;
+        alpha = false;
+    }
+    return w;
+}
+
+std::string log_words(const std::string& l)
+{
+    std::string s;
+    for (size_t at = 0; at < l.size();) {
+        size_t e = std::min(l.find(' ', at), l.size());
+        s += (s.empty() ? "" : " ") + log_word(l.substr(at, e - at));
+        at = e + 1;
+    }
+    return s;
+}
+
+std::vector<std::string> log_end(const std::string& path)
+{
+    constexpr size_t kLines = 6, kWide = 160;
+    std::vector<std::string> out;
+    for (std::string l : lines_of(path)) {
+        if (l.compare(0, 8, "crash 1 ") == 0)
+            break;
+        if (l.compare(0, 11, "funeos-gl: ") == 0)
+            l = l.substr(11);
+        std::string s = log_words(l);
+        for (char& c : s)
+            c = (unsigned char)c < 0x20 || (unsigned char)c > 0x7e ? '_' : c;
+        if (s.empty())
+            continue;
+        out.push_back(s.substr(0, kWide));
+        if (out.size() > kLines)
+            out.erase(out.begin());
     }
     return out;
 }
@@ -659,7 +752,8 @@ bool GlClient::start()
                 fprintf(stderr, "funeos: gl %s not written: %s\n", mark.c_str(), strerror(errno));
         }
     }
-    hung_written_ = decayed_ = false;
+    hung_written_ = decayed_ = closed_ = stopping_ = gone_open_ = false;
+    sent_ = done_ = Pend{};
     first_done_ = -1;
     clean_ = 0;
     busy_at_ = t;
@@ -705,6 +799,7 @@ GlRefuse GlClient::sent_why()
     send_errno_ = errno;
     if (errno == EAGAIN || errno == EWOULDBLOCK)
         return GlRefuse::Again;
+    closed_ = errno == EPIPE || errno == ECONNRESET;
     fail(GlFault::Exit, std::string("send: ") + strerror(errno));
     return GlRefuse::Send;
 }
@@ -735,7 +830,115 @@ void GlClient::fail(GlFault f, const std::string& why)
     }
     if (f == GlFault::Hung || (board::kGlLoss != board::GlLoss::End && f != GlFault::Refused))
         mark_hung();
+    const std::string books = cfg_.kEnds ? gone_work() + gone_memory() : "";
     sever(f == GlFault::Init ? cfg_.init_reap_ns : cfg_.reap_ns);
+    if constexpr (board::kGlLoss == board::GlLoss::End) {
+        gone_at_ = now();
+        for (int i = 0; i < kReapSteps && !reap_try(); i++)
+            usleep(kReapStepMs * 1000);
+        gone_say(books);
+    }
+}
+
+std::string GlClient::imp_words(uint32_t id, const Imp& i)
+{
+    return std::to_string(id) + " " + role_name(i.role) + " " + std::to_string(i.w) + "x" + std::to_string(i.h);
+}
+
+std::string GlClient::gone_work() const
+{
+    const int64_t t = now();
+    auto one = [&](const char* what, const Pend& p) {
+        char b[160];
+        snprintf(b, sizeof b, "%s %u %.24s, %u draws, target %u, %lld ms ago", what, p.seq,
+                 *p.name ? p.name : "frame", p.draws, p.target, (long long)((t - p.at) / 1000000));
+        return p.seq ? std::string(b) : std::string(what) + " none";
+    };
+    std::string s = "gl gone work: " + one("sent", sent_) + "; " + one("done", done_);
+    auto open = std::find_if(frames_.begin(), frames_.end(), [](const Pend& p) { return !(p.done && p.signaled); });
+    if (open != frames_.end())
+        s += std::string("; ") + one(open->done ? "fence owed" : "owed", *open);
+    s += "; " + std::to_string(frames_.size()) + " in flight, " + std::to_string(stats_.frames) + " sent, up " +
+         std::to_string((t - started_at_) / 1000000000) + " s\n";
+    size_t acked = 0;
+    const std::pair<const uint32_t, Imp>* next = nullptr;
+    for (const auto& kv : imps_) {
+        acked += kv.second.acked;
+        next = !next && !kv.second.acked ? &kv : next;
+    }
+    if (next)
+        s += "gl gone imports: " + std::to_string(acked) + " of " + std::to_string(imps_.size()) + " answered, next " +
+             imp_words(next->first, next->second) + "\n";
+    return s;
+}
+
+std::string GlClient::gone_memory() const
+{
+    static const char* const keys[] = {"VmSize:", "VmRSS:", "VmSwap:"};
+    auto size = [&](const std::string& proc) {
+        long kb[3];
+        if (!mem::meminfo_kbs((proc + "/status").c_str(), keys, kb, 3))
+            return std::string("no longer there");
+        return std::to_string(kb[1]) + " kB, swap " + std::to_string(kb[2]) + ", mapped " + std::to_string(kb[0]);
+    };
+    return "gl gone memory: " + std::to_string(mem::available_kb("/proc/meminfo")) + " kB available; player " +
+           size("/proc/self") + "; helper " + size("/proc/" + std::to_string((int)pid_)) + ", limit " +
+           std::to_string(cfg_.as_bytes >> 10) + "\n";
+}
+
+std::string GlClient::gone_exit() const
+{
+    if (!reaped_)
+        return "not reaped yet";
+    if (WIFSIGNALED(exit_))
+        return "signal " + std::to_string(WTERMSIG(exit_)) + (closed_ ? ", not" : ",") + " sent by the player";
+    int code = WIFEXITED(exit_) ? WEXITSTATUS(exit_) : -1;
+    return "exit " + std::to_string(code) + ", " + exit_word(code);
+}
+
+void GlClient::gone_say(const std::string& books)
+{
+    std::string s = std::string("gl gone: ") + gl_fault_name(fault_) + (was_up_ ? "" : " at start") + ": " +
+                    log_words(why_).substr(0, 200) + "; helper " + std::to_string((int)pid_) + " " + gone_exit() +
+                    "\n" + books;
+    std::vector<std::string> tail = log_end(cfg_.run_dir + "/funeos-gl.log");
+    size_t n = s.size();
+    for (const std::string& l : tail)
+        n += l.size() + 14;
+    size_t from = 0;
+    for (; from < tail.size() && n > crash::kGoneCap; from++)
+        n -= tail[from].size() + 14;
+    for (; from < tail.size(); from++)
+        s += "gl gone log: " + tail[from] + "\n";
+    gone_open_ = !reaped_;
+    gone_keep_ = !stopping_;
+    crash::lines(s, gone_keep_);
+}
+
+bool GlClient::reap_try()
+{
+    if (reaped_ || pid_ <= 0)
+        return true;
+    int st = 0;
+    if (cfg_.reap(pid_, &st) != pid_)
+        return false;
+    reaped_ = true;
+    exit_ = st;
+    if (state_ == GlState::Gone)
+        pend_drop_ = true;
+    if constexpr (board::kGlLoss == board::GlLoss::End)
+        unlink((cfg_.run_dir + "/funeos-gl.pid").c_str());
+    log_info("funeos: gl helper %d reaped, exit %d signal %d\n", (int)pid_, WIFEXITED(st) ? WEXITSTATUS(st) : -1,
+             WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+    if (WIFSIGNALED(st)) {
+        fprintf(stderr, "funeos: gl helper %d died on signal %d\n", (int)pid_, WTERMSIG(st));
+        crash::copy_helper(cfg_.run_dir + "/funeos-gl.log", crash::record_fd());
+    }
+    if (std::exchange(gone_open_, false))
+        crash::lines("gl gone late: helper " + std::to_string((int)pid_) + " " + gone_exit() + ", " +
+                         std::to_string((now() - gone_at_) / 1000000) + " ms after\n",
+                     gone_keep_);
+    return true;
 }
 
 void GlClient::sever(int64_t reap)
@@ -830,7 +1033,7 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
             return;
         }
         if (!a.ok)
-            return fail(GlFault::Init, "import " + std::to_string(a.id) + " refused");
+            return fail(GlFault::Init, "import refused, " + imp_words(a.id, it->second));
         it->second.acked = true;
         return;
     }
@@ -866,7 +1069,8 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
         if (d.err && !(board::kGlLoss == board::GlLoss::End && gp::err_again(d.err))) {
             if (fd >= 0)
                 ::close(fd);
-            return fail(GlFault::Bad, "frame " + std::to_string(d.seq) + " error " + std::to_string(d.err));
+            return fail(GlFault::Bad,
+                        "frame " + std::to_string(d.seq) + " error " + std::to_string(d.err) + done_word(d.err));
         }
         if constexpr (board::kGlUpSpans > 0)
             if (!d.err)
@@ -874,6 +1078,8 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
         it->err = d.err;
         it->done = true;
         it->done_at = now();
+        done_ = *it;
+        done_.at = it->done_at;
         if (!it->late && now() >= it->late_at) {
             it->late = true;
             stats_.late++;
@@ -906,6 +1112,7 @@ void GlClient::read_all()
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
             return;
         if (n <= 0) {
+            closed_ = n == 0 || errno == ECONNRESET;
             std::string why = n == 0 ? "socket closed" : std::string("recv: ") + strerror(errno);
             if (state_ == GlState::Starting)
                 why += spawn_step(cfg_.run_dir + "/funeos-gl.log");
@@ -981,28 +1188,13 @@ void GlClient::service()
     }
     if (state_ == GlState::Up && first_done_ < 0 && stats_.done > done_base_)
         first_done_ = t;
-    if (sock_ < 0 && pid_ > 0 && !reaped_) {
-        int st = 0;
-        if (cfg_.reap(pid_, &st) == pid_) {
-            reaped_ = true;
-            if (state_ == GlState::Gone)
-                pend_drop_ = true;
-            if constexpr (board::kGlLoss == board::GlLoss::End)
-                unlink((cfg_.run_dir + "/funeos-gl.pid").c_str());
-            log_info("funeos: gl helper %d reaped, exit %d signal %d\n", (int)pid_,
-                     WIFEXITED(st) ? WEXITSTATUS(st) : -1, WIFSIGNALED(st) ? WTERMSIG(st) : 0);
-            if (WIFSIGNALED(st)) {
-                fprintf(stderr, "funeos: gl helper %d died on signal %d\n", (int)pid_, WTERMSIG(st));
-                crash::copy_helper(cfg_.run_dir + "/funeos-gl.log", crash::record_fd());
-            }
-        } else if (t >= reap_until_ && !hung_written_) {
-            hung_written_ = true;
-            ::kill(pid_, SIGKILL);
-            stats_.hung++;
-            mark_hung();
-            fprintf(stderr, "funeos: gl helper %d not reaped in %lld ms, GPU off for the boot\n", (int)pid_,
-                    (long long)(reap_win_ / 1000000));
-        }
+    if (sock_ < 0 && pid_ > 0 && !reap_try() && t >= reap_until_ && !hung_written_) {
+        hung_written_ = true;
+        ::kill(pid_, SIGKILL);
+        stats_.hung++;
+        mark_hung();
+        fprintf(stderr, "funeos: gl helper %d not reaped in %lld ms, GPU off for the boot\n", (int)pid_,
+                (long long)(reap_win_ / 1000000));
     }
 }
 
@@ -1163,8 +1355,8 @@ GlRefuse GlClient::frame(uint32_t seq, const GlFrameCmd& cmd)
     if (r != GlRefuse::None)
         return r;
     track(seq, t);
-    frames_.back().target = cmd.target;
-    frames_.back().draws = cmd.count;
+    frames_.back().target = sent_.target = cmd.target;
+    frames_.back().draws = sent_.draws = cmd.count;
     return GlRefuse::None;
 }
 
@@ -1194,6 +1386,9 @@ void GlClient::track(uint32_t seq, int64_t t)
     p.late_at = t + cfg_.late_ns;
     p.hung_at = t + cfg_.hung_ns;
     p.sent_at = log_info_on() ? now() : -1;
+    p.name = std::exchange(next_name_, "");
+    p.at = t;
+    sent_ = p;
     frames_.push_back(p);
     if constexpr (board::kGlUpSpans > 0)
         missed_sent(seq);
@@ -1275,6 +1470,7 @@ void GlClient::release(uint32_t seq)
 
 void GlClient::stop()
 {
+    stopping_ = true;
     if (state_ == GlState::Starting) {
         state_ = GlState::Gone;
         sever(cfg_.init_reap_ns);

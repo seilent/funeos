@@ -41772,7 +41772,7 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
             l.band = false;
             if (role == gl::MvB1 || role == gl::Np) {
                 b = &content_;
-                gen = content_gen_;
+                gen = mv_.subs_drawn ? mv_.np_pieces_gen : content_gen_;
                 tag = 1;
                 if (role == gl::Np && kind == MoveKind::T7) {
                     gen = (uint32_t)move_serial() * 2654435761u;

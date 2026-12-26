@@ -375,9 +375,18 @@ void first_plain(GlFrameCmd& c)
         g.blend = GlBlend::Copy;
 }
 
+bool first_covers(const GlFrameCmd& c, Rect area, float tw, float th)
+{
+    const GlDraw& g = c.draws[0];
+    Rect r;
+    return c.count && g.op == GlOp::Quad && g.blend == GlBlend::Copy && !gl_cells(g) && screen_rect(g.m, tw, th, r) &&
+           same(r.intersect(rect_of(g.clip)).intersect(area), area);
+}
+
 void no_clear(GlFrameCmd& c, float tw, float th)
 {
-    if (gl_solid_covers(c, rect_of(c.damage), tw, th))
+    const Rect area = rect_of(c.damage);
+    if (gl_solid_covers(c, area, tw, th) || (board::kGlPageOver && first_covers(c, area, tw, th)))
         c.flags |= kGlCmdNoClear;
 }
 
@@ -1400,8 +1409,8 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
             l.miss.cut = at;
         if (l.r == GlLowered::Ok) {
             drop_covered(out, l.tw, l.th);
-            no_clear(out, l.tw, l.th);
             first_plain(out);
+            no_clear(out, l.tw, l.th);
         }
         used = l.cut_used;
         if (over)

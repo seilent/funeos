@@ -109,7 +109,7 @@ const char* fn_of(UsbMode m, bool adb)
     return m == UsbMode::Charge && adb ? nullptr : "mass_storage.0";
 }
 
-std::atomic<bool> g_ntb_bounds{false};
+std::atomic<bool> g_web_listed{false};
 
 std::string inquiry_of()
 {
@@ -135,10 +135,10 @@ static_assert(!board::kUsbDac || board::kUacKind != board::UacKind::None, "kUsbD
 static_assert((board::kUacKind == board::UacKind::None) == (*board::kUacFunction == '\0'),
               "kUacFunction names the function of kUacKind");
 
-bool usb_web_listed() { return board::kUsbWeb && g_ntb_bounds.load(); }
+bool usb_web_listed() { return board::kUsbWeb && g_web_listed.load(); }
 
 #ifndef FD_ALSA
-void usb_web_shot() { g_ntb_bounds = true; }
+void usb_web_shot() { g_web_listed = true; }
 #endif
 
 std::string usb_mac(const std::string& id, const char* attr)
@@ -169,6 +169,8 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.role = *board::kUsbRole ? root + board::kUsbRole : "";
     p.composite = *board::kUsbComposite ? root + board::kUsbComposite : "";
     p.ntb = root + "/sys/module/usb_f_ncm/parameters/ntb_bounds";
+    p.module = *board::kUsbWebModule ? root + board::kUsbWebModule : "";
+    p.params = root + kUsbWebParams;
     return p;
 }
 
@@ -177,7 +179,9 @@ Usb::Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops, Mtp* mtp)
       row_(board::kUsbCleared ? UsbMode::Storage : UsbMode::Charge)
 {
     if (board::kUsbWeb)
-        g_ntb_bounds = trim(read_small(p_.ntb)) == "Y";
+        g_web_listed = *board::kUsbWebModule ? exists(p_.module) : trim(read_small(p_.ntb)) == "Y";
+    if (!kUsbWebKept && answer() == "web")
+        ::unlink(p_.session.c_str());
 }
 
 std::string Usb::answer() const { return trim(read_small(p_.session)); }
@@ -505,6 +509,7 @@ UsbMode Usb::current() const
     }
     std::string f = trim(read_small(p_.gadget + "/functions"));
     return f.find("mtp") != std::string::npos                         ? UsbMode::Mtp
+           : board::kUsbWeb && f.find("ncm") != std::string::npos && web_bound() ? UsbMode::Web
            : uac_fn() && f.find(uac_word(false)) != std::string::npos ? UsbMode::Audio
            : f.find("mass_storage") != std::string::npos              ? UsbMode::Storage
                                                                       : UsbMode::Charge;
@@ -864,7 +869,8 @@ bool Usb::web(bool from_dialog)
 
 void Usb::web_quit()
 {
-    if (!exists(p_.gadget + "/configs/c.1/ncm.usb0"))
+    bool droid = board::kernel().gadget == board::Gadget::AndroidUsb;
+    if (droid ? current() != UsbMode::Web : !exists(p_.gadget + "/configs/c.1/ncm.usb0"))
         return;
     if (!bind_set(fallback()))
         log_event("funeos: usb web left for the exit\n");
@@ -1109,15 +1115,48 @@ bool Usb::names_done()
     return names_;
 }
 
+bool Usb::web_bound() const { return trim(read_small(p_.params + "/bound")) == "Y"; }
+
+int Usb::web_load()
+{
+    if (exists(p_.params + "/bound"))
+        return 0;
+    int e = ops_.insmod(p_.module, "dev_addr=" + usb_mac(unit_id_, "dev_addr") + " host_addr=" +
+                                       usb_mac(unit_id_, "host_addr"));
+    if (e)
+        fprintf(stderr, "funeos: usb net module not loaded: %s\n", strerror(e));
+    else
+        log_event("funeos: usb net module loaded\n");
+    return e;
+}
+
 int Usb::write_set(UsbMode to, bool adb, bool cls)
 {
     if (mtp_left())
         return EBUSY;
+    if (to != UsbMode::Web)
+        return write_functions(to, adb, cls);
+    if (int r = web_refusal())
+        return r;
+    int e = write_functions(to, adb, true);
+    if (!e && !web_bound()) {
+        fprintf(stderr, "funeos: usb net not bound\n");
+        e = EIO;
+    }
+    if (e)
+        write_functions(UsbMode::Charge, adb, true);
+    return e;
+}
+
+int Usb::write_functions(UsbMode to, bool adb, bool cls)
+{
     const char* functions = functions_of(to, adb);
-    bool audio = to == UsbMode::Audio;
+    bool audio = to == UsbMode::Audio, misc = audio || to == UsbMode::Web;
     names_ = true;
     switch_at_ = ops_.now_ms();
     int e = ops_.put(p_.gadget + "/enable", "0");
+    if (to == UsbMode::Web)
+        e = e ? e : web_load();
     if (board::kMtp) {
         for (const char* k : {"idVendor", "idProduct"}) {
             const char* v = id_of(to, k);
@@ -1126,9 +1165,9 @@ int Usb::write_set(UsbMode to, bool adb, bool cls)
     }
     e = e ? e : ops_.put(p_.gadget + "/functions", functions);
     if (!e && cls) {
-        e = ops_.put(p_.gadget + "/bDeviceClass", audio ? "239" : "0");
-        e = e ? e : ops_.put(p_.gadget + "/bDeviceSubClass", audio ? "2" : "0");
-        e = e ? e : ops_.put(p_.gadget + "/bDeviceProtocol", audio ? "1" : "0");
+        e = ops_.put(p_.gadget + "/bDeviceClass", misc ? "239" : "0");
+        e = e ? e : ops_.put(p_.gadget + "/bDeviceSubClass", misc ? "2" : "0");
+        e = e ? e : ops_.put(p_.gadget + "/bDeviceProtocol", misc ? "1" : "0");
     }
     e = e ? e : ops_.put(p_.gadget + "/iManufacturer", board::kUsbMaker);
     e = e ? e : ops_.put(p_.gadget + "/iProduct", board::kDeviceName);
@@ -1265,10 +1304,17 @@ void Usb::gadget(UsbMode to, bool cls)
 {
     tried_mode_ = to;
     if (board::kernel().gadget != board::Gadget::Configfs) {
-        if (write_set(to, !board::kAdbToggle || debug_, cls)) {
+        if (int e = write_set(to, !board::kAdbToggle || debug_, cls)) {
             fprintf(stderr, "funeos: usb switch to %s failed\n", functions_of(to, !board::kAdbToggle || debug_));
             failed_ = failed_ || to == UsbMode::Audio;
             storage_failed_ = storage_failed_ || to == UsbMode::Storage;
+            if (to == UsbMode::Web) {
+                tries_ = 2;
+                switch_failed_ = true;
+                current_ = current();
+                fail_record(p_.fail, "usb", "switch " + std::string(functions_of(to, !board::kAdbToggle || debug_)) + " " +
+                                                std::to_string(e));
+            }
         } else if (to == UsbMode::Storage) {
             storage_failed_ = false;
         }

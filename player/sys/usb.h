@@ -18,8 +18,11 @@ constexpr int64_t kUsbStuckMs = 10000;
 constexpr int64_t kAdbScriptMs = 10000;
 
 static_assert(!board::kUsbWeb || (board::kUsbCleared && board::kHasWifi && board::kWebPeers > 0 &&
-                                  board::kDhcpId > 0 && board::kKernels[0].gadget == board::Gadget::Configfs),
-              "kUsbWeb needs a cleared configfs gadget, the web helper and a DHCP account");
+                                  board::kDhcpId > 0 &&
+                                  (board::kKernels[0].gadget == board::Gadget::Configfs) == !*board::kUsbWebModule),
+              "kUsbWeb needs a cleared gadget, configfs or android_usb with a module, the web helper and a DHCP account");
+constexpr bool kUsbWebKept = !*board::kUsbWebModule;
+constexpr const char* kUsbWebParams = "/sys/module/funeos_ncm/parameters";
 
 bool usb_web_listed();
 #ifndef FD_ALSA
@@ -42,7 +45,7 @@ enum class UsbLeave { Manual, Charge, PowerOff, Other, Audio, Mtp, Web };
 
 struct UsbPaths {
     std::string gadget, udc, session, charge, start_ok, start_ok_old, feedback, inquiry, ffs, proc, script,
-        fail, role, composite, ntb;
+        fail, role, composite, ntb, module, params;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 
@@ -113,6 +116,9 @@ private:
     UsbMode current() const;
     void gadget(UsbMode to, bool cls);
     int write_set(UsbMode to, bool adb, bool cls);
+    int write_functions(UsbMode to, bool adb, bool cls);
+    int web_load();
+    bool web_bound() const;
     enum class Owner { Read, Hook, Writer };
     int bind_set(UsbMode to, Owner own = Owner::Read);
     int web_refusal() const;

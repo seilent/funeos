@@ -187,6 +187,7 @@ trait kCoaxDevice 0
 trait kUsbWeb 1
 trait kDhcpId 1062
 trait kUnitIdFile "/proc/jz/efuse/efuse_chip_id"
+trait kUsbWebModule ""
 trait kPcmNeedsJack 0
 trait kRunAheadMs 0
 trait kJackDetectMs 0

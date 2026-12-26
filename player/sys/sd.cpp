@@ -12,6 +12,7 @@
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <system_error>
@@ -946,6 +947,16 @@ int RealOps::put(const std::string& path, const std::string& data)
     int e = n == (ssize_t)data.size() ? 0 : n < 0 ? errno : EIO;
     if (::close(fd) != 0 && !e)
         e = errno;
+    return e;
+}
+
+int RealOps::insmod(const std::string& path, const std::string& args)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0)
+        return errno;
+    int e = syscall(SYS_finit_module, fd, args.c_str(), 0) == 0 ? 0 : errno;
+    ::close(fd);
     return e;
 }
 

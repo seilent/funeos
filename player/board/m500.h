@@ -378,6 +378,7 @@ constexpr int kWebId = 1061;
 constexpr const char* kWebRoot = "/usr/share/funeos";
 constexpr int kDhcpId = 0;
 constexpr const char* kUnitIdFile = "";
+constexpr const char* kUsbWebModule = "";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEM500";
 constexpr bool kMkfsExcl = false;

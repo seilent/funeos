@@ -588,9 +588,20 @@ std::string prefs_text(const Prefs& p)
     return o;
 }
 
+std::string prefs_file_text(const Prefs& p)
+{
+    if (kUsbWebKept || p.usb_mode != UsbMode::Web)
+        return prefs_text(p);
+    Prefs q = p;
+    q.usb_mode = p.usb_before;
+    return prefs_text(q);
+}
+
 std::string prefs_backup_text(const Prefs& p)
 {
     Prefs q = p;
+    if (!kUsbWebKept && p.usb_mode == UsbMode::Web)
+        q.usb_mode = p.usb_before;
     q.bt_last_phone.clear();
     q.bt_last_phone_name.clear();
     q.bt_last_headset.clear();
@@ -1106,8 +1117,8 @@ std::string fit_text(const std::string& text, const Prefs& was, const Prefs& now
         {"volumeStep", tok::settings_volumeSteps},        {"brightness", tok::settings_brightnessSteps},
         {"saverSeconds", tok::settings_saverSteps},       {"screenOffSeconds", tok::settings_screenOffSteps},
         {"idleShutdownMinutes", tok::settings_idleSteps}, {"crossfade", tok::settings_crossfadeSteps}};
-    std::string written = prefs_text(now), out;
-    std::map<std::string, std::string> before = ini_map(prefs_text(was)), after = ini_map(written), changed;
+    std::string written = prefs_file_text(now), out;
+    std::map<std::string, std::string> before = ini_map(prefs_file_text(was)), after = ini_map(written), changed;
     for (const auto& [k, v] : after) {
         auto it = before.find(k);
         if (it == before.end() || it->second != v)
@@ -1279,6 +1290,8 @@ void PrefStore::load()
     told_ = false;
     disk_ = got == Got::Failed ? Disk::Unread : Disk::Ours;
     p_ = got == Got::Text ? parse_prefs(text_, &read_) : Prefs{};
+    if (!kUsbWebKept && p_.usb_mode == UsbMode::Web)
+        p_.usb_mode = UsbMode::Prompt;
     if (!read_.lyrics_form)
         p_.saver_lyrics_scene = false;
     if ((board::kAdbToggle || board::kAdbAtStart) && !settings_trusted(dir_))
@@ -1301,7 +1314,7 @@ bool PrefStore::under_text(std::string& out)
         count_read(got);
         disk_ = got == Got::Text ? Disk::Under : Disk::Ours;
         if (disk_ == Disk::Ours) {
-            out = prefs_text(p_);
+            out = prefs_file_text(p_);
             return true;
         }
         log_event("funeos: settings.ini read now, this run's changes go on top, the rest counts from the next start\n");
@@ -1322,7 +1335,9 @@ void PrefStore::set(const Prefs& p, int64_t now)
         return;
     if (disk_ == Disk::Unread && p.usb_debug != p_.usb_debug)
         base_.usb_debug = p_.usb_debug;
+    UsbMode before = p_.usb_mode == UsbMode::Web ? p_.usb_before : p_.usb_mode;
     p_ = p;
+    p_.usb_before = before;
     dirty_ = true;
     changed_ = now;
     rev_++;
@@ -1365,7 +1380,7 @@ uint64_t PrefStore::flush()
         return 0;
     std::string s;
     if (disk_ == Disk::Ours)
-        s = text_ = prefs_text(p_);
+        s = text_ = prefs_file_text(p_);
     else if (!under_text(s))
         return 0;
     return persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()), "", board::kDataMode);

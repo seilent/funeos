@@ -116,6 +116,7 @@ public:
     virtual int mknod(const std::string& path, unsigned major, unsigned minor) = 0;
     virtual int rdev(const std::string& path, unsigned* major, unsigned* minor) = 0;
     virtual int put(const std::string& path, const std::string& data) = 0;
+    virtual int insmod(const std::string& path, const std::string& args) = 0;
     virtual int mkdir(const std::string& path) = 0;
     virtual int rmdir(const std::string& path) = 0;
     virtual int symlink(const std::string& target, const std::string& path) = 0;
@@ -152,6 +153,7 @@ public:
     int mknod(const std::string& path, unsigned major, unsigned minor) override;
     int rdev(const std::string& path, unsigned* major, unsigned* minor) override;
     int put(const std::string& path, const std::string& data) override;
+    int insmod(const std::string& path, const std::string& args) override;
     int mkdir(const std::string& path) override;
     int rmdir(const std::string& path) override;
     int symlink(const std::string& target, const std::string& path) override;

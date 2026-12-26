@@ -3,7 +3,7 @@ declare -A sonykey=([a50-1.02]=nw-a50 [a30-1.20]=nw-a30 [zx300-2.02]=nw-zx300 [a
 stockfiles=$here/stockfiles.txt
 kp=build/a30/kmod/${kpins##*/}
 btmods=(bluetooth.ko rfcomm.ko hci_vhci.ko)
-ourmods=(exfat.ko funeos-card.ko)
+ourmods=(exfat.ko funeos-card.ko funeos-ncm.ko)
 wifimods=(compat.ko cfg80211.ko mtk_wmt_wifi_soc.ko wlan_mt.ko)
 package wifi || wifimods=()
 mapfile -t oots < <(awk '$1 == "rebuilt" && NF == 4 {print $2}' "$kpins")
@@ -540,7 +540,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local g v l lb p s m n f h lw lg wid bad ct cz wr j wm wj= cm= rc jl
+    local g v l lb p s m n f h lw lg wid did bad ct cz wr j wm wj= cm= rc jl
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" && $(cat "$t/rn/etc/funeos/trust") == "$(trust_class "$o")" &&
         $(cat "$t/rn/etc/funeos/testkey") == "$(testkey_mark "$o")" ]] ||
         die "etc/funeos board, trust and testkey are not $b and the player build's class and marker"
@@ -598,6 +598,10 @@ hook_verify_extra() {
     g=$("$repo/build/lib/trait.sh" "$b" kGlId)
     [[ -n $g ]] && grep -qx "gl:x:$g:$g:gl:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "gl:x:$g:" "$t/rn/etc/group" ||
         die "etc/passwd and etc/group hold no gl at kGlId ${g:-unread}"
+    did=$("$repo/build/lib/trait.sh" "$b" kDhcpId)
+    [[ $did =~ ^[1-9][0-9]*$ ]] && grep -qx "dhcp:x:$did:$did:dhcp:/:/bin/false" "$t/rn/etc/passwd" &&
+        grep -qx "dhcp:x:$did:" "$t/rn/etc/group" ||
+        die "etc/passwd and etc/group hold no dhcp at kDhcpId ${did:-unread}"
     grep -qx -- '-rwxr-xr-x 0/0 ./usr/bin/funeos-gl' "$t/list" || die "usr/bin/funeos-gl is not 0:0 755"
     if package web; then
         wid=$("$repo/build/lib/trait.sh" "$b" kWebId)
@@ -791,7 +795,7 @@ EOF
         "$(package wifi && echo "${wifimods[*]} the build's in usr/libexec/funeos-wifi in the order of kmod/wifi.txt and the helper's mtmods, none in lib/modules" ||
             echo "no Wi-Fi helper, modules or wpa_supplicant")," \
         "S05adb the a30's with no adbon, usb_adb_enable.sh or usb-ffs," \
-        "gl at $g, usr/bin/funeos-gl 0:0 755," \
+        "gl at $g, dhcp at $did, usr/bin/funeos-gl 0:0 755," \
         "$(package web && echo "web at $wid, usr/libexec/funeos-web/funeos-web 0:0 755$wj" || echo "no web helper or pages")," \
         "libMali_linux.so md5 $v, $n stock files at their build/a30/stockfiles.txt" \
         "sha256,$cm" \

@@ -327,6 +327,7 @@ constexpr const char* kWebRoot = "/usr/share/funeos";
 constexpr int kDhcpId = 1062;
 constexpr int kReadOpenId = 1063;
 constexpr const char* kUnitIdFile = "/proc/jz/efuse/efuse_chip_id";
+constexpr const char* kUsbWebModule = "";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNER1";
 constexpr bool kMkfsExcl = false;

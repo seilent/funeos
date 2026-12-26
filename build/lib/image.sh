@@ -1199,16 +1199,23 @@ stage_inputs() {
                 [[ $web =~ ^[0-9]+$ ]] || die "no kWebId in the $b board facts"
                 (( web > 0 )) || die "kWebId $web in the $b board facts, the web account needs an id above 0"
                 ;;
+            dhcp)
+                dhcp=$(dhcp_id)
+                [[ $dhcp =~ ^[0-9]+$ ]] || die "no kDhcpId in the $b board facts"
+                (( dhcp > 0 )) || die "kDhcpId $dhcp in the $b board facts, the dhcp account needs an id above 0"
+                ;;
             fsck)
                 [[ -n $ckexf ]] || die "$recipe names account fsck, kFsckExfat is empty in the $b board facts"
                 fsckid=$(fsck_id)
                 [[ $fsckid =~ ^[0-9]+$ ]] || die "no kFsckId in the $b board facts"
                 (( fsckid > 0 )) || die "kFsckId $fsckid in the $b board facts, the fsck account needs an id above 0"
                 ;;
-            *) die "$recipe names account $a, want mtp, gl, web or fsck" ;;
+            *) die "$recipe names account $a, want mtp, gl, web, dhcp or fsck" ;;
         esac
     done
     [[ -z $ckexf || " ${accts[*]} " == *" fsck "* ]] || die "$recipe has no fsck account, ${ckexf#/} runs as it"
+    [[ $(dhcp_id) == 0 || " ${accts[*]} " == *" dhcp "* ]] ||
+        die "$recipe has no dhcp account, the web ui over usb runs udhcpd as it"
     [[ -z $(for a in "${accts[@]}"; do account "$a"; done | LC_ALL=C sort | uniq -d) ]] ||
         die "the ids of the accounts ${accts[*]} are not distinct"
 }
@@ -1260,8 +1267,9 @@ account() {
         mtp) echo "$id" ;;
         gl) echo "$gl" ;;
         web) echo "$web" ;;
+        dhcp) echo "$dhcp" ;;
         fsck) echo "$fsckid" ;;
-        *) die "$recipe names account $1, want mtp, gl, web or fsck" ;;
+        *) die "$recipe names account $1, want mtp, gl, web, dhcp or fsck" ;;
     esac
 }
 

@@ -670,6 +670,9 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     for (SRow& r : out) {
         r.lines = {r.title};
         r.sub = key_sub(r.key);
+        if (!kUsbWebKept && r.key == Key::UsbMode &&
+            (editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : prefs_.usb_mode) == UsbMode::Web)
+            r.sub = "only until the next restart";
         r.cut = scrob_named(r.key);
         if (r.swatch || r.cut) {
             measure(r, {});

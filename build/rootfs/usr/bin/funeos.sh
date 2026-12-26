@@ -2976,7 +2976,7 @@ ids_v1() {
 
 ncm_down() {
     local nif= x
-    read -r nif x 2> /dev/null < "$k/functions/ncm.usb0/ifname"
+    read -r nif x 2> /dev/null < "${1:-$k/functions/ncm.usb0/ifname}"
     if [ -n "$nif" ] && [ -e "$r/sys/class/net/$nif" ]; then
         "$r/bin/busybox" ip addr flush dev "$nif" < /dev/null > /dev/null 2>&1 || say "usb net $nif address not flushed"
         "$r/bin/busybox" ip link set "$nif" down < /dev/null > /dev/null 2>&1 || say "usb net $nif not set down"
@@ -3131,6 +3131,7 @@ gadget_mt() {
     x=${x#"${x%????}"}
     case $x in *[!0-9A-Za-z]* | '') x=dev ;; esac
     x=fune_${board}_$x
+    ncm_down "$r/sys/module/funeos_ncm/parameters/ifname"
     if [ -z "$r" ]; then
         bw=$bcd
         [ -z "$bw" ] || read -r b 2> /dev/null < "$g/bcdDevice"

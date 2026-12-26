@@ -138,6 +138,7 @@ struct Prefs {
     ArtistsBy artists = ArtistsBy::Album;
     PlayThrough play_through = PlayThrough::Off;
     UsbMode usb_mode = UsbMode::Prompt;
+    UsbMode usb_before = UsbMode::Prompt;
     bool usb_feedback = true;
     bool usb_debug = usb_debug_default();
     UsbOutput usb_output = UsbOutput::Headphones;
@@ -240,6 +241,7 @@ uint32_t overlay_key(const Overlay& o, const std::string& key);
 
 int balance_limit();
 std::string prefs_text(const Prefs& p);
+std::string prefs_file_text(const Prefs& p);
 std::string prefs_backup_text(const Prefs& p);
 std::map<std::string, std::string> ini_map(const std::string& text);
 std::vector<std::string> ini_words(const std::string& value);

@@ -326,6 +326,7 @@ constexpr int kWebId = 0;
 constexpr const char* kWebRoot = "/usr/share/funeos";
 constexpr int kDhcpId = 0;
 constexpr const char* kUnitIdFile = "";
+constexpr const char* kUsbWebModule = "";
 constexpr char kMkfs[] = "/bin/mkfs.fat";
 constexpr const char* kMkfsLabel = "FUNEAP80";
 constexpr bool kMkfsExcl = true;

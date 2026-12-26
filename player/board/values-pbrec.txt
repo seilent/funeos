@@ -183,6 +183,7 @@ trait kCoaxDevice 0
 trait kUsbWeb 0
 trait kDhcpId 0
 trait kUnitIdFile ""
+trait kUsbWebModule ""
 trait kPcmNeedsJack 0
 trait kRunAheadMs 0
 trait kJackDetectMs 0

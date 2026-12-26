@@ -43,8 +43,7 @@ constexpr uint64_t kDhcpFiles = 16;
 constexpr uint64_t kDhcpFsize = 64 << 10;
 constexpr int kReapTries = 1000;
 constexpr useconds_t kReapStepUs = 1000;
-static_assert(board::kExecveat || !board::kUsbWeb,
-              "the dhcp helper's program is outside its jail, so it needs execveat");
+constexpr bool kCopyJail = board::kUsbWeb && !board::kExecveat;
 const std::vector<std::string> kDhcpArgv = {"udhcpd", "-f", "-a", "500", "/udhcpd.conf"};
 
 bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
@@ -53,12 +52,14 @@ std::string id_of(const std::string& path, std::string& why)
 {
     std::string t = read_small(path);
     size_t at = t.compare(0, 8, "CHIP_ID:") == 0 ? 0 : t.find("\nCHIP_ID:");
-    if (t.empty() || at == std::string::npos) {
+    bool chip = at != std::string::npos;
+    if (t.empty() || (!chip && !*board::kUsbWebModule)) {
         why = t.empty() ? "not read" : "no CHIP_ID line";
         return "";
     }
-    at = t.find(':', at) + 1;
-    std::string v = trim(t.substr(at, t.find('\n', at) - at));
+    if (chip)
+        at = t.find(':', at) + 1;
+    std::string v = trim(chip ? t.substr(at, t.find('\n', at) - at) : t);
     if (v.size() != kUnitIdHex)
         why = "length " + std::to_string(v.size());
     else if (v.find_first_not_of("0123456789abcdef") != std::string::npos)
@@ -247,7 +248,9 @@ bool UsbNet::bring_up()
 {
     if (dap_.empty())
         return fail("id", "no address");
-    std::string n = trim(read_small(root_ + board::kernel().gadget_path + "/functions/ncm.usb0/ifname"));
+    std::string at = *board::kUsbWebModule ? std::string(kUsbWebParams) + "/ifname"
+                                           : board::kernel().gadget_path + std::string("/functions/ncm.usb0/ifname");
+    std::string n = trim(read_small(root_ + at));
     if (n.empty() || n.size() >= IFNAMSIZ || n.find_first_of("/%:") != std::string::npos)
         return fail("ifname", n.empty() ? "not read" : "not a name");
     if (n.size() + strlen(kAliasLabel) >= IFNAMSIZ)
@@ -329,13 +332,13 @@ bool UsbNet::dhcp()
         ::close(top);
     if (rfd < 0)
         return fail("dir", strerror(-rfd));
-    std::string why = reset_var(), step = "var", cp = chroot_ + "/udhcpd.conf";
+    std::string why = kCopyJail ? "" : reset_var(), step = "var", cp = chroot_ + "/udhcpd.conf";
     std::string conf = "interface " + if_ + "\nstart " + host_ + "\nend " + host_ + "\nmax_leases 1\nstatic_lease " +
                        usb_mac(id_, "host_addr") + " " + host_ + "\noption subnet " + kMask +
                        "\noption staticroutes " + kUsbAlias + "/32 0.0.0.0\noption msstaticroutes " + kUsbAlias +
                        "/32 0.0.0.0\noption lease 3600\nconflict_time 10\ndecline_time 10\nlease_file /var/leases\n"
                        "pidfile /var/udhcpd.pid\nauto_time 0\n";
-    if (why.empty()) {
+    if (why.empty() && !kCopyJail) {
         step = "conf";
         if (!write_atomic(cp, conf.data(), conf.size(), cp + ".tmp", 0644) ||
             fchmodat(rfd, "udhcpd.conf", 0644, 0) != 0)
@@ -371,6 +374,11 @@ bool UsbNet::dhcp()
     if (s.log < 0)
         s.limits.push_back({RLIMIT_FSIZE, kDhcpFsize});
     s.ambient = {CAP_NET_RAW, CAP_NET_BIND_SERVICE};
+    if (kCopyJail) {
+        s.copy = true;
+        s.conf_name = "udhcpd.conf";
+        s.conf = conf;
+    }
     pid_t pid = -1;
     if constexpr (board::kUsbWeb)
         pid = svc_spawn(s);
@@ -414,7 +422,7 @@ void UsbNet::clean()
     if (!ran_)
         return;
     ran_ = false;
-    std::string why = reset_var();
+    std::string why = kCopyJail ? "" : reset_var();
     if (!why.empty())
         fail("var", why);
     ::unlink((dir_ + "/spawned").c_str());

@@ -20585,6 +20585,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             if (p.frame_presents() > 1)
                 multi[ph]++;
             st.add(ph, a, b, p.pan_records() ? p.wait_ns() - w : -1, input);
+            app.frame_shown(b - a - (p.wait_ns() - w));
 #ifdef FD_GL
             GpuStats g1 = app.gpu_stats();
             if (g1.skips != g0.skips)

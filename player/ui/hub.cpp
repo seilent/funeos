@@ -71,7 +71,7 @@ std::string count_label(uint32_t n, const char* one, const char* many)
 void warm_view(ListView& v, TileCache& tiles, int r0, int r1, std::vector<WarmText>& out)
 {
     int n = v.model() && v.pitch() > 0 ? v.model()->count() : 0;
-    for (int r = std::max(r0, 0); r < n && r <= r1; r++) {
+    for (int r = std::max(r0, v.box_row ? 1 : 0); r < n && r <= r1; r++) {
         Row row;
         v.model()->fill(r, row);
         if (row.ncells)
@@ -79,14 +79,6 @@ void warm_view(ListView& v, TileCache& tiles, int r0, int r1, std::vector<WarmTe
         else
             warm_list_row(row, out);
     }
-}
-
-void warm_ahead(ListView& v, TileCache& tiles, pos64 by, std::vector<WarmText>& out)
-{
-    pos64 at = std::clamp<pos64>(v.scroll().pos() + by, 0, v.scroll().base());
-    int lo = v.first_drawn(), hi = v.last_visible(), a = v.first_at(at - v.above()), b = v.last_at(at);
-    warm_view(v, tiles, a, std::min(b, lo - 1), out);
-    warm_view(v, tiles, std::max(a, hi + 1), b, out);
 }
 
 namespace {

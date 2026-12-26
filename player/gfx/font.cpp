@@ -1630,7 +1630,8 @@ Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, floa
     bool owed = false;
     {
         std::unique_lock<std::mutex> lk(mu_);
-        if (busy_on_ && busy_.key == key) {
+        bool now = busy && !band_ && need_ == Need::Visible && busy_.need > Need::Visible;
+        if (busy_on_ && busy_.key == key && !now) {
             busy_.dropped = false;
             if (busy) {
                 if (band_ && mark)
@@ -2324,13 +2325,15 @@ void Fonts::note(const Rect& clip, int x0, int x1, int baseline, int px)
 void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
 {
     std::lock_guard<std::mutex> lk(mu_);
-    bool arm = board::kGlyphsAhead && arm_ && n == Need::Predicted;
+    bool arm = board::kGlyphsAhead && arm_ && n == Need::Predicted, low = low_ && n == Need::Predicted;
     auto renew = [&](Job& j) {
         if (n < j.need) {
             j.need = n;
             j.arm = arm;
-        } else if (n == j.need && !arm) {
-            j.arm = false;
+            j.low = low;
+        } else if (n == j.need) {
+            j.arm = j.arm && arm;
+            j.low = j.low && low;
         }
         j.owed = j.owed || owed;
         j.kept = j.kept || kept;
@@ -2368,9 +2371,10 @@ void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
     if (!found) {
         jobs_.back().arm = arm;
         jobs_.back().spare = spare_;
+        jobs_.back().low = low;
     }
     if (busy_on_ && busy_nice_ &&
-        ((busy_.need < Need::Warm && !direct_key(busy_.key) && !busy_.arm) || n <= Need::Visible)) {
+        ((busy_.need < Need::Warm && !direct_key(busy_.key) && !busy_.arm && !busy_.low) || n <= Need::Visible)) {
         busy_nice_ = false;
         boost();
     }
@@ -2485,7 +2489,7 @@ void Fonts::input()
         return;
     std::lock_guard<std::mutex> lk(mu_);
     last_input_ = mono_ms();
-    if (busy_on_ && busy_nice_) {
+    if (busy_on_ && busy_nice_ && !busy_.low) {
         busy_nice_ = false;
         boost();
     }
@@ -2773,6 +2777,23 @@ size_t Fonts::queued()
            (loading_ ? 1 : 0) + (task_on_ ? 1 : 0);
 }
 
+bool Fonts::ahead_room()
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    auto soon = std::count_if(jobs_.begin(), jobs_.end(), [](const Job& j) { return j.need < Need::Warm; });
+    return (size_t)soon < kJobCap / 2 && (jobs_.size() < kJobCap * 3 / 4 || (size_t)soon < kJobCap / 4);
+}
+
+void Fonts::ahead_end()
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    for (Job& j : jobs_)
+        if ((j.low || j.fresh) && j.need == Need::Predicted && !j.owed && !j.kept) {
+            j.need = Need::Warm;
+            j.low = false;
+        }
+}
+
 bool Fonts::pump()
 {
     if (!th_.joinable())
@@ -2912,7 +2933,7 @@ void Fonts::run()
         busy_ = jobs_[(size_t)i];
         jobs_.erase(jobs_.begin() + i);
         busy_on_ = true;
-        busy_nice_ = busy_.need == Need::Warm || direct_key(busy_.key) || busy_.arm;
+        busy_nice_ = busy_.need == Need::Warm || direct_key(busy_.key) || busy_.arm || busy_.low;
         job_need_ = (int)busy_.need;
         job_key_ = busy_.key;
         uint64_t k = busy_.key;

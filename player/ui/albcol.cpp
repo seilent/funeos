@@ -324,6 +324,27 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     }
 }
 
+void AlbumColPage::warm_rows(int r0, int r1, std::vector<WarmText>& out) const
+{
+    Scope scope(Fit::Std, "albcol");
+    fx names = tok::tileL - tok::albcolTitleTop - tok::albcolArtistPitch - tok::albcolTrackDrop;
+    uint32_t most = (uint32_t)(names / tok::albcolTrackPitch) + 1;
+    for (int r = std::max(r0, 0); r < rows_.count() && r <= r1; r++) {
+        Row row;
+        rows_.fill(r, row);
+        const Cell& cell = row.cells[0];
+        if (cell.letter || !snap_ || cell.album >= snap_->albums())
+            continue;
+        warm_add(out, role::albcolTitle.style(), cell.title);
+        warm_add(out, role::albcolArtist.style(), cell.sub);
+        if (!cell.title.empty() && tiles_.album_cover(cell.album, px(tok::tileL)) != CoverTile::Ready)
+            out.push_back({role::boxCaptionLib.style(), cell.title, 0, Dir::Auto, true});
+        const LibAlbum& a = snap_->album(cell.album);
+        for (uint32_t k = 0; k < std::min(a.count, most); k++)
+            warm_add(out, role::sectionLabel.style(), snap_->str(snap_->track(snap_->album_track(a.first + k)).title));
+    }
+}
+
 bool AlbumColPage::cell_glow(int row, int col, bool focused, fx level, GlowRec& g)
 {
     if (col || row < list_.first_visible() || row > list_.last_visible() || row >= rows_.count())

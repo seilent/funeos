@@ -255,7 +255,9 @@ public:
     void set_arm(bool on) { arm_ = on; }
     void set_spare(bool on) { spare_ = on; }
     void set_keep(bool on) { keep_ = on; }
-    void set_fresh(bool on) { fresh_ = on ? frame_ : 0; }
+    void set_low(bool on) { low_ = on; }
+    void set_fresh(uint32_t from) { fresh_ = from; }
+    uint32_t fresh() const { return fresh_; }
     bool warm(const TextStyle& st, const char* utf8, Need n, int bucket = 0);
     bool cached(const TextStyle& st, const char* utf8, int bucket = 0);
     void unhold(Need to = Need::Predicted);
@@ -335,6 +337,8 @@ public:
     uint32_t fallback_misses() const { return misses_; }
     uint32_t fallback_rasters() const { return fallback_rasters_; }
     size_t queued();
+    bool ahead_room();
+    void ahead_end();
     void set_gate(std::function<void(uint64_t key)> g) { gate_ = std::move(g); }
     int ascent(int px) const;
     int descent(int px) const;
@@ -520,7 +524,7 @@ private:
         Need need = Need::Warm;
         uint32_t seq = 0, asked = 0, fresh = 0;
         int x = -1, y = -1;
-        bool owed = false, kept = false, dropped = false, arm = false, spare = false;
+        bool owed = false, kept = false, dropped = false, arm = false, spare = false, low = false;
     };
     struct Done {
         Job job;
@@ -614,7 +618,7 @@ private:
     bool band_ = false;
     std::vector<int> band_faces_;
     Need need_ = Need::Visible;
-    bool arm_ = false, spare_ = false, keep_ = false;
+    bool arm_ = false, spare_ = false, keep_ = false, low_ = false;
     uint32_t frame_ = 1, fresh_ = 0, mark_ = 1, owed_epoch_ = 0, landed_ = 0, rasters_ = 0;
     bool owed_in_ = false, face_in_ = false;
     std::vector<Rect> boxes_;

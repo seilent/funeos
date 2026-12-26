@@ -226,6 +226,7 @@ constexpr int64_t kNpReturnMs = (int64_t)(tok::settings_npReturn >> kFxBits) * 1
 constexpr int64_t kAheadBackoffMs = 32000;
 constexpr long kAheadLogStepKb = 1024;
 constexpr size_t kWarmBacklog = 128;
+constexpr int64_t kGlideAskNs = 2000000;
 constexpr size_t kWarmIdleCap = 1024;
 constexpr const char* kEqNotFound = "eq not found";
 constexpr const char* kVolumeLowered = "volume lowered";
@@ -808,6 +809,7 @@ public:
     std::shared_ptr<const GenreList> link_genres() const { return genre_cache_.get(link_library()); }
     LinkSlot link_slot(uint32_t& present) const;
     void link_present(int64_t work_us, uint32_t budget_us);
+    void frame_shown(int64_t work_ns);
     DelWhy link_delete(const std::shared_ptr<const Snapshot>& snap, bool album, uint32_t index, uint32_t count,
                        uint64_t& token);
     bool link_delete_done(uint64_t token, uint32_t& deleted, uint32_t& failed);
@@ -7347,7 +7349,19 @@ private:
     };
     const char* edge_letter();
     void letter_take(const ListGeom& g);
+    struct GlideAsk {
+        const ListView* of = nullptr;
+        uint32_t gen = 0, from = 0;
+        int dir = 0, next = 0;
+        int64_t cost = 0;
+    } glide_ask_;
+    pos64 glide_by_ = 0;
+    int64_t glide_work_ = 0;
+    void rows_text(PageId id, ListView& v, int r0, int r1, std::vector<WarmText>& out);
+    void rows_ahead(PageId id, ListView& v, pos64 by, std::vector<WarmText>& out);
     void glyphs_ahead(pos64 by);
+    void glide_ahead(ListView& v, pos64 by);
+    void glide_end();
     void letter_tick(bool page, int64_t now);
     LetterLook letter_look(int64_t now) const;
     bool letter_due(int64_t now) const;

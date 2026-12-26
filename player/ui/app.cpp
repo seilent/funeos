@@ -31808,7 +31808,7 @@ void App::warm_hub()
         if (id == PageId::Hub || books_on())
             for (int p : hub_at(id).warm_order())
                 warm_idle_.push_back({{}, Need::Warm, true, p, false, id});
-    for (int side : {1, -1})
+    for (int side : {1, -1, 0})
         warm_idle_.push_back({{}, Need::Warm, true, -1, false, front, true, side});
     JumpGrid::warm(letters);
     warm_list(std::move(letters), Need::Warm, true);
@@ -32041,9 +32041,9 @@ void App::warm_pass(std::deque<Warm>& q, bool idle)
             if (w.pivot >= 0)
                 hub_at(w.page).warm_pivot(w.pivot, l);
             else if (v && w.side)
-                warm_ahead(*v, tiles_, (pos64)w.side * (v->bottom() - v->top()), l);
+                rows_ahead(w.page, *v, (pos64)w.side * (v->bottom() - v->top()), l);
             else if (v)
-                warm_view(*v, tiles_, v->first_drawn(), v->last_visible(), l);
+                rows_text(w.page, *v, v->first_drawn(), v->last_visible(), l);
             for (size_t i = l.size(); i-- > 0;)
                 q.push_front({std::move(l[i]), w.need, true});
         } else if (w.t.run) {
@@ -58267,6 +58267,7 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now, bool loop)
     }
     if (rest_admits(id) && !stack_.empty() && id == top()) {
         list_run_ = list_own_ = list_wait_ = list_look_due_ = list_look_owe_ = false;
+        glide_end();
         rest_drew(kScreen, true);
         rest_switch_ = true;
     }
@@ -60194,6 +60195,7 @@ void App::rows_start(EqPane& q, bool held, int64_t now)
     bool chain = r.at == RowRun::Wait && r.held;
     bool fresh = (rows_run() && !chain) || list_run_ || list_wait_ || list_look_due_;
     list_run_ = list_own_ = list_wait_ = list_look_due_ = list_look_owe_ = false;
+    glide_end();
     q.start_bright(row_rects_);
     if (fresh) {
         pic_off();
@@ -61141,6 +61143,7 @@ void App::page_rest(int64_t now)
 void App::list_settle(bool same, int64_t now)
 {
     list_run_ = list_own_ = false;
+    glide_end();
     const RestLook at = rest_look_;
     auto take = [&](auto& v) {
         bool hold = v.focus_moving(now) || stage_runs();
@@ -63467,9 +63470,9 @@ void App::pic_paint(const ListGeom& g)
         c.set_keyed(true);
         c.ground(s.rect(), tok::key_layer);
         size_t nv = q.tints.v.size(), na = q.tints.arts.size();
-        fonts_.set_fresh(true);
+        fonts_.set_fresh(fonts_.frame());
         q.owed = list_render(c, g.view - g.r.y0 - y0, q.look, -1, 0, -1) != Painted::Done || q.owed;
-        fonts_.set_fresh(false);
+        fonts_.set_fresh(0);
         int up = g.r.y0 - (g.top - y0);
         for (size_t i = nv; i < q.tints.v.size(); i++) {
             Rect& r = q.tints.v[i].r;
@@ -63748,15 +63751,50 @@ const char* App::edge_letter()
     return sec < 0 ? nullptr : section_letter(sec);
 }
 
+void App::rows_text(PageId id, ListView& v, int r0, int r1, std::vector<WarmText>& out)
+{
+    if (id == PageId::AlbumCol)
+        albcol_.warm_rows(r0, r1, out);
+    else
+        warm_view(v, tiles_, r0, r1, out);
+}
+
+void App::rows_ahead(PageId id, ListView& v, pos64 by, std::vector<WarmText>& out)
+{
+    pos64 at = std::clamp<pos64>(v.scroll().pos() + by, 0, v.scroll().base());
+    int lo = v.first_drawn(), hi = v.last_visible(), a = v.first_at(at - v.above()), b = v.last_at(at);
+    rows_text(id, v, a, std::min(b, lo - 1), out);
+    rows_text(id, v, std::max(a, hi + 1), b, out);
+}
+
+void App::frame_shown(int64_t work_ns)
+{
+    glide_work_ = work_ns;
+    if (pos64 by = std::exchange(glide_by_, 0))
+        glyphs_ahead(by);
+}
+
+void App::glide_end()
+{
+    glide_by_ = 0;
+    glide_ask_ = {};
+    fonts_.ahead_end();
+}
+
 void App::glyphs_ahead(pos64 by)
 {
-    ListView* v = by && fonts_.worker() && edge_drag() && top() != PageId::Settings ? rest_list(top()) : nullptr;
+    ListView* v = by && fonts_.worker() && top() != PageId::Settings ? rest_list(top()) : nullptr;
     if (!v)
         return;
     Scope scope(page_fit(top()), "list");
+    fonts_.set_low(true);
+    if (!edge_drag()) {
+        glide_ahead(*v, by);
+        return fonts_.set_low(false);
+    }
     std::vector<WarmText> l;
-    warm_ahead(*v, tiles_, by, l);
-    fonts_.set_fresh(true);
+    rows_ahead(top(), *v, by, l);
+    fonts_.set_fresh(fonts_.frame());
     for (const WarmText& w : l) {
         if (std::all_of(w.s.begin(), w.s.end(), [](char c) { return (unsigned char)c < 0x80; }))
             continue;
@@ -63765,7 +63803,43 @@ void App::glyphs_ahead(pos64 by)
         else
             fonts_.warm(w.st, w.s.c_str(), Need::Predicted, w.bucket);
     }
-    fonts_.set_fresh(false);
+    fonts_.set_fresh(0);
+    fonts_.set_low(false);
+}
+
+void App::glide_ahead(ListView& v, pos64 by)
+{
+    const Scroll& s = v.scroll();
+    pos64 view = v.bottom() - v.top();
+    pos64 to = s.moving() && !s.following() ? s.rest()
+                                            : std::clamp<pos64>(s.pos() + (by > 0 ? view : -view), 0, s.base());
+    int dir = to > s.pos() ? 1 : to < s.pos() ? -1 : 0;
+    if (!dir)
+        return;
+    int edge = dir > 0 ? v.last_visible() + 1 : v.first_drawn() - 1;
+    int end = dir > 0 ? v.last_at(to) : v.first_at(to - v.above());
+    GlideAsk& g = glide_ask_;
+    if (g.of != &v || g.gen != v.gen() || g.dir != dir)
+        g = {&v, v.gen(), fonts_.frame(), dir, edge, 0};
+    g.next = dir > 0 ? std::max(g.next, edge) : std::min(g.next, edge);
+    g.cost -= g.cost / 8;
+    int64_t t0 = prof::mono_ns(), t = t0, room = std::min(kGlideAskNs, (period_ns_ - glide_work_) / 2);
+    std::vector<WarmText> l;
+    fonts_.set_fresh(g.from);
+    fonts_.set_keep(true);
+    for (; (end - g.next) * dir >= 0 && t - t0 + g.cost < room && fonts_.ahead_room(); g.next += dir) {
+        l.clear();
+        rows_text(top(), v, g.next, g.next, l);
+        for (const WarmText& w : l)
+            if (w.run)
+                fonts_.warm(w.st, std::string_view(w.s), w.dir, Need::Predicted, w.bucket);
+            else
+                fonts_.warm(w.st, w.s.c_str(), Need::Predicted, w.bucket);
+        int64_t was = std::exchange(t, prof::mono_ns());
+        g.cost = t - was;
+    }
+    fonts_.set_keep(false);
+    fonts_.set_fresh(0);
 }
 
 void App::letter_take(const ListGeom& g)
@@ -63894,9 +63968,12 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
         b.set_bound(b.clip());
         b.set_bare(true);
         int budget = fonts_.budget(), press = fonts_.press_budget();
+        uint32_t fresh = fonts_.fresh();
         if (!live) {
             fonts_.begin_frame(list_run_ || move_.live() || piv_early_on_ ? kWarmGlyphs : -1);
             fonts_.set_need(Need::Predicted);
+            fonts_.set_low(edge_drag());
+            fonts_.set_fresh(fresh ? fresh : fonts_.frame());
             pos64 lo = pos_of_px(cl.y0 - oy - 1), hi = pos_of_px(cl.y1 - oy + px(tok::focus_border) + 1);
             if (lv)
                 lv->set_paint(view, lo, hi);
@@ -63932,6 +64009,8 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
                 q.set_lift(at >= 0);
         });
         with_list_page(pg, [&](auto& q) { q.list_paint(b, live && !still ? now_ : at >= 0 ? at : rest_at_); });
+        fonts_.set_low(false);
+        fonts_.set_fresh(fresh);
         with_rest_page(pg, [](auto& q) {
             q.set_rest(false);
             q.set_twin(false);
@@ -64750,7 +64829,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     fd::Shown s = show(f, rest_src_, p, now, hooks, o);
     if (o.newest && s == fd::Shown::Gpu)
         pic_shown();
-    glyphs_ahead(off - m.off);
+    glide_by_ = off - m.off;
     if (s == fd::Shown::Held && !run && open)
         list_open_seq_ = frame_seq_;
     rest_due_ = s != fd::Shown::Cpu && backend_.due();

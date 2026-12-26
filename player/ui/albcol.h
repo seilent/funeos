@@ -71,6 +71,7 @@ public:
     const char* word() const { return books_ ? "books" : "albums"; }
     void hide_album(uint32_t album) { hidden_ = album; }
     void list_live(int64_t now) override;
+    void warm_rows(int r0, int r1, std::vector<WarmText>& out) const;
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;

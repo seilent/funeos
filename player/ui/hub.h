@@ -72,7 +72,6 @@ public:
 
 std::string count_label(uint32_t n, const char* one, const char* many);
 void warm_view(ListView& v, TileCache& tiles, int r0, int r1, std::vector<WarmText>& out);
-void warm_ahead(ListView& v, TileCache& tiles, pos64 by, std::vector<WarmText>& out);
 
 constexpr int kPivots = 6;
 constexpr int kAlbumPivot = 0;

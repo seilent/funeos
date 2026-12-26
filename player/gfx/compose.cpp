@@ -4480,6 +4480,30 @@ void cover_rows_add(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, const uint
     c.ops.push_back(o);
 }
 
+template <class L> bool level_pair(CoverRowsT<R565, L>& c, const typename CoverRowsT<R565, L>::Op& o)
+{
+    if (c.ops.size() != 1 || c.ops[0].blend)
+        return false;
+    auto& q = c.ops[0];
+    const int* f = c.fine.data();
+    const size_t n = 3 * (size_t)(o.xb - o.xa + o.yb - o.ya);
+    if (!(q.copy || q.mix) || !q.smooth || q.affine || q.form || q.take || q.put || q.mx || o.mx || q.tone || o.tone ||
+        q.a < 256 || o.a >= 256 || q.s.w != o.s.w || q.s.h != o.s.h || (q.s.w & 1) || q.xa != o.xa || q.xb != o.xb ||
+        q.ya != o.ya || q.yb != o.yb || !same_rect(q.at, o.at) ||
+        !std::equal(f + q.fine, f + q.fine + n, f + o.fine))
+        return false;
+    auto& b = c.blend;
+    b.level = o.s;
+    b.wb = 8 * (uint32_t)alpha5(o.a);
+    b.wp = 4 * (256 - b.wb);
+    for (uint32_t& k : b.k)
+        k = 512 * 0x10001u;
+    b.veil_a = 0;
+    store_fit(b.px, (size_t)q.s.w);
+    q.blend = true;
+    return true;
+}
+
 template <class F, class L>
 void cover_rows_mix(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, fx scale, fx tx, fx ty,
                     int a, bool smooth, const ToneT<F>* tone, bool area)
@@ -4492,6 +4516,9 @@ void cover_rows_mix(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, 
     o.a = std::min(a, 256);
     if (smooth) {
         smooth_level(c, o, src.intersect(layer.rect()), scale, tx, ty, area);
+        if constexpr (std::is_same_v<F, R565>)
+            if (level_pair(c, o))
+                return;
         smooth_ring(c, o);
         shot_tmp(c);
         c.ops.push_back(o);
@@ -4751,6 +4778,9 @@ template <class F> void out_area(typename F::T* d, const uint32_t* const* ln, co
     }
 }
 
+template <class L>
+void level_row(CoverRowsT<R565, L>& c, const typename CoverRowsT<R565, L>::Op& o, int j, uint16_t* d, int ua, int ub);
+
 template <class F, class L>
 const uint32_t* smooth_line(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int j, int slot, int k0,
                             int k1)
@@ -4765,6 +4795,12 @@ const uint32_t* smooth_line(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>
     }
     auto fill = [&](int a, int b) {
         const typename F::T* sr = o.s.row(j);
+        if constexpr (std::is_same_v<F, R565>)
+            if (o.blend) {
+                const int* f = c.fine.data() + o.fine;
+                level_row(c, o, j, c.blend.px.data(), f[a] & ~1, (f[n + (size_t)b - 1] + 2) & ~1);
+                sr = c.blend.px.data();
+            }
         if (!o.affine) {
             if (o.mx)
                 area_line(c, o, h, sr, a, b);

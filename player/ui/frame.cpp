@@ -812,6 +812,15 @@ bool mix_quad(const Op& q, const LayerRef& l)
            q.xf.angle == 0 && !q.xf.swivel && q.xf.scale > 0 && !q.part && q.blend != Blend::Copy;
 }
 
+bool level_twin(const Op& a, const Op& b, const FrameSources& src)
+{
+    LayerRef l;
+    return std::is_same_v<LiveF, R565> && a.a >= 256 && b.kind == OpKind::Quad && b.a > 0 && b.a < 256 &&
+           b.sample == Sample::Linear && b.xf.scale == a.xf.scale && b.xf.x == a.xf.x && b.xf.y == a.xf.y &&
+           same_rect(a.src, b.src) && same_rect(a.clip, b.clip) && !toned(a) && !toned(b) && src.layer(b.layer, l) &&
+           l.blurred && mix_quad(b, l);
+}
+
 template <class S, class Fn> void rect_rows(const S& s, Rect r, Fn fn);
 
 bool swivel_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c)
@@ -3468,10 +3477,11 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                         cover_rows_over(cr, lr.s, p, gk, h, q.a, tone_of(q, sc), smooth, q.area, grid);
                     else
                         cover_rows_hom(cr, lr.s, p, gk, h, q.a, !smooth, tone_of(q, sc));
-                } else if (k == pl->v0)
+                } else if (k == pl->v0) {
+                    cr.keep = cr.keep && !(grid && k + 1 < pl->v1 && level_twin(q, f.ops[k + 1], src));
                     cover_rows_copy(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.rgb, q.a, tone_of(q, sc), smooth, lr.gen,
                                     q.area);
-                else if (mix_quad(q, lr))
+                } else if (mix_quad(q, lr))
                     cover_rows_mix(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.a, smooth, tone_of(q, sc), q.area);
                 else
                     cover_rows_add(cr, lr.s, lr.mask, p, gk, q.xf.scale, tx, ty, ink(q.rgb), q.a, !q.rest, lr.runs,

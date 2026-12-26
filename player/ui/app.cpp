@@ -41985,7 +41985,7 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     if (later && !std::exchange(a.mv_.sent_late, false))
         a.arrive_send(slack, !a.window_open());
     for (uint16_t id : {kMvArrive, kMvLeave})
-        if (GpuLayer* l = a.twins_.twin(id))
+        if (GpuLayer* l = a.twins_.twin(id); l && (id == kMvLeave || !window))
             a.arrive_put(a.move_role(id), *l, slack);
     if (later)
         ahead(was);
@@ -42041,6 +42041,8 @@ void App::MoveHooks::fill(int64_t& budget)
         return;
     }
     a.tile_send(budget);
+    if (a.window_open())
+        a.arrive_put(a.move_role(kMvArrive), *a.twins_.twin(kMvArrive), budget);
     a.arrive_send(budget, true);
     a.mv_.sent_late = budget < was || a.window_open();
     a.mv_.sent_skip = false;

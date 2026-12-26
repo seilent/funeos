@@ -46,13 +46,14 @@ Saver::Spec named(Saver::Spec s, const char* id)
 
 fx full_size(const Saver::Spec& sp) { return sp.full ? sp.full->size : sp.size; }
 
-Saver::Spec stepped(Saver::Spec s, fx high)
+constexpr fx kMarkedSize = (fx)(0.82 * kOne), kHungMarkedSize = (fx)(0.56 * kOne), kStackedMarks = (fx)(0.95 * kOne);
+
+Saver::Spec stepped(Saver::Spec s, fx high, fx marked = kMarkedSize)
 {
     s.high = high;
+    s.marked = marked;
     return s;
 }
-
-constexpr fx kMarkedSize = (fx)(0.82 * kOne), kStackedMarks = (fx)(0.95 * kOne);
 
 bool step_down(std::vector<Saver::Spec>& s)
 {
@@ -61,7 +62,7 @@ bool step_down(std::vector<Saver::Spec>& s)
     for (Saver::Spec& sp : s)
         if (sp.high >= 0) {
             low.push_back(sp);
-            low.back().size = fx_mul(sp.size, kMarkedSize);
+            low.back().size = fx_mul(sp.size, sp.marked);
             low.back().full = &sp;
             sp.low = &low.back();
         }
@@ -1785,8 +1786,9 @@ const std::vector<Saver::Spec>& Saver::specs()
         FD_LANX(S1, S5, 0, Title, Time, kBold, kBold, tok::saverS5Size, true, Plain, 0, 0, 0, 4),
         FD_LANE(S1, S6, 0, Art, None, kSemi, kSemi, tok::saverTileS6, false, Plain),
         FD_LANE(S1, S7, 0, Artist, None, kReg, kReg, tok::saverRowE, false, Plain),
-        FD_LANX(K, K1, 0, Album, None, kSemi, kSemi, tok::saverGiant, true, Ease, 0, 0, 0, 0, 0, 0, 0,
-                tok::saverK1Shift, tok::motion_saverK1Entry, tok::motion_saverK1Fade, 0, true),
+        stepped(FD_LANX(K, K1, 0, Album, None, kSemi, kSemi, tok::saverGiant, true, Ease, 0, 0, 0, 0, 0, 0, 0,
+                        tok::saverK1Shift, tok::motion_saverK1Entry, tok::motion_saverK1Fade, 0, true),
+                kStackedMarks, kHungMarkedSize),
         FD_LANX(K, K2, 0, Album, Artist, kBold, kSemi, tok::saverRowE, true, Plain, 0, 0, 0, 0, 0, 0,
                 tok::saverK2Gap, 0, 0, 0, 0, false, false, false, tok::saverK2Split, tok::saverK2Roll),
         FD_LANE(K, K3, 0, Art, None, kSemi, kSemi, tok::saverTileK3, false, Plain),
@@ -3026,7 +3028,7 @@ void Saver::place(Lane& l)
     dir_of(angle, dx, dy);
     int64_t nx = -dy, ny = dx, c = l.across, W = (int64_t)kPortraitW << 16, H = (int64_t)kPortraitH << 16;
     int64_t ox = angle == 0 ? 0 : angle == 90 ? W - c : W / 2 + (c * nx >> 16);
-    int64_t lift = sp.cap ? cap_top(l) : sp.top ? (int64_t)t.top * kOne : 0;
+    int64_t lift = sp.cap ? cap_top(l) : sp.top ? l.line : 0;
     int64_t oy = angle == 0 ? c - lift : angle == 90 ? H : H / 2 + (c * ny >> 16);
     l.ox = ox;
     l.oy = oy;
@@ -4993,7 +4995,35 @@ bool Saver::over_mark(const Lane& l, size_t k) const
 void Saver::read_marks(Lane& l) const
 {
     const Spec& sp = *l.spec;
+    if (sp.top && (l.w[0].drop.n || l.w[1].drop.n))
+        return;
     l.marks = 0;
+    l.line = (int64_t)l.t.top * kOne;
+    if (sp.top && (sp.low || sp.full)) {
+        int y = 0;
+        bool caps = false;
+        for (size_t k = 0; k < l.t.g.size(); k++) {
+            const G& g = l.t.g[k];
+            if (g.box.empty())
+                continue;
+            int y0 = g.box.y0;
+            if (over_mark(l, k)) {
+                l.marks = std::min(l.marks, g.oy + y0);
+                const Rect& b = bare_of(l, k).box;
+                if (b.y0 <= y0 || b.empty()) {
+                    uint32_t c = cp_at(src_ref(l, (int)k >= l.t.cut ? 1 : 0), g.byte);
+                    caps = caps || nfd_base(c) != c;
+                    continue;
+                }
+                y0 = b.y0;
+            }
+            y = std::min(y, g.oy + y0);
+        }
+        if (caps)
+            y = std::min(y, (int)(cap_top(l) / kOne));
+        if (sp.full && l.marks < y && y < 0)
+            l.line = std::max((int64_t)y * kOne, cap_top(l));
+    }
     if (sp.angle || sp.top || sp.cap || sp.fixed)
         return;
     int edge = sp.low ? 0 : -rnd(to_px(sp.across));
@@ -5008,6 +5038,8 @@ void Saver::read_marks(Lane& l) const
 
 int64_t Saver::slot_of(const Lane& l) const
 {
+    if (l.spec->top)
+        return to_px(l.spec->across);
     int64_t a = to_px(l.spec->across), over = -(a + (int64_t)l.marks * kOne);
     return l.marks < 0 && over > 0 ? a + (over + kOne - 1) / kOne * kOne : a;
 }
@@ -7096,7 +7128,7 @@ void Saver::schedule(int64_t from)
                 b0[i] += at;
                 b1[i] += at;
                 c1[i] = at - (L.spec->angle == 90 ? -1 : 1) * L.walk / 65536.0;
-                c0[i] = c1[i] + cap_top(L) / 65536.0;
+                c0[i] = c1[i] + (L.spec->top && L.spec->full ? std::max(L.line, cap_top(L)) : cap_top(L)) / 65536.0;
             }
     };
     bands();

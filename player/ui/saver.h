@@ -77,7 +77,7 @@ public:
         fx split = 0, roll = 0;
         bool nominal = false, cells = false, fixed = false, cap = false, spaced = false;
         const char* id = "";
-        fx high = -1;
+        fx high = -1, marked = 0;
         const Spec *low = nullptr, *full = nullptr;
     };
     struct Quad {
@@ -981,6 +981,7 @@ private:
         uint8_t slots = 0, stuck = 0, rows = 0, bare = 0, small = 0, spent = 0, late = 0, fresh = 0, caps = 0, said = 0;
         int64_t walk = 0;
         int marks = 0;
+        int64_t line = 0;
     };
     struct Arranged {
         std::vector<Lane> lanes;

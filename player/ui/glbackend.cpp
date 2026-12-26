@@ -2421,7 +2421,37 @@ bool GlBackend::write(int key, uint32_t layer, uint32_t version, bool both, GpuW
         !table_.write(key, layer, version, both, w, band, done, d, cells, gpu_key_def(key).piece, copy, room))
         return false;
     w.fold = gpu_fold_rows(shape(key));
+    if constexpr (board::kGlUpSpans > 0)
+        if (gpu_stacked(key))
+            w.stride = table_.pitch(key, master_[(size_t)key].l.t.w);
     return true;
+}
+
+void GlBackend::word_room(int w, int h)
+{
+    if constexpr (board::kGlUpSpans > 0)
+        if (open_)
+            p_->gpu_word_room(w, h);
+}
+
+bool GlBackend::word_short(int cols, int rows, int half) const
+{
+    if constexpr (board::kGlUpSpans > 0)
+        return open_ && p_->gpu_word_short(cols, rows, half);
+    return false;
+}
+
+bool GlBackend::text_short(int key)
+{
+    if constexpr (glproto::kPackWords) {
+        uint32_t ids[kGpuTexts];
+        int n = 0;
+        for (int k = kGpuTextKey0; gpu_text(key) && k <= kGpuKeys; k++)
+            if (table_.bound(k) && (k == key || layer_whole(gpu_key_def(k).layer, 1)))
+                ids[n++] = pool_[(size_t)recs_[(size_t)k].buf[0]].id;
+        return n > 0 && p_->gpu_text_short(ids, n);
+    }
+    return false;
 }
 
 namespace {
@@ -2451,7 +2481,8 @@ bool GlBackend::cells_open(uint16_t layer, const FrameSources& src)
         return false;
     take_ext(paint_[(size_t)k], e);
     uint32_t id = gpu_painted_id(k, e.gen);
-    return held(k, id, e.version) || (bind(k, 2, true) && table_.adopt(k, id, e.version, p_->gpu_done_seq()));
+    return held(k, id, e.version) ||
+           (bind(k, 2, true) && !text_short(k) && table_.adopt(k, id, e.version, p_->gpu_done_seq()));
 }
 
 bool GlBackend::cells_put(uint16_t layer, Rect r, const InkArt* arts, size_t n, bool half)

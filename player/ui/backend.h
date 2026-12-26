@@ -280,6 +280,9 @@ public:
     bool ok() const { return ok_; }
     bool due() const { return due_; }
     static constexpr void drop_held() {}
+    static constexpr bool word_rooms() { return false; }
+    static constexpr void word_room(int, int) {}
+    static constexpr bool word_short(int, int, int) { return false; }
     static void take_screen(Presenter& p, Rect r, const Surface& to, int x0, int y0);
     static constexpr void scheme_hold() {}
     static constexpr bool scheme_holding() { return false; }

@@ -11,7 +11,7 @@
 namespace fd::glproto {
 
 constexpr uint32_t kProtoCells = 20;
-constexpr uint32_t kProto = 29;
+constexpr uint32_t kProto = 30;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -118,6 +118,11 @@ inline uint32_t egl_fourcc(Role role, uint32_t fourcc)
 
 constexpr int kPicW = 336, kPicH = 96;
 constexpr uint8_t pic_steps(int w, int h) { return (uint8_t)((w + kPicW - 1) / kPicW | (h + kPicH - 1) / kPicH << 4); }
+constexpr bool kPackWords = board::kGlUpSpans > 0 && !board::kGlReadOut;
+constexpr int pic_pitch(int steps, int w)
+{
+    return kPackWords && (steps & 15) * kPicW < w ? (steps & 15) * kPicW : w;
+}
 
 struct Span {
     uint32_t id = 0;
@@ -320,7 +325,7 @@ template <class Out> bool rebinds(const GlFrameCmd& c, Out out)
     return any;
 }
 
-static_assert(kProto == 29 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
+static_assert(kProto == 30 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
                   sizeof(GlDraw) == 216 && offsetof(Hello, proto) == 4 && sizeof(Hello) == 84 &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
                   sizeof(Quit) == 4 && kFrameHead == 40 &&

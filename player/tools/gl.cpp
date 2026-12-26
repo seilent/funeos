@@ -470,6 +470,7 @@ struct Buf {
     bool owned = false;
     uint64_t failed = 0;
     GLenum blank = 0;
+    bool bare = false;
     uint32_t top = 0;
     std::vector<Buf> pics;
 };
@@ -1702,10 +1703,11 @@ void pics_ready(Gpu& g)
 Buf& pic_for(Gpu& g, Buf& b, const Span& e)
 {
     uint32_t w = (uint32_t)(e.steps & 15) * gp::kPicW, h = (uint32_t)(e.steps >> 4) * gp::kPicH;
-    if (b.pics.empty()) {
+    if (!b.bare) {
         bind_unit(g, 0, b, b.filter, false);
         g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)kBgra, 1, 1, 0, kBgra, GL_UNSIGNED_BYTE, nullptr);
         drain(g.gl);
+        b.bare = true;
     }
     auto at = std::find_if(b.pics.begin(), b.pics.end(), [&](const Buf& t) { return t.top == e.top; });
     if (at != b.pics.end() && at->w == w && at->h == h && !(at->blank && e.y0 == (int)e.top))
@@ -1750,7 +1752,7 @@ Buf& pic_for(Gpu& g, Buf& b, const Span& e)
 void pics_end(Gpu& g, Buf& b, uint32_t id)
 {
     static const uint32_t none = 0;
-    const void* rows = b.pics.empty() ? b.img : nullptr;
+    const void* rows = b.bare || gp::kPackWords ? nullptr : b.img;
     for (Buf& t : b.pics)
         gl_drop(g, t);
     b.pics.clear();
@@ -1774,6 +1776,7 @@ void pics_end(Gpu& g, Buf& b, uint32_t id)
         drain(g.gl);
     }
     b.blank = err;
+    b.bare = false;
 }
 
 bool fd_covers(int fd, const gp::Import& m)
@@ -1803,12 +1806,15 @@ bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
             b.img = p;
             return true;
         }
-        bool cpu = m.role == gp::Role::Layer;
+        static const uint32_t clear = 0;
+        bool cpu = m.role == gp::Role::Layer, holes = false;
         if (cpu) {
             size_t size = (size_t)m.h * m.pitch;
             void* p = m.pitch == (uint64_t)m.w * 4 && fd_covers(fd, m)
                           ? mmap(nullptr, size, PROT_READ, MAP_SHARED, fd, 0)
                           : MAP_FAILED;
+            struct stat st = {};
+            holes = gp::kPackWords && fstat(fd, &st) == 0 && (uint64_t)st.st_blocks * 512 < size;
             close(fd);
             if (p == MAP_FAILED)
                 return false;
@@ -1825,7 +1831,9 @@ bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
         if (GLenum e = drain(g.gl))
             say("import %u: gl 0x%x was pending before its texture", m.id, e);
         GLenum f = cpu ? kBgra : GL_RGBA;
-        g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)f, (GLsizei)m.w, (GLsizei)m.h, 0, f, GL_UNSIGNED_BYTE, b.img);
+        g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)f, holes ? 1 : (GLsizei)m.w, holes ? 1 : (GLsizei)m.h, 0, f,
+                        GL_UNSIGNED_BYTE, holes ? &clear : b.img);
+        b.bare = holes;
         bool ok = g.gl.GetError() == 0;
         if (ok && !cpu) {
             g.gl.GenFramebuffers(1, &b.fbo);
@@ -2000,7 +2008,7 @@ void gl_rebind(Gpu& g, Buf& b, const Span* s, int n, bool dirty = false)
                 if (from < i)
                     rows_check(g, b, s + from, i - from);
                 from = i + 1;
-            } else if (!b.pics.empty() || (b.blank && i == 0)) {
+            } else if (b.bare || (b.blank && i == 0)) {
                 pics_end(g, b, e.id);
             }
             Buf& t = e.steps ? pic_for(g, b, e) : b;
@@ -2011,13 +2019,14 @@ void gl_rebind(Gpu& g, Buf& b, const Span* s, int n, bool dirty = false)
             }
             bind_unit(g, 0, t, t.filter, false);
             int rows = e.y1 - e.y0, cols = e.x1 - e.x0, at = e.y0 - (int)t.top;
-            const uint32_t* src = (const uint32_t*)b.img + (size_t)e.y0 * b.w + e.x0;
-            if (cols == (int)b.w) {
+            int pitch = e.steps ? gp::pic_pitch(e.steps, (int)b.w) : (int)b.w;
+            const uint32_t* src = (const uint32_t*)b.img + (size_t)t.top * b.w + (size_t)at * pitch + e.x0;
+            if (cols == pitch) {
                 g.gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, at, cols, rows, kBgra, GL_UNSIGNED_BYTE, src);
             } else {
                 pack.resize((size_t)cols * rows);
                 for (int y = 0; y < rows; y++)
-                    memcpy(pack.data() + (size_t)y * cols, src + (size_t)y * b.w, (size_t)cols * 4);
+                    memcpy(pack.data() + (size_t)y * cols, src + (size_t)y * pitch, (size_t)cols * 4);
                 g.gl.TexSubImage2D(GL_TEXTURE_2D, 0, e.x0, at, cols, rows, kBgra, GL_UNSIGNED_BYTE, pack.data());
                 std::memset(pack.data(), 0, pack.size() * sizeof(uint32_t));
                 __asm__ volatile("" : : "r"(pack.data()) : "memory");

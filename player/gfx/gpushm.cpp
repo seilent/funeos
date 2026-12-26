@@ -12,12 +12,18 @@
 #include <sys/vfs.h>
 #include <unistd.h>
 
+#include "../core/log.h"
+#include "../core/logevent.h"
+#include "../core/memledger.h"
+
 namespace fd {
 
 namespace gp = glproto;
 
 static_assert(board::kGlUpSpans >= (int)(kGlMaxDraws * kGlSrcs), "a tail entry for every source a frame samples");
 static_assert(board::kGlBufKb > 0, "a shm file board sizes the tmpfs its buffer files live in");
+constexpr long kWordFloorKb = 12288;
+static_assert(!gp::kPackWords || kWordFloorKb >= board::kAheadFloorKb, "a title word leaves free what a cover leaves");
 
 bool ShmFile::attach(const char* dir)
 {
@@ -68,7 +74,7 @@ bool ShmFile::make(GpuBuf& b, int w, int h, GpuUse use)
     unlink(path);
     if (!e && ftruncate(rw, (off_t)bytes) != 0)
         e = errno;
-    if (!e && fallocate(rw, 0, 0, (off_t)bytes) != 0)
+    if (!e && !(gp::kPackWords && use == GpuUse::Word) && fallocate(rw, 0, 0, (off_t)bytes) != 0)
         e = errno;
     void* p = e || dump ? nullptr : mmap(nullptr, (size_t)bytes, PROT_READ | PROT_WRITE, MAP_SHARED, rw, 0);
     if (!e && p == MAP_FAILED)
@@ -212,6 +218,13 @@ void SlotTable::picture(int slot, int w, int h)
         b.pw = w;
         b.ph = h;
     }
+}
+
+int SlotTable::pitch(int slot, int w)
+{
+    Slot& sl = slots_[slot - 1];
+    Rec& b = sl.b[sl.writing];
+    return b.stride = gp::pic_pitch(gp::pic_steps(w, 1), b.w);
 }
 
 void SlotTable::respan(const gp::Span* s, size_t n)
@@ -562,6 +575,131 @@ void GpuDevice::gpu_spans_open()
 {
     tails_.reserve(kGlInFlight);
     tails_out_.reserve(kGlInFlight);
+    if constexpr (gp::kPackWords) {
+        words_.th = std::thread([this] { gpu_word_run(); });
+        pthread_setname_np(words_.th.native_handle(), "fd-words");
+    }
+}
+
+void GpuDevice::gpu_word_room(int w, int h)
+{
+    auto of = std::find_if(pool_.begin(), pool_.end(), [](const PoolBuf& b) { return b.top > 0; });
+    if (of == pool_.end() || !words_.th.joinable())
+        return;
+    bool more = false;
+    {
+        std::lock_guard<std::mutex> lk(words_.mu);
+        for (int half = 0; half < 2; half++) {
+            int cols = std::min(((w + half) >> half) + 2, of->w);
+            int rows = std::min(((h + half) >> half) + 2, half ? of->logical_h - of->top : of->top);
+            size_t need = (size_t)gp::pic_pitch(gp::pic_steps(cols, rows), of->w) * (size_t)rows;
+            more = more || need > words_.want[half];
+            words_.want[half] = std::max(words_.want[half], need);
+        }
+    }
+    if (more)
+        words_.cv.notify_one();
+}
+
+bool GpuDevice::gpu_word_short(int cols, int rows, int half) const
+{
+    size_t lack = words_.lack[half].load(std::memory_order_relaxed);
+    if (lack == SIZE_MAX)
+        return false;
+    auto of = std::find_if(pool_.begin(), pool_.end(), [](const PoolBuf& b) { return b.top > 0; });
+    return of != pool_.end() && (size_t)gp::pic_pitch(gp::pic_steps(cols, rows), of->w) * (size_t)rows >= lack;
+}
+
+bool GpuDevice::gpu_text_short(const uint32_t* ids, int n)
+{
+    constexpr int64_t kAgainNs = 500000000;
+    const int64_t now = now_ns();
+    if (words_.short_at && now - words_.short_at < kAgainNs)
+        return true;
+    uint64_t need = 0;
+    for (const PoolBuf& b : pool_) {
+        struct stat st = {};
+        uint64_t size = (uint64_t)b.pitch * (uint64_t)b.h;
+        if (std::find(ids, ids + n, b.id) != ids + n && fstat(b.fd, &st) == 0)
+            need += size - std::min(size, (uint64_t)st.st_blocks * 512);
+    }
+    need = need * GpuAlloc::kCpuCopies >> 10;
+    long ram = need ? mem::available_kb("/proc/meminfo") : -1;
+    if (ram < 0 || ram >= (long)need + kWordFloorKb) {
+        words_.short_at = 0;
+        return false;
+    }
+    if (!words_.short_at)
+        log_event("funeos: gl word files: no memory for the saver's text in %d of them: %llu KiB more in all, %ld KiB "
+                  "available, %ld KiB stay free\n",
+                  n, (unsigned long long)need, ram, kWordFloorKb);
+    words_.short_at = now;
+    return true;
+}
+
+void GpuDevice::gpu_word_run()
+{
+    constexpr size_t kPage = kGpuPage / sizeof(uint32_t);
+    size_t got[2] = {}, want[2] = {}, refused[2] = {};
+    std::unique_lock<std::mutex> lk(words_.mu);
+    for (;;) {
+        words_.cv.wait(lk, [&] { return words_.quit || words_.want[0] > got[0] || words_.want[1] > got[1]; });
+        if (words_.quit)
+            return;
+        std::copy(words_.want, words_.want + 2, want);
+        lk.unlock();
+        const int64_t t0 = now_ns();
+        size_t files = 0;
+        for (const PoolBuf& b : pool_)
+            files += b.top > 0;
+        long need = (long)(files * (want[0] - got[0] + want[1] - got[1]) * sizeof(uint32_t) >> 10);
+        long ram = mem::available_kb("/proc/meminfo");
+        bool lack = ram >= 0 && ram < need + kWordFloorKb;
+        bool said = refused[0] || refused[1];
+        for (int half = 0; half < 2; half++) {
+            if (lack && want[half] > got[half])
+                refused[half] = std::max(refused[half], want[half]);
+            else if (!lack && want[half] >= refused[half])
+                refused[half] = 0;
+            words_.lack[half].store(refused[half] ? (lack ? got[half] : want[half]) + 1 : SIZE_MAX,
+                                    std::memory_order_relaxed);
+        }
+        if (lack) {
+            if (!said)
+                log_event("funeos: gl word files: no memory for a word of %zu KiB and %zu KiB half size: %ld KiB more in "
+                          "all, %ld KiB available, %ld KiB stay free\n",
+                          want[0] * sizeof(uint32_t) >> 10, want[1] * sizeof(uint32_t) >> 10, need, ram, kWordFloorKb);
+            lk.lock();
+            for (int half = 0; half < 2; half++)
+                if (words_.want[half] == want[half])
+                    words_.want[half] = got[half];
+            continue;
+        }
+        for (const PoolBuf& b : pool_)
+            for (int half = 0; b.top > 0 && half < 2; half++) {
+                uint32_t* px = b.px + (half ? (size_t)b.top * (size_t)b.w : 0);
+                for (size_t i = got[half]; i < want[half]; i += kPage)
+                    __atomic_fetch_or(px + i, 0u, __ATOMIC_RELAXED);
+                if (got[half] < want[half])
+                    __atomic_fetch_or(px + want[half] - 1, 0u, __ATOMIC_RELAXED);
+            }
+        std::copy(want, want + 2, got);
+        log_info("funeos: gl word files hold %zu KiB of a word and %zu KiB of its half size each, %.1f ms\n",
+                 got[0] * sizeof(uint32_t) >> 10, got[1] * sizeof(uint32_t) >> 10, (double)(now_ns() - t0) / 1e6);
+        lk.lock();
+    }
+}
+
+void GpuDevice::gpu_word_stop()
+{
+    if (!words_.th.joinable())
+        return;
+    {
+        std::lock_guard<std::mutex> lk(words_.mu);
+        words_.quit = true;
+    }
+    words_.cv.notify_one();
+    words_.th.join();
 }
 
 void GpuDevice::gpu_spans_post()

@@ -8332,6 +8332,7 @@ void App::home_item_done(int64_t now, const char* by)
     touch_item_ = -1;
     home_drag_ = false;
     home_limit();
+    word_room_at_ = 0;
     home_scroll_.set(home_scroll_.pos());
     home_into(now);
     drawn_.clear();
@@ -39917,6 +39918,8 @@ int64_t App::wake_step() const
         take(now_ + 16);
     if (lock_warm_due_ && !black_pending_)
         take(now_ + 1);
+    if (!style_on() && word_room_due())
+        take(now_ + 16);
     if (!style_on())
         take(sprite_wake_);
     if (!style_on() &&
@@ -50427,6 +50430,7 @@ int App::word_want(const std::string& text, const TextStyle& in, uint32_t move, 
                 n += !g.got;
         log_info("funeos: words %u %s px %d rasters %d\n", move, text.c_str(), st.px, n);
     }
+    backend_.word_room(w.r[0].w, w.r[0].h);
     words_.push_back(std::move(w));
     return (int)words_.size() - 1;
 }
@@ -50659,8 +50663,39 @@ void App::row_word_warm(PageId id, int row)
     words_tick();
 }
 
+bool App::word_room_due() const
+{
+    return backend_.word_rooms() && word_room_at_ < items_.size() && phase_ == Phase::Home && !off_ && !pan_moving_ &&
+           !move_.live();
+}
+
+void App::word_room_rest()
+{
+    if (!word_room_due())
+        return;
+    int item = (int)word_room_at_++;
+    PageId to = PageId::Hub;
+    if (!item_page(item, to))
+        return;
+    const std::string name = items_[(size_t)item].name;
+    for (const TextStyle& in : {header_style(to), home_zoom_style()}) {
+        const TextStyle st = in.ink_cap ? fonts_.capped(in, name) : in;
+        Rect ink;
+        for (const GlyphRun::G& g : fonts_.run(st, name, Dir::Auto).g) {
+            Rect b;
+            int x = (g.x64 + g.dx64 + 32) >> 6, y = g.dy64 >> 6;
+            if (fonts_.glyph_box(g.face, st.px, (int)g.gid, b) && !b.empty())
+                ink = ink.unite(Rect{x + b.x0, y + b.y0, x + b.x1, y + b.y1});
+        }
+        int w = ink.x1 - ink.x0 + 2, h = ink.y1 - ink.y0 + 2;
+        if (!ink.empty() && (size_t)w * h <= kWordArea)
+            backend_.word_room(w, h);
+    }
+}
+
 void App::words_rest(int64_t now)
 {
+    word_room_rest();
     if (row_warm_seq_ && row_warm_up_ && !(move_.live() && mv_.seq == row_warm_seq_)) {
         words_free(row_warm_seq_);
         row_warm_seq_ = 0;
@@ -51158,13 +51193,33 @@ Rect App::word_slot(int level)
     return Rect{0, 0, slot_unit(1680), slot_unit(level ? 289 : 575)};
 }
 
+bool App::word_lacks(int cols, int rows, int level)
+{
+    if (!move_.live())
+        return backend_.word_short(cols, rows, level);
+    if (mv_.lacks >= 0)
+        return mv_.lacks > 0;
+    bool any = backend_.word_short(cols, rows, level);
+    for (int g : {0, 1, 2, 5})
+        if (int set = word_set(g, false); set >= 0) {
+            const WordSet::Raster& r = words_[(size_t)set].r[0];
+            for (int half = 0; half < 2; half++)
+                any = any || backend_.word_short(std::min(((r.w + half) >> half) + 2, word_slot(half).x1),
+                                                 ((r.h + half) >> half) + 2, half);
+        }
+    if (words_ready())
+        mv_.lacks = any;
+    return any;
+}
+
 uint16_t App::word_fits(int set, int k, int level)
 {
     word_cuts(set, k);
     const MipLayer* ml = word_cut_view(words_[(size_t)set].r[k]);
     const Rect& v = level ? ml->l1.r : ml->l0.r;
     Rect slot = word_slot(level);
-    return v.x1 - v.x0 + 2 <= slot.x1 && v.y1 - v.y0 + 2 <= slot.y1 ? word_id(set, k, level) : 0;
+    int cols = v.x1 - v.x0 + 2, rows = v.y1 - v.y0 + 2;
+    return cols <= slot.x1 && rows <= slot.y1 && !word_lacks(cols, rows, level) ? word_id(set, k, level) : 0;
 }
 
 bool App::move_word_up()
@@ -51188,7 +51243,7 @@ int App::pivrow_rows()
     return slot_unit(124) + role::detailName.style().px / 4;
 }
 
-int App::word_set(int g) const
+int App::word_set(int g, bool ready) const
 {
     const MoveCtx& m = mv_;
     int set = g == 0   ? word_find(m.word, m.word_st, m.morph ? m.morph_path : WordPath{})
@@ -51196,7 +51251,7 @@ int App::word_set(int g) const
               : g == 2 ? word_find(m.leave_word, m.leave_word_st, m.leave_path)
               : g == 5 ? word_find(m.row_text, m.row_st, WordPath{})
                        : word_find(m.fade[g - 3].text, m.fade[g - 3].st, m.fade[g - 3].path);
-    return set >= 0 && words_[(size_t)set].ready ? set : -1;
+    return set >= 0 && (!ready || words_[(size_t)set].ready) ? set : -1;
 }
 
 void App::word_cuts(int set, int k)

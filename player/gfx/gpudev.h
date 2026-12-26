@@ -1,9 +1,12 @@
 #pragma once
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <poll.h>
 #include <string>
+#include <thread>
 #include <time.h>
 #include <type_traits>
 #include <utility>
@@ -86,6 +89,15 @@ template <int N> struct GpuTails {
     std::vector<glproto::SpansT<N>> tails_, tails_out_;
     std::vector<glproto::Span> lost_spans_;
     std::vector<GlMissed> missed_spans_;
+    struct {
+        std::mutex mu;
+        std::condition_variable cv;
+        std::thread th;
+        size_t want[2] = {};
+        std::atomic<size_t> lack[2] = {SIZE_MAX, SIZE_MAX};
+        bool quit = false;
+        int64_t short_at = 0;
+    } words_;
 };
 
 template <> struct GpuTails<0> {
@@ -112,6 +124,9 @@ public:
     bool gpu_off() const;
     bool gpu_after() const;
     void gpu_files();
+    void gpu_word_room(int w, int h);
+    bool gpu_word_short(int cols, int rows, int half) const;
+    bool gpu_text_short(const uint32_t* ids, int n);
     GpuPost gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32_t& seq);
     GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);
     bool gpu_rest_copy(uint32_t target, int slot = 0, uint32_t layer = 0, uint32_t version = 0, bool slim = false);
@@ -181,7 +196,7 @@ protected:
 private:
     enum class GState { Free, Gpu, Ready, Flipping, Shown };
     struct PoolBuf : GpuBuf {
-        int logical_h = 0, cls = 0;
+        int logical_h = 0, cls = 0, top = 0;
         bool opaque = false, group = false;
     };
 
@@ -220,6 +235,8 @@ private:
     bool gpu_drawn(const GlClient& g, uint32_t seq, bool flat, bool& screen);
     bool gpu_mark(const GlClient& g, const char* word);
     void gpu_spans_open();
+    void gpu_word_run();
+    void gpu_word_stop();
     void gpu_spans_post();
     void gpu_spans_back();
     void gpu_spans_swap();

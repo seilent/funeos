@@ -17,7 +17,7 @@ struct GpuBuf {
     uint32_t handle = 0, fb = 0;
 };
 
-enum class GpuUse { Screen, Target, Layer, Group, Dump };
+enum class GpuUse { Screen, Target, Layer, Word, Group, Dump };
 
 class DrmDumb {
 public:

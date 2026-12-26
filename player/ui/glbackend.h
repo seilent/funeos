@@ -1141,6 +1141,10 @@ public:
 #endif
     bool due() const { return due_ || cpu_.due(); }
     void drop_held();
+    bool word_rooms() const { return glproto::kPackWords && open_; }
+    void word_room(int w, int h);
+    bool word_short(int cols, int rows, int half) const;
+    bool text_short(int key);
     GpuPath path() const { return run_.path; }
     bool lands() const { return run_.path == GpuPath::Gpu; }
     bool cpu_run() const { return run_.path == GpuPath::Cpu; }

@@ -69,13 +69,17 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
             b.cls = (int)i;
             int w = gpu_alloc_w(classes[i]);
             ok = ok && classes[i].w > 0 && classes[i].h > 0 &&
-                 alloc_.pool().make(b, w, gpu_alloc_h(classes[i]), classes[i].group ? GpuUse::Group : GpuUse::Layer);
+                 alloc_.pool().make(b, w, gpu_alloc_h(classes[i]),
+                                    classes[i].group ? GpuUse::Group
+                                    : classes[i].top ? GpuUse::Word
+                                                     : GpuUse::Layer);
             if (ok && b.pitch % GpuAlloc::kPitchAlign) {
                 fprintf(stderr, "funeos: gl class %zu pitch %u is not a multiple of 64\n", i, b.pitch);
                 ok = false;
             }
             b.w = classes[i].w;
             b.logical_h = classes[i].h;
+            b.top = classes[i].top;
             b.opaque = classes[i].opaque;
             b.group = classes[i].group;
         }
@@ -1043,6 +1047,8 @@ void GpuDevice::gpu_joined()
 
 void GpuDevice::gpu_close()
 {
+    if constexpr (board::kGlUpSpans > 0)
+        gpu_word_stop();
     if (gpu_keep_)
         return;
     Presenter& s = static_cast<Presenter&>(*this);

@@ -4692,6 +4692,8 @@ private:
     void page_words();
     void words_say(int64_t at);
     void page_word_keep(int i);
+    bool word_room_due() const;
+    void word_room_rest();
     void words_tick();
     void words_free(uint32_t move);
     bool rest_finds(int item, const TextStyle& zs, int& a, int& b) const;
@@ -6176,6 +6178,7 @@ private:
     int push_row_ = -1;
     uint32_t row_warm_seq_ = 0;
     bool row_warm_up_ = false;
+    size_t word_room_at_ = 0;
     int key_words_item_ = -1;
     int64_t key_words_up_ = -1;
     bool popping_ = false;
@@ -7081,10 +7084,11 @@ private:
     int word_poses(int g, int64_t t, fx (&x)[2], fx (&s)[2]) const;
     static Rect word_slot(int level = 0);
     uint16_t word_fits(int set, int k, int level);
+    bool word_lacks(int cols, int rows, int level);
     bool move_word_up();
     static int slot_unit(int l);
     static int pivrow_rows();
-    int word_set(int g) const;
+    int word_set(int g, bool ready = true) const;
     void word_cuts(int set, int k);
     uint16_t word_id(int set, int k, int level, bool draw = false);
     bool word_of(uint16_t id, int& set, int& k, int& level) const;
@@ -7099,6 +7103,7 @@ private:
         int item = -1, leave = 0, arrive = 1, slice = 0, slices = 2;
         uint32_t seq = 0;
         bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false, taken = false;
+        int8_t lacks = -1;
         uint32_t landed = 0;
         bool sent_late = true, swapped = false, held = false, leave_held = false, whole = false, glyphs = false, reglyphed = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
         int64_t swapped_at = -1, shown = -1, t0 = 0, np_land_at = -1;

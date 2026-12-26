@@ -46,6 +46,24 @@ struct Lerp565 {
         r0 = b0 + (g0 << 5) + (x0 << 11) - n0;
         r1 = b1 + (g1 << 5) + (x1 << 11) - n1;
     }
+    void pair2(uint32_t d0, uint32_t s0, uint32_t d1, uint32_t s1, const Blend565& dim, uint32_t& r0,
+               uint32_t& r1) const
+    {
+        auto both = [](uint32_t d, uint32_t s, uint32_t e, uint32_t t, uint32_t mask, uint32_t a, uint32_t k,
+                       uint32_t ia, uint32_t dk, uint32_t& x, uint32_t& y) {
+            uint32_t nd = ~d & mask, ne = ~e & mask;
+            uint32_t v = (((s & mask) + nd) * a + k) >> 8 & 0x00FF00FFu;
+            uint32_t w = (((t & mask) + ne) * a + k) >> 8 & 0x00FF00FFu;
+            x = ((v - nd) * ia + dk) >> 8 & mask;
+            y = ((w - ne) * ia + dk) >> 8 & mask;
+        };
+        uint32_t b0, b1, g0, g1, x0, x1;
+        both(d0, s0, d1, s1, 0x001F001Fu, a, kb, dim.ia, dim.kb, b0, b1);
+        both(d0 >> 5, s0 >> 5, d1 >> 5, s1 >> 5, 0x003F003Fu, a, kg, dim.ia, dim.kg, g0, g1);
+        both(d0 >> 11, s0 >> 11, d1 >> 11, s1 >> 11, 0x001F001Fu, a, kb, dim.ia, dim.kr, x0, x1);
+        r0 = b0 | g0 << 5 | x0 << 11;
+        r1 = b1 | g1 << 5 | x1 << 11;
+    }
 };
 
 template <bool C, int N, bool K>
@@ -115,7 +133,7 @@ void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t
     };
     uint32_t lc = 0, l1 = 0, l2 = 0, lw = word(0, 0, 0);
     int pairs = (n - i) / 2;
-    if constexpr (C && N == 1 && !K) {
+    if constexpr (C && N == 1) {
         volatile PixPair* dq = (volatile PixPair*)(d + i);
         const PixPair* cq = (const PixPair*)(c + i);
         const PixPair* sq = (const PixPair*)(s0 + i);
@@ -123,7 +141,10 @@ void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t
             uint32_t ca = cq[0], sa = sq[0], cb = cq[1], sb = sq[1], ra, rb;
             bool na = ca != lc || sa != l1, nb = cb != ca || sb != sa;
             if (na && nb) {
-                lr0.pair2(ca, sa, cb, sb, ra, rb);
+                if constexpr (K)
+                    lr0.pair2(ca, sa, cb, sb, dim, ra, rb);
+                else
+                    lr0.pair2(ca, sa, cb, sb, ra, rb);
             } else {
                 ra = na ? word(ca, sa, 0) : lw;
                 rb = nb ? word(cb, sb, 0) : ra;

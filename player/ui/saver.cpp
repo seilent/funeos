@@ -1601,7 +1601,7 @@ void mv_ring(std::vector<uint8_t>& out, const std::vector<uint8_t>& a, int w, in
     }
 }
 
-void mv_blur(std::vector<uint8_t>& p, int w, int h, int r)
+template <bool edge = false> void mv_blur(std::vector<uint8_t>& p, int w, int h, int r)
 {
     if (r <= 0 || w <= 0 || h <= 0)
         return;
@@ -1609,32 +1609,33 @@ void mv_blur(std::vector<uint8_t>& p, int w, int h, int r)
     std::vector<uint32_t> col((size_t)w);
     uint32_t inv = (1u << 24) / (uint32_t)(2 * r + 1) + 1;
     auto div = [inv](uint32_t sum) { return (uint8_t)((uint64_t)sum * inv >> 24); };
+    const int from = std::min(r + 1, w), to = std::max(from, w - r);
     for (int pass = 0; pass < 2; pass++) {
         for (int y = 0; y < h; y++) {
             const uint8_t* in = p.data() + (size_t)y * w;
             uint8_t* out = t.data() + (size_t)y * w;
-            uint32_t sum = 0;
-            for (int i = 0; i < r && i < w; i++)
-                sum += in[i];
-            for (int i = 0; i < w; i++) {
-                if (i + r < w)
-                    sum += in[i + r];
-                if (i - r - 1 >= 0)
-                    sum -= in[i - r - 1];
-                out[i] = div(sum);
-            }
+            uint32_t sum = edge ? (uint32_t)(r + 1) * in[0] : 0;
+            for (int i = 0; i < r && (edge || i < w); i++)
+                sum += in[std::min(i, w - 1)];
+            for (int i = 0; i < from; i++)
+                out[i] = div(sum += (edge || i + r < w ? in[std::min(i + r, w - 1)] : 0) - (edge ? in[0] : 0));
+            for (int i = from; i < to; i++)
+                out[i] = div(sum += in[i + r] - in[i - r - 1]);
+            for (int i = to; i < w; i++)
+                out[i] = div(sum += (edge ? in[w - 1] : 0) - in[i - r - 1]);
         }
-        std::fill(col.begin(), col.end(), 0u);
-        for (int i = 0; i < r && i < h; i++)
+        for (int x = 0; x < w; x++)
+            col[(size_t)x] = edge ? (uint32_t)(r + 1) * t[(size_t)x] : 0;
+        for (int i = 0; i < r && (edge || i < h); i++)
             for (int x = 0; x < w; x++)
-                col[(size_t)x] += t[(size_t)i * w + x];
+                col[(size_t)x] += t[(size_t)std::min(i, h - 1) * w + x];
         for (int y = 0; y < h; y++) {
-            if (y + r < h)
+            if (edge || y + r < h)
                 for (int x = 0; x < w; x++)
-                    col[(size_t)x] += t[(size_t)(y + r) * w + x];
-            if (y - r - 1 >= 0)
+                    col[(size_t)x] += t[(size_t)std::min(y + r, h - 1) * w + x];
+            if (edge || y - r - 1 >= 0)
                 for (int x = 0; x < w; x++)
-                    col[(size_t)x] -= t[(size_t)(y - r - 1) * w + x];
+                    col[(size_t)x] -= t[(size_t)std::max(y - r - 1, 0) * w + x];
             uint8_t* out = p.data() + (size_t)y * w;
             for (int x = 0; x < w; x++)
                 out[x] = div(col[(size_t)x]);
@@ -15489,7 +15490,7 @@ void Saver::mv_blur_build(MvBlur& j)
         std::vector<uint8_t> o[3];
         for (int ch = 0; ch < 3; ch++) {
             o[ch] = c[ch];
-            mv_blur(o[ch], w, h, j.r[lv]);
+            mv_blur<true>(o[ch], w, h, j.r[lv]);
         }
         j.lv[lv].resize((size_t)w * h);
         for (size_t i = 0; i < j.lv[lv].size(); i++)

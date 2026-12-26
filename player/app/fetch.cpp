@@ -184,6 +184,11 @@ FetchFacts fetch_facts(const App& app, const LinkServer& link, const NetService*
 {
     FetchFacts f;
     f.s = scrob_facts(app, link, net, sys, now, ring);
+    int64_t wall = net ? net->clock().local_s(f.s.timed) : -1;
+    if (wall >= 0) {
+        f.s.wall = wall;
+        f.s.timed = true;
+    }
     f.playing = playing;
     f.snap = app.link_snapshot();
     auto lib = [&f](uint32_t t) { return f.snap && t < f.snap->tracks() && !f.snap->track(t).kind ? t : kNone; };
@@ -385,7 +390,7 @@ void Fetch::wait_rule(uint8_t bit, int64_t now, const FetchFacts& f)
     t.wait_gen = want_gen_;
     t.retake = pause_end(now);
     if (o_.scrob && f.s.timed) {
-        int64_t c = now + (o_.scrob->radio_next_s() - f.s.wall) * 1000;
+        int64_t c = now + (o_.scrob->radio_next_s(f.s.wall) - f.s.wall) * 1000;
         t.retake = t.retake < 0 ? c : std::min(t.retake, c);
     }
     if (bit == kTakePlay)

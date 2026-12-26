@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -169,7 +170,7 @@ public:
     bool radio_take_ok(int64_t wall) const;
     void radio_took(int64_t wall);
     void radio_missed();
-    int64_t radio_next_s() const { return st_.bringup_s + gap(); }
+    int64_t radio_next_s(int64_t wall) const { return std::min(wall, st_.bringup_s) + gap(); }
     bool bringing() const { return bring_.on; }
     bool window_open() const { return win_.open; }
     const ScrobState& state() const { return st_; }

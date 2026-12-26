@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "16"},
+    {"minor", "17"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -303,6 +303,7 @@ inline constexpr Tag kTags[] = {
     {"NET_HOLD", 1, "hold", "bool", Kind::Bool, false},
     {"NET_HOLD", 2, "reason", "HOLD_REASON", Kind::Enum, false},
     {"NET_HOLD", 3, "reasons", "u32", Kind::U32, false},
+    {"NET_HOLD", 4, "dateUnixS", "i64", Kind::I64, false},
     {"LOGIN_START", 1, "kind", "LOGIN_KIND", Kind::Enum, false},
     {"LOGIN_STATE", 1, "status", "LOGIN_STATUS", Kind::Enum, false},
     {"LOGIN_STATE", 2, "kind", "LOGIN_KIND", Kind::Enum, false},
@@ -534,12 +535,12 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 265;
+inline constexpr int kTagCount = 266;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 16;
+inline constexpr int64_t minor = 17;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -881,6 +882,7 @@ namespace NET_HOLD {
 inline constexpr uint8_t hold = 1;
 inline constexpr uint8_t reason = 2;
 inline constexpr uint8_t reasons = 3;
+inline constexpr uint8_t dateUnixS = 4;
 }
 namespace LOGIN_START {
 inline constexpr uint8_t kind = 1;

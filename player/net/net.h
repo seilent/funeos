@@ -99,6 +99,7 @@ struct NetOptions {
     NetClock* clock = nullptr;
     WifiSend* wifi = nullptr;
     std::function<void(const std::string&)> log;
+    std::function<void(int64_t)> on_date;
     std::function<int64_t()> mono;
     std::function<void()> on_poll;
 };
@@ -133,6 +134,7 @@ public:
     int64_t sntp_wait_ms() const;
     NetStats stats() const;
     NetClock& clock() { return *clock_; }
+    const NetClock& clock() const { return *clock_; }
     size_t roots() const;
     pid_t tid() const { return tid_.load(); }
 

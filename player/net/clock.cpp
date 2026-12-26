@@ -42,9 +42,32 @@ bool NetClock::anchor(int64_t utc_s)
         return false;
     std::lock_guard<std::mutex> l(mu_);
     anchor_ = {true, utc_s * 1000, boot()};
-    sntp_agrees_ = sntp_.on && std::llabs(at(sntp_, anchor_.boot_ms) - anchor_.utc_ms) <= kAgreeS * 1000;
-    agreed_once_ = agreed_once_ || sntp_agrees_;
+    agree(anchor_);
     return true;
+}
+
+bool NetClock::confirm(int64_t utc_s)
+{
+    if (utc_s < floor_ || utc_s > floor_ + kAheadS)
+        return false;
+    std::lock_guard<std::mutex> l(mu_);
+    if (anchor_.on || (seen_.on && sntp_agrees_))
+        return false;
+    bool was = sntp_agrees_;
+    seen_ = {true, utc_s * 1000, boot()};
+    agree(seen_);
+    return sntp_agrees_ && !was;
+}
+
+bool NetClock::told(int64_t utc_s)
+{
+    if (utc_s < floor_ || utc_s > floor_ + kAheadS)
+        return false;
+    std::lock_guard<std::mutex> l(mu_);
+    if (anchor_.on || seen_.on || sntp_agrees_ || sntp_s(false) < 0)
+        return false;
+    agree({true, utc_s * 1000, boot()});
+    return sntp_agrees_;
 }
 
 bool NetClock::sntp(int64_t utc_ms)
@@ -56,8 +79,7 @@ bool NetClock::sntp(int64_t utc_ms)
         return false;
     sntp_ = {true, utc_ms, boot()};
     sntp_link_ = link_;
-    sntp_agrees_ = anchor_.on && std::llabs(at(anchor_, sntp_.boot_ms) - utc_ms) <= kAgreeS * 1000;
-    agreed_once_ = agreed_once_ || sntp_agrees_;
+    agree(anchor_.on ? anchor_ : seen_);
     return true;
 }
 
@@ -106,7 +128,7 @@ int64_t NetClock::tls_now() const
 
 bool NetClock::wall(int64_t& ms) const
 {
-    if (!zone_known_ || distrusted_)
+    if (!zone_known_ || distrusted_ || wall_bad_)
         return false;
     ms = real() - (int64_t)zone_ * 1000;
     return ms >= floor_ * 1000;
@@ -158,12 +180,16 @@ bool NetClock::sntp_agrees() const
 bool NetClock::distrust()
 {
     std::lock_guard<std::mutex> l(mu_);
-    if (distrusted_ || anchor_.on)
+    if (distrusted_ || anchor_.on || (seen_.on && sntp_agrees_))
         return false;
     int64_t ms;
     ClockSource s = pick(boot(), ms);
     if (s != ClockSource::Sntp && s != ClockSource::Wall && s != ClockSource::Bootstrap)
         return false;
+    if (s == ClockSource::Wall) {
+        wall_bad_ = true;
+        return true;
+    }
     distrusted_ = true;
     sntp_ = Mark();
     sntp_agrees_ = false;
@@ -176,6 +202,13 @@ int64_t NetClock::sntp_s(bool agreed) const
     return sntp_.on && sntp_link_ == link_ && (!agreed || sntp_agrees_) ? at(sntp_, boot()) / 1000 : -1;
 }
 
+void NetClock::agree(const Mark& m)
+{
+    sntp_agrees_ = m.on && sntp_.on && std::llabs(at(sntp_, m.boot_ms) - m.utc_ms) <= kAgreeS * 1000;
+    agreed_once_ = agreed_once_ || sntp_agrees_;
+    wall_bad_ = wall_bad_ && !sntp_agrees_;
+}
+
 int64_t NetClock::agreed_s() const
 {
     std::lock_guard<std::mutex> l(mu_);
@@ -186,6 +219,15 @@ int64_t NetClock::alone_s() const
 {
     std::lock_guard<std::mutex> l(mu_);
     return anchor_.on ? -1 : sntp_s(false);
+}
+
+int64_t NetClock::local_s(bool timed) const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    int64_t u = sntp_s(true);
+    if (!zone_known_ || (timed && u < 0))
+        return -1;
+    return (u >= 0 ? u : floor_ + boot() / 1000) + zone_;
 }
 
 int64_t NetClock::wall_target(int64_t wall_s) const

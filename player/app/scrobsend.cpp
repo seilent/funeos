@@ -1263,7 +1263,10 @@ int64_t ScrobSend::gap() const
     return hour_s_ > 0 ? hour_s_ : st_.fails >= kScrobBringupFails ? kScrobBringupSlowS : kScrobBringupS;
 }
 
-bool ScrobSend::radio_take_ok(int64_t wall) const { return loaded_ && (!st_.fails || wall - st_.bringup_s >= gap()); }
+bool ScrobSend::radio_take_ok(int64_t wall) const
+{
+    return loaded_ && (!st_.fails || wall < st_.bringup_s || wall - st_.bringup_s >= gap());
+}
 
 void ScrobSend::radio_took(int64_t wall)
 {

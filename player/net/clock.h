@@ -19,6 +19,8 @@ public:
     explicit NetClock(int64_t floor_s = build_utc(), ClockSeam seam = {});
     void set_zone(bool known, int32_t zone_s);
     bool anchor(int64_t utc_s);
+    bool confirm(int64_t utc_s);
+    bool told(int64_t utc_s);
     bool sntp(int64_t utc_ms);
     bool bootstrap(int64_t utc_s);
     void new_link();
@@ -31,6 +33,7 @@ public:
     bool sntp_agrees() const;
     int64_t agreed_s() const;
     int64_t alone_s() const;
+    int64_t local_s(bool timed) const;
     int64_t wall_target(int64_t wall_s) const;
     bool sntp_off(int64_t wall_s) const;
     bool distrust();
@@ -51,12 +54,13 @@ private:
     ClockSource pick(int64_t boot_now, int64_t& ms) const;
     bool wall(int64_t& ms) const;
     int64_t sntp_s(bool agreed) const;
+    void agree(const Mark& m);
 
     int64_t floor_;
     ClockSeam seam_;
     mutable std::mutex mu_;
-    Mark anchor_, sntp_, boot_strap_;
-    bool zone_known_ = false, sntp_agrees_ = false, distrusted_ = false, agreed_once_ = false;
+    Mark anchor_, seen_, sntp_, boot_strap_;
+    bool zone_known_ = false, sntp_agrees_ = false, distrusted_ = false, wall_bad_ = false, agreed_once_ = false;
     int32_t zone_ = 0;
     uint32_t link_ = 0, sntp_link_ = 0;
 };

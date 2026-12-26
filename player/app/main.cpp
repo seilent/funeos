@@ -18278,6 +18278,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         svo.board = board::kSvcBoard;
         if (net)
             svo.net_hold = [n = net.get()](bool on) { n->hold(kNetHoldSvc, on); };
+        svo.net_date = [&net_clock](const std::string& id, int64_t utc_s) {
+            if (net_clock.told(utc_s))
+                log_event("funeos: svc: %s time agrees\n", id.c_str());
+        };
         svo.on_tracks = [&player](const std::string&, const std::vector<TrackView>& views) {
             player.remote().add_batch(RemoteKind::Service, views);
             player.remote_changed();

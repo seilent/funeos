@@ -108,6 +108,7 @@ struct SvcOptions {
     bool enabled = false, apps = true;
     uint64_t features = svc_features();
     std::function<void(bool)> net_hold;
+    std::function<void(const std::string& id, int64_t utc_s)> net_date;
     std::function<void(const std::string& id, const std::vector<TrackView>& views)> on_tracks;
     std::function<void(const std::string& id, uint64_t key)> on_lyrics;
     std::function<int64_t()> boot_ms;

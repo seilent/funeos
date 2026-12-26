@@ -2828,6 +2828,8 @@ void SvcManager::handle(Run& r, SvcMessage& m, int64_t now)
             r.net_reasons = reasons;
             r.net_dl_at = reasons >> sp::val::HOLD_REASON::dlmove & 1 ? now : -1;
         }
+        if (link_up_ && o_.net_date && m.body.has("dateUnixS"))
+            o_.net_date(r.id, m.body.i("dateUnixS"));
         return;
     }
     case sp::msg::TRACKS: {

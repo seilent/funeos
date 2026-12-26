@@ -1156,13 +1156,18 @@ bool NetService::on_head(Req* r)
     r->resp = r->parser.response();
     r->resp.url = r->u.text();
     r->headed = true;
-    const std::string* d = r->resp.header("date");
+    const std::string *d = r->resp.header("date"), *age = r->resp.header("age");
     int64_t utc;
-    if (d && r->redirects == 0 && http_date(*d, utc) && r->c && r->c->t) {
-        if (r->r.bootstrap)
+    if (d && http_date(*d, utc) && r->c && r->c->t) {
+        bool first = r->redirects == 0, sure = !r->r.bootstrap && !r->c->t->cleared(), fresh = !age || *age == "0";
+        if (r->r.bootstrap && first)
             clock_->bootstrap(utc);
-        else if (r->r.anchor && !r->c->t->cleared())
+        else if (sure && r->r.anchor && first)
             clock_->anchor(utc);
+        else if (sure && fresh && clock_->confirm(utc))
+            line("time agreed by %s", r->u.host.c_str());
+        if (sure && fresh && o_.on_date)
+            o_.on_date(utc);
     }
     int s = r->resp.status;
     if (s == 301 || s == 302 || s == 303 || s == 307 || s == 308) {

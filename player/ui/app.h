@@ -6871,6 +6871,11 @@ private:
         }
     };
     PrepStamp prep_stamp(PageId id);
+    PrepStamp leave_key(PageId id);
+    bool cells_known(PageId id);
+    bool press_keeps(const PrepStamp& s);
+    void press_cells(uint64_t art, int64_t t0, int64_t budget);
+    bool press_cells_due() const { return press_.painted && press_.stamp.warm.art != art_turn_; }
     int thumb_key(PageId id) const;
     PrepStamp np_page_key(PageId id);
     static bool np_page_mute(PageId id);
@@ -6929,6 +6934,7 @@ private:
         PrepStamp opened, stamp;
     };
     PressOpen press_;
+    int64_t press_cell_ns_ = 0;
     uint32_t layer0_gen_ = 0, content_gen_ = 0, tail_gen_ = 0, pivrow_gen_ = 0, layer0_show_gen_ = 0,
              layer0_out_gen_ = 0;
     uint32_t subs_gen_ = 0;

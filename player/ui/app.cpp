@@ -1017,6 +1017,7 @@ constexpr int kVolTries = 12;
 constexpr int kArriveStepMs = 17;
 constexpr int kArriveSlices = 4, kArriveStrips = 3 * kArriveSlices;
 constexpr int64_t kArriveSpareNs = 2000000;
+constexpr int64_t kTouchNs = 1500000;
 constexpr int kMapRows = kPortraitH / 5;
 constexpr int64_t kMapRoomNs = 9000000;
 constexpr bool kLayerPrep = !Backend::kWarm;
@@ -39603,7 +39604,7 @@ int64_t App::wake_step() const
     if (!style_on() && (pan_wait_.on || enter_wait_.on || pan_ahead_due(now_)))
         take(now_ + 16);
     if (!style_on() && press_late() && press_from_ != PressFrom::None && !move_.live() &&
-        (press_.band >= 0 || press_up_owed() || prep_band_ >= 0 || press_home_ > 0 ||
+        (press_.band >= 0 || press_cells_due() || press_up_owed() || prep_band_ >= 0 || press_home_ > 0 ||
          (!board::kWordResident && press_words_ && press_zoom_ >= 0)) &&
         !animating())
         take(now_ + period_ms());
@@ -49703,8 +49704,10 @@ void App::arrive_resume()
 
 bool App::press_up_owed() const
 {
-    const GpuLayer &l = gpu_mv_[gl::MvB1 - gl::MvB0], &t = gpu_mv_[gl::Tile - gl::MvB0];
-    bool page = press_.painted && (!l.painted || l.stamp != arrive_stamp(!press_.bare) || l.rows < l.t.h);
+    constexpr int role = gl::MvB1, at = role - gl::MvB0, tile_at = gl::Tile - gl::MvB0;
+    const GpuLayer &l = gpu_mv_[at], &t = gpu_mv_[tile_at];
+    bool page = press_.painted && (!l.painted || l.stamp != arrive_stamp(!press_.bare) || l.rows < l.t.h ||
+                                   !arrive_put_.empty() || backend_.owes(role));
     bool tile = press_tile_ && !t.over && t.rows < t.t.h;
     return gprep_on_ && press_.on && press_.to == gprep_to_ && backend_.gpu_on() && (page || tile);
 }
@@ -49762,10 +49765,11 @@ void App::gpu_prep_up(Presenter& p, int64_t budget, int64_t end, bool first)
         paid();
         return;
     }
+    constexpr int role = gl::MvB1, page_at = role - gl::MvB0;
     GpuLayer* page = nullptr;
     if (press_.on && press_.to == gprep_to_ &&
         (press_from_ != PressFrom::Page || press_.painted || press_.band > 0)) {
-        page = &gpu_mv_[gl::MvB1 - gl::MvB0];
+        page = &gpu_mv_[page_at];
         gpu_bind_arrive(*page, !press_.bare);
     }
     auto unsent = [&] { return page && page->rows < page->t.h; };
@@ -49774,6 +49778,8 @@ void App::gpu_prep_up(Presenter& p, int64_t budget, int64_t end, bool first)
         prep_words_up(budget, true);
     if (unsent() && budget > 0)
         backend_.page_up(*page, budget, end, kPortraitH / kArriveSlices, input_waiting_);
+    if (page && !unsent() && budget > 0)
+        arrive_put(role, *page, budget);
     if (twin && leave.rows < leave.t.h && budget > 0)
         backend_.upload(gl::MvB0, leave, budget, true);
     uint16_t ls[8];
@@ -51550,7 +51556,7 @@ void App::move_leave()
     bool kept = (edge ? still && !prep_owed_ && (ok || band > 0) : ok) && !move_.reversed() &&
                 (!mv_.tile_on || mv_.thumb) && thumb == (mv_.thumb ? mv_.tile_album : kNone) &&
                 (mv_.hide_page == mv_.from ? mv_.hide_row : -1) == hide && mv_.leave == 0 &&
-                prep_ == prep_stamp(mv_.from);
+                prep_ == leave_key(mv_.from);
     if (edge)
         edge_kept_ = !kept ? 0 : ok ? 1 : 2;
     if (kept && edge && !ok) {
@@ -51648,6 +51654,67 @@ pos64 App::page_scroll(PageId id)
         return settings_.scroll().pos();
     ListView* v = list_view(id);
     return v ? v->offset() : 0;
+}
+
+App::PrepStamp App::leave_key(PageId id)
+{
+    PrepStamp s = prep_stamp(id);
+    if (!kLayerPrep && hub_page(id) && !prep_owed_) {
+        Scope scope(page_fit(id), "twin_key");
+        s.warm.art = hub_at(id).thumb_stamp();
+    }
+    return s;
+}
+
+bool App::cells_known(PageId id)
+{
+    const BareCells& k = bare_cells_;
+    return !page_art(id) || (k.on && k.id == id && k.gen == content_gen_);
+}
+
+bool App::press_keeps(const PrepStamp& s)
+{
+    if (s == press_.stamp)
+        return true;
+    PrepStamp was = press_.stamp;
+    was.warm.art = s.warm.art;
+    return s == was && !press_.owed && cells_known(press_.to);
+}
+
+void App::press_cells(uint64_t art, int64_t t0, int64_t budget)
+{
+    std::vector<ArtCell>& at = bare_cells_.at;
+    ThumbFade* fade = page_fade(press_.to);
+    ThumbFade kept = fade ? *fade : ThumbFade{};
+    if (fade)
+        fade->show(now_);
+    bool all = true, any = false;
+    for (size_t i = 0; page_art(press_.to) && i < at.size();) {
+        uint32_t gen = 0;
+        if (cell_cover(press_.to, at[i], gen) == CoverTile::Wait) {
+            i++;
+            continue;
+        }
+        int64_t c0 = prof::mono_ns();
+        if (c0 - t0 + std::min(press_cell_ns_, budget / 2) >= budget || (input_waiting_ && input_waiting_())) {
+            all = false;
+            break;
+        }
+        Rect r = at[i].r.intersect(kScreen);
+        at.erase(at.begin() + (long)i);
+        if (r.empty())
+            continue;
+        move_render(press_.to, content_, r, press_.owed, true, press_.bare, true, Wrote::Same);
+        arrive_put_.push_back(r);
+        press_cell_ns_ = prof::mono_ns() - c0;
+        any = true;
+    }
+    if (fade)
+        fade->restore(kept);
+    if (any)
+        move_tables();
+    if (all)
+        press_.stamp.warm.art = art;
 }
 
 App::PrepStamp App::prep_stamp(PageId id)
@@ -52193,7 +52260,7 @@ void App::prep_tick(int64_t budget, bool after, bool force)
     if (press_.on && !later) {
         PrepStamp s = prep_stamp(press_.to);
         s.gen = 0;
-        if (!(s == press_.stamp) && (press_.painted || press_.band > 0)) {
+        if ((press_.painted || press_.band > 0) && !press_keeps(s)) {
             press_.band = 0;
             press_.painted = false;
         }
@@ -52234,12 +52301,17 @@ void App::prep_tick(int64_t budget, bool after, bool force)
                 press_row_ns_ = (prof::mono_ns() - r0) / n;
                 press_row_top_ = std::max(press_row_top_, press_row_ns_);
             }
+            uint64_t art = press_.stamp.warm.art;
             press_.stamp = prep_stamp(press_.to);
             press_.stamp.gen = 0;
+            if (y0 > 0)
+                press_.stamp.warm.art = art;
             press_.painted = y1 >= kPortraitH;
             press_.band = press_.painted ? -1 : y1;
             more = step && !press_.painted && !waits();
         }
+        if (press_.painted && !none && s.warm.art != press_.stamp.warm.art)
+            press_cells(s.warm.art, t0 ? t0 : line.at, budget);
     }
     if constexpr (!board::kWordResident)
         if (press_from_ == PressFrom::Home && press_words_ && press_zoom_ >= 0 && now_ > press_zoom_at_)
@@ -52247,7 +52319,7 @@ void App::prep_tick(int64_t budget, bool after, bool force)
     if (press_from_ != PressFrom::Page && press_from_ != PressFrom::Edge)
         return;
     PageId id = prep_page_;
-    if ((prep_ok_ || prep_band_ > 0) && !(prep_ == prep_stamp(id))) {
+    if ((prep_ok_ || prep_band_ > 0) && !(prep_ == leave_key(id))) {
         prep_ok_ = false;
         prep_band_ = 0;
         edge_skip_.clear();
@@ -52285,7 +52357,7 @@ void App::prep_tick(int64_t budget, bool after, bool force)
             if (clock)
                 prep_row_ns_ = (prof::mono_ns() - r0) / std::max(1, band.y1 - band.y0);
             prep_owed_ = prep_owed_ || owed;
-            prep_ = prep_stamp(id);
+            prep_ = leave_key(id);
             any = true;
         }
         twin_cpath_ = false;
@@ -52347,7 +52419,7 @@ void App::prep_tick(int64_t budget, bool after, bool force)
         prep_row_ns_ = (prof::mono_ns() - r0) / drawn;
         prep_row_top_ = std::max(prep_row_top_, prep_row_ns_);
     }
-    prep_ = prep_stamp(id);
+    prep_ = leave_key(id);
     prep_band_ = y1;
     if (y1 < kPortraitH)
         return;
@@ -53541,12 +53613,14 @@ void App::move_start(MoveKind k, int64_t now)
                 pterm = "art";
             else if (!thumb)
                 pterm = "thumb";
-            else if (!(ps == press_.stamp))
+            else if (!press_keeps(ps))
                 pterm = "stamp";
+            else if (!(ps == press_.stamp))
+                pterm = "covers";
         }
         bool fits = press_.taken && press_.to == to && !to_home && !retargeting_ && !np_move(k) &&
-                    press_.bare == !m.page_image && press_.hide_art == art && thumb && ps == press_.stamp;
-        if (fits && press_.painted) {
+                    press_.bare == !m.page_image && press_.hide_art == art && thumb;
+        if (fits && press_.painted && press_keeps(ps)) {
             ptaken = true;
             press_takes_++;
             m.arrive_on = true;
@@ -53559,11 +53633,12 @@ void App::move_start(MoveKind k, int64_t now)
                 m.taken = true;
             }
             m.stamp = page_warm(m.to);
+            m.stamp.art = press_.stamp.warm.art;
             m.arrive_owed = press_.owed;
             band_rows();
         } else if (press_.taken) {
             arrive_misses_++;
-            if (!kLayerPrep && fits && press_.band > 0 && !press_.owed) {
+            if (!kLayerPrep && fits && press_.band > 0 && !press_.owed && ps == press_.stamp) {
                 m.resume = press_.band;
                 m.resume_at = ps;
             }
@@ -53785,6 +53860,7 @@ void App::arrive_touch(int64_t at)
     if (fade)
         fade->show(move_.swap_at());
     size_t n = end ? m.touch.size() : 1;
+    int64_t t0 = prof::mono_ns();
     for (size_t i = 0; i < n; i++) {
         Rect r = m.touch[i];
         bool top = m.arrive_top_gen == content_gen_ && r.y0 >= m.arrive_top;
@@ -53795,6 +53871,8 @@ void App::arrive_touch(int64_t at)
             arrive_head();
         arrive_put_.push_back(r);
         m.touch_tail = m.touch_tail || (m.tail_on && !m.tail_leave && r.y1 >= m.tail_y);
+        if (m.pressed && i + 1 == n && n < m.touch.size() && prof::mono_ns() - t0 < kTouchNs)
+            n++;
     }
     if (fade)
         fade->restore(kept);
@@ -53857,7 +53935,10 @@ void App::move_slice(int64_t at, bool all)
             return;
     }
     if (m.taken) {
-        if (m.stamp == page_warm(m.to)) {
+        WarmStamp w = page_warm(m.to);
+        if (!m.arrive_owed && cells_known(m.to))
+            w.art = m.stamp.art;
+        if (m.stamp == w) {
             m.slice = all ? m.slices : m.slice + 1;
             if (m.slice < m.slices)
                 return;

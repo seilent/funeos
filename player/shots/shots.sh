@@ -1262,6 +1262,9 @@ stylemotion_list+=(stackdeep=style:music:1000:1:play:moves:stackdeep:still:accen
     eqawaypre=style:home:1000:0:moves:eqawaypre:still:accentoff:black:$hold_scheme
     eqawaycol=style:home:1000:0:moves:eqawaycol:still:accentoff:black:$hold_scheme
     eqswipe=style:home:1000:0:moves:eqswipe:still:accentoff:black:$hold_scheme
+    eqdragup=style:home:1000:0:moves:eqdragup:still:accentoff:black:$hold_scheme
+    eqgraphup=style:home:1000:0:moves:eqgraphup:still:accentoff:black:$hold_scheme
+    eqpreup=style:home:1000:0:moves:eqpreup:still:accentoff:black:$hold_scheme
     pushview=style:home:1000:0:moves:viewkbd:still:accentoff:black:$hold_scheme
     backleft=style:albums:1000:0:moves:swipeleft:still:accentoff:black:$hold_scheme
     sweepback=style:home:1000:0:moves:sweepback:still:accentoff:black:$hold_scheme

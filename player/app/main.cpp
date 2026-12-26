@@ -1686,6 +1686,14 @@ const std::vector<MotionCase>& motion_cases()
                {motion_path(7600, 300, 480, 300, 380, 20)}})},
         {"eqtint", 8600, {S::Home, 1, true, true},
          {set_open, {4800, {H::Row, 0}}, {6000, {H::Column, 2}}, {7000, {}, kKey, Ev::Next}}},
+        {"eqdragup", 11400, {S::Home, 0},
+         {set_open, {4800, {H::Row, 0}}, motion_path(6000, 583, 350, 583, 350, 0),
+          motion_path(7400, 601, 377, 560, 300, 40), motion_path(9600, 360, 1264, 360, 640, 14)}},
+        {"eqgraphup", 9800, {S::Home, 0},
+         {set_open, {4800, {H::Row, 0}}, motion_path(6000, 300, 480, 300, 380, 20),
+          motion_path(8000, 360, 1264, 360, 640, 14)}},
+        {"eqpreup", 9800, {S::Home, 0},
+         {set_open, {4800, {H::Row, 0}}, motion_path(8000, 360, 1264, 360, 640, 14)}},
         {"eqpush", 11600, {S::Home, 0},
          {set_open, {4800, {H::Row, 0}}, {6400, {}, kEdge}, {7800, {H::Row, 0}},
           motion_path(9400, 360, 1276, 360, 560, 48)}},
@@ -2211,7 +2219,8 @@ bool eq_case(const std::string& name)
 {
     return name == "eqcurve" || name == "eqpoint" || name == "eqlift" || name == "eqtype" || name == "eqadd" ||
            name == "eqscale" || name == "eqgraphic" || name == "eqpush" || name == "eqtint" || name == "eqaway" ||
-           name == "eqawaypre" || name == "eqawaycol" || name == "eqswipe";
+           name == "eqawaypre" || name == "eqawaycol" || name == "eqswipe" || name == "eqdragup" ||
+           name == "eqgraphup" || name == "eqpreup";
 }
 
 EqProfileI shot_eq_bands()
@@ -18796,7 +18805,7 @@ std::string fonts_dir();
                     eq_case(name)) {
                     bool ask = name == "seteqask";
                     bool low = name == "eqpre" || name == "eqprevol" || name == "walkb", own = eq_case(name);
-                    bool graphic = name == "eqgraphic" || name == "eqawaycol";
+                    bool graphic = name == "eqgraphic" || name == "eqawaycol" || name == "eqgraphup";
                     acts.push_back({end + 300, [&app, ask, low, own, graphic](int t) {
                                         EqStore& st = app.eq_store();
                                         EqSnap u = st.snapshot(0);
@@ -18833,6 +18842,8 @@ std::string fonts_dir();
                     if (name == "eqcurve") {
                         eq_tap(end + 10700, EqPane::ERow::Preamp);
                         eq_tap(end + 11150, EqPane::ERow::Preamp);
+                    } else if (name == "eqpreup") {
+                        eq_tap(end + 6000, EqPane::ERow::Preamp);
                     } else if (name == "eqswipe") {
                         eq_tap(end + 10400, EqPane::ERow::Preamp);
                     } else if (name == "eqaway" || name == "eqawaypre" || name == "eqawaycol") {
@@ -19511,7 +19522,9 @@ std::string fonts_dir();
                         "and VOL+ at 8700, 11600 ms; eqaway, eqawaypre and eqawaycol: a band, PREAMP or a column at "
                         "6000, a tap on MODE at 7000 that only lets it go and one at 8000 that opens it, 10000 ms; "
                         "eqswipe: a band at 6000, a left edge drag held at x 330 from 7000 to 8000 and on, the page "
-                        "again at 9200, PREAMP at 10400 and an edge drag at 11200, 13400 ms; "
+                        "again at 9200, PREAMP at 10400 and an edge drag at 11200, 13400 ms; eqdragup, eqgraphup and "
+                        "eqpreup: a point pulled at 7400, a column at 6000 or PREAMP opened at 6000, and a drag up "
+                        "from the bottom edge at 9600, 8000 and 8000 that goes Home, 11400, 9800 and 9800 ms; "
                         "eqcurve, eqpoint, eqlift, eqtype, eqadd, eqscale, eqgraphic and eqpush: a band chosen, "
                         "pulled, its Q and PREAMP set, a band pulled and let go, close bands tapped at one place, a "
                         "band's type, bands added, removed and none, a band under -12 dB, the graphic EQ and the "

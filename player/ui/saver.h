@@ -128,6 +128,7 @@ public:
     static constexpr int kFinerRounds = 5;
     static constexpr int64_t kLookSteps = 64, kLookToil = 8192, kSearchMs = 2000, kSliceMovingNs = 4000000,
                              kSliceStillNs = 12000000;
+    static constexpr int64_t kTileLeadMs = 500;
     static constexpr size_t kVerdictToil = 256, kCopyToil = 256, kLetterToil = 64;
     static constexpr int kChains = 7;
     static constexpr int64_t secs_ms(fx s) { return ((int64_t)s * 1000 + kHalf) >> kFxBits; }
@@ -1181,7 +1182,13 @@ private:
     bool nofit(size_t i, int64_t from, int& by) const;
     bool keeps(size_t x, size_t z, int64_t ax, int64_t az, int64_t from) const;
     int64_t skip_wait(int64_t now, int64_t cap);
-    void tile_wait(int y, int64_t now);
+    void tile_wait(int y, int64_t now, bool whole = true);
+    bool tile_due(const Lane& Y, int64_t now, bool& fresh) const;
+    int64_t tile_at(size_t i, int64_t now) const;
+    void tile_seek(int64_t now);
+    bool tile_take(size_t y, int64_t now);
+    void say_tile(const Lane& l, int64_t was, int64_t steps, int64_t ns, const char* how) const;
+    void lay_times(int64_t now);
     void note_pair(int y, int k, char kind, double v);
     bool apart_ok(int y, const Need& n, Probe* pr) const;
     void path_of(const Lane& l, Path& p, bool bare = false, double small = 0, Letter* only = nullptr) const;
@@ -1817,6 +1824,7 @@ private:
     std::unique_ptr<Reap> reap_;
     std::unique_ptr<MvLayer> mv_layer_;
     bool sliced_ = false;
+    int64_t tile_lead_ = kTileLeadMs;
     Fiber* turn_ = nullptr;
     int64_t slice_end_ = 0, slice_from_ = 0, laid_steps_ = 0, first_steps_ = 0;
     std::unique_ptr<Arranged> best_;

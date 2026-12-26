@@ -1918,9 +1918,9 @@ struct Saver::Search {
     Saver s;
     Fiber turn;
     int64_t at = -1, ready_at = -1, ns = 0, longest = 0, longest_cpu = 0;
-    int slices = 0, pin = -1, walk_at = 0;
+    int slices = 0, pin = -1, walk_at = 0, tile = -1;
     size_t deep = 0;
-    uint32_t seed = 0, faces = 0;
+    uint32_t seed = 0, faces = 0, lane_gen = 0;
     uint8_t seams = 0;
     bool walk = false, warm = false, again = false, done = false;
     explicit Search(Fonts& f) : s(f) {}
@@ -2177,7 +2177,7 @@ bool Saver::next_scene(bool other, int64_t at, int64_t now)
         begin(draw(other), at, false, now);
         return true;
     }
-    if (search_ && search_->again)
+    if (search_ && (search_->again || search_->tile >= 0))
         drop_search("scene");
     if (search_ && !search_->done && !(search_->s.best_ && now + kLayLeadMs >= at))
         return false;
@@ -3460,6 +3460,8 @@ void Saver::seek_words(int64_t at)
 void Saver::reword(int64_t now)
 {
     if (sliced_) {
+        if (search_ && search_->tile >= 0)
+            drop_search("text");
         if (!search_)
             seek_words(ar_.scene_at);
         return;
@@ -3895,6 +3897,8 @@ void Saver::arrange(int64_t from)
             l.skip = l.gone || (sp.src != Src::Art && l.t.g.empty());
             if (!l.skip)
                 place(l);
+            if (turn_)
+                look();
         }
         l.block = Blocker{};
         l.grow = 0;
@@ -7887,7 +7891,8 @@ void Saver::step(int64_t now)
             ilude_scene_ = false;
             after_change_ = false;
         }
-        if (sliced_ && !search_ && !mv_want_ && now >= scene_end() - kSearchMs && now < whoosh_end())
+        if (sliced_ && (!search_ || search_->tile >= 0) && !mv_want_ && now >= scene_end() - kSearchMs &&
+            now < whoosh_end())
             next_scene(!after_change_, next_at(), now);
     }
     if (search_ && search_->again) {
@@ -7972,6 +7977,12 @@ void Saver::step(int64_t now)
     }
     if (st == Stage::Scene)
         ar_.latch_due = false;
+    lay_times(now);
+}
+
+[[gnu::section(".saverstart.lay_times")]]
+void Saver::lay_times(int64_t now)
+{
     std::string tm;
     bool read = false;
     for (Lane& l : ar_.lanes) {
@@ -8261,22 +8272,156 @@ int64_t Saver::skip_wait(int64_t now, int64_t cap)
     return far * kGridMs;
 }
 
-void Saver::tile_wait(int y, int64_t now)
+bool Saver::tile_due(const Lane& Y, int64_t now, bool& fresh) const
 {
-    int64_t ns = prof::mono_ns(), pairs = pair_steps_, top = pair_cap_;
-    Lane& Y = ar_.lanes[(size_t)y];
-    int64_t was = std::max(Y.t0, lane_on(Y)), t0 = Y.t0;
     bool due = Y.waited_at < 0 || Y.lane_gen != lane_gen_;
+    fresh = false;
     for (const Lane& K : ar_.lanes) {
         if (&K == &Y || K.skip)
             continue;
         int64_t on = std::max(K.t0, lane_on(K));
-        if (!K.art_wait && on > Y.waited_at && on <= now) {
-            Y.arranged = false;
-            due = true;
-        }
+        bool waits = K.art_wait || (K.spec->src == Src::Art && lost(K));
+        fresh = fresh || (!waits && on > Y.waited_at && on <= now);
         due = due || (K.out > Y.waited_at && K.out <= now);
     }
+    return due || fresh;
+}
+
+int64_t Saver::tile_at(size_t i, int64_t now) const
+{
+    const Lane& Y = ar_.lanes[i];
+    if (Y.spec->src != Src::Art || Y.skip || Y.took || !Y.job || !(Y.art_wait || lost(Y)))
+        return -1;
+    int64_t at = std::max(Y.t0, lane_on(Y));
+    int64_t from = now + (at > now ? std::min(tile_lead_, kLeadMs - 2 * kHeldTickMs) : tile_lead_);
+    int64_t to = from + kHeldTickMs;
+    if (Y.waited_at >= 0)
+        at = Y.waited_at + (Y.lane_gen == ~lane_gen_ ? 0 : kAskTickMs);
+    if (at <= to) {
+        if ((at <= now && !tile_in(Y)) || art_shown(i, to) >= 0)
+            return -1;
+        at = std::max(at, from);
+        while (art_shown(i, at) >= 0)
+            at++;
+    }
+    bool fresh = false;
+    return tile_due(Y, at, fresh) ? at : -1;
+}
+
+void Saver::tile_seek(int64_t now)
+{
+    if (search_ && search_->tile >= 0 && search_->done && now >= search_->at)
+        drop_search("tile");
+    if (search_ || keyed_ || cut_due_ >= 0 || (strips_on() && now < ar_.scene_at && strips_ok_ != ar_.serial))
+        return;
+    int64_t at = -1;
+    int y = -1;
+    for (size_t i = 0; i < ar_.lanes.size(); i++) {
+        int64_t t = tile_at(i, now);
+        if (t >= 0 && (y < 0 || t < at)) {
+            at = t;
+            y = (int)i;
+        }
+    }
+    if (y < 0 || at > now + tile_lead_ + kHeldTickMs || at >= scene_end() - kSearchMs)
+        return;
+    seek(at, [y, at](Saver& s) {
+        s.look_at_ = 0;
+        s.ar_.read_p = s.mv_raw(at);
+        s.ar_.read = true;
+        s.ar_.step_at = at;
+        s.ar_.lanes[(size_t)y].art_wait = true;
+        s.lay_times(at);
+        s.tile_wait(y, at);
+    });
+    search_->tile = y;
+    search_->lane_gen = search_->s.lane_gen_ = lane_gen_;
+}
+
+bool Saver::tile_take(size_t y, int64_t now)
+{
+    if (!search_ || search_->tile != (int)y)
+        return false;
+    Search& q = *search_;
+    if (now < q.at || q.lane_gen != lane_gen_)
+        return false;
+    if (!q.done)
+        return true;
+    Arranged& laid = q.s.ar_;
+    Lane& Y = laid.lanes[y];
+    int64_t late = now - 2 * kHeldTickMs, was = std::max(ar_.lanes[y].t0, lane_on(ar_.lanes[y]));
+    bool ok = Y.art_wait || std::max(Y.t0, lane_on(Y)) > late;
+    for (size_t k = 0; ok && k < laid.lanes.size(); k++) {
+        const Lane &K = ar_.lanes[k], &N = laid.lanes[k];
+        if (k != y && !(K.skip && N.skip))
+            ok = (K.t0 > now && N.t0 > late) ||
+                 (K.skip == N.skip && K.t0 == N.t0 && K.across == N.across && K.period == N.period);
+        if (ok && k != y && K.brk_copy != N.brk_copy && K.t0 <= now && lane_in(K, now)) {
+            int a = 0, b = 0;
+            lane_copy_range(K, now, a, b);
+            ok = b < N.brk_copy;
+        }
+    }
+    if (!ok) {
+        if (q.ready_at > q.at)
+            tile_lead_ = std::min(2 * tile_lead_, kSearchMs);
+        return false;
+    }
+    auto own = [](Lane& l) {
+        return std::tie(l.job, l.swap, l.took, l.asked_at, l.asked_gen, l.behind, l.behind_told, l.drawn, l.drawn_f,
+                        l.drawn_a, l.drawn_r);
+    };
+    auto marks = [](Lane& l) {
+        return std::tie(l.out, l.nofit, l.nofit_by, l.capped, l.unfit, l.probed, l.probe_hit, l.cross_cap, l.brk_copy,
+                        l.brk_by, l.brk_edge, l.brk_start, l.slots, l.stuck, l.rows, l.bare, l.small, l.spent, l.late,
+                        l.fresh, l.caps, l.said);
+    };
+    for (size_t k = 0; k < laid.lanes.size(); k++) {
+        Lane &K = ar_.lanes[k], &N = laid.lanes[k];
+        if (k != y && K.t0 <= now) {
+            marks(K) = marks(N);
+            continue;
+        }
+        own(N) = own(K);
+        K = std::move(N);
+    }
+    ar_.crosses = std::move(laid.crosses);
+    ar_.cross_left = laid.cross_left;
+    ar_.pack_passes = laid.pack_passes;
+    ar_.wdelay = laid.wdelay;
+    ar_.over = laid.over;
+    ar_.late_caps = laid.late_caps;
+    tile_caps_ += q.s.tile_caps_;
+    lane_gen_ = q.s.lane_gen_;
+    verdicts_.clear();
+    paths_.clear();
+    smalls_.clear();
+    heads_.clear();
+    char how[96];
+    snprintf(how, sizeof how, ", slices %d, longest slice %.1f ms cpu %.1f, ready %lld ms", q.slices, q.longest / 1e6,
+             q.longest_cpu / 1e6, (long long)(q.ready_at - q.at));
+    say_tile(ar_.lanes[y], was, q.s.laid_steps_ + q.s.pair_steps_, q.ns, how);
+    search_.reset();
+    return true;
+}
+
+void Saver::say_tile(const Lane& l, int64_t was, int64_t steps, int64_t ns, const char* how) const
+{
+    int64_t at = std::max(l.t0, lane_on(l));
+    log_info("funeos: saver tile %s held %lld ms, start %lld, latest %lld, pair steps %lld, %.1f ms%s%s%s%s\n",
+             l.spec->id, (long long)(at - was), (long long)(at - ar_.scene_at),
+             (long long)(l.t0 + hold_cap(l, l.t0) - ar_.scene_at), (long long)steps, ns / 1e6,
+             l.behind >= 0 ? ", behind " : "", l.behind >= 0 ? ar_.lanes[(size_t)l.behind].spec->id : "",
+             l.art_wait ? ", waits" : "", how);
+}
+
+void Saver::tile_wait(int y, int64_t now, bool whole)
+{
+    int64_t ns = prof::mono_ns(), pairs = pair_steps_, top = pair_cap_;
+    Lane& Y = ar_.lanes[(size_t)y];
+    int64_t was = std::max(Y.t0, lane_on(Y)), t0 = Y.t0;
+    bool fresh = false, due = tile_due(Y, now, fresh), full = due && whole;
+    Y.arranged = Y.arranged && !fresh;
     Y.waited_at = now;
     if (Y.spec->off && Y.on_from < 0)
         Y.on_from = Y.t0;
@@ -8338,7 +8483,7 @@ void Saver::tile_wait(int y, int64_t now)
         return kNever;
     };
     needs();
-    if (!due) {
+    if (!full) {
         bool had = Y.capped;
         Probe pr;
         int64_t d = cross.empty() ? 0 : settle(y, cross, 0, true, &pr, nullptr, true);
@@ -8350,11 +8495,12 @@ void Saver::tile_wait(int y, int64_t now)
             log_info("funeos: saver tile %s probe, pair steps %lld, %.1f ms\n", Y.spec->id,
                      (long long)(pair_steps_ - pairs), (prof::mono_ns() - ns) / 1e6);
             Y.t0 = t0;
+            Y.lane_gen = due ? ~lane_gen_ : Y.lane_gen;
             pair_cap_ = top;
             return;
         }
     }
-    int64_t found = due ? search() : capped ? kNever : Y.t0;
+    int64_t found = full ? search() : capped ? kNever : Y.t0;
     if (found == kNever && !capped) {
         Y.t0 = start;
         Y.cross_cap = false;
@@ -8407,12 +8553,8 @@ void Saver::tile_wait(int y, int64_t now)
                 K.nofit = nofit(k, now, K.nofit_by);
         }
     }
-    int64_t at = std::max(L.t0, lane_on(L));
-    log_info("funeos: saver tile %s held %lld ms, start %lld, latest %lld, pair steps %lld, %.1f ms%s%s%s\n",
-             L.spec->id, (long long)(at - was), (long long)(at - ar_.scene_at),
-             (long long)(L.t0 + hold_cap(L, L.t0) - ar_.scene_at), (long long)steps, (prof::mono_ns() - ns) / 1e6,
-             L.behind >= 0 ? ", behind " : "", L.behind >= 0 ? ar_.lanes[(size_t)L.behind].spec->id : "",
-             L.art_wait ? ", waits" : "");
+    if (!turn_)
+        say_tile(L, was, steps, prof::mono_ns() - ns, "");
 }
 
 void Saver::cut(int64_t now)
@@ -9529,6 +9671,9 @@ bool Saver::ask_still(int64_t now) const
 void Saver::want_all(int64_t now)
 {
     whooshes_.clear();
+    if (search_ && search_->tile >= 0 &&
+        (search_->lane_gen != lane_gen_ || search_->s.ar_.scene_at != ar_.scene_at))
+        drop_search("tile");
     for (size_t i = 0; i < ar_.lanes.size(); i++) {
         Lane& l = ar_.lanes[i];
         if (!l.art_wait || l.skip)
@@ -9547,11 +9692,13 @@ void Saver::want_all(int64_t now)
                 tile_noarts_++;
             }
             drop_tile(l);
-        } else if (by < 0 && tile_in(l) && !keyed_ && cut_due_ < 0 &&
+        } else if (by < 0 && tile_in(l) && !keyed_ && cut_due_ < 0 && !tile_take(i, now) &&
                    (l.waited_at < 0 || now >= l.waited_at + kAskTickMs)) {
-            tile_wait((int)i, now);
+            tile_wait((int)i, now, !sliced_);
         }
     }
+    if (sliced_)
+        tile_seek(now);
     for (Lane& l : ar_.lanes)
         want(l, now);
     std::sort(whooshes_.begin(), whooshes_.end(), [](const Whoosh& a, const Whoosh& b) {
@@ -10076,6 +10223,8 @@ int64_t Saver::wait_at(int64_t now) const
     bool timed = false;
     for (const Lane& l : ar_.lanes) {
         timed = timed || (!l.time.empty() && lane_in(l, now));
+        if (sliced_ && !search_)
+            take(tile_at((size_t)(&l - ar_.lanes.data()), now) - tile_lead_ - kHeldTickMs);
         if (l.art_wait && !l.skip) {
             if (!l.job && l.asked_at >= 0)
                 take(l.asked_at + kAskTickMs);
@@ -10113,6 +10262,8 @@ int64_t Saver::event_at(int64_t now) const
     };
     take(cut_due_);
     take(key_until_);
+    if (search_ && search_->tile >= 0)
+        take(search_->at);
     if (lay_n_ >= 0 || (by_whole_ && now == start_at_ && !wsrc_.expired()))
         take(now + kHeldTickMs);
     if (start_at_ >= 0) {
@@ -14245,7 +14396,7 @@ void Saver::strips_step(int64_t now, uint32_t done)
         strips_short_ = strips_want(*this, views_, std::max(now, ar_.scene_at));
         strips_ok_ = strips_short_ ? 0 : ar_.serial;
     }
-    if (visible(now) && search_ && search_->done && !search_->again && !search_->warm &&
+    if (visible(now) && search_ && search_->done && !search_->again && !search_->warm && search_->tile < 0 &&
         (start_at_ >= 0 || now >= scene_end() - kStripEarlyMs))
         strips_want(search_->s, next_views_, search_->s.ar_.scene_at);
     if (!visible(now) && lead_) {

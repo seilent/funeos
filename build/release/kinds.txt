@@ -8,3 +8,4 @@ v0.6.0.3 image
 v0.6.0.4 image
 v0.6.0.5 image
 v0.6.1 image
+v0.6.1.1 image

@@ -247,6 +247,7 @@ public:
             in_->fade_back();
     }
     double eq_load() const override { return in_ ? in_->eq_load() : 0; }
+    DecLoad dec_load() const override { return in_ ? in_->dec_load() : DecLoad::Usual; }
     int64_t read(void* dst, uint32_t frames) override
     {
         if (!in_)

@@ -152,6 +152,19 @@ inline int64_t lpa_bound_ms(const LpaSample& s, int64_t boot_ns)
 }
 
 constexpr int64_t kLpaWakeJumpNs = 10000000, kLpaPollNs = 1000000;
+constexpr uint32_t kNeedFullRate = 352800;
+
+inline uint32_t need_key(const PcmFormat& f, DecLoad l)
+{
+    int cls = dsd_class(f);
+    if (!cls && f.rate >= kNeedFullRate)
+        l = DecLoad::Heavy;
+    else if (cls && l == DecLoad::Usual)
+        l = DecLoad::Light;
+    return eq_cap(int(l), f.rate, cls);
+}
+
+inline DecLoad need_load(uint32_t key) { return DecLoad(key & 3); }
 constexpr uint32_t kLpaBlock = 1024, kLpaFrameBytes = 8;
 constexpr uint32_t kLpaPeriodTop = fd::board::kLpaPeriodBytes / kLpaFrameBytes / kLpaBlock * kLpaBlock;
 
@@ -493,6 +506,7 @@ public:
     void gate_dac_eq(bool on);
     bool dac_eq_gated() const { return dac_gate_.load(); }
     uint32_t eq_capped() const { return eq_cap_.load(std::memory_order_relaxed); }
+    int cpu_need() const;
     int dop_stream_trim() const { return dop_stream_trim_.load(std::memory_order_relaxed); }
     bool next_dac() const { return sink_->next_dac(); }
     void lower_volume_now(int value);
@@ -747,6 +761,11 @@ private:
             return;
         fd::plat::wake_signal(ev_fd_);
     }
+    void put_need(std::atomic<uint32_t>& need, uint32_t key)
+    {
+        if (need.exchange(key, std::memory_order_relaxed) != key)
+            note_event();
+    }
     void free_retired();
     bool lock_image(bool lock);
 
@@ -984,6 +1003,8 @@ private:
     std::atomic<uint8_t> pipe_codec_{uint8_t(PipeCodec::Ldac)};
     static_assert(std::atomic<uint8_t>::is_always_lock_free);
     std::atomic<uint32_t> eq_cap_{0};
+    std::atomic<uint32_t> need_dec_{0}, need_out_{0};
+    std::atomic<bool> eq_on_[kEqOuts] = {};
     uint32_t cmd_seq_ = 0;
     Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps, false, false, true};
     bool live_locked_ = false;

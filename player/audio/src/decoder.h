@@ -33,6 +33,7 @@ public:
     virtual double eq_load() const { return 0; }
     virtual int64_t next_ns() const { return 0; }
     virtual uint32_t held() const { return 0; }
+    virtual DecLoad dec_load() const { return DecLoad::Usual; }
     bool dsd() const { return dsd_; }
     uint8_t dsd_mode() const { return dsd_ ? mode_ : 0; }
     void set_mode(uint8_t mode) { mode_ = mode; }

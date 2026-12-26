@@ -1071,9 +1071,35 @@ bool Engine::lpa_idle(bool& idle, bool& deep) const
     return true;
 }
 
+int Engine::cpu_need() const
+{
+    if (live_on_.load(std::memory_order_relaxed))
+        return 100;
+    uint32_t keys[2] = {need_dec_.load(std::memory_order_relaxed), need_out_.load(std::memory_order_relaxed)};
+    if (!keys[0] && !keys[1])
+        return 0;
+    bool dac = dac_route_.load(std::memory_order_relaxed);
+    if (fading_.load(std::memory_order_relaxed) || pos_speed_.load(std::memory_order_relaxed) != kStretchUnity ||
+        (dac && (xfeed_want_.load(std::memory_order_relaxed) || tube_want_.load(std::memory_order_relaxed) ||
+                 width_want_.load(std::memory_order_relaxed) != kWidthOff)))
+        return 100;
+    bool eq = eq_on_[int(dac ? EqOut::Dac : EqOut::Pipe)].load(std::memory_order_relaxed);
+    int need = 0;
+    for (uint32_t k : keys) {
+        if (!k)
+            continue;
+        DecLoad l = need_load(k);
+        if (l == DecLoad::Heavy)
+            return 100;
+        need = std::max(need, eq_need(!dac, pipe_codec(), eq_cap_rate(k), eq_cap_dsd(k), eq, l == DecLoad::Usual));
+    }
+    return need;
+}
+
 void Engine::set_eq(EqSet* set, EqOut out)
 {
     free_retired();
+    eq_on_[int(out)].store(set && set->active, std::memory_order_relaxed);
     delete eq_next_[int(out)].exchange(set);
     if (out == EqOut::Dac)
         dac_gate_.store(false, std::memory_order_release);
@@ -2465,6 +2491,10 @@ void Engine::decode_loop()
         else
             m.feed(p, dec->format().bytes, uint32_t(n), meter_work.get());
     };
+    auto need_put = [&](uint32_t sp, bool measured) {
+        DecLoad l = sp != kStretchUnity ? DecLoad::Heavy : dec->dec_load();
+        put_need(need_dec_, need_key(dec->format(), measured && l == DecLoad::Light ? DecLoad::Usual : l));
+    };
     auto begin_track = [&](uint32_t i, uint64_t at, bool announced) {
         pace.end_track();
         wrote = false;
@@ -2490,6 +2520,8 @@ void Engine::decode_loop()
         frame = at;
         stall_key = key_of(i);
         stage_open(i, at);
+        if (dec)
+            need_put(speed, ls.m.on());
     };
     auto slot_for = [&](ReadAhead* r, const QueueEntry& e) -> SeekData* {
         FileKey k;
@@ -2884,6 +2916,8 @@ void Engine::decode_loop()
                 err = dec->error();
                 dec.reset();
             }
+            if (dec)
+                need_put(queue[i].speed, false);
             dec_sd = sd;
             auto stop_here = [&]() {
                 if (dec && cs && cs->timed()) {
@@ -3348,6 +3382,7 @@ void Engine::decode_loop()
             x_used = false;
         }
         if (!dec) {
+            put_need(need_dec_, 0);
             name_dec(nullptr);
             if (ra->pump()) {
                 dec_w_.worked();
@@ -3727,6 +3762,7 @@ void Engine::decode_loop()
     drop_tail();
     prime_drop();
     keep_dec.reset();
+    put_need(need_dec_, 0);
     xra_.close_all();
     ra_.close_all();
 }

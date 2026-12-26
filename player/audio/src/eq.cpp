@@ -636,6 +636,22 @@ int eq_budget(bool pipe, PipeCodec codec, uint32_t rate, int dsd, double load)
     return std::min(kEqSetBands, int(room / (c.band * rate / 1000)));
 }
 
+constexpr double kNeedCostly = 7, kNeedPipeRoom = 0.9;
+constexpr uint32_t kNeedCostlyRate = 96000;
+
+int eq_need(bool pipe, PipeCodec codec, uint32_t rate, int dsd, bool eq, bool costly)
+{
+    const fd::board::EqCost& c = fd::board::kEqCost;
+    double v = eq_fixed(pipe, codec, rate, dsd);
+    if (eq)
+        v += eq_budget(pipe, codec, rate, dsd, 0) * c.band * rate / 1000;
+    if (costly)
+        v += kNeedCostly * c.pcm * std::min(rate, kNeedCostlyRate) / 1000;
+    if (pipe && codec != PipeCodec::Sbc && codec != PipeCodec::Ldac)
+        v += kNeedPipeRoom * c.codec[int(codec)];
+    return std::clamp(int(std::ceil(v)), 1, 100);
+}
+
 void eq_reset(EqState& st)
 {
     memset(&st, 0, sizeof st);

@@ -887,6 +887,8 @@ void Engine::output_loop()
             store_trim(fmt);
         if (open && !dop)
             eq_cap_.store(cap, std::memory_order_relaxed);
+        if (open)
+            put_need(need_out_, need_key(fmt, live ? DecLoad::Heavy : DecLoad::Light));
         if (row && row->count == 0 && row->preamp_q == (1 << kCoefFrac))
             row = nullptr;
         uint32_t slots = 0;
@@ -2584,6 +2586,7 @@ void Engine::output_loop()
         stuck = dl_own = false;
         owed = dl_skip = 0;
         open = false;
+        put_need(need_out_, 0);
         lng = false;
         if constexpr (fd::board::kLpaLong)
             lpa_on_.store(false, std::memory_order_relaxed);
@@ -3114,6 +3117,7 @@ void Engine::output_loop()
         }
         rs_stop();
         open = false;
+        put_need(need_out_, 0);
         lp_publish();
         advance_to(written);
         have_resume = true;

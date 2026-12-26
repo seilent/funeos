@@ -132,6 +132,7 @@ public:
         io_.failed = false;
         return drflac_seek_to_pcm_frame(f_, frame);
     }
+    DecLoad dec_load() const override { return DecLoad::Light; }
 
 private:
     DrIo io_;
@@ -189,6 +190,7 @@ public:
         io_.failed = false;
         return drwav_seek_to_pcm_frame(&w_, frame);
     }
+    DecLoad dec_load() const override { return DecLoad::Light; }
 
 private:
     DrIo io_;

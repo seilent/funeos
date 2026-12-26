@@ -22,6 +22,7 @@ constexpr int kEqOuts = 2;
 enum class PipeCodec : uint8_t { Sbc, Aac, Aptx, AptxHd, Ldac };
 constexpr int kPipeCodecs = 5;
 static_assert(int(PipeCodec::Ldac) + 1 == kPipeCodecs);
+enum class DecLoad : uint8_t { Light, Usual, Heavy };
 
 struct EqBand {
     BandType type = BandType::Off;
@@ -136,6 +137,7 @@ EqSet* build_eq_set(const EqProfile* profile, const EqProfile* correction = null
 const EqRateRow* eq_row(const EqSet* set, uint32_t rate, bool correction = false);
 double eq_fixed(bool pipe, PipeCodec codec, uint32_t rate, int dsd);
 int eq_budget(bool pipe, PipeCodec codec, uint32_t rate, int dsd, double load);
+int eq_need(bool pipe, PipeCodec codec, uint32_t rate, int dsd, bool eq, bool costly);
 int32_t db_to_q(double db);
 
 constexpr int kEqCapDsdShift = 28;

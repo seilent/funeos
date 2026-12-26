@@ -182,6 +182,7 @@ public:
         return long_ ? 0 : int64_t(block_ns_ * (left_ ? left_ : ctx_.blocksperframe));
     }
     uint32_t held() const override { return ok_; }
+    DecLoad dec_load() const override { return DecLoad::Heavy; }
 
 private:
     bool fail(const char* why)

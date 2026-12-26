@@ -468,6 +468,7 @@ public:
         return fits();
     }
     double eq_load() const override { return eq_load_; }
+    DecLoad dec_load() const override { return DecLoad::Heavy; }
 
 private:
     class Bytes : public Source {

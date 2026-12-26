@@ -168,6 +168,7 @@ rran=0
 safe1=0
 webkeep=0
 dmarkfail=0
+pmf=0
 
 say() {
     local up x
@@ -209,6 +210,32 @@ put() {
     esac && mv -f "$1.$$.tmp" "$1" && return 0
     rm -f "$1.$$.tmp"
     return 1
+}
+
+pm_ship() {
+    local l i=0 old=0
+    [ $fam = m500 ] && [ -c "$pm" ] || return 0
+    if [ "$1" = new ]; then
+        pmf=0
+        [ -r "$log" ] && command exec 4< "$log" && pmf=1 && cat <&4 > /dev/null
+        return 0
+    fi
+    [ $pmf = 1 ] || return 0
+    [ "$log" -ef "/proc/$$/fd/4" ] || old=1
+    while [ $i -lt 200 ]; do
+        l=
+        IFS= read -r l <&4 || [ -n "$l" ] || break
+        case $l in
+            *" funeos.sh[$$]: "*) ;;
+            *) printf '%s\n' "$l" ;;
+        esac
+        i=$((i + 1))
+    done 2> /dev/null >> "$pm"
+    if [ $old = 1 ] && [ $i -lt 200 ]; then
+        pmf=0
+        [ -r "$log" ] && command exec 4< "$log" && pmf=1
+    fi
+    return 0
 }
 
 dead_mark() {
@@ -293,6 +320,39 @@ gl_stuck() {
     return 0
 }
 
+gl_keep() {
+    local k=$d/kcrash f= x n=1 b= up
+    [ ! -L "$k" ] && mkdir -p "$k" && chmod 700 "$k" || return 1
+    for x in "$k"/gl[0-9][0-9][0-9][0-9][0-9][0-9]; do
+        [ -f "$x" ] && f=$x
+    done
+    [ -z "$f" ] || n=$((1${f##*/gl} - 999999))
+    f=$k/gl$(printf '%06d' $n)
+    read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+    read -r up x < /proc/uptime
+    rm -f "$k/gl.tmp"
+    if (
+        umask 077
+        {
+            echo "$1 at $(date +%s) up $up boot ${b:-none} build ${build:-none} stuck count $(num "$gls")"
+            echo "battery $(tail -n 1 "$d/battery.log" 2> /dev/null)"
+            cat "$log.1" "$log" 2> /dev/null | tail -c 131072
+            [ ! -f "$t/funeos-gl.log" ] || tail -c 32768 "$t/funeos-gl.log" | sed 's/^/gl /'
+            "$r/bin/dmesg" < /dev/null 2> /dev/null | tail -c 65536 | sed 's/^/kernel /'
+            echo end
+        } > "$k/gl.tmp"
+    ) && mv -f "$k/gl.tmp" "$f"; then
+        set -- "$k"/gl[0-9][0-9][0-9][0-9][0-9][0-9]
+        while [ $# -gt 5 ]; do
+            rm -f "$1"
+            shift
+        done
+        return 0
+    fi
+    rm -f "$k/gl.tmp"
+    return 1
+}
+
 gl_restart() {
     local k w="graphics stopped" s= h=$hung y=${1:-gl helper stuck}
     case $fam in
@@ -314,6 +374,7 @@ gl_restart() {
             ;;
         dx160 | m500)
             tell "$y, syncfs and sysrq restart"
+            [ $fam != m500 ] || bounded_for 10 gl_keep "$y" || say "gl record not written to $d/kcrash"
             bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data"
             hung=$h
             card_close 5 glrestart
@@ -3232,6 +3293,7 @@ watch() {
     while alive_child "$child"; do
         poll
         rc=$?
+        pm_ship
         taint_check
         marks
         [ $asked = 1 ] || on_req
@@ -3292,6 +3354,7 @@ watch() {
         status=$?
     done
     marks exit
+    pm_ship
 }
 
 blank_pair() {
@@ -4940,6 +5003,7 @@ launch() {
         cpu_floor
         gpu_floor
         codec_trim
+        pm_ship new
         (
             echo 0 2> /dev/null > "$r/proc/self/oom_score_adj" || exit 125
             FUNEOS_SYS=1

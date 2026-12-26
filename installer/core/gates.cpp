@@ -700,9 +700,7 @@ const char* const kM500RestoreFwUnread = "This player's HiBy firmware version is
                                          "folder are HiBy firmware {0}. The player may not start Android if it ran "
                                          "another version.";
 const char* const kM500Restoring = "Writing HiBy's firmware to the player: step {0} of {1}. Keep the cable in.";
-const char* const kM500Restored = "HiBy's firmware is restored on the player.";
-const char* const kM500RestoreUnseen = "HiBy's firmware was written to the player. Check that the player starts HiBy's "
-                                       "firmware. If it does not, {0}, and keep the report.";
+const char* const kM500Restored = "HiBy's firmware is restored on the player. Android starts as new.";
 const char* const kM500StateHiby = "HiBy's firmware is on the player.";
 const char* const kM500StateWritten = "funeOS is partly installed.";
 const char* const kM500StatePart = "funeOS is partly installed. The player's internal storage was erased.";

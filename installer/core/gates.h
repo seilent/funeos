@@ -383,7 +383,6 @@ extern const char* const kM500RestoreFwOther;
 extern const char* const kM500RestoreFwUnread;
 extern const char* const kM500Restoring;
 extern const char* const kM500Restored;
-extern const char* const kM500RestoreUnseen;
 extern const char* const kM500StateHiby;
 extern const char* const kM500StateWritten;
 extern const char* const kM500StatePart;

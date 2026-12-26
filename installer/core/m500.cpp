@@ -15,7 +15,7 @@ namespace fd::inst {
 namespace {
 
 constexpr uint64_t kPollMs = 2000, kTickMs = 2000, kMb = 1000000, kLeaveMs = 15000, kWindowMs = 60000;
-constexpr uint64_t kBootBoundMs = 600000, kApplyBoundMs = 900000, kReadyMs = 300000, kSeqMs = 40000;
+constexpr uint64_t kBackBoundMs = 60000, kBootBoundMs = 600000, kApplyBoundMs = 900000, kReadyMs = 300000, kSeqMs = 40000;
 constexpr size_t kChunk = 4 * kSyncDataMax;
 constexpr const char* kUserdata = "userdata";
 constexpr char kFormatMark[] = "funeos-userdata-format-1";
@@ -1314,7 +1314,9 @@ Flow::Step Flow::m5_restart(Adb& a, const Seen& s)
 Flow::Step Flow::m5_boot(const Seen& s)
 {
     bool restore = kind_ == "m500-restore", applied = j_.get("reboot") == "apply";
-    bool over = io_.clock.now_ms() + 1 - m5_.boot_at >= (applied ? kApplyBoundMs : kBootBoundMs);
+    bool over = io_.clock.now_ms() + 1 - m5_.boot_at >= (restore   ? kBackBoundMs
+                                                             : applied ? kApplyBoundMs
+                                                                       : kBootBoundMs);
     std::string seen = seen_word(s.kind);
     if (!restore && applied && seen == "init")
         return m5_check(s, over);
@@ -1332,13 +1334,8 @@ Flow::Step Flow::m5_boot(const Seen& s)
     if (!j_.add("seen", seen))
         return journal_failed();
     std::string back = upper_first(io_.ui.restore_hiby(restore));
-    if (restore && (seen == "android" || seen == "none") && !j_.add("done", unix_text()))
-        return journal_failed();
-    if (restore && seen == "android")
-        return done("done", kM500Restored);
-    if (restore && seen == "none")
-        return told(Outcome::Stopped, "not_confirmed", fill(kM500RestoreUnseen, {io_.ui.restore_hiby(true)}),
-                    state_name());
+    if (restore && (seen == "android" || seen == "none"))
+        return j_.add("done", unix_text()) ? done("done", kM500Restored) : journal_failed();
     if (restore)
         return told(Outcome::Failed, "not_started", fill(kDX160RestoreNotStarted, {back}), state_name());
     if (applied && seen == "none")

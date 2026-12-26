@@ -40965,11 +40965,16 @@ void App::pan_prep(int64_t now, fx t)
     menu_bands(mip_pick(kScreen, menu_projection(t), pan_form_.sw) > 0);
 }
 
+static bool half_shown(fx t, fx sw) { return (int64_t)qp_projection(t).scale * sw <= (int64_t)kOne * kOne; }
+
+static int pan_qp_alpha(fx t, fx peek)
+{
+    return alpha256(fx_mul(kHome.peek_alpha + fx_mul(kOne - kHome.peek_alpha, t), peek));
+}
+
 int App::pan_half_frames(int64_t now) const
 {
-    auto small = [&](int64_t at) {
-        return (int64_t)qp_projection(pan_.at(at)).scale * pan_form_.sw <= (int64_t)kOne * kOne;
-    };
+    auto small = [&](int64_t at) { return half_shown(pan_.at(at), pan_form_.sw); };
     bool in = small(now);
     for (int n = 1;; n++)
         if (int64_t at = now + n * period_ns_ / 1000000; at >= pan_.end() || (!in && small(at)))
@@ -41017,7 +41022,16 @@ void App::half_ahead(int top, int first, int last)
 void App::pan_half(int64_t now)
 {
     bool due = pan_drag_ || !(pan_moving_ ? qp_front_ : pan_front_);
-    half_step(due, due && !pan_drag_ ? pan_half_frames(now) : 0);
+    bool spread = !pan_drag_;
+    if (!backend_.reads_bands()) {
+        fx t = pan_.at(now);
+        bool mixed = mip_alpha<LiveF>(pan_qp_alpha(t, peek_enter_.at(now))) < kMipOpaque<LiveF>;
+        if (mixed && (pan_moving_ || qp_.scroll().moving()))
+            due = due && !pan_tap_small(projected_bounds(kScreen, menu_projection(t)),
+                                        projected_bounds(pan_qp(), qp_projection(t)));
+        spread = spread && !half_shown(t, pan_form_.sw);
+    }
+    half_step(due, due && spread ? pan_half_frames(now) : 0);
 }
 
 void App::half_step(bool due, int frames, bool all)
@@ -41034,6 +41048,8 @@ void App::half_step(bool due, int frames, bool all)
         int left = qp1_short(top), gained = way ? std::min(left, (way / 2 + band) / band) : 0;
         if (due && left) {
             int most = gained + (frames > 0 ? (left - gained + frames - 1) / frames : kPanBands);
+            if (!backend_.reads_bands() && frames > 0 && qp_win_.dir >= 0)
+                most = std::max(gained, (left * band + (frames - 1) * way / 2 + frames * band - 1) / (frames * band));
             half_bands(top, all ? left : gained + kPanBands, all ? left : most);
             left = qp1_short(top);
             if (!left)
@@ -41213,7 +41229,7 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
         pan_moved_ = true;
     pan_head(f);
     fx peek = peek_enter_.at(now);
-    int aq = alpha256(fx_mul(kHome.peek_alpha + fx_mul(kOne - kHome.peek_alpha, t), peek));
+    int aq = pan_qp_alpha(t, peek);
     int am = alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne));
     Rect panel = pan_qp();
     Projection pq = qp_projection(t), pm = menu_projection(t);

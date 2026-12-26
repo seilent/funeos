@@ -757,6 +757,11 @@ public:
     const Image* laid_frame() const { return frame_.get(); }
     const std::shared_ptr<const Image>& frame_ref() const { return frame_; }
     uint32_t early_ground(const std::shared_ptr<const Image>& g);
+    void mv_halves(const std::shared_ptr<const Image>& soon);
+    uint32_t mv_half_ver() const { return mv_g_ || mv_soon_ ? mv_half_ver_ : 0; }
+    void mv_ground_in(bool in) { mv_in_ = in; }
+    bool mv_ground_shown() const { return mv_g_ && mv_in_; }
+    void mv_swap_end(int64_t now);
     bool runs(int64_t now) const;
     const Image* laid_ground() const { return ground_ ? ground_.get() : whole_ ? whole_.get() : frame_.get(); }
     bool holds() const
@@ -2008,6 +2013,12 @@ private:
     mutable std::vector<int> mv_span_runs_;
     mutable std::vector<int> mv_spread_, mv_span_dx_;
     mutable int mv_folded_ = -1;
+    void mv_half_of(const std::shared_ptr<const Image>& g);
+    int64_t mv_dip_from(int64_t now) const;
+    std::shared_ptr<const Image> mv_soon_;
+    std::weak_ptr<const Image> mv_half_was_;
+    uint32_t mv_half_ver_ = 0;
+    bool mv_in_ = true, mv_swap_ = false;
     int64_t mv_dip_at_ = -1, mv_up_at_ = -1, mv_drawn_ = INT64_MIN;
     int mv_drawn_calm_ = 256, mv_drawn_on_ = 256;
     int64_t mv_push_from_ = -1, mv_seek_ = -1, mv_last_pos_ = -1, mv_last_now_ = -1, mv_card_at_ = -1,

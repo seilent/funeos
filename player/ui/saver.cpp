@@ -15227,7 +15227,7 @@ void Saver::set_mv(bool on, bool known, int64_t now)
 
 void Saver::mv_begin()
 {
-    mv_on_ = true;
+    mv_on_ = mv_in_ = true;
     ilude_scene_ = false;
     start_at_ = cut_due_ = key_until_ = -1;
     after_change_ = false;
@@ -15383,12 +15383,27 @@ void Saver::mv_drop()
     mv_read_seen_ = false;
 }
 
+int64_t Saver::mv_dip_from(int64_t now) const
+{
+    return now - (256 - mv_ground_a(now)) * (ms(tok::motion_backdropFade) / 2) / 256;
+}
+
+void Saver::mv_swap_end(int64_t now)
+{
+    if (!std::exchange(mv_swap_, false))
+        return;
+    int64_t a = mv_ground_a(now);
+    mv_dip_at_ = -1;
+    mv_up_at_ = now - a * (ms(tok::motion_backdropFade) / 2) / 256;
+}
+
 void Saver::mv_dip(int64_t now)
 {
     if (mv_on_ && visible(now) && now != shown_at_) {
         if (mv_dip_at_ < 0)
-            mv_dip_at_ = now - (256 - mv_ground_a(now)) * (ms(tok::motion_backdropFade) / 2) / 256;
+            mv_dip_at_ = mv_dip_from(now);
         mv_up_at_ = mv_walk_.landed = mv_land_at_ = -1;
+        mv_swap_ = false;
         full_ = true;
         return;
     }
@@ -15502,7 +15517,23 @@ void Saver::mv_drop_ground()
     mv_laid_ = false;
     mv_key_ = 0;
     mv_gen_++;
+    mv_swap_ = false;
     full_ = true;
+}
+
+void Saver::mv_half_of(const std::shared_ptr<const Image>& g)
+{
+    if (g && g != mv_half_was_.lock()) {
+        mv_half_was_ = g;
+        mv_half_ver_++;
+    }
+}
+
+void Saver::mv_halves(const std::shared_ptr<const Image>& soon)
+{
+    mv_soon_ = soon;
+    if (!mv_g_)
+        mv_half_of(soon);
 }
 
 void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::vector<uint32_t>& map, int64_t now)
@@ -15513,6 +15544,20 @@ void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::v
     }
     if (mv_laid_ && key == mv_key_ && mv_g_ && g) {
         mv_await_ = mv_await_ && mv_dip_at_ >= 0;
+        if (mv_probe_ && strips_on() && visible(now) && mv_ground_a(now) > 0) {
+            if (mv_dip_at_ < 0) {
+                mv_dip_at_ = mv_dip_from(now);
+                mv_up_at_ = -1;
+                mv_swap_ = true;
+            }
+            full_ = true;
+            return;
+        }
+        if (std::exchange(mv_swap_, false)) {
+            mv_dip_at_ = -1;
+            mv_up_at_ = now;
+        }
+        mv_half_of(g);
         mv_g_ = std::move(g);
         mv_lab_start();
         mv_map_ = map;
@@ -15527,6 +15572,9 @@ void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::v
     bool up = mv_on_ && visible(now) && now != shown_at_;
     mv_up_at_ = !up ? -1 : mv_dip_at_ >= 0 ? std::max(now, mv_dip_at_ + half) : now;
     mv_dip_at_ = -1;
+    mv_swap_ = false;
+    mv_half_of(g);
+    mv_soon_.reset();
     mv_g_ = std::move(g);
     mv_lab_start();
     if (!mv_g_) {
@@ -15624,7 +15672,7 @@ void Saver::mv_track(int64_t now)
     mv_old_closed_ = mv_mixing_ ? mv_old_pivot_ : mv_old_closed_;
     mv_old_lead_ = mv_shown_lead_ = 0;
     mv_turn_at_ = mv_in_at_ = mv_open_at_ = now;
-    mv_walk_.landed = mv_laid_ && mv_dip_at_ < 0 ? 0 : -1;
+    mv_walk_.landed = mv_laid_ && (mv_dip_at_ < 0 || mv_swap_) ? 0 : -1;
     mv_land_at_ = mv_walk_.landed < 0 ? -1 : now;
     mv_leave(now);
     for (MvSlot& s : mv_page_)
@@ -15665,6 +15713,8 @@ int64_t Saver::mv_raw(int64_t now) const { return pos_at_ ? pos_at_(now) : pos_ 
 
 int Saver::mv_ground_a(int64_t now) const
 {
+    if (!mv_in_ && mv_dip_at_ < 0)
+        return 0;
     int64_t half = ms(tok::motion_backdropFade) / 2;
     if (mv_up_at_ >= 0)
         return half > 0 ? (int)std::clamp<int64_t>((now - mv_up_at_) * 256 / half, 0, 256) : 256;
@@ -15890,12 +15940,14 @@ void Saver::mv_step(int64_t now)
         mv_clk_run_ = run;
     }
     int64_t half = ms(tok::motion_backdropFade) / 2;
-    if (mv_dip_at_ >= 0 && now >= mv_dip_at_ + half) {
+    if (mv_dip_at_ >= 0 && !mv_swap_ && now >= mv_dip_at_ + half) {
         bool held = mv_g_ != nullptr;
         mv_drop_ground();
         if (held && freed_)
             freed_();
     }
+    if (mv_g_ && !mv_in_ && mv_dip_at_ < 0)
+        mv_up_at_ = std::max(mv_up_at_, now);
     if (mv_up_at_ >= 0 && now >= mv_up_at_ + half)
         mv_up_at_ = -1;
     if (mv_turn_at_ >= 0 && now >= mv_turn_at_ + ms(tok::motion_backdropFade))
@@ -23461,6 +23513,7 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
     }
     bool half = id >= kMvHalf && id < kMvHalf + kMvHalves;
     const Image* g = id == kMvGround || id == kMvShot || half ? mv_g_.get() : nullptr;
+    g = half && !g ? mv_soon_.get() : g;
     if (!g || g->w <= 0 || g->h <= 0 || g->mem.size() != (size_t)g->w * g->h)
         return false;
     Pix* px = const_cast<Pix*>(g->mem.data());
@@ -23476,6 +23529,7 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
         int cut = g->w / 2, x = id == kMvHalf ? 0 : cut - 1;
         r.s = Surface{px + x, g->w, id == kMvHalf ? cut + 1 : g->w - x, g->h};
         r.ox = x;
+        r.gen = mv_half_ver_;
         r.bind = LayerBind::Still;
     }
     return true;
@@ -26034,15 +26088,15 @@ void Saver::mv_sheet(const Frame& in, Frame& out, int64_t now, uint16_t layer)
         bool grey = o.layer == kMvGrey && mv_g_ && o.src.x1 == mv_g_->w;
         if (o.kind == OpKind::Quad && (o.layer == kMvGround || o.layer == kMvShot || grey)) {
             for (Seam side : {Seam::Left, Seam::Right})
-                if (Op* q = add(o)) {
+                if (Op* q = mv_in_ ? add(o) : nullptr) {
                     bool left = side == Seam::Left;
                     q->layer = (uint16_t)(kMvHalf + !left);
-                    q->version = mv_gen_;
+                    q->version = mv_half_ver_;
                     (left ? q->src.x1 : q->src.x0) = o.src.x1 / 2;
                     q->seam = side;
                     q->luma = grey;
                 }
-            if (o.blend == Blend::Copy && o.a < 256)
+            if (o.blend == Blend::Copy && (o.a < 256 || !mv_in_))
                 out.ground = o.rgb;
             continue;
         }

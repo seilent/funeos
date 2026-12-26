@@ -15027,6 +15027,7 @@ void App::mv_tick(int64_t now)
             mv_map_.clear();
             mv_fail_ = 0;
             mv_img_set_ = false;
+            saver_.mv_swap_end(now);
         }
     }
     auto keep = [this](bool on) {
@@ -16713,12 +16714,18 @@ void App::saver_strips(int64_t now)
             backend_.copy_slim(0);
         }
         sv_early_ = early;
+        mv_halves_early(idle && !early);
         if (idle)
             np_.stage(NowPlaying::kStageSaver, g && saver_blur_ground() ? g : nullptr);
         words_back();
         saver_.strips_step(now, backend_.cells_done());
         return;
     }
+    mv_ground_in();
+    if (std::exchange(mv_early_, 0))
+        backend_.warm_slim(false, false);
+    if (!mv)
+        saver_.mv_halves(nullptr);
     sv_copy_ = false;
     if (std::exchange(sv_early_, 0)) {
         backend_.warm_slim(false, false);
@@ -16736,7 +16743,8 @@ void App::saver_strips(int64_t now)
         words_lend();
         saver_.strips_open();
     }
-    if (fresh || !std::equal(pics, pics + 2, saver_pics_)) {
+    const bool miss = mv && n && (backend_.warm_miss(pics[0]) || backend_.warm_miss(pics[1]));
+    if (fresh || miss || !std::equal(pics, pics + 2, saver_pics_)) {
         std::copy(pics, pics + 2, saver_pics_);
         backend_.cells_hold(saver_src_, pics, n);
     }
@@ -16779,6 +16787,40 @@ void App::saver_strips(int64_t now)
     backend_.cells_spent(room - left);
     uint16_t np[kSvIds];
     backend_.cells_post(true, np, sv_over() ? sv_np_ids(np) : 0);
+}
+
+void App::mv_ground_in()
+{
+    if constexpr (kMvGpu) {
+        const uint32_t ver = mv_gpu() ? saver_.mv_half_ver() : 0;
+        saver_.mv_ground_in(!ver || (backend_.layer_whole(Saver::kMvHalf, ver) &&
+                                     backend_.layer_whole(Saver::kMvHalf + 1, ver)));
+    }
+}
+
+void App::mv_halves_early(bool idle)
+{
+    if constexpr (kMvGpu) {
+        const bool on = idle && backend_.gpu_on() && phase_ == Phase::Np && mv_ahead() && mv_img_ && mv_img_set_ &&
+                        mv_img_key_ == mv_key();
+        saver_.mv_halves(on ? mv_img_ : nullptr);
+        if (const uint32_t ver = saver_.mv_half_ver(); on && std::exchange(mv_early_, ver) != ver) {
+            const uint16_t ids[] = {Saver::kMvHalf, Saver::kMvHalf + 1};
+            backend_.warm_layers(WarmBy::SaverText, fd::Warm::Rest, &saver_src_, ids, 2);
+        } else if (!on && std::exchange(mv_early_, 0) && !sv_early_) {
+            backend_.cells_drop();
+        }
+    }
+}
+
+Frame& App::mv_sheet(Frame& f, int64_t now)
+{
+    if (!mv_gpu())
+        return f;
+    if (!mv_fr_)
+        mv_fr_ = std::make_unique<Frame>();
+    saver_.mv_sheet(f, *mv_fr_, now, kSaverText);
+    return *mv_fr_;
 }
 
 void App::strips_put(int64_t& budget)
@@ -19176,25 +19218,22 @@ void App::draw_mv(int64_t now, Presenter& p)
     Frame& f = saver_fr_;
     f.reset(palette(dark_scheme()).bg, "mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
-    const bool gpu = mv_gpu();
-    if (gpu)
-        saver_.mv_probe(p.show_at(now), Saver::kMvTail + Saver::kMvMore);
     mv_frame_ops(f, p.show_at(now), a, Saver::kMvTail);
     saver_tail(f, now);
-    if (gpu) {
-        if (!mv_fr_)
-            mv_fr_ = std::make_unique<Frame>();
-        saver_.mv_sheet(f, *mv_fr_, now, kSaverText);
-    }
-    saver_show(gpu ? *mv_fr_ : f, p, now, gpu, gpu ? &f : nullptr);
+    Frame& g = mv_sheet(f, now);
+    saver_show(g, p, now, &g != &f, &g != &f ? &f : nullptr);
     saver_.drew(now);
 }
 
 void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail)
 {
+    tail += kMvGpu ? Saver::kMvMore : 0;
+    mv_ground_in();
+    if (mv_gpu())
+        saver_.mv_probe(at, tail);
     saver_.mv_mix_step(at, a);
     uint16_t op = saver_.mv_ground_ops(f, at, kMvOp, kMvOpEnd, a), ground = op;
-    if (mv_ask_ns_ && saver_.mv_ground_image() && saver_.mv_ground_key() == mv_ask_key_) {
+    if (mv_ask_ns_ && saver_.mv_ground_shown() && saver_.mv_ground_key() == mv_ask_key_) {
         log_info("funeos: mv ground %016llx on screen %.1f ms after the ask\n", (unsigned long long)mv_ask_key_,
                  (prof::mono_ns() - mv_ask_ns_) / 1e6);
         mv_ask_ns_ = 0;
@@ -19211,7 +19250,7 @@ void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail)
             o->a = 256 - a;
         }
     if (!card)
-        saver_.mv_ops(f, at, a, op, kMvOpEnd, tail + (kMvGpu ? Saver::kMvMore : 0));
+        saver_.mv_ops(f, at, a, op, kMvOpEnd, tail);
 }
 
 bool App::lock_pending() const { return off_ && lock_armed_ && lock_on() && !storage_; }
@@ -38896,7 +38935,8 @@ void App::tick_at(int64_t now, bool frame_only)
     rt.spare = rest_tick_ ? band_spare() : 0;
     rt.landed = fonts_.landed();
     rows_first(now);
-    backend_.warm_slim(sv_early_ != 0, sv_early_ && sv_calm(now));
+    const bool slim = sv_early_ || mv_early_;
+    backend_.warm_slim(slim, slim && sv_calm(now));
     backend_.rest_step(rt);
     home_aside_land(now);
     if (!style_on()) {
@@ -64143,7 +64183,9 @@ void App::vol_ops(int64_t now, Presenter& p)
     Rect mark = std::exchange(words_dirty_, false) ? Rect{mx, my, mx + 1, my + 1} : Rect{};
     o.extra = page_full_ ? kScreen : mark;
     page_full_ = false;
-    fd::Shown shown = show(over_fr_, hud_src(false), p, now, h, o);
+    Frame& f = drew && mv_behind() ? mv_sheet(over_fr_, now) : over_fr_;
+    o.plain = &f != &over_fr_ ? &over_fr_ : nullptr;
+    fd::Shown shown = show(f, hud_src(false), p, now, h, o);
     if (mini_ && shown != fd::Shown::Held)
         toast_drawn_ = drawn;
     if (drew)

@@ -3913,6 +3913,9 @@ private:
     void saver_tail(Frame& f, int64_t at);
     void saver_show(Frame& f, Presenter& p, int64_t now, bool gpu = kSaverGpu, Frame* plain = nullptr);
     bool mv_gpu() const { return kMvGpu && saver_.mv() && saver_.strips_on() && backend_.gpu_on(); }
+    void mv_halves_early(bool idle);
+    void mv_ground_in();
+    Frame& mv_sheet(Frame& f, int64_t now);
     void saver_black(int64_t now);
     int64_t sv_waited(int64_t now) const;
     void saver_form();
@@ -6560,7 +6563,7 @@ private:
     uint8_t sv_np_drew_ = 0;
     int sv_text_on_ = -1, sv_art_on_ = -1;
     bool sv_np_late_ = false, sv_np_zoom_ = false;
-    uint32_t sv_early_ = 0;
+    uint32_t sv_early_ = 0, mv_early_ = 0;
     int sv_in_ = 0;
     bool sv_strip_ = true;
     bool sv_copy_ = false, sv_fade_on_ = false, sv_page_owed_ = false;

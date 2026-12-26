@@ -2745,7 +2745,7 @@ bool not_read_tracks(const Snapshot& s, const std::vector<uint32_t>& tracks, con
         if (t >= s.tracks() || s.track(t).path == last)
             continue;
         last = s.track(t).path;
-        if (!s.rel(t, pr)) {
+        if (!s.path(t, pr)) {
             fprintf(stderr, "funeos: library: track %u has no path record, its marks are kept\n", t);
             return true;
         }
@@ -2762,7 +2762,7 @@ bool not_read_scope(const std::vector<std::string>& set, const std::string& dir)
         uint16_t disc;
         if (!d.empty() && disc_dir(d, disc))
             d = dir_part(d);
-        if (d == dir)
+        if (d == dir || d + "/" == dir)
             return true;
     }
     return false;

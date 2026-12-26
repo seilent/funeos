@@ -655,7 +655,7 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
             return false;
         ready_ = s;
         ready_card_ = CardView{gen, gen, dir_, false, adopted, indexed};
-        not_read_ = last_not_read_;
+        not_read_ = all_not_read();
         card_scanned_ = card_scanned_ && !adopted;
         hand_moves();
         newest_.swap(nw);
@@ -679,6 +679,14 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
     return true;
 }
 
+std::vector<std::string> Library::all_not_read() const
+{
+    std::vector<std::string> all = last_not_read_;
+    all.insert(all.end(), area_not_read_.begin(), area_not_read_.end());
+    std::sort(all.begin(), all.end());
+    return all;
+}
+
 void Library::hand_moves()
 {
     bool area = area_ && (ready_ == area_ || (ready_ == join_ && view_whole_));
@@ -689,7 +697,8 @@ void Library::hand_moves()
     join_moves(id_moves_, held_ids_);
     held_moves_.clear();
     held_ids_.clear();
-    ready_card_.scanned = ready_card_.scanned || card_scanned_;
+    if (area_known_ || !area_ || !area_->tracks())
+        ready_card_.scanned = ready_card_.scanned || card_scanned_;
 }
 
 void Library::boot_done()
@@ -794,6 +803,7 @@ std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t ge
 
 std::shared_ptr<const Snapshot> Library::view_of(const std::shared_ptr<const Snapshot>& card)
 {
+    join_due_ = false;
     bool over = area_ && area_->tracks() && card && card->tracks() && !dir_.empty() &&
                 (uint64_t)card->tracks() + area_->tracks() > kJoinMax;
     if (over != join_over_.load()) {
@@ -885,9 +895,22 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
     if (done)
         publish_lists(build_playlists(*next, so.data_dir, so.root, st.playlists, so.fs, st.not_read), gen,
                       view == area_ ? area_->head().paths_stamp : 0, so.data_dir);
+    bool told = false;
     {
         std::lock_guard<std::mutex> l(mu_);
         area_scanning_ = false;
+        if (done) {
+            std::vector<std::string> unread;
+            for (const std::string& e : st.not_read)
+                unread.push_back(so.rel_prefix + (e == "/" ? "" : e));
+            told = unread != area_not_read_;
+            area_not_read_ = std::move(unread);
+        }
+        if (st.error != "cancelled") {
+            told = told || (!area_known_ && card_scanned_);
+            area_known_ = true;
+        }
+        told = told && view_whole_ && !join_due_ && (gen || !cards_);
         if (done && st.not_read.empty())
             area_done_ = area_;
         if (next) {
@@ -912,7 +935,7 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
     cv_.notify_all();
     if (next)
         signal_fd(efd_);
-    if (view != was || (fresh && view == area_))
+    if (view != was || told || (fresh && view == area_))
         publish(view ? view : Snapshot::empty(), gen, false, card != nullptr);
 }
 
@@ -1251,7 +1274,7 @@ void Library::run()
             }
             if (fresh) {
                 ready_ = view;
-                ready_card_ = CardView{gen, gen, dir_, true, false, true};
+                ready_card_ = CardView{gen, gen, dir_, false, false, true};
                 newest_.swap(nw);
                 folders_ = std::move(fs);
                 keys_ = std::move(ks);
@@ -1263,7 +1286,7 @@ void Library::run()
                 join_moves(held_ids_, ids);
                 card_scanned_ = true;
                 hand_moves();
-                not_read_ = st.not_read;
+                not_read_ = all_not_read();
             }
             bool again = st.error == "cancelled" && now_card;
             if (mseq_.scan_open && gen == mseq_.gen && !again) {
@@ -1439,7 +1462,8 @@ bool Library::publish_ids(const std::shared_ptr<const Snapshot>& ids, uint32_t g
         if (!ready_) {
             ready_card_.scanned = false;
             ready_card_.adopted = false;
-            not_read_ = last_not_read_;
+            not_read_ = all_not_read();
+            hand_moves();
         }
         ready_ = ids;
         newest_.swap(nw);

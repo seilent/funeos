@@ -144,6 +144,8 @@ public:
     void hold(const std::vector<std::string>& set)
     {
         for (const std::string& e : set) {
+            if (area_rel(e))
+                continue;
             if (e.empty() || e.back() != '/') {
                 std::string name = m3u_name_key(e);
                 if (const std::vector<size_t>* b = bucket(name))

@@ -5070,8 +5070,10 @@ private:
     void gpu_ahead_owe();
     void gpu_ahead(Presenter& p);
     void menu_scratch();
+    void album_ring_up(int64_t& budget);
 #else
     void arrive_put_drop() { arrive_put_.clear(); }
+    static constexpr void album_ring_up(int64_t&) {}
     static constexpr bool np_touch_due() { return false; }
     static constexpr void np_touch() {}
     void menu_scratch() { layer1_gen_++; }
@@ -5518,6 +5520,13 @@ private:
     Painted album_step(Canvas& c, int oy, int row, fx mix);
     bool album_w7(AlbumPage& ap);
     bool album_press(AlbumPage& ap, const AlbumQuads& q);
+    struct RingHooks : FrameHooks {
+        App& a;
+        bool on;
+        RingHooks(App& app, bool ring) : a(app), on(ring) {}
+        bool fills() const override { return on; }
+        void fill(int64_t& budget) override { a.album_ring_up(budget); }
+    };
     int album_marks(const AlbumPage& ap, const AlbumQuads& q) const;
     void album_lock_note(int rule, int marks, int travel, int64_t now);
     void album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now);

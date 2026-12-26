@@ -61754,6 +61754,20 @@ bool App::album_rest(int64_t& budget)
     return !alb_owed_;
 }
 
+void App::album_ring_up(int64_t& budget)
+{
+    AlbumPage& ap = album_;
+    Scope scope(page_fit(PageId::Album), "album");
+    AlbumQuads q = ap.quads(now_);
+    if (q.press_ring < 0 || !alb_mark_.on || alb_mark_.page != PageId::Album || alb_mark_.gen != layer0_gen_)
+        return;
+    q.press_focused = q.press_focused && !finger_;
+    album_layout(ap, album_ring_h(ap));
+    album_press(ap, q);
+    budget = backend_.window_bytes(budget);
+    pane_put(0, budget);
+}
+
 bool App::album_lag() const
 {
     if (!chrome_ready() || top() != PageId::Album || press_.on || album_.moving(now_))
@@ -64237,7 +64251,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
             list_shown_ = list_ver_;
         return true;
     }
-    FrameHooks hooks;
+    RingHooks hooks(*this, press && !press_short_ && id == PageId::Album);
     list_still_ = list;
     ShowOpts o;
     o.newest = o.timed = list && list_pic_.drawn;

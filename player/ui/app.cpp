@@ -64241,6 +64241,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     list_still_ = list;
     ShowOpts o;
     o.newest = o.timed = list && list_pic_.drawn;
+    o.late_warm = o.late_floor = press;
     fd::Shown s = show(f, rest_src_, p, now, hooks, o);
     list_still_ = false;
     if (o.newest && s == fd::Shown::Gpu)

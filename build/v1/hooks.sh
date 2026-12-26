@@ -40,6 +40,11 @@ hook_kernel() {
             [[ $want == "insmod axp2101.ko "* && $have == "$want" &&
                 $(grep -c . "$u/rootfs/module_driver/axp2101.sh") == 1 ]] ||
                 die "build/v1/rootfs/module_driver/axp2101.sh at DCDC4 1200000 is not the stock axp2101.sh line"
+            want=$(sed 's/[[:space:]]*$//' "$u/rootfs/module_driver/soc_msc.sh")
+            have=$(sed -n '/^insmod soc_msc.ko /,$p' "$repo/build/v1/rootfs/module_driver/soc_msc.sh" |
+                sed 's/\$cd/non-removable/; s/[[:space:]]*$//')
+            [[ $want == "insmod soc_msc.ko "* && $have == "$want" ]] ||
+                die "build/v1/rootfs/module_driver/soc_msc.sh at non-removable is not the stock soc_msc.sh"
             (( $(stat -L -c %s "$(hook_kernel ximage)") <= ximax )) ||
                 die "xImage $(stat -L -c %s "$(hook_kernel ximage)") bytes, the V1 limit is $ximax"
             ;;

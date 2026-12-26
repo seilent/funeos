@@ -233,7 +233,8 @@ if [[ $level == all ]]; then
     echo "check: r1: cst8xx_touch.ko: the CST_R1 build, the V1 build in modules"
     a=$o/ext/r1-aic8800
     rm -rf "$a" "$a-fw" "$o/r1-firmware.new"
-    mkdir -p "$a" "$a-fw" "$o/r1-firmware.new/aic8800D80"
+    rm -rf "$o/firmware/aic8800D80"
+    mkdir -p "$a" "$a-fw" "$o/r1-firmware.new/aic8800D80" "$o/firmware/aic8800D80"
     tar -xzf /aic8800.tar.gz -C "$a" --strip-components=6 --wildcards '*/src/SDIO/driver_fw/driver/aic8800/*'
     tar -xzf /aic8800.tar.gz -C "$a-fw" --strip-components=6 --wildcards '*/src/SDIO/driver_fw/fw/aic8800D80/*'
     for p in "$k"/boards/r1/aic8800/0*.patch; do
@@ -243,6 +244,7 @@ if [[ $level == all ]]; then
         KBUILD_EXTRA_SYMBOLS="$k/boards/r1/aic8800/hiby.symvers" modules
     for m in aic8800_bsp aic8800_btlpm aic8800_fdrv; do
         cp "$a/$m/$m.ko" "$r1mods/"
+        cp "$a/$m/$m.ko" "$mods/"
     done
     syms=$(mips-linux-gnu-objdump -t "$r1mods/aic8800_bsp.ko" "$r1mods/aic8800_fdrv.ko" |
         awk '$NF ~ /^__param_(wlan_mmc_num|gpio_wlan_reg_on|sdio_clock|disable_5g)$/ {print $NF}' | sort | tr '\n' ' ')
@@ -252,6 +254,7 @@ if [[ $level == all ]]; then
     while read -r sum f; do
         [[ $(md5sum < "$a-fw/$f" | cut -c1-32) == "$sum" ]] || { echo "kernel: aic8800D80 $f is not md5 $sum" >&2; exit 1; }
         cp "$a-fw/$f" "$o/r1-firmware.new/aic8800D80/"
+        cp "$a-fw/$f" "$o/firmware/aic8800D80/"
     done < "$k/boards/r1/aic8800/firmware.txt"
     echo "check: r1: aic8800_bsp.ko, aic8800_fdrv.ko: params ${syms% }, $(wc -l < "$k/boards/r1/aic8800/firmware.txt") firmware files"
 fi

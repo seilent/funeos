@@ -1,0 +1,4 @@
+0x00000000	param_gpio_ops	utils	EXPORT_SYMBOL
+0x00000000	ingenic_rtc32k_enable	soc_utils	EXPORT_SYMBOL
+0x00000000	ingenic_rtc32k_disable	soc_utils	EXPORT_SYMBOL
+0x00000000	jzmmc_manual_detect	soc_msc	EXPORT_SYMBOL

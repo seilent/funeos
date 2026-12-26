@@ -3,23 +3,92 @@
 r=${FUNEOS_ROOT:-}
 b=$r/tmp/funeos/funeos-boot
 
-aic8800() {
-    local brd id up item ev x soc
-    read -r brd 2> /dev/null < "$r/etc/funeos/board"
-    [ "$brd" = r1 ] || return 1
+soc_read() {
+    local up item ev x
+    brd=
     id=
+    soc=
+    read -r brd 2> /dev/null < "$r/etc/funeos/board"
     while read -r up item ev x; do
         [ "$item" != socid ] || id=$ev
     done 2> /dev/null < "$b"
     case $id in
         0x4a00) soc=X1600EN ;;
         0x4900) soc=X1600HN ;;
-        *) return 1 ;;
     esac
+}
+
+aic_row() {
+    local up x
     read up x < /proc/uptime
     echo "$up aic8800 $soc $id" >> "$b" ||
         echo "funeos-mod: aic8800 $soc $id row not written" 2> /dev/null >> "$r/dev/kmsg"
     return 0
+}
+
+aic8800() {
+    [ "$brd" = r1 ] && [ -n "$soc" ] && aic_row
+}
+
+new_chip() {
+    [ "$brd" = v1 ] || return 1
+    case $id in
+        '' | unread | 0x0a00) return 1 ;;
+    esac
+    return 0
+}
+
+sdio_vendor() {
+    local f v
+    for f in "$r"/sys/bus/sdio/devices/mmc0:*/vendor; do
+        v=
+        read -r v 2> /dev/null < "$f"
+        case $v in
+            0x02d0) ven=bcm ;;
+            0xc8a1 | 0x5449) ven=aic ;;
+            *) continue ;;
+        esac
+        return 0
+    done
+    return 1
+}
+
+sdio_gone() {
+    local f
+    for f in "$r"/sys/bus/sdio/devices/mmc0:*; do
+        [ ! -e "$f" ] || return 1
+    done
+    return 0
+}
+
+pick() {
+    local ven=none n=0 up x
+    if insmod radio_probe.ko wlan_mmc_num=0 gpio_wlan_reg_on=PA19; then
+        while ! sdio_vendor && [ $n -lt 50 ]; do
+            sleep 0.1
+            n=$((n + 1))
+        done
+        n=0
+        rmmod radio_probe || ven=stuck
+        while [ $ven != stuck ] && ! sdio_gone; do
+            [ $n -lt 50 ] || ven=stuck
+            sleep 0.1
+            n=$((n + 1))
+        done
+    else
+        ven=unread
+    fi
+    [ $ven != aic ] || soc=${soc:-X1600} aic_row
+    read up x < /proc/uptime
+    case $ven in
+        bcm | aic) ;;
+        *)
+            echo "$up $1 end 1" >> "$b"
+            echo "funeos-mod: SoC $id, radio $ven, no Wi-Fi and Bluetooth" 2> /dev/null >> "$r/dev/kmsg"
+            ;;
+    esac
+    echo "$up sdio end $ven" >> "$b"
+    [ $ven != bcm ] || radio "$1"
 }
 
 radio() {
@@ -41,11 +110,20 @@ radio() {
 
 [ "$1" = boot ] || { echo "usage: funeos-mod boot" >&2; exit 2; }
 cd "$r/module_driver" || exit 0
+go=radio
+brd=
+id=
+soc=
 while read -r stage f kind x; do
     [ "$stage" = boot ] || continue
     if [ "$kind" = radio ]; then
         aic8800 && continue
-        radio "$f" < /dev/null > /dev/null 2>&1 &
+        if new_chip; then
+            read up x < /proc/uptime
+            echo "$up sdio start $id" >> "$b"
+            go=pick
+        fi
+        $go "$f" < /dev/null > /dev/null 2>&1 &
         read up x < /proc/uptime
         echo "$up $f start $!" >> "$b"
         continue
@@ -55,6 +133,10 @@ while read -r stage f kind x; do
     read up x < /proc/uptime
     echo "$up $f end $rc" >> "$b"
     [ $rc = 0 ] || echo "funeos-mod: $f rc $rc" 2> /dev/null >> "$r/dev/kmsg"
+    if [ "$f" = axp2101.sh ]; then
+        soc_read
+        ! new_chip || ( setsid -- nice -n 19 sh "$r/usr/libexec/funeos-startrec" run < /dev/null > /dev/null 2>&1 & )
+    fi
     [ "$f" = tcs1421.sh ] && [ $rc = 0 ] || continue
     echo Sink 2> /dev/null > "$r/sys/devices/platform/tcs1421/tcs1421_cfg" && continue
     read up x < /proc/uptime

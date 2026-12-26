@@ -29,6 +29,7 @@ case $board in
 esac
 aic=
 [ "$board" = r1 ] && [ -e "$r/tmp/funeos/funeos.aic8800" ] && aic=1
+[ "$board" = v1 ] && [ -e "$r/tmp/funeos/funeos.aic8800" ] && aic=1
 qc=
 [ "$board" = m500 ] && qc=1
 wl=30b40000.mmc

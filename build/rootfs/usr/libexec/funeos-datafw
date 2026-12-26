@@ -821,7 +821,7 @@ copy_logs() {
     [ $pipe = 0 ] || mkdir "$p" || return 1
     for f in "$d/crash.log" "$d/crash.log.1" "$d/hang.log" "$d/hang.log.1" "$t/funeos.log" "$t/funeos.log.1" \
         "$t/funeos-boot" "$t/funeos-kernel-state" "$d/runs" "$d/crashnet" "$d/crashnet.build" \
-        "$d/cardfw.flashed"; do
+        "$d/cardfw.flashed" "$d/startrec" "$d/startrec.failed"; do
         one "$f" "$p/${f##*/}" "$c" || return 1
     done
     one "$d/crash.rec" "$p/crash.rec" "$c" || return 1

@@ -2927,6 +2927,7 @@ void Engine::output_loop()
         live = lv;
         live_paced = (r->fmt.pad & kLivePaced) != 0;
         if (live) {
+            blk_bypass = false;
             first_due = true;
             first_based = false;
         }

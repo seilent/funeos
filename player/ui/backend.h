@@ -131,6 +131,11 @@ template <class P, class = void> inline constexpr bool kRowsOut = false;
 template <class P>
 inline constexpr bool kRowsOut<P, std::void_t<decltype(std::declval<P&>().rows_out())>> = board::kRowsOut;
 
+template <class P, class = void> inline constexpr bool kTilesOut = false;
+template <class P>
+inline constexpr bool kTilesOut<P, std::void_t<decltype(std::declval<P&>().changed(std::declval<PanelTiles&>()))>> =
+    true;
+
 class CpuBackend {
 public:
     static constexpr bool kWarm = false;
@@ -333,6 +338,8 @@ private:
         const FrameSources* src = nullptr;
         std::vector<uint16_t> ids;
     };
+    static constexpr int kStills = 4;
+    template <class P> void tell(P& p, bool all, const DamageList& parts, uint32_t was);
     void place();
     void place(const WarmSet& s, uint16_t id);
     void shed_own();
@@ -341,6 +348,9 @@ private:
     Frame fr_[2];
     int fi_ = 0;
     Rect pend_, owed_;
+    Rect stills_[kStills];
+    int still_n_ = 0;
+    uint32_t take_ = 0;
     FrameScratch sc_;
     int64_t band_ns_ = 0;
     uint32_t draws_ = 0;

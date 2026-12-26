@@ -1917,25 +1917,27 @@ int cut_rects(Rect clip, const Rect* cov, int nc, Rect* out)
     return n;
 }
 
+Rect solid_rect(const Op& c, const FrameSources& src, Rect clip)
+{
+    LayerRef l;
+    Rect r;
+    if (c.a < 256 || c.over_of)
+        return {};
+    if (c.kind == OpKind::Fill && !c.layer)
+        r = c.src;
+    else if (c.kind == OpKind::Quad && (c.blend == Blend::Copy || c.blend == Blend::Over) && src.layer(c.layer, l) &&
+             (l.fmt == LayerFmt::Solid || l.fmt == LayerFmt::Opaque) && !l.keyed && px_translate(c.xf) &&
+             c.sample == Sample::Nearest)
+        r = shift(c.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h}), c.xf.x, c.xf.y);
+    return r.intersect(c.clip.intersect(kScreen)).intersect(clip);
+}
+
 void plan_cover(const Frame& f, const FrameSources& src, const bool* top, Rect clip, Plan& pl)
 {
     Rect cov[kMixCovers];
     int nc = 0;
     for (int j = pl.m1; j < f.n && nc < kMixCovers; j++) {
-        const Op& c = f.ops[j];
-        LayerRef l;
-        Rect r;
-        if (!top[j] || c.a < 256)
-            continue;
-        if (c.kind == OpKind::Fill && !c.layer)
-            r = c.src;
-        else if (c.kind == OpKind::Quad && (c.blend == Blend::Copy || c.blend == Blend::Over) &&
-                 src.layer(c.layer, l) && (l.fmt == LayerFmt::Solid || l.fmt == LayerFmt::Opaque) && !l.keyed &&
-                 px_translate(c.xf) && c.sample == Sample::Nearest)
-            r = shift(c.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h}), c.xf.x, c.xf.y);
-        else
-            continue;
-        r = r.intersect(c.clip.intersect(kScreen)).intersect(clip);
+        Rect r = top[j] ? solid_rect(f.ops[j], src, clip) : Rect{};
         if (!r.empty())
             cov[nc++] = r;
     }
@@ -4150,7 +4152,8 @@ size_t FrameScratch::bytes() const
         n += fresh->bytes();
     if (flat)
         n += flat->bytes();
-    n += (inked.x0.capacity() + inked.x1.capacity()) * sizeof(int16_t);
+    for (const auto* v : {&inked.x0, &inked.x1, &inked.w0, &inked.w1})
+        n += v->capacity() * sizeof(int16_t);
     n += table_bytes(*this) + stale.capacity() * sizeof(stale[0]) +
          (row_cover.capacity() + row_fuse.capacity() + row_under.capacity() + row_fill.capacity() + row_k.capacity()) +
          row_g.capacity() * sizeof(Pix) +
@@ -4268,7 +4271,7 @@ template <class F> void FrameScratch::each_vec(F&& f)
     f(skip);
     for (auto* v : {&map_x, &map_y, &map2_x, &map2_y, &lane_at, &over_x, &over_y})
         f(*v);
-    for (auto* v : {&inked.x0, &inked.x1, &col_q, &col_y0, &col_y1})
+    for (auto* v : {&inked.x0, &inked.x1, &inked.w0, &inked.w1, &col_q, &col_y0, &col_y1})
         f(*v);
     f(stale);
     for (auto* v : {&row_cover, &row_fuse, &row_under, &row_fill, &row_k})
@@ -5314,6 +5317,55 @@ Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src,
     return damage_of(prev, next, src, sc.walks->prev, sc.walks->next, out);
 }
 
+int frame_still([[maybe_unused]] const Frame& prev, [[maybe_unused]] const Frame& next,
+                [[maybe_unused]] const FrameSources& src, [[maybe_unused]] const FrameScratch& sc,
+                [[maybe_unused]] Rect* out, [[maybe_unused]] int cap)
+{
+    int n = 0;
+#ifndef FD_RESCUE
+    const Walk &pw = sc.walks->prev, &nw = sc.walks->next;
+    auto kept = [&](const Entry& p, const Entry& e, Rect r) {
+        const Op &a = prev.ops[p.op], &b = next.ops[e.op];
+        if (p.depth || e.depth || b.over_of || (b.kind == OpKind::Fill && b.layer) || !a.same(b))
+            return false;
+        Rect d;
+        return a.version == b.version ||
+               (b.kind == OpKind::Quad && b.bounds.empty() && src.damage(b.layer, a.version, b.version, d) &&
+                sampled(b, d.intersect(b.src)).intersect(b.clip).intersect(r).empty());
+    };
+    auto clear = [&](const Entry& p, const Entry& e, Rect r) {
+        int last = p.op;
+        for (int i = 0; i < nw.nl; i++) {
+            const Entry& o = nw.leaves[i];
+            if (o.op <= e.op || o.b.intersect(r).empty())
+                continue;
+            const Entry* q = find(pw.leaves, pw.nl, o.key);
+            if (!q || q->op <= last || !kept(*q, o, r))
+                return false;
+            last = q->op;
+        }
+        for (int i = 0; i < pw.nl; i++) {
+            const Entry& o = pw.leaves[i];
+            if (o.op <= p.op || o.b.intersect(r).empty())
+                continue;
+            const Entry* q = find(nw.leaves, nw.nl, o.key);
+            if (!q || q->op <= e.op || !kept(o, *q, r))
+                return false;
+        }
+        return true;
+    };
+    for (int i = 0; i < nw.nl && n < cap; i++) {
+        const Entry& e = nw.leaves[i];
+        const Op& o = next.ops[e.op];
+        Rect r = e.depth ? Rect{} : solid_rect(o, src, kScreen);
+        const Entry* p = r.empty() ? nullptr : find(pw.leaves, pw.nl, e.key);
+        if (p && !p->depth && prev.ops[p->op].same(o) && prev.ops[p->op].version == o.version && clear(*p, e, r))
+            out[n++] = r;
+    }
+#endif
+    return n;
+}
+
 bool FrameSources::extent_at(uint16_t id, uint32_t, PaintedExt& e) const { return extent(id, e); }
 
 void DamageLog::add(uint32_t from, uint32_t to, Rect r) { add(from, to, &r, 1); }
@@ -5560,6 +5612,8 @@ void ink_write(const Frame& f, const Tgt& t, FrameScratch& sc, bool held)
         n += k.x1[y] > k.x0[y] ? (uint64_t)(k.x1[y] - k.x0[y]) : 0;
     sc.ground_inked += n;
     sc.ground_of += (uint64_t)t.s.w * h;
+    k.w0.swap(k.x0);
+    k.w1.swap(k.x1);
     k.x0.assign(h, (int16_t)t.s.w);
     k.x1.assign(h, 0);
     Rect clip = t.clip.intersect(t.s.rect());
@@ -5573,6 +5627,10 @@ void ink_write(const Frame& f, const Tgt& t, FrameScratch& sc, bool held)
             k.x0[(size_t)y] = (int16_t)std::min((int)k.x0[(size_t)y], b.x0);
             k.x1[(size_t)y] = (int16_t)std::max((int)k.x1[(size_t)y], b.x1);
         }
+    }
+    for (size_t y = 0; held && y < h; y++) {
+        k.w0[y] = std::min(k.w0[y], k.x0[y]);
+        k.w1[y] = std::max(k.w1[y], k.x1[y]);
     }
     k.px = t.s.px;
     k.w = t.s.w;

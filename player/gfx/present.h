@@ -88,10 +88,66 @@ struct PresentCall {
 
 struct PaceFrame {
     int64_t spin_ns = -1, wake_ns = -1, gate_ns = 0, late_path_ns = 0;
-    bool late = false, unlocked = false, missed = false, heavy = false, deferred = false;
+    bool late = false, unlocked = false, missed = false, heavy = false;
     int risky = 0, gates = 0, dropped = 0;
     int late_path = 0, path_waited = 0, path_started = 0, path_quick = 0, path_none = 0, path_ontime = 0;
     int path_early = 0;
+};
+
+struct PanelTiles {
+    static constexpr int kSide = 8, kCols = (kPortraitW + kSide - 1) / kSide, kRows = (kPortraitH + kSide - 1) / kSide;
+    uint64_t row[kRows] = {};
+
+    static uint64_t cols(int c0, int c1) { return c1 > c0 ? (~0ull >> (64 - (c1 - c0))) << c0 : 0; }
+    void add(Rect r)
+    {
+        r = r.intersect(kScreen);
+        if (r.empty())
+            return;
+        uint64_t m = cols(r.x0 / kSide, (r.x1 + kSide - 1) / kSide);
+        for (int y = r.y0 / kSide; y < (r.y1 + kSide - 1) / kSide; y++)
+            row[y] |= m;
+    }
+    void cut(Rect r)
+    {
+        r = r.intersect(kScreen);
+        if (r.empty())
+            return;
+        uint64_t m = cols((r.x0 + kSide - 1) / kSide, r.x1 / kSide);
+        for (int y = (r.y0 + kSide - 1) / kSide; y < r.y1 / kSide; y++)
+            row[y] &= ~m;
+    }
+    void add(const PanelTiles& t)
+    {
+        for (int y = 0; y < kRows; y++)
+            row[y] |= t.row[y];
+    }
+    void keep(const PanelTiles& t)
+    {
+        for (int y = 0; y < kRows; y++)
+            row[y] &= t.row[y];
+    }
+    int count(uint64_t of = ~0ull) const
+    {
+        int n = 0;
+        for (uint64_t r : row)
+            n += __builtin_popcountll(r & of);
+        return n;
+    }
+    Rect bounds() const
+    {
+        uint64_t any = 0;
+        int y0 = kRows, y1 = 0;
+        for (int y = 0; y < kRows; y++)
+            if (row[y]) {
+                any |= row[y];
+                y0 = std::min(y0, y);
+                y1 = y + 1;
+            }
+        if (!any)
+            return {};
+        return {__builtin_ctzll(any) * kSide, y0 * kSide, (64 - __builtin_clzll(any)) * kSide, y1 * kSide};
+    }
 };
 
 class RotPresenter {
@@ -170,6 +226,7 @@ public:
     void begin_full() {}
     void begin_cover(Rect) {}
     bool keeps_last() const { return true; }
+    void changed(const PanelTiles& t);
     void present(Rect portrait_dirty);
     void present_warp() { present(kScreen); }
     void present_turn() { present(kScreen); }
@@ -185,10 +242,10 @@ private:
     bool start();
     static void* entry(void* self);
     void run();
-    void copy_rows(Rect mem);
+    void copy_tiles(PanelTiles& t, Rect mem, bool solid);
     void post();
     void pan();
-    void page_post(Rect mem);
+    void page_post();
     bool te_on() const { return pace_ == Pace::Te && fd_ >= 0 && !two_; }
     int64_t clock_now() const;
     int64_t clock_cpu() const;
@@ -215,8 +272,11 @@ private:
     void rest_learn(int64_t l);
     bool acquire(bool cpu);
     void wrote(int r0, int r1, Rect mem);
-    bool heavy(Rect mem) const;
-    bool burst(Rect mem);
+    bool heavy() const;
+    int64_t early(Rect mem, Rect asked) const;
+    void burst(Rect mem);
+    int64_t start_gate(Rect mem, int64_t l) const;
+    int64_t wait_to(int64_t at);
     void write(Rect mem);
     int64_t gate(int row_end, int64_t l) const;
     void te_reset();
@@ -267,8 +327,8 @@ private:
     int work_slot_ = -1;
     int64_t copy_ns_ = 0;
     int64_t kpx_ns_ = 51200;
-    bool heavy_last_ = false;
-    Rect pending_{};
+    int64_t early_ = 0, px_ = 0;
+    bool solid_ = false;
     PaceFrame pf_;
     int fd_ = -1;
     FbIoctl io_ = nullptr;
@@ -281,7 +341,7 @@ private:
     int shown_ = 0;
     int flying_ = -1;
     uint32_t* page_[2] = {};
-    Rect owed_[2] = {};
+    PanelTiles owed_[2];
     std::mutex mu_;
     std::condition_variable cv_;
     pthread_t tid_{};
@@ -299,7 +359,11 @@ private:
     int show_lead_ms_ = 0;
     bool scope_ = false;
     bool held_ = false;
-    Rect dirty_{};
+    PanelTiles dirty_, changed_;
+    Rect asked_{}, whole_{};
+    bool parts_ = false;
+    uint32_t shown_takes_ = 0, changed_take_ = 0;
+    bool any_shown_ = false, changed_on_ = false;
     S back_;
     SurfaceT<X888, Rot> fb_;
 };

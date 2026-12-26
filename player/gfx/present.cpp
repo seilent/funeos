@@ -84,9 +84,8 @@ constexpr int64_t kSpinWall = 100000000;
 constexpr int64_t kTeTMin = 16300000, kTeTMax = 17000000;
 constexpr int64_t kTeDMin = 8500000;
 constexpr int64_t kTeConfirm = kTePoll + kTeEdge + kTeDMax - kTeDMin;
-constexpr int64_t kTeLightGap = 500000;
-constexpr int64_t kTeGateWait = 200000;
 constexpr int64_t kTeWake = 300000;
+constexpr int64_t kTeLightGap = 500000;
 constexpr int kTeBand = 16;
 constexpr int64_t kTeFresh = 16;
 constexpr int64_t kTeKeep = 24;
@@ -94,7 +93,23 @@ constexpr int64_t kTeRestKeep = 72;
 constexpr int64_t kTeKeepEdge = 700000;
 constexpr int64_t kTeHomeW = 3300000, kTeHomeG = 940000, kTeHomeLo = 2500000, kTeHomeR = 2100000;
 constexpr int64_t kTeHeavyEdge = 1000000;
+constexpr int64_t kTeHeavyCopy = 3000000;
+constexpr int64_t kTeSolid = 12;
 constexpr int kLineCap = 16;
+
+static_assert(kTurnBand == PanelTiles::kSide && kTeBand % PanelTiles::kSide == 0);
+static_assert(kPortraitW % PanelTiles::kSide == 0 && kPortraitH % PanelTiles::kSide == 0 && PanelTiles::kCols < 64);
+
+uint64_t tile_cols(Rect mem)
+{
+    return PanelTiles::cols((kMemH - mem.y1) / PanelTiles::kSide,
+                            (kMemH - mem.y0 + PanelTiles::kSide - 1) / PanelTiles::kSide);
+}
+
+int64_t tile_px(const PanelTiles& t, Rect mem)
+{
+    return (int64_t)t.count(tile_cols(mem)) * PanelTiles::kSide * PanelTiles::kSide;
+}
 
 int64_t cpu_ns()
 {
@@ -213,7 +228,8 @@ bool RotPresenter::attach(int fd, FbIoctl io, void* map)
         page_[0] = (uint32_t*)map_;
         page_[1] = (uint32_t*)((char*)map_ + page);
         shown_ = var_.yoffset >= var_.yres ? 1 : 0;
-        owed_[0] = owed_[1] = Rect{0, 0, kMemW, kMemH};
+        owed_[0].add(kScreen);
+        owed_[1].add(kScreen);
     }
     var_.yoffset = 0;
     fb_ = {(uint32_t*)map_, kMemW};
@@ -304,12 +320,26 @@ std::string RotPresenter::describe() const
     return std::string("warp") + k + (two_ ? " (pages)" : "") + (fd_ < 0 ? " (memory)" : "");
 }
 
-void RotPresenter::copy_rows(Rect m)
+void RotPresenter::copy_tiles(PanelTiles& t, Rect m, bool solid)
 {
     if (m.empty())
         return;
     prof::Scope pc(prof::Copy);
-    turn_rows(fb_, back_, m, band_.data());
+    constexpr int s = PanelTiles::kSide;
+    uint64_t in = tile_cols(m);
+    if (solid) {
+        turn_rows(fb_, back_, m, band_.data());
+        return;
+    }
+    for (int y = m.x0 / s; y < (m.x1 + s - 1) / s; y++) {
+        uint64_t left = t.row[y] & in;
+        t.row[y] &= ~in;
+        while (left) {
+            int c0 = __builtin_ctzll(left), c1 = c0 + __builtin_ctzll(~(left >> c0));
+            left &= ~PanelTiles::cols(c0, c1);
+            turn_rows(fb_, back_, {y * s, kMemH - c1 * s, y * s + s, kMemH - c0 * s}, band_.data());
+        }
+    }
 }
 
 void RotPresenter::pan()
@@ -724,10 +754,14 @@ void RotPresenter::wrote(int r0, int r1, Rect m)
         seam_.wrote(seam_.ctx, r0, r1, m.x1 - m.x0);
 }
 
-bool RotPresenter::heavy(Rect m) const
+bool RotPresenter::heavy() const { return px_ * kpx_ns_ / 1024 > kTeHeavyCopy; }
+
+int64_t RotPresenter::early(Rect m, Rect asked) const
 {
-    int64_t w = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0) * kpx_ns_ / 1024;
-    return w > te_t_ - kTeDMax - kTeLightGap;
+    int64_t box = (int64_t)(asked.y1 - asked.y0) * (asked.x1 - asked.x0) * kpx_ns_ / 1024;
+    if (box > te_t_ - kTeDMax - kTeLightGap)
+        return kTeWake - kTeLead - gate(kTeBand, 0);
+    return heavy() ? kTeWake - kTeLead - start_gate(m, 0) : 0;
 }
 
 int64_t RotPresenter::gate(int row_end, int64_t l) const
@@ -738,15 +772,50 @@ int64_t RotPresenter::gate(int row_end, int64_t l) const
 void RotPresenter::write(Rect m)
 {
     int64_t a = clock_now();
-    copy_rows(m);
+    copy_tiles(dirty_, m, solid_);
     wrote(m.y0, m.y1, m);
     copy_ns_ = clock_now() - a;
-    int64_t px = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0);
-    if (px >= 4096 && !seam_.wrote)
-        kpx_ns_ += (copy_ns_ * 1024 / px - kpx_ns_) / 8;
+    if (px_ >= 4096 && !seam_.wrote)
+        kpx_ns_ += (copy_ns_ * 1024 / px_ - kpx_ns_) / 8;
 }
 
-bool RotPresenter::burst(Rect m)
+int64_t RotPresenter::start_gate(Rect m, int64_t l) const
+{
+    int n[PanelTiles::kCols] = {};
+    for (uint64_t r : dirty_.row)
+        for (int c = 0; r && !solid_; c++, r >>= 1)
+            n[c] += (int)(r & 1);
+    constexpr int t = PanelTiles::kSide;
+    int64_t s = INT64_MIN, cost = 0;
+    for (int b0 = m.y0; b0 < m.y1;) {
+        int b1 = std::min(m.y1, (b0 / kTeBand + 1) * kTeBand);
+        s = std::max(s, gate(b1, l) - cost);
+        int64_t px = solid_ ? (int64_t)(b1 - b0) * (m.x1 - m.x0) : 0;
+        for (int r = b0; r < b1 && !solid_; r += t)
+            px += n[(kMemH - r) / t - 1] * t * t;
+        cost += px * kpx_ns_ / 1024 * 15 / 16;
+        b0 = b1;
+    }
+    return s;
+}
+
+int64_t RotPresenter::wait_to(int64_t at)
+{
+    int64_t t0 = clock_now();
+    if (t0 >= at)
+        return 0;
+    prof::Scope pw(prof::Wait);
+    if (seam_.sleep_until)
+        clock_sleep(at);
+    else if (at - kTeWake > t0)
+        clock_sleep(at - kTeWake);
+    while (clock_now() < at) {
+    }
+    wait_ns_ += clock_now() - t0;
+    return at - t0;
+}
+
+void RotPresenter::burst(Rect m)
 {
     note_work();
     pf_.heavy = true;
@@ -757,7 +826,7 @@ bool RotPresenter::burst(Rect m)
         if (probe(l_after(te_pan_)) > 0) {
             te_pan_ = -1;
             write(m);
-            return true;
+            return;
         }
         now = clock_now();
     }
@@ -768,16 +837,9 @@ bool RotPresenter::burst(Rect m)
             late_sync(l, now);
         te_pan_ = -1;
         write(m);
-        return true;
+        return;
     }
-    int first = std::min(m.y1, (m.y0 / kTeBand + 1) * kTeBand);
-    int64_t s = gate(first, l);
-    if (s - kTeWake > now) {
-        prof::Scope pw(prof::Wait);
-        int64_t t0 = clock_now();
-        clock_sleep(s - kTeWake);
-        wait_ns_ += clock_now() - t0;
-    }
+    wait_to(start_gate(m, l));
     bool sampled = false;
     int64_t band = (int64_t)kTeBand * (m.x1 - m.x0) * kpx_ns_ / 1024;
     int64_t stamp[kMemH / kTeBand + 2];
@@ -786,23 +848,9 @@ bool RotPresenter::burst(Rect m)
     int64_t spent = 0;
     while (b0 < m.y1) {
         int b1 = std::min(m.y1, (b0 / kTeBand + 1) * kTeBand);
-        int64_t g = gate(b1, l);
-        now = clock_now();
-        if (now < g && !sampled) {
-            if (b0 > m.y0 && g - now > kTeGateWait) {
-                pending_ = pending_.empty() ? Rect{m.x0, b0, m.x1, m.y1} : pending_.unite({m.x0, b0, m.x1, m.y1});
-                pf_.deferred = true;
-                return false;
-            }
+        if (int64_t w = sampled ? 0 : wait_to(gate(b1, l))) {
             pf_.gates++;
-            pf_.gate_ns += g - now;
-            prof::Scope pw(prof::Wait);
-            int64_t t0 = clock_now();
-            if (seam_.sleep_until)
-                clock_sleep(g);
-            while (clock_now() < g) {
-            }
-            wait_ns_ += clock_now() - t0;
+            pf_.gate_ns += w;
         }
         if (!sampled && clock_now() + band >= l - kTeLead) {
             int64_t sp = spin();
@@ -817,15 +865,14 @@ bool RotPresenter::burst(Rect m)
         for (int e = b0; e < b1; e = std::min(b1, (e / kTeBand + 1) * kTeBand))
             stamp[nb++] = t;
         Rect r{m.x0, b0, m.x1, b1};
-        copy_rows(r);
+        copy_tiles(dirty_, r, solid_);
         wrote(b0, b1, r);
         spent += clock_now() - t;
         b0 = b1;
     }
     copy_ns_ = spent;
-    int64_t px = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0);
-    if (px >= 4096 && !seam_.wrote)
-        kpx_ns_ += (spent * 1024 / px - kpx_ns_) / 8;
+    if (px_ >= 4096 && !seam_.wrote)
+        kpx_ns_ += (spent * 1024 / px_ - kpx_ns_) / 8;
     if (!sampled)
         sync();
     for (int i = 0, r = m.y0; i < nb; i++) {
@@ -834,7 +881,6 @@ bool RotPresenter::burst(Rect m)
             pf_.risky++;
         r = e;
     }
-    return true;
 }
 
 void RotPresenter::te_reset()
@@ -902,8 +948,8 @@ int64_t RotPresenter::next_tick(int64_t now, int64_t fallback) const
     if (te_pan_ >= 0 && amb(te_pan_))
         return std::max(l_after(te_pan_) - slack() - w - kTeLead, now);
     int64_t base = te_pan_ >= 0 ? due(te_pan_) : l_after(now + w + kTeLead);
-    if (heavy_last_ && te_pan_ >= 0)
-        base = gate(kTeBand, base) + kTeLead - kTeWake;
+    if (te_pan_ >= 0)
+        base -= early_;
     return std::max(base - w - kTeLead, now);
 }
 
@@ -916,12 +962,32 @@ bool RotPresenter::take_pace(PaceFrame& f)
     return true;
 }
 
+void RotPresenter::changed(const PanelTiles& t)
+{
+    changed_on_ = any_shown_ && takes_ == shown_takes_ + 1;
+    changed_take_ = takes_;
+    if (changed_on_)
+        changed_ = t;
+}
+
 void RotPresenter::present(Rect dirty)
 {
     presents_++;
     if (covers(dirty))
         fulls_++;
-    dirty_ = dirty_.unite(dirty.intersect(kScreen));
+    Rect r = dirty.intersect(kScreen);
+    if (std::exchange(changed_on_, false) && changed_take_ == takes_) {
+        PanelTiles t;
+        t.add(r);
+        t.keep(changed_);
+        dirty_.add(t);
+        parts_ = true;
+    } else {
+        whole_ = whole_.unite(r);
+    }
+    asked_ = asked_.unite(r);
+    shown_takes_ = takes_;
+    any_shown_ = true;
     held_ = true;
     if (!scope_)
         post();
@@ -938,54 +1004,58 @@ void RotPresenter::flip()
 
 void RotPresenter::post()
 {
-    Rect m = mem_rect(dirty_);
-    dirty_ = {};
     held_ = false;
+    Rect asked = std::exchange(asked_, Rect{}), box = std::exchange(whole_, Rect{});
+    bool parts = std::exchange(parts_, false);
+    if (parts || two_)
+        dirty_.add(box);
     if (two_) {
-        page_post(m);
+        page_post();
         return;
     }
+    if (parts)
+        box = dirty_.bounds();
+    Rect m = mem_rect(box);
+    int64_t area = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0);
+    px_ = parts ? tile_px(dirty_, m) : area;
+    solid_ = px_ >= area - area / kTeSolid;
+    if (solid_) {
+        m = mem_rect(asked.intersect(box));
+        dirty_ = {};
+        px_ = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0);
+    }
     if (!te_on()) {
-        copy_rows(m);
+        copy_tiles(dirty_, m, solid_);
         pan();
         return;
     }
-    if (!pending_.empty()) {
-        m = m.empty() ? pending_ : m.unite(pending_);
-        pending_ = {};
-    }
     work_slot_ = -1;
-    heavy_last_ = heavy(m);
-    if (heavy_last_) {
-        if (!burst(m)) {
-            if (work_slot_ >= 0) {
-                copy_[work_slot_] = 0;
-                light_[work_slot_] = false;
-            }
-            return;
-        }
+    early_ = early(m, asked);
+    bool burst_on = heavy();
+    if (burst_on) {
+        burst(m);
     } else {
         sync();
         write(m);
     }
     if (work_slot_ >= 0) {
         copy_[work_slot_] = copy_ns_;
-        light_[work_slot_] = !heavy_last_;
+        light_[work_slot_] = !burst_on;
     }
     synced_ = true;
     pan();
 }
 
-void RotPresenter::page_post(Rect m)
+void RotPresenter::page_post()
 {
     std::unique_lock<std::mutex> lk(mu_);
     int b = (flying_ >= 0 ? flying_ : shown_) ^ 1;
     lk.unlock();
-    owed_[0] = owed_[0].unite(m);
-    owed_[1] = owed_[1].unite(m);
+    owed_[0].add(dirty_);
+    owed_[1].add(dirty_);
+    dirty_ = {};
     fb_ = {page_[b], kMemW};
-    copy_rows(owed_[b]);
-    owed_[b] = {};
+    copy_tiles(owed_[b], mem_rect(owed_[b].bounds()), false);
     lk.lock();
     if (flying_ >= 0) {
         prof::Scope pw(prof::Wait);
@@ -1014,7 +1084,7 @@ void RotPresenter::sleep(bool on)
     if (on)
         return;
     if (two_)
-        page_post({});
+        page_post();
     else
         pan();
 }

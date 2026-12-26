@@ -457,7 +457,7 @@ struct FrameScratch {
         int bn = 0;
     };
     struct Inked {
-        std::vector<int16_t> x0, x1;
+        std::vector<int16_t> x0, x1, w0, w1;
         const void* px = nullptr;
         int w = 0, h = 0, stride = 0;
         Pix ground = 0;
@@ -627,6 +627,8 @@ bool frame_over_scratch(const Frame& f);
 Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, DamageList* out = nullptr);
 Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, FrameScratch& sc,
                   DamageList* out = nullptr);
+int frame_still(const Frame& prev, const Frame& next, const FrameSources& src, const FrameScratch& sc, Rect* out,
+                int cap);
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc);
 bool frame_level_bake(const Op* q, int n, Canvas& c, const FrameSources& src, FrameScratch& sc);
 bool frame_draw_ops(const Frame& f, int i0, int i1, Canvas& c, const FrameSources& src, FrameScratch& sc);

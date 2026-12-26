@@ -84,10 +84,42 @@ Rect CpuBackend::diff(Frame& f, const FrameSources& src, Rect extra)
     prof::Scope pd(prof::FrameDiff);
     DamageList l;
     Rect d = frame_damage(base(), f, src, sc_, &l).unite(pend_).unite(extra);
+    still_n_ = 0;
+    if constexpr (kTilesOut<Presenter>)
+        if (!l.whole && 2 * area(d.intersect(kScreen)) >= area(kScreen)) {
+            int n = frame_still(base(), f, src, sc_, stills_, kStills);
+            for (int i = 0; i < n; i++)
+                if (stills_[i].intersect(pend_).empty() && stills_[i].intersect(extra).empty())
+                    stills_[still_n_++] = stills_[i];
+        }
     l.add(pend_);
     l.add(extra);
     f.parts = l;
     return d.intersect(kScreen);
+}
+
+template <class P>
+void CpuBackend::tell([[maybe_unused]] P& p, [[maybe_unused]] bool all, [[maybe_unused]] const DamageList& parts,
+                      [[maybe_unused]] uint32_t was)
+{
+    if constexpr (kTilesOut<P>) {
+        PanelTiles t;
+        if (all && sc_.ink_held_now && sc_.inked.ok) {
+            const FrameScratch::Inked& k = sc_.inked;
+            for (int y = 0; y < k.h; y++)
+                t.add(Rect{k.w0[(size_t)y], y, k.w1[(size_t)y], y + 1});
+        } else if (parts.n > 1) {
+            for (int i = 0; i < parts.n; i++)
+                t.add(parts.r[i]);
+        } else if (still_n_ > 0 && was == take_) {
+            t.add(kScreen);
+            for (int i = 0; i < still_n_; i++)
+                t.cut(stills_[i]);
+        } else {
+            return;
+        }
+        p.changed(t);
+    }
 }
 
 void CpuBackend::differs(const Frame& f, const FrameSources& src, DamageList& out)
@@ -125,7 +157,7 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, Fram
                 s = FrameScratch::CopySlot{};
         }
     uint32_t was = takes_of(p);
-    bool pan = f.flags & kFramePan;
+    bool pan = f.flags & kFramePan, hooked = false;
     Canvas c(kPanWarp && pan ? p.warp_target() : p.draw_target());
     if (part)
         c.set_clip(f.damage);
@@ -145,6 +177,7 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, Fram
         }
         sc_.owed = owed;
     } else if (!part && h.paint(c)) {
+        hooked = true;
         sc_.ink_on = sc_.inked.ok = false;
         sc_.drop_scrim();
         sc_.drop_mv();
@@ -154,6 +187,10 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, Fram
     }
     sc_.mip_keep = false;
     rows_give(p, sc_);
+    if (!pan && !hooked)
+        tell(p, !part && !n, n ? parts : DamageList{}, was);
+    take_ = takes_of(p);
+    still_n_ = 0;
     if (pan) {
         if constexpr (kPanWarp)
             p.present_warp();
@@ -212,6 +249,7 @@ Shown CpuBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t,
         if (f.damage.empty())
             return Shown::None;
     } else {
+        still_n_ = 0;
         owe(f);
     }
     shown(f, o.commit, cpu(f, src, p, h, o.sole));

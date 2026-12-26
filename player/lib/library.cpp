@@ -410,6 +410,9 @@ void Library::card(const CardReq& r)
         artists_.reset();
         moves_.clear();
         id_moves_.clear();
+        held_moves_.clear();
+        held_ids_.clear();
+        card_scanned_ = false;
         not_read_.clear();
         last_not_read_.clear();
         last_held_.clear();
@@ -633,6 +636,8 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
         ready_ = s;
         ready_card_ = CardView{gen, gen, dir_, false, adopted, indexed};
         not_read_ = last_not_read_;
+        card_scanned_ = card_scanned_ && !adopted;
+        hand_moves();
         newest_.swap(nw);
         folders_ = std::move(fs);
         keys_ = std::move(ks);
@@ -652,6 +657,17 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
     if (s->tracks())
         publish_index(s);
     return true;
+}
+
+void Library::hand_moves()
+{
+    if (!view_whole_)
+        return;
+    moves_.insert(moves_.end(), held_moves_.begin(), held_moves_.end());
+    join_moves(id_moves_, held_ids_);
+    held_moves_.clear();
+    held_ids_.clear();
+    ready_card_.scanned = ready_card_.scanned || card_scanned_;
 }
 
 void Library::boot_done()
@@ -764,6 +780,7 @@ std::shared_ptr<const Snapshot> Library::view_of(const std::shared_ptr<const Sna
             log_event("funeos: library %u card and %u internal tracks, over the %u joined tracks bound: card only\n",
                       card->tracks(), area_->tracks(), kJoinMax);
     }
+    view_whole_ = true;
     if (!area_ || !area_->tracks())
         return card;
     if (!card || !card->tracks() || dir_.empty())
@@ -784,6 +801,7 @@ std::shared_ptr<const Snapshot> Library::view_of(const std::shared_ptr<const Sna
     if (join_ && join_src_ == join_sources(*card, *area_))
         return join_;
     join_due_ = true;
+    view_whole_ = !join_;
     return join_ ? join_ : card;
 }
 
@@ -817,6 +835,7 @@ void Library::join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen
     join_dir_ = jd;
     join_src_ = src;
     join_card_stamp_ = card->head().paths_stamp;
+    view_whole_ = true;
     publish(j, gen, false, true);
 }
 
@@ -1199,8 +1218,10 @@ void Library::run()
                 artists_ = artists_on_ ? std::move(al) : nullptr;
                 if (artists_)
                     artists_want_ = false;
-                moves_.insert(moves_.end(), moves.begin(), moves.end());
-                join_moves(id_moves_, ids);
+                held_moves_.insert(held_moves_.end(), moves.begin(), moves.end());
+                join_moves(held_ids_, ids);
+                card_scanned_ = true;
+                hand_moves();
                 not_read_ = st.not_read;
             }
             bool again = st.error == "cancelled" && now_card;

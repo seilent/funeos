@@ -184,6 +184,7 @@ private:
     const std::string& view_dir(const std::shared_ptr<const Snapshot>& s) const;
     void area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t gen, ScanOptions so);
     void join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen);
+    void hand_moves();
     void publish_lists(PlaylistSet set, uint32_t gen, const std::string& dir = {}, bool show = true);
     void publish_eq(std::vector<std::string> files, uint32_t gen);
     void publish_index(const std::shared_ptr<const Snapshot>& s);
@@ -205,8 +206,8 @@ private:
     std::shared_ptr<const KeyTable> keys_;
     std::shared_ptr<const SearchIndex> search_;
     std::shared_ptr<const AlbumArtistList> artists_;
-    AlbumMoves moves_;
-    IdMoves id_moves_;
+    AlbumMoves moves_, held_moves_;
+    IdMoves id_moves_, held_ids_;
     std::vector<std::string> not_read_, last_not_read_;
     std::vector<uint32_t> last_held_;
     std::shared_ptr<const PlaylistSet> lists_;
@@ -251,7 +252,7 @@ private:
     uint64_t join_card_stamp_ = 0;
     std::atomic<bool> join_due_{false};
     std::atomic<bool> join_over_{false};
-    bool area_on_ = false, area_want_ = false, area_full_ = false;
+    bool area_on_ = false, area_want_ = false, area_full_ = false, view_whole_ = true, card_scanned_ = false;
     std::shared_ptr<const Snapshot> area_done_;
     std::vector<std::string> area_touched_;
     std::atomic<bool> area_cancel_{false};

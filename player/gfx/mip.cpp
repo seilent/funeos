@@ -1285,23 +1285,18 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
     Map map(pr);
     sc.cols.resize((size_t)w);
     sc.idx.resize((size_t)w);
-    int64_t step = 0;
+    const int64_t step = map.inv;
     int xa = o.x1, xb = o.x0;
-    for (int x = o.x0; x < o.x1; x++) {
-        Col c = map.col(x);
+    int64_t xl = map.left(o.x0);
+    for (int x = o.x0; x < o.x1; x++, xl += step) {
+        int64_t u = map.flat(xl);
         MipCol& m = sc.cols[x - o.x0];
-        m.live = c.live;
-        m.in = false;
-        if (!c.live)
-            continue;
-        if (!step)
-            step = c.step;
         if (near) {
-            m.t = near_x(c.u, sh);
+            m.t = near_x(u, sh);
             m.in = m.t >= lv.r.x0 && m.t < lv.r.x1;
             m.c = m.t - lv.ox;
         } else {
-            m.t = bil_x(c.u, sh);
+            m.t = bil_x(u, sh);
             int i = m.t >> 5;
             m.fx = m.t & 31;
             m.in = i >= lv.r.x0 && i + 1 < lv.r.x1;
@@ -1313,7 +1308,7 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
             xb = std::max(xb, x + 1);
         }
     }
-    if (a <= 0 || !step) {
+    if (a <= 0) {
         for (int y = o.y0; y < o.y1; y++)
             fill_row(dst.row(y) + o.x0, g, w);
         return out;
@@ -1395,7 +1390,7 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
         bool rows = j >= lv.r.y0 && j + 1 < lv.r.y1;
         int fa = rows ? xa : o.x1, fb = rows ? xb : o.x1;
         for (int x = o.x0; x < fa; x++) {
-            T v = cols[x - o.x0].live ? tap_bil(lv, cols[x - o.x0].t, ty).v : g;
+            T v = tap_bil(lv, cols[x - o.x0].t, ty).v;
             d[x] = copy ? v : lp(v);
         }
         if (rows) {
@@ -1414,7 +1409,7 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
             }
         }
         for (int x = fb; x < o.x1; x++) {
-            T v = cols[x - o.x0].live ? tap_bil(lv, cols[x - o.x0].t, ty).v : g;
+            T v = tap_bil(lv, cols[x - o.x0].t, ty).v;
             d[x] = copy ? v : lp(v);
         }
     }

@@ -3348,7 +3348,7 @@ void Style::quest_run(int64_t now)
     bool beside = quest_next() && !qu_.full && !nq_.full, unseen = pr_.quit == -2 || pr_.wipe == -2;
     if (beside && (!runs || unseen)) {
         cancel_touch();
-        if (pr_.close >= 0) {
+        if (pr_.close >= 0 || std::exchange(pr_.given, false)) {
             pull_settle(1, 0, now);
             pr_.close = -1;
         }
@@ -3366,7 +3366,7 @@ void Style::quest_run(int64_t now)
             view_relay();
         if (fold_.more && !fold_.leads && !fold_.back)
             fold_close(now);
-        pull_shut(0, now);
+        pull_shut(std::exchange(pr_.pace, 0), now);
         if (!pr_.on) {
             view_out_ = seq;
             if (value)
@@ -3376,7 +3376,11 @@ void Style::quest_run(int64_t now)
         }
         return;
     }
-    if (!whole || pr_.close >= 0 || !quest_wants())
+    if (pr_.given && quest_wants() && now - pr_.last > kMoveWaitMs) {
+        pr_.given = false;
+        pull_settle(1, 0, now);
+    }
+    if (!whole || pr_.close >= 0 || pr_.given || !quest_wants())
         return;
     if (pr_.quit == -2 || pr_.wipe == -2) {
         if (pr_.quit == -2 && qu_.full)
@@ -3852,6 +3856,50 @@ void Style::paint_quest(Canvas& c) const
     }
 }
 
+bool Style::quest_lead(const Event& e, int x, int y, int64_t now)
+{
+    int dx = x - qu_.x, rise = qu_.y - y, way = pr_.rise ? rise : dx;
+    if (!pr_.drag) {
+        bool level = qu_.level && qu_.press >= 0;
+        bool up = pr_.low && !level && rise >= kSwipeStart && rise * 10 > std::abs(dx) * 14;
+        bool right = dx >= kSwipeStart && dx * 10 > std::abs(rise) * 14;
+        if (!qu_.value || qu_.full || qu_.slides || pr_.scroll || (!up && !right))
+            return false;
+        value_lift(now);
+        pr_.rise = up;
+        pr_.base = pr_.f = pull_edge(now);
+        pr_.gap = 0;
+        pr_.drag = true;
+        pr_.touch = 0;
+        pr_.vel.clear();
+        way = up ? rise : dx;
+        dev_did(DevDid::Drag, DevZone::PullDrag, now);
+    }
+    if (!touch_tap(down_x_, down_y_, e.x, e.y))
+        qu_.press = -1;
+    pr_.vel.add(e.ms, pr_.rise ? -e.y : e.x);
+    pull_move(pr_.base + way - kSwipeStart, now);
+    return true;
+}
+
+bool Style::quest_lift(int64_t now, int64_t up)
+{
+    int64_t v = up - pr_.vel.last_at() <= 2 * ms_of(tok::motion_flingWindow) ? pr_.vel.per_s() : 0;
+    bool thrown = std::abs(v) >= std_u(tok::motion_listFlingStop), shuts = thrown ? v > 0 : pr_.f > kPullShut;
+    fx pace = (fx)std::clamp<int64_t>((v * tok::u >> kFxBits) / 1000, -fx_int(kPullPace), fx_int(kPullPace));
+    pr_.vel.clear();
+    log_info("funeos: style question %u lift at %lld edge %d v %lld shuts %d\n", (unsigned)qu_.seq, (long long)now,
+             pr_.f, (long long)v, (int)shuts);
+    if (!shuts) {
+        pull_settle(1, pace, now);
+        return false;
+    }
+    pr_.given = true;
+    pr_.pace = pace;
+    pr_.last = now;
+    return true;
+}
+
 Act Style::quest_event(const Event& e, int64_t now)
 {
     Event p = std_event(e);
@@ -3878,7 +3926,8 @@ Act Style::quest_event(const Event& e, int64_t now)
             pr_.queue.assign(1, e);
             return Act::None;
         }
-        pr_.down = qu_.in && pr_.close < 0 && pr_.set < 0 && qu_.lit < 0 && qu_.pick < 0;
+        pr_.down = qu_.in && pr_.close < 0 && pr_.set < 0 && qu_.lit < 0 && qu_.pick < 0 && !pr_.given;
+        pr_.low = low_band(e.y);
         int least = qu_.scrolls ? qu_.top : 0, rows = std::min(qu_.n, (int)qu_.words.size() - quest_first(qu_));
         for (int i = 0; pr_.down && y >= least && i < rows; i++)
             if (Rect t = quest_tile(qu_, i, edge); x >= t.x0 && x < t.x1 && y >= t.y0 && y < t.y1)
@@ -3895,6 +3944,8 @@ Act Style::quest_event(const Event& e, int64_t now)
             value_down(y, now);
         return Act::None;
     }
+    if (e.kind == Ev::TouchMove && pr_.down && quest_lead(e, x, y, now))
+        return Act::None;
     if (e.kind == Ev::TouchMove && pr_.down && qu_.press >= 0 && qu_.armed &&
         (qu_.slides || bar_starts(y - qu_.y, x - qu_.x))) {
         dev_did(DevDid::Drag, DevZone::ChoiceRail, now);
@@ -3915,6 +3966,19 @@ Act Style::quest_event(const Event& e, int64_t now)
     }
     if (e.kind != Ev::TouchUp || !std::exchange(pr_.down, false))
         return Act::None;
+    if (pr_.drag && touch_tap(down_x_, down_y_, e.x, e.y)) {
+        pr_.vel.clear();
+        pull_settle(1, 0, now);
+    } else if (pr_.drag) {
+        if (!quest_lift(now, e.ms))
+            return Act::None;
+        if (!qu_.acts) {
+            value_play(now);
+            return Act::None;
+        }
+        back_head_ = false;
+        return Act::Back;
+    }
     int i = std::exchange(qu_.press, -1);
     bool slid = qu_.slides;
     if (qu_.value)

@@ -1002,6 +1002,7 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     setswipe=style:home:1000:0:moves:setswipe:still:accentoff:$hold_scheme
     setstack=style:home:1000:0:moves:setstack:still:accentoff:$hold_scheme
     setvalue=style:home:1000:0:moves:setvalue:still:accentoff:black:$hold_scheme
+    setvalueup=style:home:1000:0:moves:setvalueup:still:accentoff:black:$hold_scheme
     setdraft=style:home:1000:0:moves:setdraft:still:accentoff:$hold_scheme
     setstep=style:home:1000:0:moves:setstep:still:accentoff:black:$hold_scheme
     setstepback=style:home:1000:0:moves:setstepback:still:accentoff:black:$hold_scheme
@@ -1061,6 +1062,7 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     rowfoldshuffle=style:albums:1000:0:moves:rowfoldshuffle:still:accentoff:$hold_scheme
     rowfoldlow=style:albums:1000:0:moves:rowfoldlow:still:accentoff:$hold_scheme
     rowfoldlowmore=style:albums:1000:0:moves:rowfoldlowmore:still:accentoff:$hold_scheme
+    rowfoldup=style:albums:1000:0:moves:rowfoldup:still:accentoff:$hold_scheme
     rowfoldphoto=style:artist:1000:0:photos:moves:rowfoldphoto:still:accentoff:$hold_scheme
     rowfoldmid=style:albums:1000:0:scroll140:moves:rowfoldmid:still:accentoff:$hold_scheme
     rowfoldplaylist=style:playlist:1000:0:moves:rowfoldplaylist:still:accentoff:$hold_scheme
@@ -1203,6 +1205,8 @@ stylemotion_list+=(pullnp=style:np:1000:1:play:moves:pullnp:still:accentoff:$hol
     ctlsongs=style:songs:1000:0:moves:ctlsongs:still:accentoff:black:$hold_scheme
     ctlbook=style:audiobooks:1000:0:moves:ctlbook:still:accentoff:black:$hold_scheme
     ctlmore=style:album:1000:1:moves:ctlmore:still:accentoff:black:$hold_scheme
+    ctlmoreup=style:album:1000:1:moves:ctlmoreup:still:accentoff:black:$hold_scheme
+    ctlmoreright=style:album:1000:1:moves:ctlmoreright:still:accentoff:black:$hold_scheme
     ctlmorelong=style:album:1000:0:moves:ctlmorelong:still:accentoff:black:$hold_scheme
     moreartist=style:artist:1000:0:moves:moreartist:still:accentoff:black:$hold_scheme
     morephoto=style:artist:1000:0:photos:moves:moreartist:still:accentoff:black:$hold_scheme

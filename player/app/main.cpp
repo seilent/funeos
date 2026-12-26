@@ -1180,6 +1180,10 @@ const std::vector<MotionCase>& motion_cases()
                motion_segs(2800, 300, 900, 300, 780, 60, true, false),
                motion_segs(3776, 300, 780, 300, 780, 10, false, true),
                {{4200, {H::Tile, 4}}, {5600, {}, kEdge}}})},
+        {"ctlmoreup", 5800, {S::Album, 1},
+         {{600, {H::Tile, 4}}, motion_path(2200, 200, 1272, 200, 960, 30), motion_path(4200, 200, 1272, 200, 640, 14)}},
+        {"ctlmoreright", 5800, {S::Album, 1},
+         {{600, {H::Tile, 4}}, motion_path(2200, 80, 900, 170, 900, 30), motion_path(4200, 80, 900, 380, 900, 30)}},
         {"ctlmorelong", 3800, {S::Album, 0}, {{600, {H::Tile, 4}}, motion_path(2200, 200, 900, 200, 900, 0)}},
         {"moreartist", 8000, {S::ArtistAlbums, 0},
          {{4000, {}, kEdge}, motion_path(6200, 200, 900, 200, 900, 0)}},
@@ -1203,6 +1207,8 @@ const std::vector<MotionCase>& motion_cases()
         {"setstack", 5600, {S::Home, 0},
          join({{set_open}, motion_segs(3000, 360, 1276, 360, 500, 80, true, true), vol_up(3100), turn(3300, true)})},
         {"setvalue", 7000, {S::Home, 0}, {set_open}},
+        {"setvalueup", 8600, {S::Home, 0},
+         {set_open, motion_path(4800, 360, 1272, 360, 960, 30), motion_path(6800, 360, 1272, 360, 640, 14)}},
         {"setdraft", 7000, {S::Home, 0}, {set_open}},
         {"setstep", 7000, {S::Home, 0}, join({{set_open}, vol_up(4400), vol_up(4700), {out_tap}})},
         {"setstepback", 7000, {S::Home, 0}, join({{set_open}, vol_up(4400), vol_up(4700), {{5400, {}, kEdge}}})},
@@ -1381,6 +1387,7 @@ const std::vector<MotionCase>& motion_cases()
         {"rowfoldlow", 6000, {S::Albums, 0}, {motion_press(600, {H::Row, 6}, 600)}},
         {"rowfoldlowmore", 5600, {S::Albums, 0},
          {motion_press(600, {H::Row, 6}, 600), vtap(2000, 4), {4000, {}, kEdge}}},
+        {"rowfoldup", 5600, {S::Albums, 0}, {row1, vtap(2000, 4), motion_path(3600, 200, 1272, 200, 960, 30)}},
         {"rowfoldphoto", 5600, {S::ArtistAlbums, 0},
          {motion_press(600, {H::Row, 0}, 600), vtap(2000, 4), {4000, {}, kEdge}}},
         {"rowfoldmid", 3500, {S::Albums, 0, false, false, false, false, false, 140},
@@ -18262,7 +18269,8 @@ std::string fonts_dir();
                     pick_tap(end - 1200, "picture");
                 }
                 static const std::pair<const char*, SK> set_keys[] = {
-                    {"setvalue", SK::Saver},           {"setdraft", SK::Replaygain},       {"setstep", SK::Crossfade},
+                    {"setvalue", SK::Saver},           {"setvalueup", SK::Saver},
+                    {"setdraft", SK::Replaygain},       {"setstep", SK::Crossfade},
                     {"setstepback", SK::Crossfade},    {"setabout", SK::About},            {"setswapclose", SK::About},
                     {"setfolders", SK::Folders},       {"setthrough", SK::PlayThrough},    {"setstale", SK::Saver},
                     {"setaboutclose", SK::About},      {"setnarrow", SK::Saver},           {"setbalance", SK::Balance},
@@ -19410,7 +19418,9 @@ std::string fonts_dir();
                         "ctlbook: Audiobooks row 0 at 600 and Continue at 2200, 5200 ms; ctlmore, from an album's "
                         "page: More at 600, the page beside at 2200, a slow drag of 120 px up the list at 2800, "
                         "More at 4200 and an edge swipe at 5600, 7200 ms; ctlmorelong, from album row 0's page: "
-                        "the first two, 3800 ms; "
+                        "the first two, 3800 ms; ctlmoreup: More at 600, a slow swipe up at 2200 (the rail shuts) and "
+                        "a second at 4200 (Home), 5800 ms; ctlmoreright: More at 600, a drag of 90 px right at 2200 "
+                        "(the rail stays) and one of 300 px at 4200, 5800 ms; "
                         "moreartist, from an artist's page, its actions opened by the app at 600 as in the next six: "
                         "Add to playlist at 2000, an edge swipe at 4000 and a tap beside at 6200, 8000 ms; morepick, "
                         "from album row 1's page: Add to playlist at 2000, a drag up the lists at 3200 and one of them "

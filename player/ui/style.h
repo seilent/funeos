@@ -1481,6 +1481,8 @@ public:
     void cancel_touch(bool fling = false)
     {
         pr_.down = false;
+        if (pr_.on && pr_.ask && pr_.drag && !pr_.given)
+            pull_settle(1, 0, frame_now_);
         if (pr_.on && pr_.touch) {
             pr_.touch = 0;
             if (pr_.ask)
@@ -1868,6 +1870,8 @@ private:
     void paint_level(Canvas& c, const Quest& q) const;
     static Rect big_cell(int slot, int top, int d);
     Act quest_event(const Event& e, int64_t now);
+    bool quest_lead(const Event& e, int x, int y, int64_t now);
+    bool quest_lift(int64_t now, int64_t up);
     struct PullRun {
         bool ask = false, bare = false, page_name = false;
         int64_t quit = -1, wipe = -1, bare_at = -1;
@@ -1879,9 +1883,10 @@ private:
         int64_t at = -1, set = -1, close = -1, last = -1, lv_at = -1, roll_at = -1, hold = -1;
         int64_t charge = -1, bar_in = -1, bar_out = -1, swap = -1;
         int64_t head_at = -1, aside_at = -1, bed_at = -1, drain_at = -1, drain_out = -1;
-        fx v = 0, charge0 = 0, bar0 = 0, pos0 = 0, aside0 = 0, drain0 = 0;
+        fx v = 0, pace = 0, charge0 = 0, bar0 = 0, pos0 = 0, aside0 = 0, drain0 = 0;
         int head = 0, down_x = 0, down_y = 0, gap = 0;
         uint32_t head_ver = 0;
+        bool low = false, rise = false, given = false;
         bool aside = false, slid = false, first = false, bed = false, bar = false;
         BarPull pull;
         PullTile tiles[kPullRows];

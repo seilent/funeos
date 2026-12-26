@@ -1908,11 +1908,17 @@ Saver::Saver(Fonts& f) : fonts_(f) {}
 
 Saver::~Saver() = default;
 
+void Saver::pause() const
+{
+    toil_ = 0;
+    if (turn_ && prof::mono_ns() >= slice_end_)
+        turn_->yield();
+}
+
 void Saver::look() const
 {
     look_at_ = pair_steps_ + kLookSteps;
-    if (prof::mono_ns() >= slice_end_)
-        turn_->yield();
+    pause();
 }
 
 bool Saver::searching() const { return search_ && !search_->done; }
@@ -3435,6 +3441,7 @@ void Saver::assign()
         uint32_t x = break_at(wd, st, 0, len, true, [&](uint32_t c) { return ink_len(wd, st, 0, c) <= kPortraitH; });
         if (x == 0 || x >= len)
             continue;
+        pause();
         uint32_t y = break_at(wd, st, 0, len, true, [&](uint32_t c) {
             return ink_len(wd, st, 0, c) <= kPortraitH && clusters(wd.s, c, len) >= kOpenerMin;
         });
@@ -3478,8 +3485,10 @@ void Saver::fit()
             break;
         again();
     }
-    for (Lane& l : ar_.lanes)
+    for (Lane& l : ar_.lanes) {
+        pause();
         cull(l);
+    }
 }
 
 int64_t Saver::second_at(const Lane& l) const
@@ -3504,6 +3513,7 @@ bool Saver::piece_cut(Lane& l)
     uint32_t n = (uint32_t)w.s.size(), b0 = std::min(l.span[part].b0, n), b1 = std::min(l.span[part].b1, n);
     bool head = (s < 0) != rtl(w.s);
     auto keep = [&](uint32_t b, uint32_t e) {
+        pause();
         l.span[part] = Span{b, e};
         lay(l);
         l.skip = l.t.g.empty();
@@ -4005,6 +4015,7 @@ bool Saver::copy_occupy(const Lane& l, int c, double r0, double r1, double v0, d
     int s = l.spec->speed >= 0 ? 1 : -1;
     occupy_copies_++;
     runs_of(l, c, v0 - gap, v1 + gap, runs);
+    toil((1 + runs.size()) * kCopyToil);
     bool any = false;
     for (const std::pair<double, double>& e : runs) {
         double lo = s > 0 ? r0 - gap - e.second : e.first - r1 - gap;
@@ -4524,6 +4535,7 @@ void Saver::walk(int64_t from)
         for (size_t pi = 0; pi < pairs.size(); pi++) {
             if (spent || pair_steps_ >= pair_cap_)
                 break;
+            pause();
             const std::pair<size_t, size_t> pr = pairs[pi];
             size_t h = mid(pr.first) <= mid(pr.second) ? pr.first : pr.second, f = h == pr.first ? pr.second : pr.first;
             double s = need - dd(h, f, at, em);
@@ -5233,6 +5245,7 @@ void Saver::path_of(const Lane& l, Path& p, bool bare, double small, Letter* onl
         bool seen = false;
         for (int c = only ? only->copy : 0; c < (only ? std::min(n, only->copy + 1) : n); c++) {
             double e0 = 0, e1 = 0;
+            toil(kCopyToil);
             extent(l, c, e0, e1);
             if (!(pmax + e1 + 2 > c0 && pmin + e0 - 2 < c1)) {
                 if (seen)
@@ -5253,6 +5266,7 @@ void Saver::path_of(const Lane& l, Path& p, bool bare, double small, Letter* onl
                 }
                 for (size_t k = g0; k < g1; k++) {
                     Box b;
+                    toil(kLetterToil);
                     if ((*v)[k].box.empty() || !ink_of(l, *v, k, bare, small, b))
                         continue;
                     if (l.grow) {
@@ -6224,6 +6238,7 @@ const Saver::Rows& Saver::rows_of(const Lane& l, const G& g) const
     auto it = rows_.find(key);
     if (it != rows_.end())
         return it->second;
+    pause();
     GlyphRaster r = fonts_.ink(g.face, l.t.st.px, (int)g.gid);
     Rows o;
     o.xoff = r.xoff;
@@ -6367,10 +6382,12 @@ int64_t Saver::settle(int y, const std::vector<Need>& v, int64_t cap, bool glyph
         spans_of(y, v[j], ys[j], ks[j]);
     std::vector<int64_t> cand{0};
     for (size_t j = 0; j < m; j++)
-        for (const Seg& k : ks[j])
+        for (const Seg& k : ks[j]) {
+            toil(ys[j].size());
             for (const Seg& s : ys[j])
                 if (k.b > s.a && k.b - s.a <= cap)
                     cand.push_back(k.b - s.a);
+        }
     std::sort(cand.begin(), cand.end());
     cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
     int64_t t0 = Y.t0;
@@ -6378,6 +6395,7 @@ int64_t Saver::settle(int y, const std::vector<Need>& v, int64_t cap, bool glyph
         for (size_t j = 0; j < m; j++)
             for (const Seg& s : ys[j]) {
                 int64_t a = s.a + d, b = std::min(s.b + d, Y.out + ms(tok::motion_saverWhoosh));
+                toil(ks[j].size());
                 for (const Seg& k : ks[j])
                     if (a < b && a < k.b && k.a < b)
                         return false;
@@ -6388,6 +6406,7 @@ int64_t Saver::settle(int y, const std::vector<Need>& v, int64_t cap, bool glyph
     std::vector<std::vector<int64_t>> vk(m);
     std::vector<char> known(m);
     auto judged = [&](int64_t d) {
+        toil(m * kVerdictToil);
         auto key = [&](size_t j) { return (uint64_t)j << 32 | (uint32_t)d; };
         auto told = [&](size_t j, bool clear, int64_t where) {
             if (seen)
@@ -6620,6 +6639,7 @@ bool Saver::hold(int y, std::vector<Need>& v, int64_t from, bool probe)
             int64_t w = probe_ ? 0 : ms(tok::motion_saverWhoosh), out = ar_.lanes[(size_t)v[j].k].out + w;
             for (const Seg& s : ys[j]) {
                 int64_t a = s.a + d, b = std::min(s.b + d, Y.out + w);
+                toil(on.size());
                 for (const Seg& k : on) {
                     int64_t ka = k.a + dt, kb = dt || probe_ ? std::min(k.b + dt, out) : k.b;
                     if (a < b && a < kb && ka < b)
@@ -6654,10 +6674,12 @@ bool Saver::hold(int y, std::vector<Need>& v, int64_t from, bool probe)
             double sp = std::abs(px_of(K.spec->speed));
             std::vector<int64_t> dts{0};
             for (size_t c = (size_t)copy; c < ks[j].size(); c++)
-                for (const Seg& k : ks[j][c])
+                for (const Seg& k : ks[j][c]) {
+                    toil(ys[j].size());
                     for (const Seg& s : ys[j])
                         if (s.b + d > k.a)
                             dts.push_back(s.b + d - k.a);
+                }
             std::sort(dts.begin(), dts.end());
             dts.erase(std::unique(dts.begin(), dts.end()), dts.end());
             for (int64_t dt : dts) {
@@ -6768,10 +6790,12 @@ bool Saver::hold(int y, std::vector<Need>& v, int64_t from, bool probe)
         };
         std::vector<int64_t> cand{0};
         auto ends = [&](size_t j, const std::vector<Seg>& on) {
-            for (const Seg& k : on)
+            for (const Seg& k : on) {
+                toil(ys[j].size());
                 for (const Seg& q : ys[j])
                     if (k.b > q.a && k.b - q.a <= cap)
                         cand.push_back(k.b - q.a);
+            }
         };
         for (size_t j = 0; j < m; j++) {
             ends(j, kall[j]);

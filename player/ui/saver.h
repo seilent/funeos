@@ -120,7 +120,9 @@ public:
     static constexpr int64_t kPairSteps = 400000;
     static constexpr double kSmallPart = 0.5;
     static constexpr int64_t kSkipSteps = 40000;
-    static constexpr int64_t kLookSteps = 64, kSearchMs = 2000, kSliceMovingNs = 4000000, kSliceStillNs = 12000000;
+    static constexpr int64_t kLookSteps = 64, kLookToil = 8192, kSearchMs = 2000, kSliceMovingNs = 4000000,
+                             kSliceStillNs = 12000000;
+    static constexpr size_t kVerdictToil = 256, kCopyToil = 256, kLetterToil = 64;
     static constexpr int kChains = 7;
     static constexpr int64_t secs_ms(fx s) { return ((int64_t)s * 1000 + kHalf) >> kFxBits; }
     static constexpr int kPhases = board::kSaverPhases;
@@ -1033,6 +1035,13 @@ private:
     bool time_fits(const Arranged& a, int64_t at) const;
     static bool grows(int64_t p, int64_t len);
     void look() const;
+    void pause() const;
+    void toil(size_t n) const
+    {
+        toil_ += (int64_t)n;
+        if (toil_ >= kLookToil)
+            pause();
+    }
     void spend(int64_t n) const
     {
         pair_steps_ += n;
@@ -1784,7 +1793,7 @@ private:
     bool sliced_ = false;
     Fiber* turn_ = nullptr;
     int64_t slice_end_ = 0, slice_from_ = 0, laid_steps_ = 0;
-    mutable int64_t look_at_ = INT64_MAX;
+    mutable int64_t look_at_ = INT64_MAX, toil_ = 0;
     int nofit_ = 0;
     int64_t judge_lo_ = INT64_MIN, judge_hi_ = INT64_MAX;
     bool rewalk_ = false, settled_ = false, closes_ = false;

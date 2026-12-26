@@ -42,6 +42,7 @@ constexpr const char* kDmaBlocks = "disable 12";
 constexpr const char* kDmaPasses = "enable 12";
 constexpr int64_t kGpuFirstMs = 2000, kGpuSureMs = 1000, kGpuEachMs = 60000;
 constexpr useconds_t kGpuSettleMs = 100;
+constexpr int64_t kRestMs = 15000, kRestAgainMs = 1000, kRestLongMs = 60000;
 
 int number(const std::string& s)
 {
@@ -562,13 +563,21 @@ void LowPower::tick(const IdleFacts& f, int64_t now)
     reap(now);
     if (f.screen_on) {
         done_ = false;
+        rest_ = -1;
         if (engaged_)
             release(now);
         return;
     }
-    if (!engaged_ && !done_ && !broken_ && !hold_ && !on_.joinable() && !sh_->fb_end.load() && f.dark && !f.boost &&
-        f.on && f.full)
+    bool owed = !engaged_ && !done_ && !broken_ && !sh_->fb_end.load();
+    if (owed && rest_ < 0)
+        rest_ = rest0_ = now + kRestMs;
+    bool rest = now >= rest_;
+    if (owed && !hold_ && !on_.joinable() && f.dark && !f.boost && ((f.on && f.full) || rest))
         engage(now);
+    if (!owed || done_)
+        rest_ = -1;
+    else if (rest)
+        rest_ = now + (now - rest0_ < kRestLongMs ? kRestAgainMs : kRestLongMs);
     if (!engaged_)
         return;
     idle(f, now);

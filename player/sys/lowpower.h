@@ -62,8 +62,11 @@ public:
     bool hold() const { return hold_; }
     int64_t next_at() const
     {
-        int64_t g = gpu_.next_at();
-        return due_ < 0 || (g >= 0 && g < due_) ? g : due_;
+        int64_t t = due_;
+        for (int64_t x : {gpu_.next_at(), rest_})
+            if (x >= 0 && (t < 0 || x < t))
+                t = x;
+        return t;
     }
     void idle(const IdleFacts& f, int64_t now);
     void tick(const IdleFacts& f, int64_t now);
@@ -94,7 +97,7 @@ private:
     bool engaged_ = false, hold_ = false, done_ = false, tripped_ = false, broken_ = false;
     int mode_ = 0, limit_ = 0, found_ = 0, power_fd_ = -1;
     uint32_t sleeps0_ = 0, wakes0_ = 0, steps0_ = 0, writes_ = 0, trips_ = 0, said_ = 0;
-    int64_t alarm_ = 0, due_ = -1, on_at_ = -1;
+    int64_t alarm_ = 0, due_ = -1, on_at_ = -1, rest_ = -1, rest0_ = 0;
 };
 
 }

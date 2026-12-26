@@ -895,6 +895,19 @@ bool own_copy(Gpu& g, Buf& b, const fd::GlRect* rect = nullptr)
     return true;
 }
 
+float* two_corners(float* v, float x0, float y0, float x1, float y1)
+{
+    const float two[12] = {x0, y0, x1, y0, x0, y1, x1, y0, x1, y1, x0, y1};
+    return std::copy(two, two + 12, v);
+}
+
+void corners(Gpu& g, const Prog& p, const float* at, GLsizei n)
+{
+    g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, at);
+    g.gl.DrawArrays(GL_TRIANGLES, 0, n);
+    g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, kQuad);
+}
+
 void draw_cells(Gpu& g, const Prog& p, const GlDraw& d, const fd::GlCell* cells)
 {
     static float at[fd::kGlCells * 12];
@@ -904,12 +917,9 @@ void draw_cells(Gpu& g, const Prog& p, const GlDraw& d, const fd::GlCell* cells)
     for (const fd::GlCell *c = cells + fd::gl_cell_at(d), *end = c + n; c < end; c++) {
         float x0 = (float)(c->x0 - s.x0) / w, x1 = (float)(c->x1 - s.x0) / w;
         float y0 = (float)(c->y0 - s.y0) / h, y1 = (float)(c->y1 - s.y0) / h;
-        const float two[12] = {x0, y0, x1, y0, x0, y1, x1, y0, x1, y1, x0, y1};
-        v = std::copy(two, two + 12, v);
+        v = two_corners(v, x0, y0, x1, y1);
     }
-    g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, at);
-    g.gl.DrawArrays(GL_TRIANGLES, 0, (GLsizei)(6 * n));
-    g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, kQuad);
+    corners(g, p, at, (GLsizei)(6 * n));
 }
 
 Buf& pic_at(Buf& b, int y)
@@ -1062,15 +1072,21 @@ void draw_mix(Gpu& g, const GlDraw& d, const fd::GlRect& r)
     }
     const fd::GlRect edge[4] = {{r.x0, r.y0, r.x1, in.y0}, {r.x0, in.y1, r.x1, r.y1}, {r.x0, in.y0, in.x0, in.y1},
                                 {in.x1, in.y0, r.x1, in.y1}};
-    bool on = false;
+    static float at[4 * 12];
+    float *v = at, left = (d.m[12] + 1) * g.vw / 2, top = (d.m[13] + 1) * g.vh / 2;
     for (const fd::GlRect& e : edge) {
         if (e.x0 >= e.x1 || e.y0 >= e.y1)
             continue;
-        if (!std::exchange(on, true))
-            mix_state(g, d, n, g.mixn[n - 1]);
-        scissor(g, e);
-        g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        auto u = [&](int32_t x) { return std::clamp(((float)x - left) * 2 / (d.m[0] * g.vw), 0.0f, 1.0f); };
+        auto t = [&](int32_t y) { return std::clamp(((float)y - top) * 2 / (d.m[5] * g.vh), 0.0f, 1.0f); };
+        v = two_corners(v, u(e.x0), t(e.y0), u(e.x1), t(e.y1));
     }
+    if (v == at)
+        return;
+    const Prog& p = g.mixn[n - 1];
+    mix_state(g, d, n, p);
+    scissor(g, r);
+    corners(g, p, at, (GLsizei)(v - at) / 2);
 }
 
 double mono_us()

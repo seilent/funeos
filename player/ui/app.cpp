@@ -16760,7 +16760,7 @@ void App::saver_strips(int64_t now)
         sv_under_ = sv_under_ && !same;
     }
     bool busy = over_ != Over::None && (over_dirty_ || !saver_behind());
-    if (busy || saver_.moving(now) || saver_.stale(now) || toast_.moving(now) || finger_ ||
+    if (busy || saver_.moving(now) || saver_.stale(now) || toast_.moving(now) || finger_ || backend_.picture_waits() ||
         (input_waiting_ && input_waiting_()))
         return;
     int64_t room = std::max<int64_t>(backend_.cells_rest(), 0), left = room;

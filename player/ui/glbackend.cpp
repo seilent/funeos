@@ -2301,7 +2301,7 @@ void GlBackend::rest_step(const RestTick& tick)
     uint16_t hl = held_.t == (uint8_t)Try::Stale ? held_.stale_layer : held_.miss.layer;
     bool own = run_.path == GpuPath::None && held_key() != 0 && in_sets(hl),
          run = run_.seq != 0 && run_.uploads && !own,
-         wanted = board::kGlUpSpans == 0 && own && gpu_key_def(held_key()).kind == GpuKind::Master;
+         wanted = board::kGlUpSpans == 0 && own && picture_waits();
     int gate = 0;
     if ((run || tick.first || tick.press) && !tick.held && !tick.pan_wait && !tick.rest_wait && !tick.page_wait) {
         rest_at_ = std::max(rest_at_, tick.now + kGpuAheadMs);

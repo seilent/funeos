@@ -1175,6 +1175,10 @@ public:
     uint64_t run_seq() const { return run_.seq; }
     bool motion_shown() const { return run_.seq != 0 && !run_.rest; }
     bool start_held() const { return run_.path == GpuPath::None && run_.in_hold; }
+    bool picture_waits() const
+    {
+        return start_held() && held_key() != 0 && gpu_key_def(held_key()).kind == GpuKind::Master;
+    }
     bool tick_over() const { return run_.in_hold || tick_over_; }
     bool upload_named(int key, GpuLayer& l, const SlotDamage* d = nullptr);
     bool run_uploads() const { return run_.uploads; }

@@ -5751,8 +5751,9 @@ private:
     int64_t sprite_tail() const;
     int64_t tick_used() const;
     int64_t sprite_left(bool whole) const;
-    void still_tick(Presenter& p);
+    void still_tick(Presenter& p, bool was_moving);
     void still_held();
+    bool tail_owed(int64_t now) const;
     bool peek_home_next() const;
     bool peek_t8() const;
     const char* peek_whole(int64_t now);
@@ -8550,6 +8551,7 @@ private:
     int sprite_bands_ = -1;
     bool fitted_ = false, floored_ = false, still_said_ = false, sliced_ = false;
     int still_ = 0, undrawn_ = 0;
+    int64_t tail_at_ = -1;
     uint32_t still_pans_ = 0, still_seq_ = 0;
     uint64_t still_up_ = 0;
     int64_t tick_ns_ = 0, sprite_wake_ = -1, frame_qp_ns_ = 0, tick_tail_ns_ = 0, slices_end_ = -1, wake_ns_ = 0,

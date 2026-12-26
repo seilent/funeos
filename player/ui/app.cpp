@@ -1867,7 +1867,7 @@ bool App::sprite_floor(int bands, bool whole) const
            !(input_waiting_ && input_waiting_());
 }
 
-void App::still_tick(Presenter& p)
+void App::still_tick(Presenter& p, bool was_moving)
 {
     uint64_t up = 0;
 #ifdef FD_GL
@@ -1877,6 +1877,8 @@ void App::still_tick(Presenter& p)
     undrawn_ = drawn || !animating() ? 0 : undrawn_ + 1;
     if (drawn && rest_animating() && (pan_moving_ || pan_drag_ || !presses_rest(now_)))
         move_ns_ = frame_ns_ - frame_qp_ns_;
+    if (drawn)
+        tail_at_ = !style_on() && (was_moving || motion_term()) ? now_ : -1;
     fitted_ = floored_ = false;
     still_pans_ = p.pans();
     still_seq_ = p.posted_seq();
@@ -1888,6 +1890,11 @@ void App::still_held()
 {
     still_ = animating() ? still_ + 1 : 0;
     fitted_ = floored_ = false;
+}
+
+bool App::tail_owed(int64_t now) const
+{
+    return tail_at_ >= 0 && now - tail_at_ <= 4 * period_ms() && !motion_term() && rest_animating();
 }
 
 int64_t App::sprite_tail() const { return slicing_ ? std::max({tick_tail_ns_, tail_top_, tail_was_}) : 0; }
@@ -39247,7 +39254,7 @@ void App::tick_at(int64_t now, bool frame_only)
             bd_warm();
         else if (mix_bands_due(now))
             mix_bands(now);
-        else if (over_ == Over::None && toast_.in_motion(now) && !move_.live() && !off_)
+        else if (tail_owed(now) || (over_ == Over::None && toast_.in_motion(now) && !move_.live() && !off_))
             sprite_wake_ = now + 16;
         else if (prebuild_due(now) && now >= prebuild_at() && !menu_wait()) {
             sprite_wake_ = -1;
@@ -65137,6 +65144,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
         if (!p.pan_records())
             ink_log(now, true);
     }
+    const bool was_moving = !style_on() && motion_term();
     int64_t f0 = prof::mono_ns();
     frame_begin_ns_ = f0;
     frame_wait_ns_ = p.wait_ns();
@@ -65164,7 +65172,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
         none_ticks_ += tick_nones_ && !tick_shown_;
         frame_ns_ = prof::mono_ns() - f0;
         frame_work_ns_ = frame_ns_ - (p.wait_ns() - frame_wait_ns_);
-        still_tick(p);
+        still_tick(p, was_moving);
         home_rest_ = (style_on() && !zune_over()) || !animating();
 #ifdef FD_GL
         frame_direct_ = backend_.directs() != directs;
@@ -65188,7 +65196,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     none_ticks_ += tick_nones_ && !tick_shown_;
     frame_ns_ = prof::mono_ns() - f0;
     frame_work_ns_ = frame_ns_ - (p.wait_ns() - frame_wait_ns_);
-    still_tick(p);
+    still_tick(p, was_moving);
     home_rest_ = (style_on() && !zune_over()) || !animating();
 #ifdef FD_GL
     step_frames_[step_n_ % 4] = {p.posted_seq(), t};
@@ -65521,7 +65529,8 @@ void App::frame_at(int64_t now, Presenter& p)
         rebuild_quickplay();
 #ifdef FD_GL
     if (qp_front_ && !pan_wait_.on && prebuild_rest(now) && gpu_p_ && gpu_p_->gpu_up() &&
-        !menu_run_.stage && !peek_run_.stage && !qp_.scrolling() && !toast_.in_motion(now) && qp_miss()) {
+        !menu_run_.stage && !peek_run_.stage && !qp_.scrolling() && !toast_.in_motion(now) && !tail_owed(now) &&
+        qp_miss()) {
         int cap = fonts_.budget(), press = fonts_.press_budget();
         uint64_t sent = backend_.stats().upload;
         int64_t q0 = prof::mono_ns();

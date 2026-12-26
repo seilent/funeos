@@ -56,7 +56,7 @@ struct Md5 {
         h[3] += d;
     }
 
-    void update(const void* data, size_t size)
+    __attribute__((noinline)) void update(const void* data, size_t size)
     {
         const uint8_t* p = (const uint8_t*)data;
         size_t have = (size_t)(len % 64);

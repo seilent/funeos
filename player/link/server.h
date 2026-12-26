@@ -612,6 +612,7 @@ private:
     bool quiet() const;
     int64_t hold_until(int64_t now);
     bool card_cause();
+    bool songs_cause();
     bool list_area(uint64_t op, const std::string& source, bool favorites) const;
     bool play_cause();
     uint8_t card_err(const Peer& p) const;

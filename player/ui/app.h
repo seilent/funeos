@@ -928,6 +928,8 @@ public:
         return sys_ && (!sys_->mounted() || sys_->exported() || sys_->formatting() || sys_->card_changing());
     }
     bool link_card_busy() const { return link_card_off() || (sys_ && sys_->card_run()); }
+    bool link_area_only() const { return area_only() && card_queue_in(); }
+    bool link_songs_off() const { return link_card_busy() && !link_area_only(); }
     bool link_card_none() const { return sys_ && sys_->card_out(); }
     bool link_logs_copying() const { return sys_ && sys_->logs_copying(); }
     bool link_mtp() const { return sys_ && sys_->usb_mtp_busy(); }
@@ -984,6 +986,7 @@ public:
     void link_dev_name(const std::string& name, int64_t now);
     bool link_card_mounted() const { return !link_card_busy(); }
     bool link_play_busy() const;
+    bool link_act_busy(Player::Act a) const { return link_play_busy() && !(player_ && player_->area_act(a)); }
     bool link_battery_ok() const { return !sys_ || sys_->battery_ok(); }
     bool link_minor() const { return prefs().minor_updates; }
     uint32_t link_pkg_min_seq(bool refused = true) const { return sys_ ? sys_->pl_min_seq(refused) : 0; }

@@ -104,7 +104,7 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::refused;
     else if (!art_)
         code = proto::err::busy;
-    else if ((card = card_cause()))
+    else if ((card = c.body.has("phoneFile") ? card_cause() : songs_cause()))
         code = card_err(p);
     else if (put && c.body.has("src") && c.body.u("src") > (uint64_t)FetchSrc::Hand)
         code = proto::err::badValue;
@@ -464,7 +464,7 @@ void LinkServer::lyrics_gone(const LrcDone& d, int64_t now)
 
 void LinkServer::probe_lyrics(int64_t now)
 {
-    if (card_cause()) {
+    if (songs_cause()) {
         lyr_held_ = true;
         lyr_cache_ = LyrCache();
         return;
@@ -599,7 +599,7 @@ void LinkServer::lyr_get(Peer& p, LinkCommand& c, int64_t now)
     else if (!c.body.has("track"))
         code = proto::err::badValue;
     if (!code)
-        card = card_cause();
+        card = phone ? card_cause() : songs_cause();
     if (!code && !card && !phone && !snap)
         code = proto::err::noLibrary;
     else if (!code && !card && !phone && (t = link_tracks(*snap, {c.body.u("track")})[0]) == kNone)
@@ -712,7 +712,7 @@ void LinkServer::lyr_offset(Peer& p, LinkCommand& c, int64_t now)
     bool card = false;
     if (p.refused)
         code = proto::err::refused;
-    else if ((card = card_cause()))
+    else if ((card = songs_cause()))
         code = card_err(p);
     else if (!c.body.has("track") || (set && (ms < -proto::lyrOffsetMaxMs || ms > proto::lyrOffsetMaxMs)))
         code = proto::err::badValue;

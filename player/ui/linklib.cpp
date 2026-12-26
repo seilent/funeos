@@ -274,7 +274,7 @@ LinkResult App::link_play_service(const std::string& service, uint64_t key, int6
         return LinkResult(proto::err::busy);
     if (dac_held())
         return LinkResult(proto::err::refused, kLinkUsbDac);
-    if (link_play_busy())
+    if (link_play_busy() || link_card_off())
         return LinkResult(proto::err::busy, kCardUnavailable);
     uint64_t id = svc_history_id(svc_track_path(service, key));
     const QpLists& l = qp_lists(true);
@@ -428,7 +428,7 @@ LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tr
     added = 0;
     if (!player_)
         return LinkResult(proto::err::busy);
-    if (link_card_busy())
+    if (link_songs_off())
         return LinkResult(proto::err::busy, kCardUnavailable);
     uint64_t cmd = c.body.u("cmd", 255);
     if (cmd != q::add && (!c.body.has("rev") || c.body.u("rev") != player_->link_queue_rev()))
@@ -832,7 +832,7 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now, LogBy by)
     uint64_t cmd = c.body.u("cmd", 255);
     if (!player_)
         return LinkResult{proto::err::busy};
-    if (link_card_busy())
+    if (cmd == a::rescan ? link_card_busy() : link_songs_off())
         return LinkResult{proto::err::busy, kCardUnavailable};
     idle_from_ = std::max(idle_from_, now);
     switch (cmd) {

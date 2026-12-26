@@ -85,7 +85,14 @@ template <class T> bool area_track(const T& a)
 
 bool area_ask(const DecodeAsk& a) { return !a.bytes.empty() || area_file(a.src.path) || area_track(a); }
 
-bool area_get(const GetJob& j) { return j.owner == GetOwner::Bt && j.file.empty() && area_track(j); }
+bool area_get(const GetJob& j) { return j.file.empty() && area_track(j); }
+
+bool area_lyrics(const LrcJob& j)
+{
+    return *board::kUserArea && !j.fetch && j.rel.empty() && !j.tracks.empty() && j.snap &&
+           area_rel(j.snap->prefix()) &&
+           (j.kind == LrcJob::Put || j.kind == LrcJob::Del || j.kind == LrcJob::Probe || j.kind == LrcJob::Get);
+}
 
 uint64_t block_key(uint64_t artist, uint32_t crc, uint32_t size)
 {
@@ -2677,7 +2684,7 @@ void ArtService::lyrics(LrcJob j)
     }
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (!held_) {
+        if (!held_ || area_lyrics(j)) {
             visible_locked();
             j.at = mono_ns();
             lrcs_.push_back(std::move(j));
@@ -4545,10 +4552,11 @@ void ArtService::lrc_job(LrcJob& j)
     d.id = j.id;
     d.by = j.by;
     d.fetch = j.fetch;
-    if (ix_due())
+    if (!apart_ && ix_due())
         ix_step();
     take_plays();
-    tag_take();
+    if (!apart_)
+        tag_take();
     if (j.wall)
         today_ = fetch_day(j.wall);
     if (j.kind == LrcJob::Skip) {
@@ -4671,7 +4679,8 @@ void ArtService::lrc_job(LrcJob& j)
         }
         std::string rel = track_key(pr.path, track_sub(tr));
         uint64_t key = lrc_store_key(rel), was = 0;
-        tag_now(key, d);
+        if (!apart_)
+            tag_now(key, d);
         if (j.kind == LrcJob::Probe && tag_late(j, key)) {
             late = true;
             continue;
@@ -4751,7 +4760,7 @@ void ArtService::lrc_job(LrcJob& j)
     }
     for (size_t i = 0; !late && j.fetch && j.kind == LrcJob::Probe && i < j.asks.size(); i++)
         ask_state(j.asks[i], (uint32_t)(d.flags.size() + i), d);
-    if ((j.kind == LrcJob::Put || j.kind == LrcJob::PutIfAbsent) && d.code == LrcCode::Ok)
+    if (!apart_ && (j.kind == LrcJob::Put || j.kind == LrcJob::PutIfAbsent) && d.code == LrcCode::Ok)
         stat_card();
     note_fill();
     std::lock_guard<std::mutex> l(mu_);
@@ -9258,6 +9267,8 @@ ArtService::AreaTask ArtService::area_pick() const
         return AreaTask::None;
     if (std::any_of(reads_.begin(), reads_.end(), area_read<Read>))
         return AreaTask::Read;
+    if (std::any_of(lrcs_.begin(), lrcs_.end(), area_lyrics))
+        return AreaTask::Lyrics;
     bool dec = !decode_hold_.load();
     if (dec && decode_pick(true, true) >= 0)
         return AreaTask::Decode;
@@ -9275,7 +9286,8 @@ ArtService::AreaTask ArtService::area_pick() const
         return AreaTask::Fold;
     if (dec && decode_pick(false, true) >= 0)
         return AreaTask::Decode;
-    if (dec && std::any_of(bt_gets_.begin(), bt_gets_.end(), area_get))
+    if (dec && (std::any_of(gets_.begin(), gets_.end(), area_get) ||
+                std::any_of(bt_gets_.begin(), bt_gets_.end(), area_get)))
         return AreaTask::Get;
     if (st_[1].due || st_[1].cover.walking() || st_[1].lrc.walking())
         return AreaTask::Index;
@@ -9298,6 +9310,7 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
     GroundAsk ga;
     FoldAsk fa;
     GetJob gj;
+    LrcJob lj;
     bool fill = false, first = t == AreaTask::First;
     size_t waited = 0;
     fly_stop_ = false;
@@ -9342,9 +9355,18 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         fa = std::exchange(fold_ask_, FoldAsk{});
         fold_pending_ = false;
     } else if (t == AreaTask::Get) {
-        auto it = std::find_if(bt_gets_.begin(), bt_gets_.end(), area_get);
+        auto it = std::find_if(gets_.begin(), gets_.end(), area_get);
+        bool link = it != gets_.end();
+        if (!link)
+            it = std::find_if(bt_gets_.begin(), bt_gets_.end(), area_get);
         gj = std::move(*it);
-        bt_gets_.erase(it);
+        (link ? gets_ : bt_gets_).erase(it);
+        if (link)
+            gets_started_.push_back(gj.id);
+    } else if (t == AreaTask::Lyrics) {
+        auto it = std::find_if(lrcs_.begin(), lrcs_.end(), area_lyrics);
+        lj = std::move(*it);
+        lrcs_.erase(it);
     } else if (t == AreaTask::Ahead) {
         auto it = std::find_if(ahead_.begin(), ahead_.end(), area_job<Job>);
         j = std::move(*it);
@@ -9370,6 +9392,8 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         fold_job(fa);
     else if (t == AreaTask::Get)
         get_job(gj);
+    else if (t == AreaTask::Lyrics)
+        lrc_job(lj);
     else if (t == AreaTask::Index)
         area_index();
     else if (t == AreaTask::Sweep)

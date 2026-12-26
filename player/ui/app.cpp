@@ -24867,7 +24867,7 @@ bool App::card_queue_ok(Player::Act a, PrevTo to) const
     return card_queue_in() || (player_ && player_->area_act(a, to));
 }
 
-bool App::link_play_busy() const { return !card_queue_in() || link_card_off(); }
+bool App::link_play_busy() const { return !card_queue_in() || (link_card_off() && !area_only()); }
 
 uint32_t App::card_queue_due() const
 {
@@ -69617,14 +69617,17 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
                 bt_post(BtCommand::Player, phone_.path, pm);
             return LinkResult();
         }
-        if (link_play_busy() && !(e.kind == Ev::Play && player_->playing()))
+        if (link_act_busy(e.kind == Ev::Play   ? Player::Act::Play
+                          : e.kind == Ev::Next ? Player::Act::Next
+                                               : Player::Act::Prev) &&
+            !(e.kind == Ev::Play && player_->playing()))
             return LinkResult(proto::err::busy, kCardUnavailable);
         transport(e, now);
         return LinkResult();
     case v::TRANSPORT_CMD::play:
         if (to_phone)
             bt_post(BtCommand::Player, phone_.path, "Play");
-        else if (!player_->playing() && link_play_busy())
+        else if (!player_->playing() && link_act_busy(Player::Act::Play))
             return LinkResult(proto::err::busy, kCardUnavailable);
         else
             player_->resume();
@@ -69642,7 +69645,7 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
             return LinkResult(proto::err::refused);
         if (!c.body.has("seekMs"))
             return LinkResult(proto::err::badValue);
-        if (link_play_busy())
+        if (link_act_busy(Player::Act::Here))
             return LinkResult(proto::err::busy, kCardUnavailable);
         player_->seek_ms((int64_t)c.body.u("seekMs"));
         break;

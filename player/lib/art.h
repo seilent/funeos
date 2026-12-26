@@ -892,7 +892,22 @@ private:
     bool area_room(uint64_t* cap = nullptr);
     bool area_sweep_due() const;
     void area_sweep_step();
-    enum class AreaTask { None, Read, Decode, First, Job, Parked, Cover, Ground, Fold, Get, Index, Ahead, Sweep };
+    enum class AreaTask {
+        None,
+        Read,
+        Lyrics,
+        Decode,
+        First,
+        Job,
+        Parked,
+        Cover,
+        Ground,
+        Fold,
+        Get,
+        Index,
+        Ahead,
+        Sweep
+    };
     AreaTask area_pick() const;
     bool area_step(std::unique_lock<std::mutex>& l);
     void area_index();

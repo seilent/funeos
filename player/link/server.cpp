@@ -649,12 +649,14 @@ int64_t LinkServer::poll_scan(bool any)
 
 bool LinkServer::card_cause() { return app_.link_card_busy() || (art_ && art_->holding()); }
 
+bool LinkServer::songs_cause() { return app_.link_songs_off() || (!app_.link_area_only() && art_ && art_->holding()); }
+
 bool LinkServer::list_area(uint64_t op, const std::string& source, bool favorites) const
 {
     return !favorites && (op == proto::val::PL_OP::create ? app_.link_lists_area() : area_rel(source));
 }
 
-bool LinkServer::play_cause() { return app_.link_play_busy() || (art_ && art_->holding()); }
+bool LinkServer::play_cause() { return app_.link_play_busy() || (!app_.link_area_only() && art_ && art_->holding()); }
 
 uint8_t LinkServer::card_err(const Peer& p) const
 {
@@ -2237,7 +2239,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         r = token;
     else if (c.type == m::LIB_DELETE && del_wait_)
         r = LinkResult(proto::err::busy, "delete waiting");
-    else if (card_cmd && !area && (c.type == m::PLAY ? play_cause() : card_cause()))
+    else if (card_cmd && !area && (c.type == m::PLAY ? play_cause() : songs_cause()))
         r = LinkResult(proto::err::busy, kCardUnavailable);
     else if (c.type == m::LIB_GET)
         r = lists_result(lib_get(p, c, now));
@@ -2379,7 +2381,7 @@ LinkResult LinkServer::phone_play(const Peer& p, LinkCommand& c, int64_t now)
 {
     if (p.stage.complete() && c.body.u("start") >= p.stage.items().size())
         return LinkResult(proto::err::badValue);
-    if (app_.link_play_busy())
+    if (app_.link_play_busy() || app_.link_card_off())
         return LinkResult(proto::err::busy, kCardUnavailable);
     PlayReq r;
     LinkResult res = phone_rows(p, c, true, r.tracks);

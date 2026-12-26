@@ -64927,6 +64927,7 @@ void App::apply_library(int64_t now)
     queue_.set_library(pending_, now);
     playlists_.set_library(pending_, now);
     list_page_.set_library(pending_, now);
+    history_.set_keys(keys_);
     history_.set_library(pending_, now);
     tiles_.set_library(pending_);
     drop_art_ask();

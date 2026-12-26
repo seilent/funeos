@@ -543,28 +543,35 @@ void HistoryPage::load(const Marks* m, const std::vector<uint32_t>& newest, cons
     if (!snap_)
         return;
     if (m && !m->history().empty()) {
-        if (ids_gen_ != snap_->gen()) {
+        const KeyTable* keys = keys_ && keys_->of(snap_) ? keys_.get() : nullptr;
+        if (!keys && ids_gen_ != snap_->gen()) {
             ids_.resize(snap_->tracks());
             for (uint32_t i = 0; i < snap_->tracks(); i++)
                 ids_[i] = {snap_->track(i).id, i};
             std::sort(ids_.begin(), ids_.end());
             ids_gen_ = snap_->gen();
         }
+        auto find = [&](uint64_t id) {
+            if (keys)
+                return keys->track(*snap_, id);
+            auto it = std::lower_bound(ids_.begin(), ids_.end(), std::make_pair(id, 0u));
+            return it != ids_.end() && it->first == id ? it->second : kNone;
+        };
         size_t at = 0;
         std::vector<uint32_t> books;
         for (uint64_t id : m->history()) {
             if (rows_[0].items.size() >= kRows)
                 break;
             bool near = at++ < kSvcHistoryIds;
-            auto it = std::lower_bound(ids_.begin(), ids_.end(), std::make_pair(id, 0u));
-            if (it != ids_.end() && it->first == id) {
-                const LibTrack& t = snap_->track(it->second);
+            uint32_t i = find(id);
+            if (i != kNone) {
+                const LibTrack& t = snap_->track(i);
                 bool book = lib_book(snap_.get(), t.album);
                 if (book && std::find(books.begin(), books.end(), t.album) != books.end())
                     continue;
                 if (book)
                     books.push_back(t.album);
-                rows_[0].items.push_back(book ? t.album : it->second);
+                rows_[0].items.push_back(book ? t.album : i);
                 rows_[0].book.push_back(book);
                 continue;
             }
@@ -602,6 +609,8 @@ void HistoryPage::open(std::shared_ptr<const Snapshot> s, const Marks* m, const 
 void HistoryPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
 {
     snap_ = std::move(s);
+    std::vector<std::pair<uint64_t, uint32_t>>().swap(ids_);
+    ids_gen_ = 0;
     lit_.update(rows_[0].player, snap_, nullptr);
     for (int i = 0; i < 2; i++) {
         rows_[i].s = snap_;

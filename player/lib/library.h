@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -8,6 +9,7 @@
 #include <sys/types.h>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "../core/plat.h"
@@ -77,6 +79,16 @@ struct KeyTable {
     std::vector<uint32_t> ids;
 
     bool of(const std::shared_ptr<const Snapshot>& s) const { return s && snap.lock() == s; }
+    std::pair<const uint32_t*, const uint32_t*> tracks(const Snapshot& s, uint64_t id) const
+    {
+        const uint32_t* end = ids.data() + ids.size();
+        const uint32_t* a = std::lower_bound(ids.data(), end, id,
+                                             [&](uint32_t t, uint64_t v) { return s.track(t).id < v; });
+        const uint32_t* b = a;
+        while (b != end && s.track(*b).id == id)
+            ++b;
+        return {a, b};
+    }
     uint32_t track(const Snapshot& s, uint64_t id) const;
 };
 

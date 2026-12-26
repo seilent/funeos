@@ -1742,8 +1742,8 @@ std::shared_ptr<const GenreList> genre_list(const std::shared_ptr<const Snapshot
 
 uint32_t KeyTable::track(const Snapshot& s, uint64_t id) const
 {
-    auto it = std::lower_bound(ids.begin(), ids.end(), id, [&](uint32_t t, uint64_t v) { return s.track(t).id < v; });
-    return it != ids.end() && s.track(*it).id == id ? *it : kNone;
+    auto r = tracks(s, id);
+    return r.first != r.second ? *r.first : kNone;
 }
 
 std::shared_ptr<const KeyTable> key_table(const std::shared_ptr<const Snapshot>& s)

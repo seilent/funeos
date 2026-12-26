@@ -162,6 +162,7 @@ public:
     void open(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest, int64_t now,
               const SvcRecent& svc = {});
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
+    void set_keys(std::shared_ptr<const KeyTable> k) { keys_ = std::move(k); }
     void refresh(const Marks* m, const std::vector<uint32_t>& newest, int64_t now, const SvcRecent& svc = {});
     bool stale(const Marks* m, uint64_t svc = 0) const { return m && (m->rev() != rev_ || svc != svc_rev_); }
     void set_player(const Player* p)
@@ -271,6 +272,7 @@ private:
     uint32_t rev_ = 0, ids_gen_ = 0;
     uint64_t svc_rev_ = 0;
     std::vector<uint32_t> newest_;
+    std::shared_ptr<const KeyTable> keys_;
     std::vector<std::pair<uint64_t, uint32_t>> ids_;
 };
 

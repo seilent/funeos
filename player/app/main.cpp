@@ -17691,6 +17691,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     marks.set_log(&ident.log());
     if (sys) {
         marks.set_card_root(dirs.root);
+        if (*board::kUserArea && sys_on && scan_now)
+            marks.set_unit(dirs.data + "/" + kUnitMarksDir, library.store().root());
         marks.attach_card("");
     } else {
         marks.load();

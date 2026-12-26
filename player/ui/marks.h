@@ -1,10 +1,12 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "../audio/src/stretch.h"
@@ -38,6 +40,20 @@ struct Pin {
     bool operator==(const Pin& o) const { return kind == o.kind && key == o.key; }
 };
 
+struct MarkSet {
+    bool unit = false;
+    std::vector<uint64_t> history;
+    std::vector<Pin> pins;
+    std::vector<std::pair<uint64_t, int32_t>> offsets;
+    std::string through;
+    std::vector<BookSpot> books;
+    std::unordered_map<uint64_t, uint32_t> order;
+    uint32_t save = 0;
+    uint8_t repeat = 0;
+    bool off_dirty = false, books_ro = false, books_unread = false, ro[3] = {};
+    uint64_t rekey_seen = 0;
+};
+
 uint64_t artist_key(const Snapshot& s, uint32_t artist);
 uint32_t artist_of_key(const Snapshot& s, const AlbumArtistList* l, uint64_t key);
 uint64_t mark_key(const Snapshot& s, Kind k, uint32_t index);
@@ -51,11 +67,8 @@ public:
     void attach_card(const std::string& dir);
     void set_log(ChgLog* l) { log_ = l; }
     void set_card_root(const std::string& root) { root_ = root; }
-    void set_library(std::shared_ptr<const Snapshot> s)
-    {
-        snap_ = std::move(s);
-        maybe_finds();
-    }
+    void set_unit(const std::string& dir, const std::string& cards);
+    void set_library(std::shared_ptr<const Snapshot> s);
     void poll();
     void set_synced(LogKind kind, bool on);
     void load();
@@ -70,39 +83,62 @@ public:
     void repin_books(const Snapshot& s, size_t cap, const std::vector<Pin>& dormant = {});
     void move_albums(const AlbumMoves& moves, const Snapshot& s);
     void move_ids(const IdMoves& moves);
+    void move_unit(const IdMoves& ids, const AlbumMoves& albums, const AlbumMoves& card_albums, const Snapshot& area);
     void rekey_books(const Snapshot& s, const Snapshot* was = nullptr, const std::vector<std::string>& not_read = {});
+    void rekey_unit(const Snapshot& s, const Snapshot* was, const std::vector<std::string>& not_read);
+    static constexpr int kInCard = 1, kInUnit = 2;
+    int pin_in(Kind k, uint64_t key) const;
     const BookSpot* book(uint64_t key) const;
     void set_book(BookSpot b, uint32_t save, LogBy by = LogBy::Unit);
-    const std::vector<BookSpot>& books() const { return books_; }
-    uint32_t books_save() const { return books_save_; }
-    uint8_t kept_repeat() const { return books_repeat_; }
+    uint32_t books_save() const { return std::max(cs_.save, us_.save); }
+    uint8_t kept_repeat() const { return home().repeat; }
     void set_kept_repeat(uint8_t r, uint32_t save);
-    bool books_read_only() const { return books_ro_; }
-    bool books_unread() const { return books_unread_; }
+    bool books_unread(uint64_t key) const;
     void clear();
     int32_t lyric_offset(uint64_t id) const;
     bool set_lyric_offset(uint64_t id, int32_t ms, bool save = true, LogBy by = LogBy::Unit);
-    const std::string& through() const { return through_; }
+    const std::string& through() const { return home().through; }
     void set_through(const std::string& source);
     void flush();
-    bool offsets_dirty() const { return off_dirty_; }
     uint32_t offsets_rev() const { return off_rev_; }
-    const std::vector<std::pair<uint64_t, int32_t>>& offsets() const { return offsets_; }
-    const std::vector<uint64_t>& history() const { return history_; }
-    const std::vector<Pin>& pins() const { return pins_; }
+    const std::vector<uint64_t>& history() const { return two() ? history_ : cs_.history; }
+    const std::vector<Pin>& pins() const { return two() ? pins_ : cs_.pins; }
     uint32_t rev() const { return rev_; }
 
 private:
-    void save_history();
-    void save_pins();
-    void save_offsets();
+    bool two() const { return !unit_dir_.empty(); }
+    bool lone() const { return two() && dir_.empty(); }
+    const MarkSet& home() const { return lone() ? us_ : cs_; }
+    const std::string& dir_at(const MarkSet& s) const { return s.unit ? unit_dir_ : dir_; }
+    uint32_t area_at() const;
+    int song_in(uint64_t id) const;
+    int where(Kind k, uint64_t key) const;
+    void number(MarkSet& s, uint8_t kind, uint64_t key);
+    void renumber(MarkSet& s, uint8_t kind, uint64_t from, uint64_t to);
+    void join_history();
+    void join_pins();
+    void join_offsets();
+    void load_unit();
+    void load_order();
+    void save_order();
+    void save_history(MarkSet& s);
+    void save_pins(MarkSet& s);
+    void save_offsets(MarkSet& s);
     void save_through();
-    void load_books();
-    void save_books();
-    BookSpot* find_book(uint64_t key);
+    void load_books(MarkSet& s);
+    void save_books(MarkSet& s);
+    bool edit_pin(MarkSet& s, Kind k, uint64_t key, bool on);
+    bool pin_card(Kind k, uint64_t key, bool on, LogBy by);
+    void edit_offset(MarkSet& s, uint64_t id, int32_t ms);
+    void offset_card(uint64_t id, int32_t ms);
+    void set_in(MarkSet& s, BookSpot b, uint32_t save, LogBy by);
+    void flag_book(MarkSet& s, uint64_t key, uint64_t name, bool on, LogBy by);
+    bool move_albums(MarkSet& set, const AlbumMoves& moves, const Snapshot& s);
+    void move_ids(MarkSet& set, const IdMoves& moves);
+    void rekey(MarkSet& set, const Snapshot& s, const Snapshot* was, const std::vector<std::string>& not_read);
     std::vector<uint8_t> pins_bytes() const;
-    std::vector<uint8_t> offsets_bytes() const;
-    std::vector<uint8_t> books_bytes() const;
+    std::vector<uint8_t> offsets_bytes(const MarkSet& s) const;
+    std::vector<uint8_t> books_bytes(const MarkSet& s) const;
     struct CardRead {
         uint64_t card = 0;
         uint32_t gen = 0;
@@ -143,15 +179,14 @@ private:
     std::shared_ptr<std::atomic<int>> finds_ran_;
     bool sync_books_ = false, sync_history_ = false;
     std::string dir_;
+    std::string unit_dir_;
+    MarkSet cs_, us_;
     std::vector<uint64_t> history_;
     std::vector<Pin> pins_;
     std::vector<std::pair<uint64_t, int32_t>> offsets_;
-    std::string through_;
-    std::vector<BookSpot> books_;
-    uint32_t rev_ = 1, off_rev_ = 1, books_save_ = 0;
-    uint8_t books_repeat_ = 0;
-    uint64_t rekey_seen_ = 0;
-    bool off_dirty_ = false, books_ro_ = false, books_unread_ = false;
+    uint32_t rev_ = 1, off_rev_ = 1, seq_ = 0;
+    mutable const Snapshot* area_of_ = nullptr;
+    mutable uint32_t area_at_ = 0;
     std::vector<std::pair<uint64_t, LogBy>> off_owed_;
 };
 

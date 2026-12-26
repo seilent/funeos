@@ -30,6 +30,7 @@ constexpr const char* kAreaPrefix = ":internal/";
 constexpr size_t kAreaPrefixLen = 10;
 constexpr const char* kAreaDir = "internal/media";
 constexpr const char* kJoinDir = "internal/join";
+constexpr const char* kUnitMarksDir = "internal/marks";
 constexpr const char* kQueueSrcFile = "queue.src";
 
 bool area_rel(std::string_view rel);

@@ -3493,7 +3493,7 @@ bool Player::book_start(std::vector<uint32_t>& tracks, uint32_t& start, uint32_t
             uint32_t at = snap_->track(track()).begin_ms + (uint32_t)std::max<int64_t>(0, position_ms());
             live = !spot_stays(album_key(*snap_, album), track(), at);
         }
-        if (!live && marks_ && marks_->books_unread()) {
+        if (!live && marks_ && marks_->books_unread(album_key(*snap_, album))) {
             fprintf(stderr, "funeos: book play failed, books.bin could not be read\n");
             return false;
         }
@@ -3552,7 +3552,7 @@ bool Player::restore_book(uint32_t saved)
         kept_rev_ = q_.rev();
         return false;
     };
-    if (marks_->books_unread())
+    if (marks_->books_unread(album_key(*snap_, album)))
         return fail("books.bin could not be read");
     const BookSpot* b = marks_->book(album_key(*snap_, album));
     if (!b || b->seq <= saved || (b->flags & kBookFinished))

@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <map>
 #include <set>
 #include <tuple>
@@ -16,6 +17,7 @@
 
 #include "../board/board.h"
 #include "../core/ifaces.h"
+#include "../core/log.h"
 #include "../lib/cards.h"
 #include "../lib/chglog.h"
 #include "../lib/persist.h"
@@ -29,9 +31,17 @@ namespace {
 
 constexpr size_t kOffCap = 4096;
 constexpr const char* kThroughFile = "through.txt";
+constexpr const char* kHistFile = "history.bin";
+constexpr const char* kOrderFile = "order.bin";
+constexpr uint8_t kPlayed = 3;
+constexpr int kInCard = Marks::kInCard, kInUnit = Marks::kInUnit, kInBoth = kInCard | kInUnit;
+constexpr size_t kOrderRow = 13, kUnitHistRow = 12;
 constexpr size_t kHistCap = (size_t)(tok::history_tableCap >> 16);
 constexpr size_t kBooksHead = 21, kBookRec = 71, kBooksMax = kBooksHead + kBooksCap * kBookRec + 4;
 constexpr uint32_t kSaveMax = 0x7fffffff;
+constexpr size_t kOrderMax = 1u << 20;
+
+uint64_t order_key(uint8_t kind, uint64_t key) { return key + (kind + 1ull) * 0x9e3779b97f4a7c15ull; }
 
 template <class T> void put(std::vector<uint8_t>& out, const T& v)
 {
@@ -68,6 +78,22 @@ void settle_books(std::vector<BookSpot>& books)
     books.erase(std::unique(books.begin(), books.end(),
                             [](const BookSpot& a, const BookSpot& b) { return a.key == b.key; }),
                 books.end());
+}
+
+BookSpot* find_in(std::vector<BookSpot>& books, uint64_t key)
+{
+    auto it = std::lower_bound(books.begin(), books.end(), key,
+                               [](const BookSpot& b, uint64_t k) { return b.key < k; });
+    return it != books.end() && it->key == key ? &*it : nullptr;
+}
+
+std::vector<Pin> once(const std::vector<Pin>& pins)
+{
+    std::vector<Pin> kept;
+    for (const Pin& p : pins)
+        if (std::find(kept.begin(), kept.end(), p) == kept.end())
+            kept.push_back(p);
+    return kept;
 }
 
 BooksAt read_books(const std::string& path, std::vector<BookSpot>& out, uint32_t& save, uint8_t& repeat, int& err)
@@ -201,6 +227,25 @@ bool parse_offsets(const std::vector<uint8_t>& in, std::vector<std::pair<uint64_
     return true;
 }
 
+uint32_t read_order(const std::string& path, std::unordered_map<uint64_t, uint32_t>* out)
+{
+    std::vector<uint8_t> in;
+    uint32_t n, top = 0;
+    const uint8_t* body;
+    if (!read_file(path, in, kOrderMax) || !unframe(in, kMarkOrderMagic, kOrderRow, n, body))
+        return 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint64_t key;
+        uint32_t seq;
+        memcpy(&key, body + i * kOrderRow + 1, 8);
+        memcpy(&seq, body + i * kOrderRow + 9, 4);
+        top = std::max(top, seq);
+        if (out)
+            (*out)[order_key(body[i * kOrderRow], key)] = seq;
+    }
+    return top;
+}
+
 MarksSeen seen_read(const std::string& path)
 {
     MarksSeen m;
@@ -317,6 +362,268 @@ void Marks::attach(Persist* p, const std::string& dir)
     dir_ = dir;
 }
 
+void Marks::set_unit(const std::string& dir, const std::string& cards)
+{
+    if (!mkdirs(dir, dir_mode(board::kDataMode)))
+        fprintf(stderr, "funeos: marks: %s not made: %s\n", dir.c_str(), strerror(errno));
+    unit_dir_ = dir;
+    us_.unit = true;
+    if (DIR* d = opendir(cards.c_str())) {
+        while (const dirent* e = readdir(d))
+            if (e->d_name[0] != '.')
+                seq_ = std::max(seq_, read_order(cards + "/" + e->d_name + "/" + kOrderFile, nullptr));
+        closedir(d);
+    }
+    load_unit();
+    join_history();
+    join_pins();
+    join_offsets();
+}
+
+void Marks::set_library(std::shared_ptr<const Snapshot> s)
+{
+    snap_ = std::move(s);
+    area_of_ = nullptr;
+    std::vector<std::pair<uint64_t, int32_t>> was = offsets_;
+    join_offsets();
+    if (was != offsets_)
+        off_rev_++;
+    maybe_finds();
+}
+
+uint32_t Marks::area_at() const
+{
+    if (area_of_ == snap_.get())
+        return area_at_;
+    uint32_t lo = 0, hi = snap_->tracks();
+    PathRec pr;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (snap_->path(mid, pr) && area_rel(pr.path))
+            hi = mid;
+        else
+            lo = mid + 1;
+    }
+    area_of_ = snap_.get();
+    area_at_ = lo;
+    return lo;
+}
+
+int Marks::song_in(uint64_t id) const
+{
+    for (uint32_t i = 0; snap_ && i < snap_->tracks(); i++)
+        if (snap_->track(i).id == id)
+            return i < area_at() ? kInCard : kInUnit;
+    return 0;
+}
+
+int Marks::where(Kind k, uint64_t key) const
+{
+    if (!two())
+        return kInCard;
+    int w = 0;
+    uint32_t n = snap_ ? snap_->tracks() : 0;
+    if (k == Kind::Song) {
+        w = song_in(key);
+    } else if (k == Kind::Album) {
+        for (uint32_t a = 0; n && a < snap_->albums(); a++) {
+            if (album_key(*snap_, a) != key)
+                continue;
+            const LibAlbum& al = snap_->album(a);
+            for (uint32_t j = 0; j < al.count && w != kInBoth; j++)
+                w |= snap_->album_track(al.first + j) < area_at() ? kInCard : kInUnit;
+            break;
+        }
+    } else if (key == hash64(kVariousArtists)) {
+        w = n ? (area_at() ? kInCard : 0) | (area_at() < n ? kInUnit : 0) : 0;
+    } else if (uint32_t a = n ? artist_of_key(*snap_, nullptr, key) : kNone; a != kNone) {
+        for (uint32_t i = 0; i < n && w != kInBoth; i++)
+            for (uint32_t l = snap_->track(i).artist_first; l < snap_->track_artists_end(i); l++)
+                if (snap_->track_artist(l) == a)
+                    w |= i < area_at() ? kInCard : kInUnit;
+        const std::string name = artist_name(*snap_, a);
+        for (uint32_t i = 0; !w && i < snap_->albums(); i++)
+            if (const LibAlbum& al = snap_->album(i); al.count && name == snap_->str(al.artist))
+                w = snap_->album_track(al.first) < area_at() ? kInCard : kInUnit;
+    }
+    if (dir_.empty())
+        return kInUnit;
+    return w ? w : kInCard;
+}
+
+void Marks::number(MarkSet& s, uint8_t kind, uint64_t key)
+{
+    if (two())
+        s.order[order_key(kind, key)] = ++seq_;
+}
+
+void Marks::renumber(MarkSet& s, uint8_t kind, uint64_t from, uint64_t to)
+{
+    auto it = s.order.find(order_key(kind, from));
+    if (it == s.order.end())
+        return;
+    uint32_t n = it->second;
+    auto [at, fresh] = s.order.emplace(order_key(kind, to), n);
+    if (!fresh)
+        at->second = kind == kPlayed ? std::max(at->second, n) : std::min(at->second, n);
+}
+
+void Marks::join_history()
+{
+    if (!two())
+        return;
+    const MarkSet* in[2] = {&cs_, &us_};
+    std::vector<uint32_t> n[2];
+    for (int i = 0; i < 2; i++) {
+        const std::vector<uint64_t>& h = in[i]->history;
+        n[i].resize(h.size());
+        uint32_t low = 0;
+        for (size_t j = h.size(); j-- > 0;) {
+            auto it = in[i]->order.find(order_key(kPlayed, h[j]));
+            n[i][j] = low = std::max(low, it == in[i]->order.end() ? 0 : it->second);
+        }
+    }
+    history_.clear();
+    std::unordered_set<uint64_t> seen;
+    size_t c = 0, u = 0;
+    while ((c < n[0].size() || u < n[1].size()) && history_.size() < kHistCap) {
+        bool card = u == n[1].size() || (c < n[0].size() && n[0][c] >= n[1][u]);
+        uint64_t id = card ? cs_.history[c++] : us_.history[u++];
+        if (seen.insert(id).second)
+            history_.push_back(id);
+    }
+}
+
+void Marks::join_pins()
+{
+    if (!two())
+        return;
+    const MarkSet* in[2] = {&cs_, &us_};
+    std::vector<uint32_t> n[2];
+    for (int i = 0; i < 2; i++) {
+        uint32_t low = 0;
+        for (const Pin& p : in[i]->pins) {
+            auto it = in[i]->order.find(order_key((uint8_t)p.kind, p.key));
+            low = std::max(low, it == in[i]->order.end() ? 0 : it->second);
+            n[i].push_back(low);
+        }
+    }
+    pins_.clear();
+    std::set<std::pair<int, uint64_t>> seen;
+    size_t c = 0, u = 0;
+    while (c < n[0].size() || u < n[1].size()) {
+        bool card = u == n[1].size() || (c < n[0].size() && n[0][c] <= n[1][u]);
+        const Pin& p = card ? cs_.pins[c++] : us_.pins[u++];
+        if (seen.insert({(int)p.kind, p.key}).second)
+            pins_.push_back(p);
+    }
+}
+
+void Marks::join_offsets()
+{
+    if (!two())
+        return;
+    offsets_ = cs_.offsets;
+    for (const auto& e : us_.offsets) {
+        auto it = std::find_if(offsets_.begin(), offsets_.end(), [&e](const auto& o) { return o.first == e.first; });
+        if (it == offsets_.end())
+            offsets_.push_back(e);
+        else if (song_in(e.first) == kInUnit)
+            it->second = e.second;
+    }
+}
+
+void Marks::load_unit()
+{
+    auto get = [this](const char* file, const char* magic, size_t rec, size_t cap, bool& ro, auto&& row) {
+        std::string path = unit_dir_ + "/" + file;
+        std::vector<uint8_t> in;
+        uint32_t n;
+        const uint8_t* body;
+        struct stat st;
+        if (stat(path.c_str(), &st) != 0 && errno == ENOENT)
+            return;
+        errno = 0;
+        if (!read_file(path, in, cap)) {
+            ro = true;
+            fprintf(stderr, "funeos: marks: %s not read: %s, nothing written over it\n", path.c_str(),
+                    strerror(errno ? errno : EIO));
+            return;
+        }
+        if (!unframe(in, magic, rec, n, body)) {
+            ro = in.size() >= 8 && memcmp(in.data(), magic, 6) == 0 && in[6] != (uint8_t)magic[6];
+            fprintf(stderr, "funeos: marks: %s is %s\n", path.c_str(),
+                    ro ? "a newer version, kept as it is" : "bad, it starts empty");
+            return;
+        }
+        for (uint32_t i = 0; i < n; i++)
+            row(body + i * rec);
+    };
+    get(kHistFile, kUnitHistMagic, kUnitHistRow, 16 + kHistCap * kUnitHistRow, us_.ro[0], [this](const uint8_t* b) {
+        uint64_t id;
+        uint32_t seq;
+        memcpy(&id, b, 8);
+        memcpy(&seq, b + 8, 4);
+        us_.history.push_back(id);
+        us_.order[order_key(kPlayed, id)] = seq;
+        seq_ = std::max(seq_, seq);
+    });
+    get(kMarkFiles[0], kUnitPinsMagic, kOrderRow, kMarkCaps[0], us_.ro[1], [this](const uint8_t* b) {
+        Pin p{(Kind)b[0], 0};
+        uint32_t seq;
+        memcpy(&p.key, b + 1, 8);
+        memcpy(&seq, b + 9, 4);
+        seq_ = std::max(seq_, seq);
+        if (p.kind > Kind::Artist)
+            return;
+        us_.pins.push_back(p);
+        us_.order[order_key(b[0], p.key)] = seq;
+    });
+    get(kMarkFiles[1], kLyrOffMagic, 12, kMarkCaps[1], us_.ro[2], [this](const uint8_t* b) {
+        std::pair<uint64_t, int32_t> e;
+        memcpy(&e.first, b, 8);
+        memcpy(&e.second, b + 8, 4);
+        us_.offsets.push_back(e);
+    });
+    std::vector<uint8_t> in;
+    if (read_file(unit_dir_ + "/" + kThroughFile, in, 4096)) {
+        us_.through.assign(in.begin(), in.end());
+        us_.through.resize(std::min(us_.through.size(), us_.through.find_first_of("\r\n")));
+    }
+    load_books(us_);
+}
+
+void Marks::load_order()
+{
+    cs_.order.clear();
+    if (two() && !dir_.empty())
+        seq_ = std::max(seq_, read_order(dir_ + "/" + kOrderFile, &cs_.order));
+}
+
+void Marks::save_order()
+{
+    if (!two() || !persist_ || dir_.empty())
+        return;
+    std::vector<uint8_t> body;
+    std::unordered_map<uint64_t, uint32_t> kept;
+    auto row = [&](uint8_t kind, uint64_t key) {
+        auto it = cs_.order.find(order_key(kind, key));
+        if (it == cs_.order.end())
+            return;
+        kept.insert(*it);
+        body.push_back(kind);
+        put(body, key);
+        put(body, it->second);
+    };
+    for (uint64_t id : cs_.history)
+        row(kPlayed, id);
+    for (const Pin& p : cs_.pins)
+        row((uint8_t)p.kind, p.key);
+    cs_.order.swap(kept);
+    persist_->write(dir_ + "/" + kOrderFile, frame(kMarkOrderMagic, (uint32_t)(body.size() / kOrderRow), body), "",
+                    board::kDataMode);
+}
+
 void Marks::attach_card(const std::string& dir)
 {
     off_owed_.clear();
@@ -333,118 +640,149 @@ void Marks::load()
     std::vector<uint8_t> in;
     uint32_t n;
     const uint8_t* body;
-    history_.clear();
-    pins_.clear();
-    offsets_.clear();
-    through_.clear();
-    off_dirty_ = false;
-    if (!dir_.empty() && read_file(dir_ + "/history.bin", in, 16 + kHistCap * 8) &&
+    cs_.history.clear();
+    cs_.pins.clear();
+    cs_.offsets.clear();
+    cs_.through.clear();
+    cs_.off_dirty = false;
+    if (!dir_.empty() && read_file(dir_ + "/" + kHistFile, in, 16 + kHistCap * 8) &&
         unframe(in, kHistMagic, 8, n, body)) {
-        history_.resize(n);
+        cs_.history.resize(n);
         if (n)
-            memcpy(history_.data(), body, (size_t)n * 8);
+            memcpy(cs_.history.data(), body, (size_t)n * 8);
     }
-    unit_ok_[0] = !dir_.empty() && read_file(dir_ + "/pins.bin", in, kMarkCaps[0]) && parse_pins(in, pins_);
-    unit_ok_[1] = !dir_.empty() && read_file(dir_ + "/lyroff.bin", in, kMarkCaps[1]) && parse_offsets(in, offsets_);
+    unit_ok_[0] = !dir_.empty() && read_file(dir_ + "/pins.bin", in, kMarkCaps[0]) && parse_pins(in, cs_.pins);
+    unit_ok_[1] = !dir_.empty() && read_file(dir_ + "/lyroff.bin", in, kMarkCaps[1]) && parse_offsets(in, cs_.offsets);
     if (!dir_.empty() && read_file(dir_ + "/" + kThroughFile, in, 4096)) {
-        through_.assign(in.begin(), in.end());
-        size_t end = through_.find_first_of("\r\n");
+        cs_.through.assign(in.begin(), in.end());
+        size_t end = cs_.through.find_first_of("\r\n");
         if (end != std::string::npos)
-            through_.resize(end);
+            cs_.through.resize(end);
     }
-    load_books();
+    load_books(cs_);
+    load_order();
     merge_card();
+    join_history();
+    join_pins();
+    join_offsets();
     rev_++;
     off_rev_++;
 }
 
-void Marks::load_books()
+void Marks::load_books(MarkSet& s)
 {
-    books_.clear();
-    books_save_ = 0;
-    books_repeat_ = 0;
-    books_ro_ = false;
-    books_unread_ = false;
-    rekey_seen_ = 0;
-    if (dir_.empty())
+    s.books.clear();
+    s.save = 0;
+    s.repeat = 0;
+    s.books_ro = false;
+    s.books_unread = false;
+    s.rekey_seen = 0;
+    const std::string& dir = dir_at(s);
+    if (dir.empty())
         return;
     int err = 0;
     std::string kept;
-    BooksAt at = read_books(dir_ + "/" + kBooksFile, books_, books_save_, books_repeat_, err);
-    if (at == BooksAt::Bad && persist_ && keep_aside(*persist_, dir_, kept, err)) {
-        fprintf(stderr, "funeos: %s/%s is bad, kept as %s, book spots start empty\n", dir_.c_str(), kBooksFile,
+    BooksAt at = read_books(dir + "/" + kBooksFile, s.books, s.save, s.repeat, err);
+    if (at == BooksAt::Bad && persist_ && keep_aside(*persist_, dir, kept, err)) {
+        fprintf(stderr, "funeos: %s/%s is bad, kept as %s, book spots start empty\n", dir.c_str(), kBooksFile,
                 kept.c_str());
     } else if (at == BooksAt::Bad && persist_) {
-        books_ro_ = books_unread_ = true;
+        s.books_ro = s.books_unread = true;
         fprintf(stderr, "funeos: %s/%s is bad, not kept aside: %s, no book spots loaded and nothing written over it\n",
-                dir_.c_str(), kBooksFile, strerror(err));
+                dir.c_str(), kBooksFile, strerror(err));
     } else if (at == BooksAt::Bad) {
-        books_ro_ = books_unread_ = true;
-        fprintf(stderr, "funeos: %s/%s is bad, no book spots loaded and nothing written over it\n", dir_.c_str(),
+        s.books_ro = s.books_unread = true;
+        fprintf(stderr, "funeos: %s/%s is bad, no book spots loaded and nothing written over it\n", dir.c_str(),
                 kBooksFile);
     } else if (at == BooksAt::Unread) {
-        books_ro_ = books_unread_ = true;
-        fprintf(stderr, "funeos: %s/%s: %s, no book spots loaded and nothing written over it\n", dir_.c_str(),
+        s.books_ro = s.books_unread = true;
+        fprintf(stderr, "funeos: %s/%s: %s, no book spots loaded and nothing written over it\n", dir.c_str(),
                 kBooksFile, strerror(err));
     } else if (at == BooksAt::Newer) {
-        books_ro_ = true;
-        fprintf(stderr, "funeos: %s/%s is a newer version, book spots kept in memory only\n", dir_.c_str(),
+        s.books_ro = true;
+        fprintf(stderr, "funeos: %s/%s is a newer version, book spots kept in memory only\n", dir.c_str(),
                 kBooksFile);
     }
 }
 
-BookSpot* Marks::find_book(uint64_t key)
+const BookSpot* Marks::book(uint64_t key) const
 {
-    auto it = std::lower_bound(books_.begin(), books_.end(), key,
-                               [](const BookSpot& b, uint64_t k) { return b.key < k; });
-    return it != books_.end() && it->key == key ? &*it : nullptr;
+    BookSpot* c = find_in(const_cast<Marks*>(this)->cs_.books, key);
+    BookSpot* u = find_in(const_cast<Marks*>(this)->us_.books, key);
+    if (!c || !u)
+        return c ? c : u;
+    if (!c->path != !u->path)
+        return c->path ? c : u;
+    return c->paused && u->paused && c->paused > u->paused ? c : u;
 }
 
-const BookSpot* Marks::book(uint64_t key) const { return const_cast<Marks*>(this)->find_book(key); }
+bool Marks::books_unread(uint64_t key) const
+{
+    return where(Kind::Album, key) & kInUnit && two() ? us_.books_unread : cs_.books_unread;
+}
 
 void Marks::set_book(BookSpot b, uint32_t save, LogBy by)
 {
-    if (reading_ && !replaying_)
-        verbs_.push_back([this, b, save] { set_book(b, save); });
+    int w = where(Kind::Album, b.key);
+    if (w & kInCard)
+        set_in(cs_, b, save, by);
+    if (w & kInUnit)
+        set_in(us_, b, save, by);
+}
+
+void Marks::set_in(MarkSet& s, BookSpot b, uint32_t save, LogBy by)
+{
+    if (!s.unit && reading_ && !replaying_)
+        verbs_.push_back([this, b, save] { set_in(cs_, b, save, LogBy::Unit); });
     b.seq = save;
-    books_save_ = std::max(books_save_, save);
-    if (BookSpot* was = find_book(b.key)) {
+    s.save = std::max(s.save, save);
+    if (BookSpot* was = find_in(s.books, b.key)) {
         b.flags = (uint8_t)((b.flags & ~kBookPinned) | (was->flags & kBookPinned));
         *was = b;
     } else {
-        books_.insert(std::lower_bound(books_.begin(), books_.end(), b.key,
-                                       [](const BookSpot& x, uint64_t k) { return x.key < k; }),
-                      b);
-        if (books_.size() > kBooksCap) {
-            auto low = books_.end();
-            for (auto it = books_.begin(); it != books_.end(); ++it)
-                if (!(it->flags & kBookPinned) && (low == books_.end() || it->seq < low->seq))
+        std::vector<BookSpot>& books = s.books;
+        books.insert(std::lower_bound(books.begin(), books.end(), b.key,
+                                      [](const BookSpot& x, uint64_t k) { return x.key < k; }),
+                     b);
+        if (books.size() > kBooksCap) {
+            auto low = books.end();
+            for (auto it = books.begin(); it != books.end(); ++it)
+                if (!(it->flags & kBookPinned) && (low == books.end() || it->seq < low->seq))
                     low = it;
-            if (low == books_.end())
-                low = std::min_element(books_.begin(), books_.end(),
+            if (low == books.end())
+                low = std::min_element(books.begin(), books.end(),
                                        [](const BookSpot& x, const BookSpot& y) { return x.seq < y.seq; });
-            books_.erase(low);
+            books.erase(low);
         }
     }
-    save_books();
-    if (const BookSpot* kept = find_book(b.key))
+    save_books(s);
+    if (const BookSpot* kept = s.unit ? nullptr : find_in(s.books, b.key))
         log_book(*kept, by);
 }
 
-
 void Marks::set_kept_repeat(uint8_t r, uint32_t save)
 {
-    if (r == books_repeat_)
+    MarkSet& s = lone() ? us_ : cs_;
+    if (r == s.repeat)
         return;
-    books_repeat_ = r;
-    books_save_ = std::max(books_save_, save);
-    save_books();
+    s.repeat = r;
+    s.save = std::max(s.save, save);
+    save_books(s);
 }
 
 void Marks::pin_book(uint64_t key, uint64_t name, bool on, LogBy by)
 {
+    int w = !two() ? kInCard : on ? where(Kind::Album, key) : kInBoth;
     pin(Kind::Album, key, on, by);
-    BookSpot* b = find_book(key);
+    if (w & kInCard)
+        flag_book(cs_, key, name, on, by);
+    if (w & kInUnit)
+        flag_book(us_, key, name, on, by);
+}
+
+void Marks::flag_book(MarkSet& s, uint64_t key, uint64_t name, bool on, LogBy by)
+{
+    BookSpot* b = find_in(s.books, key);
     if (!b && !on)
         return;
     if (!b) {
@@ -452,64 +790,89 @@ void Marks::pin_book(uint64_t key, uint64_t name, bool on, LogBy by)
         n.key = key;
         n.name = name;
         n.flags = kBookPinned;
-        set_book(n, books_save_, by);
+        set_in(s, n, s.save, by);
         return;
     }
     uint8_t f = (uint8_t)(on ? b->flags | kBookPinned : b->flags & ~kBookPinned);
     if (f == b->flags)
         return;
-    if (reading_ && !replaying_)
+    if (!s.unit && reading_ && !replaying_)
         verbs_.push_back([this, key, on] {
-            if (BookSpot* x = find_book(key))
+            if (BookSpot* x = find_in(cs_.books, key))
                 x->flags = (uint8_t)(on ? x->flags | kBookPinned : x->flags & ~kBookPinned);
         });
     b->flags = f;
-    save_books();
-    log_book(*b, by);
+    save_books(s);
+    if (!s.unit)
+        log_book(*b, by);
 }
 
 bool Marks::books_owed() const
 {
-    return books_on() && std::any_of(books_.begin(), books_.end(), [this](const BookSpot& b) {
-               return (b.flags & kBookPinned) && !pinned(Kind::Album, b.key);
-           });
+    auto owed = [this](const BookSpot& b) { return (b.flags & kBookPinned) && !pinned(Kind::Album, b.key); };
+    return books_on() && (std::any_of(cs_.books.begin(), cs_.books.end(), owed) ||
+                          std::any_of(us_.books.begin(), us_.books.end(), owed));
 }
 
 void Marks::repin_books(const Snapshot& s, size_t cap, const std::vector<Pin>& dormant)
 {
-    auto owed = [this](const BookSpot& b) { return (b.flags & kBookPinned) && !pinned(Kind::Album, b.key); };
     if (!books_owed())
         return;
     std::unordered_set<uint64_t> keys;
     for (uint32_t i = s.music_albums(); i < s.albums(); i++)
         keys.insert(album_key(s, s.album_order(i)));
-    bool moved = false;
+    bool moved[2] = {};
     size_t d = 0;
-    for (const BookSpot& b : books_) {
-        if (!owed(b) || !keys.count(b.key))
-            continue;
-        while (pins_.size() >= cap && d < dormant.size()) {
-            auto it = std::find(pins_.begin(), pins_.end(), dormant[d++]);
-            if (it != pins_.end()) {
-                pins_.erase(it);
-                moved = true;
+    for (MarkSet* set : {&cs_, &us_})
+        for (const BookSpot& b : set->books) {
+            if (!(b.flags & kBookPinned) || pinned(Kind::Album, b.key) || !keys.count(b.key))
+                continue;
+            while (pins().size() >= cap && d < dormant.size()) {
+                const Pin& old = dormant[d++];
+                for (MarkSet* from : {&cs_, &us_}) {
+                    auto it = std::find(from->pins.begin(), from->pins.end(), old);
+                    if (it == from->pins.end())
+                        continue;
+                    from->pins.erase(it);
+                    moved[from->unit] = true;
+                    log_info("funeos: marks: hidden pin %d %016llx of the %s gives its place to a book\n",
+                             (int)old.kind, (unsigned long long)old.key, from->unit ? "internal storage" : "card");
+                }
+                join_pins();
+            }
+            if (pins().size() < cap) {
+                set->pins.push_back({Kind::Album, b.key});
+                number(*set, (uint8_t)Kind::Album, b.key);
+                moved[set->unit] = true;
+                join_pins();
             }
         }
-        if (pins_.size() < cap) {
-            pins_.push_back({Kind::Album, b.key});
-            moved = true;
-        }
-    }
-    if (!moved)
-        return;
-    rev_++;
-    save_pins();
+    for (MarkSet* set : {&cs_, &us_})
+        if (moved[set->unit])
+            save_pins(*set);
+    if (moved[0] || moved[1])
+        rev_++;
 }
 
 void Marks::rekey_books(const Snapshot& s, const Snapshot* was, const std::vector<std::string>& not_read)
 {
-    if (!books_on() || books_.empty() || s.music_albums() >= s.albums())
+    rekey(cs_, s, was, not_read);
+}
+
+void Marks::rekey_unit(const Snapshot& s, const Snapshot* was, const std::vector<std::string>& not_read)
+{
+    if (two())
+        rekey(us_, s, was, not_read);
+}
+
+void Marks::rekey(MarkSet& set, const Snapshot& s, const Snapshot* was, const std::vector<std::string>& not_read)
+{
+    if (!books_on() || set.books.empty() || s.music_albums() >= s.albums())
         return;
+    auto mine = [&](uint32_t a) {
+        const LibAlbum& al = s.album(a);
+        return !two() || !al.count || (s.album_track(al.first) >= area_at()) == set.unit;
+    };
     std::unordered_map<uint64_t, uint32_t> keys, before;
     for (uint32_t i = s.music_albums(); i < s.albums(); i++) {
         uint32_t a = s.album_order(i);
@@ -520,7 +883,7 @@ void Marks::rekey_books(const Snapshot& s, const Snapshot* was, const std::vecto
         before.emplace(album_key(*was, a), a);
     }
     std::unordered_set<uint64_t> waits;
-    for (const BookSpot& b : books_) {
+    for (const BookSpot& b : set.books) {
         if (not_read.empty() || keys.count(b.key))
             continue;
         auto it = before.find(b.key);
@@ -533,7 +896,7 @@ void Marks::rekey_books(const Snapshot& s, const Snapshot* was, const std::vecto
     bool named = false;
     std::unordered_set<uint64_t> held;
     std::vector<uint64_t> sig;
-    for (BookSpot& b : books_) {
+    for (BookSpot& b : set.books) {
         held.insert(b.key);
         auto it = keys.find(b.key);
         if (it == keys.end()) {
@@ -549,16 +912,16 @@ void Marks::rekey_books(const Snapshot& s, const Snapshot* was, const std::vecto
     }
     std::vector<uint32_t> open;
     for (const auto& [k, a] : keys)
-        if (!held.count(k)) {
+        if (!held.count(k) && mine(a)) {
             open.push_back(a);
             sig.push_back(k);
         }
     std::sort(sig.begin(), sig.end());
     uint64_t seen = sig.empty() ? 0 : hash64(std::string((const char*)sig.data(), sig.size() * sizeof sig[0]));
-    if (open.empty() || sig.size() == open.size() || seen == rekey_seen_) {
-        rekey_seen_ = seen;
+    if (open.empty() || sig.size() == open.size() || seen == set.rekey_seen) {
+        set.rekey_seen = seen;
         if (named)
-            save_books();
+            save_books(set);
         return;
     }
     std::map<std::tuple<uint64_t, int64_t, uint64_t>, std::vector<uint32_t>> files;
@@ -575,7 +938,7 @@ void Marks::rekey_books(const Snapshot& s, const Snapshot* was, const std::vecto
             if (!s.path(t, pr)) {
                 fprintf(stderr, "funeos: books re-key skipped this time, a path record could not be read\n");
                 if (named)
-                    save_books();
+                    save_books(set);
                 return;
             }
             last = s.track(t).path;
@@ -584,11 +947,11 @@ void Marks::rekey_books(const Snapshot& s, const Snapshot* was, const std::vecto
                 at.push_back(a);
         }
     }
-    rekey_seen_ = seen;
+    set.rekey_seen = seen;
     std::unordered_set<uint32_t> taken;
     bool moved = false;
     for (int pass = 0; pass < 2; pass++)
-        for (BookSpot& b : books_) {
+        for (BookSpot& b : set.books) {
             if (keys.count(b.key) || waits.count(b.key))
                 continue;
             uint32_t hit = kNone;
@@ -601,95 +964,150 @@ void Marks::rekey_books(const Snapshot& s, const Snapshot* was, const std::vecto
             if (hit == kNone || !taken.insert(hit).second)
                 continue;
             uint64_t k = album_key(s, hit);
-            for (Pin& p : pins_)
+            for (Pin& p : set.pins)
                 if (p.kind == Kind::Album && p.key == b.key)
                     p.key = k;
+            renumber(set, (uint8_t)Kind::Album, b.key, k);
             b.key = k;
             b.name = book_name(s, hit);
             moved = true;
         }
     if (!moved) {
         if (named)
-            save_books();
+            save_books(set);
         return;
     }
-    settle_books(books_);
-    std::vector<Pin> kept;
-    for (const Pin& p : pins_)
-        if (std::find(kept.begin(), kept.end(), p) == kept.end())
-            kept.push_back(p);
-    pins_.swap(kept);
+    settle_books(set.books);
+    set.pins = once(set.pins);
+    join_pins();
     rev_++;
-    save_pins();
-    save_books();
+    save_pins(set);
+    save_books(set);
 }
 
 void Marks::played(uint64_t id)
 {
-    if (!history_.empty() && history_[0] == id)
+    if (!history().empty() && history()[0] == id)
         return;
-    auto it = std::find(history_.begin(), history_.end(), id);
-    if (it != history_.end())
-        history_.erase(it);
-    history_.insert(history_.begin(), id);
-    if (history_.size() > kHistCap)
-        history_.resize(kHistCap);
+    int w = where(Kind::Song, id);
+    for (MarkSet* set : {&cs_, &us_}) {
+        if (!(w & (set->unit ? kInUnit : kInCard)))
+            continue;
+        std::vector<uint64_t>& h = set->history;
+        auto it = std::find(h.begin(), h.end(), id);
+        if (it != h.end())
+            h.erase(it);
+        h.insert(h.begin(), id);
+        if (h.size() > kHistCap)
+            h.resize(kHistCap);
+        number(*set, kPlayed, id);
+        save_history(*set);
+    }
+    join_history();
     rev_++;
-    save_history();
     log_played(id);
 }
 
 void Marks::forget(uint64_t id)
 {
-    auto it = std::find(history_.begin(), history_.end(), id);
-    if (it == history_.end())
+    bool any = false;
+    for (MarkSet* set : {&cs_, &us_}) {
+        auto it = std::find(set->history.begin(), set->history.end(), id);
+        if (it == set->history.end())
+            continue;
+        set->history.erase(it);
+        save_history(*set);
+        any = true;
+    }
+    if (!any)
         return;
-    history_.erase(it);
+    join_history();
     rev_++;
-    save_history();
 }
 
 void Marks::clear_history()
 {
-    if (history_.empty())
+    if (cs_.history.empty() && us_.history.empty())
         return;
-    history_.clear();
+    for (MarkSet* set : {&cs_, &us_}) {
+        if (set->history.empty())
+            continue;
+        set->history.clear();
+        save_history(*set);
+    }
+    join_history();
     rev_++;
-    save_history();
 }
 
-bool Marks::pinned(Kind k, uint64_t key) const { return std::find(pins_.begin(), pins_.end(), Pin{k, key}) != pins_.end(); }
+bool Marks::pinned(Kind k, uint64_t key) const
+{
+    return std::find(pins().begin(), pins().end(), Pin{k, key}) != pins().end();
+}
+
+int Marks::pin_in(Kind k, uint64_t key) const
+{
+    auto has = [&](const MarkSet& s) { return std::find(s.pins.begin(), s.pins.end(), Pin{k, key}) != s.pins.end(); };
+    return (has(cs_) ? kInCard : 0) | (has(us_) ? kInUnit : 0);
+}
+
+bool Marks::edit_pin(MarkSet& s, Kind k, uint64_t key, bool on)
+{
+    auto it = std::find(s.pins.begin(), s.pins.end(), Pin{k, key});
+    if (on == (it != s.pins.end()))
+        return false;
+    if (on) {
+        s.pins.push_back({k, key});
+        number(s, (uint8_t)k, key);
+    } else {
+        s.pins.erase(it);
+    }
+    save_pins(s);
+    return true;
+}
+
+bool Marks::pin_card(Kind k, uint64_t key, bool on, LogBy by)
+{
+    if (reading_ && !replaying_)
+        verbs_.push_back([this, k, key, on] { pin_card(k, key, on, LogBy::Unit); });
+    if (!edit_pin(cs_, k, key, on))
+        return false;
+    log_pin(k, key, on, by);
+    return true;
+}
 
 void Marks::pin(Kind k, uint64_t key, bool on, LogBy by)
 {
-    if (reading_ && !replaying_)
-        verbs_.push_back([this, k, key, on] { pin(k, key, on); });
-    auto it = std::find(pins_.begin(), pins_.end(), Pin{k, key});
-    if (on == (it != pins_.end()))
+    int w = !two() ? kInCard : on ? where(k, key) : kInBoth;
+    bool moved = w & kInCard && pin_card(k, key, on, by);
+    moved = (w & kInUnit && edit_pin(us_, k, key, on)) || moved;
+    if (!moved)
         return;
-    if (on)
-        pins_.push_back({k, key});
-    else
-        pins_.erase(it);
+    join_pins();
     rev_++;
-    save_pins();
-    log_pin(k, key, on, by);
 }
 
 void Marks::drop_pin(Kind k, uint64_t key)
 {
-    auto it = std::find(pins_.begin(), pins_.end(), Pin{k, key});
-    if (it == pins_.end())
+    bool moved = edit_pin(cs_, k, key, false);
+    moved = edit_pin(us_, k, key, false) || moved;
+    if (!moved)
         return;
-    pins_.erase(it);
+    join_pins();
     rev_++;
-    save_pins();
 }
 
 void Marks::move_albums(const AlbumMoves& moves, const Snapshot& s)
 {
-    if (moves.empty())
+    if (!move_albums(cs_, moves, s))
         return;
+    join_pins();
+    rev_++;
+}
+
+bool Marks::move_albums(MarkSet& set, const AlbumMoves& moves, const Snapshot& s)
+{
+    if (moves.empty())
+        return false;
     bool moved = false, books = false;
     std::unordered_set<uint64_t> keys;
     auto end_of = [&](uint64_t key, bool book) {
@@ -698,13 +1116,18 @@ void Marks::move_albums(const AlbumMoves& moves, const Snapshot& s)
                 key = m.second;
         return key;
     };
-    for (Pin& p : pins_) {
-        const BookSpot* b = p.kind == Kind::Album ? find_book(p.key) : nullptr;
-        uint64_t to = p.kind == Kind::Album ? end_of(p.key, b && (b->flags & kBookPinned)) : p.key;
-        moved = moved || to != p.key;
+    for (Pin& p : set.pins) {
+        if (p.kind != Kind::Album)
+            continue;
+        const BookSpot* b = find_in(set.books, p.key);
+        uint64_t to = end_of(p.key, b && (b->flags & kBookPinned));
+        if (to == p.key)
+            continue;
+        renumber(set, (uint8_t)Kind::Album, p.key, to);
         p.key = to;
+        moved = true;
     }
-    for (BookSpot& b : books_) {
+    for (BookSpot& b : set.books) {
         uint64_t to = end_of(b.key, true);
         if (to == b.key)
             continue;
@@ -717,21 +1140,33 @@ void Marks::move_albums(const AlbumMoves& moves, const Snapshot& s)
         books = true;
     }
     if (books) {
-        settle_books(books_);
-        save_books();
+        settle_books(set.books);
+        save_books(set);
     }
     if (!moved)
-        return;
-    std::vector<Pin> kept;
-    for (const Pin& p : pins_)
-        if (std::find(kept.begin(), kept.end(), p) == kept.end())
-            kept.push_back(p);
-    pins_.swap(kept);
-    rev_++;
-    save_pins();
+        return false;
+    set.pins = once(set.pins);
+    save_pins(set);
+    return true;
 }
 
-void Marks::move_ids(const IdMoves& moves)
+void Marks::move_ids(const IdMoves& moves) { move_ids(cs_, moves); }
+
+void Marks::move_unit(const IdMoves& ids, const AlbumMoves& albums, const AlbumMoves& card_albums, const Snapshot& area)
+{
+    if (!two())
+        return;
+    bool moved = move_albums(us_, albums, area);
+    moved = move_albums(cs_, card_albums, area) || moved;
+    if (moved) {
+        join_pins();
+        rev_++;
+    }
+    move_ids(us_, ids);
+    move_ids(cs_, ids);
+}
+
+void Marks::move_ids(MarkSet& set, const IdMoves& moves)
 {
     if (moves.empty())
         return;
@@ -740,91 +1175,136 @@ void Marks::move_ids(const IdMoves& moves)
         auto it = moved.find(id);
         return it == moved.end() ? id : it->second;
     };
+    std::unordered_map<uint64_t, uint32_t> was = set.order;
+    auto carry = [&](uint8_t kind, uint64_t from, uint64_t at) {
+        auto it = was.find(order_key(kind, from));
+        if (from != at && it != was.end())
+            set.order[order_key(kind, at)] = it->second;
+    };
     std::unordered_set<uint64_t> seen;
     std::vector<uint64_t> history;
-    for (uint64_t was : history_) {
-        uint64_t id = to(was);
-        if (seen.insert(id).second)
-            history.push_back(id);
+    for (uint64_t from : set.history) {
+        uint64_t id = to(from);
+        if (!seen.insert(id).second)
+            continue;
+        history.push_back(id);
+        carry(kPlayed, from, id);
     }
     std::set<std::pair<int, uint64_t>> held;
     std::vector<Pin> pins;
-    for (Pin p : pins_) {
+    for (Pin p : set.pins) {
+        uint64_t from = p.key;
         if (p.kind == Kind::Song)
             p.key = to(p.key);
-        if (held.insert({(int)p.kind, p.key}).second)
-            pins.push_back(p);
+        if (!held.insert({(int)p.kind, p.key}).second)
+            continue;
+        pins.push_back(p);
+        carry((uint8_t)p.kind, from, p.key);
     }
     seen.clear();
     std::vector<std::pair<uint64_t, int32_t>> offsets;
-    for (const auto& e : offsets_) {
+    for (const auto& e : set.offsets) {
         uint64_t id = to(e.first);
         if (seen.insert(id).second)
             offsets.push_back({id, e.second});
     }
-    if (history != history_) {
-        history_.swap(history);
+    if (history != set.history) {
+        set.history.swap(history);
+        join_history();
         rev_++;
-        save_history();
+        save_history(set);
     }
-    if (pins != pins_) {
-        pins_.swap(pins);
+    if (pins != set.pins) {
+        set.pins.swap(pins);
+        join_pins();
         rev_++;
-        save_pins();
+        save_pins(set);
     }
-    if (offsets != offsets_) {
-        offsets_.swap(offsets);
+    if (offsets != set.offsets) {
+        set.offsets.swap(offsets);
+        join_offsets();
         off_rev_++;
-        save_offsets();
+        save_offsets(set);
     }
 }
 
 void Marks::clear()
 {
-    history_.clear();
-    pins_.clear();
-    offsets_.clear();
-    through_.clear();
-    bool had = !books_.empty() || books_repeat_;
-    books_.clear();
-    books_repeat_ = 0;
+    cs_.history.clear();
+    cs_.pins.clear();
+    cs_.offsets.clear();
+    cs_.through.clear();
+    bool had = !cs_.books.empty() || cs_.repeat;
+    cs_.books.clear();
+    cs_.repeat = 0;
+    join_history();
+    join_pins();
+    join_offsets();
     rev_++;
     off_rev_++;
-    save_history();
-    save_pins();
-    save_offsets();
-    save_through();
+    save_history(cs_);
+    save_pins(cs_);
+    save_offsets(cs_);
+    if (!lone())
+        save_through();
     if (had)
-        save_books();
+        save_books(cs_);
 }
 
 int32_t Marks::lyric_offset(uint64_t id) const
 {
-    for (const auto& e : offsets_)
+    for (const auto& e : two() ? offsets_ : cs_.offsets)
         if (e.first == id)
             return e.second;
     return 0;
 }
 
+void Marks::edit_offset(MarkSet& s, uint64_t id, int32_t ms)
+{
+    auto it = std::find_if(s.offsets.begin(), s.offsets.end(), [id](const auto& e) { return e.first == id; });
+    if (it != s.offsets.end())
+        s.offsets.erase(it);
+    if (ms != 0)
+        s.offsets.push_back({id, ms});
+    if (s.offsets.size() > kOffCap)
+        s.offsets.erase(s.offsets.begin());
+}
+
+void Marks::offset_card(uint64_t id, int32_t ms)
+{
+    auto it = std::find_if(cs_.offsets.begin(), cs_.offsets.end(), [id](const auto& e) { return e.first == id; });
+    if (it == cs_.offsets.end() ? ms != 0 : it->second != ms)
+        edit_offset(cs_, id, ms);
+}
+
 bool Marks::set_lyric_offset(uint64_t id, int32_t ms, bool save, LogBy by)
 {
-    if (reading_ && !replaying_)
-        verbs_.push_back([this, id, ms] { set_lyric_offset(id, ms); });
-    auto it = std::find_if(offsets_.begin(), offsets_.end(), [id](const auto& e) { return e.first == id; });
-    if (it == offsets_.end() ? ms == 0 : it->second == ms)
+    auto has = [id](const MarkSet& s) {
+        return std::any_of(s.offsets.begin(), s.offsets.end(), [id](const auto& e) { return e.first == id; });
+    };
+    int in = two() ? song_in(id) : kInCard, w = in ? in : dir_.empty() ? kInUnit : kInCard;
+    if (two() && (!in || ms == 0))
+        w |= (has(cs_) ? kInCard : 0) | (has(us_) ? kInUnit : 0);
+    if (w & kInCard && reading_ && !replaying_)
+        verbs_.push_back([this, id, ms] { offset_card(id, ms); });
+    if (lyric_offset(id) == ms)
         return false;
-    if (it != offsets_.end())
-        offsets_.erase(it);
-    if (ms != 0)
-        offsets_.push_back({id, ms});
-    if (offsets_.size() > kOffCap)
-        offsets_.erase(offsets_.begin());
+    for (MarkSet* set : {&cs_, &us_}) {
+        if (!(w & (set->unit ? kInUnit : kInCard)))
+            continue;
+        edit_offset(*set, id, ms);
+        if (save)
+            save_offsets(*set);
+        else
+            set->off_dirty = true;
+    }
+    join_offsets();
     off_rev_++;
+    if (!(w & kInCard))
+        return true;
     if (save) {
-        save_offsets();
         log_offset(id, ms, by);
     } else {
-        off_dirty_ = true;
         auto o = std::find_if(off_owed_.begin(), off_owed_.end(), [id](const auto& e) { return e.first == id; });
         if (o != off_owed_.end())
             o->second = by;
@@ -929,8 +1409,8 @@ void Marks::set_synced(LogKind kind, bool on)
         return;
     ChgLog* log = log_;
     std::shared_ptr<const Snapshot> s = snap_;
-    std::vector<BookSpot> books = kind == LogKind::Book ? books_ : std::vector<BookSpot>();
-    std::vector<uint64_t> history = kind == LogKind::History ? history_ : std::vector<uint64_t>();
+    std::vector<BookSpot> books = kind == LogKind::Book ? cs_.books : std::vector<BookSpot>();
+    std::vector<uint64_t> history = kind == LogKind::History ? cs_.history : std::vector<uint64_t>();
     persist_->call([log, s, card, books, history] {
         LogProv pv;
         pv.by_kind = LogBy::Unit;
@@ -973,63 +1453,96 @@ void Marks::set_synced(LogKind kind, bool on)
 
 void Marks::flush()
 {
-    if (off_dirty_)
-        save_offsets();
+    if (cs_.off_dirty)
+        save_offsets(cs_);
+    if (us_.off_dirty)
+        save_offsets(us_);
     std::vector<std::pair<uint64_t, LogBy>> owed;
     owed.swap(off_owed_);
     for (const auto& o : owed)
         log_offset(o.first, lyric_offset(o.first), o.second);
 }
 
-void Marks::save_history()
+void Marks::save_history(MarkSet& s)
 {
-    if (!persist_ || dir_.empty())
+    const std::string& dir = dir_at(s);
+    if (!persist_ || dir.empty() || s.ro[0])
         return;
-    std::vector<uint8_t> body(history_.size() * 8);
-    if (!body.empty())
-        memcpy(body.data(), history_.data(), body.size());
-    persist_->write(dir_ + "/history.bin", frame(kHistMagic, (uint32_t)history_.size(), body), "", board::kDataMode);
+    std::vector<uint8_t> body;
+    for (uint64_t id : s.history) {
+        put(body, id);
+        if (s.unit) {
+            auto it = s.order.find(order_key(kPlayed, id));
+            put(body, it == s.order.end() ? 0u : it->second);
+        }
+    }
+    persist_->write(dir + "/" + kHistFile,
+                    frame(s.unit ? kUnitHistMagic : kHistMagic, (uint32_t)s.history.size(), body), "",
+                    board::kDataMode);
+    if (!s.unit)
+        save_order();
 }
 
 std::vector<uint8_t> Marks::pins_bytes() const
 {
     std::vector<uint8_t> body;
-    for (const Pin& p : pins_) {
+    for (const Pin& p : cs_.pins) {
         body.push_back((uint8_t)p.kind);
         put(body, p.key);
     }
-    return frame(kPinsMagic, (uint32_t)pins_.size(), body);
+    return frame(kPinsMagic, (uint32_t)cs_.pins.size(), body);
 }
 
-std::vector<uint8_t> Marks::offsets_bytes() const
+std::vector<uint8_t> Marks::offsets_bytes(const MarkSet& s) const
 {
     std::vector<uint8_t> body;
-    for (const auto& e : offsets_) {
+    for (const auto& e : s.offsets) {
         put(body, e.first);
         put(body, e.second);
     }
-    return frame(kLyrOffMagic, (uint32_t)offsets_.size(), body);
+    return frame(kLyrOffMagic, (uint32_t)s.offsets.size(), body);
 }
 
-void Marks::save_pins()
+void Marks::save_pins(MarkSet& s)
 {
+    if (s.unit) {
+        if (!persist_ || unit_dir_.empty() || s.ro[1])
+            return;
+        std::vector<uint8_t> body;
+        for (const Pin& p : s.pins) {
+            auto it = s.order.find(order_key((uint8_t)p.kind, p.key));
+            body.push_back((uint8_t)p.kind);
+            put(body, p.key);
+            put(body, it == s.order.end() ? 0u : it->second);
+        }
+        persist_->write(unit_dir_ + "/" + kMarkFiles[0], frame(kUnitPinsMagic, (uint32_t)s.pins.size(), body), "",
+                        board::kDataMode);
+        return;
+    }
     if (!persist_ || dir_.empty() || replaying_)
         return;
     unit_ok_[0] = true;
     std::vector<uint8_t> b = pins_bytes();
     card_put(0, b);
     persist_->write(dir_ + "/" + kMarkFiles[0], std::move(b), "", board::kDataMode);
+    save_order();
 }
 
-void Marks::save_offsets()
+void Marks::save_offsets(MarkSet& s)
 {
+    if (s.unit) {
+        s.off_dirty = false;
+        if (persist_ && !unit_dir_.empty() && !s.ro[2])
+            persist_->write(unit_dir_ + "/" + kMarkFiles[1], offsets_bytes(s), "", board::kDataMode);
+        return;
+    }
     if (replaying_)
         return;
-    off_dirty_ = false;
+    s.off_dirty = false;
     if (!persist_ || dir_.empty())
         return;
     unit_ok_[1] = true;
-    std::vector<uint8_t> b = offsets_bytes();
+    std::vector<uint8_t> b = offsets_bytes(s);
     card_put(1, b);
     persist_->write(dir_ + "/" + kMarkFiles[1], std::move(b), "", board::kDataMode);
 }
@@ -1128,7 +1641,7 @@ void Marks::merge_apply(const CardRead& r)
     if (!r.card || r.card != card_ || r.ro)
         return;
     std::string cdir = root_ + "/" + kCardDir + "/" + kMarksDir, seen = dir_ + "/" + kMarksSeen;
-    std::vector<uint8_t> ub[kMarkKinds] = {pins_bytes(), offsets_bytes(), books_bytes()};
+    std::vector<uint8_t> ub[kMarkKinds] = {pins_bytes(), offsets_bytes(cs_), books_bytes(cs_)};
     const std::vector<uint8_t>* cb = r.bytes;
     int got[kMarkKinds];
     bool card_moved[kMarkKinds], unit_moved[kMarkKinds];
@@ -1151,13 +1664,13 @@ void Marks::merge_apply(const CardRead& r)
             unit_moved[0] = false;
         }
         if (card_moved[0] && unit_moved[0])
-            for (const Pin& p : pins_)
+            for (const Pin& p : cs_.pins)
                 if (std::find(pins.begin(), pins.end(), p) == pins.end()) {
                     pins.push_back(p);
                     log_pin(p.kind, p.key, true);
                 }
         if (card_moved[0])
-            pins_.swap(pins);
+            cs_.pins.swap(pins);
     } else if (got[0] > 0 && newer(0, kPinsMagic)) {
         card_keep_[0] = true;
     } else if (got[0] > 0) {
@@ -1170,13 +1683,13 @@ void Marks::merge_apply(const CardRead& r)
             unit_moved[1] = false;
         }
         if (card_moved[1] && unit_moved[1])
-            for (const auto& e : offsets_)
+            for (const auto& e : cs_.offsets)
                 if (std::none_of(offs.begin(), offs.end(), [&e](const auto& o) { return o.first == e.first; })) {
                     offs.push_back(e);
                     log_offset(e.first, e.second);
                 }
         if (card_moved[1])
-            offsets_.swap(offs);
+            cs_.offsets.swap(offs);
     } else if (got[1] > 0 && newer(1, kLyrOffMagic)) {
         card_keep_[1] = true;
     } else if (got[1] > 0) {
@@ -1191,7 +1704,7 @@ void Marks::merge_apply(const CardRead& r)
     }
     if (at == BooksAt::Ok && card_moved[2]) {
         std::vector<BookSpot> books = r.books;
-        for (const BookSpot& u : unit_moved[2] && !books_unread_ ? books_ : std::vector<BookSpot>()) {
+        for (const BookSpot& u : unit_moved[2] && !cs_.books_unread ? cs_.books : std::vector<BookSpot>()) {
             auto c = std::lower_bound(books.begin(), books.end(), u.key,
                                       [](const BookSpot& x, uint64_t k) { return x.key < k; });
             if (c != books.end() && c->key == u.key && (!u.paused || (c->paused && u.paused <= c->paused)))
@@ -1202,9 +1715,9 @@ void Marks::merge_apply(const CardRead& r)
                 books.insert(c, u);
             log_book(u);
         }
-        books_.swap(books);
-        books_save_ = std::max(books_save_, r.save);
-        books_repeat_ = r.repeat;
+        cs_.books.swap(books);
+        cs_.save = std::max(cs_.save, r.save);
+        cs_.repeat = r.repeat;
     } else if (at == BooksAt::Bad) {
         got[2] = 0;
     }
@@ -1215,12 +1728,12 @@ void Marks::merge_apply(const CardRead& r)
     for (size_t i = 0; i < kMarkKinds; i++)
         if (got[i] > 0 && card_moved[i] && !unit_moved[i] && (i != 2 || at == BooksAt::Ok))
             unit_ok_[i] = true;
-    std::vector<uint8_t> now[kMarkKinds] = {pins_bytes(), offsets_bytes(), books_bytes()};
+    std::vector<uint8_t> now[kMarkKinds] = {pins_bytes(), offsets_bytes(cs_), books_bytes(cs_)};
     ChgLog* log = log_;
     uint64_t card = card_;
     for (size_t i = 0; i < kMarkKinds; i++) {
-        bool empty = now[i].size() <= 16 || (i == 2 && books_.empty() && !books_repeat_);
-        if (now[i] != ub[i] && (i != 2 || !books_ro_))
+        bool empty = now[i].size() <= 16 || (i == 2 && cs_.books.empty() && !cs_.repeat);
+        if (now[i] != ub[i] && (i != 2 || !cs_.books_ro))
             persist_->write(dir_ + "/" + kMarkFiles[i], now[i], "", board::kDataMode);
         if (card_keep_[i] || (got[i] <= 0 && empty))
             continue;
@@ -1234,6 +1747,11 @@ void Marks::merge_apply(const CardRead& r)
                            },
                            {}, false);
     }
+    if (now[0] != ub[0])
+        save_order();
+    join_history();
+    join_pins();
+    join_offsets();
     rev_++;
     off_rev_++;
     finds_due_ = true;
@@ -1264,9 +1782,9 @@ void Marks::marks_finds()
     ChgLog* log = log_;
     uint64_t card = card_;
     std::shared_ptr<const Snapshot> s = snap_;
-    std::vector<Pin> pins = pins_;
-    std::vector<std::pair<uint64_t, int32_t>> offsets = offsets_;
-    std::vector<BookSpot> books = sync_books_ ? books_ : std::vector<BookSpot>();
+    std::vector<Pin> pins = cs_.pins;
+    std::vector<std::pair<uint64_t, int32_t>> offsets = cs_.offsets;
+    std::vector<BookSpot> books = sync_books_ ? cs_.books : std::vector<BookSpot>();
     bool with_books = sync_books_;
     auto ran = std::make_shared<std::atomic<int>>(0);
     finds_ran_ = ran;
@@ -1376,14 +1894,14 @@ void Marks::marks_finds()
     });
 }
 
-std::vector<uint8_t> Marks::books_bytes() const
+std::vector<uint8_t> Marks::books_bytes(const MarkSet& s) const
 {
     std::vector<uint8_t> out(kBooksMagic, kBooksMagic + 8);
     put(out, kBooksVersion);
-    put(out, (uint32_t)books_.size());
-    put(out, books_save_);
-    out.push_back(books_repeat_);
-    for (const BookSpot& b : books_) {
+    put(out, (uint32_t)s.books.size());
+    put(out, s.save);
+    out.push_back(s.repeat);
+    for (const BookSpot& b : s.books) {
         put(out, b.key);
         put(out, b.name);
         put(out, b.path);
@@ -1401,30 +1919,36 @@ std::vector<uint8_t> Marks::books_bytes() const
     return out;
 }
 
-void Marks::save_books()
+void Marks::save_books(MarkSet& s)
 {
-    if (!persist_ || dir_.empty() || books_ro_ || replaying_)
+    const std::string& dir = dir_at(s);
+    if (!persist_ || dir.empty() || s.books_ro || (replaying_ && !s.unit))
         return;
-    unit_ok_[2] = true;
-    std::vector<uint8_t> b = books_bytes();
-    card_put(2, b);
-    persist_->write(dir_ + "/" + kBooksFile, std::move(b), "", board::kDataMode);
+    std::vector<uint8_t> b = books_bytes(s);
+    if (!s.unit) {
+        unit_ok_[2] = true;
+        card_put(2, b);
+    }
+    persist_->write(dir + "/" + kBooksFile, std::move(b), "", board::kDataMode);
 }
 
 void Marks::set_through(const std::string& source)
 {
-    if (source == through_)
+    std::string& at = lone() ? us_.through : cs_.through;
+    if (source == at)
         return;
-    through_ = source;
+    at = source;
     save_through();
 }
 
 void Marks::save_through()
 {
-    if (!persist_ || dir_.empty())
+    const MarkSet& s = home();
+    const std::string& dir = dir_at(s);
+    if (!persist_ || dir.empty())
         return;
-    std::string line = through_ + "\n";
-    persist_->write(dir_ + "/" + kThroughFile, std::vector<uint8_t>(line.begin(), line.end()), "", board::kDataMode);
+    std::string line = s.through + "\n";
+    persist_->write(dir + "/" + kThroughFile, std::vector<uint8_t>(line.begin(), line.end()), "", board::kDataMode);
 }
 
 }

@@ -2788,6 +2788,17 @@ bool is_mount(const std::string& root)
     return a.st_dev != b.st_dev;
 }
 
+void join_moves(IdMoves& all, const IdMoves& next)
+{
+    if (!all.empty() && !next.empty()) {
+        std::unordered_map<uint64_t, uint64_t> to(next.begin(), next.end());
+        for (auto& m : all)
+            if (auto it = to.find(m.second); it != to.end())
+                m.second = it->second;
+    }
+    all.insert(all.end(), next.begin(), next.end());
+}
+
 std::shared_ptr<const Snapshot> scan_library(const ScanOptions& o, const std::shared_ptr<const Snapshot>& old,
                                              Persist* persist, std::atomic<int>* found, ScanStats& st)
 {

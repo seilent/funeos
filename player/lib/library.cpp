@@ -1200,7 +1200,7 @@ void Library::run()
                 if (artists_)
                     artists_want_ = false;
                 moves_.insert(moves_.end(), moves.begin(), moves.end());
-                id_moves_.insert(id_moves_.end(), ids.begin(), ids.end());
+                join_moves(id_moves_, ids);
                 not_read_ = st.not_read;
             }
             bool again = st.error == "cancelled" && now_card;

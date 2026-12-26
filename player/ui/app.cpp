@@ -761,7 +761,7 @@ void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> n
     pending_keys_ = std::move(keys);
     pending_search_ = std::move(search);
     pending_moves_.insert(pending_moves_.end(), moves.begin(), moves.end());
-    pending_ids_.insert(pending_ids_.end(), ids.begin(), ids.end());
+    join_moves(pending_ids_, ids);
     pending_ = std::move(s);
     pending_newest_ = std::move(newest);
     pending_folders_ = std::move(folders);

@@ -67,6 +67,8 @@ struct AlbumMove {
 using AlbumMoves = std::vector<AlbumMove>;
 using IdMoves = std::vector<std::pair<uint64_t, uint64_t>>;
 
+void join_moves(IdMoves& all, const IdMoves& next);
+
 constexpr uint8_t kTagLyric = 1, kTagArtist = 2;
 
 struct TagArtist {

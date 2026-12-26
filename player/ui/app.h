@@ -2571,7 +2571,7 @@ private:
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0, zone = 0, zone_country = -1;
-        uint32_t index = kNone, slot = 0, start = 0, book = kNone;
+        uint32_t index = kNone, slot = 0, start = 0, book = kNone, song = kNone;
         uint64_t key = 0;
         int lead = 0, mark = -1, tail = -1;
         std::vector<uint32_t> tracks;
@@ -3693,7 +3693,10 @@ private:
     void drop_deleting(std::vector<uint32_t>& tracks, uint32_t* start = nullptr) const;
     std::string list_origin(const DetailPage& pg) const;
     void toggle_favorite(int64_t now);
+    void heart_step(uint32_t track, Heart to, int64_t now);
     void svc_favorite(int64_t now);
+    struct SvcFav;
+    void svc_favorite(int64_t now, const SvcFav& fav, const std::string& title);
     void svc_fav_show(bool on);
     void svc_fav_tick();
     void transport(const Event& e, int64_t now, PrevTo to = PrevTo::ByTime);
@@ -3704,6 +3707,24 @@ private:
     void shuffle_library(int64_t now, bool open = true, bool knob = false);
     bool np_hold(const Event& e, int64_t now);
     void open_np_keys(int64_t now);
+    struct NpKeysAt {
+        uint32_t track = kNone, slot = 0, photo_crc = 0, lists = 0, favs = 0;
+        uint64_t photo = 0;
+        uint32_t speed = 0;
+        bool cover = false, lyrics = false;
+        std::string title, words;
+        bool operator==(const NpKeysAt& o) const
+        {
+            return track == o.track && slot == o.slot && photo_crc == o.photo_crc && lists == o.lists &&
+                   favs == o.favs && photo == o.photo && speed == o.speed && cover == o.cover && lyrics == o.lyrics &&
+                   title == o.title && words == o.words;
+        }
+    };
+    NpKeysAt np_keys_now() const;
+    void np_keys_fill();
+    void np_keys_tick(int64_t now, int64_t shown);
+    bool np_keys_before(int64_t pressed, int row, int64_t now);
+    void np_keys_heart(const std::string& verb, int64_t now);
     void np_key_verb(const std::string& verb, int64_t now);
     bool lyrics_sheet_can() const;
     void end_hold(int hb, int64_t now);
@@ -7971,7 +7992,20 @@ private:
         std::string id, title;
         uint8_t verb = 0;
     };
-    SvcFav np_fav_;
+    SvcFav np_fav_, np_keys_fav_;
+    struct NpKeysWas {
+        SheetTarget sheet;
+        std::vector<std::string> verbs;
+        SvcFav fav;
+        ArtistEntry photo;
+        Menu menu;
+        int focus = -1;
+        int64_t shown = -1;
+    };
+    NpKeysWas np_keys_was_;
+    NpKeysAt np_keys_at_;
+    std::string np_keys_on_;
+    bool np_keys_late_ = false;
     std::map<uint32_t, SvcFavWrite> fav_writes_;
     std::map<uint32_t, SvcActWrite> act_writes_;
     std::string svc_target_, svc_take_, signout_card_;

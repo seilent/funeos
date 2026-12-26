@@ -11793,6 +11793,56 @@ std::string fonts_dir();
                                 favs.loaded(-EFBIG, {}, 0);
                             }});
         }
+        if (how == "menu" || how == "menupick" || how == "menuold") {
+            uint32_t ta = kNone, tb = kNone;
+            if (!two_tracks("fav", ta, tb))
+                broken = true;
+            acts.push_back({at - 900, [&player, ta, tb](int) {
+                                player.play({ta, tb}, 0, PlayIntent::InOrder);
+                                player.pause();
+                            }});
+            key(at + 4000, Ev::PlayHold);
+            acts.push_back({at + 5000, [&player](int) { player.next(); }});
+            acts.push_back({at + 5400, [&player, &broken, tb](int) {
+                                if (player.track() != tb) {
+                                    fprintf(stderr, "funeos: shot fav: the second song does not play\n");
+                                    broken = true;
+                                }
+                            }});
+            if (how == "menuold") {
+                acts.push_back({at + 4600, [&app](int t) {
+                                    const std::vector<std::string>& v = app.sheet_verbs();
+                                    for (auto k = v.begin(); k != v.end() && *k != "dislike"; ++k)
+                                        app.event({Ev::KnobCw, t}, t);
+                                }});
+                auto sent = std::make_shared<bool>(false);
+                for (int ms = 5000; ms < 5900; ms += 10)
+                    acts.push_back({at + ms, [&app, sent](int t) {
+                                        const std::vector<std::string>& v = app.sheet_verbs();
+                                        if (*sent || std::find(v.begin(), v.end(), "dislike") != v.end())
+                                            return;
+                                        *sent = true;
+                                        Event e{Ev::KnobSelect, t};
+                                        e.press_at = t - 20;
+                                        app.event(e, t);
+                                    }});
+            }
+            at += 6000;
+            if (how == "menupick") {
+                acts.push_back({at, [&app, &broken](int t) {
+                                    const std::vector<std::string>& v = app.sheet_verbs();
+                                    auto i = std::find(v.begin(), v.end(), "add to favorites");
+                                    if (i == v.end()) {
+                                        fprintf(stderr, "funeos: shot fav: the menu does not follow the song\n");
+                                        broken = true;
+                                    }
+                                    for (auto k = v.begin(); i != v.end() && k != i; ++k)
+                                        app.event({Ev::KnobCw, t}, t);
+                                }});
+                key(at + 200, Ev::KnobSelect);
+                at += 200;
+            }
+        }
         for (int more = how == "off" ? 2 : how == "unread" || how == "broken" ? 1 : 0; more > 0; more--) {
             at += 4000;
             std_tap(at, np_lay().ring_x[2], np_lay().slot_y[2]);
@@ -11800,6 +11850,25 @@ std::string fonts_dir();
         end = at + num(1, 500);
         if (how == "broken")
             acts.push_back({end - 50, [toast_check](int) { toast_check("disliked"); }});
+        if (how == "menuold") {
+            auto first = std::make_shared<uint32_t>(kNone);
+            acts.push_back({end - 1600, [&player, first](int) { *first = player.track(); }});
+            acts.push_back({end - 50, [toast_check, &favs, &player, &broken, first](int) {
+                                if (*first == player.track() || favs.has(*first) || favs.has(player.track())) {
+                                    fprintf(stderr, "funeos: shot fav: the press did not take the first song alone\n");
+                                    broken = true;
+                                }
+                                toast_check("disliked");
+                            }});
+        }
+        if (how == "menupick")
+            acts.push_back({end - 50, [toast_check, &favs, &player, &broken](int) {
+                                if (!favs.has(player.track())) {
+                                    fprintf(stderr, "funeos: shot fav: the menu's song is not in the favorites\n");
+                                    broken = true;
+                                }
+                                toast_check("added to favorites");
+                            }});
         if (how == "off")
             acts.push_back({end - 50, [toast_check](int) { toast_check("dislike removed"); }});
         if (how == "full")
@@ -15878,7 +15947,7 @@ std::string fonts_dir();
                         "nptitle:MS, npswap:MS, npline:MS:artist|album[hold|go|back|key|many], npartist:MS, nphour:MS, npalbum:MS:clear|cut:@ALBUM, npalbum:MS:title|titlenext|titlenav:@TITLE, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubalbumslong|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE[:glyph]], seek:MS[:X], t2:MS[:history|bluetooth], t2n:MS, t4:MS[:settings|N][:againMS], t4h:MS[:settings|playlists[:in]], t4n:MS, t4nback:MS[:artist|album][:key|in][:qpoff], t3:MS[:settings|N], t3m:MS, t4m:MS[:againMS], t4mtile:MS, "
                         "t3c:MS[:back], albcol:MS:@ALBUM, t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
-                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread], bookkeys:MS[:slow|:long|:rings][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread|menu (v1)|menupick (v1)|menuold (v1)], bookkeys:MS[:slow|:long|:rings][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo][:late[:turn|:swap|:vol]], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, qpscroll:MS:DY[:glide][:in], homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], saverbd:MS[:blur|:zune], "

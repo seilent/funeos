@@ -11469,22 +11469,29 @@ bool App::file_read(FileRead& fr)
 
 void App::svc_favorite(int64_t now)
 {
-    if (!svc_send_ || np_fav_.state < 0 || np_.shown_path() != np_fav_.path)
+    if (np_.shown_path() == np_fav_.path)
+        svc_favorite(now, np_fav_, np_.shown_title());
+}
+
+void App::svc_favorite(int64_t now, const SvcFav& fav, const std::string& title)
+{
+    if (!svc_send_ || fav.state < 0)
         return;
     for (const auto& w : fav_writes_)
-        if (w.second.id == np_fav_.id && w.second.key == np_fav_.key)
+        if (w.second.id == fav.id && w.second.key == fav.key)
             return;
-    const SvcView* sv = svc_view(np_fav_.id);
+    const SvcView* sv = svc_view(fav.id);
     if (sv && sv->needs_card && !card_mounted()) {
         toast_.show(now, kCardUnavailable, "");
         return;
     }
-    bool on = np_fav_.state != 1;
-    uint32_t a = svc_send_->favorite_set(np_fav_.id, np_fav_.key, on);
+    bool on = fav.state != 1;
+    uint32_t a = svc_send_->favorite_set(fav.id, fav.key, on);
     if (!a)
         return;
-    fav_writes_[a] = SvcFavWrite{np_fav_.id, np_fav_.path, np_.shown_title(), np_fav_.key, on};
-    svc_fav_show(on);
+    fav_writes_[a] = SvcFavWrite{fav.id, fav.path, title, fav.key, on};
+    if (np_fav_.path == fav.path)
+        svc_fav_show(on);
 }
 
 void App::svc_fav_show(bool on)
@@ -11502,9 +11509,15 @@ void App::toggle_favorite(int64_t now)
         svc_favorite(now);
         return;
     }
+    if (lib && t < lib->tracks())
+        heart_step(t, next_heart(hearts_.of(t)), now);
+}
+
+void App::heart_step(uint32_t t, Heart to, int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     if (!favs_ || !lib || t >= lib->tracks())
         return;
-    Heart to = next_heart(hearts_.of(t));
     if (list_refused(set_heart(t, to, LogBy::Unit), "", now))
         return;
     toast_.show(now,
@@ -28319,6 +28332,8 @@ void App::overlay_event(const Event& e, int64_t now)
                  menu_.notes_to(menu_.notes_first() + 1))
             over_dirty_ = true;
         else if (jump ? jump_.step(d, now) : menu_.step(d, now)) {
+            np_keys_was_.shown = -1;
+            np_keys_on_.clear();
             if (jump && !jump_.moving())
                 deco_dirty_ = true;
             else
@@ -28332,7 +28347,7 @@ void App::overlay_event(const Event& e, int64_t now)
         if (!jump) {
             if (menu_.reveal_focus())
                 over_dirty_ = true;
-            else
+            else if (!np_keys_before(e.pressed(), np_keys_was_.focus, now))
                 accept_menu(now, true);
         } else if (jump_.focus() == JumpGrid::kSearch) {
             open_search(now);
@@ -28448,6 +28463,8 @@ void App::overlay_event(const Event& e, int64_t now)
         }
         int64_t slop = std_u(tok::touchSlop);
         if (dx * dx + dy * dy > slop * slop)
+            break;
+        if (np_keys_before(touch_at_, np_keys_was_.menu.hit(touch_y_), now))
             break;
         int i = grip ? touch_row_ : menu_.hit(touch_y_);
         bool scrim = menu_.form() == Menu::Dialog ? !menu_.title_hit(touch_x_, touch_y_) && !menu_.lead_hit(touch_y_) &&
@@ -29014,9 +29031,40 @@ void App::open_np_keys(int64_t now)
 {
     if (phase_ != Phase::Np || !page_settled() || over_ != Over::None || !player_)
         return;
-    bool web = np_.web_shown();
-    if (np_.variant() && !web && !phone_view_.has_repeat && !phone_view_.has_shuffle)
+    if (np_.variant() && !np_.web_shown() && !phone_view_.has_repeat && !phone_view_.has_shuffle)
         return;
+    np_keys_fill();
+    np_keys_was_.shown = -1;
+    np_keys_late_ = false;
+    np_keys_on_.clear();
+    np_.cancel_touch();
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, sheet_.named);
+    begin_overlay(Over::Sheet, now);
+}
+
+App::NpKeysAt App::np_keys_now() const
+{
+    NpKeysAt k;
+    const char* fav = np_.variant() && !np_.web_shown() ? nullptr : np_.fav_verb();
+    k.track = np_.shown_track();
+    k.title = np_.shown_title();
+    k.words = std::string(np_.repeat_word()) + ' ' + np_.shuffle_word() + ' ' + (fav ? fav : "");
+    k.slot = player_->slot();
+    k.speed = player_->book() ? player_->applied_speed() : 0u;
+    k.photo = np_.backdrop_image() ? bd_shown_ : 0;
+    k.photo_crc = bd_shown_crc_;
+    k.cover = cover_shown_ != 0;
+    k.lyrics = lyrics_sheet_can();
+    k.lists = pled_.rev();
+    k.favs = favs_ ? favs_->rev() : 0;
+    return k;
+}
+
+void App::np_keys_fill()
+{
+    np_keys_at_ = np_keys_now();
+    np_keys_fav_ = np_fav_;
+    bool web = np_.web_shown();
     std::vector<std::string> art;
     SheetTarget a;
     if (art_sheet(a))
@@ -29028,6 +29076,7 @@ void App::open_np_keys(int64_t now)
     bool local = lib && track < lib->tracks();
     sheet_ = SheetTarget{};
     sheet_.np_keys = true;
+    sheet_.song = track;
     bool word = !local && (np_.variant() || np_.shown_title().empty());
     sheet_.title = local ? lib->str(lib->track(track).title) : word ? "now playing" : np_.shown_title();
     sheet_.named = !word;
@@ -29064,9 +29113,68 @@ void App::open_np_keys(int64_t now)
     } else if (const char* fav = web ? np_.fav_verb() : nullptr) {
         sheet_verbs_.push_back(fav);
     }
-    np_.cancel_touch();
+}
+
+void App::np_keys_tick(int64_t now, int64_t shown)
+{
+    np_keys_late_ = !(np_keys_now() == np_keys_at_);
+    if (!np_keys_late_ || over_moving_ || touch_down_ || sheet_moves() || now < np_keys_was_.shown)
+        return;
+    np_keys_late_ = false;
+    auto kind = [this](size_t i) {
+        const std::string& v = sheet_verbs_[i];
+        for (const char* k : {"repeat ", "shuffle ", "speed "})
+            if (v.rfind(k, 0) == 0)
+                return std::string(k);
+        bool off = v == "remove from favorites";
+        if (sheet_.np_list && (off || v == "remove from playlist"))
+            return std::string("list");
+        return off || v == "add to favorites" || v == "dislike" || v == "remove dislike" ? std::string("heart") : v;
+    };
+    int f = menu_.focus();
+    std::string on = np_keys_on_;
+    if (on.empty() && f >= 0 && f < (int)sheet_verbs_.size())
+        on = kind((size_t)f);
+    np_keys_was_ = {sheet_, sheet_verbs_, np_keys_fav_, art_entry_, menu_, f, shown};
+    np_keys_fill();
+    int rows = (int)sheet_verbs_.size(), row = 0;
+    if (!rows) {
+        close_overlay(now);
+        return;
+    }
+    while (row < rows && kind((size_t)row) != on)
+        row++;
+    np_keys_on_ = row < rows ? std::string() : on;
+    Menu::At place = menu_.at();
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, sheet_.named);
-    begin_overlay(Over::Sheet, now);
+    menu_.back_to(place);
+    menu_.list().set_focus(row < rows ? row : std::clamp(f, 0, rows - 1), 0, now, false);
+    over_dirty_ = true;
+}
+
+bool App::np_keys_before(int64_t pressed, int row, int64_t now)
+{
+    NpKeysWas& w = np_keys_was_;
+    if (over_ != Over::Sheet || !sheet_.np_keys || over_closing_ || pressed >= w.shown)
+        return false;
+    if (row < 0 || row >= (int)w.verbs.size())
+        return true;
+    sheet_ = w.sheet;
+    sheet_verbs_ = w.verbs;
+    np_keys_fav_ = w.fav;
+    art_entry_ = w.photo;
+    w.shown = -1;
+    np_key_verb(std::string(sheet_verbs_[(size_t)row]), now);
+    return true;
+}
+
+void App::np_keys_heart(const std::string& verb, int64_t now)
+{
+    Heart to = verb == "add to favorites" ? Heart::Favorite : verb == "dislike" ? Heart::Disliked : Heart::None;
+    if (remote_track(sheet_.song))
+        svc_favorite(now, np_keys_fav_, sheet_.title);
+    else
+        heart_step(sheet_.song, to, now);
 }
 
 void App::np_key_verb(const std::string& verb, int64_t now)
@@ -29093,7 +29201,7 @@ void App::np_key_verb(const std::string& verb, int64_t now)
     }
     if (verb == "add to favorites" || verb == "remove from favorites" || verb == "dislike" ||
         verb == "remove dislike") {
-        toggle_favorite(now);
+        np_keys_heart(verb, now);
         close_overlay(now);
         return;
     }
@@ -37273,6 +37381,8 @@ const char* App::animating_term(bool pan) const
         return page_full_ ? "po_: page_full_" : nullptr;
     if (kJackOutputRow && !line_seen_ && player_ && player_->line_asked())
         return "kJackOutputRow && !line_seen_ && player_ && player_->line_asked()";
+    if (np_keys_late_ && over_ == Over::Sheet && sheet_.np_keys && !over_closing_ && !touch_down_)
+        return "np_keys_late_";
     if (vol_ready())
         return "vol_ready()";
     if (boot_logo_shown() && over_ == Over::None && !storage_ && storage_wanted() == storage_)
@@ -57274,6 +57384,8 @@ void App::frame_at(int64_t now, Presenter& p)
     if ((pled_.rev() != pled_rev_ || (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_)) &&
         page_settled())
         show_lists(now);
+    if (over_ == Over::Sheet && sheet_.np_keys && !over_closing_ && player_)
+        np_keys_tick(now, p.show_at(now, false));
     if (hearts_.rev() != favs_rev_) {
         favs_rev_ = hearts_.rev();
         np_.invalidate("frame_at_3");

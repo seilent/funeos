@@ -272,6 +272,7 @@ shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin 
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bt:500:headphones:none)
 shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
 [[ $board == v1 ]] && shot_list+=(btnp:500:keys:noshuffle)
+[[ $board == v1 ]] && shot_list+=(fav:500:menu fav:500:menupick fav:500:menuold)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookkeys:500 bookkeys:500:slow bookkeys:500:rings)
 [[ $board == v1 || $board == ap80 ]] && shot_list+=(btnp:1000:cases gswipe:48:nppair:@Lyrics_Busy:@Lyrics_Bright
     npalbum:1000:title:@Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ)

@@ -75,6 +75,7 @@ constexpr int64_t kGpuUpTick = 462080;
 constexpr int64_t kGpuBeginMs = 50;
 #endif
 constexpr int64_t kStandMs = kGpuBeginMs;
+constexpr int64_t kFrameBytes = kGpuUpTick;
 
 namespace gl {
 

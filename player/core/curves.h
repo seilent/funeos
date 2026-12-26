@@ -31,9 +31,11 @@ enum class Curve {
     Roll,
     Soft,
     Level,
+    Wipe,
 };
 
 fx curve(Curve c, fx t);
+fx soft_slope(fx t);
 fx exp_in(fx k, fx t);
 fx sin_deg(fx deg);
 fx cos_deg(fx deg);

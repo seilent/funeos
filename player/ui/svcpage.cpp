@@ -1025,7 +1025,7 @@ fx SvcPage::rows_top() const
     return kept_u(mode_ == Mode::Artist ? tok::detailRowsTop : tok::albumRowsTop);
 }
 
-Rect SvcPage::content_rect() const { return {0, px(rows_top()), kPortraitW, px(content_bottom())}; }
+Rect SvcPage::content_rect() const { return {0, px(rows_top()), canvas_px(), px(content_bottom())}; }
 
 void SvcPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
 {
@@ -1494,7 +1494,7 @@ Rect SvcPage::name_band() const
 {
     const LineEdge& e = name_edge_.at(fonts_, role::detailName.style(), name_line().c_str());
     int nb = px(tok::detailNameBaseline) + std::max(0, name_dy());
-    return Rect{0, nb - e.up - 1, kPortraitW, nb + e.down}.intersect(kScreen);
+    return Rect{0, nb - e.up - 1, canvas_px(), nb + e.down}.intersect(kScreen);
 }
 
 bool SvcPage::draw_name(Canvas& c, int dy, int dx)
@@ -1505,7 +1505,7 @@ bool SvcPage::draw_name(Canvas& c, int dy, int dx)
     PageInk ink(c, InkRole::Plane, kPgTitle);
     bool ok = draw_clipped(c, fonts_, role::detailName.style(), name_line(), to64(tok::hubEdge) + dx * 64,
                            px(tok::detailNameBaseline) + std::max(0, d) + dy, alpha256(role::detailName.alpha),
-                           {px(tok::hubEdge) + dx, 0, kPortraitW + dx, kPortraitH}, {}, kWhite);
+                           {px(tok::hubEdge) + dx, 0, canvas_px() + dx, kPortraitH}, {}, kWhite);
     return ok && d >= 0;
 }
 

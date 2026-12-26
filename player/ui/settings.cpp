@@ -117,7 +117,7 @@ const char* kBootLogoNames[] = {"fune", "picture", "original"};
 const char* kFourthKeyNames[] = {"play/pause", "previous"};
 const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kBackgroundNames[] = {"gray", "black"};
-const char* kStyleNames[] = {"fune", "rail", "flood", "strip", "strip dark"};
+const char* kStyleNames[] = {"fune", "rail", "flood", "strip"};
 const char* kSchemeNames[] = {"teal", "red"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
 const char* kNormalizationNames[] = {"off", "normal", "quiet"};
@@ -125,14 +125,6 @@ const char* kCrossfeedNames[] = {"off", "default", "chu moy", "jan meier"};
 const char* kTubeNames[] = {"off", "low", "mid", "high"};
 static_assert(sizeof board::kFilters / sizeof *board::kFilters == (size_t)(tok::settings_filterCount >> kFxBits),
               "the board filter list and settings.filterCount differ");
-
-std::string balance_text(int b)
-{
-    if (b == 0)
-        return "center";
-    int n = b < 0 ? -b : b;
-    return std::string(b < 0 ? "l " : "r ") + std::to_string(n / 2) + (n % 2 ? ".5" : "") + " db";
-}
 
 std::string off_or(int v, const char* unit) { return v <= 0 ? "off" : std::to_string(v) + " " + unit; }
 
@@ -159,6 +151,8 @@ Rect settings_swatch_box(int y, int h)
 }
 
 const char* SettingsPage::pivot_name(int p) { return kPivotNames[p]; }
+
+bool SettingsPage::pivot_shown(int p) { return p >= 0 && p < (int)Pivot::Count && p != kDropped; }
 
 const char* SettingsPage::sub_of(Key k) { return key_sub(k); }
 
@@ -194,7 +188,7 @@ void SettingsPage::start()
 
 pos64 SettingsPage::view() const { return (pos64)content_bottom() - tok::page_contentTop; }
 
-Rect SettingsPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
+Rect SettingsPage::content_rect() const { return {0, px(tok::page_contentTop), canvas_px(), px(content_bottom())}; }
 
 int SettingsPage::row_of(Key k, const std::string& svc) const
 {
@@ -332,6 +326,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Brightness:
     case Key::UiStyle:
     case Key::ColorScheme:
+    case Key::DynamicColor:
     case Key::Background:
     case Key::Accent:
     case Key::Saver:
@@ -518,8 +513,11 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::Led, "led", led_word(prefs_.led), false);
     if (board::kStyleListed && info_.style_faces) {
         row(Key::UiStyle, "style", kStyleNames[(int)prefs_.ui_style], false);
-        if (prefs_.ui_style != style::UiStyle::Base)
+        if (prefs_.ui_style != style::UiStyle::Base) {
             row(Key::ColorScheme, "color scheme", kSchemeNames[(int)prefs_.color_scheme], false);
+            row(Key::DynamicColor, "dynamic color", prefs_.dynamic_color ? "on" : "off", false);
+        }
+        row(Key::NothingPlaying, "nothing playing", "", true);
     }
     if (board::kBackgroundRow)
         row(Key::Background, "background", kBackgroundNames[(int)prefs_.background], false);
@@ -1264,6 +1262,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::BootLogo:
     case Key::UiStyle:
     case Key::ColorScheme:
+    case Key::DynamicColor:
     case Key::Background:
     case Key::Artists:
     case Key::PlayThrough:
@@ -1373,6 +1372,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::SwapKeys:
     case Key::FourthKey:
     case Key::ColorScheme:
+    case Key::DynamicColor:
     case Key::Background:
     case Key::HoldScreen:
     case Key::HoldVolume:
@@ -1383,8 +1383,7 @@ std::vector<int> SettingsPage::codes(Key k) const
         n = 2;
         break;
     case Key::UiStyle:
-        for (style::UiStyle s : {style::UiStyle::Base, style::UiStyle::Rail, style::UiStyle::Flood,
-                                 style::UiStyle::Strip, style::UiStyle::StripBlack})
+        for (style::UiStyle s : {style::UiStyle::Base, style::UiStyle::Rail, style::UiStyle::Flood, style::UiStyle::Strip})
             if (ui_style_listed(s))
                 c.push_back((int)s);
         return c;
@@ -1483,6 +1482,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.ui_style;
     case Key::ColorScheme:
         return (int)p.color_scheme;
+    case Key::DynamicColor:
+        return p.dynamic_color;
     case Key::Background:
         return (int)p.background;
     case Key::UsbMode:
@@ -1677,6 +1678,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::ColorScheme:
         p.color_scheme = (style::ColorScheme)v;
+        break;
+    case Key::DynamicColor:
+        p.dynamic_color = v != 0;
         break;
     case Key::Background:
         p.background = v ? Background::Black : Background::Gray;
@@ -2005,8 +2009,12 @@ void SettingsPage::end_pick(bool revert, int64_t now)
 std::vector<SettingsPage::Shown> SettingsPage::shown() const
 {
     std::vector<Shown> out;
-    for (const SRow& r : all_)
-        out.push_back({r.pivot, r.key, r.title, r.value, r.read_only});
+    for (const SRow& r : all_) {
+        bool step = false;
+        Act a = act_of(r, step);
+        out.push_back(
+            {r.pivot, r.key, r.title, r.value, r.read_only, r.svc, step || a != Act::None, scrob_named(r.key)});
+    }
     return out;
 }
 
@@ -2025,6 +2033,14 @@ bool SettingsPage::set_balance(int b, int64_t now)
     build(now);
     scope_ = false;
     return true;
+}
+
+std::string balance_text(int b)
+{
+    if (b == 0)
+        return "center";
+    int n = b < 0 ? -b : b;
+    return std::string(b < 0 ? "l " : "r ") + std::to_string(n / 2) + (n % 2 ? ".5" : "") + " db";
 }
 
 std::string card_size_word(uint64_t mib)
@@ -2089,6 +2105,12 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
     case Key::About:
         out = about_items(info_, fonts_);
         break;
+    case Key::NothingPlaying:
+        out.push_back({Key::NothingPicture, "picture",
+                       prefs_.nothing_picture.empty() ? std::string("none") : prefs_.nothing_picture});
+        out.push_back({Key::NothingText, "text", prefs_.nothing_text});
+        out.push_back({Key::NothingSubtext, "subtext", prefs_.nothing_subtext});
+        break;
     case Key::DateTime:
         out.push_back({Key::SelectDate, "select date", clock_value(Key::SelectDate)});
         out.push_back({Key::SelectTime, "select time", clock_value(Key::SelectTime)});
@@ -2123,15 +2145,35 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
     if (!focusable(focus_))
         return Act::None;
     const SRow& r = rows_[(size_t)focus_];
+    bool step = false;
+    Act a = act_of(r, step);
+    if (step)
+        begin_edit(now);
+    if (a == Act::Service)
+        service_ = r.svc;
+    if (a == Act::Scrob)
+        scrob_ = r.key == Key::LastFm ? kScrobRowLastFm : kScrobRowListenBrainz;
+    return a;
+}
+
+SettingsPage::Act SettingsPage::press_key(Key k, const std::string& svc, int64_t now)
+{
+    if (!focus_on(k, now, svc))
+        return Act::None;
+    return act_on(focus_, now);
+}
+
+SettingsPage::Act SettingsPage::act_of(const SRow& r, bool& step) const
+{
     if (editable(r)) {
         RowKind k = row_kind(r.key);
         if (k != RowKind::Step)
             return Act::ValueSheet;
-        begin_edit(now);
+        step = true;
         return Act::None;
     }
     if (r.key == Key::Folders || r.key == Key::About || r.key == Key::DateTime || r.key == Key::Hold ||
-        r.key == Key::Keyboard)
+        r.key == Key::Keyboard || r.key == Key::NothingPlaying)
         return Act::RowSheet;
     if (r.key == Key::Eq)
         return Act::Eq;
@@ -2177,14 +2219,10 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::Wb;
     if (r.key == Key::WebUi)
         return Act::WebUi;
-    if (r.key == Key::Service) {
-        service_ = r.svc;
+    if (r.key == Key::Service)
         return Act::Service;
-    }
-    if (r.key == Key::LastFm || r.key == Key::ListenBrainz) {
-        scrob_ = r.key == Key::LastFm ? kScrobRowLastFm : kScrobRowListenBrainz;
+    if (r.key == Key::LastFm || r.key == Key::ListenBrainz)
         return Act::Scrob;
-    }
     return Act::None;
 }
 
@@ -2374,7 +2412,7 @@ void SettingsPage::row_parts(int i, int top, SettingsParts& p, const LineBox& bo
     int clip_x = right64 >> 6;
     p = SettingsParts{};
     int row_h = px64((pos64)tops_[(size_t)i] + heights_[(size_t)i]) - px64(tops_[(size_t)i]);
-    p.band = Rect{0, top, kPortraitW, top + row_h};
+    p.band = Rect{0, top, canvas_px(), top + row_h};
     if (r.swatch) {
         Rect s = settings_swatch_box(y, h);
         p.swatch = s.intersect(p.band);
@@ -2407,7 +2445,7 @@ Rect SettingsPage::band_rect(int i) const
     if (i < 0 || i >= (int)rows_.size())
         return {};
     int top = row_px(i), h = px64((pos64)tops_[(size_t)i] + heights_[(size_t)i]) - px64(tops_[(size_t)i]);
-    return Rect{0, top, kPortraitW, top + h};
+    return Rect{0, top, canvas_px(), top + h};
 }
 
 void SettingsPage::whole_due() { dirty_ = under_dirty_ = true; }

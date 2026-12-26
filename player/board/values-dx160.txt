@@ -139,6 +139,7 @@ trait kStyleUi 0
 trait kStyleListed 0
 trait kStyleTail 0
 trait kStyleScheme Teal
+trait kStyleDynamic 0
 trait kRescue 0
 trait kRescueMenu 0
 trait kRescueKey -1

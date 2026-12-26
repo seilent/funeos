@@ -5594,11 +5594,18 @@ void ArtService::set_artists(int w, int h, uint32_t chunk, uint32_t max_bytes)
 void ArtService::publish_keys()
 {
     std::vector<std::pair<uint64_t, uint32_t>> k = store_.keys();
+    std::vector<ArtPhoto> p;
+    if constexpr (board::kStyleUi)
+        p = store_.photos();
     {
         std::lock_guard<std::mutex> l(mu_);
         keys_ = std::move(k);
         keys_new_ = true;
+        photos_ = std::move(p);
+        photos_new_ = board::kStyleUi;
     }
+    if constexpr (board::kStyleUi)
+        wake();
     publish_blocks();
     publish_entry(bd_key_);
 }
@@ -6872,6 +6879,94 @@ bool ArtService::source_failed(const char* kind, uint64_t key, const ArtistEntry
     return drop;
 }
 
+constexpr size_t kPhotoHead = 4u << 20;
+constexpr int kPhotoLarge = 1 << 15;
+
+void ArtService::photo_side(const ArtSource& s)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (sides_.count(s.id))
+            return;
+    }
+    std::string path;
+    ArtistEntry dr = store_.drawn(s.photo, &path);
+    if (!dr.key || photo_id(dr) != s.id)
+        return;
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC), w = 0, h = 0;
+    if (fd < 0)
+        return;
+    std::vector<uint8_t> b;
+    ssize_t got = 0;
+    bool progressive = false, read = false;
+    for (size_t most = 64u << 10; !read && most <= kPhotoHead; most *= 4) {
+        b.resize(most);
+        got = pread(fd, b.data(), b.size(), 0);
+        read = got > 0 && jpeg_info(b.data(), (size_t)got, w, h, progressive);
+        if (got < (ssize_t)most)
+            break;
+    }
+    ::close(fd);
+    if (got <= 0)
+        return;
+    int side = read ? std::min(w, h) : got < (ssize_t)kPhotoHead ? 0 : kPhotoLarge;
+    std::lock_guard<std::mutex> l(mu_);
+    sides_[s.id] = sides_new_[s.id] = side;
+}
+
+bool ArtService::take_sides(std::unordered_map<uint64_t, int>& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    for (const auto& s : sides_new_)
+        out[s.first] = s.second;
+    return !std::exchange(sides_new_, {}).empty();
+}
+
+ArtStatus ArtService::photo_jpeg(const ArtSource& s, int side, std::vector<uint8_t>& jpg, std::string* why,
+                                 size_t& need, std::atomic<bool>* stop)
+{
+    std::string path;
+    ArtistEntry dr = store_.drawn(s.photo, &path);
+    if (!dr.key || photo_id(dr) != s.id)
+        return ArtStatus::Stopped;
+    crash::PathScope at(path.c_str());
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        bool gone = errno == ENOENT;
+        *why = strerror(errno);
+        if (!gone || dr.full) {
+            source_failed("photo tile", s.photo, dr, path, "not read", *why, gone);
+        } else if (store_.drop(s.photo)) {
+            art_rev_++;
+            publish_keys();
+        }
+        return ArtStatus::Io;
+    }
+    RenderPoll poll;
+    if (stop)
+        poll = {[](void* p) { return ((std::atomic<bool>*)p)->load(); }, stop};
+    RenderStats stats;
+    Render r = render_backdrop(fd, side, side, dr.fx, dr.fy, arena_, poll, jpg, &stats, why);
+    ::close(fd);
+    need = stats.want;
+    if (r == Render::Ok)
+        return ArtStatus::Ok;
+    if (stop && stop->load())
+        return ArtStatus::Stopped;
+    if (r == Render::Held)
+        return ArtStatus::Held;
+    bool data = r == Render::Refused || r == Render::Failed;
+    source_failed("photo tile", s.photo, dr, path, "not rendered", *why, data);
+    return data ? ArtStatus::Failed : r == Render::Io ? ArtStatus::Io : ArtStatus::Capped;
+}
+
+ArtStatus ArtService::decode_photo(const ArtSource& s, Thumbs& out, std::string* why)
+{
+    std::vector<uint8_t> jpg;
+    ArtStatus st = photo_jpeg(s, thumb_top(out.want), jpg, why, out.need);
+    return st == ArtStatus::Ok ? decode_art_mem(jpg.data(), jpg.size(), arena_, out, why) : st;
+}
+
 ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* img, Image* rows)
 {
     cut_why_ = CutWhy::None;
@@ -7615,12 +7710,19 @@ void ArtService::saver_rows(DecodeAsk& a, DecodeDone& d)
     } else {
         pledge_ = (size_t)std::max(need - kArenaAskKb, 0L) << 10;
         PixSink sink{SaverSink::put, img.get(), SaverSink::start};
+        size_t asked = 0;
         ArtStatus st = a.bytes.empty() ? bad_status(a.src) : ArtStatus::Ok;
         if (!a.bytes.empty()) {
             st = decode_rows_mem(a.bytes.data(), a.bytes.size(), a.w, a.h, arena_, sink, &decode_stop_[k], &why,
                                  kSaverLaneMax);
         } else if (st != ArtStatus::Ok) {
             why = "on the refused list";
+        } else if (a.src.photo) {
+            std::vector<uint8_t> jpg;
+            st = photo_jpeg(a.src, a.w, jpg, &why, asked, &decode_stop_[k]);
+            if (st == ArtStatus::Ok)
+                st = decode_rows_mem(jpg.data(), jpg.size(), a.w, a.h, arena_, sink, &decode_stop_[k], &why,
+                                     kSaverLaneMax);
         } else {
             int fd = ::open(a.src.path.c_str(), O_RDONLY | O_CLOEXEC);
             uint64_t len = a.src.len ? a.src.len : (uint64_t)a.src.size;
@@ -7656,7 +7758,7 @@ void ArtService::saver_rows(DecodeAsk& a, DecodeDone& d)
         }
         d.arena_peak = arena_.peak();
         d.room = st == ArtStatus::Held;
-        d.need = d.room ? a.need - kArenaAskKb + (long)((arena_.want() + 1023) >> 10) : 0;
+        d.need = d.room ? a.need - kArenaAskKb + (long)((std::max(arena_.want(), asked) + 1023) >> 10) : 0;
         arena_.reset();
         pledge_ = 0;
         d.status = st;
@@ -8373,6 +8475,16 @@ bool ArtService::take_keys(std::vector<std::pair<uint64_t, uint32_t>>& out)
     return true;
 }
 
+bool ArtService::take_photos(std::vector<ArtPhoto>& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (!photos_new_)
+        return false;
+    out = std::move(photos_);
+    photos_new_ = false;
+    return true;
+}
+
 ArtStatus ArtService::bad_status(const ArtSource& s) const
 {
     auto at = [&](const Bad& b) { return b.id == s.id && b.mtime == s.mtime && b.size == s.size; };
@@ -8597,6 +8709,9 @@ bool ArtService::stopped(const Job& j)
 void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
 {
     bool timed = log_info_on() && !fill && !ahead, clocked = log_info_on(), thumbs = j.src.thumbs;
+    if constexpr (board::kStyleUi)
+        if (j.src.photo)
+            photo_side(j.src);
     auto probe = [&](const ArtSource& s) {
         bool page = timed && thumbs && s.kind != ArtKind::None && (!apart_ || area_file(s.path)) &&
                     paged(thumb_path(thumb_root(s), j.px, s.id));
@@ -8682,14 +8797,14 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         failed();
         return;
     }
-    int fd = ::open(src.path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) {
+    int fd = src.photo ? -1 : ::open(src.path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0 && !src.photo) {
         fprintf(stderr, "funeos: art %s: %s, read error\n", src.path.c_str(), strerror(errno));
         res.status = ArtStatus::Io;
         failed();
         return;
     }
-    if (stale(fd, src)) {
+    if (!src.photo && stale(fd, src)) {
         ::close(fd);
         log_info("funeos: art %s changed since the index\n", src.path.c_str());
         res.status = ArtStatus::Io;
@@ -8704,7 +8819,8 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         gen = gen_.load();
     }
     if (!arena_ready()) {
-        ::close(fd);
+        if (fd >= 0)
+            ::close(fd);
         fprintf(stderr, "funeos: art %s: arena not mapped\n", src.path.c_str());
         res.status = ArtStatus::Io;
         failed();
@@ -8727,7 +8843,9 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     int64_t t2 = stamp();
     uint64_t size = opts_.file_size ? opts_.file_size(src.path) : 0;
     ArtStatus st;
-    {
+    if (src.photo) {
+        st = decode_photo(src, th, &why);
+    } else {
         crash::PathScope at(src.path.c_str());
         st = decode_art(fd, src.off, len, src.kind, arena_, th, &why, size);
     }
@@ -8735,6 +8853,8 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     if (th.anon_kb > peak_anon_.load())
         peak_anon_ = th.anon_kb;
     auto release = [&](bool keep) {
+        if (fd < 0)
+            return;
         bool range = board::kMem.prefetch > 0;
         if (!keep)
             posix_fadvise(fd, range ? (off_t)src.off : 0, range ? (off_t)len : 0, POSIX_FADV_DONTNEED);
@@ -8775,6 +8895,12 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         res.stopped = true;
         slow(true);
         post(std::move(res));
+        return;
+    }
+    if (st != ArtStatus::Ok && src.photo) {
+        res.status = st;
+        slow(false);
+        failed();
         return;
     }
     if (st != ArtStatus::Ok) {

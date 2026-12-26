@@ -48,6 +48,7 @@ constexpr SizeTable kStandard{tok::rowHeight,
 thread_local fx tl_page = tok::u;
 fx g_bottom = tok::canvasH, g_bottom_ppu = tok::u;
 thread_local int tl_kept = 0;
+thread_local int tl_edge = kPortraitW;
 #ifndef FD_ALSA
 thread_local std::vector<ScopeNote>* tl_notes = nullptr;
 thread_local int tl_leaks = 0;
@@ -57,7 +58,12 @@ thread_local int tl_leaks = 0;
 
 const SizeTable& sz() { return kStandard; }
 
-fx canvas_w() { return tl_ppu == tok::u ? tok::canvasW : fx_div(fx_int(kPortraitW), tl_ppu); }
+fx canvas_w()
+{
+    return tl_ppu == tok::u && tl_edge == kPortraitW ? tok::canvasW : fx_div(fx_int(tl_edge), tl_ppu);
+}
+
+int canvas_px() { return tl_edge; }
 
 fx canvas_h() { return tl_ppu == tok::u ? tok::canvasH : fx_div(fx_int(kPortraitH), tl_ppu); }
 
@@ -107,6 +113,10 @@ Scope::~Scope()
     tl_ppu = prev_;
     tl_kept -= kept_;
 }
+
+EdgeScope::EdgeScope(int edge) : prev_(tl_edge) { tl_edge = edge; }
+
+EdgeScope::~EdgeScope() { tl_edge = prev_; }
 
 #ifndef FD_ALSA
 void scope_notes(std::vector<ScopeNote>* out) { tl_notes = out; }

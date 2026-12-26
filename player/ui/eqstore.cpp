@@ -2916,6 +2916,19 @@ bool EqStore::remove_band(int out, int64_t now)
     return true;
 }
 
+bool EqStore::remove_band(int out, int band, int64_t now)
+{
+    if (!listed(out) || shown(out).count <= 1 || band < 0 || band >= shown(out).count)
+        return false;
+    EqProfileI* p = editable(out, now);
+    if (!p)
+        return false;
+    std::copy(p->bands + band + 1, p->bands + p->count, p->bands + band);
+    p->count--;
+    changed(out, true, now);
+    return true;
+}
+
 bool EqStore::cycle_mode(int out, int64_t now)
 {
     touch(out, now);

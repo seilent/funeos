@@ -687,6 +687,8 @@ public:
         cover_gate_kb_ = gate_kb;
     }
     bool take_keys(std::vector<std::pair<uint64_t, uint32_t>>& out);
+    bool take_photos(std::vector<ArtPhoto>& out);
+    bool take_sides(std::unordered_map<uint64_t, int>& out);
     ArtistEntry backdrop_entry()
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -851,6 +853,10 @@ private:
     bool source_failed(const char* kind, uint64_t key, const ArtistEntry& dr, const std::string& path, const char* what,
                        const std::string& why, bool data);
     ArtStatus decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Image* rows, std::string* why);
+    void photo_side(const ArtSource& s);
+    ArtStatus photo_jpeg(const ArtSource& s, int side, std::vector<uint8_t>& jpg, std::string* why, size_t& need,
+                         std::atomic<bool>* stop = nullptr);
+    ArtStatus decode_photo(const ArtSource& s, Thumbs& out, std::string* why);
     bool cover_room(const char* what, uint64_t id, long need, long* seen = nullptr);
     size_t gate_left();
     void park(Job j, bool fill, bool first, size_t need);
@@ -1259,6 +1265,9 @@ private:
     std::atomic<AppendKind> append_{board::kSdManaged ? AppendKind::Restart : AppendKind::Proven};
     std::atomic<uint32_t> encoded_{0};
     std::vector<std::pair<uint64_t, uint32_t>> keys_;
+    std::vector<ArtPhoto> photos_;
+    bool photos_new_ = false;
+    std::unordered_map<uint64_t, int> sides_, sides_new_;
     ArtistEntry bd_entry_;
     uint64_t bd_want_ = 0, bd_key_ = 0, bd_keep_ = 0;
     int bd_w_ = 0, bd_h_ = 0;

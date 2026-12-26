@@ -1015,6 +1015,7 @@ public:
     int64_t lyric_early() const { return lyr_early_; }
     int64_t twins_owed() const { return twins_owed_; }
     void set_paint_budget(int64_t bytes) { paint_tick_ = bytes; }
+    void set_paint_ticks(int n) { paint_tick_ = n * kGpuPaintTick; }
     void joint(bool on) { joint_ = on; }
     void rest_paint(bool on) { rest_paint_ = on; }
     bool holding() const { return run_.in_hold; }
@@ -1147,6 +1148,7 @@ public:
     static constexpr bool page_over() { return board::kGlPageOver; }
     static constexpr int up_rows() { return (int)(kGpuUpTick / ((kPortraitW + 2) * (int64_t)sizeof(uint32_t))); }
     static constexpr int64_t up_part() { return std::min(kGpuUpTick, kGpuUpRate); }
+    int64_t wait_tick() const { return (page_wait_ ? kWaitTicks : 1) * kGpuUpTick; }
     static constexpr bool scales_levels() { return true; }
     bool drop_secret(uint16_t layer, uint32_t version);
     uint64_t run_seq() const { return run_.seq; }
@@ -1343,6 +1345,7 @@ private:
     int64_t named_bytes() const;
     template <class Fn> bool by_clock(int64_t row, Fn&& send, bool half = false);
     void warm_rest(const RestTick& tick);
+    void warm_waits(const RestTick& tick);
     bool passes(uint16_t id) const { return !pass_ || std::find(pass_, pass_ + pass_n_, id) != pass_ + pass_n_; }
     void warm_said();
     int sets_owed(bool landing = true) const;
@@ -1451,6 +1454,7 @@ private:
     MipLevelT<X888> half_;
     int demand_high_ = 0, named_ = 0, named_all_ = 0;
     int64_t paint_tick_ = kGpuPaintTick, painted_ = 0;
+    bool page_wait_ = false;
     void painted_add(int64_t bytes, int shift = 2)
     {
         painted_ += bytes;
@@ -1479,7 +1483,7 @@ private:
     mutable QpSaid qp_said_[kQpPageIds];
     uint32_t stand_idle_ = 0, landed_ = 0;
     static constexpr uint32_t kStandTicks = 2, kUndrawnTicks = 30;
-    static constexpr int64_t kLyrPartUs = 400;
+    static constexpr int64_t kLyrPartUs = 400, kWaitTicks = 2;
     std::vector<std::pair<uint16_t, uint32_t>> id_ops_;
     int snapped_ = 0;
     uint16_t hold_ids_[16] = {};

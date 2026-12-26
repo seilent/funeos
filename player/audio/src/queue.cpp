@@ -11,6 +11,7 @@ PlayQueue PlayQueue::blank() const
     q.repeat_ = repeat_;
     q.next_key_ = next_key_;
     q.rev_ = rev_;
+    q.sets_ = sets_;
     return q;
 }
 
@@ -119,6 +120,7 @@ uint16_t PlayQueue::clear_for(size_t n, const std::string& origin)
     entries_.reserve(n);
     order_.reserve(n);
     origins_.clear();
+    sets_++;
     return intern(origin);
 }
 

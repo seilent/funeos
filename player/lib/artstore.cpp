@@ -94,6 +94,12 @@ bool erase_key(std::vector<ArtistEntry>& v, uint64_t key)
 
 }
 
+uint64_t photo_id(const ArtistEntry& e)
+{
+    uint64_t v[2] = {e.key, (uint64_t)e.crc << 32 | (uint32_t)e.fx << 16 | e.fy};
+    return hash64(std::string_view((const char*)v, sizeof v)) | 1;
+}
+
 std::string info_bytes(const ArtistEntry& e, bool src)
 {
     std::string b(src ? kArtSrcMagic : kArtInfoMagic, sizeof kArtInfoMagic);
@@ -549,6 +555,14 @@ std::vector<std::pair<uint64_t, uint32_t>> ArtistStore::keys() const
             k.push_back({s.key, s.crc});
     std::sort(k.begin(), k.end());
     return k;
+}
+
+std::vector<ArtPhoto> ArtistStore::photos() const
+{
+    std::vector<ArtPhoto> out;
+    for (const auto& k : keys())
+        out.push_back({k.first, photo_id(shows_source(k.first) ? *source(k.first) : *find_key(entries_, k.first))});
+    return out;
 }
 
 uint64_t ArtistStore::bytes() const

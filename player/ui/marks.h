@@ -73,6 +73,7 @@ public:
     void set_synced(LogKind kind, bool on);
     void load();
     void played(uint64_t track_id);
+    void counted(uint64_t track_id);
     void forget(uint64_t track_id);
     void clear_history();
     bool pinned(Kind k, uint64_t key) const;
@@ -102,6 +103,8 @@ public:
     void flush();
     uint32_t offsets_rev() const { return off_rev_; }
     const std::vector<uint64_t>& history() const { return two() ? history_ : cs_.history; }
+    const std::vector<uint64_t>& plays() const { return plays_; }
+    uint32_t plays_rev() const { return plays_rev_; }
     const std::vector<Pin>& pins() const { return two() ? pins_ : cs_.pins; }
     uint32_t rev() const { return rev_; }
 
@@ -122,6 +125,9 @@ private:
     void load_order();
     void save_order();
     void save_history(MarkSet& s);
+    void load_plays();
+    void save_plays();
+    void move_plays(const IdMoves& moves);
     void save_pins(MarkSet& s);
     void save_offsets(MarkSet& s);
     void save_through();
@@ -181,7 +187,8 @@ private:
     std::string dir_;
     std::string unit_dir_;
     MarkSet cs_, us_;
-    std::vector<uint64_t> history_;
+    std::vector<uint64_t> history_, plays_;
+    uint32_t plays_rev_ = 0;
     std::vector<Pin> pins_;
     std::vector<std::pair<uint64_t, int32_t>> offsets_;
     uint32_t rev_ = 1, off_rev_ = 1, seq_ = 0;

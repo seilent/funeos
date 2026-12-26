@@ -59,7 +59,9 @@ trait kKeyMap Icons
 trait kNextKeyAbove 0
 trait kKeySpans {{165,495,632},{164,637,771},{163,776,911}}
 trait kKnobSpan {{116,232}}
-trait kHoldSpan {1001,1115}
+trait kHoldSpan {984,1104}
+trait kHoldTravel 17
+trait kPowerSpan {347,472}
 trait kPrevNextVol 0
 trait kCwLouder 0
 trait kAdcHoldMs 500
@@ -140,6 +142,7 @@ trait kStyleUi 1
 trait kStyleListed 1
 trait kStyleTail 1
 trait kStyleScheme Teal
+trait kStyleDynamic 0
 trait kRescue 0
 trait kRescueMenu 0
 trait kRescueKey 164
@@ -403,7 +406,7 @@ trait kGlUpSpans 384
 trait kGlReadOut 1
 trait kGlOwnAhead 0
 trait kGlPageOver 0
-trait kFrameOps 103
+trait kFrameOps 127
 trait kGlProcAddr 0
 trait kWebId 1061
 trait kWebNoNet 1

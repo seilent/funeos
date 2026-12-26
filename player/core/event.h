@@ -51,6 +51,7 @@ enum class Ev {
     PrevDown,
     PlayDown,
     NextDown,
+    PlayUp,
 };
 
 enum class Src : uint8_t { Board, Remote, Avrcp };
@@ -84,7 +85,8 @@ inline bool press_end(Ev k)
 
 inline bool blind_passes(Ev k)
 {
-    return press_end(k) || k == Ev::TouchUp || k == Ev::PadUp || k == Ev::VolUpHold || k == Ev::VolDownHold;
+    return press_end(k) || k == Ev::TouchUp || k == Ev::PadUp || k == Ev::VolUpHold || k == Ev::VolDownHold ||
+           k == Ev::PlayUp;
 }
 
 inline Ev key_of(Ev k)

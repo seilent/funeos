@@ -444,6 +444,17 @@ bool EqPane::lift_ahead(int i) const
     return k == ERow::Preamp || k == ERow::Gain;
 }
 
+bool EqPane::pick_short() const { return pick_on_ && (pick_row_.kind == ERow::Mode || on_row(pick_row_)); }
+
+bool EqPane::flip(int64_t now)
+{
+    int i = list_.focus_row();
+    if (!lifts(i) || !on_row(rows()[(size_t)i]) || !store_->set_on(output_, !store_->on(output_), now))
+        return false;
+    enter_build(now, true);
+    return true;
+}
+
 bool EqPane::begin_pick()
 {
     int i = list_.focus_row();

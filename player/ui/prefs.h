@@ -53,6 +53,8 @@ constexpr bool ui_style_listed(style::UiStyle s)
 {
     return s == style::UiStyle::Base || (board::kStyleListed && s == style::UiStyle::Rail);
 }
+constexpr size_t kNothingTextMax = 64;
+bool card_picture_name(const std::string& v);
 enum class OutputPriority : uint8_t { Newest, Headphones, Bluetooth };
 constexpr OutputPriority priority_used(OutputPriority v, bool detect)
 {
@@ -99,6 +101,8 @@ struct Prefs {
     Background background = board::kBackgroundRow ? Background::Black : Background::Gray;
     style::UiStyle ui_style = style::UiStyle::Base;
     style::ColorScheme color_scheme = board::kStyleScheme;
+    bool dynamic_color = board::kStyleDynamic;
+    std::string nothing_picture, nothing_text, nothing_subtext;
     int brightness = (int)(tok::settings_brightnessDefault >> kFxBits);
     int wb = 0;
     SaverMode saver_mode = SaverMode::On;
@@ -186,7 +190,9 @@ struct Prefs {
     bool services_on() const { return apps && streaming; }
     bool operator==(const Prefs& o) const
     {
-        return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && background == o.background && ui_style == o.ui_style && color_scheme == o.color_scheme && brightness == o.brightness && wb == o.wb &&
+        return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && background == o.background && ui_style == o.ui_style && color_scheme == o.color_scheme && dynamic_color == o.dynamic_color && brightness == o.brightness && wb == o.wb &&
+               nothing_picture == o.nothing_picture && nothing_text == o.nothing_text &&
+               nothing_subtext == o.nothing_subtext &&
                saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
                lock_knob == o.lock_knob && power_menu == o.power_menu && off_keys == o.off_keys && hold_set == o.hold_set && swap_keys == o.swap_keys && fourth_key == o.fourth_key && boot_logo == o.boot_logo && remote == o.remote && artists == o.artists && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && saver_blur == o.saver_blur && saver_half == o.saver_half && np_when_idle == o.np_when_idle && quickplay == o.quickplay &&
@@ -294,13 +300,14 @@ struct PrefsRead {
     bool lyrics_form = false;
     bool background_default = false;
     bool setup = false;
+    bool strip_black = false;
 };
 
 Prefs parse_prefs(const std::string& text, PrefsRead* read = nullptr);
 bool fit_audio(Prefs& p, const PrefsRead& read);
 bool fit_priority(Prefs& p, const PrefsRead& read, bool detect);
 bool fit_background(Prefs& p, const PrefsRead& read);
-bool fit_style(Prefs& p, bool faces);
+bool fit_style(Prefs& p, bool faces, const PrefsRead& read);
 
 class PrefStore {
 public:

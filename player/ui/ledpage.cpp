@@ -39,7 +39,7 @@ void LedPage::start()
     list_.attach(&rows_, sz().settingsPitch, rows_top(), content_bottom());
 }
 
-Rect LedPage::content_rect() const { return {0, px(rows_top()), kPortraitW, px(content_bottom())}; }
+Rect LedPage::content_rect() const { return {0, px(rows_top()), canvas_px(), px(content_bottom())}; }
 
 void LedPage::set_lead(const std::string& lead)
 {

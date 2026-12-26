@@ -450,8 +450,42 @@ inline std::vector<uint32_t> style_tracks(const Snapshot& s, uint32_t n, bool mi
     return tracks;
 }
 
+constexpr uint32_t kShotQueueAlbums = 10;
+constexpr int64_t kShotClockLen = 224000;
+
+inline std::vector<uint32_t> style_queue(const Snapshot& s)
+{
+    std::vector<uint32_t> tracks;
+    for (uint32_t k = 0; k < kShotQueueAlbums && k < s.music_albums(); k++)
+        tracks.push_back(s.album_track(s.album(s.album_order(k)).first));
+    return tracks;
+}
+
+inline std::vector<uint32_t> style_lines(const Snapshot& s)
+{
+    constexpr size_t kOneLine = 10, kTwoLines = 15, kLong = 30;
+    uint32_t one = kNone, two = kNone;
+    size_t most = kTwoLines - 1;
+    for (uint32_t k = 0; k < s.music_albums(); k++) {
+        const LibAlbum& album = s.album(s.album_order(k));
+        for (uint32_t i = 0; i < album.count; i++) {
+            uint32_t t = s.album_track(album.first + i);
+            std::string title = s.str(s.track(t).title);
+            if (title.empty() || std::any_of(title.begin(), title.end(), [](char c) { return (c & 0x80) != 0; }))
+                continue;
+            if (one == kNone && title.size() <= kOneLine) {
+                one = t;
+            } else if (title.size() > most && title.size() <= kLong && title.find(' ') != std::string::npos) {
+                two = t;
+                most = title.size();
+            }
+        }
+    }
+    return one == kNone || two == kNone ? std::vector<uint32_t>{} : std::vector<uint32_t>{one, two};
+}
+
 #ifndef FD_ALSA
-enum class MotionAct : uint8_t { Tap, Edge, Fling, Stop, Key, Drag, Path };
+enum class MotionAct : uint8_t { Tap, Edge, Fling, Stop, Key, Drag, Path, Press, Raw, Switch, Queue, Move };
 
 struct MotionStep {
     int at;
@@ -460,7 +494,18 @@ struct MotionStep {
     Ev key = Ev::Play;
     int dy = 0;
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0, n = 0;
+    int lift = kTapLift, from = 0;
 };
+
+MotionStep motion_press(int at, style::Target want, int lift, int from = 0, int dy = 0, int n = 0)
+{
+    MotionStep s{at, want, MotionAct::Press};
+    s.lift = lift;
+    s.from = from;
+    s.dy = dy;
+    s.n = n;
+    return s;
+}
 
 MotionStep motion_path(int at, int x0, int y0, int x1, int y1, int n)
 {
@@ -473,10 +518,26 @@ MotionStep motion_path(int at, int x0, int y0, int x1, int y1, int n)
     return s;
 }
 
+std::vector<MotionStep> motion_segs(int at, int x0, int y0, int x1, int y1, int n, bool down, bool up)
+{
+    std::vector<MotionStep> out;
+    for (int k = down ? 0 : 1; k <= n; k++) {
+        MotionStep s{at + 16 * (k - (down ? 0 : 1)), {}, MotionAct::Move};
+        s.key = k == 0 ? Ev::TouchDown : k == n && up ? Ev::TouchUp : Ev::TouchMove;
+        s.x0 = x0 + (x1 - x0) * k / n;
+        s.y0 = y0 + (y1 - y0) * k / n;
+        out.push_back(s);
+    }
+    return out;
+}
+
 struct MotionStart {
     style::Screen screen;
     uint32_t row;
-    bool play = false, mix = false, onalbums = false, none = false;
+    bool play = false, mix = false, onalbums = false, none = false, swap = false;
+    int scroll = 0, pos = 0;
+    bool clock = false, queue = false;
+    int level = -1;
 };
 
 struct MotionCase {
@@ -490,7 +551,68 @@ const std::vector<MotionCase>& motion_cases()
 {
     using H = style::Hit;
     using S = style::Screen;
-    constexpr MotionAct kEdge = MotionAct::Edge, kKey = MotionAct::Key;
+    constexpr MotionAct kEdge = MotionAct::Edge, kKey = MotionAct::Key, kRaw = MotionAct::Raw;
+    constexpr Ev kBelowDown = board::kNextKeyAbove ? Ev::PrevDown : Ev::NextDown,
+                 kBelow = board::kNextKeyAbove ? Ev::Prev : Ev::Next,
+                 kAboveDown = board::kNextKeyAbove ? Ev::NextDown : Ev::PrevDown,
+                 kAbove = board::kNextKeyAbove ? Ev::Next : Ev::Prev;
+    auto play_tap = [](int at) {
+        return std::vector<MotionStep>{{at, {}, kRaw, Ev::PlayDown}, {at + 80, {}, kRaw, Ev::PlayUp}};
+    };
+    auto turn = [&](int at, bool below) {
+        return std::vector<MotionStep>{{at, {}, kRaw, below ? kBelowDown : kAboveDown},
+                                       {at + 80, {}, kRaw, below ? kBelow : kAbove}};
+    };
+    auto join = [](std::vector<std::vector<MotionStep>> parts) {
+        std::vector<MotionStep> out;
+        for (const std::vector<MotionStep>& p : parts)
+            out.insert(out.end(), p.begin(), p.end());
+        return out;
+    };
+    const std::vector<MotionStep> menu_open = {{600, {}, kRaw, Ev::PlayDown}, {1000, {}, kRaw, Ev::PlayHold}};
+    auto flip = [](int at, bool held) { return MotionStep{at, {}, MotionAct::Switch, Ev::Play, held ? 1 : 0}; };
+    const MotionStep set_open{600, {H::Item, 3}};
+    auto vol_up = [](int at) {
+        return std::vector<MotionStep>{{at, {}, kKey, Ev::VolUp}, {at + 100, {}, kKey, Ev::VolUpRelease}};
+    };
+    auto vol_down = [](int at) {
+        return std::vector<MotionStep>{{at, {}, kKey, Ev::VolDown}, {at + 100, {}, kKey, Ev::VolDownRelease}};
+    };
+    auto column = [](int at) { return std::vector<MotionStep>{motion_path(at, 300, 640, 300, 640, 0)}; };
+    const MotionStart np_top{S::Np, 1, true, false, false, false, false, 0, 0, false, false, 255};
+    const MotionStart np_93{S::Np, 1, true, false, false, false, false, 0, 0, false, false, 248};
+    const MotionStep out_tap = motion_path(5400, 360, 312, 360, 312, 0);
+    auto held = [](int at, style::Target want, int lift, int x0, int from = 0, int x1 = 0, int n = 0) {
+        MotionStep s = motion_press(at, want, lift, from, 0, n);
+        s.x0 = x0;
+        s.x1 = x1;
+        return s;
+    };
+    auto vtap = [](int at, int n) { return motion_press(at, {style::Hit::Verb, n}, 100); };
+    const MotionStep row1 = motion_press(600, {H::Row, 1}, 600);
+    const MotionStart np110{S::Np, 1, true, false, false, false, false, 0, 110, true, true};
+    const MotionStart np110_quiet{S::Np, 1, true, false, false, false, false, 0, 110, true, true, 160};
+    const MotionStart np110_loud{S::Np, 1, true, false, false, false, false, 0, 110, true, true, 215};
+    const MotionStart np_end{S::Np, 7, true, false, false, false, false, 0, 110, true, true};
+    const MotionStart np_late{S::Np, 1, true, false, false, false, false, 0, 177, true, true};
+    const MotionStep np_drag = motion_path(600, 700, 1100, 700, 300, 40);
+    const MotionCase vol =
+        board::kKnobSpan.empty()
+            ? MotionCase{"rowfoldvol", 6400, {S::Albums, 0},
+                         {motion_press(600, {H::Row, 0}, 600), {2000, {}, kKey, Ev::VolDown},
+                          {2100, {}, kKey, Ev::VolDownRelease}}}
+            : MotionCase{"rowfoldvol", 6400, {S::Albums, 0, false, false, false, false, false, 128},
+                         {motion_press(600, {H::Row, 4}, 600), {2000, {}, kKey, Ev::VolUp},
+                          {2100, {}, kKey, Ev::VolUpRelease}}};
+    const MotionStep pull = motion_path(600, 712, 240, 456, 240, 16);
+    auto span_mid = [](int key) {
+        int i = style::span_of(key);
+        return i < 0 ? 0 : (board::kKeySpans[(size_t)i].top + board::kKeySpans[(size_t)i].bottom) / 2;
+    };
+    const int bar_y = board::kKnobSpan.empty() ? (span_mid(board::kKeyVolUp) + span_mid(board::kKeyVolDown)) / 2
+                                                : (board::kKnobSpan[0].top + board::kKnobSpan[0].bottom) / 2;
+    const int play_y = span_mid(board::kKeyPlay), next_y = span_mid(board::kKeyNext);
+    const MotionStep pull_far = motion_path(600, 712, 240, 112, 240, 40);
     static const std::vector<MotionCase> cases = {
         {"rest", 1000, {S::Home, 0}, {}},
         {"nav", 8600, {S::Home, 0},
@@ -521,26 +643,146 @@ const std::vector<MotionCase>& motion_cases()
         {"hometapsplit", 4000, {S::Home, 1, true},
          {{600, {}, kKey, Ev::Next}, {860, {H::Recent, 3}}, {2600, {}, kEdge}}},
         {"homemovemid", 4000, {S::Home, 1, true}, {{600, {}, kKey, Ev::Next}, {860, {H::Item, 0}}, {2600, {}, kEdge}}},
-        {"homeswitch", 4200, {S::Home, 1, true}, {}},
+        {"homeswitch", 7000, {S::Home, 1, true}, {{4000, {}, kKey, Ev::Next}}},
+        {"switchnp", 6400, {S::Np, 1, true}, {{3000, {}, kKey, Ev::PlayDouble}}},
+        {"switchscroll", 4600, {S::Home, 1, true}, {{0, {}, MotionAct::Drag, Ev::Play, -300}}},
+        {"switchboot", 2600, {S::Home, 1, true}, {}},
+        {"switchscan", 2600, {S::Home, 1, true}, {}},
+        {"switchback", 6400, {S::Home, 1, true},
+         {{950, {}, kKey, Ev::PowerHold},
+          motion_path(1800, 360, 1100, 360, 1100, 0),
+          {4380, {}, kKey, Ev::PowerHold},
+          motion_path(5200, 360, 1100, 360, 1100, 0)}},
+        {"switchrx", 9000, {S::Home, 0}, {}},
+        {"switchmid", 6800, {S::Albums, 0}, {{600, {H::Row, 1}}}},
+        {"switchkeys", 5600, {S::Home, 1, true},
+         join({{flip(0, false)}, vol_up(200), {{900, {}, kKey, Ev::Next}}, vol_up(1000),
+               {motion_path(1100, 340, 640, 340, 640, 0), {3200, {}, kKey, Ev::Next}}, vol_up(3950),
+               {flip(4000, true)}})},
+        {"switchland", 7200, {S::Home, 0}, {{900, {}, kKey, Ev::PowerHold}, motion_path(1800, 360, 1100, 360, 1100, 0)}},
+        {"switchask", 6000, {S::Home, 0}, {}},
+        {"switchground", 4800, {S::Home, 0}, {}},
         {"homerescan", 3000, {S::Home, 1, true}, {{600, {}, kKey, Ev::Next}}},
         {"homelimitnext", 4400, {S::Home, 1, true}, {{600, {}, MotionAct::Fling}, {2600, {}, kKey, Ev::Next}}},
         {"homegrowlimit", 5400, {S::Home, 1, true},
          {{600, {}, MotionAct::Fling}, {2600, {H::Recent, 6}}, {4000, {}, kEdge}}},
+        {"homemerge", 3600, {S::Home, 1, true}, {{600, {H::Recent, 2}}, {2000, {}, kEdge}}},
+        {"homejoin", 3000, {S::Home, 1, true}, {{600, {}, kKey, Ev::Next}}},
+        {"homejoin2", 4200, {S::Home, 1, true, true},
+         {{600, {}, MotionAct::Drag, Ev::Play, -400}, {1800, {}, kKey, Ev::Next}}},
+        {"homejoinback", 4200, {S::Home, 1, true}, {{600, {}, kKey, Ev::Next}, {2400, {}, kKey, Ev::Prev}}},
+        {"homelater1", 4200, {S::Home, 1, true}, {{600, {}, kKey, Ev::Next}, {2400, {}, kKey, Ev::Prev}}},
+        {"homelater2", 4200, {S::Home, 1, true}, {{600, {}, kKey, Ev::Next}, {2400, {}, kKey, Ev::Prev}}},
+        {"homelaternext", 3000, {S::Home, 1, true, true}, {{600, {}, kKey, Ev::Next}}},
+        {"homeskipback", 4200, {S::Home, 1, true, true}, {{600, {}, kKey, Ev::Next}, {2400, {}, kKey, Ev::Next}}},
+        {"homedowntap", 3000, {S::Home, 1, true},
+         {motion_press(560, {H::Recent, 1}, 300), {600, {}, kKey, Ev::Next}}},
+        {"homeface", 5000, {S::Home, 1, true, false, false, false, false, 0, 58, true}, {}},
+        {"homemergehold", 5000, {S::Home, 1, true},
+         {motion_press(600, {H::Recent, 0}, 600), vtap(2000, 0), {3600, {}, kEdge}}},
+        {"homemergelimit", 5400, {S::Home, 1, true},
+         {{600, {}, MotionAct::Fling}, {2600, {H::Recent, 6}}, {4000, {}, kEdge}}},
+        {"homepinscroll", 5400, {S::Home, 1, true},
+         {{600, {}, MotionAct::Drag, Ev::Play, -1040}, {3000, {}, MotionAct::Drag, Ev::Play, 1040}}},
+        {"homepinsong", 3500, {S::Home, 1, true}, {{600, {H::Pin, 0}}, {1800, {}, kEdge}}},
+        {"homepinalbum", 3600, {S::Home, 1, true}, {{600, {H::Pin, 1}}, {2000, {}, kEdge}}},
+        {"homepinartist", 4000, {S::Home, 1, true}, {{600, {H::Pin, 2}}, {2200, {}, kEdge}}},
+        {"homepinphoto", 6400, {S::Home, 1, true}, {{3000, {H::Pin, 2}}, {4600, {}, kEdge}}},
+        {"homepinadd", 2400, {S::Home, 1, true}, {}},
+        {"homepinadd2", 2400, {S::Home, 1, true}, {}},
+        {"homepinaddend", 4200, {S::Home, 1, true}, {{600, {}, MotionAct::Fling}}},
+        {"homepindrop", 2400, {S::Home, 1, true}, {}},
+        {"homepindropmid", 2000, {S::Home, 1, true}, {}},
+        {"homepindropend", 4600, {S::Home, 1, true}, {{600, {}, MotionAct::Drag, Ev::Play, -980}}},
+        {"homepinfirst", 2400, {S::Home, 1, true}, {}},
+        {"homepinlast", 4200, {S::Home, 1, true}, {{600, {}, MotionAct::Fling}}},
+        {"homepinhold", 5400, {S::Home, 1, true},
+         {motion_press(600, {H::Pin, 1}, 600), vtap(2000, 4), motion_path(3000, 340, 240, 340, 240, 0)}},
+        {"homepinnext", 3000, {S::Home, 1, true}, {{600, {}, kKey, Ev::Next}}},
+        {"homepinpickback", 6400, {S::Home, 0, false, false, false, true},
+         {{600, {}, kEdge}, {2000, {}, kEdge}, {3400, {}, kEdge}, {4800, {}, kEdge}}},
+        {"homepinmenu", 4000, {S::Home, 1, true}, join({menu_open, {{2000, {H::Menu, 0}}}})},
         {"homeheroscroll", 4600, {S::Home, 1},
          {{600, {}, MotionAct::Drag, Ev::Play, -200}, {1800, {H::Hero, 0}}, {3200, {}, kEdge}}},
         {"homeherosmall", 4600, {S::Home, 1},
          {{600, {}, MotionAct::Drag, Ev::Play, -100}, {1800, {H::Hero, 0}}, {3200, {}, kEdge}}},
         {"homebands", 4600, {S::Home, 1, true},
-         {{600, {}, MotionAct::Drag, Ev::Play, -480}, {1800, {H::Item, 0}}, {3200, {}, kEdge}}},
+         {{600, {}, MotionAct::Drag, Ev::Play, -100}, {1800, {H::Item, 0}}, {3200, {}, kEdge}}},
         {"homekeyscroll", 6000, {S::Home, 1, true},
-         {{600, {}, MotionAct::Drag, Ev::Play, -300},
+         {{600, {}, MotionAct::Drag, Ev::Play, -100},
           {1800, {}, kKey, Ev::Next},
           {3400, {H::Item, 1}},
           {4600, {}, kEdge}}},
         {"hometwoback", 4200, {S::Home, 1, true},
          {{600, {H::Item, 0}}, {1800, {}, kEdge}, {2100, {}, kKey, Ev::Next}, {2200, {}, kKey, Ev::Next}}},
         {"homepull", 3000, {S::Home, 1, true}, {{600, {}, MotionAct::Drag, Ev::Play, 120}}},
+        {"homefold", 5400, {S::Home, 1, true},
+         {{600, {}, MotionAct::Drag, Ev::Play, -560}, {3000, {}, MotionAct::Drag, Ev::Play, 560}}},
+        {"homeherodrag", 2400, {S::Home, 1, true}, {motion_path(600, 360, 300, 360, 100, 13)}},
+        {"homepullend", 4400, {S::Home, 1, true},
+         {{600, {}, MotionAct::Fling}, {2600, {}, MotionAct::Drag, Ev::Play, -120}}},
+        {"homelimitdrop", 4400, {S::Home, 1, true}, {{600, {}, MotionAct::Fling}}},
         {"edgeright", 3400, {S::Home, 0}, {{600, {H::Item, 0}}, motion_path(1800, 716, 640, 428, 640, 13)}},
+        {"swipeleft", 6600, {S::Albums, 0},
+         join({{{600, {H::Row, 1}}},
+               motion_segs(1800, 8, 232, 402, 232, 50, true, false),
+               motion_segs(2900, 402, 232, 552, 232, 10, false, true),
+               {{3800, {H::Row, 1}}},
+               motion_segs(5000, 8, 1090, 552, 1090, 60, true, true)})},
+        {"backhome", 3600, {S::Home, 1, true}, {{600, {H::Item, 0}}, motion_path(1800, 716, 640, 60, 640, 48)}},
+        {"swiperight", 6600, {S::Albums, 0},
+         join({{{600, {H::Row, 1}}},
+               motion_segs(1800, 714, 470, 320, 470, 50, true, false),
+               motion_segs(2900, 320, 470, 170, 470, 10, false, true),
+               {{3800, {H::Row, 1}}},
+               motion_segs(5000, 714, 1090, 170, 1090, 60, true, true)})},
+        {"swipebottom", 7600, {S::Home, 1, true},
+         join({{{600, {H::Hero, 0}}},
+               motion_segs(1800, 360, 1272, 360, 820, 60, true, false),
+               motion_segs(3000, 360, 820, 360, 620, 12, false, true),
+               {{4000, {H::Item, 0}}},
+               motion_segs(5400, 230, 1272, 230, 620, 70, true, true)})},
+        {"swipelabel", 6200, {S::Music, 0},
+         join({{{600, {H::Row, 0}}},
+               motion_segs(1800, 8, 640, 552, 640, 60, true, true),
+               {{3600, {H::Row, 0}}},
+               motion_segs(4800, 714, 860, 170, 860, 60, true, true)})},
+        {"swipecancel", 5600, {S::Albums, 0},
+         join({{{600, {H::Row, 1}}},
+               motion_segs(1800, 8, 700, 360, 700, 50, true, false),
+               motion_segs(3600, 360, 700, 8, 700, 50, false, true)})},
+        {"swipeshort", 3400, {S::Albums, 0},
+         join({{{600, {H::Row, 1}}}, motion_segs(1800, 360, 1272, 360, 1160, 14, true, true)})},
+        {"swipeflick", 3400, {S::Home, 1, true},
+         join({{{600, {H::Hero, 0}}}, motion_segs(1800, 360, 1272, 360, 960, 5, true, true)})},
+        {"swipegrab", 5000, {S::Albums, 0},
+         join({{{600, {H::Row, 1}}},
+               motion_segs(1800, 8, 700, 248, 700, 20, true, true),
+               motion_segs(2240, 44, 700, 44, 700, 30, true, false),
+               motion_segs(2740, 44, 700, 0, 700, 4, false, true)})},
+        {"swipetiny", 3000, {S::Albums, 0},
+         join({motion_segs(600, 8, 600, 48, 600, 10, true, true),
+               motion_segs(1600, 360, 1272, 360, 1222, 10, true, true)})},
+        {"swipeturn", 3400, {S::Albums, 0},
+         join({motion_segs(600, 8, 900, 40, 900, 6, true, false), motion_segs(712, 40, 900, 60, 500, 25, false, true)})},
+        {"swipedeep", 5000, {S::Home, 1, true},
+         join({{{600, {}, MotionAct::Drag, Ev::Play, -200}, {1800, {H::Item, 3}}},
+               motion_segs(3000, 8, 640, 680, 640, 80, true, true)})},
+        {"homestack", 8200, {S::Home, 1, true},
+         join({motion_segs(600, 340, 1200, 340, 600, 110, true, true),
+               motion_segs(3200, 340, 600, 340, 1200, 110, true, true),
+               {{5800, {}, MotionAct::Fling}}})},
+        {"homestackmore", 8600, {S::Home, 1, true},
+         join({motion_segs(600, 340, 1200, 340, 540, 110, true, false),
+               motion_segs(2376, 340, 540, 340, 540, 20, false, true),
+               {motion_path(3400, 200, 120, 200, 120, 0)},
+               motion_segs(4800, 360, 1272, 360, 620, 70, true, true),
+               {{6600, {}, MotionAct::Fling}}})},
+        {"swipeshortlist", 3400, {S::Playlists, 0},
+         join({motion_segs(1400, 360, 1272, 360, 820, 60, true, false),
+               motion_segs(2600, 360, 820, 360, 620, 12, false, true)})},
+        {"swipesettings", 4200, {S::Home, 0},
+         join({{{600, {H::Item, 3}}}, motion_segs(1800, 8, 640, 552, 640, 60, true, true)})},
         {"homeup", 3400, {S::Albums, 0}, {{600, {H::Row, 1}}, motion_path(1800, 360, 1276, 360, 988, 13)}},
         {"homeupmusic", 3400, {S::Home, 0}, {{600, {H::Item, 0}}, motion_path(1800, 360, 1276, 360, 988, 13)}},
         {"homeupnp", 3000, {S::Home, 1, true}, {{600, {H::Hero, 0}}, motion_path(1800, 360, 1276, 360, 988, 13)}},
@@ -576,12 +818,36 @@ const std::vector<MotionCase>& motion_cases()
          {{600, {}, kKey, Ev::HoldLocked}, {3000, {H::Hero, 0}}, {4400, {}, kKey, Ev::HoldLocked}}},
         {"holdskip", 5200, {S::Albums, 1, true},
          {{600, {}, kKey, Ev::Next}, {1000, {}, kKey, Ev::HoldLocked}, {2200, {}, kKey, Ev::Next}}},
+        {"holdnp", 3400, {S::Np, 1, true}, {{600, {}, kKey, Ev::HoldLocked}}},
         {"holdtap", 3400, {S::Albums, 0},
          {{600, {}, kKey, Ev::HoldLocked}, motion_path(1400, 404, 1065, 404, 1065, 0)}},
         {"scrub", 4200, {S::Songs, 0},
          {motion_path(600, 716, 700, 716, 1200, 50), motion_path(2400, 716, 1200, 716, 330, 60)}},
+        {"scrubartists", 4200, {S::Artists, 0},
+         {motion_path(600, 716, 700, 716, 1200, 50), motion_path(2400, 716, 1200, 716, 330, 60)}},
         {"scrubalbums", 4200, {S::Albums, 0},
          {motion_path(600, 716, 700, 716, 1200, 50), motion_path(2400, 716, 1200, 716, 330, 60)}},
+        {"sweepback", 23400, {S::Home, 0},
+         {{600, {H::Item, 1}},
+          {1800, {H::Row, 1}},
+          {3200, {}, kEdge},
+          motion_path(4400, 716, 700, 716, 1276, 60),
+          motion_path(5800, 716, 1200, 716, 300, 100),
+          {8000, {H::Row, 1}},
+          {9400, {}, kEdge},
+          {10600, {}, kEdge},
+          {11800, {H::Item, 0}},
+          {13000, {H::Row, 1}},
+          {14200, {H::Row, 1}},
+          {15800, {}, kEdge},
+          motion_path(17000, 716, 700, 716, 1276, 60),
+          motion_path(18400, 716, 1200, 716, 300, 100),
+          {20600, {H::Row, 1}},
+          {22000, {}, kEdge}}},
+        {"sweepsongs", 7600, {S::Songs, 0},
+         {motion_path(600, 716, 300, 716, 1276, 150), motion_path(4000, 716, 1236, 716, 300, 150)}},
+        {"sweepfast", 3000, {S::Songs, 0}, {motion_path(600, 716, 200, 716, 1276, 16)}},
+        {"sweepartists", 4600, {S::Artists, 0}, {motion_path(600, 716, 300, 716, 1276, 120)}},
         {"idle", 30000, {S::Home, 1, true}, {{1000, {H::Item, 0}}, {2400, {}, kEdge}, {11000, {}, kKey, Ev::Next}}},
         {"fling", 4200, {S::Albums, 0}, {{600, {}, MotionAct::Fling}, {2712, {}, MotionAct::Stop}}},
         {"barnp", 10300, {S::Home, 0, false, false, false, true},
@@ -635,8 +901,6 @@ const std::vector<MotionCase>& motion_cases()
           {6190, {}, kKey, Ev::VolUp},    {6290, {}, kKey, Ev::VolUpRelease},
           {6340, {}, kKey, Ev::VolUp},    {6440, {}, kKey, Ev::VolUpRelease},
           {6490, {}, kKey, Ev::VolUp},    {6590, {}, kKey, Ev::VolUpRelease},
-          {6900, {}, kKey, Ev::PlayDown}, {7300, {}, kKey, Ev::PlayHold},
-          {8900, {}, kKey, Ev::PlayDown}, {9300, {}, kKey, Ev::PlayHold},
           {10600, {}, kKey, Ev::VolUp},   {10700, {}, kKey, Ev::VolUpRelease}}},
         {"homekey", 3000, {S::Home, 1}, {{600, {}, kKey, Ev::PlayDouble}, {1800, {}, kEdge}}},
         {"plnp", 3000, {S::Playlist, 0}, {{600, {H::Row, 0}}, {1800, {}, kEdge}}},
@@ -661,32 +925,929 @@ const std::vector<MotionCase>& motion_cases()
         {"musicrise", 3400, {S::Music, 0}, {{600, {H::Row, 0}}, {1800, {}, kEdge}}},
         {"musicdeep", 3400, {S::Music, 0}, {{600, {H::Row, 4}}, {1800, {}, kEdge}}},
         {"artistrise", 3400, {S::Artists, 0}, {{600, {H::Row, 0}}, {1800, {}, kEdge}}},
+        {"artistphoto", 4200, {S::Artists, 0}, {}},
         {"genrerise", 3400, {S::Genres, 0}, {{600, {H::Row, 0}}, {1800, {}, kEdge}}},
         {"ringfall", 3400, {S::Music, 0, true}, {{600, {H::Row, 0}}, {1800, {}, kEdge}}},
         {"folderrise", 3400, {S::Folders, 0}, {{600, {H::Row, 0}}, {1800, {}, kEdge}}},
+        {"foldernp", 2200, {S::Folders, 0}, {{600, {H::Row, 2}}}},
+        {"listnp", 2200, {S::Playlist, 0}, {{600, {H::Row, 2}}}},
+        {"keynp", 2200, {S::Genres, 1, true}, {{680, {}, kKey, Ev::PlayDouble}}},
+        {"toastnp", 2800, {S::Genres, 1, true},
+         {{600, {}, kKey, Ev::Next}, motion_path(1200, 404, next_y, 404, next_y, 0)}},
+        {"volnp", 5000, {S::Np, 1, true},
+         {{600, {}, kKey, Ev::VolUp},
+          {700, {}, kKey, Ev::VolUpRelease},
+          {2000, {}, kKey, Ev::VolDown},
+          {2100, {}, kKey, Ev::VolDownRelease}}},
+        {"volsong", 5000, np110_quiet, join({vol_up(600), vol_up(900), vol_up(1200)})},
+        {"volsonglow", 5000, np110_loud, join({vol_down(600), vol_down(680), vol_down(1200)})},
+        {"volbright", 6400, np110_quiet,
+         join({vol_up(600), {motion_path(900, 712, 240, 456, 240, 16), motion_path(1700, 442, bar_y, 574, bar_y, 20)},
+               vol_up(2600), vol_up(2900), {motion_path(3300, 100, 900, 100, 900, 0)}})},
+        {"seekhold", 4000, {S::Np, 1, true},
+         {{600, {}, kKey, Ev::NextDown}, {1000, {}, kKey, Ev::NextHold}, {3000, {}, kKey, Ev::NextHoldEnd}}},
+        {"seekhomeprev", 4000, {S::Home, 1, true},
+         {{600, {}, kKey, Ev::PrevDown}, {1000, {}, kKey, Ev::PrevHold}, {3000, {}, kKey, Ev::PrevHoldEnd}}},
+        {"seekhomefold", 4000, {S::Home, 1, true},
+         {{0, {}, MotionAct::Drag, Ev::Play, -100},
+          {600, {}, kKey, Ev::PrevDown},
+          {1000, {}, kKey, Ev::PrevHold},
+          {3000, {}, kKey, Ev::PrevHoldEnd}}},
+        {"seekprev", 5000, {S::Np, 1, true},
+         {{600, {}, kKey, Ev::PrevDown}, {1000, {}, kKey, Ev::PrevHold}, {4000, {}, kKey, Ev::PrevHoldEnd}}},
+        {"seekhome", 4000, {S::Home, 1, true},
+         {{600, {}, kKey, Ev::NextDown}, {1000, {}, kKey, Ev::NextHold}, {3000, {}, kKey, Ev::NextHoldEnd}}},
+        {"seeklist", 4600, {S::Albums, 1, true},
+         {{600, {}, kKey, Ev::Next},
+          {1200, {}, kKey, Ev::NextDown},
+          {1600, {}, kKey, Ev::NextHold},
+          {3600, {}, kKey, Ev::NextHoldEnd}}},
+        {"seekjoin", 4800, {S::Np, 1, true},
+         {{600, {}, kKey, Ev::NextDown},
+          {1000, {}, kKey, Ev::NextHold},
+          {1800, {}, kKey, Ev::PrevDown},
+          {2200, {}, kKey, Ev::PrevHold},
+          {3000, {}, kKey, Ev::PrevHoldEnd},
+          {3800, {}, kKey, Ev::NextHoldEnd}}},
+        {"seekmove", 4400, {S::Albums, 1, true},
+         {{600, {}, kKey, Ev::NextDown},
+          {1000, {}, kKey, Ev::NextHold},
+          {1800, {H::Row, 0}},
+          {3400, {}, kKey, Ev::NextHoldEnd}}},
+        {"seekalbum", 4000, {S::Album, 1, true},
+         {{600, {}, kKey, Ev::NextDown}, {1000, {}, kKey, Ev::NextHold}, {3000, {}, kKey, Ev::NextHoldEnd}}},
+        {"seekartists", 6200, {S::Artists, 1, true},
+         {{600, {}, kKey, Ev::PrevDown},
+          {1000, {}, kKey, Ev::PrevHold},
+          {2400, {}, kKey, Ev::PrevHoldEnd},
+          {3400, {}, kKey, Ev::NextDown},
+          {3800, {}, kKey, Ev::NextHold},
+          {5200, {}, kKey, Ev::NextHoldEnd}}},
+        {"seekalbumsprev", 4000, {S::Albums, 1, true, false, false, false, false, 60},
+         {{600, {}, kKey, Ev::PrevDown}, {1000, {}, kKey, Ev::PrevHold}, {3000, {}, kKey, Ev::PrevHoldEnd}}},
+        {"seektrack", 4000, {S::Np, 1, true},
+         {{600, {}, kKey, Ev::NextDown}, {1000, {}, kKey, Ev::NextHold}, {3000, {}, kKey, Ev::NextHoldEnd}}},
+        {"seekrunin", 6000, {S::Np, 1, true},
+         {{600, {}, kKey, Ev::NextDown}, {1000, {}, kKey, Ev::NextHold}, {4400, {}, kKey, Ev::NextHoldEnd}}},
+        {"seekmenu", 4000, {S::Np, 1, true},
+         {{600, {}, kKey, Ev::NextDown},
+          {1000, {}, kKey, Ev::NextHold},
+          {2050, {}, kKey, Ev::PlayDown},
+          {2400, {}, kKey, Ev::NextHoldEnd},
+          {2450, {}, kKey, Ev::PlayHold}}},
+        {"seekswap", 4000, {S::Np, 1, true, false, false, false, true},
+         {{600, {}, kKey, Ev::NextDown}, {1000, {}, kKey, Ev::NextHold}, {3000, {}, kKey, Ev::NextHoldEnd}}},
+        {"seeksettings", 4000, {S::Home, 1, true},
+         {{0, {H::Item, 3}},
+          {600, {}, kKey, Ev::NextDown},
+          {1000, {}, kKey, Ev::NextHold},
+          {3000, {}, kKey, Ev::NextHoldEnd}}},
+        {"presshold", 3000, {S::Np, 1, true},
+         {{600, {}, kRaw, Ev::NextDown},
+          {940, {}, kRaw, Ev::Next},
+          {1600, {}, kRaw, Ev::PlayDown},
+          {1680, {}, kRaw, Ev::PlayUp},
+          {1680, {}, kRaw, Ev::Play}}},
+        {"seekrepeat", 4400, {S::Np, 1, true},
+         {{600, {}, kRaw, Ev::NextDown},
+          {700, {}, kRaw, Ev::Next},
+          {1000, {}, kRaw, Ev::NextDown},
+          {1400, {}, kRaw, Ev::NextHold},
+          {3400, {}, kRaw, Ev::NextHoldEnd}}},
+        {"seekin", 3400, {S::Np, 1, true},
+         {{600, {}, kRaw, Ev::NextDown}, {1000, {}, kRaw, Ev::NextHold}, {2400, {}, kRaw, Ev::NextHoldEnd}}},
+        {"seekagain", 4500, {S::Np, 1, true},
+         {{600, {}, kRaw, Ev::NextDown},
+          {1000, {}, kRaw, Ev::NextHold},
+          {2000, {}, kRaw, Ev::NextHoldEnd},
+          {2100, {}, kRaw, Ev::NextDown},
+          {2500, {}, kRaw, Ev::NextHold},
+          {3500, {}, kRaw, Ev::NextHoldEnd}}},
+        {"playmenu", 4000, {S::Np, 1, true},
+         join({menu_open, play_tap(1800), {{1880, {}, kRaw, Ev::Play}}, turn(2400, true),
+               {motion_path(3200, 300, 640, 300, 640, 0)}})},
+        {"playmenustates", 5200, {S::Np, 1, true},
+         join({menu_open, play_tap(1600), turn(2000, true), play_tap(2400), play_tap(2800), turn(3200, true),
+               play_tap(3600), turn(4000, true), turn(4400, false)})},
+        {"playmenuhome", 4000, {S::Home, 1, true}, join({menu_open, play_tap(2000)})},
+        {"playmenuhomescroll", 4000, {S::Home, 1, true},
+         {{300, {}, MotionAct::Drag, Ev::Play, -400},
+          {900, {}, kRaw, Ev::PlayDown},
+          {1300, {}, kRaw, Ev::PlayHold},
+          {2300, {H::Menu, 0}}}},
+        {"playmenulist", 4000, {S::Albums, 1, true}, join({menu_open, play_tap(2000)})},
+        {"playmenushared", 3200, {S::Home, 1, true},
+         join({{{0, {H::Item, 3}}}, menu_open, {motion_path(2400, 300, 640, 300, 640, 0)}})},
+        {"playmenuends", 3800, {S::Np, 1, true},
+         join({menu_open, turn(1600, true), turn(2000, true), turn(2400, true), turn(2800, true),
+               turn(3200, false)})},
+        {"playmenugo", 5000, {S::Np, 1, true},
+         join({menu_open, turn(2000, true), turn(2200, true), turn(2400, true), play_tap(2600),
+               {{3800, {}, kEdge}}})},
+        {"playmenuart", 5800, {S::Np, 1, true, false, false, false, false, 0, 0, false, true},
+         join({{{0, {H::Next, 1}}, {1400, {}, kRaw, Ev::PlayDown}, {1800, {}, kRaw, Ev::PlayHold}}, turn(2800, true),
+               turn(3000, true), turn(3200, true), play_tap(3400), {{4600, {}, kEdge}}})},
+        {"playmenuagain", 6000, {S::Np, 1, true},
+         join({menu_open,
+               {{2000, {}, kRaw, Ev::PlayDown},
+                {2400, {}, kRaw, Ev::PlayHold},
+                {3000, {}, kRaw, Ev::PlayDown},
+                {3400, {}, kRaw, Ev::PlayHold},
+                motion_path(4200, 300, 640, 300, 640, 0),
+                {4300, {}, kRaw, Ev::PlayDown},
+                {4700, {}, kRaw, Ev::PlayHold}}})},
+        {"playmenukeys", 7200, {S::Np, 1, true},
+         join({menu_open, {{1800, {}, kRaw, Ev::VolUp}, {1900, {}, kRaw, Ev::VolUpRelease}}, turn(2600, true)})},
+        {"playmenuvol", 4400, {S::Np, 1, true},
+         join({menu_open, vol_up(1800), vol_up(1950), vol_up(2100), vol_down(2400), turn(2800, true),
+               play_tap(3200)})},
+        {"playmenuvolopen", 3200, {S::Np, 1, true}, join({vol_up(200), menu_open, vol_up(1200)})},
+        {"playmenuvolclose", 4200, {S::Np, 1, true}, join({menu_open, vol_up(1800), column(2200), vol_up(2300)})},
+        {"playmenuvolend", 4000, np_top, join({menu_open, vol_up(1800), vol_up(2100), vol_down(2500)})},
+        {"playmenuvolrev", 3800, np_93, join({menu_open, vol_up(1800), vol_up(2100), vol_down(2250)})},
+        {"playmenuvoltabout", 2600, np_top,
+         join({vol_up(200), {{1100, {}, kRaw, Ev::PlayDown}, {1500, {}, kRaw, Ev::PlayHold}}})},
+        {"playmenuvolfade", 4000, {S::Np, 1, true}, join({menu_open, vol_up(1800), column(3060)})},
+        {"playmenuvolin", 4800, {S::Np, 1, true}, join({menu_open, vol_up(1100), column(3000), vol_up(3100)})},
+        {"playmenuvolholdopen", 2000, {S::Np, 1, true}, join({vol_up(100), menu_open})},
+        {"playmenuvolholdclose", 3800, {S::Np, 1, true}, join({menu_open, vol_up(1800), column(2860)})},
+        {"playmenualbum", 3500, {S::Album, 1, true}, join({menu_open, play_tap(2000)})},
+        {"playmenuartist", 3500, {S::ArtistAlbums, 0, true}, join({menu_open, play_tap(2000)})},
+        {"playmenugenre", 3900, {S::GenreAlbums, 0, true}, join({menu_open, turn(1600, true), play_tap(2400)})},
+        {"playmenufolder", 3500, {S::Folders, 1, true}, join({menu_open, play_tap(2000)})},
+        {"playmenuclose", 8000, {S::Np, 1, true},
+         join({menu_open,
+               {{2000, {}, kEdge}, {2600, {}, kRaw, Ev::PlayDown}, {3000, {}, kRaw, Ev::PlayHold}}})},
+        {"npnextmix", 3000, {S::Np, 1, true, true}, {{600, {}, kKey, Ev::Next}}},
+        {"npfarmix", 3000, {S::Np, 4, true, true}, {{600, {}, kKey, Ev::Next}}},
+        {"homefarmix", 3000, {S::Home, 4, true, true}, {{600, {}, kKey, Ev::Next}}},
+        {"toastkey", 1500, {S::Albums, 1, true, true}, {{600, {}, kKey, Ev::Next}}},
+        {"dynon", 3000, {S::Np, 1, true}, {}},
+        {"dynoff", 3000, {S::Np, 1, true}, {}},
+        {"groundpick", 3000, {S::Np, 1, true}, {}},
+        {"seekhold0", 4000, {S::Np, 0, true},
+         {{600, {}, kKey, Ev::NextDown}, {1000, {}, kKey, Ev::NextHold}, {3000, {}, kKey, Ev::NextHoldEnd}}},
+        {"seekhold2", 4000, {S::Np, 2, true},
+         {{600, {}, kKey, Ev::NextDown}, {1000, {}, kKey, Ev::NextHold}, {3000, {}, kKey, Ev::NextHoldEnd}}},
+        {"seekhold3", 4000, {S::Np, 3, true},
+         {{600, {}, kKey, Ev::NextDown}, {1000, {}, kKey, Ev::NextHold}, {3000, {}, kKey, Ev::NextHoldEnd}}},
+        {"seekhold4", 4000, {S::Np, 4, true},
+         {{600, {}, kKey, Ev::NextDown}, {1000, {}, kKey, Ev::NextHold}, {3000, {}, kKey, Ev::NextHoldEnd}}},
+        {"seekhold5", 4000, {S::Np, 5, true},
+         {{600, {}, kKey, Ev::NextDown}, {1000, {}, kKey, Ev::NextHold}, {3000, {}, kKey, Ev::NextHoldEnd}}},
+        {"presshome", 2700, {S::Home, 0}, {motion_press(600, {H::Item, 0}, 600)}},
+        {"presslist", 2500, {S::Albums, 0}, {motion_press(600, {H::Row, 1}, 380)}},
+        {"presstext", 2400, {S::Genres, 0}, {motion_press(600, {H::Row, 0}, 300)}},
+        {"presstrack", 2400, {S::Album, 1}, {motion_press(600, {H::Row, 2}, 300)}},
+        {"pressdrag", 2000, {S::Albums, 0}, {motion_press(600, {H::Row, 2}, 0, 200, -200, 12)}},
+        {"pressband", 2400, {S::Artists, 0},
+         {{0, {}, MotionAct::Drag, Ev::Play, -160}, motion_press(600, {H::Row, 0}, 300)}},
+        {"pressartists", 2400, {S::Artists, 0}, {motion_press(600, {H::Row, 1}, 300)}},
+        {"pressmove", 2600, {S::Albums, 0},
+         {motion_press(600, {H::Row, 1}, 0, 100, 120, 4), motion_press(850, {H::Row, 3}, 300)}},
+        {"pressalbumsrest", 2600, {S::Albums, 0}, {motion_press(600, {H::Row, 1}, 1400)}},
+        {"presshometap", 2000, {S::Home, 0}, {{600, {H::Item, 0}}}},
+        {"pressmusictap", 2000, {S::Music, 0}, {{600, {H::Row, 0}}}},
+        {"presslisttap", 2000, {S::Albums, 0}, {{600, {H::Row, 1}}}},
+        {"pressbandtap", 2400, {S::Artists, 0}, {{0, {}, MotionAct::Drag, Ev::Play, -160}, {600, {H::Row, 0}}}},
+        {"holdflipon", 3400, {S::Albums, 0}, {flip(0, false), flip(600, true)}},
+        {"holdflipoff", 3400, {S::Np, 1, true}, {flip(0, true), flip(600, false)}},
+        {"holdflipback", 4800, {S::Home, 1, true},
+         {flip(0, false), flip(600, true), flip(700, false), flip(1500, true), flip(1900, false)}},
+        {"holdflipout", 5000, {S::Albums, 0}, {flip(0, false), flip(600, true), flip(2500, false)}},
+        {"holdflipskip", 3800, {S::Albums, 1, true}, {flip(0, false), {600, {}, kKey, Ev::Next}, flip(1000, true)}},
+        {"holdflippress", 6600, {S::Albums, 0},
+         {flip(0, false), flip(600, true), {1500, {}, kKey, Ev::HoldLocked}, {2400, {}, kKey, Ev::HoldLocked},
+          flip(3500, false)}},
+        {"holdflipmenu", 3400, {S::Np, 1, true}, join({{flip(0, false)}, menu_open, {flip(1400, true)}})},
+        {"holdflipmenuopen", 3400, {S::Np, 1, true},
+         {flip(0, false), flip(600, true), {700, {}, kRaw, Ev::PlayDown}, {1100, {}, kRaw, Ev::PlayHold}}},
+        {"setopen", 2800, {S::Home, 0}, {set_open}},
+        {"setscroll", 7000, {S::Home, 0},
+         join({{set_open}, motion_segs(2400, 300, 1060, 300, 460, 80, true, true),
+               motion_segs(4600, 300, 1060, 300, 560, 10, true, true)})},
+        {"setscrub", 12400, {S::Home, 0},
+         join({{set_open}, motion_segs(2400, 700, 210, 700, 1200, 200, true, true),
+               motion_segs(6200, 700, 1080, 700, 300, 60, true, true), {motion_path(8600, 700, 900, 700, 900, 0)},
+               motion_segs(10000, 700, 320, 700, 320, 50, true, false),
+               motion_segs(10816, 700, 320, 700, 440, 20, false, true)})},
+        {"setmaphold", 10400, {S::Home, 0},
+         join({{set_open}, motion_segs(2400, 700, 900, 700, 900, 1, true, false),
+               motion_segs(4000, 700, 900, 700, 900, 1, false, true),
+               motion_segs(5000, 700, 300, 700, 330, 10, true, false),
+               motion_segs(6600, 700, 330, 700, 330, 1, false, true),
+               motion_segs(7600, 700, 1000, 700, 1060, 6, true, true),
+               {motion_path(9000, 700, 560, 700, 560, 0)}})},
+        {"setmapafter", 21600, {S::Home, 0},
+         join({{set_open, motion_path(3800, 200, 900, 200, 900, 0)},
+               motion_segs(3920, 700, 900, 700, 900, 1, true, false),
+               motion_segs(5300, 700, 900, 700, 900, 1, false, true), {{7800, {}, kEdge}},
+               motion_segs(8800, 700, 300, 700, 300, 1, true, false),
+               motion_segs(9900, 700, 300, 700, 300, 1, false, true),
+               motion_segs(15600, 700, 900, 700, 900, 1, true, false),
+               motion_segs(16900, 700, 900, 700, 900, 1, false, true),
+               motion_segs(19340, 700, 300, 700, 330, 10, true, false),
+               motion_segs(20800, 700, 330, 700, 330, 1, false, true)})},
+        {"settoggle", 5600, {S::Home, 0}, {set_open}},
+        {"setpress", 9600, {S::Home, 0}, {set_open}},
+        {"setlevel", 8400, {S::Home, 0},
+         join({{set_open}, vol_up(3800), vol_up(4000), vol_up(4200),
+               motion_segs(5000, 560, 800, 560, 500, 50, true, true)})},
+        {"setlevelquick", 6400, {S::Home, 0}, join({{set_open}, motion_segs(4000, 560, 800, 560, 500, 6, true, true)})},
+        {"setlevelends", 8000, {S::Home, 0},
+         join({{set_open}, motion_segs(4000, 560, 640, 560, 240, 36, true, false),
+               motion_segs(5000, 560, 240, 560, 1276, 60, false, true)})},
+        {"setleveldrag", 9000, {S::Home, 0},
+         join({{set_open}, motion_segs(4000, 560, 1190, 560, 700, 40, true, true),
+               motion_segs(5600, 560, 300, 560, 900, 40, true, true)})},
+        {"setvaluebeside", 6800, {S::Home, 0},
+         join({{set_open}, motion_segs(3600, 560, 312, 560, 313, 10, true, false),
+               motion_segs(4400, 560, 313, 560, 560, 30, false, true), {motion_path(5600, 200, 900, 200, 900, 0)}})},
+        {"setvaluescroll", 7000, {S::Home, 0}, {set_open}},
+        {"setvaluemenu", 8000, {S::Home, 0}, {set_open, motion_path(3200, 712, 240, 456, 240, 16)}},
+        {"ctlartist", 10000, {S::ArtistAlbums, 0},
+         {{600, {H::Tile, 2}}, {2400, {H::Tile, 4}}, motion_path(4400, 200, 900, 200, 900, 0), {5600, {H::Tile, 1}},
+          {8000, {}, kEdge}}},
+        {"ctlalbum", 8200, {S::Album, 1},
+         {{600, {H::Tile, 3}}, {2200, {H::Tile, 0}}, {4600, {}, kEdge}, {6400, {H::Tile, 0}}}},
+        {"ctlsongs", 7000, {S::Songs, 0},
+         join({motion_segs(600, 300, 900, 300, 700, 20, true, true),
+               motion_segs(1800, 300, 500, 300, 900, 20, true, true), {{3000, {H::Tile, 1}}, {5200, {}, kEdge}}})},
+        {"ctlbook", 5200, {S::Audiobooks, 0}, {{600, {H::Row, 0}}, {2200, {H::Tile, 0}}}},
+        {"moreartist", 8000, {S::ArtistAlbums, 0},
+         {{4000, {}, kEdge}, motion_path(6200, 200, 900, 200, 900, 0)}},
+        {"morepick", 7200, {S::Album, 1}, motion_segs(3200, 540, 1000, 540, 560, 20, true, true)},
+        {"morealbum", 6400, {S::Album, 1}, {}},
+        {"moresong", 6400, {S::Album, 1}, {}},
+        {"morepin", 5200, {S::Album, 1}, {}},
+        {"morelist", 10400, {S::Playlist, 0}, {{4600, {}, kEdge}}},
+        {"morebook", 6400, {S::Audiobooks, 0}, {{600, {H::Row, 0}}}},
+        {"setlevelback", 6400, {S::Home, 0}, join({{set_open}, vol_down(3800), vol_down(4000), {{5000, {}, kEdge}}})},
+        {"setmaxvol", 9600, {S::Home, 0}, join({{set_open}, vol_down(4400), vol_down(4700)})},
+        {"setpoweron", 7000, {S::Home, 0}, join({{set_open}, vol_up(4400), vol_up(4700), {out_tap}})},
+        {"setbedtap", 7000, {S::Home, 0}, {set_open, out_tap}},
+        {"setchoice", 6400, {S::Home, 0}, join({{set_open}, turn(4000, true), play_tap(5000)})},
+        {"setchoicevol", 7000, {S::Home, 0},
+         join({{set_open}, vol_up(3800), vol_down(4400), vol_down(4600), {out_tap}})},
+        {"setchoicelong", 7600, {S::Home, 0},
+         join({{set_open}, motion_segs(4200, 300, 1060, 300, 860, 30, true, true)})},
+        {"setback", 4400, {S::Home, 0}, {set_open, {3000, {H::Header, 0}}}},
+        {"setswipe", 5200, {S::Home, 0}, join({{set_open}, motion_segs(3000, 8, 640, 552, 640, 60, true, true)})},
+        {"setstack", 5600, {S::Home, 0},
+         join({{set_open}, motion_segs(3000, 360, 1276, 360, 500, 80, true, true), vol_up(3100), turn(3300, true)})},
+        {"setvalue", 7000, {S::Home, 0}, {set_open}},
+        {"setdraft", 7000, {S::Home, 0}, {set_open}},
+        {"setstep", 7000, {S::Home, 0}, join({{set_open}, vol_up(4400), vol_up(4700), {out_tap}})},
+        {"setstepback", 7000, {S::Home, 0}, join({{set_open}, vol_up(4400), vol_up(4700), {{5400, {}, kEdge}}})},
+        {"setabout", 9200, {S::Home, 0}, {set_open, {6400, {}, kEdge}, {7800, {}, kEdge}}},
+        {"setswapclose", 8000, {S::Home, 0}, {set_open, {4800, {}, kEdge}, {6600, {}, kEdge}}},
+        {"setfolders", 7600, {S::Home, 0}, {set_open, {4800, {}, kEdge}, {6200, {}, kEdge}}},
+        {"setthrough", 9600, {S::Home, 0}, {set_open}},
+        {"setnotices", 6400, {S::Home, 0}, {}},
+        {"setnames", 14400, {S::Home, 0}, {}},
+        {"setstale", 9400, {S::Home, 0}, {set_open, {4800, {}, kEdge}, {8600, {}, kEdge}}},
+        {"setaboutclose", 7000, {S::Home, 0}, {set_open}},
+        {"setswitch", 15800, {S::Home, 0}, {}},
+        {"setnarrow", 7000, {S::Home, 0},
+         {set_open, {3400, {}, kRaw, Ev::PlayDown}, {3800, {}, kRaw, Ev::PlayHold}, {5400, {}, kEdge}}},
+        {"setbalance", 12600, {S::Home, 0},
+         join({{set_open}, vol_up(4400), {motion_path(5000, 360, 792, 360, 792, 0)}, vol_up(7400),
+               {{8000, {}, kEdge}, {10400, {}, kRaw, Ev::PlayDown}, {10800, {}, kRaw, Ev::PlayHold},
+                motion_path(12000, 360, 792, 360, 792, 0)}})},
+        {"setbalancehdr", 6400, {S::Home, 0}, join({{set_open}, vol_up(4400), {{5000, {H::Header, 0}}}})},
+        {"setbalancepush", 7000, {S::Home, 0}, join({{set_open}, vol_up(4400)})},
+        {"setclock", 10600, {S::Home, 0},
+         join({{set_open, {4800, {H::Field, 1}}}, vol_up(5600), {{6400, {H::Field, 3}}}, vol_up(7200),
+               {motion_path(8000, 360, 1100, 360, 1100, 0), {9000, {}, kEdge}}})},
+        {"setzone", 13600, {S::Home, 0},
+         {set_open, {4800, {H::Row, 1}}, {7800, {}, kEdge}, {12200, {}, kEdge}}},
+        {"sethold", 7600, {S::Home, 0}, {set_open, {6200, {}, kEdge}}},
+        {"viewleft", 7600, {S::Home, 0},
+         join({{set_open},
+               motion_segs(5000, 8, 640, 330, 640, 40, true, false),
+               motion_segs(6000, 330, 640, 552, 640, 10, false, true)})},
+        {"viewright", 7000, {S::Home, 0},
+         join({{set_open}, motion_segs(5000, 714, 900, 170, 900, 40, true, true)})},
+        {"viewup", 7600, {S::Home, 0},
+         join({{set_open},
+               motion_segs(5000, 360, 1276, 360, 760, 50, true, false),
+               motion_segs(6000, 360, 760, 360, 520, 10, false, true)})},
+        {"viewcancel", 7600, {S::Home, 0},
+         join({{set_open},
+               motion_segs(5000, 8, 640, 330, 640, 40, true, false),
+               motion_segs(5900, 330, 640, 60, 640, 20, false, true)})},
+        {"viewnest", 12600, {S::Home, 0},
+         join({{set_open, {4800, {H::Row, 1}}},
+               motion_segs(6600, 8, 640, 330, 640, 40, true, false),
+               motion_segs(7500, 330, 640, 552, 640, 10, false, true),
+               {{9000, {H::Row, 1}}},
+               motion_segs(10800, 360, 1276, 360, 520, 50, true, true)})},
+        {"viewpull", 8600, {S::Home, 0},
+         join({{set_open},
+               motion_segs(5000, 712, 240, 456, 240, 40, true, true),
+               {motion_path(7000, 100, 900, 100, 900, 0)}})},
+        {"viewpullkey", 7600, {S::Home, 0},
+         {set_open, {5000, {}, kKey, Ev::PowerHoldShort}, {5200, {}, kKey, Ev::PowerHoldShortEnd}}},
+        {"viewkbd", 9600, {S::Home, 0},
+         join({{set_open, {4800, {H::Field, 3}}, {5600, {H::Field, 3}}},
+               motion_segs(7000, 8, 640, 330, 640, 40, true, false),
+               motion_segs(7900, 330, 640, 552, 640, 10, false, true)})},
+        {"setrows", 10400, {S::Home, 0},
+         {set_open, {6600, {}, kRaw, Ev::PlayDown}, {7000, {}, kRaw, Ev::PlayHold}, {9000, {}, kEdge}}},
+        {"setguard", 12000, {S::Home, 0},
+         {{600, {}, kEdge},
+          {2400, {H::Header, 0}},
+          {8400, {}, kEdge},
+          {9000, {}, kRaw, Ev::PlayDown},
+          {9400, {}, kRaw, Ev::PlayHold},
+          {11000, {}, kRaw, Ev::PlayHoldLong},
+          {11100, {}, kRaw, Ev::PlayUp}}},
+        {"setdrops", 10800, {S::Home, 0},
+         {set_open,
+          motion_path(3400, 360, 1276, 360, 988, 13),
+          {5000, {H::Item, 3}},
+          {7800, {}, kEdge}}},
+        {"setask", 11000, {S::Home, 0}, {set_open}},
+        {"setasktap", 7600, {S::Home, 0}, {set_open}},
+        {"setaskstale", 8000, {S::Home, 0}, {set_open}},
+        {"setlong", 7400, {S::Home, 0}, {motion_path(3400, 340, 900, 340, 500, 25)}},
+        {"setaskmove", 5400, {S::Home, 0}, {{600, {H::Item, 0}}, motion_path(1700, 360, 1200, 360, 1200, 0)}},
+        {"setaskswipe", 5400, {S::Home, 0},
+         {{600, {H::Item, 0}}, motion_path(1700, 716, 640, 428, 640, 13), motion_path(2800, 716, 640, 428, 640, 13)}},
+        {"setaskhold", 5000, {S::Home, 0},
+         join({{{600, {H::Item, 0}}},
+               motion_segs(1700, 360, 1200, 360, 1200, 50, true, true),
+               motion_segs(3000, 360, 1200, 360, 1200, 50, true, true)})},
+        {"setcheck", 11000, {S::Home, 0}, {set_open}},
+        {"setkbd", 8400, {S::Home, 0}, {set_open}},
+        {"setdiscard", 12600, {S::Home, 0}, {set_open}},
+        {"setclockkbd", 11600, {S::Home, 0}, {set_open, {4800, {H::Field, 3}}, {5600, {H::Field, 3}}}},
+        {"setbalancekbd", 11400, {S::Home, 0}, {set_open}},
+        {"setrescan", 11000, {S::Home, 0}, {set_open}},
+        {"setrescanfail", 11000, {S::Home, 0}, {set_open}},
+        {"seteq", 18200, {S::Home, 0},
+         join({{set_open, {4800, {H::Row, 0}}, {6200, {H::Column, 1}}}, vol_up(7400),
+               {{8400, {H::Column, 100}}, {11600, {H::Column, 102}}}, vol_up(13000),
+               {{14200, {}, kEdge}, {15400, {}, kEdge}, {16600, {}, kEdge}}})},
+        {"seteqback", 12600, {S::Home, 0},
+         join({{set_open, {4800, {H::Row, 0}}, {6200, {H::Column, 3}}}, vol_up(7000), vol_up(7400),
+               {{8400, {}, kEdge}, motion_path(9800, 300, 1000, 300, 700, 16), {11000, {}, kEdge}}})},
+        {"seteqask", 17000, {S::Home, 0}, {set_open, {4800, {H::Row, 0}}}},
+        {"seteqhold", 22400, {S::Home, 0},
+         join({{set_open, {4800, {H::Row, 0}}},
+               motion_segs(6000, 300, 1000, 300, 850, 16, true, false),
+               motion_segs(6272, 300, 850, 300, 850, 10, false, true),
+               vol_up(10000),
+               {{21000, {}, kEdge}}})},
+        {"setnothing", 20800, {S::Home, 0, false, false, false, true},
+         {set_open,
+          motion_path(6400, 340, 400, 340, 900, 25),
+          motion_path(7600, 340, 400, 340, 900, 25),
+          {10800, {}, kEdge},
+          {16200, {}, kEdge},
+          {17600, {}, kEdge},
+          {19000, {}, kEdge}}},
+        {"setnothingnone", 9400, {S::Home, 0, false, false, false, true}, {set_open, {8000, {}, kEdge}}},
+        {"setholdnone", 5400, {S::Home, 0}, {set_open}},
+        {"setwifi", 29200, {S::Home, 0},
+         {set_open,
+          {4800, {H::Row, 0}},
+          {6200, {H::Row, 1}},
+          {8800, {}, kEdge},
+          {10000, {H::Row, 1}},
+          {14400, {H::Row, 3}},
+          motion_path(18200, 600, 216, 600, 216, 0),
+          motion_path(19000, 600, 216, 600, 216, 0),
+          {24800, {}, kEdge},
+          {26200, {H::Row, 1}},
+          {27600, {}, kEdge}}},
+        {"setweb", 27200, {S::Home, 0},
+         {set_open, {7600, {}, kEdge}, {11600, {}, kEdge}, {18200, {}, kEdge}, {23000, {}, kEdge}}},
+        {"setpair", 13800, {S::Home, 0},
+         {set_open, {7400, {}, kEdge}, {9400, {H::Row, 0}}, {12200, {}, kEdge}}},
+        {"setbt", 13600, {S::Home, 0},
+         {{2000, {H::Row, 2}},
+          {3400, {H::Row, 0}},
+          {5200, {}, kEdge},
+          {10000, {H::Header, 0}},
+          {11200, {H::Row, 4}},
+          {12400, {}, kEdge}}},
+        {"setbtphone", 14000, {S::Home, 0},
+         {{2000, {H::Row, 0}},
+          {8200, {}, kEdge},
+          {9200, {H::Hero, 0}},
+          {10400, {}, kEdge},
+          {11600, {}, kEdge},
+          {12800, {}, kEdge}}},
+        {"setbtleave", 9000, {S::Home, 0},
+         {{2000, {}, kEdge},
+          {2500, {H::Row, 0}},
+          {3300, {}, kRaw, Ev::PlayDown},
+          {3700, {}, kRaw, Ev::PlayHold},
+          {5300, {}, kRaw, Ev::PlayHoldLong},
+          {5400, {}, kRaw, Ev::PlayUp}}},
+        {"setbtpair", 13600, {S::Home, 0},
+         {{2000, {H::Row, 1}},
+          {3400, {H::Row, 0}},
+          {6000, {}, kEdge},
+          {7600, {H::Row, 0}},
+          {12200, {}, kEdge}}},
+        {"setbteq", 13800, {S::Home, 0},
+         join({{{2000, {H::Row, 3}}, {3600, {H::Column, 2}}},
+               vol_up(4400),
+               {{5400, {}, kEdge}, {6600, {}, kEdge}, {8000, {H::Row, 4}}, {9400, {H::Row, 1}}, {12400, {}, kEdge}}})},
+        {"setsignin", 12600, {S::Home, 0}, {set_open, {9600, {H::Row, 0}}, {11200, {}, kEdge}}},
+        {"scrobrows", 11600, {S::Home, 0}, {set_open, {10000, {}, kEdge}}},
+        {"scrobout", 17000, {S::Home, 0}, {set_open, {6600, {}, kEdge}}},
+        {"scrobweb", 8400, {S::Home, 0}, {set_open, {7000, {}, kEdge}}},
+        {"scrobsign", 13000, {S::Home, 0}, {set_open}},
+        {"scrobfail", 13600, {S::Home, 0},
+         {set_open, {6800, {H::Row, 0}}, {9200, {H::Row, 0}}, {12000, {H::Row, 1}}}},
+        {"scrobover", 20400, {S::Home, 1, true},
+         join({{set_open}, vol_up(5400),
+               {{9800, {}, kKey, Ev::Next}, {12200, {}, kRaw, Ev::PlayDown}, {12600, {}, kRaw, Ev::PlayHold},
+                motion_path(14600, 300, 640, 300, 640, 0), {16000, {H::Row, 0}}, {18600, {}, kEdge}}})},
+        {"rowfold", 4000, {S::Albums, 0},
+         {row1, motion_press(2000, {H::Verb, 4}, 200), motion_press(3000, {H::Row, 0}, 100)}},
+        {"rowfoldplay", 4000, {S::Albums, 0}, {row1, vtap(2000, 0)}},
+        {"rowfoldshuffle", 4000, {S::Albums, 0}, {row1, vtap(2000, 3)}},
+        {"rowfoldlow", 6000, {S::Albums, 0}, {motion_press(600, {H::Row, 6}, 600)}},
+        {"rowfoldmid", 3500, {S::Albums, 0, false, false, false, false, false, 140},
+         {motion_press(600, {H::Row, 4}, 600), motion_press(2500, {H::Row, 1}, 100)}},
+        {"rowfoldplaylist", 3500, {S::Playlist, 0},
+         {motion_press(600, {H::Row, 4}, 600), motion_press(2500, {H::Header, 0}, 100)}},
+        {"rowfoldsong", 4000, {S::Songs, 0}, {motion_press(600, {H::Row, 2}, 600), vtap(2000, 2)}},
+        {"rowfoldartist", 4000, {S::Songs, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 3)}},
+        {"rowfoldadd", 6000, {S::Songs, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 0)}},
+        {"rowfoldgenre", 4000, {S::Genres, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 0)}},
+        {"rowfoldbook", 4000, {S::Audiobooks, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 0)}},
+        {"rowfoldover", 4000, {S::Audiobooks, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 1)}},
+        {"bookplace", 3600, {S::Audiobooks, 0}, {{600, {H::Row, 0}}, {2200, {}, kEdge}}},
+        {"rowfoldchapter", 5000, {S::Audiobooks, 0},
+         {{600, {H::Row, 0}}, motion_press(2000, {H::Row, 0}, 600), motion_press(3400, {H::Verb, 2}, 200)}},
+        {"rowfoldalbumtext", 4000, {S::Playlist, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 2)}},
+        {"rowfoldrecent", 4000, {S::Home, 1, true},
+         {motion_press(600, {H::Recent, 1}, 600), motion_path(3000, 340, 240, 340, 240, 0)}},
+        {"rowfoldrecentend", 4800, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 600)}},
+        {"rowfoldrecentclear", 3600, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 600)}},
+        {"rowfoldrecentartist", 4000, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 600), vtap(2000, 3)}},
+        {"rowfoldrecentmid", 3000, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 800)}},
+        {"rowfoldrecentlow", 6000, {S::Home, 1, true},
+         {{600, {}, MotionAct::Drag, Ev::Play, -480},
+          motion_press(2600, {H::Recent, 4}, 600),
+          motion_path(5000, 340, 240, 340, 240, 0)}},
+        {"rowfoldedge", 4000, {S::Albums, 0}, {held(600, {H::Row, 1}, 600, 20), {2000, {}, kEdge}}},
+        {"rowfoldmove", 3000, {S::Albums, 0}, {held(600, {H::Row, 1}, 0, 20, 500, 320, 12)}},
+        {"rowfoldscroll", 3500, {S::Songs, 0},
+         {motion_press(600, {H::Row, 2}, 600), {2000, {}, MotionAct::Drag, Ev::Play, -400}}},
+        {"rowfoldlists", 3000, {S::Playlists, 0}, {row1}},
+        vol,
+        {"rowfoldpinlate", 6500, {S::Albums, 0}, {row1, motion_press(5260, {H::Verb, 4}, 200)}},
+        {"rowfoldoff", 3500, {S::Albums, 0}, {row1, motion_press(2000, {H::Verb, 1}, 0, 100, 200, 12)}},
+        {"rowfoldtabmove", 5000, {S::Albums, 0}, {row1, vtap(2000, 4), vtap(2200, 1)}},
+        {"rowfoldplaykey", 4000, {S::Albums, 1, true},
+         {row1, {2000, {}, kRaw, Ev::PlayDown}, {2400, {}, kRaw, Ev::PlayHold}}},
+        {"rowfoldkey", 4000, {S::Albums, 1, true}, {row1, {2000, {}, kKey, Ev::Next}}},
+        {"rowfoldflip", 4000, {S::Albums, 0}, {row1, flip(0, false), flip(2000, true)}},
+        {"rowfolddrag", 2000, {S::Albums, 0}, {motion_path(600, 360, 1180, 360, 780, 25)}},
+        {"rowfoldnone", 3000, {S::Music, 0}, {motion_press(600, {H::Row, 0}, 600)}},
+        {"npspace", 3000, np110, {}},
+        {"npnext", 2500, np110, {{600, {}, kRaw, Ev::NextDown}, {680, {}, kRaw, Ev::Next}}},
+        {"npprev", 3500, np110,
+         {{600, {}, kRaw, Ev::NextDown},
+          {680, {}, kRaw, Ev::Next},
+          {1800, {}, kRaw, Ev::PrevDown},
+          {1880, {}, kRaw, Ev::Prev}}},
+        {"nptap", 2500, np110, {{1000, {H::Next, 2}}}},
+        {"npend", 3500, np_end, {{600, {}, kKey, Ev::Next}, {1500, {}, kKey, Ev::Next}, {2400, {}, kKey, Ev::Next}}},
+        {"npwrap", 2000, np_end, {{600, {}, kKey, Ev::Next}}},
+        {"npone", 2000, np110, {}},
+        {"npqueue", 3500, np110,
+         join({{{300, {}, kRaw, Ev::PlayDown}, {700, {}, kRaw, Ev::PlayHold}}, play_tap(1000),
+               {motion_path(2400, 300, 640, 300, 640, 0)}})},
+        {"nprows", 2500, np110, {{800, {}, MotionAct::Queue}, {900, {H::Next, 0}}}},
+        {"npdrag", 2500, np110, {np_drag}},
+        {"npdragback", 2000, np110, {motion_path(600, 716, 640, 428, 640, 13)}},
+        {"npdragcorner", 2000, np110, {motion_path(600, 700, 1260, 700, 972, 13)}},
+        {"npdragtap", 2000, np110, {motion_path(600, 660, 970, 660, 970, 0)}},
+        {"npdragrow", 2000, np110, {motion_path(600, 670, 1100, 670, 600, 20)}},
+        {"npdragdiag", 2000, np110, {motion_path(600, 700, 900, 580, 780, 12)}},
+        {"npdragnext", 2500, np110, {np_drag, {1000, {}, kKey, Ev::Next}}},
+        {"npdragseek", 2500, np110,
+         {np_drag, {700, {}, kRaw, Ev::NextDown}, {1100, {}, kRaw, Ev::NextHold}, {2200, {}, kRaw, Ev::NextHoldEnd}}},
+        {"npdragoff", 2500, np110, {np_drag}},
+        {"npdragmenu", 2500, np110, {np_drag, {640, {}, kRaw, Ev::PlayDown}, {1040, {}, kRaw, Ev::PlayHold}}},
+        {"npdragchange", 2500, np110, {{600, {}, kKey, Ev::Next}, motion_path(700, 700, 1100, 700, 300, 40)}},
+        {"npjump", 2000, np110, {{600, {}, kKey, Ev::Prev}}},
+        {"homejump", 2000, {S::Home, 1, true}, {{600, {}, kKey, Ev::Prev}}},
+        {"npskip2", 2500, np110, {{680, {}, kKey, Ev::Next}, {900, {}, kKey, Ev::Next}}},
+        {"nptapshift", 2500, np110, {{680, {}, kKey, Ev::Next}, {820, {H::Next, 1}}}},
+        {"nprowsmid", 2500, np110, {{680, {}, kKey, Ev::Next}, {800, {}, MotionAct::Queue}}},
+        {"nprowlate", 2500, np110, {{680, {}, kKey, Ev::Next}}},
+        {"nppressswap", 2500, np110, {motion_press(1000, {H::Next, 0}, 380)}},
+        {"npendmenu", 5500, np_late,
+         join({{{300, {}, kRaw, Ev::PlayDown}, {700, {}, kRaw, Ev::PlayHold}}, turn(2800, true), turn(2900, true),
+               play_tap(3000), {motion_path(3600, 300, 640, 300, 640, 0)}})},
+        {"npendalbum", 6000, np_late,
+         join({{{300, {}, kRaw, Ev::PlayDown}, {700, {}, kRaw, Ev::PlayHold}}, turn(2700, true), turn(2800, true),
+               turn(2900, true), play_tap(3000), {{4400, {}, kEdge}}})},
+        {"npcellsongs", 2500, {S::Songs, 1, true, false, false, false, false, 0, 110, true, true},
+         {{600, {}, MotionAct::Fling}, {800, {}, kKey, Ev::Next}}},
+        {"npnothing", 5000, {S::Np, 0, false, false, false, true}, {}},
+        {"npphone", 1500, {S::Np, 1, true}, {}},
+        {"npgrow", 2000, {S::Home, 1, true, false, false, false, false, 0, 110, true, true}, {{600, {H::Hero, 0}}}},
+        {"npshrink", 2000, np110, {{600, {}, kEdge}}},
+        {"npseek", 4000, np110,
+         {{600, {}, kKey, Ev::NextDown}, {1000, {}, kKey, Ev::NextHold}, {3000, {}, kKey, Ev::NextHoldEnd}}},
+        {"npseekprev", 5000, np110,
+         {{600, {}, kKey, Ev::PrevDown}, {1000, {}, kKey, Ev::PrevHold}, {4000, {}, kKey, Ev::PrevHoldEnd}}},
+        {"npmenu", 4000, np110,
+         join({menu_open, play_tap(1800), {{1880, {}, kRaw, Ev::Play}}, turn(2400, true),
+               {motion_path(3200, 300, 640, 300, 640, 0)}})},
+        {"npvol", 2000, np110_loud, {{600, {}, kKey, Ev::VolUp}, {700, {}, kKey, Ev::VolUpRelease}}},
+        {"nphold", 2500, np110, {{600, {}, kKey, Ev::HoldLocked}}},
+        {"nprowhold", 3000, np110, {motion_press(600, {H::Next, 1}, 600), vtap(1400, 0)}},
+        {"pullnp", 4200, {S::Np, 1, true},
+         join({{pull}, play_tap(1800), turn(2400, true), play_tap(2800), {motion_path(3400, 100, 900, 100, 900, 0)}})},
+        {"pullhome", 3800, {S::Home, 1, true},
+         join({{pull}, vol_up(1800), vol_up(2000), {motion_path(3000, 100, 900, 100, 900, 0)}})},
+        {"pulllist", 3400, {S::Albums, 1, true},
+         join({{pull}, turn(1800, true), {motion_path(2600, 100, 900, 100, 900, 0)}})},
+        {"pulltext", 3000, {S::Songs, 1, true}, {pull, motion_path(2000, 500, 800, 700, 800, 12)}},
+        {"pullalbum", 3400, {S::Album, 1, true}, {pull, motion_path(2600, 100, 900, 100, 900, 0)}},
+        {"pullshared", 4000, {S::Home, 1, true},
+         {{0, {H::Item, 3}}, motion_path(1200, 712, 240, 456, 240, 16), motion_path(3200, 100, 900, 100, 900, 0)}},
+        {"pullstill", 4000, {S::Np, 1, true},
+         join({motion_segs(600, 712, 240, 552, 240, 10, true, false),
+               motion_segs(1600, 552, 240, 212, 240, 22, false, false),
+               motion_segs(3000, 212, 240, 212, 240, 1, false, true)})},
+        {"pullshort", 2000, {S::Np, 1, true}, {motion_path(600, 712, 240, 600, 240, 40)}},
+        {"pullfast", 2000, {S::Np, 1, true}, {motion_path(600, 712, 240, 475, 240, 6)}},
+        {"pullflick", 2000, {S::Np, 1, true}, {motion_path(600, 712, 240, 562, 240, 6)}},
+        {"pullbrisk", 3000, {S::Np, 1, true}, {motion_path(600, 712, 240, 232, 240, 20)}},
+        {"pullscroll", 4000, {S::Home, 1, true},
+         {motion_path(600, 700, 200, 700, 700, 25), {1600, {H::Item, 0}}, motion_path(2800, 700, 200, 700, 700, 25)}},
+        {"pulltap", 2000, {S::Albums, 1, true}, {motion_path(600, 670, 300, 670, 300, 0)}},
+        {"pulldiag", 2000, {S::Songs, 1, true}, {motion_path(600, 712, 200, 559, 329, 12)}},
+        {"pullkeys", 10000, {S::Np, 1, true},
+         join({{pull}, turn(1800, true), turn(2100, true), turn(2400, true), turn(2700, false), turn(2900, true),
+               play_tap(3200), play_tap(3500), play_tap(3800),
+               {{4200, {}, kRaw, Ev::PlayDown}, {4600, {}, kRaw, Ev::PlayHold}, {4900, {}, kRaw, Ev::PlayUp}}})},
+        {"pullbright", 6400, {S::Home, 1, true},
+         join({{{0, {H::Item, 3}}, motion_path(2600, 712, 240, 456, 240, 16),
+                motion_path(3200, 442, bar_y, 442, bar_y, 0)},
+               vol_up(3800), vol_up(4100), vol_up(4400), {motion_path(4800, 442, bar_y, 574, bar_y, 20)}})},
+        {"pullbrightby", 5600, {S::Home, 1, true},
+         {{0, {H::Item, 3}},
+          motion_path(1600, 712, 240, 456, 240, 16),
+          motion_path(2600, 500, bar_y, 460, bar_y, 20),
+          motion_path(3600, 500, bar_y, 540, bar_y, 20),
+          motion_path(4600, 500, bar_y, 500, bar_y + 60, 20)}},
+        {"pullwifi", 5200, {S::Home, 1, true}, {pull}},
+        {"pullscrub", 2000, {S::Songs, 1, true}, {motion_path(600, 700, 200, 700, 600, 25)}},
+        {"pullband", 5000, {S::Albums, 1, true},
+         {motion_path(600, 716, 800, 428, 800, 18), motion_path(1400, 716, 900, 428, 900, 18), {2400, {H::Item, 0}},
+          motion_path(3200, 716, 200, 316, 200, 20)}},
+        {"pullnotice", 2600, {S::Albums, 1, true},
+         {{600, {}, kRaw, Ev::NextDown}, {680, {}, kRaw, Ev::Next}, motion_path(900, 712, 240, 456, 240, 16)}},
+        {"pullgrab", 4000, {S::Np, 1, true},
+         join({{pull}, motion_segs(1000, 560, 240, 560, 240, 1, true, false),
+               motion_segs(1100, 560, 240, 560, 240, 1, false, true), {motion_path(2000, 100, 900, 100, 900, 0)},
+               motion_segs(2080, 660, 600, 660, 600, 1, true, false),
+               motion_segs(2180, 660, 600, 660, 600, 1, false, true)})},
+        {"pullreplay", 4000, {S::Albums, 1, true},
+         {pull, motion_path(2000, 100, 900, 100, 900, 0), motion_path(2080, 200, 300, 200, 300, 0)}},
+        {"pulltrack", 12000, np_late, {pull, motion_path(6000, 712, 240, 112, 240, 40)}},
+        {"pulltracklong", 8400, {S::Np, 1, true, false, false, false, false, 0, 4500, true, true},
+         join({{pull}, turn(1500, true), turn(1700, true), play_tap(2200), play_tap(5170), vol_up(5250),
+               {motion_path(7400, 100, 900, 100, 900, 0)}})},
+        {"pullhold", 4000, {S::Np, 1, true}, {flip(0, false), pull, flip(2000, true)}},
+        {"pulloff", 4000, {S::Np, 1, true}, {pull, {2000, {}, kKey, Ev::PowerTap}, {3000, {}, kKey, Ev::PowerTap}}},
+        {"pullmenu", 3000, {S::Np, 1, true}, join({menu_open, {motion_path(1800, 712, 240, 456, 240, 16)}})},
+        {"pullworst", 2000, {S::Np, 1, true}, join({vol_up(400), {pull}, vol_up(800)})},
+        {"pullwarm", 3000, {S::Albums, 1, true},
+         {{600, {H::Row, 1}}, motion_path(1800, 712, 240, 456, 240, 16)}},
+        {"pullwarmhome", 6000, {S::Home, 1, true}, {motion_path(4000, 712, 240, 456, 240, 16)}},
+        {"pullbt", 9000, {S::Np, 1, true},
+         {pull_far, motion_path(2400, 100, 216, 100, 216, 0), motion_path(3200, 100, 800, 500, 800, 25)}},
+        {"pullalbumslow", 5400, {S::Album, 1, true},
+         join({motion_segs(600, 712, 240, 456, 240, 90, true, true), {motion_path(4400, 100, 900, 100, 900, 0)}})},
+        {"pullcard", 10800, {S::Np, 1, true},
+         join({{pull}, motion_segs(2000, 640, 1000, 200, 1000, 90, true, true),
+               motion_segs(4600, 100, 1000, 560, 1000, 90, true, true),
+               {motion_path(7000, 560, 1000, 300, 1000, 5), motion_path(8400, 360, 1160, 360, 1160, 0),
+                motion_path(9800, 100, 900, 100, 900, 0)}})},
+        {"pullcardhome", 7400, {S::Home, 1, true},
+         join({{pull}, motion_segs(2000, 640, 1000, 200, 1000, 90, true, true),
+               {motion_path(5000, 360, 1160, 360, 1160, 0), motion_path(6400, 100, 900, 100, 900, 0)}})},
+        {"pullcardover", 10400, {S::Home, 1, true},
+         join({motion_segs(600, 340, 1200, 340, 540, 110, true, false),
+               motion_segs(2376, 340, 540, 340, 540, 20, false, true),
+               motion_segs(3400, 712, 240, 100, 240, 110, true, true), {{5400, {}, kKey, Ev::Next}},
+               motion_segs(6800, 100, 1000, 560, 1000, 90, true, true), {{8600, {}, kKey, Ev::Next}}})},
+        {"pullcardlist", 7400, {S::Albums, 1, true},
+         join({{pull}, motion_segs(2000, 640, 1000, 200, 1000, 90, true, true),
+               {motion_path(5000, 360, 1160, 360, 1160, 0), motion_path(6400, 100, 900, 100, 900, 0)}})},
+        {"pullcardtext", 7400, {S::Genres, 1, true},
+         join({{pull}, motion_segs(2000, 640, 1000, 200, 1000, 90, true, true),
+               {motion_path(5000, 360, 1160, 360, 1160, 0), motion_path(6400, 100, 900, 100, 900, 0)}})},
+        {"pullcardnext", 5600, np_late, {pull_far, motion_path(4000, 360, 1160, 360, 1160, 0)}},
+        {"pullbtlist", 5000, {S::Np, 1, true}, {pull_far, motion_path(2000, 360, 1100, 360, 500, 15)}},
+        {"pullreceiver", 8000, {S::Np, 1, true},
+         {pull_far, motion_path(2400, 100, 312, 100, 312, 0), motion_path(4000, 712, 240, 112, 240, 40),
+          motion_path(5800, 100, 408, 100, 408, 0)}},
+        {"pullbthold", 5000, {S::Np, 1, true},
+         join({{pull}, motion_segs(2000, 560, play_y, 560, play_y + 1, 30, true, true), turn(3600, false)})},
+        {"pullnotice2", 5000, {S::Np, 1, true}, join({{pull}, play_tap(2000)})},
+        {"pullslow", 7400, {S::Np, 1, true, false, false, false, false, 0, 0, false, true},
+         join({motion_segs(600, 712, 240, 560, 240, 60, true, false),
+               motion_segs(1800, 560, 240, 690, 240, 50, false, true),
+               motion_segs(3400, 712, 240, 456, 240, 60, true, true), {motion_path(6400, 100, 900, 100, 900, 0)}})},
+        {"pullslowhome", 7400, {S::Home, 1, true},
+         join({motion_segs(600, 712, 240, 560, 240, 60, true, false),
+               motion_segs(1800, 560, 240, 690, 240, 50, false, true),
+               motion_segs(3400, 712, 240, 456, 240, 60, true, true), {motion_path(6400, 100, 900, 100, 900, 0)}})},
+        {"pullfull", 9000, {S::Np, 1, true},
+         join({{pull}, motion_segs(2000, 640, 1000, 200, 1000, 90, true, true),
+               motion_segs(4800, 100, 1000, 560, 1000, 90, true, true), {motion_path(7800, 100, 900, 100, 900, 0)}})},
+        {"pulltoggle", 7000, {S::Home, 1, true},
+         {pull, motion_path(2000, 560, play_y, 560, play_y, 0), motion_path(3000, 560, play_y, 560, play_y, 0),
+          motion_path(4000, 560, play_y + 192, 560, play_y + 192, 0),
+          motion_path(4600, 560, play_y, 560, play_y, 0), motion_path(5200, 560, play_y, 560, play_y, 0),
+          motion_path(6200, 100, 900, 100, 900, 0)}},
+        {"pullpower", 9000, {S::Np, 1, true},
+         join({{{1100, {}, kKey, Ev::PowerHoldShort}, {1900, {}, kKey, Ev::PowerHoldShortEnd}}, turn(3500, true),
+               {{4900, {}, kKey, Ev::PowerHoldShort},
+                {5900, {}, kKey, Ev::PowerHoldShortEnd},
+                motion_path(7500, 100, 900, 100, 900, 0)}})},
+        {"pullpowermenu", 7000, {S::Np, 1, true},
+         join({menu_open, {{2500, {}, kKey, Ev::PowerHoldShort}, {4000, {}, kKey, Ev::PowerHold}}})},
+        {"pullpowermove", 4000, {S::Home, 1, true},
+         {{600, {H::Item, 0}}, {700, {}, kKey, Ev::PowerHoldShort}, {780, {}, kKey, Ev::PowerHoldShortEnd}}},
+        {"pullmid", 3600, {S::Home, 1, true},
+         join({{{600, {H::Hero, 0}}}, motion_segs(900, 712, 240, 456, 240, 24, true, true)})},
+        {"pullmidkey", 3600, {S::Home, 1, true},
+         {{600, {H::Hero, 0}}, {900, {}, kKey, Ev::PowerHoldShort}, {980, {}, kKey, Ev::PowerHoldShortEnd}}},
+        {"pullpowerlet", 5000, {S::Np, 1, true},
+         join({menu_open, {{2500, {}, kKey, Ev::PowerHoldShort}, {2620, {}, kKey, Ev::PowerHoldShortEnd}}})},
+        {"pullcharge", 9000, {S::Home, 1, true},
+         join({{{1500, {}, kKey, Ev::PowerHoldShort}, {3000, {}, kKey, Ev::PowerHold}}, turn(4800, true),
+               turn(5800, true), {motion_path(7200, 100, 900, 100, 900, 0)}})},
+        {"pullbedhold", 9600, {S::Np, 1, true},
+         join({{pull}, turn(1500, true), turn(1700, true), play_tap(2200), play_tap(2700),
+               motion_segs(3600, 560, play_y, 560, play_y + 1, 19, true, true),
+               motion_segs(4800, 560, play_y, 560, play_y + 1, 40, true, true), play_tap(6200),
+               {{7000, {}, kRaw, Ev::PlayDown},
+                {7400, {}, kRaw, Ev::PlayHold},
+                {7700, {}, kRaw, Ev::PlayUp},
+                motion_path(8600, 100, 900, 100, 900, 0)}})},
+        {"pullnudge", 3400, {S::Songs, 1, true},
+         join({{motion_path(600, 712, 240, 680, 240, 2)}, motion_segs(1600, 712, 300, 696, 300, 1, true, false),
+               motion_segs(1632, 696, 300, 690, 60, 15, false, true)})},
+        {"pullpoweroff", 6000, {S::Home, 1, true},
+         join({{{600, {}, kKey, Ev::PowerTap}, {2600, {}, kKey, Ev::PowerHold}}, play_tap(4600)})},
+        {"npback", 14400, {S::Home, 1, true},
+         join({{{600, {H::Hero, 0}},
+                {1900, {}, kEdge},
+                {3100, {H::Item, 0}},
+                {4000, {H::Row, 2}},
+                {4900, {}, kKey, Ev::PlayDouble},
+                {6200, {}, kEdge},
+                {7400, {}, kEdge},
+                {8400, {H::Row, 0}},
+                {9300, {H::Row, 1}},
+                {10300, {}, kKey, Ev::PlayDouble}},
+               motion_segs(11600, 8, 640, 208, 640, 25, true, false),
+               motion_segs(12300, 208, 640, 508, 640, 30, false, false),
+               motion_segs(13080, 508, 640, 640, 640, 8, false, true)})},
+        {"stackdeep", 8600, {S::Music, 1, true},
+         join({{{600, {H::Row, 0}}, {1800, {H::Row, 1}}},
+               motion_segs(3600, 360, 1272, 360, 840, 45, true, false),
+               motion_segs(4700, 360, 840, 360, 1250, 40, false, true),
+               motion_segs(6200, 360, 1272, 360, 420, 80, true, true)})},
+        {"ringmove", 4800, {S::Albums, 1, true, true},
+         {{600, {}, kKey, Ev::Next}, {2600, {}, kKey, Ev::Next}, {2750, {}, MotionAct::Drag, Ev::Play, -300}}},
+        {"tabswap", 8000, {S::Albums, 1, true},
+         join({{flip(0, false)}, vol_up(600), {{1400, {}, kKey, Ev::Next}, flip(4200, true), flip(6200, false)}})},
+        {"playsign", 6600, {S::Np, 1, true},
+         {{600, {}, kKey, Ev::Play},
+          {1500, {}, kKey, Ev::Play},
+          {2800, {}, kEdge},
+          {4200, {}, kKey, Ev::Play},
+          {5100, {}, kKey, Ev::Play}}},
+        {"npplay", 6200, {S::Np, 1, true},
+         {{600, {}, kKey, Ev::Play},
+          {1600, {}, kKey, Ev::Play},
+          {2600, {}, kKey, Ev::Play},
+          {3060, {}, kKey, Ev::Play},
+          {4400, {}, kKey, Ev::Play},
+          {4560, {}, kKey, Ev::Play}}},
+        {"homeplay", 3600, {S::Home, 1, true},
+         {{600, {}, kKey, Ev::Play}, {1600, {}, kKey, Ev::Play}, {2060, {}, kKey, Ev::Play}}},
+        {"swipeout", 16200, {S::Home, 0},
+         join({{set_open, {4800, {H::Row, 0}}},
+               motion_segs(6000, 8, 240, 552, 240, 40, true, true),
+               motion_segs(7600, 8, 640, 552, 640, 40, true, true),
+               motion_segs(9200, 8, 1100, 552, 1100, 40, true, true),
+               {{10600, {H::Item, 0}}, {11500, {H::Row, 0}}},
+               motion_segs(12600, 8, 700, 330, 700, 30, true, false),
+               motion_segs(13180, 330, 700, 8, 700, 24, false, true),
+               motion_segs(14600, 8, 900, 552, 900, 40, true, true)})},
+        {"eqcurve", 15000, {S::Home, 0},
+         join({{set_open, {4800, {H::Row, 0}}, {6000, {H::Column, 2}}, motion_path(6900, 417, 352, 393, 254, 50),
+                motion_path(8300, 618, 690, 618, 610, 37), {9500, {H::Column, 1}}},
+               vol_down(10100), vol_down(10350),
+               motion_segs(11600, 700, 784, 700, 837, 30, true, true),
+               {motion_path(12700, 120, 540, 120, 540, 0), {13600, {}, kEdge}}})},
+        {"eqpoint", 11400, {S::Home, 0},
+         {set_open, {4800, {H::Row, 0}}, motion_path(6000, 583, 350, 583, 350, 0),
+          motion_path(7000, 583, 350, 583, 350, 0), motion_path(8000, 583, 350, 583, 350, 0),
+          motion_path(9000, 601, 377, 560, 300, 40)}},
+        {"eqlift", 9600, {S::Home, 0},
+         {set_open, {4800, {H::Row, 0}}, motion_path(6000, 583, 350, 583, 350, 0),
+          motion_path(7400, 601, 377, 560, 300, 40)}},
+        {"eqtype", 13000, {S::Home, 0},
+         {set_open, {4800, {H::Row, 0}}, {6000, {H::Column, 1}}, {7000, {H::Column, 100}},
+          {9800, {H::Column, 100}}, {11400, {}, kEdge}}},
+        {"eqadd", 16000, {S::Home, 0},
+         {set_open, {4800, {H::Row, 0}}, motion_path(6000, 300, 1160, 300, 560, 40),
+          motion_path(12000, 300, 500, 300, 1160, 40)}},
+        {"eqscale", 12000, {S::Home, 0},
+         {set_open, {4800, {H::Row, 0}}, {6000, {H::Column, 5}}, motion_path(6900, 554, 433, 554, 640, 60),
+          motion_press(9200, {H::Column, 5}, 0, 100, -220, 30)}},
+        {"eqgraphic", 9400, {S::Home, 0},
+         join({{set_open, {4800, {H::Row, 0}}, {6000, {H::Column, 2}}}, vol_up(6800),
+               {motion_path(7600, 300, 480, 300, 380, 20)}})},
+        {"eqtint", 8600, {S::Home, 1, true, true},
+         {set_open, {4800, {H::Row, 0}}, {6000, {H::Column, 2}}, {7000, {}, kKey, Ev::Next}}},
+        {"eqpush", 11600, {S::Home, 0},
+         {set_open, {4800, {H::Row, 0}}, {6400, {}, kEdge}, {7800, {H::Row, 0}},
+          motion_path(9400, 360, 1276, 360, 560, 48)}},
+        {"eqpre", 11000, {S::Home, 0},
+         join({{set_open, {4800, {H::Row, 0}}},
+               motion_segs(7200, 700, 1010, 700, 830, 20, true, true),
+               vol_down(8400),
+               {motion_path(9400, 340, 1150, 340, 1150, 0)}})},
+        {"eqprevol", 11600, {S::Home, 0},
+         join({{set_open, {4800, {H::Row, 0}}}, vol_up(6000), vol_down(7600),
+               {motion_path(8600, 340, 1150, 340, 1150, 0)}, vol_up(8700)})},
+        {"eqaway", 10000, {S::Home, 0}, {set_open, {4800, {H::Row, 0}}, {6000, {H::Column, 1}}}},
+        {"eqawaypre", 10000, {S::Home, 0}, {set_open, {4800, {H::Row, 0}}}},
+        {"eqswipe", 13400, {S::Home, 0},
+         join({{set_open, {4800, {H::Row, 0}}, {6000, {H::Column, 1}}},
+               motion_segs(7000, 8, 700, 330, 700, 40, true, false),
+               motion_segs(8000, 330, 700, 552, 700, 24, false, true),
+               {{9200, {H::Row, 0}}},
+               motion_segs(11200, 8, 700, 330, 700, 40, true, true)})},
+        {"eqawaycol", 10000, {S::Home, 0}, {set_open, {4800, {H::Row, 0}}, {6000, {H::Column, 2}}}},
+        {"askcolumn", 14600, {S::Home, 0}, {set_open, {4800, {H::Row, 0}}, {6200, {H::Column, 1}}}},
+        {"askpull", 10800, {S::Home, 1, true},
+         {pull, {4800, {}, kKey, Ev::PowerHoldShort}, {6300, {}, kKey, Ev::PowerHold}}},
+        {"asktwo", 8200, {S::Home, 0}, {}},
+        {"askbtplay", 5200, {S::Home, 1, true}, {}},
+        {"askbtusb", 5200, {S::Home, 1, true}, {}},
+        {"asklong", 8000, {S::Home, 0},
+         join({motion_segs(2200, 340, 1000, 340, 400, 12, true, true),
+               motion_segs(3100, 340, 1000, 340, 400, 12, true, true),
+               motion_segs(4000, 340, 1000, 340, 400, 12, true, true),
+               motion_segs(4900, 340, 1000, 340, 400, 12, true, true)})},
+        {"askcode", 4600, {S::Home, 0}, {}},
+        {"asklocked", 18000, {S::Home, 0},
+         join({{motion_path(3400, 360, 700, 360, 700, 0)}, motion_segs(4600, 200, 1250, 200, 480, 8, true, true),
+               motion_segs(11000, 200, 1250, 200, 480, 8, true, true),
+               motion_segs(14600, 200, 1250, 200, 480, 8, true, true)})},
+        {"openplay", 6800, {S::Albums, 0}, {}},
+        {"asksheet", 20600, {S::Home, 0},
+         {set_open,
+          motion_path(6400, 100, 900, 100, 900, 0),
+          {7800, {}, kEdge},
+          {11000, {H::Field, 3}},
+          {11800, {H::Field, 3}}, {14000, {}, kEdge},
+          {17200, {H::Field, 3}}, {18000, {H::Field, 3}}}},
+        {"kbtap", 7400, {S::Home, 0}, {set_open}},
+        {"kbaccent", 8400, {S::Home, 0}, {set_open}},
+        {"heardrise", 4600, {S::Home, 1, true}, {{600, {H::Item, 0}}, {2400, {}, kEdge}}},
+        {"heardrest", 1000, {S::Music, 1, true}, {}},
+        {"upnp", 2800, {S::Np, 1, true}, {motion_path(600, 360, 1276, 360, 560, 48)}},
+        {"uplet", 2600, {S::Np, 1, true}, {motion_path(600, 360, 1276, 360, 1216, 12)}},
+        {"uplist", 2800, {S::Albums, 1, true}, {motion_path(600, 360, 1276, 360, 560, 48)}},
+        {"uplow", 2800, {S::Albums, 4, true}, {motion_path(600, 360, 1276, 360, 560, 48)}},
+        {"upblocks", 4200, {S::Home, 0}, {set_open, motion_path(2000, 360, 1276, 360, 560, 48)}},
+        {"upsong", 5400, {S::Songs, 0},
+         {{600, {H::Row, 4}}, {1900, {}, kEdge}, motion_path(3200, 360, 1276, 360, 560, 48)}},
+        {"upalbum", 2800, {S::Album, 1, true}, {motion_path(600, 360, 1276, 360, 560, 48)}},
+        {"coversunk", 5200, {S::Home, 0},
+         {motion_press(600, {H::Item, 0}, 340), motion_press(2100, {H::Row, 0}, 340),
+          motion_press(3600, {H::Row, 3}, 340)}},
+        {"coverrow", 3600, {S::Albums, 0}, {{600, {H::Row, 4}}, {2000, {}, kEdge}}},
+        {"coverdeep", 5200, {S::Albums, 0},
+         {{600, {}, MotionAct::Drag, Ev::Play, -240}, {2200, {H::Row, 2}}, {3800, {}, kEdge}}},
+        {"coverkey", 4600, {S::Home, 1, true}, {set_open, {2200, {}, kKey, Ev::PlayDouble}, {3400, {}, kEdge}}},
+        {"pushlow", 4200, {S::Home, 1, true}, {{600, {}, MotionAct::Drag, Ev::Play, -300}, {2000, {H::Item, 3}}}},
+        {"heardtap", 4600, {S::Music, 1, true}, {{600, {H::Heard, 1}}, {2400, {}, kEdge}}},
+        {"heardscroll", 6200, {S::Music, 1, true},
+         {{600, {}, MotionAct::Drag, Ev::Play, -560}, {2600, {H::Heard, 13}}, {4400, {}, kEdge}}},
+        {"heardhold", 4600, {S::Music, 1, true},
+         {motion_press(600, {H::Heard, 4}, 600), motion_path(3200, 340, 240, 340, 240, 0)}},
+        {"pullheard", 4600, {S::Music, 1, true}, {pull, {3000, {}, kEdge}}},
+        {"facerise", 4600, {S::Artists, 0}, {{600, {H::Row, 0}}, {2600, {}, kEdge}}},
+        {"facerest", 1000, {S::ArtistAlbums, 0}, {}},
+        {"facealbum", 5200, {S::ArtistAlbums, 0},
+         {{600, {}, MotionAct::Drag, Ev::Play, -300}, {2000, {H::Row, 0}}, {3600, {}, kEdge}}},
+        {"facesong", 5200, {S::ArtistAlbums, 0},
+         {{600, {}, MotionAct::Drag, Ev::Play, -760}, {2200, {H::Row, 3}}, {3800, {}, kEdge}}},
+        {"facehold", 4600, {S::ArtistAlbums, 0},
+         {motion_press(600, {H::Row, 1}, 600), motion_path(3200, 340, 240, 340, 240, 0)}},
+        {"facepin", 4600, {S::Home, 1, true}, {{600, {H::Pin, 2}}, {2600, {}, kEdge}}},
+        {"pullface", 4600, {S::ArtistAlbums, 0}, {pull_far, {3000, {}, kEdge}}},
+        {"nonerest", 3400, {S::Np, 0, false, false, false, true}, {{2200, {}, kEdge}}},
+        {"nonehome", 3600, {S::Home, 0, false, false, false, true}, {{600, {H::Hero, 0}}, {2400, {}, kEdge}}},
+        {"nonecover", 3000, {S::Np, 0, false, false, false, true}, {{600, {H::Nine, 1}}}},
+        {"nonesong", 3000, {S::Np, 0, false, false, false, true}, {{600, {H::Next, 1}}}},
+        {"queueheard", 4200, {S::Np, 7, true, false, false, false, false, 0, 110, true, true},
+         {{600, {}, kKey, Ev::Next}, {2000, {}, kKey, Ev::Next}}},
+        {"devrest", 3400, {S::Home, 0}, {{2200, {}, kEdge}}},
+        {"devtap", 5600, {S::Home, 0}, {{2000, {H::Device, 1}}, {4400, {H::Device, 1}}}},
+        {"devmany", 5200, {S::Home, 0}, {{1800, {}, MotionAct::Drag, Ev::Play, -600}, {3800, {}, kEdge}}},
+        {"devnone", 2000, {S::Home, 0}, {}},
+        {"walka", 41600, {S::Home, 1, true},
+         join({{flip(0, false)},
+               motion_segs(600, 340, 1150, 340, 650, 60, true, true),
+               {{2700, {}, MotionAct::Fling}, motion_path(5200, 340, 450, 340, 1050, 7)},
+               {{7600, {H::Item, 0}}, {8800, {H::Row, 0}}, {10000, {}, MotionAct::Drag, Ev::Play, -300}},
+               {held(11200, {H::Row, 5}, 0, 0, 360, 520, 4), {12600, {H::Row, 4}}, {14000, {H::Row, 0}}},
+               {{15600, {}, kKey, Ev::Next},
+                {17000, {}, kKey, Ev::Play},
+                {18000, {}, kKey, Ev::Play},
+                {19000, {}, kKey, Ev::Play},
+                {20000, {}, kKey, Ev::Play}},
+               vol_up(21000), vol_up(21250), vol_up(21500), vol_down(22100), vol_down(22350),
+               {flip(24500, true), flip(26200, false)},
+               motion_segs(28000, 8, 640, 360, 640, 40, true, false),
+               motion_segs(28940, 360, 640, 600, 640, 12, false, true),
+               {{30300, {H::Header, 0}}, {31500, {}, kRaw, Ev::PlayDown}, {31900, {}, kRaw, Ev::PlayHold}},
+               turn(33000, true),
+               {{34200, {}, kEdge}, {35500, {}, kKey, Ev::Next}, motion_path(36500, 404, next_y, 404, next_y, 0)},
+               motion_segs(38600, 360, 1272, 360, 420, 75, true, true)})},
+        {"walkc", 27400, {S::Home, 0, false, false, false, true},
+         join({{{600, {H::Item, 0}}, {1900, {}, MotionAct::Drag, Ev::Play, -560}},
+               motion_segs(3400, 712, 640, 220, 640, 24, true, true),
+               {{4800, {H::Item, 0}}, {6000, {H::Row, 1}}, {7300, {H::Row, 0}}},
+               {{8600, {}, MotionAct::Drag, Ev::Play, -400},
+                motion_path(10200, 360, 1276, 360, 560, 40),
+                {12000, {H::Hero, 0}},
+                {13400, {H::Nine, 1}},
+                motion_path(15200, 360, 1276, 360, 560, 40),
+                {17000, {H::Item, 0}},
+                {18200, {H::Row, 0}},
+                motion_path(19600, 360, 1276, 360, 560, 40),
+                {23200, {H::Device, 1}},
+                {26000, {}, kEdge}}})},
+        {"walkb", 51800, {S::Home, 1, true},
+         join({motion_segs(600, 712, 240, 456, 240, 24, true, true),
+               {motion_path(2000, 560, play_y, 560, play_y, 0)},
+               motion_segs(3000, 640, 1000, 200, 1000, 50, true, true),
+               motion_segs(4900, 100, 1000, 690, 1000, 20, true, true),
+               {{6300, {H::Item, 3}}, {18000, {H::Row, 0}}, motion_path(19300, 220, 480, 220, 360, 20)},
+               vol_down(22300), vol_down(22600),
+               {motion_path(23800, 340, 1150, 340, 1150, 0),
+                {24700, {}, kEdge},
+                {25700, {}, kEdge},
+                {38800, {}, kEdge},
+                {44600, {}, kKey, Ev::PowerHoldShort},
+                {46100, {}, kKey, Ev::PowerHold},
+                motion_path(47900, 100, 900, 100, 900, 0)},
+               motion_segs(49200, 360, 1272, 360, 420, 60, true, true)})},
     };
     return cases;
 }
 
-template <class Tap, class Touch, class Key>
-void motion_inputs(const MotionStep& st, int at, Tap tap, Touch touch, Key key)
+template <class Tap, class Touch, class Key, class Flip, class Queue>
+void motion_inputs(const MotionStep& st, int at, Tap tap, Touch touch, Key key, Flip flip, Queue queue)
 {
-    if (st.act == MotionAct::Tap) {
-        tap(at, st.want);
+    if (st.act == MotionAct::Tap || st.act == MotionAct::Press) {
+        tap(at, st);
+    } else if (st.act == MotionAct::Queue) {
+        queue(at);
+    } else if (st.act == MotionAct::Switch) {
+        flip(at, st.dy != 0);
+    } else if (st.act == MotionAct::Raw) {
+        key(at, st.key);
     } else if (st.act == MotionAct::Key) {
-        bool twice = st.key == Ev::PlayDouble;
-        Ev down = st.key == Ev::Prev            ? Ev::PrevDown
-                  : st.key == Ev::Next          ? Ev::NextDown
-                  : st.key == Ev::Play || twice ? Ev::PlayDown
-                                                : st.key;
-        if (twice)
-            key(at - 250, down);
+        Ev down = st.key == Ev::Prev   ? Ev::PrevDown
+                  : st.key == Ev::Next ? Ev::NextDown
+                  : st.key == Ev::Play ? Ev::PlayDown
+                                       : st.key;
         if (down != st.key)
             key(at - 100, down);
-        key(at + (st.key == Ev::Play ? (int)(tok::input_knobDoubleMs >> kFxBits) : 0), st.key);
+        if (st.key == Ev::Play)
+            key(at, Ev::PlayUp);
+        key(at, st.key);
     } else if (st.act == MotionAct::Stop) {
         touch(at, Ev::TouchDown, 340, 600);
         touch(at + kTapLift, Ev::TouchUp, 340, 600);
+    } else if (st.act == MotionAct::Move) {
+        touch(at, st.key, st.x0, st.y0);
     } else if (st.act == MotionAct::Path) {
         if ((st.x0 == st.x1 && st.y0 == st.y1) || st.n <= 0) {
             touch(at, Ev::TouchDown, st.x0, st.y0);
@@ -1040,6 +2201,30 @@ bool shot_web_word(const std::string& w, WebModel& m)
     return true;
 }
 
+bool eq_case(const std::string& name)
+{
+    return name == "eqcurve" || name == "eqpoint" || name == "eqlift" || name == "eqtype" || name == "eqadd" ||
+           name == "eqscale" || name == "eqgraphic" || name == "eqpush" || name == "eqtint" || name == "eqaway" ||
+           name == "eqawaypre" || name == "eqawaycol" || name == "eqswipe";
+}
+
+EqProfileI shot_eq_bands()
+{
+    using T = fa::BandType;
+    static constexpr struct {
+        T type;
+        int hz, gain10, q100;
+    } kBands[] = {{T::LowShelf, 105, 55, 70}, {T::Peak, 180, -32, 60},   {T::Peak, 1300, 16, 200},
+                  {T::Peak, 2400, -28, 240},  {T::Peak, 4200, 31, 300},  {T::Peak, 5900, -46, 500},
+                  {T::Peak, 8200, 22, 200},   {T::HighShelf, 10000, -25, 70}};
+    EqProfileI p = eq_flat();
+    p.count = 0;
+    p.preamp10 = -54;
+    for (const auto& b : kBands)
+        p.bands[p.count++] = {b.type, -1, b.hz * 1000, b.gain10, b.q100};
+    return p;
+}
+
 WifiModel shot_wifi(const std::string& how)
 {
     WifiModel m;
@@ -1267,6 +2452,87 @@ struct ShotLinkSvc : LinkSvc {
     LinkAppStage app_stage() const override { return {}; }
     std::vector<LinkAppState> app_states() override { return {}; }
 };
+
+ScrobView shot_scrob_rows(const std::string& how)
+{
+    ScrobView v;
+    v.pair = true;
+    v.online = how != "nolink" && how != "againnolink";
+    ScrobRowView& lf = v.svc[kScrobRowLastFm];
+    ScrobRowView& lb = v.svc[kScrobRowListenBrainz];
+    lf.row = ScrobRow::SignedOut;
+    lb.row = kWebUi ? ScrobRow::SignedOut : ScrobRow::Hidden;
+    auto put = [](ScrobRowView& r, ScrobRow row, const char* user) {
+        r.row = row;
+        r.user = user;
+    };
+    if (how == "users" || how == "sheet" || how == "confirm" || how == "longsheet" || how == "lbconfirm") {
+        put(lf, ScrobRow::User, "listener_name15");
+        put(lb, ScrobRow::User, "a.listener.with.a.much.longer.name");
+    } else if (how == "phone") {
+        put(lf, ScrobRow::PhoneUser, "phoneuser");
+        put(lb, ScrobRow::PhoneInUse, "deviceuser");
+    } else if (how == "held" || how == "paused" || how == "againsheet" || how == "againin" || how == "againnolink") {
+        put(lf, how == "paused" ? ScrobRow::Paused : ScrobRow::Again, "listener");
+        put(lb, ScrobRow::Waiting, "brainz");
+    } else if (how == "lbheld" || how == "lbpaused" || how == "lbagainin") {
+        put(lf, ScrobRow::Waiting, "listener");
+        put(lb, how == "lbpaused" ? ScrobRow::Paused : ScrobRow::Again, "brainz");
+    } else if (how == "nouser" || how == "nousersheet") {
+        put(lf, ScrobRow::User, "");
+        put(lb, ScrobRow::User, "");
+    } else if (how == "signing") {
+        lf.row = ScrobRow::SigningIn;
+    }
+    return v;
+}
+
+ScrobView shot_scrob_signing(const ScrobView& rows, int64_t expires_at)
+{
+    ScrobView v = rows;
+    v.svc[kScrobRowLastFm].row = ScrobRow::SigningIn;
+    SvcLogin& l = v.login;
+    l.seq = 1;
+    l.status = expires_at < 0 ? SvcLoginStatus::Starting : SvcLoginStatus::Pending;
+    if (expires_at >= 0) {
+        l.uri = "https://www.last.fm/api/auth/?api_key=0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+                "&token=Ab3_xY7-Qm2Lp9Rt4Wv6Zc8Nd1Ke5Hs0";
+        l.expires_at = expires_at;
+    }
+    return v;
+}
+
+ScrobView shot_scrob_ended(const ScrobView& rows, const std::string& how)
+{
+    ScrobView v = rows;
+    bool done = how == "done" || how == "donenouser";
+    v.login.seq = 2;
+    v.login.status = done                 ? SvcLoginStatus::Done
+                     : how == "cancelled" ? SvcLoginStatus::Cancelled
+                                          : SvcLoginStatus::Failed;
+    if (how == "nonet")
+        v.login.reason = "no network";
+    if (done) {
+        v.svc[kScrobRowLastFm].row = ScrobRow::User;
+        v.svc[kScrobRowLastFm].user = how == "done" ? "listener" : "";
+    }
+    return v;
+}
+
+ScrobCalls shot_scrob_calls(std::shared_ptr<std::vector<std::string>> sent)
+{
+    ScrobCalls c;
+    c.start = [sent] {
+        sent->push_back("start");
+        return true;
+    };
+    c.cancel = [sent] { sent->push_back("cancel"); };
+    c.sign_out = [sent](int s) {
+        sent->push_back("sign out " + std::to_string(s));
+        return true;
+    };
+    return c;
+}
 
 std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
 {
@@ -5007,11 +6273,22 @@ std::string fonts_dir();
         }
         if (!sf.empty() && sf[0] == "style") {
             pr.ui_style = style::UiStyle::Rail;
+            pr.dynamic_color = sf_has("dynamic");
             for (const std::string& w : sf) {
                 if (w == "teal" || w == "red")
                     pr.color_scheme = w == "teal" ? style::ColorScheme::Teal : style::ColorScheme::Red;
+                if (w == "fune")
+                    pr.ui_style = style::UiStyle::Base;
                 if (w == "rx" || w == "rxstay" || w == "signin")
                     pr.streaming = true;
+                if (w == "bootblack")
+                    pr.background = Background::Black;
+                if (w == "pic" || w == "gone")
+                    pr.nothing_picture = w == "pic" ? kShotCardPicture : kShotCardGone;
+                if (w == "text" || w == "long")
+                    pr.nothing_text = w == "text" ? kShotCardText : kShotCardLong;
+                if (w == "sub")
+                    pr.nothing_subtext = kShotCardSub;
             }
         }
         std::string how = sf.size() > 2 ? sf[2] : "";
@@ -5109,7 +6386,7 @@ std::string fonts_dir();
     for (const char* w : {"btoff", "wifioff", "jackoff", "listsoff", "booksoff", "historyoff", "appsoff"})
         f.erase(std::remove(f.begin() + 1, f.end(), std::string(w)), f.end());
     if (f[0] == "style")
-        for (const char* w : {"teal", "red", "pic", "gone", "text", "sub", "long"})
+        for (const char* w : {"teal", "red", "pic", "gone", "text", "sub", "long", "dynamic", "rolehex", "bootblack"})
             f.erase(std::remove(f.begin() + 1, f.end(), std::string(w)), f.end());
     auto max30_at = std::find(f.begin() + 1, f.end(), "max30");
     bool max30 = max30_at != f.end();
@@ -5317,6 +6594,26 @@ std::string fonts_dir();
         bool none = kind == "playlists" && f.size() > 2 && f[2] == "none";
         if (!none && load_playlists(dirs.data, snap->head().paths_stamp, lists)) {
             lists.scanned = true;
+            bool many = std::find(f.begin(), f.end(), "moreartist") != f.end() ||
+                        std::find(f.begin(), f.end(), "morepick") != f.end();
+            for (int i = 1; many && i <= 12; i++) {
+                std::string list = "Evening " + std::to_string(i);
+                lists.lists.push_back({list, "Playlists/" + list + ".m3u8", 0, {0}, kNone});
+            }
+            bool letters = std::find(f.begin(), f.end(), "sweepback") != f.end();
+            static const char* const kNames[] = {"Afternoon", "Bus Ride", "Coffee", "Dinner", "Early Start",
+                                                 "Friday",    "Garden",   "Home",   "Indoors", "June",
+                                                 "Kitchen",   "Lunch",    "Morning", "Night",  "October"};
+            uint32_t albums = snap->music_albums();
+            for (uint32_t i = 0; letters && albums && i < std::size(kNames); i++) {
+                std::vector<uint32_t> tracks;
+                for (uint32_t k = 0; k < 9; k++)
+                    tracks.push_back(snap->album_track(snap->album(snap->album_order((3 * i + k) % albums)).first));
+                std::string list = kNames[i];
+                lists.lists.push_back({list, "Playlists/" + list + ".m3u8", 0, tracks, kNone});
+            }
+            if (many || letters)
+                sort_lists(lists);
             if (big_list) {
                 lists.unread = build_playlists(*snap, dirs.data, dirs.root, {"Playlists/too big.m3u8"}).unread;
                 sort_lists(lists);
@@ -15139,48 +16436,9 @@ std::string fonts_dir();
                       how == "lbagainin";
         bool page = how == "pending" || how == "pendingsec" || how == "starting" || how == "expired" ||
                     how == "done" || how == "donenouser" || how == "failed" || how == "nonet" || how == "cancelled";
-        ScrobView base;
-        base.pair = true;
-        base.online = how != "nolink" && how != "againnolink";
-        ScrobRowView& lf = base.svc[kScrobRowLastFm];
-        ScrobRowView& lb = base.svc[kScrobRowListenBrainz];
-        lf.row = ScrobRow::SignedOut;
-        lb.row = kWebUi ? ScrobRow::SignedOut : ScrobRow::Hidden;
-        auto put = [](ScrobRowView& r, ScrobRow row, const char* user) {
-            r.row = row;
-            r.user = user;
-        };
-        if (how == "users" || how == "sheet" || how == "confirm" || how == "longsheet" || how == "lbconfirm") {
-            put(lf, ScrobRow::User, "listener_name15");
-            put(lb, ScrobRow::User, "a.listener.with.a.much.longer.name");
-        } else if (how == "phone") {
-            put(lf, ScrobRow::PhoneUser, "phoneuser");
-            put(lb, ScrobRow::PhoneInUse, "deviceuser");
-        } else if (how == "held" || how == "paused" || how == "againsheet" || how == "againin" ||
-                   how == "againnolink") {
-            put(lf, how == "paused" ? ScrobRow::Paused : ScrobRow::Again, "listener");
-            put(lb, ScrobRow::Waiting, "brainz");
-        } else if (how == "lbheld" || how == "lbpaused" || how == "lbagainin") {
-            put(lf, ScrobRow::Waiting, "listener");
-            put(lb, how == "lbpaused" ? ScrobRow::Paused : ScrobRow::Again, "brainz");
-        } else if (how == "nouser" || how == "nousersheet") {
-            put(lf, ScrobRow::User, "");
-            put(lb, ScrobRow::User, "");
-        } else if (how == "signing") {
-            lf.row = ScrobRow::SigningIn;
-        }
+        ScrobView base = shot_scrob_rows(how);
         auto sent = std::make_shared<std::vector<std::string>>();
-        ScrobCalls calls;
-        calls.start = [sent] {
-            sent->push_back("start");
-            return true;
-        };
-        calls.cancel = [sent] { sent->push_back("cancel"); };
-        calls.sign_out = [sent](int s) {
-            sent->push_back("sign out " + std::to_string(s));
-            return true;
-        };
-        app.set_scrob_calls(std::move(calls));
+        app.set_scrob_calls(shot_scrob_calls(sent));
         app.set_wifi(&shot_wifi_send);
         if (how == "lbagainin")
             app.set_web(&shot_web_send);
@@ -15201,32 +16459,14 @@ std::string fonts_dir();
         }
         if (page) {
             bool done = how == "done" || how == "donenouser";
-            ScrobView v = base;
-            v.svc[kScrobRowLastFm].row = ScrobRow::SigningIn;
-            SvcLogin& l = v.login;
-            l.seq = 1;
-            l.status = how == "starting" ? SvcLoginStatus::Starting : SvcLoginStatus::Pending;
-            if (how != "starting") {
-                l.uri = "https://www.last.fm/api/auth/?api_key=0f1e2d3c4b5a69788796a5b4c3d2e1f0"
-                        "&token=Ab3_xY7-Qm2Lp9Rt4Wv6Zc8Nd1Ke5Hs0";
-                l.expires_at = at + (how == "expired"      ? 400
-                                     : how == "pendingsec" ? kScrobLfmCloseMs + 570000
-                                                           : kScrobLfmCloseMs + 3540000);
-            }
+            ScrobView v = shot_scrob_signing(base, how == "starting"     ? -1
+                                                   : how == "expired"    ? at + 400
+                                                   : how == "pendingsec" ? at + kScrobLfmCloseMs + 570000
+                                                                         : at + kScrobLfmCloseMs + 3540000);
             acts.push_back({at, [&app, v](int t) { app.set_scrob_view(v, t); }});
             at += 800;
             if (done || how == "failed" || how == "nonet" || how == "cancelled") {
-                ScrobView e = base;
-                e.login.seq = 2;
-                e.login.status = done                ? SvcLoginStatus::Done
-                                 : how == "cancelled" ? SvcLoginStatus::Cancelled
-                                                      : SvcLoginStatus::Failed;
-                if (how == "nonet")
-                    e.login.reason = "no network";
-                if (done) {
-                    e.svc[kScrobRowLastFm].row = ScrobRow::User;
-                    e.svc[kScrobRowLastFm].user = how == "done" ? "listener" : "";
-                }
+                ScrobView e = shot_scrob_ended(base, how);
                 acts.push_back({at, [&app, e](int t) { app.set_scrob_view(e, t); }});
                 at += 400;
             }
@@ -15945,46 +17185,166 @@ std::string fonts_dir();
             uint32_t album = snap->album_order(n);
             bool idle = std::find(f.begin() + 1, f.end(), "none") != f.end();
             bool mix = std::find(f.begin() + 1, f.end(), "mix") != f.end();
-            style::Card card;
-            for (const std::string& w : sf) {
-                if (w == "pic" || w == "gone")
-                    card.picture = w == "pic" ? kShotCardPicture : kShotCardGone;
-                if (w == "text" || w == "long")
-                    card.text = w == "text" ? kShotCardText : kShotCardLong;
-                if (w == "sub")
-                    card.subtext = kShotCardSub;
-            }
-            app.shot_style_card(card);
+            int start_s = 0;
+            for (const std::string& w : f)
+                if (w.size() > 3 && w.compare(0, 3, "pos") == 0 && std::isdigit((unsigned char)w[3]))
+                    start_s = std::atoi(w.c_str() + 3);
+            bool clocked = std::find(f.begin() + 1, f.end(), "clock") != f.end();
+            bool fixture = std::find(f.begin() + 1, f.end(), "upnext") != f.end();
+            std::vector<int64_t> durs;
+            if (!fixture)
+                durs.push_back(kShotClockLen);
+            else if (moves_at != f.end() && moves_at + 1 != f.end() && *(moves_at + 1) == "pulltracklong")
+                durs = {6131000, 9000000, 11253000};
+            if (clocked)
+                player.shot_clock([&link_t] { return link_t; }, durs);
+            int64_t start_ms = start_s > 0 ? (int64_t)start_s * 1000 : kShotStyleAt;
+            bool second = std::find(f.begin() + 1, f.end(), "walkb") != f.end();
             if (!idle)
-                acts.push_back({550, [&player](int) {
-                                    if (player.duration_ms() > kShotStyleAt)
-                                        player.seek_ms(kShotStyleAt);
+                acts.push_back({550, [&player, start_ms, second](int) {
+                                    if (second)
+                                        return;
+                                    if (player.duration_ms() > start_ms)
+                                        player.seek_ms(start_ms);
                                 }});
-            int recent = -1, ahead = 0;
+            int recent = -1, most = 0, ahead = 0, scroll = 0, twin = 0, twin_at = -1, own = -1, pins = 0;
             for (const std::string& w : f) {
+                if (w.size() > 4 && w.compare(0, 4, "pins") == 0 && std::isdigit((unsigned char)w[4]))
+                    pins = std::atoi(w.c_str() + 4);
+                if (w.size() > 4 && w.compare(0, 4, "twin") == 0 && std::isdigit((unsigned char)w[4])) {
+                    size_t at = w.find("at");
+                    twin = std::atoi(w.c_str() + 4);
+                    twin_at = at == std::string::npos ? -1 : std::atoi(w.c_str() + at + 2);
+                }
+                if (w.size() > 3 && w.compare(0, 3, "own") == 0 && std::isdigit((unsigned char)w[3]))
+                    own = std::atoi(w.c_str() + 3);
                 if (w.size() > 6 && w.compare(0, 6, "recent") == 0 && std::isdigit((unsigned char)w[6]))
                     recent = std::atoi(w.c_str() + 6);
+                if (w.size() > 4 && w.compare(0, 4, "most") == 0 && std::isdigit((unsigned char)w[4]))
+                    most = std::atoi(w.c_str() + 4);
+                if (w.size() > 6 && w.compare(0, 6, "scroll") == 0 && std::isdigit((unsigned char)w[6]))
+                    scroll = std::atoi(w.c_str() + 6);
                 if (w.size() > 5 && w.compare(0, 5, "ahead") == 0 && std::isdigit((unsigned char)w[5]))
                     ahead = std::atoi(w.c_str() + 5);
             }
-            auto played_row = [&marks, snap, n](int k) {
-                const LibAlbum& other = snap->album(snap->album_order((n + (uint32_t)k) % snap->music_albums()));
-                marks.played(snap->track(snap->album_track(other.first)).id);
+            auto row_album = [snap, n](int k) -> const LibAlbum& {
+                return snap->album(snap->album_order((n + (uint32_t)k) % snap->music_albums()));
             };
+            auto played_row = [&marks, snap, row_album](int k, uint32_t song = 0) {
+                marks.played(snap->track(snap->album_track(row_album(k).first + song)).id);
+            };
+            if ((twin > 0 && (twin > recent || row_album(twin).count < 2)) ||
+                (own >= 0 && (own > recent || row_album(0).count < 3))) {
+                fprintf(stderr, "funeos: shot style: no recent song for twin %d own %d of recent %d\n", twin, own,
+                        recent);
+                return 1;
+            }
             if (std::find(f.begin() + 1, f.end(), "short") != f.end()) {
                 played_row(1);
             } else if (recent >= 0) {
-                for (int k = recent; k >= 1; k--)
-                    played_row(k);
-                for (int k = ahead + 1; k >= 2; k--)
-                    played_row(k);
+                std::vector<std::pair<int, uint32_t>> plays;
+                for (int k = 2; k <= ahead + 1; k++)
+                    plays.push_back({k, 0u});
+                for (int k = 1; k <= recent; k++)
+                    if (k < 2 || k > ahead + 1)
+                        plays.push_back({k, 0u});
+                if (own >= 0)
+                    plays.insert(plays.begin() + own, {0, 2u});
+                if (twin > 0) {
+                    size_t at = plays.size();
+                    for (size_t i = 0; twin_at >= 0 && i < plays.size(); i++)
+                        if (plays[i].first == twin)
+                            at = std::min(plays.size(), i + 1 + (size_t)twin_at);
+                    plays.insert(plays.begin() + (long)at, {twin, 1u});
+                }
+                for (size_t i = plays.size(); i-- > 0;)
+                    played_row(plays[i].first, plays[i].second);
+                if (second)
+                    played_row(0);
+                auto count_row = [&marks, snap, row_album](int k) {
+                    marks.counted(snap->track(snap->album_track(row_album(k).first)).id);
+                };
+                for (int k = most ? recent : 0; k > 0; k--)
+                    count_row(k);
+                for (int p = most; p-- > 0;)
+                    for (int i = 0; i < most - p; i++)
+                        count_row(1 + (p * 5 + 3) % most);
             } else if (std::find(f.begin() + 1, f.end(), "empty") == f.end()) {
                 seed("full");
             }
+            auto shot_pin = [snap, n](int i) {
+                uint32_t album = snap->album_order((n + 10u + (uint32_t)i) % snap->music_albums()), artist = 0;
+                for (int left = i / 3; artist + 1 < snap->artists(); artist++)
+                    if (!artist_albums(*snap, artist).empty() && left-- == 0)
+                        break;
+                return i % 3 == 0   ? Pin{Kind::Song, snap->track(snap->album_track(snap->album(album).first)).id}
+                       : i % 3 == 1 ? Pin{Kind::Album, album_key(*snap, album)}
+                                    : Pin{Kind::Artist, artist_key(*snap, artist)};
+            };
+            std::vector<Pin> put = marks.pins();
+            for (const Pin& p : put)
+                marks.drop_pin(p.kind, p.key);
+            put.clear();
+            for (int i = 0; i < pins; i++)
+                put.push_back(shot_pin(i));
+            if (std::find(f.begin() + 1, f.end(), "pinsame") != f.end()) {
+                uint32_t a = snap->album_order((n + 1u) % snap->music_albums());
+                uint32_t song = snap->album_track(snap->album(a).first), who = 0;
+                auto by = [snap, a](uint32_t w) {
+                    std::vector<uint32_t> al = artist_albums(*snap, w);
+                    return std::find(al.begin(), al.end(), a) != al.end();
+                };
+                while (who + 1 < snap->artists() && !by(who))
+                    who++;
+                put.push_back({Kind::Album, album_key(*snap, a)});
+                put.push_back({Kind::Song, snap->track(song).id});
+                put.push_back({Kind::Artist, artist_key(*snap, who)});
+            }
+            if (std::find(f.begin() + 1, f.end(), "pinbare") != f.end())
+                for (uint32_t a = 0; a < snap->albums(); a++)
+                    if (!snap->album(a).art_kind) {
+                        put.push_back({Kind::Album, album_key(*snap, a)});
+                        marks.played(snap->track(snap->album_track(snap->album(a).first)).id);
+                        break;
+                    }
+            for (const Pin& p : put)
+                marks.pin(p.kind, p.key, true);
+            auto shot_photo = [&art, snap](int nth) {
+                std::vector<uint8_t> jpg;
+                std::string file = env(nth % 4 ? "FUNEOS_SHOT_BACKDROP2" : "FUNEOS_SHOT_BACKDROP", "");
+                uint32_t who = 0;
+                for (; who < snap->artists(); who++)
+                    if (!artist_albums(*snap, who).empty() && nth-- == 0)
+                        break;
+                if (who == snap->artists())
+                    return false;
+                if (!read_file(file, jpg, (size_t)proto::imgMaxBytes) ||
+                    !shot_push(art, snap->str(snap->artist(who).name), jpg))
+                    fprintf(stderr, "funeos: shot style: no photo for artist %u\n", who);
+                return true;
+            };
+            int photos = std::find(f.begin() + 1, f.end(), "photos") != f.end() ? 0 : -1;
+#ifndef FD_ALSA
+            TileCache::shot_side = std::find(f.begin() + 1, f.end(), "smallphotos") != f.end() ? 400 : 0;
+#endif
+            while (photos >= 0 && shot_photo(photos))
+                photos += 2;
             bool playing = std::find(f.begin() + 1, f.end(), "play") != f.end();
+            if (fixture && (!snap || snap->music_albums() < 8 || n + 3 > style_queue(*snap).size())) {
+                fprintf(stderr, "funeos: shot style: no up next slot %u with three songs after it\n", n);
+                return 1;
+            }
+            bool lines = std::find(f.begin() + 1, f.end(), "lines") != f.end();
+            if (lines && style_lines(*snap).empty()) {
+                fprintf(stderr, "funeos: shot style: no one line and two line titles in the library\n");
+                return 1;
+            }
             if (!idle)
-                acts.push_back({500, [&player, snap, playing, mix, n](int) {
-                                    player.play(style_tracks(*snap, n, mix), 0, PlayIntent::InOrder);
+                acts.push_back({500, [&player, snap, playing, mix, n, fixture, lines, second](int) {
+                                    player.play(fixture ? style_queue(*snap)
+                                                : lines ? style_lines(*snap)
+                                                        : style_tracks(*snap, second ? 4 : n, mix),
+                                                fixture ? n : second ? 2 : 0, PlayIntent::InOrder);
                                     if (!playing)
                                         player.pause();
                                 }});
@@ -15993,6 +17353,13 @@ std::string fonts_dir();
                 key(1000, Ev::VolUp);
                 key(1100, Ev::VolUpRelease);
             }
+            bool swap = std::find(f.begin() + 1, f.end(), "swap") != f.end();
+            if (swap)
+                acts.push_back({500, [&shot_prefs](int t) {
+                                    Prefs pr = shot_prefs.get();
+                                    pr.swap_keys = true;
+                                    shot_prefs.set(pr, t);
+                                }});
             if (std::find(f.begin() + 1, f.end(), "sleep999") != f.end())
                 acts.push_back({500, [&app](int t) { app.start_sleep(999, t); }});
             if (std::find(f.begin() + 1, f.end(), "phone") != f.end()) {
@@ -16099,28 +17466,44 @@ std::string fonts_dir();
                                     app.set_playlists(std::move(next));
                                 }});
             }
-            auto tap_hit = [&app, &acts](int at, style::Target want) {
+            auto tap_hit = [&app, &acts](int at, style::Target want, int lift = kTapLift, int from = 0, int dy = 0,
+                                         int n = 0, int x0 = 0, int x1 = 0) {
                 auto down = std::make_shared<Event>(Event{Ev::TouchUp});
-                acts.push_back({at, [&app, want, down](int t) {
+                auto x_at = [down, x1](int step, int of) {
+                    int px = down->px_x >> kFxBits;
+                    return x1 ? fx_div(fx_int(px + (x1 - px) * step / of), tok::u) : down->x;
+                };
+                acts.push_back({at, [&app, want, down, x0](int t) {
                                     Rect r = app.shot_style_rect(want);
                                     if (r.empty()) {
                                         fprintf(stderr, "funeos: shot style: no tap target %d %d on the screen\n",
                                                 (int)want.hit, want.n);
                                         return;
                                     }
-                                    Event e = std_event({Ev::TouchDown, t, fx_div(fx_int((r.x0 + r.x1) / 2), tok::u),
+                                    Event e = std_event({Ev::TouchDown, t,
+                                                         fx_div(fx_int(x0 ? x0 : (r.x0 + r.x1) / 2), tok::u),
                                                          fx_div(fx_int((r.y0 + r.y1) / 2), tok::u)});
                                     fprintf(stderr, "funeos: shot style tap %d %d at %d %d\n", (int)want.hit, want.n,
                                             e.px_x >> kFxBits, e.px_y >> kFxBits);
                                     *down = e;
                                     app.event(e, t);
                                 }});
-                acts.push_back({at + kTapLift, [&app, down](int t) {
+                for (int k = 1; k <= n; k++)
+                    acts.push_back({at + from + 16 * (k - 1), [&app, down, k, n, dy, x_at](int t) {
+                                        if (down->kind == Ev::TouchDown)
+                                            app.event(std_event({Ev::TouchMove, t, x_at(k, n),
+                                                                 down->y + fx_div(fx_int(dy * k / n), tok::u)}),
+                                                      t);
+                                    }});
+                acts.push_back({n ? at + from + 16 * n : at + lift, [&app, down, dy, x1, x_at](int t) {
                                     if (down->kind != Ev::TouchDown)
                                         return;
                                     Event e = *down;
                                     e.kind = Ev::TouchUp;
                                     e.ms = t;
+                                    if (dy || x1)
+                                        e = std_event(
+                                            {Ev::TouchUp, t, x_at(1, 1), down->y + fx_div(fx_int(dy), tok::u)});
                                     app.event(e, t);
                                 }});
             };
@@ -16194,7 +17577,7 @@ std::string fonts_dir();
             if (std::find(f.begin() + 1, f.end(), "playdown") != f.end())
                 key(1100, Ev::PlayDown);
             bool on_albums = std::find(f.begin() + 1, f.end(), "onalbums") != f.end();
-            acts.push_back({600, [&app, &f, which, album, by_row, n, on_albums](int) {
+            acts.push_back({600, [&app, &f, which, album, by_row, n, on_albums, scroll](int) {
                                 uint32_t item = which == style::Screen::Album ? album : by_row ? n : kNone;
                                 if (which == style::Screen::Folders && f.size() > 4) {
                                     std::string dir = f[4];
@@ -16209,10 +17592,14 @@ std::string fonts_dir();
                                 }
                                 if (on_albums)
                                     app.shot_style(style::Screen::Albums, kNone);
-                                app.shot_style(which, item);
+                                app.shot_style(which, item, scroll);
                             }});
             frame_hook = [&app](int t) { app.shot_style_feed(t); };
             end = 600 + num(2, 1000);
+            for (int at = 700; at < 2800 && std::find(f.begin() + 1, f.end(), "toend") != f.end(); at += 1100)
+                for (int k = 0; k <= 56; k++)
+                    std_ev(at + 16 * k, k == 0 ? Ev::TouchDown : k == 56 ? Ev::TouchUp : Ev::TouchMove,
+                           fx_div(fx_int(340), tok::u), fx_div(fx_int(1100 - 20 * std::min(k, 50)), tok::u));
 #ifndef FD_ALSA
             auto moves = std::find(f.begin() + 1, f.end(), "moves");
             if (moves != f.end()) {
@@ -16226,18 +17613,126 @@ std::string fonts_dir();
                 }
                 const MotionStart& go = m->start;
                 if (go.screen != which || go.row != n || go.play != playing || go.mix != mix ||
-                    go.onalbums != on_albums || go.none != idle) {
+                    go.onalbums != on_albums || go.none != idle || go.swap != swap || go.scroll != scroll ||
+                    go.pos != start_s || go.clock != clocked || go.queue != fixture) {
                     fprintf(stderr, "funeos: %s: start differs from the shot word\n", m->name);
                     return 2;
                 }
-                end = 1200;
+                bool from_pick = name == "homepinpickback";
+                end = from_pick ? 6800 : 1200;
                 for (const MotionStep& st : m->steps)
                     motion_inputs(
-                        st, end + st.at, [&](int at, style::Target want) { tap_hit(at, want); },
+                        st, end + st.at,
+                        [&](int at, const MotionStep& s) {
+                            tap_hit(at, s.want, s.lift, s.from, s.dy, s.n, s.x0, s.x1);
+                        },
                         [&](int at, Ev e, int x, int y) {
                             std_ev(at, e, fx_div(fx_int(x), tok::u), fx_div(fx_int(y), tok::u));
                         },
-                        [&](int at, Ev e) { key(at, e); });
+                        [&](int at, Ev e) {
+                            if (e != Ev::PlayDouble)
+                                key(at, e);
+                            else
+                                acts.push_back({at, [&app, e](int t) { app.event({e, t, 0, 0, Src::Avrcp}, t); }});
+                        },
+                        [&](int at, bool held) {
+                            acts.push_back({at, [&app, held](int t) { app.switch_pos(held, t); }});
+                        },
+                        [&](int at) {
+                            acts.push_back({at, [&player, snap](int) {
+                                                uint32_t last = snap->album_order(snap->music_albums() - 1);
+                                                uint32_t t = snap->album_track(snap->album(last).first);
+                                                int got = player.add({t}, true);
+                                                fprintf(stderr, "funeos: shot style queue add next %u took %d\n",
+                                                        (unsigned)t, got);
+                                            }});
+                        });
+                if (name.compare(0, 2, "np") == 0 && go.queue)
+                    log_info_set(true);
+                if (name == "npwrap" || name == "npone")
+                    acts.push_back({end - 100, [&player, name](int) {
+                                        player.set_repeat(name == "npwrap" ? fa::Repeat::All : fa::Repeat::One);
+                                    }});
+                if (int level = go.level; level >= 0)
+                    acts.push_back({500, [&player, level](int) { player.set_volume(level, 0); }});
+                if (name == "seektrack")
+                    acts.push_back({end + 2000, [&player](int) { player.next(); }});
+                if (name == "npendmenu" || name == "npendalbum")
+                    acts.push_back({end + 2700, [&player](int) { player.next(); }});
+                if (name == "nprowlate")
+                    acts.push_back({end + 680, [&player](int) {
+                                        std::vector<uint32_t> up = player.queue().upcoming(2);
+                                        bool ok = up.size() > 1 && player.remove_at(up[1]);
+                                        fprintf(stderr, "funeos: shot style queue remove up next row 2 took %d\n",
+                                                (int)ok);
+                                    }});
+                if (name == "nppressswap")
+                    acts.push_back({end + 980, [&player](int) {
+                                        std::vector<uint32_t> up = player.queue().upcoming(1);
+                                        bool ok = !up.empty() && player.remove_at(up[0]);
+                                        fprintf(stderr, "funeos: shot style queue remove up next row 1 took %d\n",
+                                                (int)ok);
+                                    }});
+                if ((name.compare(0, 4, "pull") == 0 && name != "pullnotice2") || name == "askpull" ||
+                    name == "walkb") {
+                    bool many = name == "pullbtlist", rx = name == "pullreceiver";
+                    if (board::kHasWifi) {
+                        app.set_wifi(&shot_wifi_send);
+                        acts.push_back({0, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
+                    }
+                    for (int step = 0; name == "pullwifi" && step < 3; step++)
+                        acts.push_back({step ? end + 800 + 1400 * step : 10, [&app, step](int t) {
+                                            WifiModel m = shot_wifi(step == 1 ? "disconnected" : "list");
+                                            if (step != 1)
+                                                m.ssid = "A Network Name Long Enough To Clip At The Edge";
+                                            app.wifi_model(m, t);
+                                        }});
+                    app.set_bt(&shot_bt_send);
+                    acts.push_back({0, [&app, many, rx](int t) {
+                                        BtModel m = shot_bt({rx ? "last" : "headphones", many ? "many" : ""}, t);
+                                        for (int i = 8; many && i <= 16; i++) {
+                                            BtDevice d = m.devices.back();
+                                            char a[32];
+                                            snprintf(a, sizeof a, "BB:BB:BB:00:00:%02d", i);
+                                            d.address = a;
+                                            d.path = bt_path(a);
+                                            d.alias = "Headset " + std::to_string(i);
+                                            d.connected = false;
+                                            m.devices.push_back(d);
+                                        }
+                                        app.bt_model(m, t);
+                                    }});
+                }
+                for (int at : {3000, 8000})
+                    if (name == "pulltrack")
+                        acts.push_back({end + at, [&player](int) { player.next(); }});
+                if (name == "pullcardnext")
+                    acts.push_back({end + 2400, [&player](int) { player.next(); }});
+                if (name == "pulltracklong") {
+                    acts.push_back({end + 3000, [&player](int) { player.next(); }});
+                    acts.push_back({end + 5000, [&player, snap](int) {
+                                        std::vector<uint32_t> back = style_queue(*snap);
+                                        std::reverse(back.begin(), back.end());
+                                        player.play(back, 0, PlayIntent::InOrder);
+                                    }});
+                }
+                if (name == "pullbt")
+                    for (int step = 0; step < 2; step++)
+                        acts.push_back({end + 2470 + 400 * step, [&app, &shot_bt_send, step](int t) {
+                                            bool sent = !shot_bt_send.sent.empty();
+                                            BtCommand c = sent ? shot_bt_send.sent.back() : BtCommand{};
+                                            BtModel m = shot_bt({"headphones"}, t);
+                                            for (BtDevice& d : m.devices)
+                                                d.connected = step && d.path == c.path;
+                                            m.connect_target = step ? "" : c.path;
+                                            fprintf(stderr, "funeos: shot style bt row sent %d to %s\n",
+                                                    sent ? (int)c.type : -1, c.path.c_str());
+                                            app.bt_model(m, t);
+                                        }});
+                if (name == "npdragoff") {
+                    acts.push_back({end + 1000, [&app](int t) { app.screen_off(t); }});
+                    acts.push_back({end + 1600, [&app](int t) { app.wake(t); }});
+                }
                 if (name == "volume")
                     acts.push_back({end, [&player](int) { player.set_volume(160, 0); }});
                 if (name == "homeend") {
@@ -16247,11 +17742,67 @@ std::string fonts_dir();
                                     }});
                     acts.push_back({end + 1000, [&player](int) { player.next(); }});
                 }
-                if (name == "homeclear" || name == "homeclearlimit")
+                if (name == "homeclear" || name == "homeclearlimit" || name == "homelimitdrop")
                     acts.push_back({end + (name == "homeclear" ? 600 : 2600), [&marks](int) { marks.clear(); }});
+                static const struct {
+                    const char* name;
+                    int at, pin;
+                    bool on;
+                } pin_acts[] = {{"homepinadd", 600, 3, true},      {"homepinadd2", 600, 3, true},
+                                {"homepinadd2", 800, 4, true},     {"homepinaddend", 2600, 3, true},
+                                {"homepindrop", 600, 3, false},    {"homepindropmid", 600, 4, false},
+                                {"homepindropend", 2600, 3, false}, {"homepinfirst", 600, 0, true},
+                                {"homepinlast", 2600, 0, false},   {"homepinnext", 500, 3, true}};
+                for (const auto& pa : pin_acts)
+                    if (name == pa.name)
+                        acts.push_back({end + pa.at, [&marks, p = shot_pin(pa.pin), on = pa.on](int) {
+                                            marks.pin(p.kind, p.key, on);
+                                        }});
+                if (name == "swipeshortlist")
+                    acts.push_back({end + 600, [&app](int) {
+                                        std::shared_ptr<const PlaylistSet> ls = app.link_lists();
+                                        size_t n = ls ? ls->lists.size() : 0;
+                                        fprintf(stderr, "funeos: shot style: %zu playlists cut to two\n", n);
+                                        if (n <= 2)
+                                            return;
+                                        auto cut = std::make_shared<PlaylistSet>(*ls);
+                                        cut->lists.erase(cut->lists.begin() + 2, cut->lists.end());
+                                        app.set_playlists(std::move(cut));
+                                    }});
+                if (name == "artistphoto")
+                    acts.push_back({end + 600, [shot_photo](int) { shot_photo(1); }});
+                if (int off = name == "homepinphoto" ? 600 : 1800; name == "homepinphoto" || name == "artistphoto")
+                    for (bool on : {false, true})
+                        acts.push_back({end + off + (on ? 1200 : 0), [&shot_prefs, on](int t) {
+                                            Prefs pr = shot_prefs.get();
+                                            pr.artist_photo = on;
+                                            shot_prefs.set(pr, t);
+                                        }});
+                if (name == "rowfoldrecentend" || name == "rowfoldrecentmid") {
+                    int seek = name == "rowfoldrecentend" ? 2000 : 0, skip = name == "rowfoldrecentend" ? 3000 : 800;
+                    acts.push_back({end + seek, [&player](int) {
+                                        if (player.duration_ms() > 1000)
+                                            player.seek_ms(player.duration_ms() - 1000);
+                                    }});
+                    acts.push_back({end + skip, [&player](int) { player.next(); }});
+                }
+                if (name == "rowfoldrecentclear")
+                    acts.push_back({end + 2000, [&marks](int) { marks.clear(); }});
+                if (name == "rowfoldlists")
+                    acts.push_back({end + 1600, [&app](int) {
+                                        std::shared_ptr<const PlaylistSet> ls = app.link_lists();
+                                        if (!ls || ls->lists.empty()) {
+                                            fprintf(stderr, "funeos: shot style: no playlist row 0 to drop\n");
+                                            return;
+                                        }
+                                        auto cut = std::make_shared<PlaylistSet>(*ls);
+                                        cut->lists.erase(cut->lists.begin());
+                                        app.set_playlists(std::move(cut));
+                                    }});
                 if (name == "homerescan")
                     acts.push_back({end + 800, [reload_lib](int) { reload_lib(true); }});
-                auto touch_at = [&app, &acts](int at, std::function<bool(fx&, fx&)> where, const char* what) {
+                auto touch_at = [&app, &acts](int at, std::function<bool(fx&, fx&)> where, const char* what,
+                                              int lift = kTapLift) {
                     auto down = std::make_shared<Event>(Event{Ev::TouchUp});
                     acts.push_back({at, [&app, where, what, down](int t) {
                                         fx x = 0, y = 0;
@@ -16259,12 +17810,14 @@ std::string fonts_dir();
                                         Event e = std_event({Ev::TouchDown, t, x, y});
                                         fprintf(stderr, "funeos: shot style touch %s at %d %d hit %d\n", what,
                                                 e.px_x >> kFxBits, e.px_y >> kFxBits, (int)ok);
-                                        if (!ok)
+                                        if (!ok) {
+                                            fprintf(stderr, "funeos: shot style: no tap target %s\n", what);
                                             return;
+                                        }
                                         *down = e;
                                         app.event(e, t);
                                     }});
-                    acts.push_back({at + kTapLift, [&app, down](int t) {
+                    acts.push_back({at + lift, [&app, down](int t) {
                                         if (down->kind != Ev::TouchDown)
                                             return;
                                         Event e = *down;
@@ -16349,17 +17902,1197 @@ std::string fonts_dir();
                     acts.push_back({end + 2000, [&app](int) { app.shot_style(style::Screen::Albums, kNone); }});
                 if (name == "homeupguard")
                     acts.push_back({end + 600, [&app](int t) { app.shot_open_page(PageId::Bt, t); }});
-                if (name == "homeswitch") {
-                    acts.push_back({end + 600, [&app, &shot_prefs](int t) {
+                if (name.compare(0, 3, "dev") == 0 || name == "walkc") {
+                    int from = name == "walkc" ? 21000 : 0;
+                    Prefs pr = shot_prefs.get();
+                    pr.bt_radio = true;
+                    shot_prefs.set(pr, 0);
+                    app.set_prefs(&shot_prefs);
+                    app.set_bt(&shot_bt_send);
+                    auto devices = [&app, name](int t, int on) {
+                        BtModel m = shot_bt({"headphones", "active", "codec", name == "devmany" ? "many" : ""}, t);
+                        if (name == "devnone")
+                            m.devices.clear();
+                        for (BtDevice& d : m.devices)
+                            d.connected = on > 0 ? d.alias == "Galaxy Buds Pro" : d.connected;
+                        for (BtPcm& p : m.pcms)
+                            for (const BtDevice& d : m.devices)
+                                if (on > 0 && d.connected)
+                                    p.device = m.last_headset = d.path;
+                        app.bt_model(m, t);
+                    };
+                    acts.push_back({0, [devices](int t) { devices(t, 0); }});
+                    if (name == "devtap" || from)
+                        acts.push_back({end + from + 3200, [devices](int t) { devices(t, 1); }});
+                    acts.push_back({end + from + 600, [&app](int t) { app.shot_open_page(PageId::Bt, t); }});
+                }
+                bool switches = name == "homeswitch" || name == "setswitch" || name.compare(0, 6, "switch") == 0;
+                if (switches)
+                    log_info_set(true);
+                struct Pick {
+                    const char* name;
+                    int at;
+                    style::UiStyle to;
+                    bool ground = false;
+                    Background back = Background::Gray;
+                };
+                constexpr style::UiStyle kFune = style::UiStyle::Base, kRail = style::UiStyle::Rail;
+                static const Pick picks[] = {
+                    {"homeswitch", 600, kFune},    {"homeswitch", 2600, kRail},
+                    {"homeswitch", 4800, kFune},   {"switchnp", 600, kFune},
+                    {"switchnp", 4000, kRail},     {"switchscroll", 900, kFune},  {"switchscroll", 2700, kRail},
+                    {"switchboot", 600, kRail},    {"switchscan", 600, kRail},    {"switchback", 600, kFune},
+                    {"switchback", 900, kRail},    {"switchback", 2600, kFune},   {"switchback", 4200, kRail},
+                    {"switchback", 4340, kFune},   {"switchrx", 1800, kFune},     {"switchrx", 5200, kRail},
+                    {"switchmid", 700, kFune},     {"switchmid", 4400, kRail},   {"switchkeys", 600, kFune},
+                    {"switchkeys", 3000, kRail},   {"switchland", 600, kFune},    {"switchland", 2600, kRail},
+                    {"switchland", 5000, kFune},   {"switchask", 600, kFune},     {"switchask", 3400, kRail},
+                    {"switchground", 600, kFune, true, Background::Black},
+                    {"switchground", 2600, kRail, true, Background::Gray},
+                };
+                for (const Pick& pk : picks)
+                    if (name == pk.name)
+                        acts.push_back({end + pk.at, [&app, &shot_prefs, pk](int t) {
+                                            Prefs pr = shot_prefs.get();
+                                            pr.ui_style = pk.to;
+                                            if (pk.ground)
+                                                pr.background = pk.back;
+                                            shot_prefs.set(pr, t);
+                                            app.shot_apply_prefs(pr, t);
+                                        }});
+                if (name == "switchscan") {
+                    auto done = std::make_shared<bool>(false);
+                    frame_hook = [&app, reload_lib, done](int t) {
+                        app.shot_style_feed(t);
+                        int64_t in = app.shot_style_in();
+                        if (*done || in < 0 || t < in + 200)
+                            return;
+                        *done = true;
+                        fprintf(stderr, "funeos: shot style switch snapshot at %d, in at %lld took %d\n", t,
+                                (long long)in, (int)reload_lib(true));
+                    };
+                }
+                if (name == "switchrx") {
+                    app.set_bt(&shot_bt_send);
+                    acts.push_back({0, [&app](int t) { shot_model(app, {"last"}, t); }});
+                    acts.push_back({end + 600, [&app](int t) { app.shot_style_rx(true, t); }});
+                }
+                if (name == "switchland") {
+                    app.set_sys(&shot_sys);
+                    acts.push_back({end + 3500, [&app](int t) { app.screen_off(t); }});
+                    acts.push_back({end + 4200, [&app](int t) { app.wake(t); }});
+                    acts.push_back({end + 5300, [&shot_sys](int) { shot_sys.exp = true; }});
+                    acts.push_back({end + 6300, [&shot_sys](int) { shot_sys.exp = false; }});
+                }
+                if (name == "dynon" || name == "dynoff" || name == "groundpick")
+                    acts.push_back({end + 600, [&app, &shot_prefs, name](int t) {
                                         Prefs pr = shot_prefs.get();
-                                        pr.ui_style = style::UiStyle::Base;
+                                        if (name == "groundpick")
+                                            pr.background = pr.background == Background::Black ? Background::Gray
+                                                                                                : Background::Black;
+                                        else
+                                            pr.dynamic_color = name == "dynon";
                                         app.shot_apply_prefs(pr, t);
                                     }});
-                    acts.push_back({end + 1800, [&app, &shot_prefs](int t) {
+                using SK = SettingsPage::Key;
+                auto mid = [](Rect r, fx& x, fx& y) {
+                    x = fx_div(fx_int((r.x0 + r.x1) / 2), tok::u);
+                    y = fx_div(fx_int((r.y0 + r.y1) / 2), tok::u);
+                    return !r.empty();
+                };
+                auto set_tap = [&app, &acts, &touch_at, mid](int at, SK k, bool aims) {
+                    if (aims) {
+                        acts.push_back({at, [&app, k](int t) { app.shot_style_aim(k, t); }});
+                        return;
+                    }
+                    touch_at(
+                        at,
+                        [&app, k, mid](fx& x, fx& y) {
+                            int r = app.shot_style_row(k);
+                            return r >= 0 && mid(app.shot_style_rect({style::Hit::Row, r}), x, y);
+                        },
+                        "settings row");
+                };
+                auto pick_tap = [&app, &touch_at, mid](int at, std::string word) {
+                    touch_at(
+                        at,
+                        [&app, word, mid](fx& x, fx& y) {
+                            if (mid(app.shot_style_choice(word), x, y))
+                                return true;
+                            int r = app.shot_view_row(word);
+                            return r >= 0 && mid(app.shot_style_rect({style::Hit::Row, r}), x, y);
+                        },
+                        "choice row");
+                };
+                auto card_pictures = [&dirs] {
+                    std::string dir = dirs.root + "/Pictures/";
+                    bool ok = access((dir + kShotCardPicture).c_str(), R_OK) == 0;
+                    for (int i = 1; ok && i < 25; i++) {
+                        const int side = 200;
+                        Buffer b(side, side);
+                        Surface s = b.surface();
+                        for (int y = 0; y < side; y++)
+                            for (int x = 0; x < side; x++) {
+                                bool cell = y / 40 * 5 + x / 40 < i;
+                                s.at(x, y) = LiveF::pack(cell ? ((uint32_t)i * 0x9E3779u) & 0xFFFFFFu : 0x7A7A7Au);
+                            }
+                        ok = write_png(dir + "pick" + (i < 10 ? "0" : "") + std::to_string(i) + ".png", s);
+                    }
+                    if (!ok)
+                        fprintf(stderr, "funeos: shot style: the picture pick needs the pic word's picture\n");
+                    return ok;
+                };
+                if (from_pick) {
+                    if (!card_pictures())
+                        return 1;
+                    art.set_card(dirs.root);
+                    tap_hit(end - 5400, {style::Hit::Item, 3});
+                    set_tap(end - 4000, SK::NothingPlaying, true);
+                    set_tap(end - 2600, SK::NothingPlaying, false);
+                    pick_tap(end - 1200, "picture");
+                }
+                static const std::pair<const char*, SK> set_keys[] = {
+                    {"setvalue", SK::Saver},           {"setdraft", SK::Replaygain},       {"setstep", SK::Crossfade},
+                    {"setstepback", SK::Crossfade},    {"setabout", SK::About},            {"setswapclose", SK::About},
+                    {"setfolders", SK::Folders},       {"setthrough", SK::PlayThrough},    {"setstale", SK::Saver},
+                    {"setaboutclose", SK::About},      {"setnarrow", SK::Saver},           {"setbalance", SK::Balance},
+                    {"setbalancehdr", SK::Balance},    {"setbalancepush", SK::Balance},    {"setclock", SK::DateTime},
+                    {"setswitch", SK::UiStyle},        {"setzone", SK::DateTime},          {"sethold", SK::Hold},
+                    {"setbedtap", SK::Sleep},          {"setmaxvol", SK::MaxVolume},       {"viewleft", SK::Hold},
+                    {"setpoweron", SK::PowerOnVolume}, {"viewright", SK::Folders},          {"viewup", SK::Hold},
+                    {"viewcancel", SK::About},
+                    {"viewnest", SK::DateTime},        {"viewkbd", SK::DateTime},
+                    {"viewpull", SK::Hold},            {"viewpullkey", SK::About},
+                    {"setvaluescroll", SK::ScreenOff}, {"setvaluemenu", SK::ScreenOff},
+                };
+                for (const auto& sk : set_keys) {
+                    if (name != sk.first)
+                        continue;
+                    set_tap(end + 2000, sk.second, true);
+                    if (name != "setnarrow" && name != "setvaluemenu")
+                        set_tap(end + 3400, sk.second, false);
+                }
+                static const std::pair<const char*, const char*> set_sections[] = {
+                    {"setpress", "screens"},
+                    {"settoggle", "screens"}, {"setlevel", "display"}, {"setchoice", "screens"},
+                    {"setlevelquick", "display"}, {"setlevelends", "display"}, {"setlevelback", "display"},
+                    {"setchoicevol", "screens"}, {"setchoicelong", "screens"}, {"setback", "power"},
+                    {"setvaluebeside", "screens"}, {"setleveldrag", "display"},
+                    {"setswipe", "output"},   {"setstack", "output"},
+                };
+                for (const auto& ss : set_sections)
+                    if (name == ss.first)
+                        acts.push_back({end + 2400, [&app, ss](int t) { app.shot_style_section(ss.second, t); }});
+                if (name == "setpress") {
+                    auto press = [&app, &touch_at, mid](int at, SK k) {
+                        touch_at(
+                            at,
+                            [&app, k, mid](fx& x, fx& y) {
+                                int r = app.shot_style_row(k);
+                                return r >= 0 && mid(app.shot_style_rect({style::Hit::Row, r}), x, y);
+                            },
+                            "settings row pressed", 700);
+                    };
+                    press(end + 2800, SK::SaverBlur);
+                    press(end + 4400, SK::SaverBlur);
+                    press(end + 6000, SK::Saver);
+                    auto spot = std::make_shared<std::pair<fx, fx>>(-1, -1);
+                    acts.push_back({end + 7600, [&app, mid, spot](int t) {
+                                        fx x = 0, y = 0;
+                                        int r = app.shot_style_row(SK::SaverBlur);
+                                        if (r < 0 || !mid(app.shot_style_rect({style::Hit::Row, r}), x, y))
+                                            return;
+                                        *spot = {x, y};
+                                        app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                                    }});
+                    for (int i = 1; i <= 6; i++)
+                        acts.push_back({end + 8300 + 16 * i, [&app, spot, i](int t) {
+                                            if (spot->first < 0)
+                                                return;
+                                            fx y = spot->second - fx_div(fx_int(10 * std::min(i, 5)), tok::u);
+                                            Ev k = i < 6 ? Ev::TouchMove : Ev::TouchUp;
+                                            app.event(std_event({k, t, spot->first, y}), t);
+                                        }});
+                }
+                if (name == "setmapafter") {
+                    for (int at : {2200, 6200, 10600, 17600}) {
+                        set_tap(end + at, SK::Saver, true);
+                        set_tap(end + at + 200, SK::Saver, false);
+                    }
+                    pick_tap(end + 19200, "");
+                }
+                if (name == "settoggle") {
+                    set_tap(end + 2800, SK::SaverBlur, false);
+                    set_tap(end + 4200, SK::SaverBlur, false);
+                }
+                if (name.compare(0, 8, "setlevel") == 0)
+                    set_tap(end + 2800, SK::Brightness, false);
+                if (name == "setchoice" || name == "setchoicevol" || name == "setvaluebeside")
+                    set_tap(end + 2800, SK::Saver, false);
+                if (name == "setchoicelong") {
+                    app.shot_style_mv(true);
+                    acts.push_back({end + 100, [&app, &shot_prefs](int t) {
                                         Prefs pr = shot_prefs.get();
-                                        pr.ui_style = style::UiStyle::Rail;
+                                        pr.lyrics_style = LyricsStyle::MV;
+                                        shot_prefs.set(pr, t);
                                         app.shot_apply_prefs(pr, t);
                                     }});
+                    set_tap(end + 2400, SK::MvStyle, true);
+                    set_tap(end + 2800, SK::MvStyle, false);
+                    pick_tap(end + 5600, "");
+                }
+                if (name == "setclock" || name == "setclockkbd" || name == "setzone" || name == "viewnest" ||
+                    name == "viewkbd")
+                    app.set_clock([&shot_wall] { return shot_wall; }, [&shot_wall](int64_t s) {
+                        shot_wall = s;
+                        return true;
+                    });
+                if (name == "setzone" || name == "viewnest") {
+                    int c = 0;
+                    while (c + 1 < (int)std::size(tzdata::kCountries) && strcmp(tzdata::kCountries[c].code, "NZ") != 0)
+                        c++;
+                    const auto& k = tzdata::kCountries[c];
+                    int32_t z = tz::offset_at(k.first, shot_wall);
+                    app.set_play_log(&shot_log);
+                    shot_log.zone(true, z);
+                    shot_log.set_meta(tz::place_meta({tzdata::kZones[k.first].id, shot_wall - z}));
+                    app.zone_boot();
+                    if (name == "setzone") {
+                        pick_tap(end + 6400, k.name);
+                        pick_tap(end + 9200, k.name);
+                        pick_tap(end + 10600, "");
+                    }
+                }
+                if (name == "sethold")
+                    pick_tap(end + 4800, "volume keys");
+                if (name == "setvalue" || name == "setdraft" || name == "setvaluescroll")
+                    pick_tap(end + 4800, "");
+                if (name.compare(0, 4, "more") == 0) {
+                    acts.push_back({end + (name == "morebook" ? 2200 : 600),
+                                    [&app, name](int t) { app.shot_style_more(name == "moresong", t); }});
+                    if (name == "moreartist" || name == "morepick")
+                        pick_tap(end + 2000, "add to playlist");
+                    if (name == "morepick")
+                        pick_tap(end + 5000, "Evening 9");
+                    if (name == "morepin")
+                        pick_tap(end + 2000, "pin to quickplay");
+                    if (name == "morebook")
+                        pick_tap(end + 3800, "start over");
+                    if (name == "morealbum" || name == "moresong")
+                        pick_tap(end + 2000, "delete");
+                    if (name == "morelist") {
+                        pick_tap(end + 2000, "rename playlist");
+                        acts.push_back({end + 6200, [&app](int t) { app.shot_style_more(false, t); }});
+                        pick_tap(end + 7600, "delete playlist");
+                    }
+                }
+                if (name == "setvaluemenu") {
+                    acts.push_back({end + 4400, [&app](int t) { app.shot_set_press(SK::ScreenOff, t); }});
+                    pick_tap(end + 6400, "");
+                }
+                if (name == "setabout" || name == "setswapclose")
+                    app.set_news(shot_news(name == "setabout" ? "three" : "1"));
+                if (name == "setabout")
+                    pick_tap(end + 4800, "what's new");
+                if (name == "setswapclose")
+                    acts.push_back({end + 5100, [&app](int t) { app.shot_open_news(t); }});
+                if (name == "setthrough") {
+                    marks.set_through("Road Trip.m3u8");
+                    pick_tap(end + 4800, "PLAYLIST");
+                    pick_tap(end + 7000, "");
+                }
+                if (name == "setstale") {
+                    auto seq = std::make_shared<uint32_t>(0);
+                    acts.push_back({end + 4400, [&app, seq](int) { *seq = app.shot_over_seq(); }});
+                    set_tap(end + 6200, SK::Saver, false);
+                    acts.push_back({end + 7600, [&app, seq](int t) {
+                                        bool ok = app.shot_sheet_answer(*seq, app.shot_sheet_row(""), t);
+                                        fprintf(stderr, "funeos: shot style stale answer seq %u now %u took %d\n",
+                                                (unsigned)*seq, (unsigned)app.shot_over_seq(), (int)ok);
+                                    }});
+                }
+                if (name == "setaboutclose") {
+                    app.set_sys(&shot_sys);
+                    acts.push_back({end + 4800, [&app](int t) {
+                                        SysEvent e{SysEvent::UpdateReady};
+                                        e.upt.name = board::kUpdateFile;
+                                        e.upt.version = "v0.6.0";
+                                        e.upt.sign = UptSign::Signed;
+                                        app.sys_event(e, t);
+                                    }});
+                }
+                if (name == "setbalance") {
+                    set_tap(end + 6400, SK::Balance, false);
+                    set_tap(end + 9400, SK::Balance, false);
+                }
+                if (name == "setbalancepush")
+                    acts.push_back({end + 5000, [&app](int t) { app.shot_style_rx(true, t); }});
+                if (name == "setrows") {
+                    acts.push_back({end + 1000, [&app](int t) { app.shot_streaming(true, t); }});
+                    set_tap(end + 2000, SK::Streaming, true);
+                    acts.push_back({end + 3400, [&app](int t) { app.shot_streaming(false, t); }});
+                    acts.push_back({end + 4800, [&app](int t) { app.shot_streaming(true, t); }});
+                    acts.push_back({end + 7800, [&app](int t) { app.shot_streaming(false, t); }});
+                }
+                if (name == "setswitch") {
+                    acts.push_back({end + 600, [&app](int t) { app.shot_open_page(PageId::Settings, t); }});
+                    pick_tap(end + 4800, "FUNE");
+                    acts.push_back({end + 8000, [&app](int t) { app.shot_open_page(PageId::Settings, t); }});
+                    for (int i = 0; i < 5; i++)
+                        touch_at(
+                            end + 8800 + 700 * i,
+                            [&app](fx& x, fx& y) { return app.shot_page_point("pivot", "display", x, y); },
+                            "fune display pivot");
+                    touch_at(
+                        end + 12400, [&app](fx& x, fx& y) { return app.shot_page_point("row", "style", x, y); },
+                        "fune style row");
+                    touch_at(
+                        end + 13200,
+                        [&app](fx& x, fx& y) {
+                            int r = app.shot_sheet_row("RAIL");
+                            return r >= 0 && app.shot_page_point("sheet", std::to_string(r), x, y);
+                        },
+                        "fune style word");
+                }
+                if (name == "setnotices" || name == "setnames") {
+                    static const std::string longest = "Weekend headphones with a very long given name";
+                    static const std::pair<std::string, std::string> lines[] = {
+                        {"storage busy", "close what uses the card"},
+                        {"card not checked", "check it on a computer"},
+                        {"phone tracks", "headphone jack only"},
+                        {"added to favorites", "A song"},
+                    };
+                    static const std::pair<std::string, std::string> names[] = {
+                        {longest, "pair again"},
+                        {longest, "use pair phone app"},
+                        {longest, "connected"},
+                        {longest, "did not confirm"},
+                        {longest, "pin needed"},
+                        {longest, "ldac refused"},
+                        {longest, longest + " still playing"},
+                        {longest, "keeping the player on, shorter battery life"},
+                        {"card has errors", "check " + longest + ".flac on a computer"},
+                        {"update failed", "remove " + longest + ".upt"},
+                        {"added to " + longest, "A song"},
+                    };
+                    bool given = name == "setnames";
+                    for (int i = 0, n = given ? (int)std::size(names) : (int)std::size(lines); i < n; i++)
+                        acts.push_back({end + 600 + 1200 * i, [&app, given, i](int t) {
+                                            const auto& l = given ? names[i] : lines[i];
+                                            app.shot_toast(t, l.first, l.second);
+                                        }});
+                }
+                if (name == "setguard") {
+                    acts.push_back({end + 300, [&app](int t) { app.bt_model(shot_bt({"active"}, t), t); }});
+                    std_ev(end + 2800, Ev::TouchDown, fx_div(fx_int(340), tok::u), fx_div(fx_int(96), tok::u));
+                    std_ev(end + 4900, Ev::TouchUp, fx_div(fx_int(340), tok::u), fx_div(fx_int(96), tok::u));
+                    acts.push_back({end + 7000, [&app](int t) { app.shot_style_rx(true, t); }});
+                }
+                auto ask_tap = [&app, &touch_at, mid](int at, std::string word) {
+                    touch_at(
+                        at,
+                        [&app, word, mid](fx& x, fx& y) {
+                            return mid(app.shot_ask_rect(word), x, y);
+                        },
+                        "ask row");
+                };
+                if (name == "morealbum" || name == "moresong" || name == "morelist")
+                    ask_tap(end + (name == "morelist" ? 9200 : 4600), kNo);
+                auto update_at = [&app, &acts](int at, bool notes) {
+                    acts.push_back({at, [&app, notes](int t) {
+                                        SysEvent e{SysEvent::UpdateReady};
+                                        e.upt.name = board::kUpdateFile;
+                                        e.upt.version = "v0.6.0";
+                                        e.upt.sign = UptSign::Signed;
+                                        for (const FwChange& c : shot_news(notes ? "16" : ""))
+                                            for (const std::string& l : c.lines)
+                                                e.upt.changes += c.version + " " + l + "\n";
+                                        app.sys_event(e, t);
+                                    }});
+                };
+                if (name == "switchask") {
+                    app.set_sys(&shot_sys);
+                    update_at(end + 900, false);
+                    touch_at(
+                        end + 2600, [&app](fx& x, fx& y) { return app.shot_page_point("ask", "no", x, y); },
+                        "fune ask no");
+                    acts.push_back({end + 3800, [&app](int t) {
+                                        app.sys_event({SysEvent::LowBattery, SdNote::CardError, 5}, t);
+                                    }});
+                }
+                if (name == "setask" || name == "setasktap" || name == "setaskstale") {
+                    app.set_sys(&shot_sys);
+                    app.set_rescan([] { return 1u; });
+                    app.set_rebuild([] { return 1u; });
+                    auto held_row = std::make_shared<Rect>();
+                    auto hold_rescan = [&app, &touch_at, held_row, mid](int at) {
+                        touch_at(
+                            at,
+                            [&app, held_row, mid](fx& x, fx& y) {
+                                int r = app.shot_style_row(SK::Rescan);
+                                *held_row = r >= 0 ? app.shot_style_rect({style::Hit::Row, r}) : Rect{};
+                                return mid(*held_row, x, y);
+                            },
+                            "settings row held", 800);
+                    };
+                    set_tap(end + 2000, SK::Rescan, true);
+                    hold_rescan(end + 3400);
+                    if (name == "setask") {
+                        ask_tap(end + 5400, kNo);
+                        hold_rescan(end + 6800);
+                        ask_tap(end + 8800, kYes);
+                    } else if (name == "setasktap") {
+                        ask_tap(end + 5400, kYes);
+                        touch_at(
+                            end + 5500, [held_row, mid](fx& x, fx& y) { return mid(*held_row, x, y); },
+                            "row under the ask's out");
+                    } else {
+                        auto seq = std::make_shared<uint32_t>(0);
+                        acts.push_back({end + 5000, [&app, seq](int) { *seq = app.shot_over_seq(); }});
+                        acts.push_back({end + 5400, [&app, seq](int t) {
+                                            int i = app.shot_ask_item(kNo);
+                                            bool old = app.shot_ask_answer(*seq - 1, i, kNo, t);
+                                            bool off = app.shot_ask_answer(*seq, i, "maybe", t);
+                                            fprintf(stderr, "funeos: shot style stale ask seq %u old %d off %d\n",
+                                                    (unsigned)*seq, (int)old, (int)off);
+                                        }});
+                        ask_tap(end + 6400, kNo);
+                    }
+                }
+                if (name == "setlong") {
+                    app.set_sys(&shot_sys);
+                    update_at(end + 600, true);
+                    ask_tap(end + 5600, kNo);
+                }
+                if (name == "setaskmove" || name == "setaskswipe" || name == "setaskhold") {
+                    app.set_sys(&shot_sys);
+                    update_at(end + 650, false);
+                    if (name == "setaskmove")
+                        ask_tap(end + 3600, kNo);
+                }
+                if (name == "setcheck") {
+                    app.set_sys(&shot_sys);
+                    set_tap(end + 2000, SK::CheckCard, true);
+                    set_tap(end + 3400, SK::CheckCard, false);
+                    ask_tap(end + 5400, kNo);
+                    set_tap(end + 6800, SK::CheckCard, false);
+                    ask_tap(end + 8800, kYes);
+                }
+                auto kb_tap = [&app, &kb, &acts](int at, int code, bool said = true) {
+                    acts.push_back({at, [&app, &kb, code, said](int t) {
+                                        auto same = [code](const Keyboard::Key& c) { return c.code == code; };
+                                        std::vector<Keyboard::Key> ks =
+                                            kb.active() ? kb.keys() : std::vector<Keyboard::Key>{};
+                                        auto k = std::find_if(ks.begin(), ks.end(), same);
+                                        fprintf(stderr, "funeos: shot style key %d found %d\n", said ? code : 0,
+                                                (int)(k != ks.end()));
+                                        if (k == ks.end())
+                                            return;
+                                        fx x = k->x + k->w / 2, y = k->y + k->h / 2;
+                                        app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                                        app.event(std_event({Ev::TouchUp, t, x, y}), t);
+                                    }});
+                };
+                auto verb_tap = [&app, &touch_at, mid](int at, std::string word) {
+                    touch_at(
+                        at,
+                        [&app, word, mid](fx& x, fx& y) {
+                            int r = app.shot_style_verb(word);
+                            return r >= 0 && mid(app.shot_style_rect({style::Hit::Row, r}), x, y);
+                        },
+                        "sheet row");
+                };
+                if (name == "setwifi" || name == "setweb" || name == "setpair" || name == "setsignin") {
+                    app.set_wifi(&shot_wifi_send);
+                    app.set_web(&shot_web_send);
+                    acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
+                    auto said = std::make_shared<std::string>();
+                    frame_hook = [&app, said](int t) {
+                        app.shot_style_feed(t);
+                        Rect r[App::kSecrets];
+                        int n = app.secrets(r);
+                        std::string s = "over " + std::to_string((int)app.overlay());
+                        for (int i = 0; i < n; i++)
+                            s += " " + std::to_string(r[i].x0) + " " + std::to_string(r[i].y0) + " " +
+                                 std::to_string(r[i].x1) + " " + std::to_string(r[i].y1);
+                        if (s == *said)
+                            return;
+                        *said = s;
+                        fprintf(stderr, "funeos: shot style secrets at %d %s\n", t, s.c_str());
+                    };
+                }
+                if (name == "setwifi") {
+                    set_tap(end + 2000, SK::Wifi, true);
+                    set_tap(end + 3400, SK::Wifi, false);
+                    verb_tap(end + 7400, "info");
+                    verb_tap(end + 11200, "forget");
+                    ask_tap(end + 12800, kNo);
+                    for (int i = 0; i < 8; i++)
+                        kb_tap(end + 16000 + 240 * i, 0x100 + (i % 2 ? 'i' : 'h'), false);
+                    kb_tap(end + 19800, Keyboard::Cancel);
+                    ask_tap(end + 21200, kNo);
+                    kb_tap(end + 23200, Keyboard::Done);
+                    acts.push_back({end + m->length - 100, [&shot_wifi_send](int) {
+                                        for (const WifiCommand& c : shot_wifi_send.sent)
+                                            fprintf(stderr, "funeos: shot style wifi sent %d\n", (int)c.type);
+                                    }});
+                }
+                if (name == "setweb") {
+                    WebModel wm = shot_web(false, 12), pm;
+                    wm.user = "listener";
+                    wm.browsers = {{1, "Tab 2"}, {2, "Tab 3"}};
+                    wm.slowed = wm.trashed = true;
+                    wm.tries = 5;
+                    wm.ips = {"192.0.2.30"};
+                    wm.wait = 240000;
+                    pm = wm;
+                    pm.ask = {1, "Tab 2", "192.0.2.30", "305218", false};
+                    shot_web_send.trash = wm.trash;
+                    shot_web_send.ids = {1};
+                    acts.push_back({500, [&app, wm](int t) { app.set_web_model(wm, t); }});
+                    set_tap(end + 2000, SK::WebUi, true);
+                    set_tap(end + 3400, SK::WebUi, false);
+                    set_tap(end + 4800, SK::WebAccount, false);
+                    verb_tap(end + 6000, "info");
+                    set_tap(end + 9000, SK::WebBrowsers, false);
+                    verb_tap(end + 10200, "Tab 3");
+                    set_tap(end + 12800, SK::WebTrash, false);
+                    verb_tap(end + 14000, "empty trash");
+                    ask_tap(end + 15400, kNo);
+                    set_tap(end + 16800, SK::WebChanges, false);
+                    acts.push_back({end + 19400, [&app, pm](int t) { app.set_web_model(pm, t); }});
+                    ask_tap(end + 21400, kNo);
+                    ask_tap(end + 24600, kNo);
+                }
+                if (name == "setpair") {
+                    Prefs pr = shot_prefs.get();
+                    pr.companion = pr.bt_radio = true;
+                    shot_prefs.set(pr, 0);
+                    app.set_prefs(&shot_prefs);
+                    app.force_bt_scope(true);
+                    app.set_bt(&shot_bt_send);
+                    auto window_at = [&app, &acts](int at, bool open) {
+                        acts.push_back({at, [&app, open](int t) {
+                                            BtModel bm = shot_bt({"headphones", "active", "running"}, t);
+                                            bm.companion = true;
+                                            if (open) {
+                                                bm.window = BtWindow::Companion;
+                                                bm.window_end = t + 87000;
+                                            }
+                                            app.bt_model(bm, t);
+                                        }});
+                    };
+                    window_at(0, false);
+                    set_tap(end + 2000, SK::CompanionPair, true);
+                    set_tap(end + 3400, SK::CompanionPair, false);
+                    ask_tap(end + 4800, kYes);
+                    window_at(end + 5400, true);
+                    window_at(end + 8000, false);
+                    ask_tap(end + 10800, kNo);
+                }
+                if (name.compare(0, 5, "setbt") == 0) {
+                    using Flags = std::vector<std::string>;
+                    Prefs pr = shot_prefs.get();
+                    pr.bt_radio = true;
+                    shot_prefs.set(pr, 0);
+                    app.set_prefs(&shot_prefs);
+                    app.force_bt_scope(true);
+                    app.set_bt(&shot_bt_send);
+                    auto bt_at = [&app, &acts](int at, Flags fl) {
+                        acts.push_back({at, [&app, fl](int t) { shot_model(app, fl, t); }});
+                    };
+                    auto row_held = [&app, &touch_at, mid](int at, int row) {
+                        touch_at(
+                            at,
+                            [&app, row, mid](fx& x, fx& y) {
+                                return mid(app.shot_style_rect({style::Hit::Row, row}), x, y);
+                            },
+                            "bluetooth row held", 800);
+                    };
+                    bool eq = name == "setbteq", phone = name == "setbtphone" || name == "setbtleave";
+                    if (phone)
+                        bt_at(16, {"active", "codec", "two"});
+                    else if (name == "setbtpair")
+                        bt_at(0, {"last"});
+                    else if (eq)
+                        bt_at(0, {"headphones", "active", "codec"});
+                    else
+                        bt_at(0, {"headphones", "active", "codec", "found"});
+                    acts.push_back({end + 600, [&app](int t) { app.shot_open_page(PageId::Bt, t); }});
+                    if (name == "setbt") {
+                        bt_at(end + 3800, {"headphones", "active", "codec", "found", "open"});
+                        bt_at(end + 5600, {"headphones", "active", "codec", "found"});
+                        row_held(end + 6800, 1);
+                        verb_tap(end + 8400, "forget");
+                    } else if (name == "setbtphone") {
+                        bt_at(end + 3400, {"active", "codec", "two", "art"});
+                        bt_at(end + 4600, {"last", "two"});
+                        bt_at(end + 5800, {"active", "codec", "two", "art"});
+                        row_held(end + 6800, 1);
+                    } else if (name == "setbtpair") {
+                        bt_at(end + 3800, {"last", "open"});
+                        bt_at(end + 6400, {"last"});
+                        bt_at(end + 8000, {"last", "open"});
+                        bt_at(end + 10000, {"active", "codec"});
+                    } else if (eq) {
+                        acts.push_back({end + 300, [&app](int t) {
+                                            EqStore& st = app.eq_store();
+                                            EqSnap u = st.snapshot(1);
+                                            u.key = "custom";
+                                            u.custom = eq_flat();
+                                            u.custom.count = 5;
+                                            st.restore(1, u, t);
+                                            app.shot_eq_changed(t);
+                                        }});
+                        pick_tap(end + 10600, "AAC");
+                    }
+                    auto said = std::make_shared<std::string>();
+                    frame_hook = [&app, &shot_bt_send, said](int t) {
+                        app.shot_style_feed(t);
+                        size_t n = shot_bt_send.sent.size();
+                        std::string s = app.shot_style_bt(t) + " over " + std::to_string((int)app.overlay()) + " sent " +
+                                        std::to_string(n) + " last " +
+                                        std::to_string(n ? (int)shot_bt_send.sent.back().type : -1);
+                        if (s == *said)
+                            return;
+                        *said = s;
+                        fprintf(stderr, "funeos: shot style bt at %d %s\n", t, s.c_str());
+                    };
+                }
+                if (name == "setsignin") {
+                    app.stream_model(shot_stream("", "tidal", "TIDAL"), 0);
+                    app.set_svc_send(&shot_svc);
+                    app.svc_model(shot_svc_views("login", false), 0);
+                    acts.push_back({500, [&app, &shot_prefs](int t) {
+                                        Prefs pr = shot_prefs.get();
+                                        pr.streaming = true;
+                                        app.shot_apply_prefs(pr, t);
+                                    }});
+                    set_tap(end + 2000, SK::Service, true);
+                    set_tap(end + 3400, SK::Service, false);
+                    pick_tap(end + 5000, "sign in");
+                    acts.push_back({end + 6400, [&app](int t) { app.svc_model(shot_svc_views("login", true), t); }});
+                    acts.push_back({end + 8000, [&app](int t) {
+                                        std::vector<SvcView> v = shot_svc_views("logindone", true);
+                                        v[0].signed_in = 1;
+                                        app.svc_model(v, t);
+                                    }});
+                }
+                if (name == "setkbd" || name == "setdiscard" || name == "setclockkbd" || name == "setbalancekbd" ||
+                    name == "setnothing" || name == "setnothingnone") {
+                    app.set_dev_keyboard(true);
+                    SK row = name == "setclockkbd"     ? SK::DateTime
+                             : name == "setbalancekbd" ? SK::Balance
+                             : name == "setnothing" || name == "setnothingnone" ? SK::NothingPlaying
+                                                                                : SK::KeyboardTest;
+                    set_tap(end + 2000, row, true);
+                    set_tap(end + 3400, row, false);
+                    if (name == "setnothing") {
+                        if (!card_pictures())
+                            return 1;
+                        auto tile_tap = [&app, &touch_at, mid](int at, int i) {
+                            touch_at(
+                                at,
+                                [&app, i, mid](fx& x, fx& y) {
+                                    return mid(app.shot_style_rect({style::Hit::Tile, i}), x, y);
+                                },
+                                "picture tile");
+                        };
+                        art.set_card(dirs.root);
+                        pick_tap(end + 4800, "picture");
+                        tile_tap(end + 9000, 0);
+                        tile_tap(end + 9800, 4);
+                        pick_tap(end + 12200, "text");
+                        kb_tap(end + 13600, 0x100 + 'h');
+                        kb_tap(end + 14000, 0x100 + 'i');
+                        kb_tap(end + 14600, Keyboard::Done);
+                    } else if (name == "setnothingnone") {
+                        art.set_card(dirs.root + "/Pictures");
+                        pick_tap(end + 4800, "picture");
+                        pick_tap(end + 6400, "none");
+                    } else if (name == "setkbd") {
+                        kb_tap(end + 4800, 0x100 + 'h');
+                        kb_tap(end + 5200, 0x100 + 'i');
+                        kb_tap(end + 6000, Keyboard::Done);
+                    } else if (name == "setdiscard") {
+                        kb_tap(end + 4800, 0x100 + 'h');
+                        kb_tap(end + 5400, Keyboard::Cancel);
+                        ask_tap(end + 6800, kNo);
+                        kb_tap(end + 9000, Keyboard::Cancel);
+                        ask_tap(end + 10400, kYes);
+                    } else if (name == "setclockkbd") {
+                        kb_tap(end + 7000, 1);
+                        kb_tap(end + 7300, 2);
+                        kb_tap(end + 8000, Keyboard::Done);
+                    } else {
+                        touch_at(
+                            end + 4600,
+                            [&app, mid](fx& x, fx& y) {
+                                return mid(app.shot_style_number(), x, y);
+                            },
+                            "balance value");
+                        for (int at : {5800, 6000, 6200, 8600})
+                            kb_tap(end + at, Keyboard::Delete);
+                        kb_tap(end + 6400, Keyboard::Minus);
+                        kb_tap(end + 6600, 1);
+                        kb_tap(end + 6800, 1);
+                        kb_tap(end + 7200, Keyboard::Done);
+                        kb_tap(end + 9000, Keyboard::Done);
+                    }
+                    for (int at = 3000; at < 12000; at += 400)
+                        acts.push_back({end + at, [&app, &kb](int) {
+                                            Rect r[App::kSecrets];
+                                            fprintf(stderr,
+                                                    "funeos: shot style keyboard over %d active %d seq %u secrets %d\n",
+                                                    (int)app.overlay(), (int)kb.active(), (unsigned)app.shot_over_seq(),
+                                                    app.secrets(r));
+                                        }});
+                }
+                if (name == "setrescan" || name == "setrescanfail") {
+                    bool good = name == "setrescan";
+                    app.set_sys(&shot_sys);
+                    app.set_rescan([] { return 1u; });
+                    set_tap(end + 2000, SK::Rescan, true);
+                    acts.push_back({end + 3200, [&app](int) { app.set_scan(true, 0, 1, 0); }});
+                    set_tap(end + 3400, SK::Rescan, false);
+                    for (int i = 1; i <= 40; i++)
+                        acts.push_back({end + 4000 + 100 * i, [&app, i](int) { app.set_scan(true, 31 * i, 1, 0); }});
+                    acts.push_back({end + 8600, [&app, good](int) {
+                                        app.set_scan(false, 1240, 1, 1, good ? ScanStatus::Done : ScanStatus::Failed,
+                                                     good);
+                                    }});
+                }
+                if (name == "seteq" || name == "seteqback" || name == "seteqask" || name == "seteqhold" ||
+                    name == "eqpre" || name == "eqprevol" || name == "askcolumn" || name == "swipeout" ||
+                    name == "walkb" ||
+                    eq_case(name)) {
+                    bool ask = name == "seteqask";
+                    bool low = name == "eqpre" || name == "eqprevol" || name == "walkb", own = eq_case(name);
+                    bool graphic = name == "eqgraphic" || name == "eqawaycol";
+                    acts.push_back({end + 300, [&app, ask, low, own, graphic](int t) {
+                                        EqStore& st = app.eq_store();
+                                        EqSnap u = st.snapshot(0);
+                                        u.key = "custom";
+                                        u.custom = eq_flat();
+                                        u.custom.count = 5;
+                                        u.custom.preamp10 = low ? -140 : u.custom.preamp10;
+                                        if (own)
+                                            u.custom = shot_eq_bands();
+                                        if (graphic) {
+                                            u.graphic = true;
+                                            u.preset = "custom";
+                                            for (int i = 0; i < fa::kEqStageBands; i++)
+                                                u.gains[i] = 10 * ((i * 3) % 7 - 3);
+                                        }
+                                        st.restore(0, u, t);
+                                        bool saved = ask && st.save_preset(0, t);
+                                        fprintf(stderr, "funeos: shot style eq custom, preset saved %d\n", (int)saved);
+                                        app.shot_eq_changed(t);
+                                    }});
+                    if (name != "walkb") {
+                        set_tap(end + 2000, SK::Eq, true);
+                        set_tap(end + 3400, SK::Eq, false);
+                    }
+                    auto eq_tap = [&app, &touch_at, mid](int at, EqPane::ERow::Kind k, int lift = kTapLift) {
+                        touch_at(
+                            at,
+                            [&app, k, mid](fx& x, fx& y) {
+                                int r = app.shot_eq_row(k);
+                                return r >= 0 && mid(app.shot_style_rect({style::Hit::Row, r}), x, y);
+                            },
+                            "eq row", lift);
+                    };
+                    if (name == "eqcurve") {
+                        eq_tap(end + 10700, EqPane::ERow::Preamp);
+                        eq_tap(end + 11150, EqPane::ERow::Preamp);
+                    } else if (name == "eqswipe") {
+                        eq_tap(end + 10400, EqPane::ERow::Preamp);
+                    } else if (name == "eqaway" || name == "eqawaypre" || name == "eqawaycol") {
+                        if (name == "eqawaypre")
+                            eq_tap(end + 6000, EqPane::ERow::Preamp);
+                        eq_tap(end + 7000, EqPane::ERow::Mode);
+                        eq_tap(end + 8000, EqPane::ERow::Mode);
+                    } else if (name == "eqtype") {
+                        pick_tap(end + 8200, "low shelf");
+                    } else if (name == "eqadd") {
+                        eq_tap(end + 7400, EqPane::ERow::AddBand);
+                        eq_tap(end + 8400, EqPane::ERow::AddBand);
+                        eq_tap(end + 9600, EqPane::ERow::RemoveBand);
+                        eq_tap(end + 10600, EqPane::ERow::RemoveBand);
+                        acts.push_back({end + 14000, [&app](int t) {
+                                            app.eq_store().set_profile(0, "off", t);
+                                            app.shot_eq_changed(t);
+                                        }});
+                    } else if (name == "eqpre") {
+                        eq_tap(end + 6200, EqPane::ERow::Preamp);
+                    } else if (name == "eqprevol") {
+                        eq_tap(end + 6900, EqPane::ERow::Preamp);
+                    } else if (name == "askcolumn") {
+                        eq_tap(end + 10600, EqPane::ERow::Preamp);
+                    } else if (name == "walkb") {
+                        eq_tap(end + 20500, EqPane::ERow::Preamp);
+                        eq_tap(end + 21400, EqPane::ERow::Preamp);
+                    } else if (name == "seteq") {
+                        pick_tap(end + 9800, "low shelf");
+                    } else if (name == "seteqhold") {
+                        eq_tap(end + 7400, EqPane::ERow::Preamp, 800);
+                        eq_tap(end + 15000, EqPane::ERow::Preamp, 800);
+                        verb_tap(end + 16800, "type value");
+                        for (int i = 0; i < 3; i++)
+                            kb_tap(end + 18000 + 200 * i, Keyboard::Delete);
+                        kb_tap(end + 18700, Keyboard::Minus);
+                        kb_tap(end + 18900, 3);
+                        kb_tap(end + 19500, Keyboard::Done);
+                    } else if (ask) {
+                        eq_tap(end + 6200, EqPane::ERow::RenamePreset);
+                        for (int code : {0x100 + 'a', (int)Keyboard::Done})
+                            acts.push_back({end + (code == Keyboard::Done ? 8200 : 7600), [&app, &kb, code](int t) {
+                                                for (const Keyboard::Key& k : kb.keys())
+                                                    if (kb.active() && k.code == code) {
+                                                        fx x = k.x + k.w / 2, y = k.y + k.h / 2;
+                                                        app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                                                        app.event(std_event({Ev::TouchUp, t, x, y}), t);
+                                                        return;
+                                                    }
+                                                fprintf(stderr, "funeos: shot style key %d not found\n", code);
+                                            }});
+                        eq_tap(end + 10000, EqPane::ERow::DeletePreset);
+                        ask_tap(end + 11600, kNo);
+                        eq_tap(end + 13200, EqPane::ERow::DeletePreset);
+                        ask_tap(end + 14800, kYes);
+                    }
+                }
+                if (name == "setholdnone") {
+                    set_tap(end + 2000, SK::Saver, true);
+                    touch_at(
+                        end + 3400,
+                        [&app, mid](fx& x, fx& y) {
+                            int r = app.shot_style_row(SK::Saver);
+                            return r >= 0 && mid(app.shot_style_rect({style::Hit::Row, r}), x, y);
+                        },
+                        "settings row held", 800);
+                }
+                if (name.compare(0, 5, "scrob") == 0) {
+                    auto sent = std::make_shared<std::vector<std::string>>();
+                    app.set_scrob_calls(shot_scrob_calls(sent));
+                    app.set_wifi(&shot_wifi_send);
+                    app.set_web(&shot_web_send);
+                    acts.push_back({500, [&app](int t) { app.wifi_model(shot_web_wifi(), t); }});
+                    auto view_at = [&app, &acts](int at, const ScrobView& v) {
+                        acts.push_back({at, [&app, v](int t) { app.set_scrob_view(v, t); }});
+                    };
+                    auto pending_at = [&app, &acts](int at, const ScrobView& rows, int left) {
+                        acts.push_back({at, [&app, rows, left](int t) {
+                                            app.set_scrob_view(shot_scrob_signing(rows, t + left), t);
+                                        }});
+                    };
+                    ScrobView rows = shot_scrob_rows(name == "scrobout" ? "held" : name == "scrobweb" ? "lbheld" : "");
+                    if (name == "scrobweb") {
+                        set_tap(end + 3400, SK::ListenBrainz, false);
+                        pick_tap(end + 5000, "sign in");
+                    }
+                    view_at(500, rows);
+                    set_tap(end + 2000, SK::LastFm, true);
+                    if (name == "scrobrows") {
+                        const char* const states[] = {"signing", "users", "held", "paused", "phone"};
+                        for (int i = 0; i < (int)std::size(states); i++)
+                            view_at(end + 3400 + 1000 * i, shot_scrob_rows(states[i]));
+                        set_tap(end + 8600, SK::LastFm, false);
+                    }
+                    if (name == "scrobout") {
+                        set_tap(end + 3400, SK::LastFm, false);
+                        pick_tap(end + 5000, "sign in");
+                        set_tap(end + 8200, SK::LastFm, false);
+                        pick_tap(end + 9600, "sign out");
+                        ask_tap(end + 11000, kNo);
+                        set_tap(end + 12400, SK::LastFm, false);
+                        pick_tap(end + 13800, "sign out");
+                        ask_tap(end + 15200, kYes);
+                        view_at(end + 15900, shot_scrob_rows(""));
+                    }
+                    if (name == "scrobsign" || name == "scrobfail" || name == "scrobover")
+                        set_tap(end + 3400, SK::LastFm, false);
+                    if (name == "scrobsign") {
+                        pending_at(end + 4200, rows, 602000);
+                        view_at(end + 8600, shot_scrob_ended(rows, "done"));
+                    }
+                    if (name == "scrobfail") {
+                        pending_at(end + 4200, rows, 1200);
+                        view_at(end + 8000, shot_scrob_ended(rows, "nonet"));
+                        view_at(end + 10600, shot_scrob_ended(rows, "cancelled"));
+                    }
+                    if (name == "scrobover") {
+                        pending_at(end + 4200, rows, 9400);
+                        acts.push_back(
+                            {end + 6600, [&app](int t) { app.shot_toast(t, "web ui", "changing files"); }});
+                        pending_at(end + 17000, rows, 3540000);
+                    }
+                    auto said = std::make_shared<std::string>();
+                    frame_hook = [&app, said](int t) {
+                        static const char* const kWords[] = {"starting", "pending", "expired",
+                                                             "done",     "failed",  "cancelled"};
+                        app.shot_style_feed(t);
+                        Rect r[App::kSecrets];
+                        int n = app.secrets(r);
+                        std::string s = kWords[(int)app.svc_login().shown(t)];
+                        for (int i = 0; i < n; i++)
+                            s += " " + std::to_string(r[i].x0) + " " + std::to_string(r[i].y0) + " " +
+                                 std::to_string(r[i].x1) + " " + std::to_string(r[i].y1);
+                        if (s == *said)
+                            return;
+                        *said = s;
+                        fprintf(stderr, "funeos: shot style secrets at %d %s\n", t, s.c_str());
+                    };
+                    acts.push_back({end + m->length - 100, [sent](int) {
+                                        for (const std::string& s : *sent)
+                                            fprintf(stderr, "funeos: shot style scrobble sent %s\n", s.c_str());
+                                    }});
+                }
+                auto builtin_at = [&app, &acts](int at) {
+                    acts.push_back({at, [&app](int) { app.shot_builtin_ask(); }});
+                };
+                auto kb_press = [&app, &kb, &acts](int at, int code, int lift) {
+                    auto down = std::make_shared<Event>(Event{Ev::TouchUp});
+                    acts.push_back({at, [&app, &kb, code, down](int t) {
+                                        for (const Keyboard::Key& k : kb.keys())
+                                            if (kb.active() && k.code == code)
+                                                *down = std_event({Ev::TouchDown, t, k.x + k.w / 2, k.y + k.h / 2});
+                                        fprintf(stderr, "funeos: shot style key %d found %d\n", code,
+                                                (int)(down->kind == Ev::TouchDown));
+                                        if (down->kind == Ev::TouchDown)
+                                            app.event(*down, t);
+                                    }});
+                    acts.push_back({at + lift, [&app, down](int t) {
+                                        if (down->kind != Ev::TouchDown)
+                                            return;
+                                        Event e = *down;
+                                        e.kind = Ev::TouchUp;
+                                        e.ms = t;
+                                        app.event(e, t);
+                                    }});
+                };
+                if (name == "askpull" || name == "askcolumn") {
+                    bool pulled = name == "askpull";
+                    app.set_sys(&shot_sys);
+                    update_at(end + (pulled ? 1800 : 7400), false);
+                    ask_tap(end + (pulled ? 3400 : 9400), kNo);
+                    builtin_at(end + (pulled ? 7600 : 11400));
+                    ask_tap(end + (pulled ? 9400 : 13200), kNo);
+                }
+                if (name == "askbtplay" || name == "askbtusb") {
+                    bool play = name == "askbtplay";
+                    acts.push_back({end + 600, [&app, play](int t) { app.shot_bt_ask(play, "Pixel 8", t); }});
+                    ask_tap(end + 3000, "cancel");
+                }
+                if (name == "asktwo") {
+                    app.set_sys(&shot_sys);
+                    update_at(end + 600, false);
+                    builtin_at(end + 1800);
+                    ask_tap(end + 2600, kNo);
+                    acts.push_back({end + 4000, [&app, path = dirs.root + "/settings.backup"](int) {
+                                        app.shot_backup_ask(path);
+                                    }});
+                    ask_tap(end + 4800, kNo);
+                    ask_tap(end + 6800, kNo);
+                }
+                if (name == "bookplace") {
+                    uint32_t save = 0;
+                    const struct {
+                        const char* title;
+                        uint32_t chapter, ms;
+                    } started[] = {{"Tale", 1, 25000}, {kShotLongBook, 2, 12000}};
+                    for (const auto& [title, chapter, ms] : started) {
+                        std::vector<uint32_t> chapters;
+                        uint32_t book = shot_book(snap.get(), title, chapters);
+                        PathRec pr;
+                        if (chapter >= chapters.size() || !snap->path(chapters[chapter], pr)) {
+                            fprintf(stderr, "funeos: bookplace: no chapter %u in %s\n", chapter + 1, title);
+                            return 1;
+                        }
+                        BookSpot b;
+                        b.key = album_key(*snap, book);
+                        b.name = book_name(*snap, book);
+                        b.path = hash64(pr.path);
+                        b.size = (uint64_t)pr.size;
+                        b.mtime = pr.mtime;
+                        b.file_ms = ms;
+                        marks.set_book(b, ++save);
+                    }
+                }
+                if (name == "tabswap")
+                    acts.push_back(
+                        {end + 2400, [&app](int t) { app.shot_toast(t, "added to favorites", "A song"); }});
+                if (name == "asklong") {
+                    app.set_sys(&shot_sys);
+                    update_at(end + 600, true);
+                    ask_tap(end + 6600, kNo);
+                }
+                if (name == "askcode") {
+                    WebModel wm = shot_web(false, 0), pm = wm;
+                    pm.ask.gen = 1;
+                    pm.ask.label = "Tab 2";
+                    pm.ask.ip = "192.0.2.30";
+                    pm.ask.sas = "305218";
+                    app.set_web(&shot_web_send);
+                    acts.push_back({500, [&app, wm](int t) {
+                                        app.set_web_model(wm, t);
+                                        app.web_back();
+                                    }});
+                    acts.push_back({end + 600, [&app, pm](int t) { app.set_web_model(pm, t); }});
+                    ask_tap(end + 3000, kNo);
+                }
+                if (name == "asklocked" || name == "openplay") {
+                    WebModel wm = shot_web(false, 0);
+                    auto code_at = [&app, &acts, wm](int at, int gen) {
+                        WebModel pm = wm;
+                        pm.ask.gen = gen;
+                        if (gen) {
+                            pm.ask.label = "Tab 2";
+                            pm.ask.ip = "192.0.2.30";
+                            pm.ask.sas = "305218";
+                        }
+                        acts.push_back({at, [&app, pm](int t) { app.set_web_model(pm, t); }});
+                    };
+                    auto off_at = [&app, &acts](int at) {
+                        acts.push_back({at, [&app](int t) { app.screen_off(t); }});
+                        acts.push_back({at + 600, [&app](int t) { app.wake(t); }});
+                    };
+                    app.set_web(&shot_web_send);
+                    acts.push_back({500, [&app, wm](int t) {
+                                        app.set_web_model(wm, t);
+                                        app.web_back();
+                                    }});
+                    if (name == "openplay") {
+                        acts.push_back({end + 1800, [&app](int t) { app.shot_play_open(t); }});
+                        code_at(end + 3600, 1);
+                        ask_tap(end + 5400, kNo);
+                    } else {
+                        acts.push_back({500, [&app, &shot_prefs](int t) {
+                                            Prefs pr = shot_prefs.get();
+                                            pr.screen_lock = true;
+                                            shot_prefs.set(pr, t);
+                                            app.shot_apply_prefs(pr, t);
+                                        }});
+                        code_at(end + 600, 1);
+                        off_at(end + 2000);
+                        ask_tap(end + 7000, kNo);
+                        code_at(end + 8000, 2);
+                        off_at(end + 9000);
+                        code_at(end + 10200, 0);
+                        off_at(end + 12400);
+                        code_at(end + 13600, 3);
+                        ask_tap(end + 16800, kNo);
+                    }
+                }
+                if (name == "asksheet") {
+                    app.set_sys(&shot_sys);
+                    app.set_dev_keyboard(true);
+                    app.set_clock([&shot_wall] { return shot_wall; }, [&shot_wall](int64_t s) {
+                        shot_wall = s;
+                        return true;
+                    });
+                    set_tap(end + 2000, SK::Format, true);
+                    set_tap(end + 3400, SK::Format, false);
+                    pick_tap(end + 4800, "");
+                    set_tap(end + 9000, SK::DateTime, true);
+                    set_tap(end + 9700, SK::DateTime, false);
+                    kb_tap(end + 13000, 1);
+                    kb_tap(end + 13300, 2);
+                    ask_tap(end + 15600, kYes);
+                }
+                if (name == "kbtap") {
+                    app.set_dev_keyboard(true);
+                    set_tap(end + 2000, SK::KeyboardTest, true);
+                    set_tap(end + 3400, SK::KeyboardTest, false);
+                    kb_press(end + 4800, 0x100 + 'h', 90);
+                    kb_press(end + 5600, 0x100 + 'e', 40);
+                    kb_press(end + 5660, 0x100 + 'l', 40);
+                }
+                if (name == "kbaccent") {
+                    app.set_dev_keyboard(true);
+                    set_tap(end + 2000, SK::KeyboardTest, true);
+                    set_tap(end + 3400, SK::KeyboardTest, false);
+                    acts.push_back({end + 4800, [&app, &kb](int t) {
+                                        for (const Keyboard::Key& k : kb.keys())
+                                            if (kb.active() && k.code == 0x100 + 'e') {
+                                                fx x = k.x + k.w / 2, y = k.y + k.h / 2;
+                                                app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                                                return;
+                                            }
+                                        fprintf(stderr, "funeos: shot style key e not found\n");
+                                    }});
+                    auto accent = [&app, &kb, &acts](int at, int from, int to, int step, Ev kind) {
+                        acts.push_back({at, [&app, &kb, from, to, step, kind](int t) {
+                                            fx x0, y0, x1, y1;
+                                            if (!kb.form_point(from, x0, y0) || !kb.form_point(to, x1, y1)) {
+                                                fprintf(stderr, "funeos: shot style accent %d not found\n", to);
+                                                return;
+                                            }
+                                            app.event(std_event({kind, t, x0 + (x1 - x0) * step / 10,
+                                                                 y0 + (y1 - y0) * step / 10}),
+                                                      t);
+                                        }});
+                    };
+                    for (int i = 1; i <= 10; i++) {
+                        accent(end + 5900 + 16 * i, 0, 1, i, Ev::TouchMove);
+                        accent(end + 6600 + 16 * i, 1, 2, i, Ev::TouchMove);
+                    }
+                    accent(end + 7400, 2, 2, 10, Ev::TouchUp);
+                }
+                if (name == "walkb") {
+                    app.set_sys(&shot_sys);
+                    app.set_dev_keyboard(true);
+                    auto go_row = [&app, &acts, &touch_at, mid](int at, SK k, bool drags = true) {
+                        auto by = std::make_shared<int>(0);
+                        touch_at(
+                            at, [&app, k, mid](fx& x, fx& y) { return mid(app.shot_style_map(k), x, y); },
+                            "settings map");
+                        for (int i = 0; drags && i <= 26; i++)
+                            acts.push_back({at + 560 + 16 * i, [&app, by, k, i](int t) {
+                                                int top = i ? 0 : app.shot_style_place(k);
+                                                if (!i)
+                                                    *by = top > 900 ? std::min(top - 420, 760) : 0;
+                                                if (!*by)
+                                                    return;
+                                                Ev e = !i ? Ev::TouchDown : i == 26 ? Ev::TouchUp : Ev::TouchMove;
+                                                fx y = fx_div(fx_int(1060 - *by * std::min(i, 20) / 20), tok::u);
+                                                app.event(std_event({e, t, fx_div(fx_int(340), tok::u), y}), t);
+                                            }});
+                    };
+                    auto y = std::make_shared<int>(-1);
+                    for (int i = 0; i <= 40; i++)
+                        acts.push_back({end + 9100 + 16 * i, [&app, y, i](int t) {
+                                            int r = i ? -1 : app.shot_style_row(SK::Brightness);
+                                            Rect b = r < 0 ? Rect{} : app.shot_style_rect({style::Hit::Row, r});
+                                            if (!i) {
+                                                *y = b.empty() ? -1 : (b.y0 + b.y1) / 2;
+                                                fprintf(stderr, "funeos: shot style level row at %d\n", *y);
+                                            }
+                                            if (*y < 0)
+                                                return;
+                                            Ev e = !i ? Ev::TouchDown : i == 40 ? Ev::TouchUp : Ev::TouchMove;
+                                            app.event(std_event({e, t, fx_div(fx_int(610 - 130 * i / 40), tok::u),
+                                                                 fx_div(fx_int(*y), tok::u)}),
+                                                      t);
+                                        }});
+                    go_row(end + 7500, SK::Brightness);
+                    go_row(end + 10800, SK::Saver);
+                    set_tap(end + 12400, SK::Saver, false);
+                    pick_tap(end + 13700, "");
+                    go_row(end + 15200, SK::Eq);
+                    set_tap(end + 16800, SK::Eq, false);
+                    go_row(end + 27000, SK::CheckCard);
+                    set_tap(end + 28600, SK::CheckCard, false);
+                    ask_tap(end + 30200, kNo);
+                    set_tap(end + 31300, SK::CheckCard, false);
+                    ask_tap(end + 32900, kYes);
+                    go_row(end + 34000, SK::KeyboardTest, false);
+                    set_tap(end + 35600, SK::KeyboardTest, false);
+                    for (int i = 0; i < 5; i++)
+                        kb_press(end + 36900 + 250 * i, 0x100 + "hello"[i], 90);
+                    ask_tap(end + 40400, kYes);
+                    acts.push_back(
+                        {end + 41900, [&app](int t) { app.shot_toast(t, "added to favorites", "A song"); }});
                 }
                 run = m->length * 60 / 1000 + 1;
             }
@@ -16382,7 +19115,297 @@ std::string fonts_dir();
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, qpscroll:MS:DY[:glide][:in], homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], saverbd:MS[:blur|:zune], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|page|wifi|sleep|sleep999|wrap|close[:series]|pageclose[:series]|press:ITEM|cancel:ITEM|tap:ITEM[:REST[:left|left999]]|hometap:ITEM[:REST[:left|left999]]|hold:bt|hold:wifi|guard:bt][:full|vol|white|low|clockoff], toast:MS[:press|wrap|wrap3|line|shrink|press3|intl|long], eqmissing:MS, throughgone:MS, throughunread:MS[:fav], jackout:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT|blank|hits:SUB|toheader[:SUB]|clear|cleared[:cancel]|switch[:none]|switchlate], wifi:MS[:STATE], lastfm:MS[:settings|users|phone|held|paused|signing|lbheld|lbpaused|nouser|sheet|againsheet|nousersheet|longsheet|confirm|lbconfirm|againin|againnolink|lbagainin|nolink|starting|pending|pendingsec|expired|done|donenouser|failed|nonet|cancelled], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel|erasing|trash], webui:MS:address:starting|failed|stopped|notready|port80busy|usb|usblong|toast|waiting|slowed|playing|unitlow|unitlowtoast|pair|nochanges|cardlong|nonetwork|labellong, webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold, style:SCREEN[:MS[:N[:DIR[+DIR...]]]][:none|short|empty|recentK[:aheadP]][:play][:mix][:onalbums][:phone[:art]][:web|webidle|rx|rxstay|signin][:shrink|reload][:tap:item|hero|recentnp|row|header[:K]][:idle][:moves:CASE[:still]][:volcap][:sleep999][:prevhold][:nextdown|playdown][:pagetap:header|pivot:NAME|row:style|row:wifi|sheet:K][:runN][:pic|gone][:text|long][:sub][:teal|red] (a board with the Style UI; SCREEN home, music, albums, artists, songs, genres, folders, playlists, audiobooks, album, np, artist, genre or playlist; N the album row played, from 72 s when its track runs longer, the album page's, and the artist, genre or playlist row the page opens; shrink a list set without that playlist swapped in at 800 ms; reload the library swapped at 800 ms for the same one with a new paths stamp, so the list set resets, and the set back at 1200; tap a touch at 900 and its lift at 950 on the centre of Home's item K, its playing hero, Recent cover K (recentnp: its song plays and Now Playing opens), row K or the header (the album and playlist pages' title block); idle the idle bands and the Now Playing bar moving in every frame, where a shot holds them at their start pose; moves:CASE the case's inputs from 1200 ms, with its frames at 60 fps from 1200 ms to the case's end, the idle bands and the bar moving unless still follows (CASE rest: no input, 1000 ms; nav: taps on Music at 600, on Albums at 1800 and on album row 1 at 3100, edge swipes at 4700 and 6400 and the header at 7600, 8600 ms; homenp, from Home with album row 1 playing: a tap on the hero at 600 and an edge swipe at 1800, 3000 ms; homescroll, from Home with album row 1 playing: a slow drag 840 px up at 600, one 840 px down at 2400 and an upward fling at 4200, 6600 ms; homenext, from Home with album row 1 playing: Next at 600, 3000 ms; homeend, from Home with album row 1 playing: the track sought to 1 s before its end at the case's start and Next at 1000, the host's stand in for a song's end, 4000 ms; homeprev, the same start: Next at 600 and Prev at 2400, 4200 ms; homenextmix, from Home with a mixed queue: Next at 600, 3000 ms; homebatch, from a mixed queue: Next at 600, 720 and 840, 3600 ms; hometwo: Next at 600 and 2400, 4200 ms; hometwoback: a tap on item row 0 at 600, an edge swipe at 1800 and Next at 2100 and 2200, 4200 ms; homepull: a drag 120 px down at 600, 3000 ms; edgeright: a tap on Home's Music item at 600 and a right edge swipe from x 716 to 428 at y 640 at 1800, 3400 ms; homeup, from Albums: a tap on album row 1 at 600 and a bottom edge swipe from y 1276 to 988 at x 360 at 1800, 3400 ms; homeupmusic: a tap on Home's Music item at 600 and that swipe at 1800, 3400 ms; homeupnp: a tap on the hero at 600 and that swipe at 1800, 3000 ms; homeupdeep and homeupdeepphone (the latter with phone in the shot word), from Music with album row 1 playing: taps on its Albums row at 600 and album row 1 at 1800, PlayDouble at 3100 and that swipe at 4400, 6000 ms; bandtap, from Albums: a tap at x 660, y 600 at 600, 2400 ms; banddrag: a drag at x 660 from y 900 to 500 at 600, 2400 ms; homeband: a drag 300 px up at 600 and a drag at x 360 from y 1260 to 900 at 1800, 3600 ms; bandfling, from Albums: an upward fling at 600 and a tap at x 360, y 1260 at 900, 3000 ms; sharedband: a tap on Home's Settings item at 600, a tap at x 660 on the Settings page's first row at 2200, a drag at x 660 from y 700 to 400 at 3000, a tap at x 360, y 1260 at 4200, EQ opened at 5400, a custom profile set at 5800 (in graphic mode every band stepped up one), a tap on its first preamp or gain row at 6200 and a right edge swipe at 6800, 8200 ms; homeupshared: a tap on Home's Settings item at 600, Albums opened over it at 2000 and the bottom edge swipe at 3000, 4600 ms; homeupguard, with phone in the shot word: the Bluetooth page opened at 600 and the bottom edge swipe at 1800, 3400 ms; corner, from Albums: a swipe up from x 700, y 1260 at 600, a tap on Home's Music item at 2200 and a swipe left from there at 3600, 5000 ms; hold, from Albums: a key press with hold on at 600, 1400 and 2500, 5000 ms; holdhome, from Home with album row 1 playing: a key press with hold on at 600, a tap on the hero at 3000 and a key press with hold on at 4400, 7000 ms; holdskip, from Albums with album row 1 playing: Next at 600, a key press with hold on at 1000 and Next at 2200, 5200 ms; holdtap, from Albums: a key press with hold on at 600 and a tap at x 404, y 1065 on the hold card at 1400, 3400 ms; scrub, from Songs, and scrubalbums, from Albums: a drag down the right edge at x 716 from y 700 to y 1200 in 50 moves at 600 and one up from y 1200 to y 330 in 60 moves at 2400, 4200 ms; homeclear: the history cleared at 600, 2400 ms; homeclearlimit: a fling at 600 and the history cleared at 2600, 4400 ms; hometapmove, hometaparrive and hometapsplit: Next at 600, a tap on Recent cover 1, 0 or 3 at 860 and an edge swipe at 2600, 4000 ms; homemovemid: Next at 600, a tap on item row 0 at 860 and an edge swipe at 2600, 4000 ms; homeswitch: the base UI at 600 and RAIL again at 1800, 4200 ms; homerescan: Next at 600 and a library reload at 800, 3000 ms; homelimitnext: a fling at 600 and Next at 2600, 4400 ms; homegrowlimit: a fling at 600, a tap on Recent cover 6 at 2600 and an edge swipe at 4000, 5400 ms; homeheroscroll and homeherosmall, from Home paused: a drag 200 or 100 px up at 600, a tap on the hero at 1800 and an edge swipe at 3200, 4600 ms; homebands: a drag 480 px up at 600, a tap on item row 0 at 1800 and an edge swipe at 3200, 4600 ms; homekeyscroll: a drag 300 px up at 600, Next at 1800, a tap on item row 1 at 3400 and an edge swipe at 4600, 6000 ms; idle: from Home playing, Music at 1000, back at 2400 and Next at 11000, 30000 ms; fling, from Albums: an upward fling at 600 and a tap at x 340, y 600 at 2712 that opens the album there, 4200 ms; barnp, from Home with nothing playing: taps on Music at 4200, the header at 5400 and Recent cover 0 at 9200, which plays its song and opens Now Playing, 10300 ms; album, from Albums: taps on album row 1 at 600 and on its track row 1 at 2200, an edge swipe at 3800 and the header at 5410, 6910 ms; keys, from Albums with the mix from row 1 paused: PlayDouble at 0, Next at 1800 and 3300, Prev at 4600, Play at 5900 and 7100, PlayDouble at 8300, Next at 9510, the header at 12310 and 13110, Next at 13910, PlayDown at 15110 and VOL+ at 16310 and 16460, 18260 ms; rapid, on Now Playing with the mix from row 1 paused: Next at 500, 620, 740 and 960 and Prev at 2240 and 2340, 3840 ms; homerapid: rapid's keys on Home, 3840 ms; volume, on Now Playing over Albums with album row 0 paused: VOL+ six times 150 ms apart from 500, VOL- at 1800, VOL- four times 180 ms apart from 3350, PlayDouble at 5590, VOL+ three times 150 ms apart from 6190, PlayDown at 6900 and 8900 with PlayHold 400 ms after each, VOL+ at 10600, 12100 ms; homekey, from Home with album row 1 paused: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; plnp, from playlist N: a tap on its track row 0 at 600 and an edge swipe at 1800, 3000 ms; songsnp, from Songs: a tap on row 1 at 600 and an edge swipe at 1800, 3000 ms; songsoff: songsnp's tap, Next eight times 120 ms apart from 1800 and an edge swipe at 4000, 5500 ms; ringnp, from Albums with album row 1 playing: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; recentnp, from Home: a tap on Recent cover 0 at 600, which plays its song and opens Now Playing, and an edge swipe at 1800 that shrinks it to the hero, 3500 ms; plback, from Playlists: a tap on row 0 at 600 and an edge swipe at 1800, 3470 ms; npnone, from Home with nothing playing: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; settings, from Home: a tap on the Settings row at 600 and an edge swipe at 1800, 3000 ms; homerise, musicrise, musicdeep, artistrise and genrerise: a tap on Home's Music item, the Music list's Albums row, its Folders row, Artists row 0 or Genres row 0 at 600 and an edge swipe at 1800, 3400 ms; ringfall, from Music with album row 0 playing: a tap on the Albums row at 600 and an edge swipe at 1800, 3400 ms; folderrise, from Folders: a tap on folder row 0 at 600 and an edge swipe at 1800, 3400 ms); volcap the volume set to the top at 500 ms and a VOL+ at 1000; sleep999 a 999 min bedtime timer started at 500 ms; prevhold Prev pressed at 1100 and held at 1500; nextdown and playdown Next or Play pressed at 1100 with no hold; pagetap taps on the open Settings page: header its header word at 2000; pivot:NAME eight taps 800 ms apart from 2000, each on the pivot label NAME once it is wholly on screen, else on the last wholly shown label before it; row:style or row:wifi the same steps to the display or connect pivot, then the STYLE or wi-fi row at 8400, wifi with the shots' Wi-Fi model set at 500; sheet:K those, then value sheet row K at 9200; each point taken from the page's own layout, inside the screen and checked against the page's own hit test; mix the first track of each of the 8 album rows from N queued in place of row N's tracks; onalbums Albums under the screen opened; runN N frames at 60 fps from 600 + MS; DIR the folder the folders screen opens; empty no play history; recentK the first tracks of the K album rows after N in the play history, the one right after N played last; aheadP plays rows 2 to P + 1 after N again after them, so the row right after N stands at place P; play keeps it playing; phone a phone's track, art with the phone's art; web, rx and signin a Web UI, receiver or sign in take and its leave, webidle a Web UI take and its idle close after 30 min, rxstay a receiver take that stays, with no sign in; pic, gone, text, long and sub set the nothing playing card: a picture copied into the card's Pictures folder, a picture name not on the card, TEXT, a long TEXT, SUBTEXT); "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|page|wifi|sleep|sleep999|wrap|close[:series]|pageclose[:series]|press:ITEM|cancel:ITEM|tap:ITEM[:REST[:left|left999]]|hometap:ITEM[:REST[:left|left999]]|hold:bt|hold:wifi|guard:bt][:full|vol|white|low|clockoff], toast:MS[:press|wrap|wrap3|line|shrink|press3|intl|long], eqmissing:MS, throughgone:MS, throughunread:MS[:fav], jackout:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT|blank|hits:SUB|toheader[:SUB]|clear|cleared[:cancel]|switch[:none]|switchlate], wifi:MS[:STATE], lastfm:MS[:settings|users|phone|held|paused|signing|lbheld|lbpaused|nouser|sheet|againsheet|nousersheet|longsheet|confirm|lbconfirm|againin|againnolink|lbagainin|nolink|starting|pending|pendingsec|expired|done|donenouser|failed|nonet|cancelled], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel|erasing|trash], webui:MS:address:starting|failed|stopped|notready|port80busy|usb|usblong|toast|waiting|slowed|playing|unitlow|unitlowtoast|pair|nochanges|cardlong|nonetwork|labellong, webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold, style:SCREEN[:MS[:N[:DIR[+DIR...]]]][:none|short|empty|recentK[:aheadP][:twinK[atP]][:ownK]][:pinsN][:pinsame][:pinbare][:photos][:toend][:play][:posS][:clock][:upnext|lines][:mix][:onalbums][:phone[:art]][:web|webidle|rx|rxstay|signin][:shrink|reload][:tap:item|hero|recentnp|row|header[:K]][:idle][:moves:CASE[:still]][:volcap][:swap][:sleep999][:prevhold][:nextdown|playdown][:pagetap:header|pivot:NAME|row:style|row:wifi|sheet:K][:runN][:pic|gone][:text|long][:sub][:dynamic][:rolehex][:bootblack][:fune][:teal|red] (a board with the Style UI; SCREEN home, music, albums, artists, songs, genres, folders, playlists, audiobooks, album, np, artist, genre or playlist; N the album row played, from 72 s when its track runs longer, the album page's, and the artist, genre or playlist row the page opens; shrink a list set without that playlist swapped in at 800 ms; reload the library swapped at 800 ms for the same one with a new paths stamp, so the list set resets, and the set back at 1200; tap a touch at 900 and its lift at 950 on the centre of Home's item K, its playing hero, Recent cover K (recentnp: its song plays and Now Playing opens), row K or the header (the album and playlist pages' title block); idle the idle bands and the Now Playing bar moving in every frame, where a shot holds them at their start pose; moves:CASE the case's inputs from 1200 ms, with its frames at 60 fps from 1200 ms to the case's end, the idle bands and the bar moving unless still follows (CASE rest: no input, 1000 ms; nav: taps on Music at 600, on Albums at 1800 and on album row 1 at 3100, edge swipes at 4700 and 6400 and the header at 7600, 8600 ms; homenp, from Home with album row 1 playing: a tap on the hero at 600 and an edge swipe at 1800, 3000 ms; homescroll, from Home with album row 1 playing: a slow drag 840 px up at 600, one 840 px down at 2400 and an upward fling at 4200, 6600 ms; homenext, from Home with album row 1 playing: Next at 600, 3000 ms; homeend, from Home with album row 1 playing: the track sought to 1 s before its end at the case's start and Next at 1000, the host's stand in for a song's end, 4000 ms; homeprev, the same start, or with lines from a one line title to a two line one: Next at 600 and Prev at 2400, 4200 ms; homenextmix, from Home with a mixed queue: Next at 600, 3000 ms; homebatch, from a mixed queue: Next at 600, 720 and 840, 3600 ms; hometwo: Next at 600 and 2400, 4200 ms; hometwoback: a tap on item row 0 at 600, an edge swipe at 1800 and Next at 2100 and 2200, 4200 ms; homepull: a drag 120 px down at 600, 3000 ms; homefold: a drag 560 px up at 600 and one 560 px down at 3000, 5400 ms; homeherodrag: a drag at x 360 from y 300 on the hero to y 100 in 13 moves at 600, 2400 ms; homepullend: a fling at 600 and a drag 120 px up at 2600, 4400 ms; edgeright: a tap on Home's Music item at 600 and a right edge swipe from x 716 to 428 at y 640 at 1800, 3400 ms; foldernp, from a folder with songs: a tap on row 2 at 600, 2200 ms; listnp, from playlist N: a tap on its track row 2 at 600, 2200 ms; keynp, from Genres with album row 1 playing: PlayDown at 600 and PlayDouble at 680, 2200 ms; toastnp, from Genres with album row 1 playing: Next at 600 and a tap on its card at x 404 at 1200, 2800 ms; volnp, on Now Playing with album row 1 playing: VOL+ at 600 and VOL- at 2000, in the volume's out, 5000 ms; swipeleft, from Albums: a tap on album row 1 at 600, a left edge drag at y 232 to x 402 at 1800, held, on to x 552 and lifted from 2900, the tap again at 3800 and one drag at y 1090 at 5000, 6600 ms; swiperight: the same from x 714 at y 470 and 1090, 6600 ms; swipebottom, from Home with album row 1 playing: a tap on the hero at 600, a bottom edge drag to y 820 at 1800, held, on to y 620 and lifted from 3000, a tap on Home's Music item at 4000 and one drag at x 230 at 5400, 7600 ms; swipelabel, from Music: a tap on its Albums row at 600, a left edge drag at y 640 at 1800, the tap again at 3600 and a right edge drag at y 860 at 4800, 6200 ms; swipecancel, from Albums: a tap on album row 1 at 600 and a left edge drag to x 360 at 1800, held, back and lifted from 3600, 5600 ms; swipeshort: that tap and a bottom edge drag 112 px up at 1800, 3400 ms; swipeflick, from Home with album row 1 playing: a tap on the hero at 600 and a bottom edge drag 312 px up in 5 moves at 1800, 3400 ms; swipegrab, from Albums: a tap on album row 1 at 600, a left edge drag 240 px in at 1800, a touch on that edge at 2240 while the page runs on, held, and moved back out from 2740, 5000 ms; swipetiny, from Albums: a left edge drag 40 px in at 600 and a bottom edge drag 50 px up at 1600, neither of which acts, 3000 ms; swipeturn, from Albums: a touch on the left edge at y 900 moved 32 px in at 600 and then up to y 500, which scrolls the list, 3400 ms; swipedeep, from Home with album row 1 playing: a drag 200 px up at 600, a tap on the Settings item at 1800 and a left edge drag across the page at 3000, 5000 ms; homestack, from Home with album row 1 playing: a drag 600 px up in 110 moves at 600, one 600 px down at 3200 and an upward fling at 5800, 8200 ms; homestackmore, the same start with recent9 and pins5 in the shot word: a drag 660 px up at 600, held and lifted at 2696 with the hero partly covered, a tap at x 200, y 120 on what shows of its cover at 3400, a bottom edge drag back Home at 4800 and an upward fling at 6600, 8600 ms; swipeshortlist, from Playlists, its list cut to two at 600: a bottom edge drag to y 820 at 1400, held, on to y 620 and lifted from 2600, 3400 ms; swipesettings: a tap on Home's Settings item at 600 and a left edge drag at y 640 at 1800, 4200 ms; homeup, from Albums: a tap on album row 1 at 600 and a bottom edge swipe from y 1276 to 988 at x 360 at 1800, 3400 ms; homeupmusic: a tap on Home's Music item at 600 and that swipe at 1800, 3400 ms; homeupnp: a tap on the hero at 600 and that swipe at 1800, 3000 ms; homeupdeep and homeupdeepphone (the latter with phone in the shot word), from Music with album row 1 playing: taps on its Albums row at 600 and album row 1 at 1800, PlayDouble at 3100 and that swipe at 4400, 6000 ms; bandtap, from Albums: a tap at x 660, y 600 at 600, 2400 ms; banddrag: a drag at x 660 from y 900 to 500 at 600, 2400 ms; homeband: a drag 300 px up at 600 and a drag at x 360 from y 1260 to 900 at 1800, 3600 ms; bandfling, from Albums: an upward fling at 600 and a tap at x 360, y 1260 at 900, 3000 ms; sharedband: a tap on Home's Settings item at 600, a tap at x 660 on the Settings page's first row at 2200, a drag at x 660 from y 700 to 400 at 3000, a tap at x 360, y 1260 at 4200, EQ opened at 5400, a custom profile set at 5800 (in graphic mode every band stepped up one), a tap on its first preamp or gain row at 6200 and a right edge swipe at 6800, 8200 ms; homeupshared: a tap on Home's Settings item at 600, Albums opened over it at 2000 and the bottom edge swipe at 3000, 4600 ms; homeupguard, with phone in the shot word: the Bluetooth page opened at 600 and the bottom edge swipe at 1800, 3400 ms; corner, from Albums: a swipe up from x 700, y 1260 at 600, a tap on Home's Music item at 2200 and a swipe left from there at 3600, 5000 ms; hold, from Albums: a key press with hold on at 600, 1400 and 2500, 5000 ms; holdhome, from Home with album row 1 playing: a key press with hold on at 600, a tap on the hero at 3000 and a key press with hold on at 4400, 7000 ms; holdskip, from Albums with album row 1 playing: Next at 600, a key press with hold on at 1000 and Next at 2200, 5200 ms; holdtap, from Albums: a key press with hold on at 600 and a tap at x 404, y 1065 on the hold card at 1400, 3400 ms; scrub, from Songs, and scrubalbums, from Albums: a drag down the right edge at x 716 from y 700 to y 1200 in 50 moves at 600 and one up from y 1200 to y 330 in 60 moves at 2400, 4200 ms; homeclear: the history cleared at 600, 2400 ms; homeclearlimit: a fling at 600 and the history cleared at 2600, 4400 ms; homelimitdrop, with recent1 in the shot word: homeclearlimit's fling and clear, 4400 ms; hometapmove, hometaparrive and hometapsplit: Next at 600, a tap on Recent cover 1, 0 or 3 at 860 and an edge swipe at 2600, 4000 ms; homemovemid: Next at 600, a tap on item row 0 at 860 and an edge swipe at 2600, 4000 ms; homeswitch: the base UI at 600, RAIL again at 2600, Next at 4000 and the base UI at 4800, 7000 ms; homerescan: Next at 600 and a library reload at 800, 3000 ms; homelimitnext: a fling at 600 and Next at 2600, 4400 ms; homegrowlimit: a fling at 600, a tap on Recent cover 6 at 2600 and an edge swipe at 4000, 5400 ms; the next twelve from Home with album row 1 playing and the shot words shots.sh gives them; homemerge: a tap on Recent cover 2 at 600, which opens its album, and an edge swipe at 2000, 3600 ms; homejoin and homelaternext: Next at 600, 3000 ms; homejoin2: a drag 400 px up at 600 and Next at 1800, 4200 ms; homejoinback, homelater1 and homelater2: Next at 600 and Prev at 2400, 4200 ms; homeskipback: Next at 600 and 2400, 4200 ms; homedowntap: Recent cover 1 touched at 560, Next at 600 and the lift at 860, 3000 ms; homeface, with pos58 and clock in the shot word: no input, the song passing 60 s, 5000 ms; homemergehold: Recent cover 0 touched at 600 and lifted at 1200, its Play row tapped at 2000 and an edge swipe at 3600, 5000 ms; homemergelimit: homegrowlimit's inputs, 5400 ms; the next seventeen from Home with album row 1 playing, the one of the pick with nothing playing and pic in the shot word, and the pins shots.sh gives them; homepinscroll: a drag 1040 px up at 600 and one 1040 px down at 3000, 5400 ms; homepinsong, homepinalbum and homepinartist: a tap on Pinned cover 0, 1 or 2 at 600 and an edge swipe at 1800, 2000 or 2200, 3500, 3600 and 4000 ms; homepinadd and homepinfirst: a pin at 600, 2400 ms; homepinadd2: pins at 600 and 800, 2400 ms; homepinaddend: a fling at 600 and a pin at 2600, 4200 ms; homepindrop: the fourth unpinned at 600, 2400 ms; homepindropmid: the fifth unpinned at 600, 2000 ms; homepindropend: a drag 980 px up at 600 and the fourth unpinned at 2600, 4600 ms; homepinlast: a fling at 600 and the pin unpinned at 2600, 4200 ms; homepinhold: Pinned cover 1 touched at 600 and lifted at 1200, its Unpin row tapped at 2000 and a tap at x 340, y 240 at 3000, 5400 ms; homepinnext: a pin at 500 and Next at 600, 3000 ms; homepinpickback, its frames from the picture pick open: edge swipes at 600, 2000, 3400 and 4800, 6400 ms; homepinmenu: playmenuhome's menu and a tap on its tile at 2000, 4000 ms; homepinphoto, with photos in the shot word: ARTIST PHOTO turned off at 600 and on at 1800, a tap on Pinned cover 2 at 3000 and an edge swipe at 4600, 6400 ms; homeheroscroll and homeherosmall, from Home paused: a drag 200 or 100 px up at 600, a tap on the hero at 1800 and an edge swipe at 3200, 4600 ms; homebands: a drag 100 px up at 600, a tap on item row 0 at 1800 and an edge swipe at 3200, 4600 ms; homekeyscroll: a drag 100 px up at 600, Next at 1800, a tap on item row 1 at 3400 and an edge swipe at 4600, 6000 ms; idle: from Home playing, Music at 1000, back at 2400 and Next at 11000, 30000 ms; fling, from Albums: an upward fling at 600 and a tap at x 340, y 600 at 2712 that opens the album there, 4200 ms; barnp, from Home with nothing playing: taps on Music at 4200, the header at 5400 and Recent cover 0 at 9200, which plays its song and opens Now Playing, 10300 ms; album, from Albums: taps on album row 1 at 600 and on its track row 1 at 2200, an edge swipe at 3800 and the header at 5410, 6910 ms; keys, from Albums with the mix from row 1 paused: PlayDouble at 0, Next at 1800 and 3300, Prev at 4600, Play at 5900 and 7100, PlayDouble at 8300, Next at 9510, the header at 12310 and 13110, Next at 13910, PlayDown at 15110 and VOL+ at 16310 and 16460, 18260 ms; rapid, on Now Playing with the mix from row 1 paused: Next at 500, 620, 740 and 960 and Prev at 2240 and 2340, 3840 ms; homerapid: rapid's keys on Home, 3840 ms; volume, on Now Playing over Albums with album row 0 paused: VOL+ six times 150 ms apart from 500, VOL- at 1800, VOL- four times 180 ms apart from 3350, PlayDouble at 5590, VOL+ three times 150 ms apart from 6190 and VOL+ at 10600, 12100 ms; homekey, from Home with album row 1 paused: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; plnp, from playlist N: a tap on its track row 0 at 600 and an edge swipe at 1800, 3000 ms; songsnp, from Songs: a tap on row 1 at 600 and an edge swipe at 1800, 3000 ms; songsoff: songsnp's tap, Next eight times 120 ms apart from 1800 and an edge swipe at 4000, 5500 ms; ringnp, from Albums with album row 1 playing: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; recentnp, from Home: a tap on Recent cover 0 at 600, which plays its song and opens Now Playing, and an edge swipe at 1800 that shrinks it to the hero, 3500 ms; plback, from Playlists: a tap on row 0 at 600 and an edge swipe at 1800, 3470 ms; npnone, from Home with nothing playing: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; settings, from Home: a tap on the Settings row at 600 and an edge swipe at 1800, 3000 ms; homerise, musicrise, musicdeep, artistrise and genrerise: a tap on Home's Music item, the Music list's Albums row, its Folders row, Artists row 0 or Genres row 0 at 600 and an edge swipe at 1800, 3400 ms; artistphoto, from Artists with photos in the shot word: a photo stored for the second artist with an album at 600, ARTIST PHOTO turned off at 1800 and on at 3000, 4200 ms; ringfall, from Music with album row 0 playing: a tap on the Albums row at 600 and an edge swipe at 1800, 3400 ms; folderrise, from Folders: a tap on folder row 0 at 600 and an edge swipe at 1800, 3400 ms; seekhold, on Now Playing with album row 1 playing: Next pressed at 600, held at 1000 and released at 3000, 4000 ms; seekhomeprev: the same with Prev from Home, 4000 ms; seekhomefold: a drag 100 px up at 0, then seekhomeprev's keys, 4000 ms; seekprev, on Now Playing: Prev pressed at 600, held at 1000 and released at 4000, 5000 ms; seekhome: seekhold's keys from Home, 4000 ms; seeklist, from Albums with album row 1 playing: Next at 600, then Next pressed at 1200, held at 1600 and released at 3600, 4600 ms; seekjoin, on Now Playing: Next pressed at 600 and held at 1000, Prev pressed at 1800, held at 2200 and released at 3000, and Next released at 3800, 4800 ms; seekmove, from Albums with album row 1 playing: Next pressed at 600 and held at 1000, a tap on album row 0 at 1800 and Next released at 3400, 4400 ms; seekalbum, on album row 1's album page with its song playing: seekhold's keys, 4000 ms; seekrunin, on Now Playing: Next pressed at 600, held at 1000 and released at 4400, 6000 ms; seekmenu, on Now Playing: Next pressed at 600 and held at 1000, Play pressed at 2050, Next released at 2400 and Play held at 2450, 4000 ms; seekswap, with swap in the shot word: seekhold's keys, 4000 ms; seeksettings, from Home with album row 1 playing: a tap on Home's Settings item at 0, then seekhold's keys, 4000 ms; presshold, on Now Playing with album row 1 playing: Next pressed at 600 and released at 940, Play pressed at 1600 and released at 1680, 3000 ms; seekrepeat, on Now Playing: Next pressed at 600 and released at 700, pressed again at 1000, held at 1400 and released at 3400, 4400 ms; seekin, on Now Playing: Next pressed at 600, held at 1000 and released at 2400, 3400 ms; seekagain, on Now Playing: Next pressed at 600, held at 1000 and released at 2000, pressed at 2100, held at 2500 and released at 3500, 4500 ms; a play menu tap below is Play pressed and released 80 ms later, a turn the key below or above Play's span pressed and released 80 ms later; playmenu, on Now Playing with album row 1 playing: Play pressed at 600 and held at 1000, a Play tap at 1800, a turn down at 2400 and a tap at x 300, y 640 at 3200, 4000 ms; playmenustates, on Now Playing: the menu at 1000, Play taps at 1600, 2400, 2800 and 3600, turns down at 2000, 3200 and 4000 and one up at 4400, 5200 ms; playmenuhome, from Home: the menu at 1000 and a Play tap at 2000, 4000 ms; playmenuhomescroll, from Home: a drag 400 px up at 300, Play pressed at 900 and held at 1300 and a tap on the lit tile at 2300, 4000 ms; playmenulist, from Albums: the menu at 1000 and a Play tap at 2000, 4000 ms; playmenushared, from Home: a tap on the Settings item at 0, the menu's hold at 1000 and a tap at x 300, y 640 at 2400, 3200 ms; playmenuends, on Now Playing: the menu at 1000, turns down at 1600, 2000, 2400 and 2800 and one up at 3200, 3800 ms; playmenugo, on Now Playing: the menu at 1000, turns down at 2000, 2200 and 2400, a Play tap at 2600 and an edge swipe at 3800, 5000 ms; playmenuart, on Now Playing with upnext: a tap on up next row 2 at 0, then playmenugo from 1400, 5800 ms; playmenuagain, on Now Playing: the menu at 1000, Play pressed at 2000 and held at 2400, pressed at 3000 and held at 3400, a tap at x 300, y 640 at 4200, Play pressed at 4300 and held at 4700, 6000 ms; playmenukeys, on Now Playing: the menu at 1000, VOL+ at 1800 and released at 1900 and a turn down at 2600, 7200 ms; playmenualbum, on album row 1's album page: the menu at 1000 and a Play tap at 2000, 3500 ms; playmenuclose, on Now Playing: the menu at 1000, an edge swipe at 2000, and Play pressed at 2600 and held at 3000, 8000 ms; npnextmix, on Now Playing with a mixed queue: Next at 600, 3000 ms; npfarmix and homefarmix, on Now Playing and Home from row 4 with a mixed queue: Next at 600, 3000 ms; toastkey, from Albums with a mixed queue playing: Next at 600, 1500 ms; dynon and dynoff, on Now Playing with album row 1 playing: DYNAMIC COLOR turned on or off at 600, 3000 ms; groundpick, the same start: BACKGROUND switched between GRAY and BLACK at 600, 3000 ms; seekhold0 and seekhold2 to seekhold5: seekhold's keys with album row 0 or 2 to 5 playing, 4000 ms; presshome, from Home: Music item touched at 600 and lifted at 1200, 2700 ms; presslist, from Albums: row 1 touched at 600 and lifted at 980, 2500 ms; presstext, from Genres: row 0 touched at 600 and lifted at 900, 2400 ms; presstrack, on album row 1's album page: track row 2 touched at 600 and lifted at 900, 2400 ms; pressdrag, from Albums: row 2 touched at 600, dragged 200 px up from 800 in 12 moves and lifted at 992, 2000 ms; pressband, from Artists: a 60 px drag up at 0 and row 0 touched at 600 and lifted at 900, 2400 ms; pressartists, from Artists: row 1 touched at 600 and lifted at 900, 2400 ms; pressmove, from Albums: row 1 touched at 600, moved 60 px down from 700 in 4 moves and lifted at 764, then row 3 touched at 850 and lifted at 1150, 2600 ms; pressalbumsrest, from Albums: row 1 touched at 600 and lifted at 2000, 2600 ms; presshometap, pressmusictap and presslisttap, from Home, Music and Albums: a tap on the Music item, row 0 or row 1 at 600, 2000 ms; pressbandtap, from Artists: the 60 px drag at 0 and a tap on row 0 at 600, 2400 ms; a flip below is the hold switch slid to held or free, the first at 0 only setting where it starts; holdflipon, from Albums: free at 0 and held at 600, 3400 ms; holdflipoff, on Now Playing with album row 1 playing: held at 0 and free at 600, 3400 ms; holdflipback, from Home with album row 1 playing: free at 0, held at 600, free at 700, held at 1500 and free at 1900, 4800 ms; holdflipout, from Albums: free at 0, held at 600 and free at 2500, 5000 ms; holdflipskip, from Albums with album row 1 playing: free at 0, Next at 600 and held at 1000, 3800 ms; holdflippress, from Albums: free at 0, held at 600, a key press with hold on at 1500 and 2400 and free at 3500, 6600 ms; holdflipmenu, on Now Playing with album row 1 playing: free at 0, the play menu opened by Play pressed at 600 and held at 1000, held at 1400, 3400 ms; holdflipmenuopen, on Now Playing with album row 1 playing: free at 0, held at 600, Play pressed at 700 and held at 1100, 3400 ms; "
+                        "the np cases below start on Now Playing (Songs for npcellsongs, Home for npgrow) with "
+                        "upnext (the first song of the first ten albums from slot N), clock (every song its library "
+                        "length on the shot's clock, 3:44 without upnext) and posS (the position at S seconds: "
+                        "pos110, pos177 for npendmenu, npendalbum, pulltrack and pullcardnext, pos4500 for "
+                        "pulltracklong, whose "
+                        "songs all run over an hour), from slot 1 but where named, "
+                        "their log lines on; npspace: no input, 3000 ms; npnext: Next pressed at 600 "
+                        "and released at 680, 2500 ms; npprev: npnext's keys and Prev pressed at 1800 and released "
+                        "at 1880, 3500 ms; nptap: a tap on up next row 3 at 1000, 2500 ms; npend, from slot 7: "
+                        "Next at 600, 1500 and 2400, 3500 ms; npwrap, from slot 7 under Repeat All: Next at 600, "
+                        "2000 ms; npone, under Repeat One: no input, 2000 ms; npqueue: Play pressed at 300 and held "
+                        "at 700, a Play tap at 1000 (Shuffle) and a tap at x 300, y 640 at 2400, 3500 ms; nprows: "
+                        "a song added next at 800 and a tap on up next row 1 at 900, 2500 ms; npdrag: a drag at x "
+                        "700 from y 1100 to 300 in 40 moves at 600, 2500 ms; npdragback, npdragcorner, npdragtap, "
+                        "npdragrow and npdragdiag at 600: a path from (716, 640) to (428, 640), from (700, 1260) to "
+                        "(700, 972), a tap at (660, 970), a path from (670, 1100) to (670, 600) and from (700, "
+                        "900) to (580, 780), 2000 ms; npdragnext, npdragseek, npdragoff and npdragmenu: npdrag's "
+                        "drag with Next at 1000, Next pressed at 700, held at 1100 and released at 2200, the "
+                        "screen off at 1000 and on at 1600, or Play pressed at 640 and held at 1040, 2500 ms; "
+                        "npjump, and homejump from Home with album row 1 playing: Prev at 600, past the song's third "
+                        "second, which restarts it, 2000 ms; "
+                        "npdragchange: Next at 600 and npdrag's drag from 700, 2500 ms; npskip2: Next at 680 and "
+                        "900, 2500 ms; nptapshift: Next at 680 and a tap on up next row 2 at 820, 2500 ms; "
+                        "nprowsmid: Next at 680 and a song added next at 800, 2500 ms; nprowlate: Next at 680 and "
+                        "the new song's up next row 2 removed at 680, 2500 ms; nppressswap: up next row 1 removed at "
+                        "980 and touched from 1000 to 1380, 2500 ms; npendmenu, 3 s before the end: Play "
+                        "pressed at 300 and held at 700, the song's end at 2700 (the player's Next), turns down at "
+                        "2800 and 2900, a Play tap at 3000 (Pin) and a tap at x 300, y 640 at 3600, 5500 ms; "
+                        "npendalbum: the same to 2700, turns down at 2700, 2800 and 2900, a Play tap at 3000 (Go "
+                        "to album) and an edge swipe at 4400, 6000 ms; npcellsongs: a fling at 600 and Next at "
+                        "800, 2500 ms; npnothing, with nothing playing: no input, 5000 ms; npphone: no input, 1500 "
+                        "ms; npgrow: a tap on the hero at 600, 2000 ms; npshrink: an edge swipe at 600, 2000 ms; "
+                        "npseek and npseekprev: seekhold's and seekprev's keys; npmenu: playmenu's inputs; npvol: "
+                        "the volume at raw 215, VOL+ at 600 and released at 700, 2000 ms; nphold: a key press "
+                        "with hold on at 600, 2500 "
+                        "ms; nprowhold: up next row 2 touched at 600 and lifted at 1200, its first action tapped "
+                        "at 1400, 3000 ms; "
+                        "a Settings step below is the tap that the app's own style rows report: a pivot step scrolls "
+                        "Settings to the named row's section, a row step taps the named row, a pick the choice of "
+                        "the named word or, with no word, the first not marked; the next twelve open Settings from "
+                        "Home at 600; setopen: no more input, 2800 ms; setscroll: a drag 600 px up at 2400 and a flick "
+                        "at 4600, 7000 ms; setscrub: a drag down the rail from y 210 to 1200 at 2400 and one up from "
+                        "1080 to 300 at 6200, a tap on the map at y 900 at 8600 and a finger held at y 320 from 10000, "
+                        "then moved to y 440 at 10816, 12400 ms; "
+                        "setmaphold: a finger held still on the rail at y 900 from 2400 to 4000, one held at y 300 "
+                        "from 5000 that moves 30 px and lifts at 6600, a flick at y 1000 at 7600 and a tap at y 560 "
+                        "at 9000, 10400 ms; setmapafter: SAVER tapped at 2400, 6400, 10800 and 17800 and closed by a "
+                        "tap beside at 3800, an edge swipe at 7800, by itself, and by a pick at 19200, each with a "
+                        "finger held on the rail after it: y 900 at 3920, 300 at 8800, 900 at 15600 and 300 at 19340 "
+                        "moved 30 px, 21600 ms; settoggle: SAVER BLUR tapped at 2800 and 4200, 5600 ms; "
+                        "setpress: the same row pressed for 700 ms at 2800 and 4400 SAVER at 6000, and the "
+                        "first row again at 7600, given up by a drag at 8300, 9600 ms; "
+                        "setlevel: BRIGHTNESS tapped at 2800, VOL+ at 3800, 4000 and 4200, a drag up the level at "
+                        "5000, 8400 ms; setlevelquick: the same row and a drag of 6 moves at 4000, 6400 ms; "
+                        "setlevelends: the same row and a finger on the level past its top at 4000 and past its foot "
+                        "at 5000, 8000 ms; setleveldrag: the same row, a drag up from the foot at 4000 and one down "
+                        "from the top at 5600, 9000 ms; "
+                        "setlevelback: the same row, VOL- at 3800 and 4000 and an edge swipe at 5000, 6400 ms; "
+                        "setmaxvol: the MAX VOLUME pivot at 2000, the row at 3400, VOL- at 4400 and 4700 and nothing "
+                        "more, 9600 ms; setpoweron: the same to POWER ON VOLUME, VOL+ at 4400 and 4700 and a tap at "
+                        "x 360, y 312 at 5400, 7000 ms; setchoicevol: SAVER tapped at 2800, VOL+ at 3800, VOL- at "
+                        "4400 and 4600 and that tap at 5400, 7000 ms; setbedtap, with sleep999 in the shot "
+                        "word: BEDTIME TIMER tapped at 3400 and a tap at x 360, y 312 at 5400, 7000 ms; setchoice: "
+                        "SAVER tapped at 2800, the key below Play at 4000 and Play at 5000, 6400 ms; "
+                        "setchoicelong: MV STYLE, listed for this case, tapped at 2800, a drag up its list at 4200 "
+                        "and a pick at 5600, 7600 ms; setvaluebeside: SAVER tapped at 2800, a finger held on a "
+                        "value from 3600 and slid off it at 4400, and the page beside at 5600, 6800 ms; "
+                        "setvaluescroll: the SCREEN OFF AFTER pivot at 2000, the row at 3400 and a pick at 4800, "
+                        "7000 ms; setvaluemenu: the same pivot, the quick menu pulled to its first stop at "
+                        "3200, the row pressed by the app at 4400 and a pick at 6400, 8000 ms; "
+                        "ctlartist, from an artist's page: Play next at 600, More at 2400, the page beside at 4400, "
+                        "Shuffle at 5600 and an edge swipe at 8000, 10000 ms; ctlalbum, from album row 1's page: Add "
+                        "to queue at 600, Play at 2200, an edge swipe at 4600 and Pause at 6400, 8200 ms; ctlsongs: a "
+                        "drag up the list at 600 and down at 1800, Shuffle at 3000 and an edge swipe at 5200, 7000 ms; "
+                        "ctlbook: Audiobooks row 0 at 600 and Continue at 2200, 5200 ms; "
+                        "moreartist, from an artist's page, its actions opened by the app at 600 as in the next six: "
+                        "Add to playlist at 2000, an edge swipe at 4000 and a tap beside at 6200, 8000 ms; morepick, "
+                        "from album row 1's page: Add to playlist at 2000, a drag up the lists at 3200 and one of them "
+                        "at 5000, 7200 ms; morealbum and moresong: Delete at 2000 and No at 4600, 6400 ms; morepin: "
+                        "Pin at 2000, 5200 ms; morelist, from playlist N: Rename at 2000, an edge swipe at 4600, the "
+                        "actions again at 6200, Delete at 7600 and No at 9200, 10400 ms; morebook: a tap on "
+                        "Audiobooks row 0 at 600, its actions at 2200 and Start over at 3800, 6400 ms; setback, at the "
+                        "power section: the header at 3000, 4400 ms; setswipe, at the "
+                        "output section: a left edge drag at 3000, 5200 ms; setstack, at the output section: a bottom "
+                        "edge drag to y 500 at 3000 with VOL+ at 3100 and the key below Play at 3300, 5600 ms; "
+                        "setvalue and setdraft: "
+                        "Settings at 600, the SAVER or REPLAYGAIN pivot at 2000, the row at 3400 and a pick at 4800, "
+                        "7000 ms; setstep and setstepback: Settings at 600, the CROSSFADE pivot at 2000, the row at "
+                        "3400, VOL+ at 4400 and 4700 and a tap at x 360, y 312 or an edge swipe at 5400, 7000 ms; "
+                        "setabout, with what's new set: Settings at 600, the ABOUT pivot at 2000, the row at 3400, a "
+                        "pick of what's new at 4800 and edge swipes at 6400 and 7800, 9200 ms; setswapclose, with "
+                        "what's new set: the same to the ABOUT row, an edge swipe at 4800, what's new opened by the "
+                        "app at 5100 and an edge swipe at 6600, 8000 ms; setfolders: the same to the FOLDERS row and "
+                        "edge swipes at 4800 and 6200, 7600 ms; setthrough, with the through list Road Trip.m3u8: the "
+                        "same to the PLAY THROUGH row, a pick of PLAYLIST at 4800 and a pick at 7000, 9600 ms; "
+                        "setnotices: four two line notices 1200 ms apart from 600, 6400 ms; setnames: eleven notices "
+                        "with a very long given name 1200 ms apart from 600, 14400 ms; "
+                        "setstale: the same to the SAVER row, the sheet's seq taken at 4400, an edge swipe at 4800, "
+                        "the row again at 6200, an answer with the taken seq at 7600 and an edge swipe at 8600, 9400 "
+                        "ms; setaboutclose, with the shots' system: the same to the ABOUT row and a signed update "
+                        "ready at 4800, 7000 ms; setswitch: Settings opened by the app at 600, the STYLE pivot at "
+                        "2000, the row at 3400, a pick of FUNE at 4800, then the base UI's Settings opened at 8000, "
+                        "five taps to its display pivot from 8800, the STYLE row at 12400 and its RAIL row at 13200, "
+                        "15800 ms; the next "
+                        "eleven set STYLE by the prefs, FUNE then RAIL, at the times given; switchnp, on Now Playing: "
+                        "600, PlayDouble at 3000 and 4000, 6400 ms; switchscroll: a drag 300 px up at 0, 900 and 2700, "
+                        "4600 ms; switchboot, with fune in the shot word, which starts in the base UI: RAIL at 600, "
+                        "2600 ms; switchscan, the same with a library reload 200 ms after the rail's entrance starts, "
+                        "2600 ms; switchback: FUNE at 600, RAIL at 900, the power key held at 950, a tap beside the menu "
+                        "at 1800, FUNE at 2600, RAIL at 4200, FUNE at 4340, the power key held at 4380 and a tap beside it "
+                        "at 5200, 6400 ms; switchrx: the receiver page at 600, 1800 and 5200, 9000 ms; switchmid, from "
+                        "Albums: a tap on album row 1 at 600, 700 and 4400, 6800 ms; switchkeys: hold off at 0, VOL+ "
+                        "at 200, 600, Next at 900, VOL+ at 1000, a tap at x 340, y 640 at 1100, 3000, Next at 3200, "
+                        "VOL+ at 3950 and hold on at 4000, 5600 ms; switchland: 600, the power key held at 900, a "
+                        "tap beside the menu at 1800, 2600, the screen off at 3500 and on at 4200, FUNE at 5000 and USB "
+                        "storage from 5300 to 6300, 7200 ms; switchask: 600, a signed update ready at 900, its NO "
+                        "row at 2600, 3400 and a low battery at 3800, 6000 ms; switchground: 600 with BACKGROUND "
+                        "BLACK and 2600 with GRAY, 4800 ms; setnarrow: "
+                        "Settings at 600, the SAVER pivot at 2000, Play pressed at 3400 and held at 3800 and an edge "
+                        "swipe at 5400, 7000 ms; setbalance: Settings at 600, the BALANCE pivot at 2000, the row at "
+                        "3400, VOL+ at 4400, a tap at x 360, y 792 at 5000, the row at 6400, VOL+ at 7400, an edge "
+                        "swipe at 8000, the row at 9400, Play pressed at 10400 and held at 10800 and that tap at "
+                        "12000, 12600 ms; setbalancehdr: the same to the BALANCE row, VOL+ at 4400 and the header at "
+                        "5000, 6400 ms; setbalancepush: the same, VOL+ at 4400 and the receiver page pushed by the "
+                        "app at 5000, 7000 ms; setclock: the same to the DATE AND TIME row, field 1 at 4800, VOL+ at "
+                        "5600, field 3 at 6400, VOL+ at 7200, a tap at x 360, y 1100 at 8000 and an edge swipe at "
+                        "9000, 10600 ms; setzone, with the zone at Auckland: the same to the DATE AND TIME row, the "
+                        "zone row at 4800, New Zealand at 6400, an edge swipe at 7800, New Zealand at 9200, its other "
+                        "city at 10600 and an edge swipe at 12200, 13600 ms; sethold: the same to the HOLD row, its "
+                        "volume keys row at 4800 and an edge swipe at 6200, 7600 ms; "
+                        "setrows, with signin in the shot word: Settings at 600, "
+                        "streaming turned on by the app at 1000, the connect pivot at 2000, off at 3400 and on at "
+                        "4800, Play "
+                        "pressed at 6600 and held at 7000, streaming off at 7800 and an edge swipe at 9000, 10400 ms; "
+                        "setguard, with rxstay in the shot word: a phone with audio at 300, an edge swipe at 600, the "
+                        "header at 2400, a touch at x 340, y 96 held from 2800 to 4900, the receiver page pushed by "
+                        "the app at 7000, an edge "
+                        "swipe at 8400 and Play pressed at 9000, held at 9400, held long at 11000 and lifted at 11100, "
+                        "12000 ms; setdrops: Settings at 600, a bottom edge swipe at 3400, Settings at 5000 and an "
+                        "edge swipe at 7800, 10800 ms; "
+                        "setask, with the shots' system, rescan and rebuild: Settings at 600, the RESCAN LIBRARY "
+                        "pivot at 2000, the row held from 3400 to 4200, NO at 5400, the row held from 6800 to 7600 and "
+                        "YES at 8800, 11000 ms; setasktap: the same to the ask, YES at 5400 and a tap at the held "
+                        "row's place at 5500, 7600 ms; setaskstale: the same to the ask, its seq taken at 5000, an "
+                        "answer with the seq before it and one with a word off its row at 5400 and NO at 6400, 8000 "
+                        "ms; setlong, with the shots' system: a signed update with sixteen versions of changes ready "
+                        "at 600, a drag at x 340 from y 900 to 500 in 25 moves at 3400 and NO at 5600, 7400 ms; "
+                        "setaskmove, with the shots' system: Home's Music item at 600, a signed update ready at 650, "
+                        "a tap at x 360, y 1200 at 1700 and NO at 3600, 5400 ms; setaskswipe: the same start, an edge "
+                        "swipe at 1700 and one at 2800, 5400 ms; setaskhold: the same start, an 800 ms hold at x 360, "
+                        "y 1200 at 1700 and one at 3000, 5000 ms; setcheck, with the shots' system: "
+                        "Settings at 600, the CHECK CARD pivot at 2000, the row at 3400, NO at 5400, the row at 6800 "
+                        "and YES at 8800, 11000 ms; the keyboard cases, with the dev keyboard, open Settings at 600, "
+                        "the row's pivot at 2000 and the row at 3400; setkbd: KEYBOARD TEST, h and i at 4800 and "
+                        "5200, done at 6000, 8400 ms; setdiscard: KEYBOARD TEST, h at 4800, cancel at 5400, NO at "
+                        "6800, cancel at 9000 and YES at 10400, 12600 ms; setclockkbd: DATE AND TIME, the hour at "
+                        "4800 and again at 5600, 1 and 2 at 7000 and 7300, done at 8000, 11600 ms; setbalancekbd: "
+                        "BALANCE's value at 4600, delete three times, minus, 1 and 1 from 5800 to 6800, done at 7200, "
+                        "refused, delete at 8600 and done at 9000, 11400 "
+                        "ms; setnothing, with none and pic in the shot word: NOTHING PLAYING, its PICTURE at 4800, the "
+                        "pick dragged down at 6400 and 7600, NONE at 9000, the fourth picture at 9800, an edge "
+                        "swipe at 10800, TEXT at 12200, h, i and done from 13600 to 14600 and edge swipes to Home at "
+                        "16200, 17600 and 19000, 20800 ms; setnothingnone, with none in the shot word and no "
+                        "Pictures folder: PICTURE at 4800, NONE at 6400 and an edge swipe at 8000, 9400 ms; "
+                        "setholdnone: Settings at 600, the SAVER pivot at "
+                        "2000 and the row held from 3400 to 4200, a hold that opens nothing, 5400 ms; "
+                        "the connect cases, on a board with Wi-Fi, open Settings at 600, the row's pivot at 2000 and "
+                        "the row at 3400 and log App::secrets' rects; setwifi: Networks at 4800, the connected row at "
+                        "6200, info at 7400, an edge back at 8800, the row at 10000, forget at 11200, NO at 12800, a "
+                        "secured network at 14400, eight keys from 16000 to 17680, show at 18200, hide at 19000, "
+                        "cancel at 19800, NO at 21200, done at 23200, an edge back at 24800, Saved at 26200 and an "
+                        "edge back at 27600, 29200 ms; setweb: the account at 4800, info at 6000, an edge back at "
+                        "7600, the browsers at 9000, a browser at 10200, an edge back at 11600, the trash at 12800, "
+                        "empty trash at 14000, NO at 15400, the changes at 16800, an edge back at 18200, a pairing "
+                        "code at 19400, NO at 21400, an edge back at 23000 and NO at 24600, 27200 ms; setpair: YES at "
+                        "4800, the window open at 5400, an edge back at 7400, the window shut at 8000, the device's "
+                        "row at 9400, NO at 10800 and an edge back at 12200, 13800 ms; the setbt cases open the "
+                        "Bluetooth page at 600 and log its pivot, the guard's note and the count and kind of the "
+                        "commands sent; setbt: two headphones and three found, their list at 2000, the search row at "
+                        "3400, searching at 3800, an edge back at 5200, the search over at 5600, the first headphones "
+                        "held from 6800 to 7600, forget at 8400, the header at 10000, the settings at 11200 and an "
+                        "edge back at 12400, 13600 ms; setbtphone: a phone playing, its page at 2000, its art at "
+                        "3400, not connected at 4600, back at 5800, the second phone held from 6800 to 7600, an edge "
+                        "back at 8200, the art at 9200 and edge backs at 10400, 11600 and 12800, the last over the "
+                        "guard, 14000 ms; setbtleave: an edge back at 2000, the phone's page at 2500, Play pressed at "
+                        "3300, held at 3700, held long at 5300 and lifted at 5400, 9000 ms; setbtpair: the pairing "
+                        "page at 2000, the player's name at 3400, the window open at 3800, an edge back at 6000, the "
+                        "window shut at 6400, the name at 7600, open at 8000, a phone connected at 10000 and an edge "
+                        "back at 12200, 13600 ms; setbteq: the EQ at 2000, its third column at 3600, VOL+ at 4400, "
+                        "edge backs at 5400 and 6600, the settings at 8000, the codec at 9400, AAC at 10600 and an "
+                        "edge back at 12400, 13800 ms; setsignin: the service's sign "
+                        "in at 5000, its code at 6400, done at 8000, the line at 9600 and an edge back at 11200, "
+                        "12600 ms; "
+                        "the scrob cases, on a board with Wi-Fi, open Settings at 600 and the LAST.FM pivot at 2000 "
+                        "and log the rects App::secrets answers with the sign in's state; scrobweb: ListenBrainz "
+                        "refused, its row at 3400, sign in to the web page at 5000 and an edge back at 7000, 8400 "
+                        "ms; scrobrows: the rows signing "
+                        "in at 3400, with users at 4400, refused and waiting at 5400, paused at 6400 and signed in on "
+                        "the phone at 7400, the LAST.FM row at 8600 and an edge swipe at 10000, 11600 ms; scrobout, "
+                        "with the account refused: the LAST.FM row at 3400, its sign in at 5000, an edge swipe at "
+                        "6600, the row at 8200, its sign out at 9600, NO at 11000, the row at 12400, its sign out at "
+                        "13800, YES at 15200 and the rows signed out at 15900, 17000 ms; scrobsign: the LAST.FM row "
+                        "at 3400, its code at 4200 with 602 s left and the sign in done at 8600, 13000 ms; scrobfail: "
+                        "the same row, its code at 4200 with 1200 ms left, the line tapped at 6800, no network at "
+                        "8000, the line at 9200, cancelled at 10600 and Cancel at 12000, 13600 ms; scrobover, from "
+                        "Home with album row 1 playing: the same row, its code at 4200 with 9400 ms left, VOL+ at "
+                        "5400, a notice at 6600, Next at 9800, Play pressed at 12200 and held at 12600, a tap at x "
+                        "300, y 640 at 14600, the line at 16000, a code at 17000 and an edge swipe at 18600, 20400 "
+                        "ms); "
+                        "npback, from Home with album row 1 playing: the cover at 600, an edge back at 1900, Music at "
+                        "3100, Songs at 4000, a headset's double press at 4900, edge backs at 6200 and 7400, Albums at 8400, an "
+                        "album at 9300, a headset's double press at 10300 and a left edge drag held at 200 and 500 px from 11600, "
+                        "14400 ms; stackdeep, from Music: Albums at 600, an album at 1800, a bottom edge drag at 3600 "
+                        "taken back at 4700 and one to the end at 6200, 8600 ms; ringmove, from Albums with the next "
+                        "albums queued: Next at 600 and 2600 and a drag up at 2750, 4800 ms; tabswap, from Albums "
+                        "with album row 1 playing: hold off at 0, VOL+ at 600, Next at 1400, a notice at 2400, hold "
+                        "on at 4200 and off at 6200, 8000 ms; playsign: Play at 600 and 1500 on Now Playing, an edge "
+                        "back at 2800 and Play at 4200 and 5100 on Home, 6600 ms; swipeout: EQ two pages deep, left "
+                        "edge drags at y 240, 640 and 1100 at 6000, 7600 and 9200, Albums at 11500, a drag taken back "
+                        "at 12600 and one to the end at 14600, 16200 ms; the cases eqpre, askcolumn and swipeout open "
+                        "EQ as seteq does; eqpre, from -14 dB: PREAMP at 6200, a drag up the rail at 7200, VOL- at "
+                        "8400 and a "
+                        "tap away at 9400, 11000 ms; askcolumn, with the shots' system: a band's column at 6200, a "
+                        "signed update ready at 7400, NO at 9400, PREAMP at 10600, the built in ask at 11400 and NO "
+                        "at 13200, 14600 ms; askpull, with the shots' system: the pull down at 600, a signed update "
+                        "ready at 1800, NO at 3400, the power key held from 4800, the built in ask at 7600 and NO at "
+                        "9400, 10800 ms; asktwo, with the shots' system: a signed update ready at 600, the built in "
+                        "ask due at 1800, NO at 2600, the import ask due at 4000 and NO at 4800 and 6800, 8200 ms; "
+                        "askbtplay and askbtusb: the question before music starts while a phone is kept, or before "
+                        "USB audio, at 600 and Cancel at 3000, 5200 ms; "
+                        "asklong, with the shots' system: an update with sixteen versions of changes at 600, four "
+                        "flings from 2200 and NO at 6600, 8000 ms; askcode: a pairing code at 600 and NO at 3000, "
+                        "4600 ms; asklocked, SCREEN LOCK on: a pairing code at 600, the screen off at 2000 and on at "
+                        "2600, a tap on the lock at 3400, the lock pulled up at 4600 and NO at 7000; a second code at "
+                        "8000, off at 9000 and on at 9600, the code taken back at 10200 and the lock up at 11000; off "
+                        "at 12400 and on at 13000, a third code at 13600, the lock up at 14600 and NO at 16800, 18000 "
+                        "ms; openplay: the shared play of the first album at 1800 as a service row asks it, a "
+                        "pairing code at 3600 and NO at 5400, 6800 ms; asksheet, with the shots' system: FORMAT at "
+                        "3400, its other row at 4800, a tap beside the ask at 6400, an edge back at 7800, DATE AND "
+                        "TIME at 9700, the hour's keys at 11800, 1 and 2, an edge back at 14000, YES at 15600 and the "
+                        "hour's keys again at 18000, 20600 ms; kbtap: KEYBOARD TEST, h held 90 ms at 4800, e and l 60 "
+                        "ms apart at 5600, 7400 ms; kbaccent: KEYBOARD TEST, e held from 4800, a slide to its first "
+                        "accent at 5900 and to the second at 6600, the lift at 7400, 8400 ms; "
+                        "bookplace, from Audiobooks with two books started: the first row at 600 and an edge back at "
+                        "2200, 3600 ms; "
+                        "heardrise, heardrest, heardtap, heardscroll, heardhold and pullheard: the Music "
+                        "page with the most played albums (mostN sets how many), in and out, a cover tapped, the "
+                        "last row, a hold and the quick menu over it; "
+                        "pullreceiver: the quick menu pulled to its Bluetooth list with one known phone, Receiver "
+                        "tapped at 2400, the list again at 4000 and Pair a device at 5800, 8000 ms; "
+                        "pushlow: Settings opened from a scrolled Home, 4200 ms; coversunk: Music, Albums "
+                        "and an album opened, each from a row that sank under the finger, 5200 ms; coverrow and "
+                        "coverdeep: an album opened from a middle row and from a scrolled list, and back, 3600 and "
+                        "5200 ms; coverkey: Now "
+                        "Playing opened by the key from Settings, and back, 4600 ms; upnp, uplist, uplow and upalbum: "
+                        "Home by a slow swipe up from Now Playing, from Albums with the playing row near the top and "
+                        "low, and from the playing album, 2800 ms; upblocks from Settings, 4200 ms; "
+                        "eqtint: a song change on the EQ page under DYNAMIC COLOR, 8600 ms; "
+                        "npplay: on Now Playing Play at 600 and 1600, twice at 2600 and 3060 and twice fast at "
+                        "4400 and 4560, 6200 ms; homeplay: on Home Play at 600, 1600 and 2060, 3600 ms; "
+                        "eqprevol, from -14 dB: VOL+ at 6000, PREAMP over it at 6900, VOL- at 7600, a tap away at 8600 "
+                        "and VOL+ at 8700, 11600 ms; eqaway, eqawaypre and eqawaycol: a band, PREAMP or a column at "
+                        "6000, a tap on MODE at 7000 that only lets it go and one at 8000 that opens it, 10000 ms; "
+                        "eqswipe: a band at 6000, a left edge drag held at x 330 from 7000 to 8000 and on, the page "
+                        "again at 9200, PREAMP at 10400 and an edge drag at 11200, 13400 ms; "
+                        "eqcurve, eqpoint, eqlift, eqtype, eqadd, eqscale, eqgraphic and eqpush: a band chosen, "
+                        "pulled, its Q and PREAMP set, a band pulled and let go, close bands tapped at one place, a "
+                        "band's type, bands added, removed and none, a band under -12 dB, the graphic EQ and the "
+                        "page in, back, in and up, from Settings, "
+                        "15000, 11400, 9600, 13000, 16000, 12000, 9400 and 11600 ms; "
+                        "volsong, volsonglow and volbright: Now Playing's rail from the song to the volume and back, "
+                        "quiet, loud and over the quick menu's brightness, 5000, 5000 and 6400 ms; "
+                        "sweepback, over 15 more playlists: Playlists at 600, its second row at 1800, an edge back at "
+                        "3200, a finger down the letters at 4400 and up them at 5800, the same row at 8000, edge backs "
+                        "at 9400 and 10600, Music at 11800, Artists at 13000 and the same with its second row from "
+                        "14200 on, 23400 ms; "
+                        "sweepsongs, sweepfast and sweepartists: a finger down the edge of Songs to the last letter "
+                        "and back, a fast one, and one down Artists, 7600, 3000 and 4600 ms; "
+                        "backhome: Home from Music by a slow swipe from the right edge, 3600 ms; upsong from "
+                        "Songs with the playing song in the middle, 5400 ms; uplet: let go early, 2600 ms; "
+                        "facerise, facerest, facealbum, facesong, facehold, facepin and pullface: an artist's "
+                        "page with its picture (photos, smallphotos under 624 px) and its songs by album; "
+                        "nonerest, nonehome, nonecover, nonesong and queueheard: Now Playing with nothing playing, "
+                        "opened from Home, a cover and a song tapped, and what was heard at a queue's end; "
+                        "devrest, devtap, devmany and devnone: the Bluetooth page with its devices, one tapped, more "
+                        "than fit and none; "
+                         "walka and walkb: a walk of the whole UI in two halves, 41600 and 51800 ms; walkc: "
+                        "Music scrolled, the right edge, an artist with a photo, Now Playing with nothing "
+                        "playing, three swipes up and a Bluetooth device, 27400 ms; "
+                        "volcap the volume set to the top at 500 ms and a VOL+ at 1000; swap SWAP KEYS turned on at 500 ms; sleep999 a 999 min bedtime timer started at 500 ms; prevhold Prev pressed at 1100 and held at 1500; nextdown and playdown Next or Play pressed at 1100 with no hold; pagetap taps on the open Settings page: header its header word at 2000; pivot:NAME eight taps 800 ms apart from 2000, each on the pivot label NAME once it is wholly on screen, else on the last wholly shown label before it; row:style or row:wifi the same steps to the display or connect pivot, then the STYLE or wi-fi row at 8400, wifi with the shots' Wi-Fi model set at 500; sheet:K those, then value sheet row K at 9200; each point taken from the page's own layout, inside the screen and checked against the page's own hit test; mix the first track of each of the 8 album rows from N queued in place of row N's tracks; onalbums Albums under the screen opened; runN N frames at 60 fps from 600 + MS; DIR the folder the folders screen opens; empty no play history; recentK the first tracks of the K album rows after N in the play history, the one right after N played last; mostK with recentN counts K of those albums as played 2 to K + 1 times, in an order of their own, the others once; aheadP plays rows 2 to P + 1 after N again after them, so the row right after N stands at place P; twinK adds the second song of the album K rows after N, played before every other one, and twinKatP right after P songs that follow its album's first in the list; ownK adds album row N's third song at place K; pinsN pins N items, a song, an album and an artist in turn from album row N + 10, and with no pinsN word nothing is pinned; pinsame pins the album row after N, its first song and its artist; pinbare pins the first album with no picture and plays its first song; photos stores a photo for every other artist with an album, from the first, two pictures in turn; toend drags Home to its end from 700, resting by 2800; play keeps it playing; phone a phone's track, art with the phone's art; web, rx and signin a Web UI, receiver or sign in take and its leave, webidle a Web UI take and its idle close after 30 min, rxstay a receiver take that stays, with no sign in; pic, gone, text, long and sub set the nothing playing card: a picture copied into the card's Pictures folder, a picture name not on the card, TEXT, a long TEXT, SUBTEXT; dynamic DYNAMIC COLOR on from the start, else off; rolehex the shown roles' hex and contrasts written to SHOT.keys.txt, one line after the shot word; bootblack BACKGROUND BLACK set before the start); "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT on, a speed300 field the slower CHARGE SPEED, a holdnone, holdpower, holdmost or holdall field what HOLD locks, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
@@ -16406,7 +19429,8 @@ std::string fonts_dir();
                                        "askdiscard", "asklockclock", "asklockvol", "askhold", "askstorage", "askclose",
                                        "askclosetap", "askclosepin", "askclosepintap", "askstoretap", "askstoredouble"};
     auto ask_at = std::find_first_of(f.begin() + 1, f.end(), std::begin(asks), std::end(asks));
-    bool switch_rx = std::find(f.begin() + 1, f.end(), "switchrx") != f.end();
+    bool switch_rx = std::find(f.begin() + 1, f.end(), "moves") == f.end() &&
+                     std::find(f.begin() + 1, f.end(), "switchrx") != f.end();
     bool switch_ui = switch_rx || std::find(f.begin() + 1, f.end(), "switchui") != f.end();
     int switch_at = -1;
     if (ask_at != f.end()) {
@@ -16428,7 +19452,21 @@ std::string fonts_dir();
             app.set_sys(&shot_sys);
         auto item = [&](int t0, const std::string& name, int hold) {
             auto y = std::make_shared<fx>(-1);
-            acts.push_back({t0, [&app, &broken, name, y](int t) {
+            auto down = std::make_shared<Event>(Event{Ev::TouchUp});
+            acts.push_back({t0, [&app, &broken, name, y, down](int t) {
+                                if (app.shot_ask_drawn()) {
+                                    Rect b = app.shot_ask_rect(name);
+                                    int r = b.empty() ? -1 : app.shot_ask_item(name);
+                                    fprintf(stderr, "funeos: shot ask item %s style row %d\n", name.c_str(), r);
+                                    if (b.empty()) {
+                                        broken = true;
+                                        return;
+                                    }
+                                    *down = std_event({Ev::TouchDown, t, fx_div(fx_int((b.x0 + b.x1) / 2), tok::u),
+                                                       fx_div(fx_int((b.y0 + b.y1) / 2), tok::u)});
+                                    app.event(*down, t);
+                                    return;
+                                }
                                 const std::vector<std::string>& d = app.dialog_items();
                                 auto it = std::find(d.begin(), d.end(), name);
                                 int i = it == d.end() ? -1 : (int)(it - d.begin());
@@ -16444,9 +19482,15 @@ std::string fonts_dir();
                                 app.event({Ev::TouchDown, t, canvas_w() / 2, cy}, t);
                             }});
             if (hold >= 0)
-                acts.push_back({t0 + hold, [&app, y](int t) {
-                                    if (*y >= 0)
+                acts.push_back({t0 + hold, [&app, y, down](int t) {
+                                    if (down->kind == Ev::TouchDown) {
+                                        Event e = *down;
+                                        e.kind = Ev::TouchUp;
+                                        e.ms = t;
+                                        app.event(e, t);
+                                    } else if (*y >= 0) {
                                         app.event({Ev::TouchUp, t, canvas_w() / 2, *y}, t);
+                                    }
                                 }});
         };
         auto scrim = [&](int t0, int hold) {
@@ -16952,6 +19996,19 @@ std::string fonts_dir();
     if (!write_png(path, p.screen())) {
         fprintf(stderr, "funeos: cannot write %s\n", path.c_str());
         return 1;
+    }
+    if (kind == "style" && sf_has("rolehex")) {
+        bool png = path.size() > 4 && path.compare(path.size() - 4, 4, ".png") == 0;
+        std::string keys_path = (png ? path.substr(0, path.size() - 4) : path) + ".keys.txt",
+                    keys_text = screen + " " + app.shot_style_keys() + "\n";
+        FILE* kf = fopen(keys_path.c_str(), "w");
+        bool ok = kf && fputs(keys_text.c_str(), kf) >= 0;
+        if (kf && fclose(kf) != 0)
+            ok = false;
+        if (!ok) {
+            fprintf(stderr, "funeos: cannot write %s\n", keys_path.c_str());
+            return 1;
+        }
     }
     printf("funeos: %s phase %s overlay %d focus %d tracks %u -> %s\n", screen.c_str(), phase_name(app.phase()),
            (int)app.overlay(), app.focus(), snap ? snap->tracks() : 0, path.c_str());
@@ -18153,7 +21210,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     {
         Prefs fit = prefs.get();
         bool audio = fit_audio(fit, prefs.read()), priority = fit_priority(fit, prefs.read(), jack.detects());
-        bool ground = fit_background(fit, prefs.read()), styled = fit_style(fit, style_faces);
+        bool ground = fit_background(fit, prefs.read()), styled = fit_style(fit, style_faces, prefs.read());
         if (audio || priority || ground || styled)
             prefs.fit(fit);
     }
@@ -18607,6 +21664,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_mem_probe([] { return anon_swap_kb(); });
     app.saver_walk(FD_DEV_FLAG(dev_dir, "saverorder"));
     app.saver_collide(App::saver_collides() && FD_DEV_FLAG(dev_dir, "savercollide"));
+#if FD_DEVCTL
+    if (FD_DEV_FLAG(dev_dir, "holdmark"))
+        app.style_holdmark();
+#endif
 #if FD_DEVCTL
     DragFeed drag;
     std::string drag_path = dev_dir + "/drag";
@@ -19701,7 +22762,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             ident.log().audible(player.playing());
         fonts.set_copy_hold(app.copy_hold());
         in.set_power_immediate(!app.screen_on());
-        in.set_power_short(app.lyrics_key());
+        in.set_power_short(app.power_tier());
         in.set_power_wake(!app.prefs().power_menu);
         panel_gamma.user(wb_gains(app.prefs().wb));
         in.set_swap(app.prefs().swap_keys);
@@ -21079,7 +24140,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         bool wake = app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000);
 #endif
         bool drawn = !still && (frame || want_frame);
-        const char* term = (board::kBoostMotionOnly && anim) || (kGpuFloorOn && drawn) ? app.motion_term() : nullptr;
+        bool idles = false;
+        const char* term =
+            (board::kBoostMotionOnly && anim) || (kGpuFloorOn && drawn) ? app.motion_term(&idles) : nullptr;
 #ifdef FD_SCREEN_OFF_IDLE
         if constexpr (board::kCpuBoost)
             boost_frame(boost, now_ns() / 1000000, boost.start_held(now_ns() / 1000000, player.start_busy()) || sliced,
@@ -21090,7 +24153,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                         drawn, app.move_boost(), term != nullptr);
 #endif
         if constexpr (kGpuFloorOn)
-            gpu_floor.tick(now_ns() / 1000000, drawn && !app.frames_cpu() ? term : nullptr);
+            gpu_floor.tick(now_ns() / 1000000, drawn && !idles && !app.frames_cpu() ? term
+                                               : app.pictures_wait()                ? "page wait"
+                                                                                    : nullptr);
         bool drew = false;
         auto draw_frame = [&](int64_t target, bool woke) {
             std::string ph = stats_label(app, nms);

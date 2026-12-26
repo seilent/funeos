@@ -31,7 +31,7 @@ void UsbDacPage::start()
     mix_.set(kOne);
 }
 
-Rect UsbDacPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
+Rect UsbDacPage::content_rect() const { return {0, px(tok::page_contentTop), canvas_px(), px(content_bottom())}; }
 
 void UsbDacPage::open(int64_t now)
 {
@@ -513,7 +513,7 @@ Rect UsbDacPage::row_rect(int i, int pad) const
 {
     if (i < 0 || i >= (int)rows_.size())
         return {};
-    return Rect{0, row_px(i) - pad, kPortraitW, row_px(i + 1) + pad}.intersect(kScreen);
+    return Rect{0, row_px(i) - pad, canvas_px(), row_px(i + 1) + pad}.intersect(kScreen);
 }
 
 uint64_t UsbDacPage::row_stamp(int i) const

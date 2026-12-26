@@ -439,6 +439,27 @@ size_t cluster_next(const TextLayout& l, size_t p, size_t end)
     return q;
 }
 
+std::string ellipsis_cut(Fonts& f, const TextStyle& st, const TextLayout& l, std::string_view s, size_t from,
+                         int width64)
+{
+    constexpr const char* kEllipsis = "\xE2\x80\xA6";
+    std::string probe;
+    int room = width64 - f.width64(st, kEllipsis);
+    size_t cut = from;
+    for (size_t p = from; p < s.size();) {
+        size_t q = cluster_next(l, p, s.size());
+        probe.assign(s.substr(from, q - from));
+        if (f.width64(st, probe.c_str()) > room)
+            break;
+        cut = q;
+        p = q;
+    }
+    while (cut > from && s[cut - 1] == ' ')
+        cut--;
+    probe.assign(s.substr(from, cut - from));
+    return probe + kEllipsis;
+}
+
 size_t wrap_lines(std::vector<std::string>& out, Fonts& f, const TextStyle& st, std::string_view s, int width64,
                   size_t max_lines)
 {

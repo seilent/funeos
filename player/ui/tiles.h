@@ -174,7 +174,34 @@ public:
     void log_panes() const;
     std::string sizes() const;
     const Image* track(uint32_t track, int px, SvcArtPrio prio = SvcArtPrio::Now, SvcArtState* svc = nullptr);
-    CoverTile cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key);
+    CoverTile cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key, bool* lost = nullptr);
+    bool lost(uint32_t id, bool track, int px);
+    bool own_art(uint32_t track)
+    {
+        ArtSource song, album;
+        return track_sources(track, song, album) && album.kind != ArtKind::None;
+    }
+    void show_photos(bool on)
+    {
+        photo_rev_ += on != photos_on_;
+        photos_on_ = on;
+    }
+    uint32_t photo_rev() const { return photo_rev_; }
+    uint64_t photo_id(uint64_t artist) const;
+    const Image* photo(uint64_t id, int px, CoverTile* cover = nullptr);
+    bool photo_lost(uint64_t id, int px) const;
+    int photo_side(uint64_t id) const
+    {
+        auto s = sides_.find(id);
+#ifndef FD_ALSA
+        if (s != sides_.end() && shot_side)
+            return shot_side;
+#endif
+        return s == sides_.end() ? -1 : s->second;
+    }
+#ifndef FD_ALSA
+    static inline int shot_side = 0;
+#endif
     bool first(uint32_t track, int px);
     bool take_first() { return std::exchange(first_done_, false); }
     struct LandedList {
@@ -324,9 +351,23 @@ public:
         return !cover_card_ && track != kNone && track == cover_track_ &&
                (cover_slot_.held || cover_slot_.want == cover_slot_.failed);
     }
+    bool photo_ask(uint64_t id, int px);
+    std::shared_ptr<const Image> photo_slot(uint64_t id) const
+    {
+        return id && id == cover_photo_ ? cover_slot_.img : nullptr;
+    }
+    bool photo_slot_lost(uint64_t id) const
+    {
+        return id && id == cover_photo_ && (cover_slot_.held || cover_slot_.want == cover_slot_.failed);
+    }
     bool card_ask(const std::string& name, int px);
     std::shared_ptr<const Image> card_slot() const { return cover_card_ ? cover_slot_.img : nullptr; }
     bool card_lost() const { return cover_card_ && (cover_slot_.held || cover_slot_.want == cover_slot_.failed); }
+    bool card_none() const
+    {
+        const Slot& s = cover_slot_;
+        return cover_card_ && s.want && s.want != s.failed && !s.asked && !s.held && !s.capped && !s.wait && !s.img;
+    }
     uint64_t cover_held() const { return cover_slot_.held ? cover_slot_.want : 0; }
     long cover_need_kb() const { return std::max(cover_slot_.ask.need, cover_slot_.room); }
     void cover_retry();
@@ -475,6 +516,10 @@ private:
     std::unordered_map<uint32_t, TrackArt> tracks_;
     uint64_t tracks_use_ = 0, tracks_lost_ = 0;
     std::vector<CoverNote> covers_;
+    std::vector<ArtPhoto> photos_;
+    std::unordered_map<uint64_t, int> sides_;
+    uint32_t photo_rev_ = 0;
+    bool photos_on_ = false;
     std::unordered_multimap<uint64_t, uint32_t> cover_albums_;
     std::string card_dir_;
     std::unordered_map<uint64_t, Entry> map_;
@@ -490,6 +535,7 @@ private:
     std::shared_ptr<std::atomic<uint32_t>> charge_ = tile_charge();
     Slot slot_, cover_slot_;
     uint32_t cover_track_ = kNone;
+    uint64_t cover_photo_ = 0;
     bool cover_card_ = false;
     std::string card_name_;
     uint64_t frame_ = 1, mark_ = 0, rev_ = 0, gen_ = 0, stops_ = 0, dry_mark_ = ~0ull, dry_rev_ = ~0ull;

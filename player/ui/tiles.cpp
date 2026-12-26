@@ -65,6 +65,16 @@ constexpr uint32_t track_sizes()
     return w;
 }
 
+constexpr uint32_t photo_sizes()
+{
+    uint32_t w = 0;
+    for (int i = 0; i < kThumbCount; i++)
+        if (kThumbSizes[i] == std_px(kGridTile) || kThumbSizes[i] == std_px(tok::tileL))
+            w |= 1u << i;
+    return w;
+}
+constexpr uint32_t kPhotoSizes = photo_sizes();
+
 std::vector<CoverNote>::iterator cover_at(std::vector<CoverNote>& v, uint64_t key, bool area)
 {
     return std::lower_bound(v.begin(), v.end(), std::make_pair(key, area), [](const CoverNote& n, auto k) {
@@ -789,16 +799,19 @@ bool TileCache::lands_service(const LandedList& l, const std::string& id, const 
     return l.match(key(s, px));
 }
 
-CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key)
+CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key, bool* lost)
 {
+    if (lost)
+        *lost = false;
     tile = nullptr;
     key = 0;
     ArtSource src, album;
     if (remote_track(track)) {
         std::string id, ref;
+        SvcArtState st = SvcArtState::Missed;
         if (!phone_ready(track, px, src) &&
-            (!remote_ || !remote_(track, id, ref) || !svc_ready(id, ref, px, SvcArtPrio::Queue, src)))
-            return CoverTile::None;
+            (!remote_ || !remote_(track, id, ref) || !svc_ready(id, ref, px, SvcArtPrio::Queue, src, &st)))
+            return lost && st == SvcArtState::Wanted ? CoverTile::Wait : CoverTile::None;
     } else if (!track_sources(track, src, album)) {
         return CoverTile::None;
     }
@@ -825,7 +838,63 @@ CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile,
     auto own = map_.find(this->key(src, px));
     bool wait = pending_.count(this->key(src, px)) || (own != map_.end() && late(own->second)) ||
                 (album.kind != ArtKind::None && album_for(src, px) && pending_.count(this->key(album, px)));
-    return wait || (probe_ && own == map_.end()) ? CoverTile::Wait : CoverTile::None;
+    if (wait || (probe_ && own == map_.end()))
+        return CoverTile::Wait;
+    if (lost) {
+        *lost = remote_track(track) ? own != map_.end() && !own->second.ok : this->lost(track, true, px);
+    }
+    return CoverTile::None;
+}
+
+bool TileCache::lost(uint32_t id, bool track, int px)
+{
+    ArtSource src, album;
+    if (track && !remote_track(id) && track_sources(id, src, album)) {
+        auto e = map_.find(key(src, px));
+        if (e == map_.end() || e->second.ok)
+            return false;
+        auto a = album.kind != ArtKind::None ? map_.find(key(album, px)) : map_.end();
+        return album.kind == ArtKind::None || (a != map_.end() && !a->second.ok);
+    }
+    const ArtSource* s = track ? nullptr : source(id);
+    if (!s || s->kind == ArtKind::None)
+        return false;
+    auto e = map_.find(key(*s, px));
+    return e != map_.end() && !e->second.ok;
+}
+
+uint64_t TileCache::photo_id(uint64_t artist) const
+{
+    auto p = std::lower_bound(photos_.begin(), photos_.end(), artist,
+                              [](const ArtPhoto& a, uint64_t k) { return a.artist < k; });
+    return photos_on_ && p != photos_.end() && p->artist == artist ? p->id : 0;
+}
+
+const Image* TileCache::photo(uint64_t id, int px, CoverTile* cover)
+{
+    if (cover)
+        *cover = CoverTile::None;
+    auto p = std::find_if(photos_.begin(), photos_.end(), [id](const ArtPhoto& a) { return a.id == id; });
+    if (p == photos_.end())
+        return nullptr;
+    ArtSource s;
+    s.id = id;
+    s.photo = p->artist;
+    s.kind = ArtKind::Jpeg;
+    s.want = kPhotoSizes;
+    bool failed = false;
+    const Image* img = fetch(s, px, nullptr, &failed);
+    if (cover)
+        *cover = img ? CoverTile::Ready : failed ? CoverTile::None : CoverTile::Wait;
+    return img;
+}
+
+bool TileCache::photo_lost(uint64_t id, int px) const
+{
+    ArtSource s;
+    s.id = id;
+    auto e = map_.find(key(s, px));
+    return e != map_.end() && !e->second.ok;
 }
 
 bool TileCache::first(uint32_t track, int px)
@@ -1041,6 +1110,11 @@ bool TileCache::pump()
                      (long long)clock_ms(CLOCK_MONOTONIC));
         }
         any = any || !ahead;
+    }
+    if constexpr (board::kStyleUi)
+    {
+        any = svc_->take_sides(sides_) || any;
+        photo_rev_ += svc_->take_photos(photos_);
     }
     std::vector<CoverNote> notes;
     bool reset = false;
@@ -1466,6 +1540,34 @@ bool TileCache::cover_ask(uint32_t track, int px)
     return true;
 }
 
+bool TileCache::photo_ask(uint64_t id, int px)
+{
+    if (cover_slot_.want && id == cover_photo_)
+        return true;
+    auto p = std::find_if(photos_.begin(), photos_.end(), [id](const ArtPhoto& a) { return a.id == id; });
+    if (!svc_ || !id || p == photos_.end())
+        return false;
+    cover_drop();
+    ArtSource s;
+    s.id = id;
+    s.photo = p->artist;
+    s.kind = ArtKind::Jpeg;
+    uint64_t k = key(s, px);
+    cover_slot_.want = k;
+    cover_photo_ = id;
+    if (k == cover_slot_.failed)
+        return true;
+    DecodeAsk& a = cover_slot_.ask;
+    a.kind = DecodeFor::Cover;
+    a.id = k;
+    a.src = std::move(s);
+    a.w = a.h = px;
+    a.need = 256 + (long)(((size_t)px * px * sizeof(Pix) + 512) >> 10);
+    cover_slot_.at = clock_ms(CLOCK_MONOTONIC);
+    slot_send(cover_slot_, thumb_cost(px));
+    return true;
+}
+
 bool TileCache::card_ask(const std::string& name, int px)
 {
     if (cover_card_ && cover_slot_.want && name == card_name_ && px == cover_slot_.ask.w)
@@ -1516,6 +1618,7 @@ void TileCache::cover_drop()
         return;
     slot_drop(cover_slot_, DecodeFor::Cover);
     cover_track_ = kNone;
+    cover_photo_ = 0;
     cover_card_ = false;
 }
 

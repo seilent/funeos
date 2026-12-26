@@ -27,6 +27,11 @@ public:
     Kind kind() const { return kind_; }
     bool changed() const;
     std::tm apply(std::tm wall) const;
+    int at(int i) const { return value(i); }
+    int least(int i) const { return lo(i); }
+    int most(int i) const { return hi(i); }
+    void put(int i, int v) { set_value(i, v); }
+    void nudge(int i, int d) { select(i, d); }
     int cols() const { return n_; }
     int expanded() const { return open_; }
     int pressed() const { return slot_; }

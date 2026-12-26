@@ -27,6 +27,7 @@ constexpr char kQueueMagic1[4] = {'F', 'D', 'Q', '1'};
 constexpr char kSeekIdxMagic[4] = {'F', 'D', 'S', 'I'};
 constexpr uint32_t kSeekIdxVersion = 1;
 constexpr char kHistMagic[8] = {'F', 'D', 'H', 'I', 'S', 'T', '1', 0};
+constexpr char kPlaysMagic[8] = {'F', 'D', 'P', 'L', 'A', 'Y', 'S', 0};
 constexpr char kPinsMagic[8] = {'F', 'D', 'P', 'I', 'N', 'S', '1', 0};
 constexpr char kLyrOffMagic[8] = {'F', 'D', 'L', 'Y', 'O', 'F', '1', 0};
 constexpr char kUnitHistMagic[8] = {'F', 'D', 'U', 'H', 'I', 'S', '1', 0};
@@ -127,6 +128,7 @@ constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kSeekIdxMagic),
     FD_IFACE(kSeekIdxVersion),
     FD_IFACE(kHistMagic),
+    FD_IFACE(kPlaysMagic),
     FD_IFACE(kPinsMagic),
     FD_IFACE(kLyrOffMagic),
     FD_IFACE(kUnitHistMagic),

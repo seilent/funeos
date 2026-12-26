@@ -295,6 +295,7 @@ public:
     bool set_band(int out, int band, EqField f, int value, int64_t now);
     bool add_band(int out, int64_t now);
     bool remove_band(int out, int64_t now);
+    bool remove_band(int out, int band, int64_t now);
     bool cycle_mode(int out, int64_t now);
     bool step_gain(int out, int band, int delta, bool coarse, int64_t now);
     bool set_gain(int out, int band, int gain10, int64_t now);

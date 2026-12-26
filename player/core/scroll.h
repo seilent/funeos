@@ -58,7 +58,7 @@ private:
     int n_ = 1;
 };
 
-enum class ScrollKind : uint8_t { List, Quickplay, Grid };
+enum class ScrollKind : uint8_t { List, Quickplay, Grid, Rail };
 enum class ScrollEdge : uint8_t { Follow, Lead };
 
 class Scroll {
@@ -67,6 +67,8 @@ public:
 
     ScrollKind kind() const { return kind_; }
     void set_limit(pos64 limit);
+    void recede(pos64 limit, int64_t now);
+    void recede(pos64 limit, int64_t now, int ms, Curve c);
     pos64 limit() const { return limit_; }
     pos64 base() const { return base_; }
     pos64 rests() const { return home_ ? 0 : base_; }

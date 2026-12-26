@@ -384,6 +384,7 @@ public:
     bool book_queue() const;
     bool stretches() const;
     bool book_spot(uint32_t album, uint32_t& chapter, uint32_t& ms) const;
+    bool book_resume(uint32_t album, uint32_t& chapter) const;
     uint32_t book_speed() const;
     uint32_t applied_speed() const;
     bool set_book_speed(uint32_t pct);
@@ -461,6 +462,7 @@ public:
     }
     int slot_of_key(uint32_t key) const;
     uint32_t queue_rev() const { return q_.rev(); }
+    uint32_t queue_sets() const { return q_.sets(); }
     const fa::PlayQueue& queue() const { return q_; }
     uint32_t link_queue_rev() const;
     void play_at(uint32_t slot);
@@ -693,6 +695,8 @@ private:
     bool spot_of(uint32_t t, int64_t pos_ms, BookSpot& out) const;
     void write_spot(int64_t pos_ms, bool leave);
     bool book_start(std::vector<uint32_t>& tracks, uint32_t& start, uint32_t& ms, bool from_start = false);
+    bool book_live(uint32_t album) const;
+    bool book_pick(const std::vector<uint32_t>& all, uint32_t album, bool kept, uint32_t& start, uint32_t& ms) const;
     bool locate(const std::vector<uint32_t>& all, const BookSpot& b, uint32_t& index, uint32_t& ms,
                 bool* unread = nullptr) const;
     uint32_t stepped(const BookSpot& b, uint32_t ms) const;

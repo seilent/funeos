@@ -2270,9 +2270,16 @@ demo_style() {
     mv "$r/folder/genre.flac" "$r/folder/a.flac"
     f=$(cd "$r" && find . -name '01 Neko Lebel.flac' -print -quit)
     [[ -n $f ]] || { echo "build.sh: demo-style track 01 Neko Lebel missing" >&2; exit 1; }
-    ffmpeg -hide_banner -loglevel error -y -i "$r/$f" -f lavfi -i anullsrc=r=8000:cl=mono -t 180 -map 1:a \
-        -map_metadata 0 -metadata title='Neko Jupel' -c:a flac "$r/descender.flac"
+    ffmpeg -hide_banner -loglevel error -y -i "$r/$f" -f lavfi -i anullsrc=r=8000:cl=mono -i "$r/${f%/*}/cover.jpg" \
+        -t 180 -map 1:a -map 2:v -map_metadata 0 -metadata title='Neko Jupel' -c:a flac -c:v copy \
+        -disposition:v attached_pic "$r/descender.flac"
     mv "$r/descender.flac" "$r/$f"
+    f=$(cd "$r" && find "${f%/*}" -name '03 *.flac' -print -quit)
+    [[ -n $f ]] || { echo "build.sh: demo-style track 03 beside 01 Neko Lebel missing" >&2; exit 1; }
+    ffmpeg -hide_banner -loglevel error -y -i "$r/$f" -f lavfi -i anullsrc=r=8000:cl=mono \
+        -i "$out/fixtures/img/cover200.jpg" -t 180 -map 1:a -map 2:v -map_metadata 0 -c:a flac -c:v copy \
+        -disposition:v attached_pic "$r/ownart.flac"
+    mv "$r/ownart.flac" "$r/$f"
     find "$r" -exec touch -h -d @1791640260 {} +
     "$out/host/funeos" --scan "$r" "$out/demo-style/data" "$out/demo-style" > /dev/null
 }

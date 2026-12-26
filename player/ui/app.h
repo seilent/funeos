@@ -211,7 +211,7 @@ constexpr const char* kPlaylistFull = "playlist full";
 constexpr const char* kFavsUnchanged = "favorites not changed";
 constexpr const char* kQueueUnchanged = "queue not changed";
 constexpr const char* kAddToast = "Songs added to now playing.";
-constexpr const char* kPlayNextToast = "Songs will play next.";
+constexpr const char* kPlayNextToast = "Playing next.";
 constexpr const char* kPinToast = "Pinned to Quickplay.";
 constexpr const char* kUnpinToast = "Unpinned from Quickplay.";
 constexpr const char* kDownloadsUnchanged = "downloads not changed";
@@ -351,7 +351,7 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
                                                             {382, 42}, {180, 8},  {188, 3},  {347, 2},
-                                                            {274, 11}, {285, 8},  {293, 4},  {349, 12},
+                                                            {274, 11}, {285, 8},  {293, 4},  {349, 11},
                                                             {kReadPage0, kReadPages}, {364, 2}, {424, 6},
                                                             {313, 20}, {333, 6},   {339, 1},  {kListInk, 1},
                                                             {kListArt, kListArts}, {kJumpLetter, 1},
@@ -361,7 +361,7 @@ constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
 static_assert(layer_ids(LayerBlock::Style).first == style::kStyP0 &&
                   layer_ids(LayerBlock::Style).count == style::kStyIds &&
-                  style::kStyHairFrom == style::kStyP0 + style::kStyIds - 1,
+                  style::kStyD == style::kStyP0 + style::kStyIds - 1,
               "the style layers are the Style block");
 
 static_assert(layer_ids(LayerBlock::Setup).first == kSetupPage && layer_ids(LayerBlock::Setup).count == 2 &&
@@ -565,6 +565,9 @@ public:
     }
     bool step_flag() const { return step_flag_; }
     void saver_walk(bool on) { saver_.set_walk(on); }
+#if FD_DEVCTL
+    void style_holdmark();
+#endif
     void saver_collide(bool on, std::function<void(const char*)> sink = {});
     bool saver_collide() const { return saver_.collide(); }
     static constexpr bool saver_collides() { return Backend::cpu_saver(); }
@@ -579,6 +582,15 @@ public:
     {
         if constexpr (board::kStyleUi)
             return style_.on();
+        else
+            return false;
+    }
+    static constexpr int64_t kWaitClockMs = 3000;
+    bool pictures_wait() const
+    {
+        if constexpr (board::kStyleUi)
+            return style_on() && !off_ && style_.page_waits() && backend_.warm_owed() && page_wait_at_ >= 0 &&
+                   now_ - page_wait_at_ < kWaitClockMs;
         else
             return false;
     }
@@ -597,13 +609,23 @@ public:
         return animating();
     }
     const char* animating_term(bool pan = true) const;
-    const char* motion_term() const;
+    const char* motion_term(bool* idle = nullptr) const;
     bool frames_cpu() const { return show_cpu_; }
     bool saver_panning() const { return animating() && !animating(false); }
     Phase phase() const { return phase_; }
     PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back().id; }
+    bool carried(PageId id) const
+    {
+        if constexpr (board::kStyleUi)
+            return std::find(srun_.carry.begin(), srun_.carry.end(), id) != srun_.carry.end() ||
+                   (carry_in_ && phase_ == Phase::HomeExit && pending_page_ == id);
+        else
+            return false;
+    }
     bool held(PageId id) const
     {
+        if (carried(id))
+            return true;
         if constexpr (board::kStyleUi)
             if (style_on())
                 return style_.holds(id);
@@ -632,16 +654,18 @@ public:
     }
     bool leaving(PageId id) const
     {
+        if (carried(id))
+            return false;
         if constexpr (board::kStyleUi)
             if (style_on())
                 return style_.tops(id) && style_.top_move() == style::Move::Leaving;
         return phase_ == Phase::PageExit && popping_ && top() == id;
     }
-    bool style_waits(int64_t now) const
+    bool style_waits(int64_t now, const Event& e) const
     {
         if constexpr (board::kStyleUi)
             if (style_on())
-                return style_.page_moving(now);
+                return style_.page_moving(now) && !style_.swipe_takes(e);
         return false;
     }
     bool above(PageId to, PageId mode) const;
@@ -1060,13 +1084,19 @@ public:
         shot_menu_changed();
     }
     void shot_home_full() { full_ = true; }
-    void shot_style(style::Screen s, uint32_t item);
-    void shot_style_card(const style::Card& c)
+    void shot_style(style::Screen s, uint32_t item, int scroll = 0);
+    void shot_style_feed(int64_t now)
+    {
+        if (style_on())
+            style_feed(now);
+    }
+    int64_t shot_style_in() const
     {
         if constexpr (board::kStyleUi)
-            style_.set_card(c);
+            return style_.in_at();
+        else
+            return -1;
     }
-    void shot_style_feed(int64_t now) { style_feed(now); }
 #if FD_DEVCTL || !defined(FD_ALSA)
     std::string style_state() const
     {
@@ -1076,6 +1106,13 @@ public:
             return {};
     }
 #endif
+    std::string shot_style_keys() const
+    {
+        if constexpr (board::kStyleUi)
+            return style_.keys_line();
+        else
+            return {};
+    }
     Rect shot_style_rect(style::Target t) const
     {
         if constexpr (board::kStyleUi)
@@ -1083,12 +1120,144 @@ public:
         else
             return {};
     }
+    int shot_style_row(SettingsPage::Key k) const
+    {
+        if constexpr (board::kStyleUi)
+            return style_.row_of((int)k);
+        else
+            return -1;
+    }
+    int shot_style_verb(const std::string& word) const
+    {
+        if constexpr (board::kStyleUi)
+            return style_.verb_at(shot_sheet_row(word));
+        else
+            return -1;
+    }
+    void shot_style_more(bool song, int64_t now)
+    {
+        style::Verbs v;
+        if (!style_page_set(v))
+            return;
+        std::string origin;
+        std::vector<uint32_t> tracks = style_verb_tracks(v, origin);
+        if (song && !tracks.empty()) {
+            v.thing = style::Thing::Song;
+            v.id = tracks[0];
+        }
+        style_more(v, !song, now);
+    }
+    void shot_set_press(SettingsPage::Key k, int64_t now)
+    {
+        settings_act(settings_.press_key(k, std::string(), now), now);
+    }
+    void shot_style_aim(SettingsPage::Key k, int64_t now)
+    {
+        if constexpr (board::kStyleUi)
+            style_.aim((int)k, std::string(), now);
+    }
+    Rect shot_style_map(SettingsPage::Key k) const
+    {
+        if constexpr (board::kStyleUi)
+            return style_.map_spot((int)k);
+        else
+            return {};
+    }
+    int shot_style_place(SettingsPage::Key k) const
+    {
+        if constexpr (board::kStyleUi)
+            return style_.set_place((int)k);
+        else
+            return 0;
+    }
+    void shot_style_mv(bool on) { style_mv_ = on; }
+    void shot_style_section(const std::string& name, int64_t now)
+    {
+        if constexpr (board::kStyleUi)
+            style_.aim(style::kRowHead, name, now);
+    }
+    Rect shot_style_choice(const std::string& word) const
+    {
+        int i = shot_sheet_row(word);
+        return i < 0 ? Rect{} : shot_style_rect({style::Hit::Choice, i});
+    }
+    Rect shot_style_number() const
+    {
+        if constexpr (board::kStyleUi)
+            return style_.value_number();
+        else
+            return {};
+    }
+    int shot_sheet_row(const std::string& word) const
+    {
+        for (size_t i = (size_t)sheet_.lead; i < sheet_verbs_.size(); i++)
+            if (word.empty() ? (int)i != menu_.mark() : sheet_verbs_[i] == word)
+                return (int)i;
+        return -1;
+    }
+    int shot_view_row(const std::string& word) const
+    {
+        int i = shot_sheet_row(word);
+        if constexpr (board::kStyleUi)
+            return i >= 0 ? style_.view_at(i) : -1;
+        else
+            return -1;
+    }
+    uint32_t shot_over_seq() const { return over_seq_; }
+    bool shot_sheet_answer(uint32_t seq, int i, int64_t now)
+    {
+        std::string text = i >= 0 && i < (int)sheet_verbs_.size() ? sheet_verbs_[(size_t)i] : std::string();
+        return sheet_answer(seq, i, text, now);
+    }
+    void shot_open_news(int64_t now) { open_news(now); }
+    void shot_bt_ask(bool play, const std::string& phone, int64_t now)
+    {
+        std::vector<std::string> items{phone, "cancel", play ? "disconnect and play" : "disconnect"};
+        open_dialog(DialogKind::ClearFavs, play ? "disconnect bluetooth?" : "bluetooth", items, 1, now, 1);
+        ask_.named = true;
+    }
+    int shot_eq_row(EqPane::ERow::Kind k) const;
+    std::string shot_style_bt(int64_t now) const
+    {
+        if constexpr (board::kStyleUi)
+            return "depth " + std::to_string(style_.depth()) + " bt " + std::to_string((int)style_.tops(PageId::Bt)) +
+                   " item " + std::to_string((int)style_.page_item()) + " pivot " + std::to_string(bt_page_.pivot()) +
+                   " note " + std::to_string((int)guard_note_up(now));
+        else
+            return {};
+    }
+    bool shot_ask_drawn() const { return style_draws() && over_ == Over::Dialog; }
+    int shot_ask_item(const std::string& word) const
+    {
+        for (size_t i = (size_t)ask_.lead; i < dialog_items_.size(); i++)
+            if (dialog_items_[i] == word)
+                return (int)i;
+        return -1;
+    }
+    Rect shot_ask_rect(const std::string& word) const
+    {
+        int i = shot_ask_item(word);
+        if constexpr (board::kStyleUi)
+            return i >= 0 ? style_.quest_rect(i) : Rect{};
+        else
+            return {};
+    }
+    bool shot_ask_answer(uint32_t gen, int i, const std::string& text, int64_t now)
+    {
+        return ask_answer(gen, (int)dialog_, i, text, now);
+    }
     void shot_style_rx(bool on, int64_t now)
     {
         if (on)
             rx_ask_enter(now);
         else
             rx_ask_leave(now);
+    }
+    void shot_streaming(bool on, int64_t now)
+    {
+        Prefs p = prefs();
+        p.streaming = on;
+        shot_apply_prefs(p, now);
     }
 #if FD_DEVCTL || !defined(FD_ALSA)
     bool shot_page_point(const std::string& part, const std::string& arg, fx& x, fx& y) const;
@@ -1468,6 +1637,7 @@ public:
     void shot_sprites(int64_t now) { ensure_sprites(now); }
     void shot_phone_active(bool on) { phone_.active = on; }
     void shot_play_tile(int64_t now) { play_tile(now, false); }
+    void shot_play_open(int64_t now);
     void shot_first_next(int64_t now) { first_next(now); }
     void shot_first_end(int64_t now) { first_end(now); }
     void shot_open_page(PageId id, int64_t now)
@@ -1662,6 +1832,7 @@ public:
     void set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now, LogBy by = LogBy::Unit);
     enum class LyricsForm : uint8_t { Normal, Text, Mv, Zune };
     bool lyrics_key() const;
+    bool power_tier() const;
     bool lyrics_hold() const;
     void undo_lyrics_hold(int64_t at);
     LyricsForm lyrics_form() const;
@@ -1884,6 +2055,10 @@ public:
     void set_sys(SysLink* s) { sys_ = s; }
     bool usb_debug_to(bool on, int64_t now);
     void set_bt_radio(bool on, int64_t now);
+    enum class RadioTap : uint8_t { Absent, Refused, Guard, Toggled };
+    RadioTap bt_radio_tap(PageId mode, const std::function<void(RadioTap)>& close, int64_t now);
+    bool brightness_step(int dir, int64_t now);
+    bool brightness_to(int pct, int64_t now);
     void set_wifi_radio(bool on, int64_t now);
     void set_powered(bool p) { host_powered_ = p; }
     void set_prefs(PrefStore* p);
@@ -1908,7 +2083,7 @@ public:
     bool frames_hidden() const { return board::kHosted && background_ && !mini_; }
     bool slices_owed() const { return peek_run_.stage || menu_run_.stage || (qp_run_.stage && qp_miss()); }
     bool home_enter_on() const { return phase_ == Phase::HomeEnter && (enter_wait_.on || home_entering(now_)); }
-    bool enter_waiting() const { return phase_ == Phase::HomeEnter && enter_wait_.on; }
+    bool enter_waiting() const { return phase_ == Phase::HomeEnter && enter_wait_.on && !run_on(); }
     void set_enter_reading(bool on) { enter_reading_ = on; }
     bool take_sliced()
     {
@@ -2479,6 +2654,7 @@ public:
     bool end_track_ok() const;
     bool off_key(Ev k) const;
     void open_now_playing(int64_t now, bool knob = false);
+    void style_np(int64_t now);
     void close_now_playing(int64_t now);
     bool np_waiting() const { return np_wait_; }
     bool np_pending() const { return np_pend_; }
@@ -2583,15 +2759,25 @@ private:
         Restore,
 #endif
     };
+    struct AskModel {
+        uint32_t gen = 0;
+        DialogKind kind = DialogKind::Power;
+        std::string title;
+        std::vector<std::string> subs;
+        int lead = 0, key = 0;
+        bool mixed_title = false, mixed_subs = false, named = false;
+        int64_t shown = -1;
+    };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
+             direct = false,
              choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false,
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
              album = false, np_keys = false, firmware = false, web = false, led = false, named = false, speed = false,
              np_book = false, np_speed = false, np_variant = false, np_shuffle = false, np_repeat = false,
              format = false, read = false, lists = false, scrob = false, find = false, results = false, np_list = false,
-             np_row = false;
+             np_row = false, security = false, more = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0, zone = 0, zone_country = -1;
@@ -2640,12 +2826,16 @@ private:
         std::string title, value, path;
         bool line = false, mixed = false;
         std::string sub = {};
+        int clock = -1;
         bool operator==(const RowItem& o) const
         {
             return key == o.key && field == o.field && title == o.title && value == o.value && path == o.path &&
-                   line == o.line && mixed == o.mixed && sub == o.sub;
+                   line == o.line && mixed == o.mixed && sub == o.sub && clock == o.clock;
         }
-        bool same(const RowItem& o) const { return key == o.key && field == o.field && path == o.path; }
+        bool same(const RowItem& o) const
+        {
+            return key == o.key && field == o.field && path == o.path && clock == o.clock;
+        }
     };
     struct RowReturn {
         int kind = 0;
@@ -2654,6 +2844,8 @@ private:
         uint64_t track = 0;
         uint32_t index = 0xFFFFFFFFu;
         bool adjust = false;
+        SettingsPage::Key key = SettingsPage::Key::None;
+        int clock = -1;
     };
     struct Item {
         const char* name;
@@ -2767,6 +2959,8 @@ private:
     bool keys_held(int64_t now) const;
     void replace_page(PageId id, int64_t now);
     void begin_home_enter(int64_t now, int stagger);
+    void home_leave(int64_t now);
+    void home_arrive(int64_t now);
     void home_warm_paint();
     void home_recs(int64_t now, std::vector<Rec>& recs);
     void render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool peek, int watermark_a, int64_t press_at,
@@ -2781,7 +2975,8 @@ private:
     Rect np_fade_show(int64_t now, Presenter& p);
     const HeldRows* page_rows(PageId id) const;
     void page_rows_rest(PageId id, int64_t now);
-    void render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered);
+    void render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered,
+                     int edge = kPortraitW);
     Rect update_page(PageId id, Canvas& c, int64_t now);
     bool page_animating(PageId id, int64_t now, bool pan = true) const;
     const ThumbFade* page_fade(PageId id) const;
@@ -2845,7 +3040,7 @@ private:
         bool file = false;
     };
     void delete_song(int64_t now);
-    void delete_album(int64_t now);
+    bool delete_album(int64_t now);
     void delete_exits(std::vector<std::pair<uint64_t, uint64_t>> exits, int64_t now);
     DelWhy delete_check(const std::string& card, uint32_t gen, bool area);
     DelWhy delete_paths(const DelAsk& a, DelOrigin o, std::vector<uint32_t>& tracks, std::vector<std::string>& rel);
@@ -2873,6 +3068,14 @@ private:
     void rename_tick(int64_t now);
     void open_eq_value(int64_t now);
     bool eq_value_request(const EqPane::ERow& row, int out, KbRequest& r);
+    static constexpr int kClockMonth = 1, kClockHour = 3;
+    static constexpr int clock_col(int part) { return part < kClockHour ? part : part - kClockHour; }
+    void clock_rows(std::vector<RowItem>& out) const;
+    void clock_open(int part, int64_t now);
+    void clock_drop();
+    void clock_keep(int64_t now);
+    void clock_type(int v, int64_t now);
+    bool clock_request(int part, KbRequest& r) const;
     bool apply_clock(int64_t now);
     bool apply_zone(int32_t n, int64_t now);
     void apply_place(int zone, int64_t now);
@@ -2902,25 +3105,210 @@ private:
     {
         if constexpr (board::kStyleUi)
             return (style_want_.style != style::UiStyle::Base) != style_on() ||
-                   (style_on() && style_want_.scheme != style_.scheme());
+                   (style_on() && (style_want_.scheme != style_.scheme() || style_want_.black != style_.black()));
         else
             return false;
     }
+    enum class StyleLeg : uint8_t { None, Ready, Home, Out, In };
+    struct StyleRun {
+        StyleLeg leg = StyleLeg::None;
+        int64_t cut = 0, cut_ms = 0;
+        std::vector<PageId> carry;
+        bool list = false, black = false, warm = false, ended = false, said = false;
+        Scheme ground = Scheme::Dark;
+        style::ColorScheme scheme = board::kStyleScheme;
+        uint32_t bg = 0, shows = 0;
+        uint64_t shown = 0;
+        const char* by = "cut";
+        std::string artist, title;
+        bool toast = false, track = false, typed = false;
+        int hold = -1;
+    } srun_;
+    bool carry_in_ = false;
+    bool run_on() const
+    {
+        if constexpr (board::kStyleUi)
+            return srun_.leg != StyleLeg::None;
+        else
+            return false;
+    }
+    bool run_shows() const { return run_on() && (srun_.leg == StyleLeg::Out || srun_.leg == StyleLeg::In); }
+    const char* run_term() const;
+    void run_log(const char* leg, int64_t now) const;
+    void run_ask(int64_t now);
+    void run_start(int64_t now);
+    void run_step(int64_t now);
+    bool run_ready(int64_t now);
+    void run_leave(int64_t now);
+    void run_ground(const std::string& by, int64_t now);
+    void run_end(int64_t now);
+    void run_land(const char* by, int64_t now);
+    void run_pages(const StyleRun& r, bool move, int64_t now);
+    void run_shown(const StyleRun& r, int64_t now);
+    void run_toast(int64_t now);
+    bool run_drops(const Event& e) const;
+    void run_free();
+    void style_swap(bool warm, int64_t now);
+    void style_swapped(int64_t now);
+    void style_cut(int64_t now);
     void style_switch(int64_t now);
+    void home_go(int64_t now);
     fd::Shown style_show(int64_t now, Presenter& p, Rect& d);
+    void style_copies();
     void style_feed(int64_t now);
+    void style_after_feed(const std::vector<uint32_t>& up, const Snapshot* snap, int64_t fade);
+    void style_heard_feed(const Snapshot* snap);
     void style_warm();
     void style_warm_drop();
     void style_key(const Event& e, int64_t now);
     void style_touch(const Event& e, int64_t now);
     void style_act(style::Act a, int64_t now);
+    bool style_kind(Over k) const;
+    void style_set_feed();
+    void style_pages_feed(int64_t now);
+    void style_wifi_rows(style::SetModel& m) const;
+    void style_web_rows(style::SetModel& m) const;
+    void style_pair_rows(style::SetModel& m) const;
+    void style_sheet_rows();
+    bool style_rows_kind() const
+    {
+        return over_ == Over::Sheet &&
+               ((sheet_.wifi && !sheet_.security) || (sheet_.web && !sheet_.info) || sheet_.eq || sheet_.bt);
+    }
+    bool style_list_top() const
+    {
+        return at_top(PageId::Wifi) || at_top(PageId::Web) || at_top(PageId::CompanionPair) || at_top(PageId::Eq) ||
+               at_top(PageId::Bt);
+    }
+    static void style_switch(style::SetRow& r, bool on);
+    bool style_flip_pick(SettingsPage::Act& a, int64_t now);
+    void style_toggle(style::SetRow& r, SettingsPage::Key k) const;
+    static void style_band_level(style::SetRow& r, const EqPane& q, int band, EqField f);
+    void style_bt_rows(style::SetModel& m, int64_t now) const;
+    bool style_bt_follows() const;
+    void style_bt_press(const style::SetPress& p, int64_t now);
+    void style_bt_known(BtPage::Act a);
+    void style_bt_place(int p, int64_t now);
+    bool bt_sheet(SheetAsk& a) const;
+    void bt_act(BtPage::Act a, int64_t now, bool by_key);
+    bool style_eq_bt() const;
+    EqPane& style_eq_pane() { return style_eq_bt() ? bt_page_.eq_pane() : eq_.eq_pane(); }
+    const EqPane& style_eq_pane() const { return style_eq_bt() ? bt_page_.eq_pane() : eq_.eq_pane(); }
+    void style_page_press(const style::SetPress& p, int64_t now);
+    void style_row_of(style::View& v) const;
+    void style_books_feed(const std::shared_ptr<const Snapshot>& snap);
+    bool style_few();
+    bool web_row_acts(SettingsPage::Key k) const;
+    void style_view_feed();
+    void style_bar_feed();
+    bool style_bar_page() const;
+    bool style_balance() const;
+    bool style_sign_clear(int64_t now) const;
+    void style_sign_feed(int64_t now);
+    bool style_step_key(int up, int64_t now);
+    bool style_flip(SettingsPage::Key k, const std::string& svc, int64_t now);
+    void style_value_live(int64_t now);
+    void style_balance_feed(style::View& v) const;
+    void style_value_step(int64_t now);
+    bool style_value_key(const Event& e, int key, int64_t now);
+    void style_set_aim(PageId id, int64_t now);
+    bool style_bands();
+    bool style_soft();
+    void style_back(int64_t now);
+    void style_drop(int64_t now);
+    bool sheet_live(uint32_t seq) const;
+    bool sheet_answer(uint32_t seq, int i, const std::string& text, int64_t now);
+    bool sheet_accept(uint32_t seq, int64_t now);
+    bool sheet_back(uint32_t seq, int64_t now);
+    static bool style_kb(KbTarget t);
+    bool style_kbd() const { return style_draws() && (over_ == Over::Keyboard || over_ == Over::None); }
+    bool style_keys_up() const;
+    void style_kb_dress(Keyboard& k, const KbRequest& r) const;
+    void style_kb_feed(style::View& v) const;
+    void style_keys_feed(int64_t now);
+    bool style_waits(RestTick& rt) const;
+    void style_keys_draw(Frame& f, uint16_t id, Rect r, int dx, int a, bool keys);
+    bool style_kb_touch(const Event& e, int64_t now);
+    bool style_kb_prep(KbRequest& r);
+    void style_type(int64_t now);
+    void eq_act(EqPage::Act a, int64_t now);
+    void style_rescan_rows(style::SetModel& m);
+    void style_eq_rows(style::SetModel& m) const;
+    void style_eq_fill(const EqPane& q, std::vector<style::SetRow>& out) const;
+    void style_cols_feed(bool wait);
+    void style_curve_feed(const EqPane& q, bool held);
+    void style_eq_curve(const style::ColAct& a, int64_t now);
+    bool style_eq_pull(int out, int band, int u, int total10, int64_t now);
+    void style_eq_kind(int band, int64_t now);
+    int style_eq_field() const;
+    bool style_eq_focus(int key, int64_t now);
+    EqPane::ERow style_eq_gain(int col) const;
+    bool style_eq_top() const;
+    bool style_eq_page() const;
+    bool style_eq_held() const;
+    void style_eq_press(int key, int64_t now);
+    void style_eq_column(int64_t now);
+    bool style_eq_step(int up, int64_t now);
+    void style_eq_end(bool keep, int64_t now);
+    void style_eq_type(int64_t now);
+    int style_secrets(Rect* out) const;
+    static bool style_ask(DialogKind k);
+    bool ask_touch() const;
+    void style_ask_feed(style::View& v) const;
+    bool style_ask_key(const Event& e, int64_t now);
+    void style_ask_rest(int64_t now);
+    bool style_toast_waits(int64_t now) const;
+    void style_set_hold(const style::SetPress& p, int64_t now);
+    bool ask_live(uint32_t gen, int kind) const;
+    bool ask_answer(uint32_t gen, int kind, int i, const std::string& text, int64_t now);
+    bool ask_back(uint32_t gen, int kind, int64_t now);
     void band_event(const Event& e, int64_t now);
     void band_replay(int64_t now);
     bool band_hold_due(int64_t now) const;
     void band_drop();
     bool shared_event(PageId id, const Event& e, int64_t now, bool by_key, bool prep);
-    void shared_paint(Canvas& c, PageId id);
+    void shared_paint(Canvas& c, PageId id, int edge);
     void style_play(int64_t now);
+    void style_play_req(PlayReq req, uint32_t track, int64_t now, style::SetRef from = {});
+    bool style_page_set(style::Verbs& v) const;
+    static std::string style_more_word(const std::string& verb);
+    bool style_more_ask(const style::Verbs& v, bool own, SheetAsk& a);
+    bool style_more(const style::Verbs& v, bool own, int64_t now);
+    bool style_more_page(int64_t now);
+    void style_more_show(int64_t now);
+    bool style_more_act(const std::string& verb, int64_t now);
+    void style_more_step(int64_t now);
+    bool style_verb_play(const style::Verbs& v, style::Verb k, int64_t now);
+    bool style_verb_pin(const style::Verbs& v, bool on);
+    bool style_page_started() const;
+    void style_page_start(bool shuffle, int64_t now);
+    void style_ctl_feed();
+    void style_ctl(int64_t now);
+    void style_page_play(int64_t now) { style_page_start(false, now); }
+    void style_page_shuffle(int64_t now) { style_page_start(true, now); }
+    void style_menu_feed();
+    void style_shared_feed();
+    void style_menu_act(int64_t now);
+    bool style_pull_key(const Event& e, int key, int64_t now);
+    void style_pull_feed(int64_t now);
+    void style_head_feed();
+    void style_power_feed();
+    bool style_power_full(int64_t now);
+    void style_power_touch();
+    void style_sheet_end(int64_t now);
+    bool style_power_wait(int64_t now);
+    void style_power_act(style::PowerRow r, int64_t now);
+    void style_pull_act(int64_t now);
+    void style_pull_row(int64_t now);
+    void style_pull_hold(int64_t now);
+    void style_shuffle(int64_t now);
+    void style_seek(int64_t now);
+    void style_next(int64_t now);
+    void style_hold(int64_t now);
+    bool style_verbs(style::Verbs& v);
+    bool style_verbs_live(const style::Verbs& v) const;
+    std::vector<uint32_t> style_verb_tracks(const style::Verbs& v, std::string& origin) const;
+    void style_verb_act(int64_t now);
     void render_storage(Canvas& c);
     std::string mount_line() const;
     BandStep mount_step() const;
@@ -3039,10 +3427,14 @@ private:
         return sheet_.row || sheet_.band || sheet_.import || sheet_.choice || sheet_.backups || sheet_.lyrics ||
                sheet_.pictures || sheet_.playlists || sheet_.firmware || sheet_.format || sheet_.find;
     }
+    bool sheet_rows() const
+    {
+        return rows_open() && !sheet_.type && !sheet_.choice && !sheet_.led && !sheet_.zone;
+    }
     std::vector<RowItem> row_group();
     int row_edit(const std::vector<RowItem>& items);
     void begin_rows(const RowItem& focus, int64_t now);
-    void open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int64_t now);
+    void open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int64_t now, int clock = -1);
     void open_fw_sheet(int64_t now);
     void fw_ask(const FwImage& m, bool keep, int64_t now);
     void fw_dialog(DialogKind kind, const std::string& title, std::pair<std::string, std::string> body, const char* yes,
@@ -3114,6 +3506,18 @@ private:
     bool boot_event(const Event& e, int64_t now);
     void boot_end(bool keep, int64_t now);
     void open_picture_sheet(int64_t now);
+    bool card_sheet() const
+    {
+        return over_ == Over::Sheet && !over_closing_ && sheet_.row &&
+               sheet_.row_key == SettingsPage::Key::NothingPlaying;
+    }
+    bool card_pictures() const { return sheet_.pictures && sheet_.row_key == SettingsPage::Key::NothingPlaying; }
+    void open_card_pictures(int64_t now);
+    void close_card_pictures(int64_t now);
+    int card_mark() const;
+    void card_picture(const std::string& name, int64_t now);
+    void card_text(KbTarget t, const std::string& text, int64_t now);
+    bool card_request(SettingsPage::Key k, KbRequest& r) const;
     void open_through_sheet(int64_t now);
     int through_mark(const std::vector<RowItem>& items) const;
     ThroughList through_list() const;
@@ -4457,7 +4861,7 @@ private:
     void pd_page(PageId id, int64_t now);
     PageId jump_mode() const;
     bool jump_blocked(PageId to) const;
-    void open_bt_page(int64_t now);
+    void open_bt_page(int64_t now, int place = -1);
     void open_settings_page(int64_t now);
     void open_search_page(int64_t now);
     void open_wifi_page(int64_t now);
@@ -4538,8 +4942,39 @@ private:
                (over_ == Over::Jump && jump_.thumb_fade().fading(now));
     }
     bool slot_free() const { return over_ == Over::None || (over_ == Over::Keyboard && !over_moving_); }
-    bool zune_over() const { return over_ != Over::None || lock_shown_ || kbd_.active(); }
-    bool style_parts_shown() const { return !off_ && !po_ && !zune_over() && !storage_ && !boot_logo_shown(); }
+    bool style_draws() const
+    {
+        if constexpr (board::kStyleUi)
+            return style_on() && (over_ == Over::None ? kbd_.active() && style_kb(kbd_.request().target)
+                                                      : (over_ == Over::Sheet || over_ == Over::Dialog ||
+                                                         over_ == Over::Keyboard) &&
+                                                            style_seq_ == over_seq_);
+        else
+            return false;
+    }
+    bool style_view_up() const
+    {
+        if constexpr (board::kStyleUi)
+            return style_on() && (style_.viewing() || style_.asking());
+        else
+            return false;
+    }
+    bool style_sheet() const { return style_draws() && over_ == Over::Sheet; }
+    bool over_locked() const { return lock_shown_ && over_ != Over::None && style_draws(); }
+    bool style_shuts() const
+    {
+        if constexpr (board::kStyleUi)
+            return over_ != Over::None && style_shut_seq_ == over_seq_ && style_on() && style_.pull_up();
+        else
+            return false;
+    }
+    bool style_rail_out(int64_t now);
+    bool zune_view() const { return (over_ != Over::None || kbd_.active()) && !style_draws() && !style_shuts(); }
+    bool zune_over() const { return zune_view() || lock_shown_; }
+    bool style_parts_shown() const
+    {
+        return !off_ && !po_ && !zune_over() && !storage_ && (!boot_logo_shown() || style_shuts());
+    }
     void keyboard_act(Keyboard::Act a, int64_t now);
     void wifi_act(WifiPage::Act a, int64_t now);
     void open_wifi_info(int64_t now);
@@ -4559,7 +4994,8 @@ private:
     Rect item_rect(const Item& it, int x64, int base) const;
     void item_measure(Item& it);
     int item_sub_drop(const Item& it) const;
-    bool page_settled() const
+    bool page_settled() const { return !run_on() && page_rests(); }
+    bool page_rests() const
     {
         if constexpr (board::kStyleUi)
             if (style_on())
@@ -5395,7 +5831,7 @@ private:
     void phone_set(const std::string& prop, const std::string& value);
     bool phone_key(const Event& e);
     void web_view(const WebNow& v, int64_t now);
-    void web_cmd(WebCmd c, uint32_t seek_ms, int64_t now);
+    void web_cmd(WebCmd c, uint32_t seek_ms, int64_t now, bool on = false);
     void step_volume(int dir, int64_t now);
     int vol_pct() const;
     bool vol_playing() const;
@@ -6188,6 +6624,7 @@ private:
     bool off_ = false, black_pending_ = false, black_held_ = false, black_posted_ = false, led_ok_ = false,
          charge_ok_ = false, speed_ok_ = false;
     bool power_owed_ = false;
+    int64_t power_short_owed_ = -1, power_short_up_ = -1;
     Phase power_phase_ = Phase::Home;
     Scheme scheme_want_ = Scheme::Dark;
     SleepFacts sleep_facts_;
@@ -7820,13 +8257,55 @@ private:
     struct StyleWant {
         style::UiStyle style = style::UiStyle::Base;
         style::ColorScheme scheme = board::kStyleScheme;
+        bool black = board::kBackgroundRow;
     } style_want_;
+    const char* style_shut_said_ = nullptr;
     NowPlaying::Shown style_src_;
-    style::Now style_now_;
+    style::Now style_now_, style_after_;
     style::Status style_status_;
     style::Home style_home_;
+    uint32_t style_heard_lib_ = 0, style_heard_plays_ = 0;
+    QpKeys style_pins_keys_;
+    std::shared_ptr<const AlbumArtistList> style_pins_by_;
+    bool style_pins_ok_ = false;
+    uint32_t style_pins_photos_ = 0;
+    style::Menu style_menu_;
+    style::PullFeed style_pull_;
+    style::SharedRows style_shared_;
+    style::SetModel style_set_, style_page_[style::kListPageCount];
+    std::vector<style::SetRow> style_rows_;
+    PageId style_rows_page_ = PageId::Hub;
+    int style_rows_key_ = 0, style_row_key_ = 0, style_from_[style::kListPageCount] = {};
+    std::string style_rows_svc_, style_row_svc_;
+    style::View style_view_;
+    style::SignModel style_sign_;
+    AskModel ask_;
+    bool style_pressing_ = false, kb_own_ = false;
+    KbTarget kb_next_ = KbTarget::BtPin;
+    int style_kb_key_ = 0;
+    int64_t style_kb_start_ = 0;
+    uint32_t style_kb_seq_ = 0, keys_posted_ = 0, style_sheet_after_ = 0;
+    std::shared_ptr<const Snapshot> style_books_lib_;
+    uint32_t style_books_save_ = 0;
+    int wait_wakes_ = 0;
+    uint64_t wait_sent_ = 0;
+    int64_t page_wait_at_ = -1;
+    style::Verbs more_;
+    std::vector<std::string> more_verbs_;
+    bool more_own_ = false, more_leave_ = false;
+    uint32_t style_seq_ = 0, style_shut_seq_ = 0, style_layouts_ = 0, style_balance_seq_ = 0;
+    std::string style_set_lead_;
+    bool style_mv_ = false;
+    style::ColModel style_cols_;
+    style::CurveModel style_curve_;
+    uint32_t style_curve_rev_ = 0;
+    int style_curve_out_ = -1, style_curve_band_ = -1, style_eq_band_ = 0, style_eq_edit_ = 0, style_eq_base_ = 0;
+    EqSnap style_eq_snap_;
+    int style_eq_col_ = -1, style_eq_out_ = -1;
+    bool style_eq_drag_ = false;
     uint32_t style_take_ = 0, style_mark_shows_ = 0;
-    int style_mark_key_ = -1, style_owed_key_ = -1, style_held_key_ = -1;
+    int style_mark_key_ = -1, style_owed_key_ = -1, style_held_key_ = -1, style_seek_key_ = -1;
+    bool style_play_up_ = false;
     uint32_t style_held_gen_ = 0;
     bool style_raw_ = false, style_form_on_ = false;
     uint32_t shows_ = 0, none_ticks_ = 0, tick_nones_ = 0, tick_shown_ = 0;
@@ -7901,7 +8380,7 @@ private:
     uint64_t home_seq_ = 0;
     std::vector<uint16_t> home_warm_;
     uint16_t pan_ids_[8] = {};
-    std::vector<uint16_t> style_rest_ids_, style_move_ids_;
+    std::vector<uint16_t> style_rest_ids_, style_move_ids_, style_drag_ids_;
     bool home_retry_ = false, home_rest_ = false;
     uint8_t home_rows_owed_ = 0;
     Rect menu_ink_;
@@ -8006,7 +8485,7 @@ private:
     bool own_logo_there() const;
     std::function<void()> own_write_;
     bool boot_started_ = false, boot_valid_ = false, boot_listing_ = false, boot_converting_ = false, boot_pick_ = false,
-         boot_down_ = false;
+         boot_down_ = false, card_pick_ = false;
     uint64_t backup_seq_ = 0;
     EqPane::ERow eq_value_;
     int eq_value_out_ = 0;
@@ -8019,6 +8498,7 @@ private:
     MoveTo move_to_;
     std::vector<RowItem> row_items_;
     RowReturn row_return_;
+    int clock_part_ = -1, clock_typed_ = -1;
     int row_lp_ = -1;
     bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false, format_mounted_ = false;
     bool check_play_ = false, upt_push_ = false, upt_pushed_ = false, upt_ready_ = false, line_seen_ = false;
@@ -8038,7 +8518,7 @@ private:
     mutable uint32_t eff_rev_ = 0, eff_ov_ = 0;
     SwitchStore* sw_ = nullptr;
     SwitchCfg local_sw_;
-    bool sw_seen_ = false, sw_held_ = false;
+    bool sw_seen_ = false, sw_held_ = false, hold_parts_ = false;
     int cpu_cap_ = 0;
     uint32_t prefs_rev_ = 0;
     std::string version_, binary_, root_;
@@ -8157,7 +8637,7 @@ private:
     std::vector<uint64_t> web_empty_ids_;
     uint64_t web_empty_key_ = 0;
     uint32_t web_empty_gen_ = 0, web_sheet_gone_ = 0;
-    bool web_pop_ = false, web_back_ = false;
+    bool web_pop_ = false, web_back_ = false, mode_pop_ = false;
     int web_reopen_ = 0;
     int64_t web_back_in_ = 0;
     int64_t web_trash_at_ = -1;
@@ -8351,7 +8831,8 @@ private:
     int64_t cover_read_at_ = -1000000, low_at_ = -1;
     uint32_t room_seq_ = 0;
     RoomWait mv_room_, mv_style_room_, cover_room_, style_cover_room_;
-    uint32_t style_play_id_ = 0;
+    uint32_t style_play_id_ = 0, style_started_queue_ = 0;
+    style::SetRef style_started_;
     uint64_t fold_want_ = 0, fold_asked_ = 0, fold_held_ = 0, fold_fail_ = 0;
     int64_t fold_at_ = -1, fold_ms_ = kAheadReadMs;
     long cover_anon_ = -1, cover_avail_ = -1;
@@ -8513,7 +8994,7 @@ private:
     int input_depth_ = 0, system_depth_ = 0;
     int held_seg_ = -1;
     Event held_down_;
-    bool exit_hold_ = false, exit_note_ = false, note_arm_ = false;
+    bool exit_hold_ = false, exit_note_ = false, note_arm_ = false, exit_arm_ = false;
     Over exit_over_ = Over::None;
     int64_t exit_at_ = -1;
     int64_t hdr_hold_at_ = -1;
@@ -8526,8 +9007,9 @@ private:
     {
         return press_chrome_ != press_drawn_c_ || (press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress) != press_drawn_;
     }
-    int64_t guard_down_at_ = -1;
-    fx guard_x_ = 0, guard_y_ = 0;
+    int64_t guard_down_at_ = -1, note_down_at_ = -1;
+    bool guard_skip_ = false, style_shut_owed_ = false;
+    fx guard_x_ = 0, guard_y_ = 0, note_x_ = 0, note_y_ = 0;
     PageId guard_page_ = PageId::Bt;
     GuardGo guard_go_ = GuardGo::Leave, guard_note_go_ = GuardGo::Leave;
     PageId guard_note_page_ = PageId::Bt;

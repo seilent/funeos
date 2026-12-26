@@ -70,6 +70,7 @@ constexpr Tables kTab[] = {
     make(tok::motion_listFlingRetention, 0),
     make(tok::motion_qpFlingRetention, (int)(tok::motion_overscrollBackQp >> kFxBits)),
     make(tok::motion_flingRetention, 0),
+    make(tok::motion_listFlingRetention, (int)(tok::motion_overscrollBackList >> kFxBits)),
 };
 
 const Tables& tab(ScrollKind k) { return kTab[(int)k]; }
@@ -114,9 +115,11 @@ int64_t decay(const int64_t* keep, int64_t v, int64_t dt)
     return v;
 }
 
+bool list_fling(ScrollKind k) { return k == ScrollKind::List || k == ScrollKind::Rail; }
+
 int64_t stop_of(ScrollKind k)
 {
-    return std_u(k == ScrollKind::List        ? tok::motion_listFlingStop
+    return std_u(list_fling(k)                ? tok::motion_listFlingStop
                  : k == ScrollKind::Quickplay ? tok::motion_qpFlingStop
                                               : tok::flingStop);
 }
@@ -265,6 +268,31 @@ void Scroll::set_limit(pos64 limit)
         back_ = false;
     else if (kind_ == ScrollKind::List)
         start_back(pos_ < 0 ? pos_ : pos_ - limit_, kNoTime, 0);
+}
+
+void Scroll::recede(pos64 limit, int64_t now)
+{
+    fling_ = anim_ = from_move_ = false;
+    v_ = 0;
+    coast_ms_ = ease_ms_ = 0;
+    base_ = std::max<pos64>(0, limit);
+    limit_ = std::max(base_, reach_);
+    bool past = outside() != 0;
+    if (past && !back_) {
+        start_back(outside(), now * kOne, 0);
+        last_ = now;
+    }
+    back_ = past;
+}
+
+void Scroll::recede(pos64 limit, int64_t now, int ms, Curve c)
+{
+    stop();
+    settle();
+    reach_ = limit_;
+    base_ = std::max<pos64>(0, limit);
+    limit_ = std::max(base_, reach_);
+    drop(now, ms, c);
 }
 
 pos64 Scroll::room_past() const
@@ -660,6 +688,7 @@ void Scroll::lift_off(int64_t now, int64_t v_finger, pos64 owed)
             animate(now, end(), kReleaseQp, Curve::Sine);
         else
             start_back(out, now * kOne, 0);
+        last_ = now;
         return;
     }
     if (kind_ == ScrollKind::Quickplay)
@@ -673,7 +702,7 @@ void Scroll::lift_off(int64_t now, int64_t v_finger, pos64 owed)
     owed_ = owed;
     owed_wait_ = true;
     tl_glide_at = now;
-    if (kind_ == ScrollKind::List) {
+    if (list_fling(kind_)) {
         int n = 0;
         for (int64_t s = abs64(v_), knee = std_u(tok::motion_listFlingKnee); s > knee; n++)
             s = (s * kCoast.keep) >> kQ;

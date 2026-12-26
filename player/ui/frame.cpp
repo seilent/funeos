@@ -2888,14 +2888,15 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
         }
         int w = a.x1 - a.x0, h = a.y1 - a.y0;
         FrameScratch::CopySlot* cs = kept ? &sc.copy_slot(q.layer, q.id, e.fade_copy) : nullptr;
-        bool opaque = cs && e.opaque;
+        bool opaque = e.opaque && (cs || toned(q));
         FrameScratch::CopyKey k{q.layer, q.id, q.version, e.gen, e.epoch, -1, 0, 0, a};
         std::vector<Pix>& px = cs ? cs->px : sc.quad.px;
         std::vector<uint8_t>& m = cs ? cs->m : sc.quad.m;
         Painted r = Painted::Done;
         bool hit = cs && cs->ok && cs->key == k;
         Rect d;
-        bool take = !hit && opaque && same_rect(cs->whole, e.r) && cs->key.gen == e.gen && cs->key.epoch == e.epoch &&
+        bool take = cs && !hit && opaque && same_rect(cs->whole, e.r) && cs->key.gen == e.gen &&
+                    cs->key.epoch == e.epoch &&
                     (cs->key.version == q.version || src.damage(q.layer, cs->key.version, q.version, d));
         if (cs)
             cs->used = sc.frames;

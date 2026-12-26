@@ -44,6 +44,8 @@ constexpr long kCutWaitMs = 50;
 constexpr long kGestMaxMs = fd::kDevWaitMaxMs - 1000;
 constexpr long kGapMaxMs = 100;
 constexpr long kAgainMaxMs = 500;
+constexpr long kDragStepMs = 16;
+constexpr size_t kDragLegs = 6;
 constexpr long kPollMs = 20;
 
 using Words = std::vector<std::string>;
@@ -69,10 +71,13 @@ int usage()
                     "       funeos-devctl swipe FROM TO MS [STEPS] [--back] [--key play|prev|next|volup|voldown AT]\n"
                     "         --back: one touch goes to TO and straight back, MS and STEPS each way\n"
                     "         --key: a 60 ms key press AT ms into the touch, over before it lifts\n"
+                    "       funeos-devctl drag FROM HOLD TO MS HOLD [TO MS HOLD]... (up to 6 TO)\n"
+                    "         one touch: down at FROM for HOLD ms, then to each TO in MS ms and HOLD ms there, then up\n"
                     "       funeos-devctl fling FROM TO MS\n"
                     "       funeos-devctl key NAME [MS] | knob cw|ccw [N]\n"
                     "       funeos-devctl double play [GAP] [--again MS] (GAP 0 to 100 ms)\n"
                     "         --again: a second double, its first press MS (0 to 500) after the first one is up\n"
+                    "         under a style play has no double press: each double is two plays\n"
                     "       funeos-devctl pair key next|prev|play ID GAP | pair tap ID ID GAP (GAP 0 to 100 ms)\n"
                     "       FROM, TO: ID or ID@X,Y (per mille inside its rect)\n"
                     "       gesture options: --sig HEX --moving --then KIND MS --allow CLASS --hold --scrob --sound\n");
@@ -572,7 +577,8 @@ bool hit_of(const Words& w, Hit& h)
         h.mine = ival(w[5]);
         return true;
     }
-    h.a = w[4] == "down" ? 1 : w[4] == "up" ? 0 : w[4] == "refused" ? 2 : w[4] == "dropped" ? 3 : -1;
+    h.a = w[4] == "down" ? 1 : w[4] == "up" ? 0 : w[4] == "refused" ? 2 : w[4] == "dropped" ? 3
+          : w[4] == "held" ? 4 : w[4] == "dragged" ? 5 : -1;
     h.id = w.size() > 6 ? w[6] : w[5];
     return h.a >= 0;
 }
@@ -992,8 +998,13 @@ void press_frames(const Gest& g, const Spot& a, std::vector<input_event>& dn, st
     add(up, EV_SYN, SYN_REPORT, 0);
 }
 
+struct Leg {
+    Spot to;
+    long ms = 0, hold = 0;
+};
+
 int touch(const char* kind, const El& e, const Opts& o, const Spot& a, const Spot* b, long ms, long steps, long still,
-          std::string& mark)
+          std::string& mark, const std::vector<Leg>* path = nullptr)
 {
     if (e.form != "mt-a" && e.form != "mt-b") {
         fprintf(stderr, "funeos-devctl: no touch node for %s\n", e.id.c_str());
@@ -1010,6 +1021,8 @@ int touch(const char* kind, const El& e, const Opts& o, const Spot& a, const Spo
     press_frames(g, a, dn, up);
     arm_ups(up);
     long legs = o.back ? 2 : 1, total = ms * legs + still;
+    for (size_t i = 0; path && i < path->size(); i++)
+        total += (*path)[i].ms + (*path)[i].hold;
     bool keyed = !o.key.empty();
     Gest h;
     Rt rt;
@@ -1065,17 +1078,27 @@ int touch(const char* kind, const El& e, const Opts& o, const Spot& a, const Spo
         g_live = 1;
         g.down = true;
         k = g.frame(dn);
-        for (long i = 1; !k && b && i <= steps * legs; i++) {
-            double at = (double)(i > steps ? 2 * steps - i : i) / steps;
+        auto step = [&](const Spot& from, const Spot& to, double at, int64_t due) {
             std::vector<input_event> mv;
             if (g.mtb)
                 add(mv, EV_ABS, ABS_MT_SLOT, g.slot);
-            add(mv, EV_ABS, ABS_MT_POSITION_X, a.rx + (int)std::lround((b->rx - a.rx) * at));
-            add(mv, EV_ABS, ABS_MT_POSITION_Y, a.ry + (int)std::lround((b->ry - a.ry) * at));
+            add(mv, EV_ABS, ABS_MT_POSITION_X, from.rx + (int)std::lround((to.rx - from.rx) * at));
+            add(mv, EV_ABS, ABS_MT_POSITION_Y, from.ry + (int)std::lround((to.ry - from.ry) * at));
             add(mv, EV_SYN, SYN_REPORT, 0);
-            k = until(t0 + ms * kNsMs * i / steps);
-            if (!k)
-                k = g.frame(mv);
+            int r = until(due);
+            return r ? r : g.frame(mv);
+        };
+        for (long i = 1; !k && b && i <= steps * legs; i++)
+            k = step(a, *b, (double)(i > steps ? 2 * steps - i : i) / steps, t0 + ms * kNsMs * i / steps);
+        int64_t from_ns = t0 + still * kNsMs;
+        const Spot* from = &a;
+        for (size_t j = 0; !k && path && j < path->size(); j++) {
+            const Leg& leg = (*path)[j];
+            long n = std::max(1L, leg.ms / kDragStepMs);
+            for (long i = 1; !k && i <= n; i++)
+                k = step(*from, leg.to, (double)i / n, from_ns + leg.ms * kNsMs * i / n);
+            from_ns += (leg.ms + leg.hold) * kNsMs;
+            from = &leg.to;
         }
         if (!k)
             k = until(t0 + total * kNsMs);
@@ -1100,7 +1123,7 @@ int touch(const char* kind, const El& e, const Opts& o, const Spot& a, const Spo
     int s = scan(mark, mono_ns() + wait * kNsMs, [&](const Words& w, const std::string&) {
         Hit r;
         bool hit = hit_of(w, r);
-        if (w[1] == "cut" || (hit && r.a > 1))
+        if (w[1] == "cut" || (hit && (r.a == 2 || r.a == 3)))
             return 1;
         lifted = lifted || (hit && r.a == 0);
         key = key || key_rec(w);
@@ -1375,6 +1398,10 @@ int confirm_long(std::string& mark, const std::string& id)
                                if (!hit_of(w, h) || (st && h.a == 0))
                                    return 0;
                                show(l);
+                               if (st && h.a == 4) {
+                                   at = w[0];
+                                   return 1;
+                               }
                                if (st || h.a != 1 || !hit_is(h, id))
                                    return -1;
                                st = 1;
@@ -1408,6 +1435,15 @@ int confirm_swipe(const std::string& mark, const std::string& id, double dx, dou
                                   return 1;
                               }
                               Hit h;
+                              if (o.then.empty() && sc == "style" && hit_of(w, h) && h.a == 5) {
+                                  show(l);
+                                  return 1;
+                              }
+                              if (o.then.empty() && sc == "style" && hit_of(w, h) && h.a == 0 && h.id == id) {
+                                  show(l);
+                                  fprintf(stderr, "funeos-devctl: the player took it as a tap on %s\n", id.c_str());
+                                  return -1;
+                              }
                               if (!hit_of(w, h) || h.a != 1 || h.quiet || h.id == "none" || scope_of(h.id) == sc)
                                   return 0;
                               show(l);
@@ -1542,9 +1578,14 @@ int run(const std::string& verb, const Opts& o, std::string& mark)
         long gap = kGapMaxMs;
         if (p.empty() || p.size() > 2 || p[0] != "play" || (p.size() == 2 && !num(p[1], 0, kGapMaxMs, gap)))
             return usage();
+        std::string r;
+        if (int k = ask("get state", 0, r))
+            return k;
+        Words w = words(r);
+        bool styled = std::find(w.begin(), w.end(), "first") != w.end();
         if (int k = press("key", p[0], kKeyMs, 0, o, mark, gap, o.again))
             return k;
-        return confirm_keys(mark, o.again < 0 ? 1 : 2, "playdouble");
+        return confirm_keys(mark, (o.again < 0 ? 1 : 2) * (styled ? 2 : 1), styled ? "play" : "playdouble");
     }
     if (verb == "knob") {
         n = 1;
@@ -1585,6 +1626,46 @@ int run(const std::string& verb, const Opts& o, std::string& mark)
         if (int k = touch(verb.c_str(), els[0], o, centre(els[0]), nullptr, ms, 0, 0, mark))
             return k;
         return verb == "tap" ? confirm_tap(mark, els[0].id) : confirm_long(mark, els[0].id);
+    }
+    if (verb == "drag") {
+        size_t to = p.size() < 5 ? 0 : (p.size() - 2) / 3;
+        Pt at;
+        long hold = 0;
+        if (!to || to > kDragLegs || p.size() != 2 + 3 * to || !point(p[0], at) ||
+            !num(p[1], 0, fd::kDevWaitMaxMs, hold))
+            return usage();
+        std::vector<Pt> pts{at};
+        std::vector<Leg> legs(to);
+        long total = hold;
+        for (size_t i = 0; i < to; i++) {
+            if (!point(p[2 + 3 * i], at) || !num(p[3 + 3 * i], 1, fd::kDevWaitMaxMs, legs[i].ms) ||
+                !num(p[4 + 3 * i], 0, fd::kDevWaitMaxMs, legs[i].hold))
+                return usage();
+            pts.push_back(at);
+            total += legs[i].ms + legs[i].hold;
+        }
+        if (int k = over(total))
+            return k;
+        Words ids;
+        for (const Pt& q : pts)
+            ids.push_back(q.id);
+        std::vector<El> els;
+        if (int k = ready(ids, els, o))
+            return k;
+        if (int k = offscreen(els))
+            return k;
+        std::vector<Spot> spots;
+        for (size_t i = 0; i < pts.size(); i++) {
+            Spot s = centre(els[i]);
+            if (int k = pts[i].at ? spot(els[i].id, pts[i].mx, pts[i].my, s) : 0)
+                return k;
+            spots.push_back(s);
+        }
+        for (size_t i = 0; i < to; i++)
+            legs[i].to = spots[i + 1];
+        if (int k = touch("swipe", els[0], o, spots[0], nullptr, 0, 0, hold, mark, &legs))
+            return k;
+        return confirm_swipe(mark, els[0].id, spots[to].px - spots[0].px, spots[to].py - spots[0].py, o);
     }
     if (verb == "pair") {
         if (p.size() != 4 || (p[0] != "key" && p[0] != "tap") || !num(p[3], 0, kGapMaxMs, ms))
@@ -1672,7 +1753,7 @@ int main(int argc, char** argv)
         return usage();
     std::string verb = argv[1];
     static const char* const kGestures[] = {"tap", "longpress", "swipe", "fling", "reveal",
-                                            "key", "double",    "knob",  "pair"};
+                                            "key", "double",    "knob",  "pair",  "drag"};
     bool gesture = false;
     for (const char* g : kGestures)
         gesture = gesture || verb == g;
@@ -1690,7 +1771,7 @@ int main(int argc, char** argv)
     trap();
     std::string mark;
     int k = run(verb, o, mark);
-    if (k || o.then.empty() || verb == "swipe" || verb == "fling")
+    if (k || o.then.empty() || verb == "swipe" || verb == "fling" || verb == "drag")
         return k;
     return then(o, mark);
 }

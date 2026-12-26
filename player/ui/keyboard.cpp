@@ -505,6 +505,7 @@ void Keyboard::close(bool held)
 
 void Keyboard::wipe()
 {
+    std::fill(fades_, fades_ + kFades, KeyFade{});
     for (std::string* s : {&text_, &req_.initial})
         wipe_text(*s);
     focus_ = password() ? 1 : 0;
@@ -517,6 +518,46 @@ void Keyboard::set_palette(const KbPalette* p)
     if (p)
         pal_ = *p;
 }
+
+void Keyboard::dress(const KbDress* d, int keys)
+{
+    if (!d && !dress_on_)
+        return;
+    Scope scope(Fit::Kept, "kbd");
+    dress_on_ = d;
+    dress_ = d ? *d : KbDress{};
+    keys_top_ = keys;
+    lift_ = 0;
+    set_palette(d ? &d->pal : nullptr);
+    set_canvas(d ? fx_div(fx_int(d->w), ppu()) : canvas_w(), canvas_h());
+    canvas_set_ = d;
+}
+
+int Keyboard::keys_top() const
+{
+    Scope scope(Fit::Kept, "kbd");
+    return qwerty() ? px(bottom_ - tok::kb_qPanelH) : keys_top_;
+}
+
+int Keyboard::row_top(int k) const
+{
+    if (!k)
+        return keys_top();
+    Scope scope(Fit::Kept, "kbd");
+    Grid g = grid();
+    return px(g.y + k * (g.kh + tok::qpGutter) - tok::qpGutter / 2);
+}
+
+bool Keyboard::row_joined(int k) const
+{
+    Scope scope(Fit::Kept, "kbd");
+    Grid g = grid();
+    fx at = g.y + k * (g.kh + tok::qpGutter) - tok::qpGutter / 2;
+    std::vector<Key> ks = keys();
+    return k > 0 && std::any_of(ks.begin(), ks.end(), [at](const Key& q) { return q.y < at && q.y + q.h > at; });
+}
+
+Rect Keyboard::field_rect() const { return dress_on_ ? dress_.row : px_rect(field_key()); }
 
 KbPalette Keyboard::colors() const
 {
@@ -630,12 +671,23 @@ Keyboard::Grid Keyboard::grid() const
     if (qwerty())
         return {0, bottom_ - tok::kb_qPanelH, (canvas_w_ - 3 * tok::qpGutter) / 4,
                 (tok::kb_qPanelH + tok::qpGutter) / 4 - tok::qpGutter};
+    if (dress_on_) {
+        fx top = fx_div(fx_int(keys_top_), ppu()) + tok::kb_top - tok::kb_fieldTop - tok::kb_fieldH;
+        const Rect& r = dress_.row;
+        return {fx_div(fx_int(r.x0), ppu()), top, (fx_div(fx_int(r.x1 - r.x0), ppu()) - 3 * tok::qpGutter) / 4,
+                std::min<fx>(tok::kb_keyH, (bottom_ - tok::edge - top - 3 * tok::qpGutter) / 4)};
+    }
     return {tok::edge, tok::kb_top - lift_, tok::kb_keyW,
             std::min<fx>(tok::kb_keyH, (bottom_ + lift_ - tok::edge - tok::kb_top - 3 * tok::qpGutter) / 4)};
 }
 
 Keyboard::Key Keyboard::field_key() const
 {
+    if (dress_on_) {
+        const Rect& r = dress_.row;
+        auto u = [](int px) { return fx_div(fx_int(px), ppu()); };
+        return {kNoKey, u(r.x0), u(r.y0), u(r.x1 - r.x0), u(r.y1 - r.y0)};
+    }
     if (land())
         return {kNoKey, tok::edge, tok::kb_fieldTop,
                 land_grid(canvas_h_).x - (tok::kb_top - tok::kb_fieldTop - tok::kb_fieldH) - tok::edge, tok::kb_fieldH};
@@ -1153,6 +1205,7 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
         down_x_ = last_x_ = e.x;
         down_y_ = last_y_ = e.y;
         rest_at_ = hold_key(code) || (code == Shift && step_page()) ? now : -1;
+        fade_in(code, now);
         if (down_ >= 0)
             focus_on(down_);
         if (down_ >= 0 && down_ <= 9 && !number()) {
@@ -1183,6 +1236,7 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
             down_ = to;
             hold_ = HoldOff;
             rest_at_ = hold_key(to) ? now : -1;
+            fade_in(to, now);
             focus_on(to);
             return Act::Redraw;
         }
@@ -1390,6 +1444,18 @@ std::string Keyboard::label(int code) const
     return std::string(b, n);
 }
 
+const std::string* Keyboard::dress_word(int code) const
+{
+    if (!dress_on_)
+        return nullptr;
+    return code == Delete             ? &dress_.del
+           : code == Cancel           ? &dress_.cancel
+           : code == Done             ? &dress_.done
+           : code == Space            ? &dress_.space
+           : code == Shift && !kana() ? &dress_.shift
+                                      : nullptr;
+}
+
 size_t Keyboard::label_into(int code, char* out, size_t cap) const
 {
     size_t n = 0;
@@ -1401,7 +1467,9 @@ size_t Keyboard::label_into(int code, char* out, size_t cap) const
         while (*s)
             put(*s++);
     };
-    if (code >= 0 && code <= 9 && number()) {
+    if (const std::string* word = dress_word(code)) {
+        add(word->c_str());
+    } else if (code >= 0 && code <= 9 && number()) {
         put((char)('0' + code));
     } else if (code >= 0 && code <= 9 && kana()) {
         add(kKana[code][0]);
@@ -1443,12 +1511,16 @@ void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)
     Rect r = px_rect(k);
     KbPalette p = colors();
     bool locked = k.code == Shift && shift_ == 2 && !kana() && !step_, forms = k.code == Shift && !step_ && step_page();
-    c.fill(r, down_ == k.code || locked ? p.key_pressed : p.key);
+    int lit = locked ? 100 : dress_.fade ? fade_of(k.code) : down_ == k.code ? 100 : 0;
+    uint32_t ground = style::mix(p.key_pressed, lit, p.key), ink = p.key_text;
+    c.fill(r, ground);
     if (bare)
         return;
+    if (dress_on_ && dress_.ink)
+        ink = dress_.ink(p.key_text, p.pick_text, fx_int(lit) / 100, ground);
     bool word = qwerty() && k.code >= Shift && k.code < kChar;
     TextStyle ls = word ? role::listCount.style() : role::listPrimary.style();
-    if (!word)
+    if (!word || dress_word(k.code))
         ls.tcase = Case::Mixed;
     if (locked)
         accent_bold(ls);
@@ -1456,7 +1528,8 @@ void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)
     bool inert = k.code == Done && !ready() && !live_done_;
     std::string s = label(k.code);
     if (!s.empty())
-        centered(c, f, ls, s, r, locked ? p.accent : inert ? p.dim : p.key_text, inert ? alpha256(tok::alpha_low) : a);
+        centered(c, f, ls, s, r, locked && !dress_on_ ? p.accent : inert ? p.dim : ink,
+                 inert ? alpha256(tok::alpha_low) : a);
     if (forms || (k.code >= 0 && k.code <= 9 && !number() && !kana())) {
         TextStyle ds = role::sectionLabel.style();
         ds.tcase = Case::Mixed;
@@ -1464,11 +1537,11 @@ void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)
         int w = f.width64(ds, d.c_str());
         Rect keep = c.clip();
         c.set_clip(r.intersect(keep));
-        f.draw(c, ds, d.c_str(), (r.x1 - px(tok::letterInsetX)) * 64 - w, r.y1 - px(tok::letterInsetBaseline),
-               p.key_text, alpha256(role::sectionLabel.alpha));
+        f.draw(c, ds, d.c_str(), (r.x1 - px(tok::letterInsetX)) * 64 - w, r.y1 - px(tok::letterInsetBaseline), ink,
+               alpha256(role::sectionLabel.alpha));
         c.set_clip(keep);
     }
-    if (focus_code() == k.code)
+    if (focus_code() == k.code && !dress_on_)
         border(c, r, px(tok::focus_border), p.key_text, a);
 }
 
@@ -1501,21 +1574,8 @@ void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
         if (focus_code() == Toggle)
             border(c, px_rect(tk), px(tok::focus_border), p.key_text, alpha256(tok::alpha_full));
     }
-    std::string dots;
-    size_t tail = text_.size();
-    while (pend_code_ >= 0 && tail > 0 && ((unsigned char)text_[tail - 1] & 0xC0) == 0x80)
-        tail--;
-    if (pend_code_ >= 0 && tail > 0)
-        tail--;
-    if (password() && hidden_) {
-        const char* q = text_.data();
-        const char* stop = q + tail;
-        while (q < stop)
-            if (!bidi_mark(utf8_next(q, stop)))
-                dots += "\xE2\x80\xA2";
-        dots.append(text_, tail, std::string::npos);
-    }
-    const std::string& shown = password() && hidden_ ? dots : text_;
+    size_t tail = pend_tail();
+    std::string shown = shown_text();
     int cw = px(tok::kb_cursorW);
     int w = shown.empty() ? 0 : f.width64(ts, shown.c_str());
     int left = x0 + pad;
@@ -1534,40 +1594,178 @@ void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
         c.fill(Rect{std::max(under, left), box_bottom, cx, box_bottom + cw}.intersect(clip), p.accent);
     }
     c.fill({cx, box_top, cx + cw, box_bottom}, p.accent);
-    wipe_text(dots);
+    wipe_text(shown);
 }
 
-bool Keyboard::press_cell(Key& cell) const
+size_t Keyboard::pend_tail() const
 {
-    if (down_ < kChar)
-        return false;
-    for (int i = 0; i < qkeys_n_; i++)
-        if (const Key& k = qkeys_[i]; k.code == down_) {
-            double x[1];
-            fx hh = tok::kb_fieldH / 2;
-            fx y = fxd(fan_row(dbl(k.x + k.w / 2), dbl(k.y - tok::qpGutter / 2), 1, dbl(canvas_w_), x));
-            cell = {down_, fxd(x[0]) - hh, y - hh, tok::kb_fieldH, tok::kb_fieldH};
+    size_t tail = text_.size();
+    while (pend_code_ >= 0 && tail > 0 && ((unsigned char)text_[tail - 1] & 0xC0) == 0x80)
+        tail--;
+    if (pend_code_ >= 0 && tail > 0)
+        tail--;
+    return tail;
+}
+
+std::string Keyboard::shown_text() const
+{
+    if (!password() || !hidden_)
+        return text_;
+    std::string dots;
+    size_t tail = pend_tail();
+    dots.reserve(3 * text_.size() + 4);
+    const char* q = text_.data();
+    const char* stop = q + tail;
+    while (q < stop)
+        if (!bidi_mark(utf8_next(q, stop)))
+            dots += "\xE2\x80\xA2";
+    dots.append(text_, tail, std::string::npos);
+    return dots;
+}
+
+void Keyboard::draw_row(Canvas& c, Fonts& f)
+{
+    KbPalette p = colors();
+    Rect r = dress_.row;
+    TextStyle ts{Weight::StyleMedium, ms(tok::rail_fieldText)}, vs{Weight::StyleRegular, ms(tok::rail_textValue)};
+    ts.tcase = vs.tcase = Case::Mixed;
+    int base = r.y0 + ms(tok::rail_textBaseline), under = base + f.descent(ts.px), right = r.x1;
+    const std::string& word = password() ? (hidden_ ? dress_.show : dress_.hide) : dress_.unit;
+    if (!word.empty()) {
+        int w = f.width64(vs, word.c_str());
+        f.draw(c, vs, word.c_str(), right * 64 - w, base, p.dim, 256);
+        right -= (w + 63) / 64 + ms(tok::rail_trackTitleGap);
+    }
+    std::string shown = shown_text();
+    if (!shown.empty()) {
+        int x64 = std::min(r.x0 * 64, right * 64 - f.width64(ts, shown.c_str()));
+        draw_clipped(c, f, ts, shown, x64, base, 256, Rect{r.x0, r.y0, right, r.y1}, {}, p.field);
+    }
+    c.fill({r.x0, under, r.x1, under + ms(tok::rail_fieldUnderline)}, p.accent);
+    wipe_text(shown);
+}
+
+int Keyboard::fade_at(const KeyFade& k, int64_t now) const
+{
+    auto part = [&](int64_t t) {
+        return fx_round(100 * curve(Curve::Soft, progress(std::clamp<int64_t>(t, 0, dress_.fade), dress_.fade)));
+    };
+    if (k.code < 0)
+        return 0;
+    return k.out >= 0 && now >= k.out ? 100 - part(now - k.out) : k.from + (100 - k.from) * part(now - k.at) / 100;
+}
+
+int Keyboard::fade_of(int code) const
+{
+    for (const KeyFade& k : fades_)
+        if (k.code >= 0 && k.code == code)
+            return k.p;
+    return 0;
+}
+
+void Keyboard::fade_in(int code, int64_t now)
+{
+    if (code < 0 || !dress_.fade)
+        return;
+    KeyFade* to = &fades_[0];
+    for (KeyFade& k : fades_) {
+        if (k.code == code) {
+            to = &k;
+            break;
+        }
+        if (to->code >= 0 && (k.code < 0 || k.at < to->at))
+            to = &k;
+    }
+    int from = to->code == code ? fade_at(*to, now) : 0, p = to->code == code ? to->p : 0;
+    *to = {code, from, p, now, -1};
+}
+
+bool Keyboard::fading() const
+{
+    for (const KeyFade& k : fades_)
+        if (k.code >= 0 && (k.code != down_ || k.p < 100))
             return true;
+    return false;
+}
+
+bool Keyboard::fade_step(int64_t now, bool whole)
+{
+    if (!dress_.fade)
+        return false;
+    if (down_ >= 0 && std::none_of(fades_, fades_ + kFades, [&](const KeyFade& k) { return k.code == down_; }))
+        fade_in(down_, now);
+    for (KeyFade& k : fades_) {
+        if (k.code < 0)
+            continue;
+        if (k.code != down_ && k.out < 0)
+            k.out = std::max(now, k.at + dress_.fade);
+        if (whole)
+            k.p = fade_at(k, now);
+        if (whole && k.out >= 0 && now >= k.out + dress_.fade)
+            k = KeyFade{};
+    }
+    return fading();
+}
+
+Keyboard::Key Keyboard::press_key(const Key& k, int p) const
+{
+    double x[1];
+    fx hh = tok::kb_fieldH / 2;
+    fx y = fxd(fan_row(dbl(k.x + k.w / 2), dbl(k.y - tok::qpGutter / 2), 1, dbl(canvas_w_), x)) - hh;
+    return {k.code, fxd(x[0]) - hh, k.y + (fx)((int64_t)(y - k.y) * p / 100), tok::kb_fieldH, tok::kb_fieldH};
+}
+
+bool Keyboard::press_cell(int i, PressCell& cell) const
+{
+    int code = dress_.fade ? fades_[i].code : i ? -1 : down_, p = dress_.fade ? fades_[i].p : 100;
+    if (code < kChar || p <= 0)
+        return false;
+    for (int j = 0; j < qkeys_n_; j++)
+        if (const Key& k = qkeys_[j]; k.code == code) {
+            fx g = tok::qpGutter;
+            Key at = press_key(k, p);
+            cell = {code, px_rect(at), px_rect({code, at.x - g, at.y - g, at.w + 2 * g, at.h + 2 * g})};
+            if (dress_.fade)
+                cell.pad.y1 = std::min(cell.pad.y1, px(k.y));
+            return !cell.pad.empty();
         }
     return false;
 }
 
+Rect Keyboard::press_box() const
+{
+    Rect r;
+    for (int i = 0; i < kFades; i++)
+        if (PressCell cell; press_cell(i, cell))
+            r = r.unite(cell.box);
+    return r;
+}
+
 void Keyboard::draw_press(Canvas& c, Fonts& f)
 {
-    Key cell{};
-    if (!press_cell(cell))
-        return;
     KbPalette p = colors();
-    fx g = tok::qpGutter;
-    Rect r = px_rect(cell);
-    c.fill(px_rect({cell.code, cell.x - g, cell.y - g, cell.w + 2 * g, cell.h + 2 * g}), p.ground);
     bool ring = fan_ringed();
-    c.fill(r, ring ? palette(ui_scheme()).bg : p.accent);
-    if (ring)
-        border(c, r, px(tok::letterTileBorderFocused), p.key_text, alpha256(tok::alpha_full));
-    TextStyle gs = role::letterGlyph.style();
-    gs.tcase = Case::Mixed;
-    centered(c, f, gs, label(down_), r, p.pick_text, alpha256(tok::alpha_full));
+    int order[kFades];
+    for (int i = 0; i < kFades; i++)
+        order[i] = i;
+    std::sort(order, order + kFades,
+              [&](int a, int b) { return fades_[a].at != fades_[b].at ? fades_[a].at < fades_[b].at : a < b; });
+    for (int i : order) {
+        PressCell cell;
+        if (!press_cell(i, cell))
+            continue;
+        const Rect& r = cell.box;
+        Rect keep = c.clip();
+        c.set_clip(cell.pad.intersect(keep));
+        c.fill(cell.pad, p.ground);
+        c.fill(r, ring ? palette(ui_scheme()).bg : p.accent);
+        if (ring)
+            border(c, r, px(tok::letterTileBorderFocused), p.key_text, alpha256(tok::alpha_full));
+        TextStyle gs = role::letterGlyph.style();
+        gs.tcase = Case::Mixed;
+        centered(c, f, gs, label(cell.code), r, p.pick_text, alpha256(tok::alpha_full));
+        c.set_clip(keep);
+    }
 }
 
 static_assert(KbForms::kMax == kLetterFormsMax + 1, "a letter and all its forms fit the popup");
@@ -1631,12 +1829,13 @@ bool Keyboard::hold_tick(int64_t now, bool whole)
 
 bool Keyboard::prepare_forms()
 {
-    Key key{}, cell{};
+    Key key{};
     for (int i = 0; i < qkeys_n_; i++)
         if (qkeys_[i].code == down_)
             key = qkeys_[i];
-    if (key.w <= 0 || !press_cell(cell))
+    if (key.w <= 0)
         return false;
+    Key cell = press_key(key, 100);
     uint32_t c = (uint32_t)(down_ - kChar), more[kLetterFormsMax];
     c = shift_ && letter(c) ? c - 'a' + 'A' : c;
     int n = letter_forms(c, more) + 1;
@@ -1791,7 +1990,10 @@ void Keyboard::forms_ops(Frame& fr, const KbFanLook& l, uint16_t first, uint16_t
         return;
     KbPalette p = colors();
     bool ring = fan_ringed();
-    uint32_t lit = ring ? palette(ui_scheme()).bg : p.accent;
+    bool dressed = dress_on_ && dress_.ink;
+    uint32_t lit = ring ? palette(ui_scheme()).bg : dressed ? p.key_pressed : p.accent;
+    uint32_t plate = dressed ? p.key : p.key_pressed;
+    uint32_t picked = dressed ? dress_.ink(p.key_text, p.pick_text, kOne, lit) : p.pick_text;
     Rect home = forms_.cell[0], plates = form_box(0), frame = form_box(2);
     fx cx = fx_int(home.x0 + home.x1) / 2, cy = fx_int(home.y0 + home.y1) / 2;
     int group = alpha256(l.parts), whole = alpha256(l.ground);
@@ -1823,21 +2025,28 @@ void Keyboard::forms_ops(Frame& fr, const KbFanLook& l, uint16_t first, uint16_t
         if (Rect g = forms_.ground[k]; !g.empty())
             fill(k, {ex(g.x0), ey(g.y0), ex(g.x1), ey(g.y1)}, p.ground, group);
     int ox = forms_.all.x0 - 1, oy = forms_.all.y0 - 1;
-    quad(2, plates, ox, oy, l.size, p.key_pressed, group);
+    auto letters = [&] { quad(5, form_box(1), ox, oy - plates.y1, l.size, p.key_text, group); };
+    quad(2, plates, ox, oy, l.size, plate, group);
     if (l.k != kOne)
         fill(6, forms_.frame, p.ground, whole);
+    if (dressed)
+        letters();
     if (l.pick > 0) {
-        Rect c = forms_.cell[l.pick];
-        quad(3, Rect{c.x0 - ox, c.y0 - oy, c.x1 - ox, c.y1 - oy}.grow(1), ox, oy, l.size, lit, group);
-        if (ring)
+        Rect c = forms_.cell[l.pick], at = Rect{c.x0 - ox, c.y0 - oy, c.x1 - ox, c.y1 - oy}.grow(1);
+        quad(3, at, ox, oy, l.size, lit, group);
+        if (dressed)
+            quad(4, {at.x0, at.y0 + plates.y1, at.x1, at.y1 + plates.y1}, ox, oy - plates.y1, l.size, picked, group);
+        else if (ring)
             quad(4, frame, c.x0 - 1 - frame.x0, c.y0 - 1 - frame.y0, l.size, p.key_text, group);
     }
-    quad(5, form_box(1), ox, oy - plates.y1, l.size, p.key_text, group);
-    fill(7, home, l.pick == 0 ? lit : p.key_pressed, whole);
+    if (!dressed)
+        letters();
+    fill(7, home, l.pick == 0 ? lit : plate, whole);
     if (l.pick == 0 && ring)
         quad(8, frame, home.x0 - 1 - frame.x0, home.y0 - 1 - frame.y0, kOne, p.key_text, whole);
     Rect head = form_box(3);
-    quad(9, head, home.x0 - 1 - head.x0, home.y0 - 1 - head.y0, kOne, p.pick_text, whole);
+    quad(9, head, home.x0 - 1 - head.x0, home.y0 - 1 - head.y0, kOne,
+         dressed && l.pick != 0 ? p.key_text : picked, whole);
 }
 
 Rect Keyboard::fan_slot(int i)
@@ -2059,7 +2268,10 @@ void Keyboard::render(Canvas& c, Fonts& f, bool under, bool toast)
     c.set_clip(kScreen);
     Rect clip = c.clip();
     c.fill(kScreen, colors().ground);
-    draw_field(c, f, under || toast);
+    if (dress_on_)
+        draw_row(c, f);
+    else
+        draw_field(c, f, under || toast);
     for (const Key& k : keys())
         if (!px_rect(k).intersect(clip).empty())
             draw_key(c, f, k, under);
@@ -2079,12 +2291,16 @@ void Keyboard::keys_step(bool toast)
         n.focus = k.code == focus ? r : n.focus;
         n.done = k.code == Done ? r : n.done;
         n.mark = k.code == Shift ? r : n.mark;
+        for (int i = 0; dress_.fade && i < kFades; i++)
+            if (fades_[i].code >= 0 && fades_[i].code == k.code) {
+                n.fade[i] = r;
+                n.fade_p[i] = fades_[i].p;
+            }
     });
-    n.field = px_rect(field_key());
-    if (Key cell{}; press_cell(cell)) {
-        fx g = tok::qpGutter;
-        n.press = px_rect({cell.code, cell.x - g, cell.y - g, cell.w + 2 * g, cell.h + 2 * g});
-    }
+    n.field = field_rect();
+    for (int i = 0; i < kFades; i++)
+        if (PressCell cell; press_cell(i, cell))
+            n.press[i] = cell.pad;
     if (focus == Toggle)
         n.focus = px_rect(toggle_key());
     n.pal = colors();
@@ -2106,7 +2322,7 @@ void Keyboard::keys_step(bool toast)
                p.dim == q.dim && p.field == q.field && p.accent == q.accent && p.pick_text == q.pick_text;
     bool whole = keys_fresh_ || !pal || o.gen != n.gen || o.off != n.off || o.qwerty != n.qwerty ||
                  !same_rect(o.field, n.field) || !same_rect(o.keys, n.keys);
-    Rect parts[10];
+    Rect parts[8 + 4 * kFades];
     int np = 0;
     auto add = [&](Rect r) {
         if (!r.empty())
@@ -2127,17 +2343,26 @@ void Keyboard::keys_step(bool toast)
     if (o.ready != n.ready)
         add(n.done);
     moved(o.down, n.down);
-    moved(o.press, n.press);
+    for (int i = 0; i < kFades; i++)
+        moved(o.press[i], n.press[i]);
     moved(o.focus, n.focus);
+    for (int i = 0; i < kFades; i++)
+        if (o.fade_p[i] != n.fade_p[i] || !same_rect(o.fade[i], n.fade[i])) {
+            add(o.fade[i]);
+            if (!same_rect(o.fade[i], n.fade[i]))
+                add(n.fade[i]);
+        }
     n.word = word ? word_ : std::move(keys_look_.word);
     keys_look_ = std::move(n);
     if (whole) {
         keys_fresh_ = false;
+        keys_was_ = keys_seq_;
         keys_seq_ = ++keys_next;
         keys_log_.clear();
     } else if (np) {
         uint32_t v = ++keys_next;
         keys_log_.add(keys_seq_, v, parts, np);
+        keys_was_ = keys_seq_;
         keys_seq_ = v;
     }
 }
@@ -2163,14 +2388,18 @@ void Keyboard::set_bottom(fx b, fx at)
 bool Keyboard::secret(Rect& r) const
 {
     Scope scope(Fit::Kept, "kbd");
-    Key cell{};
-    bool pressed = secret_text() && press_cell(cell), field = secret_text() && (!hidden_ || pend_code_ >= 0);
-    if (!pressed && !field)
-        return false;
-    r = field ? px_rect(field_key()) : px_rect(cell);
-    if (pressed && field)
-        r = r.unite(px_rect(cell));
-    return true;
+    r = secret_text() && (!hidden_ || pend_code_ >= 0) ? field_rect() : Rect{};
+    if (secret_text())
+        r = r.unite(press_box());
+    return !r.empty();
+}
+
+bool Keyboard::secret_parts(Rect& row, Rect& press) const
+{
+    Scope scope(Fit::Kept, "kbd");
+    row = field_rect();
+    press = press_box();
+    return secret_text();
 }
 
 int Keyboard::secret_keys(Rect out[2]) const
@@ -2188,6 +2417,8 @@ int Keyboard::secret_keys(Rect out[2]) const
 
 int Keyboard::field_px() const
 {
+    if (dress_on_)
+        return ms(tok::rail_fieldText);
     Scope scope(Fit::Kept, "kbd");
     Role tr = role::listPrimary;
     tr.size = tok::kb_fieldText;

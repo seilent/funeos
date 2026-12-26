@@ -60,6 +60,11 @@ struct ArtistEntry {
     uint32_t held_crc = 0;
 };
 
+struct ArtPhoto {
+    uint64_t artist = 0, id = 0;
+};
+
+uint64_t photo_id(const ArtistEntry& e);
 std::string cap_meta(const std::string& s);
 bool jpeg_frame(const uint8_t* p, size_t n, int& w, int& h);
 bool svc_source(std::string_view source);
@@ -207,6 +212,7 @@ public:
     bool pushing() const { return cur_ != 0; }
     const std::vector<ArtistEntry>& entries() const { return entries_; }
     std::vector<std::pair<uint64_t, uint32_t>> keys() const;
+    std::vector<ArtPhoto> photos() const;
     std::string image_path(uint64_t key) const;
     std::string part_path(uint64_t key, bool full = false) const;
     uint64_t bytes() const;

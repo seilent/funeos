@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <utility>
 
 #include "../con/trust.h"
 #include "../lib/search.h"
@@ -31,7 +32,7 @@ static_assert(sizeof kRkWords / sizeof kRkWords[0] == (size_t)DevRk::Cut + 1, "e
 const char* const kClsWords[] = {"power", "usb", "fw", "data", "net", "bt", "vol", "chg", "lock", "sys", "ask"};
 constexpr int kClsCount = (int)(sizeof kClsWords / sizeof kClsWords[0]);
 
-const char* const kHitWords[] = {"up", "down", "refused", "dropped"};
+const char* const kHitWords[] = {"up", "down", "refused", "dropped", "held", "dragged"};
 
 struct KeyName {
     const char* name;
@@ -175,6 +176,8 @@ const char* ev_word(Ev k)
         return "playdown";
     case Ev::NextDown:
         return "nextdown";
+    case Ev::PlayUp:
+        return "playup";
     }
     return "?";
 }
@@ -358,7 +361,9 @@ void DevCtl::arm()
         w = Wait{};
     seen_ = look();
     lease_ = Lease{};
-    rest_said_ = cut_touch_ = foreign_ = false;
+    rest_said_ = cut_touch_ = foreign_ = style_up_ = false;
+    char id[kDevIdMax];
+    DevTree::style_did(app_, style_n_, id, sizeof id);
     cut_press_ = -1;
     scroll_scope_[0] = 0;
     scroll_at_ = INT64_MIN;
@@ -462,7 +467,37 @@ void DevCtl::hit(bool down, int64_t now, uint32_t frame)
     char id[kDevIdMax];
     if (!DevTree::pressed(app_, id, sizeof id))
         snprintf(id, sizeof id, "none");
+    if (DevTree::styled(app_) && strncmp(id, "kbd.", 4)) {
+        style_note(now);
+        style_up_ = !down;
+        if (!down)
+            return;
+        style_name(id);
+    }
     put(DevRk::Hit, now, down ? 1 : 0, mine(id, false), 0, nullptr, shown(id));
+}
+
+const char* DevCtl::style_name(char* id) const
+{
+    for (const char* want : {lease_.id, lease_.id2})
+        if (size_t n = strlen(id); lease_.kind != DevLk::None && !strncmp(want, id, n) && want[n] == '~')
+            return strcpy(id, want);
+    return id;
+}
+
+void DevCtl::style_note(int64_t now)
+{
+    char id[kDevIdMax] = "none";
+    uint32_t n = style_n_;
+    style::DevDid did = (style::DevDid)DevTree::style_did(app_, n, id, sizeof id);
+    bool more = n != std::exchange(style_n_, n);
+    style_name(id);
+    if (more && (did == style::DevDid::Hold || did == style::DevDid::Drag))
+        put(DevRk::Hit, now, did == style::DevDid::Hold ? 4 : 5, mine(id, false), 0, nullptr, shown(id));
+    if (!std::exchange(style_up_, false))
+        return;
+    const char* at = more && did == style::DevDid::Tap ? id : "none";
+    put(DevRk::Hit, now, 0, mine(at, false), 0, nullptr, shown(at));
 }
 
 void DevCtl::blind(int64_t now)
@@ -483,6 +518,8 @@ void DevCtl::pass(int64_t now, uint32_t frame, bool blind)
     last_now_ = now;
     if (quiet_until_ >= 0 && now >= quiet_until_)
         quiet_until_ = -1;
+    if (style_up_ || DevTree::styled(app_))
+        style_note(now);
     Seen s = look();
     if (s.top != seen_.top || s.depth != seen_.depth)
         put(DevRk::Page, now, (int32_t)s.depth, 0, 0, app_.page_name());
@@ -772,7 +809,7 @@ void DevCtl::watch_key(int64_t now, bool& down, bool& pending)
         return;
     int hold_ms, hold_long, dbl, key_hold, vol_hold, vol_repeat;
     Input::timing_ms(hold_ms, hold_long, dbl, key_hold, vol_hold, vol_repeat);
-    lease_.post = std::max(now + dbl, lease_.twice ? lease_.until : 0) + 200;
+    lease_.post = now + dbl + 200;
     if (lease_.fd >= 0)
         srv_.extend(lease_.fd, std::max(lease_.post, lease_.pair ? lease_.until : 0) + kDevReqMs);
 }
@@ -847,6 +884,10 @@ void DevCtl::serve(int fd, char* line, int64_t now)
             int k = state_fill(app_, n < kDevReserve ? out + n : nullptr, n < kDevReserve ? kDevReserve - n : 0);
             if (k > 0)
                 n += (size_t)k;
+            if (DevTree::styled(app_) && n > 0 && n < kDevReserve && out[n - 1] == '\n') {
+                n--;
+                fill(out, kDevReserve, n, " first %d\n", DevTree::style_first(app_));
+            }
             return answer(fd, n);
         }
         if (!strcmp(w[1], "label")) {
@@ -1097,10 +1138,6 @@ void DevCtl::serve(int fd, char* line, int64_t now)
 
 bool DevCtl::lease_el(int fd, const char* id, bool press, DevEl& e)
 {
-    if (DevTree::style_on(app_)) {
-        say(fd, "err style");
-        return false;
-    }
     DevOff off;
     int r = DevTree::find(app_, id, e, off);
     if (r == 2) {
@@ -1162,6 +1199,7 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
         return say(fd, "err usage");
     Lease l;
     l.kind = kind;
+    l.styled = DevTree::styled(app_);
     snprintf(l.id, sizeof l.id, "%s", w[2]);
     bool scrob = false, sound = false;
     const char* key = nullptr;
@@ -1437,9 +1475,7 @@ bool DevCtl::admit(const Event& e, int64_t now)
         for (size_t i = 0; !why && i < kDevSigs; i++)
             if (v[i] != lease_.vals[i])
                 why = DevTree::sig_word(i);
-        if (!why && DevTree::style_on(app_)) {
-            why = "style";
-        } else if (!why && (got != 1 || strcmp(under.id, want))) {
+        if (!why && (got != 1 || strcmp(under.id, want))) {
             why = "other";
             id = got == 1 ? under.id : "none";
         } else if (!why && (under.cls & ~lease_.allow)) {
@@ -1470,7 +1506,7 @@ void DevCtl::cut(int64_t now, std::vector<Event>& evs)
         return;
     bool due = lease_.dead;
     bool keys = key_lease(lease_.kind), touches = !keys || lease_.pair;
-    if (!due && touches && DevTree::style_on(app_)) {
+    if (!due && touches && DevTree::styled(app_) != lease_.styled) {
         lease_dead("refused");
         refuse(now, "style", lease_.id);
         due = true;

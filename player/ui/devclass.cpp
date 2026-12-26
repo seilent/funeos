@@ -284,6 +284,11 @@ uint16_t DevTree::cls_setting(int key)
     case K::Wb:
     case K::SleepLost:
     case K::ColorScheme:
+    case K::DynamicColor:
+    case K::NothingPlaying:
+    case K::NothingPicture:
+    case K::NothingText:
+    case K::NothingSubtext:
     case K::NpWhenIdle:
     case K::KanaKeys:
     case K::AccentKeys:
@@ -612,6 +617,8 @@ uint16_t DevTree::cls_kbd(int target)
     case KbTarget::LyricsOffset:
     case KbTarget::FindTitle:
     case KbTarget::FindArtist:
+    case KbTarget::NothingText:
+    case KbTarget::NothingSubtext:
         return 0;
     case KbTarget::WifiPassword:
     case KbTarget::WifiSsid:
@@ -623,6 +630,8 @@ uint16_t DevTree::cls_kbd(int target)
         return kClsData;
     case KbTarget::EqValue:
         return kClsVol;
+    case KbTarget::ClockField:
+        return kClsSys;
     case KbTarget::Balance:
         return cls_setting((int)SettingsPage::Key::Balance);
     case KbTarget::BtPin:

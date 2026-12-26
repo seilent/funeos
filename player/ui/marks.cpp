@@ -33,10 +33,11 @@ constexpr size_t kOffCap = 4096;
 constexpr const char* kThroughFile = "through.txt";
 constexpr const char* kHistFile = "history.bin";
 constexpr const char* kOrderFile = "order.bin";
+constexpr const char* kPlaysFile = "plays.bin";
 constexpr uint8_t kPlayed = 3;
 constexpr int kInCard = Marks::kInCard, kInUnit = Marks::kInUnit, kInBoth = kInCard | kInUnit;
 constexpr size_t kOrderRow = 13, kUnitHistRow = 12;
-constexpr size_t kHistCap = (size_t)(tok::history_tableCap >> 16);
+constexpr size_t kHistCap = (size_t)(tok::history_tableCap >> 16), kPlaysCap = 1000;
 constexpr size_t kBooksHead = 21, kBookRec = 71, kBooksMax = kBooksHead + kBooksCap * kBookRec + 4;
 constexpr uint32_t kSaveMax = 0x7fffffff;
 constexpr size_t kOrderMax = 1u << 20;
@@ -665,6 +666,7 @@ void Marks::load()
     join_history();
     join_pins();
     join_offsets();
+    load_plays();
     rev_++;
     off_rev_++;
 }
@@ -1008,8 +1010,22 @@ void Marks::played(uint64_t id)
     log_played(id);
 }
 
+void Marks::counted(uint64_t id)
+{
+    plays_.insert(plays_.begin(), id);
+    if (plays_.size() > kPlaysCap)
+        plays_.resize(kPlaysCap);
+    plays_rev_++;
+    save_plays();
+}
+
 void Marks::forget(uint64_t id)
 {
+    if (auto end = std::remove(plays_.begin(), plays_.end(), id); end != plays_.end()) {
+        plays_.erase(end, plays_.end());
+        plays_rev_++;
+        save_plays();
+    }
     bool any = false;
     for (MarkSet* set : {&cs_, &us_}) {
         auto it = std::find(set->history.begin(), set->history.end(), id);
@@ -1027,6 +1043,11 @@ void Marks::forget(uint64_t id)
 
 void Marks::clear_history()
 {
+    if (!plays_.empty()) {
+        plays_.clear();
+        plays_rev_++;
+        save_plays();
+    }
     if (cs_.history.empty() && us_.history.empty())
         return;
     for (MarkSet* set : {&cs_, &us_}) {
@@ -1150,7 +1171,11 @@ bool Marks::move_albums(MarkSet& set, const AlbumMoves& moves, const Snapshot& s
     return true;
 }
 
-void Marks::move_ids(const IdMoves& moves) { move_ids(cs_, moves); }
+void Marks::move_ids(const IdMoves& moves)
+{
+    move_ids(cs_, moves);
+    move_plays(moves);
+}
 
 void Marks::move_unit(const IdMoves& ids, const AlbumMoves& albums, const AlbumMoves& card_albums, const Snapshot& area)
 {
@@ -1164,6 +1189,7 @@ void Marks::move_unit(const IdMoves& ids, const AlbumMoves& albums, const AlbumM
     }
     move_ids(us_, ids);
     move_ids(cs_, ids);
+    move_plays(ids);
 }
 
 void Marks::move_ids(MarkSet& set, const IdMoves& moves)
@@ -1231,6 +1257,8 @@ void Marks::move_ids(MarkSet& set, const IdMoves& moves)
 void Marks::clear()
 {
     cs_.history.clear();
+    plays_.clear();
+    plays_rev_++;
     cs_.pins.clear();
     cs_.offsets.clear();
     cs_.through.clear();
@@ -1243,6 +1271,7 @@ void Marks::clear()
     rev_++;
     off_rev_++;
     save_history(cs_);
+    save_plays();
     save_pins(cs_);
     save_offsets(cs_);
     if (!lone())
@@ -1481,6 +1510,52 @@ void Marks::save_history(MarkSet& s)
                     board::kDataMode);
     if (!s.unit)
         save_order();
+}
+
+void Marks::load_plays()
+{
+    std::vector<uint8_t> in;
+    uint32_t n;
+    const uint8_t* body;
+    const std::string& dir = dir_at(home());
+    const std::vector<uint64_t>& heard = history();
+    plays_.clear();
+    if (!dir.empty() && read_file(dir + "/" + kPlaysFile, in, 16 + kPlaysCap * 8) &&
+        unframe(in, kPlaysMagic, 8, n, body)) {
+        plays_.resize(n);
+        if (n)
+            memcpy(plays_.data(), body, (size_t)n * 8);
+    } else if (!heard.empty()) {
+        plays_.assign(heard.begin(), heard.begin() + (ptrdiff_t)std::min(heard.size(), kPlaysCap));
+        save_plays();
+    }
+    plays_rev_++;
+}
+
+void Marks::move_plays(const IdMoves& moves)
+{
+    std::unordered_map<uint64_t, uint64_t> moved(moves.begin(), moves.end());
+    bool any = false;
+    for (uint64_t& id : plays_)
+        if (auto it = moved.find(id); it != moved.end() && it->second != id) {
+            id = it->second;
+            any = true;
+        }
+    if (!any)
+        return;
+    plays_rev_++;
+    save_plays();
+}
+
+void Marks::save_plays()
+{
+    const std::string& dir = dir_at(home());
+    if (!persist_ || dir.empty())
+        return;
+    std::vector<uint8_t> body(plays_.size() * 8);
+    if (!body.empty())
+        memcpy(body.data(), plays_.data(), body.size());
+    persist_->write(dir + "/" + kPlaysFile, frame(kPlaysMagic, (uint32_t)plays_.size(), body), "", board::kDataMode);
 }
 
 std::vector<uint8_t> Marks::pins_bytes() const

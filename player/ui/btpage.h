@@ -262,11 +262,27 @@ public:
     void to_top(int64_t now);
     const std::vector<HRow>& headsets() const { return rows_.v; }
     const std::vector<HRow>& phones() const { return phones_.v; }
+    std::vector<HRow> known() const;
+    std::string headset_codec(const std::string& path) const { return codec_of(path, "A2DP-source"); }
+    Act known_act(const std::string& path);
+    Act tile_act(const std::string& path);
     ListView& phones_list() { return phones_list_; }
     int phone_focus() const { return phone_focus_; }
     bool block_focusable() const { return !name_.empty(); }
     const std::string& phone_name() const { return name_; }
     const std::string& phone_state() const { return state_; }
+    enum class RailKey { Block = 1, Known, Track, Search, Device, OwnName, Codec, Audio, Hybrid, Hint };
+    struct RailRow {
+        std::string title, value, path;
+        int key = 0;
+        bool acts = false, named = false, line = false;
+    };
+    std::vector<RailRow> rail_rows(int pivot, bool track) const;
+    std::string rail_name() const { return name_.empty() ? empty_words() : name_; }
+    std::string rail_count(int64_t now) const;
+    void show_pivot(int p, int64_t now);
+    bool aim(int key, const std::string& path, int64_t now);
+    Act pick(int key, const std::string& path, int64_t now);
     std::string hint() const;
     std::string pairing_state(int64_t now) const;
     bool bond_pending() const;
@@ -320,6 +336,12 @@ private:
 
     void build(int64_t now);
     void post(BtCommand::Type t, const std::string& path = "", const std::string& value = "");
+    std::string empty_words() const { return down_ ? "bluetooth unavailable" : "no devices"; }
+    const char* app_words() const
+    {
+        return m_.companion ? "pair the phone app in settings > system"
+                            : "for the phone app, turn on settings > system > phone app";
+    }
     Act block_action();
     void ring_action();
     void headset_action(int row);

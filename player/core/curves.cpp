@@ -84,10 +84,11 @@ enum Tab {
     TRoll,
     TSoft,
     TLevel,
+    TWipe,
     TCount
 };
 
-constexpr bool pinned(int k) { return k == TDecel || k == TStrip || (k >= TSweep && k <= TLevel); }
+constexpr bool pinned(int k) { return k == TDecel || k == TStrip || (k >= TSweep && k <= TWipe); }
 
 constexpr double eval(int k, double t)
 {
@@ -130,6 +131,8 @@ constexpr double eval(int k, double t)
         return bezier(0.4, 0.1, 0.3, 1.0, t);
     case TLevel:
         return bezier(0.1, 0.4, 0.25, 1.0, t);
+    case TWipe:
+        return bezier(0.83, 0.0, 0.17, 1.0, t);
     }
     return t;
 }
@@ -253,8 +256,18 @@ fx curve(Curve c, fx t)
         return lookup(TSoft, t);
     case Curve::Level:
         return lookup(TLevel, t);
+    case Curve::Wipe:
+        return lookup(TWipe, t);
     }
     return t;
+}
+
+fx soft_slope(fx t)
+{
+    int i = (int)(((int64_t)fx_clamp(t, 0, kOne) * kSeg) >> kFxBits);
+    if (i >= kSeg)
+        i = kSeg - 1;
+    return (kTables.v[TSoft][i + 1] - kTables.v[TSoft][i]) * kSeg;
 }
 
 fx exp_in(fx k, fx t)

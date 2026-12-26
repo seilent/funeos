@@ -532,6 +532,13 @@ public:
     const std::string& artist() const { return artist_; }
     const std::string& title() const { return title_; }
     bool track() const { return track_; }
+    bool typed() const { return typed_; }
+    bool rising(int64_t now) const { return phase(now) == In; }
+    void leave(int64_t now)
+    {
+        if (phase(now) == Hold)
+            hold_at_ -= hold_end() - now;
+    }
     uint32_t shows() const { return shows_; }
     int64_t hold_end() const;
     bool hit(int64_t now, fx x, fx y) const;

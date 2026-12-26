@@ -130,6 +130,7 @@ constexpr bool kStyleUi = false;
 constexpr bool kStyleListed = false;
 constexpr bool kStyleTail = false;
 constexpr ColorScheme kStyleScheme = ColorScheme::Teal;
+constexpr bool kStyleDynamic = false;
 constexpr bool kRescue = false;
 constexpr int kRescueKey = -1;
 constexpr LogCopy kLogCopy = LogCopy::None;

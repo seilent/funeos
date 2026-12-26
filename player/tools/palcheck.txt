@@ -226,7 +226,7 @@ ui/rows.cpp|search_box_frame(c, in.grow(w), kWhite);|1
 ui/rows.cpp|return draw_clipped(c, f, t.st, t.s, t.x64, t.base, alpha256(alpha), clip, {}, kWhite) && ok;|1
 ui/rows.cpp|clip, {}, kWhite) &&|1
 ui/rows.cpp|draw_centered(c, g.glyph(n, size, scale), cx, cy, kWhite, a);|1
-ui/rows.cpp|ok = draw_clipped(c, f, ts, lines[l], to64(tok::hubEdge), base + (int)l * pitch, a256, clip, {}, kWhite) && ok;|1
+ui/rows.cpp|ok = draw_clipped(c, f, ts, shown[l], to64(tok::hubEdge), base + (int)l * pitch, a256, clip, {}, kWhite) && ok;|1
 ui/rows.cpp|edit ? accent(ui_scheme()) : kWhite, alpha256(edit ? kOne : va), clip_x, true, h, edit,|1
 ui/rows.cpp|c.fill(t, tok::color_tile);|2
 ui/rows.cpp|c.fill_aa(Rect64::of(t.grow(b), z), kWhite, 256);|1
@@ -265,7 +265,7 @@ ui/svclogin.cpp|if (!fonts_.draw(c, role::listCount.style(), count.c_str(), to64
 ui/svclogin.cpp|qr_draw(c, qr_, qr_box(), palette(ui_scheme()).bg, kWhite);|1
 ui/svcpage.cpp|if (!draw_tile_line(c, tt, i, alpha256(al), kWhite))|1
 ui/svcpage.cpp|if (!draw_run(c, fonts_, lift_runs_[0], tx * 64, base, alpha256(role::detailSub.alpha), clip, kWhite))|1
-ui/svcpage.cpp|{px(tok::hubEdge) + dx, 0, kPortraitW + dx, kPortraitH}, {}, kWhite);|1
+ui/svcpage.cpp|{px(tok::hubEdge) + dx, 0, canvas_px() + dx, kPortraitH}, {}, kWhite);|1
 ui/svcpage.cpp|alpha256(role::npArtist.alpha), clip, {}, kWhite) &&|1
 ui/svcpage.cpp|alpha256(role::npAlbum.alpha), clip, {}, kWhite) &&|1
 ui/svcpage.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1

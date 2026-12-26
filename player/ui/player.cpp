@@ -3652,7 +3652,7 @@ void Player::step_back()
 
 bool Player::book_start(std::vector<uint32_t>& tracks, uint32_t& start, uint32_t& ms, bool from_start)
 {
-    uint32_t album, a, given = ms;
+    uint32_t album, given = ms;
     ms = 0;
     if (tracks.empty() || start >= tracks.size() || !chapter_of(tracks[start], album))
         return true;
@@ -3671,30 +3671,14 @@ bool Player::book_start(std::vector<uint32_t>& tracks, uint32_t& start, uint32_t
             start = 0;
         ms = given;
     } else if (named == chapters) {
-        bool live = !stopped() && !idle_restore() && chapter_of(track(), a) && a == album;
-        if (live && marks_ && !book_queue()) {
-            uint32_t at = snap_->track(track()).begin_ms + (uint32_t)std::max<int64_t>(0, position_ms());
-            live = !spot_stays(album_key(*snap_, album), track(), at);
-        }
+        bool live = book_live(album);
         if (!live && marks_ && marks_->books_unread(album_key(*snap_, album))) {
             fprintf(stderr, "funeos: book play failed, books.bin could not be read\n");
             return false;
         }
         if (live && playing())
             write_spot(-1, false);
-        const BookSpot* b = marks_ ? marks_->book(album_key(*snap_, album)) : nullptr;
-        uint32_t index = 0, at = 0;
-        bool done = b && (b->flags & kBookFinished), unread = false;
-        if (!done && live) {
-            start = (uint32_t)(std::find(all.begin(), all.end(), track()) - all.begin());
-            at = (uint32_t)std::max<int64_t>(0, position_ms());
-            ms = playing() || !b ? at : stepped(*b, at);
-            if (start >= all.size())
-                start = ms = 0;
-        } else if (!done && b && locate(all, *b, index, at, &unread)) {
-            start = index;
-            ms = stepped(*b, at);
-        } else if (unread) {
+        if (!book_pick(all, album, false, start, ms)) {
             fprintf(stderr, "funeos: book play failed, a chapter's path record could not be read\n");
             return false;
         }
@@ -3705,6 +3689,55 @@ bool Player::book_start(std::vector<uint32_t>& tracks, uint32_t& start, uint32_t
     }
     tracks = std::move(all);
     return true;
+}
+
+bool Player::book_live(uint32_t album) const
+{
+    uint32_t a;
+    if (stopped() || idle_restore() || !chapter_of(track(), a) || a != album)
+        return false;
+    if (!marks_ || book_queue())
+        return true;
+    uint32_t at = snap_->track(track()).begin_ms + (uint32_t)std::max<int64_t>(0, position_ms());
+    return !spot_stays(album_key(*snap_, album), track(), at);
+}
+
+bool Player::book_pick(const std::vector<uint32_t>& all, uint32_t album, bool kept, uint32_t& start,
+                       uint32_t& ms) const
+{
+    bool live = book_live(album);
+    const BookSpot* b = marks_ ? marks_->book(album_key(*snap_, album)) : nullptr;
+    uint32_t index = 0, at = 0;
+    bool done = b && (b->flags & kBookFinished) && !(kept && live && playing()), unread = false;
+    start = ms = 0;
+    if (!done && live) {
+        start = (uint32_t)(std::find(all.begin(), all.end(), track()) - all.begin());
+        at = (uint32_t)std::max<int64_t>(0, position_ms());
+        ms = playing() || !b ? at : stepped(*b, at);
+        if (start >= all.size())
+            start = ms = 0;
+    } else if (!done && b && locate(all, *b, index, at, &unread)) {
+        start = index;
+        ms = stepped(*b, at);
+    } else if (unread) {
+        return false;
+    }
+    return true;
+}
+
+bool Player::book_resume(uint32_t album, uint32_t& chapter) const
+{
+    chapter = 0;
+    if (!books_on() || !snap_ || album >= snap_->albums() || !snap_->book_album(album))
+        return false;
+    if (!book_live(album) && marks_ && marks_->books_unread(album_key(*snap_, album)))
+        return false;
+    const LibAlbum& al = snap_->album(album);
+    std::vector<uint32_t> all(al.count);
+    for (uint32_t j = 0; j < al.count; j++)
+        all[j] = snap_->album_track(al.first + j);
+    uint32_t ms = 0;
+    return book_pick(all, album, true, chapter, ms);
 }
 
 bool Player::restore_book(uint32_t saved)

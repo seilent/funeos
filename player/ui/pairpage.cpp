@@ -264,15 +264,17 @@ std::string PairPage::count() const
     return "";
 }
 
-std::string PairPage::hint() const
+std::string PairPage::hint(bool ring) const
 {
     if (down_)
         return "bluetooth unavailable";
+    if (m_.window == BtWindow::Companion && !m_.approved.empty())
+        return "";
     if (m_.window == BtWindow::Companion)
-        return m_.approved.empty() ? "pair from your phone, tap phone app to stop" : "";
+        return ring ? "pair from your phone, tap phone app to stop" : "pair from your phone, go back to stop";
     if (paired_ && !connected_)
         return "open the app on your phone";
-    return "tap the ring so devices can find this dap";
+    return ring ? "tap the ring so devices can find this dap" : "tap the name so devices can find this dap";
 }
 
 void PairPage::post(BtCommand::Type t, int n)
@@ -305,7 +307,7 @@ PairPage::Act PairPage::header_action()
     return Act::Back;
 }
 
-Rect PairPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
+Rect PairPage::content_rect() const { return {0, px(tok::page_contentTop), canvas_px(), px(content_bottom())}; }
 
 void PairPage::draw_count(Canvas& c)
 {
@@ -358,7 +360,7 @@ Rect PairPage::count_rect() const
 {
     TextStyle st = role::listCount.style();
     int base = px(tok::page_countBaseline);
-    return {0, base - fonts_.ascent(st.px), kPortraitW, base + fonts_.descent(st.px)};
+    return {0, base - fonts_.ascent(st.px), canvas_px(), base + fonts_.descent(st.px)};
 }
 
 Rect PairPage::update(Canvas& c, int64_t now)

@@ -58,6 +58,8 @@ public:
         mixed_ = std::move(mixed);
         laid_ = false;
     }
+    bool mixed(int i) const { return i == mixed_row_ || (i >= 0 && (size_t)i < mixed_.size() && mixed_[(size_t)i]); }
+    bool mixed_title() const { return mixed_title_; }
     void path_rows(std::vector<bool> paths)
     {
         paths_ = std::move(paths);
@@ -88,6 +90,8 @@ public:
         laid_ = false;
     }
     bool has_notes() const { return !notes_.empty(); }
+    const std::vector<std::string>& note_lines() const { return notes_; }
+    const std::vector<bool>& note_gaps() const { return note_gaps_; }
     int notes_first() const { return notes_first_; }
     bool notes_to(int first);
     bool notes_hit(fx y) const;

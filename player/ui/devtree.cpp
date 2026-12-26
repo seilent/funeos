@@ -6,6 +6,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "../lib/search.h"
 #include "../lib/section.h"
@@ -13,6 +14,7 @@
 #include "detail.h"
 #include "qppan.h"
 #include "size.h"
+#include "style.h"
 
 namespace fd {
 
@@ -38,6 +40,15 @@ static_assert(sizeof(kVolNames) / sizeof(*kVolNames) == VolumeHud::Find + 1, "on
 static_assert(sizeof(kPullNames) / sizeof(*kPullNames) == PullDown::kItems, "one name per pulldown item");
 static_assert(sizeof(kAdjNames) / sizeof(*kAdjNames) == AdjustHud::Down1 + 1, "one name per adjust part");
 static_assert(sizeof(kPickerSlots) / sizeof(*kPickerSlots) == ClockPicker::kSlots, "one name per picker band slot");
+
+const char* const kZoneNames[] = {"none",    "page",     "scroll",    "shared",   "keys",   "choices",  "pull",
+                                  "bright",  "device",   "card",      "pullout",  "pulldrag", "pullband", "ask",
+                                  "askout",  "tab",      "value",     "level",    "seek",   "letters",  "map",
+                                  "left",    "right",    "low",       "out"};
+const char* const kHitNames[] = {"none", "item", "hero", "recent", "row", "header", "menu",   "field", "verb",
+                                 "next", "column", "tile", "pin",  "choice", "heard", "device", "nine"};
+static_assert(sizeof(kZoneNames) / sizeof(*kZoneNames) == (size_t)style::DevZone::Out + 1, "one name per style zone");
+static_assert(sizeof(kHitNames) / sizeof(*kHitNames) == (size_t)style::Hit::Nine + 1, "one name per style hit");
 
 struct Id {
     char s[kDevIdMax] = {};
@@ -202,11 +213,12 @@ struct DevTree::Surf {
         SPair,
         SPan,
         SAct,
-        SPart
+        SPart,
+        SStyle
     };
     enum NpPart { NpTitle = NowPlaying::kMarkPress + 1, NpArt, NpSeek, NpLine };
     enum PagePart { PHeader, PRing, PArt, PHead, PSlide, PField, PRow, PPhone, PBlock, PMiddle, PPrev, PNext };
-    enum PanKind { PanBand, PanContent, PanScreen, PanMenu };
+    enum PanKind { PanBand, PanContent, PanScreen, PanMenu, PanStyle };
     enum class Route { Off, Lock, Guard, Saver, Over, Storage, Home, Qp, Np, Page, None };
     struct Hit {
         int surf = SNone, a = 0, b = 0;
@@ -258,6 +270,7 @@ struct DevTree::Surf {
     void home();
     void qp();
     void np();
+    void rail();
 
     static Route route(App& a);
     static Hit resolve(App& a, int64_t now, fx x, fx y);
@@ -298,6 +311,11 @@ struct DevTree::Surf {
     static bool own_press(App& a, PageId pg, const char* sc, Id& id);
     static bool np_press(App& a, Id& id);
     static bool offscreen(App& a, const char* id, DevOff& off);
+    static bool styled(App& a);
+    static void style_id(const style::DevSpot& s, Id& id);
+    static Hit style_hit(const style::DevSpot& s);
+    static style::DevSpot style_at(App& a, int64_t now, fx x, fx y);
+    static bool style_off(App& a, const char* id, DevOff& off);
     static uint16_t focus_cls(App& a);
     static uint16_t adj_cls(App& a);
 };
@@ -353,7 +371,7 @@ bool DevTree::Surf::pan_hit(App& a, int kind, fx x, fx y)
     Event e = scoped(touch_at(x, y));
     Route r = route(a);
     bool live = r == Route::Home || r == Route::Qp || r == Route::Np || r == Route::Page;
-    if (kind == PanScreen)
+    if (kind == PanScreen || kind == PanStyle)
         return true;
     if (kind == PanBand)
         return live && pull_band(a, e);
@@ -403,6 +421,11 @@ DevTree::Surf::Route DevTree::Surf::route(App& a)
 
 void DevTree::Surf::all()
 {
+    if (styled(app)) {
+        rail();
+        screen();
+        return;
+    }
     Route r = route(app);
     switch (r) {
     case Route::Lock:
@@ -475,6 +498,12 @@ void DevTree::Surf::content(const char* sc)
 
 DevTree::Surf::Hit DevTree::Surf::resolve(App& a, int64_t now, fx x, fx y)
 {
+    if (styled(a)) {
+        style::DevSpot s = style_at(a, now, x, y);
+        if (s.zone == style::DevZone::None)
+            return {};
+        return s.zone == style::DevZone::Keys ? over_hit(a, now, scoped(touch_at(x, y))) : style_hit(s);
+    }
     Event e = scoped(touch_at(x, y));
     Route r = route(a);
     bool took = false;
@@ -2245,8 +2274,119 @@ bool DevTree::Surf::press(App& a, Id& id)
     }
 }
 
+bool DevTree::Surf::styled(App& a)
+{
+    if (!a.style_on())
+        return false;
+    switch (route(a)) {
+    case Route::Off:
+    case Route::Lock:
+    case Route::Guard:
+    case Route::Saver:
+    case Route::Storage:
+        return false;
+    case Route::Over:
+        return a.style_draws() || a.style_shuts();
+    default:
+        return true;
+    }
+}
+
+void DevTree::Surf::style_id(const style::DevSpot& s, Id& id)
+{
+    id.part(s.zone == style::DevZone::Page ? kHitNames[(size_t)s.hit] : kZoneNames[(size_t)s.zone]);
+    if (s.key)
+        id.hex('k', s.key);
+    else if (s.n > 0)
+        id.num(".n", s.n);
+}
+
+DevTree::Surf::Hit DevTree::Surf::style_hit(const style::DevSpot& s)
+{
+    return {SStyle, (int)s.zone << 8 | (int)s.hit, s.n};
+}
+
+style::DevSpot DevTree::Surf::style_at(App& a, int64_t now, fx x, fx y)
+{
+    Event p = std_event(touch_at(x, y));
+    if constexpr (board::kStyleUi)
+        return a.style_.dev_spot_at(p.px_x >> kFxBits, p.px_y >> kFxBits, now);
+    else
+        return {};
+}
+
+void DevTree::Surf::rail()
+{
+    if constexpr (board::kStyleUi) {
+        App& a = app;
+        std::vector<style::DevSpot> spots;
+        a.style_.dev_spots(false, now, [&](const style::DevSpot& s) { spots.push_back(s); });
+        for (size_t i = 0; i < spots.size() && !done(); i++) {
+            const style::DevSpot& s = spots[i];
+            if (s.zone == style::DevZone::Keys) {
+                kbd();
+                continue;
+            }
+            Id id("style");
+            style_id(s, id);
+            int seen = 0, at = 0;
+            for (size_t j = 0; j < spots.size(); j++) {
+                const style::DevSpot& o = spots[j];
+                if (o.zone != s.zone || o.hit != s.hit || o.key != s.key || (!s.key && o.n != s.n))
+                    continue;
+                seen++;
+                if (j == i)
+                    at = seen;
+            }
+            if (seen > 1)
+                id.num("~", at);
+            uint16_t cls = s.sheet >= 0 && (s.cls & kClsUnclassed) ? sheet_cls(a, s.sheet) : s.cls;
+            uint8_t flags = (uint8_t)((s.cut ? kElClip : 0) | (s.under ? kElNoHit : 0) | (s.press ? 0 : kElNoPress));
+            DevEl* e = emit(id, s.rect, cls, flags, s.press ? style_hit(s) : Hit{SPan, PanStyle});
+            if (!e)
+                continue;
+            char row[16] = "", t[32];
+            if (s.hit == style::Hit::Row && s.n >= 0)
+                snprintf(row, sizeof row, "row %d", s.n);
+            snprintf(t, sizeof t, "%s%s%s", row, *row && s.turns ? " " : "", s.turns ? "turns" : "");
+            set_text(*e, t);
+        }
+    }
+}
+
+bool DevTree::Surf::style_off(App& a, const char* id, DevOff& off)
+{
+    if constexpr (board::kStyleUi) {
+        int first = -1, last = -1, at = -1;
+        a.style_.dev_spots(true, a.time_now(), [&](const style::DevSpot& s) {
+            if (s.zone != style::DevZone::Page || s.hit != style::Hit::Row)
+                return;
+            if (!s.off) {
+                first = first < 0 ? s.n : std::min(first, s.n);
+                last = std::max(last, s.n);
+                return;
+            }
+            if (at >= 0)
+                return;
+            Id o("style");
+            style_id(s, o);
+            if (!strcmp(o.s, id))
+                at = s.n;
+        });
+        if (at < 0 || first < 0)
+            return false;
+        off.dir = at < first ? -1 : 1;
+        off.rows = at < first ? first - at : at > last ? at - last : 1;
+        return true;
+    } else {
+        return false;
+    }
+}
+
 bool DevTree::Surf::offscreen(App& a, const char* id, DevOff& off)
 {
+    if (styled(a))
+        return style_off(a, id, off);
     if (route(a) == Route::Over && (a.over_ == Over::Sheet || a.over_ == Over::Dialog)) {
         const char* sc = over_scope(a);
         size_t k = strlen(sc);
@@ -2413,10 +2553,46 @@ int DevTree::at(App& app, fx x, fx y, DevEl& out)
     return w.got ? 1 : -1;
 }
 
+int DevTree::style_did(App& app, uint32_t& n, char* id, size_t cap)
+{
+    if constexpr (board::kStyleUi) {
+        if (!Surf::styled(app))
+            return (int)style::DevDid::None;
+        const style::DevTook& t = app.style_.dev_took();
+        n = t.n;
+        if (t.spot.zone == style::DevZone::None) {
+            snprintf(id, cap, "none");
+        } else {
+            Id o("style");
+            Surf::style_id(t.spot, o);
+            snprintf(id, cap, "%s", o.s);
+        }
+        return (int)t.did;
+    } else {
+        return 0;
+    }
+}
+
+int DevTree::style_first(App& app)
+{
+    if constexpr (board::kStyleUi)
+        return app.style_.dev_first();
+    else
+        return -1;
+}
+
 bool DevTree::pressed(App& app, char* id, size_t cap)
 {
     Id o("");
-    if (!Surf::press(app, o) || !cap)
+    bool styled = Surf::styled(app);
+    if (!cap)
+        return false;
+    if (styled && (app.over_ != Over::Keyboard || !Surf::over_press(app, o))) {
+        uint32_t n = 0;
+        int did = style_did(app, n, id, cap);
+        return (did == (int)style::DevDid::Down || did == (int)style::DevDid::Hold) && strcmp(id, "none");
+    }
+    if (!styled && !Surf::press(app, o))
         return false;
     snprintf(id, cap, "%s", o.s);
     return true;
@@ -2434,12 +2610,13 @@ void DevTree::sig_vals(App& app, uint64_t (&v)[kDevSigs])
     v[7] = app.mv_session();
     v[8] = app.toast_visible();
     v[9] = app.screen_on();
+    v[10] = Surf::styled(app);
 }
 
 const char* DevTree::sig_word(size_t i)
 {
     static const char* const kWords[] = {"sig-phase", "sig-page",   "sig-depth", "sig-overlay", "sig-qp",
-                                         "sig-saver", "sig-lyrics", "sig-mv",    "sig-toast",   "sig-screen"};
+                                         "sig-saver", "sig-lyrics", "sig-mv",    "sig-toast",   "sig-screen", "sig-style"};
     static_assert(sizeof kWords / sizeof kWords[0] == kDevSigs, "every value of the signature has a word");
     return kWords[i];
 }
@@ -2457,12 +2634,12 @@ uint64_t DevTree::sig(App& app)
     return h;
 }
 
-bool DevTree::style_on(App& app) { return app.style_on(); }
+bool DevTree::styled(App& app) { return Surf::styled(app); }
 
 const char* DevTree::scope_of(App& app)
 {
     static char buf[kDevIdMax];
-    if (style_on(app))
+    if (styled(app))
         return "style";
     switch (Surf::route(app)) {
     case Surf::Route::Off:
@@ -2575,7 +2752,7 @@ uint16_t DevTree::key_cls(App& app, int ev_kind)
     Ev k = (Ev)ev_kind;
     uint16_t c = k == Ev::Play || k == Ev::Prev || k == Ev::Next ? Surf::transport_cls(app) : 0;
     bool select = k == Ev::KnobSelect || k == Ev::SelectDown || k == Ev::SelectUp;
-    if (style_on(app))
+    if (styled(app))
         return c | (select ? kClsUnclassed : 0);
     if (app.over_ == Over::Adjust && !app.adj_hud_.closing())
         return c | Surf::adj_cls(app);

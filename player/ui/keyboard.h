@@ -15,7 +15,25 @@ namespace fd {
 enum class KbDir : uint8_t { Tap, Left, Up, Right, Down };
 enum class KbPad : uint8_t { Up, Down, Left, Right, Accept, Back, Context, Start };
 enum class KbKind : uint8_t { Text, Password, Number };
-enum class KbTarget : uint8_t { DevEcho, WifiPassword, WifiSsid, EqRename, EqValue, Search, LyricsOffset, Balance, SvcSearch, BtPin, PlRename, FindTitle, FindArtist, MoveTo };
+enum class KbTarget : uint8_t {
+    DevEcho,
+    WifiPassword,
+    WifiSsid,
+    EqRename,
+    EqValue,
+    ClockField,
+    Search,
+    LyricsOffset,
+    Balance,
+    SvcSearch,
+    BtPin,
+    PlRename,
+    FindTitle,
+    FindArtist,
+    MoveTo,
+    NothingText,
+    NothingSubtext
+};
 
 struct KbRequest {
     KbTarget target = KbTarget::DevEcho;
@@ -29,6 +47,14 @@ struct KbRequest {
 
 struct KbPalette {
     uint32_t ground, key, key_pressed, key_text, dim, field, accent, pick_text;
+};
+
+struct KbDress {
+    KbPalette pal{};
+    Rect row;
+    int w = 0, fade = 0;
+    uint32_t (*ink)(uint32_t from, uint32_t to, fx t, uint32_t ground) = nullptr;
+    std::string show, hide, unit, del, cancel, done, space, shift;
 };
 
 struct KbFan {
@@ -86,6 +112,13 @@ public:
     void set_qwerty(bool on) { qwerty_on_ = on; }
     void set_accents(bool on) { accents_on_ = on; }
     void set_palette(const KbPalette* p);
+    void dress(const KbDress* d, int keys = 0);
+    bool dressed() const { return dress_on_; }
+    int keys_top() const;
+    int row_top(int k) const;
+    bool row_joined(int k) const;
+    std::string shown_text() const;
+    bool secret_parts(Rect& row, Rect& press) const;
     bool active() const { return open_; }
     const KbRequest& request() const { return req_; }
     const std::string& text() const { return text_; }
@@ -106,11 +139,21 @@ public:
     }
     void cancel_touch();
     void render(Canvas& c, Fonts& f, bool under = false, bool toast = false);
+    bool fade_step(int64_t now, bool whole);
+    bool fading() const;
     void keys_step(bool toast);
     void keys_take(const Keyboard& k);
     uint32_t keys_seq() const { return keys_seq_; }
+    uint32_t keys_was() const { return keys_was_; }
     Rect drawn_field() const { return keys_look_.field; }
-    Rect drawn_keys() const { return keys_look_.keys.unite(keys_look_.press); }
+    Rect drawn_keys() const
+    {
+        Rect r = keys_look_.keys;
+        for (const Rect& p : keys_look_.press)
+            r = r.unite(p);
+        return r;
+    }
+    Rect drawn_press(int i) const { return keys_look_.press[i]; }
     void keys_refresh() { keys_fresh_ = true; }
     bool keys_toast() const { return keys_look_.toast; }
     bool keys_span(uint32_t v0, uint32_t v1, Rect& r) const { return keys_log_.span(v0, v1, r); }
@@ -148,6 +191,7 @@ public:
     static constexpr size_t kLabelMax = 32;
     std::vector<Key> keys() const;
     int keys_into(Key* out, int cap) const;
+    const std::string* dress_word(int code) const;
     size_t label_into(int code, char* out, size_t cap) const;
 #if FD_DEVCTL
     int down_code() const { return down_; }
@@ -194,6 +238,9 @@ private:
     bool canvas_set_ = false, live_done_ = false, kana_on_ = false, qwerty_on_ = false, pal_on_ = false,
          accents_on_ = false;
     KbPalette pal_{};
+    bool dress_on_ = false;
+    KbDress dress_;
+    int keys_top_ = 0;
     struct Grid {
         fx x, y, kw, kh;
     };
@@ -214,8 +261,20 @@ private:
         int q = 0;
         uint32_t serial = 0;
     };
+    static constexpr int kFades = 4;
+    struct KeyFade {
+        int code = -1, from = 0, p = 0;
+        int64_t at = -1, out = -1;
+    };
+    KeyFade fades_[kFades];
+    int fade_at(const KeyFade& k, int64_t now) const;
+    int fade_of(int code) const;
+    void fade_in(int code, int64_t now);
     struct KeysLook {
-        Rect field, keys, down, press, focus, done, mark;
+        Rect fade[kFades];
+        int fade_p[kFades] = {};
+        Rect press[kFades];
+        Rect field, keys, down, focus, done, mark;
         KbPalette pal{};
         std::string word;
         uint32_t edits = 0, gen = 0;
@@ -256,7 +315,16 @@ private:
     void drop_touch();
     void draw_key(Canvas& c, Fonts& f, const Key& k, bool bare);
     void draw_field(Canvas& c, Fonts& f, bool bare);
-    bool press_cell(Key& cell) const;
+    void draw_row(Canvas& c, Fonts& f);
+    Rect field_rect() const;
+    size_t pend_tail() const;
+    struct PressCell {
+        int code = -1;
+        Rect box, pad;
+    };
+    Key press_key(const Key& k, int p) const;
+    bool press_cell(int i, PressCell& cell) const;
+    Rect press_box() const;
     void draw_press(Canvas& c, Fonts& f);
     void fan_paint(Fonts& f);
     void prepare_fan(int code, fx x, fx y, bool cover);
@@ -312,7 +380,7 @@ private:
     uint32_t fan_seq_[2] = {}, fan_serial_ = 0;
     KeysLook keys_look_;
     DamageLog keys_log_;
-    uint32_t keys_seq_ = 0, edits_ = 0;
+    uint32_t keys_seq_ = 0, keys_was_ = 0, edits_ = 0;
     bool keys_fresh_ = true;
     bool knob_ = false, prep_cover_ = false, prep_ring_ = false, prep_forms_ = false, driven_ = false,
          close_blank_ = false, fan_owed_ = false, step_ = false;

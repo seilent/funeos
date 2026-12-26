@@ -21,6 +21,7 @@ struct SizeTable {
 
 const SizeTable& sz();
 fx canvas_w();
+int canvas_px();
 fx canvas_h();
 Gesture::Edge edge_band(fx x);
 bool low_band(fx y);
@@ -40,6 +41,17 @@ public:
 private:
     fx prev_;
     bool kept_;
+};
+
+class EdgeScope {
+public:
+    explicit EdgeScope(int edge);
+    ~EdgeScope();
+    EdgeScope(const EdgeScope&) = delete;
+    EdgeScope& operator=(const EdgeScope&) = delete;
+
+private:
+    int prev_;
 };
 
 #ifndef FD_ALSA

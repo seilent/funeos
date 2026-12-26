@@ -21,7 +21,7 @@ struct ArtSource {
     uint32_t want = ~0u;
     bool thumbs = true;
     std::string key;
-    uint64_t cid = 0;
+    uint64_t cid = 0, photo = 0;
 };
 
 struct AlbumKeys {

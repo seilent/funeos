@@ -321,7 +321,7 @@ bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
     PageInk ink(c, InkRole::Plane, kPgChrome);
     if (!header_part_.hidden) {
         int hy = header_part_.dy;
-        c.set_clip(Rect{0, hy, kPortraitW, hy + std_px(tok::pivotTop)}.intersect(keep));
+        c.set_clip(Rect{0, hy, canvas_px(), hy + std_px(tok::pivotTop)}.intersect(keep));
         fx ha = lit(kHeader, now) ? tok::alpha_full : header_alpha_;
         int rest = header_x64(std64(tok::hubEdge) - std_pos64(active_));
         int hx = rest + whole64(header_x64(std_row64(now)) - rest);
@@ -790,7 +790,7 @@ const PaneExtent* PivotMotion::extents(const Surface& s, bool in, Rect b, const 
 
 Rect PivotMotion::row_rect(Rect clip, int view, pos64 y, fx h)
 {
-    return Rect{0, view + px64(y), kPortraitW, view + px64(y + h)}.intersect(clip);
+    return Rect{0, view + px64(y), canvas_px(), view + px64(y + h)}.intersect(clip);
 }
 
 void PivotMotion::blend_row(Canvas& c, Rect b, int64_t now, const Pix* g) const
@@ -1106,7 +1106,7 @@ RingAt list_ring_at(const Row& r, int top, bool focused, int left)
     at.cx = px(tok::hubEdge) + at.d / 2;
     at.cy = r.collection ? top + at.d / 2 : top + h / 2;
     at.stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);
-    at.clip = Rect{left, top, kPortraitW, top + h + r.lines.add[0] + r.lines.add[1]}.grow(ring_halo(at.d));
+    at.clip = Rect{left, top, canvas_px(), top + h + r.lines.add[0] + r.lines.add[1]}.grow(ring_halo(at.d));
     return at;
 }
 
@@ -1218,7 +1218,7 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     const RowLines& l = r.lines;
     int h = px(r.collection ? tok::rowCollection : r.song ? tok::rowSong : sz().rowHeight);
     int right = px(canvas_w() - tok::hubEdge), bottom = top + h + l.add[0] + l.add[1];
-    Rect band{left, top, kPortraitW, bottom};
+    Rect band{left, top, canvas_px(), bottom};
     if (r.kind == Row::Divider) {
         TextStyle st = divider_role().style();
         int w = 0;
@@ -1699,16 +1699,24 @@ bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vecto
     int base = 0, pitch = 0;
     Rect clip = settings_title_at(f, role, lines.size(), top, clip_x, h, base, pitch);
     TextStyle ts = role.style();
+    int room64 = clip.x1 * 64 - to64(tok::hubEdge);
+    std::vector<std::string> cut;
+    if (canvas_px() != kPortraitW)
+        for (const std::string& s : lines)
+            cut.push_back(f.width64(ts, s.c_str()) <= room64
+                              ? s
+                              : ellipsis_cut(f, ts, *f.layout(ts, s, Dir::Auto), s, 0, room64));
+    const std::vector<std::string>& shown = cut.empty() ? lines : cut;
     PageInk ink(c, InkRole::Plane, kPgTitle, top);
     bool ok = true;
     if (glow) {
         std::vector<GlowText> gt;
         Rect gc;
-        settings_glow_text(f, role, lines, top, clip_x, h, to64(tok::hubEdge), gt, gc);
+        settings_glow_text(f, role, shown, top, clip_x, h, to64(tok::hubEdge), gt, gc);
         ok = glow->draw(c, f, gt, gt.size(), gc, {}, now);
     }
-    for (size_t l = 0; l < lines.size() && !lines[l].empty(); l++)
-        ok = draw_clipped(c, f, ts, lines[l], to64(tok::hubEdge), base + (int)l * pitch, a256, clip, {}, kWhite) && ok;
+    for (size_t l = 0; l < shown.size() && !shown[l].empty(); l++)
+        ok = draw_clipped(c, f, ts, shown[l], to64(tok::hubEdge), base + (int)l * pitch, a256, clip, {}, kWhite) && ok;
     return ok;
 }
 
@@ -1741,7 +1749,7 @@ SettingsParts settings_row_parts(Fonts& f, const Role& role, const std::string& 
     SettingsParts p;
     int clip_x = settings_value_text(f, role, settings_wide_line(f, role, lines), value, top, vt, true, h, edit, true,
                                      settings_title_form(lines), mixed, most, laid ? &laid->value : nullptr);
-    p.band = Rect{0, top, kPortraitW, bottom};
+    p.band = Rect{0, top, canvas_px(), bottom};
     p.value = settings_value_box(f, vt, p.band, box);
     settings_glow_text(f, role, lines, top, clip_x, h, to64(tok::hubEdge), p.glow, p.glow_clip);
     p.title = settings_text_box(f, p.glow, p.glow_clip, box);

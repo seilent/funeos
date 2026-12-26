@@ -49,9 +49,10 @@ void WifiPage::Rows::fill(int row, Row& out) const
     out.ring_bare = true;
 }
 
-uint64_t WifiPage::Rows::key(int row, int) const
+uint64_t WifiPage::Rows::key(int row, int) const { return row_id(v[(size_t)row]); }
+
+uint64_t WifiPage::row_id(const WRow& w)
 {
-    const WRow& w = v[(size_t)row];
     if (w.scan)
         return 1;
     if (w.other)
@@ -79,7 +80,7 @@ void WifiPage::start()
     list_.press_rows = true;
 }
 
-Rect WifiPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
+Rect WifiPage::content_rect() const { return {0, px(tok::page_contentTop), canvas_px(), px(content_bottom())}; }
 
 void WifiPage::post(const WifiCommand& c)
 {
@@ -217,10 +218,10 @@ std::string WifiPage::state_of(const WifiNet& n) const
     return sec_word(n.sec);
 }
 
-void WifiPage::build(int64_t now)
+std::vector<WifiPage::WRow> WifiPage::list_rows(int pivot) const
 {
     std::vector<WRow> v;
-    if (pivot_ == Networks) {
+    if (pivot == Networks) {
         WRow s;
         s.scan = true;
         s.state = scan_state();
@@ -269,6 +270,30 @@ void WifiPage::build(int64_t now)
             v.push_back(w);
         }
     }
+    return v;
+}
+
+bool WifiPage::focus_on(int pivot, uint64_t id, int64_t now)
+{
+    if (pivot != pivot_ && (pivot == Networks || pivot == Saved)) {
+        cancel_touch();
+        list_.reset_presses();
+        land();
+        pivot_ = pivot;
+        chrome_.set_active(pivot);
+        build(now);
+        list_.scroll().set(0);
+    }
+    int row = 0, col = 0;
+    if (pivot != pivot_ || !rows_.find(id, row, col))
+        return false;
+    list_.set_focus(row, 0, now, false);
+    return true;
+}
+
+void WifiPage::build(int64_t now)
+{
+    std::vector<WRow> v = list_rows(pivot_);
     if (v != rows_.v) {
         uint64_t key = list_.model() && list_.model()->count() ? list_.focus_key() : 0;
         rows_.v = std::move(v);

@@ -711,6 +711,7 @@ Render render_in(const RenderIn& in, int w, int h, uint16_t focus_x, uint16_t fo
     if (created)
         jpeg_destroy_decompress(&c);
     z.peak = arena.peak();
+    z.want = arena.want();
     z.total_ns = now_ns() - t0;
     if (stats)
         *stats = z;

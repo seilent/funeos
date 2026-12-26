@@ -2106,7 +2106,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                 });
                 int64_t cap[kGlPieces];
                 bool wide = board::kGlUpSpans == 0 && pass_still_ && gpu_key_def(keys[0]).kind == GpuKind::Master;
-                std::fill(cap, cap + np, wide ? kPassStillTicks * kGpuUpTick : kGpuUpTick);
+                std::fill(cap, cap + np, wide ? kPassStillTicks * kGpuUpTick : wait_tick());
                 for (int pi = 0; pi < (gpu_key_def(keys[0]).piece ? 2 * np : np) && budget > 0 &&
                                  !(share && rest_room_ <= 0);
                      pi++) {
@@ -2142,7 +2142,8 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                         if (piece && w.src->layer(w.ids[i], l) && master_ext(k, l, Rect{}))
                             paint_band(k, paint_[(size_t)k], *w.src, own, unlimited, pi < np);
                         else if (!piece && w.src->layer(w.ids[i], l) && layer_px(l))
-                            master_warm(*w.src, w.ids[i], l.gen, own, !frame && table_.bufs(k) > 1);
+                            master_warm(*w.src, w.ids[i], l.gen, own,
+                                        !frame && !page_wait_ && table_.bufs(k) > 1);
                     } else if ((kind == GpuKind::Painted || kind == GpuKind::Scratch || kind == GpuKind::Band) &&
                                w.src->extent(w.ids[i], e) && !e.r.empty()) {
                         PaintRec& r = paint_[(size_t)k];
@@ -2215,6 +2216,7 @@ bool GlBackend::warm_drag(int64_t end)
 void GlBackend::rest_step(const RestTick& tick)
 {
     landed_ = tick.landed;
+    page_wait_ = tick.page_wait || tick.wait_n > 0;
     if (!tick.pan && std::exchange(rest_due_, false) && open_) {
         pend_free();
         shrink();
@@ -2244,12 +2246,13 @@ void GlBackend::rest_step(const RestTick& tick)
     bool own = run_.path == GpuPath::None && held_key() != 0 && in_sets(hl),
          run = run_.seq != 0 && run_.uploads && !own;
     int gate = 0;
-    if ((run || tick.first || tick.press) && !tick.held && !tick.pan_wait && !tick.rest_wait) {
+    if ((run || tick.first || tick.press) && !tick.held && !tick.pan_wait && !tick.rest_wait && !tick.page_wait) {
         rest_at_ = std::max(rest_at_, tick.now + kGpuAheadMs);
         gate = run || tick.first ? 1 : 2;
-    } else if (!tick.held && !tick.pan_wait && !tick.rest_wait && (tick.down || tick.input || tick.now < rest_at_)) {
+    } else if (!tick.held && !tick.pan_wait && !tick.rest_wait && !tick.page_wait &&
+               (tick.down || tick.input || tick.now < rest_at_)) {
         gate = tick.down ? 3 : 4;
-    } else if (tick.finger && !tick.held && !tick.pan_wait && !tick.np_touch) {
+    } else if (tick.finger && !tick.held && !tick.pan_wait && !tick.page_wait && !tick.np_touch) {
         gate = 6;
     }
     bool drag = (gate == 2 || gate == 6 || (gate == 1 && !run)) && warm_owed(WarmBy::PageDrag);
@@ -2257,6 +2260,7 @@ void GlBackend::rest_step(const RestTick& tick)
         if (gate != rest_gate_ && log_info_on())
             log_info("funeos: gl rest: spent 0 of 0, owed %d, stood down %s\n", sets_owed(), kRestGates[gate]);
         rest_gate_ = gate;
+        warm_waits(tick);
         return;
     }
     rest_at_ = tick.now + kGpuAheadMs;
@@ -2270,6 +2274,23 @@ void GlBackend::rest_step(const RestTick& tick)
     drag_pass_ = false;
 }
 
+void GlBackend::warm_waits(const RestTick& tick)
+{
+    int64_t budget = std::max<int64_t>(tick_ - ahead_used_, 0), cap = budget, up = 0;
+    bool was = std::exchange(joint_, true);
+    for (int i = 0; i < tick.wait_n && budget > 0; i++)
+        up += warm_up(budget, paint_tick_, false, -1, tick.wait[i]);
+    joint_ = was;
+    if (up <= 0)
+        return;
+    rest_up_ += up;
+    spend(up, Spend::Ahead);
+    warm_spans();
+    if (log_frames_on())
+        log_info("funeos: gl rest: spent %lld of %lld for %d waited layers\n", (long long)up, (long long)cap,
+                 tick.wait_n);
+}
+
 int GlBackend::sets_owed(bool landing) const
 {
     return (int)std::count_if(sets_.begin(), sets_.end(), [&](const WarmSet& w) { return set_owed(w, landing); });
@@ -2277,13 +2298,14 @@ int GlBackend::sets_owed(bool landing) const
 
 void GlBackend::warm_rest(const RestTick& tick)
 {
-    bool joint = tick.np_touch || (drag_pass_ && tick.finger) ||
-                 (tick.moving && (tick.direct || (directed_ && !run_.in_hold))),
+    bool joint = !tick.page_wait &&
+                 (tick.np_touch || (drag_pass_ && tick.finger) ||
+                  (tick.moving && (tick.direct || (directed_ && !run_.in_hold)))),
          hold = tick.home_hold && !tick.finger && !tick.down && run_.in_hold && !tick.input;
     int64_t budget = joint ? std::max<int64_t>(tick_ - ahead_used_, 0)
                            : kGpuRestTick - (hold ? std::min(twins_owed_, kGpuRestTick) : 0) - ahead_used_;
     if constexpr (board::kGlUpSpans > 0)
-        budget = std::min(budget, kGpuUpTick);
+        budget = std::min(budget, wait_tick());
     int64_t cap = budget, up = 0;
     stand_idle_ += !pass_ && budget > 0 && paint_tick_ > 0 && sets_owed(false);
     if (budget > 0) {
@@ -2301,7 +2323,7 @@ void GlBackend::warm_rest(const RestTick& tick)
         stand_reset();
     warm_spans();
     if constexpr (board::kGlUpSpans > 0)
-        if (table_.ahead_owed() && !tick.input && !tick.finger &&
+        if (table_.ahead_owed() && !tick.input && (!tick.finger || tick.page_wait) &&
             (!posted_seq_ || (int32_t)(p_->gpu_done_seq() - posted_seq_) >= 0) && p_->gpu_flats_idle())
             span_post();
     int gate = drag_pass_ ? 5 : 0;
@@ -2335,7 +2357,7 @@ void GlBackend::warm_spans()
             for (uint16_t k : warm_[(int)owner])
                 if (std::find(ids.begin(), ids.end(), k) == ids.end())
                     ids.push_back(k);
-        span_ahead(ids.data(), (int)ids.size(), kGpuUpTick);
+        span_ahead(ids.data(), (int)ids.size(), wait_tick());
     }
 }
 
@@ -2601,6 +2623,11 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
     if (id && !named && (kind == GpuKind::Band || kind == GpuKind::Painted) && !gpu_key_def(key).piece &&
         (keep(key) || held(key, wl, wv)))
         defer = GpuDefer::Named;
+    if (bytes > 0 && log_frames_on()) {
+        const Rect& at = put.n ? put.r[0] : dirty;
+        log_info("funeos: gl wrote layer %u key %d box %d %d %d %d, %lld B, whole %d\n", (unsigned)layer_of(key), key,
+                 at.x0, at.y0, at.x1, at.y1, (long long)bytes, (int)whole);
+    }
     table_.wrote(key, dirty, whole, bytes, paid, defer, gx, gnd, owe, put);
     if (bytes > 0 && log_info_on()) {
         auto of = std::find_if(sent_keys_.begin(), sent_keys_.end(),

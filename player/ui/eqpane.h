@@ -50,6 +50,8 @@ public:
     bool end_field(int64_t now);
     const ERow* field() const { return field_on_ ? &field_row_ : nullptr; }
     bool begin_pick();
+    bool flip(int64_t now);
+    bool pick_short() const;
     std::vector<std::string> pick_words(int& current, std::vector<bool>& mixed) const;
     bool pick_set(int i, int64_t now);
     void keep_pick(bool cut)

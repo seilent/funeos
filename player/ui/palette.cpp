@@ -47,35 +47,40 @@ constexpr Palette make(Scheme s)
 
 constexpr Palette kDark = make(Scheme::Dark), kLight = make(Scheme::Light), kBlack = make(Scheme::Black);
 
-constexpr uint32_t mix(uint32_t a, int p, uint32_t b)
+constexpr style::Roles make_roles(style::ColorScheme s, bool black, uint32_t key)
 {
-    uint32_t c = 0;
-    for (int sh = 0; sh < 24; sh += 8)
-        c |= (uint32_t)(((int)(a >> sh & 255) * p + (int)(b >> sh & 255) * (100 - p) + 50) / 100) << sh;
-    return c;
-}
-
-constexpr style::Roles make_roles(style::ColorScheme s)
-{
-    bool teal = s == style::ColorScheme::Teal;
+    using style::mix;
+    bool teal = s == style::ColorScheme::Teal, gray = teal && !black;
     style::Roles r{};
-    r.dark = teal ? tok::style_charcoal : tok::style_black;
+    r.dark = gray ? tok::style_charcoal : tok::style_black;
     r.light = tok::style_white;
-    r.text2 = teal ? tok::style_grey : mix(r.light, 60, r.dark);
-    r.line = teal ? mix(r.text2, 24, r.dark) : mix(r.light, 16, r.dark);
-    r.key = teal ? tok::style_teal : tok::style_red;
-    r.rail = mix(r.key, 18, r.dark);
+    r.text2 = gray ? tok::style_grey : mix(r.light, 60, r.dark);
+    r.line = gray ? mix(r.text2, 24, r.dark) : mix(r.light, style::kDimMix, r.dark);
+    r.track = r.line;
+    r.key = key;
+    r.rail = mix(r.key, style::kRailMix, r.dark);
     r.card = mix(r.key, 14, r.dark);
-    r.toast = mix(r.key, 28, r.dark);
+    r.toast = mix(r.key, style::kToastMix, r.dark);
     r.accent = teal ? tok::style_magenta : tok::style_white;
     r.on_accent = teal ? tok::style_white : tok::style_black;
     r.on_key = r.dark;
+    r.toast_sub = r.text2;
     r.fill = teal ? r.key : mix(r.key, (int)((100 * (int64_t)tok::rail_fillMix + 32768) >> 16), tok::style_black);
+    r.seek_fill = teal ? r.on_accent : r.key;
     r.fill_a = teal ? (int)((256 * (int64_t)tok::rail_fillA + 32768) >> 16) : 256;
     return r;
 }
 
-constexpr style::Roles kRoles[] = {make_roles(style::ColorScheme::Teal), make_roles(style::ColorScheme::Red)};
+constexpr uint32_t scheme_key(style::ColorScheme s)
+{
+    return s == style::ColorScheme::Teal ? tok::style_teal : tok::style_red;
+}
+
+constexpr style::Roles kRoles[2][2] = {
+    {make_roles(style::ColorScheme::Teal, false, scheme_key(style::ColorScheme::Teal)),
+     make_roles(style::ColorScheme::Teal, true, scheme_key(style::ColorScheme::Teal))},
+    {make_roles(style::ColorScheme::Red, false, scheme_key(style::ColorScheme::Red)),
+     make_roles(style::ColorScheme::Red, true, scheme_key(style::ColorScheme::Red))}};
 
 const Palette* g_pal[3] = {&kDark, &kLight, &kBlack};
 Scheme g_scheme = Scheme::Dark;
@@ -105,6 +110,14 @@ void set_test_palette(Scheme s, const Palette* p)
     g_gen++;
 }
 
-const style::Roles& style::roles(style::ColorScheme c) { return kRoles[(int)c]; }
+const style::Roles& style::roles(style::ColorScheme c, bool black) { return kRoles[(int)c][black]; }
+
+style::Roles style::key_roles(style::ColorScheme c, bool black, uint32_t key) { return make_roles(c, black, key); }
+
+uint32_t style::base_black() { return tok::style_black; }
+
+uint32_t style::base_white() { return tok::style_white; }
+
+uint32_t style::base_magenta() { return tok::style_magenta; }
 
 }

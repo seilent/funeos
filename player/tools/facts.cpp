@@ -22,7 +22,8 @@ struct None {
 };
 constexpr None kColumnW{}, kCtlRouteKept{}, kExfatTreePass{}, kExfatUtf8Charset{}, kGlId{}, kGpuCounts{},
     kGpuCountsStyle{}, kGpuCountsTileGlow{}, kGpuCountsHomeGlow{}, kGpuCountsHomeItem{}, kGpuCountsHomeSub{},
-    kGpuCountsPress{}, kHoldSpan{}, kJackWakeCount{}, kPcmCard{}, kPcmDevice{}, kRecBusybox{}, kSetupDisk{};
+    kGpuCountsPress{}, kHoldSpan{}, kHoldTravel{}, kJackWakeCount{}, kPcmCard{}, kPcmDevice{}, kPowerSpan{},
+    kRecBusybox{}, kSetupDisk{};
 constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kGlAsFloorKb{}, kGlNofile{}, kGlLateNs{},
     kGlHungNs{}, kGlReapNs{}, kGlHelperNodes{}, kGlPlayerRefuse{}, kGpuUpRate{}, kGpuFrameUs{}, kGpuDelta0KiB{},
     kGpuRestMs{}, kGpuUpTick{}, kGpuPaintRate{}, kGpuPaintTick{}, kGpuBeginMs{}, kGpuHolds{}, kGpuPoolKb{},
@@ -511,7 +512,7 @@ int values()
     FD_TRAIT(kTouchRawH) FD_TRAIT(kTouchBlankFb) FD_TRAIT(kKeyRingCw) FD_TRAIT(kKeyRingCcw) FD_TRAIT(kRingPairMs)
     FD_TRAIT(kKeyPrev) FD_TRAIT(kKeyPlay) FD_TRAIT(kKeyNext) FD_TRAIT(kKeyPower) FD_TRAIT(kKeyVolUp)
     FD_TRAIT(kKeyVolDown) FD_TRAIT(kKeyMap) FD_TRAIT(kNextKeyAbove) FD_TRAIT(kKeySpans) FD_TRAIT(kKnobSpan)
-    FD_TRAIT(kHoldSpan)
+    FD_TRAIT(kHoldSpan) FD_TRAIT(kHoldTravel) FD_TRAIT(kPowerSpan)
     FD_TRAIT(kPrevNextVol) FD_TRAIT(kCwLouder) FD_TRAIT(kAdcHoldMs) FD_TRAIT(kPcmCard) FD_TRAIT(kPcmDevice)
     FD_TRAIT(kPcmName) FD_TRAIT(kCtlLeft) FD_TRAIT(kCtlRight) FD_TRAIT(kCtlBalanceL) FD_TRAIT(kCtlBalanceR)
     FD_TRAIT(kBalanceSamples)
@@ -536,6 +537,7 @@ int values()
     FD_TRAIT(kRtGrant)
     FD_TRAIT(kBootLogo) FD_TRAIT(kBootLogoOwn)
     FD_TRAIT(kStyleUi) FD_TRAIT(kStyleListed) FD_TRAIT(kStyleTail) FD_TRAIT(kStyleScheme)
+    FD_TRAIT(kStyleDynamic)
     FD_TRAIT(kRescue) FD_TRAIT(kRescueMenu) FD_TRAIT(kRescueKey) FD_TRAIT(kRescueKeyDev) FD_TRAIT(kLogCopy)
     FD_TRAIT(kMsgDrm) FD_TRAIT(kHasWifi) FD_TRAIT(kRadioNoCoex)
     FD_TRAIT(kWifi24Only) FD_TRAIT(kWifiHelperMs) FD_TRAIT(kAicWifiHelperMs) FD_TRAIT(kWebPeers) FD_TRAIT(kSleep)

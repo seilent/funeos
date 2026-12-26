@@ -34,7 +34,7 @@ const char* kHolds[] = {"screen", "keys", "both"};
 const char* kFourthKeys[] = {"play", "previous"};
 const char* kClocks[] = {"24h", "12h", "off"};
 const char* kBackgrounds[] = {"gray", "black"};
-const char* kUiStyles[] = {"fune", "rail", "flood", "strip", "stripOnBlack"};
+const char* kUiStyles[] = {"fune", "rail", "flood", "strip"};
 const char* kColorSchemes[] = {"teal", "red"};
 const char* kReplayGains[] = {"off", "track", "album"};
 const char* kNormalizations[] = {"off", "normal", "quiet"};
@@ -170,6 +170,17 @@ std::string hold_set_shown(uint8_t set)
             n++;
         }
     return n == std::size(kHoldClasses) ? "all" : n ? out : "none";
+}
+
+bool card_picture_name(const std::string& v)
+{
+    size_t dot = v.rfind('.');
+    if (dot == std::string::npos || v[0] == '.' || v[0] == ' ' || v.find('/') != std::string::npos)
+        return false;
+    std::string ext = v.substr(dot + 1);
+    for (char& c : ext)
+        c = (char)tolower((unsigned char)c);
+    return ext == "jpg" || ext == "jpeg" || ext == "png";
 }
 
 const char* led_pick_key(LedSlot s, int8_t pick)
@@ -437,6 +448,10 @@ std::string prefs_text(const Prefs& p)
     kv("volumeStep", std::to_string(p.volume_step));
     kv("uiStyle", kUiStyles[(int)p.ui_style]);
     kv("colorScheme", kColorSchemes[(int)p.color_scheme]);
+    kv("dynamicColor", p.dynamic_color ? "on" : "off");
+    kv("nothingPicture", p.nothing_picture);
+    kv("nothingText", p.nothing_text);
+    kv("nothingSubtext", p.nothing_subtext);
     kv("background", kBackgrounds[(int)p.background]);
     if (board::kBackgroundRow)
         kv("backgroundDefault", "black");
@@ -708,15 +723,19 @@ bool fit_background(Prefs& p, const PrefsRead& read)
     return true;
 }
 
-bool fit_style(Prefs& p, bool faces)
+bool fit_style(Prefs& p, bool faces, const PrefsRead& read)
 {
     bool on = board::kStyleListed && faces;
     style::UiStyle s = on && ui_style_listed(p.ui_style) ? p.ui_style : style::UiStyle::Base;
     style::ColorScheme c = on ? p.color_scheme : board::kStyleScheme;
-    if (s == p.ui_style && c == p.color_scheme)
+    bool d = on ? p.dynamic_color : board::kStyleDynamic;
+    Background g = read.strip_black && s == style::UiStyle::Strip ? Background::Black : p.background;
+    if (s == p.ui_style && c == p.color_scheme && d == p.dynamic_color && g == p.background)
         return false;
     p.ui_style = s;
     p.color_scheme = c;
+    p.dynamic_color = d;
+    p.background = g;
     return true;
 }
 
@@ -848,13 +867,21 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             if (v == "on" || v == "off")
                 p.status_volume = v == "on";
         } else if (k == "uiStyle") {
+            r.strip_black = v == "stripOnBlack";
             for (size_t i = 0; i < std::size(kUiStyles); i++)
-                if (v == kUiStyles[i])
+                if (v == kUiStyles[i] || (r.strip_black && i == (size_t)style::UiStyle::Strip))
                     p.ui_style = (style::UiStyle)i;
         } else if (k == "colorScheme") {
             for (size_t i = 0; i < std::size(kColorSchemes); i++)
                 if (v == kColorSchemes[i])
                     p.color_scheme = (style::ColorScheme)i;
+        } else if (k == "dynamicColor") {
+            if (v == "on" || v == "off")
+                p.dynamic_color = v == "on";
+        } else if (k == "nothingPicture") {
+            p.nothing_picture = card_picture_name(v) ? v : std::string();
+        } else if (k == "nothingText" || k == "nothingSubtext") {
+            (k == "nothingText" ? p.nothing_text : p.nothing_subtext) = v.size() > kNothingTextMax ? std::string() : v;
         } else if (k == "background") {
             for (int i = 0; i < 2; i++)
                 if (v == kBackgrounds[i])

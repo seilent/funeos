@@ -24,7 +24,7 @@ constexpr uint64_t kUpdStageReserve = 1u << 20;
 constexpr const char* kCardfwLock = "/tmp/funeos/funeos-cardfw.lock";
 constexpr const char* kCardfwLockOld = "/tmp/funeos-cardfw.lock";
 
-extern const char* const kCardFiles[15];
+extern const char* const kCardFiles[16];
 
 enum class CardIdState : uint8_t { Pinned, Volume, Bad, IoError };
 

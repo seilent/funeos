@@ -895,13 +895,15 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
         out.push_back({Ev::SelectUp, ms, 0, 0, Src::Board, false, -1, false, down});
     key_down_[s] = -1;
     if (k == 1) {
+        bool up = want_down_ && !avrcp && !key_held_[s] && !hold;
+        bool single = want_down_ && !avrcp;
         if (!key_held_[s] && hold)
             play_hold(p, down, at, out);
         else if (!key_held_[s] && avrcp && board::kHasNav)
             out.push_back({Ev::Play, ms, 0, 0, src, false, -1, false, down});
-        else if (!key_held_[s] && play_first_[p] >= 0)
+        else if (!key_held_[s] && play_first_[p] >= 0 && !single)
             out.push_back({Ev::PlayDouble, ms, 0, 0, src, false, -1, false, play_first_press_[p]});
-        else if (!key_held_[s]) {
+        else if (!key_held_[s] && !single) {
             play_pending_[p] = ms;
             play_press_[p] = down;
         }
@@ -910,6 +912,10 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
         play_long_[p] = false;
         play_first_[p] = -1;
         key_held_[s] = false;
+        if (up) {
+            out.push_back({Ev::PlayUp, ms, 0, 0, src, false, down, false, down});
+            out.push_back({Ev::Play, ms, 0, 0, src, false, -1, false, down});
+        }
         return;
     }
     if (!key_held_[s] && hold)

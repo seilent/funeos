@@ -101,9 +101,12 @@ struct RestTick {
     uint32_t landed = 0;
     bool pan = false, moving = false, press = false, pan_wait = false, home_hold = false, finger = false,
          np_touch = false, down = false, input = false, held = false, direct = false, drawing = false,
-         rest_wait = false, first = false, still = false;
+         rest_wait = false, page_wait = false, first = false, still = false;
     const uint16_t* only = nullptr;
     int only_n = 0;
+    static constexpr int kWaits = 9;
+    int wait_n = 0;
+    uint16_t wait[kWaits] = {};
 };
 
 struct AheadMark {
@@ -164,6 +167,7 @@ public:
     static constexpr void drop_layers(const uint16_t*, int) {}
     static constexpr void ahead_open(const uint16_t*, int, bool, bool = true) {}
     void rest_step(const RestTick& tick);
+    void set_paint_ticks(int) {}
     bool warm_owed() const;
     bool warm_owed(WarmBy by) const;
     static constexpr int64_t rest_spent() { return 0; }

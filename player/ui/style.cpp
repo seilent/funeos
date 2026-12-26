@@ -1,18 +1,24 @@
 #include "style.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <iterator>
 
+#include "../core/curves.h"
 #include "../core/gesture.h"
 #include "../core/log.h"
 #include "../core/memledger.h"
 #include "../core/prof.h"
+#include "../gfx/compose.h"
 #include "../gfx/glyph.h"
 #include "../gfx/wrap.h"
 #include "../lib/library.h"
 #include "../lib/thumbs.h"
 #include "app.h"
+#include "steps.h"
 #include "tiles.h"
 
 namespace fd::style {
@@ -22,9 +28,8 @@ namespace {
 constexpr int kGlyphBox = 32, kGlyphInk = 22;
 constexpr fx kGlyphScale = (fx)((int64_t)kOne * kGlyphBox / kGlyphInk);
 constexpr const char* kPlayInkCentred = "M 7 5 L 25 16 L 7 27 Z";
-constexpr const char* kEllipsis = "\xE2\x80\xA6";
+constexpr const char* kPinPath = "M 10 5 H 22 M 12 5 V 14 L 8 19 H 24 L 20 14 V 5 M 16 19 V 29";
 constexpr int kTimesTop = px_of(tok::rail_homeProgressY) + px_of(tok::rail_homeProgressH) - px_of(tok::rail_homeCoverY);
-constexpr int kNpTimesTop = px_of(tok::rail_npProgressY) + px_of(tok::rail_npProgressH) - kNpLinesTop;
 static_assert(px_of(tok::rail_artPitch) > 0 && px_of(tok::rail_trackPitch) > 0 && px_of(tok::rail_textPitch) > 0,
               "every list row pitch is above 0");
 constexpr const char* kWordMusic = "Music";
@@ -35,6 +40,7 @@ constexpr const char* kWordGenres = "Genres";
 constexpr const char* kWordFolders = "Folders";
 constexpr const char* kWordPlaylists = "Playlists";
 constexpr const char* kWordBooks = "Audiobooks";
+constexpr const char* kWordCancel = "Cancel";
 constexpr const char* kMusicRows[] = {kWordAlbums, kWordArtists, kWordSongs, kWordGenres, kWordFolders};
 constexpr Screen kMusicScreens[] = {Screen::Albums, Screen::Artists, Screen::Songs, Screen::Genres, Screen::Folders};
 static_assert(std::size(kMusicRows) == std::size(kMusicScreens), "a Music row for each list it opens");
@@ -43,10 +49,28 @@ static_assert(kHomeScreens[kListsRow] == Screen::Playlists && kHomeScreens[kBook
 constexpr PageId kSharedPages[] = {PageId::Bt, PageId::CompanionPair, PageId::Wifi, PageId::SvcLogin, PageId::UsbDac,
                                    PageId::Web, PageId::Settings, PageId::Service, PageId::SvcArtist, PageId::SvcAlbum,
                                    PageId::Eq, PageId::Rescan};
-constexpr const char* kKindName[] = {"none", "bands", "back", "grow", "shrink", "rise", "fall"};
-constexpr int64_t kMoveWaitMs = 300;
+constexpr const char* kKindName[] = {"none", "push", "back", "in", "out"};
+constexpr int64_t kViewAnswerMs = 100, kRush = 3, kPressRest = 200;
+constexpr int kCellRoom = 208 * 624;
+constexpr int kRowsWaitMs = 80, kRowsStandMs = 400;
+constexpr int kSwipeStill = 100, kSwipeGive = 40, kSwipeHeld = 120, kSwipeTurn = 300, kSwipeEase = 64,
+              kSwipeStep = 16;
+static_assert(kSwipeStill >= kSwipeEase + kSwipeStep,
+              "a swipe draws on until it has caught up with a finger that stops");
+constexpr int64_t kSwipeOpen = INT64_MAX;
+constexpr int kAheadTicks = 12;
+constexpr uint64_t kRxName = 1;
+constexpr const char* kHoldWord[] = {"Hold", "Hold off"};
+static_assert(std::size(kHoldWord) == (size_t)kWordCells && kWordHold == 0 && kWordFree == 1,
+              "each hold word has its StyMark cell, Hold first");
 
 uint32_t folder_of(const Folders& f, uint32_t item) { return item < f.count() ? item : 0; }
+
+Rect play_span()
+{
+    const board::KeySpan& s = board::kKeySpans[(size_t)span_of(board::kKeyPlay)];
+    return {px_of(tok::rail_x0), s.top, px_of(tok::rail_x1), s.bottom};
+}
 
 uint32_t list_album(const Snapshot& s, const Playlist& p)
 {
@@ -104,8 +128,8 @@ bool same_lib(const Lib& a, const Lib& b)
 
 bool same_lines(const Now& a, const Now& b)
 {
-    return a.valid == b.valid && a.title == b.title && a.artist == b.artist && a.album_title == b.album_title &&
-           a.dur_ms == b.dur_ms;
+    return a.valid == b.valid && a.due == b.due && a.title == b.title && a.artist == b.artist &&
+           a.album_title == b.album_title && a.dur_ms == b.dur_ms;
 }
 
 bool same_card(const Card& a, const Card& b)
@@ -120,9 +144,82 @@ Rect extent_rect(uint16_t id)
                            : kScreen;
 }
 
+struct Term {
+    const char* word;
+    const char* shown;
+};
+constexpr Term kTerms[] = {{"aac", "AAC"}, {"adb", "adb"}, {"android", "Android"}, {"aptx", "aptX"},
+                           {"bluetooth", "Bluetooth"}, {"chu", "Chu"}, {"dop", "DoP"}, {"dsd", "DSD"},
+                           {"eq", "EQ"}, {"exfat", "exFAT"}, {"fat32", "FAT32"}, {"gpu", "GPU"},
+                           {"jan", "Jan"}, {"ldac", "LDAC"}, {"listenbrainz", "ListenBrainz"},
+                           {"meier", "Meier"}, {"moy", "Moy"}, {"mtp", "MTP"}, {"mv", "MV"}, {"pcm", "PCM"},
+                           {"replaygain", "ReplayGain"}, {"sbc", "SBC"}, {"ui", "UI"}, {"usb", "USB"},
+                           {"wi-fi", "Wi-Fi"}, {"ip", "IP"}};
+constexpr Term kUnits[] = {{"db", "dB"}, {"dbm", "dBm"}, {"gb", "GB"}, {"ghz", "GHz"}, {"hz", "Hz"}, {"kb", "KB"},
+                           {"khz", "kHz"}, {"ma", "mA"}, {"mb", "MB"}, {"mhz", "MHz"}, {"v", "V"},
+                           {"am", "AM"}, {"pm", "PM"}};
+
+bool all_digits(const std::string& s)
+{
+    return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return std::isdigit((unsigned char)c); });
 }
 
-Style::Style(Fonts& fonts, TileCache& tiles) : fonts_(fonts), tiles_(tiles), roles_(&roles(scheme_)) {}
+bool word_char(const std::string& s, size_t i)
+{
+    auto alnum = [&](size_t k) { return k < s.size() && std::isalnum((unsigned char)s[k]); };
+    return alnum(i) || (s[i] == '-' && i > 0 && alnum(i - 1) && alnum(i + 1));
+}
+
+}
+
+std::string cased(const std::string& s)
+{
+    std::string out = s;
+    bool first = true, number = false;
+    size_t last = std::string::npos;
+    for (size_t b = 0; b < out.size();) {
+        if (!word_char(out, b)) {
+            b++;
+            continue;
+        }
+        size_t e = b;
+        bool up = false, low = false;
+        for (; e < out.size() && word_char(out, e); e++) {
+            up = up || std::isupper((unsigned char)out[e]);
+            low = low || std::islower((unsigned char)out[e]);
+        }
+        std::string w = out.substr(b, e - b);
+        for (char& c : w)
+            c = (char)std::tolower((unsigned char)c);
+        bool unit = number && last != std::string::npos && b > last && out.find_first_not_of(' ', last) == b;
+        number = all_digits(w);
+        last = e;
+        const char* fixed = nullptr;
+        for (const Term& t : kTerms)
+            if (w == t.word)
+                fixed = t.shown;
+        for (const Term& t : kUnits)
+            if (unit && w == t.word)
+                fixed = t.shown;
+        if (fixed)
+            out.replace(b, e - b, fixed);
+        else if (!up || !low)
+            out.replace(b, e - b, w);
+        if (first && !fixed && (!up || !low) && std::islower((unsigned char)out[b]))
+            out[b] = (char)std::toupper((unsigned char)out[b]);
+        first = false;
+        b = e;
+    }
+    return out;
+}
+
+Style::Style(Fonts& fonts, TileCache& tiles)
+    : fonts_(fonts), tiles_(tiles), roles_(roles(scheme_, black_)), tint_to_(roles_)
+{
+#if FD_DEVCTL
+    mark_y_ = (board::kHoldSpan.top + board::kHoldSpan.bottom) / 2;
+#endif
+}
 
 Style::~Style()
 {
@@ -130,44 +227,105 @@ Style::~Style()
         mem::drop(this);
 }
 
-void Style::choose(UiStyle s, ColorScheme c)
+void Style::choose(UiStyle s, ColorScheme c, bool black)
 {
     style_ = s;
+    tint_at_ = -1;
+    tint_art_ = 0;
+    tint_shown_ = false;
     stack_.assign(1, Entry{});
+    vent_ = Entry{};
+    view_ = vshow_ = View{};
+    vptr_.reset();
+    vback_.clear();
+    bar_ = bshow_ = Bar{};
+    bar_in_ = bar_out_ = bar_move_ = -1;
+    view_in_ = view_out_ = 0;
+    swap_row_ = -1;
+    dead_ = false;
+    fsel_ = FieldMove{};
+    froll_ = FieldRoll{};
+    pring_ = FieldMove{};
+    tval_ = TabValue{};
+    set_fold_ = SetFold{};
+    mp_ = MapScrub{};
+    levs_.fill(LevelRun{});
+    value_took_ = -1;
+    sheet_ = SheetRun{};
+    sheet_late_ = false;
+    sgn_.reset();
+    sign_text_.clear();
+    sign_word_.clear();
+    sg_ = SignRun{};
+    sign_built_ = sign_posted_ = 0;
+    cols_ = ColModel{};
+    col_ = ColRun{};
+    cdrag_ = ColDrag{};
+    keys_ = KeysFeed{};
+    kb_ = KbSlide{};
+    kb_built_ = kb_posted_ = code_built_ = code_posted_ = 0;
     shown_ = Keys{};
     sides_[0] = sides_[1] = Side{};
     front_ = 0;
+    home_pos_ = -1;
+    sw_ = SwipeRun{};
     move_ = PageMove{};
     for (Pl& p : pl_)
-        p.owed = {};
+        p.owed = p.late = {};
     pl_owed_ = 0;
     landed_ = prov_on_ = primed_ = prov_cut_ = false;
-    turn_at_ = veil_at_ = mark_at_ = line_at_ = line_fade_ = tab_in_ = tab_last_ = tab_move_ = roll_at_ =
-        level_at_ = -1;
+    turn_at_ = veil_at_ = mark_at_ = line_at_ = line_fade_ = level_at_ = line_rise_ = -1;
+    roll_ = VolRoll{};
+    due_ = VolDue{};
+    tab_w_ = tab_g_ = 0;
     key_at_.fill(-1);
-    rest_at_ = bar_t_ = press_out_ = -1;
-    press_row_ = -1;
+    key_down_.fill(false);
+    rest_at_ = bar_t_ = -1;
+    press_ = Press{};
+    hold_clear();
+    fold_drop();
     scroll_.stop();
     scroll_.set(0);
-    line_span_ = tab_span_ = tab_from_ = vol_ = vol_from_ = -1;
+    home_lim_ = false;
+    line_span_ = vol_ = -1;
     veil_from_ = veil_to_ = mark_rings_ = line_slot_ = 0;
     tm_ = TrackMove{};
+    rv_ = RowsMove{};
+    rd_ = RailDrag{};
+    sk_ = SeekRun{};
+    next_at_ = -1;
+    nshow_ = 0;
     home_hold_ = HomeHold{};
     rm_ = RecentMove{};
+    pm_ = PinMove{};
     std::fill(std::begin(slots_), std::end(slots_), Slot{});
+    next_ = NextSlot{};
+    late_ = LateSlot{};
+    hero_due_ = {};
+    calm_at_ = next_wake_ = -1;
     form_ = form_next_ = FormRun{};
-    toast_title_.clear();
-    toast_artist_.clear();
-    notice_line_.clear();
+    tab_drop();
+    std::fill(std::begin(tab_text_), std::end(tab_text_), TabWords{});
     hold_title_.clear();
     hold_artist_.clear();
+    wh_ = Wheel{};
+    pr_ = PullRun{};
+    replay_.clear();
+    pull_long_ = pull_reset_ = pull_given_ = warm_due_ = false;
+    side_p_ = side_l_ = 0;
+    narrow_ = sq_src_ = menu_act_ = pull_act_ = pull_lv_ = -1;
+    menu_carry_ = false;
+    sb_ = SeekBand{};
+    shared_hid_ = 0;
     form_down_ = Form::None;
     form_ph_ = 0;
-    down_ = false;
+    down_ = menu_down_ = false;
     edge_.reset();
     if (!on()) {
         scheme_ = c;
-        roles_ = &roles(c);
+        black_ = black;
+        tint_to_ = roles(c, black);
+        tint_land();
         if (art_.pix.empty())
             return;
         art_ = Buffer(0, 0);
@@ -178,30 +336,227 @@ void Style::choose(UiStyle s, ColorScheme c)
             mem::set(this, mem::Class::Style, 0, 0);
         return;
     }
-    if (art_.pix.empty()) {
-        art_ = Buffer(kArtW, kArtH);
-        mark_ = Buffer(kMarkW, kMarkH);
-        art_gen_++;
-        write_marks();
-        digits_ = digits_failed_ = digits_said_ = letters_ = letters_failed_ = letters_said_ = false;
-        if constexpr (board::kMem.ledger) {
-            size_t n = (art_.pix.size() + mark_.pix.size()) * sizeof(Pix);
-            mem::set(this, mem::Class::Style, n, n);
-        }
-    }
-    set_scheme(c);
+    make_canvas();
+    set_scheme(c, black);
 }
 
-void Style::set_scheme(ColorScheme c)
+void Style::make_canvas()
+{
+    if (!art_.pix.empty())
+        return;
+    art_ = Buffer(kArtW, kArtH);
+    mark_ = Buffer(kMarkW, kMarkH);
+    art_gen_++;
+    art_whole_ = 0;
+    ahead_ = 0;
+    write_marks();
+    digits_ = digits_failed_ = digits_said_ = letters_ = letters_failed_ = letters_said_ = false;
+    words_ = words_failed_ = words_said_ = verbs_ = verbs_failed_ = verbs_said_ = false;
+    home_words_ = home_words_failed_ = home_words_said_ = false;
+    pulls_ = pulls_failed_ = pulls_said_ = false;
+    mem_note();
+}
+
+void Style::mem_note()
+{
+    if constexpr (board::kMem.ledger) {
+        size_t n = art_.pix.size() + mark_.pix.size();
+        mem::set(this, mem::Class::Style, n * sizeof(Pix), n * sizeof(Pix));
+    }
+}
+
+bool Style::make_ahead()
+{
+    if (art_.pix.empty()) {
+        make_canvas();
+        return true;
+    }
+    if (ahead_ >= kAheadTicks)
+        return false;
+    ahead_++;
+    if (fonts_.owes())
+        return true;
+    if (!digits_ && !digits_failed_)
+        write_digits();
+    else if (!letters_ && !letters_failed_)
+        write_letters();
+    else if (!words_ && !words_failed_)
+        write_words();
+    else if (!home_words_ && !home_words_failed_)
+        write_home_words();
+    else if (!verbs_ && !verbs_failed_)
+        write_verbs();
+    else if (!pulls_ && !pulls_failed_)
+        write_pull();
+    else
+        return false;
+    return true;
+}
+
+void Style::set_scheme(ColorScheme c, bool black)
 {
     scheme_ = c;
-    roles_ = &roles(c);
+    black_ = black;
+    key_refit();
     for (Cell& cl : cells_)
-        cl.owed = true;
+        cl.owed = cl.owed || !cl.art;
     art_owed_ = true;
-    for (uint16_t id = kStyP0; id <= kStyText2; id++)
+    for (uint16_t id = kStyP0; id <= kStyD; id++)
         if (pl_of(id) >= 0)
             bump(pl_[pl_of(id)], extent_rect(id));
+}
+
+void Style::set_dynamic(bool on)
+{
+    if (on == dynamic_)
+        return;
+    dynamic_ = on;
+    tint_art_ = 0;
+    tint_shown_ = false;
+    tint_to_ = roles(scheme_, black_);
+    tint_land();
+    title_bump();
+    seq_++;
+}
+
+void Style::key_refit()
+{
+    const Roles& col = roles(scheme_, black_);
+    for (KeyPick& p : picks_)
+        p.roles = p.absent ? col : key_fit(p.lab, scheme_, black_);
+    tint_to_ = col;
+    for (const KeyPick& p : picks_)
+        if (dynamic_ && tint_art_ && p.seen && p.art == tint_art_)
+            tint_to_ = p.roles;
+    tint_land();
+}
+
+void Style::tint_land()
+{
+    tint_at_ = -1;
+    roles_ = tint_to_;
+    tm_.key = tint_to_.key;
+}
+
+Style::KeyPick& Style::key_pick_of(uint64_t art, const Image* img)
+{
+    KeyPick* p = &picks_[0];
+    for (KeyPick& q : picks_) {
+        if (q.seen && q.art == art) {
+            q.seen = ++pick_seen_;
+            return q;
+        }
+        if (q.seen < p->seen)
+            p = &q;
+    }
+    int64_t t0 = prof::mono_ns();
+    *p = KeyPick{};
+    p->art = art;
+    p->seen = ++pick_seen_;
+    p->absent = !img || !key_pick(*img, p->lab);
+    p->roles = p->absent ? roles(scheme_, black_) : key_fit(p->lab, scheme_, black_);
+    const Roles& r = p->roles;
+    long long us = (long long)((prof::mono_ns() - t0) / 1000);
+    if (p->absent)
+        log_info("funeos: cover key %016llx absent key %06x %lld us\n", (unsigned long long)art, (unsigned)r.key, us);
+    else
+        log_info("funeos: cover key %016llx pick %06x key %06x accent %06x lit %06x on key %06x toast %06x track %06x "
+                 "seek %06x %.2f %.2f %lld us\n",
+                 (unsigned long long)art, (unsigned)key_hex(p->lab), (unsigned)r.key, (unsigned)r.accent,
+                 (unsigned)r.on_accent, (unsigned)r.on_key, (unsigned)r.toast_sub, (unsigned)r.track,
+                 (unsigned)r.seek_fill, key_contrast(r.seek_fill, r.accent), key_contrast(r.seek_fill, r.dark), us);
+    return *p;
+}
+
+void Style::key_step(int64_t now, const Now& nw)
+{
+    if (!dynamic_)
+        return;
+    const Image* img = nullptr;
+    uint64_t art = 0;
+    bool keep = false;
+    if (nw.valid && nw.phone) {
+        img = nw.phone_key ? nw.phone_art : nullptr;
+        art = img ? nw.phone_key : 0;
+    } else if (nw.valid) {
+        bool lost = false;
+        CoverTile c = tiles_.cover(nw.track, std_px(tok::tileL), true, img, art, &lost);
+        keep = c == CoverTile::Wait || lost;
+        if (c != CoverTile::Ready)
+            art = 0;
+    }
+    if (keep && tint_shown_)
+        art = tint_art_;
+    const Roles& to = art && art == tint_art_ && tint_shown_ ? tint_to_
+                      : art                                  ? key_pick_of(art, img).roles
+                                                             : roles(scheme_, black_);
+    if (!tint_shown_ || art != tint_art_) {
+        bool fade = tint_shown_;
+        tint_from_ = tint_to_.key;
+        tint_to_ = to;
+        tint_art_ = art;
+        tint_at_ = fade && tint_from_ != tint_to_.key ? now : -1;
+        tint_shown_ = true;
+        title_bump();
+        cols_tint();
+        seq_++;
+    }
+    if (tint_at_ < 0 || now - tint_at_ >= kKeyFadeMs) {
+        tint_at_ = -1;
+        roles_ = tint_to_;
+        return;
+    }
+    fx p = curve(Curve::Soft, fx_div(fx_int((int)(now - tint_at_)), fx_int(kKeyFadeMs)));
+    roles_ = key_roles(scheme_, black_, key_mix(tint_from_, tint_to_.key, p));
+    roles_.accent = tint_to_.accent;
+    roles_.on_accent = tint_to_.on_accent;
+    roles_.on_key = tint_to_.on_key;
+    roles_.toast_sub = tint_to_.toast_sub;
+    roles_.track = tint_to_.track;
+    roles_.seek_fill = tint_to_.seek_fill;
+    seq_++;
+}
+
+void Style::title_bump(int only)
+{
+    for (int s = 0; s < 2; s++) {
+        const Side& sd = sides_[s];
+        bool queue = queue_list(sd) || artist_side(sd);
+        if (sd.screen < 0 || (!text_list(sd) && !queue) || (only >= 0 && s != only))
+            continue;
+        Item it;
+        Pl& rows = pl_[pl_of((uint16_t)(kStyL0 + s))];
+        int lo = 0, hi = 0;
+        rows_ahead(sd, first_row(sd), lo, hi);
+        for (int row = lo; row < hi; row++)
+            if (list_item(sd, row, it) && (it.tracked || queue) &&
+                (it.track == shown_.track || it.track == book_mark(sd)))
+                if (Rect s = row_slot(sd, row); !s.empty())
+                    bump(rows, s);
+    }
+}
+
+void Style::rush_step(int64_t now)
+{
+    if (rush_at_ < 0)
+        return;
+    if (!busy()) {
+        rush_at_ = -1;
+        return;
+    }
+    int64_t gone = now - std::exchange(rush_at_, now), end = sw_.on ? sw_.end : move_.end;
+    bool runs = running() && move_.kind != Kind::In && move_.kind != Kind::Out && !sw_.hold &&
+                (!sw_.on || sw_.at >= 0);
+    if (!runs || gone <= 0 || now >= end)
+        return;
+    int64_t by = std::min(gone * kRush, end - now);
+    move_.at -= by;
+    move_.end -= by;
+    if (sw_.on) {
+        sw_.at -= by;
+        sw_.end -= by;
+    }
+    seq_++;
 }
 
 void Style::prepare(int64_t now)
@@ -209,36 +564,72 @@ void Style::prepare(int64_t now)
     if (!on())
         return;
     frame_now_ = now;
+    rush_step(now);
     if (!digits_ && (!digits_failed_ || fonts_.plain_rev() != digits_rev_) && !fonts_.owes())
         write_digits();
     if (!letters_ && (!letters_failed_ || fonts_.plain_rev() != letters_rev_) && !fonts_.owes())
         write_letters();
+    if (!words_ && (!words_failed_ || fonts_.plain_rev() != words_rev_) && !fonts_.owes())
+        write_words();
+    if (!home_words_ && (!home_words_failed_ || fonts_.plain_rev() != home_words_rev_) && !fonts_.owes())
+        write_home_words();
+    if (!verbs_ && (!verbs_failed_ || fonts_.plain_rev() != verbs_rev_) && !fonts_.owes())
+        write_verbs();
+    if (!pulls_ && (!pulls_failed_ || fonts_.plain_rev() != pulls_rev_) && !fonts_.owes())
+        write_pull();
     if (pl_owed_ && !fonts_.owes()) {
-        uint32_t owed = std::exchange(pl_owed_, 0u);
-        for (int i = 0; i < kPls; i++)
-            if (owed & (1u << i))
-                bump(pl_[i], extent_rect(i == kPlText2 ? kStyText2 : (uint16_t)(kStyP0 + i)));
-        log_info("funeos: style rebump owed layers %x\n", (unsigned)owed);
+        uint32_t owed = std::exchange(pl_owed_, 0u), again = 0;
+        for (uint16_t id = kStyP0; id <= kStyD; id++) {
+            int i = pl_of(id);
+            if (i < 0 || !(owed & (1u << i)) || pl_[i].late.empty())
+                continue;
+            if (id != kStyD && !whole_(id, pl_[i].ver)) {
+                pl_owed_ |= 1u << i;
+                continue;
+            }
+            bump(pl_[i], std::exchange(pl_[i].late, Rect{}));
+            again |= 1u << i;
+        }
+        if (again)
+            log_info("funeos: style rebump owed layers %x\n", (unsigned)again);
     }
-    bool answer = answering(now) || runs(turn_at_, now, ms_of(tok::rail_turnMs)) ||
-                  runs(veil_at_, now, ms_of(tok::rail_veilMs)) || runs(mark_at_, now, ms_of(tok::rail_markFade)) ||
-                  runs(press_out_, now, ms_of(tok::rail_focusOut));
+    bool answer = answering(now) || runs(turn_at_, now, ms_of(tok::rail_answerMs)) ||
+                  runs(veil_at_, now, ms_of(tok::rail_panelMs)) || runs(mark_at_, now, ms_of(tok::rail_pageMs)) ||
+                  press_moving(now);
     if (answered_ && !answer)
         seq_++;
     answered_ = answer;
     line_hold(now);
-    if (line_fade_ >= 0 && now >= line_fade_ + ms_of(tok::rail_veilMs))
+    if (line_fade_ >= 0 && now >= line_fade_ + ms_of(tok::rail_answerMs))
         line_at_ = line_fade_ = -1;
-    if (running() && now >= move_.end)
+    if (running() && now >= move_.end && move_.kind != Kind::Out)
         land(now);
+    if (sw_.on && sw_.goal < 0 && sw_.at >= 0 && now >= sw_.end) {
+        sw_ = SwipeRun{};
+        seq_++;
+    }
+    fold_land(now);
+    quest_step(now);
+    view_step(now);
+    kb_step(now);
+    col_step(now);
+    curve_step(now);
+    set_step(now);
+    if (rd_.on && rd_.pull.at >= 0) {
+        rd_.y = bar_now(rd_.pull, now);
+        seq_++;
+    }
     if (line_fade_ >= 0 && held_left() >= px_of(tok::rail_x0))
         line_at_ = line_fade_ = -1;
+    int band = seek_step(now);
     if (tm_.at >= 0 && now >= tm_.end) {
         track_land(now);
         seq_++;
     }
-    if (!same_lib(found_, lib_)) {
-        land(now);
+    bool lib_waits = ((wipes() && running()) || (pr_.ask && !quest_wants())) && !same_lib(found_, lib_);
+    if (!lib_waits && !same_lib(found_, lib_)) {
+        if (move_.kind != Kind::In)
+            land(now);
         cover(front_);
         found_ = lib_;
         refind(now);
@@ -247,13 +638,24 @@ void Style::prepare(int64_t now)
     const Side& f = sides_[front_];
     bool keep = !f.waits && f.screen == (int)dest().screen && f.key == dest().key;
     pos64 place = f.scroll;
-    bool listed = key(ks, dest());
+    bool listed = !lib_waits && key(ks, dest());
     if (listed && ks == front_ && !busy())
         scroll_to_front(keep && f.scroll == place);
+    if (listed && ks == front_ && side_warm(now))
+        narrow_drop();
+    else if (listed && ks == front_ && narrow_ >= 0)
+        narrow_key(sides_[narrow_].narrow);
+    sign_step(now);
     Pl& page = pl_[front_];
     Pl& rows = pl_[pl_of((uint16_t)(kStyL0 + front_))];
     Pl& hero = pl_[pl_of(kStyText2)];
     Pl& np = pl_[pl_of(kStyT)];
+    auto narrow_bump = [&] {
+        if (narrow_ >= 0)
+            bump_rows_ink(narrow_);
+        if (narrow_ >= 0 && rx_side(sides_[narrow_]))
+            bump(pl_[narrow_], kScreen);
+    };
     bool tapped = prov_on_;
     if (prov_on_ && now_.valid && (now_.track == prov_.track || now_.track != prov_from_)) {
         prov_cut_ = prov_cut_ || now_.track != prov_.track;
@@ -261,44 +663,91 @@ void Style::prepare(int64_t now)
     }
     const Now& nw = prov_on_ ? prov_ : now_;
     uint32_t track = nw.valid ? nw.track : kNone, album = nw.valid ? nw.album : kNone;
+    auto place_of_now = [&] {
+        int64_t at = std::max<int64_t>(0, nw.pos_ms + (nw.playing && !nw.seek ? now - nw.at : 0));
+        if (rd_.on)
+            at = drag_ms(rd_.y);
+        return nw.dur_ms > 0 ? std::min(at, nw.dur_ms) : at;
+    };
+    bool told = false;
+    if (!hero_due_.empty() && hero_shown())
+        bump(hero, std::exchange(hero_due_, Rect{}));
     if (track != shown_.track) {
         Screen top = stack_.back().screen;
         bool skip = !(tapped && track == prov_.track) && !prov_cut_;
-        if (primed_ && drawn_ && skip && (busy() || top == Screen::Home || top == Screen::Np)) {
+        bool lined = f.screen == (int)Screen::Home || f.screen == (int)Screen::Np || rx_side(f);
+        if (primed_ && drawn_ && skip && ((busy() && lined) || top == Screen::Home || top == Screen::Np)) {
             static_assert(kNpSlots == 3, "the pending slot is the one neither from nor to");
             int to = tm_.at >= 0 ? 3 - tm_.from - tm_.to : tm_.to >= 0 ? tm_.to : (line_slot_ + 1) % kNpSlots;
-            slots_[to] = Slot{nw, card_, -1};
-            bump(hero, hero_slot(to));
-            bump(np, np_slot(to));
+            if (tm_.to < 0 && rv_.to >= 0)
+                to = 3 - line_slot_ - rv_.to;
+            bool fits = tm_.to < 0 && rv_.to < 0 && next_.slot >= 0 && !nw.phone &&
+                        same_drawn(slots_[next_.slot].now, nw);
+            int todo = fits ? kSlotAll & ~next_.done : kSlotAll;
+            to = fits ? next_.slot : to;
+            if (fits) {
+                slots_[to].now = nw;
+                slots_[to].card = card_;
+            } else {
+                slots_[to] = Slot{nw, card_, nw.valid ? place_of_now() / 1000 : -1};
+            }
+            if (next_.slot == to)
+                next_ = NextSlot{};
+            log_info("funeos: style next slot %d fits %d, to paint %d\n", to, (int)fits, todo);
+            slot_ask(to, todo, now);
+            told = true;
             if (tm_.at >= 0) {
                 tm_.next = to;
                 log_info("funeos: style move track next %d at %lld\n", to, (long long)now);
+            } else if (rv_.to >= 0) {
+                rv_.next = to;
+                log_info("funeos: style move track waits for the rows at %lld\n", (long long)now);
             } else {
                 track_ask(to, now);
             }
+            if (rd_.on && tm_.to >= 0) {
+                tm_.fill0 = drag_top(now);
+                rd_ = RailDrag{};
+                drag_.reset();
+                log_info("funeos: style seek drag ended by a track change at %lld\n", (long long)now);
+            } else if (rd_.on) {
+                drag_stop(now, false);
+            }
         } else {
             tm_.next = -1;
+            rv_.next = -1;
+            rows_land(now);
+            drag_stop(now, false);
             track_land(now);
             if (home_hold_.slot == line_slot_) {
                 int spare = (line_slot_ + 1) % kNpSlots;
-                slots_[spare] = Slot{nw, card_, -1};
-                bump(hero, hero_slot(spare));
-                bump(np, np_slot(spare));
+                slots_[spare] = Slot{nw, card_, nw.valid ? place_of_now() / 1000 : -1};
+                next_ = next_.slot == spare ? NextSlot{} : next_;
+                slot_mark(spare, kSlotAll);
                 line_slot_ = spare;
             }
         }
+        if (!lined)
+            title_bump(front_);
         shown_.track = track;
         shared_gen_++;
-        bump(rows, kScreen);
+        if (rx_side(f))
+            bump(rows, kScreen);
+        else if (!lined)
+            title_bump(front_);
+        narrow_bump();
     }
     prov_cut_ = false;
+    key_step(now, quiet(now) && tm_.to >= 0 ? slots_[line_slot_].now : nw);
     bool ringed = album != shown_.album;
     shown_.album = album;
     const Side& fs = sides_[front_];
     bool mark = ringed && primed_ && drawn_ && !busy() && fs.screen >= 0 && art_list(fs);
     if (mark) {
         mark_rings_ = fs.rings;
-        std::copy(fs.ring, fs.ring + fs.rings, mark_ring_);
+        mark_ring_ = fs.ring_box;
+        mark_row_ = fs.ring_row;
+        mark_top_ = mark_rings_ ? top_of(fs, mark_row_) : 0;
     }
     for (int s = 0; s < 2; s++) {
         Side& sd = sides_[s];
@@ -317,20 +766,23 @@ void Style::prepare(int64_t now)
         shared_gen_++;
         bump(page, {0, 0, px_of(tok::rail_x0), px_of(tok::rail_statusH)});
     }
-    bool homes = busy() && (sides_[move_.from].screen == (int)Screen::Home ||
-                            sides_[move_.to].screen == (int)Screen::Home);
-    if (songs_gen_ != lib_gen_ && !rm_.on) {
+    bool homes = busy() && (move_.kind != Kind::In || running()) &&
+                 (sides_[move_.from].screen == (int)Screen::Home || sides_[move_.to].screen == (int)Screen::Home);
+    if (!busy() && sides_[front_].screen == (int)Screen::Home)
+        home_src_ = HomeArt{};
+    if (songs_gen_ != lib_gen_ && !rm_.on && !pm_.on) {
         songs_gen_ = lib_gen_;
-        if (shown_.home.songs != home_.songs) {
-            shown_.home.songs = home_.songs;
-            shared_gen_++;
-            for (int s = 0; s < 2; s++)
-                if (sides_[s].screen == (int)Screen::Home)
-                    bump(pl_[s], kScreen);
+        bool same = shown_.home.songs == home_.songs && shown_.home.pins == home_.pins;
+        shown_.home.songs = home_.songs;
+        shown_.home.pins = home_.pins;
+        if (!same) {
+            seq_++;
+            home_owe();
         }
     }
     if (!homes) {
-        bool label = recent_label();
+        bool live = primed_ && drawn_ && !busy() && sides_[front_].screen == (int)Screen::Home &&
+                    stack_.back().screen == Screen::Home;
         bool rows = shown_.home.lists != home_.lists || shown_.home.books != home_.books;
         if (shown_.home.music != home_.music || rows) {
             shared_gen_++;
@@ -340,36 +792,77 @@ void Style::prepare(int64_t now)
             shown_.home.music = home_.music;
         shown_.home.lists = home_.lists;
         shown_.home.books = home_.books;
-        if (rows && !busy() && sides_[front_].screen == (int)Screen::Home)
-            scroll_to_front(true);
-        if (!rm_.on && shown_.home.songs != home_.songs) {
-            if (primed_ && drawn_ && !busy() && sides_[front_].screen == (int)Screen::Home &&
-                stack_.back().screen == Screen::Home)
+        if (rows)
+            home_owe();
+        if (!rm_.on && shown_.home.songs == home_.songs) {
+            shown_.home.songs = home_.songs;
+        } else if (!rm_.on && !pr_.on && (!pm_.on || recent_linked())) {
+            if (live) {
                 recent_ask(now);
-            else
+            } else {
                 shown_.home.songs = home_.songs;
+                home_owe();
+            }
         }
-        if (recent_label() != label) {
-            shared_gen_++;
-            bump(page, kScreen);
+        if (pm_.on && pm_.frozen < 0 && !(pm_.want == home_.pins)) {
+            pins_join();
+        } else if (!pm_.on && !(shown_.home.pins == home_.pins)) {
+            if (live && pins_calm()) {
+                pins_ask(now);
+            } else if (!live) {
+                shown_.home.pins = home_.pins;
+                home_owe();
+            }
         }
     }
     bool lines = !same_lines(shown_.now, nw);
     bool name = shown_.now.phone != nw.phone || shown_.now.phone_key != nw.phone_key ||
                 shown_.now.phone_name != nw.phone_name;
-    if (lines || name || shown_.now.queue[0] != nw.queue[0] || shown_.now.queue[1] != nw.queue[1]) {
+    bool sets = !same_rows(shown_.now, nw), moves = sets && rows_moved(shown_.now, nw);
+    bool np_up = sides_[front_].screen == (int)Screen::Np, calm = tm_.to < 0 && rv_.to < 0;
+    bool held = moves && ((tm_.at >= 0 && tm_.next < 0) || rv_.at >= 0 || (np_up && calm && (busy() || rd_.on)));
+    auto keep_rows = [](Now& to, const Now& from) {
+        std::copy(std::begin(from.ahead), std::end(from.ahead), std::begin(to.ahead));
+        to.next_n = from.next_n;
+        to.heard_n = from.heard_n;
+        to.next_end = from.next_end;
+        to.next_timed = from.next_timed;
+        to.count = from.count;
+    };
+    if (moves && !held && !lines && !name && np_up && calm && primed_ && drawn_) {
         shown_.now = nw;
-        slots_[newest()].now = nw;
+        rows_ask(nw, now);
+    } else if (lines || name || (sets && !held)) {
+        Now in = nw, seen = nw;
+        if (held) {
+            keep_rows(in, slots_[newest()].now);
+            keep_rows(seen, shown_.now);
+        }
+        bool phone = nw.phone && !shown_.now.phone;
+        shown_.now = seen;
+        slots_[newest()].now = in;
         slots_[newest()].boxes[0] = slots_[newest()].boxes[1] = Boxes{};
-        if (lines)
-            bump(hero, hero_slot(newest()));
+        if (!told && (lines || (name && !nw.valid)))
+            hero_mark(hero_slot(newest()));
         if (name) {
             shared_gen_++;
             bump(rows, text_slot(0));
         }
-        bump(np, np_slot(newest()));
+        if (!told)
+            bump(np, np_slot(newest()));
+        if (phone)
+            phone_ver_ = np.ver + (running() ? 1 : 0);
+        if (!told && sets && !held)
+            bump_set(newest());
+        narrow_bump();
     }
     sides_[front_].shared = shared_gen_;
+    if (bool none = nothing(slots_[newest()]); none != nothing_) {
+        nothing_ = none;
+        slots_[newest()].boxes[0] = slots_[newest()].boxes[1] = Boxes{};
+        bump(np, np_slot(newest()));
+        seq_++;
+    }
     if (!same_card(shown_.card, card_)) {
         if (shown_.card.picture != card_.picture) {
             for (int i = kCellNp; i < kCellAlbum; i++)
@@ -381,35 +874,57 @@ void Style::prepare(int64_t now)
         slots_[newest()].card = card_;
         slots_[newest()].boxes[0] = slots_[newest()].boxes[1] = Boxes{};
         if (!nw.valid) {
-            bump(hero, hero_slot(newest()));
+            hero_mark(hero_slot(newest()));
             bump(np, np_slot(newest()));
         }
     }
-    int64_t at = std::max<int64_t>(0, nw.pos_ms + (nw.playing ? now - nw.at : 0));
-    if (nw.dur_ms > 0)
-        at = std::min(at, nw.dur_ms);
-    int64_t second = nw.valid ? at / 1000 : -1;
+    if (rd_.on && nw.seek)
+        drag_stop(now, false);
+    if (rd_.hold >= 0 && (!menu_up(now) || menu_g(now) >= kOne))
+        rd_.hold = -1;
+    int64_t at = place_of_now(), second = nw.valid ? at / 1000 : -1;
+    seek_note(nw, at, now);
+    bool live = rv_.to >= 0 && rv_.next < 0;
     if (second != shown_.second || second != slots_[newest()].second) {
-        Rect s = hero_slot(newest()), t = np_slot(newest());
+        Rect s = hero_slot(newest());
         shown_.second = second;
-        slots_[newest()].second = second;
-        bump(hero, {s.x0, s.y0 + kTimesTop, s.x1, s.y1});
-        bump(np, {t.x0, t.y0 + kNpTimesTop, t.x1, t.y1});
+        if (std::exchange(slots_[newest()].second, second) != second && late_.slot != newest()) {
+            Rect times{s.x0, s.y0 + kTimesTop, s.x1, s.y1};
+            if (calm_at_ >= 0 && !busy() && tm_.to < 0 && rv_.to < 0)
+                bump(hero, times);
+            else
+                hero_mark(times);
+            bump_times(newest());
+        }
+        if (narrow_ >= 0 && sides_[narrow_].screen == (int)Screen::Home) {
+            int top = px_of(tok::rail_homeCoverY);
+            bump(pl_[pl_of((uint16_t)(kStyL0 + narrow_))],
+                 {side_x(sides_[narrow_], px_of(tok::rail_homeTextX)), top + kTimesTop, edge_of(sides_[narrow_]),
+                  top + kHeroSlotH});
+        }
+    }
+    if (live && slots_[line_slot_].second != second) {
+        slots_[line_slot_].second = second;
+        bump_times(line_slot_);
     }
     int64_t pos = nw.valid && nw.dur_ms > 0 ? at : 0, len = nw.valid && nw.dur_ms > 0 ? nw.dur_ms : 0;
     bool moved = fill_px(pos, len, kHomeSpan) != fill_px(shown_.pos, shown_.len, kHomeSpan) ||
-                 fill_px(pos, len, kNpSpan) != fill_px(shown_.pos, shown_.len, kNpSpan);
-    if (moved || nw.playing != shown_.playing)
+                 fill_px(pos, len, kPortraitH) != fill_px(shown_.pos, shown_.len, kPortraitH) || band != sb_.px;
+    sb_.px = band;
+    if (want_ >= 0 && (!nw.valid || nw.playing == (want_ == 1) || now >= want_to_))
+        play_drop();
+    bool playing = quiet(now) && primed_ ? shown_.playing : want_ >= 0 ? want_ == 1 : nw.playing;
+    if (moved || playing != shown_.playing)
         seq_++;
-    bool turn = primed_ && drawn_ && nw.playing != shown_.playing;
-    if (nw.playing != shown_.playing) {
-        turn_from_ = in_pose(now);
-        turn_at_ = turn ? now : -1;
+    bool turn = primed_ && drawn_ && playing != shown_.playing;
+    if (playing != shown_.playing) {
+        turn_from_ = turn_dy(now);
+        turn_at_ = turn ? now - kFirstMs : -1;
     }
-    int veil_to = nw.valid && !nw.playing ? fx_round(fx_mul(fx_int(256), tok::rail_veilA)) : 0;
+    int veil_to = nw.valid && !playing ? fx_round(fx_mul(fx_int(256), tok::rail_veilA)) : 0;
     if (veil_to != veil_to_) {
         veil_from_ = veil(now);
-        veil_at_ = turn ? now : -1;
+        veil_at_ = turn ? now - kFirstMs : -1;
         veil_to_ = veil_to;
     }
     primed_ = true;
@@ -417,21 +932,37 @@ void Style::prepare(int64_t now)
     shown_.len = len;
     slots_[newest()].pos = pos;
     slots_[newest()].len = len;
-    shown_.playing = nw.playing;
-    for (uint16_t id = kStyP0; id <= kStyText2; id++) {
-        int i = pl_of(id);
-        if (i < 0)
-            continue;
-        Pl& p = pl_[i];
-        uint32_t h = held_(id, p.ver);
-        p.whole = h > 0 && h >= p.keyed && h <= p.ver ? h : 0;
+    if (live) {
+        slots_[line_slot_].pos = pos;
+        slots_[line_slot_].len = len;
     }
+    shown_.playing = playing;
+    for (uint16_t id = kStyP0; id <= kStyD; id++)
+        whole_read(id);
     Side& fr = sides_[front_];
+    if (home_lim_ && (fr.screen != (int)Screen::Home || !drawn_)) {
+        home_lim_ = false;
+        if (fr.screen == (int)Screen::Home && !busy())
+            scroll_to_front(true);
+    }
+    if (home_lim_ && !busy() && !rm_.on && !pm_.on && !down_ && whole_((uint16_t)(kStyP0 + front_), pl_[front_].ver)) {
+        home_lim_ = false;
+        if (pos64 lim = limit_of(fr); lim != scroll_.base()) {
+            scroll_.recede(lim, now);
+            log_info("funeos: style scroll recede at %lld from %lld limit %lld\n", (long long)now,
+                     (long long)scroll_.pos(), (long long)lim);
+        }
+    }
+    scrub_step(now);
     if (!busy() && scroll_.moving()) {
         scroll_.step(now);
         if (!scroll_.moving())
             log_info("funeos: style scroll rest %lld limit %lld\n", (long long)scroll_.pos(),
                      (long long)scroll_.limit());
+    }
+    if (std::exchange(text_left_, false) && !busy() && fr.scroll == scroll_.pos() && !scroll_.moving()) {
+        text_left_ = rows.whole < rows.ver || (scrub_on_ && hero.whole < scrub_ver_);
+        seq_ += !text_left_;
     }
     if (!busy() && fr.scroll != scroll_.pos()) {
         int dy = px64(fr.scroll) - px64(scroll_.pos());
@@ -439,12 +970,20 @@ void Style::prepare(int64_t now)
         seq_++;
         int first = first_row(fr), end = rows_shown(fr);
         bool art = art_list(fr);
-        if (first != fr.win) {
-            int span = art ? kArtSlots : kTextSlots, back = art ? kArtAbove : kTextAbove;
-            int lo = std::max(0, first - back), hi = std::min(list_size(fr), first + span - back);
-            for (int r = lo; r < hi; r++)
-                if (fr.win < 0 || r < fr.win - back || r >= fr.win + span - back)
-                    bump(rows, art ? art_slot(r % kArtSlots) : text_slot(r % kTextSlots));
+        if (first != fr.win && fr.keyed) {
+            ring_keys(front_, false);
+        } else if (first != fr.win) {
+            int lo = 0, hi = 0, was_lo = 0, was_hi = 0;
+            rows_ahead(fr, first, lo, hi);
+            rows_got(fr, was_lo, was_hi);
+            bool near = first >= was_lo && end <= was_hi;
+            if (sweeps()) {
+                lo = near ? std::max(lo, was_lo) : first;
+                hi = near ? std::min(hi, was_hi) : end;
+            }
+            rows_take(front_, first, lo, hi);
+            if (sweeps())
+                scrub_rows_ = rows.ver;
         }
         if (first != fr.win || end != fr.end) {
             fr.win = first;
@@ -461,7 +1000,12 @@ void Style::prepare(int64_t now)
             }
         }
     }
-    if (!drawn_ || busy()) {
+    if (rows_short(fr) && !busy() && rows.whole == rows.ver) {
+        int lo = 0, hi = 0;
+        rows_ahead(fr, fr.win, lo, hi);
+        rows_take(front_, fr.win, lo, hi);
+    }
+    if (!drawn_ || busy() || fold_.on || pr_.on) {
         rest_at_ = -1;
     } else if (rest_at_ < 0) {
         rest_at_ = now;
@@ -469,55 +1013,104 @@ void Style::prepare(int64_t now)
         idle_start(now);
     }
     idle_step(now);
+    late_step(now);
     Screen top = stack_.back().screen;
     if (tm_.to >= 0 && tm_.at < 0 && !busy() && (!drawn_ || (top != Screen::Home && top != Screen::Np)))
         track_land(now);
-    if (tm_.to >= 0 && tm_.at < 0 && !busy()) {
+    bool folds = top == Screen::Np && fold_side(front_);
+    if (tm_.to >= 0 && tm_.at < 0 && !busy() && folds)
+        fold_close(now);
+    if (tm_.to >= 0 && tm_.at < 0 && !busy() && !menu_up(now) && rv_.to < 0 && !folds) {
         bool on_np = top == Screen::Np;
-        uint16_t id = on_np ? kStyT : kStyText2;
+        uint16_t id = on_np ? kStyT : kStyText2, lid = (uint16_t)(kStyL0 + front_);
         uint32_t v = pl_[pl_of(id)].ver;
         const Now& tn = slots_[tm_.to].now;
-        int cell = -1;
-        bool whole = whole_(id, v) && whole_(kStyArt, art_gen_);
+        int cell = -1, row_cell = -1;
+        bool lw = !on_np ? !pr_.on || whole_(kStyT, pl_[pl_of(kStyT)].ver)
+                         : !np_side(sides_[front_]) || whole_(lid, pl_[pl_of(lid)].ver);
+        bool whole = late_.slot != tm_.to && whole_(id, v) && whole_(kStyArt, art_gen_) && lw;
+        bool ready = !on_np || next_ready(tn, row_cell);
         int rc = -1;
-        bool lab = !rm_.label || whole_((uint16_t)(kStyP0 + front_), pl_[front_].ver);
-        bool recent = !rm_.on || !rm_.linked || rm_.fade || (lab && recent_ready(rm_.to, rc));
-        if (whole && recent &&
-            cover_ready(on_np ? kCellNp : kCellHero, on_np ? kCellHero : kCellAlbum,
-                        tn.valid && !tn.phone ? tn.track : kNone, true, cell)) {
-            Rect b[kNpBoxes];
-            int row = -1, rows_in = std::max(track_boxes(slots_[tm_.from], on_np, b, row),
-                                             track_boxes(slots_[tm_.to], on_np, b, row));
+        bool recent = !rm_.on || !rm_.linked || rm_.fade || recent_ready(rm_.to, rc);
+        bool art = recent && ready &&
+                   cover_ready(on_np ? kCellNp : kCellHero, on_np ? kCellHero : kCellAlbum,
+                               tn.valid && !tn.phone ? tn.track : kNone, true, cell);
+        if (whole && (art || waited(tm_.asked)) && art_copied(tm_.asked)) {
+            const Now& fn = slots_[tm_.from].now;
+            int na = set_rows(fn), nb = set_rows(tn), shift = 0;
+            int seen = pull_due() ? kNextRows : kNextRest;
+            int pressed = on_np && press_.next && press_.carry ? press_.row : -1;
+            for (int k = 0; k < kNextRows; k++)
+                if (row_song(fn, k) && tn.valid && fn.ahead[k].track == tn.track && (!shift || k == pressed))
+                    shift = k + 1;
+            if (!shift && row_song(tn, 0) && fn.valid && tn.ahead[0].track == fn.track)
+                shift = -1;
+            tm_.shift = on_np ? shift : 0;
+            for (int j = 0; tm_.shift && j < kNextRows; j++)
+                if (int p = j + shift; p >= 0 && p < kNextRows && (p < na || j < nb) &&
+                                       !(p < na && j < nb && same_row(fn, p, tn, j)))
+                    tm_.late |= 1u << j;
+            if (Count c = counting(now); c.a >= 0)
+                slots_[tm_.from].second = count_at(c.second, slots_[c.b].second, c.p);
+            sk_.at = -1;
             tm_.at = now;
-            tm_.end = now + std::max(px_of(tok::rail_stripMs) + px_of(tok::rail_stripLag),
-                                     px_of(tok::rail_swapGap) * (rows_in - 1) + px_of(tok::rail_swapMs));
+            tm_.key = tint_to_.key;
+            LinePart was[kLineRoles], is[kLineRoles];
+            LineWipe wipe[kLineRoles];
+            int gaps = kNpLines + std::min(std::max(na, nb), seen) - 1;
+            int queue = on_np && !tm_.shift ? ms_of(tok::rail_swapGap) * gaps + ms_of(tok::rail_pageMs) : 0;
+            int card = pr_.on ? (kLineRoles - 1) * ms_of(tok::rail_swapGap) + ms_of(tok::rail_wipeMs) : 0;
+            tm_.end = now + std::max({ms_of(tok::rail_pageMs) + ms_of(tok::rail_stripLag), queue, card,
+                                      line_wipes(on_np, was, is, wipe)});
+            for (int j = 0; j < seen; j++)
+                if (row_late(j))
+                    tm_.end = std::max(tm_.end, now + late_at(j) + ms_of(tok::rail_pageMs));
+            if (np_pressed())
+                press_paint();
             seq_++;
-            log_info("funeos: style move track %d to %d asked %lld at %lld end %lld\n", tm_.from, tm_.to,
-                     (long long)tm_.asked, (long long)tm_.at, (long long)tm_.end);
+            log_info("funeos: style move track %d to %d asked %lld at %lld end %lld rows %d late %x\n", tm_.from,
+                     tm_.to, (long long)tm_.asked, (long long)tm_.at, (long long)tm_.end, tm_.shift,
+                     (unsigned)tm_.late);
         } else if (!tm_.said && now - tm_.asked > kMoveWaitMs) {
             tm_.said = true;
             if (whole)
-                log_info("funeos: style move %s waits %lld for cell %d id %u, written %d art %d owed %d pending %d\n",
+                log_info("funeos: style move %s waits %lld for cell %d id %u, written %d art %d owed %d pending %d, "
+                         "row cell %d id %u\n",
                          "track", (long long)(now - tm_.asked), cell, cell < 0 ? kNone : cells_[cell].id, cell >= 0,
-                         cell >= 0 && cells_[cell].art, (int)art_owed_, (int)tiles_.visible_pending());
+                         cell >= 0 && cells_[cell].art, (int)art_owed_, (int)tiles_.visible_pending(), row_cell,
+                         row_cell < 0 ? kNone : cells_[row_cell].id);
             else
                 log_info("funeos: style move %s waits %lld for %u %u\n", "track", (long long)(now - tm_.asked),
-                         (unsigned)id, (unsigned)v);
+                         (unsigned)(lw ? id : lid), (unsigned)(lw ? v : pl_[pl_of(lid)].ver));
         }
+    }
+    rows_step(now);
+    next_step(now);
+    if (bool rx = shown_.now.phone && slots_[line_slot_].now.phone && np.whole >= phone_ver_; rx != rx_lines_) {
+        rx_lines_ = rx;
+        seq_++;
     }
     int to = busy() ? move_.to : front_;
     auto shows = [&](Screen s) { return sides_[front_].screen == (int)s || sides_[to].screen == (int)s; };
     const Now& cn = tm_.at >= 0 ? slots_[tm_.to].now : nw;
     bool card = !cn.valid && !card_.picture.empty();
-    const uint32_t ids[kNpCells] = {cn.valid ? cn.track : kNone, cn.valid ? cn.next : kNone,
-                                    cn.valid ? cn.prev : kNone};
+    uint32_t ids[kNpCells] = {cn.valid ? cn.track : kNone, cn.valid ? cn.next : kNone, cn.valid ? cn.prev : kNone};
     bool hero_card = card && shows(Screen::Home);
     cell_roles(kCellHero, hero_cell_, ids, cn.phone, cn.phone_key, hero_card,
-               home_hold_.cell >= 0 ? home_hold_.cell : tm_.to >= 0 ? tm_.hero_from : -1);
-    if (shows(Screen::Np))
-        cell_roles(kCellNp, np_cell_, ids, cn.phone, cn.phone_key, card, tm_.to >= 0 ? tm_.np_from : -1);
+               home_hold_.cell >= 0 ? home_hold_.cell : tm_.to >= 0 ? tm_.hero_from : -1, false);
+    bool flies = move_.pic || (busy() && sides_[move_.to].screen == (int)Screen::Np);
+    face_sync();
+    face_cell();
+    if (!cn.valid && nine_on() && nine_rect(np_art(), 1).empty())
+        ids[0] = lone_track();
+    if (shows(Screen::Np) || (cn.phone && (rx_side(sides_[front_]) || rx_side(sides_[to]))))
+        cell_roles(kCellNp, np_cell_, ids, cn.phone, cn.phone_key, card, tm_.to >= 0 ? tm_.np_from : -1, flies);
     recent_step(now);
+    pins_step(now);
+    heard_step();
+    dev_step(now);
     recent_cells();
+    next_cells();
     const Side& al = sides_[to].screen == (int)Screen::Album || sides_[to].screen == (int)Screen::Playlist
                          ? sides_[to]
                          : sides_[front_];
@@ -529,10 +1122,19 @@ void Style::prepare(int64_t now)
                  ? list_album(*al.lib.snap, al.lib.lists->lists[al.item])
                  : kNone,
              false);
-    if (listed && art_list(sides_[ks]))
+    if (art_list(sides_[ks]) && (listed || (ks != front_ && cells_lent_)))
         cells_for(ks);
+    cells_lent_ = cells_lent_ && ks == front_;
+    photos_step();
+    pick_cells();
+    art_lags_ = !whole_(kStyArt, art_gen_);
+    if (!art_lags_)
+        art_whole_ = art_gen_;
+    if (!art_lags_ && std::exchange(art_left_, false))
+        seq_++;
     write_cells();
-    if (busy() && move_.at < 0) {
+    swipe_step(nw, now);
+    if (busy() && !sw_.on && move_.at < 0 && (move_.cut || sg_.phase == Veil::None)) {
         if (move_.asked < 0)
             move_.asked = now;
         if (!drawn_) {
@@ -543,24 +1145,37 @@ void Style::prepare(int64_t now)
         uint32_t v = 0;
         int cell = -1;
         bool whole = side_whole(move_.to, id, v);
-        if (whole && move_.kind == Kind::Back) {
-            shrink();
-            if (move_.kind == Kind::Back)
-                fall();
-            whole = side_whole(move_.to, id, v);
-        }
-        if (whole && move_.kind == Kind::Rise) {
-            move_.dst = header_box(sides_[move_.to]);
-            move_.count = count_box(sides_[move_.to]);
-            move_.empty = empty_box(sides_[move_.to]);
-            if (move_.dst.empty())
-                move_.kind = Kind::Bands;
-        }
-        if (whole && grow_ready(nw, cell)) {
+        if (move_.face && move_.pic)
+            move_.dst = face_box(sides_[move_.to]);
+        if (whole && move_.kind == Kind::Push)
+            word_find();
+        if (!quest_wants())
+            pull_close(now);
+        bool go = whole && grow_ready(nw, cell) && art_copied(move_.asked) && !pr_.on;
+        if (move_.kind == Kind::In && !go)
+            in_by_ = whole ? "cover " + std::to_string(cell) : "layer " + std::to_string(id);
+        if (go) {
             if (move_.cut) {
                 land(now);
             } else {
+                move_.rest = move_.src;
+                two_covers();
+                if (move_.sq && menu_g(now) > 0) {
+                    fx k = squeeze_k(now);
+                    Rect s = move_.src;
+                    int x0 = sq_x(s.x0, k);
+                    move_.src = {x0, s.y0, x0 + fx_round(fx_mul(fx_int(s.x1 - s.x0), k)),
+                                 s.y0 + fx_round(fx_mul(fx_int(s.y1 - s.y0), k))};
+                }
                 move_.at = now;
+                move_.lat = come_lat(now);
+                if (move_.pic && dip_.side == move_.from) {
+                    move_.dip = dip_q(now);
+                    move_.src = dip_map(move_.src, move_.dip);
+                }
+                dip_end(now);
+                if (move_.kind == Kind::Push)
+                    press_back(now);
                 line_hold(now);
                 move_.end = now + length(move_.kind);
                 seq_++;
@@ -582,19 +1197,30 @@ void Style::prepare(int64_t now)
                          (unsigned)v);
         }
     }
-    for (Side& sd : sides_) {
-        sd.hairs = 0;
-        bool art = art_list(sd);
-        if (sd.screen < 0 || (!art && !text_list(sd)))
-            continue;
-        int line = px_of(tok::rail_hairline), n = rows_shown(sd), end = !art && n && n == list_size(sd) ? n + 1 : n;
-        for (int k = art ? std::max(1, first_row(sd)) : first_row(sd); k < end && sd.hairs < (int)std::size(sd.hair);
-             k++) {
-            int top = top_of(sd, k);
-            sd.hair[sd.hairs++] = {px_of(tok::rail_contentX0), top, px_of(tok::rail_contentX1), top + line};
-        }
+    dip_step(now);
+    press_step(now);
+    ctl_step(now);
+    if (ask_at_ >= 0 && (!down_ || busy() || ask_.side != front_)) {
+        hold_clear();
+    } else if (ask_at_ >= 0 && verbs_whole(ask_)) {
+        Verbs v = ask_;
+        hold_clear();
+        fold_start(v, now);
+    } else if (ask_at_ >= 0 && now - ask_at_ > kMoveWaitMs) {
+        log_info("funeos: style move rowfold dropped %lld\n", (long long)(now - ask_at_));
+        hold_clear();
     }
+    fold_step(now);
+#if FD_DEVCTL
+    mark_step(now);
+#endif
+    tab_step(now);
     form_step(now);
+    menu_step(now);
+    pull_step(now);
+    vol_step(now);
+    if (pick_ask())
+        return;
     bool on_np = stack_.back().screen == Screen::Np;
     int ask = on_np ? np_cell_[0] : hero_cell_[0];
     if (cells_[ask].card) {
@@ -610,18 +1236,37 @@ void Style::prepare(int64_t now)
             seq_++;
         return;
     }
-    int j = 0;
-    for (; on_np && j < kNpCells; j++) {
+    if (const Side& sd = sides_[busy() ? move_.to : front_]; face_own(sd) && !sd.face_low) {
+        Cell& c = cells_[face_cell_];
+        if (c.id == kNone || c.full || c.failed || c.bare) {
+            tiles_.cover_drop();
+            return;
+        }
+        c.bare = !tiles_.photo_ask(c.photo, kNpSide);
+        bool lost = tiles_.photo_slot_lost(c.photo);
+        c.failed = lost && !tiles_.cover_held();
+        if (bool none = (lost || c.bare) && !c.art && !art_owed_; none != c.lost) {
+            c.lost = none;
+            seq_++;
+        }
+        return;
+    }
+    int j = 0, asks = flies ? 1 : kNpCells;
+    for (; on_np && j < asks; j++) {
         if (np_cell_[j] < 0)
             continue;
         Cell& c = cells_[np_cell_[j]];
         if (c.id == kNone || c.full || c.failed || c.bare)
             continue;
+        if (!c.src)
+            c.src = tiles_.saver_key(c.id);
+        if (c.src && copy_cell(np_cell_[j]))
+            continue;
         if (tiles_.cover_ask(c.id, kNpSide))
             break;
         c.bare = true;
     }
-    if (on_np && j < kNpCells) {
+    if (on_np && j < asks) {
         ask = np_cell_[j];
         bool lost = cells_[ask].lost;
         cells_[ask].lost = tiles_.cover_lost(cells_[ask].id);
@@ -637,44 +1282,1440 @@ int Style::pl_of(uint16_t id)
 {
     if (id >= kStyP0 && id <= kStyT)
         return id - kStyP0;
-    return id == kStyText2 ? kPlText2 : -1;
+    return id == kStyText2 ? kPlText2 : id == kStyD ? kPlD : -1;
 }
 
 void Style::bump_page()
 {
-    if (sides_[front_].screen == (int)Screen::Shared)
+    if (fed(sides_[front_]))
         bump(pl_[front_], kScreen);
+}
+
+int Style::band_side() const
+{
+    for (int k = 0; k < 2 && !running(); k++)
+        if (fed(sides_[k]) && sides_[k].page == page_top())
+            return k;
+    return -1;
+}
+
+const BookPlace* Style::book_at(uint32_t album) const
+{
+    auto b = std::lower_bound(books_.begin(), books_.end(), album,
+                              [](const BookPlace& p, uint32_t a) { return p.album < a; });
+    return b != books_.end() && b->album == album ? &*b : nullptr;
+}
+
+uint32_t Style::book_mark(const Side& sd) const
+{
+    const BookPlace* b = sd.screen == (int)Screen::Album ? book_at(sd.item) : nullptr;
+    return b ? b->track : kNone;
+}
+
+bool Style::books_held() const
+{
+    const Snapshot* s = lib_.snap.get();
+    return std::any_of(stack_.begin(), stack_.end(), [s](const Entry& e) {
+        return e.screen == Screen::Audiobooks ||
+               (e.screen == Screen::Album && s && e.item < s->albums() && s->book_album(e.item));
+    });
+}
+
+void Style::set_books(std::vector<BookPlace> b)
+{
+    if (b == books_)
+        return;
+    books_ = std::move(b);
+    shared_gen_++;
+    for (int s = 0; s < 2; s++) {
+        Side& sd = sides_[s];
+        if (sd.screen != (int)Screen::Audiobooks && sd.screen != (int)Screen::Album)
+            continue;
+        sd.lines = Boxes{};
+        sd.ink_row[0] = sd.ink_row[1] = -1;
+        sd.right_ver = 0;
+        bump_rows_ink(s);
+    }
+}
+
+bool Style::bands_owed() const
+{
+    int k = band_side();
+    return k >= 0 && (bands_of_[k].page != sides_[k].page || bands_of_[k].ver != pl_[k].ver);
+}
+
+void Style::set_shared(const SharedRows& s)
+{
+    shared_ = s;
+    int k = band_side();
+    if (k < 0 || s.page != sides_[k].page)
+        return;
+    BandRows& b = bands_of_[k];
+    b.page = s.page;
+    b.n = s.n;
+    b.ver = pl_[k].ver;
+    std::copy(s.band, s.band + s.n, b.band);
+}
+
+void Style::feed_page(PageId id, const SetModel& m)
+{
+    int slot = page_slot(id);
+    SetModel& to = slot < 0 ? set_ : pages_[slot];
+    if (m.gen == to.gen)
+        return;
+    SetModel was = std::move(to);
+    to = m;
+    wrap_rows(to);
+    for (size_t p = 0; p < to.rows.size(); p++)
+        for (SetRow& r : to.rows[p]) {
+            if (r.pos < 0)
+                continue;
+            for (size_t i = 0; p < was.rows.size() && i < was.rows[p].size(); i++)
+                if (const SetRow& o = was.rows[p][i]; r.key == o.key && r.svc == o.svc)
+                    r.base = o.base;
+            set_base(r);
+        }
+    if (id == PageId::Settings) {
+        static const std::vector<SetRow> kNoRows;
+        const std::vector<SetRow>& old = was.rows.empty() ? kNoRows : was.rows[0];
+        set_lay();
+        if (set_side(sides_[front_]))
+            set_note(old, to.rows[0], frame_now_);
+    } else if (const Side& f = sides_[front_];
+               page_side(f, id) && f.item < was.rows.size() && f.item < to.rows.size()) {
+        set_note(was.rows[f.item], to.rows[f.item], frame_now_);
+    }
+    seq_ += was.name != to.name;
+    for (int s = 0; s < 2 && was.name != to.name; s++)
+        if (page_side(sides_[s], id) && rx_side(sides_[s]))
+            bump(pl_[pl_of((uint16_t)(kStyL0 + s))], text_slot(0));
+    if (slot >= 0 && was.pivots == to.pivots && was.words == to.words && was.states == to.states &&
+        was.title == to.title && was.rows == to.rows) {
+        Rect head{kScreen.x0, px_of(tok::rail_statusH), px_of(tok::rail_x0), px_of(tok::rail_textTop)};
+        for (int s = 0; s < 2; s++)
+            if ((was.count != to.count || was.counted != to.counted) && page_side(sides_[s], id))
+                bump(pl_[s], head);
+        return;
+    }
+    if (set_fold_.page == id)
+        set_fold_ = SetFold{};
+    const Side& fr = sides_[front_];
+    if ((press_.keep || press_.turns || eq_side(fr)) && press_.side == front_ && page_side(fr, id) &&
+        fr.item < was.rows.size() && fr.item < to.rows.size()) {
+        const std::vector<SetRow>&a = was.rows[fr.item], &b = to.rows[fr.item];
+        int at = -1;
+        for (size_t i = 0; press_.row >= 0 && press_.row < (int)a.size() && i < b.size(); i++)
+            if (b[i].key == a[(size_t)press_.row].key && b[i].svc == a[(size_t)press_.row].svc)
+                at = (int)i;
+        if (at < 0)
+            press_drop();
+        else if (at != press_.row) {
+            press_.row = press_.painted = at;
+            press_.wait = -1;
+        }
+    }
+    bool head = was.pivots != to.pivots || was.words != to.words || was.states != to.states || was.title != to.title ||
+                was.count != to.count;
+    for (int s = 0; s < 2; s++) {
+        Side& sd = sides_[s];
+        if (!page_side(sd, id) || (slot >= 0 && sd.item == kNone && !head))
+            continue;
+        sd.lines = Boxes{};
+        sd.ink_row[0] = sd.ink_row[1] = -1;
+        sd.right_ver = 0;
+        sd.win = first_row(sd);
+        sd.end = rows_shown(sd);
+        if (head || (id != PageId::Settings && !cols_side(sd) && !busy_side(sd)))
+            bump_page_ink(s);
+        if (sd.keyed && sd.item < was.rows.size()) {
+            set_fold_start(s, was.rows[sd.item]);
+            continue;
+        }
+        bump_rows_ink(s);
+        ring_keys(s, true);
+    }
+    if (busy() || !page_side(sides_[front_], id))
+        return;
+    pos64 at = sides_[front_].scroll;
+    scroll_to_front(true);
+    if (slot >= 0)
+        sheet_fit(at);
+}
+
+void Style::sheet_fit(pos64 was)
+{
+    Side& sd = sides_[front_];
+    const std::vector<SetRow>* rows = rows_at(sd);
+    if (!rows)
+        return;
+    int first = -1, last = -1;
+    for (int r = 0; r < (int)rows->size(); r++)
+        if (int k = (*rows)[(size_t)r].key; k == kRowVerb || k == kRowLine) {
+            first = first < 0 ? r : first;
+            last = r;
+        }
+    pos64 over = first > 0 ? std::min(top_of(sd, last + 1) - kScreen.y1, top_of(sd, first - 1) - list_top(sd)) : 0;
+    if (over > 0) {
+        sd.scroll = std::clamp<pos64>(sd.scroll + (over << kFxBits) * kOne / ppu(), 0, limit_of(sd));
+        scroll_.set(sd.scroll);
+        sd.win = first_row(sd);
+        sd.end = rows_shown(sd);
+        ring_keys(front_, false);
+    }
+    if (set_fold_.at == -2)
+        set_fold_.from = px64(sd.scroll) - px64(was);
+}
+
+bool Style::rows_held(PageId id) const
+{
+    const Side& sd = sides_[front_];
+    bool slides = press_.keep && runs(press_.move, frame_now_, ms_of(tok::rail_answerMs));
+    bool turned = press_.turns && press_.lift >= 0;
+    bool press = press_.row >= 0 && press_.side == front_ && (!press_.keep || slides) && !turned && sd.item != kNone &&
+                 (!eq_side(sd) || sheet_row(sd, press_.row));
+    return (set_fold_.at != -1 && set_fold_.page == id) || running() || (page_side(sd, id) && (busy() || press));
+}
+
+void Style::keep_press(bool on, int64_t now)
+{
+    if (press_.row < 0 || press_.out >= 0 || (!on && !press_.keep))
+        return;
+    press_.keep = press_.carry = on;
+    press_.lift = on ? now : -1;
+}
+
+void Style::sheet_step(int64_t now)
+{
+    if (!view_.open || !view_.fold) {
+        sheet_ = SheetRun{};
+        return;
+    }
+    const std::vector<SetRow>* rows = rows_at(sides_[front_]);
+    if (view_.seq != sheet_.seq || view_.start != sheet_.start) {
+        sheet_ = SheetRun{};
+        sheet_.seq = view_.seq;
+        sheet_.start = view_.start;
+    }
+    uint32_t shown = rows ? model(sides_[front_]).sheet : 0;
+    bool still = set_fold_.at == -1 && !busy();
+    if (view_.closing) {
+        if (still && !shown && !std::exchange(sheet_.out, true))
+            view_out_ = view_.seq;
+        return;
+    }
+    if (still && !sheet_.in && shown == view_.seq && model(sides_[front_]).start == view_.start) {
+        sheet_.in = true;
+        view_in_ = view_.seq;
+        sheet_.timed = std::any_of(rows->begin(), rows->end(), [](const SetRow& r) { return r.key == kRowVerb; });
+        sheet_.due = sheet_.timed && !down_ ? now + ms_of(tok::rail_menuHold) : -1;
+        log_info("funeos: style sheet in %u at %lld\n", (unsigned)view_.seq, (long long)now);
+    }
+    if (sheet_.in && sheet_.due >= 0 && now >= sheet_.due) {
+        sheet_.due = -1;
+        sheet_late_ = true;
+        log_info("funeos: style sheet timer %u at %lld\n", (unsigned)view_.seq, (long long)now);
+    }
+}
+
+uint64_t row_id(const SetRow& r)
+{
+    return (1ull << 63) | ((uint64_t)(uint32_t)r.key << 32) | (uint32_t)std::hash<std::string>{}(r.svc);
+}
+
+uint64_t Style::id_of(const Side& sd, int row) const
+{
+    const std::vector<SetRow>* rows = rows_at(sd);
+    return rows && row >= 0 && row < (int)rows->size() ? row_id((*rows)[(size_t)row]) : 0;
+}
+
+uint64_t Style::row_mark(const Side& sd, int row) const
+{
+    if (rows_at(sd))
+        return id_of(sd, row);
+    Item it;
+    if (!list_item(sd, row, it))
+        return 0;
+    uint64_t kind = it.track != kNone ? 1 : it.artist != kNone ? 2 : it.album != kNone ? 3 : 4;
+    uint32_t id = kind == 1 ? it.track : kind == 2 ? it.artist : it.album;
+    return kind << 32 | (kind == 4 ? (uint32_t)std::hash<std::string>{}(it.title) : id);
+}
+
+void Style::down_note(const Side& sd, const Target& t)
+{
+    down_t_ = t;
+    down_hit_ = true;
+    down_id_ = t.hit == Hit::Row ? row_mark(sd, t.n) : 0;
+    down_dev_ = t.hit == Hit::Device ? devs_[(size_t)t.n].dev.path : std::string();
+}
+
+bool Style::down_moved(const Side& sd, const Target& t) const
+{
+    if (!down_hit_)
+        return false;
+    if (t.hit == Hit::Device)
+        return down_t_.hit != Hit::Device || devs_[(size_t)t.n].dev.path != down_dev_;
+    if (t.hit == Hit::Nine)
+        return down_t_.hit != Hit::Nine || !(t.art == down_t_.art);
+    if (t.hit == Hit::Next)
+        return down_t_.hit == Hit::Next && t.n == down_t_.n && t.song != down_t_.song;
+    if (t.hit != Hit::Row || !down_id_)
+        return false;
+    return row_mark(sd, down_t_.n) != down_id_ && row_mark(sd, t.n) != down_id_;
+}
+
+void Style::cols_relay()
+{
+    if (set_fold_.page == PageId::Eq || (set_fold_.page == PageId::Bt && set_fold_.item == kRxEqPivot))
+        set_fold_ = SetFold{};
+    for (int s = 0; s < 2; s++) {
+        Side& sd = sides_[s];
+        if (!eq_side(sd) || sd.item == kNone)
+            continue;
+        sd.lines = Boxes{};
+        sd.ink_row[0] = sd.ink_row[1] = -1;
+        sd.right_ver = 0;
+        sd.win = first_row(sd);
+        sd.end = rows_shown(sd);
+        bump_page_ink(s);
+        bump_rows_ink(s);
+        ring_keys(s, true);
+    }
+    if (!busy() && eq_side(sides_[front_]))
+        scroll_to_front(true);
+}
+
+void Style::set_cols(const ColModel& m)
+{
+    if (m.gen == cols_.gen)
+        return;
+    int drawn = col_gain(frame_now_), n = (int)m.cols.size();
+    ColModel was = std::exchange(cols_, m);
+    seq_++;
+    if (was.cols.size() != m.cols.size()) {
+        col_ = ColRun{};
+        cols_relay();
+        return;
+    }
+    int at = m.pick >= 0 ? m.pick : was.pick >= 0 ? was.pick : col_.from;
+    if (at >= 0 && at < n && m.cols[(size_t)at].gain10 != was.cols[(size_t)at].gain10) {
+        col_.gain0 = drawn;
+        col_.move = at == was.pick && !m.drag ? -2 : -1;
+    }
+    if (m.pick != was.pick) {
+        int old = std::exchange(col_.from, was.pick < n ? was.pick : -1);
+        col_.back = false;
+        col_.at = -2;
+        col_.slot = 1 - col_.slot;
+        if (m.pick >= 0)
+            col_.move = -1;
+        if (old >= 0)
+            col_bump(old);
+        if (m.pick >= 0) {
+            col_bump(m.pick);
+            bump_slot(col_slot(col_.slot));
+            col_.text_ver[col_.slot] = pl_[kPlText2].ver;
+        }
+    }
+    if (m.pick >= 0 && m.pick < n)
+        col_text(col_.slot, m.cols[(size_t)m.pick].gain);
+    if (col_.from >= 0)
+        col_text(1 - col_.slot, m.cols[(size_t)col_.from].gain);
+    for (int i = 0; i < n; i++)
+        if (m.cols[(size_t)i].freq != was.cols[(size_t)i].freq ||
+            (!(m.cols[(size_t)i] == was.cols[(size_t)i]) && !col_drawn(i)))
+            col_bump(i);
+}
+
+bool Style::curve_drag(const Event& e)
+{
+    const Side& sd = sides_[front_];
+    Event p = std_event(e);
+    int x = p.px_x >> kFxBits, y = p.px_y >> kFxBits, dx = x - cdrag_.x, dy = cdrag_.y - y;
+    int most = std::max(std::abs(dx), std::abs(dy));
+    bool tile = cdrag_.col >= kCurveTile, was = cdrag_.on;
+    if (cdrag_.col < kCurveTile && cdrag_.col >= (int)curve_.bands.size())
+        return false;
+    if (!was && (tile ? !bar_starts(dy, dx) : most < kSwipeStart))
+        return false;
+    if (!was) {
+        int up = dy * kSwipeStart / most;
+        cdrag_.gx -= dx * kSwipeStart / most;
+        cdrag_.y -= up;
+        dy -= up;
+    }
+    dev_did(DevDid::Drag, DevZone::Page, frame_now_);
+    cdrag_.on = true;
+    tap_ok_ = false;
+    col_act_ = {cdrag_.col, dy, true, false, !was, 0};
+    if (tile)
+        return true;
+    int x0 = px_of(tok::rail_contentX0), wide = std::max(edge_of(sd) - x0, 1);
+    float unit = curve_y(0, frame_now_) - curve_y(1, frame_now_);
+    cdrag_.total = std::clamp(cdrag_.total + dy / unit, -40.0f, 40.0f);
+    cdrag_.y = y;
+    col_act_.u = std::clamp((x + cdrag_.gx - x0) * kCurveUnit / wide, 0, kCurveUnit);
+    col_act_.gain10 = (int)std::lround(cdrag_.total * 10);
+    return true;
+}
+
+Act Style::curve_tap(int n, int px, int py)
+{
+    if (n < kCurveTile) {
+        int dx = px - cu_.tap_x, dy = py - cu_.tap_y;
+        bool same = cu_.tap_x >= 0 && dx * dx + dy * dy <= kCurveSame * kCurveSame && curve_.band >= 0;
+        cu_.near = same ? cu_.near + 1 : 0;
+        cu_.tap_x = px;
+        cu_.tap_y = py;
+        n = curve_near(sides_[front_], px, py, cu_.near, n == kCurveGraph ? -1 : kCurveReach);
+        if (n < 0)
+            return Act::None;
+    } else {
+        cu_.tap_x = -1;
+    }
+    col_act_ = {n, 0, false, false};
+    return Act::Column;
+}
+
+void Style::col_text(int slot, const std::string& s)
+{
+    if (col_.text[slot] == s)
+        return;
+    col_.text[slot] = s;
+    bump_slot(col_slot(slot));
+}
+
+void Style::col_bump(int i)
+{
+    int g = px_of(tok::rail_eqGap) / 2;
+    for (int s = 0; s < 2; s++)
+        if (cols_side(sides_[s]) && i < (int)cols_.cols.size()) {
+            Rect r = col_rect(sides_[s], i);
+            bump(pl_[s], {r.x0 - g, r.y0, r.x1 + g, kColFoot});
+        }
+}
+
+void Style::col_step(int64_t now)
+{
+    if (col_.at == -2)
+        col_.at = now;
+    if (col_.move == -2)
+        col_.move = now;
+    if (col_.from < 0 || busy())
+        return;
+    if (!cols_side(sides_[front_])) {
+        col_.from = -1;
+        return;
+    }
+    if (!col_.back) {
+        if (now - col_.at < ms_of(tok::rail_panelMs))
+            return;
+        col_.back = true;
+        col_bump(col_.from);
+        col_.ver = pl_[front_].ver;
+    } else if (pl_[front_].whole >= col_.ver) {
+        col_.from = -1;
+        seq_++;
+    }
+}
+
+int Style::slot_by_id(const Side& sd, uint64_t id) const
+{
+    for (int i = 0; id && i < kTextSlots; i++)
+        if (sd.slot_id[i] == id)
+            return i;
+    return -1;
+}
+
+Rect Style::text_row_slot(const Side& sd, int row) const
+{
+    int k = sd.keyed ? slot_by_id(sd, id_of(sd, row)) : row % kTextSlots;
+    return k >= 0 ? text_slot(k) : Rect{};
+}
+
+void Style::ring_keys(int s, bool fresh)
+{
+    Side& sd = sides_[s];
+    bool keyed = rows_at(sd) != nullptr, was = sd.keyed, whole = fresh || !was;
+    sd.keyed = keyed;
+    if (!keyed || whole)
+        std::fill(std::begin(sd.slot_id), std::end(sd.slot_id), 0);
+    if (!keyed)
+        return;
+    Pl& l = pl_[pl_of((uint16_t)(kStyL0 + s))];
+    int first = first_row(sd), shown = rows_shown(sd), n = list_size(sd);
+    int lo = std::max(0, first - kTextAbove), hi = std::min(n, first + kTextSlots - kTextAbove);
+    bool pin = set_fold_.at != -1 && set_fold_.item == sd.item && set_fold_.page == sd.page;
+    static_assert(kTextSlots <= 32, "one bit a slot");
+    uint32_t in = 0;
+    auto row_at = [&](uint64_t id) {
+        for (int r = lo; r < hi; r++)
+            if (id_of(sd, r) == id)
+                return r;
+        return -1;
+    };
+    auto gone = [&](uint64_t id) {
+        for (const FoldRow& f : set_fold_.rows)
+            if (f.id == id)
+                return f.kind == FoldRow::Gone;
+        return false;
+    };
+    for (uint64_t& id : sd.slot_id)
+        if (id && row_at(id) < 0 && !(pin && gone(id)))
+            id = 0;
+    if (rx_side(sd))
+        sd.slot_id[0] = kRxName;
+    auto take = [&](int r) {
+        uint64_t id = id_of(sd, r);
+        if (!id || slot_by_id(sd, id) >= 0)
+            return;
+        int k = -1;
+        for (int i = 0; i < kTextSlots && k < 0; i++)
+            if (!sd.slot_id[i])
+                k = i;
+        if (k < 0)
+            for (int i = 0, far = 0; i < kTextSlots; i++) {
+                int at = row_at(sd.slot_id[i]);
+                int d = at < 0 ? 0 : at < first ? first - at : at >= shown ? at - shown + 1 : 0;
+                if (d > far) {
+                    far = d;
+                    k = i;
+                }
+            }
+        if (k < 0) {
+            if (!std::exchange(ring_said_, true))
+                fprintf(stderr, "funeos: style ring full, row %d of item %u not drawn\n", r, (unsigned)sd.item);
+            return;
+        }
+        sd.slot_id[k] = id;
+        if (!whole)
+            in |= 1u << k;
+    };
+    for (int r = first; r < shown; r++)
+        take(r);
+    for (int r = first - 1; r >= lo; r--)
+        take(r);
+    for (int r = shown; r < hi; r++)
+        take(r);
+    Rect slots[kTextSlots];
+    int m = 0;
+    for (int k = 0; k < kTextSlots; k++)
+        if (in >> k & 1)
+            slots[m++] = text_slot(k);
+    rows_bump(l, slots, m, false);
+    if (whole && !fresh)
+        bump_rows_ink(s);
+}
+
+void Style::set_fold_start(int s, const std::vector<SetRow>& old)
+{
+    Side& sd = sides_[s];
+    static const std::vector<SetRow> kBare;
+    const std::vector<SetRow>* at = rows_at(sd);
+    const std::vector<SetRow>& rows = at ? *at : kBare;
+    Pl& l = pl_[pl_of((uint16_t)(kStyL0 + s))];
+    std::vector<uint64_t> a, b;
+    for (const SetRow& r : old)
+        a.push_back(row_id(r));
+    for (const SetRow& r : rows)
+        b.push_back(row_id(r));
+    for (size_t i = 0; i < rows.size(); i++)
+        for (size_t j = 0; j < old.size(); j++)
+            if (b[i] == a[j] &&
+                (rows[i].title != old[j].title || rows[i].value != old[j].value || rows[i].acts != old[j].acts ||
+                 rows[i].pos != old[j].pos))
+                if (int k = slot_by_id(sd, b[i]); k >= 0)
+                    bump(l, text_slot(k));
+    auto in = [](const std::vector<uint64_t>& v, uint64_t x) { return std::find(v.begin(), v.end(), x) != v.end(); };
+    if (a != b && !a.empty() && drawn_ && (s == front_ || s == narrow_) && set_fold_.at == -1) {
+        SetFold fd{-2, sd.item, {}, sd.page};
+        size_t i = 0, j = 0;
+        bool ok = true;
+        while (ok && (i < a.size() || j < b.size())) {
+            if (i < a.size() && j < b.size() && a[i] == b[j]) {
+                fd.rows.push_back({a[i], (int)j, FoldRow::Stay});
+                i++;
+                j++;
+            } else if (i < a.size() && !in(b, a[i])) {
+                fd.rows.push_back({a[i], -1, FoldRow::Gone, old[i]});
+                i++;
+            } else if (j < b.size() && !in(a, b[j])) {
+                fd.rows.push_back({b[j], (int)j, FoldRow::Come});
+                j++;
+            } else {
+                ok = false;
+            }
+        }
+        if (ok)
+            set_fold_ = std::move(fd);
+    }
+    ring_keys(s, false);
+}
+
+void Style::fold_land(int64_t now)
+{
+    if (set_fold_.at == -2) {
+        set_fold_.at = now;
+        for (const FoldRow& r : set_fold_.rows)
+            log_info("funeos: style rows fold item %u row %llx kind %d slot %d\n", (unsigned)set_fold_.item,
+                     set_fold_.page == PageId::Settings ? (unsigned long long)r.id : 0ull, (int)r.kind,
+                     slot_by_id(sides_[front_], r.id));
+        seq_++;
+        return;
+    }
+    if (set_fold_.at < 0 || now - set_fold_.at < ms_of(tok::rail_panelMs))
+        return;
+    uint32_t item = set_fold_.item;
+    PageId page = set_fold_.page;
+    set_fold_ = SetFold{};
+    for (int s = 0; s < 2; s++)
+        if (page_side(sides_[s], page) && sides_[s].item == item)
+            ring_keys(s, false);
+    log_info("funeos: style rows fold landed item %u at %lld\n", (unsigned)item, (long long)now);
+    seq_++;
+}
+
+void Style::set_view(const View& v)
+{
+    bool rows = v.words != view_.words || v.title != view_.title || v.lead != view_.lead || v.mark != view_.mark ||
+                v.values != view_.values || v.lines != view_.lines || v.fields != view_.fields ||
+                v.edit != view_.edit || v.given != view_.given || v.value_given != view_.value_given ||
+                v.title_given != view_.title_given || v.ask != view_.ask || v.subs != view_.subs ||
+                v.notes != view_.notes || v.note_gaps != view_.note_gaps || v.code != view_.code ||
+                v.sub_given != view_.sub_given || v.choice != view_.choice || v.sets != view_.sets;
+    if (v.seq != view_.seq || !v.fields || v.fields != view_.fields) {
+        fsel_ = FieldMove{};
+        froll_ = FieldRoll{};
+    } else {
+        int e = v.edit;
+        if (e != view_.edit && (e < v.fields || view_.edit < v.fields))
+            fsel_ = {-2, view_.edit, e};
+        if (e >= 0 && e == view_.edit && e < v.fields && (size_t)e < v.values.size() &&
+            (size_t)e < view_.values.size() && v.values[(size_t)e] != view_.values[(size_t)e]) {
+            const std::string &a = view_.values[(size_t)e], &b = v.values[(size_t)e];
+            froll_ = {-2, e, (b.size() != a.size() ? b.size() > a.size() : b > a) ? 1 : -1, a};
+        }
+    }
+    if (!v.pick || !view_.pick || v.seq != view_.seq)
+        pring_ = FieldMove{};
+    else if (v.mark != view_.mark)
+        pring_ = {-2, view_.mark, v.mark};
+    view_ = v;
+    if (!rows || !viewing() || vent_.move == Move::Leaving || v.seq != vent_.key || !v.open || v.closing ||
+        v.start != vshow_.start)
+        return;
+    view_relay();
+}
+
+void Style::view_relay()
+{
+    std::shared_ptr<const View> was = vptr_;
+    vshow_ = view_;
+    vptr_ = view_snap(vshow_);
+    for (int s = 0; s < 2; s++) {
+        Side& sd = sides_[s];
+        if ((Screen)sd.screen != Screen::View || sd.view != was)
+            continue;
+        sd.view = vptr_;
+        if (s == front_)
+            set_note(was->sets, vptr_->sets, frame_now_);
+        sd.lines = Boxes{};
+        sd.ink_row[0] = sd.ink_row[1] = -1;
+        sd.right_ver = 0;
+        sd.win = first_row(sd);
+        sd.end = rows_shown(sd);
+        bump_page_ink(s);
+        bump_rows_ink(s);
+    }
+    if (!busy() && (Screen)sides_[front_].screen == Screen::View)
+        scroll_to_front(true);
+}
+
+void Style::view_take(bool under, int64_t now)
+{
+    kb_ride_ = vshow_.kb && !kb_gone_;
+    if (under) {
+        vent_.key = view_.seq;
+        vent_.scroll = vback_.empty() ? 0 : vback_.back().scroll;
+        vent_.move = Move::Entering;
+        if (!vback_.empty())
+            vback_.pop_back();
+        vshow_ = view_;
+        vptr_ = view_snap(vshow_);
+        sw_.view = false;
+    } else {
+        vent_.move = Move::Leaving;
+    }
+    sw_.taken = true;
+    swipe_run(true, now);
+}
+
+void Style::view_leave(bool under, int64_t now)
+{
+    cancel_touch();
+    if (drawn_) {
+        swipe_begin(SwipeSide::Left, px_of(tok::rail_headerBaseline), depth() - 1, now);
+        view_take(under, now);
+        return;
+    }
+    if (under) {
+        vback_.clear();
+        vshow_ = view_;
+        vptr_ = view_snap(vshow_);
+        vent_.key = view_.seq;
+        vent_.move = Move::Entering;
+    } else {
+        vent_.move = Move::Leaving;
+    }
+    ask(Kind::Back, now);
+}
+
+bool Style::view_lift(bool want, int64_t now)
+{
+    bool under = sw_.view && !vback_.empty();
+    bool fresh = view_.seq != vent_.key || view_.start != vshow_.start;
+    bool gone = under ? want && fresh && view_.seq == vback_.back().seq && view_.level == vback_.back().v->level
+                      : !want;
+    if (!gone) {
+        bool other = want && fresh;
+        if (!other && now - sw_.asked <= kViewAnswerMs)
+            return true;
+        log_info("funeos: style swipe view %u stays at %lld\n", (unsigned)vent_.key, (long long)now);
+        sw_.asked = -1;
+        if (other)
+            land(now);
+        else
+            swipe_run(false, now);
+        return !other;
+    }
+    sw_.asked = -1;
+    log_info("funeos: style swipe view %u gives way to %u at %lld\n", (unsigned)vent_.key,
+             under ? (unsigned)view_.seq : 0u, (long long)now);
+    view_take(under, now);
+    return true;
+}
+
+void Style::view_step(int64_t now)
+{
+    int pressed = std::exchange(swap_row_, -1);
+    if (fsel_.at == -2)
+        fsel_.at = now;
+    if (froll_.at == -2)
+        froll_.at = now;
+    if (pring_.at == -2)
+        pring_.at = now;
+    bar_step(now);
+    sheet_step(now);
+    bool under = viewing() && value_wanted() && view_.seq == vent_.key;
+    if (pr_.ask || under || quest_next() || quest_unread()) {
+        if (viewing() && sw_.asked >= 0) {
+            log_info("funeos: style swipe view %u stays for question %u at %lld\n", (unsigned)vent_.key,
+                     (unsigned)view_.seq, (long long)now);
+            sw_.asked = -1;
+            swipe_run(false, now);
+        }
+        return;
+    }
+    if (viewing() && vent_.move == Move::Rest && !busy() && view_.open && !view_.closing && view_.after &&
+        view_.after == qlast_ && view_.ask < 0 && !view_.kb && !vshow_.kb && vent_.key != view_.seq) {
+        vent_.key = view_in_ = view_.seq;
+        qlast_ = 0;
+        view_relay();
+        log_info("funeos: style view kept as %u at %lld\n", (unsigned)view_.seq, (long long)now);
+        return;
+    }
+    bool want = view_.open && !view_.closing && !view_.fold && !view_.rail;
+    if (viewing() && sw_.asked >= 0 && view_lift(want, now))
+        return;
+    if (viewing()) {
+        bool same = want && view_.seq == vent_.key;
+        bool ready = want && !same && vent_.move == Move::Rest && !busy();
+        bool left = view_.after && view_.after == qlast_ && vshow_.kb;
+        bool ret = ready &&
+                   ((view_.kb && vshow_.under == view_.seq) || (view_.after && view_.after == vent_.key) || left);
+        bool head = ret || (ready && (view_.kb ? vshow_.fields > 0 : view_.under && view_.under == vent_.key));
+        bool next = head || (ready && (view_.ask >= 0 || view_.kb) && pressed >= 0);
+        if (next || (same && view_.start != vshow_.start && (vent_.move == Move::Leaving || !busy()))) {
+            bool back = ret || (!next && view_.level < vshow_.level);
+            for (size_t i = 0; same && vent_.move == Move::Rest && pressed < 0 && i < vshow_.words.size(); i++)
+                if (vshow_.words[i] == view_.title)
+                    pressed = view_row(sides_[front_], (int)i);
+            if (back) {
+                qlast_ = left ? 0 : qlast_;
+                land(now);
+                if (!viewing())
+                    return;
+                view_leave(true, now);
+            } else {
+                if (!same || view_.level > vshow_.level) {
+                    vback_.push_back({vptr_, (uint32_t)vent_.key, sides_[front_].scroll});
+                    vent_.scroll = 0;
+                }
+                vshow_ = view_;
+                vptr_ = view_snap(vshow_);
+                cancel_touch();
+                vent_.key = view_.seq;
+                vent_.move = Move::Entering;
+                ask(Kind::Push, now);
+                if (!head && pressed >= 0)
+                    rise(front_, pressed);
+            }
+            log_info("funeos: style view swap %u row %d back %d at %lld\n", (unsigned)view_.seq, back ? -1 : pressed,
+                     (int)back, (long long)now);
+        }
+        if (same || next || vent_.move == Move::Leaving)
+            return;
+        land(now);
+        view_leave(false, now);
+        log_info("funeos: style view out %u at %lld\n", (unsigned)vent_.key, (long long)now);
+        return;
+    }
+    if (!want)
+        return;
+    bool verb = press_.lift >= 0 && press_.out < 0 && press_.side == front_ && sheet_row(sides_[front_], press_.row);
+    int row = verb ? press_.row : -1;
+    land(now);
+    cover(front_);
+    cancel_touch();
+    vshow_ = view_;
+    vptr_ = view_snap(vshow_);
+    vent_ = {Screen::View, kNone, view_.seq, PageId::Hub, false, Move::Entering};
+    ask(Kind::Push, now);
+    if (row < 0)
+        row = key_row(sides_[front_], view_.key, view_.svc);
+    if (row >= 0)
+        rise(front_, row);
+    log_info("funeos: style view in %u row %d at %lld\n", (unsigned)view_.seq, row, (long long)now);
+}
+
+void Style::set_sign(const SignModel& m)
+{
+    sign_text_ = m.word;
+    if (!sgn_ || m.gen != sgn_->gen)
+        sgn_ = sign_snap(m);
+}
+
+void Style::sign_step(int64_t now)
+{
+    auto run = [&](Veil v, int a0, bool deep) {
+        sg_ = {v, now, a0, deep, false};
+        seq_++;
+        log_info("funeos: style sign veil %d from %d deep %d at %lld\n", (int)v, a0, (int)deep, (long long)now);
+    };
+    if (busy() && move_.at < 0 && sgn_ && sign_page(sides_[move_.to]) && sides_[move_.to].sign != sgn_)
+        sign_take(move_.to);
+    const Side& fr = sides_[front_];
+    if (!sign_page(fr) || !drawn_) {
+        if (sign_owed() && !busy())
+            sign_take(front_);
+        sg_ = SignRun{};
+        sign_word();
+        return;
+    }
+    int ms = ms_of(tok::rail_panelMs);
+    bool owed = !busy() && sign_owed(), deep = owed && fr.sign && fr.sign->cancel != sgn_->cancel;
+    bool fits = owed && (!deep || sg_.deep), done = now - sg_.at >= ms;
+    if (sg_.phase == Veil::Rise && busy()) {
+        run(Veil::Fall, sign_veil(now), sg_.deep);
+    } else if (sg_.phase == Veil::Rise && done && !fits) {
+        run(Veil::Fall, 256, sg_.deep);
+    } else if ((sg_.phase == Veil::Rise && done) || (sg_.phase == Veil::Whole && fits)) {
+        sign_take(front_);
+        run(Veil::Whole, 256, sg_.deep);
+    } else if (sg_.phase == Veil::Whole) {
+        uint16_t id = 0;
+        uint32_t v = 0;
+        if (side_whole(front_, id, v)) {
+            run(Veil::Fall, 256, sg_.deep);
+        } else if (!sg_.said && now - sg_.at > kMoveWaitMs) {
+            sg_.said = true;
+            log_info("funeos: style sign waits %lld for %u %u\n", (long long)(now - sg_.at), (unsigned)id, (unsigned)v);
+        }
+    } else if (sg_.phase == Veil::Fall && fits) {
+        run(Veil::Rise, sign_veil(now), sg_.deep);
+    } else if (sg_.phase == Veil::Fall && done) {
+        sg_ = SignRun{};
+        seq_++;
+    }
+    if (sg_.phase == Veil::None && owed && sign_clear(now))
+        run(Veil::Rise, 0, deep);
+    sign_word();
+}
+
+void Style::sign_take(int side)
+{
+    Side& sd = sides_[side];
+    Pl& p = pl_[side];
+    bool hot = sign_hot(side);
+    sd.sign = sgn_;
+    sd.lines = Boxes{};
+    sd.ink_row[0] = sd.ink_row[1] = -1;
+    sd.right_ver = 0;
+    sd.win = first_row(sd);
+    sd.end = rows_shown(sd);
+    bump(p, kScreen);
+    bump(pl_[pl_of((uint16_t)(kStyL0 + side))], kScreen);
+    sd.hot = hot;
+    sd.hot_ver = p.ver;
+    log_info("funeos: style sign state %d side %d v %u at %lld\n", sd.sign->state, side, (unsigned)p.ver,
+             (long long)frame_now_);
+}
+
+void Style::sign_word()
+{
+    const Side& fr = sides_[front_];
+    const Side* sd = sign_page(fr) ? &fr : busy() && sign_page(sides_[move_.to]) ? &sides_[move_.to] : nullptr;
+    if (sd && !(sd->sign && sgn_ && sd->sign->state == sgn_->state))
+        return;
+    const std::string& w = sd ? sign_text_ : std::string();
+    if (w == sign_word_)
+        return;
+    bool fresh = sign_word_.empty();
+    sign_word_ = w;
+    bump_slot(kSignSlot);
+    if (fresh)
+        sign_ver_ = pl_[kPlText2].ver;
+}
+
+bool Style::view_held(int64_t now) const
+{
+    bool waits = view_.open && !view_.closing && !view_.fold && !pr_.ask && (view_.rail || !viewing());
+    return waits || (viewing() && busy() && !sw_.hold) || sheet_held();
+}
+
+int Style::view_item(const Side& sd, int row) const
+{
+    const View* v = sd.view.get();
+    if (!v || row < 0 || row >= (int)v->part_item.size())
+        return -1;
+    int i = v->part_item[(size_t)row];
+    return i < (int)v->words.size() ? i : -1;
+}
+
+int Style::view_row(const Side& sd, int item) const
+{
+    const View* v = sd.view.get();
+    for (size_t r = 0; v && r < v->part_item.size(); r++)
+        if (v->part_item[r] == item)
+            return (int)r;
+    return -1;
+}
+
+std::string Style::view_value(const View& v, int i) const
+{
+    size_t u = (size_t)i;
+    if (i < 0 || u >= v.values.size())
+        return std::string();
+    return u < v.value_given.size() && v.value_given[u] ? v.values[u] : cased(v.values[u]);
+}
+
+bool Style::pressable(const Side& sd, int row) const
+{
+    if (eq_held())
+        return false;
+    if (sign_page(sd)) {
+        if (!sd.sign || row < 0 || row >= list_size(sd))
+            return false;
+        if (pinned(sd, row))
+            return sg_.phase == Veil::None || !sg_.deep;
+        return sd.sign->acts && sd.sign == sgn_ && sg_.phase == Veil::None;
+    }
+    if (sheet_on() && !sheet_row(sd, row))
+        return false;
+    if (set_page(sd) && sd.item != kNone) {
+        const std::vector<SetRow>* rows = rows_at(sd);
+        return rows && row >= 0 && row < (int)rows->size() && (*rows)[(size_t)row].acts;
+    }
+    if ((Screen)sd.screen == Screen::View) {
+        int i = view_item(sd, row);
+        const View* v = sd.view.get();
+        return v && i >= 0 && i >= v->lead && !(i < (int)v->lines.size() && v->lines[(size_t)i]);
+    }
+    return true;
+}
+
+int Style::key_row(const Side& sd, int key, const std::string& svc) const
+{
+    const std::vector<SetRow>* at = rows_at(sd);
+    if (!at)
+        return -1;
+    const std::vector<SetRow>& rows = *at;
+    for (size_t i = 0; i < rows.size(); i++)
+        if (rows[i].key == key && (svc.empty() || rows[i].svc == svc))
+            return (int)i;
+    return -1;
+}
+
+void Style::row_in(int row, int64_t now)
+{
+    const Side& sd = sides_[front_];
+    if (row < 0 || !drawn_ || busy())
+        return;
+    int up = top_of(sd, row) - list_top(sd), over = top_of(sd, row + 1) - kScreen.y1;
+    int by = up < 0 ? up : std::min(std::max(over, 0), up);
+    if (by)
+        scroll_.animate(now, std::clamp<pos64>(sd.scroll + ((pos64)by << kFxBits) * kOne / ppu(), 0, limit_of(sd)),
+                        ms_of(tok::rail_panelMs), Curve::Soft);
+}
+
+void Style::bar_step(int64_t now)
+{
+    int in = ms_of(tok::rail_panelMs), out = ms_of(tok::rail_panelMs);
+    bool same = bar_.on && bar_.key == bshow_.key;
+    if (bshow_.on && bar_out_ < 0 && !same) {
+        bar_g0_ = bar_over_ ? kOne : bar_g(now);
+        bar_out_ = now;
+        tab_end(!eq_top(), now);
+        seq_++;
+        log_info("funeos: style bar out %d at %lld\n", bshow_.key, (long long)now);
+    }
+    if (bar_out_ >= 0 && (!drawn_ || now - bar_out_ >= out)) {
+        log_info("funeos: style bar gone %d at %lld\n", bshow_.key, (long long)now);
+        bshow_ = Bar{};
+        bar_in_ = bar_out_ = bar_move_ = -1;
+        seq_++;
+    }
+    if (!bshow_.on && bar_.on) {
+        bshow_ = bar_;
+        bar_over_ = level_g(now) > 0;
+        pre_was_ = bar_.pos;
+        tval_.most = pre_wide();
+        bar_in_ = drawn_ ? now : now - in;
+        bar_move_ = -1;
+        bar_last_ = now;
+        row_in(bar_row(sides_[front_]), now);
+        seq_++;
+        log_info("funeos: style bar in %d pos %d of %d at %lld\n", bar_.key, bar_.pos, bar_.n, (long long)now);
+    }
+    if (!bar_open())
+        return;
+    if (bar_.pos != bshow_.pos || bar_.n != bshow_.n) {
+        bar_from_ = bar_pos(now);
+        bar_last_ = now;
+        bar_move_ = pre_drag_ == 2 ? -1 : now;
+        bshow_.pos = bar_.pos;
+        bshow_.n = bar_.n;
+        seq_++;
+        log_info("funeos: style bar step %d pos %d of %d at %lld\n", bshow_.key, bshow_.pos, bshow_.n, (long long)now);
+    }
+    if (!busy())
+        pre_say(now);
+}
+
+int Style::pivot_row(uint32_t p, PageId id) const
+{
+    const SetModel& m = model(id);
+    for (size_t i = 0; i < m.pivots.size(); i++)
+        if ((uint32_t)m.pivots[i] == p)
+            return (int)i;
+    return -1;
+}
+
+void Style::rise_row(int row)
+{
+    if (busy() && row >= 0)
+        rise(move_.from, row);
 }
 
 void Style::bump(Pl& p, Rect r)
 {
-    if (running()) {
+    if (running() && (!sw_.on || sw_.seen)) {
         p.owed = p.owed.empty() ? r : p.owed.unite(r);
         return;
     }
+    p.log.add(p.ver, p.ver + 1, r);
+    p.ink = p.ink.unite(r);
+    p.ver++;
+    seq_++;
+}
+
+void Style::rows_bump(Pl& p, Rect* slots, int n, bool art)
+{
+    if (n <= 0)
+        return;
+    std::sort(slots, slots + n, [](const Rect& a, const Rect& b) { return a.y0 < b.y0; });
+    bool owes = running() && (!sw_.on || sw_.seen);
+    uint32_t to = p.ver + 1;
+    Rect parts[kTextSlots];
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        if (int k = slots[i].y0 / (art ? kArtSlotH : kTextSlotH); k >= 0 && k < kTextSlots)
+            p.fresh[k] = to;
+        if (m && slots[i].y0 <= parts[m - 1].y1)
+            parts[m - 1] = parts[m - 1].unite(slots[i]);
+        else
+            parts[m++] = slots[i];
+    }
+    if (owes) {
+        for (int i = 0; i < m; i++)
+            bump(p, parts[i]);
+        return;
+    }
+    p.log.add(p.ver, to, parts, m);
+    for (int i = 0; i < m; i++)
+        p.ink = p.ink.unite(parts[i]);
+    p.ver = to;
+    seq_++;
+}
+
+bool Style::row_old(const Pl& p, Rect slot, bool art) const
+{
+    int k = slot.y0 / (art ? kArtSlotH : kTextSlotH);
+    return p.stand() && k >= 0 && k < kTextSlots && p.stand() < p.fresh[k];
+}
+
+void Style::bump_ink(Pl& p, Rect ink, Rect more)
+{
+    Rect r = p.ink.unite(ink);
+    if (running() && (!sw_.on || sw_.seen)) {
+        bump(p, r.unite(more));
+        return;
+    }
+    const Rect parts[] = {r, more};
+    p.log.add(p.ver, p.ver + 1, parts, more.empty() || r.y1 >= more.y1 ? 1 : 2);
+    p.ink = ink;
+    p.ver++;
+    seq_++;
+}
+
+int Style::page_foot(const Side& sd) const
+{
+    std::string word, count;
+    if (fed(sd) || sign_page(sd) || cols_side(sd) || rx_side(sd) || pins(sd) || dev_page(sd))
+        return kScreen.y1;
+    if (sd.screen == (int)Screen::Home)
+        return home_end();
+    if (face_side(sd))
+        return kFaceEnd;
+    if (sd.screen == (int)Screen::Album || sd.screen == (int)Screen::Playlist)
+        return px_of(tok::rail_trackTop);
+    if (!header(sd, word, count))
+        return px_of(tok::rail_statusH);
+    if (!count.empty() && !list_size(sd))
+        return std::min(kScreen.y1, row_top(sd, 0) + px_of(tok::rail_artPitch));
+    return px_of(tok::rail_textTop);
+}
+
+int Style::rows_foot(const Side& sd) const
+{
+    bool art = art_list(sd), narrow = sd.narrow && (sd.screen == (int)Screen::Home || sd.screen == (int)Screen::Np);
+    if (narrow || rx_side(sd) || dev_page(sd) || artist_side(sd))
+        return kScreen.y1;
+    if (sd.screen == (int)Screen::Home)
+        return home_end();
+    if (!art && !text_list(sd))
+        return kScreen.y1;
+    int n = std::min(list_size(sd), art ? kArtSlots : kTextSlots);
+    for (int k = n; !art && sd.keyed && k < kTextSlots; k++)
+        if (sd.slot_id[k])
+            n = k + 1;
+    return std::min(kScreen.y1, n * (art ? kArtSlotH : kTextSlotH));
+}
+
+void Style::bump_page_ink(int side)
+{
+    bump_ink(pl_[side], {kScreen.x0, kScreen.y0, kScreen.x1, page_foot(sides_[side])});
+}
+
+void Style::bump_rows_ink(int side)
+{
+    sides_[side].got_win = -1;
+    bump_ink(pl_[pl_of((uint16_t)(kStyL0 + side))],
+             {kScreen.x0, kScreen.y0, kScreen.x1, rows_foot(sides_[side])}, art_slot(kArtSlots));
+}
+
+void Style::bump_form(Form k)
+{
+    if (k != Form::Menu)
+        bump_slot(form_slot(kCardSlot));
+}
+
+void Style::bump_slot(Rect r)
+{
+    Pl& p = pl_[kPlText2];
     p.log.add(p.ver, p.ver + 1, r);
     p.ver++;
     seq_++;
 }
 
-void Style::bump_form(Form k)
+bool Style::dips(const Side& sd, const Target& t) const
 {
-    Pl& p = pl_[kPlText2];
-    p.log.add(p.ver, p.ver + 1, form_slot(form_slot_of(k)));
-    p.ver++;
+    if (home_cover(t.hit))
+        return covers_calm();
+    if (t.hit == Hit::Row)
+        return (art_list(sd) || text_list(sd)) && !set_page(sd) && !sign_page(sd) && sd.screen != (int)Screen::View &&
+               pressable(sd, t.n);
+    return t.hit == Hit::Item || t.hit == Hit::Next || (t.hit == Hit::Hero && sd.screen == (int)Screen::Home);
+}
+
+void Style::dip_start(const Target& t, int x, int y, int64_t now)
+{
+    dip_ = {t, front_, x, y, now + kPressRest, -1, 0};
     seq_++;
 }
 
+void Style::dip_end(int64_t now)
+{
+    if (dip_.side < 0 || dip_.out >= 0)
+        return;
+    dip_.from = dip_q(now);
+    dip_.out = now;
+    if (!dip_.from)
+        dip_ = Dip{};
+    seq_++;
+}
+
+void Style::dip_step(int64_t now)
+{
+    if (dip_.side < 0)
+        return;
+    bool turns = dip_.t.hit == Hit::Next && (tm_.at >= 0 || rv_.at >= 0);
+    if (turns || dip_.side != front_ || fold_.on || (home_cover(dip_.t.hit) && !covers_calm()))
+        dip_end(now);
+    if (dip_.side >= 0 && ((dip_.out >= 0 && now - dip_.out >= ms_of(tok::rail_answerMs)) ||
+                           (dip_.side != front_ && !running())))
+        dip_ = Dip{};
+    else if (dip_.side < 0 || !dip_moving(now))
+        return;
+    seq_++;
+}
+
+bool Style::dip_moving(int64_t now) const
+{
+    return dip_.side >= 0 && now >= dip_.at && (dip_.out >= 0 || runs(dip_.at, now, ms_of(tok::rail_answerMs)));
+}
+
+fx Style::dip_q(int64_t now) const
+{
+    int ms = ms_of(tok::rail_answerMs);
+    auto part = [&](int64_t t) {
+        return curve(Curve::Soft, fx_div(fx_int((int)std::clamp<int64_t>(t, 0, ms)), fx_int(ms)));
+    };
+    if (dip_.side < 0 || now < dip_.at)
+        return 0;
+    return dip_.out >= 0 ? fx_mul(dip_.from, kOne - part(now - dip_.out)) : part(now - dip_.at);
+}
+
+void Style::press_start(int row, int64_t now, bool rests)
+{
+    Rect b;
+    bool move = press_.side == front_ && !value_side(sides_[front_]) && (press_.out >= 0 || press_.keep) &&
+                press_band(now, b);
+    if (move && rests) {
+        press_.wait = row;
+        press_.wait_at = now + kPressRest;
+        return;
+    }
+    if (move) {
+        press_.old = press_.painted;
+        press_.move = now;
+        press_.top0 = b.y0;
+        press_.bottom0 = b.y1;
+        press_.l0 = b.x0;
+    } else {
+        press_drop();
+        press_.l0 = px_of(tok::rail_x0);
+    }
+    press_.row = row;
+    press_.side = front_;
+    press_.at = now + (rests ? kPressRest : 0);
+    press_.lift = press_.out = press_.wait = -1;
+    press_.carry = press_.keep = false;
+    press_.opens = row_opens(sides_[front_], row);
+    press_turns(row);
+    if (!move)
+        press_paint();
+    seq_++;
+}
+
+bool Style::row_opens(const Side& sd, int row) const
+{
+    Item it;
+    if (sd.screen == (int)Screen::Home)
+        return true;
+    if (set_page(sd) && sd.item != kNone) {
+        const std::vector<SetRow>* rows = rows_at(sd);
+        return rows && row >= 0 && row < (int)rows->size() && (*rows)[(size_t)row].opens;
+    }
+    return set_page(sd) || ((art_list(sd) || text_list(sd)) && !sign_page(sd) && sd.screen != (int)Screen::View &&
+                            list_item(sd, row, it) && !it.tracked && it.track == kNone);
+}
+
+void Style::press_paint()
+{
+    press_.painted = press_.row;
+    bump_slot(kPressSlot);
+    press_.ver = pl_[kPlText2].ver;
+    press_.whole = false;
+}
+
+void Style::press_cancel(int64_t now)
+{
+    dip_end(now);
+    ctl_cancel(now);
+    press_.wait = -1;
+    if (press_.row < 0 || press_.out >= 0 || press_.lift >= 0 || fold_side(press_.side))
+        return;
+    if (now < press_.at) {
+        press_drop();
+        seq_++;
+        return;
+    }
+    press_.lo = press_left(now);
+    press_.out = now;
+    seq_++;
+}
+
+void Style::press_drop()
+{
+    if (press_.painted >= 0) {
+        press_.painted = -1;
+        bump_slot(kPressSlot);
+    }
+    press_ = Press{};
+}
+
+void Style::press_back(int64_t now)
+{
+    int ms = ms_of(tok::rail_answerMs);
+    if (press_.carry && press_.side == move_.from) {
+        press_.carry = press_.keep = false;
+        press_.lo = press_end_x(sides_[press_.side]);
+        press_.out = std::max(now, press_.at + ms);
+    }
+}
+
+void Style::press_free(int64_t now)
+{
+    if (!press_.keep)
+        return;
+    press_.keep = press_.carry = false;
+    press_.lo = press_left(now);
+    press_.out = now;
+    seq_++;
+}
+
+void Style::press_step(int64_t now)
+{
+    if (press_.row < 0)
+        return;
+    if (press_.wait >= 0 && (press_.side != front_ || busy()))
+        press_.wait = -1;
+    if (press_.wait >= 0 && now >= press_.wait_at)
+        press_start(press_.wait, now);
+    if (press_.next && press_.carry && press_.out < 0 && tm_.at < 0 &&
+        (tm_.said || (tm_.to < 0 && next_at_ < 0 && now - press_.lift > kMoveWaitMs)))
+        next_out(now);
+    bool sheet = sheet_on() && press_.side == front_ && set_page(sides_[front_]) &&
+                 !sheet_row(sides_[front_], press_.row);
+    sheet = sheet || fold_held(press_.side, press_.row);
+    if (press_.keep && !sheet)
+        press_free(now);
+    if (press_.lift >= 0 && press_.out < 0 && !press_.carry && !busy() && sheet_on() && press_.side == front_ &&
+        sheet_row(sides_[front_], press_.row)) {
+        const std::vector<SetRow>& rows = *rows_at(sides_[front_]);
+        int to = press_.row;
+        while (to > 0 && (rows[(size_t)to].key == kRowVerb || rows[(size_t)to].key == kRowLine))
+            to--;
+        press_.keep = true;
+        press_start(to, now);
+        keep_press(true, now);
+    }
+    if (press_.lift >= 0 && press_.out < 0 && !press_.carry) {
+        bool carry = busy() && move_.from == press_.side && move_.kind == Kind::Back;
+        press_.keep = sheet;
+        carry = carry || press_.next || sheet;
+        if (carry) {
+            press_.carry = true;
+        } else {
+            press_.out = std::max(press_.lift, press_.at + ms_of(tok::rail_answerMs));
+            press_.lo = press_end_x(sides_[press_.side]);
+        }
+        seq_++;
+    }
+    int tmove = ms_of(tok::rail_answerMs);
+    if (press_.painted != press_.row && press_.out < 0 &&
+        ((press_.carry && !press_.keep) || !runs(press_.move, now, tmove)))
+        press_paint();
+    bool whole = press_.painted >= 0 && pl_[kPlText2].whole >= press_.ver;
+    if (whole != press_.whole) {
+        press_.whole = whole;
+        seq_++;
+    }
+    if (press_.out >= 0 && now - press_.out >= ms_of(tok::rail_answerMs)) {
+        int row = press_.wait;
+        int64_t at = press_.wait_at;
+        press_drop();
+        if (row >= 0) {
+            press_start(row, now);
+            press_.at = at;
+        }
+        seq_++;
+    }
+}
+
+#if FD_DEVCTL
+void Style::mark_step(int64_t now)
+{
+    if (!mark_on_ || !drawn_)
+        return;
+    int h = board::kHoldSpan.bottom - board::kHoldSpan.top;
+    board::Span span{mark_y_ - h / 2, mark_y_ - h / 2 + h};
+    if (form_.kind != Form::Hold || (form_.in_at >= 0 && now >= form_out_at(form_))) {
+        if (form_next_.kind != Form::Hold) {
+            hold_title_ = mark_title_;
+            hold_artist_ = mark_artist_;
+            form_show(Form::Hold, span, now);
+        }
+        return;
+    }
+    if (form_.span.top != span.top || form_.span.bottom != span.bottom) {
+        form_.span = span;
+        seq_++;
+    }
+    if (form_.in_at >= 0)
+        form_.hold_from = now;
+}
+
+bool Style::mark_touch(const Event& e, int64_t)
+{
+    if (!mark_on_)
+        return false;
+    Event p = std_event(e);
+    int x = p.px_x >> kFxBits, y = p.px_y >> kFxBits;
+    if (e.kind == Ev::TouchDown) {
+        mark_drag_ = false;
+        mark_fx_ = e.x;
+        mark_fy_ = e.y;
+        mark_x_ = x;
+        mark_down_ = y;
+        mark_y0_ = mark_y_;
+        return false;
+    }
+    if (e.kind == Ev::TouchMove && !mark_drag_ && std::abs(y - mark_down_) > std::abs(x - mark_x_) &&
+        !touch_tap(mark_fx_, mark_fy_, e.x, e.y)) {
+        mark_drag_ = true;
+        cancel_touch();
+    }
+    if (mark_drag_ && e.kind != Ev::TouchDown) {
+        int h = std::max(board::kHoldSpan.bottom - board::kHoldSpan.top, px_of(tok::rail_toastMinH));
+        mark_y_ = std::clamp(mark_y0_ + y - mark_down_, px_of(tok::rail_statusH) + h / 2, kPortraitH - h + h / 2);
+        seq_++;
+    }
+    if (e.kind != Ev::TouchUp)
+        return mark_drag_;
+    fprintf(stderr, "funeos: style holdmark y %d\n", mark_y_);
+    return std::exchange(mark_drag_, false);
+}
+#endif
+
 void Style::form_clear(Form k)
 {
-    if (k == Form::Card) {
-        toast_title_.clear();
-        toast_artist_.clear();
-    } else if (k == Form::Hold) {
+    if (k == Form::Hold) {
         hold_title_.clear();
         hold_artist_.clear();
-    } else {
-        notice_line_.clear();
+    } else if (k == Form::Menu) {
+        wh_ = Wheel{};
+        narrow_drop();
     }
     bump_form(k);
 }
@@ -698,6 +2739,8 @@ void Style::form_show(Form k, board::Span span, int64_t now)
         form_.drawn = false;
         return;
     }
+    if (k != Form::Menu && !pr_.ask)
+        pull_close(now);
     bump_form(k);
     if (form_.kind == k && form_.drawn) {
         if (form_next_.kind != Form::None) {
@@ -708,10 +2751,7 @@ void Style::form_show(Form k, board::Span span, int64_t now)
             form_.swap = form_.in_at >= 0;
             return;
         }
-        int a = 0, b = 0;
-        form_pose(form_, now, a, b);
-        form_.a0 = a;
-        form_.b0 = b;
+        form_.a0 = form_pose(form_, now);
         form_.in_at = now;
         form_.out_at = form_.hold_from = -1;
         form_.swap = true;
@@ -726,11 +2766,15 @@ void Style::form_show(Form k, board::Span span, int64_t now)
         form_.asked = now;
         return;
     }
+    if (form_.kind == Form::Menu && form_.pause >= 0) {
+        form_.out_at += now - form_.pause;
+        form_.pause = -1;
+    }
     if (now < form_out_at(form_)) {
-        int a = 0, b = 0;
-        form_pose(form_, now, a, b);
-        form_.a0 = a;
-        form_.b0 = b;
+        if (form_.kind == Form::Menu)
+            form_.g1 = menu_g(form_, now);
+        else
+            form_.a0 = form_pose(form_, now);
         form_.out_at = now;
         form_.swap = false;
     }
@@ -748,28 +2792,41 @@ void Style::form_step(int64_t now)
         form_ = std::exchange(form_next_, FormRun{});
         form_.asked = form_.kind != Form::None ? now : -1;
     }
-    Screen to = dest().screen;
-    if (to == Screen::Home || to == Screen::Np) {
-        if (form_next_.kind == Form::Card) {
-            form_clear(Form::Card);
-            form_next_ = FormRun{};
-        }
-        if (form_.kind == Form::Card && form_.drawn && form_next_.kind == Form::None)
+    if (form_.kind == Form::Menu && form_.drawn && (form_.in_at < 0 || now < form_out_at(form_))) {
+        if (menu_.n != wh_.rows.n || !std::equal(menu_.row, menu_.row + menu_.n, wh_.rows.row)) {
             form_out(now);
+        } else if (!std::equal(menu_.value, menu_.value + menu_.n, wh_.rows.value)) {
+            wh_.rows = menu_;
+            seq_++;
+        }
     }
-    const char* name = form_.kind == Form::Card ? "toast" : form_.kind == Form::Hold ? "hold" : "notice";
+    const char* name = form_.kind == Form::Hold ? "hold" : "menu";
     uint32_t v = pl_[kPlText2].ver;
-    if (form_.kind != Form::None && form_.drawn && form_.in_at < 0) {
-        if (whole_(kStyText2, v)) {
+    uint16_t nid = 0;
+    uint32_t nv = 0;
+    bool menu = form_.kind == Form::Menu;
+    bool meets = !menu && tb_.now.kind != Tab::None &&
+                 std::abs(tb_.mid - (board::kHoldSpan.top + board::kHoldSpan.bottom) / 2) < kTabH;
+    if (form_.kind != Form::None && form_.drawn && form_.in_at < 0 && !meets && !(pr_.on && !menu)) {
+        if (menu ? narrow_ >= 0 && side_whole(narrow_, nid, nv) : whole_(kStyText2, v)) {
             form_.in_at = now;
-            form_.a0 = form_.b0 = from_rail(form_.kind) ? px_of(tok::rail_toastShift)
-                                                        : px_of(tok::rail_noticeY0) - px_of(tok::rail_noticeY1);
+            form_.a0 = px_of(tok::rail_toastShift);
+            if (menu) {
+                int lx = 0, la = 0;
+                const int play = span_of(board::kKeyPlay);
+                wh_.line = line_span_ == play && line_pose(now, lx, la);
+                wh_.line_l = lx;
+                wh_.line_a = la;
+                if (line_span_ == play)
+                    line_at_ = line_fade_ = -1;
+                key_down_[(size_t)play] = false;
+            }
             log_info("funeos: style move %s asked %lld at %lld end %lld\n", name, (long long)form_.asked,
                      (long long)now, (long long)form_end(form_));
         } else if (!form_.said && now - form_.asked > kMoveWaitMs) {
             form_.said = true;
             log_info("funeos: style move %s waits %lld for %u %u\n", name, (long long)(now - form_.asked),
-                     (unsigned)kStyText2, (unsigned)v);
+                     (unsigned)(menu ? nid : kStyText2), (unsigned)(menu ? nv : v));
         }
     }
     if (form_.swap && whole_(kStyText2, v)) {
@@ -804,51 +2861,324 @@ void Style::form_out(int64_t now)
     }
     if (now >= form_out_at(form_))
         return;
-    int a = 0, b = 0;
-    form_pose(form_, now, a, b);
-    form_.a0 = a;
-    form_.b0 = b;
+    if (form_.kind == Form::Menu)
+        form_.g1 = menu_g(form_, now);
+    else
+        form_.a0 = form_pose(form_, now);
     form_.out_at = now;
     form_.swap = false;
 }
 
 int64_t Style::form_land(const FormRun& r) const
 {
-    bool card = from_rail(r.kind);
-    return r.in_at + (card ? ms_of(tok::rail_toastLead) + ms_of(tok::rail_toastIn) : ms_of(tok::rail_noticeIn));
+    return r.in_at + ms_of(tok::rail_panelMs);
 }
 
 int64_t Style::form_out_at(const FormRun& r) const
 {
     if (r.out_at >= 0)
         return r.out_at;
-    bool card = from_rail(r.kind);
-    return std::max(form_land(r), r.hold_from) + (card ? ms_of(tok::rail_toastHold) : ms_of(tok::rail_noticeHold));
+    int hold = r.kind == Form::Menu ? ms_of(tok::rail_menuHold) : ms_of(tok::rail_toastHold);
+    return std::max(form_land(r), r.hold_from) + hold;
 }
 
 int64_t Style::form_end(const FormRun& r) const
 {
-    bool card = from_rail(r.kind);
-    int out = card ? ms_of(tok::rail_toastLead) + ms_of(tok::rail_toastOut) : ms_of(tok::rail_noticeOut);
-    return form_out_at(r) + out;
+    if (r.kind == Form::Menu)
+        return r.pause >= 0 ? INT64_MAX : form_out_at(r) + ms_of(tok::rail_panelMs);
+    return form_out_at(r) + ms_of(tok::rail_panelMs);
 }
 
 bool Style::form_up(int64_t now) const
 {
-    const FormRun& r = form_last();
-    return r.kind != Form::None && (r.in_at < 0 || now < form_end(r));
+    const FormRun& r = form_take();
+    return tab_told() || (r.kind == Form::Hold && (r.in_at < 0 || now < form_end(r)));
+}
+
+bool Style::menu_up(int64_t now) const
+{
+    auto up = [&](const FormRun& r) {
+        return r.kind == Form::Menu && r.drawn && (r.in_at < 0 || now < form_end(r));
+    };
+    return up(form_) || up(form_next_);
+}
+
+void Style::menu_out(int64_t now)
+{
+    if (form_last().kind == Form::Menu)
+        form_out(now);
+}
+
+bool Style::menu_keys(int64_t now) const
+{
+    const FormRun* r = menu_run();
+    return r && (r->in_at < 0 || now < form_out_at(*r));
+}
+
+bool Style::menu_turn(int key, int64_t now)
+{
+    int n = wh_.rows.n, took = 1 << (key == board::kKeyNext ? 1 : 0);
+    if (swap_ && (key == board::kKeyPrev || key == board::kKeyNext))
+        key = key == board::kKeyPrev ? board::kKeyNext : board::kKeyPrev;
+    int up = board::kNextKeyAbove == (key == board::kKeyNext) ? -1 : 1;
+    if (!(menu_keys(now) || pull_keys(now)) || n <= 1)
+        return false;
+    int to = n >= 5 ? (wh_.lit + up + n) % n : std::clamp(wh_.lit + up, 0, n - 1);
+    wh_.took |= took;
+    if (menu_run() && form_.in_at >= 0)
+        form_.hold_from = now;
+    pr_.last = now;
+    if (to == wh_.lit)
+        return true;
+    if (wh_.press >= 0)
+        menu_lift(now);
+    wheel_to(to, now);
+    return true;
+}
+
+bool Style::menu_took(int key)
+{
+    int bit = 1 << (key == board::kKeyNext ? 1 : 0);
+    bool took = wh_.took & bit;
+    wh_.took &= ~bit;
+    return took;
+}
+
+bool Style::menu_down(int64_t now)
+{
+    if (menu_keys(now)) {
+        if (form_.in_at >= 0)
+            menu_press_at(wh_.lit, true, now);
+        return true;
+    }
+    const FormRun* r = menu_run();
+    if (!r || r->pause >= 0 || r->in_at < 0 || now >= form_end(*r) || sq_src_ >= 0)
+        return false;
+    form_.pause = now;
+    seq_++;
+    return true;
+}
+
+int Style::menu_play(int64_t now)
+{
+    const FormRun* r = menu_run();
+    if (r && r->pause >= 0) {
+        form_.out_at += now - form_.pause;
+        form_.pause = -1;
+        seq_++;
+        return -1;
+    }
+    if (!menu_keys(now))
+        return -1;
+    if (wh_.press != wh_.lit || !wh_.play || wh_.lift >= 0)
+        return 0;
+    menu_lift(now);
+    menu_act_ = wh_.lit;
+    MenuRow k = wh_.rows.row[wh_.lit];
+    menu_carry_ = k == MenuRow::Library || k == MenuRow::Play || k == MenuRow::PageShuffle;
+    if (form_.in_at >= 0)
+        form_.hold_from = now;
+    return 1;
+}
+
+bool Style::menu_hold(int64_t now)
+{
+    const FormRun* r = menu_run();
+    if (r && r->pause >= 0) {
+        wheel_back(now);
+        form_.g0 = menu_g(form_, now);
+        form_.in_at = now;
+        form_.out_at = form_.hold_from = form_.pause = -1;
+        form_.g1 = kOne;
+        seq_++;
+        return true;
+    }
+    if (!menu_keys(now))
+        return false;
+    if (wh_.press >= 0)
+        menu_lift(now);
+    menu_out(now);
+    return true;
+}
+
+void Style::go_album(uint32_t album, int64_t now)
+{
+    if (!menu_up(now) || sides_[front_].screen != (int)Screen::Np)
+        return;
+    Rect art = np_art();
+    narrow_front();
+    menu_out(now);
+    push_move(Screen::Album, album, now, art, false);
+    move_.cell = kCellNp;
+    move_.sq = true;
+}
+
+void Style::menu_press_at(int tile, bool play, int64_t now)
+{
+    if (wh_.press >= 0 && wh_.lift < 0)
+        menu_lift(now);
+    wh_.press = tile;
+    wh_.play = play;
+    wh_.press_at = now;
+    wh_.lift = -1;
+    wh_.press_l0 = px_of(tok::rail_x0);
+    seq_++;
+}
+
+void Style::menu_lift(int64_t now)
+{
+    if (wh_.press < 0 || wh_.lift >= 0)
+        return;
+    wh_.press_lo = menu_press_left(now);
+    wh_.lift = now;
+    bed_lift(now);
+    seq_++;
+}
+
+void Style::menu_step(int64_t now)
+{
+    if (wh_.lift >= 0 && !runs(wh_.lift, now, ms_of(tok::rail_answerMs))) {
+        wh_.press = -1;
+        wh_.lift = -1;
+        wh_.play = false;
+        seq_++;
+    }
+    Side& fr = sides_[front_];
+    if (!busy() && fr.narrow && !menu_up(now) && !pr_.on) {
+        fr.narrow = 0;
+        fr.lines = Boxes{};
+        fr.ink_row[0] = fr.ink_row[1] = -1;
+        fr.right_ver = 0;
+        bump_page_ink(front_);
+        bump_rows_ink(front_);
+        sq_src_ = -1;
+    }
+    if (side_warm(now)) {
+        if (!drawn_ || busy() || side_stale())
+            narrow_drop();
+    } else if (narrow_ >= 0 && !pr_.arm) {
+        Side& sd = sides_[narrow_];
+        if (sd.scroll != fr.scroll) {
+            sd.scroll = fr.scroll;
+            sd.win = fr.win;
+            sd.end = fr.end;
+            bump_rows_ink(narrow_);
+            ring_keys(narrow_, false);
+        }
+    }
+    warm_step(now);
+}
+
+bool Style::side_stale() const
+{
+    return pl_[front_].ver != side_p_ || pl_[pl_of((uint16_t)(kStyL0 + front_))].ver != side_l_ ||
+           (narrow_ >= 0 && sides_[narrow_].scroll != sides_[front_].scroll);
+}
+
+void Style::side_sync()
+{
+    side_p_ = pl_[front_].ver;
+    side_l_ = pl_[pl_of((uint16_t)(kStyL0 + front_))].ver;
+}
+
+bool Style::side_warm(int64_t now) const { return narrow_ >= 0 && !menu_up(now) && !pr_.on && !pr_.arm; }
+
+bool Style::warm_ready(int64_t now) const
+{
+    const Entry& top = stack_.back();
+    return drawn_ && !busy() && view_pulls() && !bar_open() && !pic_.on && !mp_.on && !menu_up(now) &&
+           !fold_.on && !pr_.on && !pr_.arm && !down_ && pull_.n > 0 && tm_.to < 0 && rv_.to < 0 && !rm_.on &&
+           !pm_.on && !(top.shared && top.page == PageId::SvcLogin) && !motion_term(now, false);
+}
+
+void Style::warm_step(int64_t now)
+{
+    warm_due_ = false;
+    if (narrow_ >= 0)
+        return;
+    bool still = !side_stale();
+    side_sync();
+    if (!warm_ready(now) || !pull_fits(sides_[front_]))
+        return;
+    if (still)
+        narrow_key(kPullX1);
+    else
+        warm_due_ = true;
+}
+
+void Style::narrow_key(int edge)
+{
+    curve_land(frame_now_);
+    int n = 1 - front_;
+    sides_[n] = sides_[front_];
+    Side& sd = sides_[n];
+    sd.narrow = edge;
+    sd.keep = edge == kPullX1 && art_list(sd) && !queue_list(sd);
+    sd.bare = pr_.bare;
+    sd.hot = false;
+    sd.lines = Boxes{};
+    sd.ink_row[0] = sd.ink_row[1] = -1;
+    sd.right_ver = 0;
+    Pl& p = pl_[n];
+    Pl& l = pl_[pl_of((uint16_t)(kStyL0 + n))];
+    bump_page_ink(n);
+    bump_rows_ink(n);
+    p.keyed = p.ver;
+    l.keyed = l.ver;
+    narrow_ = n;
+    nshow_ = 0;
+    rv_.narrow = false;
+    side_sync();
+}
+
+void Style::narrow_drop()
+{
+    if (narrow_ < 0)
+        return;
+    if (!busy())
+        sides_[narrow_] = Side{};
+    narrow_ = -1;
+}
+
+void Style::narrow_front()
+{
+    if (narrow_ < 0)
+        return;
+    front_ = narrow_;
+    sq_src_ = narrow_;
+    narrow_ = -1;
+}
+
+void Style::take_out(int64_t now)
+{
+    if (form_last().kind != Form::Menu)
+        form_out(now);
+    asks_[(size_t)Tab::Song] = asks_[(size_t)Tab::Notice] = TabAsk{};
+    if (tab_shows(Tab::Song) || tab_shows(Tab::Notice))
+        tab_out(now);
+}
+
+bool Style::form_waits(int64_t now) const
+{
+    auto told = [](Tab k) { return k == Tab::Song || k == Tab::Notice; };
+    return tab_told() && !told(tb_.now.kind) && !told(tb_.to.kind) && form_take().kind != Form::Hold &&
+           tab_blocked(now);
 }
 
 bool Style::form_showing(int64_t now) const
 {
-    const FormRun& r = form_last();
-    return r.kind != Form::None && (r.in_at < 0 || now < form_out_at(r));
+    const FormRun& r = form_take();
+    bool card = r.kind == Form::Hold && (r.in_at < 0 || now < form_out_at(r));
+    return card || (tab_told() && tb_.out < 0);
 }
 
 int64_t Style::form_hold_end(int64_t now) const
 {
-    const FormRun& r = form_last();
-    return r.kind == Form::None || r.in_at < 0 || now < form_land(r) ? INT64_MAX : form_out_at(r);
+    const FormRun& r = form_take();
+    if (r.kind == Form::Hold)
+        return r.in_at < 0 || now < form_land(r) ? INT64_MAX : form_out_at(r);
+    bool lands = tb_.turn >= 0 || now < tb_.in + ms_of(tok::rail_panelMs);
+    return !tab_told() || tb_.now.kind == Tab::None || lands ? INT64_MAX : tb_.out >= 0 ? tb_.out : tab_due();
 }
 
 int64_t Style::form_wake(int64_t now) const
@@ -859,16 +3189,34 @@ int64_t Style::form_wake(int64_t now) const
     return now < hold ? hold : now < end ? end : -1;
 }
 
-bool Style::form_at(const Event& e, int64_t now) const
+Style::Form Style::form_hit(const Event& e, int64_t now) const
 {
-    Rect r = form_rect(now);
     Event p = std_event(e);
     int x = p.px_x >> kFxBits, y = p.px_y >> kFxBits;
-    return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1;
+    auto in = [&](Rect r) { return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1; };
+    if (in(form_rect(now)))
+        return Form::Hold;
+    if (tb_.now.kind == Tab::None || !in(tab_box(now)))
+        return Form::None;
+    Tab k = (tb_.turn >= 0 ? tb_.to : tb_.now).kind;
+    return k == Tab::Song ? Form::Card : k == Tab::Hold ? Form::Hold : k == Tab::Notice ? Form::Notice : Form::None;
+}
+
+bool Style::form_at(const Event& e, int64_t now) const { return form_hit(e, now) != Form::None; }
+
+bool Style::card_holds(int64_t now) const
+{
+    return form_.kind == Form::Hold && form_.drawn && form_.in_at >= 0 && now < form_end(form_);
 }
 
 const Entry& Style::dest() const
 {
+    if (busy() && sw_.on && sw_.goal >= 0 && viewing() && vent_.move == Move::Rest)
+        return sw_.view ? vunder_ : stack_[(size_t)sw_.goal];
+    if (viewing() && vent_.move != Move::Leaving)
+        return vent_;
+    if (busy() && sw_.on && sw_.goal >= 0)
+        return stack_[(size_t)sw_.goal];
     if (busy() && stack_.size() > 1 && stack_.back().move == Move::Leaving)
         return stack_[stack_.size() - 2];
     return stack_.back();
@@ -877,6 +3225,7 @@ const Entry& Style::dest() const
 bool Style::key(int side, const Entry& e)
 {
     Side& sd = sides_[side];
+    std::shared_ptr<const View> view = &e == &vunder_ && !vback_.empty() ? vback_.back().v : vptr_;
     bool hold = e.screen == Screen::Playlist && !lib_.lists && sd.screen == (int)e.screen && sd.item == e.item;
     Lib held;
     if (hold) {
@@ -884,9 +3233,24 @@ bool Style::key(int side, const Entry& e)
         held.lists = sd.lib.lists;
     }
     const Lib& lib = hold ? held : lib_;
-    bool page = sd.screen != (int)e.screen || sd.item != e.item || sd.page != e.page;
+    bool page = sd.screen != (int)e.screen || sd.item != e.item || sd.page != e.page ||
+                (e.screen == Screen::View && sd.view != view);
     if (!page && same_lib(sd.lib, lib))
         return false;
+    sd.view = e.screen == Screen::View ? view : nullptr;
+    if (page) {
+        sd.sign = e.shared && e.page == PageId::SvcLogin ? sgn_ : nullptr;
+        sd.hot = false;
+    }
+    if (side == front_ && (hold_at_ >= 0 || ask_at_ >= 0))
+        hold_clear();
+    if (fold_side(side) && !page) {
+        log_info("funeos: style move rowfold ended at %lld, the lib changed\n", (long long)frame_now_);
+        if (press_.side == side)
+            press_drop();
+    }
+    if (fold_side(side))
+        fold_drop();
     if (side == front_ && sd.screen >= 0 && (sd.screen != (int)e.screen || sd.key != e.key))
         cancel_touch();
     sd.screen = (int)e.screen;
@@ -896,25 +3260,34 @@ bool Style::key(int side, const Entry& e)
     sd.lib = lib;
     sd.lines = Boxes{};
     sd.ink_row[0] = sd.ink_row[1] = -1;
-    sd.artist_albums.clear();
-    if (e.screen == Screen::ArtistAlbums && lib_.snap && artist_row(*lib_.snap, lib_.artists.get(), e.item))
-        sd.artist_albums = artist_albums(*lib_.snap, lib_.artists.get(), e.item);
+    sd.right_ver = 0;
+    artist_lay(sd);
     bool empty = (art_list(sd) || text_list(sd)) && list_size(sd) == 0;
+    if (dev_page(sd) && devs_.empty())
+        dev_lay(sd);
     if (page || sd.waits || empty) {
         pos64 was = sd.scroll;
         bool back = sd.waits && !empty;
         sd.waits = empty;
-        sd.scroll = empty ? 0 : std::clamp<pos64>(e.scroll, 0, limit_of(sd));
+        int row = pick_side(sd) ? std::max(sd.view->mark, 0) / kPickAcross : -1;
+        int over = row < 0 ? 0 : row_top(sd, row) + kPickSide + px_of(tok::rail_pickRing) - kScreen.y1;
+        if (int aim = sd.view && row < 0 && sd.view->aim >= 0 ? view_row(sd, sd.view->aim) : -1; aim >= 0)
+            over = row_top(sd, aim + 1) - kScreen.y1;
+        pos64 from = over > 0 ? ((pos64)over << kFxBits) * kOne / ppu() : e.scroll;
+        sd.scroll = empty ? 0 : std::clamp<pos64>(from, 0, limit_of(sd));
         if (side == front_ && (back || sd.scroll != was))
             drag_.reset();
     }
     sd.track_x = track_title_x(sd);
     Pl& p = pl_[side];
     Pl& l = pl_[pl_of((uint16_t)(kStyL0 + side))];
-    bump(p, kScreen);
-    bump(l, kScreen);
+    if (np_side(sd))
+        next_.done &= ~kSlotRows;
+    bump_page_ink(side);
+    bump_rows_ink(side);
     sd.win = first_row(sd);
     sd.end = rows_shown(sd);
+    ring_keys(side, page);
     if (page) {
         p.keyed = p.ver;
         l.keyed = l.ver;
@@ -927,138 +3300,605 @@ void Style::cells_for(int side)
 {
     Side& sd = sides_[side];
     const Side& other = sides_[1 - side];
-    bool listed = other.screen >= 0 && art_list(other);
+    bool swept = sweeps() && side == scrub_side_, listed = !swept && other.screen >= 0 && art_list(other);
+    cells_lent_ = cells_lent_ || swept;
     int from = listed ? first_row(other) : 0, theirs = listed ? rows_shown(other) : 0, first = first_row(sd);
     Item it;
     for (int r = first, n = rows_shown(sd); r < n; r++) {
-        uint32_t album = list_item(sd, r, it) ? it.album : kNone;
+        if (song_row(sd, r))
+            continue;
+        bool got = list_item(sd, r, it), song = got && it.track != kNone;
+        uint32_t id = !got ? kNone : it.photo ? it.artist : song ? it.track : it.album;
         auto taken = [&](int c) {
             for (int k = from; k < theirs; k++)
-                if (other.cell[k % kArtSlots] == c)
+                if (!song_row(other, k) && other.cell[k % kArtSlots] == c)
+                    return true;
+            const Side& was = swas_.side;
+            bool stands = swept && swas_.ok;
+            for (int k = stands ? first_row(was) : 0; stands && k < rows_shown(was); k++)
+                if (was.cell[k % kArtSlots] == c)
                     return true;
             for (int k = first; k < r; k++)
-                if (sd.cell[k % kArtSlots] == c)
+                if (!song_row(sd, k) && sd.cell[k % kArtSlots] == c)
                     return true;
             return false;
         };
         int c = kCellRow;
-        while (c < kCellPick && (cells_[c].id != album || cells_[c].track))
+        while (c < kCellNext && (cells_[c].id != id || cells_[c].track != song || cells_[c].photo != it.photo))
             c++;
-        for (int k = kCellRow; c == kCellPick && k < kCellPick; k++)
+        for (int k = kCellRow; c == kCellNext && k < kCellNext; k++)
             if (!taken(k))
                 c = k;
         sd.cell[r % kArtSlots] = c;
-        want(c, album, false);
+        want(c, id, song, 0, it.photo);
     }
 }
 
-int Style::cell_of(uint32_t song) const
+void Style::photos_step()
 {
-    for (int c = kCellRecent; c < kCellRow && song != kNone; c++)
-        if (cells_[c].id == song && cells_[c].track)
+    uint32_t rev = tiles_.photo_rev();
+    const Side& sd = sides_[front_];
+    if (photo_seen_ == rev || busy())
+        return;
+    bool whole = true;
+    int thumb = std_px(kGridTile);
+    Item it;
+    for (int r = first_row(sd), n = sd.screen == (int)Screen::Artists ? rows_shown(sd) : 0; r < n; r++) {
+        int c = sd.cell[r % kArtSlots];
+        if (!list_item(sd, r, it) || (cells_[c].photo == it.photo && (it.photo || cells_[c].id == it.album)))
+            continue;
+        CoverTile tile = CoverTile::None;
+        if (it.photo)
+            tiles_.photo(it.photo, thumb, &tile);
+        else
+            tiles_.get(it.album, thumb, &tile);
+        if (tile == CoverTile::Wait && cell_shows(c))
+            whole = false;
+        else
+            want(c, it.photo ? it.artist : it.album, false, 0, it.photo);
+    }
+    if (whole)
+        photo_seen_ = rev;
+}
+
+int Style::cell_of(const HomeArt& h) const
+{
+    for (int c = kCellRecent; c < kCellPool && h.thing != Thing::None; c++)
+        if (cells_[c].id == h.pic() && cells_[c].track == h.track() && cells_[c].photo == h.photo)
             return c;
     return -1;
 }
 
-void Style::recent_cells()
+Rect Style::cell_box(int cell) const
 {
-    auto in = [](const Songs& s, uint32_t id) { return std::find(s.begin(), s.end(), id) != s.end(); };
-    auto held = [&](uint32_t id) {
-        return id != kNone && (in(shown_.home.songs, id) || (rm_.on && !rm_.swapped && in(rm_.to, id)));
-    };
-    auto place = [&](uint32_t id) {
-        for (int c = kCellRecent; c < kCellRow && id != kNone && cell_of(id) < 0; c++)
-            if (!held(cells_[c].id))
-                want(c, id, true);
-    };
-    for (uint32_t id : shown_.home.songs)
-        place(id);
-    for (uint32_t id : rm_.to)
-        if (rm_.on && !rm_.swapped)
-            place(id);
+    Rect r = cell_rect(cell);
+    if (cell < kCellHero && cells_[cell].low)
+        return square(r.x0, r.y0, kHeroSide);
+    return cell >= kCellPick && cell < kCellPool && !cells_[cell].card ? square(r.x0, r.y0, kRecentSide) : r;
 }
 
-bool Style::shape(const Songs& o, const Songs& n, int& d, int& k, bool& tail)
+void Style::recent_cells()
 {
-    auto in = [](const Songs& s, uint32_t id) { return std::find(s.begin(), s.end(), id) != s.end(); };
-    int m = (int)(std::find(o.begin(), o.end(), kNone) - o.begin());
-    int c = (int)(std::find(n.begin(), n.end(), kNone) - n.begin());
-    for (d = 0; d <= c; d++) {
-        if (d > 0 && in(o, n[d - 1]))
+    const Songs none{};
+    const Songs* all[] = {&shown_.home.songs, &shown_.home.pins, rm_.on && !rm_.swapped ? &rm_.to : &none,
+                          pm_.on && !pm_.swapped ? &pm_.to : &none};
+    bool heard = heard_side(sides_[front_]) || (busy() && heard_side(sides_[move_.to]));
+    auto held = [&](const Cell& c) {
+        return std::any_of(std::begin(all), std::end(all),
+                           [&](const Songs* s) { return has_cell(*s, c); }) ||
+               (heard && has_cell(heard_, c));
+    };
+    int end = pick_holds() ? kCellPick : kCellPool;
+    for (const Songs* s : all)
+        for (const HomeArt& h : *s)
+            for (bool seen : {false, true})
+                for (int c = kCellRecent; c < end && h.thing != Thing::None && cell_of(h) < 0; c++)
+                    if (!held(cells_[c]) &&
+                        (seen || ((c < kCellPick || !pick_seen(c - kCellPick)) && !has_cell(heard_, cells_[c])))) {
+                        want(c, h.pic(), h.track(), 0, h.photo);
+                        if (c >= kCellPick)
+                            log_info("funeos: style lent cell %d to id %u track %d at %lld\n", c, (unsigned)h.pic(),
+                                     (int)h.track(), (long long)frame_now_);
+                    }
+    const Side& sd = sides_[busy() ? move_.to : front_];
+    if (busy() ? !heard_side(sd) : !heard && (rm_.on || pm_.on || tm_.to >= 0))
+        return;
+    for (int i = 0, n = heard_count(heard_); i < n; i++) {
+        const HomeArt& h = heard_[(size_t)i];
+        if (cell_of(h) >= 0 || (busy() && heard_drawn(sd, i).empty()))
+            continue;
+        int c = kCellRecent;
+        while (c < end && (held(cells_[c]) || has_cell(heard_, cells_[c])))
+            c++;
+        if (c == end)
+            return;
+        want(c, h.pic(), h.track(), 0, h.photo);
+    }
+}
+
+const HomeArt* Style::cover_of(Hit h, int i) const
+{
+    if (i < 0 || i >= (h == Hit::Heard ? kHeardCells : kRecentCells))
+        return nullptr;
+    return h == Hit::Heard ? &heard_[(size_t)i] : &covers(h == Hit::Pin)[(size_t)i];
+}
+
+bool Style::heard_ready(const Side& sd, int& cell) const
+{
+    for (int i = 0, n = heard_side(sd) ? heard_count(heard_) : 0; i < n; i++) {
+        const HomeArt& h = heard_[(size_t)i];
+        if (heard_drawn(sd, i).empty())
+            continue;
+        cell = cell_of(h);
+        if (cell < 0 || !cover_ready(cell, cell + 1, h.pic(), h.track(), cell, h.photo))
             return false;
-        k = -1;
-        for (int i = 0; i < m && k < 0; i++)
-            if (!in(n, o[i]))
-                k = i;
-        if (k >= 0 && k + d > kRecentCells - 1)
-            k = -1;
-        Songs e = no_songs();
-        int len = 0;
-        for (int q = 0; q < d && len < kRecentCells; q++)
-            e[len++] = n[q];
-        for (int i = 0; i < m && len < kRecentCells; i++)
-            if (i != k)
-                e[len++] = o[i];
-        tail = false;
-        if (e == n)
-            return true;
-        if (d == 0 && k >= 0 && c == len + 1 && !in(o, n[c - 1]) && std::equal(e.begin(), e.begin() + len, n.begin())) {
-            tail = true;
-            return true;
+    }
+    return true;
+}
+
+void Style::heard_take()
+{
+    heard_ = home_.heard;
+    seq_++;
+    if (!busy() && sides_[front_].screen == (int)Screen::Music)
+        scroll_to_front(true);
+}
+
+void Style::heard_step()
+{
+    bool shown = primed_ && drawn_ &&
+                 (sides_[front_].screen == (int)Screen::Music ||
+                  (busy() && sides_[move_.to].screen == (int)Screen::Music));
+    bool lib = std::exchange(heard_lib_, lib_gen_) != lib_gen_;
+    if ((lib || !shown) && !(heard_ == home_.heard))
+        heard_take();
+}
+
+std::string Style::face_name(const Side& sd) const
+{
+    const Snapshot* s = sd.lib.snap.get();
+    return artist_side(sd) && s && artist_row(*s, sd.lib.artists.get(), sd.item) ? artist_name(*s, sd.item)
+                                                                                  : std::string();
+}
+
+void Style::artist_lay(Side& sd)
+{
+    sd.artist_rows.clear();
+    sd.artist_tops = {0};
+    sd.artist_lines = {0};
+    sd.artist_n[0] = sd.artist_n[1] = 0;
+    sd.face = 0;
+    sd.face_low = false;
+    const Snapshot* s = sd.lib.snap.get();
+    const AlbumArtistList* l = sd.lib.artists.get();
+    if (!artist_side(sd) || !s || !artist_row(*s, l, sd.item))
+        return;
+    std::vector<uint32_t> songs = artist_songs(*s, l, sd.item);
+    int y = 0;
+    auto put = [&](ArtistRow r) {
+        y += px_of(r.number ? tok::rail_textPitch : tok::rail_artPitch);
+        sd.artist_rows.push_back(r);
+        sd.artist_tops.push_back(y);
+        sd.artist_lines.push_back(sd.artist_lines.back() + (r.number ? 1 : 2));
+    };
+    for (uint32_t a : artist_albums(*s, l, sd.item)) {
+        put({a, 0});
+        sd.artist_n[0]++;
+        int n = 0;
+        for (uint32_t t : songs)
+            if (s->track(t).album == a)
+                put({t, ++n});
+        sd.artist_n[1] += (uint32_t)n;
+    }
+    sd.face = tiles_.photo_id(artist_key(face_name(sd)));
+    int side = tiles_.photo_side(sd.face);
+    sd.face_low = sd.face && side >= 0 && side < kNpSide;
+}
+
+void Style::face_sync()
+{
+    for (int k = 0; k < 2; k++) {
+        Side& sd = sides_[k];
+        if (!artist_side(sd) || running() || pr_.on || (down_ && k == front_))
+            continue;
+        uint64_t id = tiles_.photo_id(artist_key(face_name(sd)));
+        int side = tiles_.photo_side(id);
+        bool low = id && side >= 0 && side < kNpSide;
+        CoverTile tile = CoverTile::None;
+        if (id == sd.face && low == sd.face_low)
+            continue;
+        if (id && id != sd.face)
+            tiles_.photo(id, std_px(tok::tileL), &tile);
+        if (tile == CoverTile::Wait)
+            continue;
+        log_info("funeos: style face side %d photo %d low %d of %d px\n", k, (int)(id != 0), (int)low, side);
+        bool same = !id == !sd.face && low == sd.face_low;
+        sd.face = id;
+        sd.face_low = low;
+        if (same)
+            continue;
+        sd.lines = Boxes{};
+        bump_page_ink(k);
+        if (k == front_ && !busy())
+            scroll_to_front(true);
+        sd.win = first_row(sd);
+        sd.end = rows_shown(sd);
+        ring_find(sd);
+        bump_rows_ink(k);
+    }
+}
+
+int Style::face_pull(const Side& sd) const
+{
+    int d = face_side(sd) && !sd.face_low ? pull_pose((int)(&sd - sides_), frame_now_).d : 0;
+    return std::clamp(np_art().y1 - px64(sd.scroll) - px_of(tok::rail_statusH), 0, d);
+}
+
+Rect Style::face_box(const Side& sd) const
+{
+    Rect r = sd.face_low ? hero_art() : np_art();
+    int side = r.x1 - r.x0, y = r.y0 + face_dy(sd) + face_pull(sd);
+    return square(r.x0, y, side * (kNpSide - pull_pose((int)(&sd - sides_), frame_now_).d) / kNpSide);
+}
+
+bool Style::face_own(const Side& sd) const
+{
+    const Cell& c = cells_[face_cell_];
+    return face_on_ && face_side(sd) && c.photo == sd.face && c.id == sd.item && c.low == sd.face_low;
+}
+
+void Style::face_cell()
+{
+    if (Side& fr = sides_[front_]; artist_side(fr) && !busy() && rows_shown(fr) != fr.end) {
+        fr.end = rows_shown(fr);
+        cells_for(front_);
+    }
+    const Side &to = sides_[busy() ? move_.to : front_], &sd = face_side(to) ? to : sides_[front_];
+    face_on_ = face_side(sd);
+    if (!face_on_)
+        return;
+    int held = tm_.to >= 0 ? tm_.np_from : -1, at = -1;
+    for (bool same : {true, false})
+        for (int c = kCellNp + kNpCells - 1; c >= kCellNp && at < 0; c--)
+            if (c != held && c != np_cell_[0] &&
+                (!same || (!cells_[c].card && cells_[c].id == sd.item && cells_[c].photo == sd.face &&
+                           cells_[c].low == sd.face_low)))
+                at = c;
+    face_cell_ = at;
+    want(at, sd.item, false, 0, sd.face);
+    if (cells_[at].low != sd.face_low) {
+        cells_[at] = Cell{};
+        want(at, sd.item, false, 0, sd.face);
+        cells_[at].low = sd.face_low;
+    }
+}
+
+bool Style::face_ready(const Side& sd, int& cell) const
+{
+    cell = face_cell_;
+    if (!sd.face)
+        return true;
+    return face_own(sd) && tiles_.photo_side(sd.face) >= 0 &&
+           cover_ready(face_cell_, face_cell_ + 1, sd.item, false, cell, sd.face);
+}
+
+std::vector<uint32_t> Style::artist_tracks(uint32_t row, uint32_t& start) const
+{
+    std::vector<uint32_t> out;
+    const std::vector<ArtistRow>& rows = sides_[front_].artist_rows;
+    for (size_t i = 0; i < rows.size(); i++) {
+        if (i == row)
+            start = (uint32_t)out.size();
+        if (rows[i].number)
+            out.push_back(rows[i].id);
+    }
+    return out;
+}
+
+fx Style::dev_g(const DevRun& r, int64_t now) const
+{
+    int ms = ms_of(tok::rail_panelMs);
+    int64_t t = r.at < 0 ? ms : std::clamp<int64_t>(now - r.at, 0, ms);
+    return fx_lerp(r.g0, r.dev.on ? kOne : 0, curve(Curve::Soft, fx_div(fx_int((int)t), fx_int(ms))));
+}
+
+fx Style::dev_q(int i, int64_t now) const
+{
+    const DevRun& r = devs_[(size_t)i];
+    int ms = ms_of(tok::rail_answerMs);
+    int64_t t = r.at < 0 ? ms : std::clamp<int64_t>(now - r.at, 0, ms);
+    fx q = fx_lerp(r.q0, r.dev.on ? kOne : 0, curve(Curve::Level, fx_div(fx_int((int)t), fx_int(ms))));
+    if (r.tap < 0)
+        return q;
+    int64_t d = std::clamp<int64_t>(now - r.tap, 0, 2 * ms);
+    fx p = curve(Curve::Soft, fx_div(fx_int((int)(d < ms ? d : d - ms)), fx_int(ms)));
+    return std::max(q, d < ms ? p : kOne - p);
+}
+
+int Style::dev_h(int i, int64_t now) const
+{
+    return fx_round(fx_lerp(fx_int(kDevLow), fx_int(kDevHigh), dev_g(devs_[(size_t)i], now)));
+}
+
+int Style::devs_h(int64_t now) const
+{
+    int h = 0;
+    for (int i = 0; i < (int)devs_.size(); i++)
+        h += dev_h(i, now) + kDevGap;
+    return h;
+}
+
+Rect Style::dev_box(const Side& sd, int i, int64_t now) const
+{
+    int y = px_of(tok::rail_textTop) - px64(sd.scroll);
+    for (int k = 0; k < i; k++)
+        y += dev_h(k, now) + kDevGap;
+    return {px_of(tok::rail_contentX0), y, px_of(tok::rail_x0), y + dev_h(i, now)};
+}
+
+bool Style::devs_move(int64_t now) const
+{
+    return std::any_of(devs_.begin(), devs_.end(), [&](const DevRun& r) {
+        return runs(r.at, now, ms_of(tok::rail_panelMs)) || r.turn >= 0 || r.tap >= 0;
+    });
+}
+
+void Style::dev_lay(const Side& sd)
+{
+    std::vector<DevTile> src = model(sd).tiles;
+    std::stable_partition(src.begin(), src.end(), [](const DevTile& t) { return t.on; });
+    devs_.clear();
+    for (const DevTile& t : src)
+        if ((int)devs_.size() < kDevTiles)
+            devs_.push_back({t, t.on ? kOne : 0, t.on ? kOne : 0, -1, -1, t.state});
+}
+
+void Style::dev_step(int64_t now)
+{
+    int side = dev_at();
+    if (side < 0) {
+        devs_.clear();
+        for (std::string& s : dev_hot_)
+            s.clear();
+        devs_live_ = false;
+        return;
+    }
+    bool live = std::exchange(devs_live_, primed_ && drawn_) && devs_live_, moved = false;
+    std::vector<DevTile> src = model(sides_[side]).tiles;
+    if (!live)
+        std::stable_partition(src.begin(), src.end(), [](const DevTile& t) { return t.on; });
+    std::vector<DevRun> next;
+    auto find = [](auto& v, const std::string& path, auto of) {
+        return std::find_if(v.begin(), v.end(), [&](const auto& t) { return of(t) == path; });
+    };
+    auto run_path = [](const DevRun& r) { return r.dev.path; };
+    auto tile_path = [](const DevTile& t) { return t.path; };
+    for (const DevRun& r : devs_)
+        if (live && find(src, r.dev.path, tile_path) != src.end())
+            next.push_back(r);
+    for (const DevTile& t : src) {
+        auto at = find(next, t.path, run_path);
+        if (at == next.end()) {
+            auto last = std::find_if(next.rbegin(), next.rend(), [](const DevRun& r) { return !r.dev.on; });
+            DevRun r{t, t.on ? kOne : 0, t.on ? kOne : 0, -1, -1, t.state};
+            if ((int)next.size() < kDevTiles)
+                next.push_back(std::move(r));
+            else if (t.on && last != next.rend())
+                *last = std::move(r);
+            continue;
+        }
+        if (at->dev.on != t.on) {
+            at->g0 = dev_g(*at, now);
+            at->q0 = at->dev.on ? kOne : 0;
+            at->at = now;
+        }
+        at->dev = t;
+    }
+    int half = ms_of(tok::rail_wipeMs) / 2;
+    auto wide = [&](const std::string& s) {
+        return (fonts_.width64({Weight::StyleRegular, px_of(tok::rail_textValue)}, s.c_str()) + 63) / 64;
+    };
+    for (DevRun& r : next) {
+        if (r.turn < 0 && r.state != r.dev.state) {
+            r.turn = now;
+            r.wide = std::max(wide(r.state), wide(r.dev.state));
+        }
+        if (r.turn >= 0 && now - r.turn >= half && now - r.turn < 2 * half)
+            r.state = r.dev.state;
+        if (r.turn >= 0 && now - r.turn >= 2 * half) {
+            r.turn = -1;
+            moved = true;
         }
     }
-    return false;
+    int thin = dev_thin();
+    for (size_t i = 0; i < std::max(next.size(), devs_.size()); i++) {
+        bool in = i < next.size(), was = i < devs_.size();
+        if (in && was && next[i].dev.name == devs_[i].dev.name && next[i].state == devs_[i].state)
+            continue;
+        moved = moved || in != was;
+        for (int k = 0; k < 2; k++)
+            for (int s : {side, thin})
+                if (s >= 0)
+                    bump(pl_[pl_of((uint16_t)(kStyL0 + s))], text_slot(kDevSlot + 2 * (int)i + k));
+    }
+    bool ran = devs_move(now);
+    devs_ = std::move(next);
+    for (DevRun& r : devs_)
+        r.tap = r.tap >= 0 && now - r.tap >= 2 * ms_of(tok::rail_answerMs) ? -1 : r.tap;
+    for (DevRun& r : devs_)
+        if (r.at >= 0 && now - r.at >= ms_of(tok::rail_panelMs)) {
+            r.at = -1;
+            r.g0 = r.q0 = r.dev.on ? kOne : 0;
+            moved = true;
+        }
+    bool taken[kDevHot] = {};
+    for (int i = 0; i < (int)devs_.size(); i++) {
+        DevRun& r = devs_[(size_t)i];
+        if (!r.dev.on && dev_q(i, now) <= 0 && r.tap < 0)
+            r.hot = -1;
+        if (r.hot >= 0)
+            taken[r.hot] = true;
+    }
+    for (int i = 0; i < (int)devs_.size(); i++) {
+        DevRun& r = devs_[(size_t)i];
+        for (int k = 0; k < kDevHot && r.hot < 0 && (r.dev.on || dev_q(i, now) > 0 || r.tap >= 0); k++)
+            if (!taken[k]) {
+                taken[k] = true;
+                r.hot = k;
+            }
+        std::string text = r.dev.name + "\n" + r.state + "\n" + std::to_string(thin < 0 ? 0 : edge_of(sides_[thin]));
+        if (r.hot >= 0 && dev_hot_[r.hot] != text) {
+            dev_hot_[r.hot] = text;
+            Pl& p = pl_[pl_of(kStyT)];
+            bump(p, dev_hot_rect(r.hot, false).unite(dev_hot_rect(r.hot, true)));
+            dev_ver_ = p.ver;
+        }
+    }
+    if (ran || moved)
+        seq_++;
+    if ((ran || moved) && !busy() && side == front_)
+        scroll_to_front(down_ || scroll_.pos() <= limit_of(sides_[front_]));
+}
+
+bool Style::shape(RecentMove& mv, bool heads)
+{
+    const Songs &o = mv.from, &n = mv.to;
+    int m = 0, c = 0, first = -1, last = -1, at[kRecentCells] = {};
+    bool kept[kRecentCells] = {}, grown[kRecentCells] = {};
+    while (m < kRecentCells && o[m].thing != Thing::None)
+        m++;
+    while (c < kRecentCells && n[c].thing != Thing::None)
+        c++;
+    for (int j = 0, far = -1; j < c; j++) {
+        at[j] = place_of(o, n[j]);
+        if (at[j] < 0 || o[at[j]].top != n[j].top)
+            continue;
+        if (at[j] < far)
+            return false;
+        far = at[j];
+        kept[j] = true;
+    }
+    for (int j = c - 1; j >= 0; j--) {
+        bool same = at[j] >= 0 && !kept[j];
+        for (int q = 0; q < c; q++)
+            same = same && (!kept[q] || (at[q] < at[j]) == (q < j));
+        kept[j] = kept[j] || same;
+    }
+    for (int j = 0; j < c; j++)
+        if (kept[j]) {
+            first = first < 0 ? j : first;
+            last = j;
+        }
+    auto item = [&mv](const HomeArt& h, int from, int to, Way w) {
+        mv.item[mv.n++] = {h, from, to, w};
+        mv.r += w == Way::Shrink;
+        mv.g += w == Way::Grow;
+        mv.v = std::max(mv.v, std::abs(to - from));
+    };
+    mv.d = !heads ? 0 : first < 0 ? c : first;
+    for (int j = 0; j < mv.d; j++)
+        item(n[j], j - mv.d, j, Way::Slide);
+    for (int j = mv.d; j < c; j++)
+        grown[j] = !kept[j] && (at[j] >= 0 || j < last);
+    for (int i = 0; i < m; i++) {
+        int next = c, to = -1, g = 0;
+        for (int q = c - 1; q >= 0; q--) {
+            to = kept[q] && at[q] == i ? q : to;
+            next = kept[q] && at[q] > i ? q : next;
+        }
+        for (int q = mv.d; q < next; q++)
+            g += grown[q];
+        int out = i + mv.d + g - mv.r;
+        if (to >= 0)
+            item(o[i], i, to, Way::Slide);
+        else if (out >= kRecentCells)
+            item(o[i], i, out, Way::Slide);
+        else
+            item(o[i], i, i, Way::Shrink);
+    }
+    for (int j = mv.d, g = 0; j < c; j++) {
+        int in = j - mv.d - g + mv.r;
+        g += grown[j];
+        if (kept[j])
+            continue;
+        bool slides = !grown[j] && in >= kRecentCells;
+        item(n[j], slides ? in : j, j, slides ? Way::Slide : Way::Grow);
+        mv.t += slides;
+    }
+    return mv.r <= 2 && (mv.g <= 2 || !mv.v);
+}
+
+int Style::cover_plan(RecentMove& mv, bool heads, const Songs* beside, const Songs* coming) const
+{
+    const Songs goal = mv.to, none{};
+    bool ok = shape(mv, heads), moves = mv.v || mv.r || mv.g;
+    int faces = 0, pics = 0;
+    for (int q = 0; ok && q < mv.n; q++) {
+        const RecentItem& it = mv.item[q];
+        if (it.way != Way::Slide || it.place0 < 0 || std::max(it.place0, it.place1) >= kRecentCells)
+            continue;
+        HomeArt& h = mv.to[it.place1];
+        if (same_pic(it.art, h))
+            continue;
+        faces++;
+        if (moves) {
+            uint32_t top = h.top;
+            h = it.art;
+            h.top = top;
+        }
+    }
+    const Songs* all[] = {&mv.from, &mv.to, beside ? beside : &none, coming ? coming : &none};
+    for (int i = 0; i < (int)std::size(all) * kRecentCells; i++) {
+        auto cell = [&all](int k) -> const HomeArt& { return (*all[k / kRecentCells])[(size_t)(k % kRecentCells)]; };
+        bool seen = cell(i).thing == Thing::None;
+        for (int k = 0; k < i && !seen; k++)
+            seen = same_pic(cell(k), cell(i));
+        pics += !seen;
+    }
+    mv.over = pics > kRecentPool;
+    mv.still = ok && !moves;
+    mv.face = mv.still && faces <= kRecentFaces;
+    mv.fade = !ok || (!moves && !mv.face) || mv.over;
+    if (mv.fade)
+        mv.to = goal;
+    return faces;
 }
 
 void Style::recent_ask(int64_t now)
 {
-    auto in = [](const Songs& s, uint32_t id) { return std::find(s.begin(), s.end(), id) != s.end(); };
-    rm_ = RecentMove{};
-    rm_.on = true;
-    rm_.asked = now;
-    rm_.from = shown_.home.songs;
-    rm_.to = home_.songs;
-    rm_.linked = (tm_.to >= 0 && tm_.at < 0) || tm_.next >= 0;
-    rm_.label = rm_.from[0] == kNone && rm_.to[0] != kNone;
-    int d = 0, k = -1, m = 0, c = 0, all = 0;
-    bool tail = false;
-    for (uint32_t id : rm_.from)
-        m += id != kNone;
-    for (uint32_t id : rm_.to) {
-        c += id != kNone;
-        all += id != kNone && !in(rm_.from, id);
+    RecentMove mv;
+    mv.on = true;
+    mv.asked = now;
+    mv.from = shown_.home.songs;
+    mv.to = home_.songs;
+    mv.linked = recent_linked();
+    int faces = cover_plan(mv, true, &shown_.home.pins, pm_.on ? &pm_.to : nullptr);
+    if (mv.still && fold_home()) {
+        for (int i = 0; i < kRecentCells; i++)
+            shown_.home.songs[i].top = home_.songs[i].top;
+        return;
     }
-    rm_.fade = !shape(rm_.from, rm_.to, d, k, tail) || m + all > kRecentPool;
-    auto item = [&](uint32_t id, int from, int to) {
-        rm_.song[rm_.n] = id;
-        rm_.place0[rm_.n] = from;
-        rm_.place1[rm_.n++] = to;
-    };
-    for (int q = 0; !rm_.fade && q < d; q++)
-        item(rm_.to[q], q - d, q);
-    for (int i = 0; !rm_.fade && i < m; i++) {
-        int j = (int)(std::find(rm_.to.begin(), rm_.to.begin() + c, rm_.from[i]) - rm_.to.begin());
-        if (i == k)
-            rm_.shrink = rm_.n;
-        item(rm_.from[i], i, i == k ? k : j < c ? j : i + d);
-    }
-    if (!rm_.fade && tail)
-        item(rm_.to[c - 1], c, c - 1);
-    rm_.rate = 2 * std::max(1, d);
-    if (rm_.fade)
-        log_info("funeos: style move recent fade asked %lld linked %d\n", (long long)now, (int)rm_.linked);
+    if ((hold_at_ >= 0 && home_cover(hold_t_.hit)) || (ask_at_ >= 0 && home_cover(ask_.held.hit)))
+        hold_clear();
+    if (fold_home())
+        fold_close(now);
+    rm_ = mv;
+    if (mv.fade)
+        log_info("funeos: style move recent fade asked %lld linked %d\n", (long long)now, (int)mv.linked);
+    else if (mv.face)
+        log_info("funeos: style move recent face %d asked %lld linked %d\n", faces, (long long)now, (int)mv.linked);
     else
-        log_info("funeos: style move recent shift d %d k %d tail %d asked %lld linked %d\n", d, k, (int)tail,
-                 (long long)now, (int)rm_.linked);
+        log_info("funeos: style move recent shift d %d r %d g %d t %d v %d faces %d asked %lld linked %d\n", mv.d, mv.r,
+                 mv.g, mv.t, mv.v, faces, (long long)now, (int)mv.linked);
 }
 
 bool Style::recent_ready(const Songs& s, int& cell) const
 {
-    for (uint32_t id : s) {
-        if (id == kNone)
+    for (const HomeArt& h : s) {
+        if (h.thing == Thing::None)
             continue;
-        cell = cell_of(id);
-        if (cell < 0 || !cover_ready(cell, cell + 1, id, true, cell))
+        cell = cell_of(h);
+        if (cell < 0 || !cover_ready(cell, cell + 1, h.pic(), h.track(), cell, h.photo))
             return false;
     }
     return true;
@@ -1073,49 +3913,36 @@ void Style::recent_step(int64_t now)
 {
     if (!rm_.on || rm_.frozen >= 0)
         return;
-    int strip = ms_of(tok::rail_stripMs), fade = ms_of(tok::rail_markFade), cell = -1;
+    int strip = ms_of(tok::rail_pageMs), fade = ms_of(tok::rail_answerMs), cell = -1;
     if (rm_.at < 0) {
-        bool page = !rm_.label || whole_((uint16_t)(kStyP0 + front_), pl_[front_].ver);
         if (rm_.linked && tm_.at >= 0 && tm_.at >= rm_.asked) {
             rm_.at = tm_.at + ms_of(tok::rail_stripLag);
         } else if (rm_.linked && tm_.to < 0 && tm_.next < 0) {
             recent_end();
             return;
-        } else if (!rm_.linked && page && whole_(kStyArt, art_gen_) &&
-                   (rm_.fade || recent_ready(rm_.to, cell))) {
+        } else if (!rm_.linked && !fold_home() && whole_(kStyArt, art_gen_) &&
+                   (rm_.fade || recent_ready(rm_.to, cell) || waited(rm_.asked))) {
             rm_.at = now;
         } else if (!rm_.said && now - rm_.asked > kMoveWaitMs) {
             rm_.said = true;
-            log_info("funeos: style move %s waits %lld for cell %d page %d\n", "recent", (long long)(now - rm_.asked),
-                     cell, (int)page);
+            log_info("funeos: style move %s waits %lld for cell %d\n", "recent", (long long)(now - rm_.asked), cell);
         }
         if (rm_.at < 0)
             return;
-        rm_.end = rm_.at + (rm_.fade ? fade : strip);
+        rm_.end = rm_.at + (rm_.fade || rm_.face ? fade : strip);
         seq_++;
         log_info("funeos: style move recent asked %lld at %lld end %lld\n", (long long)rm_.asked, (long long)rm_.at,
                  (long long)rm_.end);
         return;
     }
     if (rm_.fade && !rm_.swapped && now >= rm_.end) {
-        bool label = recent_label();
-        for (int c = kCellRecent; c < kCellRow; c++)
-            if (cells_[c].id != kNone && std::find(rm_.to.begin(), rm_.to.end(), cells_[c].id) != rm_.to.end())
-                cells_[c] = Cell{};
-        shown_.home.songs = rm_.to;
-        rm_.swapped = true;
-        rm_.end = -1;
-        seq_++;
-        if (recent_label() != label && sides_[front_].screen == (int)Screen::Home) {
-            shared_gen_++;
-            bump(pl_[front_], kScreen);
-        }
-        if (rm_.to[0] == kNone)
+        fade_swap(rm_, false);
+        if (rm_.to[0].thing == Thing::None)
             recent_end();
         return;
     }
     if (rm_.swapped && rm_.in < 0) {
-        if (whole_(kStyArt, art_gen_) && recent_ready(rm_.to, cell)) {
+        if (whole_(kStyArt, art_gen_) && (recent_ready(rm_.to, cell) || waited(rm_.end))) {
             rm_.in = now;
             rm_.end = now + fade;
             seq_++;
@@ -1130,58 +3957,463 @@ void Style::recent_end()
 {
     if (!rm_.on)
         return;
-    bool label = recent_label();
     shown_.home.songs = rm_.to;
     rm_ = RecentMove{};
-    if (recent_label() != label && sides_[front_].screen == (int)Screen::Home) {
-        shared_gen_++;
-        bump(pl_[front_], kScreen);
-    }
+    home_owe();
     if (rest_at_ >= 0)
         rest_at_ = frame_now_;
     seq_++;
     log_info("funeos: style move recent landed at %lld\n", (long long)frame_now_);
 }
 
+void Style::fade_swap(RecentMove& mv, bool pin)
+{
+    const RecentMove& other = pin ? rm_ : pm_;
+    for (int c = kCellRecent; c < kCellPool; c++)
+        if (has_cell(mv.to, cells_[c]) && !has_cell(covers(!pin), cells_[c]) &&
+            !(other.on && has_cell(other.to, cells_[c])))
+            cells_[c] = Cell{};
+    (pin ? shown_.home.pins : shown_.home.songs) = mv.to;
+    home_owe();
+    mv.swapped = true;
+    mv.end = -1;
+    seq_++;
+}
+
+void Style::pins_ask(int64_t now)
+{
+    PinMove mv;
+    mv.on = true;
+    mv.asked = now;
+    mv.from = shown_.home.pins;
+    mv.to = mv.want = home_.pins;
+    int faces = cover_plan(mv, false, &shown_.home.songs, rm_.on ? &rm_.to : nullptr);
+    mv.h0 = block_h(mv.from);
+    mv.h1 = block_h(mv.to);
+    if (hold_at_ >= 0 && home_cover(hold_t_.hit))
+        hold_clear();
+    pm_ = mv;
+    log_info("funeos: style move pins %s r %d g %d t %d v %d faces %d block %d to %d asked %lld\n",
+             mv.fade ? "fade" : mv.face ? "face" : "shift", mv.r, mv.g, mv.t, mv.v, faces, mv.h0, mv.h1,
+             (long long)now);
+}
+
+void Style::pins_join()
+{
+    if (pm_.stage == PinStage::Wait) {
+        int64_t asked = pm_.asked;
+        pm_ = PinMove{};
+        if (!(shown_.home.pins == home_.pins))
+            pins_ask(asked);
+        return;
+    }
+    if (pm_.stage != PinStage::Open)
+        return;
+    RecentMove mv;
+    mv.on = true;
+    mv.asked = pm_.asked;
+    mv.end = pm_.end;
+    mv.from = pm_.from;
+    mv.to = home_.pins;
+    cover_plan(mv, false, &shown_.home.songs, rm_.on ? &rm_.to : nullptr);
+    if (mv.fade || mv.r || mv.v || !mv.g || block_h(mv.to) != pm_.h1)
+        return;
+    static_cast<RecentMove&>(pm_) = mv;
+    pm_.want = home_.pins;
+    log_info("funeos: style move pins joined g %d\n", mv.g);
+}
+
+bool Style::pins_open(int64_t now)
+{
+    int ms = ms_of(tok::rail_pageMs);
+    bool moves = pm_.h0 != pm_.h1 && shown_.home.songs[0].thing != Thing::None;
+    pm_.step = now;
+    pm_.end = now + ms;
+    if (pm_.h1 < pm_.h0 && !down_ && !scroll_.moving()) {
+        pos64 lim = limit_of(sides_[front_]);
+        moves = moves || scroll_.pos() > lim;
+        scroll_.recede(lim, now, ms, Curve::Arrive);
+    }
+    return moves;
+}
+
+void Style::pins_step(int64_t now)
+{
+    if (!pm_.on || pm_.frozen >= 0 || (pm_.stage != PinStage::Wait && now < pm_.end))
+        return;
+    int fade = ms_of(tok::rail_answerMs), cell = -1;
+    bool art = whole_(kStyArt, art_gen_), ready = art && (recent_ready(pm_.to, cell) || waited(pm_.asked));
+    auto run = [&] {
+        pm_.stage = PinStage::Covers;
+        pm_.at = now;
+        pm_.end = now + (pm_.face ? fade : ms_of(tok::rail_pageMs));
+    };
+    switch (pm_.stage) {
+    case PinStage::Wait: {
+        int foot = home_end() + std::max(pm_.h0, pm_.h1) - px64(sides_[front_].scroll);
+        bool above = foot <= px_of(tok::rail_statusH);
+        if (!pins_calm() || !art || !(ready || pm_.over || (pm_.fade && !above))) {
+            if (!pm_.said && now - pm_.asked > kMoveWaitMs) {
+                pm_.said = true;
+                log_info("funeos: style move %s waits %lld for cell %d\n", "pins", (long long)(now - pm_.asked), cell);
+            }
+            return;
+        }
+        if (above) {
+            pins_take();
+            return;
+        }
+        if (pm_.fade) {
+            pm_.stage = PinStage::Out;
+            pm_.at = now;
+            pm_.end = now + fade;
+        } else if (pm_.h1 > pm_.h0 && pins_open(now)) {
+            pm_.stage = PinStage::Open;
+        } else {
+            run();
+        }
+        break;
+    }
+    case PinStage::Open:
+        if (!ready)
+            return;
+        run();
+        break;
+    case PinStage::Covers:
+        if (pm_.h1 >= pm_.h0 || !pins_open(now)) {
+            pins_end();
+            return;
+        }
+        pm_.stage = PinStage::Close;
+        break;
+    case PinStage::Close:
+        pins_end();
+        return;
+    case PinStage::Out:
+        fade_swap(pm_, true);
+        pm_.stage = pins_open(now) ? PinStage::Gap : PinStage::In;
+        if (pm_.stage == PinStage::In)
+            pm_.end = -1;
+        break;
+    case PinStage::Gap:
+    case PinStage::In:
+        pm_.stage = PinStage::In;
+        if (pm_.in >= 0 || pm_.to[0].thing == Thing::None) {
+            pins_end();
+            return;
+        }
+        if (!ready)
+            return;
+        pm_.in = now;
+        pm_.end = now + fade;
+        break;
+    }
+    seq_++;
+    log_info("funeos: style move pins stage %d asked %lld at %lld end %lld\n", (int)pm_.stage, (long long)pm_.asked,
+             (long long)now, (long long)pm_.end);
+}
+
+void Style::pins_take()
+{
+    int dy = pm_.h1 - pm_.h0;
+    pins_end();
+    if (!drawn_)
+        return;
+    Side& sd = sides_[front_];
+    pos64 by = (pos64)dy * kOne * kOne / ppu(), lim = limit_of(sd);
+    if (by > 0)
+        scroll_.set_limit(lim);
+    scroll_.carry(by, by, by);
+    scroll_.set_limit(lim);
+    sd.scroll = scroll_.pos();
+    log_info("funeos: style move pins taken above the fold, scroll by %d to %lld limit %lld\n", dy,
+             (long long)sd.scroll, (long long)lim);
+}
+
+void Style::pins_end()
+{
+    if (!pm_.on)
+        return;
+    shown_.home.pins = pm_.to;
+    pm_ = PinMove{};
+    home_owe();
+    if (rest_at_ >= 0)
+        rest_at_ = frame_now_;
+    seq_++;
+    log_info("funeos: style move pins landed at %lld\n", (long long)frame_now_);
+}
+
+Rect Style::recent_whole(bool pin, Thing thing, uint32_t id, int64_t now) const
+{
+    RecentPart parts[kRecentDraws];
+    Rect at;
+    int hits = 0;
+    for (int i = 0, n = recent_parts(pin, now, parts); i < n; i++)
+        if (parts[i].art.thing == thing && parts[i].art.id == id && hits++ == 0 && !parts[i].goes)
+            at = home_drawn(sides_[front_], parts[i].at);
+    return hits == 1 && at.x1 - at.x0 == kRecentSide && at.y1 - at.y0 == kRecentSide ? at : Rect{};
+}
+
+int Style::copies(uint16_t* out, int cap) const
+{
+    bool moves = busy() && !wipes();
+    int n = 0;
+    int to = moves ? move_.to : front_;
+    const Side& sd = sides_[to];
+    const uint16_t ids[] = {(uint16_t)(kStyP0 + to), (uint16_t)(kStyL0 + to), kStyT};
+    int most = sd.screen == (int)Screen::Np || rx_side(sd) || dev_page(sd) ? 3 : 2;
+    for (int i = 0; moves && i < most && n < cap; i++)
+        if (whole_(ids[i], pl_[pl_of(ids[i])].ver))
+            out[n++] = ids[i];
+    if ((moves || tm_.to >= 0) && n < cap && whole_(kStyArt, art_gen_))
+        out[n++] = kStyArt;
+    return n;
+}
+
 bool Style::side_whole(int side, uint16_t& id, uint32_t& v) const
 {
     const uint16_t ids[] = {(uint16_t)(kStyP0 + side), (uint16_t)(kStyL0 + side), kStyT};
-    int n = sides_[side].screen == (int)Screen::Np ? 3 : 2;
+    int n = sides_[side].screen == (int)Screen::Np || rx_side(sides_[side]) || dev_page(sides_[side]) ? 3 : 2;
     for (int i = 0; i < n; i++) {
         id = ids[i];
         v = pl_[pl_of(id)].ver;
         if (!whole_(id, v))
             return false;
     }
+    if (kb_side(sides_[side]) && !keys_.ready) {
+        id = (uint16_t)(kStyP0 + side);
+        return false;
+    }
+    if (move_.kind == Kind::In) {
+        id = kStyText2;
+        v = pl_[kPlText2].ver;
+        if (!whole_(id, v))
+            return false;
+    }
     id = kStyArt;
     v = art_gen_;
-    return (move_.kind != Kind::Grow && move_.kind != Kind::Shrink) || whole_(id, v);
+    return (!move_.pic && move_.kind != Kind::In && sides_[side].screen != (int)Screen::Np &&
+            !heard_side(sides_[side]) && !artist_side(sides_[side])) ||
+           whole_(id, v);
+}
+
+bool Style::rows_wait(int64_t now) const
+{
+    if (scrub_since_ < 0 || scrub_at_ < 0 || busy() || front_ != scrub_side_ ||
+        (!scrub_on_ && (scroll_.moving() || drag_.state() == Gesture::State::Vertical)))
+        return false;
+    return now - scrub_since_ < (swas_.ok ? kRowsStandMs : kRowsWaitMs) && sweep_owes();
+}
+
+bool Style::sweep_owes() const
+{
+    if (pl_[pl_of((uint16_t)(kStyL0 + scrub_side_))].whole < scrub_rows_ || pl_[kPlText2].whole < scrub_ver_)
+        return true;
+    return (swas_.covers & covers_owed()) != 0;
+}
+
+uint32_t Style::covers_owed() const
+{
+    const Side& sd = sides_[scrub_side_];
+    uint32_t up = whole_(kStyArt, art_gen_) ? art_gen_ : art_whole_, owed = 0;
+    for (int first = first_row(sd), k = first, n = art_list(sd) ? rows_shown(sd) : 0; k < n; k++)
+        if (const Cell& c = cells_[sd.cell[k % kArtSlots]]; !song_row(sd, k) && (c.owed || (c.art && c.ver > up)))
+            owed |= 1u << (k - first);
+    return owed;
+}
+
+void Style::whole_read(uint16_t id)
+{
+    int i = pl_of(id);
+    if (i < 0)
+        return;
+    Pl& p = pl_[i];
+    uint32_t h = held_(id, p.ver);
+    p.whole = h > 0 && h >= p.keyed && h <= p.ver ? h : 0;
+}
+
+bool Style::scrub_waits(int64_t now)
+{
+    swas_.shown = false;
+    if (scrub_since_ < 0 || busy() || front_ != scrub_side_)
+        return false;
+    whole_read((uint16_t)(kStyL0 + scrub_side_));
+    whole_read(kStyText2);
+    if (!std::exchange(swas_.asked, true))
+        swas_.covers = covers_owed();
+    if (rows_wait(now))
+        return true;
+    if (now - scrub_since_ < kRowsWaitMs || !sweep_owes() || std::exchange(swas_.said, true))
+        return false;
+    const Side& sd = sides_[scrub_side_];
+    const Pl& p = pl_[pl_of((uint16_t)(kStyL0 + scrub_side_))];
+    uint32_t owed = swas_.covers & covers_owed();
+    std::string rows, covers;
+    for (int k = first_row(sd); k < rows_shown(sd); k++) {
+        bool gone = false;
+        for (int l = 0; l < row_quads(sd, k); l++)
+            gone = gone || row_old(p, row_slot(sd, k, l), art_list(sd) && !artist_side(sd));
+        rows += gone ? " " + std::to_string(k) : "";
+        covers += owed >> (k - first_row(sd)) & 1 ? " " + std::to_string(k) : "";
+    }
+    log_info("funeos: style scrub shown short after %lld ms, old list %d, rows%s, covers%s, letter %d\n",
+             (long long)(now - scrub_since_), (int)swas_.ok, rows.empty() ? " none" : rows.c_str(),
+             covers.empty() ? " none" : covers.c_str(), (int)(pl_[kPlText2].whole < scrub_ver_));
+    return false;
+}
+
+bool Style::scrub_turn()
+{
+    if (!swas_.ok)
+        return false;
+    Pl& p = pl_[pl_of((uint16_t)(kStyL0 + scrub_side_))];
+    std::swap(sides_[scrub_side_], swas_.side);
+    std::swap(p.ver, swas_.ver);
+    std::swap(p.whole, swas_.whole);
+    std::swap(p.fresh, swas_.fresh);
+    std::swap(scrub_ver_, swas_.letter);
+    std::swap(scrub_at_, swas_.at);
+    std::swap(scrub_slot_, swas_.slot);
+    std::swap(scrub_low_, swas_.low);
+    swas_.shown = true;
+    return true;
+}
+
+bool Style::part_waits() const
+{
+    if (drawn_ && rows_wait(frame_now_))
+        return true;
+    if (!drawn_ || scroll_.moving() || drag_.state() == Gesture::State::Vertical)
+        return false;
+    const Pl& d = pl_[kPlD];
+    bool form = form_.kind != Form::None && form_.drawn && (form_.in_at < 0 || form_.swap);
+    bool pull = pr_.on && pr_.laid && !pr_.sc.moving() && d.whole < d.ver;
+    bool covers = (rv_.to >= 0 && rv_.at < 0) || covers_wait();
+    bool tab = std::any_of(std::begin(asks_), std::end(asks_), [](const TabAsk& a) { return a.wait >= 0; });
+    return form || pull || covers || tab || (kb_.on && kb_.at < 0) || text2_waits() ||
+           curve_waits() || text_left_ || art_left_ || rows_short(sides_[front_]);
+}
+
+bool Style::covers_wait() const
+{
+    return (pm_.on && pm_.frozen < 0 && pm_.stage == PinStage::Wait) ||
+           (rm_.on && !rm_.linked && rm_.frozen < 0 && (rm_.at < 0 || (rm_.swapped && rm_.in < 0)));
+}
+
+bool Style::wait_ids(uint16_t* out, int& n) const
+{
+    n = 0;
+    const Pl& d = pl_[kPlD];
+    if (busy() || (tm_.to >= 0 && tm_.at < 0) || (form_.kind == Form::Menu && form_.drawn && form_.in_at < 0) ||
+        (pr_.on && pr_.laid && !pr_.sc.moving() && d.whole < d.ver) ||
+        rows_wait(frame_now_))
+        return true;
+    bool tab = std::any_of(std::begin(asks_), std::end(asks_), [](const TabAsk& a) { return a.wait >= 0; });
+    bool rows = rv_.to >= 0 && rv_.at < 0;
+    bool lent = pic_.on && !pic_.up;
+    if (text2_waits() || tab || form_.swap || lent || (sweeps() && pl_[kPlText2].whole < scrub_ver_))
+        out[n++] = kStyText2;
+    if (lent)
+        out[n++] = (uint16_t)(kStyL0 + pic_.side);
+    else if (curve_waits())
+        out[n++] = (uint16_t)(kStyP0 + front_);
+    if (rows) {
+        out[n++] = kStyT;
+        out[n++] = (uint16_t)(kStyL0 + front_);
+        if (rv_.narrow && narrow_ >= 0)
+            out[n++] = (uint16_t)(kStyL0 + narrow_);
+    } else if ((text_left_ || rows_short(sides_[front_])) && !lent) {
+        out[n++] = (uint16_t)(kStyL0 + front_);
+    }
+    if (rows || covers_wait() || art_left_)
+        out[n++] = kStyArt;
+    return false;
+}
+
+bool Style::lent_waits() const
+{
+    return move_.kind == Kind::Back && sides_[move_.to].screen == (int)Screen::Home && !waited(move_.asked);
 }
 
 bool Style::grow_ready(const Now& nw, int& cell) const
 {
-    if (move_.kind != Kind::Grow)
-        return true;
     const Side& sd = sides_[move_.to];
-    bool np = move_.cell == kCellNp;
+    if (waited(move_.asked))
+        return true;
+    if (move_.kind == Kind::In) {
+        const Now& hn = slots_[line_slot_].now;
+        const Cell& hc = cells_[hero_cell_[0]];
+        bool card = !hc.card || hc.full || hc.failed;
+        if (!card)
+            cell = hero_cell_[0];
+        return card && cover_ready(kCellHero, kCellAlbum, hn.valid && !hn.phone ? hn.track : kNone, true, cell) &&
+               recent_ready(shown_.home.songs, cell) && recent_ready(shown_.home.pins, cell);
+    }
+    if (heard_side(sd) && !heard_ready(sd, cell))
+        return false;
+    if (artist_side(sd) && !face_ready(sd, cell))
+        return false;
+    if (move_.face && move_.pic && move_.kind == Kind::Push)
+        return true;
+    if (lent_waits()) {
+        for (const Songs* s : {&shown_.home.songs, &shown_.home.pins})
+            for (const HomeArt& h : *s)
+                if (int c = cell_of(h); c >= kCellPick && c < kCellPool &&
+                                        !cover_ready(c, c + 1, h.pic(), h.track(), cell, h.photo))
+                    return false;
+        return true;
+    }
+    if (move_.pic && move_.land >= 0) {
+        const Cell& c = cells_[move_.land];
+        return cover_ready(move_.land, move_.land + 1, c.id, c.track, cell, c.photo);
+    }
+    bool np = move_.kind == Kind::Push && sd.screen == (int)Screen::Np;
+    if (!move_.pic && !np)
+        return true;
+    np = np || move_.cell == kCellNp;
+    if (np && sd.screen == (int)Screen::Album) {
+        int own = -1;
+        const Cell& fly = cells_[np_flight()];
+        uint32_t id = tm_.to >= 0 ? (fly.card ? kNone : fly.id) : nw.valid && !nw.phone ? nw.track : kNone;
+        return cover_ready(kCellNp, kCellHero, id, true, cell) &&
+               cover_ready(kCellAlbum, kCellAlbum + 1, sd.item, false, own);
+    }
     bool pl = sd.screen == (int)Screen::Playlist && sd.lib.snap && sd.lib.lists &&
               sd.item < sd.lib.lists->lists.size();
     uint32_t id = np                                ? (nw.valid && !nw.phone ? nw.track : kNone)
                   : sd.screen == (int)Screen::Album ? sd.item
                   : pl                              ? list_album(*sd.lib.snap, sd.lib.lists->lists[sd.item])
                                                     : kNone;
+    if (np && !nw.valid && nine_on() && nine_rect(np_art(), 1).empty())
+        id = lone_track();
     if (np)
         return cover_ready(kCellNp, kCellHero, id, true, cell);
     return cover_ready(kCellAlbum, kCellAlbum + 1, id, false, cell);
 }
 
-bool Style::cover_ready(int c0, int c1, uint32_t id, bool track, int& cell) const
+void Style::two_covers()
+{
+    int np = sides_[move_.from].screen == (int)Screen::Np ? move_.from : move_.to;
+    const Side& o = sides_[1 - np];
+    if (!move_.pic || sides_[np].screen != (int)Screen::Np)
+        return;
+    bool hero = o.screen == (int)Screen::Album || o.screen == (int)Screen::Playlist;
+    bool row = art_list(o) && o.screen != (int)Screen::Songs && o.rings && o.ring_row >= 0;
+    int song = np_flight(), album = hero ? kCellAlbum : row ? o.cell[o.ring_row % kArtSlots] : -1;
+    const Cell& c = cells_[song];
+    if (album < 0 || !c.track || c.key || !cell_shows(song) || !cell_shows(album) || !tiles_.own_art(c.id))
+        return;
+    move_.near = np == grow_from() ? song : album;
+    move_.far = np == grow_from() ? album : song;
+}
+
+bool Style::cover_ready(int c0, int c1, uint32_t id, bool track, int& cell, uint64_t photo) const
 {
     if (id == kNone)
         return true;
     for (int c = c0; c < c1; c++) {
         const Cell& cl = cells_[c];
-        if (cl.id != id || cl.track != track || cl.card || cl.owed)
+        if (cl.id != id || cl.track != track || cl.photo != photo || cl.card || cl.owed)
             continue;
         cell = c;
         return cl.art || cl.lost || cl.failed || cl.bare || (!art_owed_ && !tiles_.visible_pending());
@@ -1196,63 +4428,145 @@ bool Style::flight_veiled() const
 
 int Style::length(Kind k) const
 {
-    const Side& sd = sides_[k == Kind::Shrink ? move_.from : move_.to];
-    if (k == Kind::Grow || k == Kind::Shrink) {
-        Rect b[kNpBoxes];
-        int row = -1, lines = 0, rows = 0;
-        if (sd.screen == (int)Screen::Np) {
-            lines = track_boxes(slots_[line_slot_], true, b, row);
-        } else {
-            lines = page_boxes(sd, b);
-            rows = rows_shown(sd) - first_row(sd);
-        }
-        int last = px_of(tok::rail_riseFrom) + px_of(tok::rail_riseGap) * std::max(lines - 1, 0);
-        if (rows)
-            last += px_of(tok::rail_rowRiseLag) + px_of(tok::rail_rowRiseGap) * (rows - 1);
-        return std::max(px_of(tok::rail_growMs), last + px_of(tok::rail_riseMs));
-    }
-    if (k == Kind::Rise || k == Kind::Fall) {
-        const Side& ls = sides_[k == Kind::Rise ? move_.to : move_.from];
-        int rows = rows_shown(ls) - first_row(ls);
-        return ms_of(tok::rail_growMs) + ms_of(tok::rail_rowsGap) * std::max(rows - 1, 0) + ms_of(tok::rail_rowsMs);
-    }
-    int rows = k == Kind::Bands ? rows_shown(sd) - first_row(sd) : 0;
-    return rows ? std::max(bands_ms(), ms_of(tok::rail_rowsFrom) + ms_of(tok::rail_rowsGap) * (rows - 1) +
-                                           ms_of(tok::rail_rowsMs))
-                : bands_ms();
+    if (k == Kind::In)
+        return ms_of(tok::rail_answerMs) + bands_ms();
+    if (k == Kind::Out)
+        return ms_of(tok::rail_bandLead) + ms_of(tok::rail_bandMs) + ms_of(tok::rail_answerMs);
+    return ms_of(tok::rail_pageMs);
+}
+
+int Style::come_lat(int64_t now) const
+{
+    if (move_.tile >= 0)
+        return move_.tile;
+    Rect r = move_.src;
+    bool row = !r.empty() || (press_.carry && press_.side == move_.from && press_band(now, r));
+    return row ? std::clamp((r.y0 + r.y1) / 2, px_of(tok::rail_statusH), kPortraitH - 1)
+               : px_of(tok::rail_headerBaseline);
 }
 
 void Style::ask(Kind k, int64_t now)
 {
+    sk_.at = -1;
+    hold_clear();
     if (scrub_on_)
         drag_.reset();
     scrub_end(now);
+    map_end(now);
+    curve_land(now);
+    if (k == Kind::In || k == Kind::Out || !quest_wants() || valuing())
+        pull_close(now);
+    if (side_warm(now))
+        narrow_drop();
+    if (narrow_ >= 0) {
+        sides_[narrow_].narrow = false;
+        narrow_ = -1;
+        menu_out(now);
+    }
+    if (k == Kind::Push && press_.side == front_ && press_.row >= 0 && !press_.keep)
+        press_drop();
     move_ = PageMove{};
+    bool answers = pr_.ask || runs(ans_end_, now, ms_of(tok::rail_pageMs));
+    if (int y = std::exchange(ans_y_, -1); answers && k != Kind::Back && k != Kind::In && k != Kind::Out)
+        move_.tile = y;
     move_.kind = k;
     move_.asked = now;
     move_.from = front_;
-    move_.to = 1 - front_;
-    mark_at_ = -1;
+    move_.to = wipes() ? front_ : 1 - front_;
     bar_t_ = rest_at_ >= 0 ? now - rest_at_ : -1;
     rest_at_ = -1;
     if (tm_.at >= 0)
         track_land(now);
+    rows_land(now);
+    drag_stop(now, false);
     if (rm_.on && rm_.frozen < 0)
         rm_.frozen = now;
+    if (pm_.on && pm_.frozen < 0)
+        pm_.frozen = now;
 }
 
-const char* Style::motion_term(int64_t now, bool shown) const
+void Style::screen_out(uint32_t ground, int64_t now)
+{
+    land(now);
+    scroll_.stop();
+    ask(Kind::Out, now);
+    move_.ground = ground;
+    due_ = VolDue{};
+    if (form_next_.kind != Form::None)
+        form_out(now);
+    form_out(now);
+    if (line_span_ >= 0 && line_at_ >= 0 && line_fade_ < 0) {
+        line_left_ = line_left(board::kKeySpans[(size_t)line_span_], false);
+        line_fade_ = now;
+        line_own_ = false;
+    }
+    if (sb_.span >= 0 && sb_.gone < 0)
+        sb_.gone = now;
+    int64_t from = tb_.turn >= 0 ? tb_.turn + ms_of(tok::rail_wipeMs) : tb_.out >= 0 ? tb_.out : now;
+    int64_t gone = tb_.now.kind == Tab::None ? now : from + ms_of(tok::rail_panelMs);
+    tab_out(now);
+    for (TabAsk& a : asks_)
+        a = TabAsk{};
+    move_.at = std::max(now, gone - (length(Kind::Out) - ms_of(tok::rail_answerMs)));
+    move_.end = move_.at + length(Kind::Out);
+    seq_++;
+    log_info("funeos: style move %s %d to %d asked %lld at %lld end %lld\n", kKindName[(int)Kind::Out],
+             sides_[front_].screen, sides_[front_].screen, (long long)move_.asked, (long long)move_.at,
+             (long long)move_.end);
+}
+
+void Style::screen_in(uint32_t ground, int64_t now)
+{
+    land(now);
+    ask(Kind::In, now);
+    move_.ground = ground;
+    in_by_.clear();
+    seq_++;
+}
+
+int64_t Style::in_wake(int64_t now) const
+{
+    int64_t at = -1;
+    auto add = [&](bool waits, int64_t asked) {
+        if (int64_t end = asked + kMoveWaitMs + 1; waits && asked >= 0 && now < end && (at < 0 || end < at))
+            at = end;
+    };
+    add((move_.kind == Kind::In || busy()) && move_.at < 0, move_.asked);
+    add(tm_.to >= 0 && tm_.at < 0, tm_.asked);
+    add(rv_.to >= 0 && rv_.at < 0, rv_.asked);
+    add(rm_.on && rm_.at < 0, rm_.asked);
+    add(rm_.on && rm_.swapped && rm_.in < 0, rm_.end);
+    add(pm_.on && pm_.stage == PinStage::Wait, pm_.asked);
+    return at;
+}
+
+bool Style::finger_leads() const
+{
+    return scrub_on_ || rd_.on || mp_.on || qu_.slides || (down_ && cdrag_.on);
+}
+
+const char* Style::motion_term(int64_t now, bool shown, bool* idle) const
 {
     bool form = form_.kind != Form::None && form_.drawn && form_.in_at >= 0 &&
                 (now < form_land(form_) || (now >= form_out_at(form_) && now < form_end(form_)));
-    if ((running() && now < move_.end) || (tm_.at >= 0 && now < tm_.end) || form || recent_moving(now))
+    form = form || tab_moves(now);
+    bool follows = sw_.on && (sw_.at >= 0 || sw_.asked >= 0 || (sw_.goal >= 0 && !sw_.seen) ||
+                              runs(sw_.moved, now, kSwipeStill));
+    if ((running() && !sw_.on && now < move_.end) || follows || (tm_.at >= 0 && now < tm_.end) ||
+        (rv_.at >= 0 && now < rv_.end) || form || recent_moving(now) || pins_moving(now))
         return "style move";
-    if (runs(turn_at_, now, px_of(tok::rail_turnMs)) || runs(veil_at_, now, px_of(tok::rail_veilMs)) ||
-        runs(mark_at_, now, px_of(tok::rail_markFade)) || answering(now) || scroll_.moving() ||
-        runs(press_out_, now, ms_of(tok::rail_focusOut)))
+    if (runs(turn_at_, now, px_of(tok::rail_answerMs)) || runs(veil_at_, now, px_of(tok::rail_panelMs)) ||
+        runs(mark_at_, now, ms_of(tok::rail_pageMs)) || answering(now) || scroll_.moving() || press_moving(now) ||
+        devs_move(now) || runs(dragged_, now, kSwipeStill) || finger_leads())
         return "style answer";
-    if (shown && rest_at_ >= 0 && !busy() && idles() && !bar_rests(now))
+    if (kb_.at >= 0 && kb_moving(now))
+        return "style keys";
+    if (shown && rest_at_ >= 0 && !busy() && (idles() || (!held_still_ && busy_side(sides_[front_]))) &&
+        !bar_rests(now)) {
+        if (idle)
+            *idle = true;
         return "style idle";
+    }
     return nullptr;
 }
 
@@ -1261,20 +4575,46 @@ std::string Style::state_line(int64_t now) const
 {
     static const char* const kScreenName[] = {"home",     "music",      "albums", "artists",      "songs",
                                               "genres",   "folders",    "playlists", "audiobooks", "album",
-                                              "np",       "shared",     "artistalbums", "genrealbums", "playlist"};
-    static_assert(std::size(kScreenName) == (size_t)Screen::Playlist + 1, "every screen has a name");
-    static_assert(std::size(kKindName) == (size_t)Kind::Fall + 1, "every move kind has a name");
+                                              "np",       "shared",     "artistalbums", "genrealbums", "playlist",
+                                              "view"};
+    static_assert(std::size(kScreenName) == (size_t)Screen::View + 1, "every screen has a name");
+    static_assert(std::size(kKindName) == (size_t)Kind::Out + 1, "every move kind has a name");
     std::string s = "style";
     for (size_t i = 0; i < stack_.size(); i++)
         s += (i ? "," : " ") + std::string(kScreenName[(int)stack_[i].screen]);
-    bool settled = !busy() && tm_.to < 0 && !rm_.on && !scroll_.moving() && !answering(now);
+    bool settled =
+        !busy() && tm_.to < 0 && rv_.to < 0 && !rm_.on && !pm_.on && !devs_move(now) &&
+        !scroll_.moving() && !answering(now);
     char b[224];
     snprintf(b, sizeof b, " move %s at %lld end %lld track at %lld end %lld answer %d scroll %lld moving %d settled %d",
              kKindName[(int)move_.kind], (long long)move_.at, (long long)move_.end, (long long)tm_.at,
              (long long)tm_.end, (int)answering(now), (long long)scroll_.pos(), (int)scroll_.moving(), (int)settled);
-    return s + b;
+    return s + b + (viewing() ? " view " + std::to_string(vent_.key) : std::string()) +
+           (bshow_.on ? " bar " + std::to_string(bshow_.key) : std::string());
 }
 #endif
+
+std::string Style::keys_line() const
+{
+    const Roles& r = roles_;
+    char pick[16] = "none";
+    for (const KeyPick& p : picks_)
+        if (tint_art_ && p.seen && p.art == tint_art_ && !p.absent)
+            snprintf(pick, sizeof pick, "%06x", (unsigned)key_hex(p.lab));
+    uint32_t fill = r.fill_a >= 256 ? r.fill : mix(r.fill, (r.fill_a * 100 + 128) / 256, r.rail);
+    char b[384];
+    snprintf(b, sizeof b,
+             "%s %s %s cover %016llx pick %s dark %06x text2 %06x line %06x track %06x key %06x rail %06x card %06x "
+             "toast %06x accent %06x lit %06x onkey %06x artist %06x fill %06x seek %06x onkey/fill %.2f "
+             "seek/accent %.2f seek/dark %.2f",
+             scheme_ == ColorScheme::Teal ? "teal" : "red", black_ ? "black" : "gray", dynamic_ ? "on" : "off",
+             (unsigned long long)tint_art_, pick, (unsigned)r.dark, (unsigned)r.text2, (unsigned)r.line,
+             (unsigned)r.track, (unsigned)r.key, (unsigned)r.rail, (unsigned)r.card, (unsigned)r.toast,
+             (unsigned)r.accent, (unsigned)r.on_accent, (unsigned)r.on_key, (unsigned)r.toast_sub, (unsigned)fill,
+             (unsigned)r.seek_fill, key_contrast(r.on_key, fill), key_contrast(r.seek_fill, r.accent),
+             key_contrast(r.seek_fill, r.dark));
+    return b;
+}
 
 bool Style::idles() const
 {
@@ -1316,17 +4656,47 @@ void Style::idle_step(int64_t now)
 
 void Style::settle()
 {
-    if (stack_.size() > 1 && stack_.back().move == Move::Leaving)
+    if (viewing() && vent_.move == Move::Leaving) {
+        view_out_ = (uint32_t)vent_.key;
+        vent_ = Entry{};
+        vback_.clear();
+    }
+    if (viewing() && vent_.move == Move::Entering) {
+        view_in_ = (uint32_t)vent_.key;
+        log_info("funeos: style view settle %u\n", (unsigned)view_in_);
+    }
+    vent_.move = Move::Rest;
+    home_back(!sw_.taken);
+    if (sw_.taken)
+        stack_.erase(stack_.begin() + sw_.goal + 1, stack_.end());
+    else if (stack_.size() > 1 && stack_.back().move == Move::Leaving)
         stack_.pop_back();
     for (Entry& e : stack_)
         e.move = Move::Rest;
+    sw_ = SwipeRun{};
+}
+
+void Style::home_back(bool kept)
+{
+    if (home_pos_ >= 0 && kept && !stack_.empty())
+        stack_[0].scroll = home_pos_;
+    home_pos_ = -1;
 }
 
 void Style::cut()
 {
     scrub_arm_ = scrub_on_ = false;
     scrub_out_ = -1;
-    scrub_snap_.reset();
+    scrub_drop();
+    mp_ = MapScrub{};
+    curve_land(frame_now_);
+    if (side_warm(frame_now_))
+        narrow_drop();
+    if (narrow_ >= 0) {
+        sides_[narrow_].narrow = false;
+        narrow_ = -1;
+        menu_out(frame_now_);
+    }
     if (sides_[front_].screen < 0) {
         settle();
         move_ = PageMove{};
@@ -1340,6 +4710,9 @@ void Style::cut()
         move_.to = 1 - front_;
     }
     move_.kind = Kind::None;
+    move_.pic = false;
+    move_.land = -1;
+    move_.words = 0;
     move_.at = move_.end = -1;
     move_.cut = true;
     mark_at_ = -1;
@@ -1362,24 +4735,31 @@ void Style::land(int64_t now)
         return;
     if (tm_.at >= 0)
         track_land(now);
-    if (running() && move_.kind == Kind::Grow && sides_[move_.to].screen == (int)Screen::Np && veil_to_ > 0 &&
-        !flight_veiled()) {
+    if (running() && move_.kind == Kind::Push &&
+        sides_[move_.to].screen == (int)Screen::Np && veil_to_ > 0 && !flight_veiled()) {
         veil_from_ = 0;
         veil_at_ = now;
     }
+    bool stays = sw_.goal >= 0 && !sw_.taken;
     settle();
     home_hold_ = HomeHold{};
     recent_end();
-    front_ = move_.to;
-    press_row_ = -1;
-    scroll_to_front(false);
+    pins_end();
+    front_ = stays ? front_ : move_.to;
+    mark_at_ = stays ? mark_at_ : -1;
+    sq_src_ = -1;
+    if (fold_.on && fold_.v.side != front_)
+        fold_drop();
+    press_drop();
+    if (!stays)
+        scroll_to_front(false);
     sides_[1 - front_] = Side{};
     move_ = PageMove{};
     thaw();
     Side& sd = sides_[front_];
     if (sd.screen >= 0 && sd.shared != shared_gen_) {
-        bump(pl_[front_], kScreen);
-        bump(pl_[pl_of((uint16_t)(kStyL0 + front_))], kScreen);
+        bump_page_ink(front_);
+        bump_rows_ink(front_);
         sd.shared = shared_gen_;
     }
     landed_ = true;
@@ -1387,23 +4767,42 @@ void Style::land(int64_t now)
     log_info("funeos: style landed %d at %lld\n", (int)stack_.back().screen, (long long)now);
 }
 
-void Style::push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring, Hit hit)
+void Style::push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring, Hit hit, bool carry)
 {
     bool lists = s == Screen::Playlists || s == Screen::Playlist;
     if ((!home_.lists && lists) || (!home_.books && s == Screen::Audiobooks))
         return;
+    if (viewing()) {
+        log_info("funeos: style push %d refused under view %u\n", (int)s, (unsigned)vent_.key);
+        return;
+    }
     land(now);
     cover(front_);
     scroll_.stop();
     stack_.push_back({s, item, key_of(s, item), PageId::Hub, false, Move::Entering});
-    ask(from.empty() ? Kind::Bands : Kind::Grow, now);
-    if (from.empty())
+    const Snapshot* sn = lib_.snap.get();
+    bool plain = s == Screen::ArtistAlbums && !carry && sn && artist_row(*sn, lib_.artists.get(), item) &&
+                 !tiles_.photo_id(artist_key(artist_name(*sn, item)));
+    bool shows = false;
+    Rect mid = from;
+    if (carry) {
+        bool same = s == Screen::Np ? !prov_on_ || prov_.album == shown_.album : item == shown_.album;
+        from = same ? playing_cover(front_, shows) : Rect{};
+        hit = sides_[front_].screen == (int)Screen::Home ? Hit::Hero : hit;
+    }
+    ask(Kind::Push, now);
+    if (carry)
+        move_.tile = std::clamp((mid.y0 + mid.y1) / 2, px_of(tok::rail_statusH), kPortraitH - 1);
+    if (from.empty() || plain)
         return;
+    ring = carry ? shows : ring;
     bool np = s == Screen::Np;
+    move_.pic = true;
     move_.src = from;
     move_.hit = hit;
     move_.dst = np ? np_art() : hero_art();
     move_.cell = np ? kCellNp : kCellAlbum;
+    move_.face = s == Screen::ArtistAlbums && !carry;
     move_.ring = ring;
 }
 
@@ -1411,6 +4810,10 @@ void Style::open(Screen s, uint32_t item, int64_t now)
 {
     bool ring = false;
     Rect from = s == Screen::Np ? playing_cover(front_, ring) : Rect{};
+    if (s == Screen::Np && from.empty()) {
+        push_move(Screen::Np, kNone, now, play_span(), false, Hit::None, true);
+        return;
+    }
     push_move(s, item, now, from, ring, sides_[front_].screen == (int)Screen::Home ? Hit::Hero : Hit::None);
 }
 
@@ -1420,11 +4823,11 @@ Rect Style::playing_cover(int side, bool& ring) const
     ring = false;
     if (!shown_.now.valid)
         return {};
+    if (sd.screen == (int)Screen::Home && nine_on())
+        return {};
     if (sd.screen == (int)Screen::Home) {
-        Rect a = hero_art(), at = home_drawn(sd, a);
-        ring = !(shown_.now.phone && !shown_.now.phone_key) && !cells_[hero_cell_[0]].lost &&
-               at.y1 - at.y0 == a.y1 - a.y0;
-        return ring ? at : Rect{};
+        ring = !(shown_.now.phone && !shown_.now.phone_key) && !cells_[hero_cell_[0]].lost;
+        return ring ? hero_art() : Rect{};
     }
     if (sd.screen == (int)Screen::Album)
         return sd.item == shown_.album ? hero_art() : Rect{};
@@ -1437,59 +4840,28 @@ Rect Style::playing_cover(int side, bool& ring) const
 void Style::rise(int side, int row)
 {
     Rect box, at;
-    if (move_.kind != Kind::Bands || move_.from != side || !label_at(side, row, box, at))
+    if (move_.kind != Kind::Push || move_.from != side)
         return;
-    move_.kind = Kind::Rise;
-    move_.layer = (uint16_t)(kStyL0 + side);
-    move_.box = box;
-    move_.src = at;
-}
-
-void Style::fall()
-{
-    const Side &b = sides_[move_.from], &a = sides_[move_.to];
-    Screen s = (Screen)b.screen, under = (Screen)a.screen;
-    int row = -1;
-    if (under == Screen::Home) {
-        for (int i = 0; i < home_rows(); i++)
-            if (home_at(i) < (int)std::size(kHomeScreens) && kHomeScreens[home_at(i)] == s)
-                row = i;
-    } else if (under == Screen::Music) {
-        for (int i = 0; i < (int)std::size(kMusicScreens); i++)
-            if (kMusicScreens[i] == s)
-                row = i;
-    } else if (under == Screen::Artists && s == Screen::ArtistAlbums) {
-        for (int r = first_row(a), n = rows_shown(a); r < n; r++)
-            if (artist_at((uint32_t)r) == b.item)
-                row = r;
-    } else if (under == Screen::Genres && s == Screen::GenreAlbums) {
-        row = (int)b.item;
-    } else if (under == Screen::Folders && s == Screen::Folders && a.lib.folders && a.lib.folders->count()) {
-        const Folders& f = *a.lib.folders;
-        row = (int)(b.item - f.dir(folder_of(f, a.item)).child);
-    }
-    Rect head = header_box(b), box, at;
-    if (row < 0 || head.empty() || !label_at(move_.to, row, box, at))
-        return;
-    move_.kind = Kind::Fall;
-    move_.layer = (uint16_t)(kStyL0 + move_.to);
-    move_.box = box;
-    move_.src = at;
-    move_.dst = head;
-    move_.count = count_box(b);
-    move_.empty = empty_box(b);
+    Rect r = label_at(side, row, box, at) ? at : row >= 0 ? press_rows(sides_[side], row) : Rect{};
+    move_.tile = r.empty() || move_.tile >= 0 ? move_.tile : std::clamp((r.y0 + r.y1) / 2, 0, kPortraitH - 1);
+    move_.row = row;
 }
 
 void Style::shrink()
 {
     const Side &b = sides_[move_.from], &a = sides_[move_.to];
     Screen s = (Screen)a.screen;
-    bool np = b.screen == (int)Screen::Np, ring = false;
-    const Cell& c = cells_[np ? np_cell_[0] : kCellAlbum];
+    bool np = b.screen == (int)Screen::Np, ring = false, pin = false, face = face_side(b);
+    int row = -1;
+    const Cell& c = cells_[np ? np_flight() : face ? face_cell_ : kCellAlbum];
+    if (face && (!face_own(b) || face_box(b).y0 < px_of(tok::rail_statusH)))
+        return;
     if (!c.art || c.lost || (np && shown_.now.phone && !shown_.now.phone_key) ||
         (b.screen == (int)Screen::Album && (c.id != b.item || c.track)))
         return;
     bool pl = a.lib.snap && a.lib.lists && a.item < a.lib.lists->lists.size();
+    int land = kCellAlbum;
+    auto row_cell = [&a](int r) { return a.cell[r % kArtSlots]; };
     Rect to;
     Item it;
     if (np && s == Screen::Playlist) {
@@ -1497,38 +4869,198 @@ void Style::shrink()
             to = hero_art();
     } else if (np && s == Screen::Songs) {
         for (int r = first_row(a), n = rows_shown(a); shown_.now.valid && to.empty() && r < n; r++)
-            if (list_item(a, r, it) && it.track == shown_.now.track)
+            if (list_item(a, r, it) && it.track == shown_.now.track) {
                 to = row_art(a, r);
+                land = row_cell(r);
+                row = r;
+            }
     } else if (np) {
         to = playing_cover(move_.to, ring);
+        land = s == Screen::Home ? hero_cell_[0] : ring ? row_cell(a.ring_row) : land;
     } else if (b.screen == (int)Screen::Album && (s == Screen::Albums || s == Screen::Audiobooks ||
                                                   s == Screen::ArtistAlbums || s == Screen::GenreAlbums)) {
         for (int r = first_row(a), n = rows_shown(a); to.empty() && r < n; r++)
             if (list_item(a, r, it) && it.album == b.item) {
                 to = row_art(a, r);
                 ring = a.rings && a.ring_row == r;
+                land = row_cell(r);
+                row = r;
             }
     } else if (b.screen == (int)Screen::Playlist && s == Screen::Playlists && (int)b.item >= first_row(a) &&
                (int)b.item < rows_shown(a)) {
         to = row_art(a, (int)b.item);
+        land = row_cell((int)b.item);
+        row = (int)b.item;
+    } else if (b.screen == (int)Screen::Album && s == Screen::Np && shown_.now.valid && b.item == shown_.album) {
+        to = np_art();
+        land = np_cell_[0];
+    } else if (b.screen == (int)Screen::Album && s == Screen::Home) {
+        for (int k = 0, both = 2 * kRecentCells; k < 2 * both && to.empty(); k++) {
+            int i = k % kRecentCells;
+            pin = k % both < kRecentCells;
+            const HomeArt& h = covers(pin)[(size_t)i];
+            Rect r = home_drawn(a, cover_art(pin, i));
+            if (h.thing == Thing::Album && h.id == b.item && (k >= both || same_cell(h, home_src_)) &&
+                r.x1 - r.x0 == kRecentSide && r.y1 - r.y0 == kRecentSide) {
+                to = r;
+                land = cell_of(h);
+            }
+        }
+    } else if (face && s == Screen::Artists) {
+        for (int r = first_row(a), n = rows_shown(a); to.empty() && r < n; r++)
+            if (list_item(a, r, it) && it.artist == b.item) {
+                to = row_art(a, r);
+                land = row_cell(r);
+                row = r;
+            }
+    } else if (face && s == Screen::Home) {
+        for (int i = 0; i < kRecentCells && to.empty(); i++) {
+            const HomeArt& h = shown_.home.pins[(size_t)i];
+            Rect r = home_drawn(a, pin_art(i));
+            pin = h.thing == Thing::Artist && h.id == b.item && cell_of(h) >= 0 &&
+                  r.x1 - r.x0 == kRecentSide && r.y1 - r.y0 == kRecentSide;
+            to = pin ? r : Rect{};
+            land = pin ? cell_of(h) : land;
+        }
+    } else if (b.screen == (int)Screen::Album && heard_side(a)) {
+        for (int i = 0, n = heard_count(heard_); i < n && to.empty(); i++)
+            if (const HomeArt& h = heard_[(size_t)i]; h.thing == Thing::Album && h.id == b.item && cell_of(h) >= 0) {
+                to = heard_whole(a, i);
+                land = cell_of(h);
+            }
     }
     if (to.empty())
         return;
-    move_.kind = Kind::Shrink;
+    move_.pic = true;
+    move_.land = land;
+    move_.row = row;
     move_.src = to;
-    move_.hit = s == Screen::Home ? Hit::Hero : Hit::None;
-    move_.dst = np ? np_art() : hero_art();
+    move_.hit = s != Screen::Home ? Hit::None : np ? Hit::Hero : pin ? Hit::Pin : Hit::Recent;
+    move_.dst = np ? np_art() : face ? face_box(b) : hero_art();
     move_.cell = np ? kCellNp : kCellAlbum;
+    move_.face = face;
     move_.ring = ring;
 }
 
-bool Style::play_now(const Side& sd, int row, Now& out) const
+bool Style::fold_cover(uint32_t album) const
+{
+    if (!fold_.on || album == kNone)
+        return false;
+    const Side& sd = sides_[fold_.v.side];
+    const Snapshot* s = sd.lib.snap.get();
+    if (const HomeArt& h = fold_.v.held.art; fold_home())
+        return !h.track() ? !h.photo && h.pic() == album
+                          : s && h.id < s->tracks() && s->track(h.id).album == album;
+    Item it;
+    return art_list(sd) && list_item(sd, fold_.v.held.n, it) && !it.photo && it.album == album;
+}
+
+bool Style::hold_take(bool live, int64_t now, Verbs& out)
+{
+    Target t = hold_t_;
+    hold_clear();
+    out = Verbs{};
+    held_set_on_ = false;
+    const Side& sd = sides_[front_];
+    bool cover = home_cover(t.hit);
+    if (!live || !down_ || busy() || fold_.on || sd.screen < 0 || (cover && !covers_calm())) {
+        log_info("funeos: style move rowfold hold cleared at %lld live %d down %d\n", (long long)now, (int)live,
+                 (int)down_);
+        return false;
+    }
+    dev_did(DevDid::Hold, DevZone::Page, now);
+    int rx0 = px_of(tok::rail_x0);
+    out.screen = (Screen)sd.screen;
+    out.item = sd.item;
+    out.held = t;
+    out.lib = sd.lib;
+    out.side = front_;
+    out.scroll = sd.scroll;
+    if (cover) {
+        const HomeArt* h = cover_of(t.hit, t.n);
+        if (!h || !(*h == t.art) || t.art.id == kNone)
+            return false;
+        Rect a = cover_art(sd, t.hit, t.n);
+        int s = px64(sd.scroll);
+        out.drawn = {kScreen.x0, a.y0 - s, rx0, a.y1 - s};
+        out.thing = t.art.thing;
+        out.id = t.art.id;
+        return true;
+    }
+    if (t.hit == Hit::Next) {
+        const Now& n = slots_[line_slot_].now;
+        if (!np_side(sd) || row_heard(n, t.n) || tm_.to >= 0 || rv_.to >= 0 || t.n < 0 || t.n >= kNextRows ||
+            !row_song(n, t.n) ||
+            n.ahead[t.n].track != t.song)
+            return false;
+        out.drawn = next_drawn(t.n, now);
+        out.thing = Thing::Song;
+        out.id = t.song;
+        out.item = (uint32_t)t.n;
+        return true;
+    }
+    Item it;
+    if (t.hit != Hit::Row || !list_item(sd, t.n, it) || (down_id_ && row_mark(sd, t.n) != down_id_))
+        return false;
+    out.drawn = {kScreen.x0, top_of(sd, t.n), rx0, top_of(sd, t.n + 1)};
+    switch (out.screen) {
+    case Screen::Albums:
+    case Screen::Audiobooks:
+    case Screen::ArtistAlbums:
+    case Screen::GenreAlbums:
+        out.thing = it.tracked ? Thing::Song : Thing::Album;
+        out.id = it.tracked ? it.track : it.album;
+        break;
+    case Screen::Artists:
+        out.thing = Thing::Artist;
+        out.id = artist_at((uint32_t)t.n);
+        break;
+    case Screen::Songs:
+    case Screen::Album:
+    case Screen::Playlist:
+        out.thing = Thing::Song;
+        out.id = it.track;
+        break;
+    case Screen::Folders:
+        if (it.tracked) {
+            out.thing = Thing::Song;
+            out.id = it.track;
+        } else if (sd.lib.folders && sd.lib.folders->count()) {
+            const Folders& f = *sd.lib.folders;
+            out.thing = Thing::Folder;
+            out.id = f.dir(folder_of(f, sd.item)).child + (uint32_t)t.n;
+        }
+        break;
+    case Screen::Genres:
+        out.thing = Thing::Genre;
+        out.id = (uint32_t)t.n;
+        break;
+    case Screen::Playlists:
+        out.thing = Thing::List;
+        out.id = (uint32_t)t.n;
+        break;
+    case Screen::Shared:
+        if (const std::vector<SetRow>* rows = rows_at(sd); rows && t.n >= 0 && t.n < (int)rows->size()) {
+            const SetRow& r = (*rows)[(size_t)t.n];
+            held_set_ = {r.key, r.svc};
+            held_set_on_ = true;
+        }
+        break;
+    default:
+        break;
+    }
+    if (out.id == kNone)
+        out.thing = Thing::None;
+    return out.thing != Thing::None;
+}
+
+bool Style::play_now(const Side& sd, int row, Now& out, uint32_t track) const
 {
     const Snapshot* s = sd.lib.snap.get();
     Item it;
-    bool home = sd.screen == (int)Screen::Home;
+    bool home = play_ask_.screen == Screen::Home || track != kNone;
     if (home)
-        it.track = play_ask_.item;
+        it.track = track != kNone ? track : play_ask_.item;
     if (!s || (!home && !list_item(sd, row, it)) || it.track >= s->tracks())
         return false;
     const LibTrack& tr = s->track(it.track);
@@ -1542,43 +5074,89 @@ bool Style::play_now(const Side& sd, int row, Now& out) const
         out.album_title = s->str(s->album(out.album).title);
     out.dur_ms = tr.dur_ms;
     bool book = (Screen)sd.screen == Screen::Album && s->book_album(sd.item);
-    for (int r = row + 1, k = 0, n = home ? 0 : list_size(sd); !book && k < 2 && r < n; r++) {
+    int64_t off = 0;
+    out.next_timed = tr.dur_ms > 0;
+    for (int r = row + 1, k = 0, n = home ? 0 : list_size(sd); !book && !play_ask_.shuffle && k < kNextFed && r < n;
+         r++) {
         if (!list_item(sd, r, it) || it.track >= s->tracks())
             continue;
         if (!k)
             out.next = it.track;
-        out.queue[k++] = it.title;
+        const LibTrack& nt = s->track(it.track);
+        NextRow& w = out.ahead[k++];
+        w.track = it.track;
+        w.title = s->str(nt.title);
+        w.artist = s->str(nt.artist);
+        w.timed = off >= 0;
+        w.offset = std::max<int64_t>(off, 0);
+        off = off >= 0 && nt.dur_ms > 0 ? off + nt.dur_ms : -1;
+        out.next_n = k;
     }
     return true;
 }
 
-void Style::open_play(uint32_t id, int64_t now)
+void Style::open_play(uint32_t id, int64_t now, uint32_t track)
 {
     const Side& sd = sides_[front_];
     prov_id_ = id;
     int row = (int)play_ask_.row;
-    prov_on_ = play_now(sd, row, prov_);
+    prov_on_ = play_now(sd, row, prov_, track);
     prov_.at = now;
     prov_from_ = now_.valid ? now_.track : kNone;
     Screen s = (Screen)sd.screen;
+    if (play_ask_.thing != Thing::None && fold_side(front_) && !fold_.stay && s != Screen::Np) {
+        fx g = fold_g(now);
+        Rect cover = prov_on_ && fold_cover(prov_.album) ? fold_art() : Rect{}, b;
+        if (!cover.empty())
+            push_move(Screen::Np, kNone, now, cover, false, Hit::None);
+        else if (verb_band(now, b))
+            push_move(Screen::Np, kNone, now, fold_map(b, now), false, Hit::None, true);
+        if (!busy())
+            return;
+        fold_.g0 = g;
+        fold_.stay = true;
+        log_info("funeos: style move rowfold play %s track %u at %lld\n", cover.empty() ? "carry" : "grow",
+                 (unsigned)track, (long long)now);
+        if (s == Screen::Home && sides_[move_.from].screen == (int)Screen::Home) {
+            HeroSrc h = hero_src();
+            home_hold_ = {h.slot, h.cell, veil(now)};
+        }
+        return;
+    }
+    bool library = play_ask_.shuffle && play_ask_.screen == Screen::Home;
     Rect hero = hero_art(), from;
     if (s == Screen::Album)
         from = hero;
     else if (s == Screen::Playlist && prov_on_ && sd.lib.snap && sd.lib.lists && sd.item < sd.lib.lists->lists.size() &&
              prov_.album == list_album(*sd.lib.snap, sd.lib.lists->lists[sd.item]))
         from = hero;
-    else if (s == Screen::Songs && row >= first_row(sd) && row < rows_shown(sd))
+    else if (!library && s == Screen::Songs && row >= first_row(sd) && row < rows_shown(sd))
         from = row_art(sd, row);
-    else if (s == Screen::Home) {
-        RecentPart parts[kRecentDraws];
-        int hits = 0;
-        for (int i = 0, n = recent_parts(now, parts); i < n; i++)
-            if (parts[i].song == play_ask_.item && hits++ == 0)
-                from = parts[i].scale == kOne ? home_drawn(sd, parts[i].at) : Rect{};
-        if (hits != 1 || from.x1 - from.x0 != kRecentSide || from.y1 - from.y0 != kRecentSide)
-            from = {};
+    else if (!library && s == Screen::Home)
+        from = recent_whole(play_ask_.pin, Thing::Song, play_ask_.item, now);
+    else if (!library && play_ask_.heard && heard_side(sd))
+        from = heard_whole(sd, row);
+    if (std::exchange(menu_carry_, false) && menu_up(now) && s != Screen::Np) {
+        Rect tile = tile_rect(wh_.lit, now);
+        bool carry = library || from.empty();
+        narrow_front();
+        menu_out(now);
+        if (carry) {
+            push_move(Screen::Np, kNone, now, tile, false, Hit::None, true);
+        } else {
+            push_move(Screen::Np, kNone, now, from, false, Hit::None);
+            move_.sq = true;
+        }
+    } else if (s != Screen::Np) {
+        bool row_down = !library && press_.row == row && press_.side == front_ && press_.out < 0;
+        Rect band = from.empty() && row_down ? press_rows(sd, row) : Rect{};
+        if (!band.empty())
+            push_move(Screen::Np, kNone, now, band, false, Hit::None, true);
+        else
+            push_move(Screen::Np, kNone, now, from, false, s == Screen::Home ? Hit::Recent : Hit::None);
+        if (!library && !play_ask_.shuffle && (s == Screen::Songs || s == Screen::Album || s == Screen::Playlist))
+            rise(move_.from, row);
     }
-    push_move(Screen::Np, kNone, now, from, false, s == Screen::Home ? Hit::Recent : Hit::None);
     if (s == Screen::Home && sides_[move_.from].screen == (int)Screen::Home) {
         HeroSrc h = hero_src();
         home_hold_ = {h.slot, h.cell, veil(now)};
@@ -1587,17 +5165,39 @@ void Style::open_play(uint32_t id, int64_t now)
 
 std::vector<PageId> Style::leave(int64_t now)
 {
+    if (viewing()) {
+        log_info("funeos: style leave refused under view %u\n", (unsigned)vent_.key);
+        return {};
+    }
     if (busy() && stack_.back().move == Move::Leaving)
         return {};
-    land(now);
+    if (sw_.goal < 0 || sw_.goal != depth() - 2)
+        land(now);
     if (stack_.size() < 2)
         return {};
+    if (drawn_ || sw_.goal >= 0) {
+        if (sw_.goal < 0)
+            swipe_begin(SwipeSide::Left, px_of(tok::rail_headerBaseline), depth() - 2, now);
+        return swipe_take(now);
+    }
     Entry& top = stack_.back();
     top.move = Move::Leaving;
     ask(Kind::Back, now);
-    if (!top.shared)
+    if (!top.shared || depth_of(top.page) + 1 < depth())
         return {};
     return {top.page};
+}
+
+std::vector<PageId> Style::leave_all(int64_t now)
+{
+    if (!viewing() && stack_.back().shared && stack_.back().move != Move::Leaving) {
+        land(now);
+        PageId id = stack_.back().page;
+        stack_.erase(std::remove_if(stack_.begin() + 1, stack_.end() - 1,
+                                    [id](const Entry& e) { return e.shared && e.page == id; }),
+                     stack_.end() - 1);
+    }
+    return leave(now);
 }
 
 int Style::rest_ids(uint16_t* out) const
@@ -1608,7 +5208,10 @@ int Style::rest_ids(uint16_t* out) const
     out[1] = (uint16_t)(kStyL0 + front_);
     out[2] = kStyT;
     out[3] = kStyText2;
-    return 4;
+    int n = 4;
+    if (pr_.laid)
+        out[n++] = kStyD;
+    return n;
 }
 
 int Style::move_ids(uint16_t* out) const
@@ -1619,10 +5222,55 @@ int Style::move_ids(uint16_t* out) const
     if (busy()) {
         out[n++] = (uint16_t)(kStyP0 + move_.to);
         out[n++] = (uint16_t)(kStyL0 + move_.to);
+    } else if (narrow_ >= 0) {
+        out[n++] = (uint16_t)(kStyP0 + narrow_);
+        out[n++] = (uint16_t)(kStyL0 + narrow_);
+    } else if (pic_.on) {
+        out[n++] = (uint16_t)(kStyL0 + pic_.side);
     }
-    if ((busy() && (move_.kind == Kind::Grow || move_.kind == Kind::Shrink)) || tm_.to >= 0)
+    bool in = move_.kind == Kind::In;
+    if ((busy() && (move_.pic || sides_[move_.to].screen == (int)Screen::Np || heard_side(sides_[move_.to]) ||
+                    artist_side(sides_[move_.to]))) ||
+        tm_.to >= 0 || rv_.to >= 0 || in || covers_wait() || (!busy() && covers_side(sides_[front_])))
         out[n++] = kStyArt;
+    if (text2_waits() || in)
+        out[n++] = kStyText2;
     return n;
+}
+
+int Style::drag_ids(uint16_t* out) const
+{
+    if (!on())
+        return 0;
+    int n = 0, to = busy() ? move_.to : front_;
+    auto add = [&](uint16_t id) {
+        if (std::find(out, out + n, id) == out + n)
+            out[n++] = id;
+    };
+    if (pr_.laid && pr_.on)
+        add(kStyD);
+    if (pic_.on)
+        add((uint16_t)(kStyL0 + pic_.side));
+    for (int s : {to, front_}) {
+        add((uint16_t)(kStyL0 + s));
+        add((uint16_t)(kStyP0 + s));
+    }
+    add(kStyText2);
+    if (np_side(sides_[to]) || np_side(sides_[front_]) || rx_side(sides_[to]) || rx_side(sides_[front_]))
+        add(kStyT);
+    add(kStyArt);
+    return n;
+}
+
+bool Style::text2_waits() const
+{
+    uint32_t whole = pl_[kPlText2].whole;
+    bool press = press_.painted >= 0 && !press_.whole, sign = !sign_word_.empty() && whole < sign_ver_;
+    bool cols = cols_side(sides_[front_]) && ((cols_.pick >= 0 && whole < col_.text_ver[col_.slot]) ||
+                                              (col_.from >= 0 && whole < col_.text_ver[1 - col_.slot]));
+    bool form = form_.kind != Form::None && form_.kind != Form::Menu && form_.drawn &&
+                (form_.in_at < 0 || form_.swap);
+    return press || sign || cols || form;
 }
 
 int Style::depth_of(PageId id) const
@@ -1641,9 +5289,11 @@ bool Style::holds(Screen s) const
 std::vector<PageId> Style::drop_from(size_t at)
 {
     std::vector<PageId> out;
-    for (size_t i = at; i < stack_.size(); i++)
-        if (stack_[i].shared)
-            out.push_back(stack_[i].page);
+    for (size_t i = stack_.size(); i-- > at;) {
+        PageId id = stack_[i].page;
+        if (stack_[i].shared && (size_t)depth_of(id) >= at && std::find(out.begin(), out.end(), id) == out.end())
+            out.push_back(id);
+    }
     stack_.erase(stack_.begin() + (long)at, stack_.end());
     return out;
 }
@@ -1667,18 +5317,26 @@ std::vector<PageId> Style::up_home(int64_t now)
 {
     if (busy() && stack_.back().move == Move::Leaving)
         return {};
-    land(now);
+    if (sw_.goal != 0)
+        land(now);
     if (stack_.size() < 2)
         return {};
     log_info("funeos: style up home from depth %d at %lld\n", depth(), (long long)now);
+    if (drawn_ || sw_.goal == 0) {
+        if (sw_.goal != 0)
+            swipe_begin(SwipeSide::Bottom, kPortraitW / 2, 0, now);
+        return swipe_take(now);
+    }
     std::vector<PageId> out;
-    for (size_t i = 1; i + 1 < stack_.size(); i++)
-        if (stack_[i].shared)
+    for (size_t i = stack_.size() - 1; i-- > 1;)
+        if (stack_[i].shared && std::find(out.begin(), out.end(), stack_[i].page) == out.end())
             out.push_back(stack_[i].page);
     stack_.erase(stack_.begin() + 1, stack_.end() - 1);
     std::vector<PageId> top = leave(now);
-    out.insert(out.end(), top.begin(), top.end());
-    return out;
+    for (PageId id : out)
+        if (std::find(top.begin(), top.end(), id) == top.end())
+            top.push_back(id);
+    return top;
 }
 
 std::vector<PageId> Style::erase_from(PageId id)
@@ -1695,13 +5353,16 @@ std::vector<PageId> Style::erase_from(PageId id)
 
 std::vector<PageId> Style::remove(PageId id)
 {
-    size_t at = (size_t)depth_of(id);
-    if (at == stack_.size() || stack_[at].move == Move::Leaving)
-        return {};
-    bool shown = &stack_[at] == &dest();
+    auto of = [id](const Entry& e) { return e.shared && e.page == id && e.move != Move::Leaving; };
+    if (sw_.goal >= 0)
+        land(frame_now_);
+    bool shown = of(dest());
     if (shown)
         settle();
-    stack_.erase(stack_.begin() + (long)at);
+    size_t was = stack_.size();
+    stack_.erase(std::remove_if(stack_.begin() + 1, stack_.end(), of), stack_.end());
+    if (stack_.size() == was)
+        return {};
     if (shown) {
         cancel_touch();
         cut();
@@ -1719,19 +5380,106 @@ void Style::push_shared(PageId id, int64_t now)
     bool leaving = busy() && top.move == Move::Leaving && top.shared && top.page == id;
     if (holds(id) && !leaving)
         return;
-    if (now < 0) {
+    int row = now >= 0 && press_.lift >= 0 && press_.out < 0 && press_.side == front_ ? press_.row : -1;
+    if (viewing() && row >= 0 && vent_.move == Move::Rest && !busy()) {
+        vent_ = Entry{};
+        vback_.clear();
+        view_.open = false;
+    }
+    if (now < 0 || viewing()) {
         settle();
         cover(front_);
         cancel_touch();
-        stack_.push_back({Screen::Shared, kNone, 0, id, true});
+        stack_.push_back({Screen::Shared, first_item(id), 0, id, true});
         cut();
         return;
     }
     land(now);
     cover(front_);
     cancel_touch();
-    stack_.push_back({Screen::Shared, kNone, 0, id, true, Move::Entering});
-    ask(Kind::Bands, now);
+    stack_.push_back({Screen::Shared, first_item(id), 0, id, true, Move::Entering});
+    ask(Kind::Push, now);
+    if (row >= 0)
+        rise(front_, row);
+}
+
+std::vector<PageId> Style::replace_shared(PageId id, int64_t now)
+{
+    Entry& top = stack_.back();
+    if (std::find(std::begin(kSharedPages), std::end(kSharedPages), id) == std::end(kSharedPages) || !top.shared ||
+        top.move == Move::Leaving || viewing() || holds(id)) {
+        fprintf(stderr, "funeos: style replace %d refused over %d\n", (int)id, (int)top.page);
+        return {};
+    }
+    int row = press_.lift >= 0 && press_.out < 0 && press_.side == front_ ? press_.row : -1;
+    PageId was = top.page;
+    bool last = depth_of(was) + 1 >= depth();
+    land(now);
+    cancel_touch();
+    stack_.back() = {Screen::Shared, first_item(id), 0, id, true, Move::Entering};
+    ask(Kind::Push, now);
+    if (row >= 0)
+        rise(front_, row);
+    log_info("funeos: style replace %d by %d row %d at %lld\n", (int)was, (int)id, row, (long long)now);
+    if (!last)
+        return {};
+    return {was};
+}
+
+void Style::push_pivot(int p, int64_t now)
+{
+    const Entry& top = stack_.back();
+    PageId id = top.page;
+    if (!top.shared || page_slot(id) < 0 || top.item != kNone || p < 0 ||
+        (size_t)p >= model(id).rows.size() || viewing() || (busy() && top.move == Move::Leaving)) {
+        fprintf(stderr, "funeos: style pivot push %d refused over %d item %u\n", p, (int)id, (unsigned)top.item);
+        return;
+    }
+    int row = page_side(sides_[front_], id) && sides_[front_].item == kNone ? pivot_row((uint32_t)p, id) : -1;
+    if (now < 0) {
+        settle();
+        cover(front_);
+        cancel_touch();
+        stack_.push_back({Screen::Shared, (uint32_t)p, 0, id, true});
+        cut();
+        return;
+    }
+    land(now);
+    cover(front_);
+    cancel_touch();
+    stack_.push_back({Screen::Shared, (uint32_t)p, 0, id, true, Move::Entering});
+    ask(Kind::Push, now);
+    if (row >= 0)
+        rise(front_, row);
+    log_info("funeos: style pivot push %d row %d at %lld\n", p, row, (long long)now);
+}
+
+void Style::replace_pivot(int p, int64_t now)
+{
+    const Entry& top = stack_.back();
+    PageId id = top.page;
+    if (!top.shared || page_slot(id) < 0 || top.item == kNone || p < 0 || (size_t)p >= model(id).rows.size() ||
+        top.item == (uint32_t)p || top.move == Move::Leaving || viewing()) {
+        fprintf(stderr, "funeos: style pivot replace %d refused over %d item %u\n", p, (int)id, (unsigned)top.item);
+        return;
+    }
+    land(now);
+    cancel_touch();
+    stack_.back() = {Screen::Shared, (uint32_t)p, 0, id, true, Move::Entering};
+    ask(Kind::Push, now);
+    log_info("funeos: style pivot replace %d at %lld\n", p, (long long)now);
+}
+
+void Style::enter_pivot(int p)
+{
+    PageId id = stack_.back().page;
+    if (!stack_.back().shared || stack_.back().move != Move::Entering || page_slot(id) < 0 ||
+        stack_.back().item != kNone || p < 0 || (size_t)p >= model(id).rows.size()) {
+        fprintf(stderr, "funeos: style pivot enter %d refused over %d\n", p, (int)id);
+        return;
+    }
+    stack_.back().move = Move::Rest;
+    stack_.push_back({Screen::Shared, (uint32_t)p, 0, id, true, Move::Entering});
 }
 
 uint32_t Style::artist_at(uint32_t row) const
@@ -1760,6 +5508,25 @@ uint64_t Style::key_of(Screen s, uint32_t item) const
         return lib_.folders && item < lib_.folders->count() ? hash64(lib_.folders->path(item)) : 0;
     default:
         return 0;
+    }
+}
+
+SetRef Style::set_ref(Thing t, uint32_t id) const
+{
+    switch (t) {
+    case Thing::Album:
+    case Thing::Book:
+        return {t, key_of(Screen::Album, id)};
+    case Thing::Artist:
+        return {t, key_of(Screen::ArtistAlbums, id)};
+    case Thing::Genre:
+        return {t, key_of(Screen::GenreAlbums, id)};
+    case Thing::List:
+        return {t, key_of(Screen::Playlist, id)};
+    case Thing::Folder:
+        return {t, key_of(Screen::Folders, id)};
+    default:
+        return {};
     }
 }
 
@@ -1807,9 +5574,8 @@ void Style::refind(int64_t now)
             continue;
         }
         uint32_t at = item_of(e.screen, e.key);
-        if (at == kNone && i + 1 == stack_.size() && drawn_ && primed_) {
-            e.move = Move::Leaving;
-            ask(Kind::Back, now);
+        if (at == kNone && i + 1 == stack_.size() && drawn_ && primed_ && !viewing()) {
+            leave(now);
             log_info("funeos: style refind leaves %d at %lld\n", (int)e.screen, (long long)now);
             break;
         }
@@ -1833,7 +5599,7 @@ bool Style::list() const
 bool Style::art_list(const Side& sd) const
 {
     Screen s = (Screen)sd.screen;
-    return sd.screen >= 0 && (s == Screen::Albums || s == Screen::Artists || s == Screen::Songs ||
+    return sd.screen >= 0 && (s == Screen::Albums || s == Screen::Artists || s == Screen::Songs || queue_list(sd) ||
                               s == Screen::Playlists || s == Screen::Audiobooks || s == Screen::ArtistAlbums ||
                               s == Screen::GenreAlbums);
 }
@@ -1842,32 +5608,77 @@ bool Style::text_list(const Side& sd) const
 {
     Screen s = (Screen)sd.screen;
     return sd.screen >= 0 && (s == Screen::Music || s == Screen::Genres || s == Screen::Folders ||
-                              s == Screen::Album || s == Screen::Playlist);
+                              s == Screen::Album || s == Screen::View || set_page(sd) ||
+                              sign_page(sd));
 }
 
 int Style::row_top(const Side& sd, int row) const
 {
+    int ctl = ctl_h(sd);
+    if (queue_list(sd))
+        return px_of(tok::rail_trackTop) + ctl + row * kNextRowH;
+    if (int n = (int)sd.artist_tops.size() - 1; artist_side(sd))
+        return face_end(sd) + ctl + (n < 0 ? 0 : sd.artist_tops[(size_t)std::clamp(row, 0, n)]) +
+               std::max(row - std::max(n, 0), 0) * px_of(tok::rail_textPitch);
     if (art_list(sd))
-        return px_of(tok::rail_artTop) + row * px_of(tok::rail_artPitch);
-    if ((Screen)sd.screen == Screen::Album || (Screen)sd.screen == Screen::Playlist)
-        return px_of(tok::rail_trackTop) + row * px_of(tok::rail_trackPitch);
-    return px_of(tok::rail_textTop) + row * px_of(tok::rail_textPitch);
+        return px_of(tok::rail_artTop) + ctl + row * px_of(tok::rail_artPitch);
+    if (pick_side(sd))
+        return px_of(tok::rail_pickTop) + row * (kPickSide + px_of(tok::rail_pickGap));
+    if ((Screen)sd.screen == Screen::Album)
+        return px_of(tok::rail_trackTop) + ctl + row * px_of(tok::rail_trackPitch);
+    int top = rx_side(sd) ? kRxTop : cols_side(sd) ? cols_top() : px_of(tok::rail_textTop) + ctl;
+    if (dev_side(sd))
+        top += devs_h(frame_now_);
+    if (int n = (int)set_tops_.size() - 1; set_side(sd) && n >= 0)
+        return top + set_tops_[(size_t)std::clamp(row, 0, n)] + std::max(row - n, 0) * px_of(tok::rail_textPitch);
+    return top + row * px_of(tok::rail_textPitch);
 }
 
 int Style::rows_shown(const Side& sd) const
 {
-    int top = row_top(sd, 0), pitch = row_top(sd, 1) - top, span = kScreen.y1 + px64(sd.scroll) - top;
-    return std::min(list_size(sd), span > 0 ? (span + pitch - 1) / pitch : 0);
+    if (set_side(sd)) {
+        int foot = kScreen.y1 + px64(sd.scroll) - row_top(sd, 0);
+        int n = (int)(std::lower_bound(set_tops_.begin(), set_tops_.end(), foot) - set_tops_.begin());
+        return std::min(n, list_size(sd));
+    }
+    if (artist_side(sd)) {
+        int foot = kScreen.y1 + px64(sd.scroll) + face_pull(sd) - row_top(sd, 0);
+        int n = (int)(std::lower_bound(sd.artist_tops.begin(), sd.artist_tops.end(), foot) - sd.artist_tops.begin());
+        return std::min(n, list_size(sd));
+    }
+    int p = pins(sd), y1 = p ? notes_y1(sd) : kScreen.y1;
+    int top = row_top(sd, 0), pitch = row_top(sd, 1) - top, span = y1 + px64(sd.scroll) - top;
+    return std::min(list_size(sd) - p, span > 0 ? (span + pitch - 1) / pitch : 0);
 }
 
 pos64 Style::limit_of(const Side& sd) const
 {
     pos64 over = 0;
-    if (sd.screen == (int)Screen::Home)
-        over = home_end() - px_of(tok::rail_statusH);
-    else if (art_list(sd) || text_list(sd))
+    if (sd.screen == (int)Screen::Home) {
+        int h = !pm_.on ? block_h(shown_.home.pins) : pm_.step < 0 ? pm_.h0 : pm_.h1;
+        int rows = cover_rows(shown_.home.songs), end = home_end() + h;
+        int gap = px_of(tok::rail_recentPitch) - kRecentSide;
+        int foot = (rows ? recent_rect(end, kRecentAcross * (rows - 1)).y1 : end) + gap;
+        over = rows || h ? std::max(home_end() - px_of(tok::rail_homeItemsTop), foot - kScreen.y1) : 0;
+    } else if (pins(sd)) {
+        over = std::max(0, row_top(sd, list_size(sd) - pins(sd)) - notes_y1(sd));
+    } else if (heard_side(sd)) {
+        int gap = px_of(tok::rail_recentPitch) - kRecentSide;
+        over = std::max(0, heard_art(sd, kRecentAcross * std::max(cover_rows(heard_) - 1, 0)).y1 + gap - kScreen.y1);
+    } else if (art_list(sd) || text_list(sd)) {
         over = std::max(0, row_top(sd, list_size(sd)) - kScreen.y1);
+    }
     return (over << kFxBits) * kOne / ppu();
+}
+
+void Style::home_owe()
+{
+    if (busy() || sides_[front_].screen != (int)Screen::Home)
+        return;
+    if (drawn_)
+        home_lim_ = true;
+    else
+        scroll_to_front(true);
 }
 
 void Style::scroll_to_front(bool keep)
@@ -1877,14 +5688,15 @@ void Style::scroll_to_front(bool keep)
     if (!keep)
         scroll_.stop();
     scroll_.set_limit(lim);
-    pos64 deep = std_u(tok::motion_overscrollCapList), off = scroll_.pos();
+    pos64 deep = std_u(tok::motion_overscrollCap), off = scroll_.pos();
     keep = keep && (off == live || scroll_.flinging()) && off >= -deep && off <= lim + deep;
     pos64 at = keep && scroll_.returning() ? scroll_.pos() : std::clamp<pos64>(sd.scroll, 0, lim);
     if (at != sd.scroll) {
         sd.scroll = at;
-        bump(pl_[pl_of((uint16_t)(kStyL0 + front_))], kScreen);
+        bump_rows_ink(front_);
         sd.win = first_row(sd);
         sd.end = rows_shown(sd);
+        ring_keys(front_, false);
         ring_find(sd);
         if (art_list(sd))
             cells_for(front_);
@@ -1907,19 +5719,108 @@ void Style::settle_scroll()
     scroll_.stop();
     scroll_.set(std::clamp<pos64>(scroll_.pos(), 0, scroll_.limit()));
     drag_.reset();
-    press_row_ = -1;
+    press_cancel(frame_now_);
+}
+
+void Style::rows_ahead(const Side& sd, int first, int& lo, int& hi) const
+{
+    int n = list_size(sd), span = art_list(sd) ? kArtSlots : kTextSlots, back = art_list(sd) ? kArtAbove : kTextAbove;
+    lo = std::max(0, first - back);
+    hi = std::min(n, first + span - back);
+    if (!artist_side(sd))
+        return;
+    const std::vector<int>& at = sd.artist_lines;
+    lo = hi = std::clamp(first, 0, n);
+    while (lo > 0 && at[(size_t)first] - at[(size_t)lo - 1] <= kArtAbove)
+        lo--;
+    while (hi < n && at[(size_t)hi + 1] - at[(size_t)lo] <= kTextSlots)
+        hi++;
+}
+
+void Style::rows_got(const Side& sd, int& lo, int& hi) const
+{
+    lo = hi = 0;
+    if (sd.win >= 0 && sd.got_win == sd.win) {
+        lo = sd.got_lo;
+        hi = sd.got_hi;
+    } else if (sd.win >= 0) {
+        rows_ahead(sd, sd.win, lo, hi);
+    }
+}
+
+bool Style::rows_short(const Side& sd) const
+{
+    if (scrub_on_ || sd.keyed || sd.win < 0 || sd.got_win != sd.win)
+        return false;
+    int lo = 0, hi = 0;
+    rows_ahead(sd, sd.win, lo, hi);
+    return sd.got_lo > lo || sd.got_hi < hi;
+}
+
+void Style::rows_take(int side, int first, int lo, int hi)
+{
+    Side& sd = sides_[side];
+    bool art = art_list(sd) && !artist_side(sd);
+    int was_lo = 0, was_hi = 0;
+    rows_got(sd, was_lo, was_hi);
+    Rect in[kTextSlots];
+    int n = 0;
+    Pl& p = pl_[pl_of((uint16_t)(kStyL0 + side))];
+    bool known = sd.right_ver == p.ver;
+    for (int r = lo; r < hi; r++)
+        for (int l = 0; (r < was_lo || r >= was_hi) && l < row_quads(sd, r); l++) {
+            Rect s = row_slot(sd, r, l);
+            if (s.empty() || n == kTextSlots)
+                continue;
+            s.x0 = (art ? art_side_x(sd) : px_of(tok::rail_contentX0)) - kRowInk;
+            s.x1 = std::min(s.x1, px_of(tok::rail_x0));
+            in[n++] = s;
+            sd.right_w[r % kTextSlots] = sd.name_x[r % kTextSlots] = -1;
+        }
+    rows_bump(p, in, n, art);
+    if (known)
+        sd.right_ver = p.ver;
+    sd.got_win = first;
+    sd.got_lo = lo;
+    sd.got_hi = hi;
+}
+
+Rect Style::row_slot(const Side& sd, int row, int line) const
+{
+    if (artist_side(sd))
+        return text_slot((sd.artist_lines[(size_t)row] + line) % kTextSlots);
+    return art_list(sd) ? art_slot(row % kArtSlots) : text_row_slot(sd, row);
 }
 
 int Style::first_row(const Side& sd) const
 {
-    int pitch = row_top(sd, 1) - list_top(sd);
-    return std::clamp(px64(sd.scroll) / pitch, 0, list_size(sd));
+    if (set_side(sd)) {
+        int n = (int)(std::upper_bound(set_tops_.begin(), set_tops_.end(), px64(sd.scroll)) - set_tops_.begin());
+        return std::clamp(n - 1, 0, list_size(sd));
+    }
+    if (artist_side(sd)) {
+        int at = px64(sd.scroll) + list_top(sd) - row_top(sd, 0);
+        int n = (int)(std::upper_bound(sd.artist_tops.begin(), sd.artist_tops.end(), at) - sd.artist_tops.begin());
+        return std::clamp(n - 1, 0, list_size(sd));
+    }
+    int pitch = row_top(sd, 1) - row_top(sd, 0);
+    return std::clamp((px64(sd.scroll) - row_top(sd, 0) + list_top(sd)) / pitch, 0, list_size(sd));
 }
 
 int Style::list_size(const Side& sd) const
 {
     if ((Screen)sd.screen == Screen::ArtistAlbums)
-        return (int)sd.artist_albums.size();
+        return (int)sd.artist_rows.size();
+    if (set_page(sd) && sd.item == kNone)
+        return (int)model(sd).pivots.size();
+    if (set_page(sd))
+        return rows_at(sd) ? (int)rows_at(sd)->size() : 0;
+    if (sign_page(sd))
+        return sd.sign ? (int)sd.sign->parts.size() + pins(sd) : 0;
+    if (pick_side(sd))
+        return (pick_count(sd) + kPickAcross - 1) / kPickAcross;
+    if ((Screen)sd.screen == Screen::View)
+        return sd.view ? (int)sd.view->part_item.size() : 0;
     return art_list(sd) || text_list(sd) ? entries(sd.lib, (Screen)sd.screen, sd.item) : 0;
 }
 
@@ -1929,9 +5830,69 @@ std::string Style::album_info(const LibAlbum& al)
     return al.year ? std::to_string(al.year) + ", " + info : info;
 }
 
+void Style::set_value(const SetRow& r, Item& out) const
+{
+    out.value = r.value_given ? r.value : cased(r.value);
+    out.ink = r.pos < 0 || r.pos == r.zero ? 0 : bar_ink_ == r.key ? 2 : 1;
+}
+
+void Style::set_item(const Side& sd, const SetRow& r, Item& out) const
+{
+    out = Item{};
+    out.line = r.line;
+    out.title = r.title_given ? r.title : cased(r.title);
+    set_value(r, out);
+    if (set_side(sd)) {
+        out.head = r.key == kRowHead;
+        out.dim = !r.acts && !out.head;
+    }
+    if (r.value_cut)
+        out.value = value_fit(sd, out.title, out.value);
+}
+
 bool Style::list_item(const Side& sd, int row, Item& out) const
 {
     out = Item{};
+    if (sign_page(sd)) {
+        if (row < 0 || row >= list_size(sd))
+            return false;
+        out.line = !pinned(sd, row);
+        out.title = out.line ? sd.sign->parts[(size_t)row] : kWordCancel;
+        return true;
+    }
+    if (set_page(sd) || (Screen)sd.screen == Screen::View) {
+        if (row < 0 || row >= list_size(sd) || pick_side(sd))
+            return false;
+        if ((Screen)sd.screen == Screen::View) {
+            const View& v = *sd.view;
+            int i = view_item(sd, row);
+            if (i < 0) {
+                out.title = v.parts[(size_t)row];
+                out.line = !out.title.empty();
+                return true;
+            }
+            out.title = v.parts[(size_t)row];
+            out.value = view_row(sd, i) == row ? view_value(v, i) : std::string();
+            out.line = i < v.lead || (i < (int)v.lines.size() && v.lines[(size_t)i]);
+            out.marked = v.mark >= 0 && i == v.mark;
+            out.edit = !v.fields && v.edit >= 0 && i == v.edit;
+            if (!out.value.empty() && (size_t)i < v.value_given.size() && v.value_given[(size_t)i])
+                out.value = value_fit(sd, out.title, out.value);
+            if (const SetRow* q = set_row(sd, row); q && q->pos >= 0)
+                set_value(*q, out);
+        } else if (sd.item == kNone) {
+            const SetModel& m = model(sd);
+            int p = m.pivots[(size_t)row];
+            out.title = p >= 0 && (size_t)p < m.words.size() ? cased(m.words[(size_t)p]) : std::string();
+            if (p >= 0 && (size_t)p < m.states.size())
+                out.value = value_fit(sd, out.title, m.states[(size_t)p]);
+        } else {
+            set_item(sd, (*rows_at(sd))[(size_t)row], out);
+        }
+        if (sd.bare)
+            out.value.clear();
+        return true;
+    }
     const Lib& l = sd.lib;
     const Snapshot* s = l.snap.get();
     if (!s || row < 0 || row >= list_size(sd))
@@ -1964,6 +5925,8 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
         out.title = artist_name(*s, v);
         out.sub = count_label((uint32_t)albums.size(), "album", "albums");
         out.album = albums.empty() ? kNone : albums[0];
+        out.artist = v;
+        out.photo = tiles_.photo_id(artist_key(out.title));
         break;
     }
     case Screen::Songs: {
@@ -1999,7 +5962,11 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
     case Screen::ArtistAlbums:
     case Screen::GenreAlbums: {
         bool artist = (Screen)sd.screen == Screen::ArtistAlbums;
-        uint32_t a = artist ? sd.artist_albums[i] : l.genres->albums[sd.item][i];
+        if (song_row(sd, row)) {
+            track_row(sd.artist_rows[i].id, (uint32_t)sd.artist_rows[i].number);
+            break;
+        }
+        uint32_t a = artist ? sd.artist_rows[i].id : l.genres->albums[sd.item][i];
         const LibAlbum& al = s->album(a);
         out.title = s->str(al.title);
         out.sub = artist ? album_info(al) : s->str(al.artist);
@@ -2010,7 +5977,12 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
         uint32_t t = l.lists->lists[sd.item].tracks[i];
         if (t >= s->tracks())
             return false;
-        track_row(t, i + 1);
+        const LibTrack& tr = s->track(t);
+        out.title = s->str(tr.title);
+        out.sub = s->str(tr.artist);
+        out.time = format_time(tr.dur_ms);
+        out.album = tr.album < s->albums() ? tr.album : kNone;
+        out.track = t;
         break;
     }
     case Screen::Audiobooks: {
@@ -2018,6 +5990,12 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
         const LibAlbum& al = s->album(a);
         out.title = s->str(al.title);
         out.sub = al.count ? s->str(s->track(s->album_track(al.first)).artist) : "";
+        if (const BookPlace* b = book_at(a)) {
+            out.sub = al.count > 1 ? "Chapter " + std::to_string(b->chapter + 1) + " of " + std::to_string(al.count) +
+                                         ", "
+                                   : "At ";
+            out.sub += format_time(b->ms);
+        }
         out.album = a;
         break;
     }
@@ -2042,6 +6020,23 @@ bool Style::header(const Side& sd, std::string& word, std::string& count) const
     case Screen::Music:
         word = kWordMusic;
         return true;
+    case Screen::View:
+        if (!sd.view)
+            return false;
+        word = sd.view->title_given ? sd.view->title : cased(sd.view->title);
+        return true;
+    case Screen::Shared:
+        if (sign_page(sd) && sd.sign) {
+            word = sd.sign->title_given ? sd.sign->title : cased(sd.sign->title);
+            count = sign_word_;
+            return true;
+        }
+        if (!set_page(sd) || rx_side(sd) || (sd.item != kNone && sd.item >= model(sd).words.size()))
+            return false;
+        word = cased(sd.item != kNone ? model(sd).words[sd.item] : model(sd).title);
+        if (int only = model(sd).counted; only < 0 || sd.item == (uint32_t)only)
+            count = cased(model(sd).count);
+        return true;
     case Screen::Albums:
         word = kWordAlbums;
         break;
@@ -2065,16 +6060,15 @@ bool Style::header(const Side& sd, std::string& word, std::string& count) const
     case Screen::Audiobooks:
         word = kWordBooks;
         break;
-    case Screen::ArtistAlbums:
-        if (!l.snap || !artist_row(*l.snap, l.artists.get(), sd.item))
-            return false;
-        word = artist_name(*l.snap, sd.item);
-        break;
     case Screen::GenreAlbums:
         if (!l.snap || !l.genres || sd.item >= l.genres->rows.size())
             return false;
         word = l.snap->str(l.genres->rows[sd.item].name);
         break;
+    case Screen::ArtistAlbums:
+        word = face_name(sd);
+        count = count_label(sd.artist_n[0], "album", "albums");
+        return !sd.face && !word.empty();
     default:
         return false;
     }
@@ -2107,13 +6101,350 @@ void Style::ring_find(Side& sd)
 
 bool Style::edge_down(const Event& e) const
 {
-    if (stack_.size() < 2 || (stack_.back().shared && !bands_))
+    if (viewing() ? !bands_ : (stack_.size() < 2 || (stack_.back().shared && !bands_)))
         return false;
-    return edge_band(e.x) != Gesture::Edge::None || low_band(e.y);
+    Gesture::Edge b = edge_band(e.x);
+    if (b == Gesture::Edge::Right && (std_event(e).px_y >> kFxBits) < kPullY1)
+        b = Gesture::Edge::None;
+    return b != Gesture::Edge::None || low_band(e.y);
+}
+
+int Style::swipe_in(const Event& e) const
+{
+    Event p = std_event(e);
+    return sw_.side == SwipeSide::Left    ? p.px_x >> kFxBits
+           : sw_.side == SwipeSide::Right ? -(p.px_x >> kFxBits)
+                                          : -(p.px_y >> kFxBits);
+}
+
+int Style::swipe_across(const Event& e) const
+{
+    Event p = std_event(e);
+    return (sw_.side == SwipeSide::Bottom ? p.px_x : p.px_y) >> kFxBits;
+}
+
+bool Style::swipe_grabs(const Event& e) const
+{
+    if (sw_.goal < 0 || sw_.hold || sw_.at < 0 || viewing())
+        return false;
+    if (sw_.side == SwipeSide::Bottom)
+        return low_band(e.y);
+    Gesture::Edge b = edge_band(e.x);
+    return sw_.side == SwipeSide::Left ? b == Gesture::Edge::Left
+                                       : b == Gesture::Edge::Right && (std_event(e).px_y >> kFxBits) >= kPullY1;
+}
+
+bool Style::swipe_start(const Event& e, int64_t now)
+{
+    if (sw_.on || rd_.on)
+        return false;
+    Event down = e;
+    down.x = down_x_;
+    down.y = down_y_;
+    Event a = std_event(down), b = std_event(e);
+    Gesture::State st = edge_.state();
+    Gesture::Edge edge = edge_.edge();
+    int dx = (b.px_x >> kFxBits) - (a.px_x >> kFxBits), rise = (a.px_y >> kFxBits) - (b.px_y >> kFxBits);
+    int in = edge == Gesture::Edge::Left ? dx : edge == Gesture::Edge::Right ? -dx : 0;
+    bool early = st == Gesture::State::Pending;
+    bool up = band_low_ && rise >= kSwipeStart && (early ? rise > std::abs(dx) : st == Gesture::State::Vertical);
+    bool back = in >= kSwipeStart && (early ? in > std::abs(rise) : st == Gesture::State::Horizontal);
+    if (!up && !back)
+        return false;
+    SwipeSide side = up                            ? SwipeSide::Bottom
+                     : edge == Gesture::Edge::Left ? SwipeSide::Left
+                                                   : SwipeSide::Right;
+    bool view = viewing(), seek = rd_.armed;
+    bool steps = view && vshow_.steps, over = view && !vback_.empty();
+    bool parent = over && steps && vback_.back().seq == vent_.key && vback_.back().v->level + 1 == vshow_.level;
+    bool soft = up     ? soft_home_
+                : view ? (steps ? !parent : over && (vshow_.kb || vshow_.ask >= 0))
+                       : soft_back_;
+    if (soft && busy())
+        return false;
+    rush_at_ = -1;
+    press_cancel(now);
+    hold_clear();
+    tap_ok_ = false;
+    if (!soft) {
+        land(now);
+        if (!view && stack_.size() < 2)
+            return false;
+        bool under = parent && (!up || stack_.size() < 2);
+        swipe_begin(side, 0, up ? 0 : view ? depth() - 1 : depth() - 2, now);
+        if (under)
+            vunder_ = {Screen::View, kNone, vback_.back().seq, PageId::Hub, false, Move::Rest, vback_.back().scroll};
+        sw_.view = under;
+        if (under)
+            home_back(true);
+        rd_.armed = seek;
+    }
+    dev_did(DevDid::Drag, up ? DevZone::Low : side == SwipeSide::Left ? DevZone::Left : DevZone::Right, now);
+    sw_.on = sw_.hold = sw_.early = true;
+    sw_.side = side;
+    sw_.in0 = swipe_in(down);
+    swipe_move(e, now);
+    sw_.gap = sw_.d;
+    sw_.born = now;
+    log_info("funeos: style swipe side %d at %lld from %d soft %d\n", (int)side, (long long)now, sw_.lat, (int)soft);
+    return true;
+}
+
+bool Style::swipe_follow(const Event& e, int64_t now)
+{
+    if (sw_.hold)
+        swipe_move(e, now);
+    else if (!swipe_start(e, now))
+        return false;
+    Gesture::State st = edge_.state(), own = sw_.side == SwipeSide::Bottom ? Gesture::State::Vertical
+                                                                           : Gesture::State::Horizontal;
+    if (st == Gesture::State::Pending)
+        return false;
+    if (st != own || sw_.raw <= 0) {
+        swipe_turn(now);
+        return false;
+    }
+    sw_.hold = false;
+    cancel_touch_at(now);
+    sw_.hold = true;
+    sw_.early = false;
+    return true;
+}
+
+void Style::swipe_turn(int64_t now)
+{
+    SwipeRun r;
+    r.on = true;
+    r.side = sw_.side;
+    r.lat = sw_.lat;
+    r.d = swipe_d(now);
+    if (sw_.goal >= 0)
+        land(now);
+    sw_ = r;
+    swipe_run(false, now);
+    log_info("funeos: style swipe gives the touch back at %lld, %d in\n", (long long)now, (int)r.d);
+}
+
+void Style::swipe_begin(SwipeSide side, int lat, int goal, int64_t now)
+{
+    ask(Kind::Back, now);
+    dip_ = Dip{};
+    sw_ = SwipeRun{};
+    sw_.on = true;
+    sw_.side = side;
+    sw_.lat = lat;
+    sw_.goal = goal;
+    if (side == SwipeSide::Bottom && !goal && !stack_.empty() && home_pos_ < 0)
+        home_pos_ = std::exchange(stack_[0].scroll, 0);
+    seq_++;
+}
+
+void Style::swipe_grab(const Event& e, int64_t now)
+{
+    sw_.base = sw_.raw = sw_.d = swipe_d(now);
+    sw_.at = sw_.end = -1;
+    sw_.v = 0;
+    sw_.hold = true;
+    sw_.in0 = swipe_in(e);
+    sw_.off = sw_.lat - swipe_across(e);
+    sw_.moved = now;
+    sw_.vel.clear();
+    sw_.vel.add(e.ms, fx_int(sw_.in0));
+    move_.end = kSwipeOpen;
+    if (sw_.taken && !sw_.given) {
+        sw_.taken = false;
+        stack_.back().move = Move::Rest;
+    }
+    down_ = false;
+    seq_++;
+    log_info("funeos: style swipe taken over at %lld, %d in\n", (long long)now, (int)sw_.d);
+}
+
+void Style::swipe_move(const Event& e, int64_t now)
+{
+    int in = swipe_in(e);
+    sw_.raw = std::clamp(sw_.base + in - sw_.in0, 0.0, (double)swipe_span());
+    sw_.d = sw_.goal < 0 ? kSwipeGive * sw_.raw / (sw_.raw + kSwipeHeld) : sw_.raw;
+    sw_.lat = std::clamp(swipe_across(e) + sw_.off, 0,
+                         sw_.side == SwipeSide::Bottom ? kPortraitW - 1 : kPortraitH - 1);
+    sw_.vel.add(e.ms, fx_int(in));
+    sw_.moved = now;
+    seq_++;
+}
+
+Act Style::swipe_lift(const Event& e, int64_t now)
+{
+    swipe_move(e, now);
+    sw_.v = (double)sw_.vel.per_s() / kOne;
+    double over = e.bare_lift ? sw_.v * (double)(e.ms - sw_.vel.moved_at()) / 1000 : 0;
+    bool on = sw_.raw + over >= px_of(fx_mul(tok::gesture_swipe, tok::u)) && sw_.v > -kSwipeTurn;
+    bool low = sw_.side == SwipeSide::Bottom;
+    sw_.hold = false;
+    if (sw_.early)
+        cancel_touch_at(now);
+    down_ = false;
+    log_info("funeos: style swipe lift at %lld, %d in, %d px a s, on %d\n", (long long)now, (int)sw_.raw, (int)sw_.v,
+             (int)on);
+    if (on && viewing() && sw_.goal >= 0) {
+        sw_.asked = now;
+        seq_++;
+        return low && stack_.size() > 1 ? Act::Home : Act::Back;
+    }
+    swipe_run(sw_.given, now);
+    if (sw_.given || !on)
+        return Act::None;
+    if (low && (!viewing() || stack_.size() > 1))
+        return Act::Home;
+    if (viewing() || stack_.back().shared) {
+        back_head_ = false;
+        return Act::Back;
+    }
+    left_ = leave(now);
+    return Act::Left;
+}
+
+double Style::swipe_d(int64_t now) const
+{
+    if (sw_.at < 0 && sw_.gap <= 0)
+        return sw_.d;
+    if (sw_.at < 0) {
+        int t = (int)std::clamp<int64_t>(now - sw_.born + kSwipeStep, 0, kSwipeEase);
+        return std::max(0.0, sw_.d - sw_.gap * (1 - (double)curve(Curve::Soft, fx_int(t) / kSwipeEase) / kOne));
+    }
+    if (sw_.side == SwipeSide::Bottom && sw_.goal >= 0) {
+        int t = (int)std::clamp<int64_t>(now - sw_.at, 0, sw_.end - sw_.at);
+        double q = (double)curve(Curve::Level, fx_div(fx_int(t), fx_int((int)(sw_.end - sw_.at)))) / kOne;
+        return sw_.d + (sw_.to - sw_.d) * q;
+    }
+    double ms = (double)(sw_.end - sw_.at), s = std::clamp((double)(now - sw_.at) / ms, 0.0, 1.0);
+    double s2 = s * s, s3 = s2 * s, m = sw_.v * ms / 1000;
+    double d = (2 * s3 - 3 * s2 + 1) * sw_.d + (s3 - 2 * s2 + s) * m + (3 * s2 - 2 * s3) * sw_.to;
+    return std::clamp(d, 0.0, (double)swipe_span());
+}
+
+fx Style::swipe_u() const { return (fx)(swipe_d(frame_now_) * kOne / swipe_span()); }
+
+fx Style::swipe_p() const { return kOne - curve(Curve::Lift, swipe_u()); }
+
+void Style::swipe_run(bool on, int64_t now)
+{
+    if (sw_.at != now) {
+        sw_.d = swipe_d(now);
+        sw_.v = sw_.at < 0 ? sw_.v : 0;
+        sw_.gap = 0;
+    }
+    sw_.early = false;
+    sw_.due = on && !sw_.seen;
+    sw_.at = sw_.end = -1;
+    if (sw_.goal >= 0)
+        move_.end = kSwipeOpen;
+    seq_++;
+    if (sw_.due)
+        return;
+    bool soft = sw_.goal < 0;
+    double span = swipe_span(), left = on ? span - sw_.d : sw_.d, toward = on ? sw_.v : -sw_.v;
+    double ms = ms_of(tok::rail_settleMs) + (ms_of(tok::rail_pageMs) - ms_of(tok::rail_settleMs)) * left / span;
+    if (soft) {
+        ms = ms_of(tok::rail_panelMs);
+        sw_.v = 0;
+    } else if (sw_.side == SwipeSide::Bottom) {
+        ms = on ? ms_of(tok::rail_pageMs) : ms_of(tok::rail_panelMs);
+    } else if (toward > 0) {
+        ms = std::min(ms, 3000 * left / toward);
+    }
+    sw_.to = on ? span : 0;
+    sw_.at = now;
+    sw_.end = now + std::max<int64_t>(1, std::lround(ms));
+    if (!soft)
+        move_.end = sw_.end;
+}
+
+std::vector<PageId> Style::swipe_take(int64_t now)
+{
+    std::vector<PageId> out;
+    for (int i = depth(); i-- > sw_.goal + 1;) {
+        PageId id = stack_[(size_t)i].page;
+        if (stack_[(size_t)i].shared && depth_of(id) > sw_.goal && std::find(out.begin(), out.end(), id) == out.end())
+            out.push_back(id);
+    }
+    sw_.taken = true;
+    sw_.given = !out.empty();
+    if (sw_.given)
+        stack_.erase(stack_.begin() + sw_.goal + 1, stack_.end() - 1);
+    kb_ride_ = viewing() && vshow_.kb && !kb_gone_;
+    if (viewing())
+        vent_.move = Move::Leaving;
+    if (depth() - 1 > sw_.goal)
+        stack_.back().move = Move::Leaving;
+    sw_.asked = -1;
+    swipe_run(true, now);
+    return out;
+}
+
+void Style::swipe_step(const Now& nw, int64_t now)
+{
+    if (sw_.goal < 0 || !busy())
+        return;
+    if (!drawn_) {
+        land(now);
+        return;
+    }
+    if (move_.at < 0) {
+        if (!quest_wants())
+            pull_close(now);
+        if (sg_.phase != Veil::None || pr_.on || press_owes(now))
+            return;
+        if (sw_.side == SwipeSide::Bottom)
+            up_find();
+        else
+            shrink();
+        move_.rest = move_.src;
+        line_hold(now);
+        move_.at = now;
+        move_.end = sw_.at >= 0 ? sw_.end : kSwipeOpen;
+        seq_++;
+        log_info("funeos: style move %s %d to %d asked %lld at %lld side %d\n", kKindName[(int)move_.kind],
+                 sides_[move_.from].screen, sides_[move_.to].screen, (long long)move_.asked, (long long)move_.at,
+                 (int)sw_.side);
+    }
+    if (sw_.seen)
+        return;
+    uint16_t id = 0;
+    uint32_t v = 0;
+    int cell = -1;
+    if (side_whole(move_.to, id, v) && grow_ready(nw, cell) && art_copied(move_.asked)) {
+        sw_.seen = true;
+        sw_.seen_at = now;
+        sw_.late = swipe_d(now) > kPushFree;
+        if (!sw_.late && sw_.side != SwipeSide::Bottom)
+            word_find();
+        if (sw_.side == SwipeSide::Bottom && !move_.pic) {
+            up_find();
+            move_.rest = move_.src;
+        }
+        if (sw_.late)
+            move_.words = 0;
+        two_covers();
+        seq_++;
+        log_info("funeos: style swipe page whole at %lld, %lld after the ask\n", (long long)now,
+                 (long long)(now - move_.asked));
+        if (sw_.due)
+            swipe_run(true, now);
+    } else if (!move_.said && now - move_.asked > kMoveWaitMs) {
+        move_.said = 1;
+        log_info("funeos: style swipe waits %lld for %u %u cell %d\n", (long long)(now - move_.asked), (unsigned)id,
+                 (unsigned)v, cell);
+    }
 }
 
 Band Style::band() const
 {
+    if ((pr_.on && !pull_given_) || sw_.hold)
+        return Band::Swipe;
+    if (pr_.arm)
+        return pr_.g.state() == Gesture::State::Pending ? Band::Pending : Band::Page;
+    if (pr_.page)
+        return Band::Page;
     switch (edge_.state()) {
     case Gesture::State::Idle:
         return Band::None;
@@ -2131,23 +6462,80 @@ Band Style::band() const
 
 Act Style::event(const Event& e, int64_t now)
 {
+    dev_touch(e, now);
+    if (e.kind == Ev::TouchDown) {
+        dead_ = false;
+        ans_y_ = -1;
+        map_end(now);
+        value_lift(now);
+    }
+    if (view_held(now) || dead_) {
+        if (!dead_ && (down_ || sw_.hold))
+            cancel_touch();
+        if (!dead_)
+            log_info("funeos: style touch held by view %u at %lld\n", (unsigned)view_.seq, (long long)now);
+        dead_ = e.kind != Ev::TouchUp;
+        down_ = false;
+        return Act::None;
+    }
+    if (pre_touch(e, now))
+        return Act::Column;
+    if (sheet_.timed)
+        sheet_.due = e.kind == Ev::TouchUp ? now + ms_of(tok::rail_menuHold) : -1;
+    if (swipe_takes(e) && !(sw_.early && e.kind == Ev::TouchMove)) {
+        if (e.kind == Ev::TouchUp)
+            return swipe_lift(e, now);
+        if (e.kind == Ev::TouchDown)
+            swipe_grab(e, now);
+        else
+            swipe_move(e, now);
+        return Act::None;
+    }
     if (e.kind == Ev::TouchDown) {
         down_ = true;
+        pull_given_ = false;
+        down_hit_ = false;
         down_x_ = e.x;
         down_y_ = band_y_ = e.y;
+        down_at_ = now;
+        hold_clear();
+        if (menu_up(now)) {
+            Event p = std_event(e);
+            int tile = tile_at(p.px_x >> kFxBits, p.px_y >> kFxBits, now);
+            menu_down_ = true;
+            if (tile >= 0 && sq_src_ < 0)
+                menu_press_at(tile, false, now);
+            seq_++;
+            return Act::None;
+        }
+        if (pr_.on)
+            return pull_event(e, now);
+        if (fold_.on)
+            return fold_event(e, now);
         edge_.reset();
         drag_.reset();
-        press_row_ = -1;
+        press_cancel(now);
         tap_ok_ = true;
         band_low_ = false;
-        form_down_ = form_at(e, now) ? form_.kind : Form::None;
+        form_down_ = form_hit(e, now);
+        bool pull = pull_band(e, now);
+        pr_.page = false;
+        pr_.arm = pull;
+        if (pull) {
+            pr_.g.arm(e.x, e.y, Gesture::Edge::None, false, false, e.ms);
+            pr_.vel.clear();
+            pr_.vel.add(e.ms, e.x);
+        }
         if (edge_down(e)) {
             band_low_ = low_band(e.y);
             edge_.arm(e.x, e.y, edge_band(e.x), band_low_, false, e.ms);
         }
         const Side& sd = sides_[front_];
+        cdrag_ = ColDrag{};
         scrub_on_ = false;
         scrub_arm_ = !busy() && edge_band(e.x) == Gesture::Edge::Right && scrub_list(sd);
+        mp_.arm = !busy() && !band_low_ && form_down_ == Form::None && edge_band(e.x) == Gesture::Edge::Right &&
+                  map_side(sd);
         if (!busy() && scrolls(sd)) {
             if (!band_low_)
                 drag_.arm(e.x, e.y, Gesture::Edge::None, false, false, e.ms);
@@ -2155,52 +6543,251 @@ Act Style::event(const Event& e, int64_t now)
             tap_ok_ = !scroll_.grab(e.ms);
             Event p = std_event(e);
             Target t = hit(p.px_x >> kFxBits, p.px_y >> kFxBits);
-            if (tap_ok_ && form_down_ == Form::None && (t.hit == Hit::Row || t.hit == Hit::Item)) {
-                press_row_ = t.n;
-                press_out_ = -1;
-                seq_++;
+            down_note(sd, t);
+            if (t.hit == Hit::Column && form_down_ == Form::None && !band_low_ && curve_.on) {
+                int x = p.px_x >> kFxBits, px = x, py = 0;
+                bool point = t.n < (int)curve_.bands.size();
+                if (point)
+                    curve_spot(sd, t.n, now, px, py);
+                if (t.n != kCurveGraph && t.n != kCurveTile)
+                    cdrag_ = {t.n, p.px_y >> kFxBits, 0, false, x, px - x,
+                              point ? curve_.bands[(size_t)t.n].y100 / 100.0f : 0};
+            } else if (t.hit == Hit::Column && form_down_ == Form::None && !band_low_) {
+                cdrag_ = {t.n, p.px_y >> kFxBits, cols_.cols[(size_t)t.n].gain10, false, p.px_x >> kFxBits};
+            }
+            bool free = tap_ok_ && form_down_ == Form::None && !pull;
+            if (free && dips(sd, t))
+                dip_start(t, p.px_x >> kFxBits, p.px_y >> kFxBits, now);
+            else if (free && t.hit == Hit::Row && pressable(sd, t.n))
+                press_start(t.n, now, true);
+            else if (free && t.hit == Hit::Tile && ctl_h(sd))
+                ctl_start(t.n, now + kPressRest);
+            if (free &&
+                ((t.hit == Hit::Row && pressable(sd, t.n) && !sign_page(sd) && !sheet_on()) || t.hit == Hit::Item ||
+                 (home_cover(t.hit) && covers_calm())))
+                hold_arm(t, now);
+        }
+        if (mp_.arm && (std_event(e).px_x >> kFxBits) >= px_of(tok::rail_x0))
+            mp_.due = e.ms == replay_at_ ? std::max(now, e.ms + kPressRest) : now + ms_of(tok::input_keyHoldMs);
+        rd_.armed = rd_.on = false;
+        if (!busy() && np_side(sd) && form_down_ == Form::None) {
+            Event p = std_event(e);
+            Target t = hit(p.px_x >> kFxBits, p.px_y >> kFxBits);
+            rd_.armed = tm_.to < 0 && rv_.at < 0 && now_.seekable && !now_.seek && !low_band(e.y) &&
+                        edge_band(e.x) == Gesture::Edge::Right;
+            rd_.y = p.px_y >> kFxBits;
+            down_note(sides_[front_], t);
+            if (rd_.armed || t.hit == Hit::Next || t.hit == Hit::Nine)
+                drag_.arm(e.x, e.y, Gesture::Edge::None, false, false, e.ms);
+            if (t.hit == Hit::Nine)
+                dip_start(t, p.px_x >> kFxBits, p.px_y >> kFxBits, now);
+            if (t.hit == Hit::Next) {
+                dip_start(t, p.px_x >> kFxBits, p.px_y >> kFxBits, now);
+                hold_arm(t, now);
             }
         }
+        return Act::None;
+    }
+    if (fold_down_ != FoldDown::None)
+        return fold_event(e, now);
+    if (pr_.on && !pull_given_) {
+        Act a = pull_event(e, now);
+        if (!pull_given_)
+            return a;
+    }
+    if (mp_.on && e.kind == Ev::TouchMove) {
+        map_move(e);
+        return Act::None;
+    }
+    if (pr_.arm && e.kind == Ev::TouchMove) {
+        pr_.g.move(e.x, e.y, e.ms);
+        pr_.vel.add(e.ms, e.x);
+        Gesture::State st = pr_.g.state();
+        Event was = e;
+        was.x = down_x_;
+        was.y = down_y_;
+        Event a = std_event(was), b = std_event(e);
+        int in = (a.px_x >> kFxBits) - (b.px_x >> kFxBits), dy = (b.px_y >> kFxBits) - (a.px_y >> kFxBits);
+        if (st != Gesture::State::Vertical && in >= kSwipeStart && in * 10 > std::abs(dy) * 14) {
+            pull_start(e, now);
+            return Act::None;
+        }
+        if (st != Gesture::State::Pending) {
+            pull_disarm();
+            pr_.page = true;
+        }
+    }
+    if ((hold_at_ >= 0 || mp_.due >= 0) && e.kind == Ev::TouchMove && !touch_tap(down_x_, down_y_, e.x, e.y))
+        hold_clear();
+    if (mp_.due >= 0 && e.kind == Ev::TouchMove)
+        band_y_ = e.y;
+    if (menu_down_ && e.kind == Ev::TouchMove) {
+        if (wh_.press >= 0 && !wh_.play && wh_.lift < 0 && !touch_tap(down_x_, down_y_, e.x, e.y))
+            menu_lift(now);
         return Act::None;
     }
     if (e.kind == Ev::TouchMove && edge_.state() != Gesture::State::Idle) {
         edge_.move(e.x, e.y, e.ms);
         band_y_ = e.y;
-        if (band_low_ && edge_.state() != Gesture::State::Pending && press_row_ >= 0 && press_out_ < 0) {
-            press_row_ = -1;
-            seq_++;
-        }
+        if (band_low_ && edge_.state() != Gesture::State::Pending)
+            press_cancel(now);
+        if (edge_.state() == Gesture::State::Horizontal && !rd_.on)
+            rd_.armed = false;
+        bool lets = !sw_.on && eq_held(), took = swipe_follow(e, now);
+        if (lets && sw_.on)
+            return Act::Accept;
+        if (took)
+            return Act::None;
     }
     if (e.kind == Ev::TouchMove && drag_.state() != Gesture::State::Idle) {
         bool was = drag_.state() == Gesture::State::Vertical;
         drag_.move(e.x, e.y, e.ms);
         Gesture::State st = drag_.state();
-        if (st != Gesture::State::Pending && press_row_ >= 0 && press_out_ < 0) {
-            press_row_ = -1;
+        if (st != Gesture::State::Pending)
+            press_cancel(now);
+        if (st == Gesture::State::Vertical && !was && sheet_on()) {
+            cancel_touch();
+            back_head_ = false;
+            return Act::Back;
+        }
+        Event p = std_event(e);
+        int px = p.px_x >> kFxBits, py = p.px_y >> kFxBits;
+        bool along = st != Gesture::State::Horizontal && !busy();
+        if (st == Gesture::State::Vertical && rd_.armed && !rd_.on && !busy()) {
+            rd_.pose = fill_top(now);
+            rd_.pull = bar_run(rd_.pose, py, now);
+            dev_did(DevDid::Drag, DevZone::Seek, now);
+            rd_.on = true;
+            rd_.out = -1;
+            rd_.hold = -1;
+            rd_.track = slots_[line_slot_].now.track;
+            if (tab_stays(Tab::Volume))
+                tab_out(now);
+            edge_.reset();
+            log_info("funeos: style seek drag at %lld from %d\n", (long long)now, rd_.pose);
+        }
+        if (rd_.on) {
+            rd_.pull.finger = py;
+            rd_.y = bar_now(rd_.pull, now);
             seq_++;
+        }
+        if (curve_.on && cdrag_.col >= 0 && !busy() && cols_side(sides_[front_]))
+            return curve_drag(e) ? Act::Column : Act::None;
+        if (cdrag_.col >= 0 && !busy() && cdrag_.col < (int)cols_.cols.size() && cols_side(sides_[front_]) &&
+            (cdrag_.on || (along && bar_starts(cdrag_.y - py, px - cdrag_.x)))) {
+            int lo = cols_.gain_min, hi = cols_.gain_max, span = col_y(lo) - col_y(hi);
+            if (!cdrag_.on)
+                cdrag_.y += py < cdrag_.y ? -kSwipeStart : kSwipeStart;
+            int dy = cdrag_.y - py;
+            dev_did(DevDid::Drag, DevZone::Page, now);
+            cdrag_.on = true;
+            tap_ok_ = false;
+            col_act_ = {cdrag_.col, std::clamp(cdrag_.gain10 + dy * (hi - lo) / std::max(span, 1), lo, hi), true,
+                        false};
+            return Act::Column;
         }
         if (st == Gesture::State::Vertical && scrub_arm_ && !scrub_on_ && !busy())
             scrub_start(sides_[front_], now);
-        if (st == Gesture::State::Vertical && scrub_on_ && !busy()) {
+        if (st == Gesture::State::Vertical && mp_.arm && !busy()) {
+            map_start(e.y, e.ms, now);
+        } else if (st == Gesture::State::Vertical && scrub_on_ && !busy()) {
             scrub_move(e.y, now);
         } else if (st == Gesture::State::Vertical && scrolls(sides_[front_])) {
+            dev_did(DevDid::Drag, DevZone::Scroll, now);
+            bool lets = !was && eq_held();
             if (!was)
                 scroll_.begin(e.y, e.ms);
             tap_ok_ = false;
+            pos64 was_at = scroll_.pos();
             scroll_.drag(e.y, e.ms);
+            if (scroll_.pos() != was_at)
+                dragged_ = now;
             vel_.add(e.ms, e.y);
             seq_++;
+            if (lets)
+                return Act::Accept;
         }
     }
     if (e.kind != Ev::TouchUp)
         return Act::None;
-    bool dragged = drag_.state() == Gesture::State::Vertical, scrubbed = scrub_on_;
+    hold_clear();
+    if (pr_.arm) {
+        pull_disarm();
+        Event p = std_event(e);
+        Target t = hit(p.px_x >> kFxBits, p.px_y >> kFxBits);
+        const Side& sd = sides_[front_];
+        if (down_ && tap_ok_ && form_down_ == Form::None && !busy() && scrolls(sd) &&
+            touch_tap(down_x_, down_y_, e.x, e.y) && (t.hit == Hit::Row || t.hit == Hit::Item) &&
+            (t.hit != Hit::Row || pressable(sd, t.n)))
+            press_start(t.n, now);
+        if (down_ && tap_ok_ && form_down_ == Form::None && !busy() && t.hit == Hit::Tile && ctl_h(sd) &&
+            touch_tap(down_x_, down_y_, e.x, e.y))
+            ctl_start(t.n, now);
+    }
+    if (std::exchange(menu_down_, false)) {
+        bool tap = down_ && touch_tap(down_x_, down_y_, e.x, e.y), keys = menu_keys(now);
+        if (tap && keys)
+            dev_tap(now);
+        int tile = wh_.press >= 0 && !wh_.play && wh_.lift < 0 ? wh_.press : -1;
+        down_ = false;
+        if (tile >= 0)
+            menu_lift(now);
+        if (!tap || tile < 0 || !keys) {
+            if (keys)
+                menu_out(now);
+            return Act::None;
+        }
+        if (form_.in_at >= 0)
+            form_.hold_from = now;
+        if (tile != wh_.lit) {
+            wh_.turn0 = menu_pos(now);
+            wh_.turn_at = now;
+            wh_.lit = tile;
+            seq_++;
+            return Act::None;
+        }
+        menu_act_ = tile;
+        MenuRow k = wh_.rows.row[tile];
+        menu_carry_ = k == MenuRow::Library || k == MenuRow::Play || k == MenuRow::PageShuffle;
+        return Act::Menu;
+    }
+    if (std::exchange(cdrag_.on, false)) {
+        col_act_.first = false;
+        drag_.reset();
+        edge_.reset();
+        band_low_ = down_ = false;
+        col_act_.drag = false;
+        col_act_.lift = true;
+        return Act::Column;
+    }
+    if (rd_.on) {
+        seek_to_ = drag_ms(rd_.pull.finger);
+        seek_of_ = rd_.track;
+        rd_.out0 = drag_top(now);
+        rd_.out = now;
+        rd_.on = rd_.armed = false;
+        drag_.reset();
+        edge_.reset();
+        band_low_ = down_ = false;
+        log_info("funeos: style seek drag lift at %lld to %lld\n", (long long)now, (long long)seek_to_);
+        return Act::Seek;
+    }
+    rd_.armed = false;
+    bool dragged = mp_.on || drag_.state() == Gesture::State::Vertical, scrubbed = scrub_on_, mapped = mp_.arm;
+    if (scrubbed && !busy()) {
+        scrub_move(e.y, now);
+        if (scrub_on_ && scrub_to_ >= 0 && scrub_to_ != scrub_at_)
+            scrub_jump(now);
+    }
     drag_.reset();
     scrub_end(now);
-    if (dragged && !scrubbed && scrolls(sides_[front_]))
+    bool ran = map_lift(now);
+    map_end(now);
+    if (bar_open())
+        bar_last_ = now;
+    if (dragged && !scrubbed && !ran && scrolls(sides_[front_]))
         scroll_.release(now, vel_);
-    if (press_row_ >= 0 && press_out_ < 0)
-        press_out_ = now;
+    lift_press(now);
     Gesture::Edge armed = edge_.edge();
     Swipe sw = edge_.state() != Gesture::State::Idle ? edge_.up(e.x, e.y, e.ms, e.bare_lift) : Swipe::None;
     bool low = std::exchange(band_low_, false);
@@ -2209,26 +6796,97 @@ Act Style::event(const Event& e, int64_t now)
         (armed == Gesture::Edge::Left && sw == Swipe::Right) || (armed == Gesture::Edge::Right && sw == Swipe::Left);
     bool tap = down_ && tap_ok_ && !dragged && touch_tap(down_x_, down_y_, e.x, e.y);
     down_ = false;
+    if (back && (viewing() || stack_.back().shared)) {
+        back_head_ = false;
+        return Act::Back;
+    }
     if (back) {
         left_ = leave(now);
         return Act::Left;
     }
-    if (low && sw == Swipe::Up)
+    if (low && sw == Swipe::Up && (!viewing() || stack_.size() > 1))
         return Act::Home;
     if (!tap)
         return Act::None;
-    if (form_down_ != Form::None) {
-        if (std::exchange(form_down_, Form::None) == Form::Card)
-            open(Screen::Np, kNone, now);
+    Event p = std_event(e);
+    if (mapped && !busy() && (p.px_x >> kFxBits) >= px_of(tok::rail_x0)) {
+        dev_tap(now);
+        map_tap(e.y, now);
         return Act::None;
     }
-    Event p = std_event(e);
     Target t = hit(p.px_x >> kFxBits, p.px_y >> kFxBits);
+    if (down_hit_ && (home_cover(down_t_.hit) || home_cover(t.hit)))
+        t = home_cover(down_t_.hit) ? down_t_ : Target{};
+    if (down_moved(sides_[front_], t)) {
+        log_info("funeos: style tap left out, the list moved under it at %lld\n", (long long)now);
+        return Act::None;
+    }
+    if ((!home_cover(t.hit) && t.hit != Hit::Next) || now - down_at_ < ms_of(tok::input_keyHoldMs))
+        dev_tap(now);
     int tapped = front_;
     const Side& sd = sides_[front_];
     Screen s = (Screen)sd.screen;
+    bool outside = t.hit != Hit::Header && t.hit != Hit::Row && t.hit != Hit::Field;
+    if (sheet_on() && t.hit != Hit::Header && !(t.hit == Hit::Row && pressable(sd, t.n))) {
+        form_down_ = Form::None;
+        back_head_ = false;
+        return Act::Back;
+    }
+    if (bar_typed(p.px_x >> kFxBits, p.px_y >> kFxBits)) {
+        form_down_ = Form::None;
+        return Act::Type;
+    }
+    if ((eq_held() && !eq_takes(t)) ||
+        (viewing() && sd.view && sd.view->edit >= 0 && outside)) {
+        form_down_ = Form::None;
+        return Act::Accept;
+    }
+    if (form_down_ != Form::None) {
+        bool card = std::exchange(form_down_, Form::None) == Form::Card, ring = false;
+        Rect c = card ? tab_box(now) : Rect{};
+        if (card && !c.empty() && playing_cover(front_, ring).empty())
+            push_move(Screen::Np, kNone, now, c, false, Hit::None, true);
+        else if (card)
+            open(Screen::Np, kNone, now);
+        if (card)
+            tab_out(now);
+        return Act::None;
+    }
     switch (t.hit) {
+    case Hit::Field:
+        if (!sd.view || t.n < 0 || t.n >= (int)sd.view->words.size())
+            return Act::None;
+        act_row_ = 0;
+        answer_ = {(uint32_t)vent_.key, t.n, sd.view->words[(size_t)t.n]};
+        return Act::Answer;
+    case Hit::Device:
+        devs_[(size_t)t.n].tap = devs_[(size_t)t.n].dev.on ? -1 : now;
+        set_press_ = {kDevKey, devs_[(size_t)t.n].dev.path};
+        seq_++;
+        return Act::Press;
+    case Hit::Column:
+        if (curve_.on)
+            return curve_tap(t.n, p.px_x >> kFxBits, p.px_y >> kFxBits);
+        col_act_ = {t.n, 0, false, false};
+        return Act::Column;
+    case Hit::Tile:
+        if (ctl_h(sd)) {
+            if (ctl_.n != t.n || ctl_.out >= 0 || ctl_.keep)
+                return Act::None;
+            ctl_.at = std::min(ctl_.at, now);
+            ctl_.keep = t.n == kCtlMore;
+            ctl_.out = ctl_.keep ? -1 : std::max(now, ctl_.at + ms_of(tok::rail_answerMs));
+            ctl_act_ = t.n;
+            seq_++;
+            return Act::Ctl;
+        }
+        answer_ = {(uint32_t)vent_.key, t.n, sd.view->words[(size_t)t.n]};
+        return Act::Answer;
     case Hit::Hero:
+        if (rx_side(sd)) {
+            set_press_ = {kRxTrack, {}};
+            return Act::Press;
+        }
         open(Screen::Np, kNone, now);
         return Act::None;
     case Hit::Item: {
@@ -2237,12 +6895,56 @@ Act Style::event(const Event& e, int64_t now)
             open(kHomeScreens[at], kNone, now);
             rise(tapped, t.n);
         }
+        act_row_ = t.n;
         return at == (int)std::size(kHomeScreens) ? Act::Settings : Act::None;
     }
     case Hit::Recent:
-        play_ask_ = {Screen::Home, t.song, (uint32_t)t.n};
+    case Hit::Pin:
+    case Hit::Heard: {
+        if (now - down_at_ >= ms_of(tok::input_keyHoldMs))
+            return Act::None;
+        bool pin = t.hit == Hit::Pin, heard = t.hit == Hit::Heard;
+        Rect at = heard ? heard_whole(sd, t.n) : recent_whole(pin, t.art.thing, t.art.id, now);
+        if (t.art.thing == Thing::Album) {
+            push_move(Screen::Album, t.art.id, now, at, false, t.hit);
+            home_src_ = t.art;
+            return Act::None;
+        }
+        if (t.art.thing == Thing::Artist) {
+            push_move(Screen::ArtistAlbums, t.art.id, now, at, false, t.hit);
+            return Act::None;
+        }
+        play_ask_ = {Screen::Home, t.art.id, (uint32_t)t.n};
+        play_ask_.pin = pin;
+        play_ask_.heard = heard;
         return Act::Play;
+    }
+    case Hit::Nine: {
+        const HomeArt& h = shown_.home.songs[(size_t)t.n];
+        play_ask_ = {h.thing == Thing::Album ? Screen::Album : Screen::Home, h.id,
+                     h.thing == Thing::Album ? 0 : (uint32_t)t.n};
+        return Act::Play;
+    }
+    case Hit::Next:
+        if (now - down_at_ >= ms_of(tok::input_keyHoldMs))
+            return Act::None;
+        if (row_heard(slots_[next_set()].now, t.n)) {
+            play_ask_ = {Screen::Home, t.song, (uint32_t)t.n};
+            return Act::Play;
+        }
+        next_t_ = t;
+        press_.next = press_.row == t.n && press_.side == tapped;
+        if (row_busy(t.n)) {
+            next_at_ = now;
+            log_info("funeos: style next row %d waits for the rows at %lld\n", t.n, (long long)now);
+            return Act::None;
+        }
+        return Act::Next;
     case Hit::Header:
+        if (viewing() || stack_.back().shared) {
+            back_head_ = true;
+            return Act::Back;
+        }
         left_ = leave(now);
         return Act::Left;
     case Hit::Row:
@@ -2263,11 +6965,14 @@ Act Style::event(const Event& e, int64_t now)
     case Screen::Audiobooks:
     case Screen::ArtistAlbums:
     case Screen::GenreAlbums:
+        if (it.tracked)
+            break;
         if (it.album != kNone)
             push_move(Screen::Album, it.album, now, cover, sd.rings && sd.ring_row == t.n);
+        rise(tapped, t.n);
         return Act::None;
     case Screen::Artists:
-        open(Screen::ArtistAlbums, artist_at((uint32_t)t.n), now);
+        push_move(Screen::ArtistAlbums, artist_at((uint32_t)t.n), now, cover, false);
         rise(tapped, t.n);
         return Act::None;
     case Screen::Genres:
@@ -2276,6 +6981,7 @@ Act Style::event(const Event& e, int64_t now)
         return Act::None;
     case Screen::Playlists:
         push_move(Screen::Playlist, (uint32_t)t.n, now, cover, false);
+        rise(tapped, t.n);
         return Act::None;
     case Screen::Folders:
         if (!it.tracked) {
@@ -2289,6 +6995,37 @@ Act Style::event(const Event& e, int64_t now)
     case Screen::Playlist:
     case Screen::Songs:
         break;
+    case Screen::Shared:
+        if ((!set_page(sd) && !sign_page(sd)) || !pressable(sd, t.n))
+            return Act::None;
+        act_row_ = t.n;
+        if (sign_page(sd)) {
+            sign_cancel_ = pinned(sd, t.n);
+            return Act::Sign;
+        }
+        if (sd.item == kNone && (sd.page == PageId::Eq || sd.page == PageId::Bt)) {
+            set_press_ = {model(sd).pivots[(size_t)t.n], {}};
+            return Act::Press;
+        }
+        if (sd.item == kNone) {
+            push_pivot(model(sd).pivots[(size_t)t.n], now);
+            return Act::None;
+        }
+        if (const SetRow& r = (*rows_at(sd))[(size_t)t.n]; sheet_on()) {
+            answer_ = {view_.seq, r.verb, r.title};
+            return Act::Answer;
+        } else {
+            set_press_ = {r.key, r.svc};
+        }
+        return Act::Press;
+    case Screen::View: {
+        int i = view_item(sd, t.n);
+        if (!pressable(sd, t.n))
+            return Act::None;
+        act_row_ = swap_row_ = t.n;
+        answer_ = {(uint32_t)vent_.key, i, sd.view->words[(size_t)i], sd.view->ask};
+        return Act::Answer;
+    }
     default:
         return Act::None;
     }
@@ -2299,6 +7036,7 @@ Act Style::event(const Event& e, int64_t now)
 void Style::write_marks()
 {
     Surface s = mark_.surface();
+    auto put = [&](int x, int y, int v) { s.at(x, y) = LiveF::pack((uint32_t)v << 8); };
     for (int i = 0; i < kMarks; i++) {
         Coverage cv;
         if (i == kMarkPlay)
@@ -2308,7 +7046,50 @@ void Style::write_marks()
         Rect r = mark_rect(i);
         for (int y = 0; y < cv.h; y++)
             for (int x = 0; x < cv.w; x++)
-                s.at(r.x0 + x, r.y0 + y) = LiveF::pack((uint32_t)cv.rot[cv.index(x, y)] << 8);
+                put(r.x0 + x, r.y0 + y, cv.rot[cv.index(x, y)]);
+    }
+    Coverage icons[kIconOne], one;
+    for (int i = 0; i < kIconOne; i++) {
+        if (i == kIconPlay)
+            path_coverage(kPlayInkCentred, true, kIconSide, icons[i]);
+        else if (i == kIconPin)
+            path_coverage(kPinPath, false, kIconSide, icons[i]);
+        else
+            glyph_coverage(i == kIconShuffle ? "shuffle" : i == kIconRepeat ? "repeat" : "disc", kIconSide, icons[i]);
+    }
+    glyph_coverage("one", kMarkSide, one);
+    auto at = [](const Coverage& cv, int x, int y) {
+        return x >= 0 && y >= 0 && x < cv.w && y < cv.h ? (int)cv.rot[cv.index(x, y)] : 0;
+    };
+    int pad = (kOnSide - kIconSide) / 2, ox = kOnSide - kMarkSide;
+    for (int i = 0; i < kIconCells; i++) {
+        Rect r = icon_rect(i);
+        bool on = i >= kIconOnShuffle, plain = i < kIconOne;
+        const Coverage& ic = plain ? icons[i]
+                             : icons[i == kIconOnShuffle ? kIconShuffle : i == kIconOnPin ? kIconPin : kIconRepeat];
+        bool ones = i == kIconOne || i == kIconOnOne;
+        for (int y = 0; y < r.y1 - r.y0; y++)
+            for (int x = 0; x < r.x1 - r.x0; x++) {
+                int v = plain ? at(ic, x, y) : at(ic, x - pad, y - pad);
+                if (ones)
+                    v = std::max(v, at(one, x - ox, y));
+                put(r.x0 + x, r.y0 + y, on ? 255 - v : v);
+            }
+    }
+    for (int y = kSolidInk.y0; y < kSolidInk.y1; y++)
+        for (int x = kSolidInk.x0; x < kSolidInk.x1; x++)
+            put(x, y, 255);
+    constexpr const char* kCtlGlyph[] = {"play", "shuffle", "queueNext", "queueAdd", "more", "pause"};
+    static_assert(sizeof kCtlGlyph / sizeof kCtlGlyph[0] == (size_t)kCtlCells, "each control has its glyph");
+    for (int i = 0; i < kCtlCells; i++) {
+        Coverage cv, list;
+        glyph_coverage(kCtlGlyph[i], kCtlSide, cv);
+        if (i == kCtlNext)
+            glyph_coverage("queueNextList", kCtlSide, list);
+        Rect r = ctl_rect(i);
+        for (int y = 0; y < kCtlSide; y++)
+            for (int x = 0; x < kCtlSide; x++)
+                put(r.x0 + x, r.y0 + y, std::max(at(cv, x, y), at(list, x, y)));
     }
     mark_gen_++;
     seq_++;
@@ -2316,22 +7097,44 @@ void Style::write_marks()
 
 void Style::write_digits()
 {
-    TextStyle st{Weight::StyleBold, px_of(tok::rail_volNumber)};
-    int base = (kMarkH + fonts_.ascent(st.px) - fonts_.descent(st.px)) / 2;
     uint32_t epoch = fonts_.owed_epoch(), deferred = fonts_.deferrals();
     bool ok = true;
-    Buffer scratch(kDigitW, kMarkH);
     Surface m = mark_.surface();
-    for (int d = 0; d < kDigitCells; d++) {
-        Canvas c(scratch.surface());
-        c.fill({0, 0, kDigitW, kMarkH}, 0);
-        const char t[2] = {(char)('0' + d), 0};
-        digit_w64_[d] = fonts_.width64(st, t);
-        ok = fonts_.draw(c, st, t, (kDigitW * 64 - digit_w64_[d]) / 2, base, 0xffffff, 256) && ok;
-        Surface s = scratch.surface();
-        Rect r = digit_rect(d);
-        for (int y = 0; y < kMarkH; y++)
-            for (int x = 0; x < kDigitW; x++)
+    auto row = [&](fx size, int w, int h, Rect (*cell)(int), int* w64) {
+        TextStyle st{Weight::StyleBold, px_of(size)};
+        int base = (h + fonts_.ascent(st.px) - fonts_.descent(st.px)) / 2;
+        Buffer scratch(w, h);
+        for (int d = 0; d < kDigitCells; d++) {
+            Canvas c(scratch.surface());
+            c.fill({0, 0, w, h}, 0);
+            const char t[2] = {(char)('0' + d), 0};
+            w64[d] = fonts_.width64(st, t);
+            ok = fonts_.draw(c, st, t, (w * 64 - w64[d]) / 2, base, 0xffffff, 256) && ok;
+            Surface s = scratch.surface();
+            Rect r = cell(d);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    m.at(r.x0 + x, r.y0 + y) = LiveF::pack((LiveF::unpack(s.at(x, y)) >> 8 & 255) << 8);
+        }
+    };
+    row(tok::rail_volNumber, kDigitW, kDigitH, digit_rect, digit_w64_);
+    row(tok::rail_menuNumber, kNumberW, kNumberH, number_rect, number_w64_);
+    TextStyle times{Weight::StyleMedium, px_of(tok::rail_npTime)};
+    times.tabular = true;
+    Buffer cell(kTimeWide, kTimeH);
+    for (int i = 0; i < kTimeCells; i++) {
+        Canvas c(cell.surface());
+        c.fill({0, 0, kTimeWide, kTimeH}, 0);
+        std::string t = i == kTimeSlash  ? " / "
+                        : i < kTimePairs ? std::to_string(i)
+                                         : std::to_string(i - kTimePairs) + ":";
+        GlyphRun g = fonts_.run(times, t, Dir::Auto);
+        time_w64_[i] = g.width64;
+        ok = fonts_.draw(c, g, kTimePad * 64, time_base(i), 0xffffff, 256) && ok;
+        Surface s = cell.surface();
+        Rect r = time_rect(i);
+        for (int y = 0; y < r.y1 - r.y0; y++)
+            for (int x = 0; x < r.x1 - r.x0; x++)
                 m.at(r.x0 + x, r.y0 + y) = LiveF::pack((LiveF::unpack(s.at(x, y)) >> 8 & 255) << 8);
     }
     digits_ = ok && fonts_.owed_epoch() == epoch;
@@ -2344,7 +7147,9 @@ void Style::write_digits()
     }
     mark_gen_++;
     seq_++;
-    log_info("funeos: style marks digits written\n");
+    log_info("funeos: style marks digits written, 100 is %d px of 64 at %d px and %d at %d px\n",
+             digit_w64_[1] + 2 * digit_w64_[0], px_of(tok::rail_volNumber), number_w64_[1] + 2 * number_w64_[0],
+             px_of(tok::rail_menuNumber));
 }
 
 void Style::write_letters()
@@ -2382,29 +7187,265 @@ void Style::write_letters()
     log_info("funeos: style marks letters written\n");
 }
 
+void Style::write_words()
+{
+    TextStyle st{Weight::StyleBold, px_of(tok::rail_volNumber)};
+    int ascent = fonts_.ascent(st.px), descent = fonts_.descent(st.px), base = (kDigitH + ascent - descent) / 2;
+    uint32_t epoch = fonts_.owed_epoch(), deferred = fonts_.deferrals();
+    bool ok = true;
+    int w64[kWordCells] = {}, widest = 0;
+    Buffer scratch(kWordCell, kDigitH);
+    Surface m = mark_.surface();
+    for (int i = 0; i < kWordCells; i++) {
+        Canvas c(scratch.surface());
+        c.fill({0, 0, kWordCell, kDigitH}, 0);
+        w64[i] = fonts_.width64(st, kHoldWord[i]);
+        widest = std::max(widest, w64[i]);
+        ok = fonts_.draw(c, st, kHoldWord[i], 0, base, 0xffffff, 256) && ok;
+        Surface s = scratch.surface();
+        Rect r = word_rect(i);
+        for (int y = 0; y < kDigitH; y++)
+            for (int x = 0; x < kWordCell; x++)
+                m.at(r.x0 + x, r.y0 + y) = LiveF::pack((LiveF::unpack(s.at(x, y)) >> 8 & 255) << 8);
+    }
+    int wide = (widest + 63) / 64;
+    for (int i = 0; i < kWordCells; i++)
+        hold_w_[i] = (w64[i] + 63) / 64;
+    bool fits = wide <= kWordCell;
+    words_ = ok && fits && fonts_.owed_epoch() == epoch;
+    if (!words_) {
+        words_failed_ = !fits || (!fonts_.owes() && fonts_.deferrals() == deferred);
+        words_rev_ = fonts_.plain_rev();
+        if (words_failed_ && !std::exchange(words_said_, true))
+            fprintf(stderr, "funeos: style hold words not drawn, widest %d px of a %d px cell, %s\n", wide,
+                    kWordCell, fits ? "no glyph owed" : "past the cell");
+        return;
+    }
+    mark_gen_++;
+    seq_++;
+    log_info("funeos: style marks hold words written, widths %d %d of %d px, ascent %d descent %d of %d\n",
+             (w64[0] + 63) / 64, (w64[1] + 63) / 64, kWordCell, ascent, descent, kDigitH);
+}
+
+void Style::write_home_words()
+{
+    TextStyle st{Weight::StyleRegular, px_of(tok::rail_recentLabel)};
+    int ascent = fonts_.ascent(st.px), descent = fonts_.descent(st.px);
+    uint32_t epoch = fonts_.owed_epoch(), deferred = fonts_.deferrals();
+    bool ok = true;
+    int w64[kMarkWords] = {}, over = 0;
+    Surface m = mark_.surface();
+    for (int i = 0; i < kMarkWords; i++) {
+        Rect r = home_word_rect(i);
+        int w = r.x1 - r.x0, h = r.y1 - r.y0, top = 0, bottom = 0;
+        Buffer scratch(w, h);
+        Canvas c(scratch.surface());
+        c.fill({0, 0, w, h}, 0);
+        fonts_.ink_rows(st, kHomeWord[i], top, bottom);
+        home_word_base_[i] = (h + ascent - descent) / 2;
+        w64[i] = fonts_.width64(st, kHomeWord[i]);
+        over = std::max({over, (w64[i] + 63) / 64 - w, -home_word_base_[i] - top, home_word_base_[i] + bottom - h});
+        ok = fonts_.draw(c, st, kHomeWord[i], 0, home_word_base_[i], 0xffffff, 256) && ok;
+        Surface s = scratch.surface();
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                m.at(r.x0 + x, r.y0 + y) = LiveF::pack((LiveF::unpack(s.at(x, y)) >> 8 & 255) << 8);
+    }
+    bool fits = over <= 0;
+    home_words_ = ok && fits && fonts_.owed_epoch() == epoch;
+    if (!home_words_) {
+        home_words_failed_ = !fits || (!fonts_.owes() && fonts_.deferrals() == deferred);
+        home_words_rev_ = fonts_.plain_rev();
+        if (home_words_failed_ && !std::exchange(home_words_said_, true))
+            fprintf(stderr, "funeos: style cover labels not drawn, %d px past a cell, %s\n", over,
+                    fits ? "no glyph owed" : "past the cell");
+        return;
+    }
+    mark_gen_++;
+    seq_++;
+    log_info("funeos: style marks cover labels written, widths %d %d %d px, ascent %d descent %d\n",
+             (w64[0] + 63) / 64, (w64[1] + 63) / 64, (w64[2] + 63) / 64, ascent, descent);
+}
+
+void Style::write_pull()
+{
+    static constexpr const char* kWord[] = {"Bluetooth", "Shuffle", "Bedtime timer", "Brightness"};
+    static constexpr const char* kState[] = {"On", "Off", "End of track", " min left"};
+    static constexpr const char* kPower[] = {"Screen off", "Suspend", "Power off", "USB",
+                                             "Recovery",   "Restart", "Power"};
+    static_assert(std::size(kWord) == (size_t)kPullWords && std::size(kState) == (size_t)kPullStates &&
+                      std::size(kPower) == (size_t)kPowerWords && (int)PullRow::Bedtime + 1 == kPullBright,
+                  "every pull row, the brightness bar, every power row and the power bar have their word, every state "
+                  "its cell");
+    TextStyle wst{Weight::StyleSemiBold, px_of(tok::rail_toastTitle)};
+    TextStyle sst{Weight::StyleRegular, px_of(tok::rail_toastArtist)};
+    int room = px_of(tok::rail_contentX1) - kPullX0 - 2 * px_of(tok::rail_toastInset);
+    uint32_t epoch = fonts_.owed_epoch(), deferred = fonts_.deferrals();
+    bool ok = true;
+    int wa = fonts_.ascent(wst.px), wd = fonts_.descent(wst.px);
+    int sa = fonts_.ascent(sst.px), sd = fonts_.descent(sst.px);
+    bool fits = wa + wd <= kPullWordH && sa + sd <= kPullStateH;
+    pull_word_base_ = (kPullWordH + wa - wd) / 2;
+    pull_state_base_ = (kPullStateH + sa - sd) / 2;
+    Surface m = mark_.surface();
+    auto cell_w = [&](const TextStyle& st, const char* s) {
+        return ((fonts_.width64(st, s) + 63) / 64 + kPullCellRound - 1) / kPullCellRound * kPullCellRound;
+    };
+    auto put = [&](const TextStyle& st, const char* s, Rect r, int x64, int base) {
+        int w = r.x1 - r.x0, h = r.y1 - r.y0;
+        Buffer scratch(w, h);
+        Canvas c(scratch.surface());
+        c.fill({0, 0, w, h}, 0);
+        ok = fonts_.draw(c, st, s, x64, base, 0xffffff, 256) && ok;
+        Surface sc = scratch.surface();
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                m.at(r.x0 + x, r.y0 + y) = LiveF::pack((LiveF::unpack(sc.at(x, y)) >> 8 & 255) << 8);
+    };
+    auto row = [&](const TextStyle& st, const char* s, int& x, int y, int h, int base, int cap) {
+        int w = cell_w(st, s);
+        if (w > cap || x + w > (y == kPullStateY ? time_rect(kTimePairs).x0 : kMarkW)) {
+            fits = false;
+            return Rect{};
+        }
+        Rect r{x, y, x + w, y + h};
+        x += w;
+        put(st, s, r, 0, base);
+        return r;
+    };
+    auto ink = [&](int x0, int y0, int x1, int y1, uint32_t cover) {
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++)
+                m.at(kBatteryCell.x0 + x, kBatteryCell.y0 + y) = LiveF::pack(cover << 8);
+    };
+    int bw = px_of(tok::rail_batteryW) * 3 / 2, bk = px_of(tok::rail_batteryStroke) * 3 / 2;
+    int nub = px_of(tok::rail_batteryNubW) * 3, nh = px_of(tok::rail_batteryNubH) * 3 / 2;
+    int ny = (kBatteryCellH - nh) / 2;
+    ink(0, 0, kBatteryCellW, kBatteryCellH, 0);
+    ink(0, 0, bw, kBatteryCellH, 255);
+    ink(bk, bk, bw - bk, kBatteryCellH - bk, 0);
+    ink(bw, ny, bw + nub / 2, ny + nh, 255);
+    ink(bw + nub / 2, ny, kBatteryCellW, ny + nh, 128);
+    int x = 0;
+    for (int i = 0; i < kPullWords; i++)
+        pull_word_[i] = row(wst, kWord[i], x, kPullY, kPullWordH, pull_word_base_, room);
+    int under = time_rect(kTimeSlash).x1;
+    for (int i = 0; i < kPowerWords; i++) {
+        bool low = i >= (int)PowerRow::PowerOff && i <= (int)PowerRow::Recovery;
+        power_word_[i] = row(wst, kPower[i], low ? under : x, low ? kNumberY : kPullY, kPullWordH, pull_word_base_,
+                             room);
+    }
+    x = 0;
+    int widest = 0;
+    for (int d = 0; d < kDigitCells; d++) {
+        const char t[2] = {(char)('0' + d), 0};
+        widest = std::max(widest, fonts_.width64(sst, t));
+    }
+    pull_dw64_ = (widest + 63) / 64;
+    for (int i = 0; i < kPullStates; i++)
+        pull_state_[i] = row(sst, kState[i], x, kPullStateY, kPullStateH, pull_state_base_,
+                             i == kPullMin ? room - 3 * pull_dw64_ : room);
+    auto digit = [&](int d) {
+        const char t[2] = {(char)('0' + d), 0};
+        if (x + pull_dw64_ > time_rect(kTimePairs).x0) {
+            fits = false;
+            return Rect{};
+        }
+        Rect r{x, kPullStateY, x + pull_dw64_, kPullStateY + kPullStateH};
+        put(sst, t, r, (pull_dw64_ * 64 - fonts_.width64(sst, t)) / 2, pull_state_base_);
+        x += pull_dw64_;
+        return r;
+    };
+    for (int d = 0; d < kDigitCells; d++)
+        pull_digit_[d] = digit(d);
+    for (int i = 0; i < kPullTens; i++) {
+        Rect one = digit(1), ten = digit(i);
+        pull_ten_[i] = {one.x0, one.y0, ten.x1, ten.y1};
+    }
+    std::vector<int> steps = token_steps(tok::settings_brightnessSteps);
+    pull_npct_ = std::min((int)steps.size(), kPullPcts);
+    fits = fits && (int)steps.size() <= kPullPcts;
+    for (int m : token_steps(tok::settings_sleepSteps))
+        pull_sleep_max_ = std::max(pull_sleep_max_, m);
+    x = 0;
+    for (int j = 0; j < pull_npct_; j++) {
+        std::string s = std::to_string(steps[(size_t)j]) + "%";
+        pull_pct_v_[j] = steps[(size_t)j];
+        pull_pct_[j] = row(sst, s.c_str(), x, kPullPctY, kPullPctH, pull_state_base_, room);
+    }
+    pulls_ = ok && fits && fonts_.owed_epoch() == epoch;
+    if (!pulls_) {
+        pulls_failed_ = !fits || (!fonts_.owes() && fonts_.deferrals() == deferred);
+        pulls_rev_ = fonts_.plain_rev();
+        if (pulls_failed_ && !std::exchange(pulls_said_, true))
+            fprintf(stderr, "funeos: style pull words not drawn, %s\n", fits ? "no glyph owed" : "past their cells");
+        return;
+    }
+    mark_gen_++;
+    seq_++;
+    log_info("funeos: style marks pull words written, word ascent %d descent %d of %d, state %d %d of %d, digit %d px, "
+             "%d levels to x %d of %d\n",
+             wa, wd, kPullWordH, sa, sd, kPullStateH, pull_dw64_, pull_npct_, x, kMarkW);
+}
+
 bool Style::scrub_list(const Side& sd) const
 {
     Screen s = (Screen)sd.screen;
-    return (s == Screen::Songs || s == Screen::Albums) && sd.lib.snap && limit_of(sd) > 0;
+    bool sorted = s == Screen::Songs || s == Screen::Albums || s == Screen::Artists || s == Screen::Audiobooks ||
+                  s == Screen::GenreAlbums || s == Screen::Genres || s == Screen::Folders || s == Screen::Playlists;
+    return sorted && sd.lib.snap && limit_of(sd) > 0;
+}
+
+int Style::row_letter(const Side& sd, uint32_t i) const
+{
+    const Lib& l = sd.lib;
+    const Snapshot& s = *l.snap;
+    switch ((Screen)sd.screen) {
+    case Screen::Songs:
+        return s.track(s.song_order(i)).section;
+    case Screen::Albums:
+        return s.album(s.album_order(i)).section;
+    case Screen::Audiobooks:
+        return s.album(s.album_order(s.music_albums() + i)).section;
+    case Screen::GenreAlbums:
+        return s.album(l.genres->albums[sd.item][i]).section;
+    case Screen::Artists: {
+        uint32_t v = l.artists ? l.artists->rows[i] : s.artist_order(i);
+        return v == kVariousRow ? l.artists->various_section : s.artist(v).section;
+    }
+    case Screen::Genres:
+        return section_key(s.str(l.genres->rows[i].name), false).letter;
+    case Screen::Playlists:
+        return section_key(l.lists->lists[i].name, false).letter;
+    case Screen::Folders: {
+        const FolderDir& d = l.folders->dir(folder_of(*l.folders, sd.item));
+        return i < d.children ? section_key(l.folders->name(d.child + i), false).letter : kSectionCount;
+    }
+    default:
+        return kSectionCount;
+    }
 }
 
 void Style::scrub_start(const Side& sd, int64_t now)
 {
-    const Snapshot* s = sd.lib.snap.get();
     int rows = list_size(sd), n = 0;
-    bool songs = (Screen)sd.screen == Screen::Songs;
+    uint64_t seen = 0;
+    static_assert(kSectionCount <= 64, "a letter's bit fits the set of letters a list has shown");
     for (int i = 0; i < rows && n < kSectionCount; i++) {
-        uint32_t at = (uint32_t)i;
-        uint8_t k = songs ? s->track(s->song_order(at)).section : s->album(s->album_order(at)).section;
-        if (k >= kSectionCount || (n > 0 && scrub_sec_[(size_t)n - 1] == k))
+        int k = row_letter(sd, (uint32_t)i);
+        if (k < 0 || k >= kSectionCount || (seen >> k & 1))
             continue;
-        scrub_sec_[(size_t)n] = k;
+        seen |= 1ull << k;
+        scrub_sec_[(size_t)n] = (uint8_t)k;
         scrub_row_[(size_t)n] = i;
         n++;
     }
     scrub_n_ = n;
-    scrub_at_ = -1;
+    scrub_at_ = scrub_to_ = -1;
+    scrub_since_ = -1;
+    scrub_low_ = false;
     scrub_side_ = front_;
+    scrub_rows_ = 0;
     scrub_screen_ = sd.screen;
     int lo = px_of(tok::rail_statusH), half = std::max(kScreen.y1 / 2, lo);
     int down = (int)(fx_mul(down_y_, tok::u) >> kFxBits);
@@ -2416,8 +7457,9 @@ void Style::scrub_start(const Side& sd, int64_t now)
     scrub_out_ = -1;
     if (!scrub_on_)
         return;
+    dev_did(DevDid::Drag, DevZone::Letters, now);
     scroll_.stop();
-    press_row_ = -1;
+    press_cancel(now);
     tap_ok_ = false;
     seq_++;
 }
@@ -2431,15 +7473,48 @@ void Style::scrub_move(fx y, int64_t now)
     if (sd.lib.snap != scrub_snap_) {
         drag_.reset();
         scrub_end(now);
+        scrub_drop();
         return;
     }
     int i = std::clamp((py - scrub_top_) * scrub_n_ / h, 0, scrub_n_ - 1);
-    if (i == scrub_at_)
-        return;
-    scrub_at_ = i;
+    seq_ += std::exchange(scrub_y_, py) != py;
+    scrub_to_ = i;
+    scrub_step(now);
+}
+
+void Style::scrub_step(int64_t now)
+{
+    if (scrub_on_ && scrub_to_ >= 0 && scrub_to_ != scrub_at_ && scrub_since_ < 0 && !busy() && front_ == scrub_side_)
+        scrub_jump(now);
+}
+
+void Style::scrub_jump(int64_t now)
+{
+    const Side& sd = sides_[front_];
+    if (scrub_since_ < 0) {
+        const Pl& p = pl_[pl_of((uint16_t)(kStyL0 + front_))];
+        swas_.ok = p.whole > 0;
+        swas_.said = false;
+        std::copy(std::begin(p.fresh), std::end(p.fresh), swas_.fresh);
+        swas_.side = sd;
+        swas_.ver = p.ver;
+        swas_.whole = p.whole;
+        swas_.letter = scrub_ver_;
+        swas_.at = scrub_at_;
+        swas_.slot = std::exchange(scrub_slot_, 1 - scrub_slot_);
+        swas_.low = scrub_low_;
+        scrub_since_ = now;
+    }
+    swas_.asked = false;
+    swas_.covers = 0;
+    int i = scrub_at_ = scrub_to_;
+    bump_slot(scrub_slot(scrub_slot_));
+    scrub_ver_ = pl_[kPlText2].ver;
     int px = row_top(sd, scrub_row_[(size_t)i]) - list_top(sd);
+    pos64 to = ((pos64)px << kFxBits) * kOne / ppu();
+    scrub_low_ = to > scroll_.limit();
     scroll_.stop();
-    scroll_.set(std::clamp<pos64>(((pos64)px << kFxBits) * kOne / ppu(), 0, scroll_.limit()));
+    scroll_.set(std::clamp<pos64>(to, 0, scroll_.limit()));
     seq_++;
     log_info("funeos: style scrub %s row %d\n", section_letter(scrub_sec_[(size_t)i]), scrub_row_[(size_t)i]);
 }
@@ -2450,16 +7525,20 @@ void Style::scrub_end(int64_t now)
     scrub_snap_.reset();
     if (!std::exchange(scrub_on_, false))
         return;
+    if (scrub_at_ >= 0)
+        log_info("funeos: style scrub lift y %d letter %s row %d\n", scrub_y_,
+                 section_letter(scrub_sec_[(size_t)scrub_at_]), scrub_row_[(size_t)scrub_at_]);
     scrub_out_ = now;
     seq_++;
 }
 
-void Style::want(int cell, uint32_t id, bool track, uint64_t key)
+void Style::want(int cell, uint32_t id, bool track, uint64_t key, uint64_t photo)
 {
     Cell& cl = cells_[cell];
-    if (cl.id == id && cl.track == track && cl.key == key && !cl.card)
+    if (cl.id == id && cl.track == track && cl.key == key && cl.photo == photo && !cl.card)
         return;
     cl = Cell{id, key, track, true, false};
+    cl.photo = photo;
     art_owed_ = true;
 }
 
@@ -2473,7 +7552,8 @@ void Style::want_card(int cell)
     art_owed_ = true;
 }
 
-void Style::cell_roles(int base, int* map, const uint32_t* ids, bool phone, uint64_t key, bool card, int from)
+void Style::cell_roles(int base, int* map, const uint32_t* ids, bool phone, uint64_t key, bool card, int from,
+                       bool hold)
 {
     struct Want {
         uint32_t id;
@@ -2488,6 +7568,10 @@ void Style::cell_roles(int base, int* map, const uint32_t* ids, bool phone, uint
                        : Want{ids[0], true, false, false, 0};
     bool taken[3] = {};
     int got[3] = {-1, -1, -1};
+    if (base == kCellNp && face_on_) {
+        taken[face_cell_ - base] = w[2].skip = true;
+        w[1].skip = w[1].skip || from >= 0;
+    }
     for (int j = 0; j < 3; j++)
         for (int c = 0; c < 3 && !w[j].skip && got[j] < 0; c++) {
             const Cell& cl = cells_[base + c];
@@ -2499,7 +7583,7 @@ void Style::cell_roles(int base, int* map, const uint32_t* ids, bool phone, uint
             }
         }
     int old = from < 0 ? -1 : from - base;
-    for (int j = 0; j < 3; j++)
+    for (int j = 0; j < (hold ? 1 : 3); j++)
         for (int c = 0; c < 3 && !w[j].skip && got[j] < 0; c++)
             if (!taken[c] && c != old) {
                 got[j] = c;
@@ -2517,6 +7601,26 @@ void Style::cell_roles(int base, int* map, const uint32_t* ids, bool phone, uint
         else
             want(map[j], w[j].id, w[j].track, w[j].key);
     }
+}
+
+void Style::seek_note(const Now& nw, int64_t at, int64_t now)
+{
+    constexpr int64_t kJump = 1500, kFresh = 2000;
+    bool live = nw.valid && !nw.seek && !rd_.on, same = live && sk_.track == nw.track && sk_.fed >= 0;
+    int64_t due = sk_.pos + (sk_.playing ? now - sk_.fed : 0);
+    if (same && now - sk_.fed < kFresh && std::abs(at - due) >= kJump && tm_.to < 0 && drawn_ && !busy()) {
+        Count c = counting(now);
+        sk_.from = c.a >= 0 ? count_at(c.second, slots_[c.b].second, c.p) : slots_[line_slot_].second;
+        sk_.at = now;
+        log_info("funeos: style times run at %lld from %lld to %lld s\n", (long long)now, (long long)sk_.from,
+                 (long long)(at / 1000));
+    } else if (!same) {
+        sk_.at = -1;
+    }
+    sk_.track = nw.track;
+    sk_.pos = at;
+    sk_.fed = now;
+    sk_.playing = live && nw.playing;
 }
 
 void Style::track_ask(int to, int64_t now)
@@ -2537,6 +7641,8 @@ void Style::track_land(int64_t now)
 {
     if (tm_.at >= 0)
         log_info("funeos: style move track landed at %lld\n", (long long)now);
+    if (tm_.at >= 0 && press_.next && press_.carry && !press_waits())
+        press_drop();
     int next = tm_.next;
     if (tm_.to >= 0)
         line_slot_ = tm_.to;
@@ -2548,6 +7654,458 @@ void Style::track_land(int64_t now)
         track_ask(next, now);
 }
 
+bool Style::same_drawn(const Now& a, const Now& b) const
+{
+    if (!a.valid || !b.valid || a.track != b.track || a.title != b.title || a.artist != b.artist ||
+        a.album_title != b.album_title || a.dur_ms / 1000 != b.dur_ms / 1000 || a.phone != b.phone ||
+        rows_moved(a, b))
+        return false;
+    auto starts = [](const Now& n, int k) {
+        bool timed = n.next_timed && n.ahead[k].timed && n.dur_ms > 0;
+        return timed ? (n.dur_ms + n.ahead[k].offset) / 1000 : -1;
+    };
+    for (int k = 0, n = set_rows(a); k < n; k++)
+        if (row_song(a, k) && starts(a, k) != starts(b, k))
+            return false;
+    return true;
+}
+
+bool Style::slot_live(int i) const
+{
+    return i == line_slot_ || i == home_hold_.slot || i == next_.slot ||
+           (tm_.to >= 0 && (i == tm_.from || i == tm_.to || i == tm_.next)) ||
+           (rv_.to >= 0 && (i == rv_.to || i == rv_.next));
+}
+
+bool Style::hero_shown() const
+{
+    auto home = [&](int s) { return s >= 0 && sides_[s].screen == (int)Screen::Home; };
+    return home(front_) || home(narrow_) || pr_.on || pr_.arm || stack_.back().screen == Screen::Home ||
+           (busy() && (wipes() || home(move_.from) || home(move_.to)));
+}
+
+void Style::hero_mark(Rect r)
+{
+    if (hero_shown())
+        bump(pl_[kPlText2], r);
+    else
+        hero_due_ = hero_due_.empty() ? r : hero_due_.unite(r);
+}
+
+void Style::slot_mark(int slot, int bits)
+{
+    if (bits & kSlotNp)
+        bump(pl_[pl_of(kStyT)], np_slot(slot));
+    if (bits & kSlotRows)
+        bump_set(slot);
+    if (bits & kSlotHero)
+        hero_mark(hero_slot(slot));
+}
+
+void Style::slot_ask(int slot, int bits, int64_t now)
+{
+    if (late_.slot >= 0 && late_.slot != slot)
+        slot_mark(late_.slot, late_.bits);
+    late_ = LateSlot{};
+    int seen = hero_shown() ? bits : bits & ~kSlotHero;
+    if (!seen || texts_ready(slots_[slot], seen, Need::Visible))
+        slot_mark(slot, bits);
+    else
+        late_ = {slot, bits, now};
+}
+
+void Style::late_step(int64_t now)
+{
+    constexpr int kGlyphWaitMs = 100;
+    if (late_.slot < 0)
+        return;
+    int seen = hero_shown() ? late_.bits : late_.bits & ~kSlotHero;
+    if (!texts_ready(slots_[late_.slot], seen, Need::Visible) && now - late_.at < kGlyphWaitMs) {
+        seq_++;
+        return;
+    }
+    slot_mark(late_.slot, late_.bits);
+    late_ = LateSlot{};
+}
+
+void Style::next_step(int64_t now)
+{
+    constexpr int kRestMs = 50, kGapMs = 34, kTries = 30;
+    bool calm = drawn_ && primed_ && !busy() && tm_.to < 0 && rv_.to < 0 && late_.slot < 0;
+    calm_at_ = !calm ? -1 : calm_at_ < 0 ? now : calm_at_;
+    next_wake_ = -1;
+    if (!calm)
+        return;
+    if (!hero_due_.empty()) {
+        if (now > calm_at_)
+            bump(pl_[kPlText2], std::exchange(hero_due_, Rect{}));
+        else
+            next_wake_ = now + 1;
+        return;
+    }
+    const Side& sd = sides_[front_];
+    bool np = np_side(sd), home = sd.screen == (int)Screen::Home;
+    if ((!np && !home) || down_ || scroll_.moving() || pr_.on || fold_.on || menu_up(now) || !after_.valid ||
+        !now_.valid || now_.phone)
+        return;
+    int slot = (line_slot_ + 1) % kNpSlots, all = np ? kSlotAll : kSlotAll & ~kSlotRows;
+    slot = slot == home_hold_.slot ? (slot + 1) % kNpSlots : slot;
+    if (next_.slot != slot || !same_drawn(slots_[slot].now, after_)) {
+        next_ = NextSlot{slot, 0, 0, calm_at_ + kRestMs - kGapMs};
+        slots_[slot] = Slot{after_, card_, 0};
+    }
+    int left = all & ~next_.done, bit = left & -left;
+    if (!left)
+        return;
+    if (now < next_.at + kGapMs) {
+        next_wake_ = next_.at + kGapMs;
+        return;
+    }
+    next_.at = now;
+    next_wake_ = now + kGapMs;
+    if (!texts_ready(slots_[slot], bit, Need::Predicted) && next_.tries++ < kTries)
+        return;
+    next_.done |= bit;
+    next_.tries = 0;
+    if (bit == kSlotHero)
+        bump(pl_[kPlText2], hero_slot(slot));
+    else
+        slot_mark(slot, bit);
+}
+
+int Style::set_rows(const Now& n)
+{
+    if (!n.valid)
+        return std::min(n.heard_n, kNextRows);
+    if (!n.count.empty())
+        return 1;
+    int songs = std::min(n.next_n, kNextRows);
+    return std::min(songs + (n.next_end ? 1 : 0) + n.heard_n, kNextRows);
+}
+
+bool Style::same_row(const Now& a, int i, const Now& b, int j)
+{
+    bool sa = row_song(a, i), sb = row_song(b, j);
+    if (sa != sb)
+        return false;
+    if (!sa)
+        return a.count == b.count && (a.heard_n > 0) == (b.heard_n > 0);
+    const NextRow &x = a.ahead[i], &y = b.ahead[j];
+    return x.track == y.track && x.title == y.title && x.artist == y.artist &&
+           (x.timed && a.next_timed) == (y.timed && b.next_timed);
+}
+
+bool Style::same_rows(const Now& a, const Now& b)
+{
+    if (a.next_n != b.next_n || a.next_end != b.next_end || a.next_timed != b.next_timed || a.count != b.count ||
+        a.heard_n != b.heard_n)
+        return false;
+    for (int k = 0; k < kNextFed; k++)
+        if (row_song(a, k) && !(a.ahead[k] == b.ahead[k]))
+            return false;
+    return true;
+}
+
+bool Style::rows_moved(const Now& a, const Now& b)
+{
+    int n = set_rows(a);
+    if (n != set_rows(b))
+        return true;
+    for (int k = 0; k < n; k++)
+        if (!same_row(a, k, b, k))
+            return true;
+    return false;
+}
+
+int Style::next_cell(uint32_t track) const
+{
+    for (int c = kCellNext; c < kCells && track != kNone; c++)
+        if (cells_[c].id == track && cells_[c].track && !cells_[c].card)
+            return c;
+    return -1;
+}
+
+void Style::next_cells()
+{
+    uint32_t ids[kNextCells];
+    int n = 0;
+    auto add = [&](uint32_t id) {
+        if (id != kNone && n < kNextCells && std::find(ids, ids + n, id) == ids + n)
+            ids[n++] = id;
+    };
+    auto rows = [&](int slot, int count) {
+        const Now& s = slots_[slot].now;
+        for (int k = 0; k < std::min(set_rows(s), count); k++)
+            if (row_song(s, k))
+                add(s.ahead[k].track);
+    };
+    if (tm_.to >= 0) {
+        rows(tm_.from, kNextRows);
+        rows(tm_.to, kNextRows);
+        if (tm_.next >= 0)
+            rows(tm_.next, kNextRows);
+    } else {
+        const Now& l = slots_[line_slot_].now;
+        rows(line_slot_, kNextRows);
+        if (rv_.to >= 0)
+            rows(rv_.to, kNextRows);
+        if (rv_.next >= 0)
+            rows(rv_.next, kNextRows);
+        if (l.valid && !l.phone)
+            add(l.track);
+        rows(line_slot_, kNextFed);
+    }
+    bool kept[kNextCells] = {};
+    int got[kNextCells];
+    for (int i = 0; i < n; i++) {
+        got[i] = -1;
+        for (int c = 0; c < kNextCells && got[i] < 0; c++) {
+            const Cell& cl = cells_[kCellNext + c];
+            if (!kept[c] && cl.id == ids[i] && cl.track && !cl.card) {
+                got[i] = c;
+                kept[c] = true;
+            }
+        }
+    }
+    for (int i = 0; i < n; i++)
+        for (int c = 0; c < kNextCells && got[i] < 0; c++)
+            if (!kept[c]) {
+                got[i] = c;
+                kept[c] = true;
+                want(kCellNext + c, ids[i], true);
+            }
+}
+
+bool Style::next_ready(const Now& n, int& cell) const
+{
+    for (int k = 0; n.valid && k < std::min(set_rows(n), pull_due() ? kNextRows : kNextRest); k++) {
+        int c = -1;
+        if (!row_song(n, k))
+            continue;
+        if (!cover_ready(kCellNext, kCells, n.ahead[k].track, true, c)) {
+            cell = c >= 0 ? c : next_cell(n.ahead[k].track);
+            return false;
+        }
+    }
+    return true;
+}
+
+void Style::bump_set(int slot)
+{
+    Rect r = next_slot(slot, 0).unite(next_slot(slot, kNextRows - 1));
+    for (int s = 0; s < 2; s++)
+        if (np_side(sides_[s]))
+            bump(pl_[pl_of((uint16_t)(kStyL0 + s))], r);
+    if (narrow_ < 0 || sides_[narrow_].screen != (int)Screen::Np)
+        return;
+    Pl& p = pl_[pl_of((uint16_t)(kStyL0 + narrow_))];
+    if (slot == line_slot_)
+        bump(p, next_region(sides_[narrow_], nshow_));
+    if (rv_.narrow && slot == rv_.to)
+        bump(p, next_region(sides_[narrow_], 1 - nshow_));
+}
+
+void Style::bump_times(int slot)
+{
+    const Slot& sl = slots_[slot];
+    int x1 = px_of(tok::rail_contentX1), dy = np_slot(slot).y0 - kNpLinesTop, tw = 0, tx = np_times_x(sl);
+    Rect a = line_box(kScreen.x0, x1, px_of(tok::rail_npAlbumBaseline), px_of(tok::rail_npAlbum), 0);
+    bump(pl_[pl_of(kStyT)], {tx, a.y0 + dy, x1, a.y1 + dy});
+    for (int k = 0, n = set_rows(sl.now); k < n; k++)
+        tw = std::max(tw, next_time_w(sl, k));
+    Rect r = next_slot(slot, 0).unite(next_slot(slot, kNextRows - 1));
+    bool fresh = !side_stale();
+    for (int s = 0; s < 2 && tw > 0; s++)
+        if (np_side(sides_[s]))
+            bump(pl_[pl_of((uint16_t)(kStyL0 + s))], {x1 - tw, r.y0, x1, r.y1});
+    if (np_pressed() && tw > 0 && slot == next_set())
+        bump_slot(kPressSlot);
+    if (narrow_ >= 0 && rx_side(sides_[narrow_]) && slot == line_slot_) {
+        int nx = edge_of(sides_[narrow_]), s = px64(sides_[narrow_].scroll);
+        if (Rect t = Rect{nx - (x1 - tx), a.y0 - s, nx, a.y1 - s}.intersect(kScreen); !t.empty())
+            bump(pl_[narrow_], t);
+    }
+    if (narrow_ < 0 || sides_[narrow_].screen != (int)Screen::Np)
+        return;
+    if (fresh)
+        side_sync();
+    Pl& p = pl_[pl_of((uint16_t)(kStyL0 + narrow_))];
+    int nx = edge_of(sides_[narrow_]);
+    if (slot == line_slot_)
+        bump(p, {nx - (x1 - tx), a.y0, nx, a.y1});
+    for (int g = 0; g < 2 && tw > 0; g++) {
+        Rect rr = next_region(sides_[narrow_], g ? 1 - nshow_ : nshow_);
+        if (g ? rv_.narrow && slot == rv_.to : slot == line_slot_)
+            bump(p, {nx - tw, rr.y0, nx, rr.y1});
+    }
+}
+
+void Style::rows_ask(const Now& nw, int64_t now)
+{
+    int spare = (line_slot_ + 1) % kNpSlots;
+    slots_[spare] = slots_[line_slot_];
+    slots_[spare].now = nw;
+    slots_[spare].boxes[0] = slots_[spare].boxes[1] = Boxes{};
+    rv_ = RowsMove{};
+    rv_.asked = now;
+    rv_.to = spare;
+    rv_.narrow = narrow_ >= 0 && sides_[narrow_].screen == (int)Screen::Np && sides_[narrow_].narrow != kPullX1;
+    next_ = next_.slot == spare ? NextSlot{} : next_;
+    slot_mark(spare, kSlotAll);
+    seq_++;
+    log_info("funeos: style move rows asked %d to %d at %lld\n", line_slot_, spare, (long long)now);
+}
+
+void Style::rows_step(int64_t now)
+{
+    if (rv_.to < 0)
+        return;
+    if (rv_.at >= 0) {
+        if (now >= rv_.end)
+            rows_land(now);
+        return;
+    }
+    if (busy() || tm_.to >= 0)
+        return;
+    uint16_t lid = (uint16_t)(kStyL0 + front_);
+    bool whole = whole_(kStyT, pl_[pl_of(kStyT)].ver) && whole_(lid, pl_[pl_of(lid)].ver) &&
+                 whole_(kStyArt, art_gen_);
+    if (rv_.narrow && narrow_ >= 0)
+        whole = whole && whole_((uint16_t)(kStyL0 + narrow_), pl_[pl_of((uint16_t)(kStyL0 + narrow_))].ver);
+    int cell = -1;
+    if (whole && (next_ready(slots_[rv_.to].now, cell) || waited(rv_.asked))) {
+        int n = std::min(std::max(set_rows(slots_[line_slot_].now), set_rows(slots_[rv_.to].now)),
+                         pull_due() ? kNextRows : kNextRest);
+        rv_.at = now;
+        rv_.end = now + std::max(ms_of(tok::rail_swapGap) * std::max(n - 1, 0) + ms_of(tok::rail_pageMs),
+                                 ms_of(tok::rail_pageMs) + ms_of(tok::rail_stripLag));
+        if (np_pressed())
+            press_paint();
+        seq_++;
+        log_info("funeos: style move rows %d to %d asked %lld at %lld end %lld narrow %d\n", line_slot_, rv_.to,
+                 (long long)rv_.asked, (long long)rv_.at, (long long)rv_.end, (int)rv_.narrow);
+    } else if (!rv_.said && now - rv_.asked > kMoveWaitMs) {
+        rv_.said = true;
+        log_info("funeos: style move rows waits %lld whole %d for row cell %d id %u\n", (long long)(now - rv_.asked),
+                 (int)whole, cell, cell < 0 ? kNone : cells_[cell].id);
+    }
+}
+
+void Style::rows_land(int64_t now)
+{
+    if (rv_.to < 0)
+        return;
+    if (rv_.at >= 0)
+        log_info("funeos: style move rows landed at %lld\n", (long long)now);
+    line_slot_ = rv_.to;
+    if (rv_.narrow)
+        nshow_ = 1 - nshow_;
+    else if (narrow_ >= 0 && sides_[narrow_].screen == (int)Screen::Np)
+        bump_rows_ink(narrow_);
+    int next = rv_.next;
+    rv_ = RowsMove{};
+    seq_++;
+    if (next >= 0)
+        track_ask(next, now);
+}
+
+int Style::fill_a(int64_t now) const
+{
+    if (!running())
+        return sides_[front_].screen == (int)Screen::Np ? 256 : 0;
+    bool to = sides_[move_.to].screen == (int)Screen::Np, from = sides_[move_.from].screen == (int)Screen::Np;
+    if (to == from)
+        return to ? 256 : 0;
+    int a = sw_.on ? fx_round(fx_mul(fx_int(256), curve(Curve::Soft, swipe_u()))) : fade_a(now - move_.at);
+    return to ? a : 256 - a;
+}
+
+int64_t Style::drag_ms(int y) const
+{
+    int64_t len = slots_[line_slot_].len;
+    int64_t ms = len * (kPortraitH - std::clamp(y, 0, kPortraitH)) / kPortraitH;
+    return std::clamp<int64_t>(ms, 0, std::max<int64_t>(0, len - ms_of(tok::seekEndMarginMs)));
+}
+
+int Style::drag_top(int64_t now) const
+{
+    return kPortraitH - fill_px(drag_ms(rd_.y), slots_[line_slot_].len, kPortraitH);
+}
+
+int Style::fill_top(int64_t now) const
+{
+    if (rd_.on)
+        return drag_top(now);
+    if (rd_.hold >= 0)
+        return rd_.hold;
+    int rest = fill_rest(slots_[line_slot_]);
+    if (tm_.to >= 0 && tm_.at < 0 && tm_.fill0 >= 0)
+        return tm_.fill0;
+    if (tm_.at >= 0) {
+        int from = tm_.fill0 >= 0 ? tm_.fill0 : fill_rest(slots_[tm_.from]), to = fill_rest(slots_[tm_.to]);
+        int strip = ms_of(tok::rail_pageMs), lag = ms_of(tok::rail_stripLag);
+        int64_t t = std::clamp<int64_t>(now - tm_.at - lag, 0, strip);
+        return fx_round(fx_lerp(fx_int(from), fx_int(to), curve(Curve::Soft, fx_div(fx_int((int)t), fx_int(strip)))));
+    }
+    int out = ms_of(tok::rail_panelMs);
+    if (runs(rd_.out, now, out)) {
+        fx q = curve(Curve::Soft, fx_div(fx_int((int)(now - rd_.out)), fx_int(out)));
+        return fx_round(fx_lerp(fx_int(rd_.out0), fx_int(rest), q));
+    }
+    return rest;
+}
+
+void Style::drag_stop(int64_t now, bool hold)
+{
+    if (!rd_.on) {
+        rd_.armed = false;
+        return;
+    }
+    int top = drag_top(now);
+    rd_.on = rd_.armed = false;
+    if (hold) {
+        rd_.hold = top;
+    } else {
+        rd_.out0 = top;
+        rd_.out = now;
+    }
+    seq_++;
+    log_info("funeos: style seek drag ended at %lld %s\n", (long long)now, hold ? "held" : "eased");
+}
+
+const Now& Style::menu_now() const
+{
+    const Now& l = slots_[line_slot_].now;
+    return sides_[front_].screen == (int)Screen::Np && l.valid ? l : now_;
+}
+
+bool Style::next_due(int64_t) const { return next_at_ >= 0 && !row_busy(next_t_.n); }
+
+Target Style::next_tap()
+{
+    next_at_ = -1;
+    return next_t_;
+}
+
+void Style::next_out(int64_t now)
+{
+    if (!press_.next)
+        return;
+    press_.next = press_.carry = false;
+    if (press_.row >= 0 && press_.out < 0) {
+        press_.lo = press_end_x(sides_[press_.side]);
+        press_.out = std::max(now, press_.at + ms_of(tok::rail_answerMs));
+    }
+    seq_++;
+    log_info("funeos: style next row out at %lld\n", (long long)now);
+}
+
+void Style::seek_refused(int64_t now)
+{
+    seq_++;
+    log_info("funeos: style seek drag refused at %lld\n", (long long)now);
+}
+
 void Style::write_cells()
 {
     if (!art_owed_)
@@ -2555,7 +8113,8 @@ void Style::write_cells()
     art_owed_ = false;
     Canvas c(art_.surface());
     Rect parts[DamageLog::kParts];
-    int n = 0;
+    int n = 0, room = kCellRoom, rows = sweeps() ? 2 * kCellRoom : kCellRoom / 2;
+    bool rides = down_ || scroll_.moving();
     auto step = [&] {
         art_log_.add(art_gen_, art_gen_ + 1, parts, n);
         art_gen_++;
@@ -2564,30 +8123,64 @@ void Style::write_cells()
     };
     for (int i = 0; i < kCells; i++) {
         Cell& cl = cells_[i];
-        std::shared_ptr<const Image> full = cl.full         ? nullptr
-                                            : cl.card       ? tiles_.card_slot()
-                                            : i < kCellHero ? tiles_.cover_slot(cl.id)
-                                                            : nullptr;
+        std::shared_ptr<const Image> full = cl.full          ? nullptr
+                                            : cl.card        ? tiles_.card_slot()
+                                            : i >= kCellHero ? nullptr
+                                            : cl.photo       ? tiles_.photo_slot(cl.photo)
+                                                             : tiles_.cover_slot(cl.id);
         if ((cl.art && !full) || (!cl.owed && cl.id == kNone && !full))
             continue;
-        int thumb = i < kCellHero                    ? std_px(kNpArt)
-                    : i >= kCellRow && i < kCellPick ? std_px(kGridTile)
-                                                     : std_px(tok::tileL);
+        int thumb = i < kCellHero && !cl.photo ? std_px(kNpArt)
+                    : i >= kCellRow            ? std_px(kGridTile)
+                                               : std_px(tok::tileL);
         const Image* img = full             ? full.get()
                            : cl.key         ? now_.phone_art
                            : cl.id == kNone ? nullptr
+                           : cl.photo       ? tiles_.photo(cl.photo, thumb)
                            : cl.track       ? tiles_.track(cl.id, thumb)
                                             : tiles_.get(cl.id, thumb);
-        if (!img && !cl.owed)
+        if (!img) {
+            bool was = cl.lost;
+            if ((i >= kCellHero || cl.photo) && !cl.card && !cl.key)
+                cl.lost = cl.photo ? tiles_.photo_lost(cl.photo, thumb)
+                                   : cl.id != kNone && tiles_.lost(cl.id, cl.track, thumb);
+            if (cl.lost != was || cl.owed)
+                seq_++;
+            cl.owed = cl.art = false;
             continue;
-        Rect r = cell_rect(i);
+        }
+        Rect r = cell_box(i), box = r;
+        if (rides && !cl.art && ((i >= kCellRow && i < kCellNext) || (i >= kCellRecent && i < kCellPool && !cl.card))) {
+            int px = (r.x1 - r.x0) * (r.y1 - r.y0);
+            if (rows < px || (art_lags_ && art_whole_)) {
+                art_owed_ = true;
+                seq_++;
+                continue;
+            }
+            rows -= px;
+        }
+        if (full && cl.art && !cl.owed && (running() || tm_.at >= 0)) {
+            int w = r.x1 - r.x0;
+            if (room < w) {
+                art_owed_ = true;
+                continue;
+            }
+            r.y0 += cl.rows;
+            r.y1 = std::min(r.y1, r.y0 + room / w);
+            room -= (r.y1 - r.y0) * w;
+        }
+        cl.rows = r.y1 < box.y1 ? r.y1 - box.y0 : 0;
         c.set_clip(r);
-        c.fill(r, roles_->card);
-        if (img)
-            c.blit_bilinear(*img, Rect64{r.x0 * 64, r.y0 * 64, r.x1 * 64, r.y1 * 64}, 256);
+        c.blit_bilinear(*img, Rect64{box.x0 * 64, box.y0 * 64, box.x1 * 64, box.y1 * 64}, 256);
+        if ((i >= kCellHero || cl.photo) && !cl.card)
+            cl.lost = false;
+        cl.ver = cl.art && !cl.owed ? cl.ver : art_gen_ + 1;
         cl.owed = false;
-        cl.art = img != nullptr;
-        cl.full = cl.full || full != nullptr;
+        cl.art = true;
+        cl.full = cl.full || (full && !cl.rows);
+        art_owed_ = art_owed_ || cl.rows;
+        if (i >= kCellPick && i < kCellPool && !cl.card)
+            log_info("funeos: style lent cell %d whole at %lld\n", i, (long long)frame_now_);
         parts[n++] = r;
         if (n == DamageLog::kParts)
             step();
@@ -2596,8 +8189,38 @@ void Style::write_cells()
         step();
 }
 
+bool Style::copy_cell(int to)
+{
+    Cell& c = cells_[to];
+    int from = kCellNp;
+    while (from < kCellHero && (from == to || !cells_[from].full || cells_[from].src != c.src))
+        from++;
+    if (from == kCellHero)
+        return false;
+    Surface s = art_.surface();
+    Rect a = cell_rect(from), b = cell_rect(to);
+    for (int y = 0; y < b.y1 - b.y0; y++)
+        for (int x = 0; x < b.x1 - b.x0; x++)
+            s.at(b.x0 + x, b.y0 + y) = s.at(a.x0 + x, a.y0 + y);
+    c.owed = c.lost = false;
+    c.art = c.full = true;
+    c.ver = art_gen_ + 1;
+    art_log_.add(art_gen_, art_gen_ + 1, b);
+    art_gen_++;
+    seq_++;
+    log_info("funeos: style cell %d copied from cell %d\n", to, from);
+    return true;
+}
+
+static bool own_layer(uint16_t id)
+{
+    return id >= kStyP0 && id < kStyP0 + kStyIds;
+}
+
 bool Style::StyleSrc::layer(uint16_t id, LayerRef& r) const
 {
+    if (!own_layer(id))
+        return st->keys_src_ && st->keys_src_->layer(id, r);
     if (!st->on() || (id != kStyArt && id != kStyMark))
         return false;
     bool art = id == kStyArt;
@@ -2606,25 +8229,31 @@ bool Style::StyleSrc::layer(uint16_t id, LayerRef& r) const
     r.fmt = art ? LayerFmt::Opaque : LayerFmt::Cover;
     r.bind = art ? LayerBind::Live : LayerBind::Still;
     r.gen = art ? st->art_gen_ : st->mark_gen_;
+    r.stale_ok = art && st->art_whole_ && !st->art_late_;
     r.keyed = false;
+    r.part_copy = art;
     return true;
 }
 
 bool Style::StyleSrc::extent(uint16_t id, PaintedExt& e) const
 {
-    if (!st->painted(id))
+    if (!own_layer(id))
+        return st->keys_src_ && st->keys_src_->extent(id, e);
+    int i = pl_of(id);
+    if (!st->on() || i < 0)
         return false;
     e.r = extent_rect(id);
-    e.version = st->pl_[pl_of(id)].ver;
+    e.version = st->pl_[i].ver;
     e.bind = PaintedBind::Twin;
     e.opaque = id == kStyP0 || id == kStyP1;
-    e.overlap = id == kStyL0 || id == kStyL1;
+    e.overlap = true;
+    e.fmt = id == kStyT ? PaintedFmt::Cover : PaintedFmt::Premul;
     return true;
 }
 
 bool Style::StyleSrc::rects(uint16_t id, const Rect*& out, int& n) const
 {
-    bool run = st->running(), from = id == kStyRingFrom || id == kStyHairFrom;
+    bool run = st->running(), from = id == kStyRingFrom;
     if (!st->on() || (from && !run))
         return false;
     const Side& sd = st->sides_[from ? st->move_.from : run ? st->move_.to : st->front_];
@@ -2633,16 +8262,13 @@ bool Style::StyleSrc::rects(uint16_t id, const Rect*& out, int& n) const
         n = sd.rings;
         return true;
     }
-    if ((id == kStyHair || id == kStyHairFrom) && sd.hairs) {
-        out = sd.hair;
-        n = sd.hairs;
-        return true;
-    }
     return false;
 }
 
 bool Style::StyleSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
+    if (!own_layer(id))
+        return st->keys_src_ && st->keys_src_->damage(id, v0, v1, r);
     if (id == kStyArt)
         return st->on() && st->art_log_.span(v0, v1, r);
     return st->painted(id) && st->pl_[pl_of(id)].log.span(v0, v1, r);
@@ -2650,13 +8276,17 @@ bool Style::StyleSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) con
 
 int Style::StyleSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
 {
+    if (!own_layer(id))
+        return st->keys_src_ ? st->keys_src_->damage_bands(id, v0, v1, out, cap) : -1;
     if (id == kStyArt)
-        return st->on() ? st->art_log_.bands(v0, v1, out, cap) : -1;
+        return st->on() ? st->art_log_.bands(v0, v1, out, cap, true) : -1;
     return st->painted(id) ? st->pl_[pl_of(id)].log.bands(v0, v1, out, cap) : -1;
 }
 
 Painted Style::StyleSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
 {
+    if (!own_layer(id))
+        return st->keys_src_ ? st->keys_src_->content(id, v, c, ox, oy, a) : Painted::Gone;
     if (!st->painted(id) || v != st->pl_[pl_of(id)].ver || a < 256)
         return Painted::Gone;
     Fonts& f = st->fonts_;
@@ -2668,15 +8298,37 @@ Painted Style::StyleSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int
     if (id == kStyText2) {
         st->paint_hero(o);
         st->paint_form(o);
+        st->paint_press(o);
+        st->paint_tab(o);
+        st->paint_sign_word(o);
+        st->paint_scrub(o);
+        st->paint_col_text(o);
+    } else if (id == kStyD) {
+        if (st->pr_.ask)
+            st->paint_quest(o);
+        else
+            st->paint_pull_list(o);
+        st->paint_pull_head(o);
     } else if (id == kStyT)
         st->paint_np(o);
+    else if (st->pic_.on && id == kStyL0 + st->pic_.side)
+        st->paint_pic(o);
     else if (id == kStyL0 || id == kStyL1)
         st->paint_rows(o, st->sides_[side_of(id)]);
     else
         st->paint_page(o, st->sides_[side_of(id)]);
     bool owed = f.owed_epoch() != epoch || f.fallback_misses() != misses || f.deferrals() != deferred;
-    if (owed)
+    Rect& late = st->pl_[pl_of(id)].late;
+    Rect box = o.clip().intersect(extent_rect(id));
+    if (owed) {
         st->pl_owed_ |= 1u << pl_of(id);
+        late = late.unite(box);
+    } else if (box.x0 <= late.x0 && box.x1 >= late.x1) {
+        if (box.y0 <= late.y0)
+            late.y0 = std::max(late.y0, std::min(box.y1, late.y1));
+        else if (box.y1 >= late.y1)
+            late.y1 = std::min(late.y1, std::max(box.y0, late.y0));
+    }
 #if FD_DEVCTL
     if (log_frames_on())
         log_info("funeos: style paint %u v %u %lld us%s\n", (unsigned)id, (unsigned)v,
@@ -2704,20 +8356,9 @@ std::string Style::fit(const TextStyle& st, const std::string& s, int w64) const
     wrap_ranges(rows, s, w64, 2, width, step);
     if (rows.empty())
         return {};
-    size_t b = rows[0].first, cut = b;
     if (rows.size() == 1)
-        return s.substr(b, rows[0].second - b);
-    int room = w64 - fonts_.width64(st, kEllipsis);
-    for (size_t p = b; p < s.size();) {
-        size_t q = step(p, s.size());
-        if (width(b, q) > room)
-            break;
-        cut = q;
-        p = q;
-    }
-    while (cut > b && s[cut - 1] == ' ')
-        cut--;
-    return s.substr(b, cut - b) + kEllipsis;
+        return s.substr(rows[0].first, rows[0].second - rows[0].first);
+    return ellipsis_cut(fonts_, st, *l, s, rows[0].first, w64);
 }
 
 int Style::draw_line(Canvas& c, const TextStyle& st, const std::string& s, int x, int base, uint32_t rgb,

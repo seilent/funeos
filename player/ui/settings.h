@@ -112,6 +112,8 @@ std::string card_size_word(uint64_t mib);
 std::string zone_word(int32_t zone_s);
 Rect settings_swatch_box(int y, int h);
 
+std::string balance_text(int b);
+
 class SettingsPage {
 public:
     static constexpr bool kRestFrame = true;
@@ -278,6 +280,11 @@ public:
         OnlinePhotos,
         UiStyle,
         ColorScheme,
+        DynamicColor,
+        NothingPlaying,
+        NothingPicture,
+        NothingText,
+        NothingSubtext,
         Books,
         Playlists,
         History,
@@ -317,6 +324,8 @@ public:
         Key key = Key::None;
         std::string title, value;
         bool read_only = false;
+        std::string svc;
+        bool acts = false, named = false;
     };
 
     explicit SettingsPage(Fonts& f) : fonts_(f) {}
@@ -376,6 +385,7 @@ public:
     int pivot() const { return pivot_; }
     static int pivot_named(const std::string& name);
     static const char* pivot_name(int p);
+    static bool pivot_shown(int p);
     static uint32_t held_bit(Key k);
     void switch_pivot(int p, int64_t now, int dir = 0);
     void to_top(int64_t now);
@@ -472,6 +482,7 @@ public:
     Key key_at(int i) const { return i >= 0 && i < (int)rows_.size() ? rows_[(size_t)i].key : Key::None; }
     Key focus_key() const { return focusable(focus_) ? rows_[(size_t)focus_].key : Key::None; }
     bool focus_on(Key k, int64_t now, const std::string& svc = std::string());
+    Act press_key(Key k, const std::string& svc, int64_t now);
     bool lift_focus(fx y, int64_t now);
     Scroll& scroll() { return scroll_; }
     int row_count() const { return (int)rows_.size(); }
@@ -570,6 +581,7 @@ private:
     void leave(int64_t now);
     void begin_edit(int64_t now, Key k = Key::None);
     void end_edit(bool revert, int64_t now);
+    Act act_of(const SRow& r, bool& step) const;
     Act activate(int64_t now);
     Act act_on(int row, int64_t now);
     std::vector<int> codes(Key k) const;

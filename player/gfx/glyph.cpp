@@ -48,6 +48,10 @@ const GlyphPath kGlyphs[] = {
     {"heartBroken", true,
      "M 14.5 26.43 L 5.5 17 A 7 7 0 0 1 14.4 8.22 L 12.4 13.4 L 16 17.4 L 13 21.6 Z "
      "M 17.5 26.43 L 16.2 21.6 L 19.2 17.4 L 15.6 13.4 L 17.6 8.22 A 7 7 0 0 1 26.5 17 Z"},
+    {"queueNext", true, "M 2 2 L 13 8.5 L 2 15 Z"},
+    {"queueNextList", false, "M 17 8.5 H 30 M 2 19.5 H 30 M 2 27.5 H 30"},
+    {"queueAdd", false, "M 2 4.5 H 30 M 2 12.5 H 30 M 2 23.5 H 14 M 24 17 V 30 M 17.5 23.5 H 30.5"},
+    {"more", true, "M 3 13.5 H 8 V 18.5 H 3 Z M 13.5 13.5 H 18.5 V 18.5 H 13.5 Z M 24 13.5 H 29 V 18.5 H 24 Z"},
     {"plus", false, "M 16 4 V 28 M 4 16 H 28"},
     {"minus", false, "M 4 16 H 28"},
     {"bluetooth", false, "M 8 10 L 24 22 L 16 29 V 3 L 24 10 L 8 22"},

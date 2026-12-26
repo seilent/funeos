@@ -126,6 +126,13 @@ public:
     bool starting() const { return !m_.up && !m_.lost; }
     const std::vector<WRow>& rows() const { return rows_.v; }
     int focus_row() const { return list_.focus_row(); }
+    std::vector<WRow> list_rows(int pivot) const;
+    static uint64_t row_id(const WRow& w);
+    bool focus_on(int pivot, uint64_t id, int64_t now);
+    Act press(int pivot, uint64_t id, int64_t now)
+    {
+        return focus_on(pivot, id, now) ? row_action(list_.focus_row()) : Act::None;
+    }
     std::string scan_state() const;
     const WRow* sheet_row() const;
     bool sheet_target(std::string& title, std::vector<std::string>& verbs) const;

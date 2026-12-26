@@ -34,7 +34,8 @@ const std::vector<std::string> kImportKeys = {"eqHeadphones",     "eqBluetooth",
                                               "ledAacAptxLevel",  "ledLdacLevel",        "ledPhoneLevel",
                                               "ledUsbAudioLevel", "ledChargingLevel",    "uiStyle",
                                               "colorScheme",      "btHybrid",            "holdSet",
-                                              "accentKeys"};
+                                              "accentKeys",       "dynamicColor",        "nothingPicture",
+                                              "nothingText",      "nothingSubtext"};
 
 std::string folded(std::string s)
 {

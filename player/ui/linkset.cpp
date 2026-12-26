@@ -52,7 +52,7 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             continue;
         }
         RowDesc d = row_desc(s.key, info.bt_role);
-        if (!d.id || s.key == K::UiStyle || s.key == K::ColorScheme)
+        if (!d.id || s.key == K::UiStyle || s.key == K::ColorScheme || s.key == K::DynamicColor)
             continue;
         bool held = (info.held & SettingsPage::held_bit(s.key)) != 0;
         if (((s.key == K::UsbMode && s.read_only) || held) && !d.has(flag::readOnly))
@@ -428,7 +428,8 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         lines += "accentOff=off\n";
         kept.push_back("accentOff");
     }
-    Prefs merged = parse_prefs(prefs_text(cur) + lines);
+    PrefsRead read;
+    Prefs merged = parse_prefs(prefs_text(cur) + lines, &read);
     std::map<std::string, std::string> a = ini_map(prefs_text(cur)), b = ini_map(prefs_text(merged));
     for (const auto& kv : b)
         a.emplace(kv.first, "");
@@ -452,7 +453,7 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
     if (!in_kept("powerOnScale"))
         power_on_keep(merged, cur);
     gain_raise(merged, cur);
-    fit_style(merged, style_faces_);
+    fit_style(merged, style_faces_, read);
     if (apply && merged != cur) {
         apply_prefs(merged, now, by);
         settings_.set_prefs(prefs(), now);

@@ -104,7 +104,7 @@ private:
         Ev tap = Ev::Play;
         const char* why = nullptr;
         bool hold = false, first = true, down = false, dead = false, pan = false, seen = false, pair = false,
-             twice = false;
+             twice = false, styled = false;
     };
 
     void arm();
@@ -136,6 +136,8 @@ private:
     void lease_foreign();
     void watch_key(int64_t now, bool& down, bool& pending);
     void refuse(int64_t now, const char* why, const char* id);
+    void style_note(int64_t now);
+    const char* style_name(char* id) const;
     void lease_file(bool on);
     void ups(const char* path, int code, int slot, int keyh);
     void lease_ups();
@@ -153,7 +155,9 @@ private:
     Wait waits_[kDevSlots];
     Seen seen_;
     Lease lease_;
-    bool rest_said_ = false, cut_touch_ = false, rest_now_ = false, cut_on_ = false, foreign_ = false;
+    bool rest_said_ = false, cut_touch_ = false, rest_now_ = false, cut_on_ = false, foreign_ = false,
+         style_up_ = false;
+    uint32_t style_n_ = 0;
     int64_t last_now_ = 0;
     int64_t cut_press_ = -1;
     int cut_fd_ = -1;

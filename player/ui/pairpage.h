@@ -126,7 +126,14 @@ public:
     bool starting() const { return !m_.up && !down_; }
     bool blocked() const { return m_.switching || starting(); }
     std::string count() const;
-    std::string hint() const;
+    std::string hint(bool ring = true) const;
+    std::string name() const { return bt_own_name(m_); }
+    void tick(int64_t now)
+    {
+        now_ = now;
+        refresh_count(now);
+    }
+    Act pick() { return blocked() ? Act::None : ring_action(); }
 
 private:
     void post(BtCommand::Type t, int n);

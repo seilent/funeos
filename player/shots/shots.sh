@@ -780,13 +780,17 @@ for style_tap in home:2000:0:tap:hero home:2000:0:tap:item:0 home:2000:0:tap:rec
     style_list+=("style:$style_tap:teal")
 done
 style_list+=(style:np:1000:0:volcap:teal)
+[[ $board == m500 ]] && for style_pins in recent9 pins3:recent9 pinsame:recent9 pins11:recent9 pins5:none pins3:empty \
+    pins5:recent3 pins3:recent9:booksoff pins3:recent9:listsoff:booksoff pinbare:recent3; do
+    style_list+=("style:home:1000:1:$style_pins:teal" "style:home:3000:1:$style_pins:toend:teal")
+done
 for style_page in 2000:0:tap:item:3 9900:0:tap:item:3:pagetap:pivot:display 9900:0:tap:item:3:pagetap:pivot:power \
     9900:0:tap:item:3:pagetap:pivot:power:sleep999 3500:0:tap:item:3:pagetap:header 1000:0:rxstay:run60 \
     1000:0:webidle:run60; do
     style_list+=("style:home:$style_page:teal")
 done
 [[ $board == m500 ]] && style_list+=(style:home:9900:0:tap:item:3:pagetap:row:style:teal
-    style:home:10700:0:tap:item:3:pagetap:sheet:0:teal)
+    style:home:10700:0:tap:item:3:pagetap:sheet:0:teal style:home:9900:0:tap:item:3:pagetap:pivot:library:teal)
 [[ $board == a105 ]] && style_list+=(style:home:9900:0:tap:item:3:pagetap:row:wifi:teal)
 ask_list=()
 for ask_case in askusb asknotice askplayer askupdate askgoback askbuiltin askimport askpin askpinshow askpair askweb \
@@ -806,12 +810,17 @@ for switch_case in switchui switchrx askusb:answer:switchui asklock:answer:switc
     ask_list+=("style:home:1000:0:$switch_case:restlog:teal" "home:full:$switch_case:trackfirst:restlog")
 done
 ask_list+=(kb:500:text:switchui:restlog)
+hold_scheme=teal
+[[ $board == a105 ]] && hold_scheme=red
+flip_look=teal
+[[ $board == a105 ]] && flip_look=dynamic:red
 stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:1000:0:moves:nav:still:teal
     homenp=style:home:1000:1:play:moves:homenp:still:teal
     homescroll=style:home:1000:1:play:moves:homescroll:still:accentoff:teal
     homenext=style:home:1000:1:play:moves:homenext:still:accentoff:teal
     homeend=style:home:1000:1:play:moves:homeend:accentoff:teal
     homeprev=style:home:1000:1:play:moves:homeprev:still:accentoff:teal
+    homelines=style:home:1000:1:play:lines:moves:homeprev:still:accentoff:teal
     homeone=style:home:1000:1:play:recent1:moves:homenext:still:accentoff:teal
     homefirst=style:home:1000:1:play:empty:moves:homenext:still:accentoff:teal
     homeplace4=style:home:1000:1:play:mix:recent9:ahead4:moves:homenextmix:still:accentoff:teal
@@ -824,17 +833,38 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     hometaparrive=style:home:1000:1:play:moves:hometaparrive:still:accentoff:teal
     hometapsplit=style:home:1000:1:play:moves:hometapsplit:still:accentoff:teal
     homemovemid=style:home:1000:1:play:moves:homemovemid:still:accentoff:teal
-    homeswitch=style:home:1000:1:play:moves:homeswitch:still:accentoff:teal
     homerescan=style:home:1000:1:play:moves:homerescan:still:accentoff:teal
     homelimitnext=style:home:1000:1:play:moves:homelimitnext:still:accentoff:teal
     homegrowlimit=style:home:1000:1:play:moves:homegrowlimit:still:accentoff:teal
+    homemerge=style:home:1000:1:play:recent9:twin3:moves:homemerge:still:accentoff:$hold_scheme
+    homepinscroll=style:home:1000:1:play:recent9:pins5:moves:homepinscroll:still:accentoff:$hold_scheme
+    homepinadd=style:home:1000:1:play:recent9:pins3:moves:homepinadd:still:accentoff:$hold_scheme
     homeheroscroll=style:home:1000:1:moves:homeheroscroll:still:accentoff:teal
     homeherosmall=style:home:1000:1:moves:homeherosmall:still:accentoff:teal
     homebands=style:home:1000:1:play:moves:homebands:still:accentoff:teal
     homekeyscroll=style:home:1000:1:play:moves:homekeyscroll:still:accentoff:teal
     hometwoback=style:home:1000:1:play:moves:hometwoback:still:accentoff:teal
     homepull=style:home:1000:1:play:moves:homepull:still:accentoff:teal
+    homefold=style:home:1000:1:play:moves:homefold:still:accentoff:teal
+    homeherodrag=style:home:1000:1:play:moves:homeherodrag:still:accentoff:teal
+    homepullend=style:home:1000:1:play:moves:homepullend:still:accentoff:teal
+    homelimitdrop=style:home:1000:1:play:recent1:moves:homelimitdrop:still:accentoff:teal
     edgeright=style:home:1000:0:moves:edgeright:still:accentoff:teal
+    swipeleft=style:albums:1000:0:moves:swipeleft:still:accentoff:teal
+    swiperight=style:albums:1000:0:moves:swiperight:still:accentoff:teal
+    swipebottom=style:home:1000:1:play:moves:swipebottom:still:accentoff:teal
+    swipelabel=style:music:1000:0:moves:swipelabel:still:accentoff:teal
+    swipecancel=style:albums:1000:0:moves:swipecancel:still:accentoff:teal
+    swipeshort=style:albums:1000:0:moves:swipeshort:still:accentoff:teal
+    swipeflick=style:home:1000:1:play:moves:swipeflick:still:accentoff:teal
+    swipegrab=style:albums:1000:0:moves:swipegrab:still:accentoff:teal
+    swipetiny=style:albums:1000:0:moves:swipetiny:still:accentoff:teal
+    swipeturn=style:albums:1000:0:moves:swipeturn:still:accentoff:teal
+    swipedeep=style:home:1000:1:play:moves:swipedeep:still:accentoff:teal
+    homestack=style:home:1000:1:play:moves:homestack:still:accentoff:teal
+    homestackmore=style:home:1000:1:play:recent9:pins5:moves:homestackmore:still:accentoff:$hold_scheme
+    swipeshortlist=style:playlists:1000:0:moves:swipeshortlist:still:accentoff:teal
+    swipesettings=style:home:1000:0:moves:swipesettings:still:accentoff:teal
     homeup=style:albums:1000:0:moves:homeup:still:accentoff:teal
     homeupmusic=style:home:1000:0:moves:homeupmusic:still:accentoff:teal
     homeupnp=style:home:1000:1:play:moves:homeupnp:still:accentoff:teal
@@ -851,9 +881,19 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     hold=style:albums:1000:0:moves:hold:still:accentoff:teal
     holdhome=style:home:1000:1:play:moves:holdhome:still:accentoff:teal
     holdskip=style:albums:1000:1:play:moves:holdskip:still:accentoff:teal
+    holdnp=style:np:1000:1:play:moves:holdnp:still:accentoff:$hold_scheme
     holdtap=style:albums:1000:0:moves:holdtap:still:accentoff:teal
+    holdflipon=style:albums:1000:0:moves:holdflipon:still:accentoff:$flip_look
+    holdflipoff=style:np:1000:1:play:moves:holdflipoff:still:accentoff:$flip_look
+    holdflipback=style:home:1000:1:play:moves:holdflipback:still:accentoff:$flip_look
+    holdflipout=style:albums:1000:0:moves:holdflipout:still:accentoff:$flip_look
+    holdflipskip=style:albums:1000:1:play:moves:holdflipskip:still:accentoff:$flip_look
+    holdflippress=style:albums:1000:0:moves:holdflippress:still:accentoff:$flip_look
+    holdflipmenu=style:np:1000:1:play:moves:holdflipmenu:still:accentoff:$flip_look
+    holdflipmenuopen=style:np:1000:1:play:moves:holdflipmenuopen:still:accentoff:$flip_look
     scrub=style:songs:1000:0:moves:scrub:still:accentoff:teal
     scrubalbums=style:albums:1000:0:moves:scrubalbums:still:accentoff:teal
+    scrubartists=style:artists:1000:0:moves:scrubartists:still:accentoff:teal
     album=style:albums:1000:0:moves:album:still:teal keys=style:albums:1000:1:mix:moves:keys:still:teal
     rapid=style:np:1000:1:mix:moves:rapid:still:teal volume=style:np:1000:0:onalbums:moves:volume:still:teal
     homerapid=style:home:1000:1:mix:moves:homerapid:still:teal
@@ -868,9 +908,511 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     musicrise=style:music:1000:0:moves:musicrise:still:accentoff:teal
     musicdeep=style:music:1000:0:moves:musicdeep:still:accentoff:teal
     artistrise=style:artists:1000:0:moves:artistrise:still:accentoff:teal
+    artistphoto=style:artists:1000:0:photos:moves:artistphoto:still:accentoff:teal
     genrerise=style:genres:1000:0:moves:genrerise:still:accentoff:teal
     ringfall=style:music:1000:0:play:moves:ringfall:still:accentoff:teal
-    folderrise=style:folders:1000:0:flac+live:moves:folderrise:still:accentoff:teal)
+    folderrise=style:folders:1000:0:flac+live:moves:folderrise:still:accentoff:teal
+    foldernp=style:folders:1000:0:flac:moves:foldernp:still:accentoff:$hold_scheme
+    listnp=style:playlist:1000:0:moves:listnp:still:accentoff:$hold_scheme
+    keynp=style:genres:1000:1:play:moves:keynp:still:accentoff:$hold_scheme
+    toastnp=style:genres:1000:1:play:moves:toastnp:still:accentoff:$hold_scheme
+    volnp=style:np:1000:1:play:moves:volnp:still:accentoff:$hold_scheme
+    seekhold=style:np:1000:1:play:moves:seekhold:still:accentoff:$hold_scheme
+    seekhomeprev=style:home:1000:1:play:moves:seekhomeprev:still:accentoff:$hold_scheme
+    seekprev=style:np:1000:1:play:moves:seekprev:still:accentoff:$hold_scheme
+    seekhome=style:home:1000:1:play:moves:seekhome:still:accentoff:$hold_scheme
+    seeklist=style:albums:1000:1:play:moves:seeklist:still:accentoff:$hold_scheme
+    seekjoin=style:np:1000:1:play:moves:seekjoin:still:accentoff:$hold_scheme
+    seekmove=style:albums:1000:1:play:moves:seekmove:still:accentoff:$hold_scheme
+    seekalbum=style:album:1000:1:play:moves:seekalbum:still:accentoff:$hold_scheme
+    seekartists=style:artists:1000:1:play:moves:seekartists:still:accentoff:$hold_scheme
+    seekalbumsprev=style:albums:1000:1:play:scroll60:moves:seekalbumsprev:still:accentoff:$hold_scheme
+    seektrack=style:np:1000:1:play:moves:seektrack:still:accentoff:$hold_scheme
+    seekrunin=style:np:1000:1:play:moves:seekrunin:still:accentoff:$hold_scheme
+    seekmenu=style:np:1000:1:play:moves:seekmenu:still:accentoff:$hold_scheme
+    seekswap=style:np:1000:1:play:swap:moves:seekswap:still:accentoff:$hold_scheme
+    seeksettings=style:home:1000:1:play:moves:seeksettings:still:accentoff:$hold_scheme
+    playmenu=style:np:1000:1:play:moves:playmenu:still:accentoff:$hold_scheme
+    playmenuhome=style:home:1000:1:play:moves:playmenuhome:still:accentoff:$hold_scheme
+    playmenukeys=style:np:1000:1:play:moves:playmenukeys:still:accentoff:$hold_scheme
+    playmenuvol=style:np:1000:1:play:moves:playmenuvol:still:accentoff:$hold_scheme
+    playmenuvolopen=style:np:1000:1:play:moves:playmenuvolopen:still:accentoff:$hold_scheme
+    playmenuvolclose=style:np:1000:1:play:moves:playmenuvolclose:still:accentoff:$hold_scheme
+    playmenuvolend=style:np:1000:1:play:moves:playmenuvolend:still:accentoff:$hold_scheme
+    playmenuvolrev=style:np:1000:1:play:moves:playmenuvolrev:still:accentoff:$hold_scheme
+    playmenuvoltabout=style:np:1000:1:play:moves:playmenuvoltabout:still:accentoff:$hold_scheme
+    playmenuvolfade=style:np:1000:1:play:moves:playmenuvolfade:still:accentoff:$hold_scheme
+    playmenuvolin=style:np:1000:1:play:moves:playmenuvolin:still:accentoff:$hold_scheme
+    playmenuvolholdopen=style:np:1000:1:play:moves:playmenuvolholdopen:still:accentoff:$hold_scheme
+    playmenuvolholdclose=style:np:1000:1:play:moves:playmenuvolholdclose:still:accentoff:$hold_scheme
+    playmenualbum=style:album:1000:1:play:moves:playmenualbum:still:accentoff:$hold_scheme
+    playmenuartist=style:artist:1000:0:play:photos:moves:playmenuartist:still:accentoff:black:$hold_scheme
+    playmenugenre=style:genre:1000:0:play:moves:playmenugenre:still:accentoff:black:$hold_scheme
+    playmenufolder=style:folders:1000:1:flac:play:moves:playmenufolder:still:accentoff:black:$hold_scheme
+    playmenuclose=style:np:1000:1:play:moves:playmenuclose:still:accentoff:$hold_scheme
+    presshold=style:np:1000:1:play:moves:presshold:still:accentoff:$hold_scheme
+    seekrepeat=style:np:1000:1:play:moves:seekrepeat:still:accentoff:$hold_scheme
+    seekagain=style:np:1000:1:play:moves:seekagain:still:accentoff:$hold_scheme
+    playmenustates=style:np:1000:1:play:moves:playmenustates:still:accentoff:$hold_scheme
+    playmenuhomescroll=style:home:1000:1:play:moves:playmenuhomescroll:still:accentoff:$hold_scheme
+    playmenulist=style:albums:1000:1:play:moves:playmenulist:still:accentoff:$hold_scheme
+    playmenushared=style:home:1000:1:play:moves:playmenushared:still:accentoff:$hold_scheme
+    playmenuends=style:np:1000:1:play:moves:playmenuends:still:accentoff:$hold_scheme
+    playmenugo=style:np:1000:1:play:moves:playmenugo:still:accentoff:$hold_scheme
+    playmenuart=style:np:1000:1:play:upnext:moves:playmenuart:still:accentoff:$hold_scheme
+    playmenuagain=style:np:1000:1:play:moves:playmenuagain:still:accentoff:$hold_scheme
+    presshome=style:home:1000:0:moves:presshome:still:accentoff:$hold_scheme
+    presslist=style:albums:1000:0:moves:presslist:still:accentoff:$hold_scheme
+    presstext=style:genres:1000:0:moves:presstext:still:accentoff:$hold_scheme
+    presstrack=style:album:1000:1:moves:presstrack:still:accentoff:$hold_scheme
+    pressdrag=style:albums:1000:0:moves:pressdrag:still:accentoff:$hold_scheme
+    pressband=style:artists:1000:0:moves:pressband:still:accentoff:$hold_scheme
+    pressartists=style:artists:1000:0:moves:pressartists:still:accentoff:$hold_scheme
+    pressmove=style:albums:1000:0:moves:pressmove:still:accentoff:$hold_scheme
+    pressalbumsrest=style:albums:1000:0:moves:pressalbumsrest:still:accentoff:$hold_scheme
+    presshometap=style:home:1000:0:moves:presshometap:still:accentoff:$hold_scheme
+    pressmusictap=style:music:1000:0:moves:pressmusictap:still:accentoff:$hold_scheme
+    presslisttap=style:albums:1000:0:moves:presslisttap:still:accentoff:$hold_scheme
+    pressbandtap=style:artists:1000:0:moves:pressbandtap:still:accentoff:$hold_scheme
+    setopen=style:home:1000:0:moves:setopen:still:accentoff:$hold_scheme
+    setscroll=style:home:1000:0:moves:setscroll:still:accentoff:$hold_scheme
+    setscrub=style:home:1000:0:moves:setscrub:still:accentoff:$hold_scheme
+    setmaphold=style:home:1000:0:moves:setmaphold:still:accentoff:black:$hold_scheme
+    setmapafter=style:home:1000:0:moves:setmapafter:still:accentoff:black:$hold_scheme
+    settoggle=style:home:1000:0:moves:settoggle:still:accentoff:black:$hold_scheme
+    setpress=style:home:1000:0:moves:setpress:still:accentoff:black:$hold_scheme
+    setlevel=style:home:1000:0:moves:setlevel:still:accentoff:black:$hold_scheme
+    setchoice=style:home:1000:0:moves:setchoice:still:accentoff:black:$hold_scheme
+    setchoicelong=style:home:1000:0:moves:setchoicelong:still:accentoff:black:$hold_scheme
+    setback=style:home:1000:0:moves:setback:still:accentoff:$hold_scheme
+    setswipe=style:home:1000:0:moves:setswipe:still:accentoff:$hold_scheme
+    setstack=style:home:1000:0:moves:setstack:still:accentoff:$hold_scheme
+    setvalue=style:home:1000:0:moves:setvalue:still:accentoff:black:$hold_scheme
+    setdraft=style:home:1000:0:moves:setdraft:still:accentoff:$hold_scheme
+    setstep=style:home:1000:0:moves:setstep:still:accentoff:black:$hold_scheme
+    setstepback=style:home:1000:0:moves:setstepback:still:accentoff:black:$hold_scheme
+    setabout=style:home:1000:0:moves:setabout:still:accentoff:$hold_scheme
+    setswapclose=style:home:1000:0:moves:setswapclose:still:accentoff:$hold_scheme
+    setfolders=style:home:1000:0:moves:setfolders:still:accentoff:$hold_scheme
+    setthrough=style:home:1000:0:moves:setthrough:still:accentoff:$hold_scheme
+    setnotices=style:home:1000:0:moves:setnotices:still:accentoff:$hold_scheme
+    setnames=style:home:1000:0:moves:setnames:still:accentoff:$hold_scheme
+    setstale=style:home:1000:0:moves:setstale:still:accentoff:$hold_scheme
+    setaboutclose=style:home:1000:0:moves:setaboutclose:still:accentoff:$hold_scheme
+    setnarrow=style:home:1000:0:moves:setnarrow:still:accentoff:$hold_scheme
+    setbalance=style:home:1000:0:moves:setbalance:still:accentoff:black:$hold_scheme
+    setbalancehdr=style:home:1000:0:moves:setbalancehdr:still:accentoff:black:$hold_scheme
+    setbalancepush=style:home:1000:0:moves:setbalancepush:still:accentoff:black:$hold_scheme
+    setclock=style:home:1000:0:moves:setclock:still:accentoff:$hold_scheme
+    setzone=style:home:1000:0:moves:setzone:still:accentoff:$hold_scheme
+    sethold=style:home:1000:0:moves:sethold:still:accentoff:$hold_scheme
+    viewleft=style:home:1000:0:moves:viewleft:still:accentoff:teal
+    viewright=style:home:1000:0:moves:viewright:still:accentoff:teal
+    viewup=style:home:1000:0:moves:viewup:still:accentoff:teal
+    viewcancel=style:home:1000:0:moves:viewcancel:still:accentoff:teal
+    viewnest=style:home:1000:0:moves:viewnest:still:accentoff:teal
+    viewkbd=style:home:1000:0:moves:viewkbd:still:accentoff:teal
+    viewpull=style:home:1000:0:moves:viewpull:still:accentoff:teal
+    viewpullkey=style:home:1000:0:moves:viewpullkey:still:accentoff:teal
+    setguard=style:home:1000:0:rxstay:moves:setguard:still:accentoff:$hold_scheme
+    setdrops=style:home:1000:0:moves:setdrops:still:accentoff:$hold_scheme
+    setask=style:home:1000:0:moves:setask:still:accentoff:$hold_scheme
+    setasktap=style:home:1000:0:moves:setasktap:still:accentoff:$hold_scheme
+    setaskstale=style:home:1000:0:moves:setaskstale:still:accentoff:$hold_scheme
+    setlong=style:home:1000:0:moves:setlong:still:accentoff:$hold_scheme
+    setaskmove=style:home:1000:0:moves:setaskmove:still:accentoff:$hold_scheme
+    setaskswipe=style:home:1000:0:moves:setaskswipe:still:accentoff:$hold_scheme
+    setaskhold=style:home:1000:0:moves:setaskhold:still:accentoff:$hold_scheme
+    setcheck=style:home:1000:0:moves:setcheck:still:accentoff:$hold_scheme
+    setkbd=style:home:1000:0:moves:setkbd:still:accentoff:$hold_scheme
+    setdiscard=style:home:1000:0:moves:setdiscard:still:accentoff:$hold_scheme
+    setclockkbd=style:home:1000:0:moves:setclockkbd:still:accentoff:$hold_scheme
+    setbalancekbd=style:home:1000:0:moves:setbalancekbd:still:accentoff:black:$hold_scheme
+    setrescan=style:home:1000:0:moves:setrescan:accentoff:$hold_scheme
+    setrescanfail=style:home:1000:0:moves:setrescanfail:still:accentoff:$hold_scheme
+    seteq=style:home:1000:0:moves:seteq:still:accentoff:$hold_scheme
+    seteqback=style:home:1000:0:moves:seteqback:still:accentoff:$hold_scheme
+    seteqask=style:home:1000:0:moves:seteqask:still:accentoff:$hold_scheme
+    seteqhold=style:home:1000:0:moves:seteqhold:still:accentoff:$hold_scheme
+    setbt=style:home:1000:0:moves:setbt:still:accentoff:$hold_scheme
+    setbtphone=style:home:1000:0:moves:setbtphone:still:accentoff:$hold_scheme
+    setbtleave=style:home:1000:0:moves:setbtleave:still:accentoff:$hold_scheme
+    setbtpair=style:home:1000:0:moves:setbtpair:still:accentoff:$hold_scheme
+    setbteq=style:home:1000:0:moves:setbteq:still:accentoff:$hold_scheme
+    setnothing=style:home:1000:0:none:pic:moves:setnothing:still:accentoff:$hold_scheme
+    setnothingnone=style:home:1000:0:none:moves:setnothingnone:still:accentoff:$hold_scheme
+    setholdnone=style:home:1000:0:moves:setholdnone:still:accentoff:$hold_scheme
+    rowfold=style:albums:1000:0:moves:rowfold:still:accentoff:$hold_scheme
+    rowfoldplay=style:albums:1000:0:moves:rowfoldplay:still:accentoff:$hold_scheme
+    rowfoldshuffle=style:albums:1000:0:moves:rowfoldshuffle:still:accentoff:$hold_scheme
+    rowfoldlow=style:albums:1000:0:moves:rowfoldlow:still:accentoff:$hold_scheme
+    rowfoldmid=style:albums:1000:0:scroll140:moves:rowfoldmid:still:accentoff:$hold_scheme
+    rowfoldplaylist=style:playlist:1000:0:moves:rowfoldplaylist:still:accentoff:$hold_scheme
+    rowfoldsong=style:songs:1000:0:moves:rowfoldsong:still:accentoff:$hold_scheme
+    rowfoldartist=style:songs:1000:0:moves:rowfoldartist:still:accentoff:$hold_scheme
+    rowfoldadd=style:songs:1000:0:moves:rowfoldadd:still:accentoff:$hold_scheme
+    rowfoldgenre=style:genres:1000:0:moves:rowfoldgenre:still:accentoff:$hold_scheme
+    rowfoldbook=style:audiobooks:1000:0:moves:rowfoldbook:still:accentoff:$hold_scheme
+    bookplace=style:audiobooks:1000:0:moves:bookplace:still:accentoff:$hold_scheme
+    rowfoldover=style:audiobooks:1000:0:moves:rowfoldover:still:accentoff:$hold_scheme
+    rowfoldchapter=style:audiobooks:1000:0:moves:rowfoldchapter:still:accentoff:$hold_scheme
+    rowfoldalbumtext=style:playlist:1000:0:moves:rowfoldalbumtext:still:accentoff:$hold_scheme
+    rowfoldrecent=style:home:1000:1:play:recent3:moves:rowfoldrecent:still:accentoff:$hold_scheme
+    rowfoldrecentend=style:home:1000:1:play:recent3:moves:rowfoldrecentend:still:accentoff:$hold_scheme
+    rowfoldrecentclear=style:home:1000:1:play:recent3:moves:rowfoldrecentclear:still:accentoff:$hold_scheme
+    rowfoldrecentartist=style:home:1000:1:play:recent3:moves:rowfoldrecentartist:still:accentoff:$hold_scheme
+    rowfoldrecentmid=style:home:1000:1:play:recent3:moves:rowfoldrecentmid:still:accentoff:$hold_scheme
+    rowfoldrecentlow=style:home:1000:1:play:moves:rowfoldrecentlow:still:accentoff:$hold_scheme
+    rowfoldedge=style:albums:1000:0:moves:rowfoldedge:still:accentoff:$hold_scheme
+    rowfoldmove=style:albums:1000:0:moves:rowfoldmove:still:accentoff:$hold_scheme
+    rowfoldscroll=style:songs:1000:0:moves:rowfoldscroll:still:accentoff:$hold_scheme
+    rowfoldlists=style:playlists:1000:0:moves:rowfoldlists:still:accentoff:$hold_scheme
+    rowfoldpinlate=style:albums:1000:0:moves:rowfoldpinlate:still:accentoff:$hold_scheme
+    rowfoldoff=style:albums:1000:0:moves:rowfoldoff:still:accentoff:$hold_scheme
+    rowfoldtabmove=style:albums:1000:0:moves:rowfoldtabmove:still:accentoff:$hold_scheme
+    rowfoldplaykey=style:albums:1000:1:play:moves:rowfoldplaykey:still:accentoff:$hold_scheme
+    rowfoldkey=style:albums:1000:1:play:moves:rowfoldkey:still:accentoff:$hold_scheme
+    rowfoldflip=style:albums:1000:0:moves:rowfoldflip:still:accentoff:$flip_look
+    rowfolddrag=style:albums:1000:0:moves:rowfolddrag:still:accentoff:$hold_scheme
+    rowfoldnone=style:music:1000:0:moves:rowfoldnone:still:accentoff:$hold_scheme)
+stylemotion_list+=(npspace=style:np:1000:1:play:pos110:clock:upnext:moves:npspace:still:accentoff:$hold_scheme
+    npnext=style:np:1000:1:play:pos110:clock:upnext:moves:npnext:still:accentoff:$hold_scheme
+    npprev=style:np:1000:1:play:pos110:clock:upnext:moves:npprev:still:accentoff:$hold_scheme
+    npjump=style:np:1000:1:play:pos110:clock:upnext:moves:npjump:still:accentoff:$hold_scheme
+    homejump=style:home:1000:1:play:moves:homejump:still:accentoff:$hold_scheme
+    nptap=style:np:1000:1:play:pos110:clock:upnext:moves:nptap:still:accentoff:$hold_scheme
+    npend=style:np:1000:7:play:pos110:clock:upnext:moves:npend:still:accentoff:$hold_scheme
+    npwrap=style:np:1000:7:play:pos110:clock:upnext:moves:npwrap:still:accentoff:$hold_scheme
+    npone=style:np:1000:1:play:pos110:clock:upnext:moves:npone:still:accentoff:$hold_scheme
+    npqueue=style:np:1000:1:play:pos110:clock:upnext:moves:npqueue:still:accentoff:$hold_scheme
+    nprows=style:np:1000:1:play:pos110:clock:upnext:moves:nprows:still:accentoff:$hold_scheme
+    npdrag=style:np:1000:1:play:pos110:clock:upnext:moves:npdrag:still:accentoff:$hold_scheme
+    npdragback=style:np:1000:1:play:pos110:clock:upnext:moves:npdragback:still:accentoff:$hold_scheme
+    npdragcorner=style:np:1000:1:play:pos110:clock:upnext:moves:npdragcorner:still:accentoff:$hold_scheme
+    npdragtap=style:np:1000:1:play:pos110:clock:upnext:moves:npdragtap:still:accentoff:$hold_scheme
+    npdragrow=style:np:1000:1:play:pos110:clock:upnext:moves:npdragrow:still:accentoff:$hold_scheme
+    npdragdiag=style:np:1000:1:play:pos110:clock:upnext:moves:npdragdiag:still:accentoff:$hold_scheme
+    npdragnext=style:np:1000:1:play:pos110:clock:upnext:moves:npdragnext:still:accentoff:$hold_scheme
+    npdragseek=style:np:1000:1:play:pos110:clock:upnext:moves:npdragseek:still:accentoff:$hold_scheme
+    npdragoff=style:np:1000:1:play:pos110:clock:upnext:moves:npdragoff:still:accentoff:$hold_scheme
+    npdragmenu=style:np:1000:1:play:pos110:clock:upnext:moves:npdragmenu:still:accentoff:$hold_scheme
+    npdragchange=style:np:1000:1:play:pos110:clock:upnext:moves:npdragchange:still:accentoff:$hold_scheme
+    npskip2=style:np:1000:1:play:pos110:clock:upnext:moves:npskip2:still:accentoff:$hold_scheme
+    nptapshift=style:np:1000:1:play:pos110:clock:upnext:moves:nptapshift:still:accentoff:$hold_scheme
+    nprowsmid=style:np:1000:1:play:pos110:clock:upnext:moves:nprowsmid:still:accentoff:$hold_scheme
+    nprowlate=style:np:1000:1:play:pos110:clock:upnext:moves:nprowlate:still:accentoff:$hold_scheme
+    nppressswap=style:np:1000:1:play:pos110:clock:upnext:moves:nppressswap:still:accentoff:$hold_scheme
+    npendmenu=style:np:1000:1:play:pos177:clock:upnext:moves:npendmenu:still:accentoff:$hold_scheme
+    npendalbum=style:np:1000:1:play:pos177:clock:upnext:moves:npendalbum:still:accentoff:$hold_scheme
+    npcellsongs=style:songs:1000:1:play:pos110:clock:upnext:moves:npcellsongs:still:accentoff:$hold_scheme
+    npnothing=style:np:1000:0:none:moves:npnothing:accentoff:$hold_scheme
+    npphone=style:np:1000:1:play:phone:art:moves:npphone:still:accentoff:$hold_scheme
+    npgrow=style:home:1000:1:play:pos110:clock:upnext:moves:npgrow:still:accentoff:$hold_scheme
+    npshrink=style:np:1000:1:play:pos110:clock:upnext:moves:npshrink:still:accentoff:$hold_scheme
+    npseek=style:np:1000:1:play:pos110:clock:upnext:moves:npseek:still:accentoff:$hold_scheme
+    npseekprev=style:np:1000:1:play:pos110:clock:upnext:moves:npseekprev:still:accentoff:$hold_scheme
+    npmenu=style:np:1000:1:play:pos110:clock:upnext:moves:npmenu:still:accentoff:$hold_scheme
+    npvol=style:np:1000:1:play:pos110:clock:upnext:moves:npvol:still:accentoff:$hold_scheme
+    nphold=style:np:1000:1:play:pos110:clock:upnext:moves:nphold:still:accentoff:$hold_scheme
+    nprowhold=style:np:1000:1:play:pos110:clock:upnext:moves:nprowhold:still:accentoff:$hold_scheme)
+[[ $board == m500 ]] &&
+    stylemotion_list+=(npdynspace=style:np:1000:1:play:pos110:clock:upnext:moves:npspace:still:accentoff:dynamic:teal
+        npdynnext=style:np:1000:1:play:pos110:clock:upnext:moves:npnext:still:accentoff:dynamic:teal)
+stylemotion_list+=(pullnp=style:np:1000:1:play:moves:pullnp:still:accentoff:$hold_scheme
+    pullhome=style:home:1000:1:play:moves:pullhome:still:accentoff:$hold_scheme
+    pulllist=style:albums:1000:1:play:moves:pulllist:still:accentoff:$hold_scheme
+    pulltext=style:songs:1000:1:play:moves:pulltext:still:accentoff:$hold_scheme
+    pullalbum=style:album:1000:1:play:moves:pullalbum:still:accentoff:$hold_scheme
+    pullshared=style:home:1000:1:play:moves:pullshared:still:accentoff:$hold_scheme
+    pullstill=style:np:1000:1:play:moves:pullstill:still:accentoff:$hold_scheme
+    pullshort=style:np:1000:1:play:moves:pullshort:still:accentoff:$hold_scheme
+    pullfast=style:np:1000:1:play:moves:pullfast:still:accentoff:$hold_scheme
+    pullflick=style:np:1000:1:play:moves:pullflick:still:accentoff:$hold_scheme
+    pullbrisk=style:np:1000:1:play:moves:pullbrisk:still:accentoff:$hold_scheme
+    pullscroll=style:home:1000:1:play:moves:pullscroll:still:accentoff:$hold_scheme
+    pulltap=style:albums:1000:1:play:moves:pulltap:still:accentoff:$hold_scheme
+    pulldiag=style:songs:1000:1:play:moves:pulldiag:still:accentoff:$hold_scheme
+    pullkeys=style:np:1000:1:play:moves:pullkeys:still:accentoff:$hold_scheme
+    pullbright=style:home:1000:1:play:moves:pullbright:still:accentoff:$hold_scheme
+    pullbrightby=style:home:1000:1:play:moves:pullbrightby:still:accentoff:black:$hold_scheme
+    pullwifi=style:home:1000:1:play:moves:pullwifi:still:accentoff:$hold_scheme
+    pullscrub=style:songs:1000:1:play:moves:pullscrub:still:accentoff:$hold_scheme
+    pullband=style:albums:1000:1:play:moves:pullband:still:accentoff:$hold_scheme
+    pullnotice=style:albums:1000:1:play:moves:pullnotice:still:accentoff:$hold_scheme
+    pullgrab=style:np:1000:1:play:moves:pullgrab:still:accentoff:$hold_scheme
+    pullreplay=style:albums:1000:1:play:moves:pullreplay:still:accentoff:$hold_scheme
+    pulltrack=style:np:1000:1:play:pos177:clock:upnext:moves:pulltrack:still:accentoff:$hold_scheme
+    pulltracklong=style:np:1000:1:play:pos4500:clock:upnext:moves:pulltracklong:still:accentoff:$hold_scheme
+    pullhold=style:np:1000:1:play:moves:pullhold:still:accentoff:$hold_scheme
+    pulloff=style:np:1000:1:play:moves:pulloff:still:accentoff:$hold_scheme
+    pullmenu=style:np:1000:1:play:moves:pullmenu:still:accentoff:$hold_scheme
+    pullworst=style:np:1000:1:play:moves:pullworst:still:accentoff:$hold_scheme
+    pullwarm=style:albums:1000:1:play:moves:pullwarm:still:accentoff:$hold_scheme
+    pullwarmhome=style:home:1000:1:play:moves:pullwarmhome:accentoff:$hold_scheme
+    pullbt=style:np:1000:1:play:moves:pullbt:still:accentoff:$hold_scheme
+    pullcard=style:np:1000:1:play:moves:pullcard:still:accentoff:$hold_scheme
+    pullcardhome=style:home:1000:1:play:moves:pullcardhome:still:accentoff:$hold_scheme
+    pullcardover=style:home:1000:1:play:recent9:pins5:moves:pullcardover:still:accentoff:$hold_scheme
+    pullcardlist=style:albums:1000:1:play:moves:pullcardlist:still:accentoff:$hold_scheme
+    pullcardtext=style:genres:1000:1:play:moves:pullcardtext:still:accentoff:$hold_scheme
+    pullcardnext=style:np:1000:1:play:pos177:clock:upnext:moves:pullcardnext:still:accentoff:$hold_scheme
+    pullbtlist=style:np:1000:1:play:moves:pullbtlist:still:accentoff:$hold_scheme
+    pullreceiver=style:np:1000:1:play:moves:pullreceiver:still:accentoff:black:$hold_scheme
+    pullbthold=style:np:1000:1:play:moves:pullbthold:still:accentoff:$hold_scheme
+    pullnotice2=style:np:1000:1:play:moves:pullnotice2:still:accentoff:$hold_scheme
+    pullslow=style:np:1000:1:play:upnext:moves:pullslow:still:accentoff:$hold_scheme
+    pullslowhome=style:home:1000:1:play:moves:pullslowhome:still:accentoff:$hold_scheme
+    pullalbumslow=style:album:1000:1:play:moves:pullalbumslow:still:accentoff:$hold_scheme
+    pullfull=style:np:1000:1:play:moves:pullfull:still:accentoff:$hold_scheme
+    pulltoggle=style:home:1000:1:play:moves:pulltoggle:still:accentoff:$hold_scheme
+    pullpower=style:np:1000:1:play:moves:pullpower:still:accentoff:$hold_scheme
+    pullcharge=style:home:1000:1:play:moves:pullcharge:still:accentoff:$hold_scheme
+    pullpowermenu=style:np:1000:1:play:moves:pullpowermenu:still:accentoff:$hold_scheme
+    pullpowerlet=style:np:1000:1:play:moves:pullpowerlet:still:accentoff:$hold_scheme
+    setlevelquick=style:home:1000:0:moves:setlevelquick:still:accentoff:black:$hold_scheme
+    setlevelends=style:home:1000:0:moves:setlevelends:still:accentoff:black:$hold_scheme
+    setleveldrag=style:home:1000:0:moves:setleveldrag:still:accentoff:black:$hold_scheme
+    setvaluebeside=style:home:1000:0:moves:setvaluebeside:still:accentoff:black:$hold_scheme
+    setvaluescroll=style:home:1000:0:moves:setvaluescroll:still:accentoff:black:$hold_scheme
+    setvaluemenu=style:home:1000:0:moves:setvaluemenu:still:accentoff:black:$hold_scheme
+    ctlartist=style:artist:1000:0:moves:ctlartist:still:accentoff:black:$hold_scheme
+    ctlalbum=style:album:1000:1:moves:ctlalbum:still:accentoff:black:$hold_scheme
+    ctlsongs=style:songs:1000:0:moves:ctlsongs:still:accentoff:black:$hold_scheme
+    ctlbook=style:audiobooks:1000:0:moves:ctlbook:still:accentoff:black:$hold_scheme
+    moreartist=style:artist:1000:0:moves:moreartist:still:accentoff:black:$hold_scheme
+    morepick=style:album:1000:1:moves:morepick:still:accentoff:black:$hold_scheme
+    morealbum=style:album:1000:1:moves:morealbum:still:accentoff:black:$hold_scheme
+    moresong=style:album:1000:1:moves:moresong:still:accentoff:black:$hold_scheme
+    morepin=style:album:1000:1:moves:morepin:still:accentoff:black:$hold_scheme
+    morelist=style:playlist:1000:0:moves:morelist:still:accentoff:black:$hold_scheme
+    morebook=style:audiobooks:1000:0:moves:morebook:still:accentoff:black:$hold_scheme
+    setlevelback=style:home:1000:0:moves:setlevelback:still:accentoff:black:$hold_scheme
+    setmaxvol=style:home:1000:0:moves:setmaxvol:still:accentoff:black:$hold_scheme
+    setpoweron=style:home:1000:0:moves:setpoweron:still:accentoff:black:$hold_scheme
+    setchoicevol=style:home:1000:0:moves:setchoicevol:still:accentoff:black:$hold_scheme
+    pullmid=style:home:1000:1:play:moves:pullmid:still:accentoff:$hold_scheme
+    pullmidkey=style:home:1000:1:play:moves:pullmidkey:still:accentoff:$hold_scheme
+    pullpowermove=style:home:1000:1:play:moves:pullpowermove:still:accentoff:$hold_scheme
+    setbedtap=style:home:1000:0:sleep999:moves:setbedtap:still:accentoff:black:$hold_scheme
+    pullbedhold=style:np:1000:1:play:moves:pullbedhold:still:accentoff:$hold_scheme
+    pullnudge=style:songs:1000:1:play:moves:pullnudge:still:accentoff:$hold_scheme
+    pullpoweroff=style:home:1000:1:play:moves:pullpoweroff:still:accentoff:$hold_scheme)
+stylemotion_list+=(stackdeep=style:music:1000:1:play:moves:stackdeep:still:accentoff:$hold_scheme
+    npback=style:home:1000:1:play:moves:npback:still:accentoff:$hold_scheme
+    ringmove=style:albums:1000:1:play:mix:moves:ringmove:still:accentoff:$hold_scheme
+    tabswap=style:albums:1000:1:play:moves:tabswap:still:accentoff:$hold_scheme
+    playsign=style:np:1000:1:play:moves:playsign:still:accentoff:$hold_scheme
+    swipeout=style:home:1000:0:moves:swipeout:still:accentoff:$hold_scheme
+    eqpre=style:home:1000:0:moves:eqpre:still:accentoff:$hold_scheme
+    askcolumn=style:home:1000:0:moves:askcolumn:still:accentoff:$hold_scheme
+    askpull=style:home:1000:1:play:moves:askpull:still:accentoff:$hold_scheme
+    asktwo=style:home:1000:0:moves:asktwo:still:accentoff:$hold_scheme
+    askbtplay=style:home:1000:1:play:moves:askbtplay:still:accentoff:black:$hold_scheme
+    askbtusb=style:home:1000:1:play:moves:askbtusb:still:accentoff:black:$hold_scheme
+    asklong=style:home:1000:0:moves:asklong:still:accentoff:$hold_scheme
+    askcode=style:home:1000:0:moves:askcode:still:accentoff:$hold_scheme
+    asklocked=style:home:1000:0:moves:asklocked:still:accentoff:black:$hold_scheme
+    openplay=style:albums:1000:0:moves:openplay:still:accentoff:black:$hold_scheme
+    asksheet=style:home:1000:0:moves:asksheet:still:accentoff:$hold_scheme
+    kbtap=style:home:1000:0:moves:kbtap:still:accentoff:$hold_scheme
+    kbaccent=style:home:1000:0:moves:kbaccent:still:accentoff:black:$hold_scheme
+    heardrise=style:home:1000:1:play:recent18:most16:pins5:moves:heardrise:still:accentoff:black:$hold_scheme
+    heardrest=style:music:1000:1:play:recent18:most16:moves:heardrest:still:accentoff:black:$hold_scheme
+    pushmusic=style:music:1000:0:moves:musicrise:still:accentoff:black:$hold_scheme
+    pushlast=style:music:1000:0:moves:musicdeep:still:accentoff:black:$hold_scheme
+    pushgenre=style:genres:1000:0:moves:genrerise:still:accentoff:black:$hold_scheme
+    pushset=style:home:1000:0:moves:settings:still:accentoff:black:$hold_scheme
+    pushsetgray=style:home:1000:0:moves:settings:still:accentoff:$hold_scheme
+    pushlow=style:home:1000:1:play:recent18:pins5:moves:pushlow:still:accentoff:black:$hold_scheme
+    volsong=style:np:1000:1:play:pos110:clock:upnext:moves:volsong:still:accentoff:black:$hold_scheme
+    volsonglow=style:np:1000:1:play:pos110:clock:upnext:moves:volsonglow:still:accentoff:black:$hold_scheme
+    volbright=style:np:1000:1:play:pos110:clock:upnext:moves:volbright:still:accentoff:black:$hold_scheme
+    eqcurve=style:home:1000:0:moves:eqcurve:still:accentoff:black:$hold_scheme
+    eqpoint=style:home:1000:0:moves:eqpoint:still:accentoff:black:$hold_scheme
+    eqlift=style:home:1000:0:moves:eqlift:still:accentoff:black:$hold_scheme
+    eqtype=style:home:1000:0:moves:eqtype:still:accentoff:black:$hold_scheme
+    eqadd=style:home:1000:0:moves:eqadd:still:accentoff:black:$hold_scheme
+    eqscale=style:home:1000:0:moves:eqscale:still:accentoff:black:$hold_scheme
+    eqgraphic=style:home:1000:0:moves:eqgraphic:still:accentoff:black:$hold_scheme
+    eqtint=style:home:1000:1:play:mix:moves:eqtint:still:accentoff:black:dynamic:teal
+    eqpush=style:home:1000:0:moves:eqpush:still:accentoff:black:$hold_scheme
+    pusheq=style:home:1000:0:moves:eqpre:still:accentoff:black:$hold_scheme
+    eqprevol=style:home:1000:0:moves:eqprevol:still:accentoff:black:$hold_scheme
+    npplay=style:np:1000:1:play:moves:npplay:still:accentoff:black:$hold_scheme
+    homeplay=style:home:1000:1:play:moves:homeplay:still:accentoff:black:$hold_scheme
+    eqaway=style:home:1000:0:moves:eqaway:still:accentoff:black:$hold_scheme
+    eqawaypre=style:home:1000:0:moves:eqawaypre:still:accentoff:black:$hold_scheme
+    eqawaycol=style:home:1000:0:moves:eqawaycol:still:accentoff:black:$hold_scheme
+    eqswipe=style:home:1000:0:moves:eqswipe:still:accentoff:black:$hold_scheme
+    pushview=style:home:1000:0:moves:viewkbd:still:accentoff:black:$hold_scheme
+    backleft=style:albums:1000:0:moves:swipeleft:still:accentoff:black:$hold_scheme
+    sweepback=style:home:1000:0:moves:sweepback:still:accentoff:black:$hold_scheme
+    sweepsongs=style:songs:1000:0:moves:sweepsongs:still:accentoff:black:$hold_scheme
+    sweepfast=style:songs:1000:0:moves:sweepfast:still:accentoff:black:$hold_scheme
+    sweepartists=style:artists:1000:0:moves:sweepartists:still:accentoff:black:$hold_scheme
+    backhome=style:home:1000:1:play:moves:backhome:still:accentoff:black:$hold_scheme
+    backright=style:albums:1000:0:moves:swiperight:still:accentoff:black:$hold_scheme
+    backcancel=style:albums:1000:0:moves:swipecancel:still:accentoff:black:$hold_scheme
+    backturn=style:albums:1000:0:moves:swipeturn:still:accentoff:black:$hold_scheme
+    coversunk=style:home:1000:0:moves:coversunk:still:accentoff:black:$hold_scheme
+    coverrow=style:albums:1000:0:moves:coverrow:still:accentoff:black:$hold_scheme
+    coverdeep=style:albums:1000:0:moves:coverdeep:still:accentoff:black:$hold_scheme
+    coverhome=style:home:1000:1:play:moves:homenp:still:accentoff:black:$hold_scheme
+    coverring=style:albums:1000:1:play:moves:ringnp:still:accentoff:black:$hold_scheme
+    coversong=style:songs:1000:0:moves:songsnp:still:accentoff:black:$hold_scheme
+    coverlist=style:playlist:1000:0:moves:plnp:still:accentoff:black:$hold_scheme
+    coverrecent=style:home:1000:0:moves:recentnp:still:accentoff:black:$hold_scheme
+    covertab=style:genres:1000:1:play:moves:toastnp:still:accentoff:black:$hold_scheme
+    covermenu=style:home:1000:1:play:moves:playmenuhome:still:accentoff:black:$hold_scheme
+    coverkey=style:home:1000:1:play:moves:coverkey:still:accentoff:black:$hold_scheme
+    coverrowgray=style:albums:1000:0:moves:coverrow:still:accentoff:$hold_scheme
+    upnp=style:np:1000:1:play:moves:upnp:still:accentoff:black:$hold_scheme
+    uptap=style:home:1000:1:play:moves:homeupnp:still:accentoff:black:$hold_scheme
+    uplist=style:albums:1000:1:play:moves:uplist:still:accentoff:black:$hold_scheme
+    uplow=style:albums:1000:4:play:moves:uplow:still:accentoff:black:$hold_scheme
+    upalbum=style:album:1000:1:play:moves:upalbum:still:accentoff:black:$hold_scheme
+    upset=style:home:1000:0:moves:homeupshared:still:accentoff:black:$hold_scheme
+    upbare=style:albums:1000:0:moves:homeup:still:accentoff:black:$hold_scheme
+    uplet=style:np:1000:1:play:moves:uplet:still:accentoff:black:$hold_scheme
+    upblocks=style:home:1000:0:moves:upblocks:still:accentoff:black:$hold_scheme
+    upsong=style:songs:1000:0:moves:upsong:still:accentoff:black:$hold_scheme
+    upgray=style:np:1000:1:play:moves:upnp:still:accentoff:$hold_scheme
+    heardfew=style:music:1000:1:play:recent18:most2:moves:heardrest:still:accentoff:black:$hold_scheme
+    heardnone=style:music:1000:1:play:recent2:moves:heardrest:still:accentoff:black:$hold_scheme
+    heardtap=style:music:1000:1:play:recent18:most16:moves:heardtap:still:accentoff:black:$hold_scheme
+    heardscroll=style:music:1000:1:play:recent18:most16:moves:heardscroll:still:accentoff:black:$hold_scheme
+    heardhold=style:music:1000:1:play:recent18:most16:moves:heardhold:still:accentoff:black:$hold_scheme
+    pullheard=style:music:1000:1:play:recent18:most16:moves:pullheard:still:accentoff:black:$hold_scheme
+    facerise=style:artists:1000:0:photos:moves:facerise:still:accentoff:black:$hold_scheme
+    facebare=style:artists:1000:0:moves:facerise:still:accentoff:black:$hold_scheme
+    facesmall=style:artists:1000:0:photos:smallphotos:moves:facerise:still:accentoff:black:$hold_scheme
+    facerest=style:artist:1000:0:photos:moves:facerest:still:accentoff:black:$hold_scheme
+    facealbum=style:artist:1000:0:photos:moves:facealbum:still:accentoff:black:$hold_scheme
+    facesong=style:artist:1000:0:photos:moves:facesong:still:accentoff:black:$hold_scheme
+    facehold=style:artist:1000:0:photos:moves:facehold:still:accentoff:black:$hold_scheme
+    nonerest=style:np:1000:0:none:recent9:moves:nonerest:still:accentoff:black:$hold_scheme
+    nonefew=style:np:1000:0:none:recent2:moves:nonerest:still:accentoff:black:$hold_scheme
+    noneempty=style:np:1000:0:none:empty:moves:nonerest:still:accentoff:black:$hold_scheme
+    nonehome=style:home:1000:0:none:recent9:moves:nonehome:still:accentoff:black:$hold_scheme
+    nonecover=style:np:1000:0:none:recent9:moves:nonecover:still:accentoff:black:$hold_scheme
+    nonesong=style:np:1000:0:none:recent9:moves:nonesong:still:accentoff:black:$hold_scheme
+    queueheard=style:np:1000:7:play:recent9:pos110:clock:upnext:moves:queueheard:still:accentoff:black:$hold_scheme
+    devrest=style:home:1000:0:moves:devrest:still:accentoff:black:$hold_scheme
+    devtap=style:home:1000:0:moves:devtap:still:accentoff:black:$hold_scheme
+    devmany=style:home:1000:0:moves:devmany:still:accentoff:black:$hold_scheme
+    devnone=style:home:1000:0:moves:devnone:still:accentoff:black:$hold_scheme
+    facepin=style:home:1000:1:play:recent9:pins3:photos:moves:facepin:still:accentoff:black:$hold_scheme
+    pullface=style:artist:1000:0:photos:moves:pullface:still:accentoff:black:$hold_scheme
+    walka=style:home:1000:1:play:recent18:most16:pins5:moves:walka:still:accentoff:black:$hold_scheme
+    walkb=style:home:1000:1:play:recent18:most16:pins5:moves:walkb:still:accentoff:black:$hold_scheme
+    walkc=style:home:1000:0:none:recent18:most16:photos:moves:walkc:still:accentoff:black:$hold_scheme)
+[[ $board == m500 ]] &&
+    stylemotion_list+=(pullred=style:np:1000:1:play:moves:pullkeys:still:accentoff:red
+        pulldyn=style:np:1000:1:play:moves:pullkeys:still:accentoff:dynamic:teal)
+[[ $board == a105 ]] && stylemotion_list+=(setrows=style:home:1000:0:signin:moves:setrows:still:accentoff:red
+    rowfoldvol=style:albums:1000:0:moves:rowfoldvol:still:accentoff:red
+    setwifi=style:home:1000:0:moves:setwifi:still:accentoff:$hold_scheme
+    setweb=style:home:1000:0:moves:setweb:still:accentoff:$hold_scheme
+    setpair=style:home:1000:0:moves:setpair:still:accentoff:$hold_scheme
+    setsignin=style:home:1000:0:moves:setsignin:still:accentoff:$hold_scheme
+    scrobrows=style:home:1000:0:moves:scrobrows:still:accentoff:$hold_scheme
+    scrobout=style:home:1000:0:moves:scrobout:still:accentoff:$hold_scheme
+    scrobweb=style:home:1000:0:moves:scrobweb:still:accentoff:$hold_scheme
+    scrobsign=style:home:1000:0:moves:scrobsign:still:accentoff:$hold_scheme
+    scrobfail=style:home:1000:0:moves:scrobfail:still:accentoff:$hold_scheme
+    scrobover=style:home:1000:1:play:moves:scrobover:still:accentoff:$hold_scheme
+    scrobsignteal=style:home:1000:0:moves:scrobsign:still:accentoff:teal
+    scrobsignblack=style:home:1000:0:moves:scrobsign:still:accentoff:black:$hold_scheme
+    scrobsigndyn=style:home:1000:0:moves:scrobsign:still:accentoff:dynamic:$hold_scheme)
+[[ $board == m500 ]] && stylemotion_list+=(rowfoldvol=style:albums:1000:0:scroll128:moves:rowfoldvol:still:accentoff:teal)
+stylemotion_list+=(homeswitch=style:home:1000:1:play:moves:homeswitch:still:accentoff:$hold_scheme
+    setswitch=style:home:1000:0:moves:setswitch:still:accentoff:$hold_scheme
+    switchnp=style:np:1000:1:play:moves:switchnp:still:accentoff:$hold_scheme
+    switchscroll=style:home:1000:1:play:recent9:moves:switchscroll:still:accentoff:$hold_scheme
+    switchboot=style:home:1000:1:play:fune:moves:switchboot:still:accentoff:$hold_scheme)
+[[ $board == a105 ]] &&
+    stylemotion_list+=(switchground=style:home:1000:0:moves:switchground:still:accentoff:$hold_scheme)
+[[ $board == m500 ]] &&
+    stylemotion_list+=(switchscan=style:home:1000:1:play:fune:moves:switchscan:still:accentoff:teal
+        switchback=style:home:1000:1:play:moves:switchback:still:accentoff:teal
+        switchrx=style:home:1000:0:moves:switchrx:still:accentoff:teal
+        switchmid=style:albums:1000:0:moves:switchmid:still:accentoff:teal
+        switchkeys=style:home:1000:1:play:moves:switchkeys:still:accentoff:teal
+        switchland=style:home:1000:0:moves:switchland:still:accentoff:teal
+        switchask=style:home:1000:0:moves:switchask:still:accentoff:teal)
+[[ $board == m500 ]] &&
+    stylemotion_list+=(homejoin=style:home:1000:1:play:recent9:own4:moves:homejoin:still:accentoff:teal
+        homejoin2=style:home:1000:1:play:mix:recent9:ahead4:own6:moves:homejoin2:still:accentoff:teal
+        homejoinback=style:home:1000:1:play:recent9:own4:moves:homejoinback:still:accentoff:teal
+        homelater1=style:home:1000:1:play:recent9:own1:moves:homelater1:still:accentoff:teal
+        homelater2=style:home:1000:1:play:recent9:own2:moves:homelater2:still:accentoff:teal
+        homelaternext=style:home:1000:1:play:mix:recent9:twin1at1:moves:homelaternext:still:accentoff:teal
+        homeskipback=style:home:1000:1:play:mix:recent9:moves:homeskipback:still:accentoff:teal
+        homedowntap=style:home:1000:1:play:recent9:own4:moves:homedowntap:still:accentoff:teal
+        homeface=style:home:1000:1:play:recent9:own0:pos58:clock:moves:homeface:still:accentoff:teal
+        homemergehold=style:home:1000:1:play:recent9:twin1:moves:homemergehold:still:accentoff:teal
+        homemergelimit=style:home:1000:1:play:recent9:twin7:moves:homemergelimit:still:accentoff:teal
+        homepinpickback=style:home:1000:0:none:pic:pins9:moves:homepinpickback:still:accentoff:$hold_scheme
+        homepinsong=style:home:1000:1:play:recent9:pins3:moves:homepinsong:still:accentoff:teal
+        homepinalbum=style:home:1000:1:play:recent9:pins3:moves:homepinalbum:still:accentoff:teal
+        homepinartist=style:home:1000:1:play:recent9:pins3:moves:homepinartist:still:accentoff:teal
+        homepinphoto=style:home:1000:1:play:recent9:pins3:photos:moves:homepinphoto:still:accentoff:teal
+        homepinadd2=style:home:1000:1:play:recent9:pins3:moves:homepinadd2:still:accentoff:teal
+        homepinaddend=style:home:1000:1:play:recent9:pins3:moves:homepinaddend:still:accentoff:teal
+        homepindrop=style:home:1000:1:play:recent9:pins4:moves:homepindrop:still:accentoff:teal
+        homepindropmid=style:home:1000:1:play:recent9:pins10:moves:homepindropmid:still:accentoff:teal
+        homepindropend=style:home:1000:1:play:recent3:pins4:moves:homepindropend:still:accentoff:teal
+        homepinfirst=style:home:1000:1:play:recent9:pins0:moves:homepinfirst:still:accentoff:teal
+        homepinlast=style:home:1000:1:play:recent1:pins1:moves:homepinlast:still:accentoff:teal
+        homepinhold=style:home:1000:1:play:recent9:pins3:moves:homepinhold:still:accentoff:teal
+        homepinnext=style:home:1000:1:play:recent9:pins3:moves:homepinnext:still:accentoff:teal
+        homepinmenu=style:home:1000:1:play:recent9:pins3:moves:homepinmenu:still:accentoff:teal)
+[[ $board == m500 ]] && stylemotion_list+=(seekhomefold=style:home:1000:1:play:moves:seekhomefold:still:accentoff:teal)
+[[ $board == m500 ]] && stylemotion_list+=(seekholdred=style:np:1000:1:play:moves:seekhold:still:accentoff:red
+    playmenured=style:np:1000:1:play:moves:playmenustates:still:accentoff:red
+    playmenudyn=style:np:1000:1:play:moves:playmenustates:still:accentoff:dynamic:teal
+    seekin=style:np:1000:1:play:moves:seekin:still:accentoff:teal)
+if [[ $board == m500 ]]; then
+    for style_scheme in teal red; do
+        for style_screen in home np; do
+            for style_row in 0 2 3 4 5; do
+                style_list+=("style:$style_screen:1000:$style_row:dynamic:rolehex:$style_scheme")
+            done
+        done
+        style_list+=("style:np:1000:0:none:dynamic:rolehex:$style_scheme" "style:home:1000:0:none:dynamic:rolehex:$style_scheme")
+        for style_screen in home:1000:1 albums:1000:1 np:1000:1 home:2000:0:tap:item:3 home:9900:0:tap:item:3:pagetap:pivot:display; do
+            for style_dyn in "" :dynamic; do
+                for style_ground in "" :black :bgdefault; do
+                    style_list+=("style:$style_screen$style_dyn$style_ground:rolehex:$style_scheme")
+                done
+            done
+        done
+        stylemotion_list+=("npnextmix-$style_scheme=style:np:1000:1:play:mix:moves:npnextmix:dynamic:$style_scheme"
+            "homenextmix-$style_scheme=style:home:1000:1:play:mix:moves:homenextmix:dynamic:$style_scheme"
+            "npfarmix-$style_scheme=style:np:1000:4:play:mix:moves:npfarmix:dynamic:$style_scheme"
+            "homefarmix-$style_scheme=style:home:1000:4:play:mix:moves:homefarmix:dynamic:$style_scheme"
+            "volumedyn-$style_scheme=style:np:1000:0:onalbums:moves:volume:still:dynamic:$style_scheme"
+            "keysdyn-$style_scheme=style:albums:1000:1:mix:moves:keys:still:dynamic:$style_scheme"
+            "rapiddyn-$style_scheme=style:np:1000:1:mix:moves:rapid:still:dynamic:$style_scheme"
+            "homerapiddyn-$style_scheme=style:home:1000:1:mix:moves:homerapid:still:dynamic:$style_scheme"
+            "dynon-$style_scheme=style:np:1000:1:play:moves:dynon:still:$style_scheme"
+            "dynoff-$style_scheme=style:np:1000:1:play:moves:dynoff:still:dynamic:$style_scheme"
+            "groundpick-$style_scheme=style:np:1000:1:play:moves:groundpick:still:dynamic:rolehex:$style_scheme"
+            "seekholddyn1-$style_scheme=style:np:1000:1:play:moves:seekhold:still:accentoff:dynamic:rolehex:$style_scheme")
+        for style_row in 0 2 3 4 5; do
+            stylemotion_list+=("seekholddyn$style_row-$style_scheme=style:np:1000:$style_row:play:moves:seekhold$style_row:still:accentoff:dynamic:rolehex:$style_scheme")
+        done
+    done
+    for style_row in 0 2 3 4 5; do
+        stylemotion_list+=("seekholdblack$style_row=style:np:1000:$style_row:play:moves:seekhold$style_row:still:accentoff:dynamic:black:rolehex:teal")
+    done
+    stylemotion_list+=(seekholdblack1=style:np:1000:1:play:moves:seekhold:still:accentoff:dynamic:black:rolehex:teal
+        volumedynblack=style:np:1000:0:onalbums:moves:volume:still:dynamic:black:teal
+        toastkey=style:albums:1000:1:play:mix:moves:toastkey:still:dynamic:rolehex:teal)
+    style_list+=(style:home:teal:black style:home:1000:1:bootblack:rolehex:teal style:home:1000:1:dynamic:bootblack:rolehex:teal
+        style:home:1000:0:black:switchui:teal style:songs:1000:0:teal)
+    shot_list+=(home:full:black:switchui)
+fi
 nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:navon hub-end=hub:songs:@end:navon
     hub-albums=hub:albums:navon album=album:2500:navon album-end=album:2500:2:@end:navon artist=artist:2500:navon
     settings=settings:500:navon settings-end=settings:500:bottom:navon display-off=navbar:500:display

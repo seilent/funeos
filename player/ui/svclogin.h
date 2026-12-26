@@ -34,6 +34,9 @@ public:
     void ask_login();
     void set_login(const SvcLogin& l, bool online, int64_t now);
     void leave();
+    Act press(int64_t now) { return act(now); }
+    const std::string& name() const { return name_; }
+    std::string count(int64_t now) const { return svc_login_count(login_, now, minutes_); }
     const std::string& id() const { return id_; }
     bool phone() const { return phone_; }
     const SvcLogin& login() const { return login_; }

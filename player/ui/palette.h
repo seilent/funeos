@@ -27,7 +27,21 @@ void set_test_palette(Scheme s, const Palette* p);
 
 namespace style {
 
-const Roles& roles(ColorScheme c);
+constexpr int kRailMix = 18, kToastMix = 28, kDimMix = 16;
+
+constexpr uint32_t mix(uint32_t a, int p, uint32_t b)
+{
+    uint32_t c = 0;
+    for (int sh = 0; sh < 24; sh += 8)
+        c |= (uint32_t)(((int)(a >> sh & 255) * p + (int)(b >> sh & 255) * (100 - p) + 50) / 100) << sh;
+    return c;
+}
+
+const Roles& roles(ColorScheme c, bool black);
+Roles key_roles(ColorScheme c, bool black, uint32_t key);
+uint32_t base_black();
+uint32_t base_white();
+uint32_t base_magenta();
 
 }
 

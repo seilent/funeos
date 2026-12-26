@@ -20,7 +20,7 @@ sys/update.cpp 1 warn
 tools/fbmsg.cpp 2 warn
 tools/generic.cpp 3 warn
 tools/glcommon.cpp 1 warn
-ui/app.cpp 11 warn
+ui/app.cpp 12 warn
 ui/app.h 6 warn
 ui/devclass.cpp 3 warn
 ui/devtree.cpp 2 warn

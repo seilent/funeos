@@ -97,6 +97,7 @@ public:
     const std::vector<uint32_t>& order() const { return order_; }
     uint32_t rev() const { return rev_; }
     void set_rev(uint32_t r) { rev_ = r; }
+    uint32_t sets() const { return sets_; }
 
 private:
     struct Entry {
@@ -125,6 +126,7 @@ private:
     uint32_t rng_;
     uint32_t next_key_ = 1;
     uint32_t rev_ = 0;
+    uint32_t sets_ = 0;
 };
 
 }

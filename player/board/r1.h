@@ -133,6 +133,7 @@ constexpr bool kStyleUi = false;
 constexpr bool kStyleListed = false;
 constexpr bool kStyleTail = false;
 constexpr ColorScheme kStyleScheme = ColorScheme::Teal;
+constexpr bool kStyleDynamic = false;
 constexpr bool kRescue = true;
 constexpr bool kRescueMenu = true;
 constexpr int kRescueKey = KEY_PLAYPAUSE;

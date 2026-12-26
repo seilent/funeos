@@ -36,7 +36,7 @@ struct RenderPoll {
 
 struct RenderStats {
     int64_t decode_ns = 0, scale_ns = 0, encode_ns = 0, total_ns = 0;
-    size_t peak = 0;
+    size_t peak = 0, want = 0;
     int scale_num = 0, rows = 0, cols = 0, src_w = 0, src_h = 0;
 };
 

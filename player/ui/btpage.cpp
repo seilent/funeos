@@ -88,14 +88,14 @@ void BtPage::start()
     settings_mix_.set(kOne);
 }
 
-Rect BtPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
+Rect BtPage::content_rect() const { return {0, px(tok::page_contentTop), canvas_px(), px(content_bottom())}; }
 
 Rect BtPage::phone_rect() const
 {
     if (!phone_.active)
         return {};
     int reach = phone_glow_.reach();
-    return Rect{0, px(row_top()) - reach, kPortraitW, px(phones_top()) + reach}.intersect(kScreen);
+    return Rect{0, px(row_top()) - reach, canvas_px(), px(phones_top()) + reach}.intersect(kScreen);
 }
 
 void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
@@ -635,6 +635,182 @@ void BtPage::headset_action(int row)
     post(h.connected && (h.audio || h.connecting) && !dropping ? BtCommand::Disconnect : BtCommand::Connect, h.path);
 }
 
+std::vector<BtPage::HRow> BtPage::known() const
+{
+    std::vector<HRow> out;
+    bool rx = m_.role == BtRole::Receiver;
+    if (rx && block_focusable()) {
+        HRow h;
+        h.path = path_;
+        h.name = name_;
+        h.state = state_;
+        h.connected = phone_.connected;
+        out.push_back(h);
+    }
+    for (const HRow& h : rx ? phones_.v : rows_.v)
+        if (!h.search && !h.found)
+            out.push_back(h);
+    return out;
+}
+
+BtPage::Act BtPage::tile_act(const std::string& path)
+{
+    if (m_.switching || starting() || m_.role != BtRole::Receiver || path.empty() || path != path_ || !phone_.connected)
+        return known_act(path);
+    if (!retry())
+        post(BtCommand::Disconnect, path);
+    return Act::None;
+}
+
+BtPage::Act BtPage::known_act(const std::string& path)
+{
+    if (m_.switching || starting() || path.empty())
+        return Act::None;
+    if (m_.role != BtRole::Receiver) {
+        for (int r = 0; r < rows_.count(); r++)
+            if (rows_.v[(size_t)r].path == path) {
+                headset_action(r);
+                break;
+            }
+        return Act::None;
+    }
+    if (path == path_)
+        return block_action();
+    for (int r = 0; r < phones_.count(); r++)
+        if (phones_.v[(size_t)r].path == path) {
+            phone_action(r);
+            break;
+        }
+    return Act::None;
+}
+
+std::vector<BtPage::RailRow> BtPage::rail_rows(int pivot, bool track) const
+{
+    std::vector<RailRow> out;
+    bool live = !m_.switching && !starting();
+    if (pivot == Phone) {
+        bool bare = !block_focusable(), ask = m_.role == BtRole::Receiver && m_.last_phone.empty() && phones_.v.empty();
+        out.push_back({rail_name(), bare ? std::string() : state_, path_, (int)RailKey::Block,
+                       live && (down_ || !bare || ask), !bare});
+        if (track && phone_.active)
+            out.push_back({phone_.title, phone_.artist, "", (int)RailKey::Track, live, true});
+        for (const HRow& h : phones_.v)
+            out.push_back({h.name, h.state, h.path, (int)RailKey::Known, live && (down_ || !h.found), true});
+    } else if (pivot == Headphones) {
+        for (const HRow& h : rows_.v) {
+            bool source = m_.window == BtWindow::Source, busy = h.search ? source || off() : h.path == m_.pair_target;
+            bool counts = h.search && source && !down_ && !off();
+            out.push_back({h.name, counts ? std::string() : h.state, h.path,
+                           (int)(h.search ? RailKey::Search : RailKey::Device), live && (down_ || !busy), !h.search});
+        }
+    } else if (pivot == Pairing) {
+        out.push_back({bt_own_name(m_), "", "", (int)RailKey::OwnName,
+                       live && (down_ || m_.window != BtWindow::Receiver), true});
+        std::string open = m_.window == BtWindow::Receiver ? "pair from your phone, go back to stop"
+                           : bond_pending()                ? ""
+                                                           : "tap the name so devices can find this dap";
+        std::string app = down_ || !board::kCompanionCleared ? ""
+                          : m_.companion                     ? "Pair the phone app in Settings > System"
+                                                             : "Turn on the phone app in Settings > System";
+        if (down_)
+            open = empty_words();
+        for (const std::string& s : {open, app})
+            if (!s.empty())
+                out.push_back({s, "", s, (int)RailKey::Hint, false, false, true});
+    } else if (pivot == Settings) {
+        for (int i = 0; i < settings_rows(); i++) {
+            Act a = settings_act(i);
+            RailKey k = a == Act::Codec ? RailKey::Codec : a == Act::Hybrid ? RailKey::Hybrid : RailKey::Audio;
+            out.push_back({settings_title(i), settings_value(i), "", (int)k, live});
+        }
+    }
+    return out;
+}
+
+std::string BtPage::rail_count(int64_t now) const
+{
+    if (pivot_ == Pairing)
+        return pairing_state(now);
+    if (pivot_ == Headphones && m_.window == BtWindow::Source && !down_ && !off())
+        return "searching " + std::to_string(bt_seconds(m_, now));
+    return "";
+}
+
+void BtPage::show_pivot(int p, int64_t now)
+{
+    cancel_touch();
+    if (pivot_ == Eq && p != Eq)
+        eq_.close(now);
+    if (p == Eq)
+        eq_.open(eqs_, eq_output(), now);
+    pivot_ = p;
+    chrome_.set_active(p);
+    dirty_ = true;
+}
+
+bool BtPage::aim(int key, const std::string& path, int64_t now)
+{
+    auto at = [&](const std::vector<HRow>& v) {
+        for (size_t i = 0; i < v.size(); i++)
+            if (!v[i].search && v[i].path == path)
+                return (int)i;
+        return -1;
+    };
+    int r = -1;
+    switch ((RailKey)key) {
+    case RailKey::Block:
+        move_phone(0, now);
+        return path == path_;
+    case RailKey::Known:
+        if (r = at(phones_.v); r < 0)
+            return false;
+        move_phone(2, now);
+        phones_list_.set_focus(r, 0, now, false);
+        return true;
+    case RailKey::Device:
+        if (r = at(rows_.v); r < 0)
+            return false;
+        list_.set_focus(r, 0, now, false);
+        return true;
+    case RailKey::Search:
+        list_.set_focus(0, 0, now, false);
+        return true;
+    default:
+        return true;
+    }
+}
+
+BtPage::Act BtPage::pick(int key, const std::string& path, int64_t now)
+{
+    if (m_.switching || starting() || !aim(key, path, now))
+        return Act::None;
+    switch ((RailKey)key) {
+    case RailKey::Block:
+        return block_action();
+    case RailKey::Known:
+        phone_action(phones_list_.focus_row());
+        return Act::None;
+    case RailKey::Track:
+        return phone_.active ? Act::NowPlaying : Act::None;
+    case RailKey::Search:
+    case RailKey::Device:
+        headset_action(list_.focus_row());
+        return Act::None;
+    case RailKey::OwnName:
+        ring_action();
+        return Act::None;
+    case RailKey::Codec:
+        return Act::Codec;
+    case RailKey::Hybrid:
+        return hybrid_row() ? Act::Hybrid : Act::None;
+    case RailKey::Audio:
+        return m_.role == BtRole::Headphones ? Act::Bluetooth : Act::None;
+    case RailKey::Hint:
+        break;
+    }
+    return Act::None;
+}
+
 bool BtPage::header_closes() const
 {
     bool receiver = m_.window == BtWindow::Receiver || m_.pending == BtWindow::Receiver;
@@ -717,8 +893,7 @@ std::string BtPage::hint() const
         h = "tap the ring so devices can find this dap. ";
     if (!board::kCompanionCleared)
         return h.empty() ? h : h.substr(0, h.size() - 2);
-    return h + (m_.companion ? "pair the phone app in settings > system"
-                             : "for the phone app, turn on settings > system > phone app");
+    return h + app_words();
 }
 
 bool BtPage::text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip)
@@ -763,7 +938,7 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
     ListView& l = phones_list_;
     int n = phones_.count();
     Rect keep = c.clip();
-    c.set_clip(Rect{0, px(l.top()), kPortraitW, px(content_bottom())}.intersect(keep));
+    c.set_clip(Rect{0, px(l.top()), canvas_px(), px(content_bottom())}.intersect(keep));
     l.settle_view();
     for (int r = l.first_visible(); r <= l.last_visible() && r < n; r++) {
         int top = l.row_px(r);
@@ -943,7 +1118,7 @@ Rect BtPage::row_rect(int i, int pad) const
 {
     if (i < 0 || i >= settings_rows())
         return {};
-    return Rect{0, row_px(i) - pad, kPortraitW, row_px(i + 1) + pad}.intersect(kScreen);
+    return Rect{0, row_px(i) - pad, canvas_px(), row_px(i + 1) + pad}.intersect(kScreen);
 }
 
 int BtPage::focus_part() const
@@ -1384,7 +1559,7 @@ Rect BtPage::seconds_rect() const
     if (pivot_ == Pairing) {
         TextStyle st = sz().listCount.style();
         int base = px(tok::page_contentTop + sz().btStateDrop);
-        Rect state{0, base - fonts_.ascent(st.px), kPortraitW, base + fonts_.descent(st.px)};
+        Rect state{0, base - fonts_.ascent(st.px), canvas_px(), base + fonts_.descent(st.px)};
         return state.unite(pairing_.ring_rect());
     }
     Rect r;

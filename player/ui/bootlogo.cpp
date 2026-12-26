@@ -8,9 +8,15 @@
 
 namespace fd {
 
+namespace {
+
+constexpr bool kPictureList = board::kBootLogo || board::kStyleListed;
+
+}
+
 void App::boot_post(BootJob::Kind k, const std::string& path)
 {
-    if (!board::kBootLogo || !bd_src_)
+    if (!(k == BootJob::List ? kPictureList : board::kBootLogo) || !bd_src_)
         return;
     BootJob j;
     j.kind = k;
@@ -42,9 +48,9 @@ bool App::own_logo_there() const
 
 void App::boot_poll(int64_t now)
 {
-    if (!board::kBootLogo || !bd_src_)
+    if (!kPictureList || !bd_src_)
         return;
-    if (!boot_started_) {
+    if (board::kBootLogo && !boot_started_) {
         boot_started_ = true;
         boot_post(BootJob::State);
     }
@@ -65,6 +71,7 @@ void App::boot_poll(int64_t now)
             boot_listing_ = false;
             if (d.busy) {
                 toast_.show(now, kCardUnavailable, "");
+                card_pick_ = false;
                 break;
             }
             boot_names_ = std::move(d.names);
@@ -111,11 +118,18 @@ void App::boot_poll(int64_t now)
             break;
         }
     }
-    if (boot_pick_ && over_ == Over::None && page_settled()) {
+    if (boot_pick_ && card_pick_) {
+        if (!card_sheet() || !over_moving_)
+            boot_pick_ = card_pick_ = false;
+        if (card_sheet() && !card_pick_)
+            open_card_pictures(now);
+    }
+    if (boot_pick_ && !card_pick_ && over_ == Over::None && page_settled()) {
         boot_pick_ = false;
         open_picture_sheet(now);
     }
-    if (boot_ready_.w && over_ == Over::None && page_settled() && !storage_ && !off_ && boot_warm()) {
+    if (boot_ready_.w && over_ == Over::None && page_settled() && !storage_ && !off_ && boot_warm() &&
+        !style_rail_out(now)) {
         boot_preview_ = std::move(boot_ready_);
         boot_ready_ = Image{};
         boot_ver_ = boot_ready_ver_;

@@ -2210,7 +2210,7 @@ unit_light() {
 }
 
 cmd_unit() {
-    local x m f l k y
+    local x m f l k y h
     if [ "${1:-}" = light ]; then
         unit_light
         return
@@ -2233,7 +2233,8 @@ cmd_unit() {
     x=${x%\"}
     echo "status ${x##*\"}"
     x=$(grep -o '"headsetVolume":[[:space:]]*[0-9]*' "$d/state.json" 2> /dev/null | head -n 1)
-    echo "headset ${x##*[!0-9]}"
+    h=${x##*[!0-9]}
+    echo "headset $h"
     if state_ok "$d/state.json"; then
         echo "state ok"
     elif [ -e "$d/state.json" ]; then
@@ -2243,7 +2244,9 @@ cmd_unit() {
     fi
     if ! x=$(player_bin); then
         echo "headsetkey none"
-    elif grep -q headsetVolume "$x" 2> /dev/null; then
+    elif [ -n "$h" ]; then
+        echo "headsetkey unread"
+    elif LC_ALL=C grep -q -F headsetVolume "$x" 2> /dev/null; then
         echo "headsetkey yes"
     elif [ -r "$x" ]; then
         echo "headsetkey no"

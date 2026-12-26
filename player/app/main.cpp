@@ -10795,7 +10795,18 @@ std::string fonts_dir();
                             }
                             col.place(r, t);
                         }});
-        end = 4800 + num(1, 500);
+        if (f.back() == "npback") {
+            if (snap && snap->albums())
+                acts.push_back({5000, [&player, snap](int) {
+                                    player.play({snap->album_track(snap->album(0).first)}, 0, PlayIntent::InOrder);
+                                    player.pause();
+                                }});
+            acts.push_back({5200, [&app](int t) { app.open_now_playing(t); }});
+            acts.push_back({7200, [&app](int t) { app.close_now_playing(t); }});
+            end = 7200 + num(1, 0);
+        } else {
+            end = 4800 + num(1, 500);
+        }
     } else if (kind == "t3aartist") {
         std::string who = f.size() > 2 && !f.back().empty() && f.back()[0] == '@' ? f.back() : "";
         if (who.empty()) {
@@ -16303,7 +16314,7 @@ std::string fonts_dir();
                         "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npline:MS:artist|album[hold|go|back|key|many], npartist:MS, nphour:MS, npalbum:MS:clear|cut:@ALBUM, npalbum:MS:title|titlenext|titlenav:@TITLE, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubalbumslong|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE[:glyph]], seek:MS[:X], t2:MS[:history|bluetooth], t2n:MS, t4:MS[:settings|N][:againMS], t4h:MS[:settings|playlists[:in]], t4n:MS, t4nback:MS[:artist|album][:key|in][:qpoff], t3:MS[:settings|N], t3m:MS, t4m:MS[:againMS], t4mtile:MS, "
-                        "t3c:MS[:back], albcol:MS:@ALBUM, t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, thumbland:MS (an artist opened by a tap, its large cover lands in the move), cuttap:MS:songs|albums|albumsbottom|artists|settings[:back|:turn] (a tap on a row cut at the list's top, or bottom; back and turn want an MS that ends at rest), ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
+                        "t3c:MS[:back], albcol:MS:@ALBUM[:npback], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, thumbland:MS (an artist opened by a tap, its large cover lands in the move), cuttap:MS:songs|albums|albumsbottom|artists|settings[:back|:turn] (a tap on a row cut at the list's top, or bottom; back and turn want an MS that ends at rest), ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread|menu (v1)|menupick (v1)|menuold (v1)], bookkeys:MS[:slow|:long|:rings][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo][:late[:turn|:swap|:vol]], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "

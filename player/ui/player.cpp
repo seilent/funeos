@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -115,6 +116,27 @@ fa::PlayState card_part(const fa::PlayState& st, const std::string& area)
             break;
         }
     return out;
+}
+
+bool songs_gone(const fa::PlayState& st)
+{
+    if (st.paths.empty() || access(board::kUserArea, F_OK) != 0)
+        return false;
+    bool any = false;
+    for (const std::string& p : st.paths) {
+        if (p.empty() || p[0] != '/' || m3u_is_lost(p))
+            return false;
+        if (!in_dir(board::kUserArea, p))
+            continue;
+        any = true;
+        if (access(p.c_str(), F_OK) == 0 || (errno != ENOENT && errno != ENOTDIR))
+            return false;
+    }
+    if (!any)
+        return false;
+    log_event("funeos: queue: none of the %zu songs of the internal storage's queue is there, not restored\n",
+              st.paths.size());
+    return true;
 }
 
 bool spanned(const fa::PlayState& st, size_t i)
@@ -4777,8 +4799,11 @@ bool Player::load_saved(fa::PlayState& st)
         c = std::move(j);
     }
     if (!ad.empty() && fa::load_state(ad, a, kSpotFile) && (!hc || a.save > c.save)) {
-        st = std::move(a);
-        return true;
+        if (!songs_gone(a)) {
+            st = std::move(a);
+            return true;
+        }
+        save_ = std::max(save_, a.save);
     }
     if (!hc)
         return false;
@@ -4823,6 +4848,10 @@ void Player::load_area()
     std::string ad = area_dir();
     if (ad.empty() || !q_.empty() || !fa::load_state(ad, st, kSpotFile))
         return;
+    if (songs_gone(st)) {
+        save_ = std::max(save_, st.save);
+        return;
+    }
     bool first = first_;
     restore_spot(std::move(st));
     first_ = first;

@@ -14683,18 +14683,17 @@ void App::np_source(int64_t now, bool all, uint32_t ground, bool status)
     np_src_at_ = saver_.start_at();
 }
 
-void App::np_source_ticks(int64_t now, uint32_t ground)
+void App::np_source_band(int64_t now, uint32_t ground, Rect band)
 {
     NpParts q;
     q.status = 256;
     fonts_.begin_frame(-1);
     uint32_t was = content_gen_;
     content_wrote(Wrote::Np);
-    Rect band;
     {
         prof::Scope ps(prof::NpSource);
         Canvas c = np_canvas();
-        band = np_.update_ticks(c, now, ground, q);
+        np_.update_band(c, now, ground, q, band);
     }
     LayerRef g;
     g.s = content_.surface();
@@ -16654,9 +16653,11 @@ bool App::np_rest(int64_t now)
     np_mask(true);
     np_rest_on_ = true;
     bool kept = np_whole() && np_src_at_ == saver_.start_at() && np_src_status_ && mask_size(content_) != 0;
-    if (kept && np_.ticks_only(now)) {
-        np_source_ticks(now, buf_ground(content_));
-    } else if (!kept || np_.dirty() || np_.animating(now, false)) {
+    Rect bands[NowPlaying::kDueBands];
+    int due = kept ? np_.due_bands(now, bands) : 0;
+    for (int i = 0; i < due; i++)
+        np_source_band(now, buf_ground(content_), bands[i]);
+    if (due == 0 && (!kept || np_.dirty() || np_.animating(now, false))) {
         np_.stale(now);
         np_src_ = 0;
         np_source(now, true, tok::color_black, true);

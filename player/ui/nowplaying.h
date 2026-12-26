@@ -796,8 +796,9 @@ public:
                (next_ && handed_ && !bd_ && now - next_at_ < fade);
     }
     Rect update(Canvas& c, int64_t now);
-    bool ticks_only(int64_t now) const;
-    Rect update_ticks(Canvas& c, int64_t now, uint32_t under, NpParts parts);
+    static constexpr int kDueBands = 2;
+    int due_bands(int64_t now, Rect* out) const;
+    void update_band(Canvas& c, int64_t now, uint32_t under, NpParts parts, Rect band);
     bool stale(int64_t now);
     bool in_motion(int64_t now) const;
     int64_t motion_end(int64_t now) const;
@@ -1659,8 +1660,10 @@ private:
     void ticks_slots(const Ticks& k);
     Rect ticks_rect() const;
     Rect ticks_band() const;
+    int strip_low() const;
     bool ticks_owed(int64_t now) const;
-    bool moved(int64_t now, bool backdrop) const;
+    bool page_moved(int64_t now, bool backdrop) const;
+    bool moved(int64_t now, bool backdrop) const { return page_moved(now, backdrop) || strip_stale(now); }
     std::string text_key() const;
     const Image* bd_frame(int i) const;
     static uint16_t bd_layer(int i);
@@ -1748,16 +1751,20 @@ private:
     uint32_t mix_strip_ = 0;
     mutable uint32_t strip_for_ = 0xFFFFFFFFu;
     mutable bool strip_dark_ = false;
-    bool status_stale(int64_t now) const
+    bool strip_stale(int64_t now) const
     {
         if (strip_dark(now) != dark_drawn_)
             return true;
         return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) || (wifi_glyph_ && *wifi_glyph_ != wifi_drawn_) ||
                (link_glyph_ && *link_glyph_ != link_drawn_) ||
                (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_) ||
-               (volume_ && *volume_ != volume_drawn_) || (svc_heart_ && svc_heart() != heart_drawn_) ||
-               status_play() != play_drawn_;
+               (volume_ && *volume_ != volume_drawn_) || status_play() != play_drawn_;
     }
+    bool rings_stale() const
+    {
+        return (svc_heart_ && svc_heart() != heart_drawn_) || (phone_shown() && status_play() != play_drawn_);
+    }
+    bool status_stale(int64_t now) const { return strip_stale(now) || rings_stale(); }
     const BtPhone* phone_ = nullptr;
     const std::string* browser_ = nullptr;
     const WebNow* web_ = nullptr;

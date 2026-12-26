@@ -4842,9 +4842,7 @@ void NowPlaying::part_rects(Rect* out) const
     int tx = px(tok::npArtX) + art_side() / 2, rx = px((kRingX[0] + kRingX[1]) / 2);
     for (int i = 0; i < kParts; i++)
         out[i] = {};
-    int st = px(tok::npStatusTop), sh = px(tok::npStatusHeight), tp = text_px(tok::npStatusText);
-    int sb = st + (sh - fonts_.ascent(tp) - fonts_.descent(tp)) / 2 + fonts_.ascent(tp);
-    out[kPartStatus] = {0, 0, kPortraitW, std::min(std::max(st + sh, sb + fonts_.descent(tp)), e[1])};
+    out[kPartStatus] = {0, 0, kPortraitW, std::min(strip_low(), e[1])};
     if (kLay.column && !lyrics_shown()) {
         int m = std::clamp(px((slot_y(0) + slot_y(1)) / 2), e[3], e[cb]);
         out[kPartShuffle] = {cx, e[3], kPortraitW, m};
@@ -4865,6 +4863,13 @@ void NowPlaying::part_rects(Rect* out) const
     out[kPartTimeR] = {tx, e[5], row(5).x1, e[6]};
     out[kPartTitle] = row(6);
     out[kPartNext] = row(7);
+}
+
+int NowPlaying::strip_low() const
+{
+    int st = px(tok::npStatusTop), sh = px(tok::npStatusHeight), tp = text_px(tok::npStatusText);
+    int sb = st + (sh - fonts_.ascent(tp) - fonts_.descent(tp)) / 2 + fonts_.ascent(tp);
+    return std::max(st + sh, sb + fonts_.descent(tp));
 }
 
 void NowPlaying::cut_rows(std::vector<Rect>& out) const
@@ -5085,18 +5090,26 @@ bool NowPlaying::ticks_owed(int64_t now) const
            (seek_dirty_ || nout_at(now) != nout_drawn_ || tick_due(now));
 }
 
-bool NowPlaying::ticks_only(int64_t now) const
+int NowPlaying::due_bands(int64_t now, Rect* out) const
 {
     Scope scope(Fit::Kept, "np");
-    return ticks_owed(now) && !moved(now, false);
+    if (lyrics_shown() || (held_view_.on && held_view_.land) || page_moved(now, false))
+        return 0;
+    int n = 0;
+    if (ticks_owed(now))
+        out[n++] = ticks_band();
+    if (strip_stale(now))
+        out[n++] = {0, 0, kPortraitW, strip_low() + 1};
+    return n;
 }
 
-Rect NowPlaying::update_ticks(Canvas& c, int64_t now, uint32_t under, NpParts parts)
+void NowPlaying::update_band(Canvas& c, int64_t now, uint32_t under, NpParts parts, Rect band)
 {
     Scope scope(Fit::Kept, "np");
-    Rect band = ticks_band();
+    int64_t tick = next_tick_;
     render(c, now, false, false, under, parts, band);
-    return band;
+    if (band.intersect(ticks_band()).empty())
+        next_tick_ = tick;
 }
 
 uint64_t NowPlaying::content_key(bool lines) const
@@ -5395,9 +5408,9 @@ bool NowPlaying::moving(int64_t now, bool backdrop) const
     return seek_dirty_ || (!lyrics_shown() && nout_at(now) != nout_drawn_) || moved(now, backdrop);
 }
 
-bool NowPlaying::moved(int64_t now, bool backdrop) const
+bool NowPlaying::page_moved(int64_t now, bool backdrop) const
 {
-    return dirty_ || line_moved() || (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale(now) ||
+    return dirty_ || line_moved() || (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || rings_stale() ||
            (backdrop && (backdrop_stale(now) || backdrop_runs(now))) || (plain_shown() && plain_scroll_.moving()) ||
            edge_owed(now) || pressing(now) || slide_busy() || words_moving() || words_moved();
 }

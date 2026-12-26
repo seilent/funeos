@@ -1286,7 +1286,7 @@ constexpr int kPullSide = kPullX1 - px_of(tok::rail_contentX0);
 constexpr fx kHeroPart = kOne / 100 * 55;
 constexpr int kHeroUnder = px_of(tok::rail_homeArtistBaseline) + px_of(tok::rail_homeSubLine) + kPullSide +
                            px_of(tok::rail_timesGap);
-constexpr int kNameOut = 200, kNameGap = 20, kLineIn = 80;
+constexpr int kNameOut = 200, kNameGap = 20;
 constexpr int kPullLeast = 60, kPullPace = 20, kBedTap = 200, kPullCatch = 64, kPullTick = 16;
 constexpr int kPowerMs = ms_of(tok::input_knobHoldLongMs) - ms_of(tok::input_knobHoldMs),
               kPowerLag = 2 * ms_of(tok::rail_stripLag), kPowerLate = ms_of(tok::input_knobHoldMs);
@@ -3017,7 +3017,8 @@ void Style::name_ops(Frame& f, uint16_t first, const Side& sd, const PullPose& p
             tilt_quad(f, o, t, !roles_.dark, cut);
     };
     for (int i = 0; i < (low ? n : 1); i++)
-        put(i, line[i], line[i].x0 - p.d, line[i].y0 + dy, rail_part(p.d, 0, kNameOut + i * kNameGap, cut.x1));
+        put(i, line[i], line[i].x0 - p.d, line[i].y0 + dy + face_rise(sd),
+            rail_part(p.d, 0, kNameOut + i * kNameGap, cut.x1));
     for (int i = 1, up = low_rise(n < kLineRoles); low && i < n; i++) {
         int in = rail_part(p.d, kLineIn + (i - 1) * kNameGap, px_of(tok::rail_x0) - kPullX0, cut.x1);
         put(kLineRoles + i, line[i], x0 + cut.x1 - kPullX0, line[i].y0 + dy + up, cut.x1 - in);
@@ -7804,8 +7805,8 @@ void Style::col_page(Frame& f, uint16_t first, int side, Rect band, int64_t now,
 {
     const Side& sd = sides_[side];
     bool face = artist_side(sd);
-    int s = face ? -face_dy(sd) : col_scroll(sd, now), top = list_top(sd);
-    int foot = face ? face_end(sd) + (sd.name_off ? kLowRise : 0) : cols_foot();
+    int s = face ? -face_dy(side == narrow_ ? sides_[front_] : sd) : col_scroll(sd, now), top = list_top(sd);
+    int foot = face ? face_end(sd) + (sd.name_off && sd.face_low ? kLowRise : 0) : cols_foot();
     uint16_t body = face ? kOpFaceBody : kOpHomeBody, under = face ? kOpFaceGround : kOpHomeGround;
     if (dev_side(sd))
         foot = top - std::abs(s);

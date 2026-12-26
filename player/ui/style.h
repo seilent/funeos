@@ -72,7 +72,8 @@ constexpr int kNpSide = px_of(tok::rail_npCover), kHeroSide = px_of(tok::rail_ho
 
 constexpr Rect np_art() { return square(px_of(tok::rail_contentX0), px_of(tok::rail_npCoverY), kNpSide); }
 constexpr Rect hero_art() { return square(px_of(tok::rail_contentX0), px_of(tok::rail_homeCoverY), kHeroSide); }
-constexpr int kLowBase = hero_art().y1 + 28, kLowRise = 24;
+constexpr int kLowGap = 28, kLowBase = hero_art().y1 + kLowGap, kLowRise = 24, kLineIn = 80, kRiseIn = 120;
+constexpr int kPhotoRise = px_of(tok::rail_npArtistBaseline) - np_art().y1 - kLowGap;
 static_assert(kLowBase + px_of(tok::rail_homeSubLine) + px_of(tok::rail_homeSub) / 3 <=
                   px_of(tok::rail_trackTop) + kLowRise,
               "a page's two lines under its cover end over the rows' cut");
@@ -2388,6 +2389,7 @@ private:
     {
         return fold_dy((int)(&sd - sides_), -1, frame_now_) - px64(sd.scroll);
     }
+    int face_rise(const Side& sd) const;
     int face_pull(const Side& sd) const;
     Rect face_box(const Side& sd) const;
     bool face_own(const Side& sd) const;

@@ -3532,10 +3532,17 @@ void Style::face_sync()
     }
 }
 
+int Style::face_rise(const Side& sd) const
+{
+    int side = (int)(&sd - sides_), most = px_of(tok::rail_x0) - kPullX0;
+    bool own = face_side(sd) && !sd.face_low && rail_names(side);
+    return own ? rail_part(pull_pose(side, frame_now_).d, kRiseIn, most, kPhotoRise) : 0;
+}
+
 int Style::face_pull(const Side& sd) const
 {
     int d = face_side(sd) && !sd.face_low ? pull_pose((int)(&sd - sides_), frame_now_).d : 0;
-    return std::clamp(np_art().y1 - px64(sd.scroll) - px_of(tok::rail_statusH), 0, d);
+    return std::clamp(np_art().y1 - px64(sd.scroll) - px_of(tok::rail_statusH), 0, d + face_rise(sd));
 }
 
 Rect Style::face_box(const Side& sd) const

@@ -1546,8 +1546,7 @@ bool Flow::begin(const Seen& s, const std::string& mode, Step& w)
         if (!dx_mode(w))
             return false;
     } else if (flow_board() == Board::M500) {
-        if (!m5_mode(w))
-            return false;
+        m5_mode(s.kind == UnitKind::M500Android);
     } else if (want_ == "install") {
         if (open == "install" || open == "reinstall")
             kind_ = open;

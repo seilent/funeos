@@ -472,41 +472,26 @@ bool Flow::m5_bind(const Seen& s, Step& w)
     return true;
 }
 
-bool Flow::m5_mode(Step& w)
+void Flow::m5_mode(bool android)
 {
-    std::string open = j_.flow_open() ? j_.flow() : "", last = j_.flow(), line = j_.get("release");
-    bool wrote = journal_broken(j_) || (!open.empty() && j_.has("write"));
+    std::string open = j_.flow_open() ? j_.flow() : "", last = j_.flow();
     if (want_ == "m500-restore") {
         if (open == "m500-restore")
             kind_ = open;
         else
             start_flow("m500-restore");
-        return true;
+        return;
     }
-    if (wrote && last == "m500-restore") {
-        w = told(Outcome::Stopped, "restore_cut", fill(kM500RestoreCut, {io_.ui.restore_hiby(false)}), state_name());
-        return false;
-    }
-    if (wrote) {
-        if (head_word(line) != m5_.rel.sha_hex) {
-            std::string v = line.substr(std::min(line.size(), head_word(line).size() + 1));
-            w = told(Outcome::Stopped, "other_release", fill(kM500CutRelease, {journal_shown(head_word(v))}),
-                     state_name());
-            return false;
-        }
+    bool wrote = journal_broken(j_) || (!open.empty() && j_.has("write"));
+    bool back = android && wrote;
+    if (!back && last == "m500-install" && (wrote || open == last) &&
+        head_word(j_.get("release")) == m5_.rel.sha_hex) {
         kind_ = last;
-        return true;
+        return;
     }
-    std::string mode = "m500-install";
-    std::string want = m5_.rel.sha_hex + " " + m5_.rel.version + " " + std::to_string(m5_.rel.seq);
-    if (open == mode && line == want) {
-        kind_ = open;
-        return true;
-    }
-    if (!open.empty())
-        j_.add("stop", "stale");
-    start_flow(mode);
-    return true;
+    if (back || !open.empty())
+        j_.add("stop", back ? "rolled_back android" : "stale");
+    start_flow("m500-install");
 }
 
 bool Flow::m5_battery(Adb* a, bool android, Step& w)

@@ -683,9 +683,6 @@ const char* const kM500SeqUnread = "The player restarted to install funeOS. Chec
                                    "confirm the install here, turn on Settings > connect > USB DEBUGGING on the "
                                    "player. The setting takes effect when the player restarts. Restart the player, "
                                    "then {0}.";
-const char* const kM500CutRelease = "An install of funeOS {0} on this player was interrupted. Put that m500.upt beside "
-                                    "the installer to finish it, or restore HiBy's firmware.";
-const char* const kM500RestoreCut = "A restore of HiBy's firmware on this player was interrupted. To finish it, {0}.";
 const char* const kM500EraseAsk = "Android on the player is replaced by funeOS. The player's internal storage is "
                                   "erased, music and apps included. The files you chose are copied to this computer "
                                   "first. To put Android back later, you need {0}. Erase and go on?";

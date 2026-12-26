@@ -374,8 +374,6 @@ extern const char* const kM500WhyTries;
 extern const char* const kM500ApplyRetry;
 extern const char* const kM500NotApplied;
 extern const char* const kM500SeqUnread;
-extern const char* const kM500CutRelease;
-extern const char* const kM500RestoreCut;
 extern const char* const kM500EraseAsk;
 extern const char* const kM500EraseNoFiles;
 extern const char* const kM500NoStock;

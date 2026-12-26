@@ -445,6 +445,25 @@ int64_t PageMove::part_end(Part p) const
     return t0_ + end;
 }
 
+int64_t PageMove::paint_by() const
+{
+    const Leg* c = leg(Part::Content, Prop::A);
+    if (!c || reversed_)
+        return t0_;
+    if (!held(Part::Content))
+        return t0_ + c->delay;
+    uint64_t rel = (kArriveGroup | part_bit(Part::Ground)) & held_;
+    int64_t by = INT64_MAX;
+    for (const Leg& l : legs_)
+        if ((rel & part_bit(l.part)) && (!cut_ || l.prop == Prop::A))
+            by = std::min<int64_t>(by, (int64_t)l.delay + kTail);
+    if (!cut_)
+        for (int q = 0; q < (int)Prop::Count; q++)
+            if (const Leg* z = last(Part::Leave, (Prop)q))
+                by = std::min<int64_t>(by, z->end() - kTail);
+    return t0_ + by;
+}
+
 void PageMove::set(Part p, Prop q, fx v) { base_[(int)p][(int)q] = v; }
 
 void PageMove::from(Part p, Prop q, fx v)

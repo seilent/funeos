@@ -4397,6 +4397,7 @@ private:
     void prep_drop();
     bool press_held();
     int slices_of(PageId to) const;
+    int again_slices() const;
     void pivrow_tick(int64_t at, bool held);
     void pivrow_render(PageId id, int left, int right);
     void headrow_render(PageId id);
@@ -7051,7 +7052,7 @@ private:
         uint32_t landed = 0;
         bool sent_late = true, swapped = false, held = false, leave_held = false, whole = false, glyphs = false, reglyphed = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
         int64_t swapped_at = -1, shown = -1, t0 = 0, np_land_at = -1;
-        bool sent_skip = false, let_go = false;
+        bool sent_skip = false, let_go = false, paint_late = false;
         uint64_t np_fill_seq = UINT64_MAX;
         bool np_wait_said = false, np_land_said = false, cap_said = false, strips_said = false;
         std::string word, zoom, leave_word;
@@ -7104,6 +7105,7 @@ private:
         WarmStamp stamp, leave_stamp;
         PrepStamp resume_at;
         int resume = 0;
+        int64_t paint_ns = 0, part_ns = 0;
         int touch_part = -1;
         fx touch_s = kOne, touch_ox = 0, touch_oy = 0, touch_dx = 0, touch_dy = 0;
         static constexpr int kBands = 12;

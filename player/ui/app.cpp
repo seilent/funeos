@@ -1015,7 +1015,8 @@ constexpr uint32_t kWarmQuiet = 1, kWarmDue = 2, kWarmMotion = 4, kWarmLyrics = 
 constexpr int kWarmGlyphs = 4;
 constexpr int kVolTries = 12;
 constexpr int kArriveStepMs = 17;
-constexpr int kArriveSlices = 4;
+constexpr int kArriveSlices = 4, kArriveStrips = 3 * kArriveSlices;
+constexpr int64_t kArriveSpareNs = 2000000;
 constexpr int kMapRows = kPortraitH / 5;
 constexpr int64_t kMapRoomNs = 9000000;
 constexpr bool kLayerPrep = !Backend::kWarm;
@@ -37842,7 +37843,7 @@ void App::fonts_ready()
     if (move_.live() && mv_.leave_owed && !mv_.swapped)
         move_leave();
     if (move_.live() && mv_.arrive_owed && mv_.arrive_ok) {
-        if (mv_.np || mv_.to_home || !mv_.arrive || !arrive_shows(mv_.shown + mv_.slices * kArriveStepMs)) {
+        if (mv_.np || mv_.to_home || !mv_.arrive || !arrive_shows(mv_.shown + again_slices() * kArriveStepMs)) {
             mv_.arrive_ok = false;
             mv_.slice = 0;
             mv_.touch.clear();
@@ -52835,6 +52836,8 @@ int App::slices_of(PageId to) const
     return std::max(1, n);
 }
 
+int App::again_slices() const { return kLayerPrep ? slices_of(mv_.to) : mv_.slices; }
+
 bool App::item_page(int item, PageId& id) const
 {
     static const struct {
@@ -53753,7 +53756,7 @@ bool App::arrive_covers(bool started)
 void App::arrive_glyphs()
 {
     MoveCtx& m = mv_;
-    int n = std::max(m.slices, kArriveSlices);
+    int n = kLayerPrep ? kArriveSlices : std::max(m.slices, kArriveSlices);
     m.touch.erase(std::remove_if(m.touch.begin(), m.touch.end(),
                                  [](const Rect& r) { return r.x0 > 0 || r.x1 < kPortraitW; }),
                   m.touch.end());
@@ -53775,7 +53778,7 @@ void App::arrive_touch(int64_t at)
             band_tail();
         return;
     }
-    if (end && (int)m.touch.size() > std::max(m.slices, kArriveSlices))
+    if (end && (int)m.touch.size() > (kLayerPrep ? kArriveSlices : std::max(m.slices, kArriveSlices)))
         arrive_glyphs();
     ThumbFade* fade = page_fade(m.to);
     ThumbFade kept = fade ? *fade : ThumbFade{};
@@ -53803,6 +53806,7 @@ void App::move_slice(int64_t at, bool all)
     if (np_slice(at, all))
         return;
     MoveCtx& m = mv_;
+    int64_t base = std::max<int64_t>(0, frame_work_ns_ - std::exchange(m.paint_ns, 0));
     if (m.to_home || move_.reversed())
         return;
     arrive_fade(at);
@@ -53812,7 +53816,7 @@ void App::move_slice(int64_t at, bool all)
         return;
     bool waits = arrive_gates() && move_.held(Part::Content) && at < arrive_bound();
     WarmStamp warm = arrive_warm();
-    if (waits)
+    if (waits || (kLayerPrep && m.slice > 0 && !m.arrive_ok && at < move_.end_at()))
         warm.art = m.stamp.art;
     bool started = arrive_shows(at) || at >= move_.end_at();
     if (started)
@@ -53829,9 +53833,9 @@ void App::move_slice(int64_t at, bool all)
     if (m.slice > 0 && !same)
         m.slice = 0;
     bool reglyph = m.arrive_ok && m.arrive_owed && !m.whole && !m.reglyphed && !m.pressed && !started && !waits &&
-                   !arrive_shows(at + (m.slices - 1) * kArriveStepMs);
+                   !arrive_shows(at + (again_slices() - 1) * kArriveStepMs);
     if (reglyph) {
-        bool last = arrive_shows(at + (m.slices + 1) * kArriveStepMs);
+        bool last = arrive_shows(at + (again_slices() + 1) * kArriveStepMs);
         reglyph = last || (fonts_.landed() != m.landed && !fonts_.fetching());
         m.reglyphed = reglyph;
     }
@@ -53868,6 +53872,21 @@ void App::move_slice(int64_t at, bool all)
         m.taken = false;
         m.slice = 0;
     }
+    auto frames_left = [&] {
+        int64_t n = (move_.paint_by() - at) / kArriveStepMs;
+        if (!m.reglyphed && !move_.held(Part::Content))
+            n -= slices_of(m.to);
+        return (int)std::clamp<int64_t>(n, 0, 64);
+    };
+    if (kLayerPrep && !all && m.slice == 0) {
+        int own = slices_of(m.to), room = frames_left();
+        if (!m.paint_late && !m.arrive_on && m.leave_parts.empty() && room > own) {
+            m.paint_late = true;
+            return;
+        }
+        m.slices = kLayerPrep && room > kArriveSlices ? kArriveStrips
+                                                      : std::clamp(room, own, std::max(own, kArriveSlices));
+    }
     if (m.slice == 0) {
         m.whole = false;
         m.stamp = page_warm(m.to);
@@ -53902,14 +53921,34 @@ void App::move_slice(int64_t at, bool all)
     ThumbFade kept = fade ? *fade : ThumbFade{};
     if (fade)
         fade->show(move_.swap_at());
+    bool strips = kLayerPrep && n == kArriveStrips;
+    int part = strips ? n / kArriveSlices : 1, stop = all ? n : std::min(n, m.slice + (strips ? 2 * part : 1));
+    if (kLayerPrep && m.slice > 0 && !m.arrive_on && at < move_.end_at() &&
+        (all || (!strips && n > slices_of(m.to) && n - m.slice > frames_left())))
+        stop = std::min(n, m.slice + 2 * part);
+    int must = stop, most = stop;
+    if (strips && !all) {
+        int left = frames_left();
+        int need = std::clamp(n - std::max(0, left - 1) * part, m.slice + 1, stop);
+        must = std::min(need, (m.slice / part + 1) * part);
+        most = std::min(n, std::max(need, m.slice + (left > n - m.slice && !m.reglyphed ? 1 : part)));
+    }
+    if (m.slice == 0) {
+        m.part_ns = 0;
+        base = std::min(base, period_ns_ / 2);
+    }
+    int64_t spare = period_ns_ - base - kArriveSpareNs, used = 0;
     do {
         int y0 = kPortraitH * m.slice / n, y1 = kPortraitH * (m.slice + 1) / n;
         move_render(m.to, b, Rect{0, y0, kPortraitW, y1}, m.arrive_owed, all, !m.page_image, m.glyphs);
         srows += y1 - y0;
         move_slices_++;
         m.slice++;
-    } while (all && m.slice < n);
-    m.slice_top = std::max(m.slice_top, prof::mono_ns() - sa);
+        int64_t was = std::exchange(used, prof::mono_ns() - sa);
+        m.part_ns = std::max(m.part_ns, used - was);
+    } while (m.slice < must || (m.slice < most && used + m.part_ns <= spare));
+    m.paint_ns = used;
+    m.slice_top = std::max(m.slice_top, used);
     if (fade)
         fade->restore(kept);
     if (press_row_ns_ <= 0 && srows > 0)
@@ -53925,6 +53964,10 @@ void App::move_slice(int64_t at, bool all)
         bool again = m.glyphs && m.reglyphed;
         move_renders_ += !again;
         move_reglyphs_ += again;
+        if (kLayerPrep && log_info_on())
+            log_info("funeos: move %u %s page painted at +%lld ms, slices %d, due +%lld ms%s\n", m.seq,
+                     kMoveKinds[(int)move_.kind()], (long long)(at - move_.t0()), n,
+                     (long long)(move_.paint_by() - move_.t0()), again ? ", glyphs" : "");
         band_rows();
         if (move_.cut())
             arrive_release(at);

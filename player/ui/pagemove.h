@@ -193,6 +193,7 @@ public:
     bool span(Part p, Prop q, fx& from, fx& to) const;
     bool moving(Part p, int64_t t) const;
     int64_t part_end(Part p) const;
+    int64_t paint_by() const;
     void reverse(int64_t now);
     void shift(Part p, int ms, int64_t from = INT64_MIN);
     void hold(Part p) { held_ |= part_bit(p); }

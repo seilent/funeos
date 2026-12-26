@@ -90,6 +90,7 @@ struct WarmText {
     Dir dir = Dir::Auto;
     bool run = false;
     uint8_t src = 0;
+    bool spare = false;
 };
 
 struct RangedFace {
@@ -252,6 +253,7 @@ public:
     uint32_t landed() const { return landed_; }
     void set_need(Need n) { need_ = n; }
     void set_arm(bool on) { arm_ = on; }
+    void set_spare(bool on) { spare_ = on; }
     void set_fresh(bool on) { fresh_ = on ? frame_ : 0; }
     bool warm(const TextStyle& st, const char* utf8, Need n, int bucket = 0);
     bool cached(const TextStyle& st, const char* utf8, int bucket = 0);
@@ -322,7 +324,7 @@ public:
     size_t plain_count() const { return plain_.map.size(); }
     uint32_t plain_rev() const { return plain_.rev; }
     size_t scaled_count() const { return scaled_.map.size(); }
-    size_t plain_nodes() const { return plain_.lru.size(); }
+    size_t plain_nodes() const { return plain_.lru.size() + plain_.spare.size(); }
     uint32_t rasters() const { return rasters_; }
     uint32_t worker_rasters() const { return worker_rasters_.load(); }
     uint32_t boosts() const { return boosts_.load(); }
@@ -502,13 +504,14 @@ private:
     struct Glyph {
         int w = 0, h = 0, xoff = 0, yoff = 0;
         uint32_t seen = 0;
+        bool spare = false;
         std::vector<uint8_t> rot;
         std::list<uint64_t>::iterator lru;
     };
     struct Cache {
         std::unordered_map<uint64_t, Glyph> map;
-        std::list<uint64_t> lru;
-        size_t bytes = 0, cap = 0, dry_cost = 0;
+        std::list<uint64_t> lru, spare;
+        size_t bytes = 0, cap = 0, dry_cost = 0, spare_bytes = 0;
         uint32_t rev = 0, dry_rev = 0, dry_mark = 0;
     };
     struct Job {
@@ -516,7 +519,7 @@ private:
         Need need = Need::Warm;
         uint32_t seq = 0, asked = 0, fresh = 0;
         int x = -1, y = -1;
-        bool owed = false, kept = false, dropped = false, arm = false;
+        bool owed = false, kept = false, dropped = false, arm = false, spare = false;
     };
     struct Done {
         Job job;
@@ -578,7 +581,10 @@ private:
     Glyph* page_glyph(int face, int px, int gid, int angle);
     Glyph make(int face, int px, int gid, float factor, float sx = 0, float sy = 0);
     Glyph turned(int face, int px, int gid, int angle, float sx = 0, float sy = 0);
-    Glyph* insert(Cache& c, uint64_t key, Glyph&& g, bool any);
+    Glyph* insert(Cache& c, uint64_t key, Glyph&& g, bool any, bool spare = false);
+    void evict(Cache& c, uint64_t key);
+    void raise(Cache& c, Glyph& g, bool spare);
+    bool ready(Cache& c, uint64_t key);
     Glyph* raster(Cache& c, uint64_t key, int face, int px, int gid, float factor);
     Glyph* claim(Cache& c, uint64_t key, int face, int px, int gid, float factor, bool* busy = nullptr,
                  bool mark = true);
@@ -607,11 +613,11 @@ private:
     bool band_ = false;
     std::vector<int> band_faces_;
     Need need_ = Need::Visible;
-    bool arm_ = false;
+    bool arm_ = false, spare_ = false;
     uint32_t frame_ = 1, fresh_ = 0, mark_ = 1, owed_epoch_ = 0, landed_ = 0, rasters_ = 0;
     bool owed_in_ = false, face_in_ = false;
     std::vector<Rect> boxes_;
-    std::vector<std::list<uint64_t>::iterator> drop_;
+    std::vector<uint64_t> drop_;
     static constexpr size_t kGoneRing = 512;
     std::thread::id ui_id_;
     Rasters ui_rasters_;

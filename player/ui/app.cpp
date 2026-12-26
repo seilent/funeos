@@ -32024,6 +32024,7 @@ void App::warm_pass(std::deque<Warm>& q, bool idle)
         q.pop_front();
         fonts_.set_arm(w.arm);
         fonts_.set_src(w.t.src);
+        fonts_.set_spare(w.t.spare);
         if (w.pivot >= 0) {
             std::vector<WarmText> l;
             hub_at(w.page).warm_pivot(w.pivot, l);
@@ -32040,6 +32041,7 @@ void App::warm_pass(std::deque<Warm>& q, bool idle)
     }
     fonts_.set_arm(false);
     fonts_.set_src(Fonts::SrcOther);
+    fonts_.set_spare(false);
     warm_pass_ns_ = std::max(warm_pass_ns_, d);
     if (!idle)
         warm_now_ns_ = std::max(warm_now_ns_, d);

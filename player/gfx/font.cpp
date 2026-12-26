@@ -1045,9 +1045,31 @@ Fonts::Glyph* Fonts::find(Cache& c, uint64_t key)
     auto it = c.map.find(key);
     if (it == c.map.end())
         return nullptr;
-    c.lru.splice(c.lru.begin(), c.lru, it->second.lru);
+    raise(c, it->second, false);
     it->second.seen = frame_;
     return &it->second;
+}
+
+void Fonts::raise(Cache& c, Glyph& g, bool spare)
+{
+    size_t n = g.rot.size() + 64;
+    std::list<uint64_t>& to = spare ? c.spare : c.lru;
+    to.splice(to.begin(), g.spare ? c.spare : c.lru, g.lru);
+    if (g.spare)
+        c.spare_bytes -= n;
+    if (spare)
+        c.spare_bytes += n;
+    g.spare = spare;
+}
+
+bool Fonts::ready(Cache& c, uint64_t key)
+{
+    auto it = c.map.find(key);
+    if (it == c.map.end())
+        return false;
+    if (it->second.spare)
+        raise(c, it->second, spare_);
+    return true;
 }
 
 float Fonts::factor(int px, int b)
@@ -1475,12 +1497,29 @@ size_t Fonts::direct_held() const
     return n;
 }
 
-Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
+void Fonts::evict(Cache& c, uint64_t key)
+{
+    gone(key);
+    auto old = c.map.find(key);
+    size_t n = old->second.rot.size() + 64, was = c.bytes;
+    c.bytes -= n;
+    if constexpr (board::kMem.ledger)
+        mem::shift(&c, was, c.bytes);
+    if (old->second.spare)
+        c.spare_bytes -= n;
+    (old->second.spare ? c.spare : c.lru).erase(old->second.lru);
+    c.map.erase(old);
+    c.rev++;
+}
+
+Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any, bool spare)
 {
     auto at = c.map.find(key);
     if (at != c.map.end())
         return &at->second;
-    size_t cost = g.rot.size() + 64, was = c.bytes;
+    size_t cost = g.rot.size() + 64;
+    while (spare && c.spare_bytes + cost > c.cap / 4 && !c.spare.empty())
+        evict(c, c.spare.back());
     if (!any && c.bytes + cost > c.cap) {
         if (c.dry_cost && cost >= c.dry_cost && c.dry_mark == mark_ && c.dry_rev == c.rev) {
             if (trace_.load(std::memory_order_relaxed))
@@ -1489,15 +1528,16 @@ Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
         }
         size_t free = c.cap > c.bytes ? c.cap - c.bytes : 0;
         drop_.clear();
-        for (auto it = c.lru.end(); free < cost && it != c.lru.begin();) {
-            --it;
-            walked_++;
-            const Glyph& o = c.map.find(*it)->second;
-            if (o.seen >= mark_)
-                continue;
-            free += o.rot.size() + 64;
-            drop_.push_back(it);
-        }
+        for (std::list<uint64_t>* l : {&c.lru, &c.spare})
+            for (auto it = l->end(); free < cost && it != l->begin();) {
+                --it;
+                walked_++;
+                const Glyph& o = c.map.find(*it)->second;
+                if (o.seen >= mark_)
+                    continue;
+                free += o.rot.size() + 64;
+                drop_.push_back(*it);
+            }
         if (free < cost) {
             c.dry_mark = mark_;
             c.dry_rev = c.rev;
@@ -1506,30 +1546,23 @@ Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
                 ui_rasters_.dropped++;
             return nullptr;
         }
-        for (auto it : drop_) {
-            gone(*it);
-            auto old = c.map.find(*it);
-            c.bytes -= old->second.rot.size() + 64;
-            c.map.erase(old);
-            c.lru.erase(it);
-            c.rev++;
-        }
+        for (uint64_t k : drop_)
+            evict(c, k);
     }
-    while (c.bytes + cost > c.cap && !c.lru.empty()) {
-        gone(c.lru.back());
-        auto old = c.map.find(c.lru.back());
-        c.bytes -= old->second.rot.size() + 64;
-        c.map.erase(old);
-        c.lru.pop_back();
-        c.rev++;
+    while (c.bytes + cost > c.cap && !c.map.empty()) {
+        bool lru = c.spare.empty() || (!c.lru.empty() && c.map.find(c.lru.back())->second.seen < mark_);
+        evict(c, lru ? c.lru.back() : c.spare.back());
     }
     c.rev++;
-    c.lru.push_front(key);
-    g.lru = c.lru.begin();
+    std::list<uint64_t>& l = spare ? c.spare : c.lru;
+    l.push_front(key);
+    g.lru = l.begin();
+    g.spare = spare;
+    c.spare_bytes += spare ? cost : 0;
     g.seen = any ? frame_ : mark_ - 1;
     c.bytes += cost;
     if constexpr (board::kMem.ledger)
-        mem::shift(&c, was, c.bytes);
+        mem::shift(&c, c.bytes - cost, c.bytes);
     if (&c == &plain_ && trace_.load(std::memory_order_relaxed))
         churn_ += cost;
     return &c.map.emplace(key, std::move(g)).first->second;
@@ -2302,6 +2335,7 @@ void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
         j.owed = j.owed || owed;
         j.kept = j.kept || kept;
         j.dropped = false;
+        j.spare = j.spare && spare_;
         if (n == Need::Visible) {
             j.asked = frame_;
             j.x = x;
@@ -2331,8 +2365,10 @@ void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
         }
     if (!found && !push_job(key, n, owed, kept, x, y))
         return;
-    if (!found)
+    if (!found) {
         jobs_.back().arm = arm;
+        jobs_.back().spare = spare_;
+    }
     if (busy_on_ && busy_nice_ &&
         ((busy_.need < Need::Warm && !direct_key(busy_.key) && !busy_.arm) || n <= Need::Visible)) {
         busy_nice_ = false;
@@ -2588,7 +2624,7 @@ bool Fonts::warm(const TextStyle& st, const char* s, Need n, int bucket)
             continue;
         voiced(fi, -1, 0, cp, s, gid);
         uint64_t k = key_of(bucket, fi, st.px, gid);
-        if (!(bucket ? scaled_ : plain_).map.count(k)) {
+        if (!ready(bucket ? scaled_ : plain_, k)) {
             note_src(k, src_);
             ask(k, n, false, false, -1, -1);
         }
@@ -2708,23 +2744,15 @@ void Fonts::drop_warm()
 void Fonts::drop_px(int px)
 {
     auto at = [px](uint64_t k) { return key_bucket(k) == 0 && key_px(k) == px; };
-    size_t was = plain_.bytes;
-    for (auto it = plain_.lru.begin(); it != plain_.lru.end();) {
-        if (!at(*it)) {
-            ++it;
-            continue;
+    for (std::list<uint64_t>* l : {&plain_.lru, &plain_.spare})
+        for (auto it = l->begin(); it != l->end();) {
+            uint64_t k = *it++;
+            if (!at(k))
+                continue;
+            std::vector<uint8_t>& rot = plain_.map.find(k)->second.rot;
+            explicit_bzero(rot.data(), rot.size());
+            evict(plain_, k);
         }
-        auto old = plain_.map.find(*it);
-        std::vector<uint8_t>& rot = old->second.rot;
-        explicit_bzero(rot.data(), rot.size());
-        plain_.bytes -= rot.size() + 64;
-        gone(*it);
-        plain_.map.erase(old);
-        it = plain_.lru.erase(it);
-        plain_.rev++;
-    }
-    if constexpr (board::kMem.ledger)
-        mem::shift(&plain_, was, plain_.bytes);
     if (!th_.joinable())
         return;
     std::lock_guard<std::mutex> lk(mu_);
@@ -2765,7 +2793,8 @@ bool Fonts::pump()
     for (Done& d : got_) {
         uint64_t k = d.job.key;
         Cache& c = key_bucket(k) ? scaled_ : plain_;
-        insert(c, k, std::move(d.g), d.job.owed || d.job.need == Need::Hold);
+        bool any = d.job.owed || d.job.need == Need::Hold;
+        insert(c, k, std::move(d.g), any, d.job.spare && !any);
         owed = owed || d.job.owed;
     }
     got_.clear();

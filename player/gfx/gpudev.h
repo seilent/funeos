@@ -85,6 +85,7 @@ inline uint64_t gpu_file_bytes(const std::vector<GpuSlotSize>& classes)
 template <int N> struct GpuTails {
     std::vector<glproto::SpansT<N>> tails_, tails_out_;
     std::vector<glproto::Span> lost_spans_;
+    std::vector<GlMissed> missed_spans_;
 };
 
 template <> struct GpuTails<0> {
@@ -134,6 +135,10 @@ public:
     static inline std::atomic<void (*)(bool read)> event_hold{nullptr};
 #endif
     GpuStats gpu_stats() const;
+    bool gpu_short() { return gpu_short_.load(std::memory_order_acquire) && gpu_short_.exchange(false); }
+#if FD_DEVCTL
+    static inline std::atomic<int> dev_refuse{0};
+#endif
     int gpu_fails() const { return gl_ ? gl_->fail_count() : 0; }
 
 protected:
@@ -203,7 +208,14 @@ private:
     void gpu_retire();
     void gpu_lost(const GlClient& g);
     void gpu_off_say(const char* fault, const std::string& why);
-    void gpu_refused(const GlClient& g, uint32_t seq, const GlFrameCmd& c, GlRefuse why);
+    struct Refused {
+        int n = 0;
+        uint32_t id = 0;
+        int64_t at = 0;
+    };
+    Refused& gpu_refusals(uint32_t target, bool flat) { return refused_[!flat ? 0 : target ? 1 : 2]; }
+    bool gpu_refused(const GlClient& g, uint32_t seq, uint32_t target, uint32_t draws, bool flat, const char* why);
+    bool gpu_drawn(const GlClient& g, uint32_t seq, bool flat, bool& screen);
     bool gpu_mark(const GlClient& g, const char* word);
     void gpu_spans_open();
     void gpu_spans_post();
@@ -211,13 +223,14 @@ private:
     void gpu_spans_swap();
     void gpu_spans_next(GlClient& g, size_t i);
     void gpu_spans_lost(size_t i);
+    bool gpu_spans_missed(GlClient& g);
     void gpu_spans_drop();
     bool gpu_win_open(uint32_t id);
     uint64_t gpu_win_size() const;
     void gpu_win_close();
     bool gpu_win_import(GlClient& g);
     bool gpu_win_imported(const GlClient& g) const;
-    void gpu_win_done(GlClient& g);
+    bool gpu_win_done(GlClient& g);
     void gpu_win_lost(const GlFrameCmd& c);
     bool gpu_part_mask(GlFrameCmd* c);
     void gpu_part_srcs(GlFrameCmd* c);
@@ -255,12 +268,13 @@ private:
     std::atomic<GlClient*> glp_{nullptr};
     std::vector<std::pair<uint32_t, GlFrameCmd>> mail_, mail_out_;
     std::vector<uint32_t> flat_, flat_out_, flat_bad_, flat_lost_;
+    Refused refused_[3];
 #ifndef FD_ALSA
     bool keep_posted_ = false, have_posted_ = false;
     std::unique_ptr<GlFrameCmd> posted_;
 #endif
     std::string gpu_off_;
-    std::atomic<bool> gpu_up_{false}, gpu_offed_{false};
+    std::atomic<bool> gpu_up_{false}, gpu_offed_{false}, gpu_short_{false};
     std::atomic<uint32_t> lost_gen_{0};
     bool gpu_gone_ = false, gpu_imported_ = false, gpu_keep_ = false, gpu_off_said_ = false;
     GpuStats gstats_;

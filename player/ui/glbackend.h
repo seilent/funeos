@@ -991,9 +991,10 @@ public:
     {
         dev_late_ = dev_misfit_ = dev_shade_ = kDevMissFrames;
         dev_end_ = 1;
+        GpuDevice::dev_refuse = kDevMissFrames;
         log_info("funeos: gl miss forced: %d frames late, %d frames over their class, %d frames of the np shade, the "
-                 "last frame of %d page move\n",
-                 dev_late_, dev_misfit_, dev_shade_, dev_end_);
+                 "last frame of %d page move, %d frames refused\n",
+                 dev_late_, dev_misfit_, dev_shade_, dev_end_, kDevMissFrames);
     }
 #endif
 #ifndef FD_ALSA
@@ -1485,6 +1486,7 @@ private:
         bool on = false, flat = false;
     };
     static constexpr int kLeftAsks = 60, kLeftAfter = 12, kLeftSays = 64, kDevMissFrames = 5;
+    static constexpr int kStallRuns = 3, kOldPosts = 10 * kLeftAsks;
     static constexpr int64_t kLeftMs = std::min<int64_t>(2000, board::kGlHungNs / 2000000);
     const char* left_why(const Frame& f, GlLowered lw);
     int left_at() const { return miss_.op >= 0 ? miss_.op : miss_.paint; }
@@ -1493,12 +1495,19 @@ private:
     void left_flat(const Frame& f, const char* why);
     GlLowered lower_left(Frame& f, const FrameSources& src, GlStale& stale);
     bool left_land(Frame& f);
+    bool old_land(const Frame& f, const GlStale& stale);
+    bool old_known(const Frame& f) const;
     GlStale left_, left_ask_, left_seen_;
     LeftOp lefts_[32];
     const char *left_run_ = "", *refused_ = "";
     uint64_t left_form_ = 0;
     uint16_t misfits_[16] = {};
     int left_at_ = 0, left_said_ = 0, left_asks_ = 0, refused_said_ = 0;
+    const char* old_run_ = "";
+    uint64_t old_form_ = 0, old_got_ = 0;
+    int old_asks_ = 0, old_posts_ = 0, stalls_ = 0;
+    uint16_t pool_layer_ = 0;
+    bool anew_ = false, old_said_ = false;
     static inline int dev_late_ = 0, dev_misfit_ = 0, dev_shade_ = 0, dev_end_ = 0;
     bool left_late_ = false, left_owed_ = false, misfit_ = false, dev_grow_ = false;
 };

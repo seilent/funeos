@@ -591,16 +591,24 @@ bool GpuDevice::gpu_win_imported(const GlClient& g) const
     return g.imported(lay_[0].id) && g.imported(lay_[1].id) && g.imported(dump_[0].id) && g.imported(dump_[1].id);
 }
 
-void GpuDevice::gpu_win_done(GlClient& g)
+bool GpuDevice::gpu_win_done(GlClient& g)
 {
     Presenter& s = static_cast<Presenter&>(*this);
+    bool screen = false;
     for (;;) {
         int i = -1;
         for (int k = 0; k < ntgt(); k++)
             if (gst_[k] == GState::Gpu && (i < 0 || (int32_t)(gseq_[k] - gseq_[i]) < 0))
                 i = k;
         if (i < 0 || !g.complete(gseq_[i]))
-            return;
+            return screen;
+        if (!gpu_drawn(g, gseq_[i], false, screen)) {
+            g.release(gseq_[i]);
+            gst_[i] = GState::Free;
+            tfull_[i] = true;
+            s.win_failed(i);
+            continue;
+        }
         gdone_at_[i] = g.done_at(gseq_[i]);
         gsent_at_[i] = g.sent_at(gseq_[i]);
         g.release(gseq_[i]);

@@ -17237,6 +17237,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             gc.env.push_back("FUNEOS_GL_SIM=" + std::to_string(n > 0 ? n : 100));
             if (sim.find("fence") != std::string::npos)
                 gc.env.push_back("FUNEOS_GL_SIM_FENCE=1");
+            if (sim.find("upload") != std::string::npos)
+                gc.env.push_back("FUNEOS_GL_SIM_UPLOAD=1");
+            if (sim.find("draw") != std::string::npos)
+                gc.env.push_back("FUNEOS_GL_SIM_DRAW=1");
         }
         gl_env(dev, gc.env);
 #endif
@@ -19131,6 +19135,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     uint32_t xruns_seen = 0;
 #ifdef FD_GL
     uint32_t gpu_lost_seen = 0;
+    int64_t gpu_short_at = -1;
     bool gl_lit = false;
 #endif
 #if defined(FD_DRM) || defined(FD_GL)
@@ -20525,8 +20530,17 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 present_lost = true;
                 running = false;
             }
-        if (uint32_t g = p.gpu_lost_gen(); g != gpu_lost_seen) {
-            gpu_lost_seen = g;
+        uint32_t lost_gen = p.gpu_lost_gen();
+        if constexpr (board::kGlLoss == board::GlLoss::End) {
+            constexpr int64_t kGpuShortMs = 10000;
+            if (p.gpu_short() && (gpu_short_at < 0 || nms - gpu_short_at >= kGpuShortMs)) {
+                gpu_short_at = nms;
+                log_event("funeos: gl out of memory, covers are given back so the next try has room\n");
+                app.memory_low(gate.avail_kb());
+            }
+        }
+        if (lost_gen != gpu_lost_seen) {
+            gpu_lost_seen = lost_gen;
             app.gpu_lost();
         }
         int depth = run_depth();

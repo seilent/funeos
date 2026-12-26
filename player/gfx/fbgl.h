@@ -151,6 +151,12 @@ public:
     }
     void scan_flipped() {}
     void scan_ready(int t, uint32_t seq);
+    void win_failed(int t)
+    {
+        lay_t_[t] = false;
+        conv_t_[t] = 0;
+        scan_owe_full();
+    }
     void win_part(const Rect* parts, const Rect* painted, int n);
     void win_part_end();
     int win_part_b() const { return part_b_; }

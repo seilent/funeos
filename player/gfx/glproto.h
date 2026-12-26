@@ -11,7 +11,7 @@
 namespace fd::glproto {
 
 constexpr uint32_t kProtoCells = 20;
-constexpr uint32_t kProto = 24;
+constexpr uint32_t kProto = 25;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -37,6 +37,7 @@ enum Type : uint32_t {
     kDone = 7,
     kQuit = 8,
     kSpans = 9,
+    kMissed = 10,
 };
 
 enum Err : uint32_t {
@@ -48,7 +49,13 @@ enum Err : uint32_t {
     kErrGl = 5,
     kErrWarm = 6,
     kErrFence = 7,
+    kErrCopy = 8,
+    kErrBase = 9,
 };
+
+constexpr uint32_t kNoMemory = 0x505;
+
+constexpr bool err_again(uint32_t e) { return (e >= 0x500 && e <= 0x506) || e == kErrCopy || e == kErrBase; }
 
 constexpr uint32_t kDoneFence = 1;
 
@@ -117,6 +124,12 @@ struct Span {
     uint16_t y0 = 0, y1 = 0, x0 = 0, x1 = 0;
     uint8_t lanes = 0xF, steps = 0;
     uint16_t top = 0;
+};
+
+struct Missed {
+    uint32_t type = kMissed;
+    uint32_t err = 0;
+    Span s;
 };
 
 template <int N> struct SpansT {
@@ -309,7 +322,7 @@ template <class Out> bool rebinds(const GlFrameCmd& c, Out out)
     return any;
 }
 
-static_assert(kProto == 24 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
+static_assert(kProto == 25 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
                   sizeof(GlDraw) == 216 && offsetof(Hello, proto) == 4 && sizeof(Hello) == 84 &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
                   sizeof(Quit) == 4 && kFrameHead == 40 &&
@@ -320,7 +333,7 @@ static_assert(kProto == 24 && kGlMaxDraws == board::kFrameOps && kGlCells == 160
               "the wire layout: a layout change needs a kProto bump");
 static_assert(sizeof(Span) == 16 && offsetof(Span, y0) == 4 && offsetof(Span, y1) == 6 && offsetof(Span, x0) == 8 &&
                   offsetof(Span, x1) == 10 && offsetof(Span, lanes) == 12 && offsetof(Span, steps) == 13 &&
-                  offsetof(Span, top) == 14 &&
+                  offsetof(Span, top) == 14 && sizeof(Missed) == 24 && offsetof(Missed, s) == 8 &&
                   kMsgMax == sizeof(Frame) + (board::kGlUpSpans > 0 ? spans_bytes((uint32_t)board::kGlUpSpans) : 0) &&
                   sizeof(SpanMsg) + kSpansMax <= kMsgMax,
               "the a30 frame tail of upload spans: a layout change needs a kProto bump");

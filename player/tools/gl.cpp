@@ -24,6 +24,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 using namespace glc;
 namespace gp = fd::glproto;
@@ -469,7 +470,9 @@ struct Buf {
     void* img = nullptr;
     GLuint tex = 0, fbo = 0, own = 0, own_fbo = 0;
     GLint filter = GL_NEAREST, own_filter = GL_NEAREST;
-    bool owned = false, blank = false;
+    bool owned = false;
+    uint64_t failed = 0;
+    GLenum blank = 0;
     uint32_t top = 0;
     std::vector<Buf> pics;
 };
@@ -494,6 +497,7 @@ struct Gpu {
     bool strip_on = true, snap_on = true, own_log = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_made = 0;
     int issue_slow = 0;
+    uint64_t msgs = 0;
     GLint max_tex = 0;
     std::vector<double> draw_us;
     std::vector<float> issue_us;
@@ -515,7 +519,7 @@ struct PendSrc {
 };
 
 struct Pend {
-    uint32_t seq = 0, target = 0;
+    uint32_t seq = 0, target = 0, err = 0;
     void* sync = nullptr;
     std::vector<PendSrc> src;
     bool back = false;
@@ -1056,8 +1060,6 @@ void mix_target(Gpu& g, const Buf& t)
             g.gl.GenFramebuffers(1, &h.fbo);
         g.gl.BindFramebuffer(GL_FRAMEBUFFER, h.fbo);
         g.gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, h.tex, 0);
-        if (g.gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-            init_fail(gp::kErrGl, "mix target fbo incomplete");
         h.w = w;
         h.h = hh;
     }
@@ -1639,14 +1641,38 @@ Buf pic_make(Gpu& g, uint32_t w, uint32_t h)
     return t;
 }
 
+constexpr int kMissedLines = 16;
+
+void miss(const gp::Span& s, GLenum e)
+{
+    gp::Missed m;
+    m.err = e;
+    m.s = s;
+    if (!send_msg(&m, sizeof m))
+        _exit(4);
+}
+
+void pic_miss(const Buf& b, const Buf& t, const Span& e)
+{
+    gp::Span s = e;
+    s.y0 = e.top;
+    s.y1 = (uint16_t)std::min(e.top + t.h, b.h);
+    s.x0 = 0;
+    s.x1 = (uint16_t)std::min(t.w, b.w);
+    s.lanes = 0xF;
+    miss(s, t.blank);
+}
+
 void pic_blank(Gpu& g, Buf& t, GLenum e)
 {
     static const uint32_t none = 0;
-    say("word texture %ux%u gl 0x%x, the word is left out", t.w, t.h, e);
+    static int said = 0;
+    if (said < kMissedLines && ++said)
+        say("word texture %ux%u gl 0x%x, the word is left out", t.w, t.h, e);
     bind_unit(g, 0, t, t.filter, false);
     g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)kBgra, 1, 1, 0, kBgra, GL_UNSIGNED_BYTE, &none);
     drain(g.gl);
-    t.blank = true;
+    t.blank = e;
 }
 
 void spares_drop(Gpu& g)
@@ -1672,6 +1698,7 @@ Buf& pic_for(Gpu& g, Buf& b, const Span& e)
     if (b.pics.empty()) {
         bind_unit(g, 0, b, b.filter, false);
         g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)kBgra, 1, 1, 0, kBgra, GL_UNSIGNED_BYTE, nullptr);
+        drain(g.gl);
     }
     auto at = std::find_if(b.pics.begin(), b.pics.end(), [&](const Buf& t) { return t.top == e.top; });
     if (at != b.pics.end() && at->w == w && at->h == h && !(at->blank && e.y0 == (int)e.top))
@@ -1739,7 +1766,7 @@ void pics_end(Gpu& g, Buf& b, uint32_t id)
         g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)kBgra, 1, 1, 0, kBgra, GL_UNSIGNED_BYTE, &none);
         drain(g.gl);
     }
-    b.blank = err != 0;
+    b.blank = err;
 }
 
 bool fd_covers(int fd, const gp::Import& m)
@@ -1918,19 +1945,63 @@ using WaitSignal = int (*)(void*, void*, uint32_t);
         poll(nullptr, 0, -1);
 }
 
+constexpr int kForcedFails = 12;
+int g_up_fails = 0, g_draw_fails = 0;
+
+GLenum taken(Gpu& g, int& fails)
+{
+    GLenum e = drain(g.gl);
+    if (!e && fails > 0) {
+        fails--;
+        e = gp::kNoMemory;
+    }
+    return e;
+}
+
+void rows_check(Gpu& g, Buf& b, const Span* s, int n)
+{
+    static int said = 0;
+    GLenum e = b.blank ? b.blank : taken(g, g_up_fails);
+    if (!e)
+        return;
+    if (!b.blank) {
+        spares_drop(g);
+        if (said < kMissedLines && ++said)
+            say("layer %u rows gl 0x%x, they are asked for again", s->id, e);
+    }
+    gp::Span all = s[0];
+    for (int i = 1; i < n; i++) {
+        all.y0 = std::min(all.y0, s[i].y0);
+        all.y1 = std::max(all.y1, s[i].y1);
+        all.x0 = std::min(all.x0, s[i].x0);
+        all.x1 = std::max(all.x1, s[i].x1);
+        all.lanes |= s[i].lanes;
+    }
+    miss(all, e);
+}
+
 void gl_rebind(Gpu& g, Buf& b, const Span* s, int n, bool dirty = false)
 {
     if constexpr (kUp) {
         if (!b.img)
             return;
         std::vector<uint32_t>& pack = win().pack;
+        int from = 0, told = -1;
         for (int i = 0; i < n; i++) {
             const Span& e = s[i];
-            if (!e.steps && (!b.pics.empty() || (b.blank && i == 0)))
+            if (e.steps) {
+                if (from < i)
+                    rows_check(g, b, s + from, i - from);
+                from = i + 1;
+            } else if (!b.pics.empty() || (b.blank && i == 0)) {
                 pics_end(g, b, e.id);
+            }
             Buf& t = e.steps ? pic_for(g, b, e) : b;
-            if (t.blank)
+            if (t.blank) {
+                if (e.steps && std::exchange(told, (int)e.top) != (int)e.top)
+                    pic_miss(b, t, e);
                 continue;
+            }
             bind_unit(g, 0, t, t.filter, false);
             int rows = e.y1 - e.y0, cols = e.x1 - e.x0, at = e.y0 - (int)t.top;
             const uint32_t* src = (const uint32_t*)b.img + (size_t)e.y0 * b.w + e.x0;
@@ -1944,11 +2015,15 @@ void gl_rebind(Gpu& g, Buf& b, const Span* s, int n, bool dirty = false)
                 std::memset(pack.data(), 0, pack.size() * sizeof(uint32_t));
                 __asm__ volatile("" : : "r"(pack.data()) : "memory");
             }
-            if (GLenum err = e.steps ? drain(g.gl) : 0) {
+            if (GLenum err = e.steps ? taken(g, g_up_fails) : 0) {
                 spares_drop(g);
                 pic_blank(g, t, err);
+                told = (int)e.top;
+                pic_miss(b, t, e);
             }
         }
+        if (from < n)
+            rows_check(g, b, s + from, n - from);
         return;
     }
     bind_unit(g, 0, b, b.filter, false);
@@ -1957,11 +2032,27 @@ void gl_rebind(Gpu& g, Buf& b, const Span* s, int n, bool dirty = false)
         own_copy(g, b);
 }
 
+uint32_t frame_err(Gpu& g, const fd::GlFrameCmd& c, uint32_t err)
+{
+    for (uint32_t i = 0; i < c.count && !err; i++)
+        for (int k = 0; k < fd::gl_srcs(c.draws[i].op); k++)
+            if (uint64_t at = g.bufs[c.draws[i].src[k]].failed; at && g.msgs - at < fd::kGlInFlight)
+                err = gp::kErrBase;
+    if (auto t = g.bufs.find(c.target); c.target && t != g.bufs.end())
+        t->second.failed = err ? g.msgs : 0;
+    if (err) {
+        spares_drop(g);
+        g.mixh.w = g.mixh.h = 0;
+    }
+    return err;
+}
+
 void show(Gpu& g, const Pend& p)
 {
     Win& w = win();
+    uint32_t err = p.err;
     auto it = g.bufs.find(p.target);
-    if (it != g.bufs.end() && (p.back || p.slot)) {
+    if (it != g.bufs.end() && (p.back || p.slot) && !err) {
         Buf& t = it->second;
         Buf* d[2] = {};
         int n = 0;
@@ -1980,7 +2071,7 @@ void show(Gpu& g, const Pend& p)
         }
     }
     bool swapped = true;
-    if (it != g.bufs.end() && p.show) {
+    if (it != g.bufs.end() && p.show && !err) {
         Buf& t = it->second;
         if constexpr (kBack) {
             swapped = p.rect.x1 <= (int32_t)t.w && p.rect.y1 <= (int32_t)t.h && back_copy(t, p.rect);
@@ -1999,15 +2090,16 @@ void show(Gpu& g, const Pend& p)
             sub_rect(g, w.copy.st0, t, fd::GlRect{0, 0, (int32_t)t.w, (int32_t)t.h});
             blend(g, false);
             g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-            swapped = w.SwapBuffers(g.dpy, w.surf);
+            err = drain(g.gl);
+            swapped = err || w.SwapBuffers(g.dpy, w.surf);
         }
     }
     sync_free(g, p.sync);
     gp::Done d;
     d.seq = p.seq;
-    d.err = g.gl.GetError();
+    d.err = err ? err : g.gl.GetError();
     if (!swapped && !d.err)
-        d.err = gp::kErrEgl;
+        d.err = kBack ? gp::kErrCopy : gp::kErrEgl;
     if (!send_msg(&d, sizeof d))
         _exit(4);
     frame_say(g, p.seq, p.recv, p.issued, p.end);
@@ -2049,18 +2141,21 @@ void settle(Gpu& g, const Span* s, int n, size_t keep)
 
 void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c, double recv, double issued)
 {
+    uint32_t err = c.target ? taken(g, g_draw_fails) : drain(g.gl);
     if constexpr (kBack) {
         auto t = g.bufs.find(c.target);
-        if (t != g.bufs.end() && t->second.role == gp::Role::Target)
+        if (!err && t != g.bufs.end() && t->second.role == gp::Role::Target) {
             back_read(g, t->second, c.damage);
+            err = drain(g.gl);
+        }
     }
     gp::Done d;
     d.seq = seq;
-    d.err = g.gl.GetError();
-    void* sync = d.err ? nullptr : sync_make(g);
+    d.err = frame_err(g, c, err);
+    void* sync = d.err && !gp::err_again(d.err) ? nullptr : sync_make(g);
     g.gl.Flush();
     if (!sync) {
-        d.err = d.err ? d.err : gp::kErrFence;
+        d.err = d.err && !gp::err_again(d.err) ? d.err : gp::kErrFence;
         if (!send_msg(&d, sizeof d))
             _exit(4);
         return;
@@ -2072,6 +2167,7 @@ void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c, double recv, double is
     }
     p.seq = seq;
     p.target = c.target;
+    p.err = d.err;
     p.sync = sync;
     p.recv = recv;
     p.issued = issued;
@@ -2199,6 +2295,15 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
 #if FD_DEVCTL
     static const uint64_t sim = getenv("FUNEOS_GL_SIM") ? strtoull(getenv("FUNEOS_GL_SIM"), nullptr, 10) : 0;
     static const bool sim_fence = getenv("FUNEOS_GL_SIM_FENCE") != nullptr;
+    static const bool sim_upload = getenv("FUNEOS_GL_SIM_UPLOAD") != nullptr;
+    static const bool sim_draw = getenv("FUNEOS_GL_SIM_DRAW") != nullptr;
+    if ((sim_upload || sim_draw) && frames + 1 == sim) {
+        frames++;
+        g_up_fails = sim_upload ? kForcedFails : 0;
+        g_draw_fails = sim_draw ? kForcedFails : 0;
+        say("gpusim: the next %d writes of rows and the next %d frames fail, from frame %u", g_up_fails, g_draw_fails,
+            f.seq);
+    }
 #else
     constexpr uint64_t sim = 0;
     constexpr bool sim_fence = false;
@@ -2224,6 +2329,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         bgal::set_at("frame", f.seq);
     if constexpr (kUp)
         frame_tail(f, n, info_of);
+    g.msgs++;
     const fd::GlFrameCmd& c = f.cmd;
     if ((c.flags & fd::kGlCmdSlotRead) &&
         (!g.slot_read || (int64_t)(c.damage.x1 - c.damage.x0) * (c.damage.y1 - c.damage.y0) > (int64_t)kPx))
@@ -2363,7 +2469,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     double end = g.frame_time ? mono_us() : 0;
     gp::Done d;
     d.seq = f.seq;
-    d.err = g.gl.GetError();
+    d.err = frame_err(g, c, taken(g, g_draw_fails));
     if (fence < 0 && !d.err)
         d.err = gp::kErrFence;
     d.flags = fence >= 0 ? gp::kDoneFence : 0;
@@ -2387,6 +2493,7 @@ void on_spans(Gpu& g, const unsigned char* m, size_t n)
     };
     if (!gp::spans_ok(t, n - sizeof h, info_of) || undrawn_bytes(t, nullptr) > gp::kSpanCap)
         bad("span message", h.type, (ssize_t)n);
+    g.msgs++;
     upload(g, t, nullptr, false);
     queue(g, h.seq, none, 0, 0);
 }

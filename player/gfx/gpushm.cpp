@@ -135,6 +135,11 @@ Rect span_wide(Rect s, int ox, int w)
     return s;
 }
 
+bool same_part(const gp::Span& a, const gp::Span& b)
+{
+    return a.id == b.id && a.top == b.top && (a.steps != 0) == (b.steps != 0);
+}
+
 int64_t span_gap(Rect a, Rect b)
 {
     return std::max({0, a.x0 - b.x1, b.x0 - a.x1}) + std::max({0, a.y0 - b.y1, b.y0 - a.y1});
@@ -225,6 +230,30 @@ void SlotTable::respan(const gp::Span* s, size_t n)
         if (!held)
             wipe_.push_back(s[i]);
     }
+}
+
+void SlotTable::missed(const gp::Missed& m, int n, bool kept)
+{
+    constexpr int kMissedLines = 32;
+    static int lines = 0;
+    if (!kept) {
+        redirty(&m.s.id, 1);
+        respan(&m.s, 1);
+    }
+    if ((!kept && n != 1) || lines >= kMissedLines)
+        return;
+    lines++;
+    int key = 0;
+    uint32_t layer = 0;
+    for (const Slot& sl : slots_)
+        for (int j = 0; sl.on && j < sl.n; j++)
+            if (const Rec& b = sl.b[j]; b.id == m.s.id && (!b.stacked || b.oy == (int)m.s.top)) {
+                key = b.slot;
+                layer = b.layer;
+            }
+    fprintf(stderr, "funeos: gl upload missed: buffer %u key %d layer %u rows %d to %d, gl 0x%x, %s\n", m.s.id, key,
+            layer, m.s.y0, m.s.y1, m.err,
+            kept ? "not sent again until its next rows are taken" : "sent again");
 }
 
 void SlotTable::wipe(int slot)
@@ -461,6 +490,74 @@ GlRefuse GlClient::spans(uint32_t seq)
     return GlRefuse::None;
 }
 
+bool GlClient::missed(const gp::Missed& m)
+{
+    constexpr int kMissedAsks = 8;
+    constexpr int64_t kMissedGapNs = 10000000000;
+    const gp::SpansT<1> one{1, {m.s}};
+    auto info_of = [&](uint32_t id) {
+        if (!imported(id))
+            return gp::BufInfo{};
+        const Imp& i = imps_.at(id);
+        return gp::BufInfo{i.role, i.w, i.h};
+    };
+    if (!gp::spans_ok((const unsigned char*)&one, gp::spans_bytes(1), info_of))
+        return false;
+    auto at = std::find_if(missed_.begin(), missed_.end(), [&](const GlMissed& e) { return same_part(e.m.s, m.s); });
+    if (at == missed_.end()) {
+        missed_.emplace_back();
+        at = missed_.end() - 1;
+    }
+    gp::Span& s = at->m.s;
+    if (!at->n || s.steps != m.s.steps)
+        s = m.s;
+    s.y0 = std::min(s.y0, m.s.y0);
+    s.y1 = std::max(s.y1, m.s.y1);
+    s.x0 = std::min(s.x0, m.s.x0);
+    s.x1 = std::max(s.x1, m.s.x1);
+    s.lanes |= m.s.lanes;
+    at->m.err = m.err;
+    at->sent = 0;
+    int64_t t = now();
+    if (t - std::exchange(at->at, t) > kMissedGapNs) {
+        at->n = 0;
+        at->kept = false;
+    }
+    if (at->kept)
+        return true;
+    at->kept = ++at->n > kMissedAsks;
+    missed_out_.push_back(*at);
+    return true;
+}
+
+void GlClient::missed_sent(uint32_t seq)
+{
+    for (uint32_t i = 0; !missed_.empty() && tail_ && i < tail_->n; i++)
+        for (GlMissed& e : missed_)
+            if (same_part(e.m.s, tail_->s[i]))
+                e.sent = seq;
+}
+
+void GlClient::missed_done(uint32_t seq)
+{
+    for (size_t i = missed_.size(); i-- > 0;) {
+        GlMissed& e = missed_[i];
+        if (!e.sent || e.sent != seq)
+            continue;
+        if (std::exchange(e.kept, false)) {
+            e.n = 0;
+            missed_out_.push_back(e);
+        }
+        missed_.erase(missed_.begin() + (std::ptrdiff_t)i);
+    }
+}
+
+void GlClient::take_missed(std::vector<GlMissed>& out)
+{
+    out.insert(out.end(), missed_out_.begin(), missed_out_.end());
+    missed_out_.clear();
+}
+
 void GpuDevice::gpu_spans_open()
 {
     tails_.reserve(kGlInFlight);
@@ -480,6 +577,20 @@ void GpuDevice::gpu_spans_back()
 {
     table_->respan(lost_spans_.data(), lost_spans_.size());
     lost_spans_.clear();
+    for (const GlMissed& e : missed_spans_)
+        table_->missed(e.m, e.n, e.kept);
+    missed_spans_.clear();
+}
+
+bool GpuDevice::gpu_spans_missed(GlClient& g)
+{
+    size_t n = missed_spans_.size();
+    g.take_missed(missed_spans_);
+    if (std::any_of(missed_spans_.begin() + (std::ptrdiff_t)n, missed_spans_.end(),
+                    [](const GlMissed& e) { return e.m.err == gp::kNoMemory && e.n > 0; }))
+        gpu_short_.store(true, std::memory_order_release);
+    return std::any_of(missed_spans_.begin() + (std::ptrdiff_t)n, missed_spans_.end(),
+                       [](const GlMissed& e) { return !e.kept; });
 }
 
 void GpuDevice::gpu_spans_swap()
@@ -500,6 +611,7 @@ void GpuDevice::gpu_spans_drop()
 {
     tails_.clear();
     lost_spans_.clear();
+    missed_spans_.clear();
 }
 
 }

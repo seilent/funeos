@@ -709,16 +709,6 @@ GlRefuse GlClient::sent_why()
     return GlRefuse::Send;
 }
 
-void GlClient::send_room(int& buf, int& queued) const
-{
-    socklen_t l = sizeof buf;
-    buf = queued = -1;
-    if (getsockopt(sock_, SOL_SOCKET, SO_SNDBUF, &buf, &l) < 0)
-        buf = -1;
-    if (ioctl(sock_, TIOCOUTQ, &queued) < 0)
-        queued = -1;
-}
-
 void GlClient::fail(GlFault f, const std::string& why)
 {
     if (state_ == GlState::Gone)
@@ -844,6 +834,14 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
         it->second.acked = true;
         return;
     }
+    if constexpr (board::kGlUpSpans > 0)
+        if (type == gp::kMissed && n == (ssize_t)sizeof(gp::Missed) && fd < 0) {
+            gp::Missed a;
+            memcpy(&a, m, sizeof a);
+            if (!missed(a))
+                bad("missed rows of no layer,");
+            return;
+        }
     if (type == gp::kDone && n == (ssize_t)sizeof(gp::Done)) {
         gp::Done d;
         memcpy(&d, m, sizeof d);
@@ -865,11 +863,15 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
             fence_named_ = true;
             log_info("funeos: gl fence fd %s\n", kind.c_str());
         }
-        if (d.err) {
+        if (d.err && !(board::kGlLoss == board::GlLoss::End && gp::err_again(d.err))) {
             if (fd >= 0)
                 ::close(fd);
             return fail(GlFault::Bad, "frame " + std::to_string(d.seq) + " error " + std::to_string(d.err));
         }
+        if constexpr (board::kGlUpSpans > 0)
+            if (!d.err)
+                missed_done(d.seq);
+        it->err = d.err;
         it->done = true;
         it->done_at = now();
         if (!it->late && now() >= it->late_at) {
@@ -1074,7 +1076,8 @@ bool GlClient::wait_frame(uint32_t seq)
 {
     while (state_ == GlState::Up && find(seq) && !complete(seq))
         pump(1000);
-    return state_ == GlState::Up && complete(seq);
+    uint32_t target = 0, draws = 0;
+    return state_ == GlState::Up && complete(seq) && !failed(seq, target, draws);
 }
 
 bool GlClient::import(uint32_t id, int dmabuf, uint32_t w, uint32_t h, uint32_t pitch, uint32_t fourcc, gp::Role role)
@@ -1160,6 +1163,8 @@ GlRefuse GlClient::frame(uint32_t seq, const GlFrameCmd& cmd)
     if (r != GlRefuse::None)
         return r;
     track(seq, t);
+    frames_.back().target = cmd.target;
+    frames_.back().draws = cmd.count;
     return GlRefuse::None;
 }
 
@@ -1190,6 +1195,8 @@ void GlClient::track(uint32_t seq, int64_t t)
     p.hung_at = t + cfg_.hung_ns;
     p.sent_at = log_info_on() ? now() : -1;
     frames_.push_back(p);
+    if constexpr (board::kGlUpSpans > 0)
+        missed_sent(seq);
     stats_.frames++;
     inflight_++;
     busy_at_ = t;
@@ -1223,6 +1230,14 @@ bool GlClient::complete(uint32_t seq) const
 {
     const Pend* p = find(seq);
     return p && p->done && p->signaled;
+}
+
+uint32_t GlClient::failed(uint32_t seq, uint32_t& target, uint32_t& draws) const
+{
+    const Pend* p = find(seq);
+    target = p ? p->target : 0;
+    draws = p ? p->draws : 0;
+    return p ? p->err : 0;
 }
 
 int GlClient::fence(uint32_t seq) const

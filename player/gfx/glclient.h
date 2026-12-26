@@ -19,7 +19,6 @@ namespace fd {
 constexpr uint64_t kGlAsBytes = board::kGlAsFloorKb << 10;
 constexpr uint64_t kGlLogCap = 65536;
 constexpr uint64_t kGlNproc = 8;
-constexpr size_t kGlInFlight = 4;
 constexpr size_t kGlSockBurst = 176;
 constexpr size_t kGlSockNeed = kGlInFlight * 2 * glproto::kMsgMax + kGlSockBurst * 1024;
 
@@ -53,8 +52,17 @@ struct GlStats {
     int fences = 0;
 };
 
+struct GlMissed {
+    glproto::Missed m;
+    int n = 0;
+    uint32_t sent = 0;
+    bool kept = false;
+    int64_t at = 0;
+};
+
 template <int N> struct GlTail {
     const glproto::Spans* tail_ = nullptr;
+    std::vector<GlMissed> missed_, missed_out_;
 };
 
 template <> struct GlTail<0> {
@@ -85,13 +93,14 @@ public:
     GlRefuse spans(uint32_t seq);
     bool pend_ready();
     size_t queued_frames() const { return frames_.size(); }
-    void send_room(int& buf, int& queued) const;
     void set_tail(const glproto::Spans* t);
+    void take_missed(std::vector<GlMissed>& out);
     bool complete(uint32_t seq) const;
     int fence(uint32_t seq) const;
     int64_t done_at(uint32_t seq) const;
     int64_t sent_at(uint32_t seq) const;
     void release(uint32_t seq);
+    uint32_t failed(uint32_t seq, uint32_t& target, uint32_t& draws) const;
 
     void poll_fds(std::vector<pollfd>& out) const;
     int64_t next_deadline() const;
@@ -127,6 +136,7 @@ private:
         bool done = false, signaled = false, late = false;
         int fence = -1;
         int64_t late_at = 0, hung_at = 0, done_at = -1, sent_at = -1;
+        uint32_t err = 0, target = 0, draws = 0;
     };
 
     int64_t now() const;
@@ -144,6 +154,9 @@ private:
     void on_msg(const unsigned char* m, ssize_t n, int fd);
     GlRefuse send(const void* m, size_t n, int fd = -1);
     GlRefuse send_spans(const void* head, size_t n);
+    bool missed(const glproto::Missed& m);
+    void missed_sent(uint32_t seq);
+    void missed_done(uint32_t seq);
     GlRefuse sent_why();
     void track(uint32_t seq, int64_t t);
     void fence_say(const Pend& p, int64_t t);

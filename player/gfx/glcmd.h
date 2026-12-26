@@ -1,10 +1,13 @@
 #pragma once
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 #include "../board/board.h"
 
 namespace fd {
+
+constexpr size_t kGlInFlight = 4;
 
 enum class GlOp : uint32_t {
     Fill = 1,

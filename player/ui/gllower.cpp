@@ -360,11 +360,22 @@ struct Lower {
     const GlSrc* piece = nullptr;
     bool into = false;
     int composed_at = -1;
+    GlStale may, over;
 
     Rect target() const { return {0, 0, (int)tw, (int)th}; }
 
+    bool pass(int at)
+    {
+        if (!may[(size_t)at])
+            return false;
+        over.set((size_t)at);
+        return true;
+    }
+
     void fail(GlLowered v, int at, const Op& o, uint8_t why)
     {
+        if (pass(at))
+            return;
         r = v;
         miss = GlMiss{at, o.id, o.layer, why};
     }
@@ -438,6 +449,8 @@ struct Lower {
         Rect area = frame_group_area(f, i, end);
         GlGroup gg;
         if (!flat || area.empty() || !s.group(f, i, end, fs, area, gg)) {
+            if (pass(i))
+                return;
             r = GlLowered::Flatten;
             miss.paint = i;
             return;
@@ -474,9 +487,11 @@ struct Lower {
             in.th = (float)gg.s.h;
             in.cuts = cuts;
             in.into = true;
+            in.may = may;
             Rect local{1, 1, w - 1, h - 1};
             in.range(i + 1, end, kId, fx_int(1 - area.x0), fx_int(1 - area.y0), (int)kGlAlphaOne, local, local);
             cut_used = cut_used || in.cut_used;
+            over |= in.over;
             if (in.r != GlLowered::Ok) {
                 r = in.r;
                 miss = in.miss;
@@ -1239,7 +1254,9 @@ template <class P> void part_pass(P& p, Lower& l, int cut)
     Lower e{l.f, l.fs, l.s, l.c};
     e.flat = &p;
     e.cuts = cut;
+    e.may = l.may;
     e.range(0, l.f.n, kId, 0, 0, (int)kGlAlphaOne, kNoClip, kScreen);
+    l.over |= e.over;
     l.r = e.r;
     l.stale = e.stale;
     l.miss = e.miss;
@@ -1284,8 +1301,11 @@ void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m, flo
 }
 
 GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out, GlStale* stale,
-                   GlMiss* miss, GlFlat* flat, bool fit)
+                   GlMiss* miss, GlFlat* flat, bool fit, GlStale* over)
 {
+    const GlStale may = over ? *over : GlStale{};
+    if (over)
+        over->reset();
     bool used = false;
     auto once = [&](int cut, bool part) {
         if (flat) {
@@ -1302,6 +1322,7 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
         Lower l{f, fs, s, out};
         l.flat = flat;
         l.cuts = cut;
+        l.may = may;
         if constexpr (kGlPartLayer)
             if (flat)
                 part_clear(*flat);
@@ -1325,6 +1346,8 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
             no_clear(out, l.tw, l.th);
         }
         used = l.cut_used;
+        if (over)
+            *over = l.over;
         if (stale)
             *stale = l.stale;
         if (miss)

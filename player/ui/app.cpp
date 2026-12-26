@@ -53343,14 +53343,14 @@ bool App::pull_snap_draw()
     PullSnap& s = pull_snap_;
     AppSrc src(*this, *s.src);
     uint32_t scr = page_screen(), id = gpu_painted_id(kGpuPageSnapKey, scr);
-    bool base = s.ok && s.fr && s.id == id && backend_.snap_held(kGpuPageSnapKey, s.id, s.ver);
+    uint32_t lost = gpu_p_ ? gpu_p_->gpu_lost_gen() : 0;
+    bool base = s.ok && s.fr && s.id == id && lost == s.lost && backend_.snap_held(kGpuPageSnapKey, s.id, s.ver);
     Rect d = base ? frame_damage(*s.fr, *s.next, src) : Rect{};
     s.base = base ? "stood" : !s.ok || !s.fr ? "none" : s.id != id ? "of another screen" : "not held";
     s.d = d;
     s.scr = scr;
     if (base && d.empty())
         return true;
-    uint32_t lost = gpu_p_ ? gpu_p_->gpu_lost_gen() : 0;
     if (!backend_.snapshot(*s.next, src, kGpuPageSnapKey, id, page_ver_, d, !base)) {
         s.failed = true;
         if (backend_.snap_step() == 4 && backend_.snap_post() == GpuPost::Gone)

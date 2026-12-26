@@ -274,6 +274,7 @@ public:
     bool rect_copied(int slot, Rect r) const;
     void spans(int slot, Rect dirty, const Rect* paid, int fold);
     void respan(const glproto::Span* s, size_t n);
+    void missed(const glproto::Missed& m, int n, bool kept);
     void picture(int slot, int w, int h);
     void wipe(int slot);
     void ahead(const uint16_t* keys, int n, int64_t cap);

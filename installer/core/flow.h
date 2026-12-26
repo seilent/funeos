@@ -189,7 +189,7 @@ struct M5Run {
     std::string model, slot, read_fw, inode, wait, inf;
     uint64_t left_at = 0, boot_at = 0;
     bool on = false, checked = false, props = false, bound = false, battery = false, fune = false;
-    bool home = false, wiped = false, staged = false;
+    bool home = false, wiped = false, staged = false, back = false;
     int before = -1;
 };
 
@@ -539,6 +539,7 @@ private:
     Step m5_boot(const Seen& s);
     Step m5_check(const Seen& s, bool over);
     Step m5_enter(Adb& a);
+    Step m5_back(Adb& a, const Seen& s);
     Step m5_push(Adb& a, const Seen& s);
     Step m5_restart(Adb& a, const Seen& s);
     bool m5_armed(Adb& a);
@@ -568,7 +569,10 @@ private:
     bool m5_fits(Fastboot& fb, const std::vector<std::string>& parts, const std::vector<uint64_t>& sizes, Step& w);
     bool m5_put(Fastboot& fb, const std::string& part, const std::vector<uint8_t>& data, const std::string& sha,
                 Step& w);
-    bool m5_wipe(Fastboot& fb, Step& w, bool mark);
+    bool m5_erase(Fastboot& fb, const std::string& part, Step& w);
+    bool m5_clear(Fastboot& fb, const std::string& part, Step& w);
+    bool m5_mark(Fastboot& fb, Step& w);
+    bool m5_blank(Fastboot& fb, Step& w);
     std::string m5_state() const;
 
     Step restore_dispatch(const Seen& s);

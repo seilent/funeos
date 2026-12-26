@@ -698,8 +698,9 @@ const char* const kM500NoHiby = "HiBy's firmware on this player cannot be starte
 const char* const kM500NoWrites =
     "funeOS cannot be installed on this player: its bootloader takes no new software. Keep the report.";
 const char* const kM500OldLoader =
-    "The player's bootloader is too old for this. Restart the player until HiBy's firmware starts, up to 7 times. Set "
-    "it up, turn on USB debugging, then run the installer again.";
+    "The player's bootloader is too old for this. If funeOS starts, set Settings > connect > USB DEBUGGING to ON, "
+    "restart the player and run the installer again. If not, restart the player until HiBy's firmware starts, up to 7 "
+    "times.";
 const char* const kM500EraseAsk =
     "The player's internal storage is erased: music, apps and settings. The files you chose are copied to this "
     "computer first. HiBy's firmware can be restored later with this installer. If a Google account is on the player, "
@@ -711,7 +712,8 @@ const char* const kM500EraseNoFiles =
 const char* const kM500RestoreAsk =
     "Restore HiBy's firmware on the connected HiBy M500 (serial number {0}). funeOS and everything in the player's "
     "internal storage are erased.";
-const char* const kM500Restored = "HiBy's firmware is restored on the player. Android starts as new.";
+const char* const kM500Restored =
+    "HiBy's firmware is restored on the player and starts as new. If funeOS starts instead, run the installer again.";
 const char* const kM500StateHiby = "HiBy's firmware is on the player.";
 const char* const kM500StateBack = "HiBy's firmware is not restored yet.";
 const char* const kM500StateWritten = "funeOS is partly installed.";

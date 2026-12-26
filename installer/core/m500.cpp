@@ -19,9 +19,12 @@ constexpr uint64_t kPollMs = 2000, kTickMs = 2000, kMb = 1000000, kLeaveMs = 150
 constexpr uint64_t kBackBoundMs = 60000, kBootBoundMs = 600000, kApplyBoundMs = 900000, kReadyMs = 300000;
 constexpr uint64_t kSeqMs = 40000;
 constexpr size_t kChunk = 4 * kSyncDataMax;
-constexpr const char* kUserdata = "userdata";
+constexpr const char *kUserdata = "userdata", *kMetadata = "metadata";
 constexpr const char* kOwnStarts = "7";
 constexpr const char* kM500HibySlot = "/mnt/ud/funeos/hiby.slot";
+constexpr const char* kM500HibyWant = "/mnt/ud/funeos/hiby.want";
+constexpr const char* kM500HibyRefused = "/mnt/ud/funeos/hiby.refused";
+constexpr const char* kM500SlotTool = "/usr/libexec/funeos-m500slot";
 constexpr char kFormatMark[] = "funeos-userdata-format-1";
 constexpr size_t kFormatMarkLen = 4096;
 const char* const kParts[] = {"boot", "init_boot"};
@@ -66,7 +69,7 @@ M5Slots slots_of(const Journal& j)
         int s = l.first == "hiby_slot" || l.first == "switch" ? slot_index(word) : -1;
         if (l.first == "flow")
             flow = word;
-        else if (l.first == "write" && word == kUserdata)
+        else if (l.first == "write" && (word == kUserdata || word == kMetadata))
             k.touched = true;
         if (l.first == "done") {
             k.touched = false;
@@ -950,64 +953,54 @@ bool Flow::m5_put(Fastboot& fb, const std::string& part, const std::vector<uint8
     return true;
 }
 
-bool Flow::m5_wipe(Fastboot& fb, Step& w, bool mark)
+bool Flow::m5_erase(Fastboot& fb, const std::string& part, Step& w)
 {
-    const std::string word = mark ? "mark" : "blank";
-    std::string was = flow_write(j_, kUserdata);
-    bool booted = ((m5_.home || !mark) && !m5_.wiped) ||
-                  (j_.later("reboot", "write") && !j_.has("pushed") && !j_.has("apply"));
-    if (was == "ok " + word && !booted)
-        return true;
-    if (was != "ok erase" || booted) {
-        wait_line(kM500Erasing);
-        if (!j_.add("write", std::string(kUserdata) + " begin erase")) {
-            fb.close();
-            w = journal_failed();
-            return false;
-        }
-        FbReply r = fb.erase(kUserdata);
-        if (!r.ok()) {
-            w = m5_fb_fail(fb, fb_what(std::string("erase:") + kUserdata, kUserdata), r);
-            return false;
-        }
-        if (!j_.add("write", std::string(kUserdata) + " ok erase")) {
-            fb.close();
-            w = journal_failed();
-            return false;
-        }
-        io_.log.line("m500 userdata erased");
-    }
-    bool marked = false;
-    for (const auto& l : j_.lines()) {
-        if (l.first == "write" && l.second == std::string(kUserdata) + " ok mark")
-            marked = true;
-        if (l.first == "reboot")
-            marked = false;
-    }
-    m5_.wiped = true;
-    if (!mark && !marked)
-        return true;
-    std::vector<uint8_t> block(kFormatMarkLen, 0);
-    if (mark) {
-        std::string text = std::string(kFormatMark) + " " + slot_letter(slots_of(j_).hiby);
-        memcpy(block.data(), text.data(), text.size());
-    }
-    if (!j_.add("write", std::string(kUserdata) + " begin " + word)) {
+    wait_line(kM500Erasing);
+    if (!j_.add("write", part + " begin erase")) {
         fb.close();
         w = journal_failed();
         return false;
     }
-    FbReply r = fb.flash(kUserdata, block.data(), block.size());
+    FbReply r = fb.erase(part);
     if (!r.ok()) {
-        w = m5_fb_fail(fb, fb_what(std::string("flash:") + kUserdata, kUserdata), r);
+        w = m5_fb_fail(fb, fb_what("erase:" + part, part), r);
         return false;
     }
-    if (!j_.add("write", std::string(kUserdata) + " ok " + word)) {
+    if (!j_.add("write", part + " ok erase")) {
         fb.close();
         w = journal_failed();
         return false;
     }
-    io_.log.line(mark ? "m500 userdata marked for its first format" : "m500 userdata start zeroed");
+    io_.log.line("m500 " + part + " erased");
+    return true;
+}
+
+bool Flow::m5_clear(Fastboot& fb, const std::string& part, Step& w)
+{
+    return m5_erase(fb, part, w) && m5_put(fb, part, std::vector<uint8_t>(kFormatMarkLen, 0), "blank", w);
+}
+
+bool Flow::m5_mark(Fastboot& fb, Step& w)
+{
+    std::string was = flow_write(j_, kUserdata);
+    bool booted =
+        (m5_.home && !m5_.wiped) || (j_.later("reboot", "write") && !j_.has("pushed") && !j_.has("apply"));
+    if (was == "ok mark" && !booted)
+        return true;
+    if ((was != "ok erase" || booted) && (!m5_clear(fb, kMetadata, w) || !m5_erase(fb, kUserdata, w)))
+        return false;
+    m5_.wiped = true;
+    std::vector<uint8_t> block(kFormatMarkLen, 0);
+    std::string text = std::string(kFormatMark) + " " + slot_letter(slots_of(j_).hiby);
+    memcpy(block.data(), text.data(), text.size());
+    return m5_put(fb, kUserdata, block, "mark", w);
+}
+
+bool Flow::m5_blank(Fastboot& fb, Step& w)
+{
+    if (!m5_.wiped && (!m5_clear(fb, kMetadata, w) || !m5_clear(fb, kUserdata, w)))
+        return false;
+    m5_.wiped = true;
     return true;
 }
 
@@ -1050,7 +1043,7 @@ Flow::Step Flow::m5_write(Fastboot& fb, int slot)
         if (!m5_put(fb, parts[i], data, sha, w))
             return w;
     }
-    if (j_.get("rootfs_inode").empty() && !m5_wipe(fb, w, true))
+    if (j_.get("rootfs_inode").empty() && !m5_mark(fb, w))
         return w;
     return m5_leave(fb, slot);
 }
@@ -1058,7 +1051,7 @@ Flow::Step Flow::m5_write(Fastboot& fb, int slot)
 Flow::Step Flow::m5_restore(Fastboot& fb, int slot)
 {
     Step w;
-    if (!m5_wipe(fb, w, false))
+    if (!m5_blank(fb, w))
         return w;
     std::string other = slot_letter(1 - slot);
     if (m5_spent(fb, 1 - slot)) {
@@ -1122,11 +1115,8 @@ Flow::Step Flow::m5_init(const Seen& s)
     }
     if (!m5_ours(a, s, w))
         return w;
-    if (kind_ == "m500-restore") {
-        if (!m5_asks(nullptr, false, w))
-            return w;
-        return m5_enter(a);
-    }
+    if (kind_ == "m500-restore")
+        return m5_back(a, s);
     std::string out;
     int rc = -1;
     if (!sh(a, kM500Ready, out, rc))
@@ -1194,12 +1184,48 @@ Flow::Step Flow::m5_funeos(const Seen& s)
         return w;
     Step r;
     if (restore)
-        r = m5_asks(&a, false, w) ? m5_enter(a) : w;
+        r = m5_back(a, s);
     else
         r = !m5_battery(&a, false, w) ? w : m5_armed(a) ? m5_restart(a, s) : m5_push(a, s);
     if (r.kind == 2 && !lock_owner_.empty())
         unit_unlock(a);
     return r;
+}
+
+Flow::Step Flow::m5_back(Adb& a, const Seen& s)
+{
+    Step w;
+    std::string to = slot_letter(slots_of(j_).hiby), out;
+    int rc = -1;
+    bool ran = sh(a,
+                  "cat " + quoted(kM500HibyRefused) + " 2> /dev/null; " + kM500SlotTool + " ready " + to + " 2>&1", out,
+                  rc);
+    if (!ran)
+        return a.restarted() ? session_lost(s) : fail("funeOS on the player did not answer (" + a.error() + ").");
+    io_.log.line("m500 slot " + to + ": " + journal_shown(trimmed(out)));
+    if (rc != 0)
+        return m5_stop("no_hiby", kM500NoHiby);
+    if (!m5_asks(&a, false, w))
+        return w;
+    if (!j_.add("write", std::string(kUserdata) + " begin blank") || !j_.add("switch", to))
+        return journal_failed();
+    std::string f = quoted(kM500HibyWant), t = quoted(std::string(kM500HibyWant) + ".tmp");
+    ran = sh(a,
+             "if " + std::string(kM500Ready) + "; then rm -f " + quoted(kM500HibyRefused) + " " +
+                 quoted(std::string(kM500UpdateDir) + "/" + kM500Board.file) + " && umask 077 && echo " + to + " > " +
+                 t + " && mv " + t + " " + f +
+                 " && sync; else (for p in metadata userdata; do p=/dev/block/by-name/$p; "
+                 "[ -b $p ] && dd if=/dev/zero of=$p bs=4096 count=256 conv=fsync || exit 1; done; " +
+                 kM500SlotTool + " switch " + to + "); fi 2>&1",
+             out, rc);
+    if (ran && rc != 0)
+        io_.log.line("m500 back to slot " + to + ": " + journal_shown(trimmed(out)));
+    if (!ran || rc != 0)
+        return lost() ? reconnect()
+                      : fail("The restart into HiBy's firmware was not saved on the player (" +
+                             (!ran ? a.error() : "exit " + std::to_string(rc)) + ").");
+    m5_.back = true;
+    return m5_restart(a, s);
 }
 
 Flow::Step Flow::m5_push(Adb& a, const Seen& s)
@@ -1312,7 +1338,7 @@ bool Flow::m5_armed(Adb& a)
 Flow::Step Flow::m5_restart(Adb& a, const Seen& s)
 {
     lock_owner_.clear();
-    if (!j_.add("reboot", "apply"))
+    if (!j_.add("reboot", m5_.back ? "back" : "apply"))
         return journal_failed();
     a.reboot();
     lost_at_ = usb_.lost;
@@ -1320,7 +1346,7 @@ Flow::Step Flow::m5_restart(Adb& a, const Seen& s)
         return told(Outcome::Failed, "restart", fill(kM500NoRestart, {rerun_word()}), state_name());
     lost_at_ = usb_.lost;
     m5_.boot_at = io_.clock.now_ms() + 1;
-    m5_.wait = std::string(kInstalling) + " " + kA30CableIn;
+    m5_.wait = m5_.back ? fill(kDX160Restarting, {"Android"}) : std::string(kInstalling) + " " + kA30CableIn;
     wait_line(m5_.wait);
     return again();
 }

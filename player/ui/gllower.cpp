@@ -130,35 +130,55 @@ bool solid(const GlDraw& g)
 
 uint32_t dim_color(const GlDraw& dim) { return (dim.alpha * 255 + 128) / 256 << 24 | (dim.color & 0xFFFFFF); }
 
-bool page_dim(GlFrameCmd& c, float tw, float th, bool words)
+bool page_dim(GlFrameCmd& c, float tw, float th)
 {
     if (c.count < 2)
         return false;
     const Rect all{0, 0, (int)tw, (int)th};
     auto quad = [&](const GlDraw& g) {
-        return g.op == GlOp::Quad && g.src[0] && g.blend == GlBlend::Over && g.gain == kGlAlphaOne && !g.lift &&
-               (words || !gl_cells(g)) && (g.fmt == GlFmt::Opaque || g.fmt == GlFmt::Premul);
+        return g.op == GlOp::Quad && g.src[0] && g.gain == kGlAlphaOne && !g.lift &&
+               ((g.blend == GlBlend::Over && g.fmt == GlFmt::Premul) ||
+                (g.fmt == GlFmt::Opaque && (g.blend == GlBlend::Over || g.alpha == kGlAlphaOne)));
     };
     auto whole = [&](const GlDraw& g) {
         Rect r;
         return screen_rect(g.m, tw, th, r) && same(r.intersect(rect_of(g.clip)), all);
     };
+    auto covers = [&](const GlDraw& g) {
+        const float uv[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+        const Rect clip = rect_of(g.clip).intersect(all);
+        float x[4], y[4], x0 = tw, y0 = th, x1 = 0, y1 = 0, twice = 0;
+        for (int k = 0; k < 4; k++) {
+            if (g.m[3] * uv[k][0] + g.m[7] * uv[k][1] + g.m[15] <= 0 ||
+                !gl_corner(g.m, uv[k][0], uv[k][1], tw, th, &x[k], &y[k]))
+                return clip.empty() ? 0.0f : (float)(clip.x1 - clip.x0) * (float)(clip.y1 - clip.y0);
+            x0 = std::min(x0, std::clamp(x[k], 0.0f, tw));
+            y0 = std::min(y0, std::clamp(y[k], 0.0f, th));
+            x1 = std::max(x1, std::clamp(x[k], 0.0f, tw));
+            y1 = std::max(y1, std::clamp(y[k], 0.0f, th));
+        }
+        for (int k = 0; k < 4; k++)
+            twice += x[k] * y[(k + 1) % 4] - x[(k + 1) % 4] * y[k];
+        Rect r = Rect{(int)std::floor(x0), (int)std::floor(y0), (int)std::ceil(x1), (int)std::ceil(y1)}.intersect(clip);
+        return r.empty() ? 0.0f : std::min(std::fabs(twice) / 2, (float)(r.x1 - r.x0) * (float)(r.y1 - r.y0));
+    };
     GlDraw& page = c.draws[0];
     const GlDraw& dim = c.draws[c.count - 1];
     bool clear = board::kGlPageOver && dim.color == (0xFF000000u | c.ground);
-    if (dim.op != GlOp::Fill || dim.alpha == 0 || dim.alpha >= kGlAlphaOne || (!clear && (!words || c.count < 3)) ||
+    if (dim.op != GlOp::Fill || dim.alpha == 0 || dim.alpha >= kGlAlphaOne || (!clear && c.count < 3) ||
         !quad(page) || page.fmt != GlFmt::Opaque || page.alpha != kGlAlphaOne || !whole(page) || !whole(dim))
         return false;
     float over = 0;
     for (uint32_t i = 1; i + 1 < c.count; i++) {
         const GlDraw& g = c.draws[i];
-        Rect r;
-        if (!quad(g) || !screen_rect(g.m, tw, th, r))
+        if (!quad(g))
             return false;
-        r = r.intersect(rect_of(g.clip));
-        over += r.empty() ? 0 : (float)(r.x1 - r.x0) * (float)(r.y1 - r.y0);
+        for (const GlCell *k = c.cells + gl_cell_at(g), *end = k + gl_cells(g); k < end; k++)
+            over += (float)(k->x1 - k->x0) * (float)(k->y1 - k->y0);
+        if (!gl_cells(g))
+            over += covers(g);
     }
-    if (over * (words ? 1 : 2) > tw * th)
+    if (over > tw * th)
         return false;
     for (uint32_t i = 1; i + 1 < c.count; i++) {
         c.draws[i].op = GlOp::ScrimMix;
@@ -166,6 +186,7 @@ bool page_dim(GlFrameCmd& c, float tw, float th, bool words)
     }
     if (clear) {
         page.alpha = kGlAlphaOne - dim.alpha;
+        page.blend = GlBlend::Over;
     } else {
         page.op = GlOp::ScrimMix;
         page.color = dim_color(dim);
@@ -242,6 +263,7 @@ void fuse_over(GlFrameCmd& c, float tw, float th, int skip)
         return;
     }
     a.op = GlOp::ScrimOver;
+    a.blend = GlBlend::Over;
     a.sub[0] = GlRect{sa.x0, sa.y0 + (ov.y0 - ra.y0), sa.x1, sa.y0 + (ov.y1 - ra.y0)};
     a.src[1] = b.src[0];
     a.sub[1] = GlRect{sb.x0, sb.y0 + (ov.y0 - rb.y0), sb.x1, sb.y0 + (ov.y1 - rb.y0)};
@@ -337,6 +359,14 @@ void drop_covered(GlFrameCmd& c, float tw, float th)
         if (!gone[i])
             c.draws[n++] = c.draws[i];
     c.count = n;
+}
+
+void first_plain(GlFrameCmd& c)
+{
+    GlDraw& g = c.draws[0];
+    if (c.count && !c.ground && g.op == GlOp::Quad && g.src[0] && g.fmt == GlFmt::Opaque && g.alpha < kGlAlphaOne &&
+        !gl_cells(g))
+        g.blend = GlBlend::Copy;
 }
 
 void no_clear(GlFrameCmd& c, float tw, float th)
@@ -986,16 +1016,6 @@ struct Lower {
         }
     }
 
-    bool words(int at) const
-    {
-        for (int i = 1; i < at; i++) {
-            int id = f.ops[i].layer;
-            if (f.ops[i].kind != OpKind::Quad || (id != kTailNpStatus && (id < kNpLyr0 || id >= kNpLyr0 + kNpLyrs)))
-                return false;
-        }
-        return at > 1;
-    }
-
     void leaf(int from, int at, const Op& o, const double* gm, fx dx, fx dy, int ga, Rect clip, Rect sclip)
     {
         if (o.a <= 0)
@@ -1041,7 +1061,7 @@ struct Lower {
             g->alpha = (uint32_t)times(ga, o.a);
             g->clip = gl_of(dc);
             rect_matrix(gm, rr, g->m, tw, th);
-            if (into || !page_dim(c, tw, th, words(at)))
+            if (into || composed_at >= 0 || !page_dim(c, tw, th))
                 fuse(c, tw, th, composed_at);
             return;
         }
@@ -1362,6 +1382,7 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
         if (l.r == GlLowered::Ok) {
             drop_covered(out, l.tw, l.th);
             no_clear(out, l.tw, l.th);
+            first_plain(out);
         }
         used = l.cut_used;
         if (over)

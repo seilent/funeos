@@ -308,10 +308,11 @@ for sh in settings:1200:pivot:display settings:500:editkey:background home qp:10
     lymode:1000:short saver:4000 saver:4000:photo lock:500 usbdialog:500 kb:500:text bt:500:phone t5:450 t8:150:4 \
     t3:450 t4:200 sheet:500:album storage:500:working rescan:500 lock:500:bare "$kb_shade" \
     svcbrowse:500:login bd:0 t4h:2500 sheet:500:qp saver:4000:home saver:4000:photo:dark t8qp:300 t8qp:1500; do
+    [[ $board == ap80 && $sh == svcbrowse:* ]] && continue
     black_list+=("$sh:black" "$sh:black:accentoff")
 done
-[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=("${black_list[@]}" settings:2500:bgpick
-    settings:2500:bgpick:accentoff t3:450 settings:500:editkey:background t4h:2500 saver:4000:home
+[[ $board == v1 || $board == r1 || $board == a105 || $board == ap80 ]] && shot_list+=("${black_list[@]}"
+    settings:2500:bgpick settings:2500:bgpick:accentoff t3:450 settings:500:editkey:background t4h:2500 saver:4000:home
     saver:4000:photo:dark lock:500:bare t8qp:300 t8qp:1500 home:bgdefault settings:1200:pivot:display:bgdefault
     settings:500:editkey:background:bgdefault settings:1200:pivot:display:accentdefault seek:500:200:accentdefault
     settings:500:accent:accentdefault)

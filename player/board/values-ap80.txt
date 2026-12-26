@@ -133,7 +133,7 @@ trait kTilePrewarm 0
 trait kHasNav 0
 trait kScaleRow 1
 trait kQwerty 0
-trait kBackgroundRow 0
+trait kBackgroundRow 1
 trait kRtGrant 0
 trait kBootLogo 0
 trait kBootLogoOwn 1

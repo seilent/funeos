@@ -693,7 +693,8 @@ private:
     bool restore_book(uint32_t saved);
     void keep_music(fa::Repeat r);
     fa::Repeat music() const;
-    void book_end(uint32_t t);
+    void book_end(int row);
+    bool spot_stays(uint64_t key, uint32_t t, uint32_t file_ms) const;
     bool idle_restore() const { return idle_key_ && idle_key_ == current_key(); }
     bool spot_ahead() const;
     void skip_to(uint32_t slot, int64_t ms);

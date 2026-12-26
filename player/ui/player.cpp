@@ -2314,7 +2314,7 @@ Commit Player::finish()
     bool cut = std::exchange(cut_end_, false);
     if (!cut && (hit || session_.ended()) && stopped() && last_status_ == fa::Session::Status::Playing) {
         int row = q_.row_of_key(last_key_);
-        book_end(session_.ended() ? track() : row >= 0 ? track_at(q_.slot_of((uint32_t)row)) : kNone);
+        book_end(session_.ended() && !q_.empty() ? (int)q_.current_row() : row);
     } else if (!cut) {
         write_spot(-1, true);
     }
@@ -3248,10 +3248,12 @@ bool Player::set_book_speed(uint32_t pct)
     if (pct < fa::kStretchMin || pct > fa::kStretchMax || q_.empty() || !spot_of(track(), position_ms(), b))
         return false;
     const BookSpot* was = marks_->book(b.key);
-    if (was && (stopped() || idle_restore()))
+    if (was && (stopped() || idle_restore() || (!book_queue() && spot_stays(b.key, track(), b.file_ms))))
         b = *was;
     b.speed = (uint16_t)pct;
     marks_->set_book(b, ++save_);
+    if (!book_queue())
+        save_state();
     if (eng_)
         session_.respeed();
     return true;
@@ -3296,12 +3298,33 @@ bool Player::book_open(uint32_t album) const
     return !not_read_.empty() && scope[0] == '/' && not_read_scope(not_read_, scope + 1);
 }
 
+bool Player::spot_stays(uint64_t key, uint32_t t, uint32_t file_ms) const
+{
+    uint32_t album, index = 0, ms = 0;
+    const BookSpot* b = marks_->book(key);
+    if (!b || !b->path || !chapter_of(t, album))
+        return false;
+    if (b->flags & kBookFinished)
+        return true;
+    const LibAlbum& al = snap_->album(album);
+    std::vector<uint32_t> all(al.count);
+    for (uint32_t j = 0; j < al.count; j++)
+        all[j] = snap_->album_track(al.first + j);
+    bool unread = false;
+    if (!locate(all, *b, index, ms, &unread))
+        return unread;
+    if (all[index] != t)
+        return index + 1 >= al.count || all[index + 1] != t;
+    return file_ms < snap_->track(t).begin_ms + ms;
+}
+
 void Player::write_spot(int64_t pos_ms, bool leave)
 {
     BookSpot b;
     if (!books_on() || q_.empty() ||
         (pos_ms < 0 && ((stopped() && last_status_ != fa::Session::Status::Playing) || idle_restore())) ||
-        !spot_of(track(), pos_ms < 0 ? position_ms() : pos_ms, b))
+        !spot_of(track(), pos_ms < 0 ? position_ms() : pos_ms, b) ||
+        (!book_queue() && spot_stays(b.key, track(), b.file_ms)))
         return;
     if (leave && (playing() || last_status_ == fa::Session::Status::Playing)) {
         int64_t w = wall();
@@ -3436,7 +3459,8 @@ void Player::step_back()
     BookSpot b;
     int64_t pos = position_ms();
     if (!books_on() || session_.status() != fa::Session::Status::Paused ||
-        last_status_ == fa::Session::Status::Playing || !spot_of(track(), pos, b))
+        last_status_ == fa::Session::Status::Playing || !spot_of(track(), pos, b) ||
+        (!book_queue() && spot_stays(b.key, track(), b.file_ms)))
         return;
     uint32_t ms = stepped(b, (uint32_t)std::max<int64_t>(0, pos));
     if (ms != pos)
@@ -3465,6 +3489,10 @@ bool Player::book_start(std::vector<uint32_t>& tracks, uint32_t& start, uint32_t
         ms = given;
     } else if (named == chapters) {
         bool live = !stopped() && !idle_restore() && chapter_of(track(), a) && a == album;
+        if (live && marks_ && !book_queue()) {
+            uint32_t at = snap_->track(track()).begin_ms + (uint32_t)std::max<int64_t>(0, position_ms());
+            live = !spot_stays(album_key(*snap_, album), track(), at);
+        }
         if (!live && marks_ && marks_->books_unread()) {
             fprintf(stderr, "funeos: book play failed, books.bin could not be read\n");
             return false;
@@ -3545,11 +3573,11 @@ bool Player::restore_book(uint32_t saved)
     return true;
 }
 
-void Player::book_end(uint32_t t)
+void Player::book_end(int row)
 {
-    if (!books_on())
+    if (!books_on() || row < 0)
         return;
-    uint32_t album;
+    uint32_t album, t = track_at(q_.slot_of((uint32_t)row));
     if (!chapter_of(t, album))
         return;
     const LibAlbum& al = snap_->album(album);
@@ -3560,6 +3588,9 @@ void Player::book_end(uint32_t t)
     BookSpot b;
     uint32_t to = open ? t : snap_->album_track(al.first + (last ? 0 : j + 1));
     if (!spot_of(to, open ? snap_->track(t).dur_ms : 0, b))
+        return;
+    if (!is_book_origin(q_.origin((uint32_t)row)) &&
+        spot_stays(b.key, t, snap_->track(t).begin_ms + snap_->track(t).dur_ms))
         return;
     if (last && !open)
         b.flags |= kBookFinished;
@@ -4053,9 +4084,9 @@ bool Player::tick(int64_t now)
     if (eng_ && !restored && !cut && st != last_status_ && last_status_ == fa::Session::Status::Playing) {
         int row = q_.row_of_key(left_key);
         if (st == fa::Session::Status::Stopped && session_.ended())
-            book_end(track());
+            book_end(q_.empty() ? -1 : (int)q_.current_row());
         else if (hit)
-            book_end(row >= 0 ? track_at(q_.slot_of((uint32_t)row)) : kNone);
+            book_end(row);
         else
             write_spot(-1, true);
     }

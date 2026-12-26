@@ -2440,7 +2440,7 @@ public:
     bool walk_settled(int64_t now) const;
 
     void set_player(Player* p);
-    void tick(int64_t now);
+    void tick(int64_t now, bool frame_only = false);
     int64_t wake_at() const;
     int64_t last_input() const { return last_input_; }
     bool screen_on() const { return !off_; }
@@ -5663,6 +5663,9 @@ private:
     int64_t phase_start_ = 0, home_at_ = 0;
     int64_t phase_end_ = 0;
     int64_t now_ = 0;
+    int64_t whole_at_ = 0;
+    uint32_t mv_ticks_[2] = {};
+    bool tick_owed_ = false;
     bool full_ = true;
     bool page_full_ = true;
     bool end_shown_ = false;
@@ -6363,7 +6366,8 @@ private:
     void storage_frame(int64_t now, Presenter& p, Rect& d);
     void style_page(int64_t now, Presenter& p);
     void event_at(const Event& e, int64_t now);
-    void tick_at(int64_t now);
+    void tick_at(int64_t now, bool frame_only);
+    bool tick_light(int64_t now) const;
     int64_t step_time(int64_t now);
     void step_begin(int64_t t);
     void step_root(int64_t t);

@@ -1015,6 +1015,7 @@ constexpr bool kLayerPrep = !Backend::kWarm;
 constexpr int64_t kPowerPrepMs = 1000, kPowerSliceMs = 1500;
 constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
 constexpr int kPrebuildMs = kQuietMs;
+constexpr int64_t kTickWholeMs = 100;
 constexpr uint16_t kPanLayers[] = {kLayerPanRing, kLayerMark, kLayerMark1, kLayerMenu, kLayerMenu1, kLayerQp};
 constexpr int kPanPages = 2;
 constexpr int kWarmThrows = 2, kWarmRetries = 4;
@@ -31198,8 +31199,10 @@ void App::drain(int64_t now)
         scheme_queued_ = false;
         held_due_ = true;
     }
-    if (held_due_)
+    if (held_due_) {
+        whole_at_ = 0;
         replay(now);
+    }
 }
 
 void App::replay(int64_t now)
@@ -33522,22 +33525,30 @@ void App::wifi_model(const WifiModel& m, int64_t now)
     }
 }
 
-void App::tick(int64_t now)
+void App::tick(int64_t now, bool frame_only)
 {
     if (!step_on_ && step_last_ < 0) {
         step_skew_ = 0;
-        tick_at(now);
+        tick_at(now, frame_only);
         page_model_due_ = page_under_drawn(now) && page_model_owed();
         return;
     }
     int64_t t = step_time(now);
     step_skew_ = t - now;
-    tick_at(t);
+    tick_at(t, frame_only);
     page_model_due_ = page_under_drawn(t) && page_model_owed();
     step_begin(t);
 }
 
-void App::tick_at(int64_t now)
+bool App::tick_light(int64_t now) const
+{
+    return move_.live() && now - whole_at_ < kTickWholeMs - period_ms() && over_ == Over::None && !mini_ && !off_ &&
+           !po_ && !storage_ && !lock_shown_ && !saver_.visible(now) && !style_on() && !finger_ && !touch_down_ &&
+           !holds_ && !held_play_ && !lp_armed_ && !np_pend_ && !np_wait_ && !np_commit_ &&
+           !(player_ && player_->postponed());
+}
+
+void App::tick_at(int64_t now, bool frame_only)
 {
     System sys(*this);
     now_ = now;
@@ -33822,40 +33833,47 @@ void App::tick_at(int64_t now)
                     books_hub_.prewarm(now);
             }
     }
-    power_sync(now);
-    if (!style_on()) {
-        adjust_tick(now);
-        picker_tick(now);
+    bool light = frame_only && tick_light(now);
+    if (move_.live())
+        mv_ticks_[light]++;
+    tick_owed_ = light;
+    if (!light) {
+        whole_at_ = now;
+        power_sync(now);
+        if (!style_on()) {
+            adjust_tick(now);
+            picker_tick(now);
+        }
+        if (!style_on() || vol_.visible(now)) {
+            vol_prep(now);
+        }
+        if (!style_on()) {
+            albcol_fire(now);
+        }
+        if (!po_ && !po_queue_.empty() && !toast_up(now)) {
+            SysEvent e = po_queue_.front();
+            po_queue_.erase(po_queue_.begin());
+            sys_event(e, now);
+        }
+        home_rows_replay(now);
+        stream_tick(now);
+        books_tick(now);
+        radio_tick(now);
+        feature_tick(now);
+        apps_tick(now);
+        svc_tick(now);
+        if (pending_ && library_due(now)) {
+            if (run_waits() || card_left())
+                close_card_overlays(now);
+            apply_library(now);
+        }
+        if (!pending_ && pending_search_ && library_due(now))
+            apply_search(now);
+        if (!pending_ && pending_artists_ && library_due(now))
+            apply_artists(now);
+        apply_lists(now);
+        card_run_tick();
     }
-    if (!style_on() || vol_.visible(now)) {
-        vol_prep(now);
-    }
-    if (!style_on()) {
-        albcol_fire(now);
-    }
-    if (!po_ && !po_queue_.empty() && !toast_up(now)) {
-        SysEvent e = po_queue_.front();
-        po_queue_.erase(po_queue_.begin());
-        sys_event(e, now);
-    }
-    home_rows_replay(now);
-    stream_tick(now);
-    books_tick(now);
-    radio_tick(now);
-    feature_tick(now);
-    apps_tick(now);
-    svc_tick(now);
-    if (pending_ && library_due(now)) {
-        if (run_waits() || card_left())
-            close_card_overlays(now);
-        apply_library(now);
-    }
-    if (!pending_ && pending_search_ && library_due(now))
-        apply_search(now);
-    if (!pending_ && pending_artists_ && library_due(now))
-        apply_artists(now);
-    apply_lists(now);
-    card_run_tick();
     if (!style_on()) {
         uint32_t g0 = layer0_gen_;
         leave_tick(now);
@@ -33898,6 +33916,11 @@ void App::tick_at(int64_t now)
     }
     fonts_.set_copy_hold(copy_hold());
     fonts_ui(now);
+    if (light) {
+        np_.follow_song(now);
+        warm_pass(warm_now_, false);
+        return;
+    }
 #ifndef FD_ALSA
     if (idle_hook_)
         idle_hook_();
@@ -34753,6 +34776,8 @@ int64_t App::wake_step() const
         if (t > now_ && (w < 0 || t < w))
             w = t;
     };
+    if (tick_owed_)
+        take(std::max(now_ + 1, move_.live() ? whole_at_ + kTickWholeMs : 0));
     if (player_ && player_->playing() && (!off_ || !player_->event_wakes()))
         take(now_ + ms(tok::motion_progress));
     if (player_)
@@ -48360,6 +48385,7 @@ void App::move_start(MoveKind k, int64_t now)
         m.np_nav_look = req.np_nav_look;
     }
     m.seq = ++move_seq_;
+    whole_at_ = 0;
     scroll_land_move(m);
     m.t0 = now;
     if (row_warm_seq_ == m.seq)
@@ -49316,6 +49342,9 @@ void App::move_stop(bool next)
         log_info("funeos: move words %s: ids %d sets %d slots %d of %d\n", kMoveKinds[(int)move_.kind()],
                  word_ids_most_, word_sets_most_, word_slots_most_, kWordSlots);
     word_ids_most_ = word_sets_most_ = word_slots_most_ = 0;
+    log_info("funeos: move ticks %u %s: light %u whole %u\n", mv_.seq, kMoveKinds[(int)move_.kind()], mv_ticks_[1],
+             mv_ticks_[0]);
+    mv_ticks_[0] = mv_ticks_[1] = 0;
     if (leave_read_at_ >= 0)
         leave_read("stop", now_);
     words_free(mv_.seq);

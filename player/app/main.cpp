@@ -20559,6 +20559,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         boost_keys(boost, evs, nms);
         bool input_pass = board::kBoostMotionOnly && !evs.empty();
+        bool frame_only = n == 1 && evs.empty() && (frame || ev[0].data.fd == p.event_fd());
         if constexpr (board::kBoostMovesOnly) {
             int64_t ahead = app.lyric_boost_at(), start = app.saver_boost_at();
             if ((ahead >= 0 && nms >= ahead) || (start >= 0 && nms >= start))
@@ -20623,7 +20624,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_DEVCTL
         app.hold_np_return(walk.live || walk.filming());
 #endif
-        app.tick(nms);
+        app.tick(nms, frame_only);
 #if FD_DEVCTL
         if (devctl.armed()) {
 #if defined(FD_DRM) || defined(FD_GL)

@@ -38,8 +38,8 @@ struct GlConfig {
     static constexpr bool kEnds = board::kGlLoss == board::GlLoss::End;
     int64_t init_ns = kEnds ? 10000000000 : 2000000000, ack_ns = kEnds ? board::kGlHungNs : 500000000;
     int64_t late_ns = board::kGlLateNs, hung_ns = board::kGlHungNs;
-    int64_t reap_ns = board::kGlReapNs, quiet_ns = 35000000000, decay_ns = 3600000000000, init_reap_ns = 30000000000;
-    uint64_t decay_frames = 3600;
+    int64_t reap_ns = board::kGlReapNs, quiet_ns = 35000000000, well_ns = 660000000000, init_reap_ns = 30000000000;
+    uint64_t well_frames = 600;
     int64_t (*clock)() = nullptr;
     pid_t (*reap)(pid_t, int*) = nullptr;
     ssize_t (*sock_send)(int, const msghdr*, int) = nullptr;
@@ -155,6 +155,7 @@ private:
     void gone_say(const std::string& books);
     void mark_hung();
     bool write_pend();
+    std::string pend_line() const { return pend_id_ + (well_ ? "\ndrawn\n" : "\n"); }
     std::string exempt(const std::string& id) const;
     void want_locked(int pend, std::string fail);
     std::string count_line(int n) const;
@@ -179,7 +180,7 @@ private:
     std::string why_;
     int sock_ = -1, send_errno_ = 0, fence_lines_ = 0;
     pid_t pid_ = -1;
-    bool reaped_ = true, hung_written_ = false, pend_on_ = false, pend_flush_ = false, decayed_ = false,
+    bool reaped_ = true, hung_written_ = false, pend_on_ = false, pend_flush_ = false,
          fence_named_ = false, was_up_ = false, closed_ = false, stopping_ = false, gone_open_ = false,
          gone_keep_ = false;
     int exit_ = 0;
@@ -190,7 +191,7 @@ private:
     uint32_t caps_ = 0;
     int64_t init_at_ = 0, started_at_ = 0, reap_until_ = 0, reap_win_ = 0;
     uint64_t done_base_ = 0;
-    std::atomic<bool> pend_drop_{false}, live_{false};
+    std::atomic<bool> pend_drop_{false}, live_{false}, well_{false};
     std::atomic<int> inflight_{0};
     std::atomic<int64_t> busy_at_{0}, first_done_{-1};
     std::atomic<uint32_t> clean_{0};

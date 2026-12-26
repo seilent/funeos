@@ -447,7 +447,7 @@ GlClient::GlClient(GlConfig c) : cfg_(std::move(c))
         cfg_.reap = reap_nohang;
     if (!cfg_.sock_send)
         cfg_.sock_send = ::sendmsg;
-    pend_id_ = first_line(cfg_.boot_id) + "\n";
+    pend_id_ = first_line(cfg_.boot_id);
     if constexpr (board::kGlLoss != board::GlLoss::End)
         fail_n_ = fails();
 }
@@ -511,7 +511,9 @@ std::string GlClient::exempt(const std::string& id) const
 
 bool GlClient::write_pend()
 {
-    if (!write_atomic(pend_path(), pend_id_.data(), pend_id_.size(), "", board::kDataMode))
+    well_ = false;
+    std::string s = pend_line();
+    if (!write_atomic(pend_path(), s.data(), s.size(), "", board::kDataMode))
         return false;
     pend_on_ = true;
     return true;
@@ -534,8 +536,10 @@ void GlClient::files()
                 pend_on_ = false;
             }
             int64_t f = first_done_;
-            if (!decayed_ && f >= 0 && t - f >= cfg_.decay_ns && clean_ >= cfg_.decay_frames) {
-                decayed_ = true;
+            if (!well_ && f >= 0 && t - f >= cfg_.well_ns && clean_ >= cfg_.well_frames) {
+                well_ = true;
+                if (pend_on_)
+                    pend = 1;
                 if (fail_n_ > 0)
                     fail = count_line(fail_n_ = 0);
             }
@@ -566,8 +570,11 @@ void GlClient::apply(int pend, const std::string& fail)
         cfg_.write_hook();
     if (!fail.empty() && !write_atomic(fail_path(), fail.data(), fail.size(), "", board::kDataMode))
         fprintf(stderr, "funeos: gl %s not written: %s\n", fail_path().c_str(), strerror(errno));
-    if (pend == 1 && !write_atomic(pend_path(), pend_id_.data(), pend_id_.size(), "", board::kDataMode))
-        fprintf(stderr, "funeos: gl %s not written: %s\n", pend_path().c_str(), strerror(errno));
+    if (pend == 1) {
+        std::string s = pend_line();
+        if (!write_atomic(pend_path(), s.data(), s.size(), "", board::kDataMode))
+            fprintf(stderr, "funeos: gl %s not written: %s\n", pend_path().c_str(), strerror(errno));
+    }
     if (pend == 0) {
         unlink(pend_path().c_str());
         fsync_dir(cfg_.data_dir);
@@ -616,7 +623,7 @@ bool GlClient::start()
     if constexpr (board::kGlLoss != board::GlLoss::End) {
         flush_files();
         int fails = this->fails();
-        std::string boot = pend_id_.substr(0, pend_id_.size() - 1);
+        const std::string& boot = pend_id_;
         bool touched = false;
         if (exists(hang_path())) {
             unlink(hang_path().c_str());
@@ -625,6 +632,8 @@ bool GlClient::start()
         if (exists(pend_path())) {
             std::string id = first_line(pend_path());
             std::string why = id == boot ? "" : exempt(id);
+            if (id != boot && why.empty() && read_small(pend_path()) == id + "\ndrawn\n")
+                why = "a reset or a power off, well after its first frames";
             if (id != boot && why.empty()) {
                 fails++;
                 std::string s = count_line(fails);
@@ -632,8 +641,8 @@ bool GlClient::start()
                     return refuse(fail_path() + " not written: " + strerror(errno));
                 fprintf(stderr, "funeos: gl %s left by an earlier boot, gpufail %d\n", pend_path().c_str(), fails);
             } else if (id != boot) {
-                log_info("funeos: gl %s left by an earlier boot that ended in %s, not counted\n", pend_path().c_str(),
-                         why.c_str());
+                fprintf(stderr, "funeos: gl %s left by an earlier boot that ended in %s, not counted\n",
+                        pend_path().c_str(), why.c_str());
             } else {
                 log_info("funeos: gl %s left by a player of this boot, not counted\n", pend_path().c_str());
             }
@@ -752,7 +761,7 @@ bool GlClient::start()
                 fprintf(stderr, "funeos: gl %s not written: %s\n", mark.c_str(), strerror(errno));
         }
     }
-    hung_written_ = decayed_ = closed_ = stopping_ = gone_open_ = false;
+    hung_written_ = closed_ = stopping_ = gone_open_ = false;
     sent_ = done_ = Pend{};
     first_done_ = -1;
     clean_ = 0;

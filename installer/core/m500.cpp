@@ -896,6 +896,9 @@ Flow::Step Flow::m5_fb_fail(Fastboot& fb, const std::string& what, const FbReply
     bool writes = what.rfind("the write of ", 0) == 0 || what.rfind("the erase of ", 0) == 0 ||
                   what.rfind("the switch to slot ", 0) == 0;
     std::string step = !writes ? kM500Reading : kind_ == "m500-restore" ? kM500WritingHiby : kM500WritingFuneos;
+    if (r.status == FbStatus::Fail && lower(r.text).find("unknown command") != std::string::npos)
+        return told(Outcome::Stopped, "old_loader",
+                    m5_.home && kind_ == "m500-install" ? kM500NoWrites : kM500OldLoader, state_name());
     if (r.status == FbStatus::Fail)
         return told(Outcome::Failed, "refused",
                     wrote ? fill(kM500RefusedCut, {step, journal_shown(r.text), back})

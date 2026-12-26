@@ -461,7 +461,7 @@ linux_in() {
     ((lsmode)) || libusb "$dir" "" gcc --disable-udev
     objects "$dir" g++ gcc
     linkto "$dir/funeos-install" g++ -static -s "${fobjs[@]}" "${objs[@]}" "$dir/libusb/lib/libusb-1.0.a" -pthread \
-        -Wl,--gc-sections
+        -Wl,--gc-sections -Wl,-z,pack-relative-relocs
 }
 
 linux_build() {

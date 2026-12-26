@@ -4561,15 +4561,21 @@ private:
     bool status_shown() const { return phase_ == Phase::Np; }
     void status_refresh(int64_t now);
     void ensure_sprites(int64_t now);
-    void render_menu_layer(int64_t now, int watermark_a, int64_t press_at);
+    void render_menu_layer(int64_t now, int watermark_a, int64_t press_at)
+    {
+        render_menu_layer(now, watermark_a, press_at, now);
+    }
+    void render_menu_layer(int64_t now, int watermark_a, int64_t press_at, int64_t look);
     void menu_layer_done(std::vector<Rec> recs, int watermark_a, int64_t press_at);
     const char* menu_refusal() const;
     bool menu_hold_still() const;
     bool menu_hold_due() const;
-    void menu_hold_render(int64_t now);
+    int64_t menu_look_at(int64_t now) const;
+    void menu_hold_render(int64_t now, int64_t look);
     void menu_level_rects();
-    bool menu_hold_fresh(int64_t now);
-    bool menu_held(int64_t now, int watermark_a);
+    bool menu_hold_fresh(int64_t now, int64_t look);
+    bool menu_held(int64_t now, int watermark_a) { return menu_held(now, watermark_a, now); }
+    bool menu_held(int64_t now, int watermark_a, int64_t look);
     void draw_home_ring(Canvas& c, int a, fx lit, int ox, int oy);
     void draw_home_ring_part(Canvas& c, uint16_t id, int a, int ox, int oy);
     void draw_home_peek(Canvas& c, int64_t now, int pa, int ox, int oy);
@@ -4765,7 +4771,7 @@ private:
     bool mark_owed() const;
     bool ring_current(Rect rr, bool lit) const;
     Rect pan_qp() const;
-    void pan_press_pick(bool front, int64_t now);
+    void pan_press_pick(bool front, int64_t now, int64_t look);
     void pan_press(int64_t now);
     void pan_press_end();
 #ifdef FD_GL
@@ -6289,7 +6295,7 @@ private:
         int layer = 0, item = -1;
         int64_t drawn = 0;
         Rect r;
-        int64_t at = 0;
+        int64_t at = 0, look = 0;
         uint64_t seen = 0;
         uint32_t gen = 0;
         int glow[2] = {-1, -1};

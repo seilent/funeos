@@ -1219,7 +1219,7 @@ void App::sprite_peek(const PanForm& f, Sprite& out)
     }
 }
 
-void App::render_menu_layer(int64_t now, int watermark_a, int64_t press_at)
+void App::render_menu_layer(int64_t now, int watermark_a, int64_t press_at, int64_t look)
 {
     Scope scope(Fit::Std, "home");
     prof::Scope pl(prof::Layer1);
@@ -1233,7 +1233,7 @@ void App::render_menu_layer(int64_t now, int watermark_a, int64_t press_at)
     menu_ground_ = flat_ground(c, ui_scheme());
     c.set_clip(kScreen);
     std::vector<Rec> recs;
-    home_recs(now, recs);
+    home_recs(look, recs);
     render_home(c, now, recs, false, watermark_a, press_at);
     menu_layer_done(std::move(recs), watermark_a, press_at);
 }
@@ -1286,12 +1286,21 @@ bool App::menu_hold_due() const
     return !std::strcmp(why, "plain") || !std::strcmp(why, "stale") || !std::strcmp(why, "gen");
 }
 
-void App::menu_hold_render(int64_t now)
+int64_t App::menu_look_at(int64_t now) const
+{
+    int64_t at = now;
+    if (backend_.gpu_on())
+        for (const Item& it : items_)
+            at = std::max(at, it.alpha.end());
+    return at;
+}
+
+void App::menu_hold_render(int64_t now, int64_t look)
 {
     int64_t a = prof::mono_ns();
     const char* was = menu_refusal();
     fonts_.begin_frame(-1);
-    render_menu_layer(now, 0, -1);
+    render_menu_layer(now, 0, -1, look);
     menu_level();
     if constexpr (board::kMipPan && !kPanFront) {
         uint8_t* m = mask_of(layer_[1]);
@@ -1299,8 +1308,8 @@ void App::menu_hold_render(int64_t now)
     }
     menu_whole_ = true;
     menu_whole_gen_ = layer1_gen_;
-    menu_whole_sig_ = menu_sig(now, false);
-    menu_sig_ = menu_owed_ ? 0 : menu_sig(now);
+    menu_whole_sig_ = menu_sig(look, false);
+    menu_sig_ = menu_owed_ ? 0 : menu_sig(look);
     menu_builds_++;
     menu_stale_ = false;
     menu_run_.stage = menu_run_.rows = 0;
@@ -1320,33 +1329,31 @@ void App::menu_level_rects()
     menu1_touch(menu_rs_.data(), (int)menu_rs_.size());
 }
 
-bool App::menu_hold_fresh(int64_t now)
+bool App::menu_hold_fresh(int64_t now, int64_t look)
 {
     if (!backend_.gpu_on() || menu_stale_ || !menu_hold_still() || *menu_refusal())
         return false;
     uint32_t was = layer1_gen_;
     bool whole = menu_whole_ && menu_whole_gen_ == was && menu1_.built && menu_band_ >= menu1_.r.y1;
     fonts_.begin_frame(-1);
-    bool held = menu_held(now, 0);
+    bool held = menu_held(now, 0, look);
     fonts_.begin_frame(kGlyphCap);
-    if (!held || layer1_gen_ == was)
-        return false;
-    if (whole) {
+    if (held && whole && layer1_gen_ != was) {
         menu_level_rects();
         menu_whole_gen_ = layer1_gen_;
-        menu_whole_sig_ = menu_sig(now, false);
+        menu_whole_sig_ = menu_sig(look, false);
     }
-    return true;
+    return held;
 }
 
-bool App::menu_held(int64_t now, int watermark_a)
+bool App::menu_held(int64_t now, int watermark_a, int64_t look)
 {
     Scope scope(Fit::Std, "home");
     menu_refused_ = menu_refusal();
     if (*menu_refused_)
         return false;
     std::vector<Rec>& recs = recs_;
-    home_recs(now, recs);
+    home_recs(look, recs);
     menu_refused_ = "recs";
     if (recs.size() != menu_recs_.size() || recs.size() > kMenuRects - 1)
         return false;
@@ -1399,7 +1406,7 @@ bool App::menu_held(int64_t now, int watermark_a)
     menu_wa_ = watermark_a;
     menu_recs_ = recs;
     if (n > 0)
-        menu_sig_ = menu_owed_ ? 0 : menu_sig(now, false);
+        menu_sig_ = menu_owed_ ? 0 : menu_sig(look, false);
     menu_refused_ = "";
     return true;
 }
@@ -2088,14 +2095,15 @@ bool App::pan_layers(bool front, int64_t now)
     fonts_.begin_frame(-1);
     bool run = front && menu_run_.stage >= 2 && menu_run_.gen == layer1_gen_,
          whole = front && menu_whole_ && menu_whole_gen_ == layer1_gen_ && menu1_.built && menu_band_ >= menu1_.r.y1;
-    int64_t menu_at = pan_held_ && pan_menu_at_ >= 0 ? pan_menu_at_ : now;
-    uint64_t msig = run || whole ? menu_sig(menu_at, false) : 0;
+    int64_t look = pan_held_ && pan_menu_at_ >= 0 ? pan_menu_at_ : now;
+    uint64_t msig = run || whole ? menu_sig(look, false) : 0;
     int menu_part = (run && menu_run_.sig == msig) || (whole && menu_whole_sig_ == msig) ? menu_band_ : -1;
     menu_whole_ = false;
-    bool held = menu_held(menu_at, 0);
+    bool held = menu_held(now, 0, look);
     if (!held) {
-        render_menu_layer(now, 0, board::kMipPan ? -1 : now);
-        menu_sig_ = menu_owed_ ? 0 : menu_sig(now, false);
+        look = menu_look_at(now);
+        render_menu_layer(now, 0, board::kMipPan ? -1 : now, look);
+        menu_sig_ = menu_owed_ ? 0 : menu_sig(look, false);
     }
     menu_part_ = held ? menu_part : -1;
     if (menu_part_ >= 0)
@@ -2106,13 +2114,13 @@ bool App::pan_layers(bool front, int64_t now)
         pan_moved_ = false;
         pan_look(now);
         pan_built_ = pan_end_built_ = false;
-        bool moving = home_moving(held ? menu_at : now);
+        bool moving = home_moving(look);
         pan_focus_ = menu_moved_ && menu_level_ok_ && !menu_stale_ && !home_entering(now) && moving;
         pan_stale_ = moving && !pan_focus_;
         pan_list_ = qp_.animating(now);
         pan_why_ = pan_stale_ ? "starthome" : nullptr;
         pan_ring();
-        pan_press_pick(front, now);
+        pan_press_pick(front, now, look);
     }
     return true;
 }
@@ -2234,7 +2242,7 @@ Rect App::pan_qp() const
 #endif
 }
 
-void App::pan_press_pick(bool front, int64_t now)
+void App::pan_press_pick(bool front, int64_t now, int64_t look)
 {
     Scope scope(Fit::Std, "home");
     pan_press_ = PanPress{};
@@ -2248,9 +2256,9 @@ void App::pan_press_pick(bool front, int64_t now)
             item = sl->item;
     if (item < 0 || item >= (int)items_.size())
         return;
-    home_recs(now, recs_);
+    home_recs(look, recs_);
     Rect r = recs_[(size_t)item].r;
-    pan_press_ = {2, item, 0, r.grow(1 + home_glow_reach()).intersect(kScreen), now};
+    pan_press_ = {2, item, 0, r.grow(1 + home_glow_reach()).intersect(kScreen), now, look};
 }
 
 void App::pan_press(int64_t now)
@@ -2280,7 +2288,7 @@ void App::pan_press(int64_t now)
         return k >= 0 && k < (int)items_.size() ? gs[j]->rect(recs_[(size_t)k].r).intersect(pp.r) : Rect{};
     };
     Rect box = pp.r;
-    home_recs(pp.at, recs_);
+    home_recs(pp.look, recs_);
     for (int v : {0, px(watermark_baseline()) + home_view_px(), (int)items_.size()})
         mix((uint64_t)(uint32_t)v);
     for (size_t i = 0; i < items_.size(); i++) {
@@ -2722,22 +2730,26 @@ void App::pan_wait_tick(int64_t now)
     }
     w.ticks++;
     pan_wait_view(w.front, now);
+    int64_t look = menu_look_at(now);
     if ((!w.menu || w.fresh) && menu_hold_due()) {
-        menu_hold_render(now);
+        menu_hold_render(now, look);
         w.menu = true;
         w.fresh = false;
-        pan_menu_at_ = -1;
+        pan_menu_at_ = backend_.gpu_on() ? look : -1;
     }
     auto pages = [](const char* s) { return s && std::strncmp(s, "page", 4) == 0; };
     auto owed = [&] {
         const char* s = pan_wait_why();
         if (pan_menu_at_ >= 0 && !home_moving(now) && pages(s))
             pan_menu_at_ = -1;
-        if (!s && pan_menu_at_ < 0 && menu_hold_fresh(now)) {
-            pan_menu_at_ = now;
-            w.menu = true;
-            w.fresh = true;
-            s = pan_wait_why();
+        uint32_t was = layer1_gen_;
+        if (pan_menu_at_ < 0 && menu_hold_fresh(now, look)) {
+            pan_menu_at_ = look;
+            if (layer1_gen_ != was) {
+                w.menu = true;
+                w.fresh = true;
+                s = pan_wait_why();
+            }
         }
         return s;
     };
@@ -3025,6 +3037,8 @@ void App::pan_levels()
         uint8_t* mm = mask_of(layer_[1]);
         bool menu_kept = menu_level_ok_ && !menu_stale_ && !home_entering(now_);
         int moved = menu_kept && menu_moved_ ? menu_focus_levels(-1) : 0;
+        if (moved && backend_.gpu_on() && !pan_focus_ && !pan_stale_)
+            menu_moved_ = 0;
 #ifdef FD_GL
         bool menu_l0 = !menu_kept && menu_l0_now() && !home_entering(now_);
 #else

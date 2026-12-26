@@ -112,11 +112,15 @@ bool address(const std::string& v)
 
 std::string hold_lines(uint8_t set)
 {
-    std::string out;
-    for (const HoldClass& c : kHoldClasses)
-        if (set & c.bits)
-            out += (out.empty() ? "" : ",") + std::string(c.word);
-    return std::string("hold=") + kHolds[hold_near(set)] + "\nholdSet=" + (out.empty() ? "none" : out) + "\n";
+    auto words = [set](uint8_t of) {
+        std::string out;
+        for (const HoldClass& c : kHoldClasses)
+            if (set & c.bits & of)
+                out += (out.empty() ? "" : ",") + std::string(c.word);
+        return out.empty() ? "none" : out;
+    };
+    return std::string("hold=") + kHolds[hold_near(set)] + "\nholdSet=" + words(kLockAll) + "\nholdModes=" +
+           words(kHoldActs) + "\n";
 }
 
 int hold_near(uint8_t set)
@@ -147,13 +151,13 @@ std::vector<std::string> ini_words(const std::string& value)
     return out;
 }
 
-bool hold_set_of(const std::string& value, uint8_t& out)
+bool hold_set_of(const std::string& value, uint8_t& out, uint8_t of)
 {
     uint8_t set = 0;
     for (const std::string& w : ini_words(value))
         for (const HoldClass& c : kHoldClasses)
             if (w == c.word)
-                set |= c.bits;
+                set |= c.bits & of;
     if (!set && value != "none")
         return false;
     out = set;
@@ -162,14 +166,18 @@ bool hold_set_of(const std::string& value, uint8_t& out)
 
 std::string hold_set_shown(uint8_t set)
 {
-    std::string out;
-    size_t n = 0;
+    bool all = (set & kLockAll) == kLockAll;
+    std::string out = !all ? "" : set & kHoldActs ? "all locks" : "all";
     for (const HoldClass& c : kHoldClasses)
-        if (set & c.bits) {
+        if (set & c.bits && !(all && c.bits & kLockAll))
             out += (out.empty() ? "" : ", ") + std::string(c.word);
-            n++;
-        }
-    return n == std::size(kHoldClasses) ? "all" : n ? out : "none";
+    return out.empty() ? "none" : out;
+}
+
+const char* hold_acts_shown(uint8_t set)
+{
+    bool air = set & kHoldAirplane, low = set & kHoldLowPower;
+    return air && low ? "airplane and low power mode" : air ? "airplane mode" : low ? "low power mode" : "";
 }
 
 bool card_picture_name(const std::string& v)
@@ -998,12 +1006,16 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             for (int i = 0; i < 3 && board::kHasHold; i++)
                 if (v == kHolds[i]) {
                     hold_in = i;
-                    p.hold_set = hold_near_set(i);
+                    p.hold_set = uint8_t(hold_near_set(i) | (p.hold_set & kHoldActs));
                 }
         } else if (k == "holdSet") {
             uint8_t set = 0;
             if (board::kHasHold && hold_set_of(v, set) && (hold_in < 0 || hold_near(set) == hold_in))
-                p.hold_set = set;
+                p.hold_set = uint8_t(set | (p.hold_set & kHoldActs));
+        } else if (k == "holdModes") {
+            uint8_t set = 0;
+            if (board::kHasHold && hold_set_of(v, set, kHoldActs))
+                p.hold_set = uint8_t((p.hold_set & kLockAll) | set);
         } else if (k == "swapTrackKeys") {
             if (board::kSwapKeys && (v == "on" || v == "off"))
                 p.swap_keys = v == "on";

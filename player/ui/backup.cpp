@@ -34,8 +34,8 @@ const std::vector<std::string> kImportKeys = {"eqHeadphones",     "eqBluetooth",
                                               "ledAacAptxLevel",  "ledLdacLevel",        "ledPhoneLevel",
                                               "ledUsbAudioLevel", "ledChargingLevel",    "uiStyle",
                                               "colorScheme",      "btHybrid",            "holdSet",
-                                              "accentKeys",       "dynamicColor",        "nothingPicture",
-                                              "nothingText",      "nothingSubtext"};
+                                              "holdModes",        "accentKeys",          "dynamicColor",
+                                              "nothingPicture",   "nothingText",         "nothingSubtext"};
 
 std::string folded(std::string s)
 {
@@ -188,6 +188,8 @@ std::string App::logs_way(const std::string& why) const
         return why;
     if (prefs().wifi_radio || web_usb_on())
         return why + ", get them in WEB UI";
+    if (!board::kUsbWeb && ov_.has(PKey::WifiRadio))
+        return why;
     return board::kUsbWeb ? "get them in WEB UI, over Wi-Fi or USB" : "turn on Wi-Fi and get them in WEB UI";
 }
 

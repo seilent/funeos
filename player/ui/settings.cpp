@@ -84,7 +84,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::LockKnob: return "no volume changes with the screen off";
     case K::PowerMenu: return "OFF: hold power to turn off";
     case K::OffKeys: return "keys that work while the screen is off";
-    case K::Hold: return "pick what to lock";
+    case K::Hold: return "pick what to lock or turn on";
     case K::UsbMode: return "what to do when you plug in USB";
     case K::BtHybrid: return board::kLpaLong ? "shorter battery life with a phone connected" : nullptr;
     case K::UsbDebug:
@@ -1276,6 +1276,8 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::HoldPlay:
     case Key::HoldSkip:
     case Key::HoldPower:
+    case Key::HoldAirplane:
+    case Key::HoldLowPower:
     case Key::MinorUpdates:
         return RowKind::Draft;
     case Key::Balance:
@@ -1381,6 +1383,8 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::HoldPlay:
     case Key::HoldSkip:
     case Key::HoldPower:
+    case Key::HoldAirplane:
+    case Key::HoldLowPower:
     case Key::MinorUpdates:
         n = 2;
         break;
@@ -1497,6 +1501,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
     case Key::HoldPlay:
     case Key::HoldSkip:
     case Key::HoldPower:
+    case Key::HoldAirplane:
+    case Key::HoldLowPower:
         return (p.hold_set & hold_bits(k)) != 0;
     case Key::MinorUpdates:
         return p.minor_updates;
@@ -1810,6 +1816,8 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
     case Key::HoldPlay:
     case Key::HoldSkip:
     case Key::HoldPower:
+    case Key::HoldAirplane:
+    case Key::HoldLowPower:
         p.hold_set = uint8_t(v ? p.hold_set | hold_bits(k) : p.hold_set & ~hold_bits(k));
         break;
     case Key::MinorUpdates:

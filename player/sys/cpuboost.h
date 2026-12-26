@@ -26,7 +26,7 @@ public:
         return start_until_ >= 0 ? start_until_ : on_ && !start_hold_ && !stuck_ ? last_ + kBoostIdleMs : -1;
     }
     void stop();
-    void cap(int step, int64_t now_ms);
+    void cap(int step, int need, int64_t now_ms);
     bool on() const { return on_; }
     int errors() const { return errors_; }
     int lead_ms() const { return lead_; }
@@ -39,13 +39,14 @@ private:
     bool put(Policy& p, const std::string& v);
     bool put_max(Policy& p, const std::string& v);
     bool restore(Policy& p);
+    unsigned cap_share() const;
     void put_caps();
     void off();
     void awake(bool on);
 
     std::vector<Policy> pols_;
     bool on_ = false, held_ = false, start_hold_ = false, stuck_ = false, cap_stuck_ = false, wake_gone_ = false;
-    int errors_ = 0, lead_ = 0, cap_ = 0, wake_fd_ = -1;
+    int errors_ = 0, lead_ = 0, cap_ = 0, need_ = 0, wake_fd_ = -1;
     int64_t last_ = 0, cap_retry_ = 0, start_until_ = -1;
 };
 
@@ -57,7 +58,7 @@ struct NoBoost {
     bool start_held(int64_t, bool) { return false; }
     int64_t next_at() const { return -1; }
     void stop() {}
-    void cap(int, int64_t) {}
+    void cap(int, int, int64_t) {}
     int lead_ms() const { return 0; }
 };
 

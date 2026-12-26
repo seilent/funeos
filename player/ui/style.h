@@ -1260,6 +1260,10 @@ public:
     void notice_until(int64_t at);
     std::string notice_fit(const std::string& pre, const std::string& name, const std::string& post) const;
     bool hold(const std::string& title, const std::string& artist, int64_t now);
+    bool hold_ready(int64_t now) const
+    {
+        return drawn_ && !pr_.on && !quiet(now) && asks_[(size_t)Tab::Hold].at < 0 && !tab_stays(Tab::Hold);
+    }
     void hold_tab(bool locked, int64_t now);
     bool play_menu(int64_t now);
     void menu_out(int64_t now);
@@ -3764,6 +3768,7 @@ struct NoStyle {
     void notice_until(int64_t at);
     std::string notice_fit(const std::string& pre, const std::string& name, const std::string& post) const;
     bool hold(const std::string& title, const std::string& artist, int64_t now);
+    bool hold_ready(int64_t now) const;
     void hold_tab(bool locked, int64_t now);
     bool play_menu(int64_t now);
     void menu_out(int64_t now);

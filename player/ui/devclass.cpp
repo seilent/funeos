@@ -184,6 +184,8 @@ uint16_t DevTree::cls_setting(int key)
     case K::Replaygain:
     case K::Normalization:
         return kClsVol;
+    case K::HoldAirplane:
+        return kClsLock | kClsNet | kClsBt;
     case K::ChargeLimit:
     case K::ChargeSpeed:
         return kClsChg;
@@ -194,6 +196,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::HoldPlay:
     case K::HoldSkip:
     case K::HoldPower:
+    case K::HoldLowPower:
     case K::LockKnob:
     case K::OffKeys:
     case K::SwapKeys:

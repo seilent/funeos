@@ -2094,10 +2094,9 @@ public:
     const Prefs& effective() const;
     void set_overlay(const Overlay& o, int64_t now);
     uint32_t overlay_refusals() const { return ov_refused_; }
-    void set_switch(SwitchStore* s) { sw_ = s; }
-    const SwitchCfg& switch_cfg() const { return sw_ ? sw_->get() : local_sw_; }
     void switch_pos(bool held, int64_t now);
     bool switch_held() const { return sw_held_; }
+    uint8_t hold_acts() const { return sw_acts_; }
     uint8_t hold_lock(bool held) const;
     bool menu_locked() const;
     int cpu_cap() const { return cpu_cap_; }
@@ -4166,6 +4165,9 @@ private:
     void replay(int64_t now);
     void run_event(const Event& e, int64_t now);
     void hold_locked(int64_t now);
+    void hold_told(int64_t now);
+    void hold_word_tick(int64_t now);
+    bool hold_refused(PKey k, int64_t now);
     void hold_presses(int64_t now);
     bool presses_rest(int64_t now) const;
     bool page_presses_rest(int64_t now) const;
@@ -8619,9 +8621,10 @@ private:
     uint32_t ov_rev_ = 0, ov_refused_ = 0;
     mutable Prefs eff_;
     mutable uint32_t eff_rev_ = 0, eff_ov_ = 0;
-    SwitchStore* sw_ = nullptr;
-    SwitchCfg local_sw_;
     bool sw_seen_ = false, sw_held_ = false, hold_parts_ = false;
+    uint8_t sw_acts_ = 0;
+    uint32_t sw_rev_ = 0;
+    bool hold_due_ = false, hold_ask_ = false;
     int cpu_cap_ = 0;
     uint32_t prefs_rev_ = 0;
     std::string version_, binary_, root_;

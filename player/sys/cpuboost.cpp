@@ -230,12 +230,23 @@ bool CpuBoost::restore(Policy& p)
     return true;
 }
 
-void CpuBoost::cap(int step, int64_t now)
+unsigned CpuBoost::cap_share() const
+{
+    static const unsigned kPercent[kCpuCapSteps + 1] = {100, 75, 50, 35};
+    return std::max(kPercent[cap_], unsigned(need_));
+}
+
+void CpuBoost::cap(int step, int need, int64_t now)
 {
     step = std::clamp(step, 0, kCpuCapSteps);
-    if (step == cap_ && (!cap_stuck_ || now < cap_retry_))
+    need = step ? std::clamp(need, 0, 100) : 0;
+    if (step == cap_ && need == need_ && (!cap_stuck_ || now < cap_retry_))
         return;
+    unsigned was = cap_share();
     cap_ = step;
+    need_ = need;
+    if (on_ && cap_share() < was)
+        off();
     put_caps();
     cap_retry_ = now + kCpuCapRetryMs;
 }
@@ -243,9 +254,6 @@ void CpuBoost::cap(int step, int64_t now)
 void CpuBoost::put_caps()
 {
     cap_stuck_ = false;
-    if (cap_ && on_)
-        off();
-    static const unsigned kPercent[kCpuCapSteps + 1] = {100, 75, 50, 35};
     for (Policy& p : pols_) {
         if (p.mark.empty())
             continue;
@@ -274,7 +282,7 @@ void CpuBoost::put_caps()
         unsigned long long top = strtoull(p.top.c_str(), nullptr, 10);
         unsigned long long floor = strtoull(p.min.c_str(), nullptr, 10);
         unsigned long long orig = strtoull(p.orig.c_str(), nullptr, 10);
-        unsigned long long want = std::min(std::max(top * kPercent[cap_] / 100, floor), orig), best = 0;
+        unsigned long long want = std::min(std::max((top * cap_share() + 99) / 100, floor), orig), best = 0;
         std::string table = trim(read_small(p.avail_path));
         for (size_t at = 0; at < table.size();) {
             size_t end = table.find_first_not_of("0123456789", at);
@@ -283,11 +291,11 @@ void CpuBoost::put_caps()
                 continue;
             }
             unsigned long long f = strtoull(table.substr(at, end - at).c_str(), nullptr, 10);
-            if (f <= want && f >= floor && f > best)
+            if (f >= want && f <= orig && (!best || f < best))
                 best = f;
             at = end == std::string::npos ? table.size() : end;
         }
-        std::string v = std::to_string(best ? best : want);
+        std::string v = std::to_string(best ? best : orig);
         if (v == p.capped)
             continue;
         if (!put_max(p, v)) {
@@ -306,7 +314,7 @@ void CpuBoost::stop()
     start_until_ = -1;
     if (on_)
         off();
-    cap_ = 0;
+    cap_ = need_ = 0;
     put_caps();
 }
 

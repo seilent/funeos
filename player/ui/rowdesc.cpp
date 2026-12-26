@@ -422,6 +422,8 @@ RowDesc desc(K k, BtRole role)
     case K::HoldPlay:
     case K::HoldSkip:
     case K::HoldPower:
+    case K::HoldAirplane:
+    case K::HoldLowPower:
         return words(nullptr, kind::toggle, true, toggle, toggle_words);
     case K::MinorUpdates: {
         RowDesc d = words("minorUpdates", kind::toggle, true, toggle, toggle_words);

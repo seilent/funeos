@@ -61,6 +61,9 @@ constexpr OutputPriority priority_used(OutputPriority v, bool detect)
     return !detect && v == OutputPriority::Newest ? OutputPriority::Bluetooth : v;
 }
 enum class Scrobble : uint8_t { Off, On };
+constexpr uint8_t kHoldAirplane = 64, kHoldLowPower = 128;
+constexpr uint8_t kHoldActs = kHoldAirplane | kHoldLowPower;
+static_assert(!(kHoldActs & kLockAll));
 struct HoldClass {
     uint8_t bits;
     const char* word;
@@ -70,7 +73,9 @@ constexpr HoldClass kHoldClasses[] = {{kLockTouch, "screen", "screen"},
                                       {kLockVolume, "volume", "volume keys"},
                                       {kLockPlay, "play", "play/pause"},
                                       {kLockSkip | kLockOther, "prev/next", "prev/next"},
-                                      {kLockPower, "power", "power key"}};
+                                      {kLockPower, "power", "power key"},
+                                      {kHoldAirplane, "airplane", "airplane mode"},
+                                      {kHoldLowPower, "low power", "low power mode"}};
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 constexpr int kWbSteps = 10;
 constexpr int kWbFloor = 600;
@@ -253,8 +258,9 @@ std::string prefs_file_text(const Prefs& p);
 std::string prefs_backup_text(const Prefs& p);
 std::map<std::string, std::string> ini_map(const std::string& text);
 std::vector<std::string> ini_words(const std::string& value);
-bool hold_set_of(const std::string& value, uint8_t& out);
+bool hold_set_of(const std::string& value, uint8_t& out, uint8_t of = kLockAll);
 std::string hold_set_shown(uint8_t set);
+const char* hold_acts_shown(uint8_t set);
 std::string hold_lines(uint8_t set);
 int hold_near(uint8_t set);
 uint8_t hold_near_set(int near);

@@ -6516,7 +6516,9 @@ std::string fonts_dir();
         {"holdnone", 0},
         {"holdpower", kLockTouch | kLockVolume | kLockPower},
         {"holdmost", kLockTouch | (kLockKeys & ~kLockPower)},
-        {"holdall", kLockTouch | kLockKeys}};
+        {"holdall", kLockTouch | kLockKeys},
+        {"holdlow", kLockTouch | kHoldActs},
+        {"holdfull", kLockAll | kHoldActs}};
     for (const auto& h : hold_sets)
         if (std::find(f.begin(), f.end(), h.first) != f.end()) {
             Prefs pr = shot_prefs.get();
@@ -9519,6 +9521,14 @@ std::string fonts_dir();
                 key(at + 600, Ev::KnobCw);
                 key(at + 720, Ev::KnobSelect);
                 at += i + 1 < turns ? 600 : 720;
+            }
+            if (m == "acts" || m == "end") {
+                at += 600;
+                for (int i = 0; i < 5 + (m == "end"); i++, at += 200)
+                    key(at, Ev::KnobCw);
+                at += 400;
+                if (m == "acts")
+                    key(at, Ev::KnobSelect);
             }
             if (m == "row") {
                 key(at + 300, Ev::KnobDouble);
@@ -17146,7 +17156,13 @@ std::string fonts_dir();
     } else if (kind == "holdlock") {
         if (f.size() > 2 && f[2] == "menu")
             acts.push_back({200, [&app](int t) { app.open_power_menu(t); }});
-        acts.push_back({1000, [&app](int t) { app.event({Ev::HoldLocked, t}, t); }});
+        bool acts_on = f.size() > 2 && f[2] == "acts";
+        acts.push_back({1000, [&app, acts_on](int t) {
+                            if (acts_on)
+                                app.switch_pos(true, t);
+                            else
+                                app.event({Ev::HoldLocked, t}, t);
+                        }});
         end = 1000 + num(1, 0);
     } else if (kind == "usbdac") {
         std::string how = f.size() > 2 ? f[2] : "host", state = f.size() > 3 ? f[3] : "none";
@@ -21337,9 +21353,6 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     player.set_phone_lookup(
         [&phone_tracks](const std::string& path, TrackView& v) { return phone_tracks.view(path, v); });
     player.set_save_hook([&phone_tracks] { phone_tracks.save(); });
-    SwitchStore swstore;
-    swstore.attach(dirs.data);
-    swstore.load();
     JackWatch jack;
     jack.open(FD_DEV_ENV("FUNEOS_JACK", kJackSource));
     bool style_faces = board::kStyleListed && Fonts::style_present(font_dir);
@@ -21354,7 +21367,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     Overlay sw_ov;
     if constexpr (board::kHasHold) {
         sw_held = (sys && sys->hold()) || in.hold_pos();
-        sw_ov = switch_plan(swstore.get(), sw_held, prefs.get()).ov;
+        sw_ov = switch_plan(sw_held, prefs.get()).ov;
     }
     const Prefs boot_prefs = overlay_effective(prefs.get(), sw_ov);
     int jack_fd = -1;
@@ -21734,7 +21747,6 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_prefs(&prefs);
     app.set_first_start(first_start);
     app.slice_saver();
-    app.set_switch(&swstore);
     if constexpr (board::kHasHold)
         app.switch_pos(sw_held, start_ms);
     app.force_bt_scope(bt_scope);
@@ -21864,7 +21876,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     };
     devctl.period = [&p] { return p.period_ms(); };
     devctl.seams = [&] { return walk.live || drag.live || next_step < script.size() || cycles > 0; };
-    devctl.hold = [&app] { return app.hold_lock(app.switch_held()) != 0; };
+    devctl.hold = [&app] { return app.hold_lock(app.switch_held()) != 0 || app.hold_acts(); };
     if (devctl.flag())
         watch(devctl.fd());
     bool film_was = false;
@@ -22948,7 +22960,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         if constexpr (board::kHasHold)
             app.switch_pos((sys && sys->hold()) || in.hold_pos(), nms);
-        boost.cap(app.cpu_cap(), nms);
+        boost.cap(app.cpu_cap(), engine ? engine->cpu_need() : 0, nms);
         bool hold_cut = in.set_hold(sys && sys->hold(), app.hold_lock(true), app.hold_lock(false), nms, evs);
 #if FD_DEVCTL
         if (film)

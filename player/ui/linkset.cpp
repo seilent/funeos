@@ -24,7 +24,8 @@ constexpr int kBluetoothPivot = (int)SettingsPage::Pivot::Count;
 const char* link_pivot(int p) { return p == kBluetoothPivot ? "bluetooth" : SettingsPage::pivot_name(p); }
 const char* kUsbWords[] = {"storage", "charge", "audio", "mtp", "prompt", "web"};
 static_assert(std::size(kUsbWords) == (size_t)UsbMode::Web + 1);
-const char* kHoldIds[] = {"holdScreen", "holdVolume", "holdPlay", "holdSkip", "holdPower"};
+const char* kHoldIds[] = {"holdScreen", "holdVolume", "holdPlay", "holdSkip", "holdPower",
+                          "holdAirplane", "holdLowPower"};
 static_assert(std::size(kHoldIds) == std::size(kHoldClasses));
 
 int hold_index(const std::string& id)
@@ -63,7 +64,7 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
         }
         if (s.key == K::Hold) {
             for (size_t i = 0; i < d.words.size(); i++)
-                d.words[i] = row_upper(hold_set_shown(hold_near_set((int)i)));
+                d.words[i] = row_upper(hold_set_shown(uint8_t(hold_near_set((int)i) | (p.hold_set & kHoldActs))));
             d.words[(size_t)hold_near(p.hold_set)] = row_upper(hold_set_shown(p.hold_set));
         }
         if (s.key == K::OutputPriority && !info.jack_detect) {
@@ -357,6 +358,9 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         } else if (ok && k == "holdSet") {
             uint8_t set = 0;
             ok = hold_set_of(trim(std::string_view(line).substr(eq + 1)), set);
+        } else if (ok && k == "holdModes") {
+            uint8_t set = 0;
+            ok = hold_set_of(trim(std::string_view(line).substr(eq + 1)), set, kHoldActs);
         } else if (ok && lock >= 0) {
             std::string v = trim(std::string_view(line).substr(eq + 1));
             ok = v == "on" || v == "off";
@@ -382,7 +386,7 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         if (ok && !base_only && k == "saverSeconds")
             seconds = trim(std::string_view(line).substr(eq + 1));
         if (ok && k == "hold") {
-            locks = parse_prefs(line + "\n").hold_set;
+            locks = uint8_t(parse_prefs(line + "\n").hold_set | (locks & kHoldActs));
         } else if (ok && lock >= 0) {
             uint8_t bits = kHoldClasses[lock].bits;
             locks = trim(std::string_view(line).substr(eq + 1)) == "on" ? locks | bits : locks & ~bits;
@@ -443,7 +447,7 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         bool differs = o == b.end() ? !kv.second.empty() : o->second != kv.second;
         if (differs && !in_kept(kv.first.c_str()) && !(power_row && kv.first == "powerOnVolume") &&
             !(saver_row && kv.first == "saverSeconds") && !((locked || in_kept("hold")) && kv.first == "holdSet") &&
-            !(locked && kv.first == "hold"))
+            !(locked && (kv.first == "hold" || kv.first == "holdModes")))
             smuggled.push_back(kv.first);
     }
     if (!smuggled.empty()) {

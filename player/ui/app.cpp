@@ -15257,7 +15257,10 @@ int64_t App::code_end(int64_t now) const
     return end;
 }
 
-bool App::screen_hold(int64_t now) const { return lyrics_hold() || code_end(now) >= 0; }
+bool App::screen_hold(int64_t now) const
+{
+    return (lyrics_hold() && !(sw_acts_ & kHoldLowPower)) || code_end(now) >= 0;
+}
 
 void App::saver_strings(std::string& title, std::string& artist, std::string& album) const
 {
@@ -20133,26 +20136,33 @@ void App::set_overlay(const Overlay& o, int64_t now)
 void App::switch_pos(bool held, int64_t now)
 {
     bool parts = style_on() && style_parts_shown(), watched = std::exchange(hold_parts_, parts) && parts;
-    if (sw_seen_ && held == sw_held_)
+    uint8_t acts = held ? base_prefs().hold_set & kHoldActs : 0;
+    uint32_t rev = prefs_ ? prefs_->rev() : local_rev_;
+    if (sw_seen_ && held == sw_held_ && acts == sw_acts_ && (!acts || rev == sw_rev_))
         return;
     if constexpr (board::kStyleUi) {
         bool locked = hold_lock(held) != 0;
         if (sw_seen_ && watched && !run_shows() && locked != (hold_lock(sw_held_) != 0))
             style_.hold_tab(locked, now);
     }
+    if (acts != sw_acts_) {
+        hold_due_ = acts != 0;
+        hold_ask_ = false;
+        last_input_ = std::max(last_input_, now);
+        log_event("funeos: hold: %s %s\n", hold_acts_shown(acts ? acts : sw_acts_), acts ? "on" : "off");
+    }
     sw_seen_ = true;
     sw_held_ = held;
-    SwitchPlan pl = switch_plan(switch_cfg(), held, base_prefs());
+    sw_acts_ = acts;
+    sw_rev_ = rev;
+    SwitchPlan pl = switch_plan(held, base_prefs());
     cpu_cap_ = pl.cpu;
     set_overlay(pl.ov, now);
 }
 
 uint8_t App::hold_lock(bool held) const
 {
-    const SwitchCfg& c = switch_cfg();
-    if (!board::kHasHold || !((held ? c.held : c.free).acts & kSwLock))
-        return 0;
-    return prefs().hold_set;
+    return board::kHasHold && held ? prefs().hold_set & kLockAll : 0;
 }
 
 bool App::menu_locked() const
@@ -20791,6 +20801,10 @@ void App::first_pick(SettingsPage::Key k, int64_t now)
     if (!shown(PageId::FirstStart) || over_ != Over::None)
         return;
     if (k == K::Wifi) {
+        if (ov_.has(PKey::WifiRadio)) {
+            hold_told(now);
+            return;
+        }
         if (!prefs().wifi_radio) {
             Prefs p = prefs();
             p.wifi_radio = true;
@@ -25256,7 +25270,7 @@ void App::style_feed(int64_t now)
             style_raw_ = !off_ && !style_parts_shown();
             bool was = std::exchange(style_form_on_, false);
             if (!style_raw_) {
-                if (toast_.visible(now) && hold_words(toast_)) {
+                if (toast_.visible(now) && !toast_.track() && toast_.artist() == kHoldLine) {
                     style_form_on_ =
                         style_.hold(style::cased(toast_.title()), style::cased(toast_.artist()), now) || was;
                 } else if (toast_.visible(now) && !toast_.track()) {
@@ -26222,7 +26236,7 @@ App::RadioTap App::bt_radio_tap(const std::function<void(RadioTap)>& close, int6
         toast_.show(now, "bluetooth", "unavailable");
         return RadioTap::Absent;
     }
-    if (ov_.has(PKey::BtRadio))
+    if (hold_refused(PKey::BtRadio, now))
         return RadioTap::Refused;
     set_bt_radio(!prefs().bt_radio, now);
     return RadioTap::Toggled;
@@ -26230,11 +26244,13 @@ App::RadioTap App::bt_radio_tap(const std::function<void(RadioTap)>& close, int6
 
 bool App::brightness_step(int dir, int64_t now)
 {
+    if (hold_refused(PKey::Brightness, now))
+        return false;
     std::vector<int> steps = token_steps(tok::settings_brightnessSteps);
     Prefs p = prefs();
     int k = dir > 0 ? (int)(std::upper_bound(steps.begin(), steps.end(), p.brightness) - steps.begin())
                     : (int)(std::lower_bound(steps.begin(), steps.end(), p.brightness) - steps.begin()) - 1;
-    if (steps.empty() || k < 0 || k >= (int)steps.size() || ov_.has(PKey::Brightness))
+    if (steps.empty() || k < 0 || k >= (int)steps.size())
         return false;
     p.brightness = steps[(size_t)k];
     apply_prefs(p, now);
@@ -26245,7 +26261,7 @@ bool App::brightness_step(int dir, int64_t now)
 bool App::brightness_to(int pct, int64_t now)
 {
     std::vector<int> steps = token_steps(tok::settings_brightnessSteps);
-    if (steps.empty() || ov_.has(PKey::Brightness))
+    if (steps.empty() || hold_refused(PKey::Brightness, now))
         return false;
     int to = steps.front();
     for (int s : steps)
@@ -35860,6 +35876,40 @@ void App::hold_locked(int64_t now)
     toast_.show(now, kHoldLine, kHoldHint);
 }
 
+void App::hold_told(int64_t now)
+{
+    hold_due_ = hold_ask_ = false;
+    toast_.show(now, kHoldLine, hold_acts_shown(sw_acts_));
+}
+
+void App::hold_word_tick(int64_t now)
+{
+    hold_ask_ = hold_ask_ && !off_;
+    if ((!hold_due_ && !hold_ask_) || po_ || off_ || over_ != Over::None || saver_.shown() || !page_settled() ||
+        toast_up(now))
+        return;
+    if constexpr (board::kStyleUi)
+        if (style_on() && style_parts_shown() && !style_.hold_ready(now))
+            return;
+    hold_told(now);
+}
+
+bool App::hold_refused(PKey k, int64_t now)
+{
+    if (!ov_.has(k))
+        return false;
+    if constexpr (board::kStyleUi)
+        if (style_on() && style_parts_shown()) {
+            if (k != PKey::Brightness)
+                style_.pull_close(now);
+            hold_ask_ = hold_ask_ || !toast_up(now) || toast_.artist() != kHoldLine;
+            return true;
+        }
+    pull_close(now);
+    hold_told(now);
+    return true;
+}
+
 bool App::hold_toast_up(int64_t now) const { return toast_up(now) && hold_words(toast_); }
 
 bool App::player_key(const Event& e) const
@@ -39077,6 +39127,7 @@ void App::tick_at(int64_t now, bool frame_only)
         stream_tick(now);
         books_tick(now);
         radio_tick(now);
+        hold_word_tick(now);
         feature_tick(now);
         apps_tick(now);
         svc_tick(now);
@@ -42901,7 +42952,7 @@ void App::pulldown_act(int item, int64_t now)
             toast_.show(now, "wi-fi", "unavailable");
             return;
         }
-        if (ov_.has(PKey::WifiRadio))
+        if (hold_refused(PKey::WifiRadio, now))
             return;
         set_wifi_radio(!prefs().wifi_radio, now);
         return;
@@ -42948,7 +42999,7 @@ void App::pull_hold(int item, int64_t now)
         toast_.show(now, bt ? "bluetooth" : "wi-fi", "unavailable");
         return;
     }
-    if (ov_.has(bt ? PKey::BtRadio : PKey::WifiRadio) && !(bt ? prefs().bt_radio : prefs().wifi_radio))
+    if (!(bt ? prefs().bt_radio : prefs().wifi_radio) && hold_refused(bt ? PKey::BtRadio : PKey::WifiRadio, now))
         return;
     PageId to = PageId::Hub, mode = jump_mode();
     pull_jump(item, to);

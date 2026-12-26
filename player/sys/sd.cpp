@@ -4292,7 +4292,7 @@ void SdMachine::check_end(char stopped)
             begin_release(SdThen::Check);
             return;
         }
-        check_note(fix && (!forced || !hooks_.power_ok()) ? SdNote::ErrorsCheck : SdNote::ErrorsComputer, forced);
+        check_note(fix && !fix_card_ && have_vol_ && !hw_ro() ? SdNote::ErrorsCheck : SdNote::ErrorsComputer, forced);
         return;
     case kFatNotChecked: {
         fprintf(stderr, "funeos: sd check not done: %s%s%s\n", why.c_str(), found.empty() ? "" : ", ", found.c_str());
@@ -4548,15 +4548,19 @@ void SdMachine::repair_claimed(SdJob& j)
         ops_.drop(fd);
         return;
     }
+    auto unrepaired = [this] {
+        fix_card_ = false;
+        mount_now(fix_need_, false);
+    };
     if (e) {
         fprintf(stderr, "funeos: sd repair: claim %s: %s, mounted as for a check\n", part_.c_str(), strerror(e));
-        mount_now(fix_need_, false);
+        unrepaired();
         return;
     }
     if (j.text.empty()) {
         fprintf(stderr, "funeos: sd repair: no partition start, mounted as for a check\n");
         ops_.drop(fd);
-        mount_now(fix_need_, false);
+        unrepaired();
         return;
     }
     lend();
@@ -4578,7 +4582,7 @@ void SdMachine::repair_claimed(SdJob& j)
     if (!write_atomic(p_.fix_marker, text.data(), text.size())) {
         fprintf(stderr, "funeos: sd repair: marker %s not written, mounted as for a check\n", p_.fix_marker.c_str());
         ops_.drop(fd);
-        mount_now(fix_need_, false);
+        unrepaired();
         return;
     }
     pid_t pid = ops_.spawn(argv, fd, true);
@@ -4586,7 +4590,7 @@ void SdMachine::repair_claimed(SdJob& j)
     if (pid <= 0) {
         fprintf(stderr, "funeos: sd repair: spawn %s failed, mounted as for a check\n", kFatck);
         ::unlink(p_.fix_marker.c_str());
-        mount_now(fix_need_, false);
+        unrepaired();
         return;
     }
     if (trim(read_small(p_.proc + "/" + std::to_string(pid) + "/oom_score_adj")) != "-1000")

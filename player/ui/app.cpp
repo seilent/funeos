@@ -1683,6 +1683,10 @@ bool App::sprite_due(int64_t now)
                  saver_.shown() || lock_shown_ || (!presses_rest(now) && !t8) ||
                  (phase_ == Phase::Np && (np_in_motion(now) || np_.backdrop_stale(now) || var_ask_at_ >= 0))))
         return false;
+    if (!off && phase_ == Phase::Np && np_.words_moving()) {
+        sprite_wake_ = now + 16;
+        return false;
+    }
     if (!off && !next && now < prebuild_at()) {
         sprite_wake_ = prebuild_at();
         return false;

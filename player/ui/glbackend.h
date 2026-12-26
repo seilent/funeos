@@ -901,8 +901,7 @@ public:
     bool master_copying(const FrameSources& src, uint16_t layer, uint32_t version) const;
     void late_copies(LateBy by, const uint16_t* layers, int n);
     void master_pieces(const FrameSources& src, uint16_t layer, Rect at, int64_t& budget);
-    bool pieces_owed(const FrameSources& src, uint16_t layer) const;
-    void pieces_copy(uint16_t layer);
+    bool pieces_rows(const FrameSources& src, uint16_t layer, Rect at) const;
     int rows(int key, uint32_t layer, uint32_t version, int* first = nullptr) const;
     bool bound(int key) const { return open_ && table_.bound(key); }
     int buf_key(uint32_t id) const;
@@ -1103,6 +1102,11 @@ public:
     int send_ticks(int64_t bytes) const { return (int)(bytes / std::max<int64_t>(tick_, 1) + 1); }
     int64_t begin_budget() const;
     int64_t ahead_used() const { return ahead_used_; }
+    int64_t spare_room() const
+    {
+        int64_t sent = (int64_t)(table_.upload() - ups_.from);
+        return std::max<int64_t>(std::min(tick_ - ups_.ahead, ups_.room) - sent, 0);
+    }
     bool joins(const Frame& f, uint64_t seq) const;
     bool framed() const { return framed_; }
     bool frames(uint64_t seq) const { return run_.path == GpuPath::Gpu && run_.seq + 1 >= seq; }

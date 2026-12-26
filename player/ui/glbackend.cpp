@@ -3948,28 +3948,17 @@ void GlBackend::late_copies(LateBy by, const uint16_t* layers, int n)
     }
 }
 
-bool GlBackend::pieces_owed(const FrameSources& src, uint16_t layer) const
+bool GlBackend::pieces_rows(const FrameSources& src, uint16_t layer, Rect at) const
 {
-    int keys[kGlPieces], n = open_ && p_ && p_->gpu_up() && !p_->gpu_off() ? piece_keys(layer, keys) : 0;
-    if (n > 0 && master_owes(keys[0], src, false))
+    if (!gpu_on())
         return true;
-    for (int i = 0; i < n; i++) {
-        const PaintRec& r = paint_[(size_t)keys[i]];
-        if (r.known && table_.copy_owed(keys[i], gpu_painted_id(keys[i], r.e.gen), r.e.version))
-            return true;
-    }
-    return false;
-}
-
-void GlBackend::pieces_copy(uint16_t layer)
-{
+    LayerRef r;
     int keys[kGlPieces], n = open_ ? piece_keys(layer, keys) : 0;
-    for (int i = 0; i < n; i++) {
-        const PaintRec& r = paint_[(size_t)keys[i]];
-        uint32_t id = gpu_painted_id(keys[i], r.e.gen);
-        if (r.known && table_.copy_owed(keys[i], id, r.e.version) && rest_post(keys[i], id, r.e.version))
-            return;
-    }
+    const MipView* v = n && src.layer(layer, r) && r.bind != LayerBind::None ? mip_level(r) : nullptr;
+    if (!v || !v->v)
+        return false;
+    int st = 1 << v->shift;
+    return pieces_whole(keys, n, r.gen, Rect{0, fdiv(at.y0, st), 1, fdiv(at.y1 + st - 1, st)}, &r);
 }
 
 bool GlBackend::copy_owed(uint16_t layer, uint32_t version) const

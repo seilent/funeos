@@ -1088,7 +1088,6 @@ public:
     void shot_builtin_ask() { builtin_ask_ = true; }
     Surface shot_menu_layer() { return layer_[1].surface(); }
     const MipView& shot_pan_ring_view() const { return lr_.l0; }
-    int shot_qp_renders() const { return qp_renders_; }
     int shot_menu_renders() const { return menu_renders_; }
     void shot_menu_reuse(bool on) { menu_reuse_ = on; }
     void shot_pan_clip(bool on) { pan_clip_on_ = on; }
@@ -4617,6 +4616,11 @@ private:
         void after(Presenter& p, int64_t& budget) override;
         void posted(uint32_t seq) override;
     };
+    struct PanHooks : FrameHooks {
+        App& a;
+        explicit PanHooks(App& app) : a(app) {}
+        void after(Presenter& p, int64_t& budget) override;
+    };
     fd::Shown show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now, FrameHooks& h, ShowOpts o = {});
     void home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, int ra);
     void item_versions();
@@ -4646,6 +4650,10 @@ private:
     bool tile_glow_rest_shape(int& item, GlowRec& g, std::vector<Rect>& holes) const;
     void front_snapped(int64_t at, const char* why, bool pixels);
     void pan_prep(int64_t now, fx t);
+    int pan_half_frames(int64_t now) const;
+    void half_bands(int top, int least, int most);
+    bool pan_fills(int64_t now);
+    void pan_half(int64_t now);
     bool menu_view(int level) const;
     bool qp1_held() const;
     void pan_head(Frame& f);
@@ -5083,7 +5091,9 @@ private:
     int qp_slices(const char* by, int ran = 0);
     uint32_t qp1_key() const;
     bool qp1_fresh(int page) const;
+    QpRows qp1_have(int top, QpRows& view) const;
     bool qp1_owed(int top, QpRows& out) const;
+    int qp1_short(int top) const;
     bool qp1_fill(int top);
     bool qp_view_owes(int top);
     bool qp1_band(QpRows q, int top);
@@ -5578,8 +5588,7 @@ private:
     uint32_t snap_helds_ = 0;
     uint32_t qp_gen_ = 0, qp_page_gen_ = 0, qp_ground_ = tok::key_layer;
     int64_t qp_changed_at_ = 0;
-    int qp_renders_ = 0, menu_renders_ = 0;
-    bool qp_kept_ = false;
+    int menu_renders_ = 0;
     int touch_item_ = -1;
     LitRow home_lit_;
     PressGlow home_glow_{tok::homeGlowDilate, tok::homeGlow, tok::homeGlowAlpha},
@@ -6148,6 +6157,7 @@ private:
     bool front_dirty_ = true;
     int64_t pan_from_ = -1, pan_until_ = -1;
     int64_t pan_begun_ = -1;
+    bool pan_half_ = false, pan_lag_ = false;
     bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
     struct QpNoted {
         int page = 0;
@@ -6185,7 +6195,7 @@ private:
         bool on = false, front = false, drag = false;
         int64_t at = 0;
         fx x = 0;
-        int ticks = 0, bands = 0, pages = 0;
+        int ticks = 0, pages = 0;
         uint64_t sent = 0;
         size_t held = 0;
         bool menu = false, fresh = false;
@@ -6309,7 +6319,6 @@ private:
     HeldRows edge_held_, edge_skip_;
     int64_t frame_ns_ = 0, move_ns_ = 0, period_ns_ = 16666667, press_row_ns_ = 0, prep_row_ns_ = 0, word_ns_ = 0;
     int64_t press_row_top_ = 0, press_row_was_ = 0, prep_row_top_ = 0, prep_row_was_ = 0;
-    bool reserve_off_ = false;
     int press_zoom_ = -1;
     int press_home_ = 0, press_home_item_ = -1;
     PageId press_home_to_ = PageId::Hub;

@@ -215,6 +215,8 @@ public:
     static constexpr bool spans() { return false; }
     static constexpr int painted_key(uint16_t) { return 0; }
     static constexpr void master_warm(const FrameSources&, uint16_t, uint32_t, int64_t&, bool = false) {}
+    static constexpr void master_pieces(const FrameSources&, uint16_t, Rect, int64_t&) {}
+    static constexpr bool pieces_rows(const FrameSources&, uint16_t, Rect) { return true; }
     static constexpr void span_keys(const uint16_t*, int, bool) {}
     static constexpr int64_t paint_unspent(const FrameSources&, const uint16_t*, int, bool) { return 0; }
     static constexpr AheadMark ahead_mark() { return {}; }
@@ -223,6 +225,7 @@ public:
     {
     }
     static constexpr int64_t tick_budget() { return 0; }
+    static constexpr int64_t spare_room() { return 0; }
     static constexpr void lyric_window(int64_t, bool = false) {}
     static constexpr void lyric_slow() {}
     static constexpr void lyric_wait() {}

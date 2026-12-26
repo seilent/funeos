@@ -2,6 +2,7 @@ s/[0-9A-Fa-f][0-9A-Fa-f]\(:[0-9A-Fa-f][0-9A-Fa-f]\)\{5\}/xx:xx:xx:xx:xx:xx/g
 s/xx:xx:xx:xx:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]/xx:xx:xx:xx:xx:xx/g
 s/[0-9A-Fa-f][0-9A-Fa-f]\(_[0-9A-Fa-f][0-9A-Fa-f]\)\{5\}/xx_xx_xx_xx_xx_xx/g
 s/xx_xx_xx_xx_[0-9A-Fa-f][0-9A-Fa-f]_[0-9A-Fa-f][0-9A-Fa-f]/xx_xx_xx_xx_xx_xx/g
+s/\([0-9A-Fa-f]*:\)[0-9A-Fa-f:]*[Ff][Ff]:[Ff][Ee][0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]*/\1xxxx/g
 s/phone:[0-9A-Fa-fx]\{8\}[0-9A-Fa-f]\{4\}/phone:xxxxxxxxxxxx/g
 s/eq-ear\/[0-9A-Fa-fx]\{8\}[0-9A-Fa-f]\{4\}/eq-ear\/xxxxxxxxxxxx/g
 s/\([Ss][Ss][Ii][Dd] "\).*"/\1xx"/

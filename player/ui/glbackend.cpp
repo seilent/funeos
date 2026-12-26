@@ -5,6 +5,9 @@
 #include <cstring>
 #include <utility>
 #include <unistd.h>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 #include "../core/crash.h"
 #include "../core/log.h"
@@ -2469,7 +2472,21 @@ void halve(uint32_t* d, const uint32_t* a, const uint32_t* b, int w)
         uint32_t rb = ((p & m) + (q & m) + (r & m) + (s & m) + 0x20002) >> 2 & m;
         return 0xFF000000u | rb | (((p & g) + (q & g) + (r & g) + (s & g) + 0x200) >> 2 & g);
     };
-    for (int j = 0; j < w / 2; j++)
+    int from = 0;
+#if defined(__ARM_NEON)
+    auto four = [](uint8x8_t p, uint8x8_t q, uint8x8_t r, uint8x8_t s) {
+        return vrshrn_n_u16(vaddw_u8(vaddw_u8(vaddl_u8(p, q), r), s), 2);
+    };
+    for (; from + 4 <= w / 2; from += 4) {
+        uint32x4x2_t p = vld2q_u32(a + 2 * from), q = vld2q_u32(b + 2 * from);
+        uint8x16_t a0 = vreinterpretq_u8_u32(p.val[0]), a1 = vreinterpretq_u8_u32(p.val[1]),
+                   b0 = vreinterpretq_u8_u32(q.val[0]), b1 = vreinterpretq_u8_u32(q.val[1]);
+        uint8x16_t m = vcombine_u8(four(vget_low_u8(a0), vget_low_u8(a1), vget_low_u8(b0), vget_low_u8(b1)),
+                                   four(vget_high_u8(a0), vget_high_u8(a1), vget_high_u8(b0), vget_high_u8(b1)));
+        vst1q_u32(d + from, vorrq_u32(vreinterpretq_u32_u8(m), vdupq_n_u32(0xFF000000u)));
+    }
+#endif
+    for (int j = from; j < w / 2; j++)
         d[j] = mean(a[2 * j], a[2 * j + 1], b[2 * j], b[2 * j + 1]);
     if (w & 1)
         d[w / 2] = mean(a[w - 1], a[w - 1], b[w - 1], b[w - 1]);
@@ -3706,7 +3723,10 @@ bool GlBackend::upload_half(int key, const LayerRef& r, MasterRec& m, int64_t& b
         return false;
     prof::Scope pc(prof::Copy);
     int hh = (r.s.h + 1) / 2;
-    for (int y0 = l.rows, y1 = y0; y0 < l.rows + n; y0 = y1) {
+    const bool twice = r.s.w == 2 * kGpuPackW && r.s.h == 2 * kGpuPackH;
+    for (int y = l.rows; twice && y < l.rows + n; y++)
+        halve(w.px[0] + (size_t)y * w.stride, r.s.row(2 * y), r.s.row(2 * y + 1), r.s.w);
+    for (int y0 = l.rows, y1 = y0; !twice && y0 < l.rows + n; y0 = y1) {
         y1 = std::min(y0 + kGpuHalfBand, l.rows + n);
         int s0 = std::min(y0, hh - 1), s1 = std::clamp(y1, s0 + 1, hh);
         mip_build(r.s, nullptr, Rect{0, 2 * s0, r.s.w, 2 * s1}, tok::key_layer, half_);

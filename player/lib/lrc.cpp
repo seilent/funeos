@@ -102,11 +102,11 @@ bool word_stamp(std::string_view s, size_t k, size_t& e, int64_t& ms)
 size_t singer_mark(std::string_view s, size_t k)
 {
     size_t j = k + 1;
-    if (k >= s.size() || s[k] != 'v')
+    if (k >= s.size() || std::string_view("vFMD").find(s[k]) == std::string_view::npos)
         return k;
-    while (j < s.size() && s[j] >= '0' && s[j] <= '9')
+    while (s[k] == 'v' && j < s.size() && s[j] >= '0' && s[j] <= '9')
         j++;
-    if (j == k + 1 || j - k > 5 || j >= s.size() || s[j] != ':')
+    if ((s[k] == 'v' && j == k + 1) || j - k > 5 || j >= s.size() || s[j] != ':')
         return k;
     j++;
     while (j < s.size() && (unsigned char)s[j] <= ' ')

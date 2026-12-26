@@ -4948,6 +4948,8 @@ private:
     bool twin_scan_wait(PageId id) const;
     void twin_step();
     void twin_press(PageId id, int row);
+    Rect twin_row(PageId id, int row);
+    void twin_thumb(PageId id);
     void twin_keep();
     void twin_unpress(PageId id, int64_t now);
     bool twin_in_bands(const Rect& r, uint32_t bands) const;

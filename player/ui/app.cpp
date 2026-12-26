@@ -44157,15 +44157,25 @@ void App::twin_step()
     twin_rest_done_ = done;
 }
 
+Rect App::twin_row(PageId id, int row)
+{
+    if (row < 0 || !hub_page(id) || !grid_page(id))
+        return press_rows(id, row);
+    Scope scope(page_fit(id), "move");
+    const ListView& v = hub_at(id).pane();
+    int reach = px(tok::pressGlowDilate) + px(tok::pressGlow) + 2;
+    return Rect{0, v.row_px(row) - reach, kPortraitW, v.row_px(row + 1) + reach}.intersect(rows_clip(id));
+}
+
 void App::twin_press(PageId id, int row)
 {
     twin_bands_.clear();
     twin_next_ = twin_need_ = 0;
-    Rect a = press_rows(id, row);
+    Rect a = twin_row(id, row);
     if (a.empty())
         return;
     int focus = twin_focus_ >= 0 ? twin_focus_ / kFocusCols : -1;
-    Rect b = focus >= 0 && focus != row ? press_rows(id, focus) : Rect{};
+    Rect b = focus >= 0 && focus != row ? twin_row(id, focus) : Rect{};
     auto add = [&](Rect r) {
         for (int k = r.y0 / kTwinBand; !r.empty() && k <= (r.y1 - 1) / kTwinBand && k < kTwinBands; k++)
             if (std::find(twin_bands_.begin(), twin_bands_.end(), k) == twin_bands_.end())
@@ -44176,6 +44186,17 @@ void App::twin_press(PageId id, int row)
     twin_need_ = twin_bands_.size();
     prep_band_ = -1;
     prep_owed_ = false;
+}
+
+void App::twin_thumb(PageId id)
+{
+    Rect r;
+    {
+        Scope scope(page_fit(id), "move");
+        r = rest_thumb(id, now_).r.intersect(kScreen);
+    }
+    if (!r.empty())
+        move_render(id, leave_twin_, r, prep_owed_, false);
 }
 
 #ifndef FD_ALSA
@@ -46299,6 +46320,8 @@ bool App::leave_twin_kept(PageId id, bool fit, int hide, uint32_t thumb)
             prep_owed_ = false;
             kept = true;
         }
+        if (kept && thumb_key(id) > 0)
+            twin_thumb(id);
     }
     prep_row_ = -1;
     return kept;

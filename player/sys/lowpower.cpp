@@ -7,6 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <sstream>
+#include <sys/mount.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "../board/board.h"
@@ -37,6 +40,8 @@ enum Said : unsigned {
 
 constexpr const char* kDmaBlocks = "disable 12";
 constexpr const char* kDmaPasses = "enable 12";
+constexpr int64_t kGpuFirstMs = 2000, kGpuSureMs = 1000, kGpuEachMs = 60000;
+constexpr useconds_t kGpuSettleMs = 100;
 
 int number(const std::string& s)
 {
@@ -55,6 +60,186 @@ int fd_write(int fd, const char* v)
 
 }
 
+struct GpuLeft::Clear {
+    std::string mounts, dir;
+    std::atomic<bool> off{true}, done{false};
+    std::atomic<int> err{0};
+
+    int put(const std::string& at)
+    {
+        int fd = ::open((at + "/mali/power/always_on").c_str(), O_WRONLY | O_CLOEXEC);
+        if (fd < 0)
+            return errno;
+        int e = ECANCELED;
+        if (off.load()) {
+            e = fd_write(fd, "1");
+            usleep(kGpuSettleMs * 1000);
+            int z = fd_write(fd, "0");
+            e = e ? e : z;
+        }
+        ::close(fd);
+        return e;
+    }
+
+    void leave()
+    {
+        umount2(dir.c_str(), MNT_DETACH);
+        rmdir(dir.c_str());
+    }
+
+    int run()
+    {
+        std::istringstream in(read_small(mounts));
+        std::string dev, at, type, rest;
+        while (in >> dev >> at >> type && std::getline(in, rest))
+            if (type == "debugfs") {
+                int e = put(at);
+                if (at == dir)
+                    leave();
+                return e;
+            }
+        if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST)
+            return errno;
+        int e = 0;
+        if (mount("debugfs", dir.c_str(), "debugfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0700") != 0)
+            e = errno;
+        else
+            e = put(dir);
+        leave();
+        return e;
+    }
+};
+
+GpuLeft::GpuLeft(SleepIo& io, const std::string& root, const std::string& run)
+    : io_(io), clocks_(root + "/proc/clkmgr/clk_test"), irqs_(root + "/proc/interrupts"),
+      mounts_(root + "/proc/mounts"), dir_(run + "/gpu-debug")
+{
+}
+
+GpuLeft::~GpuLeft() { stop(); }
+
+void GpuLeft::stop()
+{
+    if (job_)
+        job_->off.store(false);
+    if (th_.joinable())
+        th_.detach();
+    job_.reset();
+    due_ = -1;
+    ended_ = true;
+}
+
+GpuLeft::Clocks GpuLeft::read()
+{
+    Clocks c;
+    std::string l;
+    std::istringstream in(io_.get(clocks_));
+    while (std::getline(in, l)) {
+        char state[5] = "", name[32] = "";
+        if (sscanf(l.c_str(), "[ %*d,%*d, %4[^, ], %*x, %31[^, ]", state, name) != 2)
+            continue;
+        std::string n = name;
+        bool on = !strcmp(state, "ON");
+        if (n == "MT_CG_MFG_G3D")
+            c.gpu = on;
+        else if (n == "MT_CG_DISP0_SMI_COMMON")
+            c.common = on;
+        else if (n == "MT_CG_DISP0_SMI_LARB0")
+            c.larb = on;
+    }
+    if (!c.left())
+        return c;
+    std::istringstream all(io_.get(irqs_));
+    while (std::getline(all, l))
+        if (size_t at = l.find(':'); at != std::string::npos && l.find("Mali") != std::string::npos) {
+            std::istringstream row(l.substr(at + 1));
+            for (uint64_t n; row >> n;)
+                c.irqs += n;
+        }
+    return c;
+}
+
+void GpuLeft::clear()
+{
+    job_ = std::make_shared<Clear>();
+    job_->mounts = mounts_;
+    job_->dir = dir_;
+    th_ = std::thread([j = job_] {
+        j->err.store(j->run());
+        j->done.store(true);
+    });
+    plat::name_thread(th_.native_handle(), "fd-gpuoff");
+}
+
+void GpuLeft::cleared(const Clocks& c)
+{
+    int e = job_->err.load();
+    done_ = c.gpu;
+    log_event("funeos: gpu left on with the screen off, %s%s%s\n",
+              done_ ? "still on" : e ? "off by itself" : "cleared", e ? ": " : "", e ? strerror(e) : "");
+}
+
+void GpuLeft::tick(const IdleFacts& f, int64_t now)
+{
+    if (ended_)
+        return;
+    if (job_ && !job_->done.load()) {
+        if (f.screen_on) {
+            job_->off.store(false);
+            off_ = after_ = own_ = false;
+        } else {
+            own_ = !f.playing;
+            if (now >= due_)
+                due_ = now + kGpuEachMs;
+        }
+        return;
+    }
+    if (th_.joinable())
+        th_.join();
+    if (f.screen_on) {
+        off_ = sure_ = after_ = done_ = own_ = false;
+        due_ = -1;
+        job_.reset();
+        return;
+    }
+    if (!off_) {
+        off_ = true;
+        due_ = now + kGpuFirstMs;
+    }
+    own_ = !f.playing && !done_;
+    if (now < due_ || done_)
+        return;
+    due_ = now + kGpuEachMs;
+    if (!f.drawn)
+        return;
+    Clocks c = read();
+    if (after_) {
+        after_ = false;
+        cleared(c);
+        own_ = own_ && !done_;
+        job_.reset();
+        return;
+    }
+    bool still = sure_ && c.left() && c.irqs == seen_.irqs;
+    sure_ = c.left() && !sure_;
+    seen_ = c;
+    if (sure_)
+        due_ = now + kGpuSureMs;
+    if (!still)
+        return;
+    if (c.gpu) {
+        after_ = true;
+        due_ = now + kGpuSureMs;
+        clear();
+    } else {
+        done_ = true;
+        own_ = false;
+        if (!said_)
+            log_event("funeos: smi clock on with the screen off, the gpu and the display off\n");
+        said_ = true;
+    }
+}
+
 struct LowPower::Shared {
     RealSleepIo io;
     plat::WakeFd wake = plat::wake_open();
@@ -69,7 +254,7 @@ struct LowPower::Shared {
 };
 
 LowPower::LowPower(const SleepPaths& p, SleepIo& io, const std::string& root, const std::string& run)
-    : s_(p, io), io_(io), sh_(std::make_shared<Shared>())
+    : s_(p, io), io_(io), gpu_(io, root, run), sh_(std::make_shared<Shared>())
 {
     dpidle_ = root + board::kIdleNodes.dpidle;
     cpulimit_ = root + board::kIdleNodes.cpulimit;
@@ -119,6 +304,7 @@ void LowPower::close_power()
 
 void LowPower::stop()
 {
+    gpu_.stop();
     engaged_ = tripped_ = false;
     settle();
     save();
@@ -372,6 +558,7 @@ void LowPower::drain(int64_t now)
 
 void LowPower::tick(const IdleFacts& f, int64_t now)
 {
+    gpu_.tick(f, now);
     reap(now);
     if (f.screen_on) {
         done_ = false;

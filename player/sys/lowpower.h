@@ -11,12 +11,45 @@ namespace fd {
 struct IdleFacts {
     bool screen_on = true, dark = false, boost = false, radios = false, keys = false;
     bool on = false, full = false, idle = false, deep = false;
+    bool playing = false, drawn = false;
     uint32_t steps = 0;
     int64_t remaining_ms = 0, ring_ms = 0;
 };
 
 constexpr const char* kIdleLock = "funeos-lp";
 constexpr int64_t kIdlePollMs = 100;
+
+class GpuLeft {
+public:
+    GpuLeft(SleepIo& io, const std::string& root, const std::string& run);
+    ~GpuLeft();
+    GpuLeft(const GpuLeft&) = delete;
+    GpuLeft& operator=(const GpuLeft&) = delete;
+
+    int64_t next_at() const { return own_ ? due_ : -1; }
+    void tick(const IdleFacts& f, int64_t now);
+    void stop();
+
+private:
+    struct Clocks {
+        bool gpu = false, common = false, larb = false;
+        uint64_t irqs = 0;
+        bool left() const { return gpu || (common && !larb); }
+    };
+    struct Clear;
+    Clocks read();
+    void clear();
+    void cleared(const Clocks& c);
+
+    SleepIo& io_;
+    std::string clocks_, irqs_, mounts_, dir_;
+    std::shared_ptr<Clear> job_;
+    std::thread th_;
+    Clocks seen_;
+    int64_t due_ = -1;
+    bool own_ = false, off_ = false, sure_ = false, after_ = false, done_ = false, said_ = false,
+         ended_ = false;
+};
 
 class LowPower {
 public:
@@ -27,7 +60,11 @@ public:
 
     int event_fd() const;
     bool hold() const { return hold_; }
-    int64_t next_at() const { return due_; }
+    int64_t next_at() const
+    {
+        int64_t g = gpu_.next_at();
+        return due_ < 0 || (g >= 0 && g < due_) ? g : due_;
+    }
     void idle(const IdleFacts& f, int64_t now);
     void tick(const IdleFacts& f, int64_t now);
     void drain(int64_t now);
@@ -50,6 +87,7 @@ private:
 
     Sleeper s_;
     SleepIo& io_;
+    GpuLeft gpu_;
     std::string dpidle_, cpulimit_, state_file_, lock_, unlock_, fb_sleep_, fb_wake_;
     std::shared_ptr<Shared> sh_;
     std::thread fb_, on_;

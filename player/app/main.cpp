@@ -22779,6 +22779,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         IdleFacts f;
         f.screen_on = app.screen_on();
         f.dark = !lit && p.ready();
+        f.drawn = p.ready();
+        f.playing = player.playing();
         f.boost = boost.on();
         f.radios = bt_up || app.wifi_busy();
         f.keys = in.deadline() >= 0 || app.seek_dir() != 0;

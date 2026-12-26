@@ -1752,6 +1752,7 @@ gl_a32g() {
     local cxx=("$bin/$tc_host-g++" -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers "${board_flags[@]}"
         "${tc_cpu[@]}" --sysroot="$sysroot" -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache
         -isystem"$sysroot/usr/include/$ma" -B"$sysroot/usr/lib/$ma/")
+    ((devctl == 0)) || cxx+=(-DFD_DEVCTL)
     if ((lsmode == 0)); then
         ver=$("$bin/$tc_host-g++" --version | sed -n 1p)
         mkdir -p "$d/obj"

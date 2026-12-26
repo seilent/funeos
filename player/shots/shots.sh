@@ -1193,7 +1193,11 @@ stylemotion_list+=(pullnp=style:np:1000:1:play:moves:pullnp:still:accentoff:$hol
     ctlalbum=style:album:1000:1:moves:ctlalbum:still:accentoff:black:$hold_scheme
     ctlsongs=style:songs:1000:0:moves:ctlsongs:still:accentoff:black:$hold_scheme
     ctlbook=style:audiobooks:1000:0:moves:ctlbook:still:accentoff:black:$hold_scheme
+    ctlmore=style:album:1000:1:moves:ctlmore:still:accentoff:black:$hold_scheme
+    ctlmorelong=style:album:1000:0:moves:ctlmorelong:still:accentoff:black:$hold_scheme
     moreartist=style:artist:1000:0:moves:moreartist:still:accentoff:black:$hold_scheme
+    morephoto=style:artist:1000:0:photos:moves:moreartist:still:accentoff:black:$hold_scheme
+    moresmall=style:artist:1000:0:photos:smallphotos:moves:moreartist:still:accentoff:black:$hold_scheme
     morepick=style:album:1000:1:moves:morepick:still:accentoff:black:$hold_scheme
     morealbum=style:album:1000:1:moves:morealbum:still:accentoff:black:$hold_scheme
     moresong=style:album:1000:1:moves:moresong:still:accentoff:black:$hold_scheme

@@ -2387,7 +2387,7 @@ int Style::page_foot(const Side& sd) const
     if (face_side(sd))
         return kFaceEnd;
     if (sd.screen == (int)Screen::Album || sd.screen == (int)Screen::Playlist)
-        return px_of(tok::rail_trackTop);
+        return px_of(tok::rail_trackTop) + (sd.name_off ? kLowRise : 0);
     if (!header(sd, word, count))
         return px_of(tok::rail_statusH);
     if (!count.empty() && !list_size(sd))
@@ -3046,6 +3046,7 @@ void Style::menu_step(int64_t now)
     Side& fr = sides_[front_];
     if (!busy() && fr.narrow && !menu_up(now) && !pr_.on) {
         fr.narrow = 0;
+        fr.name_off = false;
         fr.lines = Boxes{};
         fr.ink_row[0] = fr.ink_row[1] = -1;
         fr.right_ver = 0;
@@ -3115,6 +3116,7 @@ void Style::narrow_key(int edge)
     sd.narrow = edge;
     sd.keep = edge == kPullX1 && art_list(sd) && !queue_list(sd);
     sd.bare = pr_.bare;
+    sd.name_off = pr_.page_name;
     sd.hot = false;
     sd.lines = Boxes{};
     sd.ink_row[0] = sd.ink_row[1] = -1;
@@ -3538,7 +3540,8 @@ Rect Style::face_box(const Side& sd) const
 {
     Rect r = sd.face_low ? hero_art() : np_art();
     int side = r.x1 - r.x0, y = r.y0 + face_dy(sd) + face_pull(sd);
-    return square(r.x0, y, side * (kNpSide - pull_pose((int)(&sd - sides_), frame_now_).d) / kNpSide);
+    int at = (int)(&sd - sides_), d = sd.face_low && rail_names(at) ? 0 : pull_pose(at, frame_now_).d;
+    return square(r.x0, y, side * (kNpSide - d) / kNpSide);
 }
 
 bool Style::face_own(const Side& sd) const

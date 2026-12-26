@@ -1175,6 +1175,11 @@ const std::vector<MotionCase>& motion_cases()
          join({motion_segs(600, 300, 900, 300, 700, 20, true, true),
                motion_segs(1800, 300, 500, 300, 900, 20, true, true), {{3000, {H::Tile, 1}}, {5200, {}, kEdge}}})},
         {"ctlbook", 5200, {S::Audiobooks, 0}, {{600, {H::Row, 0}}, {2200, {H::Tile, 0}}}},
+        {"ctlmore", 7200, {S::Album, 1},
+         join({{{600, {H::Tile, 4}}, motion_path(2200, 200, 900, 200, 900, 0)},
+               motion_segs(3200, 300, 900, 300, 860, 10, true, true),
+               {{4200, {H::Tile, 4}}, {5600, {}, kEdge}}})},
+        {"ctlmorelong", 3800, {S::Album, 0}, {{600, {H::Tile, 4}}, motion_path(2200, 200, 900, 200, 900, 0)}},
         {"moreartist", 8000, {S::ArtistAlbums, 0},
          {{4000, {}, kEdge}, motion_path(6200, 200, 900, 200, 900, 0)}},
         {"morepick", 7200, {S::Album, 1}, motion_segs(3200, 540, 1000, 540, 560, 20, true, true)},
@@ -19313,7 +19318,10 @@ std::string fonts_dir();
                         "Shuffle at 5600 and an edge swipe at 8000, 10000 ms; ctlalbum, from album row 1's page: Add "
                         "to queue at 600, Play at 2200, an edge swipe at 4600 and Pause at 6400, 8200 ms; ctlsongs: a "
                         "drag up the list at 600 and down at 1800, Shuffle at 3000 and an edge swipe at 5200, 7000 ms; "
-                        "ctlbook: Audiobooks row 0 at 600 and Continue at 2200, 5200 ms; "
+                        "ctlbook: Audiobooks row 0 at 600 and Continue at 2200, 5200 ms; ctlmore, from an album's "
+                        "page: More at 600, the page beside at 2200, a drag of 40 px up the list at 3200, More at "
+                        "4200 and an edge swipe at 5600, 7200 ms; ctlmorelong, from album row 0's page: the first "
+                        "two, 3800 ms; "
                         "moreartist, from an artist's page, its actions opened by the app at 600 as in the next six: "
                         "Add to playlist at 2000, an edge swipe at 4000 and a tap beside at 6200, 8000 ms; morepick, "
                         "from album row 1's page: Add to playlist at 2000, a drag up the lists at 3200 and one of them "

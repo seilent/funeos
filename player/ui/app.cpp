@@ -27190,6 +27190,7 @@ void App::style_view_feed()
             v.lead = sheet_.lead;
             bool rail = (sheet_.value && at_top(PageId::Settings)) || style_few() || sheet_.more;
             v.acts = sheet_.more;
+            v.page_name = sheet_.more && more_own_;
             bool steps = rail && sheet_.value && !fd::row_steps(settings_.edit_key()).empty();
             v.mark = steps && menu_.mark() < 0 ? menu_.focus() : menu_.mark();
             int many = (int)v.words.size() - v.lead;

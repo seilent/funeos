@@ -72,6 +72,10 @@ constexpr int kNpSide = px_of(tok::rail_npCover), kHeroSide = px_of(tok::rail_ho
 
 constexpr Rect np_art() { return square(px_of(tok::rail_contentX0), px_of(tok::rail_npCoverY), kNpSide); }
 constexpr Rect hero_art() { return square(px_of(tok::rail_contentX0), px_of(tok::rail_homeCoverY), kHeroSide); }
+constexpr int kLowBase = hero_art().y1 + 28, kLowRise = 24;
+static_assert(kLowBase + px_of(tok::rail_homeSubLine) + px_of(tok::rail_homeSub) / 3 <=
+                  px_of(tok::rail_trackTop) + kLowRise,
+              "a page's two lines under its cover end over the rows' cut");
 constexpr int kRecentAcross = 3;
 constexpr Rect recent_rect(int end, int i)
 {
@@ -744,7 +748,7 @@ struct View {
     std::vector<int> part_item;
     int lead = 0, mark = -1, key = 0, fields = 0, edit = -1, level = 0, ask = -1, pin = 0, aim = -1;
     bool kb = false, fold = false, pick = false, rail = false, steps = false, scale = false, typed = false,
-         acts = false, choice = false;
+         acts = false, choice = false, page_name = false;
     std::vector<SetRow> sets;
     uint32_t under = 0, after = 0;
 };
@@ -1850,7 +1854,7 @@ private:
     static Rect big_cell(int slot, int top, int d);
     Act quest_event(const Event& e, int64_t now);
     struct PullRun {
-        bool ask = false, bare = false;
+        bool ask = false, bare = false, page_name = false;
         int64_t quit = -1, wipe = -1, bare_at = -1;
         bool on = false, arm = false, page = false, drag = false, down = false, rides = false,
              seen = false, fit = false, back = false, tap = false, scroll = false, laid = false, key = false,
@@ -1976,7 +1980,7 @@ private:
         uint64_t slot_id[kTextSlots] = {};
         std::shared_ptr<const View> view;
         std::shared_ptr<const SignModel> sign;
-        bool hot = false, bare = false;
+        bool hot = false, bare = false, name_off = false;
         uint32_t hot_ver = 0;
         mutable Boxes lines;
         mutable int ink_row[2] = {-1, -1}, ink_x[2] = {};
@@ -2788,6 +2792,16 @@ private:
     int pull_bar_pct(int x) const;
     void pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const;
     bool pull_track(int side) const;
+    bool rail_names(int side) const { return pr_.on && pr_.page_name && side == front_; }
+    static int rail_part(int d, int from, int to, int w)
+    {
+        return w * (std::clamp(d, from, to) - from) / (to - from);
+    }
+    static int low_rise(bool one)
+    {
+        return kLowBase - px_of(tok::rail_homeArtistBaseline) - (one ? px_of(tok::rail_homeSubLine) : 0);
+    }
+    void name_ops(Frame& f, uint16_t first, const Side& sd, const PullPose& p) const;
     bool pull_charges() const;
     PullCard pull_card(int64_t now) const;
     bool card_at(int x, int y, int64_t now) const;
@@ -2989,10 +3003,11 @@ private:
         double lean = 0, slide = 0;
     };
     static Tilt tilt_of(int d, int w);
-    void tilt_quad(Frame& f, Op o, const Tilt& t, bool tone) const;
+    static constexpr Rect kTiltCut{kScreen.x0, px_of(tok::rail_statusH), px_of(tok::rail_x0), kScreen.y1};
+    void tilt_quad(Frame& f, Op o, const Tilt& t, bool tone, Rect cut = kTiltCut) const;
     static bool trim_src(Op& o, Rect r, int dx);
     void slant(Frame& f, Op o, Rect r, double share, int w) const;
-    void tilt_fill(Frame& f, const Op& o, Rect r, const Tilt& t, bool tone) const;
+    void tilt_fill(Frame& f, const Op& o, Rect r, const Tilt& t, bool tone, Rect cut = kTiltCut) const;
     Op plain_op(int side, Rect at) const;
     bool comes() const { return running() && !sw_.on && !wipes(); }
     fx come_v(int64_t now) const;

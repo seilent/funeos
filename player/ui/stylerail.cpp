@@ -418,6 +418,8 @@ void Style::ops(Frame& f, uint16_t first, int64_t now, bool live) const
             side_ops(f, first, front_, kScreen, now, live);
             track_ops(f, first, now);
             bool bare = x1 >= px_of(tok::rail_x0) || (pull_track(front_) && press_.row < 0);
+            if (rail_names(front_))
+                top = std::clamp(ctl_top(sides_[front_]) + kCtlH, top, kScreen.y1);
             if (Op* o = bare ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + kOpNarrow))) {
                 o->src = {x1 - px_of(tok::rail_x0) + px_of(tok::rail_contentX1), top, x1, kScreen.y1};
                 o->rgb = roles_.dark;
@@ -607,7 +609,7 @@ void Style::side_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now,
     else if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpPage))) {
         bool list = page_still(side, now) && (ps == side || pose.fit) && (art_list(sd) || text_list(sd)) &&
                     !pl_[ps].stand();
-        int foot = list ? page_foot(sd) : band.y1;
+        int foot = list ? page_foot(sides_[ps]) : band.y1;
         o->layer = (uint16_t)(kStyP0 + ps);
         o->version = pl_[ps].ver;
         o->stand = pl_[ps].stand();
@@ -1284,6 +1286,7 @@ constexpr int kPullSide = kPullX1 - px_of(tok::rail_contentX0);
 constexpr fx kHeroPart = kOne / 100 * 55;
 constexpr int kHeroUnder = px_of(tok::rail_homeArtistBaseline) + px_of(tok::rail_homeSubLine) + kPullSide +
                            px_of(tok::rail_timesGap);
+constexpr int kNameOut = 200, kNameGap = 20, kLineIn = 80;
 constexpr int kPullLeast = 60, kPullPace = 20, kBedTap = 200, kPullCatch = 64, kPullTick = 16;
 constexpr int kPowerMs = ms_of(tok::input_knobHoldLongMs) - ms_of(tok::input_knobHoldMs),
               kPowerLag = 2 * ms_of(tok::rail_stripLag), kPowerLate = ms_of(tok::input_knobHoldMs);
@@ -2430,7 +2433,7 @@ void Style::pull_side(int64_t now)
     uint16_t id = 0;
     uint32_t v = 0;
     if (rest && (narrow_ < 0 || side_stale() || sides_[narrow_].narrow != kPullX1 ||
-                 sides_[narrow_].bare != pr_.bare))
+                 sides_[narrow_].bare != pr_.bare || sides_[narrow_].name_off != pr_.page_name))
         narrow_key(kPullX1);
     bool fit = pr_.fit ? still && narrow_ >= 0 && pl_[narrow_].keyed == pr_.fit_key
                        : rest && side_whole(narrow_, id, v);
@@ -2960,14 +2963,66 @@ void Style::pull_head_ops(Frame& f, uint16_t first, const Side& sd, const PullPo
                 {kScreen.x0, head, kScreen.x1, kScreen.y1});
         }
     };
-    if (sd.screen == (int)Screen::Album || sd.screen == (int)Screen::Playlist || (artist_side(sd) && sd.face_low)) {
+    bool hero = sd.screen == (int)Screen::Album || sd.screen == (int)Screen::Playlist ||
+                (artist_side(sd) && sd.face_low);
+    if (rail_names(side))
+        name_ops(f, first, sd, p);
+    if (hero && !rail_names(side)) {
         int x = px_of(tok::rail_homeTextX), to = x0 + (x - x0) * (kNpSide - p.d) / kNpSide;
         int top = px_of(tok::rail_homeCoverY);
         slide(kOpFly, kOpFlyRing, {x, top, x1, top + kHeroSlotH}, to, to - x, artist_side(sd) ? face_dy(sd) : 0);
-    } else if (art_list(sd) || text_list(sd)) {
+    } else if (!hero && (art_list(sd) || text_list(sd))) {
         if (Rect c = count_box(sd); !c.empty())
             slide(kOpLabelIn, kOpHeaderIn, c, c.x0 - p.d - px_of(tok::rail_trackTitleGap), -p.d);
     }
+}
+
+void Style::name_ops(Frame& f, uint16_t first, const Side& sd, const PullPose& p) const
+{
+    int side = (int)(&sd - sides_), dy = face_side(sd) ? face_dy(sd) : 0, x0 = px_of(tok::rail_contentX0);
+    Rect line[kLineRoles], cut = kTiltCut;
+    int n = page_boxes(sd, line, nullptr, line);
+    bool low = n && (!face_side(sd) || sd.face_low);
+    if (!n && !(line[0] = header_box(sd)).empty())
+        n = 1;
+    if (!n)
+        return;
+    cut.x1 -= p.d;
+    Rect all = line[0];
+    for (int i = 1; low && i < n; i++)
+        all = all.unite(line[i]);
+    if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFly))) {
+        o->src = Rect{all.x0, all.y0 + dy, all.x1, all.y1 + dy}.intersect(kTiltCut);
+        o->rgb = roles_.dark;
+    }
+    if (!f.add(OpKind::Group, (uint16_t)(first + kOpFlyRing)))
+        return;
+    auto put = [&](int id, Rect src, int x, int y, int d) {
+        Op o;
+        o.kind = OpKind::Quad;
+        o.id = (uint16_t)(first + id);
+        o.layer = (uint16_t)(kStyP0 + side);
+        o.version = pl_[side].ver;
+        o.stand = pl_[side].stand();
+        o.src = src;
+        o.xf = Xform::at(fx_int(x - src.x0), fx_int(y - src.y0));
+        if (d <= 0) {
+            o.clip = Rect{x, y, x + src.x1 - src.x0, y + src.y1 - src.y0}.intersect(cut);
+            if (Op* q = o.clip.empty() ? nullptr : f.add(OpKind::Quad, o.id))
+                *q = o;
+            return;
+        }
+        Tilt t = tilt_of(d, cut.x1);
+        if (d < cut.x1 && cut.x1 - x > t.slide)
+            tilt_quad(f, o, t, !roles_.dark, cut);
+    };
+    for (int i = 0; i < (low ? n : 1); i++)
+        put(i, line[i], line[i].x0 - p.d, line[i].y0 + dy, rail_part(p.d, 0, kNameOut + i * kNameGap, cut.x1));
+    for (int i = 1, up = low_rise(n < kLineRoles); low && i < n; i++) {
+        int in = rail_part(p.d, kLineIn + (i - 1) * kNameGap, px_of(tok::rail_x0) - kPullX0, cut.x1);
+        put(kLineRoles + i, line[i], x0 + cut.x1 - kPullX0, line[i].y0 + dy + up, cut.x1 - in);
+    }
+    f.add(OpKind::End, 0);
 }
 
 void Style::menu_head_ops(Frame& f, uint16_t first, const Side& sd, int64_t now) const
@@ -3270,6 +3325,7 @@ void Style::quest_step(int64_t now)
         pull_begin(now, true);
         pr_.key = pr_.seen = true;
         pr_.bare = nq_.value && !nq_.acts;
+        pr_.page_name = nq_.acts && nq_.v.page_name;
     }
     quest_take();
     pr_.ask = true;
@@ -4388,17 +4444,17 @@ void Style::slant(Frame& f, Op o, Rect r, double share, int w) const
         tilt_quad(f, o, t, true);
 }
 
-void Style::tilt_quad(Frame& f, Op o, const Tilt& t, bool tone) const
+void Style::tilt_quad(Frame& f, Op o, const Tilt& t, bool tone, Rect cut) const
 {
     int dark = tone ? 256 - (int)std::lround(256 * kTiltTone * std::sin(t.lean)) : 256;
     fx k = o.xf.scale;
     o.xf.x += (fx)std::lround(t.slide * kOne);
-    o.xf.hinge = fx_round(fx_div(fx_int(px_of(tok::rail_x0)) - o.xf.x, k));
+    o.xf.hinge = fx_round(fx_div(fx_int(cut.x1) - o.xf.x, k));
     o.xf.eye = fx_round(fx_div(fx_int(kPortraitH / 2) - o.xf.y, k));
     o.xf.d = fx_round(fx_div(fx_int(kTiltEye), k));
     o.xf.angle = -(fx)std::lround(t.lean * 180 / M_PI * kOne);
     o.sample = Sample::Linear;
-    o.clip = {kScreen.x0, px_of(tok::rail_statusH), px_of(tok::rail_x0), kScreen.y1};
+    o.clip = cut;
     if (o.layer == kStyMark) {
         uint32_t out = 0;
         for (int s = 0; s < 24; s += 8)
@@ -4415,7 +4471,7 @@ void Style::tilt_quad(Frame& f, Op o, const Tilt& t, bool tone) const
         *p = o;
 }
 
-void Style::tilt_fill(Frame& f, const Op& o, Rect r, const Tilt& t, bool tone) const
+void Style::tilt_fill(Frame& f, const Op& o, Rect r, const Tilt& t, bool tone, Rect cut) const
 {
     struct Cut {
         double off = 1e9, k = 1;
@@ -4448,7 +4504,7 @@ void Style::tilt_fill(Frame& f, const Op& o, Rect r, const Tilt& t, bool tone) c
     double dw = w - c.w * c.k, dh = h - c.h * c.k;
     for (int i = 0; i < n; i++) {
         Op q = o;
-        double x = n > 1 && wide ? dw * i / (n - 1) : r.x1 >= px_of(tok::rail_x0) ? dw : dw / 2;
+        double x = n > 1 && wide ? dw * i / (n - 1) : r.x1 >= cut.x1 ? dw : dw / 2;
         double y = n > 1 && !wide ? dh * i / (n - 1) : dh / 2;
         q.kind = OpKind::Quad;
         q.layer = kStyMark;
@@ -4458,7 +4514,7 @@ void Style::tilt_fill(Frame& f, const Op& o, Rect r, const Tilt& t, bool tone) c
         q.xf = Xform::at((fx)std::lround((r.x0 + x - kSolid.x0 * c.k) * kOne),
                          (fx)std::lround((r.y0 + y - kSolid.y0 * c.k) * kOne));
         q.xf.scale = k;
-        tilt_quad(f, q, t, tone);
+        tilt_quad(f, q, t, tone, cut);
     }
 }
 
@@ -6778,21 +6834,35 @@ void Style::ctl_ops(Frame& f, uint16_t first, int side, Rect view, int64_t now) 
         int x = ctl_x(side, i, now), cell = i == kCtlPlay && lit == i && ctl_feed_.playing ? kCtlPause : i;
         Rect at = square(x, y + pad, kCtlSide), m = ctl_rect(cell);
         fx hot = ctl_hot(side, i, now);
-        if (hot > 0)
-            if (Op* o = f.add(OpKind::Fill, first)) {
-                o->src = at.grow(kCtlSide / 2);
-                o->rgb = roles_.accent;
-                o->a = fx_round(fx_mul(fx_int(256), hot));
-                o->clip = row;
-            }
-        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + 1 + i))) {
-            o->layer = kStyMark;
-            o->version = mark_gen_;
-            o->src = m;
-            o->xf = Xform::at(fx_int(at.x0 - m.x0), fx_int(at.y0 - m.y0));
-            o->rgb = key_mix(lit == i ? roles_.key : roles_.light, roles_.on_accent, hot);
-            o->clip = row;
+        Op box, sign;
+        box.kind = OpKind::Fill;
+        box.id = first;
+        box.src = at.grow(kCtlSide / 2);
+        box.rgb = roles_.accent;
+        box.a = fx_round(fx_mul(fx_int(256), hot));
+        sign.kind = OpKind::Quad;
+        sign.id = (uint16_t)(first + 1 + i);
+        sign.layer = kStyMark;
+        sign.version = mark_gen_;
+        sign.src = m;
+        sign.xf = Xform::at(fx_int(at.x0 - m.x0), fx_int(at.y0 - m.y0));
+        sign.rgb = key_mix(lit == i ? roles_.key : roles_.light, roles_.on_accent, hot);
+        box.clip = sign.clip = row;
+        if (int d = i == kCtlMore && rail_names(side) ? pull_pose(side, now).d : 0; d > 0) {
+            Rect cut = row;
+            cut.x1 -= d;
+            Tilt t = tilt_of(rail_part(d, 0, kNameOut, cut.x1), cut.x1);
+            if (cut.x1 - box.src.x0 > t.slide && hot > 0)
+                tilt_fill(f, box, box.src, t, true, cut);
+            if (cut.x1 - at.x0 > t.slide)
+                tilt_quad(f, sign, t, true, cut);
+            continue;
         }
+        if (hot > 0)
+            if (Op* o = f.add(OpKind::Fill, box.id))
+                *o = box;
+        if (Op* o = f.add(OpKind::Quad, sign.id))
+            *o = sign;
     }
     f.add(OpKind::End, 0);
 }
@@ -7729,7 +7799,8 @@ void Style::col_page(Frame& f, uint16_t first, int side, Rect band, int64_t now,
 {
     const Side& sd = sides_[side];
     bool face = artist_side(sd);
-    int s = face ? -face_dy(sd) : col_scroll(sd, now), top = list_top(sd), foot = face ? face_end(sd) : cols_foot();
+    int s = face ? -face_dy(sd) : col_scroll(sd, now), top = list_top(sd);
+    int foot = face ? face_end(sd) + (sd.name_off ? kLowRise : 0) : cols_foot();
     uint16_t body = face ? kOpFaceBody : kOpHomeBody, under = face ? kOpFaceGround : kOpHomeGround;
     if (dev_side(sd))
         foot = top - std::abs(s);
@@ -9354,8 +9425,10 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now)
     Rect view{kScreen.x0, list_top(sd), px_of(tok::rail_x0), std::max(kScreen.y1, band.y1)}, rows = view;
     if (pins(sd))
         rows.y1 = notes_y1(sd);
+    if (album && rail_names(side))
+        view.y0 = rows.y0 = view.y0 + rail_part(pull_pose(side, now).d, 0, kLineIn, kLowRise);
     Rect ha = hero_art();
-    if (int d = album ? pull_pose(side, now).d : 0; d > 0)
+    if (int d = album && !rail_names(side) ? pull_pose(side, now).d : 0; d > 0)
         cell_ops(f, (uint16_t)(first + kOpAlbumCell), kCellAlbum,
                  square(ha.x0, ha.y0, kHeroSide * (kNpSide - d) / kNpSide), kScreen, 256);
     else if (album && meets(ha.y0, ha.y1) && !flown(side, ha))
@@ -11726,12 +11799,17 @@ void Style::paint_face(Canvas& c, const Side& sd) const
     if (!album_text(sd, name, albums, songs))
         return;
     int x0 = sd.face_low ? side_x(sd, px_of(tok::rail_homeTextX)) : px_of(tok::rail_contentX0), x1 = edge_of(sd);
+    if (sd.face_low && sd.name_off) {
+        hero_text(c, px_of(tok::rail_contentX0), low_rise(false), "", albums, songs, kHeroSlotW);
+        return;
+    }
     if (sd.face_low) {
         hero_text(c, x0, 0, name, albums, songs, x1 - x0);
         return;
     }
     np_line(kNpTitle, name, line, x1);
-    draw_line(c, kNpTitle, line, x0, px_of(tok::rail_npTitleBaseline), roles_.light, false);
+    if (!sd.name_off)
+        draw_line(c, kNpTitle, line, x0, px_of(tok::rail_npTitleBaseline), roles_.light, false);
     np_line(kTextValue, albums + ", " + songs, line, x1);
     draw_line(c, kTextValue, line, x0, px_of(tok::rail_npArtistBaseline), roles_.text2, false);
 }
@@ -11745,7 +11823,8 @@ void Style::paint_header(Canvas& c, const Side& sd) const
     int x0 = px_of(tok::rail_contentX0), x1 = edge_of(sd), base = px_of(tok::rail_headerBaseline);
     int cw = sign_page(sd) ? fonts_.width64(kHeaderCount, count.c_str())
                            : draw_line(c, kHeaderCount, count, x1, base, r.text2, true);
-    draw_line(c, kHeaderWord, header_fit(word, cw, x1), x0, base, r.light, false);
+    if (!sd.name_off)
+        draw_line(c, kHeaderWord, header_fit(word, cw, x1), x0, base, r.light, false);
     if (!count.empty() && !list_size(sd)) {
         bool art = art_list(sd);
         TextStyle none{Weight::StyleRegular, px_of(art ? tok::rail_artSub : tok::rail_textValue)};
@@ -11795,7 +11874,11 @@ void Style::paint_album(Canvas& c, const Side& sd) const
 {
     std::string title, artist, third;
     int x = side_x(sd, px_of(tok::rail_homeTextX));
-    if (album_text(sd, title, artist, third))
+    if (!album_text(sd, title, artist, third))
+        return;
+    if (sd.name_off)
+        hero_text(c, px_of(tok::rail_contentX0), low_rise(artist.empty()), "", artist, third, kHeroSlotW);
+    else
         hero_text(c, x, 0, title, artist, third, edge_of(sd) - x);
 }
 

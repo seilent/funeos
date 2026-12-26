@@ -16,6 +16,8 @@ namespace fd {
 
 namespace {
 
+constexpr int32_t kWakeUs = 100;
+
 std::string digits(const std::string& v)
 {
     return v.find_first_not_of("0123456789") == std::string::npos ? v : std::string();
@@ -125,6 +127,7 @@ void CpuBoost::tick(int64_t now, bool drawing)
             log_info("funeos: cpu boost on, %s min %s\n", p.name.c_str(), v.c_str());
         }
         held_ = !on_;
+        awake(on_);
         return;
     }
     if constexpr (board::kBoostMotionOnly)
@@ -147,6 +150,31 @@ void CpuBoost::off()
         on_ = true;
     }
     stuck_ = on_;
+    awake(false);
+}
+
+void CpuBoost::awake(bool on)
+{
+    if constexpr (*board::kBoostWakeNode != '\0') {
+        if (on == (wake_fd_ >= 0) || (on && wake_gone_))
+            return;
+        if (!on) {
+            ::close(wake_fd_);
+            wake_fd_ = -1;
+            return;
+        }
+        errno = 0;
+        wake_fd_ = ::open(board::kBoostWakeNode, O_WRONLY | O_CLOEXEC);
+        if (wake_fd_ >= 0 && ::write(wake_fd_, &kWakeUs, sizeof kWakeUs) == (ssize_t)sizeof kWakeUs)
+            return;
+        fprintf(stderr, "funeos: cpu boost: %s: %s, the cores may sleep deep in a motion\n", board::kBoostWakeNode,
+                strerror(errno ? errno : EIO));
+        if (wake_fd_ >= 0)
+            ::close(wake_fd_);
+        wake_fd_ = -1;
+        wake_gone_ = true;
+        errors_++;
+    }
 }
 
 void CpuBoost::hold(int64_t now, bool on)

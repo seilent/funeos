@@ -142,6 +142,7 @@ constexpr bool kBoostMotionOnly = true;
 constexpr bool kBoostAtInput = true;
 constexpr std::array<const char*, 1> kBoostPolicies{"/sys/devices/system/cpu/cpu0/cpufreq"};
 constexpr uint32_t kBoostKhz = 0;
+constexpr const char* kBoostWakeNode = "";
 constexpr const char* kGpuFloorNode = "";
 constexpr uint64_t kGpuFloorHz = 0;
 constexpr uint64_t kGpuFloorRestHz = 0;

@@ -166,12 +166,14 @@ constexpr bool kFontCopyLock = false;
 constexpr bool kFontDataCopy = true;
 constexpr size_t kRasterRange = 1085440;
 constexpr size_t kRasterTouch = 274432;
-constexpr bool kCpuBoost = false;
+constexpr bool kCpuBoost = true;
 constexpr bool kBoostMovesOnly = false;
-constexpr bool kBoostMotionOnly = false;
+constexpr bool kBoostMotionOnly = true;
 constexpr bool kBoostAtInput = false;
-constexpr std::array<const char*, 0> kBoostPolicies{};
+constexpr std::array<const char*, 2> kBoostPolicies{"/sys/devices/system/cpu/cpufreq/policy0",
+                                                    "/sys/devices/system/cpu/cpufreq/policy4"};
 constexpr uint32_t kBoostKhz = 0;
+constexpr const char* kBoostWakeNode = "/dev/cpu_dma_latency";
 constexpr const char* kGpuFloorNode = "/sys/class/devfreq/5900000.qcom,kgsl-3d0";
 constexpr uint64_t kGpuFloorHz = 785000000;
 constexpr uint64_t kGpuFloorRestHz = 320000000;

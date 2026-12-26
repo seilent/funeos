@@ -103,7 +103,7 @@ cnodes() {
   for D in /sys/class/tty/ttyHS0 /sys/class/bt-dev/btpower /sys/class/dma_heap/qcom,system-uncached \
     /sys/class/dma_heap/system /sys/class/misc/ashmem /sys/class/audio-pkt/aud_pasthru_adsp \
     /sys/class/msm_audio_ion/msm_audio_ion /sys/class/msm_audio_ion_cma/msm_audio_ion_cma /sys/class/misc/device-mapper \
-    /sys/class/kgsl/kgsl-3d0; do
+    /sys/class/misc/cpu_dma_latency /sys/class/kgsl/kgsl-3d0; do
     [ -e $D/dev ] || continue
     case "$D" in
       */dma_heap/*) T=/dev/dma_heap/${D##*/} ;;
@@ -205,6 +205,17 @@ clock() {
     esac
   done
   $B date -s @$((S + O)) > /dev/null 2>&1 || log "clock not set to @$((S + O))"
+}
+cpurest() {
+  I=0
+  while [ $I -lt 60 ] && [ -z "$($B cat /tmp/funeos/funeos.home 2> /dev/null)" ]; do
+    $B sleep 1
+    I=$((I + 1))
+  done
+  for P in /sys/devices/system/cpu/cpufreq/policy*; do
+    echo schedutil > $P/scaling_governor || log "cpu governor not set on ${P##*/}"
+  done
+  echo 0 > /sys/devices/system/cpu/qcom_lpm/parameters/sleep_disabled || log "cpu idle states not turned on"
 }
 usbdebug() {
   F=$UD/funeos/settings.ini
@@ -498,6 +509,7 @@ if [ $RS = 1 ]; then
   $B chroot $UD/rootfs /start < /dev/null > $UD/rootfs.log 2>&1 &
   SP=$!
   log "rootfs start $SP"
+  cpurest &
   if [ -n "$SUF" ]; then
     slotmark $SP $SUF &
   else

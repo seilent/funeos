@@ -113,6 +113,7 @@ trait kBoostMotionOnly 1
 trait kBoostAtInput 0
 trait kBoostPolicies {"/sys/devices/system/cpu/cpufreq/policy0","/sys/devices/system/cpu/cpufreq/policy4"}
 trait kBoostKhz 1200000
+trait kBoostWakeNode ""
 trait kGpuFloorNode "/sys/class/devfreq/ffa30000.rogue-g6110"
 trait kGpuFloorHz 576000000
 trait kGpuFloorRestHz 200000000

@@ -2936,7 +2936,8 @@ void Fonts::run()
         busy_ = jobs_[(size_t)i];
         jobs_.erase(jobs_.begin() + i);
         busy_on_ = true;
-        busy_nice_ = busy_.need == Need::Warm || direct_key(busy_.key) || busy_.arm || busy_.low;
+        busy_nice_ = busy_.need == Need::Warm || (busy_.need != Need::Hold && direct_key(busy_.key)) || busy_.arm ||
+                     busy_.low;
         job_need_ = (int)busy_.need;
         job_key_ = busy_.key;
         uint64_t k = busy_.key;

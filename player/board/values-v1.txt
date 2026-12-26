@@ -125,7 +125,7 @@ trait kUiRt 0
 trait kOutPace 0
 trait kWordResident 1
 trait kWordColor 0
-trait kWordNamed 0
+trait kWordNamed 1
 trait kMoveMaskResident 1
 trait kPressArriveHome 1
 trait kTilePrewarm 0

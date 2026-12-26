@@ -17,6 +17,7 @@ trait kFrameBudgetUs 0
 trait kDisplay Drm
 trait kOutputW 750
 trait kOutputH 1334
+trait kInkColsUs 2000
 trait kHosted 0
 trait kInputTouch {"goodix-ts"}
 trait kInputKeys "gpio-keys"

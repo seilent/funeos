@@ -62,7 +62,16 @@ uint32_t tag(const Op& o) { return (uint32_t)o.kind << 16 | o.id; }
 
 Rect sampled(const Op& o, Rect r) { return xform_bounds(o.xf, o.sample == Sample::Linear ? r.grow(1) : r); }
 
-Rect geom(const Op& o) { return (o.kind == OpKind::Quad ? sampled(o, o.src) : o.src).intersect(o.clip); }
+#ifdef FD_RESCUE
+constexpr bool turned(const Op&) { return false; }
+#else
+bool turned(const Op& o) { return o.kind == OpKind::Strip && o.xf.angle != 0; }
+#endif
+
+Rect geom(const Op& o)
+{
+    return (o.kind == OpKind::Quad || turned(o) ? sampled(o, o.src) : o.src).intersect(o.clip);
+}
 
 Rect chain(const Frame& f, Rect b, const int* g, int depth)
 {
@@ -592,10 +601,9 @@ MapsForms maps_forms(FrameScratch& sc, const LayerRef& l, uint32_t ground)
     return fm;
 }
 
-bool ground_trims(const LayerRef& l, uint32_t ground)
-{
-    return !l.mask && !l.secret && LiveF::pack(l.key) == LiveF::pack(ground);
-}
+bool ground_keyed(const LayerRef& l, uint32_t ground) { return LiveF::pack(l.key) == LiveF::pack(ground); }
+
+bool ground_trims(const LayerRef& l, uint32_t ground) { return !l.mask && !l.secret && ground_keyed(l, ground); }
 
 bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc, const Band* band,
                const ColSpan* skip, uint32_t ground, bool bare)
@@ -604,7 +612,7 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
     if (xf.swivel)
         return false;
     bool copy = q.copy && l.fmt == LayerFmt::Masked, masked = l.fmt == LayerFmt::Masked && l.mask && !copy,
-         solid = l.fmt == LayerFmt::Solid;
+         solid = l.fmt == LayerFmt::Solid, known = copy && q.known;
     if (!masked && !copy && !opaque_fmt(l.fmt))
         return false;
     if (toned(q) &&
@@ -653,11 +661,12 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
         runs.zeros = sc.zeros;
         runs.prefetch = sc.prefetch;
         runs.zero_pairs = sc.zero_pairs;
-        runs.under = bare ? &ground : nullptr;
-        const InkCols* ink = masked                            ? ink_cols_of(sc, l, s.y0 - l.oy, s.y1 - l.oy)
-                             : bare && ground_trims(l, ground) ? ink_cols_of(sc, l)
-                                                               : nullptr;
-        const InkCols::Band* b = ink ? ink->band(s.y0 - l.oy, s.y1 - l.oy) : nullptr;
+        runs.under = bare || known ? &ground : nullptr;
+        bool trims = known ? ground_keyed(l, ground) : bare && ground_trims(l, ground);
+        const InkCols* ink = masked && !l.landed ? ink_cols_of(sc, l, s.y0 - l.oy, s.y1 - l.oy)
+                             : masked || trims   ? ink_cols_of(sc, l)
+                                                 : nullptr;
+        const InkCols::Band* b = ink ? ink->band(s.y0 - l.oy, s.y1 - l.oy, s.x0 - l.ox, s.x1 - l.ox) : nullptr;
         bool owed = b && b->owed;
         if (owed)
             b = nullptr;
@@ -1090,7 +1099,7 @@ const ColSpan* cover_of(const Frame& f, int i, const Op& q, const LayerRef& l, c
         const InkCols::Band* b = nullptr;
         if (lj.fmt == LayerFmt::Masked) {
             const InkCols* ink = ink_cols_of(sc, lj);
-            b = ink ? ink->band(s.y0 - lj.oy, s.y1 - lj.oy) : nullptr;
+            b = ink ? ink->band(s.y0 - lj.oy, s.y1 - lj.oy, s.x0 - lj.ox, s.x1 - lj.ox) : nullptr;
             if (!b || b->owed || b->solid.empty())
                 continue;
         }
@@ -1529,7 +1538,7 @@ bool copy_covers(const Op& q, const LayerRef& l, Rect c)
 
 bool strip_wide(const Op& o, Rect clip, Rect& p)
 {
-    if (o.kind != OpKind::Strip)
+    if (o.kind != OpKind::Strip || turned(o))
         return false;
     p = o.src.intersect(o.clip.intersect(kScreen)).intersect(clip);
     return !p.empty() && p.x0 <= clip.x0 && p.x1 >= clip.x1;
@@ -3213,6 +3222,119 @@ int held_page(const Frame& f, int i, int end, Tgt& t, Rect oc, const FrameSource
     return end;
 }
 
+#ifndef FD_RESCUE
+int turned_end(const Frame& f, int first, const Tgt& t)
+{
+    int i = first;
+    if (t.m || t.s.w != kPortraitW || t.s.h != kPortraitH)
+        return i;
+    for (; i < f.n && turned(f.ops[i]); i++) {
+        const Op &o = f.ops[i], &lead = f.ops[first];
+        const Xform& xf = o.xf;
+        bool px_whole = (xf.x & (kOne - 1)) == 0 && (xf.y & (kOne - 1)) == 0;
+        if (o.over_of || xf.hom || xf.swivel || xf.d <= 0 || !xf.front() || xf.scale != kOne || !px_whole ||
+            xf != lead.xf || o.src.x0 != lead.src.x0 || o.src.x1 != lead.src.x1 || !covers(o.clip, kScreen))
+            break;
+    }
+    return i;
+}
+
+void turned_ground(const Frame& f, Canvas& c, const FrameSources& src, const Plan& pl, FrameScratch& sc, int first,
+                   int end, bool inked)
+{
+    prof::Scope ps(prof::Ground);
+    struct Run {
+        int x0, x1;
+        Pix v;
+    };
+    const Op& lead = f.ops[first];
+    Surface d = c.surface();
+    Rect clip = c.clip().intersect(d.rect()), all;
+    int h = d.h;
+    Pix g = LiveF::pack(f.ground);
+    std::vector<Pix>& px = sc.row_g;
+    std::vector<int16_t>& run = sc.col_q;
+    px.assign((size_t)h, g);
+    run.assign((size_t)h, 0);
+    for (int i = first; i < end; i++) {
+        const Op& o = f.ops[i];
+        all = all.unite(o.src);
+        for (int y = std::max(o.src.y0, 0); y < std::min(o.src.y1, h); y++) {
+            uint32_t rgb = 0;
+            int ra = 0;
+            if (src.strip(o.layer, y, rgb, ra))
+                px[(size_t)y] = tint_blend(g, LiveF::pack(rgb), ra * o.a / 256);
+        }
+    }
+    for (size_t y = 1; y < (size_t)h; y++)
+        run[y] = (int16_t)(run[y - 1] + (px[y] != px[y - 1]));
+    int xa = d.w, xb = 0;
+    turn_reach(lead.xf, all, clip, xa, xb);
+    const TurnCol* cols = turn_of(sc, lead.xf, d.w, h, xa, xb);
+    auto off = [&](int x) { return cols[x].n <= 0 || cols[x].src < lead.src.x0 || cols[x].src >= lead.src.x1; };
+    while (xa < xb && off(xa))
+        xa++;
+    while (xa < xb && off(xb - 1))
+        xb--;
+    if (xa >= xb)
+        xa = xb = clip.x1;
+    auto row_at = [&](int x, int y) {
+        const TurnCol& k = cols[x];
+        int j = y - k.y0;
+        return j < 0 ? -1 : j >= k.n ? h : (int)((k.acc + (uint32_t)j * k.step) >> kFxBits);
+    };
+    auto run_of = [&](int r) { return r < 0 || r >= h ? r : (int)run[(size_t)r]; };
+    std::vector<Run> row;
+    auto put = [&](int x0, int x1, Pix v) {
+        if (x0 >= x1)
+            return;
+        if (!row.empty() && row.back().v == v)
+            row.back().x1 = x1;
+        else
+            row.push_back({x0, x1, v});
+    };
+    for (int y = clip.y0; y < clip.y1; y++) {
+        if (pl.cover && sc.row_cover[(size_t)y])
+            continue;
+        row.clear();
+        put(clip.x0, xa, g);
+        int last = xa < xb ? run_of(row_at(xb - 1, y)) : 0;
+        for (int x = xa; x < xb;) {
+            int r = row_at(x, y), at = run_of(r), e = xb;
+            if (at != last) {
+                int lo = x;
+                e = xb - 1;
+                while (e - lo > 1) {
+                    int mid = (lo + e) / 2;
+                    (run_of(row_at(mid, y)) == at ? lo : e) = mid;
+                }
+            }
+            put(x, e, r < 0 || r >= h ? g : px[(size_t)r]);
+            x = e;
+        }
+        put(xb, clip.x1, g);
+        auto fill = [&](int x0, int x1, Pix v) {
+            if (x0 < x1)
+                kern::fill_lines(d.px + d.index(x0, y), v, x1 - x0);
+        };
+        if (inked) {
+            int i0 = sc.inked.x0[(size_t)y], i1 = sc.inked.x1[(size_t)y];
+            for (const Run& k : row)
+                fill(k.v == g ? std::max(k.x0, i0) : k.x0, k.v == g ? std::min(k.x1, i1) : k.x1, k.v);
+            continue;
+        }
+        auto wide = std::max_element(row.begin(), row.end(),
+                                     [](const Run& p, const Run& q) { return p.x1 - p.x0 < q.x1 - q.x0; });
+        if (wide == row.end())
+            continue;
+        fill(clip.x0, clip.x1, wide->v);
+        for (const Run& k : row)
+            if (k.v != wide->v)
+                fill(k.x0, k.x1, k.v);
+    }
+}
+#endif
+
 void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip, const FrameSources& src,
                 FrameScratch& sc, size_t used, int level, int first, bool& ok, const Plan* pl)
 {
@@ -3529,6 +3651,18 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
 #ifdef FD_RESCUE
         cut_path(o);
         continue;
+#else
+        if (turned(o)) {
+            if (first >= 0 && i < turned_end(f, first, t))
+                continue;
+            ok = false;
+            if (!sc.strip_said) {
+                sc.strip_said = true;
+                fprintf(stderr, "funeos: frame strip unread: op %d id %u turns and is not the ground\n", i,
+                        (unsigned)o.id);
+            }
+            continue;
+        }
 #endif
         Rect p = r.intersect(c.clip());
         bool lead = pl && i < pl->lead, fused = lead && pl->fuse, owned = lead && pl->own;
@@ -3554,6 +3688,12 @@ void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, Plan& pl, F
 {
     if (!pl.ground)
         return;
+#ifndef FD_RESCUE
+    if (int end = turned_end(f, first, Tgt{c.surface(), c.mask(), c.clip()}); end > first) {
+        turned_ground(f, c, src, pl, sc, first, end, inked);
+        return;
+    }
+#endif
     Rect clip = c.clip();
     int strips[Frame::kOps], n = 0, depth = 0;
     for (int i = pl.fold ? pl.lead : 0; i < f.n; i++) {
@@ -3562,7 +3702,7 @@ void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, Plan& pl, F
             depth++;
         else if (o.kind == OpKind::End)
             depth -= depth > 0;
-        else if (depth == 0 && o.kind == OpKind::Strip && o.a >= 256 && !o.over_of) {
+        else if (depth == 0 && o.kind == OpKind::Strip && o.a >= 256 && !o.over_of && !turned(o)) {
             Rect p = o.src.intersect(o.clip).intersect(kScreen).intersect(clip);
             if (!p.empty() && p.x0 <= clip.x0 && p.x1 >= clip.x1)
                 strips[n++] = i;
@@ -3847,8 +3987,8 @@ bool Op::same(const Op& o) const
            xf == o.xf && a == o.a && same_rect(clip, o.clip) && sample == o.sample && blend == o.blend &&
            rgb == o.rgb && gain == o.gain && lift == o.lift && post_a == o.post_a && post_v == o.post_v &&
            frozen == o.frozen && part == o.part && rest == o.rest && join == o.join && copy == o.copy &&
-           covers == o.covers && cut == o.cut && level == o.level && area == o.area && over_of == o.over_of &&
-           stand == o.stand;
+           known == o.known && covers == o.covers && cut == o.cut && level == o.level && area == o.area &&
+           over_of == o.over_of && stand == o.stand;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }
@@ -4427,6 +4567,15 @@ void cols_band(const InkCols& t, InkCols::Band& b, const LayerRef& l, std::vecto
         key_band(b, l.s, (Pix)t.key);
 }
 
+bool solid_full(const InkCols::Band& b, const LayerRef& l)
+{
+    for (size_t x = 0; x < b.solid.size(); x++)
+        for (int y = b.solid[x].y0; y < b.solid[x].y1; y++)
+            if (l.mask[(size_t)y * l.s.stride + x] != 255)
+                return false;
+    return true;
+}
+
 const InkCols* ink_cols_in(FrameScratch& sc, std::unique_ptr<InkCols>& slot, const LayerRef& l, int y0, int y1)
 {
     if (!slot || !slot->matches(l, l.gen))
@@ -4453,7 +4602,8 @@ const InkCols* ink_cols_in(FrameScratch& sc, std::unique_ptr<InkCols>& slot, con
             fresh.x1 = b.x1;
             cols_band(t, fresh, l, open);
             sc.checked_rows += (uint32_t)(b.y1 - b.y0);
-            if (fresh.ink == b.ink && fresh.solid == b.solid && fresh.spans == b.spans && fresh.nspan == b.nspan &&
+            bool solid = l.landed ? solid_full(b, l) : fresh.solid == b.solid;
+            if (fresh.ink == b.ink && solid && fresh.spans == b.spans && fresh.nspan == b.nspan &&
                 fresh.runs == b.runs && fresh.nrun == b.nrun && fresh.full == b.full)
                 continue;
             bad += (uint32_t)(b.y1 - b.y0);
@@ -4600,7 +4750,7 @@ int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1)
         return 0;
     const InkCols* k = sc.leave_cols.get();
     if (k && k->matches(l, l.gen) && k->spans == sc.spans && k->runs == sc.runs && k->bands.size() == 1 &&
-        k->band(y0, y1))
+        k->band(y0, y1, 0, l.s.w))
         return 1;
     sc.leave_cols.reset();
     size_t w = (size_t)l.s.w, tw = (size_t)kPortraitW,
@@ -5253,7 +5403,8 @@ void ink_write(const Frame& f, const Tgt& t, FrameScratch& sc, bool held)
         const Op& o = f.ops[i];
         if (o.kind == OpKind::End)
             continue;
-        Rect b = (o.kind == OpKind::Quad ? op_bounds(o) : o.src).intersect(o.clip).intersect(kScreen).intersect(clip);
+        Rect b = (o.kind == OpKind::Quad || turned(o) ? op_bounds(o) : o.src).intersect(o.clip).intersect(kScreen);
+        b = b.intersect(clip);
         for (int y = b.y0; y < b.y1; y++) {
             k.x0[(size_t)y] = (int16_t)std::min((int)k.x0[(size_t)y], b.x0);
             k.x1[(size_t)y] = (int16_t)std::max((int)k.x1[(size_t)y], b.x1);

@@ -17,6 +17,7 @@ trait kFrameBudgetUs 16240
 trait kDisplay Fbdev
 trait kOutputW 360
 trait kOutputH 480
+trait kInkColsUs 2000
 trait kHosted 0
 trait kInputTouch {"GT9XX"}
 trait kInputKeys "gpio-keys"

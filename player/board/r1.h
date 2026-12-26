@@ -20,6 +20,7 @@ constexpr bool kFbRotated = false;
 constexpr bool kFbFlip = true;
 constexpr bool kFbTe = false;
 constexpr uint32_t kFrameBudgetUs = 14800;
+constexpr uint32_t kInkColsUs = 1200;
 constexpr Display kDisplay = Display::Fbdev;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;

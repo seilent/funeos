@@ -17,6 +17,7 @@ trait kFrameBudgetUs 14800
 trait kDisplay Fbdev
 trait kOutputW 480
 trait kOutputH 800
+trait kInkColsUs 1200
 trait kHosted 0
 trait kInputTouch {"hyn_ts"}
 trait kInputKeys "md-gpio-keys"

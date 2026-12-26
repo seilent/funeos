@@ -460,6 +460,13 @@ struct OverKnown {
     void operator()(uint16_t& d, const PartRow<uint16_t>& r, int c) const { d = to(r.p[c]); }
 };
 
+template <class F> struct OverGround {
+    using T = typename F::T;
+    T g;
+    int a;
+    void operator()(T& d, const PartRow<T>& r, int c) const { d = F::blend(g, r.p[c], a); }
+};
+
 template <class T, class W, class Z, class Px>
 void part_two(T* col, size_t ds, const TurnCol* k, int sy, int ey, const PartRow<T>* rows, W, Z, uint32_t& skipped,
               Px px)
@@ -537,7 +544,7 @@ inline uint32x4_t gather4(const uint32_t* s, uint32x4_t at)
 }
 
 void part_four(uint32_t* col, size_t ds, const uint32_t* s, uint32_t stride, uint32_t base, const TurnCol* k, int sy,
-               int ey, int a)
+               int ey, int a, const uint32_t* under)
 {
     uint32_t lo[4], len[4], b[4], st[4], at[4];
     int u0 = ey, u1 = sy, c0 = sy, c1 = ey;
@@ -569,16 +576,11 @@ void part_four(uint32_t* col, size_t ds, const uint32_t* s, uint32_t stride, uin
         for (int y = from; y < to; y++, d += ds, acc = vaddq_u32(acc, vst)) {
             uint32x4_t off = vmlaq_n_u32(vat, vshrq_n_u32(acc, kFxBits), stride);
             if constexpr (decltype(full)::value) {
-                uint32x4_t v = gather4(s, off);
-                if constexpr (decltype(mix)::value)
-                    v = blend4(vld1q_u32(d), v, (uint32_t)a);
-                vst1q_u32(d, v);
+                vst1q_u32(d, mix(gather4(s, off), d));
             } else {
                 uint32x4_t in = vcltq_u32(vsubq_u32(vdupq_n_u32((uint32_t)y), vlo), vlen);
-                uint32x4_t v = gather4(s, vandq_u32(off, in)), o = vld1q_u32(d);
-                if constexpr (decltype(mix)::value)
-                    v = blend4(o, v, (uint32_t)a);
-                vst1q_u32(d, vbslq_u32(in, v, o));
+                uint32x4_t v = mix(gather4(s, vandq_u32(off, in)), d);
+                vst1q_u32(d, vbslq_u32(in, v, vld1q_u32(d)));
             }
         }
     };
@@ -588,9 +590,11 @@ void part_four(uint32_t* col, size_t ds, const uint32_t* s, uint32_t stride, uin
         rows(c1, u1, std::false_type{}, mix);
     };
     if (a >= 256)
-        all(std::false_type{});
+        all([](uint32x4_t v, const uint32_t*) { return v; });
+    else if (under)
+        all([g = vdupq_n_u32(*under), a](uint32x4_t v, const uint32_t*) { return blend4(g, v, (uint32_t)a); });
     else
-        all(std::true_type{});
+        all([a](uint32x4_t v, const uint32_t* p) { return blend4(vld1q_u32(p), v, (uint32_t)a); });
 }
 #endif
 
@@ -727,6 +731,8 @@ void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, u
         }
     };
     auto opaque = [&](const Lane* ls, int n) {
+        const uint32_t* under = runs && a < 256 ? runs->under : nullptr;
+        T g = under ? F::pack(*under) : T{};
 #if defined(__aarch64__)
         if constexpr (std::is_same_v<F, X888>) {
             auto lead = [&](const TurnCol* wk, Rect b, int sy, int ey) {
@@ -734,23 +740,28 @@ void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, u
                 for (; x + 4 <= b.x1; x += 4) {
                     if (pre && !((x - b.x0) % kPrefCols))
                         ahead(wk, b, x, sy, ey);
-                    part_four(dst.px + x, ds, src.px, (uint32_t)stride, (uint32_t)(r0 * stride), wk + x, sy, ey, a);
+                    part_four(dst.px + x, ds, src.px, (uint32_t)stride, (uint32_t)(r0 * stride), wk + x, sy, ey, a,
+                              under ? &g : nullptr);
                 }
                 return x;
             };
             if (a >= 256)
                 each(ls, n, copy, lead, std::false_type{}, std::false_type{});
+            else if (under)
+                each(ls, n, OverGround<F>{g, a}, lead, std::false_type{}, std::false_type{});
             else
                 each(ls, n, [a](T& d, const Row& r, int c) { d = F::blend(d, r.p[c], a); }, lead, std::false_type{},
                      std::false_type{});
             return;
         }
 #endif
-        if constexpr (std::is_same_v<F, R565>)
-            if (runs && runs->under && a < 256) {
-                go(ls, n, OverKnown{toward565(F::pack(*runs->under), 32 - alpha5(a))}, std::false_type{});
-                return;
-            }
+        if (under) {
+            if constexpr (std::is_same_v<F, R565>)
+                go(ls, n, OverKnown{toward565(g, 32 - alpha5(a))}, std::false_type{});
+            else
+                go(ls, n, OverGround<F>{g, a}, std::false_type{});
+            return;
+        }
         with_opaque([&](auto px) { go(ls, n, px, std::false_type{}); });
     };
     auto masked = [&](const Lane* ls, int n) {

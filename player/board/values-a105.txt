@@ -17,6 +17,7 @@ trait kFrameBudgetUs 15150
 trait kDisplay Drm
 trait kOutputW 720
 trait kOutputH 1280
+trait kInkColsUs 2000
 trait kHosted 0
 trait kInputTouch {"himax-touchscreen"}
 trait kInputKeys "gpio-keys"

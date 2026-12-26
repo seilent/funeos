@@ -74,7 +74,8 @@ bool joins(const Op& n, const Op& o)
 {
     if (n.kind != OpKind::Quad || n.layer != o.layer || n.level != o.level || n.xf != o.xf || n.a != o.a ||
         n.sample != o.sample || n.blend != o.blend || n.frozen != o.frozen || n.gain != o.gain || n.lift != o.lift ||
-        n.post_a != o.post_a || n.post_v != o.post_v || !same(n.clip, o.clip))
+        n.post_a != o.post_a || n.post_v != o.post_v || n.copy != o.copy || n.known != o.known ||
+        !same(n.clip, o.clip))
         return false;
     Rect a = o.src, b = n.src;
     return (a.y0 == b.y0 && a.y1 == b.y1 && (a.x1 == b.x0 || b.x1 == a.x0)) ||
@@ -393,9 +394,9 @@ struct Lower {
 
     template <class P> Rect extent(P&, const Op& o, const double* gm, fx dx, fx dy) const
     {
-        if (o.kind == OpKind::Strip)
+        if (o.kind == OpKind::Strip && o.xf.angle == 0)
             return mapped(gm, shifted(o.src, dx, dy));
-        if (o.kind != OpKind::Quad || o.src.empty())
+        if ((o.kind != OpKind::Quad && o.kind != OpKind::Strip) || o.src.empty())
             return kNoClip;
         Xform q = o.xf;
         q.x += dx;
@@ -885,7 +886,8 @@ struct Lower {
         if (at >= i1)
             return false;
         const Op& o = f.ops[at];
-        bool dim = (o.kind == OpKind::Fill && !o.layer) || (o.kind == OpKind::Strip && o.a >= 256);
+        bool dim = (o.kind == OpKind::Fill && !o.layer) ||
+                   (o.kind == OpKind::Strip && o.a >= 256 && o.xf.angle == 0);
         return dim && same(o.src, q.src) && same(o.clip, q.clip);
     }
 

@@ -17,6 +17,7 @@ trait kFrameBudgetUs 15950
 trait kDisplay Drm
 trait kOutputW 1080
 trait kOutputH 1920
+trait kInkColsUs 2000
 trait kHosted 0
 trait kInputTouch {"shtsc","synaptics_dsx"}
 trait kInputKeys "rk29-keypad"

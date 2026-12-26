@@ -45,6 +45,7 @@ struct Op {
     bool area = false;
     bool covers = false;
     bool cut = false;
+    bool known = false;
     int level = 0;
 
     bool same(const Op& o) const;
@@ -194,7 +195,8 @@ struct LayerRef {
     LayerBind bind = LayerBind::None;
     bool over = false;
     uint8_t level = 0;
-    bool pieces = false, copy = false, stale_ok = false, strip = false, move = false, part_copy = false;
+    bool pieces = false, copy = false, stale_ok = false, strip = false, move = false,
+         part_copy = false, landed = false;
     int band0 = 0, bands = 0;
     uint32_t band_ver[3] = {};
 };
@@ -220,10 +222,10 @@ struct InkCols {
         return px == l.s.px && mask == l.mask && w == l.s.w && h == l.s.h && stride == l.s.stride &&
                key == (uint32_t)LiveF::pack(l.key) && gen == g;
     }
-    const Band* band(int y0, int y1) const
+    const Band* band(int y0, int y1, int x0, int x1) const
     {
         for (const Band& b : bands)
-            if (b.y0 == y0 && b.y1 == y1)
+            if (b.y0 == y0 && b.y1 == y1 && b.x0 <= x0 && b.x1 >= x1)
                 return &b;
         return nullptr;
     }
@@ -471,7 +473,7 @@ struct FrameScratch {
     const void* scrim_store = nullptr;
     std::vector<uint8_t> scrim_rows;
     uint32_t scrim_ver = 0, scrim_gen = 0, scrim_seen_ver = 0, scrim_seen_gen = 0;
-    bool scrim_used = false, pan_said = false, depth_said = false;
+    bool scrim_used = false, pan_said = false, depth_said = false, strip_said = false;
     uint32_t row_builds = 0, turn_builds = 0, map_builds = 0, scrim_builds = 0, scrim_hits = 0, flat_builds = 0;
     uint32_t copy_direct = 0, inplace = 0;
     uint32_t mip_inplace = 0, mip_builds = 0, mip_redraws = 0, mip_hits = 0;

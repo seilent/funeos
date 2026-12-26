@@ -71,6 +71,7 @@ constexpr size_t kTilesLow = 0;
 constexpr long kTilesFreeKb = 0;
 constexpr uint32_t kImageInstallSeq = 0;
 constexpr int kFrameOps = 96;
+constexpr uint32_t kInkColsUs = 2000;
 constexpr long kGlBufKb = 0;
 constexpr SetupForm kSetupForm = SetupForm::None;
 constexpr bool kReader = false;

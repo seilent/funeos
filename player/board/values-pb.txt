@@ -17,6 +17,7 @@ trait kFrameBudgetUs 0
 trait kDisplay Wayland
 trait kOutputW 960
 trait kOutputH 720
+trait kInkColsUs 2000
 trait kHosted 1
 trait kInputTouch {"hyn_ts"}
 trait kInputKeys ""

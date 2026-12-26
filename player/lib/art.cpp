@@ -2008,6 +2008,8 @@ bool ArtService::queue(const ArtSource& s, int px, const ArtSource* alt, bool fi
 {
     for (ArtResult& r : done_)
         if (!r.stopped && r.id == s.id && r.px == px) {
+            if (r.preload)
+                wake();
             if (r.ahead) {
                 r.ahead = false;
                 if (ahead_run_ && run_id_ == s.id && run_px_ == px)
@@ -2057,6 +2059,8 @@ bool ArtService::queue(const ArtSource& s, int px, const ArtSource* alt, bool fi
     for (auto p = preloads_.begin(); p != preloads_.end(); ++p)
         if (p->src.id == s.id && p->px == px) {
             preloads_.erase(p);
+            if (preloads_.empty())
+                wake();
             break;
         }
     Job job{s, px, alt ? *alt : ArtSource()};
@@ -2358,6 +2362,7 @@ void ArtService::clear_requests()
     if (!busy_)
         visible_idle_ = !visible_queued_locked();
     preloads_.clear();
+    done_.erase(std::remove_if(done_.begin(), done_.end(), [](const ArtResult& r) { return r.preload; }), done_.end());
 }
 
 bool ArtService::preload(const ArtSource& s, int px, uint64_t key, uint32_t gen, uint32_t pos)
@@ -2400,6 +2405,8 @@ uint32_t ArtService::set_preload(bool on, int gap_ms, bool fill)
             for (const Job& j : preloads_)
                 back = std::min(back, j.pos);
             preloads_.clear();
+            if (!done_.empty())
+                wake();
             return back;
         }
     }
@@ -5620,6 +5627,7 @@ bool ArtService::take_file(FileRead& out)
 
 void ArtService::post(ArtResult r)
 {
+    bool more = false;
     {
         std::lock_guard<std::mutex> l(mu_);
         if (fly_id_ == r.id && fly_px_ == r.px)
@@ -5630,8 +5638,11 @@ void ArtService::post(ArtResult r)
             r.ahead = false;
         if (r.ahead && ahead_off_)
             return;
+        more = r.preload && preload_ok_ && !preloads_.empty() && jobs_.empty() && !first_on_;
         done_.push_back(std::move(r));
     }
+    if (more)
+        return;
     uint64_t one = 1;
     ssize_t n = write(efd_, &one, sizeof one);
     (void)n;

@@ -6232,6 +6232,7 @@ private:
     IdMoves pending_ids_;
     std::string pending_moves_dir_;
     AlbumMoves pending_area_;
+    IdMoves pending_area_ids_;
     std::vector<std::string> area_not_read_;
     uint64_t area_stamp_ = 0, lib_area_ = 0;
     bool area_scanned_ = false, area_sure_ = false;

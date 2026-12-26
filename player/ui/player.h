@@ -27,6 +27,7 @@
 #include "../lib/index.h"
 #include "../lib/playlog.h"
 #include "../lib/remote.h"
+#include "../lib/scan.h"
 #include "eqstore.h"
 #include "prefs.h"
 #include "tokens.h"
@@ -198,6 +199,7 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     void move_loud(const std::vector<std::pair<uint64_t, uint64_t>>& moves);
     void find_lost();
+    void follow_moves(const IdMoves& moves);
     CardUser* loud_card() { return this; }
     void loud_gate(const char* closed);
     bool loud_hold() const;
@@ -633,6 +635,11 @@ private:
     static bool runs(const std::vector<Held>& list, bool run = true);
     void push_start(uint32_t slot, bool paused, int64_t up, bool post, const Build* b = nullptr, uint32_t ms = 0);
     void requeue();
+    struct Follow;
+    uint32_t follow_rows(Follow& f, uint32_t k0, uint32_t count);
+    uint32_t follow_late(uint32_t k0, uint32_t n);
+    void follow_saved(const IdMoves& moves);
+    void follow_wait();
     void removed(bool tail);
     void readopt();
     static void build(Build& b);
@@ -787,6 +794,12 @@ private:
     uint32_t through_key_ = 0;
     mutable std::vector<uint32_t> rows_;
     mutable std::vector<uint32_t> by_id_;
+    IdMoves moves_;
+    uint64_t follow_seq_ = 0;
+    bool lib_taken_ = false;
+    int32_t lib_gain_ = 0;
+    uint32_t lib_key_ = 0;
+    int8_t lib_tube_ = 0;
     mutable uint32_t resolves_ = 0;
     mutable std::vector<std::pair<uint32_t, fa::Span>> respan_;
     fa::Session::Status shown_ = fa::Session::Status::Stopped;

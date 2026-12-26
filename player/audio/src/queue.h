@@ -85,6 +85,11 @@ public:
         entries_[row].key = next_key_++;
         rev_++;
     }
+    void move_path(uint32_t row, std::string path)
+    {
+        entries_[row].path = std::move(path);
+        rev_++;
+    }
     uint32_t key(uint32_t row) const { return entries_[row].key; }
     uint16_t origin_index(uint32_t row) const { return entries_[row].origin; }
     const std::string& origin(uint32_t row) const;

@@ -779,9 +779,8 @@ void App::area_news(const AreaNews& n)
 {
     if (marks_ && n.area)
         marks_->move_unit(n.ids, n.albums, n.card_albums, *n.area);
-    if (player_)
-        player_->move_loud(n.ids);
     pending_area_.insert(pending_area_.end(), n.albums.begin(), n.albums.end());
+    join_moves(pending_area_ids_, n.ids);
     area_scanned_ = n.scanned;
     area_not_read_ = n.not_read;
     area_stamp_ = n.area ? n.area->head().paths_stamp : 0;
@@ -791,6 +790,11 @@ void App::area_news(const AreaNews& n)
     area_sure_ = area_not_read_.empty();
     if (marks_)
         marks_->rekey_unit(*hub_.library(), nullptr, area_not_read_);
+    if (player_ && !pending_area_ids_.empty()) {
+        IdMoves ids = std::exchange(pending_area_ids_, {});
+        player_->move_loud(ids);
+        player_->follow_moves(ids);
+    }
 }
 
 void App::rebuild_quickplay()
@@ -58658,8 +58662,12 @@ void App::apply_library(int64_t now)
     lib_card_ = sys_ ? sys_->card_id() : "";
     lib_ready_ = !pending_card_.gen || pending_card_.indexed;
     if (player_) {
-        player_->move_loud(pending_ids_);
+        IdMoves ids = pending_ids_;
+        if (area)
+            join_moves(ids, std::exchange(pending_area_ids_, {}));
+        player_->move_loud(ids);
         player_->find_lost();
+        player_->follow_moves(ids);
     }
     if (marks_) {
         marks_->move_albums(pending_moves_, *pending_);

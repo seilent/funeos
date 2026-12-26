@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cstdio>
 #include <ctime>
+#include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/eventfd.h>
@@ -114,6 +115,11 @@ fa::PlayState card_part(const fa::PlayState& st, const std::string& area)
             break;
         }
     return out;
+}
+
+bool spanned(const fa::PlayState& st, size_t i)
+{
+    return i < st.spans.size() && (st.spans[i].begin_ms || st.spans[i].end_ms);
 }
 
 std::string tail_crc(const std::vector<uint8_t>& b)
@@ -1433,8 +1439,57 @@ void Player::find_lost()
     save_state();
 }
 
+struct Player::Follow {
+    Follow(const IdMoves& moves, const Snapshot& s, const std::string& r)
+        : snap(s), root(r), ids(moves.begin(), moves.end())
+    {
+        for (const auto& m : ids)
+            at.emplace(m.second, kNone);
+        for (uint32_t t = 0; t < snap.tracks(); t++)
+            if (auto it = at.find(snap.track(t).id); it != at.end())
+                it->second = t;
+    }
+    uint32_t track(uint64_t id) const
+    {
+        auto m = ids.find(id);
+        return m == ids.end() ? kNone : at.find(m->second)->second;
+    }
+    uint32_t cue_track(uint64_t file)
+    {
+        auto [it, fresh] = cues.try_emplace(file, kNone);
+        for (int n = 1; fresh && it->second == kNone && n <= 99; n++)
+            it->second = track(hash64(rel + "#" + std::to_string(n)));
+        return it->second;
+    }
+    bool path(const std::string& p, bool cue)
+    {
+        if (!media_rel(root, board::kUserArea, p, rel))
+            return false;
+        uint64_t file = hash64(rel);
+        uint32_t t = track(file);
+        if (t == kNone)
+            t = cue ? cue_track(file) : track(hash64(rel + "#1"));
+        if (t == kNone || !snap.path(t, rec) || rec.path == rel)
+            return false;
+        to = media_path(root, board::kUserArea, rec.path);
+        return true;
+    }
+    const Snapshot& snap;
+    const std::string& root;
+    std::unordered_map<uint64_t, uint64_t> ids;
+    std::unordered_map<uint64_t, uint32_t> at, cues;
+    std::string rel, to;
+    PathRec rec;
+};
+
 void Player::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read)
 {
+    if (!lib_taken_) {
+        lib_taken_ = true;
+        lib_key_ = current_key();
+        lib_gain_ = q_.empty() ? 0 : gain_of(q_.current_row());
+        lib_tube_ = q_.empty() ? 0 : tube_of(q_.current_row());
+    }
     snap_ = std::move(s);
     not_read_ = std::move(not_read);
     std::fill(rows_.begin(), rows_.end(), kUnresolved);
@@ -1444,10 +1499,123 @@ void Player::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::str
         load_loud(d);
         set_gains();
     }
-    if (eng_ && (rg_ != ReplayGain::Off || level_ != Normalization::Off || tube_ != Tube::Off))
-        session_.regain();
     if (cards_ && !area_tried_ && card_.empty() && q_.empty() && snap_ && area_rel(snap_->prefix()))
         load_area();
+}
+
+void Player::follow_moves(const IdMoves& moves)
+{
+    bool late = build_ || append_ || paths_ || !adds_.empty();
+    if (late)
+        join_moves(moves_, moves);
+    else
+        moves_.clear();
+    if (!moves.empty() && eng_ && snap_) {
+        follow_saved(moves);
+        Follow f(moves, *snap_, root_);
+        for (size_t i = 0; stashed_ && i < stash_.paths.size(); i++)
+            if (f.path(stash_.paths[i], spanned(stash_, i)))
+                stash_.paths[i] = f.to;
+        if (follow_rows(f, 0, UINT32_MAX)) {
+            requeue();
+            save_queue();
+            save_state();
+        }
+    }
+    if (!std::exchange(lib_taken_, false) || q_.empty())
+        return;
+    bool same = current_key() == lib_key_;
+    uint32_t row = q_.current_row();
+    loud_changed(same ? lib_gain_ : gain_of(row), same ? lib_tube_ : tube_of(row));
+}
+
+uint32_t Player::follow_late(uint32_t k0, uint32_t n)
+{
+    if (moves_.empty() || !snap_)
+        return 0;
+    Follow f(moves_, *snap_, root_);
+    return follow_rows(f, k0, n);
+}
+
+uint32_t Player::follow_rows(Follow& f, uint32_t k0, uint32_t count)
+{
+    uint32_t n = 0, was = q_.rev();
+    for (uint32_t r = 0; r < q_.count(); r++) {
+        fa::Span sp = q_.span(r);
+        if (q_.key(r) - k0 >= count || owed(r) || !f.path(q_.path(r), sp.begin_ms || sp.end_ms))
+            continue;
+        q_.move_path(r, f.to);
+        if (r < rows_.size())
+            rows_[r] = kUnresolved;
+        n++;
+    }
+    if (!n)
+        return 0;
+    for (uint32_t* v : {&area_rev_, &rest_rev_, &frozen_.rev})
+        if (*v == was)
+            *v = q_.rev();
+    rows_rev_++;
+    log_event("funeos: queue, %u songs followed to their new names\n", n);
+    return n;
+}
+
+void Player::follow_saved(const IdMoves& moves)
+{
+    if (!persist_ || !cards_)
+        return;
+    std::string live, area = area_dir(), joins = *board::kUserArea ? dir_ + "/" + kJoinDir : std::string();
+    if (!q_.empty() && !rest_)
+        live = home() == Home::Area ? area : card_;
+    follow_seq_ = persist_->call([moves, snap = snap_, root = root_, card = card_, live, area, joins] {
+        Follow f(moves, *snap, root);
+        auto follow = [&](const std::string& file, bool mine, std::vector<uint8_t>& out) {
+            std::vector<uint8_t> b;
+            fa::PlayState st;
+            if (!read_file(file, b, kQueueRead) || !fa::decode_queue(std::string(b.begin(), b.end()), st))
+                return false;
+            bool any = false;
+            for (size_t i = 0; i < st.paths.size(); i++) {
+                if ((!mine && !in_dir(board::kUserArea, st.paths[i])) || !f.path(st.paths[i], spanned(st, i)))
+                    continue;
+                st.paths[i] = f.to;
+                any = true;
+            }
+            if (any)
+                out = fa::encode_queue(st);
+            return any;
+        };
+        auto put = [](const std::string& file, const std::vector<uint8_t>& b) {
+            if (!write_atomic(file, b.data(), b.size(), "", board::kDataMode))
+                fprintf(stderr, "funeos: %s not saved with the new names: %s\n", file.c_str(), strerror(errno));
+        };
+        std::vector<uint8_t> b, was, src;
+        if (!area.empty() && area != live && follow(area + "/queue.bin", false, b))
+            put(area + "/queue.bin", b);
+        std::string own = joins.empty() || card.empty() ? "" : joins + "/" + base_of(card);
+        if (!card.empty() && card != live && read_file(card + "/queue.bin", was, kQueueRead) &&
+            follow(card + "/queue.bin", true, b)) {
+            bool pair = !own.empty() && read_file(own + "/" + kQueueSrcFile, src, 32) &&
+                        std::string(src.begin(), src.end()) == tail_crc(was);
+            put(card + "/queue.bin", b);
+            std::string crc = tail_crc(b);
+            if (pair)
+                put(own + "/" + kQueueSrcFile, std::vector<uint8_t>(crc.begin(), crc.end()));
+        }
+        DIR* d = joins.empty() ? nullptr : opendir(joins.c_str());
+        while (dirent* e = d ? readdir(d) : nullptr) {
+            std::string dir = joins + "/" + e->d_name;
+            if (e->d_name[0] != '.' && (dir != own || card != live) && follow(dir + "/queue.bin", dir == own, b))
+                put(dir + "/queue.bin", b);
+        }
+        if (d)
+            closedir(d);
+    });
+}
+
+void Player::follow_wait()
+{
+    if (uint64_t seq = std::exchange(follow_seq_, 0))
+        persist_->wait_done(seq);
 }
 
 void Player::set_play_through(PlayThrough m)
@@ -1660,6 +1828,8 @@ void Player::through_add(Append& a)
         rows_.insert(rows_.end(), a.rows.begin(), a.rows.end());
     else
         rows_.resize(old + n, kUnresolved);
+    if (a.snap != snap_)
+        follow_late(q_.key(old), (uint32_t)n);
     std::vector<std::string>().swap(a.paths);
     std::vector<fa::Span>().swap(a.spans);
     std::vector<uint32_t>().swap(a.rows);
@@ -1742,6 +1912,8 @@ void Player::insert(const Held& a)
             q_.set_repeat(music());
         }
         end_clear();
+        if (a.snap != snap_ && !q_.empty())
+            follow_late(q_.key(0), q_.count());
         if (eng_) {
             start_drop("new");
             session_.play_slot(q_.current_slot(), 0, true);
@@ -1757,6 +1929,8 @@ void Player::insert(const Held& a)
             q_.play_next(a.paths, a.spans, a.origin);
         else
             q_.enqueue(a.paths, a.spans, a.origin);
+        if (a.snap != snap_ && at < q_.count())
+            follow_late(q_.key(at), (uint32_t)a.paths.size());
         if (eng_)
             requeue();
     }
@@ -2334,8 +2508,11 @@ Commit Player::finish()
         paths_bind_ = now_;
         paths_bind_us_ = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
     }
-    if (snap_ != b->snap)
+    if (snap_ != b->snap) {
         std::fill(rows_.begin(), rows_.end(), kUnresolved);
+        if (!q_.empty())
+            follow_late(q_.key(0), q_.count());
+    }
     missing_.clear();
     bool run = runs(b->held, !b->paused);
     art_keep_ = b->hold_art;
@@ -4321,6 +4498,8 @@ void Player::land_paths()
         rows_rev_++;
     q_.fill_by_key(in.k0, in.n, j->paths, j->ok);
     bool gone = false;
+    if (!fresh && follow_late(in.k0, in.n) && eng_)
+        requeue();
     if (!drops_.empty()) {
         for (uint32_t s = q_.count(); s-- > 0;) {
             uint32_t row = q_.row_at(s);
@@ -4418,6 +4597,7 @@ std::string Player::join_dir() const
 
 bool Player::load_saved(fa::PlayState& st)
 {
+    follow_wait();
     fa::PlayState c, a;
     bool hc = !card_.empty() && fa::load_state(card_, c, kSpotFile);
     std::string jd = join_dir(), ad = area_dir();
@@ -4483,6 +4663,7 @@ void Player::load_area()
     if (!eng_)
         return;
     area_tried_ = true;
+    follow_wait();
     fa::PlayState st;
     std::string ad = area_dir();
     if (ad.empty() || !q_.empty() || !fa::load_state(ad, st, kSpotFile))

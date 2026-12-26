@@ -20976,6 +20976,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 }
                 rt.decide(ri);
             }
+        bool late_frame = !frame && armed && now_ns() >= frame_target;
+        if (late_frame) {
+            uint64_t x;
+            late_frame = read(tfd, &x, sizeof x) > 0;
+            frame = late_frame;
+            armed = !late_frame;
+        }
         bool anim = app.animating(), sliced = app.take_sliced(), entering = app.home_enter_on();
         library.boot_nice(entering ? 19 : anim || app.slices_owed() ? 5 : 0);
         library.boot_hold(entering && app.screen_on());

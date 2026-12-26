@@ -745,7 +745,8 @@ public:
     GlLowered lower(const Frame& f, const FrameSources& src, GlFrameCmd& c);
     bool upload(int key, GpuLayer& l, int64_t& budget, bool both = false, const SlotDamage* d = nullptr);
     bool page_left(const GpuLayer& l) const;
-    void page_up(GpuLayer& l, int64_t& budget, int64_t end, int rows, const std::function<bool()>& stop);
+    void page_up(GpuLayer& l, int64_t& budget, int64_t end, int rows, const std::function<bool()>& stop,
+                 int key = gl::MvB1);
     int painted_key(uint16_t layer) const;
     void fit(GpuLayer& l, int key);
     GpuSlotSize shape(int key) const;
@@ -920,6 +921,7 @@ public:
     uint32_t key_serial(int key) const { return key > 0 && key < (int)recs_.size() ? recs_[(size_t)key].serial : 0; }
     int buf_key(uint32_t id) const;
     void warm(Warm owner, const uint16_t* keys, int n);
+    void warm_first(Warm owner, int key);
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
     void drop_layers(const uint16_t* ids, int n);
     void warm_now(uint16_t layer, int64_t& budget);

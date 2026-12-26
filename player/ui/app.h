@@ -5028,7 +5028,9 @@ private:
     template <int K = 0> bool np_flat_owe();
     template <int K = 0> bool np_flat_subs(const std::vector<Rec>& recs);
     void np_band_drop();
-    void gpu_prep_up(Presenter& p, int64_t budget, int64_t end = -1);
+    void gpu_prep_up(Presenter& p, int64_t budget, int64_t end = -1, bool first = false);
+    void press_tile_up(int64_t& budget, int64_t end);
+    void press_tile_take(Image& to);
     bool press_up_owed() const;
     void arrive_resume();
     void rows_first(int64_t now);
@@ -5120,6 +5122,7 @@ private:
     static constexpr bool window_open() { return false; }
     static constexpr bool window_next() { return false; }
     static constexpr bool tile_waits() { return false; }
+    static constexpr void press_tile_take(Image&) {}
     struct MoveHooks : FrameHooks {
         explicit MoveHooks(App&) {}
     };
@@ -6721,6 +6724,7 @@ private:
     uint32_t tile_album(const MoveCtx& m) const;
     void move_tile_art(MoveCtx& m);
     void tile_now();
+    void tile_free();
     void tile_landed();
     int page_bands(PageId id, int* y, int& lead);
     void band_leave(MoveCtx& m);
@@ -6934,6 +6938,9 @@ private:
     int np_page_focus_ = -1, np_page_thumb_ = -1;
     Rect np_page_lit_;
     uint32_t tile_said_ = 0;
+    const char* tile_how_ = "kept";
+    int tile_press_ = 0;
+    bool press_tile_ = false;
     uint32_t leave_twin_ground_ = tok::key_layer;
     Buffer* shot_land_ = nullptr;
     int64_t shot_spare_ = -1;

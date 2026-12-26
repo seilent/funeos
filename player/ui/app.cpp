@@ -8645,6 +8645,7 @@ void App::push_page(PageId id, int64_t now)
     req.from = from;
     req.to = id;
     req.leave_held = held;
+    press_tile_take(req.tile);
     MoveKind k = push_kind(from, id, req, now);
     land_pages(now);
     hold_presses(now);
@@ -42183,10 +42184,19 @@ void App::tile_bind()
     if (gone)
         l.painted = false;
     bool fresh = mv_bind(l, role, m.tile.id);
+    if (fresh) {
+        tile_how_ = gone ? "again" : "new";
+        tile_press_ = 0;
+    }
+    if (!move_.live())
+        return;
     if ((fresh || tile_said_ != m.seq) && log_info_on())
-        log_info("funeos: gl cover move %u: album %u picture %u, %d px, version %u %s, rows %d\n", m.seq, tile_album(m),
-                 m.tile.id, m.tile.w, l.ver, gone ? "again" : fresh ? "new" : "kept", l.rows);
+        log_info("funeos: gl cover move %u: album %u picture %u, %d px, version %u %s, rows %d of %d, "
+                 "%d in the press\n",
+                 m.seq, tile_album(m), m.tile.id, m.tile.w, l.ver, tile_how_, l.rows, l.t.h, tile_press_);
     tile_said_ = m.seq;
+    tile_how_ = "kept";
+    tile_press_ = 0;
 }
 
 void App::tile_send(int64_t& budget)
@@ -44595,6 +44605,8 @@ void App::gpu_move_cancel(int64_t now)
 {
     (void)now;
     gprep_on_ = false;
+    if (std::exchange(press_tile_, false) && !move_.live())
+        tile_free();
     backend_.warm(fd::Warm::Press, nullptr, 0);
     word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, nullptr, 0);
     twin_bands_.clear();
@@ -44667,12 +44679,43 @@ void App::arrive_resume()
 
 bool App::press_up_owed() const
 {
-    const GpuLayer& l = gpu_mv_[gl::MvB1 - gl::MvB0];
-    return gprep_on_ && press_.on && press_.painted && press_.to == gprep_to_ && backend_.gpu_on() &&
-           (!l.painted || l.stamp != arrive_stamp(!press_.bare) || l.rows < l.t.h);
+    const GpuLayer &l = gpu_mv_[gl::MvB1 - gl::MvB0], &t = gpu_mv_[gl::Tile - gl::MvB0];
+    bool page = press_.painted && (!l.painted || l.stamp != arrive_stamp(!press_.bare) || l.rows < l.t.h);
+    bool tile = press_tile_ && !t.over && t.rows < t.t.h;
+    return gprep_on_ && press_.on && press_.to == gprep_to_ && backend_.gpu_on() && (page || tile);
 }
 
-void App::gpu_prep_up(Presenter& p, int64_t budget, int64_t end)
+void App::press_tile_up(int64_t& budget, int64_t end)
+{
+    bool row = press_.to == PageId::Artist && prep_thumb_ != kNone;
+    if (press_from_ != PressFrom::Page || !press_.on || press_.to != gprep_to_ || !(row || press_.hide_art) ||
+        prep_band_ >= 0 || twin_next_ < twin_bands_.size())
+        return;
+    int role = move_role(kMvTile);
+    GpuSlotSize s = backend_.shape(role);
+    if (budget < (int64_t)s.w * s.h * (int64_t)sizeof(uint32_t) / (press_tile_ ? kArriveSlices : 2))
+        return;
+    if (!std::exchange(press_tile_, true)) {
+        mv_.tile_on = false;
+        mv_.tile_row = row;
+        mv_.tile_album = prep_thumb_;
+    }
+    move_tile_art(mv_);
+    tile_bind();
+    backend_.warm_first(fd::Warm::Press, role);
+    GpuLayer& l = *twins_.twin(kMvTile);
+    int was = l.rows;
+    backend_.page_up(l, budget, end, std::max(1, l.t.h / kArriveSlices), input_waiting_, role);
+    tile_press_ += l.rows - was;
+}
+
+void App::press_tile_take(Image& to)
+{
+    if (std::exchange(press_tile_, false))
+        to = std::move(mv_.tile);
+}
+
+void App::gpu_prep_up(Presenter& p, int64_t budget, int64_t end, bool first)
 {
     if (!gprep_on_ || !p.gpu_up() || move_.live() || budget <= 0)
         return;
@@ -44681,6 +44724,20 @@ void App::gpu_prep_up(Presenter& p, int64_t budget, int64_t end)
         return;
     }
     uint64_t sent = backend_.stats().upload;
+    auto paid = [&] { backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Press); };
+    GpuLayer& leave = gpu_mv_[0];
+    bool twin = (press_from_ == PressFrom::Page || press_from_ == PressFrom::Edge) && twin_on_ &&
+                twin_page_ == prep_page_;
+    if (twin) {
+        gpu_bind_twin(leave);
+        if (leave.rows >= leave.t.h)
+            gpu_put_rects(gl::MvB0, leave, leave_owed_, budget, true);
+    }
+    press_tile_up(budget, end);
+    if (first) {
+        paid();
+        return;
+    }
     GpuLayer* page = nullptr;
     if (press_.on && press_.to == gprep_to_ &&
         (press_from_ != PressFrom::Page || press_.painted || press_.band > 0)) {
@@ -44693,15 +44750,8 @@ void App::gpu_prep_up(Presenter& p, int64_t budget, int64_t end)
         prep_words_up(budget, true);
     if (unsent() && budget > 0)
         backend_.page_up(*page, budget, end, kPortraitH / kArriveSlices, input_waiting_);
-    if ((press_from_ == PressFrom::Page || press_from_ == PressFrom::Edge) && twin_on_ && twin_page_ == prep_page_ &&
-        budget > 0) {
-        GpuLayer& l = gpu_mv_[0];
-        gpu_bind_twin(l);
-        if (l.rows < l.t.h)
-            backend_.upload(gl::MvB0, l, budget, true);
-        else
-            gpu_put_rects(gl::MvB0, l, leave_owed_, budget, true);
-    }
+    if (twin && leave.rows < leave.t.h && budget > 0)
+        backend_.upload(gl::MvB0, leave, budget, true);
     uint16_t ls[8];
     int n = 0;
     if (press_from_ == PressFrom::Page)
@@ -44712,7 +44762,7 @@ void App::gpu_prep_up(Presenter& p, int64_t budget, int64_t end)
         backend_.paint_ahead(pivot_src_, ls, n, budget);
     if (press_from_ != PressFrom::Home || !owed())
         prep_words_up(budget, false);
-    backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Press);
+    paid();
 }
 #endif
 
@@ -47047,6 +47097,14 @@ void App::prep_tick(int64_t budget, bool after, bool force)
     struct PrepUp {
         App& a;
         int64_t at, ns;
+        void send(bool first)
+        {
+            if (a.press_late() && a.input_waiting_ && a.input_waiting_())
+                return;
+            int64_t spare = ns - (prof::mono_ns() - at);
+            if (a.gpu_p_ && spare > 0)
+                a.gpu_prep_up(*a.gpu_p_, kGpuUpRate * spare / 1000000, a.press_late() ? at + ns : -1, first);
+        }
         ~PrepUp()
         {
             if (a.press_rows_ > 0) {
@@ -47054,13 +47112,11 @@ void App::prep_tick(int64_t budget, bool after, bool force)
                     a.gpu_prep_up(*a.gpu_p_, a.prep_up_ >= 0 ? a.prep_up_ : kGpuUpRate * a.period_ns_ / 1000000);
                 return;
             }
-            if (a.press_late() && a.input_waiting_ && a.input_waiting_())
-                return;
-            int64_t spare = ns - (prof::mono_ns() - at);
-            if (a.gpu_p_ && spare > 0)
-                a.gpu_prep_up(*a.gpu_p_, kGpuUpRate * spare / 1000000, a.press_late() ? at + ns : -1);
+            send(false);
         }
     } up{*this, prof::mono_ns(), budget};
+    if (clock && press_from_ == PressFrom::Page && press_.on && !later)
+        up.send(true);
 #endif
     struct PrepLine {
         int64_t at, budget;
@@ -47072,7 +47128,7 @@ void App::prep_tick(int64_t budget, bool after, bool force)
             int64_t ns = prof::mono_ns() - at;
             log_info("funeos: prep-tick %.2f rows %d spare %.2f\n", ns / 1e6, rows, (budget - ns) / 1e6);
         }
-    } line{prof::mono_ns(), budget, 0};
+    } line{clock ? t0 : prof::mono_ns(), budget, 0};
     auto rows = [&](int64_t row_ns, int left) {
         if (none)
             return 0;
@@ -49174,13 +49230,12 @@ void App::move_stop(bool next)
         o = TableOwed{};
     mv_.hide_row = -1;
     albcol_hide_clear();
-    mv_.tile_on = mv_.tile_owed = mv_.thumb = mv_.pivrow_on = mv_.tail_on = false;
+    mv_.tile_owed = mv_.thumb = mv_.pivrow_on = mv_.tail_on = false;
     mv_.headrow_on = mv_.headrow_drawn = false;
     mv_.pivrow = Layer(0, 0);
     mv_.headrow = Buffer(0, 0);
     mv_.tail = Layer(0, 0);
-    Image().mem.swap(mv_.tile.mem);
-    std::vector<uint8_t>().swap(mv_.tile_mask);
+    tile_free();
     if constexpr (!board::kMoveMaskResident)
         content_mask_drop();
 }
@@ -50292,6 +50347,13 @@ void App::albcol_remap(const AlbumMoves& moves)
     }
 }
 
+void App::tile_free()
+{
+    mv_.tile_on = false;
+    Image().mem.swap(mv_.tile.mem);
+    std::vector<uint8_t>().swap(mv_.tile_mask);
+}
+
 void App::tile_now()
 {
     mv_.tile_owed = false;
@@ -50316,7 +50378,8 @@ void App::move_tile_art(MoveCtx& m)
     if (!img)
         img = tiles_.peek(tile_album(m), m.tile_row ? std_px(tok::rowThumb) : grid);
     if (img && img->w > (m.tile_on && m.tile.id ? m.tile.w : 0)) {
-        m.tile = *img;
+        if (m.tile.id != img->id || m.tile.mem.size() != img->mem.size())
+            m.tile = *img;
     } else if (!m.tile_on) {
         m.tile.id = 0;
         m.tile.w = m.tile.h = grid;

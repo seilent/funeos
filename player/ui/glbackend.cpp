@@ -1071,6 +1071,16 @@ void GlBackend::warm(Warm owner, const uint16_t* keys, int n)
             paths_.warmmiss++;
 }
 
+void GlBackend::warm_first(Warm owner, int key)
+{
+    const std::vector<uint16_t>& was = warm_[(int)owner];
+    if (std::find(was.begin(), was.end(), key) != was.end())
+        return;
+    std::vector<uint16_t> keys{(uint16_t)key};
+    keys.insert(keys.end(), was.begin(), was.end());
+    warm(owner, keys.data(), (int)keys.size());
+}
+
 void GlBackend::span_ahead(const uint16_t* keys, int n, int64_t cap)
 {
     if constexpr (board::kGlUpSpans > 0)
@@ -3154,10 +3164,11 @@ void GlBackend::fit(GpuLayer& l, int key)
     l.painted = true;
 }
 
-void GlBackend::page_up(GpuLayer& l, int64_t& budget, int64_t end, int rows, const std::function<bool()>& stop)
+void GlBackend::page_up(GpuLayer& l, int64_t& budget, int64_t end, int rows, const std::function<bool()>& stop,
+                        int key)
 {
     if (end < 0) {
-        upload(gl::MvB1, l, budget);
+        upload(key, l, budget);
         return;
     }
     const int64_t row = (int64_t)l.t.w * (int64_t)sizeof(uint32_t), part = row * rows;
@@ -3166,7 +3177,7 @@ void GlBackend::page_up(GpuLayer& l, int64_t& budget, int64_t end, int rows, con
         int64_t at = prof::mono_ns(), give = std::min({budget, part, row * (l.t.h - l.rows)}), was = give;
         if (end - at < cost * give / part || (stop && stop()))
             break;
-        upload(gl::MvB1, l, give);
+        upload(key, l, give);
         if (give == was)
             break;
         budget -= was - give;
@@ -3232,7 +3243,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
             return false;
     }
     GpuWrite w;
-    bool grows = key == gl::MvB1 || l.band || (kCopyClasses > 0 && table_.first_copies(key));
+    bool grows = key == gl::MvB1 || key == gl::Tile || l.band || (kCopyClasses > 0 && table_.first_copies(key));
     if (!write(key, gpu_key((uint16_t)key, l), l.ver, both, w, grows))
         return false;
     uint32_t serial = recs_[(size_t)key].serial;

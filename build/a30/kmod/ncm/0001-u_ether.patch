@@ -1,0 +1,318 @@
+--- a/u_ether.c
++++ b/u_ether.c
+@@ -21,6 +21,7 @@
+ #include <linux/etherdevice.h>
+ #include <linux/ethtool.h>
+ #include <linux/if_vlan.h>
++#include <linux/dma-mapping.h>
+ 
+ #include "u_ether.h"
+ 
+@@ -85,7 +86,7 @@
+ #define DEFAULT_QLEN	2	/* double buffering by default */
+ 
+ static unsigned qmult = 5;
+-module_param(qmult, uint, S_IRUGO|S_IWUSR);
++module_param(qmult, uint, S_IRUGO);
+ MODULE_PARM_DESC(qmult, "queue length multiplier at high/super speed");
+ 
+ /* for dual-speed hardware, use deeper queues at high/super speed */
+@@ -189,6 +190,18 @@
+ 
+ static void rx_complete(struct usb_ep *ep, struct usb_request *req);
+ 
++#define ETH_DMA_NONE	(~(dma_addr_t)0)
++
++static void eth_unmap(struct eth_dev *dev, struct usb_request *req,
++		      enum dma_data_direction dir)
++{
++	if (req->dma == ETH_DMA_NONE)
++		return;
++	dma_unmap_single(dev->gadget->dev.parent, req->dma,
++			 ALIGN(req->length, dma_get_cache_alignment()), dir);
++	req->dma = ETH_DMA_NONE;
++}
++
+ static int
+ rx_submit(struct eth_dev *dev, struct usb_request *req, gfp_t gfp_flags)
+ {
+@@ -203,10 +216,14 @@
+ 		out = dev->port_usb->out_ep;
+ 	else
+ 		out = NULL;
+-	spin_unlock_irqrestore(&dev->lock, flags);
+ 
+-	if (!out)
++	if (!out) {
++		spin_unlock_irqrestore(&dev->lock, flags);
++		spin_lock_irqsave(&dev->req_lock, flags);
++		list_add(&req->list, &dev->rx_reqs);
++		spin_unlock_irqrestore(&dev->req_lock, flags);
+ 		return -ENOTCONN;
++	}
+ 
+ 
+ 	/* Padding up to RX_EXTRA handles minor disagreements with host.
+@@ -228,6 +245,7 @@
+ 
+ 	if (dev->port_usb->is_fixed)
+ 		size = max_t(size_t, size, dev->port_usb->fixed_out_len);
++	spin_unlock_irqrestore(&dev->lock, flags);
+ 
+ 	skb = alloc_skb(size + NET_IP_ALIGN, gfp_flags);
+ 	if (skb == NULL) {
+@@ -240,6 +258,7 @@
+ 	 * RNDIS headers involve variable numbers of LE32 values.
+ 	 */
+ 	skb_reserve(skb, NET_IP_ALIGN);
++	skb->dev = dev->net;
+ 
+ 	req->buf = skb->data;
+ 	req->length = size;
+@@ -252,6 +271,7 @@
+ 		defer_kevent(dev, WORK_RX_MEMORY);
+ 	if (retval) {
+ 		DBG(dev, "rx submit --> %d\n", retval);
++		eth_unmap(dev, req, DMA_FROM_DEVICE);
+ 		if (skb)
+ 			dev_kfree_skb_any(skb);
+ 		spin_lock_irqsave(&dev->req_lock, flags);
+@@ -264,8 +284,13 @@
+ static void rx_complete(struct usb_ep *ep, struct usb_request *req)
+ {
+ 	struct sk_buff	*skb = req->context, *skb2;
+-	struct eth_dev	*dev = ep->driver_data;
++	struct eth_dev	*dev = netdev_priv(skb->dev);
+ 	int		status = req->status;
++	unsigned long	flags;
++
++	eth_unmap(dev, req, DMA_FROM_DEVICE);
++	if (!status && req->actual > req->length)
++		status = -EOVERFLOW;
+ 
+ 	switch (status) {
+ 
+@@ -273,22 +298,16 @@
+ 	case 0:
+ 		skb_put(skb, req->actual);
+ 
+-		if (dev->unwrap) {
+-			unsigned long	flags;
+-
+-			spin_lock_irqsave(&dev->lock, flags);
+-			if (dev->port_usb) {
+-				status = dev->unwrap(dev->port_usb,
+-							skb,
+-							&dev->rx_frames);
+-			} else {
+-				dev_kfree_skb_any(skb);
+-				status = -ENOTCONN;
+-			}
+-			spin_unlock_irqrestore(&dev->lock, flags);
++		spin_lock_irqsave(&dev->lock, flags);
++		if (dev->port_usb && dev->unwrap) {
++			status = dev->unwrap(dev->port_usb,
++						skb,
++						&dev->rx_frames);
+ 		} else {
+-			skb_queue_tail(&dev->rx_frames, skb);
++			dev_kfree_skb_any(skb);
++			status = -ENOTCONN;
+ 		}
++		spin_unlock_irqrestore(&dev->lock, flags);
+ 		skb = NULL;
+ 
+ 		skb2 = skb_dequeue(&dev->rx_frames);
+@@ -424,10 +443,8 @@
+ 		list_del_init(&req->list);
+ 		spin_unlock_irqrestore(&dev->req_lock, flags);
+ 
+-		if (rx_submit(dev, req, gfp_flags) < 0) {
+-			defer_kevent(dev, WORK_RX_MEMORY);
++		if (rx_submit(dev, req, gfp_flags) < 0)
+ 			return;
+-		}
+ 
+ 		spin_lock_irqsave(&dev->req_lock, flags);
+ 	}
+@@ -450,8 +467,9 @@
+ static void tx_complete(struct usb_ep *ep, struct usb_request *req)
+ {
+ 	struct sk_buff	*skb = req->context;
+-	struct eth_dev	*dev = ep->driver_data;
++	struct eth_dev	*dev = netdev_priv(skb->dev);
+ 
++	eth_unmap(dev, req, DMA_TO_DEVICE);
+ 	switch (req->status) {
+ 	default:
+ 		dev->net->stats.tx_errors++;
+@@ -490,6 +508,8 @@
+ 	unsigned long		flags;
+ 	struct usb_ep		*in;
+ 	u16			cdc_filter;
++	struct gether		*link;
++	u32			fixed;
+ 	
+ 	//ALPS00542120
+ 	static unsigned int okCnt = 0, busyCnt = 0;
+@@ -577,25 +597,29 @@
+ 	 * or the hardware can't use skb buffers.
+ 	 * or there's not enough space for extra headers we need
+ 	 */
+-	if (dev->wrap) {
+-		unsigned long	flags;
+-
+-		spin_lock_irqsave(&dev->lock, flags);
+-		if (dev->port_usb)
+-			skb = dev->wrap(dev->port_usb, skb);
++	spin_lock_irqsave(&dev->lock, flags);
++	link = dev->port_usb;
++	if (!link) {
+ 		spin_unlock_irqrestore(&dev->lock, flags);
+-		if (!skb)
+-			goto drop;
+-
+-		length = skb->len;
++		dev_kfree_skb_any(skb);
++		goto drop;
+ 	}
++	in = link->in_ep;
++	fixed = link->is_fixed ? link->fixed_in_len : 0;
++	if (dev->wrap)
++		skb = dev->wrap(link, skb);
++	spin_unlock_irqrestore(&dev->lock, flags);
++	if (!skb)
++		goto drop;
++
++	length = skb->len;
+ 	req->buf = skb->data;
+ 	req->context = skb;
+ 	req->complete = tx_complete;
+ 
+ 	/* NCM requires no zlp if transfer is dwNtbInMaxSize */
+-	if (dev->port_usb->is_fixed &&
+-	    length == dev->port_usb->fixed_in_len &&
++	if (fixed &&
++	    length == fixed &&
+ 	    (length % in->maxpacket) == 0)
+ 		req->zero = 0;
+ 	else
+@@ -628,6 +652,7 @@
+ 	}
+ 
+ 	if (retval) {
++		eth_unmap(dev, req, DMA_TO_DEVICE);
+ 		dev_kfree_skb_any(skb);
+ drop:
+ 		dev->net->stats.tx_dropped++;
+@@ -731,27 +756,26 @@
+ /* this address is invisible to ifconfig */
+ static char *host_addr;
+ module_param(host_addr, charp, S_IRUGO);
++
++static char ifname[IFNAMSIZ];
++module_param_string(ifname, ifname, sizeof(ifname), S_IRUGO);
+ MODULE_PARM_DESC(host_addr, "Host Ethernet Address");
+ 
+ static int get_ether_addr(const char *str, u8 *dev_addr)
+ {
+-	if (str) {
+-		unsigned	i;
+-
+-		for (i = 0; i < 6; i++) {
+-			unsigned char num;
++	unsigned	i;
+ 
+-			if ((*str == '.') || (*str == ':'))
+-				str++;
+-			num = hex_to_bin(*str++) << 4;
+-			num |= hex_to_bin(*str++);
+-			dev_addr [i] = num;
+-		}
+-		if (is_valid_ether_addr(dev_addr))
+-			return 0;
++	if (!str || strlen(str) != 3 * ETH_ALEN - 1)
++		return -EINVAL;
++	for (i = 0; i < ETH_ALEN; i++, str += 3) {
++		int	hi = hex_to_bin(str[0]);
++		int	lo = hex_to_bin(str[1]);
++
++		if (hi < 0 || lo < 0 || (i < ETH_ALEN - 1 && str[2] != ':'))
++			return -EINVAL;
++		dev_addr[i] = hi << 4 | lo;
+ 	}
+-	eth_random_addr(dev_addr);
+-	return 1;
++	return is_valid_ether_addr(dev_addr) ? 0 : -EINVAL;
+ }
+ 
+ static const struct net_device_ops eth_netdev_ops = {
+@@ -805,12 +829,11 @@
+ 	dev->net = net;
+ 	snprintf(net->name, sizeof(net->name), "%s%%d", netname);
+ 
+-	if (get_ether_addr(dev_addr, net->dev_addr))
+-		dev_warn(&g->dev,
+-			"using random %s ethernet address\n", "self");
+-	if (get_ether_addr(host_addr, dev->host_mac))
+-		dev_warn(&g->dev,
+-			"using random %s ethernet address\n", "host");
++	if (get_ether_addr(dev_addr, net->dev_addr) ||
++	    get_ether_addr(host_addr, dev->host_mac)) {
++		free_netdev(net);
++		return ERR_PTR(-EINVAL);
++	}
+ 
+ 	if (ethaddr)
+ 		memcpy(ethaddr, dev->host_mac, ETH_ALEN);
+@@ -829,8 +852,7 @@
+ 		free_netdev(net);
+ 		dev = ERR_PTR(status);
+ 	} else {
+-		INFO(dev, "MAC %pM\n", net->dev_addr);
+-		INFO(dev, "HOST MAC %pM\n", dev->host_mac);
++		strlcpy(ifname, net->name, sizeof(ifname));
+ 
+ 		/* two kinds of host-initiated state changes:
+ 		 *  - iff DATA transfer is active, carrier is "on"
+@@ -905,11 +927,10 @@
+ 		dev->zlp = link->is_zlp_ok;
+ 		DBG(dev, "qlen %d\n", qlen(dev->gadget));
+ 
++		spin_lock(&dev->lock);
+ 		dev->header_len = link->header_len;
+ 		dev->unwrap = link->unwrap;
+ 		dev->wrap = link->wrap;
+-
+-		spin_lock(&dev->lock);
+ 		dev->port_usb = link;
+ 		if (netif_running(dev->net)) {
+ 			if (link->open)
+@@ -963,6 +984,13 @@
+ 	netif_stop_queue(dev->net);
+ 	netif_carrier_off(dev->net);
+ 
++	spin_lock(&dev->lock);
++	dev->port_usb = NULL;
++	dev->header_len = 0;
++	dev->unwrap = NULL;
++	dev->wrap = NULL;
++	spin_unlock(&dev->lock);
++
+ 	/* disable endpoints, forcing (synchronous) completion
+ 	 * of all pending i/o.  then free the request objects
+ 	 * and forget about the endpoints.
+@@ -996,13 +1024,4 @@
+ 	spin_unlock(&dev->req_lock);
+ 	link->out_ep->driver_data = NULL;
+ 	link->out_ep->desc = NULL;
+-
+-	/* finish forgetting about this USB link episode */
+-	dev->header_len = 0;
+-	dev->unwrap = NULL;
+-	dev->wrap = NULL;
+-
+-	spin_lock(&dev->lock);
+-	dev->port_usb = NULL;
+-	spin_unlock(&dev->lock);
+ }

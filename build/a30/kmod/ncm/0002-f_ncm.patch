@@ -1,0 +1,675 @@
+--- a/f_ncm.c
++++ b/f_ncm.c
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include <linux/kernel.h>
++#include <linux/module.h>
+ #include <linux/device.h>
+ #include <linux/etherdevice.h>
+ #include <linux/crc32.h>
+@@ -54,6 +55,7 @@
+ 	struct usb_ep			*notify;
+ 	struct usb_request		*notify_req;
+ 	u8				notify_state;
++	atomic_t			notify_count;
+ 	bool				is_open;
+ 
+ 	const struct ndp_parser_opts	*parser_opts;
+@@ -99,8 +101,16 @@
+ 
+ #define	MAX_TX_NONFIXED		(512 * 3)
+ 
+-#define FORMATS_SUPPORTED	(USB_CDC_NCM_NTB16_SUPPORTED |	\
+-				 USB_CDC_NCM_NTB32_SUPPORTED)
++#define NCM_RX_MAX_NDP		8
++#define NCM_RX_MAX_DGRAMS	64
++
++static bool ntb_bounds = true;
++module_param(ntb_bounds, bool, 0444);
++
++static bool bound;
++module_param(bound, bool, 0444);
++
++#define FORMATS_SUPPORTED	USB_CDC_NCM_NTB16_SUPPORTED
+ 
+ static struct usb_cdc_ncm_ntb_parameters ntb_parameters = {
+ 	.wLength = cpu_to_le16(sizeof(ntb_parameters)),
+@@ -125,7 +135,7 @@
+ #define NCM_STATUS_INTERVAL_MS		32
+ #define NCM_STATUS_BYTECOUNT		16	/* 8 byte header + data */
+ 
+-static struct usb_interface_assoc_descriptor ncm_iad_desc __initdata = {
++static struct usb_interface_assoc_descriptor ncm_iad_desc = {
+ 	.bLength =		sizeof ncm_iad_desc,
+ 	.bDescriptorType =	USB_DT_INTERFACE_ASSOCIATION,
+ 
+@@ -139,7 +149,7 @@
+ 
+ /* interface descriptor: */
+ 
+-static struct usb_interface_descriptor ncm_control_intf __initdata = {
++static struct usb_interface_descriptor ncm_control_intf = {
+ 	.bLength =		sizeof ncm_control_intf,
+ 	.bDescriptorType =	USB_DT_INTERFACE,
+ 
+@@ -151,7 +161,7 @@
+ 	/* .iInterface = DYNAMIC */
+ };
+ 
+-static struct usb_cdc_header_desc ncm_header_desc __initdata = {
++static struct usb_cdc_header_desc ncm_header_desc = {
+ 	.bLength =		sizeof ncm_header_desc,
+ 	.bDescriptorType =	USB_DT_CS_INTERFACE,
+ 	.bDescriptorSubType =	USB_CDC_HEADER_TYPE,
+@@ -159,7 +169,7 @@
+ 	.bcdCDC =		cpu_to_le16(0x0110),
+ };
+ 
+-static struct usb_cdc_union_desc ncm_union_desc __initdata = {
++static struct usb_cdc_union_desc ncm_union_desc = {
+ 	.bLength =		sizeof(ncm_union_desc),
+ 	.bDescriptorType =	USB_DT_CS_INTERFACE,
+ 	.bDescriptorSubType =	USB_CDC_UNION_TYPE,
+@@ -167,7 +177,7 @@
+ 	/* .bSlaveInterface0 =	DYNAMIC */
+ };
+ 
+-static struct usb_cdc_ether_desc ecm_desc __initdata = {
++static struct usb_cdc_ether_desc ecm_desc = {
+ 	.bLength =		sizeof ecm_desc,
+ 	.bDescriptorType =	USB_DT_CS_INTERFACE,
+ 	.bDescriptorSubType =	USB_CDC_ETHERNET_TYPE,
+@@ -182,7 +192,7 @@
+ 
+ #define NCAPS	(USB_CDC_NCM_NCAP_ETH_FILTER | USB_CDC_NCM_NCAP_CRC_MODE)
+ 
+-static struct usb_cdc_ncm_desc ncm_desc __initdata = {
++static struct usb_cdc_ncm_desc ncm_desc = {
+ 	.bLength =		sizeof ncm_desc,
+ 	.bDescriptorType =	USB_DT_CS_INTERFACE,
+ 	.bDescriptorSubType =	USB_CDC_NCM_TYPE,
+@@ -194,7 +204,7 @@
+ 
+ /* the default data interface has no endpoints ... */
+ 
+-static struct usb_interface_descriptor ncm_data_nop_intf __initdata = {
++static struct usb_interface_descriptor ncm_data_nop_intf = {
+ 	.bLength =		sizeof ncm_data_nop_intf,
+ 	.bDescriptorType =	USB_DT_INTERFACE,
+ 
+@@ -209,7 +219,7 @@
+ 
+ /* ... but the "real" data interface has two bulk endpoints */
+ 
+-static struct usb_interface_descriptor ncm_data_intf __initdata = {
++static struct usb_interface_descriptor ncm_data_intf = {
+ 	.bLength =		sizeof ncm_data_intf,
+ 	.bDescriptorType =	USB_DT_INTERFACE,
+ 
+@@ -224,7 +234,7 @@
+ 
+ /* full speed support: */
+ 
+-static struct usb_endpoint_descriptor fs_ncm_notify_desc __initdata = {
++static struct usb_endpoint_descriptor fs_ncm_notify_desc = {
+ 	.bLength =		USB_DT_ENDPOINT_SIZE,
+ 	.bDescriptorType =	USB_DT_ENDPOINT,
+ 
+@@ -234,7 +244,7 @@
+ 	.bInterval =		NCM_STATUS_INTERVAL_MS,
+ };
+ 
+-static struct usb_endpoint_descriptor fs_ncm_in_desc __initdata = {
++static struct usb_endpoint_descriptor fs_ncm_in_desc = {
+ 	.bLength =		USB_DT_ENDPOINT_SIZE,
+ 	.bDescriptorType =	USB_DT_ENDPOINT,
+ 
+@@ -242,7 +252,7 @@
+ 	.bmAttributes =		USB_ENDPOINT_XFER_BULK,
+ };
+ 
+-static struct usb_endpoint_descriptor fs_ncm_out_desc __initdata = {
++static struct usb_endpoint_descriptor fs_ncm_out_desc = {
+ 	.bLength =		USB_DT_ENDPOINT_SIZE,
+ 	.bDescriptorType =	USB_DT_ENDPOINT,
+ 
+@@ -250,7 +260,7 @@
+ 	.bmAttributes =		USB_ENDPOINT_XFER_BULK,
+ };
+ 
+-static struct usb_descriptor_header *ncm_fs_function[] __initdata = {
++static struct usb_descriptor_header *ncm_fs_function[] = {
+ 	(struct usb_descriptor_header *) &ncm_iad_desc,
+ 	/* CDC NCM control descriptors */
+ 	(struct usb_descriptor_header *) &ncm_control_intf,
+@@ -269,7 +279,7 @@
+ 
+ /* high speed support: */
+ 
+-static struct usb_endpoint_descriptor hs_ncm_notify_desc __initdata = {
++static struct usb_endpoint_descriptor hs_ncm_notify_desc = {
+ 	.bLength =		USB_DT_ENDPOINT_SIZE,
+ 	.bDescriptorType =	USB_DT_ENDPOINT,
+ 
+@@ -278,7 +288,7 @@
+ 	.wMaxPacketSize =	cpu_to_le16(NCM_STATUS_BYTECOUNT),
+ 	.bInterval =		USB_MS_TO_HS_INTERVAL(NCM_STATUS_INTERVAL_MS),
+ };
+-static struct usb_endpoint_descriptor hs_ncm_in_desc __initdata = {
++static struct usb_endpoint_descriptor hs_ncm_in_desc = {
+ 	.bLength =		USB_DT_ENDPOINT_SIZE,
+ 	.bDescriptorType =	USB_DT_ENDPOINT,
+ 
+@@ -287,7 +297,7 @@
+ 	.wMaxPacketSize =	cpu_to_le16(512),
+ };
+ 
+-static struct usb_endpoint_descriptor hs_ncm_out_desc __initdata = {
++static struct usb_endpoint_descriptor hs_ncm_out_desc = {
+ 	.bLength =		USB_DT_ENDPOINT_SIZE,
+ 	.bDescriptorType =	USB_DT_ENDPOINT,
+ 
+@@ -296,7 +306,7 @@
+ 	.wMaxPacketSize =	cpu_to_le16(512),
+ };
+ 
+-static struct usb_descriptor_header *ncm_hs_function[] __initdata = {
++static struct usb_descriptor_header *ncm_hs_function[] = {
+ 	(struct usb_descriptor_header *) &ncm_iad_desc,
+ 	/* CDC NCM control descriptors */
+ 	(struct usb_descriptor_header *) &ncm_control_intf,
+@@ -352,6 +362,7 @@
+ 	u32		ndp_sign;
+ 	unsigned	nth_size;
+ 	unsigned	ndp_size;
++	unsigned	dpe_size;
+ 	unsigned	ndplen_align;
+ 	/* sizes in u16 units */
+ 	unsigned	dgram_item_len; /* index or length */
+@@ -367,6 +378,7 @@
+ 		.ndp_sign = USB_CDC_NCM_NDP16_NOCRC_SIGN,	\
+ 		.nth_size = sizeof(struct usb_cdc_ncm_nth16),	\
+ 		.ndp_size = sizeof(struct usb_cdc_ncm_ndp16),	\
++		.dpe_size = sizeof(struct usb_cdc_ncm_dpe16),	\
+ 		.ndplen_align = 4,				\
+ 		.dgram_item_len = 1,				\
+ 		.block_length = 1,				\
+@@ -377,22 +389,7 @@
+ 	}
+ 
+ 
+-#define INIT_NDP32_OPTS {					\
+-		.nth_sign = USB_CDC_NCM_NTH32_SIGN,		\
+-		.ndp_sign = USB_CDC_NCM_NDP32_NOCRC_SIGN,	\
+-		.nth_size = sizeof(struct usb_cdc_ncm_nth32),	\
+-		.ndp_size = sizeof(struct usb_cdc_ncm_ndp32),	\
+-		.ndplen_align = 8,				\
+-		.dgram_item_len = 2,				\
+-		.block_length = 2,				\
+-		.fp_index = 2,					\
+-		.reserved1 = 1,					\
+-		.reserved2 = 2,					\
+-		.next_fp_index = 2,				\
+-	}
+-
+ static const struct ndp_parser_opts ndp16_opts = INIT_NDP16_OPTS;
+-static const struct ndp_parser_opts ndp32_opts = INIT_NDP32_OPTS;
+ 
+ static inline void put_ncm(__le16 **p, unsigned size, unsigned val)
+ {
+@@ -436,6 +433,7 @@
+ {
+ 	ncm->parser_opts = &ndp16_opts;
+ 	ncm->is_crc = false;
++	ncm->ndp_sign = ncm->parser_opts->ndp_sign;
+ 	ncm->port.cdc_filter = DEFAULT_FILTER;
+ 
+ 	/* doesn't make sense for ncm, fixed size used */
+@@ -457,7 +455,7 @@
+ 	int				status;
+ 
+ 	/* notification already in flight? */
+-	if (!req)
++	if (atomic_read(&ncm->notify_count))
+ 		return;
+ 
+ 	event = req->buf;
+@@ -497,7 +495,8 @@
+ 	event->bmRequestType = 0xA1;
+ 	event->wIndex = cpu_to_le16(ncm->ctrl_id);
+ 
+-	ncm->notify_req = NULL;
++	atomic_inc(&ncm->notify_count);
++
+ 	/*
+ 	 * In double buffering if there is a space in FIFO,
+ 	 * completion callback can be called right after the call,
+@@ -507,7 +506,7 @@
+ 	status = usb_ep_queue(ncm->notify, req, GFP_ATOMIC);
+ 	spin_lock(&ncm->lock);
+ 	if (status < 0) {
+-		ncm->notify_req = req;
++		atomic_dec(&ncm->notify_count);
+ 		DBG(cdev, "notify --> %d\n", status);
+ 	}
+ }
+@@ -542,17 +541,19 @@
+ 	case 0:
+ 		VDBG(cdev, "Notification %02x sent\n",
+ 		     event->bNotificationType);
++		atomic_dec(&ncm->notify_count);
+ 		break;
+ 	case -ECONNRESET:
+ 	case -ESHUTDOWN:
++		atomic_set(&ncm->notify_count, 0);
+ 		ncm->notify_state = NCM_NOTIFY_NONE;
+ 		break;
+ 	default:
+ 		DBG(cdev, "event %02x --> %d\n",
+ 			event->bNotificationType, req->status);
++		atomic_dec(&ncm->notify_count);
+ 		break;
+ 	}
+-	ncm->notify_req = req;
+ 	ncm_do_notify(ncm);
+ 	spin_unlock(&ncm->lock);
+ }
+@@ -654,7 +655,8 @@
+ 	case ((USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE) << 8)
+ 		| USB_CDC_SET_NTB_INPUT_SIZE:
+ 	{
+-		if (w_length != 4 || w_value != 0 || w_index != ncm->ctrl_id)
++		if (w_length != 4 || w_value != 0 || w_index != ncm->ctrl_id ||
++		    ncm->port.in_ep->driver_data)
+ 			goto invalid;
+ 		req->complete = ncm_ep0out_complete;
+ 		req->length = w_length;
+@@ -681,17 +683,14 @@
+ 	case ((USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE) << 8)
+ 		| USB_CDC_SET_NTB_FORMAT:
+ 	{
+-		if (w_length != 0 || w_index != ncm->ctrl_id)
++		if (w_length != 0 || w_index != ncm->ctrl_id ||
++		    ncm->port.in_ep->driver_data)
+ 			goto invalid;
+ 		switch (w_value) {
+ 		case 0x0000:
+ 			ncm->parser_opts = &ndp16_opts;
+ 			DBG(cdev, "NCM16 selected\n");
+ 			break;
+-		case 0x0001:
+-			ncm->parser_opts = &ndp32_opts;
+-			DBG(cdev, "NCM32 selected\n");
+-			break;
+ 		default:
+ 			goto invalid;
+ 		}
+@@ -717,7 +716,8 @@
+ 	{
+ 		int ndp_hdr_crc = 0;
+ 
+-		if (w_length != 0 || w_index != ncm->ctrl_id)
++		if (w_length != 0 || w_index != ncm->ctrl_id ||
++		    ncm->port.in_ep->driver_data)
+ 			goto invalid;
+ 		switch (w_value) {
+ 		case 0x0000:
+@@ -725,11 +725,6 @@
+ 			ndp_hdr_crc = NCM_NDP_HDR_NOCRC;
+ 			DBG(cdev, "non-CRC mode selected\n");
+ 			break;
+-		case 0x0001:
+-			ncm->is_crc = true;
+-			ndp_hdr_crc = NCM_NDP_HDR_CRC;
+-			DBG(cdev, "CRC mode selected\n");
+-			break;
+ 		default:
+ 			goto invalid;
+ 		}
+@@ -949,6 +944,8 @@
+ 	if (skb->len > MAX_TX_NONFIXED)
+ 		memset(skb_put(skb, max_size - skb->len),
+ 		       0, max_size - skb->len);
++	if (skb_tailroom(skb))
++		*skb_tail_pointer(skb) = 0;
+ 
+ 	return skb;
+ }
+@@ -960,123 +957,192 @@
+ 	struct f_ncm	*ncm = func_to_ncm(&port->func);
+ 	__le16		*tmp = (void *) skb->data;
+ 	unsigned	index, index2;
++	unsigned	ndp_index, ndp_prev = 0;
+ 	unsigned	dg_len, dg_len2;
+ 	unsigned	ndp_len;
++	unsigned	block_len;
++	unsigned	ndps = 0, dg_sum = 0;
+ 	struct sk_buff	*skb2;
+ 	int		ret = -EINVAL;
+-	unsigned	max_size = le32_to_cpu(ntb_parameters.dwNtbOutMaxSize);
++	unsigned	ntb_max = le32_to_cpu(ntb_parameters.dwNtbOutMaxSize);
++	unsigned	frame_max = le16_to_cpu(ecm_desc.wMaxSegmentSize);
+ 	const struct ndp_parser_opts *opts = ncm->parser_opts;
+ 	unsigned	crc_len = ncm->is_crc ? sizeof(uint32_t) : 0;
+-	int		dgram_counter;
++	int		dgram_counter = 0;
+ 
+ 	/* dwSignature */
+-	if (get_unaligned_le32(tmp) != opts->nth_sign) {
+-		INFO(port->func.config->cdev, "Wrong NTH SIGN, skblen %d\n",
+-			skb->len);
+-		print_hex_dump(KERN_INFO, "HEAD:", DUMP_PREFIX_ADDRESS, 32, 1,
+-			       skb->data, 32, false);
+-
++	if (skb->len < opts->nth_size ||
++	    get_unaligned_le32(tmp) != opts->nth_sign) {
++		if (net_ratelimit()) {
++			INFO(port->func.config->cdev,
++			     "Wrong NTH SIGN, skblen %d\n", skb->len);
++			print_hex_dump(KERN_INFO, "HEAD:", DUMP_PREFIX_OFFSET,
++				       32, 1, skb->data,
++				       min_t(unsigned, skb->len, 32), false);
++		}
+ 		goto err;
+ 	}
+ 	tmp += 2;
+ 	/* wHeaderLength */
+ 	if (get_unaligned_le16(tmp++) != opts->nth_size) {
+-		INFO(port->func.config->cdev, "Wrong NTB headersize\n");
++		if (net_ratelimit())
++			INFO(port->func.config->cdev, "Wrong NTB headersize\n");
+ 		goto err;
+ 	}
+ 	tmp++; /* skip wSequence */
+ 
+ 	/* (d)wBlockLength */
+-	if (get_ncm(&tmp, opts->block_length) > max_size) {
+-		INFO(port->func.config->cdev, "OUT size exceeded\n");
+-		goto err;
+-	}
+-
+-	index = get_ncm(&tmp, opts->fp_index);
+-	/* NCM 3.2 */
+-	if (((index % 4) != 0) && (index < opts->nth_size)) {
+-		INFO(port->func.config->cdev, "Bad index: %x\n",
+-			index);
+-		goto err;
+-	}
+-
+-	/* walk through NDP */
+-	tmp = ((void *)skb->data) + index;
+-	if (get_unaligned_le32(tmp) != ncm->ndp_sign) {
+-		INFO(port->func.config->cdev, "Wrong NDP SIGN\n");
+-		goto err;
+-	}
+-	tmp += 2;
+-
+-	ndp_len = get_unaligned_le16(tmp++);
+-	/*
+-	 * NCM 3.3.1
+-	 * entry is 2 items
+-	 * item size is 16/32 bits, opts->dgram_item_len * 2 bytes
+-	 * minimal: struct usb_cdc_ncm_ndpX + normal entry + zero entry
+-	 */
+-	if ((ndp_len < opts->ndp_size + 2 * 2 * (opts->dgram_item_len * 2))
+-	    || (ndp_len % opts->ndplen_align != 0)) {
+-		INFO(port->func.config->cdev, "Bad NDP length: %x\n", ndp_len);
++	block_len = get_ncm(&tmp, opts->block_length);
++	if (block_len == 0)
++		block_len = skb->len;
++	if (block_len < opts->nth_size || block_len > skb->len ||
++	    block_len > ntb_max) {
++		if (net_ratelimit())
++			INFO(port->func.config->cdev,
++			     "Bad block length: %#X\n", block_len);
+ 		goto err;
+ 	}
+-	tmp += opts->reserved1;
+-	tmp += opts->next_fp_index; /* skip reserved (d)wNextFpIndex */
+-	tmp += opts->reserved2;
+ 
+-	ndp_len -= opts->ndp_size;
+-	index2 = get_ncm(&tmp, opts->dgram_item_len);
+-	dg_len2 = get_ncm(&tmp, opts->dgram_item_len);
+-	dgram_counter = 0;
++	ndp_index = get_ncm(&tmp, opts->fp_index);
+ 
++	/* Run through all the NDP's in the NTB */
+ 	do {
+-		index = index2;
+-		dg_len = dg_len2;
+-		if (dg_len < 14 + crc_len) { /* ethernet header + crc */
+-			INFO(port->func.config->cdev, "Bad dgram length: %x\n",
+-			     dg_len);
++		/* NCM 3.2 */
++		if (((ndp_index % 4) != 0) ||
++				(ndp_index < opts->nth_size) ||
++				(ndp_index <= ndp_prev) ||
++				(ndp_index > (block_len -
++					      opts->ndp_size))) {
++			if (net_ratelimit())
++				INFO(port->func.config->cdev,
++				     "Bad index: %#X\n", ndp_index);
++			goto err;
++		}
++		if (++ndps > NCM_RX_MAX_NDP) {
++			if (net_ratelimit())
++				INFO(port->func.config->cdev,
++				     "Too many NDPs\n");
+ 			goto err;
+ 		}
+-		if (ncm->is_crc) {
+-			uint32_t crc, crc2;
++		ndp_prev = ndp_index;
+ 
+-			crc = get_unaligned_le32(skb->data +
+-						 index + dg_len - crc_len);
+-			crc2 = ~crc32_le(~0,
+-					 skb->data + index,
+-					 dg_len - crc_len);
+-			if (crc != crc2) {
+-				INFO(port->func.config->cdev, "Bad CRC\n");
+-				goto err;
+-			}
++		/* walk through NDP */
++		tmp = (void *)(skb->data + ndp_index);
++		if (get_unaligned_le32(tmp) != ncm->ndp_sign) {
++			if (net_ratelimit())
++				INFO(port->func.config->cdev,
++				     "Wrong NDP SIGN\n");
++			goto err;
+ 		}
++		tmp += 2;
+ 
++		ndp_len = get_unaligned_le16(tmp++);
++		/*
++		 * NCM 3.3.1
++		 * entry is 2 items
++		 * item size is 16/32 bits, opts->dgram_item_len * 2 bytes
++		 * minimal: struct usb_cdc_ncm_ndpX + normal entry + zero entry
++		 * Each entry is a dgram index and a dgram length.
++		 */
++		if ((ndp_len < opts->ndp_size
++				+ 2 * 2 * (opts->dgram_item_len * 2))
++				|| (ndp_len % opts->ndplen_align != 0)
++				|| (ndp_len > block_len - ndp_index)) {
++			if (net_ratelimit())
++				INFO(port->func.config->cdev,
++				     "Bad NDP length: %#X\n", ndp_len);
++			goto err;
++		}
++		tmp += opts->reserved1;
++		/* Check for another NDP (d)wNextNdpIndex */
++		ndp_index = get_ncm(&tmp, opts->next_fp_index);
++		tmp += opts->reserved2;
++
++		ndp_len -= opts->ndp_size;
+ 		index2 = get_ncm(&tmp, opts->dgram_item_len);
+ 		dg_len2 = get_ncm(&tmp, opts->dgram_item_len);
+ 
+-		if (index2 == 0 || dg_len2 == 0) {
+-			skb2 = skb;
+-		} else {
+-			skb2 = skb_clone(skb, GFP_ATOMIC);
++		do {
++			index = index2;
++			if ((index < opts->nth_size) ||
++					(index > block_len - opts->dpe_size)) {
++				if (net_ratelimit())
++					INFO(port->func.config->cdev,
++					     "Bad index: %#X\n", index);
++				goto err;
++			}
++
++			dg_len = dg_len2;
++			if (dg_len < 14 + crc_len) { /* ethernet hdr + crc */
++				if (net_ratelimit())
++					INFO(port->func.config->cdev,
++					     "Bad dgram length: %#X\n", dg_len);
++				goto err;
++			}
++			if (dg_len > frame_max || dg_len > block_len - index ||
++			    dg_len > block_len - dg_sum) {
++				if (net_ratelimit())
++					INFO(port->func.config->cdev,
++					     "Bad dgram length: %#X\n", dg_len);
++				goto err;
++			}
++			if (dgram_counter >= NCM_RX_MAX_DGRAMS) {
++				if (net_ratelimit())
++					INFO(port->func.config->cdev,
++					     "Too many datagrams\n");
++				goto err;
++			}
++			dg_sum += dg_len;
++			if (ncm->is_crc) {
++				uint32_t crc, crc2;
++
++				crc = get_unaligned_le32(skb->data +
++							 index + dg_len -
++							 crc_len);
++				crc2 = ~crc32_le(~0,
++						 skb->data + index,
++						 dg_len - crc_len);
++				if (crc != crc2) {
++					if (net_ratelimit())
++						INFO(port->func.config->cdev,
++						     "Bad CRC\n");
++					goto err;
++				}
++			}
++
++			index2 = get_ncm(&tmp, opts->dgram_item_len);
++			dg_len2 = get_ncm(&tmp, opts->dgram_item_len);
++
++			if (index2 > block_len - opts->dpe_size) {
++				if (net_ratelimit())
++					INFO(port->func.config->cdev,
++					     "Bad index: %#X\n", index2);
++				goto err;
++			}
++
++			/*
++			 * Copy the data into a new skb.
++			 * This ensures the truesize is correct
++			 */
++			skb2 = dev_alloc_skb(dg_len - crc_len + NET_IP_ALIGN);
+ 			if (skb2 == NULL)
+ 				goto err;
+-		}
++			skb_reserve(skb2, NET_IP_ALIGN);
++			memcpy(skb_put(skb2, dg_len - crc_len),
++			       skb->data + index, dg_len - crc_len);
+ 
+-		if (!skb_pull(skb2, index)) {
+-			ret = -EOVERFLOW;
+-			goto err;
+-		}
++			skb_queue_tail(list, skb2);
+ 
+-		skb_trim(skb2, dg_len - crc_len);
+-		skb_queue_tail(list, skb2);
++			ndp_len -= 2 * (opts->dgram_item_len * 2);
+ 
+-		ndp_len -= 2 * (opts->dgram_item_len * 2);
++			dgram_counter++;
+ 
+-		dgram_counter++;
++			if (index2 == 0 || dg_len2 == 0)
++				break;
++		} while (ndp_len > 2 * (opts->dgram_item_len * 2));
++	} while (ndp_index);
+ 
+-		if (index2 == 0 || dg_len2 == 0)
+-			break;
+-	} while (ndp_len > 2 * (opts->dgram_item_len * 2)); /* zero entry */
++	dev_kfree_skb_any(skb);
+ 
+ 	VDBG(port->func.config->cdev,
+ 	     "Parsed NTB with %d frames\n", dgram_counter);
+@@ -1152,7 +1218,7 @@
+ 
+ /* ethernet function driver setup/binding */
+ 
+-static int __init
++static int
+ ncm_bind(struct usb_configuration *c, struct usb_function *f)
+ {
+ 	struct usb_composite_dev *cdev = c->cdev;
+@@ -1224,6 +1290,12 @@
+ 
+ 	status = usb_assign_descriptors(f, ncm_fs_function, ncm_hs_function,
+ 			NULL);
++	if (status) {
++		f->fs_descriptors = NULL;
++		f->hs_descriptors = NULL;
++		f->ss_descriptors = NULL;
++		goto fail;
++	}
+ 	/*
+ 	 * NOTE:  all that is done without knowing or caring about
+ 	 * the network link ... which is unavailable to this code
+@@ -1266,9 +1338,19 @@
+ 
+ 	DBG(c->cdev, "ncm unbind\n");
+ 
+-	ncm_string_defs[0].id = 0;
++	bound = false;
++	synchronize_sched();
++	local_irq_disable();
++	ncm_disable(f);
++	local_irq_enable();
++	synchronize_sched();
+ 	usb_free_all_descriptors(f);
+ 
++	if (atomic_read(&ncm->notify_count)) {
++		usb_ep_dequeue(ncm->notify, ncm->notify_req);
++		atomic_set(&ncm->notify_count, 0);
++	}
++
+ 	kfree(ncm->notify_req->buf);
+ 	usb_ep_free_request(ncm->notify, ncm->notify_req);
+ 
+@@ -1287,12 +1369,13 @@
+  * Caller must have called @gether_setup().  Caller is also responsible
+  * for calling @gether_cleanup() before module unload.
+  */
+-int __init ncm_bind_config(struct usb_configuration *c, u8 ethaddr[ETH_ALEN],
++int ncm_bind_config(struct usb_configuration *c, u8 ethaddr[ETH_ALEN],
+ 		struct eth_dev *dev)
+ {
+ 	struct f_ncm	*ncm;
+ 	int		status;
+ 
++	bound = false;
+ 	if (!can_support_ecm(c->cdev->gadget) || !ethaddr)
+ 		return -EINVAL;
+ 
+@@ -1341,5 +1424,6 @@
+ 	status = usb_add_function(c, &ncm->port.func);
+ 	if (status)
+ 		kfree(ncm);
++	bound = !status;
+ 	return status;
+ }

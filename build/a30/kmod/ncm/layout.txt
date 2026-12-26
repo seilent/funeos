@@ -1,0 +1,4 @@
+composite.o usb_add_config usb_add_function usb_remove_config usb_interface_id usb_string_ids_tab config_ep_by_speed
+epautoconf.o usb_ep_autoconfig_ss
+config.o usb_assign_descriptors usb_free_all_descriptors
+android.o android_bind_config android_unbind_config android_disconnect android_usb_unbind

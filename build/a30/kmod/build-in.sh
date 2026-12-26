@@ -157,10 +157,31 @@ card=$(awk '$1 == "card" {print $2}' "$pins")
 d=$o/oot/card
 mkdir -p "$d"
 cp "$a/card/Makefile" "$a/card/funeos-card.c" "$d/"
+ncm() {
+    local t=$1 d=$o/oot/ncm p
+    mkdir -p "$d"
+    cp "$t/drivers/usb/gadget/"{u_ether.c,u_ether.h,f_ncm.c} "$a/ncm/Makefile" "$a/ncm/droid.c" "$a/droid.h" "$d/"
+    for p in "$a"/ncm/*.patch; do
+        patch -d "$d" -p1 -F0 -N -t --no-backup-if-mismatch < "$p" ||
+            { echo "kernel: ncm/${p##*/} does not apply clean to the gadget sources" >&2; exit 1; }
+    done
+    echo "kernel: make M=oot/ncm modules"
+    "${MK[@]}" -C "$t" M="$d" modules 2>&1 | tee "$o/ncm.log"
+    ! grep -E 'Section mismatch|warning:' "$o/ncm.log" || { echo "kernel: oot/ncm warns" >&2; exit 1; }
+    [[ -f $d/funeos-ncm.ko ]] || { echo "kernel: oot/ncm built no funeos-ncm.ko" >&2; exit 1; }
+    arm-eabi-strip --strip-debug -o "$o/modules/funeos-ncm.ko" "$d/funeos-ncm.ko"
+    rm -rf "${o:?}/gadget"
+    mkdir "$o/gadget"
+    for p in composite epautoconf config android; do
+        "${MK[@]}" -C "$t" "drivers/usb/gadget/$p.o"
+        cp "$t/drivers/usb/gadget/$p.o" "$o/gadget/"
+    done
+}
 case $card in
     a57)
         echo "kernel: make M=oot/card modules against the NW-A57 tree"
         "${MK[@]}" -C "$src" M="$d" modules
+        ncm "$src"
         ;;
     zx300)
         zs=$o/zsrc
@@ -183,6 +204,7 @@ case $card in
         "${MK[@]}" -C "$zs" -j"$jobs" modules_prepare
         echo "kernel: make M=oot/card modules against the NW-ZX300 tree"
         "${MK[@]}" -C "$zs" M="$d" FUNEOS_CARD_ZX300=y modules
+        ncm "$zs"
         ;;
     *)
         echo "kernel: ${pins##*/} names card '${card:-none}', want a57 or zx300" >&2

@@ -1608,7 +1608,8 @@ struct Player::Follow {
     PathRec rec;
 };
 
-void Player::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read)
+void Player::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read,
+                         std::shared_ptr<const KeyTable> keys)
 {
     if (!lib_taken_) {
         lib_taken_ = true;
@@ -1619,6 +1620,7 @@ void Player::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::str
     snap_ = std::move(s);
     not_read_ = std::move(not_read);
     std::fill(rows_.begin(), rows_.end(), kUnresolved);
+    keys_ = keys && keys->of(snap_) ? std::move(keys) : nullptr;
     std::vector<uint32_t>().swap(by_id_);
     pass_failed_.clear();
     if (std::string d = loud_home(); d != loud_dir_) {
@@ -5065,21 +5067,22 @@ uint32_t Player::resolve(uint32_t row) const
     std::string rel;
     media_rel(root_, board::kUserArea, p, rel);
     resolves_++;
-    if (by_id_.size() != snap_->tracks()) {
+    if (!keys_ && by_id_.size() != snap_->tracks()) {
         by_id_.resize(snap_->tracks());
         for (uint32_t i = 0; i < by_id_.size(); i++)
             by_id_[i] = i;
         std::sort(by_id_.begin(), by_id_.end(),
                   [this](uint32_t a, uint32_t b) { return snap_->track(a).id < snap_->track(b).id; });
     }
+    const std::vector<uint32_t>& ids = keys_ ? keys_->ids : by_id_;
     fa::Span sp = q_.span(row);
     PathRec rec;
     auto find = [&](const std::string& name, uint32_t sub, bool begin) {
         for (uint64_t s = 0; s < 4; s++) {
             uint64_t h = hash64(name, s);
-            auto it = std::lower_bound(by_id_.begin(), by_id_.end(), h,
+            auto it = std::lower_bound(ids.begin(), ids.end(), h,
                                        [this](uint32_t i, uint64_t id) { return snap_->track(i).id < id; });
-            for (; it != by_id_.end() && snap_->track(*it).id == h; ++it) {
+            for (; it != ids.end() && snap_->track(*it).id == h; ++it) {
                 const LibTrack& t = snap_->track(*it);
                 if (track_sub(t) == sub && (!begin || t.begin_ms == sp.begin_ms) && snap_->path(*it, rec) &&
                     rec.path == rel)

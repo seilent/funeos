@@ -64817,8 +64817,10 @@ void App::apply_library(int64_t now)
     prewarmed_ = false;
     if (player_ && pending_card_.gen && pending_card_.dir != card_dir_)
         player_->save_spot();
+    keys_ = pending_keys_ && pending_keys_->of(pending_) ? std::move(pending_keys_) : nullptr;
+    pending_keys_.reset();
     if (player_)
-        player_->set_library(pending_, pending_not_read_);
+        player_->set_library(pending_, pending_not_read_, keys_);
     bool by_album = prefs().artists == ArtistsBy::Album;
     artists_ = by_album && pending_artists_ && pending_artists_->of(pending_) ? std::move(pending_artists_) : nullptr;
     pending_artists_.reset();
@@ -64829,8 +64831,6 @@ void App::apply_library(int64_t now)
     hub_.set_library(pending_, now, std::move(pending_folders_));
     if (books_on())
         books_hub_.set_library(pending_, now);
-    keys_ = pending_keys_ && pending_keys_->of(pending_) ? std::move(pending_keys_) : nullptr;
-    pending_keys_.reset();
     search_index_ = pending_search_ && pending_search_->of(pending_) ? std::move(pending_search_) : nullptr;
     pending_search_.reset();
     search_cache_.clear();

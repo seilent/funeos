@@ -37,6 +37,7 @@ namespace fd {
 class Persist;
 class Marks;
 struct BookSpot;
+struct KeyTable;
 
 constexpr int kVolumeSpan = -board::kVolumeFloorDb2;
 static_assert(!board::kVolumeCurve || (99 <= kVolumeSpan && kVolumeSpan <= 198), "step 1 sits from -49.5 to -99 dB");
@@ -196,7 +197,8 @@ public:
     void start_jack_in();
     void audio_up();
     bool restore(Resume mode = Resume::Position);
-    void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
+    void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {},
+                     std::shared_ptr<const KeyTable> keys = nullptr);
     void move_loud(const std::vector<std::pair<uint64_t, uint64_t>>& moves);
     void find_lost();
     void follow_moves(const IdMoves& moves);
@@ -806,6 +808,7 @@ private:
     PlayThrough through_ = PlayThrough::Off;
     uint32_t through_key_ = 0;
     mutable std::vector<uint32_t> rows_;
+    std::shared_ptr<const KeyTable> keys_;
     mutable std::vector<uint32_t> by_id_;
     IdMoves moves_;
     uint64_t follow_seq_ = 0;

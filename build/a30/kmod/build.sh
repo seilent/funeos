@@ -239,7 +239,7 @@ mapfile -t oot < <(awk -v d="$out/rebuilt" '$1 == "rebuilt" && NF == 4 {print d 
 lay=()
 while read -r obj fns; do
     lay+=(--layout "$out/gadget/$obj:${fns// /,}")
-done < "$here/ncm/layout.txt"
+done < <(cat "$here"/*/layout.txt)
 python3 "$here/modcheck.py" --stock "$st/modules" --rebuilt "$out/rebuilt" --exports "$st/kallsyms" --want "$want" \
     --free "$free" --load "$load" --image "$st/Image" --symbols "$st/kallsyms" "${lay[@]}" "$out"/modules/*.ko \
     "${oot[@]}" > "$out/check.txt" ||

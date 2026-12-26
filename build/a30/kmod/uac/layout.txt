@@ -1,0 +1,2 @@
+android.o android_bind_config android_unbind_config android_disconnect
+composite.o usb_add_config usb_remove_config

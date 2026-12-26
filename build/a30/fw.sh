@@ -68,7 +68,7 @@ Wi-Fi, exFAT, card detect and USB network modules from the unpacked parts of the
 build/a30/kmod/stock.txt, stock-a40.txt or stock-a50.txt), with Sony's modules beside them. rootfs packs system.img: our own rootfs,
 ext4 with no journal over the android partition less its last 4096 bytes, which hold the stamp funeos-system <UUID>
 <blocks>, with the board's stock files of build/a30/stockfiles.txt at their image paths, the Wi-Fi modules beside the
-Wi-Fi helper in usr/libexec/funeos-wifi, the Bluetooth modules once the board's kBtCleared is 1, exfat.ko, funeos-card.ko and funeos-ncm.ko in lib/modules, and the
+Wi-Fi helper in usr/libexec/funeos-wifi, the Bluetooth modules once the board's kBtCleared is 1, exfat.ko, funeos-card.ko, funeos-uac.ko and funeos-ncm.ko in lib/modules, and the
 writer: usr/libexec/funeos-writer/recovery.img, the board's Sony boot with a ramdisk that runs funeos-writer and powers
 off, its sha256 in etc/funeos/writer. pack writes boot.img, the board's Sony boot with our early ramdisk, which mounts
 the stamped android partition read only and switches to it, and tz.img. With FUNEOS_A30_DEVROOT=1 the ramdisk instead binds the tree at funeos-root on Sony's

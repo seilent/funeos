@@ -157,6 +157,16 @@ card=$(awk '$1 == "card" {print $2}' "$pins")
 d=$o/oot/card
 mkdir -p "$d"
 cp "$a/card/Makefile" "$a/card/funeos-card.c" "$d/"
+uac() {
+    local t=$1 d=$o/oot/uac
+    mkdir -p "$d"
+    cp "$a/droid.h" "$a/uac/Makefile" "$a/uac/funeos-uac.c" "$d/"
+    echo "kernel: make M=oot/uac modules"
+    "${MK[@]}" -C "$t" M="$d" modules 2>&1 | tee "$o/uac.log"
+    ! grep -E 'Section mismatch|warning:' "$o/uac.log" || { echo "kernel: oot/uac warns" >&2; exit 1; }
+    [[ -f $d/funeos-uac.ko ]] || { echo "kernel: oot/uac built no funeos-uac.ko" >&2; exit 1; }
+    arm-eabi-strip --strip-debug -o "$o/modules/funeos-uac.ko" "$d/funeos-uac.ko"
+}
 ncm() {
     local t=$1 d=$o/oot/ncm p
     mkdir -p "$d"
@@ -170,6 +180,9 @@ ncm() {
     ! grep -E 'Section mismatch|warning:' "$o/ncm.log" || { echo "kernel: oot/ncm warns" >&2; exit 1; }
     [[ -f $d/funeos-ncm.ko ]] || { echo "kernel: oot/ncm built no funeos-ncm.ko" >&2; exit 1; }
     arm-eabi-strip --strip-debug -o "$o/modules/funeos-ncm.ko" "$d/funeos-ncm.ko"
+}
+gadget() {
+    local t=$1 p
     rm -rf "${o:?}/gadget"
     mkdir "$o/gadget"
     for p in composite epautoconf config android; do
@@ -181,7 +194,9 @@ case $card in
     a57)
         echo "kernel: make M=oot/card modules against the NW-A57 tree"
         "${MK[@]}" -C "$src" M="$d" modules
+        uac "$src"
         ncm "$src"
+        gadget "$src"
         ;;
     zx300)
         zs=$o/zsrc
@@ -204,7 +219,9 @@ case $card in
         "${MK[@]}" -C "$zs" -j"$jobs" modules_prepare
         echo "kernel: make M=oot/card modules against the NW-ZX300 tree"
         "${MK[@]}" -C "$zs" M="$d" FUNEOS_CARD_ZX300=y modules
+        uac "$zs"
         ncm "$zs"
+        gadget "$zs"
         ;;
     *)
         echo "kernel: ${pins##*/} names card '${card:-none}', want a57 or zx300" >&2

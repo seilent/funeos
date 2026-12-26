@@ -692,7 +692,8 @@ mask_gate() {
     awk '
         BEGIN {
             n = split("ssid|\002:\002|\002_\002|xx:xx|xx_xx|phone:|eq-ear|AVRCP: |nvalid |failed to parse|" \
-                "Name=|Key=|psk=|devName|web |serialno=|SerialNumber|hitelist: |network was found: |PNO |Incorrect cmd ", w, "|")
+                "Name=|Key=|psk=|devName|web |serialno=|boot_serial=|SerialNumber|hitelist: |" \
+                "network was found: |PNO |Incorrect cmd ", w, "|")
         }
         {
             p = $0

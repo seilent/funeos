@@ -11,7 +11,7 @@ namespace fd {
 struct IdleFacts {
     bool screen_on = true, dark = false, boost = false, radios = false, keys = false;
     bool on = false, full = false, idle = false, deep = false;
-    bool playing = false, drawn = false;
+    bool playing = false, drawn = false, open = false;
     uint32_t steps = 0;
     int64_t remaining_ms = 0, ring_ms = 0;
 };
@@ -63,7 +63,7 @@ public:
     int64_t next_at() const
     {
         int64_t t = due_;
-        for (int64_t x : {gpu_.next_at(), rest_})
+        for (int64_t x : {gpu_.next_at(), rest_, deep_ ? -1 : quiet_})
             if (x >= 0 && (t < 0 || x < t))
                 t = x;
         return t;
@@ -71,6 +71,7 @@ public:
     void idle(const IdleFacts& f, int64_t now);
     void tick(const IdleFacts& f, int64_t now);
     void drain(int64_t now);
+    void starts();
     void stop();
 
 private:
@@ -87,6 +88,7 @@ private:
     void save();
     void close_power();
     bool dma_blocks(bool on);
+    void deep(bool on);
 
     Sleeper s_;
     SleepIo& io_;
@@ -94,10 +96,11 @@ private:
     std::string dpidle_, cpulimit_, state_file_, lock_, unlock_, fb_sleep_, fb_wake_;
     std::shared_ptr<Shared> sh_;
     std::thread fb_, on_;
-    bool engaged_ = false, hold_ = false, done_ = false, tripped_ = false, broken_ = false;
+    bool engaged_ = false, hold_ = false, done_ = false, tripped_ = false, broken_ = false,
+         deep_ = false;
     int mode_ = 0, limit_ = 0, found_ = 0, power_fd_ = -1;
     uint32_t sleeps0_ = 0, wakes0_ = 0, steps0_ = 0, writes_ = 0, trips_ = 0, said_ = 0;
-    int64_t alarm_ = 0, due_ = -1, on_at_ = -1, rest_ = -1, rest0_ = 0;
+    int64_t alarm_ = 0, due_ = -1, on_at_ = -1, rest_ = -1, rest0_ = 0, quiet_ = -1;
 };
 
 }

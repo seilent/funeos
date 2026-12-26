@@ -22193,6 +22193,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         low = std::make_unique<LowPower>(SleepPaths::at(root, dirs.data), sleep_io, root, dirs.run);
         if (low->event_fd() >= 0)
             watch(low->event_fd());
+        player.set_start_hook([&low] { low->starts(); });
     }
 #endif
     printf("funeos: start %s%s, debug log %s\n", kVersion, safe ? ", safe" : "", log_info_on() ? "on" : "off");
@@ -22781,6 +22782,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         f.dark = !lit && p.ready();
         f.drawn = p.ready();
         f.playing = player.playing();
+        f.open = engine && (engine->sink_open() || engine->live_owner());
         f.boost = boost.on();
         f.radios = bt_up || app.wifi_busy();
         f.keys = in.deadline() >= 0 || app.seek_dir() != 0;

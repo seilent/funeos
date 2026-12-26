@@ -35,7 +35,8 @@ enum Said : unsigned {
     kSaidClear = 512,
     kSaidOpen = 1024,
     kSaidShut = 2048,
-    kSaidLift = 4096
+    kSaidLift = 4096,
+    kSaidDeep = 8192
 };
 
 constexpr const char* kDmaBlocks = "disable 12";
@@ -344,6 +345,22 @@ bool LowPower::dma_blocks(bool on)
     return put(dpidle_, on ? kDmaBlocks : kDmaPasses, on ? kSaidShut : kSaidLift, "dpidle_state");
 }
 
+void LowPower::deep(bool on)
+{
+    if (on != deep_ && dma_blocks(!on)) {
+        deep_ = on;
+        log_event("funeos: screen off idle deep idle %s\n", on ? "on, nothing plays" : "off");
+    }
+    if (deep_)
+        put(dpidle_, "1", kSaidDeep, "dpidle_state");
+}
+
+void LowPower::starts()
+{
+    deep(false);
+    quiet_ = -1;
+}
+
 void LowPower::save()
 {
     char b[128];
@@ -358,8 +375,19 @@ void LowPower::idle(const IdleFacts& f, int64_t now)
     if (!engaged_)
         return;
     int m = !tripped_ && !f.screen_on && f.idle && !f.radios && !f.keys ? 1 : 0;
+    bool rests = !m && !f.playing && !f.on && !f.open && !f.screen_on;
+    if (!rests) {
+        deep(false);
+        quiet_ = -1;
+    } else if (quiet_ < 0) {
+        quiet_ = now + kRestMs;
+    }
     if (m != mode_)
         set_mode(m, f, now);
+    if (rests && !mode_ && now >= quiet_) {
+        deep(true);
+        quiet_ = now + kRestMs;
+    }
     int l = f.on && f.deep ? 1 : found_;
     if (found_ && l != limit_ && put(cpulimit_, std::to_string(l), kSaidLimit, "cpu_num_limit")) {
         limit_ = l;
@@ -476,7 +504,9 @@ void LowPower::engage(int64_t now)
 
 void LowPower::settle()
 {
-    due_ = -1;
+    deep(false);
+    deep_ = false;
+    due_ = quiet_ = -1;
     if (mode_) {
         dma_blocks(true);
         if (put(dpidle_, "mode 0", kSaidMode, "dpidle_state")) {

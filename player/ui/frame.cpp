@@ -1521,6 +1521,14 @@ bool any_row(const std::vector<uint8_t>& v, Rect c, uint8_t m = 1)
     return std::find(v.begin() + c.y0, v.begin() + c.y1, m) != v.begin() + c.y1;
 }
 
+Rect fill_rows(const Op& o, Rect clip)
+{
+    if (o.kind != OpKind::Fill || o.layer || o.a < 256)
+        return {};
+    Rect r = o.src.intersect(o.clip.intersect(kScreen)).intersect(clip);
+    return r.empty() || r.x0 > clip.x0 || r.x1 < clip.x1 ? Rect{} : r;
+}
+
 bool taps_cover(const Op& q, const LayerRef& l, Rect c)
 {
     const Xform& xf = q.xf;
@@ -1714,6 +1722,11 @@ void plan_fuse(const Frame& f, const Tgt& t, const FrameSources& src, FrameScrat
     }
     if (!any_row(sc.row_fuse, clip))
         return;
+    for (int i = b1; i < f.n; i++) {
+        Rect b = top[i] ? fill_rows(f.ops[i], clip) : Rect{};
+        if (!b.empty())
+            mark(sc.row_fuse, b.y0, b.y1, 2);
+    }
     pl.fuse = true;
     pl.l0 = l0;
     pl.l1 = l1;
@@ -2303,10 +2316,8 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
             solid_rows(o, l, clip, t.s.h, sc, pl);
         if (flat && top[i] && o.covers && src.layer(o.layer, l))
             cover_rows(o, l, clip, t.s.h, sc, pl);
-        if (!top[i] || o.kind != OpKind::Fill || o.layer || o.a < 256)
-            continue;
-        Rect r = o.src.intersect(o.clip.intersect(kScreen)).intersect(clip);
-        if (r.empty() || r.x0 > clip.x0 || r.x1 < clip.x1)
+        Rect r = top[i] ? fill_rows(o, clip) : Rect{};
+        if (r.empty())
             continue;
         if (!pl.cover)
             sc.row_cover.assign((size_t)t.s.h, 0);
@@ -2403,12 +2414,12 @@ void fuse_draw(const Plan& pl, const Frame& f, Tgt& t, Rect clip, const FrameSou
     if (!sc.lin)
         sc.lin = std::make_unique<LinearScratch>();
     for (int y = c.y0; y < c.y1;) {
-        if (!sc.row_fuse[(size_t)y]) {
+        if (sc.row_fuse[(size_t)y] != 1) {
             y++;
             continue;
         }
         int e = y + 1;
-        while (e < c.y1 && sc.row_fuse[(size_t)e])
+        while (e < c.y1 && sc.row_fuse[(size_t)e] == 1)
             e++;
         Rect rows{c.x0, y, c.x1, e};
         maps_of(sc, lo.xf.scale, lx, ly, t.s.w, t.s.h);

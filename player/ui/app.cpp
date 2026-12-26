@@ -54002,10 +54002,8 @@ void App::draw_move(int64_t at, Presenter& p)
     uint32_t g2 = fonts_.rasters();
     move_tables();
     move_ops(move_fr_, at);
-    if (mv_.np) {
-        toast_step(wall);
-        toast_ops(move_fr_, kOverToast, kOverToastQuad, kOverToastGlow);
-    }
+    toast_step(now_);
+    toast_ops(move_fr_, kOverToast, kOverToastQuad, kOverToastGlow);
     bool nav = nav_on() && !mv_.np;
     NavBar::Look bar;
     if (nav) {
@@ -54061,7 +54059,12 @@ void App::draw_move(int64_t at, Presenter& p)
             phase_start_ += d;
             phase_end_ += d;
         }
-    int keep = cpu && fs.ink_held_now && !nav_on() ? mv_.head_keep : 0;
+    if (cpu || shown == fd::Shown::Gpu) {
+        toast_drawn_ = toast_on_;
+        if (toast_on_)
+            toast_drawn_rect_ = toast_.rect();
+    }
+    int keep = cpu && fs.ink_held_now && !nav_on() && !(toast_on_ && !toast_.bottom()) ? mv_.head_keep : 0;
     if (nav && (cpu || shown == fd::Shown::Gpu)) {
         nav_drawn_ = bar;
         nav_band_shown_ = 0;

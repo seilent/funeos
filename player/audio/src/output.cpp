@@ -2563,6 +2563,7 @@ void Engine::output_loop()
                 cost.add(StartCost::PhDrain, dc, dw);
             if (sink_->stalled())
                 return false;
+            advance_to(written, false);
         } else {
             fade_out();
         }

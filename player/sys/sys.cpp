@@ -1176,6 +1176,13 @@ bool Sys::at_rest() const
     return batt_.at_rest() && usb_.at_rest(batt_.usb()) && !usb_.web_up();
 }
 
+int64_t Sys::dark_check(int64_t now) const
+{
+    int64_t step = idle_ && at_rest() && !charge_.active() && !charge_.marked() ? kCheckIdleMs : kCheckMs;
+    int64_t at = (now / step + 1) * step;
+    return at - now < kCheckMs / 2 ? at + step : at;
+}
+
 void Sys::tick(int64_t now)
 {
     if (next_ == 0)
@@ -1201,7 +1208,7 @@ void Sys::tick(int64_t now)
     int64_t wait = moving_ && now - stirred_ >= kStirMs && at_rest() ? kCheckWaitMs : 0;
     bool card = now >= check_at_ + wait;
     if (card) {
-        check_at_ = now + kCheckMs;
+        check_at_ = lit_ ? now + kCheckMs : dark_check(now);
         sd_.check();
         read_hold();
         mtp_card();

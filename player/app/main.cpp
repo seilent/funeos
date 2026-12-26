@@ -21285,9 +21285,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     for (int fd : in.fds())
         watch(fd);
     itimerspec hb{};
-    hb.it_value.tv_sec = 2;
+    hb.it_value.tv_sec = (now_ns() / 2000000000 + 1) * 2;
     hb.it_interval.tv_sec = 2;
-    timerfd_settime(hfd, 0, &hb, nullptr);
+    timerfd_settime(hfd, TFD_TIMER_ABSTIME, &hb, nullptr);
 
     Paths dirs = paths();
     remove_tmp(dirs.data, finish_pair(dirs.data));
@@ -24369,7 +24369,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (sys) {
             if (!first && library.booted())
                 sys->sd().settle();
-            sys->set_screen(app.screen_on(), app.animating());
+            sys->set_screen(app.screen_on(), app.animating(), player.playing());
             sys->tick(nms);
             app.power_is(power_sign(*sys), nms);
             if (batrec && batrec->due(nms))

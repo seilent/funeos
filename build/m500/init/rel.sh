@@ -332,6 +332,20 @@ startrec() {
     $B rm -f $KC/starts.tmp
   fi
 }
+marked() {
+  $SLOT show 2> /dev/null | $B sed -n "s/^boot_$1 .* successful \\([01]\\) .*/\\1/p"
+}
+hibyslot() {
+  SUF=$($B sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' /proc/bootconfig)
+  HS=
+  if [ -f $UD/funeos/hiby.slot ] && trusted $UD/funeos && trusted $UD/funeos/hiby.slot; then
+    read -r HS < $UD/funeos/hiby.slot
+  fi
+  case "$HS" in
+    a | b) ;;
+    *) HS=$SUF ;;
+  esac
+}
 startwait() {
   WI=0
   while [ $WI -lt 5 ] && $B kill -0 $1 2> /dev/null; do
@@ -478,6 +492,7 @@ KEY=0
 $B rm -f /tmp/funeos/funeos-rescue.key /tmp/funeos/funeos-rescue.done
 UM=0
 FRESH=0
+TREE=0
 HL=
 REQ=
 UDN=/dev/block/by-name/userdata
@@ -547,6 +562,30 @@ if [ $UM = 1 ]; then
   if [ $FRESH = 1 ]; then
     [ -n "$HL" ] && echo $HL > $UD/funeos/hiby.slot
     : > $UD/funeos/install-window && $B sync
+  fi
+  hibyslot
+  if [ -z "$REQ" ] && [ -n "$SUF" ] && [ "$HS" != "$SUF" ] && [ ! -e $UD/funeos/hiby.tree ]; then
+    msg "installing fune" "keep the player on"
+    case "$(marked $SUF)" in
+      0) OUT= ;;
+      1) OUT=$($SLOT clear $SUF 2>&1) && OUT= || OUT="slot $SUF stays marked, nothing copied: $OUT" ;;
+      *) OUT="slot $SUF not read, nothing copied" ;;
+    esac
+    [ -n "$OUT" ] || OUT=$($FLASH follow $HS 2>&1)
+    log "follow $HS, slot $SUF: $(printf '%s\n' "$OUT" | $B tr '\n' ' ')"
+    case "$OUT" in
+      *same)
+        TREE=1
+        echo $HS > $UD/funeos/hiby.tree
+        $B sync
+        ;;
+      *"nothing copied"*) ;;
+      *)
+        msg "installing fune" "the player is restarting"
+        startwait $SR
+        down
+        ;;
+    esac
   fi
   if [ "$REQ" != key ] && [ -e $UD/funeos/update/apply ]; then
     msg "installing fune" "keep the player on"
@@ -634,22 +673,19 @@ if [ $ADB = 1 ] && [ -n "$UDC" ]; then
   echo $UDC > $G/UDC
   log "bound $UDC"
 fi
-[ $RS = 0 ] && [ $FRESH = 0 ] && [ -e $UD/funeos/install-window ] &&
-  msg "install not finished" "connect to the computer" "and run the installer"
+if [ $RS = 0 ] && [ $FRESH = 0 ] && [ -e $UD/funeos/install-window ]; then
+  if [ $TREE = 1 ]; then
+    msg "installing fune" "keep the cable in"
+  else
+    msg "install not finished" "connect to the computer" "and run the installer"
+  fi
+fi
 while [ $RS = 0 ] && [ ! -e $UD/funeos/install-window ]; do
   log "no rootfs start and no install window, recovery menu"
   $REC run nostart
   [ -x $UD/rootfs/start ] && RS=1
 done
-SUF=$($B sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' /proc/bootconfig)
-HS=
-if [ -f $UD/funeos/hiby.slot ] && trusted $UD/funeos && trusted $UD/funeos/hiby.slot; then
-  read -r HS < $UD/funeos/hiby.slot
-fi
-case "$HS" in
-  a | b) ;;
-  *) HS=$SUF ;;
-esac
+hibyslot
 echo "$HS" > /tmp/funeos/m500hiby
 log "slot $SUF, hiby's $HS"
 if [ -e /sys/module/msm_poweroff/parameters/download_mode ]; then
@@ -692,7 +728,9 @@ if [ $RS = 1 ]; then
   SP=$!
   log "rootfs start $SP"
   cpurest &
-  if [ -n "$SUF" ]; then
+  if [ -n "$SUF" ] && [ "$HS" != "$SUF" ] && [ $TREE = 0 ] && [ ! -e $UD/funeos/hiby.tree ]; then
+    log "slot mark skipped, the device tree is not hiby's current one"
+  elif [ -n "$SUF" ]; then
     slotmark $SP $SUF &
   else
     log "slot mark skipped, no androidboot.slot_suffix in bootconfig"

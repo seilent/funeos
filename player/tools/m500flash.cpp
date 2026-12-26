@@ -52,6 +52,7 @@ constexpr uint32_t kTryMax = 3;
 constexpr size_t kBoot = 0, kInitboot = 1, kRootfs = 2;
 constexpr const char* kSlotTool = "/usr/libexec/funeos-m500slot";
 constexpr const fd::UptBoard& kPack = fd::kM500Board;
+constexpr const char* kTree[] = {"vendor_boot", "dtbo"};
 constexpr const char* kSteps[] = {"unpack", "boot", "initboot", "swap"};
 constexpr const char* kFaults[] = {"ok",      "magic", "version", "crc",    "count", "release",
                                    "changes", "total", "name",    "offset", "size",  "end"};
@@ -81,7 +82,10 @@ struct Record {
 int usage()
 {
     fprintf(stderr, "usage: funeos-m500-flash install [--older] FILE\n"
-                    "       funeos-m500-flash apply DATADIR\n");
+                    "       funeos-m500-flash apply DATADIR\n"
+                    "       funeos-m500-flash follow a|b\n"
+                    "follow: vendor_boot and dtbo of slot a or b copied to the running slot, 'same' when equal,\n"
+                    "        'copied' when a restart is needed\n");
     return kUsage;
 }
 
@@ -690,27 +694,18 @@ int clear_slot(const std::string& s)
     return kOk;
 }
 
-int write_entry(int in, const std::string& file, const fd::UptEntry& e, const std::string& path, int miss)
+int write_image(const uint8_t* p, size_t n, const uint8_t* want, const std::string& path, const std::string& name,
+                int miss)
 {
-    uint8_t sha[kShaLen];
-    std::unique_ptr<uint8_t[]> img(new (std::nothrow) uint8_t[(size_t)e.size]);
-    if (!img)
-        return fail(kWrite, "no memory for " + e.name);
-    if (!read_at(in, img.get(), (size_t)e.size, e.off))
-        return fail(kFile, err("read " + file));
-    sha256(img.get(), (size_t)e.size, sha);
-    if (memcmp(sha, e.sha, kShaLen) != 0)
-        return fail(kFile, file + " changed while " + e.name + " was read");
     int fd = open(path.c_str(), O_WRONLY | O_CLOEXEC);
     if (fd < 0)
         return fail(kNode, err(path));
     int rc = kOk;
     std::string why;
-    if (!write_at(fd, img.get(), (size_t)e.size, 0)) {
+    if (!write_at(fd, p, n, 0)) {
         rc = miss;
         why = err("write " + path);
     }
-    img.reset();
     if (rc == kOk && fsync(fd) != 0) {
         rc = miss;
         why = err("fsync " + path);
@@ -726,15 +721,107 @@ int write_entry(int in, const std::string& file, const fd::UptEntry& e, const st
     }
     if (rc != kOk)
         return fail(rc, why);
+    uint8_t sha[kShaLen];
     fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    bool ok = fd >= 0 && sha_at(fd, 0, e.size, sha);
+    bool ok = fd >= 0 && sha_at(fd, 0, n, sha);
     int er = errno;
     if (fd >= 0)
         close(fd);
     errno = er;
     if (!ok)
         return fail(miss, err("read back " + path));
-    return memcmp(sha, e.sha, kShaLen) == 0 ? kOk : fail(miss, "read back of " + path + " differs from " + e.name);
+    return memcmp(sha, want, kShaLen) == 0 ? kOk : fail(miss, "read back of " + path + " differs from " + name);
+}
+
+int write_entry(int in, const std::string& file, const fd::UptEntry& e, const std::string& path, int miss)
+{
+    uint8_t sha[kShaLen];
+    std::unique_ptr<uint8_t[]> img(new (std::nothrow) uint8_t[(size_t)e.size]);
+    if (!img)
+        return fail(kWrite, "no memory for " + e.name);
+    if (!read_at(in, img.get(), (size_t)e.size, e.off))
+        return fail(kFile, err("read " + file));
+    sha256(img.get(), (size_t)e.size, sha);
+    if (memcmp(sha, e.sha, kShaLen) != 0)
+        return fail(kFile, file + " changed while " + e.name + " was read");
+    return write_image(img.get(), (size_t)e.size, e.sha, path, e.name, miss);
+}
+
+struct Image {
+    std::unique_ptr<uint8_t[]> data;
+    size_t size = 0;
+    uint8_t sha[kShaLen] = {};
+};
+
+int read_part(const std::string& path, Image& out)
+{
+    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return fail(kNode, err(path));
+    struct stat st;
+    uint64_t size = 0;
+    int rc = kOk;
+    std::string why;
+    if (fstat(fd, &st) != 0 || !S_ISBLK(st.st_mode) || ioctl(fd, BLKGETSIZE64, &size) != 0 || !size || size > kHeld) {
+        rc = kNode;
+        why = path + " is no partition of up to " + std::to_string(kHeld) + " bytes";
+    } else {
+        out.size = (size_t)size;
+        out.data.reset(new (std::nothrow) uint8_t[out.size]);
+        if (!out.data || !read_at(fd, out.data.get(), out.size, 0)) {
+            rc = kWrite;
+            why = out.data ? err("read " + path) : "no memory for " + path;
+        }
+    }
+    close(fd);
+    if (rc != kOk)
+        return fail(rc, why);
+    sha256(out.data.get(), out.size, out.sha);
+    return kOk;
+}
+
+int follow(const std::string& from)
+{
+    constexpr size_t kn = std::size(kTree);
+    std::string slot, src[kn], dst[kn];
+    Image want[kn], was[kn];
+    int rc = slot_of(slot);
+    if (rc != kOk || slot == "_" + from) {
+        if (rc == kOk)
+            printf("same\n");
+        return rc == kOk ? kOk : finish(rc);
+    }
+    for (size_t i = 0; i < kn; i++) {
+        src[i] = std::string("/dev/block/by-name/") + kTree[i] + "_" + from;
+        dst[i] = std::string("/dev/block/by-name/") + kTree[i] + slot;
+        if ((rc = read_part(src[i], want[i])) != kOk || (rc = read_part(dst[i], was[i])) != kOk)
+            return finish(rc);
+        if (want[i].size != was[i].size)
+            return finish(fail(kNode, src[i] + " and " + dst[i] + " differ in size"));
+    }
+    auto put = [&](const Image& m, size_t i, const std::string& name) {
+        int r = write_image(m.data.get(), m.size, m.sha, dst[i], name, kPartBad);
+        return r == kPartBad ? write_image(m.data.get(), m.size, m.sha, dst[i], name, kPartBad) : r;
+    };
+    bool diff[kn] = {}, copied = false;
+    for (size_t i = 0; i < kn && rc == kOk; i++) {
+        diff[i] = memcmp(want[i].sha, was[i].sha, kShaLen) != 0;
+        if (!diff[i])
+            continue;
+        copied = true;
+        rc = put(want[i], i, src[i]);
+        if (rc == kOk)
+            say(dst[i] + " now holds " + src[i] + ", sha256 " + hex(want[i].sha, kShaLen));
+    }
+    for (size_t i = 0; i < kn && rc != kOk; i++) {
+        if (diff[i])
+            say(dst[i] + (put(was[i], i, "its bytes before") == kOk ? " holds" : " does not hold") +
+                " its bytes from before");
+    }
+    if (rc != kOk)
+        return finish(rc);
+    printf(copied ? "copied\n" : "same\n");
+    return kOk;
 }
 
 int flash(int in, const std::string& file, const fd::UptEntry& e, const std::string& path, int miss)
@@ -924,6 +1011,8 @@ int main(int argc, char** argv)
         if (!abs_ok(arg))
             return usage();
         data = arg;
+    } else if (verb == "follow") {
+        return arg == "a" || arg == "b" ? follow(arg) : usage();
     } else if (verb != "install") {
         return usage();
     }

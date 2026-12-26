@@ -126,7 +126,7 @@ int64_t strip(std::string_view s, std::string& text, std::vector<Syl>& syls, int
 {
     std::string gap;
     int64_t open = -1, last = -1;
-    bool pend = false;
+    bool pend = false, headed = false;
     first = -1;
     size_t k = 0;
     while (k < s.size() && (unsigned char)s[k] <= ' ')
@@ -164,10 +164,16 @@ int64_t strip(std::string_view s, std::string& text, std::vector<Syl>& syls, int
             syls.push_back({(uint32_t)text.size(), last, -1, false});
         else if (pend)
             syls.back().end = -1;
+        else if (text.empty()) {
+            syls.push_back({0, -1});
+            headed = true;
+        }
         pend = false;
         text += (char)c;
         k++;
     }
+    if (syls.size() == 1 && headed)
+        syls.clear();
     if (pend && !syls.empty())
         syls.back().end = open;
     return pend ? last : -1;

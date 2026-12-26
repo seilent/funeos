@@ -140,6 +140,19 @@ const char* kFsExpo = FRAG("uniform sampler2D s0;\n"
                            "  vec3 e = clamp(floor(t * ex.x + 0.5) + ex.y, 0.0, 255.0) / 255.0;\n"
                            "  gl_FragColor = vec4(e * a, a * k); }\n");
 
+const char* kFsTone = FRAG("uniform sampler2D s0;\n"
+                           "uniform float a;\n"
+                           "uniform float k;\n"
+                           "uniform vec4 c0;\n"
+                           "uniform vec4 ex;\n"
+                           "uniform float lum;\n"
+                           "varying highp vec2 v0;\n"
+                           "void main() { vec3 t = floor(texture2D(s0, clamp(v0, c0.xy, c0.zw)).rgb * 255.0 + 0.5);\n"
+                           "  t = mix(t, vec3(floor(dot(t, vec3(0.25, 0.625, 0.125)))), lum);\n"
+                           "  vec3 e = clamp(floor(t * ex.x + 0.5) + ex.y, 0.0, 255.0);\n"
+                           "  e = floor(e + (ex.w - e) * ex.z + 0.5) / 255.0;\n"
+                           "  gl_FragColor = vec4(e * a, a * k); }\n");
+
 const char* kFsStrip = FRAG("uniform sampler2D s0;\n"
                             "uniform float a;\n"
                             "uniform float k;\n"
@@ -458,7 +471,7 @@ ssize_t recv_msg(void* m, size_t cap, int* fd)
 struct Prog {
     GLuint id = 0;
     GLint p = -1, m = -1, col = -1, k = -1, a = -1, s0 = -1, s1 = -1, s2 = -1, st0 = -1, st1 = -1, c0 = -1, c1 = -1,
-          sel = -1, st2 = -1, c2 = -1, wt = -1, opq = -1, ex = -1, rec = -1;
+          sel = -1, st2 = -1, c2 = -1, wt = -1, opq = -1, ex = -1, lum = -1, rec = -1;
 };
 
 struct Buf {
@@ -490,7 +503,7 @@ struct Gpu {
     Gl gl{};
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
-    Prog fill, tex, expo, strip, cover, ground, reground, unground, scrim, over, mix, mixn[3], mixin[3];
+    Prog fill, tex, expo, tone, strip, cover, ground, reground, unground, scrim, over, mix, mixn[3], mixin[3];
     std::vector<Prog> linked;
     std::vector<std::pair<uint32_t, fd::GlRect>> after;
     uint32_t after_err = 0;
@@ -721,6 +734,7 @@ Prog make_prog(Gpu& g, const char* fs, const char* vs = kVs)
     p.opq = gl.GetUniformLocation(p.id, "opq");
     p.sel = gl.GetUniformLocation(p.id, "sel");
     p.ex = gl.GetUniformLocation(p.id, "ex");
+    p.lum = gl.GetUniformLocation(p.id, "lum");
     p.rec = gl.GetUniformLocation(p.id, "rec");
     if (p.p < 0 || p.m < 0 || p.k < 0 || (!g.linked.empty() && p.p != g.linked[0].p))
         init_fail(gp::kErrGl, "program locations");
@@ -825,6 +839,8 @@ const Prog& prog_of(Gpu& g, const GlDraw& d)
             return g.strip;
         return g.tex;
     default:
+        if (d.scrim || d.scrim_k)
+            return g.tone;
         if (d.gain != fd::kGlAlphaOne || d.lift)
             return g.expo;
         if (fd::gl_lane(d.fmt) >= 0)
@@ -1016,7 +1032,10 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r = {}, const fd::GlCell* c
                      d.filter == GlFilter::Linear || snap || &b != &own);
         }
         if (q.ex >= 0)
-            g.gl.Uniform4f(q.ex, d.gain / (float)fd::kGlAlphaOne, (float)d.lift, 0, 0);
+            g.gl.Uniform4f(q.ex, d.gain / (float)fd::kGlAlphaOne, (float)d.lift, d.scrim_k / (float)fd::kGlAlphaOne,
+                           (float)(d.scrim & 255));
+        if (q.lum >= 0)
+            g.gl.Uniform1f(q.lum, d.scrim & fd::kGlLuma ? 1 : 0);
         if (d.op == GlOp::ScrimOver)
             g.gl.Uniform4f(q.wt, d.sa[1] / (float)fd::kGlAlphaOne, 0, 0, 0);
         if constexpr (!fd::board::kGlFragHigh)
@@ -1517,6 +1536,7 @@ void up(Gpu& g)
     g.fill = make_prog(g, kFsFill);
     g.tex = make_prog(g, fd::board::kGlFragHigh ? kFsTex : kFsTexX);
     g.expo = make_prog(g, kFsExpo);
+    g.tone = make_prog(g, kFsTone);
     g.strip = make_prog(g, fd::board::kGlFragHigh ? kFsStrip : kFsStripX);
     g.cover = make_prog(g, kFsCover);
     g.ground = make_prog(g, kFsGround);
@@ -1581,10 +1601,11 @@ void up(Gpu& g)
     if (!g.strip_on)
         say("FUNEOS_GL_STRIPCLAMP set, strips draw through the clamped texture program");
 #endif
-    for (const Prog* p : {&g.tex, &g.expo, &g.strip, &g.cover, &g.ground, &g.reground, &g.unground, &g.scrim, &g.mix})
+    for (const Prog* p : {&g.tex, &g.expo, &g.tone, &g.strip, &g.cover, &g.ground, &g.reground, &g.unground, &g.scrim,
+                          &g.mix})
         if (p->a < 0 || p->s0 < 0 || p->st0 < 0)
             init_fail(gp::kErrGl, "program locations");
-    if (g.expo.ex < 0)
+    if (g.expo.ex < 0 || g.tone.ex < 0 || g.tone.lum < 0)
         init_fail(gp::kErrGl, "program locations");
     if (g.fill.col < 0 || g.cover.col < 0 || g.cover.sel < 0 || g.ground.col < 0 || g.reground.col < 0 ||
         g.reground.rec < 0 || g.unground.rec < 0 || g.scrim.col < 0 || g.mix.s1 < 0 || g.mix.st1 < 0)

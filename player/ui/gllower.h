@@ -18,7 +18,7 @@ struct GlSrc {
     int rows = -1, first = 0, fold = 0, flat = -1, bins = 0, gx = 0;
     uint32_t gnd = 0;
     const uint32_t* ink = nullptr;
-    bool stale = false, hold = false, move = false, snap = false, inked = false;
+    bool stale = false, hold = false, move = false, snap = false, inked = false, luma = false;
 };
 
 struct GlGroup {

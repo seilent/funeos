@@ -142,7 +142,7 @@ bool page_dim(GlFrameCmd& c, float tw, float th)
         return false;
     const Rect all{0, 0, (int)tw, (int)th};
     auto quad = [&](const GlDraw& g) {
-        return g.op == GlOp::Quad && g.src[0] && g.gain == kGlAlphaOne && !g.lift &&
+        return g.op == GlOp::Quad && g.src[0] && !gl_toned(g) &&
                ((g.blend == GlBlend::Over && g.fmt == GlFmt::Premul) ||
                 (g.fmt == GlFmt::Opaque && (g.blend == GlBlend::Over || g.alpha == kGlAlphaOne)));
     };
@@ -211,7 +211,7 @@ void fuse(GlFrameCmd& c, float tw, float th, int skip)
     if constexpr (kGlPartLayer)
         if (a.op == GlOp::Quad && a.src[0] == 0)
             return;
-    if (a.op != GlOp::Quad || a.fmt != GlFmt::Opaque || a.alpha != kGlAlphaOne || a.gain != kGlAlphaOne || a.lift)
+    if (a.op != GlOp::Quad || a.fmt != GlFmt::Opaque || a.alpha != kGlAlphaOne || gl_toned(a))
         return;
     if (b.op != GlOp::Fill && (b.op != GlOp::Strip || b.alpha != kGlAlphaOne))
         return;
@@ -243,7 +243,7 @@ void fuse_over(GlFrameCmd& c, float tw, float th, int skip)
         a.sub[1].x0 < a.sub[1].x1)
         return;
     if (b.op != GlOp::Quad || (b.fmt != GlFmt::Premul && b.fmt != GlFmt::Opaque) || b.blend != GlBlend::Over ||
-        b.filter != GlFilter::Nearest || b.gain != kGlAlphaOne || b.lift || b.src[0] == 0 ||
+        b.filter != GlFilter::Nearest || gl_toned(b) || b.src[0] == 0 ||
         b.sub[1].x0 < b.sub[1].x1 || solid(b))
         return;
     Rect ra, rb;
@@ -850,7 +850,7 @@ struct Lower {
         for (int k = 0; k < n; k++) {
             const Op& o = f.ops[ids[k]];
             if (!s.source(o, src[k]) || src[k].fmt != GlFmt::Opaque || src[k].fold > 0 || src[k].rows >= 0 ||
-                (step && src[k].step != step))
+                src[k].luma || (step && src[k].step != step))
                 return 0;
             step = src[k].step;
             sub[k] = gl_sub(o, src[k]);
@@ -1027,7 +1027,7 @@ struct Lower {
             GlSrc ls;
             bool lone = (cuts & kGlCutMix) && gm == kId && ga == (int)kGlAlphaOne && o.kind == OpKind::Quad &&
                         solid_op(o, ls);
-            if (lone && !fuses(i + 1, i1, o)) {
+            if (lone && (ls.luma || !fuses(i + 1, i1, o))) {
                 Rect area = shifted(o.src, dx, dy).intersect(shifted(o.clip, dx, dy)).intersect(clip);
                 if (Rect hole = solid_hole(i + 1, i1, dx, dy, area); !hole.empty()) {
                     int pieces = 0;
@@ -1195,7 +1195,7 @@ struct Lower {
         int folds = src.fold > 0 ? 4 : 1;
         if (o.known && src.fmt == GlFmt::Premul)
             src.fmt = GlFmt::Opaque;
-        if ((o.gain != 256 || o.lift || o.post_a) &&
+        if ((o.gain != 256 || o.lift || o.post_a || src.luma) &&
             (o.kind != OpKind::Quad || src.fmt != GlFmt::Opaque || folds > 1)) {
             fail(GlLowered::Missing, from, o, 7);
             return;
@@ -1232,6 +1232,8 @@ struct Lower {
             g->alpha = (uint32_t)times(ga, o.a);
             g->gain = (uint32_t)o.gain;
             g->lift = o.lift;
+            g->scrim = (src.luma ? kGlLuma : 0) | (o.post_a ? (uint32_t)o.post_v : 0);
+            g->scrim_k = (uint32_t)o.post_a;
             g->filter = o.kind == OpKind::Quad && o.sample == Sample::Linear ? GlFilter::Linear : GlFilter::Nearest;
             g->fmt = folds > 1 ? gl_lane_fmt(k) : src.fmt;
             if (gl_lane(src.fmt) >= 0)
@@ -1263,25 +1265,6 @@ struct Lower {
             gl_quad(fw, src, cut, g->m, tw, th);
             if (unground)
                 continue;
-            if (o.post_a) {
-                int lo = o.lift, hi = ((255 * o.gain + 128) >> 8) + o.lift;
-                if ((lo < 0 && o.post_v > 0) || (hi > 255 && o.post_v < 255)) {
-                    int a = (int)g->alpha, t = (a * (256 - o.post_a) + 128) >> 8;
-                    GlDraw tone = *g;
-                    g->gain = 0;
-                    g->lift = o.post_v;
-                    g->alpha = (uint32_t)std::min((int)kGlAlphaOne, (a * o.post_a + (256 - t) / 2) / (256 - t));
-                    GlDraw* h = add();
-                    if (!h)
-                        return;
-                    *h = tone;
-                    h->alpha = (uint32_t)t;
-                    h->blend = GlBlend::Over;
-                } else {
-                    g->gain = (uint32_t)((o.gain * (256 - o.post_a) + 128) >> 8);
-                    g->lift = (o.lift * (256 - o.post_a) + o.post_v * o.post_a + 128) >> 8;
-                }
-            }
             if (folds == 1) {
                 if (cells(o, src, sub, fw))
                     continue;

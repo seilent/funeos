@@ -51,6 +51,7 @@ constexpr uint32_t kGlMaxDraws = board::kFrameOps;
 constexpr uint32_t kGlCells = 160;
 constexpr uint32_t kGlCellsDrawn = 4 * kGlCells;
 constexpr int kGlSrcs = 3;
+constexpr uint32_t kGlLuma = 256;
 constexpr uint32_t kGlCmdNoClear = 1;
 constexpr uint32_t kGlCmdReadback = 2;
 constexpr uint32_t kGlCmdSlotRead = 4;
@@ -86,6 +87,8 @@ struct GlDraw {
 struct GlCell {
     uint16_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 };
+
+constexpr bool gl_toned(const GlDraw& d) { return d.gain != kGlAlphaOne || d.lift || d.scrim || d.scrim_k; }
 
 constexpr bool gl_celled(GlOp op) { return op == GlOp::Quad || op == GlOp::ScrimMix; }
 

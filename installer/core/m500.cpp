@@ -177,7 +177,7 @@ Stage stage_of(Adb& a)
     st.read = sh(a,
                  "test -x " + quoted(kM500Start) + " && echo start && { b=$(cat " + quoted(kM500BoardFile) +
                      " 2>&1) && [ -n \"$b\" ] && echo \"board ok $b\" || echo \"board fail ${b:-empty}\"; } && " +
-                     "echo \"inode $(stat -c %i " + quoted(kM500Rootfs) + ")\"; test -e " + quoted(kM500Window) +
+                     "set -- $(ls -di " + quoted(kM500Rootfs) + "); echo \"inode $1\"; test -e " + quoted(kM500Window) +
                      " && echo window; true",
                  out, rc) &&
               rc == 0;

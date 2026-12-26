@@ -736,11 +736,11 @@ mask_quick() {
     local x
     ( umask 077 && mask_gate > "$tw/m" && cat "$mk" >> "$tw/m" ) || return 1
     ( umask 077 && printf '%s\n' 00:11:22:33:44:55 'SSID is a' 'a psk=b' 'SerialNumber: c' > "$tw/q" ) || return 1
-    x=$(sed -f "$mk" "$tw/q") && [ -n "$x" ] && [ "$x" = "$(sed -f "$tw/m" "$tw/q")" ]
+    x=$(LC_ALL=C sed -f "$mk" "$tw/q") && [ -n "$x" ] && [ "$x" = "$(LC_ALL=C sed -f "$tw/m" "$tw/q")" ]
 }
 
 masked() {
-    sed ${3:+-e "$3"} -f "$mf" "$1" > "$2" && send "$2"
+    LC_ALL=C sed ${3:+-e "$3"} -f "$mf" "$1" > "$2" && send "$2"
 }
 
 send() {

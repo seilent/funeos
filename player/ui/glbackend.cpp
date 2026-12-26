@@ -21,7 +21,7 @@ constexpr board::GlRoute gl_route(board::GlKey k) { return board::kGlRoutes[(int
 static_assert(std::size(board::kGlRoutes) == (size_t)board::GlKey::Stale + 1, "a GL route for every GL key");
 
 constexpr int kCopyLeast = 64;
-constexpr int64_t kPassStillTicks = 4;
+constexpr int64_t kPassStillTicks = 4, kHeldTicks = 7;
 constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFrameNs + 1) * kGpuUpTick;
 
 constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump", "Press",      "NpUnder", "NpAhead",
@@ -2151,8 +2151,12 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                     return q.known && q.e.r.y0 < q.view.y1 && q.view.y0 < q.e.r.y1;
                 });
                 int64_t cap[kGlPieces];
-                bool wide = board::kGlUpSpans == 0 && pass_still_ && gpu_key_def(keys[0]).kind == GpuKind::Master;
-                std::fill(cap, cap + np, wide ? kPassStillTicks * kGpuUpTick : wait_tick());
+                bool wide = board::kGlUpSpans == 0 && gpu_key_def(keys[0]).kind == GpuKind::Master,
+                     wanted = wide && start_held() && held_key() == keys[0];
+                std::fill(cap, cap + np,
+                          wanted                ? kHeldTicks * kGpuUpTick
+                          : wide && pass_still_ ? kPassStillTicks * kGpuUpTick
+                                                : wait_tick());
                 for (int pi = 0; pi < (gpu_key_def(keys[0]).piece ? 2 * np : np) && budget > 0 &&
                                  !(share && rest_room_ <= 0);
                      pi++) {
@@ -2189,7 +2193,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                             paint_band(k, paint_[(size_t)k], *w.src, own, unlimited, pi < np);
                         else if (!piece && w.src->layer(w.ids[i], l) && layer_px(l))
                             master_warm(*w.src, w.ids[i], l.gen, own,
-                                        !frame && !page_wait_ && table_.bufs(k) > 1);
+                                        !frame && !page_wait_ && !wanted && table_.bufs(k) > 1);
                     } else if ((kind == GpuKind::Painted || kind == GpuKind::Scratch || kind == GpuKind::Band) &&
                                w.src->extent(w.ids[i], e) && !e.r.empty()) {
                         PaintRec& r = paint_[(size_t)k];
@@ -2293,13 +2297,14 @@ void GlBackend::rest_step(const RestTick& tick)
         return;
     uint16_t hl = held_.t == (uint8_t)Try::Stale ? held_.stale_layer : held_.miss.layer;
     bool own = run_.path == GpuPath::None && held_key() != 0 && in_sets(hl),
-         run = run_.seq != 0 && run_.uploads && !own;
+         run = run_.seq != 0 && run_.uploads && !own,
+         wanted = board::kGlUpSpans == 0 && own && gpu_key_def(held_key()).kind == GpuKind::Master;
     int gate = 0;
     if ((run || tick.first || tick.press) && !tick.held && !tick.pan_wait && !tick.rest_wait && !tick.page_wait) {
         rest_at_ = std::max(rest_at_, tick.now + kGpuAheadMs);
         gate = run || tick.first ? 1 : 2;
     } else if (!tick.held && !tick.pan_wait && !tick.rest_wait && !tick.page_wait &&
-               (tick.down || tick.input || tick.now < rest_at_)) {
+               (tick.down || tick.input || (!wanted && tick.now < rest_at_))) {
         gate = tick.down ? 3 : 4;
     } else if (tick.finger && !tick.held && !tick.pan_wait && !tick.page_wait && !tick.np_touch) {
         gate = 6;
@@ -2317,7 +2322,7 @@ void GlBackend::rest_step(const RestTick& tick)
     pass_ = tick.only;
     pass_n_ = tick.only_n;
     pass_still_ = tick.only && tick.still;
-    warm_rest(tick);
+    warm_rest(tick, wanted ? hl : 0);
     pass_ = nullptr;
     pass_still_ = false;
     drag_pass_ = false;
@@ -2345,7 +2350,7 @@ int GlBackend::sets_owed(bool landing) const
     return (int)std::count_if(sets_.begin(), sets_.end(), [&](const WarmSet& w) { return set_owed(w, landing); });
 }
 
-void GlBackend::warm_rest(const RestTick& tick)
+void GlBackend::warm_rest(const RestTick& tick, uint16_t wanted)
 {
     bool joint = !tick.page_wait &&
                  (tick.np_touch || (drag_pass_ && tick.finger) ||
@@ -2361,7 +2366,8 @@ void GlBackend::warm_rest(const RestTick& tick)
         bool was_joint = std::exchange(joint_, joint);
         bool was_paint = std::exchange(rest_paint_, !tick.finger && (!tick.moving || run_.in_hold));
         int64_t from = prof::mono_ns();
-        up = warm_up(budget, paint_tick_, false);
+        up = wanted ? warm_up(budget, paint_tick_, false, -1, wanted) : 0;
+        up = up > 0 ? up : warm_up(budget, paint_tick_, false);
         rest_ns_ += prof::mono_ns() - from;
         joint_ = was_joint;
         rest_paint_ = was_paint;

@@ -1365,7 +1365,7 @@ private:
     int64_t tick_left() const { return std::max<int64_t>(tick_own_ - (int64_t)(table_.upload() - tick_from_), 0); }
     int64_t named_bytes() const;
     template <class Fn> bool by_clock(int64_t row, Fn&& send, bool half = false);
-    void warm_rest(const RestTick& tick);
+    void warm_rest(const RestTick& tick, uint16_t wanted);
     void warm_waits(const RestTick& tick);
     bool passes(uint16_t id) const { return !pass_ || std::find(pass_, pass_ + pass_n_, id) != pass_ + pass_n_; }
     bool warm_said();

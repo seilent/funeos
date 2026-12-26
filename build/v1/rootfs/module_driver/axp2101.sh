@@ -7,7 +7,7 @@ keep() {
     y=$(rail)
     [ "$x" = "$y" ] || return 0
     case $x in
-        0x64 | 0x65 | 0x66) v=1800000 ;;
+        0x64 | 0x65 | 0x66 | 0xe4 | 0xe5 | 0xe6) v=1800000 ;;
     esac
 }
 

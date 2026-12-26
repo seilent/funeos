@@ -838,12 +838,21 @@ int hbc3000_enable(void)
 }
 EXPORT_SYMBOL_GPL(hbc3000_enable);
 
+static void hbc3000_cut(struct hbc3000 *h)
+{
+	hbc3000_power_enable(h, false);
+	hbc3000_enabled = false;
+	gpio_set_value(h->sdo, 0);
+	gpio_set_value(h->clk, 0);
+	gpio_set_value(h->cs, 0);
+	gpio_set_value(h->reset, 0);
+}
+
 int hbc3000_disable(void)
 {
 	if (!g_hbc3000)
 		return -ENODEV;
-	hbc3000_power_enable(g_hbc3000, false);
-	hbc3000_enabled = false;
+	hbc3000_cut(g_hbc3000);
 	printk(KERN_INFO "hbc3000: off\n");
 	return 0;
 }
@@ -992,11 +1001,7 @@ static int hbc3000_suspend(struct device *dev)
 	struct hbc3000 *h = g_hbc3000;
 
 	printk(KERN_INFO "hbc3000: suspend\n");
-	hbc3000_power_enable(h, false);
-	hbc3000_enabled = false;
-	gpio_set_value(h->sdo, 0);
-	gpio_set_value(h->clk, 0);
-	gpio_set_value(h->cs, 0);
+	hbc3000_cut(h);
 	return 0;
 }
 

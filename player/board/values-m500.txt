@@ -193,6 +193,8 @@ trait kUsbWeb 0
 trait kDhcpId 0
 trait kUnitIdFile ""
 trait kUsbWebModule ""
+trait kOutputRest 0
+trait kOutputRestPort -1
 trait kPcmNeedsJack 0
 trait kRunAheadMs 0
 trait kJackDetectMs 0

@@ -145,6 +145,7 @@ public:
     bool get_mute(bool& on) override;
     bool set_mute(bool on) override;
     bool set_port(int value) override;
+    bool rest() override;
     bool set_filter(int value) override;
     bool set_dop(bool on) override;
     bool set_dre(bool on) override;
@@ -202,6 +203,7 @@ public:
     bool get_mute(bool& on) override;
     bool set_mute(bool on) override;
     bool set_port(int value) override;
+    bool rest() override;
     bool set_filter(int value) override;
     bool set_dop(bool) override { return false; }
     bool set_dre(bool) override { return false; }

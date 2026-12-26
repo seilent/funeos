@@ -125,6 +125,17 @@ bool SysMixer::power_on()
     return p == 1 && powered();
 }
 
+bool SysMixer::rest()
+{
+    if (!ok_)
+        return false;
+    if (!has_power())
+        return fd::board::kOutputRestPort >= 0 && put(AttrPort, fd::board::kOutputRestPort);
+    on_ = false;
+    set_[AttrPower] = -1;
+    return put(AttrPower, 0);
+}
+
 bool SysMixer::get_volume(int& left, int& right)
 {
     int v = fd::board::kMixerReadback ? read_attr(fd_[AttrVolume]) : -1;

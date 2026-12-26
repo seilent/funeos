@@ -473,7 +473,7 @@ void Engine::output_loop()
         t_kept += mono_ns() - t_from;
         t_from = 0;
     };
-    bool resume_jack = false, resume_owed = false, resume_wait = false;
+    bool resume_jack = false, resume_owed = false, resume_wait = false, resume_gated = false;
     uint32_t waited_req = 0;
     auto held_for = [&](uint32_t q) {
         if (q && q != waited_req) {
@@ -1268,11 +1268,25 @@ void Engine::output_loop()
         return !(open && sink_->dac()) || now >= grace_end;
     };
 
+    bool rested = false;
+    auto rest_over = [&]() {
+        bool was = rested || rest_want_.load();
+        rested = false;
+        rested_.store(false);
+        rest_want_.store(false);
+        if (fd::board::kOutputRest && was)
+            note_event();
+    };
     auto jack_why = [&]() { return jack_out_.load(std::memory_order_acquire) ? LostJackOut : LostJackUnknown; };
 
     auto route_due = [&]() {
-        return fd::board::kJackDetectMs && !port_on && !open && jack_known_.load(std::memory_order_acquire) &&
-               !jack_gone() && sink_->next_dac();
+        return fd::board::kJackDetectMs && !rested && !port_on && !open &&
+               jack_known_.load(std::memory_order_acquire) && !jack_gone() && sink_->next_dac();
+    };
+    auto rest_due = [&]() {
+        return fd::board::kOutputRest && rest_want_.load() && !rested && !open && !kept && mixer_ && !resume_jack &&
+               !resume_wait && !resume_owed && !resume_gated && !(fd::board::kHybrid && mx_.on) &&
+               (paused || (!on_live && !lane().has_data()));
     };
 
     auto jack_waiting = [&]() { return jack_wait_until && mono_ns() < jack_wait_until; };
@@ -1283,7 +1297,8 @@ void Engine::output_loop()
         return !ui_out_.empty() || vol_want_.load() >= 0 || nos_want_.load() >= 0 ||
                (fd::board::kHybrid && phone_want_.load() != kPhoneIdle) || !dec_out_.empty() || eq_due ||
                (retire_pending && !retired_.full()) || quit_.load() ||
-               (!kept && port_on && !(open && sink_->dac()) && jack_out && !jack_waiting()) || route_due();
+               (!kept && port_on && !(open && sink_->dac()) && jack_out && !jack_waiting()) || route_due() ||
+               rest_due();
     };
 
     auto jack_ready = [&]() { return cmd_ready() || !jack_gone(); };
@@ -2321,17 +2336,50 @@ void Engine::output_loop()
         return ok;
     };
 
-    auto codec_power = [&]() {
+    auto mix_long = [&](MixOp op, int arg, const char* what) {
         int64_t until = mono_ns() + int64_t(kPowerWaitMs) * 1000000;
-        uint32_t q = mix_post(MixPower, 0);
+        uint32_t q = mix_post(op, arg);
         bool acked = false;
         while (q && !acked && !quit_ && mono_ns() < until)
             acked = mix_wait(q);
         if (!q)
-            fprintf(stderr, "funeos: output: codec power on not queued\n");
+            fprintf(stderr, "funeos: output: %s not queued\n", what);
         else if (!acked && !quit_)
-            fprintf(stderr, "funeos: output: codec power on not acked in %d ms\n", kPowerWaitMs);
-        return acked && mix_power_ok_.load(std::memory_order_relaxed);
+            fprintf(stderr, "funeos: output: %s not acked in %d ms\n", what, kPowerWaitMs);
+        return acked;
+    };
+    auto codec_power = [&]() {
+        return mix_long(MixPower, 0, "codec power on") && mix_power_ok_.load(std::memory_order_relaxed);
+    };
+    auto rest_wake = [&]() {
+        if (!fd::board::kOutputRest || !rested || !sink_->next_dac())
+            return;
+        int64_t t0 = mono_ns();
+        mix_sync(MixMute, 1);
+        if (!out_power_)
+            mix_long(MixPort, port_cur, "output port on");
+        rest_over();
+        if (debug_.load(std::memory_order_relaxed))
+            fprintf(stderr, "funeos: output up from its rest, port %d, %lld ms\n", port_cur,
+                    (long long)((mono_ns() - t0) / 1000000));
+    };
+    auto rest_step = [&]() {
+        if (!rest_due())
+            return;
+        int64_t t0 = mono_ns();
+        lpa_idle_set(false);
+        mix_sync(MixMute, 1);
+        mix_sync(MixFade, FadeHold);
+        bool ok = mix_long(MixRest, 0, "output rest") && mix_rest_ok_.load(std::memory_order_relaxed);
+        rested = true;
+        rest_bad_.store(!ok);
+        port_on = false;
+        port_up_.store(false, std::memory_order_relaxed);
+        rested_.store(true);
+        if (!ok || debug_.load(std::memory_order_relaxed))
+            fprintf(stderr, "funeos: output at rest%s, %lld ms\n", ok ? "" : ", its write failed",
+                    (long long)((mono_ns() - t0) / 1000000));
+        note_event();
     };
 
     auto nos_old = [&]() {
@@ -2349,6 +2397,9 @@ void Engine::output_loop()
         }
         refused = mix_refused = node_held = false;
         rs_begin(true);
+        if (fd::board::kOutputRest && rest_want_.exchange(false))
+            note_event();
+        rest_wake();
         pcm_refused = false;
         if (port_cur != port_held && mixer_ && sink_->next_dac()) {
             mix_sync(MixMute, 1);
@@ -2411,7 +2462,9 @@ void Engine::output_loop()
             refused = true;
             return false;
         }
-        if (on_dac || !fd::board::kPcmNeedsJack)
+        if (on_dac)
+            rest_over();
+        if (on_dac || (!fd::board::kPcmNeedsJack && !rested))
             mix_sync(MixPort, dop && port_cur == kOutputPort ? fd::board::kOutputPortDop : port_cur);
         store_trim(f);
         if (on_dac) {
@@ -2419,7 +2472,7 @@ void Engine::output_loop()
             port_up_.store(port_on, std::memory_order_relaxed);
         }
         mix_sync(MixFade, FadeHold);
-        if (!silent_ && !line_mute_.load())
+        if (!rested && !silent_ && !line_mute_.load())
             mix_sync(MixMute, 0);
         if (on_dac) {
             vol_set = std::min(vol_set, dac_cap_.load());
@@ -3126,6 +3179,7 @@ void Engine::output_loop()
                 mix_sync(MixPort, port_cur);
                 port_on = fd::board::kOutputPortOff >= 0;
                 port_up_.store(port_on, std::memory_order_relaxed);
+                rest_over();
             }
         }
         if (now < jack_wait_until)
@@ -3512,7 +3566,6 @@ void Engine::output_loop()
         }
     };
     auto dac_gated = [&]() { return dac_gate_.load(std::memory_order_acquire) && sink_->next_dac(); };
-    bool resume_gated = false;
     uint32_t live_from = 0, pause_at = 0;
     auto stale = [&](const OutputCmd& c) { return live_from && int32_t(c.order - live_from) < 0 && !out_hold_.load(); };
     auto try_resume = [&]() {
@@ -4794,6 +4847,7 @@ void Engine::output_loop()
             if (mx_step())
                 continue;
         }
+        rest_step();
         if (paused) {
             stop_keep_clock();
             sink_open_ = open;

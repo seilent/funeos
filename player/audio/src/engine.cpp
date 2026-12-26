@@ -927,6 +927,23 @@ void Engine::set_port(int value)
     push_out(OutputCmd{OutputCmd::Port, 0, 0, false, value});
 }
 
+void Engine::rest_output(bool on)
+{
+    if constexpr (fd::board::kOutputRest) {
+        if (!route_kept() && rest_want_.exchange(on) != on)
+            out_w_.wake(WakeCmd);
+    }
+}
+
+OutRest Engine::out_rest() const
+{
+    if (!fd::board::kOutputRest || !mixer_ || mixer_->route_kept())
+        return OutRest::Refused;
+    if (rested_.load())
+        return rest_bad_.load() ? OutRest::Refused : OutRest::Rested;
+    return rest_want_.load() ? OutRest::Going : OutRest::Up;
+}
+
 void Engine::mute_line(bool on)
 {
     if (on)
@@ -1647,6 +1664,8 @@ void Engine::mixer_loop()
             mix_powering_ = true;
             mix_power_ok_.store(!mix_quit_ && mixer_->power_on(), std::memory_order_relaxed);
             mix_powering_ = false;
+        } else if (op == MixRest) {
+            mix_rest_ok_.store(mixer_->rest(), std::memory_order_relaxed);
         } else if (op == MixSzc) {
             if (szc_fd_ < 0)
                 szc_fd_ = open(szc_param_, O_RDONLY | O_CLOEXEC);

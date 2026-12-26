@@ -212,6 +212,8 @@ constexpr int kOutputPortLine = -1;
 constexpr int kOutputPortCoax = -1;
 constexpr int kOutputPortUsb = -1;
 constexpr unsigned kCoaxCard = 0, kCoaxDevice = 0;
+constexpr bool kOutputRest = false;
+constexpr int kOutputRestPort = 0;
 constexpr bool kPcmNeedsJack = true;
 constexpr int kRunAheadMs = 0;
 constexpr int kJackDetectMs = 2500;

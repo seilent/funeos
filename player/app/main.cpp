@@ -174,6 +174,7 @@ namespace {
 const char kVersionTag[] = "FUNEOS_VERSION " FUNEOS_VERSION;
 const char* const kVersion = kVersionTag + sizeof("FUNEOS_VERSION ") - 1;
 constexpr int64_t kLightDelayMs = 100;
+[[maybe_unused]] constexpr int64_t kOutputRestMs = 30000;
 static_assert(kLightDelayMs * 1000000 >= 2 * kFrameNs, "the backlight comes on two panel frames after the wake pan");
 constexpr int kStep = 16;
 constexpr size_t kLogCap = 256 * 1024;
@@ -22146,6 +22147,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     SleepFacts sf;
     std::string sleep_flag = dev_dir + "/sleep";
     int64_t sleep_flag_at = 0;
+    int64_t rest_ask_at = -1;
+    [[maybe_unused]] bool rest_asked = false, rest_still = false;
     if (board::kSleep && sys) {
         ports.player = &player;
         ports.prefs = &prefs;
@@ -22858,6 +22861,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         if (in.deadline() >= 0)
             limit(in.deadline());
+        if (rest_ask_at >= 0)
+            limit(rest_ask_at);
 #if FD_DEVCTL
         if (next_step < script.size())
             limit(start_ms + script[next_step].at);
@@ -24015,6 +24020,25 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         led.show(led_id(ls));
         if (sys)
             app.set_pass_facts(sys->charging() && sys->cable() && sys->external_power(), uac.live() || sys->usb_audio());
+        if constexpr (board::kOutputRest) {
+            bool still = engine && running && !app.screen_on() && !player.playing() && !engine->live_active();
+            if (!still) {
+                if (engine && rest_still)
+                    engine->rest_output(false);
+                rest_asked = false;
+                rest_ask_at = -1;
+            } else if (!rest_asked && rest_ask_at < 0) {
+                rest_ask_at = nms + kOutputRestMs;
+            } else if (!rest_asked && nms >= rest_ask_at) {
+                engine->rest_output(true);
+                rest_asked = true;
+                rest_ask_at = -1;
+            } else if (rest_asked && engine->out_rest() == fa::OutRest::Up) {
+                rest_asked = false;
+                rest_ask_at = nms + kOutputRestMs;
+            }
+            rest_still = still;
+        }
         if (sleep_run && running && !powered_off && !app.power_shown()) {
             if (nms >= sleep_flag_at) {
                 sf.flag = access(sleep_flag.c_str(), F_OK) == 0;

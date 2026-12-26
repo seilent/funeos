@@ -243,6 +243,8 @@ bool AlsaMixer::set_port(int value)
     return port_ && mixer_ctl_set_value(port_, 0, value) == 0;
 }
 
+bool AlsaMixer::rest() { return fd::board::kOutputRestPort >= 0 && set_port(fd::board::kOutputRestPort); }
+
 bool AlsaMixer::set_filter(int value)
 {
     if (!fd::board::kPcmCleared)

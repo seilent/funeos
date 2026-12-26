@@ -135,6 +135,8 @@ static_assert((fd::board::kJackKind == fd::board::JackKind::Switch) == (*fd::boa
               "a switch jack names its path");
 static_assert((fd::board::kJackKind == fd::board::JackKind::Extcon) == (*fd::board::kJackExtcon != '\0'),
               "an extcon jack names its class dir and device");
+static_assert(!fd::board::kOutputRest || fd::board::kOutputRestPort >= 0 || *fd::board::kCodecPower,
+              "a board rests its output by a port or by its codec's power");
 static_assert(!fd::board::kJackDetectMs || (fd::board::kPcmNeedsJack && fd::board::kOutputPortOff >= 0),
               "a codec jack detect wait needs the jack gate and a route off value");
 static_assert(!fd::board::kPcmRateMax || fd::board::kPcmRateMax >= 192000, "a PCM ceiling keeps 192 kHz");

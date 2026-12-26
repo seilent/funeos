@@ -599,8 +599,8 @@ public:
     bool sink_open() const { return out_ack_.load() != out_req_ || sink_open_.load(); }
     bool dac_route() const { return dac_route_.load(); }
     bool port_up() const { return port_up_.load(std::memory_order_relaxed); }
-    void rest_output(bool) {}
-    OutRest out_rest() const { return OutRest::Refused; }
+    void rest_output(bool on);
+    OutRest out_rest() const;
     bool route_kept() const { return mixer_ && mixer_->route_kept(); }
     uint32_t rerenders() const { return rerenders_.load(); }
     uint32_t flushes() const { return flushes_.load(std::memory_order_acquire); }
@@ -692,7 +692,8 @@ private:
         MixNos,
         MixSettled,
         MixSzc,
-        MixPower
+        MixPower,
+        MixRest
     };
     enum FadeArg : int { FadeOut, FadeIn, FadeHold };
 
@@ -786,7 +787,7 @@ private:
     std::atomic<uint32_t> pos_t_lo_{0}, pos_t_hi_{0}, pos_cap_{0}, pos_rate_{0};
     std::atomic<bool> screen_off_{false};
     std::atomic<bool> dac_route_{false};
-    std::atomic<bool> port_up_{false};
+    std::atomic<bool> port_up_{false}, rest_want_{false}, rested_{false}, rest_bad_{false}, mix_rest_ok_{false};
     std::atomic<uint32_t> rerenders_{0}, rerendered_{0}, flushes_{0}, prep_waits_{0};
     std::atomic<bool> dac_gate_{false};
     std::atomic<int> dac_cap_{kMaxVolume};

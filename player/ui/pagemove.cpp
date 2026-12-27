@@ -26,6 +26,12 @@ constexpr fx F(double v) { return (fx)(v * 65536 + (v < 0 ? -0.5 : 0.5)); }
 
 template <int N> constexpr int nkeys(const Key (&)[N]) { return N; }
 
+bool row_fitted(const MoveEnds& e)
+{
+    fx lo = std::min(e.morph_s0, e.morph_s1), hi = std::max(e.morph_s0, e.morph_s1);
+    return e.morph_full > 0 && hi > 0 && fx_div(lo, hi) > e.morph_full + kOne / 100;
+}
+
 constexpr Key kT2Scale[] = {{17, F(0.476)},  {50, F(0.548)},  {67, F(0.599)},  {83, F(0.646)},  {100, F(0.686)},
                             {117, F(0.724)}, {133, F(0.762)}, {150, F(0.791)}, {167, F(0.823)}, {183, F(0.845)},
                             {200, F(0.867)}, {233, F(0.910)}, {267, F(0.940)}, {300, F(0.965)}, {333, F(0.982)},
@@ -620,7 +626,15 @@ int PageMove::word_legs(WordLeg k, const MoveEnds& e, int delay)
     case WordLeg::Push:
         if (e.morph_kind == MorphKind::Row) {
             if (morph_) {
-                chain(Prop::S, e.morph_s0, e.morph_s1, kT3RowScale, nkeys(kT3RowScale), false, 0);
+                if (row_fitted(e)) {
+                    Key ks[nkeys(kT3RowScale)];
+                    for (int i = 0; i < nkeys(kT3RowScale); i++)
+                        ks[i] = {kT3RowScale[i].t,
+                                 fx_clamp(fx_div(kT3RowScale[i].v - e.morph_full, kOne - e.morph_full), 0, kOne)};
+                    chain(Prop::S, e.morph_s0, e.morph_s1, ks, nkeys(ks), true, 0);
+                } else {
+                    chain(Prop::S, e.morph_s0, e.morph_s1, kT3RowScale, nkeys(kT3RowScale), false, 0);
+                }
                 ramp(Part::Word, Prop::X, e.morph_x0, e.morph_x1, delay, kT3RowWordIn, Curve::EaseOut);
                 fx mid = e.morph_y1 + fx_mul(kT3RowWordDrop, e.px_u);
                 ramp(Part::Word, Prop::Y, e.morph_y0, mid, delay, kT3RowWordIn, Curve::EaseOut);
@@ -646,12 +660,18 @@ int PageMove::word_legs(WordLeg k, const MoveEnds& e, int delay)
         if (e.morph_kind == MorphKind::Row) {
             if (morph_) {
                 fx s0 = e.morph_s0, s1 = e.morph_s1, ds = s0 - s1;
+                bool fitted = row_fitted(e);
+                fx top = fitted ? fx_div(kOne, e.morph_full) : 0;
                 std::vector<Key> ss, xs, ys;
                 ss.push_back({0, s0});
                 xs.push_back({0, e.morph_x0});
                 ys.push_back({0, e.morph_y0});
                 for (const Key& w : kT4RowWord) {
                     fx s = fx_mul(w.v, s1), p = ds != 0 ? fx_clamp(fx_div(s0 - s, ds), 0, kOne) : kOne;
+                    if (fitted) {
+                        p = fx_clamp(fx_div(top - w.v, top - kOne), 0, kOne);
+                        s = lerp(s0, s1, p);
+                    }
                     ss.push_back({w.t, s});
                     xs.push_back({w.t, lerp(e.morph_x0, e.morph_x1, p)});
                     ys.push_back({w.t, lerp(e.morph_y0, e.morph_y1, p)});

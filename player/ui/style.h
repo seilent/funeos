@@ -1970,7 +1970,6 @@ private:
         bool aside = false, slid = false, first = false, bed = false, bar = false;
         BarPull pull;
         PullTile tiles[kPullRows];
-        std::vector<int> state_w;
         uint32_t fit_key = 0;
         Gesture g;
         Velocity vel, vy;
@@ -2859,7 +2858,6 @@ private:
     double pull_top(double e, bool in) const;
     void pull_led(int64_t now);
     PullPose pull_pose(int side, int64_t now) const;
-    int card_far(const Side& sd) const;
     HomePose home_pose(const PullPose& p) const;
     int home_map(int y, fx k) const;
     int home_place(const Side& sd, int y, const HomePose& h) const;
@@ -2942,7 +2940,6 @@ private:
     int pull_pick_left(int64_t now) const;
     pos64 pull_limit() const;
     void pull_lay();
-    void pull_widths();
     void pull_devs(int64_t now);
     void pull_scroll(int64_t now);
     void pull_side(int64_t now);

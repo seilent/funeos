@@ -1623,7 +1623,10 @@ const std::vector<MotionCase>& motion_cases()
          join({{pull}, motion_segs(2000, 640, 1000, 200, 1000, 90, true, true),
                {motion_path(5000, 360, 1160, 360, 1160, 0), motion_path(6400, 100, 900, 100, 900, 0)}})},
         {"pullcardnext", 5600, np_late, {pull_far, motion_path(4000, 360, 1160, 360, 1160, 0)}},
-        {"pullbtlist", 5000, {S::Np, 1, true}, {pull_far, motion_path(2000, 360, 1100, 360, 500, 15)}},
+        {"pullbtlist", 6800, {S::Np, 1, true},
+         join({{pull_far, motion_path(2000, 360, 1100, 360, 500, 15)},
+               motion_segs(3600, 100, 1000, 520, 1000, 26, true, true),
+               motion_segs(4800, 640, 1000, 200, 1000, 28, true, true)})},
         {"pullreceiver", 8000, {S::Np, 1, true},
          {pull_far, motion_path(2400, 100, 312, 100, 312, 0), motion_path(4000, 712, 240, 112, 240, 40),
           motion_path(5800, 100, 408, 100, 408, 0)}},
@@ -19753,6 +19756,8 @@ std::string fonts_dir();
                         "to its full stop by Play held at 1800 and back by a key at 3800, 6400 ms; "
                         "pullvol (Now Playing): the volume turned up at 200 and the quick menu pulled over it at 600, a "
                         "tap beside at 2600, 3600 ms; "
+                        "pullbtlist (Now Playing): the quick menu's full stop with many devices, scrolled at "
+                        "2000, drawn back at 3600 and to the full stop again at 4800, 6800 ms; "
                         "pullreceiver: the quick menu pulled to its Bluetooth list with one known phone, Receiver "
                         "tapped at 2400, the list again at 4000 and Pair a device at 5800, 8000 ms; "
                         "pushlow: Settings opened from a scrolled Home, 4200 ms; coversunk: Music, Albums "

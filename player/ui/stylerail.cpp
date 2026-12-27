@@ -239,6 +239,14 @@ double glide(double t, double v, double rise, double fall)
     return u < fall ? top * (up + u - rise) : 1 - top * (1 - u) * (1 - u) / (2 * (1 - fall));
 }
 
+double glide_at(double p, double rise, double fall)
+{
+    double top = 1 / (fall - rise / 2 + (1 - fall) / 2), left = 1 - std::clamp(p, 0.0, 1.0), way = 1 - left;
+    if (way < top * rise / 2)
+        return std::sqrt(2 * rise * way / top);
+    return left < top * (1 - fall) / 2 ? 1 - std::sqrt(2 * (1 - fall) * left / top) : way / top + rise / 2;
+}
+
 fx soft(int64_t t, int span) { return curve(Curve::Soft, fx_div(fx_int((int)t), fx_int(span))); }
 
 constexpr int kTickKeys[] = {board::kKeyVolUp, board::kKeyVolDown};
@@ -1328,7 +1336,7 @@ constexpr int kCardFoot = kScreen.y1 - px_of(tok::rail_contentX0), kCardY = kCar
 constexpr int kCardHead = 44, kCardFan = 14, kCardDip = 62, kCardCovers = 3, kCardSub = 52,
               kCardTurn = 7;
 constexpr fx kCardNarrow = kOne / 100 * 55;
-constexpr double kCardRows = 0.32, kCardLag = 0.04, kCardHalf = 0.57, kCardClear = 0.9;
+constexpr double kCardRows = 0.32, kCardLag = 0.04;
 constexpr double kPullRise = 0.12, kPullFall = 0.7, kPullWay = (1 + kPullFall - kPullRise) / 2, kPullTop = 1 / kPullWay;
 constexpr double kPullNear = kPullTop * (px_of(tok::rail_x0) - kPullX0) / ms_of(tok::rail_panelMs),
                  kPullFar = kPullTop * kPullX0 / kPullDeep, kPullCoast = 0.25;
@@ -1338,8 +1346,7 @@ static_assert(!board::kStyleUi || (px_of(tok::rail_artCoverTop) * 2 + kRowSide =
               "the folded page's card is one row of an album list, its cover inset in it and its words beside it");
 
 constexpr int kPullTake = 200, kPullGive = kPowerLag + ms_of(tok::rail_pageMs) - kPullTake;
-constexpr double kPullNeed = 0.36, kListFrom = 0.38, kListSpan = 0.54, kListLag = 0.08,
-                 kListLast = 0.96, kPickGone = 6, kMarkFrom = 0.5, kMarkSpan = 0.4;
+constexpr double kPullNeed = 0.36, kInkSpan = 0.16, kMarkFrom = 0.5, kMarkSpan = 0.4;
 
 int card_to(int a, int b, fx t) { return fx_round(fx_lerp(fx_int(a), fx_int(b), t)); }
 
@@ -1602,13 +1609,11 @@ Style::PullCard Style::pull_card(int64_t now) const
     };
     bool album = sd.screen == (int)Screen::Album || sd.screen == (int)Screen::Playlist;
     bool heads = !c.np && !c.home && !album && !face_side(sd);
-    int cap = fonts_.ascent(px_of(tok::rail_artTitle)), line = kCardY + px_of(tok::rail_artTitleBaseline) - cap;
     c.start = under ? 0.12 : 0.14;
     c.stop = under ? 0.84 : 1;
-    c.from = heads   ? px_of(tok::rail_headerBaseline) - fonts_.ascent(kHeaderWord.px)
-             : album ? px_of(tok::rail_homeTitleBaseline) - fonts_.ascent(kHeroTitle.px)
-                     : art;
-    c.to = heads || album ? line : kCardY + in - dip;
+    c.from = heads ? px_of(tok::rail_headerBaseline) - fonts_.ascent(kHeaderWord.px) : art;
+    c.to = heads ? kCardY + px_of(tok::rail_artTitleBaseline) - fonts_.ascent(px_of(tok::rail_artTitle))
+                 : kCardY + in - dip;
     c.ride = even(c.start, c.stop);
     c.up = even(0.84, 1);
     c.go = part(0, kHalf);
@@ -2583,7 +2588,6 @@ void Style::pull_lay()
     pr_.laid = true;
     pr_.win = 0;
     pshow_.dev = pull_.dev;
-    pull_widths();
     pr_.sc.set_limit(pull_limit());
     pr_.sc.set(0);
     pr_.head = 0;
@@ -2599,19 +2603,11 @@ void Style::pull_lay()
     log_info("funeos: style pull list asked, %d rows, v %u\n", (int)pshow_.dev.size(), (unsigned)p.ver);
 }
 
-void Style::pull_widths()
-{
-    pr_.state_w.clear();
-    for (const PullDev& d : pshow_.dev)
-        pr_.state_w.push_back((fonts_.width64(kTextValue, d.state.c_str()) + 63) / 64);
-}
-
 void Style::pull_devs(int64_t now)
 {
     if (!pr_.laid || pshow_.dev == pull_.dev || !pull_rest(now))
         return;
     std::vector<PullDev> was = std::exchange(pshow_.dev, pull_.dev);
-    pull_widths();
     const std::vector<PullDev>& is = pshow_.dev;
     int lo = std::max(0, pr_.win - kPullAbove), n = (int)std::max(was.size(), is.size());
     for (int i = lo; i < std::min(n, pr_.win - kPullAbove + kDevSlots); i++)
@@ -4384,93 +4380,71 @@ void Style::paint_pull_head(Canvas& c) const
     }
 }
 
-int Style::card_far(const Side& sd) const
-{
-    int x1 = px_of(tok::rail_contentX1);
-    auto wide = [&](const TextStyle& st, const std::string& s) { return (fonts_.width64(st, s.c_str()) + 63) / 64; };
-    if (sd.screen == (int)Screen::Album || sd.screen == (int)Screen::Playlist) {
-        int w = std::max(wide(kHeroTitle, hero_line(sd)), wide(kHeroSub, pr_.sub_text));
-        return std::min(x1, (px_of(tok::rail_homeTextX) + px_of(tok::rail_artTextX)) / 2 + w);
-    }
-    Rect word = header_box(sd), count = count_box(sd);
-    if (sd.screen == (int)Screen::Np || sd.screen == (int)Screen::Home || face_side(sd) || word.empty())
-        return x1;
-    int x0 = art_list(sd) ? px_of(tok::rail_artTextX) + (kCardCovers - 1) * kCardFan : px_of(tok::rail_contentX0);
-    return std::min(x1, x0 + std::max(word.x1 - word.x0, count.x1 - count.x0));
-}
-
 void Style::pull_dev_ops(Frame& f, uint16_t first, double q, int bt, int64_t now) const
 {
     const Pl& p = pl_[kPlD];
-    int x1 = px_of(tok::rail_contentX1), pitch = px_of(tok::rail_textPitch), off = px64(pr_.sc.pos());
+    int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1), e = pull_edge(now);
+    int pitch = px_of(tok::rail_textPitch), off = px64(pr_.sc.pos()), inset = px_of(tok::rail_focusInset);
     int top = px_of(tok::rail_textTop) + kTextSlotDy, r0 = std::max(0, off / pitch);
-    int n = std::min((int)pshow_.dev.size() - r0, kTextRowsFit + 1), rx0 = px_of(tok::rail_x0);
+    int n = std::min((int)pshow_.dev.size() - r0, kTextRowsFit + 1);
     PullCard card = pull_card(now);
-    double lag = kListLag / std::max(n, 1), from = kListFrom;
-    double clear = card.on ? (double)(rx0 + px_of(tok::rail_contentX0) - kPullGap - card_far(sides_[front_])) / rx0 : 0;
-    auto come = [&](int foot) {
-        double met = card.start + (card.stop - card.start) * (foot - card.from) / std::max(1, card.to - card.from);
-        double pass = std::min(met, 1.0), free = pass < kCardHalf ? 0 : std::clamp(clear, 0.0, kCardClear);
-        from = std::max(from + lag, card.on ? std::max((pass - free) / (1 - free), pass - free * kListSpan) : 0);
-        from = std::min(from, kListLast);
-        return std::clamp((q - from) / std::min(kListSpan, 1 - from), 0.0, 1.0);
+    auto ink = [&](int foot) {
+        double met = (double)(foot - card.from) / std::max(1, card.to - card.from);
+        double from = card.on ? card.start + (card.stop - card.start) * glide_at(met, 0.1, 0.9) : 0;
+        from = std::clamp(from, kPullNeed, 1 - kInkSpan);
+        return (int)std::lround(256 * std::clamp((q - from) / kInkSpan, 0.0, 1.0));
     };
     if (Rect m = pull_word_[(int)pshow_.row[bt]]; !m.empty()) {
         fx k = fx_div(tok::rail_header, tok::rail_toastTitle);
         auto small = [&](int v) { return fx_round(fx_mul(fx_int(v), k)); };
-        int x = px_of(tok::rail_contentX0), y = px_of(tok::rail_headerBaseline) - small(pull_word_base_);
-        Op o;
-        o.kind = OpKind::Quad;
-        o.id = (uint16_t)(first + kPowerIds + 4);
-        o.layer = kStyMark;
-        o.version = mark_gen_;
-        o.src = m;
-        o.xf = Xform::at(fx_int(x) - fx_mul(k, fx_int(m.x0)), fx_int(y) - fx_mul(k, fx_int(m.y0)));
-        o.xf.scale = k;
-        o.sample = Sample::Linear;
-        o.rgb = roles_.light;
-        slant(f, o, {x, y, x + small(m.x1 - m.x0), y + small(m.y1 - m.y0)},
-              std::clamp((q - kListFrom) / kListSpan, 0.0, 1.0), rx0);
+        int x = x0 + e, y = px_of(tok::rail_headerBaseline) - small(pull_word_base_);
+        Rect at{x, y, std::min(x + small(m.x1 - m.x0), kScreen.x1), y + small(m.y1 - m.y0)};
+        int a = ink(at.y1);
+        if (Op* o = at.empty() || a <= 0 ? nullptr : f.add(OpKind::Quad, (uint16_t)(first + kPowerIds + 4))) {
+            o->layer = kStyMark;
+            o->version = mark_gen_;
+            o->src = m;
+            o->xf = Xform::at(fx_int(x) - fx_mul(k, fx_int(m.x0)), fx_int(y) - fx_mul(k, fx_int(m.y0)));
+            o->xf.scale = k;
+            o->sample = Sample::Linear;
+            o->rgb = roles_.light;
+            o->a = a;
+            o->clip = at;
+        }
     }
     if (!pr_.laid || !p.whole)
         return;
-    Rect view{kScreen.x0, px_of(tok::rail_headerBaseline) + kTextSlotDy, px_of(tok::rail_x0), kCardFoot};
+    Rect view{e, px_of(tok::rail_headerBaseline) + kTextSlotDy, kScreen.x1, kCardFoot};
+    auto line = [&](uint16_t id, Rect s, int y, int a, Rect clip) {
+        clip = clip.intersect({x0 + e, y, x1 + e, y + kTextSlotH}).intersect(view);
+        Op* o = clip.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(first + id));
+        if (!o)
+            return;
+        o->layer = kStyD;
+        o->version = p.ver;
+        o->stand = p.stand();
+        o->src = {x0, s.y0, x1, s.y1};
+        o->xf = Xform::at(fx_int(e), fx_int(y - s.y0));
+        o->a = a;
+        o->clip = clip;
+    };
     for (int i = 0; i < n; i++) {
-        int r = r0 + i, y = top + r * pitch - off, w = pr_.state_w[(size_t)r], cut = w ? x1 - w - kPullGap : x1;
-        double share = come(y + kTextSlotH);
-        Rect s = text_slot(r % kDevSlots), band;
-        if (r == pr_.pick && now >= pr_.pick_at) {
-            int from_y = y - kTextSlotDy + px_of(tok::rail_focusInset);
-            double g = std::clamp(1 - (1 - share) * kPickGone, 0.0, 1.0);
-            band = Rect{rx0 - (int)std::lround((rx0 - pull_pick_left(now)) * g), from_y, rx0,
-                        from_y + pitch - 2 * px_of(tok::rail_focusInset)}.intersect(view);
+        int r = r0 + i, y = top + r * pitch - off, a = ink(y + kTextSlotH);
+        if (a <= 0)
+            continue;
+        Rect band, words = kScreen;
+        if (int y0 = y - kTextSlotDy + inset; r == pr_.pick && now >= pr_.pick_at)
+            band = Rect{e + pull_pick_left(now), y0, e + px_of(tok::rail_x0), y0 + pitch - 2 * inset}.intersect(view);
+        if (Op* o = band.empty() ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + kListIds))) {
+            o->src = band;
+            o->rgb = roles_.key;
+            o->a = a;
         }
-        if (Op* b = band.empty() ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + kListIds))) {
-            b->src = band;
-            b->rgb = roles_.key;
-        }
-        bool inked = !band.empty() && share >= 1 && p.whole >= pr_.pick_ver;
-        Op o;
-        o.kind = OpKind::Quad;
-        o.layer = kStyD;
-        o.version = p.ver;
-        o.stand = p.stand();
-        o.xf = Xform::at(0, fx_int(y - s.y0));
-        for (int k = 0; k < (w ? 2 : 1); k++) {
-            o.id = (uint16_t)(first + kDevIds + 2 * i + k);
-            o.src = {k ? x1 - w : s.x0, s.y0, k ? x1 : cut, s.y1};
-            Rect at = Rect{o.src.x0, y, o.src.x1, y + kTextSlotH}.intersect(view);
-            at.x1 = inked ? std::min(at.x1, band.x0) : at.x1;
-            slant(f, o, at, share, rx0);
-        }
-        if (Op* b = inked ? f.add(OpKind::Quad, (uint16_t)(first + kListIds + 1)) : nullptr) {
-            b->layer = kStyD;
-            b->version = p.ver;
-            b->stand = p.stand();
-            b->src = kPickSlot;
-            b->xf = Xform::at(0, fx_int(y - kPickSlot.y0));
-            b->clip = Rect{band.x0, y, rx0, y + kTextSlotH}.intersect(band);
-        }
+        bool inked = !band.empty() && p.whole >= pr_.pick_ver;
+        words.x1 = inked ? band.x0 : words.x1;
+        line((uint16_t)(kDevIds + 2 * i), text_slot(r % kDevSlots), y, a, words);
+        if (inked)
+            line(kListIds + 1, kPickSlot, y, a, band);
     }
 }
 
@@ -4508,7 +4482,7 @@ void Style::pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const
     fx q = e < kPullX0 && !quits ? fx_div(fx_int(kPullX0 - e), fx_int(kPullX0)) : 0;
     auto to = [](int a, int b, fx t) { return fx_round(fx_lerp(fx_int(a), fx_int(b), t)); };
     if (Op* o = open ? nullptr : f.add(OpKind::Group, (uint16_t)(first + kOpPull)))
-        o->clip = {e, kScreen.y0, rx0, kScreen.y1};
+        o->clip = {e, kScreen.y0, q > 0 ? kScreen.x1 : rx0, kScreen.y1};
     pull_status_ops(f, first, e, now);
     if (Op* o = quits ? f.add(OpKind::Group, (uint16_t)(first + kDevIds)) : nullptr)
         o->clip = {e, kScreen.y0, rx0, kScreen.y1};

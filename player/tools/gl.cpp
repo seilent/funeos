@@ -66,6 +66,7 @@ constexpr GLenum kPackBuffer = 0x88EB, kStreamRead = 0x88E1;
 constexpr GLbitfield kMapRead = 1;
 constexpr uint64_t kSyncMaxNs = 10000000000ull;
 constexpr GLenum kBgra = 0x80E1;
+constexpr uint32_t kHalfTexels = 1024;
 constexpr size_t kPackMax = (size_t)(fd::board::kScreenW + 2) / 2 * (fd::board::kScreenH + 2);
 
 const char* kVs = "attribute vec2 p;\n"
@@ -505,6 +506,7 @@ struct Gpu {
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, tone, strip, cover, ground, reground, unground, scrim, over, mix, mixn[3], mixin[3];
+    Prog texin, expoin, tonein, coverin;
     std::vector<Prog> linked;
     std::vector<std::pair<uint32_t, fd::GlRect>> after;
     uint32_t after_err = 0;
@@ -695,10 +697,20 @@ const char* medium(const char* src)
     return m.c_str();
 }
 
-GLuint compile(Gl& gl, GLenum type, const char* src)
+std::string unclamped(const char* src)
+{
+    const std::string tap = "clamp(v0, c0.xy, c0.zw)", half = "varying mediump ";
+    std::string m = src;
+    m.replace(m.find(tap), tap.size(), "v0");
+    if (size_t at = m.find(half); at != std::string::npos)
+        m.replace(at, half.size(), "varying highp ");
+    return m;
+}
+
+GLuint compile(Gl& gl, GLenum type, const char* src, bool straight = false)
 {
     if constexpr (!fd::board::kGlFragHigh)
-        if (type == GL_FRAGMENT_SHADER)
+        if (type == GL_FRAGMENT_SHADER && !straight)
             src = medium(src);
     GLuint s = gl.CreateShader(type);
     gl.ShaderSource(s, 1, &src, nullptr);
@@ -713,13 +725,13 @@ GLuint compile(Gl& gl, GLenum type, const char* src)
     return s;
 }
 
-Prog make_prog(Gpu& g, const char* fs, const char* vs = kVs)
+Prog make_prog(Gpu& g, const char* fs, const char* vs = kVs, bool straight = false)
 {
     Gl& gl = g.gl;
     Prog p;
     p.id = gl.CreateProgram();
     gl.AttachShader(p.id, compile(gl, GL_VERTEX_SHADER, vs));
-    gl.AttachShader(p.id, compile(gl, GL_FRAGMENT_SHADER, fs));
+    gl.AttachShader(p.id, compile(gl, GL_FRAGMENT_SHADER, fs, straight));
     gl.LinkProgram(p.id);
     GLint ok = 0;
     gl.GetProgramiv(p.id, GL_LINK_STATUS, &ok);
@@ -833,6 +845,15 @@ void tap_rect(Gpu& g, GLint loc, const Buf& b, const fd::GlRect& r, bool linear)
     if (loc >= 0)
         g.gl.Uniform4f(loc, (r.x0 + e) / (float)b.w, (r.y0 + e) / (float)b.h, (r.x1 - e) / (float)b.w,
                        (r.y1 - e) / (float)b.h);
+}
+
+const Prog* straight_of(const Gpu& g, const GlDraw& d, const Prog& p)
+{
+    if (&p == &g.cover)
+        return &g.coverin;
+    if (d.filter != GlFilter::Linear || g.bufs.at(d.src[0]).w <= kHalfTexels)
+        return nullptr;
+    return &p == &g.tex ? &g.texin : &p == &g.expo ? &g.expoin : &p == &g.tone ? &g.tonein : nullptr;
 }
 
 const Prog& prog_of(Gpu& g, const GlDraw& d)
@@ -983,23 +1004,74 @@ Buf& pic_at(Buf& b, int y)
 
 fd::GlRect lift(fd::GlRect r, uint32_t top) { return {r.x0, r.y0 - (int32_t)top, r.x1, r.y1 - (int32_t)top}; }
 
-void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r = {}, const fd::GlCell* cells = nullptr)
+bool whole_px(const Gpu& g, const GlDraw& d, float* from, float* to)
+{
+    const fd::GlRect& s = d.sub[0];
+    for (int ax = 0; ax < 2; ax++) {
+        float size = ax ? g.vh : g.vw, at = (d.m[ax ? 13 : 12] + 1) * size / 2, len = d.m[ax ? 5 : 0] * size / 2;
+        float texels = (float)(ax ? s.y1 - s.y0 : s.x1 - s.x0), times = std::round(len / texels);
+        if (times < 1 || std::fabs(len - times * texels) > 1.0f / 256)
+            return false;
+        from[ax] = std::ceil(grid(at) - 0.5f);
+        to[ax] = from[ax] + times * texels;
+    }
+    return true;
+}
+
+GLsizei edge_strips(const Gpu& g, const float* m, const fd::GlRect& r, const fd::GlRect& in, float* at)
+{
+    const fd::GlRect edge[4] = {{r.x0, r.y0, r.x1, in.y0}, {r.x0, in.y1, r.x1, r.y1}, {r.x0, in.y0, in.x0, in.y1},
+                                {in.x1, in.y0, r.x1, in.y1}};
+    float *v = at, left = (m[12] + 1) * g.vw / 2, top = (m[13] + 1) * g.vh / 2;
+    for (const fd::GlRect& e : edge) {
+        if (e.x0 >= e.x1 || e.y0 >= e.y1)
+            continue;
+        auto u = [&](int32_t x) { return std::clamp(((float)x - left) * 2 / (m[0] * g.vw), 0.0f, 1.0f); };
+        auto t = [&](int32_t y) { return std::clamp(((float)y - top) * 2 / (m[5] * g.vh), 0.0f, 1.0f); };
+        if (u(e.x0) != u(e.x1) && t(e.y0) != t(e.y1))
+            v = two_corners(v, u(e.x0), t(e.y0), u(e.x1), t(e.y1));
+    }
+    return (GLsizei)(v - at) / 2;
+}
+
+fd::GlRect inside(const Gpu& g, const GlDraw& d, const float* m, const fd::GlRect& r)
+{
+    auto side = [&](int ax, int32_t lo, int32_t hi, int32_t& from, int32_t& to) {
+        const fd::GlRect& s = d.sub[0];
+        float size = ax ? g.vh : g.vw, a = (m[ax ? 13 : 12] + 1) * size / 2, b = a + m[ax ? 5 : 0] * size / 2;
+        float in = d.filter == GlFilter::Linear
+                       ? std::fabs(b - a) / (float)(ax ? s.y1 - s.y0 : s.x1 - s.x0) / 2 - 0.5f - 1.0f / 64
+                       : -0.375f;
+        from = std::max(lo, (int32_t)std::ceil(std::min(a, b) + in));
+        to = std::max(from, std::min(hi, (int32_t)std::floor(std::max(a, b) - in)));
+    };
+    fd::GlRect in;
+    side(0, r.x0, r.x1, in.x0, in.x1);
+    side(1, r.y0, r.y1, in.y0, in.y1);
+    return in.x0 < in.x1 && in.y0 < in.y1 ? in : fd::GlRect{r.x0, r.y1, r.x1, r.y1};
+}
+
+void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells = nullptr)
 {
     const Prog& p = prog_of(g, d);
     bool on = blend_of(d);
     float a = d.alpha / (float)fd::kGlAlphaOne;
-    use(g, p);
     float m[16];
     std::copy(d.m, d.m + 16, m);
     float lo[2] = {0, 0}, span[2] = {1, 1};
     bool snap = g.snap_on && d.op != GlOp::Fill && &p != &g.strip && fd::gl_upright(d.m) && g.vw > 0 && g.vh > 0;
+    float from[2] = {}, to[2] = {};
+    const Prog* straight = !fd::board::kGlFragHigh && snap && !fd::gl_cells(d) ? straight_of(g, d, p) : nullptr;
+    const bool whole = straight && d.filter == GlFilter::Nearest && whole_px(g, d, from, to);
     if (snap) {
         for (int ax = 0; ax < 2; ax++) {
             float size = ax ? g.vh : g.vw, sc = d.m[ax ? 5 : 0], at = d.m[ax ? 13 : 12];
             float e0 = (at + 1) * size / 2, e1 = (at + sc + 1) * size / 2;
-            float s0 = grid(e0), s1 = grid(e1);
-            lo[ax] = (s0 - e0) / (e1 - e0);
-            span[ax] = (s1 - s0) / (e1 - e0);
+            float s0 = whole ? from[ax] : grid(e0), s1 = whole ? to[ax] : grid(e1);
+            if (!whole) {
+                lo[ax] = (s0 - e0) / (e1 - e0);
+                span[ax] = (s1 - s0) / (e1 - e0);
+            }
             m[ax ? 5 : 0] = 2 * (s1 - s0) / size;
             m[ax ? 13 : 12] = 2 * s0 / size - 1;
         }
@@ -1058,8 +1130,30 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r = {}, const fd::GlCell* c
                 g.gl.Uniform4f(q.opq, o[0], o[1], 0, 0);
             }
     };
-    setup(p);
     blend(g, on);
+    if (straight) {
+        const fd::GlRect in = whole ? r : inside(g, d, m, r);
+        if (whole || in.y0 < in.y1) {
+            use(g, *straight);
+            setup(*straight);
+            if (!whole)
+                scissor(g, in);
+            g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        }
+        if (whole)
+            return;
+        static float at[4 * 12];
+        const GLsizei n = edge_strips(g, m, r, in, at);
+        if (n == 0)
+            return;
+        use(g, p);
+        setup(p);
+        scissor(g, r);
+        corners(g, p, at, n);
+        return;
+    }
+    use(g, p);
+    setup(p);
     if (fd::gl_cells(d) && d.filter == GlFilter::Linear)
         draw_zoomed(g, d, m, cells, r);
     else if (fd::gl_cells(d))
@@ -1125,23 +1219,14 @@ void draw_mix(Gpu& g, const GlDraw& d, const fd::GlRect& r)
     } else {
         in = fd::GlRect{r.x0, r.y1, r.x1, r.y1};
     }
-    const fd::GlRect edge[4] = {{r.x0, r.y0, r.x1, in.y0}, {r.x0, in.y1, r.x1, r.y1}, {r.x0, in.y0, in.x0, in.y1},
-                                {in.x1, in.y0, r.x1, in.y1}};
     static float at[4 * 12];
-    float *v = at, left = (d.m[12] + 1) * g.vw / 2, top = (d.m[13] + 1) * g.vh / 2;
-    for (const fd::GlRect& e : edge) {
-        if (e.x0 >= e.x1 || e.y0 >= e.y1)
-            continue;
-        auto u = [&](int32_t x) { return std::clamp(((float)x - left) * 2 / (d.m[0] * g.vw), 0.0f, 1.0f); };
-        auto t = [&](int32_t y) { return std::clamp(((float)y - top) * 2 / (d.m[5] * g.vh), 0.0f, 1.0f); };
-        v = two_corners(v, u(e.x0), t(e.y0), u(e.x1), t(e.y1));
-    }
-    if (v == at)
+    const GLsizei strips = edge_strips(g, d.m, r, in, at);
+    if (strips == 0)
         return;
     const Prog& p = g.mixn[n - 1];
     mix_state(g, d, n, p);
     scissor(g, r);
-    corners(g, p, at, (GLsizei)(v - at) / 2);
+    corners(g, p, at, strips);
 }
 
 double mono_us()
@@ -1310,11 +1395,11 @@ void warm(Gpu& g)
     fd::gl_rect(d.m, 2, 2, 8, 8, n, n);
     d.color = 0x80FF0000;
     d.clip = fd::GlRect{0, 0, n, n};
-    draw(g, d);
+    draw(g, d, d.clip);
     d.op = GlOp::Strip;
     d.fmt = fd::GlFmt::Opaque;
     d.sub[0] = fd::GlRect{1, 1, 2, n - 1};
-    draw(g, d);
+    draw(g, d, d.clip);
     d.alpha = 128;
     d.filter = GlFilter::Linear;
     d.sub[0] = d.sub[1] = fd::GlRect{0, 0, n, n};
@@ -1322,7 +1407,7 @@ void warm(Gpu& g)
         for (fd::GlFmt fmt : {fd::GlFmt::Premul, fd::GlFmt::Cover}) {
             d.op = op;
             d.fmt = fmt;
-            draw(g, d);
+            draw(g, d, d.clip);
         }
     const fd::GlCell two[] = {{0, 0, n, 1}, {0, 2, 1, n}};
     d.fmt = fd::GlFmt::Premul;
@@ -1330,32 +1415,32 @@ void warm(Gpu& g)
     d.mode = fd::gl_cell_mode(0, 2);
     for (GlOp op : {GlOp::Quad, GlOp::ScrimMix}) {
         d.op = op;
-        draw(g, d, {}, two);
+        draw(g, d, d.clip, two);
     }
     d.mode = 0;
     d.filter = GlFilter::Linear;
     d.op = GlOp::ScrimOver;
     d.fmt = fd::GlFmt::Opaque;
     d.sa[1] = 128;
-    draw(g, d);
+    draw(g, d, d.clip);
     d.sa[1] = 0;
     d.op = GlOp::Quad;
     for (fd::GlFmt fmt : {fd::GlFmt::CoverR, fd::GlFmt::CoverG, fd::GlFmt::CoverB}) {
         d.fmt = fmt;
-        draw(g, d);
+        draw(g, d, d.clip);
     }
     d.fmt = fd::GlFmt::Ground;
     d.filter = GlFilter::Nearest;
     d.blend = fd::GlBlend::Copy;
     d.alpha = fd::kGlAlphaOne;
-    draw(g, d);
+    draw(g, d, d.clip);
     d.fmt = fd::GlFmt::Reground;
-    draw(g, d);
+    draw(g, d, d.clip);
     d.fmt = fd::GlFmt::Unground;
     d.blend = fd::GlBlend::Over;
-    draw(g, d);
+    draw(g, d, d.clip);
     d.filter = GlFilter::Linear;
-    draw(g, d);
+    draw(g, d, d.clip);
     for (const Prog& p : g.linked) {
         use(g, p);
         g.gl.UniformMatrix4fv(p.m, 1, 0, d.m);
@@ -1404,7 +1489,7 @@ void warm(Gpu& g)
     x.sa[1] = 128;
     for (GlOp op : {GlOp::ScrimMix, GlOp::ScrimOver}) {
         x.op = op;
-        draw(g, x);
+        draw(g, x, fd::GlRect{0, 0, n, n});
     }
     g.bufs.erase(1);
     g.bufs.erase(0);
@@ -1551,6 +1636,12 @@ void up(Gpu& g)
     g.tone = make_prog(g, kFsTone);
     g.strip = make_prog(g, fd::board::kGlFragHigh ? kFsStrip : kFsStripX);
     g.cover = make_prog(g, kFsCover);
+    if constexpr (!fd::board::kGlFragHigh) {
+        g.texin = make_prog(g, unclamped(kFsTexX).c_str(), kVs, true);
+        g.expoin = make_prog(g, unclamped(kFsExpo).c_str(), kVs, true);
+        g.tonein = make_prog(g, unclamped(kFsTone).c_str(), kVs, true);
+        g.coverin = make_prog(g, unclamped(kFsCover).c_str(), kVs, true);
+    }
     g.ground = make_prog(g, kFsGround);
     g.reground = make_prog(g, kFsReground);
     g.unground = make_prog(g, kFsUnground);
@@ -1619,6 +1710,14 @@ void up(Gpu& g)
             init_fail(gp::kErrGl, "program locations");
     if (g.expo.ex < 0 || g.tone.ex < 0 || g.tone.lum < 0)
         init_fail(gp::kErrGl, "program locations");
+    if constexpr (!fd::board::kGlFragHigh) {
+        for (const Prog* p : {&g.texin, &g.expoin, &g.tonein, &g.coverin})
+            if (p->a < 0 || p->s0 < 0 || p->st0 < 0)
+                init_fail(gp::kErrGl, "program locations");
+        if (g.texin.opq < 0 || g.expoin.ex < 0 || g.tonein.ex < 0 || g.tonein.lum < 0 || g.coverin.col < 0 ||
+            g.coverin.sel < 0)
+            init_fail(gp::kErrGl, "program locations");
+    }
     if (g.fill.col < 0 || g.cover.col < 0 || g.cover.sel < 0 || g.ground.col < 0 || g.reground.col < 0 ||
         g.reground.rec < 0 || g.unground.rec < 0 || g.scrim.col < 0 || g.mix.s1 < 0 || g.mix.st1 < 0)
         init_fail(gp::kErrGl, "program locations");

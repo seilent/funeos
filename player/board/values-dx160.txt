@@ -165,7 +165,7 @@ trait kRadioNoCoex 0
 trait kWifi24Only 0
 trait kWifiHelperMs 20000
 trait kAicWifiHelperMs 20000
-trait kWebPeers 0
+trait kWebPeers 4
 trait kSleep 1
 trait kIdleSleep 0
 trait kScreenOffIdle 0
@@ -442,8 +442,8 @@ trait kGlOwnAhead 0
 trait kGlPageOver 0
 trait kFrameOps 108
 trait kGlProcAddr 1
-trait kWebId 0
-trait kWebNoNet 0
+trait kWebId 1061
+trait kWebNoNet 1
 trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 1
 trait kFourthKey 0

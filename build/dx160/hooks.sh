@@ -575,12 +575,18 @@ hook_verify_extra() {
     v=$("$repo/build/lib/trait.sh" "$b" kGlVersion)
     [[ -n $v ]] && grep -qF -- "$v" < <(strings -a "$t/rn/usr/bin/funeos-gl") ||
         die "usr/bin/funeos-gl does not carry kGlVersion ${v:-unread}"
+    o=$("$repo/build/lib/trait.sh" "$b" kWebId)
+    [[ -n $o ]] && grep -qx "web:x:$o:$o:web:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "web:x:$o:" "$t/rn/etc/group" &&
+        grep -qx 'web:\*:0:0:99999:7:::' "$t/rn/etc/shadow" || die "no web ${o:-unread} user, group and locked shadow line"
+    grep -qx -- '-rwxr-xr-x 0/0 ./usr/libexec/funeos-web/funeos-web' "$t/list" ||
+        die "usr/libexec/funeos-web/funeos-web is not 0:0 755"
     echo "fw-dx160: board dx160, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey")," \
         "no funeos-wdt, touchfb $(cat "$t/rn/etc/funeos/touchfb"), card host $h," \
         "datauuid $(cat "$t/rn/etc/funeos/datauuid"), gpufloor $(cat "$t/rn/etc/funeos/gpufloor")," \
         "$n codepage and iocharset words in the kernel's NLS tables, system/vendor a link to /vendor, system and vendor 755," \
         "gl at $g in etc/passwd and etc/group, S10 mounts vendor read only and gives gl dri/card1, pvr_sync and ion," \
-        "root:gl 660 on its one grant line, usr/bin/funeos-gl 0:0 755 for driver $v"
+        "root:gl 660 on its one grant line, usr/bin/funeos-gl 0:0 755 for driver $v," \
+        "web at $o with a locked password, usr/libexec/funeos-web/funeos-web 0:0 755"
     while read -r p s m; do
         [[ $(sha256sum < "$t/rn/$p" | cut -c1-64) == "$m" ]] || die "$p in the image is not sha256 $m, its build/dx160/vendor.txt row"
     done < "$repo/build/dx160/vendor.txt"

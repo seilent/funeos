@@ -30,7 +30,8 @@ constexpr size_t kFormatMarkLen = 4096;
 const char* const kParts[] = {"boot", "init_boot"};
 const char* const kEntries[] = {"boot", "initboot"};
 const char* const kProps[] = {"ro.product.brand", "ro.product.device", "ro.serialno", "ro.boot.slot_suffix",
-                              "ro.boot.flash.locked", "ro.boot.verifiedbootstate", m500_guess::kFwProp};
+                              "ro.boot.flash.locked", "ro.boot.verifiedbootstate", m500_guess::kFwProp,
+                              m500_guess::kFwBuildProp};
 
 std::string apply_why(const std::string& word)
 {
@@ -101,16 +102,31 @@ bool flow_has(const Journal& j, const std::string& key, const std::string& value
     return got;
 }
 
-bool fw_fits(const std::string& fw)
+unsigned fw_number(const std::string& fw)
 {
     unsigned major = 0, minor = 0;
-    return sscanf(fw.c_str(), "%3u.%3u", &major, &minor) == 2 &&
-           major * 1000 + minor >= m500_guess::kFwMajor * 1000 + m500_guess::kFwMinor;
+    return sscanf(fw.c_str(), "%3u.%3u", &major, &minor) == 2 ? major * 1000 + minor : 0;
 }
+
+bool fw_fits(const std::string& fw) { return fw_number(fw) >= fw_number(m500_guess::kFwOldest); }
+
+std::string fw_name(const std::string& fw) { return fw.substr(0, fw.find('_')); }
 
 std::string fw_text(const std::string& fw)
 {
-    return fill(kM500TooOld, {fw.empty() ? std::string(kM500FwUnread) : journal_shown(fw)});
+    return fill(kM500TooOld, {fw.empty() ? std::string(kM500FwUnread) : journal_shown(fw_name(fw))});
+}
+
+std::string fw_note(const std::string& fw, bool updates)
+{
+    const std::string tested = m500_guess::kFwTested, name = fw_name(tested);
+    if (fw.empty() || fw == tested || fw == name)
+        return "";
+    bool same = fw_name(fw) == name;
+    std::string text = fill(kM500FwOther, {same ? tested : name, journal_shown(same ? fw : fw_name(fw))});
+    if (updates && fw_number(fw) < fw_number(tested))
+        text += " " + fill(kM500FwFirst, {name});
+    return text + "\n\n";
 }
 
 std::string mb(uint64_t n) { return std::to_string((n + kMb / 2) / kMb); }
@@ -313,7 +329,7 @@ bool Flow::m5_props(Adb& a, const Seen& s, Step& w)
     unread_ = 0;
     unanswered_ = 0;
     reads_.push_back("m500 android " + l[0] + " " + l[1] + " slot " + l[3] + " locked " + l[4] + " state " + l[5] +
-                     " fw " + l[6]);
+                     " fw " + l[6] + " build " + l[7]);
     if (l[0] != m500_guess::kBrand || l[1] != m500_guess::kDevice) {
         show(Gate::NotM500);
         w = again(kPollMs);
@@ -332,7 +348,7 @@ bool Flow::m5_props(Adb& a, const Seen& s, Step& w)
     serial_ = l[2];
     m5_.model = l[0] + " " + l[1];
     m5_.slot = l[3];
-    m5_.read_fw = l[6];
+    m5_.read_fw = l[6].empty() || fw_number(l[7]) == fw_number(l[6]) ? l[7] : l[6];
     if (want_ == "install" && (l[4] != "0" || l[5] != "orange")) {
         w = told(Outcome::Stopped, "locked", kM500Locked, state_name());
         return false;
@@ -649,7 +665,8 @@ bool Flow::m5_asks(Adb* a, bool android, Step& w)
     }
     if (!j_.has("internal"))
         j_.add("internal", "skip");
-    if (!io_.ui.ask(Ask::Erase, internal ? kM500EraseAsk : kM500EraseNoFiles)) {
+    std::string about = fw_note(j_.kept("fw"), android || m5_.home);
+    if (!io_.ui.ask(Ask::Erase, about + (internal ? kM500EraseAsk : kM500EraseNoFiles))) {
         w = cancelled();
         return false;
     }
@@ -1252,6 +1269,9 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
     uint64_t sizes[2] = {r.size, 0};
     if (!file_size(r.sig, sizes[1]))
         return fail(r.sig + " did not read.");
+    auto pulled = [&](bool failed) {
+        return lost() || (failed && !io_.ui.cancelled() && gone(s.dev.id, kPulledMs, s.kind) && !io_.ui.cancelled());
+    };
     std::string sig_sha = sha256_file(r.sig), out, why;
     int rc = -1;
     std::string cmd = "mkdir -p " + quoted(dir) + " && chmod 700 " + quoted(dir) + " && rm -f " + quoted(apply) + " " +
@@ -1269,9 +1289,6 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
     bool ran = sh(a, cmd + " && df -Pk " + quoted(dir), out, rc);
     std::vector<std::string> rows = lines_of(out);
     std::istringstream last(rows.empty() ? "" : rows.back());
-    auto pulled = [&](bool failed) {
-        return lost() || (failed && !io_.ui.cancelled() && gone(s.dev.id, kPulledMs, s.kind) && !io_.ui.cancelled());
-    };
     std::string fs, blocks, used, avail;
     uint64_t kb = 0;
     if (!ran || rc != 0 || !(last >> fs >> blocks >> used >> avail) || !fb_number(avail, kb))
@@ -1308,7 +1325,7 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
             done += n;
             tick(kM500Checking);
         });
-    if (pulled(!ran))
+    if (pulled(!why.empty()))
         return reconnect();
     if (!why.empty() && io_.ui.cancelled())
         return cancelled();
@@ -1325,8 +1342,10 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
               quoted(apply + ".tmp") + " " + quoted(apply) + " && sync";
         ran = sh(a, cmd, out, rc);
     }
-    if (pulled(!why.empty()))
+    if (pulled(!ran))
         return reconnect();
+    if (!ran && io_.ui.cancelled())
+        return cancelled();
     if (!ran || rc != 0)
         return m5_stop("copy", fill(kM500NotCopied, {!ran ? a.error() : "exit " + std::to_string(rc),
                                                       io_.ui.retry(true)}));
@@ -1344,8 +1363,6 @@ bool Flow::m5_armed(Adb& a)
     std::string held = sh_text(a, "rm -f " + quoted(dir + "/result") + " " + quoted(dir + "/result.seen") + " " +
                                       quoted(dir + "/tries") + " " + quoted(dir + "/tries.tmp") + " && cat " +
                                       quoted(dir + "/apply"));
-    if (!ran && io_.ui.cancelled())
-        return cancelled();
     SyncStat st;
     bool there = held == rec && a.sync_start() && a.stat(dir + "/" + kM500Board.file, st) &&
                  (st.mode & 0170000) == 0100000 && st.size == (uint32_t)m5_.rel.size;

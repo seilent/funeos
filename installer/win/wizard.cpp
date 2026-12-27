@@ -1894,6 +1894,10 @@ bool shot_state(const std::string& name)
         {"m500-driver-connect", Page::Connect, Gate::Driver, kDriverLoader, ""},
         {"m500-driver-restore", Page::Restoring, Gate::Driver, kDriverLoader, ""},
         {"m500-erase", Page::Erase, Gate::None, std::string(kM500EraseAsk) + " " + ask_words(Ask::Erase), ""},
+        {"m500-erase-other", Page::Erase, Gate::None,
+         fill(kM500FwOther, {"1.41", "1.30"}) + " " + fill(kM500FwFirst, {"1.41"}) + "\n\n" + kM500EraseAsk + " " +
+             ask_words(Ask::Erase),
+         ""},
         {"m500-writing", Page::Writing, Gate::Wait, fill(kM500Writing, {"1", "2"}), ""},
         {"m500-copy", Page::Writing, Gate::Wait, fill(kM500Checking, {"12", "86"}), ""},
         {"m500-confirm", Page::Confirm, Gate::None,

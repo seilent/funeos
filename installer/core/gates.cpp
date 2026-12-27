@@ -708,6 +708,11 @@ const char* const kM500TooOld =
     "updates and install updates until no more are found. Then run the installer again. If no update is found, keep "
     "the report.";
 const char* const kM500FwUnread = "a version that could not be read";
+const char* const kM500FwOther =
+    "This player has HiBy firmware {1}. funeOS was tested with {0} and may not start with {1}. The storage is erased "
+    "even if funeOS does not start. HiBy's firmware can then be restored with this installer.";
+const char* const kM500FwFirst =
+    "Recommended: stop here and update the player to {0} first, in Settings > System > System updates.";
 const char* const kM500UpdateFirst =
     "This player needs one HiBy update before funeOS can be installed. On the player: Settings > System > System "
     "updates. Then run the installer again. If the player finds no update, keep the report.";

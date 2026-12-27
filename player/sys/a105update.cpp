@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <linux/fs.h>
 #include <mutex>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -535,6 +536,26 @@ bool staged(const UpdEnv& env, const struct stat& st)
     return in;
 }
 
+struct StartLock {
+    explicit StartLock(const UpdEnv& env) : fd(::open(env.start_reg.c_str(), O_RDONLY | O_CLOEXEC))
+    {
+        for (int i = 0; fd >= 0 && !held && i < 100; i++) {
+            held = flock(fd, LOCK_EX | LOCK_NB) == 0;
+            if (!held)
+                usleep(20000);
+        }
+    }
+    ~StartLock()
+    {
+        if (fd >= 0)
+            close(fd);
+    }
+    StartLock(const StartLock&) = delete;
+    StartLock& operator=(const StartLock&) = delete;
+    int fd;
+    bool held = false;
+};
+
 }
 
 bool pmic_put(const UpdEnv& env, const std::string& s)
@@ -569,6 +590,9 @@ std::string nwa_form(const UpdEnv& env)
         const char* at;
         uint32_t value;
     };
+    StartLock lock(env);
+    if (!lock.held)
+        return "start bits busy";
     std::string seen;
     bool ok = false;
     for (int i = 0; i < 3 && !ok; i++) {
@@ -596,6 +620,9 @@ std::string nwa_once(const UpdEnv& env, bool set)
     constexpr uint32_t kOnce = 0x10, kStarts = 0x2030;
     if constexpr (!kNw)
         return "";
+    StartLock lock(env);
+    if (!lock.held)
+        return "start bits busy";
     uint32_t v = 0;
     if (!start_get(env, v))
         return "start bits not read";

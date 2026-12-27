@@ -679,6 +679,34 @@ Rect PivotMotion::in_band(Rect area, int64_t now, uint64_t stamp)
     return Rect{area.x0, y0, area.x1, std::min(area.y1, y0 + step)};
 }
 
+Rect PivotMotion::in_band(Rect area, int64_t now, uint64_t stamp, const ListView& v,
+                          const std::function<uint64_t(int)>& art)
+{
+    const int first = v.first_drawn(), last = v.last_visible();
+    auto end = [&](int r) { return v.row_px(r) + px64(v.row_h(r)); };
+    in_rows_.resize((size_t)std::max(0, last - first + 1));
+    if (!in_ready_) {
+        const int y = area.y0 + in_done_;
+        in_current_ = in_current_ || in_done_ == 0;
+        for (int r = first; r <= last && in_done_ > 0 && v.row_px(r) < y; r++) {
+            if (in_rows_[(size_t)(r - first)] == art(r))
+                continue;
+            if (end(r) > y)
+                in_done_ = std::max(0, v.row_px(r) - area.y0);
+            else
+                in_current_ = false;
+        }
+    }
+    Rect band = in_band(area, now, stamp);
+    if (band.empty())
+        return band;
+    in_current_ = in_current_ || band.y0 == area.y0;
+    for (int r = first; r <= last && v.row_px(r) < band.y1; r++)
+        if (end(r) > band.y0)
+            in_rows_[(size_t)(r - first)] = art(r);
+    return band;
+}
+
 int64_t PivotMotion::out_frames(int64_t now) const
 {
     int64_t out = tok::motion_pivotOut >> kFxBits;

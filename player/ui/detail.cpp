@@ -669,11 +669,16 @@ uint64_t ArtistPage::pane_art()
     return h;
 }
 
-uint64_t ArtistPage::pane_stamp()
+uint64_t ArtistPage::pane_base() const
 {
     const ListView& p = panes_[pivot_];
+    return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)p.offset(), (uint64_t)scheme_gen()});
+}
+
+uint64_t ArtistPage::pane_stamp()
+{
     uint64_t art = pane_art();
-    return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)p.offset(), art, (uint64_t)scheme_gen()});
+    return stamp_mix({pane_base(), art});
 }
 
 void ArtistPage::land(bool kept)
@@ -686,7 +691,11 @@ void ArtistPage::land(bool kept)
 void ArtistPage::pivot_band(int64_t now)
 {
     Rect area = content_rect();
-    Rect band = motion_.in_band(area, now, pane_stamp());
+    ListView& p = pane();
+    const bool covers = pivot_ == 0 && p.model();
+    if (covers)
+        p.settle_view(false);
+    Rect band = motion_.in_band(area, now, pane_base(), p, [&](int row) { return covers ? row_art(row) : 0; });
     if (!band.empty()) {
         Canvas sc(motion_.in());
         sc.set_clip(band);

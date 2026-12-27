@@ -244,8 +244,11 @@ public:
         return active(now) && e.kind != Ev::TouchMove && e.kind != Ev::TouchUp;
     }
     Rect in_band(Rect area, int64_t now, uint64_t stamp);
+    Rect in_band(Rect area, int64_t now, uint64_t stamp, const ListView& v,
+                 const std::function<uint64_t(int)>& art);
     void band_done(Rect band, Rect area, bool ok);
     bool in_ready() const { return in_ready_; }
+    bool in_current() const { return in_current_; }
     void serve() { served_ = true; }
     bool take_serve()
     {
@@ -302,10 +305,11 @@ private:
     int dir_ = 1, in_done_ = 0;
     fx off_ = 0, from_ = 0;
     uint64_t out_stamp_ = 0, in_stamp_ = 0;
+    std::vector<uint64_t> in_rows_;
     uint32_t in_ser_ = 0, out_ser_ = 0, run_ = 0, out_planes_ = 0;
     mutable uint32_t band_rows_ = 0, ground_rows_ = 0, extent_scans_ = 0;
     bool drag_ = false, in_ready_ = false, in_final_ = false, out_ready_ = false, plain_ = false,
-         served_ = false, kept_ = false;
+         served_ = false, kept_ = false, in_current_ = true;
 };
 
 int row_title_x64(Fonts& f, const Row& r, bool ring);

@@ -176,7 +176,9 @@ public:
         for (ListView& p : panes_)
             p.drop_unpress();
     }
+    bool pane_covers() const;
     uint64_t pane_art();
+    uint64_t pane_base() const;
     uint64_t pane_stamp();
     uint64_t pane_version();
     bool pane_live(int64_t now) const

@@ -796,40 +796,58 @@ void SvcPage::pivot_prepare(int64_t now)
     }
 }
 
+bool SvcPage::pane_covers() const { return panes_[pivot_].model() && (rows_[pivot_].grid || tile_rows()); }
+
+uint64_t SvcPage::cells_art(int row)
+{
+    const SvcRows& m = rows_[pivot_];
+    uint64_t h = 0;
+    for (int i = 0; i < m.cells(row); i++) {
+        Rect t;
+        int side = 0;
+        const SvcRow* sr = nullptr;
+        if (!tile_at(row, i, t, side, sr) || !sr)
+            continue;
+        uint32_t gen = 0;
+        CoverTile cover = tiles_.service_cover(id_, sr->art, side, &gen);
+        h = stamp_text(stamp_mix({h, (uint64_t)cover, gen}), sr->art);
+    }
+    return h;
+}
+
 uint64_t SvcPage::pane_art()
 {
     ListView& p = pane();
-    const SvcRows& m = rows_[pivot_];
     uint64_t h = 0;
-    if (!p.model() || (!m.grid && !tile_rows()))
+    if (!pane_covers())
         return h;
     p.settle_view(false);
     for (int r = p.first_visible(), last = p.last_visible(); r <= last; r++)
-        for (int i = 0; i < m.cells(r); i++) {
-            Rect t;
-            int side = 0;
-            const SvcRow* sr = nullptr;
-            if (!tile_at(r, i, t, side, sr) || !sr)
-                continue;
-            uint32_t gen = 0;
-            CoverTile cover = tiles_.service_cover(id_, sr->art, side, &gen);
-            h = stamp_text(stamp_mix({h, (uint64_t)cover, gen}), sr->art);
-        }
+        h = stamp_mix({h, cells_art(r)});
     return h;
+}
+
+uint64_t SvcPage::pane_base() const
+{
+    const ListView& p = panes_[pivot_];
+    return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)rows_[pivot_].count(), (uint64_t)p.offset(),
+                      (uint64_t)scheme_gen()});
 }
 
 uint64_t SvcPage::pane_stamp()
 {
-    const ListView& p = panes_[pivot_];
     uint64_t art = pane_art();
-    return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)rows_[pivot_].count(), (uint64_t)p.offset(), art,
-                      (uint64_t)scheme_gen()});
+    return stamp_mix({pane_base(), art});
 }
 
 void SvcPage::pivot_band(int64_t now)
 {
     Rect area = content_rect();
-    Rect band = motion_.in_band(area, now, pane_stamp());
+    ListView& p = pane();
+    const bool covers = pane_covers();
+    if (covers)
+        p.settle_view(false);
+    Rect band = motion_.in_band(area, now, pane_base(), p, [&](int row) { return covers ? cells_art(row) : 0; });
     if (!band.empty()) {
         Canvas sc(motion_.in());
         sc.set_clip(band);

@@ -1635,11 +1635,13 @@ void Hub::pivot_prepare(int64_t now)
     }
 }
 
+bool Hub::pane_covers() const { return !hub_status_shown() && panes_[pivot_].model() && !scan_shown(); }
+
 uint64_t Hub::pane_art()
 {
     ListView& pane = panes_[pivot_];
     uint64_t h = 0;
-    if (hub_status_shown() || !pane.model() || scan_shown())
+    if (!pane_covers())
         return h;
     pane.settle_view(false);
     for (int r = pane.first_drawn(), last = pane.last_visible(); r <= last; r++)
@@ -1647,11 +1649,17 @@ uint64_t Hub::pane_art()
     return h;
 }
 
-uint64_t Hub::pane_stamp()
+uint64_t Hub::pane_base() const
 {
     const ListView& pane = panes_[pivot_];
+    return stamp_mix({pane.gen(), (uint64_t)pivot_, (uint64_t)pane.offset(), (uint64_t)scheme_gen(),
+                      (uint64_t)hub_status_shown(), (uint64_t)scan_shown()});
+}
+
+uint64_t Hub::pane_stamp()
+{
     uint64_t art = pane_art();
-    return stamp_mix({pane.gen(), (uint64_t)pivot_, (uint64_t)pane.offset(), art, (uint64_t)scheme_gen()});
+    return stamp_mix({pane_base(), art});
 }
 
 void Hub::land(bool kept)
@@ -1664,7 +1672,12 @@ void Hub::land(bool kept)
 void Hub::pivot_band(int64_t now)
 {
     Rect area = content_area();
-    Rect band = motion_.in_band(area, now, pane_stamp());
+    ListView& pane = panes_[pivot_];
+    const bool covers = pane_covers();
+    if (covers)
+        pane.settle_view(false);
+    Rect band = motion_.in_band(area, now, pane_base(), pane,
+                                [&](int row) { return covers ? row_art_stamp(row) : 0; });
     if (!band.empty()) {
         Canvas sc(motion_.in());
         sc.set_clip(band);

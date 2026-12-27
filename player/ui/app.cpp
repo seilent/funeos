@@ -68527,12 +68527,13 @@ void App::block_ops(Frame& f, PageId id, uint16_t in)
 void App::pane_check(PageId id, const PaneMark* out)
 {
     PaneSeen now;
-    bool ready = false;
+    bool ready = false, current = false;
     Rect band, area;
     if (!with_pivot_page(id, [&](auto& pg) {
             const PivotMotion& m = pg.pivot_motion();
             now = {id, m.in_ser(), m.out_ser(), m.run(), m.in().px, m.out().px};
             ready = m.in_ready();
+            current = m.in_current();
             band = m.last_band();
             area = pg.pane_area();
         }))
@@ -68571,7 +68572,8 @@ void App::pane_check(PageId id, const PaneMark* out)
         else
             pane_bump(*in);
         if (ready) {
-            stamp(*in, pane_mark(id));
+            if (current)
+                stamp(*in, pane_mark(id));
             if (slot(*in) == 0)
                 piv_log_[0].base.done = true;
         }

@@ -2383,7 +2383,7 @@ int GlBackend::sets_owed(bool landing) const
 void GlBackend::warm_rest(const RestTick& tick, uint16_t wanted)
 {
     bool joint = !tick.page_wait &&
-                 (tick.np_touch || (drag_pass_ && tick.finger) ||
+                 (tick.np_touch || (drag_pass_ && tick.finger && (board::kGlUpSpans > 0 || !run_.in_hold)) ||
                   (tick.moving && (tick.direct || (directed_ && !run_.in_hold)))),
          hold = tick.home_hold && !tick.finger && !tick.down && run_.in_hold && !tick.input;
     int64_t budget = joint ? std::max<int64_t>(tick_ - ahead_used_, 0)
@@ -5203,8 +5203,11 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     tick_from_ = table_.upload();
     ups_.budget = budget;
     uint64_t pu = table_.upload();
-    int64_t left = paint(f, src, warm, nw, budget, unshown_ ? (int64_t)board::kGpuPoolKb * 1024 : -1, false, ups_.room,
-                         h.live_later());
+    int64_t left = paint(f, src, warm, nw, budget,
+                         unshown_                     ? (int64_t)board::kGpuPoolKb * 1024
+                         : list_hold_ && run_.in_hold ? 3 * paint_tick_
+                                                      : -1,
+                         false, ups_.room, h.live_later());
     ups_.paint = (int64_t)(table_.upload() - pu);
     auto owed = [&] {
         int64_t own = clock ? tick_left() : budget;

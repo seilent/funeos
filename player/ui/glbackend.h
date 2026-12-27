@@ -607,6 +607,7 @@ struct GpuBandList {
         return u;
     }
     void add(Rect b);
+    void join_rows();
 };
 
 struct GpuSpan {
@@ -1016,7 +1017,11 @@ public:
     bool master_held(uint16_t layer) const;
     enum class Spend { Other, Ahead, Prep, Press };
     void set_tick_budget(int64_t bytes) { tick_ = bytes; }
-    void hold_tick(int64_t bytes) { hold_tick_ = bytes; }
+    void hold_tick(int64_t bytes, bool list = false)
+    {
+        hold_tick_ = bytes;
+        list_hold_ = list;
+    }
     void lyric_window(int64_t bytes, bool after = false)
     {
         lyr_after_ = after;
@@ -1489,6 +1494,7 @@ private:
     MipLevelT<X888> half_;
     int demand_high_ = 0, named_ = 0, named_all_ = 0;
     int64_t paint_tick_ = kGpuPaintTick, painted_ = 0;
+    bool list_hold_ = false;
     bool page_wait_ = false;
     void painted_add(int64_t bytes, int shift = 2)
     {

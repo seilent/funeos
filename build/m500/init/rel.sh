@@ -795,6 +795,7 @@ if [ $RS = 1 ]; then
   pdcheck
   $B mkdir -p $UD/rootfs/dev $UD/rootfs/proc $UD/rootfs/sys $UD/rootfs/tmp $UD/rootfs/data/funeos
   $B mount --bind /dev $UD/rootfs/dev
+  $B mount --bind /dev/pts $UD/rootfs/dev/pts
   $B mount --bind /tmp $UD/rootfs/tmp
   $B mount --bind /proc $UD/rootfs/proc
   $B mount --bind /sys $UD/rootfs/sys

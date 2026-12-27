@@ -330,7 +330,8 @@ fx VolumeHud::number_k(int64_t now) const
     int fade = ms(tok::motion_volumeNumberFade);
     fx own = t < h ? kOne : kOne - curve(Curve::EaseIn, progress(t - h, fade));
     if (num_cut_ >= 0)
-        own = std::min<fx>(own, kOne - curve(Curve::EaseIn, progress(now - num_cut_, fade)));
+        own = std::min<fx>(own, cut_from_ ? fx_mul(cut_from_, kOne - progress(now - num_cut_, cut_ms()))
+                                          : kOne - curve(Curve::EaseIn, progress(now - num_cut_, fade)));
     if (chg_at_ >= 0 && num_from_ < kOne)
         own = std::min<fx>(own, back_k(num_seek_ ? Curve::ExpOut6 : Curve::SmoothStep, num_from_, now - chg_at_,
                                        number_back(num_seek_)));
@@ -666,14 +667,15 @@ void VolumeHud::seek_show(int dir, int64_t pos, int64_t dur, int64_t now, bool o
         return;
     if (!seek_dir_) {
         seek_in_ = now - (int64_t)seek_k(now) * ms(tok::motion_seekReadoutIn) / kOne;
-        if (opened)
+        fx k = number_k(now);
+        if (opened) {
+            cut_from_ = 0;
             num_cut_ = now - ms(tok::motion_volumeNumberFade);
-        else if (number_k(now) >= kOne)
-            num_cut_ = now - (int64_t)tok::seekNumberJoin * ms(tok::motion_volumeNumberFade) / kOne;
-        else if (chg_at_ >= 0 && num_from_ < kOne && now < chg_at_ + number_back(num_seek_))
-            num_cut_ = now - std::lround(ms(tok::motion_volumeNumberFade) *
-                                         std::max(std::sqrt((double)(kOne - number_k(now)) / kOne),
-                                                  (double)tok::seekNumberJoin / kOne));
+        } else if (k >= kOne || (chg_at_ >= 0 && num_from_ < kOne && now < chg_at_ + number_back(num_seek_))) {
+            double at = std::sqrt((double)(kOne - k) / kOne);
+            cut_from_ = at < (double)tok::seekNumberJoin / kOne ? k : 0;
+            num_cut_ = cut_from_ ? now : now - std::lround(ms(tok::motion_volumeNumberFade) * at);
+        }
         if (held_at_ >= 0) {
             num_shift_ += now - held_at_;
             held_at_ = -1;
@@ -1001,7 +1003,7 @@ bool VolumeHud::moving(int64_t now) const
                 (!held_ && now >= number_at() && now < number_at() + ms(tok::motion_volumeNumberFade)) ||
                 (chg_at_ >= 0 && num_from_ < kOne && now < chg_at_ + number_back(num_seek_)) ||
                 (back_at_ >= 0 && now < back_at_ + back) || (press_end_ == Up::Cancelled && now < press_end()) ||
-                (num_cut_ >= 0 && now < num_cut_ + ms(tok::motion_volumeNumberFade)) ||
+                (num_cut_ >= 0 && now < num_cut_ + cut_ms()) ||
                 (seek_in_ >= 0 && seek_k(now) > 0 &&
                  (now < seek_in_ + ms(tok::motion_seekReadoutIn) ||
                   (seek_out_ >= 0 && now < seek_out_ + ms(tok::motion_seekReadoutIn)) ||

@@ -176,9 +176,9 @@ trait kScreenOffIdle 0
 trait kIdleNodes {dpidle="",cpulimit=""}
 trait kLateStage 0
 trait kLdacSink 0
-trait kNumidMute 4
-trait kNumidPort 5
-trait kNumidFilter 3
+trait kNumidMute 0
+trait kNumidPort 0
+trait kNumidFilter 0
 trait kMixerStrict 0
 trait kMixerReadback 1
 trait kMuteByVolume 0

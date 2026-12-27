@@ -226,7 +226,7 @@ diff --git a/module_drivers/sound/soc/ingenic/ecodec/es9218.c b/module_drivers/s
 new file mode 100644
 --- /dev/null
 +++ b/module_drivers/sound/soc/ingenic/ecodec/es9218.c
-@@ -0,0 +1,750 @@
+@@ -0,0 +1,795 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (C) 2026 seilent
@@ -280,6 +280,7 @@ new file mode 100644
 +#define ES9218_INPUT_I2S	0x80
 +#define ES9218_DECODER_MASK	0x03
 +#define ES9218_DECODER_I2S	0x02
++#define ES9218_DOP_VALID	0x08
 +#define ES9218_FILTER_SFT	5
 +#define ES9218_MUTE		0x01
 +#define ES9218_RAMP_RATE	0x76
@@ -332,6 +333,7 @@ new file mode 100644
 +	bool amplifier;
 +	bool locked;
 +	bool dop;
++	bool held;
 +	int mute;
 +	int filter;
 +	int volume[2];
@@ -359,7 +361,7 @@ new file mode 100644
 +	{ ES9218_OVERRIDE, 0x00, 0x80, false, true },
 +	{ ES9218_AUTOMUTE, 0xf4, 0xff },
 +	{ ES9218_ANALOG_VOLUME, 0, 0x1f, true },
-+	{ ES9218_RAMP, 0, 0x0f },
++	{ ES9218_RAMP, 0, 0x0f, true },
 +	{ ES9218_FILTER, 0, 0xe9, true },
 +	{ ES9218_THD, 0x00, 0x50 },
 +	{ ES9218_VOLUME_LEFT, ES9218_SILENT, 0xff, true },
@@ -393,13 +395,18 @@ new file mode 100644
 +	return es->filter << ES9218_FILTER_SFT | (mute ? ES9218_MUTE : 0);
 +}
 +
++static u8 es9218_ramp_reg(struct es9218 *es)
++{
++	return ES9218_RAMP_RATE | (es->dop ? ES9218_DOP : 0);
++}
++
 +static u8 es9218_table_val(struct es9218 *es, const struct es9218_reg *r)
 +{
 +	switch (r->reg) {
 +	case ES9218_ANALOG_VOLUME:
 +		return analog_volume;
 +	case ES9218_RAMP:
-+		return ES9218_RAMP_RATE | (es->dop ? ES9218_DOP : 0);
++		return es9218_ramp_reg(es);
 +	case ES9218_FILTER:
 +		return es9218_filter_reg(es, true);
 +	default:
@@ -470,7 +477,7 @@ new file mode 100644
 +	ret = ret ? ret : err;
 +	err = es9218_write(es, ES9218_FILTER, es9218_filter_reg(es, true));
 +	ret = ret ? ret : err;
-+	msleep(DIV_ROUND_UP(ES9218_RAMP_FRAMES * MSEC_PER_SEC, es->rate));
++	msleep(DIV_ROUND_UP(ES9218_RAMP_FRAMES * MSEC_PER_SEC, es->dop ? es->rate / 4 : es->rate));
 +	err = es9218_write(es, ES9218_AMPLIFIER, ES9218_AMP_OFF);
 +	ret = ret ? ret : err;
 +	usleep_range(5000, 6000);
@@ -492,7 +499,8 @@ new file mode 100644
 +		ret = input;
 +		goto fail;
 +	}
-+	es->locked = ret & ES9218_LOCKED && (input & ES9218_DECODER_MASK) == ES9218_DECODER_I2S;
++	es->locked = ret & ES9218_LOCKED && (input & ES9218_DECODER_MASK) == ES9218_DECODER_I2S &&
++		     (!es->dop || input & ES9218_DOP_VALID);
 +	if (!es->locked) {
 +		if (time_before(jiffies, READ_ONCE(es->lock_by)))
 +			return -EAGAIN;
@@ -596,7 +604,7 @@ new file mode 100644
 +
 +static void es9218_unmute_later(struct es9218 *es)
 +{
-+	if (!READ_ONCE(es->running) || es->mute || es->amplifier || es->state != ES9218_ON)
++	if (!READ_ONCE(es->running) || es->mute || es->held || es->amplifier || es->state != ES9218_ON)
 +		return;
 +	es9218_lock_wait(es);
 +	schedule_delayed_work(&es->work, msecs_to_jiffies(ES9218_UNMUTE_MS));
@@ -609,7 +617,7 @@ new file mode 100644
 +
 +	mutex_lock(&es->lock);
 +	if (es->state == ES9218_ON) {
-+		if (!READ_ONCE(es->running) || es->mute)
++		if (!READ_ONCE(es->running) || es->mute || es->held)
 +			ret = es9218_quiet(es);
 +		else if (!es->amplifier)
 +			ret = es9218_unmute(es);
@@ -713,6 +721,40 @@ new file mode 100644
 +	return ret ? ret : changed;
 +}
 +
++static int es9218_dop_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *value)
++{
++	struct es9218 *es = snd_soc_codec_get_drvdata(snd_soc_kcontrol_codec(kcontrol));
++
++	value->value.integer.value[0] = es->dop;
++	return 0;
++}
++
++static int es9218_dop_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *value)
++{
++	struct es9218 *es = snd_soc_codec_get_drvdata(snd_soc_kcontrol_codec(kcontrol));
++	struct soc_mixer_control *mc = (struct soc_mixer_control *)kcontrol->private_value;
++	long val = value->value.integer.value[0];
++	int changed, ret = 0;
++
++	if (val < 0 || val > mc->max)
++		return -EINVAL;
++	cancel_delayed_work_sync(&es->work);
++	mutex_lock(&es->lock);
++	changed = es->dop != val;
++	es->held = es->held || (changed && es->substream);
++	if (changed || !READ_ONCE(es->running))
++		ret = es9218_quiet(es);
++	es->dop = val;
++	if (!ret && changed && es->state == ES9218_ON) {
++		ret = es9218_write(es, ES9218_RAMP, es9218_ramp_reg(es));
++		if (ret)
++			ret = es9218_fail(es, "dop", ret);
++	}
++	es9218_unmute_later(es);
++	mutex_unlock(&es->lock);
++	return ret ? ret : changed;
++}
++
 +static int es9218_mute_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *value)
 +{
 +	struct es9218 *es = snd_soc_codec_get_drvdata(snd_soc_kcontrol_codec(kcontrol));
@@ -746,6 +788,7 @@ new file mode 100644
 +	SOC_SINGLE_EXT("Right Playback Volume", ES9218_VOLUME_RIGHT, 0, 255, 0, es9218_volume_get, es9218_volume_put),
 +	SOC_SINGLE_EXT("Digital Filter", ES9218_FILTER, 0, 7, 0, es9218_filter_get, es9218_filter_put),
 +	SOC_SINGLE_EXT("Hardware Mute", ES9218_FILTER, 0, 1, 0, es9218_mute_get, es9218_mute_put),
++	SOC_SINGLE_EXT("DOP_EN", ES9218_RAMP, 0, 1, 0, es9218_dop_get, es9218_dop_put),
 +};
 +
 +static int es9218_dai_mute(struct snd_soc_dai *dai, int mute)
@@ -778,6 +821,7 @@ new file mode 100644
 +
 +	mutex_lock(&es->lock);
 +	es->rate = params_rate(params);
++	es->held = false;
 +	es->substream = substream;
 +	mutex_unlock(&es->lock);
 +	return 0;
@@ -868,9 +912,10 @@ new file mode 100644
 +	mutex_lock(&es->lock);
 +	len = scnprintf(buf, PAGE_SIZE,
 +			"state %s\nfault %d\nsupply %d\nreset %d\nrunning %d\nrate %u\namplifier %d\nlocked at unmute %d\n"
-+			"mute %d\nfilter %d\nvolume %d %d\n", names[es->state], es->fault, !!gpio_get_value(es->power_gpio),
-+			!!gpio_get_value(es->reset_gpio), READ_ONCE(es->running), es->rate, es->amplifier, es->locked,
-+			es->mute, es->filter, es->volume[0], es->volume[1]);
++			"mute %d\nfilter %d\nvolume %d %d\ndop %d %d\n", names[es->state], es->fault,
++			!!gpio_get_value(es->power_gpio), !!gpio_get_value(es->reset_gpio), READ_ONCE(es->running),
++			es->rate, es->amplifier, es->locked,
++			es->mute, es->filter, es->volume[0], es->volume[1], es->dop, es->held);
 +	if (es->state != ES9218_ON)
 +		len += scnprintf(buf + len, PAGE_SIZE - len, "registers off\n");
 +	mutex_unlock(&es->lock);

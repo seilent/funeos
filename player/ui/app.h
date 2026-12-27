@@ -4341,8 +4341,9 @@ private:
     bool page_np_due() const
     {
         return over_ != Over::None && !over_locked() &&
-               ((page_np_at_ >= 0 && now_ >= page_np_at_) || strip_moved());
+               ((page_np_at_ >= 0 && now_ >= page_np_at_) || strip_moved() || page_np_woken());
     }
+    bool page_np_woken() const;
     void page_home();
     bool page_model_owed();
     bool page_under_drawn(int64_t now) const;
@@ -6409,6 +6410,9 @@ private:
     int strip_shown_a_ = 0;
     bool words_dirty_ = false, strip_warm_on_ = false;
     int64_t page_t_ = -1, page_np_at_ = -1;
+    uint64_t page_sung_ = 0;
+    uint32_t page_bd_ = 0;
+    int page_line_ = NowPlaying::kNoLyrics;
     std::optional<Scroll> page_lift_;
     bool page_secret_ = false, page_wipe_ = false, snap_secret_ = false, page_model_due_ = false;
     bool keys_wipe_ = false, kbd_hold_ = false, keys_secret_ = false;

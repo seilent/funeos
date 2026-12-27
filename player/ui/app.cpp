@@ -10935,6 +10935,21 @@ void App::page_np(int64_t now)
     if (page_version() >= words_new_ && lyrics_.track == k.track && np_.lines_step(now))
         words_moved();
     page_np_at_ = np_.page_due(pos_seen_, pos_seen_at_, now);
+    page_line_ = np_.page_line();
+    page_sung_ = np_.page_sung();
+    page_bd_ = np_.page_backdrop();
+}
+
+bool App::page_np_woken() const
+{
+    if (!np_behind())
+        return false;
+    bool moved = np_.page_line() != page_line_ || np_.line_sliding(now_) || np_.page_backdrop() != page_bd_;
+    bool starts = page_np_at_ < 0 &&
+                  (np_.page_due(pos_seen_, pos_seen_at_, now_) >= 0 || np_.page_sung() != page_sung_);
+    bool strip = !backend_.gpu_on() && sheet_.lyrics && (over_ == Over::Sheet || over_ == Over::Adjust) &&
+                 np_.page_strip_stale(now_);
+    return (moved || starts || strip) && page_gen_ == page_screen();
 }
 
 void App::page_home()
@@ -43637,7 +43652,7 @@ const char* App::animating_term(bool pan) const
                    : nullptr;
     if (over_ == Over::Adjust)
         return (over_dirty_ || adj_hud_.moving(now_) || !adj_hud_.visible(now_) || toast_.moving(now_) ||
-               toast_drawn_ != toast_.visible(now_) || (sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_)))
+               toast_drawn_ != toast_.visible(now_))
                    ? "over_ == Over::Adjust: over_dirty_ || adj_hud_.moving(now_) || !adj..."
                    : nullptr;
     if (over_ == Over::Picker &&
@@ -43663,7 +43678,6 @@ const char* App::animating_term(bool pan) const
                                 (!sheet_ready_ && backend_.layer_whole(kRestPage, rest_ver_)))) ||
                 (over_ == Over::Jump && (deco_dirty_ || jump_trails())) ||
                menu_moving(now_) || over_thumb_fading(now_) || kbd_owed(now_) ||
-               (over_ == Over::Sheet && sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_)) ||
                (bar_over() && look_due(now_)))
                    ? "over_ != Over::None: over_moving_ || over_dirty_ || over_show_ || o..."
                    : nullptr;

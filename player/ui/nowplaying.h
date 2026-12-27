@@ -819,9 +819,14 @@ public:
         return art_track_ != kNone && art_track_ == shown_.track && !variant_ && art_from_ >= 0 &&
                now - art_from_ < (tok::motion_t7Fade >> kFxBits);
     }
+    bool line_sliding(int64_t now) const { return slide_at_ >= 0 && now - slide_at_ < slide_d_; }
+    int page_line() const { return lyrics_shown() ? lyric_index() : kNoLyrics; }
+    uint64_t page_sung() const { return words_seen(sung_ms_).key; }
+    uint32_t page_backdrop() const { return bd_gen_; }
+    bool page_strip_stale(int64_t now) const { return strip_stale(now); }
     bool lyr_moving(int64_t now) const
     {
-        return (slide_at_ >= 0 && now - slide_at_ < slide_d_) ||
+        return line_sliding(now) ||
                (plain_shown() && (plain_scroll_.moving() || (plain_drag_ && touch_down_))) || edge_owed(now);
     }
     bool plain_dragging() const { return plain_drag_ && touch_down_; }

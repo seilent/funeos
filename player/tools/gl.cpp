@@ -540,7 +540,12 @@ struct Pend {
     bool slot = false;
     fd::GlRect rect;
     double recv = 0, issued = 0, end = 0;
+    double at = 0;
+    uint32_t draws = 0;
 };
+
+constexpr int kTook = 8;
+constexpr double kTookLeadUs = 1500, kTookRestUs = 100000;
 
 struct Win {
     EGLSurface (*CreateWindowSurface)(EGLDisplay, EGLConfig, void*, const EGLint*) = nullptr;
@@ -557,6 +562,12 @@ struct Win {
     std::vector<Span> spans;
     std::vector<uint32_t> pack;
     std::vector<uint32_t> drawn;
+    double took[kTook] = {};
+    int took_n = 0;
+    uint32_t took_draws = 0;
+    int took_area = 0;
+    double done_at = 0;
+    bool slept = false;
 };
 
 Win& win()
@@ -2151,6 +2162,24 @@ void show(Gpu& g, const Pend& p)
     frame_say(g, p.seq, p.recv, p.issued, p.end);
 }
 
+void took(Win& w, const Pend& p, double now)
+{
+    if (std::exchange(w.slept, false))
+        w.took_n = 0;
+    else if (p.draws == w.took_draws)
+        w.took[w.took_n++ % kTook] = now - p.at;
+    w.done_at = now;
+}
+
+int look_ms(const Win& w)
+{
+    const Pend& p = w.pend.front();
+    if (w.took_n < kTook || p.draws != w.took_draws)
+        return 1;
+    double least = *std::min_element(w.took, w.took + kTook);
+    return std::max(1, (int)((p.at + least - kTookLeadUs - mono_us()) / 1000));
+}
+
 void finish(Gpu& g, size_t wait, size_t keep)
 {
     Win& w = win();
@@ -2163,6 +2192,7 @@ void finish(Gpu& g, size_t wait, size_t keep)
         }
         if (r != kSatisfied)
             return;
+        took(w, p, mono_us());
         show(g, p);
         p.src.clear();
         w.src_free.push_back(std::move(p.src));
@@ -2217,7 +2247,16 @@ void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c, double recv, double is
     p.sync = sync;
     p.recv = recv;
     p.issued = issued;
-    p.end = g.frame_time ? mono_us() : 0;
+    p.at = mono_us();
+    p.end = g.frame_time ? p.at : 0;
+    p.draws = c.count;
+    int area = (c.damage.x1 - c.damage.x0) * (c.damage.y1 - c.damage.y0);
+    if (Win& w = win(); p.draws && (p.draws != w.took_draws || area < w.took_area / 4 * 3 ||
+                                    p.at - w.done_at > kTookRestUs)) {
+        w.took_draws = p.draws;
+        w.took_area = area;
+        w.took_n = 0;
+    }
     p.back = c.flags & fd::kGlCmdReadback;
     p.slot = c.flags & fd::kGlCmdSlotRead;
     p.rect = c.damage;
@@ -2281,10 +2320,13 @@ void await_msg(Gpu& g)
 {
     for (;;) {
         finish(g, 0, 0);
+        win().slept = false;
         if (win().pend.empty())
             return;
         pollfd p = {kSock, POLLIN, 0};
-        int r = poll(&p, 1, 1);
+        int ms = look_ms(win());
+        int r = poll(&p, 1, ms);
+        win().slept = r == 0 && ms > 1;
         if (r > 0)
             return;
         if (r < 0 && errno != EINTR) {

@@ -92,6 +92,7 @@ export class Player {
     this.cueT = 0;
     this.play = null;
     this.lastId = 0;
+    this.gone = 0;
     this.kept = null;
     this.metaRow = null;
     this.ears = new Set();
@@ -124,6 +125,7 @@ export class Player {
     this.thruKey = null;
     this.thruStale = null;
     this.waitThru = false;
+    this.waitAuto = true;
     this.load = null;
     this.more = false;
     this.head = null;
@@ -137,6 +139,7 @@ export class Player {
     this.spare = this.make();
     app.on('STATE', (s) => this.state(s));
     app.on('WEB_REMOTE', (b) => this.remote(b));
+    app.on('WEB_PLAY_END', (b) => this.ousted(b.playId));
     app.on('SETTINGS', (b) => {
       this.rg = setting(b.text, 'replaygain');
       this.goOn(setting(b.text, 'playThrough'), setting(b.text, 'throughPick'));
@@ -152,6 +155,7 @@ export class Player {
     });
     app.eq.on(() => this.wire());
     app.on('lost', (why) => {
+      this.gone = 0;
       if (this.play)
         this.lostAt = Date.now();
       this.unplayable.clear();
@@ -450,7 +454,7 @@ export class Player {
   landed() {
     if (this.waitThru && !this.thru && (!this.more || this.step(this.at, 1) >= 0)) {
       this.waitThru = false;
-      this.advance();
+      this.advance(this.waitAuto);
       return;
     }
     this.prefetch();
@@ -615,11 +619,12 @@ export class Player {
     this.stop();
   }
 
-  async ask(r, handoff) {
+  async ask(r, auto, handoff) {
     for (;;) {
       const rev = (this.app.state || {}).snapRev;
       try {
-        return await this.app.request('WEB_PLAY', { track: r.first, snapRev: rev, handoff: handoff || undefined });
+        return await this.app.request('WEB_PLAY', { track: r.first, snapRev: rev, handoff: handoff || undefined,
+          unasked: auto || undefined });
       } catch (e) {
         if (e.code !== L.E.staleRev || (this.app.state || {}).snapRev === rev)
           throw e;
@@ -717,7 +722,7 @@ export class Player {
     let rep;
     const level = this.level;
     try {
-      rep = await this.ask(row);
+      rep = await this.ask(row, true);
     } catch (e) {
       if (this.transient(e))
         this.waitPre = true;
@@ -833,7 +838,9 @@ export class Player {
     this.asking = r;
     this.changed();
     try {
-      rep = pre ? pre.rep : await this.ask(r, how.handoff);
+      rep = pre ? pre.rep : await this.ask(r, how.auto, how.handoff);
+      if (rep.playId === this.gone)
+        throw { code: L.E.busy, why: 'another browser' };
     } catch (e) {
       if (this.row() !== r || this.asking !== r)
         return false;
@@ -846,13 +853,15 @@ export class Player {
         this.app.fail('play in browser', e);
         r.off = true;
         r.why = e.code === L.E.badValue ? 'not playable here' : e.why || 'refused';
-        this.advance();
+        this.advance(!!how.auto);
         return false;
       }
       if (!this.transient(e))
         this.app.fail('play in browser', e);
       else if (e.why !== 'a newer play')
         this.app.shell.say('player', this.busy(e));
+      if (e.why === 'another browser' && this.kept)
+        this.kept.playing = false;
       this.changed();
       return false;
     }
@@ -931,6 +940,19 @@ export class Player {
     this.meta();
   }
 
+  ousted(id) {
+    this.gone = id;
+    if (this.pre && this.pre.rep.playId === id)
+      this.dropPre();
+    if (!this.play || this.play.id !== id)
+      return;
+    const kept = { row: this.row(), ms: this.position(), playing: false, s: this.seen };
+    this.stop();
+    this.kept = kept;
+    this.app.shell.say('player', this.busy({ why: 'another browser' }));
+    this.changed();
+  }
+
   remote(b) {
     const mine = !!this.play && b.playId === this.play.id;
     const swap = (!!this.asking || (!!this.play && !this.sentAt)) && b.playId === this.lastId;
@@ -993,6 +1015,7 @@ export class Player {
     if (this.thru && this.step(this.at, 1) < 0) {
       this.end();
       this.waitThru = true;
+      this.waitAuto = true;
       this.changed();
       return;
     }
@@ -1014,6 +1037,7 @@ export class Player {
         this.changed();
       } else if (this.thru && this.step(this.at, 1) < 0) {
         this.waitThru = true;
+        this.waitAuto = true;
         this.changed();
       } else {
         this.advance();
@@ -1021,15 +1045,16 @@ export class Player {
     }, L.C.pushGateMs);
   }
 
-  advance() {
+  advance(auto = true) {
     const j = this.step(this.at, 1);
     if (j < 0 && this.more) {
       this.end();
       this.waitThru = true;
+      this.waitAuto = auto;
       this.changed();
       return;
     }
-    this.go(j < 0 ? this.queue.length : j);
+    this.go(j < 0 ? this.queue.length : j, { auto });
   }
 
   broke() {
@@ -1288,7 +1313,7 @@ export class Player {
             this.thru = null;
             if (this.waitThru) {
               this.waitThru = false;
-              this.advance();
+              this.advance(this.waitAuto);
             }
           }, L.C.pushGateMs);
           const wait = { drop: () => clearTimeout(t), sent, again: ask };
@@ -1301,7 +1326,7 @@ export class Player {
           this.land(this.numbered(rows, from, want), mode === 'library' ? LIBRARY : mode === 'playlist' ? PICK : '');
         if (this.waitThru) {
           this.waitThru = false;
-          this.advance();
+          this.advance(this.waitAuto);
           return;
         }
         this.prefetch();
@@ -1387,7 +1412,7 @@ export class Player {
       if (i < 0)
         this.kept = null;
       else
-        this.go(i);
+        this.go(i, { auto: true });
     }
     if (this.waitPre) {
       this.waitPre = false;

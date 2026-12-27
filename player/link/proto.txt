@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 59
+const minor 60
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -1069,6 +1069,7 @@ msg WEB_PLAY 0x69 app req
 tag WEB_PLAY 1 track u64 one
 tag WEB_PLAY 2 snapRev u32 one
 tag WEB_PLAY 3 handoff bool one
+tag WEB_PLAY 4 unasked bool one
 tag WEB_PLAY.reply 1 stream bytes one
 tag WEB_PLAY.reply 2 mime str one
 tag WEB_PLAY.reply 3 size u64 one
@@ -1080,6 +1081,9 @@ tag WEB_PLAY.reply 8 gainTrack i32 one
 tag WEB_PLAY.reply 9 gainAlbum i32 one
 tag WEB_PLAY.reply 10 handoffMs u32 one
 tag WEB_PLAY.reply 11 untagged bool one
+tag WEB_PLAY.reply 12 channels u8 one
+tag WEB_PLAY.reply 13 refTrack i32 one
+tag WEB_PLAY.reply 14 refAlbum i32 one
 msg WEB_PLAYED 0x6a app push
 tag WEB_PLAYED 1 playId u32 one
 tag WEB_PLAYED 2 positionMs u32 one
@@ -1088,7 +1092,7 @@ tag WEB_PLAYED 4 seek bool one
 tag WEB_PLAYED 5 shuffle bool one
 tag WEB_PLAYED 6 repeat REPEAT one
 tag WEB_PLAYED 7 volumePct u8 one
-msg WEB_PLAY_END 0x6b app push
+msg WEB_PLAY_END 0x6b both push
 tag WEB_PLAY_END 1 playId u32 one
 msg CARD_PLAN 0x6c app req
 tag CARD_PLAN 1 dir str one

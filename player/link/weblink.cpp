@@ -305,12 +305,27 @@ void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
     pl.stream.assign((size_t)proto::webStreamIdBytes, '\0');
     if (!web_->random(&pl.stream[0], pl.stream.size()))
         return fail(proto::err::busy, "random");
+    auto other = [&](const auto& x) { return x.gen != p.gen; };
+    if (c.body.u("unasked")) {
+        if (app_.dap_audible())
+            return fail(proto::err::busy, "playing");
+        int64_t boot = clock_().boot;
+        if (std::any_of(web_waits_.begin(), web_waits_.end(), other) ||
+            std::any_of(plays_.begin(), plays_.end(), [&](const WebPlay& x) { return other(x) && web_live(x, boot); }))
+            return fail(proto::err::busy, "another browser");
+    }
     LinkResult g = app_.web_play_gate(w.paused);
     if (g.code)
         return fail(g.code, g.text);
     w.handoff = c.body.u("handoff") != 0;
     w.at = w.handoff && app_.web_handoff(tr.id, w.handoff_ms);
-    end_plays([&](const WebPlay& x) { return x.gen != p.gen; }, "another session plays");
+    for (const WebPlay& x : plays_)
+        if (Peer* q = other(x) ? peer(x.gen) : nullptr; q && q->s->open() && !q->s->ending()) {
+            LinkWriter e;
+            e.u32(proto::tag::WEB_PLAY_END::playId, x.id);
+            q->s->push(proto::msg::WEB_PLAY_END, e, now);
+        }
+    end_plays(other, "another session plays");
     auto own = [&](const auto& x) { return x.gen == p.gen; };
     int64_t held = std::count_if(plays_.begin(), plays_.end(), own);
     int64_t mine = std::count_if(web_waits_.begin(), web_waits_.end(), own);

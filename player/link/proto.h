@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "59"},
+    {"minor", "60"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -541,7 +541,7 @@ inline constexpr Msg kMsgs[] = {
     {"WEB_LOGIN_END", 0x68, "app", "req"},
     {"WEB_PLAY", 0x69, "app", "req"},
     {"WEB_PLAYED", 0x6a, "app", "push"},
-    {"WEB_PLAY_END", 0x6b, "app", "push"},
+    {"WEB_PLAY_END", 0x6b, "both", "push"},
     {"CARD_PLAN", 0x6c, "app", "req"},
     {"LIB_INDEX", 0x6d, "app", "req"},
     {"WEB_REMOTE", 0x6e, "dev", "push"},
@@ -1151,6 +1151,7 @@ inline constexpr Tag kTags[] = {
     {"WEB_PLAY", 1, "track", "u64", Kind::U64, false},
     {"WEB_PLAY", 2, "snapRev", "u32", Kind::U32, false},
     {"WEB_PLAY", 3, "handoff", "bool", Kind::Bool, false},
+    {"WEB_PLAY", 4, "unasked", "bool", Kind::Bool, false},
     {"WEB_PLAY.reply", 1, "stream", "bytes", Kind::Bytes, false},
     {"WEB_PLAY.reply", 2, "mime", "str", Kind::Str, false},
     {"WEB_PLAY.reply", 3, "size", "u64", Kind::U64, false},
@@ -1162,6 +1163,9 @@ inline constexpr Tag kTags[] = {
     {"WEB_PLAY.reply", 9, "gainAlbum", "i32", Kind::I32, false},
     {"WEB_PLAY.reply", 10, "handoffMs", "u32", Kind::U32, false},
     {"WEB_PLAY.reply", 11, "untagged", "bool", Kind::Bool, false},
+    {"WEB_PLAY.reply", 12, "channels", "u8", Kind::U8, false},
+    {"WEB_PLAY.reply", 13, "refTrack", "i32", Kind::I32, false},
+    {"WEB_PLAY.reply", 14, "refAlbum", "i32", Kind::I32, false},
     {"WEB_PLAYED", 1, "playId", "u32", Kind::U32, false},
     {"WEB_PLAYED", 2, "positionMs", "u32", Kind::U32, false},
     {"WEB_PLAYED", 3, "playing", "bool", Kind::Bool, false},
@@ -1454,12 +1458,12 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 889;
+inline constexpr int kTagCount = 893;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 59;
+inline constexpr int64_t minor = 60;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -2888,6 +2892,7 @@ namespace WEB_PLAY {
 inline constexpr uint8_t track = 1;
 inline constexpr uint8_t snapRev = 2;
 inline constexpr uint8_t handoff = 3;
+inline constexpr uint8_t unasked = 4;
 }
 namespace WEB_PLAY_reply {
 inline constexpr uint8_t stream = 1;
@@ -2901,6 +2906,9 @@ inline constexpr uint8_t gainTrack = 8;
 inline constexpr uint8_t gainAlbum = 9;
 inline constexpr uint8_t handoffMs = 10;
 inline constexpr uint8_t untagged = 11;
+inline constexpr uint8_t channels = 12;
+inline constexpr uint8_t refTrack = 13;
+inline constexpr uint8_t refAlbum = 14;
 }
 namespace WEB_PLAYED {
 inline constexpr uint8_t playId = 1;

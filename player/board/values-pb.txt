@@ -210,6 +210,9 @@ trait kOutputPortCoax -1
 trait kOutputPortUsb -1
 trait kUsbDacPort -1
 trait kLineNeedsJack 0
+trait kJackPin ""
+trait kJackAdc ""
+trait kJackAdcIn 0
 trait kCoaxCard 0
 trait kCoaxDevice 0
 trait kCoaxCardId ""

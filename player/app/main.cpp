@@ -107,6 +107,7 @@
 #include "../sys/gpufloor.h"
 #include "../sys/jackwatch.h"
 #include "../sys/led.h"
+#include "../sys/linewatch.h"
 #ifdef FD_SCREEN_OFF_IDLE
 #include "../sys/lowpower.h"
 #endif
@@ -22733,6 +22734,23 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             log_event("funeos: output jack %s\n", jack_name());
         }
     };
+    LineWatch line_watch;
+    if constexpr (board::kLineNeedsJack) {
+        line_watch.open(dirs.run, [e = engine.get()] {
+            if (e)
+                e->cut_line();
+        });
+        if (line_watch.fd() >= 0)
+            watch(line_watch.fd());
+    }
+    auto line_look = [&](int64_t ms) {
+        bool changed = line_watch.changed(ms);
+        player.set_line_watched(line_watch.sees());
+        if (line_watch.take_cut())
+            player.line_cut();
+        if (changed)
+            app.line_moved(ms);
+    };
     auto jack_change = [&](int64_t ms) {
         jack_to_engine();
         if (jack_open)
@@ -23940,6 +23958,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             jack_open_at = nms + board::kJackDetectMs;
         if (jack_open && jack_open_at >= 0 && nms >= jack_open_at)
             jack_settle(nms);
+        if constexpr (board::kLineNeedsJack) {
+            line_watch.run(player.line_sounds(app.line_bridge()), player.line_on(), nms);
+            line_look(nms);
+        }
         app.fonts_ui(nms);
 #ifdef FD_BOARD_PB
         in.set_pad_keys(app.pad_keyboard(), nms);
@@ -24002,6 +24024,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             limit(at);
         if (jack_open && jack_open_at >= 0)
             limit(jack_open_at);
+        if (line_watch.next_at() >= 0)
+            limit(line_watch.next_at());
         if (host_power)
             limit(host_power->due());
         if (light_at >= 0)
@@ -24085,6 +24109,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         rt.wait_out();
         now = now_ns();
         nms = now / 1000000;
+        line_watch.alive();
         app.wake_at(now);
 #ifdef FD_SCREEN_OFF_IDLE
         if (sleep_run && sleep_run->woken() && running && !powered_off && !app.power_shown())
@@ -24414,6 +24439,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 if (moved)
                     jack_change(nms);
                 jack_watch();
+            } else if (fd == line_watch.fd()) {
+                plat::wake_drain(fd);
+                line_look(nms);
             } else if (fd == library.event_fd()) {
                 rt.give();
                 std::vector<uint32_t> newest;

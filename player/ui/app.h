@@ -2197,6 +2197,8 @@ public:
         root_ = std::move(root);
     }
     void jack_edge(JackState s, int64_t now);
+    void line_moved(int64_t now);
+    bool line_bridge() const;
     void jack_wake(JackState s, int64_t now);
     void jack_second(bool on)
     {

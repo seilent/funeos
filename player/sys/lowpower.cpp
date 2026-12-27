@@ -7,10 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
-#include <functional>
 #include <sstream>
-#include <sys/mount.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
@@ -19,6 +16,7 @@
 #include "../core/logevent.h"
 #include "../core/plat.h"
 #include "../lib/util.h"
+#include "debugfs.h"
 
 namespace fd {
 

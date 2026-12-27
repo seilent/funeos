@@ -530,6 +530,8 @@ public:
     void set_full_scale(int value);
     void set_port(int value);
     void mute_line(bool on);
+    void cut_line();
+    void line_cut_seen() { line_ack_ = line_cuts_.load(); }
     void set_bridge(bool on);
     fd::board::BridgeState bridge() const;
     void set_coax_route(RouteSink* r) { coax_route_ = r; }
@@ -1052,6 +1054,8 @@ private:
     std::atomic<uint32_t> primed_{0};
     std::atomic<bool> out_hold_{false};
     std::atomic<bool> line_mute_{false};
+    std::atomic<uint32_t> line_cuts_{0};
+    uint32_t line_ack_ = 0, line_cut_at_ = 0;
     std::atomic<bool> sink_open_{false};
     std::atomic<uint32_t> out_ack_{0};
     uint32_t out_req_ = 0;

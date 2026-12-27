@@ -68036,16 +68036,28 @@ void App::jack_edge(JackState s, int64_t now)
     }
     if (s == JackState::In)
         newest_jack_ = true;
-    if (kJackOutputRow && was == JackState::Out && s == JackState::In && player_) {
-        bool dac = board::kDacBridge && usb_dac_sent_ && prefs().jack_output == JackOutput::Line;
-        player_->line_plug(dac);
-        if (dac && bridge_ask_ == LineAsk::None)
-            bridge_ask_ = LineAsk::Due;
-    }
+    if (kJackOutputRow && was == JackState::Out && s == JackState::In)
+        line_moved(now);
     if (kJackOutputRow && player_)
         player_->set_line_jack(s != JackState::Out);
     if (jack_detect_ && was == JackState::In && s == JackState::Out && !(player_ && player_->usb_wired()))
         jack_pause();
+}
+
+void App::line_moved(int64_t now)
+{
+    now_ = now;
+    if (!player_)
+        return;
+    bool dac = line_bridge();
+    player_->line_plug(dac);
+    if (dac && bridge_ask_ == LineAsk::None)
+        bridge_ask_ = LineAsk::Due;
+}
+
+bool App::line_bridge() const
+{
+    return board::kDacBridge && usb_dac_sent_ && prefs().jack_output == JackOutput::Line;
 }
 
 void App::jack_pause()

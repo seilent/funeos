@@ -1201,9 +1201,30 @@ void Player::set_line_jack(bool in)
         line_dry();
 }
 
+void Player::set_line_watched(bool on)
+{
+    line_watched_ = on;
+    if (eng_)
+        line_dry();
+}
+
+bool Player::line_sounds(bool bridge) const
+{
+    return eng_ && line_jack() && line_in_ && !line_plug_ &&
+           (playing() || will_play() || (eng_->live_owner() && !line_muted_) || bridge);
+}
+
+void Player::line_cut()
+{
+    if (!eng_)
+        return;
+    eng_->line_cut_seen();
+    eng_->mute_line(line_muted());
+}
+
 void Player::line_dry()
 {
-    bool dry = board::kLineNeedsJack && line_ && !line_in_;
+    bool dry = board::kLineNeedsJack && line_ && (!line_in_ || !line_watched_);
     if (dry == line_dry_)
         return;
     line_dry_ = dry;

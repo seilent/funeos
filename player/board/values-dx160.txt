@@ -212,6 +212,9 @@ trait kOutputPortCoax 3
 trait kOutputPortUsb 5
 trait kUsbDacPort -1
 trait kLineNeedsJack 1
+trait kJackPin "|blnc_gpio "
+trait kJackAdc "/sys/bus/iio/devices/iio:device0/in_voltage2_raw"
+trait kJackAdcIn 899
 trait kCoaxCard 1
 trait kCoaxDevice 0
 trait kCoaxCardId "RKHDMISPDIF"

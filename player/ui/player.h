@@ -372,11 +372,15 @@ public:
     }
     void line_keep();
     void line_free();
-    bool line_open() const { return line_dry_ && line_jack(); }
+    bool line_open() const { return line_dry_ && !line_in_ && line_jack(); }
     void line_live();
     void line_pause();
     void line_plug(bool held = false);
     void set_line_jack(bool in);
+    void set_line_watched(bool on);
+    bool line_sounds(bool bridge) const;
+    bool line_on() const { return line_jack(); }
+    void line_cut();
     void line_phone()
     {
         if (line_muted_ || (eng_ && eng_->live_owner()))
@@ -384,7 +388,11 @@ public:
     }
     void line_phone_rest();
     void shot_line_ask() { line_ask_ = line_play_ = true; }
-    void shot_line_open() { line_ = line_dry_ = true; }
+    void shot_line_open()
+    {
+        line_ = line_dry_ = true;
+        line_in_ = false;
+    }
     bool dop_wanted() const;
     bool dop() const { return dop_; }
     bool continues(uint32_t prev, uint32_t row) const;
@@ -906,7 +914,7 @@ private:
     int wired_vol_ = -1;
     bool fixed_ = false, line_ = false, line_ask_ = false, line_pass_ = false, line_muted_ = false,
          line_live_ask_ = false, line_play_ = false, line_plug_ = false, lane_mute_ = false,
-         line_in_ = true, line_dry_ = false;
+         line_in_ = true, line_dry_ = false, line_watched_ = false;
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false, queue_gone_ = false, cut_end_ = false;

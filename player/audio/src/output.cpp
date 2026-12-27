@@ -1434,7 +1434,8 @@ void Engine::output_loop()
                (fd::board::kHybrid && phone_want_.load() != kPhoneIdle) || !dec_out_.empty() || eq_due ||
                ((retire_pending || (past_set && !past_on)) && !retired_.full()) || quit_.load() ||
                (!kept && port_on && !(open && sink_->dac()) && jack_out && !jack_waiting()) || route_due() ||
-               rest_due() || rest_ends();
+               rest_due() || rest_ends() ||
+               (fd::board::kLineNeedsJack && line_cuts_.load() != line_cut_at_);
     };
 
     auto jack_ready = [&]() { return cmd_ready() || !jack_gone(); };
@@ -4966,9 +4967,23 @@ void Engine::output_loop()
                 phone_set = -1;
                 lv_change();
             }
+        auto line_off = [&] {
+            if (open && sink_->dac())
+                mix_sync(MixMute, 1);
+            if constexpr (fd::board::kDacBridge)
+                if (bridged && bridge_line)
+                    mix_post(MixFade, FadeHold);
+        };
         OutputCmd oc, next;
         bool owed = false;
         for (;;) {
+            if constexpr (fd::board::kLineNeedsJack)
+                if (uint32_t cuts = line_cuts_.load(); cuts != line_cut_at_) {
+                    line_cut_at_ = cuts;
+                    line_mute_.store(true);
+                    out_w_.worked();
+                    line_off();
+                }
             if (vol_held_ < 0 && vol_want_.load() >= 0)
                 vol_held_ = vol_want_.exchange(-1);
             if (owed) {
@@ -5046,10 +5061,14 @@ void Engine::output_loop()
                 continue;
             }
             if (oc.type == OutputCmd::LineMute) {
+                if (fd::board::kLineNeedsJack && !oc.value && oc.lo != line_cuts_.load())
+                    continue;
                 line_mute_.store(oc.value != 0);
-                if (open && sink_->dac() && oc.value) {
-                    mix_sync(MixMute, 1);
-                } else if (open && sink_->dac() && !silent_ && !line_mute_.load()) {
+                if (oc.value) {
+                    line_off();
+                    continue;
+                }
+                if (open && sink_->dac() && !silent_ && !line_mute_.load()) {
                     mix_sync(MixFade, FadeHold);
                     if (fd::board::kOutputPortCoax < 0 || port_cur != fd::board::kOutputPortCoax)
                         mix_sync(MixMute, 0);

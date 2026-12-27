@@ -1018,7 +1018,14 @@ void Engine::mute_line(bool on)
 {
     if (on)
         line_mute_.store(true);
-    push_out(OutputCmd{OutputCmd::LineMute, 0, 0, false, on ? 1 : 0});
+    push_out(OutputCmd{OutputCmd::LineMute, line_ack_, 0, false, on ? 1 : 0});
+}
+
+void Engine::cut_line()
+{
+    line_mute_.store(true);
+    line_cuts_.fetch_add(1);
+    out_w_.wake(WakeCmd);
 }
 
 void Engine::set_bridge(bool on)

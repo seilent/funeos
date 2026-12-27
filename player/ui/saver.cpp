@@ -256,7 +256,7 @@ uint32_t nfd_base(uint32_t c)
 
 bool letter_cp(uint32_t c)
 {
-    bool latin1 = c >= 0xA1 && c <= 0xBF && c != 0xAA && c != 0xB5 && c != 0xBA && c != 0xB9 && c != 0xB2 &&
+    bool latin1 = c >= 0xA0 && c <= 0xBF && c != 0xAA && c != 0xB5 && c != 0xBA && c != 0xB9 && c != 0xB2 &&
                   c != 0xB3 && c != 0xBC && c != 0xBD && c != 0xBE;
     return c && !blank_cp(c) && !mark_cp(c) && !(c >= 0x21 && c <= 0x2F) && !(c >= 0x3A && c <= 0x40) &&
            !(c >= 0x5B && c <= 0x60) && !(c >= 0x7B && c <= 0x7E) && !latin1 && c != 0xD7 && c != 0xF7 &&
@@ -985,7 +985,7 @@ bool mv_tied(uint32_t prev, uint32_t c)
         return true;
     if (mv_small(c) && c != 0x30F5 && c != 0x30F6)
         return cjk_cp(prev) && !mv_shut(prev);
-    return sticks(c) || mv_mark(c);
+    return sticks(c) || mv_mark(c) || c == 0xA0;
 }
 
 bool mv_long(uint32_t c)
@@ -1046,7 +1046,7 @@ constexpr uint32_t kMvMixed = 0x110000;
 
 uint32_t mv_base(uint32_t base, uint32_t c)
 {
-    if (!base || blank_cp(base) || !mv_mark(c))
+    if (!base || blank_cp(base) || !(mv_mark(c) || c == 0xA0))
         return c;
     return cjk_cp(base) == cjk_cp(c) ? base : kMvMixed;
 }

@@ -36773,6 +36773,7 @@ bool App::hold_event(const Event& e, int64_t now)
     }
     if (np_wait_ && !player_key(e) && !continuation(e)) {
         if (e.kind == Ev::KnobDouble || (board::kHasNav && e.kind == Ev::PlayDouble)) {
+            back_input(e, now);
             held_.clear();
             np_return(now);
         } else if (press_end(e.kind) && !held_start(e)) {
@@ -36828,6 +36829,7 @@ bool App::hold_event(const Event& e, int64_t now)
     if (pan_wait_.on && !po_ && !player_key(e) && !continuation(e) &&
         !(pan_wait_.drag && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp))) {
         if (e.kind == Ev::KnobDouble || (board::kHasNav && e.kind == Ev::PlayDouble)) {
+            back_input(e, now);
             if (pan_wait_.front)
                 pan_wait_drop("back");
         } else if (press_end(e.kind) && !held_start(e)) {
@@ -36905,6 +36907,7 @@ bool App::hold_event(const Event& e, int64_t now)
         return true;
     }
     if (held_seq_ == motion_seq_ && (reversible() || (pan_settling() && now < pan_.end())) && hold_back(e)) {
+        back_input(e, now);
         held_.clear();
         held_seg_ = -1;
         if (pan_settling())
@@ -36934,6 +36937,15 @@ bool App::hold_event(const Event& e, int64_t now)
     return false;
 }
 
+void App::back_input(const Event& e, int64_t now)
+{
+    last_input_ = now;
+    input_by_ = "back";
+    input_kind_ = (int)e.kind;
+    input_src_ = (int)e.src;
+    sleep_off_at_ = -1;
+}
+
 bool App::pan_input(const Event& e, int64_t now)
 {
     if (!pan_settling() || over_ != Over::None || off_ || po_ || held_at(now) || player_key(e) ||
@@ -36941,6 +36953,7 @@ bool App::pan_input(const Event& e, int64_t now)
         continuation(e))
         return false;
     if ((e.kind == Ev::KnobDouble || (board::kHasNav && e.kind == Ev::PlayDouble)) && now < pan_.end()) {
+        back_input(e, now);
         pan_retarget(false, now);
         return true;
     }

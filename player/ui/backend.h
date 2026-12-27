@@ -180,7 +180,8 @@ public:
     bool warm_owed(WarmBy by) const;
     static constexpr int64_t rest_spent() { return 0; }
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
-    static constexpr bool layer_stands(uint16_t, Rect) { return false; }
+    static constexpr bool layer_stands(uint16_t, Rect, uint32_t, uint32_t) { return false; }
+    static constexpr bool cpu_draws() { return true; }
     bool layer_rows(uint16_t layer, uint32_t version, int y0, int y1) const;
     bool held_rows(uint16_t layer, uint32_t version, int y0, int y1, WindowRows& out) const;
     void show_rows(const FrameSources& src, uint16_t layer, int y0, int y1);
@@ -233,7 +234,6 @@ public:
     static constexpr void unpin_view() {}
     static constexpr bool rest_keep(uint16_t, uint32_t) { return false; }
     static constexpr bool pane_held(int, uint32_t, uint32_t) { return true; }
-    static constexpr bool page_twin(int) { return false; }
     static constexpr bool rest_warm() { return false; }
     static constexpr bool spans() { return false; }
     static constexpr int painted_key(uint16_t) { return 0; }

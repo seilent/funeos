@@ -671,7 +671,6 @@ struct GlTwins {
     virtual int key(uint16_t layer) const = 0;
     virtual int op_key(const Op& o) const = 0;
     virtual void evicted(uint16_t key, bool flat) = 0;
-    virtual bool page_twin(int) const { return false; }
     virtual bool mix_recipe(uint32_t, GpuMix&) const { return false; }
     virtual int refused(const Op&) const { return 0; }
     virtual uint32_t page_snap(const Op&, int&, uint32_t&) const { return 0; }
@@ -877,7 +876,8 @@ public:
     bool held(int key, uint32_t layer, uint32_t version) const;
     bool whole(int key, uint32_t layer) const;
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
-    bool layer_stands(uint16_t layer, Rect at) const;
+    bool layer_stands(uint16_t layer, Rect at, uint32_t gen, uint32_t rows_gen) const;
+    bool stand_take(uint16_t layer, Rect at);
     bool layer_rows(uint16_t layer, uint32_t version, int y0, int y1) const;
     static constexpr bool held_rows(uint16_t, uint32_t, int, int, WindowRows&) { return false; }
     static constexpr void show_rows(const FrameSources&, uint16_t, int, int) {}
@@ -894,7 +894,6 @@ public:
     bool pair_owed(int key, uint32_t version) const;
     void unpin_view();
     bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
-    bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
     static constexpr bool rest_warm() { return true; }
     void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget, int64_t allowance = -1);
     void paint_share(const FrameSources& src, uint16_t layer, int64_t& budget, int64_t allowance, int64_t& room);
@@ -964,6 +963,16 @@ public:
     void snap_drop(int key);
     void snap_gone();
     bool sampled(int key) const;
+    bool pin_twin(int key, uint32_t layer, uint32_t version)
+    {
+        return open_ && p_->gpu_up() && table_.pin(key, layer, version);
+    }
+    void unpin_twin(int key) { table_.unpin(key); }
+    bool pin_held(int key, uint32_t layer, uint32_t version) const
+    {
+        return table_.pinned(key) && held(key, layer, version);
+    }
+    static constexpr uint32_t pin_slot(int key) { return (uint32_t)key | kGpuHeldSrc; }
     bool pinned(int key) const { return std::find(pins_.begin(), pins_.end(), (uint16_t)key) != pins_.end(); }
     bool masters_owed(const FrameSources& src) const;
     bool master_whole(const FrameSources& src, uint16_t layer, uint32_t version) const;
@@ -1165,6 +1174,7 @@ public:
     GpuPath path() const { return run_.path; }
     bool lands() const { return run_.path == GpuPath::Gpu; }
     bool cpu_run() const { return run_.path == GpuPath::Cpu; }
+    bool cpu_draws() const { return cpu_draws_; }
     void close_copy(int key)
     {
         if (kCopyClasses > 0 && key == gl::MvB0)
@@ -1527,6 +1537,7 @@ private:
     const FrameSources* later_src_ = nullptr;
     bool snap_only_ = false, snap_missed_ = false, snap_bar_ = false;
     bool parts_said_ = false;
+    bool cpu_draws_ = false;
     mutable bool fmt_said_ = false, stand_used_ = false, stand_on_ = false, stand_said_ = false;
     mutable QpSaid qp_said_[kQpPageIds];
     uint32_t stand_idle_ = 0, landed_ = 0;

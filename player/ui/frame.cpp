@@ -2953,7 +2953,8 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
         if (cs && !hit)
             cs->secret = cs->secret || e.secret;
         Rect pr = take ? e.r : a;
-        int ry = q.xf.rows_y();
+        const bool scaled = q.xf.rows_y() && q.xf.scale != kOne;
+        int ry = scaled ? -a.y0 : q.xf.rows_y();
         LayerRef lr{surface_of(px.data(), pr.x1 - pr.x0, pr.y1 - pr.y0), opaque ? nullptr : m.data(), 0,
                     opaque ? LayerFmt::Opaque : q.cut ? LayerFmt::Cover : LayerFmt::Masked, pr.x0, pr.y0 + ry};
         lr.keyed = false;
@@ -2962,7 +2963,9 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
         lr.painted = true;
         Op p = q;
         p.src = Rect{a.x0, a.y0 + ry, a.x1, a.y1 + ry};
-        if (ry)
+        if (scaled)
+            Frame::fold(p, a.y0);
+        else if (ry)
             p.xf = Xform::at(q.xf.x, q.xf.y);
         if ((!opaque && !flat_xf(p.xf)) || !run_quad(f, first, p, lr, t, oc, sc))
             quad_px(p, lr, t, oc, tone_of(p, sc));

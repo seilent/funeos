@@ -169,6 +169,18 @@ struct Frame {
             o->xf = Xform::rows(y);
         return o;
     }
+    static void drop(Op& o, int dy)
+    {
+        const int64_t d = (int64_t)o.xf.scale * dy;
+        o.xf.y += (fx)(d & (kOne - 1));
+        o.xf.rows_y_ += (int)(d >> kFxBits);
+    }
+    static void fold(Op& o, int dy)
+    {
+        drop(o, dy);
+        o.xf.y += fx_int(o.xf.rows_y_);
+        o.xf.rows_y_ = 0;
+    }
     const Hom* homography(const double* m)
     {
         if (nh >= kHoms) {

@@ -4208,9 +4208,9 @@ t5p_rep() {
     done
     send 120 35 "$1 down at $2 $3 held 120 ms, then the pivot swipe to x $4"
     shot "$1" hub none "$5"
-    since "$lg" | grep -aE "funeos: twin (keep|unpress) hub|twin unpress wait|pivot lock hub rule" > "$R/$k-$1.t5"
+    since "$lg" | grep -a "funeos: pivot lock hub rule" > "$R/$k-$1.t5"
     win_ok "$lg" "$1"
-    say "WALK_T5 $1: $(wc -l < "$R/$k-$1.t5") twin and pivot lock lines"
+    say "WALK_T5 $1: $(wc -l < "$R/$k-$1.t5") pivot lock lines"
     sed 's/^/  /' "$R/$k-$1.t5"
     noplay "$1"
 }

@@ -37,8 +37,8 @@ ratchet|direct|ui/app.cpp|App::draw_np_variant|1
 ratchet|direct|ui/app.cpp|App::draw_saver|1
 ratchet|direct|ui/app.cpp|App::np_show|1
 ratchet|direct|ui/app.cpp|App::page_direct|2
-ratchet|gl|ui/app.cpp|*|457
-ratchet|gl|ui/app.h|*|39
+ratchet|gl|ui/app.cpp|*|430
+ratchet|gl|ui/app.h|*|34
 ratchet|gl|ui/devclass.cpp|*|1
 ratchet|gl|ui/glroles.h|*|49
 ratchet|gl|ui/nowplaying.h|*|3
@@ -50,7 +50,6 @@ ratchet|hooks|ui/app.cpp|App::saver_show|2
 ratchet|hooks|ui/app.h|App|8
 ratchet|owner|ui/app.cpp|App::Twins::evicted|3
 ratchet|owner|ui/app.cpp|App::Twins::key|7
-ratchet|owner|ui/app.cpp|App::Twins::page_twin|1
 ratchet|owner|ui/app.cpp|App::Twins::refused|2
 ratchet|owner|ui/app.cpp|App::Twins::source|4
 ratchet|owner|ui/app.cpp|App::Twins::twin|4

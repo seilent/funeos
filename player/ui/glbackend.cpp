@@ -2938,17 +2938,33 @@ bool GlBackend::layer_whole(uint16_t layer, uint32_t version, Rect rows) const
     return l && l->painted && held(key, gpu_key((uint16_t)key, *l), version);
 }
 
-bool GlBackend::layer_stands(uint16_t layer, Rect at) const
+bool GlBackend::layer_stands(uint16_t layer, Rect at, uint32_t gen, uint32_t rows_gen) const
 {
     int keys[kGlPieces], n = piece_keys(layer, keys), hp = n ? shape(keys[0]).h - 2 : 0;
     if (hp <= 0 || at.empty())
         return false;
-    const uint32_t gen = paint_[(size_t)keys[wrap(fdiv(at.y0, hp), n)]].e.rows_gen;
     for (int b = fdiv(at.y0, hp); b <= fdiv(at.y1 - 1, hp); b++) {
         const int key = keys[wrap(b, n)], y0 = std::max(at.y0 - b * hp, 0) + 1, y1 = std::min(at.y1 - b * hp, hp) + 1;
         const PaintRec& r = paint_[(size_t)key];
         const uint32_t id = gpu_painted_id(key, r.e.gen);
-        if (!r.known || r.band != b || r.e.rows_gen != gen || r.good.y0 > y0 || r.good.y1 < y1 ||
+        if (!r.known || r.band != b || r.lgen != gen || r.e.rows_gen != rows_gen || r.good.y0 > y0 || r.good.y1 < y1 ||
+            (!held(key, id, r.ram) && rows(key, id, r.ram) < 0))
+            return false;
+    }
+    return true;
+}
+
+bool GlBackend::stand_take(uint16_t layer, Rect at)
+{
+    int keys[kGlPieces], n = piece_keys(layer, keys), hp = n ? shape(keys[0]).h - 2 : 0;
+    if (hp <= 0 || at.empty())
+        return false;
+    for (int b = fdiv(at.y0, hp); b <= fdiv(at.y1 - 1, hp); b++) {
+        const int key = keys[wrap(b, n)], y0 = std::max(at.y0 - b * hp, 0) + 1, y1 = std::min(at.y1 - b * hp, hp) + 1;
+        PaintRec& r = paint_[(size_t)key];
+        const uint32_t id = gpu_painted_id(key, r.e.gen);
+        r.good = r.left.empty() ? r.good : r.keep;
+        if (!r.known || r.band != b || r.good.y0 > y0 || r.good.y1 < y1 ||
             (!held(key, id, r.ram) && rows(key, id, r.ram) < 0))
             return false;
     }
@@ -6059,7 +6075,9 @@ int64_t GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& 
             continue;
         c.set_clip(a);
         c.fill(a, f.ground & 0xFFFFFF);
+        cpu_draws_ = true;
         ok = frame_draw_ops(f, 0, q.part_at + 1, c, src, cpu_.scratch()) && ok;
+        cpu_draws_ = false;
         painted[k] = a;
         px += (int64_t)(a.x1 - a.x0) * (a.y1 - a.y0);
     }
@@ -6734,7 +6752,9 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
     if (s == Shown::Cpu) {
         if (!o.commit)
             cpu_.owe(d);
+        cpu_draws_ = true;
         drawn = cpu_.cpu(d, src, p, h, o.sole);
+        cpu_draws_ = false;
         posted_.clear();
         posted_seq_ = 0;
         supersede(drawn);

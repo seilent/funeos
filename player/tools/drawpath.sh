@@ -46,7 +46,7 @@ rules=(
     'gl glroles roles - ^[[:space:]]+[A-Za-z_][A-Za-z0-9_]*'
 )
 backend=(ui/backend.h ui/cpubackend.cpp ui/glbackend.h ui/glbackend.cpp ui/gllower.h ui/gllower.cpp ui/glroles.h)
-twins=(source twin key refused mix_recipe page_twin op_key evicted)
+twins=(source twin key refused mix_recipe op_key evicted)
 forms=(App::over_land_post App::np_pose_show)
 glboards=(board/a105.h board/dx160.h board/a30.h board/m500.h)
 allowset=(

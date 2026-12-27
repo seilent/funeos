@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <ctime>
 #include <deque>
 #include <functional>
@@ -1464,11 +1465,6 @@ public:
     void art_ready(bool full = false)
     {
         turn_bump(TurnSite::Art);
-#ifdef FD_GL
-        uint32_t lost = std::exchange(twin_glyph_lost_, 0u);
-        if (twin_on_)
-            twin_owed_bands_ |= lost;
-#endif
         if (!rest_owns(PageId::Hub)) {
             if (log_info_on())
                 log_info("funeos: art ready hub invalidate at %lld, buffer gens layer0 %u content %u\n",
@@ -1533,6 +1529,7 @@ public:
                               kMoveNpRing = kMoveNpPeek + 3,
                               kMoveNpUnder = kMoveNpPeek + 4,
                               kMoveNpEnd = kMoveNpUnder + 16, kMoveNpLeave = kMoveNpEnd,
+                              kMoveLeaveOps = op_ids(OpFamily::NpParts).first,
                               kMoveNpParts = op_ids(OpFamily::NpParts).first,
                               kMoveHeader = op_ids(OpFamily::MoveHead).first,
                               kMoveLeaveParts = op_ids(OpFamily::MoveChrome).first,
@@ -2324,8 +2321,6 @@ public:
     void shot_gpu_tick(int64_t bytes) { backend_.set_tick_budget(bytes); }
     void shot_move_spare(int64_t ns) { shot_spare_ = ns; }
     uint32_t shot_prep_rev(PageId id) { return prep_stamp(id).rev; }
-    std::vector<int> shot_twin_press(PageId id, int row);
-    std::vector<int> shot_press_bands(PageId id, int row);
     Surface shot_layer0() { return layer_[0].surface(); }
     void shot_page_oracle(const Surface& dst, int64_t now)
     {
@@ -2336,51 +2331,24 @@ public:
     void shot_move_cpu(const Surface& dst);
     void shot_gpu_first_tick(int64_t bytes) { gpu_first_tick_ = bytes; }
     void shot_gpu_rest_tick(int64_t bytes) { gpu_rest_tick_ = bytes; }
-    void shot_twin_keep(bool on) { twin_keep_on_ = on; }
-    void shot_twin_drop_one(bool on) { twin_drop_one_ = on; }
-    void shot_twin_debt_hold(bool on) { twin_debt_hold_ = on; }
-    int shot_twin_debt_tries() const { return twin_debt_tries_; }
-    void shot_twin_lock_tick(int64_t bytes) { twin_lock_tick_ = bytes; }
-    void shot_prep_up(int64_t bytes) { prep_up_ = bytes; }
-    void shot_twin_put_both()
-    {
-        GpuLayer& l = gpu_mv_[0];
-        int stride = 0;
-        Rect o;
-        if (backend_.now(gl::MvB0, &stride, true, &o) && !o.empty())
-            twin_owe(Rect{o.x0 - 1, o.y0 - 1, o.x1 - 1, o.y1 - 1}.intersect(kScreen));
-        int64_t budget = 8 * kGpuUpTick;
-        gpu_put_rects(gl::MvB0, l, leave_owed_, budget, true);
-    }
     bool shot_np_snap_on() const { return np_snap_current(); }
     void shot_np_nosnap(bool on) { shot_np_nosnap_ = on; }
     bool shot_np_flatten(const Surface& dst);
     bool shot_np_snap_write();
     std::string shot_np_snap_why() const;
-    bool shot_twin_rest() const;
-    int shot_edge_kept() const { return edge_kept_; }
     uint32_t shot_leave_ver() const { return leave_.ver; }
-    bool shot_twin_current() { return !stack_.empty() && twin_current(top(), false); }
     uint32_t shot_turn_gen() const { return turn_gen_; }
     uint32_t shot_warm_status() const { return warm_stamp().status; }
     uint32_t shot_page_warm_status(PageId id) const { return page_warm(id).status; }
     uint64_t shot_hub_thumbs();
-    void shot_twin_glyph_lost(uint32_t bits, uint32_t owed = 0)
-    {
-        twin_glyph_lost_ = bits;
-        twin_owed_bands_ |= owed;
-    }
-    uint32_t shot_twin_glyph_lost() const { return twin_glyph_lost_; }
     int shot_hub_thumb_px() const;
     int shot_thumb_key() const { return stack_.empty() ? -1 : thumb_key(top()); }
-    uint32_t shot_twin_ver() const { return leave_ver_; }
     uint16_t shot_pivot_in();
     bool shot_home_warm() const { return warmed_on_ && warmed_gen_ == leave_gen_; }
     void shot_open_queue(int64_t now) { open_queue(now); }
     Rect shot_pivrow_ink() const { return mv_.pivrow_ink; }
     int shot_tail_rows() const { return mv_.tail_on ? mv_.tail.buf.h : 0; }
     void shot_font_budget(int cap) { fonts_.begin_frame(cap); }
-    void shot_warm_mask_flip(int x, int y) { leave_twin_.mask[(size_t)y * kPortraitW + x] ^= 1; }
     void shot_home_sub(size_t i, const std::string& s);
     void shot_lock_show(int64_t now) { lock_show(now, lock_keep(), false); }
     void shot_lock_hide() { lock_hide(); }
@@ -2411,16 +2379,6 @@ public:
         return t.visible(now_) && t.look(fonts_, now_, l);
     }
     int shot_move_role(uint16_t id) const { return move_role(id); }
-    const GpuLayer* shot_twin(uint16_t id) { return twins_.twin(id); }
-    Surface shot_leave_twin() { return leave_twin_.surface(); }
-    const std::vector<uint8_t>& shot_leave_twin_mask() const { return leave_twin_.mask; }
-    uint32_t shot_leave_gen() const { return leave_gen_; }
-    int64_t shot_twin_scan_at() const { return twin_scan_at_; }
-    uint32_t shot_twin_owed() const { return twin_owed_bands_; }
-    bool shot_twin_lag() const { return twin_lag(); }
-    bool shot_twin_ready() const { return twin_ready(); }
-    void shot_twin_step() { twin_step(); }
-    int shot_pivot_views();
     Chrome* shot_chrome(PageId id);
     bool shot_pivot_cpu(const Frame& f, Canvas& c);
     bool shot_chrome_lag() const { return chrome_lag(); }
@@ -4523,8 +4481,8 @@ private:
     void np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now);
     void np_home_layer(int64_t now, LayerBuf& dst, Rect band = kScreen);
     void move_start(MoveKind k, int64_t now);
+    bool leave_seen() const;
     void move_leave();
-    bool leave_twin_kept(PageId id, bool fit, int hide, uint32_t thumb);
     void edge_arm(int64_t now);
     bool edge_back_way(fx x) const;
     void home_press_words(int item, PageId to, int64_t now);
@@ -4551,6 +4509,7 @@ private:
     void kbd_snap(Canvas& c, int64_t now);
     void press_zoom_tick(int64_t spare);
     void press_home_tick(bool clock, int64_t t0, int64_t budget, int64_t spare);
+    int pressed_row(PageId id);
     void press_start(int64_t now);
     void sheet_prepare(int item, int64_t now);
     void pull_prepare(int item, int64_t now);
@@ -5436,7 +5395,6 @@ private:
         int key(uint16_t layer) const override;
         int op_key(const Op& o) const override;
         void evicted(uint16_t key, bool flat) override;
-        bool page_twin(int page) const override;
         bool mix_recipe(uint32_t ver, GpuMix& out) const override;
         int refused(const Op& o) const override;
         uint32_t page_snap(const Op& o, int& key, uint32_t& label) const override;
@@ -5448,7 +5406,6 @@ private:
         void bind(const Frame& f, Presenter& p) override { a.gpu_move_bind(f, p); }
         int warm(uint16_t* ids, int cap) override;
         int land(uint16_t* keys, int cap) override;
-        bool owed(Presenter& p, int64_t& budget) override;
         void after(Presenter& p, int64_t& budget) override;
         int64_t tick_cap() const override;
         int due(uint16_t* ids, int cap) const override;
@@ -5663,23 +5620,29 @@ private:
     bool pane_send(int role, GpuLayer& m, int64_t& budget, bool both);
     void arrive_send(int64_t& budget, bool copy);
     ArriveUp arrive_up();
+    void page_leave_take(int64_t now);
+    void leave_ops_take(PageId id, uint32_t seq, bool pop, bool held, int64_t now);
+    void leave_pivot_tick(int64_t now);
+    bool leave_prep(PageId id);
+    bool leave_hold(PageId id, bool push);
+    uint32_t page_copy_ver(const StackEntry& e, Rect& at);
+    void leave_lost();
+    void arrive_pin();
+    void arrive_unpin();
+    bool pin_for(PageId id);
+    bool rest_up(PageId id);
+    void pin_tick(bool page);
+    bool read_leave_take();
+    void leave_own_paint(PageId id, Rect own);
+    int leave_step(int row) const;
+    void leave_lower(Frame& f);
     void twin_before(PageId id, Rect band, bool whole);
-    void twin_after(Rect band);
-    void twin_owe(Rect r);
-    bool twin_current(PageId id, bool press);
     bool pane_alone();
-    uint32_t twin_why() const;
-    bool twin_ready() const;
-    bool twin_lag() const;
-    bool twin_owing() const;
-    bool twin_scan_wait(PageId id) const;
-    void twin_step();
-    void twin_press(PageId id, int row);
+    bool page_quiet() const;
+    bool rest_done() const;
+    bool rest_lag() const;
+    void rest_step();
     Rect twin_row(PageId id, int row);
-    void twin_thumb(PageId id);
-    void twin_keep();
-    void twin_unpress(PageId id, int64_t now);
-    bool twin_in_bands(const Rect& r, uint32_t bands) const;
     bool gpu_put_rects(int role, GpuLayer& l, std::vector<Rect>& owed, int64_t& budget, bool both);
     void arrive_put(int role, GpuLayer& l, int64_t& budget);
     void arrive_put_drop();
@@ -5781,6 +5744,15 @@ private:
     static constexpr Painted panel_content(uint16_t, uint32_t, Canvas&, int, int, int) { return Painted::Gone; }
     static constexpr bool qp_art_latch() { return false; }
     static ArriveUp arrive_up() { return {}; }
+    static constexpr void page_leave_take(int64_t) {}
+    static constexpr bool leave_hold(PageId, bool) { return false; }
+    static constexpr void leave_lost() {}
+    static constexpr void leave_pivot_tick(int64_t) {}
+    static constexpr bool leave_prep(PageId) { return true; }
+    static constexpr void arrive_pin() {}
+    static constexpr void arrive_unpin() {}
+    static constexpr void pin_tick(bool) {}
+    static constexpr void leave_lower(Frame&) {}
     static constexpr bool press_up_owed() { return false; }
     static constexpr void rows_first(int64_t) {}
     static constexpr bool window_open() { return false; }
@@ -7164,7 +7136,6 @@ private:
     void np_page_turn(bool busy);
     void np_page_focus(PageId id, int64_t at);
     void page_warm_set();
-    void twin_key_note(const char* at, const PrepStamp& k);
 #endif
     PrepStamp prep_;
     bool prep_ok_ = false, prep_owed_ = false;
@@ -7362,6 +7333,26 @@ private:
         bool touch_tail = false;
         Rect leave_line, arrive_line;
         std::vector<Rect> leave_parts;
+        struct LeaveOp {
+            uint16_t layer = 0;
+            uint32_t ver = 0;
+            Rect at;
+            int dy = 0;
+            bool stands = false;
+            int dx = 0, a = 256;
+        };
+        std::vector<LeaveOp> leave_ops;
+        Thumb leave_thumb;
+        Rect leave_own;
+        bool leave_layers = false, pin = false;
+        void leave_from(MoveCtx& o)
+        {
+            leave_ops = std::move(o.leave_ops);
+            leave_thumb = o.leave_thumb;
+            leave_own = o.leave_own;
+            leave_layers = o.leave_layers;
+            pin = o.pin;
+        }
         Layer tail{0, 0};
         bool subs_on = false;
         uint32_t tail_ground = tok::key_layer;
@@ -7766,40 +7757,26 @@ private:
         int64_t ns = 0;
         bool same = true;
     } home_check_;
+    struct ArrivePin {
+        bool on = false, bare = false;
+        PageId page = PageId::Np;
+        size_t depth = 0;
+        uint64_t key = 0;
+        uint32_t shows = 0;
+        int focus = -1;
+        GpuLayer l;
+        std::vector<uint32_t> ink;
+    } pin_;
     int np_band_skips_ = 0;
     int64_t np_band_bytes_ = 0;
     uint32_t np_band_sent_ = 0;
     int64_t gpu_first_tick_ = kGpuFirstTick, gpu_rest_tick_ = kGpuRestTick;
     uint32_t ahead_hud_ = 0, ahead_page_ = 0, ahead_np_ = 0;
     uint32_t content_ver_ = 0, leave_ver_ = 0;
-    int content_rows_ = 0, leave_rows_ = 0, prep_row_ = -1, twin_focus_ = -1, gprep_holds_ = 0;
-    bool twin_on_ = false, twin_delta_ = false, twin_settle_ = false, twin_cpath_ = false, twin_rest_done_ = false,
-         gprep_on_ = false;
+    int content_rows_ = 0, leave_rows_ = 0, prep_row_ = -1, gprep_holds_ = 0;
+    bool twin_on_ = false, rest_stepped_ = false, gprep_on_ = false;
     PageId twin_page_ = PageId::Hub, gprep_to_ = PageId::Hub;
-    PrepStamp twin_stamp_;
-    uint32_t twin_owed_bands_ = 0, twin_glyph_bands_ = 0, twin_glyph_lost_ = 0, twin_press_bits_ = 0;
-    bool twin_press_old_ = false;
-    uint32_t twin_raw_bands_ = ~0u;
-    uint32_t twin_why_ = 0;
-    int64_t twin_drawn_ = -1;
-    int64_t twin_retry_at_ = -1, twin_scan_at_ = -1;
-    int twin_retries_ = 0;
-    std::vector<Rect> leave_owed_;
-    Buffer twin_scratch_{0, 0};
-    std::vector<uint8_t> twin_scratch_m_;
-    std::vector<int> twin_bands_;
-    size_t twin_next_ = 0, twin_need_ = 0;
-    Buffer twin_free_{0, 0};
     LayerBuf over_scr_{0, 0};
-    std::vector<uint8_t> twin_free_m_;
-    std::vector<Rect> twin_free_owed_;
-    uint32_t twin_free_bands_ = 0, twin_free_ver_ = 0;
-    PageId twin_free_page_ = PageId::Hub;
-    PrepStamp twin_free_stamp_;
-    int64_t twin_wait_at_ = -1, twin_lock_tick_ = kGpuUpTick, prep_up_ = -1;
-    int twin_wait_frames_ = 0;
-    bool twin_keep_on_ = true, twin_drop_one_ = false, twin_debt_hold_ = false;
-    int twin_debt_tries_ = 0;
     uint32_t peek_gen_ = 0;
     int64_t gpu_lead_ = 0;
     bool pane_arrive_key();
@@ -8119,7 +8096,9 @@ private:
     PageId rest_id_ = PageId::Np;
     size_t rest_depth_ = 0;
     uint32_t rest_hold_ = 0;
-    bool rest_hold_piv_ = false;
+    std::vector<MoveCtx::LeaveOp> piv_leave_;
+    int piv_leave_from_ = -1;
+    bool rest_hold_piv_ = false, leave_takes_ = false;
     uint64_t rest_key_ = 0;
     int64_t rest_at_ = 0;
     struct ArtStamp {
@@ -8282,6 +8261,16 @@ private:
     void rest_freeze(uint32_t seq, bool piv = false);
     void rest_free(uint32_t seq, bool piv = false);
     bool rest_held(int64_t now);
+    bool leave_pivot_out(const PivotMotion& m, int64_t now) const
+    {
+        return m.active(now) && !(m.entering(now) && piv_lead_run_ == m.run());
+    }
+#ifndef FD_ALSA
+    static bool leave_shot() { return getenv("FUNEOS_LEAVE_OPS") != nullptr; }
+#else
+    static constexpr bool leave_shot() { return false; }
+#endif
+    static void leave_note(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
     bool rest_leaves() const { return rest_hold_ && !rest_hold_piv_ && rest_hold_ == mv_.seq; }
     void rest_hand();
     bool rest_bound() const;
@@ -8300,10 +8289,12 @@ private:
     bool rest_draws(int64_t now);
     bool rest_toast(int64_t now) const { return toast_.moving(now) || toast_drawn_ != toast_.visible(now); }
     Thumb rest_thumb(PageId id, int64_t now);
+    static Op* thumb_op(Frame& f, uint16_t id, const Thumb& t);
     struct ListGeom {
         Rect r;
         int top = 0, view = 0, lead = 0, up = 0, back = 0;
     };
+    template <class F> void rest_chrome(PageId id, int64_t now, F&& put);
     Thumb rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list = nullptr, bool still = true,
                    bool steps = true, bool press = true, bool stands = false);
     Thumb rest_frame_ops(Frame& f, PageId id, int64_t now, uint32_t qv, bool press = true);
@@ -8520,6 +8511,18 @@ private:
     bool sheet_page_ready();
     int rows_top(const ListGeom& g, int at, int view) const;
     ListFrom list_from(const ListGeom& g, uint32_t qv);
+    struct LeavePick {
+        ListGeom g;
+        ListFrom from;
+        uint32_t v = 0;
+        bool list = false, bound = false, stands = false;
+    };
+    LeavePick leave_pick(PageId id);
+    const char* leave_bar(PageId id) const;
+    const char* leave_lack(PageId id, const LeavePick& p, int64_t now);
+    template <class F> void leave_body(const LeavePick& p, F&& add);
+    bool leave_op_up(const MoveCtx::LeaveOp& s) const;
+    bool leave_pivot(PageId id, int64_t now);
     void page_bound();
     void list_steer(Frame& f, uint16_t id, const ListGeom& g, int y0, int y1) const;
     void list_give(Frame& f, uint16_t id);
@@ -9376,12 +9379,11 @@ private:
     std::vector<uint64_t> link_served_;
     uint32_t link_served_rev_ = 0;
     std::shared_ptr<const App*> self_ = std::make_shared<const App*>(this);
-    uint32_t leave_gen_ = 0, chrome_gen_ = 0, warm_leave_ = 0, page_twin_moves_ = 0;
+    uint32_t leave_gen_ = 0, chrome_gen_ = 0, warm_rest_ = 0, warm_list_ = 0;
     PrepStamp warm_key_;
     PageId warm_page_ = PageId::Hub;
     int warm_focus_ = -2, warm_thumb_ = -2, warm_left_ = -1, warm_ring_ = -1;
     uint64_t warm_dirty_ = 0, page_dirty_gen_ = 0;
-    Rect page_twin_owe_;
     HeldRows damage_rows_;
     Rect timed_rows_[DamageLog::kParts];
     int timed_n_ = 0;

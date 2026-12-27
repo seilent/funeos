@@ -241,9 +241,10 @@ public:
     {
         return slot >= 1 && slot <= (int)slots_.size() && (slots_[slot - 1].kind & kSlotFirst);
     }
-    void ahead_once(int slot, bool pane, int rows)
+    void ahead_once(int slot, bool pane, int rows, bool unseen = false)
     {
         once_ = slot;
+        once_unseen_ = unseen;
         once_pane_ = pane;
         once_rows_ = rows;
         once_stale_ = false;
@@ -340,7 +341,8 @@ private:
     void span_join(Rec& b, Rect r, uint8_t lanes);
     void span_clear(Rec& b);
     void span_emit(const GlFrameCmd& c, uint32_t seq);
-    void span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, uint32_t seq);
+    void span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, uint32_t seq, int first = 0,
+                      int64_t more = 0);
     void span_ring(int slot, int j);
     int wipe_take(int room, int64_t& left);
     void wipe_fit(const Rec& b);
@@ -378,6 +380,7 @@ private:
     std::vector<GpuOwnRect> rects_;
     int rect_waits_ = 0;
     bool owed_go_ = false, once_pane_ = false, once_stale_ = false, word_step_ = false, bands_ = false, screen_ = false;
+    bool once_unseen_ = false;
     int slim_ = 0;
     bool quiet_ = false, quiet_late_ = false;
     GpuHand hand_;

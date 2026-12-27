@@ -911,10 +911,10 @@ public:
     }
     void masters_ahead(const FrameSources& src, int64_t& budget);
     void ahead_open(const uint16_t* layers, int n, bool on, bool issue = true);
-    void ahead_once(int key, bool band = false, int rows = 0)
+    void ahead_once(int key, bool band = false, int rows = 0, bool unseen = false)
     {
-        if (kCopyClasses > 0 && (band || table_.dirty(key)))
-            table_.ahead_once(key, band, rows);
+        if (board::kGlUpSpans > 0 || (kCopyClasses > 0 && (band || table_.dirty(key))))
+            table_.ahead_once(key, band, rows, unseen);
     }
     int64_t copy_left(int key, bool& near) const
     {

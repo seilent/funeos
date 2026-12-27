@@ -47686,7 +47686,7 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         const GpuLayer& m = *a.twins_.twin(kMvArrive);
         if (m.painted && !m.over && m.rows > 0 && m.stamp == a.arrive_stamp(a.mv_.arrive_opaque) &&
             (waits || (later && !a.move_.reversed()) || (shown && m.rows >= m.t.h && slack == was)))
-            a.backend_.ahead_once(roles[0], m.rows < m.t.h, waits ? kPortraitH / kArriveSlices + 2 : 0);
+            a.backend_.ahead_once(roles[0], m.rows < m.t.h, waits ? kPortraitH / kArriveSlices + 2 : 0, later);
     };
     if (later && a.mv_.page_wait_at >= 0 && !a.mv_.page_fades && !a.window_next())
         a.arrive_send(slack, false);

@@ -356,18 +356,27 @@ void SlotTable::span_emit(const GlFrameCmd& c, uint32_t seq)
                 src[ns++] = r;
     int64_t left = board::kGpuUpTick - own;
     wipe_take(board::kGlUpSpans - parts - (int)t.n, left);
-    span_undrawn(src, ns, std::min<int64_t>(ahead_cap_, left), board::kGlUpSpans - parts - (int)t.n, seq);
+    int64_t more = std::exchange(once_unseen_, false) && ahead_cap_ > 0 ? board::kGpuUpTick : 0;
+    span_undrawn(src, ns, std::min<int64_t>(ahead_cap_, left), board::kGlUpSpans - parts - (int)t.n, seq,
+                 std::exchange(once_, 0), more);
 }
 
-void SlotTable::span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, uint32_t seq)
+void SlotTable::span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, uint32_t seq, int first,
+                             int64_t more)
 {
     gp::Spans& t = tail_;
-    for (size_t a = 0; a < ahead_.size() && left > 0 && room > 0; a++) {
-        if (!bound(ahead_[a]))
+    left += more;
+    for (size_t a = 0; a <= ahead_.size() && room > 0; a++) {
+        int slot = a ? ahead_[a - 1] : first;
+        left -= a == 1 ? more : 0;
+        if (!bound(slot))
             continue;
-        Slot& sl = slots_[ahead_[a] - 1];
-        for (int j = 0; j < sl.n && left > 0 && room > 0; j++) {
-            Rec& r = sl.b[j];
+        Slot& sl = slots_[slot - 1];
+        const Rec *up = sl.cur >= 0 ? &sl.b[sl.cur] : nullptr, *part = sl.band >= 0 ? &sl.b[sl.band] : nullptr;
+        bool twin = up && part && up->whole && up->layer == part->layer && up->version == part->version;
+        int from = a ? 0 : std::max(part && !twin ? sl.band : sl.cur, 0), n = a || !more || twin ? sl.n : 1;
+        for (int j = 0; j < n && left > 0 && room > 0; j++) {
+            Rec& r = sl.b[(from + j) % sl.n];
             if (!r.nsp || std::find(drawn, drawn + nd, &r) != drawn + nd)
                 continue;
             int ix[kGpuBands];

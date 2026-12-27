@@ -25,7 +25,7 @@ trait kInputKeys "md-gpio-keys"
 trait kInputKeyDevs {"md-gpio-keys"}
 trait kInputAdcKeys "jz adc keyboard"
 trait kInputRing ""
-trait kInputRemote "earpods_adc"
+trait kInputRemote ""
 trait kJackSwitch ""
 trait kJackSwitch2 ""
 trait kRemoteSw ""

@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,57 @@ struct ShelfRow {
     bool ran = false;
 };
 
+constexpr uint32_t kShelfAlbum = 0x80000000u;
+
+constexpr bool shelf_album(uint32_t a) { return a != 0xFFFFFFFFu && (a & kShelfAlbum); }
+
+struct ShelfBook {
+    std::string path, title, creator, sort;
+    uint64_t key = 0, art = 0;
+    int64_t size = 0, mtime = 0;
+    uint8_t section = 0;
+};
+
+struct ShelfList {
+    std::vector<ShelfBook> books;
+
+    const ShelfBook* of(uint32_t album) const
+    {
+        size_t i = album & ~kShelfAlbum;
+        return shelf_album(album) && i < books.size() ? &books[i] : nullptr;
+    }
+    uint32_t find(uint64_t key) const
+    {
+        for (size_t i = 0; i < books.size(); i++)
+            if (books[i].key == key)
+                return kShelfAlbum | (uint32_t)i;
+        return 0xFFFFFFFFu;
+    }
+};
+
+struct BookGrid {
+    std::shared_ptr<const ShelfList> shelf;
+    std::vector<uint32_t> ids;
+    std::vector<uint8_t> sections;
+};
+
+inline std::string shelf_sub(const ShelfBook& b) { return b.creator.empty() ? "EPUB" : "EPUB, " + b.creator; }
+
+struct BookToc {
+    struct Row {
+        uint32_t at = 0, len = 0, spine = 0;
+    };
+    uint64_t key = 0;
+    std::string pool;
+    std::vector<Row> rows;
+
+    std::string label(size_t i) const
+    {
+        const Row& r = rows[i];
+        return r.len ? pool.substr(r.at, r.len) : "chapter " + std::to_string(i + 1);
+    }
+};
+
 enum class ShelfGot : uint8_t { Done, Run, Room, Stopped, Off };
 enum class ShelfStop : uint8_t { Go, End, Quit };
 
@@ -32,6 +84,7 @@ public:
 };
 
 std::vector<uint8_t> shelf_bytes(const std::vector<ShelfRow>& rows, const std::string& rules);
+std::string shelf_name(const ShelfRow& r);
 bool load_shelf(const std::string& dir, const std::string& rules, std::vector<ShelfRow>& out);
 
 }

@@ -562,9 +562,23 @@ void ReaderPage::stand()
     stand_ = true;
 }
 
+void ReaderPage::toc(BookToc& out) const
+{
+    const BookModel& m = src_->model();
+    out.rows.reserve(m.tocs ? m.tocs : m.spines);
+    for (uint32_t i = 0; i < m.tocs; i++) {
+        std::string_view label = pool_str(m, m.toc[i].label);
+        out.rows.push_back({(uint32_t)out.pool.size(), (uint32_t)label.size(), m.toc[i].spine});
+        out.pool.append(label);
+    }
+    for (uint32_t i = 0; !m.tocs && i < m.spines; i++)
+        if (linear(i))
+            out.rows.push_back({0, 0, i});
+}
+
 void ReaderPage::show(uint32_t spine)
 {
-    if (!opened_ || failed_ || spine >= src_->model().spines)
+    if (!opened_ || failed_ || (spine != kReadNone && spine >= src_->model().spines))
         return;
     seek_item_ = spine;
     seek_text_ = 0;

@@ -15,6 +15,7 @@
 #include "../gfx/wrap.h"
 #include "../lib/index.h"
 #include "../lib/scan.h"
+#include "../lib/shelf.h"
 #include "list.h"
 #include "marks.h"
 #include "pagemove.h"
@@ -74,9 +75,10 @@ public:
     const Player* player = nullptr;
     int spot = -1;
     uint32_t spot_ms = 0;
-    int count() const override { return (int)tracks.size(); }
+    std::shared_ptr<const BookToc> toc;
+    int count() const override { return toc ? (int)toc->rows.size() : (int)tracks.size(); }
     void fill(int row, Row& out) const override;
-    uint64_t key(int row, int) const override { return s->track(tracks[row]).id >> 1; }
+    uint64_t key(int row, int) const override { return toc ? (uint64_t)row : s->track(tracks[row]).id >> 1; }
     bool find(uint64_t key, int& row, int& col) const override;
 };
 
@@ -728,7 +730,15 @@ public:
     uint32_t album() const { return album_; }
     uint64_t key() const { return key_; }
     bool book() const { return book_; }
-    const char* word() const { return book_ ? "books" : "albums"; }
+    bool epub() const { return shelf_album(album_); }
+    const char* word() const { return book_ || epub() ? "books" : "albums"; }
+    void set_shelf(std::shared_ptr<const ShelfList> s, int64_t now);
+    void set_toc(std::shared_ptr<const BookToc> t, int64_t now);
+    uint32_t toc_spine(int row) const
+    {
+        bool in = rows_.toc && row >= 0 && (size_t)row < rows_.toc->rows.size();
+        return in ? rows_.toc->rows[(size_t)row].spine : kNone;
+    }
     void spot_changed();
     bool spot_stale() const;
     Rect spot_tick();
@@ -762,7 +772,7 @@ public:
     pos64 text_rise() const;
     pos64 text_x() const;
     pos64 rows_top() const { return art_top() + art_side() + kept_u(tok::albumRowsGap); }
-    bool has_rings() const { return !rows_.tracks.empty(); }
+    bool has_rings() const { return epub() || !rows_.tracks.empty(); }
     int ring_top_px() const { return px64((pos64)kept_u(tok::albumRowsTop) - list_.top()) + list_.view_px(); }
     pos64 ring_bottom() const { return (pos64)list_.top() - list_.offset(); }
     pos64 ring_fade_start() const
@@ -860,6 +870,8 @@ private:
     uint32_t spot_left(int row, uint32_t ms) const;
     void attach_rows(bool force);
     std::string head_line(bool title) const;
+    const ShelfBook* shelf_book() const { return shelf_ ? shelf_->of(album_) : nullptr; }
+    bool has_album() const { return shelf_book() || (snap_ && album_ < snap_->albums()); }
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     int lines_top() const;
     int lines_bottom() const;
@@ -879,6 +891,7 @@ private:
     int64_t touch_ms_ = 0;
     uint32_t spot_rev_ = 0;
     uint64_t key_ = 0;
+    std::shared_ptr<const ShelfList> shelf_;
     TrackRows rows_;
     ListView list_;
     RingRow rings_{kAlbumRingGlyphs, kAlbumRingX, 3, false};

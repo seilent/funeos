@@ -55,6 +55,8 @@ struct GenreList {
 
 std::shared_ptr<const GenreList> genre_list(const std::shared_ptr<const Snapshot>& s);
 
+std::shared_ptr<const BookGrid> book_grid(const Snapshot& s, std::shared_ptr<const ShelfList> shelf);
+
 constexpr uint32_t kVariousRow = kNone - 1;
 
 struct AlbumArtistList {
@@ -192,6 +194,7 @@ public:
     void set_books(bool on);
     std::shared_ptr<const PlaylistSet> take_playlists();
     std::shared_ptr<const std::vector<std::string>> take_eq_files();
+    std::shared_ptr<const ShelfList> take_shelf();
     bool take_done(ArtistKeys& out);
     std::shared_ptr<const Snapshot> take_area();
     bool take_area_news(AreaNews& out);
@@ -225,9 +228,10 @@ private:
     void relist(const std::shared_ptr<const Snapshot>& card, uint32_t gen);
     void publish_eq(std::vector<std::string> files, uint32_t gen);
     void shelf_load(bool area);
-    void shelf_watch(ScanOptions& so, bool area);
-    bool shelf_merge(bool area, const ScanOptions& so, ScanStats& st);
+    void shelf_watch(ScanOptions& so, bool area, uint32_t gen);
+    bool shelf_merge(bool area, uint32_t gen, const ScanOptions& so, ScanStats& st);
     bool shelf_save(bool area, bool wait);
+    void shelf_publish(uint32_t gen);
     ShelfRow* shelf_next(bool area);
     void shelf_read(bool area, uint32_t gen);
     void publish_index(const std::shared_ptr<const Snapshot>& s);
@@ -281,7 +285,7 @@ private:
     CardReq req_;
     std::string names_;
     std::vector<CardId> formatted_;
-    uint32_t card_gen_ = 0, lists_gen_ = 0, eq_gen_ = 0, asked_ = 0, answered_ = 0, not_read_n_ = 0, fails_ = 0;
+    uint32_t card_gen_ = 0, lists_gen_ = 0, eq_gen_ = 0, shelf_gen_ = 0, asked_ = 0, answered_ = 0, not_read_n_ = 0, fails_ = 0;
     uint32_t raw_faults_ = 0;
     std::string raw_card_;
     ScanStatus answer_ = ScanStatus::Done;
@@ -296,6 +300,7 @@ private:
         uint64_t seq = 0;
     };
     Shelf shelf_[2];
+    std::shared_ptr<const ShelfList> shelf_list_;
     int64_t shelf_at_ = 0, shelf_gap_ = 0;
     bool shelving_ = false, shelf_off_ = false;
     CardStore store_;

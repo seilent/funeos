@@ -276,16 +276,17 @@ private:
 class AlbumModel : public SectionModel {
 public:
     AlbumModel(std::shared_ptr<const Snapshot> s, const Playing* np, std::shared_ptr<const SearchHits> h = nullptr,
-               bool books = false)
-        : s_(std::move(s)), lit_(np)
+               std::shared_ptr<const BookGrid> books = nullptr)
+        : s_(std::move(s)), books_(std::move(books)), lit_(np)
     {
         std::fill(first_, first_ + kSectionCount, -1);
         int prev = -1;
-        uint32_t from = books ? s_->music_albums() : 0;
-        uint32_t n = h ? (uint32_t)h->albums.size() : books ? s_->albums() : s_->music_albums();
-        for (uint32_t i = from; i < n; i++) {
-            uint32_t a = h ? h->albums[i] : s_->album_order(i);
-            int sec = s_->album(a).section;
+        uint32_t n = h        ? (uint32_t)h->albums.size()
+                     : books_ ? (uint32_t)books_->ids.size()
+                              : s_->music_albums();
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t a = h ? h->albums[i] : books_ ? books_->ids[i] : s_->album_order(i);
+            int sec = section(a);
             if (sec != prev) {
                 if (first_[sec] < 0)
                     first_[sec] = (int)cells_.size();
@@ -313,6 +314,11 @@ public:
                 cell.sub.clear();
                 cell.album = kNone;
                 cell.accent = false;
+            } else if (const ShelfBook* b = epub(v)) {
+                cell.title = b->title;
+                cell.sub = shelf_sub(*b);
+                cell.album = v;
+                cell.accent = false;
             } else {
                 const LibAlbum& a = s_->album(v);
                 cell.title = s_->str(a.title);
@@ -328,7 +334,8 @@ public:
         uint32_t v = h.v;
         if (h.div)
             return kLetterKey | v;
-        return album_key(*s_, v) >> 1;
+        const ShelfBook* b = epub(v);
+        return (b ? b->key : album_key(*s_, v)) >> 1;
     }
     bool find(uint64_t key, int& row, int& col) const override
     {
@@ -348,7 +355,7 @@ public:
     {
         HubRow h = cells_[(size_t)row * kCols + col];
         uint32_t v = h.v;
-        return h.div ? (int)v : s_->album(v).section;
+        return h.div ? (int)v : section(v);
     }
     bool is_letter(int row, int col) const override
     {
@@ -367,7 +374,7 @@ public:
     bool tracks(int row, int col, std::vector<uint32_t>& out, uint32_t& start) const override
     {
         size_t i = (size_t)row * kCols + col;
-        if (row < 0 || col < 0 || i >= cells_.size() || cells_[i].div)
+        if (row < 0 || col < 0 || i >= cells_.size() || cells_[i].div || epub(cells_[i].v))
             return false;
         const LibAlbum& a = s_->album(cells_[i].v);
         out.clear();
@@ -379,7 +386,15 @@ public:
 
 private:
     static constexpr int kCols = kGrid.cols;
+    const ShelfBook* epub(uint32_t v) const { return books_ && books_->shelf ? books_->shelf->of(v) : nullptr; }
+    int section(uint32_t v) const
+    {
+        const ShelfBook* b = epub(v);
+        return b ? b->section : s_->album(v).section;
+    }
+
     std::shared_ptr<const Snapshot> s_;
+    std::shared_ptr<const BookGrid> books_;
     const Playing* lit_;
     std::vector<HubRow> cells_;
     int first_[kSectionCount];
@@ -714,6 +729,15 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::share
         show_folder(folder_, folders_->dir(folder_).child + (uint32_t)land, now);
 }
 
+void Hub::set_shelf(std::shared_ptr<const ShelfList> s, int64_t now)
+{
+    if (s == shelf_)
+        return;
+    shelf_ = std::move(s);
+    if (snap_)
+        build(now);
+}
+
 std::unique_ptr<SectionModel> Hub::artist_model(std::shared_ptr<const SearchHits> h) const
 {
     if (!h)
@@ -757,7 +781,7 @@ void Hub::build(int64_t now, const uint64_t* keys)
         next[kSearchAlbumPivot] = wrap_query(std::make_unique<AlbumModel>(snap_, &lit_, h));
         next[kSearchSongPivot] = wrap_query(std::make_unique<SongModel>(snap_, playing_, h));
     } else if (set_ == HubSet::Books) {
-        next[kAlbumPivot] = std::make_unique<AlbumModel>(snap_, &lit_, nullptr, true);
+        next[kAlbumPivot] = std::make_unique<AlbumModel>(snap_, &lit_, nullptr, book_grid(*snap_, shelf_));
     } else {
         next[kArtistPivot] = artist_model(nullptr);
         next[kAlbumPivot] = std::make_unique<AlbumModel>(snap_, &lit_);

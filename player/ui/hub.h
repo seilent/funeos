@@ -13,6 +13,7 @@
 #include "../lib/playlists.h"
 #include "../lib/search.h"
 #include "../lib/section.h"
+#include "../lib/shelf.h"
 #include "list.h"
 #include "marks.h"
 #include "playing.h"
@@ -126,6 +127,8 @@ public:
         dirty_ = true;
     }
     std::shared_ptr<const Snapshot> library() const { return snap_; }
+    void set_shelf(std::shared_ptr<const ShelfList> s, int64_t now);
+    const std::shared_ptr<const ShelfList>& shelf() const { return shelf_; }
     void set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now);
     void follow_list(const std::string& from, const std::string& to);
     void made_list(const std::string& source);
@@ -418,6 +421,7 @@ private:
     uint64_t keep_[kPivots] = {};
     bool kept_ = false;
     std::shared_ptr<const Snapshot> snap_;
+    std::shared_ptr<const ShelfList> shelf_;
     std::shared_ptr<const PlaylistSet> lists_;
     std::shared_ptr<const Folders> folders_;
     uint32_t folder_ = 0, hidden_ = kNone;

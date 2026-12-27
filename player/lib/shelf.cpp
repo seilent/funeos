@@ -61,7 +61,7 @@ struct Cut {
 
 bool path_ok(const std::string& p)
 {
-    return !p.empty() && p[0] != '/' && p.find('\0') == std::string::npos;
+    return p.size() > 5 && p[0] != '/' && p.find('\0') == std::string::npos;
 }
 
 bool row_get(Cut& c, ShelfRow& r)
@@ -98,6 +98,17 @@ std::vector<uint8_t> shelf_bytes(const std::vector<ShelfRow>& rows, const std::s
     }
     put(b, crc32(b.data(), b.size()));
     return b;
+}
+
+std::string shelf_name(const ShelfRow& r)
+{
+    if (!r.title.empty())
+        return r.title;
+    size_t slash = r.path.rfind('/');
+    std::string name = r.path.substr(slash == std::string::npos ? 0 : slash + 1);
+    name.resize(name.size() - 5);
+    char t[kShownMax];
+    return std::string(t, shown_cut(name.data(), name.size(), t, sizeof t));
 }
 
 bool load_shelf(const std::string& dir, const std::string& rules, std::vector<ShelfRow>& out)

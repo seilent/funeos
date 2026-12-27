@@ -1826,6 +1826,7 @@ public:
     }
     void set_reader(BookReader* r) { read_.set_source(r); }
     void read_book(const std::string& path, uint64_t size, int64_t mtime, int64_t now);
+    void set_shelf(std::shared_ptr<const ShelfList> s) { pending_shelf_ = std::move(s); }
     void read_news(int64_t now);
     bool read_settled();
 #if FD_DEVCTL
@@ -2852,7 +2853,7 @@ private:
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0, zone = 0, zone_country = -1;
         uint32_t index = kNone, slot = 0, start = 0, book = kNone, song = kNone;
-        uint64_t key = 0;
+        uint64_t key = 0, epub = 0;
         int lead = 0, mark = -1, tail = -1;
         std::vector<uint32_t> tracks;
         std::string title, source;
@@ -3470,6 +3471,14 @@ private:
     bool read_key(const Event& e, int64_t now);
     void open_read_sheet(int64_t now);
     void read_sheet_pick(int i, int64_t now);
+    bool shelf_due(int64_t now) const;
+    void shelf_tick(int64_t now);
+    const ShelfBook* contents_book() const;
+    bool contents_top() const;
+    void contents_tick(int64_t now, bool moving);
+    void read_go(int64_t ask);
+    bool epub_sheet(uint32_t album, SheetAsk& a) const;
+    void epub_sheet_pick(const std::string& verb, int64_t now);
     bool render_read(Canvas& c);
     Rect update_read(Canvas& c, int64_t now);
     bool read_dots(int64_t now) const;
@@ -9086,6 +9095,11 @@ private:
     bool read_push_ = false, read_shown_ = false, read_due_ = false, read_wake_ = false, read_owed_ = false,
          read_full_ = false, read_drew_ = false, read_drop_ = false;
     ReaderPage::News read_toast_ = ReaderPage::News::None;
+    static constexpr int64_t kReadIdle = -3, kReadStart = -2, kReadRing = -1;
+    std::shared_ptr<const ShelfList> shelf_, pending_shelf_;
+    uint64_t read_key_ = 0;
+    int64_t read_ask_ = kReadIdle;
+    bool contents_gone_ = false, read_toc_ = false;
     SvcSend* svc_send_ = nullptr;
     SvcArt* svc_art_ = nullptr;
     const SvcHistory* svc_hist_ = nullptr;

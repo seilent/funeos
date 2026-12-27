@@ -6899,8 +6899,10 @@ std::string fonts_dir();
     bool book_kana = kind == "bookpage" && f.size() > 2 && f[2] == "kana";
     bool jump_books = kind == "jump" && f.size() > 2 && f[2] == "books";
     bool style_books = kind == "style" && f.size() > 1 && f[1] == "audiobooks";
+    bool shelf_books =
+        kind == "reader" && f.size() > 2 && (f[2] == "grid" || f[2] == "contents" || f[2] == "booksheet");
     if ((kind == "bookkeys" || kind == "bookpage" || kind == "bookhist" || kind == "bookhome" || jump_books ||
-         style_books) &&
+         style_books || shelf_books) &&
         !shot_books(dirs.root, dirs.data, many, book_names, book_kana, shot_prefs.get().books)) {
         fprintf(stderr, "funeos: shot %s: the books under %s not written or scanned\n", kind.c_str(),
                 dirs.root.c_str());
@@ -9397,16 +9399,66 @@ std::string fonts_dir();
         };
         uint64_t size = (uint64_t)st.st_size;
         int64_t mtime = (int64_t)st.st_mtime;
-        acts.push_back({200,
-                        [&app, settle, book, size, mtime](int t) {
-                            app.read_book(book, size, mtime, t);
-                            settle(t);
-                        },
-                        false, true});
+        auto shelf = std::make_shared<ShelfList>();
+        const char* const shown[][2] = {{"Bright Rooms", "Ann Author"},
+                                        {"Tide Tables", ""},
+                                        {"\u591c\u306e\u898b\u672c", "\u898b\u672c \u592a\u90ce"}};
+        for (const auto& s : shown) {
+            ShelfBook b;
+            b.path = book;
+            b.title = s[0];
+            b.creator = s[1];
+            SectionKey k = section_key(b.title, false);
+            b.sort = k.sort;
+            b.section = (uint8_t)k.letter;
+            b.key = hash64(b.title);
+            b.size = (int64_t)size;
+            b.mtime = mtime;
+            shelf->books.push_back(std::move(b));
+        }
+        std::sort(shelf->books.begin(), shelf->books.end(),
+                  [](const ShelfBook& x, const ShelfBook& y) { return x.sort < y.sort; });
+        if (shelf_books)
+            acts.push_back({200, [&app, shelf](int) { app.set_shelf(shelf); }});
+        else
+            acts.push_back({200,
+                            [&app, settle, book, size, mtime](int t) {
+                                app.read_book(book, size, mtime, t);
+                                settle(t);
+                            },
+                            false, true});
         int at = 2000;
         fx w = canvas_w(), h = canvas_h();
         acts.push_back({at - 100, settle});
-        if (how == "chrome") {
+        if (shelf_books) {
+            at = knob(1000, 1) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1600;
+            acts.push_back({at, [&app, &broken, focus_tile](int t) {
+                                Hub& h = app.books_hub();
+                                const SectionModel* m = h.model();
+                                for (int r = 0; m && r < m->count(); r++)
+                                    for (int c = 0; c < m->cells(r); c++) {
+                                        Kind k;
+                                        uint32_t i;
+                                        if (m->item(r, c, k, i) && k == Kind::Album && shelf_album(i)) {
+                                            focus_tile(h, r, c, t);
+                                            return;
+                                        }
+                                    }
+                                fprintf(stderr, "funeos: shot reader: the books hub shows no epub tile\n");
+                                broken = true;
+                            }});
+            at += 200;
+            if (how == "contents") {
+                key(at, Ev::KnobSelect);
+                acts.push_back({at + 900, settle});
+                at += 1000;
+            } else if (how == "booksheet") {
+                acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+                at += 800;
+            }
+        } else if (how == "chrome") {
             tap(at, w / 2, h / 2);
             acts.push_back({at + 60, settle});
             at += 500;
@@ -9422,7 +9474,9 @@ std::string fonts_dir();
                 at += 1000;
             }
         } else if (how != "page") {
-            fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN reader:MS:page|chrome|sheet|turn|turns, not %s\n", how.c_str());
+            fprintf(stderr,
+                    "funeos: FUNEOS_SHOT_SCREEN reader:MS:page|chrome|sheet|turn|turns|grid|contents|booksheet, not %s\n",
+                    how.c_str());
             return 2;
         }
         end = at + num(1, 500);
@@ -24507,6 +24561,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 }
                 if (std::shared_ptr<const std::vector<std::string>> eq = library.take_eq_files())
                     app.eq_store().set_found(*eq);
+                if (std::shared_ptr<const ShelfList> shelf = library.take_shelf())
+                    app.set_shelf(std::move(shelf));
 #ifdef FD_READER
             } else if (fd == books.event_fd()) {
                 app.read_news(nms);

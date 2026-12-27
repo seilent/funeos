@@ -33,6 +33,7 @@ namespace {
 constexpr size_t kNewest = (size_t)(tok::history_rows >> 16);
 constexpr size_t kTouchedMax = 4096;
 constexpr uint32_t kShelfSaveRows = 32;
+constexpr uint64_t kShelfKeySalt = 0x73686c66626f6f6bull;
 constexpr int64_t kShelfGapMs = 1000, kShelfGapMaxMs = 60000;
 
 int64_t steady_ms()
@@ -433,6 +434,7 @@ void Library::card(const CardReq& r)
         raw_card_.clear();
         lists_.reset();
         eq_.reset();
+        shelf_list_.reset();
         done_ = ArtistKeys{};
         done_ready_ = false;
     }
@@ -591,6 +593,40 @@ std::shared_ptr<const std::vector<std::string>> Library::take_eq_files()
     return eq_gen_ == card_gen_ ? p : nullptr;
 }
 
+std::shared_ptr<const BookGrid> book_grid(const Snapshot& s, std::shared_ptr<const ShelfList> shelf)
+{
+    auto g = std::make_shared<BookGrid>();
+    size_t at = 0, n = shelf ? shelf->books.size() : 0;
+    g->ids.reserve(s.albums() - s.music_albums() + n);
+    auto put = [&g](uint32_t id, uint8_t section) {
+        g->ids.push_back(id);
+        g->sections.push_back(section);
+    };
+    auto epubs = [&](const std::string* before) {
+        for (; at < n && (!before || shelf->books[at].sort < *before); at++)
+            put(kShelfAlbum | (uint32_t)at, shelf->books[at].section);
+    };
+    for (uint32_t i = s.music_albums(); i < s.albums(); i++) {
+        uint32_t a = s.album_order(i);
+        if (at < n) {
+            std::string sort = section_key(s.str(s.album(a).title), false).sort;
+            epubs(&sort);
+        }
+        put(a, s.album(a).section);
+    }
+    epubs(nullptr);
+    g->shelf = std::move(shelf);
+    return g;
+}
+
+std::shared_ptr<const ShelfList> Library::take_shelf()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    std::shared_ptr<const ShelfList> p;
+    p.swap(shelf_list_);
+    return shelf_gen_ == card_gen_ ? p : nullptr;
+}
+
 void Library::publish_eq(std::vector<std::string> files, uint32_t gen)
 {
     std::vector<uint8_t> b = eq_files_bytes(files);
@@ -622,15 +658,15 @@ void Library::shelf_load(bool area)
     }
 }
 
-void Library::shelf_watch(ScanOptions& so, bool area)
+void Library::shelf_watch(ScanOptions& so, bool area, uint32_t gen)
 {
     if constexpr (board::kReader) {
         so.epubs_kept = shelf_[area].kept;
-        so.on_epubs = [this, area, &so](ScanStats& st) { return shelf_merge(area, so, st); };
+        so.on_epubs = [this, area, gen, &so](ScanStats& st) { return shelf_merge(area, gen, so, st); };
     }
 }
 
-bool Library::shelf_merge(bool area, const ScanOptions& so, ScanStats& st)
+bool Library::shelf_merge(bool area, uint32_t gen, const ScanOptions& so, ScanStats& st)
 {
     Shelf& b = shelf_[area];
     std::vector<SideFile> found;
@@ -668,8 +704,10 @@ bool Library::shelf_merge(bool area, const ScanOptions& so, ScanStats& st)
         pass(b.rows[at++]);
     b.rows = std::move(rows);
     b.dir = so.data_dir;
-    if (fresh || gone || !b.kept)
+    if (fresh || gone || !b.kept) {
         b.kept = shelf_save(area, true);
+        shelf_publish(gen);
+    }
     log_info("funeos: shelf%s %zu epub files, %zu new or changed, %zu gone\n", area ? " internal" : "", b.rows.size(),
              fresh, gone);
     return b.kept;
@@ -695,6 +733,41 @@ bool Library::shelf_save(bool area, bool wait)
         }
     }
     return true;
+}
+
+void Library::shelf_publish(uint32_t gen)
+{
+    if constexpr (board::kReader) {
+        auto list = std::make_shared<ShelfList>();
+        list->books.reserve(shelf_[0].rows.size() + shelf_[1].rows.size());
+        for (bool area : {false, true}) {
+            const ScanOptions& so = area ? area_o_ : o_;
+            for (const ShelfRow& r : shelf_[area].rows) {
+                ShelfBook b;
+                b.path = so.root + "/" + r.path;
+                b.title = shelf_name(r);
+                b.creator = r.creator;
+                SectionKey k = section_key(b.title, false);
+                b.sort = std::move(k.sort);
+                b.section = (uint8_t)k.letter;
+                b.key = hash64(so.rel_prefix + r.path, kShelfKeySalt);
+                b.art = r.art;
+                b.size = r.size;
+                b.mtime = r.mtime;
+                list->books.push_back(std::move(b));
+            }
+        }
+        std::stable_sort(list->books.begin(), list->books.end(),
+                         [](const ShelfBook& x, const ShelfBook& y) { return x.sort < y.sort; });
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            if (gen != card_gen_)
+                return;
+            shelf_list_ = std::move(list);
+            shelf_gen_ = gen;
+        }
+        signal_fd(efd_);
+    }
 }
 
 ShelfRow* Library::shelf_next(bool area)
@@ -739,8 +812,10 @@ void Library::shelf_read(bool area, uint32_t gen)
     }
     b.failed += got == ShelfGot::Run || row->state == ShelfState::Slow;
     bool more = shelf_next(area) != nullptr;
-    if (b.unsaved && (!more || b.unsaved >= kShelfSaveRows))
+    if (b.unsaved && (!more || b.unsaved >= kShelfSaveRows)) {
         shelf_save(area, false);
+        shelf_publish(gen);
+    }
     if (more)
         return;
     log_event("funeos: shelf%s read, %u books, %u refused, %u for the next start\n", area ? " internal" : "", b.ok,
@@ -1004,6 +1079,7 @@ std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t ge
     }
     signal_fd(efd_);
     shelf_load(false);
+    shelf_publish(gen);
     std::shared_ptr<const Snapshot> s;
     if (known) {
         boot_gate("load");
@@ -1114,7 +1190,7 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
 {
     found_ = 0;
     ScanStats st;
-    shelf_watch(so, true);
+    shelf_watch(so, true, gen);
     std::shared_ptr<const Snapshot> next = scan_library(so, area_, persist_, &found_, st);
     std::string of = so.partial ? " of " + std::to_string(so.touched.size()) + " paths" : "";
     log_info("funeos: scan internal%s %s: %u tracks, %u parsed, %u reused, %u removed, %u not read in %lld ms, peak "
@@ -1205,6 +1281,7 @@ void Library::mount_card(const std::string& names, uint32_t gen, std::shared_ptr
     store_.prune(dir_);
     if (adopted || id_.fs.empty())
         shelf_load(false);
+    shelf_publish(gen);
     if (adopted) {
         std::string err;
         std::shared_ptr<const Snapshot> s = Snapshot::load(dir_, &err);
@@ -1234,6 +1311,7 @@ void Library::run()
     if (!cards_) {
         dir_ = o_.data_dir;
         shelf_load(false);
+        shelf_publish(0);
         cur = Snapshot::load(o_.data_dir, &err);
         if (cur) {
             log_event("funeos: library %u tracks from %s\n", cur->tracks(), o_.data_dir.c_str());
@@ -1244,6 +1322,7 @@ void Library::run()
     }
     if (area_on_) {
         shelf_load(true);
+        shelf_publish(card_gen());
         area_ = Snapshot::load(area_o_.data_dir, &err, area_o_.rel_prefix);
         if (area_)
             log_event("funeos: library %u internal tracks from %s\n", area_->tracks(), area_o_.data_dir.c_str());
@@ -1433,7 +1512,7 @@ void Library::run()
                 publish_artists(v);
         };
         ScanStats st;
-        shelf_watch(so, false);
+        shelf_watch(so, false, gen);
         std::shared_ptr<const Snapshot> next = scan_library(so, cur, persist_, &found_, st);
         if (st.raw_failed)
             raw_fails_ = st.raw_fails;

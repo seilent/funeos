@@ -8,6 +8,7 @@
 
 #include "../core/event.h"
 #include "../gfx/flow.h"
+#include "../lib/shelf.h"
 #include "../read/owner.h"
 #include "rows.h"
 #include "size.h"
@@ -139,6 +140,9 @@ public:
     void close();
     void set_bottom(int bottom);
     bool live() const { return gen_ != 0; }
+    bool opened() const { return opened_; }
+    bool failed() const { return failed_; }
+    void toc(BookToc& out) const;
     bool ready() const { return opened_ && !failed_ && slot_[shown_].laid; }
     News news();
     bool work(bool idle);

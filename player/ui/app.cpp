@@ -8223,6 +8223,8 @@ void App::books_tick(int64_t now)
     if (!lib && mounted_or_changing())
         return;
     uint32_t n = books_on() && lib ? lib->albums() - lib->music_albums() : 0;
+    if (books_on() && lib && shelf_)
+        n += (uint32_t)shelf_->books.size();
     if (lib && n != books_seen_ && card_mounted() && lib_ready_ && persist_ && !home_record_.empty() &&
         (!card_gen_ || lib_gen_ >= card_gen_())) {
         books_seen_ = n;
@@ -8274,7 +8276,7 @@ void App::feature_tick(int64_t now)
     if (link_)
         link_->set_playlists(lists);
     bool list_page = in_stack(PageId::List) && !(favs_ && list_page_.source() == favs_->list().source);
-    bool book_page = in_stack(PageId::Album) && album_.book();
+    bool book_page = in_stack(PageId::Album) && (album_.book() || album_.epub());
     bool book_col = in_stack(PageId::AlbumCol) && albcol_.books();
     PageId t = top();
     bool closing = phase_ == Phase::Page &&
@@ -8494,6 +8496,7 @@ void App::item_open(PageId id, int64_t now)
     if (id == PageId::Books) {
         if (books_hub_.library() != hub_.library())
             books_hub_.set_library(hub_.library(), now);
+        books_hub_.set_shelf(shelf_, now);
         books_hub_.open_first(now);
     }
 }
@@ -9982,7 +9985,7 @@ uint32_t App::entry_index(const StackEntry& e) const
     for (uint32_t i = 0; lib && i < lib->albums(); i++)
         if (album_key(*lib, i) == e.key)
             return i;
-    return kNone;
+    return shelf_ ? shelf_->find(e.key) : kNone;
 }
 
 bool App::entry_found(const StackEntry& e, uint32_t& i) const
@@ -12835,6 +12838,18 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
     std::shared_ptr<const Snapshot> lib = hub_.library();
     std::vector<uint32_t> tracks;
     uint32_t start = 0;
+    if (&pg == &album_ && album_.epub() && a == DetailPage::Act::Play) {
+        uint32_t spine = album_.toc_spine(album_.pane().focus_row());
+        if (album_.on_rings())
+            read_go(kReadRing);
+        else if (spine != kNone)
+            read_go(spine);
+        return;
+    }
+    if (const ShelfBook* b = a == DetailPage::Act::PlayAlbum && shelf_ ? shelf_->of(pg.target()) : nullptr) {
+        read_book(b->path, b->size, b->mtime, now);
+        return;
+    }
     switch (a) {
     case DetailPage::Act::None:
         return;
@@ -12862,7 +12877,7 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
             }
             return;
         }
-        if (lib && pg.target() < lib->albums()) {
+        if (lib && (pg.target() < lib->albums() || shelf_album(pg.target()))) {
             if (!press_take(PageId::Album, (int)pg.target()))
                 album_.open(lib, pg.target(), player_, now);
             push_row_ = pg.pane().focus_row();
@@ -30507,7 +30522,7 @@ void App::read_news(int64_t now)
         if (n == ReaderPage::News::None)
             return;
         read_push_ = false;
-        if (in_stack(PageId::Read) || (move_.live() && pending_page_ == PageId::Read)) {
+        if (read_key_ || in_stack(PageId::Read) || (move_.live() && pending_page_ == PageId::Read)) {
             read_toast_ = n;
             return;
         }
@@ -30520,6 +30535,9 @@ void App::read_end(int64_t now)
 {
     if constexpr (board::kReader) {
         read_.close();
+        read_key_ = 0;
+        read_ask_ = kReadIdle;
+        read_toc_ = false;
         read_warm(now);
         uint16_t ids[kReadSlots];
         for (int s = 0; s < kReadSlots; s++)
@@ -30609,6 +30627,15 @@ void App::read_tick(int64_t now)
             read_drop_ = in_stack(PageId::Read);
             read_shown_ = read_shown_ && read_drop_;
         }
+        bool moving = move_.live() || pan_moving_ || pan_drag_;
+        contents_tick(now, moving);
+        if (read_toast_ != ReaderPage::News::None && read_key_ && contents_top() && over_ == Over::None && !moving) {
+            ReaderPage::News n = std::exchange(read_toast_, ReaderPage::News::None);
+            read_end(now);
+            pop_page(now);
+            toast_.show(now, "book", ReaderPage::word(n));
+            return;
+        }
         if (!read_.live()) {
             read_warm(now);
             return;
@@ -30616,9 +30643,10 @@ void App::read_tick(int64_t now)
         read_news(now);
         if (!read_.live())
             return;
-        bool moving = move_.live() || pan_moving_ || pan_drag_;
         bool here = phase_ == Phase::Page && !stack_.empty() && top() == PageId::Read;
-        if (read_shown_ && !moving && !in_stack(PageId::Read)) {
+        if (read_shown_ && !moving && !in_stack(PageId::Read) && read_key_ && !read_.failed()) {
+            read_shown_ = false;
+        } else if (read_shown_ && !moving && !in_stack(PageId::Read)) {
             read_end(now);
             read_shown_ = false;
             read_toast_ = ReaderPage::News::None;
@@ -30638,7 +30666,8 @@ void App::read_tick(int64_t now)
         int from = phase_ == Phase::Home || stack_.empty() ? -1 : (int)top();
         if (read_push_ && calm && (from != read_from_ || stack_.size() != read_depth_)) {
             read_push_ = false;
-            read_end(now);
+            if (!read_key_)
+                read_end(now);
             return;
         }
         bool still = calm && !lock_shown_ && !po_ && !saver_.visible(now) && !boot_logo_shown() && !animating(false);
@@ -30820,6 +30849,128 @@ bool App::read_key(const Event& e, int64_t now)
         return true;
     } else {
         return false;
+    }
+}
+
+bool App::epub_sheet(uint32_t album, SheetAsk& a) const
+{
+    const ShelfBook* b = shelf_ ? shelf_->of(album) : nullptr;
+    if (!b)
+        return false;
+    a.t.kind = Kind::Album;
+    a.t.named = true;
+    a.t.title = b->title;
+    a.t.epub = b->key;
+    a.verbs = {"read", "start over"};
+    if (style_on() || top() != PageId::Album)
+        a.verbs.push_back("contents");
+    return true;
+}
+
+void App::epub_sheet_pick(const std::string& verb, int64_t now)
+{
+    uint32_t album = shelf_ ? shelf_->find(sheet_.epub) : kNone;
+    if (album == kNone || verb.empty())
+        return;
+    const ShelfBook& b = *shelf_->of(album);
+    if (read_key_ == b.key)
+        read_go(verb == "read" ? kReadRing : kReadStart);
+    else
+        read_book(b.path, b.size, b.mtime, now);
+}
+
+bool App::shelf_due(int64_t now) const { return board::kReader && pending_shelf_ && library_due(now); }
+
+void App::shelf_tick(int64_t now)
+{
+    if constexpr (board::kReader) {
+        if (contents_gone_) {
+            radio_leave(PageId::Album, false, now);
+            radio_leave(PageId::Album, true, now);
+            contents_gone_ = in_stack(PageId::Album) && album_.album() == kNone;
+        }
+        if (!shelf_due(now))
+            return;
+        shelf_ = std::exchange(pending_shelf_, nullptr);
+        log_info("funeos: shelf taken, %zu epub files\n", shelf_->books.size());
+        books_hub_.set_shelf(shelf_, now);
+        bool held = album_.epub();
+        album_.set_shelf(shelf_, now);
+        contents_gone_ = held && !album_.epub() && in_stack(PageId::Album);
+        for (StackEntry& e : stack_)
+            if (e.id == PageId::Album && shelf_album(e.album))
+                e.album = shelf_->find(e.key);
+        if (in_stack(PageId::AlbumCol) && albcol_.books())
+            albcol_.set_library(books_hub_.library(), now);
+        turn_bump(TurnSite::Library);
+        page_full_ = true;
+    }
+}
+
+const ShelfBook* App::contents_book() const
+{
+    if (!shelf_ || !books_on() || style_on() || !in_stack(PageId::Album))
+        return nullptr;
+    return shelf_->of(album_.album());
+}
+
+bool App::contents_top() const
+{
+    return phase_ == Phase::Page && !stack_.empty() && top() == PageId::Album && contents_book();
+}
+
+void App::contents_tick(int64_t now, bool moving)
+{
+    if constexpr (board::kReader) {
+        const ShelfBook* b = contents_book();
+        bool reading = in_stack(PageId::Read) || read_push_;
+        if (read_key_ && (!b || b->key != read_key_) && !reading && !moving) {
+            read_end(now);
+            read_shown_ = false;
+            read_toast_ = ReaderPage::News::None;
+        }
+        bool in = b && !moving && !storage_ && !off_ && !read_drop_ && !read_key_ && !read_.live() && !reading &&
+                  (card_mounted() || (*board::kUserArea && in_dir(board::kUserArea, b->path)));
+        if (in) {
+            read_key_ = b->key;
+            read_shown_ = false;
+            read_toast_ = ReaderPage::News::None;
+            if (read_.can_open())
+                read_.open(b->path, (uint64_t)b->size, b->mtime);
+            else
+                read_toast_ = ReaderPage::News::Busy;
+        }
+        if (!read_key_ || !read_.opened() || read_.failed() || !b)
+            return;
+        if (!read_toc_) {
+            auto t = std::make_shared<BookToc>();
+            t->key = read_key_;
+            read_.toc(*t);
+            read_toc_ = true;
+            album_.set_toc(std::move(t), now);
+        }
+        if (read_ask_ != kReadIdle && !reading)
+            read_go(std::exchange(read_ask_, kReadIdle));
+    }
+}
+
+void App::read_go(int64_t ask)
+{
+    if constexpr (board::kReader) {
+        if (read_push_ || in_stack(PageId::Read) || !read_key_ || read_.failed())
+            return;
+        if (!read_.opened()) {
+            read_ask_ = ask;
+            return;
+        }
+        if (ask != kReadRing)
+            read_.show(ask == kReadStart ? kReadNone : (uint32_t)ask);
+        read_push_ = true;
+        read_from_ = phase_ == Phase::Home || stack_.empty() ? -1 : (int)top();
+        read_depth_ = stack_.size();
+        read_shown_ = false;
+        read_wait_at_ = -1;
+        read_band_ = BusyBand{};
     }
 }
 
@@ -31359,7 +31510,11 @@ bool App::sheet_find(SheetAsk& a)
         if (!np_line(np_line_hold_, k, idx) || !library_sheet(k, idx, t))
             return false;
     } else if (hub_page(top())) {
-        if (!hub.target(k, idx) || !library_sheet(k, idx, t))
+        if (!hub.target(k, idx))
+            return false;
+        if (k == Kind::Album && shelf_album(idx))
+            return epub_sheet(idx, a);
+        if (!library_sheet(k, idx, t))
             return false;
         if (k == Kind::Song) {
             uint32_t start = 0;
@@ -31384,8 +31539,14 @@ bool App::sheet_find(SheetAsk& a)
         if (!history_.row_target(k, idx) || !library_sheet(k, idx, t))
             return false;
     } else if (top() == PageId::AlbumCol) {
-        if (!albcol_.row_target(k, idx) || !library_sheet(k, idx, t))
+        if (!albcol_.row_target(k, idx))
             return false;
+        if (shelf_album(idx))
+            return epub_sheet(idx, a);
+        if (!library_sheet(k, idx, t))
+            return false;
+    } else if (top() == PageId::Album && album_.epub()) {
+        return epub_sheet(album_.album(), a);
     } else if (top() == PageId::Album) {
         std::vector<uint32_t> rows;
         uint32_t start = 0;
@@ -33686,6 +33847,15 @@ void App::accept_menu(int64_t now, bool knob)
             read_sheet_pick(menu_.focus(), now);
             return;
         }
+    if (over_ == Over::Sheet && sheet_.epub) {
+        int i = menu_.focus();
+        std::string verb = i >= 0 && i < (int)sheet_verbs_.size() ? sheet_verbs_[(size_t)i] : std::string();
+        if (verb != "contents") {
+            close_overlay(now);
+            epub_sheet_pick(verb, now);
+            return;
+        }
+    }
     int i = menu_.focus();
     PageId to = PageId::Hub;
     uint32_t idx = kNone;
@@ -40468,6 +40638,7 @@ void App::tick_at(int64_t now, bool frame_only)
         }
         home_rows_replay(now);
         stream_tick(now);
+        shelf_tick(now);
         books_tick(now);
         radio_tick(now);
         hold_word_tick(now);
@@ -44697,6 +44868,8 @@ const char* App::library_term() const
 {
     if ((pending_ || pending_artists_) && library_due(now_))
         return "(pending_ || pending_artists_) && library_due(now_)";
+    if (shelf_due(now_))
+        return "shelf_due(now_)";
     return nullptr;
 }
 
@@ -54077,14 +54250,15 @@ void App::move_prepare(int item, int row, int64_t now)
     int key = row;
     if (id == PageId::Artist || id == PageId::AlbumCol) {
         uint32_t a = id == PageId::Artist ? artist_.album_at(row) : albcol_.album_at(row);
-        if (a == kNone || !lib || a >= lib->albums())
+        bool epub = shelf_album(a);
+        if (a == kNone || !lib || (!epub && a >= lib->albums()))
             return;
         to = PageId::Album;
         key = (int)a;
         bool cover = has_cover(a);
         leave = id == PageId::Artist && !cover;
         lift = false;
-        text = lib_book(lib.get(), a) ? "books" : "albums";
+        text = epub || lib_book(lib.get(), a) ? "books" : "albums";
         hs = role::albumHeader.std_style();
         if constexpr (Backend::kWarm)
             if (!in_stack(to)) {
@@ -55102,6 +55276,11 @@ bool App::sheet_push(int item, PageId& to, uint32_t& idx) const
         to = PageId::List;
         idx = 0;
         return true;
+    }
+    if (verb == "contents" && sheet_.epub && shelf_) {
+        to = PageId::Album;
+        idx = shelf_->find(sheet_.epub);
+        return idx != kNone;
     }
     if ((verb == "open album" || verb == "open book") && sheet_.kind == Kind::Album && sheet_.index < lib->albums()) {
         to = PageId::Album;
@@ -57810,7 +57989,7 @@ void App::albcol_remap(const AlbumMoves& moves)
 {
     std::shared_ptr<const Snapshot> old = hub_.library();
     for (StackEntry& e : stack_) {
-        if (e.album == kNone)
+        if (e.album == kNone || shelf_album(e.album))
             continue;
         uint64_t key = old && e.album < old->albums() ? album_key(*old, e.album) : 0;
         for (const auto& mv : moves)

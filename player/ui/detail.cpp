@@ -263,6 +263,12 @@ void TrackRows::fill(int row, Row& out) const
 {
     if (row < 0 || row >= count())
         return;
+    if (toc) {
+        out.kind = Row::Item;
+        out.lib_sub = true;
+        out.primary = toc->label((size_t)row);
+        return;
+    }
     const LibTrack& t = s->track(tracks[row]);
     out.kind = Row::Item;
     out.song = mode == Mode::Artist;
@@ -1437,13 +1443,18 @@ void AlbumPage::load(uint32_t album)
     rows_.s = snap_;
     rows_.mode = TrackRows::Mode::Album;
     rows_.tracks.clear();
-    if (snap_ && album < snap_->albums()) {
+    const ShelfBook* b = shelf_book();
+    if (!b || !rows_.toc || rows_.toc->key != b->key)
+        rows_.toc = b ? std::make_shared<BookToc>() : nullptr;
+    if (b) {
+        key_ = b->key;
+    } else if (snap_ && album < snap_->albums()) {
         const LibAlbum& a = snap_->album(album);
         for (uint32_t k = 0; k < a.count; k++)
             rows_.tracks.push_back(snap_->album_track(a.first + k));
         key_ = album_key(*snap_, album);
     }
-    rings_.count = book_ ? 2 : 3;
+    rings_.count = b ? 1 : book_ ? 2 : 3;
     rings_.ring = std::min(rings_.ring, rings_.count - 1);
     find_spot();
 }
@@ -1532,13 +1543,14 @@ void AlbumPage::attach_rows(bool force)
 
 std::string AlbumPage::head_line(bool title) const
 {
-    if (!snap_ || album_ >= snap_->albums())
+    if (!has_album())
         return {};
-    const LibAlbum& a = snap_->album(album_);
+    const ShelfBook* b = shelf_book();
+    std::string text = b ? (title ? b->title : b->creator.empty() ? "unknown author" : b->creator)
+                         : snap_->str(title ? snap_->album(album_).title : snap_->album(album_).artist);
     Scope scope(Fit::Std, "album.block");
     int room64 = px(canvas_w() - tok::edge) * 64 - to64(kAlbum.docks ? kDockX : kAlbum.text_x);
-    return one_line(fonts_, (title ? role::npAlbum : role::npArtist).style(), snap_->str(title ? a.title : a.artist),
-                    room64);
+    return one_line(fonts_, (title ? role::npAlbum : role::npArtist).style(), text, room64);
 }
 
 void AlbumPage::open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now, uint32_t track)
@@ -1577,8 +1589,8 @@ void AlbumPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
 {
     uint64_t key = list_.focus_key();
     snap_ = std::move(s);
-    uint32_t found = kNone;
-    for (uint32_t i = 0; snap_ && i < snap_->albums(); i++)
+    uint32_t found = epub() && shelf_ ? shelf_->find(key_) : kNone;
+    for (uint32_t i = 0; !epub() && snap_ && i < snap_->albums(); i++)
         if (album_key(*snap_, i) == key_) {
             found = i;
             break;
@@ -1588,6 +1600,27 @@ void AlbumPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
     list_.reset_model(&rows_, now, key);
     if (!has_rings())
         rings_.on = false;
+    dirty_ = true;
+}
+
+void AlbumPage::set_shelf(std::shared_ptr<const ShelfList> s, int64_t now)
+{
+    uint64_t key = list_.focus_key();
+    shelf_ = std::move(s);
+    if (!epub())
+        return;
+    load(shelf_ ? shelf_->find(key_) : kNone);
+    attach_rows(false);
+    list_.reset_model(&rows_, now, key);
+    dirty_ = true;
+}
+
+void AlbumPage::set_toc(std::shared_ptr<const BookToc> t, int64_t now)
+{
+    if (!epub() || !t || t->key != key_)
+        return;
+    rows_.toc = std::move(t);
+    list_.reset_model(&rows_, now, 0);
     dirty_ = true;
 }
 
@@ -1653,7 +1686,7 @@ Rect AlbumPage::art_rect() const
 
 const Image* AlbumPage::art_image() const
 {
-    return snap_ && album_ < snap_->albums() ? tiles_.peek(album_, std_px(tok::tileL)) : nullptr;
+    return has_album() ? tiles_.peek(album_, std_px(tok::tileL)) : nullptr;
 }
 
 const Image* AlbumPage::art_tile(bool& shown, bool large_first)
@@ -1662,7 +1695,7 @@ const Image* AlbumPage::art_tile(bool& shown, bool large_first)
     if (no_art_)
         return nullptr;
     int side = art_side_px();
-    bool ok = snap_ && album_ < snap_->albums();
+    bool ok = has_album();
     int grid = std_px(kGridTile), large = std_px(tok::tileL);
     const Image* img = ok && !large_first && side <= grid ? tiles_.get(album_, grid) : nullptr;
     if (!img && ok)
@@ -1683,7 +1716,7 @@ void AlbumPage::draw_art(Canvas& c)
     if (!shown)
         return;
     int grid = std_px(kGridTile), want = side <= grid ? grid : std_px(tok::tileL);
-    if (!twin_ && snap_ && album_ < snap_->albums())
+    if (!twin_ && has_album())
         for (int s : {grid, std_px(tok::tileL)})
             art_cells_.push_back(
                 {Rect{ax, ay, ax + side, ay + side}, s, album_, {}, !img || (s == want && img->w != want)});
@@ -2083,7 +2116,7 @@ bool AlbumPage::paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, const
 int AlbumPage::playing_row() const
 {
     int n = rows_.count();
-    for (int r = 0; rows_.player && r < n; r++)
+    for (int r = 0; rows_.player && !rows_.toc && r < n; r++)
         if (rows_.player->track() == rows_.tracks[(size_t)r])
             return r;
     return -1;
@@ -2174,8 +2207,7 @@ void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cover
     }
     draw_header(c);
     draw_art(c);
-    int n = rows_.count();
-    if (n == 0)
+    if (!has_rings())
         return;
     prof::Scope ps(prof::AlbRows);
     Rect keep = c.clip();
@@ -2223,6 +2255,8 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
             rings_.turn(rings_.ring + 1, key_held_, now);
             list_.to_top(now);
         } else if (rings_.on) {
+            if (!rows_.count())
+                return Act::None;
             rings_.on = false;
             list_.set_focus(0, 0, now, false);
             list_.ensure_visible(now);

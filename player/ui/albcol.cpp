@@ -268,7 +268,8 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     if (cell.album != hidden_)
         draw_ring(c, "play", side - px(tok::albcolRingInset), top + px(tok::albcolRingDrop), ring, focused,
                   lit ? list_.press_look(row, 0, now) : 0);
-    if (!snap_ || cell.album >= snap_->albums())
+    bool epub = shelf_album(cell.album);
+    if (!snap_ || (!epub && cell.album >= snap_->albums()))
         return;
     int tx = side + px(tok::albcolTextGap), right = px(canvas_w() - tok::edge);
     Rect clip{tx, top, right, top + side};
@@ -292,7 +293,7 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     int line = base + px(tok::albcolArtistPitch);
     put(as, cell.sub, line);
     size_t na = nr;
-    const LibAlbum& a = snap_->album(cell.album);
+    const LibAlbum a = epub ? LibAlbum{} : snap_->album(cell.album);
     int tail = tok::albcolTrackTail ? fonts_.descent(ks.px) : 0;
     int y = line + px(tok::albcolTrackDrop), bottom = top + side - tail;
     for (uint32_t k = 0; k < a.count && y <= bottom; k++, y += px(tok::albcolTrackPitch))
@@ -318,12 +319,15 @@ void AlbumColPage::warm_rows(int r0, int r1, std::vector<WarmText>& out) const
         Row row;
         rows_.fill(r, row);
         const Cell& cell = row.cells[0];
-        if (cell.letter || !snap_ || cell.album >= snap_->albums())
+        bool epub = shelf_album(cell.album);
+        if (cell.letter || !snap_ || (!epub && cell.album >= snap_->albums()))
             continue;
         warm_add(out, role::albcolTitle.style(), cell.title);
         warm_add(out, role::albcolArtist.style(), cell.sub);
         if (!cell.title.empty() && tiles_.album_cover(cell.album, px(tok::tileL)) != CoverTile::Ready)
             out.push_back({role::boxCaptionLib.style(), cell.title, 0, Dir::Auto, true});
+        if (epub)
+            continue;
         const LibAlbum& a = snap_->album(cell.album);
         for (uint32_t k = 0; k < std::min(a.count, most); k++)
             warm_add(out, role::sectionLabel.style(), snap_->str(snap_->track(snap_->album_track(a.first + k)).title));

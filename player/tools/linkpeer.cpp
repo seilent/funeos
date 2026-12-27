@@ -10,6 +10,7 @@
 #include <poll.h>
 #include <string>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <vector>
@@ -32,6 +33,7 @@ constexpr uint64_t kRich = 1ull << pr::feature::settings | 1ull << pr::feature::
 constexpr size_t kStatementCap = 4096, kShaBytes = 32, kTrailerBytes = 12;
 constexpr int64_t kBusyRetryMs = 5000;
 constexpr int kBusyTries = 60;
+constexpr int64_t kBookStateMs = 120000;
 
 int64_t mono_ms()
 {
@@ -477,23 +479,35 @@ bool hex_bytes(const char* s, Bytes& out)
     return true;
 }
 
-bool aborted(const Frame& f, uint32_t at)
+struct Kind {
+    const char* name;
+    uint8_t begin, data, end, abort;
+};
+constexpr Kind kPkg{"PKG", m::PKG_BEGIN, m::PKG_DATA, m::PKG_END, m::PKG_ABORT};
+constexpr Kind kBook{"BOOK", m::BOOK_BEGIN, m::BOOK_DATA, m::BOOK_END, m::BOOK_ABORT};
+static_assert(tg::PKG_BEGIN_reply::offset == tg::BOOK_BEGIN_reply::offset &&
+                  tg::PKG_DATA::offset == tg::BOOK_DATA::offset && tg::PKG_DATA::data == tg::BOOK_DATA::data &&
+                  tg::PKG_END::sha == tg::BOOK_END::sha && tg::PKG_ABORT::offset == tg::BOOK_ABORT::offset &&
+                  tg::PKG_ABORT::code == tg::BOOK_ABORT::code && pr::pkgChunk == pr::bookChunk,
+              "a book goes over the link as a package does");
+
+bool aborted(const Kind& k, const Frame& f, uint32_t at)
 {
-    if (f.type != m::PKG_ABORT)
+    if (f.type != k.abort)
         return false;
-    printf("linkpeer: PKG_ABORT at %llu code %llu, sent to %u\n",
+    printf("linkpeer: %s_ABORT at %llu code %llu, sent to %u\n", k.name,
            (unsigned long long)num(f.body, tg::PKG_ABORT::offset), (unsigned long long)num(f.body, tg::PKG_ABORT::code),
            at);
     return true;
 }
 
-int pkg_begin(Peer& p, const Bytes& body, const char* path, uint16_t& seq, uint64_t& off)
+int push_begin(Peer& p, const Kind& k, const Bytes& body, const char* path, uint16_t& seq, uint64_t& off)
 {
     Frame f;
     for (int tries = 1;; tries++) {
         uint16_t s = ++seq;
-        if (!p.send(m::PKG_BEGIN, kWant, s, body) || !p.reply(m::PKG_BEGIN, s, f, mono_ms() + 15000)) {
-            fprintf(stderr, "linkpeer: PKG_BEGIN %s got no reply\n", path);
+        if (!p.send(k.begin, kWant, s, body) || !p.reply(k.begin, s, f, mono_ms() + 15000)) {
+            fprintf(stderr, "linkpeer: %s_BEGIN %s got no reply\n", k.name, path);
             return 1;
         }
         if (!(f.flags & kError)) {
@@ -501,7 +515,7 @@ int pkg_begin(Peer& p, const Bytes& body, const char* path, uint16_t& seq, uint6
             return 0;
         }
         uint64_t code = num(f.body, tg::error::code);
-        printf("linkpeer: PKG_BEGIN %s try %d of %d code %llu '%s' tag %s\n", path, tries, kBusyTries,
+        printf("linkpeer: %s_BEGIN %s try %d of %d code %llu '%s' tag %s\n", k.name, path, tries, kBusyTries,
                (unsigned long long)code, text(f.body, tg::error::text).c_str(), tags(f.body).c_str());
         fflush(stdout);
         if (code != pr::err::busy)
@@ -514,24 +528,19 @@ int pkg_begin(Peer& p, const Bytes& body, const char* path, uint16_t& seq, uint6
     }
 }
 
-int push(Peer& p, const Frame& hello, const char* path, const Bytes& sha, const std::string& st, uint32_t size,
-         uint32_t limit, uint16_t& seq)
+int push(Peer& p, const Kind& k, const Bytes& begin, const char* path, const Bytes& sha, uint32_t size, uint32_t limit,
+         uint16_t& seq)
 {
-    Writer w;
-    w.str(tg::PKG_BEGIN::board, text(hello.body, tg::HELLO_reply::board))
-        .u32(tg::PKG_BEGIN::size, size)
-        .raw(tg::PKG_BEGIN::sha, sha.data(), sha.size())
-        .str(tg::PKG_BEGIN::sig, st);
     uint64_t off = 0;
-    int rc = pkg_begin(p, w.b, path, seq, off);
+    int rc = push_begin(p, k, begin, path, seq, off);
     if (rc)
         return rc;
     if (off > size) {
-        fprintf(stderr, "linkpeer: PKG_BEGIN %s offset %llu over %u\n", path, (unsigned long long)off, size);
+        fprintf(stderr, "linkpeer: %s_BEGIN %s offset %llu over %u\n", k.name, path, (unsigned long long)off, size);
         return 4;
     }
     uint32_t at = (uint32_t)off, sent = 0;
-    printf("linkpeer: PKG_BEGIN %s offset %u of %u\n", path, at, size);
+    printf("linkpeer: %s_BEGIN %s offset %u of %u\n", k.name, path, at, size);
     FILE* in = fopen(path, "rb");
     if (!in || fseek(in, (long)at, SEEK_SET) != 0) {
         fprintf(stderr, "linkpeer: %s not read from %u: %s\n", path, at, strerror(errno));
@@ -552,15 +561,15 @@ int push(Peer& p, const Frame& hello, const char* path, const Bytes& sha, const 
         }
         Writer d;
         d.u32(tg::PKG_DATA::offset, at).raw(tg::PKG_DATA::data, buf.data(), n);
-        if (!p.send(m::PKG_DATA, 0, ++seq, d.b)) {
-            fprintf(stderr, "linkpeer: PKG_DATA at %u not sent: %s\n", at, strerror(errno));
+        if (!p.send(k.data, 0, ++seq, d.b)) {
+            fprintf(stderr, "linkpeer: %s_DATA at %u not sent: %s\n", k.name, at, strerror(errno));
             fclose(in);
             return 1;
         }
         at += n;
         sent += n;
         for (int64_t until = mono_ms() + 1; p.next(f, until);)
-            if (aborted(f, at)) {
+            if (aborted(k, f, at)) {
                 fclose(in);
                 return 6;
             }
@@ -569,30 +578,80 @@ int push(Peer& p, const Frame& hello, const char* path, const Bytes& sha, const 
     if (limit) {
         p.shut();
         for (int64_t until = mono_ms() + 10000; p.next(f, until);)
-            if (aborted(f, at))
+            if (aborted(k, f, at))
                 return 6;
-        printf("linkpeer: stopped at %u after %u bytes, no PKG_END\n", at, sent);
+        printf("linkpeer: stopped at %u after %u bytes, no %s_END\n", at, sent, k.name);
         return 3;
     }
     Writer e;
     e.raw(tg::PKG_END::sha, sha.data(), sha.size());
     uint16_t s = ++seq;
     std::vector<Frame> pushes;
-    if (!p.send(m::PKG_END, kWant, s, e.b) || !p.reply(m::PKG_END, s, f, mono_ms() + 60000, &pushes)) {
-        fprintf(stderr, "linkpeer: PKG_END %s got no reply\n", path);
+    if (!p.send(k.end, kWant, s, e.b) || !p.reply(k.end, s, f, mono_ms() + 60000, &pushes)) {
+        fprintf(stderr, "linkpeer: %s_END %s got no reply\n", k.name, path);
         return 1;
     }
     for (const Frame& x : pushes)
-        if (aborted(x, at))
+        if (aborted(k, x, at))
             return 6;
     if (f.flags & kError) {
         uint64_t code = num(f.body, tg::error::code);
-        printf("linkpeer: PKG_END %s code %llu '%s' tag %s\n", path, (unsigned long long)code,
+        printf("linkpeer: %s_END %s code %llu '%s' tag %s\n", k.name, path, (unsigned long long)code,
                text(f.body, tg::error::text).c_str(), tags(f.body).c_str());
         return code == pr::err::busy ? 5 : 7;
     }
-    printf("linkpeer: PKG_END %s stored, %u bytes\n", path, size);
+    std::string where;
+    if (k.end == m::BOOK_END)
+        where = ", path '" + text(f.body, tg::BOOK_END_reply::path) + "' internal " +
+                std::to_string(num(f.body, tg::BOOK_END_reply::internal));
+    printf("linkpeer: %s_END %s stored, %u bytes%s\n", k.name, path, size, where.c_str());
     return 0;
+}
+
+int book(Peer& p, const Frame& hello, const char* path, const Bytes& sha, uint32_t limit, uint16_t& seq)
+{
+    uint64_t cap = num(hello.body, tg::HELLO_reply::bookMax);
+    printf("linkpeer: bookMax %llu\n", (unsigned long long)cap);
+    if (!cap) {
+        fprintf(stderr, "linkpeer: the device takes no book\n");
+        return 4;
+    }
+    struct stat st = {};
+    bool drop = !path;
+    if (!drop && (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+                  (uint64_t)st.st_size > UINT32_MAX)) {
+        fprintf(stderr, "linkpeer: %s is no file of 1 byte to 4 GiB\n", path);
+        return 8;
+    }
+    const char* slash = drop ? nullptr : strrchr(path, '/');
+    std::string name = drop ? "" : slash ? slash + 1 : path;
+    Writer w;
+    w.str(tg::BOOK_BEGIN::name, name)
+        .u32(tg::BOOK_BEGIN::size, (uint32_t)st.st_size)
+        .raw(tg::BOOK_BEGIN::sha, sha.data(), sha.size());
+    if (drop) {
+        uint64_t off = 0;
+        int rc = push_begin(p, kBook, w.b, "drop", seq, off);
+        printf("linkpeer: BOOK_BEGIN drop %s\n", rc ? "refused" : "ok");
+        return rc;
+    }
+    int rc = push(p, kBook, w.b, path, sha, (uint32_t)st.st_size, limit, seq);
+    if (rc)
+        return rc;
+    fflush(stdout);
+    Frame f;
+    for (int64_t until = mono_ms() + kBookStateMs; p.next(f, until);)
+        if (f.type == m::BOOK_STATE) {
+            printf("linkpeer: BOOK_STATE '%s' state %llu '%s'\n", text(f.body, tg::BOOK_STATE::name).c_str(),
+                   (unsigned long long)num(f.body, tg::BOOK_STATE::state), text(f.body, tg::BOOK_STATE::text).c_str());
+            return 0;
+        }
+    if (p.closed()) {
+        fprintf(stderr, "linkpeer: the device closed the session before BOOK_STATE\n");
+        return 1;
+    }
+    printf("linkpeer: no BOOK_STATE in %lld ms\n", (long long)kBookStateMs);
+    return 9;
 }
 
 }
@@ -600,11 +659,14 @@ int push(Peer& p, const Frame& hello, const char* path, const Bytes& sha, const 
 int main(int argc, char** argv)
 {
     bool eq_mode = argc > 2 && strcmp(argv[2], "eq") == 0, queue_mode = argc > 2 && strcmp(argv[2], "queue") == 0;
-    bool push_mode = argc > 2 && strcmp(argv[2], "push") == 0;
-    if (argc < ((eq_mode || queue_mode || push_mode) ? 5 : 4)) {
+    bool push_mode = argc > 2 && strcmp(argv[2], "push") == 0, book_mode = argc > 2 && strcmp(argv[2], "book") == 0;
+    bool drop_mode = argc == 4 && book_mode && strcmp(argv[3], "drop") == 0;
+    if (argc < ((eq_mode || queue_mode || push_mode || (book_mode && !drop_mode)) ? 5 : 4)) {
         fprintf(stderr, "usage: funeos-linkpeer SOCKET VIEW KEY|@last [PARENT] [COUNT] [GAP_MS]\n"
                         "       funeos-linkpeer SOCKET pkg FILE\n"
                         "       funeos-linkpeer SOCKET push FILE SHA256 [STOP]\n"
+                        "       funeos-linkpeer SOCKET book FILE SHA256 [STOP]\n"
+                        "       funeos-linkpeer SOCKET book drop\n"
                         "       funeos-linkpeer SOCKET set KEY=VALUE\n"
                         "       funeos-linkpeer SOCKET eq OUTPUT on|off|KEY\n"
                         "       funeos-linkpeer SOCKET queue remove SLOT\n"
@@ -612,23 +674,26 @@ int main(int argc, char** argv)
                         "SOCKET is a unix socket path or HOST:PORT\n"
                         "push sends FILE from the unit's offset, then PKG_END\n"
                         "with STOP, STOP bytes from that offset and no PKG_END\n"
+                        "book does the same for an epub file, then waits 2 minutes for BOOK_STATE\n"
+                        "book drop removes the part of a book not sent whole\n"
                         "a busy unit gets 60 asks, 5 s apart\n"
                         "push exits 0 stored, 1 link, 2 usage, 3 stopped, 4 refused, 5 busy, 6 aborted, "
-                        "7 not stored, 8 file\n");
+                        "7 not stored, 8 file\n"
+                        "book exits the same, and 9 stored with no BOOK_STATE\n");
         return 2;
     }
     Bytes sha;
     std::string st;
     uint32_t size = 0, limit = 0;
-    if (push_mode) {
+    if (push_mode || (book_mode && !drop_mode)) {
         char* end = nullptr;
         unsigned long long cut = argc > 5 ? strtoull(argv[5], &end, 10) : 0;
         if (!hex_bytes(argv[4], sha) || (argc > 5 && (!*argv[5] || *end || !cut || cut > UINT32_MAX))) {
-            fprintf(stderr, "linkpeer: push takes FILE, its SHA256 in hex and a byte count above 0\n");
+            fprintf(stderr, "linkpeer: %s takes FILE, its SHA256 in hex and a byte count above 0\n", argv[2]);
             return 2;
         }
         limit = (uint32_t)cut;
-        if (!read_trailer(argv[3], st, size)) {
+        if (push_mode && !read_trailer(argv[3], st, size)) {
             fprintf(stderr, "linkpeer: %s has no trailer or its statement is over %zu bytes\n", argv[3], kStatementCap);
             return 8;
         }
@@ -662,8 +727,16 @@ int main(int argc, char** argv)
         return 1;
     if (pkg_mode)
         return pkg(p, f, argv[3], seq);
-    if (push_mode)
-        return push(p, f, argv[3], sha, st, size, limit, seq);
+    if (push_mode) {
+        Writer w;
+        w.str(tg::PKG_BEGIN::board, text(f.body, tg::HELLO_reply::board))
+            .u32(tg::PKG_BEGIN::size, size)
+            .raw(tg::PKG_BEGIN::sha, sha.data(), sha.size())
+            .str(tg::PKG_BEGIN::sig, st);
+        return push(p, kPkg, w.b, argv[3], sha, size, limit, seq);
+    }
+    if (book_mode)
+        return book(p, f, drop_mode ? nullptr : argv[3], sha, limit, seq);
     if (set_mode)
         return set(p, argv[3], seq);
     if (eq_mode)

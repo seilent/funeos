@@ -104,7 +104,7 @@ struct WordPath {
     fx x0 = 0, s0 = kOne, x1 = 0, s1 = kOne;
     bool on = false;
     fx r0 = fx_int(kPortraitW), r1 = fx_int(kPortraitW);
-    fx track = 0, from = kOne;
+    fx track = 0, from = kOne, full = 0;
     bool operator==(const WordPath& o) const
     {
         return on == o.on &&

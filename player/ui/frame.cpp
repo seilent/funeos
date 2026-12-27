@@ -5554,8 +5554,24 @@ void lend_check(const Frame& f, const FrameSources& src, FrameScratch& sc)
             sc.windows_yield(p);
 }
 
+void cap_note(const Frame& f, FrameScratch& sc)
+{
+    if (!f.over_cap)
+        return;
+    for (const char*& l : sc.cap_labels) {
+        if (l == f.label)
+            return;
+        if (!l) {
+            l = f.label;
+            fprintf(stderr, "funeos: frame %s holds more than it can draw, %d ops drawn\n", f.label, f.n);
+            return;
+        }
+    }
+}
+
 bool too_deep(const Frame& f, FrameScratch& sc)
 {
+    cap_note(f, sc);
     if (!f.over_depth)
         return false;
     if (!sc.depth_said) {

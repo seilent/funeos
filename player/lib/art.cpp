@@ -1977,8 +1977,11 @@ bool ArtService::start(const std::string& cache_root, const std::string& data_di
     if (artists_)
         store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_);
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (efd_ < 0 || !arena_.init(kArtArena))
+    if (efd_ < 0 || !arena_.init(kArtArena)) {
+        fprintf(stderr, "funeos: art service not started, no %s: %s\n", efd_ < 0 ? "event fd" : "memory",
+                strerror(errno));
         return false;
+    }
     arena_span_ = {arena_.base(), arena_.mapped()};
     arena_.set_room([this] { return gate_left(); });
     th_ = std::thread([this] { run(); });
@@ -7598,6 +7601,15 @@ void ArtService::memory_freed()
     cv_.notify_one();
 }
 
+namespace {
+
+void not_built(const char* what, uint64_t id, size_t peak)
+{
+    fprintf(stderr, "funeos: %s %016llx not built, arena peak %zu KiB\n", what, (unsigned long long)id, peak >> 10);
+}
+
+}
+
 bool ArtService::cover_room(const char* what, uint64_t id, long need, long* seen)
 {
     std::function<bool(long&, long&)> mem;
@@ -7683,6 +7695,8 @@ void ArtService::cover_job(CoverAsk& a)
         d.folded = std::move(folded);
     } else {
         d.img = Backdrop{};
+        if (!d.held)
+            not_built("cover", a.id, peak);
     }
     if (t0 && d.ok)
         log_info("funeos: cover %016llx built in %.1f ms, arena peak %zu KiB\n", (unsigned long long)a.id,
@@ -8115,6 +8129,8 @@ void ArtService::ground_job(GroundAsk& a)
     a.src.reset();
     if (!d.ok)
         d.frame.reset();
+    if (!d.ok && !d.held)
+        not_built("ground", a.id, peak);
     if (t0 && d.ok)
         log_info("funeos: ground %016llx built in %.1f ms, arena peak %zu KiB\n", (unsigned long long)a.id,
                  ms(mono_ns() - t0), peak >> 10);
@@ -8183,6 +8199,8 @@ void ArtService::fold_job(FoldAsk& a)
     FoldDone d;
     d.id = a.id;
     d.held = !cover_room("fold", a.id, a.need);
+    if (!d.held && fold && !arena_ready())
+        not_built("fold", a.id, 0);
     if (!d.held && fold && arena_ready()) {
         auto f = std::make_shared<Image>();
         size_t peak = 0;
@@ -8215,6 +8233,8 @@ void ArtService::fold_job(FoldAsk& a)
         fly_bytes_ = 0;
         if (d.ok)
             d.frame = std::move(f);
+        else
+            not_built("fold", a.id, peak);
         if (t0 && d.ok)
             log_info("funeos: fold %016llx built in %.1f ms, arena peak %zu KiB\n", (unsigned long long)a.id,
                      ms(mono_ns() - t0), peak >> 10);
@@ -8406,6 +8426,8 @@ void ArtService::lay_job(LayAsk& a)
         lay_peak_ = peak;
         d.cancelled = lay_cut_.load();
         d.ok = ok && !d.cancelled;
+        if (!ok && !d.cancelled)
+            not_built("lay cover", a.key, peak);
         if (t0)
             log_info("funeos: lay %016llx cover rows in %.1f ms, arena peak %zu KiB\n", (unsigned long long)a.key,
                      ms(mono_ns() - t0), peak >> 10);

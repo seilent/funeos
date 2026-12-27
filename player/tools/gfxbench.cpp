@@ -5493,6 +5493,11 @@ void zm_wake_lines()
         snprintf(name, sizeof name, "zm t16 %d", ms);
         zm_five(name, f, out, src, sc);
     }
+    for (int ms : {80, 160, 240, 330}) {
+        zm_wake_ops(f, ms, ZmWakeForm::Device);
+        snprintf(name, sizeof name, "zm wake %d", ms);
+        zm_five(name, f, out, src, sc);
+    }
 }
 
 uint32_t zm_scan_walk(const Frame& f, const FrameSources& src, FrameScratch& sc, Buffer& out)

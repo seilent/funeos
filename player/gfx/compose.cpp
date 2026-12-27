@@ -3649,11 +3649,7 @@ struct Split5 {
     {
         return lerp_w(a, b, f, Lanes<uint16_t>::kMask, Lanes<uint16_t>::kRound);
     }
-    uint32_t pair(uint32_t g1, uint32_t g2) const
-    {
-        constexpr uint32_t km = Lanes<uint16_t>::kMask;
-        return lerp(g1 & km, g2 & km) | rot16(lerp(rot16(g1) & km, rot16(g2) & km));
-    }
+    uint32_t pair(uint32_t g1, uint32_t g2) const { return lerp565_pair(g1, g2, (uint32_t)f); }
     uint16_t one(uint16_t g1, uint16_t g2) const { return fold565(lerp(spread565(g1), spread565(g2))); }
 };
 

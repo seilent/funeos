@@ -650,7 +650,7 @@ inline void zm_pair_a(int g, int f, int& a1, int& a2)
 
 inline void zm_wake_ops(Frame& f, int64_t e, ZmWakeForm form)
 {
-    f.reset(tok::color_bg, "zm wake", 0, 0, kFrameFull);
+    f.reset(tok::color_bg, "zm wake", 0, 0, kFrameFull | (board::kGround5 ? kFrameFive : 0));
     f.damage = kScreen;
     int fv = std::clamp(256 - zm_wake_leg(2, e), 0, 256), g = form == ZmWakeForm::BothPartial ? zm_wake_leg(3, e) : 256;
     int a1 = 0, a2 = 0;

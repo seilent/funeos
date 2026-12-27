@@ -15889,7 +15889,8 @@ bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first)
         f.reset(tok::color_black, "vol-mini", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
         f.damage = kScreen;
     } else if (saver_behind() && wake_.t0 >= 0) {
-        f.reset(wake_under(now), "vol-wake", (int)phase_, (int)over_, kFrameFull);
+        f.reset(wake_under(now), "vol-wake", (int)phase_, (int)over_,
+                kFrameFull | (board::kGround5 ? kFrameFive : 0));
         f.damage = kScreen;
         wake_frame_ops(f, now);
     } else if (mv_behind() && mv_waits(now)) {
@@ -17898,7 +17899,7 @@ bool App::draw_wake(int64_t now, Presenter& p)
     if (!wake_prep(now))
         return false;
     Frame& f = saver_fr_;
-    f.reset(wake_under(now), "wake", (int)phase_, (int)over_, kFrameFull);
+    f.reset(wake_under(now), "wake", (int)phase_, (int)over_, kFrameFull | (board::kGround5 ? kFrameFive : 0));
     f.damage = kScreen;
     wake_frame_ops(f, now);
     saver_tail(f, now);

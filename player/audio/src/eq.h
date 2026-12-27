@@ -156,7 +156,7 @@ inline uint32_t eq_cap_rate(uint32_t cap) { return (cap >> 2) & ((1u << (kEqCapD
 inline int eq_cap_dsd(uint32_t cap) { return int(cap >> kEqCapDsdShift); }
 
 struct EqState {
-    int32_t s[kEqSetBands][kEqMaxChannels][5];
+    int32_t s[kEqSetBands][kEqMaxChannels][6];
 };
 
 inline int32_t clamp_sig(int64_t v)

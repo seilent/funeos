@@ -730,12 +730,19 @@ struct Coef {
     int32_t k0, k1, k2, k3, k4;
 };
 
+__attribute__((always_inline)) static inline int64_t feed(uint32_t& err, uint32_t& old)
+{
+    int64_t f = 2 * int64_t(err) - int64_t(old);
+    old = err;
+    return f;
+}
+
 template <bool Same, EqAcc A>
 __attribute__((always_inline)) static inline int64_t direct_sum(const Coef& k, int32_t x, int32_t x1, int32_t x2,
-                                                                int32_t y1, int32_t y2, uint32_t err)
+                                                                int32_t y1, int32_t y2, int64_t fb)
 {
     if constexpr (A == EqAcc::Two) {
-        int64_t f = int64_t(err) + int64_t(k.k0) * x + int64_t(k.k2) * x2;
+        int64_t f = fb + int64_t(k.k0) * x + int64_t(k.k2) * x2;
         int64_t g = int64_t(k.k4) * y2;
         if constexpr (Same)
             f += int64_t(k.k1) * (x1 - y1);
@@ -754,16 +761,16 @@ __attribute__((always_inline)) static inline int64_t direct_sum(const Coef& k, i
             t += int64_t(k.k1) * x1;
             t -= int64_t(k.k3) * y1;
         }
-        return t + err;
+        return t + fb;
     }
 }
 
 template <int S, EqAcc A>
 __attribute__((always_inline)) static inline int64_t delta_sum(const Coef& k, int32_t x, int32_t x1, int32_t x2,
-                                                               int32_t y1, int32_t y2, uint32_t err)
+                                                               int32_t y1, int32_t y2, int64_t fb)
 {
     constexpr int F = S < 0 ? kCoefFrac + S : kCoefFrac;
-    int64_t seed = int64_t(err) + int64_t(2 * y1 - y2) * (int64_t(1) << F);
+    int64_t seed = fb + int64_t(2 * y1 - y2) * (int64_t(1) << F);
     int64_t m = int64_t(k.k0) * (x - 2 * x1 + x2);
     if constexpr (S < 0) {
         int64_t t = (m >> -S) + seed;
@@ -811,12 +818,12 @@ __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* st, 
 {
     const Coef k{q.k[0], q.k[1], q.k[2], q.k[3], q.k[4]};
     int32_t x1 = st[0], x2 = st[1], y1 = st[2], y2 = st[3];
-    uint32_t err = uint32_t(st[4]);
+    uint32_t err = uint32_t(st[4]), old = uint32_t(st[5]);
     uint32_t i = 0;
     for (; i + 2 <= frames; i += 2, p += 2 * stride) {
         int32_t u = p[0], w = p[stride];
-        int32_t a = step_out<F, A>(direct_sum<Same, A>(k, u, x1, x2, y1, y2, err), err);
-        int32_t b = step_out<F, A>(direct_sum<Same, A>(k, w, u, x1, a, y1, err), err);
+        int32_t a = step_out<F, A>(direct_sum<Same, A>(k, u, x1, x2, y1, y2, feed(err, old)), err);
+        int32_t b = step_out<F, A>(direct_sum<Same, A>(k, w, u, x1, a, y1, feed(err, old)), err);
         p[0] = a;
         p[stride] = b;
         x2 = u;
@@ -826,7 +833,7 @@ __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* st, 
     }
     if (i < frames) {
         int32_t x = *p;
-        int32_t y = step_out<F, A>(direct_sum<Same, A>(k, x, x1, x2, y1, y2, err), err);
+        int32_t y = step_out<F, A>(direct_sum<Same, A>(k, x, x1, x2, y1, y2, feed(err, old)), err);
         *p = y;
         x2 = x1;
         x1 = x;
@@ -838,6 +845,7 @@ __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* st, 
     st[2] = y1;
     st[3] = y2;
     st[4] = int32_t(err);
+    st[5] = int32_t(old);
 }
 
 template <int F, bool Same, bool P>
@@ -847,15 +855,17 @@ __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* sl, 
     const Coef k{q.k[0], q.k[1], q.k[2], q.k[3], q.k[4]};
     int32_t lx1 = sl[0], lx2 = sl[1], ly1 = sl[2], ly2 = sl[3];
     int32_t rx1 = sr[0], rx2 = sr[1], ry1 = sr[2], ry2 = sr[3];
-    uint32_t le = uint32_t(sl[4]), re = uint32_t(sr[4]);
+    uint32_t le = uint32_t(sl[4]), lo = uint32_t(sl[5]), re = uint32_t(sr[4]), ro = uint32_t(sr[5]);
     for (uint32_t i = 0; i < frames; i++, p += 2) {
         int32_t l = p[0], r = p[1];
         if (P) {
             l = clamp_sig((int64_t(l) * pre) >> kCoefFrac);
             r = clamp_sig((int64_t(r) * pre) >> kCoefFrac);
         }
-        int32_t ly = step_out<F, EqAcc::Two>(direct_sum<Same, EqAcc::Two>(k, l, lx1, lx2, ly1, ly2, le), le);
-        int32_t ry = step_out<F, EqAcc::Two>(direct_sum<Same, EqAcc::Two>(k, r, rx1, rx2, ry1, ry2, re), re);
+        int32_t ly =
+            step_out<F, EqAcc::Two>(direct_sum<Same, EqAcc::Two>(k, l, lx1, lx2, ly1, ly2, feed(le, lo)), le);
+        int32_t ry =
+            step_out<F, EqAcc::Two>(direct_sum<Same, EqAcc::Two>(k, r, rx1, rx2, ry1, ry2, feed(re, ro)), re);
         p[0] = ly;
         p[1] = ry;
         lx2 = lx1;
@@ -872,11 +882,13 @@ __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* sl, 
     sl[2] = ly1;
     sl[3] = ly2;
     sl[4] = int32_t(le);
+    sl[5] = int32_t(lo);
     sr[0] = rx1;
     sr[1] = rx2;
     sr[2] = ry1;
     sr[3] = ry2;
     sr[4] = int32_t(re);
+    sr[5] = int32_t(ro);
 }
 
 template <int S, EqAcc A>
@@ -886,7 +898,7 @@ __attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* st, i
     constexpr int F = S < 0 ? kCoefFrac + S : kCoefFrac;
     const Coef k{q.k[0], q.k[1], q.k[2], q.k[3], q.k[4]};
     int32_t x1 = st[0], x2 = st[1], y1 = st[2], y2 = st[3];
-    uint32_t err = uint32_t(st[4]);
+    uint32_t err = uint32_t(st[4]), old = uint32_t(st[5]);
     for (uint32_t i = 0; i < frames; i++, p += stride) {
         int32_t x = *p;
         int32_t y;
@@ -895,11 +907,11 @@ __attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* st, i
             a += int64_t(k.k2) * x2;
             a -= int64_t(k.k3) * (y1 - y2);
             a -= int64_t(k.k4) * y2;
-            int64_t t = (int64_t(k.k0) * (x - 2 * x1 + x2) >> -S) + a + err;
+            int64_t t = (int64_t(k.k0) * (x - 2 * x1 + x2) >> -S) + a + feed(err, old);
             err = uint32_t(t) & ((uint32_t(1) << F) - 1);
             y = clamp_sig((t >> F) + (2 * y1 - y2));
         } else {
-            y = step_out<F, A>(delta_sum<S, A>(k, x, x1, x2, y1, y2, err), err);
+            y = step_out<F, A>(delta_sum<S, A>(k, x, x1, x2, y1, y2, feed(err, old)), err);
         }
         x2 = x1;
         x1 = x;
@@ -912,6 +924,7 @@ __attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* st, i
     st[2] = y1;
     st[3] = y2;
     st[4] = int32_t(err);
+    st[5] = int32_t(old);
 }
 
 template <int S, bool P>
@@ -922,15 +935,15 @@ __attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* sl, i
     const Coef k{q.k[0], q.k[1], q.k[2], q.k[3], q.k[4]};
     int32_t lx1 = sl[0], lx2 = sl[1], ly1 = sl[2], ly2 = sl[3];
     int32_t rx1 = sr[0], rx2 = sr[1], ry1 = sr[2], ry2 = sr[3];
-    uint32_t le = uint32_t(sl[4]), re = uint32_t(sr[4]);
+    uint32_t le = uint32_t(sl[4]), lo = uint32_t(sl[5]), re = uint32_t(sr[4]), ro = uint32_t(sr[5]);
     for (uint32_t i = 0; i < frames; i++, p += 2) {
         int32_t l = p[0], r = p[1];
         if (P) {
             l = clamp_sig((int64_t(l) * pre) >> kCoefFrac);
             r = clamp_sig((int64_t(r) * pre) >> kCoefFrac);
         }
-        int32_t ly = step_out<F, EqAcc::Two>(delta_sum<S, EqAcc::Two>(k, l, lx1, lx2, ly1, ly2, le), le);
-        int32_t ry = step_out<F, EqAcc::Two>(delta_sum<S, EqAcc::Two>(k, r, rx1, rx2, ry1, ry2, re), re);
+        int32_t ly = step_out<F, EqAcc::Two>(delta_sum<S, EqAcc::Two>(k, l, lx1, lx2, ly1, ly2, feed(le, lo)), le);
+        int32_t ry = step_out<F, EqAcc::Two>(delta_sum<S, EqAcc::Two>(k, r, rx1, rx2, ry1, ry2, feed(re, ro)), re);
         p[0] = ly;
         p[1] = ry;
         lx2 = lx1;
@@ -947,11 +960,13 @@ __attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* sl, i
     sl[2] = ly1;
     sl[3] = ly2;
     sl[4] = int32_t(le);
+    sl[5] = int32_t(lo);
     sr[0] = rx1;
     sr[1] = rx2;
     sr[2] = ry1;
     sr[3] = ry2;
     sr[4] = int32_t(re);
+    sr[5] = int32_t(ro);
 }
 
 #if defined(__mips__)
@@ -963,11 +978,11 @@ asm(R"eqs(
 	.set nomacro
 	.set noat
 
-	.macro EQS_D3STEP xs, x1, x2, yc, yo, fr, so, ld
+	.macro EQS_D3STEP xs, x1, x2, yc, yo, er, eo, fr, so, ld
 	mflo $v1
 	mfhi $a0
 	mult $t0, \xs
-	ext $s0, $v1, 0, \fr
+	ext \er, $v1, 0, \fr
 	srl \yc, $v1, \fr
 	madd $t1, \x1
 	ins \yc, $a0, 32-\fr, \fr
@@ -978,7 +993,8 @@ asm(R"eqs(
 	msub $t4, \yo
 	slti $s1, $a0, -1
 	movn \yc, $s2, $s1
-	madd $s0, $s4
+	madd \er, $s6
+	msub \eo, $s4
 	slti $s1, $a0, 1
 	movz \yc, $s3, $s1
 	msub $t3, \yc
@@ -993,12 +1009,14 @@ asm(R"eqs(
 	.type \name, @function
 	.ent \name
 \name:
-	addiu $sp, $sp, -24
+	addiu $sp, $sp, -32
 	sw $s0, 0($sp)
 	sw $s1, 4($sp)
 	sw $s2, 8($sp)
 	sw $s3, 12($sp)
 	sw $s4, 16($sp)
+	sw $s5, 20($sp)
+	sw $s6, 24($sp)
 	lw $t0, 0($a0)
 	lw $t1, 4($a0)
 	lw $t2, 8($a0)
@@ -1008,7 +1026,8 @@ asm(R"eqs(
 	lw $t7, 4($a1)
 	lw $v0, 8($a1)
 	lw $t9, 12($a1)
-	lw $s0, 16($a1)
+	lw $s5, 16($a1)
+	lw $s0, 20($a1)
 	lw $t5, 0($a2)
 	lw $t6, (1<<\lg)($a2)
 	sll $a3, $a3, \lg
@@ -1020,7 +1039,8 @@ asm(R"eqs(
 	lui $s3, 0x0fff
 	ori $s3, $s3, 0xffff
 	addiu $s4, $zero, 1
-	mtlo $s0
+	addiu $s6, $zero, 2
+	mtlo $s5
 	mthi $zero
 	madd $t0, $t5
 	madd $t1, $t8
@@ -1028,44 +1048,52 @@ asm(R"eqs(
 	lw $t7, (1<<\lg)($a2)
 	msub $t4, $t9
 	msub $t3, $v0
+	madd $s5, $s4
+	msub $s0, $s4
 	addiu $a3, $a3, -(4<<\lg)
 	beq $a2, $a3, 2f
 	nop
 1:
-	EQS_D3STEP $t6, $t5, $t8, $t9, $v0, \fr, -(1<<\lg), (2<<\lg)
-	EQS_D3STEP $t7, $t6, $t5, $v0, $t9, \fr, 0, (3<<\lg)
-	EQS_D3STEP $t8, $t7, $t6, $t9, $v0, \fr, (1<<\lg), (4<<\lg)
-	EQS_D3STEP $t5, $t8, $t7, $v0, $t9, \fr, (2<<\lg)
+	EQS_D3STEP $t6, $t5, $t8, $t9, $v0, $s0, $s5, \fr, -(1<<\lg), (2<<\lg)
+	EQS_D3STEP $t7, $t6, $t5, $v0, $t9, $s5, $s0, \fr, 0, (3<<\lg)
+	EQS_D3STEP $t8, $t7, $t6, $t9, $v0, $s0, $s5, \fr, (1<<\lg), (4<<\lg)
+	EQS_D3STEP $t5, $t8, $t7, $v0, $t9, $s5, $s0, \fr, (2<<\lg)
 	addiu $a2, $a2, (4<<\lg)
 	bnel $a2, $a3, 1b
 	lw $t7, (1<<\lg)($a2)
 2:
 	lw $t7, (1<<\lg)($a2)
-	EQS_D3STEP $t6, $t5, $t8, $t9, $v0, \fr, -(1<<\lg), (2<<\lg)
-	EQS_D3STEP $t7, $t6, $t5, $v0, $t9, \fr, 0
-	EQS_D3STEP $t8, $t7, $t6, $t9, $v0, \fr, (1<<\lg)
-	EQS_D3STEP $t5, $t8, $t7, $v0, $t9, \fr, (2<<\lg)
+	EQS_D3STEP $t6, $t5, $t8, $t9, $v0, $s0, $s5, \fr, -(1<<\lg), (2<<\lg)
+	EQS_D3STEP $t7, $t6, $t5, $v0, $t9, $s5, $s0, \fr, 0
+	EQS_D3STEP $t8, $t7, $t6, $t9, $v0, $s0, $s5, \fr, (1<<\lg)
+	EQS_D3STEP $t5, $t8, $t7, $v0, $t9, $s5, $s0, \fr, (2<<\lg)
 	sw $t8, 0($a1)
 	sw $t7, 4($a1)
 	sw $v0, 8($a1)
 	sw $t9, 12($a1)
-	sw $s0, 16($a1)
+	sw $s5, 16($a1)
+	sw $s0, 20($a1)
 	lw $s0, 0($sp)
 	lw $s1, 4($sp)
 	lw $s2, 8($sp)
 	lw $s3, 12($sp)
 	lw $s4, 16($sp)
+	lw $s5, 20($sp)
+	lw $s6, 24($sp)
 	jr $ra
-	addiu $sp, $sp, 24
+	addiu $sp, $sp, 32
 	.end \name
 	.size \name, .-\name
 	.endm
 
-	.macro EQS_PH xs, x1, x2, y2, y1, yc, eo, en, fr, so, ld, lo
+	.macro EQS_PH xs, x1, x2, y2, y1, yc, eo, ep, en, fr, so, ld, lo
+	sll $at, \eo, 1
+	subu $at, $at, \ep
+	sra $a0, $at, 31
 	mflo $v0
 	mfhi $v1
-	mtlo \eo
-	mthi $zero
+	mtlo $at
+	mthi $a0
 	madd $t0, \xs
 	ext \en, $v0, 0, \fr
 	srl \yc, $v0, \fr
@@ -1087,13 +1115,17 @@ asm(R"eqs(
 	.pushsection .text.fa_eqs, 1
 90\@:
 	sra $v1, $v1, \fr-4
-	slt $a0, \yc, $a1
-	movn \yc, $a1, $a0
+	lui $v0, 0xf000
+	ori $v0, $v0, 1
+	slt $a0, \yc, $v0
+	movn \yc, $v0, $a0
 	slti $a0, $v1, -1
-	movn \yc, $a1, $a0
+	movn \yc, $v0, $a0
+	lui $v0, 0x0fff
+	ori $v0, $v0, 0xffff
 	slti $a0, $v1, 1
 	b 91\@b
-	movz \yc, $a2, $a0
+	movz \yc, $v0, $a0
 	.popsection
 	.endm
 
@@ -1125,24 +1157,25 @@ asm(R"eqs(
 	lw $t7, 4($a1)
 	lw $s4, 8($a1)
 	lw $s3, 12($a1)
-	lw $s7, 16($a1)
+	lw $s7, 20($a1)
+	lw $a1, 16($a1)
 	lw $s2, 0($a2)
 	lw $s1, 4($a2)
 	lw $s6, 8($a2)
 	lw $s5, 12($a2)
 	lw $fp, 16($a2)
+	lw $a2, 20($a2)
 	lw $t5, 0($a3)
 	lw $t9, 4($a3)
 	lw $t6, 8($a3)
 	lw $s0, 12($a3)
 	sll $ra, $ra, 3
 	addu $ra, $ra, $a3
-	lui $a1, 0xf000
-	ori $a1, $a1, 1
-	lui $a2, 0x0fff
-	ori $a2, $a2, 0xffff
-	mtlo $s7
-	mthi $zero
+	sll $at, $a1, 1
+	subu $at, $at, $s7
+	sra $a0, $at, 31
+	mtlo $at
+	mthi $a0
 	madd $t0, $t5
 	madd $t1, $t8
 	madd $t2, $t7
@@ -1153,39 +1186,41 @@ asm(R"eqs(
 	beq $a3, $ra, 2f
 	nop
 1:
-	EQS_PH $t9, $s2, $s1, $s5, $s6, $s3, $fp, $s7, \fr, 0, $s1, 20
-	EQS_PH $t6, $t5, $t8, $s4, $s3, $s5, $s7, $fp, \fr, 4, $t8, 24
-	EQS_PH $s0, $t9, $s2, $s6, $s5, $s4, $fp, $s7, \fr, 8, $s2, 28
-	EQS_PH $t7, $t6, $t5, $s3, $s4, $s6, $s7, $fp, \fr, 12, $t5, 32
-	EQS_PH $s1, $s0, $t9, $s5, $s6, $s3, $fp, $s7, \fr, 16, $t9, 36
-	EQS_PH $t8, $t7, $t6, $s4, $s3, $s5, $s7, $fp, \fr, 20, $t6, 40
-	EQS_PH $s2, $s1, $s0, $s6, $s5, $s4, $fp, $s7, \fr, 24, $s0, 44
-	EQS_PH $t5, $t8, $t7, $s3, $s4, $s6, $s7, $fp, \fr, 28
+	EQS_PH $t9, $s2, $s1, $s5, $s6, $s3, $fp, $a2, $s7, \fr, 0, $s1, 20
+	EQS_PH $t6, $t5, $t8, $s4, $s3, $s5, $s7, $a1, $a2, \fr, 4, $t8, 24
+	EQS_PH $s0, $t9, $s2, $s6, $s5, $s4, $a2, $fp, $a1, \fr, 8, $s2, 28
+	EQS_PH $t7, $t6, $t5, $s3, $s4, $s6, $a1, $s7, $fp, \fr, 12, $t5, 32
+	EQS_PH $s1, $s0, $t9, $s5, $s6, $s3, $fp, $a2, $s7, \fr, 16, $t9, 36
+	EQS_PH $t8, $t7, $t6, $s4, $s3, $s5, $s7, $a1, $a2, \fr, 20, $t6, 40
+	EQS_PH $s2, $s1, $s0, $s6, $s5, $s4, $a2, $fp, $a1, \fr, 24, $s0, 44
+	EQS_PH $t5, $t8, $t7, $s3, $s4, $s6, $a1, $s7, $fp, \fr, 28
 	addiu $a3, $a3, 32
 	bnel $a3, $ra, 1b
 	lw $t7, 16($a3)
 2:
 	lw $t7, 16($a3)
-	EQS_PH $t9, $s2, $s1, $s5, $s6, $s3, $fp, $s7, \fr, 0, $s1, 20
-	EQS_PH $t6, $t5, $t8, $s4, $s3, $s5, $s7, $fp, \fr, 4, $t8, 24
-	EQS_PH $s0, $t9, $s2, $s6, $s5, $s4, $fp, $s7, \fr, 8, $s2, 28
-	EQS_PH $t7, $t6, $t5, $s3, $s4, $s6, $s7, $fp, \fr, 12
-	EQS_PH $s1, $s0, $t9, $s5, $s6, $s3, $fp, $s7, \fr, 16
-	EQS_PH $t8, $t7, $t6, $s4, $s3, $s5, $s7, $fp, \fr, 20
-	EQS_PH $s2, $s1, $s0, $s6, $s5, $s4, $fp, $s7, \fr, 24
-	EQS_PH $t5, $t8, $t7, $s3, $s4, $s6, $s7, $fp, \fr, 28
-	lw $a1, 40($sp)
-	sw $t8, 0($a1)
-	sw $t7, 4($a1)
-	sw $s4, 8($a1)
-	sw $s3, 12($a1)
-	sw $s7, 16($a1)
-	lw $a2, 44($sp)
-	sw $s2, 0($a2)
-	sw $s1, 4($a2)
-	sw $s6, 8($a2)
-	sw $s5, 12($a2)
-	sw $fp, 16($a2)
+	EQS_PH $t9, $s2, $s1, $s5, $s6, $s3, $fp, $a2, $s7, \fr, 0, $s1, 20
+	EQS_PH $t6, $t5, $t8, $s4, $s3, $s5, $s7, $a1, $a2, \fr, 4, $t8, 24
+	EQS_PH $s0, $t9, $s2, $s6, $s5, $s4, $a2, $fp, $a1, \fr, 8, $s2, 28
+	EQS_PH $t7, $t6, $t5, $s3, $s4, $s6, $a1, $s7, $fp, \fr, 12
+	EQS_PH $s1, $s0, $t9, $s5, $s6, $s3, $fp, $a2, $s7, \fr, 16
+	EQS_PH $t8, $t7, $t6, $s4, $s3, $s5, $s7, $a1, $a2, \fr, 20
+	EQS_PH $s2, $s1, $s0, $s6, $s5, $s4, $a2, $fp, $a1, \fr, 24
+	EQS_PH $t5, $t8, $t7, $s3, $s4, $s6, $a1, $s7, $fp, \fr, 28
+	lw $v0, 40($sp)
+	sw $t8, 0($v0)
+	sw $t7, 4($v0)
+	sw $s4, 8($v0)
+	sw $s3, 12($v0)
+	sw $a1, 16($v0)
+	sw $s7, 20($v0)
+	lw $v1, 44($sp)
+	sw $s2, 0($v1)
+	sw $s1, 4($v1)
+	sw $s6, 8($v1)
+	sw $s5, 12($v1)
+	sw $fp, 16($v1)
+	sw $a2, 20($v1)
 	lw $s0, 0($sp)
 	lw $s1, 4($sp)
 	lw $s2, 8($sp)
@@ -1202,11 +1237,11 @@ asm(R"eqs(
 	.size \name, .-\name
 	.endm
 
-	.macro EQS_O3STEP xs, xn, x2, dm, dc, yc, yo, sv, so, ld
+	.macro EQS_O3STEP xs, xn, x2, dm, dc, yc, yo, er, eo, sv, so, ld
 	mflo $s2
 	mfhi $a0
 	mult $t1, \dm
-	ext $s3, $s2, 0, 29
+	ext \er, $s2, 0, 29
 	srl \yc, $s2, 29
 	madd $t2, \x2
 	ins \yc, $a0, 3, 29
@@ -1214,7 +1249,8 @@ asm(R"eqs(
 	msub $t4, \yo
 	addiu $s4, $s4, 1
 	sltiu $s4, $s4, 2
-	madd $s3, $fp
+	madd \er, $s7
+	msub \eo, $fp
 	beq $s4, $zero, 90\@f
 	nop
 91\@:
@@ -1240,13 +1276,17 @@ asm(R"eqs(
 	.pushsection .text.fa_eqs, 1
 90\@:
 	sra $a0, $a0, 25
-	slt $s4, \yc, $s6
-	movn \yc, $s6, $s4
+	lui $s2, 0xf000
+	ori $s2, $s2, 1
+	slt $s4, \yc, $s2
+	movn \yc, $s2, $s4
 	slti $s4, $a0, -1
-	movn \yc, $s6, $s4
+	movn \yc, $s2, $s4
+	lui $s2, 0x0fff
+	ori $s2, $s2, 0xffff
 	slti $s4, $a0, 1
 	b 91\@b
-	movz \yc, $s7, $s4
+	movz \yc, $s2, $s4
 	.popsection
 	.endm
 
@@ -1275,24 +1315,23 @@ asm(R"eqs(
 	lw $t7, 4($a1)
 	lw $s1, 8($a1)
 	lw $s0, 12($a1)
-	lw $s3, 16($a1)
+	lw $s6, 16($a1)
+	lw $s3, 20($a1)
 	lw $t5, 0($a2)
 	lw $t6, (1<<\lg)($a2)
 	sll $a3, $a3, \lg
 	addu $a3, $a3, $a2
 	addiu $a2, $a2, (1<<\lg)
 	addiu $a3, $a3, (1<<\lg)
-	lui $s6, 0xf000
-	ori $s6, $s6, 1
-	lui $s7, 0x0fff
-	ori $s7, $s7, 0xffff
 	addiu $fp, $zero, 1
 	sll $fp, $fp, \sv
+	sll $s7, $fp, 1
 	lui $a1, 0x2000
 	subu $v0, $t8, $t7
 	subu $t9, $t5, $t8
 	subu $v1, $t9, $v0
-	mult $s3, $fp
+	mult $s6, $s7
+	msub $s3, $fp
 	madd $t1, $v0
 	madd $t2, $t7
 	msub $t4, $s0
@@ -1316,25 +1355,26 @@ asm(R"eqs(
 	beq $a2, $a3, 2f
 	nop
 1:
-	EQS_O3STEP $t6, $t7, $t8, $t9, $v0, $s0, $s1, \sv, -(1<<\lg), (2<<\lg)
-	EQS_O3STEP $t7, $t8, $t5, $v0, $t9, $s1, $s0, \sv, 0, (3<<\lg)
-	EQS_O3STEP $t8, $t5, $t6, $t9, $v0, $s0, $s1, \sv, (1<<\lg), (4<<\lg)
-	EQS_O3STEP $t5, $t6, $t7, $v0, $t9, $s1, $s0, \sv, (2<<\lg)
+	EQS_O3STEP $t6, $t7, $t8, $t9, $v0, $s0, $s1, $s3, $s6, \sv, -(1<<\lg), (2<<\lg)
+	EQS_O3STEP $t7, $t8, $t5, $v0, $t9, $s1, $s0, $s6, $s3, \sv, 0, (3<<\lg)
+	EQS_O3STEP $t8, $t5, $t6, $t9, $v0, $s0, $s1, $s3, $s6, \sv, (1<<\lg), (4<<\lg)
+	EQS_O3STEP $t5, $t6, $t7, $v0, $t9, $s1, $s0, $s6, $s3, \sv, (2<<\lg)
 	addiu $a2, $a2, (4<<\lg)
 	bnel $a2, $a3, 1b
 	lw $t7, (1<<\lg)($a2)
 2:
 	lw $t7, (1<<\lg)($a2)
-	EQS_O3STEP $t6, $t7, $t8, $t9, $v0, $s0, $s1, \sv, -(1<<\lg), (2<<\lg)
-	EQS_O3STEP $t7, $t8, $t5, $v0, $t9, $s1, $s0, \sv, 0
-	EQS_O3STEP $t8, $t5, $t6, $t9, $v0, $s0, $s1, \sv, (1<<\lg)
-	EQS_O3STEP $t5, $t6, $t7, $v0, $t9, $s1, $s0, \sv, (2<<\lg)
+	EQS_O3STEP $t6, $t7, $t8, $t9, $v0, $s0, $s1, $s3, $s6, \sv, -(1<<\lg), (2<<\lg)
+	EQS_O3STEP $t7, $t8, $t5, $v0, $t9, $s1, $s0, $s6, $s3, \sv, 0
+	EQS_O3STEP $t8, $t5, $t6, $t9, $v0, $s0, $s1, $s3, $s6, \sv, (1<<\lg)
+	EQS_O3STEP $t5, $t6, $t7, $v0, $t9, $s1, $s0, $s6, $s3, \sv, (2<<\lg)
 	lw $a1, 36($sp)
 	sw $t8, 0($a1)
 	sw $t7, 4($a1)
 	sw $s1, 8($a1)
 	sw $s0, 12($a1)
-	sw $s3, 16($a1)
+	sw $s6, 16($a1)
+	sw $s3, 20($a1)
 	lw $s0, 0($sp)
 	lw $s1, 4($sp)
 	lw $s2, 8($sp)

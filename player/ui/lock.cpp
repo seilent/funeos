@@ -135,6 +135,11 @@ int LockPage::lyric_a(int64_t now) const
     return alpha256(fx_mul(lyric_role().alpha, lyric_alpha(now)));
 }
 
+bool LockPage::lyric_fading(int64_t now) const
+{
+    return now - lyric_at_ < 2 * ms(tok::motion_valueChange) && (lyric_on(0) || lyric_on(1));
+}
+
 bool LockPage::lyric_paint(Canvas& c, int slot, int ox, int oy, int a)
 {
     Scope scope(Fit::Kept, "lock");

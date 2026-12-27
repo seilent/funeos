@@ -56,6 +56,7 @@ public:
     Rect lyric_rect() const;
     int lyric_slot(int64_t now) const;
     int lyric_a(int64_t now) const;
+    bool lyric_fading(int64_t now) const;
     uint32_t lyric_ver(int slot) const { return line_ver_[slot]; }
     bool lyric_on(int slot) const { return !line_[slot].s.empty(); }
     bool lyric_paint(Canvas& c, int slot, int ox, int oy, int a);

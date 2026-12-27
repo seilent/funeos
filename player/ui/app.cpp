@@ -19770,7 +19770,7 @@ bool App::lock_due() const
         return true;
     if ((!lock_.dragging() && (lock_.moving(now_) || lock_.committing())) ||
         lock_.offset(now_) != lock_.drawn_offset() || lock_.sheet_alpha(now_) != lock_.drawn_alpha() ||
-        !lock_.damage().empty() || lock_lyric_due(now_))
+        !lock_.damage().empty() || lock_.lyric_fading(now_) || lock_lyric_due(now_))
         return true;
     return toast_.moving(now_) || toast_drawn_ != toast_.visible(now_);
 }
@@ -43906,7 +43906,8 @@ const char* App::motion_term(bool* idle) const
         return (lock_.moving(now_) || lock_.committing() || lock_.offset(now_) != lock_.drawn_offset() ||
                 lock_.sheet_alpha(now_) != lock_.drawn_alpha())
                    ? "lock"
-                   : nullptr;
+               : lock_.lyric_fading(now_) ? kTermWords
+                                          : nullptr;
     if (storage_ && page_settled())
         return (mount_shown() && band_moving(mount_band_, mount_fill())) ? "busy band" : nullptr;
     if constexpr (board::kStyleUi)

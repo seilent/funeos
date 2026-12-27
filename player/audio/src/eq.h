@@ -109,7 +109,14 @@ struct BiquadQ {
     uint8_t slot;
 };
 
-bool quantize_biquad(const BiquadCoef& c, BiquadQ& out, double w0);
+#if defined(__mips__)
+constexpr double kEqDirectDb = 0.0025;
+#else
+constexpr double kEqDirectDb = 0.001;
+#endif
+constexpr double kLoudDirectDb = 0.001;
+
+bool quantize_biquad(const BiquadCoef& c, BiquadQ& out, double w0, double direct_db = kEqDirectDb);
 BiquadCoef dequantize_biquad(const BiquadQ& q);
 
 struct EqRateRow {

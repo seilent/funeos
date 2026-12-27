@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -483,14 +484,32 @@ static bool direct_ok(const BiquadCoef& c, const BiquadCoef& d, double w0)
     return true;
 }
 
-bool quantize_biquad(const BiquadCoef& c, BiquadQ& q, double w0)
+static bool direct_near(const BiquadCoef& c, const BiquadCoef& d, double w0, double db)
+{
+    auto h = [](const BiquadCoef& k, double w) {
+        std::complex<double> z = std::polar(1.0, -w);
+        return (k.b0 + k.b1 * z + k.b2 * z * z) / (1.0 + k.a1 * z + k.a2 * z * z);
+    };
+    const double ws[] = {w0, w0 / 2, w0 * 2, w0 / 8, 1e-3, 1.0, 2.0};
+    const double lim = 1 - pow(10.0, -db / 20);
+    for (double w : ws) {
+        if (w <= 0 || w >= 3.1)
+            continue;
+        if (std::abs(h(d, w) / h(c, w) - 1.0) > lim)
+            return false;
+    }
+    return true;
+}
+
+bool quantize_biquad(const BiquadCoef& c, BiquadQ& q, double w0, double direct_db)
 {
     double md = std::max({fabs(c.b0), fabs(c.b1), fabs(c.b2), fabs(c.a1), fabs(c.a2)});
     for (int f = kCoefFrac; f >= kCoefFrac - 1; f--) {
         if (md >= ldexp(1.0, 31 - f) * (1 - 1e-9))
             continue;
         BiquadQ t{{qv(c.b0, f), qv(c.b1, f), qv(c.b2, f), qv(c.a1, f), qv(c.a2, f)}, 0, int16_t(f), 0};
-        if (direct_ok(c, dequantize_biquad(t), w0)) {
+        BiquadCoef d = dequantize_biquad(t);
+        if (direct_ok(c, d, w0) || direct_near(c, d, w0, direct_db)) {
             q = t;
             return true;
         }
@@ -584,20 +603,25 @@ static bool build_rows(const EqProfile* p, EqRateRow* rows, int16_t& loud_n)
             loud = row;
         if (!p)
             continue;
-        BiquadQ qs[kEqSetBands];
-        uint32_t ok = 0;
+        BiquadQ qs[kEqSetBands], ls[kEqSetBands];
+        uint32_t ok = 0, lok = 0;
         for (int i = 0; i < kEqSetBands; i++) {
             const EqBand& b = p->bands[i];
             BiquadCoef c;
-            if (design_biquad(b, row.rate, c) && quantize_biquad(c, qs[i], 2 * 3.14159265358979323846 * b.freq / row.rate)) {
+            double w0 = 2 * 3.14159265358979323846 * b.freq / row.rate;
+            if (design_biquad(b, row.rate, c) && quantize_biquad(c, qs[i], w0)) {
                 qs[i].slot = uint8_t(i);
                 ok |= 1u << i;
+                if (row.rate == kLoudRate && quantize_biquad(c, ls[i], w0, kLoudDirectDb)) {
+                    ls[i].slot = uint8_t(i);
+                    lok |= 1u << i;
+                }
             }
         }
         uint32_t keep = ok & ~identity_pairs(*p, ok);
         for (int i = 0; i < kEqSetBands; i++) {
-            if (row.rate == kLoudRate && (ok >> i & 1))
-                loud.bq[loud.count++] = qs[i];
+            if (row.rate == kLoudRate && (lok >> i & 1))
+                loud.bq[loud.count++] = ls[i];
             if (keep >> i & 1)
                 row.bq[row.count++] = qs[i];
         }

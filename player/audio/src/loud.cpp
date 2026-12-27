@@ -23,7 +23,7 @@ bool k_section(const BiquadCoef& k, uint32_t rate, BiquadQ& q)
     double a0 = d2 + d1 + q0;
     BiquadCoef z{(n2 + n1 + p0) / a0, 2 * (p0 - n2) / a0, (n2 - n1 + p0) / a0, 2 * (q0 - d2) / a0,
                  (d2 - d1 + q0) / a0};
-    return quantize_biquad(z, q, 2 * std::atan(std::sqrt(q0 / q2) / c));
+    return quantize_biquad(z, q, 2 * std::atan(std::sqrt(q0 / q2) / c), kLoudDirectDb);
 }
 
 double bin_power(int b) { return std::pow(10.0, (-70 + (b + 0.5) / 10 + 0.691) / 10); }

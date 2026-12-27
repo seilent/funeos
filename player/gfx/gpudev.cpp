@@ -423,7 +423,7 @@ void GpuDevice::gpu_service()
                     gready_[i] = now_ns();
                     gpu_own_at(i);
                     tlast_[i] = gidx_[i];
-                    tfull_[i] = false;
+                    tfull_[i] = tstale_[i];
                 }
         gpu_done_store();
         if constexpr (Presenter::kScanCopy)
@@ -751,6 +751,7 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32
     c.damage = parts.united;
     thist_[idx % 8] = own_hist;
     gidx_[i] = idx;
+    tstale_[i] = false;
     seq = s.scan_screen_seq();
     gpu_seq_ = seq;
     table_->open_rows(gpu_open_rows(), true, gpu_hand(idx), gpu_spare());

@@ -980,7 +980,7 @@ inline bool GpuDevice::gpu_cpu_frame(Rect p)
 inline void GpuDevice::gpu_stale()
 {
     for (int i = 0; i < ntgt(); i++)
-        tfull_[i] = true;
+        tfull_[i] = tstale_[i] = true;
 }
 
 inline void GpuDevice::gpu_sleep()

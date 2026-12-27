@@ -265,7 +265,7 @@ private:
     GState gst_[3] = {GState::Free, GState::Free, GState::Free};
     uint32_t gseq_[3] = {};
     uint32_t gpost_n_ = 0, gidx_[3] = {}, tlast_[3] = {};
-    bool tfull_[3] = {true, true, true}, gframe_[3] = {};
+    bool tfull_[3] = {true, true, true}, tstale_[3] = {}, gframe_[3] = {};
     int depth_ = 1;
     struct GpuHist {
         Rect r, parts[4];

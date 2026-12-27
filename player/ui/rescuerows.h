@@ -34,8 +34,10 @@ enum class RescueShow : uint8_t {
 };
 
 constexpr uint8_t kRescueV1 = 1, kRescueR1 = 2, kRescueA105 = 4, kRescueM500 = 8, kRescueAp80 = 16, kRescueNw = 32,
-                  kRescueVR = kRescueV1 | kRescueR1, kRescueMenu = kRescueVR | kRescueAp80 | kRescueNw,
-                  kRescueData = kRescueMenu | kRescueA105;
+                  kRescueDx160 = 64, kRescueR4 = 128, kRescueVR = kRescueV1 | kRescueR1,
+                  kRescueFlat = kRescueAp80 | kRescueDx160 | kRescueR4,
+                  kRescueMenu = kRescueVR | kRescueFlat | kRescueNw,
+                  kRescueData = kRescueMenu | kRescueA105 | kRescueM500;
 constexpr const char* kCardfw = "/usr/libexec/funeos-cardfw";
 constexpr const char* kDatafw = "/usr/libexec/funeos-datafw";
 constexpr const char* kFwsig = "/usr/bin/funeos-fwsig";

@@ -399,6 +399,14 @@ ini() {
         }' "$3"
 }
 
+unowed() {
+    local x
+    [ "$board" = m500 ] || return 0
+    for x in update/apply hiby.want recovery.want install-window install-window.used; do
+        none "$1/$x" || { say "an update or install waits, start fune once first"; return 1; }
+    done
+}
+
 table_ok() {
     [ -f "$tab" ] && grep -q '^path ' "$tab" || { say "no data table $tab"; return 1; }
 }
@@ -537,6 +545,7 @@ settled() {
         return 1
     fi
     real "$d" || { say "no data dir"; return 1; }
+    unowed "$d"
 }
 
 cardfw_live() {
@@ -1286,7 +1295,7 @@ cmd_takeold() {
         1) return 1 ;;
         0) say "no old copy kept"; return 1 ;;
     esac
-    table_ok || return 1
+    table_ok && unowed "$d" && unowed "$o" || return 1
     s=$dt/funeos.aside.$(date +%Y%m%d-%H%M%S)
     a=$s
     while ! none "$a"; do
@@ -1306,6 +1315,10 @@ cmd_takeold() {
     ! real "$w/marks" || marks_in "$o" || { say "internal marks not kept, the old copy not put back"; return 1; }
     carry live "$o" || { say "the EQ files not carried, the old copy not put back"; return 1; }
     keeploud "$o" "$w" "user device secret unknown" "keep loud" ", the old copy not put back" || return 1
+    if [ -f "$d/clock.offset" ]; then
+        rm -f "$o/clock.offset" && ln "$d/clock.offset" "$o/clock.offset" ||
+            { say "clock.offset not kept, the old copy not put back"; return 1; }
+    fi
     move "$d" "$a" || return 1
     move "$o" "$d" || return 1
     sweep
@@ -1320,6 +1333,7 @@ cmd_reset() {
     [ $? != 1 ] || return 1
     table_ok || return 1
     real "$d" || { say "no data dir"; return 1; }
+    unowed "$d" || return 1
     if [ -f "$d/settings.ini" ]; then
         ( umask 077 && ini drop "$what" "$d/settings.ini" > "$d/settings.ini.tmp" ) && chmod 600 "$d/settings.ini.tmp" && sync &&
             mv -f "$d/settings.ini.tmp" "$d/settings.ini" && sync ||
@@ -1544,8 +1558,7 @@ case $v in
     takeold | reset | usbdebug) ;;
     backup | logs | restore | factory | set)
         case $v:$board in
-            "$v":v1 | "$v":r1 | "$v":a105 | "$v":a30 | "$v":a40 | "$v":a50 | "$v":ap80) ;;
-            logs:dx160 | logs:m500 | logs:r4) ;;
+            "$v":v1 | "$v":r1 | "$v":a105 | "$v":a30 | "$v":a40 | "$v":a50 | "$v":ap80 | "$v":dx160 | "$v":m500 | "$v":r4) ;;
             *)
                 if [ -e "$r/etc/funeos/board" ]; then say "board file says '$board'"; else say "no board file"; fi
                 exit 1

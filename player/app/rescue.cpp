@@ -882,7 +882,7 @@ std::string Rescue::line_for(RescuePage p) const
         if (kept_top())
             return std::string(kDataKeptTwo) + "\v" + rescue_key_hint();
         return rescue_top_line(args_, view_.start, data_.held,
-                               !(rescue_board() & (kRescueAp80 | kRescueNw)) ? ""
+                               !(rescue_board() & (kRescueFlat | kRescueNw)) ? ""
                                : !view_.data                                 ? data_.why
                                                                              : card_line(card_));
     case RescuePage::Settings:
@@ -1004,7 +1004,7 @@ void Rescue::working(int64_t now)
     bool card = verb_id_ == "restoretar" || verb_id_ == "backup" || verb_id_ == "plinstall" ||
                 (verb_id_ == "plback" && !board::kPlayerKeepData) ||
                 (r && r->helper && (strcmp(r->helper, kCardfw) == 0 || strcmp(r->helper, kM500Rec) == 0)) ||
-                (verb_id_ == "logs" && (rescue_board() & (kRescueAp80 | kRescueNw)));
+                (verb_id_ == "logs" && (rescue_board() & (kRescueFlat | kRescueNw)));
     std::string line = verb_id_ == "plbattery" ? "working"
                      : !run_.writing()         ? "reading the card"
                      : "working " + std::to_string(s) + " s" + (card ? ". keep the card in" : "");

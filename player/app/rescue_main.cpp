@@ -517,7 +517,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         line = l.line;
     } else {
         rows = rescue_rows(at, v);
-        bool own_state = (rescue_board() & (kRescueAp80 | kRescueNw)) != 0;
+        bool own_state = (rescue_board() & (kRescueFlat | kRescueNw)) != 0;
         if (at == RescuePage::Top) {
             std::string state;
             if (own_state)
@@ -728,7 +728,7 @@ int main(int argc, char** argv)
     re.run = env("FUNEOS_RUN_DIR", "/tmp/funeos");
     re.data = env("FUNEOS_DATA_DIR", "/data/funeos");
     re.card = env("FUNEOS_LIBRARY_ROOT", board::kMount);
-    bool root_data = (rescue_board() & (kRescueAp80 | kRescueNw)) != 0;
+    bool root_data = (rescue_board() & (kRescueFlat | kRescueNw)) != 0;
     re.data_mount = env("FUNEOS_DATA_MOUNT", rescue_board() == kRescueM500 ? kM500Data
                                              : root_data                   ? kRootData
                                                                            : re.data_mount);

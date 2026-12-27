@@ -61,11 +61,11 @@ const std::vector<RescueRow> kTable = {
     {"reboot", "reboot", kRescueVR, P::Top, S::Reboot, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
     {"settings", "settings", kRescueMenu, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
     {"data", "data", kRescueMenu, P::Top, S::Always, K::Page, 0, P::Data, nullptr, {}, 0, {}, A::Row},
-    {"logs", "copy logs", kRescueAp80, P::Top, S::CardRw, K::Write, 0, P::None, kDatafw, {"logs", "<logs>"}, 180,
+    {"logs", "copy logs", kRescueFlat, P::Top, S::CardRw, K::Write, 0, P::None, kDatafw, {"logs", "<logs>"}, 180,
      {"copy logs to the card?"}, A::Row, "every log on the dap, into funeos-logs", "pairings and logins stay out"},
-    {"reboot", "reboot", kRescueAp80, P::Top, S::Always, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
+    {"reboot", "reboot", kRescueFlat, P::Top, S::Always, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
     {"logspage", "logs", kRescueNw, P::Top, S::DataCard, K::Page, 0, P::Logs, nullptr, {}, 0, {}, A::Row},
-    {"poweroff", "power off", kRescueAp80 | kRescueNw, P::Top, S::Always, K::Exit, 12, P::None, nullptr, {}, 0, {},
+    {"poweroff", "power off", kRescueFlat | kRescueNw, P::Top, S::Always, K::Exit, 12, P::None, nullptr, {}, 0, {},
      A::Row},
     {"firmware", "firmware", kRescueVR, P::Top, S::Always, K::Page, 0, P::Firmware, nullptr, {}, 0, {}, A::Row},
     {"poweroff", "power off", kRescueVR, P::Top, S::NoStart, K::Exit, 12, P::None, nullptr, {}, 0, {}, A::Row},
@@ -80,8 +80,8 @@ const std::vector<RescueRow> kTable = {
 
     {"backup", "back up to the card", kRescueVR, P::Data, S::DataCard, K::Write, 0, P::None, kCardfw, {"backup"}, 300,
      {"back up to the card?"}, A::Row, "Wi-Fi, Bluetooth pairings and logins are left out"},
-    {"backup", "back up to the card", kRescueNw | kRescueA105, P::Data, S::DataCard, K::Write, 0, P::None, kDatafw,
-     {"backup", "<backup>"}, 300, {"back up to the card?"}, A::Row,
+    {"backup", "back up to the card", kRescueNw | kRescueA105 | kRescueDx160 | kRescueR4, P::Data, S::DataCard,
+     K::Write, 0, P::None, kDatafw, {"backup", "<backup>"}, 300, {"back up to the card?"}, A::Row,
      "Wi-Fi, Bluetooth pairings and logins are left out"},
     {"backup", "back up to the card", kRescueAp80, P::Data, S::DataCard, K::Write, 0, P::None, kDatafw,
      {"backup", "<backup>"}, 300, {"back up to the card?"}, A::Row, "Bluetooth pairings and logins are left out"},
@@ -117,7 +117,7 @@ const std::vector<RescueRow> kTable = {
      "pairings, logins and Wi-Fi passwords stay out"},
     {"logsback", "back", kRescueNw, P::Logs, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 
-    {"stopstorage", "stop usb storage", kRescueVR | kRescueAp80 | kRescueNw, P::Storage, S::Always, K::Exit, 14,
+    {"stopstorage", "stop usb storage", kRescueVR | kRescueFlat | kRescueNw, P::Storage, S::Always, K::Exit, 14,
      P::None, nullptr, {}, 0, {}, A::Row},
 
     {"restorek", "put the safe version back", kRescueVR, P::Firmware, S::RestoreK, K::Write, 0, P::None, kCardfw,
@@ -155,8 +155,7 @@ const std::vector<RescueRow> kTable = {
      {"restore this backup?"}, A::Row, nullptr, "EQ, balance and volume limits stay"},
     {"backupsback", "back", kRescueData, P::Backups, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
-    {"more", "more", kRescueVR | kRescueA105 | kRescueNw | kRescueAp80, P::None, S::Always, K::More, 0, P::None,
-     nullptr, {}, 0, {}, A::Row},
+    {"more", "more", kRescueData, P::None, S::Always, K::More, 0, P::None, nullptr, {}, 0, {}, A::Row},
     {"topback", "back", kRescueData, P::None, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 };
 
@@ -220,12 +219,14 @@ uint8_t rescue_board()
     constexpr std::string_view n = board::kName;
     if (n == "a30" || n == "a40" || n == "a50")
         return kRescueNw;
-    return n == "v1"     ? kRescueV1
-           : n == "r1"   ? kRescueR1
-           : n == "a105" ? kRescueA105
-           : n == "m500" ? kRescueM500
-           : n == "ap80" ? kRescueAp80
-                         : 0;
+    return n == "v1"      ? kRescueV1
+           : n == "r1"    ? kRescueR1
+           : n == "a105"  ? kRescueA105
+           : n == "m500"  ? kRescueM500
+           : n == "ap80"  ? kRescueAp80
+           : n == "dx160" ? kRescueDx160
+           : n == "r4"    ? kRescueR4
+                          : 0;
 }
 
 std::vector<std::string> rescue_power_items()

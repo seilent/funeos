@@ -765,8 +765,11 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         if (owner && s.phone_file)
             w.u32(proto::tag::STATE::aheadMs,
                   (uint32_t)std::min<uint64_t>((uint64_t)s.ahead_ms + (phone_ ? phone_->ahead_ms() : 0), UINT32_MAX));
-        if (p.cls == LinkClass::web && s.phone_file) {
-            w.u64(proto::tag::STATE::phoneFile, s.phone_file);
+        if (p.cls == LinkClass::web && (s.phone_file || !s.service.empty())) {
+            if (s.phone_file)
+                w.u64(proto::tag::STATE::phoneFile, s.phone_file);
+            else
+                w.str(proto::tag::STATE::service, s.service).u64(proto::tag::STATE::serviceKey, s.service_key);
             if (s.lyrics >= 0)
                 w.flag(proto::tag::STATE::lyrics, s.lyrics == (int)LrcHave::Synced)
                     .flag(proto::tag::STATE::lyricsPlain, s.lyrics == (int)LrcHave::Plain);

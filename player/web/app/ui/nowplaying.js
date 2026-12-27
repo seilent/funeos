@@ -3,6 +3,7 @@ import { el, add, clear, place, icon, setIcon, noart, zoom } from './dom.js';
 import { vlist, scrollbar, keyed } from './list.js';
 import * as themes from './themes.js';
 import { HEARTS } from '../music.js';
+import { itemKey } from '../art.js';
 
 const ART = 144;
 const FRAME = 154;
@@ -38,10 +39,6 @@ const STILL = 0.85;
 
 function way(ms) {
   return Math.abs(ms) + ' ms' + (ms > 0 ? ' ahead' : ms < 0 ? ' behind' : '');
-}
-
-function lyrKey(s) {
-  return s.track !== undefined ? s.track : s.phoneFile !== undefined ? 'p' + s.phoneFile : undefined;
 }
 
 function still() {
@@ -234,7 +231,7 @@ export class NowPlaying {
       return;
     const v = this.app.view();
     const web = this.app.browser();
-    if (v.track !== this.shown || web !== this.web) {
+    if (itemKey(v) !== this.shown || web !== this.web) {
       this.lyr = this.lyrAsk = null;
       this.drawInfo(v);
       if (this.panel === 'lyrics' || web !== this.web)
@@ -294,7 +291,7 @@ export class NowPlaying {
   }
 
   drawInfo(s) {
-    this.shown = s.track;
+    this.shown = itemKey(s);
     clear(this.text);
     clear(this.artBox);
     this.artFrame.hidden = s.track === undefined && !s.title;
@@ -367,14 +364,14 @@ export class NowPlaying {
     const l = this.lyr;
     if (this.panel !== 'lyrics' || !l)
       return;
-    if (this.lyrStale(l) && l.track === lyrKey(this.app.view()))
+    if (this.lyrStale(l) && l.track === itemKey(this.app.view()))
       this.lyrics();
     this.syncLyrics();
   }
 
   lyrState() {
     const s = this.app.state || {};
-    return [s.track, s.phoneFile, s.lyrics, s.lyricsPlain, s.lyricsCrc, s.lyricsCrcFull, s.lyricsOffsetMs].join(',');
+    return [itemKey(s), s.lyrics, s.lyricsPlain, s.lyricsCrc, s.lyricsCrcFull, s.lyricsOffsetMs].join(',');
   }
 
   drawPanel(show, keep) {
@@ -622,10 +619,11 @@ export class NowPlaying {
 
   async lyrics() {
     const s = this.app.view();
-    const track = lyrKey(s);
+    const track = itemKey(s);
     if (track === undefined)
       return;
-    const phoneFile = s.track === undefined ? s.phoneFile : undefined;
+    const item = s.track !== undefined ? { track } : s.phoneFile !== undefined ? { phoneFile: s.phoneFile } :
+      { service: s.service, serviceKey: s.serviceKey };
     const old = this.lyr && this.lyr.track === track ? this.lyr : null;
     this.lyr = old;
     if (old && this.lyrSync && !this.lyrBody.firstChild)
@@ -633,13 +631,13 @@ export class NowPlaying {
     const sig = this.lyrState();
     if ((old && !this.lyrStale(old)) || (this.lyrAsk && this.lyrAsk.track === track && this.lyrAsk.sig === sig))
       return;
-    const l = { track, sig, phone: phoneFile !== undefined, lines: [], kind: null, offsetMs: 0, want: 0, failed: false,
+    const l = { track, sig, remote: s.track === undefined, lines: [], kind: null, offsetMs: 0, want: 0, failed: false,
       asked: performance.now() };
     this.lyrAsk = l;
     let crc, full;
     let done = false;
     for (let restarts = 0; restarts < 3 && !done && this.lyrAsk === l;) {
-      const body = l.phone ? { phoneFile, offset: l.lines.length } : { track, offset: l.lines.length };
+      const body = Object.assign({ offset: l.lines.length }, item);
       if (crc !== undefined)
         body.have = crc;
       if (full !== undefined)
@@ -792,7 +790,7 @@ export class NowPlaying {
     const l = this.lyr;
     if (!box)
       return;
-    const on = !!l && l.kind === 'synced' && !l.phone;
+    const on = !!l && l.kind === 'synced' && !l.remote;
     if (this.lyrH !== undefined)
       place(this.lyrBody, 4, on ? 20 + ROW : 20, this.rowsW, on ? this.lyrH - ROW : this.lyrH);
     if (on && box.contains(this.offValue)) {

@@ -12612,6 +12612,17 @@ const Lyrics* App::link_lyrics(uint64_t id) const
     return &lyrics_;
 }
 
+const Lyrics* App::link_svc_lyrics(const std::string& id, uint64_t key) const
+{
+    uint32_t t = player_ ? player_->track() : kNone;
+    const TrackView* v = remote_track(t) ? player_->remote().get(t) : nullptr;
+    uint64_t k = 0;
+    if (phone_on() || !v || v->kind != RemoteKind::Service || v->service != id ||
+        !svc_path_key(v->service, v->path, k) || k != key || lyrics_.track != t || lyrics_.pending || lyrics_.unread)
+        return nullptr;
+    return &lyrics_;
+}
+
 bool App::file_read(FileRead& fr)
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
@@ -77568,10 +77579,15 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     s.sleep_end = player_->end_armed();
     s.buffering = s.playing && player_->buffering();
     s.upd_hold = phone_guard();
+    const TrackView* rv = remote_track(i) ? player_->remote().get(i) : nullptr;
     if (const TrackView* pv = phone_row(i)) {
         phone_parse(pv->path, s.phone_address, s.phone_file);
         s.ahead_ms = player_->ring_ms();
-        if (s.phone_file && lyrics_.track == i && !lyrics_.pending && !lyrics_.unread)
+    } else if (rv && rv->kind == RemoteKind::Service && svc_path_key(rv->service, rv->path, s.service_key)) {
+        s.service = rv->service;
+    }
+    if (s.phone_file || !s.service.empty()) {
+        if (lyrics_.track == i && !lyrics_.pending && !lyrics_.unread)
             s.lyrics = (int)(lyrics_.timed ? LrcHave::Synced : lrc_have({}, lyrics_.plain));
         if (s.lyrics > (int)LrcHave::None)
             s.lyrics_crc = lyrics_.crc;
@@ -77579,7 +77595,6 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     s.scan_failed = scan_failed_;
     std::shared_ptr<const Folders> f = hub_.folders();
     s.folders = lib && f && f->stamp() == lib->head().paths_stamp;
-    const TrackView* rv = remote_track(i) ? player_->remote().get(i) : nullptr;
     if (rv && np_fav_.state >= 0 && !np_fav_.path.empty() && rv->path == np_fav_.path)
         s.svc_fav = np_fav_.state;
     return s;
@@ -77710,7 +77725,7 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
     }
     if (books && s.sleep_end)
         w.flag(t::sleepEnd, true);
-    bool lyr = !chapter && !s.phone_file;
+    bool lyr = !chapter && !s.phone_file && s.service.empty();
     if (lyr && s.lyrics >= 0)
         w.flag(t::lyrics, s.lyrics == (int)LrcHave::Synced).flag(t::lyricsPlain, s.lyrics == (int)LrcHave::Plain);
     if (lyr && s.lyrics > (int)LrcHave::None)

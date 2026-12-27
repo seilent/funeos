@@ -1878,6 +1878,7 @@ public:
     bool link_phone_known(const std::string& path) const;
     void link_lyrics_changed(uint64_t id);
     const Lyrics* link_lyrics(uint64_t id) const;
+    const Lyrics* link_svc_lyrics(const std::string& id, uint64_t key) const;
     std::shared_ptr<const Snapshot> link_snapshot() const { return player_ ? player_->library() : nullptr; }
     bool link_phone() const { return phone_track(); }
     const PhoneArt* link_phone_art() const;

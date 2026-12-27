@@ -138,7 +138,7 @@ using LinkClock = std::function<LinkTime()>;
 
 struct LinkSig {
     uint64_t track = 0;
-    std::string title, artist, album, phone_name, isrc, phone_address;
+    std::string title, artist, album, phone_name, isrc, phone_address, service;
     uint32_t duration = 0, art_crc = 0, track_no = 0, tracks = 0;
     int source = 0, output = 0, repeat = 0, volume = 0, max_volume = 0;
     bool playing = false, held = false, shuffle = false;
@@ -155,7 +155,7 @@ struct LinkSig {
     int64_t card_free = -1, card_total = -1;
     bool img_hold = false, upd_hold = false, buffering = false, scan_failed = false, folders = false;
     int svc_fav = -1;
-    uint64_t phone_file = 0;
+    uint64_t phone_file = 0, service_key = 0;
     uint32_t ahead_ms = 0;
     bool book = false, stretch = false, sleep_end = false;
     uint32_t speed = 100;
@@ -181,7 +181,7 @@ struct LinkSig {
                card == o.card && play_log == o.play_log && card_log == o.card_log && receiver == o.receiver &&
                scrob_rev == o.scrob_rev && scrob_refused == o.scrob_refused && img_hold == o.img_hold &&
                upd_hold == o.upd_hold && buffering == o.buffering && phone_file == o.phone_file &&
-               phone_address == o.phone_address && book == o.book && stretch == o.stretch &&
+               phone_address == o.phone_address && service == o.service && service_key == o.service_key && book == o.book && stretch == o.stretch &&
                sleep_end == o.sleep_end && speed == o.speed && scan_failed == o.scan_failed &&
                folders == o.folders && svc_fav == o.svc_fav && pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                pcm_dop == o.pcm_dop && adb_off == o.adb_off && gpu_off == o.gpu_off && unit_low == o.unit_low &&
@@ -637,6 +637,7 @@ private:
     void fetch_skip(Peer& p, LinkCommand& c, int64_t now);
     void skip_done(LrcDone& d, int64_t now);
     void probe_lyrics(int64_t now);
+    void lyr_svc(Peer& p, const LinkCommand& c, int64_t now);
     void lyr_get(Peer& p, LinkCommand& c, int64_t now);
     void lyr_get_done(LrcDone& d, int64_t now);
     void lyr_reply(Peer& p, const LinkCommand& c, const std::vector<LrcLine>& lines,

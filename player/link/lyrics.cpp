@@ -575,8 +575,31 @@ void LinkServer::lyr_reply(Peer& p, const LinkCommand& c, const std::vector<LrcL
     p.s->reply(c, w, now);
 }
 
+void LinkServer::lyr_svc(Peer& p, const LinkCommand& c, int64_t now)
+{
+    const LinkBody& b = c.body;
+    std::string id = b.str("service");
+    uint64_t key = b.u("serviceKey");
+    uint8_t code = 0;
+    if (p.refused)
+        code = proto::err::refused;
+    else if (!b.has("service") || !b.has("serviceKey") || b.has("track") || b.has("phoneFile"))
+        code = proto::err::badValue;
+    const Lyrics* l = code ? nullptr : app_.link_svc_lyrics(id, key);
+    if (!l) {
+        code = code ? code : proto::err::notFound;
+        p.s->fail(c, code, link_err_text(code), now);
+        return;
+    }
+    lyr_reply(p, c, l->lines, l->plain, l->crc, l->crc_full, l->offset_ms, l->timed,
+              (uint32_t)std::min<uint64_t>(b.u("offset"), UINT32_MAX), b.has("have"), (uint32_t)b.u("have"),
+              b.has("haveFull"), (uint32_t)b.u("haveFull"), now);
+}
+
 void LinkServer::lyr_get(Peer& p, LinkCommand& c, int64_t now)
 {
+    if (p.cls == LinkClass::web && (c.body.has("service") || c.body.has("serviceKey")))
+        return lyr_svc(p, c, now);
     std::shared_ptr<const Snapshot> snap = app_.link_snapshot();
     uint8_t code = 0;
     uint32_t t = kNone;

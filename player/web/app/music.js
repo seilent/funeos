@@ -1,5 +1,5 @@
 import { Pages, revs } from './lib.js';
-import { Art } from './art.js';
+import { Art, itemKey } from './art.js';
 import { utf8 } from './bytes.js';
 import { el, add, place } from './ui/dom.js';
 import { ROW, scrollbar } from './ui/list.js';
@@ -43,8 +43,7 @@ export class Music {
     this.ears = new Map();
     this.snap = undefined;
     this.lib = undefined;
-    this.track = undefined;
-    this.phoneFile = undefined;
+    this.item = undefined;
     app.on('STATE', (s) => this.state(s));
     app.on('lost', () => this.reset());
   }
@@ -64,8 +63,7 @@ export class Music {
   reset() {
     this.snap = undefined;
     this.lib = undefined;
-    this.track = undefined;
-    this.phoneFile = undefined;
+    this.item = undefined;
     this.qp = undefined;
     this.queueRev = undefined;
     this.art.forget();
@@ -89,9 +87,8 @@ export class Music {
       if (!first)
         this.emit('lib');
     }
-    if (s.track !== this.track || s.phoneFile !== this.phoneFile) {
-      this.track = s.track;
-      this.phoneFile = s.phoneFile;
+    if (itemKey(s) !== this.item) {
+      this.item = itemKey(s);
       this.emit('track');
     }
     if (s.qpRev !== this.qp) {

@@ -910,6 +910,8 @@ inline constexpr Tag kTags[] = {
     {"LYR_GET", 3, "have", "u32", Kind::U32, false},
     {"LYR_GET", 4, "phoneFile", "u64", Kind::U64, false},
     {"LYR_GET", 5, "haveFull", "u32", Kind::U32, false},
+    {"LYR_GET", 6, "service", "str", Kind::Str, false},
+    {"LYR_GET", 7, "serviceKey", "u64", Kind::U64, false},
     {"LYR_GET.reply", 1, "crc", "u32", Kind::U32, false},
     {"LYR_GET.reply", 2, "kind", "LYRICS_KIND", Kind::Enum, false},
     {"LYR_GET.reply", 3, "total", "u32", Kind::U32, false},
@@ -1458,7 +1460,7 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 893;
+inline constexpr int kTagCount = 895;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -2497,6 +2499,8 @@ inline constexpr uint8_t offset = 2;
 inline constexpr uint8_t have = 3;
 inline constexpr uint8_t phoneFile = 4;
 inline constexpr uint8_t haveFull = 5;
+inline constexpr uint8_t service = 6;
+inline constexpr uint8_t serviceKey = 7;
 }
 namespace LYR_GET_reply {
 inline constexpr uint8_t crc = 1;

@@ -780,6 +780,8 @@ tag LYR_GET 2 offset u32 one
 tag LYR_GET 3 have u32 one
 tag LYR_GET 4 phoneFile u64 one
 tag LYR_GET 5 haveFull u32 one
+tag LYR_GET 6 service str one
+tag LYR_GET 7 serviceKey u64 one
 tag LYR_GET.reply 1 crc u32 one
 tag LYR_GET.reply 2 kind LYRICS_KIND one
 tag LYR_GET.reply 3 total u32 one

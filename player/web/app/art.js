@@ -11,6 +11,11 @@ const BUSY = 1;
 const SAME = 2;
 const STALE = 3;
 
+export function itemKey(s) {
+  return s.track !== undefined ? s.track : s.phoneFile !== undefined ? 'p' + s.phoneFile :
+    s.service ? 's' + s.service + ':' + s.serviceKey : undefined;
+}
+
 function side(px, dpr) {
   const want = Math.ceil(px * (dpr || 1));
   const step = STEPS.find((s) => s >= want) || STEPS[STEPS.length - 1];

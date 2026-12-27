@@ -59,7 +59,7 @@ constexpr int64_t kScrobStepMs = 250;
 struct ScrobFacts {
     int64_t wall = 0;
     bool timed = false, card = false;
-    std::string key, phone;
+    std::string key, bind, phone;
     bool defer = false, reader = false, card_peer = false;
     bool up = false, radio_busy = false, netoff = false, radio_ok = false, storage = false;
     bool idle = false, idle_long = false, mtp = false, sleep = false, ring = true, bt_audio = false, fetch = false;

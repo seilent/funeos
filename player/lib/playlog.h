@@ -92,6 +92,11 @@ public:
         return entries_;
     }
     void changed() { want_rewrite(); }
+    uint32_t restamp()
+    {
+        want_rewrite();
+        return ++gen_;
+    }
     bool pending() const { return want_ || dirty_->load(); }
     PlayAck ack(uint64_t log, uint32_t up_to);
     void drop(const std::vector<uint32_t>& seqs);

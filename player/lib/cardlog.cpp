@@ -190,7 +190,7 @@ uint64_t CardLog::sub_id(const std::string& key) const
 
 bool CardLog::sub_key(uint64_t id, const std::string& adopted, std::string& key) const
 {
-    std::set<std::string> keys = {adopted};
+    std::set<std::string> keys = {adopted, kCardNone};
     for (const PlayEntry& e : store_.entries())
         keys.insert(e.card);
     for (const auto& kv : cards_)
@@ -213,7 +213,9 @@ void CardLog::serve(const std::string& key, uint32_t after, const std::function<
     for (const PlayEntry& e : store_.entries()) {
         if (i++ >= served)
             break;
-        if (!e.card.empty() && e.card != key)
+        if ((e.card.empty() && !key.empty()) || (!bound() && e.seq >= bind_from_))
+            break;
+        if (e.card != key)
             continue;
         if (!win_.empty() && e.card == win_key_ && std::find(win_.begin(), win_.end(), e.seq) != win_.end())
             break;
@@ -235,23 +237,25 @@ uint32_t CardLog::newest(const std::string& key) const
 uint32_t CardLog::held(const std::string& key) const
 {
     for (const PlayEntry& e : store_.entries())
-        if (e.card.empty() || e.card == key)
+        if (e.card == key)
             return e.seq;
     return 0;
 }
 
-void CardLog::served(const std::string& key, const std::vector<uint32_t>& seqs)
+void CardLog::bind(const std::string& key)
 {
-    if (key.empty())
+    if (key.empty() || window_open())
         return;
-    bool moved = false;
+    auto loose = [](const PlayEntry& e) { return e.card.empty(); };
+    auto first = std::find_if(store_.entries().begin(), store_.entries().end(), loose);
+    if (first == store_.entries().end())
+        return;
+    if (bound())
+        bind_from_ = first->seq;
     for (PlayEntry& e : store_.edit())
-        if (e.card.empty() && std::find(seqs.begin(), seqs.end(), e.seq) != seqs.end()) {
+        if (loose(e))
             e.card = key;
-            moved = true;
-        }
-    if (moved)
-        store_.changed();
+    bind_gen_ = store_.restamp();
 }
 
 void CardLog::clear_add(const std::string& key, const CardLine& l) { cards_[key].clear.push_back({l, ++order_}); }
@@ -530,7 +534,7 @@ void CardLog::edge(const CardState& st)
     if (front) {
         const std::string& key = front->card;
         uint32_t& n = missed_[key];
-        n = key.empty() || key == st.key ? 0 : n + 1;
+        n = key.empty() || key == kCardNone || key == st.key ? 0 : n + 1;
         if (n >= kCardLogMissMounts && !told_.count(key)) {
             told_.insert(key);
             size_t waiting = (size_t)std::count_if(store_.entries().begin(), store_.entries().end(),

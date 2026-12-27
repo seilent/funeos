@@ -167,7 +167,8 @@ ScrobFacts scrob_facts(const App& app, const LinkServer& link, const NetService*
     f.wall = app.link_wall();
     f.timed = App::wall_known(f.wall);
     std::string key;
-    f.card = app.link_card_key(key) && !key.empty();
+    f.card = app.link_log_key(key) && !key.empty();
+    f.bind = app.link_bind_key();
     f.key = std::move(key);
     if (app.prefs().companion)
         f.phone = app.prefs().companion_phone;
@@ -1010,6 +1011,8 @@ void ScrobSend::walk(int64_t now, const ScrobFacts& f)
     sendable_ = 0;
     if (!o_.log || !f.card || f.key.empty() || !f.timed)
         return;
+    o_.log->bind(f.bind);
+    dirty_ = !o_.log->bound();
     const PlayLog& store = o_.log->store();
     uint64_t log = o_.log->sub_id(f.key);
     const ScrobMarks* m = find_marks(log);
@@ -1086,7 +1089,6 @@ bool ScrobSend::open_window(int64_t now, const ScrobFacts& f)
     std::vector<uint32_t> seqs;
     for (const Entry& e : win_.e)
         seqs.push_back(e.seq);
-    o_.log->served(f.key, seqs);
     o_.log->window(f.key, seqs);
     marks(win_.log);
     first_rise_ = false;

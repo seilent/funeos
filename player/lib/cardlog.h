@@ -14,6 +14,7 @@ namespace fd {
 class Persist;
 
 constexpr const char* kCardLogFile = "cardlog.bin";
+constexpr const char* kCardNone = "none";
 constexpr uint32_t kCardLogMissMounts = 20;
 constexpr size_t kCardClearMax = 1000;
 constexpr uint8_t kPlaceMtp = 1, kPlaceLost = 2;
@@ -64,7 +65,9 @@ public:
     uint32_t newest(const std::string& key) const;
     uint32_t held(const std::string& key) const;
     void serve(const std::string& key, uint32_t after, const std::function<bool(const PlayEntry&)>& fn) const;
-    void served(const std::string& key, const std::vector<uint32_t>& seqs);
+    void bind(const std::string& key);
+    bool bound() const { return store_.landed() >= bind_gen_; }
+    bool none_first() const { return (window_open() && win_key_ == kCardNone) || newest(kCardNone); }
     void ack(const std::string& key, uint32_t up_to);
     void window(const std::string& key, std::vector<uint32_t> seqs);
     bool window_open() const { return !win_.empty(); }
@@ -106,7 +109,7 @@ private:
     std::vector<uint8_t> marks_;
     std::map<std::string, Card> cards_;
     bool fresh_ = false;
-    uint32_t mounts_ = 0, order_ = 0;
+    uint32_t mounts_ = 0, order_ = 0, bind_gen_ = 0, bind_from_ = 0;
     uint8_t comp_ = 0;
     int64_t reader_s_ = 0;
     std::map<std::string, uint32_t> missed_;

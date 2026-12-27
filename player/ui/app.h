@@ -843,6 +843,8 @@ public:
     PlayLog* link_play_log() const { return playlog_ && playlog_->id() ? playlog_ : nullptr; }
     CardLog* link_card_log() const { return cardlog_ && cardlog_->store().id() ? cardlog_ : nullptr; }
     bool link_card_key(std::string& key) const;
+    bool link_log_key(std::string& key) const;
+    std::string link_bind_key() const;
     void link_card_read();
     void link_comp(const std::string& device, uint8_t comp);
     std::shared_ptr<const GenreList> genres(const std::shared_ptr<const Snapshot>& s) const { return genre_cache_.get(s); }

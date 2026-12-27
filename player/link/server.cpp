@@ -3590,12 +3590,13 @@ void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
     const char* name = c.type == m::PLAYLOG_GET ? "PLAYLOG_GET" : "PLAYLOG_ACK";
     CardLog* log = app_.link_card_log();
     std::string key;
-    bool card = app_.link_card_key(key);
+    bool card = app_.link_log_key(key);
     uint8_t code = p.refused ? (uint8_t)proto::err::refused : !log ? (uint8_t)proto::err::busy : 0;
     if (!code && c.type == m::PLAYLOG_ACK) {
         uint64_t id = c.body.u("log"), up = c.body.u("upTo"), done = c.body.u("doneUpTo");
         bool has_up = c.body.has("upTo"), has_done = scrob_bit(p) && c.body.has("doneUpTo");
-        std::string adopted = key;
+        std::string adopted;
+        app_.link_card_key(adopted);
         auto it = p.card_newest.find(id);
         auto dt = p.card_done.find(id);
         if (!c.body.has("log") || (!has_up && !has_done))
@@ -3632,6 +3633,9 @@ void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
         fail_card(p, c, now);
         return;
     }
+    bool wifi = scrob_bit(p);
+    if (wifi && !key.empty() && !log->newest(key) && (log->done(kCardNone) || log->done_lost(kCardNone)))
+        key = kCardNone;
     app_.link_card_read();
     p.card_read = true;
     namespace t = proto::tag::PLAYLOG_GET_reply;
@@ -3649,8 +3653,6 @@ void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
     size_t used = w.size() + proto::tlvHeaderBytes + 1;
     uint32_t sent = 0, last = (uint32_t)std::min<uint64_t>(after, UINT32_MAX);
     bool more = false;
-    std::vector<uint32_t> seqs;
-    bool wifi = scrob_bit(p);
     log->serve(key, last, [&](const PlayEntry& e) {
         if (sent >= count) {
             more = true;
@@ -3672,10 +3674,10 @@ void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
         w.rec(t::entry, r);
         sent++;
         last = e.seq;
-        seqs.push_back(e.seq);
         return true;
     });
     uint32_t items = 0;
+    bool lost = false;
     if (wifi) {
         if (const std::deque<ScrobDoneItem>* done = log->done(key)) {
             uint32_t& dtop = p.card_done[id];
@@ -3700,10 +3702,14 @@ void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
         if (log->done_lost(key)) {
             w.flag(t::doneLost, true);
             p.card_lost.insert(id);
+            lost = true;
         }
     }
+    std::string in;
+    if (key == kCardNone && (sent || items || lost) && app_.link_card_key(in) &&
+        (log->newest(in) || (wifi && (log->done(in) || log->done_lost(in)))))
+        more = true;
     w.flag(t::more, more);
-    log->served(key, seqs);
     if (scrob_ && sent)
         scrob_->served(id, last);
     uint32_t& top = p.card_newest[id];

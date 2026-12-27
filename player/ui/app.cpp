@@ -6212,6 +6212,8 @@ void App::card_log_tick(int64_t now)
 {
     if (!cardlog_)
         return;
+    if (link_ && link_->card_linked())
+        cardlog_->bind(link_bind_key());
     uint32_t mounts = sys_ ? sys_->mounts() : 0;
     if (mounts != log_mounts_) {
         log_mounts_ = mounts;
@@ -6234,6 +6236,25 @@ bool App::link_card_key(std::string& key) const
 {
     key = base_of(card_dir_);
     return !card_gen_ || !key.empty();
+}
+
+bool App::link_log_key(std::string& key) const
+{
+    bool ok = link_card_key(key);
+    if (card_gen_ && cardlog_ && cardlog_->none_first()) {
+        key = kCardNone;
+        return true;
+    }
+    if (ok || !link_card_none())
+        return ok;
+    key = kCardNone;
+    return true;
+}
+
+std::string App::link_bind_key() const
+{
+    std::string key;
+    return !card_gen_ ? key : link_card_key(key) ? key : link_card_none() ? kCardNone : "";
 }
 
 void App::link_card_read()
@@ -75526,7 +75547,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     s.sleep_at = board::kLpaSleep && sleep_at_ >= 0 ? sleep_at_ + slept_ms_ : sleep_at_;
     s.play_log = playlog_ ? playlog_->newest() : 0;
     std::string key;
-    if (cardlog_ && link_ && link_->card_linked() && link_card_key(key))
+    if (cardlog_ && link_ && link_->card_linked() && link_log_key(key))
         s.card_log = cardlog_->newest(key);
     s.receiver = style_on() ? rx_switched() : receiver_link();
     bool phone = phone_track();

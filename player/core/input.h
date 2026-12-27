@@ -1,13 +1,13 @@
 #pragma once
 #include <cstdint>
+#include <linux/input.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../board/board.h"
 #include "event.h"
 #include "fx.h"
-
-struct input_absinfo;
 
 namespace fd {
 
@@ -43,6 +43,7 @@ public:
     bool drop(int fd);
     const std::vector<int>& fds() const { return fds_; }
     bool read(int fd, std::vector<Event>& out);
+    bool keyed();
     void tick(int64_t now, std::vector<Event>& out);
     int64_t deadline() const;
     void key(int code, int value, int64_t ms, std::vector<Event>& out, bool adc = false, bool avrcp = false);
@@ -136,6 +137,7 @@ private:
 
     std::vector<Dev> devs_;
     std::vector<int> fds_;
+    std::vector<std::pair<int, input_event>> ahead_;
     TouchCal cal_;
     bool log_touch_ = false, touch_quiet_ = false;
     int raw_x_ = 0, raw_y_ = 0, slot_ = 0, track_ = -1, track_id_ = -1, lift_ = 0;

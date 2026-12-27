@@ -353,11 +353,12 @@ SleepWake SleepRun::risen(int64_t slept)
     rose_at_ = now_;
     int64_t at = s_.epoch();
     uint32_t spm = s_.spm_wake();
-    bool key = p_.input_pending() || (spm & kSpmKey), jack = p_.woke();
+    bool key = p_.woke_key() || (spm & kSpmKey), jack = p_.woke();
     SleepEnd end = key                          ? SleepEnd::Key
                    : alarm_ > 0 && at >= alarm_ ? SleepEnd::Rtc
+                   : spm & ~kSpmQuiet           ? SleepEnd::Other
                    : jack                       ? SleepEnd::Jack
-                   : spm && !(spm & ~kSpmQuiet) ? SleepEnd::Bound
+                   : spm                        ? SleepEnd::Bound
                                                 : SleepEnd::Other;
     const char* cls = kEndNames[int(end)];
     s_.disarm();

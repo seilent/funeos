@@ -23,6 +23,7 @@ public:
     virtual void heartbeat() = 0;
     virtual void resumed() {}
     virtual bool input_pending() = 0;
+    virtual bool woke_key() { return input_pending(); }
     virtual bool link_pending() { return false; }
     virtual int battery() = 0;
     virtual bool woke() { return false; }

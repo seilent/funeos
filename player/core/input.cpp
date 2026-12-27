@@ -543,6 +543,7 @@ bool Input::drop(int fd)
         gas_ = brake_ = false;
     }
     fds_.erase(std::remove(fds_.begin(), fds_.end(), fd), fds_.end());
+    ahead_.erase(std::remove_if(ahead_.begin(), ahead_.end(), [fd](const auto& e) { return e.first == fd; }), ahead_.end());
     forget(fd, 0, nullptr);
     return cut;
 }
@@ -1536,6 +1537,23 @@ void Input::pad_keys_tick(int64_t now, std::vector<Event>& out)
     } while (burst && pad_next_ <= now);
 }
 
+bool Input::keyed()
+{
+    bool any = false;
+    for (int fd : fds_) {
+        input_event ev[32];
+        ssize_t n;
+        while ((n = ::read(fd, ev, sizeof ev)) > 0)
+            for (int i = 0; i < (int)(n / (ssize_t)sizeof *ev); i++) {
+                ahead_.push_back({fd, ev[i]});
+                any = any || ev[i].type != EV_SYN || ev[i].code == SYN_DROPPED;
+            }
+    }
+    if (!any)
+        ahead_.clear();
+    return any;
+}
+
 bool Input::read(int fd, std::vector<Event>& out)
 {
     Dev* dev = nullptr;
@@ -1553,7 +1571,19 @@ bool Input::read(int fd, std::vector<Event>& out)
             if (out[at].ms == at_ns / 1000000)
                 out[at].ns = at_ns;
     };
-    while ((n = ::read(fd, ev, sizeof ev)) > 0) {
+    auto next = [&]() -> ssize_t {
+        size_t k = 0;
+        for (auto it = ahead_.begin(); it != ahead_.end() && k < 32;) {
+            if (it->first != fd) {
+                ++it;
+                continue;
+            }
+            ev[k++] = it->second;
+            it = ahead_.erase(it);
+        }
+        return k ? (ssize_t)(k * sizeof *ev) : ::read(fd, ev, sizeof ev);
+    };
+    while ((n = next()) > 0) {
         timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
         int64_t read_ns = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;

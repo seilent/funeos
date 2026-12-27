@@ -20399,6 +20399,7 @@ struct RunPorts : SleepPorts {
             fds.push_back({fd, POLLIN, 0});
         return !fds.empty() && poll(fds.data(), fds.size(), 0) > 0;
     }
+    bool woke_key() override { return in->keyed(); }
     bool link_pending() override
     {
         std::vector<pollfd> fds;

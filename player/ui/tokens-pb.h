@@ -898,7 +898,7 @@ inline constexpr Token kTokens[] = {
     {"overlayLabelDrop", "8", "u", 524288},
     {"overlayBottomMargin", "24", "u", 1572864},
     {"overlayTextPitch", "18", "u", 1179648},
-    {"overlayTitleBottom", "296", "u", 19398656},
+    {"overlayTitleBottom", "336", "u", 22020096},
     {"overlayLit", "1.0", "alpha", 65536},
     {"overlayDim", "0.4", "alpha", 26214},
     {"vol.ring", "76.8", "u", 5033165},

@@ -885,7 +885,7 @@ overlayMinusY 248 u
 overlayLabelDrop 8 u
 overlayBottomMargin 24 u
 overlayTextPitch 18 u
-overlayTitleBottom 296 u
+overlayTitleBottom 336 u
 overlayLit 1.0 alpha
 overlayDim 0.4 alpha
 vol.ring 76.8 u

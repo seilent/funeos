@@ -45,7 +45,7 @@ constexpr const char* kDmaBlocks = "disable 12";
 constexpr const char* kDmaPasses = "enable 12";
 constexpr int64_t kGpuFirstMs = 2000, kGpuSureMs = 1000, kGpuEachMs = 60000;
 constexpr useconds_t kGpuSettleMs = 100;
-constexpr int64_t kRestMs = 15000, kRestAgainMs = 1000, kRestLongMs = 60000;
+constexpr int64_t kRestMs = 15000, kRestAgainMs = 1000, kRestLongMs = 60000, kDeepAgainMs = 15000;
 
 int number(const std::string& s)
 {
@@ -199,36 +199,38 @@ void GpuLeft::tick(const IdleFacts& f, int64_t now)
     if (job_ && !job_->done.load()) {
         if (f.screen_on) {
             job_->off.store(false);
-            off_ = after_ = own_ = false;
+            off_ = after_ = own_ = looked_ = false;
         } else {
             own_ = !f.playing;
             if (now >= due_)
-                due_ = now + kGpuEachMs;
+                due_ = now + kGpuSureMs;
         }
         return;
     }
     if (th_.joinable())
         th_.join();
     if (f.screen_on) {
-        off_ = sure_ = after_ = done_ = own_ = false;
+        off_ = sure_ = after_ = done_ = own_ = looked_ = false;
         due_ = -1;
         job_.reset();
         return;
     }
     if (!off_) {
         off_ = true;
+        from_ = now;
         due_ = now + kGpuFirstMs;
     }
     own_ = !f.playing && !done_;
     if (now < due_ || done_)
         return;
-    due_ = now + kGpuEachMs;
+    due_ = now + (f.drawn || looked_ ? kGpuEachMs : kGpuSureMs);
     if (!f.drawn)
         return;
     Clocks c = read();
     if (after_) {
         after_ = false;
         cleared(c);
+        looked_ = true;
         own_ = own_ && !done_;
         job_.reset();
         return;
@@ -236,7 +238,8 @@ void GpuLeft::tick(const IdleFacts& f, int64_t now)
     bool still = sure_ && c.left() && c.irqs == seen_.irqs;
     sure_ = c.left() && !sure_;
     seen_ = c;
-    if (sure_)
+    looked_ = looked_ || !c.left() || now - from_ >= kGpuEachMs;
+    if (sure_ || !looked_)
         due_ = now + kGpuSureMs;
     if (!still)
         return;
@@ -245,12 +248,21 @@ void GpuLeft::tick(const IdleFacts& f, int64_t now)
         due_ = now + kGpuSureMs;
         clear();
     } else {
-        done_ = true;
+        done_ = looked_ = true;
         own_ = false;
         if (!said_)
             log_event("funeos: smi clock on with the screen off, the gpu and the display off\n");
         said_ = true;
     }
+}
+
+void GpuLeft::woke(int64_t now)
+{
+    if (!off_ || done_)
+        return;
+    sure_ = looked_ = false;
+    from_ = now;
+    due_ = now + kGpuFirstMs;
 }
 
 struct LowPower::Shared {
@@ -294,6 +306,7 @@ LowPower::LowPower(const SleepPaths& p, SleepIo& io, const std::string& root, co
         fb_ = std::thread([sh, asleep, awake] {
             while (!sh->io.get(asleep).empty()) {
                 sh->sleeps.fetch_add(1);
+                plat::wake_signal(sh->wake);
                 if (sh->io.get(awake).empty())
                     break;
                 sh->wakes.fetch_add(1);
@@ -371,7 +384,10 @@ void LowPower::deep(bool on)
         put(dpidle_, "1", kSaidDeep, "dpidle_state");
 }
 
-bool LowPower::down() const { return engaged_ && !broken_ && sh_->sleeps.load() != sleeps0_ && !gpu_.busy(); }
+bool LowPower::down() const
+{
+    return engaged_ && !broken_ && sh_->sleeps.load() != sleeps0_ && gpu_.looked() && !gpu_.busy();
+}
 
 int64_t LowPower::deeps()
 {
@@ -425,6 +441,7 @@ void LowPower::take_back()
 {
     if (!parked_)
         return;
+    gpu_.woke(io_.mono_ms());
     bool held = relock();
     if (held)
         return;
@@ -490,17 +507,18 @@ void LowPower::idle(const IdleFacts& f, int64_t now)
     int m = !tripped_ && !f.screen_on && f.idle && !f.radios && !f.keys ? 1 : 0;
     bool rests = !m && !f.playing && !f.on && !f.open && !f.screen_on;
     unsettled_ = unsettled_ || f.playing || f.on || f.open;
-    if (!rests) {
+    bool clears = gpu_.busy();
+    if (!rests || clears) {
         deep(false);
-        quiet_ = -1;
+        quiet_ = rests ? now + kIdlePollMs : -1;
     } else if (quiet_ < 0) {
-        quiet_ = now + kRestMs;
+        quiet_ = now;
     }
     if (m != mode_)
         set_mode(m, f, now);
-    if (rests && !mode_ && now >= quiet_) {
+    if (rests && !clears && !mode_ && now >= quiet_) {
         deep(true);
-        quiet_ = now + kRestMs;
+        quiet_ = now + kDeepAgainMs;
     }
     int l = f.on && f.deep ? 1 : found_;
     if (found_ && l != limit_ && put(cpulimit_, std::to_string(l), kSaidLimit, "cpu_num_limit")) {
@@ -717,13 +735,17 @@ void LowPower::tick(const IdleFacts& f, int64_t now)
     bool owed = !engaged_ && !done_ && !broken_ && !sh_->fb_end.load();
     if (owed && rest_ < 0)
         rest_ = rest0_ = now + kRestMs;
-    bool rest = now >= rest_;
+    bool rest = now >= rest_ || (owed && f.dark && !f.playing && rest_ == rest0_);
     if (owed && !hold_ && !on_.joinable() && f.dark && !f.boost && ((f.on && f.full) || rest))
         engage(now);
     if (!owed || done_)
         rest_ = -1;
     else if (rest)
         rest_ = now + (now - rest0_ < kRestLongMs ? kRestAgainMs : kRestLongMs);
+    bool is = down();
+    if (is && !was_down_)
+        plat::wake_signal(sh_->wake);
+    was_down_ = is;
     if (!engaged_ || parked_)
         return;
     idle(f, now);

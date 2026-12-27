@@ -29,7 +29,9 @@ public:
     int64_t next_at() const { return own_ ? due_ : -1; }
     void tick(const IdleFacts& f, int64_t now);
     void stop();
+    void woke(int64_t now);
     bool busy() const;
+    bool looked() const { return looked_; }
 
 private:
     struct Clocks {
@@ -47,9 +49,9 @@ private:
     std::shared_ptr<Clear> job_;
     std::thread th_;
     Clocks seen_;
-    int64_t due_ = -1;
+    int64_t due_ = -1, from_ = 0;
     bool own_ = false, off_ = false, sure_ = false, after_ = false, done_ = false, said_ = false,
-         ended_ = false;
+         ended_ = false, looked_ = false;
 };
 
 class LowPower {
@@ -106,7 +108,7 @@ private:
     std::shared_ptr<Shared> sh_;
     std::thread fb_, on_;
     bool engaged_ = false, hold_ = false, done_ = false, tripped_ = false, broken_ = false,
-         deep_ = false, parked_ = false, loose_ = false, unsettled_ = true;
+         deep_ = false, parked_ = false, loose_ = false, unsettled_ = true, was_down_ = false;
     int mode_ = 0, limit_ = 0, found_ = 0, power_fd_ = -1;
     uint32_t sleeps0_ = 0, wakes0_ = 0, steps0_ = 0, writes_ = 0, trips_ = 0, said_ = 0;
     int64_t alarm_ = 0, due_ = -1, on_at_ = -1, rest_ = -1, rest0_ = 0, quiet_ = -1, deeps0_ = -1;

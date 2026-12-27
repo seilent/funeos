@@ -398,7 +398,7 @@ RowDesc desc(K k, BtRole role)
             d.values.push_back("audio");
             d.words.push_back("AUDIO");
         }
-        if (board::kMtp) {
+        if (board::mtp()) {
             d.values.push_back("mtp");
             d.words.push_back("MTP");
         }

@@ -1,6 +1,7 @@
 #pragma once
 #include <deque>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,9 +19,10 @@ constexpr int64_t kUsbHostMs = 5000;
 constexpr int64_t kUsbStuckMs = 10000;
 constexpr int64_t kAdbScriptMs = 10000;
 
-static_assert(!board::kUsbWeb || (board::kUsbCleared && board::kHasWifi && board::kWebPeers > 0 &&
-                                  board::kDhcpId > 0 &&
-                                  (board::kKernels[0].gadget == board::Gadget::Configfs) == !*board::kUsbWebModule),
+static_assert(!board::kUsbWeb ||
+                  (board::kUsbCleared && board::kHasWifi && board::kWebPeers > 0 && board::kDhcpId > 0 &&
+                   (board::kKernels[std::size(board::kKernels) - 1].gadget == board::Gadget::Configfs) ==
+                       !*board::kUsbWebModule),
               "kUsbWeb needs a cleared gadget, configfs or android_usb with a module, the web helper and a DHCP account");
 constexpr bool kUsbWebKept = !*board::kUsbWebModule;
 constexpr const char* kUsbWebParams = "/sys/module/funeos_ncm/parameters";
@@ -36,7 +38,7 @@ inline std::vector<UsbMode> usb_picks()
     std::vector<UsbMode> v = {UsbMode::Prompt, UsbMode::Storage, UsbMode::Charge};
     if (board::kUsbDac)
         v.push_back(UsbMode::Audio);
-    if (board::kMtp)
+    if (board::mtp())
         v.push_back(UsbMode::Mtp);
     if (usb_web_listed())
         v.push_back(UsbMode::Web);

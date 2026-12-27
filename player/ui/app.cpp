@@ -22199,10 +22199,10 @@ void App::usb_dac_rows(int64_t now)
     using K = SettingsPage::Key;
     if (gain)
         r.push_back({UsbDacPage::Act::Gain, "gain", gain_word(prefs().output_gain), row_desc(K::Gain, bt_.role).words});
-    if (board::kUacFeedback)
+    if (board::uac_feedback())
         r.push_back({UsbDacPage::Act::Feedback, "usb dac feedback", prefs().usb_feedback ? "on" : "off",
                      row_desc(K::UsbFeedback, bt_.role).words});
-    if (kUsbBtOutput && prefs().bt_radio) {
+    if (usb_bt_output() && prefs().bt_radio) {
         bool jack = prefs().usb_output != UsbOutput::Bluetooth || !headset;
         const char* v = nout && jack ? "no audio output" : usb_output_word(prefs(), headset);
         r.push_back({UsbDacPage::Act::Output, "output", v, row_desc(K::UsbOutput, bt_.role).words});
@@ -69355,7 +69355,7 @@ void App::frame_services(int64_t now)
     if (usb_due() && slot_free() && page_settled()) {
         usb_pending_ = false;
         std::vector<std::string> items = {"usb storage"};
-        if (board::kMtp)
+        if (board::mtp())
             items.push_back("mtp");
         if (board::kUsbDac && !usb_audio_refused() && !bridge_shut())
             items.push_back("usb audio");

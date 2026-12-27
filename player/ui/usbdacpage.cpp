@@ -26,7 +26,7 @@ void UsbDacPage::measure()
     std::vector<const char*> pv = {"host"};
     if (!board::kDacBridge)
         pv.push_back("eq");
-    if (board::kUacFeedback || (kUsbBtOutput && !rows_.empty()))
+    if (board::uac_feedback() || (usb_bt_output() && !rows_.empty()))
         pv.push_back("settings");
     chrome_.measure(fonts_, "usb dac", pv);
     chrome_.set_active(pivot_);
@@ -114,7 +114,7 @@ bool UsbDacPage::set_rows(const std::vector<SRow>& rows, int64_t now)
 {
     if (rows == rows_)
         return true;
-    bool tabs = !board::kUacFeedback && kUsbBtOutput && rows.empty() != rows_.empty();
+    bool tabs = !board::uac_feedback() && usb_bt_output() && rows.empty() != rows_.empty();
     if (tabs && (motion_.active(now) || chrome_.moving(now)))
         return false;
     Act keep = focus_act();

@@ -33,6 +33,11 @@ variants() {
     printf '%s\n' "${sources[@]%%:*}" | LC_ALL=C sort -u
 }
 
+adbd_file() {
+    "$repo/build/pkg/adbd/build.sh" "$arch" || die "build/pkg/adbd/build.sh $arch failed"
+    [[ -z ${1:-} ]] || install -D -m 775 "${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}/$arch/adbd" "$1/usr/bin/adbd"
+}
+
 stage() {
     local s v f names
     names=$(printf '%s\n' "${sources[@]%%:*}")
@@ -47,6 +52,7 @@ stage() {
             done < <(cd "$repo/${s#*:}" && find . ! -type d)
             cp -a "$repo/${s#*:}/." "$ovl/$v/"
         done
+        [[ $v != adb ]] || adbd_file "$ovl/$v"
     done
     for f in "${lists[@]}"; do
         cp "$repo/$f" "$ovl/"
@@ -146,6 +152,7 @@ stage_inputs() {
     stock_line
     stock_check "$work/$stock_path"
     player_inputs
+    adbd_file
     for f in noto-cjk nanum; do
         [[ -s ${FUNEOS_PKG_OUT:-$repo/build/pkg/out}/fontlic/licenses/$f.txt ]] ||
             die "no $f.txt from build/pkg/fontlic.sh, run build/ap80/fw.sh inputs"
@@ -210,7 +217,8 @@ player_files() {
         "$bt/bin/funeos-psload"
     install -D -m 775 -t "$dst/usr/bin" "$bt/bin/amixer" "$bt/bin/dbus-daemon" "$bt/bin/btmgmt"
     alsa_tree "$work/stock/rootfs" "$bt" build/ap80/alsa.txt build/ap80/player.delete "$dst"
-    local lic=("$o/licenses" "$o/audio/licenses" "$bt/licenses" "$bt/licenses-ap80" "$exf/licenses") d
+    local lic=("$o/licenses" "$o/audio/licenses" "$bt/licenses" "$bt/licenses-ap80" "$exf/licenses"
+        "${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}/licenses") d
     rm -rf "$dst/usr/share/doc/funeos/licenses"
     for d in "${lic[@]}"; do
         compgen -G "$d/*.txt" > /dev/null || { echo "fw: no license texts in $d" >&2; exit 1; }

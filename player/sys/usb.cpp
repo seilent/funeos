@@ -144,7 +144,7 @@ static_assert(!board::kUsbDac || board::kUacKind != board::UacKind::None,
 static_assert((board::kUacKind == board::UacKind::None || board::kDacBridge) == (*board::kUacFunction == '\0'),
               "kUacFunction names the function of kUacKind");
 
-bool usb_web_listed() { return board::kUsbWeb && g_web_listed.load(); }
+bool usb_web_listed() { return board::usb_web() && g_web_listed.load(); }
 
 #ifndef FD_ALSA
 void usb_web_shot() { g_web_listed = true; }
@@ -191,10 +191,10 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
 }
 
 Usb::Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops, Mtp* mtp)
-    : p_(p), sd_(sd), ops_(ops), mtp_(board::kMtp && board::kUsbCleared ? mtp : nullptr),
+    : p_(p), sd_(sd), ops_(ops), mtp_(board::mtp() && board::kUsbCleared ? mtp : nullptr),
       row_(board::kUsbCleared ? UsbMode::Storage : UsbMode::Charge)
 {
-    if (board::kUsbWeb)
+    if (board::usb_web())
         g_web_listed = *board::kUsbWebModule ? exists(p_.module) : trim(read_small(p_.ntb)) == "Y";
     if (!kUsbWebKept && answer() == "web")
         ::unlink(p_.session.c_str());
@@ -584,7 +584,7 @@ UsbMode Usb::current() const
     }
     std::string f = trim(read_small(p_.gadget + "/functions"));
     return f.find("mtp") != std::string::npos                         ? UsbMode::Mtp
-           : board::kUsbWeb && f.find("ncm") != std::string::npos && web_bound() ? UsbMode::Web
+           : board::usb_web() && f.find("ncm") != std::string::npos && web_bound() ? UsbMode::Web
            : uac_fn() && f.find(uac_word(false)) != std::string::npos ? UsbMode::Audio
            : f.find("mass_storage") != std::string::npos              ? UsbMode::Storage
                                                                       : UsbMode::Charge;
@@ -719,7 +719,7 @@ UsbMode Usb::effective() const
     std::string a = plugged_ ? answer() : "";
     if (board::kUsbCleared && a == "storage")
         return UsbMode::Storage;
-    if (board::kUsbWeb && a == "web")
+    if (board::usb_web() && a == "web")
         return UsbMode::Web;
     if (mtp_ && plugged_ && a == "mtp")
         return UsbMode::Mtp;
@@ -976,7 +976,7 @@ void Usb::set_feedback(bool on)
 
 void Usb::feedback()
 {
-    if (!board::kUacFeedback || !board::kUsbCleared)
+    if (!board::uac_feedback() || !board::kUsbCleared)
         return;
     if (!exists(p_.feedback) || current() != UsbMode::Audio || !bound()) {
         fb_written_ = -1;
@@ -1269,7 +1269,7 @@ int Usb::write_functions(UsbMode to, bool adb, bool cls)
     }
     if (to == UsbMode::Web)
         e = e ? e : web_load();
-    if (board::kMtp) {
+    if (board::mtp()) {
         for (const char* k : {"idVendor", "idProduct"}) {
             const char* v = id_of(to, k);
             e = e ? e : ops_.put(p_.gadget + "/" + k, strncmp(v, "0x", 2) == 0 ? v + 2 : v);

@@ -589,9 +589,9 @@ std::string prefs_text(const Prefs& p)
     kv("usbPromptDefault", "on");
     if (board::kAdbToggle || board::kAdbAtStart)
         kv("usbDebug", p.usb_debug ? "on" : "off");
-    if (board::kUacFeedback)
+    if (board::uac_feedback())
         kv("usbFeedback", p.usb_feedback ? "on" : "off");
-    if (kUsbBtOutput)
+    if (usb_bt_output())
         kv("usbOutput", p.usb_output == UsbOutput::Bluetooth ? "bluetooth" : "headphones");
     kv("eqHeadphones", p.eq[0]);
     kv("eqBluetooth", p.eq[1]);
@@ -1170,17 +1170,17 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             if (v == "dock")
                 p.usb_mode = UsbMode::Charge;
             for (UsbMode m : {UsbMode::Prompt, UsbMode::Storage, UsbMode::Charge, UsbMode::Mtp, UsbMode::Web})
-                if (v == kUsbModes[(int)m] && (m != UsbMode::Mtp || board::kMtp) &&
+                if (v == kUsbModes[(int)m] && (m != UsbMode::Mtp || board::mtp()) &&
                     (m != UsbMode::Web || usb_web_listed()))
                     p.usb_mode = m;
         } else if (k == "usbDebug") {
             if (board::kAdbToggle || board::kAdbAtStart)
                 p.usb_debug = v == "on" || (v != "off" && usb_debug_default());
         } else if (k == "usbFeedback") {
-            if (board::kUacFeedback && (v == "on" || v == "off"))
+            if (board::uac_feedback() && (v == "on" || v == "off"))
                 p.usb_feedback = v == "on";
         } else if (k == "usbOutput") {
-            if (kUsbBtOutput && (v == "headphones" || v == "bluetooth"))
+            if (usb_bt_output() && (v == "headphones" || v == "bluetooth"))
                 p.usb_output = v == "bluetooth" ? UsbOutput::Bluetooth : UsbOutput::Headphones;
         } else if (k == "volumeLaw") {
             steps = v == "steps";

@@ -54,7 +54,7 @@ constexpr bool jack_output_listed(JackOutput o)
            (o == JackOutput::Coax && board::kOutputPortCoax >= 0);
 }
 enum class UsbOutput : uint8_t { Headphones, Bluetooth };
-constexpr bool kUsbBtOutput = board::kUsbBtOutput && board::kBtCleared;
+inline bool usb_bt_output() { return board::usb_bt_output() && board::kBtCleared; }
 constexpr bool nav_button_listed(NavButton b) { return board::kBtCleared || b != NavButton::Bluetooth; }
 constexpr bool ui_style_listed(style::UiStyle s)
 {

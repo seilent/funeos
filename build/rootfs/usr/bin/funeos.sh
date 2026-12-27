@@ -35,6 +35,7 @@ bl=$r/sys/class/backlight/backlight_pwm0/brightness
 blv=35
 bcd=
 kick=1
+cfs=1
 lun=
 uacfn=
 as=$r/etc/init.d/adb/S440adb
@@ -71,7 +72,14 @@ case $board in
         bl=$r/sys/class/leds/lcd-backlight/brightness blv=89
         ;;
     ap80)
-        fam=ap80 lun=$g/f_mass_storage/lun/file as=$r/usr/libexec/funeos-adb
+        fam=ap80 as=$r/usr/libexec/funeos-adb
+        case $(uname -r) in
+            3.10.*) cfs=0 lun=$g/f_mass_storage/lun/file ;;
+            *)
+                kick=0 uacfn=uac_sa.a k=$r/sys/kernel/config/usb_gadget/funeos
+                inq=$k/functions/mass_storage.0/inquiry_string lun=$k/functions/mass_storage.0/lun.0/file
+                ;;
+        esac
         bl=$r/sys/class/backlight/pwm-backlight.0/brightness blv=140
         ;;
     *) fam=none ;;
@@ -3598,7 +3606,7 @@ gadget_off() {
         ! adb_part || say "adb off waits for the export to end"
         return 0
     fi
-    if adb_part; then
+    if adb_part || [ $fam = ap80 ]; then
         adbs off
         e=$?
         [ $e = 0 ] || say "adb off failed, exit $e, adb parts left"
@@ -3783,7 +3791,7 @@ gadget() {
         fi
         return 0
     fi
-    [ $fam != ap80 ] && { gadget_v1; return 0; }
+    [ $cfs = 1 ] && { gadget_v1; return 0; }
     [ -w "$g/functions" ] || return 0
     adb_want || { fn=mass_storage; a=off; }
     if lun_set && [ "$(cat "$g/enable" 2> /dev/null)" = 1 ]; then

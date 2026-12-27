@@ -9616,7 +9616,7 @@ std::string fonts_dir();
                             }});
             end = open + ms;
             if (has("cancel")) {
-                int at = knob(open + 600, 1 + board::kMtp + board::kUsbDac + usb_web_listed());
+                int at = knob(open + 600, 1 + board::mtp() + board::kUsbDac + usb_web_listed());
                 key(at, Ev::KnobSelect);
                 end = at + ms;
             }
@@ -23011,7 +23011,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                       board::kUpdateKind == board::UpdateKind::InitUpt) {
             sys->set_keep_beat([&mk] { mk.heartbeat(); });
         }
-        if (board::kMtp) {
+        if (board::mtp()) {
             CardGate* cg = &sys->mtp_gate();
             persist.set_card_gate([cg](const std::string& who) { return cg->begin(10000, who); }, [cg] { cg->end(); });
         }

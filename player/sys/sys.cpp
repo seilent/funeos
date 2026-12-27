@@ -264,7 +264,7 @@ void Sys::start(int64_t now)
         ::unlink(mark.c_str());
         ::unlink((run_ + "/funeos.screen").c_str());
     }
-    if (board::kMtp && *board::kUserArea)
+    if (board::mtp() && *board::kUserArea)
         mtp_.make_area();
     if (board::kernel().gadget == board::Gadget::Configfs && usb_start_set_)
         usb_.preset(usb_start_);
@@ -309,7 +309,7 @@ void Sys::resume(bool left)
 
 void Sys::mtp_card()
 {
-    if (!board::kMtp)
+    if (!board::mtp())
         return;
     MountLine m;
     bool mounted = sd_.state() == SdState::Mounted && !sd_.card_run() && sd_.take_mount(&m);
@@ -319,7 +319,7 @@ void Sys::mtp_card()
 
 void Sys::mtp_events(int64_t now)
 {
-    if (!board::kMtp)
+    if (!board::mtp())
         return;
     std::vector<std::string> paths;
     bool all = false;
@@ -1428,7 +1428,7 @@ void Sys::tick(int64_t now)
         next_ = std::min(next_, now + 50);
     if (next_ <= now)
         next_ = now + 50;
-    if (board::kMtp)
+    if (board::mtp())
         next_ = std::min(next_, mtp_.next_at(now));
 }
 

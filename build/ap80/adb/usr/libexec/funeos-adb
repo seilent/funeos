@@ -7,12 +7,22 @@ ffs=$r/dev/usb-ffs/adb
 t=$r/tmp/funeos
 au=$r/sys/class/android_usb/android0
 board=$(cat "$r/etc/funeos/board" 2> /dev/null)
+sup=$t/funeos-adb.pid
+adboff=$t/funeos-usb.adboff
+case $(uname -r) in 3.10.*) cfs=0 ;; *) cfs=1 ;; esac
 
 say() {
     echo "funeos-adb: $*" 2> /dev/null > "$r/dev/kmsg"
 }
 
 running() { [ -n "$(pidof adbserver.sh adbd)" ]; }
+
+runner() {
+    local p
+    read -r p 2> /dev/null < "$sup" || return 1
+    tr '\0' ' ' 2> /dev/null < "$r/proc/$p/cmdline" | grep -q 'funeos-adb start' || return 1
+    echo "$p"
+}
 
 functions() {
     local f= l= w
@@ -43,7 +53,8 @@ functions() {
 }
 
 halt() {
-    local i=0
+    local i=0 p
+    p=$(runner) && kill "$p" 2> /dev/null
     killall adbserver.sh 2> /dev/null
     killall adbd 2> /dev/null
     while running && [ $i -lt 10 ]; do
@@ -91,6 +102,24 @@ up_s() {
     echo "${u%%.*}"
 }
 
+gone() { grep -q " $ffs functionfs " "$r/proc/mounts" 2> /dev/null; [ $? = 1 ]; }
+
+settle() {
+    local i=0 n=0
+    while [ $i -lt 10 ]; do
+        grep -qs 'usb-ffs/ad[b]' "$r"/proc/[0-9]*/cmdline
+        if [ $? = 1 ]; then
+            n=$((n + 1))
+            [ $n -lt 2 ] || return 0
+        else
+            n=0
+        fi
+        sleep 0.2
+        i=$((i + 1))
+    done
+    return 1
+}
+
 gadget() {
     grep -q " $c configfs " "$r/proc/mounts" || mount -t configfs none "$c" || return 1
     [ -d "$g" ] || mkdir "$g" || return 1
@@ -105,22 +134,67 @@ gadget() {
     mkdir -p "$g/configs/c.1/strings/0x409"
     echo 120 > "$g/configs/c.1/MaxPower"
     echo adb > "$g/configs/c.1/strings/0x409/configuration"
+}
+
+adb_fn() {
+    [ -d "$g/configs/c.1" ] || gadget || return 1
     [ -d "$g/functions/ffs.adb" ] || mkdir "$g/functions/ffs.adb" || return 1
-    [ -e "$g/configs/c.1/ffs.adb" ] || ln -s "$g/functions/ffs.adb" "$g/configs/c.1/ffs.adb" || return 1
+    if [ -z "$(cat "$g/UDC" 2> /dev/null)" ] && [ ! -e "$g/configs/c.1/ffs.adb" ]; then
+        ln -s "$g/functions/ffs.adb" "$g/configs/c.1/ffs.adb" 2> /dev/null || [ -e "$g/configs/c.1/ffs.adb" ] || return 1
+    fi
     mkdir -p "$ffs"
-    grep -q " $ffs functionfs " "$r/proc/mounts" || mount -t functionfs adb "$ffs"
+    ! gone || mount -t functionfs adb "$ffs"
+}
+
+on_cfs() {
+    local i=0
+    rm -f "$adboff"
+    adb_fn || { say "on: adb function not made"; return 1; }
+    runner > /dev/null && return 0
+    killall adbd 2> /dev/null
+    ( setsid -- sh "$0" start < /dev/null > /dev/null 2>&1 & )
+    while [ -z "$(pidof adbd)" ] && [ $i -lt 25 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    [ -n "$(pidof adbd)" ] && return 0
+    say "on: adbd not running 5 s after its start"
+    return 1
+}
+
+off_cfs() {
+    true > "$adboff"
+    if ! halt; then
+        say "off: adbd still runs 4 s after its kill, adb function kept"
+        return 1
+    fi
+    if [ -L "$g/configs/c.1/ffs.adb" ]; then
+        echo 2> /dev/null > "$g/UDC"
+        rm -f "$g/configs/c.1/ffs.adb"
+    fi
+    settle && { gone || umount "$ffs"; }
+    if ! gone; then
+        say "off: functionfs still mounted, adb function kept"
+        return 1
+    fi
+    [ ! -d "$g/functions/ffs.adb" ] || rmdir "$g/functions/ffs.adb"
+}
+
+ready() {
+    [ -e "$ffs/ep1" ] && { [ ! -L "$g/configs/c.1/ffs.mtp" ] || [ -e "$r/dev/ffs-mtp/ep1" ]; }
 }
 
 bind() {
     local i=0 u e
-    while [ ! -e "$ffs/ep1" ] && [ $i -lt 50 ]; do
+    while ! ready && [ $i -lt 50 ]; do
         sleep 0.2
         i=$((i + 1))
     done
-    if [ ! -e "$ffs/ep1" ]; then
+    if ! ready; then
         say "no ep1 after 10 s, udc not written"
         return 0
     fi
+    [ -e "$g/configs/c.1/ffs.adb" ] && [ ! -e "$adboff" ] || return 0
     [ -z "$(cat "$g/UDC" 2> /dev/null)" ] || return 0
     u=$(ls "$r/sys/class/udc" 2> /dev/null | head -n 1)
     [ -n "$u" ] || { say "no udc"; return 0; }
@@ -138,9 +212,8 @@ run() {
     local d=1 s p
     while :; do
         s=$(up_s)
-        "$r/sbin/adbd" < /dev/null > /dev/null 2>&1 &
+        "$r/usr/bin/adbd" < /dev/null > /dev/null 2>&1 &
         p=$!
-        bind
         wait $p
         [ $(($(up_s) - s)) -lt 60 ] || d=1
         say "adbd $p exited, restarting in $d s"
@@ -152,13 +225,28 @@ run() {
 
 case "$1" in
     start)
-        gadget || say "gadget not made"
-        echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
         mkdir -p "$t"
+        ( set -C; echo $$ > "$sup" ) 2> /dev/null || { runner > /dev/null && exit 0; echo $$ > "$sup"; }
         true > "$t/funeos-usb.armed"
+        [ ! -e "$adboff" ] || { say "start: usb debugging is off, adbd not started"; exit 0; }
+        adb_fn || say "gadget not made"
+        echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
         run
         ;;
+    bind)
+        [ $cfs = 1 ] || { say "bind: no configfs gadget on this kernel"; exit 1; }
+        bind
+        ;;
+    gadget)
+        [ $cfs = 1 ] || { say "gadget: no configfs gadget on this kernel"; exit 1; }
+        gadget
+        exit $?
+        ;;
     on | off)
+        if [ $cfs = 1 ]; then
+            "${1}_cfs"
+            exit $?
+        fi
         if [ ! -d "$au" ]; then
             say "$1: no android_usb gadget"
             exit 1

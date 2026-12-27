@@ -87,6 +87,10 @@ constexpr bool kBootLogoOwn = false;
 constexpr long kReadArenaKb = 0;
 constexpr long kReadRunsKb = 0;
 constexpr const Kernel& kernel() { return kKernels[0]; }
+constexpr bool uac_feedback() { return kUacFeedback; }
+constexpr bool usb_bt_output() { return kUsbBtOutput; }
+constexpr bool usb_web() { return kUsbWeb; }
+constexpr bool mtp() { return kMtp; }
 constexpr const char* kBlockDir = "/dev";
 constexpr bool kCardNodesMdev = false;
 constexpr std::array<const char*, 1> kRecNames{""};

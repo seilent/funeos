@@ -9,7 +9,10 @@ c=$t/funeos-cardro
 n=$r/dev/funeos-cardro.node
 co=$t/funeos-cardro.out
 ly=$t/funeos-cardro.lay
-lun=$r/sys/class/android_usb/android0/f_mass_storage/lun/file
+case $(uname -r) in
+    3.10.*) lun=$r/sys/class/android_usb/android0/f_mass_storage/lun/file ;;
+    *) lun=$r/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file ;;
+esac
 stock=6cf63b7a214012aca2b127adc066e899
 
 say() {

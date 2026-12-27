@@ -17,7 +17,7 @@ petter() {
 }
 
 usb_up() {
-    [ -n "$(cat "$g/UDC" 2> /dev/null)" ] && pidof adbd > /dev/null
+    [ -n "$(cat "$g/UDC" 2> /dev/null)" ] && { [ -e "$t/funeos-usb.adboff" ] || pidof adbd > /dev/null; }
 }
 
 watch() {

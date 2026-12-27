@@ -90,10 +90,10 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             out.push_back({(int)s.pivot, row_desc(K::AccentOff, info.bt_role), "accent off", p.accent_off ? "on" : "off"});
         if (s.key != K::UsbMode || !board::kUsbCleared)
             continue;
-        if (board::kUacFeedback)
+        if (board::uac_feedback())
             out.push_back({(int)s.pivot, row_desc(K::UsbFeedback, info.bt_role), "usb dac feedback",
                            p.usb_feedback ? "on" : "off"});
-        if (board::kUsbDac && kUsbBtOutput) {
+        if (board::kUsbDac && usb_bt_output()) {
             RowDesc o = row_desc(K::UsbOutput, info.bt_role);
             bool bt = p.usb_output == UsbOutput::Bluetooth;
             if (!info.headset && !bt) {

@@ -174,7 +174,7 @@ constexpr uint32_t kApeInsaneMax = 0;
 constexpr uint32_t kRingBytes = 2097152;
 constexpr bool kPcmCleared = true;
 constexpr bool kUsbCleared = true;
-constexpr bool kAdbdKick = true;
+constexpr bool kAdbdKick = false;
 constexpr bool kUsbDac = true;
 constexpr int kOutputPortPcm = 2;
 constexpr int kOutputPortDop = 2;
@@ -251,9 +251,9 @@ constexpr Kernel kKernels[] = {{Gadget::AndroidUsb, "/sys/class/android_usb/andr
                                 "/sys/class/android_usb/android0/f_mass_storage/inquiry_string",
                                 "/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present",
                                 "/sys/class/backlight/pwm-backlight.0", 0x80044620, 0x80044630, "", "lcdc-1"},
-                               {Gadget::AndroidUsb, "/sys/class/android_usb/android0",
-                                "/sys/class/android_usb/android0/f_mass_storage/lun/file",
-                                "/sys/class/android_usb/android0/f_mass_storage/inquiry_string",
+                               {Gadget::Configfs, "/sys/kernel/config/usb_gadget/funeos",
+                                "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file",
+                                "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/inquiry_string",
                                 "/sys/bus/platform/drivers/ingenic,mmc/13450000.msc/present",
                                 "/sys/class/backlight/pwm-backlight.0", 0x80044620, 0x80044630,
                                 "/sys/module/ap80fb/parameters/funeos", "lcdc-1"}};
@@ -271,6 +271,9 @@ inline const Kernel& kernel()
     return kKernels[k44 ? 1 : 0];
 }
 
+inline bool on_configfs() { return kernel().gadget == Gadget::Configfs; }
+inline bool uac_feedback() { return on_configfs(); }
+
 constexpr const char* kCardHost = "";
 constexpr bool kCardNodesMdev = true;
 constexpr bool kAdbToggle = true;
@@ -279,7 +282,8 @@ constexpr bool kAdbAtStart = false;
 constexpr bool kUacFeedback = false;
 constexpr UacKind kUacKind = UacKind::Vendor;
 constexpr const char* kUacFunction = "uac_sa.a";
-constexpr bool kUsbBtOutput = false;
+constexpr bool kUsbBtOutput = true;
+inline bool usb_bt_output() { return kUsbBtOutput && on_configfs(); }
 constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";
 constexpr bool kUsbMaxPowerByMode = false;
@@ -342,9 +346,11 @@ constexpr const char* kCardMask = "";
 constexpr int kDataMode = 0644;
 constexpr bool kUsbWeb = false;
 constexpr bool kMtp = false;
-constexpr int kMtpId = 0;
+constexpr int kMtpId = kMtp ? 1010 : 0;
 constexpr int kMtpUsbBuffer = 0x10000;
 constexpr const char* kUserArea = "";
+inline bool usb_web() { return kUsbWeb && on_configfs(); }
+inline bool mtp() { return kMtp && on_configfs(); }
 constexpr int kWebId = 0;
 constexpr bool kWebNoNet = false;
 constexpr const char* kWebRoot = "/usr/share/funeos";

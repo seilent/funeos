@@ -75620,7 +75620,7 @@ void App::pair_leave(int64_t now)
     }
     const char* cause = !pair_held_ ? "hello" : pair_shut_ ? "pair end" : "window end";
     const char* to = "home";
-    if (np_target()) {
+    if (np_target() && np_plays()) {
         open_now_playing(now);
         if (phase_ != Phase::NpEnter)
             return;

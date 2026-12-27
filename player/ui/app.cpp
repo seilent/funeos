@@ -18178,6 +18178,7 @@ void App::hide_saver(int64_t now, Hide h)
         wake_land();
     if (!saver_.shown())
         return;
+    backend_.unqueue();
     saver_cover_show(now);
     int64_t t16 = t16_at_;
     bool bd_live = t16_bd_ && t16_bd_gen_ == layer1_gen_;
@@ -18331,8 +18332,11 @@ void App::land_saver(int64_t keep)
         wake_land();
     saver_cover_show(now_);
     bool was = saver_.visible(now_);
-    if (was)
+    if (was) {
         np_.unidle(now_);
+        if (keep < 0)
+            backend_.unqueue();
+    }
     if (keep >= 0) {
         saver_.land_lanes(keep);
     } else {

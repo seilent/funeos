@@ -197,6 +197,33 @@ void GpuDevice::gpu_depth(int d)
     depth_ = (d >= 2 || Presenter::kScanCopy) && ntgt() >= 3 ? 2 : 1;
 }
 
+void GpuDevice::gpu_unqueue()
+{
+    if constexpr (Presenter::kScanCopy)
+        return;
+    Presenter& s = static_cast<Presenter&>(*this);
+    auto lk = s.scan_lock();
+    if (depth_ < 2 || gpu_gone_ || !gpu_seq_)
+        return;
+    cut_seq_ = gpu_seq_;
+    if (gpu_cut())
+        s.scan_notify();
+}
+
+int GpuDevice::gpu_cut()
+{
+    int n = 0;
+    for (int i = 0; i < ntgt() && cut_seq_; i++)
+        if (gst_[i] == GState::Ready && (int32_t)(gseq_[i] - cut_seq_) <= 0) {
+            gst_[i] = GState::Free;
+            gstats_.drops++;
+            n++;
+            log_info("funeos: gl queued frame %u thrown away, %.1f ms after its post\n", (unsigned)gseq_[i],
+                     (double)(now_ns() - gpost_[i]) / 1e6);
+        }
+    return n;
+}
+
 int64_t GpuDevice::gpu_due(int64_t now) const
 {
     auto lk = static_cast<const Presenter&>(*this).scan_lock();
@@ -479,6 +506,7 @@ bool GpuDevice::gpu_refused(const GlClient& g, uint32_t seq, uint32_t target, ui
 void GpuDevice::gpu_flip()
 {
     Presenter& s = static_cast<Presenter&>(*this);
+    gpu_cut();
     if (s.scan_pending(nullptr) || s.scan_dark() || s.scan_held())
         return;
     int best = -1;

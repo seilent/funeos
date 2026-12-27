@@ -982,6 +982,11 @@ public:
     void warm_first(Warm owner, int key);
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
     void drop_layers(const uint16_t* ids, int n);
+    void unqueue()
+    {
+        if (p_)
+            p_->gpu_unqueue();
+    }
     void warm_now(uint16_t layer, int64_t& budget);
     bool warm_drag(int64_t end);
     void rest_step(const RestTick& tick);

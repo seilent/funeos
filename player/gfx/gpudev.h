@@ -117,6 +117,7 @@ public:
     void gpu_attach(SlotTable* t);
     void gpu_detach();
     void gpu_depth(int d);
+    void gpu_unqueue();
     int64_t gpu_due(int64_t now) const;
     int64_t gpu_vblank(int64_t now) const;
     int64_t gpu_last_ns(int64_t now, int64_t& due, uint32_t& seq) const;
@@ -222,6 +223,7 @@ private:
     inline int gpu_queued() const;
     int64_t due_at(int64_t now) const;
     void gpu_flip();
+    int gpu_cut();
     void gpu_retire();
     void gpu_lost(const GlClient& g);
     void gpu_off_say(const char* fault, const std::string& why);
@@ -304,7 +306,7 @@ private:
     std::atomic<uint32_t> lost_gen_{0};
     bool gpu_gone_ = false, gpu_imported_ = false, gpu_keep_ = false, gpu_off_said_ = false;
     GpuStats gstats_;
-    uint32_t gpu_seq_ = 0, flat_seq_ = 0;
+    uint32_t gpu_seq_ = 0, flat_seq_ = 0, cut_seq_ = 0;
     bool gscope_ = false, gafter_ = false, mixed_said_ = false;
     GpuWhy gwhy_ = GpuWhy::None;
 };

@@ -167,6 +167,7 @@ public:
     static constexpr void warm(Warm, const uint16_t*, int) {}
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
     static constexpr void drop_layers(const uint16_t*, int) {}
+    static constexpr void unqueue() {}
     static constexpr void ahead_open(const uint16_t*, int, bool, bool = true) {}
     void rest_step(const RestTick& tick);
     void set_paint_ticks(int) {}

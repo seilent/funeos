@@ -836,6 +836,11 @@ public:
         return lyr_moving(now) || plain_fade_.fading(now) || words_moving(kWordsRestMs);
     }
     bool words_moving(int64_t ahead = 0, bool letters = false) const;
+    bool line_soon(int64_t now, int64_t ahead) const
+    {
+        int64_t due = line_due(player_ ? player_->position_ms() : 0, now, now);
+        return due >= 0 && due - now < ahead;
+    }
     void follow_song(int64_t now);
     void set_seen(int64_t ms) { seen_ms_ = ms; }
     bool dim_moving(int64_t now) const

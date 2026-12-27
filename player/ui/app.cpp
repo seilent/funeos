@@ -1032,7 +1032,7 @@ constexpr int64_t kPowerPrepMs = 1000, kPowerSliceMs = 1500;
 constexpr int kStyleWaitPaint = 8;
 constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
 constexpr int kPrebuildMs = kQuietMs;
-constexpr int64_t kTickWholeMs = 100;
+constexpr int64_t kTickWholeMs = 100, kWordsPullMs = 100;
 constexpr uint16_t kPanLayers[] = {kLayerPanRing, kLayerMark, kLayerMark1, kLayerMenu, kLayerMenu1, kLayerQp};
 constexpr int kPanPages = 2;
 constexpr int kWarmThrows = 2, kWarmRetries = 4;
@@ -43830,6 +43830,14 @@ bool App::drift_pulls() const
                                       svc_take_due() || service_term());
 }
 
+bool App::words_pull() const
+{
+    return board::kBoostDriftFree &&
+           (over_ != Over::None || finger_ || np_.sheet_more() || np_.column_waits(now_) ||
+            np_.line_soon(now_, kWordsPullMs) || backend_.warm_owed(WarmBy::NpLyr) || rx_ask_due() ||
+            svc_take_due() || service_term());
+}
+
 const char* App::motion_term(bool* idle) const
 {
     if (off_)
@@ -43879,7 +43887,10 @@ const char* App::motion_term(bool* idle) const
     if (turning() || move_.live())
         return "page move";
     if (phase_ == Phase::Np)
-        return np_in_motion(now_) || np_.words_moving() ? "now playing" : nullptr;
+        return np_in_motion(now_)      ? "now playing"
+               : !np_.words_moving() ? nullptr
+               : words_pull()        ? "now playing"
+                                     : kTermWords;
     if (phase_ == Phase::Page)
         return page_in_motion(top(), now_) ? "page" : nullptr;
     if (pan_moving_ || (pan_drag_ && (pan_line_ || pan_lag_ || pan_.at(now_) != pan_drawn_)))

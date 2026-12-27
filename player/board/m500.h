@@ -303,7 +303,9 @@ constexpr const char* kAxpReg = "";
 constexpr int kKeyOffBoundMs = 10000;
 constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
-constexpr const char* kChargeCurrent = "";
+constexpr const char* kChargeCurrent = "/sys/class/power_supply/mp2731-charger/charge_control_limit";
+constexpr int kChargeFastMa = 4000, kChargeSlowMa = 1000, kChargeUnit = 1000;
+constexpr int kChargeTopMa = 4520;
 constexpr Kernel kKernels[] = {
     {Gadget::Configfs, "/sys/kernel/config/usb_gadget/m500",
      "/sys/kernel/config/usb_gadget/m500/functions/mass_storage.0/lun.0/file",

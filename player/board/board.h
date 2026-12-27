@@ -103,6 +103,7 @@ constexpr unsigned kBoostSteadyPct = 0;
 constexpr const char* kChargeLimitPref = "4200";
 constexpr const char* kChargeLimitWord = "4.20 v";
 constexpr int kChargeFastMa = 500, kChargeSlowMa = 300, kChargeUnit = 1;
+constexpr int kChargeTopMa = 2000;
 constexpr const char* kFbNode = "/dev/fb0";
 constexpr int kHoldSwCode = -1;
 constexpr int kHoldSwOn = 1;

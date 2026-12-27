@@ -271,12 +271,13 @@ trait kChargerStatus ""
 trait kAxp192Reg ""
 trait kRechargeMv 0
 trait kRechargeCareMv 0
-trait kChargeFastMa 500
-trait kChargeSlowMa 300
-trait kChargeUnit 1
+trait kChargeFastMa 4000
+trait kChargeSlowMa 1000
+trait kChargeUnit 1000
 trait kCellVoltage ""
-trait kChargeCurrent ""
+trait kChargeCurrent "/sys/class/power_supply/mp2731-charger/charge_control_limit"
 trait kCardHost "4784000.sdhci"
+trait kChargeTopMa 4520
 trait kBlockDir "/dev"
 trait kCardNodesMdev 0
 trait kKeyOffBoundMs 10000

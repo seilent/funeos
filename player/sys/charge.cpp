@@ -801,7 +801,7 @@ void ChargeSpeed::probe()
         return;
     }
     int r = ops_.read();
-    if (r < 100 || r > 2000) {
+    if (r < 100 || r > board::kChargeTopMa) {
         fprintf(stderr, "funeos: charge speed unavailable, %s reads %d\n",
                 *board::kAxp192Reg ? board::kAxp192Reg : board::kChargeCurrent, r);
         return;

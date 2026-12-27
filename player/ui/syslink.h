@@ -57,6 +57,7 @@ public:
     virtual uint32_t mtp_area_moving() const { return 0; }
     virtual void mtp_list_written(const std::string&) {}
     virtual bool usb_switch_failed() const { return false; }
+    virtual UsbMode usb_failed_mode() const { return UsbMode::Prompt; }
     virtual void keep_playing() = 0;
     virtual void usb_audio_answer() {}
     virtual bool leave_storage(UsbLeave why) = 0;
@@ -253,6 +254,7 @@ public:
     uint32_t mtp_area_moving() const override { return s_.mtp_area_moving(); }
     void mtp_list_written(const std::string& path) override { s_.mtp_list_written(path); }
     bool usb_switch_failed() const override { return s_.usb_switch_failed(); }
+    UsbMode usb_failed_mode() const override { return s_.usb_failed_mode(); }
     void keep_playing() override { s_.keep_playing(); }
     void usb_audio_answer() override { s_.usb_audio_answer(); }
     bool leave_storage(UsbLeave why) override { return s_.leave_storage(why); }

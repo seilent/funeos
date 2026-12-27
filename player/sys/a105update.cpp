@@ -1596,6 +1596,8 @@ bool Engine::fetch(uint8_t src)
         log(std::string(name) + (gone ? " copy missing, " : " copy not read, ") + from);
     else if (total != r_.file_size || memcmp(sha, r_.file_sha, 32) != 0)
         log(std::string(name) + " copy differs from the record");
+    else if (src == kRecData && (r_.source & kRecCard) && !exists(copy_ + ".sig"))
+        log("data copy has no signature");
     else
         return true;
     unlink(copy_.c_str());

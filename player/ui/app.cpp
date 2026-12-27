@@ -1203,6 +1203,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"logs copied", "*", "Logs copied, {b}", true},
     {"logs downloaded", "*", "Logs downloaded, {b}", true},
     {"added to favorites", "*", nullptr},
+    {"already in favorites", "*", nullptr},
     {"removed from favorites", "*", nullptr},
     {"disliked", "*", nullptr},
     {"dislike removed", "*", nullptr},
@@ -34769,7 +34770,8 @@ void App::run_pick(int i, int64_t now)
         return;
     show_lists(now);
     log_info("funeos: add to playlist, %d of %zu songs, %.2f ms\n", n, tracks.size(), (prof::mono_ns() - t0) / 1e6);
-    toast_.show(now, "added to " + name, sheet_.title);
+    const bool had = !n && favs_ && src == favs_->list().source;
+    toast_.show(now, had ? "already in favorites" : "added to " + name, sheet_.title);
 }
 
 void App::run_entry_verb(const std::string& verb, int64_t now)

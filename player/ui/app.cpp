@@ -54654,6 +54654,9 @@ bool App::morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide&
         if (!leave_side(from, push, a) || !morph_side(to, !push, b) || (a.text == b.text && a.kind == b.kind))
             return false;
     }
+    fx full = rows && a.st.px > 0 && b.st.px > 0
+                  ? fx_div(fx_int(std::min(a.st.px, b.st.px)), fx_int(std::max(a.st.px, b.st.px)))
+                  : 0;
     for (MorphSide* m : {&a, &b})
         if (m->st.ink_cap)
             m->st = fonts_.capped(m->st, m->text);
@@ -54671,6 +54674,7 @@ bool App::morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide&
     path = a.x <= b.x ? WordPath{a.x, a.s, b.x, b.s, true, a.cut, b.cut}
                       : WordPath{b.x, b.s, a.x, a.s, true, b.cut, a.cut};
     bool first = a.s <= b.s;
+    path.full = full;
     path.from = first ? a.s : b.s;
     path.track = first ? word_track(a, drawn[0], b) : word_track(b, drawn[1], a);
     return true;
@@ -55127,6 +55131,7 @@ void App::move_start(MoveKind k, int64_t now)
             e.morph_kind = rows ? MorphKind::Row : MorphKind::Pivot;
             e.morph_s0 = a.s;
             e.morph_s1 = b.s;
+            e.morph_full = path.full;
             e.morph_x0 = a.x;
             e.morph_x1 = b.x;
             e.morph_y0 = a.y;

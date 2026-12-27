@@ -1285,7 +1285,7 @@ private:
         MipView v;
         GlPanTex t;
         uint32_t ram = 0, want = 0, gen = 0, calls = 0, wait_ver = 0, nogrow = 0, nogrow_ver = 0, pgen = 0, lgen = 0;
-        int flat = -1, band = -1;
+        int flat = -1, band = -1, way = 0;
         Rect reach, view;
         uint32_t wait_land = 0, left_ver = 0;
         bool waits = false, gone = false, keep_all = false, edge0 = false, edge1 = false;
@@ -1359,7 +1359,7 @@ private:
                 bool frame = false);
     int piece_keys(uint16_t layer, int* keys) const;
     int piece_make(uint16_t layer, GpuKind kind, int w, bool frame);
-    bool piece_ext(int key, const PaintedExt& e, Rect view, const LayerRef* bands = nullptr);
+    bool piece_ext(int key, const PaintedExt& e, Rect view, const LayerRef* bands = nullptr, bool steer = false);
     bool band_whole(int key, int b, Rect reach, int hp, uint32_t version) const;
     bool pieces_whole(const int* keys, int n, uint32_t version, Rect rows = {}, const LayerRef* bands = nullptr) const;
     int64_t piece_owed(int key, uint32_t version) const;

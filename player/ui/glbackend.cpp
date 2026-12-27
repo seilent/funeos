@@ -1666,7 +1666,7 @@ int GlBackend::piece_make(uint16_t layer, GpuKind kind, int w, bool frame)
     return piece_keys(layer, keys) > 0 ? keys[0] : 0;
 }
 
-bool GlBackend::piece_ext(int key, const PaintedExt& e, Rect view, const LayerRef* bands)
+bool GlBackend::piece_ext(int key, const PaintedExt& e, Rect view, const LayerRef* bands, bool steer)
 {
     int keys[kGlPieces], n = piece_keys(layer_of(key), keys), j = 0, hp = shape(key).h - 2;
     while (j < n && keys[j] != key)
@@ -1683,6 +1683,10 @@ bool GlBackend::piece_ext(int key, const PaintedExt& e, Rect view, const LayerRe
             seen = paint_[(size_t)keys[i]].view;
     for (int i = 0; i < n; i++) {
         PaintRec& q = paint_[(size_t)keys[i]];
+        if (steer || seen.empty())
+            q.way = 0;
+        else if (!q.view.empty() && seen.y0 != q.view.y0)
+            q.way = seen.y0 > q.view.y0 ? 1 : -1;
         q.reach = e.r;
         q.view = seen;
     }
@@ -4378,7 +4382,8 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
     }
     if (piece && lo >= hi)
         return;
-    int at = std::clamp((r.view.empty() ? (r.reach.y0 + r.reach.y1) / 2 : r.view.y0) - e.r.y0, lo, hi), first = 0;
+    int from = r.view.empty() ? (r.reach.y0 + r.reach.y1) / 2 : view && r.way > 0 ? r.view.y1 : r.view.y0;
+    int at = std::clamp(from - e.r.y0, lo, hi), first = 0;
     int done = rows(key, id, e.version, &first);
     if (piece && !master && done < 0) {
         bool going = !r.left.empty() && rows(key, id, r.ram) >= 0,
@@ -4745,6 +4750,7 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         uint32_t op_ver = 0, op_stand = 0;
         Rect rows;
         int named = 0, spare = 0;
+        bool steer = false;
     };
     Pick picks[kGpuKeys];
     int n = 0;
@@ -4755,7 +4761,7 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
             RetainedOps ro;
             cpu_only = !src.retained(f.ops[i], ro);
         }
-    auto add = [&](uint16_t layer, bool w, uint32_t ver, Rect view, uint32_t stand) {
+    auto add = [&](uint16_t layer, bool w, uint32_t ver, Rect view, uint32_t stand, bool steer) {
         int k = painted_key(layer), keys[kGlPieces], m = 0;
         if (!k || (!ahead && k < kGpuIdKey0 && gpu_key_def(k).kind == GpuKind::Band))
             return;
@@ -4767,8 +4773,10 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
             bool have = false;
             for (int j = 0; j < n && !have; j++)
                 have = picks[j].key == keys[i];
-            if (!have)
-                picks[n++] = Pick{keys[i], 0, w, ver, view, stand};
+            if (!have) {
+                picks[n] = Pick{keys[i], 0, w, ver, view, stand};
+                picks[n++].steer = steer;
+            }
         }
     };
     int lead = held_key();
@@ -4778,7 +4786,7 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
     for (int i = 0; i < f.n && !none; i++) {
         int k = f.ops[i].kind == OpKind::Quad ? painted_key(f.ops[i].layer) : 0;
         if (f.ops[i].kind == OpKind::Quad && (!cpu_only || gpu_key_def(k).nostale || (lead && k == lead)))
-            add(f.ops[i].layer, false, f.ops[i].version, f.ops[i].src, f.ops[i].stand);
+            add(f.ops[i].layer, false, f.ops[i].version, f.ops[i].src, f.ops[i].stand, f.ops[i].a == 0);
     }
     for (int i = 0; i < f.n && (clock || rest); i++) {
         const Op& o = f.ops[i];
@@ -4795,14 +4803,14 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         }
     }
     for (int k = 0; k < nw && !paint_.empty() && open_; k++)
-        add(warm[k], true, 0, Rect{}, 0);
+        add(warm[k], true, 0, Rect{}, 0, false);
     int64_t rise_paint = 0, rise_up = 0;
     for (int j = 0; j < n; j++) {
         PaintRec& r = paint_[(size_t)picks[j].key];
         PaintedExt e;
         bool piece = gpu_key_def(picks[j].key).piece;
         if (!src.extent(layer_of(picks[j].key), e) || e.r.empty() ||
-            (piece && !piece_ext(picks[j].key, e, picks[j].view)) ||
+            (piece && !piece_ext(picks[j].key, e, picks[j].view, nullptr, picks[j].steer)) ||
             (later && !picks[j].warm && picks[j].ver != e.version)) {
             picks[j].key = 0;
             continue;

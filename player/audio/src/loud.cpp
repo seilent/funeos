@@ -77,7 +77,7 @@ void LoudMeter::feed(const void* pcm, uint32_t bytes, uint32_t frames, int32_t* 
         }
         for (uint32_t i = 0; i < k; i++)
             peak_ = std::max(peak_, uint32_t(std::abs(work[i])));
-        eq_run(row_, st_, work, n, channels_);
+        eq_run(row_, st_, nullptr, work, n, channels_);
         for (uint32_t i = 0; i < n;) {
             uint32_t m = uint32_t(std::min<uint64_t>(n - i, edge_ - count_));
             const int32_t* w = work + size_t(i) * channels_;

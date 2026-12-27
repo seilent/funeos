@@ -889,6 +889,7 @@ private:
     uint8_t* outbuf_ = nullptr;
     uint8_t* hist_ = nullptr;
     int32_t* hist_in_ = nullptr;
+    EqSplitState* eq_split_ = nullptr;
     StreamStat* stats_ = nullptr;
     std::atomic<uint32_t> nstats_{0};
 

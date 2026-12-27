@@ -711,8 +711,15 @@ void Engine::output_loop()
     memset(rec_eqb, -1, sizeof rec_eqb);
     uint8_t row_codec = pipe_codec_.load(std::memory_order_relaxed);
     EqState eqst;
-    eq_reset(eqst);
-    uint32_t eq_slots = 0;
+    EqSplitState* eqsp = eq_split_;
+    auto eq_restart = [&]() {
+        eq_reset(eqst);
+        if (eqsp)
+            eq_reset(*eqsp);
+    };
+    eq_restart();
+    uint32_t eq_slots = 0, eq_lows = 0;
+    bool eq_split_on = false;
     int32_t pre_cur = -1;
     Tpdf tpdf{kEngineSeed};
     EqSet* retire_pending = nullptr;
@@ -894,13 +901,24 @@ void Engine::output_loop()
             put_need(need_out_, need_key(fmt, live ? DecLoad::Heavy : DecLoad::Light));
         if (row && row->count == 0 && row->preamp_q == (1 << kCoefFrac))
             row = nullptr;
-        uint32_t slots = 0;
-        for (uint32_t b = 0; row && b < row->count; b++)
-            slots |= 1u << row->bq[b].slot;
-        for (int b = 0; b < kEqSetBands; b++)
+        const EqSplit* sp = row ? eq_split(*row, info.channels) : nullptr;
+        const EqRateRow* full = sp ? &sp->high : row;
+        uint32_t slots = 0, lows = 0;
+        for (uint32_t b = 0; full && b < full->count; b++)
+            slots |= 1u << full->bq[b].slot;
+        for (uint32_t b = 0; sp && b < sp->low.count; b++)
+            lows |= 1u << sp->low.bq[b].slot;
+        for (int b = 0; b < kEqSetBands; b++) {
             if ((slots & ~eq_slots) >> b & 1)
                 memset(eqst.s[b], 0, sizeof eqst.s[b]);
+            if ((lows & ~eq_lows) >> b & 1)
+                memset(eqsp->low.s[b], 0, sizeof eqsp->low.s[b]);
+        }
+        if (sp && !eq_split_on)
+            eq_split_start(*eqsp);
         eq_slots = slots;
+        eq_lows = lows;
+        eq_split_on = sp != nullptr;
     };
 
     auto xf_slot = [&]() {
@@ -2174,12 +2192,12 @@ void Engine::output_loop()
         if (!bypass) {
             tb_block(w, frames);
             if (row) {
-                int32_t pre = row->preamp_q;
+                int32_t pre = eq_preamp(*row, ch);
                 bool ramp = pre_cur >= 0 && pre_cur < pre;
                 if (ramp)
                     gain_ramp(pre_cur, pre, w, frames, ch);
                 pre_cur = pre;
-                eq_run(*row, eqst, w, frames, ch, ramp ? kUnityGain : pre);
+                eq_run(*row, eqst, eqsp, w, frames, ch, ramp ? kUnityGain : pre);
             } else if (pre_cur >= 0 && !dop) {
                 if (pre_cur < kUnityGain)
                     gain_ramp(pre_cur, kUnityGain, w, frames, ch);
@@ -2318,7 +2336,7 @@ void Engine::output_loop()
         else if (keep)
             memcpy(live_in_, work_, size_t(keep) * ch * sizeof(int32_t));
         cut_history(n);
-        eq_reset(eqst);
+        eq_restart();
         pre_cur = -1;
         xf_restart();
         tb_restart();
@@ -2953,7 +2971,7 @@ void Engine::output_loop()
         lp_reset(true);
         arm_fade();
         begin_stat();
-        eq_reset(eqst);
+        eq_restart();
         pre_cur = -1;
         open = at_start = true;
         if constexpr (fd::board::kHybrid) {
@@ -3016,7 +3034,7 @@ void Engine::output_loop()
         hist_head = hist_count = 0;
         fade_at = 0;
         stage_rs_.reset();
-        eq_reset(eqst);
+        eq_restart();
         pre_cur = -1;
         xf_restart();
         tb_restart();
@@ -4298,7 +4316,7 @@ void Engine::output_loop()
         lp_reset(true);
         arm_fade();
         begin_stat();
-        eq_reset(eqst);
+        eq_restart();
         pre_cur = -1;
         open = at_start = true;
         xf_restart();
@@ -5135,7 +5153,7 @@ void Engine::output_loop()
                 block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
                 ra_t = ra_over = 0;
                 hist_head = hist_count = 0;
-                eq_reset(eqst);
+                eq_restart();
                 pre_cur = -1;
                 blk_tube = r->tube;
                 xf_restart();

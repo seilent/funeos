@@ -632,12 +632,167 @@ static bool build_rows(const EqProfile* p, EqRateRow* rows, int16_t& loud_n)
     return active || pre != (1 << kCoefFrac);
 }
 
+constexpr uint32_t kSplitMinLow = 5;
+constexpr double kSplitEdge = 40000;
+constexpr double kSplitTol = 0.003;
+constexpr int kSplitGrid = 512;
+
+static void split_design(int32_t* h)
+{
+    const int c = int(kSplitHalf);
+    auto i0 = [](double x) {
+        double s = 1, v = 1;
+        for (int j = 1; j < 60; j++) {
+            v *= x / (2 * j);
+            s += v * v;
+        }
+        return s;
+    };
+    double beta = 0.1102 * (130 - 8.7), sum = 0, w[kSplitK + 1];
+    for (int j = 0; j <= kSplitK; j++) {
+        int d = 2 * j + 1;
+        double r = double(d) / c;
+        w[j] = (d % 4 == 1 ? 1 : -1) / (3.14159265358979323846 * d) * i0(beta * sqrt(1 - r * r)) / i0(beta);
+        sum += w[j];
+    }
+    for (int j = 0; j <= kSplitK; j++)
+        h[j] = int32_t(std::nearbyint(w[j] * 0.25 / sum * 2147483648.0));
+}
+
+struct SplitBand {
+    double score;
+    uint32_t s;
+    double g;
+    std::vector<std::complex<double>> lo, hi, hl;
+};
+
+static std::complex<double> split_h(const BiquadCoef& k, double w)
+{
+    std::complex<double> z = std::polar(1.0, -w);
+    return (k.b0 + k.b1 * z + k.b2 * z * z) / (1.0 + k.a1 * z + k.a2 * z * z);
+}
+
+static bool split_band(const EqBand& b, double rate, double lrate, double edge, SplitBand& out)
+{
+    BiquadCoef f, l;
+    if (!design_biquad(b, rate, f) || !design_biquad(b, lrate, l))
+        return false;
+    const double pi = 3.14159265358979323846;
+    out.g = std::abs(split_h(f, pi));
+    out.lo.resize(kSplitGrid);
+    out.hi.resize(kSplitGrid);
+    out.hl.resize(kSplitGrid);
+    double top = 0;
+    for (int j = 0; j < kSplitGrid; j++) {
+        double fa = 10 * pow(edge / 10, double(j) / (kSplitGrid - 1));
+        double fh = edge + (0.49 * rate - edge) * j / (kSplitGrid - 1);
+        double fl = edge + (0.49 * lrate - edge) * j / (kSplitGrid - 1);
+        out.lo[j] = std::log(split_h(l, 2 * pi * fa / lrate) / split_h(f, 2 * pi * fa / rate));
+        out.hi[j] = std::log(split_h(f, 2 * pi * fh / rate) / out.g);
+        out.hl[j] = std::log(split_h(l, 2 * pi * fl / lrate) / out.g);
+        top = std::max({top, std::abs(out.lo[j]), std::abs(out.hi[j]), std::abs(out.hl[j])});
+    }
+    out.score = top;
+    return true;
+}
+
+static bool split_fits(const std::vector<std::complex<double>>& acc, const std::vector<std::complex<double>>& add)
+{
+    for (size_t j = 0; j < acc.size(); j++)
+        if (std::abs(acc[j] + add[j]) > kSplitTol)
+            return false;
+    return true;
+}
+
+static uint32_t split_choose(const EqProfile& p, const EqRateRow& row, const EqRateRow& low, BiquadQ* use, bool* in,
+                             double& gain)
+{
+    const double e = row.rate * kSplitEdge / 384000;
+    std::vector<SplitBand> cand;
+    for (uint32_t s = 0; s < row.count; s++) {
+        SplitBand sb;
+        sb.s = s;
+        if (split_band(p.bands[row.bq[s].slot], row.rate, low.rate, e, sb))
+            cand.push_back(std::move(sb));
+    }
+    std::sort(cand.begin(), cand.end(), [](const SplitBand& a, const SplitBand& b) { return a.score < b.score; });
+    std::vector<std::complex<double>> lo(kSplitGrid), hi(kSplitGrid), hl(kSplitGrid);
+    uint32_t n = 0;
+    gain = 1;
+    for (const SplitBand& sb : cand) {
+        const BiquadQ& fq = row.bq[sb.s];
+        const BiquadQ* lq = nullptr;
+        for (uint32_t t = 0; t < low.count; t++)
+            if (low.bq[t].slot == fq.slot)
+                lq = &low.bq[t];
+        BiquadQ q;
+        bool ok = lq && split_fits(lo, sb.lo) && split_fits(hi, sb.hi) && split_fits(hl, sb.hl);
+        if (ok && fabs(log(sb.g)) < 1e-9) {
+            q = *lq;
+        } else if (ok) {
+            BiquadCoef c;
+            design_biquad(p.bands[fq.slot], low.rate, c);
+            c.b0 /= sb.g;
+            c.b1 /= sb.g;
+            c.b2 /= sb.g;
+            ok = quantize_biquad(c, q, 2 * 3.14159265358979323846 * p.bands[fq.slot].freq / low.rate);
+            q.slot = fq.slot;
+        }
+        if (!ok)
+            continue;
+        for (int j = 0; j < kSplitGrid; j++) {
+            lo[j] += sb.lo[j];
+            hi[j] += sb.hi[j];
+            hl[j] += sb.hl[j];
+        }
+        gain *= sb.g;
+        use[sb.s] = q;
+        in[sb.s] = true;
+        n++;
+    }
+    return n;
+}
+
+static EqSplit* split_row(const EqProfile& p, const EqRateRow& row, const EqRateRow& low)
+{
+    BiquadQ use[kEqSetBands];
+    bool in[kEqSetBands] = {};
+    double gain = 1;
+    if (split_choose(p, row, low, use, in, gain) < kSplitMinLow)
+        return nullptr;
+    EqSplit* sp = new EqSplit();
+    sp->low.rate = low.rate;
+    sp->low.preamp_q = kUnityGain;
+    sp->high.rate = row.rate;
+    sp->high.preamp_q = kUnityGain;
+    for (uint32_t s = 0; s < row.count; s++) {
+        if (in[s])
+            sp->low.bq[sp->low.count++] = use[s];
+        else
+            sp->high.bq[sp->high.count++] = row.bq[s];
+    }
+    sp->preamp_q = int32_t(std::min(2147483647.0, std::nearbyint(double(row.preamp_q) * gain)));
+    split_design(sp->h);
+    return sp;
+}
+
+EqSet::~EqSet()
+{
+    for (EqRateRow& r : rows)
+        delete r.split;
+}
+
 EqSet* build_eq_set(const EqProfile* p, const EqProfile* correction)
 {
     EqSet* s = new EqSet();
     s->active = build_rows(p, s->rows, s->loud_n);
     s->has_correction = correction != nullptr;
     build_rows(correction, s->correction, s->correction_loud_n);
+    for (EqRateRow& r : s->rows) {
+        const EqRateRow* low = p && r.count && eq_split_rate(r.rate) ? eq_row(s, r.rate / 2) : nullptr;
+        if (low && low->count == r.count)
+            r.split = split_row(*p, r, *low);
+    }
     return s;
 }
 
@@ -1565,11 +1720,117 @@ __attribute__((always_inline)) static inline void run_row(const EqRateRow& row, 
     }
 }
 
-void eq_run(const EqRateRow& row, EqState& st, int32_t* buf, uint32_t frames, uint32_t channels, int32_t pre)
+__attribute__((section(".text.fa_eqs"))) static void split_down(const int32_t* h, const int32_t* x, int32_t* y,
+                                                                 uint32_t outs)
 {
-    if (pre != kUnityGain && (kEqAcc == EqAcc::One || channels != 2 || !row.count)) {
+    const int c = int(kSplitHalf);
+    for (uint32_t o = 0; o < outs; o++, x += 4, y += 2) {
+        int64_t acc = int64_t(x[2 * c]) * (int64_t(1) << 30);
+        for (int j = 0; j <= kSplitK; j++)
+            acc += int64_t(h[j]) * (x[2 * (c - 1 - 2 * j)] + x[2 * (c + 1 + 2 * j)]);
+        *y = int32_t((acc + (int64_t(1) << 30)) >> 31);
+    }
+}
+
+__attribute__((section(".text.fa_eqs"))) static void split_up(const int32_t* h, const int32_t* q, int32_t* out,
+                                                               uint32_t ins)
+{
+    for (uint32_t i = 0; i < ins; i++, q += 2, out += 4) {
+        int64_t acc = 0;
+        for (int j = 0; j <= kSplitK; j++)
+            acc += int64_t(h[j]) * (q[2 * (kSplitK + 1 + j)] + q[2 * (kSplitK - j)]);
+        out[0] = int32_t((acc + (int64_t(1) << 29)) >> 30);
+        out[2] = q[2 * (kSplitK + 1)];
+    }
+}
+
+__attribute__((section(".text.fa_eqs"))) static void split_run(const EqSplit& sp, EqState& st, EqSplitState& ss,
+                                                                int32_t* buf, uint32_t frames)
+{
+    while (frames) {
+        uint32_t L = std::min(frames, kSplitChunk);
+        int32_t* d = ss.din;
+        memcpy(d, ss.hd, sizeof ss.hd);
+        memcpy(d + 4 * kSplitHalf, buf, sizeof(int32_t) * 2 * L);
+        uint32_t off = ss.t & 1, outs = (L + 1 - off) / 2;
+        int32_t* v = ss.lv;
+        split_down(sp.h, d + 2 * off, v, outs);
+        split_down(sp.h, d + 2 * off + 1, v + 1, outs);
+        memcpy(ss.hd, d + 2 * L, sizeof ss.hd);
+        ss.t = (off + L) & 1;
+        int32_t* e = ss.e;
+        memcpy(e, v, sizeof(int32_t) * 2 * outs);
+        if (outs)
+            run_row<kEqAcc>(sp.low, ss.low, e, outs, 2);
+        int32_t* q = ss.uin;
+        memcpy(q, ss.hu, sizeof ss.hu);
+        for (uint32_t i = 0; i < 2 * outs; i++)
+            q[2 * kSplitHalf + i] = e[i] - v[i];
+        memcpy(ss.uo, ss.uc, sizeof(int32_t) * 2 * ss.carry);
+        int32_t* out = ss.uo + 2 * ss.carry;
+        split_up(sp.h, q, out, outs);
+        split_up(sp.h, q + 1, out + 1, outs);
+        memcpy(ss.hu, q + 2 * outs, sizeof ss.hu);
+        uint32_t made = ss.carry + 2 * outs;
+        int32_t* tmp = ss.tmp;
+        memcpy(tmp, ss.line, sizeof ss.line);
+        memcpy(tmp + 2 * kSplitDelay, buf, sizeof(int32_t) * 2 * L);
+        const int32_t* u = ss.uo;
+        for (uint32_t i = 0; i < 2 * L; i++)
+            buf[i] = clamp_sig(int64_t(tmp[i]) + u[i]);
+        memcpy(ss.line, tmp + 2 * L, sizeof ss.line);
+        ss.carry = made - L;
+        memcpy(ss.uc, u + 2 * L, sizeof(int32_t) * 2 * ss.carry);
+        if (sp.high.count)
+            run_row<kEqAcc>(sp.high, st, buf, L, 2);
+        buf += 2 * L;
+        frames -= L;
+    }
+}
+
+void eq_reset(EqSplitState& st)
+{
+    eq_reset(st.low);
+    eq_split_start(st);
+}
+
+__attribute__((section(".text.fa_eqs"))) void eq_split_start(EqSplitState& st)
+{
+    memset(st.line, 0, sizeof st.line);
+    memset(st.hd, 0, sizeof st.hd);
+    memset(st.hu, 0, sizeof st.hu);
+    memset(st.uc, 0, sizeof st.uc);
+    st.t = 0;
+    st.carry = 0;
+}
+
+__attribute__((section(".text.fa_eqs"))) bool eq_split_rate(uint32_t rate)
+{
+    return fd::board::kPcmRateMax >= 352800 && (rate == 352800 || rate == 384000);
+}
+
+__attribute__((section(".text.fa_eqs"))) const EqSplit* eq_split(const EqRateRow& row, uint32_t channels)
+{
+    return channels == 2 ? row.split : nullptr;
+}
+
+__attribute__((section(".text.fa_eqs"))) int32_t eq_preamp(const EqRateRow& row, uint32_t channels)
+{
+    const EqSplit* sp = eq_split(row, channels);
+    return sp ? sp->preamp_q : row.preamp_q;
+}
+
+void eq_run(const EqRateRow& row, EqState& st, EqSplitState* ss, int32_t* buf, uint32_t frames, uint32_t channels,
+            int32_t pre)
+{
+    const EqSplit* sp = eq_split(row, channels);
+    if (pre != kUnityGain && (sp || kEqAcc == EqAcc::One || channels != 2 || !row.count)) {
         gain_run(pre, buf, frames * channels);
         pre = kUnityGain;
+    }
+    if (sp) {
+        split_run(*sp, st, *ss, buf, frames);
+        return;
     }
     run_row<kEqAcc>(row, st, buf, frames, channels, pre);
 }

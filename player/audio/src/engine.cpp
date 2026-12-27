@@ -189,6 +189,7 @@ void Engine::mem_regions(const std::function<void(const std::string&, const void
     one("eng.ahead.next", xra_.buf(), xra_.cap());
     one("eng.hist", hist_, size_t(kHistFrames) * 2 * 4);
     one("eng.hist.in", hist_in_, size_t(kHistFrames) * 2 * sizeof(*hist_in_));
+    one("eng.eq.split", eq_split_, sizeof(*eq_split_));
     one("eng.work", work_, size_t(kMaxBlock) * 2 * sizeof(*work_));
     one("eng.out", outbuf_, size_t(kMaxBlock) * 2 * 4);
     one("eng.live.in", live_in_, size_t(kMaxBlock) * 2 * sizeof(*live_in_));
@@ -201,6 +202,8 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
     outbuf_ = new uint8_t[kMaxBlock * 2 * 4];
     hist_ = new uint8_t[kHistFrames * 2 * 4];
     hist_in_ = new int32_t[kHistFrames * 2];
+    if (eq_split_rate(384000))
+        eq_split_ = new EqSplitState();
     stats_ = new StreamStat[kMaxStreams];
     live_in_ = new int32_t[kMaxBlock * 2];
     live_buf_ = new uint8_t[kChunkBytes + 64];
@@ -257,6 +260,7 @@ Engine::~Engine()
     delete[] outbuf_;
     delete[] hist_;
     delete[] hist_in_;
+    delete eq_split_;
     delete[] stats_;
     delete[] live_in_;
     delete[] live_buf_;
@@ -278,6 +282,8 @@ bool Engine::lock_image(bool lock)
     lock_range(p, "out", outbuf_, outbuf_ + kMaxBlock * 2 * 4);
     lock_range(p, "hist", hist_, hist_ + kHistFrames * 2 * 4);
     lock_range(p, "hist in", hist_in_, hist_in_ + kHistFrames * 2);
+    if (eq_split_)
+        lock_range(p, "eq split", eq_split_, eq_split_ + 1);
     lock_range(p, "stats", stats_, stats_ + kMaxStreams);
     lock_range(p, "live in", live_in_, live_in_ + kMaxBlock * 2);
     if (live_locked_) {

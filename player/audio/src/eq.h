@@ -119,11 +119,25 @@ constexpr double kLoudDirectDb = 0.001;
 bool quantize_biquad(const BiquadCoef& c, BiquadQ& out, double w0, double direct_db = kEqDirectDb);
 BiquadCoef dequantize_biquad(const BiquadQ& q);
 
+struct EqSplit;
+
 struct EqRateRow {
     uint32_t rate;
     uint32_t count;
     int32_t preamp_q;
     BiquadQ bq[kEqSetBands];
+    EqSplit* split = nullptr;
+};
+
+constexpr int kSplitK = 7;
+constexpr uint32_t kSplitHalf = 2 * kSplitK + 1;
+constexpr uint32_t kSplitDelay = 2 * kSplitHalf;
+constexpr uint32_t kSplitChunk = 1024;
+
+struct EqSplit {
+    EqRateRow low, high;
+    int32_t preamp_q;
+    int32_t h[kSplitK + 1];
 };
 
 double eq_loudness(const EqRateRow& row, double preamp_db);
@@ -138,6 +152,7 @@ struct EqSet {
     int16_t correction_loud_n;
     EqRateRow rows[kEqRates];
     EqRateRow correction[kEqRates];
+    ~EqSet();
 };
 
 EqSet* build_eq_set(const EqProfile* profile, const EqProfile* correction = nullptr);
@@ -166,8 +181,22 @@ inline int32_t clamp_sig(int64_t v)
     return int32_t(v);
 }
 
+struct EqSplitState {
+    EqState low;
+    int32_t line[2 * kSplitDelay];
+    int32_t hd[4 * kSplitHalf], hu[2 * kSplitHalf], uc[2];
+    uint32_t t, carry;
+    int32_t din[4 * kSplitHalf + 2 * kSplitChunk], lv[kSplitChunk], e[kSplitChunk], uin[2 * kSplitHalf + kSplitChunk],
+        uo[2 * kSplitChunk + 2], tmp[2 * (kSplitDelay + kSplitChunk)];
+};
+
 void eq_reset(EqState& st);
-void eq_run(const EqRateRow& row, EqState& st, int32_t* buf, uint32_t frames, uint32_t channels,
+void eq_reset(EqSplitState& st);
+void eq_split_start(EqSplitState& st);
+bool eq_split_rate(uint32_t rate);
+const EqSplit* eq_split(const EqRateRow& row, uint32_t channels);
+int32_t eq_preamp(const EqRateRow& row, uint32_t channels);
+void eq_run(const EqRateRow& row, EqState& st, EqSplitState* ss, int32_t* buf, uint32_t frames, uint32_t channels,
             int32_t pre = kUnityGain);
 void gain_run(int32_t gain_q, int32_t* buf, uint32_t samples);
 void gain_ramp(int32_t from_q, int32_t to_q, int32_t* buf, uint32_t frames, uint32_t channels);

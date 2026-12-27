@@ -106,6 +106,7 @@ bool CpuBoost::put(Policy& p, const std::string& v)
 void CpuBoost::tick(int64_t now, bool drawing)
 {
     if (drawing) {
+        steady(false, false);
         if (held_ && now - last_ >= kBoostIdleMs)
             held_ = false;
         last_ = now;
@@ -121,8 +122,11 @@ void CpuBoost::tick(int64_t now, bool drawing)
                                 ? std::to_string(board::kBoostKhz)
                                 : p.max;
             p.on = put(p, v);
-            if (!p.on)
+            if (!p.on) {
+                if (!p.path.empty())
+                    write_line(p.path, p.min);
                 continue;
+            }
             on_ = true;
             log_info("funeos: cpu boost on, %s min %s\n", p.name.c_str(), v.c_str());
         }
@@ -233,7 +237,30 @@ bool CpuBoost::restore(Policy& p)
 unsigned CpuBoost::cap_share() const
 {
     static const unsigned kPercent[kCpuCapSteps + 1] = {100, 75, 50, 35};
-    return std::max(kPercent[cap_], unsigned(need_));
+    return std::max(steady_ ? std::min(kPercent[cap_], board::kBoostSteadyPct) : kPercent[cap_], unsigned(need_));
+}
+
+void CpuBoost::steady(bool on, bool floor)
+{
+    if (on == steady_ || (on && on_))
+        return;
+    steady_ = on;
+    if (on)
+        put_caps();
+    for (Policy& p : pols_) {
+        if (!on && !cap_ && !p.orig.empty() && p.capped != p.orig) {
+            if (put_max(p, p.orig)) {
+                p.capped = p.max = p.orig;
+                log_info("funeos: cpu cap off %s max %s\n", p.name.c_str(), p.orig.c_str());
+            } else {
+                cap_stuck_ = true;
+            }
+        }
+        if (floor && !p.path.empty())
+            put(p, on && !p.orig.empty() && p.capped != p.orig ? p.capped : p.min);
+    }
+    if (!on && cap_)
+        put_caps();
 }
 
 void CpuBoost::cap(int step, int need, int64_t now)
@@ -242,6 +269,8 @@ void CpuBoost::cap(int step, int need, int64_t now)
     need = step ? std::clamp(need, 0, 100) : 0;
     if (step == cap_ && need == need_ && (!cap_stuck_ || now < cap_retry_))
         return;
+    if (step != cap_ || need != need_)
+        steady(false);
     unsigned was = cap_share();
     cap_ = step;
     need_ = need;
@@ -257,7 +286,7 @@ void CpuBoost::put_caps()
     for (Policy& p : pols_) {
         if (p.mark.empty())
             continue;
-        if (!cap_) {
+        if (!cap_ && !steady_) {
             if (!p.orig.empty() && !restore(p))
                 cap_stuck_ = true;
             continue;
@@ -314,6 +343,7 @@ void CpuBoost::stop()
     start_until_ = -1;
     if (on_)
         off();
+    steady(false);
     cap_ = need_ = 0;
     put_caps();
 }

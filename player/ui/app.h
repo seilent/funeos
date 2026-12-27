@@ -619,6 +619,7 @@ public:
     {
         return term && !(board::kBoostDriftFree && (term == kTermDrift || term == kTermWords));
     }
+    static bool term_free(const char* term) { return term && !term_pulls(term); }
     bool motion_pulls() const { return term_pulls(motion_term()); }
     bool frames_cpu() const { return saver_.shown() && !sv_gpu() && !mv_gpu(); }
     bool saver_panning() const { return animating() && !animating(false); }

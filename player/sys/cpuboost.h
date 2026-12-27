@@ -28,6 +28,7 @@ public:
     }
     void stop();
     void cap(int step, int need, int64_t now_ms);
+    void steady(bool on, bool floor = true);
     bool on() const { return on_; }
     int errors() const { return errors_; }
     int lead_ms() const { return lead_; }
@@ -46,7 +47,8 @@ private:
     void awake(bool on);
 
     std::vector<Policy> pols_;
-    bool on_ = false, held_ = false, start_hold_ = false, stuck_ = false, cap_stuck_ = false, wake_gone_ = false;
+    bool on_ = false, held_ = false, start_hold_ = false, stuck_ = false, cap_stuck_ = false, wake_gone_ = false,
+         steady_ = false;
     int errors_ = 0, lead_ = 0, cap_ = 0, need_ = 0, wake_fd_ = -1;
     int64_t last_ = 0, cap_retry_ = 0, start_until_ = -1;
 };
@@ -60,6 +62,7 @@ struct NoBoost {
     int64_t next_at() const { return -1; }
     void stop() {}
     void cap(int, int, int64_t) {}
+    void steady(bool) {}
     int lead_ms() const { return 0; }
 };
 
@@ -119,10 +122,13 @@ template <class B> void boost_keys(B& boost, const std::vector<Event>& evs, int6
         boost_input(boost, evs, now_ms);
 }
 
-template <class B> void boost_frame(B& boost, int64_t now_ms, bool held, bool drawn, bool move, bool motion)
+template <class B>
+void boost_frame(B& boost, int64_t now_ms, bool held, bool drawn, bool move, bool motion, bool steady = false)
 {
     boost.hold(now_ms, held && !board::kBoostMotionOnly);
     boost.tick(now_ms, board::kBoostMotionOnly ? motion : drawn && (board::kBoostMovesOnly ? move : motion));
+    if constexpr (board::kBoostSteadyPct > 0)
+        boost.steady(steady && !motion);
 }
 
 }

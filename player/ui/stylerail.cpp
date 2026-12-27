@@ -1339,7 +1339,7 @@ static_assert(!board::kStyleUi || (px_of(tok::rail_artCoverTop) * 2 + kRowSide =
 
 constexpr int kPullTake = 200, kPullGive = kPowerLag + ms_of(tok::rail_pageMs) - kPullTake;
 constexpr double kPullNeed = 0.36, kListFrom = 0.38, kListSpan = 0.54, kListLag = 0.08,
-                 kListPass = 0.04, kHeadFrom = 0.5, kHeadFade = 0.2;
+                 kListPass = 0.04, kMarkFrom = 0.5, kMarkSpan = 0.4;
 
 int card_to(int a, int b, fx t) { return fx_round(fx_lerp(fx_int(a), fx_int(b), t)); }
 
@@ -1399,6 +1399,8 @@ constexpr Rect net_slot(int i)
     return {2 * kHeadPitch, y, 2 * kHeadPitch + kHeadW, y + kHeadEnd - kHeadNet};
 }
 constexpr Rect kClockSlot{2 * kHeadPitch, net_slot(1).y1, kPortraitW, net_slot(1).y1 + 40};
+constexpr int kMarkWide = kHeadPitch / 3;
+constexpr Rect kMarkSlot{kClockSlot.x1 - kMarkWide - kPowerStep, kClockSlot.y0, kClockSlot.x1, kClockSlot.y1};
 static_assert(kHeadW > 0 && kHeadW <= kHeadPitch && net_slot(1).x1 <= kPortraitW && kClockSlot.y1 <= kPortraitH &&
                   head_slot(1).y1 <= kPortraitH && kHeadNet - kHeadOut < kHeadOut &&
                   px_of(tok::rail_statusBaseline) < kHeadTop + 40,
@@ -1445,7 +1447,7 @@ bool Style::pull_rest(int64_t now) const
     for (int i = 0; i < kPullRows; i++)
         if (runs(pr_.tiles[i].at, now, ms) || tile_counts(i, now))
             return false;
-    if (pr_.quit != -1 || pr_.wipe != -1)
+    if (pr_.quit != -1 || pr_.wipe != -1 || pr_.hide_at >= 0)
         return false;
     if (pr_.charge >= 0 || pr_.swap >= 0 || pr_.drain_at >= 0 || runs(pr_.head_at, now, ms_of(tok::rail_answerMs)) ||
         runs(pr_.aside_at, now, ms_of(tok::rail_panelMs)))
@@ -1521,6 +1523,8 @@ void Style::pull_ride(int to, fx v, int64_t now)
     double lead = d ? std::clamp(pace * pr_.ms / d, 0.0, kPullTop) : 0;
     pr_.v = (fx)std::lround(lead * kPullWay / (1 - lead * kPullRise / 2) * kOne);
     wheel_wait(d ? now + pr_.ms : now, now);
+    if (to)
+        head_hide(to == 2 && e > kPullX0, now);
     pr_.from = e;
     pr_.stop = to;
     pr_.drag = false;
@@ -2348,6 +2352,32 @@ fx Style::head_aside(int64_t now) const
     return fx_lerp(pr_.aside0, to, curve(Curve::Sweep, fx_div(fx_int((int)t), fx_int(ms))));
 }
 
+fx Style::head_hidden(int64_t now) const
+{
+    fx to = pr_.hide ? kOne : 0;
+    if (pr_.hide_at < 0)
+        return to;
+    int ms = ms_of(tok::rail_answerMs);
+    return fx_lerp(pr_.hide0, to, soft(std::clamp<int64_t>(now - pr_.hide_at, 0, ms), ms));
+}
+
+void Style::head_hide(bool hide, int64_t now)
+{
+    if (pr_.hide == hide)
+        return;
+    pr_.hide0 = head_hidden(now);
+    pr_.hide = hide;
+    pr_.hide_at = pull_edge(now) < px_of(tok::rail_x0) - kPullGap ? now : -1;
+}
+
+double Style::head_share(int y0, int y1, int64_t now) const
+{
+    double q = (double)(kPullX0 - pull_edge(now)) / kPullX0, seen = 1 - (double)head_hidden(now) / kOne;
+    if (q <= 0)
+        return pull_share(y0, y1, now) * seen;
+    return (1 - std::pow(std::min(1.0, q / kPullNeed), std::min(pull_pow(y0, y1, pr_.line), 1.5))) * seen;
+}
+
 void Style::head_step_out(bool out, int64_t at, int64_t now)
 {
     if (!kHeadMeets || pr_.aside == out)
@@ -2550,6 +2580,8 @@ void Style::pull_lay()
     head_[0] = pull_.head;
     head_[0].percent = shown_.status.battery;
     head_clock_ = shown_.status.clock;
+    head_battery_ = battery_word();
+    head_power_ = shown_.status.power;
     Pl& p = pl_[kPlD];
     bump(p, kScreen);
     p.keyed = p.ver;
@@ -2584,8 +2616,11 @@ void Style::pull_head(int64_t now)
 {
     if (!pr_.laid)
         return;
-    if (head_clock_ != shown_.status.clock && pull_rest(now)) {
+    bool said = head_battery_ == battery_word() && head_power_ == shown_.status.power;
+    if ((head_clock_ != shown_.status.clock || !said) && pull_rest(now)) {
         head_clock_ = shown_.status.clock;
+        head_battery_ = battery_word();
+        head_power_ = shown_.status.power;
         bump(pl_[kPlD], kClockSlot);
     }
     if (pr_.head_ver) {
@@ -2666,6 +2701,13 @@ void Style::pull_step(int64_t now)
         return;
     if (pr_.drag)
         pull_led(now);
+    if (pr_.hide && pull_edge(now) <= kPullX0 * (1 - kPullNeed)) {
+        pr_.hide = false;
+        pr_.hide_at = -1;
+    } else if (pr_.hide_at >= 0) {
+        pr_.hide_at = now - pr_.hide_at < ms_of(tok::rail_answerMs) ? pr_.hide_at : -1;
+        seq_++;
+    }
     if (pr_.ask) {
         if (pr_.set >= 0 && now - pr_.set >= pr_.ms) {
             pr_.set = -1;
@@ -3405,6 +3447,8 @@ void Style::quest_take(bool unseen)
         head_[0] = pull_.head;
         head_[0].percent = shown_.status.battery;
         head_clock_ = shown_.status.clock;
+        head_battery_ = battery_word();
+        head_power_ = shown_.status.power;
         bump(p, kScreen);
     } else {
         bump(p, qu_.full ? Rect{kScreen.x0, kScreen.y0, kScreen.x1, quest_slot(0).y1} : quest_slot(slot));
@@ -4168,7 +4212,7 @@ void Style::pull_status_ops(Frame& f, uint16_t first, int e, int64_t now) const
     fx loud = tb_.head && tab_shows(Tab::Volume) ? tab_g(now) : 0, away = std::max(head_aside(now), loud);
     int rx0 = px_of(tok::rail_x0), aside = fx_round(fx_mul(fx_int(kHeadAway), away)), rms = ms_of(tok::rail_answerMs);
     auto place = [&](int y0, int y1) {
-        double share = e < kPullX0 ? 1 : pull_share(y0, y1, now);
+        double share = head_share(y0, y1, now);
         return aside + (int)std::lround((rx0 - kPullTextX) * (1 - share));
     };
     Rect box = battery_box(), cell = kBatteryCell, view{e, kScreen.y0, px_of(tok::rail_x0), kHeadEnd};
@@ -4215,15 +4259,35 @@ void Style::pull_status_ops(Frame& f, uint16_t first, int e, int64_t now) const
     }
     if (!pr_.laid || !p.whole)
         return;
-    if (int cx = px_of(tok::rail_contentX0), cw = kClockSlot.x1 - kClockSlot.x0; e < cx + cw / 2)
+    if (int cx = px_of(tok::rail_contentX0), cw = kMarkSlot.x0 - kClockSlot.x0; e < cx + cw)
         if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kListIds + 7))) {
             o->layer = kStyD;
             o->version = p.ver;
             o->stand = p.stand();
-            o->src = kClockSlot;
+            o->src = {kClockSlot.x0, kClockSlot.y0, kMarkSlot.x0, kClockSlot.y1};
             o->xf = Xform::at(fx_int(cx - kClockSlot.x0), fx_int(kHeadTop - kClockSlot.y0));
             o->clip = Rect{cx, kHeadTop, cx + cw, kHeadTop + 40}.intersect(view);
         }
+    double part = std::clamp(((double)(kPullX0 - e) / kPullX0 - kMarkFrom) / kMarkSpan, 0.0, 1.0);
+    if (part > 0 && !head_battery_.empty()) {
+        int wide = kMarkWide + (head_power_ != PowerSign::None ? kPowerStep : 0);
+        int end = px_of(tok::rail_contentX1), x = end - wide;
+        int dx = (int)std::lround((rx0 - x) * (1 - part));
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kListIds + 5))) {
+            o->layer = kStyD;
+            o->version = p.ver;
+            o->stand = p.stand();
+            o->src = {kMarkSlot.x1 - wide, kMarkSlot.y0, kMarkSlot.x1, kMarkSlot.y1};
+            o->xf = Xform::at(fx_int(end + dx - kMarkSlot.x1), fx_int(kHeadTop - kMarkSlot.y0));
+            o->clip = Rect{x + dx, kHeadTop, end + dx, kHeadTop + 40}.intersect(view);
+        }
+        Rect b = battery_level();
+        if (Op* o = b.empty() ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + kListIds + 6))) {
+            o->src = {b.x0 + dx, b.y0, b.x1 + dx, b.y1};
+            o->rgb = shown_.status.charging ? roles_.key : roles_.text2;
+            o->clip = view;
+        }
+    }
     if (away >= kOne)
         return;
     auto quad = [&](int id, Rect src, int y, int y0, int y1) {
@@ -4267,6 +4331,8 @@ void Style::paint_pull_head(Canvas& c) const
     if (!c.clip().intersect(kClockSlot).empty())
         draw_line(c, {Weight::StyleMedium, px_of(tok::rail_statusText)}, head_clock_, kClockSlot.x0,
                   kClockSlot.y0 + px_of(tok::rail_statusBaseline) - kHeadTop, r.text2, false);
+    if (!c.clip().intersect(kMarkSlot).empty())
+        paint_battery(c, kMarkSlot.x1, kMarkSlot.y0 - kHeadTop, head_battery_, head_power_);
     for (int i = 0; i < 2; i++) {
         const PullHead& h = head_[i];
         auto pair = [&](Rect s, int base, const std::string& name, const std::string& value) {
@@ -4306,21 +4372,18 @@ void Style::pull_dev_ops(Frame& f, uint16_t first, double q, int bt, int64_t now
     if (Rect m = pull_word_[(int)pshow_.row[bt]]; !m.empty()) {
         fx k = fx_div(tok::rail_header, tok::rail_toastTitle);
         auto small = [&](int v) { return fx_round(fx_mul(fx_int(v), k)); };
-        double part = std::clamp((q - kHeadFrom) / (1 - kHeadFrom), 0.0, 1.0);
-        int x0 = px_of(tok::rail_contentX0), y = px_of(tok::rail_headerBaseline) - small(pull_word_base_);
-        int wide = small(m.x1 - m.x0), free = std::max(0, kPullTextX - kPullGap - wide - x0);
-        int x = x0 + (int)std::lround(free * (1 - part)), a = (int)std::lround(256 * std::min(1.0, part / kHeadFade));
-        if (Op* o = a > 0 ? f.add(OpKind::Quad, (uint16_t)(first + kPowerIds + 4)) : nullptr) {
-            o->layer = kStyMark;
-            o->version = mark_gen_;
-            o->src = m;
-            o->xf = Xform::at(fx_int(x) - fx_mul(k, fx_int(m.x0)), fx_int(y) - fx_mul(k, fx_int(m.y0)));
-            o->xf.scale = k;
-            o->sample = Sample::Linear;
-            o->rgb = roles_.light;
-            o->a = a;
-            o->clip = {x, y, x + wide, y + small(m.y1 - m.y0)};
-        }
+        int x = px_of(tok::rail_contentX0), y = px_of(tok::rail_headerBaseline) - small(pull_word_base_);
+        Op o;
+        o.kind = OpKind::Quad;
+        o.id = (uint16_t)(first + kPowerIds + 4);
+        o.layer = kStyMark;
+        o.version = mark_gen_;
+        o.src = m;
+        o.xf = Xform::at(fx_int(x) - fx_mul(k, fx_int(m.x0)), fx_int(y) - fx_mul(k, fx_int(m.y0)));
+        o.xf.scale = k;
+        o.sample = Sample::Linear;
+        o.rgb = roles_.light;
+        slant(f, o, {x, y, x + small(m.x1 - m.x0), y + small(m.y1 - m.y0)}, come(0, 0), px_of(tok::rail_x0));
     }
     if (!pr_.laid || !p.whole)
         return;
@@ -12682,33 +12745,45 @@ void Style::paint_status(Canvas& c, int right) const
     TextStyle st{Weight::StyleMedium, px_of(tok::rail_statusText)};
     int base = px_of(tok::rail_statusBaseline);
     draw_line(c, st, s.clock, px_of(tok::rail_contentX0), base, r.text2, false);
-    if (s.battery < 0)
-        return;
-    int level = std::min(s.battery, 100);
-    if (s.percent) {
-        std::string word = std::to_string(level) + "%";
-        draw_line(c, st, word, right, base, r.text2, true);
-        paint_power(c, right - (fonts_.width64(st, word.c_str()) + 63) / 64);
-        return;
+    paint_battery(c, right, 0, battery_word(), shown_.status.power);
+}
+
+std::string Style::battery_word() const
+{
+    const Status& s = shown_.status;
+    return s.battery < 0 ? "" : s.percent ? std::to_string(std::min(s.battery, 100)) + "%" : "-";
+}
+
+void Style::paint_battery(Canvas& c, int right, int dy, const std::string& word, PowerSign power) const
+{
+    const Roles& r = roles_;
+    if (word.size() > 1) {
+        int w64 = draw_line(c, {Weight::StyleMedium, px_of(tok::rail_statusText)}, word, right,
+                            dy + px_of(tok::rail_statusBaseline), r.text2, true);
+        paint_power(c, right - (w64 + 63) / 64, dy, power);
     }
-    int k = px_of(tok::rail_batteryStroke), nh = px_of(tok::rail_batteryNubH), cy = px_of(tok::rail_statusH) / 2;
+    if (word != "-")
+        return;
+    int k = px_of(tok::rail_batteryStroke), nh = px_of(tok::rail_batteryNubH), cy = dy + px_of(tok::rail_statusH) / 2;
     Rect b = battery_box(right);
+    b.y0 += dy;
+    b.y1 += dy;
     c.fill({b.x0, b.y0, b.x1, b.y0 + k}, r.text2);
     c.fill({b.x0, b.y1 - k, b.x1, b.y1}, r.text2);
     c.fill({b.x0, b.y0 + k, b.x0 + k, b.y1 - k}, r.text2);
     c.fill({b.x1 - k, b.y0 + k, b.x1, b.y1 - k}, r.text2);
     c.fill({b.x1, cy - nh / 2, right, cy - nh / 2 + nh}, r.text2);
-    paint_power(c, b.x0);
+    paint_power(c, b.x0, dy, power);
 }
 
-void Style::paint_power(Canvas& c, int right) const
+void Style::paint_power(Canvas& c, int right, int dy, PowerSign p) const
 {
-    PowerSign p = shown_.status.power;
     if (p == PowerSign::None)
         return;
     Coverage sign;
     glyph_coverage(power_glyph(p == PowerSign::Plugged), px_of(tok::rail_batteryH), sign);
-    draw_centered(c, sign, right - kPowerStep + kPowerCellW / 3, px_of(tok::rail_statusH) / 2, roles_.text2, 256);
+    int cy = dy + px_of(tok::rail_statusH) / 2;
+    draw_centered(c, sign, right - kPowerStep + kPowerCellW / 3, cy, roles_.text2, 256);
 }
 
 Rect Style::battery_box(int right) const

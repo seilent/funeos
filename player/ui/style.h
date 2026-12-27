@@ -1958,7 +1958,9 @@ private:
         fx v = 0, pace = 0, charge0 = 0, bar0 = 0, pos0 = 0, aside0 = 0, drain0 = 0;
         int head = 0, down_x = 0, down_y = 0;
         double rail = 0, most = 0;
-        int64_t led = -1;
+        int64_t led = -1, hide_at = -1;
+        fx hide0 = 0;
+        bool hide = false;
         uint32_t head_ver = 0;
         bool low = false, rise = false, given = false;
         bool aside = false, slid = false, first = false, bed = false, bar = false;
@@ -2870,6 +2872,9 @@ private:
     void pull_head(int64_t now);
     void paint_pull_head(Canvas& c) const;
     fx head_aside(int64_t now) const;
+    fx head_hidden(int64_t now) const;
+    void head_hide(bool hide, int64_t now);
+    double head_share(int y0, int y1, int64_t now) const;
     void head_step_out(bool out, int64_t at, int64_t now);
     bool bed_tile(int i) const { return i >= 0 && i < pshow_.n && !pr_.power && pshow_.row[i] == PullRow::Bedtime; }
     bool bed_runs(int i) const { return bed_tile(i) && tile_word(pshow_, i).k != kPullOff; }
@@ -3493,9 +3498,11 @@ private:
     void strip_key(Frame& f, uint16_t first, Rect art, Rect view, int64_t t, bool prev, uint32_t rgb) const;
     void paint_page(Canvas& c, const Side& sd) const;
     void paint_status(Canvas& c, int right = px_of(tok::rail_contentX1)) const;
+    void paint_battery(Canvas& c, int right, int dy, const std::string& word, PowerSign power) const;
+    std::string battery_word() const;
     Rect battery_box(int right = px_of(tok::rail_contentX1)) const;
     Rect battery_level() const;
-    void paint_power(Canvas& c, int right) const;
+    void paint_power(Canvas& c, int right, int dy, PowerSign p) const;
     void paint_home(Canvas& c, const Side& sd) const;
     void paint_hero(Canvas& c) const;
     void paint_form(Canvas& c) const;
@@ -3679,7 +3686,8 @@ private:
     CtlRun ctl_;
     int ctl_act_ = -1;
     PullHead head_[2];
-    std::string head_clock_;
+    std::string head_clock_, head_battery_;
+    PowerSign head_power_{};
     bool pull_long_ = false, pull_reset_ = false, pull_given_ = false, warm_due_ = false;
     uint32_t side_p_ = 0, side_l_ = 0;
     int pull_act_ = -1, pull_lv_ = -1, pull_npct_ = 0, pull_dw64_ = 0, pull_word_base_ = 0, pull_state_base_ = 0;

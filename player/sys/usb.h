@@ -101,7 +101,7 @@ public:
     bool take(UsbEvent& e);
     bool audio_up() const { return current_ == UsbMode::Audio && !script_holds(); }
     bool failed() const { return failed_; }
-    bool switch_failed() const { return switch_failed_; }
+    bool switch_failed() const { return switch_failed_ || (mtp_blocked_ && effective() == UsbMode::Mtp); }
     void set_feedback(bool on);
     bool unplugged() const { return gone_ >= 3 || read_state() == "DISCONNECTED"; }
     void set_debug(bool on, bool user);

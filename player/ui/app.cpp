@@ -22764,6 +22764,7 @@ SettingsInfo App::settings_info() const
     i.usb_dac = usb_dac_on();
     i.usb_failed = sys_ && (sys_->usb_switch_failed() || (web_usb_on() && web_m_.latched));
     i.usb_web = web_usb_on();
+    i.usb_failed_mode = i.usb_failed ? sys_->usb_failed_mode() : UsbMode::Prompt;
     i.jack_detect = jack_detect_;
     i.jack_reads = jack_reads_;
     i.sleep = sleep_facts_.flag;

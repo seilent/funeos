@@ -406,8 +406,8 @@ bool SettingsPage::editable(const SRow& r) const
 std::string SettingsPage::usb_live() const
 {
     UsbMode um = info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
-    if (um == UsbMode::Prompt && info_.usb_web && info_.usb_failed)
-        um = UsbMode::Web;
+    if (um == UsbMode::Prompt && info_.usb_failed)
+        um = info_.usb_web ? UsbMode::Web : info_.usb_failed_mode;
     return std::string(kUsbNames[(int)um]) + (info_.usb_failed ? " (failed)" : "");
 }
 

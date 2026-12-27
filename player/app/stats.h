@@ -49,8 +49,7 @@ enum : uint8_t {
     kWhyDirect,
     kWhyPool,
     kWhyPage,
-    kWhys,
-    kWhyBegin50 = 128
+    kWhys
 };
 
 constexpr uint8_t kWhyMask = 15;
@@ -107,7 +106,7 @@ struct FrameRun {
     int64_t last_add, last_end, begin_us;
     uint32_t work_max, iv_max, w_max, late, late20, late_run, late_now, idle, idle_max, last_idle;
     uint32_t all_n, all_late, all_max;
-    uint32_t held, hold_run, hold_now, gpuf, cpuf, to_cpu, to_gpu, stale, mixed, shift, fault, begin50, arrivemiss;
+    uint32_t held, hold_run, hold_now, gpuf, cpuf, to_cpu, to_gpu, stale, mixed, shift, fault, arrivemiss;
     uint32_t leave_max, warmmiss, none, last_none, spans, gaps, inked, inked_of, inplace, cpu_hold;
     WinTally win;
     MipTally mip;
@@ -153,9 +152,8 @@ struct FrameRing {
     uint32_t label_runs[kLabels] = {};
     uint32_t refused[kRefused] = {};
     int refused_n = 0;
-    int labels = 0, last_id = -1, cur = -1, mcur = -1, wait_run = -1;
-    uint32_t tick = 0, map_at = 0, dropped = 0, wait_gen = 0, idle_gen = 0, none_gen = 0, held_gen = 0;
-    bool was_held = false;
+    int labels = 0, last_id = -1, cur = -1, mcur = -1;
+    uint32_t tick = 0, map_at = 0, dropped = 0, idle_gen = 0, none_gen = 0, held_gen = 0;
     uint32_t budget_us = board::kFrameBudgetUs;
     Seq map[kMap] = {};
     char begin_label[kName] = {};
@@ -200,8 +198,7 @@ struct FrameRing {
         memset(runs, 0, sizeof(FrameRun) * kRuns);
         for (Seq& m : map)
             m = Seq{};
-        cur = mcur = wait_run = -1;
-        was_held = false;
+        cur = mcur = -1;
     }
 
     void stop()
@@ -489,13 +486,12 @@ struct FrameRing {
         uint32_t t = tick++;
         FrameRec& f = recs[t & (kRecs - 1)];
         bool held = later && to == from && !none;
-        uint8_t reason = (uint8_t)(why & ~kWhyBegin50);
         f.work_us = us_of(work);
         f.iv_us = f.post_us = 0;
         f.label = (uint8_t)id;
         f.run = (uint8_t)cur;
         f.flags = (uint8_t)(flags | (held ? (int)kRecHeld : 0));
-        f.why = (uint8_t)((reason < kWhys ? reason : 0) | (why & kWhyBegin50));
+        f.why = (uint8_t)(why < kWhys ? why : 0);
         take(r, f, t, period_us, flags, held, misses, leave_us, warmmiss, spans, gaps, inked, inked_of, inplace,
              cpu_hold, tally, mip);
         if (mv)
@@ -507,18 +503,7 @@ struct FrameRing {
             add_cls(*mv, cls);
         cls = GpuTick{};
 #endif
-        if (held && !was_held) {
-            wait_run = cur;
-            wait_gen = r.gen;
-        }
-        was_held = held;
         held_gen += held;
-        if (f.why & kWhyBegin50) {
-            bool kept = wait_run >= 0 && runs[wait_run].state != kFree && runs[wait_run].gen == wait_gen;
-            (kept ? runs[wait_run] : r).begin50++;
-            if (mv)
-                mv->begin50++;
-        }
         if (none) {
             none_gen++;
         } else if (!later) {
@@ -666,11 +651,11 @@ struct FrameRing {
             snprintf(bg, sizeof bg, "-");
         int a = snprintf(b + k, n - (size_t)k,
                          ", gpuf %u, cpuf %u (cap %u, paint %u, slot %u, lost %u, path %u), held %u, hold run %u, to "
-                         "cpu %u, to gpu %u, stale %u, mixed %u, fault %u, begin %s ms, begin50 %u, arrivemiss %u, "
+                         "cpu %u, to gpu %u, stale %u, mixed %u, fault %u, begin %s ms, arrivemiss %u, "
                          "direct %u, pool %u, page %u, warmmiss %u, parts %u, part px %llu, stand-in %u",
                          r.gpuf, r.cpuf, r.why[kWhyCap], r.why[kWhyPaint], r.why[kWhySlot], r.why[kWhyLost],
                          r.why[kWhyPath], r.held, r.hold_run, r.to_cpu, r.to_gpu, r.stale, r.mixed, r.fault, bg,
-                         r.begin50, r.arrivemiss, r.why[kWhyDirect], r.why[kWhyPool], r.why[kWhyPage], r.warmmiss,
+                         r.arrivemiss, r.why[kWhyDirect], r.why[kWhyPool], r.why[kWhyPage], r.warmmiss,
                          r.cls.parts, (unsigned long long)r.cls.part_px, r.cls.stand);
         k += a < 0 ? 0 : (size_t)a >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : a;
         a = snprintf(b + k, n - (size_t)k, ", noform %u, moved %u, down %u, failed %u", r.cls.noform, r.cls.moved,
@@ -1301,8 +1286,6 @@ struct Stats {
                 tick_cls.fails[c] = a.failed[c] != paths_last.failed[c];
                 tick_cls.failed |= tick_cls.fails[c];
             }
-            if (a.begin50 != paths_last.begin50)
-                tick_why = (uint8_t)(tick_why | kWhyBegin50);
             tick_flags = (uint8_t)((g.frames != gl_last.frames ? (int)kRecGpu : 0) | (cpu ? (int)kRecCpu : 0) |
                                    (a.stale != paths_last.stale ? (int)kRecStale : 0) |
                                    (g.mixed != gl_last.mixed ? (int)kRecMixed : 0) | (fault ? (int)kRecFault : 0));

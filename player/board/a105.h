@@ -409,8 +409,8 @@ constexpr int64_t kGlOpenRowNs = 15000;
 constexpr int64_t kGlOpenCopyNs = 1300000;
 constexpr long kGpuPoolKb = 262144;
 constexpr GlLoss kGlLoss = GlLoss::Cpu;
-constexpr GlRoute kGlRoutes[] = {GlRoute::CpuSession, GlRoute::CpuSession, GlRoute::CpuRun, GlRoute::CpuRun,
-                                 GlRoute::CpuFrame, GlRoute::CpuRun, GlRoute::CpuFrame, GlRoute::LastWhole};
+constexpr GlRoute kGlRoutes[] = {GlRoute::CpuSession, GlRoute::CpuSession, GlRoute::Held, GlRoute::Held,
+                                 GlRoute::Held, GlRoute::End, GlRoute::CpuFrame, GlRoute::LastWhole};
 constexpr uint32_t kGlNeed = 3;
 constexpr const char* kGlExts[] = {"EGL_EXT_image_dma_buf_import", "EGL_KHR_surfaceless_context", "EGL_KHR_fence_sync",
                                    "EGL_ANDROID_native_fence_sync"};

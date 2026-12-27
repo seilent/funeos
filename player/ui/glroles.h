@@ -14,7 +14,6 @@ enum class GpuPath : uint8_t { None, Gpu, Cpu };
 enum GpuFail : uint8_t {
     kFailPrep,
     kFailTwins,
-    kFailUnready,
     kFailKey,
     kFailPart,
     kFailRects,
@@ -22,7 +21,6 @@ enum GpuFail : uint8_t {
     kFailRefused,
     kFailHold,
     kFailStale,
-    kFailCold,
     kFailCap,
     kFailPool,
     kFailTable,
@@ -36,12 +34,12 @@ enum GpuFail : uint8_t {
     kGpuFails
 };
 
-inline constexpr const char* kGpuFailName[kGpuFails] = {"prep", "twins", "unready", "key", "part", "rects", "fold",
-                                                        "refused", "hold", "stale", "cold", "cap", "pool", "table",
-                                                        "draws", "flatcap", "self", "flat", "scope", "drop", "nprest"};
+inline constexpr const char* kGpuFailName[kGpuFails] = {"prep", "twins", "key", "part", "rects", "fold", "refused",
+                                                        "hold", "stale", "cap", "pool", "table", "draws", "flatcap",
+                                                        "self", "flat", "scope", "drop", "nprest"};
 
 struct GpuPaths {
-    uint32_t cap = 0, paint = 0, slot = 0, lost = 0, path = 0, hold = 0, stale = 0, begin50 = 0;
+    uint32_t cap = 0, paint = 0, slot = 0, lost = 0, path = 0, hold = 0, stale = 0;
     uint32_t npdelta = 0, npstale = 0, npwarm = 0, npstale_lyr = 0, npstale_var = 0;
     uint32_t direct = 0, pool = 0, page = 0, warmmiss = 0, superseded = 0, parts = 0, part_px = 0;
     uint32_t painted_px = 0, stand = 0;
@@ -63,7 +61,6 @@ constexpr int64_t kGpuRestTick = kGpuUpRate * board::kGpuRestMs;
 constexpr int64_t kGpuUpTick = board::kGpuUpTick;
 constexpr int64_t kGpuUpOver = kGpuUpTick + kGpuUpTick * 3 / 100;
 constexpr int64_t kGpuBeginMs = board::kGpuBeginMs;
-constexpr int kGpuHolds = board::kGpuHolds;
 constexpr int kGpuEdgeHolds = board::kGpuEdgeHolds;
 constexpr int64_t kGpuPaintRate = board::kGpuPaintRate;
 constexpr int64_t kGpuPaintTick = board::kGpuPaintTick;

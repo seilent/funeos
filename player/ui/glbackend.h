@@ -1075,7 +1075,7 @@ public:
     void rest(bool on) { rest_ = on; }
     void tick(bool animating);
     bool land_skip(Presenter& p, Land& land);
-    bool left_out() const { return board::kGlLoss == board::GlLoss::End && due_; }
+    bool left_out() const { return due_; }
     void cmd_t(fx t) { cmd_t_ = t; }
     int snap_step() const { return snap_.step; }
     int snap_boxes() const { return snap_.boxes; }
@@ -1243,14 +1243,12 @@ private:
         const char* label = "";
         int phase = -1;
         uint64_t seq = 0;
-        int64_t at = 0;
         GpuPath path = GpuPath::None;
-        int holds = 0, spent = 0;
+        int holds = 0;
         int64_t hold_vbl = -1;
         bool lost = false, moved = false, uploads = false;
         uint32_t run = 0, post = 0, first = 0;
-        bool post_stale = false, land = false, nostale_said = false, in_hold = false, rest = false, waited = false,
-             rest_said = false, long_said = false;
+        bool post_stale = false, land = false, nostale_said = false, in_hold = false, rest = false, long_said = false;
         bool end_posted = false;
         int posts = 0;
         int64_t lower = -1;
@@ -1331,7 +1329,7 @@ private:
     bool probe_none(const Frame& f, Presenter& p, uint32_t epoch);
     void count(Try r);
     void tally(Cls c, GpuFail r = kGpuFails);
-    void tally_try(const Frame& f, Try t, bool cold);
+    void tally_try(const Frame& f, Try t);
     void tally_post(GpuPost r, GpuWhy w);
     int chain_key(const Op& o) const;
     void say_cpu(const Frame& f, Try t, const GlStale* stale = nullptr);
@@ -1376,7 +1374,6 @@ private:
     bool band_whole(int key, int b, Rect reach, int hp, uint32_t version) const;
     bool pieces_whole(const int* keys, int n, uint32_t version, Rect rows = {}, const LayerRef* bands = nullptr) const;
     int64_t piece_owed(int key, uint32_t version) const;
-    int64_t id_owed() const;
     int master_key(uint16_t layer) const;
     int master_copy_slot(const FrameSources& src, uint16_t layer, uint32_t version, uint32_t& id) const;
     bool rest_post(int slot, uint32_t layer, uint32_t version, bool slim = false);
@@ -1530,7 +1527,7 @@ private:
     uint32_t edge_since_ = 0, run_from_ = 0;
     uint64_t warm_aside_ = 0;
     bool wait_copy_ = false;
-    bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false, busy_now_ = false;
+    bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false;
     bool rows_wait_ = false, row_wait_ = false;
     std::vector<uint16_t> later_;
     const Frame* later_f_ = nullptr;

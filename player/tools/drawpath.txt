@@ -94,11 +94,7 @@ ratchet|retained|ui/nowplaying.h|NpSrc|1
 ratchet|retained|ui/saver.cpp|Saver::lane_quads|1
 ratchet|retained|ui/saver.cpp|Saver::scene_ops|2
 ratchet|retained|ui/saver.h|Saver|1
-ratchet|route|board/a105.h|Cap|1
-ratchet|route|board/a105.h|Holds|1
-ratchet|route|board/a105.h|Lead|1
 ratchet|route|board/a105.h|Part|1
-ratchet|route|board/a105.h|Post|1
 ratchet|target|ui/app.cpp|App::adjust_ops|1
 ratchet|target|ui/app.cpp|App::boot_logo_frame|1
 ratchet|target|ui/app.cpp|App::draw_move|1

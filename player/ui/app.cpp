@@ -26525,7 +26525,10 @@ void App::style_touch(const Event& e, int64_t now)
             band_event(e, now);
             return;
         }
-        style_act(style_.event(e, now), now);
+        bool owed = style_.due();
+        style::Act a = style_.event(e, now);
+        input_quiet_ = e.kind == Ev::TouchMove && a == style::Act::None && !owed && !style_.due();
+        style_act(a, now);
     }
 }
 

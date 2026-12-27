@@ -39520,6 +39520,12 @@ void App::status_refresh(int64_t now)
         set_battery(battery_src_(), now);
 }
 
+bool App::line_only(int64_t now) const
+{
+    return phase_ == Phase::Np && over_ == Over::None && !off_ && !finger_ && !saver_.visible(now) &&
+           !toast_.moving(now) && np_.tick_due(now) && !np_.moving(now);
+}
+
 int64_t App::wake_at() const
 {
     int64_t w = wake_step();

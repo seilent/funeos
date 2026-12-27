@@ -24055,6 +24055,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }
         }
         prof::ev_close();
+        bool due_now = false;
 #ifdef FD_GL
         if constexpr (board::kGlLoss == board::GlLoss::End || board::kPlayerPkg)
             if (crash::ended()) {
@@ -24076,6 +24077,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         int depth = run_depth();
         p.gpu_depth(depth);
+        if constexpr (!Presenter::kScanCopy)
+            due_now = n == 0 && !frame && !armed && app.gpu_frames() && app.line_only(nms) &&
+                      !half_wait(now_ns()) && now_ns() - shown_ns > 2 * (int64_t)p.period_us() * 1000;
 #endif
 #if defined(FD_DRM) || defined(FD_GL)
         if (p.lost()) {
@@ -24143,6 +24147,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         bool still = !anim || app.frame_held(nms) || app.frames_hidden();
         bool wake = app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000);
 #endif
+        want_frame = want_frame || (due_now && !still);
         bool drawn = !still && (frame || want_frame);
         bool idles = false;
         const char* term =

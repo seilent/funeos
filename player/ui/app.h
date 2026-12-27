@@ -1361,6 +1361,7 @@ public:
     bool usb_asked() const { return over_ == Over::Dialog && dialog_ == DialogKind::Usb && !over_closing_; }
     bool jump_listed() const { return jump_list_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
+    bool line_only(int64_t now) const;
     bool sheet_moves() const { return over_ == Over::Sheet && menu_.moves(); }
     bool overlay_closing() const { return overlay_moving() && over_closing_; }
     bool overlay_unprompted() const { return rise_tag_ && bar_kind(); }

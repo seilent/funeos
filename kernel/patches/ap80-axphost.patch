@@ -30,8 +30,8 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
 +	bool host;
  	bool charged;
  	bool power_off;
- };
-@@ -118,6 +124,8 @@ static const struct ap80_axp_rule ap80_a
+ 	int irq;
+@@ -119,6 +125,8 @@ static const struct ap80_axp_rule ap80_a
  	{ AXP_VBUS, AXP_VBUS_MASK, 1, { AXP_VBUS_500MA } },
  	{ AXP_OFF, AXP_OFF_CUT, 1, { AXP_OFF_CUT }, AXP_RULE_POWER_OFF | AXP_RULE_PLAIN },
  	{ AXP_CHARGER, 0xff, 4, { 0xc8, 0xc4, 0x88, 0x84 } },
@@ -40,7 +40,7 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
  	{ AXP_IRQ_ON, 0xff, 2, { 0x00, 0x6c } },
  	{ AXP_IRQ_ON + 1, 0xff, 2, { 0x00, 0xcc } },
  	{ AXP_IRQ_ON + 2, 0xff, 2, { 0x00, 0x03 } },
-@@ -212,7 +220,13 @@ static const struct ap80_axp_rule *ap80_
+@@ -213,7 +221,13 @@ static const struct ap80_axp_rule *ap80_
  {
  	int i, j;
  
@@ -55,7 +55,7 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
  		return NULL;
  	for (i = 0; i < ARRAY_SIZE(ap80_axp_rules); i++) {
  		const struct ap80_axp_rule *rule = &ap80_axp_rules[i];
-@@ -283,21 +297,79 @@ static int ap80_axp_run(struct ap80_axp
+@@ -284,21 +298,79 @@ static int ap80_axp_run(struct ap80_axp
  	return ret;
  }
  
@@ -86,7 +86,7 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
 +		if (ret >= 0)
 +			return ret;
 +		dev_err(&axp->client->dev, "charger not on, try %d: %d\n", i, ret);
-+	}
+ 	}
 +	return ret;
 +}
 +
@@ -107,7 +107,7 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
 +		if (ret >= 0)
 +			return ret;
 +		dev_err(&axp->client->dev, "charger not off, try %d: %d\n", i, ret);
- 	}
++	}
 +	return ret;
 +}
 +
@@ -146,7 +146,7 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
  }
  
  static int ap80_axp_adc(struct ap80_axp *axp, u8 reg, int low)
-@@ -349,10 +421,45 @@ int ap80_axp_cable(void)
+@@ -350,10 +422,45 @@ int ap80_axp_cable(void)
  
  	if (!ap80_axp)
  		return -ENODEV;
@@ -192,7 +192,7 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
  static int ap80_axp_input_get(struct power_supply *psy, enum power_supply_property psp,
  			      union power_supply_propval *val)
  {
-@@ -364,12 +471,12 @@ static int ap80_axp_input_get(struct pow
+@@ -365,12 +472,12 @@ static int ap80_axp_input_get(struct pow
  	case POWER_SUPPLY_PROP_PRESENT:
  		ret = ap80_axp_read(axp, AXP_INPUT);
  		if (ret >= 0)
@@ -207,7 +207,7 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
  		break;
  	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
  		ret = ap80_axp_adc(axp, ac ? AXP_AC_VOLTAGE : AXP_USB_VOLTAGE, 4);
-@@ -393,7 +500,7 @@ static int ap80_axp_status(struct ap80_a
+@@ -394,7 +501,7 @@ static int ap80_axp_status(struct ap80_a
  		return input < 0 ? input : charge;
  	if (!(charge & AXP_CHARGE_BATTERY))
  		return POWER_SUPPLY_STATUS_UNKNOWN;
@@ -216,7 +216,7 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
  		return POWER_SUPPLY_STATUS_DISCHARGING;
  	if (charge & AXP_CHARGE_ACTIVE)
  		return POWER_SUPPLY_STATUS_CHARGING;
-@@ -512,7 +619,7 @@ static ssize_t chgmillicur_store(struct
+@@ -513,7 +620,7 @@ static ssize_t chgmillicur_store(struct
  	mutex_lock(&axp->lock);
  	val = ap80_axp_read_same(axp, AXP_CHARGER);
  	if (val >= 0)
@@ -225,7 +225,7 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
  	mutex_unlock(&axp->lock);
  	return val < 0 ? val : count;
  }
-@@ -542,9 +649,10 @@ static ssize_t axpreg_store(struct class
+@@ -543,9 +650,10 @@ static ssize_t axpreg_store(struct class
  	mutex_lock(&axp->lock);
  	if (val <= 0xff) {
  		axp->select = val;
@@ -238,7 +238,7 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
  	} else {
  		ret = -EINVAL;
  	}
-@@ -654,6 +762,8 @@ static void ap80_axp_power_off(void)
+@@ -655,6 +763,8 @@ static void ap80_axp_power_off(void)
  	int i, ret;
  
  	mutex_lock(&axp->lock);
@@ -247,7 +247,7 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
  	axp->power_off = true;
  	for (i = 1; i <= AXP_OFF_TRIES; i++) {
  		ap80_axp_update(axp, AXP_WAKE, AXP_WAKE_IRQ, 0);
-@@ -739,6 +849,8 @@ static int ap80_axp_probe(struct i2c_cli
+@@ -741,6 +851,8 @@ static int ap80_axp_probe(struct i2c_cli
  	axp->client = client;
  	mutex_init(&axp->lock);
  	INIT_DELAYED_WORK(&axp->irq_work, ap80_axp_irq_work);
@@ -256,7 +256,7 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
  
  	ret = ap80_axp_read(axp, AXP_ID);
  	if (ret != AXP_ID_AXP192) {
-@@ -767,6 +879,14 @@ static int ap80_axp_probe(struct i2c_cli
+@@ -769,6 +881,14 @@ static int ap80_axp_probe(struct i2c_cli
  	return 0;
  }
  
@@ -271,7 +271,26 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
  static const struct i2c_device_id ap80_axp_id[] = {
  	{ "ap80-axp192", 0 },
  	{ }
-@@ -779,6 +899,7 @@ static const struct of_device_id ap80_ax
+@@ -786,6 +906,7 @@ static int __maybe_unused ap80_axp_suspe
+ 	if (axp->irq)
+ 		disable_irq(axp->irq);
+ 	cancel_delayed_work_sync(&axp->irq_work);
++	cancel_delayed_work_sync(&axp->charger_work);
+ 	if (!IS_ERR_OR_NULL(axp->battery)) {
+ 		flush_work(&axp->ac->changed_work);
+ 		flush_work(&axp->usb->changed_work);
+@@ -797,7 +918,10 @@ static int __maybe_unused ap80_axp_suspe
+ static int __maybe_unused ap80_axp_resume(struct device *dev)
+ {
+ 	struct ap80_axp *axp = ap80_axp;
++	int val = ap80_axp_read(axp, AXP_CHARGER);
+ 
++	if (!axp->host && (val < 0 || !(val & AXP_CHARGER_ON) || (charger && val != charger)))
++		schedule_delayed_work(&axp->charger_work, msecs_to_jiffies(AXP_CHARGER_LATER_MS));
+ 	if (axp->irq) {
+ 		enable_irq(axp->irq);
+ 		ap80_axp_irq_clear(axp);
+@@ -814,6 +938,7 @@ static SIMPLE_DEV_PM_OPS(ap80_axp_pm_ops
  
  static struct i2c_driver ap80_axp_driver = {
  	.probe = ap80_axp_probe,

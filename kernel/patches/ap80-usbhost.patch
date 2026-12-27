@@ -29,17 +29,18 @@ diff --git a/drivers/usb/phy/Kconfig b/drivers/usb/phy/Kconfig
 diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
 --- a/drivers/usb/phy/phy-ingenic.c
 +++ b/drivers/usb/phy/phy-ingenic.c
-@@ -6,6 +6,9 @@
+@@ -6,6 +6,10 @@
  #include <linux/slab.h>
  #include <linux/interrupt.h>
  #include <linux/clk.h>
 +#include <linux/delay.h>
 +#include <linux/mutex.h>
 +#include <linux/power/ap80-axp.h>
++#include <linux/suspend.h>
  #include <soc/base.h>
  #include <soc/cpm.h>
  #include <linux/spinlock.h>
-@@ -41,11 +44,150 @@ static const struct of_device_id of_matc
+@@ -41,11 +45,165 @@ static const struct of_device_id of_matc
  	{ },
  };
  
@@ -60,6 +61,19 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
 +#define AP80_OTG_LOOK_MS	1000
 +#define AP80_OTG_LOOK_AGAIN_MS	50
 +#define AP80_OTG_LOW_MV		4000
++#define AP80_OTG_FALL_POLLS	50
++
++static bool ap80_otg_asleep(struct usb_phy_data *usb_phy)
++{
++	return IS_ENABLED(CONFIG_PM_SLEEP) && READ_ONCE(usb_phy->otg_asleep);
++}
++
++static void ap80_otg_woke(struct usb_phy_data *usb_phy)
++{
++	pm_wakeup_event(usb_phy->dev, 0);
++	if (device_may_wakeup(usb_phy->dev))
++		pm_system_wakeup();
++}
 +
 +static void ap80_otg_supply_off(struct usb_phy_data *usb_phy)
 +{
@@ -145,7 +159,7 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
 +
 +static void ap80_otg_start(struct usb_phy_data *usb_phy)
 +{
-+	if (!usb_phy->id_gpiod || !usb_phy->vbus_gpiod || !usb_phy->drvvbus_gpiod)
++	if (!usb_phy->id_gpiod || !usb_phy->vbus_gpiod || !usb_phy->drvvbus_gpiod || ap80_otg_asleep(usb_phy))
 +		return;
 +	mod_delayed_work(system_wq, &usb_phy->id_work, msecs_to_jiffies(AP80_OTG_START_MS));
 +	mutex_lock(&usb_phy->otg_lock);
@@ -175,6 +189,8 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
 +		mod_delayed_work(system_wq, &usb_phy->supply_work, 0);
 +}
 +#else
++static inline bool ap80_otg_asleep(struct usb_phy_data *usb_phy) { return false; }
++static inline void ap80_otg_woke(struct usb_phy_data *usb_phy) { }
 +static inline void ap80_otg_start(struct usb_phy_data *usb_phy) { }
 +static inline void ap80_otg_stop(struct usb_phy_data *usb_phy) { }
 +static inline bool ap80_otg_is_host(struct usb_phy_data *usb_phy) { return false; }
@@ -190,7 +206,7 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
  	if (usb_phy->gate_clk)
  		clk_prepare_enable(usb_phy->gate_clk);
  
-@@ -53,6 +195,8 @@ static int common_phy_init(struct usb_ph
+@@ -53,6 +211,8 @@ static int common_phy_init(struct usb_ph
  
  	if (usb_phy->phy_priv->phy_init)
  		ret = usb_phy->phy_priv->phy_init(usb_phy);
@@ -199,7 +215,7 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
  
  	return ret;
  }
-@@ -61,6 +205,7 @@ static void common_phy_shutdown(struct u
+@@ -61,6 +221,7 @@ static void common_phy_shutdown(struct u
  {
  	struct usb_phy_data *usb_phy = container_of(phy, struct usb_phy_data, phy);
  
@@ -207,7 +223,7 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
  	if (usb_phy->phy_priv->phy_shutdown)
  		usb_phy->phy_priv->phy_shutdown(usb_phy);
  
-@@ -156,23 +301,13 @@ static irqreturn_t usb_wakeup_irq_handle
+@@ -156,26 +317,16 @@ static irqreturn_t usb_wakeup_irq_handle
  	return IRQ_HANDLED;
  }
  
@@ -231,9 +247,19 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
 +	if (!usb_phy->phy.otg->gadget || ap80_otg_is_host(usb_phy))
  		return;
  
- 	vbus = is_vbus_powered(usb_phy);
-@@ -220,10 +355,37 @@ static irqreturn_t gpio_vbus_irq(int irq
+-	vbus = is_vbus_powered(usb_phy);
++	vbus = ap80_otg_asleep(usb_phy) ? 0 : is_vbus_powered(usb_phy);
+ 	if (vbus == usb_phy->vbus)
+ 		return;
+ 	usb_phy->vbus = vbus;
+@@ -218,12 +369,43 @@ static irqreturn_t gpio_vbus_irq(int irq
+ 		is_vbus_powered(usb_phy) ? "supplied" : "inactive",
+ 		otg->gadget ? otg->gadget->name : "none");
  
++	if (ap80_otg_asleep(usb_phy)) {
++		ap80_otg_woke(usb_phy);
++		return IRQ_HANDLED;
++	}
  	if (otg->gadget)
  		schedule_delayed_work(&usb_phy->vbus_work, msecs_to_jiffies(100));
 +	ap80_otg_vbus_changed(usb_phy);
@@ -270,7 +296,7 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
  static void gpio_id_work(struct work_struct *work)
  {
  	struct usb_phy_data *usb_phy =
-@@ -252,6 +414,7 @@ static void gpio_id_work(struct work_str
+@@ -252,6 +434,7 @@ static void gpio_id_work(struct work_str
  	cpm_outl(usbrdt, CPM_USBRDT);
  	spin_unlock_irqrestore(&usb_phy->sw_switch_id_lock, flags);
  }
@@ -278,7 +304,15 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
  
  /* ID change IRQ handler */
  static irqreturn_t gpio_id_irq(int irq, void *data)
-@@ -265,6 +428,23 @@ static irqreturn_t gpio_id_irq(int irq,
+@@ -261,10 +444,31 @@ static irqreturn_t gpio_id_irq(int irq,
+ 
+ 	dev_dbg(&pdev->dev, "ID %s\n", is_id_host(usb_phy) ? "host" : "device");
+ 
++	if (ap80_otg_asleep(usb_phy)) {
++		ap80_otg_woke(usb_phy);
++		return IRQ_HANDLED;
++	}
+ 	schedule_delayed_work(&usb_phy->id_work, msecs_to_jiffies(100));
  
  	return IRQ_HANDLED;
  }
@@ -302,7 +336,7 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
  static int usb_phy_set_vbus(struct usb_phy *phy, int on)
  {
  	struct usb_phy_data *usb_phy = container_of(phy, struct usb_phy_data, phy);
-@@ -276,6 +456,7 @@ static int usb_phy_set_vbus(struct usb_p
+@@ -276,6 +480,7 @@ static int usb_phy_set_vbus(struct usb_p
  
  	return 0;
  }
@@ -310,7 +344,7 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
  
  /* bind/unbind the peripheral controller */
  static int usb_phy_set_peripheral(struct usb_otg *otg,
-@@ -457,6 +638,10 @@ static int ingenic_usb_phy_probe(struct
+@@ -457,6 +662,10 @@ static int ingenic_usb_phy_probe(struct
  	usb_phy->phy.otg->set_peripheral = usb_phy_set_peripheral;
  
  	spin_lock_init(&usb_phy->sw_switch_id_lock);
@@ -321,7 +355,7 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
  
  	usb_phy->gate_clk = devm_clk_get(&pdev->dev, "gate_usbphy");
  	if (IS_ERR(usb_phy->gate_clk)){
-@@ -580,6 +765,10 @@ static int ingenic_usb_phy_remove(struct
+@@ -580,6 +789,10 @@ static int ingenic_usb_phy_remove(struct
  	struct usb_phy_data *usb_phy = platform_get_drvdata(pdev);
  
  	device_init_wakeup(&pdev->dev, 0);
@@ -332,7 +366,7 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
  
  	if (usb_phy->vbus_gpiod)
  		cancel_delayed_work_sync(&usb_phy->vbus_work);
-@@ -597,6 +786,13 @@ static int ingenic_usb_phy_remove(struct
+@@ -597,6 +810,13 @@ static int ingenic_usb_phy_remove(struct
  	return 0;
  }
  
@@ -346,20 +380,70 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
  #ifdef CONFIG_PM
  static int ingenic_usb_phy_pm_suspend(struct device *dev)
  {
-@@ -618,7 +814,24 @@ static int ingenic_usb_phy_pm_resume(str
+@@ -604,6 +824,8 @@ static int ingenic_usb_phy_pm_suspend(st
+ 
+ 	if (usb_phy->vbus_gpiod && device_may_wakeup(dev))
+ 		enable_irq_wake(usb_phy->vbus_irq);
++	if (IS_ENABLED(CONFIG_AP80_USB_HOST) && usb_phy->id_gpiod && device_may_wakeup(dev))
++		enable_irq_wake(usb_phy->id_irq);
+ 
+ 	return 0;
+ }
+@@ -612,13 +834,65 @@ static int ingenic_usb_phy_pm_resume(str
+ {
+ 	struct usb_phy_data *usb_phy = dev_get_drvdata(dev);
+ 
++	if (IS_ENABLED(CONFIG_AP80_USB_HOST) && usb_phy->id_gpiod && device_may_wakeup(dev))
++		disable_irq_wake(usb_phy->id_irq);
+ 	if (usb_phy->vbus_gpiod && device_may_wakeup(dev))
+ 		disable_irq_wake(usb_phy->vbus_irq);
+ 
  	return 0;
  }
  
 +#ifdef CONFIG_AP80_USB_HOST
 +static int ingenic_usb_phy_pm_prepare(struct device *dev)
 +{
-+	ap80_otg_stop(dev_get_drvdata(dev));
++	struct usb_phy_data *usb_phy = dev_get_drvdata(dev);
++	bool host;
++	int i;
++
++	mutex_lock(&usb_phy->otg_lock);
++	host = usb_phy->otg_host;
++	usb_phy->otg_ready = false;
++	mutex_unlock(&usb_phy->otg_lock);
++	ap80_otg_stop(usb_phy);
++	for (i = 0; host && i < AP80_OTG_FALL_POLLS && is_vbus_powered(usb_phy) > 0; i++)
++		msleep(10);
++	if (host && is_vbus_powered(usb_phy) > 0)
++		dev_warn(dev, "otg: 5 V still in %d ms after our output went off\n", AP80_OTG_FALL_POLLS * 10);
++	WRITE_ONCE(usb_phy->otg_asleep, true);
++	if (usb_phy->vbus_gpiod)
++		synchronize_irq(usb_phy->vbus_irq);
++	if (usb_phy->id_gpiod)
++		synchronize_irq(usb_phy->id_irq);
++	cancel_delayed_work_sync(&usb_phy->supply_work);
++	if (usb_phy->id_gpiod)
++		cancel_delayed_work_sync(&usb_phy->id_work);
++	if (usb_phy->vbus_gpiod) {
++		cancel_delayed_work_sync(&usb_phy->vbus_work);
++		gpio_vbus_work(&usb_phy->vbus_work.work);
++	}
 +	return 0;
 +}
 +
 +static void ingenic_usb_phy_pm_complete(struct device *dev)
 +{
-+	ap80_otg_start(dev_get_drvdata(dev));
++	struct usb_phy_data *usb_phy = dev_get_drvdata(dev);
++
++	if (usb_phy->vbus_gpiod)
++		is_vbus_powered(usb_phy);
++	if (usb_phy->id_gpiod)
++		is_id_host(usb_phy);
++	WRITE_ONCE(usb_phy->otg_asleep, false);
++	ap80_otg_start(usb_phy);
++	if (usb_phy->vbus_gpiod)
++		schedule_delayed_work(&usb_phy->vbus_work, msecs_to_jiffies(AP80_OTG_PIN_MS));
 +}
 +#endif
 +
@@ -371,7 +455,7 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
  	.suspend	= ingenic_usb_phy_pm_suspend,
  	.resume		= ingenic_usb_phy_pm_resume,
  };
-@@ -634,6 +847,9 @@ static struct platform_driver ingenic_us
+@@ -634,6 +908,9 @@ static struct platform_driver ingenic_us
  	},
  	.probe		= ingenic_usb_phy_probe,
  	.remove		= ingenic_usb_phy_remove,
@@ -384,7 +468,7 @@ diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
 diff --git a/drivers/usb/phy/phy-ingenic.h b/drivers/usb/phy/phy-ingenic.h
 --- a/drivers/usb/phy/phy-ingenic.h
 +++ b/drivers/usb/phy/phy-ingenic.h
-@@ -46,6 +46,16 @@ struct usb_phy_data {
+@@ -46,6 +46,17 @@ struct usb_phy_data {
  
  	struct usb_phy_priv *phy_priv;
  	void *priv_data;
@@ -396,8 +480,91 @@ diff --git a/drivers/usb/phy/phy-ingenic.h b/drivers/usb/phy/phy-ingenic.h
 +	bool otg_on;
 +	bool otg_good;
 +	bool otg_fault;
++	bool otg_asleep;
 +	struct delayed_work supply_work;
 +#endif
  };
  
  struct usb_phy_priv {
+diff --git a/drivers/usb/dwc2_new/platform.c b/drivers/usb/dwc2_new/platform.c
+--- a/drivers/usb/dwc2_new/platform.c
++++ b/drivers/usb/dwc2_new/platform.c
+@@ -631,6 +631,27 @@ static int dwc2_driver_probe(struct plat
+ #endif
+ }
+ 
++#if defined(CONFIG_PM_SLEEP) && defined(CONFIG_AP80_USB_HOST)
++#define DWC2_ROLE_POLLS		20
++
++static int dwc2_prepare(struct device *dev)
++{
++	struct dwc2_hsotg *dwc2 = dev_get_drvdata(dev);
++	int i;
++
++	for (i = 0; i < DWC2_ROLE_POLLS && !dwc2_is_device_mode(dwc2); i++)
++		msleep(10);
++	if (!dwc2_is_device_mode(dwc2)) {
++		dev_err(dev, "still in host mode, no sleep\n");
++		return -EBUSY;
++	}
++	synchronize_irq(dwc2->irq);
++	flush_workqueue(dwc2->wq_otg);
++	cancel_delayed_work_sync(&dwc2->start_work);
++	return 0;
++}
++#endif
++
+ static int __maybe_unused dwc2_suspend(struct device *dev)
+ {
+ 	struct dwc2_hsotg *dwc2 = dev_get_drvdata(dev);
+@@ -639,7 +660,7 @@ static int __maybe_unused dwc2_suspend(s
+ 		flush_workqueue(dwc2->wq_power_detect);
+ 
+ 	if (dwc2_is_device_mode(dwc2)) {
+-		if (get_gadget_enabled(dwc2)) {
++		if (get_gadget_enabled(dwc2) && !IS_ENABLED(CONFIG_AP80_USB_HOST)) {
+ 			u32 speed;
+ 
+ 			switch (call_gadget_get_speed(dwc2)) {
+@@ -662,6 +683,10 @@ static int __maybe_unused dwc2_suspend(s
+ 
+ 		} else {
+ 			dwc2_hsotg_suspend(dwc2);
++			if (IS_ENABLED(CONFIG_AP80_USB_HOST)) {
++				dwc2_disable_global_interrupts(dwc2);
++				synchronize_irq(dwc2->irq);
++			}
+ 
+ 			if (dwc2->ll_hw_enabled) {
+ 				__dwc2_lowlevel_hw_disable(dwc2);
+@@ -693,6 +718,7 @@ static int __maybe_unused dwc2_suspend(s
+ static int __maybe_unused dwc2_resume(struct device *dev)
+ {
+ 	struct dwc2_hsotg *dwc2 = dev_get_drvdata(dev);
++	unsigned long flags;
+ 
+ 	if (dwc2->phy_off_for_suspend) {
+ 		dwc2->phy_off_for_suspend = false;
+@@ -707,7 +733,11 @@ static int __maybe_unused dwc2_resume(st
+ 	}
+ 
+ 	if (dwc2_is_device_mode(dwc2)) {
+-		if (!get_gadget_enabled(dwc2))
++		if (IS_ENABLED(CONFIG_AP80_USB_HOST)) {
++			spin_lock_irqsave(&dwc2->lock, flags);
++			dwc2_hsotg_core_init_disconnected(dwc2, false);
++			spin_unlock_irqrestore(&dwc2->lock, flags);
++		} else if (!get_gadget_enabled(dwc2))
+ 			dwc2_hsotg_resume(dwc2);
+ 	} else {
+ 		if (get_host_connect_status(dwc2) == 0)
+@@ -718,6 +748,9 @@ static int __maybe_unused dwc2_resume(st
+ }
+ 
+ static const struct dev_pm_ops dwc2_dev_pm_ops = {
++#if defined(CONFIG_PM_SLEEP) && defined(CONFIG_AP80_USB_HOST)
++	.prepare = dwc2_prepare,
++#endif
+ 	SET_SYSTEM_SLEEP_PM_OPS(dwc2_suspend, dwc2_resume)
+ };
+ 

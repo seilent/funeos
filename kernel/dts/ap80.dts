@@ -85,6 +85,7 @@
 			linux,code = <KEY_PLAYPAUSE>;
 			gpios = <&gpb 9 GPIO_ACTIVE_LOW INGENIC_GPIO_NOBIAS>;
 			debounce-interval = <0>;
+			wakeup-source;
 		};
 
 		next {
@@ -92,6 +93,7 @@
 			linux,code = <KEY_NEXTSONG>;
 			gpios = <&gpb 28 GPIO_ACTIVE_LOW INGENIC_GPIO_NOBIAS>;
 			debounce-interval = <0>;
+			wakeup-source;
 		};
 
 		previous {
@@ -99,6 +101,7 @@
 			linux,code = <KEY_PREVIOUSSONG>;
 			gpios = <&gpb 10 GPIO_ACTIVE_LOW INGENIC_GPIO_NOBIAS>;
 			debounce-interval = <0>;
+			wakeup-source;
 		};
 
 		power {
@@ -275,6 +278,7 @@
 	ingenic,id-dete-gpio = <&gpd 2 GPIO_ACTIVE_LOW INGENIC_GPIO_NOBIAS>;
 	ingenic,drvvbus-gpio = <&gpb 25 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
 	disable-sw-switch-id;
+	enable-vbus-wakeup;
 };
 
 &otg_new {

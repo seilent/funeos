@@ -29,7 +29,7 @@ diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
 new file mode 100644
 --- /dev/null
 +++ b/drivers/power/ap80_axp.c
-@@ -0,0 +1,794 @@
+@@ -0,0 +1,830 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (C) 2026 seilent
@@ -127,6 +127,7 @@ new file mode 100644
 +	unsigned int select;
 +	bool charged;
 +	bool power_off;
++	int irq;
 +};
 +
 +struct ap80_axp_rule {
@@ -718,13 +719,13 @@ new file mode 100644
 +	struct device *dev = &axp->client->dev;
 +	struct power_supply_config cfg = { .drv_data = axp };
 +
-+	axp->ac = devm_power_supply_register(dev, &ap80_axp_ac_desc, &cfg);
++	axp->ac = devm_power_supply_register_no_ws(dev, &ap80_axp_ac_desc, &cfg);
 +	if (IS_ERR(axp->ac))
 +		return PTR_ERR(axp->ac);
-+	axp->usb = devm_power_supply_register(dev, &ap80_axp_usb_desc, &cfg);
++	axp->usb = devm_power_supply_register_no_ws(dev, &ap80_axp_usb_desc, &cfg);
 +	if (IS_ERR(axp->usb))
 +		return PTR_ERR(axp->usb);
-+	axp->battery = devm_power_supply_register(dev, &ap80_axp_battery_desc, &cfg);
++	axp->battery = devm_power_supply_register_no_ws(dev, &ap80_axp_battery_desc, &cfg);
 +	if (IS_ERR(axp->battery))
 +		return PTR_ERR(axp->battery);
 +	return device_create_file(&axp->battery->dev, &dev_attr_chgmillicur);
@@ -733,7 +734,7 @@ new file mode 100644
 +static int ap80_axp_irq_start(struct ap80_axp *axp)
 +{
 +	struct device *dev = &axp->client->dev;
-+	int gpio, ret;
++	int gpio, irq, ret;
 +
 +	gpio = of_get_named_gpio(dev->of_node, "hidizs,irq-gpio", 0);
 +	if (gpio < 0)
@@ -741,13 +742,14 @@ new file mode 100644
 +	ret = devm_gpio_request_one(dev, gpio, GPIOF_IN, "axp192 irq");
 +	if (ret)
 +		return ret;
-+	ret = gpio_to_irq(gpio);
-+	if (ret < 0)
-+		return ret;
-+	ret = devm_request_threaded_irq(dev, ret, NULL, ap80_axp_irq, IRQF_TRIGGER_FALLING | IRQF_ONESHOT, "axp192",
++	irq = gpio_to_irq(gpio);
++	if (irq < 0)
++		return irq;
++	ret = devm_request_threaded_irq(dev, irq, NULL, ap80_axp_irq, IRQF_TRIGGER_FALLING | IRQF_ONESHOT, "axp192",
 +					axp);
 +	if (ret)
 +		return ret;
++	axp->irq = irq;
 +	return ap80_axp_run(axp, ap80_axp_irqs, ARRAY_SIZE(ap80_axp_irqs));
 +}
 +
@@ -809,12 +811,46 @@ new file mode 100644
 +	{ }
 +};
 +
++static int __maybe_unused ap80_axp_suspend(struct device *dev)
++{
++	struct ap80_axp *axp = ap80_axp;
++
++	if (axp->irq)
++		disable_irq(axp->irq);
++	cancel_delayed_work_sync(&axp->irq_work);
++	if (!IS_ERR_OR_NULL(axp->battery)) {
++		flush_work(&axp->ac->changed_work);
++		flush_work(&axp->usb->changed_work);
++		flush_work(&axp->battery->changed_work);
++	}
++	return 0;
++}
++
++static int __maybe_unused ap80_axp_resume(struct device *dev)
++{
++	struct ap80_axp *axp = ap80_axp;
++
++	if (axp->irq) {
++		enable_irq(axp->irq);
++		ap80_axp_irq_clear(axp);
++	}
++	if (!IS_ERR_OR_NULL(axp->battery)) {
++		power_supply_changed(axp->ac);
++		power_supply_changed(axp->usb);
++		power_supply_changed(axp->battery);
++	}
++	return 0;
++}
++
++static SIMPLE_DEV_PM_OPS(ap80_axp_pm_ops, ap80_axp_suspend, ap80_axp_resume);
++
 +static struct i2c_driver ap80_axp_driver = {
 +	.probe = ap80_axp_probe,
 +	.id_table = ap80_axp_id,
 +	.driver = {
 +		.name = "ap80-axp192",
 +		.of_match_table = ap80_axp_of_match,
++		.pm = &ap80_axp_pm_ops,
 +		.suppress_bind_attrs = true,
 +	},
 +};

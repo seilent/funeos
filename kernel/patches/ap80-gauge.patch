@@ -29,7 +29,7 @@ diff --git a/drivers/power/ap80_gauge.c b/drivers/power/ap80_gauge.c
 new file mode 100644
 --- /dev/null
 +++ b/drivers/power/ap80_gauge.c
-@@ -0,0 +1,482 @@
+@@ -0,0 +1,502 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (C) 2026 seilent
@@ -477,7 +477,7 @@ new file mode 100644
 +	}
 +	dev_info(dev, "version %02x\n", ret);
 +	cfg.drv_data = g;
-+	g->psy = devm_power_supply_register(dev, &ap80_gauge_desc, &cfg);
++	g->psy = devm_power_supply_register_no_ws(dev, &ap80_gauge_desc, &cfg);
 +	if (IS_ERR(g->psy))
 +		return PTR_ERR(g->psy);
 +	schedule_delayed_work(&g->work, msecs_to_jiffies(50));
@@ -490,6 +490,25 @@ new file mode 100644
 +
 +	cancel_delayed_work_sync(&g->work);
 +}
++
++static int __maybe_unused ap80_gauge_suspend(struct device *dev)
++{
++	struct ap80_gauge *g = dev_get_drvdata(dev);
++
++	cancel_delayed_work_sync(&g->work);
++	return 0;
++}
++
++static int __maybe_unused ap80_gauge_resume(struct device *dev)
++{
++	struct ap80_gauge *g = dev_get_drvdata(dev);
++
++	if (g->ready || g->starts < CW_STARTS)
++		schedule_delayed_work(&g->work, 0);
++	return 0;
++}
++
++static SIMPLE_DEV_PM_OPS(ap80_gauge_pm_ops, ap80_gauge_suspend, ap80_gauge_resume);
 +
 +static const struct i2c_device_id ap80_gauge_id[] = {
 +	{ "ap80-cw2015", 0 },
@@ -508,6 +527,7 @@ new file mode 100644
 +	.driver = {
 +		.name = "ap80-cw2015",
 +		.of_match_table = ap80_gauge_of_match,
++		.pm = &ap80_gauge_pm_ops,
 +		.suppress_bind_attrs = true,
 +	},
 +};

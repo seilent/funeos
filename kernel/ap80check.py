@@ -104,7 +104,7 @@ def mtdparts(line, level):
     return out
 
 
-def config(path, level):
+def config(path, level, pm):
     c = {}
     for line in open(path):
         m = re.match(r"(CONFIG_[A-Z0-9_]+)=(.*)", line)
@@ -132,6 +132,16 @@ def config(path, level):
               "CONFIG_I2C_CHARDEV", "CONFIG_USB_DWC2", "CONFIG_USB_DWC2_NEW_EXT_ID_PIN", "CONFIG_BT_HS"):
         if k in c:
             fail("%s must be off" % k)
+    for k in ("CONFIG_PM", "CONFIG_PM_SLEEP", "CONFIG_SUSPEND"):
+        if (c.get(k) == "y") != pm:
+            fail("%s=%s, want %s" % (k, c.get(k, "off"), "y" if pm else "off"))
+    debug = "CONFIG_PM_DEBUG" in c
+    if debug and not pm:
+        fail("CONFIG_PM_DEBUG must be off")
+    for k in ("CONFIG_PM_AUTOSLEEP", "CONFIG_PM_WAKELOCKS", "CONFIG_PM_TEST_SUSPEND", "CONFIG_SUSPEND_TEST",
+              "CONFIG_HIBERNATION"):
+        if k in c:
+            fail("%s must be off" % k)
     rtc = [k for k in c if k.startswith("CONFIG_RTC_DRV_") and k != "CONFIG_RTC_DRV_AP80"]
     if rtc:
         fail("an RTC driver besides ours is on: " + " ".join(rtc))
@@ -141,12 +151,13 @@ def config(path, level):
     if not 1 <= secs <= 2047:
         fail("CONFIG_AP80_HEAD_WDT_SECS %d, want 1 to 2047" % secs)
     line = c.get("CONFIG_CMDLINE", "").strip('"')
-    for w in ("panic=0", "clk_ignore_unused") + (("rdinit=/init",) if level == "m1" else ()):
+    for w in ("panic=0", "clk_ignore_unused") + (("rdinit=/init",) if level == "m1" else ()) + (
+            ("usbcore.autosuspend=-1",) if pm else ()):
         if w not in line.split():
             fail("%s missing from CONFIG_CMDLINE" % w)
     if level != "m1" and ("CONFIG_BLK_DEV_INITRD" in c or [w for w in line.split() if w.startswith("rdinit=")]):
         fail("an initramfs at level %s, where the kernel boots the rootfs" % level)
-    return line, secs
+    return line, secs, debug
 
 
 def uimage(path):
@@ -237,9 +248,12 @@ def dtb(path):
     if 'dr_mode = "otg";' not in otg or "external-id-pin;" in otg:
         fail("otg_new wants dr_mode otg and no external-id-pin")
     phy = node("otg_new_phy")
-    for want in ("external-vbus-detect;", "disable-sw-switch-id;"):
+    for want in ("external-vbus-detect;", "disable-sw-switch-id;", "enable-vbus-wakeup;"):
         if want not in phy:
             fail("otg_new_phy has no " + want)
+    for key in ("play", "next", "previous", "power"):
+        if "wakeup-source;" not in node(key):
+            fail("key %s is no wake source" % key)
     gpio("otg_new_phy", "ingenic,vbus-dete-gpio", "gpa", 17, 0)
     gpio("otg_new_phy", "ingenic,id-dete-gpio", "gpd", 2, 1)
     gpio("otg_new_phy", "ingenic,drvvbus-gpio", "gpb", 25, 0)
@@ -257,18 +271,21 @@ def main():
     ap.add_argument("--head-text", required=True)
     ap.add_argument("--dtb", required=True)
     ap.add_argument("--level", default="m1")
+    ap.add_argument("--pm", action="store_true")
     a = ap.parse_args()
-    line, secs = config(a.config, a.level)
+    line, secs, debug = config(a.config, a.level, a.pm)
     for p in mtdparts(line, a.level):
         print("check: " + p)
     image, name = uimage(a.ximage)
     start, end = head(a.head_dis, a.head_text, image, secs)
     dtb(a.dtb)
     print("check: cmdline " + line)
+    if a.pm:
+        print("check: sleep on, PM_DEBUG " + ("on" if debug else "off"))
     print("check: uImage %d bytes of %d, none at 0x%x, %s, CRCs ok" % (len(image), UIMAGE_MAX, LOAD, name))
     print("check: head WDT arm %d s at head 0x%x to 0x%x, RTCCLK / 1024" % (secs, start, end))
     print("check: dtb efuse disabled, our rtc, pmic, gauge, jack and Bluetooth power, tcu clocks, watchdog node, otg gate_otg clock, "
-          "otg by PA17, PD2 and PB25, uart0 on, msc0 dontcare, crash records at 0x13f0000")
+          "otg by PA17, PD2 and PB25, uart0 on, msc0 dontcare, crash records at 0x13f0000, wake by the four keys and 5 V in")
 
 
 main()

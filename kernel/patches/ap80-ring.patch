@@ -1,5 +1,9 @@
 Subject: input: ap80: the knob ring as sa-ring-keys, keys 105 and 106
 
+One click of the knob is one full turn of its two pins. This driver sends the key as two presses in a row in the
+middle of the click. The stock kernel sends one press at the start of the click and one in the middle, so the time
+between them is up to the hand. The player takes two equal presses within 150 ms as one click, on both kernels.
+
 diff --git a/drivers/input/keyboard/Kconfig b/drivers/input/keyboard/Kconfig
 index fd58152..1549aab 100644
 --- a/drivers/input/keyboard/Kconfig
@@ -19,7 +23,7 @@ diff --git a/drivers/input/keyboard/Makefile b/drivers/input/keyboard/Makefile
 index 1d416dd..8a22bf4 100644
 --- a/drivers/input/keyboard/Makefile
 +++ b/drivers/input/keyboard/Makefile
-@@ -8,6 +8,7 @@ obj-$(CONFIG_KEYBOARD_ADP5520)		+= adp5520-keys.o
+@@ -8,6 +8,7 @@ obj-$(CONFIG_KEYBOARD_ADP5520)		+= adp55
  obj-$(CONFIG_KEYBOARD_ADP5588)		+= adp5588-keys.o
  obj-$(CONFIG_KEYBOARD_ADP5589)		+= adp5589-keys.o
  obj-$(CONFIG_KEYBOARD_AMIGA)		+= amikbd.o
@@ -29,10 +33,10 @@ index 1d416dd..8a22bf4 100644
  obj-$(CONFIG_KEYBOARD_BCM)		+= bcm-keypad.o
 diff --git a/drivers/input/keyboard/ap80_ring.c b/drivers/input/keyboard/ap80_ring.c
 new file mode 100644
-index 0000000..2942202
+index 0000000..68791a0
 --- /dev/null
 +++ b/drivers/input/keyboard/ap80_ring.c
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,142 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (C) 2026 seilent
@@ -41,6 +45,7 @@ index 0000000..2942202
 +#include <linux/gpio.h>
 +#include <linux/input.h>
 +#include <linux/interrupt.h>
++#include <linux/irq.h>
 +#include <linux/module.h>
 +#include <linux/of_gpio.h>
 +#include <linux/platform_device.h>
@@ -62,6 +67,7 @@ index 0000000..2942202
 +	struct ap80_ring *r = data;
 +	u8 state = ap80_ring_state(r);
 +	unsigned int code;
++	int i;
 +
 +	if (state == r->state)
 +		return IRQ_HANDLED;
@@ -70,10 +76,8 @@ index 0000000..2942202
 +
 +	switch (r->steps) {
 +	case 0x12:
-+	case 0x2d:
 +		code = KEY_LEFT;
 +		break;
-+	case 0x1e:
 +	case 0x21:
 +		code = KEY_RIGHT;
 +		break;
@@ -81,10 +85,12 @@ index 0000000..2942202
 +		return IRQ_HANDLED;
 +	}
 +
-+	input_report_key(r->input, code, 1);
-+	input_sync(r->input);
-+	input_report_key(r->input, code, 0);
-+	input_sync(r->input);
++	for (i = 0; i < 2; i++) {
++		input_report_key(r->input, code, 1);
++		input_sync(r->input);
++		input_report_key(r->input, code, 0);
++		input_sync(r->input);
++	}
 +	return IRQ_HANDLED;
 +}
 +
@@ -99,6 +105,7 @@ index 0000000..2942202
 +	r = devm_kzalloc(dev, sizeof(*r), GFP_KERNEL);
 +	if (!r)
 +		return -ENOMEM;
++	platform_set_drvdata(pdev, r);
 +	r->input = devm_input_allocate_device(dev);
 +	if (!r->input)
 +		return -ENOMEM;
@@ -137,6 +144,26 @@ index 0000000..2942202
 +	return 0;
 +}
 +
++static int __maybe_unused ap80_ring_resume(struct device *dev)
++{
++	struct ap80_ring *r = dev_get_drvdata(dev);
++	int i, ret = 0;
++	u8 state;
++
++	for (i = 0; i < 2 && !ret; i++)
++		ret = irq_set_irq_type(gpio_to_irq(r->gpio[i]), IRQ_TYPE_EDGE_BOTH);
++	state = ap80_ring_state(r);
++	if (state != r->state) {
++		r->state = state;
++		r->steps = state;
++	}
++	return ret;
++}
++
++static const struct dev_pm_ops ap80_ring_pm_ops = {
++	SET_NOIRQ_SYSTEM_SLEEP_PM_OPS(NULL, ap80_ring_resume)
++};
++
 +static const struct of_device_id ap80_ring_of_match[] = {
 +	{ .compatible = "hidizs,ap80-ring" },
 +	{ }
@@ -147,6 +174,7 @@ index 0000000..2942202
 +	.driver = {
 +		.name = "ap80-ring",
 +		.of_match_table = ap80_ring_of_match,
++		.pm = &ap80_ring_pm_ops,
 +		.suppress_bind_attrs = true,
 +	},
 +};

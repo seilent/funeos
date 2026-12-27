@@ -1,4 +1,4 @@
-Subject: rtc: ap80: the X1000 clock, no alarm
+Subject: rtc: ap80: the X1000 clock, its alarm as a wake source
 
 diff --git a/drivers/rtc/Kconfig b/drivers/rtc/Kconfig
 --- a/drivers/rtc/Kconfig
@@ -29,22 +29,28 @@ diff --git a/drivers/rtc/rtc-ap80.c b/drivers/rtc/rtc-ap80.c
 new file mode 100644
 --- /dev/null
 +++ b/drivers/rtc/rtc-ap80.c
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,338 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (C) 2026 seilent
 + */
 +
 +#include <linux/clk.h>
++#include <linux/interrupt.h>
 +#include <linux/io.h>
 +#include <linux/iopoll.h>
 +#include <linux/kernel.h>
 +#include <linux/module.h>
 +#include <linux/platform_device.h>
 +#include <linux/rtc.h>
++#include <linux/suspend.h>
 +
 +#define AP80_RTC_CONTROL	0x00
 +#define AP80_RTC_READY		BIT(7)
++#define AP80_RTC_ALARM_FLAG	BIT(4)
++#define AP80_RTC_ALARM_IRQ	BIT(3)
++#define AP80_RTC_ALARM_ON	BIT(2)
++#define AP80_RTC_ALARM_BITS	(AP80_RTC_ALARM_FLAG | AP80_RTC_ALARM_IRQ | AP80_RTC_ALARM_ON)
 +#define AP80_RTC_RUN		BIT(0)
 +#define AP80_RTC_SECONDS	0x04
 +#define AP80_RTC_ALARM		0x08
@@ -63,6 +69,10 @@ new file mode 100644
 +struct ap80_rtc {
 +	struct device *dev;
 +	void __iomem *base;
++#ifdef CONFIG_PM_SLEEP
++	struct rtc_device *rtc;
++	int irq;
++#endif
 +};
 +
 +static const u8 ap80_rtc_shown[] = { 0x00, 0x04, 0x08, 0x0c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x34, 0x48 };
@@ -145,9 +155,120 @@ new file mode 100644
 +	return 0;
 +}
 +
++#ifdef CONFIG_PM_SLEEP
++static int ap80_rtc_alarm_run(struct ap80_rtc *rtc, u32 bits)
++{
++	u32 control;
++	int ret;
++
++	ret = ap80_rtc_read(rtc, AP80_RTC_CONTROL, &control);
++	if (ret)
++		return ret;
++	return ap80_rtc_write(rtc, AP80_RTC_CONTROL, (control & ~AP80_RTC_ALARM_BITS) | bits);
++}
++
++static int ap80_rtc_read_alarm(struct device *dev, struct rtc_wkalrm *alarm)
++{
++	struct ap80_rtc *rtc = dev_get_drvdata(dev);
++	u32 control, seconds;
++	int ret;
++
++	ret = ap80_rtc_read(rtc, AP80_RTC_CONTROL, &control);
++	if (!ret)
++		ret = ap80_rtc_read(rtc, AP80_RTC_ALARM, &seconds);
++	if (ret)
++		return ret;
++	alarm->enabled = !!(control & AP80_RTC_ALARM_ON);
++	alarm->pending = !!(control & AP80_RTC_ALARM_FLAG);
++	rtc_time64_to_tm(seconds, &alarm->time);
++	return 0;
++}
++
++static int ap80_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *alarm)
++{
++	struct ap80_rtc *rtc = dev_get_drvdata(dev);
++	time64_t want = rtc_tm_to_time64(&alarm->time);
++	u32 seconds;
++	int ret;
++
++	if (want < 0 || want > INT_MAX)
++		return -EINVAL;
++	ret = ap80_rtc_alarm_run(rtc, 0);
++	if (!ret)
++		ret = ap80_rtc_write(rtc, AP80_RTC_ALARM, want);
++	if (ret || !alarm->enabled)
++		return ret;
++	ret = ap80_rtc_alarm_run(rtc, AP80_RTC_ALARM_IRQ | AP80_RTC_ALARM_ON);
++	if (!ret)
++		ret = ap80_rtc_read(rtc, AP80_RTC_SECONDS, &seconds);
++	if (ret)
++		return ret;
++	return seconds < (u32)want ? 0 : -ETIME;
++}
++
++static int ap80_rtc_alarm_irq_enable(struct device *dev, unsigned int enabled)
++{
++	return ap80_rtc_alarm_run(dev_get_drvdata(dev), enabled ? AP80_RTC_ALARM_BITS : 0);
++}
++
++static irqreturn_t ap80_rtc_irq(int irq, void *data)
++{
++	struct ap80_rtc *rtc = data;
++	u32 control = 0;
++	int ret;
++
++	mutex_lock(&rtc->rtc->ops_lock);
++	ret = ap80_rtc_read(rtc, AP80_RTC_CONTROL, &control);
++	if (!ret && (control & AP80_RTC_ALARM_FLAG))
++		ret = ap80_rtc_alarm_run(rtc, 0);
++	mutex_unlock(&rtc->rtc->ops_lock);
++	if (ret || !(control & AP80_RTC_ALARM_FLAG))
++		return IRQ_NONE;
++	rtc_update_irq(rtc->rtc, 1, RTC_AF | RTC_IRQF);
++	if (device_may_wakeup(rtc->dev))
++		pm_system_wakeup();
++	return IRQ_HANDLED;
++}
++
++static int ap80_rtc_alarm_start(struct ap80_rtc *rtc, struct rtc_device *rtc_dev)
++{
++	rtc->rtc = rtc_dev;
++	rtc->irq = platform_get_irq(to_platform_device(rtc->dev), 0);
++	if (rtc->irq < 0)
++		return rtc->irq;
++	return devm_request_threaded_irq(rtc->dev, rtc->irq, NULL, ap80_rtc_irq, IRQF_ONESHOT, "ap80-rtc", rtc);
++}
++
++static int ap80_rtc_suspend(struct device *dev)
++{
++	struct ap80_rtc *rtc = dev_get_drvdata(dev);
++
++	return device_may_wakeup(dev) ? enable_irq_wake(rtc->irq) : 0;
++}
++
++static int ap80_rtc_resume(struct device *dev)
++{
++	struct ap80_rtc *rtc = dev_get_drvdata(dev);
++
++	return device_may_wakeup(dev) ? disable_irq_wake(rtc->irq) : 0;
++}
++
++static SIMPLE_DEV_PM_OPS(ap80_rtc_pm_ops, ap80_rtc_suspend, ap80_rtc_resume);
++#else
++static inline int ap80_rtc_alarm_start(struct ap80_rtc *rtc, struct rtc_device *rtc_dev)
++{
++	return 0;
++}
++#endif
++
 +static const struct rtc_class_ops ap80_rtc_ops = {
 +	.read_time = ap80_rtc_read_time,
 +	.set_time = ap80_rtc_set_time,
++#ifdef CONFIG_PM_SLEEP
++	.read_alarm = ap80_rtc_read_alarm,
++	.set_alarm = ap80_rtc_set_alarm,
++	.alarm_irq_enable = ap80_rtc_alarm_irq_enable,
++#endif
 +};
 +
 +static int ap80_rtc_start(struct ap80_rtc *rtc)
@@ -217,8 +338,12 @@ new file mode 100644
 +	ret = ap80_rtc_start(rtc);
 +	if (ret)
 +		goto off;
++	if (IS_ENABLED(CONFIG_PM_SLEEP))
++		device_init_wakeup(dev, true);
 +	rtc_dev = devm_rtc_device_register(dev, "ap80-rtc", &ap80_rtc_ops, THIS_MODULE);
 +	ret = PTR_ERR_OR_ZERO(rtc_dev);
++	if (!ret)
++		ret = ap80_rtc_alarm_start(rtc, rtc_dev);
 +	if (!ret)
 +		return 0;
 +off:
@@ -236,6 +361,9 @@ new file mode 100644
 +	.driver = {
 +		.name = "ap80-rtc",
 +		.of_match_table = ap80_rtc_of_match,
++#ifdef CONFIG_PM_SLEEP
++		.pm = &ap80_rtc_pm_ops,
++#endif
 +		.suppress_bind_attrs = true,
 +	},
 +};

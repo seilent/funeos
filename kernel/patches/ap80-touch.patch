@@ -29,7 +29,7 @@ diff --git a/drivers/input/touchscreen/ap80_touch.c b/drivers/input/touchscreen/
 new file mode 100644
 --- /dev/null
 +++ b/drivers/input/touchscreen/ap80_touch.c
-@@ -0,0 +1,297 @@
+@@ -0,0 +1,307 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (C) 2026 seilent
@@ -251,6 +251,16 @@ new file mode 100644
 +	schedule_work(&ts->work);
 +}
 +
++#ifdef CONFIG_PM_SLEEP
++void ap80_touch_flush(void)
++{
++	struct ap80_touch *ts = READ_ONCE(ap80_touch);
++
++	if (ts)
++		flush_work(&ts->work);
++}
++#endif
++
 +static int ap80_touch_gpio(struct device *dev, const char *prop, unsigned long flags, const char *label, int *gpio)
 +{
 +	*gpio = of_get_named_gpio(dev->of_node, prop, 0);
@@ -338,7 +348,7 @@ diff --git a/drivers/video/fbdev/ingenic/ap80fb.c b/drivers/video/fbdev/ingenic/
  #include <linux/interrupt.h>
  #include <linux/io.h>
  #include <linux/irq.h>
-@@ -418,6 +419,7 @@ static int ap80fb_wake(struct ap80fb *p)
+@@ -424,6 +425,7 @@ static int ap80fb_wake(struct ap80fb *p)
  		gpio_set_value(p->rd_gpio, 1);
  		gpio_set_value(p->rst_gpio, 1);
  		msleep(10);
@@ -346,7 +356,7 @@ diff --git a/drivers/video/fbdev/ingenic/ap80fb.c b/drivers/video/fbdev/ingenic/
  		p->powered = true;
  	}
  	step = ap80fb_init(p);
-@@ -450,6 +452,7 @@ static int ap80fb_sleep(struct ap80fb *p
+@@ -456,6 +458,7 @@ static int ap80fb_sleep(struct ap80fb *p
  	gpio_set_value(p->rst_gpio, 0);
  	gpio_set_value(p->rd_gpio, 0);
  	ret = ap80fb_pins(p, p->pins_off);
@@ -354,11 +364,19 @@ diff --git a/drivers/video/fbdev/ingenic/ap80fb.c b/drivers/video/fbdev/ingenic/
  	p->powered = false;
  	return ret;
  }
+@@ -777,6 +780,7 @@ static int ap80fb_prepare(struct device
+ 		p->pm_off = true;
+ 	}
+ 	mutex_unlock(&p->lock);
++	ap80_touch_flush();
+ 	if (ret)
+ 		ap80fb_complete(dev);
+ 	return ret;
 diff --git a/include/linux/input/ap80-touch.h b/include/linux/input/ap80-touch.h
 new file mode 100644
 --- /dev/null
 +++ b/include/linux/input/ap80-touch.h
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,24 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * Copyright (C) 2026 seilent
@@ -371,8 +389,13 @@ new file mode 100644
 +
 +#ifdef CONFIG_TOUCHSCREEN_AP80
 +void ap80_touch_screen(bool on);
++void ap80_touch_flush(void);
 +#else
 +static inline void ap80_touch_screen(bool on)
++{
++}
++
++static inline void ap80_touch_flush(void)
 +{
 +}
 +#endif

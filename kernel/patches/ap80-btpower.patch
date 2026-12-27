@@ -29,7 +29,7 @@ diff --git a/drivers/bluetooth/ap80_btpower.c b/drivers/bluetooth/ap80_btpower.c
 new file mode 100644
 --- /dev/null
 +++ b/drivers/bluetooth/ap80_btpower.c
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,168 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (C) 2026 seilent
@@ -56,6 +56,7 @@ new file mode 100644
 +	int supply;
 +	int reset;
 +	bool registered;
++	bool asleep;
 +};
 +
 +static int ap80_bt_clock(struct ap80_bt *bt, struct pinctrl_state *state)
@@ -97,6 +98,8 @@ new file mode 100644
 +{
 +	struct ap80_bt *bt = data;
 +
++	if (IS_ENABLED(CONFIG_PM_SLEEP) && bt->asleep)
++		return 0;
 +	if (!bt->registered) {
 +		bt->registered = true;
 +		return 0;
@@ -156,6 +159,28 @@ new file mode 100644
 +	return 0;
 +}
 +
++#ifdef CONFIG_PM_SLEEP
++static int ap80_bt_prepare(struct device *dev)
++{
++	struct ap80_bt *bt = dev_get_drvdata(dev);
++
++	bt->asleep = true;
++	return 0;
++}
++
++static void ap80_bt_complete(struct device *dev)
++{
++	struct ap80_bt *bt = dev_get_drvdata(dev);
++
++	bt->asleep = false;
++}
++
++static const struct dev_pm_ops ap80_bt_pm_ops = {
++	.prepare = ap80_bt_prepare,
++	.complete = ap80_bt_complete,
++};
++#endif
++
 +static const struct of_device_id ap80_bt_of_match[] = {
 +	{ .compatible = "hidizs,ap80-bt" },
 +	{ }
@@ -166,6 +191,9 @@ new file mode 100644
 +	.driver = {
 +		.name = "ap80-bt",
 +		.of_match_table = ap80_bt_of_match,
++#ifdef CONFIG_PM_SLEEP
++		.pm = &ap80_bt_pm_ops,
++#endif
 +		.suppress_bind_attrs = true,
 +	},
 +};

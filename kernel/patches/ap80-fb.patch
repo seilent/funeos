@@ -27,10 +27,10 @@ index 567c3a6..57f8838 100644
  obj-$(CONFIG_VFB_JZ) +=jz_vfb/
 diff --git a/drivers/video/fbdev/ingenic/ap80fb.c b/drivers/video/fbdev/ingenic/ap80fb.c
 new file mode 100644
-index 0000000..816e497
+index 0000000..ed7b56e
 --- /dev/null
 +++ b/drivers/video/fbdev/ingenic/ap80fb.c
-@@ -0,0 +1,756 @@
+@@ -0,0 +1,807 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (c) 2012 Ingenic Semiconductor Co., Ltd.
@@ -280,6 +280,10 @@ index 0000000..816e497
 +	u32 started;
 +	u32 done;
 +	int ofu;
++#ifdef CONFIG_PM_SLEEP
++	bool pm_off;
++	int pm_page;
++#endif
 +};
 +
 +static u32 ap80fb_rd(struct ap80fb *p, int reg)
@@ -679,6 +683,7 @@ index 0000000..816e497
 +	}
 +	fb->par = p;
 +	p->dev = dev;
++	platform_set_drvdata(pdev, p);
 +	p->asleep = true;
 +	p->powered = true;
 +	p->next = -1;
@@ -773,6 +778,49 @@ index 0000000..816e497
 +	return ret;
 +}
 +
++#ifdef CONFIG_PM_SLEEP
++static void ap80fb_complete(struct device *dev)
++{
++	struct ap80fb *p = dev_get_drvdata(dev);
++
++	mutex_lock(&p->lock);
++	if (p->pm_off) {
++		ap80fb_wake(p);
++		p->asleep = false;
++		p->pm_off = false;
++		spin_lock_irq(&p->irq_lock);
++		p->next = p->pm_page;
++		spin_unlock_irq(&p->irq_lock);
++	}
++	mutex_unlock(&p->lock);
++}
++
++static int ap80fb_prepare(struct device *dev)
++{
++	struct ap80fb *p = dev_get_drvdata(dev);
++	int ret = 0;
++
++	mutex_lock(&p->lock);
++	if (!p->asleep) {
++		spin_lock_irq(&p->irq_lock);
++		p->pm_page = p->next >= 0 ? p->next : (p->desc[0].databuf - p->mem_phys) / p->frame;
++		spin_unlock_irq(&p->irq_lock);
++		ret = ap80fb_sleep(p);
++		p->asleep = true;
++		p->pm_off = true;
++	}
++	mutex_unlock(&p->lock);
++	if (ret)
++		ap80fb_complete(dev);
++	return ret;
++}
++
++static const struct dev_pm_ops ap80fb_pm_ops = {
++	.prepare = ap80fb_prepare,
++	.complete = ap80fb_complete,
++};
++#endif
++
 +static const struct of_device_id ap80fb_of_match[] = {
 +	{ .compatible = "hidizs,ap80-fb" },
 +	{ }
@@ -783,6 +831,9 @@ index 0000000..816e497
 +	.driver = {
 +		.name = "ap80-fb",
 +		.of_match_table = ap80fb_of_match,
++#ifdef CONFIG_PM_SLEEP
++		.pm = &ap80fb_pm_ops,
++#endif
 +		.suppress_bind_attrs = true,
 +	},
 +};

@@ -1,0 +1,24 @@
+Subject: MIPS: xburst: x1000: no SDK sleep code, its sources do not link; the irq cascade stays on in a sleep
+
+diff --git a/arch/mips/xburst/soc-x1000/Makefile b/arch/mips/xburst/soc-x1000/Makefile
+--- a/arch/mips/xburst/soc-x1000/Makefile
++++ b/arch/mips/xburst/soc-x1000/Makefile
+@@ -2,7 +2,5 @@ obj-y += setup.o
+ obj-y += socid.o
+ obj-y += regs_save_restore.o
+ obj-$(CONFIG_EARLY_PRINTK) += early_printk.o
+-obj-$(CONFIG_PM) += pm.o
+-obj-$(CONFIG_PM) += wakeup_src_show.o
+ obj-$(CONFIG_AP80_RESET) += reset.o
+ obj-$(CONFIG_AP80_PROGRESS) += ap80-progress.o
+diff --git a/module_drivers/drivers/irqchip/irq-ingenic.c b/module_drivers/drivers/irqchip/irq-ingenic.c
+--- a/module_drivers/drivers/irqchip/irq-ingenic.c
++++ b/module_drivers/drivers/irqchip/irq-ingenic.c
+@@ -89,6 +89,7 @@ void ingenic_irq_resume(struct irq_data
+ 
+ static struct irqaction ingenic_cascade_action = {
+ 	.handler = ingenic_cascade,
++	.flags = IRQF_NO_SUSPEND,
+ 	.name = "ingenic cascade interrupt",
+ };
+ 

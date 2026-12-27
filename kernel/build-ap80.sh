@@ -141,10 +141,19 @@ patches=(
     ap80-i2sclk.patch
     ap80-aic.patch
     ap80-es9218.patch
+    ap80-pm.patch
 )
 frags=(base ${dev:+"$dev"})
 level=m8
 [[ $dev != initramfs ]] || level=m1
+pm=
+[[ $dev != pm ]] || pm=1
+if [[ $pm ]]; then
+    want=$(sed -n 's/^\(CONFIG_CMDLINE=".*\)"$/\1 usbcore.autosuspend=-1"/p' "$k/configs/ap80-base.config")
+    [[ $want && $(grep '^CONFIG_CMDLINE=' "$k/configs/ap80-pm.config") == "$want" ]] ||
+        { echo "kernel: the command line of ap80-pm.config is not base's with usbcore.autosuspend=-1" >&2; exit 1; }
+    unset want
+fi
 guard='^CONFIG_[A-Z0-9_]*(MTD|NAND|SFC|UBI|UBIFS|CMDLINE|WATCHDOG|WDT|RTC|EFUSE|AP80|PANIC)[A-Z0-9_]*='
 
 if [[ ! -f $sdk/.ok ]]; then
@@ -229,7 +238,7 @@ mips-linux-gnu-objdump -d arch/mips/boot/zcompressed/head.o > "$a/head.dis"
 mips-linux-gnu-objcopy -O binary -j .text arch/mips/boot/zcompressed/head.o "$a/head.text"
 grep -E "$guard" .config > "$a/config-guard.txt"
 python3 "$k/ap80check.py" --config "$a/config" --ximage "$a/xImage.new" --head-dis "$a/head.dis" \
-    --head-text "$a/head.text" --dtb "$a/ap80.dtb" --level "$level" | tee "$a/check.txt"
+    --head-text "$a/head.text" --dtb "$a/ap80.dtb" --level "$level" ${pm:+--pm} | tee "$a/check.txt"
 mv "$a/xImage.new" "$a/xImage"
 {
     echo "tree $hash"

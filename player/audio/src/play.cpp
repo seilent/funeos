@@ -172,6 +172,7 @@ int main(int argc, char** argv)
     bool batch = false;
     bool exact = false;
     bool deep = false;
+    int tapch = -1;
     bool shuffle = false;
     Repeat repeat = Repeat::Off;
     uint32_t seed = uint32_t(time(nullptr));
@@ -229,6 +230,8 @@ int main(int argc, char** argv)
             exact = true;
         else if (fd::board::kLpaIdleWake && !strcmp(argv[i], "--deep"))
             deep = true;
+        else if (!strcmp(argv[i], "--tapch") && i + 1 < argc)
+            tapch = atoi(argv[++i]);
         else if (argv[i][0] == '-') {
             usage();
             return 2;
@@ -305,7 +308,7 @@ int main(int argc, char** argv)
         eng.set_jack(jack_read());
     if (silent)
         printf("output forced to digital silence\n");
-    if ((eqfile && graphic) || (tapfile && !tap)) {
+    if ((eqfile && graphic) || (tapfile && !tap) || (tapch != -1 && (!tapfile || tapch < 0 || tapch > 1))) {
         usage();
         return 2;
     }
@@ -348,6 +351,10 @@ int main(int argc, char** argv)
             return 1;
         }
         eng.set_tap_keep(keep.data(), keep.size());
+        if (tapch >= 0) {
+            eng.set_tap_ch(tapch);
+            printf("TAPCH %d\n", tapch);
+        }
     }
     sigset_t async;
     sigemptyset(&async);

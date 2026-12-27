@@ -2002,7 +2002,12 @@ void Engine::output_loop()
         if (tapping) {
             size_t n = size_t(frames) * info.channels * out_bytes(info.format);
             tap.update(p, n);
-            if (tap_keep_) {
+            if (tap_keep_ && tap_ch_ >= 0) {
+                size_t b = out_bytes(info.format);
+                uint32_t m = uint32_t(tap_ch_) < info.channels ? frames : 0;
+                for (uint32_t f = 0; f < m && tap_kept_ + b <= tap_cap_; f++, tap_kept_ += b)
+                    memcpy(tap_keep_ + tap_kept_, p + (size_t(f) * info.channels + uint32_t(tap_ch_)) * b, b);
+            } else if (tap_keep_) {
                 n = std::min(n, tap_cap_ - tap_kept_);
                 memcpy(tap_keep_ + tap_kept_, p, n);
                 tap_kept_ += n;

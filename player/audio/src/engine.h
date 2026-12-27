@@ -446,6 +446,7 @@ public:
         tap_kept_ = 0;
     }
     size_t tap_kept() const { return tap_kept_; }
+    void set_tap_ch(int ch) { tap_ch_ = ch; }
     void set_dop(bool on) { dop_ = on && fd::board::kDop; }
     void set_crossfade(uint32_t ms) { xfade_ms_ = ms; }
     void set_sink_request(const SinkRequest& req)
@@ -940,6 +941,7 @@ private:
     std::atomic<bool> tap_{false};
     uint8_t* tap_keep_ = nullptr;
     size_t tap_cap_ = 0, tap_kept_ = 0;
+    int tap_ch_ = -1;
     std::atomic<bool> dop_{false};
     std::atomic<bool> mix_scope_{false};
     size_t rt_bytes_ = 0;

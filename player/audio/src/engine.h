@@ -66,6 +66,14 @@ inline int volume_index_up(int value)
     return i;
 }
 
+inline int volume_level(int n)
+{
+    n = std::max(0, std::min(kMaxVolume, n));
+    if constexpr (!kDspFineGain && sizeof fd::board::kVolumeIndexDb2 / sizeof fd::board::kVolumeIndexDb2[0] > 1)
+        return n ? std::max(0, kMaxVolume + fd::board::kVolumeIndexDb2[volume_index(n)]) : 0;
+    return n;
+}
+
 enum class LiveEnd : uint32_t { None, Eof, ReadError, PollError, Fionread, Command, Lock };
 
 inline const char* live_end_name(uint32_t why)
@@ -406,7 +414,7 @@ enum class UiGate : uint8_t { Ok, Floor, Queued, Opening, Restart };
 
 struct OutputCmd {
     enum Type : uint8_t {
-        Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall, Quiet, Port, LineMute, Phone
+        Drop, Volume, Pause, Resume, Reroute, FullScale, Bass, Nos, Stall, Unstall, Quiet, Port, LineMute, Phone
     } type;
     uint32_t lo;
     uint32_t hi;
@@ -509,6 +517,7 @@ public:
     void quiet();
     void set_volume(int value, bool known);
     void set_dac_cap(int value);
+    void set_bass(int mode);
     void set_filter(int value);
     void set_full_scale(int value);
     void set_port(int value);
@@ -943,6 +952,8 @@ private:
     std::atomic<int> filter_want_{-1};
     std::atomic<int> balance_want_{0};
     std::atomic<int> dop_trim_{0};
+    std::atomic<int> bass_n_{0}, bass_want_{0};
+    std::atomic<EqSet*> bass_set_[kBassModes]{};
     std::atomic<int> dop_stream_trim_{0};
     SpscQueue<int, 32> mix_q_;
     std::atomic<int> mix_last_{0};

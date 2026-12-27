@@ -824,6 +824,22 @@ void Player::set_tube(Tube t)
         session_.regain();
 }
 
+static_assert((int)Bass::Plus == fa::kBassModes, "the FBASS values and the engine modes differ");
+
+void Player::set_bass(Bass b)
+{
+    if (b == bass_ || !eng_)
+        return;
+    bass_ = b;
+    eng_->set_bass((int)b);
+    log_event("funeos: fbass %s\n", b == Bass::Off ? "off" : b == Bass::On ? "on" : "plus");
+}
+
+bool Player::bass_quiet(bool headset_volume) const
+{
+    return host_ || (!usb_ && (eng_ && !eng_->next_dac() ? headset_volume : fixed_));
+}
+
 void Player::set_dsee(bool on)
 {
     if (on == dsee_ || !has_fx())

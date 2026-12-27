@@ -249,6 +249,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::Led:
     case K::Width:
     case K::Tube:
+    case K::Bass:
     case K::Dsee:
     case K::NavBar:
     case K::NavOrder:

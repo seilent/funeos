@@ -52,7 +52,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     settings:500:editkey:crossfade settings:500:editkey:crossfade:2
     settings:500:editkey:crossfade:4 settings:500:editkey:crossfeed settings:500:editkey:crossfeed:1
     settings:500:editkey:crossfeed:2 settings:500:editkey:crossfeed:3 settings:500:editkey:tube settings:500:editkey:tube:1
-    settings:500:editkey:tube:2 settings:500:editkey:tube:3 settings:500:editkey:width settings:500:editkey:width:1
+    settings:500:editkey:tube:2 settings:500:editkey:tube:3 settings:500:editkey:fbass settings:500:editkey:fbass:2 settings:500:editkey:width settings:500:editkey:width:1
     settings:500:editkey:resume settings:500:editkey:resume:1 settings:500:editkey:artists settings:500:editkey:artists:1
     settings:500:editkey:clock:1 settings:500:editkey:percent:1
     settings:500:editkey:quickplay:1 settings:500:editkey:artistphoto:1 settings:500:editkey:npwhenidle settings:500:keyboard settings:500:keyboard:pick settings:500:keyboard:set settings:500:editkey:brightness
@@ -403,7 +403,7 @@ fi
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(usbdialog:500:cancel)
 [[ $board == dx160 ]] && shot_list+=(np:500:1:lineout vol:300:lineout clock:1000:vol:lineout)
 sub_list=(settings:500:focus:priority settings:500:focus:gain settings:500:focus:dsdoutput settings:500:focus:crossfeed
-    settings:500:focus:tube settings:500:focus:width settings:500:focus:replaygain settings:500:focus:normalization
+    settings:500:focus:tube settings:500:focus:fbass settings:500:focus:width settings:500:focus:replaygain settings:500:focus:normalization
     settings:500:focus:normalization:normal settings:500:focus:normalization:quiet settings:500:focus:resume
     settings:500:focus:quickplay settings:500:focus:artistphoto settings:500:focus:npwhenidle settings:500:focus:keyboard settings:500:focus:samplerate:nooutput
     settings:500:focus:lockknob settings:500:focus:offkeys settings:500:focus:usbmode settings:500:focus:phoneapp

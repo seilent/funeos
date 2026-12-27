@@ -54,10 +54,11 @@ const char* key_sub(SettingsPage::Key k)
         return board::kPcmNeedsJack ? "play only with headphones in" : "pause when headphones are unplugged";
     case K::UsbHost: return "play to a USB DAC";
     case K::Gain: return "jack level: high 2 V, mid 1 V, low 0.5 V";
-    case K::DsdOutput: return "EQ, crossfeed, tube and width are off with DoP";
+    case K::DsdOutput: return "EQ and sound effects are off with DoP";
     case K::JackOutput:
         return board::kOutputPortCoax >= 0 ? "line out for an amp, coax for a digital input" : "line out for an amp";
     case K::EarEq: return "headphone correction before EQ";
+    case K::Bass: return "stronger bass, everything else softer";
     case K::Crossfeed: return "blend left and right on the jack";
     case K::Tube: return "add tube harmonics on the jack";
     case K::Dsee: return "more treble in MP3 and AAC, shorter battery life";
@@ -130,6 +131,7 @@ const char* kSchemeNames[] = {"teal", "red"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
 const char* kNormalizationNames[] = {"off", "normal", "quiet"};
 const char* kCrossfeedNames[] = {"off", "default", "chu moy", "jan meier"};
+const char* kBassNames[] = {"off", "fbass", "fbass+"};
 const char* kTubeNames[] = {"off", "low", "mid", "high"};
 static_assert(board::kFilterStage || sizeof board::kFilters / sizeof *board::kFilters ==
                                           (size_t)(tok::settings_filterCount >> kFxBits),
@@ -333,6 +335,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Crossfade:
     case Key::Crossfeed:
     case Key::Tube:
+    case Key::Bass:
     case Key::Dsee:
     case Key::Width:
     case Key::BtCodec:
@@ -489,6 +492,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     pv = Pivot::Effects;
     row(Key::EarEq, "correction eq", info_.ear_eq.empty() ? "off" : info_.ear_eq, true);
     row(Key::Eq, "eq", info_.eq.empty() ? "off" : info_.eq, true);
+    row(Key::Bass, "fbass", kBassNames[(int)prefs_.bass], false);
     row(Key::Crossfeed, "crossfeed", kCrossfeedNames[(int)prefs_.crossfeed], false);
     row(Key::Tube, "tube", kTubeNames[(int)prefs_.tube], false);
     row(Key::Width, "stereo width", prefs_.width == kWidths[0] ? "off" : std::to_string(prefs_.width) + "%", false);
@@ -703,6 +707,8 @@ void SettingsPage::row_words(SRow& r) const
     if (!kUsbWebKept && r.key == Key::UsbMode &&
         (editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : prefs_.usb_mode) == UsbMode::Web)
         r.sub = "only until the next restart";
+    if (r.key == Key::Bass && prefs_.bass != Bass::Off && info_.bass_quiet)
+        r.sub = "quieter on this output";
     if (r.key == Key::Dsee && prefs_.dsee && (info_.fx_failed || !info_.fx_jack))
         r.sub = info_.fx_failed ? "turn it off and on again" : "off on Bluetooth headphones";
     r.cut = scrob_named(r.key);
@@ -1346,6 +1352,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Normalization:
     case Key::Crossfeed:
     case Key::Tube:
+    case Key::Bass:
     case Key::Dsee:
     case Key::Width:
     case Key::UsbMode:
@@ -1425,6 +1432,7 @@ std::vector<int> SettingsPage::codes(Key k) const
             return {(int)OutputPriority::Headphones, (int)OutputPriority::Bluetooth};
         n = 3;
         break;
+    case Key::Bass:
     case Key::Replaygain:
     case Key::Normalization:
     case Key::Resume:
@@ -1580,6 +1588,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.crossfeed;
     case Key::Tube:
         return (int)p.tube;
+    case Key::Bass:
+        return (int)p.bass;
     case Key::Dsee:
         return p.dsee;
     case Key::Width:
@@ -1772,6 +1782,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Tube:
         p.tube = (Tube)v;
+        break;
+    case Key::Bass:
+        p.bass = (Bass)v;
         break;
     case Key::Dsee:
         p.dsee = v != 0;

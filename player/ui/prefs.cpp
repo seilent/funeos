@@ -41,6 +41,7 @@ const char* kReplayGains[] = {"off", "track", "album"};
 const char* kNormalizations[] = {"off", "normal", "quiet"};
 const char* kCrossfeeds[] = {"off", "default", "chuMoy", "janMeier"};
 const char* kTubes[] = {"off", "low", "mid", "high"};
+const char* kBasses[] = {"off", "on", "plus"};
 const char* kPlayThrough[] = {"off", "folders", "albums", "playlist", "library"};
 const char* kResumes[] = {"off", "track", "position"};
 const char* kNavOrders[] = {"backLeft", "backRight"};
@@ -583,6 +584,7 @@ std::string prefs_text(const Prefs& p)
     kv("crossfade", std::to_string(p.crossfade_s));
     kv("crossfeed", kCrossfeeds[(int)p.crossfeed]);
     kv("tube", kTubes[(int)p.tube]);
+    kv("fbass", kBasses[(int)p.bass]);
     if (board::kFxId > 0)
         kv("dseeHx", p.dsee ? "on" : "off");
     kv("stereoWidth", p.width == kWidths[0] ? "off" : std::to_string(p.width));
@@ -1059,6 +1061,10 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             for (int i = 0; i <= fa::kXfeedPresets; i++)
                 if (v == kCrossfeeds[i])
                     p.crossfeed = (Crossfeed)i;
+        } else if (k == "fbass") {
+            for (int i = 0; i < 3; i++)
+                if (v == kBasses[i])
+                    p.bass = (Bass)i;
         } else if (k == "dseeHx") {
             if (v == "on" || v == "off")
                 p.dsee = v == "on";

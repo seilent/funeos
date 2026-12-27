@@ -268,6 +268,8 @@ Engine::~Engine()
     delete[] hist_;
     delete[] hist_in_;
     delete eq_split_;
+    for (std::atomic<EqSet*>& b : bass_set_)
+        delete b.load();
     delete eq_fade_;
     delete eq_fade_split_;
     delete[] stats_;
@@ -396,6 +398,7 @@ bool Engine::start(int rt_priority)
     stalled_ = false;
     mix_quit_ = false;
     dop_trim_ = 0;
+    bass_n_ = 0;
     dop_stream_trim_ = 0;
     eq_cap_ = 0;
     out_dre_ = mixer_dre();
@@ -925,7 +928,23 @@ void Engine::lower_volume_now(int value)
     post_volume(std::max(0, std::min(kMaxVolume, value)) | kVolNow);
 }
 
-void Engine::set_dac_cap(int value) { dac_cap_ = std::max(0, std::min(kMaxVolume, value)); }
+void Engine::set_dac_cap(int value)
+{
+    dac_cap_ = std::max(0, std::min(kMaxVolume, value));
+    if (bass_n_.load())
+        mix_w_.wake(WakePrefs);
+}
+
+void Engine::set_bass(int mode)
+{
+    mode = std::clamp(mode, 0, kBassModes);
+    if (bass_want_.load(std::memory_order_relaxed) == mode)
+        return;
+    if (mode && !bass_set_[mode - 1].load(std::memory_order_relaxed))
+        bass_set_[mode - 1].store(build_bass_set(mode), std::memory_order_release);
+    bass_want_.store(mode, std::memory_order_relaxed);
+    push_out(OutputCmd{OutputCmd::Bass, 0, 0, false, mode});
+}
 
 double filter_load(int value, const PcmFormat& f)
 {
@@ -1188,7 +1207,8 @@ int Engine::cpu_need() const
         DecLoad l = need_load(k);
         if (l == DecLoad::Heavy)
             return 100;
-        need = std::max(need, eq_need(!dac, pipe_codec(), eq_cap_rate(k), eq_cap_dsd(k), eq, l == DecLoad::Usual));
+        need = std::max(need, eq_need(!dac, pipe_codec(), eq_cap_rate(k), eq_cap_dsd(k), eq, l == DecLoad::Usual,
+                                      bass_want_.load(std::memory_order_relaxed) ? kBassBands : 0));
     }
     return std::min(100, need + int(fx_need_.load(std::memory_order_relaxed)));
 }
@@ -1670,13 +1690,34 @@ void Engine::mixer_loop()
     bool usb_port = false;
     int filter = -1;
     int balance = 0;
-    int trim = 0;
+    int trim = 0, bass = 0, cap = kMaxVolume;
     MixCost mc;
     bool mc_on = false;
-    auto w = [&](int v) { return v > 0 ? std::max(1, v - dop_trim_.load()) : 0; };
+    auto w = [&](int v) {
+        if (v <= 0)
+            return 0;
+        int n = std::max(1, v - dop_trim_.load()), m = bass_n_.load();
+        return m ? std::clamp(volume_level(n) + m, 1, std::max(n, std::min(cap, dac_cap_.load()))) : n;
+    };
+    int sent = -1;
+    bool tell = false;
+    auto level = [&](int n) {
+        tell = tell || bass_want_.load() || bass_n_.load();
+        bool said = mc_on && tell && n != sent, up = n > sent;
+        auto line = [&]() {
+            fprintf(stderr, "funeos: level %d at %lld\n", n, (long long)(clock_ns(CLOCK_MONOTONIC) / 1000));
+        };
+        if (said && up)
+            line();
+        mixer_->set_volume(n);
+        if (said && !up)
+            line();
+        sent = n;
+    };
     auto prefs_moved = [&]() {
         int f = filter_want_.load();
-        return (f >= 0 && f != filter) || balance_want_.load() != balance || dop_trim_.load() != trim;
+        return (f >= 0 && f != filter) || balance_want_.load() != balance || dop_trim_.load() != trim ||
+               bass_n_.load() != bass || (bass && dac_cap_.load() != cap);
     };
     auto dac_prefs = [&]() {
         if (usb_port)
@@ -1688,15 +1729,28 @@ void Engine::mixer_loop()
             mix_w_.worked();
         }
         int b = balance_want_.load();
-        int t = dop_trim_.load();
-        if (b != balance || t != trim) {
+        int t = dop_trim_.load(), m = bass_n_.load(), c = dac_cap_.load();
+        if (b != balance || t != trim || m != bass || (m && c < cap)) {
             if (b != balance)
                 mixer_->set_balance(b);
             balance = b;
             trim = t;
+            if (m != bass || c < cap)
+                cap = c;
+            bass = m;
             if (last > 0)
-                mixer_->set_volume(w(last));
+                level(w(last));
             mix_w_.worked();
+        }
+        if (m && last <= 0)
+            cap = c;
+        while (m && cap < dac_cap_.load() && !mix_quit_ && mix_q_.empty()) {
+            int was = w(last);
+            cap++;
+            if (w(last) == was)
+                continue;
+            level(w(last));
+            sleep_us(kFadeStepUs);
         }
     };
     auto backlog = [&]() { return mix_req_.load(std::memory_order_acquire) - mix_done_.load() > 1; };
@@ -1723,7 +1777,7 @@ void Engine::mixer_loop()
                 g = 1.0 - g;
             int v = g > 0 ? std::max(0, top - int(std::lround(-40.0 * std::log10(g)))) : 0;
             if (v != last) {
-                mixer_->set_volume(w(v));
+                level(w(v));
                 last = v;
                 if (mc_on)
                     ++(up ? mc.in_k : mc.out_k);
@@ -1795,7 +1849,7 @@ void Engine::mixer_loop()
             if (!usb_port) {
                 int v = mix_want_.load();
                 if (v < 0)
-                    v = orig_volume_;
+                    v = std::min(orig_volume_, kSafeVolume);
                 if (gated && v > 0 && !closing())
                     fade(v, true);
                 gated = false;
@@ -1823,13 +1877,13 @@ void Engine::mixer_loop()
                 if (!gated && last > 0 && arg == FadeOut) {
                     fade(last, false);
                 } else if (!gated && last != 0) {
-                    mixer_->set_volume(0);
+                    level(0);
                     last = 0;
                 }
                 gated = true;
             }
         } else if (!gated && !usb_port) {
-            mixer_->set_volume(w(arg));
+            level(w(arg));
             last = arg;
         }
         if (mc_on)
@@ -1874,7 +1928,7 @@ void Engine::mixer_loop()
             mc_on = debug_.load(std::memory_order_relaxed);
             if (mc_on)
                 MixCost::begin(c0, w0);
-            mixer_->set_volume(w(v));
+            level(w(v));
             last = v;
             if (mc_on)
                 mc.add(MixCost::OpVol, c0, w0);

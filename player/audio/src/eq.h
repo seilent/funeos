@@ -9,6 +9,7 @@ namespace fa {
 
 constexpr int kEqStageBands = 10;
 constexpr int kEqSetBands = 2 * kEqStageBands;
+constexpr int kBassModes = 2, kBassBands = 2, kBassStep = 10;
 constexpr int kEqMaxChannels = 2;
 constexpr int kSigFrac = 27;
 constexpr int kCoefFrac = 29;
@@ -162,12 +163,13 @@ constexpr uint32_t kEqSplitAll = 3;
 
 EqSet* build_eq_set(const EqProfile* profile, const EqProfile* correction = nullptr, uint32_t splits = kEqSplitAll);
 void eq_add_splits(EqSet& set, uint32_t splits);
+EqSet* build_bass_set(int mode);
 const EqRateRow* eq_row(const EqSet* set, uint32_t rate, bool correction = false);
 bool eq_listed(uint32_t rate);
 void eq_design(const EqSet& set, uint32_t rate, bool correction, EqRateRow& out);
 double eq_fixed(bool pipe, PipeCodec codec, uint32_t rate, int dsd);
 int eq_budget(bool pipe, PipeCodec codec, uint32_t rate, int dsd, double load);
-int eq_need(bool pipe, PipeCodec codec, uint32_t rate, int dsd, bool eq, bool costly);
+int eq_need(bool pipe, PipeCodec codec, uint32_t rate, int dsd, bool eq, bool costly, int more = 0);
 int32_t db_to_q(double db);
 
 constexpr int kEqCapDsdShift = 28;

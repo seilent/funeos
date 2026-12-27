@@ -957,6 +957,19 @@ EqSet* build_eq_set(const EqProfile* p, const EqProfile* correction, uint32_t sp
     return s;
 }
 
+EqSet* build_bass_set(int mode)
+{
+    EqProfile p;
+    p.count = kBassBands;
+    p.preamp = -0.5 * kBassStep * mode;
+    p.bands[0] = EqBand{BandType::HighShelf, 150, -5, 0.7};
+    p.bands[1] = EqBand{BandType::Peak, 70, 5.0 * mode, 1};
+    EqSet* s = new EqSet();
+    s->profile = p;
+    s->active = build_rows(&p, s->rows, s->loud_n);
+    return s;
+}
+
 const EqRateRow* eq_row(const EqSet* set, uint32_t rate, bool correction)
 {
     if (!set || (correction && !set->has_correction))
@@ -1010,18 +1023,19 @@ int eq_budget(bool pipe, PipeCodec codec, uint32_t rate, int dsd, double load)
     double room = top - eq_fixed(pipe, codec, rate, dsd) - load;
     if (room <= 0)
         return 0;
-    return std::min(kEqSetBands, int(room / (c.band * rate / 1000)));
+    return std::min(kEqSetBands + kBassBands, int(room / (c.band * rate / 1000)));
 }
 
 constexpr double kNeedCostly = 7, kNeedPipeRoom = 0.9;
 constexpr uint32_t kNeedCostlyRate = 96000;
 
-int eq_need(bool pipe, PipeCodec codec, uint32_t rate, int dsd, bool eq, bool costly)
+int eq_need(bool pipe, PipeCodec codec, uint32_t rate, int dsd, bool eq, bool costly, int more)
 {
     const fd::board::EqCost& c = fd::board::kEqCost;
     double v = eq_fixed(pipe, codec, rate, dsd);
     if (eq)
-        v += eq_budget(pipe, codec, rate, dsd, 0) * c.band * rate / 1000;
+        more = std::max(more, std::min(kEqSetBands + more, eq_budget(pipe, codec, rate, dsd, 0)));
+    v += more * c.band * rate / 1000;
     if (costly)
         v += kNeedCostly * c.pcm * std::min(rate, kNeedCostlyRate) / 1000;
     if (pipe && codec != PipeCodec::Sbc && codec != PipeCodec::Ldac)

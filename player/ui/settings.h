@@ -46,7 +46,7 @@ struct SettingsInfo {
     std::string zone_place;
     BtRole bt_role = BtRole::Receiver;
     bool headset = false, full_scale = false, led = false, nos = board::kNosFilter >= 0;
-    bool no_output = false;
+    bool no_output = false, bass_quiet = false;
     bool fx = false, fx_failed = false, fx_jack = true;
     int sleep_left = 0;
     bool sleep_end = false, end_track = false;
@@ -89,7 +89,7 @@ struct SettingsInfo {
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && ear_eq == o.ear_eq && wall / 60 == o.wall / 60 &&
                zone_known == o.zone_known && zone_s == o.zone_s && zone_place == o.zone_place &&
                bt_role == o.bt_role && headset == o.headset &&
-               nos == o.nos && fx == o.fx && fx_failed == o.fx_failed && fx_jack == o.fx_jack &&
+               nos == o.nos && bass_quiet == o.bass_quiet && fx == o.fx && fx_failed == o.fx_failed && fx_jack == o.fx_jack &&
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep_end == o.sleep_end &&
                no_output == o.no_output && end_track == o.end_track && sleep == o.sleep && suspend == o.suspend &&
                rescue == o.rescue && reboot == o.reboot && sleep_lost == o.sleep_lost &&
@@ -217,6 +217,7 @@ public:
         ImportSettings,
         ChargeLimit,
         Tube,
+        Bass,
         Dsee,
         NavBar,
         NavOrder,

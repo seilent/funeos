@@ -745,7 +745,11 @@ void Engine::output_loop()
     int8_t rec_eqb[kEqOuts];
     memset(rec_eqb, -1, sizeof rec_eqb);
     uint8_t row_codec = pipe_codec_.load(std::memory_order_relaxed);
-    EqState eqst;
+    EqState eqst, bsst;
+    int bs_want = bass_want_.load(), bs_cur = 0, bs_hist = 0;
+    const EqRateRow* bs_row = nullptr;
+    EqRateRow bs_odd[2]{};
+    int bs_odd_mode[2] = {};
     EqSplitState* eqsp = eq_split_;
     bool line_due = false, line_cut = false;
     EqFade* past = eq_fade_;
@@ -773,6 +777,7 @@ void Engine::output_loop()
         past_end();
         eq_moved = false;
         eq_reset(eqst);
+        eq_reset(bsst);
         if (eqsp)
             eq_reset(*eqsp);
         line_due = line_cut = false;
@@ -939,6 +944,8 @@ void Engine::output_loop()
                 eqb = mx_.eqb[out];
         if (eqb >= 0)
             budget = std::min(budget, eqb);
+        if (bs_cur)
+            budget = std::max(0, budget - kBassBands);
         if (int(r->count) <= budget)
             return r;
         r = find_row(set, rate, true);
@@ -950,6 +957,23 @@ void Engine::output_loop()
         cap = eq_cap(level, in_rate, cls);
         return r;
     };
+    auto bass_row = [&](int mode, uint32_t rate) -> const EqRateRow* {
+        const EqSet* set = mode ? bass_set_[mode - 1].load(std::memory_order_acquire) : nullptr;
+        const EqRateRow* r = eq_row(set, rate);
+        if (set && rate && !eq_listed(rate)) {
+            int i = 0;
+            while (i < 2 && (bs_odd_mode[i] != mode || bs_odd[i].rate != rate))
+                i++;
+            if (i == 2) {
+                i = bs_row == &bs_odd[0] ? 1 : 0;
+                bs_odd_mode[i] = mode;
+                eq_design(*set, rate, false, bs_odd[i]);
+            }
+            r = &bs_odd[i];
+        }
+        return r && r->count == uint32_t(kBassBands) ? r : nullptr;
+    };
+    auto bass_at = [&](uint32_t rate) { return !dop && bass_row(bs_want, rate) ? bs_want : 0; };
     auto dop_trim = [&](const PcmFormat& f) {
         uint32_t k = f.rate / 176400, cap = 0;
         const EqSet* set = eqs[int(EqOut::Dac)];
@@ -969,6 +993,7 @@ void Engine::output_loop()
         int out = int(open && !sink_->eq_dac() ? EqOut::Pipe : EqOut::Dac);
         row_codec = pipe_codec_.load(std::memory_order_relaxed);
         eq = eqs[out];
+        bs_row = open && !dop ? bass_row(bs_cur, orate) : nullptr;
         uint32_t cap = 0;
         row = open && !dop ? pcm_row(eq, out, orate, fmt.rate, dsd_class(fmt), rec_eqb[out], cap) : nullptr;
         if (open)
@@ -1225,15 +1250,8 @@ void Engine::output_loop()
         return true;
     };
 
-    auto lv_level = [](int n) {
-        n = std::clamp(n, 0, kMaxVolume);
-        if constexpr (!kDspFineGain && sizeof fd::board::kVolumeIndexDb2 / sizeof fd::board::kVolumeIndexDb2[0] > 1)
-            return n ? std::max(0, kMaxVolume + fd::board::kVolumeIndexDb2[volume_index(n)]) : 0;
-        return n;
-    };
-
-    auto lv_cut = [lv_level](int top, int n) {
-        int d = lv_level(top) - lv_level(n);
+    auto lv_cut = [](int top, int n) {
+        int d = volume_level(top) - volume_level(n);
         return d <= 0 ? kUnityGain : d >= kMaxVolume ? 0 : kUsbGain[size_t(kMaxVolume - d)];
     };
 
@@ -2245,7 +2263,9 @@ void Engine::output_loop()
     auto usb_target = [&](uint32_t ch, int32_t (&t)[2]) {
         auto at = [](int v) { return v <= 0 ? 0 : kUsbGain[size_t(std::min(v, kMaxVolume))]; };
         int b = ch == 2 ? balance_want_.load(std::memory_order_relaxed) : 0;
-        int v = usb_on ? lv_level(vol_cur) : kMaxVolume;
+        int v = usb_on ? volume_level(vol_cur) : kMaxVolume;
+        if (usb_on && bs_cur && v > 0)
+            v = std::max(v, std::min(v + bs_cur * kBassStep, volume_level(dac_cap_.load())));
         t[0] = at(v - std::max(0, b));
         t[1] = at(v - std::max(0, -b));
     };
@@ -2383,6 +2403,8 @@ void Engine::output_loop()
             }
             wd_block(w, frames);
             xf_block(w, frames);
+            if (bs_row)
+                eq_run(*bs_row, bsst, nullptr, w, frames, ch, bs_row->preamp_q);
             if (tapping) {
                 for (uint32_t i = 0; i < samples; i++) {
                     int32_t v = w[i];
@@ -2643,6 +2665,23 @@ void Engine::output_loop()
     };
     auto nos_due = [&](const PcmFormat& f) { return f.rate < kNosMaxRate && nos_old(); };
 
+    auto take_bass = [&](uint32_t rate, bool dac, bool held) {
+        int mode = bass_at(rate), m = mixer_ && dac && !line_level() ? mode * kBassStep : 0;
+        sink_->set_makeup(mode * kBassStep);
+        if (mode == bs_cur && m == bass_n_.load(std::memory_order_relaxed))
+            return true;
+        if (mixer_ && dac && !held && !mix_sync(MixFade, FadeHold))
+            return false;
+        if (debug_.load(std::memory_order_relaxed))
+            fprintf(stderr, "funeos: bass %d to %d\n", bs_cur, mode);
+        bs_cur = mode;
+        bass_n_.store(m, std::memory_order_release);
+        if (debug_.load(std::memory_order_relaxed))
+            fprintf(stderr, "funeos: bass %d preamp %d makeup %d n %llu\n", mode, -mode * kBassStep, m,
+                    (unsigned long long)written);
+        return true;
+    };
+
     auto dac_open = [&](const PcmFormat& f, SinkInfo& si, const SinkRequest& req = SinkRequest{}) {
         bool ph = ph_pre();
         int64_t pc = 0, pw = 0;
@@ -2742,7 +2781,11 @@ void Engine::output_loop()
             port_on = fd::board::kOutputPortOff >= 0 && !usb;
             port_up_.store(port_on, std::memory_order_relaxed);
         }
-        mix_sync(MixFade, FadeHold);
+        if (!take_bass(o.rate, on_dac && !usb, mix_sync(MixFade, FadeHold))) {
+            sink_->close();
+            mix_refused = true;
+            return false;
+        }
         if constexpr (fd::board::kPortLevelMs > 0) {
             if (on_dac && !usb) {
                 lpa_idle_set(false);
@@ -3392,6 +3435,7 @@ void Engine::output_loop()
             line_cut = true;
         }
         replay_dac = sink_->eq_dac();
+        bs_hist = bs_cur;
         mix_sync(MixMute, 1);
         written -= replay;
         owed = 0;
@@ -3579,6 +3623,8 @@ void Engine::output_loop()
         replay = 0;
         if (quiet) {
             quiet_left = 0;
+            if (bs_cur != bs_hist)
+                fill = 0;
         } else {
             arm_fade();
             if (dop)
@@ -3590,7 +3636,7 @@ void Engine::output_loop()
             if (gain_on && !dop)
                 usb_target(info.channels, hist_want);
             bool usb_moved = hist_want[0] != usb_hist[0] || hist_want[1] != usb_hist[1];
-            if (!dop && (sink_->eq_dac() != replay_dac || mixed || usb_moved || (redo && n)))
+            if (!dop && (sink_->eq_dac() != replay_dac || bs_cur != bs_hist || mixed || usb_moved || (redo && n)))
                 rerender(n);
             else
                 rewrite(n);
@@ -4947,6 +4993,15 @@ void Engine::output_loop()
                 }
                 continue;
             }
+            if (oc.type == OutputCmd::Bass) {
+                bs_want = oc.value;
+                if (open && !dop && bass_at(orate) != bs_cur) {
+                    if constexpr (fd::board::kHybrid)
+                        mx_route();
+                    reroute();
+                }
+                continue;
+            }
             if (oc.type == OutputCmd::Port) {
                 if (oc.value != port_cur) {
                     port_cur = oc.value;
@@ -5410,6 +5465,7 @@ void Engine::output_loop()
                              std::max<uint32_t>(2, r->fmt.channels) == info.channels;
             bool unjoin = fd::board::kHybrid && mx_.joined && mx_heavy(r->fmt);
             if (!dop && !(r->fmt.pad & kDopFlag) && !unjoin && lng == can_long(r->fmt) && !nos_due(r->fmt) &&
+                bass_at(o.rate) == bs_cur &&
                 (kept_rate || sink_->retune(o, si))) {
                 fmt = r->fmt;
                 memcpy(rec_eqb, r->eqb, sizeof rec_eqb);
@@ -5669,7 +5725,7 @@ void Engine::output_loop()
         }
         out_w_.worked();
         bool want_bypass = dop || (!ratio.staged() && row == nullptr && pre_cur < 0 && r->gain_q == kUnityGain &&
-                                   !past_on && !xf_needed() && !wd_needed() && !tb_needed() && !usb_cut());
+                                   !past_on && !bs_row && !xf_needed() && !wd_needed() && !tb_needed() && !usb_cut());
         if constexpr (fd::board::kHybrid)
             if (!dop && mx_busy())
                 want_bypass = false;

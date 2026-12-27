@@ -22722,6 +22722,7 @@ SettingsInfo App::settings_info() const
     i.full_scale = player_ && player_->has_full_scale();
     i.no_output = player_ && player_->no_output();
     i.nos = player_ ? player_->has_nos() : board::kNosFilter >= 0;
+    i.bass_quiet = player_ && player_->bass_quiet(d && d->absolute);
     i.fx = player_ && player_->has_fx();
     i.fx_failed = player_ && player_->fx_failed();
     i.fx_jack = !player_ || player_->fx_jack();
@@ -38558,6 +38559,7 @@ void App::player_prefs(const Prefs& p)
     player_->set_crossfade(p.crossfade_s);
     player_->set_crossfeed(p.crossfeed);
     player_->set_tube(p.tube);
+    player_->set_bass(p.bass);
     player_->set_dsee(p.dsee);
     player_->set_width(p.width);
     player_->set_play_through(p.play_through);

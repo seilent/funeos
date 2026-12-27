@@ -27,6 +27,7 @@ public:
     void detach();
     void set_gain(int32_t q29) { gain_ = q29; }
     int32_t gain() const { return gain_.load(); }
+    void set_makeup(int half_db) override;
     void set_delay(uint32_t tenth_ms) { pcm_delay_ = tenth_ms; }
     uint32_t delay() const { return pcm_delay_.load(); }
     uint32_t frames() const { return frames_.load(); }
@@ -78,6 +79,7 @@ private:
     PcmFormat in_{};
     std::atomic<int32_t> gain_{0};
     int32_t gain_now_ = 0;
+    int64_t makeup_ = 1 << 16, makeup_was_ = 1 << 16;
     Tpdf tpdf_{kPipeSeed};
     std::atomic<uint32_t> pcm_delay_{0}, frames_{0};
     std::atomic<bool> lost_{false};
@@ -156,6 +158,7 @@ public:
     }
     bool dac() const override { return cur_->dac(); }
     bool eq_dac() const override { return cur_->eq_dac(); }
+    void set_makeup(int half_db) override { cur_->set_makeup(half_db); }
     uint32_t dropped() const override { return cur_->dropped(); }
     bool codec_paths() const override { return cur_->codec_paths(); }
     void bind_recover(void (*fn)(void*, uint32_t), void* ctx) override

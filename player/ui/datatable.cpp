@@ -148,6 +148,7 @@ const std::vector<DataKey>& data_keys()
         {"replaygain", U, false, true},
         {"normalization", U, false, true},
         {"crossfade", U},
+        {"fbass", U, false, true},
         {"crossfeed", U, false, true},
         {"tube", U, false, true},
         {"dseeHx", U, true},

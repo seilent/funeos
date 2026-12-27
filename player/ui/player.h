@@ -311,6 +311,8 @@ public:
     void set_crossfade(int seconds);
     void set_crossfeed(Crossfeed c);
     void set_tube(Tube t);
+    void set_bass(Bass b);
+    bool bass_quiet(bool headset_volume) const;
     void set_dsee(bool on);
     bool has_fx() const { return eng_ && eng_->has_fx(); }
     bool fx_failed() const { return eng_ && eng_->fx_failed(); }
@@ -856,6 +858,7 @@ private:
     Normalization level_ = Normalization::Off;
     int32_t set_gain_[2] = {kLevelStart[0], kLevelStart[1]};
     Tube tube_ = Tube::Off;
+    Bass bass_ = Bass::Off;
     bool dsee_ = false, fx_told_ = false;
     int xfade_s_ = 0;
     std::thread eq_th_;

@@ -266,7 +266,7 @@ void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, c
             const LibTrack& tr = lib->track(t);
             track = t;
             album = tr.album < lib->albums() ? tr.album : kNone;
-            dur = tr.dur_ms;
+            dur = ahead ? tr.dur_ms : player->duration_ms();
             book = player->book();
             stretch = book && player->stretches();
             artist = lib->str(tr.artist);

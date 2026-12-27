@@ -25015,6 +25015,7 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
         o.extra = page_full_ ? kScreen : Rect{};
         page_full_ = false;
         fd::Shown s = show(f, style_.src(), p, now, hooks, o);
+        style_.swipe_tried();
 #if FD_DEVCTL
         if (log_frames_on()) {
             static const char* const kShownName[] = {"none", "cpu", "gpu", "held"};
@@ -39386,7 +39387,13 @@ void App::tick_at(int64_t now, bool frame_only)
     rows_first(now);
     const bool slim = sv_early_ || mv_early_;
     backend_.warm_slim(slim, slim && sv_calm(now));
-    backend_.rest_step(rt);
+    bool leads = false;
+    if constexpr (board::kStyleUi)
+        leads = style_on() && style_.swipe_leads(now);
+    if (leads)
+        wait_sent_ = UINT64_MAX;
+    else
+        backend_.rest_step(rt);
     home_aside_land(now);
     if (!style_on()) {
         lend_back();

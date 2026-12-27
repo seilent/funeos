@@ -280,7 +280,7 @@ constexpr int kFormSlotH = 96,
               kToastSlotW = px_of(tok::rail_toastW) - px_of(tok::rail_toastInset) - px_of(tok::rail_toastEllipsis);
 constexpr int kFormSlots = 3, kMenuRows = 4;
 constexpr int64_t kMoveWaitMs = 300;
-constexpr int kPushFree = 24;
+constexpr int kPushFree = 24, kSwipeLead = 40;
 constexpr int kTabH = px_of(tok::rail_toastMinH), kTabPad = 40, kTabWord = 32, kNoticeRoom = 600;
 static_assert(px_of(tok::rail_tabSongW) - kTabPad == kToastSlotW, "a song's tab holds the lines the card holds");
 
@@ -1275,6 +1275,8 @@ public:
     int drag_ids(uint16_t* out) const;
     int copies(uint16_t* out, int cap) const;
     bool swipe_waits() const { return sw_.on && sw_.goal >= 0 && !sw_.seen; }
+    bool swipe_leads(int64_t now) const { return swipe_waits() && !sw_.tried && runs(move_.asked, now, kSwipeLead); }
+    void swipe_tried() { sw_.tried = true; }
     bool page_waits() const
     {
         return busy() ? (sw_.on ? swipe_waits() : move_.at < 0) : (tm_.to >= 0 && tm_.at < 0) || part_waits();
@@ -1621,7 +1623,7 @@ private:
     struct SwipeRun {
         SwipeSide side = SwipeSide::Left;
         bool on = false, hold = false, early = false, seen = false, due = false, taken = false, given = false,
-             view = false, late = false;
+             view = false, late = false, tried = false;
         int64_t seen_at = -1;
         int goal = -1, lat = 0, off = 0, in0 = 0;
         double base = 0, raw = 0, d = 0, v = 0, to = 0, gap = 0;
@@ -3925,6 +3927,8 @@ struct NoStyle {
     int move_ids(uint16_t* out) const;
     int drag_ids(uint16_t* out) const;
     bool swipe_waits() const;
+    bool swipe_leads(int64_t now) const;
+    void swipe_tried();
     int copies(uint16_t* out, int cap) const;
     bool page_waits() const;
     bool rows_wait(int64_t now) const;

@@ -55163,7 +55163,7 @@ void App::move_start(MoveKind k, int64_t now)
                    : popping_                ? stack_.size() - 1
                    : replacing_              ? stack_.size()
                                              : stack_.size() + 1;
-    rest_arrive(to_home || np_move(k) ? PageId::Np : to, depth, now);
+    rest_arrive(to_home || np_move(k) || rest_leaves() ? PageId::Np : to, depth, now);
     kstep("rest_arrive");
     m.leave_lit = !from_home && press_chrome_ && press_chrome_ == chrome_of(from) &&
                   press_chrome_->pressed() == Chrome::kHeader;
@@ -60924,6 +60924,7 @@ void App::draw_move(int64_t at, Presenter& p)
         toast_drawn_ = toast_on_;
         if (toast_on_)
             toast_drawn_rect_ = toast_.rect();
+        rest_hand();
     }
     int keep = cpu && fs.ink_held_now && !nav_on() && !(toast_on_ && !toast_.bottom()) ? mv_.head_keep : 0;
     if (nav && (cpu || shown == fd::Shown::Gpu)) {
@@ -71128,6 +71129,17 @@ void App::rest_free(uint32_t seq, bool piv)
         return;
     rest_hold_ = 0;
     backend_.warm_layers(WarmBy::PageLeave, fd::Warm::Ahead, &rest_src_, nullptr, 0);
+}
+
+void App::rest_hand()
+{
+    const MoveCtx& m = mv_;
+    if (!rest_leaves() || !m.swapped || m.to_home || move_.at(Part::Leave, Prop::A, m.shown) > 0 || !m.arrive_ok ||
+        (m.arrive && !arrive_up().page))
+        return;
+    log_info("funeos: move %u hands the page layers over at +%lld ms\n", m.seq, (long long)(m.shown - move_.t0()));
+    rest_free(m.seq);
+    rest_arrive(m.to, stack_.size(), now_);
 }
 
 bool App::rest_held(int64_t now)

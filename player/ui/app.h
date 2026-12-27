@@ -8282,6 +8282,8 @@ private:
     void rest_freeze(uint32_t seq, bool piv = false);
     void rest_free(uint32_t seq, bool piv = false);
     bool rest_held(int64_t now);
+    bool rest_leaves() const { return rest_hold_ && !rest_hold_piv_ && rest_hold_ == mv_.seq; }
+    void rest_hand();
     bool rest_bound() const;
     bool rest_logged(uint32_t from, uint32_t to) const;
     void rest_art(PageId id);

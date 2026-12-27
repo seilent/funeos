@@ -646,6 +646,8 @@ private:
     std::deque<std::function<void()>> tasks_;
     std::deque<Ahead> ahead_tasks_;
     std::atomic<uint32_t> tasks_run_{0}, face_gen_{0};
+    mutable std::atomic<uint32_t> ink_kept_[512] = {};
+    void ink_px(int px, int& up, int& down) const;
     std::vector<Done> done_, direct_done_, got_;
     Job busy_;
     bool busy_on_ = false, busy_nice_ = false, loading_ = false, quit_ = false, ui_busy_ = false, idle_ahead_ = false,

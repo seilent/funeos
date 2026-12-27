@@ -3247,38 +3247,47 @@ bool Fonts::vmetrics(int& ascent, int& descent, int& upem) const
     return true;
 }
 
-int Fonts::ink_ascent(int px) const
+void Fonts::ink_px(int px, int& up, int& down) const
 {
-    int m = ascent(px);
+    constexpr uint32_t k12 = 0xFFF;
+    bool keep = px > 0 && px < (int)std::size(ink_kept_);
+    uint32_t gen = face_gen_.load(std::memory_order_acquire) & 0xFF;
+    uint32_t v = keep ? ink_kept_[px].load(std::memory_order_relaxed) : 0;
+    if (v && (v >> 24) == gen) {
+        up = (int)(v >> 12 & k12);
+        down = (int)(v & k12);
+        return;
+    }
+    up = ascent(px);
+    down = descent(px);
     auto each = [&](const Face& f) {
         if (f.serif || f.style || f.state.load(std::memory_order_acquire) != 1 || !f.info || f.upem_raw <= 0)
             return;
-        int a, d, g, u = upem_at(f, px);
+        int a, d, g, u = upem_at(f, px), rise = rise_at(f, px);
         stbtt_GetFontVMetrics(f.info, &a, &d, &g);
-        m = std::max(m, (int)(((int64_t)a * px + u - 1) / u) + (std::max(0, rise_at(f, px)) + 63) / 64);
+        up = std::max(up, (int)(((int64_t)a * px + u - 1) / u) + (std::max(0, rise) + 63) / 64);
+        down = std::max(down, (int)(((int64_t)-d * px + u - 1) / u) + (std::max(0, -rise) + 63) / 64);
     };
     for (const Face& f : prim_)
         each(f);
     for (const Face& f : fall_)
         each(f);
-    return m;
+    if (keep && up >= 0 && up <= (int)k12 && down >= 0 && down <= (int)k12)
+        ink_kept_[px].store(gen << 24 | (uint32_t)up << 12 | (uint32_t)down, std::memory_order_relaxed);
+}
+
+int Fonts::ink_ascent(int px) const
+{
+    int up, down;
+    ink_px(px, up, down);
+    return up;
 }
 
 int Fonts::ink_descent(int px) const
 {
-    int m = descent(px);
-    auto each = [&](const Face& f) {
-        if (f.serif || f.style || f.state.load(std::memory_order_acquire) != 1 || !f.info || f.upem_raw <= 0)
-            return;
-        int a, d, g, u = upem_at(f, px);
-        stbtt_GetFontVMetrics(f.info, &a, &d, &g);
-        m = std::max(m, (int)(((int64_t)-d * px + u - 1) / u) + (std::max(0, -rise_at(f, px)) + 63) / 64);
-    };
-    for (const Face& f : prim_)
-        each(f);
-    for (const Face& f : fall_)
-        each(f);
-    return m;
+    int up, down;
+    ink_px(px, up, down);
+    return down;
 }
 
 }

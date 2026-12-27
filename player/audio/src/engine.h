@@ -510,6 +510,7 @@ public:
     }
     void set_run_ahead_ms(uint32_t ms) { run_ahead_ms_ = ms; }
     void set_eq(EqSet* set, EqOut out = EqOut::Dac);
+    void uncap_eq();
     void set_pipe_codec(PipeCodec c) { pipe_codec_.store(uint8_t(c), std::memory_order_relaxed); }
     PipeCodec pipe_codec() const { return PipeCodec(pipe_codec_.load(std::memory_order_relaxed)); }
     void gate_dac_eq(bool on);
@@ -1017,6 +1018,7 @@ private:
     std::atomic<int> tube_want_{0};
     TubeCoef tb_coef_[kTubeLevels][kEqRates] = {};
     int8_t eq_budget_[1 + kPipeCodecs][kEqRates][kDsdClasses] = {};
+    bool eq_uncapped_ = false;
     std::atomic<uint8_t> pipe_codec_{uint8_t(PipeCodec::Ldac)};
     static_assert(std::atomic<uint8_t>::is_always_lock_free);
     std::atomic<uint32_t> eq_cap_{0};

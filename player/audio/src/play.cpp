@@ -173,6 +173,7 @@ int main(int argc, char** argv)
     bool exact = false;
     bool deep = false;
     int tapch = -1;
+    bool nocap = false;
     bool shuffle = false;
     Repeat repeat = Repeat::Off;
     uint32_t seed = uint32_t(time(nullptr));
@@ -230,6 +231,8 @@ int main(int argc, char** argv)
             exact = true;
         else if (fd::board::kLpaIdleWake && !strcmp(argv[i], "--deep"))
             deep = true;
+        else if (!strcmp(argv[i], "--nocap"))
+            nocap = true;
         else if (!strcmp(argv[i], "--tapch") && i + 1 < argc)
             tapch = atoi(argv[++i]);
         else if (argv[i][0] == '-') {
@@ -339,6 +342,8 @@ int main(int argc, char** argv)
         printf("eq: loudness %.2f dB\n", eq_loudness(*eq_row(set, 352800), both.preamp));
         eng.set_eq(set);
     }
+    if (nocap)
+        eng.uncap_eq();
     if (vol >= 0)
         eng.set_volume(vol, true);
     else if (l >= 0)

@@ -1106,6 +1106,15 @@ void Engine::set_eq(EqSet* set, EqOut out)
     out_w_.wake(WakeCmd);
 }
 
+void Engine::uncap_eq()
+{
+    eq_uncapped_ = true;
+    for (auto& o : eq_budget_)
+        for (auto& r : o)
+            for (auto& c : r)
+                c = int8_t(kEqSetBands);
+}
+
 void Engine::gate_dac_eq(bool on)
 {
     dac_gate_.store(on, std::memory_order_release);
@@ -2074,6 +2083,12 @@ void Engine::decode_loop()
     int8_t eqb[kEqOuts] = {};
     int8_t eqb_mix[kEqOuts] = {};
     auto set_eqb = [&](RecHeader* r, double load) {
+        if (eq_uncapped_) {
+            memset(r->eqb, -1, sizeof r->eqb);
+            if constexpr (fd::board::kHybrid)
+                memset(r->eqb_mix, -1, sizeof r->eqb_mix);
+            return;
+        }
         int cls = dsd_class(r->fmt);
         PipeCodec pc = pipe_codec();
         if (load != eqb_load || r->fmt.rate != eqb_rate || cls != eqb_cls || pc != eqb_codec) {

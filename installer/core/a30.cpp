@@ -1530,6 +1530,28 @@ bool Flow::a30_first_set(Step& w)
     return false;
 }
 
+bool Flow::a30_own(const Seen& s, Step& w)
+{
+    std::string series = j_.get("series");
+    if (kind_ != "a30-install" || a30_tie_.cut || own_read_ || unit_kind_name(s.kind) != series + "-funeos")
+        return true;
+    if (!s.dev.iface(0xff, 0x42, 0x01)) {
+        own_unread();
+        return true;
+    }
+    if (own_dev_ == s.dev.id && own_tries_ >= 3)
+        return true;
+    own_tries_ = own_dev_ == s.dev.id ? own_tries_ + 1 : 1;
+    own_dev_ = s.dev.id;
+    const A30Release* r = a30_release(series);
+    Adb a(usb_, io_.clock, io_.log);
+    if (!r || a.open(s.dev) != UsbError::Ok || a.connect(nullptr, kAdbOpenMs) != AdbState::Connected)
+        return true;
+    FuneosRead f = funeos_read(a);
+    a.close();
+    return own_version(f, *r, kUpNeedsDownload, false, w);
+}
+
 bool Flow::a30_pre(const Seen& s, Step& w)
 {
     if (!io_.awake_why.empty()) {
@@ -1591,6 +1613,8 @@ bool Flow::a30_pre(const Seen& s, Step& w)
             return false;
         }
     }
+    if (!a30_own(s, w))
+        return false;
     std::istringstream had(j_.get("battery"));
     std::string last, at, last_cid;
     had >> last >> at >> last_cid;
@@ -1809,6 +1833,8 @@ Flow::Step Flow::a30_step(const Seen& s)
         return w;
     if (!a30_ready_ && !a30_pre(s, w))
         return w;
+    if (!a30_own(s, w))
+        return w;
     Mtk m(usb_, io_.clock, io_.log);
     if (!a30_driver(w))
         return w;
@@ -1853,7 +1879,7 @@ Flow::Step Flow::a30_step(const Seen& s)
     bool half = a30_start_ || a30_state() == kA30StateCut || (!bound_ && a30_tie_.cut);
     const std::string& code = w.res.code;
     bool usable = w.res.outcome == Outcome::Done || w.res.outcome == Outcome::Cancelled || code == "cid" ||
-                  code == "funeos_backup" || code == "newer" || code == "contents" ||
+                  code == "funeos_backup" || code == "newer" || code == "older" || code == "contents" ||
                   code == "other_set" ||
                   (code == "model" && (w.res.text.find(kA30NotModel) != std::string::npos ||
                                        w.res.text.find(kA30NotLayout) != std::string::npos ||
@@ -2061,10 +2087,11 @@ Flow::Step Flow::a30_session(Mtk& m)
         if (!j_.add("before", "saved " + sub))
             return left(journal_failed());
         std::string over = !fune ? "unlisted" : fune->seq == r->seq ? "same" : fune->seq > r->seq ? "newer" : "";
+        if (over == "newer")
+            return left(stop("older", fill(kUpOlderPlain, {seq_words(fune->seq), r->version})));
         if (!over.empty()) {
             io_.log.line(!fune            ? "a30 " + r->version + " over a funeOS no row lists"
-                         : over == "same" ? "a30 reinstall of " + r->version + " over funeos " + fune->row
-                                          : "a30 " + r->version + " over the newer funeos " + fune->row);
+                                          : "a30 reinstall of " + r->version + " over funeos " + fune->row);
             if (!j_.add("over", over))
                 return left(journal_failed());
         }

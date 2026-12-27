@@ -54,7 +54,8 @@ enum class Ask {
     Finish,
     Unit,
     LastUnit,
-    OwnSet
+    OwnSet,
+    Again
 };
 
 const char* part_set_name(PartSet p);
@@ -236,6 +237,8 @@ private:
 
     Transport& t_;
 };
+
+std::string seq_words(uint64_t seq);
 
 class Flow {
 public:
@@ -433,6 +436,7 @@ private:
     bool a30_open(const Seen& s, Step& w);
     A30Known a30_select(const Seen& s);
     bool a30_pre(const Seen& s, Step& w);
+    bool a30_own(const Seen& s, Step& w);
     int a30_battery(const Seen& s, std::string& cid);
     bool a30_level_tie(const std::string& cid, Step& w);
     bool a30_first_set(Step& w);
@@ -583,6 +587,22 @@ private:
     bool m5_blank(Fastboot& fb, Step& w);
     std::string m5_state() const;
 
+    void own_unread();
+    bool own_version(const FuneosRead& f, const Release& r, const char* needs, bool card, Step& w);
+    bool up_tried() const;
+    bool up_armed() const;
+    bool up_gave_up() const;
+    bool up_open() const;
+    bool up_choose(Step& w);
+    Step up_step(const Seen& s);
+    Step up_stop(const std::string& code, const std::string& text, const std::string& state);
+    Step up_unseen();
+    Step up_funeos(const Seen& s, bool over);
+    Step up_recovery(Adb& a, bool over);
+    Step up_push(Adb& a, const Seen& s);
+    Step up_arm(Adb& a, const Seen& s, const std::string& boot);
+    Step up_restart(Adb& a, const Seen& s, const std::string& boot, const std::string& cmd);
+
     Step restore_dispatch(const Seen& s);
     Step r1_step(const Seen& s);
     Step r2_step(const Seen& s);
@@ -612,6 +632,12 @@ private:
     UsbDevice a30_need_dev_;
     DxRun dx_;
     M5Run m5_;
+    FuneosRead fune_;
+    std::string up_kind_ = "reinstall";
+    uint64_t up_at_ = 0;
+    bool again_asked_ = false, own_read_ = false, own_told_ = false;
+    std::string own_dev_;
+    int own_tries_ = 0;
     int lost_at_ = 0;
     std::vector<std::string> bus_;
     std::vector<UnitKind> a30_modes_;

@@ -139,7 +139,9 @@ public:
     bool ask(Ask a, const std::string& text) override
     {
         printf("\n%s\n%s", text.c_str(),
-               a == Ask::OwnSet ? "Type yes if it is, or no if it is from another player: " : "Type yes to go on: ");
+               a == Ask::OwnSet  ? "Type yes if it is, or no if it is from another player: "
+               : a == Ask::Again ? "Type yes to install it again: "
+                                 : "Type yes to go on: ");
         fflush(stdout);
         return read_line() == "yes";
     }
@@ -793,7 +795,7 @@ int flow(const std::string& data, const Args& args)
     env.awake.stop();
     printf("\n%s%s%s\n%s\n", outcome_name(r.outcome), r.text.empty() ? "" : ": ", r.text.c_str(), r.state.c_str());
     if (r.outcome == Outcome::Done) {
-        if (word != "a30check" && word != "logs")
+        if (word != "a30check" && word != "logs" && r.code != "updated" && r.code != "newest")
             printf("Backup folder: %s\n", f.folder().c_str());
         return 0;
     }

@@ -106,7 +106,7 @@ struct A105Set {
     std::vector<A105Release> kept;
     std::vector<std::pair<std::string, std::string>> refused, failed;
     std::vector<std::string> lines;
-    std::string none, folder;
+    std::string none, folder, news;
     bool any() const { return has_latest || !kept.empty(); }
     const A105Release* find(const std::string& sha) const;
 };

@@ -453,6 +453,8 @@ Flow::Step Flow::dx160_step(const Seen& s)
         return dx_funeos(s);
     if (loader)
         return dx_loader(s);
+    if (want_ == "install" && s.kind == UnitKind::DX160Funeos)
+        own_unread();
     show(Gate::DX160Loader, {kDX160PlayHold, s.kind == UnitKind::DX160Mtp ? kDX160AndroidAdb : kNoAdbNote});
     return again();
 }
@@ -775,6 +777,8 @@ Flow::Step Flow::dx_funeos(const Seen& s)
         dx_.head = "funeos";
     }
     if (!dx_.bound && !dx_bind(s, w))
+        return w;
+    if (want_ == "install" && !own_read_ && !own_version(funeos_read(a), dx_.rel, "", false, w))
         return w;
     if (!dx_asks(&a, w))
         return w;
@@ -1702,6 +1706,11 @@ Flow::Step Flow::dx_work(Rkusb& rk)
                           : stop("unknown_head", fill(kDX160StockUnknown, {dx_known()}));
         return stop("other_kind", fill(kDX160Holds, {ib ? "iBasso's firmware" : "funeOS"}));
     }
+    if (update && fu && fu->seq > dx_.rel.seq) {
+        if (!drop_set(dir))
+            io_.log.line("dx160 the unused set " + dir + " stays");
+        return stop("older", fill(kUpOlderPlain, {seq_words(fu->seq), dx_.rel.version}));
+    }
     std::string kept = update ? "" : dx_kept(sums);
     if (!kept.empty() && !drop_set(dir))
         io_.log.line("dx160 the new set " + dir + " stays beside the kept " + kept);
@@ -1709,11 +1718,10 @@ Flow::Step Flow::dx_work(Rkusb& rk)
     if (!j_.add(update ? "before" : "stock", set) || !j_.add("fw", fw))
         return journal_failed();
     uint64_t seq = dx_.rel.seq;
-    std::string over = !update ? "" : !fu ? "unlisted" : fu->seq == seq ? "same" : fu->seq > seq ? "newer" : "";
+    std::string over = !update ? "" : !fu ? "unlisted" : fu->seq == seq ? "same" : "";
     if (!over.empty()) {
-        io_.log.line(!fu              ? "dx160 " + dx_.rel.version + " over a funeOS no row lists, on firmware " + fw
-                     : over == "same" ? "dx160 reinstall of " + dx_.rel.version + " over " + row
-                                      : "dx160 " + dx_.rel.version + " over the newer " + row);
+        io_.log.line(!fu ? "dx160 " + dx_.rel.version + " over a funeOS no row lists, on firmware " + fw
+                         : "dx160 reinstall of " + dx_.rel.version + " over " + row);
         if (!j_.add("over", over))
             return journal_failed();
     }

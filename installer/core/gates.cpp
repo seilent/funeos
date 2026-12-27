@@ -46,6 +46,10 @@ const Row kRows[] = {
     {Gate::ToRecovery, "G_TO_RECOVERY",
      "Hold the player's power key and choose REBOOT, then RECOVERY. With POWER MENU off, choose Settings > power > "
      "REBOOT, then RECOVERY. REBOOT is hidden during USB storage or a card format. Then wait on this page."},
+    {Gate::UsbDebug, "G_USB_DEBUG",
+     "On the player: Settings > connect > USB DEBUGGING: ON. If Settings does not open, hold the power key and choose "
+     "REBOOT, then RECOVERY.\nThe player can also be updated from its microSD card: Settings > system > ABOUT > UPDATE "
+     "FIRMWARE."},
     {Gate::Reconnect, "G_RECONNECT", "Disconnect the cable and connect it again."},
     {Gate::PowerOff, "G_POWER_OFF", "Turn the player off, then turn it on again."},
     {Gate::RestoreUnit, "G_RESTORE_UNIT",
@@ -164,6 +168,37 @@ const char* const kPinMissing = "funeOS {0}, the version this install started wi
 const char* const kPinNotInFolder = "funeOS {0}, the version this install started with, is not in {1}. {2}";
 const char* const kNotDownloaded = "funeOS did not download ({0}). {1}";
 const char* const kPutsVersion = "The player gets funeOS {0}.";
+const char* const kUpFromTo = "Updating funeOS {0} to {1}.";
+const char* const kUpNews = "What's new:";
+const char* const kUpNewest = "funeOS {0} is already on the player.";
+const char* const kUpAgain = "funeOS {0} is already on the player.{1} Settings, logins and music stay.";
+const char* const kUpNeedsCard = " A microSD card is needed to install it again.";
+const char* const kUpNeedsDownload = " The player has to start in download mode to install it again.";
+const char* const kUpNoDebug =
+    "The funeOS version on the player cannot be checked with USB DEBUGGING off (Settings > connect).";
+const char* const kUpOlderPlain = "The player has funeOS {0}, which is newer than {1}.";
+const char* const kUpOlder =
+    "The player has funeOS {0}, which is newer than {1}. Older versions can be installed from the player's microSD "
+    "card: Settings > system > ABOUT > UPDATE FIRMWARE.";
+const char* const kUpRoom =
+    "The player's internal storage needs {0} MB free for the update (now {1} MB). Free space on it, then {2}.";
+const char* const kUpRefused =
+    "The update did not start on the player ({0}). {1} to install funeOS with a microSD card.";
+const char* const kUpInstalling = "The player is installing funeOS and restarts on its own. Keep the cable in.";
+const char* const kUpWriting = "The player is still writing to its storage.";
+const char* const kUpOther = "The player is busy with another update. Restart the player, then {0}.";
+const char* const kUpNotDone =
+    "funeOS {0} was not installed. The player still has funeOS {1}. {2} to install it with a microSD card.";
+const char* const kUpInMenu =
+    "funeOS {0} was not installed, and the player shows its recovery menu. {1} to install it with a microSD card.";
+const char* const kUpAndroid =
+    "funeOS did not start, and the player went back to Android. {0} to install funeOS again.";
+const char* const kUpLoader = "The player is in its bootloader. Restart it, then {0}.";
+const char* const kUpUnseen =
+    "The player restarted to install funeOS, but funeOS has not started after 15 minutes. Hold the power key until the "
+    "player restarts, then {0}.";
+const char* const kUpStateAndroid = "Android runs on the player.";
+const char* const kUpStateMenu = "The player is in its recovery menu.";
 const char* const kCardCheck = "The player is checking its microSD card.";
 const char* const kInstalling = "The player is installing funeOS.";
 const char* const kCharging = "The player is charging. Leave the cable in.";

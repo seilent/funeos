@@ -113,6 +113,8 @@ Page phase_page(const Journal& j, const std::string& want)
         return m500_page(j, want);
     if (j.has("handed"))
         return Page::Handoff;
+    if (j.flow_open() && j.flow() == "update")
+        return j.later("arm", "arm_refused") ? Page::Unlock : Page::Checks;
     if (j.flow_open() && j.flow() == "reinstall")
         return !j.has("to_fastboot") ? Page::Checks : flashed(j) ? Page::Recovery : Page::Unlock;
     if (!j.has("preflight"))
@@ -169,6 +171,7 @@ Page ask_page(Ask a)
     case Ask::Unit:
     case Ask::LastUnit:
     case Ask::OwnSet:
+    case Ask::Again:
         return Page::Checks;
     case Ask::NoInternal:
     case Ask::NoParts:
@@ -213,6 +216,8 @@ const char* ask_words(Ask a)
         return "Select OK if it is, or Cancel for the next one.";
     case Ask::LastUnit:
         return "Select OK if it is, or Cancel if it is none of them.";
+    case Ask::Again:
+        return "Select OK to install it again, or Cancel to stop.";
     case Ask::OwnSet:
     case Ask::Restore:
     case Ask::Relock:
@@ -255,6 +260,8 @@ int page_picture(Page p, Gate g, unsigned dpi)
         return big ? IDB_G_RECMENU_192 : IDB_G_RECMENU;
     case Gate::ToRecovery:
         return big ? IDB_G_TO_RECOVERY_192 : IDB_G_TO_RECOVERY;
+    case Gate::UsbDebug:
+        return big ? IDB_G_USB_DEBUG_192 : IDB_G_USB_DEBUG;
     case Gate::ToFastboot:
         return big ? IDB_G_TO_FASTBOOT_192 : IDB_G_TO_FASTBOOT;
     case Gate::RestoreUnit:

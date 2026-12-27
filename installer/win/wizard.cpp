@@ -40,23 +40,24 @@ constexpr int kRelated = 4, kUnrelated = 7;
 const wchar_t* const kCaption = L"funeOS installer";
 const char* const kIntro =
     kM500Ships && kDX160Ships
-        ? (kA40Ships ? "Install funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series player, an "
-                       "iBasso DX160 or a HiBy M500, or restore the player's own firmware."
-                     : "Install funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player, an iBasso DX160 or a "
-                       "HiBy M500, or restore the player's own firmware.")
+        ? (kA40Ships ? "Install or update funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series "
+                       "player, an iBasso DX160 or a HiBy M500, or restore the player's own firmware."
+                     : "Install or update funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player, an iBasso "
+                       "DX160 or a HiBy M500, or restore the player's own firmware.")
     : kM500Ships
-        ? (kA40Ships ? "Install funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series player or a "
-                       "HiBy M500, or restore the player's own firmware."
-                     : "Install funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player or a HiBy M500, or "
-                       "restore the player's own firmware.")
-    : kDX160Ships ? (kA40Ships ? "Install funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series "
-                               "player or an iBasso DX160, or restore the player's own firmware."
-                             : "Install funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player or an iBasso "
-                               "DX160, or restore the player's own firmware.")
-                : (kA40Ships ? "Install funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series "
-                               "player, or restore the player's own firmware."
-                             : "Install funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player, or restore "
-                               "the player's own firmware.");
+        ? (kA40Ships ? "Install or update funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series "
+                       "player or a HiBy M500, or restore the player's own firmware."
+                     : "Install or update funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player or a HiBy "
+                       "M500, or restore the player's own firmware.")
+    : kDX160Ships
+        ? (kA40Ships ? "Install or update funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series "
+                       "player or an iBasso DX160, or restore the player's own firmware."
+                     : "Install or update funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player or an iBasso "
+                       "DX160, or restore the player's own firmware.")
+        : (kA40Ships ? "Install or update funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series "
+                       "player, or restore the player's own firmware."
+                     : "Install or update funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player, or restore "
+                       "the player's own firmware.");
 const char* const kRerun = "select Retry";
 const char* const kStartOver = "select Cancel, then Retry";
 const char* const kOtherFolder = "select Cancel, then Use another backup folder, then Retry";
@@ -67,7 +68,7 @@ const char* const kRestoreHiby = "choose Restore the player's own firmware, then
 const char* const kRestoreSonyLabel = kA40Ships ? "Restore Sony firmware (NW-A30, NW-A40 and NW-A50 series)"
                                                 : "Restore Sony firmware (NW-A30 and NW-A50 series)";
 const std::string kRestoreSony = std::string("choose Restore the player's own firmware, then ") + kRestoreSonyLabel;
-const char* const kInstallFuneos = "choose Install funeOS";
+const char* const kInstallFuneos = "choose Install or update funeOS";
 const char* const kFromFolder = "Select Use funeOS from a folder, then Retry.";
 const char* const kShotFolder = "C:\\Users\\username\\funeOS backup\\0123456789abcdef";
 const char* const kShotA30 = "C:\\Users\\username\\funeOS backup\\a30-0123456789abcdef0123456789abcdef";
@@ -138,7 +139,8 @@ struct App {
     std::vector<Board> boards;
     std::vector<std::string> offered;
     std::string pick;
-    bool unpicked = false;
+    bool unpicked = false, own_row = false;
+    int row = 0;
     std::vector<std::string> unit_rows;
     int unit_plugged = -1, unit_at = -1;
 };
@@ -330,7 +332,11 @@ public:
 private:
     const Journal& journal() const { return flow_ ? flow_->journal() : empty_; }
 
-    bool reinstall() const { return journal().flow_open() && journal().flow() == "reinstall"; }
+    bool reinstall() const
+    {
+        std::string f = journal().flow_open() ? journal().flow() : "";
+        return f == "reinstall" || f == "update";
+    }
 
     bool wait()
     {
@@ -534,6 +540,9 @@ DWORD WINAPI list_work(void* arg)
                 UnitSeen u = unit_seen(d, g->args.data, "", false, b, b == Board::A30);
                 if (e->text.empty())
                     e->text = u.why;
+                std::string player = u.sure && unit_board(u.kind) == b ? unit_player(u.kind) : "";
+                if (!player.empty() && std::find(e->players.begin(), e->players.end(), player) == e->players.end())
+                    e->players.push_back(player);
                 if (u.sure && unit_board(u.kind) == b &&
                     std::find(e->boards.begin(), e->boards.end(), b) == e->boards.end())
                     e->boards.push_back(b);
@@ -858,7 +867,7 @@ void start()
     InterlockedExchange(&g->report, 0);
     g->waiting = false;
     g->quit = false;
-    g->reinstall = false;
+    g->reinstall = g->reinstall && g->shot != Page::Count;
     EnterCriticalSection(&g->lock);
     g->driver_dev = DriverDev();
     LeaveCriticalSection(&g->lock);
@@ -1055,8 +1064,23 @@ void show_player()
     HWND h = g->pages[(int)Page::Player];
     if (h && g->shown == Page::Player)
         for (const ShownRow& r : rows)
-            if (r.on && IsDlgButtonChecked(h, r.id) == BST_CHECKED)
+            if (r.on && IsDlgButtonChecked(h, r.id) == BST_CHECKED) {
+                g->row = r.id;
                 PostMessageW(g->sheet, WM_NEXTDLGCTL, (WPARAM)GetDlgItem(h, r.id), TRUE);
+            }
+}
+
+void plugged_row(const std::vector<std::string>& players)
+{
+    HWND h = g->pages[(int)Page::Player];
+    if (!h || g->shown != Page::Player || g->own_row || players.size() != 1 ||
+        std::find(g->offered.begin(), g->offered.end(), players[0]) == g->offered.end())
+        return;
+    for (const auto& r : kPlayerRows)
+        if (players[0] == r.player && g->row != r.id) {
+            CheckRadioButton(h, IDC_P1, IDC_P6, r.id);
+            show_player();
+        }
 }
 
 void show_units()
@@ -1138,7 +1162,9 @@ void handle(const Event& e)
         if (!ask_on_page(e.ask)) {
             bool own = e.ask == Ask::OwnSet;
             int got = MessageBoxW(g->sheet, wide(text).c_str(), kCaption,
-                                  own ? MB_YESNO | MB_ICONQUESTION : MB_OKCANCEL | MB_ICONWARNING);
+                                  own                    ? MB_YESNO | MB_ICONQUESTION
+                                  : e.ask == Ask::Again ? MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2
+                                                         : MB_OKCANCEL | MB_ICONWARNING);
             answer(got == (own ? IDYES : IDOK));
             break;
         }
@@ -1171,6 +1197,7 @@ void handle(const Event& e)
             break;
         }
         g->offered = e.players;
+        g->own_row = false;
         show_player();
         navigate(Page::Player);
         break;
@@ -1199,6 +1226,11 @@ void handle(const Event& e)
         if (g->unpicked) {
             g->unpicked = false;
             navigate(Page::Welcome);
+        } else if (r.code == "updated" || r.code == "newest") {
+            st(Page::Done).text = r.text;
+            st(Page::Done).status = r.code == "newest" ? r.state : "";
+            apply(Page::Done);
+            navigate(Page::Done);
         } else if (r.outcome == Outcome::Done && g->mode == "install" && !r.text.empty() && !e.a30) {
             st(Page::Handoff).text = r.text;
             st(Page::Handoff).gate = end_gate(r);
@@ -1256,6 +1288,7 @@ void handle(const Event& e)
         g->boards = e.boards;
         g->list_why = e.text;
         show_boards();
+        plugged_row(e.players);
         buttons(g->shown);
         break;
     }
@@ -1346,6 +1379,7 @@ Page next_from(HWND h, Page p)
         for (const auto& r : kPlayerRows)
             if (IsDlgButtonChecked(h, r.id) == BST_CHECKED)
                 g->pick = r.player;
+        list_end();
         answer(true);
         buttons(p);
         return Page::Count;
@@ -1384,6 +1418,8 @@ void command(HWND h, Page p, int id)
     if (g->shot != Page::Count)
         return;
     std::string dir;
+    if (p == Page::Player && id >= IDC_P1 && id <= IDC_P6 && id != g->row)
+        g->own_row = true;
     switch (id) {
     case IDC_DRIVER:
         if (g->driver_busy)
@@ -1452,7 +1488,7 @@ bool notify(HWND h, Page p, UINT code, LRESULT& r)
             show_player();
         if (p == Page::Unit)
             show_units();
-        if (p == Page::Restore)
+        if (p == Page::Restore || p == Page::Player)
             list_start();
         else if (g->lister)
             SetEvent(g->list_ev);
@@ -1482,6 +1518,9 @@ bool notify(HWND h, Page p, UINT code, LRESULT& r)
         r = to == Page::Count ? -1 : kTemplates[(int)to];
         return true;
     }
+    case PSN_QUERYINITIALFOCUS:
+        r = p == Page::Done ? (LRESULT)GetDlgItem(h, IDC_REPORT) : 0;
+        return true;
     case PSN_QUERYCANCEL:
         r = cancel(p) ? TRUE : FALSE;
         return true;
@@ -1623,6 +1662,18 @@ bool shot_state(const std::string& name)
         {"allow", Page::Prepare, Gate::Allow, gate_text(Gate::Allow, {"1F:2E:3D"}), ""},
         {"android-setup", Page::Prepare, Gate::AndroidSetup, gate_text(Gate::AndroidSetup), ""},
         {"to-recovery", Page::Connect, Gate::ToRecovery, gate_text(Gate::ToRecovery), ""},
+        {"usb-debug", Page::Connect, Gate::UsbDebug, gate_text(Gate::UsbDebug), ""},
+        {"update-checks", Page::Checks, Gate::Wait, fill(kM500Copying, {"31", "76"}),
+         fill(kUpFromTo, {"v0.6.2", "v0.6.3"}) + "\n" + kUpNews +
+             "\n- Lyrics from the microSD card, line by line\n- Fixed no sound after a USB DAC was unplugged\n- Faster "
+             "start"},
+        {"update-write", Page::Unlock, Gate::Wait, kUpInstalling, ""},
+        {"update-done", Page::Done, Gate::None, fill(kA30StartedVersion, {"v0.6.3"}), ""},
+        {"update-same", Page::Done, Gate::None, fill(kUpNewest, {"v0.6.3"}), "Nothing on the player was changed."},
+        {"update-older", Page::Stop, Gate::None, fill(kUpOlder, {"v0.6.3", "v0.6.2"}),
+         "Nothing on the player was changed."},
+        {"update-stuck", Page::Stop, Gate::None, fill(kUpNotDone, {"v0.6.3", "v0.6.2", "Select Retry"}),
+         "funeOS is on the player as before."},
         {"to-fastboot", Page::Restoring, Gate::ToFastboot, gate_text(Gate::ToFastboot), ""},
         {"checks", Page::Checks, Gate::Space, gate_text(Gate::Space, {"6.0", kShotFolder, "2.1", kOtherFolder}), ""},
         {"card-file", Page::Checks, Gate::CardFile, gate_text(Gate::CardFile, {"421"}), ""},
@@ -1652,6 +1703,7 @@ bool shot_state(const std::string& name)
         {"restore-dx160", Page::Restore, Gate::None, "", "", false, false, false, {}, {Board::DX160}},
         {"restore-a105-dx160", Page::Restore, Gate::None, "", "", false, false, false, {}, {Board::A105, Board::DX160}},
         {"download", Page::Download, Gate::A30Entry, gate_text(Gate::A30Entry), ""},
+        {"update-download", Page::Download, Gate::A30Entry, gate_text(Gate::A30Entry), kUpNoDebug},
         {"download-open", Page::Writing, Gate::Wait, fill(kA30Reading, {"12", "26"}), kA30LetGo},
         {"download-driver", Page::Download, Gate::Driver, kDriverDownload, ""},
         {"writing", Page::Writing, Gate::Wait, fill(kA30Writing, {"420", "861"}), ""},
@@ -1784,7 +1836,7 @@ bool shot_state(const std::string& name)
         {"dx160-loader-android", Page::Connect, Gate::DX160Loader,
          gate_text(Gate::DX160Loader, {kDX160PlayHold, kDX160AndroidAdb}), ""},
         {"dx160-loader-funeos", Page::Connect, Gate::DX160Loader,
-         gate_text(Gate::DX160Loader, {kDX160PlayHold, kNoAdbNote}), ""},
+         gate_text(Gate::DX160Loader, {kDX160PlayHold, kNoAdbNote}), kUpNoDebug},
         {"dx160-loader-play", Page::Writing, Gate::DX160Loader, kDX160PlayHold, ""},
         {"dx160-recovery", Page::Connect, Gate::Wait, kDX160Recovery, ""},
         {"dx160-driver", Page::Checks, Gate::Driver, kDriverRk, ""},
@@ -1940,6 +1992,7 @@ bool shot_state(const std::string& name)
         g->a30_end = s.a30;
         g->show_release = s.release;
         g->show_load = s.load;
+        g->reinstall = name.rfind("update-", 0) == 0;
         g->choice = s.choice;
         g->boards = s.boards;
         g->offered = s.players;

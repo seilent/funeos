@@ -833,6 +833,10 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, 
     std::string lost = !space.empty() ? space : "funeOS did not download (" + why + ").";
     if (out.has_latest) {
         out.lines.push_back(fill(kPutsVersion, {out.latest.version}));
+        for (const FeedImage& r : e->rows)
+            if (r.board == kA105Board.board)
+                for (const std::string& l : r.notes)
+                    out.news += "\n- " + l;
         source_lines(feed.origin, {e->version}, out);
     } else {
         out.none = !space.empty() ? lost : fill(kNotDownloaded, {why, in.retry});

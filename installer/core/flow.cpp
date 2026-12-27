@@ -46,11 +46,12 @@ constexpr const char* kRestoringLocked = "The player may be restoring Android. O
 constexpr const char* kBatterySupply = "/sys/class/power_supply/max1704x_battery";
 constexpr uint64_t kBootWaitMs = 600000, kFsckWaitMs = 120000, kWdtResetMs = 60000;
 constexpr uint64_t kModeWaitMs = kFsckWaitMs + kWdtResetMs;
+constexpr const char* kFuneosRuns = "funeos_runs";
 constexpr const char* kSonyLogo = "boot_logo";
 constexpr const char* kSonyLogoFile = "boot_orange.bmp.gz";
 constexpr uint64_t kSonyPartBytes = 8388608, kSonyLogoMax = 36864;
 constexpr unsigned char kSonyLogoEnd[8] = {0x72, 0x96, 0x2e, 0xb8, 0x36, 0x30, 0x2a, 0x00};
-constexpr const char* kA105Kinds[] = {"install", "reinstall", "r1", "r2", "r3", "ra"};
+constexpr const char* kA105Kinds[] = {"install", "reinstall", "update", "r1", "r2", "r3", "ra"};
 
 std::string lowered(std::string s)
 {
@@ -229,10 +230,15 @@ std::string no_serial_text(const UsbDevice& d)
 
 std::string last_close(const Journal& j)
 {
-    for (auto it = j.lines().rbegin(); it != j.lines().rend(); ++it)
-        if (journal_closes(it->first))
-            return it->first == "stop" ? head_word(it->second) : it->first;
-    return "";
+    std::string kind, last;
+    for (const auto& l : j.lines()) {
+        if (l.first == "flow")
+            kind = head_word(l.second);
+        std::string word = l.first == "stop" ? head_word(l.second) : l.first;
+        if (journal_closes(l.first) && word != kFuneosRuns && (kind != "update" || word == "went_back"))
+            last = word;
+    }
+    return last;
 }
 
 std::string copy_refused(const std::string& sc)
@@ -643,7 +649,7 @@ Flow::Step Flow::fail(const std::string& text)
 {
     if (lost() || m5_left(kFbGoneMs))
         return reconnect();
-    if (bound_)
+    if (bound_ && (kind_ != "update" || j_.get("error") != text))
         j_.add("error", text);
     io_.log.line("error: " + text);
     Step s;
@@ -757,6 +763,10 @@ std::string Flow::state_name() const
                          io_.ui.install_funeos() + " again, then " + io_.ui.restore_locked() + "."
                : kind_ == "r1" && j_.has("from_install") ? "The install did not finish."
                                                          : "funeOS is on the player as before.";
+    if (kind_ == "update")
+        return j_.has("done")                  ? kA30StateFuneos
+               : up_tried() && !j_.has("stop") ? kM500StateCopied
+                                               : "funeOS is on the player as before.";
     if (j_.has("handed"))
         return kStateHanded;
     if (flash_done())
@@ -1006,6 +1016,8 @@ Flow::Step Flow::wait_state(const Seen& s)
             return dx_none(s);
         } else if (run_board() == Board::M500) {
             return m5_none(s);
+        } else if (kind_ == "update" && up_at_ && io_.clock.now_ms() + 1 - none_since_ >= kHealthyMs) {
+            return up_unseen();
         } else if (s.others && !own) {
             show(Gate::OtherBoard);
         } else if ((want_ == "r2" || (want_ == "ra" && kind_ == "r2")) &&
@@ -1612,14 +1624,15 @@ bool Flow::begin(const Seen& s, const std::string& mode, Step& w)
     } else if (flow_board() == Board::M500) {
         m5_mode(s.kind == UnitKind::M500Android);
     } else if (want_ == "install") {
-        if (open == "install" || open == "reinstall")
+        if (open == "install" || open == "reinstall" ||
+            (up_open() && (up_tried() || (up_kind_ == "update" && mode == "normal"))))
             kind_ = open;
         else if (s.kind == UnitKind::Funeos && mode != "normal")
             return false;
         else if (s.kind == UnitKind::Fastboot && last_close(j_) == "handed")
             return false;
         else
-            start_flow(s.kind == UnitKind::Funeos ? "reinstall" : "install");
+            start_flow(s.kind == UnitKind::Funeos ? up_kind_ : "install");
     } else if ((want == "r1" || want == "r3") && unlocking) {
         unlock_wait_ = true;
         return false;
@@ -1732,7 +1745,7 @@ void Flow::settle()
 {
     std::string base = base_folder();
     io_.log.add_folder(base);
-    if (j_.folder() != base)
+    if (j_.folder() != base && kind_ != "update")
         j_.set_folder(base);
     std::string sub = j_.get("backup_sub");
     folder_ = sub.empty() ? base : path_join(base, sub);
@@ -1988,6 +2001,12 @@ Flow::Step Flow::dispatch(const Seen& s)
         return m500_step(s);
     if (want_ == "install" && !(io_.a105 && io_.a105->any()))
         return told(Outcome::Failed, "release", io_.a105_why, state_name());
+    if (kind_ == "update" && s.kind == UnitKind::FuneosNoAdb)
+        return up_step(s);
+    if (kind_.empty() && s.kind == UnitKind::FuneosNoAdb && want_ == "install" && !s.dev.iface(0xff, 0x42, 0x01)) {
+        show(Gate::UsbDebug);
+        return again();
+    }
     rec_keys_ = s.kind == UnitKind::FuneosNoAdb && want_ == "install";
     if (rec_keys_) {
         show(Gate::ToRecovery);
@@ -2035,6 +2054,8 @@ Flow::Step Flow::dispatch(const Seen& s)
             bool ran = sh(a, "cat /proc/cmdline", cmdline, rc);
             std::string unread = !ran ? a.error() : "exit " + std::to_string(rc);
             sh_cat(a, run_file("funeos.mode"), mode);
+            if (want_ == "install")
+                fune_ = funeos_read(a);
             a.close();
             if (a.restarted())
                 return session_lost(s);
@@ -2063,8 +2084,14 @@ Flow::Step Flow::dispatch(const Seen& s)
             if (!bind(serial, w))
                 return w;
         }
+        if (want_ == "install" && s.kind == UnitKind::Funeos && fmode == "normal") {
+            Step w;
+            if (!up_choose(w))
+                return w;
+        }
+        bool own = (up_kind_ == "update" && fmode == "normal") || (up_open() && up_tried());
         std::string base = base_folder();
-        if (!base.empty() && holds_other(base, key_, &bad))
+        if (!own && !base.empty() && holds_other(base, key_, &bad))
             return told(Outcome::Stopped, "folder",
                         refusal(base, flow_wrote() ? kFolderOther : kA30OtherFolder, "", bad), state_name());
         Step w;
@@ -2082,6 +2109,8 @@ Flow::Step Flow::dispatch(const Seen& s)
     }
     if (kind_ == "r1" || kind_ == "r2" || kind_ == "r3")
         return restore_dispatch(s);
+    if (kind_ == "update")
+        return up_step(s);
     switch (s.kind) {
     case UnitKind::StockMtp:
         show(after_wipe() ? Gate::AndroidSetup : Gate::Prepare);
@@ -3463,6 +3492,15 @@ Flow::Step Flow::funeos_step(const Seen& s)
     if (mode != "setup" && mode != "normal")
         return mode_hold(a, mode);
     mode_seen(mode);
+    if (mode == "normal" && !flash_done() && !j_.has("handed") && !j_.has("to_fastboot")) {
+        if (!j_.add("stop", kFuneosRuns))
+            return journal_failed();
+        io_.log.line("funeOS already runs on the player: its version decides");
+        kind_.clear();
+        model_checked_ = false;
+        rel_ = io_.a105 && io_.a105->has_latest ? &io_.a105->latest : nullptr;
+        return pin(mw) ? now() : mw;
+    }
     if (!flash_done() && !j_.has("handed")) {
         if (!j_.add("to_fastboot"))
             return journal_failed();

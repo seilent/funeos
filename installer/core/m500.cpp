@@ -1271,9 +1271,9 @@ Flow::Step Flow::m5_funeos(const Seen& s)
         return bounded_wait("m500_seq", kSeqMs, "funeOS is starting.",
                             "funeOS on the player did not report its version in 40 s.");
     wait_done("m500_seq");
-    std::string older = restore ? "" : release_seq_check(m5_.rel, (uint32_t)std::min<uint64_t>(run, UINT32_MAX));
-    if (!older.empty())
-        return m5_stop("older", older);
+    if (!restore && !own_read_ && !j_.has("apply") &&
+        !own_version(funeos_read(a, kM500Rootfs), m5_.rel, "", true, w))
+        return w;
     if (!unit_lock(a, w))
         return w;
     Step r;

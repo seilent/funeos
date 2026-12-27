@@ -508,6 +508,25 @@ Board unit_board(UnitKind k)
     return Board::A105;
 }
 
+std::string unit_player(UnitKind k)
+{
+    switch (unit_board(k)) {
+    case Board::A105:
+        return kA105Board.board;
+    case Board::DX160:
+        return kDX160Board.board;
+    case Board::M500:
+        return kM500Board.board;
+    case Board::A30: {
+        std::string n = unit_kind_name(k);
+        return k == UnitKind::A30Download ? "" : n.substr(0, n.find('-'));
+    }
+    case Board::Any:
+        break;
+    }
+    return "";
+}
+
 Board player_board(const std::string& p)
 {
     if (p == "a105")
@@ -954,9 +973,13 @@ FuneosRead funeos_read(Adb& a, const std::string& root)
 
 Against funeos_against(const FuneosRead& f, uint32_t seq)
 {
-    if (!f.read || !seq)
+    if (!f.seq || !seq)
         return Against::Unread;
-    return f.runs() < seq ? Against::Older : f.runs() == seq ? Against::Same : Against::Newer;
+    if (f.seq >= seq)
+        return f.seq == seq ? Against::Same : Against::Newer;
+    if (!f.read)
+        return Against::Unread;
+    return f.runs() == seq ? Against::Same : f.runs() < seq ? Against::Older : Against::Newer;
 }
 
 UnitStatus unit_status(StatusIo& io)

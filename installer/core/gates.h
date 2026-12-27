@@ -20,6 +20,7 @@ enum class Gate {
     RecMenu,
     ToFastboot,
     ToRecovery,
+    UsbDebug,
     Reconnect,
     PowerOff,
     RestoreUnit,
@@ -81,6 +82,27 @@ extern const char* const kPinMissing;
 extern const char* const kPinNotInFolder;
 extern const char* const kNotDownloaded;
 extern const char* const kPutsVersion;
+extern const char* const kUpFromTo;
+extern const char* const kUpNews;
+extern const char* const kUpNewest;
+extern const char* const kUpAgain;
+extern const char* const kUpNeedsCard;
+extern const char* const kUpNeedsDownload;
+extern const char* const kUpOlder;
+extern const char* const kUpNoDebug;
+extern const char* const kUpOlderPlain;
+extern const char* const kUpRoom;
+extern const char* const kUpRefused;
+extern const char* const kUpInstalling;
+extern const char* const kUpWriting;
+extern const char* const kUpOther;
+extern const char* const kUpNotDone;
+extern const char* const kUpInMenu;
+extern const char* const kUpAndroid;
+extern const char* const kUpLoader;
+extern const char* const kUpUnseen;
+extern const char* const kUpStateAndroid;
+extern const char* const kUpStateMenu;
 extern const char* const kCardCheck;
 extern const char* const kInstalling;
 extern const char* const kCharging;

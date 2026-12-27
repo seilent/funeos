@@ -9,6 +9,7 @@ PICTURES = [
     ("g_to_fastboot", "nav-500-reboot-2.png", [4, 5]),
     ("g_to_recovery", "nav-500-reboot-1.png", [3, 4]),
     ("g_restore_unit", "settings-500-focus-restore.png", [9, 10, 11]),
+    ("g_usb_debug", "settings-500-focus-usbdebug.png", [4, 5]),
     ("handoff", "recovery-500-install.png", [2, 3]),
 ]
 

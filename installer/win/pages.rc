@@ -12,6 +12,8 @@ IDB_G_TO_FASTBOOT BITMAP "res/g_to_fastboot_96.bmp"
 IDB_G_TO_FASTBOOT_192 BITMAP "res/g_to_fastboot_192.bmp"
 IDB_G_TO_RECOVERY BITMAP "res/g_to_recovery_96.bmp"
 IDB_G_TO_RECOVERY_192 BITMAP "res/g_to_recovery_192.bmp"
+IDB_G_USB_DEBUG BITMAP "res/g_usb_debug_96.bmp"
+IDB_G_USB_DEBUG_192 BITMAP "res/g_usb_debug_192.bmp"
 IDB_G_RESTORE_UNIT BITMAP "res/g_restore_unit_96.bmp"
 IDB_G_RESTORE_UNIT_192 BITMAP "res/g_restore_unit_192.bmp"
 IDB_HANDOFF BITMAP "res/handoff_96.bmp"
@@ -47,7 +49,7 @@ END
 PAGE(IDD_WELCOME)
 BEGIN
     LTEXT "", IDC_TEXT, 7, 7, 303, 24, SS_NOPREFIX
-    AUTORADIOBUTTON "Install funeOS", IDC_INSTALL, 7, 38, 303, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Install or update funeOS", IDC_INSTALL, 7, 38, 303, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "Restore the player's own firmware", IDC_RESTORE, 7, 52, 303, 10
     AUTORADIOBUTTON "Save the player's logs", IDC_LOGS, 7, 66, 303, 10
     LTEXT "", IDC_AWAKE, 7, 110, 303, 8

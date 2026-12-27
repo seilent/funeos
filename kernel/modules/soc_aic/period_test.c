@@ -872,7 +872,13 @@ int main(void)
 		failed++;
 		printf("period_test: FAIL 512 frames S24 stereo at 44.1 kHz is not 1451247 ns\n");
 	}
-	rows += 2;
+	if (aic_play_interval_ns(1024, 44100, 8) != 5804988 || aic_play_interval_ns(8192, 384000, 8) != 5333333 ||
+	    aic_play_interval_ns(1024, 44100, 4) != 5804988 || aic_play_interval_ns(1024, 44100, 2) != 11609977 ||
+	    aic_play_interval_ns(512, 44100, 8) != 1451247 || aic_play_interval_ns(256, 44100, 8) != 1000000) {
+		failed++;
+		printf("period_test: FAIL playback is not read at a quarter of a period of 20 ms or more\n");
+	}
+	rows += 3;
 	drain_cases();
 	printf("period_test: %d rows, %d failed, %d drain cases, %d of %d mutants red, %d failed\n", rows, failed, cases,
 	       red, mutants, dfailed);

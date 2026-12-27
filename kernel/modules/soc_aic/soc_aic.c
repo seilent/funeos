@@ -2196,7 +2196,8 @@ static int aic_dma_pcm_hw_params(struct snd_pcm_substream *substream,
 	s->dma_range = buffer_bytes;
 	s->buf_bytes = buffer_bytes;
 	s->frame_bytes = snd_pcm_format_physical_width(params_format(params)) * (int)s->channels / 8;
-	period_ns = aic_period_interval_ns(s->period_frames, aic_dev.rate, s->frame_bytes);
+	period_ns = playback ? aic_play_interval_ns(s->period_frames, aic_dev.rate, s->frame_bytes) :
+			       aic_period_interval_ns(s->period_frames, aic_dev.rate, s->frame_bytes);
 	if (!period_ns) {
 		pr_err("AIC: DMA period of %u bytes at %u Hz is %llu ns, over %u ns\n", s->period_frames,
 		       aic_dev.rate, aic_period_raw_ns(s->period_frames, aic_dev.rate, s->frame_bytes), U32_MAX);

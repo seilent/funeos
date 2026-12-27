@@ -26506,7 +26506,7 @@ void App::style_pull_feed(int64_t now)
             p.dev.push_back(pull_bt_row());
         else if (style_.pull_due())
             for (const BtPage::HRow& h : bt_page_.known())
-                p.dev.push_back({h.path, h.name, bt_.dropping.count(h.path) ? "" : style::cased(h.state)});
+                p.dev.push_back({h.path, h.name, style::cased(pull_known_state(h))});
         if (!menu_pair_.on && style_.pull_due() && pull_bt_up()) {
             if constexpr (!board::kHosted)
                 p.dev.push_back({style::kPullRx, "Receiver", rx_switched() ? "On" : "Off"});
@@ -26654,6 +26654,19 @@ void App::style_pull_row(int64_t now)
         }
         style_bt_known(bt_page_.known_act(d.path));
     }
+}
+
+std::string App::pull_known_state(const BtPage::HRow& h) const
+{
+    bool wired = bt_.role == BtRole::Headphones && jack_wins(), plays = h.state.compare(0, 7, "playing") == 0;
+    std::string next = bt_.last_headset;
+    const BtDevice *last = bt_device(bt_, next), *live = last && last->connected ? last : bt_connected(bt_);
+    if (live)
+        next = live->path;
+    if (wired && !plays && !h.connecting && (h.path == next || h.path == bt_.connect_failed))
+        return player_ && player_->usb_out() ? "usb dac in use" : "jack in use";
+    bool jack = h.state == "jack in use" || h.state == "usb dac in use";
+    return jack || bt_.dropping.count(h.path) ? "" : h.state;
 }
 
 style::PullDev App::pull_bt_row() const
@@ -40266,8 +40279,11 @@ void App::tick_at(int64_t now, bool frame_only)
     if (pick_path_.empty())
         pick_up_ = pick_gone_ = false;
     post_output();
-    if (!style_on() || held(PageId::Bt)) {
-        bt_page_.set_jack_first(!audio_off() && jack_detect_ && output_effective(), player_ && player_->usb_out(), now);
+    bool lists = !style_on() || held(PageId::Bt);
+    if constexpr (board::kStyleUi)
+        lists = lists || style_.pull_due();
+    if (lists) {
+        bt_page_.set_jack_first(jack_wins(), player_ && player_->usb_out(), now);
         bt_page_.set_no_output(player_ && player_->no_output(), now);
     }
     if (eq_waiting_ && eq_wait_at_ < 0) {

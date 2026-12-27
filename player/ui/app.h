@@ -2035,7 +2035,6 @@ public:
         np_.invalidate("shot_link_glyph");
     }
     void shot_toggle_lyrics(int64_t now) { lyrics_toggle_key(now, false); }
-    void shot_bt_jack(int64_t now) { bt_page_.set_jack_first(true, false, now); }
     void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
     void shot_typed(int64_t now, const std::string& text) { toast_.show(now, text, "", false, true); }
     void shot_track_toast(int64_t now, const std::string& artist, const std::string& title)
@@ -3389,6 +3388,8 @@ private:
     void style_pull_row(int64_t now);
     bool pull_bt_up() const { return prefs().bt_radio && (bt_.up || bt_.switching || bt_.stopped); }
     style::PullDev pull_bt_row() const;
+    bool jack_wins() const { return !audio_off() && jack_detect_ && output_effective(); }
+    std::string pull_known_state(const BtPage::HRow& h) const;
     void menu_pair_open(int64_t now);
     void menu_pair_end(int64_t now);
     void menu_pair_step(int64_t now);

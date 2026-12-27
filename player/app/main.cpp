@@ -1670,7 +1670,7 @@ const std::vector<MotionCase>& motion_cases()
         {"pairfail", 10600, {S::Np, 1, true},
          {pull_far, motion_path(2400, 100, 504, 100, 504, 0), motion_path(4600, 100, 312, 100, 312, 0),
           motion_path(7600, 100, 312, 100, 312, 0)}},
-        {"pairjack", 9800, {S::Np, 1, true},
+        {"pairjack", 11400, {S::Np, 1, true},
          {pull_far, motion_path(2400, 100, 504, 100, 504, 0), motion_path(4600, 100, 216, 100, 216, 0)}},
         {"pairnone", 9800, {S::Np, 1, true},
          {pull_far, motion_path(2400, 100, 504, 100, 504, 0), motion_path(5800, 100, 216, 100, 216, 0)}},
@@ -18294,6 +18294,7 @@ std::string fonts_dir();
                         m.pair_failed = has('f') ? path : "";
                         m.connect_target = has('y') || has('h') ? path : "";
                         m.connect_failed = has('z') ? path : "";
+                        m.connect_fails = has('z');
                         m.bonding = has('g') && !has('e') ? path : "";
                         if (has('a')) {
                             BtPcm c;
@@ -18304,6 +18305,8 @@ std::string fonts_dir();
                         }
                         if (phone)
                             m.last_phone = path;
+                        if (has('b'))
+                            m.last_headset = path;
                         if (has('o')) {
                             m = BtModel{};
                             Prefs pr = shot_prefs.get();
@@ -18325,7 +18328,13 @@ std::string fonts_dir();
                             app.bt_event(e, t);
                     };
                     if (name == "pairjack")
-                        acts.push_back({0, [&app](int t) { app.shot_bt_jack(t); }});
+                        for (bool in : {true, false})
+                            acts.push_back({in ? 0 : end + 9400, [&app, &shot_prefs, in](int t) {
+                                                Prefs pr = shot_prefs.get();
+                                                pr.bt_audio = true;
+                                                shot_prefs.set(pr, t);
+                                                app.jack_edge(in ? JackState::In : JackState::Out, t);
+                                            }});
                     acts.push_back({end + 2560, [pair](int t) { pair("p", 0, -1, t); }});
                     acts.push_back({end + 2700, [pair](int t) { pair("ws", 0, -1, t); }});
                     for (const auto& a : pair_acts)
@@ -20257,7 +20266,7 @@ std::string fonts_dir();
                         "pullreceiver: the quick menu pulled to its Bluetooth list with one known phone, Receiver "
                         "tapped at 2400, the list again at 4000 and Pair a device at 5800, 8000 ms; "
                         "pairjack (Now Playing): a found headset tapped at 4600 with the jack in, paired at 6400, its "
-                        "connect fails at 7600, 9800 ms; "
+                        "connect fails at 7600, the plug pulled at 9400, 11400 ms; "
                         "pairopen, pairfound, pairtap, pairphone, pairfail, pairnone, pairshut, pairback, pairoff and "
                         "pairmany (Now Playing, a scripted Bluetooth): the quick menu's full stop, Pair a device at "
                         "2400, then one step back by the heading at 4800; found devices at 3600, 3720 and 5200; one "

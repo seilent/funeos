@@ -188,7 +188,7 @@ trait kUsbRoleRead "/sys/class/switch/otg_state/state"
 trait kUsbRoleSet "/sys/devices/platform/mt_usb/mode"
 trait kUsbCleared 1
 trait kAdbdKick 1
-trait kUsbDac 0
+trait kUsbDac 1
 trait kOutputPortPcm 1
 trait kOutputPortDop 1
 trait kOutputPortOff 0

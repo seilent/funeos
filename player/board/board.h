@@ -12,6 +12,7 @@
 #define FD_READER 1
 #elif defined(FD_BOARD_A105)
 #include "a105.h"
+#define FD_SONYFX 1
 #define FD_PREFETCH 1
 #define FD_DRM 1
 #define FD_GL 1
@@ -39,6 +40,7 @@
 #endif
 #elif defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 #include "a30.h"
+#define FD_SONYFX 1
 #ifndef FD_RESCUE
 #define FD_GL 1
 #endif
@@ -88,6 +90,12 @@ constexpr NvpSet kNvpSets[] = {{"", 0, ""}};
 constexpr const char* kFsckExfat = "";
 constexpr int kFsckId = 0;
 constexpr long kFsckMemKb = 0;
+constexpr int kFxId = 0;
+constexpr double kFxShare = 0;
+constexpr const char* kFxRoot = "";
+constexpr const char* kFxLib = "";
+constexpr const char* kFxSha = "";
+constexpr const char* kFxTables = "";
 constexpr bool kMsgDrm = false;
 constexpr const char* kHoldSwDev = "";
 constexpr const char* kRescueKeyDev = kInputAdcKeys;
@@ -162,6 +170,11 @@ static_assert(!fd::board::kImageNotice, "an image only the PC installer writes g
 static_assert(fd::board::kMem.prefetch > 0, "a prefetch board has a prefetch window");
 #else
 static_assert(fd::board::kMem.prefetch == 0, "a prefetch window needs FD_PREFETCH");
+#endif
+#ifdef FD_SONYFX
+static_assert(fd::board::kFxId > 0 && *fd::board::kFxLib, "an FD_SONYFX board names its effects helper's id and library");
+#else
+static_assert(fd::board::kFxId == 0, "a board without FD_SONYFX names no effects helper");
 #endif
 #ifdef FD_READER
 static_assert(fd::board::kReader, "an FD_READER board turns the reader on");

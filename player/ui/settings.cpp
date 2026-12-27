@@ -60,6 +60,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::EarEq: return "headphone correction before EQ";
     case K::Crossfeed: return "blend left and right on the jack";
     case K::Tube: return "add tube harmonics on the jack";
+    case K::Dsee: return "more treble in MP3 and AAC, shorter battery life";
     case K::Width: return "widen or narrow the stereo on the jack";
     case K::Replaygain: return "even out volume with ReplayGain tags";
     case K::Normalization: return "even out songs with no ReplayGain tags";
@@ -332,6 +333,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Crossfade:
     case Key::Crossfeed:
     case Key::Tube:
+    case Key::Dsee:
     case Key::Width:
     case Key::BtCodec:
     case Key::Brightness:
@@ -490,6 +492,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     row(Key::Crossfeed, "crossfeed", kCrossfeedNames[(int)prefs_.crossfeed], false);
     row(Key::Tube, "tube", kTubeNames[(int)prefs_.tube], false);
     row(Key::Width, "stereo width", prefs_.width == kWidths[0] ? "off" : std::to_string(prefs_.width) + "%", false);
+    if (!host && board::kFxId > 0 && info_.fx)
+        row(Key::Dsee, "dsee hx", !prefs_.dsee ? "off" : info_.fx_failed ? "stopped" : "on", false);
     row(Key::Replaygain, "replaygain", kReplayGainNames[(int)prefs_.replaygain], false);
     row(Key::Normalization, "normalization", kNormalizationNames[(int)prefs_.normalization], false);
     row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
@@ -699,6 +703,8 @@ void SettingsPage::row_words(SRow& r) const
     if (!kUsbWebKept && r.key == Key::UsbMode &&
         (editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : prefs_.usb_mode) == UsbMode::Web)
         r.sub = "only until the next restart";
+    if (r.key == Key::Dsee && prefs_.dsee && (info_.fx_failed || !info_.fx_jack))
+        r.sub = info_.fx_failed ? "turn it off and on again" : "off on Bluetooth headphones";
     r.cut = scrob_named(r.key);
     if (r.swatch || r.cut)
         return;
@@ -707,6 +713,8 @@ void SettingsPage::row_words(SRow& r) const
         r.words.push_back("checking");
     else if (r.key == Key::EjectCard)
         r.words.push_back("ejecting");
+    else if (r.key == Key::Dsee)
+        r.words.push_back("stopped");
     else if (r.key == Key::CopyLogs)
         r.words.push_back("copying");
     else if (r.key == Key::CardState) {
@@ -1338,6 +1346,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Normalization:
     case Key::Crossfeed:
     case Key::Tube:
+    case Key::Dsee:
     case Key::Width:
     case Key::UsbMode:
     case Key::BtCodec:
@@ -1451,6 +1460,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Scrobble:
     case Key::UsbFeedback:
     case Key::DsdOutput:
+    case Key::Dsee:
     case Key::StatusVolume:
     case Key::BtAudio:
     case Key::BtHybrid:
@@ -1570,6 +1580,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.crossfeed;
     case Key::Tube:
         return (int)p.tube;
+    case Key::Dsee:
+        return p.dsee;
     case Key::Width:
         return p.width;
     case Key::Artists:
@@ -1760,6 +1772,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Tube:
         p.tube = (Tube)v;
+        break;
+    case Key::Dsee:
+        p.dsee = v != 0;
         break;
     case Key::Width:
         p.width = v;

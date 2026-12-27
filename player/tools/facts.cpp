@@ -57,6 +57,13 @@ static_assert(board::kFsckId == 0 ||
                    !in_range(board::kFsckId, kSvcUidBase, kSvcUidCount) &&
                    !in_range(board::kFsckId, kSvcUidBase2, kSvcUidCount2)),
               "kFsckId is a uid no other id trait or service range takes");
+static_assert(board::kFxId == 0 ||
+                  (board::kFxId != board::kMtpId && board::kFxId != board::kWebId && board::kFxId != board::kDhcpId &&
+                   board::kFxId != board::kFsckId && board::kFxId != id_of(board::kGlId) &&
+                   board::kFxId != id_of(board::kReadOpenId) &&
+                   !in_range(board::kFxId, kSvcUidBase, kSvcUidCount) &&
+                   !in_range(board::kFxId, kSvcUidBase2, kSvcUidCount2)),
+              "kFxId is a uid no other id trait or service range takes");
 
 }
 
@@ -615,6 +622,7 @@ int values()
     FD_TRAIT(kUserArea)
     FD_TRAIT(kFatClusterCap) FD_TRAIT(kFormatK) FD_TRAIT(kFormatTable) FD_TRAIT(kRecoveryCard) FD_TRAIT(kMkfsExfat)
     FD_TRAIT(kFsckExfat) FD_TRAIT(kFsckId) FD_TRAIT(kFsckMemKb) FD_TRAIT(kUpdateKind)
+    FD_TRAIT(kFxId) FD_TRAIT(kFxShare) FD_TRAIT(kFxRoot) FD_TRAIT(kFxLib) FD_TRAIT(kFxSha) FD_TRAIT(kFxTables)
     FD_TRAIT(kUpdateFile) FD_TRAIT(kSignFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kRecNames)
     FD_TRAIT(kNvpSet) FD_TRAIT(kNvpSets) FD_TRAIT(kImageInstallSeq) FD_TRAIT(kRecoveryCardRw)
     FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName) FD_TRAIT(kPlayerPkg) FD_TRAIT(kPlayerFile) FD_TRAIT(kPlayerKeepData)
@@ -653,6 +661,7 @@ int values()
     macro("FD_PIX16", FD_STR(FD_PIX16));
     macro("FD_PREFETCH", FD_STR(FD_PREFETCH));
     macro("FD_READER", FD_STR(FD_READER));
+    macro("FD_SONYFX", FD_STR(FD_SONYFX));
     printf("type Pix %zu\n", sizeof(Pix));
     printf("type Presenter %s\n", type_name<Presenter>().c_str());
     printf("type Backend %s\n", type_name<Backend>().c_str());
@@ -685,6 +694,7 @@ int values()
     pred("rk", board::kUpdateKind == board::UpdateKind::RkRec);
     pred("screenoffidle", board::kScreenOffIdle);
     pred("setup", board::kSetupForm != board::SetupForm::None);
+    pred("sonyfx", board::kFxId > 0);
     pred("spans", board::kGlUpSpans > 0);
     pred("styleui", board::kStyleUi);
     return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;

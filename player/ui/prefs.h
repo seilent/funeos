@@ -183,6 +183,7 @@ struct Prefs {
     int crossfade_s = (int)(tok::settings_crossfadeDefault >> kFxBits);
     Crossfeed crossfeed = Crossfeed::Off;
     Tube tube = Tube::Off;
+    bool dsee = false;
     int width = kWidths[0];
     Resume resume = Resume::Position;
     bool companion = false;
@@ -221,7 +222,7 @@ struct Prefs {
                output_gain == o.output_gain && led == o.led && led_map == o.led_map && led_levels == o.led_levels &&
                dsd_output == o.dsd_output && jack_output == o.jack_output && balance == o.balance &&
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && normalization == o.normalization && crossfade_s == o.crossfade_s &&
-               crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume &&
+               crossfeed == o.crossfeed && tube == o.tube && dsee == o.dsee && width == o.width && resume == o.resume &&
                companion == o.companion && companion_phone == o.companion_phone && dev_name == o.dev_name &&
                bt_audio == o.bt_audio && bt_hybrid == o.bt_hybrid && bt_radio == o.bt_radio &&
                bt_receiver == o.bt_receiver &&

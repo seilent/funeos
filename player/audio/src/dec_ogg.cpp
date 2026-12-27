@@ -100,6 +100,11 @@ public:
         return got;
     }
     bool seek(uint64_t frame) override { return ov_pcm_seek(&vf_, ogg_int64_t(frame)) == 0; }
+    Lossy lossy() const override
+    {
+        long n = ov_bitrate(const_cast<OggVorbis_File*>(&vf_), -1);
+        return {LossyKind::Vorbis, n > 0 ? uint32_t(n / 1000) : 0};
+    }
 
 private:
     OggVorbis_File vf_{};
@@ -152,6 +157,11 @@ public:
         return got;
     }
     bool seek(uint64_t frame) override { return op_pcm_seek(of_, ogg_int64_t(frame)) == 0; }
+    Lossy lossy() const override
+    {
+        opus_int32 n = op_bitrate(of_, -1);
+        return {LossyKind::Vorbis, n > 0 ? uint32_t(n / 1000) : 0};
+    }
 
 private:
     OggOpusFile* of_ = nullptr;

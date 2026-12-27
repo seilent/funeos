@@ -17,6 +17,13 @@ inline constexpr char kTimedChanged[] = "timed seek changed the stream";
 
 struct SeekData;
 
+enum class LossyKind : int8_t { None = -1, Mp3 = 2, Aac = 3, Vorbis = 11 };
+
+struct Lossy {
+    LossyKind kind = LossyKind::None;
+    uint32_t kbps = 0;
+};
+
 class Decoder {
 public:
     virtual ~Decoder() {}
@@ -34,6 +41,7 @@ public:
     virtual int64_t next_ns() const { return 0; }
     virtual uint32_t held() const { return 0; }
     virtual DecLoad dec_load() const { return DecLoad::Usual; }
+    virtual Lossy lossy() const { return {}; }
     bool dsd() const { return dsd_; }
     uint8_t dsd_mode() const { return dsd_ ? mode_ : 0; }
     void set_mode(uint8_t mode) { mode_ = mode; }

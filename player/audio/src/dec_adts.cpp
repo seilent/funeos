@@ -10,7 +10,11 @@ namespace {
 
 constexpr uint32_t kAdtsHeader = 7;
 constexpr uint32_t kAdtsMax = 8191;
+constexpr uint32_t kAdtsUnit = 1024;
+constexpr int64_t kLookBytes = 60 * 1024;
 constexpr uint32_t kAacOpenUnits = 4;
+
+uint32_t frame_len(const uint8_t* h) { return uint32_t(h[3] & 3) << 11 | uint32_t(h[4]) << 3 | h[5] >> 5; }
 
 class AdtsDecoder : public Decoder {
 public:
@@ -80,8 +84,37 @@ public:
     }
 
     bool seek(uint64_t) override { return false; }
+    Lossy lossy() const override
+    {
+        if (!kbps_)
+            kbps_ = look();
+        return {LossyKind::Aac, kbps_};
+    }
 
 private:
+    uint32_t look() const
+    {
+        StreamSource* ss = dynamic_cast<StreamSource*>(src_);
+        int64_t from = src_->tell(), off = from;
+        uint64_t sum = 0, squares = 0;
+        uint8_t h[kAdtsHeader];
+        while (off + int64_t(kAdtsHeader) <= from + kLookBytes) {
+            if (ss->copy_at(h, kAdtsHeader, off) != int64_t(kAdtsHeader)) {
+                if (ss->ready(kLookBytes) == Ready::Wait)
+                    return 0;
+                break;
+            }
+            uint32_t len = frame_len(h);
+            if (h[0] != 0xff || (h[1] & 0xf6) != 0xf0 || len <= kAdtsHeader)
+                return 0;
+            uint64_t n = len - kAdtsHeader;
+            sum += n;
+            squares += n * n;
+            off += len;
+        }
+        return sum ? uint32_t(squares * 8 * fmt_.rate / (sum * kAdtsUnit) / 1000) : 0;
+    }
+
     bool decode_frame(uint32_t units)
     {
         int16_t* pcm = reinterpret_cast<int16_t*>(pcm_.data());
@@ -121,7 +154,7 @@ private:
                     return false;
                 }
                 uint32_t asc = uint32_t(h[2] & 0xfd) << 2 | h[3] >> 6;
-                uint32_t len = uint32_t(h[3] & 3) << 11 | uint32_t(h[4]) << 3 | h[5] >> 5;
+                uint32_t len = frame_len(h);
                 if ((h[6] & 3) || len <= kAdtsHeader) {
                     err_ = "adts frame header bad";
                     return false;
@@ -160,6 +193,7 @@ private:
     std::vector<uint8_t> frame_;
     std::vector<uint8_t> pcm_;
     uint32_t asc_ = UINT32_MAX;
+    mutable uint32_t kbps_ = 0;
     uint32_t pend_frames_ = 0;
     uint32_t pend_pos_ = 0;
     uint64_t skip_left_ = 0;
@@ -174,7 +208,7 @@ bool adts_asc(const uint8_t* h, uint32_t n, uint8_t asc[2])
 {
     if (n < kAdtsHeader || h[0] != 0xff || (h[1] & 0xf6) != 0xf0 || !(h[1] & 1))
         return false;
-    uint32_t len = uint32_t(h[3] & 3) << 11 | uint32_t(h[4]) << 3 | h[5] >> 5;
+    uint32_t len = frame_len(h);
     if ((h[6] & 3) || len <= kAdtsHeader)
         return false;
     uint32_t aot = (h[2] >> 6) + 1, sfi = (h[2] >> 2) & 15, chan = uint32_t(h[2] & 1) << 2 | h[3] >> 6;

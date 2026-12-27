@@ -822,7 +822,7 @@ for sr in "${srcrows[@]}"; do
     [[ $sf != @* ]] || srcrefs[${sf#@}]=1
 done
 for ss in "${!srcnames[@]}"; do
-    case $ss in lib | con_helper | web_srv | tools | svc_link | svc.* | rec_lib | rec_deny | rescue_src | rescue_lib | cold) ;;
+    case $ss in lib | con_helper | web_srv | fx_prog | tools | svc_link | svc.* | rec_lib | rec_deny | rescue_src | rescue_lib | cold) ;;
         *) [[ -n ${srcrefs[$ss]:-} ]] ||
             { echo "build.sh: player/sources.txt set $ss is read by no build step and no @$ss" >&2; exit 1; } ;;
     esac
@@ -882,6 +882,9 @@ if ((net)); then
     src_set web_srv
     web_srv=("${took[@]}")
 fi
+took=()
+src_take fx_prog
+fx_prog=("${took[@]}")
 src_set tools
 tools=("${took[@]}")
 mapfile -t generic < "$here/generic.txt"
@@ -970,7 +973,7 @@ audio() {
     afl=$aout/$target/fa.flags
     aobjs=()
     for s in eq eqfit loud source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk aac_core dec_caf dec_ogg dec_ape dec_wv dec_dsd alac mp4 caf engine output \
-        queue session state jack resample ratestage pipesink xfeed width tube stretch; do
+        queue session state jack resample ratestage pipesink xfeed width tube stretch fxstage; do
         aobjs+=("$a/fa/$s.o")
     done
     [[ $board == a105 ]] && aobjs+=("$a/fa/jackext.o" "$a/fa/prefetch.o")
@@ -1192,7 +1195,7 @@ compile() {
         -DFD_SIG_NOMARK "$@" -c "$here/sig/sig.cpp"
     nobj+=("$dir/obj/sig1_sig.cpp.o" "${mobj0[@]}")
     local last=() slow
-    for s in "${lib[@]}" "${con_helper[@]}" "${web_srv[@]}" gfx/stb.cpp app/main.cpp "${tools[@]}" "${rescue_only[@]}"; do
+    for s in "${lib[@]}" "${con_helper[@]}" "${web_srv[@]}" "${fx_prog[@]}" gfx/stb.cpp app/main.cpp "${tools[@]}" "${rescue_only[@]}"; do
         local o=$dir/obj/${s//\//_}.o
         local extra=()
         slow=0
@@ -1212,7 +1215,7 @@ compile() {
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
         [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")
         [[ $s == lib/artstore.cpp ]] && extra=("-DFUNEOS_ART_RULES=\"$art_rules\"")
-        [[ $s == lib/seal.cpp || $s == link/webauth.cpp || $s == web/srv/http.cpp ]] && extra=("${mflags[@]}")
+        [[ $s == lib/seal.cpp || $s == link/webauth.cpp || $s == web/srv/http.cpp || $s == fx/lib.cpp ]] && extra=("${mflags[@]}")
         [[ $s == sys/avb.cpp || $s == sys/rkupdate.cpp ]] && extra=("${sflags[@]}")
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
         [[ ($s == ui/* || $s == gfx/*) && " ${rescue_lib[*]} " == *" $s "* ]] &&
@@ -1227,7 +1230,7 @@ compile() {
             o=$dir/obj/ui1_overlay.cpp.o
             pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -DFD_PATH_WRAP -c "$here/$s"
         fi
-        [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == gfx/bgalsyms-a105.cpp || $s == gfx/bgalsyms-dx160.cpp || $s == gfx/bgalsyms-bionic.cpp || $s == gfx/bgalsyms-m500.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/srv/* ]] ||
+        [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == gfx/bgalsyms-a105.cpp || $s == gfx/bgalsyms-dx160.cpp || $s == gfx/bgalsyms-bionic.cpp || $s == gfx/bgalsyms-m500.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/srv/* || $s == fx/lib.cpp || $s == fx/main.cpp ]] ||
             [[ " ${rescue_only[*]} " == *" $s "* ]] && continue
         ((slow)) && last+=("$o") || objs+=("$o")
     done
@@ -1409,6 +1412,7 @@ compile() {
     pool binary "$dir/funeos-mipbench" "$cxx" "$@" "$ob/tools_mipbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,glyph,mip,present,warp,xform}.cpp.o \
         "${kern[@]}" "$ob/core_curves.cpp.o" -lpthread
     pool binary "$dir/funeos-wdt" "$cxx" "$@" "$ob/tools_wdt.cpp.o"
+    ((${#fx_prog[@]})) && pool binary "$dir/funeos-fx" "$cxx" "$@" "$ob"/fx_{lib,main}.cpp.o "${mobj0[@]}" -Wl,--gc-sections -lm
     ((con)) && pool binary "$dir/funeos-con" "$cxx" "$@" "$ob"/con_{proto,trust,exec,helper,main}.cpp.o "${mobj0[@]}" \
         -Wl,--gc-sections
     drain
@@ -1942,6 +1946,7 @@ build_dev() {
             "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench" "$d/funeos-gl" "$d/funeos-gltest" "$d/funeos-glerr"
         ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \
             "$d/funeos-canvastest" "$d/funeos-web"
+        [[ ${pred[sonyfx]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-fx"
         trust_line >> "$d/funeos" && trust_tail "$d/funeos" || { rm -f "${d:?}/funeos"; exit 1; }
         [[ $(python3 "$here/sig/keys.py" --trust "$repo/build/sign" "$d/funeos") == "$trust" ]] || {
             echo "build.sh: $d/funeos is not a $trust build with one trust mark after its strip, removed" >&2

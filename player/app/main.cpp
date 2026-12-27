@@ -90,6 +90,9 @@
 #include "../web/cardfs.h"
 #include "../web/host.h"
 #endif
+#ifdef FD_SONYFX
+#include "../fx/client.h"
+#endif
 #ifdef FD_READER
 #include "../gfx/flow.h"
 #include "../read/helper.h"
@@ -22094,6 +22097,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     std::unique_ptr<fa::NamedSink> named;
     std::unique_ptr<fa::HostVolume> host_vol;
 #endif
+#ifdef FD_SONYFX
+    std::unique_ptr<FxClient> fx;
+#endif
     std::unique_ptr<fa::Engine> engine;
     std::unique_ptr<fa::NullSink> null_sink;
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
@@ -22157,6 +22163,27 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         engine->set_area(board::kUserArea);
         engine->set_out_pace(board::kOutPace);
     }
+#ifdef FD_SONYFX
+    if (engine) {
+        FxPaths fp;
+        fp.root = board::kFxRoot;
+        fp.lib = board::kFxLib;
+        fp.tables = board::kFxTables;
+        fp.run_dir = paths().run;
+        fp.id = board::kFxId;
+        if (FD_DEV_FLAG(dev_dir, "fx/root")) {
+            fp.root = FD_DEV_PATH(dev_dir, "fx/root");
+            fp.lib = FD_DEV_PATH(dev_dir, "fx/library");
+            fp.tables = FD_DEV_PATH(dev_dir, "fx/tables");
+        }
+        fp.exe = fp.root + "/" + kFxName;
+        if (access(fp.exe.c_str(), X_OK) == 0 && access(fp.lib.c_str(), R_OK) == 0 &&
+            access((fp.tables + ".bin").c_str(), R_OK) == 0 && access((fp.tables + ".dcfg").c_str(), R_OK) == 0) {
+            fx = std::make_unique<FxClient>(fp);
+            engine->set_fx_port(fx.get());
+        }
+    }
+#endif
     if (engine && FD_DEV_FLAG(dev_dir, "nostart")) {
         engine->set_start_pace(false);
         log_info("funeos: decode start pacing off (dev/nostart)\n");

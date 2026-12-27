@@ -376,6 +376,12 @@ trait kFsckExfat "/usr/lib/funeos/fsck/fsck.exfat"
 trait kFsckId 1064
 trait kFsckMemKb 16384
 trait kUpdateKind Ap80Iso
+trait kFxId 0
+trait kFxShare 0
+trait kFxRoot ""
+trait kFxLib ""
+trait kFxSha ""
+trait kFxTables ""
 trait kUpdateFile "ap80.upt"
 trait kSignFile "ap80.upt"
 trait kUpdateOther "update.upt"
@@ -433,6 +439,7 @@ macro FD_NET 0
 macro FD_PIX16 -
 macro FD_PREFETCH -
 macro FD_READER -
+macro FD_SONYFX -
 type Pix 4
 type Presenter fd::RotPresenter
 type Backend fd::CpuBackend
@@ -459,5 +466,6 @@ pred rescue 1
 pred rk 0
 pred screenoffidle 0
 pred setup 0
+pred sonyfx 0
 pred spans 0
 pred styleui 0

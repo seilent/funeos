@@ -583,6 +583,8 @@ std::string prefs_text(const Prefs& p)
     kv("crossfade", std::to_string(p.crossfade_s));
     kv("crossfeed", kCrossfeeds[(int)p.crossfeed]);
     kv("tube", kTubes[(int)p.tube]);
+    if (board::kFxId > 0)
+        kv("dseeHx", p.dsee ? "on" : "off");
     kv("stereoWidth", p.width == kWidths[0] ? "off" : std::to_string(p.width));
     kv("companion", p.companion ? "on" : "off");
     kv("scrobble", scrobble_word(p.scrobble));
@@ -1057,6 +1059,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             for (int i = 0; i <= fa::kXfeedPresets; i++)
                 if (v == kCrossfeeds[i])
                     p.crossfeed = (Crossfeed)i;
+        } else if (k == "dseeHx") {
+            if (v == "on" || v == "off")
+                p.dsee = v == "on";
         } else if (k == "tube") {
             for (int i = 0; i <= fa::kTubeDrives; i++)
                 if (v == kTubes[i])

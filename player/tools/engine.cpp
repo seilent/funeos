@@ -13,6 +13,8 @@
 #include "../audio/src/eq.h"
 #include "../audio/src/filterrow.h"
 #include "../audio/src/format.h"
+#include "../audio/src/fxport.h"
+#include "../audio/src/fxstage.h"
 #include "../audio/src/jack.h"
 #include "../audio/src/live.h"
 #include "../audio/src/loud.h"

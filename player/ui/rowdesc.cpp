@@ -182,6 +182,11 @@ RowDesc desc(K k, BtRole role)
                      {"OFF", "DEFAULT", "CHU MOY", "JAN MEIER"});
     case K::Tube:
         return words("tube", kind::choice, true, {"off", "low", "mid", "high"}, {"OFF", "LOW", "MID", "HIGH"});
+    case K::Dsee: {
+        RowDesc d = words("dseeHx", kind::toggle, true, toggle, toggle_words);
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::Width: {
         std::vector<std::string> v, w;
         for (int n : kWidths) {
@@ -469,6 +474,7 @@ bool web_row(K k)
     case K::Eq:
     case K::Crossfeed:
     case K::Tube:
+    case K::Dsee:
     case K::Width:
     case K::Replaygain:
     case K::Normalization:

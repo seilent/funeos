@@ -20,6 +20,7 @@
 #include "../../lib/util.h"
 #include "decoder.h"
 #include "filterrow.h"
+#include "fxstage.h"
 #include "seekidx.h"
 #include "thread.h"
 
@@ -1189,7 +1190,7 @@ int Engine::cpu_need() const
             return 100;
         need = std::max(need, eq_need(!dac, pipe_codec(), eq_cap_rate(k), eq_cap_dsd(k), eq, l == DecLoad::Usual));
     }
-    return need;
+    return std::min(100, need + int(fx_need_.load(std::memory_order_relaxed)));
 }
 
 void Engine::set_eq(EqSet* set, EqOut out)
@@ -1980,6 +1981,13 @@ void Engine::decode_loop()
     uint64_t stage_at = 0;
     bool stage_eof = false;
     int64_t stage_n = 0;
+    std::unique_ptr<FxStage> fx;
+    FxFacts fx_want, fx_now;
+    const RecHeader *fx_plain = nullptr, *fx_before = nullptr;
+    PcmFormat fx_fmt;
+    bool fx_flows = false, fx_late = false;
+    uint32_t fx_seen = 0;
+    bool fx_dead = false;
     std::string next_path;
     bool end_pending = false;
     uint32_t floor_gen = 1;
@@ -1994,6 +2002,7 @@ void Engine::decode_loop()
         uint32_t rate, speed;
         bool dead;
         uint8_t mode;
+        bool fresh = false;
     } hist[32] = {};
     uint32_t hn = 0;
     struct DecFlags {
@@ -2091,6 +2100,12 @@ void Engine::decode_loop()
         delete c.keys;
     };
     auto drop = [&](uint32_t lo, uint32_t hi, bool flush, int value = 0, bool unquiet = false) {
+        fx_flows = false;
+        fx_plain = nullptr;
+        if (fx && flush)
+            fx->flush();
+        else if (fx)
+            fx->drop(lo, hi);
         OutputCmd c{OutputCmd::Drop, lo, hi, flush, value};
         c.unquiet = unquiet;
         bool lane = fd::board::kHybrid && live_tok && live_mix;
@@ -2218,7 +2233,17 @@ void Engine::decode_loop()
         if constexpr (fd::board::kHybrid)
             memcpy(r->eqb_mix, eqb_mix, sizeof eqb_mix);
     };
-    auto put = [&](RecHeader* r) {
+    auto count_put = [&](const RecHeader& r) {
+        if (wrote || r.kind != REC_DATA || !r.frames || (r.fmt.pad & kLiveFlag))
+            return;
+        reach += r.frames;
+        uint64_t need = uint64_t(sink_period_ns_.load(std::memory_order_relaxed)) * r.fmt.rate;
+        if (reach >= (need + 999999999) / 1000000000) {
+            dry = 0;
+            wrote = true;
+        }
+    };
+    auto put = [&](RecHeader* r, bool counted = false) {
         if (r->frames) {
             uint64_t rb = uint64_t(r->fmt.rate) * frame_bytes(r->fmt);
             if (rb != ring_rate) {
@@ -2236,14 +2261,8 @@ void Engine::decode_loop()
         split_put(dec_split_);
         if (r->kind == REC_DATA)
             ring_put_ += r->frames * frame_bytes(r->fmt);
-        if (!wrote && r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag)) {
-            reach += r->frames;
-            uint64_t need = uint64_t(sink_period_ns_.load(std::memory_order_relaxed)) * r->fmt.rate;
-            if (reach >= (need + 999999999) / 1000000000) {
-                dry = 0;
-                wrote = true;
-            }
-        }
+        if (!counted)
+            count_put(*r);
         if (put_due && r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag) &&
             int32_t(r->gen - put_gen) >= 0) {
             ui_floor_.store(slow_ok ? start_level(r->fmt) : UINT32_MAX, std::memory_order_release);
@@ -2253,6 +2272,22 @@ void Engine::decode_loop()
         if (void (*fn)(const RecHeader&) = record_fn_.load())
             fn(*r);
         dec_w_.worked();
+    };
+    auto commit = [&](RecHeader* r) {
+        bool flows = fx_flows && one_stream(fx_fmt, r->fmt);
+        fx_flows = true;
+        fx_fmt = r->fmt;
+        if (!fx || !fx->owns(r)) {
+            put(r);
+            fx_before = flows ? fx_plain : nullptr;
+            fx_plain = r;
+            return;
+        }
+        count_put(*r);
+        if (flows && fx_plain && !fx->active())
+            fx->prime(fx_before, fx_plain);
+        fx_plain = nullptr;
+        fx->put(fx_now, flows);
     };
     auto push_dec_out = [&](OutputCmd::Type t) {
         OutputCmd c{t, 0, 0, false, 0};
@@ -2291,7 +2326,29 @@ void Engine::decode_loop()
         push_dec_out(OutputCmd::Unstall);
         event(EngineEvent::BufferingEnd, stall_key);
     };
+    const std::function<void(RecHeader*)> fx_commit = [&](RecHeader* r) { put(r, true); };
+    auto fx_turn = [&](bool drain) {
+        if (!fx || !fx->active())
+            return FxStep::Idle;
+        FxStep s = fx->step(ring_, drain, nice, fx_commit);
+        if (s == FxStep::Answer)
+            dec_w_.wait(WakeCmd, fx->until(), cmd_ready, fx->fd());
+        else if (s == FxStep::Room)
+            room_wait(ring_.room_need(fx->room()), ring_rate, batch_on());
+        else if (s == FxStep::Failed)
+            fx_dead = true;
+        return s;
+    };
+    auto fx_empty = [&]() {
+        while (fx && !fx_dead && !cmd_ready() && fx_turn(true) != FxStep::Idle) {
+        }
+        return !fx || fx_dead || (!fx->holds() && fx->free());
+    };
     auto write_gap = [&]() {
+        if (!fx_empty())
+            return false;
+        fx_flows = false;
+        fx_plain = nullptr;
         RecHeader* r = ring_.reserve(0);
         if (!r)
             return false;
@@ -2622,9 +2679,38 @@ void Engine::decode_loop()
         DecLoad l = sp != kStretchUnity ? DecLoad::Heavy : dec->dec_load();
         put_need(need_dec_, need_key(dec->format(), measured && l == DecLoad::Light ? DecLoad::Usual : l));
     };
+    auto fx_facts = [&]() {
+        FxFacts w;
+        if (!fx_port_ || !fx_on_.load(std::memory_order_acquire) || fx_failed_.load(std::memory_order_relaxed) || !dec ||
+            dec->dsd() || speed != kStretchUnity || !dac_route() || !FxStage::fits(dec->format()))
+            return w;
+        Lossy l = dec->lossy();
+        if (l.kind == LossyKind::None)
+            return w;
+        const PcmFormat& f = dec->format();
+        StreamSource* s = ra->current_stream();
+        if (!l.kbps && dec->length() && !(s && s->start_frame())) {
+            int64_t n = s ? s->size() : ra->current() ? ra->current()->size() : 0;
+            l.kbps = n > 0 ? uint32_t(uint64_t(n) * 8 * f.rate / dec->length() / 1000) : 0;
+        }
+        w.rate = f.rate;
+        w.codec = l.kbps ? int32_t(l.kind) : -1;
+        w.kbps = l.kbps ? int32_t(l.kbps * 2 / f.channels) : -1;
+        return w;
+    };
+    auto fx_set = [&](const FxFacts& w) {
+        fx_want = w;
+        put_need(fx_need_, w.on() ? uint32_t(std::ceil(fd::board::kFxShare)) : 0);
+    };
+    auto fx_wait = [&]() {
+        StreamSource* s = dec ? ra->current_stream() : nullptr;
+        fx_late = fx_want.on() && s && s->timed();
+    };
     auto begin_track = [&](uint32_t i, uint64_t at, bool announced) {
         pace.end_track();
         wrote = false;
+        if (!tail && at)
+            fx_flows = false;
         reach = at;
         cur = i;
         gen = next_gen++;
@@ -2643,10 +2729,12 @@ void Engine::decode_loop()
                 fprintf(stderr, "funeos: loudness: no K filter at %u Hz\n", dec->format().rate);
         }
         hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec ? dec->format().rate : 0, queue[i].speed, false,
-                               dec ? dec->dsd_mode() : uint8_t(0)};
+                               dec ? dec->dsd_mode() : uint8_t(0), announced};
         frame = at;
         stall_key = key_of(i);
         stage_open(i, at);
+        fx_set(fx_facts());
+        fx_wait();
         if (dec)
             need_put(speed, ls.m.on());
     };
@@ -3434,6 +3522,44 @@ void Engine::decode_loop()
                 dec->route(!on, codec_seen);
             if (tail)
                 tail->route(!on, codec_seen);
+            fx_set(fx_facts());
+            fx_wait();
+        }
+        if (uint32_t n = fx_seq_.load(std::memory_order_acquire); fx_dead || fx_seen != n) {
+            if (fx_dead)
+                fprintf(stderr, "funeos: sound effects stopped: %s\n", fx->why().c_str());
+            fx_failed_.store(fx_dead, std::memory_order_relaxed);
+            note_event();
+            bool ends = fx && (fx_dead || !fx_on_.load(std::memory_order_relaxed)), cut = ends && fx->active();
+            if (ends)
+                fx->off();
+            fx_seen = n;
+            fx_dead = false;
+            FxFacts w = fx_facts();
+            if (dec && !held && (cut || (w != fx_want && !(fx_late && w.on())))) {
+                uint32_t fl = floor_gen;
+                drop_tail();
+                flush_all(true);
+                while (flushes() != flush_sent() && !quit_)
+                    sleep_us(1000);
+                PlayPos p = play_pos();
+                Hist* h = p.gen >= fl ? find_hist(p.gen) : nullptr;
+                uint64_t to = p.frame;
+                bool first = false;
+                if (!h) {
+                    for (Hist& x : hist)
+                        if (x.gen >= fl && !x.dead && (!h || x.gen < h->gen))
+                            h = &x;
+                    to = h ? h->at : 0;
+                    first = h && h->fresh;
+                }
+                if (h && h->track < queue.size())
+                    open_track(h->track, to, h->rate, first);
+                else
+                    open_track(cur, 0, 0, false);
+                continue;
+            }
+            fx_set(w);
         }
         if (pending.on && !dec && !held && (!live_tok || live_mix)) {
             Pending pd = pending;
@@ -3467,6 +3593,8 @@ void Engine::decode_loop()
             gap_due = false;
             wait_gen = waits ? next_gen - 1 : 0;
         }
+        if (fx_turn(end_pending || !dec) != FxStep::Idle)
+            continue;
         ahead_.store(cur + 1 < queue.size() ? uint32_t(queue.size() - cur - 1) : 0);
         cmd_done_.store(done, std::memory_order_release);
         read_kib_ = uint32_t((ra_.bytes_read() + xra_.bytes_read()) >> 10);
@@ -3510,6 +3638,7 @@ void Engine::decode_loop()
         }
         if (!dec) {
             put_need(need_dec_, 0);
+            put_need(fx_need_, 0);
             name_dec(nullptr);
             if (ra->pump()) {
                 dec_w_.worked();
@@ -3572,6 +3701,12 @@ void Engine::decode_loop()
                 }
             }
         }
+        if (!tail)
+            fx_now = fx_want;
+        bool fx_use = fx_now.on() || (fx && fx->active());
+        if (fx_use && !fx)
+            fx = std::make_unique<FxStage>(*fx_port_);
+        uint32_t ob = fx_use ? uint32_t(f.channels) * 4 : fb;
         uint32_t rec = st ? kChunkBytes * kStretchUnity / speed / fb : frames;
         StreamSource* cs = ra->current_stream();
         if (cs && !ending) {
@@ -3597,8 +3732,13 @@ void Engine::decode_loop()
                 stream_wait([&]() { return cmd_ready() || cs->ready(need_b) != Ready::Wait; });
                 continue;
             }
+            if (fx_late) {
+                fx_late = false;
+                fx_set(fx_facts());
+                continue;
+            }
         }
-        uint64_t rate = uint64_t(f.rate) * fb;
+        uint64_t rate = uint64_t(f.rate) * ob;
         uint32_t mark = refill_mark(rate);
         uint32_t cap = ring_.capacity();
         bool turned = rate == ring_rate && ring_.passed(turn_at);
@@ -3609,7 +3749,7 @@ void Engine::decode_loop()
         uint64_t nice_rate = turned ? rate : std::max(rate, rate != ring_rate ? ring_rate : turn_from);
         uint32_t nice_mark = refill_mark(nice_rate);
         uint32_t high = pace.phase == StartPace::Phase::Off ? 0 : start_high(rate, speed);
-        if (!high || !slow_ok)
+        if (!high || !slow_ok || fx_use)
             pace.arm(false);
         uint32_t put_new = ring_put_ - pace.put;
         uint32_t filled =
@@ -3652,7 +3792,8 @@ void Engine::decode_loop()
         bool batch = batch_on();
         int64_t ahead_ns = int64_t(double(dec->next_ns()) * kDecodeAhead) -
                            int64_t(uint64_t(dec->held()) * 1000000000 / f.rate * kStretchUnity / speed);
-        uint32_t need = std::max(batch && turned ? early_mark(mark, rate, ahead_ns) : 0u, ring_.room_need(rec * fb));
+        uint32_t least = ring_.room_need(fx_use ? rec * ob + FxStage::kRecBytes + FxStage::kRoomRecs * 64 : rec * fb);
+        uint32_t need = std::max(batch && turned ? early_mark(mark, rate, ahead_ns) : 0u, least);
         if (!refill && !ring_.has_room(need)) {
             if (ra->pump())
                 dec_w_.worked();
@@ -3663,7 +3804,7 @@ void Engine::decode_loop()
         refill = true;
         if (batch && slow_ok && nice == 10 && !dec->held() && dec->next_ns() > 0)
             set_nice(-5);
-        RecHeader* r = ring_.reserve(rec * fb);
+        RecHeader* r = !fx_use ? ring_.reserve(rec * fb) : ring_.has_room(least) ? fx->own(rec * fb) : nullptr;
         if (!r) {
             if (ra->pump()) {
                 dec_w_.worked();
@@ -3776,12 +3917,12 @@ void Engine::decode_loop()
                 r->frames = m;
                 r->gain_q = gain_q;
                 r->tube = tube_k;
-                set_eqb(r, dec->eq_load());
+                set_eqb(r, dec->eq_load() + (fx_now.on() ? fd::board::kFxShare : 0));
                 r->start_frame = at;
                 r->stream = gen_stream;
                 r->fresh = gen_fresh;
                 r->speed = uint16_t(speed);
-                put(r);
+                commit(r);
                 if (pace.measuring())
                     pace.committed(ring_.head() - r->size, ring_put_ - m * fb, cpu_now() - pace.from,
                                    int64_t(m) * 1000000000 / f.rate * speed / kStretchUnity);
@@ -3848,12 +3989,12 @@ void Engine::decode_loop()
                 r->frames = m;
                 r->gain_q = kXfadeGain;
                 r->tube = std::min(tail_tube, tube_k);
-                set_eqb(r, dec->eq_load());
+                set_eqb(r, dec->eq_load() + (fx_now.on() ? fd::board::kFxShare : 0));
                 r->start_frame = frame;
                 r->stream = gen_stream;
                 r->fresh = gen_fresh;
                 r->speed = kStretchUnity;
-                put(r);
+                commit(r);
                 frame += m;
             }
             open_track(cur + 1, 0, 0, true);
@@ -3870,12 +4011,12 @@ void Engine::decode_loop()
         r->frames = uint32_t(n);
         r->gain_q = mixed ? kXfadeGain : gain_q;
         r->tube = mixed ? std::min(tail_tube, tube_k) : tube_k;
-        set_eqb(r, dec->eq_load());
+        set_eqb(r, dec->eq_load() + (fx_now.on() ? fd::board::kFxShare : 0));
         r->start_frame = frame;
         r->stream = gen_stream;
         r->fresh = gen_fresh;
         r->speed = kStretchUnity;
-        put(r);
+        commit(r);
         if (pace.measuring())
             pace.committed(ring_.head() - r->size, ring_put_ - uint32_t(n) * fb, cpu_now() - pace.from,
                            n * 1000000000 / f.rate);

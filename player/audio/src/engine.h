@@ -13,6 +13,7 @@
 #include "../../core/monocond.h"
 #include "eq.h"
 #include "format.h"
+#include "fxport.h"
 #include "jack.h"
 #include "live.h"
 #include "loud.h"
@@ -456,6 +457,15 @@ public:
     void set_tap_ch(int ch) { tap_ch_ = ch; }
     void set_dop(bool on) { dop_ = on && fd::board::kDop; }
     void set_crossfade(uint32_t ms) { xfade_ms_ = ms; }
+    void set_fx_port(FxPort* p) { fx_port_ = p; }
+    bool has_fx() const { return fx_port_ != nullptr; }
+    void set_fx(bool on)
+    {
+        fx_on_.store(on, std::memory_order_relaxed);
+        fx_seq_.fetch_add(1, std::memory_order_release);
+        dec_w_.wake_all();
+    }
+    bool fx_failed() const { return fx_failed_.load(std::memory_order_relaxed); }
     void set_sink_request(const SinkRequest& req)
     {
         req_period_ = req.period;
@@ -1044,6 +1054,9 @@ private:
     std::atomic<uint32_t> last_end_{0};
     std::atomic<uint32_t> cmd_done_{0};
     std::atomic<uint32_t> xfade_ms_{0};
+    FxPort* fx_port_ = nullptr;
+    std::atomic<bool> fx_on_{false}, fx_failed_{false};
+    std::atomic<uint32_t> fx_seq_{0}, fx_need_{0};
     std::atomic<bool> fading_{false};
     std::atomic<int> xfeed_want_{0};
     std::atomic<int> width_want_{kWidthOff};

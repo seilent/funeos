@@ -31,6 +31,9 @@ audio/src/eq.h
 audio/src/eqfit.cpp
 audio/src/filterrow.h
 audio/src/format.h
+audio/src/fxport.h
+audio/src/fxstage.cpp
+audio/src/fxstage.h
 audio/src/jack.h
 audio/src/live.h
 audio/src/loud.cpp

@@ -378,6 +378,12 @@ trait kFsckExfat "/usr/lib/funeos/fsck/fsck.exfat"
 trait kFsckId 1064
 trait kFsckMemKb 0
 trait kUpdateKind NwRec
+trait kFxId 1066
+trait kFxShare 11.3
+trait kFxRoot "/usr/libexec/funeos-fx"
+trait kFxLib "/usr/lib/funeos/fx/libSoundServiceFw.so"
+trait kFxSha "2f4110acb2175c09c3cba62cda0cc7f588169bf8a434a53157e5668819806204"
+trait kFxTables "/usr/lib/funeos/fx/DseeAi_HP_ICX1291"
 trait kUpdateFile "a50.upg"
 trait kSignFile "a50.upg"
 trait kUpdateOther ""
@@ -479,6 +485,7 @@ macro FD_NET 1
 macro FD_PIX16 -
 macro FD_PREFETCH -
 macro FD_READER -
+macro FD_SONYFX 1
 type Pix 4
 type Presenter fd::FbGlPresenter
 type Backend fd::GlBackend
@@ -505,5 +512,6 @@ pred rescue 1
 pred rk 0
 pred screenoffidle 1
 pred setup 1
+pred sonyfx 1
 pred spans 1
 pred styleui 0

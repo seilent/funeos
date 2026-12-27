@@ -150,6 +150,11 @@ public:
     }
 
     uint64_t end_slack() const override { return std::max<uint64_t>(slack_, vbri_ ? spf_ : 0); }
+    Lossy lossy() const override
+    {
+        uint64_t n = uint64_t(frames_) * spf_;
+        return {LossyKind::Mp3, bytes_ && n ? uint32_t(uint64_t(bytes_) * 8 * fmt_.rate / n / 1000) : uint32_t(br_ / 1000)};
+    }
 
     bool seek(uint64_t frame) override
     {

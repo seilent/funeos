@@ -18,6 +18,9 @@ rm all player/app/main.cpp
 /usr/libexec/funeos-web/funeos-web kWebPeers!=0 player/web/host.h
 /usr/libexec/funeos-web - player/board/a30.h
 /usr/bin/funeos-gl kBackend=Gl player/app/main.cpp
+/usr/libexec/funeos-fx - player/board/a30.h
+/usr/lib/funeos/fx/libSoundServiceFw.so - player/board/a30.h
+/usr/lib/funeos/fx/DseeAi_HP_ICX1291 - player/board/a30.h
 /usr/libexec/funeos-data kSetupForm=Format player/app/main.cpp
 /sbin/mke2fs kSetupForm!=None player/sys/setup.h
 /sbin/mkdosfs kMkfs=/sbin/mkdosfs player/board/v1.h

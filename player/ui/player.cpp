@@ -824,6 +824,21 @@ void Player::set_tube(Tube t)
         session_.regain();
 }
 
+void Player::set_dsee(bool on)
+{
+    if (on == dsee_ || !has_fx())
+        return;
+    dsee_ = on;
+    eng_->set_fx(on);
+    log_event("funeos: dsee hx %s\n", on ? "on" : "off");
+}
+
+bool Player::take_fx_failed()
+{
+    bool was = std::exchange(fx_told_, fx_failed());
+    return fx_told_ && !was;
+}
+
 static_assert(kWidths[0] == fa::kWidthOff, "STEREO WIDTH OFF and the engine bypass differ");
 
 void Player::set_width(int percent)

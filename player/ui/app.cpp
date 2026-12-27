@@ -22722,6 +22722,9 @@ SettingsInfo App::settings_info() const
     i.full_scale = player_ && player_->has_full_scale();
     i.no_output = player_ && player_->no_output();
     i.nos = player_ ? player_->has_nos() : board::kNosFilter >= 0;
+    i.fx = player_ && player_->has_fx();
+    i.fx_failed = player_ && player_->fx_failed();
+    i.fx_jack = !player_ || player_->fx_jack();
     i.led = led_ok_;
     i.charge = charge_ok_;
     i.speed = speed_ok_;
@@ -27498,6 +27501,12 @@ void App::style_set_feed()
                                (s.key == K::Rescan && card_mounted()));
             if (acts)
                 style_toggle(r, s.key);
+            if (s.key == K::Dsee && s.value == "stopped") {
+                r.toggle = false;
+                r.n = 0;
+                r.pos = -1;
+                r.picks = true;
+            }
             rows.push_back(std::move(r));
         }
         m.gen++;
@@ -38549,6 +38558,7 @@ void App::player_prefs(const Prefs& p)
     player_->set_crossfade(p.crossfade_s);
     player_->set_crossfeed(p.crossfeed);
     player_->set_tube(p.tube);
+    player_->set_dsee(p.dsee);
     player_->set_width(p.width);
     player_->set_play_through(p.play_through);
 }
@@ -39626,6 +39636,8 @@ void App::poll_player(int64_t now)
     through_gone = through_gone || !unread.empty();
     if (player_->take_jack_out() && !(toast_.visible(now) && toast_.artist() == "no headphones"))
         toast_.show(now, "no headphones", "plug them in to play");
+    if (player_->take_fx_failed())
+        toast_.show(now, "dsee hx", "stopped");
     bool playing = player_->playing();
     if (playing && !was_playing_) {
         bt_want(false);

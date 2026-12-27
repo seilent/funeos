@@ -115,6 +115,17 @@ public:
         return done;
     }
 
+    Lossy lossy() const override
+    {
+        if (alac_)
+            return {};
+        uint64_t sum = uint64_t(info_.stsz.fixed) * info_.stsz.count;
+        for (uint16_t n : info_.sizes16)
+            sum += n;
+        for (uint32_t n : info_.sizes32)
+            sum += n;
+        return {LossyKind::Aac, length_ ? uint32_t(sum * 8 * fmt_.rate / length_ / 1000) : 0};
+    }
     uint64_t end_slack() const override { return samples_.pos() < samples_.count() ? 0 : packet_frames_; }
 
     bool seek(uint64_t frame) override

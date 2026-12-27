@@ -311,6 +311,11 @@ public:
     void set_crossfade(int seconds);
     void set_crossfeed(Crossfeed c);
     void set_tube(Tube t);
+    void set_dsee(bool on);
+    bool has_fx() const { return eng_ && eng_->has_fx(); }
+    bool fx_failed() const { return eng_ && eng_->fx_failed(); }
+    bool take_fx_failed();
+    bool fx_jack() const { return !eng_ || eng_->next_dac(); }
     void set_width(int percent);
     void set_screen_off(bool off)
     {
@@ -851,6 +856,7 @@ private:
     Normalization level_ = Normalization::Off;
     int32_t set_gain_[2] = {kLevelStart[0], kLevelStart[1]};
     Tube tube_ = Tube::Off;
+    bool dsee_ = false, fx_told_ = false;
     int xfade_s_ = 0;
     std::thread eq_th_;
     std::mutex eq_mu_;

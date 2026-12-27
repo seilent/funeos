@@ -150,6 +150,7 @@ const std::vector<DataKey>& data_keys()
         {"crossfade", U},
         {"crossfeed", U, false, true},
         {"tube", U, false, true},
+        {"dseeHx", U, true},
         {"stereoWidth", U, false, false, true},
         {"companion", S},
         {"scrobble", U},

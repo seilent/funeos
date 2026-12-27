@@ -621,6 +621,7 @@ public:
     void set_shelf(std::shared_ptr<const ShelfList> s);
     bool keep(ArtSource s, const uint32_t* px);
     bool keeps(bool area);
+    bool book_room(uint64_t id, long need) { return cover_room("book picture", id, need, nullptr, true); }
     bool take_push(PushDone& out);
     void import(const std::string& id, const std::string& ref, const std::string& name, std::vector<uint8_t>&& bytes);
     bool take_import(ImportDone& out);
@@ -1198,12 +1199,16 @@ private:
     std::shared_ptr<const Snapshot> area_lib_in_;
     std::shared_ptr<const ShelfList> shelf_;
     bool kept_size(const ArtSource& s, const Job& j, bool show, bool ahead);
-    struct KeptWrite {
-        uint64_t id = 0, seq = 0;
-        std::vector<uint8_t> data;
+    struct KeptWrites {
+        struct Row {
+            uint64_t id = 0, n = 0;
+            std::vector<uint8_t> data;
+        };
+        std::mutex mu;
+        std::vector<Row> rows;
+        uint64_t next = 0;
     };
-    void kept_trim();
-    std::vector<KeptWrite> kept_writes_;
+    std::shared_ptr<KeptWrites> kept_writes_ = std::make_shared<KeptWrites>();
     AreaSweep area_sweep_;
     uint64_t area_bytes_ = 0;
     bool area_over_ = *board::kUserArea != 0;

@@ -181,6 +181,7 @@ public:
     bool warm_owed(WarmBy by) const;
     static constexpr int64_t rest_spent() { return 0; }
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
+    bool layer_kept(uint16_t layer, uint32_t version) const;
     static constexpr bool layer_stands(uint16_t, Rect, uint32_t, uint32_t) { return false; }
     static constexpr bool cpu_draws() { return true; }
     bool layer_rows(uint16_t layer, uint32_t version, int y0, int y1) const;

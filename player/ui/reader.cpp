@@ -539,6 +539,7 @@ void BookReader::finish(int64_t now)
     for (Held& h : stack_)
         h = Held{};
     img_all_ = {};
+    take_image();
     firsts_ = counts_ = nullptr;
     depth_ = 0;
     mark_ = 0;
@@ -614,7 +615,7 @@ void ReaderPage::close()
     want_ = -1;
     seek_item_ = seek_row_ = kReadNone;
     seek_mark_ = false;
-    pic_at_ = 0;
+    pic_at_ = pic_gap_ = 0;
     bad_pics_.clear();
     if (fly_.id && pic_ask_)
         pic_ask_(DecodeAsk{DecodeFor::Book});
@@ -1358,6 +1359,10 @@ bool ReaderPage::make(int s)
         fprintf(stderr, "funeos: book %016llx: picture %u not drawn, method %u, %u bytes\n",
                 (unsigned long long)src_->key(), (unsigned)fly_.entry, (unsigned)e.method, (unsigned)e.usize);
         pic_bad();
+    } else if (e.method == 8 &&
+               !pic_room_(fly_.id, ground_need_kb(l.pic[i].w, l.pic[i].h, true) + (long)(e.usize >> 10))) {
+        pic_later();
+        return true;
     } else if (e.method == 8) {
         src_->image(gen_, fly_.entry);
     } else {
@@ -1385,7 +1390,7 @@ void ReaderPage::pic_send(std::vector<uint8_t> bytes)
     a.src.size = (int64_t)bytes_;
     a.w = p.w;
     a.h = p.h;
-    a.need = ground_need_kb(p.w, p.h, true) + (long)(bytes.size() >> 10);
+    a.need = ground_need_kb(p.w, p.h, true);
     a.bytes = std::move(bytes);
     pic_ask_(std::move(a));
 }
@@ -1441,7 +1446,7 @@ void ReaderPage::pic_land(std::shared_ptr<const Image> img)
         return;
     sl.got |= 1u << f.i;
     sl.pic[f.i] = std::move(img);
-    if (!sl.laid || !sl.blank)
+    if (!sl.laid || !sl.blank || (f.slot != shown_ && sl.got + 1 != 1u << src_->laid(f.slot).pics))
         return;
     sl.blank = false;
     sl.pics = ++sl.ver;
@@ -1459,6 +1464,15 @@ void ReaderPage::drop_pics(int s)
         return;
     std::fill(std::begin(sl.pic), std::end(sl.pic), nullptr);
     sl.bare = true;
+}
+
+void ReaderPage::refill(int s)
+{
+    Slot& sl = slot_[s];
+    if (!std::exchange(sl.bare, false))
+        return;
+    sl.again = sl.blank = true;
+    sl.got = 0;
 }
 
 void ReaderPage::draw_pics(Canvas& c, int s, int ox, int oy)

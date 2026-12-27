@@ -8870,9 +8870,12 @@ bool ArtService::kept_size(const ArtSource& s, const Job& j, bool show, bool ahe
     ImageT<X888, Rows> big;
     std::vector<uint8_t> b;
     int from = kept_from(area_file(s.path));
-    auto w = std::find_if(kept_writes_.begin(), kept_writes_.end(), [&](const KeptWrite& x) { return x.id == s.id; });
-    if (w != kept_writes_.end())
-        b = w->data;
+    {
+        std::lock_guard<std::mutex> l(kept_writes_->mu);
+        for (const KeptWrites::Row& r : kept_writes_->rows)
+            if (r.id == s.id)
+                b = r.data;
+    }
     if (j.px > from ||
         (b.empty() && !read_file(thumb_path(thumb_root(s), from, s.id), b, kThumbHead + (size_t)from * from * 4)) ||
         !thumb_decode(b, s, from, big))
@@ -8898,16 +8901,6 @@ bool ArtService::kept_size(const ArtSource& s, const Job& j, bool show, bool ahe
     thumb_image(rot.data(), j.px, res.img);
     post(std::move(res));
     return true;
-}
-
-void ArtService::kept_trim()
-{
-    if (kept_writes_.empty())
-        return;
-    uint64_t below = persist_->done_below();
-    kept_writes_.erase(std::remove_if(kept_writes_.begin(), kept_writes_.end(),
-                                      [below](const KeptWrite& x) { return x.seq < below; }),
-                       kept_writes_.end());
 }
 
 bool ArtService::keeps(bool area)
@@ -9429,15 +9422,23 @@ int ArtService::write_thumbs(const ArtSource& src, const Thumbs& th, bool skip, 
         else
             batch_.wrote(enc.size());
         bool hold = persist_ && src.kept && th.px[i] == kept_from(area);
-        if (hold)
-            kept_writes_.push_back({src.id, 0, enc});
-        uint64_t seq = 0;
+        uint64_t n = 0;
+        if (hold) {
+            std::lock_guard<std::mutex> l(kept_writes_->mu);
+            n = ++kept_writes_->next;
+            kept_writes_->rows.push_back({src.id, n, enc});
+        }
         if (persist_)
-            seq = persist_->write(path, std::move(enc), tmp, 0644, WriteForm::Fresh);
+            persist_->write(path, std::move(enc), tmp, 0644, WriteForm::Fresh);
         else
             write_atomic(path, enc.data(), enc.size(), tmp, 0644, WriteForm::Fresh);
         if (hold)
-            kept_writes_.back().seq = seq;
+            persist_->call([k = kept_writes_, n] {
+                std::lock_guard<std::mutex> l(k->mu);
+                k->rows.erase(std::remove_if(k->rows.begin(), k->rows.end(),
+                                             [n](const KeptWrites::Row& r) { return r.n == n; }),
+                              k->rows.end());
+            });
     }
     uint64_t cap = 0;
     if (!area)
@@ -10524,7 +10525,6 @@ void ArtService::run()
         } else if (task == 12) {
             run_write(tw);
         }
-        kept_trim();
         if (task && log_ && log_->opened() != finds_at_)
             photo_finds();
         if (task && log_ && log_->opened() != lfinds_at_ && named_ok_ && !naming_)

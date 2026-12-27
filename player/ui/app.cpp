@@ -30931,6 +30931,8 @@ void App::read_tick(int64_t now)
         bool still = calm && !lock_shown_ && !po_ && !saver_.visible(now) && !boot_logo_shown() &&
                      (style_on() || !animating(false));
         int t = read_.target(), sh = read_.shown();
+        if (!style_on() && read_.bare(t) && !read_kept(t) && read_.want() == t)
+            read_.refill(t);
         bool idle = listed || !read_.laid(t) || read_ready(t);
         bool worked = still && (here || read_push_ || listed) && read_.work(idle);
         read_news(now);
@@ -30949,7 +30951,8 @@ void App::read_tick(int64_t now)
             read_seen_ver_ = read_.ver(sh);
         }
         for (int s = 0; s < kReadSlots; s++)
-            if (s != sh && read_.laid(s) && read_whole(s))
+            if (s != sh && s != read_.want() && read_.laid(s) &&
+                (read_kept(s) || (s == (sh + 2) % kReadSlots && read_whole(s))))
                 read_.drop_pics(s);
         if (read_push_ && calm && over_ == Over::None && read_.ready() && read_whole(sh)) {
             if (phase_ == Phase::Home) {
@@ -31055,7 +31058,16 @@ fx App::read_dots_top() const { return content_bottom() - std_u((tok::edge + tok
 
 bool App::read_whole(int s) const
 {
-    return !read_.filling(s) && backend_.layer_whole((uint16_t)(kReadPage0 + s), read_.ver(s));
+    if constexpr (board::kReader)
+        return !read_.filling(s) && backend_.layer_whole((uint16_t)(kReadPage0 + s), read_.ver(s));
+    return false;
+}
+
+bool App::read_kept(int s) const
+{
+    if constexpr (board::kReader)
+        return !read_.filling(s) && backend_.layer_kept((uint16_t)(kReadPage0 + s), read_.ver(s));
+    return false;
 }
 
 uint32_t App::read_shown_ver() const

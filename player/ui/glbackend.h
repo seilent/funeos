@@ -887,6 +887,7 @@ public:
     bool held(int key, uint32_t layer, uint32_t version) const;
     bool whole(int key, uint32_t layer) const;
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
+    bool layer_kept(uint16_t layer, uint32_t version) const { return gpu_ready() && layer_whole(layer, version); }
     bool layer_stands(uint16_t layer, Rect at, uint32_t gen, uint32_t rows_gen) const;
     bool stand_take(uint16_t layer, Rect at);
     bool layer_rows(uint16_t layer, uint32_t version, int y0, int y1) const;

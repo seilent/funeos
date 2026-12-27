@@ -1855,7 +1855,8 @@ public:
             a->set_shade(NowPlaying::backdrop_shade(), NowPlaying::backdrop_folded(), palette(dark_scheme()).bg);
         if constexpr (board::kReader)
             if (a)
-                read_.set_pics([a](DecodeAsk k) { a->decode(std::move(k)); });
+                read_.set_pics([a](DecodeAsk k) { a->decode(std::move(k)); },
+                               [a](uint64_t id, long need) { return a->book_room(id, need); });
     }
     void set_ahead(bool on) { ahead_on_ = on; }
     void set_row_request(bool on) { row_on_ = on; }
@@ -3481,6 +3482,7 @@ private:
     void read_give(int64_t now);
     void read_warm(int64_t now);
     bool read_whole(int slot) const;
+    bool read_kept(int slot) const;
     uint32_t read_shown_ver() const;
     bool read_ready(int slot) const;
     bool read_frames() const;

@@ -141,12 +141,18 @@ public:
     }
     void set_source(BookReader* r) { src_ = r; }
     void set_give(std::function<void()> g) { give_ = std::move(g); }
-    void set_pics(std::function<void(DecodeAsk)> ask) { pic_ask_ = std::move(ask); }
+    void set_pics(std::function<void(DecodeAsk)> ask, std::function<bool(uint64_t, long)> room)
+    {
+        pic_ask_ = std::move(ask);
+        pic_room_ = std::move(room);
+    }
     void picture(const DecodeDone& d);
     void drop_pics(int slot);
+    void refill(int slot);
     int64_t pic_left() const;
     bool lacks(int slot) const;
     bool filling(int slot) const;
+    bool bare(int slot) const { return laid(slot) && slot_[slot].bare; }
     void set_edge_hit(bool hit) { edge_hit_ = hit; }
     bool can_open() const { return src_ && src_->run(); }
     void open(const std::string& path, uint64_t size, int64_t mtime);
@@ -288,6 +294,7 @@ private:
     BookReader* src_ = nullptr;
     std::function<void()> give_;
     std::function<void(DecodeAsk)> pic_ask_;
+    std::function<bool(uint64_t, long)> pic_room_;
     Fly fly_;
     uint64_t pic_id_ = 0;
     int64_t pic_at_ = 0, pic_gap_ = 0;

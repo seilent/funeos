@@ -554,31 +554,57 @@ double eq_loudness(const EqRateRow& row, double preamp_db)
     return std::isfinite(l) ? l : preamp_db;
 }
 
+static bool cancels(const EqBand& a, const EqBand& b)
+{
+    bool rbj = a.type == BandType::Peak || a.type == BandType::LowShelf || a.type == BandType::HighShelf;
+    return rbj && a.type == b.type && a.gain != 0 && a.gain == -b.gain && a.freq == b.freq && a.q == b.q && a.q > 0;
+}
+
+static uint32_t identity_pairs(const EqProfile& p, uint32_t ok)
+{
+    uint32_t drop = 0;
+    for (int i = 0; i < kEqSetBands; i++)
+        for (int j = i + 1; (ok >> i & 1) && !(drop >> i & 1) && j < kEqSetBands; j++)
+            if ((ok >> j & 1) && !(drop >> j & 1) && cancels(p.bands[i], p.bands[j]))
+                drop |= 1u << i | 1u << j;
+    return drop;
+}
+
 static bool build_rows(const EqProfile* p, EqRateRow* rows, int16_t& loud_n)
 {
     bool active = false;
     int32_t pre = p && p->preamp != 0 ? db_to_q(p->preamp) : 1 << kCoefFrac;
+    EqRateRow loud{};
     for (int r = 0; r < kEqRates; r++) {
         EqRateRow& row = rows[r];
         row.rate = kEqRateList[r];
         row.count = 0;
         row.preamp_q = pre;
+        if (row.rate == kLoudRate)
+            loud = row;
         if (!p)
             continue;
+        BiquadQ qs[kEqSetBands];
+        uint32_t ok = 0;
         for (int i = 0; i < kEqSetBands; i++) {
             const EqBand& b = p->bands[i];
             BiquadCoef c;
-            BiquadQ q;
-            if (design_biquad(b, row.rate, c) && quantize_biquad(c, q, 2 * 3.14159265358979323846 * b.freq / row.rate)) {
-                q.slot = uint8_t(i);
-                row.bq[row.count++] = q;
+            if (design_biquad(b, row.rate, c) && quantize_biquad(c, qs[i], 2 * 3.14159265358979323846 * b.freq / row.rate)) {
+                qs[i].slot = uint8_t(i);
+                ok |= 1u << i;
             }
+        }
+        uint32_t keep = ok & ~identity_pairs(*p, ok);
+        for (int i = 0; i < kEqSetBands; i++) {
+            if (row.rate == kLoudRate && (ok >> i & 1))
+                loud.bq[loud.count++] = qs[i];
+            if (keep >> i & 1)
+                row.bq[row.count++] = qs[i];
         }
         if (row.count)
             active = true;
     }
-    const EqRateRow* lr = std::find_if(rows, rows + kEqRates, [](const EqRateRow& r) { return r.rate == kLoudRate; });
-    loud_n = p ? int16_t(lround(std::clamp(-2 * eq_loudness(*lr, p->preamp), -510.0, 510.0))) : 0;
+    loud_n = p ? int16_t(lround(std::clamp(-2 * eq_loudness(loud, p->preamp), -510.0, 510.0))) : 0;
     return active || pre != (1 << kCoefFrac);
 }
 
@@ -680,22 +706,30 @@ struct Coef {
     int32_t k0, k1, k2, k3, k4;
 };
 
-template <EqAcc A>
+template <bool Same, EqAcc A>
 __attribute__((always_inline)) static inline int64_t direct_sum(const Coef& k, int32_t x, int32_t x1, int32_t x2,
                                                                 int32_t y1, int32_t y2, uint32_t err)
 {
     if constexpr (A == EqAcc::Two) {
         int64_t f = int64_t(err) + int64_t(k.k0) * x + int64_t(k.k2) * x2;
         int64_t g = int64_t(k.k4) * y2;
-        f += int64_t(k.k1) * x1;
-        g += int64_t(k.k3) * y1;
+        if constexpr (Same)
+            f += int64_t(k.k1) * (x1 - y1);
+        else {
+            f += int64_t(k.k1) * x1;
+            g += int64_t(k.k3) * y1;
+        }
         return f - g;
     } else {
         int64_t t = int64_t(k.k0) * x;
         t += int64_t(k.k2) * x2;
         t -= int64_t(k.k4) * y2;
-        t += int64_t(k.k1) * x1;
-        t -= int64_t(k.k3) * y1;
+        if constexpr (Same)
+            t += int64_t(k.k1) * (x1 - y1);
+        else {
+            t += int64_t(k.k1) * x1;
+            t -= int64_t(k.k3) * y1;
+        }
         return t + err;
     }
 }
@@ -747,7 +781,7 @@ __attribute__((always_inline)) static inline int32_t step_out(int64_t t, uint32_
         return hi_clamp<F>(t);
 }
 
-template <int F, EqAcc A>
+template <int F, bool Same, EqAcc A>
 __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* st, int32_t* p, uint32_t frames,
                                                  uint32_t stride)
 {
@@ -757,8 +791,8 @@ __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* st, 
     uint32_t i = 0;
     for (; i + 2 <= frames; i += 2, p += 2 * stride) {
         int32_t u = p[0], w = p[stride];
-        int32_t a = step_out<F, A>(direct_sum<A>(k, u, x1, x2, y1, y2, err), err);
-        int32_t b = step_out<F, A>(direct_sum<A>(k, w, u, x1, a, y1, err), err);
+        int32_t a = step_out<F, A>(direct_sum<Same, A>(k, u, x1, x2, y1, y2, err), err);
+        int32_t b = step_out<F, A>(direct_sum<Same, A>(k, w, u, x1, a, y1, err), err);
         p[0] = a;
         p[stride] = b;
         x2 = u;
@@ -768,7 +802,7 @@ __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* st, 
     }
     if (i < frames) {
         int32_t x = *p;
-        int32_t y = step_out<F, A>(direct_sum<A>(k, x, x1, x2, y1, y2, err), err);
+        int32_t y = step_out<F, A>(direct_sum<Same, A>(k, x, x1, x2, y1, y2, err), err);
         *p = y;
         x2 = x1;
         x1 = x;
@@ -782,7 +816,7 @@ __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* st, 
     st[4] = int32_t(err);
 }
 
-template <int F, bool P>
+template <int F, bool Same, bool P>
 __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* sl, int32_t* sr, int32_t* p, uint32_t frames,
                                                  int32_t pre)
 {
@@ -796,8 +830,8 @@ __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* sl, 
             l = clamp_sig((int64_t(l) * pre) >> kCoefFrac);
             r = clamp_sig((int64_t(r) * pre) >> kCoefFrac);
         }
-        int32_t ly = step_out<F, EqAcc::Two>(direct_sum<EqAcc::Two>(k, l, lx1, lx2, ly1, ly2, le), le);
-        int32_t ry = step_out<F, EqAcc::Two>(direct_sum<EqAcc::Two>(k, r, rx1, rx2, ry1, ry2, re), re);
+        int32_t ly = step_out<F, EqAcc::Two>(direct_sum<Same, EqAcc::Two>(k, l, lx1, lx2, ly1, ly2, le), le);
+        int32_t ry = step_out<F, EqAcc::Two>(direct_sum<Same, EqAcc::Two>(k, r, rx1, rx2, ry1, ry2, re), re);
         p[0] = ly;
         p[1] = ry;
         lx2 = lx1;
@@ -896,7 +930,7 @@ __attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* sl, i
     sr[4] = int32_t(re);
 }
 
-template <int F, EqAcc A>
+template <int F, bool Same, EqAcc A>
 __attribute__((always_inline)) static inline void direct_band(const BiquadQ& q, EqState& st, int32_t* p,
                                                               uint32_t frames, uint32_t channels, int32_t pre)
 {
@@ -905,14 +939,14 @@ __attribute__((always_inline)) static inline void direct_band(const BiquadQ& q, 
             int32_t* l = st.s[q.slot][0];
             int32_t* r = st.s[q.slot][1];
             if (pre != kUnityGain)
-                direct_run<F, true>(q, l, r, p, frames, pre);
+                direct_run<F, Same, true>(q, l, r, p, frames, pre);
             else
-                direct_run<F, false>(q, l, r, p, frames, pre);
+                direct_run<F, Same, false>(q, l, r, p, frames, pre);
             return;
         }
     }
     for (uint32_t ch = 0; ch < channels; ch++)
-        direct_run<F, A>(q, st.s[q.slot][ch], p + ch, frames, channels);
+        direct_run<F, Same, A>(q, st.s[q.slot][ch], p + ch, frames, channels);
 }
 
 template <int S, EqAcc A>
@@ -947,10 +981,15 @@ __attribute__((always_inline)) static inline void run_row(const EqRateRow& row, 
             const BiquadQ& q = row.bq[b];
             int32_t g = b ? kUnityGain : pre;
             if (!q.delta) {
-                if (q.shift == kCoefFrac)
-                    direct_band<kCoefFrac, A>(q, st, p, n, channels, g);
+                bool same = q.k[1] == q.k[3];
+                if (q.shift == kCoefFrac && same)
+                    direct_band<kCoefFrac, true, A>(q, st, p, n, channels, g);
+                else if (q.shift == kCoefFrac)
+                    direct_band<kCoefFrac, false, A>(q, st, p, n, channels, g);
+                else if (same)
+                    direct_band<kCoefFrac - 1, true, A>(q, st, p, n, channels, g);
                 else
-                    direct_band<kCoefFrac - 1, A>(q, st, p, n, channels, g);
+                    direct_band<kCoefFrac - 1, false, A>(q, st, p, n, channels, g);
                 continue;
             }
             switch (q.shift) {

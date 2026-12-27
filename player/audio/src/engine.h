@@ -885,6 +885,7 @@ private:
     std::atomic<EqSet*> eq_next_[kEqOuts] = {};
     EqSet* eq_out_[kEqOuts] = {};
 
+    static constexpr size_t kLineRoom = 2 * kSplitDelay;
     int32_t* work_ = nullptr;
     uint8_t* outbuf_ = nullptr;
     uint8_t* hist_ = nullptr;

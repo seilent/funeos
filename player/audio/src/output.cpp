@@ -32,6 +32,8 @@ constexpr uint32_t kDrainLeft = 32768;
 constexpr int kVolTickMs = 20;
 constexpr int64_t kLpQuietNs = 1000000000;
 static_assert(!fd::board::kLpaLong || kLpQuietNs < int64_t(fd::board::kLpaNoStepMs) * 1000000);
+static_assert(!fd::board::kLpaLong || fd::board::kPcmRateMax < 352800,
+              "a block the long buffer hands back is made again, and its delay line has moved on by then");
 constexpr uint32_t kLevelDues = 8;
 static_assert(!fd::board::kHybrid || fd::board::kVolumeRamp,
               "two levels write N in one step, so a board that mixes needs a codec that ramps its own volume writes");
@@ -206,6 +208,32 @@ inline uint32_t lane_peak(uint32_t peak, int32_t gain, uint32_t margin)
 }
 
 inline int32_t lane_gain(int32_t a, int32_t b) { return int32_t((int64_t(a) * b) >> kCoefFrac); }
+
+void line_bytes(const int32_t* w, uint32_t samples, uint8_t* out, OutFormat of)
+{
+    if (of == OutFormat::S16) {
+        int16_t* o = reinterpret_cast<int16_t*>(out);
+        for (uint32_t i = 0; i < samples; i++)
+            o[i] = int16_t(sat((int64_t(w[i]) + (1 << 11)) >> 12, -32768, 32767));
+    } else if (of == OutFormat::S24) {
+        int32_t* o = reinterpret_cast<int32_t*>(out);
+        for (uint32_t i = 0; i < samples; i++)
+            o[i] = sat((int64_t(w[i]) + 8) >> 4, -(1 << 23), (1 << 23) - 1);
+    } else {
+        int32_t* o = reinterpret_cast<int32_t*>(out);
+        for (uint32_t i = 0; i < samples; i++)
+            o[i] = int32_t(uint32_t(sat(w[i], -(1 << 27), (1 << 27) - 1)) << 4);
+    }
+}
+
+template <typename T>
+T* delay_ahead(T* buf, size_t n, T* line, size_t d)
+{
+    T* p = buf - d;
+    memcpy(p, line, d * sizeof(T));
+    memcpy(line, p + n, d * sizeof(T));
+    return p;
+}
 
 }
 
@@ -712,10 +740,12 @@ void Engine::output_loop()
     uint8_t row_codec = pipe_codec_.load(std::memory_order_relaxed);
     EqState eqst;
     EqSplitState* eqsp = eq_split_;
+    bool line_due = false, line_cut = false;
     auto eq_restart = [&]() {
         eq_reset(eqst);
         if (eqsp)
             eq_reset(*eqsp);
+        line_due = line_cut = false;
     };
     eq_restart();
     uint32_t eq_slots = 0, eq_lows = 0;
@@ -2160,6 +2190,22 @@ void Engine::output_loop()
             gain_run(to[0], w, frames * ch);
     };
 
+    auto line_fill = [&]() {
+        uint32_t ch = info.channels, m = std::min(kSplitDelay, hist_count);
+        uint32_t at = (hist_head + kHistFrames - m) % kHistFrames;
+        int32_t* l = eqsp->line + size_t(kSplitDelay - m) * ch;
+        line_cut = false;
+        memset(eqsp->line, 0, sizeof eqsp->line);
+        for (uint32_t i = 0; i < m; i++, at = (at + 1) % kHistFrames)
+            memcpy(l + size_t(i) * ch, hist_in_ + size_t(at) * ch, ch * sizeof(int32_t));
+        if (m)
+            tb_block(l, m);
+        int32_t pre = row ? eq_preamp(*row, ch) : kUnityGain;
+        if (pre != kUnityGain)
+            gain_run(pre, l, m * ch);
+        line_bytes(eqsp->line, kSplitDelay * ch, eqsp->bytes, info.format);
+    };
+
     auto write_block = [&](uint32_t frames, bool bypass) -> uint32_t {
         if (!frames || stuck)
             return 0;
@@ -2170,6 +2216,11 @@ void Engine::output_loop()
         uint32_t ch = info.channels;
         uint32_t samples = frames * ch;
         int32_t* w = work_;
+        uint8_t* out = outbuf_;
+        bool shift = !dop && eq_split_rate(orate);
+        if (shift && line_cut)
+            line_fill();
+        line_due = line_due || shift;
         if (!dop)
             keep_input(bypass ? nullptr : w, frames);
         uint32_t mixed = 0;
@@ -2196,13 +2247,23 @@ void Engine::output_loop()
                 bool ramp = pre_cur >= 0 && pre_cur < pre;
                 if (ramp)
                     gain_ramp(pre_cur, pre, w, frames, ch);
+                else if (shift && pre != kUnityGain)
+                    gain_run(pre, w, samples);
                 pre_cur = pre;
-                eq_run(*row, eqst, eqsp, w, frames, ch, ramp ? kUnityGain : pre);
-            } else if (pre_cur >= 0 && !dop) {
-                if (pre_cur < kUnityGain)
-                    gain_ramp(pre_cur, kUnityGain, w, frames, ch);
-                pre_cur = -1;
+                if (shift && !eq_split(*row, ch))
+                    w = delay_ahead(w, samples, eqsp->line, size_t(kSplitDelay) * ch);
+                eq_run(*row, eqst, eqsp, w, frames, ch, ramp || shift ? kUnityGain : pre);
+            } else {
+                if (pre_cur >= 0 && !dop) {
+                    if (pre_cur < kUnityGain)
+                        gain_ramp(pre_cur, kUnityGain, w, frames, ch);
+                    pre_cur = -1;
+                }
+                if (shift)
+                    w = delay_ahead(w, samples, eqsp->line, size_t(kSplitDelay) * ch);
             }
+            if (shift)
+                line_bytes(eqsp->line, kSplitDelay * ch, eqsp->bytes, info.format);
             wd_block(w, frames);
             xf_block(w, frames);
             if (tapping) {
@@ -2229,19 +2290,25 @@ void Engine::output_loop()
                 for (uint32_t i = 0; i < samples; i++)
                     o[i] = int32_t(uint32_t(sat(w[i], -(1 << 27), (1 << 27) - 1)) << 4);
             }
-        } else if (gain_on && !dop) {
-            usb_g[0] = usb_g[1] = kUnityGain;
+        } else {
+            if (gain_on && !dop)
+                usb_g[0] = usb_g[1] = kUnityGain;
+            if (shift) {
+                size_t fb = size_t(ch) * out_bytes(info.format);
+                out = delay_ahead(outbuf_, size_t(frames) * fb, eqsp->bytes, kSplitDelay * fb);
+                out_work(eqsp->bytes, kSplitDelay * ch, eqsp->line);
+            }
         }
         if (quiet && quiet_left && !mixed) {
             for (uint32_t i = 0; i < frames; i++) {
                 int64_t g = quiet_left > i ? int64_t(quiet_left - i) * 32768 / quiet_len : 0;
                 size_t k = size_t(i) * ch;
                 if (info.format == OutFormat::S16) {
-                    int16_t* o = reinterpret_cast<int16_t*>(outbuf_) + k;
+                    int16_t* o = reinterpret_cast<int16_t*>(out) + k;
                     for (uint32_t c = 0; c < ch; c++)
                         o[c] = int16_t(o[c] * g >> 15);
                 } else {
-                    int32_t* o = reinterpret_cast<int32_t*>(outbuf_) + k;
+                    int32_t* o = reinterpret_cast<int32_t*>(out) + k;
                     for (uint32_t c = 0; c < ch; c++)
                         o[c] = int32_t(int64_t(o[c]) * g >> 15);
                 }
@@ -2249,9 +2316,9 @@ void Engine::output_loop()
             quiet_left -= std::min(quiet_left, frames);
         }
         if (silent_ && dop)
-            std::fill(reinterpret_cast<int32_t*>(outbuf_), reinterpret_cast<int32_t*>(outbuf_) + samples, idle_word());
+            std::fill(reinterpret_cast<int32_t*>(out), reinterpret_cast<int32_t*>(out) + samples, idle_word());
         else if (silent_)
-            memset(outbuf_, 0, size_t(samples) * out_bytes(info.format));
+            memset(out, 0, size_t(samples) * out_bytes(info.format));
         if (!fade_at && !lng) {
             if constexpr (fd::board::kHybrid)
                 if (lv_dues)
@@ -2262,7 +2329,7 @@ void Engine::output_loop()
             cost.set(StartCost::Dsp, cost_cpu0, cost_wall0);
         if (warm_log)
             warm_line(true);
-        uint32_t took = send(outbuf_, frames);
+        uint32_t took = send(out, frames);
         if (lng)
             frames = took;
         else if (took < frames)
@@ -2275,7 +2342,7 @@ void Engine::output_loop()
             timed(EngineEvent::Reopened, reopen_from, mono_ns());
             reopen_from = 0;
         }
-        keep_history(outbuf_, frames);
+        keep_history(out, frames);
         usb_hist[0] = gain_on && !bypass && !dop ? usb_g[0] : kUnityGain;
         usb_hist[1] = gain_on && !bypass && !dop ? usb_g[1] : kUnityGain;
         if constexpr (fd::board::kHybrid)
@@ -2325,6 +2392,7 @@ void Engine::output_loop()
         n = std::min(n, hist_count);
         hist_head = (hist_head + kHistFrames - n) % kHistFrames;
         hist_count -= n;
+        line_cut = true;
     };
 
     auto rerender = [&](uint32_t n) {
@@ -2337,6 +2405,7 @@ void Engine::output_loop()
             memcpy(live_in_, work_, size_t(keep) * ch * sizeof(int32_t));
         cut_history(n);
         eq_restart();
+        line_cut = true;
         pre_cur = -1;
         xf_restart();
         tb_restart();
@@ -2362,6 +2431,15 @@ void Engine::output_loop()
         }
         memcpy(work_, live_in_, size_t(keep) * ch * sizeof(int32_t));
         blk_bypass = false;
+    };
+
+    auto flush_line = [&]() {
+        if (!(line_due || line_cut) || dop || !eq_split_rate(orate))
+            return;
+        size_t fb = size_t(info.channels) * (blk_bypass ? out_bytes(info.format) : sizeof(int32_t));
+        memset(blk_bypass ? outbuf_ : reinterpret_cast<uint8_t*>(work_), 0, kSplitDelay * fb);
+        if (write_block(kSplitDelay, blk_bypass))
+            line_due = false;
     };
 
     auto fit_fill = [&]() {
@@ -2717,6 +2795,8 @@ void Engine::output_loop()
         stage_end();
         if (fill && write_block(fill, blk_bypass))
             fill = 0;
+        if (!fill)
+            flush_line();
         if (stuck || sink_->stalled())
             return false;
         int wait = drop ? drop_wait_ms_.load(std::memory_order_relaxed) : 0;
@@ -3160,6 +3240,7 @@ void Engine::output_loop()
             replay = 0;
             fill = 0;
             hist_head = hist_count = 0;
+            line_cut = true;
         }
         replay_dac = sink_->eq_dac();
         mix_sync(MixMute, 1);
@@ -3576,6 +3657,7 @@ void Engine::output_loop()
                         if (lng)
                             lp_rebase();
                         hist_head = hist_count = 0;
+                        line_cut = true;
                         if (!i)
                             at_start = true;
                         if (lost) {
@@ -4962,6 +5044,10 @@ void Engine::output_loop()
                 lp_wait(true, false);
                 continue;
             }
+            if (eqsp) {
+                eq_reset(*eqsp);
+                line_cut = false;
+            }
             if (dop)
                 std::fill(reinterpret_cast<int32_t*>(outbuf_),
                           reinterpret_cast<int32_t*>(outbuf_) + size_t(b) * info.channels, idle_word());
@@ -5127,6 +5213,7 @@ void Engine::output_loop()
             if (fill && !write_block(fill, blk_bypass))
                 continue;
             fill = 0;
+            flush_line();
             if (stuck)
                 continue;
             int64_t t0 = debug_.load(std::memory_order_relaxed) ? mono_ns() : 0;

@@ -1947,12 +1947,13 @@ __attribute__((section(".text.fa_eqs"))) static void split_run(const EqSplit& sp
 void eq_reset(EqSplitState& st)
 {
     eq_reset(st.low);
+    memset(st.line, 0, sizeof st.line);
+    memset(st.bytes, 0, sizeof st.bytes);
     eq_split_start(st);
 }
 
 __attribute__((section(".text.fa_eqs"))) void eq_split_start(EqSplitState& st)
 {
-    memset(st.line, 0, sizeof st.line);
     memset(st.hd, 0, sizeof st.hd);
     memset(st.hu, 0, sizeof st.hu);
     memset(st.uc, 0, sizeof st.uc);

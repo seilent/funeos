@@ -184,6 +184,7 @@ inline int32_t clamp_sig(int64_t v)
 struct EqSplitState {
     EqState low;
     int32_t line[2 * kSplitDelay];
+    alignas(int32_t) uint8_t bytes[2 * kSplitDelay * sizeof(int32_t)];
     int32_t hd[4 * kSplitHalf], hu[2 * kSplitHalf], uc[2];
     uint32_t t, carry;
     int32_t din[4 * kSplitHalf + 2 * kSplitChunk], lv[kSplitChunk], e[kSplitChunk], uin[2 * kSplitHalf + kSplitChunk],

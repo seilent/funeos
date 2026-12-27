@@ -190,16 +190,16 @@ void Engine::mem_regions(const std::function<void(const std::string&, const void
     one("eng.hist", hist_, size_t(kHistFrames) * 2 * 4);
     one("eng.hist.in", hist_in_, size_t(kHistFrames) * 2 * sizeof(*hist_in_));
     one("eng.eq.split", eq_split_, sizeof(*eq_split_));
-    one("eng.work", work_, size_t(kMaxBlock) * 2 * sizeof(*work_));
-    one("eng.out", outbuf_, size_t(kMaxBlock) * 2 * 4);
+    one("eng.work", work_ - kLineRoom, (size_t(kMaxBlock) * 2 + kLineRoom) * sizeof(*work_));
+    one("eng.out", outbuf_ - kLineRoom * 4, (size_t(kMaxBlock) * 2 + kLineRoom) * 4);
     one("eng.live.in", live_in_, size_t(kMaxBlock) * 2 * sizeof(*live_in_));
     one("eng.stats", stats_, size_t(kMaxStreams) * sizeof(*stats_));
 }
 
 Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
 {
-    work_ = new int32_t[kMaxBlock * 2];
-    outbuf_ = new uint8_t[kMaxBlock * 2 * 4];
+    work_ = new int32_t[kMaxBlock * 2 + kLineRoom] + kLineRoom;
+    outbuf_ = new uint8_t[(kMaxBlock * 2 + kLineRoom) * 4] + kLineRoom * 4;
     hist_ = new uint8_t[kHistFrames * 2 * 4];
     hist_in_ = new int32_t[kHistFrames * 2];
     if (eq_split_rate(384000))
@@ -256,8 +256,8 @@ Engine::~Engine()
     cancel_start();
     if (fd::plat::wake_ok(ev_fd_))
         fd::plat::wake_close(ev_fd_);
-    delete[] work_;
-    delete[] outbuf_;
+    delete[] (work_ - kLineRoom);
+    delete[] (outbuf_ - kLineRoom * 4);
     delete[] hist_;
     delete[] hist_in_;
     delete eq_split_;
@@ -278,8 +278,8 @@ bool Engine::lock_image(bool lock)
     size_t rt = p.bytes;
     dl_iterate_phdr(lock_writable, &p);
     lock_range(p, "ring", ring_.data(), size_t(ring_.size()));
-    lock_range(p, "work", work_, work_ + kMaxBlock * 2);
-    lock_range(p, "out", outbuf_, outbuf_ + kMaxBlock * 2 * 4);
+    lock_range(p, "work", work_ - kLineRoom, work_ + kMaxBlock * 2);
+    lock_range(p, "out", outbuf_ - kLineRoom * 4, outbuf_ + kMaxBlock * 2 * 4);
     lock_range(p, "hist", hist_, hist_ + kHistFrames * 2 * 4);
     lock_range(p, "hist in", hist_in_, hist_in_ + kHistFrames * 2);
     if (eq_split_)

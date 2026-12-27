@@ -1112,11 +1112,15 @@ void Player::set_jack_output(JackOutput o)
         push_live_gain();
 }
 
-void Player::set_usb_out(bool in)
+void Player::set_usb_out(bool in, int64_t now)
 {
     if (board::kOutputPortUsb < 0 || usb_ == in)
         return;
+    if (in)
+        wired_vol_ = headset() ? -1 : vol_;
     usb_ = in;
+    if (!in && wired_vol_ >= 0 && !headset())
+        set_volume(std::min(vol_, wired_vol_), now, true);
     int port = in ? board::kOutputPortUsb : jack_port_;
     if (!eng_ || port == port_sent_)
         return;
@@ -4375,7 +4379,8 @@ bool Player::tick(int64_t now)
             bool pauses = (w & 0xff) != fa::LostPipe && (w & 0xff) != fa::LostWait;
             if (pauses && playing() && !stale) {
                 uint32_t why = w & 0xff;
-                jack_out_ = jack_out_ || (board::kPcmNeedsJack && (why == fa::LostJackOut || why == fa::LostJackUnknown));
+                jack_out_ = jack_out_ || (board::kPcmNeedsJack && !usb_ &&
+                                          (why == fa::LostJackOut || why == fa::LostJackUnknown));
                 lost_pause(fa::lost_why_name(why));
             } else if (pauses && pressed && playing() && eng_->paused() && !want_) {
                 if (lost_hook_)

@@ -572,6 +572,7 @@ void Sys::usb_dac_scan()
         push({SysEvent::UsbAudioOut});
     }
     usb_card_ = c;
+    usb_.set_dac_in(c >= 0);
     if (c >= 0) {
         log_event("funeos: usb audio card %d in\n", c);
         push({SysEvent::UsbAudioIn});

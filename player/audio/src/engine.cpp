@@ -1777,12 +1777,15 @@ void Engine::mixer_loop()
             mixer_->set_nos(arg != 0);
         } else if (op == MixPort) {
             bool left_usb = false;
+            int port = arg;
             if constexpr (fd::board::kOutputPortUsb >= 0) {
                 left_usb = usb_port && arg != fd::board::kOutputPortUsb;
                 usb_port = arg == fd::board::kOutputPortUsb;
+                if (usb_port)
+                    port = fd::board::kUsbDacPort;
             }
-            if (!mixer_->set_port(arg) && fd::board::kMixerStrict)
-                fprintf(stderr, "funeos: output port %d not set\n", arg);
+            if (port >= 0 && !mixer_->set_port(port) && fd::board::kMixerStrict)
+                fprintf(stderr, "funeos: output port %d not set\n", port);
             if (left_usb)
                 mixer_->set_mute(true);
             if (filter >= 0 && !usb_port)

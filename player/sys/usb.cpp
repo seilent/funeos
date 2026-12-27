@@ -405,6 +405,12 @@ void Usb::debug_step()
         adb_done(code);
         return;
     }
+    if (dac_in_ && (off_retry_ || want_debug_ != debug_)) {
+        if (!debug_waits_)
+            log_event("funeos: usb debug change waits for the usb output to end\n");
+        debug_waits_ = true;
+        return;
+    }
     if (off_retry_ && !debug_ && want_debug_ == debug_) {
         if (mark_waits())
             return;
@@ -637,6 +643,8 @@ bool Usb::at_rest(int online) const
     if (steady_ < kUsbSteady || online != online_ || !ev_.empty())
         return false;
     if (dialog_ || storage_waits_ || storage_held_ || answer_owed_)
+        return false;
+    if (dac_in_)
         return false;
     if (watch_ || tries_ || lone_ || stuck_ms_ >= 0 || mtp_busy())
         return false;
@@ -883,6 +891,8 @@ bool Usb::web(bool from_dialog)
 
 void Usb::web_quit()
 {
+    if (dac_in_)
+        return;
     bool droid = board::kernel().gadget == board::Gadget::AndroidUsb;
     if (droid ? current() != UsbMode::Web : !exists(p_.gadget + "/configs/c.1/ncm.usb0"))
         return;
@@ -1450,7 +1460,7 @@ void Usb::switch_state(UsbMode to, const std::string& why, bool watched)
 
 void Usb::apply()
 {
-    if (!board::kUsbCleared || adb_off_running() || script_holds() || !gadget_ready())
+    if (!board::kUsbCleared || dac_in_ || adb_off_running() || script_holds() || !gadget_ready())
         return;
     if (off_owed_ && !debug_ && want_debug_ == debug_ && sd_.lun_empty()) {
         off_owed_ = false;

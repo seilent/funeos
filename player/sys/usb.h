@@ -59,6 +59,7 @@ public:
     Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops, Mtp* mtp = nullptr);
     void set_online(int v) { online_ = v; }
     bool at_rest(int online) const;
+    void set_dac_in(bool in) { dac_in_ = in; }
     void poll();
     void mtp_poll();
     void mtp_quit(int64_t bound_ms);
@@ -196,6 +197,7 @@ private:
     bool stuck_done_ = false;
     bool debug_ = true, want_debug_ = true, held_ = false, off_pending_ = false, adb_off_ = false;
     bool adb_killed_ = false, off_retry_ = false, off_retried_ = false, debug_waits_ = false, mark_waits_ = false;
+    bool dac_in_ = false;
     bool adb_stopped_ = false;
     const char* adb_verb_ = "";
     bool adb_stash_ = false, host_cfg_ = false, was_bound_ = false, adb_down_ = false, off_owed_ = false;

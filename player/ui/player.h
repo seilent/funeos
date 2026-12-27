@@ -338,7 +338,7 @@ public:
     bool mix_scope() const { return board::kHybrid && mix_scope_; }
     bool set_dsd_output(DsdOutput o);
     void set_jack_output(JackOutput o);
-    void set_usb_out(bool in);
+    void set_usb_out(bool in, int64_t now);
     bool jack_second() const { return board::kOutputPortPcm2 >= 0 && jack_port_ == board::kOutputPortPcm2; }
     void set_jack_second(bool on)
     {
@@ -883,6 +883,7 @@ private:
     DsdOutput dsd_output_ = DsdOutput::Dop;
     int port_sent_ = -1, jack_port_ = board::kOutputPortPcm;
     bool usb_ = false;
+    int wired_vol_ = -1;
     bool fixed_ = false, line_ = false, line_ask_ = false, line_pass_ = false, line_muted_ = false,
          line_live_ask_ = false, line_play_ = false, line_plug_ = false, lane_mute_ = false;
     uint32_t rng_ = 1;

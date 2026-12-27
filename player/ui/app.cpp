@@ -14976,14 +14976,14 @@ void App::sys_event(const SysEvent& e, int64_t now)
     case SysEvent::UsbAudioIn:
         newest_jack_ = true;
         if (player_)
-            player_->set_usb_out(true);
+            player_->set_usb_out(true, now);
         post_output();
         break;
     case SysEvent::UsbAudioOut:
         if (player_ && player_->usb_wired())
             jack_pause();
         if (player_)
-            player_->set_usb_out(false);
+            player_->set_usb_out(false, now);
         post_output();
         break;
     case SysEvent::PlEnded:
@@ -20542,7 +20542,7 @@ void App::prefs_applied(const Prefs& old, const Prefs& p, int64_t now)
         log_event("funeos: settings jackDetect %s\n", p.jack_detect ? "on" : "off");
         if (jack_send_)
             jack_send_();
-        if (jack_detect_ && jack_ == JackState::Out)
+        if (jack_detect_ && jack_ == JackState::Out && !(player_ && player_->usb_wired()))
             jack_pause();
     }
     if (p.bt_pick && (p.output_priority != OutputPriority::Headphones || !p.bt_audio))
@@ -20739,7 +20739,7 @@ void App::bt_radio_down(int64_t now)
         pair_wait_ = false;
         pair_answer(false);
     }
-    if (player_ && (bt_sending_ || bt_holding_) && jack_detect_ && !route_in(jack_))
+    if (player_ && (bt_sending_ || bt_holding_) && jack_detect_ && !route_in(jack_) && !player_->usb_out())
         player_->pause();
     if (link_)
         link_->bye(proto::val::BYE_REASON::bluetoothOff, now);

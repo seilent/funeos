@@ -844,7 +844,7 @@ void BtLink::poll(int64_t now)
     own_was_ = own;
     if (own_kept_)
         refused_check(now);
-    if (player_ && route_ && !route_->alt() && src_path_.empty() && reattach_until_ < 0)
+    if (player_ && !player_->usb_out() && route_ && !route_->alt() && src_path_.empty() && reattach_until_ < 0)
         jack_n_ = player_->volume();
     if (uint32_t s = pipe_ ? pipe_->xruns() : 0; s != stalls_seen_) {
         if (s > stalls_seen_ && !src_path_.empty() && (stall_said_ < 0 || now - stall_said_ >= kBtStallSayMs)) {
@@ -924,9 +924,10 @@ void BtLink::poll(int64_t now)
     if (jack_park_ >= 0 &&
         (live_path_.empty() || engine_->loss_word() != jack_word_ || engine_->live_owner() != live_token_))
         jack_park_ = -1;
-    if (jack_park_ >= 0 && engine_->jack_in() && !(player_ && player_->live_taken(live_token_))) {
+    bool usb = player_ && player_->usb_out();
+    if (jack_park_ >= 0 && (usb || engine_->jack_in()) && !(player_ && player_->live_taken(live_token_))) {
         jack_park_ = -1;
-        log_event("funeos: bluetooth receive resumed at %lld ms, jack in\n", (long long)now);
+        log_event("funeos: bluetooth receive resumed at %lld ms, %s in\n", (long long)now, usb ? "usb dac" : "jack");
         engine_->resume();
     } else if (jack_park_ >= 0 && now - jack_park_ >= kBtJackParkMs) {
         end_live(true, "output parked with no jack", now, false, true);

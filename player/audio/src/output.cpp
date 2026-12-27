@@ -27,6 +27,7 @@ constexpr int kPowerWaitMs = 3000;
 constexpr int kPortHoldMs = 1000;
 constexpr int64_t kPathWaitNs = 20000000, kPathPollNs = 1000000;
 constexpr int kUsbGoneMs = 500;
+constexpr bool kPortSwitch = fd::board::kOutputPortLine >= 0 || fd::board::kOutputPortCoax >= 0;
 constexpr uint32_t kKeepStepMs = 100, kKeepStepMaxMs = 1000;
 constexpr uint32_t kNosMaxRate = 352800;
 constexpr uint32_t kDrainLeft = 32768;
@@ -712,6 +713,7 @@ void Engine::output_loop()
     int port_cur = kOutputPort,
         port_held = fd::board::kPortLevelMs ? -1 : port_found_ >= 0 ? port_found_ : kOutputPort;
     bool port_new = false;
+    auto usb_port = [&]() { return fd::board::kOutputPortUsb >= 0 && port_cur == fd::board::kOutputPortUsb; };
     auto line_level = [&]() {
         return (fd::board::kOutputPortLine >= 0 && port_cur == fd::board::kOutputPortLine) ||
                (fd::board::kOutputPortCoax >= 0 && port_cur == fd::board::kOutputPortCoax);
@@ -1333,6 +1335,8 @@ void Engine::output_loop()
     uint32_t grace_id = 0;
     int64_t grace_end = 0;
     auto jack_gone = [&]() {
+        if (usb_port())
+            return false;
         if (jack_out_.load(std::memory_order_acquire))
             return true;
         uint32_t g = jack_grace_.load(std::memory_order_acquire);
@@ -1359,7 +1363,7 @@ void Engine::output_loop()
     auto jack_why = [&]() { return jack_out_.load(std::memory_order_acquire) ? LostJackOut : LostJackUnknown; };
 
     auto route_due = [&]() {
-        return fd::board::kJackDetectMs && !rested && !port_on && !open &&
+        return fd::board::kJackDetectMs && !rested && !port_on && !open && !usb_port() &&
                jack_known_.load(std::memory_order_acquire) && !jack_gone() && sink_->next_dac();
     };
     auto rest_due = [&]() {
@@ -2214,7 +2218,7 @@ void Engine::output_loop()
     auto usb_target = [&](uint32_t ch, int32_t (&t)[2]) {
         auto at = [](int v) { return v <= 0 ? 0 : kUsbGain[size_t(std::min(v, kMaxVolume))]; };
         int b = ch == 2 ? balance_want_.load(std::memory_order_relaxed) : 0;
-        int v = usb_on ? vol_cur : kMaxVolume;
+        int v = usb_on ? lv_level(vol_cur) : kMaxVolume;
         t[0] = at(v - std::max(0, b));
         t[1] = at(v - std::max(0, -b));
     };
@@ -2630,14 +2634,16 @@ void Engine::output_loop()
             mix_sync(MixMute, 1);
             mix_sync(MixPort, port_cur);
             port_held = port_cur;
+            port_on = port_on && !usb_port();
+            port_up_.store(port_on, std::memory_order_relaxed);
             lpa_idle_set(false);
             if constexpr (fd::board::kPortLevelMs > 0)
                 port_new = true;
-            else
+            else if (kPortSwitch)
                 sleep_us(long(kPortHoldMs) * 1000);
         }
         bool coax = fd::board::kOutputPortCoax >= 0 && port_cur == fd::board::kOutputPortCoax;
-        bool usb = fd::board::kOutputPortUsb >= 0 && port_cur == fd::board::kOutputPortUsb;
+        bool usb = usb_port();
         if (out_power_ && sink_->next_dac() && !coax && !usb && !codec_power()) {
             mix_refused = true;
             return false;
@@ -2706,7 +2712,7 @@ void Engine::output_loop()
             mix_sync(MixPort, dop && port_cur == kOutputPort ? fd::board::kOutputPortDop : port_cur);
         store_trim(f);
         if (on_dac) {
-            port_on = fd::board::kOutputPortOff >= 0;
+            port_on = fd::board::kOutputPortOff >= 0 && !usb;
             port_up_.store(port_on, std::memory_order_relaxed);
         }
         mix_sync(MixFade, FadeHold);
@@ -4817,11 +4823,12 @@ void Engine::output_loop()
         if (stuck && open) {
             bool gone = jack_gone();
             bool usb_gone = usb_on && (sink_->last_errno() == ENODEV || sink_->card_gone());
-            if (jack_out_.load(std::memory_order_acquire) || (gone && sink_->dac()) || usb_gone) {
+            if ((jack_out_.load(std::memory_order_acquire) && !usb_on) || (gone && sink_->dac()) || usb_gone) {
                 sink_lost(usb_gone ? LostJackOut : jack_why());
                 continue;
             }
-            if (jack_grace_.load(std::memory_order_acquire) && Engine::clock_ns(CLOCK_MONOTONIC) < grace_end) {
+            if (!usb_on && jack_grace_.load(std::memory_order_acquire) &&
+                Engine::clock_ns(CLOCK_MONOTONIC) < grace_end) {
                 lpa_idle_set(false);
                 out_w_.wait_deadline(WakeCmd, grace_end, [&]() { return quit_.load(); });
                 continue;
@@ -4919,15 +4926,17 @@ void Engine::output_loop()
                     if (coax_route_)
                         coax_route_->use_alt(fd::board::kOutputPortCoax >= 0 && port_cur == fd::board::kOutputPortCoax);
                     if (usb_route_)
-                        usb_route_->use_alt(fd::board::kOutputPortUsb >= 0 && port_cur == fd::board::kOutputPortUsb);
+                        usb_route_->use_alt(usb_port());
                     if constexpr (fd::board::kHybrid)
                         mx_route();
                     if (open && sink_->dac()) {
                         reroute();
                     } else if (fd::board::kOutputPortUsb >= 0 && !open && !kept && mixer_ &&
                                port_held == fd::board::kOutputPortUsb && sink_->next_dac()) {
-                        mix_sync(MixMute, 1);
-                        mix_sync(MixPort, port_cur);
+                        if (fd::board::kOutputPortOff < 0) {
+                            mix_sync(MixMute, 1);
+                            mix_sync(MixPort, port_cur);
+                        }
                         port_held = port_cur;
                     }
                 }
@@ -5112,7 +5121,15 @@ void Engine::output_loop()
         }
         if (got_cmd)
             r = lane().peek();
-        if (jack_gone()) {
+        if (usb_port()) {
+            if (!kept && port_on && !(open && sink_->dac())) {
+                mix_sync(MixMute, 1);
+                mix_sync(MixPort, port_cur);
+                port_held = port_cur;
+                port_on = false;
+                port_up_.store(port_on, std::memory_order_relaxed);
+            }
+        } else if (jack_gone()) {
             if (open && sink_->dac())
                 sink_lost(jack_why());
             if (!kept && port_on && !(open && sink_->dac()) && !jack_waiting()) {

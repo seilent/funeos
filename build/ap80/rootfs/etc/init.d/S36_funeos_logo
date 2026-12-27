@@ -5,6 +5,7 @@ img=$r/etc/funeos/logo.raw
 len=692224
 pages=338
 fail=$r/data/funeos/logo.fail
+tries=3
 own=$r/data/funeos/logo.own
 ours=4df1ff77af6c1ef1350e6064426ca458
 
@@ -31,9 +32,21 @@ range() {
     sed -n "s/^\(mtd[0-9]*\): $2 00020000 \"$1\"$/\1/p" "$r/proc/mtd"
 }
 
+failed() {
+    local m=
+    n_fail=0 cut=
+    read -r m n_fail cut 2> /dev/null < "$fail"
+    [ "$m" = "$want" ] || n_fail=0
+    case $n_fail in '' | *[!0-9]*) n_fail=1 ;; esac
+}
+
+mark() {
+    echo "$want $n_fail $cut" > "$fail.new" && sync && mv -f "$fail.new" "$fail" && sync
+}
+
 give_up() {
-    say "$1, logo left"
-    echo "$want" > "$fail" && sync
+    say "$1, try $n_fail of $tries"
+    mark || say "the try is not recorded"
 }
 
 lock() {
@@ -111,15 +124,22 @@ write() {
     dev=$r/dev/$n
     whole=$r/dev/$l
     want=$(md5sum < "$img" | cut -d ' ' -f 1)
-    [ "$(sum "$dev")" != "$want" ] || return
-    [ "$(cat "$fail" 2> /dev/null)" != "$want" ] || return
+    failed
+    if [ "$(sum "$dev")" = "$want" ]; then
+        [ "$cut" = stop ] || rm -f "$fail"
+        return
+    fi
+    [ "$cut" != stop ] && [ $n_fail -lt $tries ] || { say "$n does not hold the logo, no more tries"; return; }
+    n_fail=$((n_fail + 1))
     bad=$(count bad_blocks) && ecc=$(count ecc_failures) || { give_up "no bad block count for $n"; return; }
     [ "$bad" = 0 ] || { give_up "bad blocks on $n"; return; }
     mac=$(sed -n 's/.* bt_mac=\([^ ]*\).*/\1/p' "$r/proc/cmdline")
     [ "$(dd if="$whole" bs=4096 skip=576 count=1 2> /dev/null | head -c 12)" = "$mac" ] ||
         { give_up "block 18 of $l does not hold bt_mac"; return; }
-    keep || return
+    [ -n "$cut" ] || keep || return
     tail=$(rest "$whole")
+    cut=erased
+    mark || { say "try not recorded, logo left"; return; }
     trap '' TERM INT HUP
     e=$("$r/usr/sbin/flash_erase" "$dev" 0 6 2>&1)
     if [ $? != 0 ] || echo "$e" | grep -qiE 'bad|error|fail'; then
@@ -128,7 +148,8 @@ write() {
     fi
     dd if="$img" of="$dev" bs=2048 count=$pages conv=notrunc 2> /dev/null
     if [ "$(rest "$whole")" != "$tail" ]; then
-        give_up "blocks 6 to 19 of $l changed"
+        cut=stop n_fail=$tries
+        give_up "blocks 6 to 19 of $l changed, no more tries"
     elif [ "$(sum "$dev")" != "$want" ]; then
         give_up "readback of $n differs"
     else

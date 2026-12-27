@@ -216,6 +216,7 @@ trait kUsbDacPort -1
 trait kCoaxCard 0
 trait kCoaxDevice 0
 trait kCoaxCardId ""
+trait kCoaxRateMin 0
 trait kUsbWeb 1
 trait kDhcpId 1062
 trait kUnitIdFile "/sys/block/mmcblk0/device/cid"

@@ -214,6 +214,7 @@ trait kUsbDacPort -1
 trait kCoaxCard 1
 trait kCoaxDevice 0
 trait kCoaxCardId "RKHDMISPDIF"
+trait kCoaxRateMin 32000
 trait kUsbWeb 0
 trait kDhcpId 0
 trait kUnitIdFile ""

@@ -72,6 +72,11 @@ bool AlsaSink::coax_card()
     return c >= 0;
 }
 
+bool AlsaSink::bounded_card()
+{
+    return coax_ ? coax_card() : internal_card();
+}
+
 bool AlsaSink::holder() const
 {
     if (!loader_)
@@ -124,9 +129,9 @@ uint32_t AlsaSink::down_ratio(const PcmFormat& in, uint32_t top)
     if (!loader_ || in.channels > 2 || (in.pad & kLiveFlag))
         return 1;
     uint32_t t = 0;
-    if (top && in.rate > top && internal_card())
+    if (top && in.rate > top && bounded_card())
         t = down_rate(in, 2, top, 3);
-    if (!t && in.rate > kEngineDownAbove && internal_card())
+    if (!t && in.rate > kEngineDownAbove && bounded_card())
         t = down_rate(in, 2, fd::board::kPcmRateMax, 2);
     return t ? in.rate / t : 1;
 }
@@ -177,7 +182,7 @@ uint32_t AlsaSink::out_rate(const PcmFormat& f) const
         return 0;
     auto fits = [](uint32_t r, uint32_t t) { return !gap_rate(t) && RateStage::fits(r, t); };
     uint32_t up[kStdRateCount];
-    return fa::up_rates(f.rate, fd::board::kPcmRateMin, fd::board::kPcmRateMax, fits, up) ? up[0] : 0;
+    return fa::up_rates(f.rate, rate_min(), fd::board::kPcmRateMax, fits, up) ? up[0] : 0;
 }
 
 uint32_t AlsaSink::target(const PcmFormat& in, uint32_t channels) const
@@ -344,10 +349,10 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         open_refused_ = true;
         return false;
     }
-    bool internal = internal_ > 0;
-    uint32_t floor = internal ? fd::board::kPcmRateMin : 0;
-    ceil_ = internal ? fd::board::kPcmRateMax : usb_ ? rmax : 0;
-    gaps_ = internal;
+    bool bounded = internal_ > 0 || coax_;
+    uint32_t floor = bounded ? rate_min() : 0;
+    ceil_ = bounded ? fd::board::kPcmRateMax : usb_ ? rmax : 0;
+    gaps_ = bounded;
     lo_ = std::max(rmin, floor);
     hi_ = ceil_ && (!rmax || rmax > ceil_) ? ceil_ : rmax;
     nrefused_ = 0;
@@ -394,7 +399,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     bool refined = false;
     for (uint32_t k = 0; k < n && !pcm_ && !open_waits_; k++) {
         uint32_t t = tries[k];
-        if (direct && k && !refined && !usb_)
+        if (direct && k && !refined && !usb_ && !coax_)
             break;
         if (t == in.rate) {
             stage_.off();

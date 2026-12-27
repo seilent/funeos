@@ -65,9 +65,9 @@ public:
     }
     bool native_rate(const PcmFormat& f) const override
     {
-        if (!*fd::board::kInternalCardId || internal_ == 0)
+        if (!coax_ && (!*fd::board::kInternalCardId || internal_ == 0))
             return true;
-        return f.rate >= fd::board::kPcmRateMin && (!fd::board::kPcmRateMax || f.rate <= fd::board::kPcmRateMax) &&
+        return f.rate >= rate_min() && (!fd::board::kPcmRateMax || f.rate <= fd::board::kPcmRateMax) &&
                !gap_rate(f.rate);
     }
     uint32_t out_rate(const PcmFormat& f) const override;
@@ -96,6 +96,8 @@ private:
     bool internal_card();
     bool usb_card();
     bool coax_card();
+    bool bounded_card();
+    uint32_t rate_min() const { return coax_ ? fd::board::kCoaxRateMin : fd::board::kPcmRateMin; }
     bool holder() const;
     bool held();
     uint32_t down_rate(const PcmFormat& in, uint32_t channels, uint32_t top, uint32_t shifts) const;

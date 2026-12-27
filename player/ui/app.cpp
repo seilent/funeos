@@ -35289,7 +35289,7 @@ void App::adjust_typed(int side, int64_t now)
         return;
     Adj k = adj_;
     adj_ = Adj::None;
-    adj_hud_.drop();
+    adj_hud_.drop(true);
     if (k == Adj::Field) {
         int i = menu_.edit();
         row_accept(now);

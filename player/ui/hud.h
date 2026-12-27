@@ -432,14 +432,15 @@ public:
         if (hide_at_ < 0)
             hide_at_ = now;
     }
-    void drop()
+    void drop(bool keep = false)
     {
         shown_ = false;
         hide_at_ = pop_at_[0] = pop_at_[1] = -1;
         drawn_pop_[0] = drawn_pop_[1] = kOne;
         dirty_ = true;
-        for (AdjPart& p : parts_)
-            p = AdjPart{};
+        if (!keep)
+            for (AdjPart& p : parts_)
+                p = AdjPart{};
     }
     bool shown() const { return shown_; }
     bool closing() const { return hide_at_ >= 0; }

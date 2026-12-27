@@ -709,7 +709,9 @@ void Engine::output_loop()
     };
     bool dop = false;
     int fs_cur = kFullScaleHigh;
-    int port_cur = kOutputPort, port_held = port_found_ >= 0 ? port_found_ : kOutputPort;
+    int port_cur = kOutputPort,
+        port_held = fd::board::kPortLevelMs ? -1 : port_found_ >= 0 ? port_found_ : kOutputPort;
+    bool port_new = false;
     auto line_level = [&]() {
         return (fd::board::kOutputPortLine >= 0 && port_cur == fd::board::kOutputPortLine) ||
                (fd::board::kOutputPortCoax >= 0 && port_cur == fd::board::kOutputPortCoax);
@@ -1768,6 +1770,8 @@ void Engine::output_loop()
         stuck = true;
         stuck_why = why;
         stuck_at = dl_now();
+        if constexpr (fd::board::kPortLevelMs > 0)
+            port_held = -1;
     };
     auto dl_check = [&]() {
         if (!dl_own || !open || lng || stuck)
@@ -2619,7 +2623,10 @@ void Engine::output_loop()
             mix_sync(MixPort, port_cur);
             port_held = port_cur;
             lpa_idle_set(false);
-            sleep_us(long(kPortHoldMs) * 1000);
+            if constexpr (fd::board::kPortLevelMs > 0)
+                port_new = true;
+            else
+                sleep_us(long(kPortHoldMs) * 1000);
         }
         bool coax = fd::board::kOutputPortCoax >= 0 && port_cur == fd::board::kOutputPortCoax;
         bool usb = fd::board::kOutputPortUsb >= 0 && port_cur == fd::board::kOutputPortUsb;
@@ -2650,7 +2657,17 @@ void Engine::output_loop()
         ratio = stage_for(f);
         PcmFormat o = f;
         o.rate = ratio.rate(f.rate);
-        if (!sink_->open(o, si, req)) {
+        bool up = sink_->open(o, si, req);
+        if constexpr (fd::board::kPortLevelMs > 0) {
+            if (up && sink_->dac() && mixer_ && port_cur != port_held) {
+                sink_->close();
+                mix_sync(MixPort, port_cur);
+                port_held = port_cur;
+                port_new = true;
+                up = sink_->open(o, si, req);
+            }
+        }
+        if (!up) {
             pcm_refused = true;
             refused = sink_->open_refused();
             node_held = sink_->open_waits();
@@ -2677,7 +2694,7 @@ void Engine::output_loop()
         }
         if (on_dac)
             rest_over();
-        if (on_dac || (!fd::board::kPcmNeedsJack && !rested))
+        if (on_dac || (!fd::board::kPcmNeedsJack && !fd::board::kPortLevelMs && !rested))
             mix_sync(MixPort, dop && port_cur == kOutputPort ? fd::board::kOutputPortDop : port_cur);
         store_trim(f);
         if (on_dac) {
@@ -2685,6 +2702,13 @@ void Engine::output_loop()
             port_up_.store(port_on, std::memory_order_relaxed);
         }
         mix_sync(MixFade, FadeHold);
+        if constexpr (fd::board::kPortLevelMs > 0) {
+            if (on_dac && port_new) {
+                lpa_idle_set(false);
+                sleep_us(long(fd::board::kPortLevelMs) * 1000);
+                port_new = false;
+            }
+        }
         if (!rested && !silent_ && !line_mute_.load())
             mix_sync(MixMute, 0);
         if (on_dac) {

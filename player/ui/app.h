@@ -2190,6 +2190,18 @@ public:
     }
     void jack_edge(JackState s, int64_t now);
     void jack_wake(JackState s, int64_t now);
+    void jack_second(bool on)
+    {
+        if (!player_ || on == player_->jack_second())
+            return;
+        if (!on && jack_detect_ && jack_ == JackState::In && !player_->usb_wired())
+            jack_pause();
+        if (on) {
+            newest_jack_ = true;
+            pick_path_.clear();
+        }
+        player_->set_jack_second(on);
+    }
     void set_led(bool writable) { led_ok_ = writable; }
     void set_charge(bool available) { charge_ok_ = available; }
     void set_speed_ok(bool available) { speed_ok_ = available; }

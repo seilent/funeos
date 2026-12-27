@@ -29,6 +29,7 @@ trait kInputAdcKeys ""
 trait kInputRing ""
 trait kInputRemote ""
 trait kJackSwitch "/sys/class/switch/cxd3778gf_h2w/state"
+trait kJackSwitch2 ""
 trait kRemoteSw ""
 trait kInputPad ""
 trait kPadBus 0
@@ -87,6 +88,7 @@ trait kCodecRampMuteMs 0
 trait kCodecDsdMuteMs 0
 trait kPrepareAtWrite 0
 trait kCtlPort "output device"
+trait kPortLevelMs 0
 trait kCodecKernel "Linux version 3.10.26 (slave@azslave5q) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Wed Jul 31 16:22:50 JST 2019"
 trait kCodecTables {{"/system/usr/share/audio_dac/ov_1291.tbl","/proc/icx_audio_cxd3778gf_data/ovt",84950},{"/system/usr/share/audio_dac/tc_1291.tbl","/proc/icx_audio_cxd3778gf_data/tct",2888}}
 trait kCtlFilter ""
@@ -200,6 +202,7 @@ trait kUsbCleared 1
 trait kAdbdKick 1
 trait kUsbDac 1
 trait kOutputPortPcm 1
+trait kOutputPortPcm2 -1
 trait kOutputPortDop 1
 trait kOutputPortOff 0
 trait kOutputPortLine -1

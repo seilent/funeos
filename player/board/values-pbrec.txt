@@ -27,6 +27,7 @@ trait kInputAdcKeys ""
 trait kInputRing ""
 trait kInputRemote ""
 trait kJackSwitch ""
+trait kJackSwitch2 ""
 trait kRemoteSw ""
 trait kInputPad ""
 trait kPadBus 25
@@ -82,6 +83,7 @@ trait kCodecRampMuteMs 0
 trait kCodecDsdMuteMs 0
 trait kPrepareAtWrite 0
 trait kCtlPort ""
+trait kPortLevelMs 0
 trait kCodecKernel ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter ""
@@ -194,6 +196,7 @@ trait kUsbCleared 0
 trait kAdbdKick 1
 trait kUsbDac 0
 trait kOutputPortPcm 1
+trait kOutputPortPcm2 -1
 trait kOutputPortDop 1
 trait kOutputPortOff 0
 trait kOutputPortLine -1

@@ -30,3 +30,4 @@ tx_macro_dlkm.ko
 rx_macro_dlkm.ko
 wsa881x_analog_dlkm.ko
 wcd937x_slave_dlkm.ko
+sa_sound_switch_dlkm.ko

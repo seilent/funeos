@@ -43,6 +43,7 @@ constexpr int kOutputPortDop = 0;
 constexpr int kOutputPortLine = -1;
 constexpr int kOutputPortOff = -1;
 constexpr int kOutputPortPcm = 0;
+constexpr int kPortLevelMs = 0;
 constexpr bool kPcmCleared = true;
 constexpr const char* kPcmName = "";
 constexpr bool kOutputRest = false;

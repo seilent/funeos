@@ -27,6 +27,7 @@ trait kInputAdcKeys ""
 trait kInputRing "sa-ring-keys"
 trait kInputRemote "earpods_adc"
 trait kJackSwitch "/sys/class/switch/headset/state"
+trait kJackSwitch2 ""
 trait kRemoteSw ""
 trait kInputPad ""
 trait kPadBus 0
@@ -85,6 +86,7 @@ trait kCodecRampMuteMs 0
 trait kCodecDsdMuteMs 0
 trait kPrepareAtWrite 0
 trait kCtlPort "Output Port Switch"
+trait kPortLevelMs 0
 trait kCodecKernel ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter "Digital Filter"
@@ -198,6 +200,7 @@ trait kUsbCleared 1
 trait kAdbdKick 1
 trait kUsbDac 1
 trait kOutputPortPcm 2
+trait kOutputPortPcm2 -1
 trait kOutputPortDop 2
 trait kOutputPortOff -1
 trait kOutputPortLine 1

@@ -26,7 +26,8 @@ trait kInputKeyDevs {"gpio-keys-hiby","qpnp_pon","ring-keys"}
 trait kInputAdcKeys ""
 trait kInputRing ""
 trait kInputRemote ""
-trait kJackSwitch ""
+trait kJackSwitch "/sys/class/switch/h2w/state"
+trait kJackSwitch2 "/sys/class/switch/balance/state"
 trait kRemoteSw ""
 trait kInputPad ""
 trait kPadBus 0
@@ -34,7 +35,7 @@ trait kPadVendor 0
 trait kPadProduct 0
 trait kPadPhys ""
 trait kPadLink ""
-trait kJackKind None
+trait kJackKind Switch
 trait kJackExtcon ""
 trait kJackWakeCount ""
 trait kHoldSwitch ""
@@ -88,6 +89,7 @@ trait kCodecRampMuteMs 0
 trait kCodecDsdMuteMs 0
 trait kPrepareAtWrite 0
 trait kCtlPort "Output Select"
+trait kPortLevelMs 600
 trait kCodecKernel ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter ""
@@ -201,6 +203,7 @@ trait kUsbCleared 1
 trait kAdbdKick 0
 trait kUsbDac 0
 trait kOutputPortPcm 2
+trait kOutputPortPcm2 3
 trait kOutputPortDop 2
 trait kOutputPortOff -1
 trait kOutputPortLine -1

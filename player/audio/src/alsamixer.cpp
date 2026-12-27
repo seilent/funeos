@@ -243,6 +243,18 @@ bool AlsaMixer::set_port(int value)
 {
     if (!fd::board::kPcmCleared)
         return false;
+    if constexpr (fd::board::kPortLevelMs > 0) {
+        if (left_ && (right_ || !*fd::board::kCtlRight)) {
+            int held = std::max(0, index_set_[0]);
+            bool a = write_index(0);
+            bool b = port_ && mixer_ctl_set_value(port_, 0, value) == 0;
+            index_set_[0] = index_set_[1] = -1;
+            bool c = write_index(held);
+            if (!a || !b || !c)
+                fprintf(stderr, "funeos: output port %d: %s write failed\n", value, b ? "level" : "port");
+            return a && b && c;
+        }
+    }
     return port_ && mixer_ctl_set_value(port_, 0, value) == 0;
 }
 

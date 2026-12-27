@@ -339,6 +339,17 @@ public:
     bool set_dsd_output(DsdOutput o);
     void set_jack_output(JackOutput o);
     void set_usb_out(bool in);
+    bool jack_second() const { return board::kOutputPortPcm2 >= 0 && jack_port_ == board::kOutputPortPcm2; }
+    void set_jack_second(bool on)
+    {
+        if (board::kOutputPortPcm2 < 0 || on == jack_second())
+            return;
+        jack_port_ = on ? board::kOutputPortPcm2 : board::kOutputPortPcm;
+        if (!eng_ || usb_)
+            return;
+        port_sent_ = jack_port_;
+        eng_->set_port(jack_port_);
+    }
     bool usb_out() const { return usb_; }
     bool usb_wired() const { return usb_ && eng_ && eng_->next_dac(); }
     bool volume_fixed() const { return kJackOutputRow && fixed_ && !usb_ && (!eng_ || eng_->next_dac()); }

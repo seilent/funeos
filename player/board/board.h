@@ -123,6 +123,9 @@ constexpr uint32_t kWakeKeyLine = 0;
 constexpr const char* kUsbRoleRead = "";
 constexpr const char* kUsbRoleSet = "";
 constexpr const char* kFilterFile = "";
+constexpr const char* kJackSwitch2 = "";
+constexpr int kOutputPortPcm2 = -1;
+constexpr int kPortLevelMs = 0;
 constexpr std::array<const char*, 0> kFilterWords{};
 }
 using namespace dflt;
@@ -155,6 +158,12 @@ static_assert((fd::board::kJackKind == fd::board::JackKind::Switch) == (*fd::boa
               "a switch jack names its path");
 static_assert((fd::board::kJackKind == fd::board::JackKind::Extcon) == (*fd::board::kJackExtcon != '\0'),
               "an extcon jack names its class dir and device");
+static_assert((*fd::board::kJackSwitch2 != '\0') == (fd::board::kOutputPortPcm2 >= 0),
+              "a second jack names its switch and its port");
+static_assert(!*fd::board::kJackSwitch2 || fd::board::kJackKind == fd::board::JackKind::Switch,
+              "a second jack is a switch beside the first");
+static_assert(!fd::board::kPortLevelMs || fd::board::kVolumeLaw == fd::board::VolumeLaw::Index,
+              "a port that resets the level gets it back by index");
 static_assert(!fd::board::kOutputRest || fd::board::kOutputRestPort >= 0 || *fd::board::kCodecPower,
               "a board rests its output by a port or by its codec's power");
 static_assert(!fd::board::kJackDetectMs || (fd::board::kPcmNeedsJack && fd::board::kOutputPortOff >= 0),

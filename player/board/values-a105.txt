@@ -27,6 +27,7 @@ trait kInputAdcKeys ""
 trait kInputRing ""
 trait kInputRemote ""
 trait kJackSwitch ""
+trait kJackSwitch2 ""
 trait kRemoteSw ""
 trait kInputPad ""
 trait kPadBus 0
@@ -88,6 +89,7 @@ trait kCodecRampMuteMs 0
 trait kCodecDsdMuteMs 0
 trait kPrepareAtWrite 0
 trait kCtlPort "output device"
+trait kPortLevelMs 0
 trait kCodecKernel ""
 trait kCodecTables {{"/vendor/usr/share/audio_dac/ov_1293.tbl","/proc/icx_audio_cxd3778gf_data/ovt",15738},{"/vendor/usr/share/audio_dac/tc_1293.tbl","/proc/icx_audio_cxd3778gf_data/tct",968}}
 trait kCtlFilter ""
@@ -201,6 +203,7 @@ trait kUsbCleared 1
 trait kAdbdKick 0
 trait kUsbDac 1
 trait kOutputPortPcm 1
+trait kOutputPortPcm2 -1
 trait kOutputPortDop 1
 trait kOutputPortOff 0
 trait kOutputPortLine -1

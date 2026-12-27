@@ -22128,6 +22128,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         fd::jack_to_engine(*engine, s);
     };
     jack_to_engine();
+    auto jack_name = [&] {
+        return jack.second() ? "balanced" : jack.state() == JackState::In ? "headphones" : "none";
+    };
+    if constexpr (kJackPair) {
+        player.set_jack_second(jack.second());
+        log_event("funeos: output jack %s\n", jack_name());
+    }
     bool jack_open = board::kJackNeedsAwake && jack_used() && jack.state() != JackState::In;
     int64_t jack_open_at = -1;
     player.start_volume(!jack_used() || jack.state() == JackState::In, prefs.get().power_on_volume,
@@ -22491,12 +22498,21 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         app.set_jack_open(false);
         app.jack_wake(jack.state(), ms);
     };
+    auto jack_second = [&] {
+        if constexpr (kJackPair) {
+            if (jack.second() == player.jack_second())
+                return;
+            app.jack_second(jack.second());
+            log_event("funeos: output jack %s\n", jack_name());
+        }
+    };
     auto jack_change = [&](int64_t ms) {
         jack_to_engine();
         if (jack_open)
             jack_settle(ms);
         else
             app.jack_edge(jack.state(), ms);
+        jack_second();
     };
     app.set_bt(bt.get(), board::kBtCleared);
     app.set_bt_held([&bt_link](const std::string& p) { return bt_link.held(p); });
@@ -23036,6 +23052,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     jack_settle(now_ns() / 1000000);
                 else
                     app.jack_wake(jack.state(), now_ns() / 1000000);
+                jack_second();
             }
             jack_watch();
             return changed;

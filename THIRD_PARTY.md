@@ -383,8 +383,8 @@ These parts of the images are not built here.
     `stub_dlkm.ko`, `pm2250_spmi_dlkm.ko`, `rouleur_dlkm.ko`, `wcd937x_dlkm.ko`, `aw883xx_dlkm.ko`,
     `bolero_cdc_dlkm.ko`, `machine_dlkm.ko`, `rouleur_slave_dlkm.ko`, `va_macro_dlkm.ko`, `tx_macro_dlkm.ko`,
     `rx_macro_dlkm.ko`, `wsa881x_analog_dlkm.ko` and `wcd937x_slave_dlkm.ko` (each modinfo `license=GPL v2`)
-  - the audio drivers `sa_sound_settings_dlkm.ko`, `cs43198_dlkm.ko` and `hiby_m500_plat_dlkm.ko` (each modinfo
-    `license=GPL`)
+  - the audio drivers `sa_sound_settings_dlkm.ko`, `cs43198_dlkm.ko`, `hiby_m500_plat_dlkm.ko` and
+    `sa_sound_switch_dlkm.ko` (each modinfo `license=GPL`)
 - HiBy M500: the Adreno 610 firmware (`a610_zap.*`, `a630_sqe.fw`), Qualcomm's Adreno libraries and Android's
   `libc++.so` are not in the image. They stay on the unit's own `vendor` and `system` partitions, and the funeOS init
   mounts `vendor` read only and copies `libc++.so` to RAM at each start

@@ -51357,13 +51357,14 @@ fx App::header_alpha(PageId id) const
 void App::header_rest(PageId id, fx& x, fx& y)
 {
     Scope scope(page_fit(id), "move");
+    y = fx_int(std_px(tok::page_headerBaseline));
     if (album_header(id)) {
         x = std_to_px(tok::page_albumHeaderX);
     } else {
         Chrome* ch = chrome_of(id);
         x = ch ? fx_of64(ch->header_x64()) : 0;
+        y = ch ? fx_int(ch->header_base()) : y;
     }
-    y = fx_int(std_px(tok::page_headerBaseline));
 }
 
 int App::home_word(const char* word) const
@@ -54680,9 +54681,14 @@ bool App::morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide&
         m->s = fx_div(fx_int(m->st.px), fx_int(hpx));
         if (m->st.px != hpx && m->st.px > 0) {
             m->st.track64 = m->st.track64 * hpx / m->st.px;
+            m->st.lift = m->st.lift * hpx / m->st.px;
             m->st.px = hpx;
         }
     }
+    if (a.kind != MorphSide::Kind::Header)
+        a.st.lift = b.st.lift;
+    else if (b.kind != MorphSide::Kind::Header)
+        b.st.lift = a.st.lift;
     path = a.x <= b.x ? WordPath{a.x, a.s, b.x, b.s, true, a.cut, b.cut}
                       : WordPath{b.x, b.s, a.x, a.s, true, b.cut, a.cut};
     bool first = a.s <= b.s;
@@ -56386,7 +56392,10 @@ void App::move_ops(Frame& f, int64_t at)
         }
     int arrive_at = m.to_home ? -1 : f.n;
     mv_.word_drawn = mv_.start_drawn = mv_.leave_sprite = mv_.arrive_sprite = mv_.headrow_drawn = false;
-    fx hext = fx_int(std_px(tok::pivotTop) - std_px(tok::page_headerBaseline));
+    auto foot = [&](const std::string& text, const TextStyle& st, fx y, fx s, fx rest = kOne) {
+        fx h = fx_int(std_px(tok::pivotTop) - std_px(tok::page_headerBaseline));
+        return y + fx_mul((rest == kOne ? h : fx_div(h, rest)) + fx_int(fonts_.cap_lift(st, text)), s);
+    };
     enum class Site : int { Morph, Fade0, Fade1, Faced, Word, Leave, Zoom, ArriveRow, LeaveRow, Count };
     constexpr int kSites = (int)Site::Count;
     constexpr uint16_t kSiteOps[] = {kMoveWord,
@@ -56472,9 +56481,12 @@ void App::move_ops(Frame& f, int64_t at)
         fx s = v.at(Part::Word, Prop::S, at), x = v.at(Part::Word, Prop::X, at), y = v.at(Part::Word, Prop::Y, at);
         fx p = progress(Prop::S, s);
         bool header_end = m.arrive_kind == MorphSide::Kind::Header;
+        fx s0 = 0, s1 = 0;
+        bool sized = header_end && v.span(Part::Word, Prop::S, s0, s1) && s1 > 0;
         int bottom = m.arrive_kind == MorphSide::Kind::Row
                          ? m.row_bottom
-                         : fx_round(fx_lerp(fx_int(kPortraitH), y + fx_mul(hext, s), header_end ? p : kOne - p));
+                         : fx_round(fx_lerp(fx_int(kPortraitH), foot(m.word, m.word_st, y, s, sized ? s1 : kOne),
+                                            header_end ? p : kOne - p));
         if (header_end && !pivrow && v.at(Part::Pivots, Prop::A, at) > 0) {
             int on_top = 0, off_top = 0, low = 0;
             fonts_.ink_rows(role::pivotActive.std_style(), "O", on_top, low);
@@ -56494,7 +56506,7 @@ void App::move_ops(Frame& f, int64_t at)
         int a = alpha256(fx_mul(fd.a, kOne - fx_div(fx_int(e), fx_int(span))));
         if (a > 0)
             sprite(i ? Site::Fade1 : Site::Fade0, false, fd.text, fd.st, fd.s, fd.x, fd.y, a, fd.path,
-                   fx_round(fd.y + fx_mul(hext, fd.s)));
+                   fx_round(foot(fd.text, fd.st, fd.y, fd.s, fd.rest)));
     }
     if (!m.morph && !m.word.empty() && v.at(Part::Word, Prop::A, at) > 0) {
         bool morph = v.has(Part::Word, Prop::S);
@@ -56510,7 +56522,8 @@ void App::move_ops(Frame& f, int64_t at)
             look = fx_lerp(role::pivotActive.alpha, look, mk == MoveKind::T4m ? kOne - p : p);
         look = fx_mul(look, v.at(Part::Word, Prop::A, at));
         fx wa = fx_mul(look, kOne - v.at(Part::Look, Prop::A, at)), wx = v.at(Part::Word, Prop::X, at);
-        int bottom = fx_round(fx_lerp(fx_int(kPortraitH), y + fx_mul(hext, s), to_header ? p : kOne - p));
+        int bottom = fx_round(fx_lerp(fx_int(kPortraitH), foot(m.word, m.word_st, y, s),
+                                      to_header ? p : kOne - p));
         fx face = morph && !m.zoom.empty() ? v.at(Part::Face, Prop::A, at) : 0, fa = fx_mul(wa, face), s0 = 0, s1 = 0;
         bool spans = face > 0 && v.span(Part::Word, Prop::S, s0, s1);
         fx item_s = mk == MoveKind::T2 ? s0 : s1;
@@ -56534,14 +56547,14 @@ void App::move_ops(Frame& f, int64_t at)
         int a = alpha256(fx_mul(m.leave_lit ? tok::alpha_full : header_alpha(m.from), v.at(Part::LeaveWord, Prop::A, at)));
         mv_.leave_sprite =
             sprite(Site::Leave, false, m.leave_word, m.leave_word_st, s, x, y, a, m.leave_path,
-                   fx_round(y + fx_mul(hext, s)));
+                   fx_round(foot(m.leave_word, m.leave_word_st, y, s)));
     }
     if (!m.zoom.empty() && v.at(Part::Zoom, Prop::A, at) > 0 && v.at(Part::Header, Prop::A, at) <= 0) {
         fx s = v.at(Part::Zoom, Prop::S, at), py = v.at(Part::Zoom, Prop::PY, at);
         fx y = py + fx_mul(m.zoom_base - py, s);
         sprite(Site::Zoom, false, m.zoom, m.zoom_st, s, word_x(1, at, s), y,
                alpha256(fx_mul(header_alpha(m.to), v.at(Part::Zoom, Prop::A, at))), m.zoom_path,
-               fx_round(y + fx_mul(hext, s)));
+               fx_round(foot(m.zoom, m.zoom_st, y, s)));
     }
     auto chrome = [&](int pos, bool leave) {
         int n0 = f.n, row_a = 0;
@@ -56842,8 +56855,12 @@ void App::move_retarget(int64_t now)
     std::string morph_word = mv_.word, morph_other = mv_.other_word;
     fx mwa = cur(Part::Word, Prop::A);
     MoveCtx::Fade fades[2];
-    if (was_morph)
-        fades[0] = {mv_.word, mv_.word_st, mv_.morph_path, ws, wx, wy, mv_.arrive_sprite ? fx_mul(mv_.word_look, mwa) : 0};
+    if (was_morph) {
+        fx s0 = 0, s1 = 0;
+        bool sized = mv_.arrive_kind == MorphSide::Kind::Header && v.span(Part::Word, Prop::S, s0, s1) && s1 > 0;
+        fades[0] = {mv_.word, mv_.word_st, mv_.morph_path, ws, wx, wy, mv_.arrive_sprite ? fx_mul(mv_.word_look, mwa) : 0,
+                    sized ? s1 : kOne};
+    }
     bool tile = mv_.tile_on && cur(Part::Tile, Prop::A) > 0;
     int old_leave = mv_.leave, old_arrive = mv_.arrive;
     bool under_ok =

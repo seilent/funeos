@@ -20,10 +20,15 @@ inline int dsd_class(const PcmFormat& f)
     return (f.pad >> kDsdShift) & 7;
 }
 
+inline bool one_stream(const PcmFormat& a, const PcmFormat& b)
+{
+    return a.rate == b.rate && a.channels == b.channels && (a.pad & kDopFlag) == (b.pad & kDopFlag) &&
+           dsd_class(a) == dsd_class(b);
+}
+
 inline bool joinable(const PcmFormat& a, const PcmFormat& b)
 {
-    return a.rate == b.rate && a.channels == b.channels && a.bytes == b.bytes && (a.pad & kDopFlag) == (b.pad & kDopFlag) &&
-           dsd_class(a) == dsd_class(b);
+    return a.bytes == b.bytes && one_stream(a, b);
 }
 
 inline uint32_t frame_bytes(const PcmFormat& f)

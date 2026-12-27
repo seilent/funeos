@@ -309,6 +309,7 @@ struct PrefsRead {
     bool background_default = false;
     bool setup = false;
     bool strip_black = false;
+    bool companion = false;
 };
 
 Prefs parse_prefs(const std::string& text, PrefsRead* read = nullptr);

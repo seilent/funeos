@@ -836,6 +836,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             if (dev_name_ok(v))
                 p.dev_name = v;
         } else if (k == "companion") {
+            r.companion = r.companion || v == "on" || v == "off";
             if (board::kCompanionCleared && (v == "on" || v == "off"))
                 p.companion = v == "on";
         } else if (k == "apps") {
@@ -1387,6 +1388,7 @@ void PrefStore::set(const Prefs& p, int64_t now)
     if (disk_ == Disk::Unread && p.usb_debug != p_.usb_debug)
         base_.usb_debug = p_.usb_debug;
     UsbMode before = p_.usb_mode == UsbMode::Web ? p_.usb_before : p_.usb_mode;
+    read_.companion = read_.companion || p.companion_phone != p_.companion_phone || (p_.companion && !p.companion);
     p_ = p;
     p_.usb_before = before;
     dirty_ = true;

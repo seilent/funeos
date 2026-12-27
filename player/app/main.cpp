@@ -24077,6 +24077,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             bool ring = !engine || !player.playing() || engine->ring_raised();
             ScrobFacts facts = scrob_facts(app, companion, net.get(), sys.get(), nms, ring);
             facts.fetch = fetch && fetch->wake_wants();
+            facts.phone_known = prefs.read().companion;
             facts.clock_off = net_clock.sntp_off(facts.wall);
             facts.clock_owed = net_clock.wall_target(facts.wall) >= 0 && !app.sntp_failing();
             scrob->tick(nms, facts);

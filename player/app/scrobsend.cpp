@@ -1829,7 +1829,7 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
     }
     if (req_.id && req_.cancelled && win_.open && now >= req_.orphan)
         close_window(now, false);
-    if (set_.rev && f.phone != set_.phone)
+    if (set_.rev && f.phone_known && f.phone != set_.phone)
         wipe(f.phone.empty() ? "no companion phone" : "companion phone changed");
     own_doubt();
     uint32_t dn = dev_failed_->load();

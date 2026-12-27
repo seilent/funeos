@@ -753,7 +753,7 @@ if [ -e $UD/funeos/install-window ]; then
     HOLD=1
     $B mv -f $UD/funeos/install-window $UD/funeos/install-window.used && $B sync
   fi
-elif [ $RS = 1 ]; then
+else
   $B rm -f $UD/funeos/install-window.used
 fi
 UDBG=0

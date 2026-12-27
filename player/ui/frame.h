@@ -49,7 +49,7 @@ struct Op {
     bool cut = false;
     bool known = false;
     Seam seam = Seam::None;
-    bool solid = false, luma = false;
+    bool solid = false, luma = false, under = false;
     uint8_t inner = 0;
     int level = 0;
     int ox = 0, oy = 0;
@@ -480,7 +480,7 @@ struct FrameScratch {
     const void* scrim_store = nullptr;
     std::vector<uint8_t> scrim_rows;
     uint32_t scrim_ver = 0, scrim_gen = 0, scrim_seen_ver = 0, scrim_seen_gen = 0;
-    bool scrim_used = false, pan_said = false, depth_said = false, strip_said = false;
+    bool scrim_used = false, pan_said = false, depth_said = false, strip_said = false, laid_said = false;
     uint32_t row_builds = 0, turn_builds = 0, map_builds = 0, scrim_builds = 0, scrim_hits = 0, flat_builds = 0;
     uint32_t copy_direct = 0, inplace = 0;
     uint32_t mip_inplace = 0, mip_builds = 0, mip_redraws = 0, mip_hits = 0;
@@ -623,6 +623,7 @@ void ink_scan(const LayerRef& l, Rect r, InkCols::Band& b);
 void ink_keep(InkCols::Band& b);
 
 Rect op_bounds(const Op& o);
+bool op_laid(const Frame& f, int i);
 int frame_group_end(const Frame& f, int i, int i1);
 bool frame_over_scratch(const Frame& f);
 Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, DamageList* out = nullptr);

@@ -74,7 +74,7 @@ bool joins(const Op& n, const Op& o)
 {
     if (n.kind != OpKind::Quad || n.layer != o.layer || n.level != o.level || n.xf != o.xf || n.a != o.a ||
         n.sample != o.sample || n.blend != o.blend || n.frozen != o.frozen || n.gain != o.gain || n.lift != o.lift ||
-        n.post_a != o.post_a || n.post_v != o.post_v || n.copy != o.copy || n.known != o.known ||
+        n.post_a != o.post_a || n.post_v != o.post_v || n.copy != o.copy || n.known != o.known || n.under || o.under ||
         n.ox != o.ox || n.oy != o.oy || n.luma != o.luma || n.solid != o.solid || n.cut != o.cut ||
         (n.cut && n.rgb != o.rgb) || !same(n.clip, o.clip))
         return false;
@@ -811,6 +811,32 @@ struct Lower {
         strip_at = c.count == n && src.move ? (int)c.count - 1 : -1;
     }
 
+    bool bare_strip(const GlSrc& b) const
+    {
+        return (cuts & kGlCutMix) && b.move && b.flat >= 0 && (uint32_t)b.flat == c.ground && c.count == 0;
+    }
+
+    bool lay(int at, const GlSrc& src, const GlRect& sub, GlSrc& bed, GlRect& col)
+    {
+        const Op& q = f.ops[at];
+        int y0 = (int)std::lround(src.y0) + sub.y0 - src.ty, y1 = y0 + sub.y1 - sub.y0;
+        bool one = op_laid(f, at) && src.fmt == GlFmt::Premul && src.step == 1 && src.fold <= 0 && src.gx <= 0;
+        bool on = one && s.source(f.ops[at - 1], bed);
+        if (one && (!on || bed.hold)) {
+            fail(on ? GlLowered::Hold : GlLowered::Missing, at, f.ops[at - 1], on ? 4 : 3);
+            miss.slot = bed.slot;
+            return false;
+        }
+        if (!one || bed.fmt != GlFmt::Opaque || y0 < 0 || y1 > bed.h) {
+            fail(GlLowered::Missing, at, q, 9);
+            return false;
+        }
+        if (bed.stale)
+            stale.set((size_t)at - 1);
+        col = GlRect{bed.tx, bed.ty + y0, bed.tx + 1, bed.ty + y1};
+        return true;
+    }
+
     int mix_run(int i, int i1, const double* gm, fx dx, fx dy, int ga, Rect clip)
     {
         const Op& b = f.ops[i];
@@ -1016,6 +1042,8 @@ struct Lower {
                 miss.paint = i;
                 return;
             }
+            if (o.kind == OpKind::Strip && op_laid(f, i + 1))
+                continue;
             int from = i;
             if (o.kind == OpKind::Quad)
                 while (i + 1 < i1 && joins(f.ops[i + 1], o)) {
@@ -1173,14 +1201,14 @@ struct Lower {
         }
         GlRect sub, tap{};
         double fw[9];
-        if (o.kind == OpKind::Strip && (cuts & kGlCutMix) && src.move && src.flat >= 0 && (uint32_t)src.flat == c.ground &&
-            c.count == 0) {
+        if (o.kind == OpKind::Strip && bare_strip(src)) {
             cut_used = true;
             return;
         }
         if (o.kind == OpKind::Strip) {
             Rect rr = strip_turn ? o.src : shifted(o.src, dx, dy);
-            int row = strip_turn ? std::clamp(o.src.y0, 0, src.h) : 0;
+            bool of_page = strip_turn || (at + 1 < f.n && f.ops[at + 1].under);
+            int row = of_page ? std::clamp(o.src.y0, 0, src.h) : 0;
             sub = GlRect{src.tx, src.ty + row, src.tx + 1, src.ty + std::min(row + rr.y1 - rr.y0, src.h)};
             if (rr.empty() || sub.y1 <= sub.y0)
                 return;
@@ -1222,6 +1250,12 @@ struct Lower {
             if (kernel)
                 kernel_picks(fw, q.swivel);
         }
+        GlSrc bed;
+        GlRect col;
+        if (o.under && !lay(from, src, sub, bed, col))
+            return;
+        bool laid = o.under && !bare_strip(bed);
+        cut_used = cut_used || (o.under && !laid);
         int folds = src.fold > 0 ? 4 : 1;
         if (o.known && src.fmt == GlFmt::Premul)
             src.fmt = GlFmt::Opaque;
@@ -1293,7 +1327,15 @@ struct Lower {
                 continue;
             }
             gl_quad(fw, src, cut, g->m, tw, th);
-            if (unground)
+            if (laid) {
+                g->op = GlOp::StripMix;
+                g->src[1] = g->src[0];
+                g->sub[1] = g->sub[0];
+                g->src[0] = bed.slot;
+                g->sub[0] = col;
+                g->blend = g->alpha == kGlAlphaOne ? GlBlend::Copy : GlBlend::Over;
+            }
+            if (laid || unground)
                 continue;
             if (folds == 1) {
                 if (cells(o, src, sub, fw))

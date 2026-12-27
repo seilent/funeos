@@ -5405,7 +5405,7 @@ const char* GlBackend::left_why(const Frame& f, GlLowered lw)
         return kGpuFailName[miss_.why == 1 ? kFailPart : miss_.why == 2 ? kFailRects : kFailFold];
     Op q = f.ops[at];
     q.layer = miss_.layer;
-    if (miss_.why == 7 || twins_->refused(f.ops[at]))
+    if (miss_.why == 7 || miss_.why == 9 || twins_->refused(f.ops[at]))
         return kGpuFailName[kFailRefused];
     const GpuLayer* l = twins_->twin(miss_.layer);
     bool short_of = l && !l->over && (!l->painted || l->rows < l->t.h);
@@ -5699,7 +5699,8 @@ void GlBackend::say_cpu(const Frame& f, Try t, const GlStale* stale)
     static const char* const kWhy[] = {"",         "pan prep refused", "twins bad", "prep hold",
                                        "lowering", "unready post",     "forced",    "no quad source"};
     static const char* const kMiss[] = {"",     "retained part", "fill rects",        "no source",
-                                        "held", "rows short",    "folded not a quad", "toned not opaque", "ground"};
+                                        "held", "rows short",    "folded not a quad", "toned not opaque", "ground",
+                                        "apart from its ground"};
     char more[160] = "";
     if (why_ == 4 && miss_.op >= 0) {
         Op q = f.ops[miss_.op];
@@ -5843,7 +5844,7 @@ void GlBackend::tally_try(const Frame& f, Try t, bool cold)
         tally(Cls::Failed, kFailRects);
     } else if (miss_.why == 6) {
         tally(Cls::Failed, kFailFold);
-    } else if (miss_.why == 7) {
+    } else if (miss_.why == 7 || miss_.why == 9) {
         tally(Cls::Failed, kFailRefused);
     } else {
         Op q = f.ops[miss_.op];

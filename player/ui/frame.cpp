@@ -171,6 +171,7 @@ Pix tint_blend(Pix d, Pix c, int a)
 }
 
 constexpr double kEdge = 1e-9;
+constexpr bool kLaid = board::kBackend == board::BackendKind::Gl;
 
 bool toned(const Op& o) { return o.gain != 256 || o.lift != 0 || o.post_a != 0; }
 
@@ -2268,7 +2269,7 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
     bool top[Frame::kOps];
     for (int i = 0, d = 0; i < f.n; i++) {
         OpKind k = f.ops[i].kind;
-        top[i] = d == 0 && k != OpKind::End && !f.ops[i].over_of;
+        top[i] = d == 0 && k != OpKind::End && !f.ops[i].over_of && !(kLaid && f.ops[i].under);
         d += k == OpKind::Group ? 1 : k == OpKind::End && d > 0 ? -1 : 0;
     }
     const Op& o0 = f.ops[first];
@@ -3435,6 +3436,60 @@ bool page_kept(FrameScratch& sc, const Op& q, const PaintedExt& e, const Tgt& t,
     return slot_whole(sc, q, e, t, src, d) != nullptr;
 }
 
+bool laid_quad(const Frame& f, int i, const Op& q, const LayerRef& l, Tgt& t, Rect clip, const FrameSources& src,
+               FrameScratch& sc)
+{
+    const Xform& xf = q.xf;
+    bool turns = xf.angle != 0, px_whole = (xf.x & (kOne - 1)) == 0 && (xf.y & (kOne - 1)) == 0;
+    if (!op_laid(f, i) || t.m || l.fmt != LayerFmt::Masked || !l.mask || !ground_keyed(l, f.ground) || !px_whole ||
+        (turns && (xf.d <= 0 || !xf.front() || t.s.w != kPortraitW || t.s.h != kPortraitH))) {
+        if (!sc.laid_said) {
+            sc.laid_said = true;
+            fprintf(stderr, "funeos: frame %s: op %d id %u layer %u does not go in one with the ground before it\n",
+                    f.label, i, (unsigned)q.id, (unsigned)q.layer);
+        }
+        return false;
+    }
+    Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+    Rect c = clip.intersect(t.clip).intersect(t.s.rect());
+    if (s.empty() || c.empty() || q.a <= 0)
+        return true;
+    prof::Scope ps(prof::FrameQuad);
+    Pix g = LiveF::pack(f.ground);
+    std::vector<Pix> under((size_t)(s.y1 - s.y0), g);
+    for (int y = s.y0; y < s.y1; y++) {
+        uint32_t rgb = 0;
+        int ra = 0;
+        if (src.strip(f.ops[i - 1].layer, y, rgb, ra))
+            under[(size_t)(y - s.y0)] = tint_blend(g, LiveF::pack(rgb), ra);
+    }
+    auto put = [&](int x, int y, int u, int v) {
+        size_t at = l.s.index(u - l.ox, v - l.oy);
+        Pix k = under[(size_t)(v - s.y0)];
+        t.s.at(x, y) = LiveF::blend(g, l.mask[at] ? key_blend(k, l.s.px[at], l.mask[at], g, 256) : k, q.a);
+    };
+    if (!turns) {
+        int tx = xf.x >> kFxBits, ty = xf.y >> kFxBits;
+        Rect p = shift(s, xf.x, xf.y).intersect(c);
+        for (int y = p.y0; y < p.y1; y++)
+            for (int x = p.x0; x < p.x1; x++)
+                put(x, y, x - tx, y - ty);
+        return true;
+    }
+    int x0 = t.s.w, x1 = 0;
+    turn_reach(xf, s, c, x0, x1);
+    const TurnCol* cols = turn_of(sc, xf, t.s.w, t.s.h, x0, x1);
+    for (int x = c.x0; x < c.x1; x++) {
+        TurnCol k;
+        if (!part_run(cols[x], s, 0, c, k))
+            continue;
+        uint32_t acc = k.acc;
+        for (int y = k.y0; y < k.y0 + k.n; y++, acc += k.step)
+            put(x, y, k.src, s.y0 + (int)(acc >> kFxBits));
+    }
+    return true;
+}
+
 void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip, const FrameSources& src,
                 FrameScratch& sc, size_t used, int level, int first, bool& ok, const Plan* pl)
 {
@@ -3442,7 +3497,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
         const Op& o = f.ops[i];
         if (o.kind == OpKind::Group && o.over_of)
             i = frame_group_end(f, i, i1);
-        if (o.kind == OpKind::End || o.over_of)
+        if (o.kind == OpKind::End || o.over_of || (kLaid && o.kind == OpKind::Strip && op_laid(f, i + 1)))
             continue;
         if (pl && i == pl->pan.menu
 #ifdef FD_RESCUE
@@ -3664,6 +3719,10 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             Op q = o;
             q.xf.x += dx;
             q.xf.y += dy;
+            if (kLaid && o.under) {
+                ok = src.layer(o.layer, lr) && laid_quad(f, i, q, lr, t, oc, src, sc) && ok;
+                continue;
+            }
             if (!src.layer(o.layer, lr)) {
                 Rect mid;
                 int dim = i == first ? dim_after(f, i, i1, t, dx, dy, clip, pl, mid) : -1;
@@ -3827,7 +3886,8 @@ void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, Plan& pl, F
             depth++;
         else if (o.kind == OpKind::End)
             depth -= depth > 0;
-        else if (depth == 0 && o.kind == OpKind::Strip && o.a >= 256 && !o.over_of && !turned(o)) {
+        else if (depth == 0 && o.kind == OpKind::Strip && o.a >= 256 && !o.over_of && !turned(o) &&
+                 !(kLaid && op_laid(f, i + 1))) {
             Rect p = o.src.intersect(o.clip).intersect(kScreen).intersect(clip);
             if (!p.empty() && p.x0 <= clip.x0 && p.x1 >= clip.x1)
                 strips[n++] = i;
@@ -4119,12 +4179,24 @@ bool Op::same(const Op& o) const
            xf == o.xf && a == o.a && same_rect(clip, o.clip) && sample == o.sample && blend == o.blend &&
            rgb == o.rgb && gain == o.gain && lift == o.lift && post_a == o.post_a && post_v == o.post_v &&
            frozen == o.frozen && part == o.part && rest == o.rest && join == o.join && copy == o.copy &&
-           known == o.known && covers == o.covers && cut == o.cut && level == o.level && area == o.area &&
-           over_of == o.over_of && stand == o.stand && seam == o.seam &&
+           known == o.known && under == o.under && covers == o.covers && cut == o.cut && level == o.level &&
+           area == o.area && over_of == o.over_of && stand == o.stand && seam == o.seam &&
            solid == o.solid && luma == o.luma && inner == o.inner && ox == o.ox && oy == o.oy;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }
+
+bool op_laid(const Frame& f, int i)
+{
+    if (!kLaid || i < 1 || i >= f.n || !f.ops[i].under)
+        return false;
+    const Op &q = f.ops[i], &g = f.ops[i - 1];
+    const Xform& xf = q.xf;
+    return q.kind == OpKind::Quad && g.kind == OpKind::Strip && same_rect(q.src, g.src) &&
+           same_rect(q.clip, g.clip) && xf == g.xf && q.a == g.a && q.blend == Blend::Over &&
+           q.sample == Sample::Nearest && !q.copy && !q.known && !toned(q) && !xf.hom && !xf.swivel &&
+           xf.scale == kOne && (xf.angle != 0 || xf.still());
+}
 
 bool frame_over_scratch(const Frame& f) { return over_scratch(f, 0, f.n, 0, 0, kScreen, 0, 0); }
 

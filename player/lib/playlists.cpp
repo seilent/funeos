@@ -293,6 +293,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
     PlaylistSet set;
     set.stamp = s.head().paths_stamp;
     set.scanned = true;
+    set.not_read = not_read;
     std::vector<std::pair<uint32_t, uint32_t>> at(s.tracks());
     for (uint32_t i = 0; i < s.tracks(); i++)
         at[i] = {s.track(i).path, i};
@@ -737,6 +738,30 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
             while (it.ref + it.run < snap->tracks() && snap->track(it.ref + it.run).path == snap->track(it.ref).path)
                 it.run++;
     index();
+}
+
+bool resolve_area(Playlist& pl, const Snapshot& s, const std::string& data_dir, const std::string& root,
+                  const TreeFs* fs, const std::vector<std::string>& not_read)
+{
+    std::vector<uint8_t> raw;
+    std::string path = root + "/" + pl.source;
+    if ((fs ? fs_read(*fs, path, raw, kListReadMax) : read_or_tmp(path, raw, kListReadMax)) <= 0)
+        return false;
+    std::string text = m3u_text(raw, ends_with_ci(pl.source.c_str(), ".m3u8"));
+    raw.assign(text.begin(), text.end());
+    ListDoc d;
+    d.dir = pl.source.find('/') == std::string::npos ? "" : dir_of(pl.source);
+    d.expand = true;
+    d.doc = m3u_parse(raw, d.dir, root);
+    if (std::none_of(d.doc.items.begin(), d.doc.items.end(),
+                     [](const M3uItem& it) { return it.entry && area_rel(it.rel); }))
+        return true;
+    d.resolve(&s, data_dir, not_read);
+    pl.tracks = std::move(d.list.tracks);
+    pl.skipped = d.list.skipped;
+    log_event("funeos: playlist %s: %zu songs with internal storage, %u entries not in the library\n",
+              pl.name.c_str(), pl.tracks.size(), pl.skipped);
+    return true;
 }
 
 void ListDoc::index()

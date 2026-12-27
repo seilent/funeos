@@ -32,6 +32,7 @@ struct PlaylistSet {
     std::vector<Playlist> lists;
     std::vector<UnreadList> unread;
     std::vector<std::string> order;
+    std::vector<std::string> not_read;
 };
 
 constexpr const char* kPlaylistsFile = "playlists.bin";
@@ -58,6 +59,8 @@ std::vector<M3uEntry> m3u_entries(const std::string& text, const std::string& di
 PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, const std::string& root,
                             const std::vector<std::string>& files, const TreeFs* fs = nullptr,
                             const std::vector<std::string>& not_read = {});
+bool resolve_area(Playlist& pl, const Snapshot& s, const std::string& data_dir, const std::string& root,
+                  const TreeFs* fs, const std::vector<std::string>& not_read);
 bool list_before(const std::string& name, const std::string& source, const std::string& other_name,
                  const std::string& other_source);
 template <class A, class B> bool list_before(const A& x, const B& y)

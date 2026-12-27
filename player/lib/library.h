@@ -199,7 +199,10 @@ private:
     std::vector<std::string> all_not_read() const;
     void publish_lists(PlaylistSet set, uint32_t gen, const std::shared_ptr<const Snapshot>& view, bool area = false);
     bool store_lists(bool area, uint64_t stamp, PlaylistSet& out) const;
-    bool view_lists(const std::shared_ptr<const Snapshot>& s, PlaylistSet& out) const;
+    bool view_lists(const std::shared_ptr<const Snapshot>& s, PlaylistSet& out);
+    void join_lists(const Snapshot& s, PlaylistSet& out);
+    void hand_lists(PlaylistSet set, uint32_t gen);
+    void relist(const std::shared_ptr<const Snapshot>& card, uint32_t gen);
     void publish_eq(std::vector<std::string> files, uint32_t gen);
     void publish_index(const std::shared_ptr<const Snapshot>& s);
     void art_ids(std::shared_ptr<const Snapshot>& cur, uint32_t gen);
@@ -224,7 +227,7 @@ private:
     IdMoves id_moves_, held_ids_;
     std::vector<std::string> not_read_, last_not_read_, area_not_read_;
     std::vector<uint32_t> last_held_;
-    std::shared_ptr<const PlaylistSet> lists_, found_lists_[2];
+    std::shared_ptr<const PlaylistSet> lists_, found_lists_[2], joined_lists_;
     std::shared_ptr<const std::vector<std::string>> eq_;
     ScanStats last_;
     ArtistKeys done_;
@@ -268,7 +271,7 @@ private:
     std::atomic<bool> join_due_{false};
     std::atomic<bool> join_over_{false};
     bool area_on_ = false, area_want_ = false, area_full_ = false, view_whole_ = true, card_scanned_ = false;
-    bool area_known_ = false;
+    bool area_known_ = false, lists_due_ = false;
     std::shared_ptr<const Snapshot> area_done_;
     AreaNews area_news_;
     bool area_news_due_ = false, card_read_ = false;

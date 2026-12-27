@@ -605,9 +605,16 @@ void Library::publish_lists(PlaylistSet set, uint32_t gen, const std::shared_ptr
         write_atomic(path, b.data(), b.size(), "", board::kDataMode);
     if (area_on_)
         found_lists_[area] = std::make_shared<const PlaylistSet>(set);
+    if (!area)
+        joined_lists_.reset();
     if (!view || (view == join_ && join_due_) ||
         (set.stamp != view->head().paths_stamp && (view != join_ || !view_lists(view, set))))
         return;
+    hand_lists(std::move(set), gen);
+}
+
+void Library::hand_lists(PlaylistSet set, uint32_t gen)
+{
     std::lock_guard<std::mutex> l(mu_);
     if (gen != card_gen_)
         return;
@@ -627,11 +634,45 @@ bool Library::store_lists(bool area, uint64_t stamp, PlaylistSet& out) const
     return true;
 }
 
-bool Library::view_lists(const std::shared_ptr<const Snapshot>& s, PlaylistSet& out) const
+void Library::relist(const std::shared_ptr<const Snapshot>& card, uint32_t gen)
+{
+    std::shared_ptr<const Snapshot> view = lists_due_ && card ? view_of(card) : nullptr;
+    PlaylistSet set;
+    if (!view || view != join_ || join_due_ || !view_lists(view, set))
+        return;
+    hand_lists(std::move(set), gen);
+    signal_fd(efd_);
+}
+
+void Library::join_lists(const Snapshot& s, PlaylistSet& out)
+{
+    if (joined_lists_ && joined_lists_->stamp == s.head().paths_stamp) {
+        out = *joined_lists_;
+        return;
+    }
+    std::vector<std::string> not_read = std::move(out.not_read);
+    out.not_read.clear();
+    not_read.insert(not_read.end(), area_not_read_.begin(), area_not_read_.end());
+    bool any = false;
+    lists_due_ = false;
+    for (Playlist& p : out.lists)
+        if (p.skipped) {
+            any = true;
+            if (holding_.load() || !resolve_area(p, s, dir_, o_.root, o_.fs, not_read))
+                lists_due_ = true;
+        }
+    out.stamp = s.head().paths_stamp;
+    if (any && !lists_due_)
+        joined_lists_ = std::make_shared<const PlaylistSet>(out);
+}
+
+bool Library::view_lists(const std::shared_ptr<const Snapshot>& s, PlaylistSet& out)
 {
     bool joined = s == join_, area = s == area_;
     if (!store_lists(area, joined ? join_card_stamp_ : s->head().paths_stamp, out))
         return false;
+    if (joined)
+        join_lists(*s, out);
     PlaylistSet in;
     if (joined && store_lists(true, join_area_stamp_, in)) {
         for (Playlist& p : in.lists) {
@@ -1130,6 +1171,8 @@ void Library::run()
             bad_.clear();
         if (job == Job::Card) {
             found_lists_[0].reset();
+            joined_lists_.reset();
+            lists_due_ = false;
             cur.reset();
             cur = switch_to(req, gen);
             continue;
@@ -1147,6 +1190,7 @@ void Library::run()
         }
         if (job == Job::Mount) {
             mount_card(names, gen, cur);
+            relist(cur, gen);
             {
                 std::lock_guard<std::mutex> l(mu_);
                 touching_ = false;

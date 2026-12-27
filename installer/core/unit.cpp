@@ -10,6 +10,7 @@
 #include "gates.h"
 #include "journal.h"
 #include "lock.h"
+#include "ops.h"
 #include "os.h"
 #include "release.h"
 #include "slots.h"
@@ -808,7 +809,7 @@ std::string bootconfig_value(const std::string& text, const std::string& key)
     while (std::getline(in, line)) {
         size_t q = line.find('"'), e = q == std::string::npos ? q : line.find('"', q + 1);
         if (line.compare(0, key.size(), key) == 0 && e != std::string::npos &&
-            trim(line.substr(key.size(), q - key.size())) == "=")
+            trimmed(line.substr(key.size(), q - key.size())) == "=")
             v = line.substr(q + 1, e - q - 1);
     }
     return v;

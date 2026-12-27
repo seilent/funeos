@@ -21624,6 +21624,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if (argc > 1 && strcmp(argv[1], "--pool") == 0)
         return run_pool();
 #endif
+    if constexpr (board::card_stage(board::kUpdateKind)) {
+        if (argc > 1 && strcmp(argv[1], "--arm") == 0)
+            return image_arm_command({argv + 2, argv + argc}, paths().dev);
+    }
     int64_t at_main = clock_ms(CLOCK_BOOTTIME);
     bool safe = argc > 1 && strcmp(argv[1], "--safe") == 0;
     signal(SIGPIPE, SIG_IGN);

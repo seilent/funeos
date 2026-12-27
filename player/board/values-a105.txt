@@ -399,6 +399,7 @@ trait kRecNames {"system","dtbo","vbmeta","boot"}
 trait kNvpSet ""
 trait kNvpSets {{"",0,""}}
 trait kImageInstallSeq 0
+trait kArmProven 0
 trait kRecoveryCardRw 0
 trait kUpdateProduct ""
 trait kDeviceName "fune a105"

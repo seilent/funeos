@@ -5463,7 +5463,7 @@ launch() {
                 gate_msg "card exported" "usb storage on" "eject on the host first"
                 quit "exit $status, recovery not taken, card exported"
             fi
-            rm -f "$t/funeos.recovery" "$t/funeos.stop"
+            rm -f "$t/funeos.stop"
             say "exit $status, recovery word"
             rec_word || tell "recovery word not written"
             rec_reboot
@@ -5608,6 +5608,36 @@ cmd_restart() {
     exit 1
 }
 
+cmd_armed() {
+    local q i=0 ask=$t/funeos.armgo no=$t/funeos.armno
+    { [ $fam = dx160 ] || [ $fam = mt8590 ]; } || { echo "no image install on this player"; exit 2; }
+    run_dir || { echo "run dir $t not usable"; exit 1; }
+    live_launcher && [ ! -e "$lock/stop" ] || { echo "no launcher"; exit 1; }
+    q=$(cat "$lock/child" 2> /dev/null)
+    alive "$q" || { echo "no player runs"; exit 1; }
+    case $(tr '\0' ' ' 2> /dev/null < "/proc/$q/cmdline") in
+        *funeos-rescue*) echo "no player runs"; exit 1 ;;
+    esac
+    rm -f "$no"
+    true > "$ask" || { echo "the player was not asked"; exit 1; }
+    while [ $i -lt 45 ]; do
+        sleep 1
+        i=$((i + 1))
+        live_launcher && [ ! -e "$no" ] || break
+    done
+    if mv "$ask" "$ask.off" 2> /dev/null; then
+        rm -f "$ask.off"
+        echo "the player did not answer"
+        exit 1
+    fi
+    [ -e "$no" ] || sleep 1
+    [ -e "$no" ] || exit 0
+    read -r q 2> /dev/null < "$no"
+    rm -f "$no"
+    echo "${q:-the player refused}"
+    exit 1
+}
+
 cmd_stop() {
     if live_launcher; then
         ask stop || exit 1
@@ -5645,7 +5675,8 @@ case ${1:-} in
     restart) data_pick; cmd_restart ;;
     stop) cmd_stop ;;
     shutdown) data_pick; cmd_shutdown ;;
+    armed) data_pick; cmd_armed ;;
     rcard) cmd_rcard ;;
     dlm) shift; cmd_dlm "$@" ;;
-    *) echo "usage: funeos.sh [restart|stop|shutdown|rcard]" >&2; exit 2 ;;
+    *) echo "usage: funeos.sh [restart|stop|shutdown|armed|rcard]" >&2; exit 2 ;;
 esac

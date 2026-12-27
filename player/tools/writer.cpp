@@ -27,6 +27,7 @@
 namespace {
 
 constexpr char kFbmsg[] = "/usr/bin/funeos-fbmsg";
+constexpr char kPlayer[] = "/usr/bin/funeos";
 constexpr char kFont[] = "/usr/share/funeos/fonts/selawk.ttf";
 constexpr char kGadget[] = "/sys/class/android_usb/android0";
 constexpr char kRun[] = "/tmp/funeos";
@@ -39,7 +40,8 @@ static_assert(fd::kWriterIface == 1 && fd::kRecVersion == 1);
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-writer run|early%s\n", kRk ? "" : "|once|sony-back|bootscreen show|fune|stock");
+    fprintf(stderr, "usage: funeos-writer run|early%s|arm --ready|arm FILE [--older]|arm --go|arm --drop\n",
+            kRk ? "" : "|once|sony-back|bootscreen show|fune|stock");
     return 64;
 }
 
@@ -265,6 +267,17 @@ int early()
     return fd::upd_early_rc(e);
 }
 
+int arm(int argc, char** argv)
+{
+    char name[] = "funeos", verb[] = "--arm";
+    std::vector<char*> a{name, verb};
+    a.insert(a.end(), argv + 2, argv + argc);
+    a.push_back(nullptr);
+    execv(kPlayer, a.data());
+    printf("arm refused: %s not started: %s\n", kPlayer, strerror(errno));
+    return 1;
+}
+
 }
 
 int main(int argc, char** argv)
@@ -278,6 +291,8 @@ int main(int argc, char** argv)
     }
     if (argc == 3 && strcmp(argv[1], "bootscreen") == 0)
         return bootscreen(argv[2]);
+    if (argc > 1 && strcmp(argv[1], "arm") == 0)
+        return arm(argc, argv);
     bool once = !kRk && argc == 2 && strcmp(argv[1], "once") == 0;
     if (!once && (argc != 2 || strcmp(argv[1], "run") != 0))
         return usage();

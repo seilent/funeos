@@ -1,6 +1,7 @@
 /bin/sh all player/net/wifi.h
 /bin/busybox kUsbWeb=1 player/sys/usbnet.cpp
 /usr/bin/funeos all player/sys/fwlist.cpp
+/usr/bin/funeos.sh kUpdateKind=NwRec|kUpdateKind=RkRec player/sys/update.cpp
 /usr/bin/funeos-fatck all player/sys/sd.cpp
 /usr/bin/funeos-fbmsg all player/app/rescue.cpp
 /usr/bin/funeos-rescue kRescueMenu=1 player/ui/app.cpp

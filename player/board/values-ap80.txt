@@ -397,6 +397,7 @@ trait kRecNames {""}
 trait kNvpSet ""
 trait kNvpSets {{"",0,""}}
 trait kImageInstallSeq 0
+trait kArmProven 0
 trait kRecoveryCardRw 1
 trait kUpdateProduct "name=ap80"
 trait kDeviceName "fune ap80"

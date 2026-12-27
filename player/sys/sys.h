@@ -300,6 +300,7 @@ public:
     const std::string& fw_build() const { return fw_build_; }
     const std::string& fw_version() const { return fw_version_; }
     std::string card_writer();
+    std::string update_blocked() const;
     bool image_arm(const std::string& file, std::function<std::string()> copy = {});
     bool image_arm_take(std::string& why) { return arm_.take(why); }
     void set_update_floor(uint32_t seq) { upt_floor_ = seq; }
@@ -375,6 +376,8 @@ private:
         }
         poweroff_ = true;
     }
+    void image_end();
+    bool armed_poll();
     static bool exists(const std::string& p);
     bool drained() const { return usb_.bridged() || regs_.back_due(); }
     uint32_t left_seq() const;

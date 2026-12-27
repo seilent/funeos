@@ -16,6 +16,7 @@
 #include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "../board/board.h"
@@ -31,6 +32,7 @@
 #include "../sig/sig.h"
 #include "a105update.h"
 #include "a105upt.h"
+#include "battery.h"
 #include "fwid.h"
 #include "imgchanges.h"
 #include "initupt.h"
@@ -1624,17 +1626,40 @@ bool image_left(const std::string& data, uint32_t floor)
     return false;
 }
 
+namespace {
+
+bool install_lock(const std::string& dir, int& fd)
+{
+    fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) == 0)
+        return true;
+    ::close(fd);
+    return false;
+}
+
+}
+
+bool image_armed(const UpdEnv& env)
+{
+    if constexpr (board::card_stage(board::kUpdateKind)) {
+        uint8_t s[kMiscSector];
+        UpdRecord r;
+        return !env.misc.empty() && sector_read(env.misc, s, env.io) == AbError::Ok &&
+               rec_decode(s, r) == RecRead::Mine && r.kind == RecKind::Update && r.state == RecState::Armed;
+    }
+    return false;
+}
+
 std::string image_arm(const std::string& root, const std::string& file, uint32_t seq, const UpdEnv* env, bool older,
-                      const std::string& version)
+                      const std::string& version, int* lock)
 {
     std::string why = "no image install on this board";
     if constexpr (board::kUpdateKind == board::UpdateKind::NwRec || board::kUpdateKind == board::UpdateKind::RkRec) {
         UpdEnv e = env ? *env : upd_env();
         e.image_seq = seq;
         e.version = version;
-        int d = ::open(e.data_dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        if (d >= 0 && flock(d, LOCK_EX | LOCK_NB) != 0) {
-            ::close(d);
+        int d = -1;
+        if (!install_lock(e.data_dir, d)) {
             fprintf(stderr, "funeos: image arm %s, another install is starting\n", file.c_str());
             return "another install is starting";
         }
@@ -1659,7 +1684,9 @@ std::string image_arm(const std::string& root, const std::string& file, uint32_t
                 unlink((file + ".sig").c_str());
             }
         }
-        if (d >= 0)
+        if (lock && why.empty())
+            *lock = d;
+        else if (d >= 0)
             ::close(d);
     }
     if (!why.empty())
@@ -1667,7 +1694,187 @@ std::string image_arm(const std::string& root, const std::string& file, uint32_t
     return why;
 }
 
-ImageArmer::~ImageArmer() { stop(); }
+namespace {
+
+constexpr int64_t kArmPickMs = 10000, kArmGoMs = 60000;
+
+int arm_refused(const std::string& why, const char* form = "arm")
+{
+    printf("%s refused: %s\n", form, why.c_str());
+    return 1;
+}
+
+bool arm_ending(const UpdEnv& env) { return access((env.run_dir + "/funeos.recovery").c_str(), F_OK) == 0; }
+
+std::string arm_undo(const UpdEnv& env)
+{
+    return arm_ending(env) ? "the player is ending for its install" : upd_disarm(env);
+}
+
+std::string arm_drop(const UpdEnv& env)
+{
+    int d = -1;
+    if (!install_lock(env.data_dir, d))
+        return "another install is starting";
+    std::string why = arm_undo(env);
+    if (d >= 0)
+        ::close(d);
+    return why;
+}
+
+int arm_go(const UpdEnv& env)
+{
+    int d = -1;
+    if (!install_lock(env.data_dir, d))
+        return arm_refused("another install is starting", "go");
+    if (arm_ending(env))
+        return arm_refused("the player is ending for its install", "go");
+    if (!image_armed(env))
+        return arm_refused("no armed image", "go");
+    std::string out;
+    bool cut = false;
+    int rc = spawn_for({"/bin/sh", "/usr/bin/funeos.sh", "armed"}, kArmGoMs, nullptr, out, cut);
+    ::unlink((env.run_dir + "/" + kArmAsk).c_str());
+    if (cut ? arm_ending(env) : rc == 0) {
+        printf("going\n");
+        return 0;
+    }
+    std::string why = trim(out), left = arm_undo(env);
+    if (why.empty())
+        why = cut ? "the player did not answer" : "funeos.sh exit " + std::to_string(rc);
+    return arm_refused(left.empty() ? why : why + ", not taken back: " + left, "go");
+}
+
+std::string arm_place(const std::string& dir, const std::string& file)
+{
+    struct stat st, top;
+    std::string up = dir_of(dir);
+    if (lstat(up.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 022))
+        return up + " is not the player's own directory";
+    if (stat("/", &top) != 0 || top.st_dev == st.st_dev)
+        return "internal storage is not mounted";
+    if (lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || !stage_dir_ok(st))
+        return dir + " is not a private directory";
+    for (const std::string& p : {file, file + ".sig"}) {
+        if (lstat(p.c_str(), &st) != 0)
+            return "no " + p;
+        if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1)
+            return p + " is not a plain file of root";
+    }
+    return "";
+}
+
+bool arm_floor(uint32_t image, uint32_t& floor)
+{
+    floor = std::max(sig::running_seq(), image);
+    if constexpr (board::kPlayerPkg) {
+        std::string out;
+        bool cut = false;
+        int rc = spawn_for({kPlslot, "pick"}, kArmPickMs, nullptr, out, cut);
+        std::string l = out.substr(0, out.find('\n'));
+        if (l == "none" || l.rfind("off pin ", 0) == 0)
+            return true;
+        size_t a = l.rfind("run ", 0) == 0 ? l.find(' ', 4) : std::string::npos;
+        size_t b = a == std::string::npos ? a : l.find(' ', a + 1);
+        std::string n = b == std::string::npos ? "" : l.substr(a + 1, b - a - 1);
+        if (n.empty() || n.size() > 10 || n.find_first_not_of("0123456789") != std::string::npos ||
+            strtoull(n.c_str(), nullptr, 10) > 0xffffffffull) {
+            fprintf(stderr, "funeos: %s pick exit %d, %s\n", kPlslot, rc, l.c_str());
+            return false;
+        }
+        floor = std::max(floor, (uint32_t)strtoull(n.c_str(), nullptr, 10));
+    }
+    return true;
+}
+
+}
+
+int image_arm_command(const std::vector<std::string>& args, const std::string& dev)
+{
+    bool ready = args.size() == 1 && args[0] == "--ready", go = args.size() == 1 && args[0] == "--go";
+    bool drop = args.size() == 1 && args[0] == "--drop", older = args.size() == 2 && args[1] == "--older";
+    if (!ready && !go && !drop && !older && (args.size() != 1 || args[0].rfind("--", 0) == 0)) {
+        fprintf(stderr, "usage: funeos-writer arm --ready | FILE [--older] | --go | --drop\n");
+        return 64;
+    }
+    signal(SIGHUP, SIG_IGN);
+    signal(SIGPIPE, SIG_IGN);
+    lower_priority(10, true);
+    if constexpr (board::card_stage(board::kUpdateKind)) {
+        uint32_t seq = image_seq("");
+        std::string why = geteuid() != 0 ? "not root" : drop ? "" : image_gate(seq);
+        if (why.empty() && !go && !drop && !upd_writer(""))
+            why = "no writer";
+        if (ready) {
+            if (why.empty() && !board::kArmProven)
+                why = "not proven on this player";
+            printf("%s\n", why.empty() ? "ready" : ("no: " + why).c_str());
+            return why.empty() ? 0 : 1;
+        }
+        if (!why.empty())
+            return arm_refused(why, go ? "go" : drop ? "drop" : "arm");
+        UpdEnv env = upd_env();
+        if (go)
+            return arm_go(env);
+        if (drop) {
+            why = arm_drop(env);
+            if (!why.empty())
+                return arm_refused(why, "drop");
+            printf("dropped\n");
+            return 0;
+        }
+        const std::string& file = args[0];
+        if (file != env.data_dir + "/" + board::kUpdateFile)
+            return arm_refused("the file is not " + env.data_dir + "/" + board::kUpdateFile);
+        if (image_armed(env))
+            why = arm_drop(env);
+        if (!why.empty())
+            return arm_refused("the earlier image was not taken back: " + why);
+        why = arm_place(env.data_dir, file);
+        if (why.empty() && !(sync_file(file) && sync_file(file + ".sig") && fsync_dir(env.data_dir)))
+            why = "the file is not saved";
+        uint32_t floor = 0;
+        if (why.empty() && !arm_floor(seq, floor))
+            why = "the installed player update did not read";
+        if (!why.empty())
+            return arm_refused(why);
+        env.own_seq = floor;
+        UptStamp stamp, now;
+        UptInfo info;
+        UptCheck c = check_upt(file, nullptr, &stamp, &info, floor, &env);
+        if (c != UptCheck::Ok)
+            return arm_refused(!info.why.empty() ? info.why : c == UptCheck::Missing ? "no file" : "bad file");
+        if (image_same(info, floor))
+            return arm_refused("same as the running firmware");
+        Battery batt(BatteryPaths::at("", dev));
+        batt.read();
+        if (!update_power_ok(batt.raw(), batt.charging(), batt.external()))
+            return arm_refused("battery under " + std::to_string(update_battery_min()) + "%");
+        why = upt_confirm(info);
+        bool back = info.sign == UptSign::Older;
+        if (why.empty() && back && !older)
+            why = "older";
+        if (why.empty() && (!upt_stamp(file, now) || !(now == stamp)))
+            why = "file changed since the check";
+        if (!why.empty())
+            return arm_refused(why);
+        if (back)
+            image_left(dir_of(env.data_dir), floor);
+        why = image_arm("", file, seq, &env, back, info.version);
+        if (!why.empty())
+            return arm_refused(why);
+        printf("armed %s %u\n", info.version.c_str(), info.seq);
+        return 0;
+    }
+    return arm_refused("no image install on this board");
+}
+
+ImageArmer::~ImageArmer()
+{
+    stop();
+    if (lock_ >= 0)
+        ::close(lock_);
+}
 
 void ImageArmer::stop()
 {
@@ -1682,6 +1889,8 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
         return false;
     if (th_.joinable())
         th_.join();
+    if (lock_ >= 0)
+        ::close(std::exchange(lock_, -1));
     done_ = false;
     if constexpr (board::kUpdateKind == board::UpdateKind::NwRec)
         upt_kept(true);
@@ -1695,7 +1904,7 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
         std::string kept = copy && sony.empty() ? copy() : "";
         copying_ = false;
         if (sony.empty() && kept.empty()) {
-            why_ = image_arm(root, file, image_seq, env, older, version);
+            why_ = image_arm(root, file, image_seq, env, older, version, &lock_);
         } else {
             why_ = !sony.empty() ? sony : "copy " + kept;
             if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {

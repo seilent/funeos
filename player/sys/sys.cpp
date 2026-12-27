@@ -998,11 +998,8 @@ void Sys::poll_update()
     if constexpr (board::card_stage(board::kUpdateKind)) {
         std::string why;
         if (image_arm_take(why) && why.empty()) {
-            if (!power_wait_) {
-                sd_.abort();
-                keep_.cancel();
-                recovery_ = poweroff_ = true;
-            }
+            if (!power_wait_)
+                image_end();
         } else if (why == "copy cancelled" && power_wait_) {
             log_event("funeos: update copy cancelled\n");
             SysEvent ce{SysEvent::UpdateCancelled};
@@ -1128,14 +1125,48 @@ bool Sys::update_check(const std::string& path)
     return true;
 }
 
+std::string Sys::update_blocked() const
+{
+    if (sd_.state() == SdState::Exported)
+        return "usb storage is on";
+    if (board::card_stage(board::kUpdateKind) && formatting())
+        return "the card is being formatted";
+    if (card_changing() || card_run())
+        return "the card is being changed or checked";
+    return poweroff_ ? "the player is powering off" : "";
+}
+
+void Sys::image_end()
+{
+    sd_.abort();
+    keep_.cancel();
+    recovery_ = poweroff_ = true;
+}
+
+bool Sys::armed_poll()
+{
+    if constexpr (board::card_stage(board::kUpdateKind)) {
+        if (::unlink((run_ + "/" + kArmAsk).c_str()) != 0)
+            return false;
+        std::string why = image_armed(*stage_env(sd_.paths())) ? update_blocked() : "no armed image";
+        if (why.empty() && (arm_.arming() || power_wait_))
+            why = "another install is starting";
+        if (why.empty() && !battery_ok())
+            why = "battery under " + std::to_string(update_battery_min()) + "%";
+        log_event("funeos: armed image, %s\n", why.empty() ? "the player ends for it" : why.c_str());
+        if (why.empty())
+            image_end();
+        else if (!set_run_note(kArmNo, why))
+            fprintf(stderr, "funeos: %s/%s not written\n", run_.c_str(), kArmNo);
+        return why.empty();
+    }
+    return false;
+}
+
 bool Sys::update_run()
 {
-    if (sd_.state() == SdState::Exported || card_changing() || card_run() || poweroff_)
+    if (!update_blocked().empty())
         return false;
-    if constexpr (board::card_stage(board::kUpdateKind)) {
-        if (formatting())
-            return false;
-    }
     UptStamp now;
     if constexpr (!board::card_stage(board::kUpdateKind)) {
         if (upt_ok_ && !upt_data_ && recovery_pick(upt_root_) != std::vector<std::string>{upt_info_.name}) {
@@ -1296,6 +1327,8 @@ void Sys::tick(int64_t now)
         changed = ((charge_.active() || charge_.marked()) && charge_cable()) || changed;
         if (poll && !changed && ((charge_.active() && cable_) || charge_.marked()))
             charge_.poll(cable_);
+        if (armed_poll())
+            return;
     }
     if (usb_node_at_ < 0)
         usb_node_at_ = now + kUsbNodeMs;

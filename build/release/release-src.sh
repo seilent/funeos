@@ -85,7 +85,7 @@ named=
 [[ ! -f $repo/.funeos-release ]] || named=$(awk '$1 == "board" {$1 = ""; print substr($0, 2)}' "$repo/.funeos-release")
 [[ $named =~ ^([a-z0-9]+( [a-z0-9]+)*)?$ ]] || die "$repo/.funeos-release has a board line other than board names"
 . "$repo/player/dev/boards.sh"
-kern=0 seen= ups= ksrcs=() kassets=()
+kern=0 seen= ups= ksrcs=() kassets=() kbuilds=()
 for b in $(board_names); do
     board_facts "$b" || die "player/board/boards.txt row $b"
     if [[ -n $named ]]; then
@@ -99,6 +99,9 @@ for b in $(board_names); do
     k= kt= ka=
     if [[ -f $recipe ]]; then
         ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$recipe" || kern=1
+        kl=$(awk '$1 == "kbuild" {$1 = ""; print substr($0, 2)}' "$recipe")
+        [[ $kl =~ ^([a-z0-9]+)?$ ]] || die "$recipe has a kbuild line other than one kernel/build.sh level"
+        [[ -z $kl ]] || kbuilds+=("$kl")
         k=$(awk '$1 == "ksrc" {$1 = ""; print substr($0, 2)}' "$recipe")
         [[ $k != *$'\n'* ]] || die "$recipe has more than one ksrc line"
         kt=$(awk '$1 == "ktree" {print $2}' "$recipe")
@@ -121,6 +124,12 @@ if ((kern)); then
     [[ $have == "$want" ]] || die "$FUNEOS_KERNEL_OUT is built from tree ${have:-none}, kernel/ is $want, run kernel/build.sh all"
     "$repo/kernel/build.sh" source "$dst"
 fi
+for k in "${kbuilds[@]}"; do
+    want=$("$repo/kernel/build.sh" hash "$k")
+    have=$(awk '$1 == "tree" {print $2}' "$FUNEOS_KERNEL_OUT/$k/report.txt" 2> /dev/null || true)
+    [[ $have == "$want" ]] || die "$FUNEOS_KERNEL_OUT/$k is built from tree ${have:-none}, kernel/ is $want, run kernel/build.sh $k"
+    ((kern)) || "$repo/kernel/build.sh" source "$dst" "$k"
+done
 kin=${FUNEOS_KSRC_IN:-$cache/src}
 for k in "${ksrcs[@]}"; do
     read -r b u kt s n x <<< "$k"

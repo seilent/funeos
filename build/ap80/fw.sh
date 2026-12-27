@@ -14,8 +14,10 @@ if [[ -n ${FUNEOS_PODMAN_ROOT:-} ]]; then
     pm+=(--root "$FUNEOS_PODMAN_ROOT/user" --runroot "$FUNEOS_PODMAN_ROOT/user-run")
 fi
 ovl=$work/overlay
-sources=(adb:build/ap80/adb player:build/rootfs player:build/ap80/rootfs)
-lists=(build/ap80/player.base build/ap80/player.delete)
+bbstock=$work/tempotec-v1/rootfs/bin/busybox
+sources=(player:build/ap80/adb player:build/rootfs player:build/ap80/rootfs)
+lists=(build/ap80/player.delete)
+unused=(usr/libexec/funeos-startkeep)
 tools=(funeos funeos-fbmsg funeos-rescue funeos-fatck funeos-syncfs funeos-flock funeos-fwsig funeos-wdt)
 fs=ubifs
 
@@ -52,7 +54,9 @@ stage() {
             done < <(cd "$repo/${s#*:}" && find . ! -type d)
             cp -a "$repo/${s#*:}/." "$ovl/$v/"
         done
-        [[ $v != adb ]] || adbd_file "$ovl/$v"
+        for f in "${unused[@]}"; do
+            rm "${ovl:?}/$v/$f"
+        done
     done
     for f in "${lists[@]}"; do
         cp "$repo/$f" "$ovl/"
@@ -80,7 +84,10 @@ bins FILE DIR writes usr/bin/funeos of an ap80.upt's SYSTEM.UBI to DIR/funeos an
 which build/lib/identity.sh reads for the dev control.
 id FILE DIR writes the SYSTEM.UBI of an ap80.upt to DIR/system and prints its board, version, seq and build, and tree UBI
 DIR writes the root of a SYSTEM.UBI into the empty DIR; build/lib/identity.sh and build/sign/pl-sign.sh read them.
-parts FILE holds the files of an ap80.upt beside SYSTEM.UBI and UPDATE.TXT to those of the stock file of image.conf.
+parts FILE holds the kernel of an ap80.upt to the md5 in its UPDATE.TXT and to the kernel/ tree its FUNEOS.ID names, dev for
+a kernel of \$FUNEOS_AP80_KERNEL, and VERSION.TXT and _GITIGNO. to the stock file of image.conf. It has no UBOOT.BIN.
+Kernel: kernel/build.sh ap80's output, \$FUNEOS_KERNEL_OUT/ap80 (default ../<repo>-kernel-out/ap80), in the player variant.
+\$FUNEOS_AP80_KERNEL names another output dir, for dev images only.
 inputs builds and checks what the player stage reads, for build/release/release-build.sh --player. imglist prints the path
 of the image, relative to \$FUNEOS_WORK; build/sign/pl-sign.sh sources this file with it and runs stage_inputs and
 stage_rootfs.
@@ -101,7 +108,8 @@ fsck_files() {
     install -D -m 775 "$exf/fsck.exfat" "$dst$x"
     { cat "$work/stock/rootfs/etc/passwd"; echo "fsck:x:$id:$id:fsck:/:/bin/false"; } > "$dst/etc/passwd"
     { cat "$work/stock/rootfs/etc/group"; echo "fsck:x:$id:"; } > "$dst/etc/group"
-    chmod 664 "$dst/etc/passwd" "$dst/etc/group"
+    awk -F: -v OFS=: '$1 == "root" || $1 == "default" {$2 = "*"} 1' "$work/stock/rootfs/etc/shadow" > "$dst/etc/shadow"
+    chmod 664 "$dst/etc/passwd" "$dst/etc/group" "$dst/etc/shadow"
 }
 
 tool_list() {
@@ -129,6 +137,10 @@ player_inputs() {
         size_check "$o/$arch/$f"
     done
     exf=$("$repo/build/pkg/exfatprogs.sh" | tail -n 1) || die "build/pkg/exfatprogs.sh failed"
+    mtd=$("$repo/build/pkg/mtd-utils.sh" | tail -n 1) || die "build/pkg/mtd-utils.sh failed"
+    bb=$(BOARD=v1 FUNEOS_BUSYBOX_STOCK=$bbstock "$repo/build/pkg/busybox.sh" "$arch") ||
+        die "build/pkg/busybox.sh $arch failed"
+    bb=${bb%/bin}
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad && -f $bt/bin/amixer && -f $bt/alsa/alsa.conf &&
         -f $bt/bin/dbus-daemon && -f $bt/bin/hciattach && -f $bt/bin/funeos-psload && -f $bt/bin/btmgmt ]] ||
         { echo "fw: no Bluetooth build in $bt/bin, run player/bt/build.sh" >&2; exit 1; }
@@ -148,7 +160,8 @@ stock_check() {
 }
 
 stage_inputs() {
-    local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} fonts f exf stock_path stock_sha
+    local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} fonts f exf mtd bb
+    local stock_path stock_sha
     stock_line
     stock_check "$work/$stock_path"
     player_inputs
@@ -185,10 +198,12 @@ stage_rootfs() {
 
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} dst=$ovl/player
-    local fonts f ver exf
+    local fonts f ver exf mtd bb
     player_inputs
+    adbd_file "$dst"
     install -D -m 775 -t "$dst/usr/bin" "${tools[@]/#/$o/$arch/}"
     install -D -m 775 -t "$dst/etc/init.d" "$repo/build/x1600/rootfs/etc/init.d/S12z_funeos_rescue"
+    install -D -m 775 "$repo/kernel/rootfs/etc/init.d/S10z_funeos_pstore" "$dst/etc/init.d/S31_funeos_pstore"
     install -D -m 664 -t "$dst/usr/share/funeos/fonts" "${fonts[@]}"
     install -D -m 664 -t "$dst/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
     mkdir -p "$dst/etc/funeos"
@@ -197,6 +212,9 @@ player_files() {
     "$repo/build/lib/vfatopts.sh" ap80 group > "$dst/etc/funeos/card.opts"
     chmod 664 "$dst/etc/funeos/card.opts"
     install -D -m 775 "$exf/mkfs.exfat" "$dst/usr/sbin/mkfs.exfat"
+    install -D -m 775 -t "$dst/usr/sbin" "$mtd/flash_erase" "$mtd/ubimkvol"
+    install -D -m 775 "$bb/bin/busybox" "$dst/bin/busybox"
+    ln -s ../bin/busybox "$dst/sbin/mkdosfs"
     fsck_files "$dst" "$exf"
     install -m 664 "$o/seq" "$dst/etc/funeos/seq"
     install -m 664 "$o/datatable" "$dst/etc/funeos/datatable"
@@ -218,12 +236,14 @@ player_files() {
     install -D -m 775 -t "$dst/usr/bin" "$bt/bin/amixer" "$bt/bin/dbus-daemon" "$bt/bin/btmgmt"
     alsa_tree "$work/stock/rootfs" "$bt" build/ap80/alsa.txt build/ap80/player.delete "$dst"
     local lic=("$o/licenses" "$o/audio/licenses" "$bt/licenses" "$bt/licenses-ap80" "$exf/licenses"
-        "${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}/licenses") d
+        "$mtd/licenses" "${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}/licenses") d
     rm -rf "$dst/usr/share/doc/funeos/licenses"
     for d in "${lic[@]}"; do
         compgen -G "$d/*.txt" > /dev/null || { echo "fw: no license texts in $d" >&2; exit 1; }
         install -D -m 664 -t "$dst/usr/share/doc/funeos/licenses" "$d"/*.txt
     done
+    install -m 664 "$bb/LICENSE" "$dst/usr/share/doc/funeos/licenses/busybox.txt"
+    install -m 664 "$repo/kernel/COPYING" "$dst/usr/share/doc/funeos/licenses/linux.txt"
     stock_font_texts "$work/stock/rootfs" "$repo/build/ap80/player.delete" "$dst"
 }
 
@@ -238,15 +258,31 @@ release_name() {
     echo "$kf_name"
 }
 
-kmount=()
-if [[ -n ${FUNEOS_AP80_KERNEL:-} ]]; then
-    k=$(realpath "$FUNEOS_AP80_KERNEL")
-    [[ -f $k/xImage && -f $k/report.txt ]] || { echo "fw: no xImage and report.txt in $k, run kernel/build.sh ap80" >&2; exit 1; }
+kernel_dir() {
+    local k=${FUNEOS_AP80_KERNEL:-${FUNEOS_KERNEL_OUT:-$repo-kernel-out}/ap80} want have line
+    [[ -f $k/xImage && -f $k/report.txt ]] || die "no xImage and report.txt in $k, run kernel/build.sh ap80"
+    k=$(realpath "$k")
     [[ $(md5sum < "$k/xImage" | cut -c1-32) == "$(sed -n 's/^xImage [0-9]* \([0-9a-f]*\)$/\1/p' "$k/report.txt")" ]] ||
-        { echo "fw: $k/xImage is not the one in its report.txt" >&2; exit 1; }
-    kmount=(-v "$k:/ap80-kernel:ro" -e FUNEOS_AP80_KERNEL=/ap80-kernel)
-fi
+        die "$k/xImage is not the one in its report.txt"
+    if [[ -z ${FUNEOS_AP80_KERNEL:-} ]]; then
+        want=$("$repo/kernel/build.sh" hash ap80) || die "kernel/build.sh hash ap80 failed"
+        have=$(awk '$1 == "tree" {print $2}' "$k/report.txt")
+        [[ $have == "$want" ]] || die "$k is built from tree ${have:-none}, kernel/ is $want, run kernel/build.sh ap80"
+        line=$(sed -n 's/^cmdline //p' "$k/report.txt")
+        [[ -n $line && $line != *' es9218.'* && $line != *' ap80_axp.'* ]] ||
+            die "the command line of $k holds a value for the first runs on a player: ${line:-none}"
+    fi
+    echo "$k"
+}
 
+kernel_args() {
+    local k
+    k=$(kernel_dir) || exit 1
+    kmount=(-v "$k:/ap80-kernel:ro" -e FUNEOS_AP80_KERNEL=/ap80-kernel -e FUNEOS_AP80_KTREE="$([[ -z ${FUNEOS_AP80_KERNEL:-} ]] &&
+        "$repo/kernel/build.sh" hash ap80 || echo dev)")
+}
+
+kmount=()
 run() {
     local c=()
     [[ -n ${iid:-} ]] || run_image
@@ -277,6 +313,7 @@ case ${1:-} in
         [[ -n ${2:-} ]] || usage
         [[ $2 == stock ]] || stage "$2"
         if [[ $2 == player ]]; then
+            kernel_args
             player_files
             name=$(release_name) || exit 1
             rm -f "$work/out/$name" "$work/out/$name.sig"
@@ -285,11 +322,13 @@ case ${1:-} in
         ;;
     verify)
         [[ -n ${2:-} ]] || usage
+        [[ $2 != player ]] || kernel_args
         run verify /work/stock "$2" "/work/out/funeos-$2.upt"
         ;;
     all)
         python3 "$repo/build/ap80/fbioctl.py" "$repo/kernel/patches/ap80-fb.patch" "$repo/player/board/ap80.h" || exit 1
         have_image
+        kernel_args
         stage $(variants | grep -vx stock)
         player_files
         name=$(release_name) || exit 1
@@ -333,7 +372,8 @@ case ${1:-} in
         stock_line
         stock_check "$work/$stock_path"
         "${pm[@]}" run --rm --pull=never --network none -v "$repo:/src:ro" -v "$(realpath "$work/$stock_path"):/stock.upt:ro" \
-            -v "$(realpath "$2"):/parts.upt:ro" "$iid" bash /src/build/ap80/fw-in.sh parts /stock.upt /parts.upt "$2"
+            -v "$(realpath "$2"):/parts.upt:ro" "$iid" bash /src/build/ap80/fw-in.sh parts /stock.upt /parts.upt "$2" \
+            "$("$repo/kernel/build.sh" hash ap80)"
         ;;
     inputs)
         [[ $# == 1 ]] || usage

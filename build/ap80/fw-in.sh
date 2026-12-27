@@ -8,8 +8,7 @@ ovl=/work/overlay
 leb=126976
 max_lebs=480
 fsck_dir=/usr/lib/funeos/fsck
-iso_names=(SYSTEM.UBI UBOOT.BIN UIMAGE.BIN UPDATE.TXT VERSION.TXT _GITIGNO.)
-stage_names=(system.ubi uboot.bin uimage.bin update.txt version.txt .gitignore)
+declare -A stage_names=([UBOOT.BIN]=uboot.bin [VERSION.TXT]=version.txt [_GITIGNO.]=.gitignore)
 
 die() {
     echo "fw: $*" >&2
@@ -19,9 +18,27 @@ die() {
 . "$src/build/lib/identity.sh"
 . "$src/build/lib/cardhost.sh"
 
+iso_set() {
+    if [[ $1 == player ]]; then
+        iso_names=(SYSTEM.UBI UIMAGE.BIN UPDATE.TXT VERSION.TXT _GITIGNO. FUNEOS.ID)
+        iso_kept=(VERSION.TXT _GITIGNO.)
+    else
+        iso_names=(SYSTEM.UBI UBOOT.BIN UIMAGE.BIN UPDATE.TXT VERSION.TXT _GITIGNO.)
+        iso_kept=(UBOOT.BIN VERSION.TXT _GITIGNO.)
+    fi
+}
+
+id_text() {
+    local r=$1/etc/funeos cf=no rs=no
+    [[ ! -f $1/usr/libexec/funeos-cardfw ]] || cf=yes
+    [[ ! -f $1/usr/bin/funeos-rescue ]] || rs=yes
+    printf 'format 1\nboard %s\nversion %s\nseq %s\nbuild %s\ncardfw %s\nrescue %s\nkernel %s\n' "$(< "$r/board")" \
+        "$(< "$r/version")" "$(< "$r/seq")" "$(< "$r/build")" "$cf" "$rs" "${FUNEOS_AP80_KTREE:?}"
+}
+
 kernel_for() {
-    if [[ -n ${FUNEOS_AP80_KERNEL:-} && $2 == player ]]; then
-        echo "$FUNEOS_AP80_KERNEL/xImage"
+    if [[ $2 == player ]]; then
+        echo "${FUNEOS_AP80_KERNEL:?}/xImage"
     else
         echo "$1/iso/UIMAGE.BIN"
     fi
@@ -55,6 +72,7 @@ mkfs_args() {
 
 cmd_unpack() {
     local upt=$1 dir=$2
+    iso_set stock
     rm -rf "$dir"
     mkdir -p "$dir/iso"
     iso_list "$upt" > "$dir/iso.list"
@@ -179,18 +197,21 @@ fsck_check() {
     echo "fw: ${fsck_dir#/}/fsck.exfat $(md5sum < "$x" | cut -c1-32), alone in its root 0111 folder, uid $id"
 }
 
+login_check() {
+    local root=$1 s=$1/etc/init.d/S95_funeos_adb
+    cmp -s <(awk -F: -v OFS=: '$1 == "root" || $1 == "default" {$2 = "*"} 1' "$3/etc/shadow") "$root/etc/shadow" ||
+        die "etc/shadow of $2 is not the stock one with no password login for root and default"
+    awk -F: '$2 == "" {f = 1} END {exit f}' "$root/etc/shadow" || die "an account with an empty password in etc/shadow of $2"
+    grep -qF '[ "$(cat "$r/etc/funeos/testkey" 2> /dev/null)" = 1 ]' "$s" ||
+        die "etc/init.d/S95_funeos_adb of $2 starts adbd at boot with no test of etc/funeos/testkey"
+}
+
 stage_tree() {
     local dir=$1 variant=$2 stage=$1/stage-$2
     cp -a "$dir/rootfs" "$stage"
     chmod "$(sed -n 's/^root_mode=//p' "$dir/stock.sb")" "$stage"
     : > "$dir/$variant.overlay"
     if [[ $variant != stock ]]; then
-        local b
-        if [[ -f $ovl/$variant.base ]]; then
-            for b in $(cat "$ovl/$variant.base"); do
-                apply_overlay "$stage" "$b" "$dir/$variant.overlay"
-            done
-        fi
         apply_overlay "$stage" "$variant" "$dir/$variant.overlay"
     fi
     : > "$dir/$variant.deleted"
@@ -213,7 +234,8 @@ stage_tree() {
 cmd_pack() {
     local dir=$1 variant=$2 out=$3
     [[ ${SOURCE_DATE_EPOCH:-} =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH ${SOURCE_DATE_EPOCH:-unset}, want seconds"
-    local stage=$dir/stage-$variant isodir=$dir/iso-$variant
+    local stage=$dir/stage-$variant isodir=$dir/iso-$variant n
+    iso_set "$variant"
     rm -rf "$stage" "$isodir"
     python3 "$src/build/ap80/fwnorm.py" mtimes "$dir/iso/SYSTEM.UBI" "$leb" "$dir/rootfs" > /dev/null
     stage_tree "$dir" "$variant"
@@ -229,9 +251,10 @@ cmd_pack() {
     lebs=$(sed -n 's/^leb_cnt=//p' "$dir/$variant.sb")
     (( lebs <= max_lebs )) || die "rootfs needs $lebs LEBs, max_leb_cnt allows $max_lebs"
 
-    for i in 1 4 5; do
-        cp "$dir/iso/${iso_names[$i]}" "$isodir/${stage_names[$i]}"
+    for n in "${iso_kept[@]}"; do
+        cp "$dir/iso/$n" "$isodir/${stage_names[$n]}"
     done
+    [[ $variant != player ]] || id_text "$stage" > "$isodir/funeos.id"
     cp "$(kernel_for "$dir" "$variant")" "$isodir/uimage.bin"
     local old new kold knew
     old=$(md5sum < "$dir/iso/SYSTEM.UBI" | cut -c1-32)
@@ -253,13 +276,14 @@ cmd_pack() {
 
 cmd_verify() {
     local dir=$1 variant=$2 out=$3
-    local tmp
+    local tmp n
+    iso_set "$variant"
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' RETURN
 
     iso_list "$out" > "$tmp/iso.list"
-    diff <(awk '{print $1}' "$dir/iso.list") <(awk '{print $1}' "$tmp/iso.list") \
-        || die "iso file names or extent order differ from stock"
+    diff <(awk '{print $1}' "$dir/iso.list" | grep -xF "$(printf '%s;1\n' "${iso_names[@]}")") \
+        <(awk '$1 != "FUNEOS.ID;1" {print $1}' "$tmp/iso.list") || die "iso file names or extent order differ from stock"
     isoinfo -d -i "$out" > "$tmp/iso.desc"
     diff <(grep -vE '^Volume size' "$dir/iso.desc") <(grep -vE '^Volume size' "$tmp/iso.desc") \
         || die "iso descriptor differs from stock"
@@ -268,11 +292,11 @@ cmd_verify() {
     for n in "${iso_names[@]}"; do
         isoinfo -i "$out" -x "/$n;1" > "$tmp/iso/$n"
     done
-    for n in UBOOT.BIN VERSION.TXT _GITIGNO.; do
+    for n in "${iso_kept[@]}"; do
         cmp -s "$dir/iso/$n" "$tmp/iso/$n" || die "$n differs from stock"
     done
-    if [[ -n ${FUNEOS_AP80_KERNEL:-} && $variant == player ]]; then
-        [[ $(md5sum < "$tmp/iso/UIMAGE.BIN" | cut -c1-32) == "$(sed -n 's/^xImage [0-9]* \([0-9a-f]*\)$/\1/p' "$FUNEOS_AP80_KERNEL/report.txt")" ]] ||
+    if [[ $variant == player ]]; then
+        [[ $(md5sum < "$tmp/iso/UIMAGE.BIN" | cut -c1-32) == "$(sed -n 's/^xImage [0-9]* \([0-9a-f]*\)$/\1/p' "${FUNEOS_AP80_KERNEL:?}/report.txt")" ]] ||
             die "UIMAGE.BIN is not the xImage in $FUNEOS_AP80_KERNEL/report.txt"
     else
         cmp -s "$dir/iso/UIMAGE.BIN" "$tmp/iso/UIMAGE.BIN" || die "UIMAGE.BIN differs from stock"
@@ -304,11 +328,16 @@ cmd_verify() {
         ((rc <= 1)) || die "cannot read $tmp/extract.log"
         ! grep -qiE 'error|warn|fail' <<< "$xl" ||
             { cat "$tmp/extract.log" >&2; die "ubireader reported problems in the packed $variant rootfs"; }
+        cmp <(id_text "$tmp/rootfs") "$tmp/iso/FUNEOS.ID" || die "FUNEOS.ID does not name the packed rootfs and its kernel"
         font_check "$tmp/rootfs" "the packed $variant rootfs"
         mdevseq_check "$tmp/rootfs" "the packed $variant rootfs"
         python3 "$src/build/lib/audiopath.py" "$b" "$tmp/rootfs" "$dir/$variant.overlay" "$dir/rootfs" ||
             die "the audio path holds stock bytes"
-        python3 "$src/build/lib/shcmds.py" --stock "$dir/rootfs" "$tmp/rootfs" "$dir/rootfs/bin/busybox" "$b" ||
+        for n in bin/busybox usr/sbin/flash_erase usr/sbin/ubimkvol; do
+            cmp -s "$tmp/rootfs/$n" "$ovl/player/$n" || die "$n of the packed rootfs is not the player overlay's"
+        done
+        python3 "$src/build/ap80/static.py" "$tmp/rootfs" || die "static.py failed, see its lines above"
+        python3 "$src/build/lib/shcmds.py" "$tmp/rootfs" "$tmp/rootfs/bin/busybox" "$b" ||
             die "shcmds.py failed, see its lines above"
         for n in usr/libexec/funeos-datafw usr/libexec/funeos-bounded.sh usr/libexec/funeos-logmask.sed; do
             cmp -s "$tmp/rootfs/$n" "$src/build/rootfs/$n" ||
@@ -316,6 +345,7 @@ cmd_verify() {
         done
         host_check "$tmp/rootfs"
         fsck_check "$tmp/rootfs" "the packed $variant rootfs"
+        login_check "$tmp/rootfs" "the packed $variant rootfs" "$dir/rootfs"
         cmp -s "$tmp/rootfs/etc/funeos/board" "$src/build/ap80/rootfs/etc/funeos/board" ||
             die "etc/funeos/board of the packed rootfs is not the build/ap80/rootfs one"
         cmp -s "$tmp/rootfs/etc/funeos/datatable" "${FUNEOS_PLAYER_OUT:-$src/player/out}/datatable" ||
@@ -337,6 +367,8 @@ cmd_verify() {
         cmp -s "$tmp/rootfs/usr/bin/funeos-rescue" "${FUNEOS_PLAYER_OUT:-$src/player/out}/mips/funeos-rescue" ||
             die "usr/bin/funeos-rescue of the packed rootfs is not the player build's"
         [[ -x $tmp/rootfs/usr/bin/funeos-rescue ]] || die "usr/bin/funeos-rescue of the packed rootfs is not executable"
+        cmp -s "$tmp/rootfs/etc/init.d/S31_funeos_pstore" "$src/kernel/rootfs/etc/init.d/S10z_funeos_pstore" ||
+            die "etc/init.d/S31_funeos_pstore of the packed rootfs is not the kernel/rootfs one"
         cmp -s "$tmp/rootfs/etc/init.d/S12z_funeos_rescue" "$src/build/x1600/rootfs/etc/init.d/S12z_funeos_rescue" ||
             die "etc/init.d/S12z_funeos_rescue of the packed rootfs is not the build/x1600/rootfs one"
     fi
@@ -363,6 +395,7 @@ cmd_id() {
     local tmp r
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' RETURN
+    iso_set player
     iso_plain "$1" "$2"
     isoinfo -i "$1" -x "/SYSTEM.UBI;1" > "$3/system" && [[ -s $3/system ]] || die "no SYSTEM.UBI in $2"
     isoinfo -i "$1" -x "/UPDATE.TXT;1" > "$tmp/UPDATE.TXT" && [[ -s $tmp/UPDATE.TXT ]] || die "no UPDATE.TXT in $2"
@@ -377,11 +410,26 @@ cmd_tree() {
 }
 
 cmd_parts() {
-    local n
+    local n k
+    iso_set stock
     iso_plain "$1" "the stock file"
+    iso_set player
     iso_plain "$2" "$3"
     for n in "${iso_names[@]}"; do
-        [[ $n != SYSTEM.UBI && $n != UPDATE.TXT ]] || continue
+        case $n in
+            SYSTEM.UBI | UPDATE.TXT) continue ;;
+            FUNEOS.ID)
+                k=$(isoinfo -i "$2" -x "/$n;1" | sed -n 's/^kernel //p')
+                [[ $k == "$4" ]] || die "$n of $3 names the kernel ${k:-none}, kernel/ is $4"
+                continue
+                ;;
+            UIMAGE.BIN)
+                k=$(isoinfo -i "$2" -x "/$n;1" | md5sum | cut -c1-32)
+                [[ $(update_md5 kernel <(isoinfo -i "$2" -x "/UPDATE.TXT;1")) == "$k" ]] ||
+                    die "$n of $3 is not the kernel its UPDATE.TXT names"
+                continue
+                ;;
+        esac
         cmp <(isoinfo -i "$1" -x "/$n;1") <(isoinfo -i "$2" -x "/$n;1") || die "$n of $3 differs from stock"
     done
 }
@@ -406,9 +454,9 @@ case ${1:-} in
     bins) cmd_bins "$2" "$3" "$4" ;;
     id) cmd_id "$2" "$3" "$4" ;;
     tree) cmd_tree "$2" "$3" "$4" ;;
-    parts) cmd_parts "$2" "$3" "$4" ;;
+    parts) cmd_parts "$2" "$3" "$4" "$5" ;;
     stock) cmd_stock "$2" "$3" ;;
     stage) cmd_stage "$2" "$3" ;;
     *) die "usage: fw-in.sh unpack UPT DIR | pack DIR VARIANT OUT | verify DIR VARIANT OUT | seq UPT NAME | bins UPT NAME DIR |" \
-        "id UPT NAME DIR | tree UBI NAME DIR | parts STOCK UPT NAME | stock UPT DIR | stage DIR VARIANT" ;;
+        "id UPT NAME DIR | tree UBI NAME DIR | parts STOCK UPT NAME KTREE | stock UPT DIR | stage DIR VARIANT" ;;
 esac

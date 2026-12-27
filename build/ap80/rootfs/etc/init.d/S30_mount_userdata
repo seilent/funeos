@@ -4,13 +4,10 @@ r=${FUNEOS_ROOT:-}
 
 case "$1" in
     start)
-        case $(uname -r) in
-            3.10.*)
-                [ -c "$r/dev/ubi1_0" ] || [ ! -c "$r/dev/ubi1" ] || "$r/usr/sbin/ubimkvol" "$r/dev/ubi1" -m -N data_vol
-                ;;
-        esac
+        [ -c "$r/dev/ubi1_0" ] || [ ! -c "$r/dev/ubi1" ] || "$r/usr/sbin/ubimkvol" "$r/dev/ubi1" -m -N data_vol
         [ -d "$r/data" ] || mkdir "$r/data"
-        mount -t ubifs ubi1_0 "$r/data" || echo "funeos-data: ubi1_0 not mounted on /data" > "$r/dev/kmsg"
+        e=$(mount -t ubifs ubi1_0 "$r/data" 2>&1) ||
+            echo "funeos-data: ubi1_0 not mounted on /data: $e" 2> /dev/null > "$r/dev/kmsg"
         ;;
 esac
 

@@ -34,7 +34,6 @@ uint8_t err_of(UpdCode c, bool named)
         return 0;
     case UpdCode::BadValue:
     case UpdCode::Other:
-    case UpdCode::Kept:
         return proto::err::badValue;
     case UpdCode::Offset:
         return named ? proto::err::badValue : proto::err::busy;
@@ -88,8 +87,6 @@ std::string text_of(UpdCode c, uint8_t code)
 {
     if (c == UpdCode::Other)
         return std::string("remove ") + board::kUpdateOther;
-    if (c == UpdCode::Kept)
-        return "card firmware kept on this player";
     if (c == UpdCode::Md5)
         return "md5";
     if (c == UpdCode::Signature)

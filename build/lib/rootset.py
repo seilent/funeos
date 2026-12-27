@@ -473,45 +473,24 @@ if out == "-":
     sys.exit(own_rootfs(rootfs, variant, manifest))
 
 ROOTS = {
-    "adb": [
-        "usr/bin/hiby_player", "usr/bin/hiby_player.sh", "usr/bin/sys_server", "usr/bin/early_mount",
-        "bin/ntfs-3g", "bin/mount.exfat-fuse", "lib/libfuse.so.2.9.4",
-        "sbin/wpa_supplicant", "sbin/wpa_cli", "sbin/airkiss", "sbin/akiss", "sbin/wifi_on.sh", "sbin/wifi_off.sh",
-        "bin/iw",
-        "usr/bin/bt_init", "usr/bin/bt_done", "usr/bin/bt_enable", "usr/bin/bt_disable", "usr/bin/bt_codec",
-        "usr/bin/bt_ldac", "usr/bin/bt_deamon", "usr/bin/bt_suspend", "usr/bin/bt_resume", "usr/sbin/bluetoothd",
-        "usr/bin/bt-agent", "usr/bin/bt-monitor", "usr/bin/bt-media", "usr/bin/bt-adapter", "usr/bin/bt-device",
-        "usr/bin/bccmd", "usr/bin/hciattach", "usr/sbin/hciconfig", "usr/bin/sa_config", "usr/bin/dbus-daemon",
-        "usr/bin/dbus-uuidgen", "etc/csr8811.psr",
-        "sbin/adbd", "sbin/adbserver.sh", "sbin/kill_adbserver.sh", "bin/busybox", "linuxrc", "etc/inittab",
-        "usr/bin/recovery_all.sh", "usr/sbin/ubimkvol",
-    ],
     "player": [
-        "bin/busybox", "linuxrc", "etc/inittab", "sbin/adbd", "sbin/adbserver.sh", "sbin/kill_adbserver.sh",
-        "etc/csr8811.psr", "usr/resource/fonts/default.otf", "usr/resource/fonts/Korean.ttf",
-        "usr/bin/sys_server", "usr/bin/early_mount", "bin/ntfs-3g", "bin/mount.exfat-fuse", "lib/libfuse.so.2.9.4",
-        "sbin/wpa_supplicant", "sbin/wpa_cli", "sbin/airkiss", "sbin/akiss", "sbin/wifi_on.sh", "sbin/wifi_off.sh",
-        "bin/iw", "usr/bin/recovery_all.sh", "usr/sbin/ubimkvol", "bin/mkfs.fat", "bin/mkfs.vfat", "bin/kill",
-        "sbin/reboot", "sbin/poweroff", "usr/bin/tail",
+        "bin/busybox", "linuxrc", "sbin/init", "bin/sh", "sbin/mdev", "etc/inittab", "etc/csr8811.psr",
+        "usr/resource/fonts/default.otf", "usr/resource/fonts/Korean.ttf", "bin/kill", "sbin/reboot", "sbin/poweroff",
+        "usr/bin/tail",
     ],
 }
-DIRS = {
-    "adb": ["usr/resource/fonts", "usr/resource/litegui", "usr/resource/str", "usr/resource/layout",
-            "usr/lib/alsa-lib", "etc/dbus-1", "etc/bluetooth"],
-    "player": ["firmware"],
-}
+DIRS = {"player": []}
 BOOT = {"player": ["etc/init.d/S35_funeos_data", "etc/init.d/S36_funeos_logo", "etc/init.d/S12z_funeos_rescue"]}
-OVERLAYS = {"player": ["build/rootfs", "build/ap80/rootfs", "build/x1600/rootfs"], "adb": ["build/ap80/adb"]}
-REPLACED_OK = {}
+OVERLAYS = {"player": ["build/rootfs", "build/ap80/rootfs", "build/ap80/adb", "build/x1600/rootfs"]}
+REPLACED_OK = {"player": {"bin/busybox"}}
 STR_SETTINGS = {f"usr/resource/str/{d}/settings.ini" for d in (
     "english", "french", "german", "italy", "japanese", "korean", "poland", "russian", "simplified_chinese", "spain",
     "thai", "traditional_chinese")}
 NAMED_OK = {
     "player": {
-        "usr/bin/sys_server": {"usr/bin/bt-adapter", "usr/bin/bt-connect", "usr/bin/bt-control", "usr/bin/bt-device",
-                               "usr/bin/bt_deamon", "usr/bin/bt_disable", "usr/bin/bt_enable"},
-        "overlay usr/bin/funeos.sh": STR_SETTINGS,
-        "overlay usr/libexec/funeos-datafw": STR_SETTINGS,
+        "overlay usr/bin/funeos.sh": STR_SETTINGS | {"sbin/adb", "usr/resource/host"},
+        "overlay usr/libexec/funeos-datafw": STR_SETTINGS | {"sbin/adb", "usr/bin/tree"},
+        "overlay usr/libexec/funeos-adb": {"sbin/adb"},
     },
 }
 SVC_DIR = "usr/libexec/funeos-svc"
@@ -548,7 +527,6 @@ if variant not in ROOTS:
     print(f"rootset: no runtime set for variant {variant}")
     sys.exit(1)
 LIBDIRS = ["lib", "usr/lib", "usr/lib/alsa-lib"]
-DLOPEN = re.compile(rb"lib[A-Za-z0-9_+\-.]*\.so(?:\.[0-9]+)*")
 
 
 def full(p):
@@ -628,13 +606,9 @@ while todo:
         t = os.readlink(full(p))
         todo.append(os.path.normpath(os.path.join(os.path.dirname(p), t)) if not t.startswith("/") else t.lstrip("/"))
         continue
-    if not is_elf(p):
+    if p in overlay and image_root is None or not is_elf(p):
         continue
-    names = set(needed(p))
-    if p in ("usr/bin/hiby_player", "usr/bin/sys_server") or p.startswith("usr/lib/alsa-lib"):
-        with open(held(p), "rb") as f:
-            names |= {m.decode() for m in DLOPEN.findall(f.read())}
-    for n in names:
+    for n in set(needed(p)):
         todo.extend(resolve(n))
 
 if orphans:
@@ -718,7 +692,7 @@ for i, names in sorted(helpers.items()):
 
 texts = {}
 for p in sorted(required | {q for q in scripts if q not in overlay and q not in deleted}):
-    if os.path.isfile(full(p)) and not os.path.islink(full(p)) and not overlaid(p):
+    if os.path.isfile(full(p)) and not os.path.islink(full(p)) and p not in overlay:
         with open(full(p), "rb") as f:
             texts[p] = re.findall(rb"[\x20-\x7e]{4,}", f.read())
 own = {os.path.basename(p) for p in sources}

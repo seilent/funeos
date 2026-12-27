@@ -48,7 +48,7 @@ export FUNEOS_VERSION=$version FUNEOS_DEVCTL=0 FUNEOS_BUILD_UTC=$utc SOURCE_DATE
 export FUNEOS_KERNEL_OUT=$repo-kernel-out TMPDIR=$repo-tmp FUNEOS_PODMAN_ROOT=$repo-podman
 mkdir -p "$repo/work" "$TMPDIR"
 . "$repo/player/dev/boards.sh"
-boards=() kinds=() upts=() paths=() kern=0
+boards=() kinds=() upts=() paths=() kern=0 kbuilds=()
 declare -A prevs=() files=()
 for b in $(board_names); do
     board_facts "$b" || die "player/board/boards.txt row $b"
@@ -78,6 +78,9 @@ for b in $(board_names); do
         read -r -a sd <<< "$sl"
         paths+=("${sd[@]}")
         ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$conf" || kern=1
+        kl=$(awk '$1 == "kbuild" {$1 = ""; print substr($0, 2)}' "$conf")
+        [[ $kl =~ ^([a-z0-9]+)?$ ]] || die "$conf has a kbuild line other than one kernel/build.sh level"
+        [[ -z $kl ]] || kbuilds+=("$kl")
     fi
     boards+=("$b") kinds+=("$kf_kind")
     upts+=("$kf_name")
@@ -119,7 +122,7 @@ elif [[ -z ${FUNEOS_RELEASE_PREV_TAG:-} && $vs != 0 && -f $ledger ]]; then
         kind_tags
     fi
 fi
-((player || !kern)) || step kernel/fetch.sh
+((player || (!kern && !${#kbuilds[@]}))) || step kernel/fetch.sh
 for b in "${boards[@]}"; do
     board_facts "$b"
     [[ -f $board_image/image.conf ]] || continue
@@ -153,6 +156,11 @@ for i in "${!boards[@]}"; do
 done
 ((player || !kern)) || step kernel/build.sh all
 ((player || !kern)) || step player/dev/mapkeep.sh --kernel "$FUNEOS_KERNEL_OUT/tree/vmlinux" "$version"
+for k in "${kbuilds[@]}"; do
+    ((!player)) || break
+    step kernel/build.sh "$k"
+    step player/dev/mapkeep.sh --kernel "$FUNEOS_KERNEL_OUT/tree-$k/vmlinux" "$version"
+done
 for b in "${boards[@]}"; do
     board_facts "$b"
     step env BOARD="$b" player/build.sh "$board_arch"

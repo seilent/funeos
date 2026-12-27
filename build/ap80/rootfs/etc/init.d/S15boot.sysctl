@@ -1,0 +1,22 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+
+put() {
+    echo "$2" 2> /dev/null > "$r/proc/sys/vm/$1" ||
+        echo "funeos-sysctl: vm.$1 $2 not written" 2> /dev/null > "$r/dev/kmsg"
+}
+
+case "$1" in
+    start)
+        put dirty_ratio 15
+        put dirty_background_ratio 10
+        put dirty_writeback_centisecs 100
+        put dirty_expire_centisecs 300
+        put swappiness 60
+        put vfs_cache_pressure 100
+        put min_free_kbytes 630
+        ;;
+esac
+
+exit 0

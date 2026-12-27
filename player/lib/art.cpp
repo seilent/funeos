@@ -3193,16 +3193,6 @@ bool k_file(const std::string& root)
     return (bn == "v1" || bn == "r1") && lstat((root + "/" + board::kUpdateFile + ".k").c_str(), &st) == 0;
 }
 
-bool kernel_keeps_card()
-{
-    static const bool keep = [] {
-        std::vector<uint8_t> b;
-        return board::kUpdateKind == board::UpdateKind::Ap80Iso && read_file("/proc/jz/reset/reset", b, 255) &&
-               std::string(b.begin(), b.end()).find("\tboot\t") != std::string::npos;
-    }();
-    return keep;
-}
-
 std::string sent_record(const std::string& root)
 {
     return root + "/funeos-firmware/." + board::kName + ".sent";
@@ -3288,11 +3278,6 @@ bool ArtService::upd_other() const
         if (n != board::kUpdateFile)
             return true;
     return false;
-}
-
-bool ArtService::upd_kept() const
-{
-    return kernel_keeps_card();
 }
 
 std::string ArtService::upd_dst(const std::string& version, const std::string& sig) const
@@ -3657,8 +3642,6 @@ UpdCode ArtService::upd_begin(const UpdJob& j, UpdDone& d)
         return UpdCode::WriteError;
     if (!stage && upd_other())
         return UpdCode::Other;
-    if (!stage && upd_kept())
-        return UpdCode::Kept;
     sig::FwStatement st;
     if (!sig::parse_fw((const uint8_t*)j.sig.data(), j.sig.size(), st) ||
         sig::check_fw(st, board::kName, j.size) != sig::FwCheck::Ok)
@@ -3960,7 +3943,7 @@ UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, st
 void ArtService::upd_recover()
 {
     if (board::no_image_install(board::kUpdateKind) || board::kImageInstallSeq == UINT32_MAX || card_root_.empty() ||
-        upd_.active || upd_hold_.load() || copy_.on || upd_other() || upd_kept())
+        upd_.active || upd_hold_.load() || copy_.on || upd_other())
         return;
     if (board::card_stage(board::kUpdateKind) && !stage_ok())
         return;

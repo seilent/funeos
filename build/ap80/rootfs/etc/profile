@@ -1,0 +1,5 @@
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PS1='# '
+export PAGER=more
+export EDITOR=vi
+alias ll='ls -l'

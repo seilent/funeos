@@ -323,7 +323,7 @@ struct GetDone {
     int w = 0, h = 0;
 };
 
-enum class UpdCode : uint8_t { Ok, BadValue, Other, NoSpace, ReadOnly, WriteError, Busy, Md5, Offset, Signature, Older, Kept, Exists };
+enum class UpdCode : uint8_t { Ok, BadValue, Other, NoSpace, ReadOnly, WriteError, Busy, Md5, Offset, Signature, Older, Exists };
 
 #ifdef FD_IMAGE_NOTICE
 struct FwNotice {
@@ -1091,7 +1091,6 @@ private:
     UpdCode upd_store(const std::string& sig, const std::string& md5, std::string& dst);
     UpdCode root_keep(const std::string& from, const std::string& md5, std::string& to, uint8_t* sha);
     bool upd_other() const;
-    bool upd_kept() const;
     std::string upd_dst(const std::string& version, const std::string& sig) const;
     void sent_clean();
     void upd_recover();

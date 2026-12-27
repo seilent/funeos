@@ -163,8 +163,12 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `btmgmt` | GNU Readline | 8.3 | GPL-3.0-or-later | https://tiswww.case.edu/php/chet/readline/rltop.html | `readline-8.3.tar.gz` |
 | `btmgmt` | ncurses | 6.6 | X11-distribute-modifications-variant | https://invisible-island.net/ncurses/ | `ncurses-6.6.tar.gz` |
 | `mkfs.exfat`, `fsck.exfat` | exfatprogs, patched | 1.3.2 | GPL-2.0-or-later; the up-case table in `include/upcase_table.h` CC BY 4.0 | https://github.com/exfatprogs/exfatprogs | `exfatprogs-1.3.2.tar.xz` (built by `build/pkg/exfatprogs.sh` with `build/pkg/exfatprogs-fat-zero.patch`, `build/pkg/exfatprogs-fsck-fix.patch`, `build/pkg/exfatprogs-fsck-fd.patch`, `build/pkg/exfatprogs-fsck-nomem.patch`, `build/pkg/exfatprogs-fsck-names.patch`, `build/pkg/exfatprogs-fsck-one.patch`, `build/pkg/pkg.sh` and `player/objects.sh`) |
-| `dbus-daemon`, `hciattach`, `btmgmt`, `mkfs.exfat`, `fsck.exfat`, `funeos-psload` | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
-| `dbus-daemon`, `hciattach`, `btmgmt`, `mkfs.exfat`, `fsck.exfat`, `funeos-psload` | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
+| `flash_erase`, `ubimkvol` | mtd-utils | 2.3.1 | GPL-2.0-or-later | https://git.infradead.org/mtd-utils.git | `mtd-utils-2.3.1.tar.bz2` (built by `build/pkg/mtd-utils.sh` with `build/pkg/pkg.sh` and `player/objects.sh`) |
+| `busybox` | BusyBox, custom config, patched | 1.31.1 | GPL-2.0-only | https://busybox.net/ | `busybox-1.31.1.tar.bz2` (built by `build/pkg/busybox.sh` with `build/pkg/busybox-mkfs-vfat.patch`, `build/pkg/busybox-udhcpd-relay.patch`, `build/pkg/busybox-udhcpc-len.patch`, `build/pkg/busybox-x1600.config` and `build/pkg/pkg.sh`; `busybox.sh` also changes the `stime` calls of `coreutils/date.c` and `util-linux/rdate.c` to `clock_settime`) |
+| `adbd` | android-tools adbd, patched | 4.2.2+git20130218 | Apache-2.0; the Ubuntu `3ubuntu41` patches GPL-2.0-or-later | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz` (the Buildroot patches are fetched by `build/pkg/adbd/build.sh` from Buildroot 2026.08 `package/android-tools/`; the script and `build/pkg/adbd/patches/` are in this repo) |
+| `adbd` | libmincrypt | `android-4.2.2_r1` | BSD-3-Clause | https://android.googlesource.com/platform/system/core/+/refs/tags/android-4.2.2_r1/libmincrypt | `rsa.c`, `rsa_e_3.c`, `rsa_e_f4.c`, `sha.c`, `NOTICE` |
+| `dbus-daemon`, `hciattach`, `btmgmt`, `mkfs.exfat`, `fsck.exfat`, `flash_erase`, `ubimkvol`, `busybox`, `adbd`, `funeos-psload` | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
+| `dbus-daemon`, `hciattach`, `btmgmt`, `mkfs.exfat`, `fsck.exfat`, `flash_erase`, `ubimkvol`, `busybox`, `adbd`, `funeos-psload` | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
 ## Installer (`funeos-install`, `funeos-install.exe`)
 
@@ -214,6 +218,20 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | CellWise and Rockchip CW2015 driver, the base of `cw2015` | 4.4.94 | GPL-2.0-only | Ingenic SDK | `funeos-kernel-<tree hash>.tar.gz` |
 | AICSemi AIC8800 driver (`aic8800_bsp`, `aic8800_btlpm`, `aic8800_fdrv`), patched (`kernel/boards/r1/aic8800/`) | radxa-pkg `b6e136a9` (`5.0+git20260123.5f7be68d-11`) | GPL-2 (the archive's `debian/copyright`); the modules declare `MODULE_LICENSE("GPL")` | https://github.com/radxa-pkg/aic8800 | `aic8800-b6e136a9fe30a4babf0dde5ba9d02313e1c99c30.tar.gz` (sha256 `69200aa0bf268e480af6f6ba4fa472f5bf6869341062c32b627c8cd6f64f88b4`), `funeos-kernel-<tree hash>.tar.gz` |
 | AICSemi AIC8800D80 firmware (`/lib/firmware/aic8800D80/`) | radxa-pkg `b6e136a9` (`5.0+git20260123.5f7be68d-11`) | no license text; the archive's `debian/copyright` lists `src/*` as GPL-2 | https://github.com/radxa-pkg/aic8800 | `aic8800-b6e136a9fe30a4babf0dde5ba9d02313e1c99c30.tar.gz` |
+
+## Hidizs AP80 Kernel (`ap80.upt`)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| Linux, Ingenic X1600 SDK v6.0 (`xImage`) | 4.4.94 | GPL-2.0-only; the up-case table in `fs/exfat/upcase.h` CC BY 4.0 | ftp://ftp.ingenic.com.cn/DevSupport/X1600/01_SW/06_kernel4.4.94_X1600-sdk_v6.0-20240606/ (user `ingenic_public`) | `ingenic-linux-kernel4.4.94-x1600-v6.0-20240606-kernel.tar.gz` (the SDK `kernel/kernel-4.4.94` tree) |
+| hiby-custom-kernel patches 0005, 0006, 0008, 0013, 0015 and 0018 | `2f44beb` | GPL-2.0-only | https://github.com/Tartarus6/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` (`kernel/`: patches, configs, build scripts, and the device tree source `kernel/dts/ap80.dts`) |
+| funeOS kernel patches (0019, 0021 to 0023, 0027 to 0029, 0077 to 0079, 0085, 0086, 0103, 0110 to 0115, 0117, 0118 and 0129) and AP80 drivers (`kernel/patches/ap80-*.patch`) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
+| Ingenic framebuffer driver, the base of `ap80fb` | unpinned | GPL-2.0-only | Ingenic SDK | `funeos-kernel-<tree hash>.tar.gz` |
+| Linux `pwm-jz4740` driver, the base of `pwm-ap80` | unpinned | GPL-2.0-or-later | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | `funeos-kernel-<tree hash>.tar.gz` |
+| Linux commit, backported (patch 0038) | `2c935bc57221` | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | `funeos-kernel-<tree hash>.tar.gz` |
+| Linux Bluetooth fixes, backported (patches 0030 to 0034, 0036, 0037, 0039 to 0070, 0072 to 0076, 0080 to 0083, 0087 to 0102, 0104 to 0109 and 0116, each commit named in its patch) | 108 commits | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | `funeos-kernel-<tree hash>.tar.gz` |
+| Linux 4.4.y and CIP Bluetooth fixes, backported (patches 0035, 0084) | `66db75c8cca3` (CIP linux-4.4.y-cip), `bfd9dcb36526` (linux-4.4.y) | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git, https://git.kernel.org/pub/scm/linux/kernel/git/cip/linux-cip.git | `funeos-kernel-<tree hash>.tar.gz` |
+| Linux TCP fixes, backported (patches 0119 to 0127, each commit named in its patch) | 12 commits | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git, https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git | `funeos-kernel-<tree hash>.tar.gz` |
 
 ## Sony NW-A105 Kernel (`a105.upt`)
 
@@ -378,7 +396,11 @@ These parts of the images are not built here.
   `license=GPL and additional rights` and `license=GPL v2`), its failed load exit patched at build to unregister its
   Bluetooth power device and driver (`build/lib/cywdhdfix.py`), with no source offer
 - V1 and R1: the AIC8800D80 firmware from the AICSemi archive, with no license text
-- AP80: HiBy's stock 3.10 kernel and rootfs
+- AP80: from the stock rootfs, whose `/etc/os-release` names Buildroot 2014.05:
+  - the boot scripts `/init`, `/etc/init.d/rcS`, `S10mdev` and `S20urandom`, and the tables `/etc/inittab`
+    (Copyright (C) 2001 Erik Andersen), `/etc/mdev.conf` and `/etc/fstab`, each a text file with no license text
+  - the other text files in `/etc`, the time zone data `/etc/localtime`, the `/usr/share/terminfo` entries and the fonts `default.otf` and `Korean.ttf`
+  - `csr8811.psr`, the settings and patches for the CSR8811 Bluetooth chip, with no license text
 - HiBy M500: in `init_boot.img`, these kernel modules of HiBy's firmware 1.10, which the funeOS init loads, each pinned
   by sha256 in `build/m500/init/mods.sha256`, with no source offer:
   - the touch driver `gt9xx.ko`, `cnss_utils.ko`, the Bluetooth power driver `btpower.ko` and the Bluetooth SLIMbus

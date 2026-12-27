@@ -2,7 +2,6 @@
 
 r=${FUNEOS_ROOT:-}
 p=$r/sys/bus/platform/drivers/ingenic,mmc/13450000.msc/present
-q=$r/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present
 t=$r/tmp/funeos
 sd=$r/mnt/sd_0
 lay=$r/tmp/funeos/funeos-card.lay
@@ -112,38 +111,12 @@ node_wait() {
     done
 }
 
-early() {
-    local x= i=0 dev= cid=
-    read -r x 2> /dev/null < "$q"
-    if [ "$x" = Y ]; then
-        while [ ! -e "$r/dev/mmcblk0" ] && [ $i -lt 10 ]; do
-            sleep 0.2
-            i=$((i + 1))
-        done
-    fi
-    if [ -e "$r/dev/mmcblk0" ]; then
-        read -r cid 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
-        layout || return 0
-        node_wait
-        dev=$r/dev/$lnode
-        if [ "$lnode" != - ] && [ -e "$dev" ]; then
-            { [ -z "$lty" ] || probe "$dev"; } && fmtpend "$dev" || return 0
-            [ "$lnode" = mmcblk0p1 ] || { say "card $lnode is not mmcblk0p1, left to funeos"; return 0; }
-        elif [ -e "$r/data/funeos/format.pend" ]; then
-            say "no card volume within 2 s with format.pend present, card left to funeos"
-            return 0
-        fi
-    fi
-    rmdir "$sd"
-    sync
-    "$r/usr/bin/early_mount"
-    [ -z "$lty" ] || [ ! -e "$dev" ] || card_mark "$dev" "$sd" "$cid" volkey
-}
-
 card() {
     local x= o= f dev v cid=
+    grep -q " $sd " "$r/proc/mounts" 2> /dev/null
+    [ $? != 1 ] || rm -rf "${sd:?}"
     read -r x 2> /dev/null < "$p"
-    [ "$x" = Y ] || { early; return 0; }
+    [ "$x" = Y ] || { say "no card, nothing mounted"; return 0; }
     if [ ! -e "$r/dev/mmcblk0" ]; then
         if [ -e "$r/sys/block/mmcblk0" ]; then
             say "mmcblk0 detected with no $r/dev/mmcblk0 node, card not mounted"

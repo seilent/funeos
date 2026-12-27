@@ -381,6 +381,8 @@ extern const char* const kM500EraseNoFiles;
 extern const char* const kM500RestoreAsk;
 extern const char* const kM500Unknown;
 extern const char* const kM500Updating;
+extern const char* const kM500TooOld;
+extern const char* const kM500FwUnread;
 extern const char* const kM500UpdateFirst;
 extern const char* const kM500FirstStart;
 extern const char* const kM500NotFound;

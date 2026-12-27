@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <sstream>
@@ -99,6 +100,18 @@ bool flow_has(const Journal& j, const std::string& key, const std::string& value
         got = got || (l.first == key && l.second == value);
     }
     return got;
+}
+
+bool fw_fits(const std::string& fw)
+{
+    unsigned major = 0, minor = 0;
+    return sscanf(fw.c_str(), "%3u.%3u", &major, &minor) == 2 &&
+           major * 1000 + minor >= m500_guess::kFwMajor * 1000 + m500_guess::kFwMinor;
+}
+
+std::string fw_text(const std::string& fw)
+{
+    return fill(kM500TooOld, {fw.empty() ? std::string(kM500FwUnread) : journal_shown(fw)});
 }
 
 std::string mb(uint64_t n) { return std::to_string((n + kMb / 2) / kMb); }
@@ -323,6 +336,10 @@ bool Flow::m5_props(Adb& a, const Seen& s, Step& w)
     m5_.read_fw = l[6];
     if (want_ == "install" && (l[4] != "0" || l[5] != "orange")) {
         w = told(Outcome::Stopped, "locked", kM500Locked, state_name());
+        return false;
+    }
+    if (want_ == "install" && !fw_fits(m5_.read_fw)) {
+        w = told(Outcome::Stopped, "old_firmware", fw_text(m5_.read_fw), state_name());
         return false;
     }
     if (want_ == "install" && !m5_known(a, s, w))
@@ -862,6 +879,13 @@ bool Flow::m5_slots(Fastboot& fb, int slot, int& to, Step& w)
     to = 1 - k.hiby;
     m5_.home = k.hiby == slot;
     std::string there = slot_letter(to);
+    std::string fw = j_.kept("fw");
+    if (m5_.home && !fw_fits(fw)) {
+        w = fw.empty() ? m5_stop("not_seen", fill(kM500NotSeen, {io_.ui.restore_hiby(false)}))
+                       : m5_stop("old_firmware", fw_text(fw));
+        fb.reboot();
+        return false;
+    }
     const char *code = "", *text = nullptr;
     if ((!m5_.home && !live) || m5_reads(fb, "snapshot-update-status") != "none" ||
         (!live && m5_reads(fb, "slot-unbootable:" + there) != "no" && !m5_spent(fb, to))) {

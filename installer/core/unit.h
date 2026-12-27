@@ -53,6 +53,7 @@ constexpr uint64_t kPartSizes[] = {0x6000000, 0x800000};
 constexpr const char* kBrand = "HiBy";
 constexpr const char* kDevice = "M500_MIKU";
 constexpr const char* kFwProp = "ro.build.version.subversion";
+constexpr unsigned kFwMajor = 1, kFwMinor = 30;
 constexpr const char* kPartSha = "head -c {0} /dev/block/by-name/{1} | sha256sum";
 }
 

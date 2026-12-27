@@ -703,6 +703,11 @@ const char* const kM500Unknown = "funeOS {0} does not support the HiBy firmware 
 const char* const kM500Updating =
     "A HiBy update on the player is not finished. Restart the player, leave it on until the update is finished, then "
     "run the installer again. If the player shows no update, keep the report.";
+const char* const kM500TooOld =
+    "funeOS needs HiBy firmware 1.30 or newer. This player has {0}. On the player, open Settings > System > System "
+    "updates and install updates until no more are found. Then run the installer again. If no update is found, keep "
+    "the report.";
+const char* const kM500FwUnread = "a version that could not be read";
 const char* const kM500UpdateFirst =
     "This player needs one HiBy update before funeOS can be installed. On the player: Settings > System > System "
     "updates. Then run the installer again. If the player finds no update, keep the report.";

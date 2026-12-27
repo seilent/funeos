@@ -3478,6 +3478,8 @@ private:
     void want_card(int cell);
     void write_cells();
     bool copy_cell(int to);
+    int twin_cell(int to) const;
+    bool art_calm() const;
     std::string fit(const TextStyle& st, const std::string& s, int w64) const;
     int draw_line(Canvas& c, const TextStyle& st, const std::string& s, int x, int base, uint32_t rgb,
                   bool right) const;
@@ -3822,7 +3824,7 @@ private:
     mutable bool art_late_ = false, art_left_ = false, text_left_ = false;
     DamageLog art_log_;
     Cell cells_[kCells];
-    bool art_owed_ = false;
+    bool art_owed_ = false, art_holds_ = false;
     uint32_t pl_owed_ = 0, photo_seen_ = 0;
     Buffer mark_{0, 0};
     uint32_t mark_gen_ = 0;

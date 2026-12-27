@@ -1274,6 +1274,11 @@ void Style::prepare(int64_t now)
             continue;
         if (!c.src)
             c.src = tiles_.saver_key(c.id);
+        if (c.src && j > 0 && !art_calm() && twin_cell(np_cell_[j]) >= 0) {
+            art_holds_ = true;
+            tiles_.cover_drop();
+            return;
+        }
         if (c.src && copy_cell(np_cell_[j]))
             continue;
         if (tiles_.cover_ask(c.id, kNpSide))
@@ -8474,11 +8479,18 @@ void Style::seek_refused(int64_t now)
     log_info("funeos: style seek drag refused at %lld\n", (long long)now);
 }
 
+bool Style::art_calm() const
+{
+    return !busy() && tm_.to < 0 && !down_ && !scroll_.moving() && !due();
+}
+
 void Style::write_cells()
 {
+    art_holds_ = false;
     if (!art_owed_)
         return;
     art_owed_ = false;
+    const bool calm = art_calm();
     Canvas c(art_.surface());
     Rect parts[DamageLog::kParts];
     int n = 0, room = kCellRoom, rows = sweeps() ? 2 * kCellRoom : kCellRoom / 2;
@@ -8498,6 +8510,10 @@ void Style::write_cells()
                                                              : tiles_.cover_slot(cl.id);
         if ((cl.art && !full) || (!cl.owed && cl.id == kNone && !full))
             continue;
+        if (!calm && i < kCellHero && !cl.photo && !cl.card && i != np_cell_[0] && (tm_.to < 0 || i != tm_.np_from)) {
+            art_owed_ = art_holds_ = true;
+            continue;
+        }
         int thumb = i < kCellHero && !cl.photo ? np_art_px()
                     : i >= kCellRow            ? std_px(kGridTile)
                                                : std_px(tok::tileL);
@@ -8557,13 +8573,19 @@ void Style::write_cells()
         step();
 }
 
+int Style::twin_cell(int to) const
+{
+    for (int c = kCellNp; c < kCellHero; c++)
+        if (c != to && cells_[c].full && cells_[c].src == cells_[to].src)
+            return c;
+    return -1;
+}
+
 bool Style::copy_cell(int to)
 {
     Cell& c = cells_[to];
-    int from = kCellNp;
-    while (from < kCellHero && (from == to || !cells_[from].full || cells_[from].src != c.src))
-        from++;
-    if (from == kCellHero)
+    int from = twin_cell(to);
+    if (from < 0)
         return false;
     Surface s = art_.surface();
     Rect a = cell_rect(from), b = cell_rect(to);

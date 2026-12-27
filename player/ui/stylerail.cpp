@@ -9068,7 +9068,7 @@ int64_t Style::wake_at(int64_t now) const
         w = w < 0 ? want_to_ : std::min(w, want_to_);
     if (int64_t fw = fold_due(); fw >= 0)
         w = w < 0 ? fw : std::min(w, fw);
-    if (text_left_ || art_left_ || (curve_.on && cu_.due))
+    if (text_left_ || art_left_ || (curve_.on && cu_.due) || (art_holds_ && art_calm()))
         w = w < 0 ? now + 1 : std::min(w, now + 1);
     if (int64_t pw = pic_.last + ms_of(tok::rail_answerMs); pic_.on && pic_.stale && !cdrag_.on)
         w = w < 0 ? pw : std::min(w, pw);

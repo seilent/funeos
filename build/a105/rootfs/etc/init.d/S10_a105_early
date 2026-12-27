@@ -37,7 +37,7 @@ mount_ro() {
 }
 
 vendor() {
-    local f o u v h
+    local f o u v h own
     f=$(slot)
     set -- $(parts mmcblk2 "vendor$f")
     v=${1:-}
@@ -53,7 +53,9 @@ vendor() {
         say "no single vendor$o partition, vendor$f"
     elif ! h=$(head4k "$r/dev/$1"); then
         say "vendor$o head unreadable, vendor$f"
-    elif [ "$(head4k "$r/dev/$v")" != "$h" ]; then
+    elif ! own=$(head4k "$r/dev/$v"); then
+        say "vendor$f head unreadable"
+    elif [ "$own" != "$h" ]; then
         u=$o
         v=$1
     fi

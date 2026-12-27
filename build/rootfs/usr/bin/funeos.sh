@@ -2241,7 +2241,7 @@ to_rec() {
     if [ -n "$bleft" ]; then
         kill -9 "$bleft" 2> /dev/null
         wait "$bleft" 2> /dev/null
-        bounded "$r/usr/bin/funeos-abrefill" clear
+        bounded "$r/usr/bin/funeos-abrefill" clear || say "$1, the install record was not cleared"
     fi
     if [ $rc = 3 ]; then
         say "$1, crash net, no boot try left"

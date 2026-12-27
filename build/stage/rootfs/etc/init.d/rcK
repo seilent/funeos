@@ -73,6 +73,7 @@ refill() {
         sleep 0.2
         i=$((i + 1))
     done
+    [ $i -lt 50 ] || say "the a/b refill did not end in 10 s"
     kill -9 $p 2> /dev/null
 }
 

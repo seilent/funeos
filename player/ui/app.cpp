@@ -26175,12 +26175,14 @@ void App::style_pull_feed(int64_t now)
         p.sleep = sleep_at_ >= 0 ? (int)((std::max<int64_t>(0, sleep_at_ - now) + 59999) / 60000) : -1;
         p.bright = token_steps(tok::settings_brightnessSteps).empty() ? -1 : prefs().brightness;
         p.dev.clear();
-        if (style_.pull_due() && !prefs().bt_radio)
-            p.dev.push_back({"", "Bluetooth", "Off"});
+        bool up = prefs().bt_radio && (bt_.up || bt_.switching || bt_.stopped);
+        bool down = bt_down(bt_, bt_present_, bt_lost_);
+        if (style_.pull_due() && !up)
+            p.dev.push_back({"", "Bluetooth", !prefs().bt_radio ? "Off" : down ? "Unavailable" : "Starting"});
         else if (style_.pull_due())
             for (const BtPage::HRow& h : bt_page_.known())
                 p.dev.push_back({h.path, h.name, style::cased(h.state)});
-        if (style_.pull_due() && prefs().bt_radio) {
+        if (style_.pull_due() && up) {
             if constexpr (!board::kHosted)
                 p.dev.push_back({style::kPullRx, "Receiver", rx_switched() ? "On" : "Off"});
             p.dev.push_back({style::kPullPair, "Pair a device", ""});
@@ -26318,7 +26320,8 @@ void App::style_pull_row(int64_t now)
             return;
         }
         if (d.path.empty()) {
-            bt_radio_tap([this, now](RadioTap) { style_.pull_close(now); }, now);
+            if (!prefs().bt_radio)
+                bt_radio_tap([](RadioTap) {}, now);
             return;
         }
         style_bt_known(bt_page_.known_act(d.path));

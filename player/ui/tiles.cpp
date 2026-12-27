@@ -1820,6 +1820,7 @@ void TileCache::preload_resume()
         return;
     pre_i_ = pre_stop_;
     pre_stop_ = kNone;
+    feed();
 }
 
 size_t TileCache::preloaded() const

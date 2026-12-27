@@ -292,6 +292,7 @@ start() {
     echo /sbin/mdev > "$r/proc/sys/kernel/hotplug"
     echo 10 > "$r/sys/class/firmware/timeout"
     say "hotplug mdev, firmware timeout 10 s"
+    echo schedutil > "$r/sys/devices/system/cpu/cpufreq/policy0/scaling_governor" || say "schedutil not set"
     [ -w "$r/sys/class/vtconsole/vtcon1/bind" ] && echo 0 > "$r/sys/class/vtconsole/vtcon1/bind"
     "$r/sbin/hwclock" -s -u
     pick

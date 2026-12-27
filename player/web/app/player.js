@@ -5,7 +5,7 @@ import { fold } from './auth.js';
 import { hex } from './bytes.js';
 import { Pages } from './lib.js';
 import { biquad } from './eq.js';
-import { volumeGain } from './sound.js';
+import { Stage, volumeGain, width } from './sound.js';
 import { INNER_MAX, BUSY } from './card.js';
 import { Feed } from './alac/alacfeed.js';
 
@@ -115,11 +115,13 @@ export class Player {
     this.ctx = null;
     this.songs = new Map();
     this.mix = null;
+    this.space = null;
     this.out = null;
     this.vol = 1;
     this.wired = null;
     this.nodes = [];
     this.rg = 'off';
+    this.width = 'off';
     this.level = 'off';
     this.mode = 'off';
     this.pick = 'off';
@@ -145,8 +147,10 @@ export class Player {
     app.on('WEB_PLAY_END', (b) => this.ousted(b.playId));
     app.on('SETTINGS', (b) => {
       this.rg = setting(b.text, 'replaygain');
+      this.width = setting(b.text, 'stereoWidth');
       this.goOn(setting(b.text, 'playThrough'), setting(b.text, 'throughPick'));
       this.regain();
+      this.shape();
       const level = setting(b.text, 'normalization');
       if (level !== this.level) {
         this.level = level;
@@ -893,7 +897,7 @@ export class Player {
     const begin = rep.beginMs || 0;
     const end = rep.endMs || 0;
     this.play = { id: rep.playId, begin, end, dur: rep.durationMs || 0, mime: rep.mime, gainTrack: rep.gainTrack || 0,
-      gainAlbum: rep.gainAlbum || 0, untagged: !!rep.untagged, from: begin + at };
+      gainAlbum: rep.gainAlbum || 0, untagged: !!rep.untagged, channels: rep.channels || 2, from: begin + at };
     this.sentAt = 0;
     if (pre) {
       const old = this.audio;
@@ -901,6 +905,7 @@ export class Player {
       this.spare = old;
     }
     this.regain();
+    this.shape();
     if (!pre)
       this.source(this.audio, rep, at);
     if (at)
@@ -1205,6 +1210,8 @@ export class Player {
     this.out = this.ctx.createGain();
     this.out.gain.value = this.loud();
     this.out.connect(this.ctx.destination);
+    this.space = new Stage(this.ctx);
+    this.space.out.connect(this.out);
     for (const a of [this.audio, this.spare]) {
       const song = this.ctx.createGain();
       const fade = this.ctx.createGain();
@@ -1214,6 +1221,7 @@ export class Player {
       this.songs.set(a, { song, fade });
     }
     this.regain();
+    this.shape();
     this.wire();
   }
 
@@ -1241,7 +1249,7 @@ export class Player {
       n.disconnect();
     this.nodes = nodes;
     let at = this.mix;
-    for (const n of [...nodes, this.out]) {
+    for (const n of [...nodes, this.space.in]) {
       at.connect(n);
       at = n;
     }
@@ -1376,6 +1384,13 @@ export class Player {
   regain() {
     if (this.ctx)
       this.songs.get(this.audio).song.gain.setValueAtTime(this.replay(), this.ctx.currentTime);
+  }
+
+  shape() {
+    if (!this.ctx)
+      return;
+    const wide = this.width === 'off' || this.play && this.play.channels !== 2 ? 0 : +this.width;
+    this.space.set(wide ? String(wide) : '', () => wide ? [width(this.ctx, wide)] : []);
   }
 
   loud() {

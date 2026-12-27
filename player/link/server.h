@@ -279,6 +279,7 @@ struct WebPlay {
              samples = 0;
     int volume = -1;
     int32_t gain_track = 0, gain_album = 0;
+    uint8_t channels = 0;
     uint64_t track = 0, size = 0, served = 0, file_ms = 0, cover = 0;
     int64_t seen = 0, pos_ms = 0, seek_to = -1, seek_at = 0;
     int seek_left = 0;

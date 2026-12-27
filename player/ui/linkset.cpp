@@ -248,6 +248,14 @@ LinkResult eq_refusal(EqRefusal why)
     }
 }
 
+const char* web_sub(K k)
+{
+    switch (k) {
+    case K::Width: return "widen or narrow the stereo on the jack and in the browser";
+    default: return SettingsPage::sub_of(k);
+    }
+}
+
 bool listed_op(const LinkEq& e, uint8_t op) { return std::find(e.act.begin(), e.act.end(), op) != e.act.end(); }
 
 }
@@ -891,7 +899,7 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, LinkPages
                 w.str(r::word, row_upper(x.value));
             for (uint8_t f : x.d.flags)
                 w.u8(r::flag, f);
-            if (const char* sub = rich || web ? SettingsPage::sub_of(x.key) : nullptr)
+            if (const char* sub = web ? web_sub(x.key) : rich ? SettingsPage::sub_of(x.key) : nullptr)
                 w.str(r::sub, sub);
             if (led && x.key == K::Led)
                 w.str(r::page, "led");

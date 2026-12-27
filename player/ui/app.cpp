@@ -56947,9 +56947,9 @@ void App::move_retarget(int64_t now)
     const char *morph_how = "none", *zoom_how = "none";
     if (was_morph && m.morph && m.word == morph_word && m.other_word == morph_other) {
         morph_how = "carry";
-        n.from(Part::Word, Prop::S, ws);
-        n.from(Part::Word, Prop::X, wx);
-        n.from(Part::Word, Prop::Y, wy);
+        fly_from(Prop::S, ws);
+        fly_from(Prop::X, wx);
+        fly_from(Prop::Y, wy);
         n.from(Part::Word, Prop::A, mwa);
         if (m.leave_kind != MorphSide::Kind::Row && m.arrive_kind != MorphSide::Kind::Row)
             n.shift(Part::Word, -ms(tok::motion_t4mDelay));

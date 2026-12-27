@@ -40,7 +40,7 @@ END
 #define CONFIRM_PAGE(id) \
 PAGE(id) \
 BEGIN \
-    LTEXT "", IDC_TEXT, 7, 7, 303, 56, SS_NOPREFIX \
+    LTEXT "", IDC_TEXT, 7, 7, 303, 160, SS_NOPREFIX \
     REPORT_LINK \
 END
 

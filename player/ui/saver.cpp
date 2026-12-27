@@ -16,6 +16,7 @@
 #include "../core/fiber.h"
 #include "../core/log.h"
 #include "../core/prof.h"
+#include "../gfx/backdrop.h"
 #include "../lib/util.h"
 #include "luma.h"
 #include "nfdbase.h"
@@ -10413,7 +10414,7 @@ bool Saver::changed(int64_t now) const
     Stage st = stage(now);
     bool dark = strips_on() && st == drawn_stage_ && (st == Stage::Gap || st == Stage::Black);
     return full_ || st != drawn_stage_ || ar_.scene != drawn_scene_ || (!dark && ar_.scene_at != drawn_scene_at_) ||
-           (st == Stage::Whoosh && whooshing(now)) || turning(now);
+           (st == Stage::Whoosh && whooshing(now)) || drawn_turn_ || turning(now);
 }
 
 bool Saver::turning(int64_t now) const
@@ -10596,15 +10597,15 @@ void Saver::draw_ground(Canvas& c, Rect r, int64_t now)
     const Image* g = ramped() ? ramp_from_.get() : laid_ground();
     int a1 = 0, a2 = 0;
     pair_a(now, a1, a2);
-    if (g && a1 >= 256 && a2 <= 0) {
-        c.blit(*g, 0, 0);
-        return;
+    BackdropProgram p;
+    p.fill = g ? ground_under(now) : scene ? palette(dark_scheme()).bg : tok::color_black;
+    p.src[0] = frame_view(g);
+    p.a[0] = a1;
+    if (paired() || ramped()) {
+        p.src[1] = frame_view(frame_.get());
+        p.a[1] = a2;
     }
-    c.fill(r, g ? ground_under(now) : scene ? palette(dark_scheme()).bg : tok::color_black);
-    if (g && a1 > 0)
-        c.blit(*g, 0, 0, a1);
-    if ((paired() || ramped()) && a2 > 0)
-        c.blit(*frame_, 0, 0, a2);
+    backdrop_mix(c, {r}, p);
 }
 
 bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
@@ -10701,6 +10702,7 @@ void Saver::drew(int64_t now)
             e.shown = e.shown || mv_takes_due(e);
     }
     drawn_stage_ = stage(now);
+    drawn_turn_ = turning(now);
     drawn_scene_ = ar_.scene;
     drawn_scene_at_ = ar_.scene_at;
     if (walk_ && drawn_stage_ == Stage::Scene && ar_.scene == walk_at_)

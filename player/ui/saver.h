@@ -2007,6 +2007,7 @@ private:
     int64_t land_ms() const;
     std::weak_ptr<const Backdrop> lay_of_;
     Stage drawn_stage_ = Stage::Scene;
+    bool drawn_turn_ = false;
     int drawn_scene_ = -1;
     int64_t drawn_scene_at_ = -1;
     bool half_ = false;

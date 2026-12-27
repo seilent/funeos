@@ -2015,6 +2015,7 @@ fix_words() {
         echo "for the recovery menu"
     elif [ $fam = dx160 ] || [ $fam = r4 ]; then
         echo "reinstall from a computer"
+        [ -z "${cnm:-}" ] || echo "or turn it off and on to try again"
     elif [ $fam = a105 ]; then
         echo "hold volume down at power on"
         echo "then pick BOOT ANDROID"
@@ -2344,6 +2345,11 @@ crashnet() {
     fi
     if [ $fam = dx160 ] || [ $fam = r4 ]; then
         say "$w, $fam, no recovery"
+        cnm=
+        if [ $fam = r4 ]; then
+            { boot_mark "$cnb" && cnm=1; } ||
+                say "$w, crash net boot mark not written to $cnb, a power cycle keeps n"
+        fi
         crash_dead "$q" "$l"
     fi
     if [ $fam = mt8590 ]; then
@@ -5024,7 +5030,7 @@ launch() {
             say "init audio: no $t/m500audio, the init started no audio userland"
         fi
     fi
-    if [ $fam = mt8590 ] && [ $first = 1 ] && [ -e "$cnb" ]; then
+    if { [ $fam = mt8590 ] || [ $fam = r4 ]; } && [ $first = 1 ] && [ -e "$cnb" ]; then
         n=$(num "$runs")
         if [ "$n" -ge 3 ] && cycled "$cnb"; then
             if put_n 0; then

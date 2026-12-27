@@ -1062,8 +1062,11 @@ void Quickplay::move(int delta, int64_t now)
     Scope scope(Fit::Kept, "qp");
     int to = std::clamp(focus_ + delta, 0, std::max(0, count() - 1));
     key_focus_ = true;
-    if (to == focus_)
+    if (to == focus_) {
+        if (visible_pos() != scroll_.target())
+            ensure_visible(now, ms(tok::motion_scroll));
         return;
+    }
     focus_ = to;
     press_.focus(to, true, now);
     ensure_visible(now, ms(tok::motion_scroll));

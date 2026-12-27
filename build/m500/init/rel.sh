@@ -355,6 +355,15 @@ startwait() {
     WI=$((WI + 1))
   done
 }
+ddrrest() {
+  DV=/sys/devices/system/cpu/bus_dcvs/DDR
+  for KV in "mbps_zones 762 2086 2929 3879 5931 6881 7980" "sample_ms 4" "hist_memory 20" "hyst_length 0" \
+    "down_thres 80" "guard_band_mbps 0" "up_scale 250" "idle_mbps 1600" "max_freq 2092000"; do
+    echo "${KV#* }" > "$DV/1b8e300.qcom,bwmon-ddr/${KV%% *}" || log "memory clock ${KV%% *} not set"
+  done
+  read -r LOW < $DV/hw_min_freq
+  echo "$LOW" > $DV/boost_freq || log "memory clock held at its start value"
+}
 cpurest() {
   I=0
   while [ $I -lt 60 ] && [ -z "$($B cat /tmp/funeos/funeos.home 2> /dev/null)" ]; do
@@ -365,6 +374,7 @@ cpurest() {
     echo schedutil > $P/scaling_governor || log "cpu governor not set on ${P##*/}"
   done
   echo 0 > /sys/devices/system/cpu/qcom_lpm/parameters/sleep_disabled || log "cpu idle states not turned on"
+  ddrrest
 }
 usbdebug() {
   F=$UD/funeos/settings.ini

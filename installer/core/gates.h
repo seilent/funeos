@@ -254,6 +254,7 @@ extern const char* const kA30PutOn;
 extern const char* const kA30Restored;
 extern const char* const kA30RestoredEarlier;
 extern const char* const kA30UpdaterGone;
+extern const char* const kA30LogoStays;
 extern const char* const kA30Table;
 extern const char* const kA30StateFuneos;
 extern const char* const kA30StateSony;

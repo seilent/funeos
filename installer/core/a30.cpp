@@ -56,6 +56,7 @@ constexpr int kTries = 2;
 const char* const kWriteOrder[] = {"tee1", "tee2", "bootimg", "android"};
 const char* const kTwice[] = {"bootimg", "tee1", "tee2"};
 const char* const kRecovery[] = {"recovery"};
+const char* const kLogo[] = {"logo"};
 const char* const kA30Capacity = "/sys/class/power_supply/battery/capacity";
 const char* const kA30EmmcCid = "/sys/block/mmcblk0/device/cid";
 const char* const kSetFiles[] = {"android.windows", "backup.sha256", "before.sha256"};
@@ -762,6 +763,10 @@ std::string set_check(const std::string& dir, const std::string& list, const Mod
             return "the " + p + ".img in that folder does not match " + list;
         st.saved.push_back({p, sha});
     }
+    const std::string logo = kLogo[0];
+    if (recovery && list_row(text, logo + ".img", sha, n) && n == s.row(logo)->size &&
+        sha256_file(path_join(dir, logo + ".img")) == sha)
+        st.saved.push_back({logo, sha});
     if (!list_row(text, kWindows, sha, n) || !read_file(path_join(dir, kWindows), rows) || rows.size() != n)
         return "the " + list + " in that folder has no complete entry for " + kWindows;
     uint8_t h[32];
@@ -934,7 +939,7 @@ std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, c
             return "it is older than the player's Sony firmware";
         older = true;
         log.line("a30 restore: the backup's Sony " + h->row + " is older than the player's " + x->row +
-                 "; sec_ro, logo and cm4 hold the same bytes in both, so the restore goes on");
+                 "; sec_ro, logo and cm4 hold the same bytes in both firmwares, so the restore goes on");
     }
     row = h;
     return "";
@@ -1096,6 +1101,47 @@ A30Source fat_source(const std::vector<uint8_t>& img)
         return true;
     };
     return src;
+}
+
+bool logo_source(const ModelSet& s, const A30Stage& st, const std::string& part, const std::vector<uint8_t>& now,
+                 A30Source& src)
+{
+    constexpr uint64_t kPicture = 1024, kStream = 676;
+    std::vector<uint8_t> img;
+    src = saved_source(s, st, part);
+    if (!file_part(src.path, 0, src.size, src.sha, img))
+        return false;
+    const std::vector<uint8_t> head(img.begin(), img.begin() + kPicture);
+    const std::string sha = mem_sha(head);
+    const bool a30 = sha == "9ec2c05f68d6486eaf9020e656c1c842bcb4f589e4870b9f85c05cc4bedbbaf9",
+               a50 = sha == "3d5d4ed119aded6a26f96ced1fc0b9b5916545834abe9b3a88dde3661534a9e3";
+    std::vector<std::pair<uint64_t, std::vector<uint8_t>>> parts;
+    auto add = [&](uint64_t at, uint64_t end) {
+        parts.push_back({at, {img.begin() + (long)at, img.begin() + (long)end}});
+    };
+    if ((a30 || a50) && now == head) {
+        std::vector<uint8_t> stop(kSector, 0);
+        stop[0] = a30 ? 0xff : 0xfc;
+        stop[1] = a30 ? 0x1f : 0x7f;
+        parts.push_back({kPicture, stop});
+        add(kPicture + kSector, img.size());
+        add(kPicture, kPicture + kSector);
+    } else {
+        std::vector<uint8_t> table(img.begin() + kSector, img.begin() + kPicture);
+        std::fill(table.begin() + (long)(kStream - kSector), table.end(), 0);
+        parts.push_back({kSector, table});
+        add(kPicture, img.size());
+        add(0, kSector);
+        add(kSector, kPicture);
+    }
+    src.windows.clear();
+    for (const auto& x : parts)
+        src.windows.push_back({x.first, x.second.size(), mem_sha(x.second)});
+    src.load = [parts](size_t k, std::vector<uint8_t>& out) {
+        out = parts[k].second;
+        return true;
+    };
+    return true;
 }
 
 struct A30Disk {
@@ -2505,8 +2551,10 @@ std::string Flow::a30_kept(const std::vector<std::pair<std::string, std::string>
         for (const std::string& p : set.stock)
             same = same && sha256_file(path_join(path_join(folder_, sub), p + ".img")) == sum_of(sums, p);
         uint64_t n = 0;
-        const std::string rec = std::string(kRecovery[0]) + ".img";
-        same = same && list_row(list, rec, word, n) && sha256_file(path_join(path_join(folder_, sub), rec)) == word;
+        for (const char* p : {kRecovery[0], kLogo[0]}) {
+            const std::string img = std::string(p) + ".img";
+            same = same && list_row(list, img, word, n) && sha256_file(path_join(path_join(folder_, sub), img)) == word;
+        }
         if (same)
             return sub;
     }
@@ -3365,7 +3413,7 @@ Flow::Step Flow::a30_restore(Mtk& m)
             if (!older_ok(row->row, newer->row))
                 return told(Outcome::Stopped, "newer", kA30RestoreNewer, state_name());
             io_.log.line("a30 restore: the player holds Sony " + newer->row + ", newer than the backup's " + row->row +
-                         "; sec_ro, logo and cm4 hold the same bytes in both, so the restore goes on");
+                         "; sec_ro, logo and cm4 hold the same bytes in both firmwares, so the restore goes on");
             older = true;
             all_parts = true;
         }
@@ -3418,6 +3466,15 @@ Flow::Step Flow::a30_restore(Mtk& m)
         io_.log.line("a30 restore: recovery differs from the set and goes first");
         todo.insert(todo.begin(), rec);
     }
+    const std::string logo = kLogo[0], stock_logo = sum_of(st.saved, logo);
+    if (stock_logo.empty())
+        io_.log.line("a30 restore: the backup holds no whole logo.img, so the player's logo stays");
+    else if (!pass(kLogo, std::size(kLogo), third))
+        return w;
+    else if (sum_of(third, logo + " " + std::to_string(set.row(logo)->size)) != stock_logo) {
+        io_.log.line("a30 restore: logo differs from the set and goes last");
+        todo.push_back(logo);
+    }
     if (!a30_misc_clear(m, w))
         return w;
     st.words = row ? kA30Restoring : kA30WritingBack;
@@ -3428,8 +3485,25 @@ Flow::Step Flow::a30_restore(Mtk& m)
             st.total += 2 * set.row(p)->size;
     for (const std::string& part : todo) {
         for (;;) {
-            A30Put r = a30_put(m, st, "write", part, part == kContents ? fat_source(img) : saved_source(set, st, part),
-                               why);
+            A30Source src;
+            if (part == logo) {
+                std::vector<uint8_t> now;
+                MtkError e = m.read(set.row(logo)->start, 2 * kSector, [&](const uint8_t* p, size_t n) {
+                    now.insert(now.end(), p, p + n);
+                    return true;
+                });
+                if (!e.ok())
+                    return a30_read_failed(e, logo, "firmware");
+                if (!logo_source(set, st, logo, now, src))
+                    return told(Outcome::Failed, "refused",
+                                fill(row ? kA30RestoreStopped : kA30RestoreStoppedEarlier,
+                                     {src.path + " changed since it was checked",
+                                      upper_first(io_.ui.restore_sony(true))}),
+                                state_name());
+            } else {
+                src = part == kContents ? fat_source(img) : saved_source(set, st, part);
+            }
+            A30Put r = a30_put(m, st, "write", part, src, why);
             if (r == A30Put::Ok)
                 break;
             if (r == A30Put::Cut)
@@ -3453,7 +3527,8 @@ Flow::Step Flow::a30_restore(Mtk& m)
         return journal_failed();
     a30_dir_ = st.dir;
     return done("done", (row ? fill(kA30Restored, {st.dir}) : fill(kA30RestoredEarlier, {st.dir}) + " " + kA30Off) +
-                            (no_updater ? std::string(" ") + kA30UpdaterGone : ""));
+                            (no_updater ? std::string(" ") + kA30UpdaterGone : "") +
+                            (stock_logo.empty() ? std::string(" ") + kA30LogoStays : ""));
 }
 
 std::string Flow::a30_state() const

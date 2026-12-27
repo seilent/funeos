@@ -804,7 +804,7 @@ hold_say() {
 mt_off() {
     lp_undo
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$@" \
-        "hold power until the WALKMAN logo appears"
+        "hold power until the logo appears"
     mt_down
 }
 

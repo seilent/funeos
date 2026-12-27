@@ -34564,7 +34564,7 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::Format;
     if (sys_ && sys_->card_checking())
         return SleepBlock::Check;
-    if (f.usb_audio)
+    if (f.usb_audio || (!menu && player_ && player_->usb_out()))
         return SleepBlock::UsbAudio;
     if (sys_ && sys_->update_checking())
         return SleepBlock::Update;

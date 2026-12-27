@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../board/board.h"
+#include "charge.h"
 #include "mtp.h"
 #include "sd.h"
 
@@ -43,9 +44,18 @@ inline std::vector<UsbMode> usb_picks()
 }
 enum class UsbLeave { Manual, Charge, PowerOff, Other, Audio, Mtp, Web };
 
+struct UsbBridge {
+    std::function<void(bool)> dacs;
+    std::function<board::BridgeState()> state;
+    std::function<bool(bool)> charger;
+    std::function<BridgeCharge()> charger_state;
+    std::function<bool()> go;
+    std::function<void()> mode_off;
+};
+
 struct UsbPaths {
     std::string gadget, udc, session, charge, start_ok, start_ok_old, feedback, inquiry, ffs, proc, script,
-        fail, role, role_set, composite, ntb, guard, guard_up, uac_card, vm, buddyinfo, module, params;
+        fail, role, role_set, composite, ntb, guard, guard_up, uac_card, vm, buddyinfo, module, params, bridge_mode;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 
@@ -77,6 +87,15 @@ public:
     bool mtp_busy() const { return mtp_wait_ || (mtp_ && mtp_->running()) || mtp_up(); }
     void set_mtp_hook(std::function<bool()> f) { mtp_hook_ = std::move(f); }
     void set_audio_end(std::function<void()> f) { audio_end_ = std::move(f); }
+    void set_bridge(UsbBridge b);
+    void bridge_up();
+    void bridge_poll();
+    bool bridged() const { return board::kDacBridge && bridge_at_ >= BridgeAt::Enter; }
+    bool bridge_waits() const
+    {
+        return board::kDacBridge && bridge_at_ != BridgeAt::Rest && bridge_at_ != BridgeAt::In;
+    }
+    bool audio_due() const { return board::kDacBridge && !failed_ && target() == UsbMode::Audio; }
     bool web(bool from_dialog);
     bool web_up() const { return current_ == UsbMode::Web && plugged_; }
     bool web_failed() const { return plugged_ && switch_failed_ && tried_mode_ == UsbMode::Web; }
@@ -117,6 +136,18 @@ public:
     }
 
 private:
+    enum class BridgeAt : uint8_t { Rest, Charger, Enter, In, Leave };
+    bool bridge_step(UsbMode want);
+    void bridge_leave();
+    void bridge_failed(const char* why);
+    void bridge_new();
+    bool bridge_go();
+
+    UsbBridge bridge_;
+    BridgeAt bridge_at_ = BridgeAt::Rest;
+    int64_t bridge_ms_ = 0, bridge_cable_ = -1, bridge_next_ = 0;
+    int bridge_reads_ = 0;
+    bool bridge_stuck_ = false, bridge_owed_ = false, bridge_host_ = false, bridge_go_ = false;
     std::function<bool()> mtp_hook_;
     std::function<void()> audio_end_;
     bool mtp_wait_ = false;

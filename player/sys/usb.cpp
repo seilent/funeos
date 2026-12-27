@@ -30,7 +30,7 @@ bool root_file(const std::string& p)
     return lstat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0;
 }
 
-const char* uac_fn() { return board::kUacKind == board::UacKind::None ? nullptr : board::kUacFunction; }
+const char* uac_fn() { return *board::kUacFunction ? board::kUacFunction : nullptr; }
 
 const char* uac_word(bool adb)
 {
@@ -69,6 +69,8 @@ constexpr bool kModeRole = board::kUsbHost && !*board::kUsbRole;
 constexpr bool kSonyUac = board::kUacKind == board::UacKind::Sony;
 constexpr const char* kGuard = "funeos_uac";
 constexpr int kUacOrder = 5;
+constexpr int64_t kBridgeAgainMs = 1000, kBridgeCableMs = 2500, kBridgeEnterMs = 8000, kBridgeReadMs = 2000;
+constexpr int kBridgeReads = 3;
 constexpr long kUacPages = 512;
 const std::vector<std::pair<const char*, const char*>> kAudioIds = {
     {"idVendor", kSonyUac ? "0x054c" : "0x22e1"}, {"idProduct", kSonyUac ? "0x0b8c" : "0xf008"},
@@ -137,8 +139,9 @@ constexpr bool any_configfs()
 
 static_assert(!any_configfs() || board::kUsbOnline[0],
               "a configfs board needs kUsbOnline: an unbound UDC's state is no cable signal");
-static_assert(!board::kUsbDac || board::kUacKind != board::UacKind::None, "kUsbDac needs an audio gadget function");
-static_assert((board::kUacKind == board::UacKind::None) == (*board::kUacFunction == '\0'),
+static_assert(!board::kUsbDac || board::kUacKind != board::UacKind::None,
+              "kUsbDac needs an audio gadget function or a bridge");
+static_assert((board::kUacKind == board::UacKind::None || board::kDacBridge) == (*board::kUacFunction == '\0'),
               "kUacFunction names the function of kUacKind");
 
 bool usb_web_listed() { return board::kUsbWeb && g_web_listed.load(); }
@@ -183,6 +186,7 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.buddyinfo = root + "/proc/buddyinfo";
     p.module = *board::kUsbWebModule ? root + board::kUsbWebModule : "";
     p.params = root + kUsbWebParams;
+    p.bridge_mode = root + board::kCodecSys + "/" + board::kBridgeNode;
     return p;
 }
 
@@ -451,7 +455,7 @@ void Usb::debug_step()
     rebind_due_ = rebind_due_ && !debug_ && current() != UsbMode::Mtp;
     if (rebind_due_ && !off_retry_ && want_debug_ == debug_ && sd_.lun_empty())
         debug_rebind();
-    if ((dac_in_ || host_) && (off_retry_ || want_debug_ != debug_)) {
+    if ((dac_in_ || host_ || bridge_at_ != BridgeAt::Rest) && (off_retry_ || want_debug_ != debug_)) {
         if (!debug_waits_)
             log_event("funeos: usb debug change waits for the usb output to end\n");
         debug_waits_ = true;
@@ -498,7 +502,8 @@ void Usb::debug_step()
 
 void Usb::link_step()
 {
-    if (!board::kAdbToggle || !board::kUsbCleared || !debug_ || adb_off_running() || tries_ >= 2 || cable_waits())
+    if (!board::kAdbToggle || !board::kUsbCleared || !debug_ || adb_off_running() || tries_ >= 2 || cable_waits() ||
+        bridge_at_ != BridgeAt::Rest)
         return;
     std::string c = p_.gadget + "/configs/c.1/";
     if (!exists(p_.gadget + "/functions/ffs.adb") || !exists(p_.ffs + "/ep1") || exists(c + "ffs.adb") ||
@@ -554,6 +559,8 @@ std::string Usb::read_state(bool* up) const
     std::string u = up || !droid ? trim(read_small(p_.gadget + "/UDC")) : "";
     if (up)
         *up = !u.empty();
+    if (bridged())
+        return online_ == 0 ? "DISCONNECTED" : "CONFIGURED";
     if (droid)
         return trim(read_small(p_.gadget + "/state"));
     std::string s = trim(read_small(p_.udc + "/" + udc_name(u) + "/state"));
@@ -564,6 +571,8 @@ std::string Usb::read_state(bool* up) const
 
 UsbMode Usb::current() const
 {
+    if (board::kDacBridge && bridge_at_ == BridgeAt::In)
+        return UsbMode::Audio;
     if (board::kernel().gadget == board::Gadget::Configfs) {
         std::string c = p_.gadget + "/configs/c.1/";
         const char* uac = uac_fn();
@@ -604,6 +613,7 @@ void Usb::poll()
         switch_at_ = -1;
     bool gone = online_ == 0 || (state_ == "DISCONNECTED" && (cfs ? was_bound_ : switch_at_ < 0));
     gone_ = gone ? gone_ + 1 : 0;
+    bridge_cable_ = online_ != 1 ? -1 : bridge_cable_ < 0 ? ops_.now_ms() : bridge_cable_;
     host_cfg_ = configured() || (!gone_ && state_ == "suspended" && host_cfg_);
     if (!gone_)
         unplug_error_ = false;
@@ -690,7 +700,7 @@ bool Usb::at_rest(int online) const
         return false;
     if (dialog_ || storage_waits_ || storage_held_ || answer_owed_)
         return false;
-    if (dac_in_ || host_)
+    if (dac_in_ || host_ || bridge_waits())
         return false;
     if (watch_ || tries_ || lone_ || rebind_due_ || stuck_ms_ >= 0 || mtp_busy())
         return false;
@@ -805,7 +815,7 @@ void Usb::mtp_poll()
 
 void Usb::mtp_step()
 {
-    if (!mtp_ || adb_off_running() || script_holds())
+    if (!mtp_ || adb_off_running() || script_holds() || bridge_at_ != BridgeAt::Rest)
         return;
     bool waited = mtp_wait_;
     mtp_wait_ = false;
@@ -1127,6 +1137,7 @@ bool Usb::set_row(UsbMode m, bool user, bool ask, UsbMode pick, bool back)
         answer_owed_ = storage_waits_ = storage_held_ = false;
     }
     failed_ = switch_failed_ = false;
+    bridge_new();
     row_ = board::kUsbCleared ? m : UsbMode::Charge;
     ask_ = ask;
     row_set_ = true;
@@ -1394,6 +1405,8 @@ int Usb::web_refusal() const { return !usb_web_listed() ? EOPNOTSUPP : unit_id_.
 
 int Usb::bind_set(UsbMode to, Owner own)
 {
+    if (board::kDacBridge && to == UsbMode::Audio)
+        to = UsbMode::Charge;
     if (to == UsbMode::Mtp)
         return bind_mtp();
     if (board::kernel().gadget == board::Gadget::AndroidUsb)
@@ -1504,8 +1517,162 @@ void Usb::switch_state(UsbMode to, const std::string& why, bool watched)
     }
 }
 
+void Usb::set_bridge(UsbBridge b)
+{
+    bridge_ = std::move(b);
+    if (!board::kDacBridge || !bridge_reads(p_.bridge_mode, board::kBridgeOn))
+        return;
+    fprintf(stderr, "funeos: usb audio bridge found on at the start\n");
+    fail_record(p_.fail, "usb", "bridge found on");
+    bridge_at_ = BridgeAt::Leave;
+    bridge_owed_ = true;
+}
+
+void Usb::bridge_up()
+{
+    if (bridge_owed_)
+        bridge_leave();
+}
+
+void Usb::bridge_new()
+{
+    bridge_host_ = bridge_go_ = false;
+    bridge_reads_ = 0;
+    bridge_next_ = 0;
+}
+
+bool Usb::bridge_go()
+{
+    bridge_go_ = bridge_go_ || !bridge_.go || bridge_.go();
+    return bridge_go_;
+}
+
+void Usb::bridge_failed(const char* why)
+{
+    fprintf(stderr, "funeos: usb audio bridge not on, %s\n", why);
+    fail_record(p_.fail, "usb", std::string("bridge not on, ") + why);
+    switch_state(UsbMode::Audio, why, false);
+}
+
+void Usb::bridge_leave()
+{
+    bridge_at_ = BridgeAt::Leave;
+    bridge_ms_ = ops_.now_ms();
+    bridge_stuck_ = bridge_owed_ = false;
+    bridge_new();
+    bridge_.dacs(false);
+}
+
+bool Usb::bridge_step(UsbMode want)
+{
+    if (!board::kDacBridge)
+        return false;
+    if (want != UsbMode::Audio) {
+        if (bridge_at_ == BridgeAt::Charger) {
+            bridge_.charger(false);
+            bridge_at_ = BridgeAt::Rest;
+        } else if (bridge_at_ == BridgeAt::Enter || bridge_at_ == BridgeAt::In) {
+            bridge_leave();
+        }
+        return bridge_at_ != BridgeAt::Rest;
+    }
+    int64_t now = ops_.now_ms();
+    if (online_ != 1) {
+        bridge_new();
+        if (bridge_at_ == BridgeAt::Rest)
+            failed_ = switch_failed_ = false;
+        else if (online_ == 0)
+            bridge_step(UsbMode::Charge);
+        return true;
+    }
+    if (bridge_at_ != BridgeAt::Rest || failed_ || !sd_.lun_empty() || (mtp_ && mtp_->running()) ||
+        bridge_cable_ < 0 || now - bridge_cable_ < kBridgeCableMs || bridge_reads_ >= kBridgeReads ||
+        now < bridge_next_ || (bridge_host_ && !bridge_go()))
+        return true;
+    tried_mode_ = UsbMode::Audio;
+    bridge_ms_ = now;
+    if (!bridge_.dacs)
+        bridge_failed("no audio output");
+    else if (!bridge_.charger(true))
+        bridge_failed("the charger is not in reach");
+    else
+        bridge_at_ = BridgeAt::Charger;
+    return true;
+}
+
+void Usb::bridge_poll()
+{
+    if (!bridge_waits() || bridge_owed_)
+        return;
+    bool late = ops_.now_ms() - bridge_ms_ >= kBridgeEnterMs;
+    if (bridge_at_ == BridgeAt::Charger) {
+        BridgeCharge c = bridge_.charger_state();
+        if (!late && (c == BridgeCharge::Going || c == BridgeCharge::Off))
+            return;
+        bridge_host_ = c == BridgeCharge::Ready;
+        if (bridge_host_ && bridge_go()) {
+            bridge_at_ = BridgeAt::Enter;
+            bridge_ms_ = ops_.now_ms();
+            bridge_.dacs(true);
+            return;
+        }
+        bridge_at_ = BridgeAt::Rest;
+        bridge_.charger(false);
+        if (bridge_host_)
+            return;
+        bridge_next_ = ops_.now_ms() + kBridgeReadMs;
+        if (++bridge_reads_ >= kBridgeReads && c != BridgeCharge::NoHost)
+            bridge_failed("the charger's state is not known");
+        return;
+    }
+    board::BridgeState s = bridge_.state();
+    if (s == board::BridgeState::Going && !(late && bridge_at_ == BridgeAt::Enter)) {
+        if (late && !bridge_stuck_) {
+            fprintf(stderr, "funeos: usb audio bridge off not answered after %lld ms\n", (long long)kBridgeEnterMs);
+            fail_record(p_.fail, "usb", "bridge off not answered");
+            bridge_stuck_ = true;
+        }
+        return;
+    }
+    if (bridge_at_ == BridgeAt::Enter) {
+        if (s == board::BridgeState::On) {
+            bridge_at_ = BridgeAt::In;
+            current_ = current();
+            log_event("funeos: usb audio bridge on\n");
+            return;
+        }
+        bridge_failed("the codec did not take its usb mode");
+        bridge_leave();
+        return;
+    }
+    int64_t now = ops_.now_ms();
+    bool off = s == board::BridgeState::Off;
+    if ((!off || bridge_stuck_) && now - bridge_ms_ < kBridgeAgainMs)
+        return;
+    if (!off || !bridge_reads(p_.bridge_mode, board::kBridgeOff)) {
+        if (!bridge_stuck_) {
+            fprintf(stderr, "funeos: usb audio bridge still on, asked off again every second\n");
+            fail_record(p_.fail, "usb", "bridge still on");
+        }
+        bridge_ms_ = now;
+        bridge_stuck_ = true;
+        if (off)
+            bridge_.mode_off();
+        else
+            bridge_.dacs(false);
+        return;
+    }
+    bridge_at_ = BridgeAt::Rest;
+    current_ = current();
+    log_event("funeos: usb audio bridge off\n");
+    bridge_.charger(false);
+    apply();
+}
+
 void Usb::apply()
 {
+    if (bridge_at_ != BridgeAt::Rest && target() != UsbMode::Audio && bridge_step(target()))
+        return;
     if (!board::kUsbCleared || dac_in_ || host_ || adb_off_running() || script_holds() || !gadget_ready())
         return;
     if (off_owed_ && !debug_ && want_debug_ == debug_ && sd_.lun_empty()) {
@@ -1517,6 +1684,8 @@ void Usb::apply()
     }
     current_ = current();
     UsbMode want = target();
+    if (want == UsbMode::Audio && current_ != UsbMode::Mtp && bridge_step(want))
+        return;
     if (want == UsbMode::Mtp || current_ == UsbMode::Mtp) {
         switch_failed_ = switch_failed_ && !(want == current_ && live());
         return;

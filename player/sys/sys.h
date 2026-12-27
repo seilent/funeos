@@ -127,6 +127,7 @@ public:
     UsbMode usb_mode() const { return usb_.mode(); }
     UsbMode usb_row() const { return usb_.pick(); }
     bool usb_audio() const { return usb_.audio_up(); }
+    bool usb_audio_due() const { return usb_.audio_due(); }
     bool usb_failed() const { return usb_.failed(); }
     bool usb_switch_failed() const
     {
@@ -167,6 +168,13 @@ public:
     void mtp_list_written(const std::string& path) { mtp_.list_written(path); }
     void set_mtp_hook(std::function<bool()> f) { usb_.set_mtp_hook(std::move(f)); }
     void set_audio_end(std::function<void()> f) { usb_.set_audio_end(std::move(f)); }
+    void set_bridge(std::function<void(bool)> dacs, std::function<board::BridgeState()> state,
+                    std::function<bool()> go = {})
+    {
+        usb_.set_bridge({std::move(dacs), std::move(state), [this](bool on) { return regs_.bridge(on); },
+                         [this] { return regs_.bridge_state(); }, std::move(go), [this] { regs_.bridge_off(); }});
+    }
+    void bridge_up() { usb_.bridge_up(); }
     CardGate& mtp_gate() { return mtp_.gate(); }
     void mtp_off(int64_t bound_ms) { mtp_.off(bound_ms); }
     void mtp_quit(int64_t bound_ms) { usb_.mtp_quit(bound_ms); }
@@ -303,9 +311,9 @@ public:
     bool recovery_wanted() const { return recovery_ || (board::card_stage(board::kUpdateKind) && arm_.arming()); }
     bool power_repair() const { return !battery_off_ && !recovery_ && battery_ok(); }
     int battery_capacity() const { return batt_.capacity(); }
-    bool charging() const { return batt_.charging() || charge_full(); }
-    bool charging_shown() const { return batt_.charging_shown() || charge_full(); }
-    bool charging_now() const { return batt_.charging_now() && !charge_full(); }
+    bool charging() const { return !drained() && (batt_.charging() || charge_full()); }
+    bool charging_shown() const { return !drained() && (batt_.charging_shown() || charge_full()); }
+    bool charging_now() const { return !drained() && batt_.charging_now() && !charge_full(); }
     bool external_power() const { return batt_.external(); }
     bool powered() const { return batt_.powered(); }
     bool on_cable() const { return batt_.on_cable(); }
@@ -368,6 +376,7 @@ private:
         poweroff_ = true;
     }
     static bool exists(const std::string& p);
+    bool drained() const { return usb_.bridged() || regs_.back_due(); }
     uint32_t left_seq() const;
     uint32_t image_floor() const { return std::max(upt_floor_, fw_seq_); }
     bool charge_cable();

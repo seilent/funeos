@@ -24,6 +24,12 @@ void UacLink::clamp(int64_t now)
 
 void UacLink::tick(bool audio, bool configured, int64_t now)
 {
+    if (board::kDacBridge) {
+        if (audio && !was_audio_)
+            clamp(now);
+        was_audio_ = audio;
+        return;
+    }
     if (audio && !was_audio_) {
         clamp(now);
         clamp_ = true;

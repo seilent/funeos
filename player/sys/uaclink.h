@@ -17,6 +17,7 @@ class UacLink {
 public:
     UacLink(UacRelay& relay, fa::Engine* eng, Player* player) : relay_(relay), eng_(eng), player_(player) {}
     void tick(bool audio, bool configured, int64_t now);
+    void clamp(int64_t now);
     void stop();
     void on_event(int64_t now);
     bool live() const { return live_; }
@@ -26,8 +27,6 @@ public:
     bool dop() const { return live_ && relay_.dop_now(); }
 
 private:
-    void clamp(int64_t now);
-
     UacRelay& relay_;
     fa::Engine* eng_;
     Player* player_;

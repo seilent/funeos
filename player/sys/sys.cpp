@@ -1271,6 +1271,8 @@ void Sys::tick(int64_t now)
     if constexpr (board::kFormatK)
         keep_tick();
     usb_.mtp_poll();
+    usb_.bridge_poll();
+    batt_.drain(drained());
     int64_t wait = moving_ && now - stirred_ >= kStirMs && at_rest() ? kCheckWaitMs : 0;
     bool card = now >= check_at_ + wait, usb = now >= usb_at_ + wait || (!lit_ && card);
     if (lit_ && !moving_ && (card || usb)) {
@@ -1324,7 +1326,8 @@ void Sys::tick(int64_t now)
     next_ = std::min(check_at_, usb_at_);
     if (host_end_at_)
         next_ = std::min(next_, host_end_at_);
-    if (sd_.pending() || power_wait_ || usb_.mtp_waiting() || batt_.waiting() || usb_node_at_)
+    if (sd_.pending() || power_wait_ || usb_.mtp_waiting() || usb_.bridge_waits() || batt_.waiting() ||
+        usb_node_at_)
         next_ = std::min(next_, now + 50);
     if (next_ <= now)
         next_ = now + 50;

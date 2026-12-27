@@ -39,6 +39,7 @@ public:
     void start(int64_t now_ms);
     void check(bool poll);
     void changed();
+    void drain(bool on);
     bool land(int64_t now_ms);
     bool waiting() const { return hurry_; }
     bool at_rest() const { return quiet_ == 0 && (ext_ || cap_ > std::max(15, lowbatt_)); }
@@ -83,7 +84,7 @@ private:
     int64_t start_ = 0, paced_at_ = 0, level_at_ = 0, shown_at_ = 0, fell_at_ = -1;
     uint32_t want_ = 0, seen_ = 0, poll_at_ = 0;
     int cap_ = -1, raw_ = -1, ac_ = -1, usb_ = -1, lowbatt_ = 0, flags_ = 0, low_n_ = 0, quiet_ = 0, mv_ = 0;
-    bool ext_ = false, powered_ = false, fired_ = false, poll_ = false, hurry_ = false;
+    bool ext_ = false, powered_ = false, fired_ = false, poll_ = false, hurry_ = false, drain_ = false;
 };
 
 }

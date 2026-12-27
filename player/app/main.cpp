@@ -22663,6 +22663,17 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         app.set_sys(link.get());
         sys->set_mtp_hook([&app] { return app.mtp_starting(); });
         sys->set_audio_end([&uac] { uac.stop(); });
+        if (board::kDacBridge && engine) {
+            sys->set_bridge(
+                [&uac, e = engine.get()](bool on) {
+                    if (on)
+                        uac.clamp(now_ns() / 1000000);
+                    e->set_bridge(on);
+                },
+                [e = engine.get()] { return e->bridge(); });
+            if (!engine->waits())
+                sys->bridge_up();
+        }
         app.set_charge(sys->charge_available());
         app.set_speed_ok(sys->speed_ok());
     }
@@ -23296,15 +23307,21 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (!mixer->open() && board::kMixerStrict) {
             fprintf(stderr, "funeos: no audio output on %s\n", board::kName);
             engine->cancel_start();
+            if (sys)
+                sys->bridge_up();
             return;
         }
         engine->set_mixer(mixer->ok() ? mixer.get() : nullptr);
         if (!engine->start(10)) {
             fprintf(stderr, "funeos: audio engine start failed\n");
             engine->cancel_start();
+            if (sys)
+                sys->bridge_up();
             return;
         }
         engine->set_run_ahead_ms(board::kRunAheadMs);
+        if (sys)
+            sys->bridge_up();
         player.audio_up();
         log_event("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s, mute %s, nos %s, route kept %s\n",
                   engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", engine->locked_bytes() >> 10, engine->rt_bytes() >> 10,
@@ -24563,7 +24580,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (sys) {
             UsbDacState us;
             us.configured = sys->usb_configured();
-            us.up = sys->usb_audio();
+            us.up = sys->usb_audio() || sys->usb_audio_due();
             us.failed = sys->usb_failed();
             us.live = uac.live() && !uac.parked();
             us.feeding = uac.feeding();
@@ -25001,7 +25018,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             prof::src_end(ps);
         }
         if (sys && engine) {
-            uac.tick(sys->usb_audio() && uac_dev->exists(), sys->usb_configured(), nms);
+            uac.tick(sys->usb_audio() && (board::kDacBridge || uac_dev->exists()), sys->usb_configured(), nms);
             if (!relay_watched && relay.event_fd() >= 0) {
                 watch(relay.event_fd());
                 relay_watched = true;

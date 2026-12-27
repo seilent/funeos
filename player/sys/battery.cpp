@@ -159,7 +159,7 @@ void Battery::set(const Facts& f)
     status_ = f.status;
     show_status();
     cap_ = board::kBatteryGauge ? raw_ : paced(raw_);
-    ext_ = ext_power(ac_, usb_, f.onbatt, status_);
+    ext_ = !drain_ && ext_power(ac_, usb_, f.onbatt, status_);
     powered_ = !f.onbatt && (ac_ >= 0 || usb_ >= 0 ? ac_ == 1 || usb_ == 1 : status_ == "Charging") &&
                (!board::kExtNeedsCharging || charging());
 }
@@ -275,6 +275,14 @@ void Battery::changed()
 {
     ask(true);
     hurry_ = true;
+}
+
+void Battery::drain(bool on)
+{
+    if (on == drain_)
+        return;
+    drain_ = on;
+    changed();
 }
 
 bool Battery::land(int64_t now)

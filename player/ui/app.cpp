@@ -1029,7 +1029,7 @@ constexpr int64_t kMapRoomNs = 9000000;
 constexpr bool kLayerPrep = !Backend::kWarm, kPaintAtOnce = kLayerPrep && board::kPanelCopyFills;
 constexpr int kArriveUpSteps = kLayerPrep ? 0 : 16;
 constexpr int64_t kPowerPrepMs = 1000, kPowerSliceMs = 1500;
-constexpr int kStyleWaitPaint = 8, kSweepWaitPaint = 2;
+constexpr int kStyleWaitPaint = 8, kSweepWaitPaint = 2, kTextHoldMs = 16;
 constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
 constexpr int kPrebuildMs = kQuietMs;
 constexpr int64_t kTickWholeMs = 100, kWordsPullMs = 100;
@@ -39387,7 +39387,13 @@ void App::tick_at(int64_t now, bool frame_only)
         lend_planes();
     }
     rt.spare = rest_tick_ ? band_spare() : 0;
-    rt.landed = fonts_.landed();
+    bool text_waits = false;
+    if constexpr (board::kStyleUi)
+        text_waits = style_on() && style_.in_sweep() && fonts_.owes();
+    text_hold_at_ = !text_waits ? -1 : text_hold_at_ < 0 ? now : text_hold_at_;
+    if (!text_waits || now - text_hold_at_ >= kTextHoldMs)
+        text_landed_ = fonts_.landed();
+    rt.landed = text_landed_;
     rows_first(now);
     const bool slim = sv_early_ || mv_early_;
     backend_.warm_slim(slim, slim && sv_calm(now));

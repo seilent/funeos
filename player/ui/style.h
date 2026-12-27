@@ -1276,6 +1276,7 @@ public:
     int copies(uint16_t* out, int cap) const;
     bool swipe_waits() const { return sw_.on && sw_.goal >= 0 && !sw_.seen; }
     bool swipe_leads(int64_t now) const { return swipe_waits() && !sw_.tried && runs(move_.asked, now, kSwipeLead); }
+    bool in_sweep() const { return sweeps(); }
     bool sweep_due(int64_t now) const { return scrub_on_ && due() && seq_ != tried_seq_ && rows_wait(now); }
     void tried()
     {
@@ -3933,6 +3934,7 @@ struct NoStyle {
     int drag_ids(uint16_t* out) const;
     bool swipe_waits() const;
     bool swipe_leads(int64_t now) const;
+    bool in_sweep() const;
     bool sweep_due(int64_t now) const;
     void tried();
     int copies(uint16_t* out, int cap) const;

@@ -8495,6 +8495,8 @@ private:
     uint32_t style_books_save_ = 0;
     int wait_wakes_ = 0;
     bool sweep_first_ = false;
+    uint32_t text_landed_ = 0;
+    int64_t text_hold_at_ = -1;
     uint64_t wait_sent_ = 0;
     int64_t page_wait_at_ = -1;
     style::Verbs more_;

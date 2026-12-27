@@ -708,6 +708,18 @@ void SlotTable::stale_cut(Rec& b, int y0, int y1)
         stale_none(b);
 }
 
+int SlotTable::part_rows(const Rec& b, int y0, int y1)
+{
+    int rows = own_rows(b, y1 - y0);
+    if (y0 >= y1 || board::kGlOpenRowNs <= 0)
+        return rows;
+    GlRect r = stale_rect(b, y0, y1);
+    if ((r.x1 - r.x0) * 4 > b.w)
+        return rows;
+    int64_t ps = (int64_t)b.w * b.h * kRectBufPs + (int64_t)(r.x1 - r.x0) * (r.y1 - r.y0) * kRectTexelPs;
+    return std::min(rows, (int)(ps / kRowPs) + 1);
+}
+
 SlotTable::Parts SlotTable::stale_part(const Rec& b, int y0, int y1)
 {
     constexpr int kPartLeft = 128;
@@ -1368,7 +1380,7 @@ bool SlotTable::edge_owed(const GlFrameCmd& c, uint32_t since, int& slot, uint32
                         }
                 int all = 0;
                 for (auto [y0, y1] : stale_part(b, r0, r1))
-                    all += own_rows(b, y1 - y0);
+                    all += part_rows(b, y0, y1);
                 if (b.by_row && cuts < kGpuParts && rows + all <= board::kGlOwnAhead) {
                     rows += all;
                     cut[cuts++] = &b;

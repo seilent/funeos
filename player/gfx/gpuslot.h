@@ -383,6 +383,7 @@ private:
     static void stale_cut(Rec& b, int y0, int y1);
     using Parts = std::array<std::pair<int, int>, 2>;
     static Parts stale_part(const Rec& b, int y0, int y1);
+    static int part_rows(const Rec& b, int y0, int y1);
     void stale_keep(const Rec& b);
     void stale_take(Rec& b) const;
     Rec* rect_buf(uint32_t id);

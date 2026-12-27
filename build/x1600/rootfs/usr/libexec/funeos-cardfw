@@ -1332,9 +1332,29 @@ id_agrees() {
     [ "$7" = "$bl" ] && [ "$v" = "$x" ] && [ "$8" = $c1 ] && [ "$9" = $r1 ]
 }
 
+flash_fits() {
+    local m=$1 n=$2 v=$3 s= e= k= good
+    read -r s 2> /dev/null < "$r/sys/class/mtd/$m/size"
+    read -r e 2> /dev/null < "$r/sys/class/mtd/$m/erasesize"
+    read -r k 2> /dev/null < "$r/sys/class/mtd/$m/bad_blocks"
+    case ${s:-x}${e:-x}${k:-x} in
+        *[!0-9]*)
+            say "$m size ${s:-unread}, block ${e:-unread}, bad blocks ${k:-unread}"
+            say "$v not installed: storage not read"
+            return 1
+            ;;
+    esac
+    good=$((s - k * e))
+    if [ "$n" -gt "$good" ]; then
+        say "$m holds $good bytes with $k bad blocks, the image has $n"
+        say "$v not installed: too large for this player"
+        return 1
+    fi
+}
+
 rootfs_of() {
     local b=$1 part=$2 rel=$3 v=$4 w=${5:-not installed} ch
-    bd= bl= sq= x= cf=no rs=no
+    bd= bl= sq= x= cf=no rs=no kz=0 rz=0
     pm=$t/cardfw.iso.$$
     mkdir "$pm" || { pm=; say "no mount dir"; return 1; }
     "$r/bin/mount" -t iso9660 -o loop,ro "$part" "$pm" || { say "$v $w: file damaged"; return 1; }
@@ -1344,9 +1364,14 @@ rootfs_of() {
         set -- "$@" "$ch"
     done
     [ $# -gt 0 ] || { say "$rel holds no rootfs"; say "$v $w: file damaged"; return 1; }
+    for ch in "$pm"/ota_v0/xImage.[0-9][0-9][0-9][0-9].*; do
+        [ -f "$ch" ] || { say "$rel holds no kernel"; say "$v $w: file damaged"; return 1; }
+        kz=$((kz + $(wc -c < "$ch")))
+    done
     { card_rw "$c" && mkdir -p "$c/.funeos/rescue"; } || { say "no .funeos/rescue on the card"; return 1; }
     pp=$c/.funeos/rescue/$b.upt.rootfs.part.$$
     cat "$@" > "$pp" || { say "$v $w: file damaged"; return 1; }
+    rz=$(wc -c < "$pp")
     pm2=$t/cardfw.rootfs.$$
     mkdir "$pm2" || { pm2=; say "no mount dir"; return 1; }
     "$r/bin/mount" -t squashfs -o loop,ro "$pp" "$pm2" || { say "$v $w: file damaged"; return 1; }
@@ -1367,7 +1392,7 @@ rootfs_of() {
 }
 
 cmd_flash() {
-    local b=${1:-} p=${2:-} rel f n m w rc x= v bd= bl= sq= cf=no rs=no us= nok= a run
+    local b=${1:-} p=${2:-} rel f n m w rc x= v bd= bl= sq= cf=no rs=no us= nok= a run kz=0 rz=0
     [ $# -ge 2 ] && [ $# -le 4 ] || usage
     shift 2
     for a in "$@"; do
@@ -1451,6 +1476,7 @@ cmd_flash() {
     hex32 "$bl" || { say "$rel names no build"; say "$v not installed: file damaged"; return 1; }
     [ $cf = yes ] || { say "$v has no recovery menu"; return 1; }
     id_agrees "$fp" || { say "$rel names another build, version or menu than its rootfs"; say "$v not installed: file damaged"; return 1; }
+    flash_fits mtd1 "$kz" "$v" && flash_fits mtd2 "$rz" "$v" || return 1
     if [ -n "$nok" ]; then
         keeproot "$b" "$rel" || { say "$v not installed: $b.upt not kept"; return 1; }
     fi
@@ -1490,7 +1516,7 @@ cmd_flash() {
 }
 
 cmd_keepk() {
-    local b=${1:-} p=${2:-} rel f n m w rc v run tw tp ts got bd= bl= sq= x= cf=no rs=no
+    local b=${1:-} p=${2:-} rel f n m w rc v run tw tp ts got bd= bl= sq= x= cf=no rs=no kz=0 rz=0
     [ $# = 2 ] && board_ok "$b" || usage
     rel=$(card_rel "$p") || { say "image path $p refused"; return 1; }
     n=${rel##*/}

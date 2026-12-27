@@ -408,8 +408,11 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
             b.dirty = !rects;
             bool any = rects;
             for (int i = 0; i < puts; i++) {
+                bool narrow = put.r && (at[i].x0 > 0 || at[i].x1 < dirty.x1);
                 if (rects)
-                    rect_add(b, at[i]);
+                    rect_add(b, narrow ? Rect{0, at[i].y0, dirty.x1, at[i].y1} : at[i]);
+                else if (narrow)
+                    stale_add(b, at[i].y0, at[i].y1, at[i].x0, at[i].x1);
                 else
                     stale_add(b, at[i].y0, at[i].y1);
                 any = any || !at[i].empty();
@@ -627,12 +630,14 @@ bool SlotTable::buf_sampled(int slot, int j, uint32_t done) const
     return (b.last && (int32_t)(b.last - done) > 0) || (b.packed && id_busy(b.id, done));
 }
 
-void SlotTable::stale_add(Rec& b, int y0, int y1)
+void SlotTable::stale_add(Rec& b, int y0, int y1, int x0, int x1)
 {
     y0 = std::clamp(y0, 0, b.h);
     y1 = std::clamp(y1, 0, b.h);
     if (y0 >= y1)
         return;
+    x0 = std::clamp(x0, 0, b.w);
+    x1 = std::clamp(x1, 0, b.w);
     using Rows = std::pair<int, int>;
     auto more = [](Rows a, Rows o) { return a.second - a.first >= o.second - o.first ? a : o; };
     bool none = b.stale0 >= b.stale1;
@@ -647,6 +652,34 @@ void SlotTable::stale_add(Rec& b, int y0, int y1)
     b.done1 = done.second;
     b.stale0 = none ? y0 : std::min(b.stale0, y0);
     b.stale1 = none ? y1 : std::max(b.stale1, y1);
+    b.nrects = none ? 0 : b.nrects;
+    for (int i = 0; i < b.nrects; i++)
+        if (Rect& r = b.rects[i]; r.x0 <= x0 && r.x1 >= x1 && y0 <= r.y1 && y1 >= r.y0) {
+            r = {r.x0, std::min(r.y0, y0), r.x1, std::max(r.y1, y1)};
+            return;
+        }
+    if (b.nrects == Rec::kStaleRects) {
+        b.nrects = 0;
+        x0 = y0 = 0;
+        x1 = b.w;
+        y1 = b.h;
+    }
+    b.rects[b.nrects++] = {x0, y0, x1, y1};
+}
+
+GlRect SlotTable::stale_rect(const Rec& b, int y0, int y1)
+{
+    int x0 = b.w, x1 = 0;
+    for (int i = 0; i < b.nrects && !b.stacked; i++)
+        if (b.rects[i].y0 < y1 && b.rects[i].y1 > y0) {
+            x0 = std::min(x0, b.rects[i].x0);
+            x1 = std::max(x1, b.rects[i].x1);
+        }
+    if (x0 >= x1) {
+        x0 = 0;
+        x1 = std::min(own_cols(b), b.w);
+    }
+    return {b.ox + x0, b.oy + y0, b.ox + x1, b.oy + std::min(y1, b.h)};
 }
 
 void SlotTable::stale_none(Rec& b) { b.stale0 = b.stale1 = b.done0 = b.done1 = 0; }
@@ -725,6 +758,8 @@ void SlotTable::stale_take(Rec& b) const
     bool known = b.by_row && !b.stacked && b.id < stale_.size();
     b.stale0 = known ? std::min(stale_[b.id].first, b.h) : 0;
     b.stale1 = known ? std::min(stale_[b.id].second, b.h) : b.stacked ? 0 : b.h;
+    b.rects[0] = {0, 0, b.w, b.h};
+    b.nrects = 1;
 }
 
 SlotTable::Rec* SlotTable::rect_buf(uint32_t id)
@@ -1150,6 +1185,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
         }
         for (int i = 0; i < np; i++) {
             emit(*parts[i].b, parts[i].y0, parts[i].y1, own_cols(*parts[i].b));
+            c.draws[c.count - 1].sub[0] = stale_rect(*parts[i].b, parts[i].y0, parts[i].y1);
             left -= own_rows(*parts[i].b, parts[i].y1 - parts[i].y0) + kFixed;
         }
         int word = kDueRows;
@@ -1245,6 +1281,8 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 hand = false;
                 hand_from_ = seq;
                 emit(*b, a, e, band ? b->w : b->cols);
+                if (band)
+                    c.draws[c.count - 1].sub[0] = stale_rect(*b, a, e);
                 open = (sl.kind & kSlotOpen) != 0;
                 left -= e - a + kFixed;
                 more = (first || open) && left > kFixed;
@@ -1453,7 +1491,8 @@ bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer,
         int a = pick->packed ? 0 : pick->stale0,
             e = pick->packed ? pick->h : std::min(pick->stale1, a + std::max(board::kGlOwnAhead / 2, 1));
         d.op = GlOp::Own;
-        d.sub[0] = GlRect{pick->ox, pick->oy + a, pick->ox + pick->w, pick->oy + e};
+        d.sub[0] = pick->packed ? GlRect{pick->ox, pick->oy + a, pick->ox + pick->w, pick->oy + e}
+                                : stale_rect(*pick, a, e);
         d.dirty = 0;
         pick->last = seq;
         if (pick->packed)
@@ -1465,11 +1504,19 @@ bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer,
         copy_say("slice", seq, *pick, a, e);
         return true;
     }
-    int y0 = part ? pick->stale0 : 0, y1 = part ? pick->stale1 : pick->h;
+    bool hole = part && hj >= 0 && pick->done0 < pick->done1;
+    int y0 = part ? pick->stale0 : 0, y1 = hole ? pick->done0 : part ? pick->stale1 : pick->h;
     if (part) {
         d.op = GlOp::Own;
-        d.sub[0] = GlRect{pick->ox, pick->oy + y0, pick->ox + pick->w, pick->oy + y1};
+        d.sub[0] = stale_rect(*pick, y0, y1);
         d.dirty = 0;
+    }
+    if (hole) {
+        copy_say("hold", seq, *pick, y0, y1);
+        y0 = pick->done1;
+        y1 = pick->stale1;
+        c.draws[c.count] = d;
+        c.draws[c.count++].sub[0] = stale_rect(*pick, y0, y1);
     }
     pick->dirty = false;
     pick->last = seq;
@@ -1497,7 +1544,8 @@ void SlotTable::copy_say(const char* how, uint32_t seq, const Rec& b, int y0, in
     tally_.passes += !tally_.n || tally_.last != b.id;
     tally_.n++;
     tally_.last = b.id;
-    tally_.px += (int64_t)b.w * std::max(y1 - y0, 0);
+    GlRect r = stale_rect(b, y0, y1);
+    tally_.px += (int64_t)(drawn || y1 - y0 >= b.h ? b.w : r.x1 - r.x0) * std::max(y1 - y0, 0);
     if (!log_info_on() || lines >= kCopyLines)
         return;
     log_info("funeos: gl own copy seq %u key %d layer %u ver %u id %u rows %d %d how %s\n", seq, b.slot, b.layer,

@@ -167,7 +167,7 @@ struct SpanRows {
     int strips(int w, Rect* out) const
     {
         for (int i = 0; i < n; i++)
-            out[i] = Rect{0, y0[i], w, y0[i] + rows[i]};
+            out[i] = Rect{x1[i] ? x0[i] : 0, y0[i], x1[i] ? x1[i] : w, y0[i] + rows[i]};
         return n;
     }
 };
@@ -2737,7 +2737,8 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
             table_.picture(key, master_[(size_t)key].l.t.w, master_[(size_t)key].l.t.h);
         if (put.n > 1)
             for (int i = 0; i < put.n; i++)
-                table_.spans(key, put.r[i], nullptr, gpu_fold_rows(shape(key)));
+                table_.spans(key, {dirty.x0, put.r[i].y0, dirty.x1, put.r[i].y1}, nullptr,
+                             gpu_fold_rows(shape(key)));
         else
             table_.spans(key, dirty, paid, gpu_fold_rows(shape(key)));
     }

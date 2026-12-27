@@ -322,6 +322,9 @@ private:
         uint32_t from = 0;
         bool traced = false;
         int ahead = 0, ink = 0, cols = 0, slot = 0, stale0 = 0, stale1 = 0, done0 = 0, done1 = 0;
+        static constexpr int kStaleRects = 6;
+        Rect rects[kStaleRects];
+        int nrects = 0;
         int pw = 0, ph = 0;
         bool prefix = false, rung = false, by_row = true;
         uint8_t kind = 0;
@@ -370,7 +373,8 @@ private:
         bool inks = b.whole && !(b.kind & (kSlotOpen | kSlotFirst | kSlotLate)) && b.ahead < b.ink;
         return inks ? std::min(b.rows, b.ink) : b.rows;
     }
-    static void stale_add(Rec& b, int y0, int y1);
+    static void stale_add(Rec& b, int y0, int y1, int x0 = 0, int x1 = INT32_MAX);
+    static GlRect stale_rect(const Rec& b, int y0, int y1);
     static void stale_none(Rec& b);
     static void stale_cut(Rec& b, int y0, int y1);
     using Parts = std::array<std::pair<int, int>, 2>;

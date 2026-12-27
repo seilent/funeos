@@ -1099,6 +1099,15 @@ int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int
             adv = rpx64(g.adv, st.px, u);
             x = pen + track;
         }
+        if (!over && f.ranged) {
+            c.face = -1;
+        } else if (!over) {
+            int to = mark_at(st, c, g.face, (int)g.gid, g.adv, x);
+            pen += to - x;
+            x = to;
+            if (starts)
+                (*starts)[k].first = pen;
+        }
         at[k] = {x, adv};
         if (!over) {
             pen += adv;
@@ -1244,6 +1253,7 @@ bool Fonts::ink_rows(const GlyphRun& r, int x64, int x0, int x1, int& top, int& 
 {
     top = bottom = 0;
     bool any = false;
+    x64 = round64(x64);
     for (const GlyphRun::G& g : r.g) {
         InkRow at;
         if (!ink_row(g.face, r.st.px, (int)g.gid, at))
@@ -1262,6 +1272,8 @@ bool Fonts::ink_rows(const GlyphRun& r, int x64, int x0, int x1, int& top, int& 
 bool Fonts::ink_gap(const GlyphRun& up, int up64, int up_base, const GlyphRun& lo, int lo64, int lo_base, int x0,
                     int x1, int& gap)
 {
+    up64 = round64(up64);
+    lo64 = round64(lo64);
     for (const GlyphRun::G& u : up.g) {
         InkRow a;
         if (!ink_row(u.face, up.st.px, (int)u.gid, a))
@@ -1791,6 +1803,7 @@ bool Fonts::lay_run(const Sink& k, const GlyphRun& r, int x64, int baseline, uin
         return z ? draw(*k.c, r.st, r.plain.c_str(), x64, baseline, rgb, a, *z)
                  : lay(k, r.st, r.plain.c_str(), x64, baseline, rgb, a);
     prof::Scope ps(prof::Glyph);
+    x64 = round64(x64);
     Rect clip = k.clip;
     int px = r.st.px;
     int bucket = z ? press_bucket(px, z->s) : 0;

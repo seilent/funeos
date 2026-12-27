@@ -56,6 +56,7 @@ constexpr unsigned long kSquashfsMagic = 0x73717368;
 constexpr uint64_t kCopyBlock = 131072;
 constexpr size_t kTableCap = 64;
 constexpr int kEdgeCut = 16;
+constexpr char kMarks[] = {'.', ':', ',', ';'};
 constexpr uint32_t kEdgeUnset = UINT32_MAX;
 constexpr int kEdgeIdleCps = 36;
 constexpr int kEdgeIdleGlyphs = 4;
@@ -415,18 +416,13 @@ bool Fonts::load(Face& f, bool mapped)
 void Fonts::edge_keep(Face& f, bool prim)
 {
     std::vector<bool> keep((size_t)f.info->numGlyphs, prim);
-    auto mark = [&](uint32_t c0, uint32_t c1, bool on) {
-        for (uint32_t c = c0; c <= c1; c++) {
-            int g = stbtt_FindGlyphIndex(f.info, (int)c);
-            if (g > 0 && g < f.info->numGlyphs)
-                keep[(size_t)g] = on;
-        }
-    };
-    if (prim)
-        mark('a', 'z', false);
-    else
+    if (!prim)
         for (const std::pair<uint32_t, uint32_t>& r : kCasedRanges)
-            mark(r.first, r.second, true);
+            for (uint32_t c = r.first; c <= r.second; c++)
+                if (int g = stbtt_FindGlyphIndex(f.info, (int)c); g > 0 && g < f.info->numGlyphs)
+                    keep[(size_t)g] = true;
+    for (size_t i = 0; prim && i < std::size(kMarks); i++)
+        f.mark[i] = stbtt_FindGlyphIndex(f.info, kMarks[i]);
     f.edge_lo = -(float)f.bottom;
     f.edge_h = (float)(f.top + f.bottom) / kEdgeBands;
     if (f.edge_h <= 0)
@@ -546,6 +542,17 @@ int Fonts::edge_row(const Face& f, const Edge& e, float sc, int j, float fy, flo
     return n;
 }
 
+bool Fonts::mark_of(const Face& f, int gid) { return gid > 0 && std::count(f.mark, std::end(f.mark), gid) > 0; }
+
+float Fonts::mark_dx(const Face& f, float sc, int gid)
+{
+    int x0, y0, x1, y1;
+    if (!mark_of(f, gid) || !stbtt_GetGlyphBox(f.info, gid, &x0, &y0, &x1, &y1))
+        return 0;
+    float l = (float)x0 * sc;
+    return std::ceil(l) + 1 > (float)x1 * sc ? std::floor(l + 0.5f) - l : 0;
+}
+
 bool Fonts::caps_apart(const Face& f, const Edge& a, const Edge& b, float sc, int step, float fx, float fy)
 {
     const uint8_t* cv = cover_curve();
@@ -559,16 +566,16 @@ bool Fonts::caps_apart(const Face& f, const Edge& a, const Edge& b, float sc, in
     };
     auto top = [&](const Edge& e) { return (int)std::floor(-(f.edge_lo + (e.first + e.n) * f.edge_h) * sc + fy); };
     auto bottom = [&](const Edge& e) { return (int)std::ceil(-(f.edge_lo + e.first * f.edge_h) * sc + fy) - 1; };
-    float bx = (float)step + fx;
+    float ax = fx + mark_dx(f, sc, a.gid), bx = (float)step + fx + mark_dx(f, sc, b.gid);
     for (int j = std::max(top(a), top(b)), last = std::min(bottom(a), bottom(b)); j <= last; j++) {
         int na = edge_row(f, a, sc, j, fy, al, ar, aw), nb = edge_row(f, b, sc, j, fy, bl, br, bw);
         if (!na || !nb)
             continue;
-        float la = *std::min_element(al, al + na) + fx, ra = *std::max_element(ar, ar + na) + fx;
+        float la = *std::min_element(al, al + na) + ax, ra = *std::max_element(ar, ar + na) + ax;
         float lb = *std::min_element(bl, bl + nb) + bx, rb = *std::max_element(br, br + nb) + bx;
         int xa = INT_MIN, xb = INT_MAX;
         for (int x = (int)std::ceil(ra) - 1; x >= (int)std::floor(la) && xa == INT_MIN; x--)
-            if (cov(al, ar, aw, na, fx, x) > t)
+            if (cov(al, ar, aw, na, ax, x) > t)
                 xa = x;
         if (xa == INT_MIN)
             continue;
@@ -579,7 +586,7 @@ bool Fonts::caps_apart(const Face& f, const Edge& a, const Edge& b, float sc, in
             continue;
         bool gap = false;
         for (int x = xa + 1; x < xb && !gap; x++)
-            gap = union8((uint8_t)cov(al, ar, aw, na, fx, x), (uint8_t)cov(bl, br, bw, nb, bx, x)) <= t;
+            gap = union8((uint8_t)cov(al, ar, aw, na, ax, x), (uint8_t)cov(bl, br, bw, nb, bx, x)) <= t;
         if (!gap)
             return false;
     }
@@ -598,6 +605,7 @@ float Fonts::caps_gap(const Face& f, const Edge& a, const Edge& b, float sc, flo
 {
     float al[kEdgeBands], ar[kEdgeBands], aw[kEdgeBands], bl[kEdgeBands], br[kEdgeBands], bw[kEdgeBands];
     float gap = FLT_MAX;
+    step += mark_dx(f, sc, b.gid) - mark_dx(f, sc, a.gid);
     auto top = [&](const Edge& e) { return (int)std::floor(-(f.edge_lo + (e.first + e.n) * f.edge_h) * sc); };
     auto bottom = [&](const Edge& e) { return (int)std::ceil(-(f.edge_lo + e.first * f.edge_h) * sc) - 1; };
     for (int j = std::max(top(a), top(b)), last = std::min(bottom(a), bottom(b)); j <= last; j++) {
@@ -772,6 +780,33 @@ int Fonts::caps_end(const TextStyle& st, const Caps& c) const
     if (c.face < 0)
         return 0;
     return c.z ? c.zend * 64 : caps_x64(st, c, c.end);
+}
+
+int Fonts::mark_at(const TextStyle& st, Caps& c, int fi, int gid, int adv, int pen)
+{
+    if (adv == 0)
+        return pen;
+    if (fi >= kPrimFaces) {
+        c.face = -1;
+        return pen;
+    }
+    Face& f = face(fi);
+    int u = upem_at(f, st.px);
+    if (c.face == fi && (mark_of(f, c.gid) || mark_of(f, gid))) {
+        const Edge* a = edge_of(f, c.gid);
+        const Edge* b = edge_of(f, gid);
+        if (a && b && a->n && b->n) {
+            bool open = false;
+            int k64 = scale64(caps_kern(c, fi, gid), st.px, u);
+            int s = std::max(caps_step(c, fi, gid, k64, true, open), (c.adv + k64 + c.track + 32) >> 6);
+            pen = (((c.at + c.org + 32) >> 6) + s) * 64 - c.org;
+        }
+    }
+    c.face = fi;
+    c.gid = gid;
+    c.adv = scale64(adv, st.px, u);
+    c.at = pen;
+    return pen;
 }
 
 int Fonts::caps_over(const TextStyle& st, const Caps& c, int step64) const
@@ -1511,6 +1546,7 @@ Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor, float sx, float 
     Face& f = face(fi);
     float sc = em_scale(f, px) * factor, ry = sy - (float)rise_at(f, px) * factor / 64, wy = std::floor(ry);
     ry -= wy;
+    sx += mark_dx(f, sc, gid);
     int x0, y0, x1, y1;
     bool own = bitmap_box(f, gid, sc, sc, sx, ry, x0, y0, x1, y1);
     Glyph g;
@@ -1671,7 +1707,7 @@ bool Fonts::glyph_box(int fi, int px, int gid, Rect& box)
     if (f.state.load(std::memory_order_acquire) != 1)
         return false;
     float sc = em_scale(f, px), ry = -(float)rise_at(f, px) / 64, wy = std::floor(ry);
-    bitmap_box(f, gid, sc, sc, 0, ry - wy, box.x0, box.y0, box.x1, box.y1);
+    bitmap_box(f, gid, sc, sc, mark_dx(f, sc, gid), ry - wy, box.x0, box.y0, box.x1, box.y1);
     if (box.x1 <= box.x0 || box.y1 <= box.y0) {
         box = {};
     } else {
@@ -1701,8 +1737,9 @@ bool Fonts::glyph_hbox(int fi, int px, int gid, int& x0, int& x1)
     if (f.state.load(std::memory_order_acquire) != 1 || f.upem_raw <= 0 ||
         !bounds(f, gid, a, b, c, d) || c <= a)
         return false;
-    x0 = scale64(a, px, upem_at(f, px));
-    x1 = scale64(c, px, upem_at(f, px));
+    int dx = (int)std::lround(mark_dx(f, em_scale(f, px), gid) * 64);
+    x0 = scale64(a, px, upem_at(f, px)) + dx;
+    x1 = scale64(c, px, upem_at(f, px)) + dx;
     return true;
 }
 
@@ -1727,13 +1764,13 @@ bool Fonts::ink_box(int fi, int px, int gid, int angle, int phases, float& x0, f
     int u0 = 0, v0 = 0, u1 = 0, v1 = 0;
     if (!bounds(f, gid, u0, v0, u1, v1))
         return false;
-    float sy = ry - wy;
+    float sy = ry - wy, dx = mark_dx(f, sc, gid);
     x0 = y0 = 1e9f;
     x1 = y1 = -1e9f;
     for (int q = 0; q < phases; q++) {
         float sx = (float)q / (float)phases;
-        int a = (int)std::floor((float)u0 * sc + sx), b = (int)std::floor((float)-v1 * sc + sy),
-            c = (int)std::ceil((float)u1 * sc + sx), d = (int)std::ceil((float)-v0 * sc + sy);
+        int a = (int)std::floor((float)u0 * sc + sx + dx), b = (int)std::floor((float)-v1 * sc + sy),
+            c = (int)std::ceil((float)u1 * sc + sx + dx), d = (int)std::ceil((float)-v0 * sc + sy);
         if (c <= a || d <= b)
             continue;
         x0 = std::min(x0, (float)a - sx);
@@ -2246,6 +2283,7 @@ int Fonts::width64(const TextStyle& st, const char* s)
             pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
         if (u != f.upem_raw)
             pen = round64(pen);
+        pen = mark_at(st, c, fi, gid, adv, pen);
         pen += (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
         prev_face = fi;
         prev_gid = gid;
@@ -2288,12 +2326,13 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
                 pen -= step;
             else if (owner_of(fi) == owner_of(prev_face))
                 pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-            if (!over && u != f.upem_raw)
-                pen = round64(pen);
+            if (!over)
+                pen = mark_at(st, c, fi, gid, adv, u != f.upem_raw ? round64(pen) : pen);
         }
         int x0, y0, x1, y1;
         if (bounds(f, gid, x0, y0, x1, y1)) {
-            int l = pen + scale64(x0, st.px, u), r = pen + scale64(x1, st.px, u);
+            int at = pen + (int)std::lround(mark_dx(f, em_scale(f, st.px), gid) * 64);
+            int l = at + scale64(x0, st.px, u), r = at + scale64(x1, st.px, u);
             left64 = any ? std::min(left64, l) : l;
             right64 = any ? std::max(right64, r) : r;
             any = true;
@@ -2344,8 +2383,7 @@ void Fonts::letters(const TextStyle& st, const char* s, std::vector<LetterBox>& 
         } else {
             if (owner_of(fi) == owner_of(prev_face))
                 pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-            if (u != f.upem_raw)
-                pen = round64(pen);
+            pen = mark_at(st, c, fi, gid, adv, u != f.upem_raw ? round64(pen) : pen);
         }
         LetterBox l{byte, pen, pen, pen};
         int x0, x1;
@@ -2371,6 +2409,7 @@ bool Fonts::raster_box(const TextStyle& st, const char* s, int x64, int baseline
     uint32_t prev_cp = 0;
     bool caps = st.tcase == Case::Upper;
     Caps c = caps_of(st);
+    c.org = x64 & 63;
     while (*s) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
         if (bidi_ignorable(cp))
@@ -2393,8 +2432,8 @@ bool Fonts::raster_box(const TextStyle& st, const char* s, int x64, int baseline
                 pen -= step;
             else if (owner_of(fi) == owner_of(prev_face))
                 pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-            if (!over && u != f.upem_raw)
-                pen = x64 + round64(pen - x64);
+            if (!over)
+                pen = x64 + mark_at(st, c, fi, gid, adv, u != f.upem_raw ? round64(pen - x64) : pen - x64);
         }
         if (i++ >= from) {
             Rect g;
@@ -2427,6 +2466,7 @@ bool Fonts::line_box(const GlyphRun& r, int x64, int baseline, Rect& box)
     if (r.is_plain)
         return raster_box(r.st, r.plain.c_str(), x64, baseline, 0, box);
     box = {};
+    x64 = round64(x64);
     for (const GlyphRun::G& g : r.g) {
         Rect gb;
         if (!glyph_box(g.face, r.st.px, (int)g.gid, gb))
@@ -2634,6 +2674,7 @@ bool Fonts::lay(const Sink& k, const TextStyle& st, const char* s, int x64, int 
     int pen = x64, prev_face = -1, prev_gid = 0;
     uint32_t prev_cp = 0;
     Caps cs = caps_of(st);
+    cs.org = x64 & 63;
     Rect clip = k.clip;
     if (th_.joinable() && outside(clip, baseline, st, s))
         return true;
@@ -2660,8 +2701,8 @@ bool Fonts::lay(const Sink& k, const TextStyle& st, const char* s, int x64, int 
                 pen -= step;
             else if (owner_of(fi) == owner_of(prev_face))
                 pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-            if (!over && u != f.upem_raw)
-                pen = x64 + round64(pen - x64);
+            if (!over)
+                pen = x64 + mark_at(st, cs, fi, gid, adv, u != f.upem_raw ? round64(pen - x64) : pen - x64);
         }
         bool pending = false;
         int ax = inside((pen + 32) >> 6, clip.x0, clip.x1);
@@ -2717,6 +2758,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     int pen = x64, prev_face = -1, prev_gid = 0, zx = z.x(x64);
     uint32_t prev_cp = 0;
     Caps cs = caps_of(st, &z, b);
+    cs.org = x64 & 63;
     Rect clip = c.clip();
     if (th_.joinable() && z.s <= kOne && outside(clip, base, st, s))
         return true;
@@ -2743,8 +2785,8 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
                 pen -= step;
             else if (owner_of(fi) == owner_of(prev_face))
                 pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-            if (!over && u != f.upem_raw)
-                pen = x64 + round64(pen - x64);
+            if (!over)
+                pen = x64 + mark_at(st, cs, fi, gid, adv, u != f.upem_raw ? round64(pen - x64) : pen - x64);
             zx = z.x(pen);
         }
         bool pending = false;

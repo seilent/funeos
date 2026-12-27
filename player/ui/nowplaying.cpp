@@ -4127,7 +4127,7 @@ int NowPlaying::rem_x64(const Ticks& k)
     int cut = art_cut() << 6;
     bool wide = k.wide || pair > to64(np_lay().art) - cut;
     int right = wide ? to64(np_lay().time_right) : to64(tok::npArtX + np_lay().art) - cut;
-    return right - fonts_.width64(ts, k.rem.c_str());
+    return (right - fonts_.width64(ts, k.rem.c_str()) + 32) & ~63;
 }
 
 int NowPlaying::ticks_damage(const Ticks& a, const Ticks& b, Rect* out)

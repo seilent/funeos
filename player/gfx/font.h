@@ -481,7 +481,8 @@ private:
         uint32_t at = 0;
     };
     struct Caps {
-        int lay = 0, track = 0, mode = 0, face = -1, gid = 0, adv = 0, at = 0, pen = 0, end = 0, zat = 0, zend = 0;
+        int lay = 0, track = 0, mode = 0, face = -1, gid = 0, adv = 0, at = 0, pen = 0, end = 0;
+        int zat = 0, zend = 0, org = 0;
         const Zoom* z = nullptr;
         float zf = 1;
     };
@@ -514,6 +515,7 @@ private:
         std::atomic<CBox*> cbox{nullptr};
         std::vector<Edge> edges;
         float edge_lo = 0, edge_h = 0;
+        int mark[4] = {};
         hb_blob_t* blob = nullptr;
         hb_face_t* hface = nullptr;
         hb_font_t* hfont = nullptr;
@@ -611,6 +613,9 @@ private:
     int caps_at(const TextStyle& st, Caps& c, int fi, int gid, int adv, int kern, bool track = true);
     int caps_end(const TextStyle& st, const Caps& c) const;
     int caps_over(const TextStyle& st, const Caps& c, int step64) const;
+    static bool mark_of(const Face& f, int gid);
+    static float mark_dx(const Face& f, float sc, int gid);
+    int mark_at(const TextStyle& st, Caps& c, int fi, int gid, int adv, int pen);
     int owner_of(int fi) const;
     hb_font_t* hb(Face& f);
     std::shared_ptr<const TextLayout> lay(const TextStyle& st, std::string_view s, Dir d, bool ready);

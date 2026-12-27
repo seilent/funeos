@@ -16517,7 +16517,7 @@ void App::np_zoom_ops(Frame& f, const NpParts& q, int64_t e)
                  : i == NowPlaying::kPartArtist || i == NowPlaying::kPartAlbum ? q.top
                                                                                : 256;
         bool rings = i == NowPlaying::kPartShuffle || i == NowPlaying::kPartRings;
-        int a = rings ? q.rings : q.content * by >> 8;
+        int a = rings && !np_.more_shown(now_) ? q.rings : q.content * (rings ? q.title : by) >> 8;
         a = gpu ? sv_in_a(a) : a;
         if (a <= 0 || parts[i].empty())
             continue;
@@ -20403,6 +20403,7 @@ void App::np_form_step()
         np_.forget_view();
         np_.next_ahead(false);
         g_np_bottom = bottom;
+        np_.next_changed();
         ahead_key_ = AheadKey{};
         ahead_pin_ = kNone;
         full_redraw("np_buttons");
@@ -37853,7 +37854,7 @@ void App::warm_track(uint32_t t, uint32_t ahead, Need n, bool toast)
     PullDown::warm_track(v.artist, v.title, false, l);
     tag(Fonts::SrcPull);
     std::vector<std::string> next;
-    for (uint32_t i = 0; ahead && i < (uint32_t)np_lay().next_count; i++) {
+    for (uint32_t i = 0; ahead && i < (uint32_t)np_.source_lines(); i++) {
         uint32_t x = player_->upcoming_track(ahead + i);
         next.push_back(x == kNone ? std::string() : player_->info(x).title);
     }

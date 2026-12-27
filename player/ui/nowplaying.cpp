@@ -87,7 +87,8 @@ Rect row_clip(Rect r, bool cut)
 }
 
 fx title_cap() { return np_lay().title_y - fx_mul(tok::capHeight, tok::type_npViewTitle_size); }
-static_assert(kNpNextMost >= 1 && kNpForm[0].next_nav_count <= kNpNextMost, "next lines fit Shown::later");
+static_assert(kNpNextMost >= 1 && kNpForm[0].next_nav_count <= kNpNextMost &&
+                  kNpForm[1].next_nav_count <= kNpNextMost, "next lines fit Shown::later");
 static_assert(tok::npNextNavCount >= 0 && tok::npNextNavCount <= tok::npNextCount, "NAV BAR ON next lines");
 
 struct Shade {
@@ -204,7 +205,7 @@ std::string_view title_of(const Player* player, const Snapshot* lib, uint32_t t)
 }
 
 void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, const std::string* browser,
-                const Player* player, bool ahead)
+                const Player* player, bool ahead, int lines)
 {
     std::shared_ptr<const Snapshot> lib = player ? player->library() : nullptr;
     uint32_t track = kNone, album = kNone, dur = 0, key = 0;
@@ -277,7 +278,7 @@ void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, c
     if (queue) {
         uint32_t on = ahead ? 1 : 0;
         next = title_of(player, lib.get(), ahead ? player->upcoming_track(2) : player->next_track());
-        for (int i = 1; i < np_lay().next_count; i++)
+        for (int i = 1; i < std::min(lines, kNpNextMost); i++)
             later[i - 1] = title_of(player, lib.get(), player->upcoming_track((uint32_t)i + 1 + on));
     }
     s.track = track;
@@ -302,8 +303,8 @@ void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, c
 NowPlaying::Shown NowPlaying::current(bool ahead) const
 {
     Shown s;
-    now_source(s, web_shown() ? web_ : nullptr, phone_shown() ? phone_ : nullptr, browser_, player_,
-               ahead);
+    now_source(s, web_shown() ? web_ : nullptr, phone_shown() ? phone_ : nullptr, browser_, player_, ahead,
+               source_lines());
     if (s.path.compare(0, 6, "phone:") == 0 && phone_from_ && !phone_from_->empty())
         s.from = *phone_from_;
     return s;
@@ -1067,7 +1068,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
     bool held = slide_held(t), sliding = drag_.live || drag_.d != 0 || slide_busy();
     auto view_key = [&](const Shown& s, const Drop& dr) {
         std::string v = s.artist + '\x1f' + s.album_title + '\x1f' + s.title;
-        for (int i = 0; i < next_lines(); i++)
+        for (int i = 0; i < laid_lines(); i++)
             v += '\x1f' + (i ? s.later[(size_t)i - 1] : s.next);
         return v + '\x1f' + std::to_string(px(np_lay().title_y)) + '\x1f' + s.from + '\x1f' + drop_word(dr) + '\x1f' +
                (variant_ ? '1' : '0');
@@ -1171,6 +1172,8 @@ int NowPlaying::page_band(const PageKey& a, const PageKey& b, Rect (&out)[2])
     Rect r;
     if (a.ticks != b.ticks)
         r = r.unite(ticks_rect());
+    if (a.ring != b.ring && more_songs())
+        r = r.unite(more_box(screen_drop()));
     if (a.ring != b.ring)
         r = r.unite(p[kPartShuffle]).unite(p[kPartRings]).unite(hide_ && mark_on_ && !np_lay().column ? mark_box() : Rect{});
     Rect strip = a.status != b.status || a.strip_apart != b.strip_apart ? status_rect() : Rect{};
@@ -4243,7 +4246,7 @@ void NowPlaying::warm_shown(std::vector<WarmText>& out) const
     if (variant_ || !s.from.empty())
         warm_add(out, from_role().style(), s.from);
     std::vector<std::string> next{s.next};
-    for (int i = 1; i < next_lines(); i++)
+    for (int i = 1; i < laid_lines(); i++)
         next.push_back(s.later[(size_t)i - 1]);
     warm(s.artist, s.album_title, s.title, next, out);
     if (s.book && !variant_) {
@@ -4492,9 +4495,11 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     int next_x64 = to64(tok::npTextX + tok::npNextIndent), next_a = alpha256(nr.alpha) * parts.title >> 8;
     {
         Ink ink(c, InkRole::Sub, kPartNext);
+        int more_a = next_a * alpha256(more_alpha(now)) >> 8;
         for (int i = 0; i < dr.next_n; i++)
-            draw_lines(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, dr.next_b[i], next_x64, dr.next_y[i],
-                       dr.next_gap, next_a, row_clip(text_clip, (dr.cut >> (i + 1)) & 1));
+            if (int a = i < dr.more_at ? next_a : more_a; a > 0 || i < dr.more_at)
+                draw_lines(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, dr.next_b[i], next_x64, dr.next_y[i],
+                           dr.next_gap, a, row_clip(text_clip, (dr.cut >> (i + 1)) & 1));
     }
     RestLook rest = hv ? hv->rest : RestLook{};
     for (RingLook& r : rest.ring)
@@ -4559,7 +4564,7 @@ const NowPlaying::Drop& NowPlaying::drop_ref(const Shown& t) const
     if (drop_held_ && same(drop_hold_))
         return drop_hold_;
     int flags = (int)variant_ | (int)(!kQuadDim && lyrics_shown()) << 1 | (int)cover_shown() << 2 | (int)nav_ << 3 |
-                slots_on(t) << 4 | (int)np_lay().column << 8;
+                slots_on(t) << 4 | (int)np_lay().column << 8 | (int)more_songs() << 9;
     int k = &t == &held_;
     Drop& m = drops_[k];
     if (m.flags == flags && same(m) && (m.drop >= 0 || m.laid == fonts_.frame()))
@@ -4637,7 +4642,8 @@ int NowPlaying::drop_of(const Shown& t, Drop& d) const
     d.title_dy = push - cut;
     d.art = push;
     d.next_gap = fonts_.ascent(ns.px) + fonts_.descent(ns.px);
-    d.next_n = d.split = d.next_split = d.next_dy = 0;
+    d.next_n = d.split = d.next_split = d.next_dy = d.more_cut = d.more_gap = d.more_top = 0;
+    d.more_at = kNpNextMost;
     d.over = false;
     int nx64 = to64(tok::npTextX + tok::npNextIndent), next_dy = d.title_dy, tt = 0, tb = 0, ht = 0, hb = 0;
     bool inked = (t.title.empty() || fonts_.ink_rows(run(ts, t.title, d.head[3], false), tt, tb)) &&
@@ -4677,6 +4683,34 @@ int NowPlaying::drop_of(const Shown& t, Drop& d) const
         d.next_y[k] = first;
         d.next_n = k + 1;
         extra += more(b) * d.next_gap;
+    }
+    if (laid_lines() > nl && d.next_n == nl) {
+        int last = px(ring_y() + tok::npRing / 2), it = 0, ib = 0;
+        for (int k = nl; k < laid_lines(); k++) {
+            const std::string& nt = k ? t.later[(size_t)k - 1] : t.next;
+            int first = px(next_base(k)) + next_dy;
+            if (first > last)
+                break;
+            wrap(ns, nt, nx64, most, d.next_b[k]);
+            whole = whole && d.next_b[k].complete;
+            d.next_y[k] = first;
+            d.next_n = k + 1;
+        }
+        if (d.next_n > nl) {
+            d.more_at = nl;
+            d.more_cut = ty + d.title_dy + tb;
+            if (nl > 0 && fonts_.ink_rows(run(ns, nl > 1 ? t.later[(size_t)nl - 2] : t.next, d.next_b[nl - 1], false),
+                                          it, ib))
+                d.more_cut = it < ib ? std::max(d.more_cut, d.next_y[nl - 1] + ib) : d.more_cut;
+            else if (nl > 0)
+                whole = false;
+            d.more_top = d.next_y[nl];
+            if (fonts_.ink_rows(run(ns, nl ? t.later[(size_t)nl - 1] : t.next, d.next_b[nl], false), it, ib))
+                d.more_top += it < ib ? it : 0;
+            else
+                whole = false;
+            d.more_gap = std::max(0, d.more_cut - d.more_top);
+        }
     }
     int fy = px(np_lay().from_y), ay0 = px(tok::npArtistY) + add[0], ly0 = px(tok::npAlbumY) + add[0] + add[1];
     d.base[0] = fy;
@@ -4810,6 +4844,16 @@ int NowPlaying::title_split(fx times) const
 {
     int at = screen_drop().split;
     return at ? at : px((times + title_cap()) / 2) + (under_dy() + title_dy()) / 2;
+}
+
+Rect NowPlaying::more_box(const Drop& d) const
+{
+    if (d.next_n <= d.more_at)
+        return {};
+    int low = d.next_y[d.next_n - 1] + fonts_.ink_descent(next_role(variant_).style().px) + 1;
+    return Rect{0, std::min(d.more_top, d.next_y[d.more_at] - fonts_.ink_ascent(next_role(variant_).style().px) - 1),
+                kPortraitW, low}
+        .intersect(kScreen);
 }
 
 int NowPlaying::next_split() const
@@ -5622,6 +5666,8 @@ void NowPlaying::set_hide(bool on, int64_t now)
         return;
     hide_ = on;
     unidle(now);
+    if (kNpForms && !np_lay().column)
+        next_changed();
 }
 
 void NowPlaying::hide_hold(bool on, int64_t now)
@@ -6268,7 +6314,7 @@ Rect NowPlaying::text_ink_box(const Shown& s, const Drop& d) const
     lines(album_role(), d.base[2], d.head[2], d.gap[2]);
     lines(title_role(), d.base[3], d.head[3], d.gap[3]);
     for (int i = 0; i < d.next_n; i++)
-        lines(next_role(variant_), d.next_y[i], d.next_b[i], d.next_gap);
+        lines(next_role(variant_), d.next_y[i] + (i < d.more_at ? 0 : d.more_gap), d.next_b[i], d.next_gap);
     y0 = std::clamp(y0, 0, kPortraitH);
     return Rect{0, y0, kPortraitW, std::clamp(std::max(y1, y0 + 1), y0, kPortraitH)};
 }
@@ -6455,7 +6501,7 @@ std::string NowPlaying::text_key() const
     if (!text_held_)
         return shown_key();
     std::string k = held_.artist + '\x1f' + held_.album_title + '\x1f' + held_.title;
-    for (int i = 0; i < next_lines(); i++)
+    for (int i = 0; i < laid_lines(); i++)
         k += '\x1f' + (i ? held_.later[(size_t)i - 1] : held_.next);
     return k + '\x1f' + std::to_string(px(np_lay().title_y)) + '\x1f' + held_.from + '\x1f' + drop_key(held_) + '\x1f' +
            (variant_ ? '1' : '0');
@@ -6908,6 +6954,7 @@ NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
                  std::none_of(press_, press_ + 3, [now](Press& p) { return p.look(now) != 0; });
     l.mark_a = quads ? kOne : level;
     l.mark_q = quads ? alpha256(level) : 256;
+    l.more_q = alpha256(more_alpha(now));
     l.glyph = phone_shown() && !art_drawn_;
     l.size = px(tok::npRing);
     l.ring_y = px(ring_y());
@@ -7080,7 +7127,7 @@ void NowPlaying::next_ahead(bool on)
     if (d.drop < 0)
         return;
     std::string k = s.artist + '\x1f' + s.album_title + '\x1f' + s.title;
-    for (int i = 0; i < next_lines(); i++)
+    for (int i = 0; i < laid_lines(); i++)
         k += '\x1f' + (i ? s.later[(size_t)i - 1] : s.next);
     k += '\x1f' + std::to_string(px(np_lay().title_y)) + '\x1f' + s.from + '\x1f' + drop_word(d) + '\x1f' + '0';
     int o = text_slot_ ^ 1;
@@ -7154,6 +7201,9 @@ void NowPlaying::nav_land()
         return;
     pend_swap();
     pend_on_ = false;
+    slot_text_ = text_held_ ? held_ : shown_;
+    slot_drop_ = drop_rec(slot_text_);
+    slot_box_ = text_box(slot_text_, slot_drop_);
     mark(kSiteSetNav);
 }
 
@@ -7236,7 +7286,7 @@ int NowPlaying::rest_boxes(Rect* out) const
 std::string NowPlaying::shown_key() const
 {
     std::string k = shown_.artist + '\x1f' + shown_.album_title + '\x1f' + shown_.title;
-    for (int i = 0; i < next_lines(); i++)
+    for (int i = 0; i < laid_lines(); i++)
         k += '\x1f' + (i ? shown_.later[(size_t)i - 1] : shown_.next);
     return k + '\x1f' + std::to_string(px(np_lay().title_y)) + '\x1f' + shown_.from + '\x1f' + drop_key(shown_) +
            '\x1f' +
@@ -7255,6 +7305,8 @@ std::string NowPlaying::drop_word(const Drop& d)
     for (int v : {d.base[1], d.lift, d.down, d.art, d.side, d.title_dy, d.next_n, d.next_n ? d.next_y[0] : 0, d.cut,
                   (int)d.album_cut})
         w += ',' + std::to_string(v);
+    if (d.next_n > d.more_at)
+        w += ',' + std::to_string(d.more_cut) + ',' + std::to_string(d.more_gap);
     auto block = [&w](const TextBlock& b) {
         w += ',' + std::to_string(b.lines.size()) + (b.complete ? '+' : '-');
         for (const std::pair<size_t, size_t>& l : b.lines)
@@ -7379,7 +7431,7 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow, 
                 o->id = (uint16_t)(first + h.id);
                 o->version = h.layer == kPlainLayer ? plain_ver() : h.version;
                 if (size_t i = (size_t)(&h - held_view_.ops.data()); i < held_view_.faded.size() && held_view_.faded[i])
-                    o->a = alpha256(hide_alpha(rest_at_));
+                    o->a = alpha256(held_view_.faded[i] == 2 ? more_alpha(rest_at_) : hide_alpha(rest_at_));
             }
         }
         leg();
@@ -7496,10 +7548,22 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow, 
         quad(kNpGlow, glow_ver_, glow_box());
     else
         id++;
+    const Drop& laid = kept_.text >= 0 ? kept_.drop : slot_drop_;
+    bool more = laid.next_n > laid.more_at;
+    Rect text_more = more ? Rect{0, laid.more_cut, kPortraitW, kPortraitH}.intersect(text_down) : Rect{};
+    if (more)
+        text_down.y1 = std::min(text_down.y1, laid.more_cut);
     if (text_down.empty())
         id++;
     else
         quad(text, text_ver_[slot], text_down);
+    if (Op* o = rest_look_.more_q > 0 ? put(text, text_ver_[slot], text_more) : nullptr) {
+        o->a = rest_look_.more_q;
+        if (laid.more_gap > 0)
+            o->xf = Xform::at(0, fx_int(-laid.more_gap));
+    } else {
+        id += rest_look_.more_q > 0 ? 0 : 1;
+    }
     low();
 }
 
@@ -7680,11 +7744,11 @@ void NowPlaying::fill_view(HeldView& h, bool glow) const
     ops(f, OpsMode::Bare, 0, 256, glow);
     h.ops.assign(f.ops, f.ops + f.n);
     h.faded.clear();
-    if (!hide_ || h.rest.mark_a != kOne)
+    if (!hide_)
         return;
     for (const Op& o : h.ops) {
         bool on = false;
-        for (int i = 0; i < 4 && o.layer == rest_layer(); i++) {
+        for (int i = 0; i < 4 && o.layer == rest_layer() && h.rest.mark_a == kOne; i++) {
             int x = 0, y = h.rest.slot[i];
             if (i < 3)
                 x = px(np_lay().ring_x[i]);
@@ -7692,7 +7756,9 @@ void NowPlaying::fill_view(HeldView& h, bool glow) const
                 mark_center(px(tok::npArtX), h.rest.art_y, h.rest.side, y, x, y);
             on = on || ((i < 3 || h.rest.mark_on) && !o.src.intersect(Rect{x, y, x + 1, y + 1}).empty());
         }
-        h.faded.push_back(on);
+        bool song = o.kind == OpKind::Quad && o.layer == kNpText0 + h.text_slot && h.drop.next_n > h.drop.more_at &&
+                    o.src.y0 >= h.drop.more_cut;
+        h.faded.push_back(song ? 2 : on ? 1 : 0);
     }
 }
 
@@ -7934,8 +8000,9 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
         const Role& nr = next_role(h ? h->variant : variant_);
         int next_x64 = to64(tok::npTextX + tok::npNextIndent), next_a = alpha256(nr.alpha);
         for (int i = 0; i < d.next_n; i++)
-            draw_lines(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, d.next_b[i], next_x64, d.next_y[i] + oy,
-                       d.next_gap, next_a, row_clip(text_clip, (d.cut >> (i + 1)) & 1), true);
+            draw_lines(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, d.next_b[i], next_x64,
+                       d.next_y[i] + (i < d.more_at ? 0 : d.more_gap) + oy, d.next_gap, next_a,
+                       row_clip(text_clip, (d.cut >> (i + 1)) & 1), true);
         break;
     }
     }

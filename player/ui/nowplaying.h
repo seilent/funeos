@@ -66,7 +66,7 @@ struct NpLay {
     fx next_x, next_y, next_pitch, time_right, ring_y, ring_nav_y, ring_x[3], slot_y[4], slot_nav_y[4], slot_x0;
     fx lyric_x, lyric_top, lyric_bottom, lyric_nav_bottom, lyric_cap, seek_x0, seek_x1, seek_bottom;
     fx mark_dx, mark_dy, mark_x, mark_y, mark_clip;
-    int next_count, next_nav_count, mark_art;
+    int next_count, next_nav_count, rest_count, rest_nav_count, mark_art;
     bool column, land, narrow;
 };
 
@@ -124,12 +124,19 @@ constexpr NpLay np_form(bool bottom)
     l.slot_nav_y[3] = l.column ? nav_end : l.mark_y;
     l.next_count = (land ? tok::npNextCountLand : l.column ? tok::npNextCountSide : tok::npNextCount) >> kFxBits;
     l.next_nav_count = (land ? tok::npNextCountLand : l.column ? tok::npNextNavCountSide : tok::npNextNavCount) >> kFxBits;
+    auto rest = [&](int n, fx ring) {
+        while (kNpForms && !land && !l.column && l.next_y + n * l.next_pitch <= ring + tok::npRing / 2)
+            n++;
+        return n;
+    };
+    l.rest_count = rest(l.next_count, l.ring_y);
+    l.rest_nav_count = rest(l.next_nav_count, l.ring_nav_y);
     return l;
 }
 
 inline constexpr NpLay kNpForm[2] = {np_form(false), np_form(kNpForms)};
 
-constexpr int kNpNextMost = std::max(kNpForm[0].next_count, kNpForm[1].next_count);
+constexpr int kNpNextMost = std::max({kNpForm[0].next_count, kNpForm[1].rest_count, kNpForm[1].rest_nav_count});
 
 inline const NpLay& np_lay() { return kNpForm[np_bottom()]; }
 
@@ -379,7 +386,8 @@ public:
     int press_boxes(Rect* out, int64_t now) const;
     Rect glow_ink_box() const;
     static constexpr int kTextBoxH = std::max(
-        902, std_px(fx_div(fx_int(902), fx_int(3)) + std::max(0, kNpNextMost - 3) * kNpForm[0].next_pitch));
+        902, std_px(fx_div(fx_int(902), fx_int(3)) + std::max(0, kNpNextMost - 3) * kNpForm[0].next_pitch +
+                         (kNpNextMost > 3 ? kNpForm[0].next_pitch / 2 : 0)));
     static constexpr int kGlowBoxH =
         std::max(178, std_px(fx_div(fx_int(178), fx_int(3)))) +
         ((tok::nameLines >> kFxBits) - 1) * face_rows(std_text_px(tok::type_npViewTitle_size));
@@ -818,6 +826,8 @@ public:
     bool idle_moving(int64_t now) const { return !idle_fade_.done(now); }
     void set_hide(bool on, int64_t now);
     void hide_hold(bool on, int64_t now);
+    int source_lines() const { return more_songs() ? np_lay().rest_count : np_lay().next_count; }
+    bool more_shown(int64_t now) const { return alpha256(more_alpha(now)) > 0; }
     bool idle_fades_alone(int64_t now) const;
     bool art_due() const { return art_track_ != kNone && art_drawn_; }
     bool art_ramping(int64_t now) const
@@ -1330,6 +1340,12 @@ private:
     int slots_on(const Shown& t) const;
     bool slot_took(fx x, fx y) const { return np_lay().column && (mark_down_ || ring_hit(x, y) >= 0); }
     int next_lines() const { return nav_ ? np_lay().next_nav_count : np_lay().next_count; }
+    bool more_songs() const { return hide_ && kNpForms && !np_lay().column; }
+    int laid_lines() const
+    {
+        return !more_songs() || variant_ ? next_lines() : nav_ ? np_lay().rest_nav_count : np_lay().rest_count;
+    }
+    fx more_alpha(int64_t now) const { return more_songs() ? std::max<fx>(0, kOne - 2 * hide_alpha(now)) : 0; }
     fx next_base(int i) const { return np_lay().next_y + i * np_lay().next_pitch; }
     fx title_bottom() const;
     void note_next();
@@ -2018,7 +2034,7 @@ private:
         fx back = 0, mark = 0;
         bool mark_on = false, glyph = false, column = false;
         fx mark_a = kOne;
-        int mark_q = 256;
+        int mark_q = 256, more_q = 0;
         int n = 0, size = 0, ring_y = 0, art_y = 0, side = 0, slot[4] = {};
         RingLook ring[3];
     };
@@ -2028,7 +2044,8 @@ private:
         std::string artist, album, title, from, next;
         std::array<std::string, std::max(kNpNextMost - 1, 1)> later;
         int flags = -1, drop = 0, lift = 0, down = 0, art = 0, side = 0, title_dy = 0, next_n = 0, next_gap = 0,
-            cut = 0, split = 0, next_split = 0, next_dy = 0;
+            cut = 0, split = 0, next_split = 0, next_dy = 0, more_at = kNpNextMost, more_cut = 0, more_gap = 0,
+            more_top = 0;
         bool album_cut = false, over = false;
         uint32_t laid = 0;
         TextBlock head[4];
@@ -2151,6 +2168,7 @@ private:
     Rect text_box(const Shown& s, const Drop& d) const;
     Rect text_ink_box(const Shown& s, const Drop& d) const;
     Rect mark_box() const;
+    Rect more_box(const Drop& d) const;
     Shown slot_text_;
     Drop slot_drop_;
     Rect slot_box_;
@@ -2158,7 +2176,7 @@ private:
 };
 
 void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, const std::string* browser,
-                const Player* player, bool ahead = false);
+                const Player* player, bool ahead = false, int lines = np_lay().next_count);
 
 constexpr int np_strip_lines() { return kNpNextMost; }
 

@@ -181,6 +181,7 @@ void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots
         s.weight = weight_;
         header_w64_[(int)c] = f.width64(s, word);
         header_px_[(int)c] = f.cap_px(s, word);
+        header_lift_[(int)c] = f.cap_lift(s, word);
         header_std_px_ = s.px;
     }
     for (int k = 0; k < 2; k++) {
@@ -326,7 +327,7 @@ bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
         fx ha = lit(kHeader, now) ? tok::alpha_full : header_alpha_;
         int rest = header_x64(std64(tok::hubEdge) - std_pos64(active_));
         int hx = rest + whole64(header_x64(std_row64(now)) - rest);
-        ok = f.draw(c, header_style(), word_.c_str(), hx + header_part_.dx64, std_px(tok::page_headerBaseline) + hy,
+        ok = f.draw(c, header_style(), word_.c_str(), hx + header_part_.dx64, header_base() + hy,
                     tok::color_pageHeader, alpha256(fx_mul(ha, header_part_.alpha))) &&
              ok;
         c.set_clip(keep);
@@ -461,7 +462,7 @@ bool Chrome::paint_header(Canvas& c, Fonts& f, int ox, int oy, int a) const
     Rect b = header_band();
     c.set_clip(Rect{b.x0 + ox, b.y0 + oy, b.x1 + ox, b.y1 + oy}.intersect(keep));
     bool ok = c.clip().empty() || f.draw(c, header_style(), word_.c_str(), header_x64() + ox * 64,
-                                         std_px(tok::page_headerBaseline) + oy, tok::color_pageHeader, a);
+                                         header_base() + oy, tok::color_pageHeader, a);
     c.set_clip(keep);
     return ok;
 }
@@ -481,7 +482,7 @@ uint64_t Chrome::strip_stamp(int layout, int travel) const
 uint64_t Chrome::header_stamp() const
 {
     uint64_t h = stamp_mix({(uint64_t)case_, (uint64_t)weight_, (uint64_t)(int64_t)header_x64(),
-                            (uint64_t)(int64_t)header_w64()});
+                            (uint64_t)(int64_t)header_w64(), (uint64_t)(int64_t)header_base()});
     for (char ch : word_)
         h = stamp_mix({h, (uint64_t)(unsigned char)ch});
     return h;
@@ -536,6 +537,8 @@ int Chrome::pivot_hit(fx x, fx y) const
     }
     return -1;
 }
+
+int Chrome::header_base() const { return std_px(tok::page_headerBaseline) - header_lift_[(int)case_]; }
 
 int Chrome::header_x64() const { return header_x64(std64(tok::hubEdge) - std_pos64(active_)); }
 

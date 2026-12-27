@@ -17703,18 +17703,31 @@ void App::sv_fade_ops(Frame& f, int64_t now)
 
 void App::draw_scene(int64_t now, Presenter& p)
 {
-    if (!saver_.stale(now) && !sv_owed_ && !toast_.moving(now) && toast_drawn_ == toast_.visible(now))
+    bool owed = sv_owed_ || backend_.due();
+    if (!saver_.stale(now) && !owed && !toast_.moving(now) && toast_drawn_ == toast_.visible(now))
         return;
     Frame& f = saver_fr_;
-    bool calm = saver_.stage(now) == Saver::Stage::Scene && !saver_.stale(now, false) && !sv_owed_ && !sv_under_ &&
+    bool calm = saver_.stage(now) == Saver::Stage::Scene && !saver_.stale(now, false) && !owed && !sv_under_ &&
                 !saver_.ground_due() && !toast_.moving(now) && !toast_.visible(now) && !toast_drawn_;
     uint64_t directs = backend_.directs();
     calm = calm && sv_lit_show_ == (uint64_t)shows_ && sv_lit_directs_ == directs;
     sv_scene_ops(f, now, "saver");
     Rect lit;
-    for (int i = 0; i < f.n; i++)
-        if (f.ops[i].kind == OpKind::Paint)
-            lit = lit.unite(f.ops[i].bounds);
+    int base = 0;
+    for (int i = 0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        if (o.kind == OpKind::Paint) {
+            lit = lit.unite(o.bounds);
+            continue;
+        }
+        calm = calm && base < sv_base_n_ && o.version == sv_base_[base].version && o.same(sv_base_[base]);
+        if (base < kSvBase)
+            sv_base_[base] = o;
+        base++;
+    }
+    calm = calm && base == sv_base_n_ && f.ground == sv_base_rgb_;
+    sv_base_n_ = base <= kSvBase ? base : -1;
+    sv_base_rgb_ = f.ground;
     if (Rect d = lit.unite(sv_lit_); calm && !d.empty()) {
         f.flags &= ~kFrameFull;
         f.damage = d;
@@ -19274,7 +19287,10 @@ void App::saver_fade_ops(Frame& f, int64_t now)
 void App::draw_saver(int64_t now, Presenter& p)
 {
     saver_.set_half(prefs().saver_half);
-    gpu_cpu_tick();
+    bool scene = saver_held_ && sv_gpu() && !saver_.mv() && !saver_.moving(now) && !saver_.collide() &&
+                 !saver_.np_shown(now) && sv_lit_show_ == (uint64_t)shows_;
+    if (!scene)
+        gpu_cpu_tick();
     if (board::kSaverDropBehind && saver_.shown() && !saver_.moving(now) && layer0_gen_ == layer0_show_gen_)
         layer0_drop();
     if (saver_.mv()) {

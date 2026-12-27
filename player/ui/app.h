@@ -6638,6 +6638,10 @@ private:
     bool sv_strip_ = true;
     bool sv_copy_ = false, sv_fade_on_ = false, sv_page_owed_ = false;
     int64_t sv_wait_at_ = -1, sv_wait_ms_ = 0, sv_keep_at_ = -1;
+    static constexpr int kSvBase = 4;
+    Op sv_base_[kSvBase];
+    int sv_base_n_ = 0;
+    uint32_t sv_base_rgb_ = 0;
     Rect sv_lit_;
     uint64_t sv_lit_show_ = 0, sv_lit_directs_ = 0;
     std::unique_ptr<Frame> sv_np_fr_;

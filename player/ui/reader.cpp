@@ -537,9 +537,10 @@ void ReaderPage::restart()
     uint32_t n = src_->model().spines, *counts = src_->counts(), *firsts = src_->firsts();
     std::fill(counts, counts + n, kReadNone);
     std::fill(firsts, firsts + n, kReadNone);
+    for (uint32_t i = 0; i < n; i++)
+        if (!linear(i))
+            counts[i] = firsts[i] = 0;
     paged_ = next_linear(kReadNone);
-    for (uint32_t i = 0; i < n && i < paged_; i++)
-        counts[i] = firsts[i] = 0;
     rows_ = 0;
     for (uint32_t k = 0; k < kReadLoads; k++) {
         flow_item_[k] = kReadNone;
@@ -553,6 +554,27 @@ void ReaderPage::restart()
             aim(s, false, Pos{});
 }
 
+void ReaderPage::stand()
+{
+    if (stand_ || !slot_[shown_].laid)
+        return;
+    progress(shown_, stand_line_, sizeof stand_line_);
+    stand_ = true;
+}
+
+void ReaderPage::show(uint32_t spine)
+{
+    if (!opened_ || failed_ || spine >= src_->model().spines)
+        return;
+    seek_item_ = spine;
+    seek_text_ = 0;
+    pos_ = jump_ = Pos{};
+    want_ = -1;
+    jumping_ = stand_ = chrome_ = false;
+    for (int s = 0; s < kReadSlots; s++)
+        aim(s, false, Pos{});
+}
+
 void ReaderPage::set_bottom(int bottom)
 {
     if (bottom == bottom_)
@@ -564,10 +586,7 @@ void ReaderPage::set_bottom(int bottom)
         seek_item_ = pos_.item;
         seek_text_ = src_->index()[src_->firsts()[pos_.item] + pos_.page].text;
     }
-    if (!stand_ && slot_[shown_].laid) {
-        progress(shown_, stand_line_, sizeof stand_line_);
-        stand_ = true;
-    }
+    stand();
     restart();
     if (stand_)
         want_ = (shown_ + 1) % kReadSlots;
@@ -681,14 +700,43 @@ bool ReaderPage::first_page(Pos& out, uint32_t& need) const
     return false;
 }
 
-bool ReaderPage::seek(Pos& out, uint32_t& need) const
+void ReaderPage::page_first(uint32_t item)
+{
+    if (item == paged_ || src_->counts()[item] != kReadNone)
+        return;
+    for (uint32_t k = 0; k < kReadLoads; k++)
+        if (flow_item_[k] == paged_) {
+            flow_item_[k] = kReadNone;
+            flow_slot_[k] = -1;
+        }
+    paged_ = item;
+}
+
+uint32_t ReaderPage::unpaged(uint32_t after) const
+{
+    const uint32_t* counts = src_->counts();
+    for (uint32_t j = next_linear(after); j != kReadNone; j = next_linear(j))
+        if (counts[j] == kReadNone)
+            return j;
+    for (uint32_t j = next_linear(kReadNone); j != kReadNone && j < after; j = next_linear(j))
+        if (counts[j] == kReadNone)
+            return j;
+    return kReadNone;
+}
+
+bool ReaderPage::seek(Pos& out, uint32_t& need)
 {
     bool all;
     uint32_t n = known(seek_item_, all);
-    need = paged_;
-    if (all && !n)
-        return first_page(out, need);
-    if (!all && (paged_ != seek_item_ || !n))
+    while (all && !n) {
+        seek_item_ = next_linear(seek_item_);
+        seek_text_ = 0;
+        if (seek_item_ == kReadNone)
+            return first_page(out, need);
+        n = known(seek_item_, all);
+    }
+    need = seek_item_;
+    if (!all && !n)
         return false;
     const ReadVec<FlowPage>& ix = src_->index();
     uint32_t first = src_->firsts()[seek_item_], lo = 0, hi = all ? n : n + 1;
@@ -860,16 +908,25 @@ ReaderPage::Step ReaderPage::paginate()
         refuse(read_part_name(f.part()), "layout", f.part() == ReadPart::Size);
         return Step::Wait;
     }
+    auto lined = [this](int s) { return slot_[s].laid && slot_[s].chrome; };
+    char was[kReadSlots][32], line[32];
+    for (int s = 0; s < kReadSlots; s++)
+        if (lined(s))
+            progress(s, was[s], sizeof was[s]);
     firsts[item] = f.first();
     counts[item] = f.pages();
     rows_ = f.first() + f.pages();
-    uint32_t n = src_->model().spines;
-    for (paged_ = item + 1; paged_ < n && !linear(paged_); paged_++) {
-        counts[paged_] = 0;
-        firsts[paged_] = rows_;
+    paged_ = unpaged(item);
+    for (int s = 0; s < kReadSlots; s++) {
+        if (!lined(s))
+            continue;
+        progress(s, line, sizeof line);
+        if (strcmp(was[s], line) == 0)
+            continue;
+        slot_[s].ver++;
+        if (s == shown_ && want_ < 0)
+            want_ = shown_;
     }
-    if (paged_ >= n)
-        paged_ = kReadNone;
     return Step::Need;
 }
 
@@ -918,6 +975,7 @@ bool ReaderPage::work(bool idle)
                 return false;
             }
             busy_ = true;
+            page_first(need);
             return paginate() == Step::Need;
         }
         pos_ = p;
@@ -956,20 +1014,24 @@ bool ReaderPage::work(bool idle)
         busy_ = true;
         return lay(s) == Step::Need;
     }
-    for (uint32_t n : {need_n, need_p}) {
-        if (n == kReadNone || n != paged_)
+    uint32_t ahead = next_linear(pos_.item);
+    while (ahead != kReadNone && src_->counts()[ahead] == 0)
+        ahead = next_linear(ahead);
+    bool back = want_ == pv && need_p != kReadNone, half = ahead != kReadNone && paged_ == ahead;
+    for (uint32_t n : {back ? kReadNone : need_n, half && !back ? kReadNone : need_p}) {
+        if (n == kReadNone || (n != paged_ && src_->counts()[pos_.item] == kReadNone) ||
+            (n != need_n && !roomy_ && !holds(n) && want_ < 0))
             continue;
         busy_ = true;
+        page_first(n);
         return paginate() == Step::Need;
     }
     bool all;
-    uint32_t left = known(pos_.item, all), next = next_linear(pos_.item);
-    while (next != kReadNone && src_->counts()[next] == 0)
-        next = next_linear(next);
-    bool near = all && next != kReadNone && pos_.page + 2 >= left;
-    if (near && roomy_ && !holds(next)) {
+    uint32_t left = known(pos_.item, all);
+    bool near = all && ahead != kReadNone && pos_.page + 2 >= left;
+    if (near && roomy_ && !holds(ahead)) {
         busy_ = true;
-        ask_load(next);
+        ask_load(ahead);
         return false;
     }
     if (paged_ == kReadNone || (near && !holds(paged_)) || (!roomy_ && !holds(paged_)))
@@ -1036,7 +1098,20 @@ void ReaderPage::start_over()
 {
     Pos p;
     uint32_t need;
-    if (!ready() || want_ >= 0 || !first_page(p, need) || p == pos_)
+    if (!ready() || want_ >= 0)
+        return;
+    if (!first_page(p, need) && need != kReadNone) {
+        stand();
+        seek_item_ = need;
+        seek_text_ = 0;
+        pos_ = jump_ = Pos{};
+        for (int s = 0; s < kReadSlots; s++)
+            if (s != shown_)
+                aim(s, false, Pos{});
+        want_ = (shown_ + 1) % kReadSlots;
+        return;
+    }
+    if (need != kReadNone || p == pos_)
         return;
     jump_ = p;
     jumping_ = true;
@@ -1109,16 +1184,18 @@ bool ReaderPage::paint(Canvas& c, int s, int ox, int oy)
 
 bool ReaderPage::chrome_lines(Canvas& c, int s, int ox, int oy)
 {
+    char line[32];
+    progress(s, line, sizeof line);
     Rect b[2];
-    for (int i = 0, n = chrome_bands(b); i < n; i++)
+    for (int i = 0, n = line[0] ? chrome_bands(b) : 1; i < n; i++)
         page_fill(c, Rect{b[i].x0 + ox, b[i].y0 + oy, b[i].x1 + ox, b[i].y1 + oy});
     PageInk title(c, InkRole::Plane, kPgChrome);
     bool head = head_.paint_header(c, fonts_, ox, oy, alpha256(head_.header_alpha()));
+    if (!line[0])
+        return head;
     PageInk at(c, InkRole::Sub, kPgStatus);
     TextStyle ts = role::quickplayHint.std_style();
     int base = bottom_ - std_px(tok::edge) - fonts_.descent(ts.px);
-    char line[32];
-    progress(s, line, sizeof line);
     return fonts_.draw(c, ts, line, std64(tok::hubEdge) + ox * 64, base + oy, kWhite,
                        alpha256(role::quickplayHint.alpha)) &&
            head;
@@ -1140,11 +1217,25 @@ void ReaderPage::progress(int s, char* out, size_t n) const
         snprintf(out, n, "%s", stand_line_);
         return;
     }
-    unsigned at = src_->firsts()[sl.pos.item] + sl.pos.page + 1;
-    if (paged_ == kReadNone)
-        snprintf(out, n, "%u / %u", at, (unsigned)rows_);
+    uint32_t at;
+    if (!page_no(sl.pos, at))
+        out[0] = 0;
+    else if (paged_ == kReadNone)
+        snprintf(out, n, "%u / %u", (unsigned)at, (unsigned)rows_);
     else
-        snprintf(out, n, "%u / ...", at);
+        snprintf(out, n, "%u / ...", (unsigned)at);
+}
+
+bool ReaderPage::page_no(const Pos& p, uint32_t& out) const
+{
+    const uint32_t* counts = src_->counts();
+    out = p.page + 1;
+    for (uint32_t j = prev_linear(p.item); j != kReadNone; j = prev_linear(j)) {
+        if (counts[j] == kReadNone)
+            return false;
+        out += counts[j];
+    }
+    return true;
 }
 
 void ReaderPage::refuse(const char* part, const char* why, bool run)

@@ -166,6 +166,7 @@ public:
     bool touching() const { return touch_; }
     bool turn(int dir);
     void start_over();
+    void show(uint32_t spine);
     void toggle_chrome();
     int shown() const { return shown_; }
     int want() const { return want_; }
@@ -204,7 +205,11 @@ private:
     uint32_t next_linear(uint32_t i) const;
     uint32_t prev_linear(uint32_t i) const;
     bool first_page(Pos& out, uint32_t& need) const;
-    bool seek(Pos& out, uint32_t& need) const;
+    bool seek(Pos& out, uint32_t& need);
+    void page_first(uint32_t item);
+    void stand();
+    uint32_t unpaged(uint32_t after) const;
+    bool page_no(const Pos& p, uint32_t& out) const;
     void restart();
     bool advance(Pos p, Pos& out, uint32_t& need) const;
     bool retreat(Pos p, Pos& out, uint32_t& need) const;

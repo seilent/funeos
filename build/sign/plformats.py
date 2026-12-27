@@ -40,7 +40,7 @@ def forms(raw):
         return join.join(form(c) for c in raw)
 
     def escaped(c):
-        return b"(?:%s|\\\\[xX]0*%02x|\\\\0*%o)" % (re.escape(bytes([c])), c, c)
+        return b"(?:%s|(?i:\\\\x0*%02x)|\\\\0*%o)" % (re.escape(bytes([c])), c, c)
 
     def quoted(c):
         return b"'" + escaped(c) + b"'"
@@ -98,8 +98,9 @@ def main():
     find = []
     for file, names in marks.items():
         raws = [magic(build[n][0]) for n in names if not build[n][0].isdigit()]
-        if len(raws) != 1 or len(raws[0]) < 4:
-            refuse(f"{' '.join(names)} marked player only for {file}, want one magic row of 4 bytes or more with them")
+        if len(names) != 2 or len(raws) != 1 or len(raws[0]) < 4:
+            refuse(f"{' '.join(names)} marked player only for {file}, want one magic row of 4 bytes or more and one "
+                   "version row")
         find.append((file, names, forms(raws[0]), re.compile(re.escape(file.encode()))))
     seen = 0
     listed = {}

@@ -339,6 +339,7 @@ helpers() {
             [[ " ${skip[*]} ${img[*]} " == *" $p "* ]] || keep+=("$p")
         done
         ((${#keep[@]})) || die "$what wrote no file into $ht/$gen"
+        [[ " ${keep[*]} " == *" etc/funeos/formats "* ]] || die "$a's $what writes no etc/funeos/formats to compare"
         if [[ $kind != V1Ota ]]; then
             only=$(LC_ALL=C comm -13 <(printf '%s\n' "${all[@]#* }" | LC_ALL=C sort) \
                 <(cd "$ht/rn" && find . ! -type d -printf '%P\n' | LC_ALL=C sort)) || die "the names of $ht/rn do not compare"
@@ -379,11 +380,15 @@ helpers() {
             root=$ht/rn
             if [[ $kind == V1Ota ]]; then
                 root=$ht/whole
-                unsquashfs -q -n -d "$root" "$rfs" > /dev/null 2>&1 || true
-                [[ -d $root ]] && find "$root" -type d ! -perm -700 -exec chmod u+rwx {} \; &&
-                    n=$(unsquashfs -lln "$rfs" | awk '/^-/ {n++} END {print n + 0}') &&
-                    [[ $n -gt 0 && $(find "$root" -type f -printf x | wc -c) == "$n" ]] ||
-                    die "the rootfs of $pinf does not unpack whole"
+                r=0
+                unsquashfs -q -n -d "$root" "$rfs" > /dev/null || r=$?
+                ((r == 0 || r == 2)) && find "$root" -type d ! -perm -700 -exec chmod u+rwx {} \; ||
+                    die "the rootfs of $pinf does not unpack, unsquashfs ends $r"
+                unsquashfs -lln "$rfs" | awk '/^-/ {i = index($0, " squashfs-root/"); print $3, substr($0, i + 15)}' |
+                    LC_ALL=C sort > "$ht/whole.pin" || die "the rootfs of $pinf does not list"
+                find "$root" -type f -printf '%s %P\n' | LC_ALL=C sort > "$ht/whole.got" || die "find over $root fails"
+                [[ -s $ht/whole.pin ]] && cmp -s "$ht/whole.pin" "$ht/whole.got" ||
+                    die "the rootfs of $pinf unpacks with other files or sizes than it lists"
             fi
             r=0
             t=$(python3 -I "$repo/build/sign/plformats.py" "$ht/rn/$p" "$ht/$gen/$p" "$root" "${packed[@]}") || r=$?

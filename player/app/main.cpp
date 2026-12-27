@@ -1630,6 +1630,10 @@ const std::vector<MotionCase>& motion_cases()
         {"pullreceiver", 8000, {S::Np, 1, true},
          {pull_far, motion_path(2400, 100, 312, 100, 312, 0), motion_path(4000, 712, 240, 112, 240, 40),
           motion_path(5800, 100, 408, 100, 408, 0)}},
+        {"pullpct", 9000, {S::Np, 1, true},
+         join({{pull}, motion_segs(2000, 640, 1000, 200, 1000, 90, true, true),
+               motion_segs(4800, 100, 1000, 560, 1000, 90, true, true), {motion_path(7800, 100, 900, 100, 900, 0)}})},
+        {"pullradio", 6400, {S::Np, 1, true}, {pull_far, motion_path(2400, 100, 216, 100, 216, 0)}},
         {"pullbthold", 5000, {S::Np, 1, true},
          join({{pull}, motion_segs(2000, 560, play_y, 560, play_y + 1, 30, true, true), turn(3600, false)})},
         {"pullnotice2", 5000, {S::Np, 1, true}, join({{pull}, play_tap(2000)})},
@@ -17979,6 +17983,21 @@ std::string fonts_dir();
                                         app.bt_model(m, t);
                                     }});
                 }
+                if (name == "pullpct")
+                    acts.push_back({0, [&app, &shot_prefs, &shot_power](int t) {
+                                        Prefs pr = shot_prefs.get();
+                                        pr.battery_percent = true;
+                                        shot_prefs.set(pr, t);
+                                        app.set_battery_source([&shot_power] { return BatteryLook{100, shot_power}; });
+                                    }});
+                if (name == "pullradio")
+                    for (bool up : {false, true})
+                        acts.push_back({up ? end + 5000 : 10, [&app, &shot_prefs, up](int t) {
+                                            Prefs pr = shot_prefs.get();
+                                            pr.bt_radio = up;
+                                            shot_prefs.set(pr, t);
+                                            app.bt_model(up ? shot_bt({"headphones"}, t) : BtModel{}, t);
+                                        }});
                 for (int at : {3000, 8000})
                     if (name == "pulltrack")
                         acts.push_back({end + at, [&player](int) { player.next(); }});
@@ -19758,6 +19777,9 @@ std::string fonts_dir();
                         "tap beside at 2600, 3600 ms; "
                         "pullbtlist (Now Playing): the quick menu's full stop with many devices, scrolled at "
                         "2000, drawn back at 3600 and to the full stop again at 4800, 6800 ms; "
+                        "pullpct (Now Playing): pullfull with the battery's percent, at 100, 9000 ms; "
+                        "pullradio (Now Playing): the quick menu's full stop with Bluetooth off, turned on by a tap at "
+                        "2400, its devices there at 5000, 6400 ms; "
                         "pullreceiver: the quick menu pulled to its Bluetooth list with one known phone, Receiver "
                         "tapped at 2400, the list again at 4000 and Pair a device at 5800, 8000 ms; "
                         "pushlow: Settings opened from a scrolled Home, 4200 ms; coversunk: Music, Albums "

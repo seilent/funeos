@@ -1195,6 +1195,10 @@ stylemotion_list+=(pullnp=style:np:1000:1:play:moves:pullnp:still:accentoff:$hol
     pullcardnext=style:np:1000:1:play:pos177:clock:upnext:moves:pullcardnext:still:accentoff:black:$hold_scheme
     pullbtlist=style:np:1000:1:play:moves:pullbtlist:still:accentoff:black:$hold_scheme
     pullreceiver=style:np:1000:1:play:moves:pullreceiver:still:accentoff:black:$hold_scheme
+    pullradio=style:np:1000:1:play:moves:pullradio:still:accentoff:black:$hold_scheme
+    pullbolt=style:np:1000:1:play:moves:pullfull:still:charging:accentoff:black:$hold_scheme
+    pullplug=style:np:1000:1:play:moves:pullbtlist:still:plugged:accentoff:black:$hold_scheme
+    pullpct=style:np:1000:1:play:moves:pullpct:still:charging:accentoff:black:$hold_scheme
     pullbthold=style:np:1000:1:play:moves:pullbthold:still:accentoff:black:$hold_scheme
     pullnotice2=style:np:1000:1:play:moves:pullnotice2:still:accentoff:black:$hold_scheme
     pullslow=style:np:1000:1:play:upnext:moves:pullslow:still:accentoff:black:$hold_scheme

@@ -1818,6 +1818,13 @@ ArtStatus ArtService::decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Im
     rows->w = w;
     rows->h = bd_h_;
     rows->mem.assign((size_t)w * bd_h_, 0);
+    Image* folded = row_fold_ ? row_folded_ : nullptr;
+    const int* fold = row_fold_;
+    if (folded) {
+        folded->w = w;
+        folded->h = bd_h_;
+        folded->mem.assign((size_t)w * bd_h_, 0);
+    }
     arena_.bind();
     JRows r = jpeg_rows(
         s, w, bd_h_,
@@ -1825,6 +1832,9 @@ ArtStatus ArtService::decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Im
             int a = shade[y];
             for (int x = 0; x < w; x++)
                 rows->mem[rows->index(x, y)] = shade_px<LiveF>(px[x], bg, a, x, y);
+            if (folded)
+                for (int x = 0; x < w; x++)
+                    folded->mem[folded->index(x, y)] = shade_px<LiveF>(px[x], bg, fold[y], x, y);
             return true;
         },
         why);
@@ -1835,6 +1845,8 @@ ArtStatus ArtService::decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Im
     if (r == JRows::Misfit && why)
         *why = "not a baseline " + std::to_string(w) + "x" + std::to_string(bd_h_) + " image";
     *rows = Image{};
+    if (folded)
+        *folded = Image{};
     return r == JRows::Capped ? ArtStatus::Capped : ArtStatus::Failed;
 }
 
@@ -7159,9 +7171,13 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
     return Draw::None;
 }
 
-void ArtService::backdrop(uint64_t key, uint32_t crc, uint64_t keep, bool ahead)
+void ArtService::backdrop(uint64_t key, uint32_t crc, uint64_t keep, bool ahead, long fold_kb)
 {
     ahead = ahead && key;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        bd_fold_ = {key, ahead ? -1 : fold_kb};
+    }
     if (sync_ && sync_hold_ && key) {
         if (ahead) {
             BackdropDone d;
@@ -7254,23 +7270,34 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc, bool ahead)
     int64_t t0 = timing_ns();
     if (artists_ && key) {
         const int* shade;
+        const int* fold;
         uint32_t bg;
+        long fold_kb;
         {
             std::lock_guard<std::mutex> l(mu_);
             shade = shade_;
+            fold = fold_shade_;
             bg = shade_bg_;
+            fold_kb = !ahead && bd_fold_.first == key ? bd_fold_.second : -1;
             bd_raised_ = board::kUiRt && ui_fifo() && key == bd_want_ && !ahead;
         }
         if (bd_raised_)
             art_nice(0);
         bool rows = board::kBackdropRows && shade;
         std::shared_ptr<Image> plain = shade ? std::make_shared<Image>() : nullptr;
+        std::shared_ptr<Image> folded;
+        if (rows && fold && fold_kb >= 0 && cover_room("fold", key ^ (uint64_t)crc << 32, fold_kb))
+            folded = std::make_shared<Image>();
         size_t px = (size_t)bd_w_ * bd_h_;
-        fly_bytes_ = (rows ? 0 : px * sizeof(X888::T)) + (plain ? px * sizeof(Pix) : 0);
+        fly_bytes_ =
+            (rows ? 0 : px * sizeof(X888::T)) + (plain ? px * sizeof(Pix) : 0) + (folded ? px * sizeof(Pix) : 0);
         row_shade_ = shade;
+        row_fold_ = folded ? fold : nullptr;
+        row_folded_ = folded.get();
         row_bg_ = bg;
         Draw r = draw_backdrop(key, true, rows ? nullptr : &d.img, rows ? plain.get() : nullptr);
-        row_shade_ = nullptr;
+        row_shade_ = row_fold_ = nullptr;
+        row_folded_ = nullptr;
         if (r == Draw::Ok && plain && !rows)
             shade_frame(d.img, *plain, shade, bg);
         if (bd_raised_)
@@ -7286,18 +7313,20 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc, bool ahead)
             return;
         }
         d.ok = r == Draw::Ok;
-        if (d.ok)
+        if (d.ok) {
             d.plain = std::move(plain);
-        else
+            d.folded = std::move(folded);
+        } else {
             d.img = Backdrop{};
+        }
     }
     if (d.ok)
         store_.touch(key, (int64_t)time(nullptr));
     if (key && !ahead)
         publish_entry(key);
     if (t0)
-        log_info("funeos: backdrop %016llx %s in %.1f ms%s\n", (unsigned long long)key, d.ok ? "decoded" : "failed",
-                 ms(mono_ns() - t0), ahead ? ", ahead" : "");
+        log_info("funeos: backdrop %016llx %s in %.1f ms%s%s\n", (unsigned long long)key, d.ok ? "decoded" : "failed",
+                 ms(mono_ns() - t0), ahead ? ", ahead" : "", d.folded ? ", folded" : "");
     std::lock_guard<std::mutex> l(mu_);
     bd_done_.push_back(std::move(d));
 }
@@ -7315,6 +7344,7 @@ void ArtService::done_parts(std::vector<std::pair<const void*, size_t>>& out)
     for (const BackdropDone& d : bd_done_) {
         out.push_back({d.img.mem.data(), d.img.mem.size() * sizeof(X888::T)});
         frame(d.plain);
+        frame(d.folded);
     }
     for (const CoverDone& d : cover_done_) {
         out.push_back({d.img.mem.data(), d.img.mem.size() * sizeof(X888::T)});
@@ -7340,7 +7370,7 @@ size_t ArtService::done_bytes(const void* skip)
         n += d.dst && d.dst->mem.data() != skip ? d.dst->mem.size() * sizeof(Pix) : 0;
     auto frame = [](const std::shared_ptr<Image>& f) { return f ? f->mem.size() * sizeof(Pix) : 0; };
     for (const BackdropDone& d : bd_done_)
-        n += d.img.mem.size() * sizeof(X888::T) + frame(d.plain);
+        n += d.img.mem.size() * sizeof(X888::T) + frame(d.plain) + frame(d.folded);
     for (const CoverDone& d : cover_done_)
         n += d.img.mem.size() * sizeof(X888::T) + frame(d.plain) + frame(d.folded);
     for (const GroundDone& d : ground_done_)
@@ -8488,8 +8518,9 @@ void ArtService::mem_regions(std::vector<MemRegion>& out)
     std::lock_guard<std::mutex> l(mu_);
     for (const BackdropDone& d : bd_done_) {
         mem_region(out, "art.backdrop", d.img.mem);
-        if (d.plain)
-            mem_region(out, "art.backdrop", d.plain->mem);
+        for (const std::shared_ptr<Image>& f : {d.plain, d.folded})
+            if (f)
+                mem_region(out, "art.backdrop", f->mem);
     }
     for (const CoverDone& d : cover_done_) {
         mem_region(out, "art.cover", d.img.mem);

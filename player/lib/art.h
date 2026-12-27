@@ -379,7 +379,7 @@ struct BackdropDone {
     uint32_t crc = 0;
     bool ok = false, ahead = false;
     Backdrop img;
-    std::shared_ptr<Image> plain;
+    std::shared_ptr<Image> plain, folded;
 };
 
 struct CoverAsk {
@@ -654,7 +654,7 @@ public:
     size_t push_backlog() const { return backlog_.load(); }
     uint32_t link_jobs_done() const { return link_done_.load(); }
     uint32_t art_rev() const { return art_rev_.load(); }
-    void backdrop(uint64_t key, uint32_t crc, uint64_t keep = 0, bool ahead = false);
+    void backdrop(uint64_t key, uint32_t crc, uint64_t keep = 0, bool ahead = false, long fold_kb = -1);
     bool take_backdrop(BackdropDone& out);
     void cover(CoverAsk a);
     bool take_cover(CoverDone& out);
@@ -1146,6 +1146,9 @@ private:
     const int* shade_ = nullptr;
     const int* fold_shade_ = nullptr;
     const int* row_shade_ = nullptr;
+    const int* row_fold_ = nullptr;
+    Image* row_folded_ = nullptr;
+    std::pair<uint64_t, long> bd_fold_{0, -1};
     uint32_t shade_bg_ = 0, row_bg_ = 0;
     std::function<bool(long&, long&)> cover_mem_;
     long cover_gate_kb_ = board::kMem.gate_total_kb;

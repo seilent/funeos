@@ -40676,6 +40676,7 @@ std::shared_ptr<BdImage> bd_image(BackdropDone& d)
     std::shared_ptr<BdImage> img = std::make_shared<BdImage>();
     img->key = d.key ^ (uint64_t)d.crc << 32;
     img->plain = std::move(d.plain);
+    img->folded = std::move(d.folded);
     if (!d.img.mem.empty())
         img->x888 = std::make_shared<const Backdrop>(std::move(d.img));
     return img;
@@ -40818,7 +40819,10 @@ void App::backdrop_tick(int64_t now)
                 bd_hand(std::move(img), bd_want_, bd_crc_, true, now, s ? ", kept" : ", ahead");
                 bd_src_->backdrop(0, 0, bd_want_);
             } else if (!ahead_wait) {
-                bd_src_->backdrop(bd_want_, bd_crc_);
+                bool fold = board::kBackdropRows && np_.lyrics_shown() && !np_.by_ops();
+                bd_src_->backdrop(
+                    bd_want_, bd_crc_, 0, false,
+                    fold ? cover_need_kb(kPortraitW, kPortraitH) + (kPix16 ? kFoldKeepKb : 0) : -1);
             }
         } else {
             bd_src_->backdrop(0, 0, bd_shown_);
@@ -40835,13 +40839,13 @@ void App::backdrop_tick(int64_t now)
         if (side >= 0)
             bd_ahead_side_ = -1;
         if (!bd_cover_ && bd_want_ && d.key == bd_want_ && d.crc == bd_crc_) {
-            d.ok = d.ok && screen_sized(d.key, d.plain.get(), nullptr, d.img);
+            d.ok = d.ok && screen_sized(d.key, d.plain.get(), d.folded.get(), d.img);
             bool ahead = d.ahead && d.ok;
             bd_hand(bd_image(d), d.key, d.crc, d.ok, now, ahead ? ", ahead" : "");
             if (ahead)
                 bd_src_->backdrop(0, 0, d.key);
         } else if (side >= 0) {
-            d.ok = d.ok && screen_sized(d.key, d.plain.get(), nullptr, d.img);
+            d.ok = d.ok && screen_sized(d.key, d.plain.get(), d.folded.get(), d.img);
             BdAhead& a = bd_ahead_[side];
             a.key = d.key;
             a.crc = d.crc;

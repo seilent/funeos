@@ -3062,6 +3062,7 @@ private:
     int veil(int64_t now) const;
     bool answering(int64_t now) const;
     bool finger_leads() const;
+    bool key_leads() const { return now_.seek && now_.seek_key >= 0; }
     bool idles() const;
     void idle_start(int64_t now);
     void idle_step(int64_t now);

@@ -4577,7 +4577,8 @@ const char* Style::motion_term(int64_t now, bool shown, bool* idle) const
         return "style move";
     if (runs(turn_at_, now, px_of(tok::rail_answerMs)) || runs(veil_at_, now, px_of(tok::rail_panelMs)) ||
         runs(mark_at_, now, ms_of(tok::rail_pageMs)) || answering(now) || scroll_.moving() || press_moving(now) ||
-        devs_move(now) || runs(dragged_, now, kSwipeStill) || finger_leads())
+        devs_move(now) || runs(dragged_, now, kSwipeStill) || finger_leads() ||
+        key_leads())
         return "style answer";
     if (kb_.at >= 0 && kb_moving(now))
         return "style keys";

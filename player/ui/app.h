@@ -613,7 +613,10 @@ public:
         return animating();
     }
     const char* animating_term(bool pan = true) const;
+    static constexpr char kTermDrift[] = "saver drift";
     const char* motion_term(bool* idle = nullptr) const;
+    static bool term_pulls(const char* term) { return term && !(board::kBoostDriftFree && term == kTermDrift); }
+    bool motion_pulls() const { return term_pulls(motion_term()); }
     bool frames_cpu() const { return saver_.shown() && !sv_gpu() && !mv_gpu(); }
     bool saver_panning() const { return animating() && !animating(false); }
     Phase phase() const { return phase_; }
@@ -3417,6 +3420,7 @@ private:
     bool library_due(int64_t now) const;
     const char* card_term() const;
     const char* library_term() const;
+    bool drift_pulls() const;
     const char* service_term() const;
     std::optional<const char*> storage_term(bool pan) const;
     const char* style_term(bool pan) const;

@@ -98,6 +98,7 @@ constexpr const char* kChargeCareStock = "";
 constexpr const char* kChargerStatus = "";
 constexpr const char* kAxp192Reg = "";
 constexpr int kRechargeMv = 0, kRechargeCareMv = 0;
+constexpr bool kBoostDriftFree = false;
 constexpr const char* kChargeLimitPref = "4200";
 constexpr const char* kChargeLimitWord = "4.20 v";
 constexpr int kChargeFastMa = 500, kChargeSlowMa = 300, kChargeUnit = 1;

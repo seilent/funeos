@@ -43824,6 +43824,12 @@ const char* App::animating_term(bool pan) const
 
 bool App::animating(bool pan) const { return animating_term(pan) != nullptr; }
 
+bool App::drift_pulls() const
+{
+    return board::kBoostDriftFree && (saver_.mv() || saver_.half() || saver_.changing(now_) || rx_ask_due() ||
+                                      svc_take_due() || service_term());
+}
+
 const char* App::motion_term(bool* idle) const
 {
     if (off_)
@@ -43856,8 +43862,9 @@ const char* App::motion_term(bool* idle) const
     if (saver_.visible(now_))
         return saver_.moving(now_)                                                   ? "saver fade"
                : saver_.turning(now_) || (saver_.np_shown(now_) && np_zooming(now_)) ? "saver change"
-               : saver_.drifting(now_)                                               ? "saver drift"
-                                                                                     : nullptr;
+               : !saver_.drifting(now_)                                              ? nullptr
+               : drift_pulls()                                                       ? "saver change"
+                                                                                     : kTermDrift;
     if (lock_shown_)
         return (lock_.moving(now_) || lock_.committing() || lock_.offset(now_) != lock_.drawn_offset() ||
                 lock_.sheet_alpha(now_) != lock_.drawn_alpha())

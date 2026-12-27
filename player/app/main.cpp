@@ -24207,10 +24207,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         ps = prof::src_begin(prof::Timer);
 #ifdef FD_SCREEN_OFF_IDLE
-        if (input_pass && app.animating() && app.motion_term() && !(low && low->hold()))
+        if (input_pass && app.animating() && app.motion_pulls() && !(low && low->hold()))
             boost.tick(nms, true);
 #else
-        if (input_pass && app.animating() && app.motion_term())
+        if (input_pass && app.animating() && app.motion_pulls())
             boost.tick(nms, true);
 #endif
 #if FD_DEVCTL
@@ -24683,11 +24683,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #ifdef FD_SCREEN_OFF_IDLE
         if constexpr (board::kCpuBoost)
             boost_frame(boost, now_ns() / 1000000, boost.start_held(now_ns() / 1000000, player.start_busy()) || sliced,
-                        drawn, app.move_boost(), term != nullptr && !(low && low->hold()));
+                        drawn, app.move_boost(), App::term_pulls(term) && !(low && low->hold()));
 #else
         if constexpr (board::kCpuBoost)
             boost_frame(boost, now_ns() / 1000000, boost.start_held(now_ns() / 1000000, player.start_busy()) || sliced,
-                        drawn, app.move_boost(), term != nullptr);
+                        drawn, app.move_boost(), App::term_pulls(term));
 #endif
         if constexpr (kGpuFloorOn)
             gpu_floor.tick(now_ns() / 1000000, drawn && !idles && !app.frames_cpu() ? term

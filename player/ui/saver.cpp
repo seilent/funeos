@@ -10343,6 +10343,19 @@ bool Saver::gate(int64_t now) const
     return shown_ && !full_ && !mv_wide_ && !np_shown(now) && !moving(now);
 }
 
+bool Saver::changing(int64_t now) const
+{
+    if (waits_ || changed(now) || searching() || stage(now) != Stage::Scene)
+        return true;
+    for (const Lane& l : ar_.lanes) {
+        fx shift = 0;
+        int64_t dur = 0;
+        if (lane_in(l, now) && (alpha(l, now) < 256 || (entry(l, shift, dur) && now - l.t0 < dur)))
+            return true;
+    }
+    return false;
+}
+
 bool Saver::whooshing(int64_t now) const
 {
     for (const Lane& l : ar_.lanes)

@@ -5300,10 +5300,10 @@ Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Wa
 
 }
 
-Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src)
+Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, DamageList* out)
 {
     Walk pws, nws;
-    return damage_of(prev, next, src, pws, nws, nullptr);
+    return damage_of(prev, next, src, pws, nws, out);
 }
 
 Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, FrameScratch& sc, DamageList* out)

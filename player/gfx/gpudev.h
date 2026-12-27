@@ -122,6 +122,7 @@ public:
     const char* gpu_slot_read(int slot, int buf, int w, int h, std::vector<uint32_t>& out);
     uint32_t gpu_posted_seq() const;
     bool gpu_flats_idle() const;
+    bool gpu_flats_fit(int n) const;
     uint32_t last_flat_seq() const;
     void gpu_flats_lost(std::vector<uint32_t>& out);
     GpuWhy gpu_why() const;

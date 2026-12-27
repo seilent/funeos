@@ -305,6 +305,7 @@ public:
     enum class OpsMode : uint8_t { Shown, Covered, Bare, Held, Ground };
     void step(int64_t now);
     void cover_ahead(int64_t now, bool entering);
+    bool near_stale() const;
     void covers_drop();
     void set_covers_ahead(bool on) { covers_ahead_ = on; }
     void set_rest_whole(bool whole);
@@ -1962,6 +1963,9 @@ private:
         bool drawn = false, shown = false, ask = false, wait = false;
     };
     bool cover_due(const Cover& c) const;
+    bool near_ahead() const;
+    uint32_t near_[2] = {};
+    bool near_on_ = false;
     const Image* cover_img(int j) const;
     struct RingLook {
         fx look = 0, ra = kOne;

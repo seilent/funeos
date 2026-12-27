@@ -933,6 +933,12 @@ bool GpuDevice::gpu_flats_idle() const
     return flat_.empty();
 }
 
+bool GpuDevice::gpu_flats_fit(int n) const
+{
+    auto lk = static_cast<const Presenter&>(*this).scan_lock();
+    return gpu_in_flight() + 1 + n <= (int)kGlInFlight;
+}
+
 uint32_t GpuDevice::last_flat_seq() const
 {
     auto lk = static_cast<const Presenter&>(*this).scan_lock();

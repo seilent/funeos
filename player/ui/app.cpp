@@ -47349,15 +47349,40 @@ const Frame& App::np_snap_ops(bool bare) const
     return *np_bare_fr_;
 }
 
+const GpuLayer* App::np_snap_kept() const
+{
+    const GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
+    bool kept = np_snap_ok_ && np_snap_fr_ && np_.by_ops() && l.painted && l.rows >= l.t.h && !l.owed &&
+                backend_.held(gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver);
+    return kept ? &l : nullptr;
+}
+
 bool App::np_snap_current(bool bare) const
 {
-    if (!np_snap_ok_ || !np_snap_fr_ || !np_.by_ops())
+    const GpuLayer* l = np_snap_kept();
+    if (!l)
         return false;
-    const GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
     const Frame& f = np_snap_ops(bare);
     uint32_t ver = bare || np_.strip_apart() ? np_snap_ver(f) : np_ops_ver_;
-    return l.painted && l.rows >= l.t.h && l.stamp == np_snap_stamp(ver, bare) && !l.owed &&
-           backend_.held(gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver);
+    return l->stamp == np_snap_stamp(ver, bare);
+}
+
+bool App::np_snap_near() const
+{
+    if (np_stage_.snapped || !np_band_owed_.empty() || np_.near_stale())
+        return false;
+    const GpuLayer* l = np_snap_kept();
+    if (!l || (l->stamp & 15u) != np_snap_stamp(0))
+        return false;
+    const Frame& f = np_snap_ops(false);
+    uint32_t ver = np_.strip_apart() ? np_snap_ver(f) : np_ops_ver_;
+    if (np_near_seq_ != np_snap_seq_ || np_near_ver_ != ver) {
+        np_near_seq_ = np_snap_seq_;
+        np_near_ver_ = ver;
+        Rect d = frame_damage(*np_snap_fr_, f, AppSrc(*this, np_rest_src_));
+        np_near_ = (int64_t)(d.x1 - d.x0) * (d.y1 - d.y0) * 16 <= (int64_t)kPortraitW * kPortraitH;
+    }
+    return np_near_;
 }
 
 App::NpOwed App::np_snap_owed() const
@@ -47481,7 +47506,8 @@ bool App::np_snap_step(bool leaving, bool bare)
     if (base && l.stamp == stamp && !l.owed)
         return true;
     AppSrc src(*this, np_rest_src_);
-    Rect d = base ? frame_damage(*np_snap_fr_, f, src) : Rect{};
+    DamageList parts;
+    Rect d = base ? frame_damage(*np_snap_fr_, f, src, &parts) : Rect{};
     if (!base) {
         l.v = mip_view(content_.surface(), nullptr, kScreen, tok::key_layer);
         l.sprite = nullptr;
@@ -47498,7 +47524,7 @@ bool App::np_snap_step(bool leaving, bool bare)
     pull_snap_.d = d;
     np_snap_ok_ = false;
     l.stamp = 0;
-    if (!backend_.snapshot(f, src, gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver, d, !base)) {
+    if (!backend_.snapshot(f, src, gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver, d, !base, base ? &parts : nullptr)) {
         pull_snap_.failed = true;
         l.rows = 0;
         l.painted = false;
@@ -47516,8 +47542,9 @@ bool App::np_snap_step(bool leaving, bool bare)
     np_snap_directs_ = backend_.directs();
     np_snap_seq_ = backend_.snap_seq();
     if (log_frames_on())
-        log_info("funeos: np snap seq %u, leaving %d bare %d, lyrics changing %d\n", np_snap_seq_, (int)leaving,
-                 (int)bare, (int)np_.lyr_changing(now_));
+        log_info("funeos: np snap seq %u, leaving %d bare %d, lyrics changing %d, rows %d to %d in %d\n",
+                 np_snap_seq_, (int)leaving, (int)bare, (int)np_.lyr_changing(now_), backend_.snap_rows().y0,
+                 backend_.snap_rows().y1, backend_.snap_boxes());
     np_snap_id_ = gpu_key((uint16_t)gl::Np, l);
     np_snap_ver_ = l.ver;
     np_rows_owed_.clear();
@@ -48244,7 +48271,7 @@ bool App::np_rest_lag() const
         return nav_held_ || np_ops_owed() || (np_lyric_view() && np_keys_owed()) || bd_stage_owed() ||
                (!off_ &&
                 ((np_.by_ops() && !np_pose_ && !sv_over() && !np_.lyr_changing(now_) && !np_stage_hold() &&
-                  !np_snap_current(np_stage_.snapped)) ||
+                  !np_snap_current(np_stage_.snapped) && !np_snap_near()) ||
                  !np_band_owed_.empty()));
     if (off_ || !np_home_ready())
         return false;

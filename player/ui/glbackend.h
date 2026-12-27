@@ -936,7 +936,7 @@ public:
     bool span_post();
     void pack_near(int key) { pack_hint_ = key; }
     bool snapshot(const Frame& f, const FrameSources& src, int key, uint32_t layer, uint32_t version, Rect damage,
-                  bool ring);
+                  bool ring, const DamageList* parts = nullptr);
     bool snap_held(int key, uint32_t layer, uint32_t version);
     bool snap_carry(int key, uint32_t layer, uint32_t version);
     void snap_drop(int key);
@@ -1037,6 +1037,8 @@ public:
     bool left_out() const { return board::kGlLoss == board::GlLoss::End && due_; }
     void cmd_t(fx t) { cmd_t_ = t; }
     int snap_step() const { return snap_.step; }
+    int snap_boxes() const { return snap_.boxes; }
+    Rect snap_rows() const { return snap_.rows; }
     GpuPost snap_post() const { return snap_.post; }
     uint32_t snap_seq() const { return snap_.seq; }
     uint32_t last_post() const { return posted_seq_; }
@@ -1531,7 +1533,8 @@ private:
     GlHeld held_;
     uint32_t holds_ = 0;
     struct SnapWhy {
-        int step = 0, stale_op = -1;
+        int step = 0, stale_op = -1, boxes = 0;
+        Rect rows;
         GlLowered lw = GlLowered::Ok;
         GlMiss miss;
         bool pool = false;

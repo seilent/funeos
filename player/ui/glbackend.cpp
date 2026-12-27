@@ -889,8 +889,35 @@ void GlBackend::buffers_lost()
             bind(k, 1);
 }
 
+namespace {
+
+int snap_split(Rect damage, const DamageList* parts, Rect box[2])
+{
+    auto area = [](Rect r) { return (int64_t)(r.x1 - r.x0) * (r.y1 - r.y0); };
+    box[0] = damage;
+    if (!parts || parts->whole || damage.empty())
+        return 1;
+    int n = 1;
+    int64_t least = area(damage) / 2;
+    for (int i = 0; i < parts->n; i++) {
+        Rect two[2];
+        for (int k = 0; k < parts->n; k++) {
+            Rect& t = two[parts->r[k].y0 >= parts->r[i].y0];
+            t = t.unite(parts->r[k]);
+        }
+        if (two[0].empty() || two[0].y1 > two[1].y0 || area(two[0]) + area(two[1]) >= least)
+            continue;
+        least = area(two[0]) + area(two[1]);
+        std::copy(two, two + 2, box);
+        n = 2;
+    }
+    return n;
+}
+
+}
+
 bool GlBackend::snapshot(const Frame& f, const FrameSources& src, int key, uint32_t layer, uint32_t version,
-                         Rect damage, bool ring)
+                         Rect damage, bool ring, const DamageList* parts)
 {
     key = snap_twin(key);
     snap_ = SnapWhy{};
@@ -908,42 +935,55 @@ bool GlBackend::snapshot(const Frame& f, const FrameSources& src, int key, uint3
         }
     }
     uint32_t done = p_->gpu_done_seq();
-    int j = -1;
+    int at = damage.empty() ? -1 : table_.cur(key), j = at >= 0 && !table_.buf_sampled(key, at, done) ? at : -1;
     for (int k = 0; k < table_.bufs(key) && j < 0; k++)
         if (!table_.buf_sampled(key, k, done))
             j = k;
+    if (j != at) {
+        damage = {};
+        ring = true;
+    }
+    snap_.rows = damage.empty() ? kScreen : damage;
     snap_.done = done;
     snap_.last = table_.buf_last(key, std::max(j, 0));
     snap_.step = 2;
     if (j < 0)
         return false;
     GpuSlotSize slot = shape(key);
-    GlStale stale;
-    pool_fail_ = false;
-    GlFrameCmd cmd;
-    snap_.step = 3;
-    snap_.lw = gl_lower_into(f, src, src_, cmd, slot.w, slot.h, damage, &stale, &snap_.miss);
-    for (int i = 0; i < f.n && snap_.stale_op < 0; i++)
-        if (stale[(size_t)i])
-            snap_.stale_op = i;
-    snap_.pool = pool_fail_;
-    if (snap_.lw != GlLowered::Ok || stale.any() || pool_fail_)
-        return false;
-    if (ring)
-        table_.ring(key, j, slot.w, slot.h, key == kGpuPageSnapKey);
+    Rect box[2];
+    snap_.boxes = snap_split(damage, parts, box);
+    if (snap_.boxes > 1 && !p_->gpu_flats_fit(snap_.boxes)) {
+        snap_.boxes = 1;
+        box[0] = damage;
+    }
     uint32_t seq = 0;
-    snap_.step = 4;
-    snap_.post = p_->gpu_flatten(cmd, key, j, seq);
-    if (snap_.post != GpuPost::Posted)
-        return false;
+    for (int b = 0; b < snap_.boxes; b++) {
+        GlStale stale;
+        pool_fail_ = false;
+        GlFrameCmd cmd;
+        snap_.step = 3;
+        snap_.lw = gl_lower_into(f, src, src_, cmd, slot.w, slot.h, box[b], &stale, &snap_.miss);
+        for (int i = 0; i < f.n && snap_.stale_op < 0; i++)
+            if (stale[(size_t)i])
+                snap_.stale_op = i;
+        snap_.pool = pool_fail_;
+        if (snap_.lw != GlLowered::Ok || stale.any() || pool_fail_)
+            return false;
+        if (ring)
+            table_.ring(key, j, slot.w, slot.h, key == kGpuPageSnapKey);
+        snap_.step = 4;
+        snap_.post = p_->gpu_flatten(cmd, key, j, seq);
+        if (snap_.post != GpuPost::Posted)
+            return false;
+        pass_note(seq, "flatten", key);
+        table_.flat(key, j, seq, b + 1 < snap_.boxes ? 0 : layer, version);
+#ifndef FD_ALSA
+        if (shot_snap_fn)
+            shot_snap_fn(shot_snap_ctx, cmd, key);
+#endif
+    }
     snap_.step = 5;
     snap_.seq = seq;
-    pass_note(seq, "flatten", key);
-    table_.flat(key, j, seq, layer, version);
-#ifndef FD_ALSA
-    if (shot_snap_fn)
-        shot_snap_fn(shot_snap_ctx, cmd, key);
-#endif
     return true;
 }
 

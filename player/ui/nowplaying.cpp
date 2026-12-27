@@ -6406,11 +6406,14 @@ void NowPlaying::covers(int64_t now)
         }
     int keep = sliding ? held_view_.cover : kept_cover() >= 0 ? kept_cover() : kept_art();
     int n = 0, cap = keep >= 0 ? kCovers - 1 : kCovers;
+    near_on_ = false;
     auto add = [&](uint32_t track, int x, bool shown, bool drawn) {
         if (keep >= 0 && !drawn && track == cover_[keep].track)
             return;
         if (track != kNone && n < cap)
             want[n++] = {track, x, shown, drawn};
+        else if (track != kNone)
+            near_on_ = false;
     };
     if (sliding) {
         int o = fx_round(to_px(slide_offset(now)));
@@ -6423,9 +6426,12 @@ void NowPlaying::covers(int64_t now)
         }
     } else {
         add(shown_.track, ax, true, true);
-        if (covers_ahead_ && player_ && !variant_ && !held_view_.on && shown_.track != kNone) {
-            add(player_->next_track(), ax + w, false, false);
-            add(player_->prev_target(), ax - w, false, false);
+        if (near_ahead()) {
+            near_[0] = player_->next_track();
+            near_[1] = player_->prev_target();
+            near_on_ = true;
+            add(near_[0], ax + w, false, false);
+            add(near_[1], ax - w, false, false);
         }
     }
     Cover was[kCovers];
@@ -6520,6 +6526,16 @@ void NowPlaying::cover_ahead(int64_t now, bool entering)
     }));
     if (due && by_ops() && !drag_.live && drag_.d == 0 && !slide_busy())
         covers(now);
+}
+
+bool NowPlaying::near_ahead() const
+{
+    return covers_ahead_ && player_ && !variant_ && !held_view_.on && shown_.track != kNone;
+}
+
+bool NowPlaying::near_stale() const
+{
+    return near_ahead() && (!near_on_ || player_->next_track() != near_[0] || player_->prev_target() != near_[1]);
 }
 
 bool NowPlaying::cover_due(const Cover& c) const

@@ -618,7 +618,7 @@ void ink_keep(InkCols::Band& b);
 Rect op_bounds(const Op& o);
 int frame_group_end(const Frame& f, int i, int i1);
 bool frame_over_scratch(const Frame& f);
-Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src);
+Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, DamageList* out = nullptr);
 Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, FrameScratch& sc,
                   DamageList* out = nullptr);
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc);

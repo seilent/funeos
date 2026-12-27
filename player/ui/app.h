@@ -5336,6 +5336,8 @@ private:
     const Frame& np_rest_ops() const;
     const Frame& np_snap_ops(bool bare) const;
     bool np_snap_current(bool bare = false) const;
+    bool np_snap_near() const;
+    const GpuLayer* np_snap_kept() const;
     bool np_snap_now(bool bare = false);
     bool np_snap_step(bool leaving = false, bool bare = false);
     struct NpOwed {
@@ -7428,7 +7430,8 @@ private:
     std::unique_ptr<Frame> np_snap_fr_;
     mutable std::unique_ptr<Frame> np_ops_fr_, np_bare_fr_, np_apart_fr_;
     mutable int64_t np_ops_at_ = -1;
-    mutable uint32_t np_ops_gen_ = 0, np_ops_ver_ = 0;
+    mutable uint32_t np_ops_gen_ = 0, np_ops_ver_ = 0, np_near_seq_ = 0, np_near_ver_ = 0;
+    mutable bool np_near_ = false;
     bool np_snap_ok_ = false, shot_np_nosnap_ = false;
     uint32_t np_snap_directs_ = 0, np_snap_seq_ = 0, np_snap_id_ = 0, np_snap_ver_ = 0;
     struct PullSnap {

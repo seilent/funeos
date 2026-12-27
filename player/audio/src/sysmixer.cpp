@@ -12,6 +12,8 @@ namespace fa {
 
 namespace {
 
+constexpr int kPowerTries = 10, kPowerStepUs = 100000;
+
 int read_attr(int fd)
 {
     char b[16] = {};
@@ -123,7 +125,9 @@ bool SysMixer::power_on()
     if (!ok_ || (*fd::board::kCodecGain && !put(AttrGain, 1)))
         return false;
     int p = read_attr(fd_[AttrPower]);
-    if (p == 0) {
+    for (int n = 0; p == 0 && n <= kPowerTries; n++) {
+        if (n)
+            usleep(kPowerStepUs);
         on_ = false;
         set_[AttrPower] = -1;
         if (!put(AttrPower, 1))
@@ -131,8 +135,8 @@ bool SysMixer::power_on()
         p = read_attr(fd_[AttrPower]);
     }
     if (p != 1)
-        fprintf(stderr, "funeos: codec %s/%s reads %d, not powered on\n", fd::board::kCodecSys,
-                fd::board::kCodecPower, p);
+        fprintf(stderr, "funeos: codec %s/%s reads %d, not powered on after %d ms\n", fd::board::kCodecSys,
+                fd::board::kCodecPower, p, p ? 0 : kPowerTries * kPowerStepUs / 1000);
     return p == 1 && powered();
 }
 

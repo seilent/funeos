@@ -140,6 +140,7 @@ constexpr bool kStyleTail = false;
 constexpr ColorScheme kStyleScheme = ColorScheme::Teal;
 constexpr bool kStyleDynamic = false;
 constexpr bool kRescue = false;
+constexpr bool kRescueMenu = true;
 constexpr int kRescueKey = KEY_PLAYPAUSE;
 constexpr const char* kRescueKeyDev = "gpio-keys";
 constexpr LogCopy kLogCopy = LogCopy::Datafw;

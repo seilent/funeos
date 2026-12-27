@@ -143,7 +143,7 @@ trait kStyleTail 0
 trait kStyleScheme Teal
 trait kStyleDynamic 0
 trait kRescue 0
-trait kRescueMenu 0
+trait kRescueMenu 1
 trait kRescueKey 164
 trait kRescueKeyDev "gpio-keys"
 trait kLogCopy Datafw
@@ -425,7 +425,7 @@ pred net 0
 pred panelgamma 0
 pred pkg 1
 pred reader 0
-pred rescue 0
+pred rescue 1
 pred rk 0
 pred screenoffidle 0
 pred setup 0

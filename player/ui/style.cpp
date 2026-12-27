@@ -8555,7 +8555,10 @@ void Style::write_cells()
         }
         cl.rows = r.y1 < box.y1 ? r.y1 - box.y0 : 0;
         c.set_clip(r);
-        c.blit_bilinear(*img, Rect64{box.x0 * 64, box.y0 * 64, box.x1 * 64, box.y1 * 64}, 256);
+        if (img->w == box.x1 - box.x0 && img->h == box.y1 - box.y0)
+            c.blit(*img, box.x0, box.y0);
+        else
+            c.blit_bilinear(*img, Rect64{box.x0 * 64, box.y0 * 64, box.x1 * 64, box.y1 * 64}, 256);
         if ((i >= kCellHero || cl.photo) && !cl.card)
             cl.lost = false;
         cl.ver = cl.art && !cl.owed ? cl.ver : art_gen_ + 1;

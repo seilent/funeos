@@ -594,7 +594,7 @@ formats_out() {
     g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers "${board_flags[@]}" -o "$out/gen/funeos-formats" \
         "$here/tools/formats.cpp" &&
         "$out/gen/funeos-formats" > "$out/formats.tmp" || { echo "build.sh: $out/formats not written" >&2; exit 1; }
-    local n v bk names
+    local n v bk names cards mark file
     bk=$("$repo/build/lib/trait.sh" "$board" kBackend) || { echo "build.sh: no kBackend for $out/formats" >&2; exit 1; }
     if [[ $bk == Gl ]]; then
         for n in kGlId kGlVersion kGlLibDir kGlLoader; do
@@ -611,6 +611,11 @@ formats_out() {
         [[ $n == kIfaces ]] || grep -q "^$n " "$out/formats.tmp" ||
             { echo "build.sh: $n in core/ifaces.h has no kIfaces row" >&2; exit 1; }
     done
+    cards=$(sed -n '/^const char\* const kCardFiles\[/,/;$/p' "$here/lib/cards.cpp")
+    while read -r n v mark file; do
+        [[ $mark != player || $cards == *"\"$file\""* ]] ||
+            { echo "build.sh: $n is marked player only for $file, which is no card file" >&2; exit 1; }
+    done < "$out/formats.tmp"
     mv -f "$out/formats.tmp" "$out/formats" || { echo "build.sh: $out/formats not written" >&2; exit 1; }
 }
 

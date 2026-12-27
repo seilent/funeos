@@ -92,17 +92,22 @@ struct IfaceRow {
     const char* bytes;
     size_t size;
     uint64_t value;
+    const char* player_file;
 };
 
 template <size_t N>
-constexpr IfaceRow iface_row(const char* name, const char (&v)[N])
+constexpr IfaceRow iface_row(const char* name, const char (&v)[N], const char* player_file)
 {
-    return {name, v, N, 0};
+    return {name, v, N, 0, player_file};
 }
 
-constexpr IfaceRow iface_row(const char* name, uint64_t v) { return {name, nullptr, 0, v}; }
+constexpr IfaceRow iface_row(const char* name, uint64_t v, const char* player_file)
+{
+    return {name, nullptr, 0, v, player_file};
+}
 
-#define FD_IFACE(n) iface_row(#n, n)
+#define FD_IFACE(n) iface_row(#n, n, "")
+#define FD_IFACE_PLAYER(n, file) iface_row(#n, n, file)
 
 constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kLibVersion),
@@ -188,5 +193,6 @@ constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kStageReserve),
 };
 #undef FD_IFACE
+#undef FD_IFACE_PLAYER
 
 }

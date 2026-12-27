@@ -13339,6 +13339,12 @@ bool Style::album_text(const Side& sd, std::string& title, std::string& artist, 
             third += ", " + len;
         return true;
     }
+    if (const ShelfBook* b = (Screen)sd.screen == Screen::Album ? sd.lib.epub(sd.item) : nullptr) {
+        title = b->title;
+        artist = b->creator.empty() ? "Unknown author" : b->creator;
+        third = "EPUB";
+        return true;
+    }
     if ((Screen)sd.screen != Screen::Album || !s || sd.item >= s->albums())
         return false;
     const LibAlbum& al = s->album(sd.item);

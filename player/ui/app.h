@@ -3382,6 +3382,7 @@ private:
     void style_page_start(bool shuffle, int64_t now);
     void style_ctl_feed();
     void style_ctl(int64_t now);
+    void style_read(int64_t now);
     void style_page_play(int64_t now) { style_page_start(false, now); }
     void style_page_shuffle(int64_t now) { style_page_start(true, now); }
     void style_menu_feed();
@@ -3478,7 +3479,7 @@ private:
     void contents_tick(int64_t now, bool moving);
     void read_go(int64_t ask);
     bool epub_sheet(uint32_t album, SheetAsk& a) const;
-    void epub_sheet_pick(const std::string& verb, int64_t now);
+    void epub_open(uint64_t key, const std::string& verb, int64_t now);
     bool render_read(Canvas& c);
     Rect update_read(Canvas& c, int64_t now);
     bool read_dots(int64_t now) const;
@@ -9100,6 +9101,9 @@ private:
     uint64_t read_key_ = 0;
     int64_t read_ask_ = kReadIdle;
     bool contents_gone_ = false, read_toc_ = false;
+    std::shared_ptr<const BookGrid> style_grid_;
+    std::shared_ptr<const Snapshot> style_grid_lib_;
+    std::shared_ptr<const BookToc> style_toc_;
     SvcSend* svc_send_ = nullptr;
     SvcArt* svc_art_ = nullptr;
     const SvcHistory* svc_hist_ = nullptr;

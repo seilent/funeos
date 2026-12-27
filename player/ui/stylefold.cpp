@@ -34,6 +34,8 @@ uint32_t Style::ctl_mask(const Side& sd) const
         return s && sd.screen == (int)Screen::Songs && s->music_tracks() ? 1u << kCtlShuffle : 0;
     switch ((Screen)sd.screen) {
     case Screen::Album:
+        if (shelf_album(sd.item))
+            return sd.lib.epub(sd.item) ? 1u << kCtlPlay : 0;
         if (sd.item >= s->albums() || !s->album(sd.item).count)
             return 0;
         return s->book_album(sd.item) ? all & ~(1u << kCtlShuffle) : all;
@@ -59,7 +61,7 @@ int Style::ctl_lit(const Side& sd) const
     const Snapshot* s = sd.lib.snap.get();
     if (sd.screen == (int)Screen::Songs)
         return ctl_feed_.library && ctl_feed_.shuffle ? kCtlShuffle : -1;
-    Thing t = sd.screen == (int)Screen::Album          ? s && s->book_album(sd.item) ? Thing::Book : Thing::Album
+    Thing t = sd.screen == (int)Screen::Album          ? s && !shelf_album(sd.item) && s->book_album(sd.item) ? Thing::Book : Thing::Album
               : sd.screen == (int)Screen::Playlist     ? Thing::List
               : sd.screen == (int)Screen::ArtistAlbums ? Thing::Artist
               : sd.screen == (int)Screen::GenreAlbums  ? Thing::Genre

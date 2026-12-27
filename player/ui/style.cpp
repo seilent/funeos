@@ -103,8 +103,10 @@ int entries(const Lib& l, Screen screen, uint32_t item)
     case Screen::Playlists:
         return l.lists ? (int)l.lists->lists.size() : 0;
     case Screen::Audiobooks:
-        return (int)(s->albums() - s->music_albums());
+        return l.books ? (int)l.books->ids.size() : 0;
     case Screen::Album:
+        if (shelf_album(item))
+            return l.toc_of(item) ? (int)l.toc_of(item)->rows.size() : 0;
         return item < s->albums() ? (int)s->album(item).count : 0;
     case Screen::GenreAlbums:
         return l.genres && item < l.genres->rows.size() ? (int)l.genres->albums[item].size() : 0;
@@ -124,7 +126,7 @@ bool same_status(const Status& a, const Status& b)
 bool same_lib(const Lib& a, const Lib& b)
 {
     return a.snap == b.snap && a.artists == b.artists && a.folders == b.folders && a.lists == b.lists &&
-           a.genres == b.genres;
+           a.genres == b.genres && a.books == b.books && a.toc == b.toc;
 }
 
 bool same_lines(const Now& a, const Now& b)
@@ -1365,6 +1367,14 @@ bool Style::books_held() const
         return e.screen == Screen::Audiobooks ||
                (e.screen == Screen::Album && s && e.item < s->albums() && s->book_album(e.item));
     });
+}
+
+uint32_t Style::epub_held() const
+{
+    for (const Entry& e : stack_)
+        if (e.screen == Screen::Album && shelf_album(e.item))
+            return e.item;
+    return kNone;
 }
 
 void Style::set_books(std::vector<BookPlace> b)
@@ -5149,8 +5159,8 @@ bool Style::hold_take(bool live, int64_t now, Verbs& out)
     case Screen::Songs:
     case Screen::Album:
     case Screen::Playlist:
-        out.thing = Thing::Song;
-        out.id = it.track;
+        out.thing = shelf_album(it.track) ? Thing::Album : Thing::Song;
+        out.id = shelf_album(it.track) ? sd.item : it.track;
         break;
     case Screen::Folders:
         if (it.tracked) {
@@ -5643,6 +5653,8 @@ uint64_t Style::key_of(Screen s, uint32_t item) const
         return 0;
     switch (s) {
     case Screen::Album:
+        if (const ShelfBook* b = lib_.epub(item))
+            return b->key;
         return item < sn->albums() ? album_key(*sn, item) : 0;
     case Screen::ArtistAlbums:
         return artist_row(*sn, lib_.artists.get(), item) ? artist_key(*sn, item) : 0;
@@ -5684,7 +5696,7 @@ uint32_t Style::item_of(Screen s, uint64_t key) const
         for (uint32_t i = 0; i < sn->albums(); i++)
             if (album_key(*sn, i) == key)
                 return i;
-        return kNone;
+        return lib_.books && lib_.books->shelf ? lib_.books->shelf->find(key) : kNone;
     case Screen::ArtistAlbums:
         return artist_of_key(*sn, lib_.artists.get(), key);
     case Screen::GenreAlbums:
@@ -6143,7 +6155,13 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
         break;
     }
     case Screen::Audiobooks: {
-        uint32_t a = s->album_order(s->music_albums() + i);
+        uint32_t a = l.books->ids[i];
+        if (const ShelfBook* b = l.epub(a)) {
+            out.title = b->title;
+            out.sub = shelf_sub(*b);
+            out.album = a;
+            break;
+        }
         const LibAlbum& al = s->album(a);
         out.title = s->str(al.title);
         out.sub = al.count ? s->str(s->track(s->album_track(al.first)).artist) : "";
@@ -6157,6 +6175,13 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
         break;
     }
     case Screen::Album: {
+        if (const BookToc* toc = l.toc_of(sd.item)) {
+            out.tracked = true;
+            out.number = std::to_string(i + 1);
+            out.title = toc->label(i);
+            out.track = kShelfAlbum | i;
+            break;
+        }
         const LibAlbum& al = s->album(sd.item);
         uint32_t t = s->album_track(al.first + i);
         uint16_t no = s->track(t).track_no;
@@ -7295,6 +7320,10 @@ Act Style::event(const Event& e, int64_t now)
         }
         break;
     case Screen::Album:
+        if (!shelf_album(sd.item))
+            break;
+        act_row_ = t.n;
+        return Act::Read;
     case Screen::Playlist:
     case Screen::Songs:
         break;
@@ -7719,7 +7748,7 @@ int Style::row_letter(const Side& sd, uint32_t i) const
     case Screen::Albums:
         return s.album(s.album_order(i)).section;
     case Screen::Audiobooks:
-        return s.album(s.album_order(s.music_albums() + i)).section;
+        return l.books->sections[i];
     case Screen::GenreAlbums:
         return s.album(l.genres->albums[sd.item][i]).section;
     case Screen::Artists: {

@@ -25692,7 +25692,13 @@ void App::style_feed(int64_t now)
         };
         std::shared_ptr<const Snapshot> snap = hub_.library();
         style_.set_scan(hub_.scanning());
-        style_.set_lib({snap, artist_list(), hub_.folders(), shown_lists_, genres(snap)});
+        std::shared_ptr<const ShelfList> shelf = books_on() ? shelf_ : nullptr;
+        if (snap && (!style_grid_ || style_grid_lib_ != snap || style_grid_->shelf != shelf)) {
+            style_grid_ = book_grid(*snap, shelf);
+            style_grid_lib_ = snap;
+        }
+        style_.set_lib({snap, artist_list(), hub_.folders(), shown_lists_, genres(snap), snap ? style_grid_ : nullptr,
+                        style_toc_});
         style_books_feed(snap);
         style::Status& st = style_status_;
         put(st.clock, clock_text());
@@ -26100,6 +26106,17 @@ void App::style_ctl_feed()
     }
 }
 
+void App::style_read(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        size_t row = (size_t)style_.act_row();
+        const ShelfBook* b = contents_book();
+        log_info("funeos: style read row %zu at %lld\n", row, (long long)now);
+        if (b && style_toc_ && style_toc_->key == b->key && row < style_toc_->rows.size())
+            read_go(style_toc_->rows[row].spine);
+    }
+}
+
 void App::style_ctl(int64_t now)
 {
     if constexpr (board::kStyleUi) {
@@ -26114,6 +26131,10 @@ void App::style_ctl(int64_t now)
             uint32_t start = draw_start(lib->music_tracks(), now);
             style_.ask_play({style::Screen::Home, lib->song_order(start), start, true});
             style_play(now);
+            return;
+        }
+        if (shelf_album(style_.page_item()) && style_.page() == style::Screen::Album) {
+            read_go(kReadRing);
             return;
         }
         style::Verbs v;
@@ -27342,6 +27363,8 @@ void App::style_act(style::Act a, int64_t now)
         }
         if (a == style::Act::Play)
             style_play(now);
+        else if (a == style::Act::Read)
+            style_read(now);
         else if (a == style::Act::Verb)
             style_verb_act(now);
         else if (a == style::Act::Menu)
@@ -29858,6 +29881,12 @@ bool App::style_verbs(style::Verbs& v)
     v.n = 0;
     if (!lib || !style_verbs_live(v))
         return false;
+    if (v.thing == T::Album && shelf_album(v.id)) {
+        v.verb[v.n++] = VerbK::Play;
+        v.verb[v.n++] = VerbK::More;
+        v.pins = v.pinned = false;
+        return v.lib.epub(v.id) != nullptr;
+    }
     if (v.thing == T::Album && v.id < lib->albums() && lib_book(lib.get(), v.id))
         v.thing = T::Book;
     if (v.thing == T::Song && v.id < lib->tracks() && lib->track(v.id).kind &&
@@ -29927,6 +29956,10 @@ bool App::style_verb_play(const style::Verbs& v, VerbK k, int64_t now)
     if constexpr (board::kStyleUi) {
         using T = style::Thing;
         std::shared_ptr<const Snapshot> lib = hub_.library();
+        if (const ShelfBook* b = v.thing == T::Album ? v.lib.epub(v.id) : nullptr) {
+            epub_open(b->key, "read", now);
+            return true;
+        }
         PlayReq req;
         req.intent = PlayIntent::InOrder;
         req.tracks = style_verb_tracks(v, req.origin);
@@ -29988,6 +30021,8 @@ bool App::style_more_ask(const style::Verbs& v, bool own, bool row, SheetAsk& a)
     using T = style::Thing;
     std::shared_ptr<const Snapshot> lib = hub_.library();
     SheetTarget& t = a.t;
+    if (v.thing == T::Album && shelf_album(v.id))
+        return epub_sheet(v.id, a);
     std::string origin;
     std::vector<uint32_t> tracks = style_verb_tracks(v, origin);
     if (!lib || (tracks.empty() && (v.thing != T::List || origin.empty())))
@@ -30108,6 +30143,12 @@ bool App::style_more_act(const std::string& verb, int64_t now)
     }
     if (sheet_.pick)
         return false;
+    if (sheet_.epub) {
+        uint64_t key = sheet_.epub;
+        close_overlay(now);
+        epub_open(key, verb, now);
+        return true;
+    }
     bool on = verb == "pin to quickplay";
     if (on || verb == "unpin from quickplay") {
         toast_.show(now, !style_verb_pin(more_, on) ? "pins full" : on ? "pinned" : "unpinned", "");
@@ -30862,14 +30903,14 @@ bool App::epub_sheet(uint32_t album, SheetAsk& a) const
     a.t.title = b->title;
     a.t.epub = b->key;
     a.verbs = {"read", "start over"};
-    if (style_on() || top() != PageId::Album)
+    if (!style_on() && top() != PageId::Album)
         a.verbs.push_back("contents");
     return true;
 }
 
-void App::epub_sheet_pick(const std::string& verb, int64_t now)
+void App::epub_open(uint64_t key, const std::string& verb, int64_t now)
 {
-    uint32_t album = shelf_ ? shelf_->find(sheet_.epub) : kNone;
+    uint32_t album = shelf_ ? shelf_->find(key) : kNone;
     if (album == kNone || verb.empty())
         return;
     const ShelfBook& b = *shelf_->of(album);
@@ -30909,7 +30950,12 @@ void App::shelf_tick(int64_t now)
 
 const ShelfBook* App::contents_book() const
 {
-    if (!shelf_ || !books_on() || style_on() || !in_stack(PageId::Album))
+    if (!shelf_ || !books_on())
+        return nullptr;
+    if constexpr (board::kStyleUi)
+        if (style_on())
+            return shelf_->of(style_.epub_held());
+    if (!in_stack(PageId::Album))
         return nullptr;
     return shelf_->of(album_.album());
 }
@@ -30947,6 +30993,7 @@ void App::contents_tick(int64_t now, bool moving)
             t->key = read_key_;
             read_.toc(*t);
             read_toc_ = true;
+            style_toc_ = t;
             album_.set_toc(std::move(t), now);
         }
         if (read_ask_ != kReadIdle && !reading)
@@ -33851,8 +33898,9 @@ void App::accept_menu(int64_t now, bool knob)
         int i = menu_.focus();
         std::string verb = i >= 0 && i < (int)sheet_verbs_.size() ? sheet_verbs_[(size_t)i] : std::string();
         if (verb != "contents") {
+            uint64_t key = sheet_.epub;
             close_overlay(now);
-            epub_sheet_pick(verb, now);
+            epub_open(key, verb, now);
             return;
         }
     }

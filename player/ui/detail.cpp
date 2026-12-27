@@ -266,6 +266,7 @@ void TrackRows::fill(int row, Row& out) const
     if (toc) {
         out.kind = Row::Item;
         out.lib_sub = true;
+        out.number = std::to_string(row + 1);
         out.primary = toc->label((size_t)row);
         return;
     }

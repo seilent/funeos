@@ -18,6 +18,7 @@
 #include "../gfx/font.h"
 #include "../lib/index.h"
 #include "../lib/section.h"
+#include "../lib/shelf.h"
 #include "frame.h"
 #include "pageid.h"
 #include "palette.h"
@@ -510,6 +511,15 @@ struct Lib {
     std::shared_ptr<const Folders> folders;
     std::shared_ptr<const PlaylistSet> lists;
     std::shared_ptr<const GenreList> genres;
+    std::shared_ptr<const BookGrid> books;
+    std::shared_ptr<const BookToc> toc;
+
+    const ShelfBook* epub(uint32_t item) const { return books && books->shelf ? books->shelf->of(item) : nullptr; }
+    const BookToc* toc_of(uint32_t item) const
+    {
+        const ShelfBook* b = epub(item);
+        return b && toc && toc->key == b->key ? toc.get() : nullptr;
+    }
 };
 
 struct NextRow {
@@ -894,6 +904,7 @@ enum class Act : uint8_t {
     None,
     Ctl,
     Play,
+    Read,
     Left,
     Settings,
     Home,
@@ -1511,6 +1522,7 @@ public:
     void enter_pivot(int p);
     bool holds(PageId id) const { return depth_of(id) < depth(); }
     bool holds(Screen s) const;
+    uint32_t epub_held() const;
     bool tops(PageId id) const { return stack_.back().shared && stack_.back().page == id; }
     PageId page_top() const { return stack_.back().page; }
     bool page_rest() const { return fed_entry(stack_.back()) && top_rest() && !viewing(); }
@@ -4247,6 +4259,7 @@ struct NoStyle {
     void enter_pivot(int p);
     bool holds(PageId id) const;
     bool holds(Screen s) const;
+    uint32_t epub_held() const;
     bool tops(PageId id) const;
     PageId page_top() const;
     bool page_rest() const;

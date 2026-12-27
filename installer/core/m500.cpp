@@ -16,7 +16,8 @@ namespace fd::inst {
 
 namespace {
 
-constexpr uint64_t kPollMs = 2000, kTickMs = 2000, kMb = 1000000, kLeaveMs = 15000, kWindowMs = 60000;
+constexpr uint64_t kPollMs = 2000, kTickMs = 2000, kMb = 1000000, kLeaveMs = 15000, kWindowMs = 60000,
+                   kPulledMs = 10000;
 constexpr uint64_t kBackBoundMs = 60000, kBootBoundMs = 600000, kApplyBoundMs = 900000, kReadyMs = 300000;
 constexpr uint64_t kSeqMs = 40000;
 constexpr size_t kChunk = 4 * kSyncDataMax;
@@ -1268,12 +1269,15 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
     bool ran = sh(a, cmd + " && df -Pk " + quoted(dir), out, rc);
     std::vector<std::string> rows = lines_of(out);
     std::istringstream last(rows.empty() ? "" : rows.back());
+    auto pulled = [&](bool failed) {
+        return lost() || (failed && !io_.ui.cancelled() && gone(s.dev.id, kPulledMs, s.kind) && !io_.ui.cancelled());
+    };
     std::string fs, blocks, used, avail;
     uint64_t kb = 0;
     if (!ran || rc != 0 || !(last >> fs >> blocks >> used >> avail) || !fb_number(avail, kb))
-        return lost() ? reconnect()
-                      : fail("The free space on the player did not read (" +
-                             (!ran ? a.error() : "exit " + std::to_string(rc)) + ").");
+        return pulled(!ran) ? reconnect()
+                            : fail("The free space on the player did not read (" +
+                                   (!ran ? a.error() : "exit " + std::to_string(rc)) + ").");
     const UptEntry* tree = r.entry("rootfs");
     if (!tree)
         return told(Outcome::Failed, "release", fill(kA30ReleaseBad, {r.upt, "no entry rootfs", rerun_word()}),
@@ -1304,7 +1308,7 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
             done += n;
             tick(kM500Checking);
         });
-    if (lost())
+    if (pulled(!ran))
         return reconnect();
     if (!why.empty() && io_.ui.cancelled())
         return cancelled();
@@ -1321,7 +1325,7 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
               quoted(apply + ".tmp") + " " + quoted(apply) + " && sync";
         ran = sh(a, cmd, out, rc);
     }
-    if (lost())
+    if (pulled(!why.empty()))
         return reconnect();
     if (!ran || rc != 0)
         return m5_stop("copy", fill(kM500NotCopied, {!ran ? a.error() : "exit " + std::to_string(rc),
@@ -1340,6 +1344,8 @@ bool Flow::m5_armed(Adb& a)
     std::string held = sh_text(a, "rm -f " + quoted(dir + "/result") + " " + quoted(dir + "/result.seen") + " " +
                                       quoted(dir + "/tries") + " " + quoted(dir + "/tries.tmp") + " && cat " +
                                       quoted(dir + "/apply"));
+    if (!ran && io_.ui.cancelled())
+        return cancelled();
     SyncStat st;
     bool there = held == rec && a.sync_start() && a.stat(dir + "/" + kM500Board.file, st) &&
                  (st.mode & 0170000) == 0100000 && st.size == (uint32_t)m5_.rel.size;

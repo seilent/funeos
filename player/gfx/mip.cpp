@@ -860,6 +860,7 @@ MipScratch::MipScratch()
     cols.reserve(kMaxDim + 2);
     runs.reserve(kMaxDim + 2);
     idx.reserve(kMaxDim + 2);
+    step.reserve(kMaxDim + 2);
     tap.reserve(kMaxDim + 2);
     first.reserve(2 * kMaxDim + 2);
 }
@@ -1480,6 +1481,65 @@ int mip_tint(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Proje
     return used(l, level);
 }
 
+template <class F, class L, class M>
+void menu_near(const MipViewT<F>& lv, const SurfaceT<F, L>& dst, Rect o, int la, int lb, bool copy, typename F::T keep,
+               M mo, MipScratch& sc)
+{
+    using T = typename F::T;
+    if (la >= lb)
+        return;
+    int w = o.x1 - o.x0, sh = lv.shift;
+    sc.step.resize((size_t)w);
+    sc.runs.clear();
+    for (int x = la; x < lb; x++) {
+        const MipCol& c = sc.cols[x - o.x0];
+        sc.step[x - o.x0] = {c.a, c.inc};
+        if (sc.runs.empty() || sc.runs.back().s != c.bx0)
+            sc.runs.push_back({x, 0, c.bx0});
+        sc.runs.back().n++;
+    }
+    const MipStep* st = sc.step.data() - o.x0;
+    const int* ci = sc.idx.data() - o.x0;
+    const MipRun* re = sc.runs.data() + sc.runs.size();
+    for (int y = o.y0; y < o.y1; y++) {
+        T* d = dst.row(y);
+        int dy = y - o.y0;
+        auto tap = [&](int x) { return near_a(st[x].a + st[x].inc * dy, sh); };
+        const MipRun* r = sc.runs.data();
+        int je = tap(lb - 1);
+        for (int x = la, xe; x < lb; x = xe) {
+            int j = tap(x);
+            xe = lb;
+            if (j != je) {
+                int lo = x + 1, hi = lb - 1;
+                while (lo < hi) {
+                    int m = (lo + hi) / 2;
+                    if (tap(m) == j)
+                        lo = m + 1;
+                    else
+                        hi = m;
+                }
+                xe = lo;
+            }
+            while (r->x + r->n <= x)
+                r++;
+            if (j < lv.r.y0 || j >= lv.r.y1)
+                continue;
+            const T* p = lv.v + (size_t)(j - lv.oy) * lv.stride;
+            const uint8_t* f = block_row(lv, j);
+            for (const MipRun* b = r; b < re && b->x < xe; b++) {
+                if (block_at(lv, f, b->s) == kMipEmpty)
+                    continue;
+                int x0 = std::max(b->x, x), x1 = std::min(b->x + b->n, xe);
+                for (int xx = x0; xx < x1; xx++) {
+                    T v = p[ci[xx]] & keep;
+                    d[xx] = copy ? v : mo(v);
+                }
+            }
+        }
+    }
+}
+
 template <class F, class L>
 int mip_menu(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Projection& pr, int a, MipForm form,
              int level, MipScratch& sc, Rect busy, Rect clip, uint8_t* mask)
@@ -1540,6 +1600,7 @@ int mip_menu(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Proje
         }
     };
     const MipCol* cols = sc.cols.data();
+    bool copy = a >= kMipOpaque<F>;
     int ry0 = lv.r.y0, ry1 = lv.r.y1;
     int la = o.x1, lb = o.x0;
     for (int x = o.x0; x < o.x1; x++)
@@ -1547,6 +1608,10 @@ int mip_menu(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Proje
             la = std::min(la, x);
             lb = x + 1;
         }
+    if (near && busy.empty()) {
+        menu_near(lv, dst, o, la, lb, copy, keep, mo, sc);
+        return used(l, level);
+    }
     auto slow = [&](T* d, int x, const MipCol& c, int ty) {
         int i = c.t >> 5, j = ty >> 5;
         uint8_t g00 = flag(lv, i, j), g11 = flag(lv, i + 1, j + 1);
@@ -1564,7 +1629,6 @@ int mip_menu(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Proje
                 return false;
         return true;
     };
-    bool copy = a >= kMipOpaque<F>;
     auto full_span = [&](const uint8_t* f0, const uint8_t* f1, int b0, int b1) {
         if (!copy || !lv.blocks)
             return false;

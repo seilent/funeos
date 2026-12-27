@@ -116,6 +116,10 @@ struct MipCol {
     bool live = false, in = false;
 };
 
+struct MipStep {
+    MipAcc a, inc;
+};
+
 struct MipRun {
     int x = 0, n = 0, s = 0;
 };
@@ -124,6 +128,7 @@ struct MipScratch {
     std::vector<MipCol> cols;
     std::vector<MipRun> runs;
     std::vector<int> idx;
+    std::vector<MipStep> step;
     std::vector<int16_t> tap, first;
 
     MipScratch();

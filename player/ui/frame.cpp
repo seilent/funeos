@@ -4236,7 +4236,8 @@ size_t FrameScratch::bytes() const
     n += held ? sizeof(HeldGroup) : 0;
     if (mip)
         n += mip->cols.capacity() * sizeof(MipCol) + mip->runs.capacity() * sizeof(MipRun) +
-             mip->idx.capacity() * sizeof(int) + (mip->tap.capacity() + mip->first.capacity()) * sizeof(int16_t);
+             mip->idx.capacity() * sizeof(int) + mip->step.capacity() * sizeof(MipStep) +
+             (mip->tap.capacity() + mip->first.capacity()) * sizeof(int16_t);
     if (lin)
         n += lin->bytes();
     if (mv_rows)

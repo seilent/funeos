@@ -677,6 +677,7 @@ int values()
     macro("FD_PREFETCH", FD_STR(FD_PREFETCH));
     macro("FD_READER", FD_STR(FD_READER));
     macro("FD_SONYFX", FD_STR(FD_SONYFX));
+    macro("FD_WEB", FD_STR(FD_WEB));
     printf("type Pix %zu\n", sizeof(Pix));
     printf("type Presenter %s\n", type_name<Presenter>().c_str());
     printf("type Backend %s\n", type_name<Backend>().c_str());
@@ -712,6 +713,7 @@ int values()
     pred("sonyfx", board::kFxId > 0);
     pred("spans", board::kGlUpSpans > 0);
     pred("styleui", board::kStyleUi);
+    pred("web", !strcmp(FD_STR(FD_WEB), "1"));
     return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;
 }
 #endif

@@ -1408,6 +1408,10 @@ void WebCards::close_fat(bool held)
         st->fat = -1;
         st->drop_part();
         st->loaded = false;
+        if constexpr (!board::kHasWifi) {
+            std::lock_guard<std::mutex> l(st->maps->mu);
+            st->maps->map.reset();
+        }
         if (held) {
             st->stop_copy();
             st->mine.clear();

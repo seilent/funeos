@@ -25,7 +25,7 @@ with open(os.path.join(root, "bin/busybox"), "rb") as f:
     applets = applet_table(f.read())
 if not applets:
     sys.exit("static: no applet table in bin/busybox")
-for a in ("linuxrc", "init", "sh", "mdev", "mkdosfs"):
+for a in ("linuxrc", "init", "sh", "mdev", "mkdosfs", "udhcpd", "ip"):
     if a not in applets:
         bad.append(f"bin/busybox: no {a} applet")
 for base, dirs, files in os.walk(root):

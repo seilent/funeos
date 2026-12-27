@@ -8,6 +8,7 @@ ovl=/work/overlay
 leb=126976
 max_lebs=480
 fsck_dir=/usr/lib/funeos/fsck
+web_dir=/usr/libexec/funeos-web
 declare -A stage_names=([UBOOT.BIN]=uboot.bin [VERSION.TXT]=version.txt [_GITIGNO.]=.gitignore)
 
 die() {
@@ -106,6 +107,7 @@ apply_overlay() {
             if [[ ! -d $d ]]; then
                 mode=775
                 [[ ${d#"$stage"} == "$fsck_dir" ]] && mode=111
+                [[ ${d#"$stage"} == "$web_dir" ]] && mode=755
                 mkdir "$d"
                 chmod "$mode" "$d"
                 echo ".${d#"$stage"} d $mode $from" >> "$manifest"
@@ -118,7 +120,7 @@ apply_overlay() {
             echo "./$p l 777 $from" >> "$manifest"
         elif [[ -x $ovl/$from/$p ]]; then
             mode=775
-            [[ $p == usr/bin/funeos || /$p == "$fsck_dir"/* ]] && mode=755
+            [[ $p == usr/bin/funeos || $p == bin/busybox || /$p == "$fsck_dir"/* || /$p == "$web_dir"/* ]] && mode=755
             chmod "$mode" "$stage/$p"
             echo "./$p f $mode $from" >> "$manifest"
         else
@@ -182,16 +184,43 @@ mdevseq_check() {
         die "$s in etc/init.d of $2 makes /dev/mdev.seq after $h sets /sbin/mdev as the hotplug helper"
 }
 
+account_check() {
+    local root=$1 n=$2 id
+    id=$(sed -n "s/^$n:x:\([1-9][0-9]*\):\1:$n:\/:\/bin\/false\$/\1/p" "$root/etc/passwd")
+    [[ $id =~ ^[0-9]+$ ]] && grep -qx "$n:x:$id:" "$root/etc/group" || die "no $n user and group in $3"
+    [[ $id == "$("$src/build/lib/trait.sh" ap80 "$4")" ]] || die "the $n account of $3 is $id, not $4 of the ap80 board facts"
+    [[ $(cat "$root/etc/passwd" "$root/etc/group" | awk -F: -v id="$id" '$3 == id' | wc -l) == 2 ]] ||
+        die "id $id is used more than once in /etc/passwd or /etc/group of $3"
+    echo "$id"
+}
+
+web_check() {
+    local root=$1 x=$1$web_dir/funeos-web o=${FUNEOS_PLAYER_OUT:-$src/player/out} w=$1/usr/share/funeos/web wid did n h p rows
+    [[ $(stat -c '%u %g %a' "$root$web_dir" "$x" "$root/bin/busybox") == "0 0 755"$'\n'"0 0 755"$'\n'"0 0 755" ]] ||
+        die "$web_dir, its funeos-web or /bin/busybox is not root 0755 in $2"
+    [[ $(find "$root$web_dir" -mindepth 1 -printf '%P\n') == funeos-web ]] || die "$web_dir holds more than funeos-web in $2"
+    cmp -s "$x" "$o/mips/funeos-web" || die "$web_dir/funeos-web of $2 is not the player build's"
+    diff <(cd "$o/web" && find . -type f | LC_ALL=C sort) <(cd "$w" && find . ! -type d | LC_ALL=C sort) > /dev/null ||
+        die "usr/share/funeos/web of $2 holds other files than the player build's"
+    rows=0
+    while read -r _ _ n h p; do
+        [[ -f $w/../$p && ! -L $w/../$p && $(stat -c %s "$w/../$p") == "$n" && $(sha256sum < "$w/../$p" | cut -c1-64) == "$h" ]] ||
+            die "web/manifest row $p is no file of $n bytes and its sha256 in $2"
+        rows=$((rows + 1))
+    done < "$w/manifest"
+    ((rows > 0)) || die "web/manifest of $2 has no rows"
+    wid=$(account_check "$root" web "$2" kWebId) || exit 1
+    did=$(account_check "$root" dhcp "$2" kDhcpId) || exit 1
+    echo "fw: ${web_dir#/}/funeos-web $(md5sum < "$x" | cut -c1-32), uid $wid, $rows files in its manifest, udhcpd as uid $did"
+}
+
 fsck_check() {
     local root=$1 d=$1$fsck_dir x=$1$fsck_dir/fsck.exfat id
     [[ $(stat -c '%u %g %a' "$d" "$x") == "0 0 111"$'\n'"0 0 755" ]] ||
         die "$fsck_dir is not root 0111 with fsck.exfat root 0755 in $2"
     [[ $(find "$d" -mindepth 1 -printf '%P\n') == fsck.exfat ]] || die "$fsck_dir holds more than fsck.exfat in $2"
     cmp -s "$x" "$ovl/player$fsck_dir/fsck.exfat" || die "$fsck_dir/fsck.exfat of $2 is not the build/pkg/exfatprogs.sh one"
-    id=$(sed -n 's/^fsck:x:\([1-9][0-9]*\):\1:fsck:\/:\/bin\/false$/\1/p' "$root/etc/passwd")
-    [[ $id =~ ^[0-9]+$ ]] && grep -qx "fsck:x:$id:" "$root/etc/group" || die "no fsck user and group in $2"
-    [[ $(cat "$root/etc/passwd" "$root/etc/group" | awk -F: -v id="$id" '$3 == id' | wc -l) == 2 ]] ||
-        die "id $id is used more than once in /etc/passwd or /etc/group of $2"
+    id=$(account_check "$root" fsck "$2" kFsckId) || exit 1
     [[ $(stat -c '%u %g %a' "$root/etc/passwd" "$root/etc/group") == "0 0 644"$'\n'"0 0 644" ]] ||
         die "/etc/passwd and /etc/group are not root 0644 in $2"
     echo "fw: ${fsck_dir#/}/fsck.exfat $(md5sum < "$x" | cut -c1-32), alone in its root 0111 folder, uid $id"
@@ -345,6 +374,7 @@ cmd_verify() {
         done
         host_check "$tmp/rootfs"
         fsck_check "$tmp/rootfs" "the packed $variant rootfs"
+        web_check "$tmp/rootfs" "the packed $variant rootfs"
         login_check "$tmp/rootfs" "the packed $variant rootfs" "$dir/rootfs"
         cmp -s "$tmp/rootfs/etc/funeos/board" "$src/build/ap80/rootfs/etc/funeos/board" ||
             die "etc/funeos/board of the packed rootfs is not the build/ap80/rootfs one"

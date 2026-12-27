@@ -1448,10 +1448,19 @@ bool Sys::usb_mtp(bool from_dialog)
     return ok;
 }
 
+void Sys::usb_id()
+{
+    if (!usb_web_listed() || !usbnet_.unit_id().empty())
+        return;
+    std::string why = usbnet_.read_id();
+    usb_.set_unit_id(usbnet_.unit_id(), why);
+}
+
 bool Sys::usb_web(bool from_dialog)
 {
     next_ = 0;
     usbnet_.clear();
+    usb_id();
     bool ok = usb_.web(from_dialog);
     collect();
     return ok;
@@ -1462,6 +1471,7 @@ bool Sys::set_usb_mode(UsbMode m, bool user)
     next_ = 0;
     if (user)
         usbnet_.clear();
+    usb_id();
     bool ok = m == UsbMode::Prompt ? usb_.set_row(UsbMode::Storage, user, true) : usb_.set_row(m, user);
     collect();
     return ok;
@@ -1471,6 +1481,7 @@ bool Sys::usb_return(UsbMode m, UsbMode pick)
 {
     next_ = 0;
     usbnet_.clear();
+    usb_id();
     bool ok = m == UsbMode::Prompt ? usb_.set_row(UsbMode::Storage, true, true, pick, true)
                                    : usb_.set_row(m, true, false, pick, true);
     collect();

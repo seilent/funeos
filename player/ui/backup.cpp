@@ -199,6 +199,8 @@ std::string App::logs_way(const std::string& why) const
         return why;
     if (prefs().wifi_radio || web_usb_on())
         return why + ", get them in WEB UI";
+    if (!board::kHasWifi)
+        return "get them in WEB UI, over USB";
     if (!board::kUsbWeb && ov_.has(PKey::WifiRadio))
         return why;
     return board::kUsbWeb ? "get them in WEB UI, over Wi-Fi or USB" : "turn on Wi-Fi and get them in WEB UI";

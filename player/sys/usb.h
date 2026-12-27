@@ -20,7 +20,7 @@ constexpr int64_t kUsbStuckMs = 10000;
 constexpr int64_t kAdbScriptMs = 10000;
 
 static_assert(!board::kUsbWeb ||
-                  (board::kUsbCleared && board::kHasWifi && board::kWebPeers > 0 && board::kDhcpId > 0 &&
+                  (board::kUsbCleared && FD_WEB && board::kWebPeers > 0 && board::kDhcpId > 0 &&
                    (board::kKernels[std::size(board::kKernels) - 1].gadget == board::Gadget::Configfs) ==
                        !*board::kUsbWebModule),
               "kUsbWeb needs a cleared gadget, configfs or android_usb with a module, the web helper and a DHCP account");
@@ -106,7 +106,11 @@ public:
     bool web_up() const { return current_ == UsbMode::Web && plugged_; }
     bool web_failed() const { return plugged_ && switch_failed_ && tried_mode_ == UsbMode::Web; }
     void web_quit();
-    void set_unit_id(std::string id) { unit_id_ = std::move(id); }
+    void set_unit_id(std::string id, std::string why = "")
+    {
+        unit_id_ = std::move(id);
+        id_why_ = std::move(why);
+    }
     bool configured() const { return state_ == "CONFIGURED" && !gone_; }
     UsbMode mode() const { return charge_file_ ? UsbMode::Charge : row_; }
     UsbMode row() const { return row_; }
@@ -176,6 +180,7 @@ private:
     enum class Owner { Read, Hook, Writer };
     int bind_set(UsbMode to, Owner own = Owner::Read);
     int web_refusal() const;
+    std::string id_note(UsbMode to) const;
     bool kick_now() const;
     int put_ids(const std::vector<std::pair<const char*, const char*>>& ids);
     int unbind_first(bool& up);
@@ -261,7 +266,7 @@ private:
     pid_t adb_pid_ = 0, adb_seen_ = 0;
     int64_t adb_at_ = 0;
     UsbMode tried_mode_ = UsbMode::Storage, current_ = UsbMode::Storage;
-    std::string unit_id_, once_was_;
+    std::string unit_id_, id_why_, once_was_;
     std::deque<UsbEvent> ev_;
 };
 

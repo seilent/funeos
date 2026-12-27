@@ -11,6 +11,7 @@ class UsbNet {
 public:
     UsbNet(const std::string& root, const std::string& run_dir, SysOps& ops);
     const std::string& unit_id() const { return id_; }
+    std::string read_id();
     void poll(bool want);
     void stop();
     void clear()

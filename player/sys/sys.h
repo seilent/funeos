@@ -451,6 +451,7 @@ private:
     void keep_reset();
     void push(const SysEvent& e);
     void collect();
+    void usb_id();
     void poll_update();
     void update_note(UpdateNote n, const char* why, const UptInfo& info = UptInfo());
     void update_note(UpdateNote n, const UptInfo& info);
@@ -491,7 +492,7 @@ private:
     int polls_ = 0;
     uint32_t mtp_seen_ = 0;
     bool poweroff_ = false, recovery_ = false, power_wait_ = false, battery_off_ = false, cable_ = false;
-    bool netoff_ = true;
+    bool netoff_ = board::kHasWifi;
     UsbMode usb_start_ = UsbMode::Storage;
     bool usb_start_set_ = false;
     std::string upt_root_, upt_path_, upt_want_, hold_path_;

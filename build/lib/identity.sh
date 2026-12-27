@@ -237,6 +237,27 @@ size_check() {
     ((rc == 1)) || die "$1: read failed"
 }
 
+web_list() {
+    local l f
+    l=$(cd "$1" && find . -mindepth 1 ! -type d -printf '%P\n' | LC_ALL=C sort) || die "$1 does not list"
+    mapfile -t webfiles <<< "$l"
+    for f in "${webfiles[@]}"; do
+        [[ -f $1/$f && ! -L $1/$f ]] || die "$1/$f is not a regular file"
+    done
+}
+
+web_budget() {
+    local o=$1 f n=0 h
+    web_list "$o/web"
+    for f in "${webfiles[@]}"; do
+        [[ $f == manifest ]] || n=$((n + $(stat -c %s "$o/web/$f")))
+    done
+    ((n <= 262144)) || die "$o/web holds $n gz bytes, over the 262144 byte (256 KiB) web budget"
+    h=$(stat -c %s "$o/$arch/funeos-web")
+    ((h <= 524288)) || die "$o/$arch/funeos-web is $h bytes stripped, over the 524288 byte (512 KiB) helper budget"
+    echo "fw-$b: web $n of 262144 gz bytes, helper $h of 524288 bytes"
+}
+
 face_set() {
     fonts=("$1/selawkl.ttf" "$1/selawk.ttf" "$1/selawkb.ttf" "$1/selawksl.ttf" "$1/selawksb.ttf" "$1/OFL.txt"
         "$1"/NotoSans-*.ttf "$1/NotoSans-OFL.txt"

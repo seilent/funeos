@@ -22844,6 +22844,8 @@ std::string App::web_address() const
             return std::string("http://") + kUsbAlias;
         return "starting";
     }
+    if (!board::kHasWifi)
+        return "unavailable";
     const WifiModel& m = wifi_page_.model();
     if (sys_ && sys_->formatting())
         return "formatting";
@@ -23399,7 +23401,7 @@ void App::web_tick(int64_t now)
     play_edge();
     web_usb_tick(now);
     bool low = battery_.level >= 0 && battery_.level <= kWebLowBattery && !(sys_ && sys_->charging());
-    if (web_back_ && (!web_send_ || !(prefs().wifi_radio || web_usb_on()) || web_open() ||
+    if (web_back_ && (!web_send_ || (board::kHasWifi && !(prefs().wifi_radio || web_usb_on())) || web_open() ||
                       last_input_ != web_back_in_ || storage_ || low))
         web_back_ = false;
     if (web_back_ && phase_ == Phase::Home)
@@ -23459,7 +23461,7 @@ void App::web_tick(int64_t now)
     web_trash_tick(now);
 }
 
-const bool kWebUi = board::kHasWifi && board::kWebPeers > 0;
+const bool kWebUi = board::kWebPeers > 0;
 
 #if FD_WEB_HOOKS
 namespace {

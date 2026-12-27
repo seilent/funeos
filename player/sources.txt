@@ -257,7 +257,7 @@ lib app/hostflow.cpp hosted
 lib @net_src net
 lib svc/ipc.cpp net
 lib svc/manifest.cpp net
-lib svc/builtin.cpp net
+lib svc/builtin.cpp web
 lib svc/broker.cpp net
 lib svc/store.cpp net
 lib svc/keystxt.cpp net
@@ -283,12 +283,12 @@ lib app/handnet.cpp net
 lib app/lyricfind.cpp net
 lib app/tagfind.cpp net
 lib app/fetchart.cpp net
-lib link/webauth.cpp net
-lib link/weblink.cpp net
-lib link/webtags.cpp net
-lib web/host.cpp net
-lib web/cardfs.cpp net
-lib web/upload.cpp net
+lib link/webauth.cpp web
+lib link/weblink.cpp web
+lib link/webtags.cpp web
+lib web/host.cpp web
+lib web/cardfs.cpp web
+lib web/upload.cpp web
 lib svc/spawn.cpp net|gl|reader|fsck
 lib sync/keys.cpp net
 lib sync/noise.cpp net

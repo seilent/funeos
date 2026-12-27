@@ -200,7 +200,7 @@ void LinkServer::open_peer(int fd, const std::string& device, const std::string&
         p->web = std::make_unique<WebPeer>();
         p->web->ip = ip;
         p->web->used = now;
-#if FD_NET
+#if FD_WEB
         web_open(*p);
 #endif
     }
@@ -593,7 +593,7 @@ uint8_t LinkServer::rev_code(const LinkBody& b, bool list, bool need, bool web)
 void LinkServer::tick(Peer& p, int64_t now)
 {
     bool held = (art_ && art_->push_backlog() > kLinkQueueBytes) || app_held(p);
-#if FD_NET
+#if FD_WEB
     held = held || up_held(p);
 #endif
     if (held == p.s->reading())
@@ -1299,7 +1299,7 @@ void LinkServer::poll(int64_t now)
     book_poll(now);
     idx_poll(now);
     logs_tick(now);
-#if FD_NET
+#if FD_WEB
     web_poll(now);
 #endif
     bodies_.clear();
@@ -1324,7 +1324,7 @@ void LinkServer::poll(int64_t now)
         }
         p->stage.expire(now);
         bool held = app_held(*p);
-#if FD_NET
+#if FD_WEB
         held = held || up_held(*p);
 #endif
         int64_t quiet = ep_ >= 0 && p->events >= 0 && !p->ready && !backlog && !held ? p->s->quiet_until(now) : -1;
@@ -1346,7 +1346,7 @@ void LinkServer::poll(int64_t now)
                 next_at_ = now;
         }
     }
-#if FD_NET
+#if FD_WEB
     if (cards_)
         up_watch(now);
 #endif
@@ -1379,7 +1379,7 @@ void LinkServer::poll(int64_t now)
                     v.heard = std::max(v.heard, (*it)->s->heard());
             if (logs_.gen == (*it)->gen)
                 logs_end("its session closed", now);
-#if FD_NET
+#if FD_WEB
             if ((*it)->web)
                 web_closed(**it, now);
 #endif
@@ -1479,7 +1479,7 @@ void LinkServer::poll(int64_t now)
             next_at_ = t;
     }
     logs_wake(now);
-#if FD_NET
+#if FD_WEB
     web_wake(now);
 #endif
 }
@@ -1692,7 +1692,7 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return hello_peer(*p, c, now);
     if (cmd_again(*p, c, now))
         return;
-#if FD_NET
+#if FD_WEB
     if (p->web)
         web_use(*p, c, now);
     if (p->web && web_command(*p, c, now))
@@ -2687,7 +2687,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     bool web = p.cls == LinkClass::web;
     bool heart = ((c.type == m::LIB_GET || idx) && c.body.u("view", 255) == proto::val::VIEW::disliked) ||
                  (c.type == m::ACTION && qcmd == proto::val::ACTION_CMD::heart);
-#if FD_NET
+#if FD_WEB
     if (web && cards_ && !p.refused && (c.type == m::LIB_DELETE || (drop && pl_bit(p))))
         return web_trash(p, c, now);
 #endif
@@ -2990,7 +2990,7 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
         return proto::err::noLibrary;
     std::string parent = c.body.str("parent");
     std::shared_ptr<const std::vector<uint32_t>> newest;
-#if FD_NET
+#if FD_WEB
     if (web && view == proto::val::VIEW::albumsAdded) {
         newest = web_newest(*lib.snap);
         if (!newest)
@@ -3035,7 +3035,7 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
                                     view == vw::genreAlbums || view == vw::albumsAdded);
     bool times = (keyed && view == vw::albumTracks) || view == vw::books;
     std::shared_ptr<const std::vector<int64_t>> added;
-#if FD_NET
+#if FD_WEB
     if (web)
         added = web_added(*lib.snap);
 #endif
@@ -3508,7 +3508,7 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
     namespace t = proto::tag::PL_EDIT_reply;
     if (!list_area(q.op, q.source, q.favorites) && card_cause())
         return LinkResult(proto::err::busy, kCardUnavailable);
-#if FD_NET
+#if FD_WEB
     if (run_.jobs || dry_held())
         return LinkResult(proto::err::busy, "card work");
 #endif

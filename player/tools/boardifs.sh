@@ -7,7 +7,7 @@ export LC_ALL=C
 top=$(cd "$1" && pwd)
 list=$top/tools/boardifs.txt
 [[ -f $list ]] || { echo "boardifs.sh: no $list" >&2; exit 2; }
-re='^[[:space:]]*#[[:space:]]*(el)?if(n?def)?([^A-Za-z0-9_].*)?[^A-Za-z0-9_](FD_BOARD_[A-Z0-9_]+|FD_NET|FD_PREFETCH)([^A-Za-z0-9_]|$)'
+re='^[[:space:]]*#[[:space:]]*(el)?if(n?def)?([^A-Za-z0-9_].*)?[^A-Za-z0-9_](FD_BOARD_[A-Z0-9_]+|FD_NET|FD_WEB|FD_PREFETCH)([^A-Za-z0-9_]|$)'
 declare -A row=() mode=() have=()
 while read -r f n m rest; do
     [[ -n $f && $n =~ ^[0-9]+$ && ($m == warn || $m == fail) && -z $rest ]] ||

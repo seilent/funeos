@@ -169,7 +169,7 @@ trait kRadioNoCoex 0
 trait kWifi24Only 0
 trait kWifiHelperMs 10000
 trait kAicWifiHelperMs 10000
-trait kWebPeers 0
+trait kWebPeers 1
 trait kSleep 0
 trait kIdleSleep 0
 trait kScreenOffIdle 0
@@ -222,9 +222,9 @@ trait kCoaxCard 0
 trait kCoaxDevice 0
 trait kCoaxCardId ""
 trait kCoaxRateMin 0
-trait kUsbWeb 0
-trait kDhcpId 0
-trait kUnitIdFile ""
+trait kUsbWeb 1
+trait kDhcpId 1062
+trait kUnitIdFile "/data/funeos/bt/machine-id"
 trait kUsbWebModule ""
 trait kOutputRest 0
 trait kOutputRestPort -1
@@ -380,7 +380,7 @@ trait kCardGroup "iocharset=utf8"
 trait kCardMask ""
 trait kMtp 0
 trait kMtpId 0
-trait kDataMode 420
+trait kDataMode 416
 trait kMtpUsbBuffer 65536
 trait kMkfs "/sbin/mkdosfs"
 trait kMkfsLabel "FUNEAP80"
@@ -427,7 +427,7 @@ trait kGlReadOut 0
 trait kGlOwnAhead 0
 trait kGlPageOver 0
 trait kFrameOps 96
-trait kWebId 0
+trait kWebId 1061
 trait kWebNoNet 0
 trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 1
@@ -448,9 +448,9 @@ trait kMusicHint "copy music to the card over usb"
 trait kHasHold 0
 trait kUsbHost 0
 trait kImageNotice 1
-trait kGetrandom 0
-trait kExecveat 0
-trait kMemfd 0
+trait kGetrandom 1
+trait kExecveat 1
+trait kMemfd 1
 trait kReader 0
 trait kReadArenaKb 0
 trait kReadRunsKb 0
@@ -462,6 +462,7 @@ macro FD_PIX16 -
 macro FD_PREFETCH -
 macro FD_READER -
 macro FD_SONYFX -
+macro FD_WEB 1
 type Pix 4
 type Presenter fd::RotPresenter
 type Backend fd::CpuBackend
@@ -491,3 +492,4 @@ pred setup 0
 pred sonyfx 0
 pred spans 0
 pred styleui 0
+pred web 1

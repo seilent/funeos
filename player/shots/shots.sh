@@ -525,6 +525,11 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
     settings:500:editkey:usbmodeweb:1 settings:1200:pivot:connect:usbmodeweb
     settings:1200:pivot:connect:usbweb:webfailed settings:1200:pivot:connect:usbweb:wifioff webui:500:address:usb
     webui:500:address:usb:wifioff webui:500:address:usblong webui:500:address:toast)
+[[ $board == ap80 ]] && shot_list+=(usbdialog:500:hub:usbweb settings:500:editkey:usbmodeweb
+    settings:500:editkey:usbmodeweb:1
+    settings:1200:pivot:connect:usbmodeweb settings:1200:pivot:connect:usbweb:webfailed webui:500:address:usb
+    webui:500:address:usblong webui:500:address:toast webui:500:address:starting webnp:1000
+    settings:500:row:logsweb)
 [[ $board == v1 ]] && shot_list+=(usbdialog:150:hub:navon:usbweb usbdialog:75:hub:navon:usbweb:cancel
     usbdialog:500:hub:navon:usbweb:cancel usbdialog:30:hub:navon:usbweb:unplug usbdialog:75:hub:navon:usbweb:unplug)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && for w in starting failed stopped notready port80busy waiting \

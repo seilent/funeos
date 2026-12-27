@@ -929,7 +929,8 @@ lib=("${took[@]}")
 src_set con_helper
 con_helper=("${took[@]}")
 web_srv=()
-if ((net)); then
+web=${pred[web]}
+if ((web)); then
     src_set web_srv
     web_srv=("${took[@]}")
 fi
@@ -1004,7 +1005,7 @@ for sr in "${srcrows[@]}"; do
     src_set "$sr"
     svc_src[${sr#svc.}]=${took[*]}
 done
-if ((net)); then
+if ((web)); then
     sflags=("${mflags[@]}")
 else
     sflags=(-I"$mbt_dir/include" -iquote "$here/sig" "-DMBEDTLS_CONFIG_FILE=\"mbedtls_sig_config.h\"")
@@ -1218,7 +1219,7 @@ compile() {
             xobj+=("$dir/obj/wl_$c.o")
         done
     fi
-    if ((net)); then
+    if ((web)); then
         for c in "$mbt_dir"/library/*.c "$here/net/mbedtls_alt.c"; do
             m=$(basename "${c%.c}")
             pool object "$dir/obj/mbt0_$m.o" "$cc" -std=gnu23 -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" \
@@ -1227,8 +1228,10 @@ compile() {
         done
         pool object "$dir/obj/net_randfill.cpp.o" "$cxx" "${flags[@]}" "$@" -c "$here/net/randfill.cpp"
         mobj0+=("$dir/obj/net_randfill.cpp.o")
-        pool object "$dir/obj/net0_tls.cpp.o" "$cxx" "${flags[@]}" "${mflags[@]}" -DFD_NET_TEST=0 "$@" -c "$here/net/tls.cpp"
-        nobj+=("$dir/obj/net0_tls.cpp.o")
+        if ((net)); then
+            pool object "$dir/obj/net0_tls.cpp.o" "$cxx" "${flags[@]}" "${mflags[@]}" -DFD_NET_TEST=0 "$@" -c "$here/net/tls.cpp"
+            nobj+=("$dir/obj/net0_tls.cpp.o")
+        fi
     else
         for m in "${sig_c[@]}"; do
             pool object "$dir/obj/mbs_$m.o" "$cc" -std=gnu23 -O2 -w -ffunction-sections -fdata-sections "${sflags[@]}" \
@@ -1272,6 +1275,7 @@ compile() {
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
         [[ ($s == ui/* || $s == gfx/*) && " ${rescue_lib[*]} " == *" $s "* ]] &&
             extra+=(-ffunction-sections -fdata-sections)
+        [[ $s == svc/builtin.cpp && $net == 0 ]] && extra+=(-ffunction-sections -fdata-sections)
         [[ ($s == ui/app.cpp || $s == app/main.cpp) &&
             ($dir == "$host" || $hooks == 1) ]] && extra+=(-DFD_WEB_HOOKS)
         ((slow)) && extra+=(-Os)
@@ -1457,10 +1461,10 @@ compile() {
         local xarch=()
         [[ $dir == "$host" ]] || xarch=("${tc_cpu[@]}")
         pool binary "$dir/funeos-svcexe" "$cc" -std=gnu23 -O2 -Wall -static "${xarch[@]}" "$here/tools/svcexe.c"
-        pool binary "$dir/funeos-web" "$cxx" "$@" "${web_objs[@]}" "$ob"/{core_clock,lib_util}.cpp.o "${mobj0[@]}" \
-            -Wl,--gc-sections -Wl,-Map,"$dir/funeos-web.map"
-        pool binary "$dir/funeos-canvastest" "$cc" -std=gnu23 -O2 -Wall -static "${xarch[@]}" "$here/svc/canvastest/canvastest.c"
     fi
+    ((web)) && pool binary "$dir/funeos-web" "$cxx" "$@" "${web_objs[@]}" "$ob"/{core_clock,lib_util}.cpp.o "${mobj0[@]}" \
+        -Wl,--gc-sections -Wl,-Map,"$dir/funeos-web.map"
+    ((net)) && pool binary "$dir/funeos-canvastest" "$cc" -std=gnu23 -O2 -Wall -static "${xarch[@]}" "$here/svc/canvastest/canvastest.c"
     pool binary "$dir/funeos-mipbench" "$cxx" "$@" "$ob/tools_mipbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,glyph,mip,present,warp,xform}.cpp.o \
         "${kern[@]}" "$ob/core_curves.cpp.o" -lpthread
     pool binary "$dir/funeos-wdt" "$cxx" "$@" "$ob/tools_wdt.cpp.o"
@@ -1998,7 +2002,8 @@ build_dev() {
         [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench" \
             "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench" "$d/funeos-gl" "$d/funeos-gltest" "$d/funeos-glerr"
         ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \
-            "$d/funeos-canvastest" "$d/funeos-web"
+            "$d/funeos-canvastest"
+        ((web)) && "$bin/$tc_host-strip" "$d/funeos-web"
         [[ ${pred[sonyfx]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-fx"
         trust_line >> "$d/funeos" && trust_tail "$d/funeos" || { rm -f "${d:?}/funeos"; exit 1; }
         [[ $(python3 "$here/sig/keys.py" --trust "$repo/build/sign" "$d/funeos") == "$trust" ]] || {
@@ -2013,7 +2018,7 @@ build_dev() {
         echo "build.sh: $d/funeos $(stat -c %s "$d/funeos") bytes"
     fi
     ((net)) && svc_out
-    ((net)) && web_out
+    ((web)) && web_out
     [[ $board != a30 && $board != a40 && $board != a50 ]] || (gl_a32g)
     return 0
 }

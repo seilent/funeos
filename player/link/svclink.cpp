@@ -95,7 +95,7 @@ void LinkServer::hello(LinkHello& reply, uint64_t app_features)
     reply.features = (reply.features & ~books) | (hello_.features & books);
     reply.playlists_off = !lists_on_;
     if (ticking_ && ticking_->cls == LinkClass::web) {
-#if FD_NET
+#if FD_WEB
         web_hello(*ticking_, reply);
 #endif
         return;

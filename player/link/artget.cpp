@@ -149,7 +149,7 @@ void LinkServer::art_get_started(uint32_t id, int64_t now)
 
 void LinkServer::art_get_done(GetDone& d, int64_t now)
 {
-#if FD_NET
+#if FD_WEB
     if (photo_.ask && photo_.ask == d.id) {
         photo_found(d, now);
         return;

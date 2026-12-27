@@ -25,7 +25,7 @@ bool LinkServer::logs_may(const Peer& p) const
 std::string LinkServer::logs_label(const Peer& p) const
 {
     std::string label;
-#if FD_NET
+#if FD_WEB
     if (p.cls == LinkClass::web)
         label = web_label(p);
 #endif

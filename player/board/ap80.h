@@ -28,9 +28,8 @@ constexpr Display kDisplay = Display::Fbdev;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
 constexpr const char* kMusicHint = "copy music to the card over usb";
-constexpr bool kGetrandom = false;
-constexpr bool kExecveat = false;
-constexpr bool kMemfd = false;
+constexpr bool kGetrandom = true;
+constexpr bool kExecveat = true;
 
 constexpr const char* kInputTouch[] = {"GT9XX", nullptr};
 constexpr const char* kInputKeys = "gpio-keys";
@@ -151,7 +150,7 @@ constexpr bool kRadioNoCoex = false;
 constexpr bool kWifi24Only = false;
 constexpr int kWifiHelperMs = 10000;
 constexpr int kAicWifiHelperMs = kWifiHelperMs;
-constexpr int kWebPeers = 0;
+constexpr int kWebPeers = 1;
 constexpr bool kSleep = false;
 constexpr bool kIdleSleep = false;
 constexpr bool kScreenOffIdle = false;
@@ -261,7 +260,9 @@ constexpr Kernel kKernels[] = {{Gadget::AndroidUsb, "/sys/class/android_usb/andr
 inline const Kernel& kernel()
 {
     static const bool k44 = [] {
-#if FD_DEVCTL
+#ifndef FD_ALSA
+        return true;
+#elif FD_DEVCTL
         const char* r = std::getenv("FUNEOS_SYS_ROOT");
         return ::access((std::string(r ? r : "") + kKernels[1].card_present).c_str(), F_OK) == 0;
 #else
@@ -343,19 +344,19 @@ constexpr const char* kMountRoot = "";
 constexpr const char* kVfatData = "codepage=936,iocharset=utf8,utf8,shortname=mixed,errors=remount-ro";
 constexpr const char* kCardGroup = "iocharset=utf8";
 constexpr const char* kCardMask = "";
-constexpr int kDataMode = 0644;
-constexpr bool kUsbWeb = false;
+constexpr int kDataMode = 0640;
+constexpr bool kUsbWeb = true;
 constexpr bool kMtp = false;
 constexpr int kMtpId = kMtp ? 1010 : 0;
 constexpr int kMtpUsbBuffer = 0x10000;
 constexpr const char* kUserArea = "";
 inline bool usb_web() { return kUsbWeb && on_configfs(); }
 inline bool mtp() { return kMtp && on_configfs(); }
-constexpr int kWebId = 0;
+constexpr int kWebId = 1061;
 constexpr bool kWebNoNet = false;
 constexpr const char* kWebRoot = "/usr/share/funeos";
-constexpr int kDhcpId = 0;
-constexpr const char* kUnitIdFile = "";
+constexpr int kDhcpId = 1062;
+constexpr const char* kUnitIdFile = "/data/funeos/bt/machine-id";
 constexpr const char* kUsbWebModule = "";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEAP80";

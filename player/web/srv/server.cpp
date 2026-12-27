@@ -137,7 +137,7 @@ Server::Server(int listen, int ctl, int root, std::vector<File> files, Limits li
         alias_host_port_ = bip + ":" + std::to_string(bport);
         alias_host_ = bport == 80 ? bip : alias_host_port_;
         moved_ = "HTTP/1.1 302 Found\r\nLocation: " + origin_ +
-                 "/\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: 0\r\n"
+                 "/#usb\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: 0\r\n"
                  "Connection: close\r\n\r\n";
     }
     ep_ = epoll_create1(EPOLL_CLOEXEC);

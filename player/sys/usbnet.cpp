@@ -11,6 +11,7 @@
 #include <linux/capability.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <string_view>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -44,6 +45,7 @@ constexpr uint64_t kDhcpFsize = 64 << 10;
 constexpr int kReapTries = 1000;
 constexpr useconds_t kReapStepUs = 1000;
 constexpr bool kCopyJail = board::kUsbWeb && !board::kExecveat;
+constexpr bool kIdMade = std::string_view(board::kUnitIdFile).substr(0, 6) == "/data/";
 const std::vector<std::string> kDhcpArgv = {"udhcpd", "-f", "-a", "500", "/udhcpd.conf"};
 
 bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
@@ -56,7 +58,7 @@ std::string id_of(const std::string& path, std::string& why)
         return "";
     }
     size_t at = t.compare(0, 8, "CHIP_ID:") == 0 ? 0 : t.find("\nCHIP_ID:");
-    bool chip = at != std::string::npos, soc = !chip && !*board::kUsbWebModule;
+    bool chip = at != std::string::npos, soc = !chip && !*board::kUsbWebModule && !kIdMade;
     if (chip)
         at = t.find(':', at) + 1;
     std::string v = trim(chip ? t.substr(at, t.find('\n', at) - at) : t);
@@ -162,6 +164,11 @@ UsbNet::UsbNet(const std::string& root, const std::string& run_dir, SysOps& ops)
     if (!usb_web_listed())
         return;
     stale();
+    read_id();
+}
+
+std::string UsbNet::read_id()
+{
     std::string why, id = id_of(root_ + board::kUnitIdFile, why);
     for (uint64_t i = 0; !id.empty() && dap_.empty() && i < kAddrSalts; i++) {
         uint64_t n = hash64(id, hash64("usbnet", i)) % (65536ull * 62);
@@ -172,11 +179,10 @@ UsbNet::UsbNet(const std::string& root, const std::string& run_dir, SysOps& ops)
         dap_ = p + std::to_string(base + 1);
         host_ = p + std::to_string(base + 2);
     }
-    if (dap_.empty()) {
-        fail("id", why.empty() ? "no address" : why);
-        return;
-    }
+    if (dap_.empty())
+        return why.empty() ? "no address" : why;
     id_ = id;
+    return "";
 }
 
 void UsbNet::stale()

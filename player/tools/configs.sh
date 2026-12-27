@@ -136,7 +136,7 @@ done < <(awk '/^case \$board in$/ {c = 1; next}
     }' "$fs")
 for b in "${boards[@]}"; do
     f=${fam[$b]:-$dfam} v= got=missing want=0640
-    [[ $f != ap80 && $f != none ]] || want=0644
+    [[ $f != none ]] || want=0644
     [[ ! -f $d/values-$b.txt ]] || v=$(awk '$1 == "trait" && $2 == "kDataMode" {print $3}' "$d/values-$b.txt")
     [[ ! $v =~ ^[0-9]+$ ]] || printf -v got '0%o' "$v"
     [[ -z $f || $got != "$want" ]] || continue
@@ -144,12 +144,8 @@ for b in "${boards[@]}"; do
         "in build/rootfs/usr/bin/funeos.sh" >&2
     bad=1
 done
-awk '{s = $0; sub(/^ +/, "", s)}
-    p == 2 && s == "dm=go-w,o-rwx" {f = 1; exit}
-    {p = (p == 1 && s == "if [ $fam != ap80 ]; then") ? 2 : (s == "dm=go-w") ? 1 : 0}
-    END {exit !f}' "$fs" ||
-    { echo "configs.sh: build/rootfs/usr/bin/funeos.sh lacks the dm=go-w, if [ \$fam != ap80 ]; then," \
-        "dm=go-w,o-rwx lines kDataMode follows" >&2; bad=1; }
+grep -qE '^ +dm=go-w,o-rwx$' "$fs" ||
+    { echo "configs.sh: build/rootfs/usr/bin/funeos.sh lacks the dm=go-w,o-rwx line kDataMode follows" >&2; bad=1; }
 ((bad == 0)) || { ((check)) && echo "configs.sh: run player/tools/configs.sh," \
     "or with --lists when only configs.txt differs" >&2; exit 1; }
 ((lists)) && echo "configs.sh: player/board/configs.txt $(wc -l < "$d/configs.txt") lines, lists only" ||

@@ -797,7 +797,7 @@ void Usb::mtp_poll()
             bool up = bound();
             std::string ls = links();
             switch_record("switch " + std::string(functions_of(to, debug_)) + " " + std::to_string(e) + " bound " +
-                          (up ? "1 kept " + ls : "0 kept none down " + ls));
+                          (up ? "1 kept " + ls : "0 kept none down " + ls) + id_note(to));
             recorded = true;
             tried_mode_ = to;
             tries_ = 2;
@@ -1427,6 +1427,11 @@ int Usb::logged(UsbMode to, int e, int b, const char* by)
     return e ? e : b;
 }
 
+std::string Usb::id_note(UsbMode to) const
+{
+    return to == UsbMode::Web && !id_why_.empty() ? " id " + id_why_ : "";
+}
+
 int Usb::web_refusal() const { return !usb_web_listed() ? EOPNOTSUPP : unit_id_.empty() ? ENODATA : 0; }
 
 int Usb::bind_set(UsbMode to, Owner own)
@@ -1468,7 +1473,7 @@ void Usb::gadget(UsbMode to, bool cls)
         const char* functions = functions_of(to, !board::kAdbToggle || debug_);
         if (int e = write_set(to, !board::kAdbToggle || debug_, cls)) {
             fprintf(stderr, "funeos: usb switch to %s failed\n", functions);
-            switch_record("switch " + std::string(functions) + " " + std::to_string(e));
+            switch_record("switch " + std::string(functions) + " " + std::to_string(e) + id_note(to));
             tries_ = 2;
             storage_failed_ = storage_failed_ || to == UsbMode::Storage;
             current_ = current();
@@ -1490,7 +1495,7 @@ void Usb::gadget(UsbMode to, bool cls)
     std::string ls = links(), set = up ? ls + " kept" : "udc unbound, " + ls;
     fprintf(stderr, "funeos: usb switch to %s failed, %s\n", functions_of(to, debug_), set.c_str());
     switch_record("switch " + std::string(functions_of(to, debug_)) + " " + std::to_string(e) + " bound " +
-                  (up ? "1 kept " + ls : "0 kept none down " + ls));
+                  (up ? "1 kept " + ls : "0 kept none down " + ls) + id_note(to));
     tries_ = 2;
     switch_recorded_ = true;
     storage_failed_ = storage_failed_ || to == UsbMode::Storage;

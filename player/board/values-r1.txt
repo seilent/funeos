@@ -465,6 +465,7 @@ macro FD_PIX16 1
 macro FD_PREFETCH -
 macro FD_READER 1
 macro FD_SONYFX -
+macro FD_WEB 1
 type Pix 2
 type Presenter fd::PresenterT<fd::R565, fd::Rows>
 type Backend fd::CpuBackend
@@ -494,3 +495,4 @@ pred setup 0
 pred sonyfx 0
 pred spans 0
 pred styleui 0
+pred web 1

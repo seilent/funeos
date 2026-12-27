@@ -50,6 +50,10 @@
 #else
 #include "ap80.h"
 #define FD_FB_ROTATED 1
+#define FD_WEB 1
+#endif
+#ifndef FD_WEB
+#define FD_WEB FD_NET
 #endif
 
 static_assert(fd::board::kMem.glyphs_scaled <= fd::board::kMem.glyphs, "scaled glyphs fit the glyph cap");

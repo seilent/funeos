@@ -88,6 +88,8 @@
 #include "../svc/ipc.h"
 #include "../svc/manager.h"
 #include "../svc/view.h"
+#endif
+#if FD_WEB
 #include "../web/cardfs.h"
 #include "../web/host.h"
 #endif
@@ -2290,6 +2292,7 @@ struct ShotSys : SysLink {
     bool usb_adb_down() const override { return adb_down; }
     bool logs_copy() override { return logs = true; }
     bool logs_copying() const override { return logs; }
+    bool logs_web() const override { return web_logs; }
     std::string fw_build() const override { return fw_bld; }
     bool usb_web_up() const override { return web_up; }
     bool usb_web_failed() const override { return web_failed; }
@@ -2303,7 +2306,7 @@ struct ShotSys : SysLink {
     bool checking = false, fmt = false, keep = false, large = false, card_check = false, rel = false, adb_down = false;
     bool held = false, card_errs = false;
     FormatFs fs = FormatFs::Fat32;
-    bool fw_checks = false, logs = false;
+    bool fw_checks = false, logs = false, web_logs = false;
     std::string fw_ver, fw_bld;
     SdThen rel_then = SdThen::Export;
     SdRun rec;
@@ -10300,6 +10303,12 @@ std::string fonts_dir();
             } else if (which == "logs" || which == "logscopying") {
                 shot_sys.logs = which == "logscopying";
                 app.set_sys(&shot_sys);
+                fk = K::CopyLogs;
+            } else if (which == "logsweb") {
+                shot_sys.out = shot_sys.web_logs = true;
+                app.set_sys(&shot_sys);
+                app.set_web(&shot_web_send);
+                key(at + 100, Ev::KnobSelect);
                 fk = K::CopyLogs;
             } else if (which == "logscopied" || which == "logsfull" || which == "logsbusy" ||
                        which == "logschecking" || which == "logserrors") {
@@ -24329,11 +24338,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     });
     companion.set_scrob(scrob.get());
     companion.set_scrob_sign(sign_web.get());
+#endif
+#if FD_WEB
     std::unique_ptr<WebHost> web;
     WebModel web_model;
     std::unique_ptr<WebCards> cards, area_cards;
     bool web_mark = false, web_mark_said = false;
-    if (net && kWebUi) {
+    if (sys_on && kWebUi) {
         cards = std::make_unique<WebCards>(&persist);
         cards->set_card([&sys, &library, root = dirs.root, data = dirs.data] {
             WebCard c;
@@ -24372,7 +24383,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         companion.set_web_rescan([&rd](const std::vector<std::string>& paths, bool all, const std::vector<LogBy>& by) {
             rd.web_paths(paths, all, by);
         });
+#if FD_NET
         companion.set_booked([m = svc.get()] { return m ? m->booked() : 0; });
+#endif
         cards->set_build(hash64(FUNEOS_VERSION));
         WebHostOptions wo;
         wo.dir = dirs.data + "/web";
@@ -24381,7 +24394,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         wo.uid = (uid_t)board::kWebId;
         wo.gid = (gid_t)board::kWebId;
         wo.epoll = ep;
+#if FD_NET
         wo.hold = [n = net.get()](bool on) { n->hold(kNetHoldWeb, on); };
+#endif
 #if FD_WEB_HOOKS
         web_dev_spawn(dev_dir, wo.exe, wo.root);
         if (access((dev_dir + "/webparts").c_str(), F_OK) == 0) {
@@ -24398,6 +24413,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (web_mark)
             app.web_back();
     }
+#endif
+#if FD_NET
     auto scrob_dev = [&]() {
         if (!scrob)
             return;
@@ -24428,6 +24445,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             app.sntp_clock(ws, playlog.zone_s(), at);
         return ws >= 0;
     };
+#endif
+#if FD_WEB
     auto mtp_moves_end = [&]() {
         std::vector<M3uMove> moves;
         if (rd.safe)
@@ -25263,6 +25282,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             limit(find->due(nms));
         if (tag_find && tag_find->due(nms) >= 0)
             limit(tag_find->due(nms));
+#endif
+#if FD_WEB
         if (web && web->next_at(nms) >= 0)
             limit(web->next_at(nms));
 #endif
@@ -25470,6 +25491,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_NET
                         if (svc)
                             svc->on_child();
+#endif
+#if FD_WEB
                         if (web)
                             web->on_child(nms);
 #endif
@@ -25809,7 +25832,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     companion.open(c, kLinkDevDevice, false, nms);
             } else if (companion.owns(fd)) {
                 companion.ready(fd);
-#if FD_NET
+#if FD_WEB
             } else if (web && fd == web->ctl_fd()) {
                 web->ctl_read(nms);
 #endif
@@ -26225,7 +26248,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 bt->post(c);
             }
         }
-#if FD_NET
+#if FD_WEB
         if (web && !rests(web->next_at(nms))) {
             web->tick(app.web_want(), nms);
             web->model(web_model);
@@ -26352,7 +26375,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 tail_at = nms + kTailLitMs;
                 persist.call([log_tail] { log_tail->put("screen on"); });
             }
-#if FD_NET
+#if FD_WEB
             std::vector<M3uMove> moves;
             if (sys->mtp_moves(moves)) {
                 if (!rd.safe)
@@ -26367,6 +26390,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }
             app.mtp_moves_wait(companion.moves_waiting() + sys->mtp_moving(),
                                companion.area_waiting() + sys->mtp_area_moving());
+#endif
+#if FD_NET
             sys->set_netoff(!net || !net->up() || net->netoff());
             if (svc) {
                 svc->card_ready(sys->sd_state() == SdState::Mounted, sys->card_unfinished());
@@ -27121,7 +27146,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_rt_give(nullptr);
     rt.stop();
     canary.stop();
-#if FD_NET
+#if FD_WEB
     if (web)
         web->shutdown(now_ns() / 1000000);
 #endif

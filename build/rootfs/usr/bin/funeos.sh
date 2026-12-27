@@ -4049,13 +4049,8 @@ data_setup() {
         plslot 30 clean || rc=$?
         [ $rc = 0 ] || say "funeos-plslot clean exit $rc${pline:+, $pline}, the start goes on"
     fi
-    dm=go-w
-    if [ $fam != ap80 ]; then
-        dm=go-w,o-rwx
-        [ -L "$d" ] || chmod go-rw "$d" 2> /dev/null
-    else
-        chmod go-w "$d" 2> /dev/null
-    fi
+    dm=go-w,o-rwx
+    [ -L "$d" ] || chmod go-rw "$d" 2> /dev/null
     [ -L "$d/dev" ] || chmod go-w "$d/dev" 2> /dev/null
     if devbad; then
         if [ -L "$d" ] || [ -L "$d/dev" ]; then
@@ -4525,7 +4520,7 @@ card_close() {
         return 2
     fi
     mtp_strays
-    [ $fam = ap80 ] || svc_strays
+    svc_strays
     rm -f "$t/funeos.cardheld"
     if [ $fam = x1600 ]; then
         if [ -e "$t/funeos.cardrw" ]; then
@@ -5344,7 +5339,7 @@ launch() {
         echo 0 2> /dev/null > "$r/proc/sys/kernel/$p"
     done
     echo "0 0 0 0" 2> /dev/null > "$r/proc/sys/kernel/sem"
-    if [ $fam != ap80 ]; then
+    if [ $fam != ap80 ] || [ $cfs = 1 ]; then
         for p in kptr_restrict dmesg_restrict; do
             echo 1 2> /dev/null > "$r/proc/sys/kernel/$p"
         done
@@ -5635,7 +5630,7 @@ launch() {
             rec card end $?
         fi
         first=0
-        [ $fam != ap80 ] && { [ $fam != mt8590 ] || [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; } && svc_strays
+        { [ $fam != mt8590 ] || [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; } && svc_strays
         for p in $(pidof adbd); do
             echo -1000 2> /dev/null > "/proc/$p/oom_score_adj"
         done
@@ -5698,7 +5693,7 @@ launch() {
         cpu_floor
         [ $fam != m500 ] || echo 0 2> /dev/null > "$r/proc/sys/walt/sched_boost" || say "scheduler boost not ended"
         gpu_floor
-        [ $fam != ap80 ] && { [ $fam != mt8590 ] || [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; } && svc_strays
+        { [ $fam != mt8590 ] || [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; } && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"
         if [ $fam != m500 ] || [ ! -e "$t/funeos.poweroff" ]; then
             if gl_stuck; then

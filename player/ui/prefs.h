@@ -217,7 +217,7 @@ struct Prefs {
     bool bt_hybrid = false;
     bool bt_radio = true;
     bool bt_receiver = false;
-    bool wifi_radio = true;
+    bool wifi_radio = board::kHasWifi;
     bool airplane = false;
     std::string companion_phone, dev_name;
     Scrobble scrobble = Scrobble::On;

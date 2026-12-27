@@ -96,18 +96,42 @@ EOF
 }
 
 fsck_files() {
-    local dst=$1 exf=$2 x id f
+    local dst=$1 exf=$2 x
     x=$("$repo/build/lib/trait.sh" ap80 kFsckExfat) || die "no kFsckExfat in the ap80 board facts"
-    id=$("$repo/build/lib/trait.sh" ap80 kFsckId) || die "no kFsckId in the ap80 board facts"
     [[ $x == /usr/lib/funeos/fsck/fsck.exfat ]] || die "kFsckExfat '$x' in the ap80 board facts, fw-in.sh packs /usr/lib/funeos/fsck/fsck.exfat"
-    ((id > 0)) || die "kFsckId $id in the ap80 board facts, ${x#/} runs as an account with an id above 0"
-    for f in passwd group; do
-        awk -F: -v id="$id" '$1 == "fsck" || $3 == id {f = 1} END {exit f}' "$work/stock/rootfs/etc/$f" ||
-            die "id $id or the name fsck is taken in the stock /etc/$f"
-    done
     install -D -m 775 "$exf/fsck.exfat" "$dst$x"
-    { cat "$work/stock/rootfs/etc/passwd"; echo "fsck:x:$id:$id:fsck:/:/bin/false"; } > "$dst/etc/passwd"
-    { cat "$work/stock/rootfs/etc/group"; echo "fsck:x:$id:"; } > "$dst/etc/group"
+}
+
+web_files() {
+    local dst=$1 o=$2 wr f webfiles
+    wr=$("$repo/build/lib/trait.sh" ap80 kWebRoot) || die "no kWebRoot in the ap80 board facts"
+    [[ $wr == /usr/share/funeos ]] || die "kWebRoot $wr in the ap80 board facts, the web pages go beside the player's fonts in /usr/share/funeos"
+    install -D -m 755 "$o/$arch/funeos-web" "$dst/usr/libexec/funeos-web/funeos-web"
+    web_list "$o/web"
+    for f in "${webfiles[@]}"; do
+        install -D -m 664 "$o/web/$f" "$dst$wr/web/$f"
+    done
+}
+
+accounts() {
+    local dst=$1 a n id f ids=" "
+    mkdir -p "$dst/etc"
+    for f in passwd group; do
+        cat "$work/stock/rootfs/etc/$f" > "$dst/etc/$f"
+    done
+    for a in kWebId kDhcpId kFsckId; do
+        n=${a#k} n=${n%Id} n=${n,,}
+        id=$("$repo/build/lib/trait.sh" ap80 "$a") || die "no $a in the ap80 board facts"
+        ((id > 0)) || die "$a $id in the ap80 board facts, the $n account needs an id above 0"
+        [[ $ids != *" $id "* ]] || die "$a $id is the id of another account"
+        ids+="$id "
+        for f in passwd group; do
+            awk -F: -v n="$n" -v id="$id" '$1 == n || $3 == id {f = 1} END {exit f}' "$work/stock/rootfs/etc/$f" ||
+                die "id $id or the name $n is taken in the stock /etc/$f"
+        done
+        echo "$n:x:$id:$id:$n:/:/bin/false" >> "$dst/etc/passwd"
+        echo "$n:x:$id:" >> "$dst/etc/group"
+    done
     awk -F: -v OFS=: '$1 == "root" || $1 == "default" {$2 = "*"} 1' "$work/stock/rootfs/etc/shadow" > "$dst/etc/shadow"
     chmod 664 "$dst/etc/passwd" "$dst/etc/group" "$dst/etc/shadow"
 }
@@ -125,9 +149,11 @@ player_inputs() {
     tool_list
     [[ $("$repo/build/lib/trait.sh" ap80 kPlayerKeepData) == 0 ]] ||
         die "kPlayerKeepData of the ap80 board facts is not 0, the image has no etc/funeos/keepdata"
-    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/devctl" "$o/datatable" "$o/formats" "${fonts[@]}"; do
+    for f in "${tools[@]/#/$o/$arch/}" "$o/$arch/funeos-web" "$o/web/manifest" "$o/seq" "$o/devctl" "$o/datatable" "$o/formats" \
+        "${fonts[@]}"; do
         [[ -f $f ]] || die "no $f, run player/build.sh mips"
     done
+    web_budget "$o"
     grep -q "^ours=.*$(md5sum < "$repo/build/ap80/rootfs/etc/funeos/logo.raw" | cut -c1-32)" \
         "$repo/build/ap80/rootfs/etc/init.d/S36_funeos_logo" || die "S36_funeos_logo's ours lacks the md5 of etc/funeos/logo.raw"
     release_keys "$o"
@@ -213,9 +239,11 @@ player_files() {
     chmod 664 "$dst/etc/funeos/card.opts"
     install -D -m 775 "$exf/mkfs.exfat" "$dst/usr/sbin/mkfs.exfat"
     install -D -m 775 -t "$dst/usr/sbin" "$mtd/flash_erase" "$mtd/ubimkvol"
-    install -D -m 775 "$bb/bin/busybox" "$dst/bin/busybox"
+    install -D -m 755 "$bb/bin/busybox" "$dst/bin/busybox"
     ln -s ../bin/busybox "$dst/sbin/mkdosfs"
     fsck_files "$dst" "$exf"
+    web_files "$dst" "$o"
+    accounts "$dst"
     install -m 664 "$o/seq" "$dst/etc/funeos/seq"
     install -m 664 "$o/datatable" "$dst/etc/funeos/datatable"
     install -m 664 "$o/formats" "$dst/etc/funeos/formats"

@@ -825,7 +825,9 @@ export class Settings {
 
   logsPane(body) {
     const l = this.logs;
-    const box = add(el('div', 'srowbox'), el('div', 'sval f-sb10', LOGS_IN), el('div', 'sval f-sb10 sgap', LOGS_OPEN),
+    const usb = location.hash === '#usb';
+    const box = add(el('div', 'srowbox'), el('div', 'sval f-sb10' + (usb ? ' sgap' : ''), LOGS_IN),
+      usb ? null : el('div', 'sval f-sb10 sgap', LOGS_OPEN),
       this.scrobButton('Download logs', 'logs:get', () => this.logsGet(), l.busy));
     if (l.busy)
       box.appendChild(el('div', 'sval f-sb10', 'Downloading, ' + l.mb + ' MB'));

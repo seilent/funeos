@@ -317,6 +317,12 @@ hibyslot() {
     *) HS=$SUF ;;
   esac
 }
+notback() {
+  log "$1"
+  msg "hiby's firmware not restored" "the player is restarting"
+  $B sleep 10
+  down
+}
 hibyback() {
   read -r WANT < $UD/funeos/hiby.want
   if OUT=$($SLOT ready "$WANT" 2>&1); then
@@ -331,13 +337,9 @@ hibyback() {
     done
     if [ -z "$OUT" ]; then
       OUT=$($SLOT switch "$WANT" 2>&1) && down
-      log "slot $WANT not made active: $OUT"
-      down
+      notback "slot $WANT not made active: $OUT"
     fi
-    if blank; then
-      log "$OUT"
-      down
-    fi
+    blank && notback "$OUT"
     if ! $B mount -t ext4 $UDN $UD; then
       UM=0
       return
@@ -345,7 +347,6 @@ hibyback() {
   fi
   log "slot $WANT refused: $OUT"
   $B rm -f $UD/funeos/hiby.want
-  echo "$OUT" > $UD/funeos/hiby.refused
   : > $UD/funeos/install-window && $B sync
 }
 startwait() {
@@ -674,10 +675,16 @@ if [ $UM = 1 ]; then
         $B sync
         ;;
       *"nothing copied"*) ;;
-      *)
+      *copied)
         msg "installing fune" "the player is restarting"
         startwait $SR
         down
+        ;;
+      *)
+        msg "install not finished" "the recovery menu is opening"
+        startwait $SR
+        $B sleep 5
+        REQ=nostart
         ;;
     esac
   fi

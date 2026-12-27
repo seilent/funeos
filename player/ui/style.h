@@ -29,6 +29,7 @@ namespace fd {
 
 class TileCache;
 class Folders;
+enum class PowerSign : uint8_t;
 struct KbDress;
 struct PlaylistSet;
 struct GenreList;
@@ -191,6 +192,13 @@ constexpr int kBatteryCellW = ((px_of(tok::rail_batteryW) + px_of(tok::rail_batt
               kBatteryCellH = px_of(tok::rail_batteryH) * 3 / 2;
 constexpr Rect kBatteryCell{kIconsX1, kIconY + kHomeWordH, kIconsX1 + kBatteryCellW,
                             kIconY + kHomeWordH + kBatteryCellH};
+constexpr int kPowerCellW = 21, kPowerGap = 6, kPowerStep = (kPowerCellW + kPowerGap) * 2 / 3;
+constexpr const char* power_glyph(bool plug) { return plug ? "plug" : "bolt"; }
+constexpr Rect power_cell(bool plug)
+{
+    int x = kBatteryCell.x1 + (plug ? 159 : 5);
+    return {x, kBatteryCell.y0, x + kPowerCellW, kBatteryCell.y1};
+}
 
 enum class PullRow : uint8_t { Bluetooth, Shuffle, Bedtime };
 constexpr int kPullRows = 3, kPullWords = kPullRows + 1, kPullBright = kPullRows;
@@ -204,11 +212,12 @@ constexpr int kPullWordH = 40, kPullStateH = 32, kPullPctH = 32, kPullY = kIconY
 constexpr int kPullStateY = kPullY + kPullWordH, kPullPctY = kPullStateY + kPullStateH,
               kPullMarkY1 = kPullPctY + kPullPctH, kPullCellRound = 16;
 
-constexpr Rect kSolidInk{kIconsX1 + 80, kIconY + kHomeWordH, kIconsX1 + 208, kIconY + kHomeWordH + 24};
+constexpr Rect kSolidInk{kIconsX1 + 88, kIconY + kHomeWordH, kIconsX1 + 216, kIconY + kHomeWordH + 24};
 constexpr Rect kSolid{kSolidInk.x0 + 1, kSolidInk.y0 + 1, kSolidInk.x1 - 1, kSolidInk.y1 - 1};
-static_assert(kSolidInk.x0 >= kBatteryCell.x1 && kSolidInk.y0 >= home_word_rect(0).y1 && kSolidInk.y1 <= kPullY &&
+static_assert(kSolidInk.x0 >= power_cell(false).x1 && kSolidInk.x1 <= power_cell(true).x0 &&
+                  kSolidInk.y0 >= home_word_rect(0).y1 && kSolidInk.y1 <= kPullY &&
                   kSolidInk.x1 <= word_rect(0).x0,
-              "the plain ink a tilted fill is cut from lies under Home's labels, past the quick menu's battery");
+              "the plain ink a tilted fill is cut from lies under Home's labels, between the quick menu's charging signs");
 
 constexpr int kNumberW = 40, kNumberH = 48, kNumberY = kPullMarkY1;
 
@@ -492,6 +501,7 @@ struct Status {
     std::string clock;
     int battery = -1;
     bool percent = false, charging = false;
+    PowerSign power{};
 };
 
 enum class Thing : uint8_t { None, Album, Artist, Song, Folder, Genre, List, Book, Chapter };
@@ -941,7 +951,7 @@ static_assert(all_inside(time_rect, kTimeCells, kMarkW, kMarkH) && all_apart(tim
                   (!board::kStyleUi || px_of(tok::rail_npTime) <= kTimePairBase),
               "a running time's digits and slash sit in StyMark right of the open rail's volume digits, each "
               "digit with its colon at the end of the pull's state row, one size for Now Playing's and Home's times");
-static_assert(!board::kStyleUi || (kBatteryCell.y1 <= kPullY && kBatteryCell.x1 <= word_rect(0).x0 &&
+static_assert(!board::kStyleUi || (kBatteryCell.y1 <= kPullY && power_cell(true).x1 <= word_rect(0).x0 &&
                                    kBatteryCell.y0 >= home_word_rect(0).y1),
               "the quick menu's battery sits in StyMark under Home's labels, above the pull's words");
 static_assert(kNumberY + kPullWordH <= kVerbY && time_rect(kTimeSlash).x1 < kMarkW,
@@ -954,7 +964,7 @@ constexpr int kCtlPlay = 0, kCtlShuffle = 1, kCtlNext = 2, kCtlAdd = 3, kCtlMore
 
 constexpr Rect ctl_rect(int i) { return square(kCtlX + i * kCtlSide, kCtlY + (kTextSlotH - kCtlSide) / 2, kCtlSide); }
 
-constexpr int kMarkParts = 17;
+constexpr int kMarkParts = 19;
 constexpr Rect mark_part(int i)
 {
     constexpr Rect kPart[] = {
@@ -966,6 +976,8 @@ constexpr Rect mark_part(int i)
         {home_word_rect(0).x0, kIconY, home_word_rect(kHomeWords - 1).x1, kIconY + kHomeWordH},
         home_word_rect(kHomePlayed),
         kBatteryCell,
+        power_cell(false),
+        power_cell(true),
         {word_rect(0).x0, kIconY, kMarkW, kIconY + kDigitH},
         {0, kPullY, kMarkW, kPullY + kPullWordH},
         {0, kPullStateY, time_rect(kTimePairs).x0, kPullStateY + kPullStateH},
@@ -982,8 +994,8 @@ constexpr Rect mark_part(int i)
 static_assert(!board::kStyleUi || (all_inside(mark_part, kMarkParts, kMarkW, kMarkH) &&
                                    all_apart(mark_part, kMarkParts)),
               "StyMark's parts lie apart: the rail glyphs, the volume digits, the scrub letters, the play menu's "
-              "icons and on squares, Home's labels, the quick menu's battery, the hold words, its words with the "
-              "power set's first ones, its states, the running values' digits, a time's digits with their colon, its "
+              "icons and on squares, Home's labels, the quick menu's battery and its signs, the hold words, its words "
+              "with the power set's first ones, its states, the running values' digits, a time's digits with their colon, its "
               "brightness steps, the open rail's digits, the running times, the power set's last words and the "
               "icons of a page's and a row's actions");
 static_assert(!board::kStyleUi || px_of(tok::rail_menuNumber) <= kNumberW,
@@ -3398,6 +3410,7 @@ private:
     void paint_status(Canvas& c, int right = px_of(tok::rail_contentX1)) const;
     Rect battery_box(int right = px_of(tok::rail_contentX1)) const;
     Rect battery_level() const;
+    void paint_power(Canvas& c, int right) const;
     void paint_home(Canvas& c, const Side& sd) const;
     void paint_hero(Canvas& c) const;
     void paint_form(Canvas& c) const;

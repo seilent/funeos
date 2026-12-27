@@ -103,6 +103,13 @@ Rect LockPage::clock_band()
     return Rect{0, base - 2 * p, kPortraitW, base + p / 2}.intersect(kScreen);
 }
 
+Rect LockPage::power_band()
+{
+    Scope scope(Fit::Kept, "lock");
+    int top = px(tok::saverClockBaseline + kNpStatus.gap);
+    return Rect{0, top, kPortraitW, top + px(kNpStatus.height) + 1}.intersect(kScreen);
+}
+
 Rect LockPage::band() const
 {
     Scope scope(Fit::Kept, "lock");
@@ -155,6 +162,8 @@ Rect LockPage::damage() const
         d = band();
     if (clock_ != clock_drawn_ || retry_)
         d = d.unite(clock_band());
+    if (power_ != power_drawn_)
+        d = d.unite(power_band());
     return d.empty() ? Rect{} : Rect{0, d.y0, kPortraitW, d.y1};
 }
 
@@ -184,6 +193,9 @@ void LockPage::render(Canvas& c, int64_t now, Rect r, bool sheet)
     if (!clock_.empty() && !clock_band().intersect(r).empty())
         ok = fonts_.draw(c, cs, clock_.c_str(), right64 - fonts_.width64(cs, clock_.c_str()),
                          px(tok::saverClockBaseline), kWhite, alpha256(role::saverClock.alpha));
+    if (!power_band().intersect(r).empty())
+        draw_power(c, glyphs_, power_, px(kNpStatus.height), px(tok::canvasW - tok::edge),
+                   power_band().y0 + px(kNpStatus.height) / 2, 256, kWhite);
     Rect content = band();
     bool owed = false;
     if (!content.intersect(r).empty()) {
@@ -229,6 +241,8 @@ void LockPage::render(Canvas& c, int64_t now, Rect r, bool sheet)
     }
     if (clock_in)
         clock_drawn_ = clock_;
+    if (inside(power_band()))
+        power_drawn_ = power_;
     if (content_in && clock_in)
         retry_ = !ok;
     else if (!ok)

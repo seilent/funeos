@@ -889,7 +889,7 @@ public:
     const char* fav_verb() const;
     void touched(int64_t now);
     void unidle(int64_t now);
-    void set_battery(const int* battery) { battery_ = battery; }
+    void set_battery(const BatteryLook* battery) { battery_ = battery; }
     void set_bluetooth(const bool* glyph) { bt_glyph_ = glyph; }
     void set_link(const bool* glyph) { link_glyph_ = glyph; }
     void set_wifi(const int* level) { wifi_glyph_ = level; }
@@ -1703,8 +1703,8 @@ private:
     bool idle_ = false;
     int64_t input_at_ = 0;
     Tween idle_fade_;
-    const int* battery_ = nullptr;
-    int battery_drawn_ = -2;
+    const BatteryLook* battery_ = nullptr;
+    BatteryLook battery_drawn_;
     const bool* bt_glyph_ = nullptr;
     bool bt_drawn_ = false;
     const bool* link_glyph_ = nullptr;
@@ -1931,7 +1931,8 @@ private:
         bool by_full[4] = {};
         uint8_t by_n = 0;
         int64_t tick = -1, plain_ns = 0, slide_at = -1, art_from = -1;
-        int battery = -2, wifi = -1, volume = -1, heart = -1, line_shown = kNoLyrics, slide_from = kNoLyrics;
+        BatteryLook battery;
+        int wifi = -1, volume = -1, heart = -1, line_shown = kNoLyrics, slide_from = kNoLyrics;
         int slide_d = 0, wraps = 0, art_a = 256;
         std::string clock, wrap_next, wrap_title;
         PlayState play = PlayState::None;

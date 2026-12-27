@@ -117,7 +117,8 @@ int entries(const Lib& l, Screen screen, uint32_t item)
 
 bool same_status(const Status& a, const Status& b)
 {
-    return a.clock == b.clock && a.battery == b.battery && a.percent == b.percent && a.charging == b.charging;
+    return a.clock == b.clock && a.battery == b.battery && a.percent == b.percent && a.charging == b.charging &&
+           a.power == b.power;
 }
 
 bool same_lib(const Lib& a, const Lib& b)
@@ -7090,6 +7091,14 @@ void Style::write_marks()
     for (int y = kSolidInk.y0; y < kSolidInk.y1; y++)
         for (int x = kSolidInk.x0; x < kSolidInk.x1; x++)
             put(x, y, 255);
+    for (bool plug : {false, true}) {
+        Coverage sign;
+        glyph_coverage(power_glyph(plug), kBatteryCellH, sign);
+        Rect r = power_cell(plug);
+        for (int y = 0; y < r.y1 - r.y0; y++)
+            for (int x = 0; x < r.x1 - r.x0; x++)
+                put(r.x0 + x, r.y0 + y, at(sign, x + (kBatteryCellH - kPowerCellW) / 2, y));
+    }
     constexpr const char* kCtlGlyph[] = {"play", "shuffle", "queueNext", "queueAdd", "more",
                                          "pause", "up", "down", "cross"};
     static_assert(sizeof kCtlGlyph / sizeof kCtlGlyph[0] == (size_t)kCtlCells,

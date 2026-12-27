@@ -279,8 +279,11 @@ bool Battery::land(int64_t now)
     if (seen_ == want_)
         hurry_ = false;
     if (!all) {
+        bool turned = ac_ != f.ac || usb_ != f.usb;
         ac_ = f.ac;
         usb_ = f.usb;
+        if (turned)
+            changed();
         return true;
     }
     set(f);

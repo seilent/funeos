@@ -393,6 +393,11 @@ long rss_kb()
     return kb;
 }
 
+PowerSign power_sign(const Sys& s)
+{
+    return !s.on_cable() ? PowerSign::None : s.charging_now() ? PowerSign::Charging : PowerSign::Plugged;
+}
+
 int read_battery(const std::string& path)
 {
     FILE* f = fopen(path.c_str(), "r");
@@ -6274,7 +6279,8 @@ std::string fonts_dir();
     app.set_about("shot", "/usr/bin/funeos", dirs.root);
     int64_t shot_wall = kShotWall;
     app.set_clock([&shot_wall] { return shot_wall; }, [](int64_t) { return true; });
-    app.set_battery_source([&battery] { return read_battery(battery); });
+    PowerSign shot_power = PowerSign::None;
+    app.set_battery_source([&battery, &shot_power] { return BatteryLook{read_battery(battery), shot_power}; });
     bool fx_kind = !shot_fx.id.empty() && !sf.empty() && sf[0] == shot_fx.id;
     bool fx_press = !shot_fx.id.empty() && sf.size() > 2 && sf[0] == "rowpress" && sf[2] == "svcgrid";
     bool apps_press = sf.size() > 2 && sf[0] == "rowpress" && sf[2] == "apps";
@@ -6472,6 +6478,12 @@ std::string fonts_dir();
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
     }
+    for (auto [word, sign] : {std::pair("charging", PowerSign::Charging), std::pair("plugged", PowerSign::Plugged)})
+        if (auto at = std::find(f.begin() + 1, f.end(), word); at != f.end()) {
+            f.erase(at);
+            shot_power = sign;
+        }
+    app.power_is(shot_power, -App::kPlugApartMs);
     auto np_bottom_at = std::find(f.begin() + 1, f.end(), "npbottom");
     if (np_bottom_at != f.end()) {
         f.erase(np_bottom_at);
@@ -13169,6 +13181,16 @@ std::string fonts_dir();
                         }});
         acts.push_back({3650, [&app, pt](int t) { app.event(std_event({Ev::TouchUp, t, pt->first, pt->second}), t); }});
         end = 3650 + num(1, 0);
+    } else if (kind == "plugin") {
+        std::string where = f.size() > 2 ? f[2] : "home";
+        if (where != "home")
+            enter_hub(std::max(0, pivot_of(where)));
+        covers_in(2600);
+        acts.push_back({4000, [&app, &shot_power](int t) {
+                            shot_power = PowerSign::Charging;
+                            app.power_is(shot_power, t);
+                        }});
+        end = 4000 + App::kPlugAskMs + num(1, 700);
     } else if (kind == "jump") {
         std::string how = f.size() > 2 ? f[2] : "top";
         int at = 3600;
@@ -19351,7 +19373,7 @@ std::string fonts_dir();
                         "nptitle:MS, npswap:MS, npline:MS:artist|album[hold|go|back|key|many], npartist:MS, nphour:MS, npalbum:MS:clear|cut:@ALBUM, npalbum:MS:title|titlenext|titlenav:@TITLE, npink:MS:cedilla|j|cyrillic|thai|viet|plain, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubalbumslong|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE[:glyph]], seek:MS[:X], t2:MS[:history|bluetooth], t2n:MS, t4:MS[:settings|N][:againMS], t4h:MS[:settings|playlists[:in]], t4n:MS, t4nback:MS[:artist|album][:key|in][:qpoff], t3:MS[:settings|N], t3m:MS, t4m:MS[:againMS], t4mtile:MS, "
                         "t3c:MS[:back], albcol:MS:@ALBUM[:npback], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, thumbland:MS (an artist opened by a tap, its large cover lands in the move), cuttap:MS:songs|albums|albumsbottom|artists|settings[:back|:turn] (a tap on a row cut at the list's top, or bottom; back and turn want an MS that ends at rest), ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
-                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread|menu (v1)|menupick (v1)|menuold (v1)], bookkeys:MS[:slow|:long|:rings][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], plugin:MS[:home|PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread|menu (v1)|menupick (v1)|menuold (v1)], bookkeys:MS[:slow|:long|:rings][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo][:late[:turn|:swap|:vol]], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, qpscroll:MS:DY[:glide][:in], homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], saverbd:MS[:blur|:zune], "
@@ -22121,7 +22143,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_net_time([&net_clock] { return net_clock.agreed_s(); }, [&net_clock] { return net_clock.agreed_once(); },
                      [&net_clock] { return net_clock.alone_s(); });
     app.zone_boot();
-    app.set_battery_source([&] { return sys ? sys->battery_capacity() : read_battery(battery); });
+    app.set_battery_source([&]() -> BatteryLook {
+        if (!sys)
+            return {read_battery(battery)};
+        return {sys->battery_capacity(), power_sign(*sys)};
+    });
     app.start(start_ms);
     art.enter_nice(app.home_enter_on() && app.screen_on());
     app.start_icons();
@@ -24183,6 +24209,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 sys->sd().settle();
             sys->set_screen(app.screen_on(), app.animating());
             sys->tick(nms);
+            app.power_is(power_sign(*sys), nms);
             if (batrec && batrec->due(nms))
                 batrec->tick(nms, battery_sample());
 #if FD_NET

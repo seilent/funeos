@@ -460,8 +460,17 @@ void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int 
 void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, uint32_t ground, const Zoom& z);
 
 enum class PlayState { None, Playing, Paused, SeekForward, SeekBack };
+enum class PowerSign : uint8_t { None, Charging, Plugged };
+struct BatteryLook {
+    int level = -2;
+    PowerSign power = PowerSign::None;
+    bool operator==(const BatteryLook& o) const { return level == o.level && power == o.power; }
+    bool operator!=(const BatteryLook& o) const { return !(*this == o); }
+    uint32_t key() const { return (uint32_t)level ^ (uint32_t)power << 16; }
+};
 struct StatusLook {
-    int battery = -2, wifi = -2, volume = -2, accent = -2;
+    BatteryLook battery;
+    int wifi = -2, volume = -2, accent = -2;
     bool bt = false, link = false, percent = false, accent_off = false;
     std::string clock;
     PlayState play = PlayState::None;
@@ -477,10 +486,11 @@ struct StatusBox {
 inline constexpr StatusBox kNpStatus{tok::npStatusTop, tok::npStatusHeight, tok::npStatusRight, tok::npStatusGap,
                                      tok::npBackRingX + tok::npBackRing, tok::npStatusBatteryW, tok::npStatusBatteryH,
                                      tok::npStatusText, tok::npStatusBatteryNub, tok::npStatusBatteryNubH};
-bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a256, bool bluetooth,
+bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, const BatteryLook& battery, PlayState st, int a256, bool bluetooth,
                  const std::string& clock, bool percent, int wifi, int volume, const StatusBox& box, bool phone,
                  uint32_t ink, int* x0 = nullptr);
 void status_icons(std::vector<Icon>& out, const StatusBox& box);
+int draw_power(Canvas& c, GlyphCache& g, PowerSign sign, int size, int right, int cy, int a256, uint32_t ink);
 void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a256, uint32_t ink = kWhite);
 void wifi_icons(std::vector<Icon>& out, int size);
 void draw_mic(Canvas& c, GlyphCache& g, int size, int cx, int cy, int a256, fx scale = kOne);

@@ -1368,7 +1368,7 @@ static_assert(kHeadW > 0 && kHeadW <= kHeadPitch && net_slot(1).x1 <= kPortraitW
               "rows");
 constexpr int kTouchRail = 1, kTouchBar = 2, kTouchColumn = 3, kTouchHeld = 4, kTouchList = 5, kTouchDone = 6;
 constexpr int kStateIds = 4, kInkIds = 1 + 2 * kStateIds, kTileIds = 2 + 2 * kInkIds, kBarIds = kTileIds * kPullRows,
-              kListIds = kBarIds + 8, kDevIds = kListIds + 8, kPowerIds = kDevIds + 2 * (kTextRowsFit + 1),
+              kListIds = kBarIds + 8, kDevIds = kListIds + 9, kPowerIds = kDevIds + 2 * (kTextRowsFit + 1),
               kPullIds = kPowerIds + 6 + 2 * (kPowerRows - 1), kPullRailIds = 2 + (int)std::size(kGlyphKeys);
 static_assert(kPullIds < board::kFrameOps && kPullSpan > 0 &&
                   (!board::kStyleUi || kPullIds + kPullRailIds <= board::kFrameOps),
@@ -3052,6 +3052,7 @@ void Style::menu_head_ops(Frame& f, uint16_t first, const Side& sd, int64_t now)
         TextStyle st{Weight::StyleMedium, px_of(tok::rail_statusText)};
         std::string word = std::to_string(std::min(s.battery, 100)) + "%";
         int x0 = s.percent ? x1 - (fonts_.width64(st, word.c_str()) + 63) / 64 : battery_box().x0;
+        x0 -= s.power != PowerSign::None ? kPowerStep : 0;
         slide(0, {x0, kScreen.y0, x1, px_of(tok::rail_statusH)}, kScreen.x0);
     }
     if (art_list(sd) || text_list(sd))
@@ -4048,6 +4049,18 @@ void Style::pull_status_ops(Frame& f, uint16_t first, int e, int64_t now) const
             }
             o->rgb = ink;
             o->clip = view;
+            Op sign = *o;
+            Rect at = power_cell(shown_.status.power == PowerSign::Plugged);
+            Op* q = shown_.status.power != PowerSign::None
+                        ? f.add(OpKind::Quad, (uint16_t)(first + kListIds + 8))
+                        : nullptr;
+            if (q) {
+                uint16_t id = q->id;
+                *q = sign;
+                q->id = id;
+                q->src = at;
+                q->xf.x = bx - fx_mul(scale, fx_int(at.x0 + kPowerCellW + kPowerGap));
+            }
         }
         int in = px_of(tok::rail_batteryInset), w = ((box.x1 - box.x0 - 2 * in) * level + 50) / 100;
         auto at = [&](fx from, int v) { return fx_round(from + fx_mul(k, fx_int(v))); };
@@ -12256,7 +12269,9 @@ void Style::paint_status(Canvas& c, int right) const
         return;
     int level = std::min(s.battery, 100);
     if (s.percent) {
-        draw_line(c, st, std::to_string(level) + "%", right, base, r.text2, true);
+        std::string word = std::to_string(level) + "%";
+        draw_line(c, st, word, right, base, r.text2, true);
+        paint_power(c, right - (fonts_.width64(st, word.c_str()) + 63) / 64);
         return;
     }
     int k = px_of(tok::rail_batteryStroke), nh = px_of(tok::rail_batteryNubH), cy = px_of(tok::rail_statusH) / 2;
@@ -12266,6 +12281,17 @@ void Style::paint_status(Canvas& c, int right) const
     c.fill({b.x0, b.y0 + k, b.x0 + k, b.y1 - k}, r.text2);
     c.fill({b.x1 - k, b.y0 + k, b.x1, b.y1 - k}, r.text2);
     c.fill({b.x1, cy - nh / 2, right, cy - nh / 2 + nh}, r.text2);
+    paint_power(c, b.x0);
+}
+
+void Style::paint_power(Canvas& c, int right) const
+{
+    PowerSign p = shown_.status.power;
+    if (p == PowerSign::None)
+        return;
+    Coverage sign;
+    glyph_coverage(power_glyph(p == PowerSign::Plugged), px_of(tok::rail_batteryH), sign);
+    draw_centered(c, sign, right - kPowerStep + kPowerCellW / 3, px_of(tok::rail_statusH) / 2, roles_.text2, 256);
 }
 
 Rect Style::battery_box(int right) const

@@ -20,6 +20,7 @@ namespace {
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 int whole64(int v) { return (v + 32) & ~63; }
 constexpr int kSeekInkDx = 2;
+constexpr int kBoltInk = 18, kPlugInk = 20;
 const std::string kSearchHint = "search";
 
 const Role& search_box_role(const std::string& query) { return query.empty() ? sz().listPlaylist : sz().listPrimary; }
@@ -2361,7 +2362,17 @@ void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, uint32_t ground, const 
     c.frame_aa(r, Rect64::of(t.grow(-bw), z), kWhite, ba);
 }
 
-bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a, bool bluetooth,
+int draw_power(Canvas& c, GlyphCache& g, PowerSign sign, int size, int right, int cy, int a, uint32_t ink)
+{
+    if (sign == PowerSign::None)
+        return 0;
+    bool bolt = sign == PowerSign::Charging;
+    int w = (size * (bolt ? kBoltInk : kPlugInk) + fx_round(tok::glyphBox) - 1) / fx_round(tok::glyphBox);
+    draw_centered(c, g.glyph(bolt ? "bolt" : "plug", size), right - w / 2, cy, ink, a);
+    return w;
+}
+
+bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, const BatteryLook& power, PlayState st, int a, bool bluetooth,
                  const std::string& clock, bool percent, int wifi, int volume, const StatusBox& box, bool phone,
                  uint32_t ink, int* x0)
 {
@@ -2373,6 +2384,7 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
     int base = top + (size - f.ascent(ts.px) - f.descent(ts.px)) / 2 + f.ascent(ts.px);
     int ta = alpha256(role::time.alpha) * a >> 8;
     bool ok = true;
+    int battery = power.level;
     if (battery >= 0) {
         bool low = battery < (tok::batteryLowPercent >> kFxBits);
         uint32_t rgb = low ? accent(Scheme::Dark) : ink;
@@ -2411,6 +2423,11 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
             c.blend({lx, top + by * size / box, lx + lw, top + (by + bh) * size / box}, rgb, a);
             right = x0 - gap;
         }
+    }
+    if (power.power != PowerSign::None) {
+        if (battery >= 0)
+            right += gap / 2;
+        right -= draw_power(c, g, power.power, size, right, top + size / 2, a, ink) + gap;
     }
     if (bluetooth) {
         draw_centered(c, g.glyph("bluetooth", size), right - size / 2, top + size / 2, ink, a);
@@ -2458,7 +2475,8 @@ void status_icons(std::vector<Icon>& out, const StatusBox& box)
 {
     int size = px(box.height);
     for (const char* n :
-         {"battery", "bluetooth", "phone", "play", "pause", "seekForward", "seekBack", "speaker", "speakerWaves"})
+         {"battery", "bluetooth", "phone", "play", "pause", "seekForward", "seekBack", "speaker", "speakerWaves",
+          "bolt", "plug"})
         out.push_back({n, size});
     wifi_icons(out, size);
 }

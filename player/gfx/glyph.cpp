@@ -60,6 +60,8 @@ const GlyphPath kGlyphs[] = {
     {"phone", true,
      "M 12.5 5 H 19.5 A 2 2 0 0 1 21.5 7 V 25 A 2 2 0 0 1 19.5 27 H 12.5 A 2 2 0 0 1 10.5 25 V 7 A 2 2 0 0 1 12.5 5 Z"},
     {"battery", false, "M 3 9 H 25 V 23 H 3 Z M 27 13 V 19"},
+    {"bolt", true, "M 19 3 L 7 18 H 15 L 13 29 L 25 14 H 17 Z"},
+    {"plug", true, "M 9 3 H 12.5 V 10 H 19.5 V 3 H 23 V 10 H 26 V 17 L 21 23 H 18 V 29 H 14 V 23 H 11 L 6 17 V 10 H 9 Z"},
     {"wifiDot", true, "M 28 28 H 21 A 7 7 0 0 1 28 21 Z"},
     {"wifiArc1", false, "M 14 28 A 14 14 0 0 1 28 14"},
     {"wifiArc2", false, "M 6 28 A 22 22 0 0 1 28 6"},

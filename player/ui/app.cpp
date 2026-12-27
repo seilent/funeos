@@ -1133,6 +1133,8 @@ constexpr NoticeRow kNoticeRows[] = {
     {"firmware ready", "settings > system > about", "Firmware ready in System > About"},
     {"internal storage low", "to free space: about > built in player", "Free space in About > Built in player"},
     {"battery under *%", "plug it in first", "Battery under {a}%, plug it in first"},
+    {"charging", "*%", "Charging, {a}%"},
+    {"plugged in", "*%", "Plugged in, {a}%"},
     {"update firmware", "card busy, try again", "Card busy, try again"},
     {"* not installed", "card busy, pick it again", "Card busy, pick it again"},
     {"* not kept", "card busy, pick it again", "Card busy, pick it again"},
@@ -19514,6 +19516,7 @@ void App::lock_text()
     }
     lock_.set_lyric(line, lyric_line_dir(line, lyr_dir_), lyr_dir_ == Dir::Rtl, now_);
     lock_.set_clock(clock_text());
+    lock_.set_power(battery_.power);
 }
 
 uint64_t App::lock_sig(bool page) const
@@ -22061,7 +22064,7 @@ void App::web_tick(int64_t now)
 {
     play_edge();
     web_usb_tick(now);
-    bool low = battery_ >= 0 && battery_ <= kWebLowBattery && !(sys_ && sys_->charging());
+    bool low = battery_.level >= 0 && battery_.level <= kWebLowBattery && !(sys_ && sys_->charging());
     if (web_back_ && (!web_send_ || !(prefs().wifi_radio || web_usb_on()) || web_open() ||
                       last_input_ != web_back_in_ || storage_ || low))
         web_back_ = false;
@@ -25102,9 +25105,10 @@ void App::style_feed(int64_t now)
         style_books_feed(snap);
         style::Status& st = style_status_;
         put(st.clock, clock_text());
-        st.battery = battery_;
+        st.battery = battery_.level;
         st.percent = prefs().battery_percent;
         st.charging = sys_ && sys_->charging();
+        st.power = battery_.power;
         style_.set_status(st);
         style_.set_swap(board::kSwapKeys && prefs().swap_keys);
         const WebNow* web = web_track() ? &web_np_ : nullptr;
@@ -38361,6 +38365,51 @@ void App::fail_card_out(int64_t now)
     fail_.up = false;
 }
 
+void App::power_is(PowerSign p, int64_t now)
+{
+    PowerSign was = std::exchange(power_live_, p);
+    battery_.power = p;
+    if (!std::exchange(power_known_, true)) {
+        plug_out_at_ = now;
+        return;
+    }
+    if (p == was)
+        return;
+    battery_at_ = -1;
+    power_new_ = true;
+    if (p == PowerSign::None) {
+        if (plug_at_ < 0)
+            plug_out_at_ = now;
+        plug_at_ = -1;
+    } else if (was == PowerSign::None && !off_ && now - plug_out_at_ >= kPlugApartMs) {
+        plug_at_ = now + (!board::kHosted && prefs().usb_mode == UsbMode::Prompt ? kPlugAskMs : kPlugMs);
+    }
+}
+
+void App::plug_toast_tick(int64_t now)
+{
+    power_new_ = false;
+    bool asked = sys_ && sys_->usb_dialog();
+    if (asked && plug_shows_ && toast_.shows() == plug_shows_ && toast_up(now))
+        toast_drop(now);
+    if (plug_at_ < 0 || now < plug_at_)
+        return;
+    if (off_ || po_ || storage_ || asked || style_on() || lock_shown_ || saver_.shown() || phase_ == Phase::NpEnter ||
+        phase_ == Phase::Np || now - plug_at_ > kPlugLateMs) {
+        plug_at_ = -1;
+        return;
+    }
+    if ((phase_ != Phase::Home && phase_ != Phase::Page) || over_ != Over::None || kbd_.active() || boot_logo_shown() ||
+        fail_busy(now) || toast_up(now))
+        return;
+    plug_at_ = -1;
+    if (battery_src_)
+        set_battery(battery_src_(), now);
+    toast_.show(now, power_live_ == PowerSign::Charging ? "charging" : "plugged in",
+                battery_.level >= 0 ? std::to_string(std::min(battery_.level, 100)) + "%" : "");
+    plug_shows_ = toast_.shows();
+}
+
 void App::track_toast_tick(int64_t now)
 {
     if (!track_toast_owed_)
@@ -40153,6 +40202,7 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     fail_tick(now);
     track_toast_tick(now);
+    plug_toast_tick(now);
     hold_tick(now);
     if (!style_on()) {
         svc_fav_tick();
@@ -40561,6 +40611,10 @@ int64_t App::wake_step() const
     if ((over_ == Over::PullDown || (pull_rests() && over_ == Over::None && !off_ && !style_on() && page_settled())) &&
         wall_)
         take(now_ + (60 - wall_() % 60) * 1000);
+    if (power_new_)
+        take(now_ + 1);
+    if (plug_at_ >= 0)
+        take(std::max(plug_at_, now_ + 100));
     if (status_shown() || over_ == Over::PullDown)
         take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
     if constexpr (board::kStyleUi)

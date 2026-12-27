@@ -13,6 +13,7 @@
 #include "../gfx/wrap.h"
 #include "../lib/art.h"
 #include "btstate.h"
+#include "rows.h"
 #include "tiles.h"
 
 namespace fd {
@@ -30,6 +31,7 @@ public:
                    bool bluetooth, bool tile = true);
     void set_ground(const std::shared_ptr<const BdImage>& b);
     void set_clock(const std::string& c);
+    void set_power(PowerSign p) { power_ = p; }
     void set_lyric(const std::string& line, Dir level, bool right, int64_t now);
     void art_changed() { art_dirty_ = true; }
     void art_ready()
@@ -50,6 +52,7 @@ public:
     Rect damage() const;
     Rect band() const;
     static Rect clock_band();
+    static Rect power_band();
     Rect lyric_rect() const;
     int lyric_slot(int64_t now) const;
     int lyric_a(int64_t now) const;
@@ -97,6 +100,7 @@ private:
     std::weak_ptr<const BdImage> src_;
     bool src_set_ = false, src_held_ = false;
     uint32_t track_ = 0xFFFFFFFFu;
+    PowerSign power_ = PowerSign::None, power_drawn_ = PowerSign::None;
     bool bluetooth_ = false, tile_ = true;
     std::string title_, artist_, album_title_, clock_, clock_drawn_;
     Line line_[2];

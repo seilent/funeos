@@ -48,6 +48,7 @@ public:
     bool charging_now() const { return status_ == "Charging"; }
     bool external() const { return ext_; }
     bool powered() const { return powered_; }
+    bool on_cable() const { return ac_ >= 0 || usb_ >= 0 ? ac_ == 1 || usb_ == 1 : charging(); }
     int usb() const { return usb_; }
     bool full() const { return status_ == "Full"; }
     int cell_mv() const { return mv_; }

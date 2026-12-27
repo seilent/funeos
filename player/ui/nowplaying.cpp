@@ -1085,7 +1085,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
     if (k.view == 2)
         k.ring = mix(k.ring, phone_ && phone_->playing());
     k.status = mix((uint64_t)status_play(), idle);
-    k.status = mix(k.status, battery_ ? (uint32_t)*battery_ : ~0u);
+    k.status = mix(k.status, battery_ ? battery_->key() : ~0u);
     k.status = mix(k.status, (bt_glyph_ && *bt_glyph_ ? 1 : 0) + (link_glyph_ && *link_glyph_ ? 2 : 0) +
                                  (percent_ && *percent_ ? 4 : 0) + (strip_dark(t) ? 8 : 0));
     k.status = mix(mix(k.status, wifi_glyph_ ? (uint32_t)*wifi_glyph_ : ~0u), volume_ ? (uint32_t)*volume_ : ~0u);
@@ -1096,7 +1096,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
             k.ring = mix(mix(mix(k.ring, h(r.name ? r.name : "")), (uint64_t)(uint32_t)r.ra << 32 | (uint32_t)r.look),
                          (r.shown ? 8 : 0) + (r.focus ? 4 : 0) + (r.lit ? 2 : 0) + (r.text ? 1 : 0));
         const StatusSeen& st = hv->status;
-        k.status = mix(mix(mix((uint64_t)st.play, idle), (uint32_t)st.battery), h(st.clock));
+        k.status = mix(mix(mix((uint64_t)st.play, idle), st.battery.key()), h(st.clock));
         k.status = mix(mix(mix(k.status, (uint32_t)st.wifi), (uint32_t)st.volume),
                        (st.bt ? 1 : 0) + (st.link ? 2 : 0) + (st.percent ? 4 : 0) + (st.dark ? 8 : 0));
     }
@@ -4972,7 +4972,7 @@ void NowPlaying::render_status(Canvas& c, int64_t now)
 StatusLook NowPlaying::status_look() const
 {
     StatusLook l;
-    l.battery = battery_ ? *battery_ : -1;
+    l.battery = battery_ ? *battery_ : BatteryLook{-1};
     l.wifi = wifi_glyph_ ? *wifi_glyph_ : -1;
     l.volume = volume_ ? *volume_ : -1;
     l.bt = bt_glyph_ && *bt_glyph_;
@@ -5011,7 +5011,7 @@ void NowPlaying::draw_status_bar(Canvas& c, int64_t now, const StatusSeen* st)
     StatusSeen l = st ? *st : status_live(now);
     l.dark = l.dark && !parts_.bare;
     PlayState ps = l.play;
-    int bat = l.battery;
+    BatteryLook bat = l.battery;
     bool bt = l.bt;
     bool link = l.link;
     int wifi = l.wifi;

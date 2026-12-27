@@ -2767,13 +2767,15 @@ public:
     bool exit_gated(PageId id) const;
     bool bt_glyph() const { return bt_glyph_; }
     bool link_glyph() const { return link_glyph_; }
-    void set_battery_source(std::function<int()> f) { battery_src_ = std::move(f); }
-    void set_battery(int percent, int64_t now)
+    void set_battery_source(std::function<BatteryLook()> f) { battery_src_ = std::move(f); }
+    void set_battery(const BatteryLook& b, int64_t now)
     {
         battery_at_ = now;
-        battery_ = percent;
+        battery_ = b;
     }
-    static constexpr int kBatteryMs = 1000;
+    static constexpr int kBatteryMs = 1000, kPlugMs = 1500, kPlugAskMs = 3000, kPlugLateMs = 6000,
+                         kPlugApartMs = 10000;
+    void power_is(PowerSign p, int64_t now);
     std::string clock_text() const;
     const std::string& status_clock() const { return status_clock_; }
 #if FD_DEVCTL
@@ -5910,6 +5912,7 @@ private:
     bool fail_free(int64_t now) const;
     bool fail_busy(int64_t now) const;
     void track_toast_tick(int64_t now);
+    void plug_toast_tick(int64_t now);
     void style_mark(int key, uint32_t shows);
     bool toast_up(int64_t now) const;
     bool toast_holding(int64_t now) const;
@@ -7284,7 +7287,8 @@ private:
         bool np_leave_lyrics_off = false;
         std::vector<int> np_faces;
         uint32_t np_rebands = 0;
-        int np_vol = -1, np_bat = -1;
+        int np_vol = -1;
+        BatteryLook np_bat{-1};
         std::string np_clock;
         struct NpPiece {
             Rect src;
@@ -8597,14 +8601,18 @@ private:
     bool peek_fallback_ = false, stamp_off_ = false;
     int peek_unknown_ = 0;
     bool touch_menu_ = false, touch_aside_ = false, land_qp_ = false;
-    int battery_ = -1;
+    BatteryLook battery_{-1};
+    PowerSign power_live_ = PowerSign::None;
+    bool power_known_ = false, power_new_ = false;
+    int64_t plug_at_ = -1, plug_out_at_ = -1;
+    uint32_t plug_shows_ = 0;
     std::string status_clock_;
     int64_t status_minute_ = INT64_MIN;
     ClockMode status_mode_ = ClockMode::H24;
     bool status_percent_ = false;
     int status_volume_ = -1;
     int64_t battery_at_ = -1;
-    std::function<int()> battery_src_;
+    std::function<BatteryLook()> battery_src_;
     int play_state_ = -1;
     uint32_t np_speed_ = 0;
     uint32_t np_rows_ = 0, np_rows_key_ = 0;

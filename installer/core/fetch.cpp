@@ -56,6 +56,7 @@ struct Entry {
     uint64_t size = 0, sig_size = 0;
     bool image = false, a105 = false;
     FeedImage sony[kFeedCount];
+    std::vector<FeedImage> rows;
 };
 
 struct Feed {
@@ -246,6 +247,9 @@ std::string entry_rules(const Node& n, bool dev, Entry& e, std::vector<uint64_t>
     text_of(n.at("published"), e.published);
     if (!notes_ok(n.at("notes")))
         return "the notes of " + v;
+    std::vector<std::string> notes;
+    for (const Node& l : n.at("notes")->kids)
+        notes.push_back(l.text);
     const Node* b = n.at("boards");
     if (!b || b->t != JsonTok::ObjBegin)
         return "the boards of " + v;
@@ -262,6 +266,8 @@ std::string entry_rules(const Node& n, bool dev, Entry& e, std::vector<uint64_t>
         }
         if (!ok)
             return "the board " + journal_shown(b->keys[i]) + " of " + v;
+        FeedImage row{b->keys[i], e.version, sha, sig_sha, "", size, sig_size, e.seq, e.image, pin, image, notes};
+        e.rows.push_back(row);
         if (b->keys[i] == kA105Board.board) {
             e.a105 = true;
             e.size = size;
@@ -271,7 +277,7 @@ std::string entry_rules(const Node& n, bool dev, Entry& e, std::vector<uint64_t>
         }
         const UptBoard* sony = b->keys[i] == kM500Board.board ? &kM500Board : sony_board(b->keys[i]);
         if (sony)
-            e.sony[sony_index(*sony)] = {b->keys[i], e.version, sha, sig_sha, "", size, sig_size, e.seq};
+            e.sony[sony_index(*sony)] = row;
     }
     (e.image ? images : players).push_back(seq / 1000000);
     return "";
@@ -607,6 +613,11 @@ template <class Has> const Entry* pick(const Feed& f, Has has)
     return best;
 }
 
+std::string feed_base(const std::string& origin, const FeedImage& r)
+{
+    return origin + (r.image ? "/fw/" : "/player/") + r.version + "/";
+}
+
 std::string fetch_pair(const std::string& data, const ReleaseIn& in, const Get& g, const UptBoard& b, Log& log)
 {
     std::string dir = release_folder(data, g.sha), why;
@@ -687,6 +698,26 @@ std::string a105_folder(const std::string& data, const ReleaseIn& in, A105Set& o
     return "";
 }
 
+std::string feed_newest(const std::string& data, const ReleaseIn& in, const std::string& board, FeedNewest& out,
+                        Log& log)
+{
+    Feed f;
+    std::string why = read_feed(data, in, !release_build(), f, log);
+    if (!why.empty())
+        return why;
+    for (const Entry& e : f.release)
+        for (FeedImage r : e.rows) {
+            if (r.board != board)
+                continue;
+            r.base = feed_base(f.origin, r);
+            if (out.any.sha.empty() || r.seq > out.any.seq)
+                out.any = r;
+            if (r.image && (out.image.sha.empty() || r.seq > out.image.seq))
+                out.image = r;
+        }
+    return out.any.sha.empty() ? kNotListed : "";
+}
+
 std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, A105Set& out, SonyFeed& sony,
                        Log& log)
 {
@@ -708,9 +739,9 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, 
                 sony.all.push_back(s);
     for (FeedImage& s : sony.latest)
         if (!s.sha.empty())
-            s.base = feed.origin + "/fw/" + s.version + "/";
+            s.base = feed_base(feed.origin, s);
     for (FeedImage& s : sony.all)
-        s.base = feed.origin + "/fw/" + s.version + "/";
+        s.base = feed_base(feed.origin, s);
     if (list.empty() && units.read) {
         std::vector<std::string> keep = units.open;
         if (e)

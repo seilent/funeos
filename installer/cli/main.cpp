@@ -9,6 +9,7 @@
 #include "../core/clock.h"
 #include "../../player/sys/ext4.h"
 #include "../core/fastboot.h"
+#include "../core/fetch.h"
 #include "../core/flow.h"
 #include "../core/lock.h"
 #include "../core/log.h"
@@ -375,6 +376,26 @@ struct Args {
     std::vector<std::string> words;
 };
 
+void print_newest(const std::string& data, const Args& args, const FuneosRead& f, Log& log)
+{
+    ReleaseIn in;
+    if (!args.feed.empty())
+        in.feed = args.feed;
+    in.version = FUNEOS_INSTALL_VERSION;
+    FeedNewest n;
+    std::string why = feed_newest(data, in, f.board, n, log);
+    if (!why.empty()) {
+        printf("newest: not read (%s)\n", why.c_str());
+        return;
+    }
+    Against a = funeos_against(f, n.any.seq);
+    printf("newest: funeOS %s, seq %u%s\n", n.any.version.c_str(), n.any.seq, n.any.image ? "" : ", player update");
+    printf("update: %s\n", a == Against::Older   ? "available"
+                           : a == Against::Same  ? "up to date"
+                           : a == Against::Newer ? "the player is newer"
+                                                 : "not known");
+}
+
 int status(const std::string& data, const Args& args)
 {
     Clock& clock = system_clock();
@@ -440,6 +461,8 @@ int status(const std::string& data, const Args& args)
     }
 #endif
     printf("%s", status_text(st).c_str());
+    if (args.release_dir.empty() && st.fune.seq && !st.fune.board.empty())
+        print_newest(data, args, st.fune, log);
     return 0;
 }
 

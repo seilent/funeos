@@ -21,6 +21,7 @@ namespace fd::inst {
 namespace {
 
 constexpr uint64_t kStatusConnectMs = 5000;
+constexpr char kSlotPlayer[] = "/funeos/player/funeos";
 
 std::string trim(std::string s)
 {
@@ -336,6 +337,33 @@ void fastboot_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
         st.notes.push_back("the orientation is read from Android or funeOS");
 }
 
+uint32_t seq_of(const std::string& s)
+{
+    if (s.empty() || s.size() > 10 || s.find_first_not_of("0123456789") != std::string::npos)
+        return 0;
+    uint64_t v = std::stoull(s);
+    return v <= UINT32_MAX ? (uint32_t)v : 0;
+}
+
+void fune_status(StatusIo& io, const UsbDevice& d, UnitStatus& st, const std::string& root)
+{
+    if (!d.iface(0xff, 0x42, 0x01)) {
+        st.notes.push_back(std::string(kNoAdbNote) + ".");
+        return;
+    }
+    Adb adb(io.usb, io.clock, io.log);
+    UsbError e = adb.open(d);
+    if (e != UsbError::Ok) {
+        st.notes.push_back(std::string("adb open: ") + usb_error_name(e));
+        return;
+    }
+    if (adb.connect(nullptr, kStatusConnectMs) == AdbState::Connected)
+        st.fune = funeos_read(adb, root);
+    else
+        st.notes.push_back("adb: " + adb.error());
+    adb.close();
+}
+
 void funeos_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
 {
     Adb adb(io.usb, io.clock, io.log);
@@ -383,8 +411,7 @@ void funeos_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
         else if (m.ready && m.model.empty())
             st.notes.push_back("model unread (" + m.cause + ")");
     }
-    std::string seq = shell(adb, "cat /etc/funeos/seq");
-    st.version = seq.empty() ? "" : "funeOS seq " + seq;
+    st.fune = funeos_read(adb);
     std::string holder = unit_lock_holder(adb);
     st.devlock = holder.empty() ? "free" : holder;
     adb.close();
@@ -882,6 +909,56 @@ ModelRead model_read(Adb& a, bool recovery)
     return m;
 }
 
+FuneosRead funeos_read(Adb& a, const std::string& root)
+{
+    FuneosRead f;
+    std::string cmd = "r=" + quoted(root) + "; for f in board version seq build; do echo \"$f $(cat $r/etc/funeos/$f "
+                      "2>/dev/null)\"; done; for p in $(pidof funeos); do x=$(readlink /proc/$p/exe) || continue; "
+                      "echo \"exe $x\"; case $x in */funeos/player/funeos*) echo \"pick $(" +
+                      (root.empty() ? std::string() : "chroot $r ") +
+                      "/usr/bin/funeos-plslot pick 2>/dev/null)\" ;; esac; break; done; true";
+    bool ok = false;
+    std::istringstream in(shell(a, cmd, &ok));
+    if (!ok) {
+        f.why = "adb did not answer (" + a.error() + ")";
+        return f;
+    }
+    bool slot = false;
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream words(line);
+        std::string key, v, version, seq;
+        words >> key >> v >> version >> seq;
+        if (key == "board")
+            f.board = v;
+        else if (key == "version")
+            f.version = v;
+        else if (key == "seq")
+            f.seq = seq_of(v);
+        else if (key == "build")
+            f.build = v;
+        else if (key == "exe")
+            slot = v.size() >= sizeof kSlotPlayer - 1 && v.compare(v.size() - (sizeof kSlotPlayer - 1),
+                                                                  std::string::npos, kSlotPlayer) == 0;
+        else if (key == "pick" && v == "run" && seq_of(seq)) {
+            f.player = version;
+            f.player_seq = seq_of(seq);
+        }
+    }
+    f.read = f.seq && (!slot || f.player_seq);
+    if (!f.seq)
+        f.why = "no version in /etc/funeos/seq";
+    else if (!f.read)
+        f.why = "the player update gave no version";
+    return f;
+}
+
+Against funeos_against(const FuneosRead& f, uint32_t seq)
+{
+    if (!f.read || !seq)
+        return Against::Unread;
+    return f.runs() < seq ? Against::Older : f.runs() == seq ? Against::Same : Against::Newer;
+}
+
 UnitStatus unit_status(StatusIo& io)
 {
     UnitStatus st;
@@ -959,28 +1036,27 @@ UnitStatus unit_status(StatusIo& io)
             st.notes.push_back("the USB product name does not read DX160, so status read nothing over adb");
         }
         break;
-    case UnitKind::A30Sony:
     case UnitKind::A30Funeos:
+    case UnitKind::A40Funeos:
+    case UnitKind::A50Funeos:
+    case UnitKind::DX160Funeos:
+    case UnitKind::M500Init:
+        st.state = unit_kind_name(k);
+        fune_status(io, d, st, k == UnitKind::M500Init ? kM500Rootfs : "");
+        break;
+    case UnitKind::A30Sony:
     case UnitKind::A30Download:
     case UnitKind::A40Sony:
-    case UnitKind::A40Funeos:
     case UnitKind::A50Sony:
-    case UnitKind::A50Funeos:
     case UnitKind::DX160Loader:
     case UnitKind::DX160Maskrom:
     case UnitKind::M500Android:
     case UnitKind::M500Fastboot:
-    case UnitKind::M500Init:
         st.state = unit_kind_name(k);
         break;
     case UnitKind::DX160Mtp:
         st.state = unit_kind_name(k);
         st.notes.push_back(std::string("Turn on USB debugging. ") + kDX160AndroidAdb + ".");
-        break;
-    case UnitKind::DX160Funeos:
-        st.state = unit_kind_name(k);
-        if (!d.iface(0xff, 0x42, 0x01))
-            st.notes.push_back(std::string(kNoAdbNote) + ".");
         break;
     case UnitKind::None:
         break;
@@ -1001,6 +1077,12 @@ std::string status_text(const UnitStatus& s)
     add("mode", s.mode);
     add("model", s.model);
     add("version", s.version);
+    if (s.fune.seq)
+        add("version", "funeOS " + s.fune.version + ", seq " + std::to_string(s.fune.seq));
+    if (s.fune.player_seq)
+        add("player update", s.fune.player + ", seq " + std::to_string(s.fune.player_seq));
+    if (!s.fune.why.empty())
+        add("version not read", s.fune.why);
     add("orientation", s.orientation);
     add("bootloader", s.bootloader);
     add("unit lock", s.devlock);

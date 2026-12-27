@@ -142,9 +142,22 @@ struct ModelRead {
 
 ModelRead model_read(Adb& a, bool recovery = false);
 
+struct FuneosRead {
+    std::string board, version, build, player, why;
+    uint32_t seq = 0, player_seq = 0;
+    bool read = false;
+    uint32_t runs() const { return player_seq ? player_seq : seq; }
+};
+
+enum class Against { Unread, Older, Same, Newer };
+
+FuneosRead funeos_read(Adb& a, const std::string& root = "");
+Against funeos_against(const FuneosRead& f, uint32_t seq);
+
 struct UnitStatus {
     std::string state, serial, usb_serial, mode, model, version, orientation, bootloader, devlock, fingerprint;
     std::vector<std::string> notes;
+    FuneosRead fune;
 };
 
 struct StatusIo {

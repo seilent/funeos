@@ -320,8 +320,15 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
                              : std::string("Put back the player's original partition table.");
     if (!io_.ui.ask(Ask::Restore, text + " funeOS's data and Android's storage are erased, music included. " +
                                       kKeepConnected + " Go on?")) {
+        std::string logo = j_.get("start_screen");
         j_.add("start_screen", "stopped");
-        return cancelled();
+        Step s = cancelled();
+        if (logo == "0" || logo == "4")
+            s.res.state = kStartScreenSony;
+        s.res.state = !gone(fb.id(), 0) && leave_loader(fb)
+                          ? "The player is restarting. " + s.res.state
+                          : s.res.state + " If the player does not restart, hold the power key until it does.";
+        return s;
     }
     wait_line(kKeepConnected);
     Step w;

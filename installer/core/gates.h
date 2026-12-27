@@ -108,6 +108,7 @@ extern const char* const kStockCopyNote;
 extern const char* const kStockPartsNote;
 extern const char* const kStartScreenKept;
 extern const char* const kStartScreenRefused;
+extern const char* const kStartScreenSony;
 extern const char* const kGlNote;
 extern const char* const kStopRelockPart;
 extern const char* const kStopRelockOld;

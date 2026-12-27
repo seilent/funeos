@@ -1292,8 +1292,8 @@ bool Flow::leave_loader(Fastboot& fb)
 {
     none_line("");
     for (int i = 0; i < 2; i++) {
-        fb.reboot();
-        if (gone(fb.id(), kGoneMs)) {
+        bool sent = fb.reboot().ok();
+        if (gone(fb.id(), kGoneMs) && (sent || gone(fb.id(), 0))) {
             fb.close();
             return true;
         }

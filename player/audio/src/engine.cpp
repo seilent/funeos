@@ -1021,6 +1021,30 @@ void Engine::mute_line(bool on)
     push_out(OutputCmd{OutputCmd::LineMute, 0, 0, false, on ? 1 : 0});
 }
 
+void Engine::set_bridge(bool on)
+{
+    if constexpr (fd::board::kDacBridge) {
+        bridge_seq_ = (bridge_seq_ + 1) & kBridgeSeq;
+        if (!started_ || !mix_started_) {
+            bridge_done(bridge_seq_, on ? fd::board::BridgeState::Failed : fd::board::BridgeState::Off);
+            return;
+        }
+        if (on)
+            hold_output(true, Hold::Bridge);
+        push_out(OutputCmd{OutputCmd::Bridge, 0, 0, false, int(bridge_seq_ << 1 | uint32_t(on))});
+        if (!on)
+            hold_output(false, Hold::Bridge);
+    } else {
+        (void)on;
+    }
+}
+
+fd::board::BridgeState Engine::bridge() const
+{
+    uint32_t w = bridge_word_.load(std::memory_order_acquire);
+    return w >> 2 == bridge_seq_ ? fd::board::BridgeState(w & 3) : fd::board::BridgeState::Going;
+}
+
 void Engine::set_balance(int half_db)
 {
     want_out(balance_want_, half_db);
@@ -1864,6 +1888,10 @@ void Engine::mixer_loop()
             mix_powering_ = false;
         } else if (op == MixRest) {
             mix_rest_ok_.store(mixer_->rest(), std::memory_order_relaxed);
+        } else if (op == MixBridge) {
+            using fd::board::BridgeState;
+            bool on = arg & 1, ok = !(on && mix_quit_) && mixer_->bridge(on);
+            bridge_done(uint32_t(arg) >> 1, !ok ? BridgeState::Failed : on ? BridgeState::On : BridgeState::Off);
         } else if (op == MixSzc) {
             if (szc_fd_ < 0)
                 szc_fd_ = open(szc_param_, O_RDONLY | O_CLOEXEC);

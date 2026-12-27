@@ -207,6 +207,7 @@ public:
     bool set_mute(bool on) override;
     bool set_port(int value) override;
     bool rest() override;
+    bool bridge(bool on) override;
     bool set_filter(int value) override;
     bool set_dop(bool) override { return false; }
     bool set_dre(bool) override { return false; }
@@ -250,6 +251,7 @@ private:
     bool nos_ = false;
     bool on_ = false;
     bool ok_ = false;
+    bool bridged_ = false;
 };
 
 using BoardMixer = std::conditional_t<*fd::board::kCodecSys != '\0', SysMixer, AlsaMixer>;

@@ -413,7 +413,7 @@ struct DecodeCmd {
     uint32_t req = 0;
 };
 
-enum class Hold : uint8_t { Link = 1, Sleep = 2 };
+enum class Hold : uint8_t { Link = 1, Sleep = 2, Bridge = 4 };
 
 enum class EngineThread : uint8_t { Output, Decode, Mixer, Live };
 
@@ -421,7 +421,8 @@ enum class UiGate : uint8_t { Ok, Floor, Queued, Opening, Restart };
 
 struct OutputCmd {
     enum Type : uint8_t {
-        Drop, Volume, Pause, Resume, Reroute, FullScale, Bass, Nos, Stall, Unstall, Quiet, Port, LineMute, Phone
+        Drop, Volume, Pause, Resume, Reroute, FullScale, Bass, Nos, Stall, Unstall, Quiet, Port, LineMute, Phone,
+        Bridge
     } type;
     uint32_t lo;
     uint32_t hi;
@@ -529,6 +530,8 @@ public:
     void set_full_scale(int value);
     void set_port(int value);
     void mute_line(bool on);
+    void set_bridge(bool on);
+    fd::board::BridgeState bridge() const;
     void set_coax_route(RouteSink* r) { coax_route_ = r; }
     void set_usb_route(RouteSink* r) { usb_route_ = r; }
     bool has_full_scale() const { return waits() ? fd::board::kHasFullScale : mixer_full_scale(); }
@@ -752,7 +755,8 @@ private:
         MixSettled,
         MixSzc,
         MixPower,
-        MixRest
+        MixRest,
+        MixBridge
     };
     enum FadeArg : int { FadeOut, FadeIn, FadeHold };
 
@@ -776,6 +780,11 @@ private:
     uint32_t mix_post(MixOp op, int arg);
     bool mix_sync(MixOp op, int arg, uint32_t* queued = nullptr);
     bool mix_wait(uint32_t seq);
+    void bridge_done(uint32_t seq, fd::board::BridgeState s)
+    {
+        bridge_word_.store(seq << 2 | uint32_t(s), std::memory_order_release);
+        note_event();
+    }
     void want_volume(int v);
     void post_volume(int v);
     void push_out(const OutputCmd& c);
@@ -973,6 +982,9 @@ private:
     std::atomic<bool> mix_fs_ok_{false};
     std::atomic<bool> mix_power_ok_{false};
     std::atomic<bool> mix_powering_{false};
+    static constexpr uint32_t kBridgeSeq = 0x3fff;
+    std::atomic<uint32_t> bridge_word_{0};
+    uint32_t bridge_seq_ = 0;
     std::atomic<bool> mix_quit_{false};
     int orig_volume_ = -1;
     bool started_ = false, deferred_ = false, down_ = false;

@@ -726,6 +726,10 @@ void Engine::output_loop()
     int vol_target = -1, vol_set = -1;
     int vol_cur = -1;
     int vol_step = 1;
+    bool bridged = false, bridge_line = false;
+    auto bridge_level = [&]() {
+        return bridge_line ? kMaxVolume : std::min(std::max(vol_set, 0), dac_cap_.load());
+    };
     int phone_set = -1;
     bool phone_off = false;
     struct LevelDue {
@@ -5049,6 +5053,27 @@ void Engine::output_loop()
                 }
                 continue;
             }
+            if (oc.type == OutputCmd::Bridge) {
+                if constexpr (fd::board::kDacBridge) {
+                    bool on = oc.value & 1, ok = !on || !(open || usb_port());
+                    bridged = on && ok;
+                    if (bridged) {
+                        bridge_line = line_level();
+                        mix_post(MixFade, FadeHold);
+                        mix_post(MixPort, port_cur);
+                        port_held = port_cur;
+                        bass_n_.store(0, std::memory_order_release);
+                        want_volume(bridge_level());
+                    } else if (ok) {
+                        mix_sync(MixFade, FadeOut);
+                    }
+                    if (!ok || !mix_post(MixBridge, oc.value))
+                        bridge_done(uint32_t(oc.value) >> 1, fd::board::BridgeState::Failed);
+                    else if (on)
+                        mix_post(MixFade, FadeIn);
+                }
+                continue;
+            }
             if (oc.type == OutputCmd::Phone) {
                 if constexpr (fd::board::kHybrid) {
                     phone_off = oc.value < 0 && lane_due();
@@ -5078,6 +5103,9 @@ void Engine::output_loop()
                     }
                     ramp_step();
                 }
+                if constexpr (fd::board::kDacBridge)
+                    if (bridged)
+                        want_volume(bridge_level());
             } else if (oc.type == OutputCmd::Pause && !stale(oc)) {
                 if (!oc.value)
                     quiet = false;

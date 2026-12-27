@@ -18,6 +18,15 @@ int read_attr(int fd)
     return fd >= 0 && pread(fd, b, sizeof b - 1, 0) > 0 ? atoi(b) : -1;
 }
 
+bool mode_bridged()
+{
+    int f = ::open((std::string(fd::board::kCodecSys) + "/" + fd::board::kBridgeNode).c_str(), O_RDONLY | O_CLOEXEC);
+    int v = read_attr(f);
+    if (f >= 0)
+        close(f);
+    return v == atoi(fd::board::kBridgeOn);
+}
+
 int write_attr(int fd, int value)
 {
     char b[16];
@@ -62,6 +71,8 @@ bool SysMixer::open()
         return false;
     }
     port_found_ = read_attr(fd_[AttrPort]);
+    if (fd::board::kDacBridge)
+        bridged_ = mode_bridged();
     ok_ = true;
     return true;
 }
@@ -136,6 +147,36 @@ bool SysMixer::rest()
     return put(AttrPower, 0);
 }
 
+bool SysMixer::bridge(bool on)
+{
+    if (!fd::board::kDacBridge || (on && !power_on()))
+        return false;
+    const char* mode = on ? fd::board::kBridgeOn : fd::board::kBridgeOff;
+    int f = ::open((std::string(fd::board::kCodecSys) + "/" + fd::board::kBridgeNode).c_str(), O_RDWR | O_CLOEXEC);
+    ssize_t n = ssize_t(strlen(mode)), w = f < 0 ? -1 : write(f, mode, size_t(n));
+    int e = w == n ? 0 : w < 0 ? errno : EIO, got = read_attr(f);
+    if (f >= 0)
+        close(f);
+    bridged_ = got < 0 ? bridged_ || on : got == atoi(fd::board::kBridgeOn);
+    if (e || got != atoi(mode)) {
+        fprintf(stderr, "funeos: codec %s/%s %s not taken, it reads %d%s%s\n", fd::board::kCodecSys,
+                fd::board::kBridgeNode, mode, got, e ? ": " : "", e ? strerror(e) : "");
+        return false;
+    }
+    int p = read_attr(fd_[AttrPower]);
+    if (on && p != 1) {
+        fprintf(stderr, "funeos: codec %s/%s reads %d in its usb mode\n", fd::board::kCodecSys, fd::board::kCodecPower,
+                p);
+        return false;
+    }
+    on_ = on_ && on;
+    if (!on && ok_) {
+        set_[AttrMute] = set_[AttrHardMute] = -1;
+        set_mute(true);
+    }
+    return true;
+}
+
 bool SysMixer::get_volume(int& left, int& right)
 {
     int v = fd::board::kMixerReadback ? read_attr(fd_[AttrVolume]) : -1;
@@ -163,6 +204,12 @@ bool SysMixer::set_mute(bool on)
 {
     if (!ok_)
         return false;
+    if (bridged_) {
+        if (mode_bridged())
+            return true;
+        bridged_ = false;
+        set_[AttrMute] = set_[AttrHardMute] = -1;
+    }
     if (on) {
         bool a = put(AttrMute, 1);
         bool b = !*fd::board::kCodecHardMute || put(AttrHardMute, 1);

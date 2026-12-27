@@ -263,6 +263,7 @@ public:
     virtual bool has_power() const { return false; }
     virtual bool power_on() { return true; }
     virtual bool rest() { return false; }
+    virtual bool bridge(bool) { return false; }
     virtual int port_found() const { return -1; }
     virtual bool route_kept() const { return false; }
     virtual bool paths_settled(uint32_t&) { return false; }

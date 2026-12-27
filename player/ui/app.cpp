@@ -1967,7 +1967,7 @@ bool App::sprite_due(int64_t now)
                  (phase_ == Phase::Np && (np_in_motion(now) || np_.backdrop_stale(now) || var_ask_at_ >= 0))))
         return false;
     if (!off && phase_ == Phase::Np && np_.words_moving()) {
-        sprite_wake_ = now + 16;
+        sprite_wake_ = now + kTickWholeMs;
         return false;
     }
     if (!off && !next && now < prebuild_at()) {
@@ -38987,17 +38987,18 @@ void App::tick(int64_t now, bool frame_only)
     step_begin(t);
 }
 
-bool App::np_fades(int64_t now) const
+bool App::np_runs(int64_t now) const
 {
-    return phase_ == Phase::Np && !off_ && !move_.live() && !style_on() && np_.backdrop_runs(now);
+    return phase_ == Phase::Np && !off_ && !move_.live() && !style_on() &&
+           (np_.backdrop_runs(now) || np_.words_moving());
 }
 
 bool App::tick_light(int64_t now) const
 {
-    bool fade = np_fades(now) && !lyrics_follow_due() && !mv_up() && var_at_ < 0 &&
+    bool runs = np_runs(now) && !lyrics_follow_due() && !mv_up() && var_at_ < 0 &&
                 wake_.t0 < 0 && !np_.interacting(now) && !np_.variant_due() && !ramp_.on() && !bd_stage_.img &&
                 hold_at_ < 0 && !saver_.searching();
-    return (move_.live() || fade) && now - whole_at_ < kTickWholeMs - period_ms() && over_ == Over::None && !mini_ &&
+    return (move_.live() || runs) && now - whole_at_ < kTickWholeMs - period_ms() && over_ == Over::None && !mini_ &&
            !off_ && !po_ && !storage_ && !lock_shown_ && !saver_.visible(now) && !style_on() && !finger_ &&
            !touch_down_ && !holds_ && !held_play_ && !lp_armed_ && !np_pend_ && !np_wait_ && !np_commit_ &&
            !(player_ && player_->postponed());
@@ -39329,9 +39330,9 @@ void App::tick_at(int64_t now, bool frame_only)
     bool light = frame_only && tick_light(now);
     if (move_.live()) {
         mv_ticks_[light]++;
-    } else if (np_fades(now)) {
+    } else if (np_runs(now)) {
         fade_ticks_[light]++;
-    } else if (fade_ticks_[0] || fade_ticks_[1]) {
+    } else if ((fade_ticks_[0] || fade_ticks_[1]) && !np_.lyrics_shown()) {
         log_info("funeos: fade ticks: light %u whole %u\n", fade_ticks_[1], fade_ticks_[0]);
         fade_ticks_[0] = fade_ticks_[1] = 0;
     }
@@ -40323,7 +40324,7 @@ int64_t App::wake_step() const
             w = t;
     };
     if (tick_owed_)
-        take(std::max(now_ + 1, move_.live() || np_fades(now_) ? whole_at_ + kTickWholeMs : 0));
+        take(std::max(now_ + 1, move_.live() || np_runs(now_) ? whole_at_ + kTickWholeMs : 0));
     if (player_ && player_->playing() && (!off_ || !player_->event_wakes()))
         take(now_ + ms(tok::motion_progress));
     if (player_)

@@ -6952,7 +6952,7 @@ private:
     void style_page(int64_t now, Presenter& p);
     void event_at(const Event& e, int64_t now);
     void tick_at(int64_t now, bool frame_only);
-    bool np_fades(int64_t now) const;
+    bool np_runs(int64_t now) const;
     bool tick_light(int64_t now) const;
     int64_t step_time(int64_t now);
     void step_begin(int64_t t);

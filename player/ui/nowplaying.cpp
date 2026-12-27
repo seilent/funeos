@@ -1420,7 +1420,7 @@ int64_t NowPlaying::lyric_due(int64_t pos, int64_t seen_at, int64_t now) const
         return due;
     pos += seen_ahead();
     int64_t next = words_seen(pos).next;
-    if (next == INT64_MAX)
+    if (next == INT64_MAX || words_moving())
         return due;
     int64_t at = seen_at + std::max<int64_t>(1, next - pos);
     if (at <= now)

@@ -2292,6 +2292,16 @@ void GlBackend::rest_step(const RestTick& tick)
         table_.rest_bands(!owed);
         rest_post(0, 0, 0);
     }
+    if constexpr (board::kGlOwnCopy && kStyleClasses > 0) {
+        bool starts = !posted_seq_ && edge_quiet_ && !edge_holds_ && open_;
+        for (size_t i = 0; starts && i < pool_.size(); i++)
+            if (pool_cls_[i] == kClsStyArt && owner_[i] && table_.own_ready(pool_[i].id)) {
+                table_.own_only(pool_[i].id);
+                rest_post(0, 0, 0);
+                table_.own_only(0);
+                break;
+            }
+    }
     auto due = [&] { return owed == 0 && was_open && !p_->gpu_off() ? own_owed() : warm_owed(); };
     if (owed_from_ >= 0 && !due()) {
         int64_t now = prof::mono_ns();

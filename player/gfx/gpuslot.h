@@ -131,6 +131,8 @@ public:
         owed_rest_ = owed_forced_ = owed_skips_ = 0;
     }
     void own_go() { owed_go_ = true; }
+    bool own_ready(uint32_t id) const;
+    void own_only(uint32_t id) { only_ = id; }
     int owed_left() const { return (int)owed_.size(); }
     int owed_rest() const { return owed_rest_; }
     int owed_forced() const { return owed_forced_; }
@@ -397,6 +399,7 @@ private:
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
     uint32_t skips_ = 0, guard_ = 0, commits_ = 0;
     uint64_t upload_ = 0;
+    uint32_t only_ = 0;
     int copy_lines_ = 0, open_rows_ = board::kGlOwnAhead, once_ = 0, once_rows_ = 0, once_least_ = 0;
     uint16_t due_[4] = {}, near_[8] = {};
     int dues_ = 0, nears_ = 0, whole_lines_ = 0;

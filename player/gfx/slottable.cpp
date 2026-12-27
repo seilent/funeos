@@ -1311,6 +1311,17 @@ bool SlotTable::rest_owed() const
            std::any_of(slots_.begin(), slots_.end(), rest_band) || !rects_.empty();
 }
 
+bool SlotTable::own_ready(uint32_t id) const
+{
+    if (std::find(owed_.begin(), owed_.end(), id) == owed_.end())
+        return false;
+    for (const Slot& sl : slots_)
+        for (int j = 0; sl.on && j < sl.n; j++)
+            if (sl.b[j].id == id && (j == sl.writing || j == sl.band))
+                return false;
+    return true;
+}
+
 bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer, uint32_t version, bool slim)
 {
     GlDraw& d = c.draws[0];
@@ -1320,7 +1331,11 @@ bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer,
         return false;
     Rec* pick = hj >= 0 ? &slots_[(size_t)slot - 1].b[hj] : nullptr;
     int at = -1;
-    if (!pick) {
+    if (only_) {
+        if (pick || !own_ready(only_))
+            return false;
+        at = (int)(std::find(owed_.begin(), owed_.end(), only_) - owed_.begin());
+    } else if (!pick) {
         int owe = owed_pick();
         pick = rest_pick(slots_, 0);
         pick = pick ? pick : rest_pick(slots_, 2);

@@ -91,6 +91,7 @@ extern const char* const kUpNeedsDownload;
 extern const char* const kUpOlder;
 extern const char* const kUpNoDebug;
 extern const char* const kOwnChecks;
+extern const char* const kOwnTakingBack;
 extern const char* const kOwnTurnOn;
 extern const char* const kOwnStaysOn;
 extern const char* const kOwnOther;

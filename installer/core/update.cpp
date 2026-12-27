@@ -697,7 +697,7 @@ Flow::Step Flow::own_undo(Adb& a)
     const std::string file = std::string(kUpDir) + "/" + ow_.board->file, tool = kOwnTool;
     std::string out, why;
     int rc = -1;
-    wait_line(kUpWriting);
+    wait_line(kOwnTakingBack);
     bool removed = sh_ok(a, "rm -f " + quoted(file) + " " + quoted(file + ".sig"));
     for (uint64_t end = io_.clock.now_ms() + kUpRecordMs;;) {
         if (!a.run(tool + "--drop 2> /dev/null", out, rc, kOwnGoMs, kAdbTextMax, kOwnGoMs))
@@ -708,7 +708,8 @@ Flow::Step Flow::own_undo(Adb& a)
             break;
         nap(kUpPollMs);
     }
-    io_.log.line(std::string("own install: ") + (ow_.sent ? "not taken back" : "taken back"));
+    io_.log.line(std::string("own install: ") + (ow_.sent ? "not taken back" : "taken back") +
+                 (removed ? "" : ", files not removed") + (why.empty() ? "" : ", " + journal_shown(why)));
     return cancelled();
 }
 

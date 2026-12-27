@@ -177,6 +177,7 @@ const char* const kUpNeedsDownload = " The player has to start in download mode 
 const char* const kUpNoDebug =
     "The funeOS version on the player cannot be checked with USB DEBUGGING off.";
 const char* const kOwnChecks = "The player is checking funeOS. Keep the cable in.";
+const char* const kOwnTakingBack = "Canceling the update. Keep the cable in.";
 const char* const kOwnTurnOn =
     "The player turns off, then on again to install funeOS. If it is still off after a minute, turn it on. Keep the "
     "cable in.";

@@ -2543,6 +2543,8 @@ fx Style::dip_q(int64_t now) const
 void Style::pull_pick(int row, int64_t now)
 {
     pr_.pick = row;
+    pr_.pick_key = pshow_.dev[(size_t)row].path;
+    pr_.picked = pull_text(pshow_.dev[(size_t)row]);
     pr_.pick_at = now + kPressRest;
     pr_.pick_out = -1;
     bump(pl_[kPlD], kPickSlot);

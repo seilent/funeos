@@ -2035,6 +2035,7 @@ public:
         np_.invalidate("shot_link_glyph");
     }
     void shot_toggle_lyrics(int64_t now) { lyrics_toggle_key(now, false); }
+    void shot_bt_jack(int64_t now) { bt_page_.set_jack_first(true, false, now); }
     void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
     void shot_typed(int64_t now, const std::string& text) { toast_.show(now, text, "", false, true); }
     void shot_track_toast(int64_t now, const std::string& artist, const std::string& title)
@@ -3386,6 +3387,18 @@ private:
     void style_power_act(style::PowerRow r, int64_t now);
     void style_pull_act(int64_t now);
     void style_pull_row(int64_t now);
+    bool pull_bt_up() const { return prefs().bt_radio && (bt_.up || bt_.switching || bt_.stopped); }
+    style::PullDev pull_bt_row() const;
+    void menu_pair_open(int64_t now);
+    void menu_pair_end(int64_t now);
+    void menu_pair_step(int64_t now);
+    void menu_pair_feed(style::PullFeed& p, int64_t now);
+    void menu_pair_tap(const style::PullDev& d, int64_t now);
+    void menu_pair_back(int64_t now);
+    void menu_pair_answer(bool yes, int64_t now);
+    bool menu_question(const BtEvent& e, int64_t now);
+    void menu_pair_wait(const std::string& path, int64_t now);
+    bool menu_failed(const BtEvent& e);
     void style_pull_hold(int64_t now);
     void style_shuffle(int64_t now);
     void style_seek(int64_t now);
@@ -9109,6 +9122,16 @@ private:
     bool pair_code_ = true, pair_source_ = false, pair_show_ = false, pair_replaces_ = false;
     BtAsk pair_kind_ = BtAsk::Code;
     std::string pair_name_, pair_watch_, pair_path_;
+    struct MenuPair {
+        bool on = false, fresh = false, sent = false, replaces = false, typed = false;
+        uint32_t token = 0;
+        int64_t fresh_end = -1, tap_end = -1, wait_end = -1, link_end = -1;
+        std::string tap, wait, aim, asker, name;
+        std::vector<style::PullDev> held;
+    };
+    MenuPair menu_pair_;
+    std::string menu_keep_;
+    int64_t menu_keep_end_ = -1;
     bool pair_wait_ = false, pair_yes_ = false, pair_cancel_ = false;
     bool pair_due_ = false, pair_held_ = false, pair_shut_ = false;
     int pair_np_ = -1, np_keep_ = -1;

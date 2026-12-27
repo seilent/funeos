@@ -74,6 +74,7 @@ constexpr int64_t kEnterReadCapMs = 600, kSwitchGroundMs = 300;
 constexpr int kVolUpPivot = -1;
 constexpr int kWebVolStep = 5;
 constexpr int64_t kWebMovedMs = 1000;
+constexpr int64_t kMenuFreshMs = 5000, kMenuLinkMs = 25000, kMenuKeepMs = 1000, kMenuMuteMs = 2000;
 constexpr int kSpriteBands = 16;
 constexpr int kQpBand = ((kPortraitH + kSpriteBands - 1) / kSpriteBands + 1) & ~1;
 constexpr int kPanBands = 2;
@@ -26494,14 +26495,19 @@ void App::style_pull_feed(int64_t now)
         p.sleep = sleep_at_ >= 0 ? (int)((std::max<int64_t>(0, sleep_at_ - now) + 59999) / 60000) : -1;
         p.bright = token_steps(tok::settings_brightnessSteps).empty() ? -1 : prefs().brightness;
         p.dev.clear();
-        bool up = prefs().bt_radio && (bt_.up || bt_.switching || bt_.stopped);
-        bool down = bt_down(bt_, bt_present_, bt_lost_);
-        if (style_.pull_due() && !up)
-            p.dev.push_back({"", "Bluetooth", !prefs().bt_radio ? "Off" : down ? "Unavailable" : "Starting"});
+        p.mode = style::PullMode::List;
+        p.head_word = "Bluetooth";
+        p.line.clear();
+        menu_pair_step(now);
+        p.keep = now < menu_keep_end_ ? menu_keep_ : std::string();
+        if (menu_pair_.on)
+            menu_pair_feed(p, now);
+        else if (style_.pull_due() && !pull_bt_up())
+            p.dev.push_back(pull_bt_row());
         else if (style_.pull_due())
             for (const BtPage::HRow& h : bt_page_.known())
-                p.dev.push_back({h.path, h.name, style::cased(h.state)});
-        if (style_.pull_due() && up) {
+                p.dev.push_back({h.path, h.name, bt_.dropping.count(h.path) ? "" : style::cased(h.state)});
+        if (!menu_pair_.on && style_.pull_due() && pull_bt_up()) {
             if constexpr (!board::kHosted)
                 p.dev.push_back({style::kPullRx, "Receiver", rx_switched() ? "On" : "Off"});
             p.dev.push_back({style::kPullPair, "Pair a device", ""});
@@ -26627,18 +26633,18 @@ void App::style_pull_row(int64_t now)
 {
     if constexpr (board::kStyleUi) {
         style::PullDev d = style_.pull_dev();
-        int place = -1;
-        if (d.path == style::kPullPair)
-            place = board::kHosted || bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Pairing;
-        log_info("funeos: style pull row at %lld, place %d\n", (long long)now, place);
+        log_info("funeos: style pull row at %lld, pairing %d\n", (long long)now, (int)menu_pair_.on);
         style_.pull_key(now);
-        if (d.path == style::kPullRx) {
-            rx_switch(!rx_switched(), now);
+        if (menu_pair_.on) {
+            menu_pair_tap(d, now);
             return;
         }
-        if (place >= 0) {
-            style_drop(now);
-            open_bt_page(now, place);
+        if (d.path == style::kPullPair) {
+            menu_pair_open(now);
+            return;
+        }
+        if (d.path == style::kPullRx) {
+            rx_switch(!rx_switched(), now);
             return;
         }
         if (d.path.empty()) {
@@ -26648,6 +26654,245 @@ void App::style_pull_row(int64_t now)
         }
         style_bt_known(bt_page_.known_act(d.path));
     }
+}
+
+style::PullDev App::pull_bt_row() const
+{
+    bool off = !prefs().bt_radio;
+    const char* state = off ? "Off" : bt_down(bt_, bt_present_, bt_lost_) ? "Unavailable" : "Starting";
+    return {"", "Bluetooth", state, style::PullKind::Row, off};
+}
+
+void App::menu_pair_open(int64_t now)
+{
+    if (!bt_present_) {
+        toast_.show(now, "bluetooth", "unavailable");
+        return;
+    }
+    menu_pair_ = MenuPair{};
+    menu_pair_.on = menu_pair_.fresh = true;
+    menu_pair_.fresh_end = now + kMenuFreshMs;
+    menu_keep_end_ = -1;
+    log_info("funeos: style menu pairing opens at %lld\n", (long long)now);
+    pair_menu(true, now);
+}
+
+void App::menu_pair_end(int64_t now)
+{
+    if (!menu_pair_.on)
+        return;
+    menu_pair_ = MenuPair{};
+    log_info("funeos: style menu pairing ends at %lld\n", (long long)now);
+    pair_menu(false, now);
+}
+
+void App::menu_pair_wait(const std::string& path, int64_t now)
+{
+    MenuPair& m = menu_pair_;
+    if (!m.on)
+        return;
+    m.wait = path;
+    m.wait_end = now + kMenuLinkMs;
+    m.link_end = -1;
+    m.tap.clear();
+}
+
+void App::menu_pair_step(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        MenuPair& m = menu_pair_;
+        if (!m.on)
+            return;
+        if (off_ || !style_on() || !style_.pull_full()) {
+            bool asks = pair_token_ || pair_wait_ || pair_show_ || !bt_.pair_target.empty();
+            if (off_ || !m.typed || !asks)
+                menu_pair_end(now);
+            return;
+        }
+        if (!pull_bt_up()) {
+            bool fresh = m.fresh && prefs().bt_radio;
+            m = MenuPair{};
+            m.on = true;
+            m.fresh = fresh;
+            m.fresh_end = now + kMenuFreshMs;
+            return;
+        }
+        bool both = bt_.window == BtWindow::Both;
+        m.fresh = m.fresh && now < m.fresh_end && !bt_.searching && !(both && !bt_.searched);
+        if (const BtDevice* d = m.aim.empty() || !m.wait.empty() ? nullptr : bt_device(bt_, m.aim);
+            d && d->paired && bt_.pair_target.empty())
+            menu_pair_wait(m.aim, now);
+        m.aim = bt_.pair_target;
+        if (!m.tap.empty() && !m.sent && both) {
+            BtCommand c;
+            c.type = BtCommand::Pair;
+            c.path = m.tap;
+            c.n = 1;
+            tap_.post(c);
+            m.sent = true;
+        }
+        if (!m.tap.empty() && ((m.sent && bt_.pair_target == m.tap) || now >= m.tap_end))
+            m.tap.clear();
+        if (m.wait.empty())
+            return;
+        const BtDevice* d = bt_device(bt_, m.wait);
+        bool rx = bt_.role == BtRole::Receiver, bonds = bt_.bonding == m.wait;
+        bool own = d && !bonds && (rx ? m.wait == bt_.last_phone : bt_sink(*d));
+        bool linked = own && d->connected && !bt_.switching && bt_.connect_target != m.wait;
+        m.link_end = !linked ? -1 : m.link_end < 0 ? now + kMenuMuteMs : m.link_end;
+        bool done = bt_.connect_failed == m.wait || now >= m.wait_end || (m.link_end >= 0 && now >= m.link_end);
+        for (const BtPage::HRow& h : bt_page_.known())
+            done = done || (own && h.path == m.wait && (rx ? h.connected : h.audio) &&
+                            h.state.compare(0, 10, "connecting") != 0 && !h.state.empty());
+        done = done && !bonds;
+        if (!done)
+            return;
+        menu_keep_ = m.wait;
+        menu_keep_end_ = now + kMenuKeepMs;
+        menu_pair_end(now);
+    }
+}
+
+void App::menu_pair_feed(style::PullFeed& p, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        using style::PullKind;
+        MenuPair& m = menu_pair_;
+        p.mode = style::PullMode::Pair;
+        p.head_word = "Pair a device";
+        if (!pull_bt_up()) {
+            p.dev.push_back(pull_bt_row());
+            return;
+        }
+        if (m.token || (!m.asker.empty() && m.asker == m.wait)) {
+            p.mode = style::PullMode::Ask;
+            p.dev.push_back({m.asker, m.name, m.token ? "" : "Connecting", PullKind::Row, false});
+            if (!m.token)
+                return;
+            p.dev.push_back({"question", m.replaces ? "Pair it again?" : "Pair it?", "", PullKind::Row, false});
+            p.dev.push_back({style::kPullAnswer, "Yes", "No", PullKind::Both, true});
+            return;
+        }
+        std::string target = !m.wait.empty() ? m.wait : !m.tap.empty() ? m.tap : bt_.pair_target;
+        if (m.wait.empty()) {
+            m.held.clear();
+            for (const BtDevice& d : bt_.devices) {
+                if (d.paired || !bt_audio_sink(d))
+                    continue;
+                const char* state = d.path == target               ? "Connecting"
+                                    : bt_.pin_needed.count(d.path) ? "Pin needed"
+                                    : d.path == bt_.pair_failed    ? "Could not pair"
+                                                                   : "";
+                m.held.push_back({d.path, printable(d.alias.empty() ? d.address : d.alias), state, PullKind::Row,
+                                  target.empty()});
+            }
+        }
+        p.dev = m.held;
+        bool due = bt_.window == BtWindow::Both || bt_.pending == BtWindow::Both;
+        if (target.empty() && (m.fresh || bt_.searching || bt_.pending == BtWindow::Both))
+            p.dev.push_back({"searching", "Searching", "", PullKind::Small, false});
+        else if (target.empty())
+            p.dev.push_back({style::kPullSearch, bt_.searched ? "Search again" : "Search",
+                             bt_.searched && m.held.empty() ? "Nothing found" : ""});
+        if (m.fresh || due || !target.empty())
+            p.line = "On your phone, choose " + bt_own_name(bt_);
+    }
+}
+
+void App::menu_pair_tap(const style::PullDev& d, int64_t now)
+{
+    MenuPair& m = menu_pair_;
+    if (d.path == style::kPullYes || d.path == style::kPullNo) {
+        menu_pair_answer(d.path == style::kPullYes, now);
+        return;
+    }
+    if (!m.wait.empty() || !m.tap.empty() || m.token)
+        return;
+    if (d.path.empty() && (prefs().bt_radio || bt_radio_tap([](RadioTap) {}, now) != RadioTap::Toggled))
+        return;
+    if (d.path.empty() || d.path == style::kPullSearch) {
+        m.fresh = true;
+        m.fresh_end = now + kMenuFreshMs;
+        pair_menu(true, now);
+        return;
+    }
+    if (!bt_.pair_target.empty())
+        return;
+    m.tap = d.path;
+    m.sent = false;
+    m.tap_end = now + kMenuFreshMs;
+    if (bt_.window != BtWindow::Both)
+        pair_menu(true, now);
+}
+
+void App::menu_pair_answer(bool yes, int64_t now)
+{
+    MenuPair& m = menu_pair_;
+    if (!m.token || !bt_send_)
+        return;
+    BtCommand c;
+    c.type = BtCommand::PairConfirm;
+    c.n = yes ? 1 : 0;
+    c.value = std::to_string(m.token);
+    m.token = 0;
+    bt_send_->post(c);
+    if (yes)
+        menu_pair_wait(m.asker, now);
+    else
+        m.asker.clear();
+}
+
+void App::menu_pair_back(int64_t now)
+{
+    if (menu_pair_.token)
+        menu_pair_answer(false, now);
+    else
+        menu_pair_end(now);
+}
+
+bool App::menu_question(const BtEvent& e, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        MenuPair& m = menu_pair_;
+        if (e.type == BtEvent::ConfirmEnd) {
+            if (!m.token || (e.token != m.token && !(e.token == 0 && e.path == m.asker)))
+                return false;
+            m.token = 0;
+            m.asker.clear();
+            return true;
+        }
+        if (!m.on || off_ || storage_ || e.window != BtWindow::Both || !style_on() || !style_.pull_full())
+            return false;
+        m.typed = e.ask != BtAsk::Code;
+        if (m.typed)
+            return false;
+        m.token = e.token;
+        m.asker = e.path;
+        m.name = printable(e.value.empty() ? bt_address(e.path) : e.value);
+        m.replaces = e.replaces;
+        log_info("funeos: style menu question at %lld, again %d\n", (long long)now, (int)e.replaces);
+        return true;
+    }
+    return false;
+}
+
+bool App::menu_failed(const BtEvent& e)
+{
+    if constexpr (board::kStyleUi) {
+        MenuPair& m = menu_pair_;
+        if (!m.on || !style_.pull_full())
+            return false;
+        m.fresh = m.fresh && !e.path.empty();
+        bool own = e.window == BtWindow::Both || e.path == m.tap || e.path == m.aim || e.path == m.wait;
+        if (e.path == m.tap)
+            m.tap.clear();
+        if (e.path == m.wait) {
+            m.wait.clear();
+            m.asker.clear();
+        }
+        return own;
+    }
+    return false;
 }
 
 void App::style_bt_known(BtPage::Act a)
@@ -26831,6 +27076,8 @@ void App::style_act(style::Act a, int64_t now)
             style_pull_act(now);
         else if (a == style::Act::PullRow)
             style_pull_row(now);
+        else if (a == style::Act::PullStep)
+            menu_pair_back(now);
         else if (a == style::Act::Seek)
             style_seek(now);
         else if (a == style::Act::Next)
@@ -41103,6 +41350,11 @@ int64_t App::wake_step() const
         take(bt_page_.wake_at(now_));
     if (pair_tail_ >= 0)
         take(pair_tail_);
+    for (int64_t at : {menu_pair_.fresh ? menu_pair_.fresh_end : -1, menu_pair_.tap.empty() ? -1 : menu_pair_.tap_end,
+                       menu_pair_.wait.empty() ? -1 : menu_pair_.wait_end,
+                       menu_pair_.wait.empty() ? -1 : menu_pair_.link_end})
+        if (at >= 0)
+            take(at);
     if (in_stack(PageId::UsbDac))
         take(usb_dac_page_.wake_at(now_));
     if (phone_.active)
@@ -66985,7 +67237,13 @@ std::string App::pair_menu_note() const
     int found = 0;
     for (const BtDevice& d : bt_.devices)
         found += !d.paired && bt_sink(d);
-    return s + " found " + std::to_string(found);
+    std::string mode = "closed";
+    if constexpr (board::kStyleUi) {
+        const char* const kMode[] = {"list", "pair", "ask"};
+        if (style_.pull_full())
+            mode = kMode[(int)style_.pull_mode()];
+    }
+    return s + " found " + std::to_string(found) + " menu " + mode;
 }
 #endif
 
@@ -76311,6 +76569,8 @@ void App::bt_event(const BtEvent& e, int64_t now)
         pair_confirm(e, now);
         return;
     }
+    if (e.type == BtEvent::PairFailed && menu_failed(e))
+        return;
     if (e.type == BtEvent::PairFailed && e.window != BtWindow::None) {
         std::string who = e.window == BtWindow::Companion ? "phone app" : "bluetooth";
         if (!off_)
@@ -76322,6 +76582,7 @@ void App::bt_event(const BtEvent& e, int64_t now)
     if ((e.type == BtEvent::Paired || e.type == BtEvent::PairFailed) && pair_show_ && e.path == pair_path_)
         pin_show_end(now);
     if (e.type == BtEvent::Paired && e.window == BtWindow::Both) {
+        menu_pair_wait(e.path, now);
         bt_post(e.headset ? BtCommand::Connect : BtCommand::PhoneSelect, e.path);
         return;
     }
@@ -76425,6 +76686,8 @@ void App::pair_link(int64_t now)
 
 void App::pair_confirm(const BtEvent& e, int64_t now)
 {
+    if (menu_question(e, now))
+        return;
     if (e.type == BtEvent::ConfirmEnd) {
         if (e.ask == BtAsk::Show) {
             if (pair_show_ && e.path == pair_path_)

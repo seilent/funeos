@@ -603,10 +603,22 @@ struct Menu {
 
 inline constexpr const char* kPullPair = "pair";
 inline constexpr const char* kPullRx = "receiver";
+inline constexpr const char* kPullYes = "yes";
+inline constexpr const char* kPullNo = "no";
+inline constexpr const char* kPullAnswer = "answer";
+inline constexpr const char* kPullSearch = "search";
+
+enum class PullMode : uint8_t { List, Pair, Ask };
+enum class PullKind : uint8_t { Row, Small, Both, Head, Foot };
 
 struct PullDev {
     std::string path, name, state;
-    bool operator==(const PullDev& o) const { return path == o.path && name == o.name && state == o.state; }
+    PullKind kind = PullKind::Row;
+    bool taps = true;
+    bool operator==(const PullDev& o) const
+    {
+        return path == o.path && name == o.name && state == o.state && kind == o.kind && taps == o.taps;
+    }
 };
 
 struct PullHead {
@@ -627,6 +639,8 @@ struct PullFeed {
     PowerRow power[kPowerRows] = {};
     bool sleep_end = false;
     std::vector<PullDev> dev;
+    PullMode mode = PullMode::List;
+    std::string head_word, line, keep;
     bool operator==(const PullFeed& o) const
     {
         return n == o.n && std::equal(row, row + n, o.row) && std::equal(on, on + n, o.on) && sleep == o.sleep &&
@@ -893,6 +907,7 @@ enum class Act : uint8_t {
     Next,
     Pull,
     PullRow,
+    PullStep,
     Sign,
     Type,
     Column
@@ -1416,6 +1431,8 @@ public:
     void power_up(int64_t now);
     bool power_full(int64_t now);
     const PullDev& pull_dev() const { return pull_dev_; }
+    bool pull_full() const { return pr_.on && !pr_.ask && pr_.stop == 2 && pr_.close < 0; }
+    PullMode pull_mode() const { return pr_.mode; }
     bool take_pull_hold() { return std::exchange(pull_long_, false); }
     bool take_pull_reset() { return std::exchange(pull_reset_, false); }
     bool pull_reset(int64_t now);
@@ -2012,7 +2029,38 @@ private:
     bool quest_lead(const Event& e, int x, int y, int64_t now);
     bool quest_lift(int64_t now, int64_t up);
     enum class CardSub { Count, Value, Hero };
+    struct PullText {
+        PullKind kind = PullKind::Row;
+        std::string name, state;
+        bool operator==(const PullText& o) const { return kind == o.kind && name == o.name && state == o.state; }
+    };
+    struct PullShift {
+        int64_t at = 0;
+        int ms = 0, dy = 0;
+    };
+    struct PullLine {
+        static constexpr int64_t kStood = INT64_MIN / 4;
+        std::string key;
+        PullText text;
+        int row = 0, cell = -1, next = -1, was = -1, y = 0, state_w = 0, was_w = 0;
+        int64_t in = kStood, out = -1, state_in = kStood, was_out = -1, state_due = -1;
+        bool waits = false, fixed = false, slid = false, plain = false;
+        std::vector<PullShift> shifts;
+        double slip = 0, slip_v = 0, far = 1;
+        int64_t slip_at = -1;
+        int slip_to = 0;
+    };
     struct PullRun {
+        PullMode mode = PullMode::List;
+        std::string head_word, foot;
+        std::vector<PullLine> lines;
+        PullText cells[kDevSlots], picked;
+        uint32_t cell_ver[kDevSlots] = {};
+        bool cell_on[kDevSlots] = {};
+        bool back_led = false, slips = false;
+        int64_t slip_end = -1;
+        bool edged = false;
+        std::string pick_key;
         bool ask = false, bye = false, bare = false, page_name = false;
         bool sub = false, sub_low = false;
         CardSub sub_as = CardSub::Count;
@@ -3018,6 +3066,25 @@ private:
     pos64 pull_limit() const;
     void pull_lay();
     void pull_devs(int64_t now);
+    PullText pull_text(const PullDev& d) const { return {d.kind, d.name, d.state}; }
+    std::vector<PullLine> pull_rows() const;
+    void pull_stand();
+    void pull_recast(PullMode was, int64_t now);
+    bool pull_pick_waits(int64_t now);
+    void pull_leave(PullLine& l, int64_t at, int64_t now) const;
+    int pull_foot_y() const;
+    int pull_line_y(const PullLine& l, int64_t now) const;
+    double pull_slip(const PullLine& l, int64_t now) const;
+    void pull_cells(int64_t now);
+    int pull_cell(const PullText& t, const PullLine& own);
+    void pull_lines(int64_t now);
+    bool pull_moves(int64_t now) const;
+    void pull_led_back(int dx, int y, int64_t now);
+    bool pull_let_back(int dx, int64_t v, int64_t now);
+    void pull_line_ops(Frame& f, uint16_t first, const PullLine& l, int e, double q, Rect words, int64_t now) const;
+    int pull_ink(int foot, double q, int64_t now) const;
+    int pull_state_w(const std::string& s) const;
+    void paint_pull_text(Canvas& c, Rect s, const PullText& t, uint32_t name, uint32_t state) const;
     void pull_scroll(int64_t now);
     void pull_side(int64_t now);
     void paint_pull_list(Canvas& c) const;
@@ -4116,6 +4183,8 @@ struct NoStyle {
     void power_up(int64_t now);
     bool power_full(int64_t now);
     const PullDev& pull_dev() const;
+    bool pull_full() const;
+    PullMode pull_mode() const;
     bool take_pull_hold();
     bool take_pull_reset();
     bool pull_reset(int64_t now);

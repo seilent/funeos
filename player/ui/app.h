@@ -589,6 +589,7 @@ public:
         else
             return false;
     }
+    bool gpu_lands() const { return backend_.lands(); }
     static constexpr int64_t kWaitClockMs = 3000;
     bool pictures_wait() const
     {

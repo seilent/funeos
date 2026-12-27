@@ -24250,6 +24250,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             if ((ahead >= 0 && nms >= ahead) || (start >= 0 && nms >= start))
                 boost.tick(nms, true);
         }
+        bool stepped = false;
         for (const Event& e : evs) {
             int64_t t = e.ns >= 0 ? e.ns : e.ms * 1000000;
 #if FD_DEVCTL
@@ -24267,6 +24268,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }
             if (!quiet)
                 input_ns = input_ns < 0 ? t : std::min(input_ns, t);
+            stepped = stepped || e.kind == Ev::TouchUp || (e.kind == Ev::TouchMove && !quiet);
 #if FD_DEVCTL
             if (e.kind == Ev::TouchDown)
                 devctl.hit(true, nms, frames_drawn);
@@ -24699,6 +24701,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if constexpr (!Presenter::kScanCopy)
             due_now = n == 0 && !frame && !armed && app.gpu_frames() && app.line_only(nms) &&
                       !half_wait(now_ns()) && now_ns() - shown_ns > 2 * (int64_t)p.period_us() * 1000;
+        if constexpr (!Presenter::kScanCopy)
+            if (stepped && !frame && armed && !half_armed && !step_armed && app.gpu_lands()) {
+                armed = false;
+                frame_target = now_ns();
+                due_now = true;
+            }
 #endif
 #if defined(FD_DRM) || defined(FD_GL)
         if (p.lost()) {

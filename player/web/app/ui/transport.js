@@ -1,6 +1,6 @@
 import { el, clear, icon, setIcon, noart } from './dom.js';
 import { HEARTS } from '../music.js';
-import { itemKey } from '../art.js';
+import { itemKey, artOf } from '../art.js';
 
 const HOLD_MS = 500;
 const SEEK_STEP_MS = 250;
@@ -283,7 +283,7 @@ export class Transport {
     this.volumeView();
     this.rotate(itemKey(st));
     this.times();
-    this.art(st.track);
+    this.art(artOf(st));
     this.favView();
   }
 
@@ -320,7 +320,7 @@ export class Transport {
   }
 
   art(track) {
-    if (track === this.artTrack)
+    if (String(track) === String(this.artTrack))
       return;
     this.artTrack = track;
     noart(this.artBox);

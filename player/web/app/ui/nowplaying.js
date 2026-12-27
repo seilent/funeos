@@ -3,7 +3,7 @@ import { el, add, clear, place, icon, setIcon, noart, zoom } from './dom.js';
 import { vlist, scrollbar, keyed } from './list.js';
 import * as themes from './themes.js';
 import { HEARTS } from '../music.js';
-import { itemKey } from '../art.js';
+import { itemKey, artOf } from '../art.js';
 
 const ART = 144;
 const FRAME = 154;
@@ -302,15 +302,14 @@ export class NowPlaying {
     this.paintFav();
     this.drawSleep();
     noart(this.artBox);
-    if (s.track !== undefined)
-      this.music.art.get(s.track, ART).then((url) => {
-        if (!url || !this.on() || this.app.view().track !== s.track)
-          return;
-        const img = el('img');
-        img.alt = '';
-        img.src = url;
-        clear(this.artBox).appendChild(img);
-      });
+    this.music.art.get(artOf(s), ART).then((url) => {
+      if (!url || !this.on() || this.shown !== itemKey(s))
+        return;
+      const img = el('img');
+      img.alt = '';
+      img.src = url;
+      clear(this.artBox).appendChild(img);
+    });
   }
 
   drawSleep() {

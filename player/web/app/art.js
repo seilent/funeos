@@ -16,6 +16,21 @@ export function itemKey(s) {
     s.service ? 's' + s.service + ':' + s.serviceKey : undefined;
 }
 
+class SvcArt {
+  constructor(s) {
+    this.body = { service: s.service, serviceKey: s.serviceKey };
+    this.name = itemKey(s);
+  }
+
+  toString() {
+    return this.name;
+  }
+}
+
+export function artOf(s) {
+  return s.track === undefined && s.service ? new SvcArt(s) : s.track;
+}
+
 function side(px, dpr) {
   const want = Math.ceil(px * (dpr || 1));
   const step = STEPS.find((s) => s >= want) || STEPS[STEPS.length - 1];
@@ -144,7 +159,7 @@ export class Art {
           out = c ? c.url : null;
           if (c)
             this.keep(j.k, c.url, c.crc);
-        } else if (url || got === NONE) {
+        } else if (url || (got === NONE && !(j.track instanceof SvcArt))) {
           this.keep(j.k, url, j.crc);
         } else if (got === BUSY) {
           this.later.add(j.k);
@@ -179,7 +194,7 @@ export class Art {
     let parts = [];
     let got = 0;
     for (let tries = 0; tries < 3;) {
-      const body = { track: j.track, px: j.px, offset: got };
+      const body = Object.assign({ offset: got }, j.track instanceof SvcArt ? j.track.body : { track: j.track, px: j.px });
       if (got)
         body.have = crc;
       else if (j.have !== undefined)

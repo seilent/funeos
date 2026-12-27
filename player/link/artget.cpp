@@ -66,6 +66,8 @@ void LinkServer::art_get(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::busy;
     } else if (p.cls == LinkClass::web && std::count_if(pending_.begin(), pending_.end(), [&](const Pending& q) {
                    return q.gen == p.gen && q.c.type == proto::msg::ART_GET;
+               }) + std::count_if(svc_arts_.begin(), svc_arts_.end(), [&](const SvcArtWait& w) {
+                   return w.gen == p.gen;
                }) >= kLinkWebArtGets) {
         code = proto::err::busy;
     } else if (c.body.has("service") || c.body.has("serviceKey")) {
@@ -232,7 +234,7 @@ void LinkServer::svc_art_get(Peer& p, LinkCommand& c, int64_t now)
     uint8_t code = 0;
     SvcArtFile f;
     SvcArtState st = SvcArtState::Missed;
-    if (!now_bit(p) || !b.has("service") || !b.has("serviceKey") || b.has("track") || b.has("px"))
+    if (!(now_bit(p) || p.cls == LinkClass::web) || !b.has("service") || !b.has("serviceKey") || b.has("track") || b.has("px"))
         code = proto::err::badValue;
     else if (!art_)
         code = proto::err::busy;
@@ -283,9 +285,11 @@ void LinkServer::svc_art_poll(int64_t now)
         }
         SvcArtWait done = std::move(w);
         svc_arts_.erase(svc_arts_.begin() + (long)i);
-        if (!p || !p->s->open() || now >= done.drop_at)
+        if (!p || !p->s->owes(done.c))
             continue;
-        if (st == SvcArtState::Ready)
+        if (now >= done.drop_at)
+            p->s->fail(done.c, proto::err::busy, link_err_text(proto::err::busy), now);
+        else if (st == SvcArtState::Ready)
             svc_art_job(done.gen, done.c, done.id, done.key, f, done.offset, done.has_have, done.have, now);
         else
             p->s->fail(done.c, proto::err::notFound, link_err_text(proto::err::notFound), now);

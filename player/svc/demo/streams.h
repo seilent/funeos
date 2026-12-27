@@ -16,6 +16,8 @@ constexpr uint32_t kDemoBlock = 4096;
 constexpr uint32_t kDemoAdtsDelay = 2048;
 constexpr uint32_t kDemoAu = 1024;
 constexpr uint32_t kDemoMark = 64u << 10;
+constexpr uint64_t kDemoHold = 176u << 10;
+constexpr int64_t kDemoHoldMs = 12000;
 
 enum class DemoFormat : uint8_t { Flac, Wav, Adts };
 
@@ -25,6 +27,7 @@ struct DemoTrack {
     uint8_t track = 0;
     uint32_t rate = kDemoRate;
     uint8_t bits = 16;
+    bool full = false;
     uint64_t frames() const { return (uint64_t)seconds * rate; }
 };
 
@@ -82,6 +85,7 @@ public:
     void set_identity(const std::string& v) { ident_ = v; }
     void set_id(const std::string& v) { id_ = v; }
     void set_drip(bool on) { drip_ = on; }
+    void set_hold(bool on) { hold_ = on; }
     void set_sized(bool on) { sized_ = on; }
     void set_lengths(bool on) { lengths_ = on; }
     void set_fault(DemoFault f) { fault_ = f; }
@@ -124,6 +128,7 @@ private:
         DemoTrack t;
         std::unique_ptr<DemoBytes> bytes;
         uint64_t sent = 0, limit = 0;
+        int64_t held = 0;
         bool done = false, old_sent = false, changed = false;
     };
 
@@ -136,7 +141,7 @@ private:
     std::string ident_ = "1";
     std::string id_ = kSvcDemoId;
     bool drip_ = false, sized_ = true, changes_ = false, cross_ = false, timed_ = true, starve_ = false, lengths_ = true;
-    bool marks_ = false, log_ = false, reports_ = false;
+    bool marks_ = false, log_ = false, reports_ = false, hold_ = false;
     uint32_t report_seq_ = 0;
     uint64_t lost_key_ = 0, lost_ = 0;
     DemoFault fault_ = DemoFault::None;

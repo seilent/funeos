@@ -985,6 +985,7 @@ void stream_pref(const std::string& v)
     if (!server)
         return;
     server->set_drip(v == "drip");
+    server->set_hold(v == "hold");
     server->set_sized(v != "nosize");
     server->set_identity(v == "ident2" ? "2" : "1");
     server->set_fault(v == "offhi"       ? DemoFault::OffHi

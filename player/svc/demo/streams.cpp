@@ -20,7 +20,37 @@ constexpr size_t kFlacHead = 42;
 constexpr size_t kWavHead = 44;
 constexpr uint8_t kAdtsHead[] = {0xff, 0xf1, 0x50, 0x80, 0x01, 0xbf, 0xfc};
 constexpr uint8_t kSilentAu[] = {0x21, 0x00, 0x03, 0x20, 0x64, 0x1c};
-constexpr size_t kAdtsFrame = sizeof kAdtsHead + sizeof kSilentAu;
+constexpr uint8_t kFullHead[] = {0xff, 0xf1, 0x50, 0x80, 0x2f, 0x7f, 0xfc};
+constexpr size_t kFullAu = 372;
+
+size_t adts_frame(const DemoTrack& t) { return sizeof kAdtsHead + (t.full ? kFullAu : sizeof kSilentAu); }
+
+uint8_t adts_byte(const DemoTrack& t, size_t i)
+{
+    if (i < sizeof kAdtsHead)
+        return t.full ? kFullHead[i] : kAdtsHead[i];
+    i -= sizeof kAdtsHead;
+    if (!t.full || i < 5)
+        return kSilentAu[i];
+    switch (i) {
+    case 5:
+        return 0x1b;
+    case 6:
+        return 0xff;
+    case 7:
+        return 0xc0;
+    case 276:
+        return 0x37;
+    case 277:
+        return 0xa7;
+    case 278:
+        return 0x80;
+    case kFullAu - 1:
+        return 0x70;
+    default:
+        return 0;
+    }
+}
 
 uint8_t crc8(const uint8_t* p, size_t n)
 {
@@ -92,14 +122,15 @@ bool demo_track(uint64_t key, DemoTrack& out)
     uint32_t s = (uint32_t)key;
     uint8_t f = (uint8_t)(key >> 32);
     uint8_t x = (uint8_t)(key >> 48);
-    if ((key & (0xffull << 56)) != kKeyMark || (x & 0xf8) || (x & 3) == 3 || f > (uint8_t)DemoFormat::Adts || !s ||
-        s > 3600 || (f == (uint8_t)DemoFormat::Adts && x))
+    if ((key & (0xffull << 56)) != kKeyMark || f > (uint8_t)DemoFormat::Adts || !s || s > 3600 ||
+        (f == (uint8_t)DemoFormat::Adts ? (x & 0xf7) != 0 : (x & 0xf8) || (x & 3) == 3))
         return false;
     out.format = (DemoFormat)f;
     out.seconds = s;
     out.track = (uint8_t)(key >> 40);
     out.rate = (x & 3) == 1 ? 48000 : (x & 3) == 2 ? 96000 : kDemoRate;
     out.bits = x & 4 ? 24 : 16;
+    out.full = x & 8;
     return true;
 }
 
@@ -127,7 +158,7 @@ DemoBytes::DemoBytes(const DemoTrack& t, uint64_t start, bool total) : t_(t), st
     if (t.format == DemoFormat::Adts) {
         blocks_ = (frames + kDemoAdtsDelay + kDemoAu - 1) / kDemoAu;
         uint64_t first = start ? (start + kDemoAdtsDelay) / kDemoAu : 0;
-        size_ = (blocks_ - std::min(blocks_, first)) * kAdtsFrame;
+        size_ = (blocks_ - std::min(blocks_, first)) * adts_frame(t);
         return;
     }
     if (t.format == DemoFormat::Wav) {
@@ -217,8 +248,7 @@ size_t DemoBytes::read(uint64_t off, uint8_t* dst, size_t n)
             continue;
         }
         if (t_.format == DemoFormat::Adts) {
-            size_t in = (size_t)(at % kAdtsFrame);
-            dst[done++] = in < sizeof kAdtsHead ? kAdtsHead[in] : kSilentAu[in - sizeof kAdtsHead];
+            dst[done++] = adts_byte(t_, (size_t)(at % adts_frame(t_)));
             continue;
         }
         if (t_.format == DemoFormat::Wav) {
@@ -423,6 +453,14 @@ bool DemoServer::pump(int64_t now_ms)
         uint64_t room = top > s.sent ? top - s.sent : 0;
         if (!room || starve_)
             continue;
+        if (hold_ && s.sent < kDemoHold) {
+            room = std::min(room, kDemoHold - s.sent);
+        } else if (hold_) {
+            if (!s.held)
+                s.held = now_ms + kDemoHoldMs;
+            if (now_ms < s.held)
+                continue;
+        }
         size_t n = (size_t)std::min<uint64_t>({room, (uint64_t)sp::dataBytes, s.bytes->size() - s.sent});
         bool mark = marks_ && s.sent % kDemoMark == 0;
         if (marks_)

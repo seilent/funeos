@@ -30,7 +30,7 @@ new file mode 100644
 index 0000000..ed7b56e
 --- /dev/null
 +++ b/drivers/video/fbdev/ingenic/ap80fb.c
-@@ -0,0 +1,807 @@
+@@ -0,0 +1,825 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (c) 2012 Ingenic Semiconductor Co., Ltd.
@@ -74,6 +74,8 @@ index 0000000..ed7b56e
 +module_param(funeos, int, 0444);
 +static int cached;
 +module_param(cached, int, 0644);
++static int scan;
++module_param(scan, int, 0644);
 +
 +static const struct fb_videomode ap80fb_mode = {
 +	.name = "ssd2805",
@@ -312,17 +314,33 @@ index 0000000..ed7b56e
 +	ap80fb_wr(p, SLCDC_DATA, word);
 +}
 +
++static u32 ap80fb_scan_word(u8 mode, u32 cmd, u32 value)
++{
++	if (!mode)
++		return value;
++	if (cmd == 0x3600)
++		return mode << 8;
++	if (cmd == 0x2a00 && value)
++		return ap80fb_mode.xres - 1;
++	if (cmd == 0x2b00 && value)
++		return ap80fb_mode.yres - 1;
++	return value;
++}
++
 +static void ap80fb_table_send(struct ap80fb *p)
 +{
++	u8 mode = READ_ONCE(scan);
 +	const struct smart_lcd_data_table *t;
++	u32 cmd = 0;
 +
 +	for (t = ap80fb_table; t < ap80fb_table + ARRAY_SIZE(ap80fb_table); t++) {
 +		switch (t->type) {
 +		case SMART_CONFIG_DATA:
-+			ap80fb_send(p, SLCDC_DATA_RS_DATA | t->value);
++			ap80fb_send(p, SLCDC_DATA_RS_DATA | ap80fb_scan_word(mode, cmd, t->value));
 +			break;
 +		case SMART_CONFIG_CMD:
-+			ap80fb_send(p, SLCDC_DATA_RS_COMMAND | t->value);
++			cmd = t->value;
++			ap80fb_send(p, SLCDC_DATA_RS_COMMAND | cmd);
 +			break;
 +		case SMART_CONFIG_UDELAY:
 +			usleep_range(t->value, t->value);

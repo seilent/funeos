@@ -565,7 +565,6 @@ bool Mtp::take_moves(std::vector<M3uMove>& moves)
     moves.swap(moves_);
     moves_.clear();
     refilled_.clear();
-    pairs_ = 0;
     over_ = false;
     return true;
 }

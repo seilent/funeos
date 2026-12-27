@@ -77,6 +77,7 @@ public:
     bool take_moves(std::vector<M3uMove>& moves);
     uint32_t moving() const { return pairs_; }
     bool take_area(int64_t now, std::vector<M3uMove>& moves);
+    void followed() { pairs_ = 0; }
     void area_followed() { area_pairs_ = 0; }
     uint32_t area_moving() const { return area_pairs_; }
     bool quiet(int64_t now) const;

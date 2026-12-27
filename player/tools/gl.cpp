@@ -482,6 +482,7 @@ struct Buf {
     GLint filter = GL_NEAREST, own_filter = GL_NEAREST;
     bool owned = false;
     uint64_t failed = 0;
+    fd::GlRect lost{};
     GLenum blank = 0;
     bool bare = false;
     uint32_t top = 0;
@@ -2075,8 +2076,18 @@ uint32_t frame_err(Gpu& g, const fd::GlFrameCmd& c, uint32_t err)
         for (int k = 0; k < fd::gl_srcs(c.draws[i].op); k++)
             if (uint64_t at = g.bufs[c.draws[i].src[k]].failed; at && g.msgs - at < fd::kGlInFlight)
                 err = gp::kErrBase;
-    if (auto t = g.bufs.find(c.target); c.target && t != g.bufs.end())
-        t->second.failed = err ? g.msgs : 0;
+    if (auto it = g.bufs.find(c.target); c.target && it != g.bufs.end()) {
+        Buf& t = it->second;
+        const fd::GlRect &r = c.damage, l = t.lost;
+        if (err) {
+            bool old = !t.failed || g.msgs - t.failed >= fd::kGlInFlight;
+            t.lost = old ? r : fd::GlRect{std::min(l.x0, r.x0), std::min(l.y0, r.y0), std::max(l.x1, r.x1),
+                                          std::max(l.y1, r.y1)};
+            t.failed = g.msgs;
+        } else if (c.count && r.x0 <= l.x0 && r.y0 <= l.y0 && r.x1 >= l.x1 && r.y1 >= l.y1) {
+            t.failed = 0;
+        }
+    }
     if (err)
         spares_drop(g);
     return err;

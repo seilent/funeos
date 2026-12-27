@@ -38,6 +38,7 @@ struct SettingsInfo {
     bool scan_failed = false;
     int songs = 0, not_read = 0, wifi_saved = -1, history = 0;
     bool scanning = false, usb_failed = false, usb_web = false;
+    UsbMode usb_failed_mode = UsbMode::Prompt;
     uint32_t pcm_rate = 0;
     std::string pcm_format, version, binary, root, eq, ear_eq;
     int64_t wall = 0;
@@ -83,6 +84,7 @@ struct SettingsInfo {
                card_ejected == o.card_ejected &&
                kbd_test == o.kbd_test && songs == o.songs && not_read == o.not_read && wifi_saved == o.wifi_saved &&
                history == o.history && scanning == o.scanning && usb_failed == o.usb_failed && usb_web == o.usb_web &&
+               usb_failed_mode == o.usb_failed_mode &&
                scan_failed == o.scan_failed &&
                pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && ear_eq == o.ear_eq && wall / 60 == o.wall / 60 &&

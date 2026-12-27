@@ -38965,7 +38965,7 @@ bool App::np_fades(int64_t now) const
 
 bool App::tick_light(int64_t now) const
 {
-    bool fade = np_fades(now) && !np_.lyrics_shown() && !lyrics_follow_due() && !mv_up() && var_at_ < 0 &&
+    bool fade = np_fades(now) && !lyrics_follow_due() && !mv_up() && var_at_ < 0 &&
                 wake_.t0 < 0 && !np_.interacting(now) && !np_.variant_due() && !ramp_.on() && !bd_stage_.img &&
                 hold_at_ < 0 && !saver_.searching();
     return (move_.live() || fade) && now - whole_at_ < kTickWholeMs - period_ms() && over_ == Over::None && !mini_ &&

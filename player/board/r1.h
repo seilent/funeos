@@ -176,7 +176,7 @@ constexpr int kOutputPortDop = 2;
 constexpr int kOutputPortOff = -1;
 constexpr int kOutputPortLine = -1;
 constexpr int kOutputPortCoax = -1;
-constexpr int kOutputPortUsb = -1;
+constexpr int kOutputPortUsb = 5;
 constexpr int kUsbDacPort = -1;
 constexpr unsigned kCoaxCard = 0, kCoaxDevice = 0;
 constexpr bool kOutputRest = false;

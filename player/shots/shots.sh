@@ -275,6 +275,7 @@ shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin 
 [[ $board == ap80 ]] && shot_list+=(settings:500:package:prompt:navon settings:500:package:prompt:navon:dragbody
     settings:500:package:prompt:navon:dragboth)
 [[ $board == dx160 ]] && shot_list+=(settings:500:package:uptconfirm:16 settings:500:package:uptconfirm:16:dragnotes)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:editkey:usbhost)
 [[ $board == v1 || $board == r1 ]] && for e in {0..20..2}; do shot_list+=("settings:500:package:devrow:$e"); done
 [[ $board == v1 ]] && shot_list+=(settings:500:package:imageunsigned:turn)
 [[ $board == a105 ]] && shot_list+=(settings:500:package settings:500:package:rows settings:500:package:rows:bottom

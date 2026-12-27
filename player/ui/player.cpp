@@ -918,7 +918,7 @@ void Player::set_crossfade(int seconds)
 
 bool Player::dop_wanted() const
 {
-    return board::kDop && dop_route_ && dsd_output_ == DsdOutput::Dop && !mix_scope_;
+    return board::kDop && dop_route_ && dsd_output_ == DsdOutput::Dop && !mix_scope_ && !usb_;
 }
 
 bool Player::set_dop(bool on)
@@ -1119,15 +1119,19 @@ void Player::set_usb_out(bool in, int64_t now)
     if (in)
         wired_vol_ = headset() ? -1 : vol_;
     usb_ = in;
-    if (!in && wired_vol_ >= 0 && !headset())
+    if (in)
+        apply_dop();
+    else if (wired_vol_ >= 0 && !headset())
         set_volume(std::min(vol_, wired_vol_), now, true);
     int port = in ? board::kOutputPortUsb : jack_port_;
-    if (!eng_ || port == port_sent_)
-        return;
-    port_sent_ = port;
-    eng_->set_port(port);
-    if (!in && line_)
-        line_pause();
+    if (eng_ && port != port_sent_) {
+        port_sent_ = port;
+        eng_->set_port(port);
+        if (!in && line_)
+            line_pause();
+    }
+    if (!in)
+        apply_dop();
 }
 
 bool Player::line_hold()

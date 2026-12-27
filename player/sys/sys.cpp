@@ -570,17 +570,28 @@ void Sys::usb_dac_scan()
     if (usb_card_ >= 0) {
         log_event("funeos: usb audio card %d out\n", usb_card_);
         push({SysEvent::UsbAudioOut});
+        if (c < 0 && usb_.host())
+            host_end_at_ = -1;
     }
     usb_card_ = c;
     usb_.set_dac_in(c >= 0);
     if (c >= 0) {
         log_event("funeos: usb audio card %d in\n", c);
         push({SysEvent::UsbAudioIn});
+        host_end_at_ = 0;
     }
+}
+
+bool Sys::set_usb_host(bool on)
+{
+    next_ = 0;
+    host_end_at_ = 0;
+    return usb_.set_host(on);
 }
 
 void Sys::leave()
 {
+    usb_.set_host(false);
     if (*board::kAxpReg)
         charge_.leave(recovery_ || !poweroff_);
     if (*board::kChargeStop)
@@ -1262,9 +1273,18 @@ void Sys::tick(int64_t now)
         if (poll && !changed && ((charge_.active() && cable_) || charge_.marked()))
             charge_.poll(cable_);
     }
+    if (host_end_at_ < 0)
+        host_end_at_ = now + kHostEndMs;
+    if (host_end_at_ && now >= host_end_at_) {
+        host_end_at_ = 0;
+        usb_.set_host(false);
+        push({SysEvent::UsbHostEnd});
+    }
     mtp_events(now);
     collect();
     next_ = std::min(check_at_, usb_at_);
+    if (host_end_at_)
+        next_ = std::min(next_, host_end_at_);
     if (sd_.pending() || power_wait_ || usb_.mtp_waiting() || batt_.waiting())
         next_ = std::min(next_, now + 50);
     if (next_ <= now)

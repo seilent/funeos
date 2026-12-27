@@ -52,6 +52,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::OutputPriority: return "jack or Bluetooth when both are connected";
     case K::JackDetect:
         return board::kPcmNeedsJack ? "play only with headphones in" : "pause when headphones are unplugged";
+    case K::UsbHost: return "play to a USB DAC";
     case K::Gain: return "jack level: high 2 V, mid 1 V, low 0.5 V";
     case K::DsdOutput: return "EQ, crossfeed, tube and width are off with DoP";
     case K::JackOutput:
@@ -384,6 +385,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::History:
     case Key::UsbMode:
     case Key::UsbDebug:
+    case Key::UsbHost:
     case Key::Companion:
     case Key::Apps:
     case Key::Streaming:
@@ -458,6 +460,9 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
             false);
     if (!host && info_.jack_reads)
         row(Key::JackDetect, "headphone detect", prefs_.jack_detect ? "on" : "off", false);
+    if (!host && *board::kUsbRole)
+        row(Key::UsbHost, "usb output",
+            (editing_ && edit_key_ == Key::UsbHost ? host_draft_ : info_.usb_host) ? "on" : "off", false);
     row(Key::VolumeStep, "volume step", std::to_string(prefs_.volume_step) + "%", false);
     row(Key::MaxVolume, "max volume", std::to_string(prefs_.max_volume), false);
     if (!host) {
@@ -1192,6 +1197,7 @@ void SettingsPage::begin_edit(int64_t now, Key k)
     original_ = prefs_;
     usb_draft_ = prefs_.usb_mode;
     debug_draft_ = info_.usb_debug_held || prefs_.usb_debug;
+    host_draft_ = info_.usb_host;
     codec_draft_ = active_codec();
     gain_draft_ = prefs_.output_gain;
     sleep_draft_ = info_.sleep_end ? kSleepEnd : step_in(row_steps(Key::Sleep), info_.sleep_left, 0);
@@ -1365,6 +1371,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::SwapKeys:
     case Key::FourthKey:
     case Key::UsbDebug:
+    case Key::UsbHost:
     case Key::HoldScreen:
     case Key::HoldVolume:
     case Key::HoldPlay:
@@ -1430,6 +1437,9 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::UsbDebug:
         if (info_.usb_debug_held)
             return {1};
+        n = 2;
+        break;
+    case Key::UsbHost:
         n = 2;
         break;
     case Key::Companion:
@@ -1594,6 +1604,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.usb_mode;
     case Key::UsbDebug:
         return info_.usb_debug_held || p.usb_debug;
+    case Key::UsbHost:
+        return info_.usb_host;
     case Key::HoldScreen:
     case Key::HoldVolume:
     case Key::HoldPlay:
@@ -1921,6 +1933,8 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
     case Key::UsbDebug:
         p.usb_debug = v != 0;
         break;
+    case Key::UsbHost:
+        break;
     case Key::HoldScreen:
     case Key::HoldVolume:
     case Key::HoldPlay:
@@ -2025,6 +2039,9 @@ void SettingsPage::set_index(Key k, int i)
     case Key::UsbDebug:
         debug_draft_ = v != 0;
         break;
+    case Key::UsbHost:
+        host_draft_ = v != 0;
+        break;
     case Key::BtCodec:
         codec_draft_ = (BtCodec)v;
         break;
@@ -2111,6 +2128,8 @@ SettingsPage::Act SettingsPage::pick(int i, int64_t now)
         return Act::UsbMode;
     if (k == Key::UsbDebug)
         return Act::UsbDebug;
+    if (k == Key::UsbHost)
+        return Act::UsbHost;
     if (codec)
         return Act::Codec;
     if (gain)

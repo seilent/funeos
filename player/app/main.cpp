@@ -9500,7 +9500,7 @@ std::string fonts_dir();
                 {"usbmode", K::UsbMode},         {"usbmodemtp", K::UsbMode},  {"usbmodeweb", K::UsbMode},
                 {"saver", K::Saver},
                 {"screenoff", K::ScreenOff},     {"idle", K::Idle},           {"lockknob", K::LockKnob},
-                {"offkeys", K::OffKeys},         {"powermenu", K::PowerMenu},
+                {"offkeys", K::OffKeys},         {"powermenu", K::PowerMenu}, {"usbhost", K::UsbHost},
                 {"remote", K::Remote},           {"maxvolume", K::MaxVolume}, {"poweron", K::PowerOnVolume},
                 {"balance", K::Balance},         {"filter", K::Filter},       {"clock", K::ClockFormat},
                 {"percent", K::BatteryPercent},  {"statvol", K::StatusVolume}, {"quickplay", K::Quickplay}, {"brightness", K::Brightness},

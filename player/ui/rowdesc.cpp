@@ -301,6 +301,11 @@ RowDesc desc(K k, BtRole role)
         d.words = toggle_words;
         return d;
     }
+    case K::UsbHost: {
+        RowDesc d = words("usbHost", kind::toggle, true, toggle, toggle_words);
+        d.flags = {flag::readOnly, flag::boardOnly};
+        return d;
+    }
     case K::ScreenLock:
         return words("screenLock", kind::toggle, true, toggle, toggle_words);
     case K::SaverLyricsScene:

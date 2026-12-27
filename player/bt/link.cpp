@@ -887,7 +887,8 @@ void BtLink::poll(int64_t now)
             stale_loss_ = false;
         } else if ((engine_->live_mixed(live_token_)
                         ? (w & 0xff) != fa::LostPipe && (w & 0xff) != fa::LostWait
-                        : (w & 0xff) == fa::LostStuck || (w & 0xff) == fa::LostOpen || (w & 0xff) == fa::LostAhead) &&
+                        : (w & 0xff) == fa::LostStuck || (w & 0xff) == fa::LostOpen || (w & 0xff) == fa::LostAhead ||
+                              (!board::kPcmNeedsJack && (w & 0xff) == fa::LostJackOut)) &&
                    !live_path_.empty() && engine_->loss_token() == live_token_) {
             const char* why = (w & 0xff) == fa::LostStuck  ? "output stuck"
                               : (w & 0xff) == fa::LostOpen ? "output open failed"

@@ -123,6 +123,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::UsbMode:
     case K::UsbStorage:
     case K::UsbDebug:
+    case K::UsbHost:
     case K::UsbOutput:
     case K::Adb:
     case K::UsbFeedback:

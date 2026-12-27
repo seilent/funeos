@@ -1228,6 +1228,8 @@ constexpr NoticeRow kNoticeRows[] = {
     {"built in player not set", "*", nullptr},
     {"formatting failed", "*", nullptr},
     {"usb storage waiting", "*", nullptr},
+    {"usb output off", "*", nullptr},
+    {"usb output", "failed", "USB output failed"},
     {"storage busy", "*", "Storage busy, close what uses the card"},
     {"no card", "*", nullptr},
     {"card error", "*", nullptr},
@@ -14986,6 +14988,10 @@ void App::sys_event(const SysEvent& e, int64_t now)
             player_->set_usb_out(false, now);
         post_output();
         break;
+    case SysEvent::UsbHostEnd:
+        log_event("funeos: usb output off, the usb dac is out\n");
+        toast_.show(now, "usb output off", "dac unplugged");
+        break;
     case SysEvent::PlEnded:
         pl_ends_.push_back(e.quiet);
         pl_start_ = true;
@@ -20675,6 +20681,8 @@ void App::pick_to(bool on, int64_t now)
 
 bool App::usb_mode_to(UsbMode m, int64_t now)
 {
+    if (m == UsbMode::Audio && sys_ && sys_->usb_host())
+        sys_->set_usb_host(false);
     if (m == UsbMode::Audio)
         return board::kUsbDac && enter_usb_dac(now);
     Prefs p = prefs();
@@ -22676,6 +22684,7 @@ SettingsInfo App::settings_info() const
         i.card_ejected = sys_->card_ejected();
         i.card_ejectable = board::kSdManaged && sys_->mounted() && !i.card_ejecting;
         i.usb_debug_held = sys_->usb_debug_held();
+        i.usb_host = sys_->usb_host();
         i.battery = sys_->battery();
         i.used = battery_used_;
         i.used_before = battery_before_;
@@ -22919,6 +22928,14 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         return;
     case SettingsPage::Act::UsbDebug:
         usb_debug_to(settings_.debug_draft(), now);
+        return;
+    case SettingsPage::Act::UsbHost:
+        if (sys_ && settings_.host_draft() != sys_->usb_host()) {
+            bool on = settings_.host_draft(), ok = sys_->set_usb_host(on);
+            log_event("funeos: settings usb output %s%s\n", on ? "on" : "off", ok ? "" : ", not taken");
+            if (!ok)
+                toast_.show(now, "usb output", "failed");
+        }
         return;
     case SettingsPage::Act::Eq:
     case SettingsPage::Act::EarEq:

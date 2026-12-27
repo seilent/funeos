@@ -66,7 +66,7 @@ enum class UpdateNote { Missing, Bad, Battery, Other, Result };
 struct SysEvent {
     enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose, UpdateReady, UpdateFailed, FwReady,
                 FwChecked, VendorFailed, PlFinished, PlEnded, UpdateCancelled, LogsCopied, UsbAudioIn,
-                UsbAudioOut } type;
+                UsbAudioOut, UsbHostEnd } type;
     SdNote note = SdNote::CardError;
     int capacity = 0;
     UpdateNote update = UpdateNote::Missing;
@@ -134,6 +134,8 @@ public:
     }
     void set_usb_feedback(bool on) { usb_.set_feedback(on); }
     void usb_resumed() { usb_.resumed(); }
+    bool usb_host() const { return usb_.host(); }
+    bool set_usb_host(bool on);
     bool usb_charge_file() const { return usb_.charge_file(); }
     bool usb_debug_ok() const { return sd_.state() != SdState::Exported; }
     void set_usb_debug(bool on, bool user = true)
@@ -443,7 +445,7 @@ private:
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;
     static constexpr int64_t kCheckMs = 1000, kCheckIdleMs = 2000, kCheckWaitMs = 3000, kStirMs = 5000,
-                             kChargeWaitMs = 30000;
+                             kHostEndMs = 3000, kChargeWaitMs = 30000;
     int64_t dark_check(int64_t now) const;
     bool at_rest() const;
     int64_t next_ = 0, check_at_ = 0, usb_at_ = 0;
@@ -459,6 +461,7 @@ private:
     bool hold_ = false;
     int usb_card_ = -1;
     int64_t charge_at_ = 0;
+    int64_t host_end_at_ = 0;
     UptChecker upt_;
     FwLister fw_;
     PlWorker pl_;

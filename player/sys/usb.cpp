@@ -226,23 +226,40 @@ bool Usb::mtp_left()
     return left;
 }
 
-void Usb::sink(bool at_resume)
+void Usb::role(bool again)
 {
     if (!*board::kUsbRole || !exists(p_.role))
         return;
+    const char* want = host_ ? "Source" : "Sink";
     std::string w = trim(read_small(p_.role));
-    if (w == "Sink" && !at_resume)
+    if (w == want && !again)
         return;
-    if (int e = ops_.put(p_.role, "Sink")) {
-        if (!sink_noted_) {
-            fprintf(stderr, "funeos: usb port role %s, Sink not written: %s\n", w.c_str(), strerror(e));
+    if (int e = ops_.put(p_.role, want)) {
+        if (!role_noted_) {
+            fprintf(stderr, "funeos: usb port role %s, %s not written: %s\n", w.c_str(), want, strerror(e));
             fail_record(p_.fail, "usb", "role " + w + " " + strerror(e));
         }
-        sink_noted_ = true;
+        role_noted_ = true;
         return;
     }
-    sink_noted_ = false;
-    log_event("funeos: usb port role %s, Sink written%s\n", w.c_str(), at_resume ? " at resume" : "");
+    role_noted_ = false;
+    log_event("funeos: usb port role %s, %s written%s\n", w.c_str(), want, again ? " at resume" : "");
+}
+
+bool Usb::set_host(bool on)
+{
+    if (!*board::kUsbRole || !exists(p_.role))
+        return false;
+    if (on == host_)
+        return true;
+    host_ = on;
+    role_noted_ = false;
+    role();
+    if (!on || !role_noted_)
+        return true;
+    host_ = false;
+    role();
+    return false;
 }
 
 void Usb::watchdog()
@@ -405,7 +422,7 @@ void Usb::debug_step()
         adb_done(code);
         return;
     }
-    if (dac_in_ && (off_retry_ || want_debug_ != debug_)) {
+    if ((dac_in_ || host_) && (off_retry_ || want_debug_ != debug_)) {
         if (!debug_waits_)
             log_event("funeos: usb debug change waits for the usb output to end\n");
         debug_waits_ = true;
@@ -632,7 +649,7 @@ void Usb::poll()
     mtp_step();
     apply();
     feedback();
-    sink();
+    role();
     Look l{state_, online_, was_bound_, current_};
     steady_ = l == look_ ? std::min(steady_ + 1, kUsbSteady) : 0;
     look_ = std::move(l);
@@ -644,7 +661,7 @@ bool Usb::at_rest(int online) const
         return false;
     if (dialog_ || storage_waits_ || storage_held_ || answer_owed_)
         return false;
-    if (dac_in_)
+    if (dac_in_ || host_)
         return false;
     if (watch_ || tries_ || lone_ || stuck_ms_ >= 0 || mtp_busy())
         return false;
@@ -891,7 +908,7 @@ bool Usb::web(bool from_dialog)
 
 void Usb::web_quit()
 {
-    if (dac_in_)
+    if (dac_in_ || host_)
         return;
     bool droid = board::kernel().gadget == board::Gadget::AndroidUsb;
     if (droid ? current() != UsbMode::Web : !exists(p_.gadget + "/configs/c.1/ncm.usb0"))
@@ -904,7 +921,7 @@ int Usb::bind_mtp()
 {
     if (board::kernel().gadget == board::Gadget::AndroidUsb)
         return write_set(UsbMode::Mtp, !board::kAdbToggle || debug_, true);
-    sink();
+    role();
     std::string g = p_.gadget, c = g + "/configs/c.1/", udc = udc_name();
     bool up = bound(), was_up = up, kick = kick_now();
     UsbMode was = current();
@@ -1351,7 +1368,7 @@ int Usb::bind_set(UsbMode to, Owner own)
         return write_set(to, !board::kAdbToggle || debug_, true);
     if (int r = to == UsbMode::Web ? web_refusal() : 0)
         return r;
-    sink();
+    role();
     const char* fn = fn_of(to, debug_);
     std::string g = p_.gadget, c = g + "/configs/c.1/", udc = udc_name();
     bool audio = to == UsbMode::Audio, ncm = to == UsbMode::Web, store = fn && !audio && !ncm;
@@ -1460,7 +1477,7 @@ void Usb::switch_state(UsbMode to, const std::string& why, bool watched)
 
 void Usb::apply()
 {
-    if (!board::kUsbCleared || dac_in_ || adb_off_running() || script_holds() || !gadget_ready())
+    if (!board::kUsbCleared || dac_in_ || host_ || adb_off_running() || script_holds() || !gadget_ready())
         return;
     if (off_owed_ && !debug_ && want_debug_ == debug_ && sd_.lun_empty()) {
         off_owed_ = false;

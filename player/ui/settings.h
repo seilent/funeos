@@ -54,7 +54,7 @@ struct SettingsInfo {
     bool boot_own = false;
     bool fetch_full = false, style_faces = false, styled = false;
     bool suspend = false, rescue = false, reboot = false, sleep_lost = false;
-    bool usb_debug_held = false, web = false, adb_off = false, scrob_parked = false, package = false, unit_low = false;
+    bool usb_debug_held = false, usb_host = false, web = false, adb_off = false, scrob_parked = false, package = false, unit_low = false;
     bool news = false, logs = false, go_back = false, go_checking = false;
     std::string go_why;
     bool logs_busy = false;
@@ -96,7 +96,7 @@ struct SettingsInfo {
                boot_busy == o.boot_busy && boot_own == o.boot_own &&
                card_free == o.card_free && card_total == o.card_total &&
                streaming == o.streaming && style_faces == o.style_faces && styled == o.styled &&
-               usb_debug_held == o.usb_debug_held && web == o.web && adb_off == o.adb_off &&
+               usb_debug_held == o.usb_debug_held && usb_host == o.usb_host && web == o.web && adb_off == o.adb_off &&
                scrob_parked == o.scrob_parked && package == o.package && unit_low == o.unit_low && news == o.news &&
                logs == o.logs && logs_busy == o.logs_busy && held == o.held && firmware == o.firmware &&
                card_why == o.card_why && battery == o.battery && used == o.used && used_before == o.used_before &&
@@ -126,7 +126,7 @@ public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
-        BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi, PowerSuspend, PowerRecovery, Wb, CopyLogs, EjectCard,
+        BootPicture, Service, ThroughPick, Jack, UsbDebug, UsbHost, WebUi, PowerSuspend, PowerRecovery, Wb, CopyLogs, EjectCard,
         ClearHistory, Scrob,
 #ifdef FD_BOARD_A105
         RestoreAndroid, PowerReboot,
@@ -300,6 +300,7 @@ public:
         Apps,
         CardState,
         JackDetect,
+        UsbHost,
         EjectCard,
         LastFm,
         ListenBrainz,
@@ -422,6 +423,7 @@ public:
     const Prefs& original() const { return original_; }
     UsbMode usb_draft() const { return usb_draft_; }
     bool debug_draft() const { return debug_draft_; }
+    bool host_draft() const { return host_draft_; }
     BtCodec codec_draft() const { return codec_draft_; }
     OutputGain gain_draft() const { return gain_draft_; }
     int sleep_draft() const { return sleep_draft_; }
@@ -661,7 +663,7 @@ private:
     bool editing_ = false, keyed_ = false;
     Key edit_key_ = Key::None;
     UsbMode usb_draft_ = UsbMode::Storage;
-    bool debug_draft_ = true;
+    bool debug_draft_ = true, host_draft_ = false;
     BtCodec codec_draft_ = BtCodec::Auto;
     OutputGain gain_draft_ = OutputGain::High;
     int sleep_draft_ = 0;

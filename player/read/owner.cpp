@@ -44,7 +44,12 @@ constexpr bool kIdsFree = true;
 constexpr bool kIdsFree = board::kReadIdsFree;
 #endif
 
-const char* role_name(ReadRole r) { return r == ReadRole::Open ? "open" : "?"; }
+const char* role_name(ReadRole r) { return r == ReadRole::Open ? "open" : "shelf"; }
+
+const char* kind_name(ReadKind k)
+{
+    return k == ReadKind::Open ? "open" : k == ReadKind::Item ? "item" : "shelf";
+}
 
 int payload_make(const std::string& run_dir, const char* role, uint32_t n, uint32_t size)
 {
@@ -105,6 +110,8 @@ int64_t budget_ns(ReadKind k)
         return kOpenBudgetNs;
     case ReadKind::Item:
         return kItemBudgetNs;
+    case ReadKind::Shelf:
+        return kShelfBudgetNs;
     default:
         return 0;
     }
@@ -198,9 +205,9 @@ bool exe_map(int fd, uint64_t& span, uint64_t& rw)
 }
 
 #ifdef FD_ALSA
-uint64_t backstop_s()
+uint64_t backstop_s(ReadRole r)
 {
-    int64_t most = std::max(kOpenBudgetNs, kItemBudgetNs);
+    int64_t most = r == ReadRole::Open ? std::max(kOpenBudgetNs, kItemBudgetNs) : kShelfBudgetNs;
     return (uint64_t)((most + 2000000000 + 999999999) / 1000000000);
 }
 
@@ -264,17 +271,23 @@ void ReadRoom::set_mem(std::function<bool(long&, long&)> mem, long gate_kb)
     gate_ = gate_kb;
 }
 
-bool ReadRoom::take(long player_kb, long helper_kb, long resident_kb, const char* what)
+bool ReadRoom::take(long player_kb, long helper_kb, long resident_kb, ReadRole role)
 {
     std::lock_guard<std::mutex> l(mu_);
     long anon = -1, avail = -1, held = held_ > resident_kb ? held_ - resident_kb : 0;
     bool ok = mem_ && mem_(anon, avail) && anon >= 0 && avail >= 0 &&
               anon + player_kb <= gate_ - board::kAheadMarginKb &&
               avail - player_kb - helper_kb - held >= board::kAheadFloorKb;
-    log_event("funeos: read %s %s, avail %ld kB anon %ld kB need %ld + %ld kB held %ld kB\n", what,
-              ok ? "admitted" : "held", avail, anon, player_kb, helper_kb, held);
-    if (ok)
+    bool shelf = role == ReadRole::Shelf;
+    if (ok || !held_said_[shelf])
+        (shelf ? log_info : log_event)(
+            "funeos: read %s %s, avail %ld kB anon %ld kB need %ld + %ld kB held %ld kB\n", role_name(role),
+            ok ? "admitted" : "held", avail, anon, player_kb, helper_kb, held);
+    held_said_[shelf] = !ok;
+    if (ok) {
         held_ += player_kb + helper_kb;
+        shelf_live_ = shelf_live_ || shelf;
+    }
     return ok;
 }
 
@@ -282,6 +295,31 @@ void ReadRoom::give(long kb)
 {
     std::lock_guard<std::mutex> l(mu_);
     held_ = held_ > kb ? held_ - kb : 0;
+}
+
+void ReadRoom::shelf_gone()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    shelf_live_ = false;
+}
+
+bool ReadRoom::open_wait()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    open_waits_ = true;
+    return shelf_live_;
+}
+
+void ReadRoom::open_done()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    open_waits_ = false;
+}
+
+bool ReadRoom::open_waits() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return open_waits_;
 }
 
 bool ReadSpace::open()
@@ -327,7 +365,12 @@ void read_start(ReadBase& b, const std::string& run_dir)
 {
     if constexpr (!board::kReadIdsFree)
         return;
-    sweep_id((uid_t)board::kReadOpenId);
+    std::lock_guard<std::mutex> l(b.start_mu);
+    if (b.started)
+        return;
+    b.started = true;
+    sweep_id(read_id(ReadRole::Open));
+    sweep_id(read_id(ReadRole::Shelf));
     b.root_dir = run_dir + "/read.root";
     bool made = mkdir(b.root_dir.c_str(), 0111) == 0;
     if (!made && errno != EEXIST) {
@@ -347,6 +390,15 @@ void read_start(ReadBase& b, const std::string& run_dir)
                 b.root_dir.c_str());
 }
 #endif
+
+bool read_usable(const ReadBase& b)
+{
+#ifdef FD_ALSA
+    if (!b.root)
+        return false;
+#endif
+    return b.exe >= 0 && b.map && b.posture && kIdsFree;
+}
 
 ReadOpen read_book_open(const std::string& path, uint64_t size, int64_t mtime, ReadBook& out, ReadWhy& why)
 {
@@ -408,48 +460,54 @@ ReadOwner::~ReadOwner()
     gone();
 #ifdef FD_ALSA
     if constexpr (board::kReadIdsFree)
-        sweep_id((uid_t)board::kReadOpenId);
+        sweep_id(read_id(role_));
 #endif
 }
 
 uint64_t ReadOwner::as_bytes() const
 {
-    return base_.map + ((kReadBookKb + kReadWorkKb) << 10) + kReadStackBytes + ((uint64_t)kReadAsSlackKb << 10);
+    return base_.map + read_book_bytes(role_) + read_work_bytes(role_) + read_heap_bytes(role_) + kReadStackBytes +
+           ((uint64_t)kReadAsSlackKb << 10);
 }
 
 long ReadOwner::need_kb() const
 {
-    uint64_t b = base_.map_rw + ((kReadBookKb + kReadWorkKb) << 10) + kReadStackBytes +
-                 ((uint64_t)kReadAsSlackKb << 10) + kRunsMax;
+    uint64_t b = base_.map_rw + read_book_bytes(role_) + read_work_bytes(role_) + read_heap_bytes(role_) +
+                 kReadStackBytes + ((uint64_t)kReadAsSlackKb << 10) + read_payload_bytes(role_);
     return (long)((b + 1023) >> 10);
 }
 
 ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
 {
-    if (pid_ > 0 || has_due_ || b.fd < 0 || base_.exe < 0 || !base_.map || !base_.posture || !kIdsFree ||
-        (space && &space->room_ != &base_.room))
+    no_room_ = false;
+    if (pid_ > 0 || has_due_ || b.fd < 0 || !read_usable(base_) || (space && &space->room_ != &base_.room))
         return ReadClass::Run;
-#ifdef FD_ALSA
-    if (!base_.root)
+    if (role_ == ReadRole::Shelf && base_.room.open_waits()) {
+        no_room_ = true;
         return ReadClass::Run;
-#endif
+    }
     if (room_at_ >= 0 && now < room_at_)
         return ReadClass::Run;
     room_at_ = -1;
     bool respawn = space && space->held_;
     long need = need_kb(), player_kb = space && !respawn ? ReadSpace::kKb : 0;
     long resident = respawn && space->arena_ ? (long)((space->arena_->used() + 1023) >> 10) : 0;
-    if (!base_.room.take(player_kb, need, resident, role_name(role_))) {
-        if (respawn && room_by_ < 0)
-            room_by_ = now + wall_ms(kItemBudgetNs);
-        if (respawn && now < room_by_)
-            room_at_ = std::min(now + kReadRoomMs, room_by_);
+    if (!base_.room.take(player_kb, need, resident, role_)) {
+        no_room_ = true;
+        if (role_ == ReadRole::Shelf)
+            return ReadClass::Run;
+        bool ending = base_.room.open_wait();
+        if ((respawn || ending) && room_by_ < 0)
+            room_by_ = now + (respawn ? wall_ms(kItemBudgetNs) : kReadYieldMs);
+        if ((respawn || ending) && now < room_by_)
+            room_at_ = std::min(now + (ending ? kReadYieldStepMs : kReadRoomMs), room_by_);
         else
-            room_by_ = -1;
+            room_over();
         return ReadClass::Run;
     }
-    room_by_ = -1;
-    uint32_t size = (uint32_t)kRunsMax;
+    if (role_ == ReadRole::Open)
+        room_over();
+    uint32_t size = (uint32_t)read_payload_bytes(role_);
     int mfd = payload_make(base_.run_dir, role_name(role_), payloads_++, size);
     int cs[2] = {-1, -1}, lp[2] = {-1, -1}, data = -1, fl = -1;
     bool ok = mfd >= 0 && socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, cs) == 0 &&
@@ -467,7 +525,7 @@ ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
         s.drop = false;
         s.pdeath = true;
         s.name = kReadName;
-        s.nice = kReadOpenNice;
+        s.nice = role_ == ReadRole::Open ? kReadOpenNice : kReadShelfNice;
         s.oom = kReadOom;
         s.env = {std::string(kReadRoleEnv) + "=" + role_name(role_),
                  std::string(kReadParentEnv) + "=" + std::to_string(getpid())};
@@ -477,7 +535,7 @@ ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
                     {RLIMIT_NPROC, 1},
                     {RLIMIT_AS, as_bytes()},
                     {RLIMIT_FSIZE, size},
-                    {RLIMIT_CPU, backstop_s()},
+                    {RLIMIT_CPU, backstop_s(role_)},
                     {RLIMIT_MEMLOCK, 0},
                     {RLIMIT_MSGQUEUE, 0},
                     {RLIMIT_CORE, 0},
@@ -505,6 +563,8 @@ ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
             if (f >= 0)
                 ::close(f);
         base_.room.give(player_kb + need);
+        if (role_ == ReadRole::Shelf)
+            base_.room.shelf_gone();
         fprintf(stderr, "funeos: read: %s helper not started: %s\n", role_name(role_), strerror(e));
         return ReadClass::Run;
     }
@@ -522,11 +582,13 @@ ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
     book_hash_ = b.hash;
     state_ = State::Starting;
     end_ = End::None;
+    end_status_ = -1;
     seq_ = 0;
     cpu_ask_ = hard_s_ = 0;
     ready_seen_ = pending_ = killed_ = wall_slept_ = false;
     ready_by_ = now + kReadReadyMs;
-    log_event("funeos: read %s helper %d started, need %ld kB\n", role_name(role_), (int)pid, need);
+    (role_ == ReadRole::Shelf ? log_info : log_event)("funeos: read %s helper %d started, need %ld kB\n",
+                                                      role_name(role_), (int)pid, need);
     return ReadClass::None;
 }
 
@@ -639,7 +701,7 @@ bool ReadOwner::reply(const ReadReply& r, bool whole, int64_t now, ReadResult& o
         state_ = State::Ready;
         idle_at_ = now;
         log_info("funeos: read %s helper %d %s reply %lld ms after its ask\n", role_name(role_), (int)pid_,
-                 kind_ == ReadKind::Open ? "open" : "item", (long long)(now - wall_by_ + wall_ms(budget_)));
+                 kind_name(kind_), (long long)(now - wall_by_ + wall_ms(budget_)));
         return true;
     }
     out.cls = !good || refused || (io && book_clean()) ? ReadClass::Book : time ? ReadClass::Time : ReadClass::Run;
@@ -720,12 +782,16 @@ bool ReadOwner::poll(int64_t now, ReadResult& out)
     }
     if (pid_ > 0)
         reap_now();
+    if (role_ == ReadRole::Shelf && pid_ > 0 && state_ != State::Ending && base_.room.open_waits()) {
+        no_room_ = true;
+        end_with(End::Owner);
+    }
     if (pid_ > 0 && state_ == State::Starting && now >= ready_by_) {
         end_with(End::Run);
     } else if (pid_ > 0 && state_ == State::Busy && now >= wall_by_) {
         wall_slept_ = proc_state(pid_) == 'S';
         end_with(End::Wall);
-    } else if (pid_ > 0 && state_ == State::Ready && now - idle_at_ >= kReadIdleMs) {
+    } else if (pid_ > 0 && state_ == State::Ready && role_ == ReadRole::Open && now - idle_at_ >= kReadIdleMs) {
         end_with(End::Owner);
     }
     if (!has_due_)
@@ -737,8 +803,15 @@ bool ReadOwner::poll(int64_t now, ReadResult& out)
 
 void ReadOwner::end()
 {
-    room_at_ = room_by_ = -1;
+    if (role_ == ReadRole::Open)
+        room_over();
     end_with(End::Owner);
+}
+
+void ReadOwner::room_over()
+{
+    room_at_ = room_by_ = -1;
+    base_.room.open_done();
 }
 
 void ReadOwner::fail() { end_with(End::Book); }
@@ -774,7 +847,8 @@ void ReadOwner::reap_now()
     }
     if (r == pid_ && ready_seen_ && !pending_ && end_ == End::None && WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL)
         end_ = End::Owner;
-    ReadClass cls = end_class(r == pid_ ? st : -1, ru);
+    end_status_ = r == pid_ ? st : -1;
+    ReadClass cls = end_class(end_status_, ru);
     if (pending_ || !ready_seen_ || (end_ == End::None && cls != ReadClass::None)) {
         due_ = ReadResult{};
         due_.kind = pending_ ? kind_ : ReadKind::Ready;
@@ -795,7 +869,8 @@ void ReadOwner::reap_now()
     } else if (r == pid_ && WIFEXITED(st) && WEXITSTATUS(st) == kReadAskExit) {
         fprintf(stderr, "funeos: read %s helper %d refused an ask\n", role_name(role_), (int)pid_);
     }
-    log_event("funeos: read %s helper %d ended, %s\n", role_name(role_), (int)pid_, read_class_name(cls));
+    (role_ == ReadRole::Shelf ? log_info : log_event)("funeos: read %s helper %d ended, %s\n", role_name(role_),
+                                                      (int)pid_, read_class_name(cls));
     gone();
 }
 
@@ -835,6 +910,8 @@ void ReadOwner::gone()
         }
     base_.room.give(held_kb_);
     held_kb_ = 0;
+    if (role_ == ReadRole::Shelf)
+        base_.room.shelf_gone();
     pid_ = -1;
     book_fd_ = -1;
     memfd_size_ = 0;
@@ -854,7 +931,7 @@ int64_t ReadOwner::next_at(int64_t now) const
     case State::Busy:
         return wall_by_;
     case State::Ready:
-        return idle_at_ + kReadIdleMs;
+        return role_ == ReadRole::Open ? idle_at_ + kReadIdleMs : -1;
     case State::Ending:
         return now + kReadReapMs[reap_waits_];
     case State::Idle:

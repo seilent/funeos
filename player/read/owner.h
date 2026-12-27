@@ -15,22 +15,28 @@ namespace fd {
 constexpr int64_t kReadReadyMs = 2000;
 constexpr int64_t kReadIdleMs = 60000;
 constexpr int64_t kReadRoomMs = 1000;
+constexpr int64_t kReadYieldMs = 2000, kReadYieldStepMs = 20;
 constexpr int64_t kReadReapMs[] = {10, 50, 250};
 constexpr uint8_t kReadReapSteps = sizeof kReadReapMs / sizeof kReadReapMs[0];
 constexpr size_t kReadStackBytes = 256u << 10;
 constexpr size_t kReadAsSlackKb = 1024;
-constexpr int kReadOpenNice = 10, kReadOom = 1000;
+constexpr int kReadOpenNice = 10, kReadShelfNice = 19, kReadOom = 1000;
 
 class ReadRoom {
 public:
     void set_mem(std::function<bool(long&, long&)> mem, long gate_kb);
-    bool take(long player_kb, long helper_kb, long resident_kb, const char* what);
+    bool take(long player_kb, long helper_kb, long resident_kb, ReadRole role);
     void give(long kb);
+    void shelf_gone();
+    bool open_wait();
+    void open_done();
+    bool open_waits() const;
 
 private:
-    std::mutex mu_;
+    mutable std::mutex mu_;
     std::function<bool(long&, long&)> mem_;
     long gate_ = 0, held_ = 0;
+    bool shelf_live_ = false, open_waits_ = false, held_said_[2] = {};
 };
 
 struct ReadBase {
@@ -40,6 +46,8 @@ struct ReadBase {
     uint64_t map = 0, map_rw = 0;
     bool posture = false;
     ReadRoom room;
+    std::mutex start_mu;
+    bool started = false;
 };
 
 class ReadSpace {
@@ -67,6 +75,7 @@ bool read_exe_hold(ReadBase& b);
 #ifdef FD_ALSA
 void read_start(ReadBase& b, const std::string& run_dir);
 #endif
+bool read_usable(const ReadBase& b);
 
 struct ReadBook {
     int fd = -1;
@@ -109,6 +118,7 @@ public:
     bool ready() const { return state_ == State::Ready; }
     bool busy() const { return state_ == State::Busy; }
     bool room_held() const { return room_at_ >= 0; }
+    bool no_room() const { return no_room_; }
     int ctl() const { return ctl_; }
     int log() const { return log_; }
     int payload() const { return memfd_; }
@@ -116,6 +126,7 @@ public:
     uint32_t seq() const { return seq_; }
     uint32_t spawns() const { return spawns_; }
     pid_t pid() const { return pid_; }
+    int end_status() const { return end_status_; }
     int64_t next_at(int64_t now) const;
     long need_kb() const;
 
@@ -134,12 +145,14 @@ private:
     void reap_now();
     ReadClass end_class(int st, const rusage& ru) const;
     void gone();
+    void room_over();
 
     ReadRole role_;
     ReadBase& base_;
     State state_ = State::Idle;
     End end_ = End::None;
     pid_t pid_ = -1;
+    int end_status_ = -1;
     int ctl_ = -1, log_ = -1, memfd_ = -1, book_fd_ = -1;
     uint32_t memfd_size_ = 0, seq_ = 0, cap_ = 0, spawns_ = 0, payloads_ = 0;
     ReadKind kind_ = ReadKind::Ready;
@@ -147,7 +160,7 @@ private:
     int64_t budget_ = 0, ready_by_ = 0, wall_by_ = 0, idle_at_ = 0, room_at_ = -1, room_by_ = -1;
     long held_kb_ = 0;
     bool ready_seen_ = false, pending_ = false, killed_ = false, has_due_ = false;
-    bool wall_slept_ = false;
+    bool wall_slept_ = false, no_room_ = false;
     uint8_t reap_waits_ = 0;
     ReadResult due_{};
     std::string log_part_;

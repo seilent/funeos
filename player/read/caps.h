@@ -75,7 +75,11 @@ constexpr uint32_t kInlineImagesMax = 1024;
 
 constexpr uint32_t kShownMax = 256;
 constexpr uint32_t kLangField = 16;
+constexpr uint32_t kTitleField = kShownMax;
+constexpr uint32_t kCreatorField = kShownMax;
 
+constexpr int64_t kShelfBudgetNs = 200000000;
+constexpr int64_t kShelfReplyNs = 20000000;
 constexpr int64_t kOpenBudgetNs = 1000000000;
 constexpr int64_t kItemBudgetNs = 5000000000;
 constexpr uint32_t kCpuCheckBytes = 64u << 10;

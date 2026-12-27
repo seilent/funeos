@@ -78,6 +78,7 @@ ReadStatus read_entry(ReadJob& j, ZipRead& zr, uint8_t* out, uint32_t cap, uint3
 Media media_of(std::string_view type);
 
 ReadStatus epub_open(ReadJob& j, EpubBook& b);
+ReadStatus epub_shelf(ReadJob& j, EpubBook& b);
 size_t epub_blob_bytes(const EpubBook& b);
 EpubBook& epub_book();
 

@@ -493,6 +493,7 @@ trait kReadHelperKb 16384
 trait kReadRunsKb 8192
 trait kReadIdsFree 1
 trait kReadOpenId 1063
+trait kReadShelfId 1065
 macro FD_DRM 1
 macro FD_FB_ROTATED -
 macro FD_GL 1

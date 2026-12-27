@@ -92,7 +92,8 @@ struct Thumbs {
     int64_t read_ns = 0, scale_ns = 0;
     int err = 0;
     const std::atomic<bool>*stop = nullptr, *turn = nullptr;
-    std::function<void()> on_size, on_read;
+    bool read_anon = true;
+    std::function<void()> on_size, on_read, on_row;
 };
 
 struct PixSink {

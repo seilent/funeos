@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "../lib/arena.h"
+#include "../lib/art.h"
 #include "caps.h"
 #include "read.h"
 
@@ -12,12 +13,12 @@ constexpr uint32_t kReadMagic = 0x64616572u;
 constexpr uint16_t kReadWire = 1;
 constexpr uint32_t kBlobNone = 0xFFFFFFFFu;
 
-enum class ReadKind : uint16_t { Ready, Open, Item, Count };
-enum class ReadRole : uint8_t { Open, Count };
+enum class ReadKind : uint16_t { Ready, Open, Item, Shelf, Count };
+enum class ReadRole : uint8_t { Open, Shelf, Count };
 
 constexpr bool read_serves(ReadRole r, ReadKind k)
 {
-    return r == ReadRole::Open && (k == ReadKind::Open || k == ReadKind::Item);
+    return r == ReadRole::Shelf ? k == ReadKind::Shelf : k == ReadKind::Open || k == ReadKind::Item;
 }
 
 struct ReadAsk {
@@ -163,6 +164,37 @@ constexpr uint32_t kBlobRow[kBlobTables] = {sizeof(BlobMeta),  sizeof(BlobEntry)
                                             sizeof(BlobStyle), sizeof(BlobSpan),  sizeof(BlobBlock), sizeof(BlobRuby),
                                             sizeof(BlobPic),   sizeof(BlobAnchor)};
 
+constexpr uint32_t kShelfNoCover = 1;
+
+enum class ShelfCover : uint8_t { None, Ok, Slow, Large, Broken, Count };
+
+struct ShelfHead {
+    uint32_t magic = kReadMagic;
+    uint16_t wire = kReadWire;
+    uint16_t kind = (uint16_t)ReadKind::Shelf;
+    uint32_t seq = 0;
+    uint8_t mode = 0, dir = 0, cover = 0, pad = 0;
+    uint16_t title_n = 0, creator_n = 0, lang_n = 0, pad2 = 0;
+    uint16_t w = 0, h = 0;
+    char title[kTitleField] = {}, creator[kCreatorField] = {}, lang[kLangField] = {};
+};
+static_assert(sizeof(ShelfHead) == 28 + kTitleField + kCreatorField + kLangField, "the shelf record header");
+
+constexpr size_t kShelfRecordMax = sizeof(ShelfHead) + (size_t)kThumbMax * kThumbMax * 4;
+
+struct ReadMeta {
+    char title[kTitleField], creator[kCreatorField], lang[kLangField];
+    uint32_t title_n = 0, creator_n = 0, lang_n = 0;
+    ReadMode mode = ReadMode::Unset;
+    ReadDir dir = ReadDir::Default;
+    bool cover = false;
+};
+
+struct ReadCover {
+    const uint8_t* mem = nullptr;
+    size_t n = 0;
+};
+
 class BlobOut {
 public:
     void begin(int fd, ReadKind kind, uint32_t seq, uint32_t cap);
@@ -180,6 +212,8 @@ private:
     int next_ = 0;
     bool bad_ = false, pooled_ = false;
 };
+
+uint32_t shelf_write(int fd, uint32_t seq, uint32_t cap, const ReadMeta& m, ShelfCover cover, const uint32_t* pix);
 
 struct BookModel {
     const BlobMeta* meta = nullptr;
@@ -203,8 +237,19 @@ struct ItemRuns {
     uint32_t text_n = 0, pool_n = 0, styles = 0, spans = 0, blocks = 0, rubies = 0, pics = 0, anchors = 0;
 };
 
+struct ShelfRec {
+    char title[kTitleField], creator[kCreatorField], lang[kLangField];
+    uint32_t title_n = 0, creator_n = 0, lang_n = 0;
+    ReadMode mode = ReadMode::Unset;
+    ReadDir dir = ReadDir::Default;
+    ShelfCover cover = ShelfCover::None;
+    int w = 0, h = 0;
+    const uint32_t* px = nullptr;
+};
+
 const char* blob_open(int fd, const ReadReply& r, uint32_t seq, uint64_t book_size, Arena& a, BookModel& out);
 const char* blob_item(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, const BookModel& m, uint32_t spine,
                       Arena& a, ItemRuns& out);
+const char* blob_shelf(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, Arena& a, ShelfRec& out);
 
 }

@@ -97,6 +97,7 @@
 #include "../gfx/flow.h"
 #include "../read/helper.h"
 #include "../read/owner.h"
+#include "../read/shelfread.h"
 #endif
 #include "../svc/proto.h"
 #include "../sys/a105upt.h"
@@ -21923,6 +21924,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         mkdirs_never(FD_DEV_ENV("FUNEOS_SYS_ROOT", "") + board::kMount);
     persist.start();
     PhoneTracks phone_tracks;
+#ifdef FD_READER
+    ShelfReader shelf_reader(read_base, paths().run);
+#endif
     Library library;
     ArtService art;
     TileCache tiles;
@@ -22095,6 +22099,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         ao.rel_prefix = kAreaPrefix;
         library.set_area(ao);
     }
+#ifdef FD_READER
+    library.shelf_parser = &shelf_reader;
+#endif
     if (library.start(so, &persist, scan_now, sys_on))
         watch(library.event_fd());
     auto mount_poll = [&] { mount_watch.poll(); };

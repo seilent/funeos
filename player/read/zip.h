@@ -10,6 +10,8 @@ namespace fd {
 constexpr size_t kReadChunk = 64u << 10;
 constexpr size_t kOutChunk = 32u << 10;
 constexpr int kRawBits = 15;
+constexpr size_t kInflateWindow = (size_t)1 << kRawBits;
+constexpr size_t kInflateState = 8u << 10;
 
 enum class RawStep { More, End, Bad, Room };
 

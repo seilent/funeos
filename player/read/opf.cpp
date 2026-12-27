@@ -162,7 +162,7 @@ ReadStatus book_begin(ReadJob& j, EpubBook& b, ZipRead& zr, Xml& x)
     return container_read(j, b, zr, x);
 }
 
-ReadStatus opf_read(ReadJob& j, EpubBook& b, Arena& keep, ZipRead& zr, Xml& x)
+ReadStatus opf_read(ReadJob& j, EpubBook& b, Arena& keep, ZipRead& zr, Xml& x, bool shelf)
 {
     ReadStatus st = open_doc(j, b, zr, x, (uint32_t)b.opf, kOpfMax);
     if (st != ReadStatus::Ok)
@@ -307,7 +307,7 @@ ReadStatus opf_read(ReadJob& j, EpubBook& b, Arena& keep, ZipRead& zr, Xml& x)
                 return j.no_room();
             continue;
         }
-        if (in_spine && ln == "itemref") {
+        if (in_spine && ln == "itemref" && !shelf) {
             if (b.spine.n == kSpineMax)
                 return j.refuse(ReadPart::Opf, ReadWhy::Spine);
             std::string_view idref, linear, props;
@@ -354,6 +354,8 @@ ReadStatus opf_read(ReadJob& j, EpubBook& b, Arena& keep, ZipRead& zr, Xml& x)
     for (uint32_t i = 0; i < b.items.n && b.meta.cover < 0 && has_cover_id; i++)
         if (b.items[i].id == cover_id)
             b.meta.cover = (int32_t)i;
+    if (shelf)
+        return ReadStatus::Ok;
     if (!b.spine.n)
         return j.refuse(ReadPart::Opf, ReadWhy::Spine);
     int32_t nav = -1, ncx = -1;
@@ -369,6 +371,20 @@ ReadStatus opf_read(ReadJob& j, EpubBook& b, Arena& keep, ZipRead& zr, Xml& x)
     b.meta.toc = nav >= 0 ? ReadNav::Nav : ncx >= 0 ? ReadNav::Ncx : ReadNav::None;
     b.meta.toc_item = nav >= 0 ? nav : ncx;
     b.meta.ncx_item = nav >= 0 ? ncx : -1;
+    return ReadStatus::Ok;
+}
+
+ReadStatus sealed_fonts(ReadJob& j, const EpubBook& b, uint16_t* item_of)
+{
+    memset(item_of, 0, (size_t)b.zip.count() * sizeof(uint16_t));
+    for (uint32_t i = 0; i < b.items.n; i++)
+        if (b.items[i].entry >= 0 && !item_of[(uint32_t)b.items[i].entry])
+            item_of[(uint32_t)b.items[i].entry] = (uint16_t)(i + 1);
+    for (uint32_t i = 0; i < b.sealed.n; i++) {
+        uint16_t k = item_of[(uint32_t)b.sealed[i]];
+        if (!k || b.items[k - 1u].media != Media::Font)
+            return j.refuse(ReadPart::Opf, ReadWhy::Drm);
+    }
     return ReadStatus::Ok;
 }
 
@@ -668,6 +684,19 @@ size_t epub_blob_bytes(const EpubBook& b)
 
 EpubBook& epub_book() { return g_book; }
 
+ReadStatus epub_shelf(ReadJob& j, EpubBook& b)
+{
+    ZipRead zr;
+    Xml x;
+    ReadStatus st = book_begin(j, b, zr, x);
+    if (st == ReadStatus::Ok)
+        st = opf_read(j, b, *j.book, zr, x, true);
+    if (st != ReadStatus::Ok || !b.sealed.n)
+        return st;
+    uint16_t* item_of = (uint16_t*)j.work->alloc((size_t)b.zip.count() * sizeof(uint16_t));
+    return item_of ? sealed_fonts(j, b, item_of) : j.no_room();
+}
+
 ReadStatus epub_open(ReadJob& j, EpubBook& b)
 {
     Arena& keep = *j.book;
@@ -675,7 +704,7 @@ ReadStatus epub_open(ReadJob& j, EpubBook& b)
     Xml x;
     ReadStatus st = book_begin(j, b, zr, x);
     if (st == ReadStatus::Ok)
-        st = opf_read(j, b, keep, zr, x);
+        st = opf_read(j, b, keep, zr, x, false);
     if (st != ReadStatus::Ok)
         return st;
     uint64_t total = b.zip.at((uint32_t)b.opf).usize, css = 0;
@@ -709,15 +738,9 @@ ReadStatus epub_open(ReadJob& j, EpubBook& b)
     if (!b.item_of.reserve(keep, b.zip.count()))
         return j.no_room();
     b.item_of.n = b.zip.count();
-    memset(b.item_of.p, 0, b.item_of.bytes());
-    for (uint32_t i = 0; i < b.items.n; i++)
-        if (b.items[i].entry >= 0 && !b.item_of[(uint32_t)b.items[i].entry])
-            b.item_of[(uint32_t)b.items[i].entry] = (uint16_t)(i + 1);
-    for (uint32_t i = 0; i < b.sealed.n; i++) {
-        uint16_t k = b.item_of[(uint32_t)b.sealed[i]];
-        if (!k || b.items[k - 1u].media != Media::Font)
-            return j.refuse(ReadPart::Opf, ReadWhy::Drm);
-    }
+    st = sealed_fonts(j, b, b.item_of.p);
+    if (st != ReadStatus::Ok)
+        return st;
     int16_t* spine_of = (int16_t*)j.work->alloc((size_t)(b.items.n ? b.items.n : 1) * sizeof(int16_t));
     if (!spine_of)
         return j.no_room();

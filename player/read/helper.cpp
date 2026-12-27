@@ -1,5 +1,6 @@
 #include "helper.h"
 
+#include <atomic>
 #include <cerrno>
 #include <csignal>
 #include <cstddef>
@@ -61,6 +62,14 @@ constexpr long kAllowed[] = {
 
 constexpr size_t kAllowedN = sizeof kAllowed / sizeof kAllowed[0];
 
+constexpr int thumb_slot()
+{
+    for (int i = 0; i < kThumbCount; i++)
+        if (kThumbSizes[i] == kThumbMax)
+            return i;
+    return 0;
+}
+
 bool filter_on()
 {
     sock_filter f[5 + 2 * kAllowedN];
@@ -86,9 +95,12 @@ bool env_role(ReadRole& role, pid_t& parent)
     const char* p = getenv(kReadParentEnv);
     if (!r || !p)
         return false;
-    if (strcmp(r, "open"))
+    if (!strcmp(r, "open"))
+        role = ReadRole::Open;
+    else if (!strcmp(r, "shelf"))
+        role = ReadRole::Shelf;
+    else
         return false;
-    role = ReadRole::Open;
     char* end = nullptr;
     long v = strtol(p, &end, 10);
     if (end == p || *end || v <= 1)
@@ -168,6 +180,73 @@ int put_reply(const ReadReply& r)
     }
 }
 
+ShelfCover cover_end(ArtStatus s)
+{
+    switch (s) {
+    case ArtStatus::Ok:
+        return ShelfCover::Ok;
+    case ArtStatus::Stopped:
+        return ShelfCover::Slow;
+    case ArtStatus::Capped:
+    case ArtStatus::Memory:
+    case ArtStatus::Held:
+        return ShelfCover::Large;
+    case ArtStatus::Failed:
+    case ArtStatus::Io:
+        return ShelfCover::Broken;
+    }
+    return ShelfCover::Broken;
+}
+
+ReadStatus cover_pixels(ReadJob& j, Thumbs& t, const uint32_t*& pix, ShelfCover& end)
+{
+    constexpr int slot = thumb_slot();
+    j.cpu_end -= kShelfReplyNs;
+    ReadCover c;
+    ReadStatus st = read_cover(j, c);
+    if (st == ReadStatus::Io)
+        return st;
+    if (st != ReadStatus::Ok) {
+        end = st == ReadStatus::Time       ? ShelfCover::Slow
+              : j.part == ReadPart::Size ? ShelfCover::Large
+                                         : ShelfCover::Broken;
+        return ReadStatus::Ok;
+    }
+    std::atomic<bool> stop{false};
+    t.want = 1u << slot;
+    t.stop = &stop;
+    t.read_anon = false;
+    t.on_row = [&] {
+        if (j.spent())
+            stop.store(true);
+    };
+    end = cover_end(decode_art_mem(c.mem, c.n, *j.work, t, nullptr));
+    t.stop = nullptr;
+    t.on_row = nullptr;
+    if (end == ShelfCover::Ok && t.mem[slot].size() == (size_t)kThumbMax * kThumbMax)
+        pix = t.mem[slot].data();
+    else if (end == ShelfCover::Ok)
+        end = ShelfCover::Broken;
+    return ReadStatus::Ok;
+}
+
+ReadStatus shelf(ReadJob& j, const ReadAsk& a, uint32_t& length)
+{
+    ReadMeta m;
+    ReadStatus st = read_meta(j, m);
+    if (st != ReadStatus::Ok)
+        return st;
+    Thumbs t;
+    const uint32_t* pix = nullptr;
+    ShelfCover end = ShelfCover::None;
+    if (m.cover && a.index != kShelfNoCover)
+        st = cover_pixels(j, t, pix, end);
+    if (st != ReadStatus::Ok)
+        return st;
+    length = shelf_write(kBlobFd, a.seq, a.cap, m, end, pix);
+    return length ? ReadStatus::Ok : j.refuse(ReadPart::Size, ReadWhy::Big);
+}
+
 int serve(ReadRole role, Arena& book, Arena& work)
 {
     ReadJob j;
@@ -189,10 +268,15 @@ int serve(ReadRole role, Arena& book, Arena& work)
         j.budget((int64_t)a.budget_ms * 1000000);
         work.reset();
         uint32_t length = 0;
-        out.begin(kBlobFd, k, seq, a.cap);
-        ReadStatus st = k == ReadKind::Open ? read_open(j, out) : read_item(j, a.index, out);
-        if (st == ReadStatus::Ok && !(length = out.end()))
-            st = j.refuse(ReadPart::Size, ReadWhy::Big);
+        ReadStatus st;
+        if (k == ReadKind::Shelf) {
+            st = shelf(j, a, length);
+        } else {
+            out.begin(kBlobFd, k, seq, a.cap);
+            st = k == ReadKind::Open ? read_open(j, out) : read_item(j, a.index, out);
+            if (st == ReadStatus::Ok && !(length = out.end()))
+                st = j.refuse(ReadPart::Size, ReadWhy::Big);
+        }
         ReadReply r;
         r.kind = a.kind;
         r.seq = seq;
@@ -220,7 +304,7 @@ int serve(ReadRole role, Arena& book, Arena& work)
     ReadReply ready;
     ready.kind = (uint16_t)ReadKind::Ready;
     ready.role = (uint8_t)role;
-    if (!book.init(kReadBookKb << 10) || !work.init(kReadWorkKb << 10) || put_reply(ready) != 1)
+    if (!book.init(read_book_bytes(role)) || !work.init(read_work_bytes(role)) || put_reply(ready) != 1)
         _exit(kReadEntryExit);
     _exit(serve(role, book, work));
 }
@@ -249,7 +333,7 @@ bool ids_are(uid_t id)
     pid_t parent = 0;
     if (!env_role(role, parent) || prctl(PR_GET_SECUREBITS, 0, 0, 0, 0) != 0)
         _exit(kReadEntryExit);
-    long id = (long)board::kReadOpenId;
+    long id = (long)read_id(role);
     if (syscall(kSysSetgroups, 0L, nullptr) != 0 || syscall(kSysSetresgid, id, id, id) != 0 ||
         syscall(kSysSetresuid, id, id, id) != 0)
         _exit(kReadEntryExit);

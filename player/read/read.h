@@ -141,6 +141,16 @@ template <class T> struct ReadVec {
     T* p = nullptr;
     uint32_t n = 0, cap = 0;
 
+    static constexpr size_t grown(uint32_t most)
+    {
+        size_t b = 0;
+        for (uint32_t c = kFirst;; c *= 2) {
+            b += Arena::taken((size_t)c * sizeof(T));
+            if (c >= most)
+                return b;
+        }
+    }
+
     bool exact(Arena& a, uint32_t want)
     {
         if (want <= cap)

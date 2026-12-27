@@ -31,7 +31,7 @@ constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kG
     kGlLoader{}, kGlProcAddr{}, kGpuEdgeHolds{}, kGlOpenSpanNs{}, kGlOpenRowNs{}, kGlOpenCopyNs{};
 constexpr None kFbPeriodNs{}, kFbLatchNs{};
 constexpr None kDataUuid{}, kLoaderLine{};
-constexpr None kReadHelperKb{}, kReadIdsFree{}, kReadOpenId{};
+constexpr None kReadHelperKb{}, kReadIdsFree{}, kReadOpenId{}, kReadShelfId{};
 #ifdef FD_FACTS_VALUES
 constexpr None kSignFile{};
 #else
@@ -54,13 +54,14 @@ static_assert(board::kFsckId == 0 ||
                   (board::kFsckId != board::kMtpId && board::kFsckId != board::kWebId &&
                    board::kFsckId != board::kDhcpId && board::kFsckId != id_of(board::kGlId) &&
                    board::kFsckId != id_of(board::kReadOpenId) &&
+                   board::kFsckId != id_of(board::kReadShelfId) &&
                    !in_range(board::kFsckId, kSvcUidBase, kSvcUidCount) &&
                    !in_range(board::kFsckId, kSvcUidBase2, kSvcUidCount2)),
               "kFsckId is a uid no other id trait or service range takes");
 static_assert(board::kFxId == 0 ||
                   (board::kFxId != board::kMtpId && board::kFxId != board::kWebId && board::kFxId != board::kDhcpId &&
                    board::kFxId != board::kFsckId && board::kFxId != id_of(board::kGlId) &&
-                   board::kFxId != id_of(board::kReadOpenId) &&
+                   board::kFxId != id_of(board::kReadOpenId) && board::kFxId != id_of(board::kReadShelfId) &&
                    !in_range(board::kFxId, kSvcUidBase, kSvcUidCount) &&
                    !in_range(board::kFxId, kSvcUidBase2, kSvcUidCount2)),
               "kFxId is a uid no other id trait or service range takes");
@@ -659,7 +660,7 @@ int values()
     FD_TRAIT(kHasHold) FD_TRAIT(kUsbHost) FD_TRAIT(kImageNotice)
     FD_TRAIT(kGetrandom) FD_TRAIT(kExecveat) FD_TRAIT(kMemfd)
     FD_TRAIT(kReader) FD_TRAIT(kReadArenaKb) FD_TRAIT(kReadHelperKb) FD_TRAIT(kReadRunsKb) FD_TRAIT(kReadIdsFree)
-    FD_TRAIT(kReadOpenId)
+    FD_TRAIT(kReadOpenId) FD_TRAIT(kReadShelfId)
     macro("FD_DRM", FD_STR(FD_DRM));
     macro("FD_FB_ROTATED", FD_STR(FD_FB_ROTATED));
     macro("FD_GL", FD_STR(FD_GL));

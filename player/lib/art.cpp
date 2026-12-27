@@ -544,12 +544,15 @@ constexpr int kArtScans = 100;
 struct JStop {
     jpeg_progress_mgr pub;
     const std::atomic<bool>* stop = nullptr;
+    const std::function<void()>* on_row = nullptr;
     volatile bool hit = false;
 };
 
 void j_progress(j_common_ptr c)
 {
     JStop* p = (JStop*)c->progress;
+    if (p->on_row && *p->on_row)
+        (*p->on_row)();
     if (p->stop->load()) {
         p->hit = true;
         ERREXIT(c, JERR_OUT_OF_MEMORY);
@@ -600,6 +603,7 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     JStop prog{};
     prog.pub.progress_monitor = j_progress;
     prog.stop = out.stop;
+    prog.on_row = &out.on_row;
     if (setjmp(err.jump)) {
         bool capped = !prog.hit && over_cap(err), ours = !prog.hit && !capped && memory_error(err);
         bool pressed = arena.pressed() && (capped || ours);
@@ -852,6 +856,8 @@ ArtStatus png(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     if (r)
         return fail(r == SPNG_EMEM ? ArtStatus::Memory : ArtStatus::Failed, spng_strerror(r));
     for (;;) {
+        if (out.on_row)
+            out.on_row();
         if ((out.stop && out.stop->load()) || (turn && out.turn->load()))
             return fail(ArtStatus::Stopped, "stopped");
         spng_row_info ri;
@@ -894,7 +900,7 @@ ArtStatus decode(Stream& s, ArtKind kind, Arena& arena, Thumbs& out, std::string
         *why = "unknown image type";
     Arena::unbind();
     out.read_ns = s.read_ns;
-    out.anon_kb = anon_kb();
+    out.anon_kb = out.read_anon ? anon_kb() : -1;
     out.arena_peak = arena.peak();
     out.need = arena.want();
     arena.reset();

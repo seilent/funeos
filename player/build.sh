@@ -188,6 +188,9 @@ spng_ver=0.7.4
 spng_url=https://github.com/randy408/libspng/archive/refs/tags/v${spng_ver}.tar.gz
 spng_sha=47ec02be6c0a6323044600a9221b049f63e1953faf816903e7383d4dc4234487
 zlib_ver=1.3.1
+read_rules=@readrules
+((lsmode)) || read_rules=$({ cat "$here"/read/* "$here"/gfx/flow.* "$here"/lib/{art.cpp,jmemarena.c,jpegio.h}
+    echo "$jpeg_ver $spng_ver $zlib_ver"; } | md5sum | cut -c1-16)
 zlib_url=https://github.com/madler/zlib/releases/download/v${zlib_ver}/zlib-${zlib_ver}.tar.gz
 zlib_sha=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
 qr_rev=720f62bddb7226106071d4728c292cb1df519ceb
@@ -1220,6 +1223,7 @@ compile() {
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
         [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")
         [[ $s == lib/artstore.cpp ]] && extra=("-DFUNEOS_ART_RULES=\"$art_rules\"")
+        [[ $s == read/shelfread.cpp ]] && extra=("-DFUNEOS_READ_RULES=\"$read_rules\"")
         [[ $s == lib/seal.cpp || $s == link/webauth.cpp || $s == web/srv/http.cpp || $s == fx/lib.cpp ]] && extra=("${mflags[@]}")
         [[ $s == sys/avb.cpp || $s == sys/rkupdate.cpp ]] && extra=("${sflags[@]}")
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")

@@ -1,6 +1,7 @@
 #include "blob.h"
 
 #include <cerrno>
+#include <cstring>
 #include <unistd.h>
 
 #include "../lib/hidden.h"
@@ -18,6 +19,16 @@ bool table_of(ReadKind k, int t)
     if (k == ReadKind::Item)
         return t >= kBlobStyle && t <= kBlobAnchor;
     return false;
+}
+
+uint32_t cut_point(const char* s, uint32_t n, uint32_t cap)
+{
+    if (n <= cap)
+        return n;
+    uint32_t k = cap;
+    while (k > 0 && ((unsigned char)s[k] & 0xC0) == 0x80)
+        k--;
+    return k;
 }
 
 bool write_all(int fd, const void* p, size_t n, off_t at)
@@ -229,6 +240,29 @@ uint32_t BlobOut::end()
     return at_;
 }
 
+uint32_t shelf_write(int fd, uint32_t seq, uint32_t cap, const ReadMeta& m, ShelfCover cover, const uint32_t* pix)
+{
+    int px = cover == ShelfCover::Ok ? kThumbMax : 0;
+    size_t pixels = (size_t)px * px * 4;
+    if (sizeof(ShelfHead) + pixels > cap)
+        return 0;
+    ShelfHead h;
+    h.seq = seq;
+    h.mode = (uint8_t)m.mode;
+    h.dir = (uint8_t)m.dir;
+    h.cover = (uint8_t)cover;
+    h.title_n = (uint16_t)cut_point(m.title, m.title_n, kTitleField);
+    h.creator_n = (uint16_t)cut_point(m.creator, m.creator_n, kCreatorField);
+    h.lang_n = (uint16_t)cut_point(m.lang, m.lang_n, kLangField);
+    memcpy(h.title, m.title, h.title_n);
+    memcpy(h.creator, m.creator, h.creator_n);
+    memcpy(h.lang, m.lang, h.lang_n);
+    h.w = h.h = (uint16_t)px;
+    if (!write_all(fd, &h, sizeof h, 0) || (pixels && !write_all(fd, pix, pixels, (off_t)sizeof h)))
+        return 0;
+    return (uint32_t)(sizeof h + pixels);
+}
+
 const char* blob_open(int fd, const ReadReply& r, uint32_t seq, uint64_t book_size, Arena& a, BookModel& out)
 {
     Blob b;
@@ -373,6 +407,45 @@ const char* blob_item(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, co
     out.rubies = h.count[kBlobRuby];
     out.pics = h.count[kBlobPic];
     out.anchors = h.count[kBlobAnchor];
+    return nullptr;
+}
+
+const char* blob_shelf(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, Arena& a, ShelfRec& out)
+{
+    if (const char* bad = reply_ok(r, ReadKind::Shelf, seq, cap, sizeof(ShelfHead)))
+        return bad;
+    uint8_t* p = copy(fd, r.length, a);
+    if (!p)
+        return "copy";
+    const ShelfHead& h = *(const ShelfHead*)p;
+    if (h.magic != kReadMagic || h.wire != kReadWire || h.kind != (uint16_t)ReadKind::Shelf || h.seq != seq)
+        return "head";
+    if (h.mode >= (uint8_t)ReadMode::Count || h.dir >= (uint8_t)ReadDir::Count ||
+        h.cover >= (uint8_t)ShelfCover::Count)
+        return "enum";
+    if (h.title_n > kTitleField || h.creator_n > kCreatorField || h.lang_n > kLangField)
+        return "field";
+    bool none = h.w == 0 && h.h == 0;
+    if (none != (h.cover != (uint8_t)ShelfCover::Ok) ||
+        (!none && (h.w < 1 || h.w > kThumbMax || h.h < 1 || h.h > kThumbMax)))
+        return "dims";
+    size_t pixels = (size_t)h.w * h.h;
+    if (r.length != sizeof(ShelfHead) + pixels * 4)
+        return "length";
+    if (!utf8_strict(h.title, h.title_n) || !utf8_strict(h.creator, h.creator_n) || !utf8_strict(h.lang, h.lang_n))
+        return "utf8";
+    out.title_n = (uint32_t)shown_cut(h.title, h.title_n, out.title, sizeof out.title);
+    out.creator_n = (uint32_t)shown_cut(h.creator, h.creator_n, out.creator, sizeof out.creator);
+    out.lang_n = (uint32_t)shown_cut(h.lang, h.lang_n, out.lang, sizeof out.lang);
+    out.mode = (ReadMode)h.mode;
+    out.dir = (ReadDir)h.dir;
+    out.cover = (ShelfCover)h.cover;
+    out.w = h.w;
+    out.h = h.h;
+    uint32_t* px = (uint32_t*)(p + sizeof(ShelfHead));
+    for (size_t i = 0; i < pixels; i++)
+        px[i] &= 0x00FFFFFFu;
+    out.px = pixels ? px : nullptr;
     return nullptr;
 }
 

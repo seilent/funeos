@@ -32,6 +32,14 @@ namespace {
 
 constexpr size_t kNewest = (size_t)(tok::history_rows >> 16);
 constexpr size_t kTouchedMax = 4096;
+constexpr uint32_t kShelfSaveRows = 32;
+constexpr int64_t kShelfGapMs = 1000, kShelfGapMaxMs = 60000;
+
+int64_t steady_ms()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
 
 std::shared_ptr<const SearchIndex> search_index(const std::shared_ptr<const Snapshot>& s)
 {
@@ -379,7 +387,7 @@ void Library::hold(bool on)
             gen_++;
             done_ = ArtistKeys{};
             done_ready_ = false;
-            if (!scanning_.load() && !hashing_.load() && !touching_)
+            if (!scanning_.load() && !hashing_.load() && !touching_ && !shelving_)
                 ack_ = gen_.load();
         }
     }
@@ -602,12 +610,15 @@ void Library::shelf_load(bool area)
 {
     if constexpr (board::kReader) {
         Shelf& b = shelf_[area];
-        if (persist_ && b.seq)
-            persist_->wait_done(b.seq);
+        if (b.unsaved)
+            shelf_save(area, false);
+        uint64_t seq = b.seq;
+        if (persist_ && seq)
+            persist_->wait_done(seq);
+        b = Shelf{};
+        b.seq = seq;
         b.dir = area ? area_o_.data_dir : dir_;
-        b.kept = !b.dir.empty() && load_shelf(b.dir, "", b.rows);
-        if (!b.kept)
-            b.rows.clear();
+        b.kept = !b.dir.empty() && load_shelf(b.dir, shelf_parser ? shelf_parser->rules() : "", b.rows);
     }
 }
 
@@ -658,17 +669,18 @@ bool Library::shelf_merge(bool area, const ScanOptions& so, ScanStats& st)
     b.rows = std::move(rows);
     b.dir = so.data_dir;
     if (fresh || gone || !b.kept)
-        b.kept = shelf_save(area);
+        b.kept = shelf_save(area, true);
     log_info("funeos: shelf%s %zu epub files, %zu new or changed, %zu gone\n", area ? " internal" : "", b.rows.size(),
              fresh, gone);
     return b.kept;
 }
 
-bool Library::shelf_save(bool area)
+bool Library::shelf_save(bool area, bool wait)
 {
     if constexpr (board::kReader) {
         Shelf& b = shelf_[area];
-        std::vector<uint8_t> v = shelf_bytes(b.rows, "");
+        b.unsaved = 0;
+        std::vector<uint8_t> v = shelf_bytes(b.rows, shelf_parser ? shelf_parser->rules() : "");
         std::string path = b.dir + "/" + kShelfFile;
         if (!persist_) {
             if (write_atomic(path, v.data(), v.size(), "", board::kDataMode))
@@ -677,10 +689,63 @@ bool Library::shelf_save(bool area)
             return false;
         }
         b.seq = persist_->write(path, std::move(v), "", board::kDataMode);
-        persist_->wait_done(b.seq);
-        return persist_->done_below() > b.seq && persist_->take_failed({b.seq}).empty();
+        if (wait) {
+            persist_->wait_done(b.seq);
+            return persist_->done_below() > b.seq && persist_->take_failed({b.seq}).empty();
+        }
     }
     return true;
+}
+
+ShelfRow* Library::shelf_next(bool area)
+{
+    if (!shelf_parser || shelf_off_)
+        return nullptr;
+    for (ShelfRow& r : shelf_[area].rows)
+        if (!r.ran && (r.state == ShelfState::New || r.state == ShelfState::Slow))
+            return &r;
+    return nullptr;
+}
+
+void Library::shelf_read(bool area, uint32_t gen)
+{
+    Shelf& b = shelf_[area];
+    ShelfRow* row = shelf_next(area);
+    if (!row)
+        return;
+    auto stop = [this, gen] {
+        std::lock_guard<std::mutex> l(mu_);
+        return quit_ ? ShelfStop::Quit : held_ || gen != card_gen_ ? ShelfStop::End : ShelfStop::Go;
+    };
+    ShelfGot got = shelf_parser->read((area ? area_o_ : o_).root + "/" + row->path, *row, stop);
+    if (got == ShelfGot::Room) {
+        shelf_gap_ = std::min(std::max(shelf_gap_ * 2, kShelfGapMs), kShelfGapMaxMs);
+        shelf_at_ = steady_ms() + shelf_gap_;
+        return;
+    }
+    shelf_at_ = shelf_gap_ = 0;
+    if (got == ShelfGot::Off) {
+        shelf_off_ = true;
+        log_event("funeos: shelf off, no book helper this run\n");
+        return;
+    }
+    if (got == ShelfGot::Stopped)
+        return;
+    row->ran = true;
+    if (got == ShelfGot::Done) {
+        b.unsaved++;
+        b.ok += row->state == ShelfState::Ok;
+        b.refused += row->state == ShelfState::Refused;
+    }
+    b.failed += got == ShelfGot::Run || row->state == ShelfState::Slow;
+    bool more = shelf_next(area) != nullptr;
+    if (b.unsaved && (!more || b.unsaved >= kShelfSaveRows))
+        shelf_save(area, false);
+    if (more)
+        return;
+    log_event("funeos: shelf%s read, %u books, %u refused, %u for the next start\n", area ? " internal" : "", b.ok,
+              b.refused, b.failed);
+    b.ok = b.refused = b.failed = 0;
 }
 
 void Library::publish_lists(PlaylistSet set, uint32_t gen, const std::shared_ptr<const Snapshot>& view, bool area)
@@ -1186,23 +1251,44 @@ void Library::run()
             log_event("funeos: library no internal index in %s, %s\n", area_o_.data_dir.c_str(), err.c_str());
     }
     for (;;) {
-        enum class Job { Card, Formatted, Artists, Mount, Scan, Area, Join } job;
+        enum class Job { Card, Formatted, Artists, Mount, Scan, Area, Join, Shelf } job;
         ScanOptions so;
         LogHint sources;
         CardReq req;
         std::string names;
         std::vector<CardId> fmt;
         uint32_t gen, want = 0, asked = 0;
-        bool lent = false, sourceless = false, remode = false;
+        bool lent = false, sourceless = false, remode = false, shelf_area = false;
         std::string mark0;
+        for (int i = 0; i < 2; i++)
+            shelf_[i].due = shelf_next(i) != nullptr;
         {
             std::unique_lock<std::mutex> l(mu_);
-            cv_.wait(l, [this] {
+            auto wanted = [this] {
                 return quit_ || card_want_ || !formatted_.empty() || artists_want_ || (mount_want_ && !held_) ||
                        (want_ && !held_ && scan_ok_) || area_want_ || join_due_.load();
-            });
-            if (quit_)
+            };
+            auto shelf = [this] {
+                return !held_ && o_.books && ((shelf_[0].due && scan_ok_) || shelf_[1].due);
+            };
+            bool book = false;
+            while (!wanted() && !book) {
+                int64_t in = shelf_at_ ? shelf_at_ - steady_ms() : 0;
+                book = shelf() && in <= 0;
+                if (book)
+                    break;
+                if (shelf())
+                    cv_.wait_for(l, std::chrono::milliseconds(in));
+                else
+                    cv_.wait(l);
+            }
+            if (quit_) {
+                l.unlock();
+                for (int i = 0; i < 2; i++)
+                    if (shelf_[i].unsaved)
+                        shelf_save(i, false);
                 return;
+            }
             gen = card_gen_;
             if (card_want_) {
                 job = Job::Card;
@@ -1220,6 +1306,10 @@ void Library::run()
                 mount_want_ = false;
                 want = mseq_.want;
                 touching_ = true;
+            } else if (book) {
+                job = Job::Shelf;
+                shelf_area = !(shelf_[0].due && scan_ok_);
+                shelving_ = true;
             } else if (!(want_ && !held_ && scan_ok_) && !area_want_) {
                 job = Job::Join;
                 join_due_ = false;
@@ -1309,6 +1399,14 @@ void Library::run()
             continue;
         }
         boot_done();
+        if (job == Job::Shelf) {
+            shelf_read(shelf_area, gen);
+            std::lock_guard<std::mutex> l(mu_);
+            shelving_ = false;
+            if (held_)
+                ack_ = gen_.load();
+            continue;
+        }
         if (job == Job::Area) {
             area_scan(cur, gen, std::move(so));
             continue;

@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/monocond.h"
 #include "../core/plat.h"
 #include "folders.h"
 #include "artkeys.h"
@@ -201,6 +202,7 @@ public:
     std::function<CardPin(const std::string&, const CardId&, std::function<void(const CardPin&)>)> card_pin;
     LogSeam log_seam;
     std::function<void()> on_scanned;
+    ShelfParser* shelf_parser = nullptr;
     std::function<void(uint64_t, std::shared_ptr<const Snapshot>, TagMoves)> tag_moved;
 
 private:
@@ -225,7 +227,9 @@ private:
     void shelf_load(bool area);
     void shelf_watch(ScanOptions& so, bool area);
     bool shelf_merge(bool area, const ScanOptions& so, ScanStats& st);
-    bool shelf_save(bool area);
+    bool shelf_save(bool area, bool wait);
+    ShelfRow* shelf_next(bool area);
+    void shelf_read(bool area, uint32_t gen);
     void publish_index(const std::shared_ptr<const Snapshot>& s);
     std::shared_ptr<const Snapshot> first_ids(const std::shared_ptr<const Snapshot>& s, bool& left);
     std::shared_ptr<const Snapshot> keep_ids(const Snapshot& s, IdsPass p, bool last);
@@ -240,7 +244,7 @@ private:
     Persist* persist_ = nullptr;
     std::thread th_;
     mutable std::mutex mu_;
-    std::condition_variable cv_;
+    MonoCond cv_;
     std::shared_ptr<const Snapshot> ready_;
     std::vector<uint32_t> newest_;
     std::shared_ptr<const Folders> folders_;
@@ -287,10 +291,13 @@ private:
     struct Shelf {
         std::vector<ShelfRow> rows;
         std::string dir;
-        bool kept = false;
+        bool kept = false, due = false;
+        uint32_t unsaved = 0, ok = 0, refused = 0, failed = 0;
         uint64_t seq = 0;
     };
     Shelf shelf_[2];
+    int64_t shelf_at_ = 0, shelf_gap_ = 0;
+    bool shelving_ = false, shelf_off_ = false;
     CardStore store_;
     std::string dir_;
     CardId id_;

@@ -323,6 +323,7 @@ constexpr bool kWebNoNet = true;
 constexpr const char* kWebRoot = "/usr/share/funeos";
 constexpr int kDhcpId = 1062;
 constexpr int kReadOpenId = 1063;
+constexpr int kReadShelfId = 1065;
 constexpr const char* kUnitIdFile = "/proc/jz/efuse/efuse_chip_id";
 constexpr const char* kUsbWebModule = "";
 constexpr char kMkfs[] = "/sbin/mkdosfs";

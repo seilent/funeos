@@ -77,6 +77,7 @@ private:
     void poke();
     void post(BookNews n);
     void begin(const Want& w, int64_t now);
+    void launch(int64_t now);
     void serve(const Want& w, int64_t now);
     void handle(const ReadResult& r, int64_t now);
     bool ask(ReadKind kind, uint32_t index, int64_t now);
@@ -102,7 +103,7 @@ private:
     size_t mark_ = 0;
     uint64_t key_ = 0;
     uint32_t gen_ = 0, served_ = 0, seq_ = 0, spawn_ = 0, asked_spine_ = kReadNone, asked_keep_ = 0, shifted_ = 0;
-    bool open_ = false, dead_ = false, need_open_ = false, ending_ = false;
+    bool open_ = false, dead_ = false, need_open_ = false, ending_ = false, launching_ = false;
 
     std::mutex mu_;
     Want want_;

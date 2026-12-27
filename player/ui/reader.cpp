@@ -212,7 +212,7 @@ void BookReader::begin(const Want& w, int64_t now)
     gen_ = served_ = w.gen;
     seq_ = w.seq;
     key_ = hash64(w.path);
-    open_ = dead_ = ending_ = false;
+    open_ = dead_ = ending_ = launching_ = false;
     need_open_ = false;
     ReadWhy why;
     ReadOpen o = read_book_open(w.path, w.size, w.mtime, book_, why);
@@ -224,7 +224,15 @@ void BookReader::begin(const Want& w, int64_t now)
                                       : "io");
         return;
     }
+    launch(now);
+}
+
+void BookReader::launch(int64_t now)
+{
     ReadClass c = owner_.spawn(book_, &space_, now);
+    launching_ = c != ReadClass::None && owner_.room_held();
+    if (launching_)
+        return;
     if (c != ReadClass::None) {
         fail(c, "helper", "spawn");
         return;
@@ -243,6 +251,8 @@ void BookReader::serve(const Want& w, int64_t now)
     while (owner_.poll(now, r))
         if (!dead_)
             handle(r, now);
+    if (launching_ && !dead_)
+        launch(now);
     if (dead_ || !open_ || w.seq == seq_ || owner_.busy())
         return;
     if (w.shift && shifted_ != w.seq) {
@@ -451,7 +461,7 @@ void BookReader::finish(int64_t now)
     firsts_ = counts_ = nullptr;
     depth_ = 0;
     mark_ = 0;
-    open_ = dead_ = need_open_ = ending_ = false;
+    open_ = dead_ = need_open_ = ending_ = launching_ = false;
     gen_ = shifted_ = 0;
 }
 

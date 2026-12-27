@@ -286,6 +286,8 @@ lib read/css.cpp reader
 lib read/helper.cpp reader
 lib read/opf.cpp reader
 lib read/owner.cpp reader
+lib read/shelf.cpp reader
+lib read/shelfread.cpp reader
 lib read/text.cpp reader
 lib read/xhtml.cpp reader
 lib read/xml.cpp reader

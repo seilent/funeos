@@ -877,6 +877,7 @@ public:
     bool held(int key, uint32_t layer, uint32_t version) const;
     bool whole(int key, uint32_t layer) const;
     bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
+    bool layer_stands(uint16_t layer, Rect at) const;
     bool layer_rows(uint16_t layer, uint32_t version, int y0, int y1) const;
     static constexpr bool held_rows(uint16_t, uint32_t, int, int, WindowRows&) { return false; }
     static constexpr void show_rows(const FrameSources&, uint16_t, int, int) {}
@@ -1292,7 +1293,7 @@ private:
         uint32_t wait_land = 0, left_ver = 0;
         bool waits = false, gone = false, keep_all = false, edge0 = false, edge1 = false;
         bool waits_at(uint32_t v, uint32_t land) const { return waits && wait_ver == v && (gone || wait_land == land); }
-        Rect keep;
+        Rect keep, good;
         GpuBandList left, acc;
         DamageLog log;
     };

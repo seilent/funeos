@@ -76,7 +76,7 @@ bool joins(const Op& n, const Op& o)
         n.sample != o.sample || n.blend != o.blend || n.frozen != o.frozen || n.gain != o.gain || n.lift != o.lift ||
         n.post_a != o.post_a || n.post_v != o.post_v || n.copy != o.copy || n.known != o.known || n.under || o.under ||
         n.ox != o.ox || n.oy != o.oy || n.luma != o.luma || n.solid != o.solid || n.cut != o.cut ||
-        (n.cut && n.rgb != o.rgb) || !same(n.clip, o.clip))
+        n.stands != o.stands || (n.cut && n.rgb != o.rgb) || !same(n.clip, o.clip))
         return false;
     Rect a = o.src, b = n.src;
     return (a.y0 == b.y0 && a.y1 == b.y1 && (a.x1 == b.x0 || b.x1 == a.x0)) ||

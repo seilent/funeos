@@ -38565,10 +38565,7 @@ void App::list_table_seen()
     list_table_ver_ = ver;
     if (!same || rows_kept())
         return;
-    list_log_.clear();
-    list_owe_ = false;
-    list_owed_n_ = 0;
-    list_ver_++;
+    rows_new_list();
 }
 
 void App::warm_pass(std::deque<Warm>& q, bool idle)
@@ -52924,7 +52921,8 @@ void App::np_under_warm()
         backend_.warm_layers(WarmBy::NpAhead, fd::Warm::Ahead, &move_src_, ids, ahead);
     }
     bool closes = kPageOwn && screen && parts && move_.live() && move_.kind() == MoveKind::T8 && mv_.np_whole;
-    if (closes && !rest_arrive_ && !backend_.warm_owed(WarmBy::NpUnder) && !backend_.warm_owed(WarmBy::UnderParts)) {
+    if (closes && !rest_arrive_ && !backend_.warm_owed(WarmBy::NpUnder) && !backend_.warm_owed(WarmBy::UnderParts) &&
+        backend_.layer_whole(kMvPgParts, pg_gen_)) {
         rest_arrive(mv_.to, stack_.size(), now_);
         if (rest_arrive_ && rest_change(mv_.to, now_))
             rest_bump(rest_take(mv_.to, now_));
@@ -69935,6 +69933,7 @@ void App::rows_new_list()
     list_owe_ = false;
     list_owed_n_ = 0;
     list_ver_++;
+    list_rows_gen_++;
 }
 
 void App::rows_look(EqPane& q)
@@ -70487,6 +70486,7 @@ void App::list_log_at(const Rect* at, int n, bool exact)
         list_log_.clear();
         list_owe_ = false;
         list_owed_n_ = 0;
+        list_rows_gen_++;
     }
     list_ver_++;
     if (kept)
@@ -70843,7 +70843,9 @@ void App::page_rest(int64_t now)
         list_wait_ = false;
     if (list_look_due_ && !list_wait_ && !list_run_) {
         list_look_due_ = false;
-        if (std::exchange(list_look_owe_, false) || !list_look_bump()) {
+        bool owed = std::exchange(list_look_owe_, false);
+        if (owed || !list_look_bump()) {
+            list_rows_gen_ += owed;
             list_log_.clear();
             list_owe_ = false;
             list_owed_n_ = 0;
@@ -71008,6 +71010,7 @@ void App::list_settle(bool same, int64_t now)
     list_look_owe_ = list_look_due_ && owed;
     bool bump = !list_look_due_ && (owe || rest_look_ != drawn);
     if (bump) {
+        list_rows_gen_ += owed;
         list_log_.clear();
         list_owe_ = false;
         list_owed_n_ = 0;
@@ -71124,9 +71127,10 @@ void App::rest_arrive(PageId id, size_t depth, int64_t now)
 void App::rest_freeze(uint32_t seq, bool piv)
 {
     const uint16_t ids[] = {kRestPage, kPageList};
+    ListGeom g;
     rest_hold_ = seq;
     rest_hold_piv_ = piv;
-    backend_.warm_layers(WarmBy::PageLeave, fd::Warm::Ahead, &rest_src_, ids, 2);
+    backend_.warm_layers(WarmBy::PageLeave, fd::Warm::Ahead, &rest_src_, ids, list_geom(rest_id_, g) ? 2 : 1);
 }
 
 void App::rest_free(uint32_t seq, bool piv)
@@ -71230,6 +71234,7 @@ bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
         e.r = Rect{0, g.r.y0 - g.view - g.up, kPortraitW, g.r.y1 - g.view + g.lead};
         e.version = a.list_ver_;
         e.gen = a.rest_gen_;
+        e.rows_gen = a.list_rows_gen_;
         e.bind = PaintedBind::Band;
         e.keyed = true;
         e.nowindow = true;

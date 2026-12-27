@@ -8446,6 +8446,7 @@ private:
     int list_put_n_ = 0;
     uint32_t list_said_[5] = {};
     int rest_why_ = 0;
+    uint32_t list_rows_gen_ = 0;
     uint32_t list_ver_ = 1, list_rest_ver_ = 0, list_run_ver_ = 0, list_shown_ = 0, list_table_ver_ = 0;
     const ListView* list_table_of_ = nullptr;
     RestLook list_look_;

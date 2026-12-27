@@ -49,7 +49,7 @@ struct Op {
     bool cut = false;
     bool known = false;
     Seam seam = Seam::None;
-    bool solid = false, luma = false, under = false;
+    bool solid = false, luma = false, under = false, stands = false;
     uint8_t inner = 0;
     int level = 0;
     int ox = 0, oy = 0;
@@ -275,7 +275,7 @@ enum class PaintedFmt : uint8_t { Premul, Cover };
 
 struct PaintedExt {
     Rect r;
-    uint32_t version = 0, gen = 0;
+    uint32_t version = 0, gen = 0, rows_gen = 0;
     bool copy = false, overlap = false, keyed = false, opaque = false, hold = false, resident = false, edges = false;
     bool nowindow = false, pieces = false, stamp_move = false, secret = false, wiped = false, five = false;
     bool fade_copy = false, tight = false, pair = false, part_copy = false, once = false;

@@ -1711,8 +1711,10 @@ bool GlBackend::piece_ext(int key, const PaintedExt& e, Rect view, const LayerRe
         r.band = band;
         r.lgen = ver;
         r.pgen++;
+        r.good = {};
         r.edge0 = r.edge1 = false;
     }
+    r.good = r.e.rows_gen == e.rows_gen ? r.good : Rect{};
     r.e = e;
     if (bands)
         r.e.version = ver;
@@ -2936,6 +2938,23 @@ bool GlBackend::layer_whole(uint16_t layer, uint32_t version, Rect rows) const
     return l && l->painted && held(key, gpu_key((uint16_t)key, *l), version);
 }
 
+bool GlBackend::layer_stands(uint16_t layer, Rect at) const
+{
+    int keys[kGlPieces], n = piece_keys(layer, keys), hp = n ? shape(keys[0]).h - 2 : 0;
+    if (hp <= 0 || at.empty())
+        return false;
+    const uint32_t gen = paint_[(size_t)keys[wrap(fdiv(at.y0, hp), n)]].e.rows_gen;
+    for (int b = fdiv(at.y0, hp); b <= fdiv(at.y1 - 1, hp); b++) {
+        const int key = keys[wrap(b, n)], y0 = std::max(at.y0 - b * hp, 0) + 1, y1 = std::min(at.y1 - b * hp, hp) + 1;
+        const PaintRec& r = paint_[(size_t)key];
+        const uint32_t id = gpu_painted_id(key, r.e.gen);
+        if (!r.known || r.band != b || r.e.rows_gen != gen || r.good.y0 > y0 || r.good.y1 < y1 ||
+            (!held(key, id, r.ram) && rows(key, id, r.ram) < 0))
+            return false;
+    }
+    return true;
+}
+
 int GlBackend::rows_owed(uint16_t layer, uint32_t version) const
 {
     int keys[kGlPieces], n = piece_keys(layer, keys);
@@ -3344,13 +3363,15 @@ int GlBackend::Src::pieces(const Op& o, GlSrc* out, int cap) const
             continue;
         }
         uint32_t id = gpu_painted_id(key, r.e.gen), ver = master ? r.e.version : o.version;
+        bool stands = o.stands && mine && !r.good.empty() && !gl->held(key, id, ver);
+        ver = stands ? r.ram : ver;
         int got = mine ? gl->rows(key, id, ver, &first) : -1;
         if (s.hold || !mine || (!gl->held(key, id, ver) && got < 0)) {
             s.hold = true;
         } else if (got >= 0) {
             s.slot |= kGpuBandSrc;
-            s.rows = got;
-            s.first = first;
+            s.rows = stands ? r.good.y1 : got;
+            s.first = stands ? r.good.y0 : first;
         }
     }
     return m;
@@ -4448,9 +4469,12 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
             r.left.add(Rect{std::clamp(parts[i].x0 - e.r.x0 - 1, 0, w), std::clamp(parts[i].y0 - e.r.y0 - 1, c0, c1),
                             std::clamp(parts[i].x1 - e.r.x0 + 1, 0, w), std::clamp(parts[i].y1 - e.r.y0 + 1, c0, c1)});
         r.left.join_rows();
+        if (!r.left.empty())
+            r.good = {};
         if (n >= 0 && r.left.empty()) {
             table_.carry(key, id, e.version, all, f, d);
             r.ram = e.version;
+            r.good = r.keep;
             if (held(key, id, e.version))
                 return;
             done = rows(key, id, e.version, &first);
@@ -4574,14 +4598,19 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
             stand_reset();
         budget -= std::max(up, up_bytes);
         r.t = gl_pan_geom(v);
-        if (piece)
+        if (piece) {
+            const Rect put{0, r0, w + 2, r1};
             r.ram = e.version;
+            r.good = r.good.y0 <= r1 && r.good.y1 >= r0 ? r.good.unite(put) : put;
+        }
         if (owe) {
             r.left.r[0].y0 = y1;
             if (r.left.r[0].y0 >= r.left.r[0].y1)
                 r.left.r[0] = r.left.r[--r.left.n];
-            if (r.left.empty())
+            if (r.left.empty()) {
                 table_.carry(key, id, e.version, r.keep_all, r.keep.y0, r.keep.y1);
+                r.good = r.keep;
+            }
         }
         if (full || (owe && held(key, id, e.version)))
             return;
@@ -6499,9 +6528,10 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                     int k = id_ops_[i].first;
                     const GpuKeyDef& def = gpu_key_def(k);
                     PaintRec& r = paint_[(size_t)k];
+                    PaintedExt ext;
                     int64_t b = room(), all = INT64_MAX;
                     if (!def.piece || def.kind != GpuKind::Band || !r.known || r.e.version != id_ops_[i].second ||
-                        r.waits_at(r.e.version, landed_) || b <= 0)
+                        r.waits_at(r.e.version, landed_) || b <= 0 || !src.extent(layer_of(k), ext))
                         continue;
                     warm_end_ = until;
                     paint_band(k, r, src, b, all, true);

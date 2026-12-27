@@ -778,6 +778,18 @@ std::string nwa_fit(const UpdEnv& env, const std::string& path, const UptHeader&
     return w;
 }
 
+bool upd_writer_put(const UpdEnv& env, const UpdWriter& writer, const std::string& dev)
+{
+    const std::string menu = env.run_dir + kMenuMark;
+    if (kRk && unlink(menu.c_str()) != 0 && errno != ENOENT)
+        return false;
+    if (!part_put(writer.fd, writer.at, dev, writer.size, writer.sha, {}, env.io, kRk ? kMiscSector : 0))
+        return false;
+    if (kRk && !write_atomic(menu, "\n", 1))
+        fprintf(stderr, "funeos-update: %s not written\n", menu.c_str());
+    return true;
+}
+
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
                     const std::function<std::string(uint32_t)>& before, const UpdWriter* writer, bool older)
 {
@@ -973,8 +985,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         bool kept = part_sha(p9, writer->size, got, {}, env.io) && memcmp(got, writer->sha, 32) == 0;
         if (!kept && env.recovery)
             return "recovery read twice, not the same";
-        if (!kept &&
-            !part_put(writer->fd, writer->at, p9, writer->size, writer->sha, {}, env.io, kRk ? kMiscSector : 0))
+        if (!kept && !upd_writer_put(env, *writer, p9))
             return "recovery not written";
     }
     if constexpr (kRk || kNw) {

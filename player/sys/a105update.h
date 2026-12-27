@@ -16,6 +16,7 @@ constexpr const char* kUpdDataDir = "/data/funeos/update";
 constexpr const char* kUpdDataRel = "/funeos/update";
 constexpr const char* kUpdModel = "/data/funeos/model";
 constexpr const char* kInstallState = "funeos.install";
+constexpr const char* kMenuMark = "/funeos.menu";
 constexpr const char* kUpdComputer = "plug it into a computer";
 constexpr const char* kUpdDone = "done";
 constexpr const char* kUpdPlug = "powering off, plug in to go on";
@@ -120,6 +121,7 @@ std::string nwa_sony_file(const UpdEnv& env);
 int nwa_sony_open(const UpdEnv& env, uint8_t* sha, std::string& why);
 std::string nwa_sony_back(const UpdEnv& env);
 std::string upd_player_off(const char* tag);
+bool upd_writer_put(const UpdEnv& env, const UpdWriter& writer, const std::string& dev);
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
                     const std::function<std::string(uint32_t)>& before = {}, const UpdWriter* writer = nullptr,
                     bool older = false);
@@ -180,6 +182,8 @@ std::string rk_zero_head(const UpdEnv& env);
 int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha, std::string* fw = nullptr);
 int rk_own_writer(const UpdEnv& env, uint64_t& size, uint8_t* sha);
 bool rk_writer_ok(const std::string& root);
+int rk_hold(const UpdEnv& env, const std::atomic<bool>* cancel = nullptr);
+std::string rk_keep(const UpdEnv& env, const std::string& seen, const std::function<bool()>& power, std::string& done);
 const char* rk_loader_line();
 
 }

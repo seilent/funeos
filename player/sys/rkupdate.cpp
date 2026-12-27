@@ -26,6 +26,7 @@ namespace {
 constexpr uint64_t kRkMisc = 0x400000;
 constexpr size_t kRkBlock = 1u << 20, kRkLead = 512;
 constexpr char kLogoSum[] = "/etc/funeos/logo";
+constexpr useconds_t kHoldPollUs = 100000;
 
 bool pread_full(int fd, uint8_t* p, size_t n, uint64_t at)
 {
@@ -378,6 +379,108 @@ bool rk_writer_ok(const std::string& root)
     std::vector<uint8_t> out;
     uint8_t sha[sig::kShaLen];
     return writer_compose(root, out, sha);
+}
+
+int rk_hold(const UpdEnv& env, const std::atomic<bool>* cancel)
+{
+    std::string dev = slot_part(env, "recovery", 0);
+    int fd = dev.empty() ? -1 : ::open(dev.c_str(), O_RDONLY | O_CLOEXEC);
+    while (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        if ((errno != EWOULDBLOCK && errno != EINTR) || (cancel && cancel->load())) {
+            close(fd);
+            return -1;
+        }
+        usleep(kHoldPollUs);
+    }
+    return fd;
+}
+
+namespace {
+
+std::string head_sum(const std::string& dev)
+{
+    uint8_t head[kBootPage], sha[sig::kShaLen];
+    int fd = dev.empty() ? -1 : ::open(dev.c_str(), O_RDONLY | O_CLOEXEC);
+    bool ok = fd >= 0 && pread_full(fd, head, sizeof head, 0) && memcmp(head, "ANDROID!", 8) == 0;
+    if (fd >= 0)
+        close(fd);
+    if (!ok)
+        return "";
+    sig::sha256(head, sizeof head, sha);
+    return hex_str(sha, sizeof sha);
+}
+
+std::string keep_line(const UpdEnv& env, const std::string& dev)
+{
+    std::vector<uint8_t> rows;
+    uint8_t sha[sig::kShaLen];
+    std::string boot = head_sum(slot_part(env, "boot", 0)), recovery = head_sum(dev);
+    if (boot.empty() || recovery.empty() || !root_file(kWriterSum, rows, 4096))
+        return "";
+    sig::sha256(rows.data(), rows.size(), sha);
+    return hex_str(sha, sizeof sha) + " " + boot + " " + recovery;
+}
+
+std::string keep_put(const UpdEnv& env, const UpdWriter& own, const std::string& dev,
+                     const std::function<bool()>& power, std::string& done)
+{
+    uint8_t got[sig::kShaLen];
+    if (own.size > part_bytes(env, dev))
+        return "writer above its partition";
+    if (part_sha(dev, own.size, got, {}, env.io) && memcmp(got, own.sha, sizeof got) == 0) {
+        done = "recovery holds this image's menu";
+        return "";
+    }
+    if (!power())
+        return "battery low, recovery not written";
+    if (!upd_writer_put(env, own, dev))
+        return "recovery not written";
+    done = "recovery written, " + std::to_string(own.size) + " bytes, firmware " + own.fw;
+    return "";
+}
+
+std::string keep_held(const UpdEnv& env, const std::string& seen, const std::function<bool()>& power, std::string& done)
+{
+    std::string why = rk_layout(env);
+    if (!why.empty())
+        return why;
+    uint8_t s[kMiscSector];
+    AbError e = sector_read(env.misc, s, env.io);
+    if (e != AbError::Ok)
+        return std::string("misc: ") + ab_error_name(e);
+    if (rec_magic(s))
+        return "an update record is there, recovery left as it is";
+    std::string dev = slot_part(env, "recovery", 0), line = keep_line(env, dev);
+    std::string menu = env.run_dir + kMenuMark;
+    if (!line.empty() && line == trim(read_text(seen)) && access(menu.c_str(), F_OK) == 0)
+        return "";
+    UpdWriter own;
+    own.fd = rk_writer("", own.size, own.sha, &own.fw);
+    if (own.fd < 0)
+        return "no writer composed, recovery left as it is";
+    why = keep_put(env, own, dev, power, done);
+    close(own.fd);
+    if (!why.empty())
+        return why;
+    if (!write_atomic(menu, "\n", 1))
+        return done + ", " + menu + " not written";
+    line = keep_line(env, dev) + "\n";
+    if (line.size() == 1 || !write_atomic(seen, line.data(), line.size(), "", 0600))
+        return done + ", " + seen + " not written";
+    return "";
+}
+
+}
+
+std::string rk_keep(const UpdEnv& env, const std::string& seen, const std::function<bool()>& power, std::string& done)
+{
+    done.clear();
+    int hold = rk_hold(env);
+    if (hold < 0)
+        return "recovery not opened";
+    std::string why = keep_held(env, seen, power, done);
+    close(hold);
+    return why;
 }
 
 const char* rk_loader_line() { return board::kLoaderLine; }

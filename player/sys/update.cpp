@@ -1425,8 +1425,13 @@ bool UptChecker::start(const std::string& card_root, uint32_t floor, const UpdEn
             result_ = UptCheck::Other;
         } else {
             info_.name = names[0].substr(names[0].rfind('/') + 1);
+            int hold = -1;
+            if constexpr (board::kUpdateKind == board::UpdateKind::RkRec)
+                hold = rk_hold(env ? *env : upd_env(), &cancel_);
             result_ = check_upt(path.empty() ? card_root + "/" + names[0] : path, &cancel_, &stamp_, &info_, floor,
                                 env);
+            if (hold >= 0)
+                ::close(hold);
         }
         done_ = true;
     });
@@ -1701,6 +1706,9 @@ std::string image_arm(const std::string& root, const std::string& file, uint32_t
             return "another install is starting";
         }
         UpdWriter w;
+        int hold = -1;
+        if constexpr (board::kUpdateKind == board::UpdateKind::RkRec)
+            hold = rk_hold(e);
         w.fd = upd_writer_same(root, w.at, w.size, w.sha, &w.fw);
         why = w.fd < 0 ? "writer differs from its sum" : "";
 #if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
@@ -1715,6 +1723,8 @@ std::string image_arm(const std::string& root, const std::string& file, uint32_t
         }
         if (w.fd >= 0)
             ::close(w.fd);
+        if (hold >= 0)
+            ::close(hold);
         if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
             if (upt_arm_final(why)) {
                 unlink(file.c_str());

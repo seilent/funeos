@@ -48,7 +48,8 @@ rootfs packs system.img, ext4 with no journal and its stamp block, for the backu
 usr/libexec/funeos-writer/ramdisk.img, a ramdisk whose init build/dx160/early/writer runs funeos-writer and, with no
 update record, the recovery menu (funeos-rec and funeos-rescue), whose install arms a record and runs funeos-writer
 again in the same start; etc/funeos/writer, one row FW BYTES SHA256 per firmware of recovery-FW.img in scratch,
-boot-FW.img with that ramdisk, as the unit composes it into recovery, within recovery_max; etc/funeos/logo, the sha256
+boot-FW.img with that ramdisk, as the unit composes it into recovery, within recovery_max: funeos.sh runs funeos-writer
+keep once a start is healthy, which writes it there when recovery holds anything else; etc/funeos/logo, the sha256
 of the fune logo, in the ramdisk too. pack writes boot-FW.img
 for each firmware: its stock boot's header but ramdisk_size and the Rockchip id, its kernel, its second with the
 Bluetooth host wake pin pulled down in rk-kernel.dtb (dtc on the host) and the fune logo in logo.bmp and

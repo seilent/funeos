@@ -34,6 +34,7 @@ constexpr char kFont[] = "/usr/share/funeos/fonts/selawk.ttf";
 constexpr char kGadget[] = "/sys/class/android_usb/android0";
 constexpr char kRun[] = "/tmp/funeos";
 constexpr char kData[] = "/data";
+constexpr char kKeepSeen[] = "/data/funeos/recovery.sum";
 constexpr int64_t kDrawMs = 5000;
 constexpr unsigned kDoneS = 6, kComputerS = 60;
 constexpr bool kRk = fd::board::kUpdateKind == fd::board::UpdateKind::RkRec;
@@ -43,7 +44,7 @@ static_assert(fd::kWriterIface == 1 && fd::kRecVersion == 1);
 int usage()
 {
     fprintf(stderr, "usage: funeos-writer run|early%s|arm --ready|arm FILE [--older]|arm --go|arm --drop\n",
-            kRk ? "|install [--older] FILE" : "|once|sony-back|bootscreen show|fune|stock");
+            kRk ? "|install [--older] FILE|keep" : "|once|sony-back|bootscreen show|fune|stock");
     return 64;
 }
 
@@ -355,6 +356,20 @@ int install(const std::string& from, bool older)
     return usage();
 }
 
+int keep()
+{
+    if constexpr (kRk) {
+        fd::lower_priority(19, true);
+        std::string done;
+        std::string why = fd::rk_keep(
+            fd::upd_env(), kKeepSeen, [] { return capacity() >= fd::update_battery_min() || charger(); }, done);
+        if (!why.empty() || !done.empty())
+            say("funeos-writer: keep: " + (why.empty() ? done : why));
+        return why.empty() ? 0 : 1;
+    }
+    return usage();
+}
+
 }
 
 int main(int argc, char** argv)
@@ -375,6 +390,8 @@ int main(int argc, char** argv)
         if ((argc == 3 || older) && strcmp(argv[1], "install") == 0 &&
             fd::base_of(argv[argc - 1]) == fd::board::kUpdateFile)
             return install(argv[argc - 1], older);
+        if (argc == 2 && strcmp(argv[1], "keep") == 0)
+            return keep();
     }
     bool once = !kRk && argc == 2 && strcmp(argv[1], "once") == 0;
     if (!once && (argc != 2 || strcmp(argv[1], "run") != 0))

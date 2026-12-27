@@ -175,6 +175,8 @@ rtook=0
 rran=0
 safe1=0
 webkeep=0
+mkeep=0
+mpid=
 dmarkfail=0
 pmf=0
 klon=0
@@ -1639,6 +1641,46 @@ late() {
         < /dev/null > /dev/null 2>> "$log" 3>&- & )
 }
 
+menu_live() {
+    local p= s=
+    [ -e "$t/funeos.menu.pid" ] && read -r p s 2> /dev/null < "$t/funeos.menu.pid"
+    [ -n "$s" ] && [ "$(pstart "$p")" = "$s" ] && mpid=$p
+}
+
+menu_keep() {
+    local p
+    [ $fam = dx160 ] || return 0
+    [ $mkeep = 0 ] && [ ! -e "$lock/stop" ] || return 0
+    [ ! -e "$t/funeos.poweroff" ] && [ ! -e "$t/funeos.recovery" ] || return 0
+    mkeep=1
+    ! menu_live || return 0
+    (
+        echo 0 2> /dev/null > "$r/proc/self/oom_score_adj"
+        setsid -- "$r/usr/bin/funeos-writer" keep < /dev/null >> "$log" 2>&1 3>&- &
+        p=$!
+        echo "$p $(pstart $p)" > "$t/funeos.menu.pid"
+    )
+}
+
+menu_stop() {
+    local i=0
+    while menu_live && [ $i -lt 50 ]; do
+        [ $i != 0 ] || { say "recovery menu check stopped"; kill -TERM "$mpid" 2> /dev/null; }
+        sleep 0.2
+        i=$((i + 1))
+    done
+    rm -f "$t/funeos.menu.pid"
+}
+
+menu_wait() {
+    local i=0
+    while menu_live && [ $i -lt 90 ]; do
+        [ $i != 0 ] || say "recovery being written, waiting for it"
+        sleep 0.5
+        i=$((i + 1))
+    done
+}
+
 marks() {
     [ $rmode = 0 ] || return 0
     late "$1"
@@ -1654,6 +1696,7 @@ marks() {
         gl_fam && rm -f "$gls" "$glb"
         true > "$t/funeos.n0"
         say healthy
+        [ -n "$1" ] || menu_keep
     fi
     if [ $seen_s = 0 ] && [ -e "$t/funeos.stop" ]; then
         seen_s=1
@@ -2454,7 +2497,11 @@ rec_reboot() {
 }
 
 rec_menu() {
-    if put_n 0 && put "$d/recovery.want" "$1${4:+ $4}"; then
+    menu_wait
+    menu_stop
+    if ! rec_ok; then
+        say "$3, no recovery menu"
+    elif put_n 0 && put "$d/recovery.want" "$1${4:+ $4}"; then
         card_close 30 $2
         if bounded "$r/usr/bin/funeos-syncfs" "$r/data" && rec_word; then
             say "$3, recovery"
@@ -2472,11 +2519,7 @@ rec_package() {
     dead_logs held && dlogs=1
     rm -f "$gls" "$glb"
     put "$crashes" 0 && put "$memx" 0 || say "$1, counts not reset"
-    if rec_ok; then
-        rec_menu package package:recovery "$1" "$2"
-    else
-        say "$1, no recovery menu"
-    fi
+    rec_menu package package:recovery "$1" "$2"
     [ "$3" = full ] || crash_dead "$1, recovery menu not opened" "$2"
     say "$1, no recovery request, the player update goes first"
     echo $blv 2> /dev/null > "$bl"
@@ -2499,6 +2542,7 @@ crashnet() {
     elif [ $fam = a105 ] || [ $fam = mt8590 ]; then
         w="$w, c $c"
     fi
+    [ $fam != dx160 ] || menu_wait
     if { [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = ap80 ]; } && slot player && ! { devbin && devtrust; }; then
         [ $e != memory ] || l="used too much memory 3 times"
         l="player update $l"
@@ -5401,6 +5445,7 @@ launch() {
             [ $fam != mt8590 ] || continue
         fi
         if gl_fam && [ "$(num "$gls")" -ge 2 ]; then
+            [ $fam != dx160 ] || menu_wait
             if rec_ok; then
                 crashnet "$(num "$gls")" graphics
                 continue
@@ -5536,6 +5581,7 @@ launch() {
                 hand=$(head -c 1024 "$t/funeos.rescue" 2> /dev/null | head -n 1)
             rm -f "$t/funeos.rescue"
             put_n 0
+            [ $fam != dx160 ] || menu_wait
             if [ "${hand%% *}" = quiet ] && ! { [ $fam != ap80 ] && rescue_ok && data_up && hand_read "$hand"; }; then
                 if rescue_ok && data_up; then
                     quiet_mark handoff "$hand"
@@ -5697,6 +5743,7 @@ launch() {
         if [ -e "$t/funeos.poweroff" ]; then
             put_n 0
             say "exit $status, poweroff"
+            menu_stop
             [ $fam = a105 ] && [ $hbs = 1 ] && [ -z "$(norefill)" ] && true > "$t/funeos.userdown"
             rc=0
             card_close 30 poweroff || rc=$?
@@ -5848,11 +5895,12 @@ cmd_stop() {
 
 cmd_shutdown() {
     local q i
-    live_launcher || { [ $fam != x1600 ] || down_mark; exit 0; }
+    live_launcher || { [ $fam != x1600 ] || down_mark; menu_stop; exit 0; }
     put_n 0
     [ $fam = a105 ] && true > "$lock/down"
     q=$(cat "$lock/child" 2>/dev/null)
     ask stop
+    menu_stop
     launcher_gone 5 && { put_n 0; alive "$q" || down_mark; exit 0; }
     vwait
     q=$(cat "$lock/child" 2>/dev/null)

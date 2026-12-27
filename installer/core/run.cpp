@@ -20,7 +20,7 @@ std::string sony_head(const std::string& dir, const UptBoard& b, A30Release& out
 
 bool sony_on(const std::string& data, const SonyFeed& feed, const UptBoard& b)
 {
-    if (!feed.latest[sony_index(b)].sha.empty())
+    if (feed.of(b))
         return true;
     for (const A30Known& k : a30_known(data)) {
         std::string sha = k.release.substr(0, k.release.find(' '));

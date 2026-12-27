@@ -275,9 +275,9 @@ std::string entry_rules(const Node& n, bool dev, Entry& e, std::vector<uint64_t>
             e.sig_size = sig_size;
             e.sig_sha = sig_sha;
         }
-        const UptBoard* sony = b->keys[i] == kM500Board.board ? &kM500Board : sony_board(b->keys[i]);
-        if (sony)
-            e.sony[sony_index(*sony)] = row;
+        size_t at = feed_index(b->keys[i]);
+        if (at < kFeedCount)
+            e.sony[at] = row;
     }
     (e.image ? images : players).push_back(seq / 1000000);
     return "";
@@ -873,10 +873,7 @@ std::string board_fetch(const std::string& data, const ReleaseIn& in, const Sony
                         const std::string& sha, Release& out,
                         const std::function<std::string(const std::string&)>& check, Log& log)
 {
-    const FeedImage* e = nullptr;
-    const FeedImage& latest = feed.latest[sony_index(b)];
-    if (sha.empty() && !latest.sha.empty())
-        e = &latest;
+    const FeedImage* e = sha.empty() ? feed.of(b) : nullptr;
     for (const FeedImage& x : feed.all)
         if (!sha.empty() && x.board == b.board && x.sha == sha)
             e = &x;

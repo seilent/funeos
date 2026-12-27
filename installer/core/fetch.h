@@ -31,11 +31,27 @@ struct FeedNewest {
     FeedImage any, image;
 };
 
-constexpr size_t kFeedCount = kSonyCount + 1;
+inline constexpr const UptBoard* kFeedBoards[] = {&kA30Board, &kA40Board, &kA50Board, &kM500Board};
+inline constexpr size_t kFeedCount = std::size(kFeedBoards);
+static_assert(kFeedCount == kSonyCount + 1);
+
+inline size_t feed_index(const std::string& board)
+{
+    for (size_t i = 0; i < kFeedCount; i++)
+        if (board == kFeedBoards[i]->board)
+            return i;
+    return kFeedCount;
+}
 
 struct SonyFeed {
     FeedImage latest[kFeedCount];
     std::vector<FeedImage> all;
+
+    const FeedImage* of(const UptBoard& b) const
+    {
+        size_t i = feed_index(b.board);
+        return i < kFeedCount && !latest[i].sha.empty() ? &latest[i] : nullptr;
+    }
 };
 
 std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, A105Set& out, SonyFeed& sony,

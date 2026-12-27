@@ -16880,7 +16880,7 @@ Frame& App::mv_sheet(Frame& f, int64_t now)
 
 void App::strips_put(int64_t& budget)
 {
-    if (!saver_held_)
+    if (!saver_held_ || (t16_at_ >= 0 && saver_.moving(now_)))
         return;
     Saver::StripSlice s;
     while (saver_.strip_next(s)) {

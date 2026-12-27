@@ -141,6 +141,24 @@ void BookReader::load(uint32_t gen, uint32_t spine, uint32_t keep, bool shift)
     poke();
 }
 
+void BookReader::image(uint32_t gen, uint32_t entry)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (want_.gen != gen)
+            return;
+        want_.img_seq++;
+        want_.img = entry;
+    }
+    poke();
+}
+
+std::vector<uint8_t> BookReader::take_image()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return std::exchange(img_bytes_, {});
+}
+
 bool BookReader::take(BookNews& out)
 {
     std::lock_guard<std::mutex> l(mu_);
@@ -211,6 +229,7 @@ void BookReader::begin(const Want& w, int64_t now)
 {
     gen_ = served_ = w.gen;
     seq_ = w.seq;
+    img_seq_ = w.img_seq;
     key_ = hash64(w.path);
     open_ = dead_ = ending_ = launching_ = false;
     need_open_ = false;
@@ -253,9 +272,10 @@ void BookReader::serve(const Want& w, int64_t now)
             handle(r, now);
     if (launching_ && !dead_)
         launch(now);
-    if (dead_ || !open_ || w.seq == seq_ || owner_.busy())
+    bool item = w.seq != seq_;
+    if (dead_ || !open_ || (!item && w.img_seq == img_seq_) || owner_.busy())
         return;
-    if (w.shift && shifted_ != w.seq) {
+    if (item && w.shift && shifted_ != w.seq) {
         shifted_ = w.seq;
         shift();
     }
@@ -272,6 +292,13 @@ void BookReader::serve(const Want& w, int64_t now)
     }
     if (!owner_.ready() || need_open_)
         return;
+    if (!item) {
+        img_seq_ = w.img_seq;
+        asked_img_ = w.img;
+        if (asked_img_ < model_.entries)
+            ask(ReadKind::Image, asked_img_, now);
+        return;
+    }
     seq_ = w.seq;
     if (w.spine >= model_.spines) {
         fail(ReadClass::Book, "opf", "spine");
@@ -303,6 +330,10 @@ void BookReader::handle(const ReadResult& r, int64_t now)
 {
     if (r.spawn != spawn_)
         return;
+    if (r.kind == ReadKind::Image) {
+        image_got(r);
+        return;
+    }
     if (r.cls != ReadClass::None) {
         bool refused = r.reply.status == (uint8_t)ReadStatus::Refused;
         bool large = refused && r.reply.part == (uint8_t)ReadPart::Size &&
@@ -339,6 +370,31 @@ void BookReader::handle(const ReadResult& r, int64_t now)
     }
     if (r.kind == ReadKind::Item)
         item(r);
+}
+
+void BookReader::image_got(const ReadResult& r)
+{
+    BookNews n;
+    n.kind = BookNews::Kind::Image;
+    n.gen = gen_;
+    n.spine = std::exchange(asked_img_, kReadNone);
+    if (n.spine >= model_.entries)
+        return;
+    std::vector<uint8_t> bytes;
+    const char* bad = r.cls != ReadClass::None ? read_class_name(r.cls)
+                                               : blob_image(owner_.payload(), r.reply, owner_.seq(),
+                                                            owner_.payload_size(), model_.entry[n.spine], bytes);
+    if (bad)
+        fprintf(stderr, "funeos: book %016llx: picture %u not read, %s\n", (unsigned long long)key_,
+                (unsigned)n.spine, bad);
+    if (bad && r.cls == ReadClass::None)
+        owner_.fail();
+    n.at = !bad;
+    if (!bad) {
+        std::lock_guard<std::mutex> l(mu_);
+        img_bytes_ = std::move(bytes);
+    }
+    post(n);
 }
 
 bool BookReader::opened(const ReadResult& r)
@@ -514,6 +570,9 @@ void ReaderPage::open(const std::string& path, uint64_t size, int64_t mtime)
         name.resize(name.size() - 5);
     char shown[kShownMax];
     title_.assign(shown, shown_cut(name.data(), name.size(), shown, sizeof shown));
+    path_ = path;
+    bytes_ = size;
+    mtime_ = mtime;
     gen_ = src_->open(path, size, mtime);
 }
 
@@ -541,6 +600,9 @@ void ReaderPage::close()
     want_ = -1;
     seek_item_ = seek_row_ = kReadNone;
     seek_src_ = seek_mark_ = false;
+    if (fly_.id && pic_ask_)
+        pic_ask_(DecodeAsk{DecodeFor::Book});
+    fly_ = Fly{};
     toc_.clear();
     toc_at_.clear();
     big_.clear();
@@ -723,7 +785,7 @@ bool ReaderPage::spot(uint32_t& spine, uint32_t& src) const
     if (first == kReadNone || first + p.page >= src_->index().n)
         return false;
     spine = p.item;
-    src = std::min(src_->index()[first + p.page].src, kXhtmlMax);
+    src = std::min(src_->index()[first + p.page].at(), kXhtmlMax);
     return true;
 }
 
@@ -732,7 +794,7 @@ void ReaderPage::come_from()
     if (pos_.item == kReadNone || src_->firsts()[pos_.item] == kReadNone)
         return;
     back_item_ = pos_.item;
-    back_text_ = src_->index()[src_->firsts()[pos_.item] + pos_.page].text;
+    back_text_ = src_->index()[src_->firsts()[pos_.item] + pos_.page].at();
 }
 
 void ReaderPage::go(uint32_t item, uint32_t row)
@@ -765,8 +827,9 @@ void ReaderPage::set_box(Rect box, Rect text)
         return;
     if (!stand_ && pos_.item != kReadNone) {
         seek_item_ = pos_.item;
-        seek_text_ = src_->index()[src_->firsts()[pos_.item] + pos_.page].text;
-        seek_src_ = seek_mark_ = false;
+        seek_text_ = src_->index()[src_->firsts()[pos_.item] + pos_.page].at();
+        seek_src_ = true;
+        seek_mark_ = false;
         seek_row_ = kReadNone;
     }
     stand();
@@ -815,6 +878,14 @@ ReaderPage::News ReaderPage::news()
         case BookNews::Kind::Room:
             roomy_ = false;
             loading_ = moving_ = kReadNone;
+            break;
+        case BookNews::Kind::Image:
+            if (!fly_.id || fly_.entry != n.spine)
+                break;
+            if (n.at)
+                pic_send(src_->take_image());
+            else
+                pic_land(nullptr);
             break;
         case BookNews::Kind::Large:
             loading_ = moving_ = kReadNone;
@@ -886,6 +957,7 @@ void ReaderPage::keep_out(uint32_t item)
     }
     go(back, kReadNone);
     seek_text_ = back == kReadNone ? 0 : back_text_;
+    seek_src_ = back != kReadNone;
     due_ = News::Chapter;
 }
 
@@ -1002,7 +1074,7 @@ bool ReaderPage::seek(Pos& out, uint32_t& need)
     uint32_t first = src_->firsts()[seek_item_], lo = 0, hi = all ? n : n + 1;
     while (hi - lo > 1) {
         uint32_t mid = lo + (hi - lo) / 2;
-        if ((seek_src_ ? ix[first + mid].src : ix[first + mid].text) <= seek_text_)
+        if ((seek_src_ ? ix[first + mid].at() : ix[first + mid].text) <= seek_text_)
             lo = mid;
         else
             hi = mid;
@@ -1067,7 +1139,9 @@ void ReaderPage::aim(int s, bool has, Pos p)
         p = Pos{};
     if (sl.pos != p) {
         sl.pos = p;
-        sl.laid = false;
+        sl.laid = sl.set = sl.bare = sl.again = false;
+        sl.got = 0;
+        std::fill(std::begin(sl.pic), std::end(sl.pic), nullptr);
         sl.chrome = chrome_;
         sl.base = ++sl.ver;
         for (int& f : flow_slot_)
@@ -1085,6 +1159,7 @@ FlowLook ReaderPage::look_of(const ItemRuns& r) const
     l.w = text_.x1 - text_.x0;
     l.h = text_.y1 - text_.y0;
     l.body = std_text_px(tok::readBody);
+    l.unit = ppu();
     l.vertical = flow_vertical(r, (ReadMode)src_->model().meta->mode);
     return l;
 }
@@ -1221,11 +1296,124 @@ ReaderPage::Step ReaderPage::lay(int s)
         refuse(read_part_name(f.part()), "layout", f.part() == ReadPart::Size);
         return Step::Wait;
     }
-    sl.laid = true;
+    sl.set = true;
+    sl.laid = !src_->laid(s).pics;
     sl.vertical = f.vertical();
     if (s == shown_)
         dirty_ = true;
     return Step::Need;
+}
+
+bool ReaderPage::make(int s)
+{
+    Slot& sl = slot_[s];
+    if (!sl.set)
+        return lay(s) == Step::Need;
+    if (fly_.id)
+        return false;
+    const FlowLaid& l = src_->laid(s);
+    uint32_t i = 0;
+    while (i < l.pics && (sl.got >> i & 1))
+        i++;
+    if (i == l.pics) {
+        sl.laid = true;
+        sl.again = false;
+        if (s == shown_)
+            dirty_ = true;
+        return true;
+    }
+    const BookModel& m = src_->model();
+    const BlobEntry& e = m.entry[l.pic[i].entry];
+    fly_ = {(uint64_t)gen_ << 32 | (++pic_id_ & 0xFFFFFFFFu), s, i, sl.base, l.pic[i].entry};
+    if (!pic_ask_ || !image_media(e.media) || (e.method != 0 && e.method != 8) || e.data > bytes_ ||
+        e.csize > bytes_ - e.data)
+        pic_land(nullptr);
+    else if (e.method == 8)
+        src_->image(gen_, fly_.entry);
+    else
+        pic_send({});
+    return !fly_.id;
+}
+
+void ReaderPage::pic_send(std::vector<uint8_t> bytes)
+{
+    const FlowPic& p = src_->laid(fly_.slot).pic[fly_.i];
+    if (slot_[fly_.slot].base != fly_.base) {
+        fly_ = Fly{};
+        return;
+    }
+    const BlobEntry& e = src_->model().entry[fly_.entry];
+    DecodeAsk a;
+    a.kind = DecodeFor::Book;
+    a.id = fly_.id;
+    a.src.path = path_;
+    a.src.off = e.data;
+    a.src.len = e.csize;
+    a.src.kind = e.media == (uint8_t)ReadMedia::Png ? ArtKind::Png : ArtKind::Jpeg;
+    a.src.mtime = mtime_;
+    a.src.size = (int64_t)bytes_;
+    a.w = p.w;
+    a.h = p.h;
+    a.need = ground_need_kb(p.w, p.h, true) + (long)(bytes.size() >> 10);
+    a.bytes = std::move(bytes);
+    pic_ask_(std::move(a));
+}
+
+void ReaderPage::picture(const DecodeDone& d)
+{
+    if (!fly_.id || d.id != fly_.id)
+        return;
+    if (!d.ok)
+        fprintf(stderr, "funeos: book %016llx: picture %u not drawn, %s\n", (unsigned long long)src_->key(),
+                (unsigned)fly_.entry, d.why.empty() ? "stopped" : d.why.c_str());
+    pic_land(d.ok ? d.img : nullptr);
+}
+
+void ReaderPage::pic_land(std::shared_ptr<const Image> img)
+{
+    Fly f = std::exchange(fly_, Fly{});
+    Slot& sl = slot_[f.slot];
+    if (sl.base != f.base)
+        return;
+    sl.got |= 1u << f.i;
+    sl.pic[f.i] = std::move(img);
+    if (!sl.laid)
+        return;
+    sl.ver++;
+    if (f.slot == shown_) {
+        dirty_ = true;
+        if (want_ < 0)
+            want_ = shown_;
+    }
+}
+
+void ReaderPage::drop_pics(int s)
+{
+    Slot& sl = slot_[s];
+    if (!sl.laid || sl.again || sl.bare || !sl.got)
+        return;
+    std::fill(std::begin(sl.pic), std::end(sl.pic), nullptr);
+    sl.bare = true;
+}
+
+void ReaderPage::draw_pics(Canvas& c, int s, int ox, int oy)
+{
+    Slot& sl = slot_[s];
+    const FlowLaid& l = src_->laid(s);
+    if (sl.bare) {
+        sl.bare = false;
+        sl.again = l.pics > 0;
+        sl.got = 0;
+    }
+    for (uint32_t i = 0; i < l.pics; i++) {
+        const FlowPic& p = l.pic[i];
+        const Image* m = sl.pic[i].get();
+        int x = ox + text_.x0 + p.x, y = oy + text_.y0 + p.y;
+        if (m && m->w == p.w && m->h == p.h)
+            c.blit(*m, x, y);
+        else if (m)
+            c.blit_bilinear(*m, Rect64{x * 64, y * 64, (x + p.w) * 64, (y + p.h) * 64}, 256);
+    }
 }
 
 bool ReaderPage::work(bool idle)
@@ -1270,7 +1458,7 @@ bool ReaderPage::work(bool idle)
         if (slot_[nx].laid)
             return false;
         busy_ = true;
-        return lay(nx) == Step::Need;
+        return make(nx);
     }
     Pos np, pp;
     uint32_t need_n = kReadNone, need_p = kReadNone;
@@ -1289,10 +1477,10 @@ bool ReaderPage::work(bool idle)
     int first = want_ >= 0 && want_ != shown_ ? want_ : nx;
     int order[kReadSlots] = {shown_, first, first == nx ? pv : nx};
     for (int s : order) {
-        if (slot_[s].pos.item == kReadNone || slot_[s].laid)
+        if (slot_[s].pos.item == kReadNone || (slot_[s].laid && !slot_[s].again))
             continue;
         busy_ = true;
-        return lay(s) == Step::Need;
+        return make(s);
     }
     uint32_t ahead = next_linear(pos_.item);
     while (ahead != kReadNone && src_->counts()[ahead] == 0)
@@ -1442,6 +1630,10 @@ void ReaderPage::apply(int s)
     jumping_ = false;
     if (stood)
         seek_item_ = kReadNone;
+    if (Slot& sl = slot_[s]; std::exchange(sl.bare, false)) {
+        sl.again = true;
+        sl.got = 0;
+    }
     for (int k = 0; k < kReadSlots; k++)
         if (k != shown_ && (stood || !aimed(k)))
             aim(k, false, Pos{});
@@ -1469,13 +1661,16 @@ bool ReaderPage::paint(Canvas& c, int s, int ox, int oy)
     const FlowLaid& l = src_->laid(s);
     PageInk ink(c, InkRole::Plane, kPgTitle);
     fa_.paint(c, l, ox + text_.x0, oy + text_.y0, kWhite);
+    draw_pics(c, s, ox, oy);
     return !slot_[s].chrome || chrome_lines(c, s, ox, oy);
 }
 
 void ReaderPage::paint_text(Canvas& c, uint32_t rgb)
 {
-    if (laid(shown_))
-        fa_.paint(c, src_->laid(shown_), text_.x0, text_.y0, rgb);
+    if (!laid(shown_))
+        return;
+    fa_.paint(c, src_->laid(shown_), text_.x0, text_.y0, rgb);
+    draw_pics(c, shown_, 0, 0);
 }
 
 int ReaderPage::lines(Rect* out, int cap) const
@@ -1491,6 +1686,10 @@ int ReaderPage::lines(Rect* out, int cap) const
     for (uint32_t i = 0; i < l.n; i++) {
         int y = text_.y0 + l.g[i].y, y0 = std::clamp(y - l.g[i].px, 0, kPortraitH);
         std::fill(ink + y0, ink + std::clamp(y + l.g[i].px / 4, y0, kPortraitH), true);
+    }
+    for (uint32_t i = 0; i < l.pics; i++) {
+        int y0 = std::clamp(text_.y0 + (int)l.pic[i].y, 0, kPortraitH);
+        std::fill(ink + y0, ink + std::clamp(y0 + (int)l.pic[i].h, y0, kPortraitH), true);
     }
     int n = 0, k = 0;
     for (int y = 0; y < kPortraitH; y++)

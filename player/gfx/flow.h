@@ -15,10 +15,13 @@ constexpr uint32_t kFlowPiece = kBidiParaMax;
 constexpr int kFlowBoxEm = 4;
 constexpr uint32_t kPageGlyphs = kPageUnits;
 constexpr uint32_t kRubySpread = kShownMax;
+constexpr uint32_t kPagePics = 8, kPagePic = 1u << 31;
+static_assert(kXhtmlMax < kPagePic, "a source byte leaves the picture page bit free");
 static_assert(kShownMax < kFlowPiece, "a ruby fits a piece beside its base");
 
 struct FlowPage {
     uint32_t src = 0, text = 0;
+    uint32_t at() const { return src & ~kPagePic; }
 };
 static_assert(sizeof(FlowPage) == 8, "the page index row");
 static_assert((size_t)kPagesMax * sizeof(FlowPage) <= kPageIndexMax, "the page index cap");
@@ -31,12 +34,19 @@ struct FlowGlyph {
 
 struct FlowLook {
     int w = 0, h = 0, body = 0, pitch_q = fx_round(tok::readPitch * kEmQ);
+    fx unit = kOne;
     bool vertical = false;
+};
+
+struct FlowPic {
+    uint32_t entry = 0;
+    int16_t x = 0, y = 0, w = 0, h = 0;
 };
 
 struct FlowLaid {
     FlowGlyph* g = nullptr;
-    uint32_t cap = 0, n = 0;
+    uint32_t cap = 0, n = 0, pics = 0;
+    FlowPic pic[kPagePics];
 };
 
 enum class FlowStep : uint8_t { More, Done, Refused };
@@ -94,13 +104,18 @@ private:
     };
     struct Run {
         uint32_t block = 0, at = 0, top = 0, units = 0, glyphs = 0, pb = 0, pe = 0, seg = 0;
-        int used = 0, gap = 0;
+        uint32_t pic = 0, pics = 0, head = UINT32_MAX;
+        int used = 0, gap = 0, rim = 0;
         bool open = false, laid = false, whole = true;
         std::vector<Unit> u;
         std::vector<Mark> g;
         std::vector<Ruby> ruby;
         std::vector<int64_t> pre;
         std::vector<std::pair<size_t, size_t>> rows;
+    };
+    struct Alone {
+        uint32_t pic = 0, block = 0;
+        int w = 0, h = 0;
     };
     enum class Next : uint8_t { Step, Line, Open, Page, Wait, End };
 
@@ -132,9 +147,11 @@ private:
     uint32_t column(const Run& r, uint32_t a, int64_t room64) const;
     bool line(Run& r, Line& ln);
     uint32_t line_glyphs(const Run& r, const Line& ln) const;
+    void find_pics();
+    Next picture(Run& r, FlowLaid* out);
     Next next(Run& r, FlowLaid* out);
     void emit(const Run& r, const Line& ln, int at, FlowLaid& out);
-    void start(Run& r, uint32_t t);
+    void start(Run& r, const FlowPage& p);
     void close(Run& r);
 
     Fonts& fonts_;
@@ -151,6 +168,7 @@ private:
     Run pag_, lay_;
     VerticalLine v_;
     std::vector<VerticalUnit> vu_;
+    std::vector<Alone> alone_;
     GlyphRun gr_;
 };
 

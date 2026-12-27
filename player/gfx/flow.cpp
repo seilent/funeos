@@ -91,7 +91,9 @@ bool Flow::begin(const ItemRuns& r, const FlowLook& look, Arena& a, ReadVec<Flow
         v_.g.reserve(kFlowPiece);
         vu_.reserve(kFlowPiece);
     }
-    start(pag_, 0);
+    find_pics();
+    start(pag_, FlowPage{});
+    pag_.pic = 0;
     return true;
 }
 
@@ -590,8 +592,71 @@ uint32_t Flow::line_glyphs(const Run& r, const Line& ln) const
     return n;
 }
 
+void Flow::find_pics()
+{
+    alone_.clear();
+    const BlobBlock* bk = r_->block;
+    for (uint32_t i = 0; i < r_->pics; i++) {
+        const BlobPic& p = r_->pic[i];
+        uint64_t area = (uint64_t)p.w * p.h;
+        if (!area || area > kIllustrationPxMax)
+            continue;
+        uint32_t k = (uint32_t)(std::upper_bound(bk, bk + r_->blocks, p.src,
+                                                 [](uint32_t v, const BlobBlock& x) { return v < x.src; }) -
+                                bk);
+        Alone a;
+        a.pic = i;
+        a.block = lead_ ? k : k ? k - 1 : 0;
+        uint32_t t = block_start(a.block), e = block_end(a.block);
+        while (t < e && (memchr(" \t\n", r_->text[t], 3) || (t + 2 <= e && memcmp(r_->text + t, "\xC2\xA0", 2) == 0)))
+            t += r_->text[t] == '\xC2' ? 2 : 1;
+        if (t < e)
+            continue;
+        int64_t w = std::max<int64_t>(1, ((int64_t)p.w * look_.unit + kHalf) >> kFxBits);
+        int64_t h = std::max<int64_t>(1, ((int64_t)p.h * look_.unit + kHalf) >> kFxBits);
+        if (w > look_.w) {
+            h = std::max<int64_t>(1, h * look_.w / w);
+            w = look_.w;
+        }
+        if (h > look_.h) {
+            w = std::max<int64_t>(1, w * look_.h / h);
+            h = look_.h;
+        }
+        a.w = (int)w;
+        a.h = (int)h;
+        alone_.push_back(a);
+    }
+}
+
+Flow::Next Flow::picture(Run& r, FlowLaid* out)
+{
+    const Alone& a = alone_[r.pic];
+    int run = look_.vertical ? a.w : a.h, room = look_.vertical ? look_.w : look_.h, gap = look_.body / 2;
+    int at = r.open ? r.used + std::max({r.gap, r.rim, gap}) : 0;
+    if (r.open && (at + run > room || r.pics >= kPagePics))
+        return Next::Page;
+    if (out && out->pics < kPagePics)
+        out->pic[out->pics++] = {r_->pic[a.pic].entry,
+                                 (int16_t)(look_.vertical ? look_.w - at - a.w : (look_.w - a.w) / 2),
+                                 (int16_t)(look_.vertical ? (look_.h - a.h) / 2 : at), (int16_t)a.w, (int16_t)a.h};
+    bool opened = !r.open;
+    if (opened) {
+        r.top = r_->pic[a.pic].text;
+        r.head = a.pic;
+    }
+    r.used = at + run;
+    r.gap = 0;
+    r.rim = gap;
+    r.pics++;
+    r.pic++;
+    r.open = true;
+    return opened ? Next::Open : Next::Line;
+}
+
 Flow::Next Flow::next(Run& r, FlowLaid* out)
 {
+    if (r.pic < alone_.size() && r.block >= alone_[r.pic].block && r_->pic[alone_[r.pic].pic].text <= r.at)
+        return picture(r, out);
     if (r.at >= block_end(r.block)) {
         if (r.block + 1 >= blocks())
             return Next::End;
@@ -614,14 +679,14 @@ Flow::Next Flow::next(Run& r, FlowLaid* out)
     if (!line(r, ln))
         return r.whole ? Next::Step : Next::Wait;
     uint32_t n = ln.u1 - ln.u0, glyphs = line_glyphs(r, ln);
-    int at = r.open ? r.used + r.gap : 0, room = look_.vertical ? look_.w : look_.h;
+    int at = r.open ? r.used + std::max(r.gap, r.rim) : 0, room = look_.vertical ? look_.w : look_.h;
     if (r.open && (at + ln.pitch > room || r.units + n > kPageUnits || r.glyphs + glyphs > kPageGlyphs))
         return Next::Page;
     if (out)
         emit(r, ln, at, *out);
     bool opened = !r.open;
     r.used = at + ln.pitch;
-    r.gap = 0;
+    r.gap = r.rim = 0;
     r.units += n;
     r.glyphs += glyphs;
     r.open = true;
@@ -690,18 +755,28 @@ void Flow::emit(const Run& r, const Line& ln, int at, FlowLaid& out)
     }
 }
 
-void Flow::start(Run& r, uint32_t t)
+void Flow::start(Run& r, const FlowPage& p)
 {
-    r.block = block_of(t);
-    r.at = r.top = t;
+    r.block = block_of(p.text);
+    r.at = r.top = p.text;
     close(r);
+    r.pic = 0;
+    while (r.pic < alone_.size()) {
+        const BlobPic& q = r_->pic[alone_[r.pic].pic];
+        if (p.src & kPagePic ? q.src >= p.at() : q.text > p.text)
+            break;
+        r.pic++;
+    }
+    if (p.src & kPagePic && r.pic < alone_.size())
+        r.block = std::min(alone_[r.pic].block, blocks() ? blocks() - 1 : 0);
 }
 
 void Flow::close(Run& r)
 {
     r.open = r.laid = false;
-    r.used = r.gap = 0;
-    r.units = r.glyphs = 0;
+    r.used = r.gap = r.rim = 0;
+    r.units = r.glyphs = r.pics = 0;
+    r.head = UINT32_MAX;
 }
 
 FlowStep Flow::paginate()
@@ -716,7 +791,8 @@ FlowStep Flow::paginate()
     for (;;) {
         Next k = next(pag_, nullptr);
         if (k == Next::Open) {
-            if (index_->n >= kPagesMax || !index_->push(*arena_, {src_at(pag_.top), pag_.top})) {
+            uint32_t src = pag_.head == UINT32_MAX ? src_at(pag_.top) : r_->pic[pag_.head].src | kPagePic;
+            if (index_->n >= kPagesMax || !index_->push(*arena_, {src, pag_.top})) {
                 part_ = index_->n >= kPagesMax ? ReadPart::Pages : ReadPart::Size;
                 end_ = index_->n;
                 done_ = true;
@@ -749,8 +825,8 @@ FlowStep Flow::lay(uint32_t page, FlowLaid& out)
         give_();
     if (lay_page_ != page) {
         const FlowPage& p = (*index_)[first_ + page];
-        start(lay_, p.text);
-        out.n = 0;
+        start(lay_, p);
+        out.n = out.pics = 0;
         lay_out_ = &out;
         lay_page_ = page;
         prime_ = UINT32_MAX;
@@ -759,6 +835,10 @@ FlowStep Flow::lay(uint32_t page, FlowLaid& out)
     while (prime_ == UINT32_MAX) {
         Next k = next(lay_, &out);
         if (k == Next::Page || k == Next::End) {
+            if (!out.n && out.pics == 1) {
+                out.pic[0].x = (int16_t)((look_.w - out.pic[0].w) / 2);
+                out.pic[0].y = (int16_t)((look_.h - out.pic[0].h) / 2);
+            }
             prime_ = 0;
             break;
         }

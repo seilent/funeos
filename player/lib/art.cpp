@@ -7794,8 +7794,9 @@ DecodeAsk ArtService::decode_take(int k)
 
 int ArtService::decode_pick(bool urgent, bool area) const
 {
-    static constexpr DecodeFor kOrder[2][kDecodeKinds] = {{DecodeFor::Saver, DecodeFor::Cover, DecodeFor::Mv},
-                                                          {DecodeFor::Mv, DecodeFor::Saver, DecodeFor::Cover}};
+    static constexpr DecodeFor kOrder[2][kDecodeKinds] = {
+        {DecodeFor::Saver, DecodeFor::Cover, DecodeFor::Book, DecodeFor::Mv},
+        {DecodeFor::Mv, DecodeFor::Book, DecodeFor::Saver, DecodeFor::Cover}};
     for (DecodeFor k : kOrder[urgent ? 1 : 0]) {
         const DecodeSlot& d = decodes_[(size_t)k];
         if (d.pending && (!urgent || d.ask.urgent) && (!area || area_ask(d.ask)))
@@ -7812,6 +7813,8 @@ void ArtService::decode_job(DecodeAsk& a)
     d.id = a.id;
     if (a.kind == DecodeFor::Mv)
         mv_rows(a, d);
+    else if (a.kind == DecodeFor::Book)
+        book_rows(a, d);
     else
         saver_rows(a, d);
     {
@@ -8049,6 +8052,49 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
                  mem[0][1], mem[1][1], mem[2][1], d.arena_peak >> 10, a.need, seen, sink.src_w, sink.src_h,
                  d.ok ? d.img->w : 0);
     }
+}
+
+void ArtService::book_rows(DecodeAsk& a, DecodeDone& d)
+{
+    size_t k = (size_t)a.kind;
+    int64_t t0 = timing_ns();
+    if (!cover_room("book picture", a.id, a.need)) {
+        d.room = true;
+        d.why = "no memory room";
+        return;
+    }
+    if (!arena_ready()) {
+        d.held = true;
+        return;
+    }
+    auto img = std::make_shared<Image>();
+    PixSink to{SaverSink::put, img.get(), SaverSink::start};
+    pledge_ = (size_t)std::max(a.need - kArenaAskKb, 0L) << 10;
+    if (!a.bytes.empty()) {
+        d.status = decode_rows_mem(a.bytes.data(), a.bytes.size(), a.w, a.h, arena_, to, &decode_stop_[k], &d.why);
+    } else {
+        int fd = ::open(a.src.path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0 || stale(fd, a.src)) {
+            d.status = ArtStatus::Io;
+            d.why = fd < 0 ? strerror(errno) : "changed";
+        } else {
+            d.status = decode_rows(fd, a.src.off, a.src.len, a.src.kind, a.w, a.h, arena_, to, &decode_stop_[k],
+                                   &d.why);
+        }
+        if (fd >= 0)
+            ::close(fd);
+    }
+    d.arena_peak = arena_.peak();
+    arena_.reset();
+    pledge_ = 0;
+    d.ok = d.status == ArtStatus::Ok;
+    d.held = d.status == ArtStatus::Stopped;
+    d.room = d.status == ArtStatus::Held;
+    if (d.ok)
+        d.img = std::move(img);
+    if (t0 && d.ok)
+        log_info("funeos: book picture %016llx %dx%d built in %.1f ms\n", (unsigned long long)a.id, d.img->w,
+                 d.img->h, ms(mono_ns() - t0));
 }
 
 void ArtService::ground(GroundAsk a)

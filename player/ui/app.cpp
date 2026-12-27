@@ -30850,6 +30850,10 @@ void App::read_tick(int64_t now)
         if (!read_.live())
             return;
         read_meet();
+        DecodeDone pic;
+        pic.kind = DecodeFor::Book;
+        if (bd_src_ && bd_src_->take_decode(pic))
+            read_.picture(pic);
         read_keep(now, off_);
         bool here = read_here(), listed = contents_top();
         if (read_shown_ && !moving && !held(PageId::Read) && read_key_ && !read_.failed()) {
@@ -30898,6 +30902,9 @@ void App::read_tick(int64_t now)
             read_seen_slot_ = sh;
             read_seen_ver_ = read_.ver(sh);
         }
+        for (int s = 0; s < kReadSlots; s++)
+            if (s != sh && read_.laid(s) && read_whole(s))
+                read_.drop_pics(s);
         if (read_push_ && calm && over_ == Over::None && read_.ready() && read_whole(sh)) {
             if (phase_ == Phase::Home) {
                 read_push_ = false;

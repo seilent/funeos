@@ -1852,6 +1852,9 @@ public:
         bd_src_ = a;
         if (a)
             a->set_shade(NowPlaying::backdrop_shade(), NowPlaying::backdrop_folded(), palette(dark_scheme()).bg);
+        if constexpr (board::kReader)
+            if (a)
+                read_.set_pics([a](DecodeAsk k) { a->decode(std::move(k)); });
     }
     void set_ahead(bool on) { ahead_on_ = on; }
     void set_row_request(bool on) { row_on_ = on; }

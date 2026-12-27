@@ -27,7 +27,7 @@ static_assert(!board::kReader || ((size_t)board::kReadArenaKb << 10) >= kReadOpe
               "the reader arena holds an open book at its caps and one item's runs");
 
 struct BookNews {
-    enum class Kind : uint8_t { Opened, Item, Moved, Room, Large, Failed };
+    enum class Kind : uint8_t { Opened, Item, Moved, Room, Large, Image, Failed };
     Kind kind = Kind::Failed;
     uint32_t gen = 0, spine = kReadNone, at = 0;
     ReadClass cls = ReadClass::None;
@@ -48,6 +48,8 @@ public:
     uint32_t open(const std::string& path, uint64_t size, int64_t mtime);
     void close(uint32_t gen);
     void load(uint32_t gen, uint32_t spine, uint32_t keep, bool shift);
+    void image(uint32_t gen, uint32_t entry);
+    std::vector<uint8_t> take_image();
     bool take(BookNews& out);
 
     const BookModel& model() const { return model_; }
@@ -61,7 +63,7 @@ public:
 
 private:
     struct Want {
-        uint32_t gen = 0, seq = 0, spine = kReadNone, keep = 0;
+        uint32_t gen = 0, seq = 0, spine = kReadNone, keep = 0, img_seq = 0, img = kReadNone;
         bool shift = false;
         std::string path;
         uint64_t size = 0;
@@ -82,6 +84,7 @@ private:
     void serve(const Want& w, int64_t now);
     void handle(const ReadResult& r, int64_t now);
     bool ask(ReadKind kind, uint32_t index, int64_t now);
+    void image_got(const ReadResult& r);
     bool opened(const ReadResult& r);
     void shift();
     void item(const ReadResult& r);
@@ -104,12 +107,14 @@ private:
     size_t mark_ = 0;
     uint64_t key_ = 0;
     uint32_t gen_ = 0, served_ = 0, seq_ = 0, spawn_ = 0, asked_spine_ = kReadNone, asked_keep_ = 0, shifted_ = 0;
+    uint32_t img_seq_ = 0, asked_img_ = kReadNone;
     bool open_ = false, dead_ = false, need_open_ = false, ending_ = false, launching_ = false;
 
     std::mutex mu_;
     Want want_;
     uint32_t next_gen_ = 0;
     std::deque<BookNews> news_;
+    std::vector<uint8_t> img_bytes_;
     bool quit_ = false;
     int efd_ = -1, req_ = -1;
     pthread_t th_{};
@@ -134,6 +139,9 @@ public:
     }
     void set_source(BookReader* r) { src_ = r; }
     void set_give(std::function<void()> g) { give_ = std::move(g); }
+    void set_pics(std::function<void(DecodeAsk)> ask) { pic_ask_ = std::move(ask); }
+    void picture(const DecodeDone& d);
+    void drop_pics(int slot);
     void set_edge_hit(bool hit) { edge_hit_ = hit; }
     bool can_open() const { return src_ && src_->run(); }
     void open(const std::string& path, uint64_t size, int64_t mtime);
@@ -148,7 +156,7 @@ public:
     News news();
     bool work(bool idle);
     bool settled() const;
-    bool slicing() const { return opened_ && !failed_ && busy_ && loading_ == kReadNone; }
+    bool slicing() const { return opened_ && !failed_ && busy_ && loading_ == kReadNone && !fly_.id; }
     bool loading() const { return loading_ != kReadNone; }
     Act event(const Event& e, int64_t now);
     fx cut(int i) const
@@ -207,8 +215,14 @@ private:
     };
     struct Slot {
         Pos pos;
-        bool laid = false, chrome = false, vertical = false;
-        uint32_t ver = 0, base = 0;
+        bool laid = false, chrome = false, vertical = false, set = false, bare = false, again = false;
+        uint32_t ver = 0, base = 0, got = 0;
+        std::shared_ptr<const Image> pic[kPagePics];
+    };
+    struct Fly {
+        uint64_t id = 0;
+        int slot = 0;
+        uint32_t i = 0, base = 0, entry = kReadNone;
     };
     enum class Step : uint8_t { Done, Wait, Need };
     enum class Big : uint8_t { No, Read, Laid };
@@ -249,6 +263,10 @@ private:
     Step item_ready(uint32_t item);
     Step paginate();
     Step lay(int slot);
+    bool make(int slot);
+    void pic_send(std::vector<uint8_t> bytes);
+    void pic_land(std::shared_ptr<const Image> img);
+    void draw_pics(Canvas& c, int slot, int ox, int oy);
     void ask_load(uint32_t item);
     void refuse(const char* part, const char* why, bool run = false);
     bool chrome_lines(Canvas& c, int slot, int ox, int oy);
@@ -258,6 +276,12 @@ private:
     Fonts& fonts_;
     BookReader* src_ = nullptr;
     std::function<void()> give_;
+    std::function<void(DecodeAsk)> pic_ask_;
+    Fly fly_;
+    uint64_t pic_id_ = 0;
+    std::string path_;
+    uint64_t bytes_ = 0;
+    int64_t mtime_ = 0;
     Flow fa_, fb_;
     uint32_t flow_item_[kReadLoads] = {kReadNone, kReadNone};
     int flow_slot_[kReadLoads] = {-1, -1};

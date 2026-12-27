@@ -449,8 +449,8 @@ struct LayDone {
 
 constexpr int kMvGrid = tok::mvGrid >> kFxBits;
 
-enum class DecodeFor : uint8_t { Saver, Mv, Cover };
-constexpr int kDecodeKinds = (int)DecodeFor::Cover + 1;
+enum class DecodeFor : uint8_t { Saver, Mv, Cover, Book };
+constexpr int kDecodeKinds = (int)DecodeFor::Book + 1;
 
 struct DecodeAsk {
     DecodeFor kind = DecodeFor::Saver;
@@ -888,6 +888,7 @@ private:
     };
     static void mv_lift(void* p);
     void mv_rows(DecodeAsk& a, DecodeDone& d);
+    void book_rows(DecodeAsk& a, DecodeDone& d);
     int decode_pick(bool urgent, bool area = false) const;
     DecodeAsk decode_take(int k);
     struct AreaThumb {

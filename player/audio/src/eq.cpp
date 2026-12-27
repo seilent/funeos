@@ -1720,9 +1720,160 @@ __attribute__((always_inline)) static inline void run_row(const EqRateRow& row, 
     }
 }
 
+#if defined(__mips__)
+asm(R"hbs(
+	.pushsection .text.fa_eqs, "ax", @progbits
+	.align 2
+	.set push
+	.set noreorder
+	.set nomacro
+	.set noat
+
+	.macro HBS_SAVE
+	addiu $sp, $sp, -40
+	sw $s0, 0($sp)
+	sw $s1, 4($sp)
+	sw $s2, 8($sp)
+	sw $s3, 12($sp)
+	sw $s4, 16($sp)
+	sw $s5, 20($sp)
+	sw $s6, 24($sp)
+	sw $s7, 28($sp)
+	sw $fp, 32($sp)
+	sw $ra, 36($sp)
+	.endm
+
+	.macro HBS_REST
+	lw $s0, 0($sp)
+	lw $s1, 4($sp)
+	lw $s2, 8($sp)
+	lw $s3, 12($sp)
+	lw $s4, 16($sp)
+	lw $s5, 20($sp)
+	lw $s6, 24($sp)
+	lw $s7, 28($sp)
+	lw $fp, 32($sp)
+	lw $ra, 36($sp)
+	addiu $sp, $sp, 40
+	.endm
+
+	.macro HBS_COEF
+	lw $t2, 0($a0)
+	lw $t3, 4($a0)
+	lw $t4, 8($a0)
+	lw $t5, 12($a0)
+	lw $t6, 16($a0)
+	lw $t7, 20($a0)
+	lw $s0, 24($a0)
+	lw $s1, 28($a0)
+	.endm
+
+	.macro HBS_P an, bn, ao, bo, h, oa, ob
+	lw \an, \oa($a1)
+	addu \ao, \ao, \bo
+	lw \bn, \ob($a1)
+	madd \h, \ao
+	.endm
+
+	.globl fa_hbs_down7
+	.type fa_hbs_down7, @function
+	.ent fa_hbs_down7
+fa_hbs_down7:
+	beq $a3, $zero, 9f
+	sll $a3, $a3, 3
+	HBS_SAVE
+	addu $a3, $a3, $a2
+	HBS_COEF
+	lui $t8, 0x4000
+	lw $t0, 120($a1)
+1:
+	addiu $t0, $t0, 1
+	mult $t0, $t8
+	lw $t0, 112($a1)
+	lw $t1, 128($a1)
+	HBS_P $v0, $v1, $t0, $t1, $t2, 96, 144
+	HBS_P $t0, $t1, $v0, $v1, $t3, 80, 160
+	HBS_P $v0, $v1, $t0, $t1, $t4, 64, 176
+	HBS_P $t0, $t1, $v0, $v1, $t5, 48, 192
+	HBS_P $v0, $v1, $t0, $t1, $t6, 32, 208
+	HBS_P $t0, $t1, $v0, $v1, $t7, 16, 224
+	HBS_P $v0, $v1, $t0, $t1, $s0, 0, 240
+	addu $v0, $v0, $v1
+	madd $s1, $v0
+	mflo $t0
+	mfhi $t1
+	srl $t0, $t0, 31
+	ins $t0, $t1, 1, 31
+	sw $t0, 0($a2)
+	addiu $a2, $a2, 8
+	addiu $a1, $a1, 16
+	bnel $a2, $a3, 1b
+	lw $t0, 120($a1)
+	HBS_REST
+9:
+	jr $ra
+	nop
+	.end fa_hbs_down7
+	.size fa_hbs_down7, .-fa_hbs_down7
+
+	.globl fa_hbs_up7
+	.type fa_hbs_up7, @function
+	.ent fa_hbs_up7
+fa_hbs_up7:
+	beq $a3, $zero, 9f
+	sll $a3, $a3, 4
+	HBS_SAVE
+	addu $a3, $a3, $a2
+	HBS_COEF
+	lui $t8, 0x2000
+1:
+	mtlo $t8
+	mthi $zero
+	lw $t0, 64($a1)
+	lw $t1, 56($a1)
+	HBS_P $v0, $v1, $t0, $t1, $t2, 72, 48
+	HBS_P $t0, $t1, $v0, $v1, $t3, 80, 40
+	HBS_P $v0, $v1, $t0, $t1, $t4, 88, 32
+	HBS_P $t0, $t1, $v0, $v1, $t5, 96, 24
+	HBS_P $v0, $v1, $t0, $t1, $t6, 104, 16
+	HBS_P $t0, $t1, $v0, $v1, $t7, 112, 8
+	HBS_P $v0, $v1, $t0, $t1, $s0, 120, 0
+	addu $v0, $v0, $v1
+	madd $s1, $v0
+	mflo $t0
+	mfhi $t1
+	srl $t0, $t0, 30
+	ins $t0, $t1, 2, 30
+	sw $t0, 0($a2)
+	lw $t1, 64($a1)
+	addiu $a1, $a1, 8
+	sw $t1, 8($a2)
+	addiu $a2, $a2, 16
+	bne $a2, $a3, 1b
+	nop
+	HBS_REST
+9:
+	jr $ra
+	nop
+	.end fa_hbs_up7
+	.size fa_hbs_up7, .-fa_hbs_up7
+
+	.set pop
+	.popsection
+)hbs");
+
+extern "C" {
+void fa_hbs_down7(const int32_t* h, const int32_t* x, int32_t* y, uint32_t outs);
+void fa_hbs_up7(const int32_t* h, const int32_t* q, int32_t* out, uint32_t ins);
+}
+#endif
+
 __attribute__((section(".text.fa_eqs"))) static void split_down(const int32_t* h, const int32_t* x, int32_t* y,
                                                                  uint32_t outs)
 {
+#if defined(__mips__)
+    fa_hbs_down7(h, x, y, outs);
+#else
     const int c = int(kSplitHalf);
     for (uint32_t o = 0; o < outs; o++, x += 4, y += 2) {
         int64_t acc = int64_t(x[2 * c]) * (int64_t(1) << 30);
@@ -1730,11 +1881,15 @@ __attribute__((section(".text.fa_eqs"))) static void split_down(const int32_t* h
             acc += int64_t(h[j]) * (x[2 * (c - 1 - 2 * j)] + x[2 * (c + 1 + 2 * j)]);
         *y = int32_t((acc + (int64_t(1) << 30)) >> 31);
     }
+#endif
 }
 
 __attribute__((section(".text.fa_eqs"))) static void split_up(const int32_t* h, const int32_t* q, int32_t* out,
                                                                uint32_t ins)
 {
+#if defined(__mips__)
+    fa_hbs_up7(h, q, out, ins);
+#else
     for (uint32_t i = 0; i < ins; i++, q += 2, out += 4) {
         int64_t acc = 0;
         for (int j = 0; j <= kSplitK; j++)
@@ -1742,6 +1897,7 @@ __attribute__((section(".text.fa_eqs"))) static void split_up(const int32_t* h, 
         out[0] = int32_t((acc + (int64_t(1) << 29)) >> 30);
         out[2] = q[2 * (kSplitK + 1)];
     }
+#endif
 }
 
 __attribute__((section(".text.fa_eqs"))) static void split_run(const EqSplit& sp, EqState& st, EqSplitState& ss,

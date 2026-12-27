@@ -1179,6 +1179,7 @@ public:
             return -1;
     }
     void shot_back(int64_t now) { user_back(now); }
+    uint32_t shot_read_pictures() const { return read_.pictures(); }
     void shot_style_more(bool song, int64_t now)
     {
         style::Verbs v;

@@ -184,6 +184,7 @@ public:
     void resume(uint32_t spine, uint32_t src);
     bool spot(uint32_t& spine, uint32_t& src) const;
     uint64_t key() const { return src_->key(); }
+    uint32_t pictures() const { return laid(shown_) ? src_->laid(shown_).pics : 0; }
     int toc_row(int pressed) const;
     void toc_pages(std::vector<uint32_t>& out) const;
     uint32_t toc_rev() const { return toc_rev_; }

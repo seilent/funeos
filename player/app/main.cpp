@@ -6903,7 +6903,8 @@ std::string fonts_dir();
     bool style_books = kind == "style" && f.size() > 1 && f[1] == "audiobooks";
     bool shelf_books =
         kind == "reader" && f.size() > 2 &&
-        (f[2] == "grid" || f[2] == "contents" || f[2] == "booksheet" || f[2].compare(0, 4, "rail") == 0);
+        (f[2] == "grid" || f[2] == "contents" || f[2] == "booksheet" || f[2] == "sheet" || f[2] == "sheetcontents" ||
+         f[2].compare(0, 4, "rail") == 0);
     if ((kind == "bookkeys" || kind == "bookpage" || kind == "bookhist" || kind == "bookhome" || jump_books ||
          style_books || shelf_books) &&
         !shot_books(dirs.root, dirs.data, many, book_names, book_kana, shot_prefs.get().books)) {
@@ -9448,6 +9449,10 @@ std::string fonts_dir();
                             false, true});
         int at = 2000;
         fx w = canvas_w(), h = canvas_h();
+        auto rest = [&acts, settle](std::initializer_list<int> when) {
+            for (int t : when)
+                acts.push_back({t, settle, false, true});
+        };
         acts.push_back({at - 100, settle});
         if (how == "railgrid" || how == "railcontents" || how == "railread" || how == "railsheet") {
             if (!board::kStyleUi || !snap) {
@@ -9484,8 +9489,7 @@ std::string fonts_dir();
             }
             if (how == "railread" || how == "railsheet") {
                 touch(at, 0);
-                acts.push_back({at + 100, settle});
-                acts.push_back({at + 1500, settle});
+                rest({at + 100, at + 300, at + 700, at + 1500});
                 at += 1600;
             }
             if (how == "railsheet") {
@@ -9516,25 +9520,53 @@ std::string fonts_dir();
                 key(at, Ev::KnobSelect);
                 acts.push_back({at + 900, settle});
                 at += 1000;
-            } else if (how == "booksheet") {
+            } else if (how != "grid") {
                 acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
                 at += 800;
+            }
+            if (how == "sheet" || how == "sheetcontents") {
+                key(at, Ev::KnobSelect);
+                rest({at + 100, at + 300, at + 700, at + 1500});
+                at += 1600;
+                acts.push_back({at, [&app, w, h](int t) { app.event({Ev::TouchDown, t, w / 2, h / 2}, t); }});
+                at += (tok::input_keyHoldMs >> kFxBits) + 100;
+                acts.push_back({at, [&app, w, h](int t) { app.event({Ev::TouchUp, t, w / 2, h / 2}, t); }});
+                at += 1000;
+            }
+            if (how == "sheetcontents") {
+                at = knob(at, 1) + 120;
+                key(at, Ev::KnobSelect);
+                rest({at + 100, at + 300, at + 700, at + 1500, at + 2400});
+                at += 2600;
             }
         } else if (how == "chrome") {
             tap(at, w / 2, h / 2);
             acts.push_back({at + 60, settle});
             at += 500;
-        } else if (how == "sheet") {
-            acts.push_back({at, [&app, w, h](int t) { app.event({Ev::TouchDown, t, w / 2, h / 2}, t); }});
-            at += (tok::input_keyHoldMs >> kFxBits) + 100;
-            acts.push_back({at, [&app, w, h](int t) { app.event({Ev::TouchUp, t, w / 2, h / 2}, t); }});
-            at += 1000;
         } else if (how == "turn" || how == "turns") {
             for (int i = 0, n = how == "turns" ? 3 : 1; i < n; i++) {
                 tap(at, w / 6, h / 2);
                 acts.push_back({at + 60, settle});
                 at += 1000;
             }
+        } else if (how == "picture" || how == "inline") {
+            auto left = std::make_shared<int>(how == "inline" ? 2 : 1);
+            for (int i = 0; i < 40; i++) {
+                acts.push_back({at, [&app, left](int t) {
+                                    if (*left && app.shot_read_pictures() && --*left == 0)
+                                        return;
+                                    if (*left)
+                                        app.event({Ev::Next, t}, t);
+                                }});
+                acts.push_back({at + 60, settle});
+                at += 300;
+            }
+            acts.push_back({at, [&broken, left](int) {
+                                if (*left) {
+                                    fprintf(stderr, "funeos: shot reader: no page with a picture in 40 turns\n");
+                                    broken = true;
+                                }
+                            }});
         } else if (how == "resume") {
             for (int i = 0; i < 5; i++) {
                 acts.push_back({at, [&app](int t) { app.event({Ev::Next, t}, t); }});
@@ -9556,8 +9588,8 @@ std::string fonts_dir();
             at += 500;
         } else if (how != "page") {
             fprintf(stderr,
-                    "funeos: FUNEOS_SHOT_SCREEN reader:MS:page|chrome|sheet|turn|turns|resume|grid|contents|"
-                    "booksheet|railgrid|railcontents|railread|railsheet, not %s\n",
+                    "funeos: FUNEOS_SHOT_SCREEN reader:MS:page|chrome|sheet|sheetcontents|turn|turns|resume|picture|"
+                    "inline|grid|contents|booksheet|railgrid|railcontents|railread|railsheet, not %s\n",
                     how.c_str());
             return 2;
         }

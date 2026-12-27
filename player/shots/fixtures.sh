@@ -1048,8 +1048,9 @@ def para(i):
     return ('<p>%s、<ruby>明日<rt>あした</rt></ruby>%sの<ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>を%s12月に2026年の%s。</p>'
             % (run(fill, i * 11, 14, 1), run(kana, i * 7, 18, 5), run(fill, i * 5, 10, 3), run(kana, i * 3, 12, 7)))
 
-def chapter(title, at):
-    return head + xhtml % (title, '<h1>%s</h1>' % title + ''.join(para(at + i) for i in range(6)))
+def chapter(title, at, mid=''):
+    return head + xhtml % (title, '<h1>%s</h1>' % title + ''.join(para(at + i) for i in range(3)) + mid +
+                           ''.join(para(at + i) for i in range(3, 6)))
 
 illust = head + (
     '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ja"><head><title>絵</title>'
@@ -1069,6 +1070,7 @@ opf = head + (
     '<item id="css" href="style.css" media-type="text/css"/>'
     '<item id="cover" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/>'
     '<item id="fig" href="fig.jpg" media-type="image/jpeg"/>'
+    '<item id="in" href="in.jpg" media-type="image/jpeg"/>'
     '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>'
     '<item id="illust" href="illust.xhtml" media-type="application/xhtml+xml" properties="svg"/>'
     '<item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/></manifest>'
@@ -1094,9 +1096,10 @@ with zipfile.ZipFile(dst, 'w') as z:
     add(z, 'OEBPS/style.css', css.encode())
     add(z, 'OEBPS/c1.xhtml', chapter('一', 0).encode())
     add(z, 'OEBPS/illust.xhtml', illust.encode())
-    add(z, 'OEBPS/c2.xhtml', chapter('二', 6).encode())
+    add(z, 'OEBPS/c2.xhtml', chapter('二', 6, '<p><img src="in.jpg" alt=""/></p>').encode())
     add(z, 'OEBPS/cover.jpg', open(cover, 'rb').read(), True)
     add(z, 'OEBPS/fig.jpg', open(fig, 'rb').read(), True)
+    add(z, 'OEBPS/in.jpg', open(cover, 'rb').read())
 PY
 
 cd /

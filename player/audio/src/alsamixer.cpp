@@ -2,10 +2,13 @@
 #include "engine.h"
 #include "thread.h"
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <tinyalsa/asoundlib.h>
+#include <unistd.h>
 #include "codectab.h"
 
 namespace fa {
@@ -249,6 +252,19 @@ bool AlsaMixer::set_filter(int value)
 {
     if (!fd::board::kPcmCleared)
         return false;
+    if constexpr (*fd::board::kFilterFile != '\0') {
+        if (value < 0 || size_t(value) >= fd::board::kFilterWords.size())
+            return false;
+        const char* word = fd::board::kFilterWords[size_t(value)];
+        int f = ::open((table_root_ + fd::board::kFilterFile).c_str(), O_WRONLY | O_CLOEXEC);
+        ssize_t n = f < 0 ? -1 : ::write(f, word, strlen(word));
+        int e = n < 0 ? errno : n == ssize_t(strlen(word)) ? 0 : EIO;
+        if (f >= 0)
+            ::close(f);
+        if (e)
+            fprintf(stderr, "funeos: digital filter %s not written: %s\n", word, strerror(e));
+        return !e;
+    }
     return filter_ && mixer_ctl_set_value(filter_, 0, value) == 0;
 }
 

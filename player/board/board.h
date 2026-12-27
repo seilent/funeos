@@ -58,7 +58,6 @@ static_assert(fd::board::kMemFloorKb >= 0 && fd::board::kMemFloorKb < fd::board:
 namespace fd::board {
 constexpr bool kSwapKeys = kKeyPrev >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
 constexpr bool kFourthKey = kKeyPrev < 0 && kKeyPlay >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
-constexpr bool kFilterRow = *kCtlFilter || kNumidFilter > 0 || kFilterStage;
 constexpr bool kRoomByFree = kMemFloorKb > 0 && kMem.gate_total_kb >= 131072;
 namespace dflt {
 constexpr bool kMemfd = true;
@@ -123,12 +122,17 @@ constexpr const char* kWakeKeyDev = "";
 constexpr uint32_t kWakeKeyLine = 0;
 constexpr const char* kUsbRoleRead = "";
 constexpr const char* kUsbRoleSet = "";
+constexpr const char* kFilterFile = "";
+constexpr std::array<const char*, 0> kFilterWords{};
 }
 using namespace dflt;
 constexpr bool kChargeLimit = *kAxpReg || *board::kChargeCare;
+constexpr bool kFilterRow = *kCtlFilter || kNumidFilter > 0 || kFilterStage || *board::kFilterFile;
 constexpr bool kHasHold = *kHoldSwitch || kHoldKey >= 0 || board::kHoldSwCode >= 0;
 constexpr bool kImageNotice =
     (kUpdateKind == UpdateKind::None || kUpdateKind == UpdateKind::NwRec) && *kUpdateFile != '\0';
+static_assert(!*board::kFilterFile || board::kFilterWords.size() == sizeof kFilters / sizeof *kFilters,
+              "a filter file has a word for each filter");
 static_assert(kExecveat || !board::kMemfd, "a kernel with no execveat is not counted on for a sealed memfd");
 }
 

@@ -89,6 +89,9 @@ constexpr const char* kCtlPort = "Output Select";
 constexpr const char* kCodecKernel = "";
 constexpr CodecTable kCodecTables[] = {{"", "", 0}};
 constexpr const char* kCtlFilter = "";
+constexpr const char* kFilterFile = "/sys/devices/platform/sa_sound_setting/digital_filter";
+constexpr std::array<const char*, 4> kFilterWords{"fast_rolloff_low_latency", "fast_rolloff_phase_compensated",
+                                                  "slow_rolloff_low_latency", "slow_rolloff_phase_compensated"};
 constexpr const char* kCtlDop = "";
 constexpr const char* kCtlDre = "";
 constexpr const char* kCtlNos = "";

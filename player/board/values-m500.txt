@@ -91,6 +91,8 @@ trait kCtlPort "Output Select"
 trait kCodecKernel ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter ""
+trait kFilterFile "/sys/devices/platform/sa_sound_setting/digital_filter"
+trait kFilterWords {"fast_rolloff_low_latency","fast_rolloff_phase_compensated","slow_rolloff_low_latency","slow_rolloff_phase_compensated"}
 trait kCtlDop ""
 trait kCtlDre ""
 trait kCtlNos ""
@@ -437,7 +439,7 @@ trait kWebNoNet 1
 trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 1
 trait kFourthKey 0
-trait kFilterRow 0
+trait kFilterRow 1
 trait kFilterStage 0
 trait kFilterCost 0
 trait kChargeLimit 0

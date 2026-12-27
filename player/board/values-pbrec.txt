@@ -85,6 +85,8 @@ trait kCtlPort ""
 trait kCodecKernel ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter ""
+trait kFilterFile ""
+trait kFilterWords {}
 trait kCtlDop ""
 trait kCtlDre ""
 trait kCtlNos ""

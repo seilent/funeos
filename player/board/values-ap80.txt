@@ -88,6 +88,8 @@ trait kCtlPort "Output Port Switch"
 trait kCodecKernel ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter "Digital Filter"
+trait kFilterFile ""
+trait kFilterWords {}
 trait kCtlDop ""
 trait kCtlDre ""
 trait kCtlNos ""

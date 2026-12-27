@@ -246,7 +246,7 @@ helpers() {
             die "$a/$board_outdir/$gldir/funeos-gl is not the funeos-gl the helpers build of $a's tree writes"
     fi
     (
-        local p r t d ps bs n rh gh only own= all=() keep=() miss=() differ=() other=() alwd=() tl=() img=() skip=("${excl[@]}" etc/funeos/build)
+        local p r t d ps bs n rh gh only root fmt=0 own= all=() keep=() miss=() differ=() other=() alwd=() tl=() img=() packed=() skip=("${excl[@]}" etc/funeos/build)
         ht=$(mktemp -d "$a/work/out/.pl-helpers.XXXXXX")
         trap '[[ -z $rec ]] || { writes && : > "$pd/rec-done"; } || echo "pl-sign: the writes record $rec is not whole" >&2
             mountpoint -q "$ht/iso" && sudo -n umount "$ht/iso"
@@ -303,7 +303,8 @@ helpers() {
                     d=differs
                     ! cmp -s "$p" "$ht/menu.bin" || d="is the same"
                     rm -f "${p:?}" && install -m 755 "$ht/menu.bin" "$p" || die "$t of $r of $pinf does not copy to $p"
-                    rm -f "$ht/menu.cpio" "$ht/menu.bin"
+                    rm -f "$ht/menu.bin"
+                    packed+=("$ht/menu.cpio")
                     echo "pl-sign: helpers check: $t of $a $d and is not compared, the package leaves the one of $pin in" \
                         "its $r" >&2
                 fi
@@ -375,25 +376,34 @@ helpers() {
                 alwd+=("$p")
                 continue
             fi
-            r=$(awk 'FILENAME == ARGV[1] {if (!($1 in w)) o[++n] = $1; w[$1] = $2; next}
-                !($1 in w) && !($1 in g) {o[++n] = $1}
-                {g[$1] = $2}
-                END {for (i = 1; i <= n; i++) {k = o[i]; x = (k in w) ? k " " w[k] : "no " k; y = (k in g) ? g[k] : "no " k
-                    if (!(k in w) || !(k in g) || w[k] != g[k]) print x ", the build has " y}}' "$ht/rn/$p" "$ht/$gen/$p")
-            while read -r t; do
-                echo "pl-sign: $p of $a is not $pin's: $t" >&2
-            done <<< "${r:-the same rows in other bytes}"
+            root=$ht/rn
+            if [[ $kind == V1Ota ]]; then
+                root=$ht/whole
+                unsquashfs -q -n -d "$root" "$rfs" > /dev/null 2>&1 || true
+                [[ -d $root ]] && find "$root" -type d ! -perm -700 -exec chmod u+rwx {} \; &&
+                    n=$(unsquashfs -lln "$rfs" | awk '/^-/ {n++} END {print n + 0}') &&
+                    [[ $n -gt 0 && $(find "$root" -type f -printf x | wc -c) == "$n" ]] ||
+                    die "the rootfs of $pinf does not unpack whole"
+            fi
+            r=0
+            t=$(python3 -I "$repo/build/sign/plformats.py" "$ht/rn/$p" "$ht/$gen/$p" "$root" "${packed[@]}") || r=$?
+            ((r <= 1)) || die "plformats.py fails on $p of $a"
+            while read -r n t; do
+                [[ -n $n ]] || continue
+                [[ $n == adds ]] && echo "pl-sign: $p of $a adds $t" >&2 || echo "pl-sign: $p of $a is not $pin's: $t" >&2
+            done <<< "$t"
+            ((r)) || fmt=1
         done
         ((${#other[@]} == 0)) || die "not byte equal to the rootfs of $pinf: ${other[*]} (content)"
         for p in "${!alw[@]}"; do
             [[ " ${alwd[*]} " == *" $p "* ]] ||
                 die "$allowf:${alw[$p]##* } allows $p for $board $pin $hver, and the compare finds no such difference"
         done
-        ((${#differ[@]} == ${#alwd[@]})) || exit 1
+        ((${#differ[@]} == ${#alwd[@]} + fmt)) || exit 1
         [[ $kind != Sidecar || $sr_part != ubi ]] ||
             own=", nor UPDATE.TXT but its rootfs md5, the owners and the modes of the directories, by the container image ${pimg//$'\n'/ }"
         [[ $uk != RkRec ]] || own+=", nor usr/bin/funeos-rescue in usr/libexec/funeos-writer/ramdisk.img"
-        echo "pl-sign: helpers check: the $((${#keep[@]} - ${#alwd[@]})) files of $a's $what byte equal to the rootfs of $pin," \
+        echo "pl-sign: helpers check: the $((${#keep[@]} - ${#alwd[@]} - fmt)) files of $a's $what byte equal to the rootfs of $pin," \
             "${alwd[*]:+${alwd[*]} at the sha256 pairs $allowf lists, }the package's ${excl[*]}, etc/funeos/build and the image's" \
             "tools ${img[*]} not compared$own${rec:+, its writes in $rec}" >&2
     ) || die "the helpers check refuses $board: it wants every file of $a's $what but the package's files and" \

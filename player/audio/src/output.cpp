@@ -1567,6 +1567,9 @@ void Engine::output_loop()
     };
 
     auto want_long = [&]() { return fd::board::kLpaLong && long_want_.load(std::memory_order_relaxed); };
+    auto plays_on = [&](const PcmFormat& f) {
+        return one_stream(fmt, f) && (!*fd::board::kPcmName || info.format != OutFormat::S16 || f.bits <= 16);
+    };
     auto can_long = [&](const PcmFormat& f) {
         if (!fd::board::kLpaLong || (f.pad & (kLiveFlag | kDopFlag)) || mix_scope() || !sink_->lpa())
             return false;
@@ -4369,7 +4372,7 @@ void Engine::output_loop()
     };
     auto mx_lead = [&](int32_t* out, uint32_t len, bool cut) {
         const RecHeader* h = ring_.peek();
-        if (!h || h->kind != REC_DATA || dead(h->gen) != cut || !joinable(fmt, h->fmt) || consumed >= h->frames)
+        if (!h || h->kind != REC_DATA || dead(h->gen) != cut || !plays_on(h->fmt) || consumed >= h->frames)
             return 0u;
         uint32_t ch = info.channels, left = h->frames - consumed;
         const uint8_t* src = rec_payload(h) + size_t(consumed) * frame_bytes(h->fmt);
@@ -5295,7 +5298,7 @@ void Engine::output_loop()
         bool restage = fd::board::kHybrid && user_flush && !live && stage_for(r->fmt) != ratio;
         if (warm_due) {
             warm_due = false;
-            bool join = open && want_live == live && joinable(fmt, r->fmt) && !restage;
+            bool join = open && want_live == live && plays_on(r->fmt) && !restage;
             if (join)
                 arm_fade();
             if (open && debug_.load(std::memory_order_relaxed)) {
@@ -5305,9 +5308,9 @@ void Engine::output_loop()
                     warm_line(false);
             }
         }
-        if (open && lng && !joinable(fmt, r->fmt) && lp_drain())
+        if (open && lng && !plays_on(r->fmt) && lp_drain())
             continue;
-        if (open && want_live == live && !live && (!joinable(fmt, r->fmt) || restage)) {
+        if (open && want_live == live && !live && (!plays_on(r->fmt) || restage)) {
             SinkInfo si = info;
             if constexpr (fd::board::kHybrid)
                 if (mx_.joined)
@@ -5362,7 +5365,7 @@ void Engine::output_loop()
                 reopen_from = drain_end;
                 continue;
             }
-        } else if (open && (want_live != live || !joinable(fmt, r->fmt))) {
+        } else if (open && (want_live != live || !plays_on(r->fmt))) {
             if constexpr (fd::board::kHybrid)
                 if (mx_.joined)
                     mx_prep();
@@ -5372,6 +5375,10 @@ void Engine::output_loop()
             }
             reopen_from = drain_end;
             continue;
+        }
+        if (open) {
+            fmt.bytes = r->fmt.bytes;
+            fmt.bits = *fd::board::kPcmName ? std::max(fmt.bits, r->fmt.bits) : r->fmt.bits;
         }
         if constexpr (fd::board::kHybrid) {
             if (mx_.pcm_live && open && !want_live) {

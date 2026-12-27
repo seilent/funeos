@@ -57,7 +57,12 @@ struct UsbEvent {
 class Usb {
 public:
     Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops, Mtp* mtp = nullptr);
-    void set_online(int v) { online_ = v; }
+    void set_online(int v)
+    {
+        if (enable_failed_ && online_ == 0 && v == 1)
+            tries_ = 0;
+        online_ = v;
+    }
     bool at_rest(int online) const;
     void set_dac_in(bool in) { dac_in_ = in; }
     bool set_host(bool on);
@@ -119,6 +124,7 @@ private:
     void apply();
     bool job_holds() const { return hold_ && hold_(); }
     bool gadget_ready() const;
+    bool live() const;
     std::string read_state(bool* up = nullptr) const;
     std::string udc_name() const;
     std::string udc_name(const std::string& name) const;
@@ -200,6 +206,7 @@ private:
     bool names_ = false, inquiry_noted_ = false;
     int fb_written_ = -1;
     int tries_ = 0, watch_ = 0;
+    bool enable_failed_ = false;
     int64_t stuck_ms_ = -1, switch_at_ = -1;
     bool stuck_done_ = false;
     bool debug_ = true, want_debug_ = true, held_ = false, off_pending_ = false, adb_off_ = false;

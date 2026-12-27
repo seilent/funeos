@@ -214,6 +214,11 @@ bool Usb::gadget_ready() const
 
 bool Usb::bound() const { return !trim(read_small(p_.gadget + "/UDC")).empty(); }
 
+bool Usb::live() const
+{
+    return board::kernel().gadget == board::Gadget::AndroidUsb ? !enable_failed_ : bound();
+}
+
 bool Usb::cable_waits() const
 {
     return board::kernel().gadget == board::Gadget::Configfs && switch_failed_ && online_ != 1;
@@ -1292,6 +1297,7 @@ int Usb::write_functions(UsbMode to, bool adb, bool cls)
     if (!e && board::kUsbMaxPowerByMode)
         e = m = ops_.put(p_.gadget + "/MaxPower", mw);
     int f = ops_.put(p_.gadget + "/enable", "1");
+    enable_failed_ = f != 0;
     if (m && f)
         fprintf(stderr, "funeos: usb functions %s, max power %s and enable 1 not written\n", functions, mw);
     else if (m)
@@ -1438,18 +1444,14 @@ void Usb::gadget(UsbMode to, bool cls)
 {
     tried_mode_ = to;
     if (board::kernel().gadget != board::Gadget::Configfs) {
+        const char* functions = functions_of(to, !board::kAdbToggle || debug_);
         if (int e = write_set(to, !board::kAdbToggle || debug_, cls)) {
-            fprintf(stderr, "funeos: usb switch to %s failed\n", functions_of(to, !board::kAdbToggle || debug_));
-            failed_ = failed_ || to == UsbMode::Audio;
-            tries_ = kSonyUac && to == UsbMode::Audio ? 2 : tries_;
+            fprintf(stderr, "funeos: usb switch to %s failed\n", functions);
+            switch_record("switch " + std::string(functions) + " " + std::to_string(e));
+            tries_ = 2;
             storage_failed_ = storage_failed_ || to == UsbMode::Storage;
-            if (to == UsbMode::Web) {
-                tries_ = 2;
-                switch_failed_ = true;
-                current_ = current();
-                fail_record(p_.fail, "usb", "switch " + std::string(functions_of(to, !board::kAdbToggle || debug_)) + " " +
-                                                std::to_string(e));
-            }
+            current_ = current();
+            switch_state(to, "switch failed", false);
         } else if (to == UsbMode::Storage) {
             storage_failed_ = false;
         }
@@ -1485,7 +1487,8 @@ void Usb::switch_record(const std::string& what)
 void Usb::switch_state(UsbMode to, const std::string& why, bool watched)
 {
     switch_failed_ = true;
-    bool store = to == UsbMode::Storage && !(bound() && current() == UsbMode::Storage) &&
+    bool away = board::kernel().gadget == board::Gadget::AndroidUsb && online_ == 0;
+    bool store = to == UsbMode::Storage && !away && !(live() && current() == UsbMode::Storage) &&
                  (!watched || answer() == "storage");
     if (to == UsbMode::Audio) {
         failed_ = true;
@@ -1514,8 +1517,10 @@ void Usb::apply()
     }
     current_ = current();
     UsbMode want = target();
-    if (want == UsbMode::Mtp || current_ == UsbMode::Mtp)
+    if (want == UsbMode::Mtp || current_ == UsbMode::Mtp) {
+        switch_failed_ = switch_failed_ && !(want == current_ && live());
         return;
+    }
     std::string c = trim(read_small(p_.gadget + "/bDeviceClass"));
     bool cls_ok = strtol(c.c_str(), nullptr, 0) == (want == UsbMode::Audio || want == UsbMode::Web ? 239 : 0);
     int mp = board::kUsbMaxPowerByMode ? atoi(trim(read_small(p_.gadget + "/MaxPower")).c_str()) : 0;
@@ -1523,7 +1528,7 @@ void Usb::apply()
     bool held = board::kernel().gadget == board::Gadget::Configfs && !bound();
     bool waits = cable_waits();
     bool match = !debug_ && want == UsbMode::Charge ? current_ == UsbMode::Storage : current_ == want;
-    bool same = match && !held;
+    bool same = match && !held && (!enable_failed_ || adb_pid_ > 0);
     if (match && held && !watch_ && tries_ == 0 && !waits) {
         fprintf(stderr, "funeos: usb udc found unbound, %s\n", functions_of(want, debug_));
         switch_record(std::string("udc found unbound ") + functions_of(want, debug_));
@@ -1533,11 +1538,11 @@ void Usb::apply()
     if (!change) {
         if (held) {
             tries_ = std::max(tries_, 1);
-        } else if (whole) {
+        } else if (whole && (!switch_failed_ || live())) {
             tries_ = 0;
             switch_failed_ = false;
         }
-        failed_ = failed_ && want != UsbMode::Audio;
+        failed_ = failed_ && (want != UsbMode::Audio || (switch_failed_ && !live()));
         names();
         return;
     }

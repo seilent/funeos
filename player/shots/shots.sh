@@ -104,7 +104,14 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     history:500 history:500:3 history:500:3:play history:500:empty history:500:empty:new history:150:t5 history:500:new history:500:new:play history:500:sheet
     hub:500:empty:artists hub:500:empty:albums hub:500:empty:songs hub:500:empty:genres hub:500:empty:folders hub:500:booksonly
     queue:500:empty
-    plview:500:empty plview:500:head:ja plview:500:head:ar plview:500:head:th plview:500:head:en eq:500
+    plview:500:empty plview:500:head:ja plview:500:head:ar plview:500:head:th plview:500:head:thlow plview:500:head:thtwo plview:500:head:en
+    plview:100:head:thtwo:back plview:200:head:thtwo:back
+    plview:500:head:thdot plview:500:head:dots
+    plview:60:@ผู้หญิง plview:130:@ผู้หญิง plview:200:@ผู้หญิง plview:270:@ผู้หญิง plview:340:@ผู้หญิง plview:410:@ผู้หญิง plview:480:@ผู้หญิง
+    plview:60:@ผู้หญิง:back plview:130:@ผู้หญิง:back plview:200:@ผู้หญิง:back plview:270:@ผู้หญิง:back
+    plview:60:@mr.sora_vol.2,_re plview:130:@mr.sora_vol.2,_re plview:200:@mr.sora_vol.2,_re plview:270:@mr.sora_vol.2,_re plview:340:@mr.sora_vol.2,_re plview:410:@mr.sora_vol.2,_re plview:480:@mr.sora_vol.2,_re
+    plview:60:@mr.sora_vol.2,_re:back plview:130:@mr.sora_vol.2,_re:back plview:200:@mr.sora_vol.2,_re:back plview:270:@mr.sora_vol.2,_re:back
+    eq:500
     eq:500:custom eq:500:pick eq:500:modepick eq:500:band eq:500:type eq:500:typestep eq:500:edit eq:500:fieldedit eq:500:file eq:150:t5 eq:500:graphic eq:500:gband
     eq:500:gtop eq:500:gpreset eq:500:bands eq:500:addband eq:500:fullbands eq:500:save eq:500:saved eq:500:delete eq:500:kept eq:500:keptao eq:500:keptlist eq:500:gkept eq:500:full
     eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eq:500:import eq:500:importfound eq:500:importing eq:500:imported

@@ -2019,9 +2019,15 @@ void Fonts::ink_rows(const TextStyle& st, const char* s, int& top, int& bottom)
     bottom = b;
 }
 
-bool Fonts::ink_top64(const TextStyle& st, std::string_view s, int px, int& top64)
+bool Fonts::ink_reach64(const TextStyle& st, std::string_view s, int px, int& top64, int& low64)
 {
-    top64 = 0;
+    top64 = low64 = 0;
+    int tail64 = 0;
+    auto low = [&](bool mark, bool ranged, int v) {
+        low64 = mark ? std::max(low64, v) : low64;
+        tail64 = ranged ? std::max(tail64, v) : tail64;
+    };
+    auto whole = [&] { low64 = low64 > st.ink_low * 64 ? std::max(low64, tail64) : low64; };
     TextStyle q = st;
     q.ink_cap = 0;
     q.px = px;
@@ -2044,9 +2050,12 @@ bool Fonts::ink_top64(const TextStyle& st, std::string_view s, int px, int& top6
             const TextLayout::G& g = l->g[(size_t)order_[k]];
             Face& f = face(g.face);
             int u = upem_at(f, px), dx = f.ranged ? rpx64(g.dx, px, u) : 0, dy = f.ranged ? rpx64(g.dy, px, u) : 0;
-            if (box(f, (int)g.gid) && shown(x64 + at_[k].first + dx, u))
-                top64 = std::max(top64, scale64(bx[3], px, u) + dy + rise_at(f, px));
+            if (!box(f, (int)g.gid) || !shown(x64 + at_[k].first + dx, u))
+                continue;
+            top64 = std::max(top64, scale64(bx[3], px, u) + dy + rise_at(f, px));
+            low(!g.adv, f.ranged && !f.joined, -(scale64(bx[1], px, u) + dy + rise_at(f, px)));
         }
+        whole();
         return l->complete;
     }
     bool ok = true;
@@ -2074,20 +2083,23 @@ bool Fonts::ink_top64(const TextStyle& st, std::string_view s, int px, int& top6
             pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), px, u);
         if (!over && u != f.upem_raw)
             pen = round64(pen);
-        if (box(f, gid) && shown(x64 + pen, u))
+        if (box(f, gid) && shown(x64 + pen, u)) {
             top64 = std::max(top64, scale64(bx[3], px, u) + rise_at(f, px));
+            low(!adv, f.ranged && !f.joined, -(scale64(bx[1], px, u) + rise_at(f, px)));
+        }
         pen += step;
         prev_face = fi;
         if (!over)
             prev_gid = gid;
     }
+    whole();
     return ok;
 }
 
 TextStyle Fonts::capped(const TextStyle& st, std::string_view s)
 {
     TextStyle o = st;
-    o.ink_cap = o.ink_x64 = o.ink_room = 0;
+    o.ink_cap = o.ink_x64 = o.ink_room = o.ink_low = o.lift = 0;
     bool letter = false;
     for (const char *p = s.data(), *e = p + s.size(); p < e;) {
         uint32_t c = utf8_next(p, e);
@@ -2100,32 +2112,40 @@ TextStyle Fonts::capped(const TextStyle& st, std::string_view s)
     uint64_t salt = ((uint64_t)st.px << 40) ^ ((uint64_t)(uint32_t)st.ink_cap << 20) ^ ((uint64_t)st.weight << 12) ^
                     ((uint64_t)st.tcase << 8) ^ ((uint64_t)st.tabular << 2) ^ ((uint64_t)st.saver << 1) ^
                     (uint64_t)st.serif;
-    uint64_t room[2] = {((uint64_t)(uint32_t)st.ink_x64 << 32) | (uint32_t)st.ink_room, (uint32_t)st.track64};
+    uint64_t room[2] = {((uint64_t)(uint32_t)st.ink_x64 << 32) | (uint32_t)st.ink_room,
+                        ((uint64_t)(uint32_t)st.ink_low << 32) | (uint32_t)st.track64};
     uint64_t key = hash64(s, hash64({(const char*)room, sizeof room}, salt)) | 1;
     CapFit& at = cap_fits_[(size_t)(key % kCapFits)];
     if (at.key == key) {
         o.px = at.px;
+        o.lift = at.lift;
         o.track64 = (int)((int64_t)st.track64 * at.px / st.px);
         return o;
     }
-    int cap64 = st.ink_cap * 64, top64 = 0;
-    bool ok = ink_top64(st, s, st.px, top64);
+    int cap64 = st.ink_cap * 64, foot64 = st.ink_low * 64, top64 = 0, low64 = 0;
+    auto lift = [&] { return std::max(0, (low64 - foot64 + 63) >> 6); };
+    auto fits = [&] { return top64 + lift() * 64 <= cap64; };
+    bool ok = ink_reach64(st, s, st.px, top64, low64);
     int p = st.px;
-    if (top64 > cap64) {
-        p = std::max(1, (int)((int64_t)st.px * cap64 / top64));
-        ok = ink_top64(st, s, p, top64) && ok;
-        while (p > 1 && top64 > cap64) {
+    if (!fits()) {
+        p = std::max(1, (int)((int64_t)st.px * cap64 / std::max(top64, cap64)));
+        if (low64 > foot64)
+            p = std::min(p, std::max(1, (int)((int64_t)st.px * (cap64 + foot64) / (top64 + low64))));
+        ok = ink_reach64(st, s, p, top64, low64) && ok;
+        while (p > 1 && !fits()) {
             p--;
-            ok = ink_top64(st, s, p, top64) && ok;
+            ok = ink_reach64(st, s, p, top64, low64) && ok;
         }
-        int up = 0;
-        while (p < st.px && ink_top64(st, s, p + 1, up) && up <= cap64)
+        while (p < st.px && ink_reach64(st, s, p + 1, top64, low64) && fits())
             p++;
+        if (p < st.px)
+            ink_reach64(st, s, p, top64, low64);
     }
     o.px = p;
+    o.lift = lift();
     o.track64 = (int)((int64_t)st.track64 * p / st.px);
     if (ok)
-        at = {key, p};
+        at = {key, p, o.lift};
     return o;
 }
 

@@ -9746,6 +9746,7 @@ void App::style_swap(bool warm, int64_t now)
             press_warm(nullptr, 0);
             home_warm_.clear();
             qp_warm_on_ = rest_warm_on_ = rest_switch_on_ = rest_arrive_ = rest_warm_under_ = list_drag_on_ = false;
+            rest_free(rest_hold_, rest_hold_piv_);
             if (kPageOwn)
                 pg_free();
             pg_warm_on_ = np_under_on_ = np_ahead_on_ = kbd_warmed_ = subs_warm_on_ = alb_warm_on_ =
@@ -46496,6 +46497,7 @@ void App::gpu_lost()
     gpu_panel_.painted = false;
     under_drop("the gpu is lost");
 #endif
+    rest_free(rest_hold_, rest_hold_piv_);
     backend_.lost();
     page_redraw("gpu_lost");
 }
@@ -55104,8 +55106,7 @@ void App::move_start(MoveKind k, int64_t now)
     if (std::exchange(nav_held_, false))
         nav_apply(false);
 #endif
-    if (move_.live())
-        move_stop(true);
+    move_stop(true);
     if (!np_move(k) && !mv_.to_home && (mv_.from_home || mv_.to == PageId::Settings))
         opening(opening_of(mv_.to));
     if (!np_move(k))
@@ -55158,7 +55159,11 @@ void App::move_start(MoveKind k, int64_t now)
         ku = u;
         kw = w;
     };
-    rest_arrive(to_home || np_move(k) ? PageId::Np : to, now);
+    size_t depth = phase_ == Phase::HomeExit ? 1
+                   : popping_                ? stack_.size() - 1
+                   : replacing_              ? stack_.size()
+                                             : stack_.size() + 1;
+    rest_arrive(to_home || np_move(k) ? PageId::Np : to, depth, now);
     kstep("rest_arrive");
     m.leave_lit = !from_home && press_chrome_ && press_chrome_ == chrome_of(from) &&
                   press_chrome_->pressed() == Chrome::kHeader;
@@ -56189,6 +56194,7 @@ void App::leave_read(const char* where, int64_t at)
 
 void App::move_stop(bool next)
 {
+    rest_free(move_seq_);
     if (!move_.live())
         return;
     if (mv_.head_kept || mv_.head_full)
@@ -70808,6 +70814,11 @@ void App::page_rest(int64_t now)
     bool page = phase_ == Phase::Page && !stack_.empty() && rest_admits(id);
     if (rest_arrive_ && !move_.live())
         rest_arrive_ = false;
+    if (rest_hold_ && !rest_held(now)) {
+        if (!rest_hold_piv_)
+            fprintf(stderr, "funeos: move %u ended and kept the page layers, they are let go\n", rest_hold_);
+        rest_free(rest_hold_, rest_hold_piv_);
+    }
     if (list_run_ && !(page && rest_owns(id) && list_moving(id)))
         list_settle(page && rest_owns(id) && page_key(id) == rest_key_, now);
     if (page && (id != rest_id_ || stack_.size() != rest_depth_ || page_key(id) != rest_key_))
@@ -71089,14 +71100,10 @@ void App::rest_bind(PageId id, size_t depth, uint64_t key)
     list_look_ = rest_look_;
 }
 
-void App::rest_arrive(PageId id, int64_t now)
+void App::rest_arrive(PageId id, size_t depth, int64_t now)
 {
     const uint16_t ids[] = {kRestPage, kPageList};
     bool on = rest_admits(id) && rest_screen();
-    size_t depth = phase_ == Phase::HomeExit ? 1
-                   : popping_                ? stack_.size() - 1
-                   : replacing_              ? stack_.size()
-                                             : stack_.size() + 1;
     uint64_t key = page_key(id);
     if (on && (id != rest_id_ || depth != rest_depth_ || key != rest_key_)) {
         rest_bind(id, depth, key);
@@ -71105,6 +71112,35 @@ void App::rest_arrive(PageId id, int64_t now)
     }
     rest_arrive_ = on;
     backend_.warm_layers(WarmBy::PageArrive, fd::Warm::Ahead, &rest_src_, ids, on ? 2 : 0);
+}
+
+void App::rest_freeze(uint32_t seq, bool piv)
+{
+    const uint16_t ids[] = {kRestPage, kPageList};
+    rest_hold_ = seq;
+    rest_hold_piv_ = piv;
+    backend_.warm_layers(WarmBy::PageLeave, fd::Warm::Ahead, &rest_src_, ids, 2);
+}
+
+void App::rest_free(uint32_t seq, bool piv)
+{
+    if (!rest_hold_ || piv != rest_hold_piv_ || (int32_t)(rest_hold_ - seq) > 0)
+        return;
+    rest_hold_ = 0;
+    backend_.warm_layers(WarmBy::PageLeave, fd::Warm::Ahead, &rest_src_, nullptr, 0);
+}
+
+bool App::rest_held(int64_t now)
+{
+    if (!rest_hold_piv_)
+        return move_.live() && rest_hold_ == move_seq_;
+    bool on = false;
+    if (!stack_.empty())
+        with_pivot_page(top(), [&](auto& pg) {
+            const PivotMotion& m = pg.pivot_motion();
+            on = m.run() == rest_hold_ && m.active(now);
+        });
+    return on;
 }
 
 bool App::rest_bound() const
@@ -71167,6 +71203,8 @@ bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
         e.bind = PaintedBind::Strip;
         return true;
     }
+    if (a.rest_hold_ && (id == kRestPage || id == kPageList))
+        return false;
     if (id == kPageList) {
         ListGeom g;
         if (!a.rest_bound() || !app->list_geom(a.rest_id_, g))

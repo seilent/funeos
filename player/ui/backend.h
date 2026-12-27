@@ -63,7 +63,7 @@ enum class WarmBy : uint8_t {
     HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag,
     OvPage, StyleRest, StyleMove, Read, JumpAhead, Nav, Lift, HomeSubs, MovePrep, WordRest, MoveWords, AlbumArt, Pull,
     PanPress, KbAhead, Picker, OvRows, NpLyr, NpStatus, UnderParts, Power, SaverText, Pane,
-    SaverNp
+    PageLeave, SaverNp
 };
 
 enum class LateBy : uint8_t { Backdrop, Power };

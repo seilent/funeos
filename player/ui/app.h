@@ -8118,6 +8118,8 @@ private:
     uint32_t rest_ver_ = 1, rest_shown_ = 0, rest_gen_ = 0, rest_gens_ = 0;
     PageId rest_id_ = PageId::Np;
     size_t rest_depth_ = 0;
+    uint32_t rest_hold_ = 0;
+    bool rest_hold_piv_ = false;
     uint64_t rest_key_ = 0;
     int64_t rest_at_ = 0;
     struct ArtStamp {
@@ -8276,7 +8278,10 @@ private:
     void rest_say_shown(uint32_t v, int64_t now, const char* by, bool cpu) const;
     void page_rest(int64_t now);
     void rest_bind(PageId id, size_t depth, uint64_t key);
-    void rest_arrive(PageId id, int64_t now);
+    void rest_arrive(PageId id, size_t depth, int64_t now);
+    void rest_freeze(uint32_t seq, bool piv = false);
+    void rest_free(uint32_t seq, bool piv = false);
+    bool rest_held(int64_t now);
     bool rest_bound() const;
     bool rest_logged(uint32_t from, uint32_t to) const;
     void rest_art(PageId id);

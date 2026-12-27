@@ -1230,7 +1230,7 @@ private:
         bool lost = false, moved = false, uploads = false;
         uint32_t run = 0, post = 0, first = 0;
         bool post_stale = false, land = false, nostale_said = false, in_hold = false, rest = false, waited = false,
-             rest_said = false;
+             rest_said = false, long_said = false;
         bool end_posted = false;
         int posts = 0;
         int64_t lower = -1;

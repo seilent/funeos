@@ -2075,6 +2075,8 @@ template <class Fn> bool GlBackend::by_clock(int64_t row, Fn&& send, bool half)
     if (named_end_ < 0 || row <= 0)
         return false;
     int64_t end = std::exchange(warm_end_, named_end_);
+    if (copy_rate_[0].of(kGpuUpRate) > 4000000)
+        copy_rate_[0] = TickRate{};
     TickRate was = copy_rate_[0];
     bool done = false;
     while (!done) {
@@ -5498,12 +5500,22 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
         return Try::Slot;
     int64_t budget = std::max(tick_, hold_tick_) - ahead_used_, cap = tick_ - ahead_used_ - ups_.hook;
     ups_.room = on_time_room(p);
-    const int64_t at = prof::mono_ns(), end = post_end(at);
+    const int64_t at = prof::mono_ns();
+    int64_t end = post_end(at);
     const bool held = run_.in_hold && (!o.spare || start_held()),
                opens = !run_.in_hold && !o.spare && !run_.rest && run_.path == GpuPath::None,
                own = o.timed && run_.path != GpuPath::Cpu &&
                      (o.lead >= 0 || o.newest || (run_.path == GpuPath::Gpu && run_.first));
     ups_.left_ns = end < 0 ? -1 : std::max<int64_t>(end - at, 0);
+    constexpr int64_t kHoldLeastNs =
+        (kGpuUpTick + (int64_t)gl::kScreenSlotW * kGpuPageBand * (int64_t)sizeof(uint32_t)) * 1000000 / kGpuUpRate;
+    if (held && end >= 0 && end - at < kHoldLeastNs) {
+        end = p.gpu_vblank(at) - kGpuPostSlackNs;
+        end += end - at < kHoldLeastNs ? p.scan_period_ns() : 0;
+        if (log_info_on() && !std::exchange(run_.long_said, true))
+            log_info("funeos: gl hold %s: %lld us to the refresh, sent for %lld us\n", run_.label,
+                     (long long)ups_.left_ns / 1000, (long long)(end - at) / 1000);
+    }
     named_end_ = (held || opens || own) && end > at ? end : -1;
     ahead_end_ = o.timed && o.lead < 0 ? at + ups_.room * 1000000 / kGpuUpRate - kGpuPostSlackNs : -1;
     if (ahead_end_ <= at)

@@ -1006,6 +1006,11 @@ bool App::link_led_rows() const
     return false;
 }
 
+uint64_t App::link_through() const
+{
+    return marks_ ? hash64(marks_->through()) : 0;
+}
+
 std::string App::link_settings(int64_t now, bool web, LinkPages pages) const
 {
     bool rich = pages != LinkPages::None;
@@ -1044,6 +1049,11 @@ std::string App::link_settings(int64_t now, bool web, LinkPages pages) const
     if (board::kHasHold && pages == LinkPages::Hold)
         for (size_t i = 0; i < std::size(kHoldIds); i++)
             out += std::string(kHoldIds[i]) + (shown.hold_set & kHoldClasses[i].bits ? "=on\n" : "=off\n");
+    if (web) {
+        char b[32];
+        snprintf(b, sizeof b, "throughPick=%016llx\n", (unsigned long long)link_through());
+        out += b;
+    }
     return out;
 }
 

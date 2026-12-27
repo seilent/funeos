@@ -979,6 +979,7 @@ public:
     std::vector<LinkEqSlot> link_eq_slots() const;
     std::vector<uint8_t> link_band_types() const;
     uint32_t link_prefs_rev() const { return prefs_rev_; }
+    uint64_t link_through() const;
     int64_t link_wall() const { return wall_ ? wall_() : (int64_t)time(nullptr); }
     uint32_t link_eq_rev() const { return eqs_.rev(); }
     uint32_t link_eq_levels_rev() const { return eqs_.levels_rev(); }

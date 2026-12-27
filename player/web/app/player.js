@@ -112,7 +112,9 @@ export class Player {
     this.rg = 'off';
     this.level = 'off';
     this.mode = 'off';
+    this.pick = 'off';
     this.thru = null;
+    this.thruAsk = null;
     this.thruKey = null;
     this.thruStale = null;
     this.waitThru = false;
@@ -123,10 +125,7 @@ export class Player {
     app.on('WEB_REMOTE', (b) => this.remote(b));
     app.on('SETTINGS', (b) => {
       this.rg = setting(b.text, 'replaygain');
-      const mode = setting(b.text, 'playThrough');
-      if (mode !== this.mode)
-        this.thruKey = null;
-      this.mode = mode;
+      this.goOn(setting(b.text, 'playThrough'), setting(b.text, 'throughPick'));
       this.regain();
       const level = setting(b.text, 'normalization');
       if (level !== this.level) {
@@ -1012,6 +1011,34 @@ export class Player {
     this.waitThru = false;
   }
 
+  goOn(mode, pick) {
+    const same = mode === this.mode && (pick === this.pick || mode !== 'playlist');
+    this.mode = mode;
+    this.pick = pick;
+    if (same)
+      return;
+    this.thruKey = null;
+    this.thruStale = null;
+    if (!this.thru)
+      return;
+    this.thru.drop();
+    this.thru = null;
+    if (mode !== 'off')
+      this.thruAsk();
+    else
+      this.landed();
+  }
+
+  landed() {
+    if (this.waitThru && !this.thru) {
+      this.waitThru = false;
+      this.advance();
+      return;
+    }
+    this.prefetch();
+    this.changed();
+  }
+
   through() {
     const r = this.row();
     const want = MAX - (this.queue.length - this.at);
@@ -1022,14 +1049,15 @@ export class Player {
     const last = this.last();
     if (this.thruStale === revOf(this.app) + ' ' + last.first)
       return;
-    const mode = this.mode;
-    const held = this.queue.some((x) => x.origin === LIBRARY);
-    const more = mode === 'library' && last.origin === LIBRARY && last.lib !== undefined;
-    const from = more ? last.lib + 1 : 0;
     const ask = () => {
+      const mode = this.mode;
+      const held = this.queue.some((x) => x.origin === LIBRARY);
+      const more = mode === 'library' && last.origin === LIBRARY && last.lib !== undefined;
+      const from = more ? last.lib + 1 : 0;
       const sent = revOf(this.app);
+      const list = last.origin === PICK && last.pick !== this.pick ? '' : last.origin;
       const p = more ? new Pages(this.app, 'songs', '') :
-        new Pages(this.app, 'through', last.first + '\n' + last.origin + (held ? '\n' + LIBRARY : ''));
+        new Pages(this.app, 'through', last.first + '\n' + list + (held ? '\n' + LIBRARY : ''));
       this.thru = p;
       const off = p.on(() => {
         if (!p.held || this.thru !== p)
@@ -1082,6 +1110,7 @@ export class Player {
         this.changed();
       });
     };
+    this.thruAsk = ask;
     ask();
   }
 
@@ -1095,6 +1124,8 @@ export class Player {
       this.at -= cut;
     }
     const block = this.fresh(rows.slice(0, MAX - this.queue.length), from);
+    for (const r of block)
+      r.pick = this.pick;
     this.taken = null;
     this.queue.push(...(this.shuffle ? mix(block, 0) : block));
   }

@@ -515,6 +515,7 @@ private:
     struct RowBuild {
         std::vector<LinkPivot> schema, legacy;
         std::string schema_sig, legacy_sig, live, text;
+        uint64_t pick = 0;
         uint32_t schema_rev = 0, legacy_rev = 0, live_rev = 0, settings_rev = 0, gen = 0, prefs = 0, defs = 0;
         bool legacy_on = false, made = false, led = false;
     };

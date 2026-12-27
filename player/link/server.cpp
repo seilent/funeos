@@ -1696,9 +1696,11 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool w
             if ((k == 1 && !web) || (paged && pg != page && !pages_peer(pg)))
                 continue;
             RowBuild& r = rows_[k];
-            bool changed = !r.made || pr != r.prefs;
+            uint64_t pick = k == 1 ? app_.link_through() : 0;
+            bool changed = !r.made || pr != r.prefs || pick != r.pick;
             r.made = true;
             r.prefs = pr;
+            r.pick = pick;
             bool old = !paged && old_peer(k == 1);
             bool due = changed || schema_due || stale || (old && !r.legacy_on);
             any |= due;

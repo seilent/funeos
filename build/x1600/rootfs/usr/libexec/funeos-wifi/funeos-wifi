@@ -576,6 +576,9 @@ cmd_up() {
     seed
     if ! pid_of wpa_supplicant > /dev/null; then
         rm -f "$run/ctrl/wlan0"
+        case $board in
+            a30 | a40 | a50) sleep 0.3 ;;
+        esac
         start wpa_supplicant "$bin/wpa_supplicant" -t -Dnl80211 -iwlan0 -c "$conf"
     fi
     if ! wait_for 3 sock; then

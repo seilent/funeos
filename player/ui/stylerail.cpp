@@ -2958,6 +2958,8 @@ Act Style::pull_event(const Event& e, int64_t now)
         menu_lift(now);
     if (tap && !held && pr_.close < 0)
         dev_tap(now);
+    if (moved && kind != kTouchBar && pr_.slid && !e.bare_lift)
+        pull_move(pr_.base - (pr_.x0 - x), now);
     pull_lift(now, moved && kind != kTouchBar, e.ms);
     if (card && pr_.close < 0) {
         pull_settle(1, 0, now);
@@ -3045,10 +3047,16 @@ bool Style::pull_hold(int64_t now)
 {
     if (!pull_keys(now) || std::exchange(pr_.back, false))
         return false;
+    bool list = !pr_.power && pr_.charge < 0 && wh_.press == wh_.lit && wh_.play && wh_.lift < 0 &&
+                wh_.lit == pull_bt();
     if (wh_.press >= 0 && wh_.lift < 0)
         menu_lift(now);
     pr_.last = now;
-    return true;
+    if (list) {
+        pull_long_ = true;
+        log_info("funeos: style pull hold at %lld\n", (long long)now);
+    }
+    return !list;
 }
 
 void Style::pull_bright(int dir, int pct, int64_t now)

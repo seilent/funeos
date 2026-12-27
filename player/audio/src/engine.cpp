@@ -1302,7 +1302,8 @@ bool lpa_trace_line(const EngineEvent& ev, char* out, size_t n)
     uint32_t lo = uint32_t(ev.frame), hi = uint32_t(ev.frame >> 32);
     switch (kind) {
     case TraceFirstStep:
-        snprintf(p, left, ", open %u, first step %u ms after the start, %s", ev.gen, ev.ms, ev.fresh ? "cold" : "warm");
+        snprintf(p, left, ", open %u, first step %u ms after the start, %s, queued at steps 1 to 4: %u %u %u %u",
+                 ev.gen, ev.ms, ev.fresh ? "cold" : "warm", ev.track, ev.delay, lo, hi);
         break;
     case TraceRefused:
         snprintf(p, left, ", period %u, %u periods, at %s, errno %u", ev.gen, ev.track,

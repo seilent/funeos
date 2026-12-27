@@ -825,6 +825,7 @@ void Engine::output_loop()
     int64_t tr_from = 0, tr_start = 0, tr_rec = 0;
     bool tr_cold = false, pcm_refused = false;
     uint64_t tr_base = 0;
+    uint32_t tr_q[3] = {}, tr_ms = 0;
 
     auto rs_store = [&]() { out_rs_.store(rs_req << 16 | rs_done, std::memory_order_release); };
     auto pay_owed = [&]() {
@@ -1695,19 +1696,26 @@ void Engine::output_loop()
             note_event();
         }
         if (hw > lp_last_hw) {
-            if (!lp_steps && debug_.load(std::memory_order_relaxed)) {
-                EngineEvent te;
-                te.gen = tr_opens;
-                te.ms = tr_start ? uint32_t((mono - lp_slept - tr_start) / 1000000) : 0;
-                te.fresh = tr_cold;
-                trace(TraceFirstStep, te, fmt);
-            }
+            if (!lp_steps)
+                tr_ms = tr_start ? uint32_t((mono - lp_slept - tr_start) / 1000000) : 0;
             lp_step_gap = lp_steps && hw - lp_step_hw <= lp_shallow / 3
                               ? int64_t((hw - lp_step_hw) * 1000000000 / std::max(1u, orate))
                               : 0;
             lp_steps++;
             lp_step_hw = lp_last_hw = hw;
             lp_step_q = uint32_t(written - hw);
+            if (lp_steps < 4) {
+                tr_q[lp_steps - 1] = lp_step_q;
+            } else if (lp_steps == 4 && debug_.load(std::memory_order_relaxed)) {
+                EngineEvent te;
+                te.gen = tr_opens;
+                te.ms = tr_ms;
+                te.fresh = tr_cold;
+                te.track = tr_q[0];
+                te.delay = tr_q[1];
+                te.frame = uint64_t(lp_step_q) << 32 | tr_q[2];
+                trace(TraceFirstStep, te, fmt);
+            }
             lp_step_boot = boot;
             lp_ref_mono = mono - lp_slept;
         }

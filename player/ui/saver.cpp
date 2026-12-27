@@ -696,6 +696,15 @@ int mv_disc(double rx, double ry, int em, const MvBox& b)
                     (int)std::lround(2 * std::hypot(rx, ry)) + 2 * fx_round(fx_mul(b.lead, fx_int(em))));
 }
 
+int mv_frame_side(const MvLook& look)
+{
+    fx side = 0;
+    for (uint16_t e = 0; e < look.n_events; e++)
+        if (const MvEvent& ev = look.events[e]; ev.kind == MvEvKind::Bars && ev.group == MvEvGroup::Over)
+            side = std::max(side, ev.side);
+    return fx_round(fx_mul(side, fx_int(kPortraitW)));
+}
+
 int mv_bar_over(const MvLook& look, uint8_t layout, const Rect& ink)
 {
     int over = 0;
@@ -23899,8 +23908,9 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         }
         qd.zx = (disc ? 2 * s.x + j->deco.x0 + j->deco.x1 : s.ink.x0 + s.ink.x1) / 2 + dft;
         qd.zy = (disc ? 2 * s.y + j->deco.y0 + j->deco.y1 : s.ink.y0 + s.ink.y1) / 2 + dfy;
-        if (lay.n_pops && disc && qd.z > kOne) {
-            fx peak = mv_pop_peak(lay), most = fx_div(fx_int(2 * std::min(qd.zx, kPortraitW - qd.zx)),
+        if (disc && qd.z > kOne) {
+            const int side = mv_frame_side(*s.plan->look);
+            fx peak = mv_pop_peak(lay), most = fx_div(fx_int(2 * (std::min(qd.zx, kPortraitW - qd.zx) - side)),
                                                       fx_int(std::max(1, j->deco.x1 - j->deco.x0)));
             if (most < peak)
                 qd.z = kOne + fx_mul(qd.z - kOne, fx_div(std::max(most, kOne) - kOne, peak - kOne));

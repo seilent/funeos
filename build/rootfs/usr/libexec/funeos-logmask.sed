@@ -66,4 +66,6 @@ s/\(settings devName \).*/\1xx/
 s/\(web [a-z0-9 ]*from \)[0-9]*\.[0-9]*\.[0-9]*\.[0-9]*/\1xx/
 s/\(serialno=\)[^ ]*/\1xx/g
 s/\(boot_serial=\)[^ ]*/\1xx/g
+s/\(bt_mac=\)[^ ]*/\1xx/g
+s/\(sn_no=\)[^ ]*/\1xx/g
 s/\(SerialNumber: *\).*/\1xx/

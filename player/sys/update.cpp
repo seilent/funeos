@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <mutex>
 #include <poll.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
@@ -1593,6 +1594,79 @@ std::string sony_keep(const UpdEnv& env, const std::string& root, const UpdWrite
 }
 #endif
 
+uint32_t image_seq(const std::string& root)
+{
+    std::string seq = trim(read_small(root + "/etc/funeos/seq"));
+    if (seq.empty() || seq.size() > 10 || seq.find_first_not_of("0123456789") != std::string::npos)
+        return 0;
+    unsigned long long n = strtoull(seq.c_str(), nullptr, 10);
+    return n <= 0xffffffffull ? (uint32_t)n : 0;
+}
+
+std::string image_gate(uint32_t seq)
+{
+    if constexpr (board::kImageInstallSeq > 0) {
+        if (seq < board::kImageInstallSeq)
+            return board::kImageInstallSeq == UINT32_MAX ? "image installs on the unit are off"
+                                                         : "image seq " + std::to_string(seq) +
+                                                               " is under the image install seq " +
+                                                               std::to_string(board::kImageInstallSeq);
+    }
+    return "";
+}
+
+bool image_left(const std::string& data, uint32_t floor)
+{
+    std::string p = data + "/fw.left", t = std::to_string(floor) + "\n";
+    if (write_atomic(p, t.data(), t.size(), p + ".tmp", 0600))
+        return true;
+    fprintf(stderr, "funeos: %s not written\n", p.c_str());
+    return false;
+}
+
+std::string image_arm(const std::string& root, const std::string& file, uint32_t seq, const UpdEnv* env, bool older,
+                      const std::string& version)
+{
+    std::string why = "no image install on this board";
+    if constexpr (board::kUpdateKind == board::UpdateKind::NwRec || board::kUpdateKind == board::UpdateKind::RkRec) {
+        UpdEnv e = env ? *env : upd_env();
+        e.image_seq = seq;
+        e.version = version;
+        int d = ::open(e.data_dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (d >= 0 && flock(d, LOCK_EX | LOCK_NB) != 0) {
+            ::close(d);
+            fprintf(stderr, "funeos: image arm %s, another install is starting\n", file.c_str());
+            return "another install is starting";
+        }
+        UpdWriter w;
+        w.fd = upd_writer_same(root, w.at, w.size, w.sha, &w.fw);
+        why = w.fd < 0 ? "writer differs from its sum" : "";
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+        if (why.empty())
+            why = sony_keep(e, root, &w);
+#endif
+        if (why.empty()) {
+            why = upd_arm(e, RecKind::Update, file, {}, &w, older);
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+            mark_done(e, w);
+#endif
+        }
+        if (w.fd >= 0)
+            ::close(w.fd);
+        if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
+            if (upt_arm_final(why)) {
+                unlink(file.c_str());
+                unlink((file + ".sig").c_str());
+            }
+        }
+        if (d >= 0)
+            ::close(d);
+    }
+    if (!why.empty())
+        fprintf(stderr, "funeos: image arm %s, %s\n", file.c_str(), why.c_str());
+    return why;
+}
+
 ImageArmer::~ImageArmer() { stop(); }
 
 void ImageArmer::stop()
@@ -1620,38 +1694,18 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
 #endif
         std::string kept = copy && sony.empty() ? copy() : "";
         copying_ = false;
-        why_ = !sony.empty() ? sony : kept.empty() ? "no image install on this board" : "copy " + kept;
-        if constexpr (board::kUpdateKind == board::UpdateKind::NwRec ||
-                      board::kUpdateKind == board::UpdateKind::RkRec) {
-            if (sony.empty() && kept.empty()) {
-                UpdWriter w;
-                UpdEnv e = env ? *env : upd_env();
-                e.image_seq = image_seq;
-                e.version = version;
-                w.fd = upd_writer_same(root, w.at, w.size, w.sha, &w.fw);
-                why_ = w.fd < 0 ? "writer differs from its sum" : "";
-#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
-                if (why_.empty())
-                    why_ = sony_keep(e, root, &w);
-#endif
-                if (why_.empty()) {
-                    why_ = upd_arm(e, RecKind::Update, file, {}, &w, older);
-#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
-                    mark_done(e, w);
-#endif
+        if (sony.empty() && kept.empty()) {
+            why_ = image_arm(root, file, image_seq, env, older, version);
+        } else {
+            why_ = !sony.empty() ? sony : "copy " + kept;
+            if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
+                if (upt_arm_final(why_)) {
+                    unlink(file.c_str());
+                    unlink((file + ".sig").c_str());
                 }
-                if (w.fd >= 0)
-                    ::close(w.fd);
             }
-        }
-        if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
-            if (upt_arm_final(why_)) {
-                unlink(file.c_str());
-                unlink((file + ".sig").c_str());
-            }
-        }
-        if (!why_.empty())
             fprintf(stderr, "funeos: image arm %s, %s\n", file.c_str(), why_.c_str());
+        }
         done_ = true;
     });
     return true;

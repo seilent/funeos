@@ -120,10 +120,7 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
     if (!fw_hex32(fw_build_))
         fw_build_.clear();
     fw_version_ = trim(read_small(root + "/etc/funeos/version"));
-    std::string seq = trim(read_small(root + "/etc/funeos/seq"));
-    if (!seq.empty() && seq.size() <= 10 && seq.find_first_not_of("0123456789") == std::string::npos &&
-        strtoull(seq.c_str(), nullptr, 10) <= 0xffffffffull)
-        fw_seq_ = (uint32_t)strtoull(seq.c_str(), nullptr, 10);
+    fw_seq_ = image_seq(root);
     if constexpr (board::kUpdateKind == board::UpdateKind::NwRec || board::kUpdateKind == board::UpdateKind::RkRec)
         writer_.start(root);
     data_ = data_dir;
@@ -670,7 +667,7 @@ void Sys::collect()
 
 bool Sys::battery_ok() const
 {
-    return batt_.raw() >= update_battery_min() || charging() || batt_.external();
+    return update_power_ok(batt_.raw(), charging(), batt_.external());
 }
 
 void Sys::update_note(UpdateNote n, const char* why, const UptInfo& info)
@@ -928,11 +925,7 @@ uint32_t Sys::link_floor() const
 
 bool Sys::image_left()
 {
-    std::string p = data_ + "/fw.left", t = std::to_string(image_floor()) + "\n";
-    if (write_atomic(p, t.data(), t.size(), p + ".tmp", 0600))
-        return true;
-    log_info("funeos: %s not written\n", p.c_str());
-    return false;
+    return fd::image_left(data_, image_floor());
 }
 
 std::string Sys::pl_back_dir() const
@@ -1063,7 +1056,7 @@ void Sys::poll_update()
         return;
     }
     if constexpr (board::card_image(board::kUpdateKind)) {
-        if (info.running || (info.sign != UptSign::Unsigned && info.seq && info.seq == image_floor())) {
+        if (image_same(info, image_floor())) {
             info.title = upt_same_title(info);
             info.other = upt_same_text(info);
             log_event("funeos: update same as the running firmware, %s\n", upt_sign_name(info.sign));
@@ -1096,14 +1089,8 @@ void Sys::poll_update()
 
 std::string Sys::card_writer()
 {
-    if constexpr (board::kImageInstallSeq > 0) {
-        if (fw_seq_ < board::kImageInstallSeq)
-            return board::kImageInstallSeq == UINT32_MAX ? "image installs on the unit are off"
-                                                         : "image seq " + std::to_string(fw_seq_) +
-                                                               " is under the image install seq " +
-                                                               std::to_string(board::kImageInstallSeq);
-    }
-    return writer_.present() ? "" : "no writer";
+    std::string why = image_gate(fw_seq_);
+    return !why.empty() ? why : writer_.present() ? "" : "no writer";
 }
 
 bool Sys::image_arm(const std::string& file, std::function<std::string()> copy)

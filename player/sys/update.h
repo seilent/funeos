@@ -34,6 +34,19 @@ struct UptInfo {
 };
 
 inline int update_battery_min() { return tok::update_batteryMin >> 16; }
+inline bool update_power_ok(int raw, bool charging, bool external)
+{
+    return raw >= update_battery_min() || charging || external;
+}
+inline bool image_same(const UptInfo& info, uint32_t floor)
+{
+    return info.running || (info.sign != UptSign::Unsigned && info.seq && info.seq == floor);
+}
+uint32_t image_seq(const std::string& root);
+std::string image_gate(uint32_t seq);
+bool image_left(const std::string& data, uint32_t floor);
+std::string image_arm(const std::string& root, const std::string& file, uint32_t seq, const UpdEnv* env, bool older,
+                      const std::string& version);
 inline bool stage_dir_ok(const struct stat& st) { return st.st_uid == geteuid() && !(st.st_mode & 077); }
 std::string md5_hex(const void* data, size_t n);
 bool upt_stamp(const std::string& path, UptStamp& out);

@@ -74603,7 +74603,8 @@ void App::swipe_watch(const Event& in, int64_t now)
         edge_since_ = -1;
         edge_wait_ = 0;
         swipe_peek_ = qp_front_ && e.x >= kHome.qp_w;
-        pan_press_warm(swipe_home_ && over_ == Over::None && prefs().quickplay && (!qp_front_ || swipe_peek_));
+        pan_press_warm(!style_on() && swipe_home_ && over_ == Over::None && prefs().quickplay &&
+                       (!qp_front_ || swipe_peek_));
         swipe_.reset();
         swipe_over_ = Over::None;
         if (over_ != Over::None) {

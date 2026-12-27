@@ -872,6 +872,24 @@ struct HtmlBuild {
         }
     }
 
+    void sizes()
+    {
+        int64_t end = ReadJob::cpu_now() + kImageHeadsNs;
+        for (uint32_t i = 0; i < pics.n; i++) {
+            BlobPic& p = pics[i];
+            uint32_t k = 0;
+            while (k < i && pics[k].entry != p.entry)
+                k++;
+            if (k < i) {
+                p.w = pics[k].w;
+                p.h = pics[k].h;
+            } else if (ReadJob::cpu_now() < end) {
+                const EpubItem& it = b->items[b->rows[p.entry]];
+                image_size(*j, zr, b->zip, (uint32_t)it.entry, it.media == Media::Png, p.w, p.h);
+            }
+        }
+    }
+
     ReadStatus emit(BlobOut& out)
     {
         for (uint32_t i = 0; i < rubies.n; i++) {
@@ -907,8 +925,10 @@ ReadStatus read_item(ReadJob& j, uint32_t spine, BlobOut& out)
     w->b = &b;
     w->a = j.work;
     ReadStatus s = w->run((uint32_t)it.entry);
-    if (s == ReadStatus::Ok)
+    if (s == ReadStatus::Ok) {
+        w->sizes();
         s = w->emit(out);
+    }
     return s;
 }
 

@@ -273,7 +273,9 @@ int serve(ReadRole role, Arena& book, Arena& work)
             st = shelf(j, a, length);
         } else {
             out.begin(kBlobFd, k, seq, a.cap);
-            st = k == ReadKind::Open ? read_open(j, out) : read_item(j, a.index, out);
+            st = k == ReadKind::Open   ? read_open(j, out)
+                 : k == ReadKind::Item ? read_item(j, a.index, out)
+                                       : read_image(j, a.index, out);
             if (st == ReadStatus::Ok && !(length = out.end()))
                 st = j.refuse(ReadPart::Size, ReadWhy::Big);
         }

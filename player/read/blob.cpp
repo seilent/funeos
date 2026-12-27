@@ -133,8 +133,6 @@ bool point(const char* text, uint32_t n, uint32_t at)
     return at <= n && (at == n || ((unsigned char)text[at] & 0xC0) != 0x80);
 }
 
-bool image_media(uint8_t m) { return m == (uint8_t)ReadMedia::Jpeg || m == (uint8_t)ReadMedia::Png; }
-
 int16_t clamp16(int16_t v, int lo, int hi) { return (int16_t)(v < lo ? lo : v > hi ? hi : v); }
 
 bool style_fix(BlobStyle& s)
@@ -407,6 +405,38 @@ const char* blob_item(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, co
     out.rubies = h.count[kBlobRuby];
     out.pics = h.count[kBlobPic];
     out.anchors = h.count[kBlobAnchor];
+    return nullptr;
+}
+
+bool image_media(uint8_t m) { return m == (uint8_t)ReadMedia::Jpeg || m == (uint8_t)ReadMedia::Png; }
+
+const char* blob_image(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, const BlobEntry& e,
+                       std::vector<uint8_t>& out)
+{
+    BlobHead h;
+    if (!image_media(e.media) || e.method != 8)
+        return "entry";
+    if (const char* bad = reply_ok(r, ReadKind::Image, seq, cap, sizeof h))
+        return bad;
+    if (pread(fd, &h, sizeof h, 0) != (ssize_t)sizeof h)
+        return "copy";
+    if (h.magic != kReadMagic || h.wire != kReadWire || h.kind != (uint16_t)ReadKind::Image || h.seq != seq ||
+        h.length != r.length || h.text)
+        return "head";
+    for (uint32_t n : h.count)
+        if (n)
+            return "table";
+    if (h.pool != e.usize || (uint64_t)h.pool + sizeof h != r.length)
+        return "size";
+    out.resize(h.pool);
+    for (size_t got = 0; got < out.size();) {
+        ssize_t n = pread(fd, out.data() + got, out.size() - got, (off_t)(sizeof h + got));
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return "copy";
+        got += (size_t)n;
+    }
     return nullptr;
 }
 

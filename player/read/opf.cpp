@@ -884,4 +884,98 @@ ReadStatus read_open(ReadJob& j, BlobOut& out)
     return ReadStatus::Ok;
 }
 
+ReadStatus read_image(ReadJob& j, uint32_t entry, BlobOut& out)
+{
+    EpubBook& b = g_book;
+    if (!b.ready || entry >= b.rows.n)
+        return j.refuse(ReadPart::Size, ReadWhy::Entry);
+    const EpubItem& it = b.items[b.rows[entry]];
+    const ZipEntry& z = b.zip.at((uint32_t)it.entry);
+    if ((it.media != Media::Jpeg && it.media != Media::Png) || !z.deflated() ||
+        (uint64_t)z.usize + sizeof(BlobHead) > kRunsMax)
+        return j.refuse(ReadPart::Size, ReadWhy::Entry);
+    ZipRead zr;
+    ReadStatus st = zr.open(j, b.zip, (uint32_t)it.entry, z.usize, ReadPart::Size);
+    while (st == ReadStatus::Ok) {
+        const uint8_t* p = nullptr;
+        size_t n = 0;
+        st = zr.next(j, p, n);
+        if (st != ReadStatus::Ok || !n)
+            break;
+        if (!out.pool((const char*)p, (uint32_t)n))
+            return j.refuse(ReadPart::Size, ReadWhy::Entry);
+    }
+    return st;
+}
+
+void image_size(ReadJob& j, ZipRead& zr, const Zip& z, uint32_t entry, bool png, uint16_t& w, uint16_t& h)
+{
+    const uint8_t* p = nullptr;
+    size_t n = 0;
+    uint32_t used = 0;
+    auto get = [&]() -> int {
+        while (!n)
+            if (used >= kImageHeadMax || zr.next(j, p, n) != ReadStatus::Ok || !n)
+                return -1;
+        n--;
+        used++;
+        return *p++;
+    };
+    auto be = [&](int bytes) {
+        int64_t v = 0;
+        for (int i = 0, c; i < bytes; i++) {
+            if ((c = get()) < 0)
+                return (int64_t)-1;
+            v = v << 8 | c;
+        }
+        return v;
+    };
+    auto skip = [&](int64_t bytes) {
+        while (bytes > 0 && get() >= 0)
+            bytes--;
+        return bytes <= 0;
+    };
+    auto set = [&](int64_t x, int64_t y) {
+        if (x < 1 || y < 1 || x > kArtMaxWidth || y > UINT16_MAX)
+            return;
+        w = (uint16_t)x;
+        h = (uint16_t)y;
+    };
+    w = h = 0;
+    if (zr.open(j, z, entry, UINT32_MAX, ReadPart::Size) != ReadStatus::Ok)
+        return;
+    if (png) {
+        if (be(4) != 0x89504E47 || be(4) != 0x0D0A1A0A || be(4) != 13 || be(4) != 0x49484452)
+            return;
+        int64_t x = be(4);
+        set(x, be(4));
+        return;
+    }
+    if (be(2) != 0xFFD8)
+        return;
+    for (;;) {
+        int c = get();
+        while (c >= 0 && c != 0xFF)
+            c = get();
+        while (c == 0xFF)
+            c = get();
+        if (c <= 0 || c == 0xD9 || c == 0xDA)
+            return;
+        if (c == 0x01 || (c >= 0xD0 && c <= 0xD8))
+            continue;
+        int64_t len = be(2);
+        if (len < 2)
+            return;
+        if (c >= 0xC0 && c <= 0xCF && c != 0xC4 && c != 0xC8 && c != 0xCC) {
+            if (be(1) < 0)
+                return;
+            int64_t y = be(2);
+            set(be(2), y);
+            return;
+        }
+        if (!skip(len - 2))
+            return;
+    }
+}
+
 }

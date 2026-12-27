@@ -42,6 +42,7 @@ constexpr size_t read_payload_bytes(ReadRole r) { return r == ReadRole::Open ? k
 
 ReadStatus read_open(ReadJob& j, BlobOut& out);
 ReadStatus read_item(ReadJob& j, uint32_t spine, BlobOut& out);
+ReadStatus read_image(ReadJob& j, uint32_t entry, BlobOut& out);
 ReadStatus read_meta(ReadJob& j, ReadMeta& m);
 ReadStatus read_cover(ReadJob& j, ReadCover& c);
 

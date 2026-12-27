@@ -48,7 +48,7 @@ const char* role_name(ReadRole r) { return r == ReadRole::Open ? "open" : "shelf
 
 const char* kind_name(ReadKind k)
 {
-    return k == ReadKind::Open ? "open" : k == ReadKind::Item ? "item" : "shelf";
+    return k == ReadKind::Open ? "open" : k == ReadKind::Item ? "item" : k == ReadKind::Image ? "image" : "shelf";
 }
 
 int payload_make(const std::string& run_dir, const char* role, uint32_t n, uint32_t size)
@@ -110,6 +110,8 @@ int64_t budget_ns(ReadKind k)
         return kOpenBudgetNs;
     case ReadKind::Item:
         return kItemBudgetNs;
+    case ReadKind::Image:
+        return kImageBudgetNs;
     case ReadKind::Shelf:
         return kShelfBudgetNs;
     default:

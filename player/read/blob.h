@@ -13,12 +13,13 @@ constexpr uint32_t kReadMagic = 0x64616572u;
 constexpr uint16_t kReadWire = 1;
 constexpr uint32_t kBlobNone = 0xFFFFFFFFu;
 
-enum class ReadKind : uint16_t { Ready, Open, Item, Shelf, Count };
+enum class ReadKind : uint16_t { Ready, Open, Item, Image, Shelf, Count };
 enum class ReadRole : uint8_t { Open, Shelf, Count };
 
 constexpr bool read_serves(ReadRole r, ReadKind k)
 {
-    return r == ReadRole::Shelf ? k == ReadKind::Shelf : k == ReadKind::Open || k == ReadKind::Item;
+    return r == ReadRole::Shelf ? k == ReadKind::Shelf
+                                : k == ReadKind::Open || k == ReadKind::Item || k == ReadKind::Image;
 }
 
 struct ReadAsk {
@@ -149,6 +150,8 @@ struct BlobRuby {
 
 struct BlobPic {
     uint32_t text = 0, entry = 0, style = 0, src = 0;
+    uint16_t w = 0, h = 0;
+    uint32_t pad = 0;
 };
 
 struct BlobAnchor {
@@ -157,7 +160,7 @@ struct BlobAnchor {
 };
 
 static_assert(sizeof(BlobSpan) == 16 && sizeof(BlobBlock) == 16 && sizeof(BlobRuby) == 16 &&
-                  sizeof(BlobPic) == 16 && sizeof(BlobAnchor) == 16,
+                  sizeof(BlobPic) == 24 && sizeof(BlobAnchor) == 16,
               "the item rows");
 
 constexpr uint32_t kBlobRow[kBlobTables] = {sizeof(BlobMeta),  sizeof(BlobEntry), sizeof(BlobSpine), sizeof(BlobToc),
@@ -250,6 +253,9 @@ struct ShelfRec {
 const char* blob_open(int fd, const ReadReply& r, uint32_t seq, uint64_t book_size, Arena& a, BookModel& out);
 const char* blob_item(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, const BookModel& m, uint32_t spine,
                       Arena& a, ItemRuns& out);
+const char* blob_image(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, const BlobEntry& e,
+                       std::vector<uint8_t>& out);
+bool image_media(uint8_t m);
 const char* blob_shelf(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, Arena& a, ShelfRec& out);
 
 }

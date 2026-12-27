@@ -72,6 +72,8 @@ constexpr uint32_t kPagesMax = 32768;
 constexpr uint32_t kPageIndexMax = 256u << 10;
 
 constexpr uint32_t kInlineImagesMax = 1024;
+constexpr uint32_t kIllustrationPxMax = 16u << 20;
+constexpr uint32_t kImageHeadMax = 1u << 20;
 
 constexpr uint32_t kShownMax = 256;
 constexpr uint32_t kLangField = 16;
@@ -82,6 +84,8 @@ constexpr int64_t kShelfBudgetNs = 200000000;
 constexpr int64_t kShelfReplyNs = 20000000;
 constexpr int64_t kOpenBudgetNs = 1000000000;
 constexpr int64_t kItemBudgetNs = 5000000000;
+constexpr int64_t kImageBudgetNs = 2000000000;
+constexpr int64_t kImageHeadsNs = 1000000000;
 constexpr uint32_t kCpuCheckBytes = 64u << 10;
 constexpr uint32_t kCpuCheckSteps = 4096;
 

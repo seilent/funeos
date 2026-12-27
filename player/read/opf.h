@@ -80,6 +80,7 @@ Media media_of(std::string_view type);
 ReadStatus epub_open(ReadJob& j, EpubBook& b);
 ReadStatus epub_shelf(ReadJob& j, EpubBook& b);
 size_t epub_blob_bytes(const EpubBook& b);
+void image_size(ReadJob& j, ZipRead& zr, const Zip& z, uint32_t entry, bool png, uint16_t& w, uint16_t& h);
 EpubBook& epub_book();
 
 }

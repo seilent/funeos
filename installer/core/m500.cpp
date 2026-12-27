@@ -320,10 +320,12 @@ bool Flow::m5_release(Step& w)
     else
         wait_line(text);
     std::string why = head ? release_check(head->dir, release_policy(), m5_.rel) : io_.fetch_m500(m5_.rel);
+    if (head)
+        m5_.rel.given = head->given;
     if (!why.empty()) {
         io_.log.line(why);
         w = told(Outcome::Failed, "release",
-                 head ? fill(kA30ReleaseBad, {head->upt, why, rerun_word()})
+                 head ? fill(kA30ReleaseBad, {head->given, why, rerun_word()})
                       : fill(kNotDownloaded, {why, io_.ui.retry(true)}),
                  state_name());
         return false;
@@ -1106,7 +1108,7 @@ Flow::Step Flow::m5_write(Fastboot& fb, int slot)
         if (!e) {
             fb.close();
             return told(Outcome::Failed, "release",
-                        fill(kA30ReleaseBad, {m5_.rel.upt, std::string("no entry ") + kEntries[i], rerun_word()}),
+                        fill(kA30ReleaseBad, {m5_.rel.given, std::string("no entry ") + kEntries[i], rerun_word()}),
                         state_name());
         }
         parts.push_back(slot_part(kParts[i], slot));
@@ -1124,7 +1126,7 @@ Flow::Step Flow::m5_write(Fastboot& fb, int slot)
         std::string why = entry_read(m5_.rel, *entries[i], data);
         if (!why.empty()) {
             fb.close();
-            return told(Outcome::Failed, "release", fill(kA30ReleaseBad, {m5_.rel.upt, why, rerun_word()}),
+            return told(Outcome::Failed, "release", fill(kA30ReleaseBad, {m5_.rel.given, why, rerun_word()}),
                         state_name());
         }
         wait_line(fill(kM500Writing, {std::to_string(i + 1), std::to_string(parts.size())}));
@@ -1338,7 +1340,7 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
                                    (!ran ? a.error() : "exit " + std::to_string(rc)) + ").");
     const UptEntry* tree = r.entry("rootfs");
     if (!tree)
-        return told(Outcome::Failed, "release", fill(kA30ReleaseBad, {r.upt, "no entry rootfs", rerun_word()}),
+        return told(Outcome::Failed, "release", fill(kA30ReleaseBad, {r.given, "no entry rootfs", rerun_word()}),
                     state_name());
     uint64_t total = sizes[0] + sizes[1], need = total + kM500UnpackFactor * tree->size, done = 0, said = 0;
     if (kb * 1024 < need)

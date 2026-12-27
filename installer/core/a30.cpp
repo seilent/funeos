@@ -2043,7 +2043,7 @@ Flow::Step Flow::a30_session(Mtk& m)
     if (r && (install || update)) {
         why = release_heads(*r, set, rel);
         if (!why.empty())
-            return told(Outcome::Failed, "release", fill(kA30ReleaseBad, {r->upt, "heads: " + why, rerun_word()}),
+            return told(Outcome::Failed, "release", fill(kA30ReleaseBad, {r->given, "heads: " + why, rerun_word()}),
                         state_name());
     }
     std::vector<std::string> parts = save_parts(set, update);
@@ -2735,6 +2735,7 @@ std::string Flow::a30_whole(const std::string& series, const std::string& cut, b
         }
         checking(f.board.file);
         std::string why = release_check(f.head->dir, release_policy(), f.board, f.whole);
+        f.whole.given = f.head->given;
         if (why.empty()) {
             any = true;
             version_line(f.whole.version);
@@ -2742,7 +2743,7 @@ std::string Flow::a30_whole(const std::string& series, const std::string& cut, b
         }
         io_.log.line(why + "; the " + f.board.label + " series is off for this run");
         if (refused.empty())
-            refused = fill(kA30ReleaseBad, {f.whole.upt, why, rerun_word()});
+            refused = fill(kA30ReleaseBad, {f.whole.given, why, rerun_word()});
     }
     return any ? "" : !refused.empty() ? refused : fill(kA30NoRelease, {names, io_.ui.release_folder()});
 }
@@ -2937,7 +2938,7 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
              fill(!flow_wrote()            ? kA30ReleaseChanged
                   : a30_class_.empty() ? kA30ReleaseCutNoBand
                                        : kA30ReleaseCut,
-                  {st.r->upt, why, rerun_word(), io_.ui.restore_sony(false)}),
+                  {st.r->given, why, rerun_word(), io_.ui.restore_sony(false)}),
              state_name());
     return false;
 }

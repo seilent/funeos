@@ -519,6 +519,7 @@ bool Flow::dx_release(Step& w)
     }
     wait_line(std::string("Checking ") + kDX160Board.file + ".");
     std::string why = release_check(head->dir, release_policy(), dx_.rel);
+    dx_.rel.given = head->given;
     for (const DX160Head& h : dx_.rel.heads) {
         std::vector<uint8_t> img;
         std::string b = why.empty() && h.kind == "boot" ? dx160_boot(dx_.rel, h, img) : "";
@@ -531,7 +532,7 @@ bool Flow::dx_release(Step& w)
         why = "entry logo is under 54 bytes";
     if (!why.empty()) {
         io_.log.line(why);
-        w = told(Outcome::Failed, "release", fill(kA30ReleaseBad, {head->upt, why, rerun_word()}), state_name());
+        w = told(Outcome::Failed, "release", fill(kA30ReleaseBad, {head->given, why, rerun_word()}), state_name());
         return false;
     }
     dx_.checked = true;
@@ -1806,9 +1807,9 @@ bool Flow::dx_stage(DxStage& st, Step& w)
     }
     if (other || files || !why.empty()) {
         w = told(Outcome::Failed, "release",
-                 other   ? fill(kDX160ReleaseOther, {dx_.rel.upt, dx_.rel.version, rerun_word()})
-                 : files ? fill(kDX160ReleaseFiles, {dx_.rel.upt, rerun_word()})
-                         : fill(kA30ReleaseBad, {dx_.rel.upt, why, rerun_word()}),
+                 other   ? fill(kDX160ReleaseOther, {dx_.rel.given, dx_.rel.version, rerun_word()})
+                 : files ? fill(kDX160ReleaseFiles, {dx_.rel.given, rerun_word()})
+                         : fill(kA30ReleaseBad, {dx_.rel.given, why, rerun_word()}),
                  state_name());
         return false;
     }

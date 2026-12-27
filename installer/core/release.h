@@ -75,7 +75,7 @@ struct ReleasePolicy {
 };
 
 struct Release {
-    std::string dir, upt, sig, sha_hex, version;
+    std::string dir, upt, sig, given, sha_hex, version;
     uint64_t size = 0;
     uint32_t seq = 0;
     bool test_signed = false;
@@ -114,6 +114,7 @@ struct A105Set {
 bool release_build();
 std::string trust_class();
 ReleasePolicy release_policy();
+void unpacked_clear(const std::string& given);
 std::string release_check(const std::string& dir, const ReleasePolicy& p, A105Release& out);
 std::string release_check(const std::string& dir, const ReleasePolicy& p, const UptBoard& b, A30Release& out);
 std::string release_check(const std::string& dir, const ReleasePolicy& p, DX160Release& out);

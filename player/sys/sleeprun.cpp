@@ -74,7 +74,7 @@ void SleepRun::bt_release()
 {
     if (bt_held_)
         p_.bt_post(false);
-    bt_held_ = false;
+    bt_held_ = rest_ = rest_out_ = false;
 }
 
 void SleepRun::wifi_release()
@@ -99,13 +99,27 @@ void SleepRun::let_up()
 {
     if (stage_ != SleepStage::Idle)
         return;
-    bt_release();
+    if (!rest_)
+        bt_release();
     wifi_release();
+}
+
+void SleepRun::rest(bool down, bool keep)
+{
+    if (stage_ != SleepStage::Idle)
+        return;
+    rest_no_ = rest_no_ && down;
+    rest_ = down ? bt_held_ : rest_ && keep;
+    if (!down || bt_held_ || rest_no_ || !p_.bt())
+        return;
+    p_.bt_post(true);
+    bt_held_ = rest_ = rest_out_ = true;
+    log_event("funeos: bluetooth rests, music plays from the jack\n");
 }
 
 void SleepRun::screen_on()
 {
-    off_screen_ = false;
+    off_screen_ = rest_ = rest_no_ = false;
     fails_ = 0;
     play_primed_ = false;
     stage_n_ = bt_n_ = input_n_ = 0;
@@ -129,7 +143,7 @@ bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode, b
 {
     reap();
     now_ = now;
-    if (active() || disabled() || counting() || now < retry_at_)
+    if (active() || disabled() || counting() || rest_out_ || now < retry_at_)
         return false;
     stage_ = SleepStage::Winding;
     at_ = now;
@@ -164,6 +178,12 @@ bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode, b
 
 void SleepRun::bt_suspended(bool ok)
 {
+    if (rest_out_) {
+        rest_out_ = false;
+        bt_held_ = rest_ = ok && bt_held_;
+        rest_no_ = !ok;
+        return;
+    }
     if (stage_ == SleepStage::Winding && posted_)
         reply_ = ok ? 1 : 0;
 }

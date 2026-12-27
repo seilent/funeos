@@ -485,6 +485,12 @@ bool LinkServer::has_session() const
     return false;
 }
 
+bool LinkServer::phone_lately(int64_t now) const
+{
+    return (phone_left_at_ >= 0 && now - phone_left_at_ < kLinkLatelyMs) ||
+           std::any_of(peers_.begin(), peers_.end(), [](const auto& p) { return comp(*p); });
+}
+
 std::vector<int> LinkServer::session_fds() const
 {
     std::vector<int> fds;
@@ -956,6 +962,8 @@ void LinkServer::poll(int64_t now)
                 }
             }
             it = peers_.erase(it);
+            if (was)
+                phone_left_at_ = now;
             if (was && std::none_of(peers_.begin(), peers_.end(), [](const auto& o) { return comp(*o); })) {
                 app_.link_queue_served(0, 0);
                 app_.link_closed();

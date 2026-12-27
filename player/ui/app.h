@@ -2761,6 +2761,8 @@ public:
     bool bt_link_holds() const;
     bool bt_audio_connected() const { return bt_connected(bt_, link_scope()) != nullptr; }
     bool route_holds_sleep() const;
+    bool jack_plays_dark() const;
+    bool radio_rests(int64_t now) const;
     bool sleep_log_due(SleepBlock b, int64_t now);
     int64_t stay_until() const
     {

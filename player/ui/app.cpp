@@ -34622,6 +34622,23 @@ bool App::route_holds_sleep() const
     return !board::kSleepWithRoute && !f.route_kept && !f.rested && !lpa && (f.route_up || f.jack_in);
 }
 
+bool App::jack_plays_dark() const { return off_ && sleep_facts_.jack_in && player_ && player_->playing(); }
+
+bool App::radio_rests(int64_t now) const
+{
+    const SleepFacts& f = sleep_facts_;
+    if (!bt_.up || !jack_plays_dark() || black_owed() || black_held_ || !f.lpa_on || f.cable || f.link_hold ||
+        con_active_ || phone_.active)
+        return false;
+    if (link_ && (link_->connected() || link_->phone_lately(now) || link_->latched()))
+        return false;
+    if (bt_.switching || bt_.discovering || bt_.window != BtWindow::None || bt_.pending != BtWindow::None ||
+        !bt_.pair_target.empty() || !bt_.bonding.empty() || !bt_.connect_target.empty())
+        return false;
+    return std::none_of(bt_.devices.begin(), bt_.devices.end(),
+                        [](const BtDevice& d) { return d.connected || d.rx.selecting; });
+}
+
 int64_t App::sleep_alarm_ms(int64_t now, bool* timer) const
 {
     int64_t at = -1;

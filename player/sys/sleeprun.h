@@ -129,6 +129,7 @@ public:
     int64_t retry_at() const { return retry_at_; }
     void screen_on();
     void let_up();
+    void rest(bool down, bool keep);
     bool woken() { return stage_ == SleepStage::Falling && gain() >= kSleepGainMs; }
     bool start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode = SleepMode::Idle, bool ride = false);
     void bt_suspended(bool ok);
@@ -172,6 +173,7 @@ private:
     int64_t back_ = 0, rose_at_ = -1;
     SleepMode mode_ = SleepMode::Idle;
     bool play_primed_ = false, bt_held_ = false, sync_due_ = false, ride_ = false;
+    bool rest_ = false, rest_out_ = false, rest_no_ = false;
     int stage_n_ = 0, bt_n_ = 0, input_n_ = 0;
     std::string tty_seen_;
     int64_t now_ = 0, retry_at_ = 0;

@@ -66,6 +66,7 @@ constexpr size_t kLinkAppResultsMax = 16;
 constexpr int64_t kLinkWakeJumpMs = 10;
 constexpr uint32_t kLinkRideIdleMs = 120000;
 constexpr int64_t kLinkArtStallMs = 10000;
+constexpr int64_t kLinkLatelyMs = 120000;
 constexpr int64_t kLinkLatchMs = 75000;
 constexpr int64_t kLinkLatchCapMs = 3600000;
 constexpr int64_t kLinkWantMs = 1800000;
@@ -394,6 +395,7 @@ public:
     bool working(int64_t now);
     bool latched() const { return !latch_.empty(); }
     bool has_session() const;
+    bool phone_lately(int64_t now) const;
     std::vector<int> session_fds() const;
     bool live_peer(const std::string& device) const;
     bool card_reader() const;
@@ -1015,7 +1017,7 @@ private:
     std::vector<StateBody> bodies_;
     PollSig once_;
     bool polling_ = false, late_ = false;
-    int64_t next_at_ = -1, card_at_ = -1, woke_at_ = -1;
+    int64_t next_at_ = -1, card_at_ = -1, woke_at_ = -1, phone_left_at_ = -1;
     RowBuild rows_[kLinkRowSets];
     std::string eq_sig_[4];
     size_t eq_names_[4] = {0, 0, 0, 0};

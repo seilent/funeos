@@ -24,11 +24,6 @@ miss() {
     done
 }
 
-le32() {
-    set -- $(dd if="$1" bs=1 skip="$2" count=4 2> /dev/null | od -An -tx1)
-    [ $# = 4 ] && echo $((0x$4$3$2$1))
-}
-
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t tmpfs -o mode=0755,nosuid,noexec,size=1m tmpfs /dev

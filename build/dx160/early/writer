@@ -2,9 +2,66 @@
 
 r=
 tag=funeos-writer
+ud=/mnt/ud
 export PATH=/sbin:/usr/sbin:/bin:/usr/bin
 
-. /usr/libexec/funeos-stage.sh
+. /usr/libexec/funeos-bounded.sh
+. /usr/libexec/funeos-dx160.sh
+
+data_seen() {
+    return 0
+}
+
+fsck_feed() {
+    [ "$1" != 1 ] || bounded_run 5 say /dev/null : /usr/bin/funeos-fbmsg /usr/share/funeos/fonts/selawk.ttf \
+        "checking storage" "keep the player on"
+}
+
+data() {
+    set -- $(parts "$(emmc)" userdata)
+    if [ $# != 1 ]; then
+        say "$# userdata partitions, no storage in the recovery menu"
+        return 1
+    fi
+    if data_mark "$1" "$ud" && data_open "$1" "$ud"; then
+        say "data /dev/$1 on $ud"
+        return 0
+    fi
+    say "$why, no storage in the recovery menu"
+    return 1
+}
+
+system_there() {
+    mkdir -p /mnt/sys
+    system_open /mnt/sys
+    umount /mnt/sys 2> /dev/null
+    [ -z "$sys" ] || funeos-early setrw "$sys"
+    [ -z "$why" ] && return 0
+    say "$why"
+    : > /tmp/funeos/funeos.nosystem
+    return 1
+}
+
+entry() {
+    local jr w=
+    want=key
+    system_there || want=nostart
+    if ! data; then
+        want=nostart
+        return 0
+    fi
+    /usr/libexec/funeos-rec journal
+    jr=$?
+    if [ -e "$ud/funeos/recovery.want" ]; then
+        read -r w 2> /dev/null < "$ud/funeos/recovery.want"
+        rm -f "$ud/funeos/recovery.want"
+        sync
+    fi
+    case $w in
+        crash | memory | menu) [ $want = nostart ] || want=$w ;;
+        *) [ $jr = 0 ] || [ $want = nostart ] || want=journal ;;
+    esac
+}
 
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
@@ -21,7 +78,15 @@ for p in misc boot recovery backup userdata; do
     done
     [ $# = 1 ] && [ -b "/dev/$1" ] || say "no block node for $p"
 done
-funeos-writer run; sync; poweroff -f
+funeos-writer run; [ $? = 3 ] || { sync; poweroff -f; while :; do sleep 60; done; }
+mkdir -p "$ud" /dev/pts /tmp/funeos
+chmod 755 /tmp/funeos
+mount -t devpts devpts /dev/pts
+bounded_run 10 say /dev/null : hwclock -s -u
+entry
+/etc/init.d/S05adb on funemenu || say "adb not on"
+/usr/libexec/funeos-rec run $want
+say "funeos-rec run exit $?"
 while :; do
     sleep 60
 done

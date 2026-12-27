@@ -13780,8 +13780,11 @@ bool App::suspend_offered() const { return board::kSleep && sleep_facts_.flag; }
 
 bool App::rescue_offered() const
 {
-    static const bool bin = board::kRescue || ::access("/usr/bin/funeos-rescue", X_OK) == 0;
-    return board::kRescueMenu && bin && !(sys_ && (sys_->exported() || sys_->formatting()));
+    constexpr bool rec = board::kUpdateKind == board::UpdateKind::RkRec ||
+                         board::kUpdateKind == board::UpdateKind::InitUpt;
+    static const bool bin = board::kRescue || ::access(rec ? "/tmp/funeos/funeos.menu" : "/usr/bin/funeos-rescue",
+                                                       rec ? F_OK : X_OK) == 0;
+    return board::kRecoveryMenu && bin && !(sys_ && (sys_->exported() || sys_->formatting()));
 }
 
 #ifdef FD_BOARD_A105
@@ -14752,7 +14755,7 @@ void App::dialog_act(const std::string& item, int64_t now)
             }
             return;
         case style::PowerRow::Recovery:
-            if (board::kRescueMenu)
+            if (board::kRecoveryMenu)
                 power_recovery();
             return;
         case style::PowerRow::Restart:

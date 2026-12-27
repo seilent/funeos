@@ -36,16 +36,16 @@ enum class RescueShow : uint8_t {
 
 constexpr uint8_t kRescueV1 = 1, kRescueR1 = 2, kRescueA105 = 4, kRescueM500 = 8, kRescueAp80 = 16, kRescueNw = 32,
                   kRescueDx160 = 64, kRescueR4 = 128, kRescueVR = kRescueV1 | kRescueR1,
-                  kRescueFlat = kRescueAp80 | kRescueDx160 | kRescueR4,
+                  kRescueFlat = kRescueAp80 | kRescueR4, kRescueRec = kRescueM500 | kRescueDx160,
                   kRescueMenu = kRescueVR | kRescueFlat | kRescueNw,
-                  kRescueData = kRescueMenu | kRescueA105 | kRescueM500;
+                  kRescueData = kRescueMenu | kRescueA105 | kRescueRec;
 constexpr const char* kCardfw = "/usr/libexec/funeos-cardfw";
 constexpr const char* kDatafw = "/usr/libexec/funeos-datafw";
 constexpr const char* kFwsig = "/usr/bin/funeos-fwsig";
 constexpr const char* kPlslot = "/usr/bin/funeos-plslot";
 constexpr const char* kAbrefill = "/usr/bin/funeos-abrefill";
-constexpr const char* kM500Rec = "/usr/libexec/funeos-m500-rec";
-constexpr const char* kM500Data = "/mnt/ud";
+constexpr const char* kRecHelper = "/usr/libexec/funeos-rec";
+constexpr const char* kRecMount = "/mnt/ud";
 constexpr const char* kRootData = "/data";
 
 struct RescueRow {

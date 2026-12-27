@@ -287,14 +287,6 @@ std::string rk_zero_head(const UpdEnv& env)
     return ok ? "" : "boot header not zeroed";
 }
 
-std::string rk_boot_rule(const UpdEnv& env)
-{
-    std::vector<uint8_t> img;
-    if (!read_boot(slot_part(env, "boot", 0), img))
-        return "boot does not read as a boot image";
-    return boot_rule(img.data(), img.size(), rk_sha1);
-}
-
 namespace {
 
 bool writer_compose(const std::string& root, std::vector<uint8_t>& out, uint8_t* sha, std::string* fw = nullptr)
@@ -306,8 +298,8 @@ bool writer_compose(const std::string& root, std::vector<uint8_t>& out, uint8_t*
     std::vector<uint8_t> rows, rd, boot;
     if (!root_file(sum, rows, 4096))
         why = sum + " is no root file of at most 4096 bytes";
-    else if (!root_file(ramdisk, rd, kBootMax))
-        why = ramdisk + " is no root file of at most 33554432 bytes";
+    else if (!root_file(ramdisk, rd, kRecoveryMax))
+        why = ramdisk + " is no root file of at most " + std::to_string(kRecoveryMax) + " bytes";
     else if (!read_boot(emmc_part("boot"), boot))
         why = "boot does not read as a boot image";
     else if (!rk_writer_listed(boot.data(), boot.size(), rd.data(), rd.size(), std::string(rows.begin(), rows.end()),

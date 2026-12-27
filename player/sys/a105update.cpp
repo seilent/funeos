@@ -244,23 +244,40 @@ const char* kind_name(RecKind k)
 }
 
 bool part_put(int in, uint64_t off, const std::string& dev, uint64_t size, const uint8_t* sha,
-              const std::function<void()>& feed, const MiscIo& io)
+              const std::function<void()>& feed, const MiscIo& io, size_t lead = 0)
 {
     int out = in >= 0 ? io.open(dev.c_str(), O_WRONLY | O_CLOEXEC | (kAb ? 0 : O_EXCL)) : -1;
-    std::vector<uint8_t> buf(kChunk);
-    bool ok = in >= 0 && out >= 0;
-    for (uint64_t at = 0; ok && at < size;) {
+    std::vector<uint8_t> buf(kChunk), zero(lead, 0);
+    auto put = [&](const uint8_t* p, size_t n, uint64_t at) {
+        return io.write(out, p, n, (off_t)at) == (ssize_t)n && io.sync(out) == 0;
+    };
+    sig::Sha256 body;
+    uint8_t want[32], got[32];
+    bool ok = in >= 0 && out >= 0 && (!lead || put(zero.data(), lead, 0));
+    for (uint64_t at = lead; ok && at < size;) {
         if (feed)
             feed();
-        size_t n = (size_t)std::min<uint64_t>(kChunk, size - at);
-        ok = pread(in, buf.data(), n, (off_t)(off + at)) == (ssize_t)n &&
-             io.write(out, buf.data(), n, (off_t)at) == (ssize_t)n && io.sync(out) == 0;
+        size_t n = (size_t)std::min<uint64_t>(kChunk - at % kChunk, size - at);
+        ok = pread(in, buf.data(), n, (off_t)(off + at)) == (ssize_t)n && put(buf.data(), n, at);
+        if (lead)
+            body.add(buf.data(), n);
         at += n;
     }
+    if (ok && lead) {
+        body.end(want);
+        ok = range_sha(dev, lead, size - lead, got, feed, io) && memcmp(got, want, 32) == 0 &&
+             pread(in, buf.data(), lead, (off_t)off) == (ssize_t)lead && put(buf.data(), lead, 0);
+    }
+    if (!lead && out >= 0) {
+        close(out);
+        out = -1;
+    }
+    ok = ok && part_sha(dev, size, got, feed, io) && memcmp(got, sha, 32) == 0;
+    if (!ok && out >= 0)
+        put(zero.data(), lead, 0);
     if (out >= 0)
         close(out);
-    uint8_t got[32];
-    return ok && part_sha(dev, size, got, feed, io) && memcmp(got, sha, 32) == 0;
+    return ok;
 }
 
 bool entry_text(int fd, const UptEntry& e, std::string& out)
@@ -875,7 +892,8 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
             return "writer above its partition";
         uint8_t got[32];
         bool kept = part_sha(p9, writer->size, got, {}, env.io) && memcmp(got, writer->sha, 32) == 0;
-        if (!kept && !part_put(writer->fd, writer->at, p9, writer->size, writer->sha, {}, env.io))
+        if (!kept &&
+            !part_put(writer->fd, writer->at, p9, writer->size, writer->sha, {}, env.io, kRk ? kMiscSector : 0))
             return "recovery not written";
     }
     if constexpr (kRk || kNw) {
@@ -1796,20 +1814,16 @@ UpdEnd Engine::run()
         else
             log(std::string(kind_name(r_.kind)) + " record on a board with no a/b slots, command cleared");
         if constexpr (kRk) {
-            std::string w = bcb_crash(s) == BcbCrash::NoRec ? "the no record word already set" : rk_boot_rule(env_);
-            if (!w.empty()) {
-                log(w + ", held");
-                show(kUpdComputer);
-                return UpdEnd::PowerOff;
-            }
-            w = rk_misc_rest(env_);
-            if (!w.empty()) {
+            std::string w = rk_misc_rest(env_);
+            if (!w.empty())
                 log(w);
-                return UpdEnd::Stop;
+            if (std::any_of(s, s + kBcbCommandSize, [](uint8_t b) { return b != 0; })) {
+                memset(s, 0, kBcbCommandSize);
+                AbError e = sector_write(env_.misc, s, env_.io);
+                if (e != AbError::Ok)
+                    log(std::string("misc not written: ") + ab_error_name(e));
             }
-            log("boot passes its rules, the no record word set, restarting");
-            bcb_crash_compose(s, BcbCrash::NoRec);
-            return sector_write(env_.misc, s, env_.io) == AbError::Ok ? UpdEnd::Reboot : UpdEnd::Stop;
+            return UpdEnd::Menu;
         }
         if (!kAb && nwa_fup(env_)) {
             log("nvp fup set or its table not read, no record of ours: a computer restores this unit");

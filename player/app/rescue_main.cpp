@@ -11,6 +11,7 @@
 
 #include "../core/clock.h"
 #include "../core/crash.h"
+#include "../core/keybits.h"
 #include "../gfx/present.h"
 #include "../gfx/rscratch.h"
 #include "../gfx/shape.h"
@@ -405,7 +406,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     }
     if (tail == "nostart" || half)
         v.start = v.data = false;
-    if (tail == "nostart" && rescue_board() == kRescueM500) {
+    if (tail == "nostart" && (rescue_board() & kRescueRec)) {
         a.entry = tail;
         v.start = true;
         v.mounted = false;
@@ -734,7 +735,7 @@ int main(int argc, char** argv)
     re.data = env("FUNEOS_DATA_DIR", "/data/funeos");
     re.card = env("FUNEOS_LIBRARY_ROOT", board::kMount);
     bool root_data = (rescue_board() & (kRescueFlat | kRescueNw)) != 0;
-    re.data_mount = env("FUNEOS_DATA_MOUNT", rescue_board() == kRescueM500 ? kM500Data
+    re.data_mount = env("FUNEOS_DATA_MOUNT", (rescue_board() & kRescueRec) ? kRecMount
                                              : root_data                   ? kRootData
                                                                            : re.data_mount);
     return loop(fonts, re, a);

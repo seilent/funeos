@@ -897,9 +897,9 @@ case $board in v1 | r1 | ap80) small=(-ffunction-sections) ;; esac
 rescue_cap=1933046
 rescue_own=(gfx/canvas.cpp ui/accent.cpp ui/frame.cpp ui/rows.cpp)
 rescue_bin=0
-case $board in v1 | r1 | m500 | ap80 | a30 | a40 | a50) rescue_bin=1 ;; esac
+case $board in v1 | r1 | m500 | ap80 | dx160 | a30 | a40 | a50) rescue_bin=1 ;; esac
 case $board in a30 | a40 | a50) rescue_own=("${rescue_src[@]}" "${rescue_lib[@]}") ;; esac
-case $board in m500) rescue_own=("${rescue_src[@]}" "${rescue_lib[@]}" gfx/drm.cpp) ;; esac
+case $board in m500 | dx160) rescue_own=("${rescue_src[@]}" "${rescue_lib[@]}" gfx/drm.cpp) ;; esac
 rescue_only=()
 for rs in "${rescue_src[@]}"; do
     [[ " ${lib[*]} " == *" $rs "* ]] || rescue_only+=("$rs")
@@ -1276,7 +1276,8 @@ compile() {
             [[ " ${rescue_own[*]} " == *" $s "* ]] && rlib+=("$ob/rescue_${s//\//_}.o") ||
                 rlib+=("$ob/${s//\//_}.o")
         done
-        [[ $board == m500 ]] && rlib+=("$ob/rescue_gfx_drm.cpp.o" "${sobj0[@]}" "${mobj0[@]}")
+        [[ $board == m500 || $board == dx160 ]] && rlib+=("$ob/rescue_gfx_drm.cpp.o")
+        [[ $board == m500 ]] && rlib+=("${sobj0[@]}" "${mobj0[@]}")
         [[ $dir == "$host" ]] && rhost=("$ob/gfx_png.cpp.o" "$ob/spng.o" "$ob"/zlib_*.o)
         [[ $dir == "$host" ]] || rmap=(-Wl,-Map,"$dir/funeos-rescue.map")
         pool binary "$dir/funeos-rescue" "$cxx" "$@" "${robj[@]}" "$rmain" "${rlib[@]}" "${xobj[@]}" \
@@ -1373,8 +1374,10 @@ compile() {
     [[ $board == m500 && $dir != "$host" ]] && pool binary "$dir/funeos-glesprobe" "$cxx" "$@" \
         "$ob"/{gfx_bgal,gfx_bgalsyms-m500,gfx_bgalsyms-bionic,tools_glload_bgal,tools_glload,tools_glesprobe}.cpp.o \
         "$ob/tools_glcommon.cpp.o" "$ob/uncompr.o" "$ob"/zlib_*.o -lpthread -lm
+    local eheld=()
+    [[ $board == dx160 ]] && eheld=("$ob/app_held.cpp.o" "$ob/lib_util.cpp.o")
     [[ $board == dx160 || $board == r4 ]] && pool binary "$dir/funeos-early" "$cxx" "$@" "$ob/tools_early.cpp.o" \
-        "$ob/sys_partro.cpp.o"
+        "$ob/sys_partro.cpp.o" "${eheld[@]}" -Wl,--gc-sections
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gltest" "$cxx" "$@" \
         "$ob/tools_gltest.cpp.o" "$ob"/{gfx_glclient,gfx_glscene,lib_inflate,svc_spawn,lib_util,core_log}.cpp.o \
         "$ob"/zlib_*.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
@@ -1846,8 +1849,8 @@ rescue_guards() {
             allow[$ob/${s//\//_}.o]=1
         fi
     done
-    [[ $board == m500 ]] && allow[$ob/rescue_gfx_drm.cpp.o]=1 allow[$ob/sig0_sig.cpp.o]=1 \
-        allow[$ob/net_randfill.cpp.o]=1
+    [[ $board == m500 || $board == dx160 ]] && allow[$ob/rescue_gfx_drm.cpp.o]=1
+    [[ $board == m500 ]] && allow[$ob/sig0_sig.cpp.o]=1 allow[$ob/net_randfill.cpp.o]=1
     [[ $board == v1 || $board == r1 ]] && cap=$rescue_cap
     while read -r o; do
         [[ $o == "$ob"/* ]] || continue

@@ -6,23 +6,20 @@ kc=$r/data/funeos/kcrash
 tag=funeos-s10
 mkfs_s=300
 
-. "$r/usr/libexec/funeos-stage.sh"
 . "$r/usr/libexec/funeos-bounded.sh"
+. "$r/usr/libexec/funeos-dx160.sh"
 
 miss() {
-    say "$1, loader"
-    "$r/usr/bin/funeos-early" loader
-    say "loader not reached"
+    local w
+    w=$(miss_word)
+    say "$1, $w"
+    "$r/usr/bin/funeos-early" "$w"
+    say "$w not reached"
     exit 0
 }
 
 fsck_feed() {
     return 0
-}
-
-fsck_limit() {
-    say "e2fsck /dev/$1 still running after 120 s, killed"
-    kill -9 "$2"
 }
 
 uuid() {
@@ -70,16 +67,19 @@ format() {
     rc=$?
     [ $rc = 0 ] || miss "mke2fs /dev/$p exit $rc"
     fsck "$p" 120 || miss "/dev/$p not checked after the format"
-    bounded_run 30 say /dev/null : "$r/bin/mount" -t ext4 -o rw,noatime,nodev,nosuid "$r/dev/$p" "$r/data" ||
-        miss "/dev/$p not mounted after the format"
+    data_rw "$p" "$r/data" || miss "/dev/$p not mounted after the format"
     mkdir -m 700 "$r/data/funeos" && bounded_run 30 say /dev/null : sync &&
         (umask 022 && echo dx160 > "$r/data/.funeos-data") && bounded_run 30 say /dev/null : sync ||
         miss "/dev/$p data mark not written or not synced after the format"
     say "/dev/$p formatted, uuid $u"
 }
 
+data_seen() {
+    [ "$mark" != dx160 ] && [ -n "$w" ] && unformed && c=1
+}
+
 data() {
-    local p m= w= c=0
+    local p w= c=0
     set -- $(parts "$(emmc)" userdata)
     [ $# = 1 ] || miss "$# userdata partitions"
     p=$1
@@ -87,22 +87,12 @@ data() {
     if blank "$r/dev/$p"; then
         format "$p" "first 1 MiB zero" "$w"
     else
-        ext4 "$r/dev/$p" || miss "/dev/$p is not ext4"
         [ -n "$w" ] && [ "$(uuid "$r/dev/$p")" = "$(echo "$w" | tr -d -)" ] || w=
-        "$r/usr/bin/funeos-early" setro "$r/dev/$p" || miss "/dev/$p not set read only"
-        bounded_run 30 say /dev/null : "$r/bin/mount" -t ext4 -o ro,noload "$r/dev/$p" "$r/data" ||
-            miss "/dev/$p not mounted read only"
-        read -r m 2> /dev/null < "$r/data/.funeos-data"
-        [ "$m" != dx160 ] && [ -n "$w" ] && unformed && c=1
-        "$r/bin/umount" "$r/data" || miss "/dev/$p not unmounted after the mark read"
-        "$r/usr/bin/funeos-early" setrw "$r/dev/$p" || miss "/dev/$p not set read write"
+        data_mark "$p" "$r/data" || miss "$why"
         if [ $c = 1 ]; then
             format "$p" "a cut format" "$w"
         else
-            [ "$m" = dx160 ] || miss "/dev/$p data mark ${m:-not found}"
-            fsck "$p" 120 || miss "/dev/$p not checked"
-            bounded_run 30 say /dev/null : "$r/bin/mount" -t ext4 -o rw,noatime,nodev,nosuid "$r/dev/$p" "$r/data" ||
-                miss "/dev/$p not mounted"
+            data_open "$p" "$r/data" || miss "$why"
         fi
     fi
     say "data /dev/$p"
@@ -218,6 +208,7 @@ update() {
 start() {
     mkdir -m 755 "$r/tmp/funeos" 2> /dev/null
     bounded_run 10 say /dev/null : "$r/sbin/hwclock" -s -u
+    menu_there && : > "$r/tmp/funeos/funeos.menu"
     data
     pstore
     update

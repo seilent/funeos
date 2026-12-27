@@ -16,6 +16,7 @@
 
 #include "../gfx/canvas.h"
 #include "../gfx/wayland.h"
+#include "keybits.h"
 #include "log.h"
 #include "logevent.h"
 
@@ -209,18 +210,6 @@ const char* touch_seed(PadIoctl io, int fd, int& x, int& y)
             return strerror(errno);
     }
     return nullptr;
-}
-
-bool key_bits(PadIoctl io, int fd, std::vector<int>& codes)
-{
-    unsigned long bits[KEY_MAX / (8 * sizeof(unsigned long)) + 1] = {};
-    if ((io ? io : sys_ioctl)(fd, EVIOCGKEY(sizeof bits), bits) < 0)
-        return false;
-    codes.clear();
-    for (int c = 0; c <= KEY_MAX; c++)
-        if (bits[c / (8 * sizeof(unsigned long))] >> (c % (8 * sizeof(unsigned long))) & 1)
-            codes.push_back(c);
-    return true;
 }
 
 void touch_to_px(const TouchCal& c, int rx, int ry, fx& x, fx& y)

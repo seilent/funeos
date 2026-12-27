@@ -13,6 +13,7 @@
 #include "../ui/recoverypage.h"
 #include "../ui/rescuerows.h"
 #include "../ui/rescueset.h"
+#include "held.h"
 #include "rescuerun.h"
 
 namespace fd {
@@ -28,9 +29,6 @@ constexpr const char* kSettingsLine = "changes apply at the next start\nmax volu
 constexpr const char* kCardUnknown = "card state unknown";
 constexpr const char* kSeqUnread = "running version unreadable";
 constexpr const char* kBuildUnread = "running version unreadable";
-
-using RescueClock = int64_t (*)();
-using RescueIoctl = int (*)(int fd, unsigned long req, void* arg);
 
 struct RescueEnv {
     std::string root;
@@ -84,22 +82,6 @@ std::vector<RecoveryPage::Row> image_rows(const FwList& L, const RescueView& v, 
 void unread_rows(FwList& L);
 bool rescue_hand(const RescueArgs& a, std::string& why);
 
-struct HeldEnv {
-    std::string root;
-    int key = board::kRescueKey;
-    bool logo = false;
-    int open_ms = 2000, window_ms = 300, after_ms = 3000, cap_ms = 15000, step_ms = 20;
-    RescueClock now = nullptr;
-    void (*sleep_ms)(int) = nullptr;
-    RescueIoctl io = nullptr;
-};
-
-struct HeldRead {
-    bool held = false, opened = false, logo_seen = false;
-    int64_t at = -1, end = -1;
-};
-
-HeldRead held_read(const HeldEnv& e);
 int run_held(const HeldEnv& e);
 
 class Rescue {

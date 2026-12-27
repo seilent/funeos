@@ -103,7 +103,11 @@ constexpr int kMvGroundMax = kScreenH;
 constexpr int kNpStartMs = 120;
 constexpr int kFlingTailPx = 0;
 constexpr int kTouchReportMs = 0;
+#ifdef FD_RESCUE
+constexpr BackendKind kBackend = BackendKind::Cpu;
+#else
 constexpr BackendKind kBackend = BackendKind::Gl;
+#endif
 constexpr bool kRowsOut = false;
 constexpr bool kGlyphsAhead = false;
 constexpr bool kFontCopyLock = false;
@@ -149,7 +153,8 @@ constexpr bool kStyleTail = false;
 constexpr ColorScheme kStyleScheme = ColorScheme::Teal;
 constexpr bool kStyleDynamic = false;
 constexpr bool kRescue = false;
-constexpr int kRescueKey = -1;
+constexpr int kRescueKey = KEY_PLAYPAUSE;
+constexpr const char* kRescueKeyDev = "rk29-keypad";
 constexpr LogCopy kLogCopy = LogCopy::Datafw;
 constexpr bool kHasWifi = true;
 constexpr bool kRadioNoCoex = false;
@@ -258,8 +263,13 @@ constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "/sys/class/android_usb/android0/state";
 constexpr bool kUsbMaxPowerByMode = false;
 constexpr bool kSdManaged = true;
+#ifdef FD_RESCUE
+constexpr MemBudget kMem{GateMode::Total, 406528, 169336, true, 134217728, 21233664, 5308416, 32, 4194304, 1048576,
+                         262144, 0, 67108864, 791700, 2006464};
+#else
 constexpr MemBudget kMem{GateMode::Total, 406528, 144760, true, 134217728, 21233664, 5308416, 32, 4194304, 1048576,
                          262144, 0, 67108864, 791700, 2006464, 25165824};
+#endif
 constexpr long kMemFloorKb = 65536;
 constexpr MemPlay kMemPlay{0, 0};
 constexpr ArtPin kArtPin{};

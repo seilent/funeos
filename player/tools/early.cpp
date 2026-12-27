@@ -7,8 +7,10 @@
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
+#include "../app/held.h"
 #include "../board/board.h"
 #include "../sys/partro.h"
 
@@ -24,6 +26,13 @@ void say(const char* l)
     if (write(k, l, strlen(l)) < 0)
         perror("funeos-early: kmsg");
     close(k);
+}
+
+[[maybe_unused]] int64_t mono()
+{
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
 void sync_bounded()
@@ -57,6 +66,16 @@ int main(int argc, char** argv)
         return 1;
     }
     if constexpr (kRecoveryWord) {
+        if (argc == 2 && !strcmp(argv[1], "held")) {
+            fd::HeldEnv e;
+            e.now = mono;
+            e.sleep_ms = [](int ms) { usleep((useconds_t)ms * 1000); };
+            fd::HeldRead h = fd::held_read(e);
+            say(h.held     ? "funeos-early: play held at power on\n"
+                : h.opened ? "funeos-early: play not held at power on\n"
+                           : "funeos-early: no keypad, play not read\n");
+            return h.held ? 0 : 1;
+        }
         if (argc == 2 && !strcmp(argv[1], "recovery")) {
             sync_bounded();
             syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART2, "recovery");
@@ -67,7 +86,7 @@ int main(int argc, char** argv)
     bool ro = argc == 3 && !strcmp(argv[1], "setro");
     if (!ro && (argc != 3 || strcmp(argv[1], "setrw"))) {
         if constexpr (kRecoveryWord)
-            fprintf(stderr, "usage: funeos-early setro DEV | setrw DEV | loader | recovery\n");
+            fprintf(stderr, "usage: funeos-early setro DEV | setrw DEV | loader | recovery | held\n");
         else
             fprintf(stderr, "usage: funeos-early setro DEV | setrw DEV | loader\n");
         return 2;

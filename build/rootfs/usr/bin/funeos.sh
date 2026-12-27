@@ -1992,11 +1992,15 @@ fix_words() {
         echo "then hold volume up at power on"
         return 0
     fi
-    if [ $fam = dx160 ] || [ $fam = r4 ]; then
-        echo "reinstall from a computer"
-    elif [ $fam = m500 ]; then
+    if rec_ok && [ $fam = dx160 ]; then
+        echo "unplug the cable"
+        echo "then hold play at power on"
+        echo "for the recovery menu"
+    elif rec_ok; then
         echo "hold play at power on"
         echo "for the recovery menu"
+    elif [ $fam = dx160 ] || [ $fam = r4 ]; then
+        echo "reinstall from a computer"
     elif [ $fam = a105 ]; then
         echo "hold volume down at power on"
         echo "then pick BOOT ANDROID"
@@ -2238,14 +2242,31 @@ to_rec() {
     quit "$3" off
 }
 
+rec_ok() {
+    [ $fam = m500 ] || { [ $fam = dx160 ] && [ -f "$t/funeos.menu" ]; }
+}
+
+rec_word() {
+    [ $fam != dx160 ] || { run_dir && echo recovery 2> /dev/null > "$t/funeos.rebootcmd"; }
+}
+
+rec_reboot() {
+    if [ $fam = dx160 ]; then
+        rfix_term
+        "$r/sbin/reboot"
+    else
+        charge_on reboot
+        "$r/sbin/reboot" -n -f
+    fi
+    exit 0
+}
+
 rec_menu() {
     if put_n 0 && put "$d/recovery.want" "$1${4:+ $4}"; then
         card_close 30 $2
-        if bounded "$r/usr/bin/funeos-syncfs" "$r/data"; then
+        if bounded "$r/usr/bin/funeos-syncfs" "$r/data" && rec_word; then
             say "$3, recovery"
-            charge_on reboot
-            "$r/sbin/reboot" -n -f
-            exit 0
+            rec_reboot
         fi
         rm -f "$d/recovery.want"
         say "$3, recovery request not synced"
@@ -2283,7 +2304,7 @@ crashnet() {
         w="$w, c $c"
     fi
     [ $fam = a105 ] && to_rec "$w" "$l" "$q"
-    if [ $fam = m500 ]; then
+    if rec_ok; then
         if devbin && devtrust; then
             say "$w, dev binary, no recovery"
             [ "$2" = graphics ] || return 0
@@ -4813,6 +4834,18 @@ safe_next() {
     say "safe.next taken, one start in safe mode"
 }
 
+want_drop() {
+    local f=$d/recovery.want
+    [ -e "$f" ] || [ -L "$f" ] || return 0
+    rm -f "$f"
+    sync
+    if [ -e "$f" ] || [ -L "$f" ]; then
+        say "recovery.want of an earlier start not removed"
+    else
+        say "recovery.want of an earlier start removed"
+    fi
+}
+
 launch() {
     local n c mx mode bin arg p u first=0 why scr b1=0 hand ul gm ia
     cd /
@@ -4984,7 +5017,9 @@ launch() {
         gadget
     fi
     gpu_rest
-    case $fam in a105 | m500) safe_next ;; esac
+    case $fam in a105 | m500 | dx160) safe_next ;; esac
+    case $fam in m500 | dx160) want_drop ;; esac
+    [ $fam != m500 ] || true 2> /dev/null > "$t/funeos.menu" || say "funeos.menu not written"
     while :; do
         data_here
         if [ -e "$lock/stop" ]; then
@@ -5052,7 +5087,7 @@ launch() {
             [ $fam != mt8590 ] || continue
         fi
         if gl_fam && [ "$(num "$gls")" -ge 2 ]; then
-            if [ $fam = m500 ]; then
+            if rec_ok; then
                 crashnet "$(num "$gls")" graphics
                 continue
             elif { [ $fam = mt8590 ] || [ $fam = dx160 ]; } && slot player; then
@@ -5203,6 +5238,9 @@ launch() {
                 else
                     say "exit $status, rescue from the power menu${hent:+, $hent}"
                 fi
+            elif rec_ok; then
+                rec_menu menu menu:recovery "exit $status, power menu"
+                tell "recovery menu not opened, funeos starts again"
             elif [ $fam = x1600 ]; then
                 say "exit $status, rescue mark with no usable rescue"
                 crash_dead "no rescue" "no recovery menu" "stopped"
@@ -5290,10 +5328,8 @@ launch() {
             fi
             rm -f "$t/funeos.recovery" "$t/funeos.stop"
             say "exit $status, update armed, reboot"
-            charge_on reboot
             bounded sync || say "sync not done before the reboot"
-            "$r/sbin/reboot" -n -f
-            exit 0
+            rec_reboot
         fi
         if [ -e "$t/funeos.recovery" ] && [ $fam = dx160 ]; then
             put_n 0
@@ -5305,10 +5341,8 @@ launch() {
             fi
             rm -f "$t/funeos.recovery" "$t/funeos.stop"
             say "exit $status, recovery word"
-            rfix_term
-            run_dir && echo recovery 2> /dev/null > "$t/funeos.rebootcmd" || tell "recovery word not written"
-            "$r/sbin/reboot"
-            exit 0
+            rec_word || tell "recovery word not written"
+            rec_reboot
         fi
         if [ -e "$t/funeos.recovery" ] && [ $fam = mt8590 ]; then
             put_n 0

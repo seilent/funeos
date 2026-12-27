@@ -33,6 +33,7 @@ constexpr char kData[] = "/data";
 constexpr int64_t kDrawMs = 5000;
 constexpr unsigned kDoneS = 6, kComputerS = 60;
 constexpr bool kRk = fd::board::kUpdateKind == fd::board::UpdateKind::RkRec;
+constexpr int kMenuRc = 3;
 static_assert(fd::kWriterIface == 1 && fd::kRecVersion == 1);
 
 int usage()
@@ -334,6 +335,10 @@ int main(int argc, char** argv)
     h.umount = [&data](uint8_t) { umount(data.c_str()); };
     fd::UpdEnd end = fd::upd_run(env, h);
     if constexpr (kRk) {
+        if (end == fd::UpdEnd::Menu) {
+            say("funeos-writer: end " + std::to_string((int)end) + ", recovery menu");
+            return kMenuRc;
+        }
         if (end == fd::UpdEnd::Reboot) {
             say("funeos-writer: end " + std::to_string((int)end) + ", restarting");
             sync();

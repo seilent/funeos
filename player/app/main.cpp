@@ -25016,7 +25016,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             bool install = fw_pl_install(hand);
             constexpr bool pl = board::kUpdateKind == board::UpdateKind::A105Ab ||
                                 (board::kPlayerPkg && !board::kRescue);
-            if (pl && !(board::kRescueMenu && hand.empty())) {
+            if (pl && !(board::kRecoveryMenu && hand.empty())) {
                 mark = "/funeos.player";
                 if (hand.compare(0, 7, "player ") == 0)
                     hand = "install " + hand.substr(7);

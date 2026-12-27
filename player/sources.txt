@@ -230,6 +230,7 @@ lib ui/recoverypage.cpp ab
 lib ui/recoveryrun.cpp ab
 lib ui/rescuerows.cpp ab
 lib app/rescuerun.cpp ab
+lib app/held.cpp ab
 lib app/rescue.cpp ab
 lib app/recoverypages.cpp ab
 lib ui/setuppage.cpp setup
@@ -411,12 +412,13 @@ rec_lib rec/hub.cpp
 rec_lib rec/flow.cpp
 rec_deny sys/abdata.cpp
 rec_deny sys/boottarget.cpp
-rescue_src ui/recoverypage.cpp rescue|initupt|ap80
-rescue_src ui/menuframe.cpp rescue|initupt|ap80
-rescue_src ui/rescuerows.cpp rescue|initupt|ap80
-rescue_src app/rescuerun.cpp rescue|initupt|ap80
-rescue_src app/rescue.cpp rescue|ab|initupt|ap80
-rescue_src app/rescue_main.cpp rescue|initupt|ap80
+rescue_src ui/recoverypage.cpp rescue|initupt|ap80|dx160
+rescue_src ui/menuframe.cpp rescue|initupt|ap80|dx160
+rescue_src ui/rescuerows.cpp rescue|initupt|ap80|dx160
+rescue_src app/rescuerun.cpp rescue|initupt|ap80|dx160
+rescue_src app/held.cpp rescue|ab|initupt|ap80|dx160
+rescue_src app/rescue.cpp rescue|ab|initupt|ap80|dx160
+rescue_src app/rescue_main.cpp rescue|initupt|ap80|dx160
 rescue_lib core/clock.cpp
 rescue_lib core/curves.cpp
 rescue_lib core/gesture.cpp

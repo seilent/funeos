@@ -14,7 +14,7 @@
 
 namespace fd {
 
-constexpr uint64_t kBootMax = 33554432, kBootPage = 2048;
+constexpr uint64_t kBootMax = 33554432, kRecoveryMax = 42774528, kBootPage = 2048;
 constexpr char kWriterSum[] = "/etc/funeos/writer";
 constexpr char kRkWriterRamdisk[] = "/usr/libexec/funeos-writer/ramdisk.img";
 
@@ -83,8 +83,8 @@ inline std::string dx160_heads(const std::string& text, uint64_t boots, std::vec
                   : k == 2 ? w.size() == 9 && dec(w[1], h.seq) && fw_form(w[2]) && w[3] == "boot" &&
                                  length_ok(w[4], kBootMax, h.len) && sha_form(w[5]) && w[6] == "system" &&
                                  length_ok(w[7], kDX160Caps[2], h.system_len) && sha_form(w[8])
-                  : k == 3 ? w.size() == 5 && dec(w[1], h.seq) && fw_form(w[2]) && length_ok(w[3], kBootMax, h.len) &&
-                                 sha_form(w[4])
+                  : k == 3 ? w.size() == 5 && dec(w[1], h.seq) && fw_form(w[2]) &&
+                                 length_ok(w[3], kRecoveryMax, h.len) && sha_form(w[4])
                            : false;
         if (!ok || k < stage)
             return "line " + std::to_string(n) + " is no ibasso, boot, funeos or writer row in its place";
@@ -206,8 +206,9 @@ inline std::string rk_compose(const uint8_t* boot, size_t n, const uint8_t* ramd
         return "the boot image: " + why;
     uint32_t ks = rk_le32(boot + 8), rs = rk_le32(boot + 16), ss = rk_le32(boot + 24);
     uint64_t ro = kBootPage + rk_paged(ks), so = ro + rk_paged(rs), end = ro + rk_paged(rn) + rk_paged(ss);
-    if (rn % 4 || end > kBootMax)
-        return "a ramdisk of " + std::to_string(rn) + " bytes is off a 4 byte word or ends past 33554432 bytes";
+    if (rn % 4 || end > kRecoveryMax)
+        return "a ramdisk of " + std::to_string(rn) + " bytes is off a 4 byte word or ends past " +
+               std::to_string(kRecoveryMax) + " bytes";
     out.assign((size_t)end, 0);
     memcpy(out.data(), boot, (size_t)ro);
     memcpy(out.data() + ro, ramdisk, rn);

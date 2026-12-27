@@ -157,7 +157,7 @@ EOF
                 > /dev/null || die "no fune logo in the second of firmware $1"
             ;;
         image)
-            local s n
+            local s n cap=$4
             s=$(hook_kernel src "$1") || exit 1
             hook_kernel second "$1"
             python3 - "$s" "$dir/fw/$1/cut/kernel" "$3" "$dir/fw/$1/dtb/second.logo" "$2" <<'EOF' || die "no ${2##*/} written"
@@ -174,7 +174,7 @@ EOF
             python3 "$repo/build/dx160/rkid.py" fix "$2" > /dev/null || die "rkid.py fix of ${2##*/} failed"
             python3 "$repo/build/dx160/rkid.py" check "$2" > /dev/null || die "rkid.py check refuses ${2##*/}"
             n=$(stat -c %s "$2")
-            (( n <= boot_max )) || die "${2##*/} is $n bytes, over the $boot_max byte cap of a boot image"
+            (( n <= cap )) || die "${2##*/} is $n bytes, over the $cap byte cap of its partition's image"
             ;;
         files)
             local f v p s m
@@ -195,11 +195,12 @@ EOF
                 add 755 "$bt/bin/hciattach" usr/bin/hciattach bt
             fi
             stage_ramdisk "$dir/writer.files" "$dir/wrd" writer
-            python3 "$repo/build/lib/cpio.py" write "$dir/writer.files" "$dir/wrd" "$epoch" "$dir/writer.img" ||
+            font_check "$dir/wrd" "the writer ramdisk"
+            python3 "$repo/build/lib/cpio.py" write "$dir/writer.files" "$dir/wrd" "$epoch" "$dir/writer.img" gzip funeos-menu-1 ||
                 die "writer.img: cpio.py write failed"
             truncate -s %4 "$dir/writer.img"
             for f in $(hook_kernel fws); do
-                hook_kernel image "$f" "$dir/recovery-$f.img" "$dir/writer.img"
+                hook_kernel image "$f" "$dir/recovery-$f.img" "$dir/writer.img" "$recovery_max"
             done
             add 644 "$dir/writer.img" usr/libexec/funeos-writer/ramdisk.img build
             for f in $(hook_kernel fws); do
@@ -208,7 +209,7 @@ EOF
             gzip -dc "$repo/build/dx160/logo.bmp.gz" | sha256sum | cut -c1-64 | text 644 etc/funeos/logo
             ;;
         ramdisk_rows)
-            local f g=$dir/rdgen-writer
+            local d f x faces lics=("$o/licenses") g=$dir/rdgen-writer
             if [[ ${1:-} == writer ]]; then
                 rm -rf "${g:?}"
                 mkdir -p "$g"
@@ -217,19 +218,44 @@ EOF
                 add 755 "$repo/build/dx160/early/writer" init dx160
                 add 755 "$o/$arch/funeos-writer" usr/bin/funeos-writer player
                 add 755 "$o/$arch/funeos-fbmsg" usr/bin/funeos-fbmsg player
-                add 644 "$o/fonts/selawk.ttf" usr/share/funeos/fonts/selawk.ttf player
-                add 644 "$o/fonts/OFL.txt" usr/share/funeos/fonts/OFL.txt player
+                add 755 "$o/$arch/funeos-rescue" usr/bin/funeos-rescue player
+                add 755 "$o/$arch/funeos-fatck" usr/bin/funeos-fatck player
+                add 755 "$o/$arch/funeos-flock" usr/bin/funeos-flock player
+                add 755 "$e2fs/e2fsck" sbin/e2fsck e2fsprogs
+                add 644 "$e2fs/NOTICE" usr/share/doc/funeos/licenses/e2fsprogs.txt e2fsprogs
+                add 755 "$adbd/$arch/adbd" usr/bin/adbd adbd
+                add 755 "$repo/build/stage/rootfs/sbin/usb_adb_enable.sh" sbin/usb_adb_enable.sh stage
+                add 755 "$repo/build/stage/rootfs/etc/init.d/S05adb" etc/init.d/S05adb stage
+                add 755 "$repo/build/recovery/funeos-rec" usr/libexec/funeos-rec player
+                add 755 "$repo/build/rootfs/usr/libexec/funeos-datafw" usr/libexec/funeos-datafw player
+                add 644 "$repo/build/rootfs/usr/libexec/funeos-bounded.sh" usr/libexec/funeos-bounded.sh player
+                add 644 "$repo/build/rootfs/usr/libexec/funeos-logmask.sed" usr/libexec/funeos-logmask.sed player
+                add 644 "$o/datatable" etc/funeos/datatable player
+                faces=$(face_files ramdisk) || exit 1
+                for f in $faces OFL.txt; do
+                    add 644 "$o/fonts/$f" "usr/share/funeos/fonts/$f" player
+                done
                 add 644 "$g/trust" etc/funeos/trust build
                 add 644 "$g/testkey" etc/funeos/testkey build
+                x=$("$repo/build/lib/trait.sh" "$b" kExfatReadOnly) && [[ $x == [01] ]] ||
+                    die "no kExfatReadOnly in the $b board facts"
+                if [[ $x == 0 ]]; then
+                    : > "$g/exfat.rw"
+                    add 644 "$g/exfat.rw" etc/funeos/exfat.rw build
+                fi
+                lics+=("$adbd/licenses")
             else
                 add 755 "$repo/build/dx160/early/init" init dx160
-                add 755 "$o/$arch/funeos-early" usr/bin/funeos-early player
             fi
             add 644 "$repo/build/stage/rootfs/usr/libexec/funeos-stage.sh" usr/libexec/funeos-stage.sh stage
+            add 644 "$repo/build/dx160/rootfs/usr/libexec/funeos-dx160.sh" usr/libexec/funeos-dx160.sh dx160
+            add 755 "$o/$arch/funeos-early" usr/bin/funeos-early player
             add 644 "$repo/build/dx160/rootfs/etc/funeos/board" etc/funeos/board dx160
-            compgen -G "$o/licenses/*.txt" > /dev/null || die "no license texts in $o/licenses"
-            for f in "$o/licenses"/*.txt; do
-                add 644 "$f" "usr/share/doc/funeos/licenses/${f##*/}" license
+            for d in "${lics[@]}"; do
+                compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
+                for f in "$d"/*.txt; do
+                    add 644 "$f" "usr/share/doc/funeos/licenses/${f##*/}" license
+                done
             done
             ;;
         pack)
@@ -248,7 +274,7 @@ EOF
             python3 "$repo/build/lib/cpio.py" write "$dir/ramdisk.files" "$dir/rd" "$epoch" "$rd" || die "ramdisk.img: cpio.py write failed"
             truncate -s %4 "$rd"
             for f in $(hook_kernel fws); do
-                hook_kernel image "$f" "$out/boot-$f.img" "$rd"
+                hook_kernel image "$f" "$out/boot-$f.img" "$rd" "$boot_max"
             done
             p=$(awk '$1 == "fw" && $3 == "from" && $4 == "parts" {print $2}' "$table")
             cp "$out/boot-$p.img" "$out/boot.img"
@@ -274,7 +300,7 @@ EOF
             sed 's/^/fw-dx160:   /' "$out/md5.txt" "$out/build.txt"
             ;;
         verify)
-            local f s want size p w n tc
+            local f s want size p w n tc scripts
             [[ -f $out/boot.img && -f $out/md5.txt ]] || die "no $out/boot.img, run build/dx160/fw.sh all"
             (cd "$out" && md5sum -c --quiet md5.txt) || die "md5.txt does not match the images"
             p=$(awk '$1 == "fw" && $3 == "from" && $4 == "parts" {print $2}' "$table")
@@ -336,11 +362,11 @@ EOF
             done
             ! grep -qE '^\./(usr/bin/adbd|etc/init\.d/S05adb|usr/bin/funeos) ' "$dir/ramdisk.files" ||
                 die "the ramdisk holds adbd, S05adb or the player"
-            for f in init usr/bin/funeos-early usr/libexec/funeos-stage.sh etc/funeos/board; do
+            for f in init usr/bin/funeos-early usr/libexec/funeos-stage.sh usr/libexec/funeos-dx160.sh etc/funeos/board; do
                 grep -q "^\./$f f " "$dir/ramdisk.files" || die "no /$f in the ramdisk"
             done
             echo "fw-dx160: rkid.py check ok, boot.img the boot-$p.img of the dev unit's firmware, ramdisk /init the early stage" \
-                "with funeos-early, funeos-stage.sh and the board file, no adbd"
+                "with funeos-early, funeos-stage.sh, funeos-dx160.sh and the board file, no adbd"
             [[ -f $dir/writer.img && -f $dir/writer.files ]] || die "no $dir/writer.img or writer.files, run build/dx160/fw.sh rootfs"
             for f in $(hook_kernel fws); do
                 python3 - "$out/boot-$f.img" "$dir/writer.img" "$t/fw/$f/recovery.img" <<'EOF' || die "no writer composed from boot-$f.img"
@@ -354,6 +380,8 @@ so = ro + pg(rs)
 assert len(r) % 4 == 0, f"the writer ramdisk is {len(r)} bytes, off a 4 byte word"
 d = bytearray(b[:ro] + r + bytes(pg(len(r)) - len(r)) + b[so:so + pg(ss)])
 struct.pack_into("<I", d, 16, len(r))
+assert d[ro:ro + 4] == b"\x1f\x8b\x08\x08" and d[ro + 10:ro + 24] == b"funeos-menu-1\0", \
+    "no funeos-menu-1 name in the gzip header of the writer ramdisk"
 open(out, "wb").write(d)
 EOF
                 python3 "$repo/build/dx160/rkid.py" fix "$t/fw/$f/recovery.img" > /dev/null ||
@@ -361,24 +389,59 @@ EOF
                 cmp -s "$t/fw/$f/recovery.img" "$dir/recovery-$f.img" ||
                     die "recovery-$f.img is not the writer composed from boot-$f.img as the unit composes it"
                 n=$(stat -c %s "$t/fw/$f/recovery.img")
-                ((n <= boot_max)) || die "recovery-$f.img is $n bytes, over the $boot_max byte cap of a boot image"
+                ((n <= recovery_max)) || die "recovery-$f.img is $n bytes, over the $recovery_max byte cap of a recovery image"
                 python3 "$repo/build/lib/cpio.py" check "$dir/writer.files" "$t/fw/$f/recovery.img" "$epoch" ||
                     die "the writer ramdisk check of firmware $f failed"
             done
-            ! grep -qE '^\./(usr/bin/adbd|etc/init\.d/S05adb|usr/bin/funeos) ' "$dir/writer.files" ||
-                die "the writer ramdisk holds adbd, S05adb or the player"
-            for f in init usr/bin/funeos-writer usr/bin/funeos-fbmsg usr/share/funeos/fonts/selawk.ttf \
-                usr/libexec/funeos-stage.sh etc/funeos/board etc/funeos/trust etc/funeos/testkey; do
+            ! awk '$2 == "f" && ($1 == "./usr/bin/funeos" || $1 == "./sbin/mke2fs" ||
+                ($1 ~ /^\.\/etc\/init\.d\// && $1 != "./etc/init.d/S05adb")) {f = 1} END {exit !f}' "$dir/writer.files" ||
+                die "the writer ramdisk holds the player, mke2fs or an init script other than S05adb"
+            while read -r f s; do
+                [[ $(awk -v p="./$f" '$1 == p && $2 == "f" {print $5}' "$dir/writer.files") == "$s" ]] ||
+                    die "the writer ramdisk's $f is not $s"
+            done <<EOF
+init $repo/build/dx160/early/writer
+usr/bin/funeos-writer $o/$arch/funeos-writer
+usr/bin/funeos-fbmsg $o/$arch/funeos-fbmsg
+usr/bin/funeos-early $o/$arch/funeos-early
+usr/bin/funeos-rescue $o/$arch/funeos-rescue
+usr/bin/funeos-fatck $o/$arch/funeos-fatck
+usr/bin/funeos-flock $o/$arch/funeos-flock
+usr/bin/adbd $adbd/$arch/adbd
+sbin/e2fsck $e2fs/e2fsck
+sbin/usb_adb_enable.sh $repo/build/stage/rootfs/sbin/usb_adb_enable.sh
+etc/init.d/S05adb $repo/build/stage/rootfs/etc/init.d/S05adb
+usr/libexec/funeos-stage.sh $repo/build/stage/rootfs/usr/libexec/funeos-stage.sh
+usr/libexec/funeos-dx160.sh $repo/build/dx160/rootfs/usr/libexec/funeos-dx160.sh
+usr/libexec/funeos-rec $repo/build/recovery/funeos-rec
+usr/libexec/funeos-datafw $repo/build/rootfs/usr/libexec/funeos-datafw
+usr/libexec/funeos-bounded.sh $repo/build/rootfs/usr/libexec/funeos-bounded.sh
+usr/libexec/funeos-logmask.sed $repo/build/rootfs/usr/libexec/funeos-logmask.sed
+etc/funeos/board $repo/build/dx160/rootfs/etc/funeos/board
+etc/funeos/datatable $o/datatable
+usr/share/funeos/fonts/selawk.ttf $o/fonts/selawk.ttf
+EOF
+            for f in etc/funeos/trust etc/funeos/testkey; do
                 grep -q "^\./$f f " "$dir/writer.files" || die "no /$f in the writer ramdisk"
             done
-            [[ $(awk '$1 == "./init" && $2 == "f" {print $5}' "$dir/writer.files") == "$repo/build/dx160/early/writer" ]] ||
-                die "the writer ramdisk's init is not build/dx160/early/writer"
-            w=$(awk '$1 == "./usr/bin/funeos-writer" && $2 == "f" {print $5}' "$dir/writer.files")
-            [[ $w == "$o/$arch/funeos-writer" ]] || die "the writer ramdisk holds no usr/bin/funeos-writer of $o/$arch"
-            s=$(awk '$1 == "./usr/libexec/funeos-stage.sh" && $2 == "f" {print $5}' "$dir/writer.files")
-            p=$(grep -hE '(^|[^A-Za-z0-9_-])(poweroff|reboot|halt)($|[^A-Za-z0-9_-])' "$repo/build/dx160/early/writer" "$s" || true)
-            [[ $p == 'funeos-writer run; sync; poweroff -f' ]] ||
-                die "the writer ramdisk's scripts run a power command other than init's funeos-writer run; sync; poweroff -f"
+            w=$o/$arch/funeos-writer
+            scripts=("$repo/build/dx160/early/writer" "$repo/build/stage/rootfs/usr/libexec/funeos-stage.sh"
+                "$repo/build/dx160/rootfs/usr/libexec/funeos-dx160.sh" "$repo/build/rootfs/usr/libexec/funeos-datafw")
+            p=$(grep -hE '(^|[^A-Za-z0-9_-])(poweroff|reboot|halt)($|[^A-Za-z0-9_-])' "${scripts[@]}" || true)
+            [[ $p == 'funeos-writer run; [ $? = 3 ] || { sync; poweroff -f; while :; do sleep 60; done; }' ]] ||
+                die "the writer ramdisk's init runs a power command other than the one after a funeos-writer run with no" \
+                    "recovery menu exit"
+            grep -qF '/etc/init.d/S05adb on funemenu ' "${scripts[0]}" ||
+                die "the recovery menu's adb does not take the serial prefix funemenu, a computer reads it as funeOS"
+            p=$(grep -hE '(poweroff|reboot) -f' "$repo/build/recovery/funeos-rec" || true)
+            [[ $p == 'do_reboot=${FUNEOS_REBOOT:-reboot -f}'$'\n''do_poweroff=${FUNEOS_POWEROFF:-poweroff -f}' ]] &&
+                grep -qxF '/usr/libexec/funeos-rec run $want' "${scripts[0]}" ||
+                die "the recovery menu's restart and power off are not funeos-rec's own two"
+            ! grep -nE '(^|[^A-Za-z0-9_-])(poweroff|reboot)($|[^A-Za-z0-9_-])' "$repo/build/stage/rootfs/etc/init.d/S05adb" ||
+                die "the writer ramdisk's S05adb runs a power command"
+            ! grep -nE '(^|[^A-Za-z0-9_-])(of=|mke2fs|mkdosfs|mkfs|blkdiscard)' "${scripts[@]}" \
+                "$repo/build/recovery/funeos-rec" "$repo/build/stage/rootfs/etc/init.d/S05adb" ||
+                die "a script of the writer ramdisk writes a partition or formats"
             tc=$(trust_class "$o") || exit 1
             [[ $(cat "$(awk '$1 == "./etc/funeos/trust" && $2 == "f" {print $5}' "$dir/writer.files")") == "$tc" &&
                 $(cat "$(awk '$1 == "./etc/funeos/testkey" && $2 == "f" {print $5}' "$dir/writer.files")") == "$(testkey_mark "$o")" ]] ||
@@ -391,9 +454,10 @@ EOF
                     die "the writer ramdisk's funeos-writer lacks the firmware test key of a $tc build"
             fi
             echo "fw-dx160: recovery-FW.img for firmware" $(hook_kernel fws) "the writer composed from boot-FW.img as the" \
-                "unit composes it, within boot_max $boot_max, its ramdisk build/dx160/early/writer as init, whose one power command" \
-                "is its funeos-writer run; sync; poweroff -f, the $tc build's funeos-writer, trust and marker, no adbd, S05adb" \
-                "or player"
+                "unit composes it, within recovery_max $recovery_max, its ramdisk build/dx160/early/writer as init, which" \
+                "powers off after funeos-writer or opens the recovery menu, whose restart and power off are funeos-rec's," \
+                "the $tc build's funeos-writer, trust and marker, the build's funeos-rescue, adbd and tools, no player and" \
+                "no mke2fs, funeos-menu-1 as its gzip name"
             ;;
         name)
             echo "$(hook_kernel kv release), iBasso firmware" $(hook_kernel fws)

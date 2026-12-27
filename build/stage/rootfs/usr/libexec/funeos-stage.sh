@@ -26,6 +26,21 @@ ext4() {
     [ "$(dd if="$1" bs=1 skip=1080 count=2 2> /dev/null | od -An -tx1 | tr -d ' \n')" = 53ef ]
 }
 
+le32() {
+    set -- $(dd if="$1" bs=1 skip="$2" count=4 2> /dev/null | od -An -tx1)
+    [ $# = 4 ] && echo $((0x$4$3$2$1))
+}
+
+ours() {
+    local k
+    [ "$(dd if="$1" bs=8 count=1 2> /dev/null)" = 'ANDROID!' ] && k=$(le32 "$1" 8) || return 1
+    k=$((2048 + (k + 2047) / 2048 * 2048))
+    case $(dd if="$1" bs=1 skip=$k count=24 2> /dev/null | od -An -tx1 | tr -d ' \n') in
+        1f8b0808????????????66756e656f732d6d656e752d3100) return 0 ;;
+    esac
+    return 1
+}
+
 blank() {
     [ "$(dd if="$1" bs=65536 count=16 2> /dev/null | wc -c)" = 1048576 ] &&
         [ -z "$(dd if="$1" bs=65536 count=16 2> /dev/null | tr -d '\0' | head -c 1)" ]

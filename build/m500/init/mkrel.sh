@@ -52,5 +52,5 @@ unpack_bootimg --boot_img $OUT/init_boot_m500rel.img --out $T/ub > /dev/null
 lz4 -dc $T/ub/ramdisk | cpio -i --to-stdout init 2> /dev/null | cmp -s - $HERE/rel.sh ||
     { echo "the image's init is not rel.sh" >&2; exit 1; }
 echo init-is-rel
-[ "$(lz4 -dc $T/ub/ramdisk | cpio -t 2> /dev/null | grep -cx usr/libexec/funeos-m500-rec)" = 1 ] ||
-    { echo "no usr/libexec/funeos-m500-rec in the image" >&2; exit 1; }
+[ "$(lz4 -dc $T/ub/ramdisk | cpio -t 2> /dev/null | grep -cx usr/libexec/funeos-rec)" = 1 ] ||
+    { echo "no usr/libexec/funeos-rec in the image" >&2; exit 1; }

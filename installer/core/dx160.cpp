@@ -1186,7 +1186,7 @@ Flow::Step Flow::dx_head_session(const Seen& s)
         io_.log.line("dx160 head session: boot reads as " + dx_.head + (dx_.head == "unknown" ? "" : " " + dx_.fw));
         if (dx_.head == "unknown" && held_boot(boot)) {
             std::vector<uint8_t> rec;
-            e = dx_read(rk, part_of("recovery").start, kRkBootMax / kSector, rec);
+            e = dx_read(rk, part_of("recovery").start, kRkRecoveryMax / kSector, rec);
             if (!e.ok())
                 return dx_close(rk, dx_rk_fail(rk, e, "recovery"));
             const DX160Head* h = writer_row(rec, dx_.rel.heads);
@@ -1780,7 +1780,7 @@ bool Flow::dx_stage(DxStage& st, Step& w)
     std::string rows, ramdisk, fault;
     Ext4 x{mem_disk, &st.system, st.system.size()};
     bool other = why.empty() && !(ext_open(x, false) && ext_path(x, kWriterSum, 4096, rows) &&
-                                  ext_path(x, kRkWriterRamdisk, kBootMax, ramdisk));
+                                  ext_path(x, kRkWriterRamdisk, kRecoveryMax, ramdisk));
     if (other)
         io_.log.line(std::string("dx160 the writer files did not read: ") + (x.why ? x.why : "not found"));
     bool files = other && x.why;
@@ -2145,7 +2145,7 @@ Flow::Step Flow::dx_back(Rkusb& rk, DxStage& st, const std::vector<std::string>&
                 s.spans.push_back({x.sector * kSector, x.count * kSector});
             }
         } else if (p == "recovery") {
-            uint64_t n = std::min<uint64_t>(st.recovery.size(), kRkBootMax);
+            uint64_t n = std::min<uint64_t>(st.recovery.size(), kRkRecoveryMax);
             s.mem = &st.recovery;
             s.sha = sha_of(st.recovery.data(), (size_t)n);
             s.spans = {{0, n}};
@@ -2500,8 +2500,8 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
                 continue;
             if (part == "recovery") {
                 s.mem = &st.recovery;
-                s.sha = sha_of(st.recovery.data(), kRkBootMax);
-                s.spans = {{0, kRkBootMax}};
+                s.sha = sha_of(st.recovery.data(), kRkRecoveryMax);
+                s.spans = {{0, kRkRecoveryMax}};
             } else {
                 s.sha = sum_of(st.saved, part);
                 s.path = path_join(st.dir, part + ".img");

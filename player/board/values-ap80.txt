@@ -156,6 +156,7 @@ trait kStyleScheme Teal
 trait kStyleDynamic 0
 trait kRescue 0
 trait kRescueMenu 1
+trait kRecoveryMenu 1
 trait kRescueKey 164
 trait kRescueKeyDev "gpio-keys"
 trait kLogCopy Datafw

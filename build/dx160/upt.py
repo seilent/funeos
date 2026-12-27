@@ -14,6 +14,7 @@ NAMES = ("heads", "boots", "system", "logo")
 CAPS = (65536, 134217728, 117440512, 16777216)
 TOTAL = 256 << 20
 BOOT_MAX = 33554432
+RECOVERY_MAX = 42774528
 RELEASE_AT = 24 + 64 * len(NAMES)
 SLOT_AT = RELEASE_AT + 64
 TEXT_AT = SLOT_AT + 12
@@ -79,8 +80,8 @@ def row_of(f):
             length(f[4], BOOT_MAX) and SHA.fullmatch(f[5]) and f[6] == "system" and length(f[7], CAPS[2]) and \
             SHA.fullmatch(f[8]):
         return ("funeos", int(f[1]), f[2], "boot", int(f[4]), f[5], "system", int(f[7]), f[8])
-    if f[0] == "writer" and len(f) == 5 and NUM.fullmatch(f[1]) and FW.fullmatch(f[2]) and length(f[3], BOOT_MAX) and \
-            SHA.fullmatch(f[4]):
+    if f[0] == "writer" and len(f) == 5 and NUM.fullmatch(f[1]) and FW.fullmatch(f[2]) and \
+            length(f[3], RECOVERY_MAX) and SHA.fullmatch(f[4]):
         return ("writer", int(f[1]), f[2], int(f[3]), f[4])
     return None
 
@@ -146,7 +147,7 @@ def writer_rows(path, fws):
         die("%s does not end in a newline" % path)
     for no, line in enumerate(lines[:-1], 1):
         f = line.split(" ")
-        if len(f) != 3 or not FW.fullmatch(f[0]) or f[0] in rows or not length(f[1], BOOT_MAX) or \
+        if len(f) != 3 or not FW.fullmatch(f[0]) or f[0] in rows or not length(f[1], RECOVERY_MAX) or \
                 not SHA.fullmatch(f[2]):
             die("%s:%d: bad or repeated writer row %r" % (path, no, line))
         rows[f[0]] = (int(f[1]), f[2])

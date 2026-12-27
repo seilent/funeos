@@ -97,7 +97,7 @@ m500w/mounts.list $repo/build/m500/init/mounts.list
 m500w/adbd ${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}/$arch/adbd
 usr/libexec/funeos-m500-flash $po/$arch/funeos-m500-flash
 usr/libexec/funeos-m500slot $po/$arch/funeos-m500slot
-usr/libexec/funeos-m500-rec $repo/build/m500/recovery/funeos-m500-rec
+usr/libexec/funeos-rec $repo/build/recovery/funeos-rec
 usr/bin/funeos-rescue $po/$arch/funeos-rescue
 usr/bin/funeos-flock $po/$arch/funeos-flock
 usr/bin/funeos-fbmsg $po/$arch/funeos-fbmsg
@@ -111,6 +111,7 @@ usr/libexec/funeos-bounded.sh $repo/build/rootfs/usr/libexec/funeos-bounded.sh
 usr/libexec/funeos-m500-clock.sh $repo/build/m500/init/clock.sh
 usr/libexec/funeos-logmask.sed $repo/build/rootfs/usr/libexec/funeos-logmask.sed
 etc/funeos/datatable $po/datatable
+etc/funeos/board $repo/build/m500/rootfs/etc/funeos/board
 etc/funeos/build $dir/init/extra/build
 EOF
             rm -rf "${t:?}"

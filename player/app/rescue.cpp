@@ -35,9 +35,6 @@ void quiet_mark(const std::string& run, const RescueArgs& a, const char* word)
         fprintf(stderr, "funeos-rescue: funeos.quiet not written\n");
 }
 
-constexpr const char* kLogoEnds[] = {"funeos-bootlogo: shown", "funeos-bootlogo: no fb0 after",
-                                     "funeos-bootlogo: dev/nobootlogo", "funeos-bootlogo: funeos runs"};
-
 bool exists(const std::string& p)
 {
     struct stat st;
@@ -70,7 +67,7 @@ std::string card_disk(const RescueEnv& e)
 
 bool card_in(const RescueEnv& e)
 {
-    if (rescue_board() == kRescueM500) {
+    if (rescue_board() & kRescueRec) {
         std::string s = read_card(e).state;
         return s == "rw" || s == "ro";
     }
@@ -148,26 +145,6 @@ bool head(const std::string& s, const char* h) { return s.compare(0, strlen(h), 
 
 bool first_one(const std::string& path) { return !path.empty() && read_small(path).compare(0, 1, "1") == 0; }
 
-int open_adc(const std::string& root)
-{
-    std::string dir = root + "/sys/class/input";
-    DIR* d = opendir(dir.c_str());
-    if (!d)
-        return -1;
-    int fd = -1;
-    while (dirent* e = readdir(d)) {
-        if (strncmp(e->d_name, "event", 5) != 0)
-            continue;
-        if (trim(read_small(dir + "/" + e->d_name + "/device/name")) != board::kRescueKeyDev)
-            continue;
-        fd = ::open((root + "/dev/input/" + e->d_name).c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (fd >= 0)
-            break;
-    }
-    closedir(d);
-    return fd;
-}
-
 void kmsg(const std::string& root, const std::string& line)
 {
     int fd = ::open((root + "/dev/kmsg").c_str(), O_WRONLY | O_CLOEXEC);
@@ -177,31 +154,6 @@ void kmsg(const std::string& root, const std::string& line)
     if (write(fd, l.data(), l.size()) < 0)
         perror("funeos-rescue: kmsg");
     ::close(fd);
-}
-
-int64_t logo_ended(int fd)
-{
-    char b[1024];
-    int64_t at = -1;
-    for (;;) {
-        ssize_t n = read(fd, b, sizeof b - 1);
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            break;
-        b[n] = 0;
-        for (const std::string& l : lines(b)) {
-            bool end = false;
-            for (const char* e : kLogoEnds)
-                end = end || l.find(e) != std::string::npos;
-            if (!end || at != -1)
-                continue;
-            unsigned prio = 0;
-            unsigned long long seq = 0, us = 0;
-            at = sscanf(l.c_str(), "%u,%llu,%llu", &prio, &seq, &us) == 3 ? (int64_t)(us / 1000) : -2;
-        }
-    }
-    return at;
 }
 
 std::string slot_statement(const std::string& data)
@@ -223,7 +175,7 @@ bool slot_live(const std::string& data, const std::string& was)
 
 std::string rescue_line(const RescueArgs& a)
 {
-    bool safe = (rescue_board() & (kRescueMenu | kRescueM500)) != 0;
+    bool safe = (rescue_board() & (kRescueMenu | kRescueRec)) != 0;
     if (a.entry == "crash")
         return !a.why.empty() ? "crashed 3 times, " + a.why
                : safe         ? "crashed 3 times. try safe mode"
@@ -249,6 +201,8 @@ std::string rescue_key_hint()
 {
     if (rescue_board() == kRescueNw)
         return "play to pick";
+    if (rescue_board() == kRescueDx160)
+        return "play to pick, hold it to turn off";
     return board::kKeyMap == board::KeyMap::Nav ? "play to pick, hold power to turn off"
                                                 : "power to pick, hold it to turn off";
 }
@@ -686,52 +640,6 @@ bool rescue_hand(const RescueArgs& a, std::string& why)
     return why.empty();
 }
 
-HeldRead held_read(const HeldEnv& e)
-{
-    HeldRead r;
-    int64_t t0 = e.now(), window = -1, logo_end = -1;
-    int fd = -1, km = -1;
-    if (e.logo)
-        km = ::open((e.root + "/dev/kmsg").c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    for (;;) {
-        int64_t t = e.now();
-        if (fd < 0) {
-            fd = open_adc(e.root);
-            if (fd >= 0 && !r.opened) {
-                r.opened = true;
-                window = t + e.window_ms;
-            }
-        }
-        std::vector<int> codes;
-        if (fd >= 0 && !key_bits(e.io, fd, codes)) {
-            ::close(fd);
-            fd = -1;
-        } else if (fd >= 0 && e.key >= 0 && std::find(codes.begin(), codes.end(), e.key) != codes.end()) {
-            r.held = true;
-            r.at = t - t0;
-            break;
-        }
-        if (e.logo) {
-            int64_t at = km >= 0 && !r.logo_seen ? logo_ended(km) : -1;
-            if (at != -1) {
-                r.logo_seen = true;
-                logo_end = (at == -2 ? t : at) + e.after_ms;
-            }
-            if (t - t0 >= e.cap_ms || (r.logo_seen && t >= logo_end))
-                break;
-        } else if (r.opened ? t >= window : t - t0 >= e.open_ms) {
-            break;
-        }
-        e.sleep_ms(e.step_ms);
-    }
-    r.end = e.now() - t0;
-    if (fd >= 0)
-        ::close(fd);
-    if (km >= 0)
-        ::close(km);
-    return r;
-}
-
 int run_held(const HeldEnv& e)
 {
     HeldRead r = held_read(e);
@@ -851,8 +759,9 @@ void Rescue::refresh()
     view_.card_rw = card_.state == "rw";
     view_.mounted = data_.mounted;
     view_.data = data_.mounted && !data_.held && data_.start;
-    view_.system = rescue_board() == kRescueM500 &&
-                   access((env_.data_mount + "/rootfs/start").c_str(), X_OK) == 0;
+    view_.system = (rescue_board() == kRescueDx160 && !exists(env_.run + "/funeos.nosystem")) ||
+                   (rescue_board() == kRescueM500 &&
+                    access((env_.data_mount + "/rootfs/start").c_str(), X_OK) == 0);
     view_.kept_two = data_.kept_two;
     view_.start = data_.start;
     view_.reboot = rescue_asks_reboot(args_, view_.start, data_.held);
@@ -1019,7 +928,7 @@ void Rescue::working(int64_t now)
     bool card = verb_id_ == "restoretar" || verb_id_ == "backup" || verb_id_ == "plinstall" ||
                 (verb_id_ == "plback" && !board::kPlayerKeepData) ||
                 (r && r->helper && strcmp(r->helper, kCardfw) == 0) ||
-                (rescue_board() == kRescueM500 && (verb_id_ == "install" || verb_id_ == "logs")) ||
+                ((rescue_board() & kRescueRec) && (verb_id_ == "install" || verb_id_ == "logs")) ||
                 (verb_id_ == "logs" && (rescue_board() & (kRescueFlat | kRescueNw)));
     std::string line = verb_id_ == "plbattery" ? "working"
                      : !run_.writing()         ? "reading the card"
@@ -1845,7 +1754,7 @@ void Rescue::tick(int64_t now)
         if (!here)
             card_new_ = false;
         card_was_ = here;
-        if (rescue_board() == kRescueM500 && !run_.live() && job_ == Job::None && !asking_ && !page_.confirming() &&
+        if ((rescue_board() & kRescueRec) && !run_.live() && job_ == Job::None && !asking_ && !page_.confirming() &&
             !page_.list_open() && !page_.sheet_open()) {
             RescueCard c = read_card(env_);
             if (c.state != card_.state || c.why != card_.why) {
@@ -1856,7 +1765,7 @@ void Rescue::tick(int64_t now)
             }
         }
     }
-    if (card_new_ && rescue_board() != kRescueM500 && !run_.live() && job_ == Job::None && !done())
+    if (card_new_ && !(rescue_board() & kRescueRec) && !run_.live() && job_ == Job::None && !done())
         exit_ = kRescueCard;
     if (chord_at_ >= 0 && now - chord_at_ >= kChordMs && !run_.live() && !done())
         exit_ = kRescueDownload;

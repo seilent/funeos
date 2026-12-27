@@ -25,7 +25,9 @@
 #elif defined(FD_BOARD_DX160)
 #include "dx160.h"
 #define FD_DRM 1
+#ifndef FD_RESCUE
 #define FD_GL 1
+#endif
 #elif defined(FD_BOARD_R4)
 #include "r4.h"
 #define FD_DRM 1
@@ -138,6 +140,8 @@ using namespace dflt;
 constexpr bool kChargeLimit = *kAxpReg || *board::kChargeCare || *board::kChargeStop;
 constexpr bool kFilterRow = *kCtlFilter || kNumidFilter > 0 || kFilterStage || *board::kFilterFile;
 constexpr bool kHasHold = *kHoldSwitch || kHoldKey >= 0 || board::kHoldSwCode >= 0;
+constexpr bool kRecoveryMenu =
+    board::kRescueMenu || kUpdateKind == UpdateKind::InitUpt || kUpdateKind == UpdateKind::RkRec;
 constexpr bool kImageNotice =
     (kUpdateKind == UpdateKind::None || kUpdateKind == UpdateKind::NwRec) && *kUpdateFile != '\0';
 static_assert(!*board::kFilterFile || board::kFilterWords.size() == sizeof kFilters / sizeof *kFilters,

@@ -15,7 +15,7 @@ def rows(manifest):
     return want
 
 
-def write(manifest, stage, epoch, out, comp="gzip"):
+def write(manifest, stage, epoch, out, comp="gzip", fname=""):
     blob = bytearray()
 
     def entry(ino, name, mode, nlink, data, rmaj=0, rmin=0):
@@ -39,7 +39,11 @@ def write(manifest, stage, epoch, out, comp="gzip"):
         if comp == "lzma":
             f.write(lzma.compress(bytes(blob), lzma.FORMAT_ALONE, preset=9))
         else:
-            f.write(gzip.compress(bytes(blob), 9, mtime=0))
+            z = gzip.compress(bytes(blob), 9, mtime=0)
+            if fname:
+                assert z[3] == 0, f"gzip header flags {z[3]}, want none"
+                z = z[:3] + b"\x08" + z[4:10] + fname.encode("ascii") + b"\0" + z[10:]
+            f.write(z)
 
 
 def unpack(img, root):
@@ -138,7 +142,8 @@ def check(manifest, img, epoch, machine=183, root=False, lz=False):
 
 
 verb, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
-if verb == "write" and (len(args) == 4 or len(args) == 5 and args[4] in ("gzip", "lzma")):
+if verb == "write" and (len(args) == 4 or len(args) == 5 and args[4] in ("gzip", "lzma") or
+                        len(args) == 6 and args[4] == "gzip" and args[5]):
     write(args[0], args[1], int(args[2]), *args[3:])
 elif verb == "unpack" and len(args) == 2:
     unpack(args[0], args[1])
@@ -156,7 +161,7 @@ elif verb == "check" and len(args) >= 3 and args[3:] in ([], ["183"], ["40"], ["
     lz = len(args) > 3 and args[-1] == "lzma"
     check(args[0], args[1], int(args[2]), *map(int, args[3:len(args) - (root or lz)]), root=root, lz=lz)
 else:
-    print("usage: cpio.py write MANIFEST STAGE EPOCH OUT [gzip|lzma] | read IMG | find IMG TEXT... | unpack IMG DIR"
+    print("usage: cpio.py write MANIFEST STAGE EPOCH OUT [gzip [FNAME]|lzma] | read IMG | find IMG TEXT... | unpack IMG DIR"
           " | check MANIFEST IMG EPOCH [MACHINE] [root|lzma]",
           file=sys.stderr)
     sys.exit(2)

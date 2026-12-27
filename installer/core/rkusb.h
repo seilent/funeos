@@ -15,7 +15,7 @@ constexpr unsigned kRkResetMs = 2000;
 constexpr uint8_t kRkIn = 0x81, kRkOut = 0x02;
 constexpr uint16_t kRkPacket = 512;
 constexpr uint32_t kRkSector = 512, kRkChunk = 128, kRkBase = 8192, kRkParm = 8192, kRkFloor = 0x6000;
-constexpr uint64_t kRkBootMax = 33554432;
+constexpr uint64_t kRkBootMax = 33554432, kRkRecoveryMax = 42774528;
 constexpr size_t kRkInfoMin = 11, kRkInfoMax = 512, kRkResidues = 5;
 
 enum class RkStatus {

@@ -3,7 +3,7 @@ B=/m500w/busybox
 G=/sys/kernel/config/usb_gadget/m500
 UD=/mnt/ud
 FLASH=/usr/libexec/funeos-m500-flash
-REC=/usr/libexec/funeos-m500-rec
+REC=/usr/libexec/funeos-rec
 RESC=/usr/bin/funeos-rescue
 SLOT=/usr/libexec/funeos-m500slot
 EMMC=4744000.sdhci
@@ -693,7 +693,7 @@ if [ $UM = 1 ] && [ -e $UD/funeos/recovery.want ]; then
   $B rm -f $UD/funeos/recovery.want
   $B sync
   case "$REQ" in
-    memory | package) ;;
+    memory | menu | package) ;;
     *) REQ=crash WHY= ;;
   esac
 elif [ $UM = 1 ] && [ $KEY = 1 ]; then

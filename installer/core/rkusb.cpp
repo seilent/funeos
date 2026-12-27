@@ -491,8 +491,8 @@ RkError Rkusb::write(const char* name, uint64_t at, const uint8_t* data, size_t 
         return fail(RkStatus::NotAllowed, step);
     }
     uint64_t limit = p->grow ? end() : (uint64_t)p->start + p->size, room = limit > p->start ? limit - p->start : 0;
-    bool capped = same(name, "boot") || same(name, "recovery");
-    if (!n || n % kRkSector || p->start < kRkFloor || (capped && n > kRkBootMax) || at > room ||
+    uint64_t cap = same(name, "boot") ? kRkBootMax : same(name, "recovery") ? kRkRecoveryMax : UINT64_MAX;
+    if (!n || n % kRkSector || p->start < kRkFloor || n > cap || at > room ||
         n / kRkSector > room - at) {
         log_.say("rkusb %s: %s at sector %llu, %llu bytes, room %llu sectors", step, name, (unsigned long long)at,
                  (unsigned long long)n, (unsigned long long)room);

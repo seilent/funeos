@@ -156,6 +156,7 @@ trait kStyleScheme Teal
 trait kStyleDynamic 0
 trait kRescue 1
 trait kRescueMenu 1
+trait kRecoveryMenu 1
 trait kRescueKey 164
 trait kRescueKeyDev "jz adc keyboard"
 trait kLogCopy Cardfw

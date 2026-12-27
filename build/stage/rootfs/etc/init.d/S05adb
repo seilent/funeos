@@ -4,6 +4,7 @@ r=${FUNEOS_ROOT:-}
 c=$r/sys/kernel/config
 g=$c/usb_gadget/funeos
 ffs=$r/dev/usb-ffs/adb
+pre=${2:-fune}
 
 serial() {
     local w s=
@@ -11,8 +12,8 @@ serial() {
         case $w in androidboot.serialno=*) s=${w#*=} ;; esac
     done
     case $s in
-        *[!0-9a-f]* | '' | ? | ?? | ???) echo "fune_$1_dev" ;;
-        *) echo "fune_$1_${s#"${s%????}"}" ;;
+        *[!0-9a-f]* | '' | ? | ?? | ???) echo "${pre}_$1_dev" ;;
+        *) echo "${pre}_$1_${s#"${s%????}"}" ;;
     esac
 }
 

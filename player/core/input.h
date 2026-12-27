@@ -207,7 +207,6 @@ bool touch_name_match(const char* name);
 TouchCal touch_cal(int x0, int x1, int y0, int y1);
 const char* touch_absinfo(PadIoctl io, int fd, input_absinfo& ax, input_absinfo& ay);
 const char* touch_seed(PadIoctl io, int fd, int& x, int& y);
-bool key_bits(PadIoctl io, int fd, std::vector<int>& codes);
 void touch_to_px(const TouchCal& cal, int rx, int ry, fx& x, fx& y);
 void touch_to_u(const TouchCal& cal, int rx, int ry, fx& x, fx& y);
 #if FD_DEVCTL

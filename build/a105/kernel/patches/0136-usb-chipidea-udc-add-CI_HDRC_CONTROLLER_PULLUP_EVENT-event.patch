@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xu Yang <xu.yang_2@nxp.com>
+Date: Sat, 14 Jun 2025 20:56:43 +0800
+Subject: [PATCH] usb: chipidea: udc: add CI_HDRC_CONTROLLER_PULLUP_EVENT event
+
+commit 78c76554c6b94dfa5e101b870f0c57b6c230503e upstream.
+
+The device controller will send CI_HDRC_CONTROLLER_PULLUP_EVENT event
+when it's going to pullup or pulldown data line.
+
+Signed-off-by: Xu Yang <xu.yang_2@nxp.com>
+Acked-by: Peter Chen <peter.chen@kernel.org>
+Link: https://lore.kernel.org/r/20250614125645.207732-2-xu.yang_2@nxp.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+[seilent: backport to 4.14.78, where the vendor's events end at 8, so the
+ new one is 9.]
+---
+ drivers/usb/chipidea/udc.c   |    5 +++++
+ include/linux/usb/chipidea.h |    1 +
+ 2 files changed, 6 insertions(+)
+
+diff --git a/drivers/usb/chipidea/udc.c b/drivers/usb/chipidea/udc.c
+--- a/drivers/usb/chipidea/udc.c
++++ b/drivers/usb/chipidea/udc.c
+@@ -1672,6 +1672,11 @@
+ 		hw_write(ci, OP_USBCMD, USBCMD_RS, USBCMD_RS);
+ 	else
+ 		hw_write(ci, OP_USBCMD, USBCMD_RS, 0);
++
++	if (ci->platdata->notify_event) {
++		_gadget->connected = is_on;
++		ci->platdata->notify_event(ci, CI_HDRC_CONTROLLER_PULLUP_EVENT);
++	}
+ 	pm_runtime_put_sync(ci->dev);
+
+ 	return 0;
+diff --git a/include/linux/usb/chipidea.h b/include/linux/usb/chipidea.h
+--- a/include/linux/usb/chipidea.h
++++ b/include/linux/usb/chipidea.h
+@@ -77,6 +77,7 @@
+ #define CI_HDRC_IMX_HSIC_SUSPEND_EVENT		6
+ #define CI_HDRC_IMX_TERM_SELECT_OVERRIDE_FS	7
+ #define CI_HDRC_IMX_TERM_SELECT_OVERRIDE_OFF	8
++#define CI_HDRC_CONTROLLER_PULLUP_EVENT		9
+ 	int	(*notify_event) (struct ci_hdrc *ci, unsigned event);
+ 	struct regulator	*reg_vbus;
+ 	struct usb_otg_caps	ci_otg_caps;

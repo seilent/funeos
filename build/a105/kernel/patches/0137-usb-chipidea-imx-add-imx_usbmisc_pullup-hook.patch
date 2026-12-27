@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xu Yang <xu.yang_2@nxp.com>
+Date: Sat, 14 Jun 2025 20:56:44 +0800
+Subject: [PATCH] usb: chipidea: imx: add imx_usbmisc_pullup() hook
+
+commit 1a76b634da5e2b9ff240a0639f4af4fd075c9093 upstream.
+
+It's used to do other pullup related operations if needs.
+
+Signed-off-by: Xu Yang <xu.yang_2@nxp.com>
+Acked-by: Peter Chen <peter.chen@kernel.org>
+Link: https://lore.kernel.org/r/20250614125645.207732-3-xu.yang_2@nxp.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+[seilent: backport to 4.14.78, where the hook follows
+ imx_usbmisc_term_select_override().]
+---
+ drivers/usb/chipidea/ci_hdrc_imx.h |    1 +
+ drivers/usb/chipidea/usbmisc_imx.c |   17 +++++++++++++++++
+ 2 files changed, 18 insertions(+)
+
+diff --git a/drivers/usb/chipidea/ci_hdrc_imx.h b/drivers/usb/chipidea/ci_hdrc_imx.h
+--- a/drivers/usb/chipidea/ci_hdrc_imx.h
++++ b/drivers/usb/chipidea/ci_hdrc_imx.h
+@@ -47,5 +47,6 @@
+ int imx_usbmisc_resume(struct imx_usbmisc_data *);
+ int imx_usbmisc_term_select_override(struct imx_usbmisc_data *data,
+ 						bool enable, int val);
++int imx_usbmisc_pullup(struct imx_usbmisc_data *data, bool on);
+
+ #endif /* __DRIVER_USB_CHIPIDEA_CI_HDRC_IMX_H */
+diff --git a/drivers/usb/chipidea/usbmisc_imx.c b/drivers/usb/chipidea/usbmisc_imx.c
+--- a/drivers/usb/chipidea/usbmisc_imx.c
++++ b/drivers/usb/chipidea/usbmisc_imx.c
+@@ -279,6 +279,8 @@
+ 	/* override UTMI termination select */
+ 	int (*term_select_override)(struct imx_usbmisc_data *data,
+ 						bool enable, int val);
++	/* It's called when device controller changed pullup status */
++	void (*pullup)(struct imx_usbmisc_data *data, bool on);
+ };
+
+ struct imx_usbmisc {
+@@ -1504,6 +1506,21 @@
+ }
+ EXPORT_SYMBOL_GPL(imx_usbmisc_term_select_override);
+
++int imx_usbmisc_pullup(struct imx_usbmisc_data *data, bool on)
++{
++	struct imx_usbmisc *usbmisc;
++
++	if (!data)
++		return 0;
++
++	usbmisc = dev_get_drvdata(data->dev);
++	if (usbmisc->ops->pullup)
++		usbmisc->ops->pullup(data, on);
++
++	return 0;
++}
++EXPORT_SYMBOL_GPL(imx_usbmisc_pullup);
++
+ static const struct of_device_id usbmisc_imx_dt_ids[] = {
+ 	{
+ 		.compatible = "fsl,imx25-usbmisc",

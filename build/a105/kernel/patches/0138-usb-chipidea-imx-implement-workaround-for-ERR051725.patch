@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xu Yang <xu.yang_2@nxp.com>
+Date: Sat, 14 Jun 2025 20:56:45 +0800
+Subject: [PATCH] usb: chipidea: imx: implement workaround for ERR051725
+
+commit 11992b41008328af0e6a01e13d08b48d6233624e upstream.
+
+ERR051725:
+USB: With the USB controller configured as device mode, Clearing the RS
+bit of USBCMD register fails to cause USB device to be detached
+
+Description
+1. USB controller working as high speed device mode with USB gadget
+   function enabled
+2. Cable plugged into USB host
+3. Use case is software-controlled detach from USB device side
+
+The expected result is device side terminations removed, increase in USB
+signal amplitude, USB host detect device is detached. But the issue is
+that the clear RS bit of USBCMD register cannot cause device detach event.
+
+Workaround
+- Use the below steps to detach from the host:
+    write USBCMD.RS = 0b
+    write CTRL2[7:6] = 01b
+    write CTRL2[8] = 1b
+- As CTRL2[8] is set at detach case, so attach the steps should add clear
+  CTRL2[8]:
+    write USBCMD.RS = 1b
+    write CTRL2[8] = 0b
+
+Signed-off-by: Xu Yang <xu.yang_2@nxp.com>
+Acked-by: Peter Chen <peter.chen@kernel.org>
+Link: https://lore.kernel.org/r/20250614125645.207732-4-xu.yang_2@nxp.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+[seilent: backport to 4.14.78, which has no imx95_usbmisc_ops, so the hook
+ goes into imx7d_usbmisc_ops alone, the one the i.MX8M Mini binds.]
+---
+ drivers/usb/chipidea/ci_hdrc_imx.c |    5 +++++
+ drivers/usb/chipidea/usbmisc_imx.c |   20 ++++++++++++++++++++
+ 2 files changed, 25 insertions(+)
+
+diff --git a/drivers/usb/chipidea/ci_hdrc_imx.c b/drivers/usb/chipidea/ci_hdrc_imx.c
+--- a/drivers/usb/chipidea/ci_hdrc_imx.c
++++ b/drivers/usb/chipidea/ci_hdrc_imx.c
+@@ -537,6 +537,11 @@
+ 			return imx_usbmisc_term_select_override(
+ 					data->usbmisc_data, false, 0);
+ 		break;
++	case CI_HDRC_CONTROLLER_PULLUP_EVENT:
++		if (ci->role == CI_ROLE_GADGET)
++			imx_usbmisc_pullup(data->usbmisc_data,
++					   ci->gadget.connected);
++		break;
+ 	default:
+ 		dev_dbg(dev, "unknown event\n");
+ 	}
+diff --git a/drivers/usb/chipidea/usbmisc_imx.c b/drivers/usb/chipidea/usbmisc_imx.c
+--- a/drivers/usb/chipidea/usbmisc_imx.c
++++ b/drivers/usb/chipidea/usbmisc_imx.c
+@@ -822,6 +822,25 @@
+ 	return 0;
+ }
+
++static void usbmisc_imx7d_pullup(struct imx_usbmisc_data *data, bool on)
++{
++	struct imx_usbmisc *usbmisc = dev_get_drvdata(data->dev);
++	unsigned long flags;
++	u32 val;
++
++	spin_lock_irqsave(&usbmisc->lock, flags);
++	val = readl(usbmisc->base + MX7D_USBNC_USB_CTRL2);
++	if (!on) {
++		val &= ~MX7D_USBNC_USB_CTRL2_OPMODE_OVERRIDE_MASK;
++		val |= MX7D_USBNC_USB_CTRL2_OPMODE(1);
++		val |= MX7D_USBNC_USB_CTRL2_OPMODE_OVERRIDE_EN;
++	} else {
++		val &= ~MX7D_USBNC_USB_CTRL2_OPMODE_OVERRIDE_EN;
++	}
++	writel(val, usbmisc->base + MX7D_USBNC_USB_CTRL2);
++	spin_unlock_irqrestore(&usbmisc->lock, flags);
++}
++
+ static int usbmisc_imx7d_power_lost_check(struct imx_usbmisc_data *data)
+ {
+ 	struct imx_usbmisc *usbmisc = dev_get_drvdata(data->dev);
+@@ -1322,6 +1341,7 @@
+ 	.power_lost_check = usbmisc_imx7d_power_lost_check,
+ 	.charger_detection = imx7d_charger_detection,
+ 	.term_select_override = usbmisc_term_select_override,
++	.pullup = usbmisc_imx7d_pullup,
+         .hsic_set_suspend = usbmisc_imx7_hsic_set_suspend,
+         .hsic_set_resume = usbmisc_imx7_hsic_set_resume,
+ };

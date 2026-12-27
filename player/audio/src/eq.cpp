@@ -664,44 +664,47 @@ static uint32_t identity_pairs(const EqProfile& p, uint32_t ok)
     return drop;
 }
 
+static void build_row(const EqProfile* p, uint32_t rate, EqRateRow& row, EqRateRow* loud)
+{
+    row.rate = rate;
+    row.count = 0;
+    row.preamp_q = p && p->preamp != 0 ? db_to_q(p->preamp) : 1 << kCoefFrac;
+    if (loud)
+        *loud = row;
+    if (!p)
+        return;
+    BiquadQ qs[kEqSetBands], ls[kEqSetBands];
+    uint32_t ok = 0, lok = 0;
+    for (int i = 0; i < kEqSetBands; i++) {
+        const EqBand& b = p->bands[i];
+        BiquadCoef c;
+        double w0 = 2 * 3.14159265358979323846 * b.freq / rate;
+        if (design_biquad(b, rate, c) && quantize_biquad(c, qs[i], w0)) {
+            qs[i].slot = uint8_t(i);
+            ok |= 1u << i;
+            if (loud && quantize_biquad(c, ls[i], w0, kLoudDirectDb)) {
+                ls[i].slot = uint8_t(i);
+                lok |= 1u << i;
+            }
+        }
+    }
+    uint32_t keep = ok & ~identity_pairs(*p, ok);
+    for (int i = 0; i < kEqSetBands; i++) {
+        if (loud && (lok >> i & 1))
+            loud->bq[loud->count++] = ls[i];
+        if (keep >> i & 1)
+            row.bq[row.count++] = qs[i];
+    }
+}
+
 static bool build_rows(const EqProfile* p, EqRateRow* rows, int16_t& loud_n)
 {
     bool active = false;
     int32_t pre = p && p->preamp != 0 ? db_to_q(p->preamp) : 1 << kCoefFrac;
     EqRateRow loud{};
     for (int r = 0; r < kEqRates; r++) {
-        EqRateRow& row = rows[r];
-        row.rate = kEqRateList[r];
-        row.count = 0;
-        row.preamp_q = pre;
-        if (row.rate == kLoudRate)
-            loud = row;
-        if (!p)
-            continue;
-        BiquadQ qs[kEqSetBands], ls[kEqSetBands];
-        uint32_t ok = 0, lok = 0;
-        for (int i = 0; i < kEqSetBands; i++) {
-            const EqBand& b = p->bands[i];
-            BiquadCoef c;
-            double w0 = 2 * 3.14159265358979323846 * b.freq / row.rate;
-            if (design_biquad(b, row.rate, c) && quantize_biquad(c, qs[i], w0)) {
-                qs[i].slot = uint8_t(i);
-                ok |= 1u << i;
-                if (row.rate == kLoudRate && quantize_biquad(c, ls[i], w0, kLoudDirectDb)) {
-                    ls[i].slot = uint8_t(i);
-                    lok |= 1u << i;
-                }
-            }
-        }
-        uint32_t keep = ok & ~identity_pairs(*p, ok);
-        for (int i = 0; i < kEqSetBands; i++) {
-            if (row.rate == kLoudRate && (lok >> i & 1))
-                loud.bq[loud.count++] = ls[i];
-            if (keep >> i & 1)
-                row.bq[row.count++] = qs[i];
-        }
-        if (row.count)
-            active = true;
+        build_row(p, kEqRateList[r], rows[r], kEqRateList[r] == kLoudRate ? &loud : nullptr);
+        active = active || rows[r].count;
     }
     loud_n = p ? int16_t(lround(std::clamp(-2 * eq_loudness(loud, p->preamp), -510.0, 510.0))) : 0;
     return active || pre != (1 << kCoefFrac);
@@ -938,14 +941,19 @@ void eq_add_splits(EqSet& s, uint32_t splits)
 
 EqSet* build_eq_set(const EqProfile* p, const EqProfile* correction, uint32_t splits)
 {
+    static std::atomic<uint32_t> made{0};
     EqSet* s = new EqSet();
+    do
+        s->id = made.fetch_add(1, std::memory_order_relaxed) + 1;
+    while (!s->id);
+    if (p)
+        s->profile = *p;
+    if (correction)
+        s->correction_profile = *correction;
     s->active = build_rows(p, s->rows, s->loud_n);
     s->has_correction = correction != nullptr;
     build_rows(correction, s->correction, s->correction_loud_n);
-    if (p) {
-        s->profile = *p;
-        eq_add_splits(*s, splits);
-    }
+    eq_add_splits(*s, splits);
     return s;
 }
 
@@ -957,6 +965,16 @@ const EqRateRow* eq_row(const EqSet* set, uint32_t rate, bool correction)
         if (r.rate == rate)
             return &r;
     return nullptr;
+}
+
+bool eq_listed(uint32_t rate)
+{
+    return std::find(kEqRateList, kEqRateList + kEqRates, rate) != kEqRateList + kEqRates;
+}
+
+void eq_design(const EqSet& set, uint32_t rate, bool correction, EqRateRow& out)
+{
+    build_row(correction ? &set.correction_profile : &set.profile, rate, out, nullptr);
 }
 
 static_assert(sizeof fd::board::kEqCost.codec == kPipeCodecs * sizeof(double));

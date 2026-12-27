@@ -13,6 +13,12 @@ SECTIONS
         */fa/ratestage.o(.text .text.* .rodata .rodata.*)
         */fa/eq.o(.text._ZN2fa6eq_run* .text._ZN2fa8gain_run* .text._ZN2fa9gain_ramp* .text._ZN2fa6eq_row* .text._ZN2fa8eq_reset*
                   .text._ZN2faL10direct_run* .text._ZN2faL9delta_run* .text.fa_eqs .rodata .rodata.*)
+        */fa/eq.o(.text._ZN2fa9eq_listed* .text._ZN2fa9eq_design* .text._ZN2faL9build_row*
+                  .text._ZN2faL14identity_pairs* .text._ZN2faL7cancels* .text._ZN2fa13design_biquad*
+                  .text._ZN2fa15quantize_biquad* .text._ZN2fa17dequantize_biquad* .text._ZN2faL2qv*
+                  .text._ZN2faL3mag* .text._ZN2faL4mag2* .text._ZN2faL10curve_mag2* .text._ZN2faL9direct_ok*
+                  .text._ZN2faL11direct_near* .text._ZZN2faL11direct_near* .text._ZN2fa7db_to_q*
+                  .text._ZN2fa9eq_budget* .text._ZN2fa8eq_fixed*)
         */fa/engine.o(.text._ZN2fa6WakerT*)
         *(.text*._ZNK2fa4Sink3dacEv .text*._ZNK2fa4Sink8next_dacEv .text*._ZNK2fa4Sink6brokenEv .text*._ZNK2fa4Sink7own_dacEv
           .text*._ZNK2fa4Sink7droppedEv .text*._ZNK2fa4Sink3lpaEv .text*._ZNK2fa4Sink11native_rateERKNS_9PcmFormatE
@@ -30,6 +36,8 @@ SECTIONS
         *(.text*._ZN2fd3Md55blockEPKh* .text*._ZN2fd3Md56updateEPKv* .text*._ZN2fd3Md56digestEPh* .rodata*._ZN2fd3Md55kSineE*)
         */fa/width.o(.text._ZN2fa9width_run* .text._ZN2fa10width_coef* .text._ZN2fa13width_between* .text._ZN2fa10width_step*)
         */fa/tube.o(.text .text.* .rodata .rodata.*)
+        *libgcc.a:_divdc3.o(.text)
+        *libgcc.a:_muldc3.o(.text)
         *libgcc.a:addtf3.o(.text)
         *libgcc.a:eqtf2.o(.text)
         *libgcc.a:extenddftf2.o(.text)

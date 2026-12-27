@@ -152,7 +152,8 @@ struct EqSet {
     int16_t correction_loud_n;
     EqRateRow rows[kEqRates];
     EqRateRow correction[kEqRates];
-    EqProfile profile;
+    uint32_t id;
+    EqProfile profile, correction_profile;
     uint32_t splits;
     ~EqSet();
 };
@@ -162,6 +163,8 @@ constexpr uint32_t kEqSplitAll = 3;
 EqSet* build_eq_set(const EqProfile* profile, const EqProfile* correction = nullptr, uint32_t splits = kEqSplitAll);
 void eq_add_splits(EqSet& set, uint32_t splits);
 const EqRateRow* eq_row(const EqSet* set, uint32_t rate, bool correction = false);
+bool eq_listed(uint32_t rate);
+void eq_design(const EqSet& set, uint32_t rate, bool correction, EqRateRow& out);
 double eq_fixed(bool pipe, PipeCodec codec, uint32_t rate, int dsd);
 int eq_budget(bool pipe, PipeCodec codec, uint32_t rate, int dsd, double load);
 int eq_need(bool pipe, PipeCodec codec, uint32_t rate, int dsd, bool eq, bool costly);

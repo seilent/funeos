@@ -752,6 +752,12 @@ void Engine::output_loop()
     EqSplitState* past_sp = eq_fade_split_;
     EqSet* past_set = nullptr;
     const EqRateRow* past_row = nullptr;
+    struct OddRow {
+        uint32_t id = 0;
+        bool correction = false;
+        EqRateRow row{};
+    } odd[3];
+    uint32_t odd_at = 0;
     bool past_on = false, eq_moved = false;
     uint32_t past_len = 0, past_done = 0;
     auto past_end = [&]() {
@@ -900,24 +906,42 @@ void Engine::output_loop()
         pos_seq_.store(s + 2, std::memory_order_release);
     };
 
+    auto find_row = [&](const EqSet* set, uint32_t rate, bool correction) -> const EqRateRow* {
+        if (!set || !rate || (correction && !set->has_correction) || eq_listed(rate))
+            return eq_row(set, rate, correction);
+        for (const OddRow& o : odd)
+            if (o.id == set->id && o.correction == correction && o.row.rate == rate)
+                return &o.row;
+        do
+            odd_at = (odd_at + 1) % 3;
+        while (&odd[odd_at].row == past_row);
+        OddRow& o = odd[odd_at];
+        o.id = set->id;
+        o.correction = correction;
+        eq_design(*set, rate, correction, o.row);
+        return &o.row;
+    };
     auto pcm_row = [&](const EqSet* set, int out, uint32_t rate, uint32_t in_rate, int cls, int eqb,
                        uint32_t& cap) -> const EqRateRow* {
-        const EqRateRow* r = set && set->active ? eq_row(set, rate) : nullptr;
+        const EqRateRow* r = set && set->active ? find_row(set, rate, false) : nullptr;
         cap = 0;
         if (!r)
             return nullptr;
         int i = 0;
         while (i < kEqRates && kEqRateList[i] != in_rate)
             i++;
-        int budget = i < kEqRates ? eq_budget_[out == int(EqOut::Pipe) ? 1 + row_codec : 0][i][cls] : 0;
+        bool pipe = out == int(EqOut::Pipe);
+        int budget = i < kEqRates ? eq_budget_[pipe ? 1 + row_codec : 0][i][cls]
+                     : eq_uncapped_ ? kEqSetBands
+                                    : eq_budget(pipe, PipeCodec(row_codec), in_rate, cls, 0);
         if constexpr (fd::board::kHybrid)
-            if (mx_.on && out == int(EqOut::Dac) && i < kEqRates)
+            if (mx_.on && !pipe)
                 eqb = mx_.eqb[out];
         if (eqb >= 0)
             budget = std::min(budget, eqb);
         if (int(r->count) <= budget)
             return r;
-        r = eq_row(set, rate, true);
+        r = find_row(set, rate, true);
         int level = 1;
         if (!r || int(r->count) > budget) {
             r = nullptr;

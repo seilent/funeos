@@ -1,10 +1,12 @@
 __errno_location
 __stack_chk_fail
 abort
+cabs
 calloc
 clock_gettime
 clock_nanosleep
 cos
+cosh
 eventfd_read
 eventfd_write
 exp

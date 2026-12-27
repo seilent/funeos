@@ -33,6 +33,8 @@ SECTIONS
         *libc.a:sin.lo(.text.sin)
         *libc.a:sincos.lo(.text.sincos)
         *libc.a:write.lo(.text.write)
+        *libgcc.a:_divdc3.o(.text)
+        *libgcc.a:_muldc3.o(.text)
         *libgcc.a:_divdi3.o(.text)
         *libgcc.a:_moddi3.o(.text)
         *libgcc.a:addtf3.o(.text)
@@ -50,6 +52,12 @@ SECTIONS
         */tinyalsa/snd_card_plugin.o(.text .text.* .rodata .rodata.*)
         */fa/eq.o(.text._ZN2fa6eq_run* .text._ZN2fa8gain_run* .text._ZN2fa9gain_ramp* .text._ZN2fa6eq_row* .text._ZN2fa8eq_reset*
                   .text._ZN2faL10direct_run* .text._ZN2faL9delta_run* .text.fa_eqs .rodata .rodata.*)
+        */fa/eq.o(.text._ZN2fa9eq_listed* .text._ZN2fa9eq_design* .text._ZN2faL9build_row*
+                  .text._ZN2faL14identity_pairs* .text._ZN2faL7cancels* .text._ZN2fa13design_biquad*
+                  .text._ZN2fa15quantize_biquad* .text._ZN2fa17dequantize_biquad* .text._ZN2faL2qv*
+                  .text._ZN2faL3mag* .text._ZN2faL4mag2* .text._ZN2faL10curve_mag2* .text._ZN2faL9direct_ok*
+                  .text._ZN2faL11direct_near* .text._ZZN2faL11direct_near* .text._ZN2fa7db_to_q*
+                  .text._ZN2fa9eq_budget* .text._ZN2fa8eq_fixed*)
         */fa/engine.o(.text._ZN2fa6WakerT*)
         *(.text*._ZNK2fa4Sink3dacEv .text*._ZNK2fa4Sink8next_dacEv .text*._ZNK2fa4Sink6brokenEv .text*._ZNK2fa4Sink7own_dacEv
           .text*._ZNK2fa4Sink7droppedEv .text*._ZNK2fa4Sink3lpaEv .text*._ZNK2fa4Sink11native_rateERKNS_9PcmFormatE
@@ -69,6 +77,29 @@ SECTIONS
         *(.text*._ZN2fd3Md55blockEPKh* .text*._ZN2fd3Md56updateEPKv* .text*._ZN2fd3Md56digestEPh* .rodata*._ZN2fd3Md55kSineE*)
         */fa/width.o(.text._ZN2fa9width_run* .text._ZN2fa10width_coef* .text._ZN2fa13width_between* .text._ZN2fa10width_step*)
         */fa/tube.o(.text .text.* .rodata .rodata.*)
+        *libc.a:cabs.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:cosh.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:exp.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:exp_data.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:expm1.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:__expo2.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:fabs.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:fenv.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:fenv-hf.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:hypot.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:ldexp.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:log10.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:lrint.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:__math_divzero.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:__math_invalid.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:__math_oflow.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:__math_uflow.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:__math_xflow.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:nearbyint.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:pow.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:pow_data.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:rint.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:sqrt.lo(.text .text.* .rodata .rodata.*)
         *libc.a:calloc.lo(.text .text.* .rodata .rodata.*)
         *libc.a:clock_gettime.lo(.text .text.* .rodata .rodata.*)
         *libc.a:clock_nanosleep.lo(.text .text.* .rodata .rodata.*)

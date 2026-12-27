@@ -7,6 +7,7 @@ namespace fa {
 constexpr int64_t kStartShareNum = 110;
 constexpr int64_t kStartShareDen = 1244;
 constexpr int64_t kStartSpareNs = 100000000;
+constexpr int64_t kEaseUnitNs = 20000000;
 
 struct StartPace {
     enum class Phase : uint8_t { Off, Armed, Fill, Upper };
@@ -20,6 +21,7 @@ struct StartPace {
     uint32_t at = 0, put = 0;
     int64_t cpu = 0, unit = 0, audio = 0, from = -1;
     int64_t out_at = -1;
+    uint32_t recs = 0;
     bool holding = false, eased = false;
 
     bool on() const { return phase == Phase::Fill || phase == Phase::Upper; }
@@ -48,11 +50,13 @@ struct StartPace {
             cpu = unit = audio = 0;
             out_at = -1;
             eased = false;
+            recs = 0;
         }
         if (phase == Phase::Fill) {
             cpu += cost;
             unit = std::max(unit, cost);
             audio += audio_ns;
+            ++recs;
         }
     }
 
@@ -80,6 +84,16 @@ struct StartPace {
             return -5;
         }
         return 0;
+    }
+
+    int fill_nice(int64_t put_ns, int64_t filled_ns, int64_t sink_ns, bool sounding, int pct, int64_t den) const
+    {
+        if (phase != Phase::Fill || put_ns < sink_ns)
+            return -5;
+        int64_t most = std::max(unit, kEaseUnitNs);
+        if (recs >= 2 && sounding && cheap(pct) && filled_ns >= most * den / kStartShareNum)
+            return 10;
+        return filled_ns >= 4 * (recs < 2 ? most : unit) ? 0 : -5;
     }
 
     Step step(uint32_t high, uint32_t filled, uint32_t put_new, uint32_t cap, int nice, int pct, int64_t low_ns,

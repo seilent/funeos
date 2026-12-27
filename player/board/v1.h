@@ -202,6 +202,7 @@ constexpr bool kPcmDrainState = false;
 constexpr bool kDop = true;
 constexpr unsigned kDopMaxRate = 705600;
 constexpr bool kStartPace = true;
+constexpr int kStartEase = 2268;
 constexpr bool kStartPostpone = true;
 constexpr int kStartCostPct = 8;
 constexpr uint32_t kHistFrames = 32768;

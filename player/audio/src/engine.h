@@ -290,6 +290,7 @@ struct StartStat {
     uint32_t cost = 0;
     uint32_t unit_us = 0;
     bool up = false;
+    uint32_t ease_ms[2] = {};
 };
 
 struct MixCost {
@@ -637,6 +638,7 @@ public:
     uint32_t ring_ms() const;
     int64_t rt_cpu() const;
     void set_start_pace(bool on) { start_on_ = on; }
+    void set_start_ease(bool on) { ease_on_.store(on, std::memory_order_relaxed); }
     void set_rate_drop(bool on) { rate_drop_.store(on, std::memory_order_relaxed); }
     void set_full_gen(bool on) { full_gen_.store(on, std::memory_order_relaxed); }
     void set_prep_cut(bool on) { prep_cut_.store(on, std::memory_order_relaxed); }
@@ -659,7 +661,8 @@ public:
     }
     StartStat start_stat() const
     {
-        return StartStat{starts_.load(), start_hz_.load(), start_cost_.load(), start_unit_us_.load(), start_up_.load()};
+        return StartStat{starts_.load(), start_hz_.load(), start_cost_.load(), start_unit_us_.load(), start_up_.load(),
+                         {ease_ms_[0].load(), ease_ms_[1].load()}};
     }
 
     bool rt() const { return rt_; }
@@ -881,7 +884,7 @@ private:
     uint32_t rb_done_ = 0;
     std::atomic<uint32_t> pos_t_lo_{0}, pos_t_hi_{0}, pos_cap_{0}, pos_rate_{0};
     std::atomic<bool> screen_off_{false};
-    std::atomic<bool> dac_route_{false};
+    std::atomic<bool> dac_route_{false}, usb_route_on_{false};
     std::atomic<bool> port_up_{false}, rest_want_{false}, rested_{false}, rest_bad_{false}, mix_rest_ok_{false};
     std::atomic<bool> rest_end_{false};
     std::atomic<uint32_t> rerenders_{0}, rerendered_{0}, flushes_{0}, prep_waits_{0};
@@ -913,6 +916,7 @@ private:
     std::atomic<uint32_t> ring_took_{0};
     uint32_t ring_put_ = 0;
     std::atomic<bool> start_on_{fd::board::kStartPace};
+    std::atomic<bool> ease_on_{fd::board::kStartEase > 0};
     std::atomic<bool> rate_drop_{false};
     std::atomic<bool> full_gen_{true};
     std::atomic<bool> prep_cut_{true};
@@ -926,6 +930,7 @@ private:
     std::atomic<uint32_t> start_cost_{0};
     std::atomic<uint32_t> start_unit_us_{0};
     std::atomic<bool> start_up_{false};
+    std::atomic<uint32_t> ease_ms_[2] = {};
     PcmRing ring_{fd::board::kRingBytes};
     PcmRing live_ring_{1u << 20, false};
     SplitLane dec_split_{ring_}, live_split_{live_ring_};
@@ -1113,6 +1118,8 @@ private:
     std::atomic<uint32_t> eq_cap_{0};
     std::atomic<uint32_t> need_dec_{0}, need_out_{0};
     std::atomic<bool> eq_on_[kEqOuts] = {};
+    std::atomic<int> eq_bands_[kEqOuts] = {};
+    int ease_left(uint32_t rate) const;
     uint32_t cmd_seq_ = 0;
     Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps, false, false, true};
     bool live_locked_ = false;

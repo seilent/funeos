@@ -72,7 +72,7 @@ devctl_check() {
         FUNEOS_BACKLIGHT FUNEOS_LED FUNEOS_REMOTE_SW FUNEOS_WIFI_TOOL FUNEOS_WIFI_TXT FUNEOS_DISPLAY FD_PRESENT_SYNC
         FD_RAMPAGE FD_PAGE_FREE_US FUNEOS_GL_SIM FUNEOS_GL_DRAWTIME FUNEOS_GL_FRAMETIME FUNEOS_GL_OWNLOG dev/glenv
         /noflip /nopace /depth2 /upprobe /gpusim /nofontwork /sd_pause /nostart /ratedrop /nofullgen /noprepcut
-        /noldac /nofastconn /btreport /rxa2dp /noahead /norowreq /stepclock /movecheck /warptally /profall
+        /noldac /nofastconn /btreport /rxa2dp /noahead /noease /norowreq /stepclock /movecheck /warptally /profall
         /proflabels /noleavewarm /nopostpone /nohead /saverorder /savercollide /nophonecard /phonebase /netoff
         /fetchwake /scrobprobe /scrobhour /linksock /layerfocus /panelgain /nouirt /rtspin /cfscanary /proffault
         /artmtime /artwalk /anongate /memfloor /glmiss /gllean /onbatt /lowbatt /healthy_s /nomountscreen)

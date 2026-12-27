@@ -2806,6 +2806,7 @@ void Engine::output_loop()
         rs_xr = sink_->xruns();
         bool on_dac = sink_->dac();
         usb_on = usb && on_dac;
+        usb_route_on_.store(usb_on);
         gain_on = usb_on || (fd::board::kBalanceSamples && on_dac);
         usb_g[0] = usb_g[1] = -1;
         start_fill = on_dac;

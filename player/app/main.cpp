@@ -23303,6 +23303,15 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         engine->set_start_pace(false);
         log_info("funeos: decode start pacing off (dev/nostart)\n");
     }
+    auto start_ease = [&] {
+        if (!engine || !board::kStartEase)
+            return;
+        bool on = !FD_DEV_FLAG(dev_dir, "noease");
+        if (!on)
+            log_info("funeos: decode start ease off (dev/noease)\n");
+        engine->set_start_ease(on);
+    };
+    start_ease();
     auto rate_drop = [&] {
         if (!engine || !board::kCodecRampMuteMs)
             return;
@@ -25353,6 +25362,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                             rt.hup(FD_DEV_FLAG(dev_dir, "rtspin"));
                         rate_drop();
                         full_gen();
+                        start_ease();
                         prep_cut();
 #if FD_DEVCTL
                         panel_gamma.dev(dev_dir + "/panelgain");
@@ -25603,9 +25613,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 if (fa::StartStat st = engine ? engine->start_stat() : fa::StartStat{};
                     log_info_on() && st.count != starts_seen) {
                     starts_seen = st.count;
-                    log_info("funeos: decode start %u Hz cost %u.%02u %% unit %u.%u ms, %s\n", st.rate, st.cost / 100,
-                             st.cost % 100, st.unit_us / 1000, st.unit_us % 1000 / 100,
-                             st.up ? "nice 10 at the high mark" : "nice -5 to a full ring");
+                    log_info("funeos: decode start %u Hz cost %u.%02u %% unit %u.%u ms, %s, nice 0 and 10 from %u and "
+                             "%u ms\n",
+                             st.rate, st.cost / 100, st.cost % 100, st.unit_us / 1000, st.unit_us % 1000 / 100,
+                             st.up ? "nice 10 at the high mark" : "nice -5 to a full ring", st.ease_ms[0],
+                             st.ease_ms[1]);
                 }
                 if (engine && log_info_on()) {
                     std::vector<fa::StreamStat> ss = engine->streams();

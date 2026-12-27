@@ -45,6 +45,7 @@ constexpr int kMixPriority = 5;
 constexpr double kPi = 3.14159265358979323846;
 constexpr uint32_t kXfadeEofMs = 5;
 constexpr int64_t kSinkCushionNs = 93000000;
+constexpr double kEaseEqPct = 25;
 constexpr uint32_t kLpaCopyFrames = 16384;
 constexpr bool kStartFloor = fd::board::kCpuBoost && !fd::board::kBoostMotionOnly;
 constexpr uint64_t kRingFillMs = 6000;
@@ -1247,10 +1248,25 @@ int Engine::cpu_need() const
     return std::min(100, need + int(fx_need_.load(std::memory_order_relaxed)));
 }
 
+int Engine::ease_left(uint32_t rate) const
+{
+    if (xfeed_want_.load(std::memory_order_relaxed) || tube_want_.load(std::memory_order_relaxed) ||
+        width_want_.load(std::memory_order_relaxed) != kWidthOff)
+        return 0;
+    int bands = eq_bands_[int(EqOut::Dac)].load(std::memory_order_relaxed) +
+                (bass_want_.load(std::memory_order_relaxed) ? kBassBands : 0);
+    double used = bands * fd::board::kEqCost.band * rate / 1000 + fx_need_.load(std::memory_order_relaxed);
+    return used > kEaseEqPct ? 0 : 100 - int(std::ceil(used));
+}
+
 void Engine::set_eq(EqSet* set, EqOut out)
 {
     free_retired();
     eq_on_[int(out)].store(set && set->active, std::memory_order_relaxed);
+    uint32_t bands = set && set->active ? 1 : 0;
+    for (int r = 0; bands && r < kEqRates; r++)
+        bands = std::max({bands, set->rows[r].count, set->correction[r].count});
+    eq_bands_[int(out)].store(int(bands), std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> l(eq_set_mu_);
         if (set) {
@@ -2042,6 +2058,23 @@ void Engine::decode_loop()
         return int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
     };
     StartPace pace;
+    bool eased = false;
+    uint32_t eased_floor = UINT32_MAX, ease_ms[2] = {};
+    auto sounding = [&]() {
+        uint32_t rs = out_rs_.load(std::memory_order_acquire);
+        return flush_sent_.load(std::memory_order_acquire) == flush_took_.load(std::memory_order_acquire) &&
+               rs >> 16 == (rs & 0xffff) &&
+               mix_done_.load(std::memory_order_acquire) == mix_req_.load(std::memory_order_acquire);
+    };
+    auto unease = [&]() {
+        if (!eased)
+            return;
+        set_nice(-5);
+        if (nice != -5)
+            return;
+        ui_floor_.store(eased_floor, std::memory_order_release);
+        eased = false;
+    };
     int64_t refill_t0 = 0, fg_t0 = 0;
     uint32_t fg_v[9] = {};
     bool fg_open = false;
@@ -2568,6 +2601,8 @@ void Engine::decode_loop()
         full_ms_.store(0, std::memory_order_relaxed);
         set_nice(-5);
         pace.arm(slow_ok && start_on_.load());
+        eased = false;
+        ease_ms[0] = ease_ms[1] = 0;
         drop(0, next_gen, true, track ? DropTrack : 0, unquiet);
         unstall();
         floor_gen = next_gen;
@@ -2957,6 +2992,9 @@ void Engine::decode_loop()
             c->set_role(StreamRole::Current);
     };
     auto start_fade = [&](uint64_t len) {
+        if (eased)
+            pace.end_track();
+        unease();
         const QueueEntry& e = queue[cur + 1];
         ReadAhead* o = nullptr;
         std::unique_ptr<Decoder> d;
@@ -3132,6 +3170,9 @@ void Engine::decode_loop()
         return ts->ready(left_b) != Ready::Wait;
     };
     auto open_track = [&](uint32_t i, uint64_t at, uint32_t at_rate, bool announce) {
+        if (eased)
+            pace.end_track();
+        unease();
         drop_tail();
         meters[meter_at].m.stop();
         if (dec && ra->current_stream() && ra->current_stream()->timed()) {
@@ -3872,6 +3913,8 @@ void Engine::decode_loop()
             start_cost_ = pace.audio ? uint32_t(pace.cpu * 10000 / pace.audio) : 0;
             start_unit_us_ = uint32_t(pace.unit / 1000);
             start_up_ = pace.phase == StartPace::Phase::Upper;
+            for (int i = 0; i < 2; i++)
+                ease_ms_[i] = ease_ms[i];
             starts_.fetch_add(1, std::memory_order_release);
         }
         if constexpr (fd::board::kLpaStartBytes > 0) {
@@ -3883,7 +3926,32 @@ void Engine::decode_loop()
                 act.nice = n;
         }
         bool upper = pace.phase == StartPace::Phase::Upper;
-        bool today = !act.nice && !upper && !pace.easing() && slow_ok && nice == 10 &&
+        if constexpr (fd::board::kStartEase > 0) {
+            if (upper) {
+                eased = false;
+            } else {
+                int want = -5, left = 0;
+                if (pace.phase == StartPace::Phase::Fill && slow_ok && !cs && !live_tok && speed == kStretchUnity &&
+                    !batch_on() && dac_route_.load() && !usb_route_on_.load() &&
+                    ease_on_.load(std::memory_order_relaxed))
+                    left = ease_left(f.rate);
+                if (left)
+                    want = pace.fill_nice(int64_t(uint64_t(put_new) * 1000000000ull / rate),
+                                          int64_t(uint64_t(filled) * 10000000ull * left / rate), kSinkCushionNs,
+                                          sounding(), fd::board::kStartCostPct, fd::board::kStartEase);
+                if (want != -5) {
+                    uint32_t& at = ease_ms[want == 10];
+                    if (!at)
+                        at = std::max(1u, uint32_t(uint64_t(put_new) * 1000 / rate));
+                    set_nice(want);
+                    eased_floor = start_level(f);
+                    eased = true;
+                } else {
+                    unease();
+                }
+            }
+        }
+        bool today = !act.nice && !upper && !pace.easing() && !eased && slow_ok && nice == 10 &&
                      (!nice_mark || ring_.used_bytes() <= cap - nice_mark);
         if (act.nice || today)
             set_nice(today ? -5 : act.nice);
@@ -3929,6 +3997,8 @@ void Engine::decode_loop()
             } else {
                 refill = false;
                 bool full = pace.full(ring_.passed(pace.at));
+                if (full)
+                    eased = false;
                 uint32_t pg = play_gen_.load(std::memory_order_relaxed);
                 bool old = int32_t(gen - pg) > 0;
                 if constexpr (kStartFloor)

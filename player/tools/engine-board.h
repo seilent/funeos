@@ -60,6 +60,7 @@ constexpr bool kBalanceSamples = false;
 constexpr bool kPrepareAtWrite = false;
 constexpr int kStartCostPct = 0;
 constexpr bool kStartPace = false;
+constexpr int kStartEase = 0;
 constexpr bool kOutPace = false;
 constexpr uint32_t kStreamMoovKb = 2048;
 constexpr bool kUsbDac = true;

@@ -15,6 +15,7 @@
 #include "../sys/a105update.h"
 #include "../sys/abdata.h"
 #include "../sys/avb.h"
+#include "../sys/bootscreen.h"
 
 namespace {
 
@@ -30,6 +31,7 @@ int usage()
                     "       funeos-abrefill md5 NAME [BYTES] | md5 disk OFFSET BYTES\n"
                     "       funeos-abrefill dump NAME MD5FILE | dump disk OFFSET BYTES MD5FILE\n"
                     "       funeos-abrefill setro NAME | stock-copy | setup-gpt NAME MD5FILE\n"
+                    "       funeos-abrefill bootscreen show | bootscreen fune | bootscreen stock\n"
                     "       funeos-abrefill avbcheck | avbcheck [--model ID] [--table FILE] VBMETA VENDOR DTBO\n"
                     "       funeos-abrefill avbcheck relock PART...\n"
                     "       funeos-abrefill avbcheck relock [--model ID] [--table FILE] VBMETA PART=FILE...\n");
@@ -199,8 +201,29 @@ int avbcheck(int n, char** a)
     return p.vendor == "ok" ? 0 : 1;
 }
 
+int bootscreen(int n, char** a)
+{
+    std::string op = n == 1 ? a[0] : "";
+    if (op != "show" && op != "fune" && op != "stock")
+        return usage();
+    auto say = [](const std::string& line) {
+        printf("%s\n", line.c_str());
+        fflush(stdout);
+    };
+    if (op == "show") {
+        for (const std::string& line : fd::screen_facts(fd::screen_io()))
+            say("bootscreen " + line);
+        return 0;
+    }
+    for (int sig : {SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGPIPE})
+        signal(sig, SIG_IGN);
+    return (int)fd::screen_run(op == "fune", say);
+}
+
 int disk_verb(const std::string& op, int n, char** a)
 {
+    if (op == "bootscreen")
+        return bootscreen(n, a);
     if (op == "stock-copy")
         return n == 0 ? stock_copy() : usage();
     if (op == "avbcheck")
@@ -324,7 +347,8 @@ int main(int argc, char** argv)
         op = argv[i++];
     bool update = fd::board::kUpdateKind == fd::board::UpdateKind::A105Ab;
     if (update && misc.empty() &&
-        (op == "md5" || op == "dump" || op == "setro" || op == "stock-copy" || op == "avbcheck"))
+        (op == "md5" || op == "dump" || op == "setro" || op == "stock-copy" || op == "avbcheck" ||
+         op == "bootscreen"))
         return disk_verb(op, argc - i, argv + i);
     if (update && op == "setup-gpt")
         return i + 2 == argc ? setup_gpt(argv[i], argv[i + 1]) : usage();

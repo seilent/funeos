@@ -273,6 +273,7 @@ const std::vector<DataPath>& data_paths()
         {"art.*", T},
         {"sleep.log", T},
         {"battery.log", T},
+        {"bootscreen.log", T},
         {"clock.offset", K},
         {"phone.json", T},
         {"clean", T},

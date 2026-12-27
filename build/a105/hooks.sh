@@ -75,6 +75,7 @@ hook_kernel() {
             add 644 "$1" etc/funeos/ab.conf a105
             add 644 "$repo/build/a105/rootfs/etc/funeos/board" etc/funeos/board a105
             add 644 "$repo/build/a105/stock.txt" etc/funeos/stock.txt a105
+            add 644 "$repo/build/a105/bootscreen.bmp.gz" etc/funeos/bootscreen.bmp.gz a105
             for d in "$o/licenses" "$o/audio/a105/licenses" "$adbd/licenses"; do
                 compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
                 for f in "$d"/*.txt; do
@@ -180,7 +181,7 @@ EOF
             python3 "$repo/build/lib/cpio.py" check "$2" "$1" "$epoch" "${lz[@]}" || die "${1##*/}: recovery ramdisk check failed"
             python3 - "${1##*/}" "$2" "$3" "$adbd/licenses" "$mk" "$sq" "$repo/kernel/COPYING" \
                 "$repo/build/a105/stock.txt" <<'EOF' || die "${1##*/}: recovery ramdisk check failed"
-import os, sys
+import gzip, os, struct, sys
 img, manifest, conf, adbd_lic = sys.argv[1:5]
 mark_want, seq, copying, table = sys.argv[5], int(sys.argv[6] or "-1"), sys.argv[7], sys.argv[8]
 want = {}
@@ -209,13 +210,16 @@ assert lic and all(want.get("usr/share/doc/funeos/licenses/" + f, ("",))[0] == "
 assert want.get("usr/share/doc/funeos/licenses/linux.txt", ("",))[0] == "f" and data("usr/share/doc/funeos/licenses/linux.txt") == open(copying, "rb").read(), "usr/share/doc/funeos/licenses/linux.txt is not kernel/COPYING"
 assert data("etc/funeos/ab.conf").decode().split() == conf.split(","), f"ab.conf is not {conf}"
 assert want.get("etc/funeos/stock.txt", ("",))[0] == "f" and data("etc/funeos/stock.txt") == open(table, "rb").read(), "etc/funeos/stock.txt is not build/a105/stock.txt"
+art = data("etc/funeos/bootscreen.bmp.gz")
+bmp = gzip.decompress(art)
+assert len(art) <= 32768 and len(bmp) == 2764854 and bmp[:2] == b"BM" and struct.unpack_from("<I", bmp, 10)[0] == 54 and struct.unpack_from("<iiHHI", bmp, 18) == (720, 1280, 1, 24, 0), f"etc/funeos/bootscreen.bmp.gz, {len(art)} bytes, is not a plain 720x1280 24 bit BMP of at most 32768 bytes packed"
 for p in ("bin/mount", "bin/umount", "sbin/reboot", "sbin/poweroff", "bin/mkdir", "bin/rm", "bin/sync", "bin/sleep",
           "usr/bin/tail", "bin/grep", "bin/ln", "bin/ls", "usr/bin/head", "bin/rmdir", "usr/bin/setsid", "bin/pidof",
           "usr/bin/killall", "bin/cat", "bin/dd", "bin/sed", "usr/bin/md5sum", "usr/bin/wc", "usr/bin/tr", "bin/cp",
           "bin/mv", "bin/date", "bin/nice", "bin/dmesg", "bin/df", "bin/chmod", "usr/bin/awk", "usr/bin/xargs",
           "usr/bin/cut", "usr/bin/find", "bin/touch"):
     assert want.get(p, ("",))[0] == "l" and want[p][2].endswith("bin/busybox"), f"/{p} is not busybox"
-print(f"fw-a105: {img} recovery ramdisk, ab.conf {conf}, /init the recovery script with its adb_up and S10_a105_early firmware lines, funeos, funeos-abrefill, funeos-fbmsg, adbd, S05adb, S10_a105_early with usr/libexec/funeos-stage.sh and /vendor, marker {mark_want}, the adbd and linux license texts, etc/funeos/stock.txt as build/a105/stock.txt, etc/funeos/board a105, the busybox applet links")
+print(f"fw-a105: {img} recovery ramdisk, ab.conf {conf}, /init the recovery script with its adb_up and S10_a105_early firmware lines, funeos, funeos-abrefill, funeos-fbmsg, adbd, S05adb, S10_a105_early with usr/libexec/funeos-stage.sh and /vendor, marker {mark_want}, the adbd and linux license texts, etc/funeos/stock.txt as build/a105/stock.txt, the start screen picture, etc/funeos/board a105, the busybox applet links")
 EOF
             ;;
         bootbcheck)

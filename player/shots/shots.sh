@@ -761,7 +761,8 @@ done
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=("${tidal_list[@]}" "${tidaldl_list[@]}")
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs
-    big-queue=queue:1500:@end big-folder=folders:500:Sosa_Rabel_0+Auta_Raau_0:@end)
+    big-queue=queue:1500:@end big-folder=folders:500:Sosa_Rabel_0+Auta_Raau_0:@end big-queue-1000=queue:2500:@999
+    big-queue-10000=queue:2500:@9999)
 
 group_list=(group-hub=hub:albums group-hub-mixed=hub:albums:38 group-album-mixed=album:2500:@Mixed_Bag
     group-album-parts=album:2500:@Anthology group-artist-parts=artist:2500:@Quebec:4:trackartist
@@ -787,7 +788,8 @@ group_list=(group-hub=hub:albums group-hub-mixed=hub:albums:38 group-album-mixed
     group-np-he=npalbum:1000:title:@שירים_שהקלטנו_בלילות_החורף_הארוכים_ליד_הים_הצפוני_הישן
     group-np-heen=npalbum:1000:title:@הקלטות_מהקיץ_האחרון_Recorded_On_The_Long_Way_Home_From_The_Sea
     group-np-enhe=npalbum:1000:title:@Evening_Trains_שירים_שהקלטנו_בלילות_החורף_הארוכים
-    group-np-ar=npalbum:1000:title:@أغنيات_سجلناها_في_ليالي_الشتاء_الطويلة_قرب_البحر_الشمالي_القديم)
+    group-np-ar=npalbum:1000:title:@أغنيات_سجلناها_في_ليالي_الشتاء_الطويلة_قرب_البحر_الشمالي_القديم
+    group-album-greekmix=album:2500:@Ώρες_Φωτός)
 cue_list=(cue-albums-play=hub:albums:play)
 style_list=()
 for style_scheme in teal red; do

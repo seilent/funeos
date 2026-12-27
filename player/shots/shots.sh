@@ -1225,6 +1225,17 @@ stylemotion_list+=(pullnp=style:np:1000:1:play:moves:pullnp:still:accentoff:$hol
     pullbolt=style:np:1000:1:play:moves:pullfull:still:charging:accentoff:black:$hold_scheme
     pullplug=style:np:1000:1:play:moves:pullbtlist:still:plugged:accentoff:black:$hold_scheme
     pullpct=style:np:1000:1:play:moves:pullpct:still:charging:accentoff:black:$hold_scheme
+    pairopen=style:np:1000:1:play:moves:pairopen:still:accentoff:black:$hold_scheme
+    pairfound=style:np:1000:1:play:moves:pairfound:still:accentoff:black:$hold_scheme
+    pairtap=style:np:1000:1:play:moves:pairtap:still:accentoff:black:$hold_scheme
+    pairphone=style:np:1000:1:play:moves:pairphone:still:accentoff:black:$hold_scheme
+    pairfail=style:np:1000:1:play:moves:pairfail:still:accentoff:black:$hold_scheme
+    pairjack=style:np:1000:1:play:moves:pairjack:still:accentoff:black:$hold_scheme
+    pairnone=style:np:1000:1:play:moves:pairnone:still:accentoff:black:$hold_scheme
+    pairshut=style:np:1000:1:play:moves:pairshut:still:accentoff:black:$hold_scheme
+    pairback=style:np:1000:1:play:moves:pairback:still:accentoff:black:$hold_scheme
+    pairoff=style:np:1000:1:play:moves:pairoff:still:accentoff:black:$hold_scheme
+    pairmany=style:np:1000:1:play:moves:pairmany:still:accentoff:black:$hold_scheme
     pullbthold=style:np:1000:1:play:moves:pullbthold:still:accentoff:black:$hold_scheme
     pullnotice2=style:np:1000:1:play:moves:pullnotice2:still:accentoff:black:$hold_scheme
     pullslow=style:np:1000:1:play:upnext:moves:pullslow:still:accentoff:black:$hold_scheme

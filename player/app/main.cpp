@@ -1659,6 +1659,33 @@ const std::vector<MotionCase>& motion_cases()
          join({{pull}, motion_segs(2000, 640, 1000, 200, 1000, 90, true, true),
                motion_segs(4800, 100, 1000, 560, 1000, 90, true, true), {motion_path(7800, 100, 900, 100, 900, 0)}})},
         {"pullradio", 6400, {S::Np, 1, true}, {pull_far, motion_path(2400, 100, 216, 100, 216, 0)}},
+        {"pairopen", 6400, {S::Np, 1, true},
+         {pull_far, motion_path(2400, 100, 504, 100, 504, 0), motion_path(4800, 100, 120, 100, 120, 0)}},
+        {"pairfound", 7600, {S::Np, 1, true}, {pull_far, motion_path(2400, 100, 504, 100, 504, 0)}},
+        {"pairtap", 9800, {S::Np, 1, true},
+         {pull_far, motion_path(2400, 100, 504, 100, 504, 0), motion_path(4600, 100, 216, 100, 216, 0)}},
+        {"pairphone", 15600, {S::Np, 1, true},
+         {pull_far, motion_path(2400, 100, 504, 100, 504, 0), motion_path(6000, 520, 408, 520, 408, 0),
+          motion_path(9600, 100, 408, 100, 408, 0)}},
+        {"pairfail", 10600, {S::Np, 1, true},
+         {pull_far, motion_path(2400, 100, 504, 100, 504, 0), motion_path(4600, 100, 312, 100, 312, 0),
+          motion_path(7600, 100, 312, 100, 312, 0)}},
+        {"pairjack", 9800, {S::Np, 1, true},
+         {pull_far, motion_path(2400, 100, 504, 100, 504, 0), motion_path(4600, 100, 216, 100, 216, 0)}},
+        {"pairnone", 9800, {S::Np, 1, true},
+         {pull_far, motion_path(2400, 100, 504, 100, 504, 0), motion_path(5800, 100, 216, 100, 216, 0)}},
+        {"pairshut", 8400, {S::Np, 1, true},
+         join({{pull_far, motion_path(2400, 100, 504, 100, 504, 0)},
+               motion_segs(4600, 100, 1000, 560, 1000, 60, true, true),
+               motion_segs(6600, 640, 1000, 200, 1000, 28, true, true)})},
+        {"pairback", 6800, {S::Np, 1, true},
+         join({{pull_far, motion_path(2400, 100, 504, 100, 504, 0)},
+               motion_segs(4600, 4, 408, 420, 420, 26, true, true)})},
+        {"pairoff", 8600, {S::Np, 1, true},
+         {pull_far, motion_path(2400, 100, 504, 100, 504, 0), motion_path(5600, 100, 216, 100, 216, 0)}},
+        {"pairmany", 9600, {S::Np, 1, true},
+         {pull_far, motion_path(2400, 100, 504, 100, 504, 0), motion_path(6600, 360, 1000, 360, 400, 15),
+          motion_path(8200, 360, 400, 360, 1000, 15)}},
         {"pullbthold", 5000, {S::Np, 1, true},
          join({{pull}, motion_segs(2000, 560, play_y, 560, play_y + 1, 30, true, true), turn(3600, false)})},
         {"pullnotice2", 5000, {S::Np, 1, true}, join({{pull}, play_tap(2000)})},
@@ -18190,6 +18217,123 @@ std::string fonts_dir();
                                             shot_prefs.set(pr, t);
                                             app.bt_model(up ? shot_bt({"headphones"}, t) : BtModel{}, t);
                                         }});
+                if (name.compare(0, 4, "pair") == 0) {
+                    app.set_bt(&shot_bt_send);
+                    acts.push_back({0, [&app](int t) { app.bt_model(shot_bt({"headphones"}, t), t); }});
+                    static const struct {
+                        const char* name;
+                        int at;
+                        const char* is;
+                        int found, on;
+                    } pair_acts[] = {
+                        {"pairopen", 4900, "", 0, -1},     {"pairfound", 3600, "ws", 1, -1},
+                        {"pairfound", 3720, "ws", 2, -1},  {"pairfound", 5200, "ws", 3, -1},
+                        {"pairtap", 3400, "ws", 1, -1},    {"pairtap", 3700, "ws", 2, -1},
+                        {"pairtap", 4760, "wst", 2, 0},    {"pairtap", 6400, "bce", 2, 0},
+                        {"pairtap", 6480, "bcy", 2, 0},    {"pairtap", 7600, "bca", 2, 0},
+                        {"pairjack", 3400, "ws", 1, -1},   {"pairjack", 4760, "wst", 1, 0},
+                        {"pairjack", 6400, "be", 1, 0},    {"pairjack", 6480, "by", 1, 0},
+                        {"pairjack", 7600, "bz", 1, 0},    {"pairphone", 3400, "ws", 1, -1},
+                        {"pairphone", 4400, "wsq", 1, -1}, {"pairphone", 6200, "ws", 1, -1},
+                        {"pairphone", 8000, "wsr", 1, -1}, {"pairphone", 9800, "wg", 1, -1},
+                        {"pairphone", 12400, "ge", 1, -1}, {"pairphone", 12480, "h", 1, -1},
+                        {"pairphone", 13600, "k", 1, -1},  {"pairfail", 3400, "ws", 1, -1},
+                        {"pairfail", 3700, "ws", 2, -1},   {"pairfail", 4760, "wst", 2, 1},
+                        {"pairfail", 6200, "wsfx", 2, 1},  {"pairfail", 7760, "wst", 2, 1},
+                        {"pairfail", 9000, "wsfx", 2, 1},  {"pairnone", 4400, "wd", 0, -1},
+                        {"pairnone", 5960, "ws", 0, -1},   {"pairnone", 7000, "ws", 1, -1},
+                        {"pairnone", 8200, "wd", 1, -1},   {"pairshut", 3400, "ws", 1, -1},
+                        {"pairshut", 3700, "ws", 2, -1},   {"pairshut", 6200, "", 0, -1},
+                        {"pairback", 3400, "ws", 1, -1},   {"pairback", 3700, "ws", 2, -1},
+                        {"pairback", 5200, "", 0, -1},     {"pairoff", 3400, "ws", 1, -1},
+                        {"pairoff", 4200, "o", 0, -1},     {"pairoff", 5800, "n", 0, -1},
+                        {"pairoff", 6400, "ws", 0, -1},    {"pairoff", 7000, "ws", 1, -1}};
+                    auto pair = [&app, &shot_prefs](const std::string& is, int found, int on, int t) {
+                        static const char* const kNames[] = {
+                            "WF-C700N",      "JBL Flip 6",        "Nothing Ear",      "Soundcore Liberty 4",
+                            "Beats Fit Pro", "Tozo NC9",          "Bose QC Ultra",    "Technics EAH-AZ80",
+                            "Jabra Elite 10", "Marshall Major V", "HD 450BT",         "Shokz OpenRun Pro",
+                            "Galaxy Buds FE", "Kitchen Speaker"};
+                        auto has = [&is](char c) { return is.find(c) != std::string::npos; };
+                        bool phone = has('h') || has('k');
+                        BtModel m = shot_bt({phone ? "last" : "headphones"}, t);
+                        std::string path;
+                        for (BtDevice& d : m.devices)
+                            d.connected = d.connected && !has('y') && !has('a') && !has('z');
+                        for (int i = 0; i < found; i++) {
+                            BtDevice d;
+                            char a[32];
+                            snprintf(a, sizeof a, "CC:CC:CC:00:00:%02d", i + 1);
+                            d.address = a;
+                            d.path = bt_path(a);
+                            d.alias = kNames[i % 14];
+                            d.uuids = {kBtSinkUuid};
+                            d.paired = d.trusted = i == on && has('b');
+                            d.connected = i == on && has('c');
+                            path = i == on ? d.path : path;
+                            m.devices.push_back(d);
+                        }
+                        if (has('q') || has('r') || has('g') || phone) {
+                            BtDevice d;
+                            d.address = "DD:DD:DD:00:00:01";
+                            d.path = bt_path(d.address);
+                            d.alias = "Galaxy S24";
+                            d.uuids = {kBtSourceUuid};
+                            d.paired = d.trusted = d.connected = true;
+                            d.avrcp = has('k');
+                            path = d.path;
+                            m.devices.push_back(d);
+                        }
+                        m.up = m.powered = !has('n');
+                        m.window = has('w') ? BtWindow::Both : BtWindow::None;
+                        m.pending = has('p') ? BtWindow::Both : BtWindow::None;
+                        m.discoverable = has('w');
+                        m.searching = m.discovering = has('s');
+                        m.searched = has('d');
+                        m.pair_target = has('t') ? path : "";
+                        m.pair_failed = has('f') ? path : "";
+                        m.connect_target = has('y') || has('h') ? path : "";
+                        m.connect_failed = has('z') ? path : "";
+                        m.bonding = has('g') && !has('e') ? path : "";
+                        if (has('a')) {
+                            BtPcm c;
+                            c.path = "/org/bluealsa/hci0/dev_CC_CC_CC_00_00_01/a2dpsrc/sink";
+                            c.device = path;
+                            c.transport = "A2DP-source";
+                            m.pcms.push_back(c);
+                        }
+                        if (phone)
+                            m.last_phone = path;
+                        if (has('o')) {
+                            m = BtModel{};
+                            Prefs pr = shot_prefs.get();
+                            pr.bt_radio = false;
+                            shot_prefs.set(pr, t);
+                        }
+                        fprintf(stderr, "funeos: shot style pairing model %s, %d found\n", is.c_str(), found);
+                        app.bt_model(m, t);
+                        BtEvent e;
+                        e.window = BtWindow::Both;
+                        e.path = path;
+                        e.headset = has('b');
+                        e.type = has('q') || has('r') ? BtEvent::Confirm : has('x') ? BtEvent::PairFailed
+                                                                                    : BtEvent::Paired;
+                        e.value = e.type == BtEvent::Confirm ? "Galaxy S24" : "";
+                        e.token = e.type == BtEvent::Confirm ? 77 : 0;
+                        e.replaces = has('r');
+                        if (has('q') || has('r') || has('x') || has('e'))
+                            app.bt_event(e, t);
+                    };
+                    if (name == "pairjack")
+                        acts.push_back({0, [&app](int t) { app.shot_bt_jack(t); }});
+                    acts.push_back({end + 2560, [pair](int t) { pair("p", 0, -1, t); }});
+                    acts.push_back({end + 2700, [pair](int t) { pair("ws", 0, -1, t); }});
+                    for (const auto& a : pair_acts)
+                        if (name == a.name)
+                            acts.push_back({end + a.at, [pair, a](int t) { pair(a.is, a.found, a.on, t); }});
+                    for (int i = 0; name == "pairmany" && i < 14; i++)
+                        acts.push_back({end + 3200 + 200 * i, [pair, i](int t) { pair("ws", i + 1, -1, t); }});
+                }
                 for (int at : {3000, 8000})
                     if (name == "pulltrack")
                         acts.push_back({end + at, [&player](int) { player.next(); }});
@@ -20112,6 +20256,16 @@ std::string fonts_dir();
                         "2400, its devices there at 5000, 6400 ms; "
                         "pullreceiver: the quick menu pulled to its Bluetooth list with one known phone, Receiver "
                         "tapped at 2400, the list again at 4000 and Pair a device at 5800, 8000 ms; "
+                        "pairjack (Now Playing): a found headset tapped at 4600 with the jack in, paired at 6400, its "
+                        "connect fails at 7600, 9800 ms; "
+                        "pairopen, pairfound, pairtap, pairphone, pairfail, pairnone, pairshut, pairback, pairoff and "
+                        "pairmany (Now Playing, a scripted Bluetooth): the quick menu's full stop, Pair a device at "
+                        "2400, then one step back by the heading at 4800; found devices at 3600, 3720 and 5200; one "
+                        "tapped at 4600, paired at 6400 and connected at 7600; a phone's question at 4400, No at 6000, "
+                        "again at 8000, Yes at 9600, paired at 12400, linked at 13600; two tries that fail; a search "
+                        "with nothing found and again at 5800; the menu closed at 4600 and full again at 6600; a back "
+                        "swipe at 4600; Bluetooth off at 4200, on by a tap at 5600; fourteen devices, scrolled at 6600 "
+                        "and 8200; 6400, 7600, 9800, 15600, 10600, 9800, 8400, 6800, 8600 and 9600 ms; "
                         "pushlow: Settings opened from a scrolled Home, 4200 ms; coversunk: Music, Albums "
                         "and an album opened, each from a row that sank under the finger, 5200 ms; coverrow and "
                         "coverdeep: an album opened from a middle row and from a scrolled list, and back, 3600 and "

@@ -1286,7 +1286,9 @@ void Library::run()
                  st.sum_written ? ", tree.sum written" : "", st.sum_why.empty() ? "" : ", tree.sum not written: ",
                  st.sum_why.c_str(), raw.c_str(), st.unplayable ? ", unplayable first " : "",
                  st.unplayable_first.c_str(), st.error.empty() ? "" : ", ", st.error.c_str());
-        bool fresh = next && next != cur;
+        bool fresh = next && next != cur, ids_left = true;
+        if (o_.art_ids && fresh && st.status == ScanStatus::Done && ids_due(*next))
+            next = first_ids(next, ids_left);
         std::shared_ptr<const Snapshot> view = next ? view_of(next) : nullptr;
         std::vector<uint32_t> nw;
         std::shared_ptr<const Folders> fs;
@@ -1317,7 +1319,7 @@ void Library::run()
             keys_ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
         }
         bool now_card, quitting, hash = false;
-        bool due = o_.art_ids && done && ids_due(*next);
+        bool due = o_.art_ids && done && ids_left && ids_due(*next);
         size_t kept = keys.keep.size(), left = 0, old = keys.old.size();
         {
             std::lock_guard<std::mutex> l(mu_);
@@ -1482,6 +1484,60 @@ void Library::publish_index(const std::shared_ptr<const Snapshot>& s)
     signal_fd(efd_);
 }
 
+namespace {
+
+constexpr int kFirstIdsMs = 300;
+
+void say_ids(const IdsPass& p, const char* when)
+{
+    log_event("funeos: scan art ids %u albums, read %u, %llu bytes, carried %u, failed %u, pending %u, %u io errors in "
+              "%lld ms%s%s\n",
+              p.albums, p.read, (unsigned long long)p.bytes, p.carried, p.failed, p.pending, p.io, p.ms, when,
+              p.stopped ? ", stopped" : "");
+}
+
+}
+
+std::shared_ptr<const Snapshot> Library::first_ids(const std::shared_ptr<const Snapshot>& s, bool& left)
+{
+    auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(kFirstIdsMs);
+    left = false;
+    IdsPass p = ids_pass(*s, o_.root, cancel_, [this, &end, &left] {
+        if (std::chrono::steady_clock::now() < end) {
+            std::lock_guard<std::mutex> l(mu_);
+            if (!want_ && !mount_want_ && formatted_.empty())
+                return false;
+        }
+        left = true;
+        return true;
+    });
+    left = left || p.stopped;
+    say_ids(p, left ? ", more after the songs" : ", with the songs");
+    std::shared_ptr<const Snapshot> ids = p.stopped ? nullptr : keep_ids(*s, std::move(p), !left);
+    return ids ? ids : s;
+}
+
+std::shared_ptr<const Snapshot> Library::keep_ids(const Snapshot& s, IdsPass p, bool last)
+{
+    if (!p.ids)
+        return nullptr;
+    std::shared_ptr<const Snapshot> ids = Snapshot::with_album_cids(s, std::move(p.cids));
+    if (!ids) {
+        fprintf(stderr, "funeos: scan art ids: %u ids not published\n", p.ids);
+        return nullptr;
+    }
+    std::string lib_path = o_.data_dir + "/" + kLibFile;
+    bool lib = s.head().version != kLibVersion;
+    std::string room = lib_room(o_.data_dir, lib ? (uint64_t)ids->head().body_bytes + sizeof(LibHeader) : 0);
+    if (!room.empty())
+        fprintf(stderr, "funeos: scan art ids: %s\n", room.c_str());
+    else if (lib && !write_atomic(lib_path, ids->segments(), "", board::kDataMode))
+        fprintf(stderr, "funeos: %s: write failed: %s\n", lib_path.c_str(), strerror(errno));
+    else if (last)
+        ids->write_ids(o_.data_dir, board::kDataMode);
+    return ids;
+}
+
 void Library::art_ids(std::shared_ptr<const Snapshot>& cur, uint32_t gen)
 {
     std::shared_ptr<const Snapshot> s = cur;
@@ -1495,28 +1551,10 @@ void Library::art_ids(std::shared_ptr<const Snapshot>& cur, uint32_t gen)
         publish_artists(s);
         return false;
     });
-    std::shared_ptr<const Snapshot> ids;
-    if (!p.stopped && p.ids)
-        ids = Snapshot::with_album_cids(*s, std::move(p.cids));
-    if (!p.stopped && p.ids && !ids)
-        fprintf(stderr, "funeos: scan art ids: %u ids not published\n", p.ids);
-    if (ids) {
-        std::string lib_path = o_.data_dir + "/" + kLibFile;
-        bool lib = s->head().version != kLibVersion;
-        std::string room = lib_room(o_.data_dir, lib ? (uint64_t)ids->head().body_bytes + sizeof(LibHeader) : 0);
-        if (!room.empty())
-            fprintf(stderr, "funeos: scan art ids: %s\n", room.c_str());
-        else if (lib && !write_atomic(lib_path, ids->segments(), "", board::kDataMode))
-            fprintf(stderr, "funeos: %s: write failed: %s\n", lib_path.c_str(), strerror(errno));
-        else
-            ids->write_ids(o_.data_dir, board::kDataMode);
-        if (publish_ids(ids, gen))
-            cur = ids;
-    }
-    log_event("funeos: scan art ids %u albums, read %u, %llu bytes, carried %u, failed %u, pending %u, %u io errors in "
-              "%lld ms%s\n",
-              p.albums, p.read, (unsigned long long)p.bytes, p.carried, p.failed, p.pending, p.io, p.ms,
-              p.stopped ? ", stopped" : "");
+    say_ids(p, "");
+    std::shared_ptr<const Snapshot> ids = p.stopped ? nullptr : keep_ids(*s, std::move(p), true);
+    if (ids && publish_ids(ids, gen))
+        cur = ids;
     {
         std::lock_guard<std::mutex> l(mu_);
         hashing_ = false;
@@ -1548,6 +1586,7 @@ bool Library::publish_ids(const std::shared_ptr<const Snapshot>& ids, uint32_t g
         if (!ready_) {
             ready_card_.scanned = false;
             ready_card_.adopted = false;
+            ready_card_.ids = true;
             not_read_ = all_not_read();
             hand_moves();
         }

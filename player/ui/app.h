@@ -2083,10 +2083,11 @@ public:
                   ScanStatus status = ScanStatus::Done, bool ok = true, uint32_t not_read = 0, uint32_t fails = 0,
                   uint32_t raw_faults = 0, const std::string& card = "")
     {
-        bool was = hub_.scanning();
+        bool was = hub_.scanning(), drawn = hub_.scan_shown() || books_hub_.scan_shown() ||
+                                            in_stack(PageId::Settings) || in_stack(PageId::FirstStart);
         hub_.set_scan(scanning, found);
         books_hub_.set_scan(scanning, found);
-        if (scanning != was || hub_.scan_stale(now_))
+        if ((scanning != was && (drawn || hub_.scan_shown() || books_hub_.scan_shown())) || hub_.scan_stale(now_))
             turn_bump(TurnSite::Scan);
         if (scanning && !was)
             scan_failed_ = false;
@@ -3472,6 +3473,8 @@ private:
     {
         return *board::kUserArea && pending_ && pending_card_.gen && pending_card_.dir.empty() && !card_dir_.empty();
     }
+    bool songs_pend() const { return pending_ && !pending_card_.ids; }
+    bool ids_wait(int64_t now) const;
     bool library_due(int64_t now) const;
     const char* card_term() const;
     const char* library_term() const;

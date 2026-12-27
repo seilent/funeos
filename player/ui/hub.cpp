@@ -1205,12 +1205,13 @@ std::string Hub::next_step() const
 
 void Hub::set_scan(bool scanning, int found)
 {
-    if (scanning != scanning_)
-        text_changed();
+    bool was = scan_shown();
     if (scanning != scanning_ || found < found_)
         found_drawn_ = -1;
     scanning_ = scanning;
     found_ = found;
+    if (scan_shown() != was)
+        text_changed();
 }
 
 bool Hub::scan_stale(int64_t now) const

@@ -120,6 +120,7 @@ struct CardView {
     std::string dir;
     bool scanned = false, adopted = false, indexed = false;
     uint64_t area = 0;
+    bool ids = false;
 };
 
 struct AreaNews {
@@ -141,6 +142,8 @@ struct MountSeq {
     ScanStatus scan_end = ScanStatus::Done;
     CardPin card;
 };
+
+struct IdsPass;
 
 class Library {
 public:
@@ -219,6 +222,8 @@ private:
     void relist(const std::shared_ptr<const Snapshot>& card, uint32_t gen);
     void publish_eq(std::vector<std::string> files, uint32_t gen);
     void publish_index(const std::shared_ptr<const Snapshot>& s);
+    std::shared_ptr<const Snapshot> first_ids(const std::shared_ptr<const Snapshot>& s, bool& left);
+    std::shared_ptr<const Snapshot> keep_ids(const Snapshot& s, IdsPass p, bool last);
     void art_ids(std::shared_ptr<const Snapshot>& cur, uint32_t gen);
     bool publish_ids(const std::shared_ptr<const Snapshot>& ids, uint32_t gen);
     std::shared_ptr<const AlbumArtistList> artists_for(const std::shared_ptr<const Snapshot>& s);

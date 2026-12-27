@@ -778,11 +778,14 @@ void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> n
                       std::shared_ptr<const SearchIndex> search, const CardView& card, const IdMoves& ids,
                       std::vector<std::string> not_read, std::shared_ptr<const KeyTable> keys)
 {
-    bool same = pending_ && pending_card_.gen == card.gen;
+    if (card.ids && !pending_ && pending_search_)
+        apply_search(now_);
+    bool same = pending_ && pending_card_.gen == card.gen, songs = songs_pend();
     bool scanned = same && pending_card_.scanned, adopted = same && pending_card_.adopted;
     pending_card_ = card;
     pending_card_.scanned = pending_card_.scanned || scanned;
     pending_card_.adopted = pending_card_.adopted || adopted;
+    pending_card_.ids = pending_card_.ids && !songs;
     pending_not_read_ = std::move(not_read);
     pending_keys_ = std::move(keys);
     pending_search_ = std::move(search);
@@ -1041,6 +1044,7 @@ constexpr int kStyleWaitPaint = 8, kSweepWaitPaint = 2, kTextHoldMs = 16;
 constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
 constexpr int kPrebuildMs = kQuietMs;
 constexpr int64_t kTickWholeMs = 100, kWordsPullMs = 100;
+constexpr int kIdsQuietMs = 2000;
 constexpr uint16_t kPanLayers[] = {kLayerPanRing, kLayerMark, kLayerMark1, kLayerMenu, kLayerMenu1, kLayerQp};
 constexpr int kPanPages = 2;
 constexpr int kWarmThrows = 2, kWarmRetries = 4;
@@ -15035,7 +15039,7 @@ void App::apply_lists(int64_t now)
         playlists_.set_playlists(nullptr, now);
         hub_.set_playlists(nullptr, now);
     }
-    if (!pending_lists_ || pending_ || !(off_ || storage_ || page_settled()))
+    if (!pending_lists_ || songs_pend() || !(off_ || storage_ || page_settled()))
         return;
     std::shared_ptr<const PlaylistSet> p = std::move(pending_lists_);
     if (!lib || p->stamp != lib->head().paths_stamp)
@@ -41252,6 +41256,8 @@ int64_t App::wake_step() const
         take(hold_at_ + kHoldCapMs);
     if (list_look_end_ >= 0)
         take(list_look_end_);
+    if (ids_wait(now_))
+        take(last_input_ + kIdsQuietMs);
     if (page_tail_ >= 0)
         take(page_tail_);
     if (!style_on() && knob_at_ >= 0)
@@ -44493,8 +44499,8 @@ const char* App::style_term(bool pan) const
             return t;
         if (const char* t = service_term())
             return t;
-        if (pending_lists_ && !pending_ && page_settled())
-            return "pending_lists_ && !pending_ && page_settled()";
+        if (pending_lists_ && !songs_pend() && page_settled())
+            return "pending_lists_ && !songs_pend() && page_settled()";
         if (const char* t = style_.motion_term(now_, pan && style_parts_shown()))
             return t;
         if ((at_top(PageId::Eq) && eq_.stale()) ||
@@ -44646,8 +44652,8 @@ const char* App::animating_term(bool pan) const
         top() == PageId::Album && marks_ && album_.book() && !album_.moving(now_) &&
         (marks_->books_save() != album_save_ || album_.spot_stale()))
         return "phase_ == Phase::Page && over_ == Over::None && !move_.live() && pr...";
-    if (pending_lists_ && !pending_ && page_settled())
-        return "pending_lists_ && !pending_ && page_settled()";
+    if (pending_lists_ && !songs_pend() && page_settled())
+        return "pending_lists_ && !songs_pend() && page_settled()";
     if (lists_ && hub_.library() && lists_->stamp != hub_.library()->head().paths_stamp && page_settled())
         return "lists_ && hub_.library() && lists_->stamp != hub_.library()->head()...";
     if (phase_ == Phase::Page && top() == PageId::Playlists && playlists_.stale())
@@ -66021,10 +66027,15 @@ void App::draw_overlay(int64_t now, Presenter& p)
     }
 }
 
+bool App::ids_wait(int64_t now) const
+{
+    return pending_ && pending_card_.ids && !off_ && !run_waits() && !card_left() && now < last_input_ + kIdsQuietMs;
+}
+
 bool App::library_due(int64_t now) const
 {
     bool waits = run_waits() || card_left();
-    if (over_ != Over::None && !waits)
+    if ((over_ != Over::None && !waits) || ids_wait(now))
         return false;
     if constexpr (board::kStyleUi)
         if (style_on() && (style_.out_on() || style_.in_at() >= 0))

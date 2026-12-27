@@ -3772,6 +3772,7 @@ private:
     void mv_frame_ops(Frame& f, int64_t at, int a, int tail);
     bool np_open_armed() const;
     bool np_return_armed() const;
+    bool np_plays() const;
     bool flip_ready() const;
     void flip_mark();
     void flip_lapse(int64_t now);
@@ -9064,7 +9065,7 @@ private:
     uint32_t jack_hits_ = 0;
     bool link_glyph_ = false;
     std::string link_name_;
-    bool force_scope_ = false, rx_hold_seen_ = false, was_playing_ = false, output_sent_ = true;
+    bool force_scope_ = false, rx_hold_seen_ = false, was_playing_ = false, np_played_ = false, output_sent_ = true;
     enum class RxDrop : uint8_t { None, Now, Left };
     RxDrop rx_drop_ = RxDrop::None;
     bool rx_front_ = false, rx_out_ = false, rx_want_ = false, rx_took_ = false, rx_heard_ = false;

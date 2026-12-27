@@ -115,7 +115,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     saver:e:83000:vi saver:q:82500:vi saver:q:82500:acc
     saver:4000:kana saver:4000:kananfc saver:4000:qj saver:a:5000 saver:b:5000 saver:d:5000 saver:e:5000 saver:f:5000 saver:h:5000 saver:s1:5000
     saver:k:5000 saver:p:5000 saver:r:5000 saver:j:5000 saver:l:5000 saver:m:5000 saver:n:5000 saver:q:5000
-    saver:interlude:600 saver:interlude:3000 saver:gap
+    saver:interlude:600 saver:interlude:3000 saver:gap npopen:500:back npopen:500:back:paused
     saver:a:4300:vol1000 saver:a:4300 saver:3900:vol100 saver:3900 saver:a:2600:vol1000:voltouch2500 saver:a:2600:voltouch2500
     saver:a:2800:hide2000 saver:a:4300:vol1000:hide2000 saver:a:4300:home:vol1000 saver:200:home:vol100
     saver:interlude:3000:vol2000

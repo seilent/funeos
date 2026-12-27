@@ -15264,9 +15264,14 @@ bool App::np_open_armed() const
            bt_.window == BtWindow::None && holds_ == 0 && !ramp_.on() && !finger_;
 }
 
+bool App::np_plays() const
+{
+    return (player_ && player_->will_play()) || phone_plays() || (web_track() && web_now_.playing);
+}
+
 bool App::np_return_armed() const
 {
-    return prefs().np_when_idle && !np_held_ && np_return_at_ <= last_input_ && np_open_armed();
+    return prefs().np_when_idle && !np_held_ && np_return_at_ <= last_input_ && np_plays() && np_open_armed();
 }
 
 bool App::flip_ready() const
@@ -39861,9 +39866,12 @@ void App::tick_at(int64_t now, bool frame_only)
     if (!style_on()) {
         flip_lapse(now);
     }
-    bool flip = flip_ready();
-    if (np_open_armed() && (flip || (prefs().np_when_idle && !np_held_ && np_return_at_ <= last_input_ &&
-                                     now - std::max(last_input_, np_free_at_) >= np_return_ms_))) {
+    bool flip = flip_ready(), plays = np_plays();
+    if (plays && !np_played_)
+        np_free_at_ = std::max(np_free_at_, now);
+    np_played_ = plays;
+    if (flip ? np_open_armed()
+             : np_return_armed() && now - std::max(last_input_, np_free_at_) >= np_return_ms_) {
         flip_owed_ = false;
         if constexpr (board::kStyleUi)
             if (style_on()) {

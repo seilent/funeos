@@ -8270,14 +8270,15 @@ std::string fonts_dir();
         auto asked = [&f](const char* w) {
             return std::find(f.begin() + std::min<size_t>(2, f.size()), f.end(), w) != f.end();
         };
-        bool late = asked("late");
+        bool late = asked("late"), idle = from == "knob" || from == "back", paused = !idle || asked("paused");
         if (snap && snap->albums())
-            acts.push_back({500, [&player, snap, late](int) {
+            acts.push_back({500, [&player, snap, late, paused](int) {
                                 std::vector<uint32_t> list{snap->album_track(snap->album(0).first)};
                                 if (late && snap->albums() > 1)
                                     list.push_back(snap->album_track(snap->album(1).first));
                                 player.play(list, 0, PlayIntent::InOrder);
-                                player.pause();
+                                if (paused)
+                                    player.pause();
                             }});
         if (late) {
             acts.push_back({450, [&covers_held](int) { covers_held = true; }});
@@ -8318,6 +8319,15 @@ std::string fonts_dir();
             at = up + back;
         }
         end = at + num(1, 0);
+        if (idle)
+            acts.push_back({end, [&app, &broken, paused](int t) {
+                                bool open = app.phase() == Phase::NpEnter || app.phase() == Phase::Np;
+                                if (open == paused) {
+                                    fprintf(stderr, "funeos: npopen: now playing %s at %d ms with the song %s\n",
+                                            open ? "open" : "not open", t, paused ? "paused" : "playing");
+                                    broken = true;
+                                }
+                            }});
     } else if (kind == "play-open") {
         std::string from = f.size() > 2 ? f[2] : "hub-row";
         bool late = f.size() > 3 && f[3] == "late";

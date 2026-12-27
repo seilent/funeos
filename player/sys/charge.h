@@ -211,23 +211,31 @@ private:
          said_ = false;
 };
 
+enum class BridgeCharge : uint8_t { Off, Going, Ready, NoHost, Failed };
+
+bool bridge_reads(const std::string& path, const char* mode);
+
 class ChargeRegs {
 public:
     struct Paths {
-        std::string regs, status, now, kmsg, limit_mark, slow_mark, off_mark;
+        std::string regs, status, now, kmsg, limit_mark, slow_mark, off_mark, bridge_mark, bridge_mode;
     };
     explicit ChargeRegs(Paths p) : p_(std::move(p)) {}
     ~ChargeRegs();
     void start(bool cable);
     void limit(bool on);
     void speed(int ma);
+    bool bridge(bool on);
+    void bridge_off();
+    BridgeCharge bridge_state() const;
+    bool back_due() const;
     void tick(bool cable, bool poll);
     bool available() const { return s_ != nullptr; }
     bool full() const;
 
 private:
     struct Ask {
-        bool on = false, slow = false, cable = false, out = false, poll = false;
+        bool on = false, slow = false, bridge = false, cable = false, out = false, poll = false, mode_off = false;
     };
     struct Shared;
     class Work;

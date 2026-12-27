@@ -40,8 +40,13 @@ struct RegWrite {
 };
 constexpr RegWrite kRegLimitOn{"0x06-0x42", 6, 0x42}, kRegLimitOff{"0x06-0x7e", 6, 0x7e};
 constexpr RegWrite kRegSlow{"0x04-0x10", 4, 0x10}, kRegFast{"0x04-0x27", 4, 0x27};
+constexpr RegWrite kRegInput[] = {
+    {"0x00-0x48", 0, 0x48}, {"0x00-0x58", 0, 0x58}, {"0x00-0x66", 0, 0x66}, {"0x00-0x7f", 0, 0x7f}};
+constexpr RegWrite kRegCharge{"0x03-0x1a", 3, 0x1a};
 constexpr int kRegCount = 0x15, kRegTemp = 0x10, kRegTempMask = 0x7f, kRegWarm = 0x33;
-constexpr int kRegTries = 2, kRegReads = 2, kRegOverMa = 1150, kRegSlowMax = 3;
+constexpr int kRegTries = 2, kRegReads = 2, kRegOverMa = 1150, kRegSlowMax = 3, kRegBackMax = 12;
+constexpr int kRegSource = 0x0b, kRegSourceShift = 5, kRegSourceUsb = 1, kRegSourceCdp = 2, kRegSourceGone = 0xff;
+constexpr int kRegUsbMa = 500;
 constexpr int64_t kRegSeenMs = 300, kRegSlowGapMs = 60000, kRegWarmMs = 300000;
 
 bool node_write(const std::string& path, const std::string& s)
@@ -1143,7 +1148,7 @@ RegValues reg_dump(const ChargeRegs::Paths& p)
     return got;
 }
 
-bool reg_write(const ChargeRegs::Paths& p, const RegWrite& w, const std::string& what, bool& went)
+bool reg_write(const ChargeRegs::Paths& p, const RegWrite& w, const std::string& what, bool& went, bool quiet = false)
 {
     went = false;
     for (int n = 1; n <= kRegTries; n++) {
@@ -1160,17 +1165,57 @@ bool reg_write(const ChargeRegs::Paths& p, const RegWrite& w, const std::string&
             return true;
         }
         if (!ok) {
-            fprintf(stderr, "funeos: charge %s not written, %s\n", what.c_str(), err ? strerror(err) : "short write");
+            if (!quiet)
+                fprintf(stderr, "funeos: charge %s not written, %s\n", what.c_str(),
+                        err ? strerror(err) : "short write");
             return false;
         }
         if (got >= 0) {
-            fprintf(stderr, "funeos: charge %s not taken, the charger reads %02x\n", what.c_str(), got);
+            if (!quiet)
+                fprintf(stderr, "funeos: charge %s not taken, the charger reads %02x\n", what.c_str(), got);
             return false;
         }
-        fprintf(stderr, "funeos: charge %s written, not seen in the kernel log, try %d of %d\n", what.c_str(), n,
-                kRegTries);
+        if (!quiet)
+            fprintf(stderr, "funeos: charge %s written, not seen in the kernel log, try %d of %d\n", what.c_str(), n,
+                    kRegTries);
     }
     return false;
+}
+
+const RegWrite* reg_input(int value)
+{
+    for (const RegWrite& w : kRegInput)
+        if (w.value == value)
+            return &w;
+    return nullptr;
+}
+
+int reg_input_ma(int value) { return 100 + (value & 0x3f) * 50; }
+
+std::string boot_id() { return trim(read_small("/proc/sys/kernel/random/boot_id")); }
+
+struct RegFound {
+    int input = -1, charge = -1, source = -1;
+    std::string text() const
+    {
+        return shown(input, "%02x") + " " + shown(charge, "%02x") + " " + shown(source, "%02x") + " " + boot_id();
+    }
+    bool host() const
+    {
+        int by = source >> kRegSourceShift;
+        return source >= 0 && (by == kRegSourceUsb || by == kRegSourceCdp);
+    }
+    bool good() const { return reg_input(input) && charge == kRegCharge.value && source >= 0; }
+};
+
+bool found_read(const std::string& path, RegFound& f)
+{
+    char id[64] = "";
+    unsigned i = 0, c = 0, s = 0;
+    if (sscanf(read_small(path).c_str(), "%2x %2x %2x %63s", &i, &c, &s, id) != 4 || boot_id() != id)
+        return false;
+    f = {(int)i, (int)c, (int)s};
+    return f.good();
 }
 
 void reg_mark(bool& v, const std::string& path, bool on)
@@ -1184,33 +1229,54 @@ void reg_mark(bool& v, const std::string& path, bool on)
 
 }
 
+bool bridge_reads(const std::string& path, const char* mode) { return atoi(read_small(path).c_str()) == atoi(mode); }
+
 class ChargeRegs::Work {
 public:
     explicit Work(const Paths& p)
         : p_(p), limited_(access(p.limit_mark.c_str(), F_OK) == 0), slowed_(access(p.slow_mark.c_str(), F_OK) == 0),
           off_(access(p.off_mark.c_str(), F_OK) == 0)
     {
+        if (access(p.bridge_mark.c_str(), F_OK) != 0)
+            return;
+        back_ = found_read(p.bridge_mark, found_);
+        if (!back_)
+            back_clear();
     }
     void step(const Ask& a);
     bool full() const { return on_ && rest_ >= kRegReads; }
     bool owed() const { return slowed_ && (off_ || !slow_); }
+    bool back_owed() const { return back_ && !bridge_ && !swapped_; }
+    bool back_due() const { return back_; }
+    BridgeCharge bridge() const
+    {
+        return !bridge_ ? BridgeCharge::Off
+               : held_  ? BridgeCharge::Ready
+               : away_  ? BridgeCharge::NoHost
+                        : BridgeCharge::Failed;
+    }
 
 private:
     void put_limit();
     void put_fast();
     void put_slow(int ma);
     void give_up();
+    void bridge_in();
+    void put_back();
+    void back_clear();
 
     const Paths& p_;
-    bool first_ = true, on_ = false, slow_ = false, cable_ = true, again_ = false, limited_, slowed_, off_;
-    int slow_n_ = 0, over_ = 0, rest_ = 0;
+    bool first_ = true, on_ = false, slow_ = false, bridge_ = false, cable_ = true, again_ = false, limited_, slowed_,
+         off_, back_ = false, held_ = false, away_ = false, swapped_ = false;
+    RegFound found_;
+    int slow_n_ = 0, over_ = 0, rest_ = 0, back_n_ = 0;
     int64_t slow_at_ = 0, fast_at_ = 0;
 };
 
 void ChargeRegs::Work::step(const Ask& a)
 {
     bool first = std::exchange(first_, false), limit = first || a.on != on_, speed = first || a.slow != slow_;
-    bool out = a.out || !a.cable || !cable_;
+    bool out = a.out || !a.cable || !cable_, back = bridge_ && !a.bridge;
     on_ = a.on;
     slow_ = a.slow;
     cable_ = a.cable;
@@ -1219,11 +1285,28 @@ void ChargeRegs::Work::step(const Ask& a)
         reg_mark(slowed_, p_.slow_mark, false);
         reg_mark(off_, p_.off_mark, false);
     }
+    bool in = a.bridge && !bridge_;
+    bridge_ = a.bridge;
+    if (a.out || back)
+        back_n_ = 0;
+    if (a.out && std::exchange(swapped_, false))
+        back_clear();
+    if (a.out && back_ && reg_input_ma(found_.input) > kRegUsbMa) {
+        found_.source = kRegSourceGone;
+        if (!charge_mark_write(p_.bridge_mark, found_.text().c_str()))
+            fprintf(stderr, "funeos: %s not written\n", p_.bridge_mark.c_str());
+    }
+    if (a.mode_off && !bridge_ && !node_write(p_.bridge_mode, board::kBridgeOff))
+        fprintf(stderr, "funeos: %s not written\n", p_.bridge_mode.c_str());
+    if (back_owed() && (back || first || a.poll) && bridge_reads(p_.bridge_mode, board::kBridgeOff))
+        put_back();
+    if (in)
+        bridge_in();
     if (out || speed) {
         over_ = slow_n_ = 0;
         slow_at_ = fast_at_ = 0;
     }
-    if (out || limit)
+    if (out || limit || bridge_)
         rest_ = 0;
     if (!off_ && (limit || (again_ && cable_))) {
         again_ = false;
@@ -1232,7 +1315,7 @@ void ChargeRegs::Work::step(const Ask& a)
     }
     if (owed())
         put_fast();
-    if (!a.poll || !cable_ || (!on_ && !slow_))
+    if (!a.poll || !cable_ || bridge_ || (!on_ && !slow_))
         return;
     int ma = speed_parse(read_small(p_.now));
     if (slow_ && !off_)
@@ -1320,13 +1403,87 @@ void ChargeRegs::Work::give_up()
         put_fast();
 }
 
+void ChargeRegs::Work::back_clear()
+{
+    back_ = false;
+    if (!charge_mark_clear(p_.bridge_mark))
+        fprintf(stderr, "funeos: %s not removed\n", p_.bridge_mark.c_str());
+}
+
+void ChargeRegs::Work::bridge_in()
+{
+    held_ = away_ = false;
+    if (back_) {
+        fprintf(stderr, "funeos: usb audio not started, the charger is not back from the last time\n");
+        return;
+    }
+    RegValues r = reg_dump(p_);
+    found_ = {r[(size_t)kRegInput[0].reg], r[(size_t)kRegCharge.reg], r[(size_t)kRegSource]};
+    if (found_.source >= 0 && !found_.host()) {
+        away_ = true;
+        log_event("funeos: usb audio waits, no usb host on this cable, 0b %02x\n", found_.source);
+        return;
+    }
+    if (!found_.good()) {
+        fprintf(stderr, "funeos: usb audio not started, the charger reads 00 %s, 03 %s, 0b %s\n",
+                shown(found_.input, "%02x").c_str(), shown(found_.charge, "%02x").c_str(),
+                shown(found_.source, "%02x").c_str());
+        return;
+    }
+    std::string s = found_.text();
+    if (!charge_mark_write(p_.bridge_mark, s.c_str()) || trim(read_small(p_.bridge_mark)) != s) {
+        fprintf(stderr, "funeos: usb audio not started, %s not written\n", p_.bridge_mark.c_str());
+        back_clear();
+        return;
+    }
+    back_ = held_ = true;
+    back_n_ = 0;
+    log_event("funeos: charger before usb audio, input %d ma, 00 %02x, 03 %02x, 0b %02x\n", reg_input_ma(found_.input),
+              found_.input, found_.charge, found_.source);
+}
+
+void ChargeRegs::Work::put_back()
+{
+    held_ = false;
+    if (++back_n_ > kRegBackMax && back_n_ % kRegBackMax)
+        return;
+    bool quiet = back_n_ > kRegBackMax;
+    RegValues r = reg_dump(p_);
+    int now = r[(size_t)kRegInput[0].reg], source = r[(size_t)kRegSource];
+    bool went, whole = now >= 0 && r[(size_t)kRegCharge.reg] >= 0 && source >= 0;
+    bool charge = whole && (r[(size_t)kRegCharge.reg] == found_.charge ||
+                            reg_write(p_, kRegCharge, "enable 1", went, quiet));
+    bool input = whole && reg_input(now);
+    bool same = source >> kRegSourceShift == found_.source >> kRegSourceShift;
+    if (whole && !input && (same || reg_input_ma(found_.input) <= kRegUsbMa)) {
+        input = reg_write(p_, *reg_input(found_.input), "input " + std::to_string(reg_input_ma(found_.input)) + " ma",
+                          went, quiet);
+    } else if (whole && !input && charge) {
+        fprintf(stderr, "funeos: charge input %d ma not put back, the cable changed, 0b %02x then %02x\n",
+                reg_input_ma(found_.input), found_.source, source);
+        swapped_ = source >> kRegSourceShift != 0;
+        if (!swapped_)
+            back_clear();
+        return;
+    }
+    if (input && charge) {
+        log_event("funeos: charger back after usb audio\n");
+        back_clear();
+        return;
+    }
+    if (!quiet)
+        fprintf(stderr, "funeos: charger not back after usb audio, try %d%s\n", back_n_,
+                back_n_ < kRegBackMax ? "" : ", the next tries are slower and not logged");
+}
+
 struct ChargeRegs::Shared {
     Paths p;
     std::mutex mu;
     std::condition_variable cv;
     Ask ask;
     bool asked = false, busy = false, quit = false;
-    std::atomic<bool> full{false}, owed{false};
+    std::atomic<bool> full{false}, owed{false}, back{false};
+    std::atomic<BridgeCharge> bridge{BridgeCharge::Off};
 };
 
 ChargeRegs::~ChargeRegs()
@@ -1378,6 +1535,28 @@ void ChargeRegs::speed(int ma)
     post();
 }
 
+bool ChargeRegs::bridge(bool on)
+{
+    if (!s_)
+        return false;
+    if (on != ask_.bridge) {
+        ask_.bridge = on;
+        s_->bridge.store(BridgeCharge::Going);
+        post();
+    }
+    return true;
+}
+
+void ChargeRegs::bridge_off()
+{
+    ask_.mode_off = true;
+    post();
+}
+
+BridgeCharge ChargeRegs::bridge_state() const { return s_ ? s_->bridge.load() : BridgeCharge::Failed; }
+
+bool ChargeRegs::back_due() const { return s_ && s_->back.load(); }
+
 void ChargeRegs::tick(bool cable, bool poll)
 {
     if (!s_)
@@ -1399,8 +1578,9 @@ void ChargeRegs::post()
     std::lock_guard<std::mutex> l(s_->mu);
     ask_.out = ask_.out || s_->ask.out;
     ask_.poll = ask_.poll || s_->ask.poll;
+    ask_.mode_off = ask_.mode_off || s_->ask.mode_off;
     s_->ask = ask_;
-    ask_.out = ask_.poll = false;
+    ask_.out = ask_.poll = ask_.mode_off = false;
     s_->asked = true;
     s_->cv.notify_all();
 }
@@ -1414,12 +1594,14 @@ void ChargeRegs::run(std::shared_ptr<Shared> s)
         if (s->quit)
             return;
         Ask a = s->ask;
-        s->ask.out = s->ask.poll = s->asked = false;
+        s->ask.out = s->ask.poll = s->ask.mode_off = s->asked = false;
         s->busy = true;
         l.unlock();
         w.step(a);
         s->full.store(w.full());
-        s->owed.store(w.owed());
+        s->owed.store(w.owed() || w.back_owed());
+        s->back.store(w.back_due());
+        s->bridge.store(w.bridge());
         l.lock();
         s->busy = false;
     }

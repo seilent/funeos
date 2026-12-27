@@ -22270,6 +22270,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #ifdef FD_READER
     shelf_reader.keep = [&art](const ArtSource& s, const uint32_t* px) { return art.keep(s, px); };
     library.shelf_parser = &shelf_reader;
+    library.shelf_keeps = [&art](bool area) { return art.keeps(area); };
     library.on_shelf = [&art](std::shared_ptr<const ShelfList> s) { art.set_shelf(std::move(s)); };
 #endif
     if (library.start(so, &persist, scan_now, sys_on))

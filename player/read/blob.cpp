@@ -411,7 +411,7 @@ const char* blob_item(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, co
 bool image_media(uint8_t m) { return m == (uint8_t)ReadMedia::Jpeg || m == (uint8_t)ReadMedia::Png; }
 
 const char* blob_image(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, const BlobEntry& e,
-                       std::vector<uint8_t>& out)
+                       uint32_t part, std::vector<uint8_t>& out)
 {
     BlobHead h;
     if (!image_media(e.media) || e.method != 8)
@@ -426,11 +426,14 @@ const char* blob_image(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, c
     for (uint32_t n : h.count)
         if (n)
             return "table";
-    if (h.pool != e.usize || (uint64_t)h.pool + sizeof h != r.length)
+    size_t from = (size_t)part * kImagePart;
+    if (e.usize > kImageBytesMax || from != out.size() || from > e.usize ||
+        h.pool != std::min(kImagePart, (size_t)e.usize - from) || (uint64_t)h.pool + sizeof h != r.length)
         return "size";
-    out.resize(h.pool);
-    for (size_t got = 0; got < out.size();) {
-        ssize_t n = pread(fd, out.data() + got, out.size() - got, (off_t)(sizeof h + got));
+    out.reserve(e.usize);
+    out.resize(from + h.pool);
+    for (size_t got = from; got < out.size();) {
+        ssize_t n = pread(fd, out.data() + got, out.size() - got, (off_t)(sizeof h + got - from));
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0)

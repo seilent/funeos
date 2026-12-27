@@ -124,7 +124,7 @@ private:
     bool two() const { return !unit_dir_.empty(); }
     bool lone() const { return two() && dir_.empty(); }
     const MarkSet& home() const { return lone() ? us_ : cs_; }
-    MarkSet& set_of(bool unit) { return two() && (unit || dir_.empty()) ? us_ : cs_; }
+    MarkSet& set_of(bool unit) { return unit && two() ? us_ : cs_; }
     const std::string& dir_at(const MarkSet& s) const { return s.unit ? unit_dir_ : dir_; }
     uint32_t area_at() const;
     int song_in(uint64_t id) const;

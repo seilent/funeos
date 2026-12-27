@@ -31009,7 +31009,7 @@ fx App::read_dots_top() const { return content_bottom() - std_u((tok::edge + tok
 
 bool App::read_whole(int s) const
 {
-    return backend_.layer_whole((uint16_t)(kReadPage0 + s), read_.ver(s));
+    return !read_.filling(s) && backend_.layer_whole((uint16_t)(kReadPage0 + s), read_.ver(s));
 }
 
 uint32_t App::read_shown_ver() const
@@ -31284,6 +31284,7 @@ void App::read_go(int64_t ask)
             read_ask_ = ask;
             return;
         }
+        read_meet();
         if (ask != kReadRing)
             ask == kReadStart ? read_.show_first() : read_.show_row((uint32_t)ask);
         read_push_ = true;
@@ -42008,6 +42009,8 @@ int64_t App::wake_step() const
         if (on && read_toc_ && read_.toc_rev() != read_pages_rev_ && contents_top() && page_settled() &&
             over_ == Over::None)
             take(std::max(now_ + 16, std::max(read_pages_ms_, last_input_) + kReadPagesMs));
+        if (on && read_.pic_left() > 0)
+            take(now_ + read_.pic_left());
         bool item = read_.want() >= 0 && read_.loading() && !read_dots(now_);
         if (read_wake_ || (on && (read_.slicing() || (read_.want() >= 0 && !item))))
             take(now_ + 16);

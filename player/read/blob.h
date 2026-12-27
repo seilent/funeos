@@ -86,6 +86,8 @@ struct BlobHead {
     uint32_t count[kBlobTables] = {};
 };
 static_assert(sizeof(BlobHead) == 64, "the blob header");
+constexpr size_t kImagePart = board::kReader ? kRunsMax - sizeof(BlobHead) : 0;
+static_assert(kManifestMax <= 1u << 16, "an image request holds its entry and its part");
 
 struct BlobStr {
     uint32_t off = 0, len = 0;
@@ -254,7 +256,7 @@ const char* blob_open(int fd, const ReadReply& r, uint32_t seq, uint64_t book_si
 const char* blob_item(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, const BookModel& m, uint32_t spine,
                       Arena& a, ItemRuns& out);
 const char* blob_image(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, const BlobEntry& e,
-                       std::vector<uint8_t>& out);
+                       uint32_t part, std::vector<uint8_t>& out);
 bool image_media(uint8_t m);
 const char* blob_shelf(int fd, const ReadReply& r, uint32_t seq, uint32_t cap, Arena& a, ShelfRec& out);
 

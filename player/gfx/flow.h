@@ -76,6 +76,7 @@ public:
     bool vertical() const { return look_.vertical; }
     uint32_t pages() const { return index_ ? (done_ ? end_ : index_->n) - first_ : 0; }
     ReadPart part() const { return part_; }
+    uint32_t place(const BlobAnchor& a) const;
 
 private:
     struct Unit {

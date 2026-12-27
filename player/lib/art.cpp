@@ -160,7 +160,11 @@ bool stale_size_dir(const char* name)
 }
 
 constexpr uint32_t kAreaThumbs = 1u << 1 | 1u << 4 | 1u << 5;
+constexpr uint32_t kBookThumbs = 1u << 0 | 1u << 4 | 1u << 5;
 constexpr uint64_t kAreaThumbCap = 256u << 20;
+constexpr int kept_from(bool area) { return area ? kThumbSizes[0] : kThumbMax; }
+static_assert(kThumbSizes[0] >= kThumbSizes[4] && kThumbSizes[0] >= kThumbSizes[5],
+              "the smaller book covers come from the largest one kept");
 constexpr uint32_t kAreaSweepStep = 64;
 
 bool area_px(int px)
@@ -7619,7 +7623,7 @@ void not_built(const char* what, uint64_t id, size_t peak)
 
 }
 
-bool ArtService::cover_room(const char* what, uint64_t id, long need, long* seen)
+bool ArtService::cover_room(const char* what, uint64_t id, long need, long* seen, bool dev)
 {
     std::function<bool(long&, long&)> mem;
     long gate;
@@ -7635,8 +7639,8 @@ bool ArtService::cover_room(const char* what, uint64_t id, long need, long* seen
               anon + need <= gate - board::kAheadMarginKb;
     if (seen)
         *seen = avail;
-    log_event("funeos: %s %016llx %s, avail %ld kB anon %ld kB need %ld kB\n", what, (unsigned long long)id,
-              ok ? "admitted" : "held", avail, anon, need);
+    (dev && ok ? log_info : log_event)("funeos: %s %016llx %s, avail %ld kB anon %ld kB need %ld kB\n", what,
+                                       (unsigned long long)id, ok ? "admitted" : "held", avail, anon, need);
     return ok;
 }
 
@@ -8058,7 +8062,7 @@ void ArtService::book_rows(DecodeAsk& a, DecodeDone& d)
 {
     size_t k = (size_t)a.kind;
     int64_t t0 = timing_ns();
-    if (!cover_room("book picture", a.id, a.need)) {
+    if (!cover_room("book picture", a.id, a.need, nullptr, true)) {
         d.room = true;
         d.why = "no memory room";
         return;
@@ -8865,15 +8869,22 @@ bool ArtService::kept_size(const ArtSource& s, const Job& j, bool show, bool ahe
 {
     ImageT<X888, Rows> big;
     std::vector<uint8_t> b;
-    if (j.px >= kThumbMax ||
-        !read_file(thumb_path(thumb_root(s), kThumbMax, s.id), b, kThumbHead + (size_t)kThumbMax * kThumbMax * 4) ||
-        !thumb_decode(b, s, kThumbMax, big))
+    int from = kept_from(area_file(s.path));
+    auto w = std::find_if(kept_writes_.begin(), kept_writes_.end(), [&](const KeptWrite& x) { return x.id == s.id; });
+    if (w != kept_writes_.end())
+        b = w->data;
+    if (j.px > from ||
+        (b.empty() && !read_file(thumb_path(thumb_root(s), from, s.id), b, kThumbHead + (size_t)from * from * 4)) ||
+        !thumb_decode(b, s, from, big))
         return false;
     if (!show)
         return true;
     std::vector<uint32_t> acc((size_t)j.px * j.px * 3), small((size_t)j.px * j.px), rot;
     std::vector<uint16_t> cx(j.px), cy(j.px);
-    downscale(big.mem.data(), kThumbMax, j.px, acc.data(), cx.data(), cy.data(), small.data());
+    if (j.px == from)
+        std::copy(big.mem.begin(), big.mem.end(), small.begin());
+    else
+        downscale(big.mem.data(), from, j.px, acc.data(), cx.data(), cy.data(), small.data());
     rotate(small.data(), j.px, rot);
     ArtResult res;
     res.id = j.src.id;
@@ -8889,6 +8900,24 @@ bool ArtService::kept_size(const ArtSource& s, const Job& j, bool show, bool ahe
     return true;
 }
 
+void ArtService::kept_trim()
+{
+    if (kept_writes_.empty())
+        return;
+    uint64_t below = persist_->done_below();
+    kept_writes_.erase(std::remove_if(kept_writes_.begin(), kept_writes_.end(),
+                                      [below](const KeptWrite& x) { return x.seq < below; }),
+                       kept_writes_.end());
+}
+
+bool ArtService::keeps(bool area)
+{
+    if (area)
+        return area_room();
+    std::lock_guard<std::mutex> l(mu_);
+    return writable_;
+}
+
 bool ArtService::keep(ArtSource s, const uint32_t* px)
 {
     bool area = area_file(s.path), room = area && area_room();
@@ -8902,10 +8931,10 @@ bool ArtService::keep(ArtSource s, const uint32_t* px)
         w.gen = gen_.load();
         w.root = thumb_root(s);
     }
-    w.th.want = area ? kAreaThumbs : ~thumbs_unused();
+    w.th.want = area ? kBookThumbs : ~thumbs_unused();
     for (int i = 0; i < kThumbCount; i++) {
         int side = kThumbSizes[i];
-        if (side == kThumbMax)
+        if (side == kept_from(area))
             w.th.want |= 1u << i;
         if (!(w.th.want >> i & 1))
             continue;
@@ -9399,10 +9428,16 @@ int ArtService::write_thumbs(const ArtSource& src, const Thumbs& th, bool skip, 
             area_bytes_ += enc.size();
         else
             batch_.wrote(enc.size());
+        bool hold = persist_ && src.kept && th.px[i] == kept_from(area);
+        if (hold)
+            kept_writes_.push_back({src.id, 0, enc});
+        uint64_t seq = 0;
         if (persist_)
-            persist_->write(path, std::move(enc), tmp, 0644, WriteForm::Fresh);
+            seq = persist_->write(path, std::move(enc), tmp, 0644, WriteForm::Fresh);
         else
             write_atomic(path, enc.data(), enc.size(), tmp, 0644, WriteForm::Fresh);
+        if (hold)
+            kept_writes_.back().seq = seq;
     }
     uint64_t cap = 0;
     if (!area)
@@ -10489,6 +10524,7 @@ void ArtService::run()
         } else if (task == 12) {
             run_write(tw);
         }
+        kept_trim();
         if (task && log_ && log_->opened() != finds_at_)
             photo_finds();
         if (task && log_ && log_->opened() != lfinds_at_ && named_ok_ && !naming_)

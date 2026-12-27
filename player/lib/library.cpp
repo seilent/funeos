@@ -798,13 +798,18 @@ void Library::shelf_lost()
         std::lock_guard<std::mutex> l(mu_);
         lost.swap(shelf_lost_);
     }
-    for (Shelf& b : shelf_)
-        for (ShelfRow& r : b.rows)
+    if (lost.empty())
+        return;
+    for (bool area : {false, true}) {
+        if (shelf_keeps && !shelf_keeps(area))
+            continue;
+        for (ShelfRow& r : shelf_[area].rows)
             if (r.art && !r.again && std::find(lost.begin(), lost.end(), r.art) != lost.end()) {
                 r.state = ShelfState::New;
                 r.ran = false;
                 r.again = true;
             }
+    }
 }
 
 void Library::shelf_read(bool area, uint32_t gen)

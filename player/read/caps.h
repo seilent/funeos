@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 
@@ -74,6 +75,7 @@ constexpr uint32_t kPageIndexMax = 256u << 10;
 constexpr uint32_t kInlineImagesMax = 1024;
 constexpr uint32_t kIllustrationPxMax = 16u << 20;
 constexpr uint32_t kImageHeadMax = 1u << 20;
+constexpr size_t kImageBytesMax = std::max(kRunsMax, (size_t)2 << 20);
 
 constexpr uint32_t kShownMax = 256;
 constexpr uint32_t kLangField = 16;

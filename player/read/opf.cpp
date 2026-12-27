@@ -884,26 +884,30 @@ ReadStatus read_open(ReadJob& j, BlobOut& out)
     return ReadStatus::Ok;
 }
 
-ReadStatus read_image(ReadJob& j, uint32_t entry, BlobOut& out)
+ReadStatus read_image(ReadJob& j, uint32_t index, BlobOut& out)
 {
     EpubBook& b = g_book;
+    uint32_t entry = index & 0xFFFF;
+    uint64_t from = (uint64_t)(index >> 16) * kImagePart, to = from + kImagePart, at = 0;
     if (!b.ready || entry >= b.rows.n)
         return j.refuse(ReadPart::Size, ReadWhy::Entry);
     const EpubItem& it = b.items[b.rows[entry]];
     const ZipEntry& z = b.zip.at((uint32_t)it.entry);
     if ((it.media != Media::Jpeg && it.media != Media::Png) || !z.deflated() ||
-        (uint64_t)z.usize + sizeof(BlobHead) > kRunsMax)
+        z.usize > kImageBytesMax || from >= std::max<uint64_t>(z.usize, 1))
         return j.refuse(ReadPart::Size, ReadWhy::Entry);
     ZipRead zr;
     ReadStatus st = zr.open(j, b.zip, (uint32_t)it.entry, z.usize, ReadPart::Size);
-    while (st == ReadStatus::Ok) {
+    while (st == ReadStatus::Ok && (at < to || to >= z.usize)) {
         const uint8_t* p = nullptr;
         size_t n = 0;
         st = zr.next(j, p, n);
         if (st != ReadStatus::Ok || !n)
             break;
-        if (!out.pool((const char*)p, (uint32_t)n))
+        uint64_t a = std::clamp(from, at, at + n), e = std::clamp(to, at, at + n);
+        if (e > a && !out.pool((const char*)p + (a - at), (uint32_t)(e - a)))
             return j.refuse(ReadPart::Size, ReadWhy::Entry);
+        at += n;
     }
     return st;
 }

@@ -620,6 +620,7 @@ public:
     void area_lib(std::shared_ptr<const Snapshot> s);
     void set_shelf(std::shared_ptr<const ShelfList> s);
     bool keep(ArtSource s, const uint32_t* px);
+    bool keeps(bool area);
     bool take_push(PushDone& out);
     void import(const std::string& id, const std::string& ref, const std::string& name, std::vector<uint8_t>&& bytes);
     bool take_import(ImportDone& out);
@@ -869,7 +870,7 @@ private:
     ArtStatus photo_jpeg(const ArtSource& s, int side, std::vector<uint8_t>& jpg, std::string* why, size_t& need,
                          std::atomic<bool>* stop = nullptr);
     ArtStatus decode_photo(const ArtSource& s, Thumbs& out, std::string* why);
-    bool cover_room(const char* what, uint64_t id, long need, long* seen = nullptr);
+    bool cover_room(const char* what, uint64_t id, long need, long* seen = nullptr, bool dev = false);
     size_t gate_left();
     void park(Job j, bool fill, bool first, size_t need);
     bool parked_may(const Parked& p) const;
@@ -1197,6 +1198,12 @@ private:
     std::shared_ptr<const Snapshot> area_lib_in_;
     std::shared_ptr<const ShelfList> shelf_;
     bool kept_size(const ArtSource& s, const Job& j, bool show, bool ahead);
+    struct KeptWrite {
+        uint64_t id = 0, seq = 0;
+        std::vector<uint8_t> data;
+    };
+    void kept_trim();
+    std::vector<KeptWrite> kept_writes_;
     AreaSweep area_sweep_;
     uint64_t area_bytes_ = 0;
     bool area_over_ = *board::kUserArea != 0;

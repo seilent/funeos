@@ -164,6 +164,17 @@ uint32_t Flow::src_at(uint32_t t) const
     return lead_ && b == 0 ? 0 : r_->block[b - (lead_ ? 1 : 0)].src;
 }
 
+uint32_t Flow::place(const BlobAnchor& a) const
+{
+    for (const Alone& x : alone_)
+        if (const BlobPic& p = r_->pic[x.pic]; p.src >= a.src) {
+            if (p.text <= a.text)
+                return p.src;
+            break;
+        }
+    return a.text < r_->text_n ? src_at(a.text) : kXhtmlMax;
+}
+
 int Flow::px_of(const BlobStyle& s) const
 {
     return std::max(min_px_, look_.body * std::clamp((int)s.size, kFontMin, kFontMax) / kEmQ);

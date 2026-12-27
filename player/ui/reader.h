@@ -18,6 +18,7 @@ namespace fd {
 constexpr int kReadSlots = 3;
 constexpr uint32_t kReadLoads = 2;
 constexpr uint32_t kReadNone = 0xFFFFFFFFu;
+constexpr int64_t kPicGapMax = 16000;
 
 constexpr size_t kReadOpenTakes = Arena::taken(kOpenBlobMax) + Arena::taken(kPageIndexMax) +
                                   (size_t)kReadSlots * Arena::taken((size_t)kPageGlyphs * sizeof(FlowGlyph)) +
@@ -84,7 +85,7 @@ private:
     void serve(const Want& w, int64_t now);
     void handle(const ReadResult& r, int64_t now);
     bool ask(ReadKind kind, uint32_t index, int64_t now);
-    void image_got(const ReadResult& r);
+    void image_got(const ReadResult& r, int64_t now);
     bool opened(const ReadResult& r);
     void shift();
     void item(const ReadResult& r);
@@ -107,7 +108,8 @@ private:
     size_t mark_ = 0;
     uint64_t key_ = 0;
     uint32_t gen_ = 0, served_ = 0, seq_ = 0, spawn_ = 0, asked_spine_ = kReadNone, asked_keep_ = 0, shifted_ = 0;
-    uint32_t img_seq_ = 0, asked_img_ = kReadNone;
+    uint32_t img_seq_ = 0, asked_img_ = kReadNone, img_part_ = 0;
+    std::vector<uint8_t> img_all_;
     bool open_ = false, dead_ = false, need_open_ = false, ending_ = false, launching_ = false;
 
     std::mutex mu_;
@@ -142,6 +144,8 @@ public:
     void set_pics(std::function<void(DecodeAsk)> ask) { pic_ask_ = std::move(ask); }
     void picture(const DecodeDone& d);
     void drop_pics(int slot);
+    int64_t pic_left() const;
+    bool filling(int slot) const;
     void set_edge_hit(bool hit) { edge_hit_ = hit; }
     bool can_open() const { return src_ && src_->run(); }
     void open(const std::string& path, uint64_t size, int64_t mtime);
@@ -216,7 +220,8 @@ private:
     };
     struct Slot {
         Pos pos;
-        bool laid = false, chrome = false, vertical = false, set = false, bare = false, again = false;
+        bool laid = false, chrome = false, vertical = false, set = false, bare = false, again = false,
+             blank = false;
         uint32_t ver = 0, base = 0, got = 0;
         std::shared_ptr<const Image> pic[kPagePics];
     };
@@ -254,8 +259,8 @@ private:
     bool barred(uint32_t item);
     void keep_out(uint32_t item);
     Step laid_out(uint32_t item, ReadPart part);
-    uint32_t anchor_text(uint32_t item, uint64_t frag) const;
-    uint32_t page_at(uint32_t item, uint32_t text) const;
+    uint32_t anchor_src(uint32_t item, uint64_t frag) const;
+    uint32_t page_at(uint32_t item, uint32_t src) const;
     void toc_place(uint32_t item);
     Step seek_mark();
     bool advance(Pos p, Pos& out, uint32_t& need) const;
@@ -267,6 +272,8 @@ private:
     bool make(int slot);
     void pic_send(std::vector<uint8_t> bytes);
     void pic_land(std::shared_ptr<const Image> img);
+    void pic_bad();
+    void pic_later();
     void draw_pics(Canvas& c, int slot, int ox, int oy);
     void ask_load(uint32_t item);
     void refuse(const char* part, const char* why, bool run = false);
@@ -280,6 +287,8 @@ private:
     std::function<void(DecodeAsk)> pic_ask_;
     Fly fly_;
     uint64_t pic_id_ = 0;
+    int64_t pic_at_ = 0, pic_gap_ = 0;
+    std::vector<bool> bad_pics_;
     std::string path_;
     uint64_t bytes_ = 0;
     int64_t mtime_ = 0;
@@ -289,15 +298,15 @@ private:
     uint32_t held_[kReadLoads] = {kReadNone, kReadNone};
     uint32_t depth_ = 0;
     uint32_t gen_ = 0, paged_ = 0, rows_ = 0, loading_ = kReadNone, moving_ = kReadNone, seek_item_ = kReadNone;
-    uint32_t seek_text_ = 0, seek_row_ = kReadNone, toc_rev_ = 0;
-    uint32_t back_item_ = kReadNone, back_text_ = 0;
+    uint32_t seek_at_ = 0, seek_row_ = kReadNone, toc_rev_ = 0;
+    uint32_t back_item_ = kReadNone, back_at_ = 0;
     std::vector<TocRow> toc_;
     std::vector<uint32_t> toc_at_;
     std::vector<Big> big_;
     bool opened_ = false, failed_ = false, roomy_ = true, rtl_ = false, rtl_known_ = false, chrome_ = false,
          jumping_ = false;
     bool dirty_ = false, touch_ = false, busy_ = false, edge_hit_ = false, edge_ = false, stand_ = false,
-         seek_src_ = false, seek_mark_ = false;
+         seek_mark_ = false;
     char stand_line_[32] = {};
     News due_ = News::None;
     Slot slot_[kReadSlots];

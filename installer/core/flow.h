@@ -189,8 +189,8 @@ struct M5Run {
     std::string model, slot, read_fw, inode, wait, inf;
     uint64_t left_at = 0, boot_at = 0;
     bool on = false, checked = false, props = false, bound = false, battery = false, fune = false;
-    bool home = false, wiped = false, staged = false, back = false;
-    int before = -1;
+    bool home = false, wiped = false, staged = false;
+    int before = -1, runs = -1;
 };
 
 struct Seen {

@@ -653,7 +653,7 @@ const char* const kM500LostWriting = "The connection to the player was lost whil
                                      "the installer again to finish or to restore HiBy's firmware.";
 const char* const kM500Locked = "This player's bootloader is locked. funeOS cannot be installed on it.";
 const char* const kM500LockedRestore = "This player's bootloader is locked, so HiBy's firmware cannot be restored.";
-const char* const kM500NotFastboot = "The player did not restart into its bootloader.";
+const char* const kM500NotFastboot = "The player did not restart into its bootloader. Run the installer again.";
 const char* const kM500NotFastbootCut = "The player did not restart into its bootloader. Run the installer again to "
                                         "finish or to restore HiBy's firmware.";
 const char* const kM500NotLoader = "The player's bootloader answer is not known ({0}).";
@@ -718,12 +718,13 @@ const char* const kM500NotFound =
     "HiBy's firmware was not found on the player. Start the player with USB debugging on, then run the installer "
     "again. Keep the report.";
 const char* const kM500NoHiby = "HiBy's firmware on this player cannot be started. Keep the report.";
-const char* const kM500NoWrites =
-    "funeOS cannot be installed on this player: its bootloader takes no new software. Keep the report.";
+const char* const kM500OldRestore =
+    "This player's bootloader is too old, so HiBy's firmware cannot be restored with this installer. Keep the report.";
 const char* const kM500OldLoader =
     "The player's bootloader is too old for this. If funeOS starts, set Settings > connect > USB DEBUGGING to ON, "
-    "restart the player and run the installer again. If not, restart the player until HiBy's firmware starts, up to 7 "
-    "times.";
+    "restart the player and run the installer again.";
+const char* const kM500FallBack =
+    "If funeOS does not start, restart the player until HiBy's firmware starts, up to 7 times.";
 const char* const kM500EraseAsk =
     "The player's internal storage is erased: music, apps and settings. The files you chose are copied to this "
     "computer first. HiBy's firmware can be restored later with this installer. If a Google account is on the player, "

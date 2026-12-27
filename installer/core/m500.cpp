@@ -23,8 +23,6 @@ constexpr size_t kChunk = 4 * kSyncDataMax;
 constexpr const char *kUserdata = "userdata", *kMetadata = "metadata";
 constexpr const char* kOwnStarts = "7";
 constexpr const char* kM500HibySlot = "/mnt/ud/funeos/hiby.slot";
-constexpr const char* kM500HibyWant = "/mnt/ud/funeos/hiby.want";
-constexpr const char* kM500HibyRefused = "/mnt/ud/funeos/hiby.refused";
 constexpr const char* kM500SlotTool = "/usr/libexec/funeos-m500slot";
 constexpr char kFormatMark[] = "funeos-userdata-format-1";
 constexpr size_t kFormatMarkLen = 4096;
@@ -408,7 +406,7 @@ bool Flow::m5_ours(Adb& a, const Seen& s, Step& w)
         m5_.model = "funeos m500";
     if (!m5_bind(s, w))
         return false;
-    int ran = slot_index(trimmed(bootconfig_value(boot, "androidboot.slot_suffix")));
+    int ran = m5_.runs = slot_index(trimmed(bootconfig_value(boot, "androidboot.slot_suffix")));
     M5Slots k = slots_of(j_);
     if (ran < 0 || (k.live == ran && k.hiby == 1 - ran))
         return true;
@@ -794,6 +792,21 @@ Flow::Step Flow::m5_fastboot(const Seen& s)
         fb.close();
         return w;
     }
+    FbReply o = fb.unlock_ability();
+    if (!o.ok() && o.status != FbStatus::Fail)
+        return m5_fb_fail(fb, fb_what("flashing get_unlock_ability", ""), o);
+    if (!o.ok() && lower(o.text).find("unknown command") != std::string::npos) {
+        io_.log.line("m500 the bootloader of slot " + slot_letter(slot) + " takes no writes");
+        std::string text = m5_.home && kind_ == "m500-install" ? kM500UpdateFirst
+                           : kind_ == "m500-restore"           ? kM500OldRestore
+                                                               : kM500OldLoader;
+        if (text != kM500UpdateFirst && m5_reads(fb, "slot-successful:" + slot_letter(slot)) != "yes")
+            text += std::string(" ") + kM500FallBack;
+        w = m5_stop("old_loader", text);
+        fb.reboot();
+        fb.close();
+        return w;
+    }
     if (!m5_asks(nullptr, false, w)) {
         fb.close();
         return w;
@@ -848,6 +861,7 @@ bool Flow::m5_home(Fastboot& fb, int slot, bool live, int& to, Step& w)
         to = m5_signs(fb, slot);
     if (to < 0 || (record && !k.seen && to != slot && m5_reads(fb, "slot-successful:" + slot_letter(to)) != "yes")) {
         w = m5_stop("no_hiby", to < 0 ? kM500NotFound : kM500NoHiby);
+        fb.reboot();
         return false;
     }
     if (to == slot && !(record && (k.touched || (k.ran && m5_spent(fb, 1 - slot))))) {
@@ -867,7 +881,7 @@ bool Flow::m5_slots(Fastboot& fb, int slot, int& to, Step& w)
     M5Slots k = slots_of(j_);
     std::string here = slot_letter(slot);
     bool live = k.live == slot && k.hiby == 1 - slot &&
-                (m5_reads(fb, "slot-successful:" + here) != "yes" ||
+                (m5_.runs == slot || m5_reads(fb, "slot-successful:" + here) != "yes" ||
                  m5_reads(fb, "slot-retry-count:" + here) == kOwnStarts);
     if (kind_ == "m500-restore")
         return m5_home(fb, slot, live, to, w);
@@ -923,9 +937,6 @@ Flow::Step Flow::m5_fb_fail(Fastboot& fb, const std::string& what, const FbReply
     bool writes = what.rfind("the write of ", 0) == 0 || what.rfind("the erase of ", 0) == 0 ||
                   what.rfind("the switch to slot ", 0) == 0;
     std::string step = !writes ? kM500Reading : kind_ == "m500-restore" ? kM500WritingHiby : kM500WritingFuneos;
-    if (r.status == FbStatus::Fail && lower(r.text).find("unknown command") != std::string::npos)
-        return told(Outcome::Stopped, "old_loader",
-                    m5_.home && kind_ == "m500-install" ? kM500NoWrites : kM500OldLoader, state_name());
     if (r.status == FbStatus::Fail)
         return told(Outcome::Failed, "refused",
                     wrote ? fill(kM500RefusedCut, {step, journal_shown(r.text), back})
@@ -1221,35 +1232,14 @@ Flow::Step Flow::m5_back(Adb& a, const Seen& s)
     Step w;
     std::string to = slot_letter(slots_of(j_).hiby), out;
     int rc = -1;
-    bool ran = sh(a,
-                  "cat " + quoted(kM500HibyRefused) + " 2> /dev/null; " + kM500SlotTool + " ready " + to + " 2>&1", out,
-                  rc);
-    if (!ran)
+    if (!sh(a, std::string(kM500SlotTool) + " ready " + to + " 2>&1", out, rc))
         return a.restarted() ? session_lost(s) : fail("funeOS on the player did not answer (" + a.error() + ").");
     io_.log.line("m500 slot " + to + ": " + journal_shown(trimmed(out)));
-    if (rc != 0)
+    if (rc != 0 && out.find("not a system that started") != std::string::npos)
         return m5_stop("no_hiby", kM500NoHiby);
     if (!m5_asks(&a, false, w))
         return w;
-    if (!j_.add("write", std::string(kUserdata) + " begin blank") || !j_.add("switch", to))
-        return journal_failed();
-    std::string f = quoted(kM500HibyWant), t = quoted(std::string(kM500HibyWant) + ".tmp");
-    ran = sh(a,
-             "if " + std::string(kM500Ready) + "; then rm -f " + quoted(kM500HibyRefused) + " " +
-                 quoted(std::string(kM500UpdateDir) + "/" + kM500Board.file) + " && umask 077 && echo " + to + " > " +
-                 t + " && mv " + t + " " + f +
-                 " && sync; else (for p in metadata userdata; do p=/dev/block/by-name/$p; "
-                 "[ -b $p ] && dd if=/dev/zero of=$p bs=4096 count=256 conv=fsync || exit 1; done; " +
-                 kM500SlotTool + " switch " + to + "); fi 2>&1",
-             out, rc);
-    if (ran && rc != 0)
-        io_.log.line("m500 back to slot " + to + ": " + journal_shown(trimmed(out)));
-    if (!ran || rc != 0)
-        return lost() ? reconnect()
-                      : fail("The restart into HiBy's firmware was not saved on the player (" +
-                             (!ran ? a.error() : "exit " + std::to_string(rc)) + ").");
-    m5_.back = true;
-    return m5_restart(a, s);
+    return m5_enter(a);
 }
 
 Flow::Step Flow::m5_push(Adb& a, const Seen& s)
@@ -1362,7 +1352,7 @@ bool Flow::m5_armed(Adb& a)
 Flow::Step Flow::m5_restart(Adb& a, const Seen& s)
 {
     lock_owner_.clear();
-    if (!j_.add("reboot", m5_.back ? "back" : "apply"))
+    if (!j_.add("reboot", "apply"))
         return journal_failed();
     a.reboot();
     lost_at_ = usb_.lost;
@@ -1370,7 +1360,7 @@ Flow::Step Flow::m5_restart(Adb& a, const Seen& s)
         return told(Outcome::Failed, "restart", fill(kM500NoRestart, {rerun_word()}), state_name());
     lost_at_ = usb_.lost;
     m5_.boot_at = io_.clock.now_ms() + 1;
-    m5_.wait = m5_.back ? fill(kDX160Restarting, {"Android"}) : std::string(kInstalling) + " " + kA30CableIn;
+    m5_.wait = std::string(kInstalling) + " " + kA30CableIn;
     wait_line(m5_.wait);
     return again();
 }

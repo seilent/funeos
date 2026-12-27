@@ -236,6 +236,8 @@ function wifi(   r, m, i) {
     return r == "" ? "-" : r
 }
 function cur(   v) {
+    if (rd(R "/sys/class/axp/axp_reg") != "-")
+        return "-"
     v = rd(R ps "/battery/current_now")
     if (v == "-")
         v = rd(R ps "/axp_battery/current_now")

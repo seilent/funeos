@@ -70,7 +70,7 @@ enum class RescueK : uint8_t { None, Flash, Restore, Stock };
 struct RescueView {
     bool start = true, reboot = false;
     bool card = false, card_rw = false;
-    bool data = false, kept_two = false, usb_on = false, player = false, image = false, own = true;
+    bool mounted = false, data = false, kept_two = false, usb_on = false, player = false, image = false, own = true;
     int backups = 0;
     RescueK k = RescueK::None;
     bool stock_old = false;

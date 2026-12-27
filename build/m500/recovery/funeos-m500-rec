@@ -219,7 +219,7 @@ down() {
 }
 
 data_on() {
-    [ "$data" != "$r/data/funeos" ] && [ -d "$data" ] || return 0
+    [ "$data" != "$r/data/funeos" ] && mounted "$ud" || return 0
     mounted "$r/data" && return 0
     mkdir -p "$r/data" && mount --bind "${data%/*}" "$r/data" && return 0
     say "${data%/*} not bound at $r/data"
@@ -233,6 +233,19 @@ data_off() {
     [ -n "$d" ] && [ "$d" = "$u" ] || return 0
     umount "$r/data" || say "$r/data not unmounted"
     return 0
+}
+
+data_verb() {
+    [ -x "$datafw" ] || {
+        echo "no funeos-datafw in this recovery"
+        return 1
+    }
+    mounted "$ud" || {
+        echo "storage not mounted"
+        return 1
+    }
+    data_on || return 1
+    FUNEOS_ROOT=$r "$datafw" "$@"
 }
 
 copy_logs() {
@@ -285,20 +298,34 @@ install_image() {
     return $?
 }
 
+copy_left() {
+    [ ! -e "$data" ] && [ ! -L "$data" ] && { [ -d "$data.old" ] || [ -d "$data.new" ]; }
+}
+
 repair_storage() {
     node=$r/dev/block/by-name/userdata
     [ -e "$node" ] || {
         echo "storage partition not found"
         return 1
     }
-    mounted "$ud" && {
-        echo "storage already mounted"
-        return 1
-    }
     fsck_live && {
         echo "storage check still running"
         return 1
     }
+    force=
+    if mounted "$ud"; then
+        copy_left || {
+            echo "storage already mounted"
+            return 1
+        }
+        sync
+        data_off
+        if mounted "$r/data" || ! umount "$ud"; then
+            echo "storage still in use"
+            return 1
+        fi
+        force=f
+    fi
     mkdir -p "$ud" "$t"
     [ "${1:-}" = boot ] && bounded_run 5 say "$t/fbmsg.log" true "$r/usr/bin/funeos-fbmsg" \
         "$r/usr/share/funeos/fonts/selawk.ttf" "checking storage" "keep the player on"
@@ -310,10 +337,10 @@ repair_storage() {
     esac
     for sb in - 32768:4096 16384:2048 8193:1024; do
         if [ $sb = - ]; then
-            bounded_run 240 say "$t/fsck.log" true e2fsck -p "$node"
+            bounded_run 240 say "$t/fsck.log" true e2fsck -p$force "$node"
         else
             say "e2fsck exit 8, the backup superblock at ${sb%:*} for block size ${sb#*:} next"
-            bounded_run 240 say "$t/fsck.log" true e2fsck -p -b "${sb%:*}" -B "${sb#*:}" "$node"
+            bounded_run 240 say "$t/fsck.log" true e2fsck -p$force -b "${sb%:*}" -B "${sb#*:}" "$node"
         fi
         rc=$?
         if kill -0 "$bounded_pid" 2> /dev/null; then
@@ -338,11 +365,15 @@ repair_storage() {
         return 1
     fi
     if [ "${1:-}" != boot ]; then
-        data_on
+        data_verb journal
         if [ "$(sed -n 1p "$t/funeos-rescue.card" 2> /dev/null)" = "ro storage not mounted" ]; then
             unmount_card
             state "none card mounts again"
         fi
+        copy_left && {
+            echo "data repair failed"
+            return 1
+        }
     fi
     echo "storage repaired"
     return 0
@@ -391,12 +422,18 @@ run() {
 
 case ${1:-} in
     run) run "${2:-}" ;;
+    journal)
+        data_verb journal
+        rc=$?
+        data_off
+        exit $rc
+        ;;
     logs) copy_logs ;;
     install) install_image "${2:-m500.upt}" "${3:-}" ;;
     repair) repair_storage "${2:-}" ;;
     *)
-        echo "usage: funeos-m500-rec run nostart|crash|memory|key | logs | install FILE [--older] |" \
-            "repair [boot]" >&2
+        echo "usage: funeos-m500-rec run nostart|crash|memory|key|journal | journal | logs |" \
+            "install FILE [--older] | repair [boot]" >&2
         exit 2
         ;;
 esac

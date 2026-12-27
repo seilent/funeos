@@ -842,6 +842,7 @@ void Rescue::refresh()
     data_ = read_data(env_, run_.pgid());
     view_.card = card_.state == "rw" || card_.state == "ro";
     view_.card_rw = card_.state == "rw";
+    view_.mounted = data_.mounted;
     view_.data = data_.mounted && !data_.held && data_.start;
     view_.kept_two = data_.kept_two;
     view_.start = data_.start;

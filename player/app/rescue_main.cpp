@@ -298,7 +298,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         return 1;
     RecoveryPage page(fonts);
     RescueView v;
-    v.card = v.card_rw = v.data = v.image = true;
+    v.card = v.card_rw = v.mounted = v.data = v.image = true;
     v.upt = board::kRecoveryNames[0];
     v.backups = 2;
     v.k = RescueK::Flash;
@@ -405,6 +405,11 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     }
     if (tail == "nostart" || half)
         v.start = v.data = false;
+    if (tail == "nostart" && rescue_board() == kRescueM500) {
+        a.entry = tail;
+        v.start = true;
+        v.mounted = false;
+    }
     if (tail == "keepold" || two)
         v.kept_two = true;
     if (tail == "nocard" || tail == "cardunknown")
@@ -412,7 +417,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     if (tail == "carderrors")
         v.card_rw = false;
     if (tail == "nodata")
-        v.data = false;
+        v.mounted = v.data = false;
     if (tail == "on")
         v.usb_on = true;
     if (tail == "restorek")

@@ -470,6 +470,19 @@ menu() {
   adbon
   $REC run $1
 }
+lost() {
+  $B grep -q " $UD " /proc/mounts || return 0
+  [ ! -d $UD/funeos ] && { [ -d $UD/funeos.old ] || [ -d $UD/funeos.new ]; }
+}
+settle() {
+  $REC journal
+  JR=$?
+  while [ $JR = 1 ] && lost; do
+    menu journal
+    $REC journal
+    JR=$?
+  done
+}
 adboff() {
   [ -n "$AP" ] || return 0
   echo "" > $G/UDC || log "udc unbind fail"
@@ -636,6 +649,8 @@ if [ -e $UDN ]; then
   esac
 fi
 [ $UM = 1 ] && [ -e $UD/funeos/hiby.want ] && hibyback
+JR=0
+[ $UM = 1 ] && settle
 if [ $UM = 1 ] && [ -e $UD/funeos/recovery.want ]; then
   read REQ < $UD/funeos/recovery.want
   $B rm -f $UD/funeos/recovery.want
@@ -643,6 +658,8 @@ if [ $UM = 1 ] && [ -e $UD/funeos/recovery.want ]; then
   [ "$REQ" = memory ] || REQ=crash
 elif [ $UM = 1 ] && [ $KEY = 1 ]; then
   REQ=key
+elif [ $JR != 0 ]; then
+  REQ=journal
 fi
 if [ $UM = 1 ]; then
   $B mkdir -p -m 700 $UD/funeos/update
@@ -705,14 +722,24 @@ if [ $UM = 1 ]; then
     esac
   fi
 fi
-[ -n "$REQ" ] && menu $REQ
+if [ -n "$REQ" ]; then
+  menu $REQ
+  settle
+fi
 while [ $UM = 0 ]; do
   menu nostart
   if $B grep -q " $UD " /proc/mounts; then
     UM=1
+    settle
     $B mkdir -p -m 700 $UD/funeos/update
     $B chmod 700 $UD/funeos/update
     startrec < /dev/null &
+    SR=$!
+    if [ $JR != 0 ]; then
+      startwait $SR
+      menu journal
+      settle
+    fi
   fi
 done
 clock
@@ -744,6 +771,7 @@ fi
 while [ $RS = 0 ] && [ ! -e $UD/funeos/install-window ]; do
   log "no rootfs start and no install window, recovery menu"
   menu nostart
+  settle
   [ -x $UD/rootfs/start ] && RS=1
 done
 [ $ADB = 1 ] || adboff

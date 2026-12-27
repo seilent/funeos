@@ -1647,6 +1647,27 @@ const std::vector<MotionCase>& motion_cases()
         {"pullpartsset", 14600, {S::Home, 0}, join({{set_open}, pull_parts(4800)})},
         {"pullvol", 3600, {S::Np, 1, true},
          join({vol_up(200), {pull, motion_path(2600, 100, 900, 100, 900, 0)}})},
+        {"pullflickfull", 5000, {S::Home, 1, true},
+         {motion_path(600, 712, 240, 330, 240, 6), motion_path(2400, 100, 1000, 360, 1000, 5),
+          motion_path(3900, 100, 900, 100, 900, 0)}},
+        {"pullflickup", 5000, {S::Np, 1, true, false, false, false, false, 0, 0, false, true},
+         {pull, motion_path(2000, 640, 1000, 480, 1000, 4), motion_path(3600, 100, 1000, 260, 1000, 4)}},
+        {"pullflickback", 5600, {S::Albums, 1, true},
+         {pull, motion_path(1800, 640, 1000, 480, 1000, 4), motion_path(3200, 100, 1000, 260, 1000, 4),
+          motion_path(4400, 640, 1000, 480, 1000, 4)}},
+        {"pulldrag", 5800, {S::Home, 1, true},
+         join({motion_segs(600, 712, 240, 8, 240, 44, true, false),
+               motion_segs(1320, 8, 240, 8, 241, 20, false, true),
+               motion_segs(2800, 100, 1000, 520, 1000, 26, true, false),
+               motion_segs(3232, 520, 1000, 520, 1001, 20, false, true),
+               {motion_path(4600, 100, 900, 100, 900, 0)}})},
+        {"pullkeyfull", 6400, {S::Home, 1, true},
+         join({{{600, {}, kKey, Ev::PowerHoldShort},
+                {680, {}, kKey, Ev::PowerHoldShortEnd},
+                {1800, {}, kRaw, Ev::PlayDown},
+                {2200, {}, kRaw, Ev::PlayHold},
+                {2500, {}, kRaw, Ev::PlayUp}},
+               turn(3800, false), {motion_path(5000, 100, 900, 100, 900, 0)}})},
         {"pulltoggle", 7000, {S::Home, 1, true},
          {pull, motion_path(2000, 560, play_y, 560, play_y, 0), motion_path(3000, 560, play_y, 560, play_y, 0),
           motion_path(4000, 560, play_y + 192, 560, play_y + 192, 0),
@@ -19724,6 +19745,12 @@ std::string fonts_dir();
                         "playmenuturn and playmenulet (Now Playing): the play menu's wheel turned while it opens and "
                         "again as it closes at 2000, 3000 ms; Play let go at 870 before the menu, 1600 ms; "
                         "pullturn (Home): the quick menu's wheel turned while it opens and as it closes, 4600 ms; "
+                        "pullflickfull (Home), pullflickup (Now Playing) and pullflickback (Albums): the quick menu "
+                        "thrown to its full stop from the edge at 600, from its first stop at 2000 and 1800, and back "
+                        "at 2400, 3600 and 3200, 5000, 5000 and 5600 ms; pulldrag (Home): drawn at 1 px a ms to its "
+                        "full stop at 600 and back to its first at 2800, the finger resting before each lift, 5800 "
+                        "ms; pullkeyfull (Home): opened by power at 600, "
+                        "to its full stop by Play held at 1800 and back by a key at 3800, 6400 ms; "
                         "pullvol (Now Playing): the volume turned up at 200 and the quick menu pulled over it at 600, a "
                         "tap beside at 2600, 3600 ms; "
                         "pullreceiver: the quick menu pulled to its Bluetooth list with one known phone, Receiver "

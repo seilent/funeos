@@ -231,6 +231,14 @@ constexpr Rect toast_box(const board::Span& s)
     return {x1 - px_of(tok::rail_toastW), y0, x1, y0 + h};
 }
 
+double glide(double t, double v, double rise, double fall)
+{
+    double u = std::clamp(t, 0.0, 1.0), up = rise * (1 + v) / 2, top = 1 / (up + fall - rise + (1 - fall) / 2);
+    if (u < rise)
+        return top * (v * u + (1 - v) * u * u / (2 * rise));
+    return u < fall ? top * (up + u - rise) : 1 - top * (1 - u) * (1 - u) / (2 * (1 - fall));
+}
+
 fx soft(int64_t t, int span) { return curve(Curve::Soft, fx_div(fx_int((int)t), fx_int(span))); }
 
 constexpr int kTickKeys[] = {board::kKeyVolUp, board::kKeyVolDown};
@@ -1310,24 +1318,28 @@ constexpr fx kHeroPart = kOne / 100 * 55;
 constexpr int kHeroUnder = px_of(tok::rail_homeArtistBaseline) + px_of(tok::rail_homeSubLine) + kPullSide +
                            px_of(tok::rail_timesGap);
 constexpr int kTimeOut = 120, kNameOut = 200, kNameGap = 20;
-constexpr int kPullLeast = 60, kPullPace = 20, kBedTap = 200, kPullCatch = 64, kPullTick = 16;
+constexpr int kPullDeep = 480, kPullAll = 560, kPullPace = 20, kBedTap = 200, kPullTick = 16;
 constexpr int kPowerMs = ms_of(tok::input_knobHoldLongMs) - ms_of(tok::input_knobHoldMs),
               kPowerLag = 2 * ms_of(tok::rail_stripLag), kPowerLate = ms_of(tok::input_knobHoldMs);
 constexpr int kPullTextX = kPullX0 + kPullGap + px_of(tok::rail_toastInset);
 constexpr int kPullShut = (kPullX0 + px_of(tok::rail_x0)) / 2, kPullSpan = px_of(tok::rail_x0) - kPullX0 - kPullGap;
 constexpr int kPullHalf = kPullX0 / 2;
 constexpr int kCardFoot = kScreen.y1 - px_of(tok::rail_contentX0), kCardY = kCardFoot - px_of(tok::rail_artPitch);
-constexpr int kCardHead = 44, kCardFan = 14, kCardDip = 62, kCardReach = 1900, kCardCovers = 3, kCardSub = 52,
+constexpr int kCardHead = 44, kCardFan = 14, kCardDip = 62, kCardCovers = 3, kCardSub = 52,
               kCardTurn = 7;
 constexpr fx kCardNarrow = kOne / 100 * 55;
-constexpr double kCardLead = 0.22, kCardLast = 0.9;
+constexpr double kCardRows = 0.32, kCardLag = 0.04;
+constexpr double kPullRise = 0.12, kPullFall = 0.7, kPullWay = (1 + kPullFall - kPullRise) / 2, kPullTop = 1 / kPullWay;
+constexpr double kPullNear = kPullTop * (px_of(tok::rail_x0) - kPullX0) / ms_of(tok::rail_panelMs),
+                 kPullFar = kPullTop * kPullX0 / kPullDeep, kPullCoast = 0.25;
 constexpr uint16_t kOpCard = kOpFormText;
 static_assert(!board::kStyleUi || (px_of(tok::rail_artCoverTop) * 2 + kRowSide == px_of(tok::rail_artPitch) &&
                                    px_of(tok::rail_artTextX) > px_of(tok::rail_contentX0) + kRowSide),
               "the folded page's card is one row of an album list, its cover inset in it and its words beside it");
 
 constexpr int kPullTake = 200, kPullGive = kPowerLag + ms_of(tok::rail_pageMs) - kPullTake;
-constexpr double kPullNeed = 0.43;
+constexpr double kPullNeed = 0.36, kListFrom = 0.38, kListSpan = 0.54, kListLag = 0.08,
+                 kListPass = 0.04, kHeadFrom = 0.5, kHeadFade = 0.2;
 
 int card_to(int a, int b, fx t) { return fx_round(fx_lerp(fx_int(a), fx_int(b), t)); }
 
@@ -1450,25 +1462,46 @@ bool Style::pull_charges() const
 int Style::pull_run(int64_t t) const
 {
     int to = pr_.close >= 0 ? px_of(tok::rail_x0) : pull_aim();
-    if (!pr_.rides)
-        return pull_ease(pr_.from, to, t, pr_.ms, Curve::Soft);
-    fx u = fx_div(fx_int((int)std::clamp<int64_t>(t, 0, pr_.ms)), fx_int(pr_.ms));
-    fx u2 = fx_mul(u, u), u3 = fx_mul(u2, u), on = 3 * u2 - 2 * u3, lead = u3 - 2 * u2 + u;
-    int e = fx_round(fx_lerp(fx_int(pr_.from), fx_int(to), on) + fx_mul(pr_.v * pr_.ms, lead));
-    return std::clamp(e, kScreen.x0, px_of(tok::rail_x0));
+    double u = glide((double)t / pr_.ms, (double)pr_.v / kOne, kPullRise, kPullFall);
+    return pr_.from + (int)std::lround((to - pr_.from) * u);
 }
 
-int Style::pull_gap(int64_t now) const
+double Style::pull_top(double e, bool in) const
 {
-    int ms = kPullCatch + pr_.gap / 3;
-    int64_t t = now - pr_.at + kPullTick;
-    return pr_.gap <= 0 || t >= ms ? 0 : fx_round(fx_mul(fx_int(pr_.gap), kOne - soft(t, ms)));
+    double top = in ? (e > kPullX0 ? kPullNear : kPullFar) : e >= kPullX0 ? kPullNear : kPullFar;
+    return pr_.most > 0 ? std::min(top, pr_.most) : top;
+}
+
+double Style::pull_lead(int64_t now, double* rest) const
+{
+    double e = pr_.rail, left = (double)std::max<int64_t>(now - pr_.led, 0);
+    for (int k = 0; k < 2 && left > 0 && e != pr_.f; k++) {
+        bool in = pr_.f < e, near = in ? e > kPullX0 : e >= kPullX0;
+        double top = pull_top(e, in);
+        double to = in && near ? std::max(pr_.f, kPullX0) : !in && !near ? std::min(pr_.f, kPullX0) : pr_.f;
+        double ms = std::abs(to - e) / top;
+        if (ms >= left)
+            return e + (in ? -top : top) * left;
+        e = to;
+        left -= ms;
+    }
+    if (rest)
+        *rest = left;
+    return e;
+}
+
+void Style::pull_led(int64_t now)
+{
+    double rest = 0;
+    pr_.rail = pull_lead(now, &rest);
+    pr_.led = now - (int64_t)rest;
+    seq_ += pr_.rail != pr_.f;
 }
 
 int Style::pull_edge(int64_t now) const
 {
     if (pr_.drag)
-        return pr_.f + pull_gap(now);
+        return (int)std::lround(pull_lead(now));
     int64_t at = pr_.close >= 0 ? pr_.close : pr_.set;
     return at >= 0 ? pull_run(now - at) : pull_aim();
 }
@@ -1476,15 +1509,22 @@ int Style::pull_edge(int64_t now) const
 void Style::pull_ride(int to, fx v, int64_t now)
 {
     int e = pull_edge(now), aim = to == 2 ? kScreen.x0 : to == 1 ? kPullX0 : px_of(tok::rail_x0), d = aim - e;
-    pr_.ms = ms_of(tok::rail_panelMs);
-    pr_.rides = v != 0;
-    pr_.v = v;
-    if (d && v && (d > 0) == (v > 0))
-        pr_.ms = (int)std::clamp<int64_t>(3 * (int64_t)fx_int(std::abs(d)) / std::abs(v), kPullLeast, pr_.ms);
+    int rx0 = px_of(tok::rail_x0), lo = std::min(e, aim), hi = std::max(e, aim);
+    int deep = std::max(0, std::min(hi, kPullX0) - lo), near = std::max(0, hi - std::max(lo, kPullX0));
+    pr_.ms = std::max({kPullAll * (hi - lo) / rx0, kPullDeep * deep / kPullX0,
+                       ms_of(tok::rail_panelMs) * near / (rx0 - kPullX0), 1});
+    double pace = (double)v / kOne;
+    if (pr_.drag) {
+        double g = pull_lead(now), top = pull_top(g, pr_.f < g || (pr_.f == g && pace < 0));
+        pace = pr_.f != g ? (pr_.f < g ? -top : top) : std::clamp(pace, -top, top);
+    }
+    double lead = d ? std::clamp(pace * pr_.ms / d, 0.0, kPullTop) : 0;
+    pr_.v = (fx)std::lround(lead * kPullWay / (1 - lead * kPullRise / 2) * kOne);
     wheel_wait(d ? now + pr_.ms : now, now);
     pr_.from = e;
     pr_.stop = to;
     pr_.drag = false;
+    pr_.most = 0;
     pr_.last = now;
     pr_.hold = -1;
     seq_++;
@@ -1553,15 +1593,24 @@ Style::PullCard Style::pull_card(int64_t now) const
     int dip = under ? kCardDip : 0;
     c.rest = art + size;
     c.wide = q >= kCardNarrow;
-    c.ride = part(kOne / 10, kOne / 100 * 65);
-    c.up = part(kOne / 4 * 3, kOne / 4);
+    auto even = [&](double from, double to) {
+        return (fx)std::lround(glide(((double)q / kOne - from) / (to - from), 0, 0.1, 0.9) * kOne);
+    };
+    bool plain = !c.np && !c.home && !under && !face_side(sd) && sd.screen != (int)Screen::Album &&
+                 sd.screen != (int)Screen::Playlist;
+    c.start = under ? 0.12 : 0.14;
+    c.stop = under ? 0.84 : 1;
+    c.from = plain ? px_of(tok::rail_headerBaseline) - kCardHead : art;
+    c.to = plain ? kCardY : kCardY + in - dip;
+    c.ride = even(c.start, c.stop);
+    c.up = even(0.84, 1);
     c.go = part(0, kHalf);
     c.aside = part(kOne / 10, kOne / 5);
     c.turn = part(kOne / 100 * 45, kOne / 10);
     c.size = card_to(size, kRowSide, c.ride);
     c.under = card_to(art, kCardY + in - dip, c.ride) + c.size;
     c.art = c.under - c.size + card_to(0, dip, c.up);
-    c.right = card_to(e, px_of(tok::rail_x0), part(kCardNarrow, kOne / 100 * 35));
+    c.right = card_to(e, px_of(tok::rail_x0), even(0.42, 1));
     c.end = std::max(c.right, card_to(e, px_of(tok::rail_x0), part(kOne / 5, kOne / 100 * 35))) - kPullGap;
     c.out = card_away(pr_.line, pr_.line, now);
     return c;
@@ -1570,8 +1619,8 @@ Style::PullCard Style::pull_card(int64_t now) const
 int Style::card_away(int y0, int y1, int64_t now) const
 {
     double q = (double)(kPullX0 - pull_edge(now)) / kPullX0;
-    double far = (pull_pow(y0, y1, pr_.line) - 1) * px_of(tok::rail_bandH) / kCardReach;
-    double part = std::clamp(q / std::min(kCardLast, kCardLead + far), 0.0, 1.0);
+    double late = kCardLag * std::min(1.0, (pull_pow(y0, y1, pr_.line) - 1) / 3);
+    double part = std::clamp((q - late) / kCardRows, 0.0, 1.0);
     return (int)std::lround((kPullX0 + px_of(tok::rail_contentX0)) * part);
 }
 
@@ -2137,8 +2186,9 @@ void Style::pull_start(const Event& e, int64_t now)
     pr_.drag = pr_.down = pr_.slid = pr_.first = true;
     pr_.touch = kTouchRail;
     pr_.x0 = (std_event(down).px_x >> kFxBits) - kSwipeStart;
+    pr_.rail = pr_.base;
+    pr_.led = now - kPullTick;
     pull_move(pr_.base - (pr_.x0 - x), now);
-    pr_.gap = pr_.base - pr_.f;
     dev_did(DevDid::Drag, DevZone::PullBand, now);
     log_info("funeos: style pull start at %lld finger %d edge %d\n", (long long)now, x, pr_.f);
 }
@@ -2147,7 +2197,6 @@ void Style::pull_begin(int64_t now, bool eases)
 {
     pr_.on = true;
     pr_.arm = false;
-    pr_.at = now;
     pr_.base = pr_.f = px_of(tok::rail_x0);
     pr_.stop = 0;
     pr_.line = down_ ? (int)(fx_mul(down_y_, tok::u) >> kFxBits)
@@ -2346,8 +2395,10 @@ fx Style::bed_drain(int64_t now) const
     return fx_lerp(pr_.drain0, kOne, fx_div(fx_int((int)t), fx_int(ms)));
 }
 
-void Style::pull_move(int f, int64_t)
+void Style::pull_move(int f, int64_t now)
 {
+    if (pr_.rail == pr_.f)
+        pr_.led = std::max(pr_.led, now - (now - pr_.led > 3 * kPullTick ? 1 : 2) * kPullTick);
     bool one = pull_bt() < 0 || pr_.power || pr_.charge >= 0;
     pr_.f = std::clamp(f, one ? kPullX0 : kScreen.x0, px_of(tok::rail_x0));
     pr_.seen = pr_.seen || pr_.f < px_of(tok::rail_x0);
@@ -2373,7 +2424,8 @@ void Style::pull_lift(int64_t now, bool moved, int64_t up)
     if (pull_bt() < 0 || pr_.power || pr_.charge >= 0)
         to = std::min(to, 1);
     pr_.vel.clear();
-    log_info("funeos: style pull lift at %lld edge %d v %lld stop %d\n", (long long)now, e, (long long)v, to);
+    log_info("funeos: style pull lift at %lld edge %d v %lld stop %d rail %d\n", (long long)now, e, (long long)v, to,
+             pull_edge(now));
     if (to == 0)
         pull_shut(pace, now);
     else
@@ -2411,7 +2463,8 @@ void Style::pull_grab(int64_t now)
     pr_.close = pr_.set = -1;
     pr_.drag = true;
     pr_.f = pr_.base = e;
-    pr_.gap = 0;
+    pr_.rail = e;
+    pr_.led = now;
     seq_++;
 }
 
@@ -2611,6 +2664,8 @@ void Style::pull_step(int64_t now)
         pull_lay();
     if (!pr_.on)
         return;
+    if (pr_.drag)
+        pull_led(now);
     if (pr_.ask) {
         if (pr_.set >= 0 && now - pr_.set >= pr_.ms) {
             pr_.set = -1;
@@ -2644,7 +2699,6 @@ void Style::pull_step(int64_t now)
         }
         return;
     }
-    seq_ += pr_.drag && pull_gap(now) > 0;
     pull_sub();
     int strip = kPowerLag + ms_of(tok::rail_pageMs);
     int drain = ms_of(tok::rail_stripLag) + ms_of(tok::rail_answerMs);
@@ -3939,7 +3993,8 @@ bool Style::quest_lead(const Event& e, int x, int y, int64_t now)
         value_lift(now);
         pr_.rise = up;
         pr_.base = pr_.f = pull_edge(now);
-        pr_.gap = 0;
+        pr_.rail = pr_.f;
+        pr_.led = now - kPullTick;
         pr_.drag = true;
         pr_.touch = 0;
         pr_.vel.clear();
@@ -3965,6 +4020,10 @@ bool Style::quest_lift(int64_t now, int64_t up)
         pull_settle(1, pace, now);
         return false;
     }
+    pull_led(now);
+    pr_.most = pr_.rail == pr_.f ? std::max((double)pace / kOne, kPullCoast) : 0;
+    pr_.f = px_of(tok::rail_x0);
+    pr_.led = now;
     pr_.given = true;
     pr_.pace = pace;
     pr_.last = now;
@@ -4099,42 +4158,40 @@ void Style::pull_status_ops(Frame& f, uint16_t first, int e, int64_t now) const
 {
     const Pl& p = pl_[kPlD];
     fx loud = tb_.head && tab_shows(Tab::Volume) ? tab_g(now) : 0, away = std::max(head_aside(now), loud);
-    int x = kPullTextX + fx_round(fx_mul(fx_int(kHeadAway), away)), rms = ms_of(tok::rail_answerMs);
+    int rx0 = px_of(tok::rail_x0), aside = fx_round(fx_mul(fx_int(kHeadAway), away)), rms = ms_of(tok::rail_answerMs);
+    auto place = [&](int y0, int y1) {
+        double share = e < kPullX0 ? 1 : pull_share(y0, y1, now);
+        return aside + (int)std::lround((rx0 - kPullTextX) * (1 - share));
+    };
     Rect box = battery_box(), cell = kBatteryCell, view{e, kScreen.y0, px_of(tok::rail_x0), kHeadEnd};
     if (int level = std::min(shown_.status.battery, 100); level >= 0) {
-        fx g = std::clamp<fx>(fx_div(fx_int(box.x0 - e), fx_int(box.x0 - kPullX0)), 0, kOne);
-        g = fx_mul(g, kOne - away);
-        fx k = kOne + g / 2, scale = fx_div(k, kOne * 3 / 2);
-        fx bx = fx_lerp(fx_int(box.x0), fx_int(kHeadX1 - kBatteryCellW), g);
-        fx by = fx_lerp(fx_int(box.y0), fx_int(kHeadMid - kBatteryCellH / 2), g);
-        uint32_t ink = key_mix(roles_.text2, roles_.light, g);
-        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kListIds + 5))) {
+        fx k = kOne * 3 / 2, bx = fx_int(kHeadX1 - kBatteryCellW + place(kHeadTop, kHeadOut));
+        fx by = fx_int(kHeadMid - kBatteryCellH / 2);
+        bool seen = bx < fx_int(rx0);
+        uint32_t ink = roles_.light;
+        if (Op* o = !seen ? nullptr : f.add(OpKind::Quad, (uint16_t)(first + kListIds + 5))) {
             o->layer = kStyMark;
             o->version = mark_gen_;
             o->src = cell;
-            o->xf = Xform::at(bx - fx_mul(scale, fx_int(cell.x0)), by - fx_mul(scale, fx_int(cell.y0)));
-            if (scale != kOne) {
-                o->xf.scale = scale;
-                o->sample = Sample::Linear;
-            }
+            o->xf = Xform::at(bx - fx_int(cell.x0), by - fx_int(cell.y0));
             o->rgb = ink;
             o->clip = view;
-            Op sign = *o;
-            Rect at = power_cell(shown_.status.power == PowerSign::Plugged);
-            Op* q = shown_.status.power != PowerSign::None
-                        ? f.add(OpKind::Quad, (uint16_t)(first + kListIds + 8))
-                        : nullptr;
-            if (q) {
-                uint16_t id = q->id;
-                *q = sign;
-                q->id = id;
-                q->src = at;
-                q->xf.x = bx - fx_mul(scale, fx_int(at.x0 + kPowerCellW + kPowerGap));
-            }
+        }
+        PowerSign power = shown_.status.power;
+        fx sx = bx - fx_int(kPowerCellW + kPowerGap);
+        bool signs = power != PowerSign::None && sx < fx_int(rx0);
+        if (Op* o = signs ? f.add(OpKind::Quad, (uint16_t)(first + kListIds + 8)) : nullptr) {
+            Rect at = power_cell(power == PowerSign::Plugged);
+            o->layer = kStyMark;
+            o->version = mark_gen_;
+            o->src = at;
+            o->xf = Xform::at(sx - fx_int(at.x0), by - fx_int(at.y0));
+            o->rgb = ink;
+            o->clip = view;
         }
         int in = px_of(tok::rail_batteryInset), w = ((box.x1 - box.x0 - 2 * in) * level + 50) / 100;
         auto at = [&](fx from, int v) { return fx_round(from + fx_mul(k, fx_int(v))); };
-        if (Op* o = w > 0 ? f.add(OpKind::Fill, (uint16_t)(first + kListIds + 6)) : nullptr) {
+        if (Op* o = w > 0 && seen ? f.add(OpKind::Fill, (uint16_t)(first + kListIds + 6)) : nullptr) {
             o->src = {at(bx, in), at(by, in), at(bx, in + w), at(by, box.y1 - box.y0 - in)};
             o->rgb = shown_.status.charging ? roles_.key : ink;
             o->clip = view;
@@ -4162,16 +4219,17 @@ void Style::pull_status_ops(Frame& f, uint16_t first, int e, int64_t now) const
     if (away >= kOne)
         return;
     auto quad = [&](int id, Rect src, int y, int y0, int y1) {
-        Op o;
-        o.kind = OpKind::Quad;
-        o.id = (uint16_t)(first + kListIds + id);
-        o.layer = kStyD;
-        o.version = p.ver;
-        o.stand = p.stand();
-        o.src = src;
-        o.xf = Xform::at(fx_int(x - src.x0), fx_int(y - src.y0));
-        slant(f, o, Rect{x, y, x + kHeadW, y + src.y1 - src.y0}.intersect({kScreen.x0, y0, px_of(tok::rail_x0), y1}),
-              e < kPullX0 ? 1 : pull_share(y0, y1, now), px_of(tok::rail_x0) - kPullTextX);
+        int x = kPullTextX + place(y0, y1);
+        Rect at = Rect{x, y, x + kHeadW, y + src.y1 - src.y0}.intersect({kScreen.x0, y0, rx0, y1});
+        Op* o = at.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(first + kListIds + id));
+        if (!o)
+            return;
+        o->layer = kStyD;
+        o->version = p.ver;
+        o->stand = p.stand();
+        o->src = src;
+        o->xf = Xform::at(fx_int(x - src.x0), fx_int(y - src.y0));
+        o->clip = at;
     };
     const PullHead &is = head_[pr_.head], &was = head_[1 - pr_.head];
     bool rolls = runs(pr_.head_at, now, rms), out = rolls && !is.same_out(was), net = rolls && !is.same_net(was);
@@ -4225,20 +4283,43 @@ void Style::paint_pull_head(Canvas& c) const
     }
 }
 
-void Style::pull_dev_ops(Frame& f, uint16_t first, double q) const
+void Style::pull_dev_ops(Frame& f, uint16_t first, double q, int bt, int64_t now) const
 {
     const Pl& p = pl_[kPlD];
     int x1 = px_of(tok::rail_contentX1), pitch = px_of(tok::rail_textPitch), off = px64(pr_.sc.pos());
     int top = px_of(tok::rail_textTop) + kTextSlotDy, r0 = std::max(0, off / pitch);
     int n = std::min((int)pshow_.dev.size() - r0, kTextRowsFit + 1);
-    double t = (q - kPullNeed) / (1 - kPullNeed);
-    if (!pr_.laid || !p.whole || t <= 0)
+    PullCard card = pull_card(now);
+    auto come = [&](double late, int foot) {
+        double met = card.start + (card.stop - card.start) * (foot - card.from) / std::max(1, card.to - card.from);
+        double from = std::max(kListFrom + late, card.on ? std::min(met, 1.0) - kListPass : 0);
+        return std::clamp((q - from) / std::min(kListSpan, 1 - from), 0.0, 1.0);
+    };
+    if (Rect m = pull_word_[(int)pshow_.row[bt]]; !m.empty()) {
+        fx k = fx_div(tok::rail_header, tok::rail_toastTitle);
+        auto small = [&](int v) { return fx_round(fx_mul(fx_int(v), k)); };
+        double part = std::clamp((q - kHeadFrom) / (1 - kHeadFrom), 0.0, 1.0);
+        int x0 = px_of(tok::rail_contentX0), y = px_of(tok::rail_headerBaseline) - small(pull_word_base_);
+        int wide = small(m.x1 - m.x0), free = std::max(0, kPullTextX - kPullGap - wide - x0);
+        int x = x0 + (int)std::lround(free * (1 - part)), a = (int)std::lround(256 * std::min(1.0, part / kHeadFade));
+        if (Op* o = a > 0 ? f.add(OpKind::Quad, (uint16_t)(first + kPowerIds + 4)) : nullptr) {
+            o->layer = kStyMark;
+            o->version = mark_gen_;
+            o->src = m;
+            o->xf = Xform::at(fx_int(x) - fx_mul(k, fx_int(m.x0)), fx_int(y) - fx_mul(k, fx_int(m.y0)));
+            o->xf.scale = k;
+            o->sample = Sample::Linear;
+            o->rgb = roles_.light;
+            o->a = a;
+            o->clip = {x, y, x + wide, y + small(m.y1 - m.y0)};
+        }
+    }
+    if (!pr_.laid || !p.whole)
         return;
     Rect view{kScreen.x0, px_of(tok::rail_headerBaseline) + kTextSlotDy, px_of(tok::rail_x0), kCardFoot};
     for (int i = 0; i < n; i++) {
         int r = r0 + i, y = top + r * pitch - off, w = pr_.state_w[(size_t)r], cut = w ? x1 - w - kPullGap : x1;
-        double from = 0.02 + 0.3 * (n - 1 - i) / std::max(1, n - 1);
-        double share = std::clamp((t - from) / (1 - from), 0.0, 1.0);
+        double share = come(kListLag * (i + 1) / n, y + kTextSlotH);
         Rect s = text_slot(r % kPullSlots);
         Op o;
         o.kind = OpKind::Quad;
@@ -4280,7 +4361,7 @@ void Style::pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const
     int ta0 = fonts_.ascent(kToastTitle.px), th = ta0 + fonts_.descent(kToastTitle.px);
     int aa0 = fonts_.ascent(kToastArtist.px), ah = aa0 + fonts_.descent(kToastArtist.px);
     int fms = ms_of(tok::rail_answerMs), rms = ms_of(tok::rail_answerMs), tall = px_of(tok::rail_menuTile);
-    int bt = pull_bt(), head = px_of(tok::rail_headerBaseline);
+    int bt = pull_bt();
     bool quits = pr_.ask && pr_.quit != -1;
     fx q = e < kPullX0 && !quits ? fx_div(fx_int(kPullX0 - e), fx_int(kPullX0)) : 0;
     auto to = [](int a, int b, fx t) { return fx_round(fx_lerp(fx_int(a), fx_int(b), t)); };
@@ -4350,21 +4431,16 @@ void Style::pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const
     int pitch = px_of(tok::rail_textPitch);
     fx pressed = menu_pressed(now), pos = menu_pos(now);
     double take = pull_take(now);
-    double late = std::clamp(((double)q / kOne - kPullNeed) / (1 - kPullNeed), 0.0, 1.0);
-    fx up = curve(Curve::SmoothStep, (fx)std::lround(late * kOne));
     for (int i = take >= 1 ? -1 : n - 1; i >= 0; i--) {
         fx d = std::abs(fx_int(i) - pos);
         int y = slot.y0 + fx_round(fx_mul(fx_int(pitch), fx_int(i) - pos)), off = pull_off(y, y + tall, now);
-        bool head_on = i == bt && q > 0;
-        if (fx_mul(tok::rail_menuFade, d) >= kOne || (off >= kPullSpan && !head_on))
+        if (fx_mul(tok::rail_menuFade, d) >= kOne || off >= kPullSpan)
             continue;
         int id = i * kTileIds, left = kPullX0 + kPullGap + off, x = kPullTextX + off;
         int alpha = std::max(0, fx_round(fx_mul(fx_int(256), kOne - fx_mul(tok::rail_menuFade, d))));
         fx lv = pull_level_at(i, now), pr = i == wh_.press && !wh_.play && !pr_.power ? pressed : 0;
         if (bed_tile(i))
             lv = fx_mul(lv, kOne - bed_drain(now));
-        if (head_on)
-            alpha = to(alpha, 256, std::min<fx>(8 * q, kOne));
         Rect t{left, y, rx0, y + tall}, in = t, out = t;
         in.x0 = std::min(rx0, left + kPullSpan - fx_round(fx_mul(fx_int(kPullSpan), lv)));
         out.x1 = in.x0;
@@ -4386,19 +4462,14 @@ void Style::pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const
             uint32_t sc = ink ? lit_ink(ro.toast_sub) : key_ink(ro.toast_sub, ro.on_accent, pr, ground);
             int at = id + 2 + ink * kInkIds;
             Rect m = pull_word_[(int)pshow_.row[i]];
-            if (head_on)
-                cell(at, m, to(kPullTextX, px_of(tok::rail_contentX0), up), to(wb, head, up), pull_word_base_, wc,
-                     alpha, ink ? in : Rect{e, kScreen.y0, in.empty() ? rx0 : in.x0, kScreen.y1},
-                     fx_lerp(kOne, fx_div(tok::rail_header, tok::rail_toastTitle), up));
-            else
-                cell(at, m, x, wb, pull_word_base_, wc, alpha, clip);
+            cell(at, m, x, wb, pull_word_base_, wc, alpha, clip);
             if (rolls)
                 state(at + 1, run.was, x, sb - run.up * step, sc, alpha, line);
             state(at + 1 + kStateIds, is, x, sb + run.up * (ah - step), sc, alpha, line);
         }
     }
     if (q > 0 && bt >= 0)
-        pull_dev_ops(f, first, q / (double)kOne);
+        pull_dev_ops(f, first, q / (double)kOne, bt, now);
     if (double reach = (double)power_reach(now) / kOne; reach > 0) {
         board::Span key = board::kPowerSpan;
         int mid = (key.top + key.bottom) / 2;
@@ -4617,7 +4688,8 @@ double Style::pull_share(int y0, int y1, int64_t now) const
     int e = pull_edge(now);
     double q = (double)(kPullX0 - e) / kPullX0, p = pull_pow(y0, y1, pr_.line);
     double u = std::clamp((double)(px_of(tok::rail_x0) - kPullGap - e) / kPullSpan, 0.0, 1.0);
-    return q > 0 && !pr_.ask ? 1 - std::pow(std::min(1.0, q / kPullNeed), p) : std::pow(u, p);
+    return q > 0 && !pr_.ask ? 1 - std::pow(std::min(1.0, q / kPullNeed), std::min(p, 1.5))
+                             : std::pow(u, std::min(p, 2.5));
 }
 
 int Style::pull_off(int y0, int y1, int64_t now) const

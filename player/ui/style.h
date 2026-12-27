@@ -1947,16 +1947,18 @@ private:
         uint32_t sub_ver = 0, sub_page = 0;
         std::string sub_text;
         int64_t quit = -1, wipe = -1, bare_at = -1;
-        bool on = false, arm = false, page = false, drag = false, down = false, rides = false,
+        bool on = false, arm = false, page = false, drag = false, down = false,
              seen = false, fit = false, back = false, tap = false, scroll = false, laid = false, key = false,
              power = false;
         int stop = 0, from = 0, base = 0, x0 = 0, f = 0, ms = 0, lv_from = 0, roll_from = -1, roll_up = 1, touch = 0,
             tile = -1, win = 0, line = 0;
-        int64_t at = -1, set = -1, close = -1, last = -1, lv_at = -1, roll_at = -1, hold = -1;
+        int64_t set = -1, close = -1, last = -1, lv_at = -1, roll_at = -1, hold = -1;
         int64_t charge = -1, bar_in = -1, bar_out = -1, swap = -1;
         int64_t head_at = -1, aside_at = -1, bed_at = -1, drain_at = -1, drain_out = -1;
         fx v = 0, pace = 0, charge0 = 0, bar0 = 0, pos0 = 0, aside0 = 0, drain0 = 0;
-        int head = 0, down_x = 0, down_y = 0, gap = 0;
+        int head = 0, down_x = 0, down_y = 0;
+        double rail = 0, most = 0;
+        int64_t led = -1;
         uint32_t head_ver = 0;
         bool low = false, rise = false, given = false;
         bool aside = false, slid = false, first = false, bed = false, bar = false;
@@ -1979,6 +1981,8 @@ private:
         bool on = false, wide = false, np = false, home = false;
         fx ride = 0, up = 0, go = 0, aside = 0, turn = 0;
         int size = 0, art = 0, under = 0, rest = 0, right = 0, end = 0, out = 0, lead = 0, low = 0;
+        int from = 0, to = 0;
+        double start = 0, stop = 1;
     };
     struct HomePose {
         int drop = 0, hero = kHeroSide, x = px_of(tok::rail_homeTextX), w = kHeroSlotW, dy = 0,
@@ -2846,6 +2850,8 @@ private:
     int pull_aim() const { return pr_.stop == 2 ? kScreen.x0 : pr_.stop == 1 ? kPullX0 : px_of(tok::rail_x0); }
     int pull_run(int64_t t) const;
     void pull_ride(int to, fx v, int64_t now);
+    double pull_top(double e, bool in) const;
+    void pull_led(int64_t now);
     PullPose pull_pose(int side, int64_t now) const;
     HomePose home_pose(const PullPose& p) const;
     int home_map(int y, fx k) const;
@@ -2872,7 +2878,7 @@ private:
     void bed_done(int64_t now);
     fx bed_drain(int64_t now) const;
     void pull_status_ops(Frame& f, uint16_t first, int e, int64_t now) const;
-    void pull_dev_ops(Frame& f, uint16_t first, double q) const;
+    void pull_dev_ops(Frame& f, uint16_t first, double q, int bt, int64_t now) const;
     Rect next_region(const Side& sd, int region) const
     {
         return sd.narrow == kPullX1 ? (region ? Rect{} : kPullNext) : narrow_rows(region);
@@ -3709,7 +3715,7 @@ private:
     bool kb_ride_ = false, kb_gone_ = false;
     mutable Rect code_at_;
     void rush_step(int64_t now);
-    int pull_gap(int64_t now) const;
+    double pull_lead(int64_t now, double* rest = nullptr) const;
     View view_, vshow_;
     std::shared_ptr<const View> vptr_;
     Entry vent_, vunder_;

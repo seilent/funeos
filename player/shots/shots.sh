@@ -1203,6 +1203,11 @@ stylemotion_list+=(pullnp=style:np:1000:1:play:moves:pullnp:still:accentoff:$hol
     pullpartslist=style:albums:1000:1:play:moves:pullpartslist:still:accentoff:black:$hold_scheme
     pullpartsalbum=style:album:1000:1:play:moves:pullpartsalbum:still:accentoff:black:$hold_scheme
     pullpartsset=style:home:1000:0:moves:pullpartsset:still:accentoff:black:$hold_scheme
+    pullflickfull=style:home:1000:1:play:recent9:pins5:moves:pullflickfull:still:accentoff:black:$hold_scheme
+    pullflickup=style:np:1000:1:play:upnext:moves:pullflickup:still:accentoff:black:$hold_scheme
+    pullflickback=style:albums:1000:1:play:moves:pullflickback:still:accentoff:black:$hold_scheme
+    pulldrag=style:home:1000:1:play:moves:pulldrag:still:accentoff:black:$hold_scheme
+    pullkeyfull=style:home:1000:1:play:moves:pullkeyfull:still:accentoff:black:$hold_scheme
     pullvol=style:np:1000:1:play:moves:pullvol:still:accentoff:black:$hold_scheme
     pullalbumslow=style:album:1000:1:play:moves:pullalbumslow:still:accentoff:black:$hold_scheme
     pullfull=style:np:1000:1:play:moves:pullfull:still:accentoff:black:$hold_scheme

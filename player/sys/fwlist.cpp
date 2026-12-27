@@ -457,10 +457,6 @@ void fw_collect(FwList& L, const std::vector<FwImage>& got, const FwRecord* k, c
             if (!k)
                 continue;
             m.build = k->build;
-            if (m.version.empty() && m.name.size() > k->board.size() + 9) {
-                std::string v = m.name.substr(k->board.size() + 5, m.name.size() - k->board.size() - 9);
-                m.version = v.substr(0, v.rfind('-'));
-            }
             imgs.push_back(m);
             continue;
         }

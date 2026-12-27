@@ -955,7 +955,6 @@ void Rescue::firmware(int64_t now)
     k_bad_ = upt_bad_ = asking_ = false;
     k_why_.clear();
     k_twin_.clear();
-    k_name_.clear();
     k_line_.clear();
     then_.clear();
     list_at_ = 0;
@@ -1010,13 +1009,6 @@ void Rescue::check_read(const VerbDone& d)
     if (!fw_record(read_small(rec), b, krec_))
         krec_ = FwRecord();
     k_bad_ = fw_.record && (view_.k == RescueK::None || krec_.twin.empty());
-    if (!k_twin_.empty()) {
-        std::string v = k_twin_.substr(std::min(k_twin_.size(), b.size() + 5));
-        if (ends(v, ".bak"))
-            v = v.substr(0, v.size() - 4);
-        size_t dash = v.rfind('-');
-        k_name_ = dash == std::string::npos ? v : v.substr(0, dash);
-    }
 }
 
 void Rescue::list_start(int64_t now)

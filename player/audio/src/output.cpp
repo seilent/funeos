@@ -30,6 +30,7 @@ constexpr int kUsbGoneMs = 500;
 constexpr bool kPortSwitch = fd::board::kOutputPortLine >= 0 || fd::board::kOutputPortCoax >= 0;
 constexpr uint32_t kKeepStepMs = 100, kKeepStepMaxMs = 1000;
 constexpr uint32_t kNosMaxRate = 352800;
+constexpr uint32_t kDopLateRate = 352800, kDopLeadMs = 12, kDopKeepLeadMs = 24;
 constexpr uint32_t kDrainLeft = 32768;
 constexpr int64_t kFillRunNs = 20000000, kFillRestNs = 1000000;
 constexpr int kVolTickMs = 20;
@@ -2308,6 +2309,20 @@ void Engine::output_loop()
         }
     };
 
+    auto dop_lead = [&](uint32_t ms) {
+        uint32_t n = uint32_t(uint64_t(orate) * ms / 1000) / block * block;
+        if (fade_at <= written + n)
+            return;
+        fade_at -= n;
+        dop_idle(n);
+    };
+
+    auto dop_start = [&]() {
+        dop_idle(block);
+        if (orate > kDopLateRate)
+            dop_lead(kDopLeadMs);
+    };
+
     auto warm_line = [&](bool joined) {
         warm_log = false;
         uint32_t delay = 0, rate = std::max(1u, fmt.rate);
@@ -3330,7 +3345,7 @@ void Engine::output_loop()
         tb_restart();
         wd_restart();
         if (dop)
-            dop_idle(block);
+            dop_start();
         live = lv;
         live_paced = (r->fmt.pad & kLivePaced) != 0;
         if (live) {
@@ -3705,7 +3720,7 @@ void Engine::output_loop()
             if (redo && !n)
                 past_end();
             if (dop)
-                dop_idle(block);
+                dop_start();
             bool mixed = false;
             if constexpr (fd::board::kHybrid)
                 mixed = mx_.hist;
@@ -3802,7 +3817,7 @@ void Engine::output_loop()
             if (open)
                 arm_fade();
             if (open && dop)
-                dop_idle(block);
+                dop_start();
             flushes_.fetch_add(1, std::memory_order_release);
             if (open && lng) {
                 lp_reset();
@@ -3837,7 +3852,7 @@ void Engine::output_loop()
             if (open)
                 arm_fade();
             if (open && dop)
-                dop_idle(block);
+                dop_start();
             if (open && lng)
                 lp_reset();
         };
@@ -3912,7 +3927,7 @@ void Engine::output_loop()
                             if (fade_at || dop)
                                 arm_fade();
                             if (dop)
-                                dop_idle(block);
+                                dop_start();
                             if (tail_from > written)
                                 rerender(uint32_t(pos - hw));
                             else
@@ -3942,7 +3957,7 @@ void Engine::output_loop()
                         } else {
                             arm_fade();
                             if (dop)
-                                dop_idle(block);
+                                dop_start();
                         }
                     } else {
                         drop_started();
@@ -5570,8 +5585,11 @@ void Engine::output_loop()
         if (warm_due) {
             warm_due = false;
             bool join = open && want_live == live && plays_on(r->fmt) && !restage;
-            if (join)
+            if (join) {
                 arm_fade();
+                if (orate > kDopLateRate / 2)
+                    dop_lead(kDopKeepLeadMs);
+            }
             if (open && debug_.load(std::memory_order_relaxed)) {
                 warm_r = mono_ns() - warm_t;
                 warm_log = join;

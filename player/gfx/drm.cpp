@@ -5,6 +5,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <drm/drm.h>
 #include <drm/drm_fourcc.h>
@@ -18,6 +19,7 @@
 #include <unistd.h>
 
 #include "../core/crash.h"
+#include "../core/logevent.h"
 #include "drmpick.h"
 #include "fblayout.h"
 #include "presentmode.h"
@@ -792,6 +794,65 @@ void DrmPresenter::touch_fb(bool off)
     if (!off)
         unlink(touch_mark_.c_str());
 }
+
+#ifdef FD_BOARD_DX160
+namespace {
+
+constexpr const char* kMemStatus = "/sys/class/devfreq/dmc/system_status";
+constexpr unsigned kMemDark = 2;
+
+bool mem_dark()
+{
+    char b[24] = {};
+    int fd = ::open(kMemStatus, O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd < 0 ? -1 : ::read(fd, b, sizeof b - 1);
+    if (fd >= 0)
+        ::close(fd);
+    return n <= 0 || (strtoul(b, nullptr, 16) & kMemDark);
+}
+
+}
+
+void DrmPresenter::dark_tick(int64_t now_ms, bool quiet, bool sink_open)
+{
+    constexpr int64_t kFirstMs = 2000, kOpenMs = 10000;
+    if (!quiet || !dark_ || !touch_off_) {
+        dark_left_ = kDarkTries;
+        dark_at_ = -1;
+        return;
+    }
+    if (!dark_left_)
+        return;
+    if (dark_at_ < 0) {
+        dark_wait_ = kFirstMs;
+        dark_at_ = now_ms + dark_wait_;
+        return;
+    }
+    if (now_ms < dark_at_)
+        return;
+    if (sink_open) {
+        dark_at_ = now_ms + kOpenMs;
+        return;
+    }
+    bool done = mem_dark();
+    if (!done) {
+        std::string dev = std::string("/dev/") + board::kTouchBlankFb;
+        int fd = ::open(dev.c_str(), O_RDWR | O_CLOEXEC);
+        int e = fd < 0 ? errno : fb_blank(fd, FB_BLANK_POWERDOWN);
+        if (fd >= 0)
+            ::close(fd);
+        done = !e && mem_dark();
+        if (done)
+            log_event("funeos: memory clock lowered after the song, screen off\n");
+        else if (dark_left_ == 1)
+            fprintf(stderr, "funeos: memory clock not lowered with the screen off: %s\n",
+                    e ? strerror(e) : "status unchanged");
+    }
+    dark_left_ = done ? 0 : dark_left_ - 1;
+    dark_wait_ *= 4;
+    dark_at_ = dark_left_ ? now_ms + dark_wait_ : -1;
+}
+#endif
 
 void DrmPresenter::drm_close()
 {

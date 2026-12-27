@@ -23176,6 +23176,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 limit(boost.next_at());
         if (gpu_floor.next_at() >= 0)
             limit(gpu_floor.next_at());
+#ifdef FD_BOARD_DX160
+        if (p.dark_next() >= 0)
+            limit(p.dark_next());
+#endif
 #ifdef FD_SCREEN_OFF_IDLE
         if (low && low->next_at() >= 0)
             limit(low->next_at());
@@ -24734,6 +24738,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             light_at = now_ns() / 1000000 + kLightDelayMs;
             dark = false;
         }
+#ifdef FD_BOARD_DX160
+        p.dark_tick(now_ns() / 1000000, !app.screen_on() && !lit && !player.playing(), player.sink_open());
+#endif
 #ifdef FD_SCREEN_OFF_IDLE
         if (low)
             low->tick(idle_facts(), now_ns() / 1000000);

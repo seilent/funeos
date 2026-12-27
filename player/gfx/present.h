@@ -562,6 +562,10 @@ public:
     bool open_drm(const std::string& spec, int fd, DrmIoctl io, DrmMap map);
     void record(std::vector<PresentCall>* v) { rec_ = v; }
     void set_touch_mark(const std::string& path) { touch_mark_ = path; }
+#ifdef FD_BOARD_DX160
+    void dark_tick(int64_t now_ms, bool quiet, bool sink_open);
+    int64_t dark_next() const { return dark_at_; }
+#endif
     void begin_frame(int64_t, int64_t)
     {
         scope_ = on_;
@@ -735,6 +739,11 @@ private:
     void drm_dpms(uint64_t v);
     void drm_close();
     void touch_fb(bool off);
+#ifdef FD_BOARD_DX160
+    static constexpr int kDarkTries = 4;
+    int dark_left_ = kDarkTries;
+    int64_t dark_at_ = -1, dark_wait_ = 0;
+#endif
 
     std::vector<PresentCall>* rec_ = nullptr;
     PresenterT<X888, Rows> mem_;

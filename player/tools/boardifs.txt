@@ -1,13 +1,13 @@
 app/devctl.cpp 2 warn
-app/main.cpp 78 warn
+app/main.cpp 80 warn
 app/stats.h 1 warn
 audio/src/alsamixer.cpp 1 warn
 audio/src/prefetch.h 2 warn
 gfx/canvas.h 1 warn
-gfx/drm.cpp 1 warn
+gfx/drm.cpp 2 warn
 gfx/drmpick.h 1 warn
 gfx/mip.cpp 2 warn
-gfx/present.h 5 warn
+gfx/present.h 7 warn
 link/server.cpp 15 warn
 link/svclink.cpp 1 warn
 net/wpactl.cpp 1 warn

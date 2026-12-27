@@ -18,6 +18,7 @@
 #define SELECTOR_ID 40
 #define REQUEST_BYTES 66560
 #define WIDE_BYTES 32768
+#define CAPTURE_BYTES 131072
 
 struct uac2_rtd_params;
 
@@ -202,8 +203,10 @@ static void take_back(struct usb_configuration *c, u8 first)
 static bool room(void)
 {
 	void *a = kmalloc(REQUEST_BYTES, GFP_KERNEL), *b = kmalloc(WIDE_BYTES, GFP_KERNEL);
-	bool ok = a && b;
+	void *c = kmalloc(CAPTURE_BYTES, GFP_KERNEL);
+	bool ok = a && b && c;
 
+	kfree(c);
 	kfree(b);
 	kfree(a);
 	return ok;

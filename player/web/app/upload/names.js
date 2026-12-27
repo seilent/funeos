@@ -8,7 +8,7 @@ export const ROOTS = ['card', 'internal storage'];
 
 const ROOT_LOCKS = ['playlists', 'eq', 'backup', 'funeos-backup', 'funeos-logs', 'funeos-player', 'wifi.txt'];
 const ROOT_TAILS = ['.upt', '.sig', '.k', '.push', '.fnpl'];
-const ROOT_HEADS = ['v1.upt.', 'r1.upt.'];
+const ROOT_HEADS = ['v1.upt.', 'r1.upt.', 'ap80.upt.', 'update.upt.'];
 const UPDATES = { a105: 'a105.upt', a30: 'a30.upg', a40: 'a40.upg', a50: 'a50.upg', m500: 'm500.upt' };
 const JUNK = ['.ds_store', 'thumbs.db', 'desktop.ini'];
 const BAD = '"*:<>?\\|/';

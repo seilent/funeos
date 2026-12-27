@@ -96,6 +96,7 @@ wdn=0
 asd=$sd
 rnames="$board.upt update.upt"
 usame=
+upok=
 [ $fam = x1600 ] || asd=$r/mnt/sd_0
 . "$r/usr/libexec/funeos-bounded.sh"
 card_host "$board"
@@ -1786,6 +1787,40 @@ upt_aside() {
     fi
 }
 
+upt_back() {
+    local n o f= g q=
+    upok=
+    [ $fam = ap80 ] && [ $cfs = 1 ] || return 0
+    case $(mnt_opts "$asd") in *,rw,*) ;; *) say "card not writable, no image name changed"; return 0 ;; esac
+    read -r q 2> /dev/null < "$r/etc/funeos/seq"
+    case $q in '' | *[!0-9]*) q=0 ;; esac
+    for n in $rnames; do
+        { [ -e "$asd/$n" ] || [ -L "$asd/$n" ]; } && return 0
+    done
+    for n in $rnames; do
+        for g in "$asd/$n.installed" "$asd/$n.installed".[1-9]; do
+            [ -f "$g" ] && [ ! -L "$g" ] || continue
+            [ -z "$f" ] || [ "$g" -nt "$f" ] || continue
+            bounded "$r/usr/bin/funeos-fwsig" --statement "$g" "$g.sig" "$q" || continue
+            f=$g o=$asd/$n
+        done
+    done
+    [ -n "$f" ] || return 0
+    if ! bounded_for 60 "$r/usr/bin/funeos-fwsig" "$f" "$f.sig" "$q"; then
+        say "${f##*/} on the card not signed, its name stays"
+        gwhy="${o##*/} is not signed"
+        return 1
+    fi
+    if bounded mv "$f" "$o"; then
+        upok=${o##*/}
+        [ ! -f "$f.sig" ] || bounded mv "$f.sig" "$o.sig" || say "${f##*/}.sig not renamed"
+        bounded "$r/usr/bin/funeos-syncfs" "$asd" || say "card not synced after the rename"
+        say "${f##*/} on the card renamed to ${o##*/} for the recovery"
+    else
+        say "${f##*/} on the card not renamed"
+    fi
+}
+
 marks() {
     [ $rmode = 0 ] || return 0
     late "$1"
@@ -2451,7 +2486,8 @@ gate_ro() {
 }
 
 recovery_gate() {
-    local v= x dev n f rc=0 seq=0 lty lnode lrec gmenu=${1:-}
+    local v= x dev n f rc=0 seq=0 lty lnode lrec gmenu=${1:-} seen=$upok
+    upok=
     mtp_strays
     read -r seq 2>/dev/null < "$r/etc/funeos/seq"
     case $seq in '' | *[!0-9]*) seq=0 ;; esac
@@ -2492,6 +2528,7 @@ recovery_gate() {
     for n in $rnames; do
         f=$v/$n
         [ -e "$f" ] || [ -L "$f" ] || continue
+        [ "$n" != "$seen" ] || continue
         rc=0
         bounded_for 60 "$r/usr/bin/funeos-fwsig" "$f" "$f.sig" "$seq" || rc=$?
         [ $rc = 0 ] && continue
@@ -5052,7 +5089,7 @@ slot_reset() {
 }
 
 rexit() {
-    local e=$1 rc=0
+    local e=$1 rc=0 back=0
     [ -z "$cmark" ] || rrec "$cmark"
     cmark=
     if [ -e "$lock/stop" ]; then
@@ -5137,12 +5174,13 @@ rexit() {
                     rrec exported
                     return 0
                 fi
+                upt_back || back=1
                 case $fam in x1600 | ap80) upt_note ;; esac
                 runmount
                 gone_wait
                 put_n 0
                 case $e in memory | package) put "$memx" 0 ;; esac
-                if [ $fam = ap80 ] && ! recovery_gate menu; then
+                if [ $fam = ap80 ] && { [ $back = 1 ] || ! recovery_gate menu; }; then
                     usame=
                     resc=recovery rwhy=
                     return 0

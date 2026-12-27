@@ -90,6 +90,24 @@ bool regular(const std::string& p)
     return lstat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
 }
 
+std::string kept_aside(const std::string& card)
+{
+    std::string name;
+    timespec newest{};
+    for (const char* n : board::kRecoveryNames)
+        for (int i = 0; i < 10; i++) {
+            struct stat st;
+            std::string f = card + "/" + n + ".installed" + (i ? "." + std::to_string(i) : "");
+            if (lstat(f.c_str(), &st) || !S_ISREG(st.st_mode))
+                continue;
+            if (name.empty() || st.st_mtim.tv_sec > newest.tv_sec) {
+                name = n;
+                newest = st.st_mtim;
+            }
+        }
+    return name;
+}
+
 bool ends(const std::string& s, const std::string& tail)
 {
     return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
@@ -807,6 +825,9 @@ void Rescue::refresh()
     for (const char* n : board::kRecoveryNames)
         if (view_.upt.empty() && regular(env_.card + "/" + n))
             view_.upt = n;
+    if (board::kUpdateKind == board::UpdateKind::Ap80Iso && board::kernel().gadget == board::Gadget::Configfs &&
+        view_.upt.empty() && view_.card_rw)
+        view_.upt = kept_aside(env_.card);
     view_.image = !view_.upt.empty();
     view_.upt_older.clear();
     sig::FwStatement s;

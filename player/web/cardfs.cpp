@@ -35,7 +35,7 @@ constexpr int kDirOpen = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 constexpr const char* kRootLocks[] = {"playlists", "eq", "backup", "funeos-backup", "funeos-logs", "funeos-player",
                                       "wifi.txt"};
 constexpr const char* kRootTails[] = {".upt", ".sig", ".k", ".push", ".fnpl"};
-constexpr const char* kRootHeads[] = {"v1.upt.", "r1.upt."};
+constexpr const char* kRootHeads[] = {"v1.upt.", "r1.upt.", "ap80.upt.", "update.upt."};
 constexpr const char* kWebListTmp = "list.tmp";
 constexpr int64_t kSumStepMs = 50;
 

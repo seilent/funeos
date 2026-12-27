@@ -1,4 +1,4 @@
-class 0 722x1282 alloc 722x1282 bufs 17 buffer 3702784
+class 0 722x1282 alloc 722x1282 bufs 23 buffer 3702784
 class 1 278x642 alloc 278x642 bufs 3 buffer 716800
 class 2 362x642 alloc 362x642 bufs 2 buffer 929792
 class 3 1088x88 alloc 1088x88 bufs 2 buffer 385024
@@ -52,5 +52,5 @@ targets 3 720x1280 buffer 3686400
 each target counts 3 times, the scanout buffer, its texture and its pixel buffer
 home item canvases 8 of 581x272 and 8 of 548x88 at 1 byte a pixel, 1612 KiB
 cpu written buffers count 2 copies, the file and its texture
-buffer files 192384 KiB, two sets 384768 KiB, tmpfs 445440 KiB
-pool 426200 KiB bound 444416 KiB
+buffer files 211984 KiB, two sets 423968 KiB, tmpfs 445440 KiB
+pool 465400 KiB bound 489472 KiB

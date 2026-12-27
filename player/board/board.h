@@ -36,6 +36,7 @@
 #elif defined(FD_BOARD_M500)
 #include "m500.h"
 #define FD_DRM 1
+#define FD_READER 1
 #ifndef FD_RESCUE
 #define FD_GL 1
 #endif

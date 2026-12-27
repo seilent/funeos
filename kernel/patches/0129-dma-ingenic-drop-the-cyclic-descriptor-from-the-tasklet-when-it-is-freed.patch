@@ -1,0 +1,35 @@
+From: seilent <github@seilent.net>
+Subject: [PATCH] dma: ingenic: drop the cyclic descriptor from the tasklet
+ when it is freed
+
+The period interrupt stores the cyclic descriptor in vc->cyclic for the
+virt-dma tasklet. A terminate that came before the tasklet freed that
+descriptor and left the pointer, so the tasklet read its callback from
+freed memory and jumped to it once the memory was in use again. Clear the
+pointer where the descriptor is freed, and end the tasklet before a
+channel's resources go.
+
+The same race is described and closed for all virt-dma drivers by
+upstream commit 1c7f072d94e8 ("dmaengine: virt-dma: Support for race free
+transfer termination"), Linux 4.16.
+---
+--- a/module_drivers/drivers/dma/ingenic/ingenic_dma.c
++++ b/module_drivers/drivers/dma/ingenic/ingenic_dma.c
+@@ -287,6 +287,9 @@ static void ingenic_dma_free_swdesc(stru
+ 
+ 	WARN_ON(!sdesc->dmac);
+ 
++	if (dmac->vc.cyclic == vd)
++		dmac->vc.cyclic = NULL;
++
+ 	spin_lock_irqsave(&dmac->hdesc_lock, flags);
+ 	if (dmac->hdesc_pool) {
+ 		for (i = 0; i < sdesc->nb_desc; i++)
+@@ -1123,6 +1126,7 @@ static void ingenic_dma_free_chan_resour
+ 	ingenic_dma_terminate_all(chan);
+ 
+ 	ingenic_dma_wait_terminate_complete(chan);
++	tasklet_kill(&dmac->vc.task);
+ 	dma_pool_destroy(dmac->hdesc_pool);
+ 
+ 	spin_lock_irqsave(&dmac->hdesc_lock, flags);

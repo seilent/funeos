@@ -7903,6 +7903,7 @@ bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
         e.r = status_rect();
         e.version = status_ver_;
         e.copy = true;
+        e.ground_moves = (bd_drawn_.a & 255) || bd_drawn_.old_a > 0 || (bd_drawn_.hand & 255);
         e.epoch = fonts_.owed_epoch();
         break;
     case kTailNpShade:

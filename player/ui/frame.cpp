@@ -2990,7 +2990,7 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
     c.set_clip(Rect{s.x0 + ox, s.y0 + oy, s.x1 + ox, s.y1 + oy}.intersect(oc).intersect(t.clip));
     if (c.clip().empty())
         return Painted::Done;
-    if (!e.copy || !sc.copies) {
+    if (!e.copy || e.ground_moves || !sc.copies) {
         sc.inplace++;
         return src.content(q.layer, q.version, c, ox, oy, q.a);
     }

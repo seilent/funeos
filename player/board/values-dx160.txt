@@ -202,7 +202,7 @@ trait kUsbRoleRead ""
 trait kUsbRoleSet ""
 trait kUsbCleared 1
 trait kAdbdKick 0
-trait kUsbDac 0
+trait kUsbDac 1
 trait kOutputPortPcm 1
 trait kOutputPortPcm2 -1
 trait kOutputPortDop 1
@@ -295,13 +295,13 @@ trait kCardNodesMdev 0
 trait kKeyOffBoundMs 10000
 trait kKernels {{gadget=Configfs,gadget_path="/sys/kernel/config/usb_gadget/funeos",gadget_lun="/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file",gadget_inquiry="/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/inquiry_string",card_present="",backlight="/sys/class/backlight/backlight",fb_sleep=0,fb_wait=0,flip_marker="",panel_irq=""}}
 trait kUacFeedback 0
-trait kUacKind None
+trait kUacKind Bridge
 trait kUacFunction ""
 trait kUsbBtOutput 0
-trait kDacBridge 0
-trait kBridgeNode ""
-trait kBridgeOn ""
-trait kBridgeOff ""
+trait kDacBridge 1
+trait kBridgeNode "codec_mode"
+trait kBridgeOn "3"
+trait kBridgeOff "1"
 trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite "/sys/class/android_usb/android0/state"

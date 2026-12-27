@@ -3674,6 +3674,7 @@ private:
     void usb_dac_due();
     void bridge_ask(int64_t now);
     void bridge_refuse();
+    void line_phone_step(const BtPhone& was);
     bool bt_holds_dac() const;
     bool enter_usb_dac(int64_t now);
     void usb_dac_take(int64_t now);
@@ -9304,6 +9305,7 @@ private:
          vol_of_phone_ = false;
     int scope_sent_ = 0;
     BtPhone phone_, phone_view_, nudge_phone_;
+    bool phone_rest_ = true;
     bool phone_track_ = false, flip_owed_ = false, flip_np_ = false, flip_hold_ = false;
     int64_t flip_at_ = -1, phone_out_at_ = -1;
     bool rx_leave_ = false;

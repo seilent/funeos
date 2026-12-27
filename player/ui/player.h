@@ -379,6 +379,7 @@ public:
         if (line_muted_ || (eng_ && eng_->live_owner()))
             line_live();
     }
+    void line_phone_rest();
     void shot_line_ask() { line_ask_ = line_play_ = true; }
     bool dop_wanted() const;
     bool dop() const { return dop_; }

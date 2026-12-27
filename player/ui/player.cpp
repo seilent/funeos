@@ -1217,6 +1217,19 @@ void Player::line_live()
         line_ask_ = line_live_ask_ = true;
 }
 
+void Player::line_phone_rest()
+{
+    if (!line_jack() || !eng_ || !eng_->live_owner())
+        return;
+    if (board::kHybrid && mix_scope_ && (playing() || will_play())) {
+        lane_mute_ = true;
+        push_live_gain();
+    } else if (!line_muted_) {
+        eng_->mute_line(true);
+        line_muted_ = true;
+    }
+}
+
 bool Player::line_stopped(bool next)
 {
     if (!line_jack() || !stopped() || session_.yielded())

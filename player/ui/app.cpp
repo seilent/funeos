@@ -21088,6 +21088,17 @@ void App::usb_dac_due()
     bridge_want_ = bridge_ok_ = false;
 }
 
+void App::line_phone_step(const BtPhone& was)
+{
+    bool rest = phone_.status == "paused" || phone_.status == "stopped";
+    if (phone_.path != was.path || (!phone_.active && !phone_.playing() && !rest))
+        phone_rest_ = true;
+    if (phone_.playing() && std::exchange(phone_rest_, false))
+        player_->line_phone();
+    if (rest && !std::exchange(phone_rest_, true))
+        player_->line_phone_rest();
+}
+
 bool App::bridge_go()
 {
     if (prefs().jack_output != JackOutput::Line || std::exchange(bridge_ok_, false))
@@ -76533,8 +76544,8 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
     }
     if (rx_leave_)
         phone_view_ = rx_view_;
-    if (kJackOutputRow && player_ && !was.playing() && phone_.playing())
-        player_->line_phone();
+    if (kJackOutputRow && player_)
+        line_phone_step(was);
     vol_owed_ = vol_owed_ || phone_view_.title != was_view.title || phone_view_.name != was_view.name;
     if (was_track && phone_track_ && now - phone_start_at_ >= kHoldCapMs &&
         (phone_view_.title != was_view.title || phone_view_.artist != was_view.artist ||

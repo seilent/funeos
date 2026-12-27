@@ -22291,6 +22291,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     player.set_save_hook([&phone_tracks] { phone_tracks.save(); });
     JackWatch jack;
     jack.open(FD_DEV_ENV("FUNEOS_JACK", kJackSource));
+    if (board::kLineNeedsJack && jack.state() == JackState::Unknown)
+        log_event("funeos: jack switch %s not read, line out plays with no check for a plug\n", kJackSource);
     bool style_faces = board::kStyleListed && Fonts::style_present(font_dir);
     {
         Prefs fit = prefs.get();
@@ -22344,6 +22346,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     player.start_volume(!jack_used() || jack.state() == JackState::In, prefs.get().power_on_volume,
                         prefs.get().max_volume, (int)prefs.get().output_gain);
     player.set_dsd_output(prefs.get().dsd_output);
+    player.set_line_jack(jack.state() != JackState::Out);
     player.set_jack_output(prefs.get().jack_output);
     if (!null_sink)
         player.set_dop(true);
@@ -24395,7 +24398,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     log_event("funeos: volume %d\n", volume_seen);
                 }
             } else if (fd == jack.fd()) {
-                if (jack.handle())
+                bool moved = jack.handle();
+                if (jack.take_dip()) {
+                    app.jack_edge(JackState::Out, nms);
+                    moved = true;
+                }
+                if (moved)
                     jack_change(nms);
                 jack_watch();
             } else if (fd == library.event_fd()) {

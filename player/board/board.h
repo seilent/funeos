@@ -109,6 +109,7 @@ constexpr const char* kChargeStop = "";
 constexpr int kChargeStopMv = 0, kChargeStartMv = 0;
 constexpr const char* kChargeRegs = "";
 constexpr const char* kChargeNow = "";
+constexpr bool kLineNeedsJack = false;
 constexpr const char* kCoaxCardId = "";
 constexpr uint32_t kCoaxRateMin = 0;
 constexpr const char* kBridgeNode = "";
@@ -201,6 +202,9 @@ static_assert(!*fd::board::kChargeStop || (fd::board::kChargeStopMv > fd::board:
               "a charge switch has its two voltages and a status that follows it");
 static_assert(!*fd::board::kChargeRegs || (*fd::board::kChargeNow && *fd::board::kChargerStatus),
               "a charger set by register has its measured current and its status");
+static_assert(!fd::board::kLineNeedsJack || (fd::board::kOutputPortLine >= 0 &&
+                                             fd::board::kJackKind == fd::board::JackKind::Switch),
+              "a line out that waits for a plug has a line out and a switch that tells the plug");
 static_assert(fd::board::kDacBridge == (*fd::board::kBridgeNode != '\0'), "a usb audio bridge names its mode node");
 static_assert(!fd::board::kDacBridge || (*fd::board::kBridgeOn && *fd::board::kBridgeOff && *fd::board::kCodecSys &&
                                          *fd::board::kCodecPower && *fd::board::kChargeRegs),

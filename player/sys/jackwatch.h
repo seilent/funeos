@@ -63,6 +63,13 @@ public:
     }
     bool handle() { return hs_.handle() && present_; }
     bool reread() { return hs_.reread() && present_; }
+    bool take_dip()
+    {
+        if constexpr (board::kLineNeedsJack)
+            return hs_.take_dip() && present_;
+        else
+            return false;
+    }
 
 private:
     Source hs_;

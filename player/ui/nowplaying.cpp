@@ -478,7 +478,7 @@ bool NowPlaying::slide_commit(int dir, int64_t cap)
     held_mark_ = mark_shown();
     held_pos_ = player_->position_ms();
     held_buf_ = buffering_shown();
-    held_nout_ = no_output_shown();
+    held_nout_ = nout_shown();
     mark(kSiteSlideCommit);
     return true;
 }
@@ -3971,10 +3971,10 @@ NowPlaying::Ticks NowPlaying::ticks_at(int64_t now) const
     int64_t pos = 0, dur = 0;
     ticks_clock(now, pos, dur);
     bool held = held_times(now, pos, dur);
-    bool nout = held ? held_nout_ : no_output_shown();
-    if (variant_ && dur <= 0 && !nout)
+    Nout nout = held ? held_nout_ : nout_shown();
+    if (variant_ && dur <= 0 && nout == Nout::None)
         return k;
-    return ticks_of(pos, dur, !nout && (held ? held_buf_ : buffering_shown()), nout);
+    return ticks_of(pos, dur, nout == Nout::None && (held ? held_buf_ : buffering_shown()), nout);
 }
 
 int64_t NowPlaying::ticks_due(int64_t now) const
@@ -3985,7 +3985,7 @@ int64_t NowPlaying::ticks_due(int64_t now) const
     ticks_clock(now, pos, dur);
     pos = std::max<int64_t>(pos, 0);
     bool own = player_ && !phone_shown() && !web_shown();
-    if (seeking_ || key_seeking() || buffering_shown() || no_output_shown() || (own && player_->position_held()) ||
+    if (seeking_ || key_seeking() || buffering_shown() || nout_shown() != Nout::None || (own && player_->position_held()) ||
         (phone_shown() && phone_->position_at <= 0) || (dur > 0 && pos >= dur))
         return now + kTickMs;
     int64_t d = 1000 - pos % 1000;
@@ -4016,7 +4016,7 @@ int64_t NowPlaying::tick_after(int64_t now)
     return due < 0 ? now + kTickMs : std::clamp<int64_t>(due + 8, now + least, now + 2 * kTickMs);
 }
 
-NowPlaying::Ticks NowPlaying::ticks_of(int64_t pos, int64_t dur, bool buffering, bool nout) const
+NowPlaying::Ticks NowPlaying::ticks_of(int64_t pos, int64_t dur, bool buffering, Nout nout) const
 {
     Ticks k;
     Rect bar = bar_rect();
@@ -4025,8 +4025,11 @@ NowPlaying::Ticks NowPlaying::ticks_of(int64_t pos, int64_t dur, bool buffering,
     k.y = bar.y0;
     k.w = w;
     k.fill = dur > 0 ? (int)(std::clamp<int64_t>(pos, 0, dur) * w / dur) : 0;
-    k.left = nout ? "NO AUDIO OUTPUT" : buffering ? "BUFFERING" : format_time(pos);
-    if (dur > 0 && !buffering && !nout)
+    k.left = nout == Nout::Output ? "NO AUDIO OUTPUT"
+             : nout == Nout::Plug ? "NOTHING PLUGGED IN"
+             : buffering          ? "BUFFERING"
+                                  : format_time(pos);
+    if (dur > 0 && !buffering && nout == Nout::None)
         k.rem = "-" + format_time(dur - std::min(pos, dur));
     k.wide = !np_lay().narrow && dur >= kHourMs;
     return k;

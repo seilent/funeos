@@ -75,18 +75,32 @@ bool Headset::handle()
 {
     if (path_.empty())
         return false;
-    bool ours = false;
+    bool ours = false, out = false;
     char buf[2048];
     for (;;) {
         ssize_t n = read(fd_, buf, sizeof buf - 1);
         if (n <= 0)
             break;
         buf[n] = 0;
-        for (ssize_t i = 0; i < n; i += ssize_t(strlen(buf + i)) + 1)
+        bool mine = false, zero = false;
+        for (ssize_t i = 0; i < n; i += ssize_t(strlen(buf + i)) + 1) {
             if ((!event_.empty() && event_ == buf + i) || strstr(buf + i, devpath_.c_str()))
-                ours = true;
+                mine = true;
+            zero = zero || strcmp(buf + i, "SWITCH_STATE=0") == 0;
+        }
+        ours = ours || mine;
+        out = out || (mine && zero);
     }
-    return ours && reread();
+    bool in = state_ > 0, changed = ours && reread();
+    dip_ = dip_ || (out && in && state_ > 0);
+    return changed;
+}
+
+bool Headset::take_dip()
+{
+    bool dip = dip_;
+    dip_ = false;
+    return dip;
 }
 
 }

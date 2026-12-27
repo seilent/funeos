@@ -364,16 +364,19 @@ public:
     bool line_asked() const { return line_ask_ && line_jack() && !playing() && (line_play_ || line_muted_); }
     bool take_line_ask() { return std::exchange(line_ask_, false); }
     bool phone_muted() const { return lane_mute_ || line_muted(); }
-    bool line_muted() const { return line_muted_ || line_plug_; }
+    bool line_muted() const { return line_muted_ || line_plug_ || line_dry_; }
     bool take_line_live()
     {
         line_play_ = false;
         return std::exchange(line_live_ask_, false);
     }
     void line_keep();
+    void line_free();
+    bool line_open() const { return line_dry_ && line_jack(); }
     void line_live();
     void line_pause();
-    void line_plug();
+    void line_plug(bool held = false);
+    void set_line_jack(bool in);
     void line_phone()
     {
         if (line_muted_ || (eng_ && eng_->live_owner()))
@@ -696,6 +699,12 @@ private:
     void push_live_gain();
     bool line_jack() const { return kJackOutputRow && line_ && !usb_ && (!eng_ || eng_->next_dac()); }
     bool line_hold();
+    void line_dry();
+    void line_unmute()
+    {
+        if (!line_dry_)
+            eng_->mute_line(false);
+    }
     bool line_stopped(bool next);
     bool headset() const { return full_ || keep_; }
     int snap(int n, bool dac = false) const;
@@ -895,7 +904,8 @@ private:
     bool usb_ = false;
     int wired_vol_ = -1;
     bool fixed_ = false, line_ = false, line_ask_ = false, line_pass_ = false, line_muted_ = false,
-         line_live_ask_ = false, line_play_ = false, line_plug_ = false, lane_mute_ = false;
+         line_live_ask_ = false, line_play_ = false, line_plug_ = false, lane_mute_ = false,
+         line_in_ = true, line_dry_ = false;
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false, queue_gone_ = false, cut_end_ = false;

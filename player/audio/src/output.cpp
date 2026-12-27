@@ -5052,6 +5052,9 @@ void Engine::output_loop()
                         mix_sync(MixMute, 0);
                     arm_fade();
                 }
+                if constexpr (fd::board::kDacBridge)
+                    if (bridged && bridge_line)
+                        mix_post(MixFade, line_mute_.load() ? FadeHold : FadeIn);
                 continue;
             }
             if (oc.type == OutputCmd::Bridge) {
@@ -5070,7 +5073,7 @@ void Engine::output_loop()
                     }
                     if (!ok || !mix_post(MixBridge, oc.value))
                         bridge_done(uint32_t(oc.value) >> 1, fd::board::BridgeState::Failed);
-                    else if (on)
+                    else if (on && !(bridge_line && line_mute_.load()))
                         mix_post(MixFade, FadeIn);
                 }
                 continue;

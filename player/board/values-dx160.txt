@@ -211,6 +211,7 @@ trait kOutputPortLine 2
 trait kOutputPortCoax 3
 trait kOutputPortUsb 5
 trait kUsbDacPort -1
+trait kLineNeedsJack 1
 trait kCoaxCard 1
 trait kCoaxDevice 0
 trait kCoaxCardId "RKHDMISPDIF"

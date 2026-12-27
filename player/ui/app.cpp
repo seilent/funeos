@@ -14456,8 +14456,9 @@ void App::dialog_act(const std::string& item, int64_t now)
             bridge_ask_ = LineAsk::None;
             bridge_ok_ = bridge_ok_ || pending_usb_dac_ || bridge_want_;
             bridge_want_ = false;
-            if (pending_usb_dac_)
-                return;
+            if (player_)
+                player_->line_free();
+            return;
         }
         if (item == "keep playing" && player_)
             player_->line_keep();
@@ -68019,8 +68020,14 @@ void App::jack_edge(JackState s, int64_t now)
     }
     if (s == JackState::In)
         newest_jack_ = true;
-    if (kJackOutputRow && was == JackState::Out && s == JackState::In && player_)
-        player_->line_plug();
+    if (kJackOutputRow && was == JackState::Out && s == JackState::In && player_) {
+        bool dac = board::kDacBridge && usb_dac_sent_ && prefs().jack_output == JackOutput::Line;
+        player_->line_plug(dac);
+        if (dac && bridge_ask_ == LineAsk::None)
+            bridge_ask_ = LineAsk::Due;
+    }
+    if (kJackOutputRow && player_)
+        player_->set_line_jack(s != JackState::Out);
     if (jack_detect_ && was == JackState::In && s == JackState::Out && !(player_ && player_->usb_wired()))
         jack_pause();
 }

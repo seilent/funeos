@@ -1127,6 +1127,8 @@ void Player::set_jack_output(JackOutput o)
     int port = usb_ ? board::kOutputPortUsb : jack_port_;
     if (!eng_)
         return;
+    if (line)
+        line_dry();
     if (port != port_sent_) {
         if (to_line)
             line_pause();
@@ -1135,8 +1137,8 @@ void Player::set_jack_output(JackOutput o)
     }
     if (line)
         return;
-    bool muted = line_muted_ || line_plug_;
-    line_ask_ = line_live_ask_ = line_play_ = line_pass_ = line_muted_ = line_plug_ = false;
+    bool muted = line_muted();
+    line_ask_ = line_live_ask_ = line_play_ = line_pass_ = line_muted_ = line_plug_ = line_dry_ = false;
     if (muted)
         eng_->mute_line(false);
     if (std::exchange(lane_mute_, false))
@@ -1173,7 +1175,7 @@ bool Player::line_hold()
     if (board::kHybrid && !hold && mix_scope_ && line_muted_ && eng_) {
         line_muted_ = false;
         if (!line_plug_)
-            eng_->mute_line(false);
+            line_unmute();
         lane_mute_ = true;
         push_live_gain();
     }
@@ -1192,9 +1194,28 @@ void Player::line_pause()
     }
 }
 
-void Player::line_plug()
+void Player::set_line_jack(bool in)
 {
-    if (line_jack() && eng_ && (playing() || will_play())) {
+    line_in_ = in;
+    if (eng_)
+        line_dry();
+}
+
+void Player::line_dry()
+{
+    bool dry = board::kLineNeedsJack && line_ && !line_in_;
+    if (dry == line_dry_)
+        return;
+    line_dry_ = dry;
+    if (dry)
+        eng_->mute_line(true);
+    else if (!line_muted_ && !line_plug_)
+        eng_->mute_line(false);
+}
+
+void Player::line_plug(bool held)
+{
+    if (line_jack() && eng_ && (playing() || will_play() || held)) {
         line_plug_ = true;
         eng_->mute_line(true);
     }
@@ -1241,11 +1262,17 @@ bool Player::line_stopped(bool next)
     return true;
 }
 
+void Player::line_free()
+{
+    if (eng_ && std::exchange(line_plug_, false) && !line_muted_)
+        line_unmute();
+}
+
 void Player::line_keep()
 {
     bool live = std::exchange(line_live_ask_, false) && std::exchange(line_muted_, false);
     if ((std::exchange(line_plug_, false) || live) && !line_muted_)
-        eng_->mute_line(false);
+        line_unmute();
     if (std::exchange(lane_mute_, false))
         push_live_gain();
     if (!std::exchange(line_play_, false))
@@ -4384,7 +4411,7 @@ bool Player::tick(int64_t now)
         if (kJackOutputRow && line_muted_ && !eng_->live_owner()) {
             line_muted_ = false;
             if (!line_plug_)
-                eng_->mute_line(false);
+                line_unmute();
         }
         fa::EqSet* sets[fa::kEqOuts] = {};
         {

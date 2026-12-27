@@ -193,6 +193,7 @@ constexpr int kOutputPortLine = 2;
 constexpr int kOutputPortCoax = 3;
 constexpr int kOutputPortUsb = 5;
 constexpr int kUsbDacPort = -1;
+constexpr bool kLineNeedsJack = true;
 constexpr unsigned kCoaxCard = 1, kCoaxDevice = 0;
 constexpr const char* kCoaxCardId = "RKHDMISPDIF";
 constexpr uint32_t kCoaxRateMin = 32000;

@@ -1364,11 +1364,17 @@ private:
         return !variant_ && !seeking_ && !key_seeking() && player_ && player_->buffering() &&
                player_->playing();
     }
-    bool no_output_shown() const
+    enum class Nout : uint8_t { None, Output, Plug };
+    Nout nout_shown() const
     {
-        return !seeking_ && !key_seeking() && !web_shown() && player_ && player_->no_output();
+        if (seeking_ || key_seeking() || web_shown() || !player_)
+            return Nout::None;
+        if (player_->no_output())
+            return Nout::Output;
+        bool plays = phone_shown() ? phone_->playing() : player_->playing();
+        return plays && player_->line_open() ? Nout::Plug : Nout::None;
     }
-    bool nout_at(int64_t now) const { return slide_held(now) ? held_nout_ : no_output_shown(); }
+    Nout nout_at(int64_t now) const { return slide_held(now) ? held_nout_ : nout_shown(); }
     Rect bar_rect() const;
     struct RestLook;
     void draw_rings(Canvas& c, int64_t now, bool hide_focus, const RestLook* rest = nullptr);
@@ -1711,7 +1717,7 @@ private:
     void ticks_clock(int64_t now, int64_t& pos, int64_t& dur) const;
     int64_t ticks_due(int64_t now) const;
     int64_t tick_after(int64_t now);
-    Ticks ticks_of(int64_t pos, int64_t dur, bool buffering, bool nout) const;
+    Ticks ticks_of(int64_t pos, int64_t dur, bool buffering, Nout nout) const;
     void paint_ticks(Canvas& c, const Ticks& k, int oy);
     int rem_x64(const Ticks& k);
     int ticks_damage(const Ticks& a, const Ticks& b, Rect* out);
@@ -1739,7 +1745,8 @@ private:
     NpParts parts_;
     Shown shown_, held_;
     int64_t held_pos_ = 0;
-    bool held_buf_ = false, held_nout_ = false, held_mark_ = false, nout_drawn_ = false;
+    bool held_buf_ = false, held_mark_ = false;
+    Nout held_nout_ = Nout::None, nout_drawn_ = Nout::None;
     bool nav_ = false;
     uint32_t next_rev_ = 0, next_remote_ = 0;
     int next_repeat_ = -1;

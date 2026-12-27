@@ -619,6 +619,12 @@ const std::vector<MotionCase>& motion_cases()
                                                 : (board::kKnobSpan[0].top + board::kKnobSpan[0].bottom) / 2;
     const int play_y = span_mid(board::kKeyPlay), next_y = span_mid(board::kKeyNext);
     const MotionStep pull_far = motion_path(600, 712, 240, 112, 240, 40);
+    auto pull_parts = [&](int at) {
+        return join({motion_segs(at, 712, 240, 456, 240, 110, true, true),
+                     motion_segs(at + 2800, 640, 1000, 200, 1000, 110, true, true),
+                     motion_segs(at + 5800, 100, 1000, 560, 1000, 110, true, true),
+                     {motion_path(at + 8800, 100, 900, 100, 900, 0)}});
+    };
     static const std::vector<MotionCase> cases = {
         {"rest", 1000, {S::Home, 0}, {}},
         {"nav", 8600, {S::Home, 0},
@@ -1622,6 +1628,10 @@ const std::vector<MotionCase>& motion_cases()
         {"pullfull", 9000, {S::Np, 1, true},
          join({{pull}, motion_segs(2000, 640, 1000, 200, 1000, 90, true, true),
                motion_segs(4800, 100, 1000, 560, 1000, 90, true, true), {motion_path(7800, 100, 900, 100, 900, 0)}})},
+        {"pullpartshome", 10400, {S::Home, 1, true}, pull_parts(600)},
+        {"pullpartslist", 10400, {S::Albums, 1, true}, pull_parts(600)},
+        {"pullpartsalbum", 10400, {S::Album, 1, true}, pull_parts(600)},
+        {"pullpartsset", 14600, {S::Home, 0}, join({{set_open}, pull_parts(4800)})},
         {"pulltoggle", 7000, {S::Home, 1, true},
          {pull, motion_path(2000, 560, play_y, 560, play_y, 0), motion_path(3000, 560, play_y, 560, play_y, 0),
           motion_path(4000, 560, play_y + 192, 560, play_y + 192, 0),
@@ -19693,6 +19703,9 @@ std::string fonts_dir();
                         "heardrise, heardrest, heardtap, heardscroll, heardhold and pullheard: the Music "
                         "page with the most played albums (mostN sets how many), in and out, a cover tapped, the "
                         "last row, a hold and the quick menu over it; "
+                        "pullpartshome, pullpartslist, pullpartsalbum and pullpartsset (Home, Albums, an album and "
+                        "Settings, there 4200 ms later): the quick menu pulled slowly to its first stop at 600 and to "
+                        "the top at 3400, slowly back at 6400 and a tap beside at 9400, 10400 ms; "
                         "pullreceiver: the quick menu pulled to its Bluetooth list with one known phone, Receiver "
                         "tapped at 2400, the list again at 4000 and Pair a device at 5800, 8000 ms; "
                         "pushlow: Settings opened from a scrolled Home, 4200 ms; coversunk: Music, Albums "

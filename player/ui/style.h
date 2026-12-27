@@ -1860,7 +1860,7 @@ private:
     void quest_run(int64_t now);
     void quest_take(bool unseen = false);
     fx quest_g(int64_t now) const;
-    int quest_way(int y, int64_t now) const;
+    double quest_share(int y, int64_t now) const;
     static Rect quest_slot(int k);
     void quest_ops(Frame& f, uint16_t first, int e, int64_t now) const;
     void paint_quest(Canvas& c) const;
@@ -1901,14 +1901,19 @@ private:
     Act quest_event(const Event& e, int64_t now);
     bool quest_lead(const Event& e, int x, int y, int64_t now);
     bool quest_lift(int64_t now, int64_t up);
+    enum class CardSub { Count, Value, Hero };
     struct PullRun {
         bool ask = false, bare = false, page_name = false;
+        bool sub = false, sub_low = false;
+        CardSub sub_as = CardSub::Count;
+        uint32_t sub_ver = 0, sub_page = 0;
+        std::string sub_text;
         int64_t quit = -1, wipe = -1, bare_at = -1;
         bool on = false, arm = false, page = false, drag = false, down = false, rides = false,
              seen = false, fit = false, back = false, tap = false, scroll = false, laid = false, key = false,
              power = false;
         int stop = 0, from = 0, base = 0, x0 = 0, f = 0, ms = 0, lv_from = 0, roll_from = -1, roll_up = 1, touch = 0,
-            tile = -1, win = 0;
+            tile = -1, win = 0, line = 0;
         int64_t at = -1, set = -1, close = -1, last = -1, lv_at = -1, roll_at = -1, hold = -1;
         int64_t charge = -1, bar_in = -1, bar_out = -1, swap = -1;
         int64_t head_at = -1, aside_at = -1, bed_at = -1, drain_at = -1, drain_out = -1;
@@ -1934,9 +1939,8 @@ private:
     };
     struct PullCard {
         bool on = false, wide = false, np = false, home = false;
-        fx shrink = 0, up = 0, open = 0, go = 0;
-        int top = 0, size = 0, art = 0, under = 0, foot = 0, right = 0, out = 0, dy = 0, lead = 0, fell = 0, low = 0;
-        int list = 0, sink = 0, cut = kScreen.y1;
+        fx ride = 0, up = 0, go = 0, aside = 0, turn = 0;
+        int size = 0, art = 0, under = 0, rest = 0, right = 0, end = 0, out = 0, lead = 0, low = 0;
     };
     struct HomePose {
         int drop = 0, hero = kHeroSide, x = px_of(tok::rail_homeTextX), w = kHeroSlotW, dy = 0,
@@ -2829,7 +2833,7 @@ private:
     void bed_done(int64_t now);
     fx bed_drain(int64_t now) const;
     void pull_status_ops(Frame& f, uint16_t first, int e, int64_t now) const;
-    void pull_dev_ops(Frame& f, uint16_t first, int e, int base, Rect view) const;
+    void pull_dev_ops(Frame& f, uint16_t first, double q) const;
     Rect next_region(const Side& sd, int region) const
     {
         return sd.narrow == kPullX1 ? (region ? Rect{} : kPullNext) : narrow_rows(region);
@@ -2843,6 +2847,7 @@ private:
     void pull_shut(fx pace, int64_t now);
     void pull_grab(int64_t now);
     void pull_step(int64_t now);
+    void pull_sub();
     Act pull_event(const Event& e, int64_t now);
     Rect pull_bar() const;
     int pull_bar_pct(int x) const;
@@ -2860,13 +2865,14 @@ private:
     void name_ops(Frame& f, uint16_t first, const Side& sd, const PullPose& p) const;
     bool pull_charges() const;
     PullCard pull_card(int64_t now) const;
+    int card_away(int y0, int y1, int64_t now) const;
     bool card_at(int x, int y, int64_t now) const;
     void card_back(Frame& f, uint16_t first, const PullCard& c, int64_t now) const;
     void card_front(Frame& f, uint16_t first, const PullCard& c, int64_t now) const;
     void card_song(Frame& f, uint16_t first, const PullCard& c, int64_t now) const;
     void card_list(Frame& f, uint16_t first, const PullCard& c, int64_t now) const;
     void card_line(Frame& f, uint16_t id, int role, bool wide, int x, const int* base, fx k, Rect clip,
-                   int64_t now) const;
+                   int64_t now, int a = 256) const;
     int card_cell(int np, int hero, int size) const;
     void write_pull();
     void pull_disarm()
@@ -3063,6 +3069,12 @@ private:
     void tilt_quad(Frame& f, Op o, const Tilt& t, bool tone, Rect cut = kTiltCut) const;
     static bool trim_src(Op& o, Rect r, int dx);
     void slant(Frame& f, Op o, Rect r, double share, int w) const;
+    static double pull_pow(int y0, int y1, int line);
+    double pull_take(int64_t now) const;
+    double pull_give(int64_t from, int64_t now) const;
+    double pull_share(int y0, int y1, int64_t now) const;
+    int pull_off(int y0, int y1, int64_t now) const;
+    void pull_line(int y, int64_t now);
     void tilt_fill(Frame& f, const Op& o, Rect r, const Tilt& t, bool tone, Rect cut = kTiltCut) const;
     Op plain_op(int side, Rect at) const;
     bool comes() const { return running() && !sw_.on && !wipes(); }

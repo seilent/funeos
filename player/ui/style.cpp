@@ -1044,16 +1044,16 @@ void Style::prepare(int64_t now)
                          : !np_side(sides_[front_]) || whole_(lid, pl_[pl_of(lid)].ver);
         bool whole = late_.slot != tm_.to && whole_(id, v) && whole_(kStyArt, art_gen_) && lw;
         bool ready = !on_np || next_ready(tn, row_cell);
-        int rc = -1;
+        int rc = -1, song = on_np ? kCellNp : kCellHero;
         bool recent = !rm_.on || !rm_.linked || rm_.fade || recent_ready(rm_.to, rc);
-        bool art = recent && ready &&
-                   cover_ready(on_np ? kCellNp : kCellHero, on_np ? kCellHero : kCellAlbum,
-                               tn.valid && !tn.phone ? tn.track : kNone, true, cell);
+        bool art = cover_ready(song, on_np ? kCellHero : kCellAlbum, tn.valid && !tn.phone ? tn.track : kNone, true,
+                               cell);
+        art = recent && ready && (art || cover_none(cell, on_np));
         if (whole && !art) {
             tm_.held = cell;
             tm_.held_row = row_cell;
         }
-        if (whole && (art || waited(tm_.asked)) && art_copied(tm_.asked)) {
+        if (whole && (art || waited(tm_.asked)) && art_copied(tm_.asked, true)) {
             if (tm_.held > -2 && log_frames_on())
                 log_info("funeos: style move track waited %lld for cell %d id %u, row cell %d id %u, shown %d\n",
                          (long long)(now - tm_.asked), tm_.held, tm_.held < 0 ? kNone : cells_[tm_.held].id,
@@ -4470,6 +4470,17 @@ void Style::two_covers()
         return;
     move_.near = np == grow_from() ? song : album;
     move_.far = np == grow_from() ? album : song;
+}
+
+bool Style::cover_none(int cell, bool late) const
+{
+    if (cell < 0 || cells_[cell].owed || !cells_[cell].track || cells_[cell].key)
+        return false;
+    const Image* img = nullptr;
+    uint64_t key = 0;
+    int thumb = cell < kCellHero ? std_px(kNpArt) : cell >= kCellRow ? std_px(kGridTile) : std_px(tok::tileL);
+    CoverTile is = tiles_.cover(cells_[cell].id, thumb, false, img, key);
+    return is == CoverTile::None || (late && is == CoverTile::Wait);
 }
 
 bool Style::cover_ready(int c0, int c1, uint32_t id, bool track, int& cell, uint64_t photo) const
@@ -7961,7 +7972,7 @@ bool Style::next_ready(const Now& n, int& cell) const
         int c = -1;
         if (!row_song(n, k))
             continue;
-        if (!cover_ready(kCellNext, kCells, n.ahead[k].track, true, c)) {
+        if (!cover_ready(kCellNext, kCells, n.ahead[k].track, true, c) && !cover_none(c, false)) {
             cell = c >= 0 ? c : next_cell(n.ahead[k].track);
             return false;
         }

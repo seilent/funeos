@@ -559,7 +559,12 @@ App::App(Fonts& fonts, TileCache& tiles)
                 return backend_.layer_whole(id, v) ? v : backend_.layer_held(id);
             }
         });
-        style_.set_copied([this](uint16_t id) { return backend_.copy_rows(id) == 0; });
+        style_.set_copied([this](uint16_t id, uint32_t v) {
+            bool done = backend_.copy_rows(id) == 0;
+            if (!done && v)
+                backend_.master_copy(style_.src(), id, v);
+            return done;
+        });
         style_.set_page_paint([this](Canvas& c, PageId id, int edge) { shared_paint(c, id, edge); });
         style_.set_keys_draw(&over_src_, [this](Frame& f, uint16_t id, Rect r, int dx, int a, bool keys) {
             style_keys_draw(f, id, r, dx, a, keys);

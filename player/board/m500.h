@@ -186,6 +186,7 @@ constexpr std::array<const char*, 2> kBoostPolicies{"/sys/devices/system/cpu/cpu
                                                     "/sys/devices/system/cpu/cpufreq/policy4"};
 constexpr uint32_t kBoostKhz = 1516800;
 constexpr const char* kBoostWakeNode = "/dev/cpu_dma_latency";
+constexpr const char* kBoostPlaceNode = "/proc/sys/walt/sched_boost";
 constexpr const char* kGpuFloorNode = "/sys/class/devfreq/5900000.qcom,kgsl-3d0";
 constexpr uint64_t kGpuFloorHz = 785000000;
 constexpr uint64_t kGpuFloorRestHz = 320000000;

@@ -5115,6 +5115,7 @@ launch() {
         log_keep
         lp_undo
         cpu_floor
+        [ $fam != m500 ] || echo 0 2> /dev/null > "$r/proc/sys/walt/sched_boost" || say "scheduler boost not ended"
         gpu_floor
         [ $fam != ap80 ] && { [ $fam != mt8590 ] || [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; } && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"

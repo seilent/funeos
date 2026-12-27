@@ -127,6 +127,7 @@ trait kDriftKhz 0
 trait kBoostPolicies {"/sys/devices/system/cpu/cpufreq/policy0"}
 trait kBoostKhz 0
 trait kBoostWakeNode ""
+trait kBoostPlaceNode ""
 trait kGpuFloorNode ""
 trait kGpuFloorHz 0
 trait kGpuFloorRestHz 0

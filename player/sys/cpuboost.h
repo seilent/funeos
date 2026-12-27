@@ -45,10 +45,11 @@ private:
     void put_caps();
     void off();
     void awake(bool on);
+    void place(bool on);
 
     std::vector<Policy> pols_;
     bool on_ = false, held_ = false, start_hold_ = false, stuck_ = false, cap_stuck_ = false, wake_gone_ = false,
-         steady_ = false;
+         steady_ = false, placed_ = false, place_gone_ = false;
     int errors_ = 0, lead_ = 0, cap_ = 0, need_ = 0, wake_fd_ = -1;
     int64_t last_ = 0, cap_retry_ = 0, start_until_ = -1;
 };

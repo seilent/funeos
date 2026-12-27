@@ -374,6 +374,7 @@ cpurest() {
   for P in /sys/devices/system/cpu/cpufreq/policy*; do
     echo schedutil > $P/scaling_governor || log "cpu governor not set on ${P##*/}"
   done
+  echo 0 > /proc/sys/walt/sched_boost || log "scheduler boost not ended, work kept on the big cores"
   echo 0 > /sys/devices/system/cpu/qcom_lpm/parameters/sleep_disabled || log "cpu idle states not turned on"
   echo 0 > /proc/sys/kernel/sched_util_clamp_min_rt_default || log "cpu clock still raised for real time threads"
   echo 1000000 > /sys/devices/system/cpu/cpu0/rq-stats/def_timer_ms || log "run queue statistics timer not slowed"

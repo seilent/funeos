@@ -132,6 +132,7 @@ void CpuBoost::tick(int64_t now, bool drawing)
         }
         held_ = !on_;
         awake(on_);
+        place(on_);
         return;
     }
     if constexpr (board::kBoostMotionOnly)
@@ -155,6 +156,24 @@ void CpuBoost::off()
     }
     stuck_ = on_;
     awake(false);
+    place(false);
+}
+
+void CpuBoost::place(bool on)
+{
+    if constexpr (*board::kBoostPlaceNode != '\0') {
+        if (on == placed_ || place_gone_)
+            return;
+        int err = write_line(board::kBoostPlaceNode, on ? "1" : "0");
+        if (!err) {
+            placed_ = on;
+            return;
+        }
+        fprintf(stderr, "funeos: cpu boost: write %d to %s: %s, %s\n", (int)on, board::kBoostPlaceNode, strerror(err),
+                on ? "moves may start on a small core" : "work stays on the big cores");
+        place_gone_ = on;
+        errors_++;
+    }
 }
 
 void CpuBoost::awake(bool on)

@@ -122,6 +122,7 @@ trait kDriftKhz 0
 trait kBoostPolicies {}
 trait kBoostKhz 0
 trait kBoostWakeNode ""
+trait kBoostPlaceNode ""
 trait kGpuFloorNode ""
 trait kGpuFloorHz 0
 trait kGpuFloorRestHz 0

@@ -72,6 +72,7 @@ const char* const kFromFolder = "Select Use funeOS from a folder, then Retry.";
 const char* const kShotFolder = "C:\\Users\\username\\funeOS backup\\0123456789abcdef";
 const char* const kShotA30 = "C:\\Users\\username\\funeOS backup\\a30-0123456789abcdef0123456789abcdef";
 const char* const kShotDx160 = "C:\\Users\\username\\funeOS backup\\dx160-0123456789abcdef0123456789abcdef";
+const char* const kShotM500 = "C:\\Users\\username\\funeOS backup\\m500-0123456789abcdef0123456789abcdef";
 const char* const kStopsAfter = "Stopping after this step.";
 const char* const kNoWorker = "The installer did not start.";
 const char* const kDriverWait = "Waiting for the driver install to finish.";
@@ -1587,6 +1588,9 @@ bool shot_state(const std::string& name)
     std::string back = fill(kDX160BackInLoader, {upper_first(kRestoreIbasso)}) + saved_note;
     std::string lost = kA30StateFuneos + package + "\nThe log did not save (";
     std::string unsaved = "\\funeOS installer log 20261220-111500.txt did not write).";
+    std::string m500_folder = std::string("\n") + kFolderLine + kShotM500;
+    std::string long_m500 =
+        "C:\\Users\\funeos-shot-long-user-name\\funeOS backup\\m500-0123456789abcdef0123456789abcdef";
     Choices dx, dx_all;
     dx.dx160 = dx_all.dx160 = true;
     dx.folder = dx_all.folder = kShotDx160;
@@ -1883,6 +1887,43 @@ bool shot_state(const std::string& name)
          true},
         {"dx160-stop-bigset", Page::Stop, Gate::None, kDX160SetTooBig, "Nothing on the player was changed.", true,
          false, true},
+        {"m500-connect", Page::Connect, Gate::M500Adb, gate_text(Gate::M500Adb, {kM500EitherAdb}), ""},
+        {"m500-connect-key", Page::Restoring, Gate::M500Adb,
+         gate_text(Gate::M500Adb, {std::string(kM500EitherAdb) + kM500NextKey}), ""},
+        {"m500-driver", Page::Checks, Gate::Driver, kDriverLoader, ""},
+        {"m500-driver-connect", Page::Connect, Gate::Driver, kDriverLoader, ""},
+        {"m500-driver-restore", Page::Restoring, Gate::Driver, kDriverLoader, ""},
+        {"m500-erase", Page::Erase, Gate::None, std::string(kM500EraseAsk) + " " + ask_words(Ask::Erase), ""},
+        {"m500-writing", Page::Writing, Gate::Wait, fill(kM500Writing, {"1", "2"}), ""},
+        {"m500-copy", Page::Writing, Gate::Wait, fill(kM500Checking, {"12", "86"}), ""},
+        {"m500-confirm", Page::Confirm, Gate::None,
+         fill(kM500RestoreAsk, {"0123456789abcdef"}) + " " + fill(kDX160CopyBack, {long_m500 + "\\internal"}), ""},
+        {"m500-restoring", Page::Restoring, Gate::Wait, kM500Erasing, ""},
+        {"restore-m500", Page::Restore, Gate::None, "", "", false, false, false, {}, {Board::M500}},
+        {"m500-done", Page::Done, Gate::None, fill(kM500StartedRestart, {"v0.6.0"}),
+         kA30StateFuneos + m500_folder, true},
+        {"m500-done-hiby", Page::Done, Gate::None, kM500Restored, kM500StateHiby + m500_folder, true},
+        {"m500-stop-update", Page::Stop, Gate::None, kM500UpdateFirst, "Nothing on the player was changed.", true},
+        {"m500-stop-old", Page::Stop, Gate::None, fill(kM500TooOld, {"1.20"}), "Nothing on the player was changed.",
+         true},
+        {"m500-stop-files", Page::Stop, Gate::None, fill(kM500Unknown, {"v0.6.0"}),
+         "Nothing on the player was changed.", true},
+        {"m500-stop-loader", Page::Stop, Gate::None, std::string(kM500OldLoader) + " " + kM500FallBack,
+         kM500StatePart + m500_folder, true},
+        {"m500-stop-loader-restore", Page::Stop, Gate::None, std::string(kM500OldRestore) + " " + kM500FallBack,
+         "Nothing on the player was changed.", true},
+        {"m500-stop-refused", Page::Stop, Gate::None,
+         fill(kM500RefusedCut, {kM500WritingFuneos, "Flashing is not allowed", kRestoreHiby}),
+         kM500StateWritten + m500_folder, true},
+        {"m500-stop-usb", Page::Stop, Gate::None,
+         fill(kM500UsbCut, {"the write of init_boot_a", "usb error no device", kRestoreHiby}),
+         kM500StateWritten + m500_folder, true},
+        {"m500-stop-apply", Page::Stop, Gate::None, fill(kM500ApplyRetry, {kM500WhyTries, kRerun, kRestoreHiby}),
+         kM500StatePart + m500_folder, true},
+        {"m500-stop-start", Page::Stop, Gate::None, fill(kM500NoStart, {kRestoreHiby}),
+         kM500StatePart + m500_folder, true},
+        {"m500-stop-confirm", Page::Stop, Gate::None, fill(kM500SeqUnread, {kRerun}), kM500StateCopied + m500_folder,
+         true},
     };
     for (const Shot& s : shots) {
         if (name != s.name)

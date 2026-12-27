@@ -275,6 +275,8 @@ bool take(int s, int wait_ms, std::string& out)
     pollfd p{s, POLLIN, 0};
     int pr = poll(&p, 1, wait_ms);
     ssize_t n = pr == 1 ? recv(s, g_buf, sizeof g_buf, MSG_TRUNC | MSG_DONTWAIT) : -1;
+    if (pr == 1 && n < 0 && errno == ECONNRESET)
+        n = recv(s, g_buf, sizeof g_buf, MSG_TRUNC | MSG_DONTWAIT);
     if (n <= 0) {
         fprintf(stderr, "funeos-devctl: no reply from %s\n", g_sock.c_str());
         return false;

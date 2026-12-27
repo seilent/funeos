@@ -15,7 +15,98 @@ patches=(
     0013-mm-set-no-page-block-aside-when-one-is-most-of-a-zone.patch
     0015-ALSA-pcm-705600-Hz-as-on-the-vendor-kernel.patch
     0018-usb-gadget-uac-sa-safety.patch
+    0022-usb-dwc2-IN-NAK-interrupt-only-while-isoc-IN-waits.patch
+    0023-usb-dwc2-new-quirk-ep-out-aligned-size.patch
     0027-usb-dwc2-new-ctrl-buff-holds-back-to-back-setups.patch
+    0028-usb-dwc2-new-parses-the-newest-of-back-to-back-setups.patch
+    0029-usb-dwc2-new-reads-a-setup-in-the-status-stage.patch
+    0030-Bluetooth-Prevent-stack-info-leak-from-the-EFS-element.patch
+    0031-Bluetooth-Check-L2CAP-option-sizes-returned-from-l2cap_get_conf_opt.patch
+    0032-Bluetooth-Verify-that-l2cap_get_conf_opt-provides-large-enough-buffer.patch
+    0033-Bluetooth-L2CAP-Fix-attempting-to-access-uninitialized-memory.patch
+    0034-Bluetooth-L2CAP-Fix-u8-overflow.patch
+    0035-Bluetooth-L2CAP-Introduce-proper-defines-for-PSM-ranges.patch
+    0036-Bluetooth-L2CAP-Fix-accepting-connection-request-for-invalid-SPSM.patch
+    0037-Bluetooth-L2CAP-Fix-l2cap_global_chan_by_psm.patch
+    0038-locking-atomic-kref-Add-kref_read.patch
+    0039-Bluetooth-L2CAP-Fix-use-after-free-caused-by-l2cap_chan_put.patch
+    0040-Bluetooth-rfcomm-Fix-null-ptr-deref-in-rfcomm_check_security.patch
+    0041-Bluetooth-Align-minimum-encryption-key-size-for-LE-and-BR-EDR-connections.patch
+    0042-Bluetooth-Enforce-key-size-of-16-bytes-on-FIPS-level.patch
+    0043-Bluetooth-l2cap-Check-encryption-key-size-on-incoming-connection.patch
+    0044-Bluetooth-L2CAP-Fix-not-checking-l2cap_chan-security-level.patch
+    0045-Bluetooth-L2CAP-Fix-missing-key-size-check-for-L2CAP_LE_CONN_REQ.patch
+    0046-Bluetooth-Check-state-in-l2cap_disconnect_rsp.patch
+    0047-Bluetooth-L2CAP-Validate-L2CAP_INFO_RSP-payload-length-before-access.patch
+    0048-Bluetooth-L2CAP-validate-connectionless-PSM-length.patch
+    0049-Bluetooth-L2CAP-validate-option-length-before-reading-conf-opt-value.patch
+    0050-Bluetooth-L2CAP-Fix-user-after-free.patch
+    0051-Bluetooth-l2cap-fix-null-ptr-deref-in-l2cap_chan_timeout.patch
+    0052-Bluetooth-RFCOMM-validate-skb-length-in-rfcomm_recv_frame.patch
+    0053-Bluetooth-RFCOMM-Reject-short-EA-0-frames-in-rfcomm_recv_frame.patch
+    0054-Bluetooth-Reject-connection-with-the-device-which-has-same-BD_ADDR.patch
+    0055-Bluetooth-hci_event-Ignore-NULL-link-key.patch
+    0056-Bluetooth-Fix-refcount-use-after-free-issue.patch
+    0057-Bluetooth-prefetch-channel-before-killing-sock.patch
+    0058-Bluetooth-Only-mark-socket-zapped-after-unlocking.patch
+    0059-Bluetooth-fix-use-after-free-error-in-lock_sock_nested.patch
+    0060-Bluetooth-L2CAP-Fix-use-after-free-in-l2cap_disconnect_req-rsp.patch
+    0061-Bluetooth-L2CAP-fix-bad-unlock-balance-in-l2cap_disconnect_rsp.patch
+    0062-Bluetooth-Fix-l2cap_disconnect_req-deadlock.patch
+    0063-Bluetooth-L2CAP-Fix-use-after-free.patch
+    0064-Bluetooth-fix-kernel-oops-in-store_pending_adv_report.patch
+    0065-Bluetooth-SMP-Fail-if-remote-and-local-public-keys-are-identical.patch
+    0066-Bluetooth-SMP-derive-legacy-responder-STK-authentication-from-MITM-state.patch
+    0067-Bluetooth-SMP-force-responder-MITM-requirements-before-building-the-pairing-response.patch
+    0068-Bluetooth-L2CAP-Reject-signalling-responses-in-invalid-states.patch
+    0069-Bluetooth-L2CAP-Only-accept-connection-responses-to-outstanding-requests.patch
+    0070-Bluetooth-L2CAP-Fix-potential-user-after-free.patch
+    0072-Bluetooth-RFCOMM-validate-skb-length-in-MCC-handlers.patch
+    0073-Bluetooth-hci_event-Align-BR-EDR-JUST_WORKS-paring-with-LE.patch
+    0074-Bluetooth-L2CAP-validate-frame-length-before-control-and-FCS-access.patch
+    0075-Bluetooth-L2CAP-Reject-mode-changes-on-connected-channels.patch
+    0076-Bluetooth-L2CAP-Fix-ERTM-re-init-and-zero-pdu_len-infinite-loop.patch
+    0077-Bluetooth-L2CAP-Do-not-accept-a-deferred-channel-before-its-security-check.patch
+    0078-Bluetooth-L2CAP-Keep-a-channel-pending-on-a-security-confirm-without-authentication.patch
+    0079-Bluetooth-RFCOMM-Keep-a-channel-pending-on-a-security-confirm-without-authentication.patch
+    0080-Bluetooth-Consolidate-encryption-handling-in-hci_encrypt_cfm.patch
+    0081-Bluetooth-Fix-update-of-connection-state-in-hci_encrypt_cfm.patch
+    0082-Bluetooth-Disconnect-if-E0-is-used-for-Level-4.patch
+    0083-Bluetooth-MGMT-Fix-not-checking-if-BT_HS-is-enabled.patch
+    0084-Bluetooth-MGMT-Fix-misplaced-BT_HS-check.patch
+    0085-Bluetooth-L2CAP-Refuse-channel-move-commands-without-the-A2MP-channel.patch
+    0086-Bluetooth-Refuse-a-pairing-the-peer-starts-while-not-bondable.patch
+    0087-Bluetooth-serialize-accept_q-access.patch
+    0088-Bluetooth-switch-to-lock_sock-in-RFCOMM.patch
+    0089-Bluetooth-fix-UAF-in-l2cap_sock_cleanup_listen-vs-l2cap_conn_del.patch
+    0090-Bluetooth-L2CAP-Fix-UAF-in-channel-timeout-by-holding-conn-ref.patch
+    0091-Bluetooth-L2CAP-reject-accept-queue-add-unless-BT_LISTEN.patch
+    0092-Bluetooth-L2CAP-Hold-the-listener-while-notifying-child-teardown.patch
+    0093-Bluetooth-RFCOMM-Validate-MTU-in-rfcomm_apply_pn-to-prevent-infinite-loop.patch
+    0094-Bluetooth-RFCOMM-take-rfcomm_mutex-for-the-deferred-setup-accept.patch
+    0095-Bluetooth-RFCOMM-Fix-slab-use-after-free-in-rfcomm_dev_add.patch
+    0096-Bluetooth-RFCOMM-free-the-skb-when-the-DLC-has-no-owner.patch
+    0097-Bluetooth-L2CAP-refuse-__l2cap_chan_add-if-chan-already-has-conn.patch
+    0098-Bluetooth-L2CAP-Keep-recvmsg-from-resuming-a-closed-channel.patch
+    0099-Bluetooth-L2CAP-access-chan-conn-safely-in-get-setsockopt.patch
+    0100-Bluetooth-RFCOMM-Fix-session-UAF-in-set_termios.patch
+    0101-Bluetooth-RFCOMM-serialize-security-confirmation-handling.patch
+    0102-bluetooth-l2cap-sync-sock-recv-cb-and-release.patch
+    0103-Bluetooth-L2CAP-take-the-channel-lock-in-l2cap_sock_listen.patch
+    0104-Bluetooth-L2CAP-Fix-deadlock.patch
+    0105-Bluetooth-L2CAP-do-not-leave-dangling-sk-pointer-on-error-in-l2cap_sock_create.patch
+    0106-Bluetooth-L2CAP-Reject-invalid-TxWindow-in-configuration-requests.patch
+    0107-Bluetooth-L2CAP-Use-default-TxWindow-for-zero-socket-option.patch
+    0108-Bluetooth-L2CAP-reject-BR-EDR-signaling-packets-over-MTUsig.patch
+    0109-Bluetooth-L2CAP-Fix-use-after-free-in-l2cap_sock_ready_cb.patch
+    0110-Bluetooth-L2CAP-refuse-listen-after-shutdown.patch
+    0111-Bluetooth-L2CAP-refuse-connect-after-shutdown-or-listen.patch
+    0112-Bluetooth-L2CAP-check-the-socket-in-set_shutdown-and-suspend-callbacks.patch
+    0113-Bluetooth-L2CAP-recheck-the-channel-s-connection-in-shutdown.patch
+    0114-usb-gadget-f_ncm-bounds-checks.patch
+    0115-usb-gadget-u_ether-port_usb-under-lock.patch
+    0116-Bluetooth-L2CAP-Fix-L2CAP-MTU-negotiation.patch
+    0117-usb-dwc2-OUT-token-interrupt-only-while-isoc-OUT-is-active.patch
     0118-exfat-free-an-inode-after-an-RCU-grace-period.patch
     0119-tcp-limit-payload-size-of-sacked-skbs.patch
     0120-tcp-tcp_fragment-should-apply-sane-memory-limits.patch
@@ -35,8 +126,11 @@ patches=(
     ap80-progress.patch
     ap80-usbphy.patch
     ap80-axp.patch
+    ap80-axphost.patch
+    ap80-usbhost.patch
     ap80-gauge.patch
     ap80-jack.patch
+    ap80-btpower.patch
     ap80-rtc.patch
     ap80-fb.patch
     ap80-pwm.patch

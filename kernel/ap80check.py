@@ -116,6 +116,11 @@ def config(path, level):
         "CONFIG_AP80_RESET": "y", "CONFIG_AP80_USBPHY": "y", "CONFIG_BUILTIN_DTB": "y", "CONFIG_DT_AP80": "y",
         "CONFIG_AP80_AXP": "y", "CONFIG_BATTERY_AP80": "y", "CONFIG_SWITCH_AP80_JACK": "y",
         "CONFIG_RTC_DRV_AP80": "y", "CONFIG_RTC_HCTOSYS": "y", "CONFIG_NLS_CODEPAGE_936": "y",
+        "CONFIG_USB_DWC2_NEW_DUAL_ROLE": "y", "CONFIG_USB_DWC2_NEW_EXT_VBUS_DETECT": "y", "CONFIG_AP80_USB_HOST": "y",
+        "CONFIG_USB_CONFIGFS_F_FS": "y", "CONFIG_USB_CONFIGFS_MASS_STORAGE": "y", "CONFIG_USB_CONFIGFS_F_UAC_SA": "y",
+        "CONFIG_USB_CONFIGFS_NCM": "y", "CONFIG_SND_USB_AUDIO": "y", "CONFIG_RFKILL": "y", "CONFIG_BT_BREDR": "y",
+        "CONFIG_BT_RFCOMM": "y", "CONFIG_BT_HCIUART_H4": "y", "CONFIG_BT_AP80_POWER": "y",
+        "CONFIG_SERIAL_INGENIC_LARGE_BAUDRATE": "y", "CONFIG_INPUT_UINPUT": "y",
     }
     for k, v in need.items():
         if c.get(k) != v:
@@ -123,7 +128,7 @@ def config(path, level):
     for k in ("CONFIG_CMDLINE_OVERRIDE", "CONFIG_MTD_UBI_FASTMAP", "CONFIG_RTC_SYSTOHC", "CONFIG_INGENIC_EFUSE_V1",
               "CONFIG_INGENIC_SFCNAND_FMW", "CONFIG_FLASH_RESERVED_PART", "CONFIG_MTD_NAND_ECC_BCH",
               "CONFIG_MTD_PARTITIONED_MASTER", "CONFIG_REGULATOR", "CONFIG_BATTERY_CW2015", "CONFIG_SWITCH_GPIO",
-              "CONFIG_I2C_CHARDEV"):
+              "CONFIG_I2C_CHARDEV", "CONFIG_USB_DWC2", "CONFIG_USB_DWC2_NEW_EXT_ID_PIN", "CONFIG_BT_HS"):
         if k in c:
             fail("%s must be off" % k)
     rtc = [k for k in c if k.startswith("CONFIG_RTC_DRV_") and k != "CONFIG_RTC_DRV_AP80"]
@@ -190,10 +195,20 @@ def dtb(path):
         if not m:
             fail("no %s node in the DTB" % name)
         return m.group(1)
+
+    def cells(name, prop):
+        m = re.search(r"\n\t*%s = <([^>]*)>;" % re.escape(prop), node(name))
+        return [int(x, 16) for x in m.group(1).split()] if m else []
+
+    def gpio(name, prop, bank, pin, low):
+        have, want = cells(name, prop), cells(bank, "phandle") + [pin, low, 0]
+        if have != want:
+            fail("%s %s is %s, want %s for %s %d" % (name, prop, have, want, bank, pin))
     if 'status = "disabled";' not in node("efuse@0x13540000"):
         fail("efuse@0x13540000 not disabled")
     for n, want in (("rtc@0x10003000", "hidizs,ap80-rtc"), ("pmic@34", "hidizs,ap80-axp192"),
-                    ("gauge@62", "hidizs,ap80-cw2015"), ("headset-jack", "hidizs,ap80-jack")):
+                    ("gauge@62", "hidizs,ap80-cw2015"), ("headset-jack", "hidizs,ap80-jack"),
+                    ("bluetooth-power", "hidizs,ap80-bt")):
         if 'compatible = "%s";' % want not in node(n) or 'status = "disabled";' in node(n):
             fail("%s is not %s or is disabled" % (n, want))
     if len(re.findall(r"\n\t*pmic@", s)) != 1 or len(re.findall(r"\breg = <0x34>;", s)) != 1:
@@ -214,9 +229,19 @@ def dtb(path):
         fail("msc0 wants removal-dontcare and no cd gpio")
     if "voltage-ranges = <0xce4 0xd48>;" not in msc0 or "max-frequency = <0x28df2b6>;" not in msc0:
         fail("msc0 wants voltage-ranges 3300 3400 and max-frequency 42857142 as on 3.10")
+    if 'dr_mode = "otg";' not in otg or "external-id-pin;" in otg:
+        fail("otg_new wants dr_mode otg and no external-id-pin")
     phy = node("otg_new_phy")
-    if "ingenic,vbus-dete-gpio" not in phy or "ingenic,id-dete-gpio" in phy:
-        fail("otg_new_phy wants vbus-dete and no id-dete")
+    for want in ("external-vbus-detect;", "disable-sw-switch-id;"):
+        if want not in phy:
+            fail("otg_new_phy has no " + want)
+    gpio("otg_new_phy", "ingenic,vbus-dete-gpio", "gpa", 17, 0)
+    gpio("otg_new_phy", "ingenic,id-dete-gpio", "gpd", 2, 1)
+    gpio("otg_new_phy", "ingenic,drvvbus-gpio", "gpb", 25, 0)
+    gpio("bluetooth-power", "hidizs,supply-gpio", "gpd", 4, 0)
+    gpio("bluetooth-power", "hidizs,reset-gpio", "gpc", 19, 0)
+    if 'status = "okay";' not in node("serial@0x10030000"):
+        fail("serial@0x10030000, the Bluetooth chip's port, is not on")
 
 
 def main():
@@ -237,7 +262,8 @@ def main():
     print("check: cmdline " + line)
     print("check: uImage %d bytes of %d, none at 0x%x, %s, CRCs ok" % (len(image), UIMAGE_MAX, LOAD, name))
     print("check: head WDT arm %d s at head 0x%x to 0x%x, RTCCLK / 1024" % (secs, start, end))
-    print("check: dtb efuse disabled, our rtc, pmic, gauge and jack, tcu clocks, watchdog node, otg gate_otg clock, phy vbus gpio and no id gpio, msc0 dontcare")
+    print("check: dtb efuse disabled, our rtc, pmic, gauge, jack and Bluetooth power, tcu clocks, watchdog node, otg gate_otg clock, "
+          "otg by PA17, PD2 and PB25, uart0 on, msc0 dontcare")
 
 
 main()

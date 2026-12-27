@@ -104,6 +104,15 @@
 		compatible = "hidizs,ap80-jack";
 	};
 
+	bluetooth-power {
+		compatible = "hidizs,ap80-bt";
+		pinctrl-names = "default", "clock";
+		pinctrl-0 = <&rtc32k_disable>;
+		pinctrl-1 = <&rtc32k_enable>;
+		hidizs,supply-gpio = <&gpd 4 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
+		hidizs,reset-gpio = <&gpc 19 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
+	};
+
 	ingenic-ap80 {
 		compatible = "hidizs,ap80-sound";
 		hidizs,cpu-dai = <&i2s>;
@@ -152,6 +161,12 @@
 
 &efuse {
 	status = "disabled";
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pc_fc>;
+	status = "okay";
 };
 
 &uart2 {
@@ -241,6 +256,9 @@
 &otg_new_phy {
 	status = "okay";
 	ingenic,vbus-dete-gpio = <&gpa 17 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
+	ingenic,id-dete-gpio = <&gpd 2 GPIO_ACTIVE_LOW INGENIC_GPIO_NOBIAS>;
+	ingenic,drvvbus-gpio = <&gpb 25 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
+	disable-sw-switch-id;
 };
 
 &otg_new {
@@ -250,7 +268,7 @@
 	g-rx-fifo-size = <541>;
 	g-np-tx-fifo-size = <256>;
 	g-tx-fifo-size = <256 256 256 256 256 256 256 256>;
-	dr_mode = "peripheral";
+	dr_mode = "otg";
 };
 
 &aic {

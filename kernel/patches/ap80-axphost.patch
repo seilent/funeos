@@ -1,0 +1,292 @@
+Subject: power: ap80: charger off while the USB port gives 5 V out
+
+diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
+--- a/drivers/power/ap80_axp.c
++++ b/drivers/power/ap80_axp.c
+@@ -42,6 +42,8 @@
+ #define AXP_OFF			0x32
+ #define AXP_OFF_CUT		BIT(7)
+ #define AXP_CHARGER		0x33
++#define AXP_CHARGER_ON		BIT(7)
++#define AXP_CHARGER_SETTING	0x7f
+ #define AXP_CHARGER_STEP	0x0f
+ #define AXP_CHARGER_450MA	0x04
+ #define AXP_CHARGER_780MA	0x08
+@@ -78,6 +80,8 @@
+ #define AXP_READ_TRIES		3
+ #define AXP_IRQ_ROUNDS		10
+ #define AXP_IRQ_LATER_MS	5000
++#define AXP_CHARGER_TRIES	5
++#define AXP_CHARGER_LATER_MS	5000
+ #define AXP_OFF_TRIES		5
+ 
+ #define AXP_RULE_ANY		BIT(0)
+@@ -92,7 +96,9 @@ struct ap80_axp {
+ 	struct power_supply *usb;
+ 	struct power_supply *battery;
+ 	struct delayed_work irq_work;
++	struct delayed_work charger_work;
+ 	unsigned int select;
++	bool host;
+ 	bool charged;
+ 	bool power_off;
+ };
+@@ -118,6 +124,8 @@ static const struct ap80_axp_rule ap80_a
+ 	{ AXP_VBUS, AXP_VBUS_MASK, 1, { AXP_VBUS_500MA } },
+ 	{ AXP_OFF, AXP_OFF_CUT, 1, { AXP_OFF_CUT }, AXP_RULE_POWER_OFF | AXP_RULE_PLAIN },
+ 	{ AXP_CHARGER, 0xff, 4, { 0xc8, 0xc4, 0x88, 0x84 } },
++	{ AXP_CHARGER, AXP_CHARGER_SETTING, 4, { 0x48, 0x44, 0x08, 0x04 } },
++	{ AXP_CHARGER, AXP_CHARGER_ON, 1, { 0x00 } },
+ 	{ AXP_IRQ_ON, 0xff, 2, { 0x00, 0x6c } },
+ 	{ AXP_IRQ_ON + 1, 0xff, 2, { 0x00, 0xcc } },
+ 	{ AXP_IRQ_ON + 2, 0xff, 2, { 0x00, 0x03 } },
+@@ -212,7 +220,13 @@ static const struct ap80_axp_rule *ap80_
+ {
+ 	int i, j;
+ 
+-	if (ap80_axp_refused(reg) || (reg == AXP_CHARGER && charger && val != charger))
++	if (ap80_axp_refused(reg))
++		return NULL;
++	if (reg == AXP_CHARGER && charger && mask != AXP_CHARGER_ON && val != (charger & mask))
++		return NULL;
++	if (reg == AXP_CHARGER && axp->host && (val & AXP_CHARGER_ON))
++		return NULL;
++	if (reg == AXP_CHARGER && !axp->host && mask == AXP_CHARGER_ON)
+ 		return NULL;
+ 	for (i = 0; i < ARRAY_SIZE(ap80_axp_rules); i++) {
+ 		const struct ap80_axp_rule *rule = &ap80_axp_rules[i];
+@@ -283,21 +297,79 @@ static int ap80_axp_run(struct ap80_axp
+ 	return ret;
+ }
+ 
+-static int ap80_axp_charger_start(struct ap80_axp *axp)
++static int ap80_axp_charger_on(struct ap80_axp *axp)
+ {
+-	int val;
++	int i, val, ret = 0;
+ 
+-	mutex_lock(&axp->lock);
+-	val = ap80_axp_read_same(axp, AXP_CHARGER);
+-	if (val >= 0) {
+-		if (charger)
+-			val = charger;
+-		else if (!ap80_axp_find(axp, AXP_CHARGER, 0xff, val))
+-			val = AXP_CHARGER_STOCK;
+-		val = ap80_axp_update(axp, AXP_CHARGER, 0xff, val);
++	for (i = 1; i <= AXP_CHARGER_TRIES; i++) {
++		if (i > 1)
++			msleep(20);
++		ret = ap80_axp_read_same(axp, AXP_CHARGER);
++		if (ret >= 0) {
++			val = charger ? charger : ret | AXP_CHARGER_ON;
++			if (!ap80_axp_find(axp, AXP_CHARGER, 0xff, val))
++				val = AXP_CHARGER_STOCK;
++			ret = ap80_axp_update(axp, AXP_CHARGER, 0xff, val);
++		}
++		if (ret >= 0)
++			return ret;
++		dev_err(&axp->client->dev, "charger not on, try %d: %d\n", i, ret);
++	}
++	return ret;
++}
++
++static int ap80_axp_charger_off(struct ap80_axp *axp)
++{
++	int i, ret = 0;
++
++	for (i = 1; i <= AXP_CHARGER_TRIES; i++) {
++		if (i > 1)
++			msleep(20);
++		ret = ap80_axp_read_same(axp, AXP_CHARGER);
++		if (ret >= 0) {
++			if (ap80_axp_find(axp, AXP_CHARGER, AXP_CHARGER_SETTING, ret & AXP_CHARGER_SETTING))
++				ret = ap80_axp_update(axp, AXP_CHARGER, AXP_CHARGER_ON, 0);
++			else
++				ret = -EIO;
++		}
++		if (ret >= 0)
++			return ret;
++		dev_err(&axp->client->dev, "charger not off, try %d: %d\n", i, ret);
+ 	}
++	return ret;
++}
++
++static int ap80_axp_charger_back(struct ap80_axp *axp)
++{
++	int ret;
++
++	mutex_lock(&axp->lock);
++	ret = axp->host ? 0 : ap80_axp_charger_on(axp);
+ 	mutex_unlock(&axp->lock);
+-	return val;
++	if (ret < 0)
++		schedule_delayed_work(&axp->charger_work, msecs_to_jiffies(AXP_CHARGER_LATER_MS));
++	return ret;
++}
++
++static void ap80_axp_charger_work(struct work_struct *work)
++{
++	ap80_axp_charger_back(container_of(to_delayed_work(work), struct ap80_axp, charger_work));
++}
++
++static int ap80_axp_charger_start(struct ap80_axp *axp)
++{
++	if (charger && !ap80_axp_find(axp, AXP_CHARGER, 0xff, charger)) {
++		dev_err(&axp->client->dev, "charger=%02x is no charger value, not used\n", charger);
++		charger = 0;
++	}
++	return ap80_axp_charger_back(axp);
++}
++
++static int ap80_axp_charger_set(struct ap80_axp *axp, u8 val)
++{
++	if (axp->host)
++		return ap80_axp_update(axp, AXP_CHARGER, AXP_CHARGER_SETTING, val & AXP_CHARGER_SETTING);
++	return ap80_axp_update(axp, AXP_CHARGER, 0xff, val | AXP_CHARGER_ON);
+ }
+ 
+ static int ap80_axp_adc(struct ap80_axp *axp, u8 reg, int low)
+@@ -349,10 +421,45 @@ int ap80_axp_cable(void)
+ 
+ 	if (!ap80_axp)
+ 		return -ENODEV;
++	if (READ_ONCE(ap80_axp->host))
++		return 0;
+ 	ret = ap80_axp_read(ap80_axp, AXP_INPUT);
+ 	return ret < 0 ? ret : !!(ret & (AXP_INPUT_AC_ONLINE | AXP_INPUT_USB_ONLINE));
+ }
+ 
++int ap80_axp_input_mv(void)
++{
++	int ret;
++
++	if (!ap80_axp)
++		return -ENODEV;
++	ret = max(ap80_axp_adc(ap80_axp, AXP_AC_VOLTAGE, 4), ap80_axp_adc(ap80_axp, AXP_USB_VOLTAGE, 4));
++	return ret < 0 ? ret : ret * 1700 / 1000;
++}
++
++int ap80_axp_host(bool on)
++{
++	struct ap80_axp *axp = ap80_axp;
++	int ret;
++
++	if (!axp || IS_ERR_OR_NULL(axp->battery))
++		return -ENODEV;
++	mutex_lock(&axp->lock);
++	WRITE_ONCE(axp->host, on);
++	ret = on ? ap80_axp_charger_off(axp) : 0;
++	if (ret < 0)
++		WRITE_ONCE(axp->host, false);
++	mutex_unlock(&axp->lock);
++	if (ret < 0)
++		ap80_axp_charger_back(axp);
++	else if (!on)
++		ret = ap80_axp_charger_back(axp);
++	power_supply_changed(axp->ac);
++	power_supply_changed(axp->usb);
++	power_supply_changed(axp->battery);
++	return ret < 0 ? ret : 0;
++}
++
+ static int ap80_axp_input_get(struct power_supply *psy, enum power_supply_property psp,
+ 			      union power_supply_propval *val)
+ {
+@@ -364,12 +471,12 @@ static int ap80_axp_input_get(struct pow
+ 	case POWER_SUPPLY_PROP_PRESENT:
+ 		ret = ap80_axp_read(axp, AXP_INPUT);
+ 		if (ret >= 0)
+-			val->intval = !!(ret & (ac ? AXP_INPUT_AC_PRESENT : AXP_INPUT_USB_PRESENT));
++			val->intval = !axp->host && (ret & (ac ? AXP_INPUT_AC_PRESENT : AXP_INPUT_USB_PRESENT));
+ 		break;
+ 	case POWER_SUPPLY_PROP_ONLINE:
+ 		ret = ap80_axp_read(axp, AXP_INPUT);
+ 		if (ret >= 0)
+-			val->intval = !!(ret & (ac ? AXP_INPUT_AC_ONLINE : AXP_INPUT_USB_ONLINE));
++			val->intval = !axp->host && (ret & (ac ? AXP_INPUT_AC_ONLINE : AXP_INPUT_USB_ONLINE));
+ 		break;
+ 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+ 		ret = ap80_axp_adc(axp, ac ? AXP_AC_VOLTAGE : AXP_USB_VOLTAGE, 4);
+@@ -393,7 +500,7 @@ static int ap80_axp_status(struct ap80_a
+ 		return input < 0 ? input : charge;
+ 	if (!(charge & AXP_CHARGE_BATTERY))
+ 		return POWER_SUPPLY_STATUS_UNKNOWN;
+-	if (!(input & (AXP_INPUT_AC_ONLINE | AXP_INPUT_USB_ONLINE)))
++	if (axp->host || !(input & (AXP_INPUT_AC_ONLINE | AXP_INPUT_USB_ONLINE)))
+ 		return POWER_SUPPLY_STATUS_DISCHARGING;
+ 	if (charge & AXP_CHARGE_ACTIVE)
+ 		return POWER_SUPPLY_STATUS_CHARGING;
+@@ -512,7 +619,7 @@ static ssize_t chgmillicur_store(struct
+ 	mutex_lock(&axp->lock);
+ 	val = ap80_axp_read_same(axp, AXP_CHARGER);
+ 	if (val >= 0)
+-		val = ap80_axp_update(axp, AXP_CHARGER, 0xff, (val & ~AXP_CHARGER_STEP) | step);
++		val = ap80_axp_charger_set(axp, (val & ~AXP_CHARGER_STEP) | step);
+ 	mutex_unlock(&axp->lock);
+ 	return val < 0 ? val : count;
+ }
+@@ -542,9 +649,10 @@ static ssize_t axpreg_store(struct class
+ 	mutex_lock(&axp->lock);
+ 	if (val <= 0xff) {
+ 		axp->select = val;
+-	} else if (val >> 8 == AXP_CHARGER && ap80_axp_find(axp, AXP_CHARGER, 0xff, val & 0xff)) {
++	} else if (val >> 8 == AXP_CHARGER && (axp->host || (val & AXP_CHARGER_ON)) &&
++		   ap80_axp_find(axp, AXP_CHARGER, AXP_CHARGER_SETTING, val & AXP_CHARGER_SETTING)) {
+ 		axp->select = AXP_CHARGER;
+-		ret = ap80_axp_update(axp, AXP_CHARGER, 0xff, val & 0xff);
++		ret = ap80_axp_charger_set(axp, val & 0xff);
+ 	} else {
+ 		ret = -EINVAL;
+ 	}
+@@ -654,6 +762,8 @@ static void ap80_axp_power_off(void)
+ 	int i, ret;
+ 
+ 	mutex_lock(&axp->lock);
++	WRITE_ONCE(axp->host, false);
++	ap80_axp_charger_on(axp);
+ 	axp->power_off = true;
+ 	for (i = 1; i <= AXP_OFF_TRIES; i++) {
+ 		ap80_axp_update(axp, AXP_WAKE, AXP_WAKE_IRQ, 0);
+@@ -739,6 +849,8 @@ static int ap80_axp_probe(struct i2c_cli
+ 	axp->client = client;
+ 	mutex_init(&axp->lock);
+ 	INIT_DELAYED_WORK(&axp->irq_work, ap80_axp_irq_work);
++	INIT_DELAYED_WORK(&axp->charger_work, ap80_axp_charger_work);
++	i2c_set_clientdata(client, axp);
+ 
+ 	ret = ap80_axp_read(axp, AXP_ID);
+ 	if (ret != AXP_ID_AXP192) {
+@@ -767,6 +879,14 @@ static int ap80_axp_probe(struct i2c_cli
+ 	return 0;
+ }
+ 
++static void ap80_axp_shutdown(struct i2c_client *client)
++{
++	struct ap80_axp *axp = i2c_get_clientdata(client);
++
++	cancel_delayed_work_sync(&axp->charger_work);
++	ap80_axp_charger_back(axp);
++}
++
+ static const struct i2c_device_id ap80_axp_id[] = {
+ 	{ "ap80-axp192", 0 },
+ 	{ }
+@@ -779,6 +899,7 @@ static const struct of_device_id ap80_ax
+ 
+ static struct i2c_driver ap80_axp_driver = {
+ 	.probe = ap80_axp_probe,
++	.shutdown = ap80_axp_shutdown,
+ 	.id_table = ap80_axp_id,
+ 	.driver = {
+ 		.name = "ap80-axp192",
+diff --git a/include/linux/power/ap80-axp.h b/include/linux/power/ap80-axp.h
+--- a/include/linux/power/ap80-axp.h
++++ b/include/linux/power/ap80-axp.h
+@@ -11,5 +11,7 @@
+ int ap80_axp_touch(bool on);
+ int ap80_axp_jack(void);
+ int ap80_axp_cable(void);
++int ap80_axp_host(bool on);
++int ap80_axp_input_mv(void);
+ 
+ #endif

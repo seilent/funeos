@@ -1,0 +1,172 @@
+Subject: Bluetooth: ap80: supply, reset and 32 kHz clock of the CSR8811 behind rfkill
+
+diff --git a/drivers/bluetooth/Kconfig b/drivers/bluetooth/Kconfig
+--- a/drivers/bluetooth/Kconfig
++++ b/drivers/bluetooth/Kconfig
+@@ -180,6 +180,10 @@ config BT_HCIUART_QCA
+ 
+ 	  Say Y here to compile support for QCA protocol.
+ 
++config BT_AP80_POWER
++	bool "Hidizs AP80 Bluetooth chip power"
++	depends on RFKILL && GPIOLIB && OF && PINCTRL && SOC_X1000
++
+ config BT_HCIBCM203X
+ 	tristate "HCI BCM203x USB driver"
+ 	depends on USB
+diff --git a/drivers/bluetooth/Makefile b/drivers/bluetooth/Makefile
+--- a/drivers/bluetooth/Makefile
++++ b/drivers/bluetooth/Makefile
+@@ -5,6 +5,7 @@
+ obj-$(CONFIG_BT_HCIUART_RTKH5) += hci_rtk_h5.o
+ obj-$(CONFIG_BT_HCIUART_RTKH5) += rtk_coex.o
+ 
++obj-$(CONFIG_BT_AP80_POWER)	+= ap80_btpower.o
+ obj-$(CONFIG_BT_HCIVHCI)	+= hci_vhci.o
+ obj-$(CONFIG_BT_HCIUART)	+= hci_uart.o
+ obj-$(CONFIG_BT_HCIBCM203X)	+= bcm203x.o
+diff --git a/drivers/bluetooth/ap80_btpower.c b/drivers/bluetooth/ap80_btpower.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/bluetooth/ap80_btpower.c
+@@ -0,0 +1,140 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2026 seilent
++ */
++
++#include <linux/delay.h>
++#include <linux/err.h>
++#include <linux/gpio.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/of_gpio.h>
++#include <linux/pinctrl/consumer.h>
++#include <linux/platform_device.h>
++#include <linux/rfkill.h>
++
++#define AP80_BT_STEP_MS		10
++
++struct ap80_bt {
++	struct device *dev;
++	struct rfkill *rfkill;
++	struct pinctrl *pinctrl;
++	struct pinctrl_state *clock_on;
++	struct pinctrl_state *clock_off;
++	int supply;
++	int reset;
++	bool registered;
++};
++
++static int ap80_bt_clock(struct ap80_bt *bt, struct pinctrl_state *state)
++{
++	int ret = pinctrl_select_state(bt->pinctrl, state);
++
++	if (ret)
++		dev_err(bt->dev, "32 kHz clock pin: %d\n", ret);
++	return ret;
++}
++
++static void ap80_bt_off(struct ap80_bt *bt)
++{
++	ap80_bt_clock(bt, bt->clock_off);
++	gpio_set_value(bt->supply, 0);
++	gpio_set_value(bt->reset, 0);
++	msleep(AP80_BT_STEP_MS);
++}
++
++static int ap80_bt_on(struct ap80_bt *bt)
++{
++	int ret;
++
++	gpio_set_value(bt->supply, 1);
++	msleep(AP80_BT_STEP_MS);
++	gpio_set_value(bt->reset, 0);
++	msleep(AP80_BT_STEP_MS);
++	gpio_set_value(bt->reset, 1);
++	ret = ap80_bt_clock(bt, bt->clock_on);
++	if (ret) {
++		ap80_bt_off(bt);
++		return ret;
++	}
++	msleep(AP80_BT_STEP_MS);
++	return 0;
++}
++
++static int ap80_bt_set_block(void *data, bool blocked)
++{
++	struct ap80_bt *bt = data;
++
++	if (!bt->registered) {
++		bt->registered = true;
++		return 0;
++	}
++	if (!blocked)
++		return ap80_bt_on(bt);
++	ap80_bt_off(bt);
++	return 0;
++}
++
++static const struct rfkill_ops ap80_bt_ops = {
++	.set_block = ap80_bt_set_block,
++};
++
++static int ap80_bt_pin(struct ap80_bt *bt, const char *name, const char *label, int *gpio)
++{
++	*gpio = of_get_named_gpio(bt->dev->of_node, name, 0);
++	if (*gpio < 0)
++		return *gpio;
++	return devm_gpio_request_one(bt->dev, *gpio, GPIOF_OUT_INIT_LOW, label);
++}
++
++static int ap80_bt_probe(struct platform_device *pdev)
++{
++	struct ap80_bt *bt;
++	int ret;
++
++	bt = devm_kzalloc(&pdev->dev, sizeof(*bt), GFP_KERNEL);
++	if (!bt)
++		return -ENOMEM;
++	bt->dev = &pdev->dev;
++	ret = ap80_bt_pin(bt, "hidizs,supply-gpio", "bt supply", &bt->supply);
++	if (ret)
++		return ret;
++	ret = ap80_bt_pin(bt, "hidizs,reset-gpio", "bt reset", &bt->reset);
++	if (ret)
++		return ret;
++	bt->pinctrl = devm_pinctrl_get(&pdev->dev);
++	if (IS_ERR(bt->pinctrl))
++		return PTR_ERR(bt->pinctrl);
++	bt->clock_off = pinctrl_lookup_state(bt->pinctrl, "default");
++	if (IS_ERR(bt->clock_off))
++		return PTR_ERR(bt->clock_off);
++	bt->clock_on = pinctrl_lookup_state(bt->pinctrl, "clock");
++	if (IS_ERR(bt->clock_on))
++		return PTR_ERR(bt->clock_on);
++	bt->rfkill = rfkill_alloc("bluetooth", &pdev->dev, RFKILL_TYPE_BLUETOOTH, &ap80_bt_ops, bt);
++	if (!bt->rfkill)
++		return -ENOMEM;
++	ret = rfkill_register(bt->rfkill);
++	if (ret) {
++		rfkill_destroy(bt->rfkill);
++		return ret;
++	}
++	platform_set_drvdata(pdev, bt);
++	dev_info(&pdev->dev, "chip off\n");
++	return 0;
++}
++
++static const struct of_device_id ap80_bt_of_match[] = {
++	{ .compatible = "hidizs,ap80-bt" },
++	{ }
++};
++
++static struct platform_driver ap80_bt_driver = {
++	.probe = ap80_bt_probe,
++	.driver = {
++		.name = "ap80-bt",
++		.of_match_table = ap80_bt_of_match,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(ap80_bt_driver);

@@ -1,0 +1,403 @@
+Subject: usb: phy: ingenic: ap80: host role for a USB DAC by the id pin, 5 V out only with no 5 V in
+
+diff --git a/drivers/usb/dwc2_new/gadget.c b/drivers/usb/dwc2_new/gadget.c
+--- a/drivers/usb/dwc2_new/gadget.c
++++ b/drivers/usb/dwc2_new/gadget.c
+@@ -5241,7 +5241,7 @@ int dwc2_gadget_init(struct dwc2_hsotg *
+ 	hsotg->gadget.quirk_ep_out_aligned_size = 1;
+ 	hsotg->remote_wakeup_allowed = 0;
+ 
+-	if (hsotg->dr_mode == USB_DR_MODE_OTG)
++	if (hsotg->dr_mode == USB_DR_MODE_OTG && !IS_ENABLED(CONFIG_AP80_USB_HOST))
+ 		hsotg->gadget.is_otg = 1;
+ 	else if (hsotg->dr_mode == USB_DR_MODE_PERIPHERAL)
+ 		hsotg->op_state = OTG_STATE_B_PERIPHERAL;
+diff --git a/drivers/usb/phy/Kconfig b/drivers/usb/phy/Kconfig
+--- a/drivers/usb/phy/Kconfig
++++ b/drivers/usb/phy/Kconfig
+@@ -91,6 +91,10 @@ config AP80_USBPHY
+ 	bool "AP80 X1000 phy values as the stock 3.10 kernel sets them"
+ 	depends on INGENIC_USB_PHY && SOC_X1000
+ 
++config AP80_USB_HOST
++	bool "AP80 host role for a USB DAC, with the 5 V output"
++	depends on AP80_USBPHY && AP80_AXP
++
+ config INGENIC_USBPHY_X1000
+ 	tristate "Ingenic usb phy for x1000"
+ 	select USB_PHY
+diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
+--- a/drivers/usb/phy/phy-ingenic.c
++++ b/drivers/usb/phy/phy-ingenic.c
+@@ -6,6 +6,9 @@
+ #include <linux/slab.h>
+ #include <linux/interrupt.h>
+ #include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/mutex.h>
++#include <linux/power/ap80-axp.h>
+ #include <soc/base.h>
+ #include <soc/cpm.h>
+ #include <linux/spinlock.h>
+@@ -41,11 +44,150 @@ static const struct of_device_id of_matc
+ 	{ },
+ };
+ 
++static int is_vbus_powered(struct usb_phy_data *usb_phy)
++{
++	return gpiod_get_value(usb_phy->vbus_gpiod);
++}
++
++static int is_id_host(struct usb_phy_data *usb_phy)
++{
++	return gpiod_get_value(usb_phy->id_gpiod);
++}
++
++#ifdef CONFIG_AP80_USB_HOST
++#define AP80_OTG_START_MS	1000
++#define AP80_OTG_PIN_MS		100
++#define AP80_OTG_LOOK_FIRST_MS	100
++#define AP80_OTG_LOOK_MS	1000
++#define AP80_OTG_LOOK_AGAIN_MS	50
++#define AP80_OTG_LOW_MV		4000
++
++static void ap80_otg_supply_off(struct usb_phy_data *usb_phy)
++{
++	if (!usb_phy->otg_on)
++		return;
++	gpiod_set_value(usb_phy->drvvbus_gpiod, 0);
++	usb_phy->otg_on = false;
++	WRITE_ONCE(usb_phy->otg_good, false);
++	cancel_delayed_work(&usb_phy->supply_work);
++	dev_info(usb_phy->dev, "otg: 5 V output off\n");
++	ap80_axp_host(false);
++}
++
++static void ap80_otg_role(struct usb_phy_data *usb_phy, bool host)
++{
++	unsigned int usbrdt;
++	unsigned long flags;
++
++	if (!host)
++		ap80_otg_supply_off(usb_phy);
++	spin_lock_irqsave(&usb_phy->sw_switch_id_lock, flags);
++	usbrdt = cpm_inl(CPM_USBRDT) | USBRDT_IDDIG_EN;
++	if (host)
++		usbrdt &= ~USBRDT_IDDIG_REG;
++	else
++		usbrdt |= USBRDT_IDDIG_REG;
++	cpm_outl(usbrdt, CPM_USBRDT);
++	spin_unlock_irqrestore(&usb_phy->sw_switch_id_lock, flags);
++	WRITE_ONCE(usb_phy->otg_host, host);
++	dev_info(usb_phy->dev, "otg: %s role\n", host ? "host" : "device");
++	if (!host)
++		schedule_delayed_work(&usb_phy->vbus_work, msecs_to_jiffies(AP80_OTG_PIN_MS));
++}
++
++static void ap80_otg_supply_on(struct usb_phy_data *usb_phy)
++{
++	int ret;
++
++	if (usb_phy->otg_on)
++		return;
++	if (is_vbus_powered(usb_phy) == 0) {
++		ret = ap80_axp_host(true);
++		if (ret) {
++			dev_err(usb_phy->dev, "otg: charger not off: %d\n", ret);
++		} else if (is_vbus_powered(usb_phy) == 0) {
++			gpiod_set_value(usb_phy->drvvbus_gpiod, 1);
++			usb_phy->otg_on = true;
++			mod_delayed_work(system_wq, &usb_phy->supply_work, msecs_to_jiffies(AP80_OTG_LOOK_FIRST_MS));
++			dev_info(usb_phy->dev, "otg: 5 V output on\n");
++			return;
++		} else {
++			ap80_axp_host(false);
++		}
++	}
++	dev_warn(usb_phy->dev, "otg: no 5 V output, 5 V in reads %d\n", is_vbus_powered(usb_phy));
++	ap80_otg_role(usb_phy, false);
++}
++
++static void ap80_otg_supply_work(struct work_struct *work)
++{
++	struct usb_phy_data *usb_phy = container_of(to_delayed_work(work), struct usb_phy_data, supply_work);
++	int mv;
++
++	mutex_lock(&usb_phy->otg_lock);
++	if (!usb_phy->otg_on)
++		goto unlock;
++	mv = ap80_axp_input_mv();
++	if (mv < AP80_OTG_LOW_MV) {
++		msleep(AP80_OTG_LOOK_AGAIN_MS);
++		mv = ap80_axp_input_mv();
++	}
++	if (mv >= AP80_OTG_LOW_MV) {
++		WRITE_ONCE(usb_phy->otg_good, true);
++		mod_delayed_work(system_wq, &usb_phy->supply_work, msecs_to_jiffies(AP80_OTG_LOOK_MS));
++		goto unlock;
++	}
++	usb_phy->otg_fault = true;
++	ap80_otg_role(usb_phy, false);
++	dev_err(usb_phy->dev, "otg: 5 V output fault, read %d mV, off until the id goes high\n", mv);
++unlock:
++	mutex_unlock(&usb_phy->otg_lock);
++}
++
++static void ap80_otg_start(struct usb_phy_data *usb_phy)
++{
++	if (!usb_phy->id_gpiod || !usb_phy->vbus_gpiod || !usb_phy->drvvbus_gpiod)
++		return;
++	mod_delayed_work(system_wq, &usb_phy->id_work, msecs_to_jiffies(AP80_OTG_START_MS));
++	mutex_lock(&usb_phy->otg_lock);
++	usb_phy->otg_ready = true;
++	mutex_unlock(&usb_phy->otg_lock);
++}
++
++static void ap80_otg_stop(struct usb_phy_data *usb_phy)
++{
++	mutex_lock(&usb_phy->otg_lock);
++	usb_phy->otg_ready = false;
++	if (usb_phy->otg_host)
++		ap80_otg_role(usb_phy, false);
++	mutex_unlock(&usb_phy->otg_lock);
++}
++
++static bool ap80_otg_is_host(struct usb_phy_data *usb_phy)
++{
++	return READ_ONCE(usb_phy->otg_host);
++}
++
++static void ap80_otg_vbus_changed(struct usb_phy_data *usb_phy)
++{
++	if (usb_phy->id_gpiod)
++		schedule_delayed_work(&usb_phy->id_work, msecs_to_jiffies(AP80_OTG_PIN_MS));
++	if (READ_ONCE(usb_phy->otg_good))
++		mod_delayed_work(system_wq, &usb_phy->supply_work, 0);
++}
++#else
++static inline void ap80_otg_start(struct usb_phy_data *usb_phy) { }
++static inline void ap80_otg_stop(struct usb_phy_data *usb_phy) { }
++static inline bool ap80_otg_is_host(struct usb_phy_data *usb_phy) { return false; }
++static inline void ap80_otg_vbus_changed(struct usb_phy_data *usb_phy) { }
++#endif
++
+ static int common_phy_init(struct usb_phy *phy)
+ {
+ 	int ret = 0;
+ 	struct usb_phy_data *usb_phy = container_of(phy, struct usb_phy_data, phy);
+ 
++	ap80_otg_stop(usb_phy);
+ 	if (usb_phy->gate_clk)
+ 		clk_prepare_enable(usb_phy->gate_clk);
+ 
+@@ -53,6 +195,8 @@ static int common_phy_init(struct usb_ph
+ 
+ 	if (usb_phy->phy_priv->phy_init)
+ 		ret = usb_phy->phy_priv->phy_init(usb_phy);
++	if (!ret)
++		ap80_otg_start(usb_phy);
+ 
+ 	return ret;
+ }
+@@ -61,6 +205,7 @@ static void common_phy_shutdown(struct u
+ {
+ 	struct usb_phy_data *usb_phy = container_of(phy, struct usb_phy_data, phy);
+ 
++	ap80_otg_stop(usb_phy);
+ 	if (usb_phy->phy_priv->phy_shutdown)
+ 		usb_phy->phy_priv->phy_shutdown(usb_phy);
+ 
+@@ -156,23 +301,13 @@ static irqreturn_t usb_wakeup_irq_handle
+ 	return IRQ_HANDLED;
+ }
+ 
+-static int is_vbus_powered(struct usb_phy_data *usb_phy)
+-{
+-	return gpiod_get_value(usb_phy->vbus_gpiod);
+-}
+-
+-static int is_id_host(struct usb_phy_data *usb_phy)
+-{
+-	return gpiod_get_value(usb_phy->id_gpiod);
+-}
+-
+ static void gpio_vbus_work(struct work_struct *work)
+ {
+ 	struct usb_phy_data *usb_phy =
+ 		container_of(work, struct usb_phy_data, vbus_work.work);
+ 	int status, vbus;
+ 
+-	if (!usb_phy->phy.otg->gadget)
++	if (!usb_phy->phy.otg->gadget || ap80_otg_is_host(usb_phy))
+ 		return;
+ 
+ 	vbus = is_vbus_powered(usb_phy);
+@@ -220,10 +355,37 @@ static irqreturn_t gpio_vbus_irq(int irq
+ 
+ 	if (otg->gadget)
+ 		schedule_delayed_work(&usb_phy->vbus_work, msecs_to_jiffies(100));
++	ap80_otg_vbus_changed(usb_phy);
+ 
+ 	return IRQ_HANDLED;
+ }
+ 
++#ifdef CONFIG_AP80_USB_HOST
++static void gpio_id_work(struct work_struct *work)
++{
++	struct usb_phy_data *usb_phy =
++		container_of(work, struct usb_phy_data, id_work.work);
++	bool host;
++
++	mutex_lock(&usb_phy->otg_lock);
++	if (!usb_phy->otg_ready)
++		goto unlock;
++	host = is_id_host(usb_phy) > 0;
++	if (!host)
++		usb_phy->otg_fault = false;
++	if (host == usb_phy->otg_host || usb_phy->otg_fault)
++		goto unlock;
++	if (host && is_vbus_powered(usb_phy) != 0) {
++		dev_info(usb_phy->dev, "otg: id low with 5 V in, device role kept\n");
++		goto unlock;
++	}
++	ap80_otg_role(usb_phy, host);
++	if (host && usb_phy->otg_want)
++		ap80_otg_supply_on(usb_phy);
++unlock:
++	mutex_unlock(&usb_phy->otg_lock);
++}
++#else
+ static void gpio_id_work(struct work_struct *work)
+ {
+ 	struct usb_phy_data *usb_phy =
+@@ -252,6 +414,7 @@ static void gpio_id_work(struct work_str
+ 	cpm_outl(usbrdt, CPM_USBRDT);
+ 	spin_unlock_irqrestore(&usb_phy->sw_switch_id_lock, flags);
+ }
++#endif
+ 
+ /* ID change IRQ handler */
+ static irqreturn_t gpio_id_irq(int irq, void *data)
+@@ -265,6 +428,23 @@ static irqreturn_t gpio_id_irq(int irq,
+ 
+ 	return IRQ_HANDLED;
+ }
++
++#ifdef CONFIG_AP80_USB_HOST
++static int usb_phy_set_vbus(struct usb_phy *phy, int on)
++{
++	struct usb_phy_data *usb_phy = container_of(phy, struct usb_phy_data, phy);
++
++	mutex_lock(&usb_phy->otg_lock);
++	usb_phy->otg_want = on;
++	if (!on)
++		ap80_otg_supply_off(usb_phy);
++	else if (usb_phy->otg_host)
++		ap80_otg_supply_on(usb_phy);
++	mutex_unlock(&usb_phy->otg_lock);
++
++	return 0;
++}
++#else
+ static int usb_phy_set_vbus(struct usb_phy *phy, int on)
+ {
+ 	struct usb_phy_data *usb_phy = container_of(phy, struct usb_phy_data, phy);
+@@ -276,6 +456,7 @@ static int usb_phy_set_vbus(struct usb_p
+ 
+ 	return 0;
+ }
++#endif
+ 
+ /* bind/unbind the peripheral controller */
+ static int usb_phy_set_peripheral(struct usb_otg *otg,
+@@ -457,6 +638,10 @@ static int ingenic_usb_phy_probe(struct
+ 	usb_phy->phy.otg->set_peripheral = usb_phy_set_peripheral;
+ 
+ 	spin_lock_init(&usb_phy->sw_switch_id_lock);
++#ifdef CONFIG_AP80_USB_HOST
++	mutex_init(&usb_phy->otg_lock);
++	INIT_DELAYED_WORK(&usb_phy->supply_work, ap80_otg_supply_work);
++#endif
+ 
+ 	usb_phy->gate_clk = devm_clk_get(&pdev->dev, "gate_usbphy");
+ 	if (IS_ERR(usb_phy->gate_clk)){
+@@ -580,6 +765,10 @@ static int ingenic_usb_phy_remove(struct
+ 	struct usb_phy_data *usb_phy = platform_get_drvdata(pdev);
+ 
+ 	device_init_wakeup(&pdev->dev, 0);
++	ap80_otg_stop(usb_phy);
++#ifdef CONFIG_AP80_USB_HOST
++	cancel_delayed_work_sync(&usb_phy->supply_work);
++#endif
+ 
+ 	if (usb_phy->vbus_gpiod)
+ 		cancel_delayed_work_sync(&usb_phy->vbus_work);
+@@ -597,6 +786,13 @@ static int ingenic_usb_phy_remove(struct
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_AP80_USB_HOST
++static void ingenic_usb_phy_shutdown(struct platform_device *pdev)
++{
++	ap80_otg_stop(platform_get_drvdata(pdev));
++}
++#endif
++
+ #ifdef CONFIG_PM
+ static int ingenic_usb_phy_pm_suspend(struct device *dev)
+ {
+@@ -618,7 +814,24 @@ static int ingenic_usb_phy_pm_resume(str
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_AP80_USB_HOST
++static int ingenic_usb_phy_pm_prepare(struct device *dev)
++{
++	ap80_otg_stop(dev_get_drvdata(dev));
++	return 0;
++}
++
++static void ingenic_usb_phy_pm_complete(struct device *dev)
++{
++	ap80_otg_start(dev_get_drvdata(dev));
++}
++#endif
++
+ static const struct dev_pm_ops ingenic_usb_phy_pm_ops = {
++#ifdef CONFIG_AP80_USB_HOST
++	.prepare	= ingenic_usb_phy_pm_prepare,
++	.complete	= ingenic_usb_phy_pm_complete,
++#endif
+ 	.suspend	= ingenic_usb_phy_pm_suspend,
+ 	.resume		= ingenic_usb_phy_pm_resume,
+ };
+@@ -634,6 +847,9 @@ static struct platform_driver ingenic_us
+ 	},
+ 	.probe		= ingenic_usb_phy_probe,
+ 	.remove		= ingenic_usb_phy_remove,
++#ifdef CONFIG_AP80_USB_HOST
++	.shutdown	= ingenic_usb_phy_shutdown,
++#endif
+ };
+ 
+ module_platform_driver(ingenic_usb_phy_driver);
+diff --git a/drivers/usb/phy/phy-ingenic.h b/drivers/usb/phy/phy-ingenic.h
+--- a/drivers/usb/phy/phy-ingenic.h
++++ b/drivers/usb/phy/phy-ingenic.h
+@@ -46,6 +46,16 @@ struct usb_phy_data {
+ 
+ 	struct usb_phy_priv *phy_priv;
+ 	void *priv_data;
++#ifdef CONFIG_AP80_USB_HOST
++	struct mutex otg_lock;
++	bool otg_ready;
++	bool otg_host;
++	bool otg_want;
++	bool otg_on;
++	bool otg_good;
++	bool otg_fault;
++	struct delayed_work supply_work;
++#endif
+ };
+ 
+ struct usb_phy_priv {

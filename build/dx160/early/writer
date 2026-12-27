@@ -18,6 +18,7 @@ fsck_feed() {
 }
 
 data() {
+    umount "$ud" 2> /dev/null
     set -- $(parts "$(emmc)" userdata)
     if [ $# != 1 ]; then
         say "$# userdata partitions, no storage in the recovery menu"
@@ -71,6 +72,7 @@ entry() {
     local jr w=
     want=key because=
     system_there || want=nostart
+    [ ! -e /tmp/funeos/funeos.nosystem ] || want=nostart
     if ! data; then
         want=nostart
         return 0

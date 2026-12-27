@@ -613,7 +613,7 @@ const char* const kDX160FirstStart = "funeOS is starting on the player. On its f
                                      "its screen stays dark, run install again.";
 const char* const kDX160FirstWriter =
     "funeOS is starting on the player. On its first start it prepares its storage. If the player's screen stays dark "
-    "or shows \"plug it into a computer\", turn the player off, run install again, then hold Play, connect the cable, "
+    "or the recovery menu opens, turn the player off, run install again, then hold Play, connect the cable, "
     "and keep holding Play until the next step shows.";
 const char* const kDX160Starts = "The player holds this funeOS, which is starting now.";
 const char* const kDX160Restarting = "The player is restarting into {0}. Keep the cable in.";

@@ -483,6 +483,4 @@ std::string rk_keep(const UpdEnv& env, const std::string& seen, const std::funct
     return why;
 }
 
-const char* rk_loader_line() { return board::kLoaderLine; }
-
 }

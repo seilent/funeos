@@ -329,7 +329,6 @@ trait kArtPin {art=0,bt_art=0}
 trait kThumbPx {522,333,687,252,57,293}
 trait kEmmcDisk "mmcblk1"
 trait kCardDisk "mmcblk0"
-trait kLoaderLine "turn it off, then hold play and plug it in"
 trait kArtAskedFirst 1
 trait kArtPreload 1
 trait kSaverGroundCut 0

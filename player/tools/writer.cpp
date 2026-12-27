@@ -227,8 +227,13 @@ bool held(const fd::UpdEnv& env)
 {
     uint8_t s[fd::kMiscSector];
     fd::UpdRecord r;
-    return fd::sector_read(env.misc, s, env.io) == fd::AbError::Ok && fd::rec_decode(s, r) == fd::RecRead::Mine &&
-           r.count > fd::kUpdBoots;
+    if (fd::sector_read(env.misc, s, env.io) != fd::AbError::Ok)
+        return false;
+    fd::RecRead rd = fd::rec_decode(s, r);
+    if (kRk)
+        return rd == fd::RecRead::Mine ? r.state == fd::RecState::Writing
+                                       : rd == fd::RecRead::None && fd::rec_magic(s);
+    return rd == fd::RecRead::Mine && r.count > fd::kUpdBoots;
 }
 
 std::string data_other()
@@ -444,10 +449,6 @@ int main(int argc, char** argv)
             l = {"connect a charger", s.capacity >= 0 ? std::to_string(s.capacity) + "%" : std::string()};
         if (s.status == fd::kUpdComputer)
             l = computer;
-        if constexpr (kRk) {
-            if (s.status == fd::kUpdComputer)
-                l = {fd::kUpdComputer, fd::rk_loader_line()};
-        }
         if (l != shown)
             draw(l);
         shown = l;
@@ -474,7 +475,13 @@ int main(int argc, char** argv)
     fd::UpdEnd end = fd::upd_run(env, h);
     if constexpr (kRk) {
         if (end == fd::UpdEnd::Menu) {
-            say("funeos-writer: end " + std::to_string((int)end) + ", recovery menu");
+            bool open = held(env);
+            say("funeos-writer: end " + std::to_string((int)end) + (open ? ", update held" : "") + ", recovery menu");
+            if (umount(data.c_str()) != 0 && errno != EINVAL && errno != ENOENT)
+                say("funeos-writer: " + data + " stays mounted: " + strerror(errno));
+            unlink((std::string(kRun) + "/funeos.counted").c_str());
+            if (open && !fd::write_atomic(std::string(kRun) + "/funeos.nosystem", "", 0))
+                say("funeos-writer: funeos.nosystem not written");
             return kMenuRc;
         }
         if (end == fd::UpdEnd::Reboot) {
@@ -483,15 +490,10 @@ int main(int argc, char** argv)
             syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART, nullptr);
             say(std::string("funeos-writer: restart: ") + strerror(errno));
         }
-        if (end == fd::UpdEnd::PowerOff && held(env)) {
-            draw({fd::kUpdComputer, fd::rk_loader_line()});
-            say("funeos-writer: end " + std::to_string((int)end));
-            return 0;
-        }
     }
     if (!kRk && end == fd::UpdEnd::PowerOff && low) {
         sleep(kDoneS);
-    } else if (end == fd::UpdEnd::PowerOff && (held(env) || shown == computer)) {
+    } else if (!kRk && end == fd::UpdEnd::PowerOff && (held(env) || shown == computer)) {
         draw(computer);
         pressed(fds);
         for (unsigned i = 0; i < kComputerS && !pressed(fds); i++)

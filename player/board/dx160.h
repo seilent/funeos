@@ -292,7 +292,6 @@ constexpr long kMemFloorKb = 65536;
 constexpr MemPlay kMemPlay{0, 0};
 constexpr ArtPin kArtPin{};
 constexpr int kThumbPx[] = {522, 333, 687, 252, 57, 293};
-constexpr const char* kLoaderLine = "turn it off, then hold play and plug it in";
 constexpr bool kArtAhead = false;
 constexpr long kAheadFloorKb = 67584;
 constexpr long kAheadSwitchKb = 5888;

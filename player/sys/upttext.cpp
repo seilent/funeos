@@ -60,7 +60,8 @@ std::string upt_result_text(const std::string& word)
 {
     if constexpr (board::card_stage(board::kUpdateKind)) {
         if (word == "held")
-            return "it did not finish, use a computer";
+            return board::kUpdateKind == board::UpdateKind::RkRec ? "it did not finish, install it from recovery"
+                                                                  : "it did not finish, use a computer";
         if (word == "heads")
             return "installed firmware unknown, use a computer";
         if (word == "model")

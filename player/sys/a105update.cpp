@@ -44,6 +44,7 @@ constexpr bool kNw = board::kUpdateKind == board::UpdateKind::NwRec;
 constexpr bool kRk = board::kUpdateKind == board::UpdateKind::RkRec;
 static_assert(kAb || kNw || kRk, "the engine runs on an a/b, a nw-a or a rockchip recovery board");
 constexpr int kToldMs = 6000;
+constexpr const char* kUpdCut = "the update did not finish";
 static_assert(*board::kCardDisk, "a board with the engine names its card disk");
 
 constexpr bool same(const char* a, const char* b)
@@ -1276,6 +1277,7 @@ private:
     UpdEnd clear(const std::string& word);
     UpdEnd keep(const std::string& word);
     UpdEnd hold(const std::string& why);
+    UpdEnd told(const std::string& line);
     UpdEnd exit(const std::string& why);
     UpdEnd no_image(const std::string& why);
     UpdEnd finish();
@@ -1391,17 +1393,26 @@ UpdEnd Engine::keep(const std::string& word)
     return clear(word);
 }
 
+UpdEnd Engine::told(const std::string& line)
+{
+    show(line);
+    if (h_.sleep_ms)
+        h_.sleep_ms(kToldMs);
+    return UpdEnd::Menu;
+}
+
 UpdEnd Engine::hold(const std::string& why)
 {
     log("held, " + why + ", command and record kept");
-    show("powering off");
     if constexpr (kRk) {
         if (r_.count >= kUpdBoots) {
             r_.reserved[0] |= kRecWriterHeld;
             if (!put(BcbCommand::Clear))
                 return UpdEnd::Stop;
         }
+        return told(why == "nofile" || why == "size" || why == "write" ? upt_result_text(why) : kUpdCut);
     }
+    show("powering off");
     return UpdEnd::PowerOff;
 }
 
@@ -1929,6 +1940,8 @@ UpdEnd Engine::run()
         return UpdEnd::Menu;
     if (!kAb && rd == RecRead::None && rec_magic(s)) {
         log("held, a record of ours whose crc differs, command and record kept");
+        if (kRk)
+            return told(kUpdCut);
         show(kUpdComputer);
         return UpdEnd::PowerOff;
     }
@@ -2021,10 +2034,8 @@ UpdEnd Engine::run()
         return r_.state == RecState::Armed ? keep("tries") : exit("tries");
     if constexpr (kRk) {
         if (r_.count > kUpdBoots && !(r_.reserved[0] & kRecWriterTry)) {
-            r_.reserved[0] |= kRecWriterHeld;
-            log("boot " + std::to_string(r_.count) + " past " + std::to_string(kUpdBoots) + " with no held mark, held");
-            show(kUpdComputer);
-            return put(BcbCommand::Clear) ? UpdEnd::PowerOff : UpdEnd::Stop;
+            log("boot " + std::to_string(r_.count) + " past " + std::to_string(kUpdBoots) + " with no held mark");
+            return hold("no try after a cut");
         }
     }
     if (h_.page)

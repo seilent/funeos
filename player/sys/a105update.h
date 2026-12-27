@@ -184,6 +184,5 @@ int rk_own_writer(const UpdEnv& env, uint64_t& size, uint8_t* sha);
 bool rk_writer_ok(const std::string& root);
 int rk_hold(const UpdEnv& env, const std::atomic<bool>* cancel = nullptr);
 std::string rk_keep(const UpdEnv& env, const std::string& seen, const std::function<bool()>& power, std::string& done);
-const char* rk_loader_line();
 
 }

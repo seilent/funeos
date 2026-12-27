@@ -67,6 +67,8 @@ const std::vector<std::pair<const char*, const char*>> kBaseIds = {
     {"strings/0x409/product", board::kDeviceName}};
 constexpr bool kSonyUac = board::kUacKind == board::UacKind::Sony;
 constexpr const char* kGuard = "funeos_uac";
+constexpr int kUacOrder = 5;
+constexpr long kUacPages = 512;
 const std::vector<std::pair<const char*, const char*>> kAudioIds = {
     {"idVendor", kSonyUac ? "0x054c" : "0x22e1"}, {"idProduct", kSonyUac ? "0x0b8c" : "0xf008"},
     {"bDeviceClass", "239"}, {"bDeviceSubClass", "2"}, {"bDeviceProtocol", "1"},
@@ -175,6 +177,8 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.guard = root + "/lib/modules/funeos-uac.ko";
     p.guard_up = root + "/sys/module/" + kGuard;
     p.uac_card = root + "/proc/asound/UAC2Gadget";
+    p.vm = root + "/proc/sys/vm/";
+    p.buddyinfo = root + "/proc/buddyinfo";
     p.module = *board::kUsbWebModule ? root + board::kUsbWebModule : "";
     p.params = root + kUsbWebParams;
     return p;
@@ -1135,6 +1139,29 @@ int Usb::guard(bool on)
     return e;
 }
 
+void Usb::uac_room()
+{
+    if (!kSonyUac)
+        return;
+    std::string s = read_small(p_.buddyinfo);
+    size_t at = s.find("Normal");
+    if (at == std::string::npos)
+        return;
+    const char* c = s.c_str() + at + strlen("Normal");
+    char* end = nullptr;
+    long pages = 0;
+    for (int order = 0; order <= 10; order++, c = end) {
+        long n = strtol(c, &end, 10);
+        pages += order >= kUacOrder ? n << order : 0;
+    }
+    if (pages >= kUacPages)
+        return;
+    if (ops_.put(p_.vm + "drop_caches", "1") || ops_.put(p_.vm + "compact_memory", "1"))
+        fprintf(stderr, "funeos: usb audio memory not compacted\n");
+    else
+        log_event("funeos: usb audio memory compacted, %ld pages in large blocks before\n", pages);
+}
+
 bool Usb::web_bound() const { return trim(read_small(p_.params + "/bound")) == "Y"; }
 
 int Usb::web_load()
@@ -1177,8 +1204,10 @@ int Usb::write_functions(UsbMode to, bool adb, bool cls)
     if (kSonyUac && audio_end_ && current() == UsbMode::Audio)
         audio_end_();
     int e = ops_.put(p_.gadget + "/enable", "0");
-    if (!e && audio)
+    if (!e && audio) {
+        uac_room();
         e = guard(true);
+    }
     if (to == UsbMode::Web)
         e = e ? e : web_load();
     if (board::kMtp) {

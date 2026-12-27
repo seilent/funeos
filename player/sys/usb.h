@@ -45,7 +45,7 @@ enum class UsbLeave { Manual, Charge, PowerOff, Other, Audio, Mtp, Web };
 
 struct UsbPaths {
     std::string gadget, udc, session, charge, start_ok, start_ok_old, feedback, inquiry, ffs, proc, script,
-        fail, role, composite, ntb, guard, guard_up, uac_card, module, params;
+        fail, role, composite, ntb, guard, guard_up, uac_card, vm, buddyinfo, module, params;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 
@@ -119,6 +119,7 @@ private:
     void gadget(UsbMode to, bool cls);
     int write_set(UsbMode to, bool adb, bool cls);
     int guard(bool on);
+    void uac_room();
     int write_functions(UsbMode to, bool adb, bool cls);
     int web_load();
     bool web_bound() const;

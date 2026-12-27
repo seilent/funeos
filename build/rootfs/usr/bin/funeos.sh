@@ -1737,7 +1737,7 @@ devtrust() {
 slot() {
     local p
     [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = m500 ] ||
-        { { [ $fam = mt8590 ] || [ $fam = ap80 ]; } && [ -f "$r/usr/bin/funeos-plslot" ] &&
+        { { [ $fam = mt8590 ] || [ $fam = ap80 ] || [ $fam = dx160 ]; } && [ -f "$r/usr/bin/funeos-plslot" ] &&
             [ ! -L "$r/usr/bin/funeos-plslot" ]; } || return 1
     for p in "$@"; do
         { [ -e "$d/$p" ] || [ -L "$d/$p" ]; } && return 0
@@ -1780,7 +1780,7 @@ plfail() {
         rec_package "$1" "$2" "$3"
         return 0
     fi
-    if [ $fam = mt8590 ]; then
+    if [ $fam = mt8590 ] || [ $fam = dx160 ]; then
         mt_back "$1" "$2" "$3"
         return 0
     fi
@@ -1809,20 +1809,29 @@ mt_back() {
             fi
             say "$1, held $h s, power off"
             dead_mark poweroff hold
+            if [ $fam = dx160 ]; then
+                rm -rf "$lock"
+                "$r/sbin/poweroff"
+                exit 0
+            fi
             mt_off "$2"
             quit "$1, power off failed"
         fi
         wd_feed
         sleep 1
         s=
-        read -r s 2> /dev/null < "$r/sys/class/power_supply/battery/status"
-        case $s in
-            Charging | Full)
-                [ "$(cat "$r/sys/class/power_supply/usb/online" 2> /dev/null)" = 1 ] ||
-                    [ "$(cat "$r/sys/class/power_supply/dc/online" 2> /dev/null)" = 1 ] || s=
-                ;;
-            *) s= ;;
-        esac
+        if [ $fam = dx160 ]; then
+            [ "$(cat "$r/sys/class/power_supply/bq25890-charger/online" 2> /dev/null)" = 1 ] && s=online
+        else
+            read -r s 2> /dev/null < "$r/sys/class/power_supply/battery/status"
+            case $s in
+                Charging | Full)
+                    [ "$(cat "$r/sys/class/power_supply/usb/online" 2> /dev/null)" = 1 ] ||
+                        [ "$(cat "$r/sys/class/power_supply/dc/online" 2> /dev/null)" = 1 ] || s=
+                    ;;
+                *) s= ;;
+            esac
+        fi
         [ -n "$s" ] || devlock_on || i=$((i + 1))
     done
     wait "$p" || rc=$?
@@ -2292,6 +2301,11 @@ crashnet() {
         rm -f "$gls" "$glb"
         rec_menu $e crashnet:recovery "$w, crash net"
         crash_dead "$q" "$l"
+    fi
+    if [ $fam = dx160 ] && slot player && ! { devbin && devtrust; }; then
+        [ $e != memory ] || l="used too much memory 3 times"
+        plfail "$w, crash net, player update" "player update $l"
+        return 1
     fi
     if [ $fam = dx160 ] || [ $fam = r4 ]; then
         say "$w, $fam, no recovery"
@@ -5000,7 +5014,7 @@ launch() {
             continue
         fi
         if [ $n -ge 3 ] && { [ $fam = x1600 ] || [ $fam = dx160 ] || [ $fam = m500 ] || [ $fam = r4 ]; }; then
-            crashnet $n || [ $fam != m500 ] || continue
+            crashnet $n || { [ $fam != m500 ] && [ $fam != dx160 ]; } || continue
             n=$(num "$runs")
         elif [ $fam = a105 ] && { [ $n -ge 3 ] || { [ $c -ge 3 ] && [ ! -e "$t/funeos.refilled" ]; }; }; then
             crashnet $n
@@ -5034,14 +5048,14 @@ launch() {
                 quit "crash net"
             fi
         elif [ $mx -ge 3 ]; then
-            crashnet $mx memory || [ $fam != m500 ] || continue
+            crashnet $mx memory || { [ $fam != m500 ] && [ $fam != dx160 ]; } || continue
             [ $fam != mt8590 ] || continue
         fi
         if gl_fam && [ "$(num "$gls")" -ge 2 ]; then
             if [ $fam = m500 ]; then
                 crashnet "$(num "$gls")" graphics
                 continue
-            elif [ $fam = mt8590 ] && slot player; then
+            elif { [ $fam = mt8590 ] || [ $fam = dx160 ]; } && slot player; then
                 say "gl helper stuck $(num "$gls") times, player update"
                 plfail "gl helper stuck twice, player update" "player update graphics stopped twice"
                 slot player || rm -f "$gls" "$glb"
@@ -5197,7 +5211,7 @@ launch() {
             fi
             continue
         fi
-        if { [ $fam = a105 ] || [ $fam = mt8590 ] || [ $fam = m500 ]; } && [ -e "$t/funeos.plgl" ]; then
+        if { [ $fam = a105 ] || [ $fam = mt8590 ] || [ $fam = m500 ] || [ $fam = dx160 ]; } && [ -e "$t/funeos.plgl" ]; then
             gw=
             [ "$(find "$t/funeos.plgl" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$t/funeos.plgl" ] &&
                 gw=$(head -c 1024 "$t/funeos.plgl" 2> /dev/null | head -n 1)
@@ -5215,7 +5229,8 @@ launch() {
             fi
             say "player mark with no slot"
         fi
-        if { [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = mt8590 ] || [ $fam = m500 ] || [ $fam = ap80 ]; } &&
+        if { [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = mt8590 ] || [ $fam = m500 ] || [ $fam = ap80 ] ||
+            [ $fam = dx160 ]; } &&
             [ -e "$t/funeos.player" ]; then
             hand=
             [ "$(find "$t/funeos.player" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$t/funeos.player" ] &&
@@ -5235,7 +5250,8 @@ launch() {
             case $fam:$hand in
                 "a105:install "* | "a105:quiet "* | "a105:back "* | "mt8590:install "* | "mt8590:quiet "* | \
                     "mt8590:back "* | "m500:install "* | "m500:quiet "* | "m500:back "* | \
-                    "ap80:install "* | "ap80:quiet "* | "ap80:back "*)
+                    "ap80:install "* | "ap80:quiet "* | "ap80:back "* | \
+                    "dx160:install "* | "dx160:quiet "* | "dx160:back "*)
                     put_n 0
                     plinstall "$hand"
                     continue

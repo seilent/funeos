@@ -215,7 +215,7 @@ static_assert(fd::board::kScreenOffIdle, "FD_SCREEN_OFF_IDLE goes with kScreenOf
 static_assert(!fd::board::kScreenOffIdle, "kScreenOffIdle goes with FD_SCREEN_OFF_IDLE");
 #endif
 #if defined(FD_GL) && !defined(FD_BOARD_A30) && !defined(FD_BOARD_A40) && !defined(FD_BOARD_A50) && \
-    !defined(FD_BOARD_M500)
+    !defined(FD_BOARD_M500) && !defined(FD_BOARD_DX160)
 static_assert(!fd::board::kPlayerPkg || fd::board::kGlLoss == fd::board::GlLoss::Cpu,
               "a GL board takes player packages only with the CPU GL loss");
 #endif

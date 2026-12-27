@@ -202,17 +202,14 @@ std::string removed(const fd::UpdEnv& env, const std::string& word)
 {
     if (word != "ok")
         return "";
-    if constexpr (kRk) {
-        struct stat d, c;
-        std::string node = fd::emmc_part("userdata");
-        if (node.empty() || stat(node.c_str(), &c) != 0 || stat(kData, &d) != 0 || d.st_dev != c.st_rdev)
-            return std::string(kData) + " is not the userdata partition";
-        return fd::upt_drop_on_ok(word, env.data_dir) ? "" : "the staged image was not removed";
-    }
     struct stat d, c;
-    std::string node = fd::dumchar_part("contents");
+    std::string node;
+    if constexpr (kRk)
+        node = fd::emmc_part("userdata");
+    else
+        node = fd::dumchar_part("contents");
     if (node.empty() || stat(node.c_str(), &c) != 0 || stat(kData, &d) != 0 || d.st_dev != c.st_rdev)
-        return std::string(kData) + " is not the contents partition";
+        return std::string(kData) + " is not the " + (kRk ? "userdata" : "contents") + " partition";
     if (fd::board::kPlayerPkg) {
         std::string w = fd::upd_player_off("funeos-writer");
         if (!w.empty())

@@ -83,15 +83,15 @@ pincheck() {
 
 named=
 [[ ! -f $repo/.funeos-release ]] || named=$(awk '$1 == "board" {$1 = ""; print substr($0, 2)}' "$repo/.funeos-release")
-[[ $named =~ ^([a-z0-9]+)?$ ]] || die "$repo/.funeos-release has a board line other than one board name"
+[[ $named =~ ^([a-z0-9]+( [a-z0-9]+)*)?$ ]] || die "$repo/.funeos-release has a board line other than board names"
 . "$repo/player/dev/boards.sh"
 kern=0 seen= ups= ksrcs=() kassets=()
 for b in $(board_names); do
     board_facts "$b" || die "player/board/boards.txt row $b"
     if [[ -n $named ]]; then
-        [[ $b == "$named" ]] || continue
+        [[ " $named " == *" $b "* ]] || continue
         [[ $board_image != - && $board_legs != halted ]] || die "$repo/.funeos-release names $b, a board with no image or halted"
-        seen=1
+        seen+=${seen:+ }$b
     elif [[ $board_image == - || $board_legs == halted ]]; then
         continue
     fi
@@ -114,7 +114,7 @@ for b in $(board_names); do
         die "$recipe has a kassets line other than one build/.../build.sh: $ka"
     [[ -z $ka || " ${kassets[*]} " == *" $ka "* ]] || kassets+=("$ka")
 done
-[[ -z $named || -n $seen ]] || die "$repo/.funeos-release names $named, no row of player/board/boards.txt"
+[[ $seen == "$named" ]] || die "$repo/.funeos-release names $named, the rows of player/board/boards.txt give $seen"
 if ((kern)); then
     want=$("$repo/kernel/build.sh" hash)
     have=$(awk '$1 == "tree" {print $2}' "$FUNEOS_KERNEL_OUT/report.txt" 2> /dev/null || true)

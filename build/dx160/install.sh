@@ -68,7 +68,8 @@ usage: build/dx160/install.sh parts
 <serial> is the unit's Android serial (adb devices). The unit verbs need \$FUNEOS_DX160_USB, the unit's usb path as
 adb devices -l shows it after usb: (BUS-PORT or BUS-PORT.PORT, such as 5-3.1.4), and refuse without it or with
 another form. funeOS adb is the one adb devices -l line at that path, a fune_dx160_ device, addressed as usb:<path>,
-never by its serial, which two units can share. Android and recovery adb count only at that path, and rockusb only
+never by its serial, which two units can share. The recovery menu's adb is the same line with a funemenu_dx160_ device.
+Android and recovery adb count only at that path, and rockusb only
 while $usb_sys/<path> reads idVendor $rk_vid and idProduct $rk_pid and rkdeveloptool ld lists one Loader.
 parts cuts the parameter block (LBA 0 to 8191), boot, recovery, backup, system, cache, misc and resource from
 \$FUNEOS_DX160_BACKUP/dx160-emmc.img (the eMMC from LBA 0, only read) into \$FUNEOS_DX160_PARTS (default
@@ -79,7 +80,7 @@ it, from the same dump when they need it, each md5 added to md5.txt.
 reads: boot, system and misc md5 against the cuts, the recovery SHA1, partition uevents, mmcblk types, card mounts,
 NLS symbols, power supplies and loop devices, on Android with adb root, into <run dir>/reads.txt.
 card: the card image into \$FUNEOS_DX160_CARD (dir 700) as dx160-card-<date>.img, md5 equal to the unit's.
-loader: rockusb from Android, recovery or funeOS adb, the parameter block read equal to the cut.
+loader: rockusb from Android, recovery, funeOS or recovery menu adb, the parameter block read equal to the cut.
 android: rd 1 from rockusb, then Android up.
 proof: a partition read in loader mode and written back as read, then Android up.
 back: backup, cache (cache-live.img from proof cache, else the cut), misc when it differs, userdata (the dump's) when
@@ -96,24 +97,25 @@ boot, the recovery cut to recovery, then funeOS adb from boot and mapkeep.sh --p
 dev: from funeOS through rcK to rockusb; with no image it stops there for commit, else after commit it writes the
 named images (data, then system, then resource, then boot), after data the whole misc as zeros when a byte of it is
 not zero, each read back, then funeOS adb; a failure in this run's rockusb with nothing, userdata or misc written runs
-rd 1 back to funeOS. data is dev data: a fresh data.img to userdata, once the unit's userdata partition reads as the
-parameter cut and the eMMC give. boot needs \$FUNEOS_DX160_BOOT_MD5 equal to boot.img's md5, data needs
-\$FUNEOS_DX160_DATA equal to the running boot's /proc/sys/kernel/random/boot_id. A system write keeps /data and with
-it the launcher's crash count for the same build; another build or a data write clears it.
+rd 1 back to funeOS. With images but data it also starts from the recovery menu. data is dev data: a fresh data.img to
+userdata, once the unit's userdata partition reads as the parameter cut and the eMMC give. boot needs
+\$FUNEOS_DX160_BOOT_MD5 equal to boot.img's md5, data needs \$FUNEOS_DX160_DATA equal to the running boot's
+/proc/sys/kernel/random/boot_id. A system write keeps /data and with it the launcher's crash count for the same build;
+another build or a data write clears it.
 resource is the unit's own resource with logo.bmp and logo_kernel.bmp the BMP of the logo row of
 build/dx160/kernel.txt (build/dx160/logo.bmp.gz by build/dx160/rsce.py logo, tried on the resource cut before the
 loader step). Before any write, dev boot reads the unit's boot, equal to the last boot install.txt records, and keeps
 it as parts/boot-prev.img (600), and dev resource reads the unit's resource, equal to the last resource install.txt
 records or, with none, the cut, and keeps it as parts/resource-prev.img (600); back removes both, commit boot-prev.img.
-boot-back: from rockusb (or funeOS or recovery adb, through the loader), after commit: misc from its cut when it
-differs, then each image kept, parts/resource-prev.img to resource and parts/boot-prev.img to boot, then funeOS adb;
-it ends class $c_funeos, or $c_rockusb when the boot misses to rockusb again. Started on funeOS and stopped before any
-write, it boots funeOS again.
+boot-back: from rockusb (or funeOS, recovery menu or recovery adb, through the loader), after commit: misc from its cut
+when it differs, then each image kept, parts/resource-prev.img to resource and parts/boot-prev.img to boot, then funeOS
+adb; it ends class $c_funeos, or $c_rockusb when the boot misses to rockusb again. Started on funeOS and stopped before
+any write, it boots funeOS again.
 system, oneshot and back run only after proof backup and proof cache passed.
 dry prints the rkdeveloptool rl and wl of a verb with LBA and count from the parameter cut, and dev resource's rsce.py
 patch. dry usb prints the funeOS adb target taken from a fixed adb devices -l text with one serial at several paths:
-for a path with one line, a prefix path, a line in another state, two lines at one path, no line, the usb: form and no
-path; then the rockusb pin.
+for a path with one line, a prefix path, a line in another state, two lines at one path, no line, the recovery menu, the
+usb: form and no path; then the rockusb pin.
 The unit verbs run the executable \$FUNEOS_DX160_HELD under timeout 60 before each change of the unit's state and stop
 unless it exits 0; without it they refuse. Run dir: \$FUNEOS_DX160_RUN (default \$FUNEOS_WORK/dx160-runs/<verb>-<time>).
 Images: \$FUNEOS_DX160_IMAGES (default \$FUNEOS_WORK/out/dx160), each against verified.txt, which build/dx160/fw.sh
@@ -363,6 +365,8 @@ where() {
     done <<< "$d"
     if fune_pick "$d" > /dev/null; then
         echo funeos
+    elif fune_pick "$d" funemenu > /dev/null; then
+        echo menu
     elif rk_loc > /dev/null; then
         echo loader
     elif ((e)); then
@@ -378,7 +382,7 @@ found() {
     while :; do
         at=$(where)
         case $at in
-            android | recovery | funeos | loader)
+            android | recovery | funeos | menu | loader)
                 echo "$at"
                 return 0
                 ;;
@@ -465,7 +469,7 @@ fune_pick() {
         [[ " $l " == *" usb:$upath "* ]] || continue
         n=$((n + 1))
         read -r s t _ <<< "$l"
-        if [[ $s == fune_dx160_* && $t == device ]]; then
+        if [[ $s == "${2:-fune}"_dx160_* && $t == device ]]; then
             f=$s
         fi
     done <<< "$1"
@@ -619,6 +623,14 @@ to_loader() {
                 got=
             [[ $got == sent ]] || die "the funeOS reboot to the loader: ${got:-no answer}"
             await_loader "$loader_s" || die "no rockusb within $loader_s s of the funeOS reboot"
+            ;;
+        menu)
+            f=usb:$upath
+            show "$adb_bin -s $f shell /usr/bin/funeos-early loader    in the recovery menu, under /tmp/funeos-devlock"
+            held && took=1 && got=$(ash "$f" "mkdir /tmp/funeos-devlock 2> /dev/null || { echo held; exit 0; }; echo dx160-$verb > /tmp/funeos-devlock/owner; setsid sh -c 'sleep 1; /usr/bin/funeos-early loader; rm -rf /tmp/funeos-devlock' < /dev/null > /dev/null 2>&1 & echo sent") ||
+                got=
+            [[ $got == sent ]] || die "the recovery menu's restart to the loader: ${got:-no answer}"
+            await_loader "$loader_s" || die "no rockusb within $loader_s s of the recovery menu's restart"
             ;;
     esac
     loc=$(rk_loc) || die "rockusb at usb:$upath is gone"
@@ -995,6 +1007,7 @@ finish() {
             ;;
         loader) c=$c_rockusb t="rockusb" ;;
         funeos) c=$c_funeos t="funeOS adb" ;;
+        menu) c=$c_unknown t="the recovery menu's adb" ;;
         recovery) c=$c_unknown t="recovery adb" ;;
         none) c=$c_unknown t="no adb, no rockusb: loader mode by hand (power off, hold Play, plug USB)" ;;
         *) c=$c_unknown t="$at" ;;
@@ -1404,9 +1417,12 @@ cmd_commit() {
 }
 
 cmd_dev() {
-    local o="" f bid rmd5 zm w=() b=()
+    local o="" f bid rmd5 zm at w=() b=()
     table
-    [[ $(where) == funeos ]] || die "dev starts from funeOS adb"
+    at=$(where)
+    [[ $at == funeos || $at == menu ]] || die "dev starts from funeOS or recovery menu adb"
+    [[ $at == funeos ]] || (($#)) || die "dev with no image starts from funeOS adb"
+    [[ $at == funeos || " $* " != *" data "* ]] || die "dev data starts from funeOS adb, the recovery menu holds /data"
     if (($#)); then
         undo=dev_undo
         committed || die "dev with images runs only after commit ($parts/install.txt)"
@@ -1558,12 +1574,13 @@ cmd_dry() {
             'fune_dx160_dev         device usb:1-3.4 transport_id:9' \
             'fune_dx160_dev         unauthorized usb:2-1 transport_id:3' \
             'fune_dx160_dev         device usb:3-2 transport_id:4' \
-            'fune_dx160_dev         device usb:3-2 transport_id:5')
+            'fune_dx160_dev         device usb:3-2 transport_id:5' \
+            'funemenu_dx160_dev     device usb:4-1 transport_id:6')
         say "adb devices -l, units with one serial:"
         while IFS= read -r n; do
             show "$n"
         done <<< "$a"
-        for p in 5-3.1.4 1-3.4 5-3.1 2-1 3-2 5-3.1.2 usb:5-3.1.4 ''; do
+        for p in 5-3.1.4 1-3.4 5-3.1 2-1 3-2 5-3.1.2 4-1 usb:5-3.1.4 ''; do
             l="FUNEOS_DX160_USB=$p"
             [[ -n $p ]] || l="FUNEOS_DX160_USB unset"
             n=$(upath=$p && usb_form)
@@ -1571,8 +1588,10 @@ cmd_dry() {
                 say "$l: $n"
             elif n=$(upath=$p && fune_pick "$a"); then
                 say "$l: $adb_bin -s $n"
+            elif n=$(upath=$p && fune_pick "$a" funemenu); then
+                say "$l: $adb_bin -s $n, the recovery menu"
             else
-                say "$l: not exactly one line at usb:$p, a fune_dx160_ device, refused"
+                say "$l: not exactly one line at usb:$p, a fune_dx160_ or funemenu_dx160_ device, refused"
             fi
         done
         say "rockusb at usb:5-3.1.4: $usb_sys/5-3.1.4/idVendor $rk_vid and idProduct $rk_pid, one DevNo Loader line in $rk ld"

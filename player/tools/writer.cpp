@@ -260,6 +260,8 @@ int early()
     fd::Early e = fd::upd_early(env, word, why, [&env](const std::string& w) { return removed(env, w); });
     if (!why.empty())
         printf("funeos-writer: early: %s\n", why.c_str());
+    if (kRk && e == fd::Early::Rearm)
+        word = "held";
     const char* run = getenv("FUNEOS_RUN_DIR");
     std::string dir = run && *run ? run : kRun;
     if (!word.empty() && !fd::write_atomic(dir + "/funeos.update", word.data(), word.size()))

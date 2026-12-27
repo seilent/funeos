@@ -22,6 +22,7 @@ constexpr bool kFbFlip = false;
 constexpr bool kFbTe = false;
 constexpr uint32_t kFrameBudgetUs = 15150;
 constexpr Display kDisplay = Display::Drm;
+constexpr int kVblankOffMs = 20;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
 constexpr const char* kMusicHint = "copy music over usb";

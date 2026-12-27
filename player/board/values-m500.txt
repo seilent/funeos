@@ -44,6 +44,7 @@ trait kHoldSwCode 10
 trait kHoldSwOn 1
 trait kDrmDisableFirst 1
 trait kFlipStampNow 1
+trait kVblankOffMs 0
 trait kTouchRawH 1280
 trait kTouchBlankFb ""
 trait kKeyRingCw -1

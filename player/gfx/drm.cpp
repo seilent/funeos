@@ -79,6 +79,22 @@ DrmPresenter::~DrmPresenter()
     drm_close();
 }
 
+namespace {
+
+void vblank_off()
+{
+    if constexpr (board::kVblankOffMs > 0) {
+        constexpr const char* path = "/sys/module/drm/parameters/vblankoffdelay";
+        int fd = ::open(path, O_WRONLY | O_CLOEXEC);
+        if (fd < 0 || dprintf(fd, "%d\n", board::kVblankOffMs) < 0)
+            fprintf(stderr, "funeos: %s: %s\n", path, strerror(errno));
+        if (fd >= 0)
+            close(fd);
+    }
+}
+
+}
+
 bool DrmPresenter::open(const std::string& spec, bool screen)
 {
     if (!screen) {
@@ -94,6 +110,7 @@ bool DrmPresenter::open(const std::string& spec, bool screen)
         fprintf(stderr, "funeos: %s: %s\n", kDrmCard, strerror(errno));
         return false;
     }
+    vblank_off();
     return drm_attach(spec, fd, sys_ioctl, sys_map, true);
 }
 

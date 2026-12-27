@@ -1157,6 +1157,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"* not kept", "card busy, pick it again", "Card busy, pick it again"},
     {"update.upt in the way", "move it aside in recovery", "Move update.upt aside in recovery"},
     {"update.upt in the way", "remove it on a computer", "Remove update.upt on a computer"},
+    {"recovery", "did not open", "Recovery did not open"},
     {"update failed", "remove *", "Remove {b} to update"},
     {"no update", "put * on the card", "Put {b} on the card"},
     {"format not finished", "format the card again", "Format the card again"},

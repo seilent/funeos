@@ -31,6 +31,7 @@ if wait $h; then
     else
         say "play held, no menu of ours in recovery, the start goes on"
     fi
+    true > /dev/funeos.norec || say "funeos.norec not written"
 fi
 say "switch to $sys"
 umount /proc

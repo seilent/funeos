@@ -191,6 +191,16 @@ void Sys::start(int64_t now)
             }
         }
     }
+    if constexpr (board::kUpdateKind == board::UpdateKind::RkRec || board::kUpdateKind == board::UpdateKind::InitUpt) {
+        if (exists(run_ + "/funeos.norec")) {
+            set_run_note("funeos.norec", "");
+            log_event("funeos: recovery did not open\n");
+            UptInfo info;
+            info.title = "recovery";
+            info.other = "did not open";
+            update_note(UpdateNote::Result, info);
+        }
+    }
     if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt) {
         UptInfo info;
         std::string line;

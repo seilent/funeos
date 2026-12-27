@@ -4956,9 +4956,19 @@ safe_next() {
     say "safe.next taken, one start in safe mode"
 }
 
+rec_missed() {
+    true > "$t/funeos.norec" || say "funeos.norec not written"
+}
+
 want_drop() {
-    local f=$d/recovery.want
+    local f=$d/recovery.want h=$r/dev/funeos.norec
+    if [ $fam = dx160 ] && [ -f "$h" ]; then
+        rm -f "$h"
+        say "play held at power on, recovery not opened"
+        rec_missed
+    fi
     [ -e "$f" ] || [ -L "$f" ] || return 0
+    [ -e "$t/funeos.update" ] || rec_missed
     rm -f "$f"
     sync
     if [ -e "$f" ] || [ -L "$f" ]; then
@@ -5365,6 +5375,7 @@ launch() {
             elif rec_ok; then
                 rec_menu menu menu:recovery "exit $status, power menu"
                 tell "recovery menu not opened, funeos starts again"
+                rec_missed
             elif [ $fam = x1600 ]; then
                 say "exit $status, rescue mark with no usable rescue"
                 crash_dead "no rescue" "no recovery menu" "stopped"

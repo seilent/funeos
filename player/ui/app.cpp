@@ -60846,8 +60846,13 @@ Toast::Place App::toast_place(int64_t now) const
 
 namespace {
 
-constexpr int kCopyNear = 128, kSheetCopy = 200, kPageCopy = 330, kArtCopy = 130, kPanelRows = 160;
+constexpr int kCopyNear = 128, kSheetCopy = 200, kPageCopy = 330, kArtCopy = 130, kPanelRows = 160, kSweepCopy = 700,
+              kSweepArtCopy = 260;
 static_assert(kPanelRows % 16 == 0, "a band of a panel ends where np_diff ends a group of rows");
+constexpr int copy_least(bool art, bool sweep)
+{
+    return art ? (sweep ? kSweepArtCopy : kArtCopy) : sweep ? kSweepCopy : kPageCopy;
+}
 constexpr uint16_t kOvPage = 64, kOvLayer = 65, kOvCover = 66, kOvGround = 67, kOvParts = 68, kOvLayerId = 69,
                    kOvCoverId = 70, kOvPress = 71, kOvPick = 72, kOvGridA = 73, kOvGridB = 74, kOvFan = 75, kOvRing = 76,
                    kOvKeys = 77, kOvSnap = 78, kOvPickText = 79;
@@ -64610,11 +64615,11 @@ void App::style_copies()
 {
     if constexpr (board::kStyleUi) {
         uint16_t ids[4];
+        bool sweep = style_.rows_wait(now_), room = backend_.copy_rows(style::kStyArt) == 0;
+        backend_.copy_none();
         for (int i = 0, n = style_.copies(ids, (int)std::size(ids)); i < n; i++)
-            if (bool art = ids[i] == style::kStyArt; backend_.copy_rows(ids[i]) > (art ? 0 : kCopyNear)) {
-                backend_.copy_stale(ids[i], {}, art ? kArtCopy : kPageCopy);
-                return;
-            }
+            if (bool art = ids[i] == style::kStyArt; backend_.copy_rows(ids[i]) > (art ? 0 : kCopyNear))
+                return backend_.copy_stale(ids[i], {}, copy_least(art, sweep && (art || room)));
     }
 }
 

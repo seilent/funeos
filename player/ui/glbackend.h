@@ -943,6 +943,7 @@ public:
     int copy_rows(uint16_t layer, Rect rows = {}) const;
     int copy_in(uint16_t layer, Rect rows) const;
     void copy_stale(uint16_t layer, Rect drawn = {}, int least = 0);
+    void copy_none() { table_.ahead_none(); }
     void copy_seen(uint16_t layer, Rect seen, int near, int least);
     void master_ink(int key);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both = false);

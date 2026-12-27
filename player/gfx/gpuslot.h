@@ -249,6 +249,7 @@ public:
         once_rows_ = rows;
         once_stale_ = false;
     }
+    void ahead_none() { ahead_once(0, false, 0); }
     void ahead_stale(int slot, int least)
     {
         ahead_once(slot, true, 0);

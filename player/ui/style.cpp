@@ -4170,6 +4170,14 @@ int Style::copies(uint16_t* out, int cap) const
 {
     bool moves = busy() && !wipes();
     int n = 0;
+    if (swas_.ok && rows_wait(frame_now_)) {
+        uint16_t rows = (uint16_t)(kStyL0 + scrub_side_);
+        if (n < cap && whole_(rows, pl_[pl_of(rows)].ver))
+            out[n++] = rows;
+        if (n < cap && !(swas_.covers & covers_owed()) && whole_(kStyArt, art_gen_))
+            out[n++] = kStyArt;
+        return n;
+    }
     int to = moves ? move_.to : front_;
     const Side& sd = sides_[to];
     const uint16_t ids[] = {(uint16_t)(kStyP0 + to), (uint16_t)(kStyL0 + to), kStyT};

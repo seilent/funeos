@@ -60,7 +60,7 @@ static_assert(fd::board::kMemFloorKb >= 0 && fd::board::kMemFloorKb < fd::board:
 namespace fd::board {
 constexpr bool kSwapKeys = kKeyPrev >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
 constexpr bool kFourthKey = kKeyPrev < 0 && kKeyPlay >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
-constexpr bool kRoomByFree = kMemFloorKb > 0 && kMem.gate_total_kb >= 131072;
+constexpr bool kRoomByFree = kMemFloorKb > 0 && kMem.gate_total_kb >= 40960;
 namespace dflt {
 constexpr bool kMemfd = true;
 constexpr int kGlUpSpans = 0;

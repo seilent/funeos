@@ -302,8 +302,8 @@ trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite ""
 trait kUsbMaxPowerByMode 0
-trait kMem {gate=Total,gate_total_kb=24576,gate_net_kb=0,ledger=0,tiles=1572864,glyphs=1048576,glyphs_scaled=262144,search=4,search_bytes=0,read_ahead=1048576,read_chunk=262144,prefetch=0,art_source=3622252,bt_art_source=476524,ram_kb=0,copies=0}
-trait kMemFloorKb 0
+trait kMem {gate=Total,gate_total_kb=40960,gate_net_kb=0,ledger=0,tiles=1572864,glyphs=1048576,glyphs_scaled=262144,search=4,search_bytes=0,read_ahead=1048576,read_chunk=262144,prefetch=0,art_source=3622252,bt_art_source=476524,ram_kb=0,copies=0}
+trait kMemFloorKb 3072
 trait kTilesLow 0
 trait kTilesFreeKb 0
 trait kMemPlay {plateau_kb=12680,excursion_kb=2800}
@@ -411,7 +411,7 @@ trait kChargeLimit 1
 trait kChargeLimitPref "4100"
 trait kChargeLimitWord "4.10 v"
 trait kChargeSpeedRow 1
-trait kRoomByFree 0
+trait kRoomByFree 1
 trait kAdbToggle 1
 trait kAdbScript "/usr/libexec/funeos-adb"
 trait kAdbAtStart 0

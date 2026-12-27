@@ -283,9 +283,9 @@ constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";
 constexpr bool kUsbMaxPowerByMode = false;
 constexpr bool kSdManaged = true;
-constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3622252,
+constexpr MemBudget kMem{GateMode::Total, 40960, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3622252,
                          476524, 0};
-constexpr long kMemFloorKb = 0;
+constexpr long kMemFloorKb = 3072;
 constexpr MemPlay kMemPlay{12680, 2800};
 constexpr ArtPin kArtPin{4346512, 1200784};
 constexpr int kThumbPx[] = {174, 111, 150, 84, 19, 98, 114};

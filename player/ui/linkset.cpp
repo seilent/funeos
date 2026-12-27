@@ -251,6 +251,7 @@ LinkResult eq_refusal(EqRefusal why)
 const char* web_sub(K k)
 {
     switch (k) {
+    case K::Tube: return "add tube harmonics on the jack and in the browser";
     case K::Width: return "widen or narrow the stereo on the jack and in the browser";
     default: return SettingsPage::sub_of(k);
     }

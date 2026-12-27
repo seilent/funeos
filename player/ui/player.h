@@ -153,6 +153,7 @@ inline constexpr char kLoudFile[] = "loudness.bin";
 constexpr size_t kLoudMax = 65535;
 constexpr int32_t kLevelTarget[2] = {-1800, -2300};
 constexpr int32_t kLevelStart[2] = {-500, -1000};
+constexpr int32_t kTubeQuietRef = -1200;
 constexpr size_t kLevelFloor = 16;
 
 struct LoudRec {
@@ -308,6 +309,7 @@ public:
     void set_replaygain(ReplayGain mode);
     void set_level(Normalization level);
     int32_t level_gain(const LibTrack& t) const;
+    int32_t tube_ref(const LibTrack& t) const;
     void set_crossfade(int seconds);
     void set_crossfeed(Crossfeed c);
     void set_tube(Tube t);

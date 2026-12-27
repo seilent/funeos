@@ -924,6 +924,12 @@ int32_t Player::gain_of(uint32_t row) const
     return rg_tagged(tr) || tr.depth == 1 ? replay_gain(tr, rg_) : level_gain(tr);
 }
 
+int32_t Player::tube_ref(const LibTrack& t) const
+{
+    const LoudRec* r = find_loud(t.id);
+    return r && r->dur_ms == t.dur_ms && r->lufs != fa::kLoudSilent ? -1800 - r->lufs : kTubeQuietRef;
+}
+
 int8_t Player::tube_of(uint32_t row) const
 {
     if (rg_ == ReplayGain::Off && tube_ == Tube::Off)
@@ -936,10 +942,7 @@ int8_t Player::tube_of(uint32_t row) const
     const LibTrack& tr = snap_->track(t);
     if (tube_ == Tube::Off || rg_tagged(tr) || tr.depth == 1)
         return int8_t(tube_offset(tr, rg_));
-    int32_t applied = level_gain(tr);
-    const LoudRec* r = find_loud(tr.id);
-    bool measured = r && r->dur_ms == tr.dur_ms && r->lufs != fa::kLoudSilent;
-    return int8_t(measured ? tube_steps(-1800 - r->lufs, applied) : tube_steps(-1200, applied));
+    return int8_t(tube_steps(tube_ref(tr), level_gain(tr)));
 }
 
 bool Player::loud_wanted(uint32_t row) const

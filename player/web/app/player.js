@@ -5,7 +5,7 @@ import { fold } from './auth.js';
 import { hex } from './bytes.js';
 import { Pages } from './lib.js';
 import { biquad } from './eq.js';
-import { Stage, volumeGain, width } from './sound.js';
+import { Stage, rung, tube, volumeGain, width } from './sound.js';
 import { INNER_MAX, BUSY } from './card.js';
 import { Feed } from './alac/alacfeed.js';
 
@@ -115,12 +115,14 @@ export class Player {
     this.ctx = null;
     this.songs = new Map();
     this.mix = null;
+    this.warm = null;
     this.space = null;
     this.out = null;
     this.vol = 1;
     this.wired = null;
     this.nodes = [];
     this.rg = 'off';
+    this.tube = 'off';
     this.width = 'off';
     this.level = 'off';
     this.mode = 'off';
@@ -147,6 +149,7 @@ export class Player {
     app.on('WEB_PLAY_END', (b) => this.ousted(b.playId));
     app.on('SETTINGS', (b) => {
       this.rg = setting(b.text, 'replaygain');
+      this.tube = setting(b.text, 'tube');
       this.width = setting(b.text, 'stereoWidth');
       this.goOn(setting(b.text, 'playThrough'), setting(b.text, 'throughPick'));
       this.regain();
@@ -897,7 +900,8 @@ export class Player {
     const begin = rep.beginMs || 0;
     const end = rep.endMs || 0;
     this.play = { id: rep.playId, begin, end, dur: rep.durationMs || 0, mime: rep.mime, gainTrack: rep.gainTrack || 0,
-      gainAlbum: rep.gainAlbum || 0, untagged: !!rep.untagged, channels: rep.channels || 2, from: begin + at };
+      gainAlbum: rep.gainAlbum || 0, untagged: !!rep.untagged, channels: rep.channels || 2, refTrack: rep.refTrack,
+      refAlbum: rep.refAlbum, from: begin + at };
     this.sentAt = 0;
     if (pre) {
       const old = this.audio;
@@ -1207,6 +1211,8 @@ export class Player {
     this.mix = this.ctx.createGain();
     this.mix.channelCount = 2;
     this.mix.channelCountMode = 'explicit';
+    this.warm = new Stage(this.ctx);
+    this.mix.connect(this.warm.in);
     this.out = this.ctx.createGain();
     this.out.gain.value = this.loud();
     this.out.connect(this.ctx.destination);
@@ -1244,11 +1250,11 @@ export class Player {
       if (c)
         nodes.push(this.ctx.createIIRFilter([c[0], c[1], c[2]], [1, c[3], c[4]]));
     }
-    this.mix.disconnect();
+    this.warm.out.disconnect();
     for (const n of this.nodes)
       n.disconnect();
     this.nodes = nodes;
-    let at = this.mix;
+    let at = this.warm.out;
     for (const n of [...nodes, this.space.in]) {
       at.connect(n);
       at = n;
@@ -1375,10 +1381,14 @@ export class Player {
     this.queue.push(...(this.shuffle ? mix(block, 0) : block));
   }
 
-  replay() {
+  replayMb() {
     const p = this.play;
     const mb = !p ? 0 : p.untagged || this.rg === 'track' ? p.gainTrack : this.rg === 'album' ? p.gainAlbum : 0;
-    return 10 ** (Math.max(-GAIN_MB, Math.min(GAIN_MB, mb)) / 2000);
+    return Math.max(-GAIN_MB, Math.min(GAIN_MB, mb));
+  }
+
+  replay() {
+    return 10 ** (this.replayMb() / 2000);
   }
 
   regain() {
@@ -1389,8 +1399,12 @@ export class Player {
   shape() {
     if (!this.ctx)
       return;
-    const wide = this.width === 'off' || this.play && this.play.channels !== 2 ? 0 : +this.width;
-    this.space.set(wide ? String(wide) : '', () => wide ? [width(this.ctx, wide)] : []);
+    const step = rung(this.tube, this.play || {}, this.rg, this.replayMb());
+    this.warm.set(step < 0 ? '' : String(step), () => step < 0 ? [] : [tube(this.ctx, step)]);
+    const parts = [];
+    if (this.width !== 'off' && (!this.play || this.play.channels === 2))
+      parts.push([this.width, () => width(this.ctx, +this.width)]);
+    this.space.set(parts.map((p) => p[0]).join(' '), () => parts.map((p) => p[1]()));
   }
 
   loud() {

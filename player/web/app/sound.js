@@ -1,8 +1,79 @@
 const BLEND_S = 0.05;
 const DONE_MS = 80;
+const DRIVES = { low: 1, mid: 2, high: 3 };
+const RUNGS = 4;
+const UNTAGGED = -2;
+const STEP_MB = 2000 * Math.log10(2);
+const CATHODE = 1500 / 100e3;
+const INTER = 0.08;
+const ROUNDS = 3;
+const T1 = { half: 1761, top: 543, step: 1 / 64 };
+const T2 = { half: 824, top: 776, step: 0.25 };
+let tables = null;
 
 export function volumeGain(n) {
   return n <= 0 ? 0 : 10 ** ((n >= 34 ? (n - 100) / 2 : n - 67) / 20);
+}
+
+export function rung(tube, p, mode, applied) {
+  const drive = DRIVES[tube];
+  if (!drive)
+    return -1;
+  const album = mode === 'album' ? p.refAlbum !== undefined : p.refTrack === undefined;
+  const ref = album ? p.refAlbum : p.refTrack;
+  const k = ref === undefined ? UNTAGGED : Math.max(-4, Math.min(4, Math.round((ref - applied) / STEP_MB)));
+  return Math.max(0, Math.min(RUNGS, drive + 1 + k));
+}
+
+function solve(a, b, n, low) {
+  for (let i = 0; i < n; i++) {
+    const m = (a + b) / 2;
+    if (low(m))
+      a = m;
+    else
+      b = m;
+  }
+  return (a + b) / 2;
+}
+
+function current(vg, vp) {
+  const e = vp / 84 * Math.log1p(Math.exp(84 * (1 / 21.5 + vg / Math.sqrt(300 + vp * vp))));
+  return e > 0 ? e ** 1.3 / 1180 : 0;
+}
+
+function plate(v) {
+  const vg = v <= 0 ? v : solve(0, v, 60, (m) => m + 33e3 * m ** 1.5 / 2000 / 1e3 < v);
+  return solve(0, 250, 60, (m) => 250 - 100e3 * current(vg, m) > m);
+}
+
+function curves(t, f, slope) {
+  const n = 2 * t.half + 1;
+  const all = new Float32Array(n);
+  const bent = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const d = f(Math.min(i - t.half, t.top) * t.step);
+    all[i] = d;
+    bent[i] = d - slope * (i - t.half) * t.step;
+  }
+  return { all, bent };
+}
+
+function tubes() {
+  if (tables)
+    return tables;
+  const idle = solve(0, 10, 80, (m) => CATHODE * (250 - plate(-m)) > m);
+  const rest = plate(-idle);
+  const slope = (h) => (plate(h - idle) - plate(-h - idle)) / (2 * h);
+  const s1 = slope(T1.step);
+  const s2 = slope(INTER * T2.step);
+  const makeup = -1 / (INTER * s1 * s2);
+  tables = {
+    s1,
+    makeup,
+    one: curves(T1, (w) => plate(w - idle) - rest, s1),
+    two: curves(T2, (w) => makeup * (plate(-INTER * w - idle) - rest), 1 / s1),
+  };
+  return tables;
 }
 
 function link(...nodes) {
@@ -14,6 +85,52 @@ function gain(ctx, v) {
   const g = ctx.createGain();
   g.gain.value = v;
   return g;
+}
+
+function shaper(ctx, curve) {
+  const s = ctx.createWaveShaper();
+  s.curve = curve;
+  return s;
+}
+
+function triode(ctx, table, range, bias, loop) {
+  const g = 2 ** -Math.round(Math.log2(ctx.sampleRate * 0.022));
+  const dc = 1 - 2 ** -Math.round(Math.log2(ctx.sampleRate / (2 * Math.PI * 3.5)));
+  const q = 1 - g * (1 + loop);
+  const head = ctx.createIIRFilter([1, g - 1], [1, -q]);
+  const nodes = [head];
+  let at = head;
+  for (let i = 0; i < ROUNDS; i++) {
+    const bent = shaper(ctx, table.bent);
+    const slow = ctx.createIIRFilter([0, bias * g / range], [1, -q]);
+    const sum = gain(ctx, 1);
+    link(at, bent, slow, sum);
+    link(head, sum);
+    nodes.push(bent, slow, sum);
+    at = sum;
+  }
+  const all = shaper(ctx, table.all);
+  const block = ctx.createIIRFilter([1, -1], [1, -dc]);
+  link(at, all, block);
+  nodes.push(all, block);
+  return { in: head, out: block, nodes };
+}
+
+export function tube(ctx, step) {
+  const t = tubes();
+  const volts = 2 ** (step - 2);
+  const r1 = T1.half * T1.step;
+  const r2 = T2.half * T2.step;
+  const loop = -CATHODE * t.s1;
+  const from = gain(ctx, volts / r1);
+  const one = triode(ctx, t.one, r1, CATHODE, loop);
+  const mid = gain(ctx, 1 / r2);
+  const two = triode(ctx, t.two, r2, -CATHODE / INTER / t.makeup, loop);
+  const to = gain(ctx, 1 / volts);
+  link(from, one.in);
+  link(one.out, mid, two.in);
+  link(two.out, to);
+  return { in: from, out: to, nodes: [from, ...one.nodes, mid, ...two.nodes, to] };
 }
 
 export function width(ctx, percent) {

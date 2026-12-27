@@ -372,8 +372,14 @@ void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
     pl.gain_track = replay_gain(tr, ReplayGain::Track);
     pl.gain_album = replay_gain(tr, ReplayGain::Album);
     pl.untagged = tr.track_gain == kNoGain && tr.album_gain == kNoGain;
-    if (pl.untagged)
+    if (pl.untagged) {
         pl.gain_track = pl.gain_album = app_.web_level_gain(tr);
+        pl.ref_track = pl.ref_album = app_.web_tube_ref(tr);
+    }
+    if (tr.track_gain != kNoGain)
+        pl.ref_track = tr.track_gain;
+    if (tr.album_gain != kNoGain)
+        pl.ref_album = tr.album_gain;
     if (track_sub(tr)) {
         pl.begin_ms = tr.begin_ms;
         pl.end_ms = tr.begin_ms + tr.dur_ms;
@@ -475,6 +481,10 @@ void LinkServer::web_waits(int64_t now)
             r.flag(t::untagged, true);
         if (d.play.channels)
             r.u8(t::channels, d.play.channels);
+        if (d.play.ref_track)
+            r.i32(t::refTrack, *d.play.ref_track);
+        if (d.play.ref_album)
+            r.i32(t::refAlbum, *d.play.ref_album);
         PlayCarry carry;
         d.play.handoff = d.handoff;
         if (d.handoff && app_.play_carry_out(0, d.play.track, carry)) {

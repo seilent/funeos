@@ -2031,6 +2031,13 @@ void Saver::look() const
 
 bool Saver::searching() const { return search_ && !search_->done; }
 
+bool Saver::drifts(int64_t now) const
+{
+    return shown_ && !mv_on_ && !mv_want_ && !warming_ && !keyed_ && start_at_ < 0 && cut_due_ < 0 &&
+           now >= key_until_ && !swap_room_ && early_.empty() && !searching() && stage(now) == Stage::Scene &&
+           !ground_moving(now);
+}
+
 bool Saver::start_moves() const { return search_ && search_->again; }
 
 void Saver::seek(int64_t at, std::function<void(Saver&)> f)
@@ -9886,6 +9893,18 @@ void Saver::ask(int64_t now)
     asked_whole_ = whole ? now : -kAskRestMs;
 }
 
+bool Saver::tile_asks(const Lane& l, int64_t now) const
+{
+    if (l.swap || (search_ && search_->tile >= 0) || (!l.job && (l.asked_at < 0 || now >= l.asked_at + kAskTickMs)) ||
+        hold_cap(l, now + kGridMs - std::max<int64_t>(0, lane_on(l) - l.t0)) < 0)
+        return true;
+    size_t i = (size_t)(&l - ar_.lanes.data());
+    if (tile_in(l) && (l.waited_at < 0 || now >= l.waited_at + kAskTickMs) && art_shown(i, now) < 0)
+        return true;
+    int64_t at = sliced_ && !search_ ? tile_at(i, now) : -1;
+    return at >= 0 && at <= now + tile_lead_ + kHeldTickMs && at < scene_end() - kSearchMs;
+}
+
 bool Saver::ask_still(int64_t now) const
 {
     if (!shown_ || mv_on_ || mv_want_ || warming_ || keyed_ || cut_due_ >= 0 || start_at_ >= 0 || now < key_until_ ||
@@ -9904,8 +9923,13 @@ bool Saver::ask_still(int64_t now) const
         }
         if (l.took && l.job && !lane_in(l, now))
             return false;
+        if (l.art_wait) {
+            if (tile_asks(l, now))
+                return false;
+            continue;
+        }
         bool soon = now + kAskRestMs >= lead || held_for((size_t)(&l - ar_.lanes.data()));
-        if (l.art_wait || l.swap || (l.job ? !l.took : soon))
+        if (l.swap || (l.job ? !l.took : soon))
             return false;
     }
     return true;

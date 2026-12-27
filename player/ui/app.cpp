@@ -39016,15 +39016,26 @@ bool App::np_runs(int64_t now) const
            (np_.backdrop_runs(now) || np_.words_moving());
 }
 
+bool App::saver_light(int64_t now) const
+{
+    return !style_on() && !move_.live() && (sv_due_ < 0 || now < sv_due_) && saver_.drifts(now) && saver_calm(now) &&
+           turn_.at < 0 && saver_ask_at_ < 0 && saver_drop_at_ < 0 && !copy_dst_ && !copy_own_ && !sv_under_ &&
+           !sv_flat_on_ && !sv_fade_on_ && !np_variant_due() && !ground_room_.held && !slot_room_.held &&
+           (saver_.slot_waits() == slot_wait0_ || slot_rushed_ == slot_key_ || !tiles_.saver_pending(slot_key_)) &&
+           (int)prefs().saver_mode == saver_mode_seen_ &&
+           (prefs().saver_mode != SaverMode::Charge || (sys_ ? sys_->powered() : host_powered_));
+}
+
 bool App::tick_light(int64_t now) const
 {
+    bool sv = saver_light(now);
     bool runs = np_runs(now) && !lyrics_follow_due() && !mv_up() && var_at_ < 0 &&
                 wake_.t0 < 0 && !np_.interacting(now) && !np_.variant_due() && !ramp_.on() && !bd_stage_.img &&
                 hold_at_ < 0 && !saver_.searching();
-    return (move_.live() || runs) && now - whole_at_ < kTickWholeMs - period_ms() && over_ == Over::None && !mini_ &&
-           !off_ && !po_ && !storage_ && !lock_shown_ && !saver_.visible(now) && !style_on() && !finger_ &&
-           !touch_down_ && !holds_ && !held_play_ && !lp_armed_ && !np_pend_ && !np_wait_ && !np_commit_ &&
-           !(player_ && player_->postponed());
+    return (move_.live() || runs || sv) && now - whole_at_ < kTickWholeMs - period_ms() && over_ == Over::None &&
+           !mini_ && !off_ && !po_ && !storage_ && !lock_shown_ && (sv || !saver_.visible(now)) &&
+           !style_on() && !finger_ && !touch_down_ && !holds_ && !held_play_ && !lp_armed_ && !np_pend_ && !np_wait_ &&
+           !np_commit_ && !(player_ && player_->postponed());
 }
 
 void App::tick_at(int64_t now, bool frame_only)
@@ -39362,6 +39373,12 @@ void App::tick_at(int64_t now, bool frame_only)
         log_info("funeos: fade ticks: light %u whole %u\n", fade_ticks_[1], fade_ticks_[0]);
         fade_ticks_[0] = fade_ticks_[1] = 0;
     }
+    if (saver_.shown() && !saver_.mv()) {
+        sv_ticks_[light]++;
+    } else if (sv_ticks_[0] || sv_ticks_[1]) {
+        log_info("funeos: saver ticks: light %u whole %u\n", sv_ticks_[1], sv_ticks_[0]);
+        sv_ticks_[0] = sv_ticks_[1] = 0;
+    }
     tick_owed_ = light;
     if (!light) {
         whole_at_ = now;
@@ -39448,6 +39465,12 @@ void App::tick_at(int64_t now, bool frame_only)
     if (light) {
         np_.follow_song(now);
         warm_pass(warm_now_, false);
+        if (saver_.visible(now)) {
+            saver_swap_tick(now);
+            saver_.step(now);
+            saver_.ask(now);
+            saver_strips(now);
+        }
         return;
     }
 #ifndef FD_ALSA
@@ -39956,6 +39979,7 @@ void App::tick_at(int64_t now, bool frame_only)
             saver_.search(now, rest_animating());
             saver_.step(now);
             saver_.ask(now);
+            sv_due_ = saver_.wait_at(now);
             if constexpr (board::kSaverGroundCut) {
                 copy_tick(now);
                 if (saver_drop_at_ >= 0 && now >= saver_drop_at_) {
@@ -40350,7 +40374,10 @@ int64_t App::wake_step() const
             w = t;
     };
     if (tick_owed_)
-        take(std::max(now_ + 1, move_.live() || np_runs(now_) ? whole_at_ + kTickWholeMs : 0));
+        take(std::max(now_ + 1,
+                      move_.live() || np_runs(now_) ? whole_at_ + kTickWholeMs
+                      : saver_light(now_)                 ? whole_at_ + kTickWholeMs + period_ms()
+                                                          : 0));
     if (player_ && player_->playing() && (!off_ || !player_->event_wakes()))
         take(now_ + ms(tok::motion_progress));
     if (player_)

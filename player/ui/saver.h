@@ -160,6 +160,7 @@ public:
     bool sliced() const { return sliced_; }
     bool laying() const { return mv_layer_ != nullptr; }
     bool searching() const;
+    bool drifts(int64_t now) const;
     void reap_open();
     void reap_run();
     void reap_close();
@@ -1952,6 +1953,7 @@ private:
     AskKey ask_key_;
     int64_t asked_whole_ = -kAskRestMs;
     bool ask_still(int64_t now) const;
+    bool tile_asks(const Lane& l, int64_t now) const;
     int64_t tile_hold_ = -1;
     std::vector<std::pair<const Spec*, std::shared_ptr<TileJob>>> early_;
     int64_t early_at_ = -1;

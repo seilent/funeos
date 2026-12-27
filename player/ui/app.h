@@ -6226,7 +6226,8 @@ private:
     int64_t phase_end_ = 0;
     int64_t now_ = 0;
     int64_t whole_at_ = 0;
-    uint32_t mv_ticks_[2] = {}, fade_ticks_[2] = {};
+    uint32_t mv_ticks_[2] = {}, fade_ticks_[2] = {}, sv_ticks_[2] = {};
+    int64_t sv_due_ = -1;
     bool tick_owed_ = false;
     bool full_ = true;
     bool page_full_ = true;
@@ -6962,6 +6963,7 @@ private:
     void event_at(const Event& e, int64_t now);
     void tick_at(int64_t now, bool frame_only);
     bool np_runs(int64_t now) const;
+    bool saver_light(int64_t now) const;
     bool tick_light(int64_t now) const;
     int64_t step_time(int64_t now);
     void step_begin(int64_t t);

@@ -1297,12 +1297,16 @@ bool Fonts::ink_box(int fi, int px, int gid, int angle, int phases, float& x0, f
         return true;
     }
     float ry = -(float)rise_at(f, px) / 64, wy = std::floor(ry);
+    int u0 = 0, v0 = 0, u1 = 0, v1 = 0;
+    if (!bounds(f, gid, u0, v0, u1, v1))
+        return false;
+    float sy = ry - wy;
     x0 = y0 = 1e9f;
     x1 = y1 = -1e9f;
     for (int q = 0; q < phases; q++) {
         float sx = (float)q / (float)phases;
-        int a = 0, b = 0, c = 0, d = 0;
-        bitmap_box(f, gid, sc, sc, sx, ry - wy, a, b, c, d);
+        int a = (int)std::floor((float)u0 * sc + sx), b = (int)std::floor((float)-v1 * sc + sy),
+            c = (int)std::ceil((float)u1 * sc + sx), d = (int)std::ceil((float)-v0 * sc + sy);
         if (c <= a || d <= b)
             continue;
         x0 = std::min(x0, (float)a - sx);

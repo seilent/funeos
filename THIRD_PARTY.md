@@ -312,7 +312,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, HiBy M500, HiBy R4) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
 | `/etc/mke2fs.conf` (NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, HiBy M500, HiBy R4), `/usr/share/funeos/mke2fs.conf` (HiBy M500 `init_boot`) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
 
-## CA Certificates (TempoTec V1, HiBy R1, Sony NW-A105, iBasso DX160 and Sony NW-A30, NW-A40 and NW-A50 Series)
+## CA Certificates (TempoTec V1, HiBy R1, Sony NW-A105, iBasso DX160, HiBy M500 and Sony NW-A30, NW-A40 and NW-A50 Series)
 
 | Data | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
@@ -372,9 +372,8 @@ These parts of the images are not built here.
   Bluetooth power device and driver (`build/lib/cywdhdfix.py`), with no source offer
 - V1 and R1: the AIC8800D80 firmware from the AICSemi archive, with no license text
 - AP80: HiBy's stock 3.10 kernel and rootfs
-- HiBy M500: in `init_boot.img`, HiBy's own `init_boot` ramdisk kept whole under the funeOS init (its first stage init
-  as `init.real`, its kernel modules and their load lists, `build/m500/init/mkcpio6.py`), and these HiBy kernel modules
-  the funeOS init loads, each pinned by sha256 in `build/m500/init/mods.sha256`, with no source offer:
+- HiBy M500: in `init_boot.img`, these kernel modules of HiBy's firmware 1.10, which the funeOS init loads, each pinned
+  by sha256 in `build/m500/init/mods.sha256`, with no source offer:
   - the touch driver `gt9xx.ko`, `cnss_utils.ko`, the Bluetooth power driver `btpower.ko` and the Bluetooth SLIMbus
     driver `bt_fm_slim.ko` (each modinfo `license=GPL v2`)
   - the GPU driver `msm_kgsl.ko` (modinfo `license=GPL v2`)

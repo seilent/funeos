@@ -1,7 +1,5 @@
 set -eu
-: "${KDIR:?KDIR is the dir holding stk/ramdisk}"
-: "${BUSYBOX:?BUSYBOX is the static busybox with blkid, tar, gzip, reboot}"
-: "${RB:?RB is the reboot helper}"
+: "${BUSYBOX:?BUSYBOX is the busybox build/pkg/busybox.sh a64 writes}"
 : "${FLASH:?FLASH is the funeos-m500-flash binary}"
 : "${SLOT:?SLOT is the funeos-m500slot binary}"
 : "${MODDIR:?MODDIR holds the .ko files named in modules.list, audio.list and gpu.list}"
@@ -40,9 +38,8 @@ export FUNEOS_ADBD_OUT
 (cd "$REPO" && "$REPO/build/pkg/adbd/build.sh" a64) || exit 1
 ADBD=$FUNEOS_ADBD_OUT/a64/adbd
 "$HERE/../../lib/adbdcheck.sh" "$ADBD" a64
-lz4 -dc $KDIR/stk/ramdisk > $T/stock.cpio
-python3 -I $HERE/mkcpio6.py $T/stock.cpio $T/rel.cpio $HERE/rel.sh \
-    755:m500w/busybox=$BUSYBOX 755:m500w/adbd=$ADBD 755:m500w/rb=$RB \
+python3 -I $HERE/mkcpio6.py $T/rel.cpio $HERE/rel.sh \
+    755:m500w/busybox=$BUSYBOX 755:m500w/adbd=$ADBD 755:m500w/rb=$HERE/rb.sh \
     755:usr/libexec/funeos-m500-flash=$FLASH 755:usr/libexec/funeos-m500slot=$SLOT \
     644:m500w/modules.list=$HERE/modules.list 644:m500w/audio.list=$HERE/audio.list \
     644:m500w/gpu.list=$HERE/gpu.list 644:m500w/mounts.list=$HERE/mounts.list "$@" | tail -n 40

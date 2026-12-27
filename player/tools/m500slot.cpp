@@ -5,11 +5,13 @@
 #include <cstring>
 #include <fcntl.h>
 #include <linux/fs.h>
+#include <linux/reboot.h>
 #include <string>
 #include <string_view>
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
 #include <vector>
@@ -594,15 +596,25 @@ int lock()
     return bad;
 }
 
+int restart(const char* to)
+{
+    sync();
+    syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART2, to);
+    fprintf(stderr, "restart to %s: %s\n", to, strerror(errno));
+    return 1;
+}
+
 int usage()
 {
     fprintf(stderr, "usage: funeos-m500slot show\n"
                     "       funeos-m500slot lock\n"
+                    "       funeos-m500slot restart REASON\n"
                     "       funeos-m500slot mark a|b\n"
                     "       funeos-m500slot clear a|b\n"
                     "       funeos-m500slot ready a|b\n"
                     "       funeos-m500slot switch a|b\n"
                     "lock: the modem's partitions and persist set read only until the next restart\n"
+                    "restart: at once, with REASON for the bootloader\n"
                     "show: boot_a and boot_b attribute bytes, after 'mark repairs ...' when a GPT copy needs a repair\n"
                     "mark: the successful bit and retry 7 set in both GPT copies, after 'repaired ...' when one\n"
                     "      needed a repair\n"
@@ -622,6 +634,8 @@ int main(int argc, char** argv)
         return show();
     if (argc == 2 && !strcmp(argv[1], "lock"))
         return lock();
+    if (argc == 3 && !strcmp(argv[1], "restart") && *argv[2])
+        return restart(argv[2]);
     bool ab = argc == 3 && (!strcmp(argv[2], "a") || !strcmp(argv[2], "b"));
     if (ab && !strcmp(argv[1], "mark"))
         return mark(argv[2], true);

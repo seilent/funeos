@@ -1,39 +1,16 @@
 import sys
 
-src = sys.argv[1]
-out = sys.argv[2]
-wrapper = open(sys.argv[3], "rb").read()
+out = sys.argv[1]
+wrapper = open(sys.argv[2], "rb").read()
 extras = []
-for a in sys.argv[4:]:
+for a in sys.argv[3:]:
     mode, rest = a.split(":", 1)
     dest, path = rest.split("=", 1)
     extras.append((dest, int(mode, 8), open(path, "rb").read()))
 
-data = open(src, "rb").read()
-pos = 0
-ents = []
-while True:
-    h = data[pos:pos + 110]
-    f = [int(h[6 + 8 * i:14 + 8 * i], 16) for i in range(13)]
-    mode, uid, gid, size, nsz = f[1], f[2], f[3], f[6], f[11]
-    name = data[pos + 110:pos + 110 + nsz - 1].decode()
-    p = (pos + 110 + nsz + 3) & ~3
-    body = data[p:p + size]
-    pos = (p + size + 3) & ~3
-    if name == "TRAILER!!!":
-        break
-    ents.append((name, mode, uid, gid, body))
-
-new = []
-have = set()
-for name, mode, uid, gid, body in ents:
-    have.add(name)
-    if name == "init":
-        new.append(("init", 0o100755, 0, 0, wrapper))
-        new.append(("init.real", mode, uid, gid, body))
-        have.add("init.real")
-    else:
-        new.append((name, mode, uid, gid, body))
+new = [(d, 0o040755, 0, 0, b"") for d in ("dev", "mnt", "proc", "sys")]
+new.append(("init", 0o100755, 0, 0, wrapper))
+have = {n[0] for n in new}
 for dest, mode, body in extras:
     parts = dest.split("/")
     for i in range(1, len(parts)):

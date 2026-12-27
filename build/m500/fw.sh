@@ -11,7 +11,7 @@ table=$repo/build/m500/kernel.txt
 ktable=$repo/build/m500/kernel/kernel.txt
 fw=$(awk '$1 == "fw" {print $2; exit}' "$table")
 kernel=${FUNEOS_M500_KERNEL:-$repo/$(awk '$1 == "dir" {print $2}' "$ktable")}
-initboot=${FUNEOS_M500_INITBOOT:-}
+initboot=$dir/init/init_boot_m500rel.img
 upt=$work/out/m500.upt
 kconfig=$kernel/config
 . "$repo/build/m500/hooks.sh"
@@ -29,8 +29,9 @@ usage: build/m500/fw.sh rootfs
 Firmware: the fw row of build/m500/kernel.txt names the one accepted HiBy firmware, whose vendor modules the kernel
 loads. Kernel: \$FUNEOS_M500_KERNEL (default the dir in build/m500/kernel/kernel.txt), the stage
 build/m500/kernel/build.sh writes: boot.img, Image, config, vmlinux.symvers and Module.symvers, each checked against
-its row there, and its ktree against the recipe's ktree line. The init_boot image is \$FUNEOS_M500_INITBOOT, the file
-build/m500/init/mkrel.sh writes, with no default.
+its row there, and its ktree against the recipe's ktree line. pack makes the init_boot image with
+build/m500/init/mkrel.sh from the player output, the image's busybox and adbd, and the HiBy modules in
+\$FUNEOS_WORK/m500/1.10/modules, each checked against build/m500/init/mods.sha256.
 Scratch: \$FUNEOS_M500_SCRATCH (default \$FUNEOS_WORK/m500-fw). Output: \$FUNEOS_WORK/out/m500/ (boot.img,
 init_boot.img, system.img, rootfs.tgz, md5.txt, build.txt, verified.txt) and \$FUNEOS_WORK/out/m500.upt.
 rootfs stages the root and packs it as system.img, ext4, for the image checks. pack copies the kernel's boot.img and

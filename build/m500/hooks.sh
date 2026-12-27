@@ -1,3 +1,14 @@
+initboot_build() {
+    local po=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b
+    rm -rf "${dir:?}/init"
+    mkdir -p "$dir/init/tmp"
+    FONTS=$po/fonts OUT=$dir/init/extra bash "$repo/build/m500/recovery/extra.sh" ||
+        die "build/m500/recovery/extra.sh failed"
+    TMPDIR=$dir/init/tmp BUSYBOX=$bb/bin/busybox FLASH=$po/$arch/funeos-m500-flash SLOT=$po/$arch/funeos-m500slot \
+        MODDIR=$work/m500/1.10/modules EXTRA=$dir/init/extra/extra.txt OUT=$dir/init bash "$repo/build/m500/init/mkrel.sh" ||
+        die "build/m500/init/mkrel.sh failed"
+}
+
 hook_kernel() {
     local op=$1
     shift
@@ -36,8 +47,7 @@ hook_kernel() {
             stage_inputs
             [[ -f $dir/$b.files && -d $dir/stage && -f $out/system.img ]] ||
                 die "no $dir/stage or $out/system.img, run build/m500/fw.sh rootfs"
-            [[ -n $initboot && -f $initboot ]] ||
-                die "set FUNEOS_M500_INITBOOT to the init_boot image build/m500/init/mkrel.sh writes"
+            initboot_build
             cp "$kernel/boot.img" "$out/boot.img"
             cp "$initboot" "$out/init_boot.img"
             hook_kernel initcheck "$out/init_boot.img"
@@ -58,8 +68,7 @@ hook_kernel() {
             (cd "$out" && md5sum -c --quiet md5.txt) || die "md5.txt does not match the images"
             [[ $(sha256sum < "$out/boot.img" | cut -c1-64) == "$(hook_kernel kv boot.img)" ]] ||
                 die "boot.img is not the boot.img of build/m500/kernel/kernel.txt"
-            [[ -n $initboot && -f $initboot ]] ||
-                die "set FUNEOS_M500_INITBOOT to the init_boot image build/m500/init/mkrel.sh writes"
+            [[ -f $initboot ]] || die "no $initboot, run build/m500/fw.sh pack"
             cmp -s "$out/init_boot.img" "$initboot" || die "init_boot.img is not $initboot"
             hook_kernel initcheck "$out/init_boot.img"
             python3 -I "$repo/build/m500/upt.py" tree "$dir/$b.files" "$epoch" "$out/rootfs.tgz" ||
@@ -70,11 +79,21 @@ hook_kernel() {
             rm -rf "${t:?}"
             mkdir -p "$t"
             unpack_bootimg --boot_img "$1" --out "$t" > /dev/null || die "$1 is not a boot image unpack_bootimg reads"
+            n=$(lz4 -dc "$t/ramdisk" | cpio -t --quiet) || die "$1: its ramdisk is not read"
+            s=$(grep '\.ko$' <<< "$n" | sed 's|.*/||' | LC_ALL=C sort | tr '\n' ' ')
+            [[ $s == "$(cut -c67- "$repo/build/m500/init/mods.sha256" | LC_ALL=C sort | tr '\n' ' ')" ]] ||
+                die "$1 holds other modules than build/m500/init/mods.sha256 names: $s"
             while read -r n s; do
                 lz4 -dc "$t/ramdisk" | cpio -i --quiet --to-stdout "$n" 2> /dev/null | cmp -s - "$s" ||
                     die "$1: $n is not $s"
             done <<EOF
 init $repo/build/m500/init/rel.sh
+m500w/busybox $bb/bin/busybox
+m500w/rb $repo/build/m500/init/rb.sh
+m500w/modules.list $repo/build/m500/init/modules.list
+m500w/audio.list $repo/build/m500/init/audio.list
+m500w/gpu.list $repo/build/m500/init/gpu.list
+m500w/mounts.list $repo/build/m500/init/mounts.list
 m500w/adbd ${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}/$arch/adbd
 usr/libexec/funeos-m500-flash $po/$arch/funeos-m500-flash
 usr/libexec/funeos-m500slot $po/$arch/funeos-m500slot

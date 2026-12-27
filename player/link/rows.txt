@@ -1,9 +1,5 @@
 general|dateTime|-|draft|DATE/TIME||2026-10-16 23:59||||
 general|clock|clock|choice|CLOCK|24h,12h,off|24H,12H,OFF||||
-general|navBar|navBar|toggle|NAV BAR|off,on|OFF,ON||||
-general|navOrder|navOrder|choice|NAV ORDER|backLeft,backRight|BACK LEFT,BACK RIGHT||||
-general|navButton|navButton|choice|NAV BUTTON|play,np,bt,next,shuffle,search,settings|PLAY/PAUSE,NOW PLAYING,BLUETOOTH,NEXT,SHUFFLE ALL,SEARCH,SETTINGS||||
-general|gestures|gestures|toggle|GESTURES|off,on|OFF,ON||||
 general|kanaKeys|kanaKeys|toggle|KANA KEYS|off,on|OFF,ON||||
 general|accentKeys|accentKeys|toggle|ACCENT KEYS|off,on|OFF,ON||||
 general|swapTrackKeys|swapTrackKeys|toggle|SWAP PREV/NEXT|off,on|OFF,ON||||boardOnly
@@ -41,24 +37,28 @@ library|history|history|toggle|HISTORY|off,on|OFF,ON||||
 display|brightness|brightness|steps|BRIGHTNESS|10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100|10%,15%,20%,25%,30%,35%,40%,45%,50%,55%,60%,65%,70%,75%,80%,85%,90%,95%,100%||||
 display|led|led|choice|LED|off,low,mid,high|OFF,LOW,MID,HIGH||||boardOnly
 display|background|background|choice|BACKGROUND|gray,black|GRAY,BLACK||||boardOnly
-display|accentHue|accentHue|range|ACCENT|||0|350|10|
-display|accentOff|accentOff|toggle|ACCENT OFF|off,on|OFF,ON||||
 display|bootLogo|bootLogo|choice|BOOT LOGO|fune,picture,original|FUNE,PICTURE,ORIGINAL||||boardOnly
 display|scale|-|info|SCALE||1.5||||readOnly
 display|batteryPercent|batteryPercent|toggle|BATTERY PERCENT|off,on|OFF,ON||||
-display|statusVolume|statusVolume|toggle|STATUS VOLUME|off,on|OFF,ON||||
+style|accentHue|accentHue|range|ACCENT|||0|350|10|
+style|accentOff|accentOff|toggle|ACCENT OFF|off,on|OFF,ON||||
+style|npButtons|npButtons|choice|NOW PLAYING BUTTONS|side,bottom|SIDE,BOTTOM||||boardOnly
+style|lyricsStyle|lyricsStyle|choice|LYRICS STYLE|text,mv|TEXT,STATIC MV||||
+style|noSyncedLyrics|noSyncedLyrics|choice|NO SYNCED LYRICS|saver,text|SAVER,TEXT||||
+style|mvStyle|mvStyle|choice|MV STYLE|classic,softfocus,headline,pillars,letterbox,manuscript,grayscale,stage,tape,poster,hud,random|CLASSIC,SOFT FOCUS,HEADLINE,PILLARS,LETTERBOX,MANUSCRIPT,GRAYSCALE,STAGE,TAPE,POSTER,HUD,RANDOM||||
+style|statusVolume|statusVolume|toggle|STATUS VOLUME|off,on|OFF,ON||||
+style|quickplay|quickplay|toggle|QUICKPLAY|off,on|OFF,ON||||
+style|navBar|navBar|toggle|NAV BAR|off,on|OFF,ON||||
+style|navOrder|navOrder|choice|NAV ORDER|backLeft,backRight|BACK LEFT,BACK RIGHT||||
+style|navButton|navButton|choice|NAV BUTTON|play,np,bt,next,shuffle,search,settings|PLAY/PAUSE,NOW PLAYING,BLUETOOTH,NEXT,SHUFFLE ALL,SEARCH,SETTINGS||||
+style|gestures|gestures|toggle|GESTURES|off,on|OFF,ON||||
 screens|saverMode|saverMode|choice|SAVER|off,on,charge|OFF,ON,CHARGE||||
 screens|screenLock|screenLock|toggle|LOCKSCREEN|off,on|OFF,ON||||
 screens|saverLyricsScene|saverLyricsScene|toggle|LYRICS SCENE|off,on|OFF,ON||||
 screens|saverBlur|saverBlur|toggle|SAVER BLUR|off,on|OFF,ON||||
 screens|saverFps|saverFps|choice|SAVER FPS|30,60|30 FPS,60 FPS||||
 screens|nowPlayingWhenIdle|nowPlayingWhenIdle|toggle|NOW PLAYING WHEN IDLE|off,on|OFF,ON||||
-screens|npButtons|npButtons|choice|NOW PLAYING BUTTONS|side,bottom|SIDE,BOTTOM||||boardOnly
-screens|quickplay|quickplay|toggle|QUICKPLAY|off,on|OFF,ON||||
 screens|artistPhoto|artistPhoto|toggle|ARTIST PHOTO|off,on|OFF,ON||||
-screens|lyricsStyle|lyricsStyle|choice|LYRICS STYLE|text,mv|TEXT,STATIC MV||||
-screens|noSyncedLyrics|noSyncedLyrics|choice|NO SYNCED LYRICS|saver,text|SAVER,TEXT||||
-screens|mvStyle|mvStyle|choice|MV STYLE|classic,softfocus,headline,pillars,letterbox,manuscript,grayscale,stage,tape,poster,hud,random|CLASSIC,SOFT FOCUS,HEADLINE,PILLARS,LETTERBOX,MANUSCRIPT,GRAYSCALE,STAGE,TAPE,POSTER,HUD,RANDOM||||
 power|screenOffSeconds|screenOffSeconds|steps|SCREEN OFF AFTER|0,10,30,60,120,300,600,1800|OFF,10 S,30 S,1 MIN,2 MIN,5 MIN,10 MIN,30 MIN||||
 power|sleep|-|draft|BEDTIME TIMER|0,15,30,45,60,90,120|OFF,15 MIN,30 MIN,45 MIN,60 MIN,90 MIN,120 MIN,120 MIN LEFT|0|999||
 power|idleShutdownMinutes|idleShutdownMinutes|steps|IDLE SHUTDOWN|0,5,10,30,60|OFF,5 MIN,10 MIN,30 MIN,60 MIN||||

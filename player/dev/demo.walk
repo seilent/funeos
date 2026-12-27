@@ -15,6 +15,8 @@ pivot library
 hold 1000
 pivot display
 hold 1000
+pivot style
+hold 1000
 pivot screens
 hold 1000
 pivot power

@@ -26881,13 +26881,10 @@ void App::style_set_feed()
         m.rows.assign(1, {});
         std::vector<style::SetRow>& rows = m.rows[0];
         using K = SettingsPage::Key;
-        constexpr K kBaseOnly[] = {K::Accent, K::Quickplay, K::LyricsStyle, K::NoSynced, K::MvStyle,
-                                   K::NavBar, K::NavOrder,  K::NavButton,   K::Gestures};
         constexpr K kPages[] = {K::Eq, K::EarEq, K::Wifi, K::Led, K::WebUi, K::CompanionPair};
         for (const SettingsPage::Shown& s : settings_.shown()) {
             bool slept = !lead.empty() && s.key == K::Sleep;
-            bool base = std::find(std::begin(kBaseOnly), std::end(kBaseOnly), s.key) != std::end(kBaseOnly);
-            if ((base && !(style_mv_ && s.key == K::MvStyle)) || (int)s.pivot >= n)
+            if ((int)s.pivot >= n)
                 continue;
             const SvcView* sv = s.key == K::Service ? svc_view(s.svc) : nullptr;
             bool account = sv && !sv->prefs_bad && sv->signed_in == 1 && !sv->account.empty();

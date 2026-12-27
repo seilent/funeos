@@ -314,7 +314,19 @@ public:
         BatteryUsed,
         Count
     };
-    enum class Pivot : uint8_t { General, Output, Effects, Library, Display, Screens, Power, Connect, System, Count };
+    enum class Pivot : uint8_t {
+        General,
+        Output,
+        Effects,
+        Library,
+        Display,
+        Style,
+        Screens,
+        Power,
+        Connect,
+        System,
+        Count
+    };
     enum class RowKind : uint8_t { None, Live, Draft, Step };
     struct Values {
         std::vector<std::string> words;
@@ -434,6 +446,7 @@ public:
     std::vector<Shown> listed(const Prefs& p, const SettingsInfo& info);
     void warm_first(const Prefs& p, const SettingsInfo& info, std::vector<WarmText>& out);
     uint32_t layouts() const { return layouts_; }
+    void list_mv(bool on) { mv_listed_ = on; }
     Act event(const Event& e, int64_t now);
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
@@ -632,6 +645,7 @@ private:
     Surface scratch_;
     int pivot_ = 0;
     Spot spots_[(int)Pivot::Count];
+    bool mv_listed_ = false;
     pos64 from_off_ = 0;
     std::vector<fx> from_tops_, from_heights_, in_tops_, in_heights_;
     Prefs prefs_, original_, base_;

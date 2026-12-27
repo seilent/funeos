@@ -1202,7 +1202,7 @@ public:
         else
             return 0;
     }
-    void shot_style_mv(bool on) { style_mv_ = on; }
+    void shot_style_mv(bool on) { settings_.list_mv(on); }
     void shot_style_section(const std::string& name, int64_t now)
     {
         if constexpr (board::kStyleUi)
@@ -8505,7 +8505,6 @@ private:
     style::Verb more_go_ = style::Verb::More;
     uint32_t style_seq_ = 0, style_shut_seq_ = 0, style_layouts_ = 0, style_balance_seq_ = 0;
     std::string style_set_lead_;
-    bool style_mv_ = false;
     style::ColModel style_cols_;
     style::CurveModel style_curve_;
     uint32_t style_curve_rev_ = 0;

@@ -28,8 +28,8 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 constexpr int kAccentOff = -1;
 
-const char* kPivotNames[] = {"general", "output", "effects", "library", "display", "screens", "power", "connect",
-                             "system"};
+const char* kPivotNames[] = {"general", "output", "effects", "library", "display",
+                             "style",   "screens", "power", "connect", "system"};
 static_assert(std::size(kPivotNames) == (size_t)SettingsPage::Pivot::Count);
 const char* kCardWords[] = {"", "no card", "format not finished", "unreadable"};
 static_assert(std::size(kCardWords) == (size_t)CardWhy::Error + 1);
@@ -433,15 +433,11 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     auto held = [this](Key k) { return (info_.held & held_bit(k)) != 0; };
 
     constexpr bool host = board::kHosted;
+    style::UiStyle on = editing_ && edit_key_ == Key::UiStyle ? original_.ui_style : prefs_.ui_style;
+    bool base = !board::kStyleUi || on == style::UiStyle::Base;
     if (!host)
         row(Key::DateTime, "date/time", clock_value(Key::SelectDate) + " " + clock_value(Key::SelectTime), true);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
-    row(Key::NavBar, "nav bar", prefs_.nav_bar ? "on" : "off", false);
-    if (editing_ && edit_key_ == Key::NavBar ? original_.nav_bar : prefs_.nav_bar) {
-        row(Key::NavOrder, "nav order", nav_order_shown(prefs_.nav_order), false);
-        row(Key::NavButton, "nav button", nav_button_shown(prefs_.nav_button), false);
-    }
-    row(Key::Gestures, "gestures", prefs_.gestures ? "on" : "off", false);
     bool kana = prefs_.kana_keys, accents = kAccentKeys && prefs_.accent_keys;
     row(Key::Keyboard, "keyboard", kana && accents ? "kana, accents" : kana ? "kana" : accents ? "accents" : "none",
         true);
@@ -518,42 +514,57 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::Wb, "wb", wb_word(prefs_.wb), false);
     if (!host && *board::kLed && info_.led)
         row(Key::Led, "led", led_word(prefs_.led), false);
-    if (board::kStyleListed && info_.style_faces) {
-        row(Key::UiStyle, "style", kStyleNames[(int)prefs_.ui_style], false);
-        if (prefs_.ui_style != style::UiStyle::Base) {
-            row(Key::ColorScheme, "color scheme", kSchemeNames[(int)prefs_.color_scheme], false);
-            row(Key::DynamicColor, "dynamic color", prefs_.dynamic_color ? "on" : "off", false);
-        }
-        row(Key::NothingPlaying, "nothing playing", "", true);
-    }
     if (board::kBackgroundRow)
         row(Key::Background, "background", kBackgroundNames[(int)prefs_.background], false);
-    row(Key::Accent, "accent", "", false);
-    out.back().swatch = true;
     if (!host && (board::kBootLogo || (board::kBootLogoOwn && info_.boot_own)))
         row(Key::BootLogo, "boot logo", info_.boot_busy ? "converting" : kBootLogoNames[prefs_.boot_logo], false);
     if (board::kScaleRow)
         row(Key::Scale, "scale", scale_text(), true);
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
-    row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);
+    pv = Pivot::Style;
+    if (board::kStyleListed && info_.style_faces) {
+        row(Key::UiStyle, "style", kStyleNames[(int)prefs_.ui_style], false);
+        if (!base) {
+            row(Key::ColorScheme, "color scheme", kSchemeNames[(int)prefs_.color_scheme], false);
+            row(Key::DynamicColor, "dynamic color", prefs_.dynamic_color ? "on" : "off", false);
+            row(Key::NothingPlaying, "nothing playing", "", true);
+        }
+    }
+    LyricsStyle lyrics = editing_ && edit_key_ == Key::LyricsStyle ? original_.lyrics_style : prefs_.lyrics_style;
+    if (base || phone) {
+        row(Key::Accent, "accent", "", false);
+        out.back().swatch = true;
+        if (kNpForms)
+            row(Key::NpButtons, "now playing buttons", np_buttons_shown(prefs_.np_buttons), false);
+        row(Key::LyricsStyle, "lyrics style", lyrics_style_shown(prefs_.lyrics_style), false);
+        if (lyrics == LyricsStyle::MV)
+            row(Key::NoSynced, "no synced lyrics", no_synced_shown(prefs_.no_synced), false);
+    }
+    if ((base || phone || mv_listed_) && lyrics == LyricsStyle::MV)
+        row(Key::MvStyle, "mv style", prefs_.mv_random ? kMvRandomShown : mv_style_shown(prefs_.mv_style), false);
+    if (base || phone) {
+        row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);
+        row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
+        row(Key::NavBar, "nav bar", prefs_.nav_bar ? "on" : "off", false);
+        if (editing_ && edit_key_ == Key::NavBar ? original_.nav_bar : prefs_.nav_bar) {
+            row(Key::NavOrder, "nav order", nav_order_shown(prefs_.nav_order), false);
+            row(Key::NavButton, "nav button", nav_button_shown(prefs_.nav_button), false);
+        }
+        row(Key::Gestures, "gestures", prefs_.gestures ? "on" : "off", false);
+    }
     pv = Pivot::Screens;
-    row(Key::Saver, "saver", saver_mode_word(prefs_.saver_mode), held(Key::Saver));
+    if (base || phone)
+        row(Key::Saver, "saver", saver_mode_word(prefs_.saver_mode), held(Key::Saver));
     if (!host)
         row(Key::ScreenLock, "lock screen", prefs_.screen_lock ? "on" : "off", false);
-    row(Key::SaverLyricsScene, "saver lyrics", prefs_.saver_lyrics_scene ? "on" : "off", false);
-    row(Key::SaverBlur, "saver blur", prefs_.saver_blur ? "on" : "off", false);
-    row(Key::SaverFps, "saver fps", prefs_.saver_half ? "30 fps" : "60 fps", false);
+    if (base || phone) {
+        row(Key::SaverLyricsScene, "saver lyrics", prefs_.saver_lyrics_scene ? "on" : "off", false);
+        row(Key::SaverBlur, "saver blur", prefs_.saver_blur ? "on" : "off", false);
+        row(Key::SaverFps, "saver fps", prefs_.saver_half ? "30 fps" : "60 fps", false);
+    }
     row(Key::NpWhenIdle, "now playing when idle", prefs_.np_when_idle ? "on" : "off", false);
-    if (kNpForms)
-        row(Key::NpButtons, "now playing buttons", np_buttons_shown(prefs_.np_buttons), false);
-    row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     if (!host)
         row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", held(Key::ArtistPhoto));
-    row(Key::LyricsStyle, "lyrics style", lyrics_style_shown(prefs_.lyrics_style), false);
-    if ((editing_ && edit_key_ == Key::LyricsStyle ? original_.lyrics_style : prefs_.lyrics_style) == LyricsStyle::MV) {
-        row(Key::NoSynced, "no synced lyrics", no_synced_shown(prefs_.no_synced), false);
-        row(Key::MvStyle, "mv style", prefs_.mv_random ? kMvRandomShown : mv_style_shown(prefs_.mv_style), false);
-    }
     pv = Pivot::Power;
     if (!host && board::kSleep && info_.sleep_lost)
         row(Key::SleepLost, "sleep", "did not wake", true);
@@ -561,7 +572,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::Battery, "battery", std::to_string(info_.battery) + "%", true);
     if (!host)
         row(Key::ScreenOff, "screen off after", row_minutes(prefs_.screen_off_s), held(Key::ScreenOff));
-    if (phone || (board::kStyleUi && prefs_.ui_style != style::UiStyle::Base)) {
+    if (phone || !base) {
         std::string sv = info_.sleep_end         ? "end of track"
                          : info_.sleep_left > 0 ? std::to_string(info_.sleep_left) + " min left"
                                                 : "off";

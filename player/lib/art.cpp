@@ -66,6 +66,7 @@ constexpr int64_t kWalkEveryNs = 200000000;
 constexpr int64_t kLateNs = 500000000;
 constexpr int64_t kSlowJobNs = 300000000;
 constexpr int64_t kArtBatchMs = 2000;
+constexpr int64_t kPngTurnPixels = 2000000;
 constexpr uint64_t kArtBatchBytes = 1u << 20;
 constexpr uint32_t kArtBatchFiles = 64;
 constexpr size_t kThumbHead = 40;
@@ -822,6 +823,7 @@ ArtStatus png(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     int top = thumb_top(out.want);
     if (!arena.admit(row_bytes * 2 + thumb_work(top), 0))
         return fail(ArtStatus::Held, "no memory room");
+    const bool turn = out.turn && (int64_t)w * h > kPngTurnPixels;
     Accum acc;
     Sizes z;
     uint8_t* raw = (uint8_t*)arena.alloc(row_bytes);
@@ -832,7 +834,7 @@ ArtStatus png(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     if (r)
         return fail(r == SPNG_EMEM ? ArtStatus::Memory : ArtStatus::Failed, spng_strerror(r));
     for (;;) {
-        if (out.stop && out.stop->load())
+        if ((out.stop && out.stop->load()) || (turn && out.turn->load()))
             return fail(ArtStatus::Stopped, "stopped");
         spng_row_info ri;
         if (spng_get_row_info(ctx, &ri))
@@ -6930,7 +6932,7 @@ bool ArtService::render_cut(void* p)
         c.why = CutWhy::Want;
         return true;
     }
-    if (!s.jobs_.empty() || s.first_on_ || !s.reads_.empty() || !s.gets_.empty() ||
+    if (!s.jobs_.empty() || (s.first_on_ && !s.turned()) || !s.reads_.empty() || !s.gets_.empty() ||
         (!c.first && (s.bd_pending_ || s.cover_pending_ || s.ground_pending_ || s.lay_pending_ || s.fold_pending_ ||
                       s.decode_any() || !s.bt_gets_.empty()))) {
         c.why = CutWhy::Arena;
@@ -7224,6 +7226,7 @@ void ArtService::backdrop(uint64_t key, uint32_t crc, uint64_t keep, bool ahead,
         bd_want_crc_ = crc;
         bd_want_ahead_ = ahead;
         bd_pending_ = key != 0;
+        photo_due_ = key && !ahead;
         if (!ahead)
             bd_keep_ = key ? 0 : keep;
     }
@@ -8825,6 +8828,20 @@ bool ArtService::stopped(const Job& j)
     return true;
 }
 
+bool ArtService::photo_turn(const Job& j)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (work_drop_)
+        return false;
+    if (first_on_)
+        jobs_.insert(jobs_.begin(), j);
+    else
+        first_ = j;
+    first_on_ = photo_first_ = true;
+    turned_ = j.src.id;
+    return true;
+}
+
 void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
 {
     bool timed = log_info_on() && !fill && !ahead, clocked = log_info_on(), thumbs = j.src.thumbs;
@@ -8953,6 +8970,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         if ((th.want >> i & 1) && thumb_kept(area_thumbs_, kThumbSizes[i], src))
             th.want &= ~(1u << i);
     th.stop = ahead ? &ahead_stop_ : j.list && !fill ? &fly_stop_ : nullptr;
+    th.turn = first && !ahead && j.src.id != turned_ ? &photo_due_ : nullptr;
     th.on_size = opts_.on_size;
     for (int i = 0; i < kThumbCount; i++)
         if (kThumbSizes[i] == j.px)
@@ -8995,6 +9013,10 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     if (st == ArtStatus::Stopped && ahead) {
         slow(true);
         stop();
+        return;
+    }
+    if (st == ArtStatus::Stopped && th.turn && !(th.stop && th.stop->load()) && photo_turn(j)) {
+        slow(true);
         return;
     }
     if (st == ArtStatus::Held) {
@@ -9940,11 +9962,14 @@ void ArtService::run()
                 task = 19;
             };
             bool bd_up = dec && bd_pending_ && !tiles && !(bd_yield_ && (!jobs_.empty() || !reads_.empty()));
+            const bool photo_up = turned() && !bd_want_ahead_ &&
+                                  (bd_up || (dec && bd_pending_ && !tiles && jobs_.empty()));
             auto take_backdrop_ask = [&] {
                 bk = bd_want_;
                 bc = bd_want_crc_;
                 ba = bd_want_ahead_;
                 bd_pending_ = bd_yield_ = false;
+                photo_due_ = false;
                 task = 3;
             };
             if (urgent >= 0) {
@@ -10008,9 +10033,9 @@ void ArtService::run()
                 gets_.pop_front();
                 gets_started_.push_back(gj.id);
                 task = 6;
-            } else if (dec && first_on_) {
+            } else if (dec && first_on_ && !photo_up) {
                 j = std::move(first_);
-                first_on_ = false;
+                first_on_ = photo_first_ = false;
                 first = true;
                 work_mark(j);
             } else if (bd_up && !bd_want_ahead_) {

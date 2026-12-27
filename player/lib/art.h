@@ -91,7 +91,7 @@ struct Thumbs {
     size_t arena_peak = 0, need = 0;
     int64_t read_ns = 0, scale_ns = 0;
     int err = 0;
-    const std::atomic<bool>* stop = nullptr;
+    const std::atomic<bool>*stop = nullptr, *turn = nullptr;
     std::function<void()> on_size, on_read;
 };
 
@@ -801,6 +801,8 @@ private:
     bool queued_locked(uint64_t id, int px) const;
     bool in_ahead_set(const Job& j) const;
     bool stopped(const Job& j);
+    bool photo_turn(const Job& j);
+    bool turned() const { return photo_first_ && first_.src.id == turned_; }
     void stop_ahead_locked();
     void drop_ahead_locked();
     bool stale(int fd, const ArtSource& s) const;
@@ -1071,7 +1073,9 @@ private:
     uint64_t fly_id_ = 0;
     int fly_px_ = -1;
     bool fly_pre_ = false, fly_list_ = false, preload_ok_ = false, pre_fill_ = false, fill_owed_ = false;
-    std::atomic<bool> fly_stop_{false};
+    std::atomic<bool> fly_stop_{false}, photo_due_{false};
+    bool photo_first_ = false;
+    uint64_t turned_ = 0;
     int64_t pre_gap_ns_ = 0, pre_next_ = 0;
     std::deque<uint64_t> renders_;
     std::atomic<uint32_t> renders_done_{0};

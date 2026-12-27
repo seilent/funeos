@@ -392,15 +392,22 @@ public:
     {
         if (!list_ || list_->snap.lock() != s_)
             list_ = genre_list(s_);
+        int prev = -1;
         for (uint32_t i = 0; i < list_->rows.size(); i++)
-            rows_.push_back({i, false});
+            push(list_->rows[i].section, i, prev);
     }
     void fill(int row, Row& out) const override
     {
         if (row < 0 || row >= count())
             return;
-        uint32_t v = rows_[row].v;
+        HubRow h = rows_[row];
+        uint32_t v = h.v;
         out.collection = true;
+        if (h.div) {
+            out.kind = Row::Divider;
+            out.primary = section_letter((int)v);
+            return;
+        }
         out.kind = Row::Item;
         out.bold = true;
         out.ring = true;
@@ -409,11 +416,21 @@ public:
         out.accent = lit_ && lit_->genre(s_->str(list_->rows[v].name));
     }
     bool collection() const override { return true; }
-    uint64_t key(int row, int) const override { return hash64(s_->str(list_->rows[rows_[row].v].name)) >> 1; }
-    int section_at(int row, int) const override { return list_->rows[rows_[row].v].section; }
+    uint64_t key(int row, int) const override
+    {
+        HubRow h = rows_[row];
+        uint32_t v = h.v;
+        return h.div ? kLetterKey | v : hash64(s_->str(list_->rows[v].name)) >> 1;
+    }
+    int section_at(int row, int) const override
+    {
+        HubRow h = rows_[row];
+        uint32_t v = h.v;
+        return h.div ? (int)v : list_->rows[v].section;
+    }
     bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
     {
-        if (row < 0 || row >= count())
+        if (row < 0 || row >= count() || rows_[row].div)
             return false;
         out = genre_tracks(*s_, list_->rows[rows_[row].v].name);
         start = 0;

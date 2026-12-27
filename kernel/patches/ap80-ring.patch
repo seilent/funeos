@@ -1,0 +1,153 @@
+Subject: input: ap80: the knob ring as sa-ring-keys, keys 105 and 106
+
+diff --git a/drivers/input/keyboard/Kconfig b/drivers/input/keyboard/Kconfig
+index fd58152..1549aab 100644
+--- a/drivers/input/keyboard/Kconfig
++++ b/drivers/input/keyboard/Kconfig
+@@ -55,6 +55,10 @@ config KEYBOARD_AMIGA
+ config ATARI_KBD_CORE
+ 	bool
+ 
++config KEYBOARD_AP80_RING
++	bool "Hidizs AP80 knob ring"
++	depends on SOC_X1000 && OF && GPIOLIB
++
+ config KEYBOARD_ATARI
+ 	tristate "Atari keyboard"
+ 	depends on ATARI
+diff --git a/drivers/input/keyboard/Makefile b/drivers/input/keyboard/Makefile
+index 1d416dd..8a22bf4 100644
+--- a/drivers/input/keyboard/Makefile
++++ b/drivers/input/keyboard/Makefile
+@@ -8,6 +8,7 @@ obj-$(CONFIG_KEYBOARD_ADP5520)		+= adp5520-keys.o
+ obj-$(CONFIG_KEYBOARD_ADP5588)		+= adp5588-keys.o
+ obj-$(CONFIG_KEYBOARD_ADP5589)		+= adp5589-keys.o
+ obj-$(CONFIG_KEYBOARD_AMIGA)		+= amikbd.o
++obj-$(CONFIG_KEYBOARD_AP80_RING)	+= ap80_ring.o
+ obj-$(CONFIG_KEYBOARD_ATARI)		+= atakbd.o
+ obj-$(CONFIG_KEYBOARD_ATKBD)		+= atkbd.o
+ obj-$(CONFIG_KEYBOARD_BCM)		+= bcm-keypad.o
+diff --git a/drivers/input/keyboard/ap80_ring.c b/drivers/input/keyboard/ap80_ring.c
+new file mode 100644
+index 0000000..2942202
+--- /dev/null
++++ b/drivers/input/keyboard/ap80_ring.c
+@@ -0,0 +1,118 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2026 seilent
++ */
++
++#include <linux/gpio.h>
++#include <linux/input.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of_gpio.h>
++#include <linux/platform_device.h>
++
++struct ap80_ring {
++	struct input_dev *input;
++	int gpio[2];
++	u8 state;
++	u8 steps;
++};
++
++static u8 ap80_ring_state(struct ap80_ring *r)
++{
++	return !!gpio_get_value(r->gpio[0]) << 1 | !!gpio_get_value(r->gpio[1]);
++}
++
++static irqreturn_t ap80_ring_irq(int irq, void *data)
++{
++	struct ap80_ring *r = data;
++	u8 state = ap80_ring_state(r);
++	unsigned int code;
++
++	if (state == r->state)
++		return IRQ_HANDLED;
++	r->state = state;
++	r->steps = (r->steps << 2 | state) & 0x3f;
++
++	switch (r->steps) {
++	case 0x12:
++	case 0x2d:
++		code = KEY_LEFT;
++		break;
++	case 0x1e:
++	case 0x21:
++		code = KEY_RIGHT;
++		break;
++	default:
++		return IRQ_HANDLED;
++	}
++
++	input_report_key(r->input, code, 1);
++	input_sync(r->input);
++	input_report_key(r->input, code, 0);
++	input_sync(r->input);
++	return IRQ_HANDLED;
++}
++
++static int ap80_ring_probe(struct platform_device *pdev)
++{
++	static const char * const props[] = { "hidizs,ring1-gpio", "hidizs,ring2-gpio" };
++	static const char * const labels[] = { "ring1_gpio", "ring2_gpio" };
++	struct device *dev = &pdev->dev;
++	struct ap80_ring *r;
++	int i, irq, ret;
++
++	r = devm_kzalloc(dev, sizeof(*r), GFP_KERNEL);
++	if (!r)
++		return -ENOMEM;
++	r->input = devm_input_allocate_device(dev);
++	if (!r->input)
++		return -ENOMEM;
++
++	for (i = 0; i < 2; i++) {
++		r->gpio[i] = of_get_named_gpio(dev->of_node, props[i], 0);
++		if (r->gpio[i] < 0)
++			return r->gpio[i];
++		ret = devm_gpio_request_one(dev, r->gpio[i], GPIOF_IN, labels[i]);
++		if (ret)
++			return ret;
++	}
++
++	r->input->name = "sa-ring-keys";
++	r->input->phys = "ring-keys/input0";
++	r->input->id.bustype = BUS_HOST;
++	input_set_capability(r->input, EV_KEY, KEY_LEFT);
++	input_set_capability(r->input, EV_KEY, KEY_RIGHT);
++	ret = input_register_device(r->input);
++	if (ret)
++		return ret;
++
++	r->state = ap80_ring_state(r);
++	r->steps = r->state;
++	for (i = 0; i < 2; i++) {
++		irq = gpio_to_irq(r->gpio[i]);
++		if (irq < 0) {
++			dev_err(dev, "%s irq: %d\n", labels[i], irq);
++			return irq;
++		}
++		ret = devm_request_irq(dev, irq, ap80_ring_irq, IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
++				       labels[i], r);
++		if (ret)
++			return ret;
++	}
++	return 0;
++}
++
++static const struct of_device_id ap80_ring_of_match[] = {
++	{ .compatible = "hidizs,ap80-ring" },
++	{ }
++};
++
++static struct platform_driver ap80_ring_driver = {
++	.probe = ap80_ring_probe,
++	.driver = {
++		.name = "ap80-ring",
++		.of_match_table = ap80_ring_of_match,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(ap80_ring_driver);

@@ -1,6 +1,7 @@
 /dts-v1/;
 
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/clock/ingenic-x1000.h>
 #include "x1000.dtsi"
@@ -58,6 +59,45 @@
 			224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239
 			240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255>;
 		default-brightness-level = <120>;
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		play {
+			label = "play key";
+			linux,code = <KEY_PLAYPAUSE>;
+			gpios = <&gpb 9 GPIO_ACTIVE_LOW INGENIC_GPIO_NOBIAS>;
+			debounce-interval = <0>;
+		};
+
+		next {
+			label = "next song key";
+			linux,code = <KEY_NEXTSONG>;
+			gpios = <&gpb 28 GPIO_ACTIVE_LOW INGENIC_GPIO_NOBIAS>;
+			debounce-interval = <0>;
+		};
+
+		previous {
+			label = "previous song key";
+			linux,code = <KEY_PREVIOUSSONG>;
+			gpios = <&gpb 10 GPIO_ACTIVE_LOW INGENIC_GPIO_NOBIAS>;
+			debounce-interval = <0>;
+		};
+
+		power {
+			label = "power key";
+			linux,code = <KEY_POWER>;
+			gpios = <&gpb 31 GPIO_ACTIVE_LOW INGENIC_GPIO_NOBIAS>;
+			debounce-interval = <0>;
+			wakeup-source;
+		};
+	};
+
+	ring-keys {
+		compatible = "hidizs,ap80-ring";
+		hidizs,ring1-gpio = <&gpb 7 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
+		hidizs,ring2-gpio = <&gpb 8 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
 	};
 };
 
@@ -133,6 +173,14 @@
 	timeout = <1000>;
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c0_pb>;
+
+	touchscreen@5d {
+		compatible = "hidizs,ap80-touch";
+		reg = <0x5d>;
+		hidizs,int-gpio = <&gpc 21 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
+		hidizs,rst-gpio = <&gpd 3 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
+		hidizs,axp-bus = <&i2c2>;
+	};
 };
 
 &i2c1 {

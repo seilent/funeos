@@ -160,7 +160,7 @@ left_after() {
 }
 
 reap() {
-    local s=$1 n p left=
+    local s=$1 n p left= rc=0
     shift
     for n in "$@"; do
         p=$(pid_of "$n") || continue
@@ -173,13 +173,15 @@ reap() {
         p=${n#*:}
         named "$p" "$(cut -d' ' -f2- "$run/${n%%:*}.pid" 2>/dev/null)" && kill -9 "$p" 2> /dev/null && say "kill ${n%%:*} $p"
     done
-    left_after 10
+    left_after 100
     for n in $left; do
         say "${n%%:*} ${n#*:} alive after its kill"
+        rc=2
     done
     for n in "$@"; do
-        rm -f "$run/$n.pid"
+        case " $left" in *" $n:"*) ;; *) rm -f "$run/$n.pid" ;; esac
     done
+    return $rc
 }
 
 bridge_gone() {
@@ -195,12 +197,13 @@ bridge_gone() {
 }
 
 down() {
-    local b= x
+    local b= x rc=0
     [ $fam = mt8590 ] && [ -r "$run/hciattach.pid" ] && read -r b x < "$run/hciattach.pid"
-    reap 60 bluealsad
-    reap 100 bluetoothd
-    reap 40 hciattach bus
+    reap 60 bluealsad || rc=2
+    reap 100 bluetoothd || rc=2
+    reap 40 hciattach bus || rc=2
     [ -z "$b" ] || wait_for 5 bridge_gone "$b" || { say "funeos-stpbt $b still closing /dev/stpbt after 5 s"; return 1; }
+    return $rc
 }
 
 wait_for() {
@@ -271,7 +274,8 @@ m500_chip_off() {
 }
 
 stop_body() {
-    down
+    local rc=0
+    down || rc=$?
     rm -f "$run/bluealsad.role"
     [ -e "$run/bus.own" ] && rm -f "$sock" "$run/bus.own"
     [ $fam = a105 ] && uart_wake disabled
@@ -281,6 +285,7 @@ stop_body() {
         *) rf_off && say "rfkill 0" ;;
     esac
     rm -f "$ok"
+    return $rc
 }
 
 psr() {
@@ -574,7 +579,7 @@ cmd_init() {
     [ -z "$aic" ] || [ -n "$rfkill" ] || { say "no aic8800_btlpm rfkill"; exit 1; }
     [ $fam = ap80 ] || true > "$ok" || failed "$ok not written"
     mkdir -p "$run" "$(dirname "$sock")"
-    down || failed "funeos-stpbt still closing /dev/stpbt"
+    down || failed "a bluetooth process of an earlier start does not end"
     rm -f "$run/bluealsad.role"
     case $fam in
         mt8590 | m500) ;;
@@ -646,9 +651,12 @@ cmd_init() {
 cmd_stop() {
     take "$wait" kill
     trap '' TERM
-    stop_body
-    say "stopped"
-    exit 0
+    if stop_body; then
+        say "stopped"
+        exit 0
+    fi
+    say "not stopped"
+    exit 1
 }
 
 cmd_role() {
@@ -665,8 +673,8 @@ cmd_role() {
         *) echo "usage: funeos-bt role sink|source|none [ARGS] | --query" >&2; exit 2 ;;
     esac
     take "$wait" || exit 1
-    reap 200 bluealsad
     rm -f "$run/bluealsad.role"
+    reap 200 bluealsad || [ $role = none ] || { say "role $role refused, bluealsad does not end"; exit 1; }
     [ $role = none ] && exit 0
     [ -e "$ok" ] && pid_of bluetoothd > /dev/null || { say "role $role refused, no stack"; exit 1; }
     start bluealsad "$bin/bluealsad" -p a2dp-$role "$@"

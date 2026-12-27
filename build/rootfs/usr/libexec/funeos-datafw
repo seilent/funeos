@@ -601,7 +601,8 @@ quiesce() {
         if [ $rc = 0 ]; then
             say "funeos-bt stopped"
         else
-            say "funeos-bt stop failed, exit $rc"
+            say "bluetooth still on, funeos-bt stop exit $rc"
+            return 1
         fi
     fi
     case $board in

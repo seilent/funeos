@@ -5524,6 +5524,8 @@ int64_t Saver::slot_of(const Lane& l) const
 {
     if (l.spec->top)
         return to_px(l.spec->across);
+    if (l.spec->angle == 90 && l.spec->src != Src::Art)
+        return std::max<int64_t>(to_px(l.spec->across), (int64_t)l.t.bottom * kOne);
     int64_t a = to_px(l.spec->across), over = -(a + (int64_t)l.marks * kOne);
     return l.marks < 0 && over > 0 ? a + (over + kOne - 1) / kOne * kOne : a;
 }

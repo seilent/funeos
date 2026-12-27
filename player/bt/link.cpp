@@ -1194,7 +1194,7 @@ void BtLink::set_wired(bool wired, int64_t now)
 bool BtLink::phone_active() const
 {
     for (auto& c : m_.pcms)
-        if (c.transport == "A2DP-sink" && c.running)
+        if (c.transport == "A2DP-sink" && c.running && !c.stray)
             return true;
     return false;
 }

@@ -991,8 +991,6 @@ const char* DevTree::Surf::dialog_scope(App::DialogKind k)
         return "dialog.check";
     case K::ImportSettings:
         return "dialog.importsettings";
-    case K::PairAsk:
-        return "dialog.pairask";
     case K::BootLogo:
         return "dialog.bootlogo";
     case K::SvcClear:
@@ -2821,7 +2819,7 @@ const char* DevTree::ask(App& app)
         return nullptr;
     if (app.dialog_ == App::DialogKind::Usb)
         return "usb";
-    if (app.dialog_ == App::DialogKind::PairAsk || app.dialog_ == App::DialogKind::PairCode)
+    if (app.dialog_ == App::DialogKind::PairCode)
         return "pair";
     return "dialog";
 }

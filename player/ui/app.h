@@ -2803,7 +2803,7 @@ private:
 
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
-        PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
+        BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
         WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut,
         ClearHistory, ScrobSignOut, ClearQueue, ClearFavs, BtLeave, BtPlay,
@@ -6240,7 +6240,6 @@ private:
     void pin_close(int64_t now);
     void pin_show_end(int64_t now);
     void pair_link(int64_t now);
-    bool headset_streams() const;
     void pair_window(bool ring, int64_t now);
     void pair_start(bool ring, int64_t now);
     bool pair_busy() const;
@@ -9102,7 +9101,7 @@ private:
     std::vector<std::string> page_ids_;
     int wifi_glyph_ = -1, wifi_txt_ = 0;
     uint32_t pair_token_ = 0, pair_passkey_ = 0;
-    bool pair_code_ = true, pair_ask_ring_ = false, pair_source_ = false, pair_show_ = false, pair_replaces_ = false;
+    bool pair_code_ = true, pair_source_ = false, pair_show_ = false, pair_replaces_ = false;
     BtAsk pair_kind_ = BtAsk::Code;
     std::string pair_name_, pair_watch_, pair_path_;
     bool pair_wait_ = false, pair_yes_ = false, pair_cancel_ = false;

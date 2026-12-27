@@ -14332,7 +14332,6 @@ static const char* web_cause(uint8_t code, const std::string& text)
 bool App::dialog_leads() const
 {
     switch (dialog_) {
-    case DialogKind::PairAsk:
     case DialogKind::BtLeave:
     case DialogKind::BtPlay:
     case DialogKind::Rebuild:
@@ -14376,11 +14375,6 @@ void App::dialog_act(const std::string& item, int64_t now)
     discard_slot_ = -1;
     if (dialog_ == DialogKind::Keep) {
         keep_pick_ = item == "close player" ? 1 : item == "keep in background" ? 2 : 3;
-        return;
-    }
-    if (dialog_ == DialogKind::PairAsk) {
-        if (item == kYes)
-            pair_start(pair_ask_ring_, now);
         return;
     }
     if (dialog_ == DialogKind::PairCode) {
@@ -28096,7 +28090,6 @@ bool App::style_ask(DialogKind k)
 #ifdef FD_BOARD_A105
     case DialogKind::Restore:
 #endif
-    case DialogKind::PairAsk:
     case DialogKind::BtLeave:
     case DialogKind::BtPlay:
     case DialogKind::SvcClear:
@@ -28132,7 +28125,6 @@ bool App::ask_touch() const
     switch (dialog_) {
     case DialogKind::WebPair:
     case DialogKind::PairCode:
-    case DialogKind::PairAsk:
     case DialogKind::SvcKeys:
     case DialogKind::AppAsk:
     case DialogKind::Update:
@@ -53545,7 +53537,7 @@ void App::move_prepare(int item, int row, int64_t now)
     } else if (id == PageId::Settings) {
         SettingsPage::Key k = settings_.key_at(row);
         bool rescan = k == SettingsPage::Key::Rescan && card_mounted();
-        bool pair = k == SettingsPage::Key::CompanionPair && !headset_streams();
+        bool pair = k == SettingsPage::Key::CompanionPair;
         bool eq = k == SettingsPage::Key::Eq || k == SettingsPage::Key::EarEq, led = k == SettingsPage::Key::Led;
         bool web = k == SettingsPage::Key::WebUi && web_send_;
         ScrobRow lr = scrob_v_.svc[kScrobRowLastFm].row;
@@ -76535,14 +76527,6 @@ void App::pin_show_end(int64_t now)
         close_overlay(now);
 }
 
-bool App::headset_streams() const
-{
-    for (const BtPcm& c : bt_.pcms)
-        if (c.transport == "A2DP-source" && c.running && !c.stray)
-            return true;
-    return false;
-}
-
 bool App::bt_streams() const
 {
     for (const BtPcm& c : bt_.pcms)
@@ -76553,14 +76537,8 @@ bool App::bt_streams() const
 
 void App::pair_window(bool ring, int64_t now)
 {
-    if (!prefs().bt_radio)
-        return;
-    if (!headset_streams()) {
+    if (prefs().bt_radio)
         pair_start(ring, now);
-        return;
-    }
-    pair_ask_ring_ = ring;
-    open_dialog(DialogKind::PairAsk, "audio may cut out, pair?", {kYes, kNo}, 1, now);
 }
 
 void App::pair_start(bool ring, int64_t now)

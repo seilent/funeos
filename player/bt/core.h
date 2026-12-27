@@ -340,7 +340,6 @@ private:
         std::string pair;
         int64_t deadline = 0, settle_at = 0;
         uint32_t get = 0;
-        std::vector<const char*> want;
     };
     struct Again {
         std::string path;
@@ -429,7 +428,6 @@ private:
     const char* peer_uuid(BtRole r) const { return r == BtRole::Receiver ? kBtSourceUuid : kBtSinkUuid; }
     bool has(const std::vector<std::string>& u, const char* id) const;
     bool has_all(const std::vector<std::string>& u, const std::vector<const char*>& ids) const;
-    std::vector<const char*> run_uuids(BtRole r, bool window) const;
     bool any_connected() const;
     void post(BtEvent::Type t, const std::string& path, int volume = 0);
     uint32_t call(const std::string& dest, const std::string& path, const std::string& iface, const std::string& method,
@@ -442,7 +440,6 @@ private:
     void role_setup(int64_t now);
     bool query_matches(const std::string& out) const;
     void begin_switch(BtRole r, const std::string& target, bool boot, int64_t now, bool bals = false);
-    std::vector<std::string> window_args() const;
     void companion_open(int64_t now);
     void switch_uuids(int64_t now);
     void switch_done(int64_t now);
@@ -469,8 +466,11 @@ private:
     void select_phone(const BtDevice& d);
     void sink_up(const BtPcm& c);
     bool blocked(const BtPcm& c) const;
-    bool stray(const BtPcm& c) const { return rx_run_ && c.transport == "A2DP-source"; }
-    void refuse_stray(const std::string& device);
+    bool stray(const BtPcm& c) const
+    {
+        return !hosted_ && c.transport == (rx_run_ ? "A2DP-source" : "A2DP-sink");
+    }
+    void refuse_stray(const BtPcm& c);
     void arm(const std::string& path, bool busy, int64_t now);
     void watch_start(const std::string& dev, int64_t now);
     void watch_stop(const std::string& dev, int64_t now);

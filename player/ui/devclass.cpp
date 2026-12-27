@@ -366,8 +366,6 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
         return yes_no(item, kClsData | kClsNet);
     case K::Discard:
         return yes_no(item, 0);
-    case K::PairAsk:
-        return yes_no(item, kClsBt | kClsAsk);
     case K::PairCode:
         return kClsBt | kClsAsk;
     case K::SvcKeys:

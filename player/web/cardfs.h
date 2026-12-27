@@ -299,7 +299,8 @@ public:
     void share_map(const WebCards& o);
     std::shared_ptr<WebCardJob> map(std::shared_ptr<const Snapshot> snap);
     std::shared_ptr<const WebPathMap> path_map() const;
-    std::shared_ptr<WebOpenJob> open_stream(const std::string& rel);
+    std::shared_ptr<WebOpenJob> open_stream(const std::string& rel) { return open_read(rel, false); }
+    std::shared_ptr<WebOpenJob> open_file(const std::string& rel) { return open_read(rel, true); }
     void close_stream(int fd, const std::string& rel);
     void close_fd(int fd);
     void unstream(const std::string& rel);
@@ -329,6 +330,7 @@ public:
     struct State;
 
 private:
+    std::shared_ptr<WebOpenJob> open_read(const std::string& rel, bool asked);
     WebCard card() const;
     uint64_t queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std::function<void()> fn,
                    bool keyed = true, bool gated = true, SongUse songs = SongUse());

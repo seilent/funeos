@@ -6,7 +6,7 @@ export const INNER_MAX = L.C.maxPayload - 35;
 export const BUSY = {
   hold: 'card not available', card: 'card not available', cardfw: 'card busy',
   mtp: 'files are being copied over USB', moves: 'songs were renamed over USB: unplug the USB cable first',
-  usb: 'usb mode changed',
+  usb: 'usb mode changed', download: 'another download is running',
 };
 
 const INTERNAL = {

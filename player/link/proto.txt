@@ -1204,6 +1204,10 @@ tag LOGS_GET.reply 1 id u32 one
 tag LOGS_GET.reply 2 at u32 one
 tag LOGS_GET.reply 3 data bytes one
 tag LOGS_GET.reply 4 last bool one
+msg CARD_GET 0x82 app req
+tag CARD_GET 1 path str one
+tag CARD_GET.reply 1 stream bytes one
+tag CARD_GET.reply 2 size u64 one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list

@@ -140,6 +140,7 @@ int group_of(uint8_t type)
         return proto::feature::web;
     case m::STORAGE_GET:
     case m::CARD_LIST:
+    case m::CARD_GET:
     case m::TRASH_LIST:
     case m::CARD_OP:
     case m::CARD_PUT:
@@ -190,6 +191,7 @@ bool slow_reply(uint8_t type)
     case m::WEB_SCROB_LASTFM:
     case m::WEB_SCROB_LB:
     case m::LOGS_GET:
+    case m::CARD_GET:
         return true;
     default:
         return false;

@@ -59,6 +59,7 @@ LinkOp link_web_op(uint8_t type)
     case m::WEB_SCROB_LB:
     case m::WEB_SCROB_OUT:
     case m::LOGS_GET:
+    case m::CARD_GET:
         return LinkOp::sealed;
     default:
         return LinkOp::refused;
@@ -97,6 +98,7 @@ bool link_comp_op(uint8_t type)
     case m::WEB_SCROB_OUT:
     case m::WEB_SCROB:
     case m::LOGS_GET:
+    case m::CARD_GET:
         return false;
     default:
         return true;

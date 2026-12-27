@@ -500,6 +500,7 @@ bool Server::ctl_stream(const std::string& msg, const std::vector<int>& fds)
     s.fd = fds[0];
     s.ip = addr.s_addr;
     s.size = (uint64_t)st.st_size;
+    s.file = mime == kFileMime;
     cut(s);
     streams_.push_back(s);
     return true;
@@ -650,6 +651,10 @@ void Server::end_stream(const std::string& id)
 
 void Server::count(Stream& s, uint64_t a, uint64_t b)
 {
+    if (s.file) {
+        s.served = b;
+        return;
+    }
     std::vector<std::pair<uint64_t, uint64_t>>& g = s.got;
     size_t i = 0;
     while (i < g.size() && g[i].second < a)
@@ -679,6 +684,7 @@ void Server::tell(Stream& s)
     std::string msg = "served " + s.id + " " + std::to_string(s.served + (head ? s.size - s.length : 0));
     ssize_t n = send(ctl_, msg.data(), msg.size(), MSG_DONTWAIT | MSG_NOSIGNAL);
     s.owe = n != (ssize_t)msg.size();
+    s.told_at = now_;
     if (n == (ssize_t)msg.size())
         s.told = s.served;
     else if (n < 0 && (errno == EPIPE || errno == ECONNRESET))
@@ -861,6 +867,8 @@ void Server::serve_stream(Conn& c, const Request& r, bool head, bool close)
     uint64_t from = 0, to = 0;
     Range k = range_parse(r.range, s->length, from, to);
     std::string tag = std::string("Accept-Ranges: bytes\r\nCache-Control: no-store\r\n") + kSafe;
+    if (s->file)
+        tag += "Content-Disposition: attachment\r\n";
     if (close)
         tag += "Connection: close\r\n";
     c.close = close;
@@ -888,8 +896,10 @@ void Server::serve_stream(Conn& c, const Request& r, bool head, bool close)
             if (!old || o->id < old->id)
                 old = o.get();
         }
-    if (serving >= kStreamConns)
+    if (serving >= (s->file ? kFileConns : kStreamConns))
         kill(*old);
+    if (s->file)
+        s->served = from;
     c.stream = s->id;
     c.file = s->fd;
     c.shared = true;
@@ -1152,7 +1162,8 @@ void Server::expire()
         bool sending = false;
         for (const auto& c : conns_)
             sending = sending || (!c->dead && c->shared && c->stream == s.id);
-        if (s.served != s.told && (!sending || s.served - s.told >= kServedStep) && !stop_)
+        bool due = s.file ? now_ - s.told_at >= kFileTellMs : s.served - s.told >= kServedStep;
+        if (s.served != s.told && (!sending || due) && !stop_)
             tell(s);
     }
 }

@@ -1,7 +1,7 @@
 import * as L from '../link.js';
 import * as card from '../card.js';
 import * as codec from '../codec.js';
-import { utf8 } from '../bytes.js';
+import { utf8, hex } from '../bytes.js';
 import { el, add, clear, place, icon } from './dom.js';
 import { ROW, keyed, scrollbar, pair } from './list.js';
 import * as themes from './themes.js';
@@ -667,6 +667,18 @@ export class Device {
     return wrap;
   }
 
+  async download(path) {
+    try {
+      const r = await this.app.request('CARD_GET', { path });
+      const a = el('a');
+      a.href = '/s/' + hex(r.stream);
+      a.download = split(path)[1];
+      a.click();
+    } catch (e) {
+      this.app.fail('download', { why: card.why(e, this.area()) });
+    }
+  }
+
   async files(dev, dir, entering) {
     if (dir !== this.selDir) {
       this.sel.clear();
@@ -685,16 +697,18 @@ export class Device {
         return;
       this.ask('rename', split(n)[1], (v) => this.named(dir, v) || this.one('rename', { path: [n], to: v }));
     });
+    const dl = button('download', () => this.download(sel()[0]));
     const mv = button('move', () => this.pickDir(sel()));
     const tr = button('move to trash', () => this.toTrash(sel()));
     const sync = () => {
       const count = this.sel.size;
       rn.disabled = count !== 1;
+      dl.disabled = count !== 1 || !((this.listing || {}).rows || []).some((r) => !r.dir && this.sel.has(join(dir, r.name)));
       mv.disabled = !count;
       tr.disabled = !count;
     };
     sync();
-    add(tb, button('upload files', () => files.click()), button('upload folder', () => folder.click()), nf, rn, mv, tr,
+    add(tb, button('upload files', () => files.click()), button('upload folder', () => folder.click()), dl, nf, rn, mv, tr,
       files, folder);
     dev.appendChild(tb);
     const both = card.both(app);
@@ -792,7 +806,7 @@ export class Device {
             this.playFile(got.rows, r);
         } : null,
         menu: r.locked ? null : () => [
-          r.dir ? ['Open', () => this.cd(path)] : null,
+          r.dir ? ['Open', () => this.cd(path)] : ['Download', () => this.download(path)],
           ['Rename', () => this.ask('rename', r.name, (v) => this.named(dir, v) || this.one('rename', { path: [path], to: v }))],
           ['Move to', () => this.pickDir([path])],
           ['Move to trash', () => this.toTrash([path])],

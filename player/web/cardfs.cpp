@@ -2998,12 +2998,12 @@ std::shared_ptr<const WebPathMap> WebCards::path_map() const
 
 void WebCards::share_map(const WebCards& o) { st_->maps = o.st_->maps; }
 
-std::shared_ptr<WebOpenJob> WebCards::open_stream(const std::string& rel)
+std::shared_ptr<WebOpenJob> WebCards::open_read(const std::string& rel, bool asked)
 {
     auto job = std::make_shared<WebOpenJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, rel] {
+    queue(c, job, [st, job, c, rel, asked] {
         WebCardOps& o = *st->ops;
         bool cancel;
         {
@@ -3017,6 +3017,8 @@ std::shared_ptr<WebOpenJob> WebCards::open_stream(const std::string& rel)
             return job->fail(proto::err::notFound, "not found");
         if (!c.split(rel, parts) || parts.empty())
             return job->fail(proto::err::badValue, split_why(parts));
+        if (asked && web_locked(parts))
+            return job->fail(proto::err::refused, "locked");
         int root = open_root(o, c, *job);
         if (root < 0)
             return;
@@ -3031,7 +3033,7 @@ std::shared_ptr<WebOpenJob> WebCards::open_stream(const std::string& rel)
             else if (e && e->dir)
                 err = EISDIR;
             else if (e && (fd = o.openat(dir, parts.back().c_str(),
-                                         O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (c.area ? O_NONBLOCK : 0), 0)) < 0)
+                                         O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (asked || c.area ? O_NONBLOCK : 0), 0)) < 0)
                 err = errno;
             else if (fd >= 0 && fstat(fd, &s) != 0)
                 err = errno;

@@ -24,7 +24,8 @@ namespace fd {
 namespace {
 
 const uint8_t kBase25519[32] = {9};
-constexpr int64_t kMovesRetryMs = 5000, kQuietLookMs = 500, kLogsGapMs = 30000;
+constexpr int64_t kMovesRetryMs = 5000, kQuietLookMs = 500, kLogsGapMs = 30000, kWebFileStallMs = 60000;
+constexpr const char* kWebFileMime = "application/octet-stream";
 constexpr size_t kLogsPiece = 16000;
 
 bool follow_failed(const WebCardJob& job) { return job.code == proto::err::busy || job.code == proto::err::noCard; }
@@ -206,6 +207,9 @@ bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
     case m::LOGS_GET:
         logs_get(p, c, now);
         return true;
+    case m::CARD_GET:
+        card_get(p, c, now);
+        return true;
     default:
         return false;
     }
@@ -232,6 +236,7 @@ void LinkServer::web_page(bool open)
         return;
     }
     end_plays([](const WebPlay&) { return true; }, "the page left");
+    file_end("the page left");
     run_end();
     map_gen_ = 0;
     for (bool area : {false, true}) {
@@ -254,6 +259,8 @@ std::string LinkServer::web_label(const Peer& p) const
 void LinkServer::web_closed(const Peer& p, int64_t now)
 {
     end_plays([&](const WebPlay& w) { return w.gen == p.gen; }, "its session closed");
+    if (file_.gen == p.gen)
+        file_end("its session closed");
     if (logs_.gen == p.gen)
         logs_end("its session closed", now);
     if (!cards_)
@@ -595,11 +602,119 @@ void LinkServer::web_served(const std::string& id, uint64_t bytes)
             w.served = std::max(w.served, std::min(bytes, w.size));
             web_owed(w);
         }
+    if (!file_.gen || file_.stream != id)
+        return;
+    file_.moved = clock_().mono;
+    file_.sent = bytes >= file_.size;
+    if (Peer* p = peer(file_.gen); p && p->web)
+        p->web->used = file_.moved;
+}
+
+void LinkServer::card_get(Peer& p, LinkCommand& c, int64_t now)
+{
+    auto fail = [&](uint8_t code, const char* text) { p.s->fail(c, code, text, now); };
+    const char* text = nullptr;
+    bool area = false;
+    if (!cards_ || !streams_)
+        return fail(proto::err::busy, "no helper");
+    if (c.body.str("path").empty())
+        return fail(proto::err::badValue, "refused");
+    if (!store_of(c, area))
+        return fail(proto::err::notFound, "other storage");
+    if (uint8_t e = card_gate(text, area))
+        return fail(e, text);
+    if (file_.gen)
+        return fail(proto::err::busy, "download");
+    WebFile f;
+    f.stream.assign((size_t)proto::webStreamIdBytes, '\0');
+    if (!web_->random(&f.stream[0], f.stream.size()))
+        return fail(proto::err::busy, "random");
+    f.gen = p.gen;
+    f.holds = store(area)->holds();
+    f.rel = c.body.str("path");
+    f.c = c;
+    f.c.body = LinkBody();
+    f.job = store(area)->open_file(f.rel);
+    file_ = std::move(f);
+    c.deferred = true;
+}
+
+void LinkServer::file_tick(int64_t now)
+{
+    if (!file_.gen)
+        return;
+    if (!file_.job) {
+        if (file_.sent)
+            file_end("all sent");
+        else if (now - file_.moved >= kWebFileStallMs)
+            file_end("no byte moved");
+        else if (next_at_ < 0 || file_.moved + kWebFileStallMs < next_at_)
+            next_at_ = file_.moved + kWebFileStallMs;
+        return;
+    }
+    if (!file_.job->ready())
+        return;
+    std::shared_ptr<WebOpenJob> job = std::move(file_.job);
+    file_.job.reset();
+    WebCards& at = *store(web_area(file_.rel));
+    Peer* p = peer(file_.gen);
+    bool live = p && p->web && !p->s->ending() && p->s->owes(file_.c);
+    uint8_t code = job->code;
+    std::string text = job->text;
+    if (!code && (job->fd < 0 || at.holds() != file_.holds)) {
+        code = proto::err::busy;
+        text = "hold";
+    } else if (!code && live && !streams_->stream_open(file_.stream, job->fd, job->size, p->web->ip, kWebFileMime)) {
+        code = proto::err::busy;
+        text = "stopped";
+    }
+    if (code || !live) {
+        if (job->fd >= 0)
+            at.close_stream(job->fd, file_.rel);
+        if (live)
+            p->s->fail(file_.c, code, text, now);
+        file_ = WebFile();
+        return;
+    }
+    at.close_fd(job->fd);
+    file_.size = job->size;
+    file_.moved = now;
+    LinkWriter r;
+    r.bytes(proto::tag::CARD_GET_reply::stream, file_.stream.data(), file_.stream.size())
+        .u64(proto::tag::CARD_GET_reply::size, job->size);
+    p->s->reply(file_.c, r, now);
+    log_event("funeos: web download to session %u, %llu bytes\n", file_.gen, (unsigned long long)file_.size);
+}
+
+void LinkServer::file_end(const char* why, bool tell)
+{
+    if (!file_.gen)
+        return;
+    WebFile f = std::move(file_);
+    file_ = WebFile();
+    if (f.job) {
+        {
+            std::lock_guard<std::mutex> l(f.job->mu);
+            f.job->cancel = true;
+        }
+        web_swept_.push_back({f.gen, f.job, f.rel});
+        return;
+    }
+    log_event("funeos: web download to session %u ended, %s\n", f.gen, why);
+    if (tell && streams_)
+        streams_->stream_end(f.stream);
+    store(web_area(f.rel))->unstream(f.rel);
 }
 
 void LinkServer::web_plays_dropped()
 {
     end_plays([](const WebPlay&) { return true; }, "a card hold", false);
+    if (file_.job && file_.job->ready() && file_.job->fd >= 0) {
+        store(web_area(file_.rel))->close_stream(file_.job->fd, file_.rel);
+        file_.job->fd = -1;
+    } else if (!file_.job) {
+        file_end("a card hold", false);
+    }
     for (WebWait& w : web_waits_)
         if (cards_ && w.job->ready() && w.job->fd >= 0) {
             store(web_area(w.play.rel))->close_stream(w.job->fd, w.play.rel);
@@ -2300,6 +2415,7 @@ void LinkServer::web_use(Peer& p, const LinkCommand& c, int64_t now)
     case m::CARD_PLAN:
     case m::WEB_PLAY:
     case m::LOGS_GET:
+    case m::CARD_GET:
         p.web->used = now;
         return;
     case m::WEB_PLAYED:
@@ -2848,6 +2964,7 @@ void LinkServer::web_poll(int64_t now)
     web_waits(now);
     scrob_tick(now, false);
     logs_tick(now);
+    file_tick(now);
     if (!plays_.empty()) {
         uint32_t g = app_.audible_gen();
         end_plays([g](const WebPlay& w) { return w.play_gen != g; }, "a play start on the device");
@@ -2915,7 +3032,7 @@ void LinkServer::web_wake(int64_t now)
                           (area || (!app_.link_card_busy() && !cards_->cardfw_held())));
     }
     if (web_->committing() || web_->saving() || web_->faking() || !card_waits_.empty() || !web_waits_.empty() ||
-        !web_swept_.empty() || jobs || map_ || drain || !up_jobs_.empty() ||
+        !web_swept_.empty() || file_.job || file_.sent || jobs || map_ || drain || !up_jobs_.empty() ||
         !put_checks_.empty() || copy_wait_ || logs_.waits)
         t = t < 0 ? now + 50 : std::min(t, now + 50);
     if (logs_.gen)

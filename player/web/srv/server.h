@@ -14,14 +14,17 @@ namespace fd::web {
 
 constexpr size_t kBufMax = 65536;
 constexpr size_t kRxMax = 8192;
-constexpr int kStreamMax = 2;
+constexpr int kStreamMax = 3;
 constexpr int kStreamConns = 2;
 constexpr int kBrowserGets = 6;
-constexpr int kConnPerIp = kBrowserGets + 1 + kStreamConns;
+constexpr int kFileConns = 1;
+constexpr int kConnPerIp = kBrowserGets + 1 + kStreamConns + kFileConns;
 constexpr int kRefuseMax = 4;
 constexpr int64_t kTellRetryMs = 100;
 constexpr size_t kStreamIdHex = 32;
 constexpr uint64_t kServedStep = 262144;
+constexpr int64_t kFileTellMs = 1000;
+constexpr const char* kFileMime = "application/octet-stream";
 constexpr size_t kStreamSpans = 64;
 constexpr int kHeadBlocks = 64;
 constexpr int kSockBuf = 65536;
@@ -76,7 +79,8 @@ private:
         uint64_t size = 0, length = 0, head = 0, flag_at = 0, served = 0, told = 0;
         std::vector<std::pair<uint64_t, uint64_t>> got, keep;
         uint8_t flag = 0;
-        bool owe = false, patch = false;
+        bool owe = false, patch = false, file = false;
+        int64_t told_at = 0;
     };
 
     Conn* find(uint64_t id);

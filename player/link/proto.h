@@ -560,8 +560,9 @@ inline constexpr Msg kMsgs[] = {
     {"LRC_DOC", 0x7f, "app", "req"},
     {"FETCH_SKIP", 0x80, "app", "req"},
     {"LOGS_GET", 0x81, "app", "req"},
+    {"CARD_GET", 0x82, "app", "req"},
 };
-inline constexpr int kMsgCount = 103;
+inline constexpr int kMsgCount = 104;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -1266,6 +1267,9 @@ inline constexpr Tag kTags[] = {
     {"LOGS_GET.reply", 2, "at", "u32", Kind::U32, false},
     {"LOGS_GET.reply", 3, "data", "bytes", Kind::Bytes, false},
     {"LOGS_GET.reply", 4, "last", "bool", Kind::Bool, false},
+    {"CARD_GET", 1, "path", "str", Kind::Str, false},
+    {"CARD_GET.reply", 1, "stream", "bytes", Kind::Bytes, false},
+    {"CARD_GET.reply", 2, "size", "u64", Kind::U64, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -1460,7 +1464,7 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 895;
+inline constexpr int kTagCount = 898;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -1739,6 +1743,7 @@ inline constexpr uint8_t PKG_ABORT = 0x7e;
 inline constexpr uint8_t LRC_DOC = 0x7f;
 inline constexpr uint8_t FETCH_SKIP = 0x80;
 inline constexpr uint8_t LOGS_GET = 0x81;
+inline constexpr uint8_t CARD_GET = 0x82;
 }
 
 namespace val {
@@ -3069,6 +3074,13 @@ inline constexpr uint8_t id = 1;
 inline constexpr uint8_t at = 2;
 inline constexpr uint8_t data = 3;
 inline constexpr uint8_t last = 4;
+}
+namespace CARD_GET {
+inline constexpr uint8_t path = 1;
+}
+namespace CARD_GET_reply {
+inline constexpr uint8_t stream = 1;
+inline constexpr uint8_t size = 2;
 }
 namespace error {
 inline constexpr uint8_t code = 1;

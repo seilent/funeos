@@ -1029,7 +1029,7 @@ constexpr int64_t kMapRoomNs = 9000000;
 constexpr bool kLayerPrep = !Backend::kWarm, kPaintAtOnce = kLayerPrep && board::kPanelCopyFills;
 constexpr int kArriveUpSteps = kLayerPrep ? 0 : 16;
 constexpr int64_t kPowerPrepMs = 1000, kPowerSliceMs = 1500;
-constexpr int kStyleWaitPaint = 8;
+constexpr int kStyleWaitPaint = 8, kSweepWaitPaint = 2;
 constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
 constexpr int kPrebuildMs = kQuietMs;
 constexpr int64_t kTickWholeMs = 100, kWordsPullMs = 100;
@@ -39283,7 +39283,7 @@ void App::tick_at(int64_t now, bool frame_only)
         bool waits = false;
         if constexpr (board::kStyleUi) {
             waits = style_waits(rt);
-            backend_.set_paint_ticks(rt.page_wait ? kStyleWaitPaint : 1);
+            backend_.set_paint_ticks(!rt.page_wait ? 1 : style_.rows_wait(now) ? kSweepWaitPaint : kStyleWaitPaint);
             uint64_t sent = backend_.stats().upload;
             wait_wakes_ = !waits ? 0 : sent != wait_sent_ ? 2 : std::max(wait_wakes_ - 1, 0);
             wait_sent_ = sent;

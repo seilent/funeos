@@ -9653,6 +9653,8 @@ void Style::press(int key, int64_t now)
         seq_++;
         return;
     }
+    if (key == board::kKeyPlay)
+        pr_.joined = pull_keys(now);
     int lms = ms_of(tok::rail_answerMs), lfade = ms_of(tok::rail_answerMs);
     bool fresh = !runs(key_at_[(size_t)n], now, 2 * lms + ms_of(tok::rail_keyHold)) && !menu_run();
     fill_back((size_t)n, now);
@@ -12372,11 +12374,11 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         if (turn)
             glyph(kRailTurnOnKey, now_mark, ys[1], in, ink_a, fill_ink, fill);
     }
-    if (Rect b = pull ? pull_block(away, now) : Rect{}; !b.empty())
-        if (Op* o = f.add(OpKind::Fill, rail_id(kRailBlock, 1))) {
-            o->src = b;
-            o->rgb = r.key;
-        }
+    Rect block = pull ? pull_block(away, now) : Rect{};
+    if (Op* o = block.empty() ? nullptr : f.add(OpKind::Fill, rail_id(kRailBlock, 1))) {
+        o->src = block;
+        o->rgb = r.key;
+    }
     int kin = ms_of(tok::rail_answerMs), khold = ms_of(tok::rail_keyHold), kout = ms_of(tok::rail_answerMs);
     int kshift = px_of(tok::rail_keyShift), dim = own > 0 ? std::exchange(under, 256) : under;
     for (size_t i = 0; i < kGlyphs; i++) {
@@ -12385,7 +12387,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         bool pin = n == sb_.span && sb_.key >= 0 && sb_.out < 0 && at >= 0;
         bool held = key_down_[(size_t)n] && at >= 0;
         bool play = kGlyphKeys[i] == board::kKeyPlay && mr && at >= 0;
-        bool joined = kGlyphKeys[i] == board::kKeyPlay && pull && at >= 0 && pull_keys(now);
+        bool joined = kGlyphKeys[i] == board::kKeyPlay && pull && at >= 0 && (pr_.joined || pull_keys(now));
         int64_t mout = play ? form_out_at(*mr) : -1;
         bool open = play && (mr->in_at < 0 || now < mout);
         if (n == sb_.span && sb_.pause >= 0 && at >= 0)
@@ -12411,6 +12413,12 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
             Rect slot = slot_rows();
             lit.y0 = fx_round(fx_lerp(fx_int(s.top), fx_int(slot.y0), q));
             lit.y1 = fx_round(fx_lerp(fx_int(s.bottom), fx_int(slot.y1), q));
+        }
+        if (joined && mg > 0) {
+            lit.x0 = std::max(lit.x0, block.x0);
+            lit.x1 = std::min(lit.x1, block.x1);
+            if (block.empty() || lit.x0 >= lit.x1)
+                continue;
         }
         fx lit_press = play && mg > 0 && wh_.press == wh_.lit ? menu_pressed(now) : 0;
         uint32_t ground = lit_press > 0 ? key_mix(r.accent, r.key, lit_press) : r.accent;

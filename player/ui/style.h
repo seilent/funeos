@@ -1960,7 +1960,7 @@ private:
         double rail = 0, most = 0;
         int64_t led = -1, hide_at = -1;
         fx hide0 = 0;
-        bool hide = false;
+        bool hide = false, joined = false;
         uint32_t head_ver = 0;
         bool low = false, rise = false, given = false;
         bool aside = false, slid = false, first = false, bed = false, bar = false;

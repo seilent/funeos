@@ -3223,7 +3223,7 @@ void Player::host_step(int n, bool up, int64_t now)
     if (up && num_ >= max_pct_)
         return;
     n = std::clamp(n, 0, up ? max_pct_ : 100);
-    if (n == num_ || !host_(n))
+    if (n == num_ || over_limit(scale_n(n, max_), vol_) || !host_(n))
         return;
     num_ = n;
     vol_ = scale_n(n, max_);
@@ -3248,7 +3248,7 @@ void Player::step_volume(int detents, int64_t now)
     }
     if (!board::kVolumeCurve || headset()) {
         int v = std::min(volume_step(vol_, detents, step_pct_), std::max(vol_, volume_cap()));
-        if (v == vol_)
+        if (v == vol_ || over_limit(v, vol_))
             return;
         vol_ = v;
         clamped_ = false;
@@ -3261,6 +3261,8 @@ void Player::step_volume(int detents, int64_t now)
     int p = curve_target(num_, vol_, detents);
     int v = scale_n(p, max_);
     if ((detents > 0 && v < vol_) || (detents < 0 && v > vol_) || (v == vol_ && p == num_))
+        return;
+    if (over_limit(v, vol_))
         return;
     num_ = p;
     clamped_ = false;
@@ -3321,6 +3323,8 @@ void Player::set_volume(int v, int64_t now, bool dac)
         return;
     }
     v = snap(std::min(v, std::max(vol_, volume_cap())), dac);
+    if (over_limit(v, vol_))
+        return;
     if (v == vol_) {
         if (dac)
             keep_number();
@@ -3334,6 +3338,29 @@ void Player::set_volume(int v, int64_t now, bool dac)
     touched_ = now;
 }
 
+#if FD_DEVCTL
+void Player::hush(bool on)
+{
+    if (!on && !host_ && vol_ > 0) {
+        vol_ = 0;
+        clamped_ = false;
+        if (!headset())
+            keep_number();
+        push_volume();
+        touched_ = now_;
+    }
+    hush_ = on;
+    save_state();
+}
+
+bool Player::over_limit(int to, int from)
+{
+    bool over = limit_ >= 0 && to > std::max(from, limit_);
+    blocked_ = blocked_ || over;
+    return over;
+}
+#endif
+
 void Player::set_number(int p, int64_t now)
 {
     if (volume_fixed())
@@ -3345,6 +3372,8 @@ void Player::set_number(int p, int64_t now)
     p = std::clamp(p, 0, 100);
     bool scaled = board::kVolumeCurve && !headset();
     int v = std::min(scale_n(p, scaled ? max_ : fa::kMaxVolume), volume_cap());
+    if (over_limit(v, vol_))
+        return;
     if (scaled)
         num_ = p;
     clamped_ = false;
@@ -3360,6 +3389,8 @@ void Player::set_phone_number(int p, int64_t now)
     if constexpr (board::kHybrid) {
         p = std::clamp(p, 0, 100);
         int v = std::min(scale_n(p, board::kVolumeCurve ? max_ : fa::kMaxVolume), volume_cap());
+        if (over_limit(v, phone_level()))
+            return;
         phone_num_ = board::kVolumeCurve ? p : volume_percent(v);
         touched_ = now;
         if (v == phone_vol_)
@@ -3396,6 +3427,8 @@ void Player::set_phone_volume(int n, int64_t now)
 {
     if constexpr (board::kHybrid) {
         int v = snap(std::min(n, volume_cap()));
+        if (over_limit(v, phone_level()))
+            return;
         touched_ = now;
         if (v != phone_vol_)
             set_phone_to(v, -1);
@@ -5183,6 +5216,12 @@ void Player::save_state(bool timed)
     st.headset_volume = headset_vol_;
     if (board::kVolumeCurve)
         st.number = clamped_ ? saved_num_ : num_;
+#if FD_DEVCTL
+    if (hush_) {
+        st.volume = 0;
+        st.number = board::kVolumeCurve ? 0 : -1;
+    }
+#endif
     if (board::kHasFullScale)
         st.gain = fs_;
     fa::PlayState rest = st;

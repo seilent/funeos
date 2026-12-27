@@ -35,6 +35,19 @@ static_assert(sizeof kRkWords / sizeof kRkWords[0] == (size_t)DevRk::Cut + 1, "e
 const char* const kClsWords[] = {"power", "usb", "fw", "data", "net", "bt", "vol", "chg", "lock", "sys", "ask"};
 constexpr int kClsCount = (int)(sizeof kClsWords / sizeof kClsWords[0]);
 constexpr int64_t kWadbFirstMs = 8000;
+constexpr const char* kDevLockOwner = "/tmp/funeos-devlock/owner";
+
+bool lock_owner(char (&to)[64])
+{
+    int f = ::open(kDevLockOwner, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    ssize_t n = f < 0 ? -1 : ::read(f, to, sizeof to - 1);
+    if (f >= 0)
+        ::close(f);
+    to[std::max<ssize_t>(n, 0)] = 0;
+    return n > 0;
+}
+
+int low_step() { return scale_n(1, fa::kMaxVolume); }
 
 const char* const kHitWords[] = {"up", "down", "refused", "dropped", "held", "dragged"};
 
@@ -413,7 +426,7 @@ void DevCtl::arm()
     for (Wait& w : waits_)
         w = Wait{};
     seen_ = look();
-    lease_ = Lease{};
+    drop_lease();
     rest_said_ = cut_touch_ = foreign_ = style_up_ = false;
     char id[kDevIdMax];
     DevTree::style_did(app_, style_n_, id, sizeof id);
@@ -431,6 +444,7 @@ void DevCtl::disarm()
 {
     if (!armed_)
         return;
+    sound_end("the control is off");
     if (lease_.kind != DevLk::None) {
         if (lease_.node >= 0)
             in_.lease_cut(lease_.node, last_now_, nullptr);
@@ -444,7 +458,7 @@ void DevCtl::disarm()
         }
         lease_ups();
         lease_file(false);
-        lease_ = Lease{};
+        drop_lease();
     }
     srv_.close();
     cut_fd_ = -1;
@@ -571,6 +585,10 @@ void DevCtl::pass(int64_t now, uint32_t frame, bool blind)
     last_now_ = now;
     if (quiet_until_ >= 0 && now >= quiet_until_)
         quiet_until_ = -1;
+    if (blocked && blocked() && lease_.kind != DevLk::None && !lease_.dead) {
+        lease_dead("refused");
+        refuse(now, "sound", lease_.id);
+    }
     if (style_up_ || DevTree::styled(app_))
         style_note(now);
     Seen s = look();
@@ -624,7 +642,7 @@ void DevCtl::pass(int64_t now, uint32_t frame, bool blind)
             } else {
                 int fd = lease_.fd;
                 lease_file(false);
-                lease_ = Lease{};
+                drop_lease();
                 if (fd >= 0) {
                     size_t n = head(out_.get(), kDevReserve);
                     fill(out_.get(), kDevReserve, n, " ended %08x:%u\n", epoch_, seq_);
@@ -788,6 +806,60 @@ int DevCtl::vol_cap() const
 #endif
 }
 
+void DevCtl::drop_lease()
+{
+    lease_ = Lease{};
+    if (limit)
+        limit(-1);
+}
+
+bool DevCtl::sound_fit() const
+{
+    char now[64];
+    bool same = lock_owner(now) && (!sound_ || !volume || volume() <= 0 || !strcmp(now, sound_owner_));
+    return same && sound && jack && jack();
+}
+
+void DevCtl::sound_on(int64_t now)
+{
+    if (!sound_ || !volume || volume() <= 0)
+        lock_owner(sound_owner_);
+    if (!sound_ && sound)
+        sound(true);
+    sound_ = true;
+    sound_seen_ = now;
+    sound_until_ = now + kDevSoundMs;
+}
+
+void DevCtl::sound_look(int64_t now)
+{
+    if (!sound_)
+        return;
+    int vol = volume ? volume() : 0;
+    bool due = vol > 0 && now >= sound_seen_ + kDevSoundLookMs;
+    if (due)
+        sound_seen_ = now;
+    if (vol > low_step())
+        sound_end("above the lowest step");
+    else if (vol > 0 && !(jack && jack()))
+        sound_end("the output is not the jack");
+    else if (due && !sound_fit())
+        sound_end("the device lock changed");
+    else if (now >= sound_until_)
+        sound_end("no command in 60 s");
+}
+
+void DevCtl::sound_end(const char* why)
+{
+    if (!sound_)
+        return;
+    if (volume && volume() > 0)
+        log_event("funeos: devctl: volume to 0, %s\n", why);
+    sound_ = false;
+    if (sound)
+        sound(false);
+}
+
 int DevCtl::mine(const char* id, bool scope) const
 {
     bool keys = key_lease(lease_.kind);
@@ -851,6 +923,8 @@ void DevCtl::lease_dead(const char* why)
         return;
     lease_.dead = true;
     lease_.why = why;
+    if (lease_.sound && !strcmp(why, "gone"))
+        sound_end("the control is gone");
 }
 
 void DevCtl::lease_foreign()
@@ -919,7 +993,7 @@ void DevCtl::serve(int fd, char* line, int64_t now)
             return;
         if (!strcmp(w[0], "end") && c == 1) {
             lease_file(false);
-            lease_ = Lease{};
+            drop_lease();
             return say(fd, "ok");
         }
         if (!strcmp(w[0], "foreign") && c == 1)
@@ -1292,7 +1366,7 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
     l.kind = kind;
     l.styled = DevTree::styled(app_);
     snprintf(l.id, sizeof l.id, "%s", w[2]);
-    bool scrob = false, sound = false;
+    bool scrob = false, loud = false;
     const char* key = nullptr;
     for (size_t i = 5; i < c; i++) {
         long v = 0;
@@ -1306,7 +1380,7 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
         } else if (!strcmp(w[i], "--scrob")) {
             scrob = true;
         } else if (!strcmp(w[i], "--sound")) {
-            sound = true;
+            loud = true;
         } else if (!strcmp(w[i], "--pair") && i + 1 < c && !l.pair) {
             l.pair = true;
             snprintf(l.id2, sizeof l.id2, "%s", w[++i]);
@@ -1336,8 +1410,14 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
         return say(fd, "refused scrob");
     const KeyName* press = kind == DevLk::Key ? key_named(l.id) : nullptr;
     bool softer = press && press->ev == Ev::VolDown && in_.tap_of(press->code) == Ev::VolDown;
-    if (!flagged("noaudio") && !((vol == 0 || softer) && (flagged("nullsink") || sound)))
-        return say(fd, "refused sound");
+    if (!flagged("noaudio") && !((vol == 0 || softer) && flagged("nullsink"))) {
+        l.sound = loud && vol >= 0 && vol <= low_step();
+        if (!l.sound || !limit || (fixed && fixed()) || (vol > 0 && !sound_fit())) {
+            if (!softer || !loud)
+                return say(fd, "refused sound");
+            l.sound = false;
+        }
+    }
     uint16_t need = 0;
     const std::string* path = nullptr;
     int hold_ms, hold_long, dbl, key_hold, vol_hold, vol_repeat;
@@ -1363,6 +1443,13 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
         if (k->ev == Ev::HoldLocked)
             need |= kClsLock;
         need |= DevTree::key_cls(app_, (int)l.tap);
+        bool turn = kind == DevLk::Knob || l.tap == Ev::KnobCw || l.tap == Ev::KnobCcw;
+        if (l.sound && vol > 0 && turn)
+            return say(fd, "refused sound");
+        if (l.sound && l.tap == Ev::VolUp &&
+            (vol > 0 || turn || l.hold || l.pair || l.count != 1 || ms > vol_hold - 150 || !sound_fit() ||
+             app_.prefs().volume_step != 1))
+            return say(fd, "refused sound");
         l.until = now + ms + 100;
         if (board::kHoldKey >= 0 && k->code == board::kHoldKey) {
             int f = ::open(path->c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -1381,6 +1468,8 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
         if ((kind == DevLk::Swipe || kind == DevLk::Fling) &&
             (!strncmp(l.id, "vol.", 4) || app_.overlay() == Over::Volume))
             need |= kClsVol;
+        if (l.sound && (!strncmp(l.id, "vol.", 4) || app_.overlay() == Over::Volume))
+            return say(fd, "refused sound");
     }
     if (key) {
         const KeyName* k = key_named(key);
@@ -1397,6 +1486,8 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
         if (!lease_key(fd, k->code, l, l.knode, kp))
             return;
         snprintf(l.kpath, sizeof l.kpath, "%s", kp->c_str());
+        if (l.sound && l.tap == Ev::VolUp)
+            return say(fd, "refused sound");
         if (l.tap == Ev::VolUp)
             need |= vol >= vol_cap() ? kClsVol : 0;
         need |= DevTree::key_cls(app_, (int)l.tap);
@@ -1444,6 +1535,11 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
     l.at = now;
     l.fd = fd;
     lease_ = l;
+    if (l.sound) {
+        limit(l.tap == Ev::VolUp ? low_step() : vol);
+        if (vol > 0 || l.tap == Ev::VolUp)
+            sound_on(now);
+    }
     lease_file(true);
     srv_.extend(fd, lease_.until + kDevReqMs);
     size_t n = head(out_.get(), kDevReserve);
@@ -1506,8 +1602,9 @@ void DevCtl::gate(std::vector<Event>& evs, int64_t now)
                     why = "miss";
                 else if (lease_.pan && (got < 0 || (got == 1 && (under.cls & ~lease_.allow))))
                     why = "other";
-                else if ((lease_.kind == DevLk::Swipe || lease_.kind == DevLk::Fling) &&
-                         app_.overlay() == Over::Volume && !(lease_.allow & kClsVol))
+                else if (app_.overlay() == Over::Volume &&
+                         (lease_.sound || ((lease_.kind == DevLk::Swipe || lease_.kind == DevLk::Fling) &&
+                                           !(lease_.allow & kClsVol))))
                     why = "vol";
                 if (why) {
                     drop = cut_touch_ = true;
@@ -1534,6 +1631,8 @@ void DevCtl::gate(std::vector<Event>& evs, int64_t now)
             else if ((e.kind == Ev::PowerHold || e.kind == Ev::PowerHoldShort || e.kind == Ev::PlayHoldLong) &&
                      !(lease_.allow & kClsPower))
                 why = "power";
+            else if (vol_up && lease_.sound && volume && volume() > 0)
+                why = "sound";
             else if (vol_up && volume && volume() >= vol_cap() && !(lease_.allow & kClsVol))
                 why = "vol";
             else if ((e.kind == Ev::VolUp || e.kind == Ev::VolDown) && ++lease_.steps > lease_.count && !held)
@@ -1585,6 +1684,8 @@ bool DevCtl::admit(const Event& e, int64_t now)
             id = got == 1 ? under.id : "none";
         } else if (!why && (under.cls & ~lease_.allow)) {
             why = "class";
+        } else if (!why && lease_.sound && app_.overlay() == Over::Volume) {
+            why = "vol";
         }
         if (why) {
             lease_dead("refused");
@@ -1663,7 +1764,7 @@ void DevCtl::cut(int64_t now, std::vector<Event>& evs)
     put(DevRk::Cut, now, 0, 0, 0, lease_.dead ? (lease_.why ? lease_.why : "gone") : "deadline", shown(lease_.id));
     int fd = lease_.fd;
     lease_file(false);
-    lease_ = Lease{};
+    drop_lease();
     cut_on_ = true;
     if (fd >= 0) {
         say(fd, "cut", true);
@@ -1794,6 +1895,7 @@ void DevCtl::expire(int64_t now)
 {
     if (!armed_)
         return;
+    sound_look(now);
     srv_.expire(now, [&](int fd) {
         if (fd == cut_fd_) {
             cut_fd_ = -1;
@@ -1817,6 +1919,11 @@ int64_t DevCtl::next_at() const
     int64_t t = srv_.next_at();
     if (quiet_until_ >= 0 && (t < 0 || quiet_until_ < t))
         t = quiet_until_;
+    if (sound_) {
+        int64_t d = volume && volume() > 0 ? std::min(sound_until_, sound_seen_ + kDevSoundLookMs) : sound_until_;
+        if (t < 0 || d < t)
+            t = d;
+    }
     if (lease_.kind != DevLk::None) {
         int64_t d = lease_.dead ? last_now_ : (lease_.post >= 0 && !pair_open() ? lease_.post : lease_.until) + 1;
         if (t < 0 || d < t)

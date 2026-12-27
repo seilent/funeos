@@ -320,6 +320,16 @@ public:
     bool fx_failed() const { return eng_ && eng_->fx_failed(); }
     bool take_fx_failed();
     bool fx_jack() const { return !eng_ || eng_->next_dac(); }
+#if FD_DEVCTL
+    bool on_jack() const { return eng_ && eng_->next_dac() && !usb_ && !host_ && !mix_scope() && !volume_fixed(); }
+    void hush(bool on);
+    void limit(int n)
+    {
+        limit_ = n;
+        blocked_ = false;
+    }
+    bool take_blocked() { return std::exchange(blocked_, false); }
+#endif
     void set_width(int percent);
     void set_screen_off(bool off)
     {
@@ -882,6 +892,13 @@ private:
     Tube tube_ = Tube::Off;
     Bass bass_ = Bass::Off;
     bool dsee_ = false, fx_told_ = false;
+#if FD_DEVCTL
+    bool hush_ = false, blocked_ = false;
+    int limit_ = -1;
+    bool over_limit(int to, int from);
+#else
+    bool over_limit(int, int) const { return false; }
+#endif
     int xfade_s_ = 0;
     std::thread eq_th_;
     std::mutex eq_mu_;

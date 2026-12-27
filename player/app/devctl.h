@@ -18,6 +18,8 @@ constexpr size_t kDevSlots = 8;
 constexpr int64_t kDevReqMs = 1000;
 constexpr long kDevWifiMaxS = 43200;
 constexpr size_t kDevPathMax = 64;
+constexpr int64_t kDevSoundMs = 60000;
+constexpr int64_t kDevSoundLookMs = 500;
 
 enum class DevRk : uint8_t {
     Page,
@@ -44,11 +46,17 @@ enum class DevLk : uint8_t { None, Tap, Longpress, Swipe, Fling, Key, Knob };
 class DevCtl {
 public:
     DevCtl(App& app, Input& in, const std::string& run_dir, const std::string& dev_dir);
-    ~DevCtl() { disarm(); }
+    ~DevCtl()
+    {
+        sound_ = false;
+        disarm();
+    }
     DevCtl(const DevCtl&) = delete;
     DevCtl& operator=(const DevCtl&) = delete;
 
-    std::function<bool()> playing, hold, seams;
+    std::function<bool()> playing, hold, seams, jack, fixed, blocked;
+    std::function<void(bool)> sound;
+    std::function<void(int)> limit;
     std::function<int()> volume, period;
 
     bool flag();
@@ -106,7 +114,7 @@ private:
         Ev tap = Ev::Play, ktap = Ev::Play;
         const char* why = nullptr;
         bool hold = false, first = true, down = false, dead = false, pan = false, seen = false, pair = false,
-             twice = false, styled = false;
+             twice = false, styled = false, sound = false;
     };
 
     void arm();
@@ -127,6 +135,11 @@ private:
     bool quiet(int64_t now) const { return quiet_until_ >= 0 && now < quiet_until_; }
     bool flagged(const char* name) const;
     int vol_cap() const;
+    bool sound_fit() const;
+    void drop_lease();
+    void sound_on(int64_t now);
+    void sound_look(int64_t now);
+    void sound_end(const char* why);
     int mine(const char* id, bool scope) const;
     const char* shown(const char* id) const;
     bool has_key() const;
@@ -168,6 +181,9 @@ private:
     int64_t scroll_at_ = INT64_MIN;
     uint32_t frame_ = 0;
     int64_t quiet_until_ = -1;
+    bool sound_ = false;
+    int64_t sound_until_ = 0, sound_seen_ = 0;
+    char sound_owner_[64] = {};
 };
 
 }

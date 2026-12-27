@@ -23242,6 +23242,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     devctl.volume = [&player] {
         return player.mix_scope() ? std::max(player.volume(), player.phone_level()) : player.volume();
     };
+    devctl.jack = [&player] { return player.on_jack(); };
+    devctl.fixed = [&player] { return player.volume_fixed(); };
+    devctl.sound = [&player](bool on) { player.hush(on); };
+    devctl.limit = [&player](int n) { player.limit(n); };
+    devctl.blocked = [&player] { return player.take_blocked(); };
     devctl.period = [&p] { return p.period_ms(); };
     devctl.seams = [&] { return walk.live || drag.live || next_step < script.size() || cycles > 0; };
     devctl.hold = [&app] { return app.hold_lock(app.switch_held()) != 0 || app.hold_acts(); };

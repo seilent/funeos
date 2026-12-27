@@ -160,7 +160,10 @@ void EqPane::build(int64_t now, uint64_t focus, bool held)
     if (rows.has_peak)
         peak.value = eq_gain_text(rows.peak10, true);
     if (peaked)
-        peak_line_ = rows.capped ? head.value : peak.value.empty() ? "" : peak.title + " " + peak.value;
+        peak_line_ = rows.corrects        ? "correction eq only"
+                     : rows.capped        ? head.value
+                     : peak.value.empty() ? ""
+                                          : peak.title + " " + peak.value;
     if (!graphic)
         out.push_back({ERow::Profile, -1, EqField::Type, "profile", store_ ? store_->profile_text(p) : "off"});
     if (graphic)

@@ -3252,7 +3252,8 @@ EqPaneRows eq_pane_rows(const EqStore& s, int out)
     r.capped = level == 2 || (level == 1 && out < kEqOutputs);
     r.total = r.capped || level == 1 || (s.on(c) && s.active(c)) || (dop && s.on(out) && s.active(out));
     if (r.capped) {
-        r.total_off = "eq off at " + eq_cap_text(cap);
+        r.corrects = level == 1 && s.on(c) && s.active(c);
+        r.total_off = (r.corrects ? "correction eq only at " : "eq off at ") + eq_cap_text(cap);
     } else if (dop && r.total) {
         r.total_off = "eq off for dop";
     } else if (level == 1 || (r.total && lv.has_preamp)) {

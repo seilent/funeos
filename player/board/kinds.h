@@ -38,7 +38,7 @@ constexpr bool card_stage(UpdateKind k) { return staged_image(k) && card_image(k
 
 struct EqCost {
     double band, pcm, dsd[4], out[5], pipe[5], codec[5], budget;
-    double phone = 0;
+    double phone = 0, pipe_budget = 0, dsd_budget = 0;
 };
 
 struct WvCost {

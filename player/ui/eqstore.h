@@ -484,7 +484,7 @@ private:
 enum class EqAct : uint8_t { Save, Update, Reset, Delete, Rename, Export };
 
 struct EqPaneRows {
-    bool total = false, peak = false, capped = false, has_total = false, has_peak = false;
+    bool total = false, peak = false, capped = false, has_total = false, has_peak = false, corrects = false;
     int total10 = 0, peak10 = 0;
     std::string total_off, origin;
     std::vector<EqAct> acts;

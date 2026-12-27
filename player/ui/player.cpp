@@ -2945,7 +2945,9 @@ void Player::toggle()
             return;
         fail_reset();
         if (at_end()) {
+            line_pass_ = true;
             play_entry(key_at(0));
+            line_pass_ = false;
             return;
         }
         step_back();

@@ -147,7 +147,7 @@ const std::vector<DataKey>& data_keys()
         {"crossfeed", U, false, true},
         {"tube", U, false, true},
         {"stereoWidth", U, false, false, true},
-        {"companion", U},
+        {"companion", S},
         {"scrobble", U},
         {"scrobbleCard", U},
         {"streaming", U},

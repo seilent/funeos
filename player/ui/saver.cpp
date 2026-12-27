@@ -559,6 +559,7 @@ TextStyle part_style(const Saver::Spec& sp, int part, bool cjk)
     TextStyle st = Role{sp.size, sp.w, Case::Upper, kOne, tok::tracking}.style();
     st.weight = part ? sp.w2 : sp.w;
     st.saver = cjk && saver_cjk(sp);
+    Fonts::turn_lane(st, sp.angle);
     return st;
 }
 
@@ -3079,6 +3080,7 @@ int Saver::compose(const Lane& l, const std::string& time, Text& t)
     t = Text{};
     t.st = Role{sp.size, sp.w, Case::Upper, kOne, tok::tracking}.style();
     t.st.saver = cjk_ && saver_cjk(sp);
+    Fonts::turn_lane(t.st, sp.angle);
     int pen64 = 0, cut = -1, laid[2] = {0, 0};
     bool any = false, any0 = false, any1 = false;
     auto add = [&](int x0, int x1, int y0, int y1, int part) {
@@ -3135,8 +3137,12 @@ int Saver::compose(const Lane& l, const std::string& time, Text& t)
             }
         }
         GlyphRun own;
-        if (!w.shaped)
-            own = fonts_.run(st, s, Dir::Auto);
+        if (!w.shaped) {
+            TextStyle rs = st;
+            if (src == Src::Time && w.line < 0)
+                rs.tcase = Case::Mixed;
+            own = fonts_.run(rs, s, Dir::Auto);
+        }
         const GlyphRun& run = w.shaped ? w.run : own;
         std::vector<int> own_cell;
         const std::vector<int>* cell = nullptr;
@@ -16824,9 +16830,9 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                 if (lv)
                     return less ? holds_run(span(kb, e), kb, pad)
                                 : fonts_.span64(st, *lv, off + kb, off + e) + pad <= wide;
-                if (!bidi && !less)
+                if (!bidi && !less && st.tcase != Case::Upper)
                     return x_at(e) - x_at(b0) + pad <= wide;
-                if (!bidi) {
+                if (!bidi && less) {
                     int x0 = x_at(b0);
                     GlyphRun part;
                     part.width64 = x_at(e) - x0;

@@ -4,6 +4,7 @@ canvasH 320 u
 minTextPx 12 px
 minStemPx 0 px
 textCoverGamma 1.0 ratio
+capsInkGap 128 count
 fontHanEm 0.958 ratio
 fontHanRise 0.026 em
 fontHanMinPx 0 px

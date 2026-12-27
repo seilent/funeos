@@ -765,6 +765,10 @@ void HubPage::start_move(MoveKind k, const Side& a, const Side& b, int64_t now)
     for (Side* m : {&leave_side_, &arrive_side_}) {
         m->s = fx_div(fx_int(m->st.px), fx_int(hpx));
         if (m->st.px != hpx && m->st.px > 0) {
+            if (m->st.lay_px <= 0) {
+                m->st.lay_px = m->st.px;
+                m->st.lay_track64 = m->st.track64;
+            }
             m->st.track64 = m->st.track64 * hpx / m->st.px;
             m->st.px = hpx;
         }
@@ -1172,6 +1176,10 @@ void HubPage::draw_word(Canvas& c, const Side& sd, fx s, fx x, fx y, int a256, i
         return;
     TextStyle st = sd.st;
     int p = std::max(1, fx_round(fx_mul(fx_int(st.px), s)));
+    if (st.lay_px <= 0) {
+        st.lay_px = st.px;
+        st.lay_track64 = st.track64;
+    }
     st.track64 = st.track64 * p / std::max(1, st.px);
     st.px = p;
     Rect keep = c.clip();

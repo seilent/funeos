@@ -1,6 +1,7 @@
 #include "font.h"
 
 #include <cerrno>
+#include <cfloat>
 #include <chrono>
 #include <climits>
 #include <cmath>
@@ -54,6 +55,14 @@ constexpr int kWarmNice = 10;
 constexpr unsigned long kSquashfsMagic = 0x73717368;
 constexpr uint64_t kCopyBlock = 131072;
 constexpr size_t kTableCap = 64;
+constexpr int kEdgeCut = 16;
+constexpr uint32_t kEdgeUnset = UINT32_MAX;
+constexpr int kEdgeIdleCps = 36;
+constexpr int kEdgeIdleGlyphs = 4;
+constexpr int64_t kEdgeIdleUs = 1000;
+constexpr int kCapsSetBits = 10, kCapsWays = 4;
+constexpr size_t kCapsSteps = (size_t)kCapsWays << kCapsSetBits;
+constexpr int kCapsZoom = 15;
 
 const char* kFaceFiles[Fonts::kPrimFaces] = {"selawkl.ttf", "selawk.ttf", "selawkb.ttf", "selawksl.ttf", "selawksb.ttf"};
 const char* kSerifFace = "NotoSerifJP-Regular.otf";
@@ -75,6 +84,8 @@ const std::pair<uint32_t, uint32_t> kHanRanges[] = {{0x3400, 0x4DBF},   {0x4E00,
 const std::pair<uint32_t, uint32_t> kHalfKanaRanges[] = {{0xFF61, 0xFF9F}};
 
 const std::pair<uint32_t, uint32_t> kHangulRanges[] = {{0x1100, 0x11FF}, {0xAC00, 0xD7AF}};
+
+const std::pair<uint32_t, uint32_t> kCasedRanges[] = {{0x386, 0x3AB}, {0x400, 0x42F}};
 
 constexpr std::pair<uint32_t, uint32_t> kNoLetters[] = {{0x05BE, 0x05BE}, {0x05C0, 0x05C0}, {0x05C3, 0x05C3},
                                                         {0x05C6, 0x05C6}, {0x05F3, 0x05F4}, {0x0600, 0x060F},
@@ -149,6 +160,13 @@ std::vector<std::pair<uint32_t, uint32_t>> saver_ranges(SaverSet set)
     default:
         return cut_ranges(cut_ranges({std::begin(kCjkRanges), std::end(kCjkRanges)}, kHanRanges), kHalfKanaRanges);
     }
+}
+
+bool heavy(int fi) { return fi == (int)Weight::Bold || fi == (int)Weight::SemiBold; }
+
+int zoom_px(int v64, int px, int lay, fx s)
+{
+    return (int)(((int64_t)v64 * px * s / lay + ((int64_t)1 << (kFxBits + 5))) >> (kFxBits + 6));
 }
 
 uint32_t next_cp(const char*& s)
@@ -394,6 +412,373 @@ bool Fonts::load(Face& f, bool mapped)
     return true;
 }
 
+void Fonts::edge_keep(Face& f, bool prim)
+{
+    std::vector<bool> keep((size_t)f.info->numGlyphs, prim);
+    auto mark = [&](uint32_t c0, uint32_t c1, bool on) {
+        for (uint32_t c = c0; c <= c1; c++) {
+            int g = stbtt_FindGlyphIndex(f.info, (int)c);
+            if (g > 0 && g < f.info->numGlyphs)
+                keep[(size_t)g] = on;
+        }
+    };
+    if (prim)
+        mark('a', 'z', false);
+    else
+        for (const std::pair<uint32_t, uint32_t>& r : kCasedRanges)
+            mark(r.first, r.second, true);
+    f.edge_lo = -(float)f.bottom;
+    f.edge_h = (float)(f.top + f.bottom) / kEdgeBands;
+    if (f.edge_h <= 0)
+        return;
+    for (int g = 0; g < f.info->numGlyphs && g <= 0xFFFF; g++)
+        if (keep[(size_t)g])
+            f.edges.push_back({(uint16_t)g, 0, 0, kEdgeUnset});
+    f.edges.shrink_to_fit();
+}
+
+void Fonts::edge_fill(Face& f, Edge& e)
+{
+    int64_t t0 = mono_us();
+    float lo[kEdgeBands], hi[kEdgeBands];
+    auto seg = [&](float x0, float y0, float x1, float y1) {
+        float ylo = std::min(y0, y1), yhi = std::max(y0, y1);
+        int b0 = std::max(0, (int)std::floor((ylo - f.edge_lo) / f.edge_h));
+        int b1 = std::min(kEdgeBands - 1, (int)std::floor((yhi - f.edge_lo) / f.edge_h));
+        for (int b = b0; b <= b1; b++) {
+            float c0 = f.edge_lo + b * f.edge_h, ya = std::max(ylo, c0), yb = std::min(yhi, c0 + f.edge_h);
+            if (ya > yb)
+                continue;
+            float xa = x0, xb = x1;
+            if (y0 != y1) {
+                xa = x0 + (ya - y0) * (x1 - x0) / (y1 - y0);
+                xb = x0 + (yb - y0) * (x1 - x0) / (y1 - y0);
+            }
+            lo[b] = std::min({lo[b], xa, xb});
+            hi[b] = std::max({hi[b], xa, xb});
+        }
+    };
+    stbtt_vertex* v = nullptr;
+    int n = glyph_matched(f.info, e.gid) ? 0 : stbtt_GetGlyphShape(f.info, e.gid, &v);
+    std::fill(lo, lo + kEdgeBands, FLT_MAX);
+    std::fill(hi, hi + kEdgeBands, -FLT_MAX);
+    float x = 0, y = 0, sx = 0, sy = 0;
+    bool open = false;
+    for (int i = 0; i < n; i++) {
+        float nx = v[i].x, ny = v[i].y;
+        if (v[i].type == STBTT_vmove) {
+            if (open)
+                seg(x, y, sx, sy);
+            sx = nx;
+            sy = ny;
+            open = true;
+        } else if (v[i].type == STBTT_vline) {
+            seg(x, y, nx, ny);
+        } else {
+            bool cubic = v[i].type == STBTT_vcubic;
+            float qx[kEdgeCut + 1], qy[kEdgeCut + 1];
+            for (int k = 0; k <= kEdgeCut; k++) {
+                float t = (float)k / kEdgeCut, s = 1 - t;
+                if (cubic) {
+                    qx[k] = s * s * s * x + 3 * s * s * t * v[i].cx + 3 * s * t * t * v[i].cx1 + t * t * t * nx;
+                    qy[k] = s * s * s * y + 3 * s * s * t * v[i].cy + 3 * s * t * t * v[i].cy1 + t * t * t * ny;
+                } else {
+                    qx[k] = s * s * x + 2 * s * t * v[i].cx + t * t * nx;
+                    qy[k] = s * s * y + 2 * s * t * v[i].cy + t * t * ny;
+                }
+            }
+            for (int d = 1; d <= kEdgeCut; d *= 2)
+                if (cubic || d == 1 || d == kEdgeCut)
+                    for (int k = 0; k < kEdgeCut; k += d)
+                        seg(qx[k], qy[k], qx[k + d], qy[k + d]);
+        }
+        x = nx;
+        y = ny;
+    }
+    if (open)
+        seg(x, y, sx, sy);
+    if (v)
+        stbtt_FreeShape(f.info, v);
+    int b0 = 0, b1 = kEdgeBands - 1;
+    while (b0 <= b1 && lo[b0] > hi[b0])
+        b0++;
+    while (b1 >= b0 && lo[b1] > hi[b1])
+        b1--;
+    e.at = (uint32_t)f.edge.size();
+    if (b0 <= b1) {
+        e.first = (uint8_t)b0;
+        e.n = (uint8_t)(b1 - b0 + 1);
+        for (int b = b0; b <= b1; b++) {
+            bool ink = lo[b] <= hi[b];
+            f.edge.push_back(ink ? (int16_t)std::floor(lo[b]) : INT16_MAX);
+            f.edge.push_back(ink ? (int16_t)std::ceil(hi[b]) : INT16_MIN);
+        }
+    }
+    edge_n_++;
+    edge_us_ += (uint32_t)(mono_us() - t0);
+}
+
+const Fonts::Edge* Fonts::edge_of(Face& f, int gid)
+{
+    auto it = std::lower_bound(f.edges.begin(), f.edges.end(), gid, [](const Edge& e, int g) { return e.gid < g; });
+    if (it == f.edges.end() || it->gid != gid)
+        return nullptr;
+    if (it->at == kEdgeUnset)
+        edge_fill(f, *it);
+    return it->n ? &*it : nullptr;
+}
+
+int Fonts::edge_row(const Face& f, const Edge& e, float sc, int j, float fy, float* l, float* r, float* w)
+{
+    float ylo = -((float)(j + 1) - fy) / sc, yhi = -((float)j - fy) / sc;
+    int b0 = std::max((int)e.first, (int)std::floor((ylo - f.edge_lo) / f.edge_h));
+    int b1 = std::min(e.first + e.n - 1, (int)std::floor((yhi - f.edge_lo) / f.edge_h));
+    int n = 0;
+    for (int b = b0; b <= b1; b++) {
+        const int16_t* v = &f.edge[e.at + 2 * (size_t)(b - e.first)];
+        float y0 = f.edge_lo + b * f.edge_h, part = (std::min(y0 + f.edge_h, yhi) - std::max(y0, ylo)) * sc;
+        if (v[0] > v[1] || part <= 1e-6f)
+            continue;
+        l[n] = v[0] * sc;
+        r[n] = v[1] * sc;
+        w[n++] = std::min(part, 1.0f);
+    }
+    return n;
+}
+
+bool Fonts::caps_apart(const Face& f, const Edge& a, const Edge& b, float sc, int step, float fx, float fy)
+{
+    const uint8_t* cv = cover_curve();
+    int t = (tok::capsInkGap >> kFxBits) - kCapsMargin;
+    float al[kEdgeBands], ar[kEdgeBands], aw[kEdgeBands], bl[kEdgeBands], br[kEdgeBands], bw[kEdgeBands];
+    auto cov = [&](const float* l, const float* r, const float* w, int n, float dx, int x) {
+        double c = 0;
+        for (int i = 0; i < n; i++)
+            c += w[i] * std::max(0.0, std::min(x + 1.0, (double)r[i] + dx) - std::max((double)x, (double)l[i] + dx));
+        return (int)cv[std::clamp((int)std::floor(std::min(c, 1.0) * 255 + 0.5), 0, 255)];
+    };
+    auto top = [&](const Edge& e) { return (int)std::floor(-(f.edge_lo + (e.first + e.n) * f.edge_h) * sc + fy); };
+    auto bottom = [&](const Edge& e) { return (int)std::ceil(-(f.edge_lo + e.first * f.edge_h) * sc + fy) - 1; };
+    float bx = (float)step + fx;
+    for (int j = std::max(top(a), top(b)), last = std::min(bottom(a), bottom(b)); j <= last; j++) {
+        int na = edge_row(f, a, sc, j, fy, al, ar, aw), nb = edge_row(f, b, sc, j, fy, bl, br, bw);
+        if (!na || !nb)
+            continue;
+        float la = *std::min_element(al, al + na) + fx, ra = *std::max_element(ar, ar + na) + fx;
+        float lb = *std::min_element(bl, bl + nb) + bx, rb = *std::max_element(br, br + nb) + bx;
+        int xa = INT_MIN, xb = INT_MAX;
+        for (int x = (int)std::ceil(ra) - 1; x >= (int)std::floor(la) && xa == INT_MIN; x--)
+            if (cov(al, ar, aw, na, fx, x) > t)
+                xa = x;
+        if (xa == INT_MIN)
+            continue;
+        for (int x = (int)std::floor(lb); x < (int)std::ceil(rb) && xb == INT_MAX; x++)
+            if (cov(bl, br, bw, nb, bx, x) > t)
+                xb = x;
+        if (xb == INT_MAX)
+            continue;
+        bool gap = false;
+        for (int x = xa + 1; x < xb && !gap; x++)
+            gap = union8((uint8_t)cov(al, ar, aw, na, fx, x), (uint8_t)cov(bl, br, bw, nb, bx, x)) <= t;
+        if (!gap)
+            return false;
+    }
+    return true;
+}
+
+bool Fonts::caps_holds(const Face& f, const Edge& a, const Edge& b, float sc, int mode, int step)
+{
+    for (int q = 0; q < (mode ? kPhaseSteps : 1); q++)
+        if (!caps_apart(f, a, b, sc, step, (float)q / kPhaseSteps))
+            return false;
+    return true;
+}
+
+float Fonts::caps_gap(const Face& f, const Edge& a, const Edge& b, float sc, float step)
+{
+    float al[kEdgeBands], ar[kEdgeBands], aw[kEdgeBands], bl[kEdgeBands], br[kEdgeBands], bw[kEdgeBands];
+    float gap = FLT_MAX;
+    auto top = [&](const Edge& e) { return (int)std::floor(-(f.edge_lo + (e.first + e.n) * f.edge_h) * sc); };
+    auto bottom = [&](const Edge& e) { return (int)std::ceil(-(f.edge_lo + e.first * f.edge_h) * sc) - 1; };
+    for (int j = std::max(top(a), top(b)), last = std::min(bottom(a), bottom(b)); j <= last; j++) {
+        int na = edge_row(f, a, sc, j, 0, al, ar, aw), nb = edge_row(f, b, sc, j, 0, bl, br, bw);
+        if (na && nb)
+            gap = std::min(gap, step + *std::min_element(bl, bl + nb) - *std::max_element(ar, ar + na));
+    }
+    return gap;
+}
+
+bool Fonts::caps_key(int fi, int lay, int track, int kern64, int mode, int bucket, int from, int ga, int gb,
+                     CapsKey& k)
+{
+    auto in = [](int v, int lo, int hi) { return v >= lo && v <= hi; };
+    if (!in(fi, 0, 0xFFFF) || !in(lay, 0, 0xFFFF) || !in(track, INT16_MIN, INT16_MAX) ||
+        !in(kern64, INT16_MIN, INT16_MAX) || !in(mode, 0, 15) || !in(bucket, 0, 255) || !in(from, -2048, 2047) ||
+        !in(ga, 0, 0xFFFF) || !in(gb, 0, 0xFFFF))
+        return false;
+    k.a = (uint64_t)ga << 48 | (uint64_t)gb << 32 | (uint64_t)fi << 16 | (uint64_t)lay;
+    k.b = (uint64_t)(uint16_t)track << 48 | (uint64_t)(uint16_t)kern64 << 32 | (uint64_t)mode << 28 |
+          (uint64_t)bucket << 20 | (uint64_t)(from + 2048);
+    return true;
+}
+
+bool (*Fonts::turned_)(const Face&, const Edge&, const Edge&, float, int, int) = nullptr;
+
+Fonts::Caps Fonts::caps_of(const TextStyle& st, const Zoom* z, int bucket) const
+{
+    Caps c;
+    int px = std::max(1, st.px);
+    bool own = st.tcase == Case::Upper && st.lay_px > 0;
+    c.lay = own ? st.lay_px : px;
+    c.track = own ? st.lay_track64 : st.track64;
+    c.mode = !st.phased ? 0 : st.turn == 45 ? 2 : st.turn == -45 ? 3 : 1;
+    c.z = z;
+    c.zf = bucket ? factor(px, bucket) : 1.0f;
+    return c;
+}
+
+int Fonts::caps_kern(const Caps& c, int fi, int gid)
+{
+    return c.face >= 0 && owner_of(fi) == owner_of(c.face) ? stbtt_GetGlyphKernAdvance(face(fi).info, c.gid, gid) : 0;
+}
+
+int Fonts::caps_step(const Caps& c, int fi, int gid, int kern64, bool track, bool& open)
+{
+    int t = track ? c.track : 0, s = (c.adv + kern64 + t) >> 6;
+    open = false;
+    if (fi != c.face)
+        return s;
+    Face& f = face(fi);
+    const Edge* a = edge_of(f, c.gid);
+    const Edge* b = a ? edge_of(f, gid) : nullptr;
+    if (!b)
+        return s;
+    CapsKey key;
+    bool keyed = caps_key(fi, c.lay, t, kern64, c.mode, 0, 0, c.gid, gid, key);
+    if (const int16_t* v = keyed ? caps_find(key) : nullptr) {
+        open = *v & 1;
+        s = *v >> 1;
+    } else {
+        int64_t t0 = mono_us();
+        float sc = em_scale(f, c.lay);
+        open = !heavy(fi) || caps_gap(f, *a, *b, sc, (float)(c.adv + kern64 + t) / 64) > 0;
+        int most = s + c.lay;
+        while (open && s < most &&
+               !(c.mode >= 2 ? turned_(f, *a, *b, sc, c.mode, s) : caps_holds(f, *a, *b, sc, c.mode, s)))
+            s++;
+        if (keyed)
+            caps_keep(key, (int16_t)(s * 2 + open), t0, c.mode >= 2);
+    }
+    return s;
+}
+
+Fonts::CapsSlot* Fonts::caps_set(const CapsKey& key)
+{
+    if (!caps_steps_)
+        caps_steps_.reset(new CapsSlot[kCapsSteps]);
+    uint64_t h = (key.a ^ (key.b * 0x9E3779B97F4A7C15ull)) * 0xBF58476D1CE4E5B9ull;
+    return &caps_steps_[(size_t)(h >> (64 - kCapsSetBits)) * kCapsWays];
+}
+
+const int16_t* Fonts::caps_find(const CapsKey& key)
+{
+    CapsSlot* set = caps_set(key);
+    for (int i = 0; i < kCapsWays && set[i].on; i++)
+        if (set[i].key == key)
+            return &set[i].v;
+    return nullptr;
+}
+
+void Fonts::caps_keep(const CapsKey& key, int16_t v, int64_t t0, bool turned)
+{
+    CapsSlot* set = caps_set(key);
+    int w = 0;
+    while (w < kCapsWays && set[w].on)
+        w++;
+    set[w < kCapsWays ? w : caps_n_ % kCapsWays] = {key, v, true};
+    uint32_t us = (uint32_t)(mono_us() - t0);
+    caps_us_ += us;
+    caps_turn_us_ += turned ? us : 0;
+    caps_n_++;
+    if (caps_n_ >= 64 && (caps_n_ & (caps_n_ - 1)) == 0)
+        log_info("text: caps steps %u, %u us, %u us turned, edges %u glyphs, %u us\n", caps_n_, caps_us_,
+                 caps_turn_us_, edge_n_, edge_us_);
+}
+
+int Fonts::caps_x64(const TextStyle& st, const Caps& c, int past)
+{
+    int at = c.at * 64;
+    if (st.px != c.lay && std::abs(at - c.pen) <= 32)
+        at = c.pen;
+    return (int)((int64_t)(at + past * 64) * st.px / c.lay);
+}
+
+int Fonts::caps_at(const TextStyle& st, Caps& c, int fi, int gid, int adv, int kern, bool track)
+{
+    if (adv == 0) {
+        if (c.face < 0)
+            return 0;
+        return c.z ? (c.zat + zoom_px(c.adv, st.px, c.lay, c.z->s)) * 64
+                   : caps_x64(st, c, (c.adv + 32) >> 6);
+    }
+    Face& f = face(fi);
+    int u = upem_at(f, st.px);
+    int a64 = u != f.upem_raw || f.ranged ? rpx64(adv, c.lay, u) : scale64(adv, c.lay, u);
+    if (c.face >= 0) {
+        bool open = false;
+        int k64 = scale64(kern, c.lay, u), d64 = c.adv + k64 + (track ? c.track : 0);
+        int s = caps_step(c, fi, gid, k64, track, open);
+        c.pen += d64;
+        s = std::max({s, ((c.pen + 32) >> 6) - c.at, open ? s : (d64 + 32) >> 6});
+        c.at += s;
+        if (c.z) {
+            int zs = zoom_px(s * 64, st.px, c.lay, c.z->s);
+            if (open)
+                zs = caps_zoom(st, c, fi, gid, zs);
+            c.zat += zs;
+        }
+    }
+    c.face = fi;
+    c.gid = gid;
+    c.adv = a64;
+    c.end = (a64 + c.track + 32) >> 6;
+    if (c.z)
+        c.zend = c.zat + zoom_px(a64 + c.track, st.px, c.lay, c.z->s);
+    return c.z ? c.zat * 64 : caps_x64(st, c, 0);
+}
+
+int Fonts::caps_zoom(const TextStyle& st, const Caps& c, int fi, int gid, int zs)
+{
+    Face& f = face(fi);
+    const Edge* a = edge_of(f, c.gid);
+    const Edge* b = edge_of(f, gid);
+    int bucket = press_bucket(st.px, c.z->s);
+    CapsKey key;
+    bool keyed = caps_key(fi, st.px, 0, 0, kCapsZoom, bucket, zs, c.gid, gid, key);
+    if (const int16_t* v = keyed ? caps_find(key) : nullptr)
+        return *v;
+    int64_t t0 = mono_us();
+    float sc = em_scale(f, st.px) * c.zf;
+    int s = zs, most = zs + st.px;
+    while (s < most && !caps_apart(f, *a, *b, sc, s))
+        s++;
+    if (keyed)
+        caps_keep(key, (int16_t)s, t0, false);
+    return s;
+}
+
+int Fonts::caps_end(const TextStyle& st, const Caps& c) const
+{
+    if (c.face < 0)
+        return 0;
+    return c.z ? c.zend * 64 : caps_x64(st, c, c.end);
+}
+
+int Fonts::caps_over(const TextStyle& st, const Caps& c, int step64) const
+{
+    return caps_end(st, c) - (c.z ? zoom_px(step64, st.px, st.px, c.z->s) * 64 : step64);
+}
+
 bool Fonts::load_face(Face& f, bool worker)
 {
     if (f.limited) {
@@ -452,6 +837,10 @@ bool Fonts::load_face(Face& f, bool worker)
         }
         log_info("fonts: %s loaded\n", base_of(f.path).c_str());
     }
+    if (ok && !f.ranged)
+        for (const auto& h : kHanFaces)
+            if (base_of(f.path) == h.file)
+                edge_keep(f, false);
     {
         std::lock_guard<std::mutex> lk(face_mu_);
         for (Face& v : fall_) {
@@ -473,6 +862,42 @@ bool Fonts::load_face(Face& f, bool worker)
     }
     face_cv_.notify_all();
     return ok;
+}
+
+bool Fonts::edge_idle()
+{
+    int64_t t0 = mono_us();
+    int n = 0;
+    bool more = false;
+    auto spent = [&] { return ++n >= kEdgeIdleGlyphs || mono_us() - t0 >= kEdgeIdleUs; };
+    for (; edge_idle_ < kPrimFaces * kEdgeIdleCps && !more; edge_idle_++) {
+        Face& f = prim_[edge_idle_ / kEdgeIdleCps];
+        int k = edge_idle_ % kEdgeIdleCps;
+        if (f.state.load(std::memory_order_acquire) != 1 || f.edges.empty())
+            continue;
+        int gid = stbtt_FindGlyphIndex(f.info, k < 26 ? 'A' + k : '0' + k - 26);
+        uint32_t was = edge_n_;
+        if (gid > 0)
+            edge_of(f, gid);
+        if (edge_n_ != was)
+            more = spent();
+    }
+    for (size_t i = 0; i < fall_.size() && !more; i++) {
+        Face& f = fall_[i];
+        if (f.limited || f.state.load(std::memory_order_acquire) != 1)
+            continue;
+        for (size_t j = 0; j < f.edges.size() && !more; j++)
+            if (f.edges[j].at == kEdgeUnset) {
+                edge_fill(f, f.edges[j]);
+                more = spent();
+            }
+    }
+    edge_idle_n_ += (uint32_t)n;
+    edge_idle_us_ += (uint32_t)(mono_us() - t0);
+    if (!more)
+        log_info("text: edges idle done, %u glyphs, %u us; edges %u glyphs, %u us\n", edge_idle_n_, edge_idle_us_,
+                 edge_n_, edge_us_);
+    return more;
 }
 
 void Fonts::wait_face(Face& f)
@@ -559,6 +984,8 @@ bool Fonts::open_faces(const std::string& dir, const std::vector<std::string>& f
     for (int i = 0; i < kPrimFaces; i++) {
         prim_[i].path = dir + "/" + kFaceFiles[i];
         bool got = load(prim_[i], false);
+        if (got)
+            edge_keep(prim_[i], true);
         prim_[i].state.store(got ? 1 : -1, std::memory_order_release);
         face_gen_.fetch_add(1, std::memory_order_release);
         if (got)
@@ -1793,6 +2220,8 @@ int Fonts::width64(const TextStyle& st, const char* s)
     }
     int pen = 0, prev_face = -1, prev_gid = 0;
     uint32_t prev_cp = 0;
+    bool caps = st.tcase == Case::Upper;
+    Caps c = caps_of(st);
     while (*s) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
         if (bidi_ignorable(cp))
@@ -1807,17 +2236,21 @@ int Fonts::width64(const TextStyle& st, const char* s)
             continue;
         Face& f = face(fi);
         int u = upem_at(f, st.px);
-        if (owner_of(fi) == owner_of(prev_face))
-            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
+        if (caps) {
+            caps_at(st, c, fi, gid, adv, caps_kern(c, fi, gid));
+            continue;
+        }
+        if (owner_of(fi) == owner_of(prev_face))
+            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
         if (u != f.upem_raw)
             pen = round64(pen);
         pen += (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
         prev_face = fi;
         prev_gid = gid;
     }
-    return pen;
+    return caps ? caps_end(st, c) : pen;
 }
 
 void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
@@ -1829,9 +2262,10 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
         right64 = width64(st, s);
         return;
     }
-    bool any = false;
+    bool any = false, caps = st.tcase == Case::Upper;
     int pen = 0, prev_face = -1, prev_gid = 0;
     uint32_t prev_cp = 0;
+    Caps c = caps_of(st);
     while (*s) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
         if (bidi_ignorable(cp))
@@ -1847,12 +2281,16 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
         int step = (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
-        if (over)
-            pen -= step;
-        else if (owner_of(fi) == owner_of(prev_face))
-            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-        if (!over && u != f.upem_raw)
-            pen = round64(pen);
+        if (caps) {
+            pen = over ? caps_over(st, c, step) : caps_at(st, c, fi, gid, adv, caps_kern(c, fi, gid));
+        } else {
+            if (over)
+                pen -= step;
+            else if (owner_of(fi) == owner_of(prev_face))
+                pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
+            if (!over && u != f.upem_raw)
+                pen = round64(pen);
+        }
         int x0, y0, x1, y1;
         if (bounds(f, gid, x0, y0, x1, y1)) {
             int l = pen + scale64(x0, st.px, u), r = pen + scale64(x1, st.px, u);
@@ -1865,6 +2303,8 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
         if (!over)
             prev_gid = gid;
     }
+    if (caps)
+        pen = caps_end(st, c);
     if (!any)
         right64 = pen;
 }
@@ -1881,6 +2321,8 @@ void Fonts::letters(const TextStyle& st, const char* s, std::vector<LetterBox>& 
     const char* from = s;
     int pen = 0, prev_face = -1, prev_gid = 0;
     uint32_t prev_cp = 0;
+    bool caps = st.tcase == Case::Upper;
+    Caps c = caps_of(st);
     while (*s) {
         uint32_t byte = (uint32_t)(s - from), cp = apply_case(next_cp(s), st.tcase);
         if (bidi_ignorable(cp))
@@ -1895,12 +2337,16 @@ void Fonts::letters(const TextStyle& st, const char* s, std::vector<LetterBox>& 
             continue;
         Face& f = face(fi);
         int u = upem_at(f, st.px);
-        if (owner_of(fi) == owner_of(prev_face))
-            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        if (u != f.upem_raw)
-            pen = round64(pen);
+        if (caps) {
+            pen = caps_at(st, c, fi, gid, adv, caps_kern(c, fi, gid));
+        } else {
+            if (owner_of(fi) == owner_of(prev_face))
+                pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
+            if (u != f.upem_raw)
+                pen = round64(pen);
+        }
         LetterBox l{byte, pen, pen, pen};
         int x0, x1;
         if (glyph_hbox(fi, st.px, gid, x0, x1)) {
@@ -1923,6 +2369,8 @@ bool Fonts::raster_box(const TextStyle& st, const char* s, int x64, int baseline
         return false;
     int pen = x64, prev_face = -1, prev_gid = 0, i = 0;
     uint32_t prev_cp = 0;
+    bool caps = st.tcase == Case::Upper;
+    Caps c = caps_of(st);
     while (*s) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
         if (bidi_ignorable(cp))
@@ -1938,12 +2386,16 @@ bool Fonts::raster_box(const TextStyle& st, const char* s, int x64, int baseline
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
         int step = (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
-        if (over)
-            pen -= step;
-        else if (owner_of(fi) == owner_of(prev_face))
-            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-        if (!over && u != f.upem_raw)
-            pen = x64 + round64(pen - x64);
+        if (caps) {
+            pen = x64 + (over ? caps_over(st, c, step) : caps_at(st, c, fi, gid, adv, caps_kern(c, fi, gid)));
+        } else {
+            if (over)
+                pen -= step;
+            else if (owner_of(fi) == owner_of(prev_face))
+                pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
+            if (!over && u != f.upem_raw)
+                pen = x64 + round64(pen - x64);
+        }
         if (i++ >= from) {
             Rect g;
             if (!glyph_box(fi, st.px, gid, g))
@@ -2177,10 +2629,11 @@ bool Fonts::lay(const Sink& k, const TextStyle& st, const char* s, int x64, int 
     bool merge = a > 0;
     if (merge)
         run_puts_.clear();
-    bool complete = true, miss = false;
+    bool complete = true, miss = false, caps = st.tcase == Case::Upper;
     uint32_t d0 = deferrals_;
     int pen = x64, prev_face = -1, prev_gid = 0;
     uint32_t prev_cp = 0;
+    Caps cs = caps_of(st);
     Rect clip = k.clip;
     if (th_.joinable() && outside(clip, baseline, st, s))
         return true;
@@ -2200,12 +2653,16 @@ bool Fonts::lay(const Sink& k, const TextStyle& st, const char* s, int x64, int 
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
         int step = (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
-        if (over)
-            pen -= step;
-        else if (owner_of(fi) == owner_of(prev_face))
-            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-        if (!over && u != f.upem_raw)
-            pen = x64 + round64(pen - x64);
+        if (caps) {
+            pen = x64 + (over ? caps_over(st, cs, step) : caps_at(st, cs, fi, gid, adv, caps_kern(cs, fi, gid)));
+        } else {
+            if (over)
+                pen -= step;
+            else if (owner_of(fi) == owner_of(prev_face))
+                pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
+            if (!over && u != f.upem_raw)
+                pen = x64 + round64(pen - x64);
+        }
         bool pending = false;
         int ax = inside((pen + 32) >> 6, clip.x0, clip.x1);
         Glyph* g = a > 0 ? glyph(fi, st.px, gid, ax, ay, pending, miss) : nullptr;
@@ -2215,7 +2672,10 @@ bool Fonts::lay(const Sink& k, const TextStyle& st, const char* s, int x64, int 
             int gx = ((pen + 32) >> 6) + g->xoff, gy = baseline + g->yoff;
             run_puts_.push_back({key_of(0, fi, st.px, gid), gx, gy});
         }
-        pen += step;
+        if (caps)
+            pen = x64 + caps_end(st, cs);
+        else
+            pen += step;
         prev_face = fi;
         if (!over)
             prev_gid = gid;
@@ -2250,17 +2710,18 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     bool merge = a > 0;
     if (merge)
         run_puts_.clear();
-    bool complete = true, miss = false, subst = false, gap = false;
+    bool complete = true, miss = false, subst = false, gap = false, caps = st.tcase == Case::Upper;
     uint32_t d0 = deferrals_;
     int b = press_bucket(st.px, z.s);
     int base = (z.y(baseline * 64) + 32) >> 6;
-    int pen = x64, prev_face = -1, prev_gid = 0;
+    int pen = x64, prev_face = -1, prev_gid = 0, zx = z.x(x64);
     uint32_t prev_cp = 0;
+    Caps cs = caps_of(st, &z, b);
     Rect clip = c.clip();
     if (th_.joinable() && z.s <= kOne && outside(clip, base, st, s))
         return true;
     int right = (clip.x1 + st.px) * 64, ay = inside(base - st.px / 2, clip.y0, clip.y1);
-    while (*s && z.x(pen) < right) {
+    while (*s && (caps ? zx : z.x(pen)) < right) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
         if (bidi_ignorable(cp))
             continue;
@@ -2275,15 +2736,20 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
         int step = (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
-        if (over)
-            pen -= step;
-        else if (owner_of(fi) == owner_of(prev_face))
-            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-        if (!over && u != f.upem_raw)
-            pen = x64 + round64(pen - x64);
+        if (caps) {
+            zx = z.x(x64) + (over ? caps_over(st, cs, step) : caps_at(st, cs, fi, gid, adv, caps_kern(cs, fi, gid)));
+        } else {
+            if (over)
+                pen -= step;
+            else if (owner_of(fi) == owner_of(prev_face))
+                pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
+            if (!over && u != f.upem_raw)
+                pen = x64 + round64(pen - x64);
+            zx = z.x(pen);
+        }
         bool pending = false;
         uint64_t got = key_of(0, fi, st.px, gid);
-        int ax = inside((z.x(pen) + 32) >> 6, clip.x0, clip.x1);
+        int ax = inside((zx + 32) >> 6, clip.x0, clip.x1);
         Glyph* g = a > 0 ? b ? scaled(fi, st.px, gid, b, ax, ay, pending, miss, subst, got)
                              : glyph(fi, st.px, gid, ax, ay, pending, miss)
                          : nullptr;
@@ -2292,10 +2758,13 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         if (pending && !g)
             gap = true;
         if (g && g->w > 0) {
-            int gx = ((z.x(pen) + 32) >> 6) + g->xoff, gy = base + g->yoff;
+            int gx = ((zx + 32) >> 6) + g->xoff, gy = base + g->yoff;
             run_puts_.push_back({got, gx, gy});
         }
-        pen += step;
+        if (caps)
+            zx = z.x(x64) + caps_end(st, cs);
+        else
+            pen += step;
         prev_face = fi;
         if (!over)
             prev_gid = gid;
@@ -2309,7 +2778,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     if ((miss && need_ == Need::Visible) || (subst && (budget_ < 0 || need_ == Need::Visible)))
         owed_epoch_++;
     if (a > 0)
-        note(clip, z.x(x64) >> 6, z.x(pen) >> 6, base, st.px);
+        note(clip, z.x(x64) >> 6, (caps ? zx : z.x(pen)) >> 6, base, st.px);
     return complete;
 }
 
@@ -3227,6 +3696,12 @@ void Fonts::mem_regions(const std::function<void(const std::string&, const void*
         for (const Face& f : prim_)
             if (f.state.load(std::memory_order_relaxed) == 1 && f.data.capacity())
                 add("selawik", f.data.data(), f.data.capacity());
+        for (const Face& f : prim_)
+            if (f.edge.capacity())
+                add("edges", f.edge.data(), f.edge.capacity() * sizeof(int16_t));
+        for (const Face& f : fall_)
+            if (!f.limited && f.state.load(std::memory_order_relaxed) == 1 && f.edge.capacity())
+                add("edges", f.edge.data(), f.edge.capacity() * sizeof(int16_t));
         for (const Face& f : fall_) {
             if (f.limited || f.state.load(std::memory_order_relaxed) != 1 || !f.map)
                 continue;
@@ -3251,6 +3726,8 @@ void Fonts::mem_regions(const std::function<void(const std::string&, const void*
                 add("glyphs", g.second.rot.data(), g.second.rot.capacity());
     if (pool_.ok())
         add("layouts", pool_.base(), pool_.mapped());
+    if (caps_steps_)
+        add("caps", caps_steps_.get(), kCapsSteps * sizeof(CapsSlot));
 }
 
 int Fonts::ascent(int px) const

@@ -242,21 +242,31 @@ bool lib_book(const Snapshot* s, uint32_t album)
     return books_on() && s && album < s->albums() && s->book_album(album);
 }
 
+int album_header_x64() { return fx_round(std_to_px(tok::page_albumHeaderX)) * 64; }
+
+TextStyle album_header_style()
+{
+    TextStyle st = role::albumHeader.std_style(), p = role::pivotActive.std_style();
+    st.lay_px = (int16_t)p.px;
+    st.lay_track64 = (int16_t)p.track64;
+    return st;
+}
+
 bool draw_album_header(Canvas& c, Fonts& f, const char* word, fx right)
 {
     int band = std_px(tok::pivotTop);
     if (c.clip().y0 >= band)
         return true;
     PageInk ink(c, InkRole::Plane, kPgChrome);
-    return draw_clipped(c, f, role::albumHeader.std_style(), word, std64(tok::page_albumHeaderX),
+    return draw_clipped(c, f, album_header_style(), word, album_header_x64(),
                         std_px(tok::page_headerBaseline), alpha256(role::albumHeader.alpha),
                         {0, 0, std::min(kPortraitW, std_px(right)), band}, {}, tok::color_pageHeader);
 }
 
 HeaderBox album_header_box(Fonts& f, const char* word, fx right)
 {
-    int hx = std64(tok::page_albumHeaderX);
-    return {hx, std::min(hx + f.width64(role::albumHeader.std_style(), word), std64(right)), kept_u(tok::headerBand)};
+    int hx = album_header_x64();
+    return {hx, std::min(hx + f.width64(album_header_style(), word), std64(right)), kept_u(tok::headerBand)};
 }
 
 void TrackRows::fill(int row, Row& out) const

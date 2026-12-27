@@ -610,6 +610,19 @@ for t in 'שירים שהקלטנו בלילות החורף הארוכים לי�
     i=$((i + 1))
     g "zrtllong/$i.flac" "TITLE=$t" 'ARTIST=להקת החוף הצפוני והתזמורת של בית הספר הישן' "ALBUM=$t" TRACKNUMBER=1
 done
+mkdir -p group/nfd group/greek group/cyrcaps
+ff -i grp.flac -c copy -metadata title='Lent' -metadata artist=$'Cafe\xcc\x81 Sola' -metadata album='Matin' \
+    -metadata track='1' group/nfd/1.flac
+ff -i grp.flac -c copy -metadata title='Vif' -metadata artist=$'Cafe\xcc\x81 Sola' -metadata album='Matin' \
+    -metadata track='2' group/nfd/2.flac
+ff -i grp.flac -c copy -metadata title='Ήλιος' -metadata artist='ΛΥΡΑ ΑΣΤΡΟ' -metadata album='ΘΑΛΑΣΣΑ' \
+    -metadata track='1' group/greek/1.flac
+ff -i grp.flac -c copy -metadata title='Κύμα' -metadata artist='ΛΥΡΑ ΑΣΤΡΟ' -metadata album='ΘΑΛΑΣΣΑ' \
+    -metadata track='2' group/greek/2.flac
+ff -i grp.flac -c copy -metadata title='Река' -metadata artist='ТАЙГА ЛЕС' -metadata album='ВЕТЕР' \
+    -metadata track='1' group/cyrcaps/1.flac
+ff -i grp.flac -c copy -metadata title='Снег' -metadata artist='ТАЙГА ЛЕС' -metadata album='ВЕТЕР' \
+    -metadata track='2' group/cyrcaps/2.flac
 for i in 1 2 3; do
     g "vatag/$i.flac" "TITLE=Tagged Mix $i" "ARTIST=Delta $i" 'ALBUM=Tagged Mix' 'ALBUMARTIST=Various Artists' "TRACKNUMBER=$i"
     g "feat/$i.flac" "TITLE=Solo $i" ARTIST=Solo 'ALBUM=Solo Album' "TRACKNUMBER=$i"

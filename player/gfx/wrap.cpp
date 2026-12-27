@@ -19,7 +19,7 @@ constexpr std::string_view kIdeoSpace = "\xE3\x80\x80";
 bool same_face(const TextStyle& a, const TextStyle& b)
 {
     return a.px == b.px && a.weight == b.weight && a.track64 == b.track64 && a.tcase == b.tcase && a.saver == b.saver &&
-           a.serif == b.serif && a.tabular == b.tabular;
+           a.serif == b.serif && a.tabular == b.tabular && a.lay_px == b.lay_px && a.lay_track64 == b.lay_track64;
 }
 
 bool thai_follow(uint32_t c) { return c == 0x0E30 || c == 0x0E32 || c == 0x0E33 || c == 0x0E45; }
@@ -444,12 +444,12 @@ std::string ellipsis_cut(Fonts& f, const TextStyle& st, const TextLayout& l, std
 {
     constexpr const char* kEllipsis = "\xE2\x80\xA6";
     std::string probe;
-    int room = width64 - f.width64(st, kEllipsis);
     size_t cut = from;
     for (size_t p = from; p < s.size();) {
         size_t q = cluster_next(l, p, s.size());
         probe.assign(s.substr(from, q - from));
-        if (f.width64(st, probe.c_str()) > room)
+        probe += kEllipsis;
+        if (f.width64(st, probe.c_str()) > width64)
             break;
         cut = q;
         p = q;

@@ -1316,7 +1316,7 @@ static uint64_t glow_text_sig(const std::vector<GlowText>& t, size_t n, Rect cli
         const GlowText& l = t[i];
         for (uint64_t v : {hash64(l.s), (uint64_t)(l.x64 - clip.x0 * 64), (uint64_t)(l.base - clip.y0),
                            (uint64_t)l.st.px, (uint64_t)l.st.weight, (uint64_t)l.st.track64, (uint64_t)l.st.tcase,
-                           (uint64_t)l.b, (uint64_t)l.e})
+                           (uint64_t)l.st.lay_px, (uint64_t)l.st.lay_track64, (uint64_t)l.b, (uint64_t)l.e})
             mix(v);
     }
     int zx = z.on() ? z.x64 - clip.x0 * 64 : 0, zy = z.on() ? z.y64 - clip.y0 * 64 : 0;

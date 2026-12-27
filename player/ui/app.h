@@ -195,6 +195,7 @@ const char* sleep_block_name(SleepBlock b);
 
 constexpr int64_t kPreloadIdleMs = 5000;
 constexpr int kPreloadGapMs = 50;
+constexpr int kEdgeIdleGapMs = 16;
 constexpr int64_t kSleepAlarmFloorMs = 15000, kSleepSaidMs = 30000, kWakePressMs = 1500;
 constexpr int64_t kEqWaitMs = 3000;
 constexpr int64_t kPageHoldTailMs = 30000;
@@ -5963,6 +5964,7 @@ private:
     void peek_swap(int64_t now, bool now_due);
     int menu_slices(int64_t now, bool drawn = false);
     bool home_moving(int64_t now) const;
+    bool edges_still(int64_t now) const;
     bool home_entering(int64_t now) const;
     bool pan_layers(bool front, int64_t now);
     void pan_begin(fx x, int64_t now);
@@ -7713,6 +7715,8 @@ private:
     int64_t np_hold_since_ = 0, hold_at_ = -1, warm_pass_ns_ = 0, warm_step_ns_ = 0, warm_now_ns_ = 0;
     uint32_t hold_shows_ = 0;
     bool holds_off_ = false, hold_posted_ = true, preloaded_ = false, faces_warmed_ = false, on_hub_ = false;
+    bool edges_left_ = true;
+    int64_t edge_idle_at_ = 0;
     uint32_t warm_cur_ = kNone, warm_next_ = kNone, warm_build_ = kNone, warm_rev_ = 0, warm_lyr_track_ = kNone;
     uint32_t warm_tracks_ = 0;
     int warm_line_ = -2;

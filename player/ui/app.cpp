@@ -4324,6 +4324,12 @@ bool App::preload_quiet(int64_t now) const
 
 bool App::preload_idle(int64_t now) const { return now - last_input_ >= kPreloadIdleMs && preload_quiet(now); }
 
+bool App::edges_still(int64_t now) const
+{
+    return page_settled() && !over_moving_ && !home_moving(now) && (phase_ != Phase::Page || page_idle(top(), now)) &&
+           !animating();
+}
+
 void App::prebuild_menu(int64_t now)
 {
     if constexpr (board::kMipPan) {
@@ -39572,6 +39578,10 @@ void App::warm_tick(int64_t now)
     }
     if (!faces_warmed_ || off_)
         return;
+    if (edges_left_ && now >= edge_idle_at_ && now - last_input_ >= kQuietMs && edges_still(now)) {
+        edges_left_ = fonts_.edge_idle();
+        edge_idle_at_ = now + kEdgeIdleGapMs;
+    }
     bool hub = phase_ == Phase::Page && (top() == PageId::Hub || top() == PageId::Books);
     if (hub && !on_hub_)
         warm_hub();
@@ -42138,6 +42148,8 @@ int64_t App::wake_step() const
         take(now_ + (saver_draws() ? kSaverAheadMs : 16));
     if (off_ && backend_.warm_owed(WarmBy::Lock))
         take(now_ + 16);
+    if (edges_left_ && faces_warmed_ && !off_ && fonts_.worker() && edges_still(now_))
+        take(std::max({edge_idle_at_, last_input_ + kQuietMs, now_ + 1}));
     if (!style_on()) {
         if (leave_paint_due())
             take(now_ + 16);
@@ -52600,7 +52612,7 @@ const char* App::header_word(PageId id)
 TextStyle App::header_style(PageId id) const
 {
     if (album_header(id))
-        return role::albumHeader.std_style();
+        return album_header_style();
     TextStyle s = role::pageHeader.std_style();
     Case c = Case::Mixed;
     Weight w = s.weight;
@@ -52624,7 +52636,7 @@ void App::header_rest(PageId id, fx& x, fx& y)
     Scope scope(page_fit(id), "move");
     y = fx_int(std_px(tok::page_headerBaseline));
     if (album_header(id)) {
-        x = std_to_px(tok::page_albumHeaderX);
+        x = fx_of64(album_header_x64());
     } else {
         Chrome* ch = chrome_of(id);
         x = ch ? fx_of64(ch->header_x64()) : 0;
@@ -52649,7 +52661,8 @@ int App::word_find(const std::string& text, const TextStyle& in, const WordPath&
     for (size_t i = 0; i < words_.size(); i++) {
         const WordSet& w = words_[i];
         if (w.text == text && w.st.px == st.px && w.st.weight == st.weight && w.st.track64 == st.track64 &&
-            w.st.tcase == st.tcase && (!w.path.on || w.path == path) && (found < 0 || !w.path.on))
+            w.st.tcase == st.tcase && w.st.lay_px == st.lay_px && w.st.lay_track64 == st.lay_track64 &&
+            (!w.path.on || w.path == path) && (found < 0 || !w.path.on))
             found = (int)i;
     }
     return found;
@@ -52761,6 +52774,10 @@ int App::word_want(const std::string& text, const TextStyle& in, uint32_t move, 
         TextStyle rs = st;
         rs.px = r.px;
         rs.track64 = k ? st.track64 / 4 : st.track64;
+        if (k && rs.lay_px <= 0) {
+            rs.lay_px = st.px;
+            rs.lay_track64 = st.track64;
+        }
         GlyphRun run = fonts_.run(rs, text, Dir::Auto);
         if (k == 0)
             gaps = word_gaps(rs, text);
@@ -52916,6 +52933,8 @@ bool App::word_build(WordSet& w, bool now)
 
 std::vector<int> App::word_gaps(TextStyle st, const std::string& text)
 {
+    if (st.tcase == Case::Upper)
+        st.tcase = Case::Mixed;
     st.track64 = 0;
     GlyphRun none = fonts_.run(st, text, Dir::Auto);
     st.track64 = 64;
@@ -53151,7 +53170,7 @@ void App::words_rest(int64_t now)
             }
 #ifdef FD_GL
             if (hub_page(top()) && hub_at(top()).pivot() == hub_at(top()).album_pivot())
-                word_want(hub_at(top()).set() == HubSet::Books ? "books" : "albums", role::albumHeader.std_style(), 0,
+                word_want(hub_at(top()).set() == HubSet::Books ? "books" : "albums", album_header_style(), 0,
                           true);
 #endif
             if (w && *w) {
@@ -53214,7 +53233,7 @@ void App::page_words()
         if (hub || id == PageId::Artist || id == PageId::AlbumCol) {
             uint32_t first = id == PageId::Artist ? artist_.album_at(0) : hub ? kNone : albcol_.album_at(0);
             bool book = hub ? hub_at(id).set() == HubSet::Books : lib_book(hub_.library().get(), first);
-            keep(word_want(book ? "books" : "albums", role::albumHeader.std_style(), 0, false));
+            keep(word_want(book ? "books" : "albums", album_header_style(), 0, false));
         }
         if (const char* aw = hub && hub_at(id).set() != HubSet::Books ? header_word(PageId::Artist) : nullptr)
             keep(word_want(aw, header_style(PageId::Artist), 0, false));
@@ -54688,7 +54707,7 @@ void App::move_prepare(int item, int row, int64_t now)
         leave = id == PageId::Artist && !cover;
         lift = false;
         text = epub || lib_book(lib.get(), a) ? "books" : "albums";
-        hs = role::albumHeader.std_style();
+        hs = album_header_style();
         if constexpr (Backend::kWarm)
             if (!in_stack(to)) {
                 album_.open(lib, a, player_, now);
@@ -55858,6 +55877,10 @@ bool App::morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide&
     for (MorphSide* m : {&a, &b}) {
         m->s = fx_div(fx_int(m->st.px), fx_int(hpx));
         if (m->st.px != hpx && m->st.px > 0) {
+            if (m->st.lay_px <= 0) {
+                m->st.lay_px = m->st.px;
+                m->st.lay_track64 = m->st.track64;
+            }
             m->st.track64 = m->st.track64 * hpx / m->st.px;
             m->st.lift = m->st.lift * hpx / m->st.px;
             m->st.px = hpx;
@@ -56095,7 +56118,7 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
             pvp = role::pivotActive.style().px;
         }
         header_rest(pop ? from : to, ax, ay);
-        TextStyle as = role::albumHeader.std_style();
+        TextStyle as = album_header_style();
         fx sp = fx_div(fx_int(pvp), fx_int(std::max(1, as.px)));
         e.word = true;
         e.word_s0 = pop ? kOne : sp;
@@ -58343,7 +58366,7 @@ void App::albcol_word(MoveCtx& m, MoveEnds& e, PageId page, bool grow, bool hold
         return;
     fx ax = 0, ay = 0, px0 = 0, py0 = 0, sp = kOne;
     header_rest(PageId::Album, ax, ay);
-    TextStyle as = role::albumHeader.std_style();
+    TextStyle as = album_header_style();
     {
         const Chrome* ch = page_chrome(page);
         Scope scope(page_fit(page), "move");
@@ -70502,8 +70525,8 @@ Painted App::PivotSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
         Scope scope(page_fit(s.page), "pivot");
         if (album_header(s.page)) {
             Rect b = Chrome::header_band();
-            return painted(draw_clipped(c, app->fonts_, role::albumHeader.std_style(), app->album_word(s.page),
-                                        ((std_to_px(tok::page_albumHeaderX) + 512) >> 10) + ox * 64,
+            return painted(draw_clipped(c, app->fonts_, album_header_style(), app->album_word(s.page),
+                                        album_header_x64() + ox * 64,
                                         std_px(tok::page_headerBaseline) + oy, a,
                                         Rect{b.x0 + ox, b.y0 + oy, b.x1 + ox, b.y1 + oy}, {}, tok::color_pageHeader));
         }

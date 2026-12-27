@@ -975,6 +975,8 @@ void back_ring_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 bool back_ring_hit(fx x, fx y, const BackRing& r = kBackRing);
 bool lib_book(const Snapshot* s, uint32_t album);
+int album_header_x64();
+TextStyle album_header_style();
 bool draw_album_header(Canvas& c, Fonts& f, const char* word = "albums", fx right = tok::canvasW);
 HeaderBox album_header_box(Fonts& f, const char* word = "albums", fx right = tok::canvasW);
 void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art, int rows, const ListView& list,

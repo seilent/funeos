@@ -4,6 +4,7 @@ canvasH 360 u
 minTextPx 16 px
 minStemPx 0 px
 textCoverGamma 1.0 ratio
+capsInkGap 128 count
 fontHanEm 0.958 ratio
 fontHanRise 0.026 em
 fontHanMinPx 0 px
@@ -944,7 +945,7 @@ qpContentDrop 5 u
 qpSectionGap 67.5 u
 qpHintDrop 16 u
 qpHintPitch 11 u
-qpHintW 138 u
+qpHintW 132 u
 qpTilePad 5 u
 qpTextX 30.0 u
 qpBaseline 98.9 u

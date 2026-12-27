@@ -4,6 +4,7 @@ canvasH 400 u
 minTextPx 16 px
 minStemPx 0 px
 textCoverGamma 1.0 ratio
+capsInkGap 128 count
 fontHanEm 0.958 ratio
 fontHanRise 0.026 em
 fontHanMinPx 0 px
@@ -635,7 +636,7 @@ page.pivotBaseline 85.5 u
 page.contentTop 120 u
 page.listClipDrop 15.8 u
 page.countBaseline 85.5 u
-page.albumHeaderX -28 u
+page.albumHeaderX -27 u
 page.settingsHeaderX -17.3 u
 page.settingsHeaderAlpha 0.64 alpha
 page.rowTitle 19 u
@@ -944,7 +945,7 @@ qpContentDrop 5 u
 qpSectionGap 67.5 u
 qpHintDrop 16 u
 qpHintPitch 11 u
-qpHintW 138 u
+qpHintW 132 u
 qpTilePad 5 u
 qpTextX 30.0 u
 qpBaseline 98.9 u

@@ -41,6 +41,7 @@ lib gfx/bidi.cpp
 lib gfx/canvas.cpp
 lib gfx/compose.cpp
 lib gfx/font.cpp
+lib gfx/capsturn.cpp
 lib gfx/glyph.cpp
 lib gfx/png.cpp
 lib gfx/present.cpp

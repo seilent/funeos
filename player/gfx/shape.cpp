@@ -1049,6 +1049,8 @@ int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int
     for (size_t i = lo + 1; i <= hi; i++)
         unit_[i - lo] = l.g[i].byte == l.g[i - 1].byte || l.g[i].adv == 0 ? unit_[i - 1 - lo] : unit_[i - 1 - lo] + 1;
     int pen = 0, track = 0, kern_gid = 0;
+    bool caps = st.tcase == Case::Upper;
+    Caps c = caps_of(st);
     for (size_t k = 0; k < order.size(); k++) {
         const TextLayout::G& g = l.g[(size_t)order[k]];
         Face& f = face(g.face);
@@ -1063,6 +1065,22 @@ int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int
             if (!over && !f.ranged && owner_of(q.face) == owner_of(g.face) && !(g.level & 1) &&
                 order[k] == order[k - 1] + 1)
                 pen += scale64(stbtt_GetGlyphKernAdvance(f.info, kern_gid, (int)g.gid), st.px, u);
+        }
+        if (caps && !over) {
+            bool step = true;
+            int kern = 0;
+            if (k > 0) {
+                const TextLayout::G& q = l.g[(size_t)order[k - 1]];
+                step = unit_[(size_t)order[k] - lo] != unit_[(size_t)order[k - 1] - lo] &&
+                       !(f.joined && q.face == g.face);
+                if (!f.ranged && !(g.level & 1) && order[k] == order[k - 1] + 1)
+                    kern = caps_kern(c, g.face, (int)g.gid);
+            }
+            int x = caps_at(st, c, g.face, (int)g.gid, g.adv, kern, step);
+            if (starts)
+                (*starts)[k] = {x, 0};
+            at[k] = {x, g.adv ? caps_x64(st, c, (c.adv + 32) >> 6) - x : 0};
+            continue;
         }
         int adv = scale64(g.adv, st.px, u), x = pen + track;
         if (starts)
@@ -1103,7 +1121,7 @@ bool Fonts::prefix64(const TextStyle& st, const TextLayout& l, TextPrefix& p)
     if (st.ink_cap)
         return prefix64(capped(st, l.text), l, p);
     p.g.clear();
-    if (l.g.empty())
+    if (l.g.empty() || st.tcase == Case::Upper)
         return false;
     for (int v : l.para.level)
         if (v != (int)l.para.base)

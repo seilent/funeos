@@ -34,6 +34,8 @@ constexpr int kGlyphTiltMax = 15;
 constexpr size_t kRunReserve = 64;
 constexpr size_t kLayoutEntries = 128, kLayoutBuckets = 256;
 constexpr int kFaceTopMille = 1809, kFaceBottomMille = 1049;
+constexpr int kEdgeBands = 64;
+constexpr int kCapsMargin = 2;
 
 constexpr int face_rows(int px) { return (kFaceTopMille * px + 999) / 1000 + (kFaceBottomMille * px + 999) / 1000 + 1; }
 
@@ -68,6 +70,10 @@ struct TextStyle {
     int ink_room = 0;
     int ink_low = 0;
     int lift = 0;
+    int16_t lay_px = 0;
+    int16_t lay_track64 = 0;
+    bool phased = false;
+    int8_t turn = 0;
 #ifndef FD_ALSA
     const char* name = "";
 #endif
@@ -215,6 +221,7 @@ public:
 
     bool open(const std::string& dir, const std::vector<std::string>& fallback);
     bool open(const std::string& dir, const std::vector<std::string>& fallback, const std::vector<RangedFace>& ranged);
+    static void turn_lane(TextStyle& st, int angle);
     bool open_serif(const std::string& dir);
     bool open_style(const std::string& dir);
     static bool style_present(const std::string& dir);
@@ -265,6 +272,7 @@ public:
     bool cached(const TextStyle& st, const char* utf8, int bucket = 0);
     void unhold(Need to = Need::Predicted);
     void preload();
+    bool edge_idle();
     bool serif_ready();
     bool faces_ready() const;
     void drop_warm();
@@ -467,6 +475,25 @@ private:
     struct CBox {
         std::atomic<uint32_t> lo{0}, hi{0}, ready{0};
     };
+    struct Edge {
+        uint16_t gid = 0;
+        uint8_t first = 0, n = 0;
+        uint32_t at = 0;
+    };
+    struct Caps {
+        int lay = 0, track = 0, mode = 0, face = -1, gid = 0, adv = 0, at = 0, pen = 0, end = 0, zat = 0, zend = 0;
+        const Zoom* z = nullptr;
+        float zf = 1;
+    };
+    struct CapsKey {
+        uint64_t a = 0, b = 0;
+        bool operator==(const CapsKey& o) const { return a == o.a && b == o.b; }
+    };
+    struct CapsSlot {
+        CapsKey key;
+        int16_t v = 0;
+        bool on = false;
+    };
     struct Face {
         std::string path;
         std::vector<uint8_t> data;
@@ -482,9 +509,11 @@ private:
         uint32_t script = 0;
         bool ranged = false, joined = false, limited = false, saver = false, serif = false, style = false;
         uint16_t weights = kAllWeights;
-        std::vector<int16_t> box;
+        std::vector<int16_t> box, edge;
         std::vector<uint8_t> comp;
         std::atomic<CBox*> cbox{nullptr};
+        std::vector<Edge> edges;
+        float edge_lo = 0, edge_h = 0;
         hb_blob_t* blob = nullptr;
         hb_face_t* hface = nullptr;
         hb_font_t* hfont = nullptr;
@@ -557,6 +586,31 @@ private:
     static int upem_at(const Face& f, int px);
     static int rise_at(const Face& f, int px);
     static float em_scale(const Face& f, int px);
+    void edge_keep(Face& f, bool prim);
+    [[gnu::cold]] void edge_fill(Face& f, Edge& e);
+    const Edge* edge_of(Face& f, int gid);
+    [[gnu::cold]] static int edge_row(const Face& f, const Edge& e, float sc, int j, float fy, float* l, float* r,
+                                      float* w);
+    [[gnu::cold]] static bool caps_apart(const Face& f, const Edge& a, const Edge& b, float sc, int step, float fx = 0,
+                                         float fy = 0);
+    static bool caps_turned(const Face& f, const Edge& a, const Edge& b, float sc, int turn, float ox, float oy,
+                            float fx, float fy);
+    [[gnu::cold]] static bool caps_holds(const Face& f, const Edge& a, const Edge& b, float sc, int mode, int step);
+    static bool caps_turn_holds(const Face& f, const Edge& a, const Edge& b, float sc, int mode, int step);
+    [[gnu::cold]] static float caps_gap(const Face& f, const Edge& a, const Edge& b, float sc, float step);
+    static bool caps_key(int fi, int lay, int track, int kern64, int mode, int bucket, int from, int ga, int gb,
+                         CapsKey& k);
+    Caps caps_of(const TextStyle& st, const Zoom* z = nullptr, int bucket = 0) const;
+    int caps_kern(const Caps& c, int fi, int gid);
+    static int caps_x64(const TextStyle& st, const Caps& c, int past);
+    int caps_step(const Caps& c, int fi, int gid, int kern64, bool track, bool& open);
+    [[gnu::cold]] int caps_zoom(const TextStyle& st, const Caps& c, int fi, int gid, int zs);
+    CapsSlot* caps_set(const CapsKey& key);
+    const int16_t* caps_find(const CapsKey& key);
+    [[gnu::cold]] void caps_keep(const CapsKey& key, int16_t v, int64_t t0, bool turned);
+    int caps_at(const TextStyle& st, Caps& c, int fi, int gid, int adv, int kern, bool track = true);
+    int caps_end(const TextStyle& st, const Caps& c) const;
+    int caps_over(const TextStyle& st, const Caps& c, int step64) const;
     int owner_of(int fi) const;
     hb_font_t* hb(Face& f);
     std::shared_ptr<const TextLayout> lay(const TextStyle& st, std::string_view s, Dir d, bool ready);
@@ -729,6 +783,11 @@ private:
     std::vector<int8_t> bidi_lv_;
     std::vector<int> bidi_map_;
     std::unique_ptr<GlyphRun> text_run_;
+    std::unique_ptr<CapsSlot[]> caps_steps_;
+    uint32_t caps_n_ = 0, caps_us_ = 0, caps_turn_us_ = 0, edge_n_ = 0, edge_us_ = 0;
+    int edge_idle_ = 0;
+    uint32_t edge_idle_n_ = 0, edge_idle_us_ = 0;
+    static bool (*turned_)(const Face&, const Edge&, const Edge&, float, int, int);
 };
 
 }

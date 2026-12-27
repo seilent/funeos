@@ -86,19 +86,26 @@ void inset_ring(Canvas& c, Rect t, fx center, fx width, int a)
 
 int number_column64(Fonts& f, size_t digits)
 {
-    static int digit64[2], gap64[2];
+    static int digit64[2], cell64[2], gap64[2];
     int k = ppu() != tok::u;
     if (digit64[k] <= 0) {
-        int d = 0, s = 0;
+        TextStyle ss = sz().listCount.style();
+        int d = 0, s = 0, step = 0;
         for (char c = '0'; c <= '9'; c++) {
-            const char t[2] = {c, 0};
-            d = std::max(d, f.width64(sz().listCount.style(), t));
+            const char t[2] = {c, 0}, ten[11] = {c, c, c, c, c, c, c, c, c, c, 0};
+            step = std::max(step, (f.width64(ss, ten) - f.width64(ss, t) + 8) / 9);
+            d = std::max(d, f.width64(ss, t));
             s = std::max(s, f.width64(role::listCount.style(), t));
+            for (char e = '0'; e <= '9'; e++) {
+                const char q[3] = {c, e, 0}, last[2] = {e, 0};
+                step = std::max(step, f.width64(ss, q) - f.width64(ss, last));
+            }
         }
         digit64[k] = d;
+        cell64[k] = step;
         gap64[k] = to64(tok::songIndent) - 4 * s;
     }
-    return std::max(to64(sz().songIndent), (int)digits * digit64[k] + gap64[k]);
+    return std::max(to64(sz().songIndent), digit64[k] + std::max(0, (int)digits - 1) * cell64[k] + gap64[k]);
 }
 
 constexpr uint16_t kExtentUnknown = 0xFFFF;
@@ -1506,6 +1513,11 @@ void mic_icons(std::vector<Icon>& out, int size)
         out.push_back({n, size});
 }
 
+static int settings_room64()
+{
+    return to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6) + 64;
+}
+
 std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,
                                               const std::string& value, bool editable, bool mixed, size_t most)
 {
@@ -1514,8 +1526,7 @@ std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const 
         accent_bold(vs);
     if (mixed)
         vs.tcase = Case::Mixed;
-    int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - f.width64(ts, title.c_str()) -
-                 (px(tok::gutter) << 6);
+    int room64 = settings_room64() - f.width64(ts, title.c_str());
     thread_local TextBlock b;
     wrap_block(f, vs, value, room64, {1, most, Break::Even, room64, false, false, true, true, true, false, true}, b);
     return block_strings(value, b);
@@ -1530,7 +1541,7 @@ std::vector<std::string> settings_value_shown(Fonts& f, const Role& role, const 
         accent_bold(vs);
     if (mixed)
         vs.tcase = Case::Mixed;
-    int full64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
+    int full64 = settings_room64();
     int room64 = full64 - f.width64(ts, title.c_str());
     thread_local TextBlock b;
     wrap_block(f, vs, value, room64, {1, most, Break::Even, room64, false, false, true, true, true, false, true}, b);
@@ -1566,7 +1577,7 @@ std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const 
         accent_bold(vs);
     if (mixed)
         vs.tcase = Case::Mixed;
-    int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
+    int room64 = settings_room64();
     auto fits = [&](int t64, const std::string& v) { return t64 + f.width64(vs, v.c_str()) <= room64; };
     int whole = f.width64(ts, title.c_str());
     bool need = false, over = false;

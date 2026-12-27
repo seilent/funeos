@@ -327,6 +327,11 @@ private:
     void seek_text_set(int64_t pos);
     void build_seek(Fonts& f);
     void revive(int64_t now);
+    int cut_ms() const
+    {
+        return ms_of(cut_from_ ? fx_mul(tok::motion_volumeNumberFade, kOne - tok::seekNumberJoin)
+                               : tok::motion_volumeNumberFade);
+    }
     int number_room64() const;
     TextStyle number_style(Fonts& f, const std::string& num) const;
     static void number_place(Fonts& f, const TextStyle& ns, const std::string& num, int& x64, int& base);
@@ -376,7 +381,7 @@ private:
     int64_t in_at_ = 0, fade_at_ = -1, chg_at_ = -1, close_at_ = -1, back_at_ = -1, held_at_ = -1, num_shift_ = 0,
             cross_at_ = -1;
     fx back_from_ = kOne, scrim_from_ = kOne, close_from_ = kOne, close_scrim_ = kOne, num_from_ = kOne, close_k_ = kOne,
-       close_size_ = kOne;
+       close_size_ = kOne, cut_from_ = 0;
     bool at_rest_ = false, cross_swap_ = false, num_seek_ = false;
     static constexpr int kLookKey = 20;
     int drawn_look_[kLookKey] = {};

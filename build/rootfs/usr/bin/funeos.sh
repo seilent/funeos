@@ -111,6 +111,7 @@ case $gpt in ''|*[!0-9]*) gpd= ;; esac
 child=
 devsaid=0
 dok=1
+nmem=
 dset=
 adbk=
 pendsaid=0
@@ -294,10 +295,14 @@ slept_last() {
 }
 
 put_n() {
+    nmem=$1
     [ $dok = 1 ] || return 1
     [ "$1" != 0 ] || rm -f "$d/rested"
-    [ "$(num "$runs")" = "$1" ] && [ -e "$runs" ] && return 0
-    new600 "$runs.$$.tmp" "$1${build:+ $build}" && sync && mv -f "$runs.$$.tmp" "$runs" && sync && return 0
+    if { [ "$(num "$runs")" = "$1" ] && [ -e "$runs" ]; } ||
+        { new600 "$runs.$$.tmp" "$1${build:+ $build}" && sync && mv -f "$runs.$$.tmp" "$runs" && sync; }; then
+        nmem=
+        return 0
+    fi
     rm -f "$runs.$$.tmp"
     return 1
 }
@@ -4592,7 +4597,7 @@ rdead() {
 
 slot_reset() {
     if [ -n "$pst" ] && [ "$(slot_id)" != "$pst" ]; then
-        put_n 0 || rdead "runs not written" "start count not saved"
+        put_n 0 || say "player slot changed, n not reset"
         put "$crashes" 0
         put "$memx" 0
     fi
@@ -4625,7 +4630,7 @@ rexit() {
                 [ $rc = 0 ] || say "data dir: two copies kept, funeos starts on funeos"
                 case $e in
                     crash)
-                        put_n 0 || rdead "runs not written" "start count not saved"
+                        put_n 0 || say "rescue exit $status, n not reset"
                         put "$crashes" 0
                         ;;
                     memory)
@@ -5056,7 +5061,7 @@ launch() {
         fi
         rran=0
         taint_check
-        n=$(num "$runs")
+        n=${nmem:-$(num "$runs")}
         c=$(num "$crashes")
         mx=$(num "$memx")
         if [ -n "$resc" ]; then
@@ -5065,10 +5070,10 @@ launch() {
         fi
         if [ $n -ge 3 ] && { [ $fam = x1600 ] || [ $fam = dx160 ] || [ $fam = m500 ] || [ $fam = r4 ]; }; then
             crashnet $n || { [ $fam != m500 ] && [ $fam != dx160 ]; } || continue
-            n=$(num "$runs")
+            n=${nmem:-$(num "$runs")}
         elif [ $fam = a105 ] && { [ $n -ge 3 ] || { [ $c -ge 3 ] && [ ! -e "$t/funeos.refilled" ]; }; }; then
             crashnet $n
-            n=$(num "$runs")
+            n=${nmem:-$(num "$runs")}
         elif [ $fam = mt8590 ] && { [ $n -ge 3 ] || [ $c -ge 3 ]; }; then
             crashnet $n
             continue
@@ -5142,11 +5147,13 @@ launch() {
         seen_s=0
         rm -f "$d/crash.seen" "$d/rested"
         if ! put_n $((n + 1)); then
-            data_stop || continue
+            data_stop || { nmem=$n; continue; }
             if slot player; then
+                nmem=$n
                 plfail "unit storage full" "unit storage full" full
                 continue
             fi
+            say "start count $nmem not written, counted for this boot alone"
         fi
         gadget
         if [ $fam = x1600 ] && [ $first = 1 ]; then

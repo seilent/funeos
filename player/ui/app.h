@@ -1403,6 +1403,11 @@ public:
     bool web_track() const { return web_now_.play != 0 && !phone_on() && !dac_held(); }
     bool web_known() const;
     void force_bt_scope(bool on) { force_scope_ = on; }
+    void pair_menu(bool on, int64_t now);
+#if FD_DEVCTL
+    void pair_menu_tap(const std::string& address);
+    std::string pair_menu_note() const;
+#endif
     bool play_held() const { return (bool)held_play_; }
     bool play_file(const std::string& path);
     int seek_dir() const { return key_seek_.dir; }
@@ -9245,6 +9250,8 @@ private:
     uint32_t jack_hits_ = 0;
     bool link_glyph_ = false;
     std::string link_name_;
+    bool pair_menu_ = false;
+    int64_t pair_tail_ = -1;
     bool force_scope_ = false, rx_hold_seen_ = false, was_playing_ = false, np_played_ = false, output_sent_ = true;
     enum class RxDrop : uint8_t { None, Now, Left };
     RxDrop rx_drop_ = RxDrop::None;

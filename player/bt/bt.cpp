@@ -339,7 +339,7 @@ void Bt::command(const BtCommand& c, int64_t now)
         core_.search(now);
         break;
     case BtCommand::Pair:
-        core_.pair(c.path, now);
+        core_.pair(c.path, now, c.n == 1);
         break;
     case BtCommand::CloseWindow:
         core_.close_window();
@@ -406,6 +406,9 @@ void Bt::command(const BtCommand& c, int64_t now)
         break;
     case BtCommand::CompanionPair:
         core_.companion_pairing(c.n != 0, now);
+        break;
+    case BtCommand::PairMenu:
+        core_.menu_pairing(c.n != 0, now);
         break;
     case BtCommand::PairConfirm:
         if (c.value == "0" && !c.path.empty())

@@ -1003,6 +1003,21 @@ void DevCtl::serve(int fd, char* line, int64_t now)
         }
         return say(fd, "err usage");
     }
+    if (!strcmp(w[0], "btmenu")) {
+        if (c == 2 && (!strcmp(w[1], "on") || !strcmp(w[1], "off"))) {
+            app_.pair_menu(w[1][1] == 'n', now);
+            return say(fd, "ok");
+        }
+        if (c == 3 && !strcmp(w[1], "tap") && strlen(w[2]) == 17) {
+            app_.pair_menu_tap(w[2]);
+            return say(fd, "ok");
+        }
+        if (c == 2 && !strcmp(w[1], "state")) {
+            fill(out, kDevReserve, n, " %s\n", app_.pair_menu_note().c_str());
+            return answer(fd, n);
+        }
+        return say(fd, "err usage");
+    }
     if (!strcmp(w[0], "quiet")) {
         long ms = 0;
         if (c == 3 && !strcmp(w[1], "on") && num(w[2], 1, kDevWaitMaxMs, ms)) {

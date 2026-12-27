@@ -15480,7 +15480,8 @@ void App::flip_edge(const BtPhone& was, bool quiet, int64_t now)
 int64_t App::code_end(int64_t now) const
 {
     int64_t end = -1;
-    if ((bt_.window == BtWindow::Receiver || bt_.window == BtWindow::Companion) && bt_seconds(bt_, now) > 0)
+    if ((bt_.window == BtWindow::Receiver || bt_.window == BtWindow::Companion || bt_.window == BtWindow::Both) &&
+        bt_seconds(bt_, now) > 0)
         end = bt_.window_end;
     if (shown(PageId::SvcLogin) && svc_login_.shown(now) == SvcLoginShown::Pending)
         end = std::max(end, svc_login_.login().expires_at);
@@ -40762,6 +40763,8 @@ void App::tick_at(int64_t now, bool frame_only)
     bt_stall(now);
     if (bt_.window != BtWindow::None)
         refresh_bt_sub(now);
+    if (off_)
+        pair_menu(false, now);
     bt_scope_edge(now);
     if (!rx_pick_.empty() && !bt_entering() && !held(PageId::Bt))
         rx_pick_.clear();
@@ -41098,6 +41101,8 @@ int64_t App::wake_step() const
         take(guard_.deadline());
     if (bt_.window != BtWindow::None)
         take(bt_page_.wake_at(now_));
+    if (pair_tail_ >= 0)
+        take(pair_tail_);
     if (in_stack(PageId::UsbDac))
         take(usb_dac_page_.wake_at(now_));
     if (phone_.active)
@@ -66892,7 +66897,10 @@ void App::bt_scope_edge(int64_t now)
     if constexpr (board::kHybrid)
         np_from_line();
     bool page = bt_scope(), waits = style_on() && !force_scope_ && bt_.role == BtRole::Receiver;
-    int s = rx_standing() ? 1 : page ? (waits ? 3 : 1) : link_scope() ? 2 : 0;
+    if (pair_tail_ >= 0 && now >= pair_tail_ && bt_.bonding.empty() && bt_.pair_target.empty())
+        pair_tail_ = -1;
+    bool menu = pair_menu_ || pair_tail_ >= 0;
+    int s = rx_standing() ? 1 : page ? (waits ? 3 : 1) : link_scope() ? 2 : menu ? 3 : 0;
     if (s == scope_sent_ || !bt_present_)
         return;
     scope_sent_ = s;
@@ -66937,6 +66945,49 @@ void App::link_hold(int64_t now)
         bt_post(BtCommand::CloseWindow);
     page_seen_ = page;
 }
+
+void App::pair_menu(bool on, int64_t now)
+{
+    if (!on && !pair_menu_)
+        return;
+    pair_menu_ = on;
+    pair_tail_ = on ? -1 : now + kBtGoneMs;
+    bt_scope_edge(now);
+    if (!bt_present_)
+        return;
+    BtCommand c;
+    c.type = BtCommand::PairMenu;
+    c.n = on ? 1 : 0;
+    tap_.post(c);
+}
+
+#if FD_DEVCTL
+void App::pair_menu_tap(const std::string& address)
+{
+    if (!bt_present_)
+        return;
+    BtCommand c;
+    c.type = BtCommand::Pair;
+    c.path = bt_path(address);
+    c.n = 1;
+    tap_.post(c);
+}
+
+std::string App::pair_menu_note() const
+{
+    const char* const kWin[] = {"none", "receiver", "source", "companion", "both"};
+    std::string s = std::string("window ") + kWin[(int)bt_.window] + " pending " + kWin[(int)bt_.pending] +
+                    " searching " + (bt_.searching ? "1" : "0") + " discovering " + (bt_.discovering ? "1" : "0") +
+                    " searched " + (bt_.searched ? "1" : "0") +
+                    " visible " + (bt_.discoverable ? "1" : "0") + " pairing " + (bt_.pair_target.empty() ? "0" : "1") +
+                    " failed " + (bt_.pair_failed.empty() ? "0" : "1") + " bonding " +
+                    (bt_.bonding.empty() ? "0" : "1");
+    int found = 0;
+    for (const BtDevice& d : bt_.devices)
+        found += !d.paired && bt_sink(d);
+    return s + " found " + std::to_string(found);
+}
+#endif
 
 void App::rx_keep(bool on, int64_t now)
 {
@@ -67421,7 +67472,8 @@ void App::BtTap::post(const BtCommand& c)
         return;
     const BtDevice* d = bt_device(app->bt_, c.path);
     bool headset = c.type == BtCommand::Connect && d && bt_sink(*d);
-    if (c.type == BtCommand::Search || c.type == BtCommand::Pair || headset) {
+    bool search = c.type == BtCommand::Search || (c.type == BtCommand::Pair && !c.n);
+    if (search || headset) {
         app->rx_held_ = false;
         if (std::exchange(app->rx_want_, false))
             app->rx_keep(false, app->now_);
@@ -67432,7 +67484,8 @@ void App::BtTap::post(const BtCommand& c)
         app->rx_picked();
     if (c.type == BtCommand::Pairing)
         app->rx_ring_by_ = app->now_ + kBtResolveMs;
-    app->headset_tap(c);
+    if (c.type != BtCommand::Pair || !c.n || app->bt_.window == BtWindow::Both)
+        app->headset_tap(c);
     app->phone_sent(c);
     app->bt_send_->post(c);
 }
@@ -76268,6 +76321,10 @@ void App::bt_event(const BtEvent& e, int64_t now)
         pair_yes_ = false;
     if ((e.type == BtEvent::Paired || e.type == BtEvent::PairFailed) && pair_show_ && e.path == pair_path_)
         pin_show_end(now);
+    if (e.type == BtEvent::Paired && e.window == BtWindow::Both) {
+        bt_post(e.headset ? BtCommand::Connect : BtCommand::PhoneSelect, e.path);
+        return;
+    }
     if ((e.type == BtEvent::Paired || e.type == BtEvent::PairFailed) && held(PageId::Bt) &&
         !held(PageId::CompanionPair)) {
         bool paired = e.type == BtEvent::Paired;
@@ -76420,7 +76477,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     pair_kind_ = e.ask;
     pair_path_ = e.path;
     pair_show_ = e.ask == BtAsk::Show;
-    pair_code_ = e.code || e.window != BtWindow::Receiver;
+    pair_code_ = e.code || (e.window != BtWindow::Receiver && e.window != BtWindow::Both);
     pair_source_ = e.window == BtWindow::Source;
     pair_replaces_ = e.replaces;
     pair_name_ = printable(e.value);

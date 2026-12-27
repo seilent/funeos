@@ -19,7 +19,7 @@ struct BtCommand {
     enum Type {
         Role, Connect, Disconnect, Forget, Pairing, Search, Pair, CloseWindow, Volume, Codec, Page, Player, PlayerSet,
         Suspend, Resume, Open, Release, Ready, ClientDelay, Track, Scope, Companion, CompanionPair, PairConfirm, Want,
-        Output, PhoneSelect, PhoneWake, Background, PairPin, Radio, WifiScan
+        Output, PhoneSelect, PhoneWake, Background, PairPin, Radio, WifiScan, PairMenu
     } type = Page;
     static constexpr int kPanelNo = 2;
     BtRole role = BtRole::Receiver;

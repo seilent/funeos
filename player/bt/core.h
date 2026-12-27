@@ -16,7 +16,7 @@ namespace fd {
 
 enum class BtRole { Receiver, Headphones };
 enum class BtCodec { Auto, Ldac, Aptx, Aac, Sbc };
-enum class BtWindow { None, Receiver, Source, Companion };
+enum class BtWindow { None, Receiver, Source, Companion, Both };
 enum class BtAsk { Code, Pin, Show };
 enum class BtRow { Bluealsad, Bluetoothd, Bus, Hci, Init, Policy };
 
@@ -62,6 +62,9 @@ constexpr int64_t kBtRxStatusMs = 1000;
 constexpr int64_t kBtHandoffMs = 3000;
 constexpr int64_t kBtAgentMs = 55000;
 constexpr int64_t kBtPairMs = 90000;
+constexpr int64_t kBtSearchMs = 10500;
+constexpr int64_t kBtJoinMs = 30000;
+constexpr bool kBtSearchPlaying = true;
 
 extern const char* const kBtSinkUuid;
 extern const char* const kBtSourceUuid;
@@ -127,6 +130,7 @@ struct BtModel {
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string adapter, address, alias;
     bool powered = false, discoverable = false, pairable = false, discovering = false;
+    bool searching = false, searched = false;
     std::vector<std::string> uuids;
     BtWindow window = BtWindow::None, pending = BtWindow::None;
     int64_t window_end = 0;
@@ -232,6 +236,7 @@ public:
     void on_profile(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now);
     void set_companion(bool on, const std::string& phone, int64_t now);
     void companion_pairing(bool open, int64_t now);
+    void menu_pairing(bool open, int64_t now);
     void pair_confirm(uint32_t token, bool yes, int64_t now, bool hand = true);
     void pair_pin(uint32_t token, const std::string& pin, int64_t now);
     void show_cancel(const std::string& path);
@@ -265,7 +270,7 @@ public:
     void forget(const std::string& dev, const char* why = "sheet");
     void open_pairing(int64_t now);
     void search(int64_t now);
-    void pair(const std::string& dev, int64_t now);
+    void pair(const std::string& dev, int64_t now, bool menu = false);
     void close_window();
     void set_volume(int n, int64_t now, int cap, int num);
     void set_codec(BtRole r, BtCodec c, int64_t now);
@@ -445,7 +450,7 @@ private:
     void switch_done(int64_t now);
     void run_boot(int64_t now);
     void audio_soon(const BtDevice& d, int64_t now);
-    void headset_bond(BtDevice& d);
+    void headset_bond(BtDevice& d, bool menu = false);
     bool saved_up() const;
     void allow_headset(const std::string& path);
     void run_start(Kind k, const std::string& target, int64_t at, int64_t now);
@@ -489,6 +494,30 @@ private:
     void open_companion(int64_t now);
     void close_companion(const std::string& keep, bool live = true);
     int64_t window_due() const;
+    bool both() const { return m_.window == BtWindow::Both || m_.pending == BtWindow::Both; }
+    bool menu_hold() const { return both() || !menu_devs_.empty() || menu_tail_ >= 0; }
+    bool menu_dead() const
+    {
+        return m_.pending == BtWindow::Both && !exiting_ && !suspending() && (m_.safe || m_.off || !enabled());
+    }
+    bool menu_waits() const
+    {
+        return m_.pending == BtWindow::Both && ready_ && !sw_.active && pol_.phase == 0 && !exiting_ && !suspending();
+    }
+    bool menu_late(const BtDevice& d) const;
+    bool tapped(const std::string& path) const;
+    bool takes_phones() const { return m_.window == BtWindow::Receiver || m_.window == BtWindow::Both; }
+    bool searching() const { return m_.window == BtWindow::Source || (m_.window == BtWindow::Both && search_); }
+    bool pair_hangs() const;
+    void menu_open(int64_t now);
+    void menu_close();
+    void menu_reset();
+    void menu_drop(BtDevice& d, const char* why);
+    int64_t join_end(const BtDevice& d) const;
+    void search_start(bool again, int64_t now);
+    void search_sync(int64_t now);
+    void search_resume(int64_t now);
+    void resume_later(const std::string& path, Kind k);
     void end_bonding();
     const char* agent_cap() const;
     void agent_sync();
@@ -707,6 +736,11 @@ private:
     std::string ask_uuid_;
     BtWindow held_win_ = BtWindow::None;
     BtAsk held_ask_ = BtAsk::Code;
+    bool search_ = false, disc_ = false;
+    int64_t search_end_ = -1, ticked_ = 0, menu_tail_ = -1;
+    Kind search_kind_ = Kind::Once;
+    std::map<std::string, bool> menu_devs_;
+    std::set<std::string> left_;
     int64_t held_by_ = -1, pair_by_ = -1;
     std::string shown_;
     std::set<uint32_t> zero_ids_;
@@ -719,6 +753,7 @@ private:
     bool headsets_ = false, headset_gone_ = false, listed_ = false;
     Kept kept_ = Kept::None;
     std::string kept_path_;
+    bool kept_menu_ = false;
 
     std::vector<BtConDevice> cons_;
     con::Arm con_arm_;

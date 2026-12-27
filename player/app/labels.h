@@ -127,6 +127,9 @@ inline int state_fill(App& app, char* buf, size_t cap)
     case BtWindow::Companion:
         win = "companion";
         break;
+    case BtWindow::Both:
+        win = "both";
+        break;
     }
     char bp[16] = "-";
     const char* phone = "-";

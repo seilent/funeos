@@ -7175,10 +7175,11 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
             return Draw::None;
         }
         rendered_ = true;
-        if (writable_ && !store_.write_render(dr, out))
+        bool kept = writable_ && store_.write_render(dr, out);
+        if (writable_ && !kept)
             fprintf(stderr, "funeos: backdrop %016llx render not written: %s\n", (unsigned long long)key,
                     strerror(errno ? errno : EIO));
-        if (!writable_) {
+        if (!kept) {
             bd_mem_e_ = dr;
             bd_mem_ = out;
         }
@@ -8371,11 +8372,12 @@ ArtService::RowCode ArtService::photo_rows(const char* kind, uint64_t key, uint3
     log_info("funeos: lay %016llx render arena peak %zu KiB, %zu B\n", (unsigned long long)key, stats.peak >> 10,
              out.size());
     arena_.reset();
-    if (writable_ && !store_.write_render(dr, out))
+    bool kept = writable_ && store_.write_render(dr, out);
+    if (writable_ && !kept)
         fprintf(stderr, "funeos: lay %016llx render not written: %s\n", (unsigned long long)key,
                 strerror(errno ? errno : EIO));
     RowCode rc;
-    if (!writable_) {
+    if (!kept) {
         bd_mem_e_ = dr;
         bd_mem_ = std::move(out);
         rc = code(run(-1, bd_mem_.data(), bd_mem_.size()));

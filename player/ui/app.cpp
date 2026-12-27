@@ -15881,7 +15881,7 @@ void App::saver_slot_tick(int64_t now)
     if constexpr (!board::kBackdropRows) {
         std::shared_ptr<const BdImage> b = np_.backdrop_ref();
         if (saver_.shown() ? !saver_.spare_bytes() && !cover_asked_
-                           : b && b->x888 && (!saver_blur_ground() || ground_fail_ == ground_photo()))
+                           : b && b->x888 && !saver_blur_ground())
             need += ground_need_kb(kPortraitW, kPortraitH, true);
         if (slot_room_.id == key && slot_room_.held && slot_room_.need != need) {
             slot_room_.need = need;
@@ -16644,7 +16644,7 @@ void App::t16_backdrop(int64_t now)
     t16_bd_ = false;
     if (sv_gpu())
         return;
-    if (!saver_blur_ground() || ground_fail_ == ground_photo())
+    if (!saver_blur_ground())
         return;
     menu_scratch();
     Canvas b = layer_canvas(layer_[1]);
@@ -17222,7 +17222,7 @@ bool App::sv_mix(Frame& f, int a)
 std::shared_ptr<const Image> App::sv_ground_ahead() const
 {
     std::shared_ptr<const BdImage> b = np_.backdrop_ref();
-    if (!saver_blur_ground() || ground_fail_ == ground_photo())
+    if (!saver_blur_ground())
         return b ? b->plain : nullptr;
     return ground_id_ == ground_photo() ? ground_ref_.lock() : nullptr;
 }
@@ -18559,7 +18559,7 @@ void App::hide_saver(int64_t now, Hide h)
             }
         }
         if (h == Hide::Wake) {
-            bool blur = saver_blur_ground() && ground_fail_ != ground_photo();
+            bool blur = saver_blur_ground();
             wake_ground_ = board::kSaverGroundCut
                                ? saver_.laid_ground() &&
                                      (ground_laid_ != 0 || (loan_cover_ && saver_.laid_ground() == qp_loan_.get()))
@@ -19239,6 +19239,10 @@ void App::saver_ground_feed(bool show)
             }
             return;
         }
+        if (!ilude && prefs().saver_blur && sh && ground_fail_ == sh) {
+            saver_ground_bare();
+            return;
+        }
         if (qp_loan_ && want && lay_key_ == want && !copy_own_ && !bd_hold_ && !phone_track()) {
             saver_.set_ground_frame(qp_loan_);
             ground_word_ = "photo";
@@ -19257,8 +19261,12 @@ void App::saver_ground_feed(bool show)
             return;
     }
     bool stale = saver_.start_at() >= 0 && !ground_current();
-    if (!saver_blur_ground() || ground_fail_ == ground_photo()) {
+    if (!saver_blur_ground()) {
         saver_photo(stale);
+        return;
+    }
+    if (ground_fail_ == ground_photo()) {
+        saver_ground_bare();
         return;
     }
     std::shared_ptr<const Image> f = !stale && ground_id_ == ground_photo() ? ground_ref_.lock() : nullptr;
@@ -19269,9 +19277,14 @@ void App::saver_ground_feed(bool show)
         saver_.set_ground_frame(f);
         ground_word_ = "blur";
     } else if (!f && (show || stale)) {
-        saver_.set_ground_frame(nullptr);
-        ground_word_ = "bg";
+        saver_ground_bare();
     }
+}
+
+void App::saver_ground_bare()
+{
+    saver_.set_ground_frame(nullptr);
+    ground_word_ = "bg";
 }
 
 void App::saver_photo(bool stale)
@@ -19332,7 +19345,7 @@ bool App::latch_due() const
 
 bool App::saver_blur_t16(NpParts& parts) const
 {
-    if (!saver_blur_ground() || ground_fail_ == ground_photo())
+    if (!saver_blur_ground())
         return false;
     parts.ground_a = 256 - parts.content;
     parts.ground = saver_.laid_frame();

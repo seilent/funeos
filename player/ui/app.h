@@ -3896,6 +3896,7 @@ private:
     void ground_tick(int64_t now, bool show = false);
     void saver_ground_feed(bool show = false);
     void saver_photo(bool stale);
+    void saver_ground_bare();
     bool saver_ground_latched() const;
     bool latch_due() const;
     bool ground_current() const;

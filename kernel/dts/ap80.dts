@@ -99,9 +99,20 @@
 		hidizs,ring1-gpio = <&gpb 7 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
 		hidizs,ring2-gpio = <&gpb 8 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
 	};
+
+	ingenic-ap80 {
+		compatible = "hidizs,ap80-sound";
+		hidizs,cpu-dai = <&i2s>;
+		hidizs,platform = <&aic>;
+		hidizs,codec = <&es9218>;
+	};
 };
 
 &pinctrl {
+	ap80_i2s_pb: ap80-i2s-pb {
+		ingenic,pinmux = <&gpb 0 4>;
+		ingenic,pinmux-funcsel = <PINCTL_FUNCTION1>;
+	};
 	ap80_slcd_pa: ap80-slcd-pa {
 		ingenic,pinmux = <&gpa 0 15>;
 		ingenic,pinmux-funcsel = <PINCTL_FUNCTION1>;
@@ -185,10 +196,17 @@
 
 &i2c1 {
 	status = "okay";
-	clock-frequency = <400000>;
-	timeout = <1000>;
+	clock-frequency = <25000>;
+	timeout = <50>;
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c1_pc>;
+
+	es9218: dac@48 {
+		compatible = "hidizs,ap80-es9218";
+		reg = <0x48>;
+		hidizs,reset-gpio = <&gpb 13 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
+		hidizs,power-gpio = <&gpb 21 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
+	};
 };
 
 &i2c2 {
@@ -219,6 +237,21 @@
 };
 
 &aic {
+	compatible = "hidizs,ap80-aic";
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&ap80_i2s_pb>;
+};
+
+&i2s {
+	compatible = "hidizs,ap80-i2s";
+};
+
+&spdif {
+	status = "disabled";
+};
+
+&codec {
 	status = "disabled";
 };
 

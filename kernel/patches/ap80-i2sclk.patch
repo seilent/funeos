@@ -1,0 +1,174 @@
+Subject: clk: x1000: the I2S clock from MPLL, M and N for each audio clock
+
+diff --git a/module_drivers/drivers/clk/ingenic-v2/clk-x1000.c b/module_drivers/drivers/clk/ingenic-v2/clk-x1000.c
+--- a/module_drivers/drivers/clk/ingenic-v2/clk-x1000.c
++++ b/module_drivers/drivers/clk/ingenic-v2/clk-x1000.c
+@@ -15,6 +15,7 @@
+ #include <linux/syscore_ops.h>
+ #include <linux/slab.h>
+ #include <linux/clk.h>
++#include <linux/math64.h>
+ #include <linux/of_address.h>
+ #include <linux/mfd/syscon.h>
+ #include <soc/cpm.h>
+@@ -221,6 +222,151 @@ static const struct clk_ops ingenic_audi
+ 	.set_rate = ingenic_audio_set_rate,
+ };
+ 
++#define X1000_I2S_PARENT_RATE	600000000UL
++#define X1000_I2S_CS_MPLL	3U
++#define X1000_I2S_M_SFT		13
++#define X1000_I2S_M_MSK		0x1ff
++#define X1000_I2S_N_MSK		0x1fff
++#define X1000_I2S_CDR1_N	BIT(30)
++
++struct x1000_i2s_rate {
++	unsigned long rate;
++	u32 m;
++	u32 n;
++};
++
++static const struct x1000_i2s_rate x1000_i2s_rates[] = {
++	{  5644800,  30, 3181 },
++	{  6144000,  32, 3125 },
++	{ 11289600,  41, 2179 },
++	{ 12288000,  64, 3125 },
++	{ 22579200,  75, 1993 },
++	{ 24576000, 128, 3125 },
++	{ 36864000, 192, 3125 },
++	{ 45158400, 335, 4451 },
++	{ 49152000, 256, 3125 },
++	{ 73728000, 384, 3125 },
++};
++
++static const struct x1000_i2s_rate *x1000_i2s_find(unsigned long rate)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(x1000_i2s_rates); i++) {
++		if (x1000_i2s_rates[i].rate == rate)
++			return &x1000_i2s_rates[i];
++	}
++	return NULL;
++}
++
++static unsigned long x1000_i2s_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
++{
++	struct ingenic_clk *iclk = to_ingenic_clk(hw);
++	struct ingenic_cgu_hwdesc *hwdesc = iclk->hwdesc;
++	u32 cdr, m, n;
++
++	regmap_read(iclk->pm_regmap, hwdesc->regoff, &cdr);
++	if (is_fixclk(hwdesc, (cdr >> hwdesc->cs_off) & hwdesc->cs_msk))
++		return parent_rate;
++
++	m = (cdr >> X1000_I2S_M_SFT) & X1000_I2S_M_MSK;
++	n = cdr & X1000_I2S_N_MSK;
++	return n ? div_u64((u64)parent_rate * m, n) : 0;
++}
++
++static int x1000_i2s_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
++{
++	struct clk_hw *mpll = clk_hw_get_parent_by_index(hw, X1000_I2S_CS_MPLL);
++
++	if (!mpll || clk_hw_get_rate(mpll) != X1000_I2S_PARENT_RATE || !x1000_i2s_find(req->rate)) {
++		pr_err("cgu_i2s: no row for %lu Hz\n", req->rate);
++		return -EINVAL;
++	}
++	req->best_parent_hw = mpll;
++	req->best_parent_rate = X1000_I2S_PARENT_RATE;
++	return 0;
++}
++
++static int x1000_i2s_set_rate(struct clk_hw *hw, unsigned long rate, unsigned long parent_rate)
++{
++	const struct x1000_i2s_rate *row = x1000_i2s_find(rate);
++	struct ingenic_clk *iclk = to_ingenic_clk(hw);
++	struct ingenic_cgu_hwdesc *hwdesc = iclk->hwdesc;
++	u32 keep = (u32)hwdesc->cs_msk << hwdesc->cs_off | BIT(hwdesc->bit_ce);
++	u32 old, old1, cdr, cdr1;
++	unsigned long flags;
++
++	if (!row)
++		return -EINVAL;
++	cdr = X1000_I2S_CS_MPLL << hwdesc->cs_off | row->m << X1000_I2S_M_SFT | row->n;
++	if (__clk_get_enable_count(hw->clk))
++		cdr |= BIT(hwdesc->bit_ce);
++	cdr1 = X1000_I2S_CDR1_N | row->n / 2;
++
++	CLK_LOCK(iclk, flags);
++	regmap_read(iclk->pm_regmap, hwdesc->regoff, &old);
++	regmap_read(iclk->pm_regmap, CPM_I2SCDR1, &old1);
++	if (old != cdr || old1 != cdr1) {
++		regmap_write(iclk->pm_regmap, hwdesc->regoff, (cdr & ~keep) | (old & keep));
++		regmap_write(iclk->pm_regmap, CPM_I2SCDR1, cdr1);
++		regmap_write(iclk->pm_regmap, hwdesc->regoff, cdr);
++	}
++	CLK_UNLOCK(iclk, flags);
++	return 0;
++}
++
++static int x1000_i2s_set_rate_and_parent(struct clk_hw *hw, unsigned long rate, unsigned long parent_rate, u8 index)
++{
++	return x1000_i2s_set_rate(hw, rate, parent_rate);
++}
++
++static int x1000_i2s_enable(struct clk_hw *hw)
++{
++	struct ingenic_clk *iclk = to_ingenic_clk(hw);
++	struct ingenic_cgu_hwdesc *hwdesc = iclk->hwdesc;
++	unsigned long flags;
++
++	if (is_fixclk(hwdesc, ingenic_cgu_get_parent(hw)))
++		return 0;
++	CLK_LOCK(iclk, flags);
++	regmap_update_bits(iclk->pm_regmap, hwdesc->regoff, BIT(hwdesc->bit_ce), BIT(hwdesc->bit_ce));
++	CLK_UNLOCK(iclk, flags);
++	return 0;
++}
++
++static void x1000_i2s_disable(struct clk_hw *hw)
++{
++	struct ingenic_clk *iclk = to_ingenic_clk(hw);
++	struct ingenic_cgu_hwdesc *hwdesc = iclk->hwdesc;
++	unsigned long flags;
++
++	CLK_LOCK(iclk, flags);
++	regmap_update_bits(iclk->pm_regmap, hwdesc->regoff, BIT(hwdesc->bit_ce), 0);
++	CLK_UNLOCK(iclk, flags);
++}
++
++static int x1000_i2s_is_enabled(struct clk_hw *hw)
++{
++	struct ingenic_clk *iclk = to_ingenic_clk(hw);
++	struct ingenic_cgu_hwdesc *hwdesc = iclk->hwdesc;
++	u32 cdr;
++
++	regmap_read(iclk->pm_regmap, hwdesc->regoff, &cdr);
++	return is_fixclk(hwdesc, (cdr >> hwdesc->cs_off) & hwdesc->cs_msk) || (cdr & BIT(hwdesc->bit_ce));
++}
++
++static const struct clk_ops x1000_i2s_ops = {
++	.set_parent = ingenic_cgu_set_parent,
++	.get_parent = ingenic_cgu_get_parent,
++	.enable = x1000_i2s_enable,
++	.disable = x1000_i2s_disable,
++	.is_enabled = x1000_i2s_is_enabled,
++	.recalc_rate = x1000_i2s_recalc_rate,
++	.determine_rate = x1000_i2s_determine_rate,
++	.set_rate = x1000_i2s_set_rate,
++	.set_rate_and_parent = x1000_i2s_set_rate_and_parent,
++};
++
+ static const struct clk_ops ingenic_msc_mux_ops = {
+ 	.set_parent = ingenic_cgu_set_parent,
+ 	.get_parent = ingenic_cgu_get_parent,
+@@ -326,7 +472,7 @@ static const struct ingenic_clk_init __i
+ 	X1000_CLK_MUX(CLK_CGU_SFC, cgu_sel_grp0, &ingenic_cgu_ops, CLK_SET_PARENT_GATE, X1000_CGU_HWDESC(CLK_CGU_SFC)),
+ 	X1000_CLK_MUX(CLK_CGU_CIM, cgu_sel_grp0, &ingenic_cgu_ops, CLK_SET_PARENT_GATE, X1000_CGU_HWDESC(CLK_CGU_CIM)),
+ 	X1000_CLK_MUX(CLK_CGU_SSI, cgu_ssi, &ingenic_ssi_mux_ops, CLK_SET_RATE_PARENT, X1000_CGU_HWDESC(CLK_CGU_SSI)),
+-	X1000_CLK_MUX(CLK_CGU_I2S, cgu_i2s, &ingenic_audio_ops, 0, X1000_CGU_HWDESC(CLK_CGU_I2S)),
++	X1000_CLK_MUX(CLK_CGU_I2S, cgu_i2s, &x1000_i2s_ops, 0, X1000_CGU_HWDESC(CLK_CGU_I2S)),
+ 	X1000_CLK_MUX(CLK_CGU_PCM, cgu_pcm, &ingenic_audio_ops, 0, X1000_CGU_HWDESC(CLK_CGU_PCM)),
+ 
+ 	/*gate*/

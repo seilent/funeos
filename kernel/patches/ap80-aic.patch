@@ -1,0 +1,360 @@
+Subject: ASoC: ingenic: ap80: the X1000 AIC as I2S master to an outside DAC, zeros at start and stop
+
+diff --git a/module_drivers/drivers/dma/ingenic/ingenic_dma.c b/module_drivers/drivers/dma/ingenic/ingenic_dma.c
+--- a/module_drivers/drivers/dma/ingenic/ingenic_dma.c
++++ b/module_drivers/drivers/dma/ingenic/ingenic_dma.c
+@@ -584,7 +584,7 @@ static struct dma_async_tx_descriptor* i
+ 
+ static size_t ingenic_dma_desc_residue(struct ingenic_dma_chan *dmac, struct ingenic_dma_sdesc *sdesc)
+ {
+-	unsigned int residue = 0, shift, pass = 0;
++	unsigned int residue = 0, shift, len, pass = 0;
+ 	unsigned int i;
+ 	bool dsa = false;
+ 	dma_addr_t start, end, compare;
+@@ -599,12 +599,13 @@ static size_t ingenic_dma_desc_residue(s
+ 	for (i = 0; i < sdesc->nb_desc; i++) {
+ 		start = dsa ? sdesc->hw_desc[i]->dsa : sdesc->hw_desc[i]->dta;
+ 		shift = get_current_tsz(sdesc->hw_desc[i]->dcm);
+-		end = start + (sdesc->hw_desc[i]->dtc << shift);
++		len = (sdesc->hw_desc[i]->dtc & DTC_TC_MSK) << shift;
++		end = start + len;
+ 		if (start <= compare && end > compare) {
+ 			pass += (compare - start);
+ 			break;
+ 		} else {
+-			pass += sdesc->hw_desc[i]->dtc << shift;
++			pass += len;
+ 		}
+ 	}
+ 
+@@ -814,8 +815,12 @@ static int ingenic_dma_terminate_all(str
+ 				if(dmac->sdesc->cyclic) {
+ 				/* direct disable dma transfer. */
+ 					writel(0, dmac->iomem + CH_DCS);
++					if (dmac->vc.cyclic == &dmac->sdesc->vd)
++						dmac->vc.cyclic = NULL;
+ 					ingenic_dma_free_swdesc(&dmac->sdesc->vd);
+ 					dmac->sdesc = NULL;
++					if (IS_ENABLED(CONFIG_SOC_X1000))
++						ret = 0;
+ 				}
+ 			}
+ 		} else if (readl(dmac->iomem + CH_DRT) != INGENIC_DMA_REQ_AUTO_TX) {
+diff --git a/module_drivers/sound/soc/ingenic/Kconfig b/module_drivers/sound/soc/ingenic/Kconfig
+--- a/module_drivers/sound/soc/ingenic/Kconfig
++++ b/module_drivers/sound/soc/ingenic/Kconfig
+@@ -24,7 +24,7 @@ choice
+ 	depends on SND_ASOC_INGENIC
+ config SND_ASOC_INGENIC_AS_V1
+ 	bool "AudioSystem Version 1 For Ingenic SOCs"
+-	depends on SOC_X1600 || SOC_X2500 || SOC_X2600
++	depends on SOC_X1000 || SOC_X1600 || SOC_X2500 || SOC_X2600
+ 	help
+ 		Audio System Verison 1 for SOC X1000, X1600, X2500, X2600.
+ 
+@@ -241,6 +241,13 @@ config SND_ASOC_INGENIC_HALLEY2_SPDIF
+ 	select SND_ASOC_INGENIC_DUMP_CODEC
+ 	select SND_ASOC_INGENIC_X1000_BOARD
+ 	select SND_ASOC_INGENIC_AIC_SPDIF
++
++config SND_ASOC_INGENIC_AP80
++	bool "Audio support for the Hidizs AP80 with the ES9218P"
++	depends on I2C=y
++	select SND_ASOC_PDMA
++	select SND_ASOC_INGENIC_AIC_I2S
++	select SND_SOC_ES9218
+ endchoice
+ 
+ #choice
+diff --git a/module_drivers/sound/soc/ingenic/as-v1/asoc-aic.c b/module_drivers/sound/soc/ingenic/as-v1/asoc-aic.c
+--- a/module_drivers/sound/soc/ingenic/as-v1/asoc-aic.c
++++ b/module_drivers/sound/soc/ingenic/as-v1/asoc-aic.c
+@@ -93,6 +93,8 @@ int aic_set_rate(struct device *aic, uns
+ 				ret = clk_set_rate(ingenic_aic->clk_t, freq);
+ 				clk_prepare_enable(ingenic_aic->clk_t);
+ 			}
++			if (ret)
++				return ret;
+ 			ingenic_aic->rate_t = clk_get_rate(ingenic_aic->clk_t);
+ 		}
+ 		clk_rate = ingenic_aic->rate_t;
+@@ -198,12 +200,29 @@ static irqreturn_t ingenic_aic_irq_handl
+ extern int ingenic_dma_pcm_register(struct device *dev,  const struct snd_dmaengine_pcm_config *config);
+ extern void ingenic_dma_pcm_unregister(struct device *dev);
+ 
++static const struct snd_pcm_hardware ap80_pcm_hardware = {
++	.info = SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_MMAP_VALID | SNDRV_PCM_INFO_INTERLEAVED |
++		SNDRV_PCM_INFO_BLOCK_TRANSFER,
++	.formats = SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S24_LE,
++	.buffer_bytes_max = 256 * 1024,
++	.period_bytes_min = 4 * 1024,
++	.period_bytes_max = 64 * 1024,
++	.periods_min = 4,
++	.periods_max = 64,
++};
++
++static const struct snd_dmaengine_pcm_config ap80_pcm_config = {
++	.pcm_hardware = &ap80_pcm_hardware,
++	.prealloc_buffer_size = 256 * 1024,
++};
++
+ static int ingenic_aic_probe(struct platform_device *pdev)
+ {
+ 	struct ingenic_aic *ingenic_aic;
+ 	const struct of_device_id *match;
+ 	struct resource *res = NULL;
+ 	struct device_node *subdev_node = NULL;
++	const struct snd_dmaengine_pcm_config *config = NULL;
+ 	int ret, nr_child, i = 0;
+ 
+ 	nr_child = of_get_child_count(pdev->dev.of_node);
+@@ -274,6 +293,7 @@ static int ingenic_aic_probe(struct plat
+ 	spin_lock_init(&ingenic_aic->mode_lock);
+ 
+ 	ingenic_aic->irqno = platform_get_irq(pdev, 0);
++	ret = ingenic_aic->irqno;
+ 	if (ingenic_aic->irqno >= 0)
+ 		ret = devm_request_threaded_irq(&pdev->dev, ingenic_aic->irqno,
+ 				ingenic_aic_irq_handler, ingenic_aic_irq_thread,
+@@ -283,10 +303,13 @@ static int ingenic_aic_probe(struct plat
+ 
+ 	platform_set_drvdata(pdev, (void *)ingenic_aic);
+ 
++	i = 0;
+ 	for_each_child_of_node(pdev->dev.of_node, subdev_node)
+ 		ingenic_aic->psubdev[i++] = of_platform_device_create(subdev_node, NULL, &pdev->dev);
+ 
+-	ret = ingenic_dma_pcm_register(&pdev->dev, NULL);
++	if (of_device_is_compatible(pdev->dev.of_node, "hidizs,ap80-aic"))
++		config = &ap80_pcm_config;
++	ret = ingenic_dma_pcm_register(&pdev->dev, config);
+ 	if (ret) {
+ 		int i;
+ 		for (i = 0; i < ingenic_aic->subdevs; i++)
+@@ -381,6 +404,13 @@ static const struct ingenic_aic_priv com
+ 	{},
+ };
+ 
++static const struct ingenic_aic_priv ap80_priv_data[] = {
++	{ .clk_mode = AIC_CLOCK_GATE, .clk_name = "gate_aic", .is_bus_clk = true },
++	{ .clk_mode = AIC_CLOCK_CE,   .clk_name = "cgu_i2s" },
++	{ .clk_mode = AIC_CLOCK_DIV,  .clk_name = "cgu_i2s", .stream_mode = AIC_STREAM_PLAYBACK },
++	{},
++};
++
+ static const struct ingenic_aic_priv x1600_priv_data[] = {
+ 	{ .clk_mode = AIC_CLOCK_GATE, .clk_name = "gate_audio", .is_bus_clk = true },
+ 	{ .clk_mode = AIC_CLOCK_GATE, .clk_name = "gate_i2s0t", .is_bus_clk = false },
+@@ -414,6 +444,7 @@ static const struct ingenic_aic_priv x26
+ 
+ static const struct of_device_id aic_dt_match[] = {
+ 	{ .compatible = "ingenic,aic", .data = (void *)common_priv_data },
++	{ .compatible = "hidizs,ap80-aic", .data = (void *)ap80_priv_data },
+ 	{ .compatible = "ingenic,x1600-aic", .data = (void *)x1600_priv_data },
+ 	{ .compatible = "ingenic,x2500-aic", .data = (void *)x2500_priv_data },
+ 	{ .compatible = "ingenic,x2600-aic", .data = (void *)x2600_priv_data },
+diff --git a/module_drivers/sound/soc/ingenic/as-v1/asoc-dma.c b/module_drivers/sound/soc/ingenic/as-v1/asoc-dma.c
+--- a/module_drivers/sound/soc/ingenic/as-v1/asoc-dma.c
++++ b/module_drivers/sound/soc/ingenic/as-v1/asoc-dma.c
+@@ -590,7 +590,7 @@ static int ingenic_pcm_close(struct snd_
+ 
+ 	DMA_DEBUG_MSG("%s enter\n", __func__);
+ 
+-	BUG_ON(atomic_read(&prtd->wait_stopdma));
++	WARN_ON(atomic_read(&prtd->wait_stopdma));
+ 	flush_delayed_work(&prtd->stopdma_delayed_work);
+ 
+ 	ingenic_pcm_close_debug_file(substream);
+diff --git a/module_drivers/sound/soc/ingenic/as-v1/asoc-i2s.c b/module_drivers/sound/soc/ingenic/as-v1/asoc-i2s.c
+--- a/module_drivers/sound/soc/ingenic/as-v1/asoc-i2s.c
++++ b/module_drivers/sound/soc/ingenic/as-v1/asoc-i2s.c
+@@ -43,6 +43,7 @@ struct ingenic_i2s_priv {
+ 	bool have_share_clk;
+ 	bool init_clk_direction;
+ 	bool ctrl_record_channel;
++	bool ecodec_only;
+ };
+ 
+ struct ingenic_i2s {
+@@ -62,6 +63,8 @@ struct ingenic_i2s {
+ #define I2S_RFIFO_DEPTH 32
+ #define I2S_TFIFO_DEPTH 64
+ #define TX_FIFO_LEVEL 16
++#define I2S_FLUSH_US 1000
++#define I2S_ZEROS_US 10000
+ 
+ static const struct ingenic_i2s_priv common_priv_data[];
+ static const struct of_device_id i2s_dt_match[];
+@@ -132,6 +135,11 @@ static int ingenic_set_clkdiv(struct snd
+ 
+ 	I2S_DEBUG_MSG("enter %s div_id %d div %d\n", __func__, div_id, div);
+ 
++	if (ingenic_i2s->priv->ecodec_only) {
++		__i2s_set_dv(aic, div);
++		return 0;
++	}
++
+ 	if (ingenic_i2s->priv->have_share_clk) {
+ 		if (div_id & INGENIC_I2S_PLAYBACK) {
+ 			__i2s_set_dv(aic, div);
+@@ -158,6 +166,7 @@ static int ingenic_set_sysclk(struct snd
+ {
+ 	struct ingenic_i2s *ingenic_i2s = dev_get_drvdata(dai->dev);
+ 	struct device *aic = ingenic_i2s->aic;
++	int ret;
+ 
+ 	I2S_DEBUG_MSG("enter %s clk_id %d req %d clk dir %d\n", __func__,
+ 				  clk_id, freq, dir);
+@@ -173,7 +182,9 @@ static int ingenic_set_sysclk(struct snd
+ 	}
+ 
+ 	if (clk_id & INGENIC_I2S_PLAYBACK) {
+-		aic_set_rate(aic, freq, STREAM_PLAY);
++		ret = aic_set_rate(aic, freq, STREAM_PLAY);
++		if (ret < 0 && ingenic_i2s->priv->ecodec_only)
++			return ret;
+ 	} else if (clk_id & INGENIC_I2S_CAPTURE) {
+ 		if (ingenic_i2s->priv->have_share_clk) {
+ #ifdef CONFIG_SND_ASOC_INGENIC_SHARE_CLK
+@@ -217,7 +228,10 @@ static int ingenic_i2s_startup(struct sn
+ 
+ 	if (!ingenic_i2s->i2s_mode) {
+ 		__aic_select_i2s(aic);
+-		__i2s_play_lastsample(aic);
++		if (ingenic_i2s->priv->ecodec_only)
++			__i2s_play_zero(aic);
++		else
++			__i2s_play_lastsample(aic);
+ 
+ 		if (ingenic_i2s->priv->have_share_clk) {
+ #ifdef CONFIG_SND_ASOC_INGENIC_SHARE_CLK
+@@ -309,6 +323,51 @@ static int ingenic_i2s_hw_params(struct
+ 	return 0;
+ }
+ 
++static int ingenic_i2s_flush(struct device *aic)
++{
++	int us;
++
++	__aic_flush_txfifo(aic);
++	for (us = 0; __aic_read_tfl(aic); us++) {
++		if (us == I2S_FLUSH_US)
++			return -EIO;
++		udelay(1);
++	}
++	return 0;
++}
++
++static int ingenic_i2s_start_zeros(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
++{
++	struct ingenic_i2s *ingenic_i2s = dev_get_drvdata(dai->dev);
++	struct device *aic = ingenic_i2s->aic;
++	int words = snd_pcm_format_width(substream->runtime->format) == 16 ? 16 : 24;
++	int us, ret;
++
++	__i2s_disable_transmit_dma(aic);
++	__i2s_disable_replay(aic);
++	ret = ingenic_i2s_flush(aic);
++	if (ret) {
++		dev_err(dai->dev, "start: the fifo does not empty\n");
++		return ret;
++	}
++
++	while (words--)
++		__aic_write_txfifo(aic, 0);
++	__aic_clear_tur(aic);
++	__i2s_enable_replay(aic);
++	for (us = 0; !__aic_test_tur(aic); us++) {
++		if (us == I2S_ZEROS_US) {
++			__i2s_disable_replay(aic);
++			dev_err(dai->dev, "start: no frame clock\n");
++			return -EIO;
++		}
++		udelay(1);
++	}
++	__i2s_enable_transmit_dma(aic);
++	__aic_clear_tur(aic);
++	return 0;
++}
++
+ static void ingenic_i2s_start_substream(struct snd_pcm_substream *substream,
+ 		struct snd_soc_dai *dai)
+ {
+@@ -370,6 +429,8 @@ static void ingenic_i2s_stop_substream(s
+ 		if (__i2s_transmit_dma_is_enable(aic))
+ 			__i2s_disable_transmit_dma(aic);
+ 		__i2s_disable_replay(aic);
++		if (ingenic_i2s->priv->ecodec_only && ingenic_i2s_flush(aic))
++			dev_err(dai->dev, "stop: the fifo does not empty\n");
+ 	} else {
+ 		if (ingenic_i2s_debug) __aic_dis_ror_int(aic);
+ 		if (__i2s_receive_dma_is_enable(aic))
+@@ -382,6 +443,7 @@ static void ingenic_i2s_stop_substream(s
+ static int ingenic_i2s_trigger(struct snd_pcm_substream *substream, int cmd, struct snd_soc_dai *dai)
+ {
+ 	struct ingenic_pcm_runtime_data *prtd = substream_to_prtd(substream);
++	struct ingenic_i2s *ingenic_i2s = dev_get_drvdata(dai->dev);
+ 
+ 	I2S_DEBUG_MSG("enter %s, substream = %s cmd = %d\n",  __func__,
+ 				  (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) ? "playback" : "capture",
+@@ -395,6 +457,8 @@ static int ingenic_i2s_trigger(struct sn
+ 			return -EPIPE;
+ 		I2S_DEBUG_MSG("i2s start\n");
+ 
++		if (ingenic_i2s->priv->ecodec_only)
++			return ingenic_i2s_start_zeros(substream, dai);
+ 
+ 		ingenic_i2s_start_substream(substream, dai);
+ 		break;
+@@ -422,7 +486,7 @@ static void ingenic_i2s_shutdown(struct
+ 				  (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) ? "playback" : "capture");
+ 
+ 	work_mode = aic_set_work_mode(ingenic_i2s->aic, work_mode, false);
+-	BUG_ON((work_mode != AIC_NO_MODE));
++	WARN_ON(work_mode != AIC_NO_MODE);
+ 
+ 	ingenic_i2s_stop_substream(substream, dai);
+ 
+@@ -483,7 +547,8 @@ static int ingenic_i2s_probe(struct snd_
+ 	__aic_enable_rec_exen(aic);
+ #endif
+ 
+-	__aic_enable(aic);
++	if (!ingenic_i2s->priv->ecodec_only)
++		__aic_enable(aic);
+ 	aic_clk_ctrl(aic, false);
+ 	return 0;
+ }
+@@ -587,6 +652,8 @@ static int ingenic_i2s_platfrom_probe(st
+ 	ingenic_i2s->dai_driver.playback.channels_min = 1;
+ 	ingenic_i2s->dai_driver.playback.channels_max = 2;
+ 	ingenic_i2s->dai_driver.playback.rates = SNDRV_PCM_RATE_8000_192000;
++	if (ingenic_i2s->priv->ecodec_only)
++		ingenic_i2s->dai_driver.playback.rates |= SNDRV_PCM_RATE_352800 | SNDRV_PCM_RATE_384000;
+ 	ingenic_i2s->dai_driver.playback.formats = INGENIC_I2S_FORMATS;
+ 	ingenic_i2s->dai_driver.capture.channels_min = 1;
+ 	ingenic_i2s->dai_driver.capture.channels_max = 2;
+@@ -619,6 +686,14 @@ static const struct ingenic_i2s_priv com
+ 	},
+ };
+ 
++static const struct ingenic_i2s_priv ap80_priv_data[] = {
++	{
++		.ctrl_sysclk_output = true,
++		.have_internal_codec = true,
++		.ecodec_only = true,
++	},
++};
++
+ static const struct ingenic_i2s_priv x1600_priv_data[] = {
+ 	{
+ 		.ctrl_sysclk_output = false,
+@@ -654,6 +729,7 @@ static const struct ingenic_i2s_priv x26
+ 
+ static const struct of_device_id i2s_dt_match[] = {
+ 	{ .compatible = "ingenic,i2s", .data = (void *)common_priv_data },
++	{ .compatible = "hidizs,ap80-i2s", .data = (void *)ap80_priv_data },
+ 	{ .compatible = "ingenic,x1600-i2s", .data = (void *)x1600_priv_data },
+ 	{ .compatible = "ingenic,x2500-i2s", .data = (void *)x2500_priv_data },
+ 	{ .compatible = "ingenic,x2600-i2s", .data = (void *)x2600_priv_data },

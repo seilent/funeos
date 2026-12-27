@@ -37,6 +37,9 @@ patches=(
     ap80-pwm.patch
     ap80-ring.patch
     ap80-touch.patch
+    ap80-i2sclk.patch
+    ap80-aic.patch
+    ap80-es9218.patch
 )
 frags=(base ${dev:+"$dev"})
 level=m2

@@ -1343,7 +1343,7 @@ compile() {
         "$ob"/sys_{bootscreen,bootscreen_a105,ext4}.cpp.o "$ob"/zlib_*.o \
         "$ob"/sys_{cardlayout,cardparts,fat,fatdir,fatid}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
     local wrk=()
-    [[ ${pred[rk]} == 1 ]] && wrk=("$ob/sys_rkupdate.cpp.o")
+    [[ ${pred[rk]} == 1 ]] && wrk=("$ob/sys_rkupdate.cpp.o") || wrk=("$ob"/sys_{bootscreen,bootscreen_a345}.cpp.o "$ob"/zlib_*.o)
     [[ ${pred[bcb]} == 1 && ${pred[ab]} == 0 ]] && pool binary "$dir/funeos-writer" "$cxx" "$@" "$ob/tools_writer.cpp.o" \
         "$ob"/sys_{abdata,avb,partro}.cpp.o "$ob"/{lib_util,bt_spawn}.cpp.o "$ob"/sys_{a105update,a105upt,upttext}.cpp.o \
         "$ob"/sys_{cardlayout,cardparts,fat,fatdir,fatid}.cpp.o "${wrk[@]}" "${sobj0[@]}" "${mobj0[@]}" \

@@ -216,8 +216,9 @@ lib sys/avb.cpp bcb
 lib sys/boottarget.cpp ab
 lib sys/gpt.cpp ab
 lib sys/setup.cpp ab
-lib sys/bootscreen.cpp ab
+lib sys/bootscreen.cpp bcb&!rk
 lib sys/bootscreen_a105.cpp ab
+lib sys/bootscreen_a345.cpp bcb&!ab&!rk
 lib sys/a105upt.cpp bcb|initupt
 lib sys/upttext.cpp bcb|initupt
 lib sys/initupt.cpp initupt

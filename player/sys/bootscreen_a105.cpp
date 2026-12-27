@@ -216,7 +216,7 @@ std::string node(const ScreenIo& s) { return block_path("boot_logo", s.sys_block
 
 }
 
-const ScreenBoard kScreenBoard = {"boot_logo", "sony", "Sony's", "/data/funeos", kPartBytes, kFileMax, true,
+const ScreenBoard kScreenBoard = {"boot_logo", "sony", "Sony's", "/data/funeos", kPartBytes, kFileMax, ScreenOrder::HeadLast,
                                   node, place, raw_both, art, facts};
 
 }

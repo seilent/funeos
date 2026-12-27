@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "abdata.h"
@@ -11,7 +12,8 @@ namespace fd {
 constexpr const char* kScreenArt = "/etc/funeos/bootscreen.bmp.gz";
 
 enum class ScreenPicture : uint8_t { Unread, Unlike, Stock, Copying, Fune, Partial, Bare, Damaged };
-enum class ScreenEnd : uint8_t { Done = 0, Refused = 2, Kept = 3, PictureUnproven = 4 };
+enum class ScreenOrder : uint8_t { Whole, HeadLast };
+enum class ScreenEnd : uint8_t { Done = 0, Refused = 2, Kept = 3, PictureUnproven = 4, LowBattery = 5 };
 
 struct ScreenIo {
     MiscIo io;
@@ -21,19 +23,21 @@ struct ScreenIo {
 };
 
 struct ScreenPlace {
-    size_t file = 0, size = 0, bytes = 0, copy = 0;
+    size_t file = 0, size = 0, bytes = 0, copy = 0, after = 0;
     bool stock = false, copied = false;
 };
 
 struct ScreenBoard {
     const char *part, *word, *whose, *data;
     size_t bytes, room;
-    bool head_last;
+    ScreenOrder order;
     std::string (*node)(const ScreenIo& s);
     bool (*place)(const std::vector<uint8_t>& part, ScreenPlace& out);
     bool (*spare)(const ScreenIo& s);
     std::vector<uint8_t> (*art)();
     std::vector<std::string> (*facts)(const ScreenIo& s, const std::vector<uint8_t>& part, const ScreenPlace& at);
+    std::string_view stop = {};
+    bool (*unpacks)(const std::vector<uint8_t>& part, const std::vector<uint8_t>& file) = nullptr;
 };
 
 extern const ScreenBoard kScreenBoard;

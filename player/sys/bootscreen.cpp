@@ -47,11 +47,11 @@ public:
 
     bool put(size_t at, const uint8_t* p, size_t n)
     {
+        memcpy(want.data() + at, p, n);
         uint8_t* b = (uint8_t*)aligned_alloc(kDirectAlign, (n + kDirectAlign - 1) / kDirectAlign * kDirectAlign);
         if (!b)
             return false;
         memcpy(b, p, n);
-        memcpy(want.data() + at, b, n);
         size_t done = 0;
         while (done < n) {
             ssize_t w = io_.write(fd_, b + done, n - done, (off_t)(at + done));
@@ -65,20 +65,29 @@ public:
         return done == n && io_.sync(fd_) == 0;
     }
 
-    bool same() const
+    bool same(size_t at = 0, size_t n = kBoard.bytes) const
     {
         std::vector<uint8_t> have;
-        return screen_read(dev_, kBoard.bytes, have, io_) && have == want;
+        return screen_read(dev_, kBoard.bytes, have, io_) && !memcmp(have.data() + at, want.data() + at, n);
+    }
+
+    bool stop(size_t at)
+    {
+        std::vector<uint8_t> head(kBoard.stop.begin(), kBoard.stop.end());
+        head.resize(kSector, 0);
+        for (int i = 0; i < kTries; i++)
+            if (put(at, head.data(), kSector) && same(at, kSector))
+                return true;
+        return false;
     }
 
     bool put_file(const ScreenPlace& p, const std::vector<uint8_t>& gz)
     {
         std::vector<uint8_t> file = gz;
-        const std::vector<uint8_t> zero(kSector, 0);
         file.resize(p.bytes, 0);
-        if (!kBoard.head_last)
+        if (kBoard.order == ScreenOrder::Whole)
             return put(p.file, file.data(), p.bytes) && same();
-        return put(p.file, zero.data(), kSector) && put(p.file + kSector, file.data() + kSector, p.bytes - kSector) &&
+        return stop(p.file) && put(p.file + kSector, file.data() + kSector, p.bytes - kSector) && same() &&
                put(p.file, file.data(), kSector) && same();
     }
 
@@ -111,6 +120,13 @@ bool put_all(Part& part, size_t at, const std::vector<uint8_t>& bytes)
     return false;
 }
 
+std::vector<uint8_t> fune_file(const std::vector<uint8_t>& part, const std::vector<uint8_t>& art, const ScreenPlace& at)
+{
+    std::vector<uint8_t> file = cut(part, {at.file, at.bytes});
+    std::fill(std::copy(art.begin(), art.end(), file.begin()), file.end() - (long)at.after, 0);
+    return file;
+}
+
 std::string whose(const char* text)
 {
     std::string s = text;
@@ -122,16 +138,16 @@ bool spare(const ScreenIo& s) { return kBoard.spare && kBoard.spare(s); }
 
 ScreenEnd draw_stock(const ScreenIo& s, Part& part, const ScreenPlace& at)
 {
-    const std::vector<uint8_t> stock = cut(part.want, {at.copy, at.bytes}), zero(kSector, 0);
+    const std::vector<uint8_t> stock = cut(part.want, {at.copy, at.bytes});
     for (int i = 0; i < 2; i++)
         if (part.put_file(at, stock))
             return ScreenEnd::Done;
-    if (!kBoard.head_last) {
+    if (kBoard.order != ScreenOrder::HeadLast) {
         tell(s, "picture not proven");
         return ScreenEnd::PictureUnproven;
     }
-    bool head = part.put(at.file, zero.data(), kSector);
-    tell(s, std::string("picture not proven, its first sector ") + (head ? "zeroed" : "not written"));
+    bool head = part.stop(at.file);
+    tell(s, std::string("picture not proven, its first sector ") + (head ? "cleared" : "not cleared"));
     return ScreenEnd::PictureUnproven;
 }
 
@@ -151,6 +167,10 @@ ScreenEnd fune_picture(const ScreenIo& s, Part& part, const ScreenPlace& at)
         tell(s, "picture refused, no fune picture that fits in this image");
         return ScreenEnd::Refused;
     }
+    if (kBoard.unpacks && !kBoard.unpacks(part.want, fune_file(part.want, s.art, at))) {
+        tell(s, "picture refused, the fune picture does not unpack");
+        return ScreenEnd::Refused;
+    }
     if (at.stock) {
         std::vector<uint8_t> stock = cut(part.want, {at.file, at.bytes});
         stock.resize(kBoard.room, 0);
@@ -160,12 +180,12 @@ ScreenEnd fune_picture(const ScreenIo& s, Part& part, const ScreenPlace& at)
             return ScreenEnd::Kept;
         }
     }
-    if (part.put_file(at, s.art)) {
+    if (part.put_file(at, fune_file(part.want, s.art, at))) {
         tell(s, "picture fune written");
         return ScreenEnd::Done;
     }
     if (bare) {
-        bool head = put_all(part, at.file, std::vector<uint8_t>(kSector, 0));
+        bool head = part.stop(at.file) || part.same(at.file, kSector);
         tell(s, head ? "picture kept, the fune one did not read back" : whose("picture not proven, no copy of %"));
         return head ? ScreenEnd::Kept : ScreenEnd::PictureUnproven;
     }
@@ -292,8 +312,7 @@ ScreenPicture screen_picture(const std::vector<uint8_t>& part, const std::vector
     const uint8_t* file = part.data() + at.file;
     if (at.stock)
         return screen_blank(part.data() + at.copy, kBoard.room) ? P::Stock : P::Copying;
-    if (!art.empty() && art.size() <= at.size && memcmp(file, art.data(), art.size()) == 0 &&
-        screen_blank(file + art.size(), at.bytes - art.size()))
+    if (!art.empty() && art.size() <= at.size && cut(part, {at.file, at.bytes}) == fune_file(part, art, at))
         return P::Fune;
     return at.copied ? P::Partial : screen_blank(file, kSector) ? P::Bare : P::Damaged;
 }

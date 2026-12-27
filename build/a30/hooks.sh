@@ -284,6 +284,8 @@ hook_kernel() {
                 add 644 "$km/modules/$f" "lib/modules/$f" kmod
             done
             echo "$b" | text 644 etc/funeos/board
+            [[ $b == a30 ]] && s=a30 || s=a50
+            add 644 "$repo/build/a30/bootscreen-$s.z" etc/funeos/bootscreen.z a30
             [[ $devroot == 0 ]] || echo funeos-devroot-image | text 644 etc/funeos/devroot
             hook_kernel writer
             add 644 "$dir/recovery.img" usr/libexec/funeos-writer/recovery.img build
@@ -532,6 +534,9 @@ hook_verify_extra() {
     [[ -f $t/rn/etc/funeos/writer && ! -L $t/rn/etc/funeos/writer &&
         $(cat "$t/rn/etc/funeos/writer") == "$(sha256sum < "$f" | cut -c1-64)" ]] ||
         die "etc/funeos/writer in the image is not the sha256 of usr/libexec/funeos-writer/recovery.img"
+    [[ $b == a30 ]] && l=a30 n=6025 || l=a50 n=13508
+    cmp -s "$t/rn/etc/funeos/bootscreen.z" "$repo/build/a30/bootscreen-$l.z" && (($(stat -c %s "$repo/build/a30/bootscreen-$l.z") <= n)) ||
+        die "etc/funeos/bootscreen.z is not build/a30/bootscreen-$l.z of at most $n bytes"
     l=$(sed -n 's/^trait kCodecLoader "\(.*\)"$/\1/p' "$repo/player/board/values-a30.txt")
     [[ $l == /etc/funeos/* && -f $t/rn$l && ! -L $t/rn$l && ! -s $t/rn$l ]] &&
         cmp -s "$t/rn$l" "$repo/build/a30/rootfs$l" || die "the a30 kCodecLoader mark ${l:-unread} is not an empty file of the a30 overlay in the image"

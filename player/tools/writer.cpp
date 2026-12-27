@@ -21,6 +21,7 @@
 #include "../sys/a105update.h"
 #include "../sys/a105upt.h"
 #include "../sys/battery.h"
+#include "../sys/bootscreen.h"
 #include "../sys/update.h"
 
 namespace {
@@ -38,7 +39,7 @@ static_assert(fd::kWriterIface == 1 && fd::kRecVersion == 1);
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-writer run|early%s\n", kRk ? "" : "|once|sony-back");
+    fprintf(stderr, "usage: funeos-writer run|early%s\n", kRk ? "" : "|once|sony-back|bootscreen show|fune|stock");
     return 64;
 }
 
@@ -122,6 +123,32 @@ bool pressed(const std::vector<int>& fds)
         while (read(f, &ev, sizeof ev) == (ssize_t)sizeof ev)
             hit = hit || (ev.type == EV_KEY && ev.code == fd::board::kKeyPower && ev.value == 1);
     return hit;
+}
+
+int capacity()
+{
+    std::string t = line_of(std::string(fd::board::kBatterySupply) + "/capacity");
+    return t.empty() ? -1 : atoi(t.c_str());
+}
+
+bool charger()
+{
+    return fd::ext_power(line_of(fd::board::kAcOnline) == "1", line_of(fd::board::kUsbOnline) == "1", false,
+                         line_of(std::string(fd::board::kBatterySupply) + "/status"));
+}
+
+int bootscreen(const std::string& op)
+{
+    int rc = -1, level = capacity();
+    if constexpr (!kRk) {
+        if ((op == "fune" || op == "stock") && level < fd::update_battery_min() && !charger()) {
+            printf("bootscreen picture untouched, battery %d %%, want %d %% or a charger\n", level,
+                   fd::update_battery_min());
+            return (int)fd::ScreenEnd::LowBattery;
+        }
+        rc = fd::screen_verb(op);
+    }
+    return rc < 0 ? usage() : rc;
 }
 
 int64_t now_ms()
@@ -249,6 +276,8 @@ int main(int argc, char** argv)
         printf("funeos-writer: sony-back: %s\n", w.empty() ? "written and read back" : w.c_str());
         return w.empty() ? 0 : 1;
     }
+    if (argc == 3 && strcmp(argv[1], "bootscreen") == 0)
+        return bootscreen(argv[2]);
     bool once = !kRk && argc == 2 && strcmp(argv[1], "once") == 0;
     if (!once && (argc != 2 || strcmp(argv[1], "run") != 0))
         return usage();
@@ -308,14 +337,8 @@ int main(int argc, char** argv)
             draw(l);
         shown = l;
     };
-    h.capacity = [] {
-        std::string t = line_of(std::string(fd::board::kBatterySupply) + "/capacity");
-        return t.empty() ? -1 : atoi(t.c_str());
-    };
-    h.charger = [] {
-        return fd::ext_power(line_of(fd::board::kAcOnline) == "1", line_of(fd::board::kUsbOnline) == "1", false,
-                             line_of(std::string(fd::board::kBatterySupply) + "/status"));
-    };
+    h.capacity = capacity;
+    h.charger = charger;
     h.power = [&fds] { return pressed(fds); };
     h.now_ms = now_ms;
     h.sleep_ms = [](int ms) { usleep((useconds_t)ms * 1000); };

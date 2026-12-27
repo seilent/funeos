@@ -1112,6 +1112,7 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     rowfoldnone=style:music:1000:0:moves:rowfoldnone:still:accentoff:black:$hold_scheme)
 stylemotion_list+=(npspace=style:np:1000:1:play:pos110:clock:upnext:moves:npspace:still:accentoff:$hold_scheme
     npnext=style:np:1000:1:play:pos110:clock:upnext:moves:npnext:still:accentoff:$hold_scheme
+    npnexttwice=style:np:1000:1:play:pos110:clock:upnext:moves:npnexttwice:still:accentoff:black:$hold_scheme
     npprev=style:np:1000:1:play:pos110:clock:upnext:moves:npprev:still:accentoff:$hold_scheme
     npjump=style:np:1000:1:play:pos110:clock:upnext:moves:npjump:still:accentoff:$hold_scheme
     homejump=style:home:1000:1:play:moves:homejump:still:accentoff:$hold_scheme

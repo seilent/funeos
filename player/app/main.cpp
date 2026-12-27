@@ -1478,6 +1478,11 @@ const std::vector<MotionCase>& motion_cases()
         {"rowfoldnone", 3000, {S::Music, 0}, {motion_press(600, {H::Row, 0}, 600)}},
         {"npspace", 3000, np110, {}},
         {"npnext", 2500, np110, {{600, {}, kRaw, Ev::NextDown}, {680, {}, kRaw, Ev::Next}}},
+        {"npnexttwice", 3000, np110,
+         {{600, {}, kRaw, Ev::NextDown},
+          {680, {}, kRaw, Ev::Next},
+          {850, {}, kRaw, Ev::NextDown},
+          {930, {}, kRaw, Ev::Next}}},
         {"npprev", 3500, np110,
          {{600, {}, kRaw, Ev::NextDown},
           {680, {}, kRaw, Ev::Next},
@@ -19592,7 +19597,8 @@ std::string fonts_dir();
                         "pulltracklong, whose "
                         "songs all run over an hour), from slot 1 but where named, "
                         "their log lines on; npspace: no input, 3000 ms; npnext: Next pressed at 600 "
-                        "and released at 680, 2500 ms; npprev: npnext's keys and Prev pressed at 1800 and released "
+                        "and released at 680, 2500 ms; npnexttwice: npnext's keys and the same again 250 ms later, "
+                        "3000 ms; npprev: npnext's keys and Prev pressed at 1800 and released "
                         "at 1880, 3500 ms; nptap: a tap on up next row 3 at 1000, 2500 ms; npend, from slot 7: "
                         "Next at 600, 1500 and 2400, 3500 ms; npwrap, from slot 7 under Repeat All: Next at 600, "
                         "2000 ms; npone, under Repeat One: no input, 2000 ms; npqueue: Play pressed at 300 and held "

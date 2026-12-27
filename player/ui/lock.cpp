@@ -215,17 +215,34 @@ void LockPage::render(Canvas& c, int64_t now, Rect r, bool sheet)
                 owed = track_ != 0xFFFFFFFFu;
             }
         }
-        c.set_clip(Rect{px(tok::lockTextX), 0, px(tok::canvasW - tok::edge), kPortraitH}.intersect(r));
+        const Rect names{px(tok::lockTextX), 0, px(tok::canvasW - tok::edge), kPortraitH};
+        c.set_clip(names.intersect(r));
         int x64 = to64(tok::lockTextX), room64 = to64(tok::canvasW - tok::edge) - x64;
         constexpr fx title = tok::lockArtY + tok::lockTitleDrop, artist = title + tok::lockArtistPitch;
-        const int base[3] = {px(title), px(artist), px(artist + tok::lockAlbumPitch)};
+        int base[3] = {px(title), px(artist), px(artist + tok::lockAlbumPitch)};
         const TextStyle st[3] = {role::lockTitle.style(), role::lockArtist.style(), role::lockAlbum.style()};
         const std::string* s[3] = {&title_, &artist_, &album_title_};
         const int al[3] = {alpha256(role::lockTitle.alpha), alpha256(role::lockArtist.alpha),
                            alpha256(role::lockAlbum.alpha)};
         for (int i = 0; i < 3; i++)
-            ok = fonts_.draw(c, st[i], one_line(fonts_, st[i], *s[i], room64).c_str(), x64, base[i], kWhite, al[i]) &&
-                 ok;
+            fonts_.run_into(runs_[i], st[i], one_line(fonts_, st[i], *s[i], room64), Dir::Auto);
+        for (int i = 1; i >= 0; i--) {
+            int gap = kPortraitH;
+            if (runs_[i].complete && runs_[i + 1].complete)
+                ok = fonts_.ink_gap(runs_[i], x64, base[i], runs_[i + 1], x64, base[i + 1], names.x0, names.x1, gap) &&
+                     ok;
+            for (int k = 0; k <= i; k++)
+                base[k] -= std::max(0, fx_round(tok::markClearPx) - gap);
+        }
+        int top = 0, bottom = 0;
+        if (runs_[0].complete && fonts_.ink_rows(runs_[0], x64, names.x0, names.x1, top, bottom)) {
+            int foot = px(tok::lockLyricBaseline) + fonts_.descent(lyric_role().style().px),
+                low = std::max(0, foot + fx_round(tok::markClearPx) - base[0] - top);
+            for (int& b : base)
+                b += low;
+        }
+        for (int i = 0; i < 3; i++)
+            ok = fonts_.draw(c, runs_[i], x64, base[i], kWhite, al[i]) && ok;
         if (!sheet) {
             c.set_clip(r);
             ok = lyric_paint(c, lyric_slot(now), 0, 0, lyric_a(now)) && ok;

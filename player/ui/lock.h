@@ -104,6 +104,7 @@ private:
     bool bluetooth_ = false, tile_ = true;
     std::string title_, artist_, album_title_, clock_, clock_drawn_;
     Line line_[2];
+    GlyphRun runs_[3];
     uint32_t line_ver_[2] = {};
     int cur_ = 0;
     int64_t lyric_at_ = -1000000;

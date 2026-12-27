@@ -139,7 +139,7 @@ ui/lock.cpp|px(tok::saverClockBaseline), kWhite, alpha256(role::saverClock.alpha
 ui/lock.cpp|power_band().y0 + px(kNpStatus.height) / 2, 256, kWhite);|1
 ui/lock.cpp|draw_centered(c, glyphs_.glyph("bluetooth", px(tok::lockBtGlyph)), ax + side / 2, ay + side / 2, kWhite,|1
 ui/lock.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
-ui/lock.cpp|ok = fonts_.draw(c, st[i], one_line(fonts_, st[i], *s[i], room64).c_str(), x64, base[i], kWhite, al[i]) &&|1
+ui/lock.cpp|ok = fonts_.draw(c, runs_[i], x64, base[i], kWhite, al[i]) && ok;|1
 ui/lock.cpp|px(tok::lockLyricBaseline) + oy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph("searchRing", gs), cx, cy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph("searchHandle", gs), cx, cy, kWhite, a);|1

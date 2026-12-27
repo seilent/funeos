@@ -1817,7 +1817,7 @@ void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const
     }
     mip_menu(menu, dst, pm, ma, mf, ml, sc, Rect{});
     if (ka > 0 && mark.l0.v)
-        mip_menu(mark, dst, pm, ka, mf, ml, sc, Rect{});
+        mip_menu(mark, dst, pm, ka, mf, ml, sc, dst.rect());
     if (!ring_over && !rb.empty()) {
         prof::Scope ps(prof::MipRing);
         mip_menu(ring, dst, pm, ra, mf, 0, sc, rb);

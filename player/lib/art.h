@@ -125,7 +125,7 @@ std::vector<uint8_t> thumb_encode(const ArtSource& s, int px, const std::vector<
 template <class F, class L> void thumb_image(const void* rot, int px, ImageT<F, L>& out);
 template <class F, class L>
 bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, ImageT<F, L>& out);
-bool thumb_read(const std::string& root, int px, const ArtSource& s, Image& out);
+bool thumb_read(const std::string& root, int px, const ArtSource& s, Image& out, bool* old = nullptr);
 uint64_t art_id(const std::string& path, uint32_t off);
 uint64_t store_art_id(const std::string& path, int64_t mtime, int64_t size);
 
@@ -806,6 +806,11 @@ private:
     bool serve_write(const ArtSource& src, const Job& j, bool fill, bool first, bool ahead);
     void run_write(ThumbWrite& w);
     int write_thumbs(const ArtSource& src, const Thumbs& th, bool skip, const std::atomic<bool>* stop = nullptr);
+    static constexpr size_t kRewriteQueue = 4;
+    bool rewrites(const ArtSource& src);
+    void rewrite_thumb(const ArtSource& src, const Image& img);
+    void put_thumb(const std::string& root, int px, uint64_t id, std::vector<uint8_t> enc, bool area,
+                   bool kept = false);
     bool promote_locked(uint64_t id, int px);
     void visible_locked();
     bool visible_queued_locked() const;

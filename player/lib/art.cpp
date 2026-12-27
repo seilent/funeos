@@ -71,6 +71,7 @@ constexpr int64_t kPngTurnPixels = 2000000;
 constexpr uint64_t kArtBatchBytes = 1u << 20;
 constexpr uint32_t kArtBatchFiles = 64;
 constexpr size_t kThumbHead = 40;
+constexpr size_t thumb_bytes(int px) { return (size_t)px * px * sizeof(Pix); }
 constexpr size_t kSrcBuf = 16 * 1024;
 
 bool area_file(const std::string& path) { return *board::kUserArea && in_dir(board::kUserArea, path); }
@@ -190,7 +191,7 @@ bool thumb_file(const char* name)
     for (int i = 0; i < 16; i++)
         if (!isxdigit((unsigned char)name[i]))
             return false;
-    return strcmp(name + 16, ".raw") == 0;
+    return strcmp(name + 16, ".raw") == 0 || strcmp(name + 16, ".565") == 0;
 }
 
 int64_t mono_ns()
@@ -1887,25 +1888,93 @@ uint64_t store_art_id(const std::string& path, int64_t mtime, int64_t size)
     return hash64(path + "|" + std::to_string(mtime) + "|" + std::to_string(size));
 }
 
-std::string thumb_path(const std::string& root, int px, uint64_t id)
+namespace {
+
+std::string thumb_name(const std::string& root, int px, uint64_t id, const char* ext)
 {
     char name[64];
-    snprintf(name, sizeof name, "/%d/%02x/%016llx.raw", px, (unsigned)(id & 0xFF), (unsigned long long)id);
+    snprintf(name, sizeof name, "/%d/%02x/%016llx.%s", px, (unsigned)(id & 0xFF), (unsigned long long)id, ext);
     return root + name;
+}
+
+bool unlink_thumb(const std::string& root, int px, uint64_t id)
+{
+    bool gone = unlink(thumb_name(root, px, id, "raw").c_str()) == 0;
+    return unlink(thumb_name(root, px, id, "565").c_str()) == 0 || gone;
+}
+
+[[maybe_unused]] bool absent(const std::string& path) { return access(path.c_str(), F_OK) != 0 && errno == ENOENT; }
+
+std::string thumb_held(const std::string& root, int px, uint64_t id)
+{
+    std::string path = thumb_path(root, px, id);
+    return kPix16 && absent(path) ? thumb_name(root, px, id, "raw") : path;
+}
+
+template <class Fill>
+std::vector<uint8_t> thumb_file_of(const char* magic, const ArtSource& s, int px, size_t len, Fill fill)
+{
+    std::vector<uint8_t> b(kThumbHead + len);
+    memcpy(b.data(), magic, 8);
+    put32(b.data() + 8, (uint32_t)px);
+    put32(b.data() + 12, (uint32_t)len);
+    put64(b.data() + 16, s.mtime);
+    put64(b.data() + 24, s.size);
+    fill(b.data() + kThumbHead);
+    put32(b.data() + 32, crc32(b.data() + kThumbHead, len));
+    put32(b.data() + 36, (uint32_t)s.off);
+    return b;
+}
+
+bool thumb_whole(const std::vector<uint8_t>& b, const char* magic, const ArtSource& s, int px, size_t bytes)
+{
+    if (b.size() < kThumbHead || memcmp(b.data(), magic, 8) != 0)
+        return false;
+    uint32_t p, len, crc, off;
+    int64_t mt, sz;
+    memcpy(&p, b.data() + 8, 4);
+    memcpy(&len, b.data() + 12, 4);
+    memcpy(&mt, b.data() + 16, 8);
+    memcpy(&sz, b.data() + 24, 8);
+    memcpy(&crc, b.data() + 32, 4);
+    memcpy(&off, b.data() + 36, 4);
+    return (int)p == px && len == bytes && b.size() == kThumbHead + len && mt == s.mtime && sz == s.size &&
+           off == s.off && crc32(b.data() + kThumbHead, len) == crc;
+}
+
+std::vector<uint8_t> thumb_encode16(const ArtSource& s, const Image& img)
+{
+    size_t len = img.mem.size() * sizeof(Pix);
+    return thumb_file_of(kArtThumb565Magic, s, img.w, len, [&](uint8_t* o) { memcpy(o, img.mem.data(), len); });
+}
+
+[[maybe_unused]] bool thumb_decode16(const std::vector<uint8_t>& b, const ArtSource& s, int px, Image& out)
+{
+    if (!thumb_whole(b, kArtThumb565Magic, s, px, thumb_bytes(px)))
+        return false;
+    out.w = out.h = px;
+    out.mem.reserve(thumb_pixels(px));
+    out.mem.resize((size_t)px * px);
+    memcpy(out.mem.data(), b.data() + kThumbHead, thumb_bytes(px));
+    return true;
+}
+
+}
+
+std::string thumb_path(const std::string& root, int px, uint64_t id)
+{
+    return thumb_name(root, px, id, kPix16 ? "565" : "raw");
 }
 
 std::vector<uint8_t> thumb_encode(const ArtSource& s, int px, const std::vector<uint32_t>& mem)
 {
-    std::vector<uint8_t> b(kThumbHead + mem.size() * 4);
-    memcpy(b.data(), kArtThumbMagic, 8);
-    put32(b.data() + 8, (uint32_t)px);
-    put32(b.data() + 12, (uint32_t)(mem.size() * 4));
-    put64(b.data() + 16, s.mtime);
-    put64(b.data() + 24, s.size);
-    memcpy(b.data() + kThumbHead, mem.data(), mem.size() * 4);
-    put32(b.data() + 32, crc32(b.data() + kThumbHead, mem.size() * 4));
-    put32(b.data() + 36, (uint32_t)s.off);
-    return b;
+    if constexpr (kPix16) {
+        Image img;
+        thumb_image(mem.data(), px, img);
+        return thumb_encode16(s, img);
+    }
+    size_t len = mem.size() * 4;
+    return thumb_file_of(kArtThumbMagic, s, px, len, [&](uint8_t* o) { memcpy(o, mem.data(), len); });
 }
 
 template <class F, class L> void thumb_image(const void* rot, int px, ImageT<F, L>& out)
@@ -1928,18 +1997,7 @@ template <class F, class L> void thumb_image(const void* rot, int px, ImageT<F, 
 template <class F, class L>
 bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, ImageT<F, L>& out)
 {
-    if (b.size() < kThumbHead || memcmp(b.data(), kArtThumbMagic, 8) != 0)
-        return false;
-    uint32_t p, len, crc, off;
-    int64_t mt, sz;
-    memcpy(&p, b.data() + 8, 4);
-    memcpy(&len, b.data() + 12, 4);
-    memcpy(&mt, b.data() + 16, 8);
-    memcpy(&sz, b.data() + 24, 8);
-    memcpy(&crc, b.data() + 32, 4);
-    memcpy(&off, b.data() + 36, 4);
-    if ((int)p != px || len != (uint32_t)px * px * 4 || b.size() != kThumbHead + len || mt != s.mtime ||
-        sz != s.size || off != s.off || crc32(b.data() + kThumbHead, len) != crc)
+    if (!thumb_whole(b, kArtThumbMagic, s, px, (size_t)px * px * 4))
         return false;
     thumb_image(b.data() + kThumbHead, px, out);
     return true;
@@ -1954,7 +2012,7 @@ bool thumb_kept(const std::string& root, int px, const ArtSource& s)
     if (fd < 0)
         return false;
     struct stat st;
-    bool ok = fstat(fd, &st) == 0 && st.st_size == (off_t)(kThumbHead + (size_t)px * px * 4) &&
+    bool ok = fstat(fd, &st) == 0 && st.st_size == (off_t)(kThumbHead + thumb_bytes(px)) &&
               ::pread(fd, b, sizeof b, 0) == (ssize_t)sizeof b;
     ::close(fd);
     uint32_t off;
@@ -1962,7 +2020,8 @@ bool thumb_kept(const std::string& root, int px, const ArtSource& s)
     memcpy(&mt, b + 16, 8);
     memcpy(&sz, b + 24, 8);
     memcpy(&off, b + 36, 4);
-    return ok && memcmp(b, kArtThumbMagic, 8) == 0 && mt == s.mtime && sz == s.size && off == s.off;
+    return ok && memcmp(b, kPix16 ? kArtThumb565Magic : kArtThumbMagic, 8) == 0 && mt == s.mtime && sz == s.size &&
+           off == s.off;
 }
 
 }
@@ -1972,10 +2031,40 @@ template void thumb_image(const void*, int, ImageT<R565, Rows>&);
 template bool thumb_decode(const std::vector<uint8_t>&, const ArtSource&, int, ImageT<X888, Rows>&);
 template bool thumb_decode(const std::vector<uint8_t>&, const ArtSource&, int, ImageT<R565, Rows>&);
 
-bool thumb_read(const std::string& root, int px, const ArtSource& s, Image& out)
+bool thumb_read(const std::string& root, int px, const ArtSource& s, Image& out, bool* old)
 {
     std::vector<uint8_t> b;
-    return read_file(thumb_path(root, px, s.id), b, kThumbHead + (size_t)px * px * 4) && thumb_decode(b, s, px, out);
+    if constexpr (kPix16) {
+        std::string path = thumb_path(root, px, s.id);
+        if (read_file(path, b, kThumbHead + thumb_bytes(px)))
+            return thumb_decode16(b, s, px, out);
+        if (!absent(path))
+            return false;
+    }
+    bool ok = read_file(thumb_name(root, px, s.id, "raw"), b, kThumbHead + (size_t)px * px * 4) &&
+              thumb_decode(b, s, px, out);
+    if (old)
+        *old = kPix16 && ok;
+    return ok;
+}
+
+namespace {
+
+bool thumb_rgb(const std::string& root, int px, const ArtSource& s, std::vector<uint8_t> b, ImageT<X888, Rows>& out)
+{
+    if constexpr (kPix16) {
+        Image kept;
+        if (b.empty() ? !thumb_read(root, px, s, kept) : !thumb_decode16(b, s, px, kept))
+            return false;
+        out.w = out.h = px;
+        out.mem.resize(kept.mem.size());
+        std::transform(kept.mem.begin(), kept.mem.end(), out.mem.begin(), [](Pix p) { return LiveF::unpack(p); });
+        return true;
+    }
+    return (!b.empty() || read_file(thumb_path(root, px, s.id), b, kThumbHead + (size_t)px * px * 4)) &&
+           thumb_decode(b, s, px, out);
+}
+
 }
 
 ArtService::~ArtService() { stop(); }
@@ -5526,11 +5615,9 @@ bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key, bool ev
     bool area = &ix == &st_[1].lrc || &ix == &st_[1].cover;
     if (kind == FetchKind::Cover) {
         uint64_t id = store_art_id(path, mtime, size);
-        for (int px : kThumbSizes) {
-            std::string tp = thumb_path(area ? area_thumbs_ : root_, px, id);
-            if (unlink(tp.c_str()) == 0)
-                fsync_dir(dir_of(tp));
-        }
+        for (int px : kThumbSizes)
+            if (const std::string& at = area ? area_thumbs_ : root_; unlink_thumb(at, px, id))
+                fsync_dir(dir_of(thumb_path(at, px, id)));
         cover_note(key, 0, 0, area);
     }
     if (uint64_t card = kind == FetchKind::Lyrics && log_ && !area ? log_->card() : 0)
@@ -9083,10 +9170,8 @@ bool ArtService::derive_row(const ArtSource& s, const Job& j, bool show, bool ah
     constexpr int from = kThumbSizes[5], to = kThumbSizes[4];
     if (j.px != to)
         return false;
-    std::vector<uint8_t> b;
     ImageT<X888, Rows> big;
-    if (!read_file(thumb_path(thumb_root(s), from, s.id), b, kThumbHead + (size_t)from * from * 4) ||
-        !thumb_decode(b, s, from, big))
+    if (!thumb_rgb(thumb_root(s), from, s, {}, big))
         return false;
     std::vector<uint32_t> acc((size_t)to * to * 3), small((size_t)to * to);
     std::vector<uint16_t> cx(to), cy(to);
@@ -9129,9 +9214,7 @@ bool ArtService::kept_size(const ArtSource& s, const Job& j, bool show, bool ahe
             if (r.id == s.id)
                 b = r.data;
     }
-    if (j.px > from ||
-        (b.empty() && !read_file(thumb_path(thumb_root(s), from, s.id), b, kThumbHead + (size_t)from * from * 4)) ||
-        !thumb_decode(b, s, from, big))
+    if (j.px > from || !thumb_rgb(thumb_root(s), from, s, std::move(b), big))
         return false;
     if (!show)
         return true;
@@ -9225,16 +9308,22 @@ bool ArtService::try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show
     res.preload = j.pre;
     res.path = path;
     const std::string& root = thumb_root(s);
-    if (!thumb_read(root, j.px, s, res.img))
+    bool old = false;
+    if (!thumb_read(root, j.px, s, res.img, &old))
         return false;
+    Image kept;
+    if (old && rewrites(s))
+        kept = res.img;
     if (area_file(s.path))
         thumb_used(thumb_path(root, j.px, s.id));
-    if (!show)
-        return true;
-    if (t0)
-        time_job(hits_, t0, {mono_ns() - t0});
-    res.ok = true;
-    post(std::move(res));
+    if (show) {
+        if (t0)
+            time_job(hits_, t0, {mono_ns() - t0});
+        res.ok = true;
+        post(std::move(res));
+    }
+    if (kept.w)
+        rewrite_thumb(s, kept);
     return true;
 }
 
@@ -9285,7 +9374,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
             photo_side(j.src);
     auto probe = [&](const ArtSource& s) {
         bool page = timed && thumbs && s.kind != ArtKind::None && (!apart_ || area_file(s.path)) &&
-                    paged(thumb_path(thumb_root(s), j.px, s.id));
+                    paged(thumb_held(thumb_root(s), j.px, s.id));
         return page ? ArtPath::Page : ArtPath::Card;
     };
     ArtPath own = probe(j.src), other = probe(j.alt);
@@ -9652,6 +9741,59 @@ void ArtService::run_write(ThumbWrite& w)
                  ms(mono_ns() - t));
 }
 
+bool ArtService::rewrites(const ArtSource& src)
+{
+    if (persist_ && persist_->queued() >= kRewriteQueue)
+        return false;
+    if (area_file(src.path))
+        return true;
+    std::lock_guard<std::mutex> l(mu_);
+    return writable_;
+}
+
+void ArtService::rewrite_thumb(const ArtSource& src, const Image& img)
+{
+    const std::string& root = thumb_root(src);
+    bool area = area_file(src.path);
+    if ((area && !area_room()) || !mkdirs(root + "/tmp"))
+        return;
+    put_thumb(root, img.w, src.id, thumb_encode16(src, img), area);
+    if (!area)
+        batch_turn();
+    log_info("funeos: art %016llx %d px rewritten 16 bit\n", (unsigned long long)src.id, img.w);
+}
+
+void ArtService::put_thumb(const std::string& root, int px, uint64_t id, std::vector<uint8_t> enc, bool area,
+                           bool kept)
+{
+    std::string path = thumb_path(root, px, id);
+    if (!mkdirs(dir_of(path)))
+        return;
+    std::string tmp = root + "/tmp/" + std::to_string(px) + "-" + base_of(path) + ".tmp";
+    if (area)
+        area_bytes_ += enc.size();
+    else
+        batch_.wrote(enc.size());
+    bool hold = persist_ && kept;
+    uint64_t n = 0;
+    if (hold) {
+        std::lock_guard<std::mutex> l(kept_writes_->mu);
+        n = ++kept_writes_->next;
+        kept_writes_->rows.push_back({id, n, enc});
+    }
+    if (persist_)
+        persist_->write(path, std::move(enc), tmp, 0644, WriteForm::Fresh);
+    else
+        write_atomic(path, enc.data(), enc.size(), tmp, 0644, WriteForm::Fresh);
+    if (hold)
+        persist_->call([k = kept_writes_, n] {
+            std::lock_guard<std::mutex> l(k->mu);
+            k->rows.erase(std::remove_if(k->rows.begin(), k->rows.end(),
+                                         [n](const KeptWrites::Row& r) { return r.n == n; }),
+                          k->rows.end());
+        });
+}
+
 int ArtService::write_thumbs(const ArtSource& src, const Thumbs& th, bool skip, const std::atomic<bool>* stop)
 {
     const std::string& root = thumb_root(src);
@@ -9665,33 +9807,10 @@ int ArtService::write_thumbs(const ArtSource& src, const Thumbs& th, bool skip, 
             continue;
         if (stop && stop->load())
             return i;
-        std::string path = thumb_path(root, th.px[i], src.id);
-        if ((skip && !area && access(path.c_str(), F_OK) == 0) || !mkdirs(dir_of(path)))
+        if (skip && !area && access(thumb_path(root, th.px[i], src.id).c_str(), F_OK) == 0)
             continue;
-        std::vector<uint8_t> enc = thumb_encode(src, th.px[i], th.mem[i]);
-        std::string tmp = root + "/tmp/" + std::to_string(th.px[i]) + "-" + base_of(path) + ".tmp";
-        if (area)
-            area_bytes_ += enc.size();
-        else
-            batch_.wrote(enc.size());
-        bool hold = persist_ && src.kept && th.px[i] == kept_from(area);
-        uint64_t n = 0;
-        if (hold) {
-            std::lock_guard<std::mutex> l(kept_writes_->mu);
-            n = ++kept_writes_->next;
-            kept_writes_->rows.push_back({src.id, n, enc});
-        }
-        if (persist_)
-            persist_->write(path, std::move(enc), tmp, 0644, WriteForm::Fresh);
-        else
-            write_atomic(path, enc.data(), enc.size(), tmp, 0644, WriteForm::Fresh);
-        if (hold)
-            persist_->call([k = kept_writes_, n] {
-                std::lock_guard<std::mutex> l(k->mu);
-                k->rows.erase(std::remove_if(k->rows.begin(), k->rows.end(),
-                                             [n](const KeptWrites::Row& r) { return r.n == n; }),
-                              k->rows.end());
-            });
+        put_thumb(root, th.px[i], src.id, thumb_encode(src, th.px[i], th.mem[i]), area,
+                  src.kept && th.px[i] == kept_from(area));
     }
     uint64_t cap = 0;
     if (!area)
@@ -9845,7 +9964,7 @@ void ArtService::area_sweep_step()
         return;
     }
     for (uint32_t n = 0; n < kAreaSweepStep && !w.drop.empty(); n++) {
-        unlink(thumb_path(area_thumbs_, w.drop.back().px, w.drop.back().id).c_str());
+        unlink_thumb(area_thumbs_, w.drop.back().px, w.drop.back().id);
         w.drop.pop_back();
     }
     if (w.drop.empty())

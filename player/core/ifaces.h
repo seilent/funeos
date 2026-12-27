@@ -46,6 +46,7 @@ constexpr int kDataTableVersion = 1;
 constexpr uint64_t kArtBadMagic = 0x31444142454e5546ull;
 constexpr int64_t kArtBadFormat = 2;
 constexpr char kArtThumbMagic[8] = {'F', 'D', 'T', 'H', 'U', 'M', 'B', '1'};
+constexpr char kArtThumb565Magic[8] = {'F', 'D', 'T', 'H', '5', '6', '5', '1'};
 constexpr char kArtInfoMagic[6] = {'F', 'D', 'A', 'R', 'T', '3'};
 constexpr char kArtInfoMagic2[6] = {'F', 'D', 'A', 'R', 'T', '2'};
 constexpr char kArtSrcMagic[6] = {'F', 'D', 'S', 'R', 'C', '1'};
@@ -156,6 +157,7 @@ constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kArtBadMagic),
     FD_IFACE(kArtBadFormat),
     FD_IFACE(kArtThumbMagic),
+    FD_IFACE(kArtThumb565Magic),
     FD_IFACE(kArtInfoMagic),
     FD_IFACE(kArtInfoMagic2),
     FD_IFACE(kArtSrcMagic),

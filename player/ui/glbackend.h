@@ -487,6 +487,21 @@ static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 6 + kGpuP
               "target's one");
 static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
 
+struct GpuPieceSpan {
+    int from = 0, to = 0;
+};
+
+constexpr GpuPieceSpan gpu_piece_span()
+{
+    GpuPieceSpan s;
+    for (int k = kGpuIdKey0; k <= kGpuKeys; k++)
+        if (gpu_key_def(k).piece) {
+            s.from = s.to ? s.from : k - kGpuIdKey0;
+            s.to = k - kGpuIdKey0 + 1;
+        }
+    return s;
+}
+
 constexpr int gpu_piece_rows(int cls)
 {
     int n = 0;
@@ -1349,7 +1364,8 @@ private:
     void warm_rest(const RestTick& tick);
     void warm_waits(const RestTick& tick);
     bool passes(uint16_t id) const { return !pass_ || std::find(pass_, pass_ + pass_n_, id) != pass_ + pass_n_; }
-    void warm_said();
+    bool warm_said();
+    bool own_owed() const;
     int sets_owed(bool landing = true) const;
     void warm_spans();
     void span_ahead(const uint16_t* keys, int n, int64_t cap);

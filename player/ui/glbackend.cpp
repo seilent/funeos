@@ -1458,8 +1458,9 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
 
 int GlBackend::piece_keys(uint16_t layer, int* keys) const
 {
+    constexpr GpuPieceSpan span = gpu_piece_span();
     int n = 0;
-    for (size_t i = 0; layer && i < id_layers_.size() && n < kGlPieces; i++)
+    for (size_t i = (size_t)span.from; layer && i < std::min(id_layers_.size(), (size_t)span.to) && n < kGlPieces; i++)
         if (id_layers_[i] == layer && gpu_key_def(kGpuIdKey0 + (int)i).piece)
             keys[n++] = kGpuIdKey0 + (int)i;
     return n;
@@ -1987,6 +1988,11 @@ bool GlBackend::warm_owed() const
     for (const WarmSet& w : sets_)
         if (set_owed(w))
             return true;
+    return own_owed();
+}
+
+bool GlBackend::own_owed() const
+{
     if constexpr (board::kGlUpSpans > 0)
         return table_.ahead_owed();
     if constexpr (kCopyClasses > 0)
@@ -2262,17 +2268,20 @@ void GlBackend::rest_step(const RestTick& tick)
         shrink();
         warm_spans();
     }
-    if (log_info_on())
-        warm_said();
+    const bool was_open = open_;
+    int owed = log_info_on() ? (int)warm_said() : -1;
     edge_quiet_ = !(tick.input || tick.finger || tick.down || tick.press);
     if (!edge_quiet_)
         edge_end("input");
     if (!tick.pan && !tick.drawing && !tick.press && !tick.pan_wait && !tick.down && !tick.input && !tick.finger &&
         !run_.in_hold) {
-        table_.rest_bands(!sets_owed());
+        if (owed < 0)
+            owed = sets_owed();
+        table_.rest_bands(!owed);
         rest_post(0, 0, 0);
     }
-    if (owed_from_ >= 0 && !warm_owed()) {
+    auto due = [&] { return owed == 0 && was_open && !p_->gpu_off() ? own_owed() : warm_owed(); };
+    if (owed_from_ >= 0 && !due()) {
         int64_t now = prof::mono_ns();
         log_info("funeos: gl warm owed done at %lld ms, %lld ms after the first frame, own copies %d at rest and %d "
                  "forced, %d left\n",
@@ -2280,7 +2289,7 @@ void GlBackend::rest_step(const RestTick& tick)
                  table_.owed_forced(), table_.owed_left());
         owed_from_ = -1;
     }
-    if (tick.pan || !p_ || p_->gpu_off() || !open() || !warm_owed())
+    if (tick.pan || !p_ || p_->gpu_off() || !open() || !due())
         return;
     uint16_t hl = held_.t == (uint8_t)Try::Stale ? held_.stale_layer : held_.miss.layer;
     bool own = run_.path == GpuPath::None && held_key() != 0 && in_sets(hl),
@@ -2373,11 +2382,13 @@ void GlBackend::warm_rest(const RestTick& tick)
     rest_gate_ = gate;
 }
 
-void GlBackend::warm_said()
+bool GlBackend::warm_said()
 {
     int64_t now = prof::mono_ns();
+    bool any = false;
     for (WarmSet& w : sets_) {
         bool owed = set_owed(w);
+        any = any || owed;
         if (owed && w.whole) {
             w.whole = false;
             w.named = now;
@@ -2386,6 +2397,7 @@ void GlBackend::warm_said()
             log_info("funeos: gl warm done %s: %.1f ms\n", kWarmByName[(int)w.by], (now - w.named) / 1e6);
         }
     }
+    return any;
 }
 
 void GlBackend::warm_spans()

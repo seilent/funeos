@@ -5215,6 +5215,9 @@ private:
     void gpu_cpu_tick();
     Rect pan_watermark(fx t);
     int mark_alpha(fx t) const;
+    mutable Rect name_mark_;
+    mutable int name_wb_ = 0;
+    mutable uint32_t name_faces_ = 0;
     Rect watermark_rect() const;
     static Rect watermark_rect_at(Fonts& fonts, int baseline_px);
     static Rect mark_box_of(Rect wr);

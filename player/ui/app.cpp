@@ -3208,7 +3208,17 @@ void App::pan_retarget(bool front, int64_t now)
 const uint8_t* App::menu_mask() { return mask_of(layer_[1]); }
 
 [[gnu::section(".saverstart.watermark_rect")]]
-Rect App::watermark_rect() const { return watermark_rect_at(fonts_, px(watermark_baseline()) + home_view_px()); }
+Rect App::watermark_rect() const
+{
+    int wb = px(watermark_baseline()) + home_view_px();
+    uint32_t gen = fonts_.face_gen();
+    if (name_mark_.empty() || name_wb_ != wb || name_faces_ != gen) {
+        name_mark_ = watermark_rect_at(fonts_, wb);
+        name_wb_ = wb;
+        name_faces_ = gen;
+    }
+    return name_mark_;
+}
 
 [[gnu::section(".saverstart.watermark_rect_at")]]
 Rect App::watermark_rect_at(Fonts& fonts, int wb)
@@ -38469,7 +38479,7 @@ void App::tick_at(int64_t now, bool frame_only)
         rt.first = first;
         if (!style_on()) {
             tick_lag_ = lag;
-            tick_stale_ = log_info_on() && backend_.warm_owed();
+            tick_stale_ = log_info_on() && lag && backend_.warm_owed();
             tick_ahead_ = false;
             int64_t gap = saver_draws() ? kSaverAheadMs : kGpuAheadMs;
             gpu_ahead_at_ = std::min(gpu_ahead_at_, now + gap);

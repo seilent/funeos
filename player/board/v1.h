@@ -338,6 +338,7 @@ constexpr char kFsckExfat[] = "/usr/lib/funeos/fsck/fsck.exfat";
 constexpr int kFsckId = 1064;
 constexpr long kFsckMemKb = 17408;
 constexpr UpdateKind kUpdateKind = UpdateKind::V1Ota;
+#define FD_IMAGE_NOTICE 1
 constexpr const char* kUpdateFile = "v1.upt";
 constexpr const char* kUpdateOther = "update.upt";
 constexpr const char* kRecoveryNames[] = {"v1.upt", "update.upt"};

@@ -256,6 +256,7 @@ public:
     bool pl_running() const { return pl_.running(); }
     uint32_t pl_min_seq(bool refused = true) const;
     uint32_t link_floor() const;
+    uint32_t image_left_seq() const;
     bool image_left();
     bool pl_refuse(const std::string& line);
     bool pl_refused(FwRefused& r) const;

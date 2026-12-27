@@ -70,6 +70,7 @@ struct LinkAnswer {
     uint16_t seq = 0;
     Kind kind = Reply;
     uint8_t code = 0;
+    bool other = false;
     LinkBody body;
 };
 

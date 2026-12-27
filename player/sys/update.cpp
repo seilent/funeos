@@ -161,6 +161,7 @@ UptCheck upt_sign(int fd, const std::string& path, uint64_t size, uint32_t floor
     }
     info.why.clear();
     info.version = s.version;
+    info.seq = s.seq;
     if (sig::check_seq(s, floor) != sig::FwCheck::Ok)
         info.sign = UptSign::Older;
     else if (sig::test_key(sig::Purpose::Firmware, s.id))

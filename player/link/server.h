@@ -411,6 +411,7 @@ public:
     bool art_pick(const std::string& name, const std::string& mbid, int64_t now);
     bool upd_want(const std::string& version, uint32_t seq, const std::string& hash, int64_t now);
     void upd_want_drop() { want_clear(); }
+    bool upd_wants() const { return hello_.features >> proto::feature::updWant & 1; }
     void hello(LinkHello& reply, uint64_t app_features) override;
     void command(LinkCommand& c, int64_t now) override;
     void lyrics_offset_set(uint64_t id);
@@ -658,7 +659,7 @@ private:
     void want_answer(const LinkAnswer& a);
     void want_fail(const Peer& p, const LinkCommand& c);
     void want_end(const LinkAnswer& a);
-    void want_refused(uint32_t gen, uint8_t code);
+    void want_refused(uint32_t gen, uint8_t code, bool other = false);
     void want_clear();
     void svc_keys(Peer& p, LinkCommand& c, int64_t now);
     void scrob_auth(Peer& p, LinkCommand& c, int64_t now);

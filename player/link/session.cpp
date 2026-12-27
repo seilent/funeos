@@ -896,8 +896,11 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
     if (((hello_.features >> proto::feature::about) & 1) && app_bit(proto::feature::about))
         for (const LinkAboutLine& a : hello_.about)
             w.rec(t::aboutLine, link_about_rec(a));
-    if (board::kImageNotice && ((hello_.features >> proto::feature::updNotice) & 1))
+    if (board::kImageNotice && ((hello_.features >> proto::feature::updNotice) & 1)) {
         w.str(t::updateFile, board::kUpdateFile);
+        if (board::staged_image(board::kUpdateKind))
+            w.flag(t::updateInside, true);
+    }
     if ((hello_.features >> proto::feature::playerPkg) & 1) {
         if (!hello_.image_build.empty())
             w.str(t::imageBuild, hello_.image_build);

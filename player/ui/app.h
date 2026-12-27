@@ -1065,6 +1065,10 @@ public:
     bool notice_ready(FwNotice n);
     void notice_install(int64_t now);
     bool notice_go() const;
+    bool notice_same(const std::string& version, const std::string& changes) const;
+    bool notice_now() const;
+    bool notice_listed() const;
+    void notice_seen(const std::string& version, uint32_t seq);
 #endif
     void link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha,
                            const std::string& version, uint32_t seq, bool go = false);
@@ -3583,6 +3587,7 @@ private:
     void fw_notes(const FwImage& m);
 #ifdef FD_IMAGE_NOTICE
     uint32_t notice_mark() const { return sys_ ? sys_->notice_mark() : 0; }
+    uint32_t notice_low() const { return std::max(notice_floor(), sys_ ? sys_->image_left_seq() : 0u); }
     void open_notice(int64_t now);
 #endif
     bool fw_open() const;
@@ -6928,7 +6933,7 @@ private:
 #ifdef FD_IMAGE_NOTICE
     FwNotice notice_;
     bool notice_ask_ = false, notice_again_ = false;
-    std::string notice_shown_, upt_go_;
+    std::string notice_shown_, notice_read_, upt_go_;
     uint32_t notice_owed_ = 0;
 #endif
     int64_t quiet_from_ = 0, pl_toast_at_ = 0;

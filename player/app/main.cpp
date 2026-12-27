@@ -10332,6 +10332,12 @@ std::string fonts_dir();
             app.set_sys(&shot_sys);
             app.set_about("v0.6.1", "/usr/bin/funeos", dirs.root);
             shot_sys.fw_ver = "v0.6.1";
+            LinkHello lh;
+            lh.board = board::kName;
+            lh.version = FUNEOS_VERSION;
+            lh.features = link_features(true, false);
+            link = std::make_unique<LinkServer>(app, lh, [&link_t] { return LinkTime{link_t, link_t}; });
+            app.set_link(link.get());
             acts.push_back({at, [&app, m](int) {
                                 FwNotice n;
                                 n.statement = "shot";

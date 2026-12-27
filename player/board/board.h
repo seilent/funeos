@@ -154,17 +154,16 @@ constexpr bool kUsbHost = board::kOutputPortUsb >= 0 && (*board::kUsbRole || *bo
 constexpr bool kHasHold = *kHoldSwitch || kHoldKey >= 0 || board::kHoldSwCode >= 0;
 constexpr bool kRecoveryMenu =
     board::kRescueMenu || kUpdateKind == UpdateKind::InitUpt || kUpdateKind == UpdateKind::RkRec;
-constexpr bool kImageNotice =
-    (kUpdateKind == UpdateKind::None || kUpdateKind == UpdateKind::NwRec) && *kUpdateFile != '\0';
+constexpr bool kImageNotice = *kUpdateFile != '\0';
 static_assert(!*board::kFilterFile || board::kFilterWords.size() == sizeof kFilters / sizeof *kFilters,
               "a filter file has a word for each filter");
 static_assert(kExecveat || !board::kMemfd, "a kernel with no execveat is not counted on for a sealed memfd");
 }
 
 #ifdef FD_IMAGE_NOTICE
-static_assert(fd::board::kImageNotice, "FD_IMAGE_NOTICE goes with an image only the PC installer writes");
+static_assert(fd::board::kImageNotice, "FD_IMAGE_NOTICE goes with an image file");
 #else
-static_assert(!fd::board::kImageNotice, "an image only the PC installer writes goes with FD_IMAGE_NOTICE");
+static_assert(!fd::board::kImageNotice, "an image file goes with FD_IMAGE_NOTICE");
 #endif
 #ifdef FD_PREFETCH
 static_assert(fd::board::kMem.prefetch > 0, "a prefetch board has a prefetch window");

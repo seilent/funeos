@@ -375,6 +375,7 @@ constexpr const char* kFxLib = "/vendor/lib64/hw/audio.primary.icx1293.so";
 constexpr const char* kFxSha = "951c4c5606ca1cd1c3e01a1d98d97dcce36d929658c679f0b9883df760728065";
 constexpr const char* kFxTables = "/vendor/etc/DseeAi_ICX1295";
 constexpr UpdateKind kUpdateKind = UpdateKind::A105Ab;
+#define FD_IMAGE_NOTICE 1
 constexpr const char* kUpdateFile = "a105.upt";
 constexpr const char* kUpdateOther = "update.upt";
 constexpr const char* kRecoveryNames[] = {"a105.upt"};

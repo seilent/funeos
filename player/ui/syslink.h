@@ -124,6 +124,7 @@ public:
     }
 #ifdef FD_IMAGE_NOTICE
     virtual uint32_t notice_mark() const { return 0; }
+    virtual uint32_t image_left_seq() const { return 0; }
     virtual void set_notice_mark(const std::string& version, uint32_t seq)
     {
         (void)version;
@@ -298,6 +299,7 @@ public:
     bool pl_refused(FwRefused& r) const override { return s_.pl_refused(r); }
 #ifdef FD_IMAGE_NOTICE
     uint32_t notice_mark() const override { return s_.notice_mark(); }
+    uint32_t image_left_seq() const override { return s_.image_left_seq(); }
     void set_notice_mark(const std::string& version, uint32_t seq) override { s_.set_notice_mark(version, seq); }
 #endif
     bool set_pl_went(const std::string& line) override { return s_.set_pl_went(line); }

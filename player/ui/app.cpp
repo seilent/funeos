@@ -11749,14 +11749,18 @@ void App::link_update_ready(int64_t now, bool package, const std::string& name, 
     PlJob j;
     j.name = name;
     if (!package) {
+#ifdef FD_IMAGE_NOTICE
+        upt_go_ = go ? version : "";
+#endif
         if constexpr (board::card_image(board::kUpdateKind)) {
             upt_push_ = true;
-#ifdef FD_IMAGE_NOTICE
-            upt_go_ = go ? version : "";
-#endif
             return;
         }
         if constexpr (board::kUpdateKind != board::UpdateKind::V1Ota || !board::kRescue) {
+            if (go) {
+                upt_push_ = true;
+                return;
+            }
             toast_.show(now, "firmware ready", "settings > system > about");
             return;
         }
@@ -12085,6 +12089,10 @@ void App::pl_done(const PlDone& d, int64_t now)
             go_reading_ = false;
         else if (d.kind != PlJob::Quiet)
             pl_jobs_.insert(pl_jobs_.begin(), d.job);
+#ifdef FD_IMAGE_NOTICE
+        if (d.kind == PlJob::Image)
+            upt_go_.clear();
+#endif
         return;
     }
     switch (d.kind) {
@@ -12289,12 +12297,27 @@ void App::pl_tick(int64_t now)
         toast_.show(now, pl_toasts_.front().first, pl_toasts_.front().second);
         pl_toasts_.erase(pl_toasts_.begin());
     }
+#ifdef FD_IMAGE_NOTICE
+    if (pl_prompt_due_ && !pl_prompt_.package && !upt_go_.empty() && !notice_now())
+        upt_go_.clear();
+#endif
     if (pl_prompt_due_ && !off_ && over_ == Over::None && page_settled() && !kbd_.active() && !rescue_) {
         pl_prompt_due_ = false;
         if (!pl_prompt_.package)
             fw_list_ = pl_list_;
         fw_pick_ = pl_prompt_;
         fw_keep_ = false;
+#ifdef FD_IMAGE_NOTICE
+        bool go = !fw_pick_.package && fw_pick_.id && fw_list_.record && fw_pick_.cls == FwClass::Signed &&
+                  !fw_pick_.older && !fw_pick_.damaged && notice_same(fw_pick_.version, fw_pick_.changes);
+        if (!fw_pick_.package)
+            upt_go_.clear();
+        if (go) {
+            log_event("funeos: %s installs, its changes are those of its notice\n", fw_pick_.version.c_str());
+            fw_go(false, now);
+            return;
+        }
+#endif
         fw_ask(fw_pick_, false, now);
     }
     if (upt_push_ && !sys_->update_checking() && sys_->update_check()) {
@@ -12411,6 +12434,7 @@ constexpr const char* kNoticePhone = "sent from your phone";
 constexpr const char* kNoticeInstall = "install";
 constexpr const char* kNoticeKind = "firmware";
 constexpr const char* kNoticeRow = "\nnotice";
+constexpr int64_t kNoticeIdleMs = 5000;
 
 }
 
@@ -12419,7 +12443,7 @@ std::optional<bool> App::notice_due(const FwNotice& n) const
     if (n.statement == notice_.statement)
         return notice_.st.seq > notice_mark();
     bool counts = sig::test_image() ? sig::test_key(sig::Purpose::Firmware, n.st.id) : sig::running_seq() > 0;
-    if (!counts || n.st.seq <= notice_floor() || n.st.seq < std::max(notice_mark(), notice_.st.seq))
+    if (!counts || n.st.seq <= notice_low() || n.st.seq < std::max(notice_mark(), notice_.st.seq))
         return false;
     return std::nullopt;
 }
@@ -12427,9 +12451,11 @@ std::optional<bool> App::notice_due(const FwNotice& n) const
 bool App::notice_ready(FwNotice n)
 {
     uint32_t seq = n.st.seq;
-    if (seq > std::max(notice_floor(), notice_.st.seq) && seq >= notice_mark()) {
+    bool again = seq == notice_.st.seq && n.statement != notice_.statement;
+    if (seq > notice_low() && (seq > notice_.st.seq || again) && seq >= notice_mark()) {
         notice_ = std::move(n);
-        notice_ask_ = seq > notice_mark();
+        if (!again)
+            notice_ask_ = seq > notice_mark();
         log_event("funeos: image notice %s%s\n", notice_.st.version.c_str(), notice_ask_ ? "" : ", shown before");
     }
     return seq == notice_.st.seq && seq > notice_mark();
@@ -12438,10 +12464,11 @@ bool App::notice_ready(FwNotice n)
 void App::open_notice(int64_t now)
 {
     notice_shown_ = notice_.st.version;
+    notice_read_ = notice_.notes;
     notice_owed_ = notice_ask_ ? notice_.st.seq : 0;
     notice_ask_ = notice_again_ = false;
     std::string title = notice_.st.version + " is out";
-    if (link_ && link_->can_ask(proto::msg::UPD_WANT))
+    if (link_ && link_->upd_wants())
         open_dialog(DialogKind::ImageNotice, title.c_str(), {kNoticePhone, kNoticeInstall, kNoticeClose}, 1, now, 1);
     else
         open_dialog(DialogKind::ImageNotice, title.c_str(), {kNoticeHow, kNoticeClose}, 1, now, 1, {kNoticeWhere});
@@ -12460,21 +12487,50 @@ void App::open_notice(int64_t now)
 void App::notice_install(int64_t now)
 {
     const std::string& v = notice_.st.version;
+    bool open = link_ && link_->ask_open();
     if (link_ && link_->upd_want(v, notice_.st.seq, notice_.statement, now))
         toast_.show(now, "getting " + v, "from your phone");
     else
-        toast_.show(now, v + " not sent", "phone app not connected");
+        toast_.show(now, v + " not sent", open ? "phone busy" : "phone app not connected");
 }
 
 bool App::notice_go() const
 {
-    if (upt_go_.empty() || !upt_ready_ || upt_go_ != notice_.st.version || upt_go_ != upd_info_.version ||
-        upd_info_.changes_unread || upd_info_.sign == UptSign::Unsigned || upd_info_.sign == UptSign::Older)
+    return upt_ready_ && !upd_info_.changes_unread && upd_info_.sign != UptSign::Unsigned &&
+           upd_info_.sign != UptSign::Older && notice_same(upd_info_.version, upd_info_.changes);
+}
+
+bool App::notice_now() const
+{
+    return !off_ && over_ == Over::None && !kbd_.active() && !dap_audible() &&
+           now_ - last_input_ >= kNoticeIdleMs && sys_ && !sys_->exported() && !sys_->usb_mtp_up() &&
+           !sys_->card_changing() && !sys_->card_run();
+}
+
+bool App::notice_listed() const
+{
+    return std::any_of(fw_list_.rows.begin(), fw_list_.rows.end(), [&](const FwImage& m) {
+        return !m.package && m.cls == FwClass::Signed && !m.damaged && m.seq == notice_.st.seq;
+    });
+}
+
+void App::notice_seen(const std::string& version, uint32_t seq)
+{
+    if (sys_ && seq > std::max(notice_low(), notice_mark()))
+        sys_->set_notice_mark(version, seq);
+    if (notice_.st.seq <= seq)
+        notice_ask_ = false;
+}
+
+bool App::notice_same(const std::string& version, const std::string& changes) const
+{
+    if (upt_go_.empty() || upt_go_ != notice_.st.version || upt_go_ != version)
         return false;
-    std::vector<FwChange> seen = fw_changes_since(notice_.notes, version_);
-    std::vector<FwChange> own = fw_changes_since(upd_info_.changes, version_);
-    return std::equal(seen.begin(), seen.end(), own.begin(), own.end(), [](const FwChange& a, const FwChange& b) {
-        return a.version == b.version && a.lines == b.lines;
+    std::vector<FwChange> seen = fw_changes_since(notice_read_, version_);
+    std::vector<FwChange> own = fw_changes_since(changes, version_);
+    return own.empty() || std::all_of(seen.begin(), seen.end(), [&](const FwChange& a) {
+        return std::any_of(own.begin(), own.end(),
+                           [&](const FwChange& b) { return a.version == b.version && a.lines == b.lines; });
     });
 }
 #endif
@@ -14918,6 +14974,9 @@ void App::sys_event(const SysEvent& e, int64_t now)
             upt_pushed_ = false;
             upt_push_ = true;
         }
+#ifdef FD_IMAGE_NOTICE
+        upt_go_.clear();
+#endif
         break;
     case SysEvent::FwReady:
         fw_list_ = e.fw;
@@ -23364,7 +23423,7 @@ std::vector<App::RowItem> App::row_group()
         if (!l.empty())
             out.push_back({SettingsPage::Key::None, EqField::Type, l, "", "", true});
 #ifdef FD_IMAGE_NOTICE
-        if (notice_.st.seq)
+        if (notice_.st.seq && !notice_listed())
             out.push_back({SettingsPage::Key::None, EqField::Type, "fune " + notice_.st.version, kNoticeKind,
                            kNoticeRow, false, true});
 #endif
@@ -23554,6 +23613,10 @@ void App::fw_ask(const FwImage& m, bool keep, int64_t now)
     bool rec = fw_list_.record;
     fw_dialog(DialogKind::FwPick, fw_title(m), fw_body(m, k, rec), kYes, kNo, now);
     fw_notes(m);
+#ifdef FD_IMAGE_NOTICE
+    if (!m.package && m.cls == FwClass::Signed && !m.damaged)
+        notice_seen(m.version, m.seq);
+#endif
 }
 
 void App::fw_go(bool keep, int64_t now)
@@ -31442,12 +31505,21 @@ void App::link_want_end(const LinkAnswer& a, const std::string& version)
                       : a.kind == LinkAnswer::Closed ? "phone gone"
                                                      : link_err_text(a.code);
     fprintf(stderr, "funeos: fune %s not sent from the phone: %s\n", version.c_str(), why);
+    if (a.kind == LinkAnswer::Error && a.other) {
+        toast_.show(now_, "update.upt in the way", "remove it on a computer");
+        return;
+    }
+    if (a.kind == LinkAnswer::Error && a.code == proto::err::refused && sys_ && !sys_->battery_ok()) {
+        toast_.show(now_, "battery under " + std::to_string(update_battery_min()) + "%", "plug it in first");
+        return;
+    }
     toast_.show(now_, version + " not sent",
                 a.kind == LinkAnswer::Timeout          ? "phone did not answer"
                 : a.kind == LinkAnswer::Closed         ? "phone app not connected"
                 : a.code == proto::err::offline        ? "phone is offline"
                 : a.code == proto::err::busy           ? "phone busy"
                 : a.code == proto::err::noSpace        ? "not enough space"
+                : a.code == proto::err::noCard         ? "insert a card"
                                                        : "try again later");
 }
 
@@ -40941,9 +41013,7 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     bool pushed = upt_ready_ && !kbd_.active() && !rescue_;
 #ifdef FD_IMAGE_NOTICE
-    if (upt_ready_ && !upt_go_.empty() &&
-        (off_ || over_ != Over::None || kbd_.active() || dap_audible() || !sys_ || sys_->exported() ||
-         sys_->usb_mtp_up() || sys_->card_changing() || sys_->card_run()))
+    if (upt_ready_ && !upt_go_.empty() && !notice_now())
         upt_go_.clear();
     if (pushed && !update_pending_ && !po_ && page_settled() && notice_go()) {
         upt_ready_ = pushed = false;
@@ -40956,6 +41026,8 @@ void App::tick_at(int64_t now, bool frame_only)
         update_pending_ = upt_ready_ = false;
 #ifdef FD_IMAGE_NOTICE
         upt_go_.clear();
+        if (upd_info_.sign != UptSign::Unsigned)
+            notice_seen(upd_info_.version, upd_info_.seq);
 #endif
         FwImage m = upt_image(upd_info_);
         bool norec = fw_norec_;

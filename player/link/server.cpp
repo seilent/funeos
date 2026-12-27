@@ -3752,7 +3752,7 @@ uint64_t link_features(bool art, bool writer)
     constexpr bool none = board::no_image_install(board::kUpdateKind);
     if (none || (board::card_stage(board::kUpdateKind) && !writer))
         m &= ~(1ull << f::update | 1ull << f::updSig);
-    if (art && writer && !none)
+    if (m >> f::update & 1)
         m |= 1ull << f::updWant;
     if (art && board::kImageNotice)
         m |= 1ull << f::updNotice;

@@ -362,6 +362,7 @@ constexpr char kFsckExfat[] = "/usr/lib/funeos/fsck/fsck.exfat";
 constexpr int kFsckId = 1064;
 constexpr long kFsckMemKb = 16384;
 constexpr UpdateKind kUpdateKind = UpdateKind::Ap80Iso;
+#define FD_IMAGE_NOTICE 1
 constexpr const char* kUpdateFile = "ap80.upt";
 constexpr const char* kSignFile = "ap80.upt";
 constexpr const char* kUpdateOther = "update.upt";

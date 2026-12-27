@@ -910,13 +910,18 @@ uint32_t Sys::left_seq() const
     return pl_left(l) && l.seq > sig::running_seq() ? l.seq : 0;
 }
 
-uint32_t Sys::link_floor() const
+uint32_t Sys::image_left_seq() const
 {
     std::string t = read_mark(data_ + "/fw.left");
     uint64_t left = !t.empty() && t.size() <= 10 && t.find_first_not_of("0123456789") == std::string::npos
                         ? strtoull(t.c_str(), nullptr, 10)
                         : 0;
-    uint64_t top = std::max<uint64_t>(sig::running_seq(), std::min<uint64_t>(left, 0xfffffffeull));
+    return (uint32_t)std::min<uint64_t>(left, 0xfffffffeull);
+}
+
+uint32_t Sys::link_floor() const
+{
+    uint64_t top = std::max(sig::running_seq(), image_left_seq());
     return top ? (uint32_t)(top + 1) : 0;
 }
 

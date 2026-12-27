@@ -428,7 +428,7 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
     } else if (d.code != UpdCode::Ok) {
         uint8_t code = err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
         p->s->fail(q.c, code, d.word.empty() ? text_of(d.code, code) : d.word, now);
-        want_refused(q.gen, code);
+        want_refused(q.gen, code, d.code == UpdCode::Other);
     } else {
         LinkWriter w;
         if (d.kind == UpdJob::Begin)
@@ -484,7 +484,7 @@ void LinkServer::want_end(const LinkAnswer& a)
     app_.link_want_end(a, version);
 }
 
-void LinkServer::want_refused(uint32_t gen, uint8_t code)
+void LinkServer::want_refused(uint32_t gen, uint8_t code, bool other)
 {
     if (!want_.gen || gen != want_.gen)
         return;
@@ -492,6 +492,7 @@ void LinkServer::want_refused(uint32_t gen, uint8_t code)
     a.type = proto::msg::UPD_WANT;
     a.kind = LinkAnswer::Error;
     a.code = code;
+    a.other = other;
     want_end(a);
 }
 

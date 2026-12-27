@@ -44386,6 +44386,8 @@ const char* App::animating_term(bool pan) const
     if (list_shown_ != list_ver_ && !list_rows_.empty() && page_gate() && !list_wait_ &&
         backend_.layer_whole(kPageList, list_ver_, list_rows_))
         return "list_shown_ != list_ver_ && !list_rows_.empty() && page_gate() && !...";
+    if (piv_stand_.n && page_gate())
+        return "piv_stand_.n && page_gate()";
     if (pic_waits())
         return "pic_waits()";
     if (list_late_ && page_gate() && !page_full_)
@@ -69121,6 +69123,8 @@ void App::list_copy()
 
 void App::PivHooks::after(Presenter&, int64_t& budget)
 {
+    if (stands)
+        return a.stand_copy();
     constexpr int kCopyFrames = 6;
     if (album && !a.album_.pane().moving() && a.backend_.copy_owed(kRestPage, a.rest_ver_))
         a.backend_.ahead_once(a.backend_.painted_key(kRestPage), true, kPortraitH / kCopyFrames + 1);
@@ -69151,6 +69155,161 @@ void App::PivHooks::after(Presenter&, int64_t& budget)
     else if (rises && !album)
         a.list_copy();
     a.pivot_ahead(budget);
+}
+
+namespace {
+
+constexpr int kStandMost = 6;
+
+}
+
+void App::stand_note(PageId id, int64_t now)
+{
+    PivStand& s = piv_stand_;
+    Rect rs[PivotMotion::kRows];
+    uint16_t in = 0;
+    int n = 0, k = 0;
+    with_pivot_page(id, [&](auto& pg) {
+        const PivotMotion& m = pg.pivot_motion();
+        in = pane_layer(m.in().px);
+        n = m.entering(now) && m.in_ready() && m.kept() ? pg.pivot_rows(now, rs, PivotMotion::kRows) : 0;
+    });
+    if (in != kPivPaneL && in != kPivPaneC)
+        return;
+    for (int i = 0; i < n; i++) {
+        const Rect& r = rs[i];
+        if (r.empty())
+            continue;
+        if (k && s.rows[k - 1].x0 == r.x0 && s.rows[k - 1].x1 == r.x1 && s.rows[k - 1].y1 == r.y0)
+            s.rows[k - 1].y1 = r.y1;
+        else if (k < (int)std::size(s.rows))
+            s.rows[k++] = r;
+        else
+            return;
+    }
+    const PaneMark& mk = pane_mark_[in == kPivPaneC];
+    if (!mk.on || mk.page != id || mk.version != pane_mark(id).version)
+        return;
+    s.page = id;
+    s.in = in;
+    s.ver = rest_ver_;
+    s.list = list_ver_;
+    s.mark = mk.version;
+    s.look = rest_look_;
+    s.pane = in == kPivPaneL ? layer0_gen_ : piv_lver_;
+    s.shows = shows_;
+    s.frames = 0;
+    s.n = k;
+}
+
+bool App::stand_ready(PageId id) const
+{
+    const PivStand& s = piv_stand_;
+    App& a = const_cast<App&>(*this);
+    if (s.page != id || s.ver != rest_ver_ || s.list != list_ver_ || s.shows != shows_ ||
+        s.frames >= kStandMost || !backend_.gpu_on() || backend_.cpu_run())
+        return false;
+    int k = s.in == kPivPaneC;
+    const PaneMark& mk = pane_mark_[k];
+    PaneMark want = a.pane_mark(id);
+    if (!mk.on || mk.page != id || mk.gen != a.buf_gen(k ? a.content_ : a.layer_[0]) || mk.over != over_seq_ ||
+        mk.pivot != want.pivot || mk.version != s.mark)
+        return false;
+    int role = pivot_role(kPivPaneC);
+    const GpuLayer& l = *pivot_gpu(role);
+    auto held = [&](uint16_t pane) {
+        return pane == kPivPaneL ? backend_.layer_whole(kPivPaneL, layer0_gen_)
+                                 : l.painted && !l.over && a.buf_gen(a.content_) == piv_lseen_ &&
+                                       backend_.held(role, gpu_key((uint16_t)role, l), piv_lver_);
+    };
+    if (s.pane != (s.in == kPivPaneL ? layer0_gen_ : piv_lver_) || !held(s.in))
+        return false;
+    bool live = false, block = false;
+    a.with_pivot_page(id, [&](auto& pg) { live = pg.pane_live(now_); });
+    a.with_block(id, [&](auto& pg) {
+        Rect bs[3];
+        block = pg.block_bands(bs, 3) > 0;
+    });
+    return !live && (!block || (!a.block_need(id, 1 - k) && held(k ? kPivPaneL : kPivPaneC)));
+}
+
+bool App::stand_owed() const
+{
+    return !backend_.layer_whole(kRestPage, rest_ver_) || backend_.copy_rows(kRestPage) > kCopyNear ||
+           (!list_rows_.empty() && (!backend_.layer_whole(kPageList, list_ver_, list_rows_) ||
+                                    backend_.copy_rows(kPageList, list_rows_) > kCopyNear));
+}
+
+void App::stand_copy()
+{
+    if (!list_rows_.empty() && backend_.layer_whole(kPageList, list_ver_, list_rows_) &&
+        backend_.copy_rows(kPageList, list_rows_) > kCopyNear)
+        list_copy();
+    else if (backend_.copy_owed(kRestPage, rest_ver_))
+        backend_.ahead_once(backend_.painted_key(kRestPage), true, 2 * kCopyNear);
+}
+
+void App::stand_ops(Frame& f, PageId id)
+{
+    const PivStand& s = piv_stand_;
+    for (int i = 0; i < s.n; i++)
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(16 + i))) {
+            o->layer = s.in;
+            o->version = s.in == kPivPaneL ? layer0_gen_ : 0;
+            o->src = s.rows[i];
+            o->a = 256;
+            o->blend = Blend::Copy;
+            o->sample = Sample::Nearest;
+        }
+    block_ops(f, id, s.in);
+}
+
+bool App::stand_frame(PageId id, int64_t now, const ListGeom* list, Presenter& p, Rect& d)
+{
+    d = {};
+    page_owe_.clear();
+    Frame& f = backend_.next();
+    Thumb t;
+    {
+        Scope scope(page_fit(id), "rest_ops");
+        t = rest_ops(f, id, now, rest_ver_, list, false, false, true, true);
+    }
+    pivot_bind(f, piv_stand_.in);
+    uint32_t nv = nav_band_ver(f);
+    DamageList& l = f.parts;
+    l.add(kScreen);
+    nav_damage(f, nv);
+    PivHooks hooks(*this);
+    hooks.stands = true;
+    ShowOpts o;
+    o.late_warm = o.late_floor = true;
+    fd::Shown s = show(f, rest_src_, p, now, hooks, o);
+    piv_stand_.shows = shows_;
+    piv_stand_.frames++;
+    rest_due_ = true;
+    if (log_info_on())
+        log_info("funeos: rest stands on the pane, frame %d, page whole %d, copy rows %d, list rows %d\n",
+                 piv_stand_.frames, (int)backend_.layer_whole(kRestPage, rest_ver_), backend_.copy_rows(kRestPage),
+                 list_rows_.empty() ? 0 : backend_.copy_rows(kPageList, list_rows_));
+    if (s != fd::Shown::Cpu && s != fd::Shown::Gpu)
+        return true;
+    letter_drawn_ = letter_look(now);
+    strip_at_ = strip_at(id, now);
+    toast_tailed_ = true;
+    if (toast_on_)
+        toast_drawn_rect_ = toast_.rect();
+    post_owe(l, nv, now);
+    leave_.shown_at = now;
+    if (!press_short_)
+        press_lat(now);
+    DrawMark m;
+    page_mark(id, m, false);
+    m.thumb = t;
+    m.at = now;
+    page_mark(id, m, true);
+    press_drew(id, now);
+    d = s == fd::Shown::Cpu ? f.damage : Rect{};
+    return true;
 }
 
 bool App::album_rest(int64_t& budget)
@@ -69560,6 +69719,10 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
     pivot_seen(id, now, s);
     if (s == fd::Shown::Cpu || s == fd::Shown::Gpu)
         strip_at_ = strip_at(id, now);
+    piv_stand_.n = 0;
+    if constexpr (Backend::moves_tiles())
+        if (s == fd::Shown::Gpu && o.late_warm)
+            stand_note(id, now);
     if (t5_probe_.commit >= 0 && t5_probe_.shown < 2 && (s == fd::Shown::Cpu || s == fd::Shown::Gpu))
         t5_probe_.shown++;
     if (log_info_on()) {
@@ -70801,6 +70964,7 @@ void App::page_rest(int64_t now)
                 Rect parts[4], spans[4];
                 int n = 0, ns = 0;
                 uint32_t from = rest_ver_;
+                bool stands = piv_stand_.n && piv_stand_.ver == from && piv_stand_.list == list_ver_;
                 look_rects(id, *v, at, to, parts, n, spans, ns);
                 v->set_rest_row(to.rest);
                 to.ring = rest_look_.ring;
@@ -70818,6 +70982,8 @@ void App::page_rest(int64_t now)
                     list_bump(spans, ns, true);
                 if (rest_prev_ == from)
                     rest_prev_look_ = at;
+                piv_stand_.ver = stands ? rest_ver_ : piv_stand_.ver;
+                piv_stand_.list = stands ? list_ver_ : piv_stand_.list;
             }
         };
         if (ListView* v = rest_list(id))
@@ -71478,7 +71644,7 @@ Thumb App::rest_frame_ops(Frame& f, PageId id, int64_t now, uint32_t qv, bool pr
 }
 
 Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list, bool still, bool steps,
-                    bool press)
+                    bool press, bool stands)
 {
     uint32_t bg = palette(ui_scheme()).bg;
     f.reset(bg, list && steps ? "list" : "rest", (int)phase_, (int)over_, kFrameParts | (still ? kFrameRest : 0u));
@@ -71490,7 +71656,11 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
             o->src = kScreen;
             o->a = 256;
         }
-    if (!list) {
+    if (stands) {
+        if constexpr (Backend::moves_tiles())
+            stand_ops(f, id);
+        list_pic_.drawn = false;
+    } else if (!list) {
         if (Op* o = f.add(OpKind::Quad, 16)) {
             o->layer = kRestPage;
             o->version = qv;
@@ -71613,6 +71783,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     rest_wait_ = false;
     auto refuse = [&] {
         rest_due_ = false;
+        piv_stand_.n = 0;
         bool album = alb_live_ && page_gate() && top() == PageId::Album;
         if (!album && !list_draws(now)) {
             press_short_ = false;
@@ -71670,9 +71841,14 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
                   : owned && backend_.layer_whole(kRestPage, rest_prev_) ? rest_prev_
                                                                          : 0;
     bool runs = id == PageId::Album && alb_last_ && (album_.moving(now) || alb_due_);
+    bool stood = piv_stand_.n, stands = false;
+    if constexpr (Backend::moves_tiles())
+        stands = piv_stand_.n && stand_ready(id) && stand_owed();
+    piv_stand_.n = stands ? piv_stand_.n : 0;
     press_hand_ = runs;
+    piv_stand_.on = stands;
     press_parts(id, now, qv ? qv : rest_ver_);
-    press_hand_ = false;
+    press_hand_ = piv_stand_.on = false;
     bool lead = id == PageId::Album && alb_last_ &&
                 (!qv || press_short_ || (runs && backend_.copy_owed(kRestPage, qv)));
     if (lead && runs) {
@@ -71681,6 +71857,13 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     }
     if (runs)
         press_warm(press_list_ids_, press_list_n_);
+    if constexpr (Backend::moves_tiles())
+        if (stands)
+            return stand_frame(id, now, list ? &g : nullptr, p, d);
+    if (stood && press_short_ && piv_stand_.look != rest_look_) {
+        rest_wait_ = true;
+        return true;
+    }
     if (!qv || lead || (list && !pic && list_from(g, qv).by == ListBy::None)) {
         rest_wait_ = true;
         return true;
@@ -72342,7 +72525,8 @@ template <class V> void App::press_parts_on(PageId id, V* v, int64_t now, uint32
     rest_flat_ = !page_gradient(id);
     int count = v ? press_count(*v) : 0;
     const RestLook ring{alb_mark_.rest, alb_mark_.rest, 0};
-    const RestLook& named = list && id == PageId::Album ? ring
+    const RestLook& named = piv_stand_.on                 ? piv_stand_.look
+                            : list && id == PageId::Album ? ring
                             : list                        ? list_look_
                             : qv == rest_ver_             ? rest_look_
                                                           : rest_prev_look_;

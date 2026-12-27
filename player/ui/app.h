@@ -7942,7 +7942,7 @@ private:
         uint16_t leave = 0;
         uint16_t in = 0;
         bool enter = false, rises = false, ahead = false;
-        bool album = false;
+        bool album = false, stands = false;
         int64_t over = 0;
         explicit PivHooks(App& app) : a(app) {}
         int land(uint16_t* keys, int cap) override;
@@ -8308,9 +8308,26 @@ private:
         int top = 0, view = 0, lead = 0, up = 0, back = 0;
     };
     Thumb rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list = nullptr, bool still = true,
-                   bool steps = true, bool press = true);
+                   bool steps = true, bool press = true, bool stands = false);
     Thumb rest_frame_ops(Frame& f, PageId id, int64_t now, uint32_t qv, bool press = true);
     bool rest_frame(int64_t now, Presenter& p, Rect& d);
+    struct PivStand {
+        PageId page = PageId::Np;
+        uint16_t in = 0;
+        uint32_t ver = 0, list = 0, pane = 0, shows = 0;
+        uint64_t mark = 0;
+        int n = 0, frames = 0;
+        bool on = false;
+        RestLook look;
+        Rect rows[4];
+    };
+    PivStand piv_stand_;
+    void stand_note(PageId id, int64_t now);
+    bool stand_ready(PageId id) const;
+    bool stand_owed() const;
+    void stand_copy();
+    void stand_ops(Frame& f, PageId id);
+    bool stand_frame(PageId id, int64_t now, const ListGeom* list, Presenter& p, Rect& d);
     bool list_geom(PageId id, ListGeom& g);
     void list_ink(const ListGeom& g);
     bool row_geom(PageId id, ListGeom& g);

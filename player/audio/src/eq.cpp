@@ -6,6 +6,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 #include "../../board/board.h"
 #include "dsdrate.h"
@@ -1015,6 +1018,154 @@ __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* st, 
     st[5] = int32_t(old);
 }
 
+template <int S, EqAcc A>
+__attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* st, int32_t* p, uint32_t frames,
+                                                uint32_t stride)
+{
+    constexpr int F = S < 0 ? kCoefFrac + S : kCoefFrac;
+    const Coef k{q.k[0], q.k[1], q.k[2], q.k[3], q.k[4]};
+    int32_t x1 = st[0], x2 = st[1], y1 = st[2], y2 = st[3];
+    uint32_t err = uint32_t(st[4]), old = uint32_t(st[5]);
+    for (uint32_t i = 0; i < frames; i++, p += stride) {
+        int32_t x = *p;
+        int32_t y;
+        if constexpr (A == EqAcc::One && S <= 0) {
+            int64_t a = int64_t(k.k1) * (x1 - x2);
+            a += int64_t(k.k2) * x2;
+            a -= int64_t(k.k3) * (y1 - y2);
+            a -= int64_t(k.k4) * y2;
+            int64_t t = (int64_t(k.k0) * (x - 2 * x1 + x2) >> -S) + a + feed(err, old);
+            err = uint32_t(t) & ((uint32_t(1) << F) - 1);
+            y = clamp_sig((t >> F) + (2 * y1 - y2));
+        } else {
+            y = step_out<F, A>(delta_sum<S, A>(k, x, x1, x2, y1, y2, feed(err, old)), err);
+        }
+        x2 = x1;
+        x1 = x;
+        y2 = y1;
+        y1 = y;
+        *p = y;
+    }
+    st[0] = x1;
+    st[1] = x2;
+    st[2] = y1;
+    st[3] = y2;
+    st[4] = int32_t(err);
+    st[5] = int32_t(old);
+}
+
+#if defined(__ARM_NEON)
+struct PairState {
+    int32x2_t x1, x2, y1, y2, err, old;
+
+    __attribute__((always_inline)) PairState(const int32_t* l, const int32_t* r)
+        : x1(pair(l, r, 0)), x2(pair(l, r, 1)), y1(pair(l, r, 2)), y2(pair(l, r, 3)), err(pair(l, r, 4)),
+          old(pair(l, r, 5))
+    {
+    }
+
+    __attribute__((always_inline)) static int32x2_t pair(const int32_t* l, const int32_t* r, int i)
+    {
+        return vld1_lane_s32(r + i, vld1_dup_s32(l + i), 1);
+    }
+
+    __attribute__((always_inline)) void save(int32_t* l, int32_t* r) const
+    {
+        const int32x2_t v[6] = {x1, x2, y1, y2, err, old};
+        for (int i = 0; i < 6; i++) {
+            vst1_lane_s32(l + i, v[i], 0);
+            vst1_lane_s32(r + i, v[i], 1);
+        }
+    }
+
+    __attribute__((always_inline)) int32x2_t feed()
+    {
+        int32x2_t f = vsub_s32(vshl_n_s32(err, 1), old);
+        old = err;
+        return f;
+    }
+
+    template <int F>
+    __attribute__((always_inline)) int32x2_t narrow(int64x2_t t)
+    {
+        err = vand_s32(vmovn_s64(t), vdup_n_s32((1 << F) - 1));
+        return vqshrn_n_s64(t, F);
+    }
+
+    __attribute__((always_inline)) void step(int32x2_t x, int32x2_t y)
+    {
+        x2 = x1;
+        x1 = x;
+        y2 = y1;
+        y1 = y;
+    }
+
+    __attribute__((always_inline)) static int32x2_t clamp(int32x2_t v)
+    {
+        return vmax_s32(vmin_s32(v, vdup_n_s32(kSigMax)), vdup_n_s32(-kSigMax));
+    }
+
+    template <bool P>
+    __attribute__((always_inline)) static int32x2_t in(const int32_t* p, int32x2_t pre)
+    {
+        int32x2_t x = vld1_s32(p);
+        return P ? clamp(vqshrn_n_s64(vmull_s32(x, pre), kCoefFrac)) : x;
+    }
+};
+
+constexpr bool kEqPair = true;
+
+template <int F, bool Same, bool P>
+__attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* sl, int32_t* sr, int32_t* p, uint32_t frames,
+                                                 int32_t pre)
+{
+    const int32x2_t k0 = vdup_n_s32(q.k[0]), k1 = vdup_n_s32(q.k[1]), k2 = vdup_n_s32(q.k[2]), k3 = vdup_n_s32(q.k[3]),
+                    k4 = vdup_n_s32(q.k[4]), g = vdup_n_s32(pre);
+    PairState s(sl, sr);
+    int64x2_t part = vmlsl_s32(vmlal_s32(vmull_s32(k1, s.x1), k2, s.x2), k4, s.y2);
+    for (uint32_t i = 0; i < frames; i++, p += 2) {
+        int32x2_t x = PairState::in<P>(p, g);
+        int64x2_t t = vaddw_s32(vmlsl_s32(vmlal_s32(part, k0, x), k3, s.y1), s.feed());
+        part = vmlsl_s32(vmlal_s32(vmull_s32(k1, x), k2, s.x1), k4, s.y1);
+        int32x2_t y = PairState::clamp(s.narrow<F>(t));
+        vst1_s32(p, y);
+        s.step(x, y);
+    }
+    s.save(sl, sr);
+}
+
+template <int S, bool P>
+__attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* sl, int32_t* sr, int32_t* p, uint32_t frames,
+                                                int32_t pre)
+{
+    int64_t dx = int64_t(q.k[2]) - q.k[1], dy = int64_t(q.k[3]) - q.k[4];
+    if (S <= 0 || dx != int32_t(dx) || dy != int32_t(dy)) {
+        if (P)
+            gain_run(pre, p, frames * 2);
+        delta_run<S, EqAcc::Two>(q, sl, p, frames, 2);
+        delta_run<S, EqAcc::Two>(q, sr, p + 1, frames, 2);
+        return;
+    }
+    const int32x2_t k0 = vdup_n_s32(q.k[0]), k1 = vdup_n_s32(q.k[1]), k3 = vdup_n_s32(q.k[3]),
+                    kx = vdup_n_s32(int32_t(dx)), ky = vdup_n_s32(int32_t(dy)), g = vdup_n_s32(pre);
+    PairState s(sl, sr);
+    int64x2_t part = vmlal_s32(vmlal_s32(vmull_s32(k1, s.x1), kx, s.x2), ky, s.y2);
+    for (uint32_t i = 0; i < frames; i++, p += 2) {
+        int32x2_t x = PairState::in<P>(p, g);
+        int64x2_t a = vmlsl_s32(part, k3, s.y1);
+        int64x2_t m = vmull_s32(k0, vadd_s32(vsub_s32(x, vshl_n_s32(s.x1, 1)), s.x2));
+        int32x2_t base = vsub_s32(vshl_n_s32(s.y1, 1), s.y2);
+        part = vmlal_s32(vmlal_s32(vmull_s32(k1, x), kx, s.x1), ky, s.y1);
+        int64x2_t t = vaddw_s32(vsraq_n_s64(m, a, S > 0 ? S : 1), s.feed());
+        int32x2_t y = PairState::clamp(vqadd_s32(s.narrow<kCoefFrac>(t), base));
+        vst1_s32(p, y);
+        s.step(x, y);
+    }
+    s.save(sl, sr);
+}
+#else
+constexpr bool kEqPair = false;
+
 template <int F, bool Same, bool P>
 __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* sl, int32_t* sr, int32_t* p, uint32_t frames,
                                                  int32_t pre)
@@ -1058,42 +1209,6 @@ __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* sl, 
     sr[5] = int32_t(ro);
 }
 
-template <int S, EqAcc A>
-__attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* st, int32_t* p, uint32_t frames,
-                                                uint32_t stride)
-{
-    constexpr int F = S < 0 ? kCoefFrac + S : kCoefFrac;
-    const Coef k{q.k[0], q.k[1], q.k[2], q.k[3], q.k[4]};
-    int32_t x1 = st[0], x2 = st[1], y1 = st[2], y2 = st[3];
-    uint32_t err = uint32_t(st[4]), old = uint32_t(st[5]);
-    for (uint32_t i = 0; i < frames; i++, p += stride) {
-        int32_t x = *p;
-        int32_t y;
-        if constexpr (A == EqAcc::One && S <= 0) {
-            int64_t a = int64_t(k.k1) * (x1 - x2);
-            a += int64_t(k.k2) * x2;
-            a -= int64_t(k.k3) * (y1 - y2);
-            a -= int64_t(k.k4) * y2;
-            int64_t t = (int64_t(k.k0) * (x - 2 * x1 + x2) >> -S) + a + feed(err, old);
-            err = uint32_t(t) & ((uint32_t(1) << F) - 1);
-            y = clamp_sig((t >> F) + (2 * y1 - y2));
-        } else {
-            y = step_out<F, A>(delta_sum<S, A>(k, x, x1, x2, y1, y2, feed(err, old)), err);
-        }
-        x2 = x1;
-        x1 = x;
-        y2 = y1;
-        y1 = y;
-        *p = y;
-    }
-    st[0] = x1;
-    st[1] = x2;
-    st[2] = y1;
-    st[3] = y2;
-    st[4] = int32_t(err);
-    st[5] = int32_t(old);
-}
-
 template <int S, bool P>
 __attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* sl, int32_t* sr, int32_t* p, uint32_t frames,
                                                 int32_t pre)
@@ -1135,6 +1250,7 @@ __attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* sl, i
     sr[4] = int32_t(re);
     sr[5] = int32_t(ro);
 }
+#endif
 
 #if defined(__mips__)
 asm(R"eqs(
@@ -1599,9 +1715,9 @@ __attribute__((always_inline)) static inline void direct_band(const BiquadQ& q, 
             int32_t* l = st.s[q.slot][0];
             int32_t* r = st.s[q.slot][1];
             if (pre != kUnityGain)
-                direct_run<F, Same, true>(q, l, r, p, frames, pre);
+                direct_run<F, Same && !kEqPair, true>(q, l, r, p, frames, pre);
             else
-                direct_run<F, Same, false>(q, l, r, p, frames, pre);
+                direct_run<F, Same && !kEqPair, false>(q, l, r, p, frames, pre);
             return;
         }
     }

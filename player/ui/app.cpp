@@ -10116,6 +10116,12 @@ void App::np_end()
     np_ring_ = Layer(0, 0);
     np_ticks_ = Layer(0, 0);
     np_status_ = Layer(0, 0);
+    if (kPageOwn && mv_.np_pg) {
+        for (const Rect& r : mv_.np_glyph_q)
+            mv_.np_glyph_r = mv_.np_glyph_r.unite(r);
+        np_page_glyph_ = np_page_glyph_.unite(mv_.np_glyph_r);
+        np_page_retry_at_ = now_ + kQuietMs;
+    }
     mv_.np_glyph_r = mv_.np_leave_r = Rect{};
     mv_.np_glyph_q.clear();
     mv_.np_leave_q.clear();
@@ -39038,14 +39044,10 @@ void App::fonts_ready()
                (phase_ == Phase::NpEnter || phase_ == Phase::NpExit)) {
         if (const StackEntry* served = np_served(); served && !np_page_glyph_.empty()) {
             Rect g = std::exchange(np_page_glyph_, Rect{});
-            np_page_paint(served->id, g, now_);
-            pg_owe(g);
             if (mv_.np_pg)
                 mv_.np_glyph_r = mv_.np_glyph_r.unite(g);
-            if (mv_.np_nav && !g.intersect(NavBar::band()).empty()) {
-                np_leave_nav(phase_ == Phase::NpEnter ? mv_.from : mv_.to, mv_.np_nav_look);
-                under_wrote(under_buf(), NavBar::band());
-            }
+            else
+                np_page_paint(served->id, g, now_);
         }
     } else if (snap_owed_ && over_ == Over::None && phase_ == Phase::NpExit && mv_.np_pg) {
         snap_owed_ = false;
@@ -42449,35 +42451,37 @@ void App::open_now_playing(int64_t now, bool knob)
             np_page_ = LayerBuf{};
             np_page_on_ = false;
         }
-        warm = np_page_holds(stack_.back(), false) && np_page_band_.empty() && (rest || lone);
+        warm = np_page_holds(stack_.back(), false) && pg_owed_.empty() && (rest || lone);
+        if (!rest) {
+            HeldRows rows = cut.rects;
+            if (!cut.on && pane) {
+                Scope scope(page_fit(top()), "presscut");
+                pane->touch_rows(rows, shown);
+            }
+            for (const Rect& r : rows)
+                pband = pband.unite(r);
+        }
         if (warm) {
             np_page_late(top());
-            if (np_page_thumb_ != thumb_key(top()) || !same_rect(np_page_lit_, rest_thumb(top(), shown).r))
-                np_page_thumb(top(), shown);
+            if (page_turn_.thumb != thumb_key(top()) || !same_rect(page_turn_.lit, rest_thumb(top(), shown).r))
+                np_page_paint(top(), pg_thumb(shown), shown);
             if (page_focus(top()) != np_page_focus_)
                 np_page_focus(top(), shown);
-            if (!rest) {
-                HeldRows rows = cut.rects;
-                if (!cut.on) {
-                    Scope scope(page_fit(top()), "presscut");
-                    pane->touch_rows(rows, shown);
-                }
-                for (const Rect& r : rows)
-                    pband = pband.unite(r);
-                np_page_paint(top(), pband, shown);
-            }
+            np_page_paint(top(), pband, shown);
         } else {
             np_page_said(stack_.back(), !rest && !lone);
-            pg_on_ = pg_on_ && np_page_holds(stack_.back(), true) && page_focus(top()) == np_page_focus_;
             np_page_on_ = true;
             np_page_glyph_ = {};
-            np_page_band_ = {};
-            np_page_whole_ = false;
+            pg_fit();
+            pg_start(top());
+            pg_on_ = true;
             np_page_paint(top(), kScreen, shown);
+            pg_thumb(shown);
             np_page_hold(top(), stack_.back().serial);
             np_page_focus_ = page_focus(top());
-            np_page_lit(top(), shown);
         }
+        if (pg_nav_due(top()))
+            pg_paint(NavBar::band(), shown);
         leave_ns = prof::mono_ns() - r0;
         p1 = p2 = prof::mono_ns();
     }
@@ -42510,10 +42514,14 @@ void App::open_now_playing(int64_t now, bool knob)
         land_pages(now);
         hold_presses(now);
         leave_tiles(top());
-        Rect band;
 #ifdef FD_GL
-        band = pband;
-#endif
+        if (!cut.band.empty())
+            pg_paste(cut.art, cut.band);
+        pg_owed_ = pband.unite(cut.band);
+        page_turn_.whole = true;
+        page_turn_.base = pg_gen_;
+#else
+        Rect band = cut.band;
         LayerBuf& under = under_buf();
         if (!cut.band.empty()) {
             Surface to = under.surface(), from = cut.art.surface();
@@ -42524,17 +42532,15 @@ void App::open_now_playing(int64_t now, bool knob)
                 if (tm && fm)
                     std::copy(fm + i, fm + i + (cut.band.x1 - cut.band.x0), tm + i);
             }
-            band = band.unite(cut.band);
         }
         if (bar_here()) {
             np_leave_nav(top(), nav_drawn_);
             band = band.unite(NavBar::band());
         }
-        if (!band.empty()) {
+        if (!band.empty())
             under_wrote(under, band);
-            np_page_band_ = band;
-        }
         under_base_ = under_ver();
+#endif
     }
     bool pend = np_pend_;
     lyr_quiet_ = !pend && player_ && !player_->will_play();
@@ -48327,7 +48333,7 @@ uint16_t App::pane_id(bool arrive) const
         if (arrive ? mv_.arrive : mv_.leave)
             return arrive ? kMvNpArrive : kMvNpLeave;
         if (mv_.np_form == NpForm::Page && !mv_.to_home)
-            return kMvUnder;
+            return kPageOwn ? kMvPgParts : kMvUnder;
     }
     return arrive ? kMvArrive : kMvLeave;
 }
@@ -48550,15 +48556,14 @@ int App::MoveHooks::land(uint16_t* keys, int cap)
 
 bool App::np_pane_early()
 {
-    return mv_.np_whole && (np_band_owed_.empty() || !mv_.np_bound) &&
-           (pane_id(true) != kMvUnder || backend_.layer_whole(kMvUnder, under_ver()));
+    return mv_.np_whole && (np_band_owed_.empty() || !mv_.np_bound);
 }
 
 int App::MoveHooks::warm(uint16_t* ids, int cap)
 {
     if (cap >= 1 && a.move_.kind() == MoveKind::T7) {
         ids[0] = kMvNpRing;
-        if (cap < 2 || !a.np_pane_early() || a.pane_id(true) == kMvUnder)
+        if (cap < 2 || !a.np_pane_early())
             return 1;
         ids[1] = a.pane_id(true);
         return 2;
@@ -48566,7 +48571,7 @@ int App::MoveHooks::warm(uint16_t* ids, int cap)
     if (cap < 1 || a.move_.kind() != MoveKind::T8)
         return 0;
     int n = 0;
-    if (a.pane_id(true) != kMvUnder)
+    if (a.mv_.to_home)
         ids[n++] = a.pane_id(true);
     if (cap < n + 1)
         return n;
@@ -48753,6 +48758,7 @@ void App::np_t8_slices(int n)
     if (m.np_pg && m.np_slice == 0) {
         pg_start(m.to);
         pg_on_ = true;
+        np_page_held_.serial = ~0u;
     }
     fonts_.begin_frame(-1);
     for (int i = 0; i < n; i++, m.np_slice++) {
@@ -49401,7 +49407,7 @@ bool App::np_page_ready() const
         return false;
     if (phase_ == Phase::Np)
         return np_over_page();
-    return phase_ == Phase::Page && top() != PageId::Np && np_target() && !animating(false);
+    return phase_ == Phase::Page && top() != PageId::Np && np_target() && presses_rest(now_) && !animating(false);
 }
 
 bool App::np_page_lag() const
@@ -49413,44 +49419,14 @@ bool App::np_page_lag() const
         return false;
     App& a = *const_cast<App*>(this);
     const StackEntry* e = np_served();
-    return e && (!a.np_page_holds(*e, np) || (!np && np_page_due()) || !np_page_band_.empty() ||
+    return e && (!a.np_page_holds(*e, np) || (!np && np_page_focus_due()) ||
                  (!np_page_glyph_.empty() && now_ >= np_page_retry_at_) || pg_lag());
-}
-
-bool App::np_page_thumb_due() const
-{
-    const ThumbFade* fade = page_fade(top());
-    return np_page_on_ && np_page_thumb_ != thumb_key(top()) && !(fade && fade->fading(now_));
 }
 
 bool App::np_page_focus_due() const
 {
     App& a = *const_cast<App*>(this);
-    return np_page_on_ && a.page_focus(top()) != np_page_focus_ && presses_rest(now_);
-}
-
-bool App::np_page_due() const { return np_page_thumb_due() || np_page_focus_due(); }
-
-void App::np_page_land(PageId id, int rows)
-{
-    Rect band = std::exchange(np_page_band_, Rect{});
-    if (band.y1 - band.y0 > rows) {
-        np_page_band_ = band;
-        np_page_band_.y0 = band.y1 = band.y0 + rows;
-    }
-    const StackEntry* e = np_served();
-    bool held = e && np_page_holds(*e, true);
-    np_page_paint(id, band, now_);
-    if (held)
-        np_page_held_.stamp = np_page_key(id);
-    if (nav_on() && !np_page_whole_ && !band.intersect(NavBar::band()).empty()) {
-        NavBar::Look look;
-        nav_rest_look(look, id);
-        np_leave_nav(id, look);
-        under_wrote(np_page_, NavBar::band());
-    }
-    if (np_page_band_.empty() && std::exchange(np_page_whole_, false))
-        under_base_ = under_ver();
+    return np_page_on_ && a.page_focus(top()) != np_page_focus_;
 }
 
 void App::np_page_turn(bool busy)
@@ -49486,34 +49462,30 @@ void App::np_page_focus(PageId id, int64_t at)
     }
     if (ns < 0)
         np_page_paint(id, kScreen, at);
-    pg_owe(ns < 0 ? kScreen : Rect{});
-    for (int i = 0; i < ns; i++) {
+    for (int i = 0; i < ns; i++)
         np_page_paint(id, rows[i], at);
-        pg_owe(rows[i]);
-    }
     np_page_focus_ = to;
-}
-
-void App::np_page_thumb(PageId id, int64_t at)
-{
-    Rect was = np_page_lit_;
-    np_page_lit(id, at);
-    Rect t = np_page_lit_;
-    np_page_paint(id, t.empty() ? kScreen : t, at);
-    if (!t.empty() && !was.empty() && !same_rect(was, t))
-        np_page_paint(id, was, at);
-}
-
-void App::np_page_lit(PageId id, int64_t at)
-{
-    np_page_lit_ = rest_thumb(id, at).r;
-    np_page_thumb_ = thumb_key(id);
 }
 
 void App::np_page_late(PageId id)
 {
-    if (log_info_on() && !backend_.layer_whole(kMvUnder, under_ver()))
+    if (log_info_on() && !backend_.layer_whole(kMvPgParts, pg_gen_))
         log_info("funeos: np page copy not up yet, page %d\n", (int)id);
+}
+
+void App::pg_paste(LayerBuf& from, Rect r)
+{
+    Surface s = from.surface(), to = pg_.surface();
+    Pix key = LiveF::pack(palette(dark_scheme()).bg);
+    for (int y = r.y0; y < r.y1; y++) {
+        const Pix* px = s.row(y);
+        std::copy(px + r.x0, px + r.x1, to.row(y) + r.x0);
+        uint8_t* m = mask_of(pg_) + to.index(0, y);
+        for (int x = r.x0; x < r.x1; x++)
+            m[x] = px[x] == key ? 0 : 255;
+    }
+    pg_wrote(pg_, r);
+    page_turn_.recs.gen = page_turn_.inks_gen = pg_gen_;
 }
 
 void App::np_page_said(const StackEntry& e, bool press)
@@ -49554,35 +49526,25 @@ void App::np_page_step()
     if (!np_page_holds(*e, np) && !np_page_rows(id, e->serial, k, built)) {
         np_page_glyph_ = {};
         np_page_on_ = true;
-        pg_on_ = false;
-        if (!np) {
-            np_page_band_ = {};
-            np_page_whole_ = false;
+        pg_owed_ = np ? kScreen : Rect{};
+        pg_fit();
+        pg_start(id);
+        pg_on_ = true;
+        if (!np)
             np_page_paint(id, kScreen, now_);
-            np_page_hold(id, e->serial, built ? &k : nullptr);
-            under_base_ = under_ver();
+        np_page_hold(id, e->serial, built ? &k : nullptr);
+        if (!np) {
             np_page_focus_ = page_focus(id);
-            np_page_lit(id, now_);
             return;
         }
-        np_page_hold(id, e->serial, built ? &k : nullptr);
-        np_page_band_ = kScreen;
-        np_page_whole_ = true;
     } else if (np && !np_page_drew_.empty()) {
         return;
     }
-    if (!np && np_page_thumb_due())
-        np_page_thumb(id, now_);
     if (!np && np_page_focus_due())
         np_page_focus(id, now_);
-    if (!np_page_glyph_.empty() && now_ >= np_page_retry_at_) {
-        pg_owe(np_page_glyph_);
-        np_page_band_ = np_page_band_.unite(std::exchange(np_page_glyph_, Rect{}));
-    }
-    if (!np_page_band_.empty())
-        np_page_land(id, kPortraitH / kNpPageParts);
-    else
-        pg_rest(id);
+    if (!np_page_glyph_.empty() && now_ >= np_page_retry_at_)
+        pg_owe(std::exchange(np_page_glyph_, Rect{}));
+    pg_rest(id);
 }
 
 void App::gpu_pins()
@@ -52788,7 +52750,7 @@ App::PrepStamp App::np_page_key(PageId id)
 
 bool App::np_page_holds(const StackEntry& e, bool whole)
 {
-    if (!np_page_on_ || np_page_held_.serial != e.serial)
+    if (!np_page_on_ || !pg_on_ || np_page_held_.serial != e.serial)
         return false;
     PrepStamp s = np_page_key(e.id), h = np_page_held_.stamp;
     if (!whole && np_page_mute(e.id))
@@ -52908,7 +52870,7 @@ bool App::np_page_rows(PageId id, uint32_t serial, UnderKey& k, bool& built)
 {
     const UnderKey& h = np_page_held_;
     built = false;
-    if (!np_page_on_ || h.serial != serial || h.n < 0)
+    if (!np_page_on_ || !pg_on_ || h.serial != serial || h.n < 0)
         return false;
     k.serial = serial;
     np_page_stamps(id, k);
@@ -52935,7 +52897,7 @@ bool App::np_page_rows(PageId id, uint32_t serial, UnderKey& k, bool& built)
         m = 1;
     }
     if (top() == PageId::Np) {
-        const Rect owe = np_page_band_;
+        const Rect owe = pg_owed_;
         const bool wide = !owe.empty() && owe.x0 <= 0 && owe.x1 >= kPortraitW;
         int sum = 0;
         for (int i = 0; i < m; i++) {
@@ -52945,15 +52907,12 @@ bool App::np_page_rows(PageId id, uint32_t serial, UnderKey& k, bool& built)
             sum += r.y1 - r.y0;
         }
         if (sum > 2 * kPortraitH / kNpPageParts) {
-            np_page_band_ = owe.unite(all);
-            pg_owe(all);
+            pg_owed_ = owe.unite(all);
             m = 0;
         }
     }
-    for (int i = 0; i < m; i++) {
+    for (int i = 0; i < m; i++)
         np_page_paint(id, rows[i], now_);
-        pg_owe(rows[i]);
-    }
     np_page_held_ = k;
     return true;
 }
@@ -52979,7 +52938,10 @@ void App::np_page_paint(PageId id, Rect r, int64_t at)
         np_page_retry_at_ = now_ + kQuietMs;
     }
     under_wrote(np_page_, r);
+    if (pg_on_)
+        pg_paint(r, at);
 }
+
 
 uint32_t App::under_named()
 {
@@ -53010,7 +52972,7 @@ bool App::np_over_page() const
 
 void App::np_under_warm()
 {
-    const uint16_t ids[] = {kMvUnder, kMvPgParts, kMvPgPack};
+    const uint16_t ids[] = {kPageOwn ? kMvPgParts : kMvUnder, kMvPgPack};
     bool screen = !off_ && !po_ && !storage_ && !lock_shown_ && !boot_logo_shown();
     bool page = phase_ == Phase::Page && !stack_.empty() && top() != PageId::Np && np_target() &&
                 over_ == Over::None && screen;
@@ -53019,8 +52981,8 @@ void App::np_under_warm()
         on = on && !sheet_ring();
     const StackEntry* served = np_served();
     bool np = !stack_.empty() && top() == PageId::Np;
-    bool held = served && np_page_holds(*served, np) && np_page_glyph_.empty() && (!np || np_page_band_.empty());
-    if (!on || (np_ahead_ && !move_.live() && held && backend_.layer_whole(kMvUnder, under_ver())))
+    bool held = served && np_page_holds(*served, np) && np_page_glyph_.empty() && (!np || pg_owed_.empty());
+    if (!on || (np_ahead_ && !move_.live() && held && backend_.layer_whole(kMvPgParts, pg_gen_)))
         np_ahead_ = false;
     if (on != np_under_on_) {
         np_under_on_ = on;
@@ -53030,16 +52992,15 @@ void App::np_under_warm()
         pg_free();
     bool parts = kPageOwn && on && pg_on_ && (pg_warm_on_ || pg_owed_.empty());
     if (parts && move_.live() && move_.kind() == MoveKind::T7)
-        parts = backend_.layer_whole(kMvPgParts, pg_gen_) &&
-                (page_turn_.strips.empty() || backend_.layer_whole(kMvPgPack, pg_strip_gen_));
+        parts = page_turn_.strips.empty() || backend_.layer_whole(kMvPgPack, pg_strip_gen_);
     if (parts != pg_warm_on_) {
         pg_warm_on_ = parts;
-        backend_.warm_layers(WarmBy::UnderParts, fd::Warm::Under, &move_src_, ids + 1, parts ? 2 : 0);
+        backend_.warm_layers(WarmBy::UnderParts, fd::Warm::Under, &move_src_, ids + 1, parts ? 1 : 0);
     }
     int ahead = !np_ahead_ ? 0 : move_.live() && mv_.np_pg ? 2 : 1;
     if (ahead != np_ahead_on_) {
         np_ahead_on_ = ahead;
-        backend_.warm_layers(WarmBy::NpAhead, fd::Warm::Ahead, &move_src_, ahead == 2 ? ids + 1 : ids, ahead);
+        backend_.warm_layers(WarmBy::NpAhead, fd::Warm::Ahead, &move_src_, ids, ahead);
     }
 }
 
@@ -57604,7 +57565,7 @@ Rect ink_box(const Surface& s, Rect r, Pix g, Rect cut)
 #ifndef FD_ALSA
 int App::shot_leave_lost()
 {
-    Surface s = under_buf().surface();
+    Surface s = pg_buf().surface();
     Pix g = LiveF::pack(palette(dark_scheme()).bg);
     int lost = 0;
     for (int y = 0; y < s.h; y++) {
@@ -57675,11 +57636,12 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
             std::vector<Rect> bands;
             std::vector<Part> parts;
             page_bands(from, bands, parts);
-            Surface ls = under_buf().surface();
+            Surface ls = pg_buf().surface();
+            const bool lit = kPageOwn && pg_lit();
             Pix g = LiveF::pack(palette(dark_scheme()).bg);
             for (size_t i = 0; i < bands.size() && i < parts.size(); i++) {
                 bool owed = np_page_on_ ? !np_page_glyph_.intersect(bands[i]).empty() : snap_owed_;
-                Rect box = owed ? bands[i] : ink_box(ls, bands[i], g, Rect{});
+                Rect box = owed || lit ? bands[i] : ink_box(ls, bands[i], g, Rect{});
                 if (box.empty())
                     continue;
                 m.np_lbands.push_back(box);
@@ -59233,8 +59195,20 @@ bool App::pg_nav(PageId id, NavBar::Look& l) const
     }
     if (!kPageOwn || !nav_on())
         return false;
-    nav_rest_look(l, id);
+    if (phase_ == Phase::Page || phase_ == Phase::NpEnter) {
+        l = nav_drawn_;
+        l.ppu = 0;
+    } else {
+        nav_rest_look(l, id);
+    }
     return true;
+}
+
+bool App::pg_nav_due(PageId id) const
+{
+    NavBar::Look look;
+    bool nav = pg_nav(id, look);
+    return nav != page_turn_.nav || (nav && look != page_turn_.look);
 }
 
 void App::pg_missed(Rect r)
@@ -59493,7 +59467,7 @@ void App::pg_start(PageId id)
     }
     std::vector<Part> legs;
     page_bands(id, g.bands, legs);
-    pg_thumb();
+    pg_thumb(now_);
 }
 
 bool App::pg_thumb_due() const
@@ -59502,10 +59476,10 @@ bool App::pg_thumb_due() const
     return page_turn_.thumb != thumb_key(page_turn_.id) && !(fade && fade->fading(now_));
 }
 
-Rect App::pg_thumb()
+Rect App::pg_thumb(int64_t at)
 {
     PageTurn& g = page_turn_;
-    Rect was = std::exchange(g.lit, rest_thumb(g.id, now_).r);
+    Rect was = std::exchange(g.lit, rest_thumb(g.id, at).r);
     g.thumb = thumb_key(g.id);
     return was.unite(g.lit);
 }
@@ -59513,18 +59487,21 @@ Rect App::pg_thumb()
 bool App::pg_lag() const
 {
     const StackEntry* e = kPageOwn ? np_served() : nullptr;
-    if (!e || !np_page_band_.empty() || (top() != PageId::Np && !presses_rest(now_)))
-        return false;
-    return !pg_on_ || !pg_owed_.empty() || page_turn_.pieces_gen != pg_gen_ || pg_cuts_due() || pg_thumb_due();
+    return e && (!pg_owed_.empty() || page_turn_.pieces_gen != pg_gen_ || pg_cuts_due() || pg_thumb_due());
 }
 
-void App::pg_paint(Rect r)
+void App::pg_paint(Rect r, int64_t at)
 {
     PageTurn& g = page_turn_;
+    r = r.intersect(kScreen);
+    if (r.empty())
+        return;
+    if (!r.intersect(NavBar::band()).empty() && pg_nav_due(g.id))
+        r = r.unite(NavBar::band());
     g.covers = tiles_.newest();
     pg_note(g.id);
     fonts_.begin_frame(-1);
-    page_copy_paint(pg_buf(), g.id, r, now_);
+    page_copy_paint(pg_buf(), g.id, r, at);
     fonts_.begin_frame(kGlyphCap);
     g.fresh = g.fresh.unite(r);
     np_page_drew_ = np_page_drew_.unite(r);
@@ -59534,21 +59511,19 @@ void App::pg_rest(PageId id)
 {
     if (!pg_lag())
         return;
-    if (!pg_on_) {
-        pg_fit();
-        pg_start(id);
-        pg_owed_ = kScreen;
-        pg_on_ = true;
-    } else if (pg_thumb_due()) {
-        pg_owed_ = pg_owed_.unite(pg_thumb());
-    }
-    int rows = kPortraitH / kNpPageParts;
+    if (pg_thumb_due())
+        pg_owe(pg_thumb(now_));
+    int rows = top() == PageId::Np ? kPortraitH / kNpPageParts : kPortraitH;
     if (Rect r = std::exchange(pg_owed_, Rect{}); !r.empty()) {
         if (r.y1 - r.y0 > rows) {
             pg_owed_ = r;
             pg_owed_.y0 = r.y1 = r.y0 + rows;
         }
-        pg_paint(r);
+        const StackEntry* e = np_served();
+        bool held = e && np_page_holds(*e, true);
+        np_page_paint(id, r, now_);
+        if (held)
+            np_page_held_.stamp = np_page_key(id);
         return;
     }
     pg_ready();
@@ -59590,11 +59565,10 @@ bool App::pg_close()
         m.np_from = 0;
         return false;
     }
-    if (Rect r = g.thumb != thumb_key(m.to) ? pg_thumb() : Rect{}; !r.empty())
-        pg_paint(r);
-    NavBar::Look look;
-    if (bool nav = pg_nav(m.to, look); nav != g.nav || (nav && look != g.look))
-        pg_paint(NavBar::band());
+    if (g.thumb != thumb_key(m.to))
+        pg_paint(pg_thumb(now_), now_);
+    if (pg_nav_due(m.to))
+        pg_paint(NavBar::band(), now_);
     g.covers = tiles_.newest();
     pg_note(m.to);
     g.first = -1;
@@ -59606,8 +59580,10 @@ bool App::pg_close()
         m.np_from = owe.y0 * kNpOutSlices / kPortraitH;
         return false;
     }
-    if (!owe.empty())
-        pg_paint(owe);
+    if (!owe.empty()) {
+        pg_paint(owe, now_);
+        g.base = pg_gen_;
+    }
     pg_owed_ = {};
     if (g.pieces_gen != pg_gen_)
         pg_ready();
@@ -59912,6 +59888,17 @@ void App::pg_said(bool end)
              g.strips.size(), (long long)g.last_ms);
 }
 
+void App::pg_ground(Frame& f, uint16_t id, Rect src, int a, const Xform& in)
+{
+    if (Op* o = f.add(OpKind::Strip, id)) {
+        o->layer = kMvPgGround;
+        o->version = kPageOwn ? ground_ver(false) : 0;
+        o->src = src;
+        o->a = a;
+        o->xf = in;
+    }
+}
+
 void App::pg_ops(Frame& f, int64_t at, const Xform& in, uint16_t& id)
 {
     PageTurn& g = page_turn_;
@@ -59943,26 +59930,17 @@ void App::pg_ops(Frame& f, int64_t at, const Xform& in, uint16_t& id)
     const uint32_t key = palette(dark_scheme()).bg;
     const bool lit = pg_lit(), turns = in.angle != 0 && page_form_ != PageForm::Plain,
                alone = f.n == 0 && LiveF::pack(key) == LiveF::pack(f.ground);
-    auto ground = [&](Rect src, int alpha) {
-        if (Op* o = f.add(OpKind::Strip, id++)) {
-            o->layer = kMvPgGround;
-            o->version = kPageOwn ? ground_ver(false) : 0;
-            o->src = src;
-            o->a = alpha;
-            o->xf = in;
-        }
-    };
     if (lit && f.n) {
         if (!std::exchange(g.ground_said, true))
             fprintf(stderr, "funeos: page of move %u: %d ops lie under its ground, it is left out\n", m.seq, f.n);
     } else if (lit && in.angle == 0) {
-        ground(kScreen, a.front());
+        pg_ground(f, id++, kScreen, a.front(), in);
     } else if (lit) {
         for (size_t i = 0, j = 1; i < a.size(); i = j++) {
             while (j < a.size() && a[j] == a[i] && m.np_bands[j].y0 == m.np_bands[j - 1].y1)
                 j++;
             if (a[i] > 0)
-                ground(Rect{0, m.np_bands[i].y0, kPortraitW, m.np_bands[j - 1].y1}, a[i]);
+                pg_ground(f, id++, Rect{0, m.np_bands[i].y0, kPortraitW, m.np_bands[j - 1].y1}, a[i], in);
         }
     }
     auto shown = [&](const PgPart& p) {
@@ -60676,11 +60654,12 @@ bool App::np_ops(Frame& f, int64_t at)
         return false;
     const PageMove& v = move_;
     f.reset(palette(dark_scheme()).bg, "move", (int)phase_, (int)Over::None, kFrameFull);
-    auto quad = [&](uint16_t layer, uint16_t id, Rect src, const Xform& xf, fx a, bool part) {
+    auto quad = [&](uint16_t layer, uint16_t id, Rect src, const Xform& xf, fx a, bool part, bool under = false) {
         int a256 = alpha256(a);
         if (a256 <= 0 || src.empty())
             return;
         if (Op* o = f.add(OpKind::Quad, id)) {
+            o->under = under;
             o->layer = layer;
             o->src = src;
             o->a = a256;
@@ -60773,9 +60752,8 @@ bool App::np_ops(Frame& f, int64_t at)
         }
         if (m.to_home)
             peek(pane_id(true));
-        const uint16_t under = m.np_pg ? kMvPgParts : pane_id(true);
         for (size_t i = 0; i < m.np_bands.size() && i < m.np_legs.size(); i++)
-            quad(under, (uint16_t)(kMoveNpUnder + i), m.np_bands[i],
+            quad(pane_id(true), (uint16_t)(kMoveNpUnder + i), m.np_bands[i],
                  m.np_artist && m.np_legs[i] == Part::NpURows ? Xform{} : in, v.at(m.np_legs[i], Prop::A, at), true);
         bool subs = m.to_home && m.subs_drawn,
              ink = m.sub_ink.size() == m.sub_bands.size() && m.sub_gen == buf_gen(move_buf(m.leave));
@@ -60791,12 +60769,19 @@ bool App::np_ops(Frame& f, int64_t at)
     bool front = m.np_form == NpForm::Front;
     auto leave = [&] {
         if (!m.np_lbands.empty() || m.np_leave == NpLeave::Bands) {
-            bool cam = m.np_leave == NpLeave::Bands;
+            const bool cam = m.np_leave == NpLeave::Bands, lit = kPageOwn && cam && pg_lit();
+            const size_t n = std::min({m.np_lbands.size(), m.np_lparts.size(), (size_t)kNpLeaveBands});
             Xform in = np_under_xf(at);
-            for (size_t i = 0; i < m.np_lbands.size() && i < m.np_lparts.size() && i < (size_t)kNpLeaveBands; i++) {
+            auto alpha = [&](size_t i) { return v.at(m.np_lparts[i], Prop::A, at); };
+            for (size_t i = 0, j = 1; i < n; i = j++) {
                 Part p = m.np_lparts[i];
-                quad(pane_id(false), (uint16_t)(kMoveNpLeave + i), m.np_lbands[i],
-                     cam ? in : shift(v.at(p, Prop::X, at), v.at(p, Prop::Y, at)), v.at(p, Prop::A, at), true);
+                Rect src = m.np_lbands[i];
+                for (; lit && j < n && m.np_lbands[j].y0 == src.y1 && alpha256(alpha(j)) == alpha256(alpha(i)); j++)
+                    src.y1 = m.np_lbands[j].y1;
+                if (lit && alpha256(alpha(i)) > 0)
+                    pg_ground(f, (uint16_t)(kMoveNpUnder + i), src, alpha256(alpha(i)), in);
+                quad(pane_id(false), (uint16_t)(kMoveNpLeave + i), src,
+                     cam ? in : shift(v.at(p, Prop::X, at), v.at(p, Prop::Y, at)), alpha(i), true, lit);
             }
             return;
         }

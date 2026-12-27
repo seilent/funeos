@@ -4654,13 +4654,14 @@ private:
     bool pg_live() const { return kPageOwn ? pg_on_ : mv_.np_pg; }
     bool pg_moves() const { return mv_.np_pg && (!kPageOwn || phase_ == Phase::NpExit); }
     bool pg_nav(PageId id, NavBar::Look& l) const;
+    bool pg_nav_due(PageId id) const;
     void pg_fit();
     void pg_start(PageId id);
     void pg_missed(Rect r);
     void pg_wrote(LayerBuf& b, Rect r);
-    void pg_paint(Rect r);
+    void pg_paint(Rect r, int64_t at);
     bool pg_thumb_due() const;
-    Rect pg_thumb();
+    Rect pg_thumb(int64_t at);
     bool pg_lag() const;
     void pg_rest(PageId id);
     void pg_ready();
@@ -4691,6 +4692,7 @@ private:
     bool pg_cut_fits();
     void pg_cut(size_t k);
     void pg_ahead();
+    void pg_ground(Frame& f, uint16_t id, Rect src, int a, const Xform& in);
     void pg_ops(Frame& f, int64_t at, const Xform& in, uint16_t& id);
     void pg_said(bool end);
     void pg_drop();
@@ -5644,12 +5646,9 @@ private:
     void np_home_step(Presenter& p);
     bool np_page_ready() const;
     bool np_page_lag() const;
-    bool np_page_thumb_due() const;
     bool np_page_focus_due() const;
-    bool np_page_due() const;
     void np_page_step();
-    void np_page_lit(PageId id, int64_t at);
-    void np_page_thumb(PageId id, int64_t at);
+    void pg_paste(LayerBuf& from, Rect r);
     void np_page_said(const StackEntry& e, bool press);
     void np_page_late(PageId id);
     void move_chrome_ahead(int64_t& budget);
@@ -7171,7 +7170,6 @@ private:
     int page_accents(PageId id, Rect* out, Rect clip);
     static bool page_covers(PageId id);
 #ifdef FD_GL
-    void np_page_land(PageId id, int rows);
     void np_page_turn(bool busy);
     void np_page_focus(PageId id, int64_t at);
     void page_warm_set();
@@ -7674,13 +7672,13 @@ private:
     bool np_page_rows(PageId id, uint32_t serial, UnderKey& k, bool& built);
     LayerBuf np_page_{1, 1};
     UnderKey np_page_held_;
-    Rect np_page_band_, np_page_glyph_, np_page_drew_;
+    Rect np_page_glyph_, np_page_drew_;
     int64_t np_page_retry_at_ = -1, np_page_from_ = -1;
     DamageLog under_log_, pg_log_, pg_strip_log_;
     LayerBuf pg_{1, 1};
     Rect pg_owed_;
     uint32_t pg_gen_ = 0, pg_ground_ = tok::key_layer;
-    bool np_page_on_ = false, np_page_whole_ = false, np_under_on_ = false, np_ahead_ = false;
+    bool np_page_on_ = false, np_under_on_ = false, np_ahead_ = false;
     int np_ahead_on_ = 0;
     bool pg_on_ = false, pg_warm_on_ = false;
     uint32_t np_page_gen_ = 0, np_page_ground_ = tok::key_layer, entry_serial_ = 0, under_base_ = 0, under_shown_ = 0;
@@ -7719,8 +7717,7 @@ private:
     uint16_t word_due_[4] = {};
     int word_dues_ = 0;
     LayerBuf leave_twin_;
-    int np_page_focus_ = -1, np_page_thumb_ = -1;
-    Rect np_page_lit_;
+    int np_page_focus_ = -1;
     uint32_t tile_said_ = 0;
     const char* tile_how_ = "kept";
     int tile_press_ = 0;

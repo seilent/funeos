@@ -1803,12 +1803,15 @@ void detail_leave_bands(int rows, int name_top, const ListView& list, int press_
     const Part rp[3] = {Part::NpLRing0, Part::NpLRing1, Part::NpLRing2};
     for (int i = 0; i < 3; i++)
         leave_band({xs[i], r0, xs[i + 1], r1}, i == press_ring ? Part::NpLPress : rp[i], r, p);
-    leave_band({0, r1, kPortraitW, rows}, Part::NpLLabel, r, p);
-    leave_band({0, rows, kPortraitW, kPortraitH}, Part::NpLLabel, r, p);
     int f = list.focus_row();
+    Rect on;
     if (press_row && f >= 0)
-        leave_band({0, std::max(rows, list.row_px(f)), kPortraitW, std::min(bottom, list.row_px(f + 1))},
-                   Part::NpLPress, r, p);
+        on = {0, std::max(rows, list.row_px(f)), kPortraitW, std::min(bottom, list.row_px(f + 1))};
+    leave_band({0, r1, kPortraitW, on.empty() ? kPortraitH : on.y0}, Part::NpLLabel, r, p);
+    if (!on.empty()) {
+        leave_band({0, on.y1, kPortraitW, kPortraitH}, Part::NpLLabel, r, p);
+        leave_band(on, Part::NpLPress, r, p);
+    }
 }
 
 int AlbumPage::ring_alpha() const

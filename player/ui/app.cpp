@@ -68910,6 +68910,8 @@ void App::page_bound()
     int p0 = rows_top(g, g.view + 1, view) - view;
     page_lo_ = p0 > y0 && p0 <= y1 ? p0 : y0;
     rows_reach(page_lo_, page_hi_, e0, e1, p0, g.r.y1 - view, have);
+    if (g.view < view && page_lo_ < p0 && !have(p0, rows_top(g, view + 1, view) - view))
+        page_lo_ = p0;
     pos64 at = s.pos(), lo = at - px_pos(std::max(0, y0 - page_lo_ - 1)), hi = at + px_pos(std::max(0, page_hi_ - y1 - 1));
     page_heading_ = at > page_pos_ ? 1 : at < page_pos_ ? -1 : page_heading_;
     page_pos_ = at;

@@ -735,6 +735,7 @@ while [ $UM = 0 ]; do
   if $B grep -q " $UD " /proc/mounts; then
     UM=1
     settle
+    $B rm -f $UD/funeos/recovery.want
     $B mkdir -p -m 700 $UD/funeos/update
     $B chmod 700 $UD/funeos/update
     startrec < /dev/null &

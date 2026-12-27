@@ -2982,9 +2982,11 @@ void Saver::reshape(Lane& l, int part)
     uint32_t n = (uint32_t)w.s.size(), b0 = std::min(l.span[part].b0, n), b1 = std::min(l.span[part].b1, n);
     w.run = b1 > b0 ? fonts_.run(st, *verse_lay(w, st), b0, b1) : GlyphRun{};
     w.box.assign(w.run.g.size(), Rect{});
-    for (size_t k = 0; k < w.run.g.size(); k++)
+    for (size_t k = 0; k < w.run.g.size(); k++) {
+        toil(kFaceToil);
         if (!fonts_.glyph_box(w.run.g[k].face, st.px, (int)w.run.g[k].gid, w.box[k]))
             w.box[k] = {};
+    }
     w.led = !w.run.g.empty();
     w.lead = w.led ? w.box[0] : Rect{};
     w.lead64 = w.led ? w.run.g[0].x64 + w.run.g[0].dx64 : 0;
@@ -3164,6 +3166,7 @@ int Saver::compose(const Lane& l, const std::string& time, Text& t)
         bool time = src == Src::Time;
         int cell64 = time ? fonts_.width64(st, "0") : 0, at64 = 0;
         for (size_t k = 0; k < run.g.size(); k++) {
+            toil(kFaceToil);
             const GlyphRun::G& rg = run.g[k];
             int x64 = cell ? (*cell)[k] : rg.x64;
             if (time) {
@@ -3659,6 +3662,7 @@ bool Saver::ink_run(const GlyphRun& r, int px)
 {
     for (const GlyphRun::G& g : r.g) {
         Rect box;
+        toil(kFaceToil);
         if (fonts_.glyph_box(g.face, px, (int)g.gid, box) && !box.empty())
             return true;
     }
@@ -3692,6 +3696,7 @@ int Saver::ink_len(const Verse& w, const TextStyle& st, uint32_t b0, uint32_t b1
     int x0 = INT32_MAX, x1 = INT32_MIN;
     for (const GlyphRun::G& g : r.g) {
         Rect box;
+        toil(kFaceToil);
         if (!fonts_.glyph_box(g.face, st.px, (int)g.gid, box) || box.empty())
             continue;
         int x = (g.x64 + g.dx64 + 32) >> 6;
@@ -5311,6 +5316,7 @@ bool Saver::ink_of(const Lane& l, const std::vector<G>& v, size_t k, bool bare, 
         uint64_t key = held_key(face, gid, px, angle, 0);
         auto it = glyph_inks_.find(key);
         if (it == glyph_inks_.end()) {
+            toil(kInkToil);
             float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
             Box e{0, -1, 0, -1};
             if (fonts_.ink_box(face, px, (int)gid, angle, kPhases, x0, y0, x1, y1))
@@ -5407,6 +5413,8 @@ const Saver::Bare& Saver::bare_of(const Lane& l, size_t k) const
     auto it = bares_.find(key);
     if (it != bares_.end())
         return it->second;
+    if (marked && !lead && !shares)
+        toil(2 * kInkToil);
     Bare& r = bares_[key];
     r.box = g.box;
     r.mark = shares && marked && !lead;
@@ -5455,6 +5463,7 @@ bool Saver::over_mark(const Lane& l, size_t k) const
     auto it = bares_.find(key);
     if (it != bares_.end())
         return it->second.mark;
+    toil(2 * kInkToil);
     std::string t;
     utf8_put(t, b);
     GlyphRun run = fonts_.run(part_style(*l.spec, part, cjk_), t, Dir::Auto);

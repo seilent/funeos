@@ -131,7 +131,8 @@ public:
     static constexpr int64_t kLookSteps = 64, kLookToil = 8192, kSearchMs = 2000, kSliceMovingNs = 4000000,
                              kSliceStillNs = 12000000;
     static constexpr int64_t kTileLeadMs = 500;
-    static constexpr size_t kVerdictToil = 256, kCopyToil = 256, kLetterToil = 64;
+    static constexpr size_t kVerdictToil = 256, kCopyToil = 256, kLetterToil = 64, kFaceToil = 1024,
+                            kInkToil = 2048;
     static constexpr int kChains = 7;
     static constexpr int64_t secs_ms(fx s) { return ((int64_t)s * 1000 + kHalf) >> kFxBits; }
     static constexpr int kPhases = board::kSaverPhases;
